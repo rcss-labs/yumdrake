@@ -692,7 +692,7 @@ func setProdSecrets(t *testing.T, env map[string]string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	setProdSecrets(t, env)
+	env["YUMDRAKE_LOCAL_SECRET_KEY"] = prodSecretKey
 	env["YUMDRAKE_LOCAL_SHARED_SECRET_KEY"] = prodSharedKey
 	env["YUMDRAKE_LOCAL_DEPLOY_PUBLIC_KEY"] = base64.StdEncoding.EncodeToString(public)
 }
