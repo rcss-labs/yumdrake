@@ -49,7 +49,7 @@ func newFakeServer(t *testing.T) *fakeServer {
 	mux.HandleFunc("POST /api/v1/cli/login", func(w http.ResponseWriter, r *http.Request) {
 		writeTestJSON(w, 200, map[string]any{
 			"device_code": testDeviceCode, "user_code": "ABCD2345",
-			"verify_url": f.verifyOr(f.URL + "/device?user_code=ABCD2345"), "interval": 3, "expires_in": 600,
+			"verify_url": f.verifyOr(f.URL + "/device"), "interval": 3, "expires_in": 600,
 		})
 	})
 	mux.HandleFunc("POST /api/v1/cli/login/token", func(w http.ResponseWriter, r *http.Request) {
@@ -216,10 +216,19 @@ func TestLoginDeviceFlowHappyPath(t *testing.T) {
 	if !strings.Contains(stdout, "Signed in as ada@example.com") {
 		t.Errorf("stdout = %q", stdout)
 	}
-	for _, want := range []string{"ABCD2345", "/device?user_code=ABCD2345"} {
-		if !strings.Contains(stderr, want) {
-			t.Errorf("stderr lacks %q: %q", want, stderr)
-		}
+	// The address has no query, and the code stands on a line of its own.
+	if !strings.Contains(stderr, srv.URL+"/device\n") {
+		t.Errorf("stderr lacks the address without a query: %q", stderr)
+	}
+	if strings.Contains(stderr, "?") || strings.Contains(stderr, "user_code") {
+		t.Errorf("stderr puts the code in the address: %q", stderr)
+	}
+	codeLine := false
+	for line := range strings.SplitSeq(stderr, "\n") {
+		codeLine = codeLine || strings.TrimSpace(line) == "ABCD2345"
+	}
+	if !codeLine {
+		t.Errorf("stderr has no line holding only the code: %q", stderr)
 	}
 	assertNoToken(t, stdout, stderr)
 	if srv.polls != 3 {
@@ -229,7 +238,7 @@ func TestLoginDeviceFlowHappyPath(t *testing.T) {
 	if len(h.waits) != 3 || h.waits[0] != 3*time.Second || h.waits[2] != 3*time.Second {
 		t.Errorf("waits = %v, want three of 3s", h.waits)
 	}
-	if len(h.opened) != 1 || !strings.Contains(h.opened[0], "user_code=ABCD2345") {
+	if len(h.opened) != 1 || h.opened[0] != srv.URL+"/device" {
 		t.Errorf("opened = %v", h.opened)
 	}
 	cfg := h.saved(t)

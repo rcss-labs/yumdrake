@@ -526,6 +526,13 @@ export interface DeviceLoginStart {
   expires_in: number
 }
 
+/** GET /api/v1/cli/login/request?user_code=... (signed in): who started the sign-in. Empty strings mean unknown. */
+export interface DeviceLoginRequestInfo {
+  requested_from: string
+  user_agent: string
+  started_seconds_ago: number
+}
+
 /** POST /api/v1/cli/login/confirm (signed in). */
 export interface DeviceLoginConfirmRequest {
   user_code: string

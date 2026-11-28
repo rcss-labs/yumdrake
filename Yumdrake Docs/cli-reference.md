@@ -77,7 +77,7 @@ yumdrake validate internal/spec/testdata/valid --job internal/spec/testdata/vali
 yumdrake login [--server URL] [--no-browser] [--with-token] [--insecure-http] [-o json]
 ```
 
-Signs in with a code you confirm in the browser, and saves the token. The command prints a URL and an 8-character code, tries to open the browser, and waits for you to confirm. Codes expire after 10 minutes.
+Signs in with a code you confirm in the browser, and saves the token. The command prints a URL (without the code) and an 8-character code on a line of its own, tries to open the browser, and waits for you to confirm. In the browser you type the code, check the address and client the page shows for the request, and then confirm. Only confirm a code your own terminal is showing. Codes expire after 10 minutes.
 
 | Option | Meaning |
 | --- | --- |

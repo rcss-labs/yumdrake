@@ -1350,13 +1350,26 @@ export const handlers: HttpHandler[] = [
     const count = Object.keys(state.devices).length + 1
     const deviceCode = `device-code-${count}`
     const userCode = `KQ7M2X${String(10 + count)}`
-    state.devices[deviceCode] = { userCode, confirmedBy: null, tokenIssued: false }
+    state.devices[deviceCode] = { userCode, confirmedBy: null, tokenIssued: false, requestedFrom: '198.51.100.20', userAgent: 'yumdrake/dev', startedAt: Date.now() }
     return json({
       device_code: deviceCode,
       user_code: userCode,
-      verify_url: `https://yumdrake.example.com/cli/confirm?code=${userCode}`,
+      verify_url: 'https://yumdrake.example.com/cli/confirm',
       interval: 5,
       expires_in: 600,
+    })
+  }),
+
+  route('GET', '/api/v1/cli/login/request', 'session', ({ url }) => {
+    const userCode = (url.searchParams.get('user_code') ?? '').trim().toUpperCase()
+    const device = Object.values(state.devices).find((candidate) => candidate.userCode === userCode)
+    if (!device) {
+      return notFound('code')
+    }
+    return json({
+      requested_from: device.requestedFrom,
+      user_agent: device.userAgent,
+      started_seconds_ago: Math.max(Math.round((Date.now() - device.startedAt) / 1000), 0),
     })
   }),
 

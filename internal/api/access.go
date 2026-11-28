@@ -929,5 +929,6 @@ func (s *server) accessRoutes() []routeDef {
 		{"DELETE /api/v1/tokens/{id}", auth.View, s.revokeToken},
 		// Session principals only: the handler answers 403 to a bearer token.
 		{"POST /api/v1/cli/login/confirm", auth.View, s.confirmDeviceLogin},
+		{"GET /api/v1/cli/login/request", auth.View, s.lookupDeviceRequest},
 	}
 }

@@ -6,14 +6,16 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	valkey "github.com/valkey-io/valkey-go"
@@ -247,6 +249,9 @@ func (s *server) revokeToken(w http.ResponseWriter, r *http.Request) {
 //	device:<sha256(device_code)>       "pending" or "confirmed:<user id>"
 //	device-user:<USER CODE>            sha256(device_code), consumed by the first confirmation
 //	device-poll:<sha256(device_code)>  exists for one poll interval after a poll
+//	device-meta:<sha256(device_code)>  JSON: who asked (address, user agent) and when;
+//	                                   a sign-in without it (started before it
+//	                                   existed) is treated as unknown
 //
 // POST /cli/login and POST /cli/login/token are open routes. They read no
 // cookie and so cannot be made to act with a victim's session from another
@@ -261,6 +266,57 @@ func deviceHash(deviceCode string) string {
 func (s *server) deviceKey(hash string) string     { return s.KeyPrefix + "device:" + hash }
 func (s *server) deviceUserKey(code string) string { return s.KeyPrefix + "device-user:" + code }
 func (s *server) devicePollKey(hash string) string { return s.KeyPrefix + "device-poll:" + hash }
+func (s *server) deviceMetaKey(hash string) string { return s.KeyPrefix + "device-meta:" + hash }
+
+const maxUserAgentLength = 200
+
+// deviceRequestMeta is what the server remembers about who started a sign-in.
+type deviceRequestMeta struct {
+	RequestedFrom string `json:"requested_from"`
+	UserAgent     string `json:"user_agent"`
+	StartedAt     int64  `json:"started_at"`
+}
+
+// cleanUserAgent drops control characters and keeps at most
+// maxUserAgentLength bytes, cut on a character boundary.
+func cleanUserAgent(raw string) string {
+	var b strings.Builder
+	for _, c := range raw {
+		if unicode.IsControl(c) {
+			continue
+		}
+		if b.Len()+utf8.RuneLen(c) > maxUserAgentLength {
+			break
+		}
+		b.WriteRune(c)
+	}
+	return b.String()
+}
+
+func (s *server) newDeviceRequestMeta(r *http.Request) deviceRequestMeta {
+	meta := deviceRequestMeta{UserAgent: cleanUserAgent(r.UserAgent()), StartedAt: s.Now().Unix()}
+	// An address that cannot be read is recorded as empty; the page says "unknown".
+	if addr := clientIP(r, s.TrustedProxies); addr.IsValid() {
+		meta.RequestedFrom = addr.String()
+	}
+	return meta
+}
+
+// readDeviceMeta returns the remembered request of a sign-in; found is false
+// when there is none (unknown, expired, or started before this was recorded).
+func (s *server) readDeviceMeta(ctx context.Context, hash string) (meta deviceRequestMeta, found bool, err error) {
+	raw, err := s.Valkey.Do(ctx, s.Valkey.B().Get().Key(s.deviceMetaKey(hash)).Build()).ToString()
+	if isNil(err) {
+		return meta, false, nil
+	}
+	if err != nil {
+		return meta, false, err
+	}
+	if err := json.Unmarshal([]byte(raw), &meta); err != nil {
+		return deviceRequestMeta{}, false, nil
+	}
+	return meta, true, nil
+}
 
 func validDeviceCode(code string) bool {
 	if len(code) != deviceCodeLength {
@@ -319,6 +375,15 @@ func (s *server) startDeviceLogin(w http.ResponseWriter, r *http.Request) {
 		s.valkeyFailed(w, "store device sign-in", err)
 		return
 	}
+	rawMeta, err := json.Marshal(s.newDeviceRequestMeta(r))
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	if err := s.Valkey.Do(ctx, b.Set().Key(s.deviceMetaKey(hash)).Value(string(rawMeta)).Ex(deviceTTL).Build()).Error(); err != nil {
+		s.valkeyFailed(w, "store device sign-in request", err)
+		return
+	}
 	// A user code that is already in use is replaced by a fresh one.
 	for range 8 {
 		userCode, err := newUserCode()
@@ -334,7 +399,8 @@ func (s *server) startDeviceLogin(w http.ResponseWriter, r *http.Request) {
 			s.valkeyFailed(w, "store device user code", err)
 			return
 		}
-		verifyURL := strings.TrimRight(s.PublicURL, "/") + "/cli/confirm?code=" + url.QueryEscape(userCode)
+		// The link carries no code: the person types the one their own terminal shows.
+		verifyURL := strings.TrimRight(s.PublicURL, "/") + "/cli/confirm"
 		writeJSON(w, http.StatusOK, map[string]any{
 			"device_code": deviceCode, "user_code": userCode, "verify_url": verifyURL,
 			"interval": s.pollSeconds(), "expires_in": int64(deviceTTL / time.Second),
@@ -380,6 +446,16 @@ func (s *server) confirmDeviceLogin(w http.ResponseWriter, r *http.Request) {
 		s.valkeyFailed(w, "read device user code", err)
 		return
 	}
+	// A sign-in with no remembered request (started before it was recorded) is unknown.
+	meta, found, err := s.readDeviceMeta(ctx, hash)
+	if err != nil {
+		s.valkeyFailed(w, "read device sign-in request", err)
+		return
+	}
+	if !found {
+		notFound(w, "device code")
+		return
+	}
 	// XX KEEPTTL: only a still-pending sign-in changes, with its remaining time.
 	err = s.Valkey.Do(ctx, b.Set().Key(s.deviceKey(hash)).Value(confirmedPrefix+idString(principal.UserID)).Xx().Keepttl().Build()).Error()
 	if isNil(err) {
@@ -391,13 +467,59 @@ func (s *server) confirmDeviceLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.recordAudit(r.Context(), s.Pool, r, audit.Event{
-		Action: "cli_login.confirm", TargetType: "user", TargetID: idString(principal.UserID)}); err != nil {
+		Action: "cli_login.confirm", TargetType: "user", TargetID: idString(principal.UserID),
+		Detail: map[string]any{"requested_from": meta.RequestedFrom, "user_agent": meta.UserAgent}}); err != nil {
 		// Do not leave an approval nobody can see in the log.
 		_ = s.Valkey.Do(ctx, b.Del().Key(s.deviceKey(hash)).Build()).Error()
 		s.internalError(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// lookupDeviceRequest tells the person at the confirm page who started the
+// sign-in a code belongs to, so they can tell their own terminal from someone
+// else's. It needs a browser session, counts against the confirm allowance
+// and does not use the code up.
+func (s *server) lookupDeviceRequest(w http.ResponseWriter, r *http.Request) {
+	principal, _ := PrincipalFrom(r.Context())
+	if principal.Via != viaSession {
+		writeError(w, http.StatusForbidden, codeForbidden, "a device sign-in is confirmed from a browser session")
+		return
+	}
+	if !s.allowConfirmAttempt(w, r) {
+		return
+	}
+	userCode, ok := normalizeUserCode(r.URL.Query().Get("user_code"))
+	if !ok {
+		invalid(w, "user_code must be 8 letters and digits")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), valkeyTimeout)
+	defer cancel()
+	hash, err := s.Valkey.Do(ctx, s.Valkey.B().Get().Key(s.deviceUserKey(userCode)).Build()).ToString()
+	if isNil(err) {
+		notFound(w, "device code")
+		return
+	}
+	if err != nil {
+		s.valkeyFailed(w, "read device user code", err)
+		return
+	}
+	meta, found, err := s.readDeviceMeta(ctx, hash)
+	if err != nil {
+		s.valkeyFailed(w, "read device sign-in request", err)
+		return
+	}
+	if !found {
+		notFound(w, "device code")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"requested_from":      meta.RequestedFrom,
+		"user_agent":          meta.UserAgent,
+		"started_seconds_ago": max(s.Now().Unix()-meta.StartedAt, 0),
+	})
 }
 
 const (
