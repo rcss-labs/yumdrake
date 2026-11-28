@@ -1,0 +1,49 @@
+# Set up Slack notifications
+
+Yumdrake posts a short message to a Slack channel when a run asks for approval, is approved or rejected, starts, and finishes. The channel is set per job.
+
+You need the `manage_connections` permission to store the Slack token, and a way to change the job file (a pull request) to choose the channel.
+
+## 1. Create a Slack app and get a bot token
+
+In Slack, create an app, give its bot the permission to post messages (the `chat:write` scope, used through Slack's `chat.postMessage` method), install it in your workspace and copy the **bot token** (it starts with `xoxb-`).
+
+Invite the bot to every channel it should post in. A bot that is not a member of the channel cannot post there.
+
+## 2. Store the token
+
+1. Open **Admin, Slack**.
+2. Paste the **bot token** and save. It is stored encrypted and never shown again. Saving again replaces it.
+3. Enter a **channel** (for example `#deployments`) and use the test button. Yumdrake posts a test message and reports Slack's answer. If Slack refuses, the page shows Slack's error code, such as `channel_not_found` or `not_in_channel`.
+
+If Slack rejects the stored token at any time, the page marks it invalid and nothing is sent until you store a new one.
+
+## 3. Choose the channel in the job
+
+Add `notify` to the job file:
+
+```yaml
+notify:
+  slack: "#deployments"
+```
+
+The value must start with `#`. See the [YAML reference](../yaml-reference.md#job-files). Jobs without `notify` send nothing.
+
+## What is sent
+
+| When | Message |
+| --- | --- |
+| A run waits for approval | Who wants to run what, where, with which versions, and a link to the run. |
+| An approver approves | "Approved by ...". |
+| An approver rejects | "Rejected by ...". |
+| The approval window expires | "The approval request ... expired." |
+| A run starts running | "Started: ... by ...". |
+| A run ends as succeeded, partially succeeded, failed or cancelled, or goes to needs reconciliation | The outcome, how many services were updated, up to ten failures with a short reason, and a link. |
+
+Every sign-in with a local account (the break-glass admin, for example) also sends "Break-glass sign-in: <email> signed in with a local account at <time>" to the channel of every job that can run in a `prod` environment.
+
+Messages never contain env file values, log text or raw error bodies.
+
+## If messages do not arrive
+
+Messages are queued and sent by the orchestrator every `YUMDRAKE_NOTIFY_INTERVAL` (5 seconds). Look at **Admin, System health**: the **Notifications** section shows how many are pending and how many failed in the last day, and the **Connections** section shows whether Slack failed its last attempt and why. The CloudWatch alarm `notification-failures` of the Terraform example fires on the `NotificationFailures` metric. See [Read logs and the System health page](read-logs-and-system-health.md).

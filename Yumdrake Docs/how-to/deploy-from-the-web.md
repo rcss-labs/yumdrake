@@ -1,0 +1,59 @@
+# Deploy from the web
+
+You need the `run` permission for the environment's label (and folder, if the grant is limited to one). Without it you can look at jobs and runs but not plan.
+
+## 1. Open the job
+
+Open **Jobs** and select a job. The **Run** tab is where you choose what to deploy.
+
+## 2. Choose the environment and versions
+
+1. Choose an **environment**. Only environments whose label the job allows are offered.
+2. Pick a version for each group in the version picker. The picker lists tags that every service of the group has in common, newest first, using each service's version rule (see the [YAML reference](../yaml-reference.md#service-files)). The **Versions** page shows what is deployed now in every environment.
+3. To give one service its own version, or to leave some services out, use **Choose services**.
+
+## 3. Plan
+
+Select **Plan this run**. A runner reads ECS, ECR, GitHub and S3, which takes a few seconds, and the run opens in the state `resolving`, then `planned`. Nothing has been changed yet.
+
+Read the plan:
+
+- For each service, the version it moves **from** and **to**, and the previous task definition.
+- For each config file, whether it changes, and for env files which key names were added, removed or changed. Values are never shown.
+- A warning when a file comes from the `dev` fallback branch because the version's branch does not exist (only in `dev` environments).
+- The checks: the service exists, the image exists, each config source and destination can be read, Yumdrake can write, and no freeze applies (the `Frozen` check, with the freeze's reason). A failed check blocks the run.
+
+A planned run that nobody starts expires after one hour. To plan again with the same choices, use **Plan again**.
+
+## 4. Start
+
+Select **Start**. For a `prod` environment the web application asks you to confirm. What happens next depends on the job:
+
+- If the job requires approval for this label, the run waits in `waiting_approval`. An approver must approve it; see [Require approvals](require-approvals.md).
+- If a freeze applies, or another run holds the same ECS services or config files, the run waits in `queued` and says why. See [Concepts](../concepts.md#locks-the-queue-and-capacity).
+- Otherwise it takes its locks, is revalidated against the real environment, and the steps run.
+
+**Discard** removes a plan you do not want. **Cancel** stops a run that is waiting or running.
+
+## 5. Follow the run
+
+The run page updates live. It shows:
+
+- the steps and, for each service, its legs and their states;
+- the console with the log, which you can filter by step, service and level, search, and download (needs `view_logs`);
+- on a failure, **What failed** with the service, the step and the reason.
+
+When the run ends, the buttons change with its state: **Re-run failed** for a run that failed or only partly succeeded, **Restore** to put the services back (see [Restore a previous version](restore-a-previous-version.md)), **Plan again** for a run that was rejected, expired or invalidated.
+
+If a leg ends **unknown**, the run waits for a person. See [Handle a failed or unknown run](handle-a-failed-or-unknown-run.md).
+
+## The other pages
+
+| Page | Shows |
+| --- | --- |
+| Overview | Success rate, median duration and runs per day, what needs attention, and the last run in each environment. |
+| Runs | Every run, filterable by job, environment, state and text. |
+| Queue | Runs waiting or running, which lock blocks which, and the runners. |
+| Approvals | Runs waiting for approval and whether you may decide each. |
+| Versions | What is deployed now, per service and environment. |
+| Inventory | The environments and services Yumdrake read, the active commit, and any rejected commit with its problems. |

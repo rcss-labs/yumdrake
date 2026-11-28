@@ -1,0 +1,74 @@
+# Manage users, groups and permissions
+
+Access in Yumdrake is: **users** belong to **groups**, and **grants** give a group an **action**, optionally limited to a label, an environment or a folder.
+
+You need `manage_access`. Some changes need a global admin, as explained below.
+
+## Actions
+
+| Action | Allows |
+| --- | --- |
+| `view` | Look at everything. Every signed-in user has it. |
+| `view_logs` | Read run logs. |
+| `run` | Plan and start runs, and re-run failed services. |
+| `cancel` | Cancel and discard runs. |
+| `approve` | Approve or reject a plan that waits for approval. |
+| `restore` | Restore a finished run, and check again or reconcile an unknown leg. |
+| `manage_jobs` | Create folders, register and sync jobs. Registering an unprotected branch and moving a job to another folder are for administrators only. |
+| `manage_connections` | AWS accounts, GitHub, inventory source, Slack, System health. |
+| `manage_access` | Users, groups, grants, mappings, freezes, releasing locks. |
+| `view_audit` | Read the audit log. |
+
+`run`, `cancel`, `approve`, `restore` and `view_logs` can be limited. A grant can name **one label** (`dev`, `preprod` or `prod`) or **one environment**, not both, and optionally one **folder**. A scope that is left empty matches everything. `manage_jobs`, `manage_connections`, `manage_access` and `view_audit` cannot be limited.
+
+A group marked **admin** has every action.
+
+## Users
+
+Open **Admin, Users**.
+
+- **Add a user**: name, email (a plain address), password (at least 12 characters), and the sign-in kind:
+  - `local`: a person who signs in with an email and a password.
+  - `service`: a machine account for pipelines. It has no browser, so an admin mints its token (see below).
+- **Disable** a user: all of their sessions end and all of their CLI tokens are revoked. Enabling the user again does not bring the tokens back.
+- **Groups** of a user: add or remove manual memberships. Memberships that come from SSO are shown separately and are replaced at every SSO sign-in.
+
+Users who sign in with SSO appear on their first sign-in.
+
+At least one enabled user must stay in an admin group. A change that would break this is refused.
+
+### Unlock an account
+
+After 5 wrong passwords for one email within 15 minutes, sign-in is blocked for that email. This includes the break-glass admin. An operator clears the counter on the host:
+
+```sh
+docker compose exec -T orchestrator /yumdrake-orchestrator unlock --email admin@example.com
+```
+
+It prints `unlocked` and writes an `auth.unlock` entry to the audit log. See [Operations](../operations.md).
+
+### A token for a service account
+
+A global admin signs in to the browser and, from the user's row, mints a token for a `service` user. The token is shown once. Pipelines use it as `YUMDRAKE_TOKEN`; see [Deploy from the CLI or a pipeline](deploy-from-the-cli-or-a-pipeline.md).
+
+## Groups and grants
+
+Open **Admin, Groups and permissions**.
+
+1. Create a group with a name (up to 100 characters). Only a global admin can create or change an admin group.
+2. Add grants to it: choose an action, and optionally a label or an environment, and a folder.
+3. Add users to the group, or map an identity-provider group to it ([Set up SSO](set-up-sso.md)).
+
+Example: a "Deployers" group with `run` and `view_logs` on label `dev`, and `run`, `view_logs` and `cancel` on label `preprod`. A separate "Approvers" group with `approve` on label `prod`.
+
+## What `manage_access` does not allow
+
+`manage_access` is not admin. Someone who holds it but is not a global admin:
+
+- cannot touch admin groups, their members or their mappings, or the SSO settings;
+- can create or delete a grant, add a user to a group, or map an identity-provider group only for an action and scope they hold themselves. A grant wider than their own is refused;
+- cannot create or delete grants of `manage_access`, `manage_connections` or `view_audit`.
+
+## The audit log
+
+Every change is written to an append-only audit log that never holds passwords, tokens or keys. Read it under **Admin, Audit log** with `view_audit`.
