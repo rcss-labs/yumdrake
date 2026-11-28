@@ -32,6 +32,7 @@ Rules that hold the line:
 - **Approvals need two people.** The approver cannot be the person who started the run, unless that person is a global admin. An approval names the exact plan; if the plan changed, it is refused.
 - **Permissions are checked again at the start.** A queued run fails if the person who started it was disabled or lost the permission before the run took its locks.
 - **Disabling a user** ends their sessions and revokes their tokens.
+- **Open live streams are checked again** every 30 seconds. A stream whose session ended, token was revoked or user was disabled is closed with an `unauthorized` event; losing `view_logs` stops the log lines. A stream lives at most 24 hours, and one user can hold 8 (200 in total).
 
 ## Token rules
 

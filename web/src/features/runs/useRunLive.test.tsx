@@ -249,6 +249,15 @@ describe('useRunLive on an active run', () => {
     expect(result.current.lines.map((l) => l.text)).toEqual(['held', 'also held'])
   }, 15_000)
 
+  it('waits at least 5 seconds before reopening a stream that was refused before any event (a busy server)', async () => {
+    await watchActiveRun(runIds.running)
+    act(() => eventSources.last()!.fail())
+    // The default pause is 2 s; a refused stream must not come back that soon.
+    await new Promise((resolve) => setTimeout(resolve, REOPEN_DELAY_MS + 700))
+    expect(eventSources.all).toHaveLength(1)
+    await waitFor(() => expect(eventSources.all).toHaveLength(2), { timeout: 6000 })
+  }, 15_000)
+
   it('refreshes the approval when the state event says another person decided', async () => {
     const { result } = await watchActiveRun(runIds.waitingApproval)
     expect(result.current.run?.approval?.decision).toBe('')
@@ -345,6 +354,17 @@ describe('useRunLive on an active run', () => {
     expect(result.current.connection).toBe('finished')
     expect(result.current.run?.state).toBe('succeeded')
     expect(result.current.run?.locks).toEqual([])
+  })
+
+  it('treats an unauthorized event as signed out: closes the stream and does not open another', async () => {
+    const { result } = await watchActiveRun(runIds.running)
+    const source = eventSources.last()!
+    act(() => source.open())
+    failNext('GET', `/api/v1/runs/${runIds.running}`, 401, 'unauthorized')
+    act(() => source.emit('unauthorized', { code: 'unauthorized' }))
+    expect(source.closed).toBe(true)
+    await waitFor(() => expect(result.current.error?.status).toBe(401), { timeout: 5000 })
+    expect(eventSources.all).toHaveLength(1)
   })
 
   it('closes the stream when the page goes away', async () => {
