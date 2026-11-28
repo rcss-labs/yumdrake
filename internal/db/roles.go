@@ -149,7 +149,8 @@ func CheckServiceRole(ctx context.Context, pool *pgxpool.Pool, service string) e
 SELECT current_user::text,
        (SELECT rolsuper FROM pg_roles WHERE rolname = current_user),
        pg_has_role(current_user, (SELECT relowner FROM pg_class WHERE oid = 'public.audit_log'::regclass), 'MEMBER'),
-       has_table_privilege(current_user, 'public.api_tokens', 'INSERT'),
+       has_table_privilege(current_user, 'public.api_tokens', 'INSERT')
+         OR has_any_column_privilege(current_user, 'public.api_tokens', 'INSERT'),
        has_table_privilege(current_user, 'public.users', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
          OR has_any_column_privilege(current_user, 'public.users', 'SELECT, INSERT, UPDATE, REFERENCES')`).
 		Scan(&role, &superuser, &ownsAudit, &insertsTokens, &touchesUsers)
