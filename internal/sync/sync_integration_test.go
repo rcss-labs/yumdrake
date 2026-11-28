@@ -1029,3 +1029,7 @@ func TestSyncFailureIsRecorded(t *testing.T) {
 		t.Fatalf("sync_failed events after recovery = %d, want still %d", failures(), want)
 	}
 }
+
+func (f *fakeSource) BranchProtected(context.Context, string, string) (bool, error) {
+	return true, nil
+}

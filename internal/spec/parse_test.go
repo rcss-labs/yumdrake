@@ -236,6 +236,7 @@ func TestParseRejections(t *testing.T) {
 		{"ecs_service bare name", "service-ecs-bare-name", parseServiceProblems, `ecs_service "backend-api"`},
 		{"ecr_repository without host", "service-ecr-no-registry", parseServiceProblems, `ecr_repository "backend-api"`},
 		{"source_env_path two parts", "service-source-two-parts", parseServiceProblems, "example-org/backend-api.env"},
+		{"source_env_path with dot segments", "service-source-dot-segments", parseServiceProblems, "must not contain"},
 		{"env file name with a slash", "service-env-name-slash", parseServiceProblems, `env file name "conf/backend-api.env" must not contain "/"`},
 		{"toml name with a slash", "service-toml-name-slash", parseServiceProblems, `toml name "conf/backend-api.toml" must not contain "/"`},
 		{"destination not s3", "service-destination-not-s3", parseServiceProblems, "s3://"},
@@ -263,6 +264,36 @@ func TestParseRejections(t *testing.T) {
 			}
 			t.Errorf("no problem mentions %q: %v", tt.fragment, problems)
 		})
+	}
+}
+
+func TestSourceEnvPathRefusesDotSegmentsAndEscapes(t *testing.T) {
+	base := string(readFixture(t, "invalid/service-source-two-parts.yaml"))
+	service := func(path string) Problems {
+		text := strings.Replace(base, "example-org/backend-api.env", path, 1)
+		return parseServiceProblems("service.yaml", []byte(text))
+	}
+	refused := map[string]string{
+		"dot-dot":        "org/repo/../x.env",
+		"single dot":     "org/repo/./x.env",
+		"leading dotdot": "org/../repo/x.env",
+		"encoded dots":   "org/repo/%2e%2e/x.env",
+		"backslash":      `org/repo/a\b.env`,
+		"control char":   `"org/repo/a\u0001b.env"`,
+	}
+	for name, path := range refused {
+		t.Run("refuses "+name, func(t *testing.T) {
+			problems := service(path)
+			if len(problems) != 1 || !strings.Contains(problems[0].Message, "must not contain") || problems[0].Line == 0 {
+				t.Fatalf("problems = %v, want one that names the line and says the path must not contain it", problems)
+			}
+		})
+	}
+	// Control: dots inside names are ordinary.
+	for _, path := range []string{"org/repo/a.b/c..d.env", "org/repo/.hidden/x.env"} {
+		if problems := service(path); len(problems) != 0 {
+			t.Errorf("%q: unexpected problems %v", path, problems)
+		}
 	}
 }
 

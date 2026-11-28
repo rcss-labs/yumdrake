@@ -226,6 +226,7 @@ A bare name in `needs`, as in `needs: [config-backends]`, means `scope: step`.
 | `service name "x" must equal the file name "y"` | Rename the file or the `name`. |
 | `ecs_service ... is in account ... but environment ... is account ...` | The ARN belongs to another account than the environment. |
 | `source_env_path "..." is invalid: expected <owner>/<repo>/<path>` | The path needs the owner, the repository and a file path. |
+| `source_env_path "..." is invalid: the path must not contain ...` | Remove `.` or `..` segments, backslashes, percent signs and control characters from the path. |
 | `timeout is only allowed on ecs-deploy steps` | Remove `timeout` from a `copy-config` step. |
 | `needs scope "service" requires the same group` | A service-scoped need links two steps of different groups. |
 | `steps form a dependency cycle` | Remove one of the `needs`. |

@@ -31,6 +31,8 @@ type Source interface {
 	HeadCommit(ctx context.Context, repo, branch string) (string, error)
 	ListFiles(ctx context.Context, repo, commit, dir string) ([]string, error)
 	ReadFile(ctx context.Context, repo, commit, path string) ([]byte, error)
+	// BranchProtected reports whether the branch has branch protection.
+	BranchProtected(ctx context.Context, repo, branch string) (bool, error)
 }
 
 // SourceFor looks up (and decrypts) the connection for a repository owner.
@@ -241,6 +243,20 @@ func (e *Engine) revalidateJobs(ctx context.Context, tx store.DBTX, inventory sp
 		}
 	}
 	return nil
+}
+
+// BranchProtected asks GitHub whether branch of repo is protected. A failure
+// to reach GitHub matches ErrSource.
+func (e *Engine) BranchProtected(ctx context.Context, repo, branch string) (bool, error) {
+	source, err := e.sourceForRepo(ctx, repo)
+	if err != nil {
+		return false, e.sourceError("job source", err, "repo", repo)
+	}
+	protected, err := source.BranchProtected(ctx, repo, branch)
+	if err != nil {
+		return false, e.sourceError("read branch protection", err, "repo", repo, "branch", branch)
+	}
+	return protected, nil
 }
 
 // sourceForRepo resolves the connection for the owner part of "owner/name".
