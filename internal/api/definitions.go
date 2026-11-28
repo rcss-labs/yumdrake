@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/rcss-labs/yumdrake/internal/audit"
+	"github.com/rcss-labs/yumdrake/internal/github"
 	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/store"
 	yumsync "github.com/rcss-labs/yumdrake/internal/sync"
@@ -441,6 +442,9 @@ func (s *server) registerJob(w http.ResponseWriter, r *http.Request) {
 	if !isAdmin(r) {
 		protected, err := s.Engine.BranchProtected(r.Context(), req.Repo, req.Branch)
 		switch {
+		case errors.Is(err, github.ErrNotFound):
+			invalid(w, fmt.Sprintf("branch %s not found in %s", req.Branch, req.Repo))
+			return
 		case errors.Is(err, yumsync.ErrSource) && r.Context().Err() == nil:
 			writeError(w, http.StatusServiceUnavailable, codeUnavailable, "GitHub could not be reached to check the branch protection; try again")
 			return

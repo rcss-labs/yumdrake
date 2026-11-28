@@ -38,7 +38,7 @@ func TestTokenAuthSendsBearer(t *testing.T) {
 	var got http.Header
 	c := newTokenClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got = r.Header.Clone()
-		_, _ = fmt.Fprint(w, `{"sha":"abc123"}`)
+		_, _ = fmt.Fprint(w, `{"commit":{"sha":"abc123"}}`)
 	}))
 	if _, err := c.HeadCommit(context.Background(), "o/r", "main"); err != nil {
 		t.Fatal(err)
@@ -56,10 +56,12 @@ func TestTokenAuthSendsBearer(t *testing.T) {
 
 func TestHeadCommit(t *testing.T) {
 	c := newTokenClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.EscapedPath() != "/repos/o/r/commits/feat/x" {
+		// Only the branches endpoint resolves a real branch; /commits accepts
+		// any ref, so a tag of the same name could stand in for the branch.
+		if r.URL.EscapedPath() != "/repos/o/r/branches/feat/x" {
 			t.Errorf("path = %s", r.URL.EscapedPath())
 		}
-		_, _ = fmt.Fprint(w, `{"sha":"deadbeef"}`)
+		_, _ = fmt.Fprint(w, `{"name":"feat/x","sha":"not-this","commit":{"sha":"deadbeef"}}`)
 	}))
 	sha, err := c.HeadCommit(context.Background(), "o/r", "feat/x")
 	if err != nil || sha != "deadbeef" {
@@ -235,7 +237,7 @@ func TestConditionalRequestReusesCachedResultOn304(t *testing.T) {
 	c := newTokenClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if n.Add(1) == 1 {
 			w.Header().Set("ETag", `"v1"`)
-			_, _ = fmt.Fprint(w, `{"sha":"cafe"}`)
+			_, _ = fmt.Fprint(w, `{"commit":{"sha":"cafe"}}`)
 			return
 		}
 		if r.Header.Get("If-None-Match") != `"v1"` {
@@ -275,7 +277,7 @@ func TestListFilesConditionalRequest(t *testing.T) {
 func TestConcurrentUseIsSafe(t *testing.T) {
 	c := newTokenClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("ETag", `"v1"`)
-		_, _ = fmt.Fprint(w, `{"sha":"cafe"}`)
+		_, _ = fmt.Fprint(w, `{"commit":{"sha":"cafe"}}`)
 	}))
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
@@ -384,7 +386,7 @@ func TestAppAuthSignsJWTAndCachesInstallationToken(t *testing.T) {
 			return
 		}
 		apiAuth.Store(r.Header.Get("Authorization"))
-		_, _ = fmt.Fprint(w, `{"sha":"abc"}`)
+		_, _ = fmt.Fprint(w, `{"commit":{"sha":"abc"}}`)
 	}))
 	defer srv.Close()
 	c, err := New(srv.URL, srv.Client(), Credentials{Method: "app", AppID: 42, InstallationID: 77, PrivateKeyPEM: keyPEM(key)})

@@ -124,17 +124,21 @@ func (c *Client) HeadCommit(ctx context.Context, repo, branch string) (string, e
 	if err != nil {
 		return "", err
 	}
-	body, err := c.get(ctx, rp+"/commits/"+escapeSegments(branch), rp+"/commits")
+	// The branches endpoint answers only for a real branch. /commits/{ref}
+	// accepts any ref, so a tag named like the branch could stand in for it.
+	body, err := c.get(ctx, rp+"/branches/"+escapeSegments(branch), rp+"/branches")
 	if err != nil {
 		return "", err
 	}
 	var resp struct {
-		SHA string `json:"sha"`
+		Commit struct {
+			SHA string `json:"sha"`
+		} `json:"commit"`
 	}
-	if err := json.Unmarshal(body, &resp); err != nil || resp.SHA == "" {
+	if err := json.Unmarshal(body, &resp); err != nil || resp.Commit.SHA == "" {
 		return "", errors.New("github: commit response could not be decoded")
 	}
-	return resp.SHA, nil
+	return resp.Commit.SHA, nil
 }
 
 // BranchExists reports whether branch exists in repo.

@@ -30,6 +30,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/auth"
 	"github.com/rcss-labs/yumdrake/internal/cache"
 	"github.com/rcss-labs/yumdrake/internal/db"
+	"github.com/rcss-labs/yumdrake/internal/github"
 	runengine "github.com/rcss-labs/yumdrake/internal/engine"
 	"github.com/rcss-labs/yumdrake/internal/logs"
 	"github.com/rcss-labs/yumdrake/internal/secrets"
@@ -55,7 +56,8 @@ type fakeSource struct {
 	heads map[string]string
 	err   error
 	// protected holds "repo@branch" -> whether the branch is protected.
-	protected map[string]bool
+	protected     map[string]bool
+	missingBranch string
 }
 
 func (f *fakeSource) put(repo, commit, path string, data []byte) {
@@ -829,8 +831,19 @@ func (f *fakeSource) setProtected(repo, branch string, protected bool) {
 func (f *fakeSource) BranchProtected(_ context.Context, repo, branch string) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.missingBranch == repo+"@"+branch {
+		return false, fmt.Errorf("fake: %w", github.ErrNotFound)
+	}
 	if f.err != nil {
 		return false, f.err
 	}
 	return f.protected[repo+"@"+branch], nil
+}
+
+// setBranchMissing makes BranchProtected answer github.ErrNotFound for the
+// branch; an empty branch clears it.
+func (f *fakeSource) setBranchMissing(repo, branch string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.missingBranch = repo + "@" + branch
 }

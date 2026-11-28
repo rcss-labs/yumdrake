@@ -199,8 +199,11 @@ func TestRequestCountersAndConcurrency(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	if n := srv.Requests(fakegithub.EndpointCommits); n != 8 {
-		t.Errorf("commits requests = %d, want 8", n)
+	if n := srv.Requests(fakegithub.EndpointBranches); n != 8 {
+		t.Errorf("branches requests = %d, want 8 (the head is read from the branch)", n)
+	}
+	if n := srv.Requests(fakegithub.EndpointCommits); n != 0 {
+		t.Errorf("commits requests = %d, want 0", n)
 	}
 	if n := srv.Requests(fakegithub.EndpointContents); n != 8 {
 		t.Errorf("contents requests = %d, want 8", n)

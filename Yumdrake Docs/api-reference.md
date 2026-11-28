@@ -107,7 +107,7 @@ The CLI polls `POST /api/v1/cli/login/token` with `{"device_code": "..."}`, no f
 | `GET /api/v1/jobs` | `view` | `{"jobs": [...]}`, one summary per registered job source. |
 | `POST /api/v1/jobs` | `manage_jobs` | Registers a job file and reads it once. `201` with the job detail. |
 | `GET /api/v1/jobs/{id}` | `view` | The job detail. |
-| `PATCH /api/v1/jobs/{id}` | `manage_jobs` | Moves the job: `{"folder_id": 2}`. |
+| `PATCH /api/v1/jobs/{id}` | `manage_jobs` and administrator | Moves the job: `{"folder_id": 2}`. `403` for a non-administrator. |
 | `POST /api/v1/jobs/{id}/sync` | `manage_jobs` | Reads that job now. |
 | `GET /api/v1/jobs/{id}/versions` | `view` | The image versions each service can be deployed at. |
 | `GET /api/v1/services/{name}` | `view` | A service page: what runs where, recent deployments and config changes. |
@@ -125,7 +125,7 @@ The CLI polls `POST /api/v1/cli/login/token` with `{"device_code": "..."}`, no f
 
 `rejected` is null unless a newer commit was refused.
 
-`POST /api/v1/jobs` takes `{"folder_id": 1, "repo": "example-org/deploy-config", "branch": "main", "path": "jobs/deploy-backend.yaml"}`; `folder_id` and `path` are required. `409` if that file is already registered.
+`POST /api/v1/jobs` takes `{"folder_id": 1, "repo": "example-org/deploy-config", "branch": "main", "path": "jobs/deploy-backend.yaml"}`; `folder_id` and `path` are required. `409` if that file is already registered. For a caller who is not an administrator, `400` if the branch is not protected on GitHub or does not exist, and `503` if GitHub cannot be reached to check; nothing is stored in those cases.
 
 A job summary has `id`, `job_id`, `title`, `folder_id`, `folder`, `repo`, `branch`, `path`, `runnable`, `commit`, `synced_at`, `checked_at`, `problem_count`, `sync_error`, `sync_error_at`, `services` and `approval_labels`. The detail adds `definition` (the last good parsed job, or null), `source` (its YAML), `problems` and `problems_commit`.
 
