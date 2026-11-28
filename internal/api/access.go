@@ -477,7 +477,7 @@ func refuseAdminPowerInUserChange(ctx context.Context, tx pgx.Tx, userID int64, 
 func (s *server) dropConfirmedDeviceSignIns(r *http.Request, userID int64) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 2*valkeyTimeout)
 	defer cancel()
-	want := confirmedPrefix + idString(userID)
+	want := idString(userID)
 	var cursor uint64
 	for {
 		entry, err := s.Valkey.Do(ctx, s.Valkey.B().Scan().Cursor(cursor).Match(s.KeyPrefix+"device:*").Count(200).Build()).AsScanEntry()
@@ -486,7 +486,7 @@ func (s *server) dropConfirmedDeviceSignIns(r *http.Request, userID int64) {
 			return
 		}
 		for _, key := range entry.Elements {
-			if err := dropIfEqualScript.Exec(ctx, s.Valkey, []string{key}, []string{want}).Error(); err != nil && !isNil(err) {
+			if err := dropConfirmedByScript.Exec(ctx, s.Valkey, []string{key}, []string{want}).Error(); err != nil && !isNil(err) {
 				s.Log.Error("drop a device sign-in of a disabled user", "user_id", userID, "error", err.Error())
 			}
 		}
@@ -496,9 +496,15 @@ func (s *server) dropConfirmedDeviceSignIns(r *http.Request, userID int64) {
 	}
 }
 
-// dropIfEqualScript deletes the key only while it still holds the given value.
-var dropIfEqualScript = valkey.NewLuaScript(`
-if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end
+// dropConfirmedByScript deletes the key only while it holds a confirmed device
+// record of the given user id; any other value is left alone.
+var dropConfirmedByScript = valkey.NewLuaScript(`
+local v = redis.call('GET', KEYS[1])
+if not v then return 0 end
+local ok, d = pcall(cjson.decode, v)
+if ok and type(d) == 'table' and d.state == 'confirmed' and d.user_id == tonumber(ARGV[1]) then
+  return redis.call('DEL', KEYS[1])
+end
 return 0`)
 
 func (s *server) deleteUserSessions(r *http.Request, userID int64) bool {
@@ -948,5 +954,6 @@ func (s *server) accessRoutes() []routeDef {
 		{"DELETE /api/v1/tokens/{id}", auth.View, s.revokeToken},
 		// Session principals only: the handler answers 403 to a bearer token.
 		{"POST /api/v1/cli/login/confirm", auth.View, s.confirmDeviceLogin},
+		{"GET /api/v1/cli/login/request", auth.View, s.lookupDeviceRequest},
 	}
 }

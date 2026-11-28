@@ -55,6 +55,7 @@ No response contains a token, a private key, a password or ciphertext, except th
 | `POST /saml/acs` | open | Receives the identity provider's response. |
 | `POST /api/v1/cli/login` | open | Starts a device sign-in for the CLI. |
 | `POST /api/v1/cli/login/token` | open | The CLI polls for the token. |
+| `GET /api/v1/cli/login/request` | `view` | Shows who started the sign-in behind a code (`?user_code=`). Session only; counts against the confirm limit; does not use the code up. |
 | `POST /api/v1/cli/login/confirm` | `view` | A signed-in browser user confirms a code. Session only. |
 
 The open routes that need no sign-in should be rate limited at your proxy.
@@ -74,9 +75,11 @@ Response `200`: the user, as for `GET /api/v1/me`, and the cookie. Errors: `401`
 
 ### Device sign-in
 
-`POST /api/v1/cli/login` returns `{"device_code", "user_code", "verify_url", "interval", "expires_in"}`. `verify_url` is `<public URL>/cli/confirm?code=<user_code>`; `user_code` is 8 letters and digits; both expire after 600 seconds.
+`POST /api/v1/cli/login` returns `{"device_code", "user_code", "verify_url", "interval", "expires_in"}`. `verify_url` is `<public URL>/cli/confirm` and carries no code; the terminal prints `user_code`, which is 8 letters and digits. Both codes expire after 600 seconds. The server remembers the address (read as described under trusted proxies), the user agent (at most 200 characters) and the start time of the request.
 
-A signed-in browser user confirms with `POST /api/v1/cli/login/confirm` and `{"user_code": "ABCD-EFGH"}` (any letter case; spaces and hyphens are ignored). `204`. At most 10 attempts per 10 minutes per session; more are `429`.
+A signed-in browser user first looks up who is asking with `GET /api/v1/cli/login/request?user_code=ABCD-EFGH`: `{"requested_from": "203.0.113.7", "user_agent": "yumdrake/1.2", "started_seconds_ago": 42}` (`requested_from` and `user_agent` are empty strings when unknown; an unknown code is `404`). It is session only and does not use the code up.
+
+The same user then confirms with `POST /api/v1/cli/login/confirm` and `{"user_code": "ABCD-EFGH"}` (any letter case; spaces and hyphens are ignored). `204`. The audit entry `cli_login.confirm` records the requester's address and user agent. Lookups and confirms together are limited to 10 attempts per 10 minutes per session; more are `429`.
 
 The CLI polls `POST /api/v1/cli/login/token` with `{"device_code": "..."}`, no faster than every `interval` seconds (`429` otherwise). While waiting: `{"status": "pending", "interval": 5}`. When confirmed, once: `{"status": "complete", "token": "ymd_...", "token_id": 7, "expires_at": "..."}`. An unknown or expired code is `400` with `error.code` `expired_token`.
 

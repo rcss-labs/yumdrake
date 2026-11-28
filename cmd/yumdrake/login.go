@@ -193,7 +193,7 @@ func deviceSignIn(ctx context.Context, client *cli.Client, stderr io.Writer, e e
 	if err := client.Do(ctx, http.MethodPost, "/api/v1/cli/login", struct{}{}, &start); err != nil {
 		return "", 0, err
 	}
-	_, _ = fmt.Fprintf(stderr, "To sign in, open:\n  %s\nand confirm the code: %s\n", start.VerifyURL, start.UserCode)
+	_, _ = fmt.Fprintf(stderr, "To sign in, open:\n  %s\nand type this code when the page asks for it:\n\n  %s\n\nOnly confirm it if you started this sign-in yourself.\n", start.VerifyURL, start.UserCode)
 	if e.StdoutIsTerminal && !noBrowser && e.OpenBrowser != nil && isWebURL(start.VerifyURL) {
 		// Failing to open a browser is fine: the URL is printed above.
 		_ = e.OpenBrowser(start.VerifyURL)

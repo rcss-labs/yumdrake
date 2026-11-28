@@ -85,6 +85,11 @@ function ConfigEntry({ item }: { item: ConfigItem }) {
           <KeyList label="Added" keys={keys.added} />
           <KeyList label="Removed" keys={keys.removed} />
           <KeyList label="Changed" keys={keys.changed} />
+          {keys.hidden ? (
+            <Note>
+              {keys.hidden} {keys.hidden === 1 ? 'name' : 'names'} not shown because they look like values
+            </Note>
+          ) : null}
         </>
       )}
       {item.not_restored && <Note tone="warning">{item.not_restored}</Note>}

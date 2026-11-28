@@ -10,7 +10,7 @@ Yumdrake can change production: it writes config files and updates ECS services.
 | --- | --- | --- |
 | Password | `local` users and `service` accounts | Passwords are at least 12 characters and stored as argon2id hashes (64 MiB, 3 passes). At most 4 password checks run at once; more get `503`. |
 | SAML 2.0 | People in your identity provider | Responses must be signed with SHA-256 or stronger; SHA-1 is refused. Encrypted assertions are not supported. Only sign-ins started from Yumdrake are accepted. See [Set up SSO](how-to/set-up-sso.md). |
-| Device sign-in for the CLI | People using `yumdrake login` | A short code confirmed in a browser session. A token cannot confirm a code. |
+| Device sign-in for the CLI | People using `yumdrake login` | A short code you type in a browser session. The link carries no code, and the page shows the address and client that started the request before it offers Confirm; confirm only a code your own terminal is showing. A token cannot confirm a code. |
 | Token | The CLI and pipelines | `Authorization: Bearer ymd_...`. |
 
 Sessions use the cookie `yumdrake_session` (`Secure`, `HttpOnly`, `SameSite=Lax`), end after 8 hours idle and at most 24 hours, and are stored in Valkey. A request with a session cookie that changes state must come from `YUMDRAKE_PUBLIC_URL` (an `Origin` check), which blocks cross-site requests. The public URL must be `https://`, except for `localhost`.

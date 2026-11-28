@@ -4,14 +4,18 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/rcss-labs/yumdrake/internal/session"
 	"github.com/rcss-labs/yumdrake/internal/store"
 )
 
@@ -189,13 +193,176 @@ func (h *harness) confirmDevice(sessionID, userCode string) *httptest.ResponseRe
 
 var userCodePattern = regexp.MustCompile(`^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{8}$`)
 
-func TestDeviceLoginVerifyURLOpensConfirmPage(t *testing.T) {
+// The link carries no code: whoever opens it must type the code their own
+// terminal shows, so a link sent by someone else confirms nothing.
+func TestDeviceSignInLinkCarriesNoCode(t *testing.T) {
 	h := newDeviceHarness(t)
 	start := h.startDeviceLogin()
-	want := publicURL + "/cli/confirm?code=" + url.QueryEscape(start["user_code"].(string))
-	if got, _ := start["verify_url"].(string); got != want {
-		t.Errorf("verify_url = %q, want %q (the page the web application serves)", got, want)
+	want := publicURL + "/cli/confirm"
+	got, _ := start["verify_url"].(string)
+	if got != want {
+		t.Errorf("verify_url = %q, want %q (the page the web application serves, with no query)", got, want)
 	}
+	if strings.Contains(got, start["user_code"].(string)) || strings.Contains(got, "?") {
+		t.Errorf("verify_url carries a code or a query")
+	}
+	// The terminal still gets the code to print.
+	if !userCodePattern.MatchString(start["user_code"].(string)) {
+		t.Errorf("the answer lacks a usable user_code")
+	}
+}
+
+// requestFrom sends a request as if it came from remote, with extra headers.
+func (h *harness) requestFrom(r sent, remote string, header map[string]string) *httptest.ResponseRecorder {
+	h.t.Helper()
+	req := httptest.NewRequest(r.method, r.path, nil)
+	req.RemoteAddr = remote
+	for k, v := range header {
+		req.Header.Set(k, v)
+	}
+	if r.sessionID != "" {
+		req.AddCookie(&http.Cookie{Name: session.CookieName, Value: r.sessionID})
+	}
+	if r.bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+r.bearer)
+	}
+	rec := httptest.NewRecorder()
+	h.handler.ServeHTTP(rec, req)
+	return rec
+}
+
+func (h *harness) lookupDevice(sessionID, userCode string) *httptest.ResponseRecorder {
+	h.t.Helper()
+	return h.send(sent{method: "GET", path: "/api/v1/cli/login/request?user_code=" + url.QueryEscape(userCode), sessionID: sessionID})
+}
+
+// The page shows who is asking before it offers Confirm: the address and the
+// client of whoever started the sign-in, read through a trusted proxy.
+func TestDeviceRequestShowsWhoIsAsking(t *testing.T) {
+	h := newDeviceHarness(t)
+	h.rebuild(func(d *Deps) { d.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")} })
+	user := h.newUser("lookupuser")
+	sessionID := h.newSession(user.ID)
+
+	// Started through the trusted proxy; the control character and the length are cut.
+	rec := h.requestFrom(sent{method: "POST", path: "/api/v1/cli/login"}, "10.0.0.1:5000", map[string]string{
+		"X-Forwarded-For": "203.0.113.7",
+		"User-Agent":      "yumdrake/1.2 \x07‮" + strings.Repeat("x", 400),
+	})
+	h.expect(rec, http.StatusOK, "")
+	userCode := decodeObject(t, rec)["user_code"].(string)
+
+	rec = h.lookupDevice(sessionID, strings.ToLower(userCode))
+	h.expect(rec, http.StatusOK, "")
+	got := decodeObject(t, rec)
+	if got["requested_from"] != "203.0.113.7" {
+		t.Errorf("requested_from = %v, want 203.0.113.7", got["requested_from"])
+	}
+	agent, _ := got["user_agent"].(string)
+	if !strings.HasPrefix(agent, "yumdrake/1.2 ") || strings.ContainsRune(agent, 7) || strings.ContainsRune(agent, 0x202e) || len(agent) > 200 {
+		t.Errorf("user_agent = %q, want it cleaned and at most 200 characters", agent)
+	}
+	if secs, ok := got["started_seconds_ago"].(float64); !ok || secs < 0 || secs > 5 {
+		t.Errorf("started_seconds_ago = %v, want a small number", got["started_seconds_ago"])
+	}
+
+	// Without the proxy's say-so the forwarded header is not believed.
+	rec = h.requestFrom(sent{method: "POST", path: "/api/v1/cli/login"}, "192.0.2.9:5000", map[string]string{"X-Forwarded-For": "203.0.113.7"})
+	h.expect(rec, http.StatusOK, "")
+	rec = h.lookupDevice(sessionID, decodeObject(t, rec)["user_code"].(string))
+	h.expect(rec, http.StatusOK, "")
+	if got := decodeObject(t, rec)["requested_from"]; got != "192.0.2.9" {
+		t.Errorf("requested_from = %v, want the peer 192.0.2.9", got)
+	}
+
+	// An unknown code is 404; a malformed one 400.
+	h.expect(h.lookupDevice(sessionID, "AAAAAAAA"), http.StatusNotFound, "not_found")
+	h.expect(h.lookupDevice(sessionID, "no"), http.StatusBadRequest, "invalid")
+}
+
+// The lookup is for a browser session, shares the confirm allowance, and does
+// not use the code up.
+func TestDeviceRequestLookupNeedsASessionAndIsRateLimited(t *testing.T) {
+	h := newDeviceHarness(t)
+	user := h.newUser("lookuplimit")
+	sessionID := h.newSession(user.ID)
+	bearer, _ := h.newToken(user.ID)
+	start := h.startDeviceLogin()
+	userCode, deviceCode := start["user_code"].(string), start["device_code"].(string)
+
+	h.expect(h.send(sent{method: "GET", path: "/api/v1/cli/login/request?user_code=" + userCode, bearer: bearer}), http.StatusForbidden, "forbidden")
+
+	// Five lookups and four wrong confirms use up nine of ten.
+	for range 5 {
+		h.expect(h.lookupDevice(sessionID, userCode), http.StatusOK, "")
+	}
+	for range 4 {
+		h.expect(h.confirmDevice(sessionID, "AAAAAAAA"), http.StatusNotFound, "not_found")
+	}
+	// The tenth attempt is allowed; the eleventh, lookup or confirm, is not.
+	h.expect(h.lookupDevice(sessionID, userCode), http.StatusOK, "")
+	rec := h.lookupDevice(sessionID, userCode)
+	h.expect(rec, http.StatusTooManyRequests, "too_many_requests")
+	if rec.Header().Get("Retry-After") == "" {
+		t.Errorf("a 429 without Retry-After")
+	}
+	h.expect(h.confirmDevice(sessionID, userCode), http.StatusTooManyRequests, "too_many_requests")
+
+	// The lookups did not consume the code: another session confirms it.
+	other := h.newSession(user.ID)
+	h.expect(h.confirmDevice(other, userCode), http.StatusNoContent, "")
+	time.Sleep(350 * time.Millisecond)
+	h.expect(h.pollDevice(deviceCode), http.StatusOK, "")
+}
+
+// A device state written in the old shape (before requests were remembered) is
+// unknown: no lookup, no confirm, and a poll answers expired.
+func TestOldShapeDeviceStateIsRefused(t *testing.T) {
+	h := newDeviceHarness(t)
+	user := h.newUser("oldshape")
+	sessionID := h.newSession(user.ID)
+	s := &server{Deps: h.deps}
+	overwrite := func(start map[string]any, value string) {
+		t.Helper()
+		key := s.deviceKey(deviceHash(start["device_code"].(string)))
+		if err := h.valkey.Do(context.Background(), h.valkey.B().Set().Key(key).Value(value).Keepttl().Build()).Error(); err != nil {
+			t.Fatalf("overwrite device state: %v", err)
+		}
+	}
+
+	pending := h.startDeviceLogin()
+	overwrite(pending, "pending")
+	h.expect(h.lookupDevice(sessionID, pending["user_code"].(string)), http.StatusNotFound, "not_found")
+	h.expect(h.confirmDevice(sessionID, pending["user_code"].(string)), http.StatusNotFound, "not_found")
+
+	confirmed := h.startDeviceLogin()
+	overwrite(confirmed, "confirmed:"+strconv.FormatInt(user.ID, 10))
+	h.expect(h.pollDevice(confirmed["device_code"].(string)), http.StatusBadRequest, "expired_token")
+}
+
+// The confirm entry in the audit log says where the request came from.
+func TestConfirmAuditRecordsTheRequester(t *testing.T) {
+	h := newDeviceHarness(t)
+	user := h.newUser("auditrequester")
+	sessionID := h.newSession(user.ID)
+	rec := h.requestFrom(sent{method: "POST", path: "/api/v1/cli/login"}, "198.51.100.4:4000", map[string]string{"User-Agent": "yumdrake/9.9"})
+	h.expect(rec, http.StatusOK, "")
+	h.expect(h.confirmDevice(sessionID, decodeObject(t, rec)["user_code"].(string)), http.StatusNoContent, "")
+
+	for _, e := range h.auditEntries() {
+		if e.Action != "cli_login.confirm" {
+			continue
+		}
+		var detail map[string]any
+		if err := json.Unmarshal(e.Detail, &detail); err != nil {
+			t.Fatalf("audit detail: %v", err)
+		}
+		if detail["requested_from"] != "198.51.100.4" || detail["user_agent"] != "yumdrake/9.9" {
+			t.Errorf("audit detail = %v, want the requester's address and user agent", detail)
+		}
+		return
+	}
+	t.Fatalf("no cli_login.confirm audit entry")
 }
 
 func TestDeviceLoginHappyPath(t *testing.T) {
@@ -269,7 +436,10 @@ func TestDeviceCodeYieldsTokenOnce(t *testing.T) {
 	for range readers {
 		go func() {
 			state, err := readDeviceState(context.Background(), h.valkey, key)
-			results <- err == nil && strings.HasPrefix(state, confirmedPrefix)
+			var record struct {
+				State string `json:"state"`
+			}
+			results <- err == nil && json.Unmarshal([]byte(state), &record) == nil && record.State == "confirmed"
 		}()
 	}
 	sawConfirmed := 0

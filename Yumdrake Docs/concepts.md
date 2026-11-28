@@ -63,7 +63,7 @@ A leg is `pending`, `queued`, `claimed`, `running`, `succeeded`, `failed`, `skip
 The plan (also called the manifest) pins what a run will do:
 
 - For each service: the image tag, the image **digest** at planning time, the ECS service, and the **previous** task definition and version.
-- For each config file: where it comes from, where it goes, its checksum and size, whether it changes, and for env files which **key names** are added, removed or changed. Values are never shown or stored in the plan.
+- For each config file: where it comes from, where it goes, its checksum and size, whether it changes, and for env files which **key names** are added, removed or changed. Values are never shown or stored in the plan. A name that looks like a value (a very long name, or a long mixed-case name with digits and no underscore) is counted, not shown.
 - The **checks** that were made: that the service exists, that the image exists, that each config source can be read, that each destination can be read, that Yumdrake can write, and that no [freeze](#freezes) applies (the check is named `Frozen`).
 
 The plan has an ID. When someone approves or starts it, they act on that exact plan: if the run is planned again in the meantime, the approval is refused with "The plan changed. Reload and review it again." Just before the steps run, the revalidate leg compares the real environment with the plan, and the run ends `invalidated` if it moved.
