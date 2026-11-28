@@ -1,0 +1,121 @@
+# Security
+
+This page describes how Yumdrake protects what it holds and what it can do, and what you must do to keep it that way. To report a vulnerability, see [Reporting a vulnerability](#reporting-a-vulnerability).
+
+Yumdrake can change production: it writes config files and updates ECS services. Treat access to it, and to the host or the cluster it runs on, as access to your environments.
+
+## Sign-in methods
+
+| Method | Who | Notes |
+| --- | --- | --- |
+| Password | `local` users and `service` accounts | Passwords are at least 12 characters and stored as argon2id hashes (64 MiB, 3 passes). At most 4 password checks run at once; more get `503`. |
+| SAML 2.0 | People in your identity provider | Responses must be signed with SHA-256 or stronger; SHA-1 is refused. Encrypted assertions are not supported. Only sign-ins started from Yumdrake are accepted. See [Set up SSO](how-to/set-up-sso.md). |
+| Device sign-in for the CLI | People using `yumdrake login` | A short code confirmed in a browser session. A token cannot confirm a code. |
+| Token | The CLI and pipelines | `Authorization: Bearer ymd_...`. |
+
+Sessions use the cookie `yumdrake_session` (`Secure`, `HttpOnly`, `SameSite=Lax`), end after 8 hours idle and at most 24 hours, and are stored in Valkey. A request with a session cookie that changes state must come from `YUMDRAKE_PUBLIC_URL` (an `Origin` check), which blocks cross-site requests. The public URL must be `https://`, except for `localhost`.
+
+**Brute force.** After 5 failed sign-ins for one email within 15 minutes, that email is locked until the window passes (`429` with `Retry-After`). The lock is per email, not per client, so an operator can clear it with `yumdrake-orchestrator unlock`. Yumdrake has no per-client limit: rate limit `POST /api/v1/auth/login`, `POST /api/v1/cli/login`, `POST /api/v1/cli/login/token`, `GET /api/v1/auth/saml/start` and `POST /saml/acs` at your proxy or load balancer. Failed sign-ins of accounts that exist are audited; attempts with made-up addresses are only logged, because anyone can create unlimited entries that way.
+
+## The break-glass account
+
+Keep one local admin created with `create-admin`, with a strong password from your secret store, even when everyone else uses SSO. It is how you get in when the identity provider is down or misconfigured. Use it rarely. Every sign-in with a local account writes a warning line (`break-glass sign-in`) to the orchestrator's log, besides the audit entry, and sends a Slack message ("Break-glass sign-in: <email> signed in with a local account") to the channel of every job that can run in a `prod` environment, so local sign-ins get noticed. A failure to announce never stops the sign-in. Because anyone can lock it by sending wrong passwords, keep access to the host so you can run `unlock`.
+
+## Permissions
+
+Everyone who signs in can view. Everything else is an action granted to a group, optionally limited by label, environment or folder. A group marked admin has all of them. See [Manage users, groups and permissions](how-to/manage-users-groups-and-permissions.md).
+
+Rules that hold the line:
+
+- **`manage_access` is not admin.** Only a global admin can touch admin groups, their members and mappings, or the SSO settings. A holder of `manage_access` can hand out only what they hold themselves, and cannot grant `manage_access`, `manage_connections`, `manage_jobs` or `view_audit`. Creating an account is admin-only, and a non-admin can disable or enable a user only when every group the user is in holds no more than they do.
+- **At least one enabled admin** must remain.
+- **Approvals need two people.** The approver cannot be the person who started the run, unless that person is a global admin. An approval names the exact plan; if the plan changed, it is refused.
+- **Permissions are checked again at the start.** A queued run fails if the person who started it was disabled or lost the permission before the run took its locks.
+- **Disabling a user** ends their sessions and revokes their tokens.
+
+## Token rules
+
+- Tokens look like `ymd_...`, are shown once and are stored only as a SHA-256 hash.
+- They expire: 90 days by default, at most 365. They can be revoked.
+- A token carries its owner's permissions and nothing more.
+- Creating and revoking tokens needs a browser session, so **a token cannot renew itself or mint another**. A token can revoke only itself.
+- A SAML user's token works only while that user's last SSO sign-in is at most `YUMDRAKE_TOKEN_SSO_MAX_AGE` old (168 hours by default). Group memberships from the identity provider are refreshed only at sign-in, so this bounds how long a person removed there keeps access through a token.
+- A token of a `service` account is minted by a global admin, who is recorded in the audit log with the token's id and name, never its value.
+- The CLI stores its token in a file with mode 0600 and refuses a file that others can read. Send tokens only over HTTPS; the CLI refuses plain `http://` to remote hosts.
+
+## Credential separation
+
+An AWS account is connected with **two** credentials, and they are kept apart on purpose:
+
+- The **discovery** credential is read-only (list ECS, read ECR). The **orchestrator** uses it.
+- The **deployment** credential can register task definitions, update services and write config files. Only the **runner** uses it.
+
+The orchestrator can store a deployment credential when an admin enters it, but it never decrypts or uses it. This is enforced in code (a test fails the build if the orchestrator's code opens a deployment secret) and, in `kms` mode, by AWS: the key policy lets only the runner's role decrypt the `aws-deploy` purpose. A compromised orchestrator therefore cannot deploy to AWS by itself.
+
+Rules to keep this true:
+
+- Give the orchestrator and the runners **different** AWS identities. With Compose, use two IAM users, one allowed to assume only discovery roles and one only deployment roles. Never give both the same user.
+- Prefer **roles** (with an external ID) over access keys for the account connections. Then Yumdrake stores no long-lived AWS secret.
+- Scope the deployment role to the clusters, services, repositories, buckets, task definition families and `iam:PassRole` targets that Yumdrake needs. The Terraform example in `deploy/terraform/example/target-account` is written this way.
+
+## Encryption and KMS purposes
+
+Stored secrets are encrypted before they reach the database: GitHub tokens and App keys, AWS access keys, the Slack token and the SAML keys. Config copies and archived logs are encrypted when they are written to a directory.
+
+There are two modes (`YUMDRAKE_SECRETS_MODE`):
+
+- `local`: AES-256-GCM with the key `YUMDRAKE_LOCAL_SECRET_KEY`. Simple, and what the Compose setup uses. Losing the key loses the data, and the key is on the same host.
+- `kms`: AWS KMS with `YUMDRAKE_KMS_KEY_ID`. Every encryption carries the encryption context `{"purpose": <name>}`, so IAM and the key policy decide who can decrypt which purpose.
+
+| Purpose | Holds | Decrypted by |
+| --- | --- | --- |
+| `aws-discovery` | Discovery access keys | Orchestrator |
+| `aws-deploy` | Deployment access keys | **Runner only** |
+| `github-connection` | GitHub tokens and App private keys | Orchestrator and runner |
+| `slack` | The Slack bot token | Orchestrator |
+| `saml-sp-key` | The SAML signing key | Orchestrator |
+| `saml-relay-key` | The key that seals SAML sign-in state | Orchestrator |
+| `artifact` | Config copies stored in a directory | Runner |
+| `log-archive` | Archived logs stored in a directory | Orchestrator |
+
+The first six are what the Terraform example lists. The last two exist only when you store copies or archives in a directory; the example uses S3 buckets instead (config copies with the `config_copies` KMS key, logs with S3-managed keys).
+
+In `kms` mode, the orchestrator's `kms:Decrypt` grant must carry a condition on `kms:EncryptionContext:purpose` that **excludes** `aws-deploy`. The orchestrator may `kms:Encrypt` that purpose, but only the runner's grant may decrypt it. The example's `kms.tf` and `iam.tf` do this.
+
+Env file **values** are never stored in a plan, a log or the audit log. Plans show key names only. The copy of a config file kept for restore is encrypted and deleted after 30 days.
+
+Two public encryption keys exist in the repository, for the demo and for the development stack. Both services refuse them unless `YUMDRAKE_ENV=dev`, and the orchestrator refuses `dev` unless the public URL is on `localhost` or `127.0.0.1`. Never use their values.
+
+## The audit log
+
+Every change is written to an append-only log: sign-ins and failures, token creation and revocation, user, group, grant and mapping changes, connections, freezes, Slack and SSO changes, inventory and job changes, and every run action (create, start, cancel, approve, reject, restore, reconcile, check again, release locks). It never contains passwords, tokens, keys or secret values. Read it under **Admin, Audit log** with `view_audit`, or with `GET /api/v1/admin/audit`. The log is never pruned.
+
+## What data leaves the system
+
+Yumdrake makes calls only to the services you connect, and sends no telemetry.
+
+| To | What | Why |
+| --- | --- | --- |
+| GitHub (`api.github.com`, or your `YUMDRAKE_GITHUB_API_URL`) | Read requests for the inventory, jobs and env files, with your token | Reading your YAML and config |
+| AWS (STS, ECS, ECR, S3, KMS) | The API calls of discovery and deployment | Planning and deploying |
+| Slack (`slack.com/api`) | Short messages: job title, environment, versions, who, the outcome, failed service names with a short reason, and a link to the run | Notifications, only if you set it up and a job names a channel |
+| Your identity provider | A SAML sign-in request, from the user's browser | SSO, only if you set it up |
+| Let's Encrypt | Certificate requests from Caddy | The Compose HTTPS front |
+
+Messages to Slack never contain env file values, log text or raw error bodies, and are escaped so a job title cannot ping a channel.
+
+## Hardening the host
+
+- The Compose services run with a read-only root file system, all Linux capabilities dropped (Caddy keeps only `NET_BIND_SERVICE`), `no-new-privileges`, and resource limits. PostgreSQL and Valkey are never published.
+- Valkey's password is visible in its container's process list. Anyone who can use the Docker socket on the host has full access to Yumdrake. Restrict it.
+- Keep `.env` at mode 600, out of Git, and out of backups that others can read. Backups hold password hashes and encrypted secrets.
+- On ECS, keep the load balancer internal and limit `client_cidr_blocks`. Never use `0.0.0.0/0`.
+- Pin image tags. Never run `latest`.
+
+## Reporting a vulnerability
+
+Please do not open a public issue for a security problem. Use GitHub's private vulnerability reporting for `rcss-labs/yumdrake`: open the repository's **Security** tab and choose **Report a vulnerability**, or go to <https://github.com/rcss-labs/yumdrake/security/advisories/new>.
+
+Include what you found, how to reproduce it, the version you ran, and what an attacker could do with it. Do not include real credentials. We will acknowledge the report and keep you informed while we work on a fix. Please give us a reasonable time to release a fix before you disclose the problem publicly.
+
+The version of this policy at the root of the repository is [SECURITY.md](../SECURITY.md).

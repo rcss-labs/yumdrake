@@ -1,0 +1,61 @@
+# Yumdrake documentation
+
+Yumdrake is a YAML-driven deployment tool for Amazon ECS. This folder is the full documentation: how it works, how to install and run it, and how to use it from the web and the command line.
+
+## Start here
+
+| Page | What it covers |
+| --- | --- |
+| [Introduction](introduction.md) | What Yumdrake is, who it is for, and the model: environments, services, jobs, runs, steps and legs. |
+| [Quick start](quick-start.md) | Try the demo with one command, or go from nothing to a first real deployment with Docker Compose. |
+| [Concepts](concepts.md) | How runs behave: plans, approvals, freezes, locks, the queue, unknown outcomes, restore and config files. |
+
+## Set it up
+
+| Page | What it covers |
+| --- | --- |
+| [Installation](installation.md) | The Docker Compose setup for one host and the Terraform example for ECS. |
+| [Configuration](configuration.md) | Every environment variable of the orchestrator and the runner. |
+| [YAML reference](yaml-reference.md) | `environments.yaml`, service files and job files, field by field. |
+
+## Do things
+
+| How-to | What it covers |
+| --- | --- |
+| [Connect an AWS account](how-to/connect-an-aws-account.md) | Give Yumdrake a discovery credential and a deployment credential. |
+| [Connect GitHub](how-to/connect-github.md) | Token or GitHub App, the inventory source and job files. |
+| [Set up SSO and group mappings](how-to/set-up-sso.md) | SAML sign-in and mapping identity-provider groups to Yumdrake groups. |
+| [Manage users, groups and permissions](how-to/manage-users-groups-and-permissions.md) | Local users, service accounts, groups and grants. |
+| [Set up Slack notifications](how-to/set-up-slack-notifications.md) | A bot token and a channel per job. |
+| [Require approvals](how-to/require-approvals.md) | Make a label need a second person. |
+| [Freeze an environment](how-to/freeze-an-environment.md) | Stop deployments to a label or an environment for a while. |
+| [Deploy from the web](how-to/deploy-from-the-web.md) | Plan, review and start a run in the browser. |
+| [Deploy from the CLI or a pipeline](how-to/deploy-from-the-cli-or-a-pipeline.md) | Tokens, exit codes and `-o json`. |
+| [Handle a failed or unknown run](how-to/handle-a-failed-or-unknown-run.md) | Check again, reconcile, re-run, release locks. |
+| [Restore a previous version](how-to/restore-a-previous-version.md) | Put a run's services back as they were. |
+| [Read logs and the System health page](how-to/read-logs-and-system-health.md) | Where to look when something is wrong. |
+| [Rotate secrets and tokens](how-to/rotate-secrets-and-tokens.md) | Tokens, passwords, AWS credentials and the encryption key. |
+
+## Reference
+
+| Page | What it covers |
+| --- | --- |
+| [CLI reference](cli-reference.md) | Every `yumdrake` command, flag and exit code. |
+| [API reference](api-reference.md) | Every HTTP route with its permission, request and response. |
+
+## Operate it
+
+| Page | What it covers |
+| --- | --- |
+| [Operations](operations.md) | Health, metrics and alarms, logs, backup and restore, upgrades, scaling. |
+| [Security](security.md) | The security model and how to report a vulnerability. |
+| [Troubleshooting](troubleshooting.md) | Symptoms, causes and fixes. |
+| [FAQ](faq.md) | Short answers to common questions. |
+
+## Contribute
+
+| Page | What it covers |
+| --- | --- |
+| [Contributing](contributing.md) | Development setup, `make` targets, test layers, CI and conventions. |
+
+Yumdrake is free software under the GNU Affero General Public License v3.0 only.

@@ -1,0 +1,53 @@
+# Handle a failed or unknown run
+
+Find the run under **Runs**, or with `yumdrake runs list --state failed --state needs_reconciliation`. Open it and read **What failed**: it names the service, the step, and the reason.
+
+## The run is `failed` or `partially_succeeded`
+
+Some or all services did not update. The reasons are on the run page, and `yumdrake runs show RUN` prints each failure in full. The log of the failing service is in the console; filter by service and level `error`.
+
+Typical causes and what to do (the exact wording on the run page varies):
+
+| Reason | What to do |
+| --- | --- |
+| Health checks failed, or the rollout was not stable | The new version does not start or fails its health checks. Fix the image; ECS has already rolled the service back. |
+| The task definition cannot be registered | The deployment role lacks a permission, for example `iam:PassRole` for the task role. Fix the role. |
+| A config file could not be written | The deployment role cannot write the destination bucket, or the bucket's KMS key is not allowed. |
+| "the person who started the run no longer has permission" | The requester lost the `run` permission, or was disabled, before the run took its locks. |
+
+When the cause is fixed:
+
+- **Re-run failed** (web), or `yumdrake runs rerun-failed RUN --yes --watch`, plans a new run for the services that failed, were skipped or were cancelled, at the versions they had. It needs `run`.
+- **Restore** puts the services that did change back as they were. See [Restore a previous version](restore-a-previous-version.md).
+
+## The run is `invalidated`, `rejected` or `expired`
+
+Nothing was changed. `invalidated` means the environment moved between the plan and the start (someone else deployed, or a config file changed), so the plan no longer holds. **Plan again** and review the new plan.
+
+## The run is `needs_reconciliation`
+
+A leg ended `unknown`: Yumdrake cannot tell whether its change happened. For example, a write to S3 returned no answer, or a runner died in the middle of a step. **The run keeps its locks** so nobody else touches those resources while the state is uncertain, and the run waits for a person with the `restore` permission.
+
+The run page shows each unknown leg with **what was intended** and **why it is unknown**. For each one:
+
+1. **Look at the service.** In ECS, see which task definition revision the service uses and whether the rollout finished; in S3, see whether the file has the new content.
+2. **Check again**, if you are not sure: the leg is queued once more, and a runner asks AWS what the world looks like now and settles the leg as `succeeded`, `failed` or, still in doubt, `unknown` again. From the CLI: `yumdrake runs check-again RUN --leg ID`.
+3. **Reconcile**: record what really happened, **Mark succeeded** or **Mark failed**. From the CLI: `yumdrake runs reconcile RUN --leg ID --outcome succeeded` (or `failed`). The text output of `yumdrake runs show RUN` does not print leg ids; get them with `yumdrake runs show RUN -o json | jq '.summary.failures[] | {leg_id, service, state}'`.
+
+Reconciling never resumes the run. Services that depended on the unknown leg stay skipped. When no leg is unknown any more and all legs are settled, the run ends as `succeeded`, `partially_succeeded` or `failed`, and its locks are released. Then use **Re-run failed** for what was skipped.
+
+### Release the locks without reconciling
+
+If you cannot or will not reconcile, a **global admin** can **Release locks**. The run then fails, with the reason "locks released by <name> without reconciliation", and the resources are free again. Use it only when you have looked at the services yourself: nothing checks them for you. It is refused while a leg is still being checked again. The API route is `POST /api/v1/admin/runs/{id}/release-locks`.
+
+## A run seems stuck
+
+| Where it waits | Why |
+| --- | --- |
+| `resolving` for a long time | No runner is available. Check **Admin, System health** and the Queue page. |
+| `queued`, wait reason `frozen: ...` | A [freeze](freeze-an-environment.md) applies. |
+| `queued`, another run named as blocking | Another run holds the same ECS service or config destination. |
+| `queued` or `running`, "waiting for capacity in <environment>" | The per-environment or per-account limit is reached. |
+| `running` but no log lines | The step is waiting for the rollout, up to 15 minutes by default. |
+
+See [Troubleshooting](../troubleshooting.md) for more.

@@ -1,0 +1,119 @@
+# Contributing
+
+Yumdrake is free software under the GNU Affero General Public License v3.0 only. By contributing you agree that your contribution is licensed under the same terms. Do not submit code you do not have the right to license that way.
+
+## What is where
+
+| Path | Holds |
+| --- | --- |
+| `cmd/orchestrator`, `cmd/runner` | The two services. |
+| `cmd/yumdrake` | The CLI. |
+| `cmd/yumdrake-demo` | The helper that seeds the demo. |
+| `internal/` | The code: `api`, `engine`, `store`, `spec`, `steps`, `runner`, `config`, and more. |
+| `web/` | The React and TypeScript web application, built with Vite. |
+| `deploy/` | Dockerfiles, the Compose setup and the Terraform example. |
+| `schemas/` | JSON Schemas for editors. |
+| `test/` | Test helpers and the end-to-end tests. |
+| `scripts/` | The smoke, Compose, demo and Floci scripts. |
+
+## Set up
+
+You need:
+
+- Go (the version in `go.mod`).
+- Docker with Compose v2.24 or newer.
+- Node 26 or newer and npm, for the web application.
+- `golangci-lint` v2 (CI uses v2.15.0).
+- Terraform, only for `make tf-check`.
+
+```sh
+git clone https://github.com/rcss-labs/yumdrake.git
+cd yumdrake
+make web-install     # once per clone
+make dev-up          # PostgreSQL, Valkey and Floci, waits until healthy
+make build           # bin/yumdrake, bin/yumdrake-orchestrator, bin/yumdrake-runner
+```
+
+`make dev-up` publishes PostgreSQL on `localhost:5432` (database, user and password `yumdrake`), Valkey on `localhost:6379` and Floci, a local AWS emulator for STS, IAM, ECR, ECS, S3 and KMS, on `localhost:4577`. `make dev-down` stops them and deletes their volumes.
+
+Run the services against them:
+
+```sh
+export YUMDRAKE_DATABASE_URL='postgres://yumdrake:yumdrake@localhost:5432/yumdrake?sslmode=disable'
+export YUMDRAKE_VALKEY_ADDR=localhost:6379
+export YUMDRAKE_LOCAL_SECRET_KEY="$(openssl rand -base64 32)"   # keep it the same between runs
+export YUMDRAKE_PUBLIC_URL=http://localhost:8080
+
+bin/yumdrake-orchestrator   # serves on :8080 and applies migrations
+bin/yumdrake-runner         # health endpoint on 127.0.0.1:8081
+```
+
+To work on the web application, run the orchestrator on 8080 and `npm --prefix web run dev`. The dev server proxies `/api` and `/saml` to it. Sign-in from `http://localhost:5173` answers 403 unless the orchestrator has `YUMDRAKE_PUBLIC_URL=http://localhost:5173`, because writes are checked against the public URL.
+
+### Fake steps
+
+`YUMDRAKE_ENV=dev YUMDRAKE_FAKE_STEPS=true bin/yumdrake-runner` makes `copy-config` and `ecs-deploy` pretend. Resolving and revalidating stay real, so a run still needs AWS access (Floci works), a GitHub connection and an artifact setting. The version you choose decides how a fake `ecs-deploy` ends: a version containing `fail` fails, `unknown` ends unknown, `slow` takes 30 seconds, anything else succeeds after about two seconds. An environment whose name contains `stale` fails revalidation.
+
+## `make` targets
+
+Run `make help` for the list.
+
+| Target | Does |
+| --- | --- |
+| `build` | Builds the web application, embeds it, and builds the three binaries into `bin/`. |
+| `cli-dist` | Cross-compiles the CLI into `dist/` with checksums. |
+| `lint` | `gofmt`, `go vet` and `golangci-lint`. |
+| `test` | Unit tests with the race detector. |
+| `dev-up`, `dev-down` | Start and stop local PostgreSQL, Valkey and Floci. |
+| `test-integration` | Integration tests against the local services. |
+| `test-floci` | Integration and Floci tests (needs Docker for ECS and ECR). |
+| `floci-clean` | Removes the `floci-aws-*` containers the development Floci created. |
+| `test-e2e` | End-to-end tests: an in-process orchestrator and runners, fake steps and a fake GitHub. |
+| `images` | Builds the two images, tagged `:dev`. |
+| `smoke` | Builds and starts the Compose `app` profile and checks it is healthy. |
+| `compose-check` | Runs the production Compose setup for real: sign-in, restart, the HTTPS front. |
+| `demo`, `demo-down`, `demo-check` | The demo, and a script that exercises it end to end. |
+| `tf-check` | `terraform fmt -check` and `terraform validate` of the example. Never plans or applies; needs no credentials. |
+| `web-install`, `web-lint`, `web-test`, `web-build`, `web-e2e` | The web application: install, lint and type-check, unit tests, production build, browser test. |
+
+## Tests
+
+| Layer | Command | What it covers |
+| --- | --- | --- |
+| Unit | `make test` | Pure logic with no services. |
+| Integration | `make dev-up`, then `make test-integration` | Code against real PostgreSQL and Valkey (build tag `integration`). |
+| Floci | `make dev-up`, then `make test-floci` | Real AWS client calls against Floci (build tag `floci`). The helpers in `test/awstest` seed accounts, roles, buckets, images and services, and offer a proxy that records calls and injects failures. Floci keeps its state in memory: restart it for a clean slate. |
+| End to end | `make test-e2e` | An in-process orchestrator and runners with fake steps and a fake GitHub (build tag `e2e`). With `YUMDRAKE_TEST_AWS_ENDPOINT` set in the environment it also runs the Floci planning tests. |
+| Web unit | `make web-test` | Components and hooks with Vitest. |
+| Browser | `make web-e2e` | Playwright in Chromium against the real orchestrator binary. Install the browser once with `(cd web && npx playwright install chromium)`. |
+| System | `make smoke`, `make compose-check`, `make demo-check` | The images, the Compose setup and the demo, for real. They need Docker. |
+
+Write a test first for a bug fix or a change in behaviour, watch it fail for the right reason, and then make it pass. Test what a person or a caller can observe, not how the code is arranged. A refactor that existing tests already cover needs no new test.
+
+## CI
+
+The GitHub Actions workflow `.github/workflows/ci.yml` runs on every pull request and every push to `main`:
+
+| Job | Runs |
+| --- | --- |
+| `lint` | `make lint` |
+| `test` | `make test` and `make cli-dist` |
+| `integration` | `make test-integration` and `make test-e2e` |
+| `floci` | `make test-floci` and `make test-e2e` with Floci |
+| `smoke` | `make smoke` |
+| `terraform` | `make tf-check` |
+| `web` | `make web-install web-lint web-test web-build`, then `make web-e2e` |
+| `system` | `make compose-check demo-check` |
+
+The release workflow `.github/workflows/release.yml` builds and publishes the two images to `ghcr.io` for `linux/amd64` and `linux/arm64` when a tag starting with `v` is pushed. It builds no CLI archives; `make cli-dist` does.
+
+## Commits and pull requests
+
+- Use conventional commits: `feat:`, `fix:`, `chore:`, `docs:`, `refactor:`, with an optional scope, for example `fix(terraform): ...`.
+- Say **why** in the message body, not only what changed.
+- Keep a pull request to one subject. Describe what changed and how you checked it, and name any check you could not run.
+- Open the pull request against `main`. Do not commit secrets, `.env` files or Terraform state.
+- Run `make lint` and the tests that cover your change before you push. For Terraform changes, run `terraform fmt` and `make tf-check`. Plans and applies are never part of a change here.
+- Keep documentation in step with the code: if you add a setting, a route, a command or a YAML field, update [Configuration](configuration.md), the [API reference](api-reference.md), the [CLI reference](cli-reference.md) or the [YAML reference](yaml-reference.md) in the same pull request.
+
+Names are descriptive, and comments explain only what is not obvious from the code.

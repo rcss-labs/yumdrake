@@ -20,3 +20,6 @@ terraform.tfvars
 # Backups hold password hashes and encrypted secrets; keep them outside the checkout.
 /deploy/compose/*.dump
 /deploy/compose/yumdrake-*.tar.gz
+
+# Local documentation, kept on disk only
+/docs/

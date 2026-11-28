@@ -1,0 +1,123 @@
+# Quick start
+
+Two ways to start: run the bundled demo to see Yumdrake work in a few minutes, or set it up for real on one host with Docker Compose.
+
+## Try the demo
+
+The demo runs the real deployment steps against a local AWS emulator (Floci) that it starts itself. Nothing real is touched, and the demo refuses to run anywhere except on `localhost`.
+
+You need Docker with Compose v2.24 or newer and a clone of the repository.
+
+```sh
+git clone https://github.com/rcss-labs/yumdrake.git
+cd yumdrake
+make demo
+```
+
+The first build takes a few minutes. When it finishes, open <http://localhost:18280> and sign in as one of these:
+
+| Person | Email | Password | May |
+| --- | --- | --- | --- |
+| Admin | `admin@demo.yumdrake.test` | `demo-admin-password` | Everything |
+| Deployer | `deployer@demo.yumdrake.test` | `demo-deployer-password` | Plan, run, cancel and restore in `dev` and `qa`, approve `prod`, read logs |
+| Viewer | `viewer@demo.yumdrake.test` | `demo-viewer-password` | Look only |
+
+The demo has three environments (`dev` and `qa` in one AWS account, `prod` in another), three services (`web`, `api`, `worker`) and three jobs. In the local AWS every service runs version 1.4.1. Images for 1.4.2 exist, and so does a 1.4.3 of `api` whose container exits at once, so you can watch both a deployment that succeeds and one that fails.
+
+### A first deployment
+
+1. Open the job "Deploy the whole platform" from **Jobs**.
+2. Choose an environment such as `dev`, pick version 1.4.2 in the version picker, and select **Plan this run**.
+3. Read the plan: the version change of each service, the config changes (key names only) and the checks.
+4. Select **Start**.
+
+To see a failure, use **Choose services** and set `api` to 1.4.3. The run ends partly succeeded, "What failed" names the `api` and its exit code, and **Restore** puts the other services back.
+
+### The same thing from the command line
+
+```sh
+make build                      # builds bin/yumdrake (needs Node once: make web-install)
+export YUMDRAKE_SERVER=http://localhost:18280
+bin/yumdrake login
+bin/yumdrake run deploy-all --env dev --set all=1.4.2 --watch
+```
+
+`yumdrake login` prints a short code and opens your browser so you can confirm it. See the [CLI reference](cli-reference.md).
+
+### Stop the demo
+
+```sh
+make demo-down    # stops it and deletes its data
+```
+
+## Set it up for real with Docker Compose
+
+This takes you from nothing to a first deployment on one host that has only Docker. [Installation](installation.md) has the full detail.
+
+You need a DNS name pointing at the host, ports 80 and 443 reachable, Docker with Compose v2.24 or newer, and `openssl`.
+
+### 1. Get the files
+
+```sh
+git clone --branch <release-tag> https://github.com/rcss-labs/yumdrake.git
+cd yumdrake/deploy/compose
+```
+
+Use the release tag you want to run, for example `v1.0.0`. The images are published to `ghcr.io/rcss-labs` for each version tag.
+
+### 2. Fill in `.env`
+
+```sh
+cp .env.example .env
+chmod 600 .env
+```
+
+Replace every `<placeholder>`. Generate the secrets like this:
+
+```sh
+openssl rand -hex 24      # YUMDRAKE_DATABASE_PASSWORD, and again for YUMDRAKE_VALKEY_PASSWORD
+openssl rand -base64 32   # YUMDRAKE_LOCAL_SECRET_KEY
+```
+
+Set `YUMDRAKE_VERSION` to the release tag, `YUMDRAKE_PUBLIC_HOST` to the DNS name, and `YUMDRAKE_PUBLIC_URL` to `https://` plus the same name. Keep a copy of `YUMDRAKE_LOCAL_SECRET_KEY` outside the host: without it, stored connections and archives cannot be read.
+
+### 3. Start
+
+```sh
+docker compose up -d --wait
+docker compose ps
+```
+
+Every service should be `healthy`. Caddy fetches a certificate on first start, which can take a minute.
+
+### 4. Create the first admin
+
+```sh
+read -rp "Email: " ADMIN_EMAIL
+read -rp "Name: " ADMIN_NAME
+read -rs -p "Password: " ADMIN_PASSWORD; echo
+printf '%s\n' "$ADMIN_PASSWORD" | docker compose exec -T orchestrator \
+  /yumdrake-orchestrator create-admin --email "$ADMIN_EMAIL" --name "$ADMIN_NAME"
+unset ADMIN_PASSWORD
+```
+
+The password must be at least 12 characters. The command prints `created`.
+
+### 5. Connect AWS, GitHub and your YAML
+
+Sign in at your public URL, then open **Admin**:
+
+1. **AWS accounts**: connect each account that holds ECS services. See [Connect an AWS account](how-to/connect-an-aws-account.md).
+2. **GitHub**: add a token or a GitHub App for the owner of your config repositories. See [Connect GitHub](how-to/connect-github.md).
+3. **Git sources**: set the inventory source (repository, branch and path of the folder that holds `environments.yaml` and `services/`). See the [YAML reference](yaml-reference.md).
+4. On the **Jobs** page, create a folder and register a job file.
+
+Check your YAML before you push it:
+
+```sh
+yumdrake validate ./inventory --job ./jobs/deploy-backend.yaml
+```
+
+### 6. Deploy
+
+Open the job, choose an environment and versions, plan, read the plan and start. [Deploy from the web](how-to/deploy-from-the-web.md) walks through it.
