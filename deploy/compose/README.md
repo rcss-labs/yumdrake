@@ -143,7 +143,8 @@ stream through unbuffered.
 
 ## Upgrade, backup, restore
 
-See [../../docs/operations.md](../../docs/operations.md). In short: change
+See [Operations](../../Yumdrake%20Docs/operations.md#upgrades) in the documentation, and
+[Installation](../../Yumdrake%20Docs/installation.md#docker-compose) for the whole setup. In short: change
 `YUMDRAKE_VERSION`, then
 `docker compose pull --ignore-buildable && docker compose up -d --build`. The
 `--build` is needed with the HTTPS front: Caddy is built locally
