@@ -27,7 +27,7 @@ A planned run that nobody starts expires after one hour. To plan again with the 
 
 ## 4. Start
 
-Select **Start**. For a `prod` environment the web application asks you to confirm. What happens next depends on the job:
+Select **Start**. Only the person who planned a run can start it, admins included; anyone else sees who can, and plans their own. For a `prod` environment the web application asks you to confirm. What happens next depends on the job:
 
 - If the job requires approval for this label, the run waits in `waiting_approval`. An approver must approve it; see [Require approvals](require-approvals.md).
 - If a freeze applies, or another run holds the same ECS services or config files, the run waits in `queued` and says why. See [Concepts](../concepts.md#locks-the-queue-and-capacity).
