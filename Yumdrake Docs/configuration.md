@@ -72,7 +72,7 @@ In `kms` mode the same data is encrypted by `YUMDRAKE_KMS_KEY_ID` using the defa
 | `YUMDRAKE_ARTIFACT_DIR` | empty | One of two | Absolute path of a directory for config copies, encrypted. Compose uses it. |
 | `YUMDRAKE_ARTIFACT_KMS_KEY_ID` | empty | No | KMS key id, ARN or alias used to encrypt copies in the bucket instead of S3-managed keys. |
 | `YUMDRAKE_RUNNER_CONCURRENCY` | `8` | No | How many legs one runner executes at once. |
-| `YUMDRAKE_LEASE` | `30s` | No | How long a claimed leg belongs to a runner without a heartbeat. After that another runner may take it, at most 5 times; then the leg becomes `unknown`. |
+| `YUMDRAKE_LEASE` | `30s` | No | How long a claimed leg belongs to a runner without a heartbeat. A leg is taken over at most 4 times; when its lease runs out a fifth time, the leg becomes `unknown`. |
 | `YUMDRAKE_HEARTBEAT` | `10s` | No | How often the runner renews its leases. Must be shorter than `YUMDRAKE_LEASE`. |
 | `YUMDRAKE_RUNNER_POLL` | `2s` | No | How often the runner looks for queued legs when no wake-up arrived. |
 | `YUMDRAKE_ROLLOUT_POLL` | `5s` | No | How often `ecs-deploy` checks a service's rollout. |
@@ -115,6 +115,23 @@ The Compose file also sets `YUMDRAKE_SECRETS_MODE=local`, `YUMDRAKE_LOG_ARCHIVE_
 | `YUMDRAKE_TEST_VALKEY_ADDR` | Integration tests | Same format as `YUMDRAKE_VALKEY_ADDR`. |
 | `YUMDRAKE_TEST_AWS_ENDPOINT` | Floci tests | URL of Floci, `http://localhost:4577` by default. |
 | `YUMDRAKE_E2E_SHOTS_DIR` | Browser test | A directory to keep the test's screenshots in. |
+| `YUMDRAKE_SHOTS_DIR` | Browser test | A directory for the runs and visibility screenshots, at two widths. They are written only when it is set. |
+| `YUMDRAKE_E2E_AWS_ENDPOINT` | Browser test | URL of the Floci stack that the AWS pages of the browser test use. Empty by default; CI sets `http://localhost:4577`, and the test refuses to start in CI without it. |
+
+## Demo variables
+
+These are read by the demo's helper (`cmd/yumdrake-demo`) and by `deploy/compose/compose.demo.yaml`. See `deploy/compose/README.md`, "Try the demo".
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `YUMDRAKE_DEMO_LISTEN` | `:9000` | Address the demo's fake GitHub listens on. Not published by Compose. |
+| `YUMDRAKE_DEMO_DATA` | `/demo/platform` | Directory with the sample inventory and jobs. |
+| `YUMDRAKE_DEMO_ORCHESTRATOR_URL` | none (required) | Where the orchestrator answers, for example `http://orchestrator:8080`. Compose sets it. |
+| `YUMDRAKE_DEMO_AWS_ENDPOINT` | none (required) | Where the local AWS (Floci) answers, for example `http://floci:4566`. Compose sets it. |
+| `YUMDRAKE_DEMO_FLOCI_PORT` | `18566` | Loopback host port that Floci is published on. Compose only. |
+| `YUMDRAKE_DEMO_REGISTRY_NAME` | `floci-aws-demo-ecr-registry` | Container name of the registry that Floci starts for images. Compose only. |
+| `YUMDRAKE_DEMO_REGISTRY_PORT_FROM` | `5300` | First port of the registry's range. Compose only. |
+| `YUMDRAKE_DEMO_REGISTRY_PORT_TO` | `5399` | Last port of the registry's range. Compose only. |
 
 ## CLI variables
 

@@ -15,7 +15,7 @@ Without either, the answer is `401`. A request that carries a session cookie and
 
 ### Permissions
 
-Every route names a permission. `view` is held by everyone signed in. For run routes the table says `view`, and the real check (`run`, `cancel`, `approve`, `restore`) is made against the run's label, environment and folder; a failure is `403`. Global admins pass every check. See [Manage users, groups and permissions](how-to/manage-users-groups-and-permissions.md).
+Every route names a permission. `view` is held by everyone signed in. For run routes the table names the action (`run`, `cancel`, `approve` or `restore`), and that permission is checked against the run's label, environment and folder; a failure is `403`. Global admins pass every check. See [Manage users, groups and permissions](how-to/manage-users-groups-and-permissions.md).
 
 ### Errors
 
@@ -87,11 +87,11 @@ The CLI polls `POST /api/v1/cli/login/token` with `{"device_code": "..."}`, no f
 | `GET /api/v1/tokens` | `view` | Your own tokens: `{"tokens": [{"id", "name", "created_at", "last_used_at", "expires_at"}]}`. Revoked tokens are not listed. |
 | `POST /api/v1/tokens` | `view`, session only | Creates a token. |
 | `DELETE /api/v1/tokens/{id}` | `view` | Revokes one of your tokens. `204`. |
-| `POST /api/v1/admin/users/{id}/tokens` | `manage_access` | Mints a token for a `service` user. |
+| `POST /api/v1/admin/users/{id}/tokens` | Global admin, session only | Mints a token for a `service` user. |
 
 `POST /api/v1/tokens` takes `{"name": "ci", "ttl_days": 90}`. The name is required and at most 100 characters. `ttl_days` is 0 (the default, 90 days) to 365. `201`, with the token fields and `"plaintext": "ymd_..."`, which is shown only here. A request made with a token answers `403` "Sign in with your browser to manage tokens". A token may revoke only itself.
 
-`POST /api/v1/admin/users/{id}/tokens` has the same body and answer, from a browser session. It answers `422` unless the user is an enabled `service` user. It is audited with the token's id and name, never its value.
+`POST /api/v1/admin/users/{id}/tokens` has the same body and answer. It needs a global admin (`manage_access` alone is not enough) and a browser session. It answers `422` unless the user is an enabled `service` user. It is audited with the token's id and name, never its value.
 
 ## Inventory, folders and jobs
 
@@ -314,7 +314,7 @@ The settings are `{"enabled", "idp_metadata_xml", "entity_id", "entity_id_defaul
 
 ### Users, groups, grants and mappings
 
-All need `manage_access`.
+The routes in this section need `manage_access`, except `GET /api/v1/admin/audit`, which needs `view_audit`.
 
 | Method and path | Does |
 | --- | --- |

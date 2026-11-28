@@ -12,10 +12,10 @@ The examples on this page are the test fixtures in `internal/spec/testdata/valid
 
 ## Rules for every file
 
-- The first two keys are `apiVersion: yumdrake/v1` and `kind`, which is `Environments`, `Service` or `Job`. Both are required.
+- `apiVersion: yumdrake/v1` and `kind` must both be present, in any position in the file. `kind` is `Environments`, `Service` or `Job`.
 - A file is at most 1 MiB, holds exactly one YAML document, is nested at most 32 levels deep, and does not use YAML aliases.
 - Keys that are not listed here are errors, and so are duplicate keys. Misspelled fields are never ignored.
-- Service files must end in `.yaml`. A `services/*.yml` file is reported as ignored.
+- Service files must end in `.yaml`. A file under `services/` that is not a valid Service is a problem, not ignored: `yumdrake validate` exits 1 and sync rejects the commit. A `services/*.yml` file is reported as a problem for the same reason.
 - Names (environments, services, jobs, steps, groups) use lower-case letters, digits and hyphens, start with a letter or digit, and have at most 63 characters.
 - Durations are written like `15m` or `24h` and must be greater than zero.
 
