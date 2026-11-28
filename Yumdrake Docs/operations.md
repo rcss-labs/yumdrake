@@ -1,0 +1,178 @@
+# Operations
+
+How to run, watch, upgrade, back up and repair a Yumdrake installation. Commands for Docker Compose are run in `deploy/compose`; see [Installation](installation.md) for the first setup. The ECS setup is described in [Installation](installation.md#terraform-example-on-ecs).
+
+## Orchestrator and runner commands
+
+Both binaries are the entrypoint of their images, so with Compose you run them through `docker compose exec`.
+
+| Command | Does |
+| --- | --- |
+| `yumdrake-orchestrator` | With no subcommand, starts the service. |
+| `yumdrake-orchestrator version` | Prints the build version. |
+| `yumdrake-orchestrator healthcheck` | Runs a health check against the service's own address (`YUMDRAKE_HTTP_ADDR`). Used by the container health check. |
+| `yumdrake-orchestrator create-admin --email E --name N` | Creates a local user in the admin group `Administrators`. The password is read from standard input and must be at least 12 characters. Prints `created`. |
+| `yumdrake-orchestrator unlock --email E` | Clears the failed sign-in counter of one email. Prints `unlocked` and writes an `auth.unlock` audit entry. The email is matched ignoring case and spaces. |
+| `yumdrake-runner` | With no subcommand, starts the service. |
+| `yumdrake-runner version` | Prints the build version. |
+| `yumdrake-runner healthcheck` | Health check against `YUMDRAKE_HEALTH_ADDR`. |
+
+`create-admin` and `unlock` use the orchestrator's own environment (database and secrets). Exit codes: `0` success, `1` failure (for example the email already exists, or no user has it), `2` usage error.
+
+```sh
+printf '%s\n' "$PASSWORD" | docker compose exec -T orchestrator \
+  /yumdrake-orchestrator create-admin --email admin@example.com --name Admin
+docker compose exec -T orchestrator /yumdrake-orchestrator unlock --email admin@example.com
+```
+
+Anyone can keep an account locked by sending 5 wrong passwords within 15 minutes, and that includes the break-glass admin. `unlock` is the remedy. Take the password from your secret store rather than typing it into the shell, so it stays out of shell history.
+
+## Health endpoints
+
+Both services serve:
+
+- `GET /healthz`: liveness. Always `200` with `{"status":"ok"}`. Runs no checks.
+- `GET /readyz`: readiness. Runs the `postgres` and `valkey` checks, each with a 2-second timeout, and answers `200` with status `ok`, or `503` with status `unavailable`. The body lists each check as `ok` or `failed`. The orchestrator's body also reports the notification queue.
+
+The orchestrator serves them on `YUMDRAKE_HTTP_ADDR` (`:8080`), the runner on `YUMDRAKE_HEALTH_ADDR` (`127.0.0.1:8081`). Point your load balancer's health check at the orchestrator's `/readyz`.
+
+A runner that is up but cannot reach the database or Valkey fails readiness. A Valkey outage does not stop deployments (the engine's sweep timer alone moves runs), but sign-in with a password does stop: it answers `503`, while CLI tokens keep working.
+
+## Monitoring and metrics
+
+With `YUMDRAKE_METRICS=emf` the orchestrator writes CloudWatch **embedded metric format** lines to standard output once a minute, in the namespace `Yumdrake`. On ECS with the `awslogs` driver, CloudWatch turns them into metrics. Anywhere else, ship standard output to something that understands the format, or leave metrics off. `YUMDRAKE_METRICS_DIMENSIONS` adds the same dimensions to every metric.
+
+| Metric | Unit | Meaning |
+| --- | --- | --- |
+| `QueueDepth` | Count | Legs waiting for a runner. Runner scaling follows it. |
+| `OldestQueuedLegAge` | Seconds | How long the oldest queued leg has waited. |
+| `ActiveRunners` | Count | Runners seen within `YUMDRAKE_RUNNER_GONE_AFTER`. |
+| `ExpiredLeases` | Count | Leases that ran out in the last window. |
+| `RunsFinished` | Count | Runs that finished in the window. |
+| `RunsFailed` | Count | Of those, runs that ended `failed` or `partially_succeeded`. |
+| `RunDuration` | Seconds | One sample per finished run that has a start time. |
+| `SyncAge` | Seconds | Age of the oldest "last check" among the inventory and the job sources that have been checked. Absent when none has. |
+| `LogPersistenceFailures` | Count | Log batches that could not be stored. |
+| `NotificationFailures` | Count | Notifications given up on. |
+| `NotificationsPending` | Count | Notifications waiting to be sent. |
+
+The **System health** page shows the same facts without CloudWatch; see [Read logs and the System health page](how-to/read-logs-and-system-health.md).
+
+## Alarms
+
+The Terraform example creates four CloudWatch alarms on the `Yumdrake` namespace, each over 5 one-minute periods, sent to your SNS topic. Missing data counts as breaching, because it means the orchestrator is not emitting.
+
+| Alarm | Fires when | Why it matters |
+| --- | --- | --- |
+| `oldest-queued-leg-age` | `OldestQueuedLegAge` is above `oldest_queued_leg_age_alarm_seconds` (300 by default) | Runners are missing, stuck or too few. |
+| `active-runners` | `ActiveRunners` is below 1 | Nothing can be deployed. |
+| `log-persistence-failures` | `LogPersistenceFailures` is above 0 | Run logs are being lost. |
+| `notification-failures` | `NotificationFailures` is above 0 | Slack messages are not arriving. |
+
+Consider adding alarms on `ExpiredLeases` (runners dying mid-step) and `SyncAge` (GitHub unreachable or credentials expired).
+
+## Logs and retention
+
+- **Service logs** go to standard output. Compose keeps them in Docker's log driver; on ECS they go to CloudWatch Logs, kept `cloudwatch_log_retention_days` (90 by default).
+- **Run logs** are stored in PostgreSQL, and moved to an encrypted archive once a leg has been settled for `YUMDRAKE_LOG_ARCHIVE_AFTER` (1 hour), checked every `YUMDRAKE_LOG_ARCHIVE_INTERVAL` (1 minute). The archive is a directory (`YUMDRAKE_LOG_ARCHIVE_DIR`, the `log-archive` volume with Compose) or an S3 bucket (`YUMDRAKE_LOG_BUCKET`, on ECS). You can set only one of them. Archived logs are still served by the API and the web application.
+- **Retention.** There is no setting that expires run logs. In PostgreSQL, and in a log archive directory, they are kept until you remove them. On S3, the bucket's lifecycle rule expires them: `log_archive_retention_days` in the Terraform example (365 by default). There is no `YUMDRAKE_LOG_ARCHIVE_RETENTION` variable.
+- **Config copies** are deleted after 30 days, in the runner's artifact directory and in the S3 bucket (a lifecycle rule in the Terraform example).
+- **The audit log** is append-only and is not pruned.
+
+## Backup and restore
+
+What holds state:
+
+- The `postgres-data` database: runs, plans, settings, users, connections (their secrets are encrypted), audit log, and run logs that are not yet archived.
+- The `artifacts` volume: config copies, encrypted, deleted after 30 days.
+- The `log-archive` volume: archived logs, encrypted.
+- `YUMDRAKE_LOCAL_SECRET_KEY`. **Keep it in a separate safe place: without it the encrypted data cannot be read.**
+
+The `valkey-data` volume holds only caches, sessions and wake-up signals. It needs no backup; after losing it, people sign in again.
+
+On ECS, RDS takes automated backups with point-in-time recovery (`database_backup_retention_days`), and the S3 buckets are versioned.
+
+### Back up (Compose)
+
+The dump holds password hashes, encrypted connection secrets and personal data. Write backups to a private directory outside the checkout.
+
+```sh
+BACKUP_DIR=/var/backups/yumdrake
+(umask 077 && mkdir -p "$BACKUP_DIR")
+docker compose exec -T postgres pg_dump -U yumdrake -Fc yumdrake > "$BACKUP_DIR/yumdrake-db.dump"
+for v in artifacts log-archive; do
+  docker run --rm -v "yumdrake-compose_$v:/v:ro" -v "$BACKUP_DIR:/b" alpine:3.22.2 \
+    tar -czf "/b/yumdrake-$v.tar.gz" -C /v .
+done
+```
+
+### Restore (Compose)
+
+Into a stopped application and an empty database. Use the same `YUMDRAKE_LOCAL_SECRET_KEY` that was in use when the backup was taken.
+
+```sh
+docker compose stop orchestrator runner
+docker compose exec -T postgres psql -U yumdrake -d postgres \
+  -c 'DROP DATABASE yumdrake' -c 'CREATE DATABASE yumdrake'
+docker compose exec -T postgres pg_restore -U yumdrake -d yumdrake --no-owner < "$BACKUP_DIR/yumdrake-db.dump"
+for v in artifacts log-archive; do
+  docker run --rm -v "yumdrake-compose_$v:/v" -v "$BACKUP_DIR:/b" alpine:3.22.2 \
+    sh -c "find /v -mindepth 1 -delete && tar -xzf /b/yumdrake-$v.tar.gz -C /v && chown -R 65532:65532 /v"
+done
+docker compose up -d
+```
+
+Test a restore on a spare host before you need it.
+
+## Upgrades
+
+1. Read the release notes. Do not skip a release whose notes mention a breaking migration: upgrade through each one in order.
+2. [Back up](#backup-and-restore) first.
+3. Check out (or download) the new release tag, so the Compose files match the release. Change `YUMDRAKE_VERSION` in `.env` to the new tag, then:
+
+   ```sh
+   docker compose pull --ignore-buildable && docker compose up -d --build
+   ```
+
+   `--build` is needed: Caddy is built locally from `deploy/compose/caddy` and tagged `yumdrake-caddy:local`; it is not published, so a plain `docker compose pull` would try to fetch that name from a registry. `--ignore-buildable` leaves it out. If the images are in a private ghcr.io package, run `docker login ghcr.io` first.
+
+On ECS, change `image_version` and apply your Terraform in your deployment system.
+
+The orchestrator applies the schema migrations once, when it starts (`YUMDRAKE_MIGRATE_ON_START`, bounded by `YUMDRAKE_MIGRATE_TIMEOUT`). The runners start only after the orchestrator is healthy, and a runner also waits (up to `YUMDRAKE_STARTUP_TIMEOUT`) for the schema version it needs. Migrations are meant to be backward compatible across one release, so runners of the old version that are still draining during the switch keep working.
+
+A run in flight while the services are replaced is not lost. The leg is taken over by another runner (up to 5 times). If the new runner cannot tell whether the interrupted change happened, the leg becomes `unknown` and the run waits in `needs_reconciliation` for a person; see [Handle a failed or unknown run](how-to/handle-a-failed-or-unknown-run.md). To avoid that, upgrade when no run is active.
+
+### PostgreSQL major upgrades
+
+A new PostgreSQL major version cannot start on the data directory of the old one. The Compose file pins `postgres:19.0-alpine3.24`; a change of major version needs a **dump and restore**:
+
+1. Stop the application: `docker compose stop orchestrator runner`.
+2. Dump with the old version, as in [Back up](#back-up-compose): `pg_dump -Fc`.
+3. Stop PostgreSQL and delete its volume (`docker volume rm yumdrake-compose_postgres-data`). Only this one.
+4. Change the image tag in `compose.yaml` and start PostgreSQL: `docker compose up -d postgres`.
+5. Create the database and restore as in [Restore](#restore-compose), then `docker compose up -d`.
+
+Keep the dump until you are sure the new database is right. On RDS, use RDS's own major version upgrade, and set `database_engine_version` and `database_parameter_group_family` together in the Terraform example. The same applies to Valkey, whose data can be thrown away: change the image and `docker compose up -d valkey`.
+
+## Restarts and reboots
+
+All services restart with the host (`restart: unless-stopped`). Data lives on named volumes, so `docker compose down` followed by `up -d` keeps runs, logs, config copies and settings. **Never use `down -v`**: it deletes the volumes.
+
+## Scaling runners
+
+A runner executes up to `YUMDRAKE_RUNNER_CONCURRENCY` legs at once (8 by default). More throughput comes from more runners or higher concurrency.
+
+- **Compose:** set `YUMDRAKE_RUNNER_REPLICAS` in `.env` and run `docker compose up -d`. The default is 2.
+- **ECS:** the runner service scales on `QueueDepth` between `runner_min_count` and `runner_max_count`, aiming at `runner_queue_depth_target` queued legs per runner.
+
+Keep **two or more** runners so that one can take over the work of another that stops. All runners must share one `YUMDRAKE_VALKEY_KEY_PREFIX` with the orchestrator, and the same `artifacts` volume (or the same S3 bucket), because the runner that executes a leg reads the config copies made by the one that planned it.
+
+Cap the load on the targets rather than the runners: `YUMDRAKE_LIMIT_PER_ENVIRONMENT` (10) and `YUMDRAKE_LIMIT_PER_ACCOUNT` (20) limit how many legs are active in one environment or AWS account, and `max_parallel` on a job step limits one step. Running more than one orchestrator is supported; each advances runs under database locks.
+
+## Secrets in process arguments
+
+Valkey is started with `--requirepass`, so its password is visible in the Valkey container's process list. Anyone who can run `docker exec` or `docker top` on the host can read it. Treat access to the Docker socket as full access to Yumdrake.
+
+## Troubleshooting
+
+See [Troubleshooting](troubleshooting.md).
