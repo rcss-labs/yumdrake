@@ -107,6 +107,7 @@ func parseEnv(content []byte) map[string]string {
 		}
 		key, value, found := strings.Cut(text, "=")
 		key = strings.TrimSpace(key)
+		value = strings.TrimSpace(value) // a space after "=" must not hide a quote or padding
 		if !found || !validEnvKey(key) {
 			continue
 		}

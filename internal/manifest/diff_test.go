@@ -86,9 +86,12 @@ const (
 func TestEnvKeyDiffSkipsMultilineQuotedValues(t *testing.T) {
 	previous := []byte("APP=1\n")
 	next := []byte("APP=1\nPRIVATE_KEY=\"-----BEGIN PRIVATE KEY-----\n" +
-		pemBodyLine + "\n" + pemTailLine + "\n-----END PRIVATE KEY-----\"\n" +
-		strayBase64Key + "==\n" + "AFTER=2\n")
+		pemBodyLine + "\n" + pemTailLine + "\nshortline=\nZm9vYmFy=xyz\n-----END PRIVATE KEY-----\"\n" +
+		strayBase64Key + "==\nZm9vYmFy==\n" + "AFTER=2\n")
 	diff := EnvKeyDiff(previous, next)
+	if diff.Hidden != 0 {
+		t.Fatalf("hidden = %d; short continuation lines must be skipped, not hidden", diff.Hidden)
+	}
 	raw, err := json.Marshal(diff)
 	if err != nil {
 		t.Fatal(err)
@@ -106,6 +109,16 @@ func TestEnvKeyDiffSkipsMultilineQuotedValues(t *testing.T) {
 	diff = EnvKeyDiff(nil, []byte("A='first\n"+pemBodyLine+"\nlast'\nB=\"one line\"\nC=3\n"))
 	if want := (KeyDiff{Added: []string{"A", "B", "C"}}); !reflect.DeepEqual(norm(diff), norm(want)) {
 		t.Fatalf("got %+v, want %+v", diff, want)
+	}
+}
+
+func TestEnvKeyDiffQuoteAfterSpacesStillOpensABlock(t *testing.T) {
+	for _, opening := range []string{`A= "first`, `A = 'first`, `export A= "first`} {
+		closing := string(opening[strings.IndexAny(opening, `"'`)])
+		diff := EnvKeyDiff(nil, []byte(opening+"\nshortline=\nlast"+closing+"\nB=1\n"))
+		if want := (KeyDiff{Added: []string{"A", "B"}}); !reflect.DeepEqual(norm(diff), norm(want)) || diff.Hidden != 0 {
+			t.Errorf("%q: got %+v, want %+v", opening, diff, want)
+		}
 	}
 }
 
