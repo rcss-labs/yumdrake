@@ -495,6 +495,22 @@ func TestManageAccessHolderCannotToggleUsersWithMorePower(t *testing.T) {
 		t.Errorf("the refused request enabled the user (err %v)", err)
 	}
 
+	// The group rule counts memberships that come from the identity provider too.
+	idpUser := m.newUser("idpmember")
+	idpGroup := m.createGroupVia("idp-rich-"+uniqueEmail(t, "g"), false)
+	m.expect(m.asAdmin("POST", "/api/v1/admin/grants", map[string]any{"group_id": idpGroup, "action": "manage_connections"}), http.StatusCreated, "")
+	if err := store.ReplaceIDPMemberships(context.Background(), m.pool, idpUser.ID, []int64{idpGroup}); err != nil {
+		t.Fatalf("ReplaceIDPMemberships: %v", err)
+	}
+	idpPath := "/api/v1/admin/users/" + itoa(idpUser.ID)
+	if code := m.asManager("PATCH", idpPath, map[string]any{"disabled": true}); code != http.StatusForbidden {
+		t.Errorf("disable a user whose extra power comes from the provider: status %d, want 403", code)
+	}
+	m.expect(m.asAdmin("PATCH", idpPath, map[string]any{"disabled": true}), http.StatusOK, "")
+	if code := m.asManager("PATCH", idpPath, map[string]any{"disabled": false}); code != http.StatusForbidden {
+		t.Errorf("enable a user whose extra power comes from the provider: status %d, want 403", code)
+	}
+
 	// Allowed: a user whose groups are all within the manager's power.
 	plain := m.newUser("plainmember")
 	plainPath := "/api/v1/admin/users/" + itoa(plain.ID)

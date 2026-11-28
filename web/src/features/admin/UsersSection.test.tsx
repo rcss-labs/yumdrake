@@ -84,6 +84,14 @@ describe('the users section', () => {
     renderApp(<App />, { route: '/admin/users', me: adminMe })
     expect(await screen.findByText('No users yet')).toBeInTheDocument()
     expect(screen.getByLabelText('Name')).toBeInTheDocument()
+    expect(screen.getByText(/Add the first user with the form below/)).toBeInTheDocument()
+  })
+
+  it('does not point a non-administrator at a form they cannot use when there are no users', async () => {
+    server.use(http.get('/api/v1/admin/users', () => HttpResponse.json({ users: [] })))
+    renderApp(<App />, { route: '/admin/users', me: accessManagerMe })
+    expect(await screen.findByText('No users yet')).toBeInTheDocument()
+    expect(screen.queryByText(/Add the first user/)).not.toBeInTheDocument()
   })
 
   it('is absent without manage_access and nothing is requested from it', async () => {
