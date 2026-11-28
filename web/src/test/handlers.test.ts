@@ -64,7 +64,7 @@ const routes: Route[] = [
   { method: 'PATCH', path: '/api/v1/jobs/1', body: { folder_id: 2 }, allowed: jobManagerMe, success: 200 },
   { method: 'POST', path: '/api/v1/jobs/1/sync', allowed: jobManagerMe, success: 200 },
   { method: 'GET', path: '/api/v1/admin/users', allowed: accessManagerMe, success: 200 },
-  { method: 'POST', path: '/api/v1/admin/users', body: { email: 'n@example.com', name: 'N', source: 'local', password: 'a-long-password-1' }, allowed: accessManagerMe, success: 201 },
+  { method: 'POST', path: '/api/v1/admin/users', body: { email: 'n@example.com', name: 'N', source: 'local', password: 'a-long-password-1' }, allowed: adminMe, success: 201 },
   { method: 'PATCH', path: '/api/v1/admin/users/3', body: { disabled: true }, allowed: accessManagerMe, success: 200 },
   { method: 'GET', path: '/api/v1/admin/groups', allowed: accessManagerMe, success: 200 },
   { method: 'POST', path: '/api/v1/admin/groups', body: { name: 'Ops' }, allowed: accessManagerMe, success: 201 },

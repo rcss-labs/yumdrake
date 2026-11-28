@@ -335,7 +335,7 @@ The routes in this section need `manage_access`, except `GET /api/v1/admin/audit
 
 A grant's `action` is one of `view_logs`, `run`, `cancel`, `approve`, `restore`, `manage_jobs`, `manage_connections`, `manage_access`, `view_audit`. `label` is `dev`, `preprod` or `prod`; give a label or an environment, not both; the last four actions cannot be limited at all. `folder_id` 0 means any folder.
 
-Errors for these routes: `403` when a non-admin touches administrator power, or a grant wider than their own, or a grant of `manage_access`, `manage_connections` or `view_audit`; `409` "at least one enabled user must stay in an admin group", or when the thing already exists; `400` "the request names a group or folder that does not exist".
+Errors for these routes: `403` when a non-admin touches administrator power, or a grant wider than their own, or a grant of `manage_access`, `manage_connections`, `manage_jobs` or `view_audit`, or creating an account, or disabling or enabling a user who is in a group holding more than the caller does; `409` "at least one enabled user must stay in an admin group", or when the thing already exists; `400` "the request names a group or folder that does not exist".
 
 `GET /api/v1/admin/audit` (needs `view_audit`) takes `before` (an entry id) and `limit` (default 50, at most 200), newest first:
 

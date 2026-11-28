@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { errorMessage } from '../../api/client'
+import { useMe } from '../../auth/session'
 import type { AdminUser, UserSource } from '../../api/types'
 import { Button, Card, Checkbox, DataTable, EmptyState, ErrorState, Field, Loading, Note, Select, StatusPill, Tag, TextInput, type DataColumn } from '../../ui'
 import { changeConflictMessage } from './messages'
@@ -22,6 +23,7 @@ function formatLastSignIn(value: string | null) {
 }
 
 export function UsersSection() {
+  const me = useMe()
   const users = useUsers()
   const [editingId, setEditingId] = useState<number | null>(null)
 
@@ -36,14 +38,14 @@ export function UsersSection() {
 
   return (
     <div className="users-section">
-      <UsersTable users={rows} onEditGroups={setEditingId} />
+      <UsersTable users={rows} canCreate={me.admin} onEditGroups={setEditingId} />
       {editing && <GroupEditor key={editing.id} user={editing} onClose={() => setEditingId(null)} />}
-      <CreateUserForm />
+      {me.admin && <CreateUserForm />}
     </div>
   )
 }
 
-function UsersTable({ users, onEditGroups }: { users: AdminUser[]; onEditGroups: (id: number) => void }) {
+function UsersTable({ users, canCreate, onEditGroups }: { users: AdminUser[]; canCreate: boolean; onEditGroups: (id: number) => void }) {
   const [confirmingId, setConfirmingId] = useState<number | null>(null)
   const update = useUpdateUser()
   const [failure, setFailure] = useState<{ id: number; message: string } | null>(null)
@@ -130,7 +132,9 @@ function UsersTable({ users, onEditGroups }: { users: AdminUser[]; onEditGroups:
         rowKey={(user) => user.id}
         minWidth={880}
         empty={
-          <EmptyState title="No users yet">Add the first user with the form below. Single sign-on users appear after their first sign-in.</EmptyState>
+          <EmptyState title="No users yet">
+            {canCreate && 'Add the first user with the form below. '}Single sign-on users appear after their first sign-in.
+          </EmptyState>
         }
       />
     </Card>
