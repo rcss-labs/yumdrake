@@ -151,7 +151,7 @@ Errors: `400` for a missing or unknown environment, `409` when the job or the in
 | `GET /api/v1/runs/{id}/plan` | `view` | The plan. `404` until the run has one. |
 | `GET /api/v1/runs/{id}/log` | `view_logs` on the target | The stored log, paged. |
 | `GET /api/v1/runs/{id}/events` | `view` | A live stream (Server-Sent Events). Log events need `view_logs`. |
-| `POST /api/v1/runs/{id}/start` | `run` (`restore` for a restore run) | Starts a planned run. |
+| `POST /api/v1/runs/{id}/start` | `run` (`restore` for a restore run) | Starts a planned run. Only its requester may; anyone else gets 403. |
 | `POST /api/v1/runs/{id}/cancel` | `cancel` | Cancels a run that is not final. |
 | `POST /api/v1/runs/{id}/restore` | `restore` | Plans a restore of the run. `201`. |
 | `POST /api/v1/runs/{id}/rerun-failed` | `run` | Plans a run of what failed. `201`. |
