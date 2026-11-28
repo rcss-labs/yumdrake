@@ -46,6 +46,20 @@ describe('PlanPanel', () => {
     expect(within(row).getByText('DB_POOL_SIZE')).toBeInTheDocument()
   })
 
+  it('counts names that look like values instead of showing them', async () => {
+    const plan = mockState().plans[runIds.planned]!
+    plan.services[0]!.config[0]!.keys = { added: ['FEATURE_X_ENABLED'], removed: [], changed: [], hidden: 2 }
+    await renderPlan(runIds.planned)
+    const row = rowOf('backend-api')
+    expect(within(row).getByText('FEATURE_X_ENABLED')).toBeInTheDocument()
+    expect(within(row).getByText('2 names not shown because they look like values')).toBeInTheDocument()
+  })
+
+  it('says nothing about hidden names when there are none', async () => {
+    await renderPlan(runIds.planned)
+    expect(screen.queryByText(/not shown because they look like values/)).not.toBeInTheDocument()
+  })
+
   it('says only changed or unchanged for a TOML file, never keys', async () => {
     const plan = mockState().plans[runIds.planned]!
     const toml = plan.services[1]!.config[0]!

@@ -76,3 +76,79 @@ func TestEnvKeyDiffNeverContainsValues(t *testing.T) {
 		}
 	}
 }
+
+const (
+	pemBodyLine    = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj"
+	pemTailLine    = "dGhpc0lzTm90QVJlYWxTZWNyZXRCdXRMb29rc0xpa2VPbmU="
+	strayBase64Key = "c2VjcmV0VG9rZW5WYWx1ZQ"
+)
+
+func TestEnvKeyDiffSkipsMultilineQuotedValues(t *testing.T) {
+	previous := []byte("APP=1\n")
+	next := []byte("APP=1\nPRIVATE_KEY=\"-----BEGIN PRIVATE KEY-----\n" +
+		pemBodyLine + "\n" + pemTailLine + "\nshortline=\nZm9vYmFy=xyz\n-----END PRIVATE KEY-----\"\n" +
+		strayBase64Key + "==\nZm9vYmFy==\n" + "AFTER=2\n")
+	diff := EnvKeyDiff(previous, next)
+	if diff.Hidden != 0 {
+		t.Fatalf("hidden = %d; short continuation lines must be skipped, not hidden", diff.Hidden)
+	}
+	raw, err := json.Marshal(diff)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, leaked := range []string{pemBodyLine, pemTailLine, strayBase64Key, "BEGIN"} {
+		if strings.Contains(string(raw), leaked) {
+			t.Fatalf("diff contains a continuation line, %q: %s", leaked, raw)
+		}
+	}
+	want := KeyDiff{Added: []string{"AFTER", "PRIVATE_KEY"}}
+	if !reflect.DeepEqual(norm(diff), norm(want)) {
+		t.Fatalf("got %+v, want %+v", diff, want)
+	}
+	// A single-quoted block, and a quoted value that closes on its own line.
+	diff = EnvKeyDiff(nil, []byte("A='first\n"+pemBodyLine+"\nlast'\nB=\"one line\"\nC=3\n"))
+	if want := (KeyDiff{Added: []string{"A", "B", "C"}}); !reflect.DeepEqual(norm(diff), norm(want)) {
+		t.Fatalf("got %+v, want %+v", diff, want)
+	}
+}
+
+func TestEnvKeyDiffQuoteAfterSpacesStillOpensABlock(t *testing.T) {
+	for _, opening := range []string{`A= "first`, `A = 'first`, `export A= "first`} {
+		closing := string(opening[strings.IndexAny(opening, `"'`)])
+		diff := EnvKeyDiff(nil, []byte(opening+"\nshortline=\nlast"+closing+"\nB=1\n"))
+		if want := (KeyDiff{Added: []string{"A", "B"}}); !reflect.DeepEqual(norm(diff), norm(want)) || diff.Hidden != 0 {
+			t.Errorf("%q: got %+v, want %+v", opening, diff, want)
+		}
+	}
+}
+
+func TestEnvKeyDiffHidesTokenLikeNames(t *testing.T) {
+	encodedName := "dGhpc0lzTm90QVJlYWxTZWNyZXRCdXRMb29rc0xpa2VPbmU"
+	next := []byte("OK_NAME=1\n" + encodedName + "=x\n" + strayBase64Key + "=y\n" + strings.Repeat("A", 65) + "=z\n")
+	diff := EnvKeyDiff(nil, next)
+	raw, _ := json.Marshal(diff)
+	for _, leaked := range []string{encodedName, strayBase64Key, strings.Repeat("A", 65)} {
+		if strings.Contains(string(raw), leaked) {
+			t.Fatalf("diff shows a name that looks like a value: %s", raw)
+		}
+	}
+	if !reflect.DeepEqual(diff.Added, []string{"OK_NAME"}) || diff.Hidden != 3 {
+		t.Fatalf("got added=%v hidden=%d, want [OK_NAME] and 3 hidden", diff.Added, diff.Hidden)
+	}
+}
+
+func TestEnvKeyDiffKeepsOrdinaryKeys(t *testing.T) {
+	next := "KEY=\nexport K=v\nlower.case.name=1\nA_VERY_LONG_BUT_NORMAL_SETTING_NAME_1=2\n"
+	diff := EnvKeyDiff(nil, []byte(next))
+	want := []string{"A_VERY_LONG_BUT_NORMAL_SETTING_NAME_1", "K", "KEY", "lower.case.name"}
+	if !reflect.DeepEqual(diff.Added, want) || diff.Hidden != 0 {
+		t.Fatalf("got added=%v hidden=%d, want %v and none hidden", diff.Added, diff.Hidden, want)
+	}
+}
+
+func TestDisplayKeysOmitsHiddenWhenZeroInJSON(t *testing.T) {
+	raw, _ := json.Marshal(KeyDiff{Added: []string{"A"}})
+	if strings.Contains(string(raw), "hidden") {
+		t.Fatalf("hidden must be omitted when zero: %s", raw)
+	}
+}

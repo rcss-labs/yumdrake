@@ -14,7 +14,7 @@ You need `manage_access`. Some changes need a global admin, as explained below.
 | `cancel` | Cancel and discard runs. |
 | `approve` | Approve or reject a plan that waits for approval. |
 | `restore` | Restore a finished run, and check again or reconcile an unknown leg. |
-| `manage_jobs` | Create folders, register, move and sync jobs. |
+| `manage_jobs` | Create folders, register and sync jobs. Registering an unprotected branch and moving a job to another folder are for administrators only. |
 | `manage_connections` | AWS accounts, GitHub, inventory source, Slack, System health. |
 | `manage_access` | Users, groups, grants, mappings, freezes, releasing locks. |
 | `view_audit` | Read the audit log. |

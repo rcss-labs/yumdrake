@@ -314,6 +314,7 @@ func TestTokenCheckDatabaseFailureIs503Not401(t *testing.T) {
 var adminOnlyRoutes = map[string]bool{
 	"PUT /api/v1/admin/sso":                true,
 	"POST /api/v1/admin/users/{id}/tokens": true,
+	"PATCH /api/v1/jobs/{id}":              true, // moving a job
 }
 
 // sessionOnlyRoutes answer 403 to any request made with a token.

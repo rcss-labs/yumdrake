@@ -141,6 +141,7 @@ environments:
 
 - A service may use only environments that exist in `environments.yaml`.
 - Two config files in one environment may not share a destination, even across services.
+- Each target belongs to one environment across the whole inventory. The same `ecs_service` ARN or the same destination under two environments, or a `source_toml_path` equal to another environment's destination, is refused. The message names both places.
 - The service's own ECS ARN account must equal the account of the environment it is listed under.
 
 ## Job files
@@ -226,6 +227,7 @@ A bare name in `needs`, as in `needs: [config-backends]`, means `scope: step`.
 | `service name "x" must equal the file name "y"` | Rename the file or the `name`. |
 | `ecs_service ... is in account ... but environment ... is account ...` | The ARN belongs to another account than the environment. |
 | `source_env_path "..." is invalid: expected <owner>/<repo>/<path>` | The path needs the owner, the repository and a file path. |
+| `source_env_path "..." is invalid: the path must not contain ...` | Remove `.` or `..` segments, backslashes, percent signs and control characters from the path. |
 | `timeout is only allowed on ecs-deploy steps` | Remove `timeout` from a `copy-config` step. |
 | `needs scope "service" requires the same group` | A service-scoped need links two steps of different groups. |
 | `steps form a dependency cycle` | Remove one of the `needs`. |

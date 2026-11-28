@@ -57,6 +57,9 @@ type Syncer interface {
 	// SetInventorySource stores the source and syncs it as one serialised step.
 	SetInventorySource(ctx context.Context, source store.InventorySource, inTx func(context.Context, store.DBTX) error) error
 	SyncJob(ctx context.Context, jobSourceID int64) error
+	// BranchProtected asks GitHub whether a branch is protected; a failure to
+	// reach GitHub matches sync.ErrSource.
+	BranchProtected(ctx context.Context, repo, branch string) (bool, error)
 }
 
 // DiscoveryCredentials is implemented by *discovery.Provider.

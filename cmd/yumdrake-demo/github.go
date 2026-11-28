@@ -32,6 +32,7 @@ var (
 // platform repository's main branch, and the config repository with a branch for every version and one for dev.
 func newDemoGitHub(dataDir string) (*fakegithub.Server, error) {
 	gh := fakegithub.NewUnstarted(demoGitHubToken)
+	gh.ProtectAllBranches(true) // so a non-admin can register the demo's jobs
 	if err := gh.LoadDir(demoRepo, demoMainCommit, dataDir); err != nil {
 		return nil, fmt.Errorf("load the sample data: %w", err)
 	}

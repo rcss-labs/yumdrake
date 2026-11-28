@@ -61,6 +61,7 @@ type planKeyDiff struct {
 	Added   []string `json:"added"`
 	Removed []string `json:"removed"`
 	Changed []string `json:"changed"`
+	Hidden  int      `json:"hidden,omitempty"` // names left out because they look like values
 }
 
 type planCheckView struct {
@@ -119,7 +120,14 @@ func planOf(m manifest.Manifest) planView {
 				Change: c.Change, NotRestored: c.NotRestored,
 			}
 			if c.Keys != nil {
-				cv.Keys = &planKeyDiff{Added: nonNil(c.Keys.Added), Removed: nonNil(c.Keys.Removed), Changed: nonNil(c.Keys.Changed)}
+				// Filter again: a manifest stored before names were filtered may list some.
+				added, hiddenAdded := manifest.DisplayKeys(c.Keys.Added)
+				removed, hiddenRemoved := manifest.DisplayKeys(c.Keys.Removed)
+				changed, hiddenChanged := manifest.DisplayKeys(c.Keys.Changed)
+				cv.Keys = &planKeyDiff{
+					Added: added, Removed: removed, Changed: changed,
+					Hidden: c.Keys.Hidden + hiddenAdded + hiddenRemoved + hiddenChanged,
+				}
 			}
 			sv.Config = append(sv.Config, cv)
 		}
@@ -129,11 +137,4 @@ func planOf(m manifest.Manifest) planView {
 		view.Checks = append(view.Checks, planCheckView{Name: c.Name, Service: c.Service, Status: c.Status, Detail: c.Detail})
 	}
 	return view
-}
-
-func nonNil(list []string) []string {
-	if list == nil {
-		return []string{}
-	}
-	return list
 }

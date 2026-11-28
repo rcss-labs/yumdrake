@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 // ErrNotFound is returned when GitHub answers 404.
@@ -123,17 +124,21 @@ func (c *Client) HeadCommit(ctx context.Context, repo, branch string) (string, e
 	if err != nil {
 		return "", err
 	}
-	body, err := c.get(ctx, rp+"/commits/"+escapeSegments(branch), rp+"/commits")
+	// The branches endpoint answers only for a real branch. /commits/{ref}
+	// accepts any ref, so a tag named like the branch could stand in for it.
+	body, err := c.get(ctx, rp+"/branches/"+escapeSegments(branch), rp+"/branches")
 	if err != nil {
 		return "", err
 	}
 	var resp struct {
-		SHA string `json:"sha"`
+		Commit struct {
+			SHA string `json:"sha"`
+		} `json:"commit"`
 	}
-	if err := json.Unmarshal(body, &resp); err != nil || resp.SHA == "" {
+	if err := json.Unmarshal(body, &resp); err != nil || resp.Commit.SHA == "" {
 		return "", errors.New("github: commit response could not be decoded")
 	}
-	return resp.SHA, nil
+	return resp.Commit.SHA, nil
 }
 
 // BranchExists reports whether branch exists in repo.
@@ -158,6 +163,9 @@ func (c *Client) BranchExists(ctx context.Context, repo, branch string) (bool, e
 func (c *Client) ListFiles(ctx context.Context, repo, commit, dir string) ([]string, error) {
 	rp, err := repoPath(repo)
 	if err != nil {
+		return nil, err
+	}
+	if err := validFilePath(dir); err != nil {
 		return nil, err
 	}
 	dir = strings.Trim(dir, "/")
@@ -199,6 +207,9 @@ func (c *Client) ListFiles(ctx context.Context, repo, commit, dir string) ([]str
 func (c *Client) ReadFile(ctx context.Context, repo, commit, path string) ([]byte, error) {
 	rp, err := repoPath(repo)
 	if err != nil {
+		return nil, err
+	}
+	if err := validFilePath(path); err != nil {
 		return nil, err
 	}
 	body, err := c.get(ctx, rp+"/contents/"+escapeSegments(strings.TrimLeft(path, "/"))+"?ref="+url.QueryEscape(commit), "")
@@ -315,4 +326,36 @@ func (c *Client) retryAfter(resp *http.Response) time.Duration {
 		}
 	}
 	return 0
+}
+
+// BranchProtected reports whether branch has branch protection in repo.
+func (c *Client) BranchProtected(ctx context.Context, repo, branch string) (bool, error) {
+	rp, err := repoPath(repo)
+	if err != nil {
+		return false, err
+	}
+	body, err := c.get(ctx, rp+"/branches/"+escapeSegments(branch), "")
+	if err != nil {
+		return false, err
+	}
+	var resp struct {
+		Protected bool `json:"protected"`
+	}
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return false, errors.New("github: branch response could not be decoded")
+	}
+	return resp.Protected, nil
+}
+
+// validFilePath refuses a repository path with a "." or ".." segment, or a
+// backslash, percent sign or control character in it. It never cleans the
+// path: a path that needs cleaning is refused, so it cannot reach another URL.
+func validFilePath(p string) error {
+	for _, segment := range strings.Split(p, "/") {
+		if segment == "." || segment == ".." || strings.ContainsAny(segment, "\\%") ||
+			strings.IndexFunc(segment, unicode.IsControl) >= 0 {
+			return fmt.Errorf("github: path %q is not allowed", p)
+		}
+	}
+	return nil
 }
