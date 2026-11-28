@@ -705,11 +705,11 @@ func TestRunRefusesTheOwnerConnectionOutsideDev(t *testing.T) {
 	env["YUMDRAKE_ENV"] = "prod"
 	env["YUMDRAKE_LOCAL_SECRET_KEY"] = prodSecretKey
 
-	var stdout, stderr syncBuffer
-	if code := run(context.Background(), []string{"yumdrake-orchestrator"}, envFrom(env), nil, &stdout, &stderr); code != 1 {
-		t.Fatalf("run() = %d, want 1; stdout: %s", code, stdout.String())
+	r := start(t, []string{"yumdrake-orchestrator"}, env)
+	if code := r.wait(t, 15*time.Second); code != 1 {
+		t.Fatalf("run() = %d, want 1; stdout: %s", code, r.stdout.String())
 	}
-	if !strings.Contains(stdout.String(), "orchestrator migrate") {
-		t.Errorf("the log does not name the migrate subcommand: %s", stdout.String())
+	if !strings.Contains(r.stdout.String(), "orchestrator migrate") {
+		t.Errorf("the log does not name the migrate subcommand: %s", r.stdout.String())
 	}
 }

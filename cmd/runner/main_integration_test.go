@@ -297,10 +297,13 @@ func TestRunnerRefusesTheOwnerConnectionOutsideDev(t *testing.T) {
 	env["YUMDRAKE_ENV"] = "prod"
 	env["YUMDRAKE_LOCAL_SECRET_KEY"] = prodSecretKey
 
-	var stdout, stderr syncBuffer
-	if code := run(context.Background(), []string{"yumdrake-runner"}, envFrom(env), &stdout, &stderr); code != 1 {
-		t.Fatalf("run() = %d, want 1; stdout: %s", code, stdout.String())
+	// start cancels the service on cleanup; a regression that lets the runner
+	// serve shows as no exit within the time, not as a hang.
+	r := start(t, env)
+	if code := r.wait(t, 15*time.Second); code != 1 {
+		t.Fatalf("run() = %d, want 1; stdout: %s", code, r.stdout.String())
 	}
+	stdout := r.stdout
 	if !strings.Contains(stdout.String(), "orchestrator migrate") {
 		t.Errorf("the log does not name the migrate subcommand: %s", stdout.String())
 	}

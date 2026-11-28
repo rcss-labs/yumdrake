@@ -1023,3 +1023,29 @@ func TestSweepSurvivesEventRecordingFailure(t *testing.T) {
 		t.Fatalf("leg state = %q, want queued", got.State)
 	}
 }
+
+// A runner connected as its own role, which cannot read the freezes table,
+// still receives the freezes the orchestrator put in the resolve leg's input.
+func TestRunnerRoleClaimsAResolveLegWithItsFreezes(t *testing.T) {
+	e := newEnv(t)
+	until := e.clock.Now().Add(time.Hour)
+	queuedAt := e.clock.Now()
+	if _, err := store.InsertLeg(context.Background(), e.pool, store.Leg{
+		RunID: e.runID, Kind: "resolve", State: "queued", QueuedAt: &queuedAt,
+		Input: store.FreezesInput([]store.Freeze{{Label: "prod", Reason: "release freeze", ExpiresAt: until}}),
+	}); err != nil {
+		t.Fatalf("InsertLeg: %v", err)
+	}
+	if _, err := e.runnerPool.Exec(context.Background(), `SELECT 1 FROM freezes`); err == nil {
+		t.Fatal("the runner role can read freezes")
+	}
+
+	claimed := e.claim("runner-a")
+	active, err := store.FreezesFromInput(claimed.Leg.Input)
+	if err != nil || len(active) != 1 {
+		t.Fatalf("claimed freezes = %+v, %v; want the one in the input", active, err)
+	}
+	if reason := store.FrozenReason(store.Run{Label: "prod"}, active); reason == "" {
+		t.Error("the freeze does not apply to a run of its label")
+	}
+}

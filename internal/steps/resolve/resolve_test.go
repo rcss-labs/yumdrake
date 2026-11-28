@@ -1022,8 +1022,9 @@ func TestFrozenLabelOrEnvironmentIsAFailedPreflightCheck(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness()
-			h.deps.Freezes = func(context.Context) ([]store.Freeze, error) { return []store.Freeze{freeze}, nil }
-			out, m := h.run(t, claimed(t, "prod", defaultSelection()))
+			task := claimed(t, "prod", defaultSelection())
+			task.Leg.Input = store.FreezesInput([]store.Freeze{freeze})
+			out, m := h.run(t, task)
 
 			c, ok := check(m, "", "Frozen")
 			if !ok || c.Status != "failed" || c.Detail != "release freeze, until 2026-12-01 09:00 UTC" {
@@ -1037,10 +1038,9 @@ func TestFrozenLabelOrEnvironmentIsAFailedPreflightCheck(t *testing.T) {
 
 	t.Run("another label is not frozen", func(t *testing.T) {
 		h := newHarness()
-		h.deps.Freezes = func(context.Context) ([]store.Freeze, error) {
-			return []store.Freeze{{Label: "dev", Reason: "x", ExpiresAt: until}}, nil
-		}
-		out, m := h.run(t, claimed(t, "prod", defaultSelection()))
+		task := claimed(t, "prod", defaultSelection())
+		task.Leg.Input = store.FreezesInput([]store.Freeze{{Label: "dev", Reason: "x", ExpiresAt: until}})
+		out, m := h.run(t, task)
 		if _, ok := check(m, "", "Frozen"); ok || out.State != "succeeded" {
 			t.Errorf("a freeze on another label changed the outcome: %q, %+v", out.State, m.Checks)
 		}

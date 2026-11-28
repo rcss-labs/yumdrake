@@ -246,3 +246,32 @@ func (h *harness) expectUnauthorizedEnd(runID int64, reason string) {
 		h.t.Fatalf("audit entry %+v: want no principal, target run %d", e, runID)
 	}
 }
+
+// The runner has no access to the freezes table, so the orchestrator hands the
+// freezes in force to the resolve leg when it queues it.
+func TestResolveLegCarriesTheFreezesInForceAndNoUserIds(t *testing.T) {
+	h := newHarness(t, harnessOptions{})
+	f := h.freeze(testLabel, "", "quarter-end change freeze", 2*time.Hour)
+	h.freeze("other-label", "", "unrelated", time.Hour)
+	run := h.planned(h.starter, "s1")
+
+	var resolve *store.Leg
+	for _, l := range h.legs(run.ID) {
+		if l.Kind == "resolve" {
+			resolve = &l
+		}
+	}
+	if resolve == nil {
+		t.Fatal("the run has no resolve leg")
+	}
+	got, err := store.FreezesFromInput(resolve.Input)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("resolve input holds %+v, %v; want both active freezes", got, err)
+	}
+	if reason := store.FrozenReason(run, got); !strings.HasPrefix(reason, f.Reason) {
+		t.Errorf("FrozenReason from the input = %q, want it to name %q", reason, f.Reason)
+	}
+	if strings.Contains(string(resolve.Input), fmt.Sprint(h.admin.UserID)+",") || strings.Contains(string(resolve.Input), "created_by") {
+		t.Errorf("the input names a user: %s", resolve.Input)
+	}
+}

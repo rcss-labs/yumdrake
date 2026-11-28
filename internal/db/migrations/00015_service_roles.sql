@@ -27,6 +27,10 @@ END
 $$;
 -- +goose StatementEnd
 
+-- What the orchestrator hands a runner for a leg (the freezes in force, for the
+-- resolve leg), so the runner needs no access to the tables it comes from.
+ALTER TABLE legs ADD COLUMN input jsonb;
+
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM yumdrake_orchestrator, yumdrake_runner;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM yumdrake_orchestrator, yumdrake_runner;
 GRANT USAGE ON SCHEMA public TO yumdrake_orchestrator, yumdrake_runner;
@@ -83,6 +87,7 @@ $$;
 
 -- +goose Down
 -- The roles stay: they are cluster-global and may belong to other databases.
+ALTER TABLE legs DROP COLUMN input;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM yumdrake_orchestrator, yumdrake_runner;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM yumdrake_orchestrator, yumdrake_runner;
 REVOKE USAGE ON SCHEMA public FROM yumdrake_orchestrator, yumdrake_runner;

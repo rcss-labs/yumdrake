@@ -56,6 +56,9 @@ func TestRunnerRoleCannotForgeTokens(t *testing.T) {
 
 	_, _, err := auth.NewToken(ctx, runner, userID, "forged", time.Hour, time.Now())
 	wantPrivilegeError(t, err, "runner minting a token")
+	// A plain insert too: one that returns nothing is refused by INSERT alone.
+	_, err = runner.Exec(ctx, `INSERT INTO api_tokens (user_id, name, hash) VALUES ($1, 'forged', '\x01')`, userID)
+	wantPrivilegeError(t, err, "runner inserting a token hash")
 	_, err = runner.Exec(ctx, `INSERT INTO users (email, source) VALUES ('second@example.test', 'local')`)
 	wantPrivilegeError(t, err, "runner inserting a user")
 }
@@ -78,6 +81,17 @@ func TestServiceRolesCannotDisableAuditTrigger(t *testing.T) {
 		} {
 			_, err := conn.Exec(ctx, statement)
 			wantPrivilegeError(t, err, name+": "+statement)
+		}
+	}
+
+	// The trigger also answers 42501, so check the privileges themselves: neither
+	// role may hold anything on audit_log that would let it change or hide a row.
+	owner := connect(t, ownerURL)
+	for _, role := range []string{testroles.OrchestratorRole, testroles.RunnerRole} {
+		for _, privilege := range []string{"UPDATE", "DELETE", "TRUNCATE", "TRIGGER", "REFERENCES"} {
+			if hasPrivilege(t, owner, role, "audit_log", privilege) {
+				t.Errorf("%s has %s on audit_log", role, privilege)
+			}
 		}
 	}
 
