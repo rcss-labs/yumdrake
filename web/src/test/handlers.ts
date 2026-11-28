@@ -1094,7 +1094,11 @@ export const handlers: HttpHandler[] = [
   // Users
   route('GET', '/api/v1/admin/users', manageAccess, () => json({ users: state.users.map(userView) })),
 
-  route('POST', '/api/v1/admin/users', manageAccess, ({ body }) => {
+  route('POST', '/api/v1/admin/users', manageAccess, ({ me, body }) => {
+    // Creating an account is admin power, not just manage_access.
+    if (!me?.admin) {
+      return errorResponse(403, 'forbidden', 'only an administrator may change administrator access')
+    }
     const request = fields(body)
     const email = text(request.email).trim().toLowerCase()
     const name = text(request.name).trim()
