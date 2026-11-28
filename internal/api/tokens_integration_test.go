@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -314,6 +315,31 @@ func TestDeviceRequestLookupNeedsASessionAndIsRateLimited(t *testing.T) {
 	h.expect(h.pollDevice(deviceCode), http.StatusOK, "")
 }
 
+// A device state written in the old shape (before requests were remembered) is
+// unknown: no lookup, no confirm, and a poll answers expired.
+func TestOldShapeDeviceStateIsRefused(t *testing.T) {
+	h := newDeviceHarness(t)
+	user := h.newUser("oldshape")
+	sessionID := h.newSession(user.ID)
+	s := &server{Deps: h.deps}
+	overwrite := func(start map[string]any, value string) {
+		t.Helper()
+		key := s.deviceKey(deviceHash(start["device_code"].(string)))
+		if err := h.valkey.Do(context.Background(), h.valkey.B().Set().Key(key).Value(value).Keepttl().Build()).Error(); err != nil {
+			t.Fatalf("overwrite device state: %v", err)
+		}
+	}
+
+	pending := h.startDeviceLogin()
+	overwrite(pending, "pending")
+	h.expect(h.lookupDevice(sessionID, pending["user_code"].(string)), http.StatusNotFound, "not_found")
+	h.expect(h.confirmDevice(sessionID, pending["user_code"].(string)), http.StatusNotFound, "not_found")
+
+	confirmed := h.startDeviceLogin()
+	overwrite(confirmed, "confirmed:"+strconv.FormatInt(user.ID, 10))
+	h.expect(h.pollDevice(confirmed["device_code"].(string)), http.StatusBadRequest, "expired_token")
+}
+
 // The confirm entry in the audit log says where the request came from.
 func TestConfirmAuditRecordsTheRequester(t *testing.T) {
 	h := newDeviceHarness(t)
@@ -410,7 +436,10 @@ func TestDeviceCodeYieldsTokenOnce(t *testing.T) {
 	for range readers {
 		go func() {
 			state, err := readDeviceState(context.Background(), h.valkey, key)
-			results <- err == nil && strings.HasPrefix(state, confirmedPrefix)
+			var record struct {
+				State string `json:"state"`
+			}
+			results <- err == nil && json.Unmarshal([]byte(state), &record) == nil && record.State == "confirmed"
 		}()
 	}
 	sawConfirmed := 0
