@@ -13,7 +13,10 @@ import (
 // Options says how to reach Valkey.
 type Options struct {
 	Addr string
-	// Password is sent as AUTH for the default user; empty sends none.
+	// Username is the Valkey ACL user to authenticate as. Empty keeps the
+	// default user.
+	Username string
+	// Password is sent as AUTH; empty sends none.
 	Password string
 	// TLS connects over TLS when non-nil; nil means plaintext.
 	TLS *tls.Config
@@ -40,8 +43,14 @@ func Open(o Options) (valkey.Client, error) {
 	client, err := valkey.NewClient(valkey.ClientOption{
 		InitAddress:       []string{addr},
 		ForceSingleClient: true,
+		Username:          o.Username,
 		Password:          o.Password,
 		TLSConfig:         o.TLS,
+		// Nothing here uses client-side caching, and the runner's ACL user may
+		// not run the CLIENT commands the library would otherwise send on
+		// connect (tracking, setinfo).
+		DisableCache:  true,
+		ClientSetInfo: valkey.DisableClientSetInfo,
 	})
 	// With ForceSingleClient the library returns a usable client alongside the
 	// initial dial error, so only a nil client is a real failure.

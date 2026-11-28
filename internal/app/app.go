@@ -147,7 +147,7 @@ func Serve(ctx context.Context, log *slog.Logger, shutdownTimeout time.Duration,
 // address, the optional password and, when ValkeyTLS is set, TLS verified
 // against the system roots.
 func CacheOptions(c config.Common) cache.Options {
-	o := cache.Options{Addr: c.ValkeyAddr, Password: c.ValkeyPassword.Reveal()}
+	o := cache.Options{Addr: c.ValkeyAddr, Username: c.ValkeyUsername, Password: c.ValkeyPassword.Reveal()}
 	if c.ValkeyTLS {
 		o.TLS = cache.TLSConfig(c.ValkeyAddr)
 	}

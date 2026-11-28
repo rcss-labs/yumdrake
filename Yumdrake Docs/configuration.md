@@ -17,6 +17,7 @@ Set these identically on the orchestrator and on every runner, except where a ro
 | `YUMDRAKE_DATABASE_URL` | none | Yes | PostgreSQL URL. Must use `postgres://` or `postgresql://` and include a host. The password may be in the URL or in `PGPASSWORD`. |
 | `PGPASSWORD` | none | No | Read by the PostgreSQL driver when the URL has no password. A value that is still a `<placeholder>` from `.env.example` is refused. |
 | `YUMDRAKE_VALKEY_ADDR` | none | Yes | Valkey as `host:port`, port 1 to 65535. |
+| `YUMDRAKE_VALKEY_USERNAME` | empty | No | Valkey ACL user to sign in as. Empty uses the default user. It needs `YUMDRAKE_VALKEY_PASSWORD`. Give the orchestrator and the runner each their own user; see [Valkey users](operations.md#valkey-users). |
 | `YUMDRAKE_VALKEY_PASSWORD` | empty | No | Valkey password. Empty sends no `AUTH`. A `<placeholder>` value is refused. |
 | `YUMDRAKE_VALKEY_TLS` | `false` | No | `true` connects to Valkey over TLS, verified against the system roots. ElastiCache with encryption in transit needs it. |
 | `YUMDRAKE_VALKEY_KEY_PREFIX` | empty | No | Up to 64 letters, digits, `-`, `_` or `:`, put in front of Valkey keys and channels. It must be equal on the orchestrator and the runners, or wake-ups do not reach each other. Set it only to separate services that share one Valkey. |
