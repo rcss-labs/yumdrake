@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -210,9 +211,14 @@ func (h *harness) rebuildWithOtherRelayKey(t *testing.T, idp *testIDP) *httptest
 // made-up addresses are free for anyone to produce.
 func TestFailedLoginIsAuditedOnlyForExistingUsers(t *testing.T) {
 	h := newHarness(t)
-	logs := h.logTo()
-	for range 20 {
-		h.expect(h.login(uniqueEmail(t, "nobody"), "not the password at all"), http.StatusUnauthorized, "unauthorized")
+	logs := &lockedBuffer{}
+	h.rebuild(func(d *Deps) {
+		d.Log = slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+		d.TrustedProxies = proxiedNetwork
+	})
+	for i := range 20 {
+		// Each from its own source, so the per-source limit does not stop them.
+		h.expect(h.loginFrom("198.51.100."+strconv.Itoa(i+1), uniqueEmail(t, "nobody"), "not the password at all"), http.StatusUnauthorized, "unauthorized")
 	}
 	if n := h.auditCount("auth.login_failed"); n != 0 {
 		t.Fatalf("20 sign-ins with unknown emails wrote %d audit entries, want 0", n)
