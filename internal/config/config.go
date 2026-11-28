@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -26,6 +27,9 @@ type Common struct {
 	// ValkeyPassword is the Valkey AUTH password (YUMDRAKE_VALKEY_PASSWORD).
 	// Optional; empty means no AUTH is sent.
 	ValkeyPassword Secret
+	// ValkeyUsername is the Valkey ACL user (YUMDRAKE_VALKEY_USERNAME).
+	// Optional; it needs ValkeyPassword.
+	ValkeyUsername string
 	// ValkeyTLS connects to Valkey over TLS (YUMDRAKE_VALKEY_TLS, "true" or
 	// "false", default false). ElastiCache with encryption in transit needs it.
 	ValkeyTLS bool
@@ -48,6 +52,20 @@ type Orchestrator struct {
 	MigrateOnStart bool
 	// MigrateTimeout bounds the schema migration, separately from StartupTimeout.
 	MigrateTimeout time.Duration
+	// MigrateDatabaseURL (YUMDRAKE_MIGRATE_DATABASE_URL) is a connection used
+	// only for migrations; empty means migrations use DatabaseURL.
+	// MigrateDatabasePassword (YUMDRAKE_MIGRATE_DATABASE_PASSWORD) is its
+	// password.
+	MigrateDatabaseURL      string
+	MigrateDatabasePassword Secret
+	// TrustedProxies (YUMDRAKE_TRUSTED_PROXIES, comma-separated IPs or CIDRs)
+	// are the proxies whose X-Forwarded-For header is believed.
+	TrustedProxies []netip.Prefix
+	// MaxEventStreams (YUMDRAKE_MAX_EVENT_STREAMS, 1..10000, default 200) and
+	// MaxEventStreamsPerUser (YUMDRAKE_MAX_EVENT_STREAMS_PER_USER, 1..100,
+	// default 8) bound the open event streams.
+	MaxEventStreams        int
+	MaxEventStreamsPerUser int
 	// PublicURL is the address users reach the service at (scheme, host and
 	// optional port, no trailing slash). Cookie requests must come from it.
 	PublicURL string
@@ -190,6 +208,10 @@ func (l *loader) loadCommon() Common {
 	c.ValkeyPassword = Secret(l.getenv("YUMDRAKE_VALKEY_PASSWORD"))
 	l.refusePlaceholder("YUMDRAKE_VALKEY_PASSWORD", c.ValkeyPassword.Reveal())
 	l.refusePlaceholder("PGPASSWORD", l.getenv("PGPASSWORD"))
+	c.ValkeyUsername = l.getenv("YUMDRAKE_VALKEY_USERNAME")
+	if c.ValkeyUsername != "" && c.ValkeyPassword.Reveal() == "" {
+		l.fail("YUMDRAKE_VALKEY_USERNAME", "needs YUMDRAKE_VALKEY_PASSWORD to be set")
+	}
 	switch raw := l.valueOr("YUMDRAKE_VALKEY_TLS", "false"); raw {
 	case "true":
 		c.ValkeyTLS = true
@@ -239,6 +261,18 @@ func LoadOrchestrator(getenv func(string) string) (Orchestrator, error) {
 	default:
 		l.fail("YUMDRAKE_MIGRATE_ON_START", `must be "true" or "false"`)
 	}
+
+	cfg.MigrateDatabaseURL = l.getenv("YUMDRAKE_MIGRATE_DATABASE_URL")
+	if cfg.MigrateDatabaseURL != "" {
+		if reason := validateDatabaseURL(cfg.MigrateDatabaseURL); reason != "" {
+			l.fail("YUMDRAKE_MIGRATE_DATABASE_URL", reason)
+		}
+	}
+	cfg.MigrateDatabasePassword = Secret(l.getenv("YUMDRAKE_MIGRATE_DATABASE_PASSWORD"))
+	l.refusePlaceholder("YUMDRAKE_MIGRATE_DATABASE_PASSWORD", cfg.MigrateDatabasePassword.Reveal())
+	cfg.TrustedProxies = l.trustedProxies("YUMDRAKE_TRUSTED_PROXIES")
+	cfg.MaxEventStreams = l.intInRange("YUMDRAKE_MAX_EVENT_STREAMS", "200", 1, 10000)
+	cfg.MaxEventStreamsPerUser = l.intInRange("YUMDRAKE_MAX_EVENT_STREAMS_PER_USER", "8", 1, 100)
 
 	cfg.PublicURL = l.publicURL("YUMDRAKE_PUBLIC_URL")
 	if cfg.Env == "dev" && cfg.PublicURL != "" {
@@ -508,6 +542,40 @@ func (l *loader) positiveInt(variable, fallback string) int {
 		return 0
 	}
 	return n
+}
+
+func (l *loader) intInRange(variable, fallback string, lo, hi int) int {
+	n, err := strconv.Atoi(l.valueOr(variable, fallback))
+	if err != nil || n < lo || n > hi {
+		l.fail(variable, fmt.Sprintf("must be a whole number from %d to %d", lo, hi))
+		return 0
+	}
+	return n
+}
+
+// trustedProxies parses a comma-separated list of IP addresses and CIDR
+// prefixes; a bare address becomes a single-address prefix.
+func (l *loader) trustedProxies(variable string) []netip.Prefix {
+	raw := strings.TrimSpace(l.getenv(variable))
+	if raw == "" {
+		return nil
+	}
+	var out []netip.Prefix
+	for _, item := range strings.Split(raw, ",") {
+		item = strings.TrimSpace(item)
+		if prefix, err := netip.ParsePrefix(item); err == nil {
+			out = append(out, prefix.Masked())
+			continue
+		}
+		addr, err := netip.ParseAddr(item)
+		if err != nil {
+			l.fail(variable, "must be comma-separated IP addresses or CIDR prefixes")
+			return nil
+		}
+		addr = addr.Unmap()
+		out = append(out, netip.PrefixFrom(addr, addr.BitLen()))
+	}
+	return out
 }
 
 func (l *loader) hostPort(variable, fallback string) string {
