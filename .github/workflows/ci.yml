@@ -118,13 +118,21 @@ jobs:
       - run: make test-integration
       - run: make test-e2e
 
+  # The Floci tests in four parallel shards, each with its own Floci, postgres
+  # and valkey: "packages" is make test-floci (every package with the integration
+  # and floci tags); the others are groups of the test/e2e tests with real
+  # deployments (scripts/e2e-shard.sh lists them; "rest" takes every test not
+  # named in another shard, and the check job fails if a test is in none).
   floci:
+    name: floci (${{ matrix.shard }})
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
-    # make test-floci (up to 10 minutes) and then the end-to-end tests with real
-    # deployments (up to 45 minutes; they roll services in Floci containers).
-    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [packages, deploy, cli-plan, rest]
+    timeout-minutes: 30
     # Same services and image tags as the integration job (make test-floci also
     # runs the integration tests).
     services:
@@ -164,9 +172,14 @@ jobs:
       # only the floci service starts, postgres and valkey are the services above.
       - name: Start Floci
         run: docker compose up -d --wait floci
-      - run: make test-floci
-      # The end-to-end planning and deployment tests against Floci; the endpoint on the command line enables them.
-      - run: make test-e2e YUMDRAKE_TEST_AWS_ENDPOINT=http://localhost:4577
+      - name: Check that every e2e test is in exactly one shard
+        if: matrix.shard == 'packages'
+        run: scripts/e2e-shard.sh check
+      - if: matrix.shard == 'packages'
+        run: make test-floci
+      # The end-to-end planning and deployment tests against Floci.
+      - if: matrix.shard != 'packages'
+        run: scripts/e2e-shard.sh run ${{ matrix.shard }}
       - name: Show Floci logs on failure
         if: failure()
         run: docker compose logs floci
