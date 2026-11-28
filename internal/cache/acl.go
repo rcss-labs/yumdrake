@@ -8,8 +8,10 @@ package cache
 // prefix is the configured key prefix (YUMDRAKE_VALKEY_KEY_PREFIX) and may be
 // empty.
 
-// OrchestratorACLRules gives the orchestrator every command, but only on keys
-// and channels that start with prefix.
+// OrchestratorACLRules gives the orchestrator every command except the admin
+// and dangerous categories (ACL, CONFIG, FLUSHALL, SHUTDOWN, KEYS and the
+// like, which the service never uses), and only on keys and channels that
+// start with prefix.
 func OrchestratorACLRules(prefix string) []string {
 	return []string{
 		"resetkeys",
@@ -17,6 +19,8 @@ func OrchestratorACLRules(prefix string) []string {
 		"~" + prefix + "*",
 		"&" + prefix + "*",
 		"+@all",
+		"-@admin",
+		"-@dangerous",
 	}
 }
 

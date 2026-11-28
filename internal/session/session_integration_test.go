@@ -505,8 +505,9 @@ func TestPeekDoesNotExtendTheSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = m.Delete(ctx, s.ID) })
-	ttlBefore, err := m.client.Do(ctx, m.client.B().Pttl().Key(m.sessionKey(s.ID)).Build()).AsInt64()
-	if err != nil {
+	// Shorten the key to one minute: an extending read would push it back to hours.
+	const shortTTLMillis = 60000
+	if err := m.client.Do(ctx, m.client.B().Pexpire().Key(m.sessionKey(s.ID)).Milliseconds(shortTTLMillis).Build()).Error(); err != nil {
 		t.Fatal(err)
 	}
 	clock.Advance(time.Hour)
@@ -521,8 +522,8 @@ func TestPeekDoesNotExtendTheSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ttlAfter > ttlBefore {
-		t.Fatalf("Peek extended the key: ttl %dms then %dms", ttlBefore, ttlAfter)
+	if ttlAfter > shortTTLMillis {
+		t.Fatalf("Peek extended the key: ttl %dms after Peek, want at most %dms", ttlAfter, shortTTLMillis)
 	}
 	// Control: Get does move last-seen forward.
 	seen, err := m.Get(ctx, s.ID)

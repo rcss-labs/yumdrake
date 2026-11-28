@@ -179,10 +179,10 @@ Cap the load on the targets rather than the runners: `YUMDRAKE_LIMIT_PER_ENVIRON
 
 Each service can connect to Valkey as its own ACL user (`YUMDRAKE_VALKEY_USERNAME` with `YUMDRAKE_VALKEY_PASSWORD`). With no username, the service uses the default user, which is today's behaviour.
 
-- The orchestrator's user may run any command, but only on keys and channels that start with the key prefix.
+- The orchestrator's user may run the commands the service uses (everything except the administrative and dangerous groups, such as `ACL`, `CONFIG`, `FLUSHALL`, `SHUTDOWN` and `KEYS`), but only on keys and channels that start with the key prefix.
 - The runner's user can do nothing but wake-ups: no keys, the channels `<prefix>wake:*` only, and the commands `subscribe`, `unsubscribe`, `publish` and `ping`.
 
-The rules are built by `cache.OrchestratorACLRules(prefix)` and `cache.RunnerACLRules(prefix)`. With an empty prefix they are, for the orchestrator, `resetkeys resetchannels ~* &* +@all` and, for the runner, `resetkeys resetchannels -@all &wake:* +subscribe +unsubscribe +publish +ping`. Create the two users with `ACL SETUSER <name> on ><password> <rules>`, and switch the default user off once both services use theirs. The health check connects as the orchestrator's user.
+The rules are built by `cache.OrchestratorACLRules(prefix)` and `cache.RunnerACLRules(prefix)`. With an empty prefix they are, for the orchestrator, `resetkeys resetchannels ~* &* +@all -@admin -@dangerous` and, for the runner, `resetkeys resetchannels -@all &wake:* +subscribe +unsubscribe +publish +ping`. Create the two users with `ACL SETUSER <name> on ><password> <rules>`, and switch the default user off once both services use theirs. The health check connects as the orchestrator's user.
 
 ## Secrets in process arguments
 

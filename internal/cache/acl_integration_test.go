@@ -159,4 +159,35 @@ func TestOrchestratorACLUserStaysInsideItsPrefix(t *testing.T) {
 	if err := orch.Do(ctx, orch.B().Publish().Channel("elsewhere").Message("x").Build()).Error(); !isNoPerm(err) {
 		t.Errorf("PUBLISH outside the prefix = %v, want NOPERM", err)
 	}
+
+	// Commands the service never uses stay refused even on its own keys. They
+	// are checked with ACL DRYRUN from the admin connection, so that a wrong
+	// rule can never make this test run them on the shared Valkey.
+	refused := [][]string{
+		{"ACL", "SETUSER", "test-never-created-" + suffix, "on"},
+		{"CONFIG", "SET", "maxmemory-policy", "noeviction"},
+		{"FLUSHALL"},
+		{"KEYS", prefix + "*"},
+	}
+	for _, cmd := range refused {
+		args := append([]string{user}, cmd...)
+		verdict, err := admin.Do(ctx, admin.B().Arbitrary("ACL", "DRYRUN").Args(args...).Build()).ToString()
+		if err != nil {
+			t.Fatalf("ACL DRYRUN %s: %v", cmd[0], err)
+		}
+		if verdict == "OK" {
+			t.Errorf("%s is allowed for the orchestrator user, want it refused", cmd[0])
+		}
+	}
+	// What the service does use still works under the prefix.
+	if err := orch.Do(ctx, orch.B().Get().Key(own).Build()).Error(); err != nil {
+		t.Errorf("GET under the prefix: %v", err)
+	}
+	if err := orch.Do(ctx, orch.B().Scan().Cursor(0).Match(prefix+"*").Count(100).Build()).Error(); err != nil {
+		t.Errorf("SCAN: %v", err)
+	}
+	script := valkey.NewLuaScript(`return redis.call('GET', KEYS[1])`)
+	if err := script.Exec(ctx, orch, []string{own}, nil).Error(); err != nil {
+		t.Errorf("EVALSHA/EVAL on a key under the prefix: %v", err)
+	}
 }
