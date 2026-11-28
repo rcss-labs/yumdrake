@@ -471,3 +471,54 @@ func TestETagCacheStaysBoundedAcrossCommits(t *testing.T) {
 		t.Errorf("cache entries = %d, want 1 for one repo", n)
 	}
 }
+
+func TestBranchProtected(t *testing.T) {
+	c := newTokenClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/branches/main"):
+			_, _ = fmt.Fprint(w, `{"name":"main","protected":true}`)
+		case strings.HasSuffix(r.URL.Path, "/branches/topic"):
+			_, _ = fmt.Fprint(w, `{"name":"topic","protected":false}`)
+		case strings.HasSuffix(r.URL.Path, "/branches/legacy"):
+			_, _ = fmt.Fprint(w, `{"name":"legacy"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	for branch, want := range map[string]bool{"main": true, "topic": false, "legacy": false} {
+		got, err := c.BranchProtected(context.Background(), "o/r", branch)
+		if err != nil || got != want {
+			t.Errorf("%s: protected=%v err=%v, want %v", branch, got, err, want)
+		}
+	}
+	if _, err := c.BranchProtected(context.Background(), "o/r", "nope"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("missing branch: err=%v, want ErrNotFound", err)
+	}
+}
+
+func TestPathsWithDotSegmentsAreRefusedWithoutARequest(t *testing.T) {
+	requests := 0
+	c := newTokenClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		_, _ = w.Write([]byte(`{"type":"file","encoding":"base64","content":"eA==","tree":[]}`))
+	}))
+	bad := []string{"../../other-org/repo/contents/prod.env", "a/../b", "./a", "a/.", "%2e%2e/x", "a\\b", "a\nb"}
+	for _, p := range bad {
+		if _, err := c.ReadFile(context.Background(), "o/r", "abc", p); err == nil {
+			t.Errorf("ReadFile(%q): want an error", p)
+		}
+		if _, err := c.ListFiles(context.Background(), "o/r", "abc", p); err == nil {
+			t.Errorf("ListFiles(%q): want an error", p)
+		}
+	}
+	if requests != 0 {
+		t.Errorf("%d requests were sent for refused paths, want 0", requests)
+	}
+	// Control: dots inside names are fine and reach GitHub.
+	if _, err := c.ReadFile(context.Background(), "o/r", "abc", "a.b/c..d.env"); err != nil {
+		t.Errorf("ReadFile with dots inside names: %v", err)
+	}
+	if requests != 1 {
+		t.Errorf("requests = %d, want 1 for the valid path", requests)
+	}
+}

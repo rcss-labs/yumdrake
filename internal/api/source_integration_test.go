@@ -5,10 +5,13 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/rcss-labs/yumdrake/internal/store"
 )
 
 // registerJobAt registers another job file of the fake jobs repository.
@@ -225,5 +228,89 @@ func TestBackfillFailureDoesNotBreakSync(t *testing.T) {
 	job = h.mustDo("POST", fmt.Sprintf("/api/v1/jobs/%d/sync", id), nil, http.StatusOK)
 	if job["source"] != "" {
 		t.Errorf("job source = %q, want it not re-read in the same process", job["source"])
+	}
+}
+
+// A manage_jobs holder without administrator power may not move a job into
+// a folder it can run in.
+func TestManageJobsHolderCannotMoveAJob(t *testing.T) {
+	f := newRunFixture(t)
+	mine, err := store.CreateFolder(context.Background(), f.pool, "mine")
+	if err != nil {
+		t.Fatal(err)
+	}
+	holder := f.userWith("jobsholder", store.Grant{Action: "manage_jobs"}, store.Grant{Action: "run", FolderID: mine.ID})
+	runPath := fmt.Sprintf("/api/v1/jobs/%d/runs", f.jobID)
+	if code, _ := f.post(holder, runPath, selectionBody(prodEnvironment, true, "s1")); code != http.StatusForbidden {
+		t.Fatalf("run another folder's job = %d, want 403 (control)", code)
+	}
+	jobPath := fmt.Sprintf("/api/v1/jobs/%d", f.jobID)
+	if code, raw := f.doRaw("PATCH", jobPath, holder, map[string]any{"folder_id": mine.ID}); code != http.StatusForbidden {
+		t.Fatalf("move by a non-admin = %d %s, want 403", code, raw)
+	}
+	var folder int64
+	if err := f.pool.QueryRow(context.Background(), "SELECT folder_id FROM job_sources WHERE id = $1", f.jobID).Scan(&folder); err != nil || folder != f.folderID {
+		t.Fatalf("folder after the refused move = %d (err %v), want %d", folder, err, f.folderID)
+	}
+	if code, _ := f.post(holder, runPath, selectionBody(prodEnvironment, true, "s1")); code != http.StatusForbidden {
+		t.Errorf("run after the refused move = %d, want 403", code)
+	}
+	f.mustDo("PATCH", jobPath, map[string]any{"folder_id": mine.ID}, http.StatusOK) // an administrator may
+}
+
+func TestNonAdminRegistersOnlyProtectedBranches(t *testing.T) {
+	h := newHarness(t)
+	h.pushInventory("c1")
+	h.setInventorySource()
+	h.pushJob("j1")
+	folder := h.createFolder("Backends")
+	holder, _ := h.newToken(func() int64 { u := h.newUser("holder"); h.grant(u.ID, "manage_jobs"); return u.ID }())
+	register := func(token, branch string) (int, map[string]any) {
+		code, raw := h.doRaw("POST", "/api/v1/jobs", token, map[string]any{
+			"folder_id": folder, "repo": jobsRepo, "branch": branch, "path": jobPath})
+		var body map[string]any
+		_ = json.Unmarshal(raw, &body)
+		return code, body
+	}
+	count := func() int {
+		var n int
+		if err := h.pool.QueryRow(context.Background(), "SELECT count(*) FROM job_sources").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	h.src.setHead(jobsRepo, "topic", "j1")
+
+	if code, body := register(holder, "topic"); code != http.StatusBadRequest || !strings.Contains(errorMessage(body), "protect") {
+		t.Fatalf("unprotected branch = %d %v, want 400 telling to protect it", code, body)
+	}
+	if count() != 0 {
+		t.Fatal("a row was stored for an unprotected branch")
+	}
+	h.src.setProtected(jobsRepo, "main", true)
+	if code, body := register(holder, "main"); code != http.StatusCreated {
+		t.Fatalf("protected branch = %d %v, want 201", code, body)
+	}
+	if code, body := register(h.adminToken, "topic"); code != http.StatusCreated {
+		t.Fatalf("admin on an unprotected branch = %d %v, want 201", code, body)
+	}
+}
+
+func TestRegisterStoresNothingWhenGitHubFails(t *testing.T) {
+	h := newHarness(t)
+	h.pushJob("j1")
+	folder := h.createFolder("Backends")
+	u := h.newUser("holder")
+	h.grant(u.ID, "manage_jobs")
+	holder, _ := h.newToken(u.ID)
+	h.src.setErr(errors.New("github unreachable"))
+	code, raw := h.doRaw("POST", "/api/v1/jobs", holder, map[string]any{
+		"folder_id": folder, "repo": jobsRepo, "branch": "main", "path": jobPath})
+	if code == http.StatusCreated || code == http.StatusOK {
+		t.Fatalf("register while GitHub fails = %d %s, want a failure", code, raw)
+	}
+	var n int
+	if err := h.pool.QueryRow(context.Background(), "SELECT count(*) FROM job_sources").Scan(&n); err != nil || n != 0 {
+		t.Fatalf("rows stored = %d (err %v), want 0", n, err)
 	}
 }

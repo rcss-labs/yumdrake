@@ -54,6 +54,8 @@ type fakeSource struct {
 	files map[string][]byte
 	heads map[string]string
 	err   error
+	// protected holds "repo@branch" -> whether the branch is protected.
+	protected map[string]bool
 }
 
 func (f *fakeSource) put(repo, commit, path string, data []byte) {
@@ -762,6 +764,9 @@ func (s stubSyncer) SetInventorySource(context.Context, store.InventorySource, f
 	return s.err
 }
 func (s stubSyncer) SyncJob(context.Context, int64) error { return s.err }
+func (s stubSyncer) BranchProtected(context.Context, string, string) (bool, error) {
+	return true, s.err
+}
 
 func (h *harness) withSyncer(syncer Syncer) {
 	h.rebuild(func(d *Deps) { d.Engine = syncer })
@@ -810,4 +815,22 @@ func randomBytes(t *testing.T, n int) []byte {
 		t.Fatalf("random: %v", err)
 	}
 	return b
+}
+
+func (f *fakeSource) setProtected(repo, branch string, protected bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.protected == nil {
+		f.protected = map[string]bool{}
+	}
+	f.protected[repo+"@"+branch] = protected
+}
+
+func (f *fakeSource) BranchProtected(_ context.Context, repo, branch string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return false, f.err
+	}
+	return f.protected[repo+"@"+branch], nil
 }

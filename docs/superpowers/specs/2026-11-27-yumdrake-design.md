@@ -185,7 +185,7 @@ environments:
 - One block per environment the service exists in. All paths are complete. There are no variables.
 - `ecs_service` is a full service ARN and `ecr_repository` a full repository URI. Region and account come from them, so a job may span regions.
 - The ECR repository may be in a different AWS account from the environment. That account must also be connected.
-- `source_env_path` is `<owner>/<repo>/<path>`. It names no branch (section 8.1).
+- `source_env_path` is `<owner>/<repo>/<path>`. It names no branch (section 8.1). A path segment that is `.` or `..`, or that contains a backslash, a percent sign or a control character, is a problem at sync (the path is refused, never cleaned), and the last good inventory stays in use.
 - `versions` decides which image tags are offered and how they are ordered.
 - A service missing from an environment is greyed out on job pages for it and left out of the run.
 
@@ -233,7 +233,8 @@ Dependency rules:
 - `{step: a, scope: service}` is per service: each service's leg waits only for the same service's leg in `a`. Both steps must use the same group. This is the normal choice for independent services.
 - A barrier does not make a deployment atomic. Services that already rolled stay rolled.
 - A file is rejected if it has an unknown step type or service, a circular or misspelled dependency, a service-scoped dependency across different groups, or a duplicate name.
-- The job's folder is not in the YAML. Folders are created and assigned in the application.
+- The job's folder is not in the YAML. Folders are created and assigned in the application. Because the folder decides who may run a job, only a global admin may move a job to another folder.
+- A global admin may register a job from any branch. Anyone else with `manage_jobs` may register only a protected branch (GitHub's branch protection is read when the job is registered; nothing is stored if the branch is unprotected or GitHub cannot be reached). Protection removed afterwards is not noticed at later syncs. The audit entry records `branch_protected` (`true`, or `not_checked` for an admin).
 
 ## 7. Deployment lifecycle
 
@@ -280,7 +281,7 @@ A failed preflight ends the run as `failed` before anything was touched.
 
 ### 7.4 Approval
 
-- Required only where the job's YAML asks for it. The YAML is protected by review in git.
+- Required only where the job's YAML asks for it. The YAML is protected by review in git: a non-admin can register only a protected branch (section 6.3), and only an admin can move a job to another folder.
 - Bound to the manifest identity. Approving a run approves exactly that manifest.
 - No locks are held while a run waits for approval.
 
