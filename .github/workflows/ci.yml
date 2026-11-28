@@ -13,6 +13,38 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Decides whether the heavy jobs have anything to test: a pull request that
+  # touches only docs, LICENSE or deploy/terraform skips them (terraform keeps
+  # its own job). Pushes to main always run everything.
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" != "pull_request" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git diff --name-only "$BASE_SHA...$HEAD_SHA" | tee /dev/stderr \
+            | { grep -v -E '(\.md$|^LICENSE$|^docs/|^Yumdrake Docs/|^deploy/terraform/)' || true; } > code-files.txt
+          if [ -s code-files.txt ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+
   lint:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -45,6 +77,8 @@ jobs:
       - run: ls dist
 
   integration:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     # Same image tags as compose.yaml.
@@ -85,6 +119,8 @@ jobs:
       - run: make test-e2e
 
   floci:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     # make test-floci (up to 10 minutes) and then the end-to-end tests with real
     # deployments (up to 45 minutes; they roll services in Floci containers).
@@ -136,6 +172,8 @@ jobs:
         run: docker compose logs floci
 
   smoke:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -176,6 +214,8 @@ jobs:
       - run: make web-install web-lint web-test web-build
 
   web-e2e:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     # aws-runs.spec.ts seeds two AWS accounts into Floci and deploys for real, which takes several minutes.
     timeout-minutes: 35
@@ -241,6 +281,8 @@ jobs:
           retention-days: 7
 
   system:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -263,3 +305,16 @@ jobs:
       # Builds the images and runs the production Compose setup and the demo for real: the demo's local AWS
       # (Floci) takes a deployment, a failure and a restore through the API, the CLI and the browser.
       - run: make compose-check demo-check
+
+  # The one check to require: green when every job passed or was skipped.
+  ci-ok:
+    if: always()
+    needs: [changes, lint, test, integration, floci, smoke, terraform, web, web-e2e, system]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "$RESULTS"
+          if echo "$RESULTS" | grep -q -E '"(failure|cancelled)"'; then exit 1; fi
