@@ -37,7 +37,7 @@ Yumdrake uses three PostgreSQL roles so that a compromised runner cannot rewrite
 | --- | --- | --- |
 | The owner (the role that created the database objects) | Only `yumdrake-orchestrator migrate` and migrations at start-up | Everything. Never give it to a service. |
 | `yumdrake_orchestrator` | The orchestrator | Read and write all tables except the audit log, which it can only read and append to. |
-| `yumdrake_runner` | The runners | Read what a run needs, and write only the progress of its own legs and operations, log lines, system events and its heartbeat. No access to users, groups, grants, API tokens, approvals, instance settings or the audit log. |
+| `yumdrake_runner` | The runners | Read what a run needs, update leg and operation rows, insert operations, log lines and system events, and keep its heartbeat. It can update any leg row, not only its own, and it never writes runs. No access to users, groups, grants, API tokens, approvals, instance settings, freezes or the audit log. The freeze check that decides whether a run may start is made by the orchestrator when the run moves to running; the runner only shows the freezes it was handed when planning. |
 
 Set it up once, and after each upgrade, with the owner connection:
 

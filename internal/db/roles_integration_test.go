@@ -305,6 +305,7 @@ func TestCheckServiceRole(t *testing.T) {
 			`GRANT INSERT ON api_tokens TO ` + testroles.RunnerRole,
 			`GRANT SELECT ON users TO ` + testroles.RunnerRole,
 			`GRANT SELECT (email) ON users TO ` + testroles.RunnerRole,
+			`GRANT INSERT (user_id, name, hash) ON api_tokens TO ` + testroles.RunnerRole,
 		} {
 			if _, err := owner.Exec(ctx, grant); err != nil {
 				t.Fatal(err)
@@ -332,11 +333,14 @@ func TestCheckServiceRole(t *testing.T) {
 			t.Fatal(err)
 		}
 		suffix := strings.TrimPrefix(parsedOwner.Path, "/yumdrake_test_")
-		super, member := "check_super_"+suffix, "check_member_"+suffix
+		super, member, noinherit := "check_super_"+suffix, "check_member_"+suffix, "check_noinherit_"+suffix
 		for _, statement := range []string{
 			fmt.Sprintf(`CREATE ROLE %s LOGIN SUPERUSER PASSWORD 'x'`, super),
 			fmt.Sprintf(`CREATE ROLE %s LOGIN PASSWORD 'x'`, member),
 			fmt.Sprintf(`GRANT %s TO %s`, pgx.Identifier{ownerRole}.Sanitize(), member),
+			// A member that does not inherit can still SET ROLE to the owner.
+			fmt.Sprintf(`CREATE ROLE %s LOGIN NOINHERIT PASSWORD 'x'`, noinherit),
+			fmt.Sprintf(`GRANT %s TO %s`, pgx.Identifier{ownerRole}.Sanitize(), noinherit),
 		} {
 			if _, err := owner.Exec(ctx, statement); err != nil {
 				t.Skipf("cannot set up the extra roles (%v)", err)
@@ -345,8 +349,9 @@ func TestCheckServiceRole(t *testing.T) {
 		t.Cleanup(func() {
 			_, _ = owner.Exec(ctx, `DROP ROLE IF EXISTS `+super)
 			_, _ = owner.Exec(ctx, `DROP ROLE IF EXISTS `+member)
+			_, _ = owner.Exec(ctx, `DROP ROLE IF EXISTS `+noinherit)
 		})
-		for _, role := range []string{super, member} {
+		for _, role := range []string{super, member, noinherit} {
 			parsed, err := url.Parse(ownerURL)
 			if err != nil {
 				t.Fatal(err)
