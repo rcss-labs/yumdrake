@@ -1,0 +1,45 @@
+# Restore a previous version
+
+A restore puts the services a finished run changed back to what they were before that run: the **previous task definition** and the **previous config files**. It is a new run, planned and reviewed like any other.
+
+You need the `restore` permission for the run's environment.
+
+## When you can restore
+
+- The source run must be finished: `succeeded`, `partially_succeeded`, `failed` or `cancelled`. (Runs that were rejected, expired or invalidated changed nothing.)
+- It must have a plan and must have changed at least one service. A service is "changed" when its config was written or its ECS service was updated.
+
+## Restore from the web
+
+1. Open the finished run.
+2. Select **Restore**. Choose the services to restore, or all that the run changed, and confirm.
+3. A new run opens in `resolving`, then `planned`. It is never started automatically. Read the plan: for each service, the task definition it returns to, and the config files. A file that cannot be restored is shown with the reason and left in place.
+4. Select **Start**. If the job requires approval for the label, the restore needs an approver like any run.
+
+You can also start from the **service page**, which links to the last run a restore can start from.
+
+## Restore from the CLI
+
+```sh
+yumdrake restore 12 --service billing --yes --watch
+```
+
+Without `--service`, every service run 12 changed is restored. Without `--yes` the command shows the plan and asks.
+
+## What is not restored
+
+The plan warns about each config file it leaves alone:
+
+| Reason | Meaning |
+| --- | --- |
+| "did not exist before run #N; left in place" | The run created the file, so there is nothing to go back to. |
+| "was not restored by run #N; left in place" | The run did not change that file. |
+| "config copy expired; only the task definition is restored" | The previous contents are kept for 30 days, and that time has passed. |
+
+Restore never touches an environment or service the source run did not change, and it touches no ECR repository.
+
+## Restore a restore
+
+A restore run cannot be re-run. If a restore fails partway, restore the original run again.
+
+See [Concepts](../concepts.md#restore-and-re-run).
