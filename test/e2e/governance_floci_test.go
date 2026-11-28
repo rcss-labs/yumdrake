@@ -282,6 +282,11 @@ func TestFreezeBlocksStartThenReleasesOnFloci(t *testing.T) {
 	g := startFlociGovernance(t)
 	prod := g.envs[prodEnv]
 	before := g.state(prod)
+	// A plan made inside a freeze fails its preflight, so the freeze starts after
+	// the plan and before the approval.
+	id := g.startRun(g.requester, prodEnv)
+	g.waitState(id, "waiting_approval")
+	manifest := g.view(g.approver, id).ManifestID
 	var freeze struct {
 		ID int64 `json:"id"`
 	}
@@ -290,10 +295,6 @@ func TestFreezeBlocksStartThenReleasesOnFloci(t *testing.T) {
 		"reason":      "release week",
 		"expires_at":  time.Now().Add(time.Hour).UTC().Format(time.RFC3339),
 	}).decode(t, "freeze", &freeze)
-
-	id := g.startRun(g.requester, prodEnv)
-	g.waitState(id, "waiting_approval")
-	manifest := g.view(g.approver, id).ManifestID
 	g.approver.expect(http.StatusOK, "", http.MethodPost, fmt.Sprintf("/api/v1/runs/%d/approve", id), map[string]string{"manifest_id": manifest})
 
 	eventually(t, 30*time.Second, "the approved run to wait on the freeze", func() bool {
@@ -339,7 +340,7 @@ func TestSlackOutageDoesNotAffectRunsOnFloci(t *testing.T) {
 		err := g.pool.QueryRow(t.Context(), `SELECT count(*) FROM notifications WHERE state = 'pending' AND attempts >= 1`).Scan(&n)
 		return err == nil && n >= 1
 	})
-	if sent := g.slack.Messages(); len(sent) != 0 {
+	if sent := runMessages(g.slack); len(sent) != 0 {
 		t.Fatalf("fake Slack recorded %d messages during the outage", len(sent))
 	}
 
