@@ -118,7 +118,7 @@ jobs:
       - run: make test-integration
       - run: make test-e2e
 
-  # The Floci tests in four parallel shards, each with its own Floci, postgres
+  # The Floci tests in five parallel shards, each with its own Floci, postgres
   # and valkey: "packages" is make test-floci (every package with the integration
   # and floci tags); the others are groups of the test/e2e tests with real
   # deployments (scripts/e2e-shard.sh lists them; "rest" takes every test not
@@ -131,7 +131,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [packages, deploy, cli-plan, rest]
+        shard: [packages, deploy, cli-plan, slow-floci, rest]
     timeout-minutes: 30
     # Same services and image tags as the integration job (make test-floci also
     # runs the integration tests).
