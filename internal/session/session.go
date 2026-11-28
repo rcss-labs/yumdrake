@@ -7,7 +7,9 @@ package session
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -48,7 +50,7 @@ type Session struct {
 	LastSeenAt time.Time
 }
 
-// stored is the JSON document kept under session:<id>. The id is the key, not part of the value.
+// stored is the JSON document kept under session:<hex sha256 of the id>. The id is not part of the value.
 type stored struct {
 	UserID     int64     `json:"user_id"`
 	CreatedAt  time.Time `json:"created_at"`
@@ -81,7 +83,14 @@ func NewManager(c valkey.Client, now func() time.Time, opts ...Option) *Manager 
 	return m
 }
 
-func (m *Manager) sessionKey(id string) string { return m.prefix + "session:" + id }
+// hashID is how an id appears in Valkey: the cookie value itself is never
+// stored, so a reader of the keys cannot sign in with what it finds there.
+func hashID(id string) string {
+	sum := sha256.Sum256([]byte(id))
+	return hex.EncodeToString(sum[:])
+}
+
+func (m *Manager) sessionKey(id string) string { return m.prefix + "session:" + hashID(id) }
 func (m *Manager) userSessionsKey(userID int64) string {
 	return m.prefix + "user-sessions:" + strconv.FormatInt(userID, 10)
 }
@@ -96,6 +105,11 @@ func validID(id string) bool {
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(id)
 	return err == nil && len(raw) == idBytes
+}
+
+func validHash(h string) bool {
+	raw, err := hex.DecodeString(h)
+	return err == nil && len(raw) == sha256.Size
 }
 
 // Create starts a session for userID.
@@ -119,7 +133,7 @@ func (m *Manager) Create(ctx context.Context, userID int64) (Session, error) {
 	setKey := m.userSessionsKey(userID)
 	results := m.client.DoMulti(ctx,
 		b.Set().Key(m.sessionKey(s.ID)).Value(string(doc)).Px(IdleTimeout).Build(),
-		b.Sadd().Key(setKey).Member(s.ID).Build(),
+		b.Sadd().Key(setKey).Member(hashID(s.ID)).Build(),
 		// No session outlives MaxAge, so the set may expire that long after its latest addition.
 		b.Pexpire().Key(setKey).Milliseconds(MaxAge.Milliseconds()).Build(),
 	)
@@ -131,29 +145,49 @@ func (m *Manager) Create(ctx context.Context, userID int64) (Session, error) {
 	return s, nil
 }
 
-// Get returns the session and refreshes its last-seen time. It returns
-// ErrNoSession when the id is malformed, unknown, idle for 8h or older than 24h.
-func (m *Manager) Get(ctx context.Context, id string) (Session, error) {
+// load reads and checks the stored session: the id must be well formed and
+// the record present, readable and neither idle nor past its maximum age.
+func (m *Manager) load(ctx context.Context, id string) (stored, time.Time, error) {
 	if !validID(id) {
-		return Session{}, ErrNoSession
+		return stored{}, time.Time{}, ErrNoSession
 	}
-	key := m.sessionKey(id)
-	doc, err := m.client.Do(ctx, m.client.B().Get().Key(key).Build()).ToString()
+	doc, err := m.client.Do(ctx, m.client.B().Get().Key(m.sessionKey(id)).Build()).ToString()
 	if valkey.IsValkeyNil(err) {
-		return Session{}, ErrNoSession
+		return stored{}, time.Time{}, ErrNoSession
 	}
 	if err != nil {
-		return Session{}, unavailable(err)
+		return stored{}, time.Time{}, unavailable(err)
 	}
 	var st stored
 	if err := json.Unmarshal([]byte(doc), &st); err != nil {
 		// A corrupt record cannot authenticate anyone.
-		return Session{}, ErrNoSession
+		return stored{}, time.Time{}, ErrNoSession
 	}
 	now := m.now()
 	if now.Sub(st.LastSeenAt) > IdleTimeout || now.Sub(st.CreatedAt) > MaxAge {
-		return Session{}, ErrNoSession
+		return stored{}, time.Time{}, ErrNoSession
 	}
+	return st, now, nil
+}
+
+// Peek returns the session like Get but writes nothing: it neither updates
+// the last-seen time nor extends the key's life. It returns the same errors.
+func (m *Manager) Peek(ctx context.Context, id string) (Session, error) {
+	st, _, err := m.load(ctx, id)
+	if err != nil {
+		return Session{}, err
+	}
+	return Session{ID: id, UserID: st.UserID, CreatedAt: st.CreatedAt, LastSeenAt: st.LastSeenAt}, nil
+}
+
+// Get returns the session and refreshes its last-seen time. It returns
+// ErrNoSession when the id is malformed, unknown, idle for 8h or older than 24h.
+func (m *Manager) Get(ctx context.Context, id string) (Session, error) {
+	st, now, err := m.load(ctx, id)
+	if err != nil {
+		return Session{}, err
+	}
+	key := m.sessionKey(id)
 
 	st.LastSeenAt = now
 	updated, err := json.Marshal(st)
@@ -196,7 +230,7 @@ func (m *Manager) Delete(ctx context.Context, id string) error {
 	if err == nil {
 		var st stored
 		if json.Unmarshal([]byte(doc), &st) == nil {
-			cmds = append(cmds, b.Srem().Key(m.userSessionsKey(st.UserID)).Member(id).Build())
+			cmds = append(cmds, b.Srem().Key(m.userSessionsKey(st.UserID)).Member(hashID(id)).Build())
 		}
 	}
 	for _, res := range m.client.DoMulti(ctx, cmds...) {
@@ -220,9 +254,10 @@ func (m *Manager) DeleteAllForUser(ctx context.Context, userID int64) error {
 	}
 	b := m.client.B()
 	cmds := make(valkey.Commands, 0, len(ids)+1)
-	for _, id := range ids {
-		if validID(id) {
-			cmds = append(cmds, b.Del().Key(m.sessionKey(id)).Build())
+	// The set holds hashed ids, which are already the key suffix.
+	for _, hashed := range ids {
+		if validHash(hashed) {
+			cmds = append(cmds, b.Del().Key(m.prefix+"session:"+hashed).Build())
 		}
 	}
 	// Remove only the ids read above rather than deleting the whole set: a

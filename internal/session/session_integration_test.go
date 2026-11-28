@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -431,5 +432,104 @@ func TestKeyPrefixKeepsSharedValkeyUsersApart(t *testing.T) {
 	}
 	if err := mine.DeleteAllForUser(ctx, sameUserID); err != nil {
 		t.Fatalf("cleanup: %v", err)
+	}
+}
+
+func prefixedManager(t *testing.T) (*Manager, *fakeClock, string) {
+	t.Helper()
+	clock := newClock()
+	prefix := fmt.Sprintf("test-%d-sess:", randomUserID(t))
+	return NewManager(openClient(t, valkeyAddr(t)), clock.Now, WithKeyPrefix(prefix)), clock, prefix
+}
+
+func TestSessionKeysNeverContainTheCookieValue(t *testing.T) {
+	m, _, prefix := prefixedManager(t)
+	ctx := context.Background()
+	userID := randomUserID(t)
+	s, err := m.Create(ctx, userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = m.DeleteAllForUser(ctx, userID) })
+
+	keys, err := m.client.Do(ctx, m.client.B().Keys().Pattern(prefix+"*").Build()).AsStrSlice()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(keys) == 0 {
+		t.Fatal("no keys stored under the prefix")
+	}
+	members, err := m.client.Do(ctx, m.client.B().Smembers().Key(m.userSessionsKey(userID)).Build()).AsStrSlice()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range append(keys, members...) {
+		if strings.Contains(k, s.ID) {
+			t.Fatalf("a stored key or set member contains the cookie value: %q", k)
+		}
+	}
+	if len(members) != 1 {
+		t.Fatalf("user session set has %d members, want 1", len(members))
+	}
+}
+
+func TestAForgedRawSessionKeyIsNotASession(t *testing.T) {
+	m, clock, prefix := prefixedManager(t)
+	ctx := context.Background()
+	s, err := m.Create(ctx, randomUserID(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	forgedID := s.ID[:len(s.ID)-1] + "A"
+	if forgedID == s.ID {
+		forgedID = s.ID[:len(s.ID)-1] + "B"
+	}
+	now := clock.Now()
+	doc := fmt.Sprintf(`{"user_id":1,"created_at":%q,"last_seen_at":%q}`, now.Format(time.RFC3339Nano), now.Format(time.RFC3339Nano))
+	if err := m.client.Do(ctx, m.client.B().Set().Key(prefix+"session:"+forgedID).Value(doc).Px(time.Minute).Build()).Error(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Get(ctx, forgedID); !errors.Is(err, ErrNoSession) {
+		t.Fatalf("Get of a document at the raw key = %v, want ErrNoSession", err)
+	}
+	if _, err := m.Get(ctx, s.ID); err != nil {
+		t.Fatalf("control: the real session no longer works: %v", err)
+	}
+}
+
+func TestPeekDoesNotExtendTheSession(t *testing.T) {
+	m, clock, _ := prefixedManager(t)
+	ctx := context.Background()
+	s, err := m.Create(ctx, randomUserID(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = m.Delete(ctx, s.ID) })
+	ttlBefore, err := m.client.Do(ctx, m.client.B().Pttl().Key(m.sessionKey(s.ID)).Build()).AsInt64()
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(time.Hour)
+	got, err := m.Peek(ctx, s.ID)
+	if err != nil {
+		t.Fatalf("Peek: %v", err)
+	}
+	if got.UserID != s.UserID || !got.LastSeenAt.Equal(s.LastSeenAt) {
+		t.Fatalf("Peek = %+v, want the stored user and unchanged last-seen %v", got, s.LastSeenAt)
+	}
+	ttlAfter, err := m.client.Do(ctx, m.client.B().Pttl().Key(m.sessionKey(s.ID)).Build()).AsInt64()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ttlAfter > ttlBefore {
+		t.Fatalf("Peek extended the key: ttl %dms then %dms", ttlBefore, ttlAfter)
+	}
+	// Control: Get does move last-seen forward.
+	seen, err := m.Get(ctx, s.ID)
+	if err != nil || !seen.LastSeenAt.After(s.LastSeenAt) {
+		t.Fatalf("control Get = %+v, %v; want a later last-seen", seen, err)
+	}
+	if _, err := m.Peek(ctx, "bad"); !errors.Is(err, ErrNoSession) {
+		t.Fatalf("Peek of a malformed id = %v, want ErrNoSession", err)
 	}
 }

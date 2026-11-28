@@ -144,6 +144,8 @@ If you still have log archives written by a pre-release build (plain gzip, befor
 
 The orchestrator applies the schema migrations once, when it starts (`YUMDRAKE_MIGRATE_ON_START`, bounded by `YUMDRAKE_MIGRATE_TIMEOUT`). The runners start only after the orchestrator is healthy, and a runner also waits (up to `YUMDRAKE_STARTUP_TIMEOUT`) for the schema version it needs. Migrations are meant to be backward compatible across one release, so runners of the old version that are still draining during the switch keep working.
 
+Sessions are now stored in Valkey under a hash of the session id, and the old keys are not read. **Everyone signs in again once after this upgrade.** Sessions last at most 24 hours anyway, and nothing else is lost.
+
 A run in flight while the services are replaced is not lost. The leg is taken over by another runner (up to 5 times). If the new runner cannot tell whether the interrupted change happened, the leg becomes `unknown` and the run waits in `needs_reconciliation` for a person; see [Handle a failed or unknown run](how-to/handle-a-failed-or-unknown-run.md). To avoid that, upgrade when no run is active.
 
 ### PostgreSQL major upgrades
@@ -172,6 +174,15 @@ A runner executes up to `YUMDRAKE_RUNNER_CONCURRENCY` legs at once (8 by default
 Keep **two or more** runners so that one can take over the work of another that stops. All runners must share one `YUMDRAKE_VALKEY_KEY_PREFIX` with the orchestrator, and the same `artifacts` volume (or the same S3 bucket), because the runner that executes a leg reads the config copies made by the one that planned it.
 
 Cap the load on the targets rather than the runners: `YUMDRAKE_LIMIT_PER_ENVIRONMENT` (10) and `YUMDRAKE_LIMIT_PER_ACCOUNT` (20) limit how many legs are active in one environment or AWS account, and `max_parallel` on a job step limits one step. Running more than one orchestrator is supported; each advances runs under database locks.
+
+## Valkey users
+
+Each service can connect to Valkey as its own ACL user (`YUMDRAKE_VALKEY_USERNAME` with `YUMDRAKE_VALKEY_PASSWORD`). With no username, the service uses the default user, which is today's behaviour.
+
+- The orchestrator's user may run any command, but only on keys and channels that start with the key prefix.
+- The runner's user can do nothing but wake-ups: no keys, the channels `<prefix>wake:*` only, and the commands `subscribe`, `unsubscribe`, `publish` and `ping`.
+
+The rules are built by `cache.OrchestratorACLRules(prefix)` and `cache.RunnerACLRules(prefix)`. With an empty prefix they are, for the orchestrator, `resetkeys resetchannels ~* &* +@all` and, for the runner, `resetkeys resetchannels -@all &wake:* +subscribe +unsubscribe +publish +ping`. Create the two users with `ACL SETUSER <name> on ><password> <rules>`, and switch the default user off once both services use theirs. The health check connects as the orchestrator's user.
 
 ## Secrets in process arguments
 
