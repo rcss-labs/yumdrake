@@ -85,6 +85,7 @@ const routes: Route[] = [
   { method: 'DELETE', path: '/api/v1/tokens/1', allowed: 'anyone', success: 204 },
   { method: 'POST', path: '/api/v1/auth/logout', allowed: 'anyone', success: 204 },
   { method: 'POST', path: '/api/v1/cli/login', allowed: 'public', success: 200 },
+  { method: 'GET', path: '/api/v1/cli/login/request?user_code=KQ7M2X11', allowed: 'anyone', success: 200 },
   { method: 'POST', path: '/api/v1/cli/login/confirm', body: { user_code: 'KQ7M2X11' }, allowed: 'anyone', success: 204 },
   { method: 'POST', path: '/api/v1/cli/login/token', body: { device_code: 'device-code-1' }, allowed: 'public', success: 200 },
   // Runs, approvals, freezes and Slack (Plans 4 to 7)

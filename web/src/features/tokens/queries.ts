@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { api } from '../../api/client'
 import type { ApiError } from '../../api/error'
 import { useApiGet, useApiMutation } from '../../api/hooks'
-import type { CreatedToken, CreateTokenRequest, DeviceLoginConfirmRequest, TokensResponse } from '../../api/types'
+import type { CreatedToken, CreateTokenRequest, DeviceLoginConfirmRequest, DeviceLoginRequestInfo, TokensResponse } from '../../api/types'
 
 export function useTokens() {
   return useApiGet<TokensResponse>(['tokens'], '/api/v1/tokens')
@@ -22,6 +22,17 @@ export function useRevokeToken() {
   return useMutation<void, ApiError, number>({
     mutationFn: (id) => api<void>('DELETE', `/api/v1/tokens/${id}`),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['tokens'] }),
+  })
+}
+
+/**
+ * Asks who started the sign-in behind a code. A mutation rather than a query on purpose: every lookup counts
+ * against the confirm allowance, so nothing may repeat it on its own (refocus, remount, retry).
+ */
+export function useLookUpDeviceRequest() {
+  return useMutation<DeviceLoginRequestInfo, ApiError, string>({
+    mutationFn: (userCode) => api<DeviceLoginRequestInfo>('GET', `/api/v1/cli/login/request?user_code=${encodeURIComponent(userCode)}`),
+    retry: false,
   })
 }
 

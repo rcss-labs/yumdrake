@@ -555,6 +555,11 @@ export interface PendingDevice {
   userCode: string
   confirmedBy: Me | null
   tokenIssued: boolean
+  /** Who started the sign-in, as the server recorded it; empty means unknown. */
+  requestedFrom: string
+  userAgent: string
+  /** Milliseconds since the epoch. */
+  startedAt: number
 }
 
 export interface MockState {
