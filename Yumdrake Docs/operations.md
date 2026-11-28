@@ -11,13 +11,14 @@ Both binaries are the entrypoint of their images, so with Compose you run them t
 | `yumdrake-orchestrator` | With no subcommand, starts the service. |
 | `yumdrake-orchestrator version` | Prints the build version. |
 | `yumdrake-orchestrator healthcheck` | Runs a health check against the service's own address (`YUMDRAKE_HTTP_ADDR`). Used by the container health check. |
+| `yumdrake-orchestrator migrate` | Applies the schema migrations with the database owner connection, then gives the two service roles their passwords. Prints `migrated`. See [Database roles](#database-roles). |
 | `yumdrake-orchestrator create-admin --email E --name N` | Creates a local user in the admin group `Administrators`. The password is read from standard input and must be at least 12 characters. Prints `created`. |
 | `yumdrake-orchestrator unlock --email E` | Clears the failed sign-in counter of one email. Prints `unlocked` and writes an `auth.unlock` audit entry. The email is matched ignoring case and spaces. |
 | `yumdrake-runner` | With no subcommand, starts the service. |
 | `yumdrake-runner version` | Prints the build version. |
 | `yumdrake-runner healthcheck` | Health check against `YUMDRAKE_HEALTH_ADDR`. |
 
-`create-admin` and `unlock` use the orchestrator's own environment (database and secrets). Exit codes: `0` success, `1` failure (for example the email already exists, or no user has it), `2` usage error.
+`create-admin`, `unlock` and `migrate` use the orchestrator's own environment (database and secrets). Exit codes: `0` success, `1` failure (for example the email already exists, or no user has it), `2` usage error.
 
 ```sh
 printf '%s\n' "$PASSWORD" | docker compose exec -T orchestrator \
@@ -26,6 +27,26 @@ docker compose exec -T orchestrator /yumdrake-orchestrator unlock --email admin@
 ```
 
 Anyone can keep an account locked by sending 5 wrong passwords within 15 minutes, and that includes the break-glass admin. `unlock` is the remedy. Take the password from your secret store rather than typing it into the shell, so it stays out of shell history.
+
+## Database roles
+
+Yumdrake uses three PostgreSQL roles so that a compromised runner cannot rewrite access control or the audit log.
+
+| Role | Used by | Can |
+| --- | --- | --- |
+| The owner (the role that created the database objects) | Only `yumdrake-orchestrator migrate` and migrations at start-up | Everything. Never give it to a service. |
+| `yumdrake_orchestrator` | The orchestrator | Read and write all tables except the audit log, which it can only read and append to. |
+| `yumdrake_runner` | The runners | Read what a run needs, and write only the progress of its own legs and operations, log lines, system events and its heartbeat. No access to users, groups, grants, API tokens, approvals, instance settings or the audit log. |
+
+Set it up once, and after each upgrade, with the owner connection:
+
+1. Set `YUMDRAKE_MIGRATE_DATABASE_URL` and `YUMDRAKE_MIGRATE_DATABASE_PASSWORD` to the owner, and `YUMDRAKE_ORCHESTRATOR_DATABASE_PASSWORD` and `YUMDRAKE_RUNNER_DATABASE_PASSWORD` to two different generated passwords.
+2. Run `yumdrake-orchestrator migrate` as a one-off task. It applies the migrations and gives each role its password (stored as a SCRAM-SHA-256 verifier; the plain password never reaches the server).
+3. Start the services with `YUMDRAKE_DATABASE_URL` naming `yumdrake_orchestrator` for the orchestrator and `yumdrake_runner` for each runner, each with its own password. The services do not need the owner or the two password variables above.
+
+Outside `YUMDRAKE_ENV=dev`, a service that finds itself connected as a superuser or as the owner refuses to start and names this section. In development it logs a warning, and `YUMDRAKE_MIGRATE_ON_START=true` with the single development connection keeps working.
+
+PostgreSQL roles belong to the whole cluster, not to one database. Run one Yumdrake instance per PostgreSQL cluster, or give each instance its own cluster, because two instances would share the same two roles and their passwords.
 
 ## Health endpoints
 
@@ -142,7 +163,7 @@ On ECS, change `image_version` and apply your Terraform in your deployment syste
 
 If you still have log archives written by a pre-release build (plain gzip, before archives were encrypted), move the old archive files aside rather than deleting them: `docker run --rm -v yumdrake-compose_log-archive:/v alpine:3.22.2 sh -c 'mkdir -p /v/pre-encryption && mv /v/runs /v/pre-encryption/'`. The runs concerned show "older log lines for this step are no longer available". Remove the `pre-encryption` directory yourself when you no longer need it.
 
-The orchestrator applies the schema migrations once, when it starts (`YUMDRAKE_MIGRATE_ON_START`, bounded by `YUMDRAKE_MIGRATE_TIMEOUT`). The runners start only after the orchestrator is healthy, and a runner also waits (up to `YUMDRAKE_STARTUP_TIMEOUT`) for the schema version it needs. Migrations are meant to be backward compatible across one release, so runners of the old version that are still draining during the switch keep working.
+The orchestrator applies the schema migrations once, when it starts (`YUMDRAKE_MIGRATE_ON_START`, bounded by `YUMDRAKE_MIGRATE_TIMEOUT`), with the owner connection `YUMDRAKE_MIGRATE_DATABASE_URL`; run `yumdrake-orchestrator migrate` as well so the service roles exist with their passwords (see [Database roles](#database-roles)). The runners start only after the orchestrator is healthy, and a runner also waits (up to `YUMDRAKE_STARTUP_TIMEOUT`) for the schema version it needs. Migrations are meant to be backward compatible across one release, so runners of the old version that are still draining during the switch keep working.
 
 A run in flight while the services are replaced is not lost. The leg is taken over by another runner (up to 5 times). If the new runner cannot tell whether the interrupted change happened, the leg becomes `unknown` and the run waits in `needs_reconciliation` for a person; see [Handle a failed or unknown run](how-to/handle-a-failed-or-unknown-run.md). To avoid that, upgrade when no run is active.
 

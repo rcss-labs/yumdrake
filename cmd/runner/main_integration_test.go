@@ -21,6 +21,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/db"
 	"github.com/rcss-labs/yumdrake/internal/runner"
 	"github.com/rcss-labs/yumdrake/internal/testutil/testdb"
+	"github.com/rcss-labs/yumdrake/internal/testutil/testroles"
 )
 
 type syncBuffer struct {
@@ -212,7 +213,8 @@ func isFakeExecutor(e runner.Executor) bool {
 }
 
 func TestRunnerRegistersRealStepsByDefault(t *testing.T) {
-	env := runnerEnv(t, testdb.New(t), freeAddr(t), "30s")
+	_, _, runnerURL := testroles.New(t)
+	env := runnerEnv(t, runnerURL, freeAddr(t), "30s")
 	kinds := registeredKinds(t, env)
 	want := []string{"resolve", "revalidate", "copy-config", "ecs-deploy"}
 	if len(kinds) != len(want) {
@@ -226,7 +228,8 @@ func TestRunnerRegistersRealStepsByDefault(t *testing.T) {
 }
 
 func TestFakeModeKeepsFakeDeploySteps(t *testing.T) {
-	env := runnerEnv(t, testdb.New(t), freeAddr(t), "30s")
+	_, _, runnerURL := testroles.New(t)
+	env := runnerEnv(t, runnerURL, freeAddr(t), "30s")
 	env["YUMDRAKE_ENV"] = "dev"
 	env["YUMDRAKE_FAKE_STEPS"] = "true"
 	cfg, err := config.LoadRunner(envFrom(env))
@@ -281,5 +284,41 @@ func TestRunnerExits1WhenSchemaNeverArrivesAndDoesNotMigrate(t *testing.T) {
 	}
 	if got != 0 {
 		t.Errorf("schema version = %d, runner must never migrate", got)
+	}
+}
+
+// prodSecretKey is base64 of 32 bytes that are not the public development key,
+// so the runner accepts it with YUMDRAKE_ENV=prod.
+const prodSecretKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+
+func TestRunnerRefusesTheOwnerConnectionOutsideDev(t *testing.T) {
+	ownerURL, _, _ := testroles.New(t)
+	env := runnerEnv(t, ownerURL, freeAddr(t), "10s")
+	env["YUMDRAKE_ENV"] = "prod"
+	env["YUMDRAKE_LOCAL_SECRET_KEY"] = prodSecretKey
+
+	var stdout, stderr syncBuffer
+	if code := run(context.Background(), []string{"yumdrake-runner"}, envFrom(env), &stdout, &stderr); code != 1 {
+		t.Fatalf("run() = %d, want 1; stdout: %s", code, stdout.String())
+	}
+	if !strings.Contains(stdout.String(), "orchestrator migrate") {
+		t.Errorf("the log does not name the migrate subcommand: %s", stdout.String())
+	}
+}
+
+func TestRunnerStartsAsItsOwnRoleOutsideDev(t *testing.T) {
+	_, _, runnerURL := testroles.New(t)
+	addr := freeAddr(t)
+	env := runnerEnv(t, runnerURL, addr, "10s")
+	env["YUMDRAKE_ENV"] = "prod"
+	env["YUMDRAKE_LOCAL_SECRET_KEY"] = prodSecretKey
+
+	r := start(t, env)
+	deadline := time.Now().Add(15 * time.Second)
+	for status(addr, "/readyz") != http.StatusOK {
+		if time.Now().After(deadline) {
+			t.Fatalf("/readyz did not reach 200; stdout: %s", r.stdout.String())
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
 }

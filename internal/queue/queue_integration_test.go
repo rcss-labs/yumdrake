@@ -17,7 +17,7 @@ import (
 
 	"github.com/rcss-labs/yumdrake/internal/db"
 	"github.com/rcss-labs/yumdrake/internal/store"
-	"github.com/rcss-labs/yumdrake/internal/testutil/testdb"
+	"github.com/rcss-labs/yumdrake/internal/testutil/testroles"
 )
 
 const testLease = 30 * time.Second
@@ -34,26 +34,32 @@ func (c *fakeClock) Now() time.Time          { return time.Unix(0, c.nanos.Load(
 func (c *fakeClock) Advance(d time.Duration) { c.nanos.Add(int64(d)) }
 
 type env struct {
-	t      *testing.T
-	pool   *pgxpool.Pool
-	clock  *fakeClock
-	q      *Queue
-	runID  int64
-	userID int64
+	t    *testing.T
+	pool *pgxpool.Pool // the owner, for seeding and inspection
+	// runnerPool connects as the runner role.
+	runnerPool *pgxpool.Pool
+	clock      *fakeClock
+	q          *Queue
+	runID      int64
+	userID     int64
 }
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	ctx := context.Background()
-	url := testdb.New(t)
-	if err := db.Migrate(ctx, url); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
+	// pool is the owner connection, used to seed and inspect; the queue under
+	// test connects as the runner role, as the runner does.
+	url, _, runnerURL := testroles.New(t)
 	pool, err := db.Open(ctx, url)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
 	t.Cleanup(pool.Close)
+	runnerPool, err := db.Open(ctx, runnerURL)
+	if err != nil {
+		t.Fatalf("Open as runner: %v", err)
+	}
+	t.Cleanup(runnerPool.Close)
 
 	user, err := store.CreateLocalUser(ctx, pool, "queue@example.com", "Queue", "local", "")
 	if err != nil {
@@ -80,7 +86,7 @@ func newEnv(t *testing.T) *env {
 		t.Fatalf("InsertRun: %v", err)
 	}
 	clock := newFakeClock()
-	return &env{t: t, pool: pool, clock: clock, q: New(pool, testLease, clock.Now), runID: run.ID, userID: user.ID}
+	return &env{t: t, pool: pool, runnerPool: runnerPool, clock: clock, q: New(runnerPool, testLease, clock.Now), runID: run.ID, userID: user.ID}
 }
 
 // addLeg inserts a queued step leg for the env's run, queued at the given time.
@@ -877,7 +883,7 @@ func TestNilClockUsesDatabaseTime(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	e := newEnv(t)
-	q := New(e.pool, testLease, nil)
+	q := New(e.runnerPool, testLease, nil)
 	// The legs' queued_at is far in the past of the fake clock's date, so the
 	// database clock cannot be mistaken for the test clock.
 	e.addLeg("svc", e.clock.Now())

@@ -1,0 +1,347 @@
+//go:build integration
+
+package db_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/rcss-labs/yumdrake/internal/auth"
+	"github.com/rcss-labs/yumdrake/internal/db"
+	"github.com/rcss-labs/yumdrake/internal/testutil/testroles"
+)
+
+const insufficientPrivilege = "42501"
+
+func connect(t *testing.T, url string) *pgx.Conn {
+	t.Helper()
+	conn, err := pgx.Connect(context.Background(), url)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close(context.Background()) })
+	return conn
+}
+
+func wantPrivilegeError(t *testing.T, err error, what string) {
+	t.Helper()
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != insufficientPrivilege {
+		t.Errorf("%s: err = %v, want SQLSTATE %s", what, err, insufficientPrivilege)
+	}
+}
+
+func TestRunnerRoleCannotForgeTokens(t *testing.T) {
+	t.Parallel()
+	ownerURL, _, runnerURL := testroles.New(t)
+	owner, runner := connect(t, ownerURL), connect(t, runnerURL)
+	ctx := context.Background()
+
+	var userID int64
+	if err := owner.QueryRow(ctx, `INSERT INTO users (email, source) VALUES ('admin@example.test', 'local') RETURNING id`).Scan(&userID); err != nil {
+		t.Fatal(err)
+	}
+	// Control: the owner can still mint a token, so a refusal below is about the role.
+	if _, _, err := auth.NewToken(ctx, owner, userID, "control", time.Hour, time.Now()); err != nil {
+		t.Fatalf("control: owner token: %v", err)
+	}
+
+	_, _, err := auth.NewToken(ctx, runner, userID, "forged", time.Hour, time.Now())
+	wantPrivilegeError(t, err, "runner minting a token")
+	_, err = runner.Exec(ctx, `INSERT INTO users (email, source) VALUES ('second@example.test', 'local')`)
+	wantPrivilegeError(t, err, "runner inserting a user")
+}
+
+func TestServiceRolesCannotDisableAuditTrigger(t *testing.T) {
+	t.Parallel()
+	ownerURL, orchestratorURL, runnerURL := testroles.New(t)
+	ctx := context.Background()
+	if _, err := connect(t, ownerURL).Exec(ctx, `INSERT INTO audit_log (at, action) VALUES (now(), 'run.approve')`); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, url := range map[string]string{"orchestrator": orchestratorURL, "runner": runnerURL} {
+		conn := connect(t, url)
+		for _, statement := range []string{
+			`ALTER TABLE audit_log DISABLE TRIGGER audit_log_no_row_change`,
+			`TRUNCATE audit_log`,
+			`DELETE FROM audit_log`,
+			`UPDATE audit_log SET action = 'x'`,
+		} {
+			_, err := conn.Exec(ctx, statement)
+			wantPrivilegeError(t, err, name+": "+statement)
+		}
+	}
+
+	orchestrator := connect(t, orchestratorURL)
+	if _, err := orchestrator.Exec(ctx, `INSERT INTO audit_log (at, action) VALUES (now(), 'run.cancel')`); err != nil {
+		t.Errorf("orchestrator insert into audit_log: %v", err)
+	}
+	var n int
+	if err := orchestrator.QueryRow(ctx, `SELECT count(*) FROM audit_log`).Scan(&n); err != nil || n != 2 {
+		t.Errorf("orchestrator select from audit_log = %d, %v; want 2 rows", n, err)
+	}
+}
+
+// neverRunner lists the tables the runner must have no privilege on at all.
+var neverRunner = []string{
+	"users", "groups", "group_members", "idp_group_mappings", "grants", "api_tokens", "approvals",
+	"audit_log", "instance_settings", "freezes", "notifications", "job_sources", "folders",
+}
+
+var tablePrivileges = []string{"SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"}
+
+func hasPrivilege(t *testing.T, conn *pgx.Conn, role, table, privilege string) bool {
+	t.Helper()
+	var ok bool
+	err := conn.QueryRow(context.Background(), `SELECT has_table_privilege($1, $2, $3)`, role, "public."+table, privilege).Scan(&ok)
+	if err != nil {
+		t.Fatalf("has_table_privilege(%s, %s, %s): %v", role, table, privilege, err)
+	}
+	return ok
+}
+
+func TestRunnerRoleNeverListIsClosed(t *testing.T) {
+	t.Parallel()
+	ownerURL, _, _ := testroles.New(t)
+	conn := connect(t, ownerURL)
+	for _, table := range neverRunner {
+		for _, privilege := range tablePrivileges {
+			if hasPrivilege(t, conn, testroles.RunnerRole, table, privilege) {
+				t.Errorf("runner has %s on %s", privilege, table)
+			}
+		}
+		var anyColumn bool
+		if err := conn.QueryRow(context.Background(),
+			`SELECT has_any_column_privilege($1, $2, 'SELECT, INSERT, UPDATE, REFERENCES')`, testroles.RunnerRole, "public."+table).Scan(&anyColumn); err != nil {
+			t.Fatal(err)
+		}
+		if anyColumn {
+			t.Errorf("runner has a column privilege on %s", table)
+		}
+	}
+	// The runner never writes runs.
+	for _, privilege := range []string{"INSERT", "UPDATE", "DELETE", "TRUNCATE"} {
+		if hasPrivilege(t, conn, testroles.RunnerRole, "runs", privilege) {
+			t.Errorf("runner has %s on runs", privilege)
+		}
+	}
+}
+
+// expectedPrivileges is the privilege matrix: for every table in public, what
+// each service role may do. A table that is not listed here fails the test, so a
+// new table needs a deliberate decision about both roles.
+var expectedPrivileges = map[string]struct{ orchestrator, runner string }{
+	"api_tokens":          {"SELECT INSERT UPDATE DELETE", ""},
+	"approvals":           {"SELECT INSERT UPDATE DELETE", ""},
+	"audit_log":           {"SELECT INSERT", ""},
+	"aws_accounts":        {"SELECT INSERT UPDATE DELETE", ""}, // runner: columns only, checked below
+	"connection_checks":   {"SELECT INSERT UPDATE DELETE", ""},
+	"folders":             {"SELECT INSERT UPDATE DELETE", ""},
+	"freezes":             {"SELECT INSERT UPDATE DELETE", ""},
+	"github_connections":  {"SELECT INSERT UPDATE DELETE", "SELECT"},
+	"goose_db_version":    {"SELECT", "SELECT"},
+	"grants":              {"SELECT INSERT UPDATE DELETE", ""},
+	"group_members":       {"SELECT INSERT UPDATE DELETE", ""},
+	"groups":              {"SELECT INSERT UPDATE DELETE", ""},
+	"idp_group_mappings":  {"SELECT INSERT UPDATE DELETE", ""},
+	"instance_settings":   {"SELECT INSERT UPDATE DELETE", ""},
+	"inventory_snapshots": {"SELECT INSERT UPDATE DELETE", "SELECT"},
+	"inventory_status":    {"SELECT INSERT UPDATE DELETE", ""},
+	"job_sources":         {"SELECT INSERT UPDATE DELETE", ""},
+	"legs":                {"SELECT INSERT UPDATE DELETE", "SELECT UPDATE"},
+	"log_archives":        {"SELECT INSERT UPDATE DELETE", "SELECT"},
+	"log_lines":           {"SELECT INSERT UPDATE DELETE", "SELECT INSERT"},
+	"notifications":       {"SELECT INSERT UPDATE DELETE", ""},
+	"operations":          {"SELECT INSERT UPDATE DELETE", "SELECT INSERT UPDATE"},
+	"run_locks":           {"SELECT INSERT UPDATE DELETE", ""},
+	"run_steps":           {"SELECT INSERT UPDATE DELETE", "SELECT"},
+	"runners":             {"SELECT INSERT UPDATE DELETE", "SELECT INSERT UPDATE"},
+	"runs":                {"SELECT INSERT UPDATE DELETE", "SELECT"},
+	"system_events":       {"SELECT INSERT UPDATE DELETE", "INSERT"},
+	"users":               {"SELECT INSERT UPDATE DELETE", ""},
+}
+
+func grantedPrivileges(t *testing.T, conn *pgx.Conn, role, table string) string {
+	t.Helper()
+	var granted []string
+	for _, privilege := range tablePrivileges {
+		if hasPrivilege(t, conn, role, table, privilege) {
+			granted = append(granted, privilege)
+		}
+	}
+	return strings.Join(granted, " ")
+}
+
+func TestPrivilegeMatrixCoversEveryTable(t *testing.T) {
+	t.Parallel()
+	ownerURL, _, _ := testroles.New(t)
+	conn := connect(t, ownerURL)
+
+	rows, err := conn.Query(context.Background(), `SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tables, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, table := range tables {
+		seen[table] = true
+		want, ok := expectedPrivileges[table]
+		if !ok {
+			t.Errorf("table %s has no entry in the privilege matrix; decide what each service role may do with it", table)
+			continue
+		}
+		if got := grantedPrivileges(t, conn, testroles.OrchestratorRole, table); got != want.orchestrator {
+			t.Errorf("orchestrator on %s: %q, want %q", table, got, want.orchestrator)
+		}
+		if got := grantedPrivileges(t, conn, testroles.RunnerRole, table); got != want.runner && table != "aws_accounts" {
+			t.Errorf("runner on %s: %q, want %q", table, got, want.runner)
+		}
+	}
+	for table := range expectedPrivileges {
+		if !seen[table] {
+			t.Errorf("the matrix lists %s, which does not exist", table)
+		}
+	}
+
+	// aws_accounts: the runner reads every column but the discovery secret.
+	for _, column := range []string{"discovery_secret_ciphertext"} {
+		var ok bool
+		if err := conn.QueryRow(context.Background(),
+			`SELECT has_column_privilege($1, 'public.aws_accounts', $2, 'SELECT')`, testroles.RunnerRole, column).Scan(&ok); err != nil {
+			t.Fatal(err)
+		}
+		if ok {
+			t.Errorf("runner can read aws_accounts.%s", column)
+		}
+	}
+	var name bool
+	if err := conn.QueryRow(context.Background(),
+		`SELECT has_column_privilege($1, 'public.aws_accounts', 'deploy_secret_ciphertext', 'SELECT')`, testroles.RunnerRole).Scan(&name); err != nil || !name {
+		t.Errorf("runner cannot read aws_accounts.deploy_secret_ciphertext: %v", err)
+	}
+}
+
+func TestSetServicePasswordsLetsTheRoleLogIn(t *testing.T) {
+	t.Parallel()
+	ownerURL, _, runnerURL := testroles.New(t)
+	// Control: the role works with the password the harness set.
+	conn := connect(t, runnerURL)
+	var who string
+	if err := conn.QueryRow(context.Background(), `SELECT current_user`).Scan(&who); err != nil || who != testroles.RunnerRole {
+		t.Fatalf("current_user = %q, %v; want %s", who, err, testroles.RunnerRole)
+	}
+
+	// An empty secret leaves that role alone; a new one is stored as a SCRAM verifier.
+	if err := db.SetServicePasswords(context.Background(), ownerURL, "", ""); err != nil {
+		t.Fatalf("SetServicePasswords with no secrets: %v", err)
+	}
+	var verifier string
+	if err := connect(t, ownerURL).QueryRow(context.Background(), `SELECT rolpassword FROM pg_authid WHERE rolname = $1`, testroles.RunnerRole).Scan(&verifier); err != nil {
+		t.Fatalf("read verifier: %v", err)
+	}
+	if !strings.HasPrefix(verifier, "SCRAM-SHA-256$4096:") {
+		t.Errorf("stored verifier = %.20q..., want a SCRAM-SHA-256 verifier with 4096 iterations", verifier)
+	}
+	if strings.Contains(verifier, "yumdrake-test-service-role") {
+		t.Error("the stored password is in plain text")
+	}
+}
+
+func TestCheckServiceRole(t *testing.T) {
+	t.Parallel()
+	ownerURL, orchestratorURL, runnerURL := testroles.New(t)
+	ctx := context.Background()
+	check := func(t *testing.T, url, service string) error {
+		t.Helper()
+		pool, err := db.Open(ctx, url)
+		if err != nil {
+			t.Fatalf("open: %v", err)
+		}
+		t.Cleanup(pool.Close)
+		return db.CheckServiceRole(ctx, pool, service)
+	}
+
+	for _, service := range []string{"orchestrator", "runner"} {
+		if err := check(t, ownerURL, service); err == nil {
+			t.Errorf("the owner connection was accepted as the %s", service)
+		}
+	}
+	if err := check(t, orchestratorURL, "orchestrator"); err != nil {
+		t.Errorf("orchestrator role refused: %v", err)
+	}
+	if err := check(t, runnerURL, "runner"); err != nil {
+		t.Errorf("runner role refused: %v", err)
+	}
+
+	t.Run("runner with a stray grant", func(t *testing.T) {
+		owner := connect(t, ownerURL)
+		for _, grant := range []string{
+			`GRANT INSERT ON api_tokens TO ` + testroles.RunnerRole,
+			`GRANT SELECT ON users TO ` + testroles.RunnerRole,
+			`GRANT SELECT (email) ON users TO ` + testroles.RunnerRole,
+		} {
+			if _, err := owner.Exec(ctx, grant); err != nil {
+				t.Fatal(err)
+			}
+			if err := check(t, runnerURL, "runner"); err == nil {
+				t.Errorf("runner accepted after %q", grant)
+			}
+			if _, err := owner.Exec(ctx, strings.Replace(strings.Replace(grant, "GRANT", "REVOKE", 1), " TO ", " FROM ", 1)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := check(t, runnerURL, "runner"); err != nil {
+			t.Errorf("runner refused after the grants were revoked: %v", err)
+		}
+	})
+
+	t.Run("superuser and member of the owner", func(t *testing.T) {
+		owner := connect(t, ownerURL)
+		var ownerRole string
+		if err := owner.QueryRow(ctx, `SELECT tableowner FROM pg_tables WHERE tablename = 'audit_log'`).Scan(&ownerRole); err != nil {
+			t.Fatal(err)
+		}
+		parsedOwner, err := url.Parse(ownerURL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		suffix := strings.TrimPrefix(parsedOwner.Path, "/yumdrake_test_")
+		super, member := "check_super_"+suffix, "check_member_"+suffix
+		for _, statement := range []string{
+			fmt.Sprintf(`CREATE ROLE %s LOGIN SUPERUSER PASSWORD 'x'`, super),
+			fmt.Sprintf(`CREATE ROLE %s LOGIN PASSWORD 'x'`, member),
+			fmt.Sprintf(`GRANT %s TO %s`, pgx.Identifier{ownerRole}.Sanitize(), member),
+		} {
+			if _, err := owner.Exec(ctx, statement); err != nil {
+				t.Skipf("cannot set up the extra roles (%v)", err)
+			}
+		}
+		t.Cleanup(func() {
+			_, _ = owner.Exec(ctx, `DROP ROLE IF EXISTS `+super)
+			_, _ = owner.Exec(ctx, `DROP ROLE IF EXISTS `+member)
+		})
+		for _, role := range []string{super, member} {
+			parsed, err := url.Parse(ownerURL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			parsed.User = url.UserPassword(role, "x")
+			u := parsed.String()
+			if err := check(t, u, "orchestrator"); err == nil {
+				t.Errorf("role %s was accepted", role)
+			}
+		}
+	})
+}

@@ -55,16 +55,32 @@ func NewOrchestratorService(cfg config.Orchestrator) Service {
 		Extend: OrchestratorExtension(cfg),
 		Web:    webui.Handler(),
 		Fields: []any{"migrate_on_start", cfg.MigrateOnStart, "migrate_timeout", cfg.MigrateTimeout.String()},
-		Prepare: func(ctx context.Context, log *slog.Logger, _ *pgxpool.Pool) error {
-			if !cfg.MigrateOnStart {
-				return nil
+		Prepare: func(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error {
+			if cfg.MigrateOnStart {
+				if err := migrateOnStart(ctx, log, cfg); err != nil {
+					return err
+				}
 			}
-			log.Info("applying migrations")
-			migrateCtx, cancel := context.WithTimeout(ctx, cfg.MigrateTimeout)
-			defer cancel()
-			return db.Migrate(migrateCtx, cfg.DatabaseURL)
+			return RequireServiceRole(ctx, log, pool, cfg.Env, "orchestrator")
 		},
 	}
+}
+
+// migrateOnStart applies the migrations with the owner connection when one is
+// configured (YUMDRAKE_MIGRATE_DATABASE_URL and its password), else with the
+// service connection, which works only in dev where that is the owner.
+func migrateOnStart(ctx context.Context, log *slog.Logger, cfg config.Orchestrator) error {
+	url := cfg.DatabaseURL
+	if cfg.MigrateDatabaseURL != "" {
+		var err error
+		if url, err = db.WithPassword(cfg.MigrateDatabaseURL, cfg.MigrateDatabasePassword); err != nil {
+			return err
+		}
+	}
+	log.Info("applying migrations")
+	migrateCtx, cancel := context.WithTimeout(ctx, cfg.MigrateTimeout)
+	defer cancel()
+	return db.Migrate(migrateCtx, url)
 }
 
 // OrchestratorExtension wires the orchestrator's own parts into Run: the
