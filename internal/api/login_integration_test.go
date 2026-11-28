@@ -374,15 +374,20 @@ func TestConcurrentWrongPasswordsAreLimitedToFive(t *testing.T) {
 // cannot get a slot is told to retry and is not counted as a failed attempt.
 func TestFullVerificationLimiterAnswers503AndIsNotCounted(t *testing.T) {
 	h := newHarness(t)
-	h.rebuild(func(d *Deps) { d.MaxConcurrentLogins = 1; d.VerifyWait = 20 * time.Millisecond })
+	h.rebuild(func(d *Deps) {
+		d.MaxConcurrentLogins = 1
+		d.VerifyWait = 20 * time.Millisecond
+		d.TrustedProxies = proxiedNetwork
+	})
 	user := h.newUser("limiter")
 	const parallel = 4
 	recs := make(chan *httptest.ResponseRecorder, parallel)
 	start := make(chan struct{})
-	for range parallel {
+	for i := range parallel {
 		go func() {
 			<-start
-			recs <- h.login(user.Email, "wrong password")
+			// Each request comes from its own source, so only the slot limits them.
+			recs <- h.loginFrom("198.51.100."+strconv.Itoa(i+1), user.Email, "wrong password")
 		}()
 	}
 	close(start)
@@ -404,23 +409,31 @@ func TestFullVerificationLimiterAnswers503AndIsNotCounted(t *testing.T) {
 	if unavailable == 0 || unauthorized == 0 {
 		t.Fatalf("got %d x 401 and %d x 503; want some of each", unauthorized, unavailable)
 	}
-	count, err := h.valkey.Do(context.Background(), h.valkey.B().Get().Key((&server{Deps: h.deps}).lockoutKey(user.Email)).Build()).AsInt64()
+	_, backstop := LoginFailureKeys(h.deps.KeyPrefix, user.Email)
+	count, err := h.valkey.Do(context.Background(), h.valkey.B().Get().Key(backstop).Build()).AsInt64()
 	if err != nil || int(count) != unauthorized {
 		t.Fatalf("failure counter = %d (%v), want %d: refused requests must not count", count, err, unauthorized)
 	}
 }
 
-// The operator's unlock command clears the counter by the key LoginFailureKey
-// names: it must be the key the sign-in really counts in.
-func TestLoginFailureKeyIsTheCounterSignInUses(t *testing.T) {
+// The operator's unlock command clears the counters by the keys LoginFailureKeys
+// names: they must be the keys the sign-in really counts in.
+func TestLoginFailureKeysAreTheCountersSignInUses(t *testing.T) {
 	h := newHarness(t)
 	user := h.newUser("unlockable")
 	for i := range 5 {
 		h.expect(h.login(user.Email, "wrong password "+strconv.Itoa(i)), http.StatusUnauthorized, "unauthorized")
 	}
 	h.expect(h.login(user.Email, testPassword), http.StatusTooManyRequests, "")
-	key := LoginFailureKey(h.deps.KeyPrefix, "  "+strings.ToUpper(user.Email)+" ")
-	if err := h.valkey.Do(context.Background(), h.valkey.B().Del().Key(key).Build()).Error(); err != nil {
+	pattern, backstop := LoginFailureKeys(h.deps.KeyPrefix, "  "+strings.ToUpper(user.Email)+" ")
+	keys, err := h.valkey.Do(context.Background(), h.valkey.B().Keys().Pattern(pattern).Build()).AsStrSlice()
+	if err != nil || len(keys) != 1 {
+		t.Fatalf("per-source counters matching the pattern = %v (%v), want one", keys, err)
+	}
+	if n, err := h.valkey.Do(context.Background(), h.valkey.B().Exists().Key(backstop).Build()).AsInt64(); err != nil || n != 1 {
+		t.Fatalf("backstop counter exists = %d (%v), want 1", n, err)
+	}
+	if err := h.valkey.Do(context.Background(), h.valkey.B().Del().Key(append(keys, backstop)...).Build()).Error(); err != nil {
 		t.Fatalf("DEL: %v", err)
 	}
 	h.expect(h.login(user.Email, testPassword), http.StatusOK, "")

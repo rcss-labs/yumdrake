@@ -23,7 +23,9 @@ import (
 // out: no bearer token, no cookie, no Origin.
 type sent struct {
 	method, path, bearer, sessionID, origin string
-	body                                    any
+	// forwardedFor is sent as X-Forwarded-For, to play a client behind a proxy.
+	forwardedFor string
+	body         any
 }
 
 func (h *harness) send(r sent) *httptest.ResponseRecorder {
@@ -47,6 +49,9 @@ func (h *harness) send(r sent) *httptest.ResponseRecorder {
 	}
 	if r.origin != "" {
 		req.Header.Set("Origin", r.origin)
+	}
+	if r.forwardedFor != "" {
+		req.Header.Set("X-Forwarded-For", r.forwardedFor)
 	}
 	rec := httptest.NewRecorder()
 	h.handler.ServeHTTP(rec, req)
