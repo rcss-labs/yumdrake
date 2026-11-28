@@ -191,6 +191,54 @@ func TestFollowRetriesServerErrors(t *testing.T) {
 	}
 }
 
+func TestFollowEndsAsSignedOutOnAnUnauthorizedEventWithoutReconnecting(t *testing.T) {
+	h := newFollowHarness(t, func(_ *followHarness, conn int, w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		if conn > 3 { // a client that reconnects would loop for ever; let it end
+			_, _ = fmt.Fprint(w, frameText("end", "", "{}"))
+			return
+		}
+		_, _ = fmt.Fprint(w, frameText("state", "", "{}")+frameText("unauthorized", "", "{}"))
+	})
+	client, _ := NewClient(Config{Server: h.srv.URL, Token: secretToken})
+	var names []string
+	err := client.Follow(context.Background(), h.options(), func(e Event) error {
+		names = append(names, e.Name)
+		if e.Name == "end" {
+			return ErrStopFollowing
+		}
+		return nil
+	})
+	if ExitCodeFor(err) != ExitNotSignIn {
+		t.Errorf("err = %v, want exit code %d (not signed in)", err, ExitNotSignIn)
+	}
+	if h.conns != 1 {
+		t.Errorf("connections = %d, want 1 (no reconnect)", h.conns)
+	}
+	if strings.Join(names, ",") != "state" {
+		t.Errorf("handler saw %v, want only state", names)
+	}
+}
+
+func TestFollowWaitsForRetryAfterWhenTheServerIsBusy(t *testing.T) {
+	h := newFollowHarness(t, func(_ *followHarness, conn int, w http.ResponseWriter, _ *http.Request) {
+		if conn == 1 {
+			w.Header().Set("Retry-After", "5")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		_, _ = fmt.Fprint(w, frameText("end", "", "{}"))
+	})
+	client, _ := NewClient(Config{Server: h.srv.URL, Token: secretToken})
+	err := client.Follow(context.Background(), h.options(), func(Event) error { return ErrStopFollowing })
+	if err != nil || h.conns != 2 {
+		t.Fatalf("err %v after %d connections", err, h.conns)
+	}
+	if len(h.waits) != 1 || h.waits[0] < 5*time.Second {
+		t.Errorf("waits = %v, want one wait of at least the 5s Retry-After", h.waits)
+	}
+}
+
 func TestFollowStopsWhenTheContextIsCancelled(t *testing.T) {
 	h := newFollowHarness(t, func(_ *followHarness, _ int, w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")

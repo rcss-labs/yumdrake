@@ -28,6 +28,10 @@ const maxEventLineBytes = 16 << 20
 // pingEvent is the named keep-alive event the server sends on a quiet stream.
 const pingEvent = "ping"
 
+// unauthorizedEvent is the last event of a stream whose sign-in is no longer
+// valid. It is a sign-out, not a dropped connection: no reconnect follows.
+const unauthorizedEvent = "unauthorized"
+
 // ReadEvents parses a Server-Sent Events stream and calls handle for every
 // complete frame. A frame the stream ended in the middle of is not delivered.
 // Comment lines (": keep-alive") are ignored. It returns nil at the end of the
@@ -166,7 +170,8 @@ func (c *Client) Follow(ctx context.Context, o FollowOptions, handle func(Event)
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		stop, err := c.followOnce(ctx, o, &lastID, &lostSince, &backoff, handle)
+		var busyFor time.Duration
+		stop, err := c.followOnce(ctx, o, &lastID, &lostSince, &backoff, &busyFor, handle)
 		if stop {
 			return err
 		}
@@ -177,7 +182,8 @@ func (c *Client) Follow(ctx context.Context, o FollowOptions, handle func(Event)
 			return &ExitError{Code: ExitServer, APICode: "gave_up",
 				Message: fmt.Sprintf("no connection to the server for %s", o.GiveUp)}
 		}
-		if err := o.Wait(ctx, backoff); err != nil {
+		// A server that is too busy says how long to wait; never come back sooner.
+		if err := o.Wait(ctx, max(backoff, busyFor)); err != nil {
 			return err
 		}
 		backoff = min(backoff*2, maxStreamWait)
@@ -185,13 +191,14 @@ func (c *Client) Follow(ctx context.Context, o FollowOptions, handle func(Event)
 }
 
 // followOnce makes one connection. stop is true when Follow must return err.
-func (c *Client) followOnce(ctx context.Context, o FollowOptions, lastID *string, lostSince *time.Time, backoff *time.Duration, handle func(Event) error) (stop bool, err error) {
+func (c *Client) followOnce(ctx context.Context, o FollowOptions, lastID *string, lostSince *time.Time, backoff, busyFor *time.Duration, handle func(Event) error) (stop bool, err error) {
 	connCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	body, err := c.openStream(connCtx, o.Path, *lastID)
 	if err != nil {
 		var exit *ExitError
 		if errors.As(err, &exit) && exit.Code == ExitServer {
+			*busyFor = exit.RetryAfter
 			return false, nil // unreachable or failing: try again
 		}
 		return true, err
@@ -204,6 +211,10 @@ func (c *Client) followOnce(ctx context.Context, o FollowOptions, lastID *string
 		*lostSince, *backoff = time.Time{}, firstBackoff
 		if e.Name == pingEvent {
 			return nil // the server's keep-alive, not a run event
+		}
+		if e.Name == unauthorizedEvent {
+			handlerErr = &ExitError{Code: ExitNotSignIn, Message: NotSignedInMessage, Status: http.StatusUnauthorized, APICode: "unauthorized"}
+			return handlerErr
 		}
 		if e.ID != "" {
 			*lastID = e.ID

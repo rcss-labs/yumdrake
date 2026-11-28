@@ -172,6 +172,8 @@ type server struct {
 	verifySlots chan struct{}
 	// keys caches the decrypted SAML keys (see keyCacheTTL).
 	keys keyCache
+	// streams counts the open event streams against the limits.
+	streams streamLimiter
 }
 
 // dummyPasswordHash is computed once per process, with the production parameters.

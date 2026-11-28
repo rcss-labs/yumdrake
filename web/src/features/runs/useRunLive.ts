@@ -269,6 +269,14 @@ export function useRunLive(runId: number, opts: { logs: boolean }): RunLive {
         clearTimeout(watchdog)
         dispatch({ type: 'connection', connection: 'finished' })
       })
+      // The server ended the stream because the sign-in is no longer valid. Not a dropped connection: close it for
+      // good, then ask for the run through api(), where a 401 reaches the sign-in handler and stops the page.
+      stream.addEventListener('unauthorized', () => {
+        stream.close()
+        clearTimeout(watchdog)
+        dispatch({ type: 'connection', connection: 'reconnecting' })
+        scheduleReopen()
+      })
       stream.addEventListener('error', () => {
         dispatch({ type: 'connection', connection: 'reconnecting' })
         // CONNECTING: the browser is retrying by itself. CLOSED: it gave up, so check the run and ask again later.

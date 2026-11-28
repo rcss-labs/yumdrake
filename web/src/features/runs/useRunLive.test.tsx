@@ -347,6 +347,17 @@ describe('useRunLive on an active run', () => {
     expect(result.current.run?.locks).toEqual([])
   })
 
+  it('treats an unauthorized event as signed out: closes the stream and does not open another', async () => {
+    const { result } = await watchActiveRun(runIds.running)
+    const source = eventSources.last()!
+    act(() => source.open())
+    failNext('GET', `/api/v1/runs/${runIds.running}`, 401, 'unauthorized')
+    act(() => source.emit('unauthorized', { code: 'unauthorized' }))
+    expect(source.closed).toBe(true)
+    await waitFor(() => expect(result.current.error?.status).toBe(401), { timeout: 5000 })
+    expect(eventSources.all).toHaveLength(1)
+  })
+
   it('closes the stream when the page goes away', async () => {
     const { unmount } = await watchActiveRun(runIds.running)
     const source = eventSources.last()!

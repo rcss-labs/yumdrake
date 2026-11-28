@@ -34,7 +34,7 @@ Every error looks like this:
 | 409 | `conflict` | The request clashes with the current state: a duplicate, a run in the wrong state, a changed plan, the last admin. |
 | 413 | `invalid` | The body is larger than 1 MB. |
 | 422 | `invalid` | The request is understood but cannot be carried out. For a selection that cannot be planned the body also has `error.problems`, a list of `{file, line, message}`. |
-| 429 | `too_many_requests` | Too many sign-in attempts or confirmations. `Retry-After` says how many seconds to wait. |
+| 429 | `too_many_requests` | Too many sign-in attempts or confirmations, or too many open event streams. `Retry-After` says how many seconds to wait. |
 | 500 | `internal` | A failure on the server. The detail is in the orchestrator's log. |
 | 503 | `unavailable` | A dependency such as Valkey or AWS is not available. |
 
@@ -245,7 +245,11 @@ Query: `step` (a step name of the run), `service`, `level` (`info`, `ok`, `warn`
 
 ### GET /api/v1/runs/{id}/events
 
-A `text/event-stream`. The first event is `state`. Then `log` events (the SSE `id` is the cursor after the batch; a reconnect with `Last-Event-ID`, or `?after=`, continues with no repeated or lost line), further `state` events as the run changes, and a final `end` event once the run is final and its last lines were sent. Idle streams send a comment line every 15 seconds. A client without `view_logs` gets `state` events only. The `state` body has the run's state, reasons, times, `legs`, `locks`, `summary` and `cancel_requested`.
+A `text/event-stream`. The first event is `state`. Then `log` events (the SSE `id` is the cursor after the batch; a reconnect with `Last-Event-ID`, or `?after=`, continues with no repeated or lost line), further `state` events as the run changes, and a final `end` event once the run is final and its last lines were sent. Idle streams send a `ping` event every 15 seconds. A client without `view_logs` gets `state` events only. The `state` body has the run's state, reasons, times, `legs`, `locks`, `summary` and `cancel_requested`.
+
+The stream checks the caller again every 30 seconds. If the session has ended, the token was revoked or expired, or the user was disabled, the server sends an `unauthorized` event and closes the stream; the client treats that as signed out and does not reconnect. If the caller loses `view_logs`, the stream goes on without `log` events. If the check itself cannot run (a Valkey or database error), the stream is closed and the client reconnects. An open stream does not keep an idle session alive. A stream is closed after 24 hours, the longest a session lives; reconnect with `Last-Event-ID`.
+
+One user may hold 8 streams and one orchestrator process 200 (`YUMDRAKE_MAX_EVENT_STREAMS_PER_USER`, `YUMDRAKE_MAX_EVENT_STREAMS`). Over a limit the answer is `429` with `Retry-After: 5`, before any event is sent.
 
 ### Approvals
 
