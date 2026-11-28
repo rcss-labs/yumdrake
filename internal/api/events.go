@@ -241,7 +241,7 @@ func (s *server) streamEvents(w http.ResponseWriter, r *http.Request) {
 	defer recheck.Stop()
 	// A stream does not outlive the longest a session may live; the client
 	// reconnects and is checked from the start.
-	lifetime := time.NewTimer(session.MaxAge)
+	lifetime := time.NewTimer(s.StreamMaxLifetime)
 	defer lifetime.Stop()
 
 	for {

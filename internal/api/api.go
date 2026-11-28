@@ -157,6 +157,10 @@ type Deps struct {
 	// StreamRecheckInterval is how often an open event stream checks that its
 	// principal may still read (default 30 seconds). Tests shorten it.
 	StreamRecheckInterval time.Duration
+	// StreamMaxLifetime is how long an event stream may stay open before the
+	// server closes it and the client reconnects (default session.MaxAge, 24
+	// hours). Tests shorten it.
+	StreamMaxLifetime time.Duration
 }
 
 // valkeyTimeout bounds every Valkey call made for a request: against a dead
@@ -248,6 +252,9 @@ func New(deps Deps) http.Handler {
 	}
 	if deps.StreamRecheckInterval <= 0 {
 		deps.StreamRecheckInterval = defaultStreamRecheckInterval
+	}
+	if deps.StreamMaxLifetime <= 0 {
+		deps.StreamMaxLifetime = session.MaxAge
 	}
 	if deps.VerifyWait <= 0 {
 		deps.VerifyWait = defaultVerifyWait

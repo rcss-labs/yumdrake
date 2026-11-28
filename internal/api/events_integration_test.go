@@ -769,6 +769,37 @@ func TestStreamEndsWhenTheRecheckCannotRun(t *testing.T) {
 	waitForUnauthorizedThenEnd(t, stream, 3*time.Second)
 }
 
+// TestStreamEndsAtItsMaximumLifetime: a stream is closed once it has lived as
+// long as StreamMaxLifetime, by the normal end of the connection and not as a
+// sign-out, so the client reconnects.
+func TestStreamEndsAtItsMaximumLifetime(t *testing.T) {
+	f := newRunFixture(t)
+	server := f.streamServer(func(d *Deps) { d.StreamMaxLifetime = 300 * time.Millisecond })
+	id := f.newRun(f.jobID, devEnvironment, "s1")
+	f.setRun(id, "running")
+
+	stream := f.openStream(server, f.adminToken, runPath(id, "/events"), nil)
+	if e := stream.nextNamed(t, 3*time.Second); e.Name != "state" {
+		t.Fatalf("first event = %q", e.Name)
+	}
+	var names []string
+	for deadline := time.Now().Add(3 * time.Second); ; {
+		e, ok := stream.next(time.Until(deadline))
+		if !ok {
+			if time.Now().After(deadline) {
+				t.Fatal("the stream was still open well after its maximum lifetime")
+			}
+			break // closed
+		}
+		names = append(names, e.Name)
+	}
+	for _, name := range names {
+		if name == "unauthorized" || name == "end" {
+			t.Errorf("a stream at its lifetime sent %q; it should simply close", name)
+		}
+	}
+}
+
 // openStatus opens a stream and returns the response; the caller closes it.
 func (f *runFixture) openStatus(server *httptest.Server, token, path string) *http.Response {
 	f.t.Helper()
