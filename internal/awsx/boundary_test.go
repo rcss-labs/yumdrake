@@ -18,7 +18,11 @@ import (
 const (
 	modulePath  = "github.com/rcss-labs/yumdrake"
 	deployPkg   = modulePath + "/internal/awsx/deploy"
-	purposeFile = "internal/awsx/purpose.go" // the one file that may spell the deploy purpose
+	purposeFile = "internal/awsx/purpose.go" // the file that defines the deploy purpose
+	// purposeTableFile is the other file that may spell it: the local-mode
+	// purpose table must name it to refuse opening it in the orchestrator
+	// (TestOrchestratorCannotOpenDeployCredentialsInLocalMode proves it does).
+	purposeTableFile = "internal/secrets/local_keys.go"
 )
 
 type listedPackage struct {
@@ -136,7 +140,8 @@ func TestOrchestratorDependenciesNeverOpenTheDeploySecret(t *testing.T) {
 			if err != nil {
 				t.Fatalf("relative path of %s: %v", path, err)
 			}
-			for _, problem := range deploySecretReferences(fset, file, filepath.ToSlash(relative) == purposeFile) {
+			slashed := filepath.ToSlash(relative)
+			for _, problem := range deploySecretReferences(fset, file, slashed == purposeFile || slashed == purposeTableFile) {
 				t.Errorf("%s (built into cmd/orchestrator): %s", relative, problem)
 			}
 		}

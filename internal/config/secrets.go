@@ -42,7 +42,7 @@ const (
 )
 
 const (
-	envLocalSecretKey       = "YUMDRAKE_LOCAL_SECRET_KEY"
+	envLocalSecretKey       = "YUMDRAKE_LOCAL_SECRET_KEY" //nolint:gosec // a variable name, not a credential
 	envLocalSharedKey       = "YUMDRAKE_LOCAL_SHARED_SECRET_KEY"
 	envLocalDeployPublicKey = "YUMDRAKE_LOCAL_DEPLOY_PUBLIC_KEY"
 	envLocalRunnerKey       = "YUMDRAKE_LOCAL_RUNNER_SECRET_KEY"
