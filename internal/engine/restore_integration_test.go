@@ -556,6 +556,7 @@ func TestRestoreRefusedWhenEnvironmentIsGone(t *testing.T) {
 func TestRestoreRefusedWhenJobIsGone(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
 	source := h.finishedRestorable()
+	// The foreign key makes this unreachable today; the test guards the not-found mapping.
 	// Runs reference their job source, so the row is removed with the foreign-key triggers off.
 	for _, statement := range []string{
 		`ALTER TABLE job_sources DISABLE TRIGGER ALL`, `DELETE FROM job_sources`, `ALTER TABLE job_sources ENABLE TRIGGER ALL`,
@@ -596,5 +597,14 @@ func TestRestoreWorksWhileJobYAMLIsBroken(t *testing.T) {
 	}
 	if !restore.ApprovalRequired {
 		t.Error("restore approval_required = false, want true from the last good version")
+	}
+}
+
+func TestRestoreByPersonWithoutRestoreLearnsNothingAboutTheEnvironment(t *testing.T) {
+	h := newHarness(t, harnessOptions{})
+	source := h.finishedRestorable()
+	h.activateInventory(spec.Environment{Name: testEnvironment, Label: testLabel, AWSAccount: "999988887777"})
+	if _, err := h.eng.CreateRestore(context.Background(), h.stranger, source.ID, nil, "web"); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("CreateRestore by a person without restore after the environment moved account = %v, want ErrForbidden", err)
 	}
 }

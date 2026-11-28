@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"reflect"
 	"strings"
@@ -296,8 +297,10 @@ func TestStarterCannotApproveSomeoneElsesPlannedRun(t *testing.T) {
 	id := f.newRun(f.jobID, prodEnvironment, "s1")
 	f.exec(`UPDATE runs SET state = 'planned', manifest_id = 'm-1', approval_required = true, requested_by = $2 WHERE id = $1`, id, requester.ID)
 
-	if code, got := f.post(otherToken, runPath(id, "/start"), nil); code != http.StatusForbidden {
-		t.Fatalf("start of someone else's planned run = %d %v, want 403", code, got)
+	code, got := f.post(otherToken, runPath(id, "/start"), nil)
+	wantMessage := fmt.Sprintf("only the person who planned run %d can start it; plan your own", id)
+	if errBody, _ := got["error"].(map[string]any); code != http.StatusForbidden || errBody["message"] != wantMessage {
+		t.Fatalf("start of someone else's planned run = %d %v, want 403 %q", code, got, wantMessage)
 	}
 	f.wantRunState(t, id, "planned")
 	// The requester starts it; the other person approves; the requester's own approval stays refused.

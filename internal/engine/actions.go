@@ -233,7 +233,7 @@ func (e *Engine) Start(ctx context.Context, p auth.Principal, runID int64) error
 		// Approval rules compare the approver with whoever started the run, so the starter must be the
 		// requester: otherwise a second person could start and then approve someone else's run alone.
 		if p.UserID != run.RequestedBy {
-			return fmt.Errorf("start run %d: %w: only the person who planned run %d can start it; plan your own", runID, ErrForbidden, runID)
+			return fmt.Errorf("start run %d: %w", runID, &NotRequesterError{RunID: runID})
 		}
 		if run.State != "planned" {
 			return fmt.Errorf("start run %d: %w: it is %s", runID, ErrWrongState, run.State)

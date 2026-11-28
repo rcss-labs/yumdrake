@@ -38,9 +38,17 @@ func (e *Engine) CreateRestore(ctx context.Context, p auth.Principal, sourceRunI
 	}
 	// A restore is authorized against the present, not the source run's old label and folder: the job may
 	// have moved to another team and the environment may have been relabelled or pointed at another account.
+	// Whatever is wrong with the present is only told to someone who may restore on the run's own stored
+	// target; everyone else gets ErrForbidden and learns nothing about the environment.
+	notRunnable := func(format string, args ...any) (store.Run, error) {
+		if !p.Can(auth.Restore, targetOf(source)) {
+			return store.Run{}, fmt.Errorf("restore run %d: %w", sourceRunID, ErrForbidden)
+		}
+		return store.Run{}, fmt.Errorf("restore run %d: %w: "+format, append([]any{sourceRunID, ErrNotRunnable}, args...)...)
+	}
 	jobSource, err := store.GetJobSource(ctx, e.db, source.JobSourceID)
 	if errors.Is(err, store.ErrNotFound) {
-		return store.Run{}, fmt.Errorf("restore run %d: %w: the job is no longer registered", sourceRunID, ErrNotRunnable)
+		return notRunnable("the job is no longer registered")
 	}
 	if err != nil {
 		return store.Run{}, fmt.Errorf("restore run %d: %w", sourceRunID, err)
@@ -50,7 +58,7 @@ func (e *Engine) CreateRestore(ctx context.Context, p auth.Principal, sourceRunI
 		return store.Run{}, fmt.Errorf("restore run %d: %w", sourceRunID, err)
 	}
 	if !ok {
-		return store.Run{}, fmt.Errorf("restore run %d: %w: no inventory is active", sourceRunID, ErrNotRunnable)
+		return notRunnable("no inventory is active")
 	}
 	var inventory spec.Inventory
 	if err := json.Unmarshal(snapshot.Inventory, &inventory); err != nil {
@@ -58,10 +66,10 @@ func (e *Engine) CreateRestore(ctx context.Context, p auth.Principal, sourceRunI
 	}
 	current, known := inventory.Environment(source.Environment)
 	if !known {
-		return store.Run{}, fmt.Errorf("restore run %d: %w: environment %s is no longer in the inventory", sourceRunID, ErrNotRunnable, source.Environment)
+		return notRunnable("environment %s is no longer in the inventory", source.Environment)
 	}
 	if current.AWSAccount != source.AWSAccount {
-		return store.Run{}, fmt.Errorf("restore run %d: %w: environment %s now points at another AWS account", sourceRunID, ErrNotRunnable, source.Environment)
+		return notRunnable("environment %s now points at another AWS account", source.Environment)
 	}
 	target := auth.Target{Label: current.Label, Environment: source.Environment, FolderID: jobSource.FolderID}
 	if !p.Can(auth.Restore, target) {
