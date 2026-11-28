@@ -1,6 +1,7 @@
 package config
 
 import (
+	"crypto/ecdh"
 	"encoding/base64"
 	"fmt"
 	"log/slog"
@@ -29,26 +30,65 @@ const DemoSecretKey = "eXVtZHJha2UtZGVtby1rZXktbm90LWEtc2VjcmV0ISE=" //nolint:go
 // same way. It is the base64 of "dev-only-insecure-key-32-bytes!!".
 const DevComposeSecretKey = "ZGV2LW9ubHktaW5zZWN1cmUta2V5LTMyLWJ5dGVzISE=" //nolint:gosec // public dev key
 
-func mustDecodeDemoKey() string {
-	key, err := base64.StdEncoding.DecodeString(DemoSecretKey)
-	if err != nil {
-		panic("config: DemoSecretKey is not base64")
-	}
-	return string(key)
+// The public values of the other three local-mode variables, for the demo
+// and the dev stacks. They are committed to the repository, so they are refused
+// outside dev for the same reason. DemoDeployPublicKey is the public key of
+// DemoRunnerSecretKey. The two secrets are the base64 of
+// "yumdrake-demo-shared-not-secret!" and "yumdrake-demo-runner-not-secret!".
+const (
+	DemoSharedSecretKey = "eXVtZHJha2UtZGVtby1zaGFyZWQtbm90LXNlY3JldCE=" //nolint:gosec // public demo key
+	DemoRunnerSecretKey = "eXVtZHJha2UtZGVtby1ydW5uZXItbm90LXNlY3JldCE=" //nolint:gosec // public demo key
+	DemoDeployPublicKey = "+lIEdAnKRDTXe/f0gHRr39gf/BoDaPXSx2/DGkMvPTU=" //nolint:gosec // public demo key
+)
+
+const (
+	envLocalSecretKey       = "YUMDRAKE_LOCAL_SECRET_KEY"
+	envLocalSharedKey       = "YUMDRAKE_LOCAL_SHARED_SECRET_KEY"
+	envLocalDeployPublicKey = "YUMDRAKE_LOCAL_DEPLOY_PUBLIC_KEY"
+	envLocalRunnerKey       = "YUMDRAKE_LOCAL_RUNNER_SECRET_KEY"
+
+	serviceOrchestrator = "orchestrator"
+	serviceRunner       = "runner"
+
+	// localKeyVariables names the four variables in messages.
+	localKeyVariables = envLocalSecretKey + ", " + envLocalSharedKey + ", " + envLocalDeployPublicKey + " and " + envLocalRunnerKey
+)
+
+// publicLocalKeys lists, per variable, the base64 values that are committed to
+// the repository.
+var publicLocalKeys = map[string][]string{
+	envLocalSecretKey:       {DemoSecretKey, DevComposeSecretKey},
+	envLocalSharedKey:       {DemoSharedSecretKey},
+	envLocalDeployPublicKey: {DemoDeployPublicKey},
+	envLocalRunnerKey:       {DemoRunnerSecretKey},
 }
 
-func mustDecodeDevComposeKey() string {
-	key, err := base64.StdEncoding.DecodeString(DevComposeSecretKey)
-	if err != nil {
-		panic("config: DevComposeSecretKey is not base64")
+// refusePublicLocalKeys fails for every local key that is a public value from
+// the repository. The caller runs it outside dev only.
+func (l *loader) refusePublicLocalKeys(s SecretSettings) {
+	if s.SecretsMode != secretsModeLocal {
+		return
 	}
-	return string(key)
-}
-
-// isPublicSecretKey reports whether the decoded key is one that is committed
-// to the repository.
-func isPublicSecretKey(key string) bool {
-	return key == mustDecodeDemoKey() || key == mustDecodeDevComposeKey()
+	held := map[string]Secret{
+		envLocalSecretKey:       s.LocalSecretKey,
+		envLocalSharedKey:       s.LocalSharedSecretKey,
+		envLocalDeployPublicKey: s.LocalDeployPublicKey,
+		envLocalRunnerKey:       s.LocalRunnerSecretKey,
+	}
+	for variable, value := range held {
+		if value == "" {
+			continue
+		}
+		for _, public := range publicLocalKeys[variable] {
+			decoded, err := base64.StdEncoding.DecodeString(public)
+			if err != nil {
+				panic("config: a public local key constant is not base64")
+			}
+			if value.Reveal() == string(decoded) {
+				l.fail(variable, "is a public key from the repository; it is allowed only with YUMDRAKE_ENV=dev")
+			}
+		}
+	}
 }
 
 // Secret holds a sensitive value. It prints as REDACTED through fmt, slog and
@@ -73,8 +113,15 @@ func (Secret) MarshalText() ([]byte, error) { return []byte(redactedSecretDispla
 
 // SecretSettings is read by both binaries.
 type SecretSettings struct {
-	SecretsMode    string // "local" or "kms"
-	LocalSecretKey Secret // the decoded 32 key bytes (mode local)
+	SecretsMode string // "local" or "kms"
+	// Local mode: each service reads only its own keys, decoded to raw bytes.
+	// The orchestrator takes LocalSecretKey, LocalSharedSecretKey and
+	// LocalDeployPublicKey; the runner takes LocalSharedSecretKey and
+	// LocalRunnerSecretKey.
+	LocalSecretKey       Secret // YUMDRAKE_LOCAL_SECRET_KEY: the orchestrator's own purposes
+	LocalSharedSecretKey Secret // YUMDRAKE_LOCAL_SHARED_SECRET_KEY: github-connection
+	LocalDeployPublicKey Secret // YUMDRAKE_LOCAL_DEPLOY_PUBLIC_KEY: seals aws-deploy (a public value)
+	LocalRunnerSecretKey Secret // YUMDRAKE_LOCAL_RUNNER_SECRET_KEY: the runner's own purposes
 	// KMSKeyID is the id, ARN or alias of the KMS key (mode kms). It names a
 	// key and holds no key material.
 	KMSKeyID string
@@ -86,7 +133,7 @@ type SyncSettings struct {
 	GitHubAPIURL string
 }
 
-func (l *loader) loadSecretSettings() SecretSettings {
+func (l *loader) loadSecretSettings(service string) SecretSettings {
 	var s SecretSettings
 	s.SecretsMode = l.valueOr("YUMDRAKE_SECRETS_MODE", secretsModeLocal)
 	switch s.SecretsMode {
@@ -105,23 +152,60 @@ func (l *loader) loadSecretSettings() SecretSettings {
 		l.fail("YUMDRAKE_SECRETS_MODE", `must be "local" or "kms"`)
 		return s
 	}
-	// The messages below never include the value: it is key material.
-	raw := l.getenv("YUMDRAKE_LOCAL_SECRET_KEY")
+	// Each service takes only its own keys. The messages never include a
+	// value: it is key material.
+	switch service {
+	case serviceOrchestrator:
+		l.refuseLocalKey(envLocalRunnerKey, "the orchestrator must not hold the runner's key")
+		s.LocalSecretKey = l.localKey(envLocalSecretKey)
+		s.LocalSharedSecretKey = l.localKey(envLocalSharedKey)
+		s.LocalDeployPublicKey = l.localKey(envLocalDeployPublicKey)
+		if s.LocalSecretKey != "" && s.LocalSecretKey == s.LocalSharedSecretKey {
+			l.fail(envLocalSharedKey, "must differ from "+envLocalSecretKey)
+		}
+	case serviceRunner:
+		l.refuseLocalKey(envLocalSecretKey, "the runner must not hold the orchestrator's key")
+		s.LocalSharedSecretKey = l.localKey(envLocalSharedKey)
+		s.LocalRunnerSecretKey = l.localKey(envLocalRunnerKey)
+		if s.LocalRunnerSecretKey != "" && s.LocalRunnerSecretKey == s.LocalSharedSecretKey {
+			l.fail(envLocalRunnerKey, "must differ from "+envLocalSharedKey)
+		}
+	}
+	return s
+}
+
+// refuseLocalKey fails when a variable that does not belong to this service is
+// set. The message names the four variables so the operator can see the split.
+func (l *loader) refuseLocalKey(variable, reason string) {
+	if l.getenv(variable) != "" {
+		l.fail(variable, reason+"; local secrets mode uses "+localKeyVariables+", each service getting only its own")
+	}
+}
+
+// localKey reads one required base64 variable of exactly 32 bytes and returns
+// the decoded bytes, or "" after reporting why it is not valid.
+func (l *loader) localKey(variable string) Secret {
+	raw := l.getenv(variable)
 	if raw == "" {
-		l.fail("YUMDRAKE_LOCAL_SECRET_KEY", "is required when YUMDRAKE_SECRETS_MODE is local")
-		return s
+		l.fail(variable, "is required when YUMDRAKE_SECRETS_MODE is local")
+		return ""
 	}
 	key, err := base64.StdEncoding.DecodeString(raw)
 	if err != nil {
-		l.fail("YUMDRAKE_LOCAL_SECRET_KEY", "must be standard base64")
-		return s
+		l.fail(variable, "must be standard base64")
+		return ""
 	}
 	if len(key) != localSecretKeyBytes {
-		l.fail("YUMDRAKE_LOCAL_SECRET_KEY", fmt.Sprintf("must decode to exactly %d bytes", localSecretKeyBytes))
-		return s
+		l.fail(variable, fmt.Sprintf("must decode to exactly %d bytes", localSecretKeyBytes))
+		return ""
 	}
-	s.LocalSecretKey = Secret(key)
-	return s
+	if variable == envLocalDeployPublicKey {
+		if _, err := ecdh.X25519().NewPublicKey(key); err != nil {
+			l.fail(variable, "must be the public key printed by the runner's local-deploy-public-key command")
+			return ""
+		}
+	}
+	return Secret(key)
 }
 
 func (l *loader) loadSyncSettings() SyncSettings {

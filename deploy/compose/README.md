@@ -53,11 +53,17 @@ Edit `.env` and replace every `<placeholder>`:
 - Generate each secret and paste it in:
   - `openssl rand -hex 24` for `YUMDRAKE_DATABASE_PASSWORD` and again for
     `YUMDRAKE_VALKEY_PASSWORD`.
-  - `openssl rand -base64 32` for `YUMDRAKE_LOCAL_SECRET_KEY`.
+  - `openssl rand -base64 32` for each of `YUMDRAKE_LOCAL_SECRET_KEY`,
+    `YUMDRAKE_LOCAL_SHARED_SECRET_KEY` and `YUMDRAKE_LOCAL_RUNNER_SECRET_KEY`
+    (a different value each). Each service gets only its own.
+  - `YUMDRAKE_LOCAL_DEPLOY_PUBLIC_KEY` is the runner key's public key: run
+    `docker run --rm -e YUMDRAKE_LOCAL_RUNNER_SECRET_KEY=<the runner key>
+    <repo>/yumdrake-runner:<tag> local-deploy-public-key` and paste the output.
 
-**Back up `YUMDRAKE_LOCAL_SECRET_KEY` somewhere safe, apart from the data.**
-It encrypts stored connections, config copies and log archives. If it is lost,
-those are unreadable, and changing it later has the same effect. `.env` is
+**Back up the three secret keys somewhere safe, apart from the data.**
+They encrypt stored connections, config copies and log archives. If one is lost,
+what it encrypted is unreadable, and changing it later has the same effect.
+Upgrading from a release with a single key means entering the connections again. `.env` is
 git-ignored; never commit it.
 
 ## 3. Start
@@ -109,7 +115,8 @@ Everything Yumdrake keeps is on named volumes (project name `yumdrake-compose`, 
 | `caddy-data` | caddy | `/data` | certificates and the ACME account | No |
 | `caddy-config` | caddy | `/config` | Caddy's saved configuration | No |
 
-The encryption key is `YUMDRAKE_LOCAL_SECRET_KEY`. `docker compose down -v`
+The encryption keys are `YUMDRAKE_LOCAL_SECRET_KEY`, `YUMDRAKE_LOCAL_SHARED_SECRET_KEY`
+and `YUMDRAKE_LOCAL_RUNNER_SECRET_KEY`. `docker compose down -v`
 deletes all of these.
 
 ## AWS access
@@ -168,7 +175,7 @@ docker compose logs --tail 100 runner caddy
 | Sign-in fails with an origin error | `YUMDRAKE_PUBLIC_URL` does not match the address in the browser. |
 | `orchestrator` stays `starting` or unhealthy | `docker compose logs orchestrator`. A wrong database or Valkey password shows there. |
 | Runners wait for the schema | The orchestrator has not finished its migrations; wait, or read its log. |
-| Encrypted data cannot be read after a restore | `YUMDRAKE_LOCAL_SECRET_KEY` is not the key used when the data was written. |
+| Encrypted data cannot be read after a restore | One of the three local secret keys is not the one used when the data was written. |
 
 ## Try the demo
 

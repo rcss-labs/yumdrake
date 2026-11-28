@@ -64,7 +64,7 @@ Stored secrets are encrypted before they reach the database: GitHub tokens and A
 
 There are two modes (`YUMDRAKE_SECRETS_MODE`):
 
-- `local`: AES-256-GCM with the key `YUMDRAKE_LOCAL_SECRET_KEY`. Simple, and what the Compose setup uses. Losing the key loses the data, and the key is on the same host.
+- `local`: AES-256-GCM with keys from the environment. Simple, and what the Compose setup uses. Each service has its own key, and AWS deployment credentials are sealed to the runner's public key (X25519), so the orchestrator can store them but holds nothing that opens them; see [Secrets](configuration.md#secrets). Losing a key loses what it encrypted, and the keys are on the same host.
 - `kms`: AWS KMS with `YUMDRAKE_KMS_KEY_ID`. Every encryption carries the encryption context `{"purpose": <name>}`, so IAM and the key policy decide who can decrypt which purpose.
 
 | Purpose | Holds | Decrypted by |

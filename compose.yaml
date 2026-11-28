@@ -57,9 +57,13 @@ services:
     environment:
       YUMDRAKE_DATABASE_URL: postgres://yumdrake:yumdrake@postgres:5432/yumdrake?sslmode=disable
       YUMDRAKE_VALKEY_ADDR: valkey:6379
-      # Development only: a fixed, public key. Real deployments must set their own secret.
+      # Development only: fixed, public keys. Real deployments must set their own secrets.
+      # The orchestrator takes its own key, the key it shares with the runner and
+      # the runner's public key; the runner's own key is not given to it.
       YUMDRAKE_LOCAL_SECRET_KEY: ZGV2LW9ubHktaW5zZWN1cmUta2V5LTMyLWJ5dGVzISE=
-      # The key above is public, so the service accepts it only with YUMDRAKE_ENV=dev.
+      YUMDRAKE_LOCAL_SHARED_SECRET_KEY: eXVtZHJha2UtZGVtby1zaGFyZWQtbm90LXNlY3JldCE=
+      YUMDRAKE_LOCAL_DEPLOY_PUBLIC_KEY: +lIEdAnKRDTXe/f0gHRr39gf/BoDaPXSx2/DGkMvPTU=
+      # The keys above are public, so the service accepts them only with YUMDRAKE_ENV=dev.
       YUMDRAKE_ENV: dev
       # Development only: the address the browser uses; https:// is required
       # everywhere except localhost and 127.0.0.1.
@@ -85,12 +89,13 @@ services:
     environment:
       YUMDRAKE_DATABASE_URL: postgres://yumdrake:yumdrake@postgres:5432/yumdrake?sslmode=disable
       YUMDRAKE_VALKEY_ADDR: valkey:6379
-      # Development only: a fixed, public key. Real deployments must set their own secret.
-      YUMDRAKE_LOCAL_SECRET_KEY: ZGV2LW9ubHktaW5zZWN1cmUta2V5LTMyLWJ5dGVzISE=
+      # Development only: fixed, public keys. Real deployments must set their own secrets.
+      YUMDRAKE_LOCAL_SHARED_SECRET_KEY: eXVtZHJha2UtZGVtby1zaGFyZWQtbm90LXNlY3JldCE=
+      YUMDRAKE_LOCAL_RUNNER_SECRET_KEY: eXVtZHJha2UtZGVtby1ydW5uZXItbm90LXNlY3JldCE=
       # Development only: the runner requires an artifact bucket name; nothing
       # creates it yet.
       YUMDRAKE_ARTIFACT_BUCKET: yumdrake-artifacts-dev
-      # The public key above is accepted only with YUMDRAKE_ENV=dev, so the
+      # The public keys above are accepted only with YUMDRAKE_ENV=dev, so the
       # environment defaults to dev. Fake steps change nothing real and default
       # to off; only scripts/smoke.sh turns them on for its own project.
       YUMDRAKE_ENV: ${YUMDRAKE_RUNNER_ENV:-dev}

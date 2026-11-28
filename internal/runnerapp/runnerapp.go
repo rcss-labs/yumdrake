@@ -87,7 +87,7 @@ func newIdentity(ctx context.Context, log *slog.Logger, cfg config.Runner, pool 
 		}
 		log.Warn("the default AWS configuration could not be loaded; deploying to AWS accounts will fail", "error", err.Error())
 	}
-	cipher, err := app.NewCipher(cfg.Common, awsConfig)
+	cipher, err := app.NewCipher(secrets.ServiceRunner, cfg.Common, awsConfig)
 	if err != nil {
 		return identity{}, err
 	}

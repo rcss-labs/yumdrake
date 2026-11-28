@@ -168,6 +168,12 @@ done
 admin_email="admin@example.test"
 admin_password="$(openssl rand -hex 16)"
 umask 077
+# Each service gets only its own keys. The public key is the one the runner
+# prints for its own key (a public value), which the orchestrator seals deployment
+# credentials to.
+runner_secret_key="$(openssl rand -base64 32)"
+deploy_public_key="$(docker run --rm -e "YUMDRAKE_LOCAL_RUNNER_SECRET_KEY=$runner_secret_key" \
+	yumdrake-check/yumdrake-runner:check local-deploy-public-key)" || abort "the runner could not print its public key"
 {
 	echo "YUMDRAKE_IMAGE_REPO=yumdrake-check"
 	echo "YUMDRAKE_VERSION=check"
@@ -182,6 +188,9 @@ umask 077
 	echo "YUMDRAKE_RUNNER_DATABASE_PASSWORD=$(openssl rand -hex 16)"
 	echo "YUMDRAKE_VALKEY_PASSWORD=$(openssl rand -hex 16)"
 	echo "YUMDRAKE_LOCAL_SECRET_KEY=$(openssl rand -base64 32)"
+	echo "YUMDRAKE_LOCAL_SHARED_SECRET_KEY=$(openssl rand -base64 32)"
+	echo "YUMDRAKE_LOCAL_RUNNER_SECRET_KEY=$runner_secret_key"
+	echo "YUMDRAKE_LOCAL_DEPLOY_PUBLIC_KEY=$deploy_public_key"
 	echo "YUMDRAKE_RUNNER_REPLICAS=2"
 } >"$env_file"
 

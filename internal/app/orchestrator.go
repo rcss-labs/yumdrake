@@ -97,7 +97,7 @@ func OrchestratorExtension(cfg config.Orchestrator) func(context.Context, *slog.
 			// Without KMS the AWS configuration is only for discovery (the connection test).
 			log.Warn("the default AWS configuration could not be loaded; testing AWS accounts will fail", "error", err.Error())
 		}
-		cipher, err := NewCipher(cfg.Common, awsConfig)
+		cipher, err := NewCipher(secrets.ServiceOrchestrator, cfg.Common, awsConfig)
 		if err != nil {
 			return Extension{}, err
 		}
@@ -195,17 +195,24 @@ func OrchestratorExtension(cfg config.Orchestrator) func(context.Context, *slog.
 	}
 }
 
-// NewCipher builds the secret cipher of the configured mode. KMS needs a
-// region (from the default AWS chain, for example AWS_REGION) and, when it is
-// used, credentials; the error never carries key material.
-func NewCipher(cfg config.Common, awsConfig aws.Config) (secrets.Cipher, error) {
+// NewCipher builds the secret cipher of one service (secrets.ServiceOrchestrator
+// or secrets.ServiceRunner) in the configured mode. KMS needs a region (from
+// the default AWS chain, for example AWS_REGION) and, when it is used,
+// credentials. Local mode gives each service only its own keys. The error
+// never carries key material.
+func NewCipher(service string, cfg config.Common, awsConfig aws.Config) (secrets.Cipher, error) {
 	if cfg.SecretsMode == "kms" {
 		if awsConfig.Region == "" {
 			return nil, errors.New("secret cipher: kms mode needs an AWS region (set AWS_REGION)")
 		}
 		return secrets.NewKMS(kms.NewFromConfig(awsConfig), cfg.KMSKeyID), nil
 	}
-	cipher, err := secrets.NewLocal([]byte(cfg.LocalSecretKey.Reveal()))
+	cipher, err := secrets.NewLocalFor(service, secrets.LocalKeys{
+		Orchestrator: []byte(cfg.LocalSecretKey.Reveal()),
+		Shared:       []byte(cfg.LocalSharedSecretKey.Reveal()),
+		Runner:       []byte(cfg.LocalRunnerSecretKey.Reveal()),
+		DeployPublic: []byte(cfg.LocalDeployPublicKey.Reveal()),
+	})
 	if err != nil {
 		return nil, fmt.Errorf("secret cipher: %w", err)
 	}

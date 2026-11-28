@@ -25,6 +25,7 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3/lock"
 
+	"github.com/rcss-labs/yumdrake/internal/config"
 	"github.com/rcss-labs/yumdrake/internal/db"
 	"github.com/rcss-labs/yumdrake/internal/secrets"
 	"github.com/rcss-labs/yumdrake/internal/store"
@@ -152,15 +153,17 @@ const devSecretKey = "ZGV2LW9ubHktaW5zZWN1cmUta2V5LTMyLWJ5dGVzISE="
 func baseEnv(t *testing.T, databaseURL, httpAddr string) map[string]string {
 	t.Helper()
 	return map[string]string{
-		"YUMDRAKE_DATABASE_URL":      databaseURL,
-		"YUMDRAKE_VALKEY_ADDR":       valkeyAddr(t),
-		"YUMDRAKE_LOCAL_SECRET_KEY":  devSecretKey,
-		"YUMDRAKE_ENV":               "dev", // the key is public, which only dev accepts
-		"YUMDRAKE_HTTP_ADDR":         httpAddr,
-		"YUMDRAKE_PUBLIC_URL":        publicURL,
-		"YUMDRAKE_VALKEY_KEY_PREFIX": uniquePrefix(t),
-		"YUMDRAKE_SHUTDOWN_TIMEOUT":  "5s",
-		"YUMDRAKE_STARTUP_TIMEOUT":   "20s",
+		"YUMDRAKE_DATABASE_URL":            databaseURL,
+		"YUMDRAKE_VALKEY_ADDR":             valkeyAddr(t),
+		"YUMDRAKE_LOCAL_SECRET_KEY":        devSecretKey,
+		"YUMDRAKE_LOCAL_SHARED_SECRET_KEY": config.DemoSharedSecretKey,
+		"YUMDRAKE_LOCAL_DEPLOY_PUBLIC_KEY": config.DemoDeployPublicKey,
+		"YUMDRAKE_ENV":                     "dev", // the keys are public, which only dev accepts
+		"YUMDRAKE_HTTP_ADDR":               httpAddr,
+		"YUMDRAKE_PUBLIC_URL":              publicURL,
+		"YUMDRAKE_VALKEY_KEY_PREFIX":       uniquePrefix(t),
+		"YUMDRAKE_SHUTDOWN_TIMEOUT":        "5s",
+		"YUMDRAKE_STARTUP_TIMEOUT":         "20s",
 	}
 }
 
@@ -344,7 +347,8 @@ func TestRunSyncLoopReadsGitHubWithStoredConnection(t *testing.T) {
 		t.Fatalf("db.Open: %v", err)
 	}
 	defer pool.Close()
-	key, err := base64.StdEncoding.DecodeString(devSecretKey)
+	// A GitHub connection is sealed with the key both services share.
+	key, err := base64.StdEncoding.DecodeString(config.DemoSharedSecretKey)
 	if err != nil {
 		t.Fatalf("decode dev key: %v", err)
 	}
@@ -420,13 +424,15 @@ func TestRunStaysLiveButNotReadyWhenValkeyIsDown(t *testing.T) {
 func TestRunExits1WhenDatabaseNeverAppears(t *testing.T) {
 	const password = "pw-never-log-me"
 	env := map[string]string{
-		"YUMDRAKE_DATABASE_URL":     "postgres://yumdrake:" + password + "@127.0.0.1:1/yumdrake?sslmode=disable",
-		"YUMDRAKE_VALKEY_ADDR":      "127.0.0.1:1",
-		"YUMDRAKE_HTTP_ADDR":        freeAddr(t),
-		"YUMDRAKE_STARTUP_TIMEOUT":  "2s",
-		"YUMDRAKE_PUBLIC_URL":       publicURL,
-		"YUMDRAKE_LOCAL_SECRET_KEY": devSecretKey,
-		"YUMDRAKE_ENV":              "dev", // the key is public, which only dev accepts
+		"YUMDRAKE_DATABASE_URL":            "postgres://yumdrake:" + password + "@127.0.0.1:1/yumdrake?sslmode=disable",
+		"YUMDRAKE_VALKEY_ADDR":             "127.0.0.1:1",
+		"YUMDRAKE_HTTP_ADDR":               freeAddr(t),
+		"YUMDRAKE_STARTUP_TIMEOUT":         "2s",
+		"YUMDRAKE_PUBLIC_URL":              publicURL,
+		"YUMDRAKE_LOCAL_SECRET_KEY":        devSecretKey,
+		"YUMDRAKE_LOCAL_SHARED_SECRET_KEY": config.DemoSharedSecretKey,
+		"YUMDRAKE_LOCAL_DEPLOY_PUBLIC_KEY": config.DemoDeployPublicKey,
+		"YUMDRAKE_ENV":                     "dev", // the keys are public, which only dev accepts
 	}
 	var stdout, stderr syncBuffer
 	done := make(chan int, 1)
@@ -665,9 +671,31 @@ func uniquePrefix(t *testing.T) string {
 	return fmt.Sprintf("test-%x:", raw)
 }
 
-// prodSecretKey is base64 of 32 bytes that are not the public development key,
-// so the orchestrator accepts it with YUMDRAKE_ENV=prod.
-const prodSecretKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+// prodSecretKey and prodSharedKey are base64 of 32 bytes that are not the
+// public development keys, so the orchestrator accepts them with
+// YUMDRAKE_ENV=prod.
+const (
+	prodSecretKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+	prodSharedKey = "YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXowMTIzNDU="
+	// prodRunnerKey is only the secret behind prodDeployPublicKey.
+	prodRunnerKey = "ZmVkY2JhOTg3NjU0MzIxMGZlZGNiYTk4NzY1NDMyMTA="
+)
+
+// setProdSecrets gives the environment three keys that are not public.
+func setProdSecrets(t *testing.T, env map[string]string) {
+	t.Helper()
+	runnerKey, err := base64.StdEncoding.DecodeString(prodRunnerKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	public, err := secrets.DeployPublicKey(runnerKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setProdSecrets(t, env)
+	env["YUMDRAKE_LOCAL_SHARED_SECRET_KEY"] = prodSharedKey
+	env["YUMDRAKE_LOCAL_DEPLOY_PUBLIC_KEY"] = base64.StdEncoding.EncodeToString(public)
+}
 
 func TestRunMigratesWithTheOwnerConnectionAndServesAsItsRole(t *testing.T) {
 	ownerURL := testdb.New(t)
@@ -688,7 +716,7 @@ func TestRunMigratesWithTheOwnerConnectionAndServesAsItsRole(t *testing.T) {
 	addr := freeAddr(t)
 	env := baseEnv(t, parsed.String(), addr)
 	env["YUMDRAKE_ENV"] = "prod"
-	env["YUMDRAKE_LOCAL_SECRET_KEY"] = prodSecretKey
+	setProdSecrets(t, env)
 	env["YUMDRAKE_MIGRATE_DATABASE_URL"] = strings.Replace(ownerURL, ":"+ownerPassword+"@", ":@", 1)
 	env["YUMDRAKE_MIGRATE_DATABASE_PASSWORD"] = ownerPassword
 	r := start(t, []string{"yumdrake-orchestrator"}, env)
@@ -703,7 +731,7 @@ func TestRunRefusesTheOwnerConnectionOutsideDev(t *testing.T) {
 	ownerURL, _, _ := testroles.New(t)
 	env := baseEnv(t, ownerURL, freeAddr(t))
 	env["YUMDRAKE_ENV"] = "prod"
-	env["YUMDRAKE_LOCAL_SECRET_KEY"] = prodSecretKey
+	setProdSecrets(t, env)
 
 	r := start(t, []string{"yumdrake-orchestrator"}, env)
 	if code := r.wait(t, 15*time.Second); code != 1 {

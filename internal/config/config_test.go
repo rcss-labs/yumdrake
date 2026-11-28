@@ -1,12 +1,15 @@
 package config
 
 import (
+	"encoding/base64"
 	"fmt"
 	"log/slog"
 	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/rcss-labs/yumdrake/internal/secrets"
 )
 
 func envFrom(values map[string]string) func(string) string {
@@ -20,21 +23,61 @@ const (
 	validSecretKey = "KioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKio=" //nolint:gosec // test value
 )
 
+// Distinct test keys for the four local-mode variables (32 bytes each, except
+// the public key, which is the X25519 public key of validRunnerKey).
+const (
+	validSharedKey = "KysrKysrKysrKysrKysrKysrKysrKysrKysrKysrKys=" //nolint:gosec // test value, 32 bytes of 0x2b
+	validRunnerKey = "LCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCw=" //nolint:gosec // test value, 32 bytes of 0x2c
+)
+
+// validDeployPublicKey is the public key that belongs to validRunnerKey.
+func validDeployPublicKey() string {
+	raw, err := base64.StdEncoding.DecodeString(validRunnerKey)
+	if err != nil {
+		panic(err)
+	}
+	public, err := secrets.DeployPublicKey(raw)
+	if err != nil {
+		panic(err)
+	}
+	return base64.StdEncoding.EncodeToString(public)
+}
+
+// requiredEnv is the orchestrator's environment. Use runnerEnvFrom to load it
+// as the runner's.
 func requiredEnv() map[string]string {
 	return map[string]string{
 		"YUMDRAKE_DATABASE_URL": validDatabaseURL,
 		"YUMDRAKE_VALKEY_ADDR":  validValkeyAddr,
 
-		"YUMDRAKE_LOCAL_SECRET_KEY": validSecretKey,
-		"YUMDRAKE_PUBLIC_URL":       "https://yumdrake.example.com",
+		"YUMDRAKE_LOCAL_SECRET_KEY":        validSecretKey,
+		"YUMDRAKE_LOCAL_SHARED_SECRET_KEY": validSharedKey,
+		"YUMDRAKE_LOCAL_DEPLOY_PUBLIC_KEY": validDeployPublicKey(),
+		"YUMDRAKE_PUBLIC_URL":              "https://yumdrake.example.com",
 
 		"YUMDRAKE_ARTIFACT_BUCKET": "yumdrake-artifacts-test",
 	}
 }
 
+// runnerEnvFrom turns an orchestrator environment into the runner's: it drops
+// the orchestrator's own key and the public key and adds the runner key, unless
+// the test already set one.
+func runnerEnvFrom(values map[string]string) func(string) string {
+	runner := map[string]string{}
+	for k, v := range values {
+		runner[k] = v
+	}
+	delete(runner, "YUMDRAKE_LOCAL_SECRET_KEY")
+	delete(runner, "YUMDRAKE_LOCAL_DEPLOY_PUBLIC_KEY")
+	if _, ok := runner["YUMDRAKE_LOCAL_RUNNER_SECRET_KEY"]; !ok {
+		runner["YUMDRAKE_LOCAL_RUNNER_SECRET_KEY"] = validRunnerKey
+	}
+	return envFrom(runner)
+}
+
 func TestLoadRunnerArtifactStore(t *testing.T) {
 	env := requiredEnv()
-	cfg, err := LoadRunner(envFrom(env))
+	cfg, err := LoadRunner(runnerEnvFrom(env))
 	if err != nil {
 		t.Fatalf("LoadRunner() error = %v", err)
 	}
@@ -42,41 +85,41 @@ func TestLoadRunnerArtifactStore(t *testing.T) {
 		t.Errorf("bucket, key = %q, %q", cfg.ArtifactBucket, cfg.ArtifactKMSKeyID)
 	}
 	env["YUMDRAKE_ARTIFACT_KMS_KEY_ID"] = "alias/yumdrake-artifacts"
-	cfg, err = LoadRunner(envFrom(env))
+	cfg, err = LoadRunner(runnerEnvFrom(env))
 	if err != nil || cfg.ArtifactKMSKeyID != "alias/yumdrake-artifacts" {
 		t.Errorf("kms key = %q, err = %v", cfg.ArtifactKMSKeyID, err)
 	}
 
 	delete(env, "YUMDRAKE_ARTIFACT_BUCKET")
-	if _, err := LoadRunner(envFrom(env)); err == nil || !strings.Contains(err.Error(), "YUMDRAKE_ARTIFACT_BUCKET") {
+	if _, err := LoadRunner(runnerEnvFrom(env)); err == nil || !strings.Contains(err.Error(), "YUMDRAKE_ARTIFACT_BUCKET") {
 		t.Errorf("missing bucket error = %v", err)
 	}
 	for _, bad := range []string{"ab", "Upper-Case", "has_underscore", "-leading", "trailing-", "a/b", "has space", "double..dot", strings.Repeat("a", 64)} {
 		env["YUMDRAKE_ARTIFACT_BUCKET"] = bad
-		if _, err := LoadRunner(envFrom(env)); err == nil {
+		if _, err := LoadRunner(runnerEnvFrom(env)); err == nil {
 			t.Errorf("bucket %q accepted", bad)
 		}
 	}
 	env["YUMDRAKE_ARTIFACT_BUCKET"] = "yumdrake-artifacts-test"
 	env["YUMDRAKE_ARTIFACT_KMS_KEY_ID"] = "has space"
-	if _, err := LoadRunner(envFrom(env)); err == nil {
+	if _, err := LoadRunner(runnerEnvFrom(env)); err == nil {
 		t.Error("kms key id with a space accepted")
 	}
 }
 
 func TestLoadRunnerGitHubAPIURL(t *testing.T) {
 	env := requiredEnv()
-	cfg, err := LoadRunner(envFrom(env))
+	cfg, err := LoadRunner(runnerEnvFrom(env))
 	if err != nil || cfg.GitHubAPIURL != "https://api.github.com" {
 		t.Fatalf("default GitHub API URL = %q, err = %v", cfg.GitHubAPIURL, err)
 	}
 	env["YUMDRAKE_GITHUB_API_URL"] = "https://github.example.com/api/v3"
-	cfg, err = LoadRunner(envFrom(env))
+	cfg, err = LoadRunner(runnerEnvFrom(env))
 	if err != nil || cfg.GitHubAPIURL != "https://github.example.com/api/v3" {
 		t.Errorf("GitHub API URL = %q, err = %v", cfg.GitHubAPIURL, err)
 	}
 	env["YUMDRAKE_GITHUB_API_URL"] = "ftp://nope"
-	if _, err := LoadRunner(envFrom(env)); err == nil || !strings.Contains(err.Error(), "YUMDRAKE_GITHUB_API_URL") {
+	if _, err := LoadRunner(runnerEnvFrom(env)); err == nil || !strings.Contains(err.Error(), "YUMDRAKE_GITHUB_API_URL") {
 		t.Errorf("bad GitHub API URL error = %v", err)
 	}
 }
@@ -148,12 +191,15 @@ func TestLoadOrchestratorOverrides(t *testing.T) {
 		"YUMDRAKE_DATABASE_URL":     "postgresql://user@db.example:5433/other?sslmode=require",
 		"YUMDRAKE_VALKEY_ADDR":      "cache.example:6380",
 		"YUMDRAKE_LOCAL_SECRET_KEY": validSecretKey,
-		"YUMDRAKE_LOG_LEVEL":        "debug",
-		"YUMDRAKE_SHUTDOWN_TIMEOUT": "5s",
-		"YUMDRAKE_STARTUP_TIMEOUT":  "2m",
-		"YUMDRAKE_HTTP_ADDR":        "0.0.0.0:9090",
-		"YUMDRAKE_MIGRATE_ON_START": "false",
-		"YUMDRAKE_PUBLIC_URL":       "http://localhost:8080",
+
+		"YUMDRAKE_LOCAL_SHARED_SECRET_KEY": validSharedKey,
+		"YUMDRAKE_LOCAL_DEPLOY_PUBLIC_KEY": validDeployPublicKey(),
+		"YUMDRAKE_LOG_LEVEL":               "debug",
+		"YUMDRAKE_SHUTDOWN_TIMEOUT":        "5s",
+		"YUMDRAKE_STARTUP_TIMEOUT":         "2m",
+		"YUMDRAKE_HTTP_ADDR":               "0.0.0.0:9090",
+		"YUMDRAKE_MIGRATE_ON_START":        "false",
+		"YUMDRAKE_PUBLIC_URL":              "http://localhost:8080",
 	}
 	cfg, err := LoadOrchestrator(envFrom(env))
 	if err != nil {
@@ -186,7 +232,7 @@ func TestLoadRunnerOverrides(t *testing.T) {
 	env := requiredEnv()
 	env["YUMDRAKE_HEALTH_ADDR"] = "0.0.0.0:9091"
 	env["YUMDRAKE_RUNNER_ID"] = "runner-7"
-	cfg, err := LoadRunner(envFrom(env))
+	cfg, err := LoadRunner(runnerEnvFrom(env))
 	if err != nil {
 		t.Fatalf("LoadRunner() error = %v", err)
 	}
@@ -253,7 +299,7 @@ func TestLoadRunnerDefaultsRunnerIDToHostname(t *testing.T) {
 	if err != nil {
 		t.Skipf("hostname unavailable: %v", err)
 	}
-	cfg, err := LoadRunner(envFrom(requiredEnv()))
+	cfg, err := LoadRunner(runnerEnvFrom(requiredEnv()))
 	if err != nil {
 		t.Fatalf("LoadRunner() error = %v", err)
 	}
@@ -320,7 +366,7 @@ func TestScrubRemovesEncodedAndPlainPassword(t *testing.T) {
 }
 
 func TestLoadRunnerDefaultsHealthAddrToLoopback(t *testing.T) {
-	cfg, err := LoadRunner(envFrom(requiredEnv()))
+	cfg, err := LoadRunner(runnerEnvFrom(requiredEnv()))
 	if err != nil {
 		t.Fatalf("LoadRunner() error = %v", err)
 	}
@@ -359,11 +405,11 @@ func TestSecretAndSyncDefaults(t *testing.T) {
 	if cfg.GitHubAPIURL != "https://api.github.com" {
 		t.Errorf("GitHubAPIURL = %q", cfg.GitHubAPIURL)
 	}
-	runner, err := LoadRunner(envFrom(requiredEnv()))
+	runner, err := LoadRunner(runnerEnvFrom(requiredEnv()))
 	if err != nil {
 		t.Fatalf("LoadRunner() error = %v", err)
 	}
-	if runner.SecretsMode != "local" || runner.LocalSecretKey.Reveal() != strings.Repeat("*", 32) {
+	if runner.SecretsMode != "local" || runner.LocalRunnerSecretKey.Reveal() != strings.Repeat(",", 32) || runner.LocalSharedSecretKey.Reveal() != strings.Repeat("+", 32) || runner.LocalSecretKey.Reveal() != "" {
 		t.Error("runner does not load the secrets settings")
 	}
 }
@@ -410,8 +456,8 @@ func TestSecretAndSyncRules(t *testing.T) {
 
 func TestRunnerRejectsBadSecretKey(t *testing.T) {
 	env := requiredEnv()
-	env["YUMDRAKE_LOCAL_SECRET_KEY"] = "c2hvcnQ="
-	if _, err := LoadRunner(envFrom(env)); err == nil {
+	env["YUMDRAKE_LOCAL_RUNNER_SECRET_KEY"] = "c2hvcnQ="
+	if _, err := LoadRunner(runnerEnvFrom(env)); err == nil {
 		t.Fatal("LoadRunner() accepted a 5-byte key")
 	}
 }
@@ -534,7 +580,7 @@ func TestAWSEndpointURLRules(t *testing.T) {
 			env := requiredEnv()
 			env["YUMDRAKE_AWS_ENDPOINT_URL"] = tc.value
 			orch, orchErr := LoadOrchestrator(envFrom(env))
-			run, runErr := LoadRunner(envFrom(env))
+			run, runErr := LoadRunner(runnerEnvFrom(env))
 			if tc.wantVar {
 				for _, err := range []error{orchErr, runErr} {
 					if err == nil || !strings.Contains(err.Error(), "YUMDRAKE_AWS_ENDPOINT_URL") {
@@ -572,7 +618,7 @@ func TestFakeStepsRefusedOutsideDev(t *testing.T) {
 			for k, v := range tc.env {
 				env[k] = v
 			}
-			cfg, err := LoadRunner(envFrom(env))
+			cfg, err := LoadRunner(runnerEnvFrom(env))
 			if tc.wantError == "" {
 				if err != nil {
 					t.Fatalf("LoadRunner() error = %v", err)
@@ -598,7 +644,7 @@ func TestKMSModeCarriesTheKeyIDAndNeverEchoesBadValues(t *testing.T) {
 	if cfg.SecretsMode != "kms" || cfg.KMSKeyID != env["YUMDRAKE_KMS_KEY_ID"] {
 		t.Errorf("SecretsMode = %q, KMSKeyID = %q", cfg.SecretsMode, cfg.KMSKeyID)
 	}
-	if runner, err := LoadRunner(envFrom(env)); err != nil || runner.KMSKeyID != cfg.KMSKeyID {
+	if runner, err := LoadRunner(runnerEnvFrom(env)); err != nil || runner.KMSKeyID != cfg.KMSKeyID {
 		t.Errorf("runner KMS settings = %q, %v", runner.KMSKeyID, err)
 	}
 
@@ -609,7 +655,7 @@ func TestKMSModeCarriesTheKeyIDAndNeverEchoesBadValues(t *testing.T) {
 }
 
 func TestLoadRunnerEngineDefaultsAndOverrides(t *testing.T) {
-	cfg, err := LoadRunner(envFrom(requiredEnv()))
+	cfg, err := LoadRunner(runnerEnvFrom(requiredEnv()))
 	if err != nil {
 		t.Fatalf("LoadRunner() error = %v", err)
 	}
@@ -622,7 +668,7 @@ func TestLoadRunnerEngineDefaultsAndOverrides(t *testing.T) {
 	env["YUMDRAKE_LEASE"] = "1m"
 	env["YUMDRAKE_HEARTBEAT"] = "20s"
 	env["YUMDRAKE_RUNNER_POLL"] = "500ms"
-	cfg, err = LoadRunner(envFrom(env))
+	cfg, err = LoadRunner(runnerEnvFrom(env))
 	if err != nil {
 		t.Fatalf("LoadRunner() error = %v", err)
 	}
@@ -632,7 +678,7 @@ func TestLoadRunnerEngineDefaultsAndOverrides(t *testing.T) {
 }
 
 func TestLoadRunnerRolloutDefaultsAndOverrides(t *testing.T) {
-	cfg, err := LoadRunner(envFrom(requiredEnv()))
+	cfg, err := LoadRunner(runnerEnvFrom(requiredEnv()))
 	if err != nil {
 		t.Fatalf("LoadRunner() error = %v", err)
 	}
@@ -642,7 +688,7 @@ func TestLoadRunnerRolloutDefaultsAndOverrides(t *testing.T) {
 	env := requiredEnv()
 	env["YUMDRAKE_ROLLOUT_POLL"] = "250ms"
 	env["YUMDRAKE_ROLLOUT_TIMEOUT"] = "30m"
-	cfg, err = LoadRunner(envFrom(env))
+	cfg, err = LoadRunner(runnerEnvFrom(env))
 	if err != nil {
 		t.Fatalf("LoadRunner() error = %v", err)
 	}
@@ -655,13 +701,13 @@ func TestLoadRunnerRefusesHeartbeatNotShorterThanLease(t *testing.T) {
 	for _, heartbeat := range []string{"30s", "45s"} {
 		env := requiredEnv()
 		env["YUMDRAKE_HEARTBEAT"] = heartbeat // the default lease is 30s
-		if _, err := LoadRunner(envFrom(env)); err == nil || !strings.Contains(err.Error(), "YUMDRAKE_HEARTBEAT") {
+		if _, err := LoadRunner(runnerEnvFrom(env)); err == nil || !strings.Contains(err.Error(), "YUMDRAKE_HEARTBEAT") {
 			t.Errorf("heartbeat %s: error = %v, want one naming YUMDRAKE_HEARTBEAT", heartbeat, err)
 		}
 	}
 	env := requiredEnv()
 	env["YUMDRAKE_RUNNER_CONCURRENCY"] = "0"
-	if _, err := LoadRunner(envFrom(env)); err == nil || !strings.Contains(err.Error(), "YUMDRAKE_RUNNER_CONCURRENCY") {
+	if _, err := LoadRunner(runnerEnvFrom(env)); err == nil || !strings.Contains(err.Error(), "YUMDRAKE_RUNNER_CONCURRENCY") {
 		t.Errorf("concurrency 0: error = %v", err)
 	}
 }
@@ -758,7 +804,7 @@ func TestOrchestratorRunnerGoneAfter(t *testing.T) {
 func TestRunnerReadsTheKeyPrefix(t *testing.T) {
 	env := requiredEnv()
 	env["YUMDRAKE_VALKEY_KEY_PREFIX"] = "blue:"
-	if cfg, err := LoadRunner(envFrom(env)); err != nil || cfg.ValkeyKeyPrefix != "blue:" {
+	if cfg, err := LoadRunner(runnerEnvFrom(env)); err != nil || cfg.ValkeyKeyPrefix != "blue:" {
 		t.Fatalf("prefix = %q, %v; want blue:", cfg.ValkeyKeyPrefix, err)
 	}
 }

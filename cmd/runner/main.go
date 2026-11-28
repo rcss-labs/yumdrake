@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"log/slog"
@@ -22,6 +23,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/runner"
 	"github.com/rcss-labs/yumdrake/internal/runnerapp"
+	"github.com/rcss-labs/yumdrake/internal/secrets"
 	"github.com/rcss-labs/yumdrake/internal/steps/fake"
 	"github.com/rcss-labs/yumdrake/internal/version"
 	"github.com/rcss-labs/yumdrake/internal/wake"
@@ -65,10 +67,32 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return app.ExitOK
 	case "healthcheck":
 		return app.Healthcheck(ctx, getenv, healthAddrVar, defaultHealthAddr, stderr)
+	case "local-deploy-public-key":
+		return printLocalDeployPublicKey(getenv, stdout, stderr)
 	default:
-		_, _ = fmt.Fprintf(stderr, "usage: %s [version|healthcheck]\n\nWith no subcommand the service starts and is configured through YUMDRAKE_* environment variables.\n", serviceName)
+		_, _ = fmt.Fprintf(stderr, "usage: %s [version|healthcheck|local-deploy-public-key]\n\nWith no subcommand the service starts and is configured through YUMDRAKE_* environment variables.\nlocal-deploy-public-key prints the public key for YUMDRAKE_LOCAL_RUNNER_SECRET_KEY; set it as YUMDRAKE_LOCAL_DEPLOY_PUBLIC_KEY on the orchestrator.\n", serviceName)
 		return app.ExitUsage
 	}
+}
+
+// printLocalDeployPublicKey prints the public key that belongs to the runner's
+// local secret key (a public value, safe to share). Local secrets mode seals
+// deployment credentials to it, so the orchestrator can save them and only
+// this runner can read them.
+func printLocalDeployPublicKey(getenv func(string) string, stdout, stderr io.Writer) int {
+	const variable = "YUMDRAKE_LOCAL_RUNNER_SECRET_KEY"
+	key, err := base64.StdEncoding.DecodeString(getenv(variable))
+	if err != nil || len(key) != 32 {
+		_, _ = fmt.Fprintf(stderr, "%s must be set to standard base64 that decodes to exactly 32 bytes (generate one with: openssl rand -base64 32)\n", variable)
+		return app.ExitUsage
+	}
+	public, err := secrets.DeployPublicKey(key)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "%s: cannot derive the public key\n", variable)
+		return app.ExitUsage
+	}
+	_, _ = fmt.Fprintln(stdout, base64.StdEncoding.EncodeToString(public))
+	return app.ExitOK
 }
 
 func serve(ctx context.Context, getenv func(string) string, stdout, stderr io.Writer) int {

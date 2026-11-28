@@ -253,8 +253,11 @@ func startService(t *testing.T, githubURL string) (base, databaseURL string, env
 		"YUMDRAKE_VALKEY_ADDR":      valkeyAddr,
 		"YUMDRAKE_HTTP_ADDR":        addr,
 		"YUMDRAKE_LOCAL_SECRET_KEY": localSecretKey,
-		"YUMDRAKE_ENV":              "dev", // the key is public, which only dev accepts
-		"YUMDRAKE_PUBLIC_URL":       "http://" + addr,
+		"YUMDRAKE_ENV":              "dev", // the keys are public, which only dev accepts
+
+		"YUMDRAKE_LOCAL_SHARED_SECRET_KEY": config.DemoSharedSecretKey,
+		"YUMDRAKE_LOCAL_DEPLOY_PUBLIC_KEY": config.DemoDeployPublicKey,
+		"YUMDRAKE_PUBLIC_URL":              "http://" + addr,
 		// Runs sharing the Valkey must not sign each other out (users are numbered from 1 in every database).
 		"YUMDRAKE_VALKEY_KEY_PREFIX": randomKeyPrefix(t),
 		"YUMDRAKE_SYNC_INTERVAL":     syncInterval.String(),

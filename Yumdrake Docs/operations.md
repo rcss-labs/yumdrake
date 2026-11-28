@@ -17,6 +17,7 @@ Both binaries are the entrypoint of their images, so with Compose you run them t
 | `yumdrake-runner` | With no subcommand, starts the service. |
 | `yumdrake-runner version` | Prints the build version. |
 | `yumdrake-runner healthcheck` | Health check against `YUMDRAKE_HEALTH_ADDR`. |
+| `yumdrake-runner local-deploy-public-key` | Prints the public key for `YUMDRAKE_LOCAL_RUNNER_SECRET_KEY` (a public value), to set as `YUMDRAKE_LOCAL_DEPLOY_PUBLIC_KEY` on the orchestrator. Local secrets mode only. |
 
 `create-admin`, `unlock` and `migrate` use the orchestrator's own environment (database and secrets). Exit codes: `0` success, `1` failure (for example the email already exists, or no user has it), `2` usage error.
 
@@ -109,7 +110,7 @@ What holds state:
 - The `postgres-data` database: runs, plans, settings, users, connections (their secrets are encrypted), audit log, and run logs that are not yet archived.
 - The `artifacts` volume: config copies, encrypted, deleted after 30 days.
 - The `log-archive` volume: archived logs, encrypted.
-- `YUMDRAKE_LOCAL_SECRET_KEY`. **Keep it in a separate safe place: without it the encrypted data cannot be read.**
+- `YUMDRAKE_LOCAL_SECRET_KEY`, `YUMDRAKE_LOCAL_SHARED_SECRET_KEY` and `YUMDRAKE_LOCAL_RUNNER_SECRET_KEY` (the public key can be printed again from the runner key). **Keep them in a separate safe place: without them the encrypted data cannot be read.**
 
 The `valkey-data` volume holds only caches, sessions and wake-up signals. It needs no backup; after losing it, people sign in again.
 
@@ -131,7 +132,7 @@ done
 
 ### Restore (Compose)
 
-Into a stopped application and an empty database. Use the same `YUMDRAKE_LOCAL_SECRET_KEY` that was in use when the backup was taken.
+Into a stopped application and an empty database. Use the same local secret keys that were in use when the backup was taken.
 
 ```sh
 docker compose stop orchestrator runner
@@ -168,6 +169,24 @@ The orchestrator applies the schema migrations once, when it starts (`YUMDRAKE_M
 Sessions are now stored in Valkey under a hash of the session id, and the old keys are not read. **Everyone signs in again once after this upgrade.** Sessions last at most 24 hours anyway, and nothing else is lost.
 
 A run in flight while the services are replaced is not lost. The leg is taken over by another runner (up to 5 times). If the new runner cannot tell whether the interrupted change happened, the leg becomes `unknown` and the run waits in `needs_reconciliation` for a person; see [Handle a failed or unknown run](how-to/handle-a-failed-or-unknown-run.md). To avoid that, upgrade when no run is active.
+
+### Local secret keys
+
+This applies to `YUMDRAKE_SECRETS_MODE=local` (the Compose setup). The services now use four settings instead of one `YUMDRAKE_LOCAL_SECRET_KEY` for both: `YUMDRAKE_LOCAL_SECRET_KEY` (orchestrator), `YUMDRAKE_LOCAL_SHARED_SECRET_KEY` (both), `YUMDRAKE_LOCAL_RUNNER_SECRET_KEY` (runner) and `YUMDRAKE_LOCAL_DEPLOY_PUBLIC_KEY` (orchestrator). The orchestrator never holds the runner's key, so it can save AWS deployment credentials but cannot read them. The table is in [Secrets](configuration.md#secrets).
+
+To set them up:
+
+1. Generate three different secrets, one per key: `openssl rand -base64 32`.
+2. Print the public key for the runner key with the new runner image, and put the output in `.env` as `YUMDRAKE_LOCAL_DEPLOY_PUBLIC_KEY`:
+
+   ```sh
+   docker run --rm -e YUMDRAKE_LOCAL_RUNNER_SECRET_KEY="<the runner key>" \
+     ghcr.io/rcss-labs/yumdrake-runner:<tag> local-deploy-public-key
+   ```
+
+3. Fill the other three variables in `.env`, as in `deploy/compose/.env.example`. The Compose file gives each service only its own.
+
+**After the upgrade, re-enter the connections.** Values encrypted with the old single key cannot be read by the new keys, so enter the GitHub connections, the AWS accounts' credentials and the Slack token again. Config copies written by the old runner are not read either; plan again. There is no re-encryption operation. Keep the new keys safe and do not change them afterwards.
 
 ### PostgreSQL major upgrades
 
