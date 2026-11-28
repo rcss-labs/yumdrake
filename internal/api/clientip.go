@@ -24,14 +24,16 @@ func clientIP(r *http.Request, trusted []netip.Prefix) netip.Addr {
 	for i := len(entries) - 1; i >= 0; i-- {
 		addr, err := netip.ParseAddr(strings.TrimSpace(entries[i]))
 		if err != nil {
-			break
+			// An entry that does not parse ends the walk at the last hop accepted.
+			return client
 		}
 		addr = addr.Unmap()
 		if !inPrefixes(addr, trusted) {
 			return addr
 		}
+		client = addr
 	}
-	return client
+	return peer
 }
 
 // clientKey is the rate-limit key of a client: the address for IPv4, the /64
