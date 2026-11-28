@@ -21,7 +21,7 @@ func runUnlock(t *testing.T, env map[string]string, args ...string) adminRun {
 	return adminRun{code, stdout.String(), stderr.String()}
 }
 
-func TestUnlockClearsOnlyThatEmailsFailureCounterAndAuditsIt(t *testing.T) {
+func TestUnlockClearsEveryCounterOfAnEmail(t *testing.T) {
 	env, dbURL := adminEnv(t)
 	email := uniqueEmail(t)
 	if got := runCreateAdmin(t, env, strings.NewReader(adminPassword+"\n"), "--email", email, "--name", "Ada"); got.code != 0 {
@@ -35,12 +35,17 @@ func TestUnlockClearsOnlyThatEmailsFailureCounterAndAuditsIt(t *testing.T) {
 	t.Cleanup(valkeyClient.Close)
 	ctx := context.Background()
 	prefix := env["YUMDRAKE_VALKEY_KEY_PREFIX"]
-	setCounter := func(address string) string {
-		key := api.LoginFailureKey(prefix, address)
-		if err := valkeyClient.Do(ctx, valkeyClient.B().Set().Key(key).Value("6").Ex(time.Minute).Build()).Error(); err != nil {
-			t.Fatalf("set counter: %v", err)
+	// setCounters writes the email's counter of two sources and its backstop.
+	setCounters := func(address string) []string {
+		pattern, backstop := api.LoginFailureKeys(prefix, address)
+		stem := strings.TrimSuffix(pattern, "*")
+		keys := []string{stem + "source-one", stem + "source-two", backstop}
+		for _, key := range keys {
+			if err := valkeyClient.Do(ctx, valkeyClient.B().Set().Key(key).Value("6").Ex(time.Minute).Build()).Error(); err != nil {
+				t.Fatalf("set counter: %v", err)
+			}
 		}
-		return key
+		return keys
 	}
 	exists := func(key string) bool {
 		n, err := valkeyClient.Do(ctx, valkeyClient.B().Exists().Key(key).Build()).AsInt64()
@@ -49,18 +54,22 @@ func TestUnlockClearsOnlyThatEmailsFailureCounterAndAuditsIt(t *testing.T) {
 		}
 		return n == 1
 	}
-	lockedKey, otherKey := setCounter(email), setCounter(other)
+	lockedKeys, otherKeys := setCounters(email), setCounters(other)
 
 	// The bypass to try: the address written differently from how it was stored.
 	got := runUnlock(t, env, "--email", "  "+strings.ToUpper(email)+" ")
 	if got.code != 0 || got.stdout != "unlocked\n" || got.stderr != "" {
 		t.Fatalf("unlock = %d, stdout %q, stderr %q; want 0 and \"unlocked\\n\"", got.code, got.stdout, got.stderr)
 	}
-	if exists(lockedKey) {
-		t.Error("the failure counter of the email is still there")
+	for _, key := range lockedKeys {
+		if exists(key) {
+			t.Errorf("the failure counter %q of the email is still there", key)
+		}
 	}
-	if !exists(otherKey) {
-		t.Error("the failure counter of another email was cleared")
+	for _, key := range otherKeys {
+		if !exists(key) {
+			t.Errorf("the failure counter %q of another email was cleared", key)
+		}
 	}
 
 	entries, err := store.ListAudit(ctx, openPool(t, dbURL), 0, 20)

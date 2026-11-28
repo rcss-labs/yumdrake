@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rcss-labs/yumdrake/internal/session"
 	"github.com/rcss-labs/yumdrake/internal/store"
 	"github.com/rcss-labs/yumdrake/internal/wake"
 )
@@ -42,7 +43,9 @@ func (f *runFixture) openStream(server *httptest.Server, token, path string, hea
 	if err != nil {
 		f.t.Fatalf("request: %v", err)
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
@@ -569,5 +572,312 @@ func TestEventsOfAHugeLogAreWrittenPageByPageInBoundedMemory(t *testing.T) {
 	const bound = 24 << 20 // the log's JSON is over 20 MB; one page is about 100 KB
 	if growth > bound {
 		t.Fatalf("heap grew by %d MB while streaming %d lines, want under %d MB: the handler holds more than a page", growth>>20, counted, bound>>20)
+	}
+}
+
+// streamRecheck is the re-check interval the stream tests use instead of the
+// production 30 seconds.
+const streamRecheck = 50 * time.Millisecond
+
+// waitForUnauthorizedThenEnd reads until the stream closes. It reports whether
+// an unauthorized event came and the text of every log event seen.
+func waitForUnauthorizedThenEnd(t *testing.T, s *sseStream, timeout time.Duration) (unauthorized bool, logText string) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		e, ok := s.next(time.Until(deadline))
+		if !ok {
+			if time.Now().After(deadline) {
+				t.Fatalf("the stream was still open %v after the check should have closed it", timeout)
+			}
+			return unauthorized, logText // closed
+		}
+		switch e.Name {
+		case "unauthorized":
+			unauthorized = true
+		case "log":
+			logText += e.Data
+		}
+	}
+}
+
+func TestStreamEndsAfterTokenIsRevoked(t *testing.T) {
+	f := newRunFixture(t)
+	server := f.streamServer(func(d *Deps) { d.StreamRecheckInterval = streamRecheck })
+	id := f.newRun(f.jobID, devEnvironment, "s1")
+	f.setRun(id, "running")
+	legs, _ := store.LegsOfRun(context.Background(), f.pool, id)
+
+	stream := f.openStream(server, f.adminToken, runPath(id, "/events"), nil)
+	if e := stream.nextNamed(t, 3*time.Second); e.Name != "state" {
+		t.Fatalf("first event = %q", e.Name)
+	}
+	if _, err := store.RevokeAllTokens(context.Background(), f.pool, f.admin.ID, time.Now()); err != nil {
+		t.Fatalf("revoke: %v", err)
+	}
+	if code, _ := f.get(f.adminToken, "/api/v1/me"); code != http.StatusUnauthorized {
+		t.Fatalf("control: revoked token on a new request = %d, want 401", code)
+	}
+	got, _ := waitForUnauthorizedThenEnd(t, stream, 3*time.Second)
+	if !got {
+		t.Error("the stream closed without an unauthorized event")
+	}
+	// What is written after the stream ended is not delivered.
+	f.addLines(id, store.LogLine{LegID: legs[1].ID, Seq: 1, Text: "after-revocation"})
+	if e, ok := stream.next(300 * time.Millisecond); ok {
+		t.Errorf("event %q arrived after the stream ended", e.Name)
+	}
+}
+
+func TestStreamEndsWhenUserIsDisabled(t *testing.T) {
+	f := newRunFixture(t)
+	server := f.streamServer(func(d *Deps) { d.StreamRecheckInterval = streamRecheck })
+	id := f.newRun(f.jobID, devEnvironment, "s1")
+	f.setRun(id, "running")
+	token, userID := f.userWithID("viewer", store.Grant{Action: "view_logs", Label: "dev"})
+
+	stream := f.openStream(server, token, runPath(id, "/events"), nil)
+	if e := stream.nextNamed(t, 3*time.Second); e.Name != "state" {
+		t.Fatalf("first event = %q", e.Name)
+	}
+	if err := store.SetDisabled(context.Background(), f.pool, userID, true); err != nil {
+		t.Fatalf("SetDisabled: %v", err)
+	}
+	if got, _ := waitForUnauthorizedThenEnd(t, stream, 3*time.Second); !got {
+		t.Error("the stream closed without an unauthorized event")
+	}
+}
+
+func TestStreamStopsLogLinesWhenViewLogsIsRemoved(t *testing.T) {
+	f := newRunFixture(t)
+	server := f.streamServer(func(d *Deps) { d.StreamRecheckInterval = streamRecheck })
+	id := f.newRun(f.jobID, devEnvironment, "s1")
+	f.setRun(id, "running")
+	legs, _ := store.LegsOfRun(context.Background(), f.pool, id)
+	ctx := context.Background()
+	user := f.newUser("loses-logs")
+	group, err := store.CreateGroup(ctx, f.pool, "g-"+uniqueEmail(t, "loses-logs"), false)
+	if err != nil {
+		t.Fatalf("CreateGroup: %v", err)
+	}
+	if err := store.SetManualMembership(ctx, f.pool, user.ID, group.ID, true); err != nil {
+		t.Fatalf("SetManualMembership: %v", err)
+	}
+	if _, err := store.CreateGrant(ctx, f.pool, store.Grant{GroupID: group.ID, Action: "view_logs", Label: "dev"}); err != nil {
+		t.Fatalf("CreateGrant: %v", err)
+	}
+	token, _ := f.newToken(user.ID)
+
+	stream := f.openStream(server, token, runPath(id, "/events"), nil)
+	f.addLines(id, store.LogLine{LegID: legs[1].ID, Seq: 1, Text: "line-while-allowed"})
+	sawLine := false
+	for deadline := time.Now().Add(3 * time.Second); !sawLine && time.Now().Before(deadline); {
+		e, ok := stream.next(time.Until(deadline))
+		sawLine = ok && e.Name == "log" && strings.Contains(e.Data, "line-while-allowed")
+	}
+	if !sawLine {
+		t.Fatal("control: the line written while view_logs was held did not arrive")
+	}
+
+	if err := store.SetManualMembership(ctx, f.pool, user.ID, group.ID, false); err != nil {
+		t.Fatalf("remove membership: %v", err)
+	}
+	time.Sleep(6 * streamRecheck) // several re-checks
+	f.addLines(id, store.LogLine{LegID: legs[1].ID, Seq: 2, Text: "line-after-removal"})
+	f.setRun(id, "succeeded")
+
+	unauthorized, logText := waitForUnauthorizedThenEnd(t, stream, 3*time.Second)
+	if strings.Contains(logText, "line-after-removal") {
+		t.Error("a log line written after view_logs was removed was delivered")
+	}
+	if unauthorized {
+		t.Error("losing view_logs ended the stream as unauthorized; it should continue without log lines")
+	}
+}
+
+// fakeClock is a settable time source for a session manager.
+type fakeClock struct{ offset atomic.Int64 }
+
+func (c *fakeClock) now() time.Time { return time.Now().Add(time.Duration(c.offset.Load())) }
+func (c *fakeClock) advance(d time.Duration) {
+	c.offset.Add(int64(d))
+}
+
+func (f *runFixture) streamCookie(sessionID string) map[string]string {
+	return map[string]string{"Cookie": session.CookieName + "=" + sessionID}
+}
+
+func TestOpenStreamDoesNotKeepAnIdleSessionAlive(t *testing.T) {
+	f := newRunFixture(t)
+	clock := &fakeClock{}
+	sessions := session.NewManager(f.valkey, clock.now, session.WithKeyPrefix(f.deps.KeyPrefix))
+	server := f.streamServer(func(d *Deps) {
+		d.StreamRecheckInterval = streamRecheck
+		d.Sessions = sessions
+	})
+	id := f.newRun(f.jobID, devEnvironment, "s1")
+	f.setRun(id, "running")
+	sess, err := sessions.Create(context.Background(), f.admin.ID)
+	if err != nil {
+		t.Fatalf("session Create: %v", err)
+	}
+
+	stream := f.openStream(server, "", runPath(id, "/events"), f.streamCookie(sess.ID))
+	if e := stream.nextNamed(t, 3*time.Second); e.Name != "state" {
+		t.Fatalf("first event = %q", e.Name)
+	}
+	// Five hours on, the session is still inside its idle limit; several
+	// re-checks run while the stream stays open.
+	clock.advance(5 * time.Hour)
+	time.Sleep(6 * streamRecheck)
+	if e, ok := stream.next(200 * time.Millisecond); ok && e.Name == "unauthorized" {
+		t.Fatal("the stream ended before the session was idle for 8 hours")
+	}
+	// Nine hours after the last real request, the session is idle. If the
+	// re-checks had counted as use, it would have been refreshed at five hours.
+	clock.advance(4 * time.Hour)
+	if got, _ := waitForUnauthorizedThenEnd(t, stream, 3*time.Second); !got {
+		t.Error("the stream closed without an unauthorized event")
+	}
+}
+
+func TestStreamEndsWhenTheRecheckCannotRun(t *testing.T) {
+	f := newRunFixture(t)
+	// A session store of its own, so closing its connection leaves the rest of the test alone.
+	client := openValkey(t, valkeyAddr(t))
+	sessions := session.NewManager(client, time.Now, session.WithKeyPrefix(f.deps.KeyPrefix))
+	server := f.streamServer(func(d *Deps) {
+		d.StreamRecheckInterval = streamRecheck
+		d.Sessions = sessions
+	})
+	id := f.newRun(f.jobID, devEnvironment, "s1")
+	f.setRun(id, "running")
+	sess, err := sessions.Create(context.Background(), f.admin.ID)
+	if err != nil {
+		t.Fatalf("session Create: %v", err)
+	}
+
+	stream := f.openStream(server, "", runPath(id, "/events"), f.streamCookie(sess.ID))
+	if e := stream.nextNamed(t, 3*time.Second); e.Name != "state" {
+		t.Fatalf("first event = %q", e.Name)
+	}
+	time.Sleep(3 * streamRecheck)
+	if e, ok := stream.next(200 * time.Millisecond); !ok || e.Name == "unauthorized" {
+		t.Fatalf("control: the stream should be open and quiet while the store works, got %q open=%v", e.Name, ok)
+	}
+	client.Close() // from now on the session check fails with a store error
+	waitForUnauthorizedThenEnd(t, stream, 3*time.Second)
+}
+
+// TestStreamEndsAtItsMaximumLifetime: a stream is closed once it has lived as
+// long as StreamMaxLifetime, by the normal end of the connection and not as a
+// sign-out, so the client reconnects.
+func TestStreamEndsAtItsMaximumLifetime(t *testing.T) {
+	f := newRunFixture(t)
+	server := f.streamServer(func(d *Deps) { d.StreamMaxLifetime = 300 * time.Millisecond })
+	id := f.newRun(f.jobID, devEnvironment, "s1")
+	f.setRun(id, "running")
+
+	stream := f.openStream(server, f.adminToken, runPath(id, "/events"), nil)
+	if e := stream.nextNamed(t, 3*time.Second); e.Name != "state" {
+		t.Fatalf("first event = %q", e.Name)
+	}
+	var names []string
+	for deadline := time.Now().Add(3 * time.Second); ; {
+		e, ok := stream.next(time.Until(deadline))
+		if !ok {
+			if time.Now().After(deadline) {
+				t.Fatal("the stream was still open well after its maximum lifetime")
+			}
+			break // closed
+		}
+		names = append(names, e.Name)
+	}
+	for _, name := range names {
+		if name == "unauthorized" || name == "end" {
+			t.Errorf("a stream at its lifetime sent %q; it should simply close", name)
+		}
+	}
+}
+
+// openStatus opens a stream and returns the response; the caller closes it.
+func (f *runFixture) openStatus(server *httptest.Server, token, path string) *http.Response {
+	f.t.Helper()
+	req, err := http.NewRequest("GET", server.URL+path, nil)
+	if err != nil {
+		f.t.Fatalf("request: %v", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		f.t.Fatalf("open stream: %v", err)
+	}
+	return resp
+}
+
+func TestStreamCapPerUser(t *testing.T) {
+	f := newRunFixture(t)
+	server := f.streamServer(nil) // default: eight per user
+	id := f.newRun(f.jobID, devEnvironment, "s1")
+	f.setRun(id, "running")
+	path := runPath(id, "/events")
+	token, _ := f.userWithID("many", store.Grant{Action: "view_logs", Label: "dev"})
+
+	var open []*sseStream
+	for i := range 8 {
+		s := f.openStream(server, token, path, nil)
+		if e := s.nextNamed(t, 3*time.Second); e.Name != "state" {
+			t.Fatalf("stream %d: first event = %q", i+1, e.Name)
+		}
+		open = append(open, s)
+	}
+	ninth := f.openStatus(server, token, path)
+	ninth.Body.Close()
+	if ninth.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("ninth stream = %d, want 429", ninth.StatusCode)
+	}
+	if got := ninth.Header.Get("Retry-After"); got != "5" {
+		t.Errorf("Retry-After = %q, want 5", got)
+	}
+	// Another user is not held back by this one.
+	other := f.openStream(server, f.adminToken, path, nil)
+	if e := other.nextNamed(t, 3*time.Second); e.Name != "state" {
+		t.Fatalf("other user's first event = %q", e.Name)
+	}
+	// Closing one frees a place.
+	open[0].close()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		resp := f.openStatus(server, token, path)
+		status := resp.StatusCode
+		resp.Body.Close()
+		if status == http.StatusOK {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("after closing one stream a new one still gets %d", status)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestStreamCapInTotal(t *testing.T) {
+	f := newRunFixture(t)
+	server := f.streamServer(func(d *Deps) { d.MaxEventStreams = 3 })
+	id := f.newRun(f.jobID, devEnvironment, "s1")
+	f.setRun(id, "running")
+	path := runPath(id, "/events")
+	for i := range 3 {
+		token, _ := f.userWithID(fmt.Sprintf("user%d", i), store.Grant{Action: "view_logs", Label: "dev"})
+		s := f.openStream(server, token, path, nil)
+		if e := s.nextNamed(t, 3*time.Second); e.Name != "state" {
+			t.Fatalf("stream %d: first event = %q", i+1, e.Name)
+		}
+	}
+	token, _ := f.userWithID("fourth", store.Grant{Action: "view_logs", Label: "dev"})
+	resp := f.openStatus(server, token, path)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("stream over the total cap = %d, want 429", resp.StatusCode)
 	}
 }

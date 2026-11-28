@@ -28,6 +28,8 @@ export const MAX_LINES = 20_000
 export const LOG_PAGE_SIZE = 1000
 /** How long to wait before opening a new stream after the browser gave up on one. */
 export const REOPEN_DELAY_MS = 2000
+/** The shortest pause before reopening a stream the server refused before it sent anything. */
+export const REFUSED_REOPEN_DELAY_MS = 5000
 /** The pause before reopening doubles on every failure up to this. */
 export const REOPEN_MAX_DELAY_MS = 30_000
 /** The server pings every 15 s; no event of any kind for three pings means the stream is dead. */
@@ -269,6 +271,14 @@ export function useRunLive(runId: number, opts: { logs: boolean }): RunLive {
         clearTimeout(watchdog)
         dispatch({ type: 'connection', connection: 'finished' })
       })
+      // The server ended the stream because the sign-in is no longer valid. Not a dropped connection: close it for
+      // good, then ask for the run through api(), where a 401 reaches the sign-in handler and stops the page.
+      stream.addEventListener('unauthorized', () => {
+        stream.close()
+        clearTimeout(watchdog)
+        dispatch({ type: 'connection', connection: 'reconnecting' })
+        scheduleReopen()
+      })
       stream.addEventListener('error', () => {
         dispatch({ type: 'connection', connection: 'reconnecting' })
         // CONNECTING: the browser is retrying by itself. CLOSED: it gave up, so check the run and ask again later.
@@ -281,7 +291,9 @@ export function useRunLive(runId: number, opts: { logs: boolean }): RunLive {
             cursor = ''
             refillLog = true
           }
-          scheduleReopen()
+          // Refused before any event: possibly a busy server (429 with Retry-After: 5). EventSource cannot read
+          // that header, so wait that long at least.
+          scheduleReopen(heardFromServer ? 0 : REFUSED_REOPEN_DELAY_MS)
         }
       })
     }
@@ -299,8 +311,8 @@ export function useRunLive(runId: number, opts: { logs: boolean }): RunLive {
 
     // Before a new stream, ask for the run through api(): a 401 reaches the sign-in handler, a 403 or 404 is shown
     // and stops the retrying, and only a network failure keeps trying (with a doubling pause).
-    const scheduleReopen = () => {
-      const delay = Math.min(REOPEN_DELAY_MS * 2 ** failures, REOPEN_MAX_DELAY_MS)
+    const scheduleReopen = (minDelay = 0) => {
+      const delay = Math.max(minDelay, Math.min(REOPEN_DELAY_MS * 2 ** failures, REOPEN_MAX_DELAY_MS))
       failures += 1
       reopenTimer = setTimeout(async () => {
         let run: RunDetail

@@ -6,10 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
+	"sync"
 	"time"
 
 	"github.com/rcss-labs/yumdrake/internal/auth"
 	"github.com/rcss-labs/yumdrake/internal/logs"
+	"github.com/rcss-labs/yumdrake/internal/session"
 	"github.com/rcss-labs/yumdrake/internal/store"
 	"github.com/rcss-labs/yumdrake/internal/wake"
 )
@@ -27,6 +30,103 @@ const (
 // Waker delivers the ids of runs that changed; *wake.Bus satisfies it.
 type Waker interface {
 	Subscribe(ctx context.Context, topic string) <-chan int64
+}
+
+// streamRetryAfterSeconds is what a refused stream is told to wait.
+const streamRetryAfterSeconds = 5
+
+// streamLimiter counts the open event streams: one counter in total and one per
+// user. The zero value is ready to use.
+type streamLimiter struct {
+	mu      sync.Mutex
+	total   int
+	perUser map[int64]int
+}
+
+// acquire takes a place for the user and returns the function that gives it
+// back, or false when either limit is reached.
+func (l *streamLimiter) acquire(userID int64, maxTotal, maxPerUser int) (release func(), ok bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.total >= maxTotal || l.perUser[userID] >= maxPerUser {
+		return nil, false
+	}
+	if l.perUser == nil {
+		l.perUser = map[int64]int{}
+	}
+	l.total++
+	l.perUser[userID]++
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			l.mu.Lock()
+			defer l.mu.Unlock()
+			l.total--
+			if l.perUser[userID]--; l.perUser[userID] <= 0 {
+				delete(l.perUser, userID)
+			}
+		})
+	}, true
+}
+
+// streamCredential is what the request authenticated with, kept so the stream
+// can check it again.
+type streamCredential struct {
+	token     string // set for a bearer token
+	sessionID string // set for a session cookie
+}
+
+func credentialOf(r *http.Request, via string) streamCredential {
+	if via == viaToken {
+		token, _ := bearerToken(r)
+		return streamCredential{token: token}
+	}
+	id, _ := session.IDFromRequest(r)
+	return streamCredential{sessionID: id}
+}
+
+// errSignedOut means the credential or the user is no longer valid. Any other
+// error from a re-check is a failure of the stores, which also ends the stream.
+var errSignedOut = errors.New("event stream: no longer signed in")
+
+// recheck verifies the credential and resolves the user again. A session is
+// only peeked at, so an open stream does not keep an idle session alive.
+func (s *server) recheck(ctx context.Context, cred streamCredential) (auth.Principal, error) {
+	var userID int64
+	via := viaSession
+	if cred.token != "" {
+		via = viaToken
+		tok, err := auth.VerifyTokenRecord(ctx, s.Pool, cred.token, s.Now())
+		switch {
+		case errors.Is(err, auth.ErrBadToken):
+			return auth.Principal{}, errSignedOut
+		case err != nil:
+			return auth.Principal{}, err
+		}
+		userID = tok.UserID
+	} else {
+		peekCtx, cancel := context.WithTimeout(ctx, valkeyTimeout)
+		defer cancel()
+		sess, err := s.Sessions.Peek(peekCtx, cred.sessionID)
+		switch {
+		case errors.Is(err, session.ErrNoSession):
+			return auth.Principal{}, errSignedOut
+		case err != nil:
+			return auth.Principal{}, err
+		}
+		userID = sess.UserID
+	}
+	principal, err := auth.Resolve(ctx, s.Pool, userID, via)
+	switch {
+	case errors.Is(err, auth.ErrDisabled), errors.Is(err, store.ErrNotFound):
+		return auth.Principal{}, errSignedOut
+	case err != nil:
+		return auth.Principal{}, err
+	}
+	if via == viaToken && principal.Source == "saml" && (principal.LastSignInAt == nil || s.Now().Sub(*principal.LastSignInAt) > s.TokenSSOMaxAge) {
+		return auth.Principal{}, errSignedOut
+	}
+	return principal, nil
 }
 
 // eventStream is the state of one client's stream.
@@ -64,6 +164,14 @@ func (s *server) streamEvents(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	release, ok := s.streams.acquire(principal.UserID, s.MaxEventStreams, s.MaxEventStreamsPerUser)
+	if !ok {
+		w.Header().Set("Retry-After", strconv.Itoa(streamRetryAfterSeconds))
+		writeError(w, http.StatusTooManyRequests, codeTooMany, "too many event streams are open; try again shortly")
+		return
+	}
+	defer release()
+	credential := credentialOf(r, principal.Via)
 	steps, err := store.StepsOfRun(r.Context(), s.Pool, run.ID)
 	if err != nil {
 		s.internalError(w, r, err)
@@ -129,6 +237,12 @@ func (s *server) streamEvents(w http.ResponseWriter, r *http.Request) {
 	defer poll.Stop()
 	keepAlive := time.NewTicker(s.StreamKeepAlive)
 	defer keepAlive.Stop()
+	recheck := time.NewTicker(s.StreamRecheckInterval)
+	defer recheck.Stop()
+	// A stream does not outlive the longest a session may live; the client
+	// reconnects and is checked from the start.
+	lifetime := time.NewTimer(s.StreamMaxLifetime)
+	defer lifetime.Stop()
 
 	for {
 		if final {
@@ -145,6 +259,25 @@ func (s *server) streamEvents(w http.ResponseWriter, r *http.Request) {
 			if !send(frame("ping", "", []byte("{}"))) {
 				return
 			}
+			continue
+		case <-lifetime.C:
+			return
+		case <-recheck.C:
+			current, err := s.recheck(ctx, credential)
+			switch {
+			case errors.Is(err, errSignedOut):
+				send(frame("unauthorized", "", []byte(`{"code":"unauthorized"}`)))
+				return
+			case err != nil:
+				// The stores cannot say whether the caller is still allowed: end the
+				// stream and let the client reconnect.
+				if ctx.Err() == nil {
+					s.Log.Error("event stream re-check failed", "run", run.ID, "error", err.Error())
+				}
+				return
+			}
+			// Losing view_logs ends the log lines only; the state events go on.
+			stream.withLogs = stream.withLogs && current.Can(auth.ViewLogs, targetOfRun(run))
 			continue
 		case id, open := <-wakeRuns:
 			if !open {

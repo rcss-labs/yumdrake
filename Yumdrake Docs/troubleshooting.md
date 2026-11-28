@@ -26,7 +26,7 @@ Start with **Admin, System health** (it lists problems in words) and the run's l
 | --- | --- |
 | Sign-in fails with an origin error ("cross-origin request refused") | `YUMDRAKE_PUBLIC_URL` does not match the address in the browser, including the port. A script must send `Origin: <public URL>`. |
 | "invalid email or password" for a right password | The user is disabled, or is a `saml` user (SSO users cannot use a password). |
-| `429` "too many failed sign-ins" | 5 failed attempts for that email in 15 minutes. Wait, or run `unlock` on the host; see [Operations](operations.md#orchestrator-and-runner-commands). |
+| `429` "too many failed sign-ins" | 5 attempts for that email from your client address, 20 sign-in requests from it, or 100 for the email from all addresses, in 15 minutes. Behind a proxy, check `YUMDRAKE_TRUSTED_PROXIES`. Wait, or run `unlock` on the host; see [Operations](operations.md#orchestrator-and-runner-commands). |
 | `503` "Sign-in is temporarily unavailable" | Valkey is down, or too many sign-ins are being checked. CLI tokens keep working. |
 | After SSO, no permissions | The identity provider's groups are not mapped; see [Set up SSO](how-to/set-up-sso.md). |
 | SSO fails at the identity provider | Not signed with SHA-256 or better, an encrypted assertion, or an IdP-initiated sign-in. |
