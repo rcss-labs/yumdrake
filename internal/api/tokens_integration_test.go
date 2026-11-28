@@ -247,7 +247,7 @@ func TestDeviceRequestShowsWhoIsAsking(t *testing.T) {
 	// Started through the trusted proxy; the control character and the length are cut.
 	rec := h.requestFrom(sent{method: "POST", path: "/api/v1/cli/login"}, "10.0.0.1:5000", map[string]string{
 		"X-Forwarded-For": "203.0.113.7",
-		"User-Agent":      "yumdrake/1.2 \x07" + strings.Repeat("x", 400),
+		"User-Agent":      "yumdrake/1.2 \x07‮" + strings.Repeat("x", 400),
 	})
 	h.expect(rec, http.StatusOK, "")
 	userCode := decodeObject(t, rec)["user_code"].(string)
@@ -259,7 +259,7 @@ func TestDeviceRequestShowsWhoIsAsking(t *testing.T) {
 		t.Errorf("requested_from = %v, want 203.0.113.7", got["requested_from"])
 	}
 	agent, _ := got["user_agent"].(string)
-	if !strings.HasPrefix(agent, "yumdrake/1.2 ") || strings.ContainsRune(agent, 7) || len(agent) > 200 {
+	if !strings.HasPrefix(agent, "yumdrake/1.2 ") || strings.ContainsRune(agent, 7) || strings.ContainsRune(agent, 0x202e) || len(agent) > 200 {
 		t.Errorf("user_agent = %q, want it cleaned and at most 200 characters", agent)
 	}
 	if secs, ok := got["started_seconds_ago"].(float64); !ok || secs < 0 || secs > 5 {

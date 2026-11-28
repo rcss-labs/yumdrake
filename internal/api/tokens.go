@@ -302,7 +302,8 @@ func (rec deviceRecord) encode() (string, error) {
 func cleanUserAgent(raw string) string {
 	var b strings.Builder
 	for _, c := range raw {
-		if unicode.IsControl(c) {
+		// Format characters (bidi marks and the like) can reorder what is shown.
+		if unicode.IsControl(c) || unicode.Is(unicode.Cf, c) {
 			continue
 		}
 		if b.Len()+utf8.RuneLen(c) > maxUserAgentLength {
