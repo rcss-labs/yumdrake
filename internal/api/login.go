@@ -2,8 +2,6 @@ package api
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -23,8 +21,14 @@ import (
 )
 
 const (
-	// maxLoginFailures failed sign-ins for one email within lockoutWindow lock it.
-	maxLoginFailures     = 5
+	// maxLoginFailures sign-in attempts for one email from one source within
+	// lockoutWindow lock that email for that source.
+	maxLoginFailures = 5
+	// maxLoginFailuresAllSources is the backstop for one email across all sources.
+	maxLoginFailuresAllSources = 100
+	// maxLoginsPerSource sign-in requests (any outcome) from one source within
+	// lockoutWindow are answered; later ones are refused until the window ends.
+	maxLoginsPerSource   = 20
 	defaultLockoutWindow = 15 * time.Minute
 	// defaultConcurrentLogins password checks at once use at most 4 x 64 MiB.
 	defaultConcurrentLogins = 4
@@ -61,22 +65,10 @@ func (s *server) me(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, principalView(principal))
 }
 
-// lockoutKey names the failure counter of an email. The email is hashed so the
-// address itself never sits in Valkey.
-func (s *server) lockoutKey(email string) string { return LoginFailureKey(s.KeyPrefix, email) }
-
-// LoginFailureKey is the Valkey key of an email's failed sign-in counter under
-// the given key prefix. The orchestrator's unlock command deletes it, so the
-// way the email is normalised lives here, once.
-func LoginFailureKey(prefix, email string) string {
-	sum := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(email))))
-	return prefix + "login-failures:" + hex.EncodeToString(sum[:])
-}
-
 // reserveScript counts one sign-in attempt for the key atomically, before the
 // password is checked. The expiry is (re)set only while the count is within
-// the limit, so attempts made while locked never push the unlock time out.
-// It returns the count and the remaining lifetime in milliseconds.
+// the limit (ARGV[2]), so attempts made while locked never push the unlock
+// time out. It returns the count and the remaining lifetime in milliseconds.
 var reserveScript = valkey.NewLuaScript(`
 local n = redis.call('INCR', KEYS[1])
 if n <= tonumber(ARGV[2]) or redis.call('PTTL', KEYS[1]) < 0 then
@@ -87,16 +79,16 @@ return {n, redis.call('PTTL', KEYS[1])}
 
 // reserveAttempt counts the attempt and reports whether it may go on. When it
 // may not, wait is how long the lock lasts.
-func (s *server) reserveAttempt(ctx context.Context, key string) (allowed bool, wait time.Duration, err error) {
+func (s *server) reserveAttempt(ctx context.Context, key string, limit int) (allowed bool, wait time.Duration, err error) {
 	reply, err := reserveScript.Exec(ctx, s.Valkey, []string{key},
-		[]string{strconv.FormatInt(s.LockoutWindow.Milliseconds(), 10), strconv.Itoa(maxLoginFailures)}).AsIntSlice()
+		[]string{strconv.FormatInt(s.LockoutWindow.Milliseconds(), 10), strconv.Itoa(limit)}).AsIntSlice()
 	if err != nil {
 		return false, 0, fmt.Errorf("reserve sign-in attempt: %w", err)
 	}
 	if len(reply) != 2 {
 		return false, 0, errors.New("reserve sign-in attempt: unexpected reply")
 	}
-	if reply[0] <= maxLoginFailures {
+	if reply[0] <= int64(limit) {
 		return true, 0, nil
 	}
 	return false, max(time.Duration(reply[1])*time.Millisecond, time.Second), nil
@@ -114,12 +106,21 @@ return 0
 // refundAttempt takes back a reserved attempt that was never checked (the
 // request was refused for lack of capacity), best effort. It does not depend
 // on the request context, which ends when the client gives up waiting.
-func (s *server) refundAttempt(r *http.Request, key string) {
+func (s *server) refundAttempt(r *http.Request, keys ...string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), valkeyTimeout)
 	defer cancel()
-	if err := refundScript.Exec(ctx, s.Valkey, []string{key}, nil).Error(); err != nil {
-		s.Log.Error("refund sign-in attempt", "error", err.Error())
+	for _, key := range keys {
+		if err := refundScript.Exec(ctx, s.Valkey, []string{key}, nil).Error(); err != nil {
+			s.Log.Error("refund sign-in attempt", "error", err.Error())
+		}
 	}
+}
+
+// tooManySignIns answers 429 with the Retry-After of a lock that lasts wait.
+func tooManySignIns(w http.ResponseWriter, wait time.Duration) {
+	seconds := int64((wait + time.Second - 1) / time.Second)
+	w.Header().Set("Retry-After", strconv.FormatInt(seconds, 10))
+	writeError(w, http.StatusTooManyRequests, codeTooMany, "too many failed sign-ins; try again later")
 }
 
 // valkeyContext gives each Valkey call its own timeout, so a slow password
@@ -151,26 +152,68 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	key := s.lockoutKey(email)
+	addr := clientIP(r, s.TrustedProxies)
+	source := sourceKey(addr)
+	clientAddress := unknownSource
+	if addr.IsValid() {
+		clientAddress = addr.String()
+	}
+
+	// Three counters, checked in this order: every request of the source (any
+	// outcome), the email from this source, and the email from all sources.
 	ctx, cancel := s.valkeyContext(r)
-	allowed, wait, err := s.reserveAttempt(ctx, key)
+	allowed, wait, err := s.reserveAttempt(ctx, loginSourceKey(s.KeyPrefix, source), maxLoginsPerSource)
+	cancel()
+	if err != nil {
+		s.valkeyFailed(w, "count sign-in request", err)
+		return
+	}
+	if !allowed {
+		tooManySignIns(w, wait)
+		return
+	}
+	key := loginFailureKey(s.KeyPrefix, email, source)
+	_, backstopKey := LoginFailureKeys(s.KeyPrefix, email)
+	ctx, cancel = s.valkeyContext(r)
+	allowed, wait, err = s.reserveAttempt(ctx, key, maxLoginFailures)
 	cancel()
 	if err != nil {
 		s.valkeyFailed(w, "count sign-in attempt", err)
 		return
 	}
 	if !allowed {
-		seconds := int64((wait + time.Second - 1) / time.Second)
-		w.Header().Set("Retry-After", strconv.FormatInt(seconds, 10))
-		writeError(w, http.StatusTooManyRequests, codeTooMany, "too many failed sign-ins; try again later")
+		tooManySignIns(w, wait)
+		return
+	}
+	ctx, cancel = s.valkeyContext(r)
+	allowed, wait, err = s.reserveAttempt(ctx, backstopKey, maxLoginFailuresAllSources)
+	cancel()
+	if err != nil {
+		s.refundAttempt(r, key)
+		s.valkeyFailed(w, "count sign-in attempt", err)
+		return
+	}
+	if !allowed {
+		s.refundAttempt(r, key)
+		tooManySignIns(w, wait)
 		return
 	}
 
-	// Only a few password checks run at once. A request that cannot get a slot
-	// says nothing about the account and is not counted.
+	// One password check per source at a time, so one source cannot hold the
+	// slots of the others. A request refused here or for lack of a slot says
+	// nothing about the account and is not counted against it.
+	releaseSource, ok := s.sourceGate.tryAcquire(source)
+	if !ok {
+		s.refundAttempt(r, key, backstopKey)
+		w.Header().Set("Retry-After", "1")
+		writeError(w, http.StatusTooManyRequests, codeTooMany, "too many failed sign-ins; try again later")
+		return
+	}
+	defer releaseSource()
+	// Only a few password checks run at once.
 	release, ok := s.acquireVerifySlot(r.Context())
 	if !ok {
-		s.refundAttempt(r, key)
+		s.refundAttempt(r, key, backstopKey)
 		w.Header().Set("Retry-After", "1")
 		signInUnavailable(w)
 		return
@@ -181,7 +224,7 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !ok {
-		s.recordFailedLogin(r, email, reason, exists)
+		s.recordFailedLogin(r, email, reason, exists, clientAddress)
 		writeError(w, http.StatusUnauthorized, codeUnauthorized, "invalid email or password")
 		return
 	}
@@ -193,7 +236,7 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		s.valkeyFailed(w, "reset sign-in failure counter", err)
 		return
 	}
-	principal, err := s.startSession(w, r, user.ID, map[string]any{"method": "password"})
+	principal, err := s.startSession(w, r, user.ID, map[string]any{"method": "password", "client_ip": clientAddress})
 	switch {
 	case errors.Is(err, session.ErrUnavailable):
 		s.valkeyFailed(w, "start session", err)
@@ -233,14 +276,14 @@ func (s *server) announceBreakGlass(r *http.Request, email string) {
 // be pruned, so those are only logged. The answer and its timing are the same
 // either way: the unknown case makes one database round trip too, and both are
 // dwarfed by the password check.
-func (s *server) recordFailedLogin(r *http.Request, email, reason string, accountExists bool) {
+func (s *server) recordFailedLogin(r *http.Request, email, reason string, accountExists bool, clientAddress string) {
 	ctx := context.WithoutCancel(r.Context())
 	if !accountExists {
 		s.Log.Warn("failed sign-in for an unknown email", "reason", reason)
 		_, _ = s.Pool.Exec(ctx, "SELECT 1")
 		return
 	}
-	detail := map[string]any{"email": truncate(email, maxEmailLength), "reason": reason}
+	detail := map[string]any{"email": truncate(email, maxEmailLength), "reason": reason, "client_ip": clientAddress}
 	if err := audit.Record(ctx, s.Pool, nil, s.Now(), audit.Event{
 		Action: "auth.login_failed", TargetType: "user", TargetID: "", Detail: detail}); err != nil {
 		s.Log.Error("audit failed sign-in", "error", err.Error())

@@ -13,7 +13,7 @@ Both binaries are the entrypoint of their images, so with Compose you run them t
 | `yumdrake-orchestrator healthcheck` | Runs a health check against the service's own address (`YUMDRAKE_HTTP_ADDR`). Used by the container health check. |
 | `yumdrake-orchestrator migrate` | Applies the schema migrations with the database owner connection, then gives the two service roles their passwords. Prints `migrated`. See [Database roles](#database-roles). |
 | `yumdrake-orchestrator create-admin --email E --name N` | Creates a local user in the admin group `Administrators`. The password is read from standard input and must be at least 12 characters. Prints `created`. |
-| `yumdrake-orchestrator unlock --email E` | Clears the failed sign-in counter of one email. Prints `unlocked` and writes an `auth.unlock` audit entry. The email is matched ignoring case and spaces. |
+| `yumdrake-orchestrator unlock --email E` | Clears every failed sign-in counter of one email (each client address's and the all-addresses one). Prints `unlocked` and writes an `auth.unlock` audit entry. The email is matched ignoring case and spaces. |
 | `yumdrake-runner` | With no subcommand, starts the service. |
 | `yumdrake-runner version` | Prints the build version. |
 | `yumdrake-runner healthcheck` | Health check against `YUMDRAKE_HEALTH_ADDR`. |
@@ -26,7 +26,7 @@ printf '%s\n' "$PASSWORD" | docker compose exec -T orchestrator \
 docker compose exec -T orchestrator /yumdrake-orchestrator unlock --email admin@example.com
 ```
 
-Anyone can keep an account locked by sending 5 wrong passwords within 15 minutes, and that includes the break-glass admin. `unlock` is the remedy. Take the password from your secret store rather than typing it into the shell, so it stays out of shell history.
+Sign-in is limited per client address, so one client cannot lock an account for others. Many addresses working together can still reach the limit of 100 attempts per email in 15 minutes and lock it, including the break-glass admin. `unlock` is the remedy; see [Security](security.md). Take the password from your secret store rather than typing it into the shell, so it stays out of shell history.
 
 ## Database roles
 

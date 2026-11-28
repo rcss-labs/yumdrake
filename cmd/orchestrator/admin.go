@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	valkey "github.com/valkey-io/valkey-go"
+
 	"github.com/rcss-labs/yumdrake/internal/adminuser"
 	"github.com/rcss-labs/yumdrake/internal/api"
 	"github.com/rcss-labs/yumdrake/internal/app"
@@ -40,9 +42,10 @@ service. Prints "created" on success. Exit codes: 0 created, 1 failure, 2 usage.
 
 const unlockUse = `usage: yumdrake-orchestrator unlock --email <email>
 
-Clears the failed sign-in counter of one email, so a locked account (5 wrong
-passwords within 15 minutes) can sign in again at once. Use it when someone
-keeps the break-glass admin locked. The unlock is audited as auth.unlock.
+Clears every failed sign-in counter of one email (the one of each source and
+the one across sources), so a locked account can sign in again at once. Use it
+when someone keeps the break-glass admin locked. The unlock is audited as
+auth.unlock.
 
 The database and Valkey are configured through the same YUMDRAKE_* variables
 as the service. Prints "unlocked" on success. Exit codes: 0 unlocked, 1 failure
@@ -109,9 +112,8 @@ func unlock(ctx context.Context, args []string, getenv func(string) string, stdo
 		_, _ = fmt.Fprintln(stderr, "unlock:", scrub(err))
 		return app.ExitFailure
 	}
-	key := api.LoginFailureKey(cfg.ValkeyKeyPrefix, user.Email)
-	if err := client.Do(ctx, client.B().Del().Key(key).Build()).Error(); err != nil {
-		_, _ = fmt.Fprintln(stderr, "unlock: clear the failure counter:", err)
+	if err := clearLoginFailureCounters(ctx, client, cfg.ValkeyKeyPrefix, user.Email); err != nil {
+		_, _ = fmt.Fprintln(stderr, "unlock: clear the failure counters:", err)
 		return app.ExitFailure
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -120,6 +122,28 @@ func unlock(ctx context.Context, args []string, getenv func(string) string, stdo
 	}
 	_, _ = fmt.Fprintln(stdout, "unlocked")
 	return app.ExitOK
+}
+
+// clearLoginFailureCounters deletes every failed sign-in counter of an email:
+// the one of each source (found by scanning) and the backstop across sources.
+func clearLoginFailureCounters(ctx context.Context, client valkey.Client, prefix, email string) error {
+	pattern, backstop := api.LoginFailureKeys(prefix, email)
+	var cursor uint64
+	for {
+		entry, err := client.Do(ctx, client.B().Scan().Cursor(cursor).Match(pattern).Count(500).Build()).AsScanEntry()
+		if err != nil {
+			return err
+		}
+		if len(entry.Elements) > 0 {
+			if err := client.Do(ctx, client.B().Del().Key(entry.Elements...).Build()).Error(); err != nil {
+				return err
+			}
+		}
+		if cursor = entry.Cursor; cursor == 0 {
+			break
+		}
+	}
+	return client.Do(ctx, client.B().Del().Key(backstop).Build()).Error()
 }
 
 // createAdmin implements the create-admin subcommand and returns its exit code.

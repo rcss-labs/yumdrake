@@ -170,6 +170,8 @@ type server struct {
 	dummyHash string
 	// verifySlots has one token per allowed concurrent password check.
 	verifySlots chan struct{}
+	// sourceGate allows one password check in flight per client source.
+	sourceGate *sourceGate
 	// keys caches the decrypted SAML keys (see keyCacheTTL).
 	keys keyCache
 }
@@ -250,7 +252,8 @@ func New(deps Deps) http.Handler {
 	if deps.VerifyWait <= 0 {
 		deps.VerifyWait = defaultVerifyWait
 	}
-	s := &server{Deps: deps, dummyHash: dummy, verifySlots: make(chan struct{}, deps.MaxConcurrentLogins)}
+	s := &server{Deps: deps, dummyHash: dummy, verifySlots: make(chan struct{}, deps.MaxConcurrentLogins),
+		sourceGate: newSourceGate()}
 
 	authenticated := s.authenticatedMux(nil)
 
