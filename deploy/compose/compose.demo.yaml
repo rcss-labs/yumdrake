@@ -23,6 +23,18 @@
 name: yumdrake-demo
 
 services:
+  # The same image as the orchestrator, built once for both; dev lets it load the
+  # public demo key.
+  migrate:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/orchestrator.Dockerfile
+      args:
+        VERSION: ${VERSION:-demo}
+        COMMIT: ${COMMIT:-unknown}
+    environment:
+      YUMDRAKE_ENV: dev
+
   orchestrator:
     build:
       context: ../..
