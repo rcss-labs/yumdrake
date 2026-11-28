@@ -38,11 +38,11 @@ func TestScramStatementUsesTheSaltAndPassword(t *testing.T) {
 
 func TestWithPasswordSetsAndKeepsTheUser(t *testing.T) {
 	t.Parallel()
-	got, err := WithPassword("postgres://owner:old@db.example:5432/yumdrake?sslmode=disable", "p@ss/word")
+	got, err := WithPassword("postgres://owner:old@db.example:5432/yumdrake?sslmode=disable", "p@ss/word") //nolint:gosec // a made-up URL
 	if err != nil {
 		t.Fatalf("WithPassword: %v", err)
 	}
-	if want := "postgres://owner:p%40ss%2Fword@db.example:5432/yumdrake?sslmode=disable"; got != want {
+	if want := "postgres://owner:p%40ss%2Fword@db.example:5432/yumdrake?sslmode=disable"; got != want { //nolint:gosec // a made-up URL
 		t.Errorf("got %q, want %q", got, want)
 	}
 	if same, _ := WithPassword("postgres://owner@db.example/x", ""); same != "postgres://owner@db.example/x" {

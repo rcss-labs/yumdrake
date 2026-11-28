@@ -49,6 +49,7 @@ func startOrchestrator(t *testing.T, githubURL string) (baseURL, databaseURL str
 		"YUMDRAKE_VALKEY_ADDR":       valkeyAddr,
 		"YUMDRAKE_HTTP_ADDR":         addr,
 		"YUMDRAKE_HEALTH_ADDR":       "",
+		"YUMDRAKE_ENV":               "dev", // the test database user is the owner, which only dev accepts
 		"YUMDRAKE_LOCAL_SECRET_KEY":  base64.StdEncoding.EncodeToString(key),
 		"YUMDRAKE_PUBLIC_URL":        "http://" + addr,
 		"YUMDRAKE_VALKEY_KEY_PREFIX": "demo-test-" + hex.EncodeToString(raw) + ":",

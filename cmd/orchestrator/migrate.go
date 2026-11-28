@@ -12,9 +12,10 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/db"
 )
 
+// The names of the variables, not credentials.
 const (
-	orchestratorPasswordVar = "YUMDRAKE_ORCHESTRATOR_DATABASE_PASSWORD"
-	runnerPasswordVar       = "YUMDRAKE_RUNNER_DATABASE_PASSWORD"
+	orchestratorPasswordVar = "YUMDRAKE_ORCHESTRATOR_DATABASE_PASSWORD" //nolint:gosec // a variable name
+	runnerPasswordVar       = "YUMDRAKE_RUNNER_DATABASE_PASSWORD"       //nolint:gosec // a variable name
 )
 
 const migrateUse = `usage: yumdrake-orchestrator migrate
