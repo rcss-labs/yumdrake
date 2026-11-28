@@ -1,0 +1,120 @@
+# Configuration
+
+The orchestrator and the runner are configured only through environment variables. Every Yumdrake variable starts with `YUMDRAKE_`. A bad value stops the service at start, and the message lists every problem at once without echoing the value. Secrets are never logged, and a database URL is only printed with its password replaced by `REDACTED`.
+
+Durations are Go durations such as `20s`, `5m` or `168h`, and must be greater than zero unless a row says otherwise. Booleans must be exactly `true` or `false`.
+
+Both binaries also accept subcommands: `version` and `healthcheck` (which runs a health check against the service's own address). The orchestrator has two more, `create-admin` and `unlock`; see [Operations](operations.md).
+
+Exit codes of both services: `0` clean shutdown, `1` start-up or serve failure, `2` configuration or usage error, `130` a second SIGINT or SIGTERM during shutdown forced an immediate exit.
+
+## Settings both services read
+
+Set these identically on the orchestrator and on every runner, except where a row says otherwise.
+
+| Variable | Default | Required | Meaning |
+| --- | --- | --- | --- |
+| `YUMDRAKE_DATABASE_URL` | none | Yes | PostgreSQL URL. Must use `postgres://` or `postgresql://` and include a host. The password may be in the URL or in `PGPASSWORD`. |
+| `PGPASSWORD` | none | No | Read by the PostgreSQL driver when the URL has no password. A value that is still a `<placeholder>` from `.env.example` is refused. |
+| `YUMDRAKE_VALKEY_ADDR` | none | Yes | Valkey as `host:port`, port 1 to 65535. |
+| `YUMDRAKE_VALKEY_PASSWORD` | empty | No | Valkey password. Empty sends no `AUTH`. A `<placeholder>` value is refused. |
+| `YUMDRAKE_VALKEY_TLS` | `false` | No | `true` connects to Valkey over TLS, verified against the system roots. ElastiCache with encryption in transit needs it. |
+| `YUMDRAKE_VALKEY_KEY_PREFIX` | empty | No | Up to 64 letters, digits, `-`, `_` or `:`, put in front of Valkey keys and channels. It must be equal on the orchestrator and the runners, or wake-ups do not reach each other. Set it only to separate services that share one Valkey. |
+| `YUMDRAKE_ENV` | `prod` | No | `dev` or `prod`. Fake steps and the public demo keys are allowed only with `dev`, and the orchestrator accepts `dev` only when `YUMDRAKE_PUBLIC_URL` is on `localhost` or `127.0.0.1`. |
+| `YUMDRAKE_LOG_LEVEL` | `info` | No | `debug`, `info`, `warn` or `error`. |
+| `YUMDRAKE_SHUTDOWN_TIMEOUT` | `20s` | No | How long a graceful shutdown may take. |
+| `YUMDRAKE_STARTUP_TIMEOUT` | `60s` | No | Bounds the database wait (both) and the schema wait (runner). |
+| `YUMDRAKE_SECRETS_MODE` | `local` | No | `local` or `kms`. See [Secrets](#secrets). |
+| `YUMDRAKE_LOCAL_SECRET_KEY` | none | When mode is `local` | Base64 of exactly 32 bytes, for example `openssl rand -base64 32`. Encrypts stored secrets and archives. The two public keys committed to the repository (the demo's and the development stack's) are refused unless `YUMDRAKE_ENV=dev`. |
+| `YUMDRAKE_KMS_KEY_ID` | none | When mode is `kms` | Id, ARN or alias of the AWS KMS key that encrypts stored secrets. Up to 2048 characters, no spaces. |
+| `YUMDRAKE_AWS_ENDPOINT_URL` | empty (real AWS) | No | An `http://` or `https://` URL that every AWS call goes to, for an emulator such as Floci. |
+| `YUMDRAKE_GITHUB_API_URL` | `https://api.github.com` | No | An `http://` or `https://` URL with a host. Set it for GitHub Enterprise Server, or in tests. |
+
+The AWS SDK reads its own variables too (`AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_ENDPOINT_URL` and the rest of the default credential chain). The Compose files and the Terraform example set them for you.
+
+### Secrets
+
+In `local` mode, `YUMDRAKE_LOCAL_SECRET_KEY` encrypts GitHub and AWS credentials, the Slack token, the SAML keys, config copies stored in a directory, and log archives stored in a directory. Losing the key makes all of that unreadable, and changing it has the same effect.
+
+In `kms` mode the same data is encrypted by `YUMDRAKE_KMS_KEY_ID` using the default AWS credential chain. Each secret is bound to a purpose through the KMS encryption context `{"purpose": <name>}`, so IAM and the key policy can decide who may decrypt what. The purposes are in [Security](security.md#encryption-and-kms-purposes).
+
+## Orchestrator
+
+| Variable | Default | Required | Meaning |
+| --- | --- | --- | --- |
+| `YUMDRAKE_PUBLIC_URL` | none | Yes | The address people use, such as `https://yumdrake.example.com`: scheme, host and optional port only, no path. Must be `https://`, except `http://` for `localhost` and `127.0.0.1`. Requests that carry a session cookie and change state must come from this origin, and the SAML URLs are built from it. |
+| `YUMDRAKE_HTTP_ADDR` | `:8080` | No | Where the orchestrator listens. `host:port`. Also read by `healthcheck`. |
+| `YUMDRAKE_MIGRATE_ON_START` | `true` | No | Apply database migrations when starting. |
+| `YUMDRAKE_MIGRATE_TIMEOUT` | `10m` | No | Bounds the migration, separately from `YUMDRAKE_STARTUP_TIMEOUT`. |
+| `YUMDRAKE_SYNC_INTERVAL` | `60s` | No | How often GitHub is read for the inventory and each job. At least `10s`. |
+| `YUMDRAKE_SWEEP_INTERVAL` | `2s` | No | How often the engine's fallback timer hands expired leases to another runner, expires waiting runs and advances every active run. Wake-ups through Valkey make runs move sooner; the timer alone is enough when Valkey is down. |
+| `YUMDRAKE_RUNNER_GONE_AFTER` | `2m` | No | How long a runner may stay silent before the Queue and System health pages stop counting it. At least `20s`, twice the 10-second reporting interval. |
+| `YUMDRAKE_LIMIT_PER_ENVIRONMENT` | `10` | No | Whole number of at least 1. The most legs of other runs active at once in one environment. A soft limit: two orchestrators advancing runs at the same moment can overshoot it briefly. |
+| `YUMDRAKE_LIMIT_PER_ACCOUNT` | `20` | No | The same limit for one AWS account. |
+| `YUMDRAKE_TOKEN_SSO_MAX_AGE` | `168h` | No | At least `1h`. How recent a SAML user's last SSO sign-in must be for their CLI tokens to work. |
+| `YUMDRAKE_LOG_ARCHIVE_DIR` | empty | No | Absolute path. When set, logs of settled legs are moved there from PostgreSQL, encrypted, and are still served by the API. Cannot be combined with `YUMDRAKE_LOG_BUCKET`. |
+| `YUMDRAKE_LOG_BUCKET` | empty | No | S3 bucket (3 to 63 lowercase letters, digits, `-` or `.`) that settled legs' logs are archived to, as `runs/<run>/legs/<leg>.ndjson.gz`, with S3-managed encryption. Uses the orchestrator's own AWS identity. Cannot be combined with `YUMDRAKE_LOG_ARCHIVE_DIR`. |
+| `YUMDRAKE_LOG_ARCHIVE_INTERVAL` | `1m` | No | How often settled legs are archived. Used only when an archive is set. |
+| `YUMDRAKE_LOG_ARCHIVE_AFTER` | `1h` | No | How long a leg must have been settled before its log is archived. Used only when an archive is set. |
+| `YUMDRAKE_SLACK_API_URL` | `https://slack.com/api` | No | The Slack Web API base. Change it only in tests. |
+| `YUMDRAKE_NOTIFY_INTERVAL` | `5s` | No | How often the sender looks for notifications that are due. |
+| `YUMDRAKE_METRICS` | empty | No | Empty (off) or `emf`. `emf` writes CloudWatch embedded-metric-format lines to standard output every minute. |
+| `YUMDRAKE_METRICS_DIMENSIONS` | empty | No | `Name=value,Name=value`: dimensions added to every metric. At most 30 pairs; names are unique, match `[A-Za-z0-9_.-]{1,255}`, and may not be `_aws` or a metric name. Values are not empty and hold no comma. |
+
+## Runner
+
+| Variable | Default | Required | Meaning |
+| --- | --- | --- | --- |
+| `YUMDRAKE_HEALTH_ADDR` | `127.0.0.1:8081` | No | Where the runner serves `/healthz` and `/readyz`. Also read by `healthcheck`. |
+| `YUMDRAKE_RUNNER_ID` | the host name | No | Names the runner in logs and on the Queue page. If unset and the host name cannot be read, startup fails. |
+| `YUMDRAKE_ARTIFACT_BUCKET` | empty | One of two | S3 bucket for config copies, under `manifests/<run>/<service>/<kind>/`. Exactly one of this and `YUMDRAKE_ARTIFACT_DIR` must be set. |
+| `YUMDRAKE_ARTIFACT_DIR` | empty | One of two | Absolute path of a directory for config copies, encrypted. Compose uses it. |
+| `YUMDRAKE_ARTIFACT_KMS_KEY_ID` | empty | No | KMS key id, ARN or alias used to encrypt copies in the bucket instead of S3-managed keys. |
+| `YUMDRAKE_RUNNER_CONCURRENCY` | `8` | No | How many legs one runner executes at once. |
+| `YUMDRAKE_LEASE` | `30s` | No | How long a claimed leg belongs to a runner without a heartbeat. After that another runner may take it, at most 5 times; then the leg becomes `unknown`. |
+| `YUMDRAKE_HEARTBEAT` | `10s` | No | How often the runner renews its leases. Must be shorter than `YUMDRAKE_LEASE`. |
+| `YUMDRAKE_RUNNER_POLL` | `2s` | No | How often the runner looks for queued legs when no wake-up arrived. |
+| `YUMDRAKE_ROLLOUT_POLL` | `5s` | No | How often `ecs-deploy` checks a service's rollout. |
+| `YUMDRAKE_ROLLOUT_TIMEOUT` | `15m` | No | How long `ecs-deploy` waits before it reports the rollout unconfirmed. |
+| `YUMDRAKE_FAKE_STEPS` | `false` | No | `true` makes `copy-config` and `ecs-deploy` pretend. Only with `YUMDRAKE_ENV=dev`; the runner refuses to start otherwise. For development. |
+| `YUMDRAKE_FAKE_RESOLVE` | `false` | No | `true` also keeps the fake resolve and revalidate steps. Only with `YUMDRAKE_FAKE_STEPS=true`. For development. |
+
+## Variables of the Compose files
+
+These are read by `deploy/compose/compose.yaml` and turned into the variables above. They live in `.env`; see [Installation](installation.md#docker-compose).
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `COMPOSE_FILE` | `compose.yaml:compose.tls.yaml` | Which Compose files to use. Use `compose.yaml` alone to run without the HTTPS front. |
+| `YUMDRAKE_IMAGE_REPO` | `ghcr.io/rcss-labs` | Registry path of the images. Required. |
+| `YUMDRAKE_VERSION` | `v1.0.0` in `.env.example` | The release tag of both images. Required. |
+| `YUMDRAKE_PUBLIC_HOST` | none | DNS name of the host. Caddy gets its certificate. Required with the HTTPS front. |
+| `YUMDRAKE_PUBLIC_URL` | none | Becomes the orchestrator's `YUMDRAKE_PUBLIC_URL`. Required. |
+| `YUMDRAKE_HTTPS_PORT` | `443` | Host port for HTTPS. If not 443, the public URL must include it. |
+| `YUMDRAKE_HTTP_REDIRECT_PORT` | `80` | Host port for the redirect and certificate validation. |
+| `YUMDRAKE_HTTP_BIND` | `127.0.0.1` | Without the HTTPS front: the address the orchestrator publishes on. |
+| `YUMDRAKE_HTTP_PORT` | `8080` | Without the HTTPS front: the port it publishes on. |
+| `YUMDRAKE_DATABASE_PASSWORD` | none | PostgreSQL password. Required. |
+| `YUMDRAKE_VALKEY_PASSWORD` | none | Valkey password. Required. |
+| `YUMDRAKE_LOCAL_SECRET_KEY` | none | The encryption key. Required. |
+| `YUMDRAKE_RUNNER_REPLICAS` | `2` | Number of runner containers. |
+| `YUMDRAKE_LOG_LEVEL` | `info` | Log level of both services. |
+| `YUMDRAKE_ORCHESTRATOR_AWS_ACCESS_KEY_ID`, `YUMDRAKE_ORCHESTRATOR_AWS_SECRET_ACCESS_KEY` | empty | AWS key of the orchestrator (discovery roles only). Empty uses an instance role. |
+| `YUMDRAKE_RUNNER_AWS_ACCESS_KEY_ID`, `YUMDRAKE_RUNNER_AWS_SECRET_ACCESS_KEY` | empty | AWS key of the runners (deployment roles only). Empty uses an instance role. |
+| `YUMDRAKE_AWS_REGION` | empty | Passed as `AWS_REGION`. |
+| `YUMDRAKE_AWS_ENDPOINT_URL` | empty | Passed as `YUMDRAKE_AWS_ENDPOINT_URL` and `AWS_ENDPOINT_URL`. |
+
+The Compose file also sets `YUMDRAKE_SECRETS_MODE=local`, `YUMDRAKE_LOG_ARCHIVE_DIR=/var/lib/yumdrake/log-archive` on the orchestrator and `YUMDRAKE_ARTIFACT_DIR=/var/lib/yumdrake/artifacts` on the runner.
+
+## Variables for tests
+
+| Variable | Used by | Meaning |
+| --- | --- | --- |
+| `YUMDRAKE_TEST_DATABASE_URL` | Integration tests | Same format as `YUMDRAKE_DATABASE_URL`. Set by `make test-integration`. |
+| `YUMDRAKE_TEST_VALKEY_ADDR` | Integration tests | Same format as `YUMDRAKE_VALKEY_ADDR`. |
+| `YUMDRAKE_TEST_AWS_ENDPOINT` | Floci tests | URL of Floci, `http://localhost:4577` by default. |
+| `YUMDRAKE_E2E_SHOTS_DIR` | Browser test | A directory to keep the test's screenshots in. |
+
+## CLI variables
+
+The `yumdrake` CLI reads `YUMDRAKE_SERVER`, `YUMDRAKE_TOKEN`, `YUMDRAKE_INSECURE_HTTP`, `NO_COLOR` and `XDG_CONFIG_HOME`. See the [CLI reference](cli-reference.md#configuration).
