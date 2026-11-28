@@ -16,6 +16,8 @@ USAGE
 }
 
 TAGS="e2e floci"
+# The Floci tests skip themselves (and fail) without the endpoint.
+export YUMDRAKE_TEST_AWS_ENDPOINT="${YUMDRAKE_TEST_AWS_ENDPOINT:-http://localhost:4577}"
 
 # Explicit shard members, space separated. Keep "rest" implicit.
 SHARD_deploy="TestDeployEndToEnd TestRunnerKilledAfterRegisterAdoptsRevision TestCrashingVersionFailsThatServiceOnly TestConfigWriteDeniedHalfway TestRestoreEndToEnd"
