@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -28,13 +29,50 @@ var changingOperations = []string{"put-config", "update-service"}
 // service goes back to the task definition and the config copies the source
 // run recorded as previous. Empty services means every service the source run
 // changed. The new run is never started here: a person reads its plan first.
-// It needs the restore permission on the source run's target.
+// It needs the restore permission on the environment's current label and the
+// job's current folder, and the job and environment must still exist.
 func (e *Engine) CreateRestore(ctx context.Context, p auth.Principal, sourceRunID int64, services []string, via string) (store.Run, error) {
 	source, err := store.GetRun(ctx, e.db, sourceRunID)
 	if err != nil {
 		return store.Run{}, fmt.Errorf("restore run %d: %w", sourceRunID, err)
 	}
-	if !p.Can(auth.Restore, targetOf(source)) {
+	// A restore is authorized against the present, not the source run's old label and folder: the job may
+	// have moved to another team and the environment may have been relabelled or pointed at another account.
+	// Whatever is wrong with the present is only told to someone who may restore on the run's own stored
+	// target; everyone else gets ErrForbidden and learns nothing about the environment.
+	notRunnable := func(format string, args ...any) (store.Run, error) {
+		if !p.Can(auth.Restore, targetOf(source)) {
+			return store.Run{}, fmt.Errorf("restore run %d: %w", sourceRunID, ErrForbidden)
+		}
+		return store.Run{}, fmt.Errorf("restore run %d: %w: "+format, append([]any{sourceRunID, ErrNotRunnable}, args...)...)
+	}
+	jobSource, err := store.GetJobSource(ctx, e.db, source.JobSourceID)
+	if errors.Is(err, store.ErrNotFound) {
+		return notRunnable("the job is no longer registered")
+	}
+	if err != nil {
+		return store.Run{}, fmt.Errorf("restore run %d: %w", sourceRunID, err)
+	}
+	snapshot, ok, err := store.ActiveSnapshot(ctx, e.db)
+	if err != nil {
+		return store.Run{}, fmt.Errorf("restore run %d: %w", sourceRunID, err)
+	}
+	if !ok {
+		return notRunnable("no inventory is active")
+	}
+	var inventory spec.Inventory
+	if err := json.Unmarshal(snapshot.Inventory, &inventory); err != nil {
+		return store.Run{}, fmt.Errorf("restore run %d: decode inventory: %w", sourceRunID, err)
+	}
+	current, known := inventory.Environment(source.Environment)
+	if !known {
+		return notRunnable("environment %s is no longer in the inventory", source.Environment)
+	}
+	if current.AWSAccount != source.AWSAccount {
+		return notRunnable("environment %s now points at another AWS account", source.Environment)
+	}
+	target := auth.Target{Label: current.Label, Environment: source.Environment, FolderID: jobSource.FolderID}
+	if !p.Can(auth.Restore, target) {
 		return store.Run{}, fmt.Errorf("restore run %d: %w", sourceRunID, ErrForbidden)
 	}
 	if !isFinalRunState(source.State) {
@@ -87,14 +125,19 @@ func (e *Engine) CreateRestore(ctx context.Context, p auth.Principal, sourceRunI
 	}
 
 	// A restore touches no ECR repository, so only the environment's account must be connected.
-	environment := spec.Environment{Name: source.Environment, Label: source.Label, AWSAccount: source.AWSAccount}
-	if err := e.checkAccountsConnected(ctx, environment, nil, spec.Inventory{}); err != nil {
+	if err := e.checkAccountsConnected(ctx, current, nil, spec.Inventory{}); err != nil {
 		return store.Run{}, err
 	}
 
-	var job spec.Job
-	if err := json.Unmarshal(source.JobSnapshot, &job); err != nil {
-		return store.Run{}, fmt.Errorf("restore run %d: decode its job: %w", sourceRunID, err)
+	// Approval follows what the job requires now (its last good version, even while its YAML has problems,
+	// so a restore works while the job is broken). With no good version there is no rule to trust: ask.
+	approvalRequired := true
+	if len(jobSource.LastGood) > 0 {
+		var job spec.Job
+		if err := json.Unmarshal(jobSource.LastGood, &job); err != nil {
+			return store.Run{}, fmt.Errorf("restore run %d: decode the job's current version: %w", sourceRunID, err)
+		}
+		approvalRequired = needsApproval(job, current.Label)
 	}
 	selectionJSON, err := json.Marshal(Selection{restoreGroup: {Services: versions}})
 	if err != nil {
@@ -108,9 +151,9 @@ func (e *Engine) CreateRestore(ctx context.Context, p auth.Principal, sourceRunI
 		Kind: "restore", ParentRunID: &parent,
 		JobSourceID: source.JobSourceID, JobID: source.JobID, JobSnapshot: source.JobSnapshot,
 		InventoryCommit: source.InventoryCommit, JobCommit: source.JobCommit, InventorySnapshotID: source.InventorySnapshotID,
-		Environment: source.Environment, Label: source.Label, AWSAccount: source.AWSAccount, FolderID: source.FolderID,
+		Environment: source.Environment, Label: current.Label, AWSAccount: source.AWSAccount, FolderID: jobSource.FolderID,
 		Selection: selectionJSON, LockResources: sortedKeys(resources),
-		ApprovalRequired: needsApproval(job, source.Label), AutoStart: false,
+		ApprovalRequired: approvalRequired, AutoStart: false,
 		State: "resolving", RequestedBy: p.UserID, Via: via, CreatedAt: now,
 	}
 

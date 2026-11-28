@@ -43,7 +43,7 @@ A run is one job executed in one environment. Its state tells you where it is:
 
 `succeeded`, `partially_succeeded`, `failed`, `cancelled`, `rejected`, `expired` and `invalidated` are final. Locks are released when a run reaches a final state.
 
-A run may be created with "start" set, in which case it starts as soon as its plan is ready. Otherwise a person starts it.
+A run may be created with "start" set, in which case it starts as soon as its plan is ready. Otherwise the person who planned it starts it; nobody else can, admins included.
 
 ## Steps and legs
 
@@ -118,7 +118,7 @@ A global admin can also **release the locks** of a run stuck in `needs_reconcili
 
 ## Restore and re-run
 
-**Restore** creates a new run that puts the services a finished run changed back to what they were before it: the previous task definition and the previous config copies. You can restore all of them or some. The restore run is planned like any other (it shows warnings for config it cannot restore, such as a file that did not exist before), follows the job's approval rule for the label, and is never started automatically. The permission needed is `restore`.
+**Restore** creates a new run that puts the services a finished run changed back to what they were before it: the previous task definition and the previous config copies. You can restore all of them or some. The restore run is planned like any other (it shows warnings for config it cannot restore, such as a file that did not exist before), follows the approval rule of the job's current good version for the environment's current label (approval is required if there is none), and is never started automatically. The permission needed is `restore`, checked on the environment's current label and the job's current folder.
 
 **Re-run failed** creates a new ordinary run for the services of a finished run that failed, were skipped or were cancelled, at the versions they had. It needs `run`. A restore run cannot be re-run; restore the original again instead.
 

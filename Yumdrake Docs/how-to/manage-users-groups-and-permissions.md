@@ -14,7 +14,7 @@ You need `manage_access`. Some changes need a global admin, as explained below.
 | `cancel` | Cancel and discard runs. |
 | `approve` | Approve or reject a plan that waits for approval. |
 | `restore` | Restore a finished run, and check again or reconcile an unknown leg. |
-| `manage_jobs` | Create folders, register, move and sync jobs. |
+| `manage_jobs` | Create folders, register and sync jobs. Registering an unprotected branch and moving a job to another folder are for administrators only. |
 | `manage_connections` | AWS accounts, GitHub, inventory source, Slack, System health. |
 | `manage_access` | Users, groups, grants, mappings, freezes, releasing locks. |
 | `view_audit` | Read the audit log. |
@@ -67,7 +67,9 @@ Example: a "Deployers" group with `run` and `view_logs` on label `dev`, and `run
 
 - cannot touch admin groups, their members or their mappings, or the SSO settings;
 - can create or delete a grant, add a user to a group, or map an identity-provider group only for an action and scope they hold themselves. A grant wider than their own is refused;
-- cannot create or delete grants of `manage_access`, `manage_connections` or `view_audit`.
+- cannot create or delete grants of `manage_access`, `manage_connections`, `manage_jobs` or `view_audit`. A grant of `approve` is allowed within their own power;
+- cannot create accounts (local or service). Only a global admin can;
+- can disable or enable a user only when every group the user is in, added by hand or mapped from the identity provider, holds no more than they do.
 
 ## The audit log
 

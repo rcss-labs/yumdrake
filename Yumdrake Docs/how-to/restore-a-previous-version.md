@@ -2,7 +2,7 @@
 
 A restore puts the services a finished run changed back to what they were before that run: the **previous task definition** and the **previous config files**. It is a new run, planned and reviewed like any other.
 
-You need the `restore` permission for the run's environment.
+You need the `restore` permission for the environment's current label and the job's current folder (not those the run had when it ran). A restore is refused if the job is no longer registered, or the environment is gone or now points at another AWS account. It works while the job's YAML has problems.
 
 ## When you can restore
 

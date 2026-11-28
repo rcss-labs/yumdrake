@@ -107,7 +107,7 @@ The CLI polls `POST /api/v1/cli/login/token` with `{"device_code": "..."}`, no f
 | `GET /api/v1/jobs` | `view` | `{"jobs": [...]}`, one summary per registered job source. |
 | `POST /api/v1/jobs` | `manage_jobs` | Registers a job file and reads it once. `201` with the job detail. |
 | `GET /api/v1/jobs/{id}` | `view` | The job detail. |
-| `PATCH /api/v1/jobs/{id}` | `manage_jobs` | Moves the job: `{"folder_id": 2}`. |
+| `PATCH /api/v1/jobs/{id}` | `manage_jobs` and administrator | Moves the job: `{"folder_id": 2}`. `403` for a non-administrator. |
 | `POST /api/v1/jobs/{id}/sync` | `manage_jobs` | Reads that job now. |
 | `GET /api/v1/jobs/{id}/versions` | `view` | The image versions each service can be deployed at. |
 | `GET /api/v1/services/{name}` | `view` | A service page: what runs where, recent deployments and config changes. |
@@ -125,7 +125,7 @@ The CLI polls `POST /api/v1/cli/login/token` with `{"device_code": "..."}`, no f
 
 `rejected` is null unless a newer commit was refused.
 
-`POST /api/v1/jobs` takes `{"folder_id": 1, "repo": "example-org/deploy-config", "branch": "main", "path": "jobs/deploy-backend.yaml"}`; `folder_id` and `path` are required. `409` if that file is already registered.
+`POST /api/v1/jobs` takes `{"folder_id": 1, "repo": "example-org/deploy-config", "branch": "main", "path": "jobs/deploy-backend.yaml"}`; `folder_id` and `path` are required. `409` if that file is already registered. For a caller who is not an administrator, `400` if the branch is not protected on GitHub or does not exist, and `503` if GitHub cannot be reached to check; nothing is stored in those cases.
 
 A job summary has `id`, `job_id`, `title`, `folder_id`, `folder`, `repo`, `branch`, `path`, `runnable`, `commit`, `synced_at`, `checked_at`, `problem_count`, `sync_error`, `sync_error_at`, `services` and `approval_labels`. The detail adds `definition` (the last good parsed job, or null), `source` (its YAML), `problems` and `problems_commit`.
 
@@ -151,7 +151,7 @@ Errors: `400` for a missing or unknown environment, `409` when the job or the in
 | `GET /api/v1/runs/{id}/plan` | `view` | The plan. `404` until the run has one. |
 | `GET /api/v1/runs/{id}/log` | `view_logs` on the target | The stored log, paged. |
 | `GET /api/v1/runs/{id}/events` | `view` | A live stream (Server-Sent Events). Log events need `view_logs`. |
-| `POST /api/v1/runs/{id}/start` | `run` (`restore` for a restore run) | Starts a planned run. |
+| `POST /api/v1/runs/{id}/start` | `run` (`restore` for a restore run) | Starts a planned run. Only its requester may; anyone else gets 403. |
 | `POST /api/v1/runs/{id}/cancel` | `cancel` | Cancels a run that is not final. |
 | `POST /api/v1/runs/{id}/restore` | `restore` | Plans a restore of the run. `201`. |
 | `POST /api/v1/runs/{id}/rerun-failed` | `run` | Plans a run of what failed. `201`. |
@@ -335,7 +335,7 @@ The routes in this section need `manage_access`, except `GET /api/v1/admin/audit
 
 A grant's `action` is one of `view_logs`, `run`, `cancel`, `approve`, `restore`, `manage_jobs`, `manage_connections`, `manage_access`, `view_audit`. `label` is `dev`, `preprod` or `prod`; give a label or an environment, not both; the last four actions cannot be limited at all. `folder_id` 0 means any folder.
 
-Errors for these routes: `403` when a non-admin touches administrator power, or a grant wider than their own, or a grant of `manage_access`, `manage_connections` or `view_audit`; `409` "at least one enabled user must stay in an admin group", or when the thing already exists; `400` "the request names a group or folder that does not exist".
+Errors for these routes: `403` when a non-admin touches administrator power, or a grant wider than their own, or a grant of `manage_access`, `manage_connections`, `manage_jobs` or `view_audit`, or creating an account, or disabling or enabling a user who is in a group holding more than the caller does; `409` "at least one enabled user must stay in an admin group", or when the thing already exists; `400` "the request names a group or folder that does not exist".
 
 `GET /api/v1/admin/audit` (needs `view_audit`) takes `before` (an entry id) and `limit` (default 50, at most 200), newest first:
 

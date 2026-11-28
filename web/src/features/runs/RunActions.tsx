@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useCan } from '../../api/hooks'
 import { ApiError } from '../../api/error'
+import { useMe } from '../../auth/session'
 import type { RunDetail } from '../../api/types'
 import { Button, ConfirmDialog, Note } from '../../ui'
 import {
@@ -33,6 +34,7 @@ const mayPlanAgain = ['invalidated', 'rejected', 'expired']
 
 export function RunActions({ run, reload }: RunActionsProps) {
   const can = useCan()
+  const me = useMe()
   const navigate = useNavigate()
   const [confirming, setConfirming] = useState<Confirming | null>(null)
   const [busy, setBusy] = useState(false)
@@ -48,7 +50,10 @@ export function RunActions({ run, reload }: RunActionsProps) {
   const mayCancel = can('cancel', target)
   const mayRestore = can('restore', target)
   // Starting a restore run needs restore; every other run needs run. The plan and the Start button both follow this.
-  const mayStart = run.kind === 'restore' ? mayRestore : mayRun
+  const hasStartPermission = run.kind === 'restore' ? mayRestore : mayRun
+  // Only the person who planned a run starts it, admins included; the server refuses anyone else.
+  const isRequester = run.requested_by === me.id
+  const mayStart = hasStartPermission && isRequester
   // Whether this viewer may decide the run, and why not, is the /approvals row of this run; no row, no buttons.
   const mayAsk = run.state === 'waiting_approval' && can('approve', target)
   const approvals = useApprovals({ enabled: mayAsk })
@@ -152,6 +157,9 @@ export function RunActions({ run, reload }: RunActionsProps) {
         </div>
       )}
       {approvalReason && <Note>{approvalReason}</Note>}
+      {run.state === 'planned' && hasStartPermission && !isRequester && (
+        <Note>{`Only ${run.requested_by_name} can start this run. Plan your own to start it yourself.`}</Note>
+      )}
       {planFailed && (
         <Note tone="error">
           {run.state === 'planned' ? 'Start is hidden until the plan loads.' : 'Approve and Reject wait for the plan to load.'}{' '}

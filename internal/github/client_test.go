@@ -38,7 +38,7 @@ func TestTokenAuthSendsBearer(t *testing.T) {
 	var got http.Header
 	c := newTokenClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got = r.Header.Clone()
-		_, _ = fmt.Fprint(w, `{"sha":"abc123"}`)
+		_, _ = fmt.Fprint(w, `{"commit":{"sha":"abc123"}}`)
 	}))
 	if _, err := c.HeadCommit(context.Background(), "o/r", "main"); err != nil {
 		t.Fatal(err)
@@ -56,10 +56,12 @@ func TestTokenAuthSendsBearer(t *testing.T) {
 
 func TestHeadCommit(t *testing.T) {
 	c := newTokenClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.EscapedPath() != "/repos/o/r/commits/feat/x" {
+		// Only the branches endpoint resolves a real branch; /commits accepts
+		// any ref, so a tag of the same name could stand in for the branch.
+		if r.URL.EscapedPath() != "/repos/o/r/branches/feat/x" {
 			t.Errorf("path = %s", r.URL.EscapedPath())
 		}
-		_, _ = fmt.Fprint(w, `{"sha":"deadbeef"}`)
+		_, _ = fmt.Fprint(w, `{"name":"feat/x","sha":"not-this","commit":{"sha":"deadbeef"}}`)
 	}))
 	sha, err := c.HeadCommit(context.Background(), "o/r", "feat/x")
 	if err != nil || sha != "deadbeef" {
@@ -235,7 +237,7 @@ func TestConditionalRequestReusesCachedResultOn304(t *testing.T) {
 	c := newTokenClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if n.Add(1) == 1 {
 			w.Header().Set("ETag", `"v1"`)
-			_, _ = fmt.Fprint(w, `{"sha":"cafe"}`)
+			_, _ = fmt.Fprint(w, `{"commit":{"sha":"cafe"}}`)
 			return
 		}
 		if r.Header.Get("If-None-Match") != `"v1"` {
@@ -275,7 +277,7 @@ func TestListFilesConditionalRequest(t *testing.T) {
 func TestConcurrentUseIsSafe(t *testing.T) {
 	c := newTokenClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("ETag", `"v1"`)
-		_, _ = fmt.Fprint(w, `{"sha":"cafe"}`)
+		_, _ = fmt.Fprint(w, `{"commit":{"sha":"cafe"}}`)
 	}))
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
@@ -384,7 +386,7 @@ func TestAppAuthSignsJWTAndCachesInstallationToken(t *testing.T) {
 			return
 		}
 		apiAuth.Store(r.Header.Get("Authorization"))
-		_, _ = fmt.Fprint(w, `{"sha":"abc"}`)
+		_, _ = fmt.Fprint(w, `{"commit":{"sha":"abc"}}`)
 	}))
 	defer srv.Close()
 	c, err := New(srv.URL, srv.Client(), Credentials{Method: "app", AppID: 42, InstallationID: 77, PrivateKeyPEM: keyPEM(key)})
@@ -469,5 +471,56 @@ func TestETagCacheStaysBoundedAcrossCommits(t *testing.T) {
 	c.etagMu.Unlock()
 	if n > 1 {
 		t.Errorf("cache entries = %d, want 1 for one repo", n)
+	}
+}
+
+func TestBranchProtected(t *testing.T) {
+	c := newTokenClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/branches/main"):
+			_, _ = fmt.Fprint(w, `{"name":"main","protected":true}`)
+		case strings.HasSuffix(r.URL.Path, "/branches/topic"):
+			_, _ = fmt.Fprint(w, `{"name":"topic","protected":false}`)
+		case strings.HasSuffix(r.URL.Path, "/branches/legacy"):
+			_, _ = fmt.Fprint(w, `{"name":"legacy"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	for branch, want := range map[string]bool{"main": true, "topic": false, "legacy": false} {
+		got, err := c.BranchProtected(context.Background(), "o/r", branch)
+		if err != nil || got != want {
+			t.Errorf("%s: protected=%v err=%v, want %v", branch, got, err, want)
+		}
+	}
+	if _, err := c.BranchProtected(context.Background(), "o/r", "nope"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("missing branch: err=%v, want ErrNotFound", err)
+	}
+}
+
+func TestPathsWithDotSegmentsAreRefusedWithoutARequest(t *testing.T) {
+	requests := 0
+	c := newTokenClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		_, _ = w.Write([]byte(`{"type":"file","encoding":"base64","content":"eA==","tree":[]}`))
+	}))
+	bad := []string{"../../other-org/repo/contents/prod.env", "a/../b", "./a", "a/.", "%2e%2e/x", "a\\b", "a\nb"}
+	for _, p := range bad {
+		if _, err := c.ReadFile(context.Background(), "o/r", "abc", p); err == nil {
+			t.Errorf("ReadFile(%q): want an error", p)
+		}
+		if _, err := c.ListFiles(context.Background(), "o/r", "abc", p); err == nil {
+			t.Errorf("ListFiles(%q): want an error", p)
+		}
+	}
+	if requests != 0 {
+		t.Errorf("%d requests were sent for refused paths, want 0", requests)
+	}
+	// Control: dots inside names are fine and reach GitHub.
+	if _, err := c.ReadFile(context.Background(), "o/r", "abc", "a.b/c..d.env"); err != nil {
+		t.Errorf("ReadFile with dots inside names: %v", err)
+	}
+	if requests != 1 {
+		t.Errorf("requests = %d, want 1 for the valid path", requests)
 	}
 }

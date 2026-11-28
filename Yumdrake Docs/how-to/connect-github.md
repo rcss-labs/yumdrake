@@ -29,7 +29,7 @@ The owner of that repository needs a connection first.
 2. Use the add-job form: choose the folder and enter the repository, branch and path of the job file.
 3. Yumdrake reads the file once. If it has problems, they are listed on the job, and the job cannot run until they are fixed.
 
-The `manage_jobs` permission is needed to create folders and register jobs.
+The `manage_jobs` permission is needed to create folders and register jobs. Only an administrator may register a branch that is not protected on GitHub; anyone else must register a protected branch. Protection is checked when the job is registered, not at later syncs.
 
 ## How syncing works
 
