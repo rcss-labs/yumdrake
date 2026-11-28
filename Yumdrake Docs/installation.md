@@ -152,11 +152,11 @@ It names no account, region, host name, certificate, VPC or identity provider. E
 - A KMS key for stored secrets and a second KMS key for config-file copies.
 - A PostgreSQL database on RDS: encrypted, private, automated backups with point-in-time recovery, deletion protection, TLS required. RDS generates the password and keeps it in Secrets Manager.
 - A Valkey replication group on ElastiCache, encrypted at rest and in transit.
-- Two private, encrypted, versioned S3 buckets: config copies (objects expire after 30 days) and the log archive (objects expire after `log_archive_retention_days`, 365 by default).
+- Two private, encrypted, versioned S3 buckets: config copies (objects expire after 30 days) and the log archive (objects expire after `log_archive_retention_days`, 365 by default, which also sets `YUMDRAKE_LOG_ARCHIVE_RETENTION`).
 - Security groups. The runner has no inbound rule; the database and the cache accept connections from the two services only.
 - Task roles for the orchestrator and the runner, and a task execution role.
 - An ECS cluster on Fargate with an orchestrator service behind an internal HTTPS load balancer, and a runner service that scales on the `QueueDepth` metric.
-- CloudWatch log groups and four alarms to an SNS topic you provide.
+- CloudWatch log groups and five alarms to an SNS topic you provide.
 
 ### What it assumes already exists
 
@@ -223,4 +223,4 @@ The example runs Yumdrake with `YUMDRAKE_SECRETS_MODE=kms`. The key policy and t
 - **Valkey and TLS.** Encryption in transit is on, so the example sets `YUMDRAKE_VALKEY_TLS=true` for both services.
 - **Database password.** The database URL carries no password. The task gets `PGPASSWORD` from the Secrets Manager secret, which the PostgreSQL driver reads when the URL has none. The URL uses `sslmode=require`; use `verify-full` if you add the RDS certificate bundle to the image.
 - **Load balancer.** The idle timeout is 300 seconds so the live event stream is not cut between events. Keep it above the heartbeat interval of the stream.
-- **Alarms.** Four CloudWatch alarms on the metrics the orchestrator emits: `OldestQueuedLegAge`, `ActiveRunners`, `LogPersistenceFailures` and `NotificationFailures`. See [Operations](operations.md#alarms).
+- **Alarms.** Five CloudWatch alarms on the metrics the orchestrator emits: `OldestQueuedLegAge`, `ActiveRunners`, `LogPersistenceFailures`, `NotificationFailures` and `AWSThrottles`. See [Operations](operations.md#alarms).

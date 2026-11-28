@@ -14,7 +14,7 @@ You need `manage_access` to create or lift a freeze. Everyone can see freezes.
 
 ## What a freeze does
 
-A freeze does not stop people from planning, approving or starting runs. It stops a started run from **taking its locks**. The run waits in `queued` with the wait reason `frozen: <reason>, until <time>` and goes on by itself when the freeze ends or is lifted.
+A freeze does not stop people from planning, approving or starting runs, but a plan made while it lasts shows a failed `Frozen` check with the reason, so people see it before they start. A freeze also stops a started run from **taking its locks**. The run waits in `queued` with the wait reason `frozen: <reason>, until <time>` and goes on by itself when the freeze ends or is lifted.
 
 Runs that already hold locks, and so are already running, are not interrupted. Restores are held back by a freeze too.
 

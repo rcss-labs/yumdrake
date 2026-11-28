@@ -64,7 +64,7 @@ The plan (also called the manifest) pins what a run will do:
 
 - For each service: the image tag, the image **digest** at planning time, the ECS service, and the **previous** task definition and version.
 - For each config file: where it comes from, where it goes, its checksum and size, whether it changes, and for env files which **key names** are added, removed or changed. Values are never shown or stored in the plan.
-- The **checks** that were made: that the service exists, that the image exists, that each config source can be read, that each destination can be read, and that Yumdrake can write.
+- The **checks** that were made: that the service exists, that the image exists, that each config source can be read, that each destination can be read, that Yumdrake can write, and that no [freeze](#freezes) applies (the check is named `Frozen`).
 
 The plan has an ID. When someone approves or starts it, they act on that exact plan: if the run is planned again in the meantime, the approval is refused with "The plan changed. Reload and review it again." Just before the steps run, the revalidate leg compares the real environment with the plan, and the run ends `invalidated` if it moved.
 
@@ -93,7 +93,7 @@ See [Require approvals](how-to/require-approvals.md).
 
 ## Freezes
 
-A freeze blocks deployments to a label or to one environment until a time you choose, at most 30 days away. It does not stop planning, approving or starting a run: it stops a started run from taking its locks. The run waits in `queued` with the wait reason `frozen: <reason>, until <time>`, and goes on when the freeze ends or is lifted. Runs that already hold locks are not interrupted. See [Freeze an environment](how-to/freeze-an-environment.md).
+A freeze blocks deployments to a label or to one environment until a time you choose, at most 30 days away. It does not stop planning, approving or starting a run, but the plan shows a failed `Frozen` check while the freeze lasts. A freeze stops a started run from taking its locks. The run waits in `queued` with the wait reason `frozen: <reason>, until <time>`, and goes on when the freeze ends or is lifted. Runs that already hold locks are not interrupted. See [Freeze an environment](how-to/freeze-an-environment.md).
 
 ## Locks, the queue and capacity
 

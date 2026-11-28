@@ -21,7 +21,7 @@ Read the plan:
 - For each service, the version it moves **from** and **to**, and the previous task definition.
 - For each config file, whether it changes, and for env files which key names were added, removed or changed. Values are never shown.
 - A warning when a file comes from the `dev` fallback branch because the version's branch does not exist (only in `dev` environments).
-- The checks: the service exists, the image exists, each config source and destination can be read, and Yumdrake can write. A failed check blocks the run.
+- The checks: the service exists, the image exists, each config source and destination can be read, Yumdrake can write, and no freeze applies (the `Frozen` check, with the freeze's reason). A failed check blocks the run.
 
 A planned run that nobody starts expires after one hour. To plan again with the same choices, use **Plan again**.
 

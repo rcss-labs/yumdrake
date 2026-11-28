@@ -53,6 +53,7 @@ With `YUMDRAKE_METRICS=emf` the orchestrator writes CloudWatch **embedded metric
 | `RunDuration` | Seconds | One sample per finished run that has a start time. |
 | `SyncAge` | Seconds | Age of the oldest "last check" among the inventory and the job sources that have been checked. Absent when none has. |
 | `LogPersistenceFailures` | Count | Log batches that could not be stored. |
+| `AWSThrottles` | Count | Throttling answers AWS gave the orchestrator or a runner in the window. Each service records its count every 10 seconds. |
 | `NotificationFailures` | Count | Notifications given up on. |
 | `NotificationsPending` | Count | Notifications waiting to be sent. |
 
@@ -60,7 +61,7 @@ The **System health** page shows the same facts without CloudWatch; see [Read lo
 
 ## Alarms
 
-The Terraform example creates four CloudWatch alarms on the `Yumdrake` namespace, each over 5 one-minute periods, sent to your SNS topic. Missing data counts as breaching, because it means the orchestrator is not emitting.
+The Terraform example creates five CloudWatch alarms on the `Yumdrake` namespace, each evaluated over 5 one-minute periods, sent to your SNS topic. Missing data counts as breaching, because it means the orchestrator is not emitting.
 
 | Alarm | Fires when | Why it matters |
 | --- | --- | --- |
@@ -68,6 +69,7 @@ The Terraform example creates four CloudWatch alarms on the `Yumdrake` namespace
 | `active-runners` | `ActiveRunners` is below 1 | Nothing can be deployed. |
 | `log-persistence-failures` | `LogPersistenceFailures` is above 0 | Run logs are being lost. |
 | `notification-failures` | `NotificationFailures` is above 0 | Slack messages are not arriving. |
+| `aws-throttles` | `AWSThrottles` is above `aws_throttles_alarm_threshold` (10 by default) in 3 of 5 minutes | AWS is throttling Yumdrake's calls: too many parallel runs, or too small a quota. Lower `YUMDRAKE_LIMIT_PER_ACCOUNT` or ask for a higher quota. |
 
 Consider adding alarms on `ExpiredLeases` (runners dying mid-step) and `SyncAge` (GitHub unreachable or credentials expired).
 
@@ -75,7 +77,7 @@ Consider adding alarms on `ExpiredLeases` (runners dying mid-step) and `SyncAge`
 
 - **Service logs** go to standard output. Compose keeps them in Docker's log driver; on ECS they go to CloudWatch Logs, kept `cloudwatch_log_retention_days` (90 by default).
 - **Run logs** are stored in PostgreSQL, and moved to an encrypted archive once a leg has been settled for `YUMDRAKE_LOG_ARCHIVE_AFTER` (1 hour), checked every `YUMDRAKE_LOG_ARCHIVE_INTERVAL` (1 minute). The archive is a directory (`YUMDRAKE_LOG_ARCHIVE_DIR`, the `log-archive` volume with Compose) or an S3 bucket (`YUMDRAKE_LOG_BUCKET`, on ECS). You can set only one of them. Archived logs are still served by the API and the web application.
-- **Retention.** There is no setting that expires run logs. In PostgreSQL, and in a log archive directory, they are kept until you remove them. On S3, the bucket's lifecycle rule expires them: `log_archive_retention_days` in the Terraform example (365 by default). There is no `YUMDRAKE_LOG_ARCHIVE_RETENTION` variable.
+- **Retention.** An archived log is deleted, with its index row, `YUMDRAKE_LOG_ARCHIVE_RETENTION` after it was archived (`8760h`, 365 days, by default; `0` keeps it forever). The run's log then shows "older log lines for this step are no longer available" for that leg. On S3 also set the bucket's lifecycle rule to the same time: `log_archive_retention_days` in the Terraform example sets both (365 by default). Logs that are not archived stay in PostgreSQL until you remove them, so set an archive.
 - **Config copies** are deleted after 30 days, in the runner's artifact directory and in the S3 bucket (a lifecycle rule in the Terraform example).
 - **The audit log** is append-only and is not pruned.
 
@@ -137,6 +139,8 @@ Test a restore on a spare host before you need it.
    `--build` is needed: Caddy is built locally from `deploy/compose/caddy` and tagged `yumdrake-caddy:local`; it is not published, so a plain `docker compose pull` would try to fetch that name from a registry. `--ignore-buildable` leaves it out. If the images are in a private ghcr.io package, run `docker login ghcr.io` first.
 
 On ECS, change `image_version` and apply your Terraform in your deployment system.
+
+If you still have log archives written by a pre-release build (plain gzip, before archives were encrypted), move the old archive files aside rather than deleting them: `docker run --rm -v yumdrake-compose_log-archive:/v alpine:3.22.2 sh -c 'mkdir -p /v/pre-encryption && mv /v/runs /v/pre-encryption/'`. The runs concerned show "older log lines for this step are no longer available". Remove the `pre-encryption` directory yourself when you no longer need it.
 
 The orchestrator applies the schema migrations once, when it starts (`YUMDRAKE_MIGRATE_ON_START`, bounded by `YUMDRAKE_MIGRATE_TIMEOUT`). The runners start only after the orchestrator is healthy, and a runner also waits (up to `YUMDRAKE_STARTUP_TIMEOUT`) for the schema version it needs. Migrations are meant to be backward compatible across one release, so runners of the old version that are still draining during the switch keep working.
 

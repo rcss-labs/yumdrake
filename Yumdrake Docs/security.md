@@ -19,7 +19,7 @@ Sessions use the cookie `yumdrake_session` (`Secure`, `HttpOnly`, `SameSite=Lax`
 
 ## The break-glass account
 
-Keep one local admin created with `create-admin`, with a strong password from your secret store, even when everyone else uses SSO. It is how you get in when the identity provider is down or misconfigured. Use it rarely, and watch the audit log for `auth.login` entries of that account. Because anyone can lock it by sending wrong passwords, keep access to the host so you can run `unlock`.
+Keep one local admin created with `create-admin`, with a strong password from your secret store, even when everyone else uses SSO. It is how you get in when the identity provider is down or misconfigured. Use it rarely. Every sign-in with a local account writes a warning line (`break-glass sign-in`) to the orchestrator's log, besides the audit entry, and sends a Slack message ("Break-glass sign-in: <email> signed in with a local account") to the channel of every job that can run in a `prod` environment, so local sign-ins get noticed. A failure to announce never stops the sign-in. Because anyone can lock it by sending wrong passwords, keep access to the host so you can run `unlock`.
 
 ## Permissions
 
