@@ -188,6 +188,7 @@ environments:
 - `source_env_path` is `<owner>/<repo>/<path>`. It names no branch (section 8.1).
 - `versions` decides which image tags are offered and how they are ordered.
 - A service missing from an environment is greyed out on job pages for it and left out of the run.
+- Each target belongs to one environment across the whole inventory. The same `ecs_service` ARN under two environments, the same destination path under two environments, or a `source_toml_path` equal to a destination of another environment is a problem naming both places (file and line), and the inventory is refused.
 
 ### 6.3 Jobs: one file per job, in any repository
 
@@ -272,7 +273,7 @@ The run waits in `planned` until a person starts it, unless it was created with 
 The user sees a diff before starting, and an approver sees the same one:
 
 - Per service: current version and task definition against the requested version.
-- Per config file: unchanged, changed or new. For env files, the names of keys that were added, removed or changed. Values are never shown.
+- Per config file: unchanged, changed or new. For env files, the names of keys that were added, removed or changed. Values are never shown. A value that opens a quote and does not close it on its line continues on the following lines, which are not read as keys. A name that looks like a value (longer than 64 characters, or 20 or more characters with no underscore or dot that mix lower case, upper case and a digit) is counted, not shown: the diff carries a count of hidden names and the page says how many were left out. Plans stored earlier are filtered the same way when served.
 - Whether any env file came from the fallback branch instead of the version branch.
 - Anything preflight could not verify.
 

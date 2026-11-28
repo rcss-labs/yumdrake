@@ -63,8 +63,11 @@ func BuildInventory(envFile string, envs []Environment, services []Service) (Inv
 	ordered := append([]Service(nil), services...)
 	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].File < ordered[j].File })
 
-	// destinations maps environment name -> S3 URI -> where it was first used.
-	destinations := map[string]map[string]string{}
+	// Each target belongs to one environment across the whole inventory: the
+	// maps below remember the first environment and place that used it.
+	destinations := map[string]claimed{}
+	ecsServices := map[string]claimed{}
+	var tomlSources []sourceUse
 	for _, service := range ordered {
 		expected := strings.TrimSuffix(path.Base(service.File), ".yaml")
 		if service.Name != expected {
@@ -97,13 +100,15 @@ func BuildInventory(envFile string, envs []Environment, services []Service) (Inv
 					serviceEnv.ECSService, account, envName, environment.AWSAccount)
 			}
 
+			claimTarget(ecsServices, add, "ecs_service", service.File, serviceEnv.Line, envName, serviceEnv.ECSService)
+
 			seenEnvFiles := map[string]bool{}
 			for _, file := range serviceEnv.EnvFiles {
 				if seenEnvFiles[file.Name] {
 					add(service.File, file.Line, "env file name %q is used more than once in %s/%s", file.Name, service.Name, envName)
 				}
 				seenEnvFiles[file.Name] = true
-				claim(destinations, add, service.File, file.Line, envName, file.Destination)
+				claimTarget(destinations, add, "destination", service.File, file.Line, envName, file.Destination)
 			}
 			seenTomls := map[string]bool{}
 			for _, toml := range serviceEnv.Tomls {
@@ -111,27 +116,61 @@ func BuildInventory(envFile string, envs []Environment, services []Service) (Inv
 					add(service.File, toml.Line, "toml name %q is used more than once in %s/%s", toml.Name, service.Name, envName)
 				}
 				seenTomls[toml.Name] = true
-				claim(destinations, add, service.File, toml.Line, envName, toml.Destination)
+				claimTarget(destinations, add, "destination", service.File, toml.Line, envName, toml.Destination)
+				tomlSources = append(tomlSources, sourceUse{file: service.File, line: toml.Line, envName: envName, source: toml.Source})
 			}
+		}
+	}
+	// A source that is another environment's destination would copy that
+	// environment's files; checked after every destination is known.
+	for _, use := range tomlSources {
+		if owner, ok := destinations[use.source]; ok && owner.envName != use.envName {
+			add(use.file, use.line, "toml source %q in environment %q is a destination of environment %q (%s)",
+				use.source, use.envName, owner.envName, owner.place)
 		}
 	}
 	return inv, problems.Sorted()
 }
 
-// claim records a destination for an environment and reports a clash.
-func claim(destinations map[string]map[string]string, add func(string, int, string, ...any),
-	file string, line int, envName, destination string) {
-	if destination == "" {
+// claimed is the environment and place that first used a target.
+type claimed struct {
+	envName string
+	place   string
+}
+
+// sourceUse is a toml source and where it was written, kept for the check
+// against destinations.
+type sourceUse struct {
+	file    string
+	line    int
+	envName string
+	source  string
+}
+
+// claimTarget records a target for an environment. Using it twice in one
+// environment, or at all in a second environment, is a problem; the message
+// names both places.
+func claimTarget(claims map[string]claimed, add func(string, int, string, ...any),
+	kind, file string, line int, envName, target string) {
+	if target == "" {
 		return
 	}
-	if destinations[envName] == nil {
-		destinations[envName] = map[string]string{}
-	}
-	if first, dup := destinations[envName][destination]; dup {
-		add(file, line, "destination %q in environment %q is already used at %s", destination, envName, first)
+	place := fmt.Sprintf("%s:%d", file, line)
+	first, dup := claims[target]
+	if !dup {
+		claims[target] = claimed{envName: envName, place: place}
 		return
 	}
-	destinations[envName][destination] = fmt.Sprintf("%s:%d", file, line)
+	if first.envName == envName {
+		// Two services may name one ECS service in the same environment; two
+		// files may not write one destination.
+		if kind == "destination" {
+			add(file, line, "%s %q in environment %q is already used at %s", kind, target, envName, first.place)
+		}
+		return
+	}
+	add(file, line, "%s %q is used under environment %q here and under environment %q at %s: each target belongs to one environment",
+		kind, target, envName, first.envName, first.place)
 }
 
 // ecsAccount extracts the account id from arn:aws:ecs:<region>:<account>:service/...
