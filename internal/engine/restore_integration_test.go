@@ -457,3 +457,154 @@ func TestCreateRestoreRefusesDisconnectedAccount(t *testing.T) {
 		t.Errorf("restore runs = %d (%v), want none", runs, err)
 	}
 }
+
+// finishedRestorable is a finished run that changed s1, ready to be restored.
+func (h *harness) finishedRestorable() store.Run {
+	h.t.Helper()
+	return h.finishedRun("succeeded", []manifest.Service{restoreService("s1")}, map[string]string{"s1": "update-service"})
+}
+
+// scopedRestorer is a person who may restore only with the given grant.
+func (h *harness) scopedRestorer(grant store.Grant) auth.Principal {
+	grant.Action = "restore"
+	return auth.Principal{UserID: h.starter.UserID, Email: h.starter.Email, Name: h.starter.Name, Grants: []store.Grant{grant}}
+}
+
+// activateInventory replaces the active inventory with one that has the test environment as given.
+func (h *harness) activateInventory(environment spec.Environment) {
+	h.t.Helper()
+	inventory := spec.Inventory{Environments: []spec.Environment{environment}, Services: map[string]spec.Service{}}
+	if _, err := store.ActivateSnapshot(context.Background(), h.pool, "invcommit2", mustJSON(h.t, inventory), nil, h.clock.Now()); err != nil {
+		h.t.Fatalf("ActivateSnapshot: %v", err)
+	}
+}
+
+func TestRestoreNeedsTheApprovalTheJobNowRequires(t *testing.T) {
+	h := newHarness(t, harnessOptions{})
+	source := h.finishedRestorable()
+	job := h.job
+	job.Approval = &spec.Approval{Labels: []string{testLabel}}
+	if err := store.SaveJobGood(context.Background(), h.pool, h.sourceID, mustJSON(t, job), "", job.ID, job.Title, "jobcommit2", h.clock.Now()); err != nil {
+		t.Fatalf("SaveJobGood: %v", err)
+	}
+	restore, err := h.eng.CreateRestore(context.Background(), h.starter, source.ID, nil, "web")
+	if err != nil {
+		t.Fatalf("CreateRestore: %v", err)
+	}
+	if !restore.ApprovalRequired {
+		t.Error("restore approval_required = false, want true: the job now requires approval in this label")
+	}
+}
+
+func TestRestoreChecksTheJobsCurrentFolder(t *testing.T) {
+	h := newHarness(t, harnessOptions{})
+	source := h.finishedRestorable()
+	other, err := store.CreateFolder(context.Background(), h.pool, "other-team")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MoveJobSource(context.Background(), h.pool, h.sourceID, other.ID); err != nil {
+		t.Fatalf("MoveJobSource: %v", err)
+	}
+	if _, err := h.eng.CreateRestore(context.Background(), h.scopedRestorer(store.Grant{FolderID: h.folderID}), source.ID, nil, "web"); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("CreateRestore by the old folder's restorer = %v, want ErrForbidden", err)
+	}
+	restore, err := h.eng.CreateRestore(context.Background(), h.scopedRestorer(store.Grant{FolderID: other.ID}), source.ID, nil, "web")
+	if err != nil {
+		t.Fatalf("CreateRestore by the new folder's restorer: %v", err)
+	}
+	if restore.FolderID != other.ID {
+		t.Errorf("restore folder = %d, want the job's current folder %d", restore.FolderID, other.ID)
+	}
+}
+
+func TestRestoreUsesTheEnvironmentsCurrentLabel(t *testing.T) {
+	h := newHarness(t, harnessOptions{approvalFor: []string{"prod"}})
+	source := h.finishedRestorable()
+	h.activateInventory(spec.Environment{Name: testEnvironment, Label: "prod", AWSAccount: testAWSAccount})
+
+	if _, err := h.eng.CreateRestore(context.Background(), h.scopedRestorer(store.Grant{Label: testLabel}), source.ID, nil, "web"); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("CreateRestore with a grant for the old label = %v, want ErrForbidden", err)
+	}
+	restore, err := h.eng.CreateRestore(context.Background(), h.scopedRestorer(store.Grant{Label: "prod"}), source.ID, nil, "web")
+	if err != nil {
+		t.Fatalf("CreateRestore with a grant for the current label: %v", err)
+	}
+	if restore.Label != "prod" || !restore.ApprovalRequired {
+		t.Errorf("restore label = %q approval_required = %v, want prod and true", restore.Label, restore.ApprovalRequired)
+	}
+}
+
+func TestRestoreRefusedWhenEnvironmentChangedAccount(t *testing.T) {
+	h := newHarness(t, harnessOptions{})
+	source := h.finishedRestorable()
+	h.activateInventory(spec.Environment{Name: testEnvironment, Label: testLabel, AWSAccount: "999988887777"})
+	if _, err := h.eng.CreateRestore(context.Background(), h.starter, source.ID, nil, "web"); !errors.Is(err, ErrNotRunnable) {
+		t.Fatalf("CreateRestore after the environment moved account = %v, want ErrNotRunnable", err)
+	}
+}
+
+func TestRestoreRefusedWhenEnvironmentIsGone(t *testing.T) {
+	h := newHarness(t, harnessOptions{})
+	source := h.finishedRestorable()
+	h.activateInventory(spec.Environment{Name: "other", Label: testLabel, AWSAccount: testAWSAccount})
+	if _, err := h.eng.CreateRestore(context.Background(), h.starter, source.ID, nil, "web"); !errors.Is(err, ErrNotRunnable) {
+		t.Fatalf("CreateRestore after the environment left the inventory = %v, want ErrNotRunnable", err)
+	}
+}
+
+func TestRestoreRefusedWhenJobIsGone(t *testing.T) {
+	h := newHarness(t, harnessOptions{})
+	source := h.finishedRestorable()
+	// The foreign key makes this unreachable today; the test guards the not-found mapping.
+	// Runs reference their job source, so the row is removed with the foreign-key triggers off.
+	for _, statement := range []string{
+		`ALTER TABLE job_sources DISABLE TRIGGER ALL`, `DELETE FROM job_sources`, `ALTER TABLE job_sources ENABLE TRIGGER ALL`,
+	} {
+		if _, err := h.pool.Exec(context.Background(), statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+	if _, err := h.eng.CreateRestore(context.Background(), h.starter, source.ID, nil, "web"); !errors.Is(err, ErrNotRunnable) {
+		t.Fatalf("CreateRestore after the job was unregistered = %v, want ErrNotRunnable", err)
+	}
+}
+
+func TestRestoreRequiresApprovalWithoutAGoodJobVersion(t *testing.T) {
+	h := newHarness(t, harnessOptions{})
+	source := h.finishedRestorable()
+	if _, err := h.pool.Exec(context.Background(), `UPDATE job_sources SET last_good = NULL`); err != nil {
+		t.Fatal(err)
+	}
+	restore, err := h.eng.CreateRestore(context.Background(), h.starter, source.ID, nil, "web")
+	if err != nil {
+		t.Fatalf("CreateRestore: %v", err)
+	}
+	if !restore.ApprovalRequired {
+		t.Error("restore approval_required = false, want true when the job has no good version")
+	}
+}
+
+func TestRestoreWorksWhileJobYAMLIsBroken(t *testing.T) {
+	h := newHarness(t, harnessOptions{approvalFor: []string{testLabel}})
+	source := h.finishedRestorable()
+	if err := store.SaveJobProblems(context.Background(), h.pool, h.sourceID, []byte(`[{"message":"broken"}]`), "jobcommit3", false, h.clock.Now()); err != nil {
+		t.Fatalf("SaveJobProblems: %v", err)
+	}
+	restore, err := h.eng.CreateRestore(context.Background(), h.starter, source.ID, nil, "web")
+	if err != nil {
+		t.Fatalf("CreateRestore while the job's YAML has problems: %v", err)
+	}
+	if !restore.ApprovalRequired {
+		t.Error("restore approval_required = false, want true from the last good version")
+	}
+}
+
+func TestRestoreByPersonWithoutRestoreLearnsNothingAboutTheEnvironment(t *testing.T) {
+	h := newHarness(t, harnessOptions{})
+	source := h.finishedRestorable()
+	h.activateInventory(spec.Environment{Name: testEnvironment, Label: testLabel, AWSAccount: "999988887777"})
+	if _, err := h.eng.CreateRestore(context.Background(), h.stranger, source.ID, nil, "web"); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("CreateRestore by a person without restore after the environment moved account = %v, want ErrForbidden", err)
+	}
+}

@@ -889,6 +889,8 @@ export interface KeyDiff {
   added: string[]
   removed: string[]
   changed: string[]
+  /** How many names were left out because they look like values; absent when none. */
+  hidden?: number
 }
 
 export interface ConfigItem {

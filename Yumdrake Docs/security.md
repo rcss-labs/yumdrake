@@ -27,7 +27,7 @@ Everyone who signs in can view. Everything else is an action granted to a group,
 
 Rules that hold the line:
 
-- **`manage_access` is not admin.** Only a global admin can touch admin groups, their members and mappings, or the SSO settings. A holder of `manage_access` can hand out only what they hold themselves, and cannot grant `manage_access`, `manage_connections` or `view_audit`.
+- **`manage_access` is not admin.** Only a global admin can touch admin groups, their members and mappings, or the SSO settings. A holder of `manage_access` can hand out only what they hold themselves, and cannot grant `manage_access`, `manage_connections`, `manage_jobs` or `view_audit`. Creating an account is admin-only, and a non-admin can disable or enable a user only when every group the user is in holds no more than they do.
 - **At least one enabled admin** must remain.
 - **Approvals need two people.** The approver cannot be the person who started the run, unless that person is a global admin. An approval names the exact plan; if the plan changed, it is refused.
 - **Permissions are checked again at the start.** A queued run fails if the person who started it was disabled or lost the permission before the run took its locks.

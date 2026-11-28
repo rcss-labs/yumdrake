@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/rcss-labs/yumdrake/internal/audit"
+	"github.com/rcss-labs/yumdrake/internal/github"
 	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/store"
 	yumsync "github.com/rcss-labs/yumdrake/internal/sync"
@@ -434,13 +435,36 @@ func (s *server) registerJob(w http.ResponseWriter, r *http.Request) {
 		invalid(w, "path is required")
 		return
 	}
+	// Only an administrator may register a branch that anyone with write
+	// access can change; everyone else needs a protected one. Asked before
+	// anything is stored.
+	var protection any = "not_checked"
+	if !isAdmin(r) {
+		protected, err := s.Engine.BranchProtected(r.Context(), req.Repo, req.Branch)
+		switch {
+		case errors.Is(err, github.ErrNotFound):
+			invalid(w, fmt.Sprintf("branch %s not found in %s", req.Branch, req.Repo))
+			return
+		case errors.Is(err, yumsync.ErrSource) && r.Context().Err() == nil:
+			writeError(w, http.StatusServiceUnavailable, codeUnavailable, "GitHub could not be reached to check the branch protection; try again")
+			return
+		case err != nil:
+			s.internalError(w, r, fmt.Errorf("check branch protection: %w", err))
+			return
+		case !protected:
+			invalid(w, fmt.Sprintf("branch %s of %s is not protected: protect it on GitHub or ask an administrator to register it", req.Branch, req.Repo))
+			return
+		}
+		protection = true
+	}
 	var created store.JobSource
 	err := s.auditedWrite(r, func(ctx context.Context, tx pgx.Tx) (audit.Event, error) {
 		var err error
 		created, err = store.CreateJobSource(ctx, tx, store.JobSource{
 			FolderID: req.FolderID, Repo: req.Repo, Branch: req.Branch, Path: req.Path})
 		return audit.Event{Action: "job.register", TargetType: "job_source", TargetID: strconv.FormatInt(created.ID, 10),
-			Detail: map[string]any{"folder_id": req.FolderID, "repo": req.Repo, "branch": req.Branch, "path": req.Path}}, err
+			Detail: map[string]any{"folder_id": req.FolderID, "repo": req.Repo, "branch": req.Branch, "path": req.Path,
+				"branch_protected": protection}}, err
 	})
 	switch {
 	case errors.Is(err, store.ErrDuplicate):
@@ -461,6 +485,11 @@ func (s *server) registerJob(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) moveJob(w http.ResponseWriter, r *http.Request) {
+	// A job's folder decides who may run it, so moving one is an administrator's call.
+	if !isAdmin(r) {
+		writeError(w, http.StatusForbidden, codeForbidden, "only an administrator may move a job to another folder")
+		return
+	}
 	id, ok := pathID(r)
 	if !ok {
 		notFound(w, "job")

@@ -200,3 +200,28 @@ func TestRestoreFieldsRoundTripJSON(t *testing.T) {
 		}
 	}
 }
+
+// A manifest stored before KeyDiff.Hidden existed keeps its identity, and
+// encoding it again adds no hidden field.
+func TestManifestIdentityUnchangedForExistingManifests(t *testing.T) {
+	stored := sampleManifest()
+	stored.Services[0].Config[0].Keys = &KeyDiff{Added: []string{"A"}, Removed: []string{}, Changed: []string{}}
+	raw, err := json.Marshal(stored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "hidden") {
+		t.Fatalf("a zero Hidden must not be encoded: %s", raw)
+	}
+	var decoded Manifest
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if got := Identity(decoded); got != deployIdentityBeforeRestoreFields {
+		t.Fatalf("identity of a stored manifest moved: got %s, want %s", got, deployIdentityBeforeRestoreFields)
+	}
+	decoded.Services[0].Config[0].Keys.Hidden = 3
+	if got := Identity(decoded); got != deployIdentityBeforeRestoreFields {
+		t.Fatalf("hidden count changed the identity: %s", got)
+	}
+}

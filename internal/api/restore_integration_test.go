@@ -9,8 +9,10 @@ import (
 	"net/http"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/rcss-labs/yumdrake/internal/manifest"
+	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/store"
 )
 
@@ -265,5 +267,61 @@ func TestStartRestoreNeedsRestoreNotRun(t *testing.T) {
 	f.wantRunState(t, id, "planned")
 	if code, got := f.post(restorer, runPath(id, "/start"), nil); code != http.StatusOK {
 		t.Fatalf("start of a restore with restore = %d %v, want 200", code, got)
+	}
+}
+
+func TestRestoreNeedsTheApprovalTheJobNowRequires(t *testing.T) {
+	f := newRunFixture(t)
+	restorer := f.userWith("restorer", store.Grant{Action: "restore", Label: "dev"}, store.Grant{Action: "run", Label: "dev"})
+	source := f.finishedRun("partially_succeeded")
+
+	// The job now asks for approval in dev.
+	job := spec.Job{
+		ID: "release", Title: "release", Labels: []string{"dev", "prod"},
+		Groups:   []spec.Group{{ID: "g", Services: []string{"s1", "s2", "s3", "s4"}}},
+		Approval: &spec.Approval{Labels: []string{"dev", "prod"}, Expires: time.Hour},
+		Steps: []spec.Step{
+			{Name: "config", Use: "copy-config", Group: "g"},
+			{Name: "deploy", Use: "ecs-deploy", Group: "g", Needs: []spec.Need{{Step: "config", Scope: "service"}}},
+		},
+	}
+	if err := store.SaveJobGood(context.Background(), f.pool, f.jobID, mustMarshal(t, job), "", job.ID, job.Title, "jc2", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	// Control: a fresh deploy needs approval.
+	code, fresh := f.post(restorer, fmt.Sprintf("/api/v1/jobs/%d/runs", f.jobID), selectionBody(devEnvironment, false, "s1"))
+	if code != http.StatusCreated || fresh["approval_required"] != true {
+		t.Fatalf("fresh deploy = %d approval_required %v, want true", code, fresh["approval_required"])
+	}
+	code, restore := f.post(restorer, runPath(source, "/restore"), map[string]any{})
+	if code != http.StatusCreated {
+		t.Fatalf("restore = %d %v", code, restore)
+	}
+	if restore["approval_required"] != true {
+		t.Errorf("restore approval_required = %v, want true: the job now requires approval", restore["approval_required"])
+	}
+}
+
+func TestRestoreChecksTheJobsCurrentFolder(t *testing.T) {
+	f := newRunFixture(t)
+	oldTeam := f.userWith("oldteam", store.Grant{Action: "restore", FolderID: f.folderID}, store.Grant{Action: "run", FolderID: f.folderID})
+	source := f.finishedRun("partially_succeeded")
+	other, err := store.CreateFolder(context.Background(), f.pool, "other-team")
+	if err != nil {
+		t.Fatal(err)
+	}
+	newTeam := f.userWith("newteam", store.Grant{Action: "restore", FolderID: other.ID})
+	f.mustDo("PATCH", fmt.Sprintf("/api/v1/jobs/%d", f.jobID), map[string]any{"folder_id": other.ID}, http.StatusOK)
+
+	// Control: the old team can no longer deploy the job.
+	if code, _ := f.post(oldTeam, fmt.Sprintf("/api/v1/jobs/%d/runs", f.jobID), selectionBody(devEnvironment, false, "s1")); code != http.StatusForbidden {
+		t.Fatalf("fresh deploy by the old team = %d, want 403", code)
+	}
+	if code, got := f.post(oldTeam, runPath(source, "/restore"), map[string]any{}); code != http.StatusForbidden {
+		t.Fatalf("restore by the old team = %d %v, want 403", code, got)
+	}
+	code, got := f.post(newTeam, runPath(source, "/restore"), map[string]any{})
+	if code != http.StatusCreated || got["folder_id"] != float64(other.ID) {
+		t.Fatalf("restore by the new team = %d folder_id %v, want 201 in folder %d", code, got["folder_id"], other.ID)
 	}
 }

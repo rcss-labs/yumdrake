@@ -19,7 +19,7 @@ Select **Plan this run**. A runner reads ECS, ECR, GitHub and S3, which takes a 
 Read the plan:
 
 - For each service, the version it moves **from** and **to**, and the previous task definition.
-- For each config file, whether it changes, and for env files which key names were added, removed or changed. Values are never shown.
+- For each config file, whether it changes, and for env files which key names were added, removed or changed. Values are never shown. Names that look like values are not listed; the plan says how many were left out.
 - A warning when a file comes from the `dev` fallback branch because the version's branch does not exist (only in `dev` environments).
 - The checks: the service exists, the image exists, each config source and destination can be read, Yumdrake can write, and no freeze applies (the `Frozen` check, with the freeze's reason). A failed check blocks the run.
 
@@ -27,7 +27,7 @@ A planned run that nobody starts expires after one hour. To plan again with the 
 
 ## 4. Start
 
-Select **Start**. For a `prod` environment the web application asks you to confirm. What happens next depends on the job:
+Select **Start**. Only the person who planned a run can start it, admins included; anyone else sees who can, and plans their own. For a `prod` environment the web application asks you to confirm. What happens next depends on the job:
 
 - If the job requires approval for this label, the run waits in `waiting_approval`. An approver must approve it; see [Require approvals](require-approvals.md).
 - If a freeze applies, or another run holds the same ECS services or config files, the run waits in `queued` and says why. See [Concepts](../concepts.md#locks-the-queue-and-capacity).

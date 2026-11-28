@@ -31,11 +31,11 @@ Create a group, for example "Production approvers", and give it the `approve` ac
 
 ## Rules to know
 
-- **Two people.** The approver cannot be the person who started the run. A global admin can approve their own run.
+- **Two people.** The approver cannot be the person who started the run, and only the person who planned a run can start it, so the approver is always someone other than the requester. A global admin can approve their own run.
 - **Scope.** The approver needs `approve` for the run's label, environment and folder. The Approvals page shows why you cannot approve a run ("You started this run." or "You do not have approve permission in prod.").
 - **The plan you saw.** Approving names the plan the approver was shown. If the run was planned again since, the server refuses with "The plan changed. Reload and review it again."
 - **Late decisions.** A decision after the window expires the run instead.
-- **Restores follow the same rule.** A restore of a `prod` run needs approval too if the job requires it for that label.
+- **Restores follow the same rule.** A restore needs approval if the job's current good version requires it for the environment's current label, or if the job has no good version.
 - **Cancelling** a run that waits for approval withdraws the approval.
 
 Approvals are in the audit log (`run.approve`, `run.reject`, `run.expire`).

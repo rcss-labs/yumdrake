@@ -6,6 +6,7 @@ import { App } from '../../App'
 import { renderApp } from '../../test/render'
 import {
   accessManagerMe,
+  adminMe,
   connectionsManagerMe,
   delayNext,
   failNext,
@@ -17,7 +18,7 @@ import {
 
 let queryClient: ReturnType<typeof renderApp>['queryClient']
 
-async function openUsers(me = accessManagerMe) {
+async function openUsers(me = adminMe) {
   const user = userEvent.setup()
   queryClient = renderApp(<App />, { route: '/admin/users', me }).queryClient
   await screen.findByRole('table', { name: 'Users' })
@@ -80,9 +81,17 @@ describe('the users section', () => {
 
   it('says what to do when there are no users', async () => {
     server.use(http.get('/api/v1/admin/users', () => HttpResponse.json({ users: [] })))
-    renderApp(<App />, { route: '/admin/users', me: accessManagerMe })
+    renderApp(<App />, { route: '/admin/users', me: adminMe })
     expect(await screen.findByText('No users yet')).toBeInTheDocument()
     expect(screen.getByLabelText('Name')).toBeInTheDocument()
+    expect(screen.getByText(/Add the first user with the form below/)).toBeInTheDocument()
+  })
+
+  it('does not point a non-administrator at a form they cannot use when there are no users', async () => {
+    server.use(http.get('/api/v1/admin/users', () => HttpResponse.json({ users: [] })))
+    renderApp(<App />, { route: '/admin/users', me: accessManagerMe })
+    expect(await screen.findByText('No users yet')).toBeInTheDocument()
+    expect(screen.queryByText(/Add the first user/)).not.toBeInTheDocument()
   })
 
   it('is absent without manage_access and nothing is requested from it', async () => {
@@ -99,6 +108,12 @@ describe('the users section', () => {
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(screen.queryByRole('tab', { name: 'Users' })).not.toBeInTheDocument()
     expect(requests.filter((r) => r.path.startsWith('/api/v1/admin/'))).toEqual([])
+  })
+
+  it('hides the add-user form from someone who holds manage_access but is not an administrator', async () => {
+    await openUsers(accessManagerMe)
+    expect(screen.queryByRole('form', { name: 'Add a user' })).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Password')).not.toBeInTheDocument()
   })
 
   describe('creating a user', () => {

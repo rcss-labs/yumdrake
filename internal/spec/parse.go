@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -550,6 +551,16 @@ func (p *parser) sourceEnvPath(n *yaml.Node) string {
 	}
 	if !valid {
 		p.add(n.Line, "source_env_path %q is invalid: expected <owner>/<repo>/<path>", value)
+		return value
+	}
+	// Refused, never cleaned: a path that needs cleaning could name a file
+	// outside the repository the line says it reads.
+	for _, part := range parts {
+		if part == "." || part == ".." || strings.ContainsAny(part, "\\%") ||
+			strings.IndexFunc(part, unicode.IsControl) >= 0 {
+			p.add(n.Line, "source_env_path %q is invalid: the path must not contain a %q or %q segment, a backslash, a percent sign or a control character", value, ".", "..")
+			break
+		}
 	}
 	return value
 }

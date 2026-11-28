@@ -59,6 +59,7 @@ type Server struct {
 	commits     map[string]map[string]map[string][]byte // repo -> sha -> path -> content
 	heads       map[string]map[string]string            // repo -> branch -> sha
 	unavailable bool
+	protectAll  bool
 	requests    map[string]int
 	notModified int
 }
@@ -164,6 +165,14 @@ func (s *Server) SetUnavailable(on bool) {
 	s.unavailable = on
 }
 
+// ProtectAllBranches makes the branch endpoint report every branch as
+// protected (the default is unprotected, as for a new GitHub branch).
+func (s *Server) ProtectAllBranches(on bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.protectAll = on
+}
+
 // Requests returns how many authenticated requests reached the endpoint
 // (one of the Endpoint constants), whatever the answer.
 func (s *Server) Requests(endpoint string) int {
@@ -251,7 +260,10 @@ func (s *Server) handleBranch(r *http.Request) (int, any) {
 	if !ok {
 		return http.StatusNotFound, nil
 	}
-	return http.StatusOK, map[string]any{"name": branch, "commit": map[string]string{"sha": sha}}
+	s.mu.Lock()
+	protected := s.protectAll
+	s.mu.Unlock()
+	return http.StatusOK, map[string]any{"name": branch, "protected": protected, "commit": map[string]string{"sha": sha}}
 }
 
 type treeEntry struct {
