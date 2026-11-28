@@ -28,6 +28,15 @@ var (
 	ErrWrongState = errors.New("run is not in a state that allows this")
 )
 
+// NotRequesterError is ErrForbidden for starting a planned run somebody else planned.
+type NotRequesterError struct{ RunID int64 }
+
+func (e *NotRequesterError) Error() string {
+	return fmt.Sprintf("only the person who planned run %d can start it; plan your own", e.RunID)
+}
+
+func (e *NotRequesterError) Is(target error) bool { return target == ErrForbidden }
+
 // SelectionError reports every problem with a selection (Build's problems).
 type SelectionError struct{ Problems spec.Problems }
 

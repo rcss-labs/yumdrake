@@ -132,7 +132,7 @@ describe('the approvals row decides Approve and Reject', () => {
 
 describe('permissions pick the buttons', () => {
   it('Discard needs cancel, not run', async () => {
-    renderRun(runIds.planned, grantee(21, 'run'))
+    renderRun(runIds.planned, grantee(adminMe.id, 'run'))
     expect(await actionNames()).toEqual(['Start'])
   })
 
@@ -157,7 +157,7 @@ describe('permissions pick the buttons', () => {
 
   it('Start of a restore shows with restore alone', async () => {
     moveStoredRun(runIds.planned, 'planned', { kind: 'restore' })
-    renderRun(runIds.planned, grantee(25, 'restore'))
+    renderRun(runIds.planned, grantee(adminMe.id, 'restore'))
     expect(await actionNames()).toEqual(['Start'])
   })
 
@@ -181,6 +181,7 @@ describe('Start', () => {
   it('asks first in prod, then posts the manifest id', async () => {
     const run = moveStoredRun(runIds.waitingApproval, 'planned', { approval: null })
     run.label = 'prod'
+    run.requested_by = adminMe.id
     renderRun(run.id, adminMe)
     await userEvent.click(await screen.findByRole('button', { name: 'Start' }))
     const dialog = await screen.findByRole('dialog')
@@ -190,6 +191,19 @@ describe('Start', () => {
     await waitFor(() => expect(posts('/start')).toHaveLength(1))
     expect(posts('/start')[0]!.body).toEqual({ manifest_id: run.manifest_id })
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it('is hidden from someone who did not plan the run, admins included, and says who can start it', async () => {
+    const run = storedRun(runIds.planned)
+    expect(run.requested_by).toBe(adminMe.id)
+    for (const other of [grantee(31, 'run'), { ...adminMe, id: 99, name: 'Other Admin' }]) {
+      const view = renderRun(runIds.planned, other)
+      await screen.findByTestId('run-lead')
+      await waitFor(() => expect(requests.find((request) => request.path.endsWith('/plan'))?.status).toBe(200))
+      expect(screen.queryByRole('button', { name: 'Start' })).not.toBeInTheDocument()
+      expect(screen.getByText(`Only ${run.requested_by_name} can start this run. Plan your own to start it yourself.`)).toBeInTheDocument()
+      view.unmount()
+    }
   })
 
   it('is hidden while the plan has a failed check', async () => {
@@ -229,7 +243,7 @@ describe('Start', () => {
   it('a restore-only person sees the plan-failed notice on a restore', async () => {
     moveStoredRun(runIds.planned, 'planned', { kind: 'restore' })
     failNext('GET', `/api/v1/runs/${runIds.planned}/plan`, 500, 'internal', 'plan store down')
-    renderRun(runIds.planned, grantee(26, 'restore'))
+    renderRun(runIds.planned, grantee(adminMe.id, 'restore'))
     expect(await screen.findByText(/Start is hidden until the plan loads/)).toBeInTheDocument()
   })
 })
