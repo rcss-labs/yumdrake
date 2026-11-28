@@ -445,3 +445,31 @@ func TestApproveAfterExpiryIsRefusedEvenBeforeTheSweep(t *testing.T) {
 		})
 	}
 }
+
+func TestStartRefusedForSomeoneElsesPlannedRun(t *testing.T) {
+	h := newHarness(t, harnessOptions{approvalFor: []string{"dev"}})
+	ctx := context.Background()
+	run := h.planned(h.starter, "s1")
+
+	if err := h.eng.Start(ctx, h.starterApprover, run.ID); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("Start of someone else's planned run = %v, want ErrForbidden", err)
+	}
+	h.expectState(run.ID, "planned")
+	if n := len(h.audits("run.start")); n != 0 {
+		t.Fatalf("%d run.start audit entries after a refused start, want 0", n)
+	}
+	// Control: the person who planned it may start it.
+	if err := h.eng.Start(ctx, h.starter, run.ID); err != nil {
+		t.Fatalf("Start by the requester: %v", err)
+	}
+}
+
+func TestStartRefusedForAdminOnSomeoneElsesRun(t *testing.T) {
+	h := newHarness(t, harnessOptions{})
+	run := h.planned(h.starter, "s1")
+
+	if err := h.eng.Start(context.Background(), h.admin, run.ID); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("Start by an admin of someone else's planned run = %v, want ErrForbidden", err)
+	}
+	h.expectState(run.ID, "planned")
+}

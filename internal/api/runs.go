@@ -426,6 +426,7 @@ type problemsBody struct {
 // engine has already audited what it did, so nothing is recorded here.
 func (s *server) engineError(w http.ResponseWriter, r *http.Request, err error) {
 	var selection *engine.SelectionError
+	var notRequester *engine.NotRequesterError
 	switch {
 	case errors.As(err, &selection):
 		var body problemsBody
@@ -435,6 +436,8 @@ func (s *server) engineError(w http.ResponseWriter, r *http.Request, err error) 
 			body.Error.Problems = spec.Problems{}
 		}
 		writeJSON(w, http.StatusUnprocessableEntity, body)
+	case errors.As(err, &notRequester):
+		writeError(w, http.StatusForbidden, codeForbidden, notRequester.Error())
 	case errors.Is(err, engine.ErrForbidden):
 		forbidden(w)
 	case errors.Is(err, engine.ErrManifestChanged):
