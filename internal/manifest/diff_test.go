@@ -110,11 +110,11 @@ func TestEnvKeyDiffSkipsMultilineQuotedValues(t *testing.T) {
 }
 
 func TestEnvKeyDiffHidesTokenLikeNames(t *testing.T) {
-	tokenLike := "dGhpc0lzTm90QVJlYWxTZWNyZXRCdXRMb29rc0xpa2VPbmU"
-	next := []byte("OK_NAME=1\n" + tokenLike + "=x\n" + strayBase64Key + "=y\n" + strings.Repeat("A", 65) + "=z\n")
+	encodedName := "dGhpc0lzTm90QVJlYWxTZWNyZXRCdXRMb29rc0xpa2VPbmU"
+	next := []byte("OK_NAME=1\n" + encodedName + "=x\n" + strayBase64Key + "=y\n" + strings.Repeat("A", 65) + "=z\n")
 	diff := EnvKeyDiff(nil, next)
 	raw, _ := json.Marshal(diff)
-	for _, leaked := range []string{tokenLike, strayBase64Key, strings.Repeat("A", 65)} {
+	for _, leaked := range []string{encodedName, strayBase64Key, strings.Repeat("A", 65)} {
 		if strings.Contains(string(raw), leaked) {
 			t.Fatalf("diff shows a name that looks like a value: %s", raw)
 		}

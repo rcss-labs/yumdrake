@@ -138,10 +138,3 @@ func planOf(m manifest.Manifest) planView {
 	}
 	return view
 }
-
-func nonNil(list []string) []string {
-	if list == nil {
-		return []string{}
-	}
-	return list
-}

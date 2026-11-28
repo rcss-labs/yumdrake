@@ -26,16 +26,16 @@ func TestPlanConfigNotRestoredIsAStringOmittedWhenEmpty(t *testing.T) {
 // Manifests stored before key names were filtered must stop showing names that
 // look like values, and say how many were left out.
 func TestPlanViewFiltersNamesInStoredManifests(t *testing.T) {
-	tokenLike := "dGhpc0lzTm90QVJlYWxTZWNyZXRCdXRMb29rc0xpa2VPbmU"
+	encodedName := "dGhpc0lzTm90QVJlYWxTZWNyZXRCdXRMb29rc0xpa2VPbmU"
 	stored := manifest.Manifest{Services: []manifest.Service{{Config: []manifest.ConfigItem{{
 		Kind: "env", Name: "app.env", Change: "changed",
-		Keys: &manifest.KeyDiff{Added: []string{"OK_NAME", tokenLike}, Changed: []string{"OTHER"}, Hidden: 1},
+		Keys: &manifest.KeyDiff{Added: []string{"OK_NAME", encodedName}, Changed: []string{"OTHER"}, Hidden: 1},
 	}}}}}
 	raw, err := json.Marshal(planOf(stored))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(raw), tokenLike) {
+	if strings.Contains(string(raw), encodedName) {
 		t.Fatalf("plan shows a name that looks like a value: %s", raw)
 	}
 	for _, want := range []string{`"added":["OK_NAME"]`, `"changed":["OTHER"]`, `"removed":[]`, `"hidden":2`} {
