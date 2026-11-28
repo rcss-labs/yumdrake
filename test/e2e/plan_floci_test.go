@@ -454,6 +454,7 @@ func (s *flociStack) startRunner(id string) *flociRunner {
 		"YUMDRAKE_LOG_LEVEL":         "error",
 		"YUMDRAKE_ROLLOUT_POLL":      "1s",
 		"YUMDRAKE_ROLLOUT_TIMEOUT":   "3m",
+		"YUMDRAKE_ROLLOUT_STABLE":    "3s", // test-only; production keeps 15s
 	}
 	cfg, err := config.LoadRunner(func(k string) string { return env[k] })
 	if err != nil {

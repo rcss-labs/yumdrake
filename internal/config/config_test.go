@@ -636,10 +636,15 @@ func TestLoadRunnerRolloutDefaultsAndOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadRunner() error = %v", err)
 	}
-	if cfg.RolloutPoll != 5*time.Second || cfg.RolloutTimeout != 15*time.Minute {
-		t.Errorf("defaults: RolloutPoll=%v RolloutTimeout=%v, want 5s and 15m", cfg.RolloutPoll, cfg.RolloutTimeout)
+	if cfg.RolloutPoll != 5*time.Second || cfg.RolloutTimeout != 15*time.Minute || cfg.RolloutStable != 15*time.Second {
+		t.Errorf("defaults: RolloutPoll=%v RolloutTimeout=%v RolloutStable=%v, want 5s, 15m and 15s", cfg.RolloutPoll, cfg.RolloutTimeout, cfg.RolloutStable)
 	}
 	env := requiredEnv()
+	env["YUMDRAKE_ROLLOUT_STABLE"] = "3s"
+	cfg, err = LoadRunner(envFrom(env))
+	if err != nil || cfg.RolloutStable != 3*time.Second {
+		t.Errorf("override: RolloutStable=%v err=%v, want 3s", cfg.RolloutStable, err)
+	}
 	env["YUMDRAKE_ROLLOUT_POLL"] = "250ms"
 	env["YUMDRAKE_ROLLOUT_TIMEOUT"] = "30m"
 	cfg, err = LoadRunner(envFrom(env))
