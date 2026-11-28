@@ -141,6 +141,7 @@ environments:
 
 - A service may use only environments that exist in `environments.yaml`.
 - Two config files in one environment may not share a destination, even across services.
+- Each target belongs to one environment across the whole inventory. The same `ecs_service` ARN or the same destination under two environments, or a `source_toml_path` equal to another environment's destination, is refused. The message names both places.
 - The service's own ECS ARN account must equal the account of the environment it is listed under.
 
 ## Job files

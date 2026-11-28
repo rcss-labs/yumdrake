@@ -58,11 +58,14 @@ type ConfigItem struct {
 	NotRestored         string   `json:"not_restored,omitempty"` // restore only: why this file is left as it is; "" otherwise
 }
 
-// KeyDiff lists env variable names, never values, sorted.
+// KeyDiff lists env variable names, never values, sorted. Hidden counts the
+// names that were left out because they look like values; it is omitted when
+// zero so a manifest stored before the field existed reads and encodes alike.
 type KeyDiff struct {
 	Added   []string `json:"added"`
 	Removed []string `json:"removed"`
 	Changed []string `json:"changed"`
+	Hidden  int      `json:"hidden,omitempty"`
 }
 
 // Check is one preflight result. Status: "passed" | "failed" | "not_verified".

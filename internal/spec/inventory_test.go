@@ -199,3 +199,71 @@ func TestInventoryJSONRoundTrip(t *testing.T) {
 		t.Errorf("missing snake_case keys: %s", data)
 	}
 }
+
+// problemMentioning returns the first problem whose message holds every fragment.
+func problemMentioning(problems Problems, fragments ...string) (Problem, bool) {
+	for _, p := range problems {
+		matches := true
+		for _, fragment := range fragments {
+			matches = matches && strings.Contains(p.Message, fragment)
+		}
+		if matches {
+			return p, true
+		}
+	}
+	return Problem{}, false
+}
+
+func TestSameECSServiceUnderTwoEnvironmentsIsAProblem(t *testing.T) {
+	envs, services := validModel(t)
+	shared := "arn:aws:ecs:eu-central-1:111111111111:service/hetzner-01/shared"
+	for _, name := range []string{"hetzner-01", "dev-02"} {
+		e := services[1].Environments[name]
+		e.ECSService = shared
+		e.Line = 5
+		services[1].Environments[name] = e
+	}
+	_, problems := BuildInventory(testEnvFile, envs, services)
+	p, ok := problemMentioning(problems, shared, "used under environment", "hetzner-01", "dev-02", "services/orders.yaml:")
+	if !ok {
+		t.Fatalf("no problem naming both environments and both places; got %v", problems)
+	}
+	if p.Line == 0 {
+		t.Errorf("problem has no line: %v", p)
+	}
+}
+
+func TestSameDestinationUnderTwoEnvironmentsIsAProblem(t *testing.T) {
+	envs, services := validModel(t)
+	destination := services[0].Environments["hetzner-01"].EnvFiles[0].Destination
+	e := services[1].Environments["dev-02"]
+	e.Tomls = append(e.Tomls, Toml{Name: "clash.toml", Source: "s3://b/clash.toml", Destination: destination, Line: 9})
+	services[1].Environments["dev-02"] = e
+	_, problems := BuildInventory(testEnvFile, envs, services)
+	if _, ok := problemMentioning(problems, destination, "hetzner-01", "dev-02", "services/backend-api.yaml:"); !ok {
+		t.Fatalf("no problem naming both environments and both places; got %v", problems)
+	}
+}
+
+func TestTomlSourceFromAnotherEnvironmentsDestinationIsAProblem(t *testing.T) {
+	envs, services := validModel(t)
+	destination := services[0].Environments["hetzner-01"].EnvFiles[0].Destination
+	e := services[1].Environments["dev-02"]
+	e.Tomls = append(e.Tomls, Toml{Name: "borrowed.toml", Source: destination, Destination: "s3://dev-02-config/borrowed.toml", Line: 9})
+	services[1].Environments["dev-02"] = e
+	_, problems := BuildInventory(testEnvFile, envs, services)
+	if _, ok := problemMentioning(problems, destination, "hetzner-01", "dev-02", "source"); !ok {
+		t.Fatalf("no problem for a source that is another environment's destination; got %v", problems)
+	}
+}
+
+func TestTomlSourceFromItsOwnEnvironmentsDestinationIsAllowed(t *testing.T) {
+	envs, services := validModel(t)
+	destination := services[0].Environments["hetzner-01"].EnvFiles[0].Destination
+	e := services[0].Environments["hetzner-01"]
+	e.Tomls = append(e.Tomls, Toml{Name: "own.toml", Source: destination, Destination: "s3://hetzner-01-config/own.toml", Line: 9})
+	services[0].Environments["hetzner-01"] = e
+	if _, problems := BuildInventory(testEnvFile, envs, services); len(problems) > 0 {
+		t.Fatalf("unexpected problems: %v", problems)
+	}
+}
