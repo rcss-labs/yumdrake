@@ -267,7 +267,7 @@ Copies go to Yumdrake's artifact bucket, encrypted. The manifest's identity is a
 
 The same runner task then checks, without changing anything: that the deployment role can be assumed, each ECS service exists, each image digest exists, every config source was readable, and no freeze blocks the run. Permissions that cannot be proven without writing are reported as "not verified", not as passed.
 
-The run waits in `planned` until a person starts it, unless it was created with auto-start; a planned run nobody starts expires after 1 hour. Nothing past planning proceeds before that.
+The run waits in `planned` until the person who planned it starts it (nobody else, global admins included, so a second person cannot start and then approve someone else's run alone), unless it was created with auto-start; a planned run nobody starts expires after 1 hour. Nothing past planning proceeds before that.
 
 The user sees a diff before starting, and an approver sees the same one:
 
@@ -283,6 +283,7 @@ A failed preflight ends the run as `failed` before anything was touched.
 - Required only where the job's YAML asks for it. The YAML is protected by review in git.
 - Bound to the manifest identity. Approving a run approves exactly that manifest.
 - No locks are held while a run waits for approval.
+- The run's starter is always its requester, so "not the person who started it" means "not the person who planned it".
 
 ### 7.5 Locks and revalidation
 
@@ -381,7 +382,7 @@ Recovery: a second attempt looks for a revision tagged with this run and leg. If
 
 ### 8.3 Restore
 
-Not a step in YAML but a run Yumdrake builds itself. "Restore" on a service or on a past run creates a run whose manifest is the recorded "previous" state: the exact previous task definition and the previous config file copies. It goes through the same permission (`restore`), approval, locking and execution as any run. Config copies are kept for 30 days, so a restore of an older run puts back the task definition only and says so.
+Not a step in YAML but a run Yumdrake builds itself. "Restore" on a service or on a past run creates a run whose manifest is the recorded "previous" state: the exact previous task definition and the previous config file copies. It goes through the same permission (`restore`), approval, locking and execution as any run. A restore is authorized against the present: the `restore` permission is checked on the environment's current label and the job's current folder, and the run takes both. Whether it needs approval follows what the job's last good version requires for that label now (approval is required when the job has no good version), and it works while the job's YAML has problems. It is refused when the job is no longer registered, or the environment is gone or now points at another AWS account. What is restored (job snapshot, inventory snapshot, account, plan) still comes from the source run. Config copies are kept for 30 days, so a restore of an older run puts back the task definition only and says so.
 
 A service's first-ever Yumdrake deployment can be restored too, because resolve records what was there before.
 
@@ -422,7 +423,7 @@ Every permission, freeze, connection, job and folder change, every run request, 
 **Approvals**
 
 - A job asks for approval only where its YAML says so. There are no admin-set policies in version 1.
-- Who may approve is a permission. Nobody approves their own run unless they are a global admin.
+- Who may approve is a permission. Nobody approves their own run unless they are a global admin. Only the person who planned a run can start it, so nobody can start another person's run and then approve it.
 - A waiting run expires after `approval.expires`, default 24 hours.
 - Approve and reject happen in Yumdrake. Slack carries a link.
 
@@ -556,6 +557,8 @@ Decided on 28 November 2026:
 
 8. **Hosting details are not needed.** Terraform is delivered as an example with variables for everything site-specific.
 9. **Docker Compose** is a supported way to run Yumdrake, alongside ECS.
+
+10. **Starting a planned run**: only the person who planned it, admins included. Restores are authorized against the environment's current label and the job's current folder.
 
 Changes made while planning the implementation:
 

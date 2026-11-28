@@ -127,6 +127,13 @@ func (f *runFixture) exec(sql string, args ...any) {
 // userWith makes a user holding the given grants (action, label, environment).
 func (f *runFixture) userWith(name string, grants ...store.Grant) string {
 	f.t.Helper()
+	token, _ := f.userWithID(name, grants...)
+	return token
+}
+
+// userWithID is userWith that also returns the new user's id.
+func (f *runFixture) userWithID(name string, grants ...store.Grant) (string, int64) {
+	f.t.Helper()
 	ctx := context.Background()
 	u := f.newUser(name)
 	group, err := store.CreateGroup(ctx, f.pool, "g-"+uniqueEmail(f.t, name), false)
@@ -143,7 +150,7 @@ func (f *runFixture) userWith(name string, grants ...store.Grant) string {
 		}
 	}
 	token, _ := f.newToken(u.ID)
-	return token
+	return token, u.ID
 }
 
 func (f *runFixture) get(token, path string) (int, map[string]any) {
@@ -535,7 +542,7 @@ func TestLogEndpointFiltersPagesAndNeedsViewLogs(t *testing.T) {
 
 func TestCancelReconcileCheckAgainReleaseLocksPermissionsAndStates(t *testing.T) {
 	f := newRunFixture(t)
-	runner := f.userWith("runner", store.Grant{Action: "run"})
+	runner, runnerID := f.userWithID("runner", store.Grant{Action: "run"})
 	canceller := f.userWith("canceller", store.Grant{Action: "cancel"})
 	restorer := f.userWith("restorer", store.Grant{Action: "restore"})
 	prodRestorer := f.userWith("prodrestorer", store.Grant{Action: "restore", Label: "prod"})
@@ -567,10 +574,16 @@ func TestCancelReconcileCheckAgainReleaseLocksPermissionsAndStates(t *testing.T)
 	}
 	planned := func() (int64, int64) {
 		id := f.newRun(f.jobID, devEnvironment, "s1")
-		f.exec(`UPDATE runs SET state = 'planned' WHERE id = $1`, id)
+		// Only the person who planned a run starts it, so the runner is its requester.
+		f.exec(`UPDATE runs SET state = 'planned', requested_by = $2 WHERE id = $1`, id, runnerID)
 		return id, 0
 	}
 	fresh := func() (int64, int64) { return f.newRun(f.jobID, devEnvironment, "s1"), 0 }
+	freshByRunner := func() (int64, int64) {
+		id, _ := fresh()
+		f.exec(`UPDATE runs SET requested_by = $2 WHERE id = $1`, id, runnerID)
+		return id, 0
+	}
 	final := func() (int64, int64) {
 		id, _ := fresh()
 		f.exec(`UPDATE runs SET state = 'failed', end_reason = 'done' WHERE id = $1`, id)
@@ -589,7 +602,7 @@ func TestCancelReconcileCheckAgainReleaseLocksPermissionsAndStates(t *testing.T)
 	}{
 		{"start planned as runner", runner, planned, func(r, _ int64) string { return runPath(r, "/start") }, nil, 200, func(t *testing.T, r, _ int64) { f.wantRunState(t, r, "running") }, "run.start"},
 		{"start without run", canceller, planned, func(r, _ int64) string { return runPath(r, "/start") }, nil, 403, func(t *testing.T, r, _ int64) { f.wantRunState(t, r, "planned") }, ""},
-		{"start a run that is not planned", runner, fresh, func(r, _ int64) string { return runPath(r, "/start") }, nil, 409, nil, ""},
+		{"start a run that is not planned", runner, freshByRunner, func(r, _ int64) string { return runPath(r, "/start") }, nil, 409, nil, ""},
 		{"start unknown run", runner, func() (int64, int64) { return 999999, 0 }, func(r, _ int64) string { return runPath(r, "/start") }, nil, 404, nil, ""},
 		{"cancel as canceller", canceller, fresh, func(r, _ int64) string { return runPath(r, "/cancel") }, nil, 200, func(t *testing.T, r, _ int64) { f.wantRunState(t, r, "cancelled") }, "run.cancel"},
 		{"cancel without cancel", runner, fresh, func(r, _ int64) string { return runPath(r, "/cancel") }, nil, 403, func(t *testing.T, r, _ int64) { f.wantRunState(t, r, "resolving") }, ""},

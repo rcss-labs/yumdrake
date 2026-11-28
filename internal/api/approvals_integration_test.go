@@ -281,3 +281,33 @@ func TestRunViewShowsTheApproval(t *testing.T) {
 		t.Errorf("open approval names = %v and %v, want the requester's name and null decided_by_name", approval["requested_by_name"], approval["decided_by_name"])
 	}
 }
+
+// Only the person who planned a run starts it, so nobody can start someone
+// else's planned run and then approve it alone.
+func TestStarterCannotApproveSomeoneElsesPlannedRun(t *testing.T) {
+	f := newRunFixture(t)
+	requester := f.newUser("requester")
+	requesterToken, _ := f.newToken(requester.ID)
+	f.grant(requester.ID, "approve")
+	f.grant(requester.ID, "run")
+	otherToken := f.userWith("other",
+		store.Grant{Action: "run", Label: "prod"}, store.Grant{Action: "approve", Label: "prod"})
+
+	id := f.newRun(f.jobID, prodEnvironment, "s1")
+	f.exec(`UPDATE runs SET state = 'planned', manifest_id = 'm-1', approval_required = true, requested_by = $2 WHERE id = $1`, id, requester.ID)
+
+	if code, got := f.post(otherToken, runPath(id, "/start"), nil); code != http.StatusForbidden {
+		t.Fatalf("start of someone else's planned run = %d %v, want 403", code, got)
+	}
+	f.wantRunState(t, id, "planned")
+	// The requester starts it; the other person approves; the requester's own approval stays refused.
+	if code, got := f.post(requesterToken, runPath(id, "/start"), nil); code != http.StatusOK || got["state"] != "waiting_approval" {
+		t.Fatalf("requester start = %d %v, want 200 waiting_approval", code, got)
+	}
+	if code, _ := f.post(requesterToken, runPath(id, "/approve"), map[string]any{"manifest_id": "m-1"}); code != http.StatusForbidden {
+		t.Fatalf("requester approve = %d, want 403", code)
+	}
+	if code, got := f.post(otherToken, runPath(id, "/approve"), map[string]any{"manifest_id": "m-1"}); code != http.StatusOK || got["state"] != "queued" {
+		t.Fatalf("second person approve = %d %v, want 200 queued", code, got)
+	}
+}
