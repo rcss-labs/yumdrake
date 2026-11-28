@@ -324,7 +324,6 @@ func bringUp(ctx context.Context, cleanup *cleaner, binary string, mode stackMod
 			"YUMDRAKE_RUNNER_POLL=500ms",
 			"YUMDRAKE_ROLLOUT_POLL=1s",
 			"YUMDRAKE_ROLLOUT_TIMEOUT=3m",
-			"YUMDRAKE_ROLLOUT_STABLE=3s",
 		)
 	}
 	runnerCmd := exec.Command(runnerBinary) //nolint:gosec // the binary path is an operator-given flag

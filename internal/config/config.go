@@ -129,9 +129,7 @@ type Runner struct {
 	// RolloutPoll (YUMDRAKE_ROLLOUT_POLL, default 5s) is how often ecs-deploy
 	// checks a service's rollout. RolloutTimeout (YUMDRAKE_ROLLOUT_TIMEOUT,
 	// default 15m) is how long it waits before it reports the rollout unconfirmed.
-	// RolloutStable (YUMDRAKE_ROLLOUT_STABLE, default 15s) is how long a finished
-	// rollout must hold before it counts; tests shorten it.
-	RolloutPoll, RolloutTimeout, RolloutStable time.Duration
+	RolloutPoll, RolloutTimeout time.Duration
 }
 
 const redactedPassword = "REDACTED"
@@ -356,7 +354,6 @@ func LoadRunner(getenv func(string) string) (Runner, error) {
 	cfg.Poll = l.duration("YUMDRAKE_RUNNER_POLL", "2s")
 	cfg.RolloutPoll = l.duration("YUMDRAKE_ROLLOUT_POLL", "5s")
 	cfg.RolloutTimeout = l.duration("YUMDRAKE_ROLLOUT_TIMEOUT", "15m")
-	cfg.RolloutStable = l.duration("YUMDRAKE_ROLLOUT_STABLE", "15s")
 	if cfg.Lease > 0 && cfg.Heartbeat >= cfg.Lease {
 		l.fail("YUMDRAKE_HEARTBEAT", "must be shorter than YUMDRAKE_LEASE")
 	}

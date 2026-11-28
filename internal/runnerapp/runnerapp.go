@@ -61,7 +61,6 @@ func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner,
 		Options:        cfg.AWS,
 		PollEvery:      cfg.RolloutPoll,
 		DefaultTimeout: cfg.RolloutTimeout,
-		StableFor:      cfg.RolloutStable,
 	}))
 	return nil
 }
