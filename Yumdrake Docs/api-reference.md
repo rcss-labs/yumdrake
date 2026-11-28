@@ -1,0 +1,360 @@
+# API reference
+
+The orchestrator serves a JSON API under `/api/v1`, plus two SAML endpoints under `/saml`. The web application and the CLI use nothing else. Request and response bodies are JSON, with `snake_case` field names and RFC 3339 times in UTC.
+
+## Conventions
+
+### Signing in
+
+Every route except the ones marked "open" needs a signed-in user, either:
+
+- a **session cookie** (`yumdrake_session`, `Secure`, `HttpOnly`, `SameSite=Lax`) from `POST /api/v1/auth/login`, or from SAML sign-in. A session is idle-limited to 8 hours and lives at most 24 hours; or
+- a **token**: `Authorization: Bearer ymd_...`. See [Deploy from the CLI or a pipeline](how-to/deploy-from-the-cli-or-a-pipeline.md).
+
+Without either, the answer is `401`. A request that carries a session cookie and changes state (any method except `GET`, `HEAD` and `OPTIONS`) must come from the public URL: its `Origin` header must equal `YUMDRAKE_PUBLIC_URL` in scheme and host, or, with no `Origin`, `Sec-Fetch-Site` must be `same-origin`. A script that signs in with a password must send that `Origin`. Requests with a bearer token do not need it.
+
+### Permissions
+
+Every route names a permission. `view` is held by everyone signed in. For run routes the table says `view`, and the real check (`run`, `cancel`, `approve`, `restore`) is made against the run's label, environment and folder; a failure is `403`. Global admins pass every check. See [Manage users, groups and permissions](how-to/manage-users-groups-and-permissions.md).
+
+### Errors
+
+Every error looks like this:
+
+```json
+{"error": {"code": "forbidden", "message": "you do not have permission to do this"}}
+```
+
+| Status | `code` | Meaning |
+| --- | --- | --- |
+| 400 | `invalid` | The request is malformed or a value is not allowed. The message says which. |
+| 401 | `unauthorized` | No or bad credentials. For a SAML user's token that is too old: "Sign in again with SSO: yumdrake login". |
+| 403 | `forbidden` | Not permitted, or a cross-origin request refused. |
+| 404 | `not_found` | Unknown route or resource. |
+| 409 | `conflict` | The request clashes with the current state: a duplicate, a run in the wrong state, a changed plan, the last admin. |
+| 413 | `invalid` | The body is larger than 1 MB. |
+| 422 | `invalid` | The request is understood but cannot be carried out. For a selection that cannot be planned the body also has `error.problems`, a list of `{file, line, message}`. |
+| 429 | `too_many_requests` | Too many sign-in attempts or confirmations. `Retry-After` says how many seconds to wait. |
+| 500 | `internal` | A failure on the server. The detail is in the orchestrator's log. |
+| 503 | `unavailable` | A dependency such as Valkey or AWS is not available. |
+
+Request bodies are limited to 1 MB, must be exactly one JSON object, and unknown fields are rejected. Paths, query strings and text fields that contain control characters are refused with `400`.
+
+No response contains a token, a private key, a password or ciphertext, except the one-time `plaintext` of a new token.
+
+## Sign-in
+
+| Method and path | Permission | Does |
+| --- | --- | --- |
+| `GET /api/v1/auth/methods` | open | Which sign-in methods are on: `{"password": true, "saml": false}`. |
+| `POST /api/v1/auth/login` | open | Password sign-in. |
+| `POST /api/v1/auth/logout` | `view` | Ends the session, or revokes the calling token (and only that one). `204`. |
+| `GET /api/v1/me` | `view` | The signed-in user. |
+| `GET /api/v1/auth/saml/start` | open | Starts SAML sign-in and redirects to the identity provider. Optional `next` is a same-site path. |
+| `GET /saml/metadata` | open | The service-provider metadata XML. |
+| `POST /saml/acs` | open | Receives the identity provider's response. |
+| `POST /api/v1/cli/login` | open | Starts a device sign-in for the CLI. |
+| `POST /api/v1/cli/login/token` | open | The CLI polls for the token. |
+| `POST /api/v1/cli/login/confirm` | `view` | A signed-in browser user confirms a code. Session only. |
+
+The open routes that need no sign-in should be rate limited at your proxy.
+
+### POST /api/v1/auth/login
+
+Request: `{"email": "admin@example.com", "password": "..."}`. Email is matched ignoring case and spaces. Only `local` and `service` users can use a password.
+
+Response `200`: the user, as for `GET /api/v1/me`, and the cookie. Errors: `401` "invalid email or password" (the same for an unknown email, a wrong password and a disabled user); `429` after 5 failed attempts for one email within 15 minutes, with `Retry-After`; `503` when Valkey is unavailable or too many password checks are running at once.
+
+### GET /api/v1/me
+
+```json
+{"id": 1, "email": "admin@example.com", "name": "Admin", "admin": true,
+ "grants": [{"action": "run", "label": "dev", "environment": "", "folder_id": 0}]}
+```
+
+### Device sign-in
+
+`POST /api/v1/cli/login` returns `{"device_code", "user_code", "verify_url", "interval", "expires_in"}`. `verify_url` is `<public URL>/cli/confirm?code=<user_code>`; `user_code` is 8 letters and digits; both expire after 600 seconds.
+
+A signed-in browser user confirms with `POST /api/v1/cli/login/confirm` and `{"user_code": "ABCD-EFGH"}` (any letter case; spaces and hyphens are ignored). `204`. At most 10 attempts per 10 minutes per session; more are `429`.
+
+The CLI polls `POST /api/v1/cli/login/token` with `{"device_code": "..."}`, no faster than every `interval` seconds (`429` otherwise). While waiting: `{"status": "pending", "interval": 5}`. When confirmed, once: `{"status": "complete", "token": "ymd_...", "token_id": 7, "expires_at": "..."}`. An unknown or expired code is `400` with `error.code` `expired_token`.
+
+## Tokens
+
+| Method and path | Permission | Does |
+| --- | --- | --- |
+| `GET /api/v1/tokens` | `view` | Your own tokens: `{"tokens": [{"id", "name", "created_at", "last_used_at", "expires_at"}]}`. Revoked tokens are not listed. |
+| `POST /api/v1/tokens` | `view`, session only | Creates a token. |
+| `DELETE /api/v1/tokens/{id}` | `view` | Revokes one of your tokens. `204`. |
+| `POST /api/v1/admin/users/{id}/tokens` | `manage_access` | Mints a token for a `service` user. |
+
+`POST /api/v1/tokens` takes `{"name": "ci", "ttl_days": 90}`. The name is required and at most 100 characters. `ttl_days` is 0 (the default, 90 days) to 365. `201`, with the token fields and `"plaintext": "ymd_..."`, which is shown only here. A request made with a token answers `403` "Sign in with your browser to manage tokens". A token may revoke only itself.
+
+`POST /api/v1/admin/users/{id}/tokens` has the same body and answer, from a browser session. It answers `422` unless the user is an enabled `service` user. It is audited with the token's id and name, never its value.
+
+## Inventory, folders and jobs
+
+| Method and path | Permission | Does |
+| --- | --- | --- |
+| `GET /api/v1/inventory` | `view` | The active inventory and the state of its sync. |
+| `GET /api/v1/inventory/services/{name}` | `view` | One parsed service, with the commit it came from. |
+| `POST /api/v1/inventory/sync` | `manage_connections` | Reads the inventory now. Answers like `GET /api/v1/inventory`. |
+| `GET /api/v1/admin/inventory-source` | `manage_connections` | `{"repo", "branch", "path"}`; empty strings when unset. |
+| `PUT /api/v1/admin/inventory-source` | `manage_connections` | Sets the source and reads it once. Body as above; `repo` is `owner/name`, `branch` is required. |
+| `GET /api/v1/folders` | `view` | `{"folders": [{"id", "name"}]}`. |
+| `POST /api/v1/folders` | `manage_jobs` | `{"name": "Platform"}`, up to 100 characters. `201`. `409` if the name exists. |
+| `GET /api/v1/jobs` | `view` | `{"jobs": [...]}`, one summary per registered job source. |
+| `POST /api/v1/jobs` | `manage_jobs` | Registers a job file and reads it once. `201` with the job detail. |
+| `GET /api/v1/jobs/{id}` | `view` | The job detail. |
+| `PATCH /api/v1/jobs/{id}` | `manage_jobs` | Moves the job: `{"folder_id": 2}`. |
+| `POST /api/v1/jobs/{id}/sync` | `manage_jobs` | Reads that job now. |
+| `GET /api/v1/jobs/{id}/versions` | `view` | The image versions each service can be deployed at. |
+| `GET /api/v1/services/{name}` | `view` | A service page: what runs where, recent deployments and config changes. |
+| `GET /api/v1/versions/running` | `view` | The version of every service in every environment. |
+
+`GET /api/v1/inventory`:
+
+```json
+{"commit": "9f2c...", "activated_at": "2026-11-28T10:00:00Z", "checked_at": "2026-11-28T10:05:00Z",
+ "sync_error": "", "sync_error_at": null,
+ "rejected": {"commit": "a1b2...", "problems": [{"file": "services/orders.yaml", "line": 7, "message": "..."}]},
+ "environments": [{"name": "dev-02", "label": "dev", "aws_account": "222222222222"}],
+ "services": [{"name": "orders", "environments": ["dev-02", "prod-01"]}]}
+```
+
+`rejected` is null unless a newer commit was refused.
+
+`POST /api/v1/jobs` takes `{"folder_id": 1, "repo": "example-org/deploy-config", "branch": "main", "path": "jobs/deploy-backend.yaml"}`; `folder_id` and `path` are required. `409` if that file is already registered.
+
+A job summary has `id`, `job_id`, `title`, `folder_id`, `folder`, `repo`, `branch`, `path`, `runnable`, `commit`, `synced_at`, `checked_at`, `problem_count`, `sync_error`, `sync_error_at`, `services` and `approval_labels`. The detail adds `definition` (the last good parsed job, or null), `source` (its YAML), `problems` and `problems_commit`.
+
+`GET /api/v1/jobs/{id}/versions?environment=dev-02` (the parameter is required) answers:
+
+```json
+{"groups": {"backends": {"common": ["1.4.2", "1.4.1"],
+  "services": {"backend-api": [{"tag": "1.4.2", "digest": "sha256:...", "pushed_at": "..."}]},
+  "unavailable": {"orders": "not in this environment"}}}}
+```
+
+Errors: `400` for a missing or unknown environment, `409` when the job or the inventory has no valid definition yet, `503` when version lists are not available.
+
+`GET /api/v1/versions/running` answers `{"environments": [...], "rows": [{"service", "cells": [{"state", "version", "task_definition", "by_yumdrake", "run_id", "last_deploy_failed"}]}]}`, where `state` is `ok`, `absent` or `error`. `?refresh=1` reads AWS again instead of the cache and needs `manage_connections`.
+
+## Runs
+
+| Method and path | Permission | Does |
+| --- | --- | --- |
+| `POST /api/v1/jobs/{id}/runs` | `run` on the target | Plans a run. `201` with the run. |
+| `GET /api/v1/runs` | `view` | Lists runs. |
+| `GET /api/v1/runs/{id}` | `view` | The run detail. |
+| `GET /api/v1/runs/{id}/plan` | `view` | The plan. `404` until the run has one. |
+| `GET /api/v1/runs/{id}/log` | `view_logs` on the target | The stored log, paged. |
+| `GET /api/v1/runs/{id}/events` | `view` | A live stream (Server-Sent Events). Log events need `view_logs`. |
+| `POST /api/v1/runs/{id}/start` | `run` (`restore` for a restore run) | Starts a planned run. |
+| `POST /api/v1/runs/{id}/cancel` | `cancel` | Cancels a run that is not final. |
+| `POST /api/v1/runs/{id}/restore` | `restore` | Plans a restore of the run. `201`. |
+| `POST /api/v1/runs/{id}/rerun-failed` | `run` | Plans a run of what failed. `201`. |
+| `GET /api/v1/approvals` | `view` | Runs waiting for approval. |
+| `POST /api/v1/runs/{id}/approve` | `approve` | Approves the plan. |
+| `POST /api/v1/runs/{id}/reject` | `approve` | Rejects it. |
+| `POST /api/v1/runs/{id}/legs/{leg}/reconcile` | `restore` | Records the real outcome of an unknown leg. |
+| `POST /api/v1/runs/{id}/legs/{leg}/check-again` | `restore` | Asks a runner to look again at an unknown leg. |
+| `POST /api/v1/admin/runs/{id}/release-locks` | `manage_access`, and global admin | Frees the locks of a run in `needs_reconciliation`; the run fails. |
+| `GET /api/v1/queue` | `view` | The queue and the runners. |
+| `GET /api/v1/analytics/overview` | `view` | The overview page's numbers. |
+
+### POST /api/v1/jobs/{id}/runs
+
+```json
+{"environment": "dev-02",
+ "selection": {"backends": {"version": "1.4.2", "services": {"backend-api": ""}}},
+ "start": false}
+```
+
+`selection` maps a group id to `{"version": ..., "services": {...}}`. `services` lists the selected services; each value is a version override, and `""` means the group's `version`. A service that is not listed is not deployed. With `"start": true` the run starts as soon as its plan is ready.
+
+Errors: `403` without `run` for that environment's label, environment and folder; `404` for an unknown job; `409` when the job has problems or was never read, no inventory is active, or an account is not connected; `422` with `error.problems` when the selection names an unknown group, service or environment, or one the job's labels do not allow.
+
+### The run
+
+Every run action answers with the run detail:
+
+```json
+{"id": 14, "kind": "deploy", "job_source_id": 3, "job_id": "deploy-backend", "job_name": "Backend and microservices",
+ "environment": "dev-02", "label": "dev", "state": "running", "wait_reason": "", "end_reason": "",
+ "manifest_id": "...", "requested_by": 2, "requested_by_name": "Dana", "via": "web", "restore_of": null,
+ "created_at": "...", "state_changed_at": "...", "started_at": "...", "finished_at": null,
+ "aws_account": "222222222222", "folder_id": 1, "inventory_commit": "...", "job_commit": "...",
+ "approval_required": false, "auto_start": false, "approval": null,
+ "steps": [{"id": 1, "name": "roll-backends", "use": "ecs-deploy", "group": "backends", "position": 1, "max_parallel": 2}],
+ "cancel_requested": false,
+ "legs": [{"id": 101, "step_id": 1, "step": "roll-backends", "kind": "step", "service": "backend-api", "version": "1.4.2",
+           "state": "running", "attempt": 1, "cancel_requested": false, "failure_short": "", "failure_detail": "",
+           "queued_at": "...", "started_at": "...", "finished_at": null}],
+ "locks": ["arn:aws:ecs:eu-central-1:222222222222:service/dev-02/backend-api"],
+ "summary": {"counts": {"pending": 0, "queued": 0, "claimed": 0, "running": 1, "succeeded": 1, "failed": 0, "skipped": 0, "cancelled": 0, "unknown": 0},
+             "failures": []}}
+```
+
+Each entry of `summary.failures` (legs that are `failed` or `unknown`) is `{"leg_id", "service", "step", "kind", "state", "short", "detail"}`.
+
+`kind` is `deploy` or `restore`. `via` is `web` for a session and `cli` for a token. `state` and `wait_reason` are described in [Concepts](concepts.md#runs-and-their-states). A final run has `end_reason`, a waiting run has `wait_reason`, never both. `approval` is the open or latest approval, or null.
+
+The actions answer `409` when the run is in the wrong state ("it is planned"), `403` when you lack the permission, and `404` for an unknown run or leg.
+
+### GET /api/v1/runs
+
+Query parameters, all optional: `job` (a job source id), `environment`, `state` (repeatable; any state of the run), `q` (text), `before` (a run id, for paging), `limit` (default 50, at most 100).
+
+```json
+{"runs": [{"id": 14, "kind": "deploy", "state": "succeeded", "...": "...",
+           "services": [{"service": "backend-api", "version": "1.4.2", "state": "succeeded"}],
+           "summary": {"counts": {}, "failures": []}}],
+ "next_before": 9}
+```
+
+`next_before` is the id to pass as `before` for the next page, or null.
+
+### GET /api/v1/runs/{id}/plan
+
+```json
+{"id": "...", "run_id": 14, "environment": "dev-02", "label": "dev", "aws_account": "222222222222",
+ "inventory_commit": "...", "job_commit": "...", "restore_of": null,
+ "services": [{"name": "backend-api", "group": "backends", "version": "1.4.2", "image_digest": "sha256:...",
+   "ecs_service": "arn:...", "ecr_repository": "...", "previous_task_definition": "backend-api:41", "previous_version": "1.4.1",
+   "config": [{"kind": "env", "name": "backend-api.env", "source": "...", "destination": "s3://...",
+     "branch": "v1.4.2", "commit": "...", "fallback": false, "sha256": "...", "size": 412,
+     "previous_exists": true, "previous_sha256": "...", "change": "changed",
+     "keys": {"added": ["NEW_FLAG"], "removed": [], "changed": ["LOG_LEVEL"]}}]}],
+ "checks": [{"name": "image exists", "service": "backend-api", "status": "passed", "detail": ""}]}
+```
+
+A restore's plan also has `restore_of`, each service's `target_task_definition`, and `not_restored` on a config item it leaves alone. Env file values never appear.
+
+### GET /api/v1/runs/{id}/log
+
+Query: `step` (a step name of the run), `service`, `level` (`info`, `ok`, `warn`, `error`), `q` (text), `after` (the `next` of the last page), `limit` (default 200, at most 1000). Needs `view_logs`.
+
+```json
+{"lines": [{"leg_id": 101, "seq": 3, "at": "...", "level": "info", "text": "..."}],
+ "next": "cursor", "gaps": [{"leg_id": 101, "from_seq": 10, "to_seq": 14}]}
+```
+
+`gaps` lists lines that were lost. `400` for an unknown level or step, or a cursor this log did not produce.
+
+### GET /api/v1/runs/{id}/events
+
+A `text/event-stream`. The first event is `state`. Then `log` events (the SSE `id` is the cursor after the batch; a reconnect with `Last-Event-ID`, or `?after=`, continues with no repeated or lost line), further `state` events as the run changes, and a final `end` event once the run is final and its last lines were sent. Idle streams send a comment line every 15 seconds. A client without `view_logs` gets `state` events only. The `state` body has the run's state, reasons, times, `legs`, `locks`, `summary` and `cancel_requested`.
+
+### Approvals
+
+`GET /api/v1/approvals` answers `{"approvals": [{"run_id", "job_id", "job_name", "job_source_id", "environment", "label", "versions", "manifest_id", "requested_by", "requested_by_name", "requested_at", "expires_at", "can_approve", "reason"}]}`, oldest request first. `reason` says why you cannot decide ("You started this run.").
+
+`POST .../approve` takes `{"manifest_id": "...", "comment": "..."}`. `manifest_id` is required: it names the plan the approver saw. `POST .../reject` takes `{"comment": "..."}`. Errors: `409` "The plan changed. Reload and review it again."; `409` "This run was already decided."; `409` "The approval expired before the decision. The run has been expired."; `403` if you lack `approve` or you started the run and are not an admin.
+
+### Restore, re-run and legs
+
+`POST .../restore` takes an optional body `{"services": ["billing"]}`; none means every service the run changed. `POST .../rerun-failed` takes no body. `POST .../reconcile` takes `{"outcome": "succeeded"}` or `{"outcome": "failed"}`; anything else is `400`. `check-again` and `release-locks` take no body.
+
+### GET /api/v1/queue
+
+```json
+{"runs": [{"id": 15, "job_id": "...", "job_name": "...", "environment": "...", "label": "...", "state": "queued",
+           "wait_reason": "...", "blocked_by_run_id": 14, "waiting_since": "...", "waited_seconds": 42,
+           "legs_running": 0, "legs_queued": 0}],
+ "locks": [{"resource": "arn:...", "run_id": 14, "acquired_at": "..."}],
+ "runners": [{"id": "runner-1", "version": "v1.0.0", "concurrency": 8, "busy": 2, "started_at": "...", "last_seen_at": "..."}],
+ "free_slots": 14, "queued_legs": 3, "oldest_queued_at": "...", "runner_gone_after_seconds": 120}
+```
+
+### GET /api/v1/analytics/overview
+
+Query: `days` (7, 14 or 30; default 14) and `label` (a label that exists in the inventory). Answers `from`, `to`, `runs`, `success_rate`, `median_duration_seconds` and their `prev_` values, `waiting_approval`, `oldest_waiting`, `days` (per-day counts), `top_failing`, `attention` and `environments`.
+
+## Administration
+
+### Connections
+
+| Method and path | Permission | Does |
+| --- | --- | --- |
+| `GET /api/v1/admin/github-connections` | `manage_connections` | `{"connections": [{"id", "owner", "method", "app_id", "installation_id", "created_at"}]}`. |
+| `POST /api/v1/admin/github-connections` | `manage_connections` | Creates a connection. `201`. |
+| `GET /api/v1/admin/aws-accounts` | `manage_connections` | `{"accounts": [...]}`. |
+| `POST /api/v1/admin/aws-accounts` | `manage_connections` | Connects an account. `201`. |
+| `POST /api/v1/admin/aws-accounts/{id}/test` | `manage_connections` | Tests the credentials. |
+| `GET /api/v1/admin/slack` | `manage_connections` | `{"token_set", "set_at", "set_by_name", "token_invalid", "token_invalid_since"}`. |
+| `PUT /api/v1/admin/slack` | `manage_connections` | Stores the bot token: `{"token": "xoxb-..."}`. |
+| `POST /api/v1/admin/slack/test` | `manage_connections` | `{"channel": "#deployments"}` posts a test message. Answers `{"ok": true, "code": ""}` or `{"ok": false, "code": "not_in_channel"}`. `409` when no token is stored. |
+| `GET /api/v1/system/health` | `manage_connections` | The System health data. |
+
+A GitHub connection takes `{"owner": "example-org", "method": "token", "token": "..."}` or `{"owner": ..., "method": "app", "app_id": 1, "installation_id": 2, "private_key": "-----BEGIN ..."}`. The owner is stored in lower case (letters, digits and `-`, at most 39). `400` for fields that do not fit the method; `409` if the owner already has a connection.
+
+An AWS account takes:
+
+```json
+{"name": "staging", "account_id": "444444444444",
+ "discovery": {"method": "role", "role_arn": "arn:aws:iam::444444444444:role/yumdrake-discovery", "external_id": "..."},
+ "deploy": {"method": "key", "access_key_id": "AKIA...", "secret_access_key": "..."}}
+```
+
+`method` is `role` (`role_arn`, optional `external_id`) or `key` (`access_key_id`, `secret_access_key`). Mixing the fields is `400`. A role in another account than `account_id` is `422` with `error.problems`. `409` for a name or account that exists. Responses show `role_arn`, `external_id` and only the last 4 characters of an access key id (`access_key_id_last4`), plus `environments` (the environments that use the account) and `created_at`.
+
+The test answers `{"ok": true, "error_code": "", "message": "...", "discovery": {"ok", "error_code", "message"}, "deploy": {...}}`.
+
+### Single sign-on
+
+| Method and path | Permission | Does |
+| --- | --- | --- |
+| `GET /api/v1/admin/sso` | `manage_access` | The settings. |
+| `PUT /api/v1/admin/sso` | `manage_access` and global admin | Changes them. |
+| `POST /api/v1/admin/sso/test` | `manage_access` | Checks the stored metadata: `{"ok": true, "message": "identity provider ... signs in at ..."}`. |
+
+The settings are `{"enabled", "idp_metadata_xml", "entity_id", "entity_id_default", "groups_attribute", "email_attribute", "name_attribute", "metadata_url", "acs_url"}`. `PUT` takes the editable ones; an empty `idp_metadata_xml` keeps the stored metadata, and the read-only fields are accepted and ignored so a view can be sent back as it was read. Text fields are at most the allowed length; with `enabled` true the metadata must have a signing certificate and a sign-on endpoint. A non-admin gets `403`.
+
+### Users, groups, grants and mappings
+
+All need `manage_access`.
+
+| Method and path | Does |
+| --- | --- |
+| `GET /api/v1/admin/users` | `{"users": [{"id", "email", "name", "source", "disabled", "last_sign_in_at", "created_at", "groups": [{"id", "name", "source"}]}]}`. `source` is `local`, `service` or `saml`; a group's `source` is `manual` or `idp`. |
+| `POST /api/v1/admin/users` | Creates a user: `{"email", "name", "source": "local"\|"service", "password"}`. The password is at least 12 characters. `201`. |
+| `PATCH /api/v1/admin/users/{id}` | `{"disabled": true}` and/or `{"group_ids": [1, 2]}` (the manual memberships). Disabling ends the sessions and revokes the tokens. |
+| `GET /api/v1/admin/groups` | `{"groups": [{"id", "name", "admin", "member_count"}]}`. |
+| `POST /api/v1/admin/groups` | `{"name": "Deployers", "admin": false}`. `201`. |
+| `PATCH /api/v1/admin/groups/{id}` | `{"admin": true}`. |
+| `GET /api/v1/admin/idp-mappings` | `{"mappings": [{"idp_group", "group_id"}]}`. |
+| `GET /api/v1/admin/idp-mappings/{idpGroup}` | One mapping, or `404`. |
+| `PUT /api/v1/admin/idp-mappings/{idpGroup}` | `{"group_id": 3}`. The identity-provider group name is at most 255 characters. |
+| `DELETE /api/v1/admin/idp-mappings/{idpGroup}` | Removes it. `204`. |
+| `GET /api/v1/admin/grants` | `{"grants": [{"id", "group_id", "action", "label", "environment", "folder_id"}]}`. |
+| `POST /api/v1/admin/grants` | A grant in that shape, without `id`. `201`. |
+| `DELETE /api/v1/admin/grants/{id}` | `204`. |
+| `GET /api/v1/admin/audit` | The audit log. |
+
+A grant's `action` is one of `view_logs`, `run`, `cancel`, `approve`, `restore`, `manage_jobs`, `manage_connections`, `manage_access`, `view_audit`. `label` is `dev`, `preprod` or `prod`; give a label or an environment, not both; the last four actions cannot be limited at all. `folder_id` 0 means any folder.
+
+Errors for these routes: `403` when a non-admin touches administrator power, or a grant wider than their own, or a grant of `manage_access`, `manage_connections` or `view_audit`; `409` "at least one enabled user must stay in an admin group", or when the thing already exists; `400` "the request names a group or folder that does not exist".
+
+`GET /api/v1/admin/audit` (needs `view_audit`) takes `before` (an entry id) and `limit` (default 50, at most 200), newest first:
+
+```json
+{"entries": [{"id": 90, "at": "...", "actor_id": 1, "actor": "admin@example.com", "action": "run.create",
+              "target_type": "run", "target_id": "14", "detail": {"environment": "dev-02"}}],
+ "next_before": 41}
+```
+
+### Freezes
+
+| Method and path | Permission | Does |
+| --- | --- | --- |
+| `GET /api/v1/freezes` | `view` | `{"active": [...], "ended": [...]}`. Ended freezes are those from the last 30 days, at most 50. |
+| `POST /api/v1/admin/freezes` | `manage_access` | Creates a freeze. `201`. |
+| `DELETE /api/v1/admin/freezes/{id}` | `manage_access` | Lifts it. `204`. |
+
+Create takes `{"label": "prod", "reason": "Release week", "expires_at": "2026-12-05T09:00:00Z"}`, or `"environment": "prod-01"` instead of `label`. Give exactly one of the two. `reason` is required and at most 300 characters; `expires_at` must be in the future and at most 30 days away. A freeze is `{"id", "label", "environment", "reason", "created_by", "created_by_name", "created_at", "expires_at", "ended_at", "ended_by_name", "active"}`.
+
+## Health and system endpoints
+
+The orchestrator also serves, on its HTTP port, `GET /healthz` (always `200` `{"status":"ok"}`) and `GET /readyz`. See [Operations](operations.md#health-endpoints).

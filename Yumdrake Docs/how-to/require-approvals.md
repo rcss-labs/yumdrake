@@ -1,0 +1,41 @@
+# Require approvals
+
+Approvals make a second person look at the plan before a run changes an environment. You decide per job and per label.
+
+## 1. Say which labels need approval
+
+In the job file, list the labels in `approval.when.labels`. Every label there must also be in `environment.labels`.
+
+```yaml
+environment:
+  labels: [dev, preprod, prod]
+
+approval:
+  when:
+    labels: [prod]
+  expires: 24h
+```
+
+`expires` is how long an approver has once the run asks. It defaults to 24 hours. See the [YAML reference](../yaml-reference.md#job-files).
+
+## 2. Give some people `approve`
+
+Create a group, for example "Production approvers", and give it the `approve` action, limited to label `prod` (and, if you like, to a folder). Add the people. See [Manage users, groups and permissions](manage-users-groups-and-permissions.md).
+
+## What happens
+
+1. A person plans a run in a `prod` environment and starts it. The run goes to `waiting_approval` and holds no locks. If Slack is set up, the channel is told.
+2. An approver opens **Approvals**, or the run, reads the plan and selects **Approve** or **Reject**, with an optional comment. From a terminal: `yumdrake approvals list`, then `yumdrake approvals approve RUN`.
+3. On approval the run is queued and goes on as any run. On rejection it ends `rejected`.
+4. If nobody decides in time, the run ends `expired`.
+
+## Rules to know
+
+- **Two people.** The approver cannot be the person who started the run. A global admin can approve their own run.
+- **Scope.** The approver needs `approve` for the run's label, environment and folder. The Approvals page shows why you cannot approve a run ("You started this run." or "You do not have approve permission in prod.").
+- **The plan you saw.** Approving names the plan the approver was shown. If the run was planned again since, the server refuses with "The plan changed. Reload and review it again."
+- **Late decisions.** A decision after the window expires the run instead.
+- **Restores follow the same rule.** A restore of a `prod` run needs approval too if the job requires it for that label.
+- **Cancelling** a run that waits for approval withdraws the approval.
+
+Approvals are in the audit log (`run.approve`, `run.reject`, `run.expire`).
