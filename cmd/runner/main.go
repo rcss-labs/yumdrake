@@ -116,7 +116,10 @@ func serve(ctx context.Context, getenv func(string) string, stdout, stderr io.Wr
 		},
 		Prepare: func(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error {
 			log.Info("waiting for schema", "want_version", db.LatestVersion())
-			return db.WaitSchema(ctx, pool, cfg.StartupTimeout)
+			if err := db.WaitSchema(ctx, pool, cfg.StartupTimeout); err != nil {
+				return err
+			}
+			return app.RequireServiceRole(ctx, log, pool, cfg.Env, "runner")
 		},
 	}, stdout)
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -46,6 +47,23 @@ func (e *Engine) checkQueuedRun(ctx context.Context, tx pgx.Tx, view *View) erro
 		return err
 	}
 	view.Frozen = store.FrozenReason(run, active)
+	return nil
+}
+
+// attachFreezes gives each resolve leg the freezes in force, so the runner shows
+// them as a preflight check without reading the freezes table. The check that
+// moves a run from queued to running still reads them itself.
+func (e *Engine) attachFreezes(ctx context.Context, tx pgx.Tx, legs []store.Leg, now time.Time) error {
+	active, err := store.ActiveFreezes(ctx, tx, now)
+	if err != nil {
+		return err
+	}
+	input := store.FreezesInput(active)
+	for i := range legs {
+		if legs[i].Kind == "resolve" {
+			legs[i].Input = input
+		}
+	}
 	return nil
 }
 

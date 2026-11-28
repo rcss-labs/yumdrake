@@ -258,6 +258,8 @@ func bringUp(ctx context.Context, cleanup *cleaner, binary string, mode stackMod
 		"YUMDRAKE_VALKEY_ADDR="+valkeyAddr,
 		"YUMDRAKE_HTTP_ADDR="+httpAddr,
 		"YUMDRAKE_HEALTH_ADDR="+healthAddr,
+		// The test database user owns the schema, which only dev accepts.
+		"YUMDRAKE_ENV=dev",
 		"YUMDRAKE_PUBLIC_URL="+base,
 		"YUMDRAKE_LOCAL_SECRET_KEY="+localSecretKey,
 		"YUMDRAKE_VALKEY_KEY_PREFIX=webe2e-"+keySuffix+":",

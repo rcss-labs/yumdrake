@@ -34,6 +34,10 @@ type Leg struct {
 	QueuedAt        *time.Time
 	StartedAt       *time.Time
 	FinishedAt      *time.Time
+	// Input is what the orchestrator hands the runner for this leg (JSON; see
+	// FreezesInput), so the runner needs no access to the tables it comes from.
+	// Nil means nothing.
+	Input []byte
 }
 
 // Op is one external change a leg makes, recorded before and after it is made.
@@ -49,13 +53,13 @@ type Op struct {
 
 const legColumns = `id, run_id, step_id, kind, service, version, state, attempt, generation, lease_expiries, runner_id,
 	lease_until, cancel_requested, resume, result, failure_short, failure_detail,
-	queued_at, started_at, finished_at`
+	queued_at, started_at, finished_at, input`
 
 func scanLeg(r rowScanner) (Leg, error) {
 	var l Leg
 	err := r.Scan(&l.ID, &l.RunID, &l.StepID, &l.Kind, &l.Service, &l.Version, &l.State, &l.Attempt,
 		&l.Generation, &l.LeaseExpiries, &l.RunnerID, &l.LeaseUntil, &l.CancelRequested, &l.Resume, &l.Result,
-		&l.FailureShort, &l.FailureDetail, &l.QueuedAt, &l.StartedAt, &l.FinishedAt)
+		&l.FailureShort, &l.FailureDetail, &l.QueuedAt, &l.StartedAt, &l.FinishedAt, &l.Input)
 	return l, err
 }
 
@@ -68,12 +72,12 @@ func InsertLeg(ctx context.Context, tx DBTX, l Leg) (Leg, error) {
 	got, err := scanLeg(tx.QueryRow(ctx,
 		`INSERT INTO legs (run_id, step_id, kind, service, version, state, attempt, generation, runner_id,
 			lease_until, cancel_requested, resume, result, failure_short, failure_detail,
-			queued_at, started_at, finished_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+			queued_at, started_at, finished_at, input)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
 		 RETURNING `+legColumns,
 		l.RunID, l.StepID, l.Kind, l.Service, l.Version, l.State, l.Attempt, l.Generation, l.RunnerID,
 		dbTimePtr(l.LeaseUntil), l.CancelRequested, l.Resume, l.Result, l.FailureShort, l.FailureDetail,
-		dbTimePtr(l.QueuedAt), dbTimePtr(l.StartedAt), dbTimePtr(l.FinishedAt)))
+		dbTimePtr(l.QueuedAt), dbTimePtr(l.StartedAt), dbTimePtr(l.FinishedAt), l.Input))
 	if err != nil {
 		return Leg{}, fmt.Errorf("insert leg: %w", mapError(err))
 	}

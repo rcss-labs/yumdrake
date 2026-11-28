@@ -159,6 +159,9 @@ func (e *Engine) CreateRestore(ctx context.Context, p auth.Principal, sourceRunI
 
 	var created store.Run
 	err = e.inTx(ctx, 0, func(tx pgx.Tx, o *outcome) error {
+		if err = e.attachFreezes(ctx, tx, legs, now); err != nil {
+			return fmt.Errorf("restore run %d: %w", sourceRunID, err)
+		}
 		created, err = store.InsertRun(ctx, tx, run, steps, legs)
 		if err != nil {
 			return fmt.Errorf("restore run %d: %w", sourceRunID, err)

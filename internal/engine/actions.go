@@ -89,6 +89,9 @@ func (e *Engine) create(ctx context.Context, p auth.Principal, jobSourceID int64
 
 	var created store.Run
 	err = e.inTx(ctx, 0, func(tx pgx.Tx, o *outcome) error {
+		if err = e.attachFreezes(ctx, tx, legs, now); err != nil {
+			return fmt.Errorf("create run: %w", err)
+		}
 		created, err = store.InsertRun(ctx, tx, run, built.Steps, legs)
 		if err != nil {
 			return fmt.Errorf("create run: %w", err)

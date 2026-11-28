@@ -178,6 +178,8 @@ umask 077
 	echo "YUMDRAKE_HTTPS_PORT=$tls_port"
 	echo "YUMDRAKE_HTTP_REDIRECT_PORT=$redirect_port"
 	echo "YUMDRAKE_DATABASE_PASSWORD=$(openssl rand -hex 16)"
+	echo "YUMDRAKE_ORCHESTRATOR_DATABASE_PASSWORD=$(openssl rand -hex 16)"
+	echo "YUMDRAKE_RUNNER_DATABASE_PASSWORD=$(openssl rand -hex 16)"
 	echo "YUMDRAKE_VALKEY_PASSWORD=$(openssl rand -hex 16)"
 	echo "YUMDRAKE_LOCAL_SECRET_KEY=$(openssl rand -base64 32)"
 	echo "YUMDRAKE_RUNNER_REPLICAS=2"

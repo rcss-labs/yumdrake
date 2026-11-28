@@ -14,7 +14,7 @@ Set these identically on the orchestrator and on every runner, except where a ro
 
 | Variable | Default | Required | Meaning |
 | --- | --- | --- | --- |
-| `YUMDRAKE_DATABASE_URL` | none | Yes | PostgreSQL URL. Must use `postgres://` or `postgresql://` and include a host. The password may be in the URL or in `PGPASSWORD`. |
+| `YUMDRAKE_DATABASE_URL` | none | Yes | PostgreSQL URL. Must use `postgres://` or `postgresql://` and include a host. The password may be in the URL or in `PGPASSWORD`. Outside development the orchestrator connects as the `yumdrake_orchestrator` role and the runner as `yumdrake_runner`, each with its own password; a connection as the database owner or a superuser is refused. See [Database roles](operations.md#database-roles). |
 | `PGPASSWORD` | none | No | Read by the PostgreSQL driver when the URL has no password. A value that is still a `<placeholder>` from `.env.example` is refused. |
 | `YUMDRAKE_VALKEY_ADDR` | none | Yes | Valkey as `host:port`, port 1 to 65535. |
 | `YUMDRAKE_VALKEY_USERNAME` | empty | No | Valkey ACL user to sign in as. Empty uses the default user. It needs `YUMDRAKE_VALKEY_PASSWORD`. Give the orchestrator and the runner each their own user; see [Valkey users](operations.md#valkey-users). |
@@ -47,6 +47,10 @@ In `kms` mode the same data is encrypted by `YUMDRAKE_KMS_KEY_ID` using the defa
 | `YUMDRAKE_HTTP_ADDR` | `:8080` | No | Where the orchestrator listens. `host:port`. Also read by `healthcheck`. |
 | `YUMDRAKE_MIGRATE_ON_START` | `true` | No | Apply database migrations when starting. |
 | `YUMDRAKE_MIGRATE_TIMEOUT` | `10m` | No | Bounds the migration, separately from `YUMDRAKE_STARTUP_TIMEOUT`. |
+| `YUMDRAKE_MIGRATE_DATABASE_URL` | none | No | A PostgreSQL URL for the database owner, used only to apply migrations (at start-up and by `yumdrake-orchestrator migrate`). Empty means `YUMDRAKE_DATABASE_URL` is used, which works only in development. See [Database roles](operations.md#database-roles). |
+| `YUMDRAKE_MIGRATE_DATABASE_PASSWORD` | none | No | The password for `YUMDRAKE_MIGRATE_DATABASE_URL`. |
+| `YUMDRAKE_ORCHESTRATOR_DATABASE_PASSWORD` | none | No | Read only by `yumdrake-orchestrator migrate`, never by the running service: the password to give the `yumdrake_orchestrator` database role. Empty leaves that role's password as it is. |
+| `YUMDRAKE_RUNNER_DATABASE_PASSWORD` | none | No | Read only by `yumdrake-orchestrator migrate`: the password to give the `yumdrake_runner` database role. |
 | `YUMDRAKE_SYNC_INTERVAL` | `60s` | No | How often GitHub is read for the inventory and each job. At least `10s`. |
 | `YUMDRAKE_SWEEP_INTERVAL` | `2s` | No | How often the engine's fallback timer hands expired leases to another runner, expires waiting runs and advances every active run. Wake-ups through Valkey make runs move sooner; the timer alone is enough when Valkey is down. |
 | `YUMDRAKE_RUNNER_GONE_AFTER` | `2m` | No | How long a runner may stay silent before the Queue and System health pages stop counting it. At least `20s`, twice the 10-second reporting interval. |

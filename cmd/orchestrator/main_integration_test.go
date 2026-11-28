@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -28,6 +29,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/secrets"
 	"github.com/rcss-labs/yumdrake/internal/store"
 	"github.com/rcss-labs/yumdrake/internal/testutil/testdb"
+	"github.com/rcss-labs/yumdrake/internal/testutil/testroles"
 	"github.com/rcss-labs/yumdrake/internal/version"
 )
 
@@ -242,10 +244,19 @@ func request(t *testing.T, method, addr, path, token string) int {
 	return resp.StatusCode
 }
 
+// roleEnv is baseEnv for a database that was migrated by its owner: the
+// service connects as the orchestrator role and does not migrate.
+func roleEnv(t *testing.T, httpAddr string) map[string]string {
+	t.Helper()
+	_, orchestratorURL, _ := testroles.New(t)
+	env := baseEnv(t, orchestratorURL, httpAddr)
+	env["YUMDRAKE_MIGRATE_ON_START"] = "false"
+	return env
+}
+
 func TestRunStartsWithoutInventorySource(t *testing.T) {
-	dbURL := testdb.New(t)
 	addr := freeAddr(t)
-	r := start(t, []string{"yumdrake-orchestrator"}, baseEnv(t, dbURL, addr))
+	r := start(t, []string{"yumdrake-orchestrator"}, roleEnv(t, addr))
 
 	waitStatus(t, addr, "/readyz", http.StatusOK, 10*time.Second)
 	if got := request(t, "GET", addr, "/api/v1/inventory", ""); got != http.StatusUnauthorized {
@@ -268,9 +279,8 @@ func TestRunStartsWithoutInventorySource(t *testing.T) {
 // signs in as that admin over HTTP.
 func TestRunServesAPIBehindSignIn(t *testing.T) {
 	const password = "orchestrator test password"
-	dbURL := testdb.New(t)
 	addr := freeAddr(t)
-	env := baseEnv(t, dbURL, addr)
+	env := roleEnv(t, addr)
 	r := start(t, []string{"yumdrake-orchestrator"}, env)
 	waitStatus(t, addr, "/readyz", http.StatusOK, 10*time.Second)
 
@@ -653,4 +663,53 @@ func uniquePrefix(t *testing.T) string {
 		t.Fatalf("random: %v", err)
 	}
 	return fmt.Sprintf("test-%x:", raw)
+}
+
+// prodSecretKey is base64 of 32 bytes that are not the public development key,
+// so the orchestrator accepts it with YUMDRAKE_ENV=prod.
+const prodSecretKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+
+func TestRunMigratesWithTheOwnerConnectionAndServesAsItsRole(t *testing.T) {
+	ownerURL := testdb.New(t)
+	// The roles exist and can log in only after "migrate" has run once.
+	migrateEnv := baseEnv(t, ownerURL, freeAddr(t))
+	migrateEnv["YUMDRAKE_ORCHESTRATOR_DATABASE_PASSWORD"] = testroles.Password
+	migrateEnv["YUMDRAKE_RUNNER_DATABASE_PASSWORD"] = testroles.Password
+	if got := runMigrate(t, migrateEnv); got.code != 0 {
+		t.Fatalf("migrate = %d (stderr %q)", got.code, got.stderr)
+	}
+
+	parsed, err := url.Parse(ownerURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownerPassword, _ := parsed.User.Password()
+	parsed.User = url.UserPassword(db.OrchestratorRole, testroles.Password)
+	addr := freeAddr(t)
+	env := baseEnv(t, parsed.String(), addr)
+	env["YUMDRAKE_ENV"] = "prod"
+	env["YUMDRAKE_LOCAL_SECRET_KEY"] = prodSecretKey
+	env["YUMDRAKE_MIGRATE_DATABASE_URL"] = strings.Replace(ownerURL, ":"+ownerPassword+"@", ":@", 1)
+	env["YUMDRAKE_MIGRATE_DATABASE_PASSWORD"] = ownerPassword
+	r := start(t, []string{"yumdrake-orchestrator"}, env)
+	waitStatus(t, addr, "/readyz", http.StatusOK, 15*time.Second)
+	// The test cluster's owner password equals its user name, so look for it in URL form.
+	if strings.Contains(r.stdout.String(), ":"+ownerPassword+"@") || strings.Contains(r.stdout.String(), testroles.Password) {
+		t.Error("the log contains the owner password")
+	}
+}
+
+func TestRunRefusesTheOwnerConnectionOutsideDev(t *testing.T) {
+	ownerURL, _, _ := testroles.New(t)
+	env := baseEnv(t, ownerURL, freeAddr(t))
+	env["YUMDRAKE_ENV"] = "prod"
+	env["YUMDRAKE_LOCAL_SECRET_KEY"] = prodSecretKey
+
+	r := start(t, []string{"yumdrake-orchestrator"}, env)
+	if code := r.wait(t, 15*time.Second); code != 1 {
+		t.Fatalf("run() = %d, want 1; stdout: %s", code, r.stdout.String())
+	}
+	if !strings.Contains(r.stdout.String(), "orchestrator migrate") {
+		t.Errorf("the log does not name the migrate subcommand: %s", r.stdout.String())
+	}
 }

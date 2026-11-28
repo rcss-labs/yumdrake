@@ -372,3 +372,20 @@ func serviceHandler(healthHandler http.Handler, ext Extension, web http.Handler)
 	mux.Handle("/", web)
 	return mux
 }
+
+// RequireServiceRole checks that the connection pool's role is the least-privilege
+// role of service ("orchestrator" or "runner") and not the owner or a superuser.
+// Outside YUMDRAKE_ENV=dev a failing check is an error that stops start-up; in
+// dev it is a warning.
+func RequireServiceRole(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool, env, service string) error {
+	err := db.CheckServiceRole(ctx, pool, service)
+	if err == nil {
+		return nil
+	}
+	if env == "dev" {
+		log.Warn("database role is too powerful for the "+service+" (allowed only in dev)", "error", err.Error())
+		return nil
+	}
+	return fmt.Errorf("%w; connect as the %s role: run \"yumdrake-orchestrator migrate\" and use the role's own password in YUMDRAKE_DATABASE_URL (see the \"Database roles\" section of operations.md)",
+		err, service)
+}

@@ -9,9 +9,10 @@
 # root compose.yaml (the dev stack) takes its project name from it.
 name: yumdrake-compose
 
+# The database user and password are not here: each service has its own. Only
+# postgres and migrate see the owner password (YUMDRAKE_DATABASE_PASSWORD); the
+# orchestrator and the runner connect as their own least-privilege roles.
 x-app-environment: &app-environment
-  YUMDRAKE_DATABASE_URL: postgres://yumdrake@postgres:5432/yumdrake?sslmode=disable
-  PGPASSWORD: ${YUMDRAKE_DATABASE_PASSWORD:?set YUMDRAKE_DATABASE_PASSWORD in .env (copy .env.example)}
   YUMDRAKE_VALKEY_ADDR: valkey:6379
   YUMDRAKE_VALKEY_PASSWORD: ${YUMDRAKE_VALKEY_PASSWORD:?set YUMDRAKE_VALKEY_PASSWORD in .env (copy .env.example)}
   YUMDRAKE_SECRETS_MODE: local
@@ -76,11 +77,47 @@ services:
           cpus: "0.5"
           memory: 256m
 
+  # A one-shot task: applies the schema migrations with the database owner and
+  # gives the two service roles their passwords. The services start after it.
+  migrate:
+    image: ${YUMDRAKE_IMAGE_REPO:?set YUMDRAKE_IMAGE_REPO in .env (for example ghcr.io/rcss-labs)}/yumdrake-orchestrator:${YUMDRAKE_VERSION:?set YUMDRAKE_VERSION in .env (a release tag such as v1.0.0)}
+    command: ["migrate"]
+    restart: "no"
+    environment:
+      <<: *app-environment
+      YUMDRAKE_DATABASE_URL: postgres://yumdrake@postgres:5432/yumdrake?sslmode=disable
+      PGPASSWORD: ${YUMDRAKE_DATABASE_PASSWORD:?set YUMDRAKE_DATABASE_PASSWORD in .env (copy .env.example)}
+      YUMDRAKE_ORCHESTRATOR_DATABASE_PASSWORD: ${YUMDRAKE_ORCHESTRATOR_DATABASE_PASSWORD:?set YUMDRAKE_ORCHESTRATOR_DATABASE_PASSWORD in .env (copy .env.example)}
+      YUMDRAKE_RUNNER_DATABASE_PASSWORD: ${YUMDRAKE_RUNNER_DATABASE_PASSWORD:?set YUMDRAKE_RUNNER_DATABASE_PASSWORD in .env (copy .env.example)}
+      YUMDRAKE_PUBLIC_URL: ${YUMDRAKE_PUBLIC_URL:?set YUMDRAKE_PUBLIC_URL in .env (the address people open, for example https://yumdrake.example.com)}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # It runs once and exits, so the image's health check does not apply.
+    healthcheck:
+      disable: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512m
+
   orchestrator:
     image: ${YUMDRAKE_IMAGE_REPO:?set YUMDRAKE_IMAGE_REPO in .env (for example ghcr.io/rcss-labs)}/yumdrake-orchestrator:${YUMDRAKE_VERSION:?set YUMDRAKE_VERSION in .env (a release tag such as v1.0.0)}
     restart: unless-stopped
     environment:
       <<: *app-environment
+      YUMDRAKE_DATABASE_URL: postgres://yumdrake_orchestrator@postgres:5432/yumdrake?sslmode=disable
+      PGPASSWORD: ${YUMDRAKE_ORCHESTRATOR_DATABASE_PASSWORD:?set YUMDRAKE_ORCHESTRATOR_DATABASE_PASSWORD in .env (copy .env.example)}
+      # The migrate service has already applied the migrations as the owner.
+      YUMDRAKE_MIGRATE_ON_START: "false"
       YUMDRAKE_PUBLIC_URL: ${YUMDRAKE_PUBLIC_URL:?set YUMDRAKE_PUBLIC_URL in .env (the address people open, for example https://yumdrake.example.com)}
       YUMDRAKE_LOG_ARCHIVE_DIR: /var/lib/yumdrake/log-archive
       AWS_ACCESS_KEY_ID: ${YUMDRAKE_ORCHESTRATOR_AWS_ACCESS_KEY_ID:-}
@@ -92,6 +129,8 @@ services:
     volumes:
       - log-archive:/var/lib/yumdrake/log-archive
     depends_on:
+      migrate:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       valkey:
@@ -120,6 +159,8 @@ services:
     restart: unless-stopped
     environment:
       <<: *app-environment
+      YUMDRAKE_DATABASE_URL: postgres://yumdrake_runner@postgres:5432/yumdrake?sslmode=disable
+      PGPASSWORD: ${YUMDRAKE_RUNNER_DATABASE_PASSWORD:?set YUMDRAKE_RUNNER_DATABASE_PASSWORD in .env (copy .env.example)}
       YUMDRAKE_ARTIFACT_DIR: /var/lib/yumdrake/artifacts
       AWS_ACCESS_KEY_ID: ${YUMDRAKE_RUNNER_AWS_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${YUMDRAKE_RUNNER_AWS_SECRET_ACCESS_KEY:-}
@@ -127,9 +168,10 @@ services:
     stop_grace_period: 30s
     volumes:
       - artifacts:/var/lib/yumdrake/artifacts
-    # The runner starts only once the orchestrator is healthy, that is after it
-    # has applied the schema migrations of this version.
+    # The runner starts only once the migrations are applied and the orchestrator is healthy.
     depends_on:
+      migrate:
+        condition: service_completed_successfully
       orchestrator:
         condition: service_healthy
     healthcheck:

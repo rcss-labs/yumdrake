@@ -20,7 +20,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/db"
 	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/store"
-	"github.com/rcss-labs/yumdrake/internal/testutil/testdb"
+	"github.com/rcss-labs/yumdrake/internal/testutil/testroles"
 )
 
 const testLease = 30 * time.Second
@@ -88,26 +88,32 @@ func (f execFunc) Execute(ctx context.Context, env Env, task queue.Claimed) queu
 }
 
 type harness struct {
-	t      *testing.T
-	pool   *pgxpool.Pool
-	clock  *fakeClock
-	q      *queue.Queue
-	runID  int64
-	stepID int64
+	t    *testing.T
+	pool *pgxpool.Pool // the owner, for seeding and inspection
+	// runnerPool connects as the runner role.
+	runnerPool *pgxpool.Pool
+	clock      *fakeClock
+	q          *queue.Queue
+	runID      int64
+	stepID     int64
 }
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
 	ctx := context.Background()
-	url := testdb.New(t)
-	if err := db.Migrate(ctx, url); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
+	// pool is the owner connection, used to seed and inspect; the queue the
+	// runner works through connects as the runner role.
+	url, _, runnerURL := testroles.New(t)
 	pool, err := db.Open(ctx, url)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
 	t.Cleanup(pool.Close)
+	runnerPool, err := db.Open(ctx, runnerURL)
+	if err != nil {
+		t.Fatalf("Open as runner: %v", err)
+	}
+	t.Cleanup(runnerPool.Close)
 
 	user, err := store.CreateLocalUser(ctx, pool, "runner@example.com", "Runner", "local", "")
 	if err != nil {
@@ -138,7 +144,7 @@ func newHarness(t *testing.T) *harness {
 		t.Fatalf("StepsOfRun: %v", err)
 	}
 	clock := newFakeClock()
-	return &harness{t: t, pool: pool, clock: clock, q: queue.New(pool, testLease, clock.Now), runID: run.ID, stepID: steps[0].ID}
+	return &harness{t: t, pool: pool, runnerPool: runnerPool, clock: clock, q: queue.New(runnerPool, testLease, clock.Now), runID: run.ID, stepID: steps[0].ID}
 }
 
 // addLeg inserts a queued step leg.
@@ -429,7 +435,7 @@ func TestHeartbeatKeepsLeaseDuringLongLeg(t *testing.T) {
 	const lease = 1400 * time.Millisecond
 	const heartbeat = 200 * time.Millisecond
 	const legDuration = 3*lease + 200*time.Millisecond
-	q := queue.New(h.pool, lease, time.Now)
+	q := queue.New(h.runnerPool, lease, time.Now)
 
 	var calls atomic.Int32
 	rr := h.startRunner(q, runnerOptions{heartbeat: heartbeat, executors: map[string]Executor{
@@ -1111,6 +1117,7 @@ func failRecordingOperationResults(t *testing.T, h *harness, times int) {
 	}
 	for _, stmt := range []string{
 		`CREATE SEQUENCE finish_refusals`,
+		`GRANT USAGE ON SEQUENCE finish_refusals TO yumdrake_runner`, // the trigger runs as the runner
 		`CREATE FUNCTION refuse_finish() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN
 				IF nextval('finish_refusals') <= ` + fmt.Sprint(limit) + ` THEN RAISE EXCEPTION 'recording refused'; END IF;

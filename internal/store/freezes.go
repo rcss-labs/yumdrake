@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 )
@@ -98,6 +99,49 @@ func queryFreezes(ctx context.Context, db DBTX, query string, args ...any) ([]Fr
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("list freezes: %w", mapError(err))
+	}
+	return freezes, nil
+}
+
+// freezeNotice is what a runner is told about a freeze: enough to word it, and
+// no user ids.
+type freezeNotice struct {
+	Label       string    `json:"label,omitempty"`
+	Environment string    `json:"environment,omitempty"`
+	Reason      string    `json:"reason"`
+	ExpiresAt   time.Time `json:"expires_at"`
+}
+
+// FreezesInput encodes the freezes in force as a leg's Input.
+func FreezesInput(active []Freeze) []byte {
+	notices := make([]freezeNotice, 0, len(active))
+	for _, f := range active {
+		notices = append(notices, freezeNotice{Label: f.Label, Environment: f.Environment, Reason: f.Reason, ExpiresAt: f.ExpiresAt})
+	}
+	encoded, err := json.Marshal(struct {
+		Freezes []freezeNotice `json:"freezes"`
+	}{notices})
+	if err != nil { // plain strings and a time cannot fail to encode
+		panic(fmt.Sprintf("encode freezes: %v", err))
+	}
+	return encoded
+}
+
+// FreezesFromInput decodes what FreezesInput wrote. An empty input, or one
+// without the field, means no freeze is known.
+func FreezesFromInput(input []byte) ([]Freeze, error) {
+	if len(input) == 0 {
+		return nil, nil
+	}
+	var decoded struct {
+		Freezes []freezeNotice `json:"freezes"`
+	}
+	if err := json.Unmarshal(input, &decoded); err != nil {
+		return nil, fmt.Errorf("decode freezes: %w", err)
+	}
+	freezes := make([]Freeze, 0, len(decoded.Freezes))
+	for _, n := range decoded.Freezes {
+		freezes = append(freezes, Freeze{Label: n.Label, Environment: n.Environment, Reason: n.Reason, ExpiresAt: n.ExpiresAt})
 	}
 	return freezes, nil
 }
