@@ -6,47 +6,106 @@ import { renderApp } from '../../test/render'
 import { failNext, mockState, requests } from '../../test/server'
 
 const confirmRequests = () => requests.filter((request) => request.path === '/api/v1/cli/login/confirm')
+const lookupRequests = () => requests.filter((request) => request.path === '/api/v1/cli/login/request')
+const CONFIRM_LABEL = 'Confirm this sign-in for the command line'
 
 function startDevice() {
-  mockState().devices['device-code-1'] = { userCode: 'KQ7M2X11', confirmedBy: null, tokenIssued: false }
+  mockState().devices['device-code-1'] = {
+    userCode: 'KQ7M2X11',
+    confirmedBy: null,
+    tokenIssued: false,
+    requestedFrom: '203.0.113.7',
+    userAgent: 'yumdrake/1.2',
+    startedAt: Date.now() - 42_000,
+  }
+}
+
+async function lookUp(code: string) {
+  await userEvent.type(await screen.findByLabelText('Sign-in code'), code)
+  await userEvent.click(screen.getByRole('button', { name: 'Show who is asking' }))
 }
 
 describe('the device confirm page', () => {
-  it('explains a missing code and offers no button', async () => {
+  it('asks for the code and offers no Confirm button yet', async () => {
     renderApp(<App />, { route: '/cli/confirm' })
-    expect(await screen.findByText(/There is no sign-in code in this address/)).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Confirm this sign-in for the command line' })).not.toBeInTheDocument()
+    expect(await screen.findByLabelText('Sign-in code')).toHaveValue('')
+    expect(screen.queryByRole('button', { name: CONFIRM_LABEL })).not.toBeInTheDocument()
+    expect(lookupRequests()).toEqual([])
     expect(confirmRequests()).toEqual([])
   })
 
-  it('shows the code and confirms it', async () => {
+  it('ignores a code in the address', async () => {
     startDevice()
     renderApp(<App />, { route: '/cli/confirm?code=KQ7M2X11' })
-    expect(await screen.findByText('KQ7M2X11')).toHaveClass('mono')
-    await userEvent.click(screen.getByRole('button', { name: 'Confirm this sign-in for the command line' }))
+    expect(await screen.findByLabelText('Sign-in code')).toHaveValue('')
+    expect(screen.queryByText('KQ7M2X11')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: CONFIRM_LABEL })).not.toBeInTheDocument()
+    expect(lookupRequests()).toEqual([])
+    expect(confirmRequests()).toEqual([])
+  })
+
+  it('shows requester details before Confirm', async () => {
+    startDevice()
+    renderApp(<App />, { route: '/cli/confirm' })
+    await lookUp('kq7m2x11')
+
+    expect(await screen.findByText('203.0.113.7')).toBeInTheDocument()
+    expect(screen.getByText('yumdrake/1.2')).toBeInTheDocument()
+    expect(screen.getByText(/\d+ seconds ago/)).toBeInTheDocument()
+    expect(screen.getByText(/someone who sends you a code is trying to sign in as you/i)).toBeInTheDocument()
+    expect(lookupRequests()[0]?.search).toBe('?user_code=KQ7M2X11')
+    expect(confirmRequests()).toEqual([])
+    expect(screen.getByRole('button', { name: CONFIRM_LABEL })).toBeEnabled()
+  })
+
+  it('says unknown when the server has no address or client', async () => {
+    startDevice()
+    mockState().devices['device-code-1']!.requestedFrom = ''
+    mockState().devices['device-code-1']!.userAgent = ''
+    renderApp(<App />, { route: '/cli/confirm' })
+    await lookUp('KQ7M2X11')
+    expect(await screen.findAllByText('unknown')).toHaveLength(2)
+  })
+
+  it('confirms the code that was looked up', async () => {
+    startDevice()
+    renderApp(<App />, { route: '/cli/confirm' })
+    await lookUp('KQ7M2X11')
+    await userEvent.click(await screen.findByRole('button', { name: CONFIRM_LABEL }))
 
     expect(await screen.findByText(/You can return to the terminal/)).toBeInTheDocument()
     expect(confirmRequests()).toHaveLength(1)
     expect(confirmRequests()[0]?.body).toEqual({ user_code: 'KQ7M2X11' })
-    expect(screen.queryByRole('button', { name: 'Confirm this sign-in for the command line' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: CONFIRM_LABEL })).not.toBeInTheDocument()
     expect(mockState().devices['device-code-1']?.confirmedBy).not.toBeNull()
   })
 
-  it('shows the server\'s message when the code is refused, and allows another try', async () => {
+  it('hides Confirm again when the code is edited after the lookup', async () => {
     startDevice()
-    renderApp(<App />, { route: '/cli/confirm?code=KQ7M2X11' })
-    const button = await screen.findByRole('button', { name: 'Confirm this sign-in for the command line' })
+    renderApp(<App />, { route: '/cli/confirm' })
+    await lookUp('KQ7M2X11')
+    await screen.findByRole('button', { name: CONFIRM_LABEL })
+    await userEvent.type(screen.getByLabelText('Sign-in code'), '2')
+    expect(screen.queryByRole('button', { name: CONFIRM_LABEL })).not.toBeInTheDocument()
+  })
+
+  it('shows the server\'s message for an unknown code and offers no Confirm', async () => {
+    renderApp(<App />, { route: '/cli/confirm' })
+    await lookUp('NOPE0000')
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: CONFIRM_LABEL })).not.toBeInTheDocument()
+    expect(confirmRequests()).toEqual([])
+  })
+
+  it('shows the server\'s message when the confirm is refused, and allows another try', async () => {
+    startDevice()
+    renderApp(<App />, { route: '/cli/confirm' })
+    await lookUp('KQ7M2X11')
+    const button = await screen.findByRole('button', { name: CONFIRM_LABEL })
     failNext('POST', '/api/v1/cli/login/confirm', 404, 'not_found', 'That code has expired. Run the sign-in again.')
     await userEvent.click(button)
     expect(await screen.findByRole('alert')).toHaveTextContent('That code has expired. Run the sign-in again.')
     expect(screen.queryByText(/You can return to the terminal/)).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Confirm this sign-in for the command line' })).toBeEnabled()
-  })
-
-  it('shows the server\'s message for an unknown code', async () => {
-    renderApp(<App />, { route: '/cli/confirm?code=NOPE0000' })
-    await userEvent.click(await screen.findByRole('button', { name: 'Confirm this sign-in for the command line' }))
-    expect(await screen.findByRole('alert')).toBeInTheDocument()
-    expect(confirmRequests()).toHaveLength(1)
+    expect(screen.getByRole('button', { name: CONFIRM_LABEL })).toBeEnabled()
   })
 })

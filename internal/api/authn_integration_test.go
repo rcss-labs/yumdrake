@@ -320,6 +320,7 @@ var adminOnlyRoutes = map[string]bool{
 // sessionOnlyRoutes answer 403 to any request made with a token.
 var sessionOnlyRoutes = map[string]bool{
 	"POST /api/v1/cli/login/confirm": true,
+	"GET /api/v1/cli/login/request":  true,
 	"POST /api/v1/tokens":            true,
 	"DELETE /api/v1/tokens/{id}":     true,
 }
@@ -374,6 +375,7 @@ func TestEveryRouteEnforcesItsAction(t *testing.T) {
 		"POST /api/v1/tokens":                          auth.View,
 		"DELETE /api/v1/tokens/{id}":                   auth.View,
 		"POST /api/v1/cli/login/confirm":               auth.View,
+		"GET /api/v1/cli/login/request":                auth.View,
 		// Run permissions depend on the run's target (a grant may be scoped),
 		// so they are checked in the handlers; the route itself needs view.
 		"POST /api/v1/jobs/{id}/runs":                   auth.View,

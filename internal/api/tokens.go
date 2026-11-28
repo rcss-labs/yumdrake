@@ -6,14 +6,16 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	valkey "github.com/valkey-io/valkey-go"
@@ -36,8 +38,6 @@ const (
 	userCodeLength   = 8
 	deviceCodeBytes  = 32
 	deviceCodeLength = 43 // base64url (unpadded) length of deviceCodeBytes
-
-	confirmedPrefix = "confirmed:"
 )
 
 // ---- the caller's own tokens ----
@@ -244,9 +244,12 @@ func (s *server) revokeToken(w http.ResponseWriter, r *http.Request) {
 // device code itself (only its SHA-256), since the device code is the secret
 // the CLI trades for a token:
 //
-//	device:<sha256(device_code)>       "pending" or "confirmed:<user id>"
+//	device:<sha256(device_code)>       JSON record, pending or confirmed
 //	device-user:<USER CODE>            sha256(device_code), consumed by the first confirmation
 //	device-poll:<sha256(device_code)>  exists for one poll interval after a poll
+//
+// The value under device:<hash> is JSON (deviceRecord): the state, the user
+// once confirmed, and who asked (address, user agent, start time).
 //
 // POST /cli/login and POST /cli/login/token are open routes. They read no
 // cookie and so cannot be made to act with a victim's session from another
@@ -261,6 +264,78 @@ func deviceHash(deviceCode string) string {
 func (s *server) deviceKey(hash string) string     { return s.KeyPrefix + "device:" + hash }
 func (s *server) deviceUserKey(code string) string { return s.KeyPrefix + "device-user:" + code }
 func (s *server) devicePollKey(hash string) string { return s.KeyPrefix + "device-poll:" + hash }
+
+const (
+	maxUserAgentLength = 200
+
+	devicePending   = "pending"
+	deviceConfirmed = "confirmed"
+)
+
+// deviceRecord is the value under device:<hash>: the state of the sign-in, the
+// user once it is confirmed, and who started it. A value that is not this JSON
+// (the shape from before requests were remembered) is unknown.
+type deviceRecord struct {
+	State         string `json:"state"`
+	UserID        int64  `json:"user_id,omitempty"`
+	RequestedFrom string `json:"requested_from"`
+	UserAgent     string `json:"user_agent"`
+	StartedAt     int64  `json:"started_at"`
+}
+
+// parseDeviceRecord reads a stored value; ok is false for anything that is not
+// a pending or confirmed record.
+func parseDeviceRecord(raw string) (rec deviceRecord, ok bool) {
+	if err := json.Unmarshal([]byte(raw), &rec); err != nil {
+		return deviceRecord{}, false
+	}
+	return rec, rec.State == devicePending || rec.State == deviceConfirmed
+}
+
+func (rec deviceRecord) encode() (string, error) {
+	raw, err := json.Marshal(rec)
+	return string(raw), err
+}
+
+// cleanUserAgent drops control characters and keeps at most
+// maxUserAgentLength bytes, cut on a character boundary.
+func cleanUserAgent(raw string) string {
+	var b strings.Builder
+	for _, c := range raw {
+		// Format characters (bidi marks and the like) can reorder what is shown.
+		if unicode.IsControl(c) || unicode.Is(unicode.Cf, c) {
+			continue
+		}
+		if b.Len()+utf8.RuneLen(c) > maxUserAgentLength {
+			break
+		}
+		b.WriteRune(c)
+	}
+	return b.String()
+}
+
+func (s *server) newPendingDeviceRecord(r *http.Request) deviceRecord {
+	rec := deviceRecord{State: devicePending, UserAgent: cleanUserAgent(r.UserAgent()), StartedAt: s.Now().Unix()}
+	// An address that cannot be read is recorded as empty; the page says "unknown".
+	if addr := clientIP(r, s.TrustedProxies); addr.IsValid() {
+		rec.RequestedFrom = addr.String()
+	}
+	return rec
+}
+
+// readPendingDevice returns the record of a sign-in that is still pending;
+// found is false when it is unknown, expired, not pending, or in the old shape.
+func (s *server) readPendingDevice(ctx context.Context, hash string) (rec deviceRecord, found bool, err error) {
+	raw, err := s.Valkey.Do(ctx, s.Valkey.B().Get().Key(s.deviceKey(hash)).Build()).ToString()
+	if isNil(err) {
+		return rec, false, nil
+	}
+	if err != nil {
+		return rec, false, err
+	}
+	rec, ok := parseDeviceRecord(raw)
+	return rec, ok && rec.State == devicePending, nil
+}
 
 func validDeviceCode(code string) bool {
 	if len(code) != deviceCodeLength {
@@ -315,7 +390,12 @@ func (s *server) startDeviceLogin(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), valkeyTimeout)
 	defer cancel()
 	b := s.Valkey.B()
-	if err := s.Valkey.Do(ctx, b.Set().Key(s.deviceKey(hash)).Value("pending").Ex(deviceTTL).Build()).Error(); err != nil {
+	pending, err := s.newPendingDeviceRecord(r).encode()
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	if err := s.Valkey.Do(ctx, b.Set().Key(s.deviceKey(hash)).Value(pending).Ex(deviceTTL).Build()).Error(); err != nil {
 		s.valkeyFailed(w, "store device sign-in", err)
 		return
 	}
@@ -334,7 +414,8 @@ func (s *server) startDeviceLogin(w http.ResponseWriter, r *http.Request) {
 			s.valkeyFailed(w, "store device user code", err)
 			return
 		}
-		verifyURL := strings.TrimRight(s.PublicURL, "/") + "/cli/confirm?code=" + url.QueryEscape(userCode)
+		// The link carries no code: the person types the one their own terminal shows.
+		verifyURL := strings.TrimRight(s.PublicURL, "/") + "/cli/confirm"
 		writeJSON(w, http.StatusOK, map[string]any{
 			"device_code": deviceCode, "user_code": userCode, "verify_url": verifyURL,
 			"interval": s.pollSeconds(), "expires_in": int64(deviceTTL / time.Second),
@@ -380,8 +461,26 @@ func (s *server) confirmDeviceLogin(w http.ResponseWriter, r *http.Request) {
 		s.valkeyFailed(w, "read device user code", err)
 		return
 	}
-	// XX KEEPTTL: only a still-pending sign-in changes, with its remaining time.
-	err = s.Valkey.Do(ctx, b.Set().Key(s.deviceKey(hash)).Value(confirmedPrefix+idString(principal.UserID)).Xx().Keepttl().Build()).Error()
+	// Only a pending sign-in in the current shape can be confirmed; the user
+	// code was consumed above, so nobody else races this write.
+	meta, found, err := s.readPendingDevice(ctx, hash)
+	if err != nil {
+		s.valkeyFailed(w, "read device sign-in", err)
+		return
+	}
+	if !found {
+		notFound(w, "device code")
+		return
+	}
+	confirmed := meta
+	confirmed.State, confirmed.UserID = deviceConfirmed, principal.UserID
+	value, err := confirmed.encode()
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	// XX KEEPTTL: the record keeps its remaining time and is not recreated if it expired.
+	err = s.Valkey.Do(ctx, b.Set().Key(s.deviceKey(hash)).Value(value).Xx().Keepttl().Build()).Error()
 	if isNil(err) {
 		notFound(w, "device code")
 		return
@@ -391,13 +490,59 @@ func (s *server) confirmDeviceLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.recordAudit(r.Context(), s.Pool, r, audit.Event{
-		Action: "cli_login.confirm", TargetType: "user", TargetID: idString(principal.UserID)}); err != nil {
+		Action: "cli_login.confirm", TargetType: "user", TargetID: idString(principal.UserID),
+		Detail: map[string]any{"requested_from": meta.RequestedFrom, "user_agent": meta.UserAgent}}); err != nil {
 		// Do not leave an approval nobody can see in the log.
 		_ = s.Valkey.Do(ctx, b.Del().Key(s.deviceKey(hash)).Build()).Error()
 		s.internalError(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// lookupDeviceRequest tells the person at the confirm page who started the
+// sign-in a code belongs to, so they can tell their own terminal from someone
+// else's. It needs a browser session, counts against the confirm allowance
+// and does not use the code up.
+func (s *server) lookupDeviceRequest(w http.ResponseWriter, r *http.Request) {
+	principal, _ := PrincipalFrom(r.Context())
+	if principal.Via != viaSession {
+		writeError(w, http.StatusForbidden, codeForbidden, "a device sign-in is confirmed from a browser session")
+		return
+	}
+	if !s.allowConfirmAttempt(w, r) {
+		return
+	}
+	userCode, ok := normalizeUserCode(r.URL.Query().Get("user_code"))
+	if !ok {
+		invalid(w, "user_code must be 8 letters and digits")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), valkeyTimeout)
+	defer cancel()
+	hash, err := s.Valkey.Do(ctx, s.Valkey.B().Get().Key(s.deviceUserKey(userCode)).Build()).ToString()
+	if isNil(err) {
+		notFound(w, "device code")
+		return
+	}
+	if err != nil {
+		s.valkeyFailed(w, "read device user code", err)
+		return
+	}
+	meta, found, err := s.readPendingDevice(ctx, hash)
+	if err != nil {
+		s.valkeyFailed(w, "read device sign-in", err)
+		return
+	}
+	if !found {
+		notFound(w, "device code")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"requested_from":      meta.RequestedFrom,
+		"user_agent":          meta.UserAgent,
+		"started_seconds_ago": max(s.Now().Unix()-meta.StartedAt, 0),
+	})
 }
 
 const (
@@ -437,11 +582,13 @@ func (s *server) allowConfirmAttempt(w http.ResponseWriter, r *http.Request) boo
 
 // pollScript returns the device state and, when it is confirmed, deletes it in
 // the same step: of any number of simultaneous polls exactly one sees
-// "confirmed:...". (GET then DEL would let two of them both see it.)
+// the confirmed record. (GET then DEL would let two of them both see it.) A
+// value that is not JSON is returned as it is and left to expire.
 var pollScript = valkey.NewLuaScript(`
 local v = redis.call('GET', KEYS[1])
 if not v then return false end
-if string.sub(v, 1, 10) == 'confirmed:' then redis.call('DEL', KEYS[1]) end
+local ok, d = pcall(cjson.decode, v)
+if ok and type(d) == 'table' and d.state == 'confirmed' then redis.call('DEL', KEYS[1]) end
 return v`)
 
 // readDeviceState returns the state under key, deleting it atomically when it
@@ -488,17 +635,17 @@ func (s *server) pollDeviceLogin(w http.ResponseWriter, r *http.Request) {
 		s.valkeyFailed(w, "read device sign-in", err)
 		return
 	}
-	rest, confirmed := strings.CutPrefix(state, confirmedPrefix)
-	if !confirmed {
+	record, ok := parseDeviceRecord(state)
+	if !ok {
+		// The old shape, from before the upgrade: unknown.
+		writeError(w, http.StatusBadRequest, "expired_token", "the device code is unknown or has expired")
+		return
+	}
+	if record.State != deviceConfirmed {
 		writeJSON(w, http.StatusOK, map[string]any{"status": "pending", "interval": s.pollSeconds()})
 		return
 	}
-	userID, err := strconv.ParseInt(rest, 10, 64)
-	if err != nil {
-		s.internalError(w, r, errors.New("device sign-in state is corrupt"))
-		return
-	}
-	principal, err := auth.Resolve(r.Context(), s.Pool, userID, viaToken)
+	principal, err := auth.Resolve(r.Context(), s.Pool, record.UserID, viaToken)
 	if errors.Is(err, auth.ErrDisabled) || errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusBadRequest, "expired_token", "the device code is unknown or has expired")
 		return
