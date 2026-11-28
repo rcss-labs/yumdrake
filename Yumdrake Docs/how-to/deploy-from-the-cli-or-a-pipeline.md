@@ -1,0 +1,107 @@
+# Deploy from the CLI or a pipeline
+
+The `yumdrake` command line tool does what the web application does: plan, approve, start, follow and restore. This page is about using it in a pipeline. Every command is in the [CLI reference](../cli-reference.md).
+
+## Get the tool
+
+Build it from a checkout: `make web-install` once, then `make build` produces `bin/yumdrake`. `make cli-dist` builds archives for Linux, macOS and Windows (amd64 and arm64 for the first two, amd64 for Windows) in `dist/`, with a `checksums.txt`.
+
+## A token for a person
+
+On a workstation, sign in with the browser:
+
+```sh
+yumdrake login --server https://yumdrake.example.com
+```
+
+It prints a code, opens the browser, and waits until you confirm the code there. The token is saved in `~/.config/yumdrake/config.json` (or under `XDG_CONFIG_HOME`) with mode 0600. `yumdrake whoami` shows who you are and what you may do.
+
+You can also create a token in the web application, on the **CLI** page, with a name and a lifetime (default 90 days, at most 365). The token is shown once. Creating and revoking tokens needs a browser session: a token cannot create another token.
+
+## A token for a pipeline
+
+Use a **service account** rather than a person:
+
+1. A global admin adds a user with sign-in kind `service` ([Manage users, groups and permissions](manage-users-groups-and-permissions.md)) and gives its group only the grants the pipeline needs, for example `run` and `view_logs` on label `dev`.
+2. The admin mints a token for that user from the browser and puts it in the pipeline's secret store.
+3. The pipeline sets two environment variables:
+
+```sh
+export YUMDRAKE_SERVER=https://yumdrake.example.com
+export YUMDRAKE_TOKEN=...   # from the secret store, never in the repository
+```
+
+`YUMDRAKE_TOKEN` wins over the config file. The token is sent only over HTTPS: plain `http://` to a host other than `localhost` is refused unless you set `YUMDRAKE_INSECURE_HTTP=1` or pass `--insecure-http`.
+
+Tokens look like `ymd_...`, are stored on the server only as a hash, and carry their owner's permissions. Disabling the user revokes them. See [Rotate secrets and tokens](rotate-secrets-and-tokens.md).
+
+## Deploy
+
+```sh
+yumdrake run deploy-backend --env dev-02 --set backends=1.4.2 --yes --watch
+```
+
+- `--set GROUP=VERSION` deploys a whole group; `--set GROUP.SERVICE=VERSION` overrides one service.
+- `--only NAME,...` narrows the selection to groups or services.
+- `--latest` lets a group with no `--set` take its newest common version.
+- `--yes` skips the question, `--watch` follows the run, `--logs` prints every log line.
+
+Without a terminal and without `--yes` the run is planned, not started, and the exit code is 5.
+
+For environments that need approval, the pipeline starts the run and someone else approves it:
+
+```sh
+yumdrake run deploy-backend --env prod-01 --set backends=1.4.2 --yes --watch --wait-for-approval
+```
+
+With `--wait-for-approval` the command keeps waiting while the run waits for an approver. Without it the command exits 5 as soon as the run needs a person.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| `0` | The run succeeded. |
+| `1` | The run failed, or a check of the plan failed. |
+| `2` | Usage or configuration error. |
+| `3` | The run partially succeeded. |
+| `4` | The run was cancelled, rejected, expired or invalidated. |
+| `5` | The run needs a person: approval, reconciliation, or it is planned and not started. |
+| `6` | Not signed in, or not permitted. |
+| `7` | The server was unreachable or failing. |
+| `130` | You pressed Ctrl-C. |
+
+A pipeline can treat `0` as success and everything else as a failure, and branch on the others.
+
+## JSON output
+
+Every command takes `-o json` (or `--output json`). Standard output then holds exactly one JSON document, and the progress text goes to standard error, so you can parse it:
+
+```sh
+yumdrake plan deploy-backend --env dev-02 --set backends=1.4.2 -o json | jq '.plan.checks'
+RUN=$(yumdrake plan deploy-backend --env dev-02 --set backends=1.4.2 -o json | jq -r '.run.id')
+yumdrake runs start "$RUN" --watch -o json | jq -r '.state'
+```
+
+`plan` and `run` print `{"run": ..., "plan": ...}`. A run that was planned and left alone also has `"started": false`.
+
+## A GitHub Actions example
+
+```yaml
+- name: Deploy to dev
+  env:
+    YUMDRAKE_SERVER: https://yumdrake.example.com
+    YUMDRAKE_TOKEN: ${{ secrets.YUMDRAKE_TOKEN }}
+  run: |
+    yumdrake run deploy-backend --env dev-02 \
+      --set "backends=${GITHUB_REF_NAME}" --yes --watch
+```
+
+The step fails when the exit code is not 0.
+
+## Check your YAML in CI
+
+`yumdrake validate` works offline with no token:
+
+```sh
+yumdrake validate ./inventory --job ./jobs/deploy-backend.yaml
+```

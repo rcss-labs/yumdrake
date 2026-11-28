@@ -1,0 +1,129 @@
+# Concepts
+
+This page explains how Yumdrake behaves. The words are defined in the [Introduction](introduction.md#the-model).
+
+## Environments and labels
+
+Every environment has a name, an AWS account and one **label**: `dev`, `preprod` or `prod`. The label is what rules attach to. A job lists the labels it may run in, a job can require approval for some labels, permissions can be limited to a label, and a [freeze](how-to/freeze-an-environment.md) can cover a label.
+
+Environments come from `environments.yaml` in your inventory repository. There are no other labels.
+
+## Services per environment
+
+A service file says in which environments the service exists. For each one it names the ECS service (a full ARN), the ECR repository, and optionally the env files and TOML files to put in place. A service need not exist in every environment, and a job only deploys it where it exists. The ECS service must be in the same AWS account as the environment; the inventory is rejected otherwise.
+
+Each service also has a version rule: a regular expression that image tags must match (by default, tags such as `1.4.2` or `v1.4.2-rc.1`), how to sort them (`semver` or `pushed`) and how many to list.
+
+## Jobs and folders
+
+A job is one YAML file in a Git repository. You **register** it in Yumdrake by giving its repository, branch and path, and a **folder**. Folders only group jobs; they matter because a permission can be limited to a folder.
+
+Yumdrake reads the inventory and every job again every `YUMDRAKE_SYNC_INTERVAL` (60 seconds by default). A problem in a file never takes down what was working: the last good version stays in use, the problems are shown next to it, and a run can only be created while the job has no problems.
+
+## Runs and their states
+
+A run is one job executed in one environment. Its state tells you where it is:
+
+| State | Meaning |
+| --- | --- |
+| `resolving` | A runner is working out the plan. |
+| `planned` | The plan is ready and waits for a person to start it. It expires after one hour if nobody does. |
+| `waiting_approval` | The job needs an approval for this label. No locks are held. |
+| `queued` | Started and waiting for its turn: locks, a freeze or capacity. The run's wait reason says which. |
+| `running` | Locks are held and the steps are running. |
+| `cancelling` | A cancel was requested and legs in flight are stopping. |
+| `needs_reconciliation` | At least one leg ended `unknown`. Locks stay held until a person acts. |
+| `succeeded` | Every step succeeded. |
+| `partially_succeeded` | Some services were updated and some were not. |
+| `failed` | The run failed. |
+| `cancelled` | Cancelled by a person. |
+| `rejected` | An approver rejected the plan. |
+| `expired` | Nobody started the plan within an hour, or nobody approved it in time. |
+| `invalidated` | The environment changed between the plan and the start, so nothing was run. Plan again. |
+
+`succeeded`, `partially_succeeded`, `failed`, `cancelled`, `rejected`, `expired` and `invalidated` are final. Locks are released when a run reaches a final state.
+
+A run may be created with "start" set, in which case it starts as soon as its plan is ready. Otherwise a person starts it.
+
+## Steps and legs
+
+A job step uses one of two actions:
+
+- **`copy-config`** writes the config files of each selected service to their S3 destinations. A file that already holds the planned content is left alone. After writing, the file is read back and its hash checked.
+- **`ecs-deploy`** registers a new revision of the service's task definition (the previous revision with the new image and tags that name the run) and updates the ECS service to it. It then polls the rollout until it is judged or the step's `timeout` (default: `YUMDRAKE_ROLLOUT_TIMEOUT`, 15 minutes) passes; that wait is not cut short by a cancel once the service has been updated.
+
+A step runs once per selected service of its group. Each of those is a **leg**. A step can `need` other steps: by default it waits for the whole other step, and with `scope: service` it waits only for the same service's leg of that step. `max_parallel` limits how many legs of one step run at once.
+
+Two more legs belong to every run and come from the system: a **resolve** leg that builds the plan, and a **revalidate** leg that runs after locks are taken and before the steps, to check that nothing changed since the plan.
+
+A leg is `pending`, `queued`, `claimed`, `running`, `succeeded`, `failed`, `skipped`, `cancelled` or `unknown`. A leg whose dependency failed is `skipped`.
+
+## The plan
+
+The plan (also called the manifest) pins what a run will do:
+
+- For each service: the image tag, the image **digest** at planning time, the ECS service, and the **previous** task definition and version.
+- For each config file: where it comes from, where it goes, its checksum and size, whether it changes, and for env files which **key names** are added, removed or changed. Values are never shown or stored in the plan. A name that looks like a value (a very long name, or a long mixed-case name with digits and no underscore) is counted, not shown.
+- The **checks** that were made: that the service exists, that the image exists, that each config source can be read, that each destination can be read, that Yumdrake can write, and that no [freeze](#freezes) applies (the check is named `Frozen`).
+
+The plan has an ID. When someone approves or starts it, they act on that exact plan: if the run is planned again in the meantime, the approval is refused with "The plan changed. Reload and review it again." Just before the steps run, the revalidate leg compares the real environment with the plan, and the run ends `invalidated` if it moved.
+
+## Config files and branches
+
+Env files come from GitHub, named `<owner>/<repo>/<path>`. Yumdrake reads them from the branch named after the version, with a leading `v` added if it is missing: version `1.4.2` reads branch `v1.4.2`.
+
+If that branch does not exist, an environment labelled `dev` falls back to the branch `dev`, and the plan marks the file with a fallback warning. Any other label does not fall back: the plan fails its check and the run cannot start. TOML files are read from S3, from the current object version at planning time.
+
+## Config copies
+
+When a run is planned, every config file it touches is copied, encrypted, to the runner's artifact store (a directory, or an S3 bucket) so that the run deploys exactly what was reviewed and so that a restore has the previous contents. Copies are deleted after 30 days. A restore after that time can only put back the task definition.
+
+## Approvals
+
+A job can say `approval.when.labels: [prod]`. A run in such an environment goes to `waiting_approval` when it is started, and an approver must approve it within the `expires` window (24 hours by default).
+
+Rules:
+
+- The approver needs the `approve` permission for the run's label, environment and folder.
+- The approver must not be the person who started the run. A global admin may approve their own run.
+- Approving names the plan the approver saw. If the plan changed, the approval is refused.
+- An approval that arrives after the window expires the run instead.
+
+See [Require approvals](how-to/require-approvals.md).
+
+## Freezes
+
+A freeze blocks deployments to a label or to one environment until a time you choose, at most 30 days away. It does not stop planning, approving or starting a run, but the plan shows a failed `Frozen` check while the freeze lasts. A freeze stops a started run from taking its locks. The run waits in `queued` with the wait reason `frozen: <reason>, until <time>`, and goes on when the freeze ends or is lifted. Runs that already hold locks are not interrupted. See [Freeze an environment](how-to/freeze-an-environment.md).
+
+## Locks, the queue and capacity
+
+When a started run reaches the front, it takes a lock on every resource it touches: each ECS service and each config destination. Two runs that touch the same resource cannot run at the same time; the later one waits in `queued`. The Queue page shows which run blocks which.
+
+Two limits cap how many legs of other runs are active at once: `YUMDRAKE_LIMIT_PER_ENVIRONMENT` (10) and `YUMDRAKE_LIMIT_PER_ACCOUNT` (20). They are soft limits. A run held back by them shows `waiting for capacity in <environment>`.
+
+A run is also stopped from starting if the person who started it no longer has permission or has been disabled; it fails with that reason.
+
+## Unknown outcomes and reconciliation
+
+Some failures leave a change in doubt: a write to S3 that returned no answer, a rollout that could not be confirmed, a runner that died mid-step. When Yumdrake cannot tell whether the change happened, the leg ends `unknown` and the run goes to `needs_reconciliation`. **Locks stay held**, so nothing else can touch those resources while the state is uncertain.
+
+A runner that loses its lease (no heartbeat for `YUMDRAKE_LEASE`, 30 seconds) lets another runner take the leg over, up to five times; after that the leg is `unknown`.
+
+A person with the `restore` permission has two choices for each unknown leg:
+
+- **Check again** queues the leg once more. The runner asks AWS what the world looks like now and settles the leg as `succeeded`, `failed` or `unknown`.
+- **Reconcile** records what really happened, as `succeeded` or `failed`, after the person looked at the service. The run does not resume; services that depended on that leg stay skipped.
+
+A global admin can also **release the locks** of a run stuck in `needs_reconciliation` without reconciling it. The run then fails. See [Handle a failed or unknown run](how-to/handle-a-failed-or-unknown-run.md).
+
+## Restore and re-run
+
+**Restore** creates a new run that puts the services a finished run changed back to what they were before it: the previous task definition and the previous config copies. You can restore all of them or some. The restore run is planned like any other (it shows warnings for config it cannot restore, such as a file that did not exist before), follows the job's approval rule for the label, and is never started automatically. The permission needed is `restore`.
+
+**Re-run failed** creates a new ordinary run for the services of a finished run that failed, were skipped or were cancelled, at the versions they had. It needs `run`. A restore run cannot be re-run; restore the original again instead.
+
+See [Restore a previous version](how-to/restore-a-previous-version.md).
+
+## Permissions in one paragraph
+
+Everyone who signs in can `view`. Everything else is an action granted to a group, optionally limited to a label, an environment or a folder: `view_logs`, `run`, `cancel`, `approve`, `restore`, `manage_jobs`, `manage_connections`, `manage_access`, `view_audit`. A group marked admin has every action. See [Manage users, groups and permissions](how-to/manage-users-groups-and-permissions.md).

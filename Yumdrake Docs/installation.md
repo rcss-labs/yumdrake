@@ -1,0 +1,226 @@
+# Installation
+
+Two supported setups:
+
+- [Docker Compose](#docker-compose): everything on one host that has only Docker. It uses the same images as ECS and needs no AWS service of its own.
+- [Terraform on ECS](#terraform-example-on-ecs): an example configuration for ECS Fargate with managed PostgreSQL and Valkey.
+
+The images are `ghcr.io/rcss-labs/yumdrake-orchestrator:<tag>` and `ghcr.io/rcss-labs/yumdrake-runner:<tag>`, published for `linux/amd64` and `linux/arm64` for every version tag. Pin a specific tag; never `latest`.
+
+## Docker Compose
+
+The files are in `deploy/compose`. Run every command in that directory.
+
+### What you need
+
+- Docker Engine with Docker Compose v2.24 or newer (`docker compose version`).
+- A DNS name, for example `yumdrake.example.com`, that points at the host.
+- Ports 80 and 443 open to the internet, or at least open to Let's Encrypt for the certificate check on port 80. For a host that is not reachable from the internet, see [Without the HTTPS front](#without-the-https-front).
+- `openssl` to generate secrets.
+
+### What runs
+
+| Service | Image | Role |
+| --- | --- | --- |
+| `postgres` | `postgres:19.0-alpine3.24` | The database. Never published. |
+| `valkey` | `valkey/valkey:9.2.1-alpine3.24` | Sessions, caches, wake-ups. Password protected, never published. |
+| `orchestrator` | `yumdrake-orchestrator` | API and web application. Read-only root file system, no capabilities. |
+| `runner` | `yumdrake-runner` | Runs legs. Two replicas by default. |
+| `caddy` | built from `deploy/compose/caddy` | HTTPS front. Gets and renews the certificate. |
+
+The runners start only after the orchestrator is healthy, which means after it has applied the schema migrations.
+
+### 1. Get the files
+
+Clone the tag you want to run:
+
+```sh
+git clone --branch v1.0.0 https://github.com/rcss-labs/yumdrake.git
+cd yumdrake/deploy/compose
+```
+
+Without a published release, build the images from a checkout and tag them:
+
+```sh
+make images
+docker tag yumdrake-orchestrator:dev local/yumdrake-orchestrator:dev
+docker tag yumdrake-runner:dev local/yumdrake-runner:dev
+```
+
+and set `YUMDRAKE_IMAGE_REPO=local` and `YUMDRAKE_VERSION=dev` in `.env`.
+
+### 2. Fill in `.env`
+
+```sh
+cp .env.example .env
+chmod 600 .env
+```
+
+Replace every `<placeholder>`. The services refuse to start with a placeholder still in a password.
+
+- `YUMDRAKE_PUBLIC_HOST` is the DNS name and `YUMDRAKE_PUBLIC_URL` is `https://` plus the same name. They must match. If `YUMDRAKE_HTTPS_PORT` is not 443, the URL must include the port (`https://yumdrake.example.com:8443`), or sign-in fails with an origin error.
+- `YUMDRAKE_VERSION` is the release tag to run.
+- Generate the secrets:
+  - `openssl rand -hex 24` for `YUMDRAKE_DATABASE_PASSWORD`, and again for `YUMDRAKE_VALKEY_PASSWORD`.
+  - `openssl rand -base64 32` for `YUMDRAKE_LOCAL_SECRET_KEY`.
+
+**Keep `YUMDRAKE_LOCAL_SECRET_KEY` safe, and apart from the data.** It encrypts stored connections, config copies and log archives. If it is lost, those are unreadable, and changing it has the same effect. `.env` is ignored by Git; never commit it.
+
+All variables are described in [Configuration](configuration.md#variables-of-the-compose-files).
+
+### 3. Start
+
+```sh
+docker compose up -d --wait
+docker compose ps
+```
+
+`.env` sets `COMPOSE_FILE=compose.yaml:compose.tls.yaml`, so Caddy starts too. It fetches a certificate on first start, which can take a minute. Every service must show `healthy`; if one does not, see [Troubleshooting](troubleshooting.md).
+
+### 4. Create the first admin
+
+```sh
+read -rp "Email: " ADMIN_EMAIL
+read -rp "Name: " ADMIN_NAME
+read -rs -p "Password: " ADMIN_PASSWORD; echo
+printf '%s\n' "$ADMIN_PASSWORD" | docker compose exec -T orchestrator \
+  /yumdrake-orchestrator create-admin --email "$ADMIN_EMAIL" --name "$ADMIN_NAME"
+unset ADMIN_PASSWORD
+```
+
+The password is read from standard input, never from an argument or a variable of the command, and must be at least 12 characters. The command creates a local user in the admin group `Administrators`, prints `created`, and exits 0. It exits 1 on a failure such as an email that already exists, and 2 on a usage error. Keep this account as your break-glass admin; see [Security](security.md#the-break-glass-account).
+
+### 5. Sign in and set up
+
+Open your public URL and sign in. Then:
+
+1. [Connect your AWS accounts](how-to/connect-an-aws-account.md).
+2. [Connect GitHub](how-to/connect-github.md).
+3. Set the inventory source under **Admin, Git sources**.
+4. Register your jobs on the **Jobs** page.
+
+### Storage
+
+Everything Yumdrake keeps is on named volumes. The Compose project is `yumdrake-compose`, so a volume is `yumdrake-compose_<name>`.
+
+| Volume | Service | Path in the container | Holds | Encrypted by Yumdrake |
+| --- | --- | --- | --- | --- |
+| `postgres-data` | postgres | `/var/lib/postgresql` | The database: runs, settings, connections. | Stored connections and secrets only |
+| `valkey-data` | valkey | `/data` | Cache and wake-up signals. | No; disposable |
+| `artifacts` | runner | `/var/lib/yumdrake/artifacts` | Config copies of deployments, deleted after 30 days. | Yes |
+| `log-archive` | orchestrator | `/var/lib/yumdrake/log-archive` | Archived run logs. | Yes |
+| `caddy-data` | caddy | `/data` | Certificates and the ACME account. | No |
+| `caddy-config` | caddy | `/config` | Caddy's saved configuration. | No |
+
+`docker compose down -v` deletes all of these. Never use it on a real installation.
+
+### AWS access
+
+Both services use the AWS SDK default credential chain. Two ways to give them AWS access on one host:
+
+- **An instance role** on the host, for example an EC2 instance profile. Leave all `YUMDRAKE_*_AWS_*` variables in `.env` empty. Both services then share the host's role, so that role must be allowed to assume the discovery roles and the deployment roles.
+- **An access key per service**, each for a dedicated IAM user: `YUMDRAKE_ORCHESTRATOR_AWS_ACCESS_KEY_ID` and `YUMDRAKE_ORCHESTRATOR_AWS_SECRET_ACCESS_KEY` for the orchestrator, and `YUMDRAKE_RUNNER_AWS_ACCESS_KEY_ID` and `YUMDRAKE_RUNNER_AWS_SECRET_ACCESS_KEY` for the runners. The orchestrator's user may assume only discovery roles; the runner's user may assume only deployment roles.
+
+Prefer the second way: it keeps the two identities apart. Never give both services the same user. See [Security](security.md#credential-separation).
+
+### Without the HTTPS front
+
+For a host behind your own proxy or load balancer, set `COMPOSE_FILE=compose.yaml` in `.env`. The orchestrator then publishes `YUMDRAKE_HTTP_BIND:YUMDRAKE_HTTP_PORT` (default `127.0.0.1:8080`). `YUMDRAKE_PUBLIC_URL` must be the address people use through your proxy, and must be `https://` except for `localhost`. The proxy must pass the live event stream (Server-Sent Events) through unbuffered and must not close an idle connection too early.
+
+These routes need no sign-in and should be rate limited at your proxy: `POST /api/v1/auth/login`, `POST /api/v1/cli/login`, `POST /api/v1/cli/login/token`, `GET /api/v1/auth/saml/start` and `POST /saml/acs`.
+
+### Upgrade, backup and restore
+
+To upgrade, check out the new release tag, set `YUMDRAKE_VERSION` in `.env`, and run:
+
+```sh
+docker compose pull --ignore-buildable && docker compose up -d --build
+```
+
+`--build` is needed with the HTTPS front, because Caddy is built locally and never published. Back up before you upgrade. The procedures, including the backup commands, are in [Operations](operations.md#upgrades).
+
+## Terraform example on ECS
+
+`deploy/terraform/example` is an **example to adapt, not a module to apply as it is**. Read every file, change what does not fit your organisation, and have it reviewed before use. It has been checked with `terraform fmt` and `terraform validate` only (`make tf-check`).
+
+> **`terraform plan` and `terraform apply` are yours to run.** Nothing in this repository, in CI or in these docs runs them for you, and the example has never been planned or applied by its authors. Run them in the system you use for Terraform, with your own state and credentials, and read the plan before you apply it.
+
+It names no account, region, host name, certificate, VPC or identity provider. Every such value is a variable with a description and a type, and the ones without a default are required. Terraform 1.17.2 or a later 1.x, and the AWS provider 6.74.x, are what it was checked with.
+
+### What it creates
+
+- A KMS key for stored secrets and a second KMS key for config-file copies.
+- A PostgreSQL database on RDS: encrypted, private, automated backups with point-in-time recovery, deletion protection, TLS required. RDS generates the password and keeps it in Secrets Manager.
+- A Valkey replication group on ElastiCache, encrypted at rest and in transit.
+- Two private, encrypted, versioned S3 buckets: config copies (objects expire after 30 days) and the log archive (objects expire after `log_archive_retention_days`, 365 by default, which also sets `YUMDRAKE_LOG_ARCHIVE_RETENTION`).
+- Security groups. The runner has no inbound rule; the database and the cache accept connections from the two services only.
+- Task roles for the orchestrator and the runner, and a task execution role.
+- An ECS cluster on Fargate with an orchestrator service behind an internal HTTPS load balancer, and a runner service that scales on the `QueueDepth` metric.
+- CloudWatch log groups and five alarms to an SNS topic you provide.
+
+### What it assumes already exists
+
+- A VPC with at least two private subnets in different availability zones and a way out to the internet or to AWS endpoints (NAT or VPC endpoints), because the services call GitHub, Slack and AWS.
+- An ACM certificate in the region for the host name users will type.
+- An SNS topic for alarms.
+- The two container images in the registry named by `image_repository`. A private registry needs `registry_credentials_secret_arn`.
+- DNS: create the record for `orchestrator_hostname` yourself and point it at the `load_balancer_dns_name` output.
+- An identity provider, if you use SAML. It is configured in Yumdrake's Admin pages, not in Terraform.
+
+### What to change first
+
+1. Copy `terraform.tfvars.example` to `terraform.tfvars` (ignored by Git) and replace every placeholder. Never put a secret in it.
+2. Configure your own remote state in a backend block of your own; the example declares none on purpose.
+3. Decide on the settings you want different: `client_cidr_blocks` (who may reach the load balancer, never `0.0.0.0/0`), the database and cache sizes, `cpu_architecture`, the retention values, and the egress rules in `network.tf`.
+4. Review `iam.tf` and `kms.tf` against your own policies.
+
+### Variables that matter most
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `region`, `environment`, `owner` | none | Where, the short name of this installation, and who owns it. |
+| `vpc_id`, `private_subnet_ids` | none | Existing network. Two subnets or more. |
+| `client_cidr_blocks` | none | Networks that may reach the load balancer on 443. |
+| `orchestrator_hostname`, `certificate_arn` | none | The host name people type, and the ACM certificate that covers it. It becomes `YUMDRAKE_PUBLIC_URL`. |
+| `image_repository`, `image_version` | none | Where the images are, and the exact tag of both. |
+| `orchestrator_desired_count` | `2` | Orchestrator tasks. |
+| `runner_min_count`, `runner_max_count` | `2`, `10` | Runner tasks. Keep two or more so one runner can take over from another. |
+| `runner_concurrency` | `8` | Becomes `YUMDRAKE_RUNNER_CONCURRENCY`. |
+| `runner_queue_depth_target` | `10` | Target of the `QueueDepth` metric for runner scaling. |
+| `metrics_mode` | `emf` | Becomes `YUMDRAKE_METRICS`. The alarms and scaling need it. |
+| `discovery_role_arns`, `deployment_role_arns` | `[]` | The only roles the orchestrator and the runner may assume. |
+| `log_archive_retention_days` | `365` | How long archived run logs are kept. |
+| `cloudwatch_log_retention_days` | `90` | How long service logs are kept in CloudWatch Logs. |
+| `database_engine_version`, `database_instance_class` | `17`, `db.t4g.medium` | The database. Backups are kept `database_backup_retention_days` (14). |
+| `alarm_topic_arn` | none | The SNS topic for the alarms. |
+
+Every variable, with its description, is in `variables.tf`.
+
+### Order of use together with `target-account/`
+
+The two modules depend on each other: the roles in `target-account/` must trust the Yumdrake task roles (which the root module creates), and the task roles may assume only the roles in `discovery_role_arns` and `deployment_role_arns` (which `target-account/` creates). Break the circle like this:
+
+1. Apply the root module with `discovery_role_arns = []` and `deployment_role_arns = []`. The task roles then cannot assume any role, which is the safe state.
+2. Take the outputs `orchestrator_task_role_arn` and `runner_task_role_arn`, and apply `target-account/` in each AWS account Yumdrake manages.
+3. Put the new `discovery_role_arn` and `deployment_role_arn` values into the two lists in the root module and apply it again.
+4. Enter the same role ARNs and external IDs when you [connect each account](how-to/connect-an-aws-account.md) in Yumdrake's Admin pages.
+
+### The target-account module
+
+Applied once in each AWS account that Yumdrake manages (it may also be the account Yumdrake runs in). It creates two roles:
+
+- `<name_prefix>-discovery`: read-only. The orchestrator assumes it to list ECS clusters, services and tasks and ECR image tags. It trusts only the orchestrator task role, and only with the discovery external ID.
+- `<name_prefix>-deployment`: the role the runner assumes to deploy. It can register task definitions, tag revisions of named families, update named services, read named ECR repositories, read and write the named config buckets, and `iam:PassRole` for the named task and execution roles, only to ECS tasks. It trusts only the runner task role, and only with the deployment external ID. It may use KMS keys listed in `config_bucket_kms_key_arns` through S3 only, and only when that variable is set.
+
+Copy `target-account/terraform.tfvars.example` to `terraform.tfvars` and narrow the lists (clusters, repositories, buckets, task definition families, passable roles) to exactly what Yumdrake needs. Pass the two external IDs through the environment, not a file: `TF_VAR_discovery_external_id` and `TF_VAR_deployment_external_id`, each a long random value from your secret store and different from each other. Use the same values when you connect the account.
+
+### KMS purposes in the example
+
+The example runs Yumdrake with `YUMDRAKE_SECRETS_MODE=kms`. The key policy and the task roles decide who may decrypt which purpose. See [Security](security.md#encryption-and-kms-purposes).
+
+### Things to check against the version you run
+
+- **Valkey and TLS.** Encryption in transit is on, so the example sets `YUMDRAKE_VALKEY_TLS=true` for both services.
+- **Database password.** The database URL carries no password. The task gets `PGPASSWORD` from the Secrets Manager secret, which the PostgreSQL driver reads when the URL has none. The URL uses `sslmode=require`; use `verify-full` if you add the RDS certificate bundle to the image.
+- **Load balancer.** The idle timeout is 300 seconds so the live event stream is not cut between events. Keep it above the heartbeat interval of the stream.
+- **Alarms.** Five CloudWatch alarms on the metrics the orchestrator emits: `OldestQueuedLegAge`, `ActiveRunners`, `LogPersistenceFailures`, `NotificationFailures` and `AWSThrottles`. See [Operations](operations.md#alarms).
