@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"sync"
 	"time"
@@ -142,6 +143,17 @@ type Deps struct {
 	// RunnerGoneAfter is how long a runner may stay silent before the queue
 	// and the health page stop counting it (default store.RunnerGoneAfter).
 	RunnerGoneAfter time.Duration
+	// TrustedProxies are the proxies whose X-Forwarded-For header is believed
+	// when the client address is read (see clientIP); empty trusts none.
+	TrustedProxies []netip.Prefix
+	// MaxEventStreams is how many event streams may be open in this process
+	// (default 200); MaxEventStreamsPerUser is how many one user may hold
+	// (default 8).
+	MaxEventStreams        int
+	MaxEventStreamsPerUser int
+	// StreamRecheckInterval is how often an open event stream checks that its
+	// principal may still read (default 30 seconds). Tests shorten it.
+	StreamRecheckInterval time.Duration
 }
 
 // valkeyTimeout bounds every Valkey call made for a request: against a dead
@@ -222,6 +234,15 @@ func New(deps Deps) http.Handler {
 	}
 	if deps.TokenSSOMaxAge <= 0 {
 		deps.TokenSSOMaxAge = DefaultTokenSSOMaxAge
+	}
+	if deps.MaxEventStreams <= 0 {
+		deps.MaxEventStreams = defaultMaxEventStreams
+	}
+	if deps.MaxEventStreamsPerUser <= 0 {
+		deps.MaxEventStreamsPerUser = defaultMaxEventStreamsPerUser
+	}
+	if deps.StreamRecheckInterval <= 0 {
+		deps.StreamRecheckInterval = defaultStreamRecheckInterval
 	}
 	if deps.VerifyWait <= 0 {
 		deps.VerifyWait = defaultVerifyWait

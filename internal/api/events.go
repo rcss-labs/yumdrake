@@ -18,6 +18,10 @@ const (
 	defaultStreamKeepAlive    = 15 * time.Second
 	defaultStreamPollInterval = time.Second
 	defaultStreamBatchLines   = 200
+
+	defaultMaxEventStreams        = 200
+	defaultMaxEventStreamsPerUser = 8
+	defaultStreamRecheckInterval  = 30 * time.Second
 )
 
 // Waker delivers the ids of runs that changed; *wake.Bus satisfies it.
