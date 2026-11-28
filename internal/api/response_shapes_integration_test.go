@@ -100,6 +100,8 @@ type listRoute struct {
 // cannot be forgotten.
 var notAListResponse = map[string]bool{
 	"GET /api/v1/admin/idp-mappings/{idpGroup}": true,
+	// The device request lookup holds two strings and a number: no slice fields.
+	"GET /api/v1/cli/login/request": true,
 	// ssoSettingsView holds only strings and a bool: no slice fields.
 	"GET /api/v1/admin/sso": true,
 	// sourceRequest holds only three strings.
