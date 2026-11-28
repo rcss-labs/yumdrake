@@ -437,3 +437,90 @@ func TestScopedManagerCannotRemoveFromAGroupWiderInScopeThanTheirOwn(t *testing.
 		t.Errorf("mapping = %v, %v; want unchanged pointing at the prod group", mappings["prod-rm"], err)
 	}
 }
+
+// Creating an account is administrator power: a manage_access holder could
+// otherwise make a second identity for itself.
+func TestManageAccessHolderCannotCreateAccounts(t *testing.T) {
+	m := newManagerHarness(t)
+	for _, source := range []string{"local", "service"} {
+		email := uniqueEmail(t, "puppet-"+source)
+		body := map[string]any{"email": email, "name": "Puppet", "source": source, "password": shortPassword}
+		if code := m.asManager("POST", "/api/v1/admin/users", body); code != http.StatusForbidden {
+			t.Errorf("create a %s account: status %d, want 403", source, code)
+		}
+		if _, err := store.UserByEmail(context.Background(), m.pool, email); err == nil {
+			t.Errorf("a refused request created the %s user", source)
+		}
+	}
+	// Control: an administrator still can.
+	m.expect(m.asAdmin("POST", "/api/v1/admin/users", map[string]any{"email": uniqueEmail(t, "byadmin"), "name": "Made", "source": "local", "password": shortPassword}), http.StatusCreated, "")
+}
+
+// Disabling or enabling a user follows the group rule: a non-admin may do it
+// only when every group the user is in holds no more than the caller does.
+func TestManageAccessHolderCannotToggleUsersWithMorePower(t *testing.T) {
+	m := newManagerHarness(t)
+	victim := m.newUser("victim")
+	m.grant(victim.ID, "manage_connections")
+	m.grant(victim.ID, "view_audit")
+	victimToken, _ := m.newToken(victim.ID)
+	path := "/api/v1/admin/users/" + itoa(victim.ID)
+
+	if code := m.asManager("PATCH", path, map[string]any{"disabled": true}); code != http.StatusForbidden {
+		t.Errorf("disable a user with more power: status %d, want 403", code)
+	}
+	user, err := store.UserByID(context.Background(), m.pool, victim.ID)
+	if err != nil || user.Disabled {
+		t.Errorf("the refused request disabled the user (err %v)", err)
+	}
+	tokens, err := store.ListTokens(context.Background(), m.pool, victim.ID)
+	if err != nil {
+		t.Fatalf("ListTokens: %v", err)
+	}
+	for _, tok := range tokens {
+		if tok.RevokedAt != nil {
+			t.Error("the refused request revoked the user's tokens")
+		}
+	}
+	if code := m.send(sent{method: "GET", path: "/api/v1/me", bearer: victimToken}).Code; code != http.StatusOK {
+		t.Errorf("the victim's token after the refused disable: status %d, want 200", code)
+	}
+
+	// An administrator disables it; the manager still cannot enable it again.
+	m.expect(m.asAdmin("PATCH", path, map[string]any{"disabled": true}), http.StatusOK, "")
+	if code := m.asManager("PATCH", path, map[string]any{"disabled": false}); code != http.StatusForbidden {
+		t.Errorf("enable a user with more power: status %d, want 403", code)
+	}
+	if user, err := store.UserByID(context.Background(), m.pool, victim.ID); err != nil || !user.Disabled {
+		t.Errorf("the refused request enabled the user (err %v)", err)
+	}
+
+	// Allowed: a user whose groups are all within the manager's power.
+	plain := m.newUser("plainmember")
+	plainPath := "/api/v1/admin/users/" + itoa(plain.ID)
+	if code := m.asManager("PATCH", plainPath, map[string]any{"disabled": true}); code != http.StatusOK {
+		t.Errorf("disable a user with no extra power: status %d, want 200", code)
+	}
+	if code := m.asManager("PATCH", plainPath, map[string]any{"disabled": false}); code != http.StatusOK {
+		t.Errorf("enable it again: status %d, want 200", code)
+	}
+}
+
+// manage_jobs is handed out by administrators only; approve stays within the
+// caller's own power.
+func TestManageJobsGrantIsAdminOnly(t *testing.T) {
+	m := newManagerHarness(t)
+	// The manager holds manage_jobs itself, so only the admin-only rule can refuse.
+	m.grant(m.manager.ID, "manage_jobs")
+	target := m.createGroupVia("jobs-"+uniqueEmail(t, "g"), false)
+	if code := m.asManager("POST", "/api/v1/admin/grants", map[string]any{"group_id": target, "action": "manage_jobs"}); code != http.StatusForbidden {
+		t.Errorf("create a manage_jobs grant: status %d, want 403", code)
+	}
+	rec := m.asAdmin("POST", "/api/v1/admin/grants", map[string]any{"group_id": target, "action": "manage_jobs"})
+	m.expect(rec, http.StatusCreated, "")
+	id := int64(decodeObject(t, rec)["id"].(float64))
+	if code := m.asManager("DELETE", "/api/v1/admin/grants/"+itoa(id), nil); code != http.StatusForbidden {
+		t.Errorf("delete a manage_jobs grant: status %d, want 403", code)
+	}
+	m.expect(m.asAdmin("DELETE", "/api/v1/admin/grants/"+itoa(id), nil), http.StatusNoContent, "")
+}

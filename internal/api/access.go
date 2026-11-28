@@ -53,6 +53,7 @@ var errGrantTooWide = errors.New("you may only manage grants for an action and s
 // adminOnlyGrantActions can be granted or revoked only by a global admin.
 var adminOnlyGrantActions = map[string]bool{
 	string(auth.ManageAccess): true, string(auth.ManageConnections): true, string(auth.ViewAudit): true,
+	string(auth.ManageJobs): true,
 }
 
 // checkGrantAllowed is the rule for a caller without Admin: not an admin-only
@@ -248,6 +249,11 @@ func (s *server) createUser(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &req) {
 		return
 	}
+	// A new account is a new identity: only an administrator may create one.
+	if !isAdmin(r) {
+		s.writeAccessError(w, r, errAdminRequired, "user")
+		return
+	}
 	email := strings.ToLower(strings.TrimSpace(req.Email))
 	name := strings.TrimSpace(req.Name)
 	if parsed, err := mail.ParseAddress(email); err != nil || parsed.Address != email || len(email) > maxEmailLength {
@@ -328,8 +334,21 @@ func (s *server) updateUser(w http.ResponseWriter, r *http.Request) {
 				if err := refuseAdminPowerInUserChange(ctx, tx, id, req.Disabled != nil, beforeManual, req.ManualGroupIDs); err != nil {
 					return err
 				}
+				principal, _ := PrincipalFrom(ctx)
+				if req.Disabled != nil {
+					// Disabling or enabling a user changes what they can do, so it needs the
+					// same power as the groups they are in, whether put there by hand or by the provider.
+					memberOf, err := store.GroupsOfUser(ctx, tx, id)
+					if err != nil {
+						return err
+					}
+					for _, g := range memberOf {
+						if err := checkGroupWithinPower(ctx, tx, principal, g.ID); err != nil {
+							return err
+						}
+					}
+				}
 				if req.ManualGroupIDs != nil {
-					principal, _ := PrincipalFrom(ctx)
 					for _, groupID := range *req.ManualGroupIDs {
 						if !slices.Contains(beforeManual, groupID) {
 							if err := checkGroupWithinPower(ctx, tx, principal, groupID); err != nil {

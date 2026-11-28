@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { errorMessage } from '../../api/client'
+import { useMe } from '../../auth/session'
 import type { AdminUser, UserSource } from '../../api/types'
 import { Button, Card, Checkbox, DataTable, EmptyState, ErrorState, Field, Loading, Note, Select, StatusPill, Tag, TextInput, type DataColumn } from '../../ui'
 import { changeConflictMessage } from './messages'
@@ -22,6 +23,7 @@ function formatLastSignIn(value: string | null) {
 }
 
 export function UsersSection() {
+  const me = useMe()
   const users = useUsers()
   const [editingId, setEditingId] = useState<number | null>(null)
 
@@ -38,7 +40,7 @@ export function UsersSection() {
     <div className="users-section">
       <UsersTable users={rows} onEditGroups={setEditingId} />
       {editing && <GroupEditor key={editing.id} user={editing} onClose={() => setEditingId(null)} />}
-      <CreateUserForm />
+      {me.admin && <CreateUserForm />}
     </div>
   )
 }
