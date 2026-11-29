@@ -3,19 +3,7 @@
   display: flex;
   height: 100dvh;
 }
-/* Narrow windows: the sidebar stacks above the page and keeps to its own scroll. */
-@media (max-width: 800px) {
-  .shell {
-    flex-direction: column;
-  }
-  .shell-side {
-    flex: none;
-    max-height: 40%;
-    overflow-y: auto;
-  }
-}
-
-/* Wraps above the content when there is no room for both: the sidebar stacks above the page. */
+/* The sidebar scrolls on its own so the page never has to. */
 .shell-side {
   flex: 0 0 232px;
   overflow-y: auto;
@@ -151,6 +139,17 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
+}
+/* Narrow windows: the sidebar stacks above the page and keeps to its own scroll (after the base rules so it wins). */
+@media (max-width: 800px) {
+  .shell {
+    flex-direction: column;
+  }
+  .shell-side {
+    flex: none;
+    max-height: 40%;
+    overflow-y: auto;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
