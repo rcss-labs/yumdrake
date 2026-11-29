@@ -23,7 +23,8 @@ The files are in `deploy/compose`. Run every command in that directory.
 | Service | Image | Role |
 | --- | --- | --- |
 | `postgres` | `postgres:19.0-alpine3.24` | The database. Never published. |
-| `valkey` | `valkey/valkey:9.2.1-alpine3.24` | Sessions, caches, wake-ups. Password protected, never published. |
+| `valkey` | `valkey/valkey:9.2.1-alpine3.24` | Sessions, caches, wake-ups. One user for each service, the default user off, never published. |
+| `migrate` | `yumdrake-orchestrator` | Runs once at each start: applies the migrations as the database owner and sets the two service roles' passwords. The services start after it succeeds. |
 | `orchestrator` | `yumdrake-orchestrator` | API and web application. Read-only root file system, no capabilities. |
 | `runner` | `yumdrake-runner` | Runs legs. Two replicas by default. |
 | `caddy` | built from `deploy/compose/caddy` | HTTPS front. Gets and renews the certificate. |
@@ -128,7 +129,7 @@ Prefer the second way: it keeps the two identities apart. Never give both servic
 
 For a host behind your own proxy or load balancer, set `COMPOSE_FILE=compose.yaml` in `.env`. The orchestrator then publishes `YUMDRAKE_HTTP_BIND:YUMDRAKE_HTTP_PORT` (default `127.0.0.1:8080`). `YUMDRAKE_PUBLIC_URL` must be the address people use through your proxy, and must be `https://` except for `localhost`. The proxy must pass the live event stream (Server-Sent Events) through unbuffered and must not close an idle connection too early.
 
-These routes need no sign-in and should be rate limited at your proxy: `POST /api/v1/auth/login`, `POST /api/v1/cli/login`, `POST /api/v1/cli/login/token`, `GET /api/v1/auth/saml/start` and `POST /saml/acs`.
+Password sign-in (`POST /api/v1/auth/login`) is limited by Yumdrake itself, but only counts clients correctly when `YUMDRAKE_TRUSTED_PROXIES` names your proxy; see [Behind a proxy](operations.md#behind-a-proxy). These routes have no limit of their own and should be rate limited at your proxy: `POST /api/v1/cli/login`, `POST /api/v1/cli/login/token`, `GET /api/v1/auth/saml/start` and `POST /saml/acs`.
 
 ### Upgrade, backup and restore
 
