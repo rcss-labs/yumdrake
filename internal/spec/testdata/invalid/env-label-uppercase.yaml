@@ -1,0 +1,6 @@
+apiVersion: yumdrake/v1
+kind: Environments
+environments:
+  - name: e-1
+    label: Prod
+    aws_account: "111111111111"
