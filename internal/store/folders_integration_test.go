@@ -163,3 +163,81 @@ func sortedSets(m map[int64][]int64) map[int64][]int64 {
 	}
 	return out
 }
+
+func TestEnsureFolderPathFindsIgnoringCaseAndCreatesTheMissingLevels(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := newPool(t)
+	backend := newFolder(t, pool, "Backend")
+
+	id, created, err := EnsureFolderPath(ctx, pool, []string{"backend", "Payments", "Cards"})
+	if err != nil {
+		t.Fatalf("EnsureFolderPath: %v", err)
+	}
+	if len(created) != 2 || created[0].Name != "Payments" || created[0].ParentID != backend.ID || created[1].Name != "Cards" || created[1].ParentID != created[0].ID {
+		t.Fatalf("created = %+v, want Payments under Backend then Cards under Payments (the existing Backend is reused whatever its case)", created)
+	}
+	if id != created[1].ID {
+		t.Fatalf("id = %d, want the deepest folder %d", id, created[1].ID)
+	}
+	again, createdAgain, err := EnsureFolderPath(ctx, pool, []string{"BACKEND", "payments", "cards"})
+	if err != nil || again != id || len(createdAgain) != 0 {
+		t.Fatalf("second call = %d, %+v, %v, want the same folder and nothing created", again, createdAgain, err)
+	}
+	// The same name under another parent is a different folder.
+	other, _, err := EnsureFolderPath(ctx, pool, []string{"Frontend", "Payments"})
+	if err != nil || other == created[0].ID {
+		t.Fatalf("Frontend/Payments = %d, %v, want a new folder", other, err)
+	}
+	if _, _, err := EnsureFolderPath(ctx, pool, nil); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("empty path = %v, want ErrInvalid", err)
+	}
+}
+
+func TestListFoldersCountsJobsBelowEachFolder(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := newPool(t)
+	backend := newFolder(t, pool, "Backend")
+	payments := mustSubfolder(t, pool, "Payments", backend.ID)
+	empty := newFolder(t, pool, "Empty")
+	for i, folder := range []int64{backend.ID, payments.ID, payments.ID} {
+		if _, err := CreateJobSource(ctx, pool, JobSource{FolderID: folder, Repo: "acme/ops", Branch: "main", Path: fmt.Sprintf("j%d.yaml", i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A job whose first sync has not set its folder yet counts nowhere.
+	if _, err := CreateJobSource(ctx, pool, JobSource{Repo: "acme/ops", Branch: "main", Path: "nofolder.yaml"}); err != nil {
+		t.Fatalf("CreateJobSource without a folder: %v", err)
+	}
+	folders, err := ListFolders(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[int64]int{}
+	for _, f := range folders {
+		got[f.ID] = f.JobCountTotal
+	}
+	if want := map[int64]int{backend.ID: 3, payments.ID: 2, empty.ID: 0}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("job_count_total = %v, want %v", got, want)
+	}
+}
+
+func TestSetJobFolderMovesTheJob(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := newPool(t)
+	a, b := newFolder(t, pool, "A"), newFolder(t, pool, "B")
+	job, err := CreateJobSource(ctx, pool, JobSource{Repo: "acme/ops", Branch: "main", Path: "j.yaml"})
+	if err != nil || job.FolderID != 0 {
+		t.Fatalf("new job = %+v, %v, want no folder", job, err)
+	}
+	for _, folder := range []int64{a.ID, b.ID} {
+		if err := MoveJobSource(ctx, pool, job.ID, folder); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := GetJobSource(ctx, pool, job.ID); got.FolderID != folder {
+			t.Fatalf("folder = %d, want %d", got.FolderID, folder)
+		}
+	}
+}

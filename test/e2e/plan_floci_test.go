@@ -300,13 +300,9 @@ func startFloci(t *testing.T, o flociOpts) *flociStack {
 		s.api.call(http.MethodPost, "/api/v1/admin/aws-accounts", map[string]any{"name": "e2e-" + e.name, "account_id": e.acct.ID, "discovery": key, "deploy": key}, nil)
 	}
 	s.api.call(http.MethodPost, "/api/v1/admin/github-connections", map[string]any{"owner": "acme", "method": "token", "token": githubToken}, nil)
-	var folder struct {
-		ID int64 `json:"id"`
-	}
-	s.api.call(http.MethodPost, "/api/v1/folders", map[string]any{"name": "Everything"}, &folder)
 	s.api.call(http.MethodPut, "/api/v1/admin/inventory-source", map[string]any{"repo": repo, "branch": branch}, nil)
 	var job jobView
-	s.api.call(http.MethodPost, "/api/v1/jobs", map[string]any{"folder_id": folder.ID, "repo": repo, "branch": branch, "path": "jobs/deploy.yaml"}, &job)
+	s.api.call(http.MethodPost, "/api/v1/jobs", map[string]any{"repo": repo, "branch": branch, "path": "jobs/deploy.yaml"}, &job)
 	if !s.api.job(job.ID).Runnable {
 		t.Fatal("the job is not runnable")
 	}
@@ -372,6 +368,7 @@ func (s *flociStack) loadGitHub(o flociOpts) {
 kind: Job
 job: deploy
 title: "Deploy everything"
+folder: Everything
 environment:
   labels: [dev, prod]
 `+governance+`groups:

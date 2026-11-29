@@ -2,6 +2,7 @@ apiVersion: yumdrake/v1
 kind: Job
 job: deploy-backend
 title: "Backend"
+folder: Backend
 environment:
   labels: [dev, prod]
 groups:

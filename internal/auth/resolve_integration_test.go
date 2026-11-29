@@ -172,7 +172,7 @@ func TestResolvedGrantOnAFolderCoversTheFoldersBelowItOnly(t *testing.T) {
 	}
 	in := func(f store.Folder) Target { return Target{Label: "dev", Environment: "e1", FolderID: f.ID} }
 
-	for _, action := range []Action{Run, Cancel, Restore, Approve, ViewLogs, ManageJobs} {
+	for _, action := range []Action{Run, Cancel, Restore, Approve, ViewLogs} {
 		parentHolder := principalWith("parent-"+string(action)+"@example.com", store.Grant{Action: string(action), FolderID: backend.ID})
 		for name, folder := range map[string]store.Folder{"the folder": backend, "a child": payments, "a grandchild": cards} {
 			if !parentHolder.Can(action, in(folder)) {
@@ -190,11 +190,5 @@ func TestResolvedGrantOnAFolderCoversTheFoldersBelowItOnly(t *testing.T) {
 	}
 	if !childHolder.Can(Run, in(cards)) || !childHolder.Can(Run, in(payments)) {
 		t.Error("a run grant on Backend/Payments does not cover itself and its child")
-	}
-
-	// manage_jobs on a folder reaches that folder's subtree and nothing unscoped.
-	manager := principalWith("manager@example.com", store.Grant{Action: "manage_jobs", FolderID: backend.ID})
-	if !manager.Can(ManageJobs, Target{FolderID: payments.ID}) || manager.Can(ManageJobs, Target{FolderID: frontend.ID}) || manager.Can(ManageJobs, Target{}) {
-		t.Error("manage_jobs on Backend must cover Backend/Payments, not Frontend and not the unscoped target")
 	}
 }

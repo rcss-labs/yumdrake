@@ -163,13 +163,10 @@ The CLI polls `POST /api/v1/cli/login/token` with `{"device_code": "..."}`, no f
 | `POST /api/v1/inventory/sync` | `manage_connections` | Reads the inventory now. Answers like `GET /api/v1/inventory`. |
 | `GET /api/v1/admin/inventory-source` | `manage_connections` | `{"repo", "branch", "path"}`; empty strings when unset. |
 | `PUT /api/v1/admin/inventory-source` | `manage_connections` | Sets the source and reads it once. Body as above; `repo` is `owner/name`, `branch` is required. |
-| `GET /api/v1/folders` | `view` | `{"folders": [{"id", "name", "parent_id", "path"}]}`. `parent_id` is null for a top-level folder; `path` is the names from the top-level folder down to this one, for example `["Backend", "Payments"]`. |
-| `POST /api/v1/folders` | `view`, then `manage_jobs` | `{"name": "Platform", "parent_id": 3}`, name up to 100 characters; `parent_id` is optional. Without it the caller needs `manage_jobs`; with it, `manage_jobs` on that parent folder (a grant on one of its ancestors counts). `201` with the folder. `403` without it, `409` if a sibling has the name, `400` for an unknown parent or when it would nest deeper than 8 levels ("folders can be nested at most 8 levels deep"). |
-| `PATCH /api/v1/folders/{id}` | `manage_jobs` and administrator | Moves the folder with everything in it: `{"parent_id": 3}`, or `{"parent_id": null}` for the top level; the key is required. `200` with the folder. `403` for a non-administrator, `404` for an unknown folder, `400` for an unknown parent, a move inside itself or its own descendants ("a folder cannot be moved inside itself") or a result deeper than 8 levels, `409` if a sibling in the new place has the name. |
+| `GET /api/v1/folders` | `view` | `{"folders": [{"id", "name", "parent_id", "path", "job_count_total"}]}`. `parent_id` is null for a top-level folder; `path` is the names from the top-level folder down to this one, for example `["Backend", "Payments"]`; `job_count_total` counts the jobs in the folder and in every folder below it (0 for an empty folder). Folders are made by job syncs from the `folder:` of each job file, so there is no route to create, move or delete one. |
 | `GET /api/v1/jobs` | `view` | `{"jobs": [...]}`, one summary per registered job source. |
 | `POST /api/v1/jobs` | `manage_jobs` | Registers a job file and reads it once. `201` with the job detail. |
 | `GET /api/v1/jobs/{id}` | `view` | The job detail. |
-| `PATCH /api/v1/jobs/{id}` | `manage_jobs` and administrator | Moves the job: `{"folder_id": 2}`. `403` for a non-administrator. |
 | `POST /api/v1/jobs/{id}/sync` | `manage_jobs` | Reads that job now. |
 | `GET /api/v1/jobs/{id}/versions` | `view` | The image versions each service can be deployed at. |
 | `GET /api/v1/services/{name}` | `view` | A service page: what runs where, recent deployments and config changes. |
@@ -188,9 +185,9 @@ The CLI polls `POST /api/v1/cli/login/token` with `{"device_code": "..."}`, no f
 
 `rejected` is null unless a newer commit was refused.
 
-`POST /api/v1/jobs` takes `{"folder_id": 1, "repo": "example-org/deploy-config", "branch": "main", "path": "jobs/deploy-backend.yaml"}`; `folder_id` and `path` are required. `409` if that file is already registered. For a caller who is not an administrator, `400` if the branch is not protected on GitHub or does not exist, and `503` if GitHub cannot be reached to check; nothing is stored in those cases.
+`POST /api/v1/jobs` takes `{"repo": "example-org/deploy-config", "branch": "main", "path": "jobs/deploy-backend.yaml"}`; `path` is required. A `folder_id` is refused (`400`): the job's folder comes from `folder:` in its file, is created by the first good sync, and follows the file afterwards (audit entries `folder.create` and `job.folder_change`, made by the system). `409` if that file is already registered. For a caller who is not an administrator, `400` if the branch is not protected on GitHub or does not exist, and `503` if GitHub cannot be reached to check; nothing is stored in those cases.
 
-A job summary has `id`, `job_id`, `title`, `folder_id`, `folder`, `repo`, `branch`, `path`, `runnable`, `commit`, `synced_at`, `checked_at`, `problem_count`, `sync_error`, `sync_error_at`, `services` and `approval_labels`. The detail adds `definition` (the last good parsed job, or null), `source` (its YAML), `problems` and `problems_commit`.
+A job summary has `id`, `job_id`, `title`, `folder_id` (0 until the first good sync), `folder` (the path, such as `Backend/Payments`), `repo`, `branch`, `path`, `runnable`, `commit`, `synced_at`, `checked_at`, `problem_count`, `sync_error`, `sync_error_at`, `services` and `approval_labels`. The detail adds `definition` (the last good parsed job, or null), `source` (its YAML), `problems` and `problems_commit`.
 
 `GET /api/v1/jobs/{id}/versions?environment=dev-02` (the parameter is required) answers:
 
@@ -403,7 +400,7 @@ The routes in this section need `manage_access`, except `GET /api/v1/admin/audit
 | `DELETE /api/v1/admin/grants/{id}` | `204`. |
 | `GET /api/v1/admin/audit` | The audit log. |
 
-A grant's `action` is one of `view_logs`, `run`, `cancel`, `approve`, `restore`, `manage_jobs`, `manage_connections`, `manage_access`, `view_audit`. `label` is any valid label (lowercase letters, digits and hyphens, starting with a letter, at most 32 characters), which need not be used by an environment yet; give a label or an environment, not both; `manage_connections`, `manage_access` and `view_audit` cannot be limited at all, and `manage_jobs` only to a folder. `folder_id` 0 means any folder; a folder grant also covers the folders inside that folder.
+A grant's `action` is one of `view_logs`, `run`, `cancel`, `approve`, `restore`, `manage_jobs`, `manage_connections`, `manage_access`, `view_audit`. `label` is any valid label (lowercase letters, digits and hyphens, starting with a letter, at most 32 characters), which need not be used by an environment yet; give a label or an environment, not both; `manage_jobs`, `manage_connections`, `manage_access` and `view_audit` cannot be limited at all. `folder_id` 0 means any folder; a folder grant also covers the folders inside that folder.
 
 Errors for these routes: `403` when a non-admin touches administrator power, or a grant wider than their own, or a grant of `manage_access`, `manage_connections`, `manage_jobs` or `view_audit`, or creating an account, or disabling or enabling a user who is in a group holding more than the caller does; `409` "at least one enabled user must stay in an admin group", or when the thing already exists; `400` "the request names a group or folder that does not exist".
 

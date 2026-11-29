@@ -109,6 +109,7 @@ func loadAWSFixture(gh *fakegithub.Server, w *awsWorld) error {
 kind: Job
 job: deploy
 title: "` + awsJobTitle + `"
+folder: Everything
 environment:
   labels: [dev, prod]
 approval:

@@ -195,8 +195,7 @@ func TestGrantValidation(t *testing.T) {
 		"malformed label":        {GroupID: g.ID, Action: "run", Label: "Bad Label"},
 		"label and environment":  {GroupID: g.ID, Action: "run", Label: "dev", Environment: "eu"},
 		"scoped manage_access":   {GroupID: g.ID, Action: "manage_access", Label: "dev"},
-		"foldered manage_access": {GroupID: g.ID, Action: "manage_access", FolderID: f.ID},
-		"labelled manage_jobs":   {GroupID: g.ID, Action: "manage_jobs", Label: "dev"},
+		"foldered manage_jobs":   {GroupID: g.ID, Action: "manage_jobs", FolderID: f.ID},
 		"environment view_audit": {GroupID: g.ID, Action: "view_audit", Environment: "eu"},
 		"view is never a grant":  {GroupID: g.ID, Action: "view"},
 		"empty action":           {GroupID: g.ID},
@@ -215,17 +214,10 @@ func TestGrantValidation(t *testing.T) {
 	if _, err := pool.Exec(ctx, "INSERT INTO grants (group_id, action, label) VALUES ($1, 'manage_access', 'dev')", g.ID); err == nil {
 		t.Error("raw scoped manage_access insert succeeded")
 	}
-	if _, err := pool.Exec(ctx, "INSERT INTO grants (group_id, action, environment) VALUES ($1, 'manage_jobs', 'eu')", g.ID); err == nil {
-		t.Error("raw environment-scoped manage_jobs insert succeeded")
-	}
 	if _, err := pool.Exec(ctx, "INSERT INTO grants (group_id, action) VALUES ($1, 'view')", g.ID); err == nil {
 		t.Error("raw view grant insert succeeded")
 	}
 
-	// manage_jobs may be limited to a folder (it covers creating folders inside it).
-	if _, err := CreateGrant(ctx, pool, Grant{GroupID: g.ID, Action: "manage_jobs", FolderID: f.ID}); err != nil {
-		t.Fatalf("foldered manage_jobs: %v", err)
-	}
 	valid, err := CreateGrant(ctx, pool, Grant{GroupID: g.ID, Action: "run", Label: "dev", FolderID: f.ID})
 	if err != nil {
 		t.Fatalf("valid grant: %v", err)
@@ -261,8 +253,8 @@ func TestGrantValidation(t *testing.T) {
 	if err := DeleteGrant(ctx, pool, valid.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("second delete = %v, want ErrNotFound", err)
 	}
-	// the foldered and unscoped manage_jobs plus the two cancel grants saved above.
-	if list, err := ListGrants(ctx, pool); err != nil || len(list) != 4 {
+	// manage_jobs plus the two cancel grants saved above.
+	if list, err := ListGrants(ctx, pool); err != nil || len(list) != 3 {
 		t.Fatalf("ListGrants = %+v, %v", list, err)
 	}
 }

@@ -25,7 +25,7 @@ type JobSource struct {
 	SyncErrorAt *time.Time
 }
 
-const jobSourceColumns = `id, folder_id, repo, branch, path, job_id, title, last_good, last_good_commit, last_good_source,
+const jobSourceColumns = `id, COALESCE(folder_id, 0), repo, branch, path, job_id, title, last_good, last_good_commit, last_good_source,
 	runnable, problems, problems_commit, checked_at, synced_at,
 	COALESCE(sync_error, ''), sync_error_at`
 
@@ -37,12 +37,17 @@ func scanJobSource(row interface{ Scan(...any) error }) (JobSource, error) {
 	return s, err
 }
 
-// CreateJobSource registers a source in a folder. It returns ErrDuplicate when
-// (repo, branch, path) is already tracked.
+// CreateJobSource registers a source. A zero FolderID leaves it without a
+// folder until its first good sync reads one from the job file. It returns
+// ErrDuplicate when (repo, branch, path) is already tracked.
 func CreateJobSource(ctx context.Context, db DBTX, s JobSource) (JobSource, error) {
+	var folder *int64
+	if s.FolderID != 0 {
+		folder = &s.FolderID
+	}
 	row := db.QueryRow(ctx,
 		`INSERT INTO job_sources (folder_id, repo, branch, path) VALUES ($1, $2, $3, $4)
-		 RETURNING `+jobSourceColumns, s.FolderID, s.Repo, s.Branch, s.Path)
+		 RETURNING `+jobSourceColumns, folder, s.Repo, s.Branch, s.Path)
 	created, err := scanJobSource(row)
 	if err != nil {
 		return JobSource{}, fmt.Errorf("create job source: %w", mapError(err))

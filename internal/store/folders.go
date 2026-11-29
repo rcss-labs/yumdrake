@@ -31,6 +31,8 @@ type Folder struct {
 	ParentID int64
 	// Path holds the names from the top-level folder down to this one, itself included.
 	Path []string
+	// JobCountTotal is the number of jobs in this folder and in every folder below it.
+	JobCountTotal int
 }
 
 // CreateFolder creates a top-level folder. It returns ErrDuplicate when a
@@ -166,7 +168,38 @@ func ListFolders(ctx context.Context, db DBTX) ([]Folder, error) {
 		}
 		out[i].Path = path
 	}
+	if err := countJobsBelow(ctx, db, out, byID); err != nil {
+		return nil, err
+	}
 	return out, nil
+}
+
+// countJobsBelow fills JobCountTotal: each job counts once for its folder and
+// once for every ancestor of it.
+func countJobsBelow(ctx context.Context, db DBTX, folders []Folder, byID map[int64]Folder) error {
+	rows, err := db.Query(ctx, "SELECT folder_id, count(*) FROM job_sources WHERE folder_id IS NOT NULL GROUP BY folder_id")
+	if err != nil {
+		return fmt.Errorf("count jobs per folder: %w", err)
+	}
+	defer rows.Close()
+	totals := map[int64]int{}
+	for rows.Next() {
+		var folder int64
+		var jobs int
+		if err := rows.Scan(&folder, &jobs); err != nil {
+			return fmt.Errorf("scan job count: %w", err)
+		}
+		for at, hops := folder, 0; at != 0 && hops <= MaxFolderDepth; at, hops = byID[at].ParentID, hops+1 {
+			totals[at] += jobs
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for i := range folders {
+		folders[i].JobCountTotal = totals[folders[i].ID]
+	}
+	return nil
 }
 
 // FolderDescendants returns, for each root, the ids of every folder below it
@@ -245,4 +278,43 @@ func subtreeHeight(parents map[int64]int64, id int64) int {
 		}
 	}
 	return height
+}
+
+// EnsureFolderPath returns the id of the folder at the given path (names from
+// the top level down), creating every level that does not exist yet. A level is
+// found by its name ignoring case under its parent. It returns the folders it
+// created, outermost first. An empty path is ErrInvalid.
+func EnsureFolderPath(ctx context.Context, db DBTX, names []string) (int64, []Folder, error) {
+	if len(names) == 0 {
+		return 0, nil, fmt.Errorf("ensure folder path: %w: the path is empty", ErrInvalid)
+	}
+	var id int64
+	var created []Folder
+	err := inFolderTx(ctx, db, func(tx DBTX) error {
+		var parent int64
+		for _, name := range names {
+			var found int64
+			err := tx.QueryRow(ctx, "SELECT id FROM folders WHERE coalesce(parent_id, 0) = $1 AND lower(name) = lower($2)", parent, name).Scan(&found)
+			switch {
+			case err == nil:
+			case errors.Is(mapError(err), ErrNotFound):
+				folder, err := CreateFolderUnder(ctx, tx, name, parent)
+				if err != nil {
+					return err
+				}
+				created = append(created, folder)
+				found = folder.ID
+			default:
+				return err
+			}
+			parent = found
+		}
+		id = parent
+		return nil
+	})
+	if err != nil {
+		created = nil
+		return 0, nil, wrapFolderError("ensure folder path", err)
+	}
+	return id, created, nil
 }

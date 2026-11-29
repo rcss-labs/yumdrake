@@ -26,7 +26,7 @@ Yumdrake has four parts:
 | Environment | A place you deploy to, such as `prod-01`. It has a name, a label (such as `dev`, `preprod` or `prod`) and an AWS account. |
 | Service | One thing you deploy. A service file says, for each environment it exists in, which ECS service and ECR repository to use and which config files go with it. |
 | Job | A saved recipe: which services, in which groups, which steps in which order, and which labels need approval. |
-| Folder | A way to group jobs. Permissions can be limited to a folder. |
+| Folder | A way to group jobs, set by `folder:` in the job file; folders can be nested. Permissions can be limited to a folder and cover the folders inside it. |
 | Run | One execution of a job in one environment, with chosen versions. A run has a state, a plan and a log. |
 | Step | One kind of action in a job: `copy-config` writes config files, `ecs-deploy` rolls a service. |
 | Leg | One step for one service, or one of the two system steps (resolving the plan and revalidating it). Legs are what runners claim and run. |

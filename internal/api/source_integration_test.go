@@ -10,15 +10,13 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-
-	"github.com/rcss-labs/yumdrake/internal/store"
 )
 
 // registerJobAt registers another job file of the fake jobs repository.
 func (h *harness) registerJobAt(folderID int64, path string) map[string]any {
 	h.t.Helper()
 	return h.mustDo("POST", "/api/v1/jobs", map[string]any{
-		"folder_id": folderID, "repo": jobsRepo, "branch": "main", "path": path,
+		"repo": jobsRepo, "branch": "main", "path": path,
 	}, http.StatusCreated)
 }
 
@@ -28,7 +26,7 @@ func TestJobAndServiceIncludeSource(t *testing.T) {
 	h.setInventorySource()
 	h.pushJob("j1")
 	folder := h.createFolder("Backends")
-	id := int64(h.registerJob(folder)["id"].(float64))
+	id := int64(h.registerJob()["id"].(float64))
 
 	jobText := string(fixture(t, "jobs/deploy-backend.yaml"))
 	job := h.mustDo("GET", fmt.Sprintf("/api/v1/jobs/%d", id), nil, http.StatusOK)
@@ -74,7 +72,7 @@ func TestJobListIncludesServicesAndApprovalLabels(t *testing.T) {
 	h.setInventorySource()
 	h.pushJob("j1")
 	folder := h.createFolder("Backends")
-	h.registerJob(folder) // two groups, two services, approval on prod
+	h.registerJob() // two groups, two services, approval on prod
 
 	lite := strings.Replace(string(fixture(t, "jobs/deploy-backend.yaml")), "job: deploy-backend", "job: deploy-lite", 1)
 	if i, j := strings.Index(lite, "approval:"), strings.Index(lite, "notify:"); i < 0 || j < i {
@@ -153,7 +151,7 @@ func TestSyncAtUnchangedHeadFillsMissingSource(t *testing.T) {
 	h.pushInventory("c1")
 	h.setInventorySource()
 	h.pushJob("j1")
-	id := int64(h.registerJob(h.createFolder("Backends"))["id"].(float64))
+	id := int64(h.registerJob()["id"].(float64))
 	ctx := context.Background()
 	if _, err := h.pool.Exec(ctx, "UPDATE job_sources SET last_good_source = ''"); err != nil {
 		t.Fatal(err)
@@ -179,7 +177,7 @@ func TestBackfillUsesTheLastGoodCommit(t *testing.T) {
 	h.pushInventory("c1")
 	h.setInventorySource()
 	h.pushJob("j1")
-	id := int64(h.registerJob(h.createFolder("Backends"))["id"].(float64))
+	id := int64(h.registerJob()["id"].(float64))
 	h.src.put(jobsRepo, "j2", jobPath, []byte("apiVersion: yumdrake/v1\nkind: Job\njob: deploy-backend\nbogus: true\n"))
 	h.src.setHead(jobsRepo, "main", "j2")
 	h.mustDo("POST", fmt.Sprintf("/api/v1/jobs/%d/sync", id), nil, http.StatusOK)
@@ -199,7 +197,7 @@ func TestBackfillFailureDoesNotBreakSync(t *testing.T) {
 	h.pushInventory("c1")
 	h.setInventorySource()
 	h.pushJob("j1")
-	id := int64(h.registerJob(h.createFolder("Backends"))["id"].(float64))
+	id := int64(h.registerJob()["id"].(float64))
 	ctx := context.Background()
 	for _, stmt := range []string{"UPDATE job_sources SET last_good_source = ''", "UPDATE inventory_snapshots SET sources = '{}'"} {
 		if _, err := h.pool.Exec(ctx, stmt); err != nil {
@@ -233,41 +231,15 @@ func TestBackfillFailureDoesNotBreakSync(t *testing.T) {
 
 // A manage_jobs holder without administrator power may not move a job into
 // a folder it can run in.
-func TestManageJobsHolderCannotMoveAJob(t *testing.T) {
-	f := newRunFixture(t)
-	mine, err := store.CreateFolder(context.Background(), f.pool, "mine")
-	if err != nil {
-		t.Fatal(err)
-	}
-	holder := f.userWith("jobsholder", store.Grant{Action: "manage_jobs"}, store.Grant{Action: "run", FolderID: mine.ID})
-	runPath := fmt.Sprintf("/api/v1/jobs/%d/runs", f.jobID)
-	if code, _ := f.post(holder, runPath, selectionBody(prodEnvironment, true, "s1")); code != http.StatusForbidden {
-		t.Fatalf("run another folder's job = %d, want 403 (control)", code)
-	}
-	jobPath := fmt.Sprintf("/api/v1/jobs/%d", f.jobID)
-	if code, raw := f.doRaw("PATCH", jobPath, holder, map[string]any{"folder_id": mine.ID}); code != http.StatusForbidden {
-		t.Fatalf("move by a non-admin = %d %s, want 403", code, raw)
-	}
-	var folder int64
-	if err := f.pool.QueryRow(context.Background(), "SELECT folder_id FROM job_sources WHERE id = $1", f.jobID).Scan(&folder); err != nil || folder != f.folderID {
-		t.Fatalf("folder after the refused move = %d (err %v), want %d", folder, err, f.folderID)
-	}
-	if code, _ := f.post(holder, runPath, selectionBody(prodEnvironment, true, "s1")); code != http.StatusForbidden {
-		t.Errorf("run after the refused move = %d, want 403", code)
-	}
-	f.mustDo("PATCH", jobPath, map[string]any{"folder_id": mine.ID}, http.StatusOK) // an administrator may
-}
-
 func TestNonAdminRegistersOnlyProtectedBranches(t *testing.T) {
 	h := newHarness(t)
 	h.pushInventory("c1")
 	h.setInventorySource()
 	h.pushJob("j1")
-	folder := h.createFolder("Backends")
 	holder, _ := h.newToken(func() int64 { u := h.newUser("holder"); h.grant(u.ID, "manage_jobs"); return u.ID }())
 	register := func(token, branch string) (int, map[string]any) {
 		code, raw := h.doRaw("POST", "/api/v1/jobs", token, map[string]any{
-			"folder_id": folder, "repo": jobsRepo, "branch": branch, "path": jobPath})
+			"repo": jobsRepo, "branch": branch, "path": jobPath})
 		var body map[string]any
 		_ = json.Unmarshal(raw, &body)
 		return code, body
@@ -299,13 +271,12 @@ func TestNonAdminRegistersOnlyProtectedBranches(t *testing.T) {
 func TestRegisterStoresNothingWhenGitHubFails(t *testing.T) {
 	h := newHarness(t)
 	h.pushJob("j1")
-	folder := h.createFolder("Backends")
 	u := h.newUser("holder")
 	h.grant(u.ID, "manage_jobs")
 	holder, _ := h.newToken(u.ID)
 	h.src.setErr(errors.New("github unreachable"))
 	code, raw := h.doRaw("POST", "/api/v1/jobs", holder, map[string]any{
-		"folder_id": folder, "repo": jobsRepo, "branch": "main", "path": jobPath})
+		"repo": jobsRepo, "branch": "main", "path": jobPath})
 	if code == http.StatusCreated || code == http.StatusOK {
 		t.Fatalf("register while GitHub fails = %d %s, want a failure", code, raw)
 	}
@@ -317,13 +288,12 @@ func TestRegisterStoresNothingWhenGitHubFails(t *testing.T) {
 
 func TestNonAdminRegisteringAMissingBranchIsToldSo(t *testing.T) {
 	h := newHarness(t)
-	folder := h.createFolder("Backends")
 	u := h.newUser("holder")
 	h.grant(u.ID, "manage_jobs")
 	holder, _ := h.newToken(u.ID)
 	register := func() (int, map[string]any) {
 		code, raw := h.doRaw("POST", "/api/v1/jobs", holder, map[string]any{
-			"folder_id": folder, "repo": jobsRepo, "branch": "gone", "path": jobPath})
+			"repo": jobsRepo, "branch": "gone", "path": jobPath})
 		var body map[string]any
 		_ = json.Unmarshal(raw, &body)
 		return code, body

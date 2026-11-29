@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -42,7 +43,7 @@ var (
 	serviceEnvFields  = []string{"ecs_service", "ecr_repository", "env_files", "tomls"}
 	envFileFields     = []string{"name", "source_env_path", "destination_env_path"}
 	tomlFields        = []string{"name", "source_toml_path", "destination_toml_path"}
-	jobFile           = []string{"job", "title", "environment", "groups", "approval", "notify", "steps"}
+	jobFile           = []string{"job", "title", "folder", "environment", "groups", "approval", "notify", "steps"}
 	jobEnvironment    = []string{"labels"}
 	groupFields       = []string{"label", "services"}
 	approvalFields    = []string{"when", "expires"}
@@ -114,6 +115,13 @@ func ParseJob(file string, data []byte) (job Job, problems Problems) {
 	job = Job{File: file}
 	job.ID = p.name(p.require(fields, root, "job"), "job id")
 	job.Title = p.text(p.require(fields, root, "title"), "title")
+	if fields != nil {
+		if node, ok := fields["folder"]; ok {
+			job.Folder = p.folderPath(node)
+		} else {
+			p.add(root.Line, "folder is required, for example folder: Backend")
+		}
+	}
 
 	environment := p.fields(p.require(fields, root, "environment"), "environment", jobEnvironment...)
 	labelsNode := p.require(environment, fields["environment"], "labels")
@@ -388,6 +396,38 @@ func (p *parser) name(n *yaml.Node, context string) string {
 		p.add(n.Line, "%s %q is invalid: use lower-case letters, digits and hyphens, starting with a letter or digit, at most 63 characters", context, value)
 	}
 	return value
+}
+
+// folderPath reads a job's folder: 1 to MaxFolderDepth names separated by "/",
+// each 1 to MaxFolderNameLength characters once trimmed, without control
+// characters. It returns the names trimmed and joined with "/", or "" when there
+// is a problem.
+func (p *parser) folderPath(n *yaml.Node) string {
+	value := p.text(n, "folder")
+	if value == "" {
+		return ""
+	}
+	parts := strings.Split(value, "/")
+	if len(parts) > MaxFolderDepth {
+		p.add(n.Line, "folder %q has %d levels, at most %d are allowed", value, len(parts), MaxFolderDepth)
+		return ""
+	}
+	for i, part := range parts {
+		part = strings.TrimSpace(part)
+		parts[i] = part
+		switch {
+		case part == "":
+			p.add(n.Line, "folder %q must not have an empty part: write names separated by single /", value)
+			return ""
+		case utf8.RuneCountInString(part) > MaxFolderNameLength:
+			p.add(n.Line, "folder %q has a name longer than %d characters; each name is at most %d characters", value, MaxFolderNameLength, MaxFolderNameLength)
+			return ""
+		case strings.IndexFunc(part, unicode.IsControl) >= 0:
+			p.add(n.Line, "folder %q must not contain control characters", value)
+			return ""
+		}
+	}
+	return strings.Join(parts, "/")
 }
 
 func (p *parser) oneOf(n *yaml.Node, context string, allowed []string) string {

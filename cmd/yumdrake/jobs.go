@@ -227,7 +227,8 @@ func jobsList(args []string, stdout, stderr io.Writer, e env) int {
 func (s *session) checkFolder(name string) error {
 	var out struct {
 		Folders []struct {
-			Name string `json:"name"`
+			Name string   `json:"name"`
+			Path []string `json:"path"`
 		} `json:"folders"`
 	}
 	if err := s.client.Do(s.ctx, http.MethodGet, "/api/v1/folders", nil, &out); err != nil {
@@ -235,10 +236,15 @@ func (s *session) checkFolder(name string) error {
 	}
 	var names []string
 	for _, f := range out.Folders {
-		if f.Name == name {
+		// A job's folder is shown as its path, "Backend/Payments".
+		shown := f.Name
+		if len(f.Path) > 0 {
+			shown = strings.Join(f.Path, "/")
+		}
+		if shown == name {
 			return nil
 		}
-		names = append(names, f.Name)
+		names = append(names, shown)
 	}
 	return usageError("unknown folder %q. Folders: %s", name, listNames(names))
 }

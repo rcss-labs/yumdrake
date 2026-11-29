@@ -292,7 +292,7 @@ func (s *server) folderNames(ctx context.Context) (map[int64]string, error) {
 	}
 	names := make(map[int64]string, len(folders))
 	for _, f := range folders {
-		names[f.ID] = f.Name
+		names[f.ID] = strings.Join(f.Path, "/") // "Backend/Payments"
 	}
 	return names, nil
 }
@@ -365,20 +365,11 @@ func (s *server) getJob(w http.ResponseWriter, r *http.Request) {
 	s.respondDetail(w, r, id, http.StatusOK)
 }
 
-func unknownFolder(w http.ResponseWriter, folderID int64) {
-	invalid(w, fmt.Sprintf("folder %d does not exist", folderID))
-}
-
+// registerJob tracks a job file. Its folder is not part of the request: the
+// first good sync reads it from the file's `folder:` and creates it if needed.
 func (s *server) registerJob(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		FolderID int64 `json:"folder_id"`
-		sourceRequest
-	}
+	var req sourceRequest
 	if !decodeBody(w, r, &req) {
-		return
-	}
-	if req.FolderID <= 0 {
-		invalid(w, "folder_id is required")
 		return
 	}
 	if problem := req.check(); problem != "" {
@@ -414,19 +405,15 @@ func (s *server) registerJob(w http.ResponseWriter, r *http.Request) {
 	var created store.JobSource
 	err := s.auditedWrite(r, func(ctx context.Context, tx pgx.Tx) (audit.Event, error) {
 		var err error
-		created, err = store.CreateJobSource(ctx, tx, store.JobSource{
-			FolderID: req.FolderID, Repo: req.Repo, Branch: req.Branch, Path: req.Path})
+		created, err = store.CreateJobSource(ctx, tx, store.JobSource{Repo: req.Repo, Branch: req.Branch, Path: req.Path})
 		return audit.Event{Action: "job.register", TargetType: "job_source", TargetID: strconv.FormatInt(created.ID, 10),
-			Detail: map[string]any{"folder_id": req.FolderID, "repo": req.Repo, "branch": req.Branch, "path": req.Path,
+			Detail: map[string]any{"repo": req.Repo, "branch": req.Branch, "path": req.Path,
 				"branch_protected": protection}}, err
 	})
 	switch {
 	case errors.Is(err, store.ErrDuplicate):
 		writeError(w, http.StatusConflict, codeConflict,
 			fmt.Sprintf("%s on branch %s at %s is already registered", req.Repo, req.Branch, req.Path))
-		return
-	case errors.Is(err, store.ErrInvalidReference):
-		unknownFolder(w, req.FolderID)
 		return
 	case err != nil:
 		s.internalError(w, r, err)
@@ -436,43 +423,6 @@ func (s *server) registerJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.respondDetail(w, r, created.ID, http.StatusCreated)
-}
-
-func (s *server) moveJob(w http.ResponseWriter, r *http.Request) {
-	// A job's folder decides who may run it, so moving one is an administrator's call.
-	if !isAdmin(r) {
-		writeError(w, http.StatusForbidden, codeForbidden, "only an administrator may move a job to another folder")
-		return
-	}
-	id, ok := pathID(r)
-	if !ok {
-		notFound(w, "job")
-		return
-	}
-	var req struct {
-		FolderID int64 `json:"folder_id"`
-	}
-	if !decodeBody(w, r, &req) {
-		return
-	}
-	if req.FolderID <= 0 {
-		invalid(w, "folder_id is required")
-		return
-	}
-	err := s.auditedWrite(r, func(ctx context.Context, tx pgx.Tx) (audit.Event, error) {
-		return audit.Event{Action: "job.move", TargetType: "job_source", TargetID: strconv.FormatInt(id, 10),
-			Detail: map[string]any{"folder_id": req.FolderID}}, store.MoveJobSource(ctx, tx, id, req.FolderID)
-	})
-	switch {
-	case errors.Is(err, store.ErrNotFound):
-		notFound(w, "job")
-	case errors.Is(err, store.ErrInvalidReference):
-		unknownFolder(w, req.FolderID)
-	case err != nil:
-		s.internalError(w, r, err)
-	default:
-		s.respondDetail(w, r, id, http.StatusOK)
-	}
 }
 
 func (s *server) syncJob(w http.ResponseWriter, r *http.Request) {

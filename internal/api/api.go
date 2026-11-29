@@ -375,14 +375,9 @@ func (s *server) routes() []routeDef {
 		{"PUT /api/v1/admin/sso", auth.ManageAccess, s.putSSO},
 		{"POST /api/v1/admin/sso/test", auth.ManageAccess, s.testSSO},
 		{"GET /api/v1/folders", auth.View, s.listFolders},
-		// Creating a folder is checked in the handler: manage_jobs on the parent
-		// folder (or, with no parent, manage_jobs everywhere).
-		{"POST /api/v1/folders", auth.View, s.createFolder},
-		{"PATCH /api/v1/folders/{id}", auth.ManageJobs, s.moveFolder},
 		{"GET /api/v1/jobs", auth.View, s.listJobs},
 		{"POST /api/v1/jobs", auth.ManageJobs, s.registerJob},
 		{"GET /api/v1/jobs/{id}", auth.View, s.getJob},
-		{"PATCH /api/v1/jobs/{id}", auth.ManageJobs, s.moveJob},
 		{"POST /api/v1/jobs/{id}/sync", auth.ManageJobs, s.syncJob},
 		{"GET /api/v1/jobs/{id}/versions", auth.View, s.getJobVersions},
 	}, append(s.runRoutes(), append(s.accessRoutes(), append(s.freezeRoutes(), append(s.slackRoutes(), append(s.overviewRoutes(), append(s.versionRoutes(),

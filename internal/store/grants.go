@@ -27,12 +27,8 @@ var grantActions = map[string]bool{
 
 // unscopedActions cannot be limited to a label, environment or folder.
 var unscopedActions = map[string]bool{
-	"manage_connections": true, "manage_access": true, "view_audit": true,
+	"manage_jobs": true, "manage_connections": true, "manage_access": true, "view_audit": true,
 }
-
-// folderOnlyActions can be limited to a folder but not to a label or environment:
-// manage_jobs on a folder covers creating folders inside it.
-var folderOnlyActions = map[string]bool{"manage_jobs": true}
 
 func validateGrant(g Grant) error {
 	switch {
@@ -46,8 +42,6 @@ func validateGrant(g Grant) error {
 		return fmt.Errorf("%w: negative folder id", ErrInvalid)
 	case unscopedActions[g.Action] && (g.Label != "" || g.Environment != "" || g.FolderID != 0):
 		return fmt.Errorf("%w: %s cannot be limited to a label, environment or folder", ErrInvalid, g.Action)
-	case folderOnlyActions[g.Action] && (g.Label != "" || g.Environment != ""):
-		return fmt.Errorf("%w: %s can be limited to a folder, not to a label or environment", ErrInvalid, g.Action)
 	}
 	return nil
 }

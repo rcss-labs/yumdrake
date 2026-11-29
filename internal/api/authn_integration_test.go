@@ -120,8 +120,8 @@ func TestBearerTokenAuthenticates(t *testing.T) {
 
 	// A bearer request is not a cookie request: no SameOrigin check, even with a
 	// foreign Origin, and a valid cookie next to it is ignored.
-	h.grant(user.ID, "manage_jobs")
-	rec = h.send(sent{method: "POST", path: "/api/v1/folders", bearer: token, origin: "https://evil.test", body: map[string]string{"name": "from-cli"}})
+	h.grant(user.ID, "manage_access")
+	rec = h.send(sent{method: "POST", path: "/api/v1/admin/groups", bearer: token, origin: "https://evil.test", body: map[string]string{"name": "from-cli"}})
 	h.expect(rec, http.StatusCreated, "")
 
 	cookieOfAdmin := h.newSession(h.admin.ID)
@@ -155,21 +155,22 @@ func TestSessionCookieAuthenticates(t *testing.T) {
 func TestCookiePostFromOtherOriginIsForbidden(t *testing.T) {
 	h := newHarness(t)
 	id := h.newSession(h.admin.ID)
-	body := map[string]string{"name": "csrf-folder"}
+	body := map[string]string{"name": "csrf-group"}
 
+	groupsBefore := len(h.mustDo("GET", "/api/v1/admin/groups", nil, http.StatusOK)["groups"].([]any))
 	for _, origin := range []string{"https://evil.test", "null", "http://yumdrake.test"} {
-		rec := h.send(sent{method: "POST", path: "/api/v1/folders", sessionID: id, origin: origin, body: body})
+		rec := h.send(sent{method: "POST", path: "/api/v1/admin/groups", sessionID: id, origin: origin, body: body})
 		h.expect(rec, http.StatusForbidden, "forbidden")
 	}
 	// No Origin and no Sec-Fetch-Site: not provably same-origin either.
-	h.expect(h.send(sent{method: "POST", path: "/api/v1/folders", sessionID: id, body: body}), http.StatusForbidden, "forbidden")
+	h.expect(h.send(sent{method: "POST", path: "/api/v1/admin/groups", sessionID: id, body: body}), http.StatusForbidden, "forbidden")
 
-	if list := h.mustDo("GET", "/api/v1/folders", nil, http.StatusOK); len(list["folders"].([]any)) != 0 {
-		t.Fatalf("a forbidden request created a folder: %v", list["folders"])
+	if list := h.mustDo("GET", "/api/v1/admin/groups", nil, http.StatusOK); len(list["groups"].([]any)) != groupsBefore {
+		t.Fatalf("a forbidden request created a group: %v", list["groups"])
 	}
 	// Reads do not need an Origin, and the right Origin may write.
 	h.expect(h.send(sent{method: "GET", path: "/api/v1/folders", sessionID: id, origin: "https://evil.test"}), http.StatusOK, "")
-	h.expect(h.send(sent{method: "POST", path: "/api/v1/folders", sessionID: id, origin: publicURL, body: body}), http.StatusCreated, "")
+	h.expect(h.send(sent{method: "POST", path: "/api/v1/admin/groups", sessionID: id, origin: publicURL, body: body}), http.StatusCreated, "")
 }
 
 func TestDisabledUserIsRefusedAndSessionDeleted(t *testing.T) {
@@ -221,25 +222,25 @@ func TestRequireRefusesWithoutGrantAndAllowsWithIt(t *testing.T) {
 	h := newHarness(t)
 	user := h.newUser("plain")
 	token, _ := h.newToken(user.ID)
-	folder := map[string]string{"name": "Platform"}
+	group := map[string]string{"name": "Platform"}
 
-	h.expect(h.send(sent{method: "POST", path: "/api/v1/folders", bearer: token, body: folder}), http.StatusForbidden, "forbidden")
+	h.expect(h.send(sent{method: "POST", path: "/api/v1/admin/groups", bearer: token, body: group}), http.StatusForbidden, "forbidden")
 	h.expect(h.send(sent{method: "GET", path: "/api/v1/jobs", bearer: token}), http.StatusOK, "")
 	h.expect(h.send(sent{method: "GET", path: "/api/v1/admin/github-connections", bearer: token}), http.StatusForbidden, "forbidden")
 	h.expect(h.send(sent{method: "PUT", path: "/api/v1/admin/inventory-source", bearer: token,
 		body: map[string]string{"repo": invRepo, "branch": "main", "path": invPath}}), http.StatusForbidden, "forbidden")
 	h.expect(h.send(sent{method: "POST", path: "/api/v1/inventory/sync", bearer: token}), http.StatusForbidden, "forbidden")
 
-	h.grant(user.ID, "manage_jobs")
-	rec := h.send(sent{method: "POST", path: "/api/v1/folders", bearer: token, body: folder})
+	h.grant(user.ID, "manage_access")
+	rec := h.send(sent{method: "POST", path: "/api/v1/admin/groups", bearer: token, body: group})
 	h.expect(rec, http.StatusCreated, "")
-	// manage_jobs does not carry over to connections.
+	// manage_access does not carry over to connections.
 	h.expect(h.send(sent{method: "GET", path: "/api/v1/admin/github-connections", bearer: token}), http.StatusForbidden, "forbidden")
 
 	entries := h.auditEntries()
-	if len(entries) != 1 || entries[0].Action != "folder.create" || entries[0].Actor != user.Email ||
+	if len(entries) != 1 || entries[0].Action != "group.create" || entries[0].Actor != user.Email ||
 		entries[0].ActorID == nil || *entries[0].ActorID != user.ID {
-		t.Fatalf("audit entries = %+v, want one folder.create by %s", entries, user.Email)
+		t.Fatalf("audit entries = %+v, want one group.create by %s", entries, user.Email)
 	}
 }
 
@@ -258,19 +259,22 @@ func TestPlan2WritesRecordAuditEntries(t *testing.T) {
 	h.pushInventory("c1")
 	h.pushJob("j1")
 	h.setInventorySource()
-	folder := h.createFolder("Backends")
-	other := h.createFolder("Frontends")
-	job := h.registerJob(folder)
-	jobID := int64(job["id"].(float64))
-	h.mustDo("PATCH", "/api/v1/jobs/"+itoa(jobID), map[string]any{"folder_id": other}, http.StatusOK)
+	h.registerJob()
 	const secret = "ghp_audit-must-not-hold-this"
 	h.mustDo("POST", "/api/v1/admin/github-connections", map[string]any{"owner": "acme", "method": "token", "token": secret}, http.StatusCreated)
 
-	want := []string{"inventory.source_set", "folder.create", "folder.create", "job.register", "job.move", "connection.create"}
+	// The sync that follows a registration makes the folder and places the job in it, as the system.
+	want := []string{"inventory.source_set", "job.register", "folder.create", "job.folder_change", "connection.create"}
 	if got := h.auditActions(); strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("audit actions = %v, want %v", got, want)
 	}
 	for _, e := range h.auditEntries() {
+		if e.Action == "folder.create" || e.Action == "job.folder_change" {
+			if e.Actor != "system" {
+				t.Errorf("entry %s has actor %q, want system", e.Action, e.Actor)
+			}
+			continue
+		}
 		if e.Actor != h.admin.Email || e.ActorID == nil || *e.ActorID != h.admin.ID {
 			t.Errorf("entry %s has actor %q, want the admin", e.Action, e.Actor)
 		}
@@ -286,14 +290,10 @@ func TestWriteIsUndoneWhenItsAuditEntryFails(t *testing.T) {
 	if _, err := h.pool.Exec(context.Background(), "ALTER TABLE audit_log ADD CONSTRAINT refuse_all CHECK (false) NOT VALID"); err != nil {
 		t.Fatalf("make audit inserts fail: %v", err)
 	}
-	h.expect(h.send(sent{method: "POST", path: "/api/v1/folders", bearer: h.adminToken, body: map[string]string{"name": "ghost"}}), http.StatusInternalServerError, "internal")
 	h.expect(h.send(sent{method: "PUT", path: "/api/v1/admin/inventory-source", bearer: h.adminToken,
 		body: map[string]string{"repo": invRepo, "branch": "main", "path": invPath}}), http.StatusInternalServerError, "internal")
 	if _, err := h.pool.Exec(context.Background(), "ALTER TABLE audit_log DROP CONSTRAINT refuse_all"); err != nil {
 		t.Fatalf("restore audit table: %v", err)
-	}
-	if list := h.mustDo("GET", "/api/v1/folders", nil, http.StatusOK); len(list["folders"].([]any)) != 0 {
-		t.Errorf("folder exists although its audit entry failed: %v", list["folders"])
 	}
 	if _, ok, _ := store.GetInventorySource(context.Background(), h.pool); ok {
 		t.Error("inventory source is stored although its audit entry failed")
@@ -320,8 +320,6 @@ var adminOnlyRoutes = map[string]bool{
 	"PUT /api/v1/admin/sso":                        true,
 	"POST /api/v1/admin/users/{id}/tokens":         true,
 	"POST /api/v1/admin/users/{id}/password-reset": true, // session only: a token gets 403
-	"PATCH /api/v1/jobs/{id}":                      true, // moving a job
-	"PATCH /api/v1/folders/{id}":                   true, // moving a folder
 }
 
 // sessionOnlyRoutes answer 403 to any request made with a token.
@@ -340,32 +338,28 @@ func TestEveryRouteEnforcesItsAction(t *testing.T) {
 	// Written from the task brief, independently of the code's own table: a
 	// route given the wrong action, or added or dropped, makes this differ.
 	expected := map[string]auth.Action{
-		"GET /api/v1/me":                            auth.View,
-		"POST /api/v1/me/password":                  auth.View,
-		"POST /api/v1/auth/logout":                  auth.View,
-		"GET /api/v1/inventory":                     auth.View,
-		"GET /api/v1/inventory/services/{name}":     auth.View,
-		"POST /api/v1/inventory/sync":               auth.ManageConnections,
-		"GET /api/v1/admin/inventory-source":        auth.ManageConnections,
-		"PUT /api/v1/admin/inventory-source":        auth.ManageConnections,
-		"GET /api/v1/admin/github-connections":      auth.ManageConnections,
-		"POST /api/v1/admin/github-connections":     auth.ManageConnections,
-		"GET /api/v1/admin/aws-accounts":            auth.ManageConnections,
-		"POST /api/v1/admin/aws-accounts":           auth.ManageConnections,
-		"PUT /api/v1/admin/aws-accounts/{id}":       auth.ManageConnections,
-		"PUT /api/v1/admin/github-connections/{id}": auth.ManageConnections,
-		"POST /api/v1/admin/aws-accounts/{id}/test": auth.ManageConnections,
-		"GET /api/v1/admin/sso":                     auth.ManageAccess,
-		"PUT /api/v1/admin/sso":                     auth.ManageAccess,
-		"POST /api/v1/admin/sso/test":               auth.ManageAccess,
-		"GET /api/v1/folders":                       auth.View,
-		// Needs manage_jobs on the parent folder, which only the handler can see.
-		"POST /api/v1/folders":                         auth.View,
-		"PATCH /api/v1/folders/{id}":                   auth.ManageJobs,
+		"GET /api/v1/me":                               auth.View,
+		"POST /api/v1/me/password":                     auth.View,
+		"POST /api/v1/auth/logout":                     auth.View,
+		"GET /api/v1/inventory":                        auth.View,
+		"GET /api/v1/inventory/services/{name}":        auth.View,
+		"POST /api/v1/inventory/sync":                  auth.ManageConnections,
+		"GET /api/v1/admin/inventory-source":           auth.ManageConnections,
+		"PUT /api/v1/admin/inventory-source":           auth.ManageConnections,
+		"GET /api/v1/admin/github-connections":         auth.ManageConnections,
+		"POST /api/v1/admin/github-connections":        auth.ManageConnections,
+		"GET /api/v1/admin/aws-accounts":               auth.ManageConnections,
+		"POST /api/v1/admin/aws-accounts":              auth.ManageConnections,
+		"PUT /api/v1/admin/aws-accounts/{id}":          auth.ManageConnections,
+		"PUT /api/v1/admin/github-connections/{id}":    auth.ManageConnections,
+		"POST /api/v1/admin/aws-accounts/{id}/test":    auth.ManageConnections,
+		"GET /api/v1/admin/sso":                        auth.ManageAccess,
+		"PUT /api/v1/admin/sso":                        auth.ManageAccess,
+		"POST /api/v1/admin/sso/test":                  auth.ManageAccess,
+		"GET /api/v1/folders":                          auth.View,
 		"GET /api/v1/jobs":                             auth.View,
 		"POST /api/v1/jobs":                            auth.ManageJobs,
 		"GET /api/v1/jobs/{id}":                        auth.View,
-		"PATCH /api/v1/jobs/{id}":                      auth.ManageJobs,
 		"POST /api/v1/jobs/{id}/sync":                  auth.ManageJobs,
 		"GET /api/v1/jobs/{id}/versions":               auth.View,
 		"GET /api/v1/versions/running":                 auth.View,

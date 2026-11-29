@@ -140,10 +140,18 @@ type Approval struct {
 	Line    int           `json:"line"` // line of approval.when.labels
 }
 
+// Limits of a job's folder path.
+const (
+	MaxFolderDepth      = 8
+	MaxFolderNameLength = 64
+)
+
 type Job struct {
-	File         string    `json:"file"`
-	ID           string    `json:"id"`
-	Title        string    `json:"title"`
+	File  string `json:"file"`
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	// Folder is the job's place in the folder tree: names joined with "/".
+	Folder       string    `json:"folder"`
 	Labels       []string  `json:"labels"`
 	LabelsLine   int       `json:"labels_line"` // line of environment.labels
 	Groups       []Group   `json:"groups"`
