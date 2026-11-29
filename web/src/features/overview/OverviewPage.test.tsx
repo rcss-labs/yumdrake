@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { http, HttpResponse } from 'msw'
+import { delay, http, HttpResponse } from 'msw'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Inventory, Overview, RunState, RunSummary } from '../../api/types'
 import { overviewFixture } from '../../test/handlers'
@@ -222,9 +222,16 @@ function run(over: Partial<RunSummary> & { state: RunState }): RunSummary {
 function answerRuns(rows: () => RunSummary[]) {
   server.use(
     http.get('/api/v1/runs', ({ request }) => {
-      const wanted = new URL(request.url).searchParams.getAll('state')
-      const runs = rows().filter((r) => wanted.length === 0 || wanted.includes(r.state))
-      return HttpResponse.json({ runs, next_before: null })
+      const params = new URL(request.url).searchParams
+      const wanted = params.getAll('state')
+      const before = Number(params.get('before') ?? Infinity)
+      const limit = Math.min(Number(params.get('limit') ?? 50), 100)
+      const runs = rows()
+        .filter((r) => wanted.length === 0 || wanted.includes(r.state))
+        .filter((r) => r.id < before)
+        .sort((a, b) => b.id - a.id)
+        .slice(0, limit)
+      return HttpResponse.json({ runs, next_before: runs.length === limit ? runs[runs.length - 1]!.id : null })
     }),
   )
 }
@@ -324,7 +331,43 @@ describe('needs attention', () => {
     expect(rows[0]).toHaveTextContent('did not become healthy')
     expect(rows[0]).toHaveTextContent('10 minutes ago')
     expect(within(rows[0]!).getByRole('link', { name: '#41' })).toHaveAttribute('href', '/runs/41')
-    expect(within(rows[0]!).getAllByRole('link').some((l) => l.getAttribute('href') === '/jobs/1')).toBe(true)
+    expect(within(rows[0]!).getByRole('link', { name: 'Backend and microservices in prod-01' })).toHaveAttribute('href', '/jobs/1')
+  })
+
+  it('finds a failed run that sits on the second page of the list', async () => {
+    const busy = Array.from({ length: 100 }, (_, i) => run({ id: 200 + i, state: 'succeeded', environment: 'other-env', finished_at: ago(minute) }))
+    answerRuns(() => [run({ id: 41, state: 'failed', finished_at: ago(10 * minute) }), ...busy])
+    renderWithJob()
+    expect(await rowsOf()).toHaveLength(1)
+  })
+
+  it('pages through every running run, not only the first page', async () => {
+    const many = Array.from({ length: 101 }, (_, i) => run({ id: 300 + i, state: 'running' }))
+    answerRuns(() => many)
+    renderWithJob()
+    const table = within(await screen.findByRole('table', { name: 'Running now' }))
+    expect(table.getAllByRole('row')).toHaveLength(102)
+  })
+
+  it('shows the error state in each panel when the runs list cannot be read', async () => {
+    server.use(http.get('/api/v1/runs', () => HttpResponse.json({ error: { code: 'internal', message: 'The runs could not be read' } }, { status: 500 })))
+    renderWithJob()
+    await waitFor(() => expect(screen.getAllByText('The runs could not be read')).toHaveLength(2))
+    expect(screen.queryByText('Nothing needs attention')).not.toBeInTheDocument()
+    expect(screen.queryByText('Nothing is running right now')).not.toBeInTheDocument()
+  })
+
+  it('shows a loading state, never the empty text, while the runs are on their way', async () => {
+    server.use(
+      http.get('/api/v1/runs', async () => {
+        await delay(300)
+        return HttpResponse.json({ runs: [], next_before: null })
+      }),
+    )
+    renderWithJob()
+    await screen.findByRole('heading', { name: 'Needs attention' })
+    expect(screen.queryByText('Nothing needs attention')).not.toBeInTheDocument()
+    expect(await screen.findByText('Nothing needs attention', undefined, { timeout: 3000 })).toBeInTheDocument()
   })
 
   it('leaves out a run that ended 31 minutes ago', async () => {
@@ -356,13 +399,13 @@ describe('needs attention', () => {
   it('shows partially succeeded, cancelled and needs reconciliation runs', async () => {
     answerRuns(() => [
       run({ id: 51, state: 'partially_succeeded', environment: 'e1', finished_at: ago(5 * minute) }),
-      run({ id: 52, state: 'cancelled', environment: 'e2', end_reason: 'Cancelled by Omer Katz', finished_at: ago(6 * minute) }),
+      run({ id: 52, state: 'cancelled', environment: 'e2', end_reason: "cancelled at a person's request", finished_at: ago(6 * minute) }),
       run({ id: 53, state: 'needs_reconciliation', environment: 'e3', state_changed_at: ago(7 * minute) }),
     ])
     renderWithJob()
     const rows = await rowsOf()
     expect(rows).toHaveLength(3)
-    expect(rows[1]).toHaveTextContent('Cancelled by Omer Katz')
+    expect(rows[1]).toHaveTextContent("Cancelled: cancelled at a person's request")
     expect(rows[2]).toHaveTextContent('Outcome not confirmed')
   })
 

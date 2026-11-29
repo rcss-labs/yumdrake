@@ -1,11 +1,10 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { RunState, RunSummary } from '../../api/types'
-import { Card, DataTable, StatusPill, Tag, Time, formatDuration } from '../../ui'
+import { Card, DataTable, ErrorState, Loading, StatusPill, Tag, Time, formatDuration } from '../../ui'
 import type { DataColumn } from '../../ui'
-import { useFinishedRuns, useRunningRuns } from './queries'
+import { attentionWindowMs, endedAt, useFinishedRuns, useRunningRuns } from './queries'
 
-const attentionWindowMs = 30 * 60 * 1000
 const badStates: RunState[] = ['failed', 'partially_succeeded', 'cancelled', 'needs_reconciliation']
 
 /** The clock, re-read every second so running times tick and old rows drop off without a reload. */
@@ -20,25 +19,22 @@ function useNow(): number {
 
 const jobName = (run: RunSummary) => run.job_name || run.job_id
 
-/** When the run ended: needs reconciliation has no end, so the time it entered that state counts. */
-function endedAt(run: RunSummary): string {
-  if (run.state === 'needs_reconciliation') return run.state_changed_at
-  return run.finished_at ?? run.state_changed_at
-}
+/** Milliseconds since `iso`, never negative (the server's clock may be a little ahead of ours). */
+const ageOf = (iso: string, now: number) => Math.max(0, now - Date.parse(iso))
 
 /** Runs that ended badly in the last 30 minutes and were not followed by a success of the same job in the same environment. */
 export function needsAttention(runs: RunSummary[], now: number): RunSummary[] {
   const succeeded = runs.filter((run) => run.state === 'succeeded')
   return runs
     .filter((run) => badStates.includes(run.state))
-    .filter((run) => now - Date.parse(endedAt(run)) <= attentionWindowMs)
+    .filter((run) => ageOf(endedAt(run), now) <= attentionWindowMs)
     .filter((run) => !succeeded.some((later) => later.id > run.id && later.job_source_id === run.job_source_id && later.environment === run.environment))
     .sort((a, b) => Date.parse(endedAt(b)) - Date.parse(endedAt(a)))
 }
 
 function whatHappened(run: RunSummary): string {
   if (run.state === 'needs_reconciliation') return 'Outcome not confirmed'
-  if (run.state === 'cancelled') return run.end_reason || 'Cancelled'
+  if (run.state === 'cancelled') return run.end_reason ? `Cancelled: ${run.end_reason}` : 'Cancelled'
   const failures = run.summary.failures
   if (failures.length === 0) return run.end_reason
   return failures.map((failure) => [failure.service, failure.short].filter(Boolean).join(' ')).join('; ')
@@ -49,7 +45,7 @@ const inLabel = (label: string) => (run: RunSummary) => label === '' || run.labe
 /** Stretched link: the whole table row is one click target and one tab stop. */
 function RowLink({ run, children }: { run: RunSummary; children: string }) {
   return (
-    <Link to={`/jobs/${run.job_source_id}`} className="ov-rowlink">
+    <Link to={`/jobs/${run.job_source_id}`} className="ov-rowlink" aria-label={`${children} in ${run.environment}`}>
       {children}
     </Link>
   )
@@ -63,7 +59,7 @@ const runningColumns = (now: number): DataColumn<RunSummary>[] => [
     key: 'time',
     header: 'Running for',
     className: 'ov-nowrap',
-    render: (run) => (run.started_at ? formatDuration(now - Date.parse(run.started_at)) : '—'),
+    render: (run) => (run.started_at ? formatDuration(ageOf(run.started_at, now)) : '—'),
   },
 ]
 
@@ -91,22 +87,28 @@ const attentionColumns: DataColumn<RunSummary>[] = [
 export function RunningNow({ label }: { label: string }) {
   const now = useNow()
   const query = useRunningRuns()
-  const rows = (query.data?.runs ?? [])
+  const rows = (query.data ?? [])
     .filter((run) => run.state === 'running' || run.state === 'cancelling')
     .filter(inLabel(label))
     .sort((a, b) => Date.parse(b.started_at ?? b.created_at) - Date.parse(a.started_at ?? a.created_at))
   return (
     <Card flush className="ov-panel">
       <h2 className="ov-flush-title">Running now</h2>
-      <DataTable
-        className="ov-panel-body ov-rowlinks"
-        label="Running now"
-        columns={runningColumns(now)}
-        rows={rows}
-        rowKey={(run) => run.id}
-        minWidth={420}
-        empty={<p className="ov-empty">Nothing is running right now</p>}
-      />
+      {query.isPending ? (
+        <Loading />
+      ) : query.isError ? (
+        <ErrorState error={query.error} onRetry={() => void query.refetch()} />
+      ) : (
+        <DataTable
+          className="ov-panel-body ov-rowlinks"
+          label="Running now"
+          columns={runningColumns(now)}
+          rows={rows}
+          rowKey={(run) => run.id}
+          minWidth={420}
+          empty={<p className="ov-empty">Nothing is running right now</p>}
+        />
+      )}
     </Card>
   )
 }
@@ -114,19 +116,25 @@ export function RunningNow({ label }: { label: string }) {
 export function NeedsAttention({ label }: { label: string }) {
   const now = useNow()
   const query = useFinishedRuns()
-  const rows = needsAttention(query.data?.runs ?? [], now).filter(inLabel(label))
+  const rows = needsAttention(query.data ?? [], now).filter(inLabel(label))
   return (
     <Card flush className="ov-panel">
       <h2 className="ov-flush-title">Needs attention</h2>
-      <DataTable
-        className="ov-panel-body ov-rowlinks"
-        label="Needs attention"
-        columns={attentionColumns}
-        rows={rows}
-        rowKey={(run) => run.id}
-        minWidth={640}
-        empty={<p className="ov-empty">Nothing needs attention</p>}
-      />
+      {query.isPending ? (
+        <Loading />
+      ) : query.isError ? (
+        <ErrorState error={query.error} onRetry={() => void query.refetch()} />
+      ) : (
+        <DataTable
+          className="ov-panel-body ov-rowlinks"
+          label="Needs attention"
+          columns={attentionColumns}
+          rows={rows}
+          rowKey={(run) => run.id}
+          minWidth={640}
+          empty={<p className="ov-empty">Nothing needs attention</p>}
+        />
+      )}
     </Card>
   )
 }
