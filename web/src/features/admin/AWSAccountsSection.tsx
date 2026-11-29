@@ -5,7 +5,13 @@ import type { ApiError } from '../../api/error'
 import type { AwsAccount, AwsCredentialInput, AwsCredentialView, AwsMethod } from '../../api/types'
 import { Button, Card, DataTable, EmptyState, ErrorState, Field, Loading, Select, TextInput } from '../../ui'
 import type { DataColumn } from '../../ui'
-import { fieldForMessage, useAwsAccounts, useCreateAwsAccount, useTestAwsAccount } from './connectionsQueries'
+import {
+  fieldForMessage,
+  useAwsAccounts,
+  useCreateAwsAccount,
+  useTestAwsAccount,
+  useUpdateAwsAccount,
+} from './connectionsQueries'
 import './connections.css'
 
 /** AWS error codes the test can return, in plain words. */
@@ -57,9 +63,18 @@ interface CredentialDraft {
   externalId: string
   accessKeyId: string
   secretAccessKey: string
+  /** Edit only: the stored secret stays unless the user pressed Replace. */
+  replacingSecret: boolean
 }
 
-const emptyCredential: CredentialDraft = { method: 'role', roleArn: '', externalId: '', accessKeyId: '', secretAccessKey: '' }
+const emptyCredential: CredentialDraft = {
+  method: 'role',
+  roleArn: '',
+  externalId: '',
+  accessKeyId: '',
+  secretAccessKey: '',
+  replacingSecret: false,
+}
 
 function toInput(draft: CredentialDraft): AwsCredentialInput {
   if (draft.method === 'role') {
@@ -72,15 +87,35 @@ function toInput(draft: CredentialDraft): AwsCredentialInput {
   return { method: 'key', access_key_id: draft.accessKeyId.trim(), secret_access_key: draft.secretAccessKey }
 }
 
+/** For an edit: an empty key ID or secret is left out, so the stored one is kept. */
+function toEditInput(draft: CredentialDraft): AwsCredentialInput {
+  if (draft.method === 'role') {
+    return toInput(draft)
+  }
+  const accessKeyId = draft.accessKeyId.trim()
+  return {
+    method: 'key',
+    ...(accessKeyId === '' ? {} : { access_key_id: accessKeyId }),
+    ...(draft.secretAccessKey === '' ? {} : { secret_access_key: draft.secretAccessKey }),
+  }
+}
+
+function draftFromView(view: AwsCredentialView): CredentialDraft {
+  return { ...emptyCredential, method: view.method, roleArn: view.role_arn, externalId: view.external_id }
+}
+
 interface CredentialBlockProps {
   title: string
   draft: CredentialDraft
+  /** The stored credential when editing an account. */
+  stored?: AwsCredentialView
   error?: string
   onChange: (next: CredentialDraft) => void
 }
 
-function CredentialBlock({ title, draft, error, onChange }: CredentialBlockProps) {
+function CredentialBlock({ title, draft, stored, error, onChange }: CredentialBlockProps) {
   const set = (patch: Partial<CredentialDraft>) => onChange({ ...draft, ...patch })
+  const storedKey = stored?.method === 'key' && draft.method === 'key' ? stored : undefined
   return (
     <fieldset className="conn-block">
       <legend>{title}</legend>
@@ -108,16 +143,36 @@ function CredentialBlock({ title, draft, error, onChange }: CredentialBlockProps
       ) : (
         <>
           <Field label={`${title} access key ID`}>
-            <TextInput className="mono" autoComplete="off" value={draft.accessKeyId} onChange={(event) => set({ accessKeyId: event.target.value })} />
-          </Field>
-          <Field label={`${title} secret access key`} hint="Stored encrypted. It can be replaced later but never read back.">
             <TextInput
-              type="password"
+              className="mono"
               autoComplete="off"
-              value={draft.secretAccessKey}
-              onChange={(event) => set({ secretAccessKey: event.target.value })}
+              placeholder={storedKey ? `Unchanged (ending ${storedKey.access_key_id_last4})` : undefined}
+              value={draft.accessKeyId}
+              onChange={(event) =>
+                set({ accessKeyId: event.target.value, replacingSecret: draft.replacingSecret || event.target.value.trim() !== '' })
+              }
             />
           </Field>
+          {storedKey && !draft.replacingSecret ? (
+            <div className="ui-field">
+              <span className="ui-field-label">{`${title} secret access key`}</span>
+              <div>
+                <span>Unchanged</span>{' '}
+                <Button size="sm" aria-label={`Replace ${title} secret access key`} onClick={() => set({ replacingSecret: true })}>
+                  Replace
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <Field label={`${title} secret access key`} hint="Stored encrypted. It can be replaced later but never read back.">
+              <TextInput
+                type="password"
+                autoComplete="off"
+                value={draft.secretAccessKey}
+                onChange={(event) => set({ secretAccessKey: event.target.value })}
+              />
+            </Field>
+          )}
         </>
       )}
       {error && (
@@ -192,9 +247,81 @@ function ConnectForm({ onClose }: { onClose: () => void }) {
   )
 }
 
+function EditForm({ account, onClose }: { account: AwsAccount; onClose: () => void }) {
+  const update = useUpdateAwsAccount()
+  const [name, setName] = useState(account.name)
+  const [discovery, setDiscovery] = useState(() => draftFromView(account.discovery))
+  const [deploy, setDeploy] = useState(() => draftFromView(account.deploy))
+
+  const [error, setError] = useState<ApiError | null>(null)
+  const failedField = error ? fieldForMessage(error.message, fieldNames) : undefined
+  const messageFor = (field: (typeof fieldNames)[number]) => (error && failedField === field ? error.message : undefined)
+
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    const request = { version: account.version, name: name.trim(), discovery: toEditInput(discovery), deploy: toEditInput(deploy) }
+    // Secrets never stay in the form, whatever the result.
+    setDiscovery((current) => ({ ...current, secretAccessKey: '' }))
+    setDeploy((current) => ({ ...current, secretAccessKey: '' }))
+    setError(null)
+    try {
+      await update.mutateAsync({ id: account.id, request })
+      onClose()
+    } catch (failure) {
+      setError(failure as ApiError)
+    } finally {
+      // The request body holds the secrets: do not leave it in the mutation cache.
+      update.reset()
+    }
+  }
+
+  return (
+    <Card>
+      <form className="conn-form" onSubmit={(event) => void submit(event)} noValidate>
+        <h2>{`Edit ${account.name}`}</h2>
+        <div className="conn-grid">
+          <Field label="Name" error={messageFor('name')}>
+            <TextInput value={name} onChange={(event) => setName(event.target.value)} />
+          </Field>
+          <Field label="AWS account ID" hint="It cannot change. To use another account, connect it as a new one.">
+            <TextInput className="mono" readOnly value={account.account_id} />
+          </Field>
+        </div>
+        <div className="conn-grid">
+          <CredentialBlock
+            title="Discovery"
+            draft={discovery}
+            stored={account.discovery}
+            error={messageFor('discovery')}
+            onChange={setDiscovery}
+          />
+          <CredentialBlock title="Deployment" draft={deploy} stored={account.deploy} error={messageFor('deploy')} onChange={setDeploy} />
+        </div>
+        {error && !failedField && (
+          <p className="conn-error" role="alert">
+            {error.message}
+          </p>
+        )}
+        <div className="conn-actions">
+          <Button type="submit" variant="primary" loading={update.isPending}>
+            Save changes
+          </Button>
+          <Button onClick={onClose}>Cancel</Button>
+        </div>
+      </form>
+    </Card>
+  )
+}
+
 export function AWSAccountsSection() {
   const accounts = useAwsAccounts()
   const [formOpen, setFormOpen] = useState(false)
+  const [editing, setEditing] = useState<AwsAccount | null>(null)
+
+  function openEdit(account: AwsAccount) {
+    setFormOpen(false)
+    setEditing(account)
+  }
 
   const columns: DataColumn<AwsAccount>[] = [
     { key: 'name', header: 'Name', render: (account) => <span className="conn-name">{account.name}</span> },
@@ -208,6 +335,15 @@ export function AWSAccountsSection() {
       header: 'Used by environments',
       render: (account) => (account.environments.length === 0 ? 'None yet' : account.environments.join(', ')),
     },
+    {
+      key: 'edit',
+      header: 'Edit',
+      render: (account) => (
+        <Button size="sm" aria-label={`Edit ${account.name}`} onClick={() => openEdit(account)}>
+          Edit
+        </Button>
+      ),
+    },
   ]
 
   return (
@@ -218,12 +354,19 @@ export function AWSAccountsSection() {
           and never shown again.
         </p>
         {!formOpen && (
-          <Button variant="primary" onClick={() => setFormOpen(true)}>
+          <Button
+            variant="primary"
+            onClick={() => {
+              setEditing(null)
+              setFormOpen(true)
+            }}
+          >
             Connect AWS account
           </Button>
         )}
       </div>
       {formOpen && <ConnectForm onClose={() => setFormOpen(false)} />}
+      {editing && <EditForm key={editing.id} account={editing} onClose={() => setEditing(null)} />}
       {accounts.isPending && <Loading />}
       {accounts.error && <ErrorState error={accounts.error} onRetry={() => void accounts.refetch()} />}
       {accounts.data && (

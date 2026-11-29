@@ -239,3 +239,44 @@ func TestUncachedCallsAssumeRoleEveryTime(t *testing.T) {
 		t.Error("ForUncached reported success on a failing STS because of a cached credential")
 	}
 }
+
+// Replacing a secret under the same key id changes nothing the fingerprint
+// holds but the row's version, so the provider must pass it on: otherwise the
+// runner keeps signing with the old secret until the cache refreshes.
+func TestReplacedSecretIsPickedUpOnTheNextCall(t *testing.T) {
+	e := newEnv(t)
+	p := New(e.pool, e.cipher, stubbedBase(&awstest.STSStub{}), awsx.Options{})
+	ctx := context.Background()
+	const first, second = "first-secret-0123456789", "second-secret-9876543210"
+	e.createAccount(t, "666666666666", store.AWSCredential{Method: "key", AccessKeyID: "AKIAREPLACESECRET123"}, first, ownPurpose)
+	secretOf := func() string {
+		t.Helper()
+		cfg, err := p.For(ctx, "666666666666", "us-east-1", "yumdrake-test")
+		if err != nil {
+			t.Fatalf("For: %v", err)
+		}
+		creds, err := cfg.Credentials.Retrieve(ctx)
+		if err != nil {
+			t.Fatalf("Retrieve: %v", err)
+		}
+		return creds.SecretAccessKey
+	}
+	if got := secretOf(); got != first {
+		t.Fatalf("first secret = %q", got)
+	}
+
+	account, err := store.AWSAccountByAccountID(ctx, e.pool, "666666666666")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := e.cipher.Encrypt(ctx, ownPurpose, []byte(second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.UpdateAWSAccount(ctx, e.pool, account, account.Version, store.SecretChange{}, store.SecretChange{Set: true, Ciphertext: sealed}); err != nil {
+		t.Fatalf("UpdateAWSAccount: %v", err)
+	}
+	if got := secretOf(); got != second {
+		t.Errorf("secret after the edit = %q, want the replacement", got)
+	}
+}

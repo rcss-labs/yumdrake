@@ -292,6 +292,24 @@ function hasAdministratorLeft(): boolean {
   return state.users.some((user) => !user.disabled && user.groups.some((ref) => adminGroupIds.has(ref.id)))
 }
 
+const staleEditMessage = 'This connection was changed by someone else since you opened it. Reload it and make your changes again.'
+
+/** An edit may omit the key id and the secret (both keep the stored values); a new key id needs its new secret. */
+function awsUpdateProblem(label: string, input: unknown): string {
+  const credential = fields(input)
+  if (credential.method === 'key') {
+    return text(credential.access_key_id).trim() !== '' && text(credential.secret_access_key) === '' ? `${label} needs secret_access_key` : ''
+  }
+  return awsCredentialProblem(label, input)
+}
+
+function awsUpdatedView(stored: AwsCredentialView, input: AwsCredentialInput): AwsCredentialView {
+  if (input.method === 'key' && (input.access_key_id ?? '').trim() === '') {
+    return { ...awsView(input), access_key_id_last4: stored.access_key_id_last4 }
+  }
+  return awsView(input)
+}
+
 function awsView(input: AwsCredentialInput): AwsCredentialView {
   return {
     method: input.method,
@@ -932,10 +950,45 @@ export const handlers: HttpHandler[] = [
       app_id: appId,
       installation_id: installationId,
       created_at: now(),
+      version: 1,
     }
     state.githubConnections.push(created)
     recordAudit('connection.create', 'github_connection', created.id, { owner, method })
     return json(created, 201)
+  }),
+
+  route('PUT', '/api/v1/admin/github-connections/:id', manageConnections, ({ params, body }) => {
+    const connection = state.githubConnections.find((candidate) => String(candidate.id) === params.id)
+    if (!connection) {
+      return notFound('GitHub connection')
+    }
+    const request = fields(body)
+    if (whole(request.version) !== connection.version) {
+      return conflict(staleEditMessage)
+    }
+    const method = text(request.method)
+    const appId = whole(request.app_id)
+    const installationId = whole(request.installation_id)
+    if (method === 'token') {
+      if (text(request.token) === '' && connection.method !== 'token') {
+        return invalid('method "token" requires token')
+      }
+    } else if (method === 'app') {
+      if (appId <= 0 || installationId <= 0) {
+        return invalid('method "app" requires app_id and installation_id')
+      }
+      if (text(request.private_key) === '' && (connection.method !== 'app' || connection.app_id !== appId)) {
+        return invalid('method "app" requires private_key with a new app_id')
+      }
+    } else {
+      return invalid('method must be "token" or "app"')
+    }
+    connection.method = method as GithubConnection['method']
+    connection.app_id = method === 'app' ? appId : 0
+    connection.installation_id = method === 'app' ? installationId : 0
+    connection.version += 1
+    recordAudit('connection.update', 'github_connection', connection.id, { owner: connection.owner })
+    return json(connection)
   }),
 
   // AWS accounts
@@ -966,10 +1019,39 @@ export const handlers: HttpHandler[] = [
       deploy: awsView(request.deploy as AwsCredentialInput),
       environments: state.inventory.environments.filter((env) => env.aws_account === accountId).map((env) => env.name),
       created_at: now(),
+      version: 1,
     }
     state.awsAccounts.push(account)
     recordAudit('aws_account.create', 'aws_account', account.id, { name, account_id: accountId })
     return json(account, 201)
+  }),
+
+  route('PUT', '/api/v1/admin/aws-accounts/:id', manageConnections, ({ params, body }) => {
+    const account = state.awsAccounts.find((candidate) => String(candidate.id) === params.id)
+    if (!account) {
+      return notFound('AWS account')
+    }
+    const request = fields(body)
+    if (whole(request.version) !== account.version) {
+      return conflict(staleEditMessage)
+    }
+    const name = text(request.name).trim()
+    if (name === '') {
+      return invalid('name is required')
+    }
+    if (state.awsAccounts.some((other) => other.id !== account.id && other.name === name)) {
+      return conflict(`an account named "${name}" or with id ${account.account_id} already exists`)
+    }
+    const problem = awsUpdateProblem('discovery', request.discovery) || awsUpdateProblem('deploy', request.deploy)
+    if (problem !== '') {
+      return invalid(problem)
+    }
+    account.name = name
+    account.discovery = awsUpdatedView(account.discovery, request.discovery as AwsCredentialInput)
+    account.deploy = awsUpdatedView(account.deploy, request.deploy as AwsCredentialInput)
+    account.version += 1
+    recordAudit('aws_account.update', 'aws_account', account.id, { account_id: account.account_id })
+    return json(account)
   }),
 
   // An account id ending in 999 answers like a role in another account; every other account is fine.

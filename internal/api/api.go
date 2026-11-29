@@ -78,9 +78,10 @@ type Deps struct {
 	// real Slack API (https://slack.com/api).
 	Slack *notify.Slack
 	Log   *slog.Logger
-	// OnConnectionCreated, when set, is called with the (lower case) owner
-	// after a connection is stored so caches for that owner can be dropped.
-	OnConnectionCreated func(owner string)
+	// OnConnectionChanged, when set, is called with the (lower case) owner
+	// after a connection is created or edited so caches for that owner can be
+	// dropped.
+	OnConnectionChanged func(owner string)
 
 	// Sessions stores browser sessions; Valkey holds the sign-in failure
 	// counters. Both are required.
@@ -365,8 +366,10 @@ func (s *server) routes() []routeDef {
 		{"PUT /api/v1/admin/inventory-source", auth.ManageConnections, s.putInventorySource},
 		{"GET /api/v1/admin/github-connections", auth.ManageConnections, s.listConnections},
 		{"POST /api/v1/admin/github-connections", auth.ManageConnections, s.createConnection},
+		{"PUT /api/v1/admin/github-connections/{id}", auth.ManageConnections, s.updateConnection},
 		{"GET /api/v1/admin/aws-accounts", auth.ManageConnections, s.listAWSAccounts},
 		{"POST /api/v1/admin/aws-accounts", auth.ManageConnections, s.createAWSAccount},
+		{"PUT /api/v1/admin/aws-accounts/{id}", auth.ManageConnections, s.updateAWSAccount},
 		{"POST /api/v1/admin/aws-accounts/{id}/test", auth.ManageConnections, s.testAWSAccount},
 		{"GET /api/v1/admin/sso", auth.ManageAccess, s.getSSO},
 		{"PUT /api/v1/admin/sso", auth.ManageAccess, s.putSSO},

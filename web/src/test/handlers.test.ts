@@ -43,7 +43,15 @@ const routes: Route[] = [
   { method: 'PUT', path: '/api/v1/admin/inventory-source', body: { repo: 'o/r', branch: 'main', path: 'inv' }, allowed: connectionsManagerMe, success: 200 },
   { method: 'GET', path: '/api/v1/admin/github-connections', allowed: connectionsManagerMe, success: 200 },
   { method: 'POST', path: '/api/v1/admin/github-connections', body: { owner: 'new-org', method: 'token', token: 'x' }, allowed: connectionsManagerMe, success: 201 },
+  { method: 'PUT', path: '/api/v1/admin/github-connections/1', body: { version: 1, method: 'app', app_id: 123456, installation_id: 7 }, allowed: connectionsManagerMe, success: 200 },
   { method: 'GET', path: '/api/v1/admin/aws-accounts', allowed: connectionsManagerMe, success: 200 },
+  {
+    method: 'PUT',
+    path: '/api/v1/admin/aws-accounts/1',
+    body: { version: 1, name: 'Renamed', discovery: { method: 'key' }, deploy: { method: 'key' } },
+    allowed: connectionsManagerMe,
+    success: 200,
+  },
   {
     method: 'POST',
     path: '/api/v1/admin/aws-accounts',

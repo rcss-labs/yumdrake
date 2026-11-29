@@ -294,6 +294,7 @@ export interface GithubConnection {
   app_id: number
   installation_id: number
   created_at: string
+  version: number
 }
 
 export interface GithubConnectionsResponse {
@@ -303,6 +304,16 @@ export interface GithubConnectionsResponse {
 /** Method "token" takes only token; method "app" takes app_id, installation_id and private_key. */
 export interface CreateGithubConnectionRequest {
   owner: string
+  method: GithubMethod
+  token?: string
+  app_id?: number
+  installation_id?: number
+  private_key?: string
+}
+
+/** PUT /api/v1/admin/github-connections/{id}. An empty token or private_key keeps the stored one. */
+export interface UpdateGithubConnectionRequest {
+  version: number
   method: GithubMethod
   token?: string
   app_id?: number
@@ -331,6 +342,7 @@ export interface AwsAccount {
   /** Names of the environments that use this account. */
   environments: string[]
   created_at: string
+  version: number
 }
 
 export interface AwsAccountsResponse {
@@ -349,6 +361,14 @@ export interface AwsCredentialInput {
 export interface CreateAwsAccountRequest {
   name: string
   account_id: string
+  discovery: AwsCredentialInput
+  deploy: AwsCredentialInput
+}
+
+/** PUT /api/v1/admin/aws-accounts/{id}. The account id cannot change; an omitted secret keeps the stored one. */
+export interface UpdateAwsAccountRequest {
+  version: number
+  name: string
   discovery: AwsCredentialInput
   deploy: AwsCredentialInput
 }

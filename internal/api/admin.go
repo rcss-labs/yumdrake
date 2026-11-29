@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -30,11 +31,13 @@ type connectionResponse struct {
 	AppID          int64     `json:"app_id"`
 	InstallationID int64     `json:"installation_id"`
 	CreatedAt      time.Time `json:"created_at"`
+	// Version is what an edit must send back; see updateConnection.
+	Version int64 `json:"version"`
 }
 
 func connectionView(c store.Connection) connectionResponse {
 	return connectionResponse{ID: c.ID, Owner: c.Owner, Method: c.Method, AppID: c.AppID,
-		InstallationID: c.InstallationID, CreatedAt: c.CreatedAt}
+		InstallationID: c.InstallationID, CreatedAt: c.CreatedAt, Version: c.Version}
 }
 
 func (s *server) listConnections(w http.ResponseWriter, r *http.Request) {
@@ -129,8 +132,145 @@ func (s *server) createConnection(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	if s.OnConnectionCreated != nil {
-		s.OnConnectionCreated(owner)
+	if s.OnConnectionChanged != nil {
+		s.OnConnectionChanged(owner)
 	}
 	writeJSON(w, http.StatusCreated, connectionView(created))
+}
+
+// connectionEditRequest is the body of an edit. Version is the one the
+// administrator read; owner may be sent back but cannot change. The secret
+// (token or private_key) is write-only and may be left out to keep the stored
+// one where that is still the same credential.
+type connectionEditRequest struct {
+	Version        int64  `json:"version"`
+	Owner          string `json:"owner"`
+	Method         string `json:"method"`
+	Token          string `json:"token"`
+	AppID          int64  `json:"app_id"`
+	InstallationID int64  `json:"installation_id"`
+	PrivateKey     string `json:"private_key" text:"multiline"`
+}
+
+// secretChange validates the edit against the stored connection and returns
+// the secret to encrypt, or nil to keep the stored one.
+func (q connectionEditRequest) secretChange(stored store.Connection) ([]byte, string) {
+	create := connectionRequest{Method: q.Method, Token: q.Token, AppID: q.AppID, InstallationID: q.InstallationID, PrivateKey: q.PrivateKey}
+	switch {
+	case q.Method == "token" && q.Token == "":
+		if stored.Method != "token" {
+			return nil, `method "token" requires token`
+		}
+		if q.AppID != 0 || q.InstallationID != 0 || q.PrivateKey != "" {
+			return nil, `method "token" takes only token`
+		}
+		return nil, ""
+	case q.Method == "app" && q.PrivateKey == "":
+		if q.AppID <= 0 || q.InstallationID <= 0 {
+			return nil, `method "app" requires app_id and installation_id`
+		}
+		if q.Token != "" {
+			return nil, `method "app" takes no token`
+		}
+		// The stored key belongs to one app: another app needs its own key.
+		if stored.Method != "app" || q.AppID != stored.AppID {
+			return nil, `method "app" requires private_key with a new app_id`
+		}
+		return nil, ""
+	}
+	return create.secret()
+}
+
+func (s *server) updateConnection(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		notFound(w, "connection")
+		return
+	}
+	var req connectionEditRequest
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	if req.Version < 1 {
+		invalid(w, "version is required")
+		return
+	}
+	stored, err := store.ConnectionByID(r.Context(), s.Pool, id)
+	if errors.Is(err, store.ErrNotFound) {
+		notFound(w, "connection")
+		return
+	}
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	if stored.Version != req.Version {
+		writeError(w, http.StatusConflict, codeConflict, staleConnectionMessage)
+		return
+	}
+	if owner := strings.ToLower(strings.TrimSpace(req.Owner)); owner != "" && owner != stored.Owner {
+		invalid(w, "owner cannot change; create a new connection instead")
+		return
+	}
+	plaintext, problem := req.secretChange(stored)
+	if problem != "" {
+		invalid(w, problem)
+		return
+	}
+	change := store.SecretChange{}
+	if plaintext != nil {
+		ciphertext, err := s.Cipher.Encrypt(r.Context(), connectionPurpose, plaintext)
+		if err != nil {
+			s.internalError(w, r, fmt.Errorf("encrypt connection secret: %w", err))
+			return
+		}
+		change = store.SecretChange{Set: true, Ciphertext: ciphertext}
+	}
+	changed := changedConnectionFields(req, stored)
+	var updated store.Connection
+	err = s.auditedWrite(r, func(ctx context.Context, tx pgx.Tx) (audit.Event, error) {
+		var err error
+		updated, err = store.UpdateConnection(ctx, tx, store.Connection{
+			ID: id, Method: req.Method, AppID: req.AppID, InstallationID: req.InstallationID}, req.Version, change)
+		// Field names only: never the token or the key.
+		return audit.Event{Action: "connection.update", TargetType: "github_connection", TargetID: strconv.FormatInt(id, 10),
+			Detail: map[string]any{"owner": stored.Owner, "changed": changed}}, err
+	})
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		notFound(w, "connection")
+		return
+	case errors.Is(err, store.ErrStale):
+		writeError(w, http.StatusConflict, codeConflict, staleConnectionMessage)
+		return
+	case err != nil:
+		s.internalError(w, r, err)
+		return
+	}
+	if s.OnConnectionChanged != nil {
+		s.OnConnectionChanged(stored.Owner)
+	}
+	writeJSON(w, http.StatusOK, connectionView(updated))
+}
+
+// changedConnectionFields names, sorted, the fields an edit changes. Names only.
+func changedConnectionFields(req connectionEditRequest, stored store.Connection) []string {
+	changed := []string{}
+	if req.Method != stored.Method {
+		changed = append(changed, "method")
+	}
+	if req.Token != "" {
+		changed = append(changed, "token")
+	}
+	if req.AppID != stored.AppID {
+		changed = append(changed, "app_id")
+	}
+	if req.InstallationID != stored.InstallationID {
+		changed = append(changed, "installation_id")
+	}
+	if req.PrivateKey != "" {
+		changed = append(changed, "private_key")
+	}
+	sort.Strings(changed)
+	return changed
 }

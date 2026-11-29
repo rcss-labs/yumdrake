@@ -475,8 +475,8 @@ export const auditFixture: AuditEntry[] = [
 ]
 
 export const githubConnectionsFixture: GithubConnection[] = [
-  { id: 1, owner: 'example-org', method: 'app', app_id: 123456, installation_id: 7890123, created_at: t('2026-10-01T10:30:00Z') },
-  { id: 2, owner: 'example-labs', method: 'token', app_id: 0, installation_id: 0, created_at: t('2026-10-12T14:00:00Z') },
+  { id: 1, owner: 'example-org', method: 'app', app_id: 123456, installation_id: 7890123, created_at: t('2026-10-01T10:30:00Z'), version: 1 },
+  { id: 2, owner: 'example-labs', method: 'token', app_id: 0, installation_id: 0, created_at: t('2026-10-12T14:00:00Z'), version: 1 },
 ]
 
 export const awsAccountsFixture: AwsAccount[] = [
@@ -488,6 +488,7 @@ export const awsAccountsFixture: AwsAccount[] = [
     deploy: { method: 'role', role_arn: 'arn:aws:iam::111111111111:role/yumdrake-deploy', external_id: 'yumdrake-dev', access_key_id_last4: '' },
     environments: ['hetzner-01', 'hetzner-02', 'hetzner-03'],
     created_at: t('2026-10-02T09:00:00Z'),
+    version: 1,
   },
   {
     id: 2,
@@ -497,6 +498,7 @@ export const awsAccountsFixture: AwsAccount[] = [
     deploy: { method: 'key', role_arn: '', external_id: '', access_key_id_last4: 'M2PD' },
     environments: ['prod-01'],
     created_at: t('2026-10-03T09:00:00Z'),
+    version: 1,
   },
 ]
 

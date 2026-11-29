@@ -135,7 +135,7 @@ func OrchestratorExtension(cfg config.Orchestrator) func(context.Context, *slog.
 			Cipher:                 cipher,
 			Slack:                  slack,
 			Log:                    log,
-			OnConnectionCreated:    sources.Forget,
+			OnConnectionChanged:    sources.Forget,
 			Sessions:               session.NewManager(client, time.Now, session.WithKeyPrefix(cfg.ValkeyKeyPrefix)),
 			Valkey:                 client,
 			KeyPrefix:              cfg.ValkeyKeyPrefix,

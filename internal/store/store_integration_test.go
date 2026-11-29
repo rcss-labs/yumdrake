@@ -461,3 +461,55 @@ func TestUnknownFolderIsErrInvalidReference(t *testing.T) {
 		t.Fatalf("MoveJobSource to unknown folder error = %v, want ErrInvalidReference", err)
 	}
 }
+
+func TestUpdateConnectionReplacesSecretAndBumpsVersion(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := newPool(t)
+	created, err := CreateConnection(ctx, pool, Connection{Owner: "acme", Method: "token"}, []byte("old"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.Version != 1 {
+		t.Fatalf("new connection version = %d, want 1", created.Version)
+	}
+	edited := created
+	edited.Method, edited.AppID, edited.InstallationID, edited.Owner = "app", 11, 22, "someone-else"
+	updated, err := UpdateConnection(ctx, pool, edited, 1, SecretChange{Set: true, Ciphertext: []byte("new")})
+	if err != nil {
+		t.Fatalf("UpdateConnection: %v", err)
+	}
+	if updated.Version != 2 || updated.Method != "app" || updated.AppID != 11 || updated.Owner != "acme" {
+		t.Fatalf("updated = %+v", updated)
+	}
+	_, secret, err := ConnectionSecret(ctx, pool, "acme")
+	if err != nil || !bytes.Equal(secret, []byte("new")) {
+		t.Fatalf("secret = %q, %v; want new", secret, err)
+	}
+	// Without a new secret the stored one stays.
+	if _, err := UpdateConnection(ctx, pool, updated, 2, SecretChange{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, secret, _ := ConnectionSecret(ctx, pool, "acme"); !bytes.Equal(secret, []byte("new")) {
+		t.Fatalf("secret = %q, want it kept", secret)
+	}
+}
+
+func TestUpdateConnectionWithStaleVersionIsStale(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := newPool(t)
+	created, err := CreateConnection(ctx, pool, Connection{Owner: "acme", Method: "token"}, []byte("old"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := UpdateConnection(ctx, pool, created, 5, SecretChange{Set: true, Ciphertext: []byte("new")}); !errors.Is(err, ErrStale) {
+		t.Fatalf("error = %v, want ErrStale", err)
+	}
+	if _, secret, _ := ConnectionSecret(ctx, pool, "acme"); !bytes.Equal(secret, []byte("old")) {
+		t.Fatalf("secret = %q, want it unchanged", secret)
+	}
+	if _, err := UpdateConnection(ctx, pool, Connection{ID: 987654, Method: "token"}, 1, SecretChange{}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown id error = %v, want ErrNotFound", err)
+	}
+}

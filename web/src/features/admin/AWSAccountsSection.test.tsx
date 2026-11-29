@@ -8,6 +8,7 @@ import { connectionsManagerMe, delayNext, failNext, mockState, requests, viewerM
 
 const route = '/admin/aws'
 const accountsPath = '/api/v1/admin/aws-accounts'
+const staleMessage = 'This connection was changed by someone else since you opened it. Reload it and make your changes again.'
 
 function rowOf(name: string) {
   return screen.getByRole('row', { name: new RegExp(name) })
@@ -178,5 +179,94 @@ describe('the AWS accounts section', () => {
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(screen.queryByRole('tab', { name: 'AWS accounts' })).not.toBeInTheDocument()
     expect(requests.filter((request) => request.path.startsWith('/api/v1/admin/'))).toEqual([])
+  })
+
+  describe('editing an account', () => {
+    async function openEdit(name: string) {
+      const rendered = renderApp(<App />, { route, me: connectionsManagerMe })
+      await screen.findByRole('table', { name: 'AWS accounts' })
+      await userEvent.click(screen.getByRole('button', { name: `Edit ${name}` }))
+      return rendered
+    }
+
+    function lastPut(path: string) {
+      const puts = requests.filter((request) => request.method === 'PUT' && request.path === path)
+      return puts[puts.length - 1]
+    }
+
+    it('edits the name and keeps the stored secrets', async () => {
+      await openEdit('Production')
+      const name = screen.getByLabelText('Name')
+      await userEvent.clear(name)
+      await userEvent.type(name, 'Production EU')
+      await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+      expect(await screen.findByRole('row', { name: /Production EU/ })).toBeInTheDocument()
+      expect(lastPut(`${accountsPath}/2`)?.body).toEqual({
+        version: 1,
+        name: 'Production EU',
+        discovery: { method: 'key' },
+        deploy: { method: 'key' },
+      })
+    })
+
+    it('sends a new secret only after Replace is pressed', async () => {
+      const { queryClient } = await openEdit('Production')
+      await userEvent.click(screen.getByRole('button', { name: 'Replace Discovery secret access key' }))
+      await userEvent.type(screen.getByLabelText('Discovery secret access key'), 'newsecret123')
+      await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument())
+      const body = lastPut(`${accountsPath}/2`)?.body as { discovery: object; deploy: object }
+      expect(body.discovery).toEqual({ method: 'key', secret_access_key: 'newsecret123' })
+      expect(body.deploy).toEqual({ method: 'key' })
+      expect(rememberedMutations(queryClient)).not.toContain('newsecret123')
+    })
+
+    it('shows the account id read-only', async () => {
+      await openEdit('Production')
+      const accountId = screen.getByLabelText('AWS account ID')
+      expect(accountId).toHaveAttribute('readonly')
+      expect(accountId).toHaveValue('333333333333')
+    })
+
+    it('shows the server message on a stale edit and keeps the form open', async () => {
+      await openEdit('Production')
+      failNext('PUT', `${accountsPath}/2`, 409, 'conflict', staleMessage)
+      await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent(staleMessage)
+      expect(screen.getByRole('button', { name: 'Save changes' })).toBeInTheDocument()
+    })
+
+    it('sends the refreshed version when Edit is pressed again after a stale answer', async () => {
+      await openEdit('Production')
+      // Somebody else saved first; the failed request itself leaves the row alone.
+      mockState().awsAccounts.find((account) => account.id === 2)!.version = 2
+      failNext('PUT', `${accountsPath}/2`, 409, 'conflict', staleMessage)
+      await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent(staleMessage)
+      await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument())
+      await userEvent.click(screen.getByRole('button', { name: 'Edit Production' }))
+      await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument())
+      expect((lastPut(`${accountsPath}/2`)?.body as { version: number }).version).toBe(2)
+    })
+
+    it('clears a replaced secret after a failed save', async () => {
+      await openEdit('Production')
+      await userEvent.click(screen.getByRole('button', { name: 'Replace Discovery secret access key' }))
+      await userEvent.type(screen.getByLabelText('Discovery secret access key'), 'newsecret123')
+      failNext('PUT', `${accountsPath}/2`, 409, 'conflict', staleMessage)
+      await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent(staleMessage)
+      expect(screen.getByLabelText('Discovery secret access key')).toHaveValue('')
+    })
+
+    it('asks for the secret when the key id changes', async () => {
+      await openEdit('Production')
+      await userEvent.type(screen.getByLabelText('Discovery access key ID'), 'AKIANEW0001')
+      const secret = screen.getByLabelText('Discovery secret access key')
+      expect(secret).toBeVisible()
+      expect(secret).toHaveAttribute('type', 'password')
+    })
   })
 })

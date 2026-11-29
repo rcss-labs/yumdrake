@@ -6,6 +6,8 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -101,5 +103,65 @@ func TestSourceForErrorsNeverCarryCredentials(t *testing.T) {
 	_, err = sources.For(ctx, "badkey")
 	if err == nil || strings.Contains(err.Error(), secret) {
 		t.Fatalf("bad-key error = %v, want an error without the key material", err)
+	}
+}
+
+// Every process builds its own client cache, so an edit made through the
+// orchestrator's API must reach the others (the runner) without a message: the
+// connection's version, read on each lookup, tells a cached client it is stale.
+func TestSourceForRebuildsTheClientAfterTheConnectionIsEdited(t *testing.T) {
+	sources, cipher, pool := newSources(t)
+	ctx := context.Background()
+	var seen []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.Header.Get("Authorization"))
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	t.Cleanup(server.Close)
+	sources.apiURL = server.URL
+
+	seal := func(token string) []byte {
+		sealed, err := cipher.Encrypt(ctx, "github-connection", []byte(token))
+		if err != nil {
+			t.Fatalf("Encrypt: %v", err)
+		}
+		return sealed
+	}
+	created, err := store.CreateConnection(ctx, pool, store.Connection{Owner: "acme", Method: "token"}, seal("old-token"))
+	if err != nil {
+		t.Fatalf("CreateConnection: %v", err)
+	}
+	authorizationOf := func() string {
+		t.Helper()
+		seen = nil
+		client, err := sources.client(ctx, "acme")
+		if err != nil {
+			t.Fatalf("client: %v", err)
+		}
+		_, _ = client.HeadCommit(ctx, "acme/repo", "main")
+		if len(seen) == 0 {
+			t.Fatal("the client sent no request")
+		}
+		return seen[0]
+	}
+	if got := authorizationOf(); !strings.Contains(got, "old-token") {
+		t.Fatalf("first client authorization = %q, want the old token", got)
+	}
+
+	// Edited behind this process's back (no Forget), as when the runner's cache
+	// is out of reach of the API.
+	if _, err := store.UpdateConnection(ctx, pool, created, created.Version, store.SecretChange{Set: true, Ciphertext: seal("new-token")}); err != nil {
+		t.Fatalf("UpdateConnection: %v", err)
+	}
+	if got := authorizationOf(); !strings.Contains(got, "new-token") {
+		t.Errorf("client after the edit authorization = %q, want the new token", got)
+	}
+
+	// A connection that is gone is an error, not a cached client.
+	if _, err := pool.Exec(ctx, "DELETE FROM github_connections WHERE owner = 'acme'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sources.client(ctx, "acme"); err == nil {
+		t.Error("client for a deleted connection = nil error, want one")
 	}
 }

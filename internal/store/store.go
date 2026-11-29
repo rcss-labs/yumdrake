@@ -23,6 +23,9 @@ var (
 	// ErrInvalid is returned when a value breaks a rule the store enforces
 	// (for example a grant with an unknown action).
 	ErrInvalid = errors.New("invalid value")
+	// ErrStale is returned when an update names a version of the row that is
+	// no longer the current one: somebody else changed it in between.
+	ErrStale = errors.New("changed since it was read")
 )
 
 // DBTX is satisfied by *pgxpool.Pool and pgx.Tx. Begin starts a transaction on

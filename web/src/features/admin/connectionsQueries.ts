@@ -1,4 +1,4 @@
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { api } from '../../api/client'
 import type { ApiError } from '../../api/error'
 import { useApiGet, useApiMutation } from '../../api/hooks'
@@ -14,6 +14,8 @@ import type {
   InventorySource,
   InventorySourceRequest,
   JobsResponse,
+  UpdateAwsAccountRequest,
+  UpdateGithubConnectionRequest,
 } from '../../api/types'
 
 const awsKey = ['admin', 'aws-accounts']
@@ -26,6 +28,18 @@ export function useAwsAccounts() {
 
 export function useCreateAwsAccount() {
   return useApiMutation<AwsAccount, CreateAwsAccountRequest>('POST', '/api/v1/admin/aws-accounts', { invalidate: [awsKey], gcTime: 0 })
+}
+
+/** Edits one account. The request may carry secrets, so the mutation is not kept in the cache. */
+export function useUpdateAwsAccount() {
+  const queryClient = useQueryClient()
+  return useMutation<AwsAccount, ApiError, { id: number; request: UpdateAwsAccountRequest }>({
+    mutationFn: ({ id, request }) => api<AwsAccount>('PUT', `/api/v1/admin/aws-accounts/${id}`, request),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: awsKey }),
+    // A stale answer means the list holds an old version: read it again so the next Edit sends the current one.
+    onError: (error) => (error.status === 409 ? queryClient.invalidateQueries({ queryKey: awsKey }) : undefined),
+    gcTime: 0,
+  })
 }
 
 /** Tests one account; the answer is shown in its row, so nothing is cached. */
@@ -42,6 +56,18 @@ export function useGithubConnections() {
 export function useCreateGithubConnection() {
   return useApiMutation<GithubConnection, CreateGithubConnectionRequest>('POST', '/api/v1/admin/github-connections', {
     invalidate: [githubKey],
+    gcTime: 0,
+  })
+}
+
+/** Edits one connection. The request may carry a secret, so the mutation is not kept in the cache. */
+export function useUpdateGithubConnection() {
+  const queryClient = useQueryClient()
+  return useMutation<GithubConnection, ApiError, { id: number; request: UpdateGithubConnectionRequest }>({
+    mutationFn: ({ id, request }) => api<GithubConnection>('PUT', `/api/v1/admin/github-connections/${id}`, request),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: githubKey }),
+    // A stale answer means the list holds an old version: read it again so the next Edit sends the current one.
+    onError: (error) => (error.status === 409 ? queryClient.invalidateQueries({ queryKey: githubKey }) : undefined),
     gcTime: 0,
   })
 }

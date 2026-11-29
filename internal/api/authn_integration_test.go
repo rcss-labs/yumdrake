@@ -351,6 +351,8 @@ func TestEveryRouteEnforcesItsAction(t *testing.T) {
 		"POST /api/v1/admin/github-connections":        auth.ManageConnections,
 		"GET /api/v1/admin/aws-accounts":               auth.ManageConnections,
 		"POST /api/v1/admin/aws-accounts":              auth.ManageConnections,
+		"PUT /api/v1/admin/aws-accounts/{id}":          auth.ManageConnections,
+		"PUT /api/v1/admin/github-connections/{id}":    auth.ManageConnections,
 		"POST /api/v1/admin/aws-accounts/{id}/test":    auth.ManageConnections,
 		"GET /api/v1/admin/sso":                        auth.ManageAccess,
 		"PUT /api/v1/admin/sso":                        auth.ManageAccess,
