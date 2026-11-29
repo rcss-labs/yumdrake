@@ -54,6 +54,10 @@ type Principal struct {
 	Source string
 	// LastSignInAt is the user's last SSO sign-in (nil when they never signed in that way).
 	LastSignInAt *time.Time
+	// inherited holds a copy of each folder-scoped grant for every folder below
+	// the grant's folder, so a grant on a folder covers its whole subtree. Resolve
+	// fills it; it is never shown or stored.
+	inherited []store.Grant
 }
 
 // Can reports whether the principal may perform a on t. An unknown action is
@@ -65,9 +69,11 @@ func (p Principal) Can(a Action, t Target) bool {
 	if p.Admin || a == View {
 		return true
 	}
-	for _, g := range p.Grants {
-		if g.Action == string(a) && grantCovers(g, t) {
-			return true
+	for _, grants := range [][]store.Grant{p.Grants, p.inherited} {
+		for _, g := range grants {
+			if g.Action == string(a) && grantCovers(g, t) {
+				return true
+			}
 		}
 	}
 	return false

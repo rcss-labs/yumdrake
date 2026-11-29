@@ -321,6 +321,7 @@ var adminOnlyRoutes = map[string]bool{
 	"POST /api/v1/admin/users/{id}/tokens":         true,
 	"POST /api/v1/admin/users/{id}/password-reset": true, // session only: a token gets 403
 	"PATCH /api/v1/jobs/{id}":                      true, // moving a job
+	"PATCH /api/v1/folders/{id}":                   true, // moving a folder
 }
 
 // sessionOnlyRoutes answer 403 to any request made with a token.
@@ -339,26 +340,28 @@ func TestEveryRouteEnforcesItsAction(t *testing.T) {
 	// Written from the task brief, independently of the code's own table: a
 	// route given the wrong action, or added or dropped, makes this differ.
 	expected := map[string]auth.Action{
-		"GET /api/v1/me":                               auth.View,
-		"POST /api/v1/me/password":                     auth.View,
-		"POST /api/v1/auth/logout":                     auth.View,
-		"GET /api/v1/inventory":                        auth.View,
-		"GET /api/v1/inventory/services/{name}":        auth.View,
-		"POST /api/v1/inventory/sync":                  auth.ManageConnections,
-		"GET /api/v1/admin/inventory-source":           auth.ManageConnections,
-		"PUT /api/v1/admin/inventory-source":           auth.ManageConnections,
-		"GET /api/v1/admin/github-connections":         auth.ManageConnections,
-		"POST /api/v1/admin/github-connections":        auth.ManageConnections,
-		"GET /api/v1/admin/aws-accounts":               auth.ManageConnections,
-		"POST /api/v1/admin/aws-accounts":              auth.ManageConnections,
-		"PUT /api/v1/admin/aws-accounts/{id}":          auth.ManageConnections,
-		"PUT /api/v1/admin/github-connections/{id}":    auth.ManageConnections,
-		"POST /api/v1/admin/aws-accounts/{id}/test":    auth.ManageConnections,
-		"GET /api/v1/admin/sso":                        auth.ManageAccess,
-		"PUT /api/v1/admin/sso":                        auth.ManageAccess,
-		"POST /api/v1/admin/sso/test":                  auth.ManageAccess,
-		"GET /api/v1/folders":                          auth.View,
-		"POST /api/v1/folders":                         auth.ManageJobs,
+		"GET /api/v1/me":                            auth.View,
+		"POST /api/v1/me/password":                  auth.View,
+		"POST /api/v1/auth/logout":                  auth.View,
+		"GET /api/v1/inventory":                     auth.View,
+		"GET /api/v1/inventory/services/{name}":     auth.View,
+		"POST /api/v1/inventory/sync":               auth.ManageConnections,
+		"GET /api/v1/admin/inventory-source":        auth.ManageConnections,
+		"PUT /api/v1/admin/inventory-source":        auth.ManageConnections,
+		"GET /api/v1/admin/github-connections":      auth.ManageConnections,
+		"POST /api/v1/admin/github-connections":     auth.ManageConnections,
+		"GET /api/v1/admin/aws-accounts":            auth.ManageConnections,
+		"POST /api/v1/admin/aws-accounts":           auth.ManageConnections,
+		"PUT /api/v1/admin/aws-accounts/{id}":       auth.ManageConnections,
+		"PUT /api/v1/admin/github-connections/{id}": auth.ManageConnections,
+		"POST /api/v1/admin/aws-accounts/{id}/test": auth.ManageConnections,
+		"GET /api/v1/admin/sso":                     auth.ManageAccess,
+		"PUT /api/v1/admin/sso":                     auth.ManageAccess,
+		"POST /api/v1/admin/sso/test":               auth.ManageAccess,
+		"GET /api/v1/folders":                       auth.View,
+		// Needs manage_jobs on the parent folder, which only the handler can see.
+		"POST /api/v1/folders":                         auth.View,
+		"PATCH /api/v1/folders/{id}":                   auth.ManageJobs,
 		"GET /api/v1/jobs":                             auth.View,
 		"POST /api/v1/jobs":                            auth.ManageJobs,
 		"GET /api/v1/jobs/{id}":                        auth.View,

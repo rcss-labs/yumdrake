@@ -163,8 +163,9 @@ The CLI polls `POST /api/v1/cli/login/token` with `{"device_code": "..."}`, no f
 | `POST /api/v1/inventory/sync` | `manage_connections` | Reads the inventory now. Answers like `GET /api/v1/inventory`. |
 | `GET /api/v1/admin/inventory-source` | `manage_connections` | `{"repo", "branch", "path"}`; empty strings when unset. |
 | `PUT /api/v1/admin/inventory-source` | `manage_connections` | Sets the source and reads it once. Body as above; `repo` is `owner/name`, `branch` is required. |
-| `GET /api/v1/folders` | `view` | `{"folders": [{"id", "name"}]}`. |
-| `POST /api/v1/folders` | `manage_jobs` | `{"name": "Platform"}`, up to 100 characters. `201`. `409` if the name exists. |
+| `GET /api/v1/folders` | `view` | `{"folders": [{"id", "name", "parent_id", "path"}]}`. `parent_id` is null for a top-level folder; `path` is the names from the top-level folder down to this one, for example `["Backend", "Payments"]`. |
+| `POST /api/v1/folders` | `view`, then `manage_jobs` | `{"name": "Platform", "parent_id": 3}`, name up to 100 characters; `parent_id` is optional. Without it the caller needs `manage_jobs`; with it, `manage_jobs` on that parent folder (a grant on one of its ancestors counts). `201` with the folder. `403` without it, `409` if a sibling has the name, `400` for an unknown parent or when it would nest deeper than 8 levels ("folders can be nested at most 8 levels deep"). |
+| `PATCH /api/v1/folders/{id}` | `manage_jobs` and administrator | Moves the folder with everything in it: `{"parent_id": 3}`, or `{"parent_id": null}` for the top level; the key is required. `200` with the folder. `403` for a non-administrator, `404` for an unknown folder, `400` for an unknown parent, a move inside itself or its own descendants ("a folder cannot be moved inside itself") or a result deeper than 8 levels, `409` if a sibling in the new place has the name. |
 | `GET /api/v1/jobs` | `view` | `{"jobs": [...]}`, one summary per registered job source. |
 | `POST /api/v1/jobs` | `manage_jobs` | Registers a job file and reads it once. `201` with the job detail. |
 | `GET /api/v1/jobs/{id}` | `view` | The job detail. |
@@ -402,7 +403,7 @@ The routes in this section need `manage_access`, except `GET /api/v1/admin/audit
 | `DELETE /api/v1/admin/grants/{id}` | `204`. |
 | `GET /api/v1/admin/audit` | The audit log. |
 
-A grant's `action` is one of `view_logs`, `run`, `cancel`, `approve`, `restore`, `manage_jobs`, `manage_connections`, `manage_access`, `view_audit`. `label` is any valid label (lowercase letters, digits and hyphens, starting with a letter, at most 32 characters), which need not be used by an environment yet; give a label or an environment, not both; the last four actions cannot be limited at all. `folder_id` 0 means any folder.
+A grant's `action` is one of `view_logs`, `run`, `cancel`, `approve`, `restore`, `manage_jobs`, `manage_connections`, `manage_access`, `view_audit`. `label` is any valid label (lowercase letters, digits and hyphens, starting with a letter, at most 32 characters), which need not be used by an environment yet; give a label or an environment, not both; `manage_connections`, `manage_access` and `view_audit` cannot be limited at all, and `manage_jobs` only to a folder. `folder_id` 0 means any folder; a folder grant also covers the folders inside that folder.
 
 Errors for these routes: `403` when a non-admin touches administrator power, or a grant wider than their own, or a grant of `manage_access`, `manage_connections`, `manage_jobs` or `view_audit`, or creating an account, or disabling or enabling a user who is in a group holding more than the caller does; `409` "at least one enabled user must stay in an admin group", or when the thing already exists; `400` "the request names a group or folder that does not exist".
 

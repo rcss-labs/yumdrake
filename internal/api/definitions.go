@@ -214,55 +214,6 @@ func (s *server) putInventorySource(w http.ResponseWriter, r *http.Request) {
 	s.getInventory(w, r)
 }
 
-type folderResponse struct {
-	ID   int64  `json:"id"`
-	Name string `json:"name"`
-}
-
-func (s *server) listFolders(w http.ResponseWriter, r *http.Request) {
-	folders, err := store.ListFolders(r.Context(), s.Pool)
-	if err != nil {
-		s.internalError(w, r, err)
-		return
-	}
-	out := make([]folderResponse, 0, len(folders))
-	for _, f := range folders {
-		out = append(out, folderResponse{ID: f.ID, Name: f.Name})
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"folders": out})
-}
-
-const maxFolderNameLength = 100
-
-func (s *server) createFolder(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Name string `json:"name"`
-	}
-	if !decodeBody(w, r, &req) {
-		return
-	}
-	name := strings.TrimSpace(req.Name)
-	if name == "" || len(name) > maxFolderNameLength {
-		invalid(w, fmt.Sprintf("name is required and at most %d characters", maxFolderNameLength))
-		return
-	}
-	var folder store.Folder
-	err := s.auditedWrite(r, func(ctx context.Context, tx pgx.Tx) (audit.Event, error) {
-		var err error
-		folder, err = store.CreateFolder(ctx, tx, name)
-		return audit.Event{Action: "folder.create", TargetType: "folder", TargetID: strconv.FormatInt(folder.ID, 10),
-			Detail: map[string]any{"name": name}}, err
-	})
-	switch {
-	case errors.Is(err, store.ErrDuplicate):
-		writeError(w, http.StatusConflict, codeConflict, fmt.Sprintf("a folder named %q already exists", name))
-	case err != nil:
-		s.internalError(w, r, err)
-	default:
-		writeJSON(w, http.StatusCreated, folderResponse{ID: folder.ID, Name: folder.Name})
-	}
-}
-
 type jobSummary struct {
 	ID           int64      `json:"id"`
 	JobID        string     `json:"job_id"`
