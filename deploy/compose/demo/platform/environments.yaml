@@ -1,7 +1,7 @@
 # Demo inventory: three environments in two AWS accounts of the demo's local AWS
 # (Floci). The demo helper creates the accounts' services, images and buckets.
-# Labels are fixed by Yumdrake (dev, preprod, prod): only dev is "dev", so the
-# dev-only rules (such as the config fallback) apply to that environment alone.
+# Labels are free-form (dev, preprod, prod here). The dev config fallback comes
+# from config_fallback, which defaults on for label dev and off for the others.
 apiVersion: yumdrake/v1
 kind: Environments
 environments:
