@@ -96,6 +96,16 @@ func ListConnections(ctx context.Context, db DBTX) ([]Connection, error) {
 	return out, nil
 }
 
+// ConnectionByID returns the connection with that row id, without its secret,
+// or ErrNotFound.
+func ConnectionByID(ctx context.Context, db DBTX, id int64) (Connection, error) {
+	c, err := scanConnection(db.QueryRow(ctx, "SELECT "+connectionColumns+" FROM github_connections WHERE id = $1", id))
+	if err != nil {
+		return Connection{}, fmt.Errorf("get connection: %w", mapError(err))
+	}
+	return c, nil
+}
+
 // ConnectionSecret returns the connection for owner and its stored ciphertext.
 // It returns ErrNotFound when the owner has no connection.
 func ConnectionSecret(ctx context.Context, db DBTX, owner string) (Connection, []byte, error) {

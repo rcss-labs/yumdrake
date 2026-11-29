@@ -847,3 +847,144 @@ func (f *fakeSource) setBranchMissing(repo, branch string) {
 	defer f.mu.Unlock()
 	f.missingBranch = repo + "@" + branch
 }
+
+func connectionEditPath(id float64) string {
+	return "/api/v1/admin/github-connections/" + itoa(int64(id))
+}
+
+func (h *harness) newTokenConnection(owner, token string) float64 {
+	h.t.Helper()
+	created := h.mustDo("POST", "/api/v1/admin/github-connections",
+		map[string]any{"owner": owner, "method": "token", "token": token}, http.StatusCreated)
+	return created["id"].(float64)
+}
+
+func TestEditGithubConnectionWithoutManageConnectionsIsForbidden(t *testing.T) {
+	h := newHarness(t)
+	id := h.newTokenConnection("acme", "ghp_original-token-value")
+	user := h.newUser("plain")
+	token, _ := h.newToken(user.ID)
+
+	code, _ := h.doRaw("PUT", connectionEditPath(id), token, map[string]any{"version": 1, "method": "token", "token": "ghp_replacement-token"})
+	if code != http.StatusForbidden {
+		t.Fatalf("PUT without manage_connections = %d, want 403", code)
+	}
+	conn, secret, err := store.ConnectionSecret(context.Background(), h.pool, "acme")
+	if err != nil || conn.Version != 1 {
+		t.Fatalf("connection = %+v, %v; want it unchanged", conn, err)
+	}
+	if plain, err := h.cipher.Decrypt(context.Background(), "github-connection", secret); err != nil || string(plain) != "ghp_original-token-value" {
+		t.Errorf("stored token = %q, %v; want the original", plain, err)
+	}
+}
+
+func TestEditGithubConnectionWithAStaleVersionIsConflict(t *testing.T) {
+	h := newHarness(t)
+	id := h.newTokenConnection("acme", "ghp_original-token-value")
+	h.mustDo("PUT", connectionEditPath(id), map[string]any{"version": 1, "method": "token", "token": "ghp_second-token-value"}, http.StatusOK)
+
+	code, got := h.do("PUT", connectionEditPath(id), map[string]any{"version": 1, "method": "token", "token": "ghp_third-token-value"})
+	if code != http.StatusConflict || errorCode(t, got) != "conflict" || errorMessage(got) != wantStaleMessage {
+		t.Fatalf("PUT with the old version = %d %v, want 409 conflict with the stale message", code, got)
+	}
+	_, secret, _ := store.ConnectionSecret(context.Background(), h.pool, "acme")
+	if plain, _ := h.cipher.Decrypt(context.Background(), "github-connection", secret); string(plain) != "ghp_second-token-value" {
+		t.Errorf("stored token = %q, want the second", plain)
+	}
+	if code, got := h.do("PUT", connectionEditPath(id), map[string]any{"method": "token", "token": "ghp_x-token-value"}); code != http.StatusBadRequest || errorMessage(got) != "version is required" {
+		t.Errorf("missing version = %d %v, want 400 \"version is required\"", code, got)
+	}
+	if code, got := h.do("PUT", connectionEditPath(9999), map[string]any{"version": 1, "method": "token", "token": "ghp_x-token-value"}); code != http.StatusNotFound {
+		t.Errorf("unknown id = %d %v, want 404", code, got)
+	}
+}
+
+func TestEditGithubConnectionAuditHoldsNoSecret(t *testing.T) {
+	h := newHarness(t)
+	id := h.newTokenConnection("acme", "ghp_original-token-value")
+	const newToken = "ghp_audit-check-token-4242"
+	h.mustDo("PUT", connectionEditPath(id), map[string]any{"version": 1, "method": "token", "token": newToken}, http.StatusOK)
+	pemKey := testPrivateKeyPEM(t)
+	h.mustDo("PUT", connectionEditPath(id), map[string]any{"version": 2, "method": "app", "app_id": 7, "installation_id": 9, "private_key": pemKey}, http.StatusOK)
+
+	var details []string
+	for _, e := range h.auditEntries() {
+		if e.Action == "connection.update" {
+			details = append(details, string(e.Detail))
+		}
+	}
+	if len(details) != 2 {
+		t.Fatalf("connection.update entries = %d, want 2; actions = %v", len(details), h.auditActions())
+	}
+	for _, detail := range details {
+		if strings.Contains(detail, newToken) || strings.Contains(detail, "ghp_original") || strings.Contains(detail, "PRIVATE KEY") {
+			t.Errorf("audit detail holds a secret: %s", detail)
+		}
+		var fields map[string]any
+		if err := json.Unmarshal([]byte(detail), &fields); err != nil || fields["owner"] != "acme" || fields["changed"] == nil {
+			t.Errorf("audit detail = %s, want owner and changed", detail)
+		}
+	}
+	// Newest first: the switch to an app lists what it changed, by name.
+	var parsed struct{ Changed []string }
+	if err := json.Unmarshal([]byte(details[0]), &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(parsed.Changed, ",") != "app_id,installation_id,method,private_key" {
+		t.Errorf("changed = %v", parsed.Changed)
+	}
+	for i, body := range h.bodies {
+		if strings.Contains(body, newToken) || strings.Contains(body, "PRIVATE KEY") {
+			t.Errorf("response %d holds a secret", i)
+		}
+	}
+}
+
+func TestEditGithubConnectionDropsTheCachedClient(t *testing.T) {
+	h := newHarness(t)
+	var dropped []string
+	h.rebuild(func(d *Deps) { d.OnConnectionChanged = func(owner string) { dropped = append(dropped, owner) } })
+	id := h.newTokenConnection("Acme", "ghp_original-token-value")
+	dropped = nil // the create call drops it too
+	h.mustDo("PUT", connectionEditPath(id), map[string]any{"version": 1, "owner": " ACME ", "method": "token", "token": "ghp_new-token-value"}, http.StatusOK)
+	if len(dropped) != 1 || dropped[0] != "acme" {
+		t.Fatalf("dropped = %v, want [acme]", dropped)
+	}
+	// A refused edit drops nothing.
+	h.do("PUT", connectionEditPath(id), map[string]any{"version": 1, "method": "token", "token": "ghp_stale-token-value"})
+	if len(dropped) != 1 {
+		t.Errorf("dropped = %v after a refused edit, want it unchanged", dropped)
+	}
+	// The owner cannot change.
+	code, got := h.do("PUT", connectionEditPath(id), map[string]any{"version": 2, "owner": "someone-else", "method": "token", "token": "ghp_x-token-value"})
+	if code != http.StatusUnprocessableEntity || !strings.Contains(errorMessage(got), "owner cannot change") {
+		t.Errorf("owner change = %d %v, want 422", code, got)
+	}
+}
+
+func TestEditGithubConnectionNewAppIDNeedsANewKey(t *testing.T) {
+	h := newHarness(t)
+	pemKey := testPrivateKeyPEM(t)
+	created := h.mustDo("POST", "/api/v1/admin/github-connections",
+		map[string]any{"owner": "appowner", "method": "app", "app_id": 7, "installation_id": 9, "private_key": pemKey}, http.StatusCreated)
+	id := created["id"].(float64)
+
+	// A new app id keeps the old key out of the question.
+	code, _ := h.do("PUT", connectionEditPath(id), map[string]any{"version": 1, "method": "app", "app_id": 8, "installation_id": 9})
+	if code != http.StatusUnprocessableEntity {
+		t.Fatalf("new app id without a key = %d, want 422", code)
+	}
+	// The same app, a new installation, keeps the stored key.
+	got := h.mustDo("PUT", connectionEditPath(id), map[string]any{"version": 1, "method": "app", "app_id": 7, "installation_id": 10}, http.StatusOK)
+	if got["installation_id"] != float64(10) || got["version"] != float64(2) {
+		t.Errorf("answer = %v", got)
+	}
+	_, secret, _ := store.ConnectionSecret(context.Background(), h.pool, "appowner")
+	if plain, err := h.cipher.Decrypt(context.Background(), "github-connection", secret); err != nil || string(plain) != pemKey {
+		t.Errorf("stored key changed: %v", err)
+	}
+	// Switching to a token needs one.
+	if code, _ := h.do("PUT", connectionEditPath(id), map[string]any{"version": 2, "method": "token"}); code != http.StatusUnprocessableEntity {
+		t.Errorf("app to token without a token = %d, want 422", code)
+	}
+}

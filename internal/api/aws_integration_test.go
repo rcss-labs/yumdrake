@@ -3,6 +3,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -283,5 +284,259 @@ func TestAccountIDAndNameAreTrimmed(t *testing.T) {
 	got := h.mustDo("POST", "/api/v1/admin/aws-accounts", body, http.StatusCreated)
 	if got["name"] != "padded" || got["account_id"] != "111111111111" {
 		t.Errorf("created = %v, want trimmed name and account id", got)
+	}
+}
+
+const wantStaleMessage = "This connection was changed by someone else since you opened it. Reload it and make your changes again."
+
+const (
+	editDiscoveryKeyID  = "AKIAEDITDISCOVERY001"
+	editDiscoverySecret = "edit-discovery/Secret+Key/0123456789"
+	editDeployKeyID     = "AKIAEDITDEPLOYKEY002"
+	editDeploySecret    = "edit-deploy/Secret+Key/9876543210"
+)
+
+// newKeyAccount connects an account whose two credentials are keys and returns
+// its row id.
+func (h *harness) newKeyAccount() int64 {
+	h.t.Helper()
+	created := h.mustDo("POST", "/api/v1/admin/aws-accounts", map[string]any{
+		"name": "prod", "account_id": "123456789012",
+		"discovery": awsKeyCredential(editDiscoveryKeyID, editDiscoverySecret),
+		"deploy":    awsKeyCredential(editDeployKeyID, editDeploySecret),
+	}, http.StatusCreated)
+	return int64(created["id"].(float64))
+}
+
+func awsEditBody(version int, name string, discovery, deploy map[string]any) map[string]any {
+	return map[string]any{"version": version, "name": name, "discovery": discovery, "deploy": deploy}
+}
+
+func keepKeyCredential() map[string]any {
+	return map[string]any{"method": "key", "access_key_id": "", "secret_access_key": ""}
+}
+
+func awsEditPath(id int64) string { return "/api/v1/admin/aws-accounts/" + itoa(id) }
+
+// storedAWSAccount reads the row, the two ciphertexts included (the store has
+// no reader for the deploy one on purpose, tests may query it directly).
+func (h *harness) storedAWSAccount(id int64) (account store.AWSAccount, discovery, deploy []byte) {
+	h.t.Helper()
+	ctx := context.Background()
+	account, err := store.AWSAccountByID(ctx, h.pool, id)
+	if err != nil {
+		h.t.Fatalf("AWSAccountByID: %v", err)
+	}
+	if err := h.pool.QueryRow(ctx, "SELECT discovery_secret_ciphertext, deploy_secret_ciphertext FROM aws_accounts WHERE id = $1", id).Scan(&discovery, &deploy); err != nil {
+		h.t.Fatalf("read the ciphertexts: %v", err)
+	}
+	return account, discovery, deploy
+}
+
+func TestEditAWSAccountWithoutManageConnectionsIsForbidden(t *testing.T) {
+	h := newHarness(t)
+	id := h.newKeyAccount()
+	user := h.newUser("plain")
+	token, _ := h.newToken(user.ID)
+	before, _, _ := h.storedAWSAccount(id)
+
+	code, _ := h.doRaw("PUT", awsEditPath(id), token, awsEditBody(1, "renamed", keepKeyCredential(), keepKeyCredential()))
+	if code != http.StatusForbidden {
+		t.Fatalf("PUT without manage_connections = %d, want 403", code)
+	}
+	after, _, _ := h.storedAWSAccount(id)
+	if after != before {
+		t.Errorf("row = %+v, want it unchanged (%+v)", after, before)
+	}
+}
+
+func TestEditAWSAccountCannotChangeAccountID(t *testing.T) {
+	h := newHarness(t)
+	id := h.newKeyAccount()
+	before, _, _ := h.storedAWSAccount(id)
+	body := awsEditBody(1, "prod", keepKeyCredential(), keepKeyCredential())
+	body["account_id"] = "999999999999"
+	code, got := h.do("PUT", awsEditPath(id), body)
+	if code != http.StatusUnprocessableEntity || errorCode(t, got) != "invalid" || !strings.Contains(errorMessage(got), "account_id cannot change") {
+		t.Fatalf("PUT = %d %v, want 422 invalid about account_id", code, got)
+	}
+	if after, _, _ := h.storedAWSAccount(id); after != before {
+		t.Errorf("row = %+v, want it unchanged", after)
+	}
+	// The same account id, even padded, is accepted.
+	body["account_id"] = " 123456789012 "
+	h.mustDo("PUT", awsEditPath(id), body, http.StatusOK)
+}
+
+func TestEditAWSAccountWithEmptySecretKeepsTheStoredOne(t *testing.T) {
+	h := newHarness(t)
+	id := h.newKeyAccount()
+	before, discoveryBefore, deployBefore := h.storedAWSAccount(id)
+
+	got := h.mustDo("PUT", awsEditPath(id), awsEditBody(1, "production", keepKeyCredential(), keepKeyCredential()), http.StatusOK)
+	if got["name"] != "production" || got["version"] != float64(2) {
+		t.Fatalf("answer = %v, want the new name at version 2", got)
+	}
+	after, discoveryAfter, deployAfter := h.storedAWSAccount(id)
+	if after.Version != 2 || after.Discovery.AccessKeyID != before.Discovery.AccessKeyID || after.Deploy.AccessKeyID != before.Deploy.AccessKeyID {
+		t.Errorf("row = %+v, want version 2 and the stored key ids kept", after)
+	}
+	if !bytes.Equal(discoveryAfter, discoveryBefore) || !bytes.Equal(deployAfter, deployBefore) {
+		t.Error("an empty secret replaced a stored ciphertext")
+	}
+	stored, err := store.DiscoverySecret(context.Background(), h.pool, "123456789012")
+	if err != nil || !bytes.Equal(stored, discoveryBefore) {
+		t.Errorf("DiscoverySecret = %x, %v; want it identical", stored, err)
+	}
+}
+
+func TestEditAWSAccountWithNewSecretReplacesIt(t *testing.T) {
+	h := newHarness(t)
+	id := h.newKeyAccount()
+	_, discoveryBefore, deployBefore := h.storedAWSAccount(id)
+	const newDiscovery, newDeploy = "replacement-discovery/Secret+Key/1", "replacement-deploy/Secret+Key/2"
+
+	// Discovery: a new secret under the stored key id. Deploy: a new key id and secret.
+	discovery := map[string]any{"method": "key", "access_key_id": "", "secret_access_key": newDiscovery}
+	deploy := awsKeyCredential("AKIAREPLACEDDEPLOY03", newDeploy)
+	h.mustDo("PUT", awsEditPath(id), awsEditBody(1, "prod", discovery, deploy), http.StatusOK)
+
+	after, discoveryAfter, deployAfter := h.storedAWSAccount(id)
+	ctx := context.Background()
+	if bytes.Equal(discoveryAfter, discoveryBefore) || bytes.Equal(deployAfter, deployBefore) {
+		t.Fatal("a ciphertext was not replaced")
+	}
+	if plain, err := h.cipher.Decrypt(ctx, "aws-discovery", discoveryAfter); err != nil || string(plain) != newDiscovery {
+		t.Errorf("discovery ciphertext decrypts to %q, %v", plain, err)
+	}
+	if plain, err := h.cipher.Decrypt(ctx, "aws-deploy", deployAfter); err != nil || string(plain) != newDeploy {
+		t.Errorf("deploy ciphertext decrypts to %q, %v", plain, err)
+	}
+	if after.Discovery.AccessKeyID != editDiscoveryKeyID || after.Deploy.AccessKeyID != "AKIAREPLACEDDEPLOY03" {
+		t.Errorf("key ids = %q and %q; want the stored discovery id kept and the new deploy id", after.Discovery.AccessKeyID, after.Deploy.AccessKeyID)
+	}
+	// A new key id with no new secret would pair the old secret with it.
+	code, _ := h.do("PUT", awsEditPath(id), awsEditBody(2, "prod", map[string]any{"method": "key", "access_key_id": "AKIAANOTHERKEYID004"}, keepKeyCredential()))
+	if code != http.StatusUnprocessableEntity {
+		t.Errorf("new key id without a secret = %d, want 422", code)
+	}
+}
+
+func TestEditAWSAccountWithAWrongAccountRoleChangesNothing(t *testing.T) {
+	h := newHarness(t)
+	id := h.newKeyAccount()
+	before, discoveryBefore, deployBefore := h.storedAWSAccount(id)
+	wrong := map[string]any{"method": "role", "role_arn": "arn:aws:iam::999999999999:role/other"}
+	code, got := h.do("PUT", awsEditPath(id), awsEditBody(1, "renamed", wrong, keepKeyCredential()))
+	if code != http.StatusUnprocessableEntity || errorCode(t, got) != "invalid" {
+		t.Fatalf("PUT = %d %v, want 422 invalid", code, got)
+	}
+	if !strings.Contains(string(mustJSON(t, got)), "discovery.role_arn") {
+		t.Errorf("answer %v does not name discovery.role_arn", got)
+	}
+	after, discoveryAfter, deployAfter := h.storedAWSAccount(id)
+	if after != before || !bytes.Equal(discoveryAfter, discoveryBefore) || !bytes.Equal(deployAfter, deployBefore) {
+		t.Errorf("row = %+v, want it, version included, unchanged (%+v)", after, before)
+	}
+}
+
+func mustJSON(t *testing.T, v any) []byte {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func TestEditAWSAccountWithAStaleVersionIsConflict(t *testing.T) {
+	h := newHarness(t)
+	id := h.newKeyAccount()
+	h.mustDo("PUT", awsEditPath(id), awsEditBody(1, "first", keepKeyCredential(), keepKeyCredential()), http.StatusOK)
+
+	code, got := h.do("PUT", awsEditPath(id), awsEditBody(1, "second", keepKeyCredential(), keepKeyCredential()))
+	if code != http.StatusConflict || errorCode(t, got) != "conflict" || errorMessage(got) != wantStaleMessage {
+		t.Fatalf("PUT with the old version = %d %v, want 409 conflict with the stale message", code, got)
+	}
+	if after, _, _ := h.storedAWSAccount(id); after.Name != "first" || after.Version != 2 {
+		t.Errorf("row = %+v, want the first edit kept", after)
+	}
+	for name, version := range map[string]any{"missing": nil, "zero": 0} {
+		body := awsEditBody(1, "third", keepKeyCredential(), keepKeyCredential())
+		delete(body, "version")
+		if version != nil {
+			body["version"] = version
+		}
+		code, got := h.do("PUT", awsEditPath(id), body)
+		if code != http.StatusBadRequest || errorCode(t, got) != "invalid" || errorMessage(got) != "version is required" {
+			t.Errorf("%s version = %d %v, want 400 invalid \"version is required\"", name, code, got)
+		}
+	}
+}
+
+func TestEditAWSAccountAuditHoldsNoSecret(t *testing.T) {
+	h := newHarness(t)
+	id := h.newKeyAccount()
+	const newSecret, newKeyID = "audit-check/Secret+Key/4242424242", "AKIAAUDITCHECKKEY005"
+	h.mustDo("PUT", awsEditPath(id), awsEditBody(1, "renamed",
+		map[string]any{"method": "key", "access_key_id": "", "secret_access_key": newSecret},
+		awsKeyCredential(newKeyID, newSecret+"-deploy")), http.StatusOK)
+
+	var detail string
+	for _, e := range h.auditEntries() {
+		if e.Action == "aws_account.update" {
+			detail = string(e.Detail)
+		}
+	}
+	if detail == "" {
+		t.Fatalf("no aws_account.update audit entry; actions = %v", h.auditActions())
+	}
+	for _, bad := range []string{newSecret, newKeyID, newKeyID[:len(newKeyID)-4], editDiscoveryKeyID, editDeployKeyID} {
+		if strings.Contains(detail, bad) {
+			t.Errorf("audit detail %s contains %q", detail, bad)
+		}
+	}
+	var parsed struct {
+		AccountID string   `json:"account_id"`
+		Changed   []string `json:"changed"`
+	}
+	if err := json.Unmarshal([]byte(detail), &parsed); err != nil || parsed.AccountID != "123456789012" {
+		t.Fatalf("detail = %s, %v", detail, err)
+	}
+	want := []string{"deploy.access_key_id", "deploy.secret_access_key", "discovery.secret_access_key", "name"}
+	if strings.Join(parsed.Changed, ",") != strings.Join(want, ",") {
+		t.Errorf("changed = %v, want %v", parsed.Changed, want)
+	}
+	for i, body := range h.bodies {
+		if strings.Contains(body, newSecret) {
+			t.Errorf("response %d contains the new secret", i)
+		}
+	}
+}
+
+func TestEditAWSDeployKeyToRoleClearsTheSecret(t *testing.T) {
+	h := newHarness(t)
+	id := h.newKeyAccount()
+	role := map[string]any{"method": "role", "role_arn": "arn:aws:iam::123456789012:role/deploy"}
+	got := h.mustDo("PUT", awsEditPath(id), awsEditBody(1, "prod", keepKeyCredential(), role), http.StatusOK)
+	if deploy, _ := got["deploy"].(map[string]any); deploy["method"] != "role" || deploy["access_key_id_last4"] != "" {
+		t.Errorf("deploy view = %v", deploy)
+	}
+	account, _, deployAfter := h.storedAWSAccount(id)
+	if deployAfter != nil || account.Deploy.AccessKeyID != "" {
+		t.Errorf("deploy ciphertext %x and key id %q, want NULL and empty", deployAfter, account.Deploy.AccessKeyID)
+	}
+	// And back to a key needs the new key's secret.
+	code, _ := h.do("PUT", awsEditPath(id), awsEditBody(2, "prod", keepKeyCredential(), keepKeyCredential()))
+	if code != http.StatusUnprocessableEntity {
+		t.Errorf("role to key without a key = %d, want 422", code)
+	}
+}
+
+func TestEditAWSAccountUnknownIDIsNotFound(t *testing.T) {
+	h := newHarness(t)
+	code, got := h.do("PUT", awsEditPath(424242), awsEditBody(1, "x", keepKeyCredential(), keepKeyCredential()))
+	if code != http.StatusNotFound || errorCode(t, got) != "not_found" {
+		t.Fatalf("PUT unknown id = %d %v, want 404 not_found", code, got)
 	}
 }
