@@ -7,12 +7,17 @@
 #   orchestrator-cache, runner-cache: the two ElastiCache users (cache.tf). The
 #     services read their own as YUMDRAKE_VALKEY_PASSWORD.
 #
-# The passwords are generated here and therefore also sit in the Terraform
-# state, as the cache users' passwords must come from the configuration. Keep
-# the state private (TerraDuckTel holds it). The secrets use the AWS-managed
-# Secrets Manager key, as the RDS-managed master secret does.
+# The passwords are generated as ephemeral values and only ever passed to
+# write-only arguments (the secret's secret_string_wo and the cache user's
+# passwords_wo), so they are never stored in the Terraform state or the plan.
+# Each write-only argument is rewritten only when local.service_password_version
+# is raised, which is how a password is rotated (then run the migrate task, for
+# the two database passwords). The secrets use the AWS-managed Secrets Manager
+# key, as the RDS-managed master secret does.
 
 locals {
+  service_password_version = 1
+
   service_passwords = toset([
     "orchestrator-database",
     "runner-database",
@@ -21,13 +26,13 @@ locals {
   ])
 }
 
-resource "random_password" "service" {
+ephemeral "aws_secretsmanager_random_password" "service" {
   for_each = local.service_passwords
 
-  length = 40
+  password_length = 40
   # Letters and digits only: the cache accepts a limited set of characters and
   # the database URL and shell snippets stay free of escaping.
-  special = false
+  exclude_punctuation = true
 }
 
 resource "aws_secretsmanager_secret" "service" {
@@ -40,6 +45,7 @@ resource "aws_secretsmanager_secret" "service" {
 resource "aws_secretsmanager_secret_version" "service" {
   for_each = local.service_passwords
 
-  secret_id     = aws_secretsmanager_secret.service[each.key].id
-  secret_string = random_password.service[each.key].result
+  secret_id                = aws_secretsmanager_secret.service[each.key].id
+  secret_string_wo         = ephemeral.aws_secretsmanager_random_password.service[each.key].random_password
+  secret_string_wo_version = local.service_password_version
 }

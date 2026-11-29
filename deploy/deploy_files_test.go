@@ -94,11 +94,23 @@ func TestComposeValkeyUsersCarryTheApplicationsACLRules(t *testing.T) {
 
 func TestTerraformCacheUsersCarryTheApplicationsACLRules(t *testing.T) {
 	text := readFile(t, cacheTerraform)
+	// ElastiCache does not list resetkeys and resetchannels, and a new user
+	// starts without keys, channels or commands, so only those two words are
+	// left out of the Terraform copy; every other rule must be there.
+	withoutResets := func(rules []string) []string {
+		var kept []string
+		for _, rule := range rules {
+			if rule != "resetkeys" && rule != "resetchannels" {
+				kept = append(kept, rule)
+			}
+		}
+		return kept
+	}
 	for name, rules := range map[string][]string{
 		"orchestrator": cache.OrchestratorACLRules(""),
 		"runner":       cache.RunnerACLRules(""),
 	} {
-		if want := "on " + strings.Join(rules, " "); !strings.Contains(text, want) {
+		if want := "on " + strings.Join(withoutResets(rules), " "); !strings.Contains(text, want) {
 			t.Errorf("%s does not contain the %s access string %q", cacheTerraform, name, want)
 		}
 	}

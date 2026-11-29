@@ -24,7 +24,7 @@ default are required.
 - Task roles for the orchestrator and the runner, and one task execution role
   for each of the orchestrator, the runner and the migrate task.
 - Secrets Manager secrets for the two services' database and cache passwords
-  (generated here with the `random` provider), two ElastiCache users with a
+  (generated here as ephemeral values), two ElastiCache users with a
   disabled default user and a user group, and a one-off `yumdrake-migrate` task
   definition. Only the migrate task reads the database owner's password; the
   orchestrator and the runner connect as their own database roles and cache
@@ -116,10 +116,14 @@ or do not emit metrics, so match `image_version` to the plan you have.
   `deploy/deploy_files_test.go`) and turns the default user off. If you set a
   key prefix (`YUMDRAKE_VALKEY_KEY_PREFIX`), start the key and channel patterns
   with it.
-- **Generated passwords are in the state.** The four service passwords come from
-  `random_password` so that the cache users can take them from the
-  configuration; they are therefore in the Terraform state as well as in Secrets
-  Manager. Keep the state private.
+- **Generated passwords stay out of the state.** The four service passwords come
+  from the ephemeral `aws_secretsmanager_random_password` and go only into
+  write-only arguments (`secret_string_wo` of the secrets, `passwords_wo` of the
+  cache users), so the state and the plan never hold them. To rotate them, raise
+  `service_password_version` in `secrets.tf` and apply, then run the migrate
+  task. The access strings in `cache.tf` leave out `resetkeys` and
+  `resetchannels`, which ElastiCache does not list; a new user starts with
+  nothing, so the rules are the same.
 - **Trusted proxies.** `load_balancer_subnet_cidrs` becomes
   `YUMDRAKE_TRUSTED_PROXIES` on the orchestrator.
 - **Encryption purposes.** The purposes in `locals.tf` (`aws-discovery`,
