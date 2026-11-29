@@ -183,7 +183,7 @@ func jobsList(args []string, stdout, stderr io.Writer, e env) int {
 		}
 		kept := jobs[:0]
 		for _, j := range jobs {
-			if j.Folder == folder {
+			if strings.EqualFold(j.Folder, folder) {
 				kept = append(kept, j)
 			}
 		}
@@ -241,7 +241,7 @@ func (s *session) checkFolder(name string) error {
 		if len(f.Path) > 0 {
 			shown = strings.Join(f.Path, "/")
 		}
-		if shown == name {
+		if strings.EqualFold(shown, name) {
 			return nil
 		}
 		names = append(names, shown)

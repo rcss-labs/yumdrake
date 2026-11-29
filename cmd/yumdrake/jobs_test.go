@@ -32,6 +32,23 @@ func TestJobsListJSONIsOneDocumentAndFolderFilters(t *testing.T) {
 	}
 }
 
+func TestJobsListFolderMatchesIgnoringCase(t *testing.T) {
+	h, _ := apiHarness(t)
+	code, stdout, stderr := h.run("jobs", "list", "--folder", "wEB", "-o", "json")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	var out struct {
+		Jobs []struct {
+			JobID string `json:"job_id"`
+		} `json:"jobs"`
+	}
+	decodeOne(t, stdout, &out)
+	if len(out.Jobs) != 1 || out.Jobs[0].JobID != "roll-frontends" {
+		t.Errorf("jobs for --folder wEB = %+v, want the Web job", out.Jobs)
+	}
+}
+
 func TestJobsListUnknownFolderNamesTheValidOnes(t *testing.T) {
 	h, _ := apiHarness(t)
 	code, _, stderr := h.run("jobs", "list", "--folder", "Platfom")
