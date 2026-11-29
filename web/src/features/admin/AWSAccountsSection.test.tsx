@@ -235,5 +235,23 @@ describe('the AWS accounts section', () => {
       expect(await screen.findByRole('alert')).toHaveTextContent(staleMessage)
       expect(screen.getByRole('button', { name: 'Save changes' })).toBeInTheDocument()
     })
+
+    it('clears a replaced secret after a failed save', async () => {
+      await openEdit('Production')
+      await userEvent.click(screen.getByRole('button', { name: 'Replace Discovery secret access key' }))
+      await userEvent.type(screen.getByLabelText('Discovery secret access key'), 'newsecret123')
+      failNext('PUT', `${accountsPath}/2`, 409, 'conflict', staleMessage)
+      await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent(staleMessage)
+      expect(screen.getByLabelText('Discovery secret access key')).toHaveValue('')
+    })
+
+    it('asks for the secret when the key id changes', async () => {
+      await openEdit('Production')
+      await userEvent.type(screen.getByLabelText('Discovery access key ID'), 'AKIANEW0001')
+      const secret = screen.getByLabelText('Discovery secret access key')
+      expect(secret).toBeVisible()
+      expect(secret).toHaveAttribute('type', 'password')
+    })
   })
 })

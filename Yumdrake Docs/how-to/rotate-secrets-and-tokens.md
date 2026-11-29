@@ -70,8 +70,8 @@ On ECS, with `YUMDRAKE_SECRETS_MODE=kms`, the key is an AWS KMS key. Use KMS's o
 
 To rotate a stored secret, edit its connection and press **Replace** on the secret. The new value is encrypted and the old one is overwritten; it can never be read back. Keep the old credential working until the new one is saved and tested, then revoke it at its provider.
 
-- **AWS access key** (**Admin, AWS accounts**): in IAM, create a new access key for the user. Edit the account, press **Replace** on the access key, enter the new key ID and secret, and save. Test the account, then delete the old key in IAM.
-- **GitHub token** (**Admin, GitHub**): create a new token. Edit the connection, press **Replace** on the access token, and save. Then revoke the old token.
+- **AWS access key** (**Admin, AWS accounts**): in IAM, create a new access key for the user. Edit the account and enter the new key ID; the secret field then opens. Enter the new secret and save. Test the account, then delete the old key in IAM.
+- **GitHub token** (**Admin, GitHub**): create a new token. Edit the connection, press **Replace** on the access token, enter the new token, and save. Then revoke the old token.
 - **GitHub App private key**: generate a new private key for the App. Edit the connection, press **Replace** on the private key, and save. Then delete the old key in the App settings. A changed App ID always needs its private key too.
 
 A role has no secret to rotate: Yumdrake stores only its ARN and external ID. Edit the account to change either. The owner of a GitHub connection and the AWS account ID cannot change; create a new connection for those.

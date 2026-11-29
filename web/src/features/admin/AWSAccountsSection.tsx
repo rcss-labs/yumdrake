@@ -148,7 +148,9 @@ function CredentialBlock({ title, draft, stored, error, onChange }: CredentialBl
               autoComplete="off"
               placeholder={storedKey ? `Unchanged (ending ${storedKey.access_key_id_last4})` : undefined}
               value={draft.accessKeyId}
-              onChange={(event) => set({ accessKeyId: event.target.value })}
+              onChange={(event) =>
+                set({ accessKeyId: event.target.value, replacingSecret: draft.replacingSecret || event.target.value.trim() !== '' })
+              }
             />
           </Field>
           {storedKey && !draft.replacingSecret ? (

@@ -946,10 +946,10 @@ export const handlers: HttpHandler[] = [
       }
     } else if (method === 'app') {
       if (appId <= 0 || installationId <= 0) {
-        return invalid('method "app" requires app_id, installation_id and private_key')
+        return invalid('method "app" requires app_id and installation_id')
       }
       if (text(request.private_key) === '' && (connection.method !== 'app' || connection.app_id !== appId)) {
-        return invalid('private_key is required when the app changes')
+        return invalid('method "app" requires private_key with a new app_id')
       }
     } else {
       return invalid('method must be "token" or "app"')

@@ -187,5 +187,24 @@ describe('the GitHub section', () => {
       expect(await screen.findByRole('alert')).toHaveTextContent(staleMessage)
       expect(screen.getByRole('button', { name: 'Save changes' })).toBeInTheDocument()
     })
+
+    it('clears a replaced token after a failed save', async () => {
+      await openEdit('example-labs')
+      await userEvent.click(screen.getByRole('button', { name: 'Replace access token' }))
+      await userEvent.type(screen.getByLabelText('Access token'), 'ghp_newtoken')
+      failNext('PUT', `${path}/2`, 409, 'conflict', staleMessage)
+      await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent(staleMessage)
+      expect(screen.getByLabelText('Access token')).toHaveValue('')
+    })
+
+    it('shows an error when the app changes without a new key', async () => {
+      await openEdit('example-org')
+      await userEvent.clear(screen.getByLabelText('App ID'))
+      await userEvent.type(screen.getByLabelText('App ID'), '999')
+      await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent('method "app" requires private_key with a new app_id')
+      expect(lastPut(`${path}/1`)?.body).toEqual({ version: 1, method: 'app', app_id: 999, installation_id: 7890123 })
+    })
   })
 })
