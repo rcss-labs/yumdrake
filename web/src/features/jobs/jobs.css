@@ -105,6 +105,10 @@
   overflow-wrap: anywhere;
   text-align: center;
 }
+.jobs-warn {
+  vertical-align: -0.125em;
+  color: var(--wait-t);
+}
 .jobs-path {
   margin: 0;
 }

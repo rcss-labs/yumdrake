@@ -42,6 +42,12 @@ describe('JobsPage', () => {
     expect(within(jobRowOf('Backend and microservices')).getByText('deploy-backend')).toBeInTheDocument()
   })
 
+  it('has no State column', async () => {
+    renderJobs()
+    await screen.findByRole('link', { name: 'Portal services' })
+    expect(screen.queryByRole('columnheader', { name: 'State' })).not.toBeInTheDocument()
+  })
+
   it('links each job to its page', async () => {
     renderJobs()
     expect(await screen.findByRole('link', { name: 'Portal services' })).toHaveAttribute('href', '/jobs/3')
@@ -53,12 +59,12 @@ describe('JobsPage', () => {
     const backend = within(jobRowOf('Backend and microservices'))
     expect(backend.getByText('1 service')).toBeInTheDocument()
     expect(backend.getByText('prod')).toBeInTheDocument()
-    expect(backend.getByText('Runnable')).toBeInTheDocument()
+    expect(backend.queryByRole('img', { name: /Has problems/ })).not.toBeInTheDocument()
     expect(await backend.findByText('Succeeded')).toBeInTheDocument()
     const portal = within(jobRowOf('Portal services'))
     expect(portal.getByText('2 services')).toBeInTheDocument()
     expect(portal.getByText('None')).toBeInTheDocument()
-    expect(portal.getByText('Has problems (2)')).toBeInTheDocument()
+    expect(portal.getByRole('img', { name: 'Has problems (2)' })).toHaveTextContent('Has problems (2)')
     const billing = within(jobRowOf('Billing service only'))
     expect(billing.getByText('1 service')).toBeInTheDocument()
   })
@@ -104,7 +110,7 @@ describe('JobsPage', () => {
     renderJobs()
     const link = await screen.findByRole('link', { name: 'release/yumdrake.yaml' })
     const row = within(link.closest('tr') as HTMLElement)
-    expect(row.getByText('Has problems')).toBeInTheDocument()
+    expect(row.getByRole('img', { name: 'Has problems' })).toBeInTheDocument()
     expect(row.getByText('0 services')).toBeInTheDocument()
     expect(row.getByText('None')).toBeInTheDocument()
     expect(row.queryByText('Not available')).not.toBeInTheDocument()

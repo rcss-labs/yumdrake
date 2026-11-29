@@ -42,12 +42,20 @@ function Approval({ job }: { job: JobSummary }) {
   )
 }
 
-function State({ job }: { job: JobSummary }) {
+/** A small warning triangle after the job name; nothing for a healthy job. */
+function ProblemIcon({ job }: { job: JobSummary }) {
   if (job.runnable && job.problem_count === 0) {
-    return <span className="jobs-quiet">Runnable</span>
+    return null
   }
   // Problems are a warning, not a failure: a job with problems may still run its last good version.
-  return <StatusPill status="unknown" label={job.problem_count > 0 ? `Has problems (${job.problem_count})` : 'Has problems'} />
+  const label = job.problem_count > 0 ? `Has problems (${job.problem_count})` : 'Has problems'
+  return (
+    <svg className="jobs-warn" role="img" aria-label={label} viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round">
+      <title>{label}</title>
+      <path d="M12 3 2.5 20h19z" />
+      <path d="M12 10v4M12 17.5h.01" />
+    </svg>
+  )
 }
 
 // The most the server returns for one request.
@@ -211,7 +219,7 @@ export function JobsPage() {
         const { job } = row
         return (
           <>
-            <Link to={`/jobs/${job.id}`}>{job.title || job.path}</Link>
+            <Link to={`/jobs/${job.id}`}>{job.title || job.path}</Link> <ProblemIcon job={job} />
             <div className="mono jobs-quiet">{job.job_id || `${job.repo} on ${job.branch}`}</div>
           </>
         )
@@ -219,7 +227,6 @@ export function JobsPage() {
     },
     { key: 'deploys', header: 'Deploys', render: (row) => (row.kind === 'job' ? <Deploys job={row.job} /> : null) },
     { key: 'approval', header: 'Approval', render: (row) => (row.kind === 'job' ? <Approval job={row.job} /> : null) },
-    { key: 'state', header: 'State', render: (row) => (row.kind === 'job' ? <State job={row.job} /> : null) },
     { key: 'last', header: 'Last run', render: (row) => (row.kind === 'job' ? <LastRun run={newestRunByJob.get(row.job.id)} runsQuery={runsQuery} /> : null) },
   ]
   if (canManage) {
