@@ -262,8 +262,11 @@ func TestPrincipalResponsesHaveTheWebContractShape(t *testing.T) {
 		if err := json.Unmarshal(raw, &body); err != nil {
 			t.Fatalf("%s: decode: %v", what, err)
 		}
-		if got := keys(body); got != "admin,email,grants,id,name" {
+		if got := keys(body); got != "admin,email,grants,id,name,source" {
 			t.Errorf("%s fields = %s", what, got)
+		}
+		if source, ok := body["source"].(string); !ok || source != "local" {
+			t.Errorf("%s source = %v, want the string \"local\"", what, body["source"])
 		}
 		grants, _ := body["grants"].([]any)
 		if len(grants) != 1 {

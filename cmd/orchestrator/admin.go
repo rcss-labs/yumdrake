@@ -122,6 +122,7 @@ func unlock(ctx context.Context, args []string, getenv func(string) string, stdo
 	return app.ExitOK
 }
 
+//nolint:gosec // usage text, holds no credential
 const resetPasswordUse = `usage: yumdrake-orchestrator reset-password --email <email>
 
 Makes a one-time link, valid for 24 hours, with which a local user chooses a
