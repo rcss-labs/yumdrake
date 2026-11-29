@@ -25,29 +25,38 @@
   gap: 16px;
 }
 /* The rows share the height left over (chart 2 : tables 3); each panel scrolls inside its own box. */
+/* Both rows share one 10-column grid with the same gap, so the panel edges line up between the rows:
+   Runs per day 70% over Running now + Needs attention, Job history 30% over Services that failed most. */
 .ov-row {
   display: grid;
   gap: 16px;
   min-height: 0;
   grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: repeat(10, minmax(0, 1fr));
 }
 .ov-row-chart {
   flex: 2 1 0;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
 }
+.ov-row-chart > :nth-child(1) { grid-column: span 7; }
+.ov-row-chart > :nth-child(2) { grid-column: span 3; }
 /* On a short window the chart row gives way first (it may shrink to nothing); the tables keep 140px each. */
 .ov-row-tables {
   flex: 3 1 0;
   min-height: 140px;
-  /* Running now 30%, Needs attention 40%, Services that failed most 30% of the width. */
-  grid-template-columns: minmax(0, 3fr) minmax(0, 4fr) minmax(0, 3fr);
 }
+/* Running now 30%, Needs attention 40%, Services that failed most 30% of the width. */
+.ov-row-tables > :nth-child(1) { grid-column: span 3; }
+.ov-row-tables > :nth-child(2) { grid-column: span 4; }
+.ov-row-tables > :nth-child(3) { grid-column: span 3; }
 /* No room side by side: the panels stack and share the row's height. */
 @media (max-width: 900px) {
   .ov-row {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: none;
     grid-auto-rows: minmax(0, 1fr);
+  }
+  .ov-row > * {
+    grid-column: auto;
   }
   .ov-row-tables {
     min-height: 440px;
