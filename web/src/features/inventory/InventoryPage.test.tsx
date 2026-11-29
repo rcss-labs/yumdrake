@@ -52,11 +52,19 @@ describe('the environments tab', () => {
     const rows = within(table).getAllByRole('row').slice(1)
     expect(rows).toHaveLength(5)
     const first = within(rows[0]!).getAllByRole('cell')
-    expect(first.map((cell) => cell.textContent)).toEqual(['hetzner-01', 'dev', '111111111111', '2'])
+    expect(first.map((cell) => cell.textContent)).toEqual(['hetzner-01', 'dev', 'Config fallback: on', '111111111111', '2'])
     const third = within(rows[2]!).getAllByRole('cell')
-    expect(third.map((cell) => cell.textContent)).toEqual(['hetzner-03', 'dev', '111111111111', '1'])
+    expect(third.map((cell) => cell.textContent)).toEqual(['hetzner-03', 'dev', 'Config fallback: on', '111111111111', '1'])
     const last = within(rows[4]!).getAllByRole('cell')
-    expect(last.map((cell) => cell.textContent)).toEqual(['prod-01', 'prod', '333333333333', '2'])
+    expect(last.map((cell) => cell.textContent)).toEqual(['prod-01', 'prod', 'Config fallback: off', '333333333333', '2'])
+  })
+
+  it('says whether each environment falls back to the dev config branch', async () => {
+    showInventory()
+    const table = await environmentsTable()
+    const rows = within(table).getAllByRole('row').slice(1)
+    expect(within(rows[0]!).getByText('Config fallback: on')).toBeInTheDocument()
+    expect(within(rows[4]!).getByText('Config fallback: off')).toBeInTheDocument()
   })
 
   it('is shown in a tab panel and switches to services from the tab', async () => {

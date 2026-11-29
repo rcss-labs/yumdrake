@@ -21,6 +21,12 @@ async function openSection() {
   await screen.findByRole('table', { name: 'Active freezes' })
 }
 
+/** The values the label input suggests: the options of the datalist its `list` attribute names. */
+function labelChoices(input: HTMLElement): string[] {
+  const list = document.getElementById(input.getAttribute('list') ?? '')
+  return Array.from(list?.querySelectorAll('option') ?? []).map((option) => option.value)
+}
+
 const posts = () => requests.filter((request) => request.method === 'POST' && request.path === createPath)
 
 describe('the freezes section', () => {
@@ -46,8 +52,7 @@ describe('the freezes section', () => {
 
   it('refuses a custom length of more than 30 days', async () => {
     await openSection()
-    await screen.findByRole('option', { name: 'dev' })
-    await userEvent.selectOptions(screen.getByLabelText('Label'), 'dev')
+    await userEvent.type(screen.getByLabelText('Label'), 'dev')
     await userEvent.type(screen.getByLabelText('Reason'), 'Holiday')
     await userEvent.selectOptions(screen.getByLabelText('Length'), 'custom')
     await userEvent.type(screen.getByLabelText('Days'), '31')
@@ -70,14 +75,35 @@ describe('the freezes section', () => {
 
   it('freezes a label for a custom number of days', async () => {
     await openSection()
-    await screen.findByRole('option', { name: 'dev' })
-    await userEvent.selectOptions(screen.getByLabelText('Label'), 'dev')
+    await userEvent.type(screen.getByLabelText('Label'), 'dev')
     await userEvent.type(screen.getByLabelText('Reason'), 'Holiday')
     await userEvent.selectOptions(screen.getByLabelText('Length'), 'custom')
     await userEvent.type(screen.getByLabelText('Days'), '30')
     await userEvent.click(screen.getByRole('button', { name: 'Freeze deployments' }))
     await waitFor(() => expect(posts()).toHaveLength(1))
     expect(posts()[0]?.body).toEqual({ label: 'dev', reason: 'Holiday', expires_at: '2026-12-27T11:59:00.000Z' })
+  })
+
+  it('offers the inventory labels and freezes a new valid one', async () => {
+    await openSection()
+    const label = screen.getByLabelText('Label')
+    await waitFor(() => expect(labelChoices(label)).toEqual(['dev', 'preprod', 'prod']))
+    await userEvent.type(label, 'staging-eu')
+    await userEvent.type(screen.getByLabelText('Reason'), 'Holiday')
+    await userEvent.click(screen.getByRole('button', { name: 'Freeze deployments' }))
+    await waitFor(() => expect(posts()).toHaveLength(1))
+    expect(posts()[0]?.body).toMatchObject({ label: 'staging-eu', reason: 'Holiday' })
+  })
+
+  it('shows the label format message and does not post an invalid label', async () => {
+    await openSection()
+    await userEvent.type(screen.getByLabelText('Label'), 'Bad Label')
+    await userEvent.type(screen.getByLabelText('Reason'), 'Holiday')
+    await userEvent.click(screen.getByRole('button', { name: 'Freeze deployments' }))
+    expect(
+      await screen.findByText('A label is lowercase letters, digits and hyphens, starting with a letter, at most 32 characters'),
+    ).toBeInTheDocument()
+    expect(posts()).toHaveLength(0)
   })
 
   it('asks before lifting a freeze, then moves it to the ended list', async () => {

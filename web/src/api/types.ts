@@ -97,6 +97,8 @@ export interface EnvironmentSummary {
   name: string
   label: string
   aws_account: string
+  /** Whether a missing version branch falls back to the dev config branch. */
+  config_fallback: boolean
 }
 
 export interface ServiceSummary {

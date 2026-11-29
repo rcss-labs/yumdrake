@@ -112,11 +112,11 @@ export const inventoryFixture: Inventory = {
     ],
   },
   environments: [
-    { name: 'hetzner-01', label: 'dev', aws_account: '111111111111' },
-    { name: 'hetzner-02', label: 'dev', aws_account: '111111111111' },
-    { name: 'hetzner-03', label: 'dev', aws_account: '111111111111' },
-    { name: 'preprod-01', label: 'preprod', aws_account: '222222222222' },
-    { name: 'prod-01', label: 'prod', aws_account: '333333333333' },
+    { name: 'hetzner-01', label: 'dev', aws_account: '111111111111', config_fallback: true },
+    { name: 'hetzner-02', label: 'dev', aws_account: '111111111111', config_fallback: true },
+    { name: 'hetzner-03', label: 'dev', aws_account: '111111111111', config_fallback: true },
+    { name: 'preprod-01', label: 'preprod', aws_account: '222222222222', config_fallback: false },
+    { name: 'prod-01', label: 'prod', aws_account: '333333333333', config_fallback: false },
   ],
   services: [
     { name: 'backend-api', environments: ['hetzner-01', 'hetzner-02', 'hetzner-03', 'preprod-01', 'prod-01'] },

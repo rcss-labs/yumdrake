@@ -14,6 +14,7 @@ import type { HttpHandler } from 'msw'
 import { can } from '../auth/permissions'
 import type { Target } from '../auth/permissions'
 import { ALL_ACTIONS } from '../api/types'
+import { LABEL_MESSAGE, LABEL_PATTERN } from '../features/admin/labels'
 import type {
   Action,
   AdminGroup,
@@ -725,8 +726,8 @@ export const absentCell: RunningCell = {
 export function runningFixture(): RunningMatrix {
   return {
     environments: [
-      { name: 'hetzner-01', label: 'dev', aws_account: '111111111111' },
-      { name: 'prod-01', label: 'prod', aws_account: '333333333333' },
+      { name: 'hetzner-01', label: 'dev', aws_account: '111111111111', config_fallback: true },
+      { name: 'prod-01', label: 'prod', aws_account: '333333333333', config_fallback: false },
     ],
     rows: [
       { service: 'backend-api', cells: [runningCell('1.4.2'), runningCell('1.4.2')] },
@@ -1368,6 +1369,9 @@ export const handlers: HttpHandler[] = [
     if (!state.groups.some((group) => group.id === groupId)) {
       return invalid(`group ${groupId} does not exist`)
     }
+    if (text(request.label) !== '' && !LABEL_PATTERN.test(text(request.label))) {
+      return invalid(`label "${text(request.label)}" is invalid: ${LABEL_MESSAGE}`)
+    }
     const grant = {
       id: takeId('grant'),
       group_id: groupId,
@@ -1894,6 +1898,9 @@ export const handlers: HttpHandler[] = [
     }
     if ((label === '') === (environment === '')) {
       return invalid('give a label or an environment, not both and not neither')
+    }
+    if (label !== '' && !LABEL_PATTERN.test(label)) {
+      return invalid(`label "${label}" is invalid: ${LABEL_MESSAGE}`)
     }
     if (environment !== '' && !state.inventory.environments.some((candidate) => candidate.name === environment)) {
       return invalid(`environment "${environment}" is not in the inventory`)
