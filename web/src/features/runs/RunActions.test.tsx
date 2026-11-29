@@ -29,9 +29,9 @@ describe('which buttons each state shows an admin', () => {
     { name: 'partially_succeeded', id: runIds.partiallySucceeded, buttons: ['Re-run failed', 'Restore'] },
     { name: 'failed', id: runIds.partiallySucceeded, prepare: () => moveStoredRun(runIds.partiallySucceeded, 'failed'), buttons: ['Re-run failed', 'Restore'] },
     { name: 'cancelled', id: runIds.partiallySucceeded, prepare: () => moveStoredRun(runIds.partiallySucceeded, 'cancelled'), buttons: ['Re-run failed', 'Restore'] },
-    { name: 'invalidated', id: runIds.invalidated, buttons: ['Plan again'] },
-    { name: 'rejected', id: runIds.waitingApproval, prepare: () => moveStoredRun(runIds.waitingApproval, 'rejected'), buttons: ['Plan again'] },
-    { name: 'expired', id: runIds.waitingApproval, prepare: () => moveStoredRun(runIds.waitingApproval, 'expired'), buttons: ['Plan again'] },
+    { name: 'invalidated', id: runIds.invalidated, buttons: ['Run again'] },
+    { name: 'rejected', id: runIds.waitingApproval, prepare: () => moveStoredRun(runIds.waitingApproval, 'rejected'), buttons: ['Run again'] },
+    { name: 'expired', id: runIds.waitingApproval, prepare: () => moveStoredRun(runIds.waitingApproval, 'expired'), buttons: ['Run again'] },
   ]
 
   it.each(cases)('$name', async ({ id, prepare, buttons }) => {
@@ -54,12 +54,12 @@ describe('which buttons each state shows an admin', () => {
     expect(screen.queryByRole('button', { name: 'Re-run failed' })).not.toBeInTheDocument()
   })
 
-  it('offers no Plan again on an invalidated restore run, which the server always refuses', async () => {
+  it('offers no Run again on an invalidated restore run, which the server always refuses', async () => {
     moveStoredRun(runIds.invalidated, 'invalidated', { kind: 'restore' })
     renderRun(runIds.invalidated, adminMe)
     await screen.findByTestId('run-lead')
     await waitFor(() => expect(requests.some((request) => request.path.endsWith('/plan'))).toBe(true))
-    expect(screen.queryByRole('button', { name: 'Plan again' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Run again' })).not.toBeInTheDocument()
   })
 
   it('hides Restore when nothing was updated', async () => {
@@ -82,7 +82,7 @@ describe('a person who may only view', () => {
     renderRun(id, viewerMe)
     await screen.findByTestId('run-lead')
     expect(screen.queryByRole('group', { name: 'Run actions' })).not.toBeInTheDocument()
-    expect(within(document.body).queryAllByRole('button', { name: /^(Start|Discard|Cancel|Approve|Reject|Restore|Re-run failed|Plan again)$/ })).toEqual([])
+    expect(within(document.body).queryAllByRole('button', { name: /^(Start|Discard|Cancel|Approve|Reject|Restore|Re-run failed|Run again)$/ })).toEqual([])
   })
 
   it('does not ask for the approvals list, and shows no reason', async () => {
@@ -354,7 +354,7 @@ describe('Approve and Reject', () => {
     expect(posts('/reject')).toHaveLength(0)
     await userEvent.click(within(dialog).getByRole('button', { name: 'Reject run' }))
     await waitFor(() => expect(posts('/reject')).toHaveLength(1))
-    await waitFor(async () => expect(await actionNames()).toEqual(['Plan again']))
+    await waitFor(async () => expect(await actionNames()).toEqual(['Run again']))
   })
 
   it('a 409 reloads the run and shows the server words, not an error page', async () => {
@@ -365,7 +365,7 @@ describe('Approve and Reject', () => {
     failNext('POST', `/api/v1/runs/${runIds.waitingApproval}/approve`, 409, 'conflict', 'This run was already decided.')
     await userEvent.click(screen.getByRole('button', { name: 'Approve' }))
     expect(await screen.findByText('This run was already decided.')).toBeInTheDocument()
-    await waitFor(async () => expect(await actionNames()).toEqual(['Plan again']))
+    await waitFor(async () => expect(await actionNames()).toEqual(['Run again']))
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Rejected')
   })
 })
@@ -378,7 +378,7 @@ describe('the message after a refused action', () => {
     failNext('POST', `/api/v1/runs/${runIds.waitingApproval}/approve`, 409, 'conflict', 'This run was already decided.')
     await userEvent.click(screen.getByRole('button', { name: 'Approve' }))
     expect(await screen.findByText('This run was already decided.')).toBeInTheDocument()
-    await waitFor(async () => expect(await actionNames()).toEqual(['Plan again']))
+    await waitFor(async () => expect(await actionNames()).toEqual(['Run again']))
     const run = storedRun(runIds.waitingApproval)
     await waitFor(() => expect(eventSources.all.length).toBeGreaterThan(0))
     act(() => {
@@ -406,20 +406,20 @@ describe('Re-run failed', () => {
     const view = renderRun(runIds.partiallySucceeded, adminMe)
     await userEvent.click(await screen.findByRole('button', { name: 'Re-run failed' }))
     await waitFor(() => expect(posts('/rerun-failed')).toHaveLength(1))
-    expect(posts('/rerun-failed')[0]!.body).toEqual({})
+    expect(posts('/rerun-failed')[0]!.body).toEqual({ start: true })
     await waitFor(() => expect(view.location().pathname).toBe('/runs/110'))
     expect(await screen.findByRole('heading', { level: 1, name: /Run #110/ })).toBeInTheDocument()
   })
 })
 
-describe('Plan again', () => {
+describe('Run again', () => {
   it('posts the selection rebuilt from the legs (the server sends none), not started, and goes to the new run', async () => {
     const view = renderRun(runIds.invalidated, adminMe)
-    await userEvent.click(await screen.findByRole('button', { name: 'Plan again' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Run again' }))
     const run = storedRun(runIds.invalidated)
     await waitFor(() => expect(requests.some((request) => request.method === 'POST' && request.path === `/api/v1/jobs/${run.job_source_id}/runs`)).toBe(true))
     const request = requests.find((seen) => seen.method === 'POST' && seen.path === `/api/v1/jobs/${run.job_source_id}/runs`)!
-    expect(request.body).toEqual({ environment: run.environment, selection: selectionToRepeat({ ...run, selection: undefined }), start: false })
+    expect(request.body).toEqual({ environment: run.environment, selection: selectionToRepeat({ ...run, selection: undefined }), start: true })
     await waitFor(() => expect(view.location().pathname).toBe('/runs/110'))
   })
 
@@ -427,7 +427,7 @@ describe('Plan again', () => {
     const run = moveStoredRun(runIds.invalidated, 'invalidated')
     delete run.selection
     const view = renderRun(runIds.invalidated, adminMe)
-    await userEvent.click(await screen.findByRole('button', { name: 'Plan again' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Run again' }))
     await waitFor(() => expect(view.location().pathname).toBe('/runs/110'))
     const request = requests.find((seen) => seen.method === 'POST' && seen.path === `/api/v1/jobs/${run.job_source_id}/runs`)!
     const body = request.body as { selection: Record<string, { version: string; services?: Record<string, string> }> }
@@ -444,8 +444,9 @@ describe('Restore', () => {
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).getByText(/backend-api/)).toBeInTheDocument()
     expect(posts('/restore')).toHaveLength(0)
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Plan the restore' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Restore now' }))
     await waitFor(() => expect(posts('/restore')).toHaveLength(1))
+    expect(posts('/restore')[0]!.body).toEqual({ start: true })
     await waitFor(() => expect(view.location().pathname).toBe('/runs/110'))
     expect(await screen.findByTestId('run-lead')).toBeInTheDocument()
   })

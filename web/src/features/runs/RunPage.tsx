@@ -111,7 +111,7 @@ const planningStates: RunDetail['state'][] = ['resolving', 'planned', 'waiting_a
 
 export function RunPage() {
   const { id = '' } = useParams()
-  // Keyed by the run so moving to another run (after Restore or Plan again) starts with a clean page.
+  // Keyed by the run so moving to another run (after Restore or Run again) starts with a clean page.
   return <RunView key={id} id={Number(id)} />
 }
 

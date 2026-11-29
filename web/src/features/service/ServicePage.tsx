@@ -53,7 +53,7 @@ function Restore({ serviceName, runId }: { serviceName: string; runId: number })
     setAsking(false)
     setFailure('')
     try {
-      const run = await restore.mutateAsync({ services: [serviceName] })
+      const run = await restore.mutateAsync({ services: [serviceName], start: true })
       navigate(`/runs/${run.id}`)
     } catch (caught) {
       setFailure(caught instanceof Error ? caught.message : 'The restore could not be planned. Try again.')

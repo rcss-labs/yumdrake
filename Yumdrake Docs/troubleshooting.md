@@ -60,7 +60,7 @@ Start with **Admin, System health** (it lists problems in words) and the run's l
 | The run is `queued` and another run is named | Another run holds the same ECS service or config destination. It will go on when that run finishes. |
 | "waiting for capacity in <env>" | The per-environment or per-account limit is reached. |
 | "The plan changed. Reload and review it again." | The run was planned again after you opened it. Reload and approve the new plan. |
-| The run ends `invalidated` | The environment changed between the plan and the start. Plan again. |
+| The run ends `invalidated` | The environment changed between the plan and the start. Run again. |
 | The run ends `expired` | Nobody started it within an hour, or nobody approved it in time. |
 | The run is `needs_reconciliation` | A leg ended `unknown`. See [Handle a failed or unknown run](how-to/handle-a-failed-or-unknown-run.md). |
 | A run was in flight during an upgrade or restart | It is resumed by another runner or ends `unknown`; check the run page. |

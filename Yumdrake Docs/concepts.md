@@ -39,11 +39,11 @@ A run is one job executed in one environment. Its state tells you where it is:
 | `cancelled` | Cancelled by a person. |
 | `rejected` | An approver rejected the plan. |
 | `expired` | Nobody started the plan within an hour, or nobody approved it in time. |
-| `invalidated` | The environment changed between the plan and the start, so nothing was run. Plan again. |
+| `invalidated` | The environment changed between the plan and the start, so nothing was run. Run again. |
 
 `succeeded`, `partially_succeeded`, `failed`, `cancelled`, `rejected`, `expired` and `invalidated` are final. Locks are released when a run reaches a final state.
 
-A run may be created with "start" set, in which case it starts as soon as its plan is ready. Otherwise the person who planned it starts it; nobody else can, admins included.
+A run may be created with "start" set, in which case it starts as soon as its plan is ready, as the person who created it and with the checks a manual start has: if the job needs approval it goes to `waiting_approval`, if a freeze applies it waits in `queued` with the reason, and if the plan's checks fail it ends `failed` before anything changes. The web application always sets it, for **Run**, **Run again**, **Re-run failed** and **Restore**. Without "start", the run waits as `planned` and only the person who planned it can start it, admins included.
 
 ## Steps and legs
 

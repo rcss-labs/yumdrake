@@ -27,9 +27,8 @@ The demo has three environments (`dev` and `qa` in one AWS account, `prod` in an
 ### A first deployment
 
 1. Open the job "Deploy the whole platform" from **Jobs**.
-2. Choose an environment such as `dev`, pick version 1.4.2 in the version picker, and select **Plan this run**.
-3. Read the plan: the version change of each service, the config changes (key names only) and the checks.
-4. Select **Start**.
+2. Choose an environment such as `dev`, pick version 1.4.2 in the version picker, and select **Run**.
+3. The run starts by itself. Read the plan on the run page: the version change of each service, the config changes (key names only) and the checks.
 
 To see a failure, use **Choose services** and set `api` to 1.4.3. The run ends partly succeeded, "What failed" names the `api` and its exit code, and **Restore** puts the other services back.
 

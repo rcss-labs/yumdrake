@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { errorMessage } from '../../api/client'
 import { useCan } from '../../api/hooks'
 import type { CreateRunRequest, EnvironmentSummary, GroupVersions, JobDetail, JobGroup, JobVersions, Selection } from '../../api/types'
-import { Button, Card, Checkbox, ErrorState, Field, Loading, Note, ProblemList, Select } from '../../ui'
+import { Button, Card, Checkbox, ConfirmDialog, ErrorState, Field, Loading, Note, ProblemList, Select } from '../../ui'
 import { FreezeBanner } from '../freezes/FreezeBanner'
 import { useInventory } from '../inventory/queries'
 import { useJobVersions } from '../runs/queries'
@@ -72,6 +72,7 @@ function RunForm({ job, groups, environment, environments, onEnvironment }: RunF
   const create = useCreateRun(job.id)
   const [choices, setChoices] = useState<Choices>({ unticked: {}, versions: {}, overrides: {} })
   const [open, setOpen] = useState<Record<string, boolean>>({})
+  const [confirming, setConfirming] = useState(false)
 
   const allowed = canDo('run', { label: environment.label, environment: environment.name, folderId: job.folder_id })
   const approvalNeeded = (job.definition?.approval?.labels ?? []).includes(environment.label)
@@ -123,9 +124,11 @@ function RunForm({ job, groups, environment, environments, onEnvironment }: RunF
   const total = lines.reduce((sum, line) => sum + line.count, 0)
   const canPlan = allowed && total > 0 && !missingVersion && !create.isPending
 
-  const plan = () => {
-    const request: CreateRunRequest = { environment: environment.name, selection, start: false }
-    create.mutate(request, { onSuccess: (run) => navigate(`/runs/${run.id}`) })
+  // The run starts as soon as its plan is ready, so a label that needs approval is confirmed here, before it is created.
+  const run = () => {
+    setConfirming(false)
+    const request: CreateRunRequest = { environment: environment.name, selection, start: true }
+    create.mutate(request, { onSuccess: (created) => navigate(`/runs/${created.id}`) })
   }
 
   const failure = create.error
@@ -264,7 +267,7 @@ function RunForm({ job, groups, environment, environments, onEnvironment }: RunF
         {missingVersion && <Note tone="warning">A selected group has no version that all its services share, so it cannot be planned.</Note>}
         {approvalNeeded && (
           <Note tone="warning">
-            This job needs approval in {environment.label}. Once started, the run waits until someone approves it.
+            This job needs approval in {environment.label}. The run starts planning at once, then waits until someone approves it.
           </Note>
         )}
         {failure &&
@@ -277,10 +280,18 @@ function RunForm({ job, groups, environment, environments, onEnvironment }: RunF
             <Note tone="error">{errorMessage(failure)}</Note>
           ))}
         {allowed && (
-          <Button variant="primary" disabled={!canPlan} loading={create.isPending} onClick={plan}>
-            Plan this run
+          <Button variant="primary" disabled={!canPlan} loading={create.isPending} onClick={approvalNeeded ? () => setConfirming(true) : run}>
+            Run
           </Button>
         )}
+        <ConfirmDialog
+          open={confirming}
+          title={`Run in ${environment.name}?`}
+          body={`This job needs approval in ${environment.label}. The run will wait for approval before anything is deployed.`}
+          confirmLabel="Run and wait for approval"
+          onConfirm={run}
+          onCancel={() => setConfirming(false)}
+        />
       </Card>
     </div>
   )

@@ -1,6 +1,6 @@
 # Deploy from the web
 
-You need the `run` permission for the environment's label (and folder, if the grant is limited to one). Without it you can look at jobs and runs but not plan.
+You need the `run` permission for the environment's label (and folder, if the grant is limited to one). Without it you can look at jobs and runs but not run them.
 
 ## 1. Open the job
 
@@ -12,28 +12,28 @@ Open **Jobs** and select a job. The **Run** tab is where you choose what to depl
 2. Pick a version for each group in the version picker. The picker lists tags that every service of the group has in common, newest first, using each service's version rule (see the [YAML reference](../yaml-reference.md#service-files)). The **Versions** page shows what is deployed now in every environment.
 3. To give one service its own version, or to leave some services out, use **Choose services**.
 
-## 3. Plan
+## 3. Run
 
-Select **Plan this run**. A runner reads ECS, ECR, GitHub and S3, which takes a few seconds, and the run opens in the state `resolving`, then `planned`. Nothing has been changed yet.
+Select **Run**. The run opens in the state `resolving` while a runner reads ECS, ECR, GitHub and S3, which takes a few seconds, and then starts by itself: there is no separate plan stage to confirm. If the job requires approval for the environment's label, the web application first asks you to confirm that the run will wait for approval.
 
-Read the plan:
+The run page shows the plan the run is working from:
 
 - For each service, the version it moves **from** and **to**, and the previous task definition.
 - For each config file, whether it changes, and for env files which key names were added, removed or changed. Values are never shown. Names that look like values are not listed; the plan says how many were left out.
 - A warning when a file comes from the `dev` fallback branch because the version's branch does not exist (only in environments with `config_fallback` on, which is the default for label `dev`).
-- The checks: the service exists, the image exists, each config source and destination can be read, Yumdrake can write, and no freeze applies (the `Frozen` check, with the freeze's reason). A failed check blocks the run.
+- The checks: the service exists, the image exists, each config source and destination can be read, Yumdrake can write, and no freeze applies (the `Frozen` check, with the freeze's reason). A failed check stops the run: it ends `failed` before anything is changed, and the run page lists the failed checks. Fix the cause and select **Run again**.
 
-A planned run that nobody starts expires after one hour. To plan again with the same choices, use **Plan again**.
+## 4. What happens next
 
-## 4. Start
-
-Select **Start**. Only the person who planned a run can start it, admins included; anyone else sees who can, and plans their own. For a `prod` environment the web application asks you to confirm. What happens next depends on the job:
+The run starts as you, with the same checks as a manual start: your permission at that moment, and only the person who created a run starts it. What happens next depends on the job:
 
 - If the job requires approval for this label, the run waits in `waiting_approval`. An approver must approve it; see [Require approvals](require-approvals.md).
 - If a freeze applies, or another run holds the same ECS services or config files, the run waits in `queued` and says why. See [Concepts](../concepts.md#locks-the-queue-and-capacity).
 - Otherwise it takes its locks, is revalidated against the real environment, and the steps run.
 
-**Discard** removes a plan you do not want. **Cancel** stops a run that is waiting or running.
+**Cancel** stops a run that is waiting or running.
+
+Runs created through the API or the CLI without `"start": true` still stop at `planned` for a person to review and start; for such a run the run page offers **Start** and **Discard**.
 
 ## 5. Follow the run
 
@@ -43,7 +43,7 @@ The run page updates live. It shows:
 - the console with the log, which you can filter by step, service and level, search, and download (needs `view_logs`);
 - on a failure, **What failed** with the service, the step and the reason.
 
-When the run ends, the buttons change with its state: **Re-run failed** for a run that failed or only partly succeeded, **Restore** to put the services back (see [Restore a previous version](restore-a-previous-version.md)), **Plan again** for a run that was rejected, expired or invalidated.
+When the run ends, the buttons change with its state: **Re-run failed** for a run that failed or only partly succeeded, **Restore** to put the services back (see [Restore a previous version](restore-a-previous-version.md)), **Run again** for a run that was rejected, expired or invalidated.
 
 If a leg ends **unknown**, the run waits for a person. See [Handle a failed or unknown run](handle-a-failed-or-unknown-run.md).
 

@@ -215,8 +215,8 @@ Errors: `400` for a missing or unknown environment, `409` when the job or the in
 | `GET /api/v1/runs/{id}/events` | `view` | A live stream (Server-Sent Events). Log events need `view_logs`. |
 | `POST /api/v1/runs/{id}/start` | `run` (`restore` for a restore run) | Starts a planned run. Only its requester may; anyone else gets 403. |
 | `POST /api/v1/runs/{id}/cancel` | `cancel` | Cancels a run that is not final. |
-| `POST /api/v1/runs/{id}/restore` | `restore` | Plans a restore of the run. `201`. |
-| `POST /api/v1/runs/{id}/rerun-failed` | `run` | Plans a run of what failed. `201`. |
+| `POST /api/v1/runs/{id}/restore` | `restore` | Plans a restore of the run; with `"start": true` it starts as soon as its plan is ready. `201`. |
+| `POST /api/v1/runs/{id}/rerun-failed` | `run` | Plans a run of what failed; with `"start": true` it starts as soon as its plan is ready. `201`. |
 | `GET /api/v1/approvals` | `view` | Runs waiting for approval. |
 | `POST /api/v1/runs/{id}/approve` | `approve` | Approves the plan. |
 | `POST /api/v1/runs/{id}/reject` | `approve` | Rejects it. |
@@ -321,7 +321,7 @@ One user may hold 8 streams and one orchestrator process 200 (`YUMDRAKE_MAX_EVEN
 
 ### Restore, re-run and legs
 
-`POST .../restore` takes an optional body `{"services": ["billing"]}`; none means every service the run changed. `POST .../rerun-failed` takes no body. `POST .../reconcile` takes `{"outcome": "succeeded"}` or `{"outcome": "failed"}`; anything else is `400`. `check-again` and `release-locks` take no body.
+`POST .../restore` takes an optional body `{"services": ["billing"], "start": true}`; no services means every service the run changed. `POST .../rerun-failed` takes an optional `{"start": true}`. With `start` the run goes on by itself once its plan is ready, as the person who created it, with the checks of a manual start (approval, freezes, the creator's permission at that moment, and failed plan checks end the run `failed`); without it the run waits as `planned`. `POST .../reconcile` takes `{"outcome": "succeeded"}` or `{"outcome": "failed"}`; anything else is `400`. `check-again` and `release-locks` take no body.
 
 ### GET /api/v1/queue
 

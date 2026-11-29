@@ -120,6 +120,18 @@ func TestRestoreAndRerunEndpointsPermissionsAndAudit(t *testing.T) {
 					t.Errorf("re-run services = %v, want only the failed s2", services)
 				}
 			}},
+		{"restore with start", restorer, func() int64 { return f.finishedRun("failed") }, "/restore", map[string]any{"start": true}, 201, "run.restore",
+			func(t *testing.T, _ int64, got map[string]any) {
+				if got["auto_start"] != true {
+					t.Errorf("auto_start = %v, want true when the request asked to start", got["auto_start"])
+				}
+			}},
+		{"re-run failed with start", runner, func() int64 { return f.finishedRun("partially_succeeded") }, "/rerun-failed", map[string]any{"start": true}, 201, "run.create",
+			func(t *testing.T, _ int64, got map[string]any) {
+				if got["auto_start"] != true {
+					t.Errorf("auto_start = %v, want true when the request asked to start", got["auto_start"])
+				}
+			}},
 		{"re-run failed without run", restorer, func() int64 { return f.finishedRun("partially_succeeded") }, "/rerun-failed", map[string]any{}, 403, "", nil},
 		{"re-run a run that is still going", runner, func() int64 { return f.finishedRun("running") }, "/rerun-failed", map[string]any{}, 409, "", nil},
 		{"re-run a run with nothing to re-run", runner, func() int64 {

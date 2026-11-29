@@ -1,6 +1,6 @@
 # Restore a previous version
 
-A restore puts the services a finished run changed back to what they were before that run: the **previous task definition** and the **previous config files**. It is a new run, planned and reviewed like any other.
+A restore puts the services a finished run changed back to what they were before that run: the **previous task definition** and the **previous config files**. It is a new run; from the web it starts as soon as its plan is ready.
 
 You need the `restore` permission for the environment's current label and the job's current folder (not those the run had when it ran). A restore is refused if the job is no longer registered, or the environment is gone or now points at another AWS account. It works while the job's YAML has problems.
 
@@ -12,9 +12,9 @@ You need the `restore` permission for the environment's current label and the jo
 ## Restore from the web
 
 1. Open the finished run.
-2. Select **Restore**. Choose the services to restore, or all that the run changed, and confirm.
-3. A new run opens in `resolving`, then `planned`. It is never started automatically. Read the plan: for each service, the task definition it returns to, and the config files. A file that cannot be restored is shown with the reason and left in place.
-4. Select **Start**. If the job requires approval for the label, the restore needs an approver like any run.
+2. Select **Restore**. Choose the services to restore, or all that the run changed, and confirm. The confirmation says the restore starts now.
+3. A new run opens in `resolving` and then starts by itself. The plan shows, for each service, the task definition it returns to, and the config files. A file that cannot be restored is shown with the reason and left in place.
+4. If the job requires approval for the label, the restore waits in `waiting_approval` for an approver like any run.
 
 You can also start from the **service page**, which links to the last run a restore can start from.
 

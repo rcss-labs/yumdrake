@@ -895,6 +895,13 @@ export interface StartRunRequest {
 export interface RestoreRequest {
   /** Left out or empty: every service the run changed. */
   services?: string[]
+  /** Start the restore as soon as its plan is ready, with the checks a person's Start has. */
+  start?: boolean
+}
+
+/** POST /runs/{id}/rerun-failed. */
+export interface RerunRequest {
+  start?: boolean
 }
 
 export interface ApproveRequest {

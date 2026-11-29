@@ -1783,10 +1783,14 @@ export const handlers: HttpHandler[] = [
       me,
     })
     recordAudit('run.restore', 'run', restore.id, { source: run.id })
+    if (fields(body).start === true) {
+      restore.auto_start = true
+      startRun(restore, me)
+    }
     return json(runView(restore), 201)
   }),
 
-  runRoute('POST', '/api/v1/runs/:id/rerun-failed', 'run', (_ctx, run, me) => {
+  runRoute('POST', '/api/v1/runs/:id/rerun-failed', 'run', ({ body }, run, me) => {
     const broken = [...new Set(run.legs.filter((leg) => leg.kind === 'step' && ['failed', 'unknown', 'skipped', 'cancelled'].includes(leg.state)).map((leg) => leg.service))]
     const job = state.jobs.find((candidate) => candidate.id === run.job_source_id)
     if (broken.length === 0) {
@@ -1799,6 +1803,10 @@ export const handlers: HttpHandler[] = [
     const services = Object.fromEntries(broken.map((service) => [service, versions[service] ?? '']))
     const rerun = createPlannedRun({ job, environment: run.environment, services, selection: selectionOfServices(job, services), me })
     recordAudit('run.rerun_failed', 'run', rerun.id, { source: run.id })
+    if (fields(body).start === true) {
+      rerun.auto_start = true
+      startRun(rerun, me)
+    }
     return json(runView(rerun), 201)
   }),
 
