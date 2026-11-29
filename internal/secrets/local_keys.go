@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/rcss-labs/yumdrake/internal/awsx"
 )
 
 // Services that can run in local secrets mode.
@@ -42,7 +44,7 @@ var purposeClasses = map[string]purposeClass{
 	"saml-relay-key":    classOrchestrator,
 	"log-archive":       classOrchestrator,
 	"artifact":          classRunner,
-	"aws-deploy":        classDeploy,
+	awsx.PurposeDeploy:  classDeploy,
 	"github-connection": classShared,
 }
 

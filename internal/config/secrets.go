@@ -2,6 +2,7 @@ package config
 
 import (
 	"crypto/ecdh"
+	"crypto/rand"
 	"encoding/base64"
 	"fmt"
 	"log/slog"
@@ -79,13 +80,17 @@ func (l *loader) refusePublicLocalKeys(s SecretSettings) {
 		if value == "" {
 			continue
 		}
-		for _, public := range publicLocalKeys[variable] {
-			decoded, err := base64.StdEncoding.DecodeString(public)
-			if err != nil {
-				panic("config: a public local key constant is not base64")
-			}
-			if value.Reveal() == string(decoded) {
-				l.fail(variable, "is a public key from the repository; it is allowed only with YUMDRAKE_ENV=dev")
+		// Every variable is checked against every public value: one pasted into
+		// the wrong variable is just as public.
+		for _, publics := range publicLocalKeys {
+			for _, public := range publics {
+				decoded, err := base64.StdEncoding.DecodeString(public)
+				if err != nil {
+					panic("config: a public local key constant is not base64")
+				}
+				if value.Reveal() == string(decoded) {
+					l.fail(variable, "is a public key from the repository; it is allowed only with YUMDRAKE_ENV=dev")
+				}
 			}
 		}
 	}
@@ -174,6 +179,21 @@ func (l *loader) loadSecretSettings(service string) SecretSettings {
 	return s
 }
 
+// usableX25519PublicKey does a trial key agreement with the key, so a
+// low-order or all-zero key fails at start-up instead of at the first seal.
+func usableX25519PublicKey(key []byte) bool {
+	public, err := ecdh.X25519().NewPublicKey(key)
+	if err != nil {
+		return false
+	}
+	trial, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		return false
+	}
+	_, err = trial.ECDH(public)
+	return err == nil
+}
+
 // refuseLocalKey fails when a variable that does not belong to this service is
 // set. The message names the four variables so the operator can see the split.
 func (l *loader) refuseLocalKey(variable, reason string) {
@@ -200,7 +220,7 @@ func (l *loader) localKey(variable string) Secret {
 		return ""
 	}
 	if variable == envLocalDeployPublicKey {
-		if _, err := ecdh.X25519().NewPublicKey(key); err != nil {
+		if !usableX25519PublicKey(key) {
 			l.fail(variable, "must be the public key printed by the runner's local-deploy-public-key command")
 			return ""
 		}

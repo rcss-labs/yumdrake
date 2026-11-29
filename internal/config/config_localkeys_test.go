@@ -181,3 +181,45 @@ func TestLocalKeysIgnoredInKMSMode(t *testing.T) {
 		t.Errorf("runner in kms mode without the local keys: %v", err)
 	}
 }
+
+func TestLocalKeysRefuseALowOrderDeployPublicKey(t *testing.T) {
+	one := make([]byte, 32)
+	one[0] = 1 // the point of order 4
+	for name, key := range map[string][]byte{"all zero": make([]byte, 32), "low order": one} {
+		t.Run(name, func(t *testing.T) {
+			env := requiredEnv()
+			env[varDeployPublicKey] = base64.StdEncoding.EncodeToString(key)
+			_, err := LoadOrchestrator(envFrom(env))
+			if err == nil || !strings.Contains(err.Error(), varDeployPublicKey) {
+				t.Fatalf("error = %v, want one naming %s", err, varDeployPublicKey)
+			}
+		})
+	}
+}
+
+func TestLocalKeysRefuseADemoValueInAnyVariableOutsideDev(t *testing.T) {
+	// A public value pasted into the wrong variable is still public.
+	env := requiredEnv()
+	env[varSharedKey] = DemoRunnerSecretKey
+	if _, err := LoadOrchestrator(envFrom(env)); err == nil || !strings.Contains(err.Error(), varSharedKey) {
+		t.Fatalf("a demo runner key in the shared variable: error = %v, want one naming %s", err, varSharedKey)
+	}
+	env = requiredEnv()
+	env[varSharedKey] = DevComposeSecretKey
+	if _, err := LoadOrchestrator(envFrom(env)); err == nil || !strings.Contains(err.Error(), varSharedKey) {
+		t.Fatalf("a dev key in the shared variable: error = %v, want one naming %s", err, varSharedKey)
+	}
+	env = requiredEnv()
+	env[varOrchestratorKey] = DemoSharedSecretKey
+	if _, err := LoadOrchestrator(envFrom(env)); err == nil || !strings.Contains(err.Error(), varOrchestratorKey) {
+		t.Fatalf("a demo shared key in the orchestrator variable: error = %v, want one naming %s", err, varOrchestratorKey)
+	}
+	// In dev it is allowed.
+	env = requiredEnv()
+	env["YUMDRAKE_ENV"] = "dev"
+	env["YUMDRAKE_PUBLIC_URL"] = "http://localhost:8080"
+	env[varSharedKey] = DemoRunnerSecretKey
+	if _, err := LoadOrchestrator(envFrom(env)); err != nil {
+		t.Errorf("dev with a demo value: %v", err)
+	}
+}
