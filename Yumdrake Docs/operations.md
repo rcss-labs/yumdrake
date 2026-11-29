@@ -250,7 +250,7 @@ Both shipped setups do this for you:
 
 ## Editing connections
 
-After an edit to a GitHub connection, the orchestrator drops its cached GitHub client. After an edit to an AWS account, the orchestrator and the runners drop the cached AWS credentials for that account when they next build credentials. A run's legs that already hold credentials keep them; legs started later use the new ones.
+Every edit raises the version of the connection or account. After an edit to a GitHub connection, the orchestrator and the runners build a new GitHub client on their next lookup. After an edit to an AWS account, a leg that resolves its credentials after the edit uses the new ones; legs already running keep the credential they resolved, with the key id and the secret it was resolved with, until they finish.
 
 ## Behind a proxy
 

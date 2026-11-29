@@ -236,6 +236,21 @@ describe('the AWS accounts section', () => {
       expect(screen.getByRole('button', { name: 'Save changes' })).toBeInTheDocument()
     })
 
+    it('sends the refreshed version when Edit is pressed again after a stale answer', async () => {
+      await openEdit('Production')
+      // Somebody else saved first; the failed request itself leaves the row alone.
+      mockState().awsAccounts.find((account) => account.id === 2)!.version = 2
+      failNext('PUT', `${accountsPath}/2`, 409, 'conflict', staleMessage)
+      await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent(staleMessage)
+      await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument())
+      await userEvent.click(screen.getByRole('button', { name: 'Edit Production' }))
+      await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument())
+      expect((lastPut(`${accountsPath}/2`)?.body as { version: number }).version).toBe(2)
+    })
+
     it('clears a replaced secret after a failed save', async () => {
       await openEdit('Production')
       await userEvent.click(screen.getByRole('button', { name: 'Replace Discovery secret access key' }))

@@ -73,7 +73,7 @@ A token of a `service` account acts as that account. Whoever holds the token (a 
 
 Stored secrets are encrypted before they reach the database: GitHub tokens and App keys, AWS access keys, the Slack token and the SAML keys. Config copies and archived logs are encrypted when they are written to a directory.
 
-Connection secrets stay write-only when an administrator edits a connection. Edits never return a secret. An empty secret field keeps the stored ciphertext as it is; a new secret is encrypted under the same purpose as the one it replaces. The audit record of an edit (`connection.update` for GitHub, `aws_account.update` for AWS) lists only the names of the fields that changed, never their values.
+Connection secrets stay write-only when an administrator edits a connection. Edits never return a secret. An empty secret field keeps the stored ciphertext as it is; a new secret is encrypted under the same purpose as the one it replaces. The audit record of an edit (`connection.update` for GitHub, `aws_account.update` for AWS) lists the connection and the names of the fields that changed, never their values.
 
 There are two modes (`YUMDRAKE_SECRETS_MODE`):
 

@@ -31,7 +31,9 @@ import (
 
 const (
 	// refreshMargin is how long before expiry a cached credential is replaced.
-	// Static keys are re-read this often too, so a rotated key is picked up.
+	// Static keys are rebuilt this often too, but from the secret held with
+	// their entry: a rotation is picked up through the account's version,
+	// which gives later resolutions an entry of their own.
 	refreshMargin = 5 * time.Minute
 	// assumeDuration is the longest session a chained role allows.
 	assumeDuration = 3600
@@ -91,7 +93,13 @@ type Source struct {
 	entries map[key]*entry
 }
 
-type key struct{ account, region, session string }
+// key includes the account row's version: legs resolved before and after an
+// edit each keep their own entry, so they never evict or mix each other's
+// credentials.
+type key struct {
+	account, region, session string
+	version                  int64
+}
 
 // entry is one cached credential. Its own lock lets callers for different
 // accounts proceed while callers for one account wait for a single fetch.
@@ -101,6 +109,11 @@ type entry struct {
 	creds       aws.Credentials
 	refreshAt   time.Time
 	have        bool
+	// secret is the static key's secret access key, loaded once for this
+	// version and held, so a refresh never reads a secret stored by a later
+	// edit under this version's key id.
+	secret     string
+	haveSecret bool
 }
 
 // New returns a Source for the named service ("discovery" or "deploy"). base
@@ -140,12 +153,13 @@ func (s *Source) Config(ctx context.Context, req Request, secret func(context.Co
 		region = defaultRegion
 	}
 	req.Region = region
-	e := s.entry(key{req.AccountID, region, req.SessionName})
+	k := key{req.AccountID, region, req.SessionName, req.Version}
+	e := s.entry(k)
 	provider := aws.CredentialsProviderFunc(func(ctx context.Context) (aws.Credentials, error) {
 		return s.credentials(ctx, e, req, secret)
 	})
 	if _, err := provider(ctx); err != nil {
-		s.forget(key{req.AccountID, region, req.SessionName}, e)
+		s.forget(k, e)
 		return aws.Config{}, err
 	}
 	cfg := s.base.Copy()
@@ -224,7 +238,18 @@ func (s *Source) credentials(ctx context.Context, e *entry, req Request, secret 
 	if e.have && e.fingerprint == fingerprint && s.now().Before(e.refreshAt) {
 		return e.creds, nil
 	}
-	creds, err := s.fetch(ctx, req, secret)
+	// A static key's secret is read once per version and kept with the entry.
+	loadSecret := func(ctx context.Context) (string, error) {
+		if e.haveSecret {
+			return e.secret, nil
+		}
+		plain, err := secret(ctx)
+		if err == nil {
+			e.secret, e.haveSecret = plain, true
+		}
+		return plain, err
+	}
+	creds, err := s.fetch(ctx, req, loadSecret)
 	if err != nil {
 		return aws.Credentials{}, err
 	}

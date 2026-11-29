@@ -36,6 +36,8 @@ export function useUpdateAwsAccount() {
   return useMutation<AwsAccount, ApiError, { id: number; request: UpdateAwsAccountRequest }>({
     mutationFn: ({ id, request }) => api<AwsAccount>('PUT', `/api/v1/admin/aws-accounts/${id}`, request),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: awsKey }),
+    // A stale answer means the list holds an old version: read it again so the next Edit sends the current one.
+    onError: (error) => (error.status === 409 ? queryClient.invalidateQueries({ queryKey: awsKey }) : undefined),
     gcTime: 0,
   })
 }
@@ -64,6 +66,8 @@ export function useUpdateGithubConnection() {
   return useMutation<GithubConnection, ApiError, { id: number; request: UpdateGithubConnectionRequest }>({
     mutationFn: ({ id, request }) => api<GithubConnection>('PUT', `/api/v1/admin/github-connections/${id}`, request),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: githubKey }),
+    // A stale answer means the list holds an old version: read it again so the next Edit sends the current one.
+    onError: (error) => (error.status === 409 ? queryClient.invalidateQueries({ queryKey: githubKey }) : undefined),
     gcTime: 0,
   })
 }

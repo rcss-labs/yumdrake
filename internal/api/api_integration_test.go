@@ -988,3 +988,20 @@ func TestEditGithubConnectionNewAppIDNeedsANewKey(t *testing.T) {
 		t.Errorf("app to token without a token = %d, want 400", code)
 	}
 }
+
+// The edit form sends no token unless the administrator replaces it.
+func TestEditGithubConnectionWithoutATokenKeepsTheStoredOne(t *testing.T) {
+	h := newHarness(t)
+	id := h.newTokenConnection("acme", "ghp_original-token-value")
+	got := h.mustDo("PUT", connectionEditPath(id), map[string]any{"version": 1, "method": "token"}, http.StatusOK)
+	if got["version"] != float64(2) {
+		t.Errorf("version = %v, want 2", got["version"])
+	}
+	_, secret, err := store.ConnectionSecret(context.Background(), h.pool, "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain, err := h.cipher.Decrypt(context.Background(), "github-connection", secret); err != nil || string(plain) != "ghp_original-token-value" {
+		t.Errorf("stored token = %q, %v; want the original", plain, err)
+	}
+}

@@ -106,6 +106,16 @@ func ConnectionByID(ctx context.Context, db DBTX, id int64) (Connection, error) 
 	return c, nil
 }
 
+// ConnectionVersion returns the current version of the connection of owner,
+// or ErrNotFound. Processes that cache a client compare it on each lookup.
+func ConnectionVersion(ctx context.Context, db DBTX, owner string) (int64, error) {
+	var version int64
+	if err := db.QueryRow(ctx, "SELECT version FROM github_connections WHERE owner = $1", owner).Scan(&version); err != nil {
+		return 0, fmt.Errorf("get connection version: %w", mapError(err))
+	}
+	return version, nil
+}
+
 // ConnectionSecret returns the connection for owner and its stored ciphertext.
 // It returns ErrNotFound when the owner has no connection.
 func ConnectionSecret(ctx context.Context, db DBTX, owner string) (Connection, []byte, error) {

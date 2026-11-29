@@ -188,6 +188,21 @@ describe('the GitHub section', () => {
       expect(screen.getByRole('button', { name: 'Save changes' })).toBeInTheDocument()
     })
 
+    it('sends the refreshed version when Edit is pressed again after a stale answer', async () => {
+      await openEdit('example-org')
+      // Somebody else saved first; the failed request itself leaves the row alone.
+      mockState().githubConnections.find((connection) => connection.id === 1)!.version = 2
+      failNext('PUT', `${path}/1`, 409, 'conflict', staleMessage)
+      await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent(staleMessage)
+      await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument())
+      await userEvent.click(screen.getByRole('button', { name: 'Edit example-org' }))
+      await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument())
+      expect((lastPut(`${path}/1`)?.body as { version: number }).version).toBe(2)
+    })
+
     it('clears a replaced token after a failed save', async () => {
       await openEdit('example-labs')
       await userEvent.click(screen.getByRole('button', { name: 'Replace access token' }))
