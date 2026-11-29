@@ -248,6 +248,10 @@ Both shipped setups do this for you:
 - **Compose** starts Valkey with the two users and the default user off, and gives each service its user and password (`YUMDRAKE_ORCHESTRATOR_VALKEY_PASSWORD` and `YUMDRAKE_RUNNER_VALKEY_PASSWORD` in `.env`).
 - **ECS** creates two ElastiCache users, a disabled default user and a user group in `cache.tf`, with the passwords in Secrets Manager. If you use a key prefix, change the rules in `cache.tf` and the Compose file to start with it.
 
+## Editing connections
+
+After an edit to a GitHub connection, the orchestrator drops its cached GitHub client. After an edit to an AWS account, the orchestrator and the runners drop the cached AWS credentials for that account when they next build credentials. A run's legs that already hold credentials keep them; legs started later use the new ones.
+
 ## Behind a proxy
 
 The sign-in limits count each client by the address of its connection. A proxy or load balancer in front of the orchestrator hides that address unless the orchestrator is told to believe the proxy's `X-Forwarded-For` header, and it believes it only for the addresses in `YUMDRAKE_TRUSTED_PROXIES` (comma-separated IP addresses or CIDR ranges). List only your own proxies: anything else could write that header and pick the address it is counted under.

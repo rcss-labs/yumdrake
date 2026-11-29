@@ -27,6 +27,14 @@ Use **Test** on the account row. The test makes a real call with the discovery c
 
 An account is matched to environments by `aws_account` in `environments.yaml`, so the row shows which environments use it.
 
+## Edit a connection
+
+On the account's row, choose **Edit**. You can change the name and both credentials. The AWS account ID cannot change; to use another account, connect it as a new one.
+
+A stored secret shows **Unchanged** and is kept as it is. To replace it, press **Replace** and enter the new one. A new access key ID needs its new secret.
+
+If someone else saved a change to this account after you opened the form, the save fails with a 409 message. Reload the page and make your changes again.
+
 ## What can go wrong
 
 | Result | Meaning |

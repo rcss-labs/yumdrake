@@ -41,6 +41,14 @@ An inventory commit with problems is **rejected**: the previous good inventory s
 
 Set `YUMDRAKE_GITHUB_API_URL` on the orchestrator and the runners to your server's API address. See [Configuration](../configuration.md).
 
+## Edit a connection
+
+On the connection's row, choose **Edit**. You can change the access method, the App ID, the installation ID, and the secret. The organisation or owner cannot change; for another owner, create a new connection.
+
+The access token or private key shows **Unchanged** and is kept as it is. To replace it, press **Replace** and enter the new one.
+
+If someone else saved a change to this connection after you opened the form, the save fails with a 409 message. Reload the page and make your changes again.
+
 ## What can go wrong
 
 | Symptom | Cause |

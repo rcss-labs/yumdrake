@@ -137,4 +137,55 @@ describe('the GitHub section', () => {
     expect(screen.queryByRole('tab', { name: 'GitHub' })).not.toBeInTheDocument()
     expect(requests.filter((request) => request.path.startsWith('/api/v1/admin/'))).toEqual([])
   })
+
+  describe('editing a connection', () => {
+    const staleMessage = 'This connection was changed by someone else since you opened it. Reload it and make your changes again.'
+
+    async function openEdit(owner: string) {
+      const rendered = renderApp(<App />, { route, me: connectionsManagerMe })
+      await screen.findByRole('table', { name: 'GitHub connections' })
+      await userEvent.click(screen.getByRole('button', { name: `Edit ${owner}` }))
+      return rendered
+    }
+
+    function lastPut(connectionPath: string) {
+      const puts = requests.filter((request) => request.method === 'PUT' && request.path === connectionPath)
+      return puts[puts.length - 1]
+    }
+
+    it('edits the installation id and keeps the stored key', async () => {
+      await openEdit('example-org')
+      const installation = screen.getByLabelText('Installation ID')
+      await userEvent.clear(installation)
+      await userEvent.type(installation, '555')
+      await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument())
+      expect(lastPut(`${path}/1`)?.body).toEqual({ version: 1, method: 'app', app_id: 123456, installation_id: 555 })
+    })
+
+    it('replaces the token only after Replace is pressed', async () => {
+      const { queryClient } = await openEdit('example-labs')
+      await userEvent.click(screen.getByRole('button', { name: 'Replace access token' }))
+      await userEvent.type(screen.getByLabelText('Access token'), 'ghp_newtoken')
+      await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument())
+      expect(lastPut(`${path}/2`)?.body).toEqual({ version: 1, method: 'token', token: 'ghp_newtoken' })
+      expect(rememberedMutations(queryClient)).not.toContain('ghp_newtoken')
+    })
+
+    it('shows the owner read-only', async () => {
+      await openEdit('example-org')
+      const owner = screen.getByLabelText('Organisation or owner')
+      expect(owner).toHaveAttribute('readonly')
+      expect(owner).toHaveValue('example-org')
+    })
+
+    it('shows the server message on a stale edit and keeps the form open', async () => {
+      await openEdit('example-org')
+      failNext('PUT', `${path}/1`, 409, 'conflict', staleMessage)
+      await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent(staleMessage)
+      expect(screen.getByRole('button', { name: 'Save changes' })).toBeInTheDocument()
+    })
+  })
 })

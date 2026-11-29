@@ -285,10 +285,12 @@ Query: `days` (7, 14 or 30; default 14) and `label` (a label that exists in the 
 
 | Method and path | Permission | Does |
 | --- | --- | --- |
-| `GET /api/v1/admin/github-connections` | `manage_connections` | `{"connections": [{"id", "owner", "method", "app_id", "installation_id", "created_at"}]}`. |
+| `GET /api/v1/admin/github-connections` | `manage_connections` | `{"connections": [{"id", "owner", "method", "app_id", "installation_id", "created_at", "version"}]}`. |
 | `POST /api/v1/admin/github-connections` | `manage_connections` | Creates a connection. `201`. |
-| `GET /api/v1/admin/aws-accounts` | `manage_connections` | `{"accounts": [...]}`. |
+| `PUT /api/v1/admin/github-connections/{id}` | `manage_connections` | Edits a connection. Body `{"version", "method", "token"?, "app_id"?, "installation_id"?, "private_key"?}`; `version` is the one you read. An empty `token` or `private_key` keeps the stored secret (only while the method is unchanged; a changed `app_id` needs a new `private_key`). The owner cannot change: a different owner is refused with `400`. A stale `version` answers `409`. Returns the connection. |
+| `GET /api/v1/admin/aws-accounts` | `manage_connections` | `{"accounts": [...]}`, each account with `version`. |
 | `POST /api/v1/admin/aws-accounts` | `manage_connections` | Connects an account. `201`. |
+| `PUT /api/v1/admin/aws-accounts/{id}` | `manage_connections` | Edits an account. Body `{"version", "name", "discovery", "deploy"}` with the credential shape of create; `version` is the one you read. An empty `access_key_id` keeps the stored key ID, and an empty `secret_access_key` keeps the stored secret. A new key ID needs its new secret. The account ID cannot change: a different one is refused with `400`. A stale `version` or a duplicate name answers `409`. Returns the account. |
 | `POST /api/v1/admin/aws-accounts/{id}/test` | `manage_connections` | Tests the credentials. |
 | `GET /api/v1/admin/slack` | `manage_connections` | `{"token_set", "set_at", "set_by_name", "token_invalid", "token_invalid_since"}`. |
 | `PUT /api/v1/admin/slack` | `manage_connections` | Stores the bot token: `{"token": "xoxb-..."}`. |

@@ -73,6 +73,8 @@ A token of a `service` account acts as that account. Whoever holds the token (a 
 
 Stored secrets are encrypted before they reach the database: GitHub tokens and App keys, AWS access keys, the Slack token and the SAML keys. Config copies and archived logs are encrypted when they are written to a directory.
 
+Connection secrets stay write-only when an administrator edits a connection. Edits never return a secret. An empty secret field keeps the stored ciphertext as it is; a new secret is encrypted under the same purpose as the one it replaces. The audit record of an edit (`connection.update` for GitHub, `aws_account.update` for AWS) lists only the names of the fields that changed, never their values.
+
 There are two modes (`YUMDRAKE_SECRETS_MODE`):
 
 - `local`: AES-256-GCM with keys from the environment. Simple, and what the Compose setup uses. Each service has its own key, and AWS deployment credentials are sealed to the runner's public key (X25519), so the orchestrator can store them but holds nothing that opens them; see [Secrets](configuration.md#secrets). Losing a key loses what it encrypted, and the keys are on the same host.
