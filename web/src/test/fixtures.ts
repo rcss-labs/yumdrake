@@ -33,10 +33,10 @@ export const knownPassword = 'correct-horse-battery'
 // ---- People (what GET /api/v1/me returns) -----------------------------------
 
 /** A global admin: every action everywhere, no grants needed. */
-export const adminMe: Me = { id: 1, email: 'dana@example.com', name: 'Dana Levi', admin: true, grants: [] }
+export const adminMe: Me = { id: 1, email: 'dana@example.com', name: 'Dana Levi', admin: true, grants: [], source: 'local' }
 
 /** Signed in with no grants: may only view. */
-export const viewerMe: Me = { id: 5, email: 'lior@example.com', name: 'Lior Amar', admin: false, grants: [] }
+export const viewerMe: Me = { id: 5, email: 'lior@example.com', name: 'Lior Amar', admin: false, grants: [], source: 'local' }
 
 /** May register jobs and create folders anywhere (manage_jobs, unscoped). */
 export const jobManagerMe: Me = {
@@ -45,6 +45,7 @@ export const jobManagerMe: Me = {
   name: 'Yael Barak',
   admin: false,
   grants: [{ action: 'manage_jobs', label: '', environment: '', folder_id: 0 }],
+  source: 'local',
 }
 
 /** May manage users, groups, grants, SSO (manage_access). */
@@ -54,6 +55,7 @@ export const accessManagerMe: Me = {
   name: 'Ron Shapira',
   admin: false,
   grants: [{ action: 'manage_access', label: '', environment: '', folder_id: 0 }],
+  source: 'local',
 }
 
 /** May manage GitHub connections, AWS accounts and the inventory source (manage_connections). */
@@ -63,6 +65,7 @@ export const connectionsManagerMe: Me = {
   name: 'Tamar Golan',
   admin: false,
   grants: [{ action: 'manage_connections', label: '', environment: '', folder_id: 0 }],
+  source: 'local',
 }
 
 /** May read the audit log (view_audit). */
@@ -72,6 +75,7 @@ export const auditorMe: Me = {
   name: 'Eli Navon',
   admin: false,
   grants: [{ action: 'view_audit', label: '', environment: '', folder_id: 0 }],
+  source: 'local',
 }
 
 /** A QA person with scoped grants: run and view logs in dev only, approve nothing. */
@@ -84,6 +88,7 @@ export const qaMe: Me = {
     { action: 'run', label: 'dev', environment: '', folder_id: 0 },
     { action: 'view_logs', label: 'dev', environment: '', folder_id: 0 },
   ],
+  source: 'local',
 }
 
 /** Every preset, so the mock server can sign any of them in by email. */

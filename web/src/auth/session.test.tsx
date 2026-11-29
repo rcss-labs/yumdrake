@@ -165,4 +165,12 @@ describe('SessionProvider', () => {
     await api('GET', '/api/v1/folders').catch(() => undefined)
     await waitFor(() => expect(screen.getByRole('button', { name: 'Sign in' })).toBeInTheDocument())
   })
+
+  it('shows the reset page at /reset-password without redirecting to sign-in when nobody is signed in', async () => {
+    window.history.replaceState(null, '', '/reset-password#' + 'A'.repeat(43))
+    const view = renderApp(<WhoAmI />, { route: '/reset-password', me: null })
+    expect(await screen.findByLabelText('New password')).toBeInTheDocument()
+    expect(view.location().pathname).toBe('/reset-password')
+    window.history.replaceState(null, '', '/')
+  })
 })

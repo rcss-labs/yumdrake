@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { NavLink } from 'react-router-dom'
+import { Link, NavLink } from 'react-router-dom'
 import { errorMessage } from '../api/client'
 import type { Me } from '../api/types'
 import { canSomewhere } from '../auth/permissions'
@@ -110,10 +110,12 @@ export function Sidebar() {
         ))}
       </nav>
       <div className="shell-me">
-        <div>
-          <div className="shell-me-name">{me.name}</div>
-          <div className="shell-me-email">{me.email}</div>
-        </div>
+        <Link to="/profile" aria-label="Your profile" className="shell-me-link">
+          <div>
+            <div className="shell-me-name">{me.name}</div>
+            <div className="shell-me-email">{me.email}</div>
+          </div>
+        </Link>
         <button type="button" className="shell-signout" disabled={signingOut} onClick={() => void onSignOut()}>
           Sign out
         </button>

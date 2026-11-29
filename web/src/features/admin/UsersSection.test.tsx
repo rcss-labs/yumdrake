@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
 import { App } from '../../App'
+import type { AdminUser } from '../../api/types'
 import { renderApp } from '../../test/render'
 import {
   accessManagerMe,
@@ -346,6 +347,60 @@ describe('the users section', () => {
       await user.click(screen.getByRole('button', { name: 'Save groups' }))
       expect(await screen.findByText('At least one enabled admin must remain')).toBeInTheDocument()
       expect(mockState().users.find((u) => u.id === 1)?.groups).toHaveLength(1)
+    })
+  })
+
+  describe('creating a reset link', () => {
+    const resetPosts = () => requests.filter((r) => r.method === 'POST' && r.path.endsWith('/password-reset'))
+
+    // Replaces any row with the same id: id 7 is otherwise the preset Ron Shapira.
+    function addUser(over: Partial<AdminUser>) {
+      const user: AdminUser = {
+        id: 7,
+        email: 'mira@example.com',
+        name: 'Mira Local',
+        source: 'local',
+        disabled: false,
+        groups: [],
+        last_sign_in_at: null,
+        created_at: '2026-10-06T10:00:00Z',
+        ...over,
+      }
+      mockState().users = mockState().users.filter((existing) => existing.id !== user.id).concat(user)
+    }
+
+    it('offers the button for an enabled local user who is not the signed-in person', async () => {
+      addUser({})
+      await openUsers()
+      expect(screen.getByRole('button', { name: 'Create reset link for Mira Local' })).toBeInTheDocument()
+    })
+
+    it('hides the button for a single sign-on user, for the signed-in person and for a disabled user', async () => {
+      addUser({ id: 30, name: 'Dee Disabled', email: 'dee@example.com', disabled: true })
+      mockState().users[0]!.source = 'local'
+      await openUsers()
+      expect(screen.queryByRole('button', { name: 'Create reset link for Omer Katz' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Create reset link for Dana Levi' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Create reset link for Dee Disabled' })).not.toBeInTheDocument()
+    })
+
+    it('posts to the reset endpoint and shows the link once, with a copy button', async () => {
+      addUser({})
+      const user = await openUsers()
+      await user.click(screen.getByRole('button', { name: 'Create reset link for Mira Local' }))
+
+      expect(resetPosts()[0]?.path).toBe('/api/v1/admin/users/7/password-reset')
+      expect(await screen.findByTestId('reset-link-value')).toHaveTextContent('https://yumdrake.example.test/reset-password#mock-reset-token')
+      expect(screen.getByText(/Reset link for Mira Local\. This is the only time it is shown\. It expires/)).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Copy link' })).toBeInTheDocument()
+    })
+
+    it('keeps the link out of the mutation cache', async () => {
+      addUser({})
+      const user = await openUsers()
+      await user.click(screen.getByRole('button', { name: 'Create reset link for Mira Local' }))
+      await screen.findByTestId('reset-link-value')
+      expect(mutationCacheText()).not.toContain('mock-reset-token')
     })
   })
 })

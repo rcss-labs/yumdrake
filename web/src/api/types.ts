@@ -47,6 +47,26 @@ export interface Me {
   name: string
   admin: boolean
   grants: Grant[]
+  /** How this person signs in: only a local person can change or be given a password. */
+  source: UserSource
+}
+
+/** POST /api/v1/me/password: 204. A wrong current password answers 400. */
+export interface ChangePasswordRequest {
+  current_password: string
+  new_password: string
+}
+
+/** POST /api/v1/admin/users/{id}/password-reset (no body): 201. The link is shown once and never stored. */
+export interface PasswordResetLink {
+  link: string
+  expires_at: string
+}
+
+/** POST /api/v1/auth/password-reset: 204. The token is the part of the link after the "#". */
+export interface RedeemPasswordResetRequest {
+  token: string
+  new_password: string
 }
 
 /** GET /api/v1/auth/methods */

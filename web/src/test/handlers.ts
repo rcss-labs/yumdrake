@@ -834,6 +834,35 @@ export const handlers: HttpHandler[] = [
 
   route('GET', '/api/v1/me', 'session', ({ me }) => json(me)),
 
+  route('POST', '/api/v1/me/password', 'session', ({ me, body }) => {
+    if (me?.source === 'saml') {
+      return invalid('your password is managed by your identity provider')
+    }
+    if (me?.source === 'service') {
+      return invalid('password change is for local users only')
+    }
+    const request = fields(body)
+    if (text(request.current_password) !== knownPassword) {
+      return invalid('the current password is wrong')
+    }
+    if (text(request.new_password).length < 12) {
+      return invalid('password must be at least 12 characters')
+    }
+    return noContent()
+  }),
+
+  // Like the server, the token is only ever checked for its shape here; a bad one gets the same generic answer.
+  route('POST', '/api/v1/auth/password-reset', 'public', ({ body }) => {
+    const request = fields(body)
+    if (text(request.token).length !== 43) {
+      return invalid('this reset link is invalid, used or expired')
+    }
+    if (text(request.new_password).length < 12) {
+      return invalid('password must be at least 12 characters')
+    }
+    return noContent()
+  }),
+
   // Inventory
   route('GET', '/api/v1/inventory', view, () => json(state.inventory)),
 
@@ -1127,6 +1156,23 @@ export const handlers: HttpHandler[] = [
     state.users.push(user)
     recordAudit('user.create', 'user', user.id, { email, source: request.source })
     return json(user, 201)
+  }),
+
+  route('POST', '/api/v1/admin/users/:id/password-reset', manageAccess, ({ me, params }) => {
+    const user = state.users.find((candidate) => String(candidate.id) === params.id)
+    if (!user) {
+      return notFound('user')
+    }
+    if (user.id === me?.id) {
+      return errorResponse(403, 'forbidden', 'use the change password form on your profile for your own password')
+    }
+    if (user.source !== 'local') {
+      return errorResponse(422, 'unprocessable', 'only local users can be given a reset link')
+    }
+    if (user.disabled) {
+      return errorResponse(422, 'unprocessable', 'this user is disabled')
+    }
+    return json({ link: 'https://yumdrake.example.test/reset-password#mock-reset-token', expires_at: '2026-11-28T12:00:00Z' }, 201)
   }),
 
   route('PATCH', '/api/v1/admin/users/:id', manageAccess, ({ params, body }) => {
