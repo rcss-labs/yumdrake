@@ -94,8 +94,8 @@ test('the overview, versions, service, queue and health screens tell the truth a
     await expect
       .poll(() => page.evaluate(() => (document.scrollingElement?.scrollHeight ?? 0) <= window.innerHeight + 1))
       .toBe(true)
-    // Both tables' boxes sit fully inside the window.
-    for (const name of ['Running now', 'Needs attention', 'Job history']) {
+    // Every panel's box sits fully inside the window.
+    for (const name of ['Runs per day', 'Job history', 'Running now', 'Needs attention', 'Services that failed most']) {
       const box = await page.getByRole('heading', { name, level: 2 }).locator('xpath=ancestor::div[contains(@class,"ui-card")][1]').boundingBox()
       expect(box, `${name} panel`).not.toBeNull()
       expect(box!.x).toBeGreaterThanOrEqual(0)

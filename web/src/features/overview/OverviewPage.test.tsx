@@ -93,6 +93,7 @@ describe('a period with no runs', () => {
     expect(within(tile('Success rate')).getByText('No runs in this period')).toBeInTheDocument()
     expect(within(tile('Median duration')).getByText('No runs in this period')).toBeInTheDocument()
     expect(within(tile('Waiting for approval')).getByText('Nothing is waiting')).toBeInTheDocument()
+    expect(screen.getByText('No failed deployments in this period')).toBeInTheDocument()
     const text = container.textContent ?? ''
     for (const bad of ['NaN', 'Infinity', 'undefined', 'null', '0%']) {
       expect(text).not.toContain(bad)
@@ -108,11 +109,20 @@ describe('the overview content', () => {
     expect(screen.getByRole('button', { name: new RegExp(`^${Number(first.date.slice(8))} November 2026: `) })).toBeInTheDocument()
   })
 
-  it('no longer lists the services that failed most', async () => {
+  it('lists the services that failed most in the bottom row and links each to its page', async () => {
+    renderApp(<OverviewPage />)
+    expect(await screen.findByRole('link', { name: 'billing-api' })).toHaveAttribute('href', '/services/billing-api')
+    expect(screen.getByText('3 failures')).toBeInTheDocument()
+    expect(screen.getByText('Health check failed')).toBeInTheDocument()
+    const bottom = screen.getByRole('heading', { name: 'Running now' }).closest('.ov-row')!
+    expect(within(bottom as HTMLElement).getByRole('heading', { name: 'Services that failed most' })).toBeInTheDocument()
+  })
+
+  it('puts Job history beside the Runs per day chart', async () => {
     renderApp(<OverviewPage />)
     await screen.findByRole('table', { name: 'Runs per day' })
-    expect(screen.queryByRole('heading', { name: 'Services that failed most' })).not.toBeInTheDocument()
-    expect(screen.queryByText('Health check failed')).not.toBeInTheDocument()
+    const top = screen.getByRole('heading', { name: 'Runs per day' }).closest('.ov-row') as HTMLElement
+    expect(within(top).getByRole('heading', { name: 'Job history' })).toBeInTheDocument()
   })
 })
 
