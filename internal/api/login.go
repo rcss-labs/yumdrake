@@ -49,11 +49,12 @@ type principalResponse struct {
 	Email  string      `json:"email"`
 	Name   string      `json:"name"`
 	Admin  bool        `json:"admin"`
+	Source string      `json:"source"`
 	Grants []grantView `json:"grants"`
 }
 
 func principalView(p auth.Principal) principalResponse {
-	out := principalResponse{ID: p.UserID, Email: p.Email, Name: p.Name, Admin: p.Admin, Grants: []grantView{}}
+	out := principalResponse{ID: p.UserID, Email: p.Email, Name: p.Name, Admin: p.Admin, Source: p.Source, Grants: []grantView{}}
 	for _, g := range p.Grants {
 		out.Grants = append(out.Grants, grantView{Action: g.Action, Label: g.Label, Environment: g.Environment, FolderID: g.FolderID})
 	}
@@ -152,6 +153,61 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	check, done := s.throttledPasswordCheck(w, r, email, req.Password)
+	if done {
+		return
+	}
+	if !check.OK {
+		s.recordFailedLogin(r, email, check.Reason, check.Exists, check.ClientAddress)
+		writeError(w, http.StatusUnauthorized, codeUnauthorized, "invalid email or password")
+		return
+	}
+	user, clientAddress := check.User, check.ClientAddress
+
+	ctx, cancel := s.valkeyContext(r)
+	err := s.Valkey.Do(ctx, s.Valkey.B().Del().Key(check.FailureKey).Build()).Error()
+	cancel()
+	if err != nil {
+		s.valkeyFailed(w, "reset sign-in failure counter", err)
+		return
+	}
+	principal, err := s.startSession(w, r, user.ID, map[string]any{"method": "password", "client_ip": clientAddress})
+	switch {
+	case errors.Is(err, session.ErrUnavailable):
+		s.valkeyFailed(w, "start session", err)
+		return
+	case errors.Is(err, auth.ErrDisabled):
+		writeError(w, http.StatusUnauthorized, codeUnauthorized, "invalid email or password")
+		return
+	case err != nil:
+		s.internalError(w, r, err)
+		return
+	}
+	if user.Source == "local" {
+		s.announceBreakGlass(r, user.Email)
+	}
+	writeJSON(w, http.StatusOK, principalView(principal))
+}
+
+// passwordCheck is the outcome of throttledPasswordCheck. FailureKey is the
+// Valkey counter of this email from this source, which a successful sign-in
+// deletes. ClientAddress is for audit detail.
+type passwordCheck struct {
+	User          store.User
+	OK            bool
+	Reason        string
+	Exists        bool
+	FailureKey    string
+	ClientAddress string
+}
+
+// throttledPasswordCheck counts the attempt against the sign-in limits, takes a
+// place at the source gate and a verify slot, and checks the password. Sign-in
+// and password change share it so both are limited and counted the same way.
+// When done is true it has already answered (429, 503 or 500).
+func (s *server) throttledPasswordCheck(w http.ResponseWriter, r *http.Request, email, password string) (check passwordCheck, done bool) {
+	// Every early return below has answered, so it reports done.
+	done = true
 	addr := clientIP(r, s.TrustedProxies)
 	source := sourceKey(addr)
 	clientAddress := unknownSource
@@ -218,40 +274,12 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		signInUnavailable(w)
 		return
 	}
-	user, ok, reason, exists, err := s.checkPasswordHoldingSlot(r.Context(), release, email, req.Password)
+	user, ok, reason, exists, err := s.checkPasswordHoldingSlot(r.Context(), release, email, password)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
 	}
-	if !ok {
-		s.recordFailedLogin(r, email, reason, exists, clientAddress)
-		writeError(w, http.StatusUnauthorized, codeUnauthorized, "invalid email or password")
-		return
-	}
-
-	ctx, cancel = s.valkeyContext(r)
-	err = s.Valkey.Do(ctx, s.Valkey.B().Del().Key(key).Build()).Error()
-	cancel()
-	if err != nil {
-		s.valkeyFailed(w, "reset sign-in failure counter", err)
-		return
-	}
-	principal, err := s.startSession(w, r, user.ID, map[string]any{"method": "password", "client_ip": clientAddress})
-	switch {
-	case errors.Is(err, session.ErrUnavailable):
-		s.valkeyFailed(w, "start session", err)
-		return
-	case errors.Is(err, auth.ErrDisabled):
-		writeError(w, http.StatusUnauthorized, codeUnauthorized, "invalid email or password")
-		return
-	case err != nil:
-		s.internalError(w, r, err)
-		return
-	}
-	if user.Source == "local" {
-		s.announceBreakGlass(r, user.Email)
-	}
-	writeJSON(w, http.StatusOK, principalView(principal))
+	return passwordCheck{User: user, OK: ok, Reason: reason, Exists: exists, FailureKey: key, ClientAddress: clientAddress}, false
 }
 
 // announceBreakGlass tells people that a local account signed in: a warn line in
