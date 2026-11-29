@@ -244,6 +244,17 @@ func (m *Manager) Delete(ctx context.Context, id string) error {
 // DeleteAllForUser removes every session of userID. The user's set may list
 // sessions that already expired; those are harmless to delete again.
 func (m *Manager) DeleteAllForUser(ctx context.Context, userID int64) error {
+	return m.DeleteAllForUserExcept(ctx, userID, "")
+}
+
+// DeleteAllForUserExcept is DeleteAllForUser that leaves the session keepID
+// alone: its key is not deleted and it stays in the user's set. An empty
+// keepID keeps nothing.
+func (m *Manager) DeleteAllForUserExcept(ctx context.Context, userID int64, keepID string) error {
+	keepHash := ""
+	if keepID != "" {
+		keepHash = hashID(keepID)
+	}
 	setKey := m.userSessionsKey(userID)
 	ids, err := m.client.Do(ctx, m.client.B().Smembers().Key(setKey).Build()).AsStrSlice()
 	if err != nil && !valkey.IsValkeyNil(err) {
@@ -255,7 +266,12 @@ func (m *Manager) DeleteAllForUser(ctx context.Context, userID int64) error {
 	b := m.client.B()
 	cmds := make(valkey.Commands, 0, len(ids)+1)
 	// The set holds hashed ids, which are already the key suffix.
+	removed := make([]string, 0, len(ids))
 	for _, hashed := range ids {
+		if keepHash != "" && hashed == keepHash {
+			continue
+		}
+		removed = append(removed, hashed)
 		if validHash(hashed) {
 			cmds = append(cmds, b.Del().Key(m.prefix+"session:"+hashed).Build())
 		}
@@ -263,8 +279,8 @@ func (m *Manager) DeleteAllForUser(ctx context.Context, userID int64) error {
 	// Remove only the ids read above rather than deleting the whole set: a
 	// session created after SMEMBERS must stay listed so a later call finds it.
 	// An emptied set disappears on its own.
-	if len(ids) > 0 {
-		cmds = append(cmds, b.Srem().Key(setKey).Member(ids...).Build())
+	if len(removed) > 0 {
+		cmds = append(cmds, b.Srem().Key(setKey).Member(removed...).Build())
 	}
 	for _, res := range m.client.DoMulti(ctx, cmds...) {
 		if err := res.Error(); err != nil {

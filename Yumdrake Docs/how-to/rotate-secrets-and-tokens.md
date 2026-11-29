@@ -7,7 +7,7 @@ What you can rotate, and how, depends on the secret. This page lists each one an
 | CLI token of a person | The person's machine; a hash on the server | [Revoke and create a new one](#cli-tokens) |
 | Service account token | The pipeline's secret store; a hash on the server | [Mint a new one, then revoke the old](#service-account-tokens) |
 | Slack bot token | Encrypted in the database | [Store a new one](#slack-token) |
-| Local user password | A hash in the database | [No change operation](#passwords) |
+| Local user password | A hash in the database | [Change it, or send a reset link](#passwords) |
 | Valkey password | `.env`, or your secrets service | [Change it and restart](#database-and-valkey-passwords) |
 | PostgreSQL password | `.env`, or Secrets Manager | [Change it and restart](#database-and-valkey-passwords) |
 | The local secret keys (`YUMDRAKE_LOCAL_SECRET_KEY` and two more) | `.env` | [Do not change it](#the-local-secret-key) |
@@ -39,7 +39,7 @@ The audit log records the minting with the token's id and name, never its value.
 
 ## Passwords
 
-This version has no operation to change a local user's password: not in the web application, the API or the orchestrator's command line. To replace a password, create a new user with a new password, add it to the same groups, and disable the old user. For the break-glass admin, run `create-admin` with a new email, then disable the old account. `unlock` only clears the failed-sign-in counter; it does not change a password.
+A local user changes their own password on their profile page, and an administrator can send a one-time reset link. See [Change or reset a password](change-or-reset-a-password.md). For the break-glass admin, run `reset-password` on the host. `unlock` only clears the failed-sign-in counter; it does not change a password.
 
 ## Database and Valkey passwords
 

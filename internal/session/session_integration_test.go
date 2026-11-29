@@ -245,6 +245,49 @@ func TestDeleteAllForUser(t *testing.T) {
 	}
 }
 
+func TestDeleteAllForUserExceptKeepsOne(t *testing.T) {
+	m, _ := newManager(t)
+	ctx := context.Background()
+	user, otherUser := randomUserID(t), randomUserID(t)
+
+	keep, err := m.Create(ctx, user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone, err := m.Create(ctx, user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	theirs, err := m.Create(ctx, otherUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := m.DeleteAllForUserExcept(ctx, user, keep.ID); err != nil {
+		t.Fatalf("DeleteAllForUserExcept: %v", err)
+	}
+	if _, err := m.Get(ctx, gone.ID); !errors.Is(err, ErrNoSession) {
+		t.Fatalf("the other session is still valid: %v", err)
+	}
+	if _, err := m.Get(ctx, keep.ID); err != nil {
+		t.Fatalf("the kept session was deleted: %v", err)
+	}
+	if _, err := m.Get(ctx, theirs.ID); err != nil {
+		t.Fatalf("another user's session must survive: %v", err)
+	}
+	// The kept session stays listed, so a later delete-all still finds it.
+	listed, err := m.client.Do(ctx, m.client.B().Sismember().Key(m.userSessionsKey(user)).Member(hashID(keep.ID)).Build()).AsBool()
+	if err != nil || !listed {
+		t.Fatalf("the kept session left the user's set: listed=%v err=%v", listed, err)
+	}
+	if err := m.DeleteAllForUser(ctx, user); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Get(ctx, keep.ID); !errors.Is(err, ErrNoSession) {
+		t.Fatalf("DeleteAllForUser did not end the kept session: %v", err)
+	}
+}
+
 func TestDeleteAllForUserKeepsSessionCreatedDuringDeletion(t *testing.T) {
 	m, _ := newManager(t)
 	ctx := context.Background()

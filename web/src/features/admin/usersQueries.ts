@@ -4,7 +4,7 @@ import { meQueryKey } from '../../auth/sessionCache'
 import { api } from '../../api/client'
 import type { ApiError } from '../../api/error'
 import { useApiGet, useApiMutation } from '../../api/hooks'
-import type { AdminUser, CreateUserRequest, GroupsResponse, UpdateUserRequest, UsersResponse } from '../../api/types'
+import type { AdminUser, CreateUserRequest, GroupsResponse, PasswordResetLink, UpdateUserRequest, UsersResponse } from '../../api/types'
 
 export const usersKey = ['admin', 'users']
 export const groupsKey = ['admin', 'groups']
@@ -22,6 +22,17 @@ export function useCreateUser() {
   return useApiMutation<AdminUser, CreateUserRequest>('POST', '/api/v1/admin/users', {
     invalidate: [usersKey, groupsKey, meQueryKey],
     // The request body holds the new password: drop the mutation from the cache once nothing observes it.
+    gcTime: 0,
+  })
+}
+
+/**
+ * Mints a one-time reset link for a local user (no body). The link is returned to the caller only: nothing is
+ * invalidated, and the mutation is dropped from the cache once nothing observes it.
+ */
+export function useCreatePasswordReset() {
+  return useMutation<PasswordResetLink, ApiError, number>({
+    mutationFn: (id) => api<PasswordResetLink>('POST', `/api/v1/admin/users/${id}/password-reset`),
     gcTime: 0,
   })
 }

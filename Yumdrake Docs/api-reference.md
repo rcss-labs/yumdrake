@@ -50,6 +50,8 @@ No response contains a token, a private key, a password or ciphertext, except th
 | `POST /api/v1/auth/login` | open | Password sign-in. |
 | `POST /api/v1/auth/logout` | `view` | Ends the session, or revokes the calling token (and only that one). `204`. |
 | `GET /api/v1/me` | `view` | The signed-in user. |
+| `POST /api/v1/me/password` | `view` | Changes your own password. Session only. `204`. |
+| `POST /api/v1/auth/password-reset` | open | Sets a password from a one-time reset link. `204`. |
 | `GET /api/v1/auth/saml/start` | open | Starts SAML sign-in and redirects to the identity provider. Optional `next` is a same-site path. |
 | `GET /saml/metadata` | open | The service-provider metadata XML. |
 | `POST /saml/acs` | open | Receives the identity provider's response. |
@@ -69,9 +71,65 @@ Response `200`: the user, as for `GET /api/v1/me`, and the cookie. Errors: `401`
 ### GET /api/v1/me
 
 ```json
-{"id": 1, "email": "admin@example.com", "name": "Admin", "admin": true,
+{"id": 1, "email": "admin@example.com", "name": "Admin", "source": "local", "admin": true,
  "grants": [{"action": "run", "label": "dev", "environment": "", "folder_id": 0}]}
 ```
+
+`source` is `local`, `service` or `saml`. The web application shows the change password form only to `local` users.
+
+### POST /api/v1/me/password
+
+Request: `{"current_password": "...", "new_password": "..."}`. Session only: a token gets `403` "password change needs a browser session". Only `local` users can change a password.
+
+The new password must be at least 12 characters, at most 1024, and different from the current one. Success is `204`. It ends every other session of the user and clears their failed sign-in counters; the session that made the change stays signed in. Tokens are kept. A pending reset link for the user is voided.
+
+Errors, all with code `invalid` unless stated:
+
+- `400` "the current password is wrong". This is never `401`, so the web application does not sign the user out.
+- `400` "current_password and new_password are required and at most 1024 characters".
+- `400` "the new password must differ from the current one".
+- `400` "password must be at least 12 characters" for a weak new password.
+- `400` "your password is managed by your identity provider" for a `saml` user, and "password change is for local users only" for a `service` account.
+- `429` when the sign-in limits for the wrong password are reached, with `Retry-After`.
+- `503` "Sign-in is temporarily unavailable" when Valkey is down (nothing changes) or too many password checks run at once (`Retry-After: 1`).
+
+### POST /api/v1/auth/password-reset
+
+Open: no sign-in needed, but a browser request must pass the same origin check as any other write. Request: `{"token": "...", "new_password": "..."}`. Success is `204`. It does not sign the user in.
+
+The token is single use. A successful redeem ends every session of the user and clears their failed sign-in counters. Redeeming is limited per client address to 20 attempts per 15 minutes. These attempts do not count against sign-in, so guessing a token never locks anyone out of signing in.
+
+Errors:
+
+- `400` "this reset link is invalid, used or expired" for every bad link: malformed, unknown, used, expired, belonging to a user who is now disabled or not `local`, or made by someone who is now disabled or no longer has the power to reset that user (a link made on the command line has no such check). A bad link is never told apart from another. Such a link is not used up.
+- `400` "new_password is required and at most 1024 characters".
+- `400` "password must be at least 12 characters" for a weak password. The link is not used up.
+- `403` "cross-origin request refused".
+- `429` "too many attempts; try again later", with `Retry-After`.
+- `503` "Sign-in is temporarily unavailable" when Valkey is down or no hashing slot is free (`Retry-After: 1`).
+
+### POST /api/v1/admin/users/{id}/password-reset
+
+No body. Needs `manage_access` and a browser session: a token gets `403` "creating a reset link needs a browser session". A caller who is not a global admin is subject to the same power rules as disabling the user. Success is `201`, with `Cache-Control: no-store`:
+
+```json
+{"link": "https://yumdrake.example.com/reset-password#...", "expires_at": "2026-11-30T09:00:00Z"}
+```
+
+The link is `<public URL>/reset-password#<token>`. The token is in the fragment, so it is not sent to the server when the page is opened. It works once, for 24 hours. A new link replaces the one before it. The link is shown once; it is never stored in readable form.
+
+Errors:
+
+- `403` "creating a reset link needs a browser session" for a token.
+- `403` "use the change password form on your profile for your own password" for your own account.
+- `403` "only an administrator may change administrator access" when a non-admin caller targets a user in an administrator group.
+- `403` "you may only manage grants for an action and scope you hold yourself" when the user is in a group wider than the caller's own.
+- `404` "user not found".
+- `422` "this user signs in through the identity provider; their password is managed there" for a `saml` user.
+- `422` "only local users can be given a reset link" for a `service` account.
+- `422` "this user is disabled".
+
+Each refusal of a permitted action is audited as `user.password_reset_refused`.
 
 ### Device sign-in
 
@@ -330,6 +388,7 @@ The routes in this section need `manage_access`, except `GET /api/v1/admin/audit
 | `GET /api/v1/admin/users` | `{"users": [{"id", "email", "name", "source", "disabled", "last_sign_in_at", "created_at", "groups": [{"id", "name", "source"}]}]}`. `source` is `local`, `service` or `saml`; a group's `source` is `manual` or `idp`. |
 | `POST /api/v1/admin/users` | Creates a user: `{"email", "name", "source": "local"\|"service", "password"}`. The password is at least 12 characters. `201`. |
 | `PATCH /api/v1/admin/users/{id}` | `{"disabled": true}` and/or `{"group_ids": [1, 2]}` (the manual memberships). Disabling ends the sessions and revokes the tokens. |
+| `POST /api/v1/admin/users/{id}/password-reset` | Makes a one-time reset link for a local user. Session only. `201`. See [Sign-in](#sign-in). |
 | `GET /api/v1/admin/groups` | `{"groups": [{"id", "name", "admin", "member_count"}]}`. |
 | `POST /api/v1/admin/groups` | `{"name": "Deployers", "admin": false}`. `201`. |
 | `PATCH /api/v1/admin/groups/{id}` | `{"admin": true}`. |

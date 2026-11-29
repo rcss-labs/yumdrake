@@ -4,7 +4,7 @@ import type { Action, Grant, Me } from '../api/types'
 import { can, canSomewhere } from './permissions'
 
 function person(overrides: Partial<Me> = {}): Me {
-  return { id: 1, email: 'someone@example.com', name: 'Someone', admin: false, grants: [], ...overrides }
+  return { id: 1, email: 'someone@example.com', name: 'Someone', admin: false, grants: [], source: 'local', ...overrides }
 }
 
 function grant(action: Action, scope: Partial<Grant> = {}): Grant {

@@ -1,0 +1,16 @@
+.profile-name {
+  margin: 0;
+  font-weight: 500;
+}
+.profile-email {
+  margin: 4px 0 0;
+  color: var(--ink3);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.profile-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 360px;
+}

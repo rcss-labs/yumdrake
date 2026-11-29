@@ -1,11 +1,14 @@
 package api
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"net/netip"
 	"strings"
 	"sync"
+
+	valkey "github.com/valkey-io/valkey-go"
 )
 
 // unknownSource is the one shared source key of a request whose address cannot
@@ -43,6 +46,33 @@ func loginFailureKey(prefix, email, source string) string {
 }
 
 func loginSourceKey(prefix, source string) string { return prefix + "login-ip:" + hashed(source) }
+
+// resetSourceKey counts the password-reset redeem requests of one source. It is
+// separate from the sign-in counters so guessing reset tokens can never lock
+// anybody out of signing in.
+func resetSourceKey(prefix, source string) string { return prefix + "reset-ip:" + hashed(source) }
+
+// ClearLoginFailureCounters deletes every failed sign-in counter of an email:
+// the one of each source (found by scanning) and the backstop across sources.
+func ClearLoginFailureCounters(ctx context.Context, client valkey.Client, prefix, email string) error {
+	pattern, backstop := LoginFailureKeys(prefix, email)
+	var cursor uint64
+	for {
+		entry, err := client.Do(ctx, client.B().Scan().Cursor(cursor).Match(pattern).Count(500).Build()).AsScanEntry()
+		if err != nil {
+			return err
+		}
+		if len(entry.Elements) > 0 {
+			if err := client.Do(ctx, client.B().Del().Key(entry.Elements...).Build()).Error(); err != nil {
+				return err
+			}
+		}
+		if cursor = entry.Cursor; cursor == 0 {
+			break
+		}
+	}
+	return client.Do(ctx, client.B().Del().Key(backstop).Build()).Error()
+}
 
 func escapeGlob(s string) string {
 	return strings.NewReplacer(`\`, `\\`, `*`, `\*`, `?`, `\?`, `[`, `\[`, `]`, `\]`).Replace(s)

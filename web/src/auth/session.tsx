@@ -4,12 +4,15 @@ import type { ReactNode } from 'react'
 import { Navigate, useLocation } from 'react-router-dom'
 import { ApiError, api, errorMessage, onUnauthorized } from '../api/client'
 import type { Me } from '../api/types'
+import { ResetPasswordPage } from './ResetPasswordPage'
 import { safeNext } from './next'
 import { endSession, meQueryKey } from './sessionCache'
 import { SignIn } from './SignIn'
 import './session.css'
 
 const SIGN_IN_PATH = '/sign-in'
+// Reached from an emailed or administrator-given link; it works with or without a session.
+const RESET_PASSWORD_PATH = '/reset-password'
 
 const MeContext = createContext<Me | null>(null)
 
@@ -43,6 +46,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => onUnauthorized(() => endSession(queryClient)), [queryClient])
 
+  if (location.pathname === RESET_PASSWORD_PATH) {
+    return <ResetPasswordPage />
+  }
   if (session.isPending) {
     return (
       <p className="session-note" role="status">

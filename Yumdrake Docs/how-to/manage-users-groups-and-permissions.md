@@ -47,6 +47,10 @@ docker compose exec -T orchestrator /yumdrake-orchestrator unlock --email admin@
 
 It prints `unlocked` and writes an `auth.unlock` entry to the audit log. See [Operations](../operations.md).
 
+### Reset a user's password
+
+Open **Admin, Users**, find the user and choose **Create reset link**. The link is shown once, with its expiry and a **Copy link** button. Send it to the person; it works once, for 24 hours. You cannot make a link for your own account, or for an SSO or service user. See [Change or reset a password](change-or-reset-a-password.md).
+
 ### A token for a service account
 
 A global admin signs in to the browser and, from the user's row, mints a token for a `service` user. The token is shown once. Pipelines use it as `YUMDRAKE_TOKEN`; see [Deploy from the CLI or a pipeline](deploy-from-the-cli-or-a-pipeline.md).

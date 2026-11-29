@@ -50,6 +50,16 @@ describe('the approvals count in the sidebar', () => {
   })
 })
 
+describe('the profile link in the sidebar', () => {
+  it('links the name and email block to the profile page', async () => {
+    renderApp(<App />, { me: adminMe })
+    const link = await screen.findByRole('link', { name: 'Your profile' })
+    expect(link).toHaveAttribute('href', '/profile')
+    expect(link).toHaveTextContent(adminMe.name)
+    expect(link).toHaveTextContent(adminMe.email)
+  })
+})
+
 describe('the Queue item in the sidebar', () => {
   it('sits right under Runs', async () => {
     renderApp(<App />, { me: viewerMe })

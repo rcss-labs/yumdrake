@@ -30,6 +30,7 @@ const grantee = (action: Action): Me => ({
   name: 'Gal Grantee',
   admin: false,
   grants: [{ action, label: '', environment: '', folder_id: 0 }],
+  source: 'local',
 })
 
 // Every route of the contract once, so a screen's test can rely on the mock server answering it.

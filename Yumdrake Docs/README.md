@@ -26,6 +26,7 @@ Yumdrake is a YAML-driven deployment tool for Amazon ECS. This folder is the ful
 | [Connect GitHub](how-to/connect-github.md) | Token or GitHub App, the inventory source and job files. |
 | [Set up SSO and group mappings](how-to/set-up-sso.md) | SAML sign-in and mapping identity-provider groups to Yumdrake groups. |
 | [Manage users, groups and permissions](how-to/manage-users-groups-and-permissions.md) | Local users, service accounts, groups and grants. |
+| [Change or reset a password](how-to/change-or-reset-a-password.md) | Change your own password, send a reset link, and break-glass reset from the command line. |
 | [Set up Slack notifications](how-to/set-up-slack-notifications.md) | A bot token and a channel per job. |
 | [Require approvals](how-to/require-approvals.md) | Make a label need a second person. |
 | [Freeze an environment](how-to/freeze-an-environment.md) | Stop deployments to a label or an environment for a while. |

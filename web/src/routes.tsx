@@ -8,6 +8,7 @@ import { JobsPage } from './features/jobs/JobsPage'
 import { QueuePage } from './features/queue/QueuePage'
 import { RunPage } from './features/runs/RunPage'
 import { RunsPage } from './features/runs/RunsPage'
+import { ProfilePage } from './features/profile/ProfilePage'
 import { ConfirmDevicePage } from './features/tokens/ConfirmDevicePage'
 import { TokensPage } from './features/tokens/TokensPage'
 import { ServicePage } from './features/service/ServicePage'
@@ -30,6 +31,7 @@ export function AppRoutes() {
       <Route path="/inventory" element={<InventoryPage />} />
       <Route path="/cli" element={<TokensPage />} />
       <Route path="/cli/confirm" element={<ConfirmDevicePage />} />
+      <Route path="/profile" element={<ProfilePage />} />
       <Route path="/admin/:section?" element={<AdminPage />} />
       <Route path="*" element={<NotFound />} />
     </Routes>

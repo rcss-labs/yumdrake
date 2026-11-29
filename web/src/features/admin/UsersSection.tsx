@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { errorMessage } from '../../api/client'
 import { useMe } from '../../auth/session'
-import type { AdminUser, UserSource } from '../../api/types'
+import type { AdminUser, PasswordResetLink, UserSource } from '../../api/types'
 import { Button, Card, Checkbox, DataTable, EmptyState, ErrorState, Field, Loading, Note, Select, StatusPill, Tag, TextInput, type DataColumn } from '../../ui'
 import { changeConflictMessage } from './messages'
-import { useCreateUser, useGroups, useUpdateUser, useUsers } from './usersQueries'
+import { useCreatePasswordReset, useCreateUser, useGroups, useUpdateUser, useUsers } from './usersQueries'
 import './users.css'
 
 const sourceWords: Record<UserSource, string> = {
@@ -14,6 +14,8 @@ const sourceWords: Record<UserSource, string> = {
 }
 
 const MIN_PASSWORD_LENGTH = 12
+
+type CopyState = 'idle' | 'copied' | 'failed'
 
 function formatLastSignIn(value: string | null) {
   if (value === null) {
@@ -47,9 +49,14 @@ export function UsersSection() {
 
 function UsersTable({ users, canCreate, onEditGroups }: { users: AdminUser[]; canCreate: boolean; onEditGroups: (id: number) => void }) {
   const [confirmingId, setConfirmingId] = useState<number | null>(null)
+  const me = useMe()
   const update = useUpdateUser()
+  const createReset = useCreatePasswordReset()
   const [failure, setFailure] = useState<{ id: number; message: string } | null>(null)
   const [sessionsLeft, setSessionsLeft] = useState<number | null>(null)
+  // The link lives only here: it is shown once and is never stored or cached.
+  const [resetFor, setResetFor] = useState<{ user: AdminUser; link: PasswordResetLink } | null>(null)
+  const [copy, setCopy] = useState<CopyState>('idle')
 
   const change = (user: AdminUser, disabled: boolean) => {
     setFailure(null)
@@ -69,6 +76,26 @@ function UsersTable({ users, canCreate, onEditGroups }: { users: AdminUser[]; ca
         },
       },
     )
+  }
+
+  const requestResetLink = (user: AdminUser) => {
+    setFailure(null)
+    setResetFor(null)
+    setCopy('idle')
+    createReset.mutate(user.id, {
+      onSuccess: (link) => setResetFor({ user, link }),
+      onError: (error) => setFailure({ id: user.id, message: errorMessage(error) }),
+      onSettled: () => createReset.reset(),
+    })
+  }
+
+  const copyLink = async (value: string) => {
+    try {
+      await navigator.clipboard.writeText(value)
+      setCopy('copied')
+    } catch {
+      setCopy('failed')
+    }
   }
 
   const columns: DataColumn<AdminUser>[] = [
@@ -101,6 +128,9 @@ function UsersTable({ users, canCreate, onEditGroups }: { users: AdminUser[]; ca
             user={user}
             confirming={confirmingId === user.id}
             busy={update.isPending && update.variables?.id === user.id}
+            canResetLink={user.source === 'local' && user.id !== me.id && !user.disabled}
+            resetting={createReset.isPending && createReset.variables === user.id}
+            onCreateResetLink={() => requestResetLink(user)}
             onEditGroups={() => onEditGroups(user.id)}
             onAskDisable={() => {
               setFailure(null)
@@ -124,20 +154,38 @@ function UsersTable({ users, canCreate, onEditGroups }: { users: AdminUser[]; ca
   ]
 
   return (
-    <Card flush>
-      <DataTable
-        label="Users"
-        columns={columns}
-        rows={users}
-        rowKey={(user) => user.id}
-        minWidth={880}
-        empty={
-          <EmptyState title="No users yet">
-            {canCreate && 'Add the first user with the form below. '}Single sign-on users appear after their first sign-in.
-          </EmptyState>
-        }
-      />
-    </Card>
+    <>
+      <Card flush>
+        <DataTable
+          label="Users"
+          columns={columns}
+          rows={users}
+          rowKey={(user) => user.id}
+          minWidth={880}
+          empty={
+            <EmptyState title="No users yet">
+              {canCreate && 'Add the first user with the form below. '}Single sign-on users appear after their first sign-in.
+            </EmptyState>
+          }
+        />
+      </Card>
+      {resetFor && (
+        <Card className="users-reset">
+          <p>
+            Reset link for {resetFor.user.name}. This is the only time it is shown. It expires{' '}
+            {new Date(resetFor.link.expires_at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}.
+          </p>
+          <div className="users-reset-row">
+            <code className="mono users-reset-value" data-testid="reset-link-value">
+              {resetFor.link.link}
+            </code>
+            <Button onClick={() => void copyLink(resetFor.link.link)}>Copy link</Button>
+          </div>
+          {copy === 'copied' && <span className="users-muted">Copied</span>}
+          {copy === 'failed' && <span className="users-muted">Could not copy. Select the value and copy it by hand.</span>}
+        </Card>
+      )}
+    </>
   )
 }
 
@@ -145,6 +193,9 @@ interface RowActionsProps {
   user: AdminUser
   confirming: boolean
   busy: boolean
+  canResetLink: boolean
+  resetting: boolean
+  onCreateResetLink: () => void
   onEditGroups: () => void
   onAskDisable: () => void
   onCancel: () => void
@@ -152,7 +203,19 @@ interface RowActionsProps {
   onEnable: () => void
 }
 
-function RowActions({ user, confirming, busy, onEditGroups, onAskDisable, onCancel, onDisable, onEnable }: RowActionsProps) {
+function RowActions({
+  user,
+  confirming,
+  busy,
+  canResetLink,
+  resetting,
+  onCreateResetLink,
+  onEditGroups,
+  onAskDisable,
+  onCancel,
+  onDisable,
+  onEnable,
+}: RowActionsProps) {
   const container = useRef<HTMLDivElement>(null)
   const wasConfirming = useRef(false)
 
@@ -184,6 +247,11 @@ function RowActions({ user, confirming, busy, onEditGroups, onAskDisable, onCanc
       <Button size="sm" aria-label={`Edit groups of ${user.name}`} onClick={onEditGroups}>
         Edit groups
       </Button>
+      {canResetLink && (
+        <Button size="sm" loading={resetting} aria-label={`Create reset link for ${user.name}`} onClick={onCreateResetLink}>
+          Create reset link
+        </Button>
+      )}
       {user.disabled ? (
         <Button size="sm" loading={busy} aria-label={`Enable ${user.name}`} onClick={onEnable}>
           Enable
