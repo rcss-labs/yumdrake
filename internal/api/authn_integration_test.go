@@ -317,9 +317,10 @@ func TestTokenCheckDatabaseFailureIs503Not401(t *testing.T) {
 // decision, or wired to the wrong action, shows up here.
 // adminOnlyRoutes need Admin on top of their action.
 var adminOnlyRoutes = map[string]bool{
-	"PUT /api/v1/admin/sso":                true,
-	"POST /api/v1/admin/users/{id}/tokens": true,
-	"PATCH /api/v1/jobs/{id}":              true, // moving a job
+	"PUT /api/v1/admin/sso":                        true,
+	"POST /api/v1/admin/users/{id}/tokens":         true,
+	"POST /api/v1/admin/users/{id}/password-reset": true, // session only: a token gets 403
+	"PATCH /api/v1/jobs/{id}":                      true, // moving a job
 }
 
 // sessionOnlyRoutes answer 403 to any request made with a token.
@@ -366,6 +367,7 @@ func TestEveryRouteEnforcesItsAction(t *testing.T) {
 		"GET /api/v1/admin/users":                      auth.ManageAccess,
 		"POST /api/v1/admin/users":                     auth.ManageAccess,
 		"POST /api/v1/admin/users/{id}/tokens":         auth.ManageAccess,
+		"POST /api/v1/admin/users/{id}/password-reset": auth.ManageAccess,
 		"PATCH /api/v1/admin/users/{id}":               auth.ManageAccess,
 		"GET /api/v1/admin/groups":                     auth.ManageAccess,
 		"POST /api/v1/admin/groups":                    auth.ManageAccess,

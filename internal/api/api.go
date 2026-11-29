@@ -270,6 +270,10 @@ func New(deps Deps) http.Handler {
 	// Sign-in is the one route that is open to everyone; it carries no session
 	// cookie to check, so it has its own origin check (login CSRF).
 	root.HandleFunc("POST /api/v1/auth/login", s.login)
+	// Redeeming a password reset link is open too: the person has no password
+	// to sign in with. The link is the credential; the handler has its own
+	// origin check and its own per-source limit.
+	root.HandleFunc("POST /api/v1/auth/password-reset", s.redeemPasswordReset)
 	// Single sign-on. These are open to everyone by nature: the identity
 	// provider's browser post carries no session of ours, so /saml/acs is exempt
 	// from the same-origin check (and only from that); it is protected by the

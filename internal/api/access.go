@@ -937,6 +937,7 @@ func (s *server) accessRoutes() []routeDef {
 		{"POST /api/v1/admin/users", auth.ManageAccess, s.createUser},
 		{"PATCH /api/v1/admin/users/{id}", auth.ManageAccess, s.updateUser},
 		{"POST /api/v1/admin/users/{id}/tokens", auth.ManageAccess, s.createServiceToken},
+		{"POST /api/v1/admin/users/{id}/password-reset", auth.ManageAccess, s.createPasswordReset},
 		{"GET /api/v1/admin/groups", auth.ManageAccess, s.listGroups},
 		{"POST /api/v1/admin/groups", auth.ManageAccess, s.createGroup},
 		{"PATCH /api/v1/admin/groups/{id}", auth.ManageAccess, s.updateGroup},
