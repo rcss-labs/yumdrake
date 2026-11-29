@@ -120,7 +120,7 @@ test('a deployment is planned, fails in one service, is re-run, restored, and a 
   await expect(strip.locator('[data-status="succeeded"]')).toHaveCount(2, rollout)
 
   // The run ends partly succeeded and says which service failed and why.
-  await expect(runTitle(page).getByText('Partly succeeded')).toBeVisible(rollout)
+  await expect(runTitle(page).getByText('Failed')).toBeVisible(rollout)
   expect(await page.evaluate(() => (window as unknown as { __noReload?: boolean }).__noReload), 'the page was reloaded').toBe(true)
   const failed = page.getByRole('region', { name: 'What failed' })
   await expect(failed).toContainText('api')
@@ -143,7 +143,7 @@ test('a deployment is planned, fails in one service, is re-run, restored, and a 
     timeout: 180_000,
   })
   await page.goto(firstRunUrl)
-  await expect(runTitle(page).getByText('Partly succeeded')).toBeVisible()
+  await expect(runTitle(page).getByText('Failed')).toBeVisible()
   await page.getByRole('button', { name: 'Re-run failed' }).click()
   await expect(page).not.toHaveURL(firstRunUrl)
   await expect(page).toHaveURL(/\/runs\/\d+$/)

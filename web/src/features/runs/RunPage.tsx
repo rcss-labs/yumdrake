@@ -79,6 +79,7 @@ function stateSentence(run: RunDetail): ReactNode {
     case 'succeeded':
       return `All ${plural(total, 'service')} updated`
     case 'partially_succeeded':
+      return `Failed, ${updated} of ${plural(total, 'service')} updated`
     case 'failed':
       return `${updated} of ${plural(total, 'service')} updated`
     case 'cancelled': {

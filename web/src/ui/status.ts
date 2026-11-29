@@ -39,7 +39,8 @@ export const runStatusLabels: Record<RunStatus, string> = {
   cancelling: 'Cancelling',
   needs_reconciliation: 'Needs reconciliation',
   succeeded: 'Succeeded',
-  partially_succeeded: 'Partly succeeded',
+  // The server keeps the distinction (restore and re-run need it); a person sees a run that partly worked as failed.
+  partially_succeeded: 'Failed',
   failed: 'Failed',
   cancelled: 'Cancelled',
   rejected: 'Rejected',

@@ -30,7 +30,7 @@ The demo has three environments (`dev` and `qa` in one AWS account, `prod` in an
 2. Choose an environment such as `dev`, pick version 1.4.2 in the version picker, and select **Run**.
 3. The run starts by itself. Read the plan on the run page: the version change of each service, the config changes (key names only) and the checks.
 
-To see a failure, use **Choose services** and set `api` to 1.4.3. The run ends partly succeeded, "What failed" names the `api` and its exit code, and **Restore** puts the other services back.
+To see a failure, use **Choose services** and set `api` to 1.4.3. The run ends **Failed** (the page says how many services were updated), "What failed" names the `api` and its exit code, and **Restore** puts the other services back.
 
 ### The same thing from the command line
 

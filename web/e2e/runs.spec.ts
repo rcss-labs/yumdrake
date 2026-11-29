@@ -98,7 +98,7 @@ test('a run with a failing service is planned, started, watched and read, and a 
   await expect(tree.getByRole('button', { name: /backend-api/ }).first()).toBeVisible()
   await shots(page, 'run-running')
 
-  await expect(page.getByRole('heading', { name: /^Run #\d+/ }).getByText('Partly succeeded')).toBeVisible({ timeout: 90_000 })
+  await expect(page.getByRole('heading', { name: /^Run #\d+/ }).getByText('Failed')).toBeVisible({ timeout: 90_000 })
   const failed = page.getByRole('region', { name: 'What failed' })
   await expect(failed).toContainText('backend-api')
   await expect(failed).toContainText('the new tasks did not become healthy')
@@ -145,7 +145,7 @@ test('a run with a failing service is planned, started, watched and read, and a 
   const runNumber = (url: string) => url.split('/').pop() ?? ''
   await expect(runsTable.getByRole('link', { name: `#${runNumber(failingRunUrl)}` })).toBeVisible()
   await expect(runsTable.getByRole('link', { name: `#${runNumber(slowRunUrl)}` })).toBeVisible()
-  await expect(runsTable).toContainText('Partly succeeded')
+  await expect(runsTable).toContainText('Failed')
   await expect(runsTable).toContainText('Cancelled')
   await shots(page, 'runs-list')
 

@@ -43,7 +43,7 @@ The run page updates live. It shows:
 - the console with the log, which you can filter by step, service and level, search, and download (needs `view_logs`);
 - on a failure, **What failed** with the service, the step and the reason.
 
-When the run ends, the buttons change with its state: **Re-run failed** for a run that failed or only partly succeeded, **Restore** to put the services back (see [Restore a previous version](restore-a-previous-version.md)), **Run again** for a run that was rejected, expired or invalidated.
+When the run ends, the buttons change with its state: **Re-run failed** for a run that failed (a run that updated only some services also shows as **Failed**, with "Failed, 2 of 3 updated" on the run page), **Restore** to put the services back (see [Restore a previous version](restore-a-previous-version.md)), **Run again** for a run that was rejected, expired or invalidated.
 
 If a leg ends **unknown**, the run waits for a person. See [Handle a failed or unknown run](handle-a-failed-or-unknown-run.md).
 

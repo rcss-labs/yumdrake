@@ -9,7 +9,7 @@ const lead = () => screen.findByTestId('run-lead')
 describe('the run page header', () => {
   it('shows the crumbs, the title with its status and the facts row', async () => {
     renderRun(runIds.partiallySucceeded)
-    expect(await screen.findByRole('heading', { level: 1, name: /Run #105/ })).toHaveTextContent('Partly succeeded')
+    expect(await screen.findByRole('heading', { level: 1, name: /Run #105/ })).toHaveTextContent('Failed')
     const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' })
     expect(within(crumbs).getByRole('link', { name: 'Jobs' })).toHaveAttribute('href', '/jobs')
     const facts = screen.getByText('Environment').closest('dl') as HTMLElement
@@ -25,7 +25,7 @@ describe('the run page header', () => {
     const failedService = run.legs.find((leg) => leg.state === 'failed')?.service
     run.legs = run.legs.filter((leg) => leg.service === failedService)
     renderRun(runIds.partiallySucceeded)
-    expect(await lead()).toHaveTextContent(/^0 of 1 service updated$/)
+    expect(await lead()).toHaveTextContent(/^Failed, 0 of 1 service updated$/)
     const facts = screen.getByText('Environment').closest('dl') as HTMLElement
     expect(within(facts).getByText('1 service, 0 updated')).toBeInTheDocument()
   })
@@ -90,7 +90,8 @@ describe('the sentence that says where the run stands', () => {
 
   it('partially succeeded', async () => {
     renderRun(runIds.partiallySucceeded)
-    expect(await lead()).toHaveTextContent('1 of 2 services updated')
+    expect(await lead()).toHaveTextContent('Failed, 1 of 2 services updated')
+    expect(document.body).not.toHaveTextContent(/partly succeeded/i)
   })
 
   it('cancelled with the engine default reason says no more than the state, plus how much was updated', async () => {

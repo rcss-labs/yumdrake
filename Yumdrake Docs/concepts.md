@@ -34,7 +34,7 @@ A run is one job executed in one environment. Its state tells you where it is:
 | `cancelling` | A cancel was requested and legs in flight are stopping. |
 | `needs_reconciliation` | At least one leg ended `unknown`. Locks stay held until a person acts. |
 | `succeeded` | Every step succeeded. |
-| `partially_succeeded` | Some services were updated and some were not. |
+| `partially_succeeded` | Some services were updated and some were not. The web application shows it as **Failed**, with the count of updated services ("Failed, 2 of 3 updated"); the API and CLI keep the separate state. |
 | `failed` | The run failed. |
 | `cancelled` | Cancelled by a person. |
 | `rejected` | An approver rejected the plan. |
