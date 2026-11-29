@@ -106,6 +106,13 @@ test('the overview, versions, service, queue and health screens tell the truth a
   }
   await shots(page, 'overview')
 
+  // The Jobs page fits the window too.
+  await page.goto(`${baseURL}/jobs`)
+  await expect(page.getByRole('heading', { name: 'Jobs', level: 1 })).toBeVisible()
+  await expect
+    .poll(() => page.evaluate(() => (document.scrollingElement?.scrollHeight ?? 0) <= window.innerHeight + 1))
+    .toBe(true)
+
   // ---- Versions: the stubbed matrix, a search and "Only differences" ----
   await page.goto(`${baseURL}/versions`)
   await expect(page.getByRole('heading', { name: 'Versions', level: 1 })).toBeVisible()

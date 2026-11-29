@@ -7,15 +7,18 @@ import { adminMe, delayNext, failNext, jobManagerMe, mockState, requests, server
 import { renderApp } from '../../test/render'
 import { JobsPage } from './JobsPage'
 
-function renderJobs(me = adminMe) {
+function renderJobs(me = adminMe, route = '/jobs') {
   return renderApp(
     <Routes>
       <Route path="/jobs" element={<JobsPage />} />
       <Route path="/jobs/:id" element={<p>Job page opened</p>} />
     </Routes>,
-    { route: '/jobs', me },
+    { route, me },
   )
 }
+
+const tile = (name: string) => screen.getByRole('button', { name: new RegExp(`^${name}\\b`) })
+const headline = () => screen.getByRole('heading', { level: 2, name: /^Jobs/ })
 
 // A folder's heading row is the one whose single cell spans the table.
 const groupRows = () => screen.queryAllByRole('row').filter((row) => row.querySelector('td[colspan]'))
@@ -143,16 +146,46 @@ describe('JobsPage', () => {
     expect(screen.getByText(/Clear the search/)).toBeInTheDocument()
   })
 
-  it('shows one group when a folder is picked in the filter', async () => {
-    const user = userEvent.setup()
+  it('shows a big tile per folder with its name and job count', async () => {
     renderJobs()
     await screen.findByRole('link', { name: 'Portal services' })
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Folder' }), 'Portal')
+    expect(tile('Backend')).toHaveTextContent('2 jobs')
+    expect(tile('Portal')).toHaveTextContent('1 job')
+    expect(tile('Releases')).toHaveTextContent('1 job')
+    expect(screen.queryByRole('combobox', { name: 'Folder' })).not.toBeInTheDocument()
+    expect(headline()).toHaveTextContent(/^Jobs$/)
+  })
+
+  it('opens a folder from its tile: the address, the table and the headline follow', async () => {
+    const user = userEvent.setup()
+    const { location } = renderJobs()
+    await screen.findByRole('link', { name: 'Portal services' })
+    await user.click(tile('Portal'))
+    expect(location().search).toBe('?folder=2')
+    expect(tile('Portal')).toHaveAttribute('aria-current', 'true')
+    expect(headline()).toHaveTextContent('Jobs / Portal')
     expect(screen.getByRole('link', { name: 'Portal services' })).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Billing service only' })).not.toBeInTheDocument()
-    expect(groupRows()).toHaveLength(1)
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Folder' }), 'All folders')
+    expect(groupRows()).toHaveLength(0)
+  })
+
+  it('goes back to all jobs from the Jobs link in the headline', async () => {
+    const user = userEvent.setup()
+    const { location } = renderJobs(adminMe, '/jobs?folder=2')
+    await screen.findByRole('link', { name: 'Portal services' })
+    await user.click(within(headline()).getByRole('link', { name: 'Jobs' }))
+    expect(location().search).toBe('')
     expect(screen.getByRole('link', { name: 'Billing service only' })).toBeInTheDocument()
+    expect(groupRows()).toHaveLength(3)
+  })
+
+  it('searches within the open folder', async () => {
+    const user = userEvent.setup()
+    renderJobs(adminMe, '/jobs?folder=1')
+    await screen.findByRole('link', { name: 'Billing service only' })
+    await user.type(screen.getByRole('searchbox', { name: 'Find a job' }), 'portal')
+    expect(screen.getByText('No job matches your search')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Portal services' })).not.toBeInTheDocument()
   })
 
   it('says an empty folder has no jobs yet', async () => {
@@ -161,8 +194,17 @@ describe('JobsPage', () => {
     renderJobs()
     await screen.findByRole('link', { name: 'Portal services' })
     expect(screen.getByText('No jobs in this folder yet')).toBeInTheDocument()
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Folder' }), 'Releases')
+    await user.click(tile('Releases'))
     expect(screen.getByText('No jobs in this folder yet')).toBeInTheDocument()
+    expect(screen.queryByText('No job matches your search')).not.toBeInTheDocument()
+  })
+
+  it('offers the open folder as the default for a new job', async () => {
+    const user = userEvent.setup()
+    renderJobs(adminMe, '/jobs?folder=2')
+    await screen.findByRole('link', { name: 'Portal services' })
+    await user.click(screen.getByRole('button', { name: 'Add job' }))
+    expect(screen.getByRole('combobox', { name: 'Folder for the new job' })).toHaveDisplayValue('Portal')
   })
 
   it('shows no buttons and no folder selects, and requests nothing it may not, without manage_jobs', async () => {
@@ -244,7 +286,7 @@ describe('JobsPage', () => {
     await user.click(screen.getByRole('button', { name: 'New folder' }))
     await user.type(screen.getByRole('textbox', { name: 'Folder name' }), 'Search')
     await user.click(screen.getByRole('button', { name: 'Create folder' }))
-    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Folder' })).toHaveDisplayValue('Search'))
+    await waitFor(() => expect(tile('Search')).toHaveAttribute('aria-current', 'true'))
     expect(screen.getByText('No jobs in this folder yet')).toBeInTheDocument()
     expect(screen.queryByRole('textbox', { name: 'Folder name' })).not.toBeInTheDocument()
     expect(mockState().folders.map((folder) => folder.name)).toContain('Search')
