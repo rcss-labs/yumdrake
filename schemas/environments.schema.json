@@ -27,8 +27,13 @@
             "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
           },
           "label": {
-            "description": "Deployment label of the environment.",
-            "enum": ["dev", "preprod", "prod"]
+            "type": "string",
+            "description": "A label you choose, such as dev, preprod or prod: lowercase letters, digits and hyphens, starting with a letter, at most 32 characters.",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$"
+          },
+          "config_fallback": {
+            "type": "boolean",
+            "description": "Read the dev config branch when the version has no branch of its own. Default true for the dev label, false otherwise."
           },
           "aws_account": {
             "type": "string",

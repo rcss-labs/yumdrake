@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"fmt"
+
+	"github.com/rcss-labs/yumdrake/internal/spec"
 )
 
 // Grant gives a group an action, optionally limited to a label, an environment
@@ -28,14 +30,12 @@ var unscopedActions = map[string]bool{
 	"manage_jobs": true, "manage_connections": true, "manage_access": true, "view_audit": true,
 }
 
-var grantLabels = map[string]bool{"": true, "dev": true, "preprod": true, "prod": true}
-
 func validateGrant(g Grant) error {
 	switch {
 	case !grantActions[g.Action]:
 		return fmt.Errorf("%w: action %q cannot be granted", ErrInvalid, g.Action)
-	case !grantLabels[g.Label]:
-		return fmt.Errorf("%w: unknown label %q", ErrInvalid, g.Label)
+	case g.Label != "" && !spec.ValidLabel(g.Label):
+		return fmt.Errorf("%w: label %q is invalid: %s", ErrInvalid, g.Label, spec.LabelRule)
 	case g.Label != "" && g.Environment != "":
 		return fmt.Errorf("%w: a grant has a label or an environment, not both", ErrInvalid)
 	case g.FolderID < 0:

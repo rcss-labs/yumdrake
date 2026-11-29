@@ -19,7 +19,7 @@ You need `manage_access`. Some changes need a global admin, as explained below.
 | `manage_access` | Users, groups, grants, mappings, freezes, releasing locks. |
 | `view_audit` | Read the audit log. |
 
-`run`, `cancel`, `approve`, `restore` and `view_logs` can be limited. A grant can name **one label** (`dev`, `preprod` or `prod`) or **one environment**, not both, and optionally one **folder**. A scope that is left empty matches everything. `manage_jobs`, `manage_connections`, `manage_access` and `view_audit` cannot be limited.
+`run`, `cancel`, `approve`, `restore` and `view_logs` can be limited. A grant can name **one label** (any valid label, such as `dev`, `preprod` or `prod`; a label no environment uses yet is allowed) or **one environment**, not both, and optionally one **folder**. A scope that is left empty matches everything. `manage_jobs`, `manage_connections`, `manage_access` and `view_audit` cannot be limited.
 
 A group marked **admin** has every action.
 

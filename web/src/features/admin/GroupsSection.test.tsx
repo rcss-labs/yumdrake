@@ -20,6 +20,12 @@ async function openGroups(me = accessManagerMe) {
 
 const group = (name: string) => screen.getByRole('region', { name })
 
+/** The values the label input suggests: the options of the datalist its `list` attribute names. */
+function labelChoices(input: HTMLElement): string[] {
+  const list = document.getElementById(input.getAttribute('list') ?? '')
+  return Array.from(list?.querySelectorAll('option') ?? []).map((option) => option.value)
+}
+
 async function startGrant(user: ReturnType<typeof userEvent.setup>, groupName: string, actionLabel: string) {
   const form = within(group(groupName)).getByRole('form', { name: `Add grant to ${groupName}` })
   await user.selectOptions(within(form).getByLabelText('Action'), actionLabel)
@@ -139,15 +145,9 @@ describe('the groups and permissions section', () => {
     const user = userEvent.setup()
     await openGroups()
     const form = await startGrant(user, 'QA', 'Restore versions')
-    expect(within(within(form).getByLabelText('Label')).getAllByRole('option').map((o) => o.textContent)).toEqual([
-      'Any label',
-      'dev',
-      'preprod',
-      'prod',
-    ])
     expect(within(within(form).getByLabelText('Environment')).getByRole('option', { name: 'hetzner-01' })).toBeInTheDocument()
     expect(within(within(form).getByLabelText('Folder')).getByRole('option', { name: 'Releases' })).toBeInTheDocument()
-    await user.selectOptions(within(form).getByLabelText('Label'), 'prod')
+    await user.type(within(form).getByLabelText('Label'), 'prod')
     await user.selectOptions(within(form).getByLabelText('Folder'), 'Releases')
     await user.click(within(form).getByRole('button', { name: 'Add grant' }))
     const row = await within(group('QA')).findByRole('row', { name: /Restore versions/ })
@@ -155,6 +155,32 @@ describe('the groups and permissions section', () => {
     expect(row).toHaveTextContent('Releases')
     const post = requests.find((r) => r.method === 'POST' && r.path === '/api/v1/admin/grants')
     expect(post?.body).toEqual({ group_id: 2, action: 'restore', label: 'prod', folder_id: 3 })
+  })
+
+  it('offers the inventory labels and accepts a new valid one', async () => {
+    const user = userEvent.setup()
+    await openGroups()
+    const form = await startGrant(user, 'QA', 'Run jobs')
+    const label = within(form).getByLabelText('Label')
+    expect(label).toHaveAttribute('placeholder', 'Any label')
+    await waitFor(() => expect(labelChoices(label)).toEqual(['dev', 'preprod', 'prod']))
+    await user.type(label, 'staging-eu')
+    await user.click(within(form).getByRole('button', { name: 'Add grant' }))
+    await waitFor(() => expect(requests.some((r) => r.method === 'POST' && r.path === '/api/v1/admin/grants')).toBe(true))
+    const post = requests.find((r) => r.method === 'POST' && r.path === '/api/v1/admin/grants')
+    expect(post?.body).toEqual({ group_id: 2, action: 'run', label: 'staging-eu' })
+  })
+
+  it('shows the label format message and does not submit an invalid label', async () => {
+    const user = userEvent.setup()
+    await openGroups()
+    const form = await startGrant(user, 'QA', 'Run jobs')
+    await user.type(within(form).getByLabelText('Label'), 'Bad Label')
+    expect(within(form).getByRole('alert')).toHaveTextContent(
+      'A label is lowercase letters, digits and hyphens, starting with a letter, at most 32 characters',
+    )
+    await user.click(within(form).getByRole('button', { name: 'Add grant' }))
+    expect(requests.some((r) => r.method === 'POST' && r.path === '/api/v1/admin/grants')).toBe(false)
   })
 
   it('adds an environment-scoped grant', async () => {
@@ -181,7 +207,7 @@ describe('the groups and permissions section', () => {
     await user.selectOptions(environment, 'Any environment')
     expect(label).toBeEnabled()
 
-    await user.selectOptions(label, 'dev')
+    await user.type(label, 'dev')
     expect(environment).toBeDisabled()
     await user.click(within(form).getByRole('button', { name: 'Add grant' }))
     await waitFor(() => expect(requests.some((r) => r.method === 'POST' && r.path === '/api/v1/admin/grants')).toBe(true))
@@ -197,7 +223,7 @@ describe('the groups and permissions section', () => {
     await openGroups()
     // Pick a scoped action first so a leftover scope would be visible.
     const form = await startGrant(user, 'QA', 'Run jobs')
-    await user.selectOptions(within(form).getByLabelText('Label'), 'dev')
+    await user.type(within(form).getByLabelText('Label'), 'dev')
     await user.selectOptions(within(form).getByLabelText('Action'), label)
     expect(within(form).queryByLabelText('Label')).not.toBeInTheDocument()
     expect(within(form).queryByLabelText('Environment')).not.toBeInTheDocument()

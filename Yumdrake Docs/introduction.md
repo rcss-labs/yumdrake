@@ -23,7 +23,7 @@ Yumdrake has four parts:
 
 | Term | Meaning |
 | --- | --- |
-| Environment | A place you deploy to, such as `prod-01`. It has a name, a label (`dev`, `preprod` or `prod`) and an AWS account. |
+| Environment | A place you deploy to, such as `prod-01`. It has a name, a label (such as `dev`, `preprod` or `prod`) and an AWS account. |
 | Service | One thing you deploy. A service file says, for each environment it exists in, which ECS service and ECR repository to use and which config files go with it. |
 | Job | A saved recipe: which services, in which groups, which steps in which order, and which labels need approval. |
 | Folder | A way to group jobs. Permissions can be limited to a folder. |

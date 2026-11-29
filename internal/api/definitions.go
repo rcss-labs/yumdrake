@@ -43,6 +43,8 @@ type environmentSummary struct {
 	Name       string `json:"name"`
 	Label      string `json:"label"`
 	AWSAccount string `json:"aws_account"`
+	// ConfigFallback is the effective setting, the label default applied.
+	ConfigFallback bool `json:"config_fallback"`
 }
 
 type serviceSummary struct {
@@ -81,7 +83,8 @@ func (s *server) inventoryView(ctx context.Context) (inventoryResponse, spec.Inv
 	out.Commit, out.ActivatedAt = snapshot.Commit, &snapshot.ActivatedAt
 	for _, environment := range inventory.Environments {
 		out.Environments = append(out.Environments, environmentSummary{
-			Name: environment.Name, Label: environment.Label, AWSAccount: environment.AWSAccount})
+			Name: environment.Name, Label: environment.Label, AWSAccount: environment.AWSAccount,
+			ConfigFallback: environment.UsesConfigFallback()})
 	}
 	for _, name := range inventory.ServiceNames() {
 		summary := serviceSummary{Name: name, Environments: []string{}}

@@ -7,7 +7,7 @@ You need `manage_access` to create or lift a freeze. Everyone can see freezes.
 ## Create a freeze
 
 1. Open **Admin, Freezes**.
-2. Under **Freeze deployments**, choose what to freeze: **A label** (`dev`, `preprod` or `prod`) or **An environment**. Exactly one of the two.
+2. Under **Freeze deployments**, choose what to freeze: **A label** (any label you use, such as `dev`, `preprod` or `prod`) or **An environment**. Exactly one of the two.
 3. Enter a **reason**. It is shown to everyone who tries to deploy while the freeze lasts. Up to 300 characters.
 4. Choose when it **ends**. It must be in the future and at most 30 days away.
 5. Save.

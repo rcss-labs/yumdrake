@@ -4,9 +4,9 @@ This page explains how Yumdrake behaves. The words are defined in the [Introduct
 
 ## Environments and labels
 
-Every environment has a name, an AWS account and one **label**: `dev`, `preprod` or `prod`. The label is what rules attach to. A job lists the labels it may run in, a job can require approval for some labels, permissions can be limited to a label, and a [freeze](how-to/freeze-an-environment.md) can cover a label.
+Every environment has a name, an AWS account and one **label**, such as `dev`, `preprod` or `prod`. The label is what rules attach to. A job lists the labels it may run in, a job can require approval for some labels, permissions can be limited to a label, and a [freeze](how-to/freeze-an-environment.md) can cover a label.
 
-Environments come from `environments.yaml` in your inventory repository. There are no other labels.
+Environments come from `environments.yaml` in your inventory repository. A label is free-form: you choose it, and it must be lowercase letters, digits and hyphens, starting with a letter, at most 32 characters.
 
 ## Services per environment
 
@@ -72,7 +72,7 @@ The plan has an ID. When someone approves or starts it, they act on that exact p
 
 Env files come from GitHub, named `<owner>/<repo>/<path>`. Yumdrake reads them from the branch named after the version, with a leading `v` added if it is missing: version `1.4.2` reads branch `v1.4.2`.
 
-If that branch does not exist, an environment labelled `dev` falls back to the branch `dev`, and the plan marks the file with a fallback warning. Any other label does not fall back: the plan fails its check and the run cannot start. TOML files are read from S3, from the current object version at planning time.
+If that branch does not exist, an environment with `config_fallback` on (the default for label `dev`) falls back to the branch `dev`, and the plan marks the file with a fallback warning. An environment with `config_fallback` off does not fall back: the plan fails its check and the run cannot start. TOML files are read from S3, from the current object version at planning time.
 
 ## Config copies
 

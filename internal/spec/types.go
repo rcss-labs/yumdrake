@@ -57,7 +57,20 @@ type Environment struct {
 	Name       string `json:"name"`
 	Label      string `json:"label"`
 	AWSAccount string `json:"aws_account"`
-	Line       int    `json:"line"`
+	// ConfigFallback is nil when the inventory omits it; inventory snapshots
+	// written before the field existed also decode to nil.
+	ConfigFallback *bool `json:"config_fallback,omitempty"`
+	Line           int   `json:"line"`
+}
+
+// UsesConfigFallback says whether a run may read the dev config branch when
+// the version has no branch of its own. Unset, it is on for the "dev" label
+// only, which is how every environment behaved before the field existed.
+func (e Environment) UsesConfigFallback() bool {
+	if e.ConfigFallback == nil {
+		return e.Label == "dev"
+	}
+	return *e.ConfigFallback
 }
 
 type EnvFile struct {

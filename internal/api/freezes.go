@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/rcss-labs/yumdrake/internal/audit"
 	"github.com/rcss-labs/yumdrake/internal/auth"
+	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/store"
 )
 
@@ -174,8 +176,8 @@ func validateFreeze(req createFreezeRequest, now time.Time) string {
 		return "give exactly one of label and environment"
 	case req.Environment != "" && !environmentPattern.MatchString(req.Environment):
 		return "environment must be an environment name: lower case letters, digits and hyphens, at most 63 characters"
-	case req.Label != "" && (req.Label != strings.TrimSpace(req.Label) || utf8.RuneCountInString(req.Label) > 63):
-		return "label must have no surrounding spaces and be at most 63 characters"
+	case req.Label != "" && !spec.ValidLabel(req.Label):
+		return fmt.Sprintf("label %q is invalid: %s", req.Label, spec.LabelRule)
 	case req.ExpiresAt == nil:
 		return "expires_at is required"
 	case !req.ExpiresAt.After(now):

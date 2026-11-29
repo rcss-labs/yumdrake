@@ -12,9 +12,9 @@ const path = '/api/v1/versions/running'
 
 // Two dev environments and one prod, so "same label" comparisons have something to compare.
 const environments = [
-  { name: 'hetzner-01', label: 'dev', aws_account: '111111111111' },
-  { name: 'hetzner-02', label: 'dev', aws_account: '111111111111' },
-  { name: 'prod-01', label: 'prod', aws_account: '333333333333' },
+  { name: 'hetzner-01', label: 'dev', aws_account: '111111111111', config_fallback: true },
+  { name: 'hetzner-02', label: 'dev', aws_account: '111111111111', config_fallback: true },
+  { name: 'prod-01', label: 'prod', aws_account: '333333333333', config_fallback: false },
 ]
 
 const matrix: RunningMatrix = {

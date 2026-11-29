@@ -508,6 +508,18 @@ func TestSetInventorySourceSyncsAndInventoryIsServed(t *testing.T) {
 	if envs, _ := inv["environments"].([]any); len(envs) != 5 {
 		t.Errorf("environments = %v, want 5", inv["environments"])
 	}
+	var sawDev, sawOther bool
+	for _, entry := range inv["environments"].([]any) {
+		env := entry.(map[string]any)
+		isDev := env["label"] == "dev"
+		sawDev, sawOther = sawDev || isDev, sawOther || !isDev
+		if env["config_fallback"] != isDev {
+			t.Errorf("environment %v: config_fallback = %v, want %v (on for dev only)", env["name"], env["config_fallback"], isDev)
+		}
+	}
+	if !sawDev || !sawOther {
+		t.Errorf("the fixture needs a dev and a non-dev environment (dev %v, other %v)", sawDev, sawOther)
+	}
 	services, _ := inv["services"].([]any)
 	if len(services) != 2 {
 		t.Fatalf("services = %v, want 2", inv["services"])

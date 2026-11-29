@@ -61,7 +61,8 @@ environments:
 | --- | --- | --- | --- |
 | `environments` | list | Yes | At least one item. Names must be unique. |
 | `environments[].name` | string | Yes | A name. |
-| `environments[].label` | string | Yes | `dev`, `preprod` or `prod`. |
+| `environments[].label` | string | Yes | A label you choose, such as `dev`, `preprod` or `prod`: lowercase letters, digits and hyphens, starting with a letter, at most 32 characters. |
+| `environments[].config_fallback` | boolean | No | When `true` and a version has no env-file branch of its own (`v<version>`), the environment reads the `dev` branch. When `false`, the run fails instead. Omitted: `true` for label `dev`, `false` otherwise. |
 | `environments[].aws_account` | string | Yes | Exactly 12 digits, **written in quotes**. An unquoted number is an error, because YAML would drop leading zeros. |
 
 ## Service files
@@ -197,7 +198,7 @@ steps:
 | --- | --- | --- | --- |
 | `job` | string | Yes | The job id: a name. This is what `yumdrake run <job>` takes. |
 | `title` | string | Yes | Shown in the web application. Not empty. |
-| `environment.labels` | list | Yes | At least one of `dev`, `preprod`, `prod`, each once. Environments with other labels are not offered. |
+| `environment.labels` | list | Yes | At least one label, each once. Any valid label (see `environments[].label`). Only environments with one of these labels are offered. A label no environment uses yet matches nothing. |
 | `groups` | mapping | Yes | At least one group. The key is the group id (a name). |
 | `groups.<id>.label` | string | No | A display name. |
 | `groups.<id>.services` | list | Yes | At least one service name. Each service must exist in the inventory, appear in only one group of the job and only once, and the group needs at least one service in an environment the job's labels allow. |

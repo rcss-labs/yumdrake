@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useId, useState, type FormEvent } from 'react'
 import { errorMessage } from '../../api/client'
 import { ApiError } from '../../api/error'
 import type { Action, AdminGrant, AdminGroup, CreateGrantRequest, IdpMapping } from '../../api/types'
@@ -16,6 +16,7 @@ import {
   useRemoveMapping,
   useSetGroupAdmin,
 } from './groupsQueries'
+import { labelError } from './labels'
 import { changeConflictMessage } from './messages'
 import './groups.css'
 
@@ -250,10 +251,12 @@ function AddGrantForm({ group, folders, environmentNames, labels }: AddGrantForm
   const [label, setLabel] = useState('')
   const [environment, setEnvironment] = useState('')
   const [folderId, setFolderId] = useState('')
+  const labelListId = useId()
   const scoped = !isGlobal(action)
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
+    if (scoped && labelError(label)) return
     const body: CreateGrantRequest = { group_id: group.id, action }
     if (scoped) {
       if (label) body.label = label
@@ -282,20 +285,25 @@ function AddGrantForm({ group, folders, environmentNames, labels }: AddGrantForm
       </Field>
       {scoped && (
         <>
-          <Field label="Label" hint={environment || label ? 'A grant has a label or an environment, not both.' : undefined}>
-            <Select
+          <Field
+            label="Label"
+            error={labelError(label)}
+            hint={environment || label ? 'A grant has a label or an environment, not both.' : undefined}
+          >
+            <TextInput
               value={label}
+              list={labelListId}
+              placeholder="Any label"
+              autoComplete="off"
               disabled={environment !== ''}
               onChange={(event) => setLabel(event.target.value)}
-            >
-              <option value="">Any label</option>
-              {labels.map((value) => (
-                <option key={value} value={value}>
-                  {value}
-                </option>
-              ))}
-            </Select>
+            />
           </Field>
+          <datalist id={labelListId}>
+            {labels.map((value) => (
+              <option key={value} value={value} />
+            ))}
+          </datalist>
           <Field label="Environment">
             <Select
               value={environment}

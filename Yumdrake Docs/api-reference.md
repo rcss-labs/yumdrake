@@ -180,7 +180,8 @@ The CLI polls `POST /api/v1/cli/login/token` with `{"device_code": "..."}`, no f
 {"commit": "9f2c...", "activated_at": "2026-11-28T10:00:00Z", "checked_at": "2026-11-28T10:05:00Z",
  "sync_error": "", "sync_error_at": null,
  "rejected": {"commit": "a1b2...", "problems": [{"file": "services/orders.yaml", "line": 7, "message": "..."}]},
- "environments": [{"name": "dev-02", "label": "dev", "aws_account": "222222222222"}],
+ "environments": [{"name": "dev-02", "label": "dev", "aws_account": "222222222222", "config_fallback": true},
+  {"name": "prod-01", "label": "prod", "aws_account": "333333333333", "config_fallback": false}],
  "services": [{"name": "orders", "environments": ["dev-02", "prod-01"]}]}
 ```
 
@@ -401,7 +402,7 @@ The routes in this section need `manage_access`, except `GET /api/v1/admin/audit
 | `DELETE /api/v1/admin/grants/{id}` | `204`. |
 | `GET /api/v1/admin/audit` | The audit log. |
 
-A grant's `action` is one of `view_logs`, `run`, `cancel`, `approve`, `restore`, `manage_jobs`, `manage_connections`, `manage_access`, `view_audit`. `label` is `dev`, `preprod` or `prod`; give a label or an environment, not both; the last four actions cannot be limited at all. `folder_id` 0 means any folder.
+A grant's `action` is one of `view_logs`, `run`, `cancel`, `approve`, `restore`, `manage_jobs`, `manage_connections`, `manage_access`, `view_audit`. `label` is any valid label (lowercase letters, digits and hyphens, starting with a letter, at most 32 characters), which need not be used by an environment yet; give a label or an environment, not both; the last four actions cannot be limited at all. `folder_id` 0 means any folder.
 
 Errors for these routes: `403` when a non-admin touches administrator power, or a grant wider than their own, or a grant of `manage_access`, `manage_connections`, `manage_jobs` or `view_audit`, or creating an account, or disabling or enabling a user who is in a group holding more than the caller does; `409` "at least one enabled user must stay in an admin group", or when the thing already exists; `400` "the request names a group or folder that does not exist".
 

@@ -55,4 +55,4 @@ If someone else saved a change to this connection after you opened the form, the
 | --- | --- |
 | A sync error is shown next to the source | The owner has no connection, the token expired, or it cannot see that repository. Fix the connection; the last good data stays in use meanwhile. |
 | The inventory is "rejected" | A problem in your YAML; the page lists it. |
-| The plan check "config source" fails | The runner could not read the env file: wrong path, the branch for the version does not exist (only `dev` falls back), or the token cannot read it. |
+| The plan check "config source" fails | The runner could not read the env file: wrong path, the branch for the version does not exist (only environments with `config_fallback` on fall back), or the token cannot read it. |
