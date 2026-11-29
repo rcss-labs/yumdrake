@@ -191,7 +191,7 @@ func deploySecretReferences(fset *token.FileSet, file *ast.File, isPurposeFile, 
 			switch {
 			case n.Name == "DeploySecret" || n.Name == "readDeploySecret":
 				report(n.Pos(), "a reference to the deploy-secret reader "+n.Name)
-			case n.Name == "PurposeDeploy" && !isPurposeFile && !sealsWithPurpose(stack) && !(isTableFile && isDeployTableKey(stack)):
+			case n.Name == "PurposeDeploy" && !isPurposeFile && !sealsWithPurpose(stack) && (!isTableFile || !isDeployTableKey(stack)):
 				report(n.Pos(), "PurposeDeploy used other than as the purpose of an Encrypt or seal call")
 			}
 		}
