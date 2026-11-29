@@ -55,9 +55,6 @@ func envFrom(m map[string]string) func(string) string {
 	return func(k string) string { return m[k] }
 }
 
-// Development only: base64 of a fixed, public 32-byte key. Never use outside tests.
-const devSecretKey = "ZGV2LW9ubHktaW5zZWN1cmUta2V5LTMyLWJ5dGVzISE="
-
 func runnerEnv(t *testing.T, databaseURL, healthAddr, startupTimeout string) map[string]string {
 	t.Helper()
 	valkeyAddr := os.Getenv("YUMDRAKE_TEST_VALKEY_ADDR")
@@ -65,15 +62,16 @@ func runnerEnv(t *testing.T, databaseURL, healthAddr, startupTimeout string) map
 		t.Fatal("YUMDRAKE_TEST_VALKEY_ADDR must be set for integration tests")
 	}
 	return map[string]string{
-		"YUMDRAKE_DATABASE_URL":     databaseURL,
-		"YUMDRAKE_VALKEY_ADDR":      valkeyAddr,
-		"YUMDRAKE_LOCAL_SECRET_KEY": devSecretKey,
-		"YUMDRAKE_ENV":              "dev", // the key is public, which only dev accepts
-		"YUMDRAKE_HEALTH_ADDR":      healthAddr,
-		"YUMDRAKE_RUNNER_ID":        "runner-test",
-		"YUMDRAKE_ARTIFACT_BUCKET":  "yumdrake-artifacts-test",
-		"YUMDRAKE_SHUTDOWN_TIMEOUT": "5s",
-		"YUMDRAKE_STARTUP_TIMEOUT":  startupTimeout,
+		"YUMDRAKE_DATABASE_URL":            databaseURL,
+		"YUMDRAKE_VALKEY_ADDR":             valkeyAddr,
+		"YUMDRAKE_LOCAL_SHARED_SECRET_KEY": config.DemoSharedSecretKey,
+		"YUMDRAKE_LOCAL_RUNNER_SECRET_KEY": config.DemoRunnerSecretKey,
+		"YUMDRAKE_ENV":                     "dev", // the keys are public, which only dev accepts
+		"YUMDRAKE_HEALTH_ADDR":             healthAddr,
+		"YUMDRAKE_RUNNER_ID":               "runner-test",
+		"YUMDRAKE_ARTIFACT_BUCKET":         "yumdrake-artifacts-test",
+		"YUMDRAKE_SHUTDOWN_TIMEOUT":        "5s",
+		"YUMDRAKE_STARTUP_TIMEOUT":         startupTimeout,
 	}
 }
 
@@ -287,15 +285,19 @@ func TestRunnerExits1WhenSchemaNeverArrivesAndDoesNotMigrate(t *testing.T) {
 	}
 }
 
-// prodSecretKey is base64 of 32 bytes that are not the public development key,
-// so the runner accepts it with YUMDRAKE_ENV=prod.
-const prodSecretKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+// prodSharedKey and prodRunnerKey are base64 of 32 bytes that are not the
+// public development keys, so the runner accepts them with YUMDRAKE_ENV=prod.
+const (
+	prodSharedKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+	prodRunnerKey = "ZmVkY2JhOTg3NjU0MzIxMGZlZGNiYTk4NzY1NDMyMTA="
+)
 
 func TestRunnerRefusesTheOwnerConnectionOutsideDev(t *testing.T) {
 	ownerURL, _, _ := testroles.New(t)
 	env := runnerEnv(t, ownerURL, freeAddr(t), "10s")
 	env["YUMDRAKE_ENV"] = "prod"
-	env["YUMDRAKE_LOCAL_SECRET_KEY"] = prodSecretKey
+	env["YUMDRAKE_LOCAL_SHARED_SECRET_KEY"] = prodSharedKey
+	env["YUMDRAKE_LOCAL_RUNNER_SECRET_KEY"] = prodRunnerKey
 
 	// start cancels the service on cleanup; a regression that lets the runner
 	// serve shows as no exit within the time, not as a hang.
@@ -314,7 +316,8 @@ func TestRunnerStartsAsItsOwnRoleOutsideDev(t *testing.T) {
 	addr := freeAddr(t)
 	env := runnerEnv(t, runnerURL, addr, "10s")
 	env["YUMDRAKE_ENV"] = "prod"
-	env["YUMDRAKE_LOCAL_SECRET_KEY"] = prodSecretKey
+	env["YUMDRAKE_LOCAL_SHARED_SECRET_KEY"] = prodSharedKey
+	env["YUMDRAKE_LOCAL_RUNNER_SECRET_KEY"] = prodRunnerKey
 
 	r := start(t, env)
 	deadline := time.Now().Add(15 * time.Second)

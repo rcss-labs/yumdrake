@@ -26,7 +26,12 @@ Set these identically on the orchestrator and on every runner, except where a ro
 | `YUMDRAKE_SHUTDOWN_TIMEOUT` | `20s` | No | How long a graceful shutdown may take. |
 | `YUMDRAKE_STARTUP_TIMEOUT` | `60s` | No | Bounds the database wait (both) and the schema wait (runner). |
 | `YUMDRAKE_SECRETS_MODE` | `local` | No | `local` or `kms`. See [Secrets](#secrets). |
-| `YUMDRAKE_LOCAL_SECRET_KEY` | none | When mode is `local` | Base64 of exactly 32 bytes, for example `openssl rand -base64 32`. Encrypts stored secrets and archives. The two public keys committed to the repository (the demo's and the development stack's) are refused unless `YUMDRAKE_ENV=dev`. |
+| `YUMDRAKE_LOCAL_SECRET_KEY` | none | Orchestrator, when mode is `local` | Base64 of exactly 32 bytes, for example `openssl rand -base64 32`. Encrypts the orchestrator's own secrets. The runner refuses to start if it is set. |
+| `YUMDRAKE_LOCAL_SHARED_SECRET_KEY` | none | Both, when mode is `local` | Base64 of exactly 32 bytes. Encrypts GitHub connections, which both services read. Must differ from the other keys. |
+| `YUMDRAKE_LOCAL_DEPLOY_PUBLIC_KEY` | none | Orchestrator, when mode is `local` | The runner's public key, as printed by `yumdrake-runner local-deploy-public-key`. The orchestrator seals AWS deployment credentials to it. |
+| `YUMDRAKE_LOCAL_RUNNER_SECRET_KEY` | none | Runner, when mode is `local` | Base64 of exactly 32 bytes. Encrypts the runner's own secrets and opens AWS deployment credentials. The orchestrator refuses to start if it is set. |
+
+The keys committed to the repository for the demo and the development stack are refused, for every one of the four variables, unless `YUMDRAKE_ENV=dev`.
 | `YUMDRAKE_KMS_KEY_ID` | none | When mode is `kms` | Id, ARN or alias of the AWS KMS key that encrypts stored secrets. Up to 2048 characters, no spaces. |
 | `YUMDRAKE_AWS_ENDPOINT_URL` | empty (real AWS) | No | An `http://` or `https://` URL that every AWS call goes to, for an emulator such as Floci. |
 | `YUMDRAKE_GITHUB_API_URL` | `https://api.github.com` | No | An `http://` or `https://` URL with a host. Set it for GitHub Enterprise Server, or in tests. |
@@ -35,7 +40,24 @@ The AWS SDK reads its own variables too (`AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS
 
 ### Secrets
 
-In `local` mode, `YUMDRAKE_LOCAL_SECRET_KEY` encrypts GitHub and AWS credentials, the Slack token, the SAML keys, config copies stored in a directory, and log archives stored in a directory. Losing the key makes all of that unreadable, and changing it has the same effect.
+In `local` mode each service has its own key, so a compromised orchestrator cannot read AWS deployment credentials:
+
+| Setting | Orchestrator | Runner | Encrypts |
+| --- | --- | --- | --- |
+| `YUMDRAKE_LOCAL_SECRET_KEY` | required | refused | AWS discovery credentials, the Slack token, the SAML keys, log archives stored in a directory |
+| `YUMDRAKE_LOCAL_SHARED_SECRET_KEY` | required | required | GitHub connections |
+| `YUMDRAKE_LOCAL_RUNNER_SECRET_KEY` | refused | required | Config copies stored in a directory, and the key that opens AWS deployment credentials |
+| `YUMDRAKE_LOCAL_DEPLOY_PUBLIC_KEY` | required | not read | The orchestrator seals AWS deployment credentials to it; only the runner can open them |
+
+A service that gets a variable that is not its own fails to start, and the message names the four variables. Two keys with the same value are refused. A purpose that a service may not use fails with an error instead of encrypting.
+
+Generate each secret key with `openssl rand -base64 32`, a different value for each. Print the public key for the runner's key with the runner image (or binary); it is a public value:
+
+```sh
+YUMDRAKE_LOCAL_RUNNER_SECRET_KEY=<the runner key> yumdrake-runner local-deploy-public-key
+```
+
+Losing a key makes what it encrypts unreadable, and changing it has the same effect. There is no re-encryption operation. After upgrading from a release that had one `YUMDRAKE_LOCAL_SECRET_KEY` for both services, **enter the stored connections again** (GitHub and AWS), and re-enter the Slack token; what the old key encrypted cannot be read with the new keys. See [Local secret keys](operations.md#local-secret-keys).
 
 In `kms` mode the same data is encrypted by `YUMDRAKE_KMS_KEY_ID` using the default AWS credential chain. Each secret is bound to a purpose through the KMS encryption context `{"purpose": <name>}`, so IAM and the key policy can decide who may decrypt what. The purposes are in [Security](security.md#encryption-and-kms-purposes).
 
@@ -103,7 +125,10 @@ These are read by `deploy/compose/compose.yaml` and turned into the variables ab
 | `YUMDRAKE_HTTP_PORT` | `8080` | Without the HTTPS front: the port it publishes on. |
 | `YUMDRAKE_DATABASE_PASSWORD` | none | PostgreSQL password. Required. |
 | `YUMDRAKE_VALKEY_PASSWORD` | none | Valkey password. Required. |
-| `YUMDRAKE_LOCAL_SECRET_KEY` | none | The encryption key. Required. |
+| `YUMDRAKE_LOCAL_SECRET_KEY` | none | The orchestrator's encryption key. Required. |
+| `YUMDRAKE_LOCAL_SHARED_SECRET_KEY` | none | The key both services use for GitHub connections. Required. |
+| `YUMDRAKE_LOCAL_RUNNER_SECRET_KEY` | none | The runner's encryption key. Required; only the runners receive it. |
+| `YUMDRAKE_LOCAL_DEPLOY_PUBLIC_KEY` | none | The public key for the runner key, printed by `yumdrake-runner local-deploy-public-key`. Required. |
 | `YUMDRAKE_RUNNER_REPLICAS` | `2` | Number of runner containers. |
 | `YUMDRAKE_LOG_LEVEL` | `info` | Log level of both services. |
 | `YUMDRAKE_ORCHESTRATOR_AWS_ACCESS_KEY_ID`, `YUMDRAKE_ORCHESTRATOR_AWS_SECRET_ACCESS_KEY` | empty | AWS key of the orchestrator (discovery roles only). Empty uses an instance role. |

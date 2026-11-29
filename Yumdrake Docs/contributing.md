@@ -41,11 +41,17 @@ Run the services against them:
 ```sh
 export YUMDRAKE_DATABASE_URL='postgres://yumdrake:yumdrake@localhost:5432/yumdrake?sslmode=disable'
 export YUMDRAKE_VALKEY_ADDR=localhost:6379
-export YUMDRAKE_LOCAL_SECRET_KEY="$(openssl rand -base64 32)"   # keep it the same between runs
 export YUMDRAKE_PUBLIC_URL=http://localhost:8080
+# Local secret keys, kept the same between runs; each service gets only its own.
+export YUMDRAKE_LOCAL_SHARED_SECRET_KEY="$(openssl rand -base64 32)"
+RUNNER_KEY="$(openssl rand -base64 32)"
 
-bin/yumdrake-orchestrator   # serves on :8080 and applies migrations
-bin/yumdrake-runner         # health endpoint on 127.0.0.1:8081
+# The orchestrator: its own key, the shared key and the runner's public key.
+YUMDRAKE_LOCAL_SECRET_KEY="$(openssl rand -base64 32)" \
+YUMDRAKE_LOCAL_DEPLOY_PUBLIC_KEY="$(YUMDRAKE_LOCAL_RUNNER_SECRET_KEY=$RUNNER_KEY bin/yumdrake-runner local-deploy-public-key)" \
+  bin/yumdrake-orchestrator   # serves on :8080 and applies migrations
+# The runner: the shared key and its own key.
+YUMDRAKE_LOCAL_RUNNER_SECRET_KEY=$RUNNER_KEY bin/yumdrake-runner   # health endpoint on 127.0.0.1:8081
 ```
 
 To work on the web application, run the orchestrator on 8080 and `npm --prefix web run dev`. The dev server proxies `/api` and `/saml` to it. Sign-in from `http://localhost:5173` answers 403 unless the orchestrator has `YUMDRAKE_PUBLIC_URL=http://localhost:5173`, because writes are checked against the public URL.

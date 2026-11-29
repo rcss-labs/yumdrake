@@ -252,17 +252,20 @@ func startEngineOrchestrator(t *testing.T, databaseURL, keyPrefix, valkeyAddr, g
 	t.Helper()
 	addr := freeAddr(t)
 	env := map[string]string{
-		"YUMDRAKE_DATABASE_URL":      databaseURL,
-		"YUMDRAKE_VALKEY_ADDR":       valkeyAddr,
-		"YUMDRAKE_HTTP_ADDR":         addr,
-		"YUMDRAKE_LOCAL_SECRET_KEY":  localSecretKey,
-		"YUMDRAKE_ENV":               "dev", // the key is public, which only dev accepts
-		"YUMDRAKE_PUBLIC_URL":        "http://" + addr,
-		"YUMDRAKE_VALKEY_KEY_PREFIX": keyPrefix,
-		"YUMDRAKE_SYNC_INTERVAL":     syncInterval.String(),
-		"YUMDRAKE_GITHUB_API_URL":    githubURL,
-		"YUMDRAKE_LOG_LEVEL":         "error",
-		"YUMDRAKE_SWEEP_INTERVAL":    "300ms",
+		"YUMDRAKE_DATABASE_URL":     databaseURL,
+		"YUMDRAKE_VALKEY_ADDR":      valkeyAddr,
+		"YUMDRAKE_HTTP_ADDR":        addr,
+		"YUMDRAKE_LOCAL_SECRET_KEY": localSecretKey,
+		"YUMDRAKE_ENV":              "dev", // the keys are public, which only dev accepts
+		"YUMDRAKE_PUBLIC_URL":       "http://" + addr,
+
+		"YUMDRAKE_LOCAL_SHARED_SECRET_KEY": config.DemoSharedSecretKey,
+		"YUMDRAKE_LOCAL_DEPLOY_PUBLIC_KEY": config.DemoDeployPublicKey,
+		"YUMDRAKE_VALKEY_KEY_PREFIX":       keyPrefix,
+		"YUMDRAKE_SYNC_INTERVAL":           syncInterval.String(),
+		"YUMDRAKE_GITHUB_API_URL":          githubURL,
+		"YUMDRAKE_LOG_LEVEL":               "error",
+		"YUMDRAKE_SWEEP_INTERVAL":          "300ms",
 	}
 	if !migrate {
 		env["YUMDRAKE_MIGRATE_ON_START"] = "false"

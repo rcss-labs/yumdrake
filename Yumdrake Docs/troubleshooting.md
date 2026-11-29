@@ -70,7 +70,7 @@ Start with **Admin, System health** (it lists problems in words) and the run's l
 
 | Symptom | Likely cause and fix |
 | --- | --- |
-| After a restore, connections cannot be decrypted | `YUMDRAKE_LOCAL_SECRET_KEY` is not the key used when the data was written. |
+| After a restore, connections cannot be decrypted | One of the local secret keys (`YUMDRAKE_LOCAL_SECRET_KEY`, `YUMDRAKE_LOCAL_SHARED_SECRET_KEY`, `YUMDRAKE_LOCAL_RUNNER_SECRET_KEY`) is not the one used when the data was written. |
 | Old logs are not readable | The archive was written with another key, or the archive volume was not restored. |
 | A restore run says "config copy expired" | Config copies are kept 30 days. Only the task definition is restored. |
 | In `kms` mode: `AccessDenied` on decrypt | The role is not allowed for that purpose, or the key policy blocks it. See [Security](security.md#encryption-and-kms-purposes). |

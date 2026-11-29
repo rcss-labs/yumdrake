@@ -18,7 +18,12 @@ import (
 const (
 	modulePath  = "github.com/rcss-labs/yumdrake"
 	deployPkg   = modulePath + "/internal/awsx/deploy"
-	purposeFile = "internal/awsx/purpose.go" // the one file that may spell the deploy purpose
+	purposeFile = "internal/awsx/purpose.go" // the file that defines the deploy purpose
+	// purposeTableFile may name the purpose in one place only: as the key of
+	// the purposeClasses entry whose value is classDeploy, so the local-mode
+	// table can refuse opening it in the orchestrator. Everything else in the
+	// file is scanned like any other.
+	purposeTableFile = "internal/secrets/local_keys.go"
 )
 
 type listedPackage struct {
@@ -136,7 +141,8 @@ func TestOrchestratorDependenciesNeverOpenTheDeploySecret(t *testing.T) {
 			if err != nil {
 				t.Fatalf("relative path of %s: %v", path, err)
 			}
-			for _, problem := range deploySecretReferences(fset, file, filepath.ToSlash(relative) == purposeFile) {
+			slashed := filepath.ToSlash(relative)
+			for _, problem := range deploySecretReferences(fset, file, slashed == purposeFile, slashed == purposeTableFile) {
 				t.Errorf("%s (built into cmd/orchestrator): %s", relative, problem)
 			}
 		}
@@ -154,7 +160,7 @@ func TestOrchestratorDependenciesNeverOpenTheDeploySecret(t *testing.T) {
 // RETURNING on aws_accounts, which would read it too. Writing it (Encrypt,
 // INSERT) is allowed: the administration API seals a deployment key it never
 // reads back.
-func deploySecretReferences(fset *token.FileSet, file *ast.File, isPurposeFile bool) []string {
+func deploySecretReferences(fset *token.FileSet, file *ast.File, isPurposeFile, isTableFile bool) []string {
 	var problems []string
 	report := func(pos token.Pos, what string) {
 		problems = append(problems, fset.Position(pos).String()+": "+what)
@@ -185,13 +191,47 @@ func deploySecretReferences(fset *token.FileSet, file *ast.File, isPurposeFile b
 			switch {
 			case n.Name == "DeploySecret" || n.Name == "readDeploySecret":
 				report(n.Pos(), "a reference to the deploy-secret reader "+n.Name)
-			case n.Name == "PurposeDeploy" && !isPurposeFile && !sealsWithPurpose(stack):
+			case n.Name == "PurposeDeploy" && !isPurposeFile && !sealsWithPurpose(stack) && (!isTableFile || !isDeployTableKey(stack)):
 				report(n.Pos(), "PurposeDeploy used other than as the purpose of an Encrypt or seal call")
 			}
 		}
 		return true
 	})
 	return problems
+}
+
+// isDeployTableKey reports whether the identifier at the end of stack is the
+// key (awsx.PurposeDeploy) of an entry of the purposeClasses composite literal
+// whose value is classDeploy.
+func isDeployTableKey(stack []ast.Node) bool {
+	n := len(stack)
+	if n < 4 {
+		return false
+	}
+	selector, ok := stack[n-2].(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	entry, ok := stack[n-3].(*ast.KeyValueExpr)
+	if !ok || entry.Key != selector {
+		return false
+	}
+	if value, ok := entry.Value.(*ast.Ident); !ok || value.Name != "classDeploy" {
+		return false
+	}
+	if _, ok := stack[n-4].(*ast.CompositeLit); !ok {
+		return false
+	}
+	for i := n - 5; i >= 0; i-- {
+		if spec, ok := stack[i].(*ast.ValueSpec); ok {
+			for _, name := range spec.Names {
+				if name.Name == "purposeClasses" {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // sealsWithPurpose reports whether the innermost call around the end of stack
@@ -270,7 +310,7 @@ func TestDeploySecretScannerFlagsReadsAndPassesWrites(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: parse: %v", c.name, err)
 		}
-		if got := deploySecretReferences(fset, file, false); len(got) != c.want {
+		if got := deploySecretReferences(fset, file, false, false); len(got) != c.want {
 			t.Errorf("%s: %d problems %v, want %d", c.name, len(got), got, c.want)
 		}
 	}
@@ -279,7 +319,35 @@ func TestDeploySecretScannerFlagsReadsAndPassesWrites(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	if got := deploySecretReferences(fset, file, true); len(got) != 0 {
+	if got := deploySecretReferences(fset, file, true, false); len(got) != 0 {
 		t.Errorf("the purpose definition is flagged: %v", got)
+	}
+}
+
+// The local-mode purpose table may name the deploy purpose only as the key of
+// its classDeploy entry; anything else in that file is still flagged.
+func TestPurposeTableMayNameTheDeployPurposeOnlyAsItsKey(t *testing.T) {
+	const table = `package secrets; var purposeClasses = map[string]purposeClass{ awsx.PurposeDeploy: classDeploy, "slack": classOrchestrator }`
+	cases := []struct {
+		name, source string
+		tableFile    bool
+		want         int
+	}{
+		{"the classDeploy key in the table file", table, true, 0},
+		{"the same key outside the table file", table, false, 1},
+		{"the key with another class", `package secrets; var purposeClasses = map[string]purposeClass{ awsx.PurposeDeploy: classShared }`, true, 1},
+		{"the key in another variable", `package secrets; var other = map[string]purposeClass{ awsx.PurposeDeploy: classDeploy }`, true, 1},
+		{"a decrypt in the table file", table + `; func f() { c.Decrypt(ctx, awsx.PurposeDeploy, nil) }`, true, 1},
+		{"a decrypt with the string in the table file", table + `; func f() { c.Decrypt(ctx, "aws-deploy", nil) }`, true, 1},
+	}
+	for _, c := range cases {
+		fset := token.NewFileSet()
+		file, err := parser.ParseFile(fset, "local_keys.go", c.source, 0)
+		if err != nil {
+			t.Fatalf("%s: parse: %v", c.name, err)
+		}
+		if got := deploySecretReferences(fset, file, false, c.tableFile); len(got) != c.want {
+			t.Errorf("%s: %d problems %v, want %d", c.name, len(got), got, c.want)
+		}
 	}
 }

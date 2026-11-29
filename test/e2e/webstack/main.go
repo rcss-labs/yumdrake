@@ -34,6 +34,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/rcss-labs/yumdrake/internal/secrets"
 	"github.com/rcss-labs/yumdrake/test/awstest"
 	"github.com/rcss-labs/yumdrake/test/e2e/fakegithub"
 )
@@ -173,6 +174,24 @@ func withoutYumdrakeVariables(environ []string) []string {
 	return kept
 }
 
+// withoutVariables drops the entries that start with any of the prefixes
+// (each of the form NAME=).
+func withoutVariables(environ []string, prefixes ...string) []string {
+	kept := make([]string, 0, len(environ))
+	for _, entry := range environ {
+		drop := false
+		for _, prefix := range prefixes {
+			if strings.HasPrefix(entry, prefix) {
+				drop = true
+			}
+		}
+		if !drop {
+			kept = append(kept, entry)
+		}
+	}
+	return kept
+}
+
 func randomHex(n int) (string, error) {
 	raw := make([]byte, n)
 	if _, err := rand.Read(raw); err != nil {
@@ -212,12 +231,21 @@ func bringUp(ctx context.Context, cleanup *cleaner, binary string, mode stackMod
 	if err != nil {
 		return ready{}, err
 	}
-	// A new local secret key per run; it is never printed.
-	keyBytes := make([]byte, 32)
-	if _, err := rand.Read(keyBytes); err != nil {
+	// New local secret keys per run, one set per service; they are never printed.
+	orchestratorKey, sharedKey, runnerKey := make([]byte, 32), make([]byte, 32), make([]byte, 32)
+	for _, key := range [][]byte{orchestratorKey, sharedKey, runnerKey} {
+		if _, err := rand.Read(key); err != nil {
+			return ready{}, err
+		}
+	}
+	deployPublicKey, err := secrets.DeployPublicKey(runnerKey)
+	if err != nil {
 		return ready{}, err
 	}
-	localSecretKey := base64.StdEncoding.EncodeToString(keyBytes)
+	localSecretKey := base64.StdEncoding.EncodeToString(orchestratorKey)
+	localSharedKey := base64.StdEncoding.EncodeToString(sharedKey)
+	localRunnerKey := base64.StdEncoding.EncodeToString(runnerKey)
+	localDeployPublicKey := base64.StdEncoding.EncodeToString(deployPublicKey)
 
 	// A database of our own, dropped at the end.
 	dbName := "yumdrake_web_e2e_" + suffix
@@ -262,6 +290,8 @@ func bringUp(ctx context.Context, cleanup *cleaner, binary string, mode stackMod
 		"YUMDRAKE_ENV=dev",
 		"YUMDRAKE_PUBLIC_URL="+base,
 		"YUMDRAKE_LOCAL_SECRET_KEY="+localSecretKey,
+		"YUMDRAKE_LOCAL_SHARED_SECRET_KEY="+localSharedKey,
+		"YUMDRAKE_LOCAL_DEPLOY_PUBLIC_KEY="+localDeployPublicKey,
 		"YUMDRAKE_VALKEY_KEY_PREFIX=webe2e-"+keySuffix+":",
 		"YUMDRAKE_SYNC_INTERVAL=10s",
 		"YUMDRAKE_GITHUB_API_URL="+gh.URL(),
@@ -309,7 +339,10 @@ func bringUp(ctx context.Context, cleanup *cleaner, binary string, mode stackMod
 	if err != nil {
 		return ready{}, fmt.Errorf("find a free port: %w", err)
 	}
-	runnerEnv := append(append([]string{}, env...),
+	// The runner holds its own keys, not the orchestrator's.
+	runnerBase := append(withoutVariables(env, "YUMDRAKE_LOCAL_SECRET_KEY=", "YUMDRAKE_LOCAL_DEPLOY_PUBLIC_KEY="),
+		"YUMDRAKE_LOCAL_RUNNER_SECRET_KEY="+localRunnerKey)
+	runnerEnv := append(append([]string{}, runnerBase...),
 		"YUMDRAKE_HEALTH_ADDR="+runnerHealthAddr,
 		"YUMDRAKE_ENV=dev",
 		"YUMDRAKE_FAKE_STEPS=true",
@@ -319,7 +352,7 @@ func bringUp(ctx context.Context, cleanup *cleaner, binary string, mode stackMod
 	)
 	if world != nil {
 		// The production runner: real steps, no fake. It needs the artifact bucket of the platform account.
-		runnerEnv = append(append([]string{}, env...),
+		runnerEnv = append(append([]string{}, runnerBase...),
 			"YUMDRAKE_HEALTH_ADDR="+runnerHealthAddr,
 			"YUMDRAKE_ARTIFACT_BUCKET="+world.stack.ArtifactBucket,
 			"YUMDRAKE_RUNNER_ID=web-e2e-aws-runner",

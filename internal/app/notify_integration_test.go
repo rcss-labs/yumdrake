@@ -119,12 +119,15 @@ func TestOrchestratorDeliversNotificationsAndReportsThem(t *testing.T) {
 		"YUMDRAKE_VALKEY_ADDR":      os.Getenv("YUMDRAKE_TEST_VALKEY_ADDR"),
 		"YUMDRAKE_HTTP_ADDR":        addr,
 		"YUMDRAKE_LOCAL_SECRET_KEY": appSecretKey,
-		"YUMDRAKE_ENV":              "dev", // the key is public, which only dev accepts
+		"YUMDRAKE_ENV":              "dev", // the keys are public, which only dev accepts
 		"YUMDRAKE_PUBLIC_URL":       "http://" + addr,
 		"YUMDRAKE_MIGRATE_ON_START": "false",
 		"YUMDRAKE_SLACK_API_URL":    slack.URL,
 		"YUMDRAKE_NOTIFY_INTERVAL":  "100ms",
 		"YUMDRAKE_LOG_LEVEL":        "error",
+
+		"YUMDRAKE_LOCAL_SHARED_SECRET_KEY": config.DemoSharedSecretKey,
+		"YUMDRAKE_LOCAL_DEPLOY_PUBLIC_KEY": config.DemoDeployPublicKey,
 	}
 	cfg, err := config.LoadOrchestrator(func(k string) string { return env[k] })
 	if err != nil {

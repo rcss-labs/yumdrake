@@ -6,13 +6,11 @@ import (
 )
 
 func TestRefusesDemoKeyOutsideDev(t *testing.T) {
+	// Only the orchestrator takes YUMDRAKE_LOCAL_SECRET_KEY; the runner's
+	// public values are covered in config_localkeys_test.go.
 	loaders := map[string]func(map[string]string) error{
 		"orchestrator": func(env map[string]string) error {
 			_, err := LoadOrchestrator(envFrom(env))
-			return err
-		},
-		"runner": func(env map[string]string) error {
-			_, err := LoadRunner(envFrom(env))
 			return err
 		},
 	}

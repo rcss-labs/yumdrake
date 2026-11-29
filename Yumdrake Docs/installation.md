@@ -62,9 +62,10 @@ Replace every `<placeholder>`. The services refuse to start with a placeholder s
 - `YUMDRAKE_VERSION` is the release tag to run.
 - Generate the secrets:
   - `openssl rand -hex 24` for `YUMDRAKE_DATABASE_PASSWORD`, and again for `YUMDRAKE_VALKEY_PASSWORD`.
-  - `openssl rand -base64 32` for `YUMDRAKE_LOCAL_SECRET_KEY`.
+  - `openssl rand -base64 32` for each of `YUMDRAKE_LOCAL_SECRET_KEY`, `YUMDRAKE_LOCAL_SHARED_SECRET_KEY` and `YUMDRAKE_LOCAL_RUNNER_SECRET_KEY`, a different value each.
+  - `YUMDRAKE_LOCAL_DEPLOY_PUBLIC_KEY` is the public key for the runner key: `docker run --rm -e YUMDRAKE_LOCAL_RUNNER_SECRET_KEY=<the runner key> ghcr.io/rcss-labs/yumdrake-runner:<tag> local-deploy-public-key`.
 
-**Keep `YUMDRAKE_LOCAL_SECRET_KEY` safe, and apart from the data.** It encrypts stored connections, config copies and log archives. If it is lost, those are unreadable, and changing it has the same effect. `.env` is ignored by Git; never commit it.
+**Keep the three secret keys safe, and apart from the data.** They encrypt stored connections, config copies and log archives; each service gets only its own. If one is lost, what it encrypted is unreadable, and changing it has the same effect. `.env` is ignored by Git; never commit it.
 
 All variables are described in [Configuration](configuration.md#variables-of-the-compose-files).
 
