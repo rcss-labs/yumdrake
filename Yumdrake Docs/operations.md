@@ -14,17 +14,19 @@ Both binaries are the entrypoint of their images, so with Compose you run them t
 | `yumdrake-orchestrator migrate` | Applies the schema migrations with the database owner connection, then gives the two service roles their passwords. Prints `migrated`. See [Database roles](#database-roles). |
 | `yumdrake-orchestrator create-admin --email E --name N` | Creates a local user in the admin group `Administrators`. The password is read from standard input and must be at least 12 characters. Prints `created`. |
 | `yumdrake-orchestrator unlock --email E` | Clears every failed sign-in counter of one email (each client address's and the all-addresses one). Prints `unlocked` and writes an `auth.unlock` audit entry. The email is matched ignoring case and spaces. |
+| `yumdrake-orchestrator reset-password --email E` | Makes a one-time reset link for a local, enabled user, valid for 24 hours. Prints `reset link:` and `expires:`. Needs `YUMDRAKE_PUBLIC_URL`. See [Change or reset a password](how-to/change-or-reset-a-password.md#break-glass-from-the-command-line). |
 | `yumdrake-runner` | With no subcommand, starts the service. |
 | `yumdrake-runner version` | Prints the build version. |
 | `yumdrake-runner healthcheck` | Health check against `YUMDRAKE_HEALTH_ADDR`. |
 | `yumdrake-runner local-deploy-public-key` | Prints the public key for `YUMDRAKE_LOCAL_RUNNER_SECRET_KEY` (a public value), to set as `YUMDRAKE_LOCAL_DEPLOY_PUBLIC_KEY` on the orchestrator. Local secrets mode only. |
 
-`create-admin`, `unlock` and `migrate` use the orchestrator's own environment (database and secrets). Exit codes: `0` success, `1` failure (for example the email already exists, or no user has it), `2` usage error.
+`create-admin`, `unlock`, `reset-password` and `migrate` use the orchestrator's own environment (database and secrets). Exit codes: `0` success, `1` failure (for example the email already exists, or no user has it), `2` usage error.
 
 ```sh
 printf '%s\n' "$PASSWORD" | docker compose exec -T orchestrator \
   /yumdrake-orchestrator create-admin --email admin@example.com --name Admin
 docker compose exec -T orchestrator /yumdrake-orchestrator unlock --email admin@example.com
+docker compose exec -T orchestrator /yumdrake-orchestrator reset-password --email admin@example.com
 ```
 
 Sign-in is limited per client address, so one client cannot lock an account for others. Many addresses working together can still reach the limit of 100 attempts per email in 15 minutes and lock it, including the break-glass admin. `unlock` is the remedy; see [Security](security.md). Take the password from your secret store rather than typing it into the shell, so it stays out of shell history.
