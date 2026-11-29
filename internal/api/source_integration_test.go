@@ -13,7 +13,7 @@ import (
 )
 
 // registerJobAt registers another job file of the fake jobs repository.
-func (h *harness) registerJobAt(folderID int64, path string) map[string]any {
+func (h *harness) registerJobAt(path string) map[string]any {
 	h.t.Helper()
 	return h.mustDo("POST", "/api/v1/jobs", map[string]any{
 		"repo": jobsRepo, "branch": "main", "path": path,
@@ -25,7 +25,6 @@ func TestJobAndServiceIncludeSource(t *testing.T) {
 	h.pushInventory("c1")
 	h.setInventorySource()
 	h.pushJob("j1")
-	folder := h.createFolder("Backends")
 	id := int64(h.registerJob()["id"].(float64))
 
 	jobText := string(fixture(t, "jobs/deploy-backend.yaml"))
@@ -51,7 +50,7 @@ func TestJobAndServiceIncludeSource(t *testing.T) {
 
 	// A job that was never good has no text.
 	h.src.put(jobsRepo, "j2", "jobs/broken.yaml", []byte("apiVersion: yumdrake/v1\nkind: Job\nbogus: true\n"))
-	never := h.registerJobAt(folder, "jobs/broken.yaml")
+	never := h.registerJobAt("jobs/broken.yaml")
 	if source, present := never["source"]; !present || source != "" {
 		t.Errorf("never-good job source = %#v, want the empty string", source)
 	}
@@ -71,7 +70,6 @@ func TestJobListIncludesServicesAndApprovalLabels(t *testing.T) {
 	h.pushInventory("c1")
 	h.setInventorySource()
 	h.pushJob("j1")
-	folder := h.createFolder("Backends")
 	h.registerJob() // two groups, two services, approval on prod
 
 	lite := strings.Replace(string(fixture(t, "jobs/deploy-backend.yaml")), "job: deploy-backend", "job: deploy-lite", 1)
@@ -81,10 +79,10 @@ func TestJobListIncludesServicesAndApprovalLabels(t *testing.T) {
 		lite = lite[:i] + lite[j:]
 	}
 	h.src.put(jobsRepo, "j1", "jobs/lite.yaml", []byte(lite))
-	h.registerJobAt(folder, "jobs/lite.yaml")
+	h.registerJobAt("jobs/lite.yaml")
 
 	h.src.put(jobsRepo, "j1", "jobs/broken.yaml", []byte("apiVersion: yumdrake/v1\nkind: Job\nbogus: true\n"))
-	h.registerJobAt(folder, "jobs/broken.yaml")
+	h.registerJobAt("jobs/broken.yaml")
 
 	code, raw := h.doRaw("GET", "/api/v1/jobs", h.adminToken, nil)
 	if code != http.StatusOK {
@@ -229,8 +227,6 @@ func TestBackfillFailureDoesNotBreakSync(t *testing.T) {
 	}
 }
 
-// A manage_jobs holder without administrator power may not move a job into
-// a folder it can run in.
 func TestNonAdminRegistersOnlyProtectedBranches(t *testing.T) {
 	h := newHarness(t)
 	h.pushInventory("c1")
