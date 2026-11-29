@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"sync"
 	"time"
 
@@ -43,6 +44,9 @@ const (
 type Request struct {
 	AccountID, Region, SessionName string
 	Credential                     store.AWSCredential
+	// Version is the account row's version. The fingerprint holds no secret,
+	// so replacing a secret under the same key id is noticed only through it.
+	Version int64
 }
 
 // Causes a secret loader reports when the secret cannot be obtained. Only the
@@ -214,7 +218,7 @@ func (e *entry) stale(t time.Time) bool {
 
 func (s *Source) credentials(ctx context.Context, e *entry, req Request, secret func(context.Context) (string, error)) (aws.Credentials, error) {
 	c := req.Credential
-	fingerprint := c.Method + "|" + c.RoleARN + "|" + c.ExternalID + "|" + c.AccessKeyID
+	fingerprint := c.Method + "|" + c.RoleARN + "|" + c.ExternalID + "|" + c.AccessKeyID + "|" + strconv.FormatInt(req.Version, 10)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.have && e.fingerprint == fingerprint && s.now().Before(e.refreshAt) {

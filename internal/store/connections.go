@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -13,15 +14,51 @@ type Connection struct {
 	AppID          int64
 	InstallationID int64
 	CreatedAt      time.Time
+	// Version starts at 1 and grows with every edit; an edit must name the
+	// version it read (see UpdateConnection).
+	Version int64
 }
 
-const connectionColumns = "id, owner, method, app_id, installation_id, created_at"
+const connectionColumns = "id, owner, method, app_id, installation_id, created_at, version"
 
 func scanConnection(row interface{ Scan(...any) error }, extra ...any) (Connection, error) {
 	var c Connection
-	dest := append([]any{&c.ID, &c.Owner, &c.Method, &c.AppID, &c.InstallationID, &c.CreatedAt}, extra...)
+	dest := append([]any{&c.ID, &c.Owner, &c.Method, &c.AppID, &c.InstallationID, &c.CreatedAt, &c.Version}, extra...)
 	err := row.Scan(dest...)
 	return c, err
+}
+
+const (
+	updateConnectionKeepSecret = `UPDATE github_connections SET method = $3, app_id = $4, installation_id = $5,
+		version = version + 1 WHERE id = $1 AND version = $2 RETURNING `
+	updateConnectionSetSecret = `UPDATE github_connections SET method = $3, app_id = $4, installation_id = $5,
+		secret_ciphertext = $6, version = version + 1 WHERE id = $1 AND version = $2 RETURNING `
+)
+
+// UpdateConnection changes the method, app id and installation id of the
+// connection with c.ID, provided its version is still expectedVersion, and
+// bumps the version. The owner is never changed. The secret is replaced only
+// when secret.Set. It returns ErrNotFound when no row has the id, ErrStale
+// when the row has another version and ErrInvalid for a CHECK violation.
+func UpdateConnection(ctx context.Context, db DBTX, c Connection, expectedVersion int64, secret SecretChange) (Connection, error) {
+	args := []any{c.ID, expectedVersion, c.Method, c.AppID, c.InstallationID}
+	query := updateConnectionKeepSecret
+	if secret.Set {
+		query, args = updateConnectionSetSecret, append(args, secret.Ciphertext)
+	}
+	updated, err := scanConnection(db.QueryRow(ctx, query+connectionColumns, args...))
+	if err == nil {
+		return updated, nil
+	}
+	err = mapError(err)
+	if !errors.Is(err, ErrNotFound) {
+		return Connection{}, fmt.Errorf("update connection: %w", err)
+	}
+	var current int64
+	if err := db.QueryRow(ctx, "SELECT version FROM github_connections WHERE id = $1", c.ID).Scan(&current); err != nil {
+		return Connection{}, fmt.Errorf("update connection: %w", mapError(err))
+	}
+	return Connection{}, fmt.Errorf("update connection: %w", ErrStale)
 }
 
 // CreateConnection stores a connection with its already-encrypted secret.

@@ -259,6 +259,32 @@ var (
 	wildcardReturning = regexp.MustCompile(`(?is)\breturning\s+\*`)
 )
 
+// assignmentOfDeploySecret matches the one way an UPDATE may name the column: as
+// the target of an assignment from a parameter.
+var assignmentOfDeploySecret = regexp.MustCompile(`deploy_secret_ciphertext\s*=\s*\$\d+`)
+
+// onlyAssignsDeploySecret reports whether lower (a lower-cased query) is an
+// UPDATE of aws_accounts whose every mention of deploy_secret_ciphertext is
+// such an assignment, so the statement writes the column and never reads it:
+// not copied into another column, not tested in a WHERE, not RETURNed.
+func onlyAssignsDeploySecret(lower string) bool {
+	if !strings.HasPrefix(strings.TrimSpace(lower), "update aws_accounts") {
+		return false
+	}
+	mentions := strings.Count(lower, "deploy_secret_ciphertext")
+	if mentions != len(assignmentOfDeploySecret.FindAllString(lower, -1)) {
+		return false
+	}
+	if i := strings.Index(lower, "returning"); i >= 0 && strings.Contains(lower[i:], "deploy_secret_ciphertext") {
+		return false
+	}
+	// An assignment after WHERE would be a comparison, not a write.
+	if i := strings.Index(lower, "where"); i >= 0 && strings.Contains(lower[i:], "deploy_secret_ciphertext") {
+		return false
+	}
+	return true
+}
+
 // queryProblems looks at one SQL string literal.
 func queryProblems(sql string) []string {
 	lower := strings.ToLower(sql)
@@ -270,7 +296,10 @@ func queryProblems(sql string) []string {
 		return problems
 	}
 	if !strings.Contains(lower, "insert into") {
-		return append(problems, "a query that is not an INSERT mentions deploy_secret_ciphertext")
+		if !onlyAssignsDeploySecret(lower) {
+			return append(problems, "a query that is not an INSERT mentions deploy_secret_ciphertext")
+		}
+		return problems
 	}
 	if i := strings.Index(lower, "returning"); i >= 0 && strings.Contains(lower[i:], "deploy_secret_ciphertext") {
 		problems = append(problems, "an INSERT returns deploy_secret_ciphertext")
@@ -301,6 +330,11 @@ func TestDeploySecretScannerFlagsReadsAndPassesWrites(t *testing.T) {
 		{"returning star", `package p; const q = "INSERT INTO aws_accounts (name) VALUES ($1) RETURNING *"`, 1},
 		{"insert returning the column", `package p; const q = "INSERT INTO aws_accounts (deploy_secret_ciphertext) VALUES ($1) RETURNING deploy_secret_ciphertext"`, 1},
 		{"insert returning other columns", `package p; const q = "INSERT INTO aws_accounts (deploy_secret_ciphertext) VALUES ($1) RETURNING id, name"`, 0},
+		{"update assigning the column", `package p; const q = "UPDATE aws_accounts SET deploy_secret_ciphertext = $3 WHERE id = $1"`, 0},
+		{"update copying the column", `package p; const q = "UPDATE aws_accounts SET x = deploy_secret_ciphertext"`, 1},
+		{"update returning the column", `package p; const q = "UPDATE aws_accounts SET deploy_secret_ciphertext = $3 RETURNING deploy_secret_ciphertext"`, 1},
+		{"update filtering on the column", `package p; const q = "UPDATE aws_accounts SET name = $2 WHERE deploy_secret_ciphertext IS NULL"`, 1},
+		{"update of another table naming the column", `package p; const q = "UPDATE users SET deploy_secret_ciphertext = $3"`, 1},
 		{"select star of another table", `package p; const q = "SELECT * FROM users"`, 0},
 		{"decrypt with the discovery purpose", `package p; func f() { c.Decrypt(ctx, awsx.PurposeDiscovery, b) }`, 0},
 	}

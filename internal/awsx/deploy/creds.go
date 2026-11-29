@@ -83,7 +83,7 @@ func (p *Provider) build(ctx context.Context, accountID, region, sessionName str
 		return string(plain), nil
 	}
 	return config(ctx, credsource.Request{
-		AccountID: accountID, Region: region, SessionName: sessionName, Credential: account.Deploy,
+		AccountID: accountID, Region: region, SessionName: sessionName, Credential: account.Deploy, Version: account.Version,
 	}, secret)
 }
 

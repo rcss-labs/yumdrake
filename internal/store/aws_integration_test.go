@@ -117,3 +117,102 @@ func deployCiphertext(t *testing.T, pool *pgxpool.Pool, accountID string) []byte
 	}
 	return ciphertext
 }
+
+func newKeyAccount(t *testing.T, pool *pgxpool.Pool, name, accountID string) AWSAccount {
+	t.Helper()
+	created, err := CreateAWSAccount(context.Background(), pool, AWSAccount{
+		Name: name, AccountID: accountID,
+		Discovery: AWSCredential{Method: "key", AccessKeyID: "AKIADISCOVERY00001234"},
+		Deploy:    AWSCredential{Method: "key", AccessKeyID: "AKIADEPLOY0000005678"},
+	}, []byte{0x01, 'd'}, []byte{0x02, 'p'})
+	if err != nil {
+		t.Fatalf("CreateAWSAccount: %v", err)
+	}
+	return created
+}
+
+func TestUpdateAWSAccountBumpsVersionAndKeepsUnsetSecret(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := newPool(t)
+	created := newKeyAccount(t, pool, "prod", "123456789012")
+	if created.Version != 1 {
+		t.Fatalf("new account version = %d, want 1", created.Version)
+	}
+	before, err := DiscoverySecret(ctx, pool, "123456789012")
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeDeploy := deployCiphertext(t, pool, "123456789012")
+
+	edited := created
+	edited.Name = "production"
+	updated, err := UpdateAWSAccount(ctx, pool, edited, 1, SecretChange{}, SecretChange{})
+	if err != nil {
+		t.Fatalf("UpdateAWSAccount: %v", err)
+	}
+	if updated.Version != 2 || updated.Name != "production" {
+		t.Fatalf("updated = %+v, want version 2 and the new name", updated)
+	}
+	after, err := DiscoverySecret(ctx, pool, "123456789012")
+	if err != nil || !bytes.Equal(after, before) {
+		t.Fatalf("discovery secret = %x, %v; want it untouched (%x)", after, err, before)
+	}
+	if got := deployCiphertext(t, pool, "123456789012"); !bytes.Equal(got, beforeDeploy) {
+		t.Fatalf("deploy secret = %x, want it untouched (%x)", got, beforeDeploy)
+	}
+
+	// Setting one secret replaces only that one; Set with nil writes NULL.
+	replaced := updated
+	replaced.Deploy = AWSCredential{Method: "role", RoleARN: "arn:aws:iam::123456789012:role/deploy"}
+	if _, err := UpdateAWSAccount(ctx, pool, replaced, 2, SecretChange{Set: true, Ciphertext: []byte{0x09}}, SecretChange{Set: true}); err != nil {
+		t.Fatalf("UpdateAWSAccount with secrets: %v", err)
+	}
+	if got, _ := DiscoverySecret(ctx, pool, "123456789012"); !bytes.Equal(got, []byte{0x09}) {
+		t.Fatalf("discovery secret = %x, want the new one", got)
+	}
+	if got := deployCiphertext(t, pool, "123456789012"); got != nil {
+		t.Fatalf("deploy secret = %x, want NULL", got)
+	}
+}
+
+func TestUpdateAWSAccountWithStaleVersionIsStale(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := newPool(t)
+	created := newKeyAccount(t, pool, "prod", "123456789012")
+	edited := created
+	edited.Name = "other"
+	if _, err := UpdateAWSAccount(ctx, pool, edited, 7, SecretChange{}, SecretChange{}); !errors.Is(err, ErrStale) {
+		t.Fatalf("error = %v, want ErrStale", err)
+	}
+	got, err := AWSAccountByID(ctx, pool, created.ID)
+	if err != nil || got.Name != "prod" || got.Version != 1 {
+		t.Fatalf("row = %+v, %v; want it unchanged", got, err)
+	}
+}
+
+func TestUpdateAWSAccountUnknownIDIsNotFound(t *testing.T) {
+	t.Parallel()
+	pool := newPool(t)
+	_, err := UpdateAWSAccount(context.Background(), pool, AWSAccount{ID: 987654, Name: "x", Discovery: AWSCredential{Method: "role", RoleARN: "r"}, Deploy: AWSCredential{Method: "role", RoleARN: "r"}}, 1, SecretChange{}, SecretChange{})
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("error = %v, want ErrNotFound", err)
+	}
+}
+
+func TestUpdateAWSAccountNeverChangesAccountID(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := newPool(t)
+	created := newKeyAccount(t, pool, "prod", "123456789012")
+	edited := created
+	edited.AccountID = "999999999999"
+	updated, err := UpdateAWSAccount(ctx, pool, edited, 1, SecretChange{}, SecretChange{})
+	if err != nil {
+		t.Fatalf("UpdateAWSAccount: %v", err)
+	}
+	if updated.AccountID != "123456789012" {
+		t.Fatalf("account id = %s, want the original", updated.AccountID)
+	}
+}
