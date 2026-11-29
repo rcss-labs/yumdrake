@@ -45,17 +45,20 @@ func startOrchestrator(t *testing.T, githubURL string) (baseURL, databaseURL str
 	key := make([]byte, 32)
 	_, _ = rand.Read(key)
 	env := map[string]string{
-		"YUMDRAKE_DATABASE_URL":      databaseURL,
-		"YUMDRAKE_VALKEY_ADDR":       valkeyAddr,
-		"YUMDRAKE_HTTP_ADDR":         addr,
-		"YUMDRAKE_HEALTH_ADDR":       "",
-		"YUMDRAKE_ENV":               "dev", // the test database user is the owner, which only dev accepts
-		"YUMDRAKE_LOCAL_SECRET_KEY":  base64.StdEncoding.EncodeToString(key),
-		"YUMDRAKE_PUBLIC_URL":        "http://" + addr,
-		"YUMDRAKE_VALKEY_KEY_PREFIX": "demo-test-" + hex.EncodeToString(raw) + ":",
-		"YUMDRAKE_SYNC_INTERVAL":     "10s",
-		"YUMDRAKE_GITHUB_API_URL":    githubURL,
-		"YUMDRAKE_LOG_LEVEL":         "error",
+		"YUMDRAKE_DATABASE_URL":     databaseURL,
+		"YUMDRAKE_VALKEY_ADDR":      valkeyAddr,
+		"YUMDRAKE_HTTP_ADDR":        addr,
+		"YUMDRAKE_HEALTH_ADDR":      "",
+		"YUMDRAKE_ENV":              "dev", // the test database user is the owner, which only dev accepts
+		"YUMDRAKE_LOCAL_SECRET_KEY": base64.StdEncoding.EncodeToString(key),
+
+		"YUMDRAKE_LOCAL_SHARED_SECRET_KEY": config.DemoSharedSecretKey,
+		"YUMDRAKE_LOCAL_DEPLOY_PUBLIC_KEY": config.DemoDeployPublicKey,
+		"YUMDRAKE_PUBLIC_URL":              "http://" + addr,
+		"YUMDRAKE_VALKEY_KEY_PREFIX":       "demo-test-" + hex.EncodeToString(raw) + ":",
+		"YUMDRAKE_SYNC_INTERVAL":           "10s",
+		"YUMDRAKE_GITHUB_API_URL":          githubURL,
+		"YUMDRAKE_LOG_LEVEL":               "error",
 	}
 	cfg, err := config.LoadOrchestrator(func(k string) string { return env[k] })
 	if err != nil {

@@ -190,7 +190,7 @@ func (l *loader) refusePlaceholder(variable, value string) {
 	}
 }
 
-func (l *loader) loadCommon() Common {
+func (l *loader) loadCommon(service string) Common {
 	var c Common
 
 	c.DatabaseURL = l.getenv("YUMDRAKE_DATABASE_URL")
@@ -230,9 +230,9 @@ func (l *loader) loadCommon() Common {
 	c.LogLevel = l.logLevel("YUMDRAKE_LOG_LEVEL", "info")
 	c.ShutdownTimeout = l.duration("YUMDRAKE_SHUTDOWN_TIMEOUT", "20s")
 	c.StartupTimeout = l.duration("YUMDRAKE_STARTUP_TIMEOUT", "60s")
-	c.SecretSettings = l.loadSecretSettings()
-	if isPublicSecretKey(c.LocalSecretKey.Reveal()) && c.Env != "dev" {
-		l.fail("YUMDRAKE_LOCAL_SECRET_KEY", "is a public key from the repository; it is allowed only with YUMDRAKE_ENV=dev")
+	c.SecretSettings = l.loadSecretSettings(service)
+	if c.Env != "dev" {
+		l.refusePublicLocalKeys(c.SecretSettings)
 	}
 
 	c.AWS.EndpointURL = l.getenv("YUMDRAKE_AWS_ENDPOINT_URL")
@@ -248,7 +248,7 @@ func (l *loader) loadCommon() Common {
 func LoadOrchestrator(getenv func(string) string) (Orchestrator, error) {
 	l := &loader{getenv: getenv}
 	var cfg Orchestrator
-	cfg.Common = l.loadCommon()
+	cfg.Common = l.loadCommon(serviceOrchestrator)
 	cfg.HTTPAddr = l.hostPort("YUMDRAKE_HTTP_ADDR", ":8080")
 
 	cfg.MigrateTimeout = l.duration("YUMDRAKE_MIGRATE_TIMEOUT", "10m")
@@ -332,7 +332,7 @@ func LoadOrchestrator(getenv func(string) string) (Orchestrator, error) {
 func LoadRunner(getenv func(string) string) (Runner, error) {
 	l := &loader{getenv: getenv}
 	var cfg Runner
-	cfg.Common = l.loadCommon()
+	cfg.Common = l.loadCommon(serviceRunner)
 	cfg.HealthAddr = l.hostPort("YUMDRAKE_HEALTH_ADDR", "127.0.0.1:8081")
 	cfg.ValkeyKeyPrefix = l.keyPrefix()
 

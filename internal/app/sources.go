@@ -77,7 +77,7 @@ func (g *githubSources) client(ctx context.Context, owner string) (*github.Clien
 	}
 	plaintext, err := g.cipher.Decrypt(ctx, connectionPurpose, ciphertext)
 	if err != nil {
-		return nil, fmt.Errorf("cannot decrypt the GitHub connection for owner %q; check that YUMDRAKE_LOCAL_SECRET_KEY is the key it was stored with", key)
+		return nil, fmt.Errorf("cannot decrypt the GitHub connection for owner %q; check that YUMDRAKE_LOCAL_SHARED_SECRET_KEY is the key it was stored with", key)
 	}
 	creds := github.Credentials{Method: connection.Method, AppID: connection.AppID, InstallationID: connection.InstallationID}
 	if connection.Method == "token" {

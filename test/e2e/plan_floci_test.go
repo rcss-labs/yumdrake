@@ -442,18 +442,19 @@ func (s *flociStack) startRunner(id string) *flociRunner {
 		endpoint = s.runnerProxy.URL
 	}
 	env := map[string]string{
-		"YUMDRAKE_DATABASE_URL":      s.databaseURL,
-		"YUMDRAKE_VALKEY_ADDR":       s.valkeyAddr,
-		"YUMDRAKE_LOCAL_SECRET_KEY":  localSecretKey,
-		"YUMDRAKE_ENV":               "dev", // the key is public, which only dev accepts
-		"YUMDRAKE_VALKEY_KEY_PREFIX": s.keyPrefix,
-		"YUMDRAKE_ARTIFACT_BUCKET":   s.artifactBucket,
-		"YUMDRAKE_GITHUB_API_URL":    s.gh.URL(),
-		"YUMDRAKE_AWS_ENDPOINT_URL":  endpoint,
-		"YUMDRAKE_RUNNER_ID":         id,
-		"YUMDRAKE_LOG_LEVEL":         "error",
-		"YUMDRAKE_ROLLOUT_POLL":      "1s",
-		"YUMDRAKE_ROLLOUT_TIMEOUT":   "3m",
+		"YUMDRAKE_DATABASE_URL":            s.databaseURL,
+		"YUMDRAKE_VALKEY_ADDR":             s.valkeyAddr,
+		"YUMDRAKE_LOCAL_SHARED_SECRET_KEY": config.DemoSharedSecretKey,
+		"YUMDRAKE_LOCAL_RUNNER_SECRET_KEY": config.DemoRunnerSecretKey,
+		"YUMDRAKE_ENV":                     "dev", // the keys are public, which only dev accepts
+		"YUMDRAKE_VALKEY_KEY_PREFIX":       s.keyPrefix,
+		"YUMDRAKE_ARTIFACT_BUCKET":         s.artifactBucket,
+		"YUMDRAKE_GITHUB_API_URL":          s.gh.URL(),
+		"YUMDRAKE_AWS_ENDPOINT_URL":        endpoint,
+		"YUMDRAKE_RUNNER_ID":               id,
+		"YUMDRAKE_LOG_LEVEL":               "error",
+		"YUMDRAKE_ROLLOUT_POLL":            "1s",
+		"YUMDRAKE_ROLLOUT_TIMEOUT":         "3m",
 	}
 	cfg, err := config.LoadRunner(func(k string) string { return env[k] })
 	if err != nil {

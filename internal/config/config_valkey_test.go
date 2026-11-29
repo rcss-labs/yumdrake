@@ -16,7 +16,7 @@ func loadBoth(t *testing.T, env map[string]string) (Orchestrator, Runner) {
 	if err != nil {
 		t.Fatalf("LoadOrchestrator: %v", err)
 	}
-	run, err := LoadRunner(envFrom(env))
+	run, err := LoadRunner(runnerEnvFrom(env))
 	if err != nil {
 		t.Fatalf("LoadRunner: %v", err)
 	}
@@ -61,7 +61,7 @@ func TestValkeyTLSRejectsOtherValues(t *testing.T) {
 		if _, err := LoadOrchestrator(envFrom(env)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("LoadOrchestrator with %q: error = %v, want %q", value, err, want)
 		}
-		if _, err := LoadRunner(envFrom(env)); err == nil || !strings.Contains(err.Error(), want) {
+		if _, err := LoadRunner(runnerEnvFrom(env)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("LoadRunner with %q: error = %v, want %q", value, err, want)
 		}
 	}
@@ -102,7 +102,7 @@ func TestPlaceholderPasswordsAreRefused(t *testing.T) {
 		if _, err := LoadOrchestrator(envFrom(env)); err == nil || !strings.Contains(err.Error(), tc.variable) {
 			t.Errorf("LoadOrchestrator with %s=%s: error = %v, want one naming the variable", tc.variable, tc.value, err)
 		}
-		if _, err := LoadRunner(envFrom(env)); err == nil || !strings.Contains(err.Error(), tc.variable) {
+		if _, err := LoadRunner(runnerEnvFrom(env)); err == nil || !strings.Contains(err.Error(), tc.variable) {
 			t.Errorf("LoadRunner with %s=%s: error = %v, want one naming the variable", tc.variable, tc.value, err)
 		}
 	}

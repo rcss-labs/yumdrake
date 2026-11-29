@@ -12,10 +12,13 @@ name: yumdrake-compose
 # The database user and password are not here: each service has its own. Only
 # postgres and migrate see the owner password (YUMDRAKE_DATABASE_PASSWORD); the
 # orchestrator and the runner connect as their own least-privilege roles.
+#
+# Local secret keys: each service gets only its own. The orchestrator and migrate
+# take the orchestrator's key, the shared key and the runner's public key; the
+# runner takes the shared key and its own key. Neither holds the other's.
 x-app-environment: &app-environment
   YUMDRAKE_VALKEY_ADDR: valkey:6379
   YUMDRAKE_SECRETS_MODE: local
-  YUMDRAKE_LOCAL_SECRET_KEY: ${YUMDRAKE_LOCAL_SECRET_KEY:?set YUMDRAKE_LOCAL_SECRET_KEY in .env (generate one with openssl rand -base64 32)}
   YUMDRAKE_LOG_LEVEL: ${YUMDRAKE_LOG_LEVEL:-info}
   AWS_REGION: ${YUMDRAKE_AWS_REGION:-}
   AWS_ENDPOINT_URL: ${YUMDRAKE_AWS_ENDPOINT_URL:-}
@@ -96,6 +99,9 @@ services:
     restart: "no"
     environment:
       <<: *app-environment
+      YUMDRAKE_LOCAL_SECRET_KEY: ${YUMDRAKE_LOCAL_SECRET_KEY:?set YUMDRAKE_LOCAL_SECRET_KEY in .env (generate one with openssl rand -base64 32)}
+      YUMDRAKE_LOCAL_SHARED_SECRET_KEY: ${YUMDRAKE_LOCAL_SHARED_SECRET_KEY:?set YUMDRAKE_LOCAL_SHARED_SECRET_KEY in .env (generate one with openssl rand -base64 32)}
+      YUMDRAKE_LOCAL_DEPLOY_PUBLIC_KEY: ${YUMDRAKE_LOCAL_DEPLOY_PUBLIC_KEY:?set YUMDRAKE_LOCAL_DEPLOY_PUBLIC_KEY in .env (print it with the runner's local-deploy-public-key command)}
       YUMDRAKE_DATABASE_URL: postgres://yumdrake@postgres:5432/yumdrake?sslmode=disable
       PGPASSWORD: ${YUMDRAKE_DATABASE_PASSWORD:?set YUMDRAKE_DATABASE_PASSWORD in .env (copy .env.example)}
       YUMDRAKE_ORCHESTRATOR_DATABASE_PASSWORD: ${YUMDRAKE_ORCHESTRATOR_DATABASE_PASSWORD:?set YUMDRAKE_ORCHESTRATOR_DATABASE_PASSWORD in .env (copy .env.example)}
@@ -127,6 +133,9 @@ services:
       <<: *app-environment
       YUMDRAKE_VALKEY_USERNAME: orchestrator
       YUMDRAKE_VALKEY_PASSWORD: ${YUMDRAKE_ORCHESTRATOR_VALKEY_PASSWORD:?set YUMDRAKE_ORCHESTRATOR_VALKEY_PASSWORD in .env (copy .env.example)}
+      YUMDRAKE_LOCAL_SECRET_KEY: ${YUMDRAKE_LOCAL_SECRET_KEY:?set YUMDRAKE_LOCAL_SECRET_KEY in .env (generate one with openssl rand -base64 32)}
+      YUMDRAKE_LOCAL_SHARED_SECRET_KEY: ${YUMDRAKE_LOCAL_SHARED_SECRET_KEY:?set YUMDRAKE_LOCAL_SHARED_SECRET_KEY in .env (generate one with openssl rand -base64 32)}
+      YUMDRAKE_LOCAL_DEPLOY_PUBLIC_KEY: ${YUMDRAKE_LOCAL_DEPLOY_PUBLIC_KEY:?set YUMDRAKE_LOCAL_DEPLOY_PUBLIC_KEY in .env (print it with the runner's local-deploy-public-key command)}
       YUMDRAKE_DATABASE_URL: postgres://yumdrake_orchestrator@postgres:5432/yumdrake?sslmode=disable
       PGPASSWORD: ${YUMDRAKE_ORCHESTRATOR_DATABASE_PASSWORD:?set YUMDRAKE_ORCHESTRATOR_DATABASE_PASSWORD in .env (copy .env.example)}
       # The migrate service has already applied the migrations as the owner.
@@ -174,6 +183,8 @@ services:
       <<: *app-environment
       YUMDRAKE_VALKEY_USERNAME: runner
       YUMDRAKE_VALKEY_PASSWORD: ${YUMDRAKE_RUNNER_VALKEY_PASSWORD:?set YUMDRAKE_RUNNER_VALKEY_PASSWORD in .env (copy .env.example)}
+      YUMDRAKE_LOCAL_SHARED_SECRET_KEY: ${YUMDRAKE_LOCAL_SHARED_SECRET_KEY:?set YUMDRAKE_LOCAL_SHARED_SECRET_KEY in .env (generate one with openssl rand -base64 32)}
+      YUMDRAKE_LOCAL_RUNNER_SECRET_KEY: ${YUMDRAKE_LOCAL_RUNNER_SECRET_KEY:?set YUMDRAKE_LOCAL_RUNNER_SECRET_KEY in .env (generate one with openssl rand -base64 32)}
       YUMDRAKE_DATABASE_URL: postgres://yumdrake_runner@postgres:5432/yumdrake?sslmode=disable
       PGPASSWORD: ${YUMDRAKE_RUNNER_DATABASE_PASSWORD:?set YUMDRAKE_RUNNER_DATABASE_PASSWORD in .env (copy .env.example)}
       YUMDRAKE_ARTIFACT_DIR: /var/lib/yumdrake/artifacts

@@ -76,10 +76,12 @@ Replace every `<placeholder>`. Generate the secrets like this:
 
 ```sh
 openssl rand -hex 24      # YUMDRAKE_DATABASE_PASSWORD, and again, each time a new value, for the other four passwords in .env (two database roles, two Valkey users)
-openssl rand -base64 32   # YUMDRAKE_LOCAL_SECRET_KEY
+openssl rand -base64 32   # YUMDRAKE_LOCAL_SECRET_KEY, and again, different, for YUMDRAKE_LOCAL_SHARED_SECRET_KEY and YUMDRAKE_LOCAL_RUNNER_SECRET_KEY
 ```
 
-Set `YUMDRAKE_VERSION` to the release tag, `YUMDRAKE_PUBLIC_HOST` to the DNS name, and `YUMDRAKE_PUBLIC_URL` to `https://` plus the same name. Keep a copy of `YUMDRAKE_LOCAL_SECRET_KEY` outside the host: without it, stored connections and archives cannot be read.
+Then print the public key for the runner key and put it in `.env` as `YUMDRAKE_LOCAL_DEPLOY_PUBLIC_KEY`: `docker run --rm -e YUMDRAKE_LOCAL_RUNNER_SECRET_KEY=<the runner key> ghcr.io/rcss-labs/yumdrake-runner:<tag> local-deploy-public-key`.
+
+Set `YUMDRAKE_VERSION` to the release tag, `YUMDRAKE_PUBLIC_HOST` to the DNS name, and `YUMDRAKE_PUBLIC_URL` to `https://` plus the same name. Keep a copy of the three secret keys outside the host: without it, stored connections and archives cannot be read.
 
 ### 3. Start
 
