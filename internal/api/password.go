@@ -151,6 +151,10 @@ func (s *server) changePassword(w http.ResponseWriter, r *http.Request) {
 		if err := store.SetPasswordHash(ctx, tx, principal.UserID, hash); err != nil {
 			return audit.Event{}, err
 		}
+		// A link made earlier must not outlive the password it was meant to replace.
+		if err := store.DeletePasswordReset(ctx, tx, principal.UserID); err != nil {
+			return audit.Event{}, err
+		}
 		if err := s.endSessionsAndLockouts(ctx, principal.UserID, sessionID, principal.Email); err != nil {
 			return audit.Event{}, err
 		}
@@ -205,6 +209,56 @@ func PasswordResetRefusal(u store.User) (reason, message string) {
 // errResetLinkUnusable is a redeem that must look like any other bad link.
 var errResetLinkUnusable = errors.New("reset link unusable")
 
+// checkResetAllowed is the power rule for a reset link, applied when it is made
+// and again when it is redeemed. It is the same rule as disabling the user: an
+// administrator, or a user in a group wider than the caller's own, is out of
+// reach of a caller who is not an administrator.
+func checkResetAllowed(ctx context.Context, tx pgx.Tx, caller auth.Principal, targetID int64) error {
+	if caller.Admin {
+		return nil
+	}
+	if err := refuseAdminPowerInUserChange(ctx, tx, targetID, true, nil, nil); err != nil {
+		return err
+	}
+	groups, err := store.GroupsOfUser(ctx, tx, targetID)
+	if err != nil {
+		return err
+	}
+	for _, g := range groups {
+		if err := checkGroupWithinPower(ctx, tx, caller, g.ID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkResetCreatorStillAllowed re-authorises a link that a person made: the
+// creator must still be enabled, still able to manage access and still within
+// power over the user. A link with no creator came from the command line.
+// Failures wrap errResetLinkUnusable, and the reason holds no secret.
+func checkResetCreatorStillAllowed(ctx context.Context, tx pgx.Tx, createdBy *int64, targetID int64) error {
+	if createdBy == nil {
+		return nil
+	}
+	creator, err := auth.Resolve(ctx, tx, *createdBy, viaSession)
+	switch {
+	case errors.Is(err, auth.ErrDisabled), errors.Is(err, store.ErrNotFound):
+		return fmt.Errorf("%w: creator disabled or missing", errResetLinkUnusable)
+	case err != nil:
+		return err
+	}
+	if !creator.Admin && !creator.Can(auth.ManageAccess, auth.Target{}) {
+		return fmt.Errorf("%w: creator cannot manage access", errResetLinkUnusable)
+	}
+	if err := checkResetAllowed(ctx, tx, creator, targetID); err != nil {
+		if errors.Is(err, errAdminRequired) || errors.Is(err, errGrantTooWide) {
+			return fmt.Errorf("%w: creator lacks power over the user", errResetLinkUnusable)
+		}
+		return err
+	}
+	return nil
+}
+
 // createPasswordReset makes a one-time link for a local user. It mints a
 // credential, so like token creation it needs a browser session.
 func (s *server) createPasswordReset(w http.ResponseWriter, r *http.Request) {
@@ -238,21 +292,8 @@ func (s *server) createPasswordReset(w http.ResponseWriter, r *http.Request) {
 		if reason, message := PasswordResetRefusal(user); reason != "" {
 			return audit.Event{}, &resetRefusal{reason, message}
 		}
-		if !principal.Admin {
-			// The same power rule as disabling the user: an administrator, or a
-			// user in a group wider than the caller's own, is out of reach.
-			if err := refuseAdminPowerInUserChange(ctx, tx, id, true, nil, nil); err != nil {
-				return audit.Event{}, err
-			}
-			groups, err := store.GroupsOfUser(ctx, tx, id)
-			if err != nil {
-				return audit.Event{}, err
-			}
-			for _, g := range groups {
-				if err := checkGroupWithinPower(ctx, tx, principal, g.ID); err != nil {
-					return audit.Event{}, err
-				}
-			}
+		if err := checkResetAllowed(ctx, tx, principal, id); err != nil {
+			return audit.Event{}, err
 		}
 		var hash []byte
 		plaintext, hash, err = auth.NewResetToken()
@@ -331,7 +372,7 @@ func (s *server) redeemPasswordReset(w http.ResponseWriter, r *http.Request) {
 
 	tokenHash, wellFormed := auth.HashResetToken(req.Token)
 	if !wellFormed {
-		s.Log.Warn("password reset refused", "reason", "malformed")
+		s.Log.Warn("password reset refused", "reason", "malformed", "client_ip", clientAddress)
 		refuseResetLink(w)
 		return
 	}
@@ -369,7 +410,7 @@ func (s *server) redeemPasswordReset(w http.ResponseWriter, r *http.Request) {
 	}
 
 	err = s.anonymousAuditedWrite(r, func(ctx context.Context, tx pgx.Tx) (audit.Event, error) {
-		userID, err := store.ConsumePasswordReset(ctx, tx, tokenHash, s.Now())
+		userID, createdBy, err := store.ConsumePasswordReset(ctx, tx, tokenHash, s.Now())
 		if err != nil {
 			return audit.Event{}, err
 		}
@@ -379,7 +420,13 @@ func (s *server) redeemPasswordReset(w http.ResponseWriter, r *http.Request) {
 		}
 		if user.Disabled || user.Source != "local" {
 			// Rolls the consume back too: the link works again if the user is enabled.
-			return audit.Event{}, errResetLinkUnusable
+			return audit.Event{}, fmt.Errorf("%w: user disabled or not local", errResetLinkUnusable)
+		}
+		// The creator's authority is checked again now: it may have changed since
+		// the link was made. A refusal rolls the consume back; the link can never
+		// pass while the creator lacks the power, so it is left to expire.
+		if err := checkResetCreatorStillAllowed(ctx, tx, createdBy, user.ID); err != nil {
+			return audit.Event{}, err
 		}
 		if err := store.SetPasswordHash(ctx, tx, user.ID, passwordHash); err != nil {
 			return audit.Event{}, err
@@ -391,8 +438,12 @@ func (s *server) redeemPasswordReset(w http.ResponseWriter, r *http.Request) {
 			Detail: map[string]any{"email": user.Email, "client_ip": clientAddress}}, nil
 	})
 	switch {
-	case errors.Is(err, store.ErrNotFound), errors.Is(err, errResetLinkUnusable):
-		s.Log.Warn("password reset refused", "reason", "unknown, expired or unusable")
+	case errors.Is(err, errResetLinkUnusable):
+		s.Log.Warn("password reset refused", "reason", err.Error(), "client_ip", clientAddress)
+		refuseResetLink(w)
+		return
+	case errors.Is(err, store.ErrNotFound):
+		s.Log.Warn("password reset refused", "reason", "unknown or expired", "client_ip", clientAddress)
 		refuseResetLink(w)
 		return
 	case isSignInStoreError(err):

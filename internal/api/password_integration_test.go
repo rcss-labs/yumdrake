@@ -790,3 +790,87 @@ func TestRedeemDisabledUserGeneric(t *testing.T) {
 	}
 	h.expect(h.login(user.Email, testPassword), http.StatusOK, "")
 }
+
+// resetTokenBy has the caller make a link for the user and returns its token.
+func (h *harness) resetTokenBy(callerSession string, userID int64) string {
+	h.t.Helper()
+	rec := h.createReset(callerSession, userID)
+	h.expect(rec, http.StatusCreated, "")
+	var body struct {
+		Link string `json:"link"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		h.t.Fatalf("decode: %v", err)
+	}
+	_, fragment, _ := strings.Cut(body.Link, "#")
+	return fragment
+}
+
+func TestRedeemRefusedAfterTargetGainsPower(t *testing.T) {
+	h := newHarness(t)
+	manager := h.newUser("redeemmanager")
+	h.grant(manager.ID, "manage_access")
+	user := h.newUser("redeemgainspower")
+	token := h.resetTokenBy(h.newSession(manager.ID), user.ID)
+	before := h.storedHash(user.ID)
+
+	groups, err := store.ListGroups(context.Background(), h.pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range groups {
+		if g.Admin {
+			if err := store.SetManualMembership(context.Background(), h.pool, user.ID, g.ID, true); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	h.expectGenericRedeemRefusal(h.redeem(token, newTestPassword))
+	if h.storedHash(user.ID) != before {
+		t.Error("the password changed")
+	}
+}
+
+func TestRedeemRefusedAfterCreatorDisabled(t *testing.T) {
+	h := newHarness(t)
+	manager := h.newUser("redeemdisabledcreator")
+	h.grant(manager.ID, "manage_access")
+	user := h.newUser("redeemcreatordisabled")
+	token := h.resetTokenBy(h.newSession(manager.ID), user.ID)
+	before := h.storedHash(user.ID)
+	if err := store.SetDisabled(context.Background(), h.pool, manager.ID, true); err != nil {
+		t.Fatal(err)
+	}
+
+	h.expectGenericRedeemRefusal(h.redeem(token, newTestPassword))
+	if h.storedHash(user.ID) != before {
+		t.Error("the password changed")
+	}
+}
+
+func TestRedeemCLILinkSkipsCreatorCheck(t *testing.T) {
+	h := newHarness(t)
+	user := h.newUser("redeemcli")
+	token, hash, err := auth.NewResetToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if err := store.PutPasswordReset(context.Background(), h.pool, user.ID, hash, nil, now, now.Add(auth.ResetTokenTTL)); err != nil {
+		t.Fatal(err)
+	}
+	h.expect(h.redeem(token, newTestPassword), http.StatusNoContent, "")
+	h.expect(h.login(user.Email, newTestPassword), http.StatusOK, "")
+}
+
+func TestChangePasswordVoidsPendingReset(t *testing.T) {
+	h := newHarness(t)
+	user := h.newUser("changevoidsreset")
+	token := h.resetTokenFor(user.ID)
+	h.expect(h.changePassword(h.newSession(user.ID), testPassword, newTestPassword), http.StatusNoContent, "")
+	if h.resetRows(user.ID) != 0 {
+		t.Error("a pending reset row survived the change")
+	}
+	h.expectGenericRedeemRefusal(h.redeem(token, "yet another correct horse"))
+}

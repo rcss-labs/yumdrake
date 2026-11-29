@@ -24,14 +24,23 @@ SET token_hash = EXCLUDED.token_hash, created_by = EXCLUDED.created_by,
 }
 
 // ConsumePasswordReset deletes the reset that matches hash and has not expired
-// and returns its user. It is one statement, so of two concurrent redeems of
-// one token exactly one gets the row. No match is ErrNotFound.
-func ConsumePasswordReset(ctx context.Context, db DBTX, hash []byte, now time.Time) (userID int64, err error) {
+// and returns its user and who made it (nil for the command line). It is one
+// statement, so of two concurrent redeems of one token exactly one gets the
+// row. No match is ErrNotFound.
+func ConsumePasswordReset(ctx context.Context, db DBTX, hash []byte, now time.Time) (userID int64, createdBy *int64, err error) {
 	err = db.QueryRow(ctx,
-		`DELETE FROM password_resets WHERE token_hash = $1 AND expires_at > $2 RETURNING user_id`,
-		hash, dbTime(now)).Scan(&userID)
+		`DELETE FROM password_resets WHERE token_hash = $1 AND expires_at > $2 RETURNING user_id, created_by`,
+		hash, dbTime(now)).Scan(&userID, &createdBy)
 	if err != nil {
-		return 0, fmt.Errorf("consume password reset: %w", mapError(err))
+		return 0, nil, fmt.Errorf("consume password reset: %w", mapError(err))
 	}
-	return userID, nil
+	return userID, createdBy, nil
+}
+
+// DeletePasswordReset drops the user's pending reset link, if any.
+func DeletePasswordReset(ctx context.Context, db DBTX, userID int64) error {
+	if _, err := db.Exec(ctx, `DELETE FROM password_resets WHERE user_id = $1`, userID); err != nil {
+		return fmt.Errorf("delete password reset: %w", mapError(err))
+	}
+	return nil
 }
