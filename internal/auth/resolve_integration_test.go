@@ -123,3 +123,72 @@ func TestResolve(t *testing.T) {
 		}
 	})
 }
+
+func TestResolvedGrantOnAFolderCoversTheFoldersBelowItOnly(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := newPool(t)
+	backend, err := store.CreateFolder(ctx, pool, "Backend")
+	if err != nil {
+		t.Fatal(err)
+	}
+	payments, err := store.CreateFolderUnder(ctx, pool, "Payments", backend.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cards, err := store.CreateFolderUnder(ctx, pool, "Cards", payments.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frontend, err := store.CreateFolder(ctx, pool, "Frontend")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	principalWith := func(email string, grants ...store.Grant) Principal {
+		t.Helper()
+		u, err := store.CreateLocalUser(ctx, pool, email, email, "local", "hash")
+		if err != nil {
+			t.Fatal(err)
+		}
+		g, err := store.CreateGroup(ctx, pool, "g-"+email, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.SetManualMembership(ctx, pool, u.ID, g.ID, true); err != nil {
+			t.Fatal(err)
+		}
+		for _, grant := range grants {
+			grant.GroupID = g.ID
+			if _, err := store.CreateGrant(ctx, pool, grant); err != nil {
+				t.Fatal(err)
+			}
+		}
+		p, err := Resolve(ctx, pool, u.ID, "session")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	in := func(f store.Folder) Target { return Target{Label: "dev", Environment: "e1", FolderID: f.ID} }
+
+	for _, action := range []Action{Run, Cancel, Restore, Approve, ViewLogs} {
+		parentHolder := principalWith("parent-"+string(action)+"@example.com", store.Grant{Action: string(action), FolderID: backend.ID})
+		for name, folder := range map[string]store.Folder{"the folder": backend, "a child": payments, "a grandchild": cards} {
+			if !parentHolder.Can(action, in(folder)) {
+				t.Errorf("%s on Backend does not cover %s", action, name)
+			}
+		}
+		if parentHolder.Can(action, in(frontend)) {
+			t.Errorf("%s on Backend covers the sibling folder Frontend", action)
+		}
+	}
+
+	childHolder := principalWith("child@example.com", store.Grant{Action: "run", FolderID: payments.ID})
+	if childHolder.Can(Run, in(backend)) {
+		t.Error("a run grant on Backend/Payments covers the parent Backend")
+	}
+	if !childHolder.Can(Run, in(cards)) || !childHolder.Can(Run, in(payments)) {
+		t.Error("a run grant on Backend/Payments does not cover itself and its child")
+	}
+}

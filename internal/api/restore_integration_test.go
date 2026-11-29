@@ -323,7 +323,9 @@ func TestRestoreChecksTheJobsCurrentFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	newTeam := f.userWith("newteam", store.Grant{Action: "restore", FolderID: other.ID})
-	f.mustDo("PATCH", fmt.Sprintf("/api/v1/jobs/%d", f.jobID), map[string]any{"folder_id": other.ID}, http.StatusOK)
+	if err := store.MoveJobSource(context.Background(), f.pool, f.jobID, other.ID); err != nil { // as a sync does when the file's folder changes
+		t.Fatal(err)
+	}
 
 	// Control: the old team can no longer deploy the job.
 	if code, _ := f.post(oldTeam, fmt.Sprintf("/api/v1/jobs/%d/runs", f.jobID), selectionBody(devEnvironment, false, "s1")); code != http.StatusForbidden {

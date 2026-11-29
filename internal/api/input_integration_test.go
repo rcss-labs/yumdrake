@@ -27,7 +27,6 @@ func TestControlCharactersAreRefusedEverywhere(t *testing.T) {
 		{"user name", "POST", "/api/v1/admin/users", map[string]any{"email": "ok@example.test", "name": "n\x00", "source": "local", "password": shortPassword}, false},
 		{"grant environment", "POST", "/api/v1/admin/grants", map[string]any{"group_id": 1, "action": "run", "environment": "dev\x00"}, false},
 		{"grant label", "POST", "/api/v1/admin/grants", map[string]any{"group_id": 1, "action": "run", "label": "dev\x00"}, false},
-		{"folder name", "POST", "/api/v1/folders", map[string]any{"name": "f\x00"}, false},
 		{"inventory repo", "PUT", "/api/v1/admin/inventory-source", map[string]any{"repo": "a/b\x00", "branch": "main", "path": "inv"}, false},
 		{"connection owner", "POST", "/api/v1/admin/github-connections", map[string]any{"owner": "ac\x00me", "method": "token", "token": "t"}, false},
 		{"sso entity id", "PUT", "/api/v1/admin/sso", map[string]any{"entity_id": "e\x00"}, false},

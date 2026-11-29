@@ -5,7 +5,7 @@
   "description": "A deployment job. The Go validator is the authority; this schema is for editor completion.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["apiVersion", "kind", "job", "title", "environment", "groups", "steps"],
+  "required": ["apiVersion", "kind", "job", "title", "folder", "environment", "groups", "steps"],
   "properties": {
     "apiVersion": {
       "const": "yumdrake/v1"
@@ -22,6 +22,11 @@
       "type": "string",
       "minLength": 1,
       "description": "Human-readable title shown in the UI."
+    },
+    "folder": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The folder the job sits in, or a nested path such as Backend/Payments: 1 to 8 names separated by /, each 1 to 64 characters. Missing folders are created when the job is synced, and changing it moves the job on the next sync."
     },
     "environment": {
       "type": "object",

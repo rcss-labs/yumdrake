@@ -357,15 +357,11 @@ func TestInventoryAndJobFlowEndToEnd(t *testing.T) {
 	// Set-up through the API; each step syncs at once.
 	api.call(http.MethodPost, "/api/v1/admin/github-connections",
 		map[string]any{"owner": "acme", "method": "token", "token": githubToken}, nil)
-	var folder struct {
-		ID int64 `json:"id"`
-	}
-	api.call(http.MethodPost, "/api/v1/folders", map[string]any{"name": "Backend"}, &folder)
 	api.call(http.MethodPut, "/api/v1/admin/inventory-source",
 		map[string]any{"repo": repo, "branch": branch}, nil)
 	var registered jobView
 	api.call(http.MethodPost, "/api/v1/jobs", map[string]any{
-		"folder_id": folder.ID, "repo": repo, "branch": branch, "path": "jobs/deploy-backend.yaml"}, &registered)
+		"repo": repo, "branch": branch, "path": "jobs/deploy-backend.yaml"}, &registered)
 
 	inv := api.inventory()
 	if inv.Commit != goodCommit || inv.Rejected != nil || inv.SyncError != "" {

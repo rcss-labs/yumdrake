@@ -2,6 +2,7 @@ apiVersion: yumdrake/v1
 kind: Job
 job: deploy-web
 title: "Deploy the web frontend"
+folder: Frontend
 
 environment:
   labels: [dev, preprod]

@@ -36,5 +36,36 @@ func Resolve(ctx context.Context, db store.DBTX, userID int64, via string) (Prin
 			break
 		}
 	}
+	if p.inherited, err = inheritedGrants(ctx, db, grants); err != nil {
+		return Principal{}, fmt.Errorf("resolve principal: %w", err)
+	}
 	return p, nil
+}
+
+// inheritedGrants returns, for each grant limited to a folder, a copy of it for
+// every folder below that folder. This is where a grant on a folder is made to
+// cover the folders inside it.
+func inheritedGrants(ctx context.Context, db store.DBTX, grants []store.Grant) ([]store.Grant, error) {
+	var roots []int64
+	for _, g := range grants {
+		if g.FolderID != 0 {
+			roots = append(roots, g.FolderID)
+		}
+	}
+	if len(roots) == 0 {
+		return nil, nil
+	}
+	below, err := store.FolderDescendants(ctx, db, roots)
+	if err != nil {
+		return nil, err
+	}
+	var out []store.Grant
+	for _, g := range grants {
+		for _, id := range below[g.FolderID] {
+			copied := g
+			copied.FolderID = id
+			out = append(out, copied)
+		}
+	}
+	return out, nil
 }

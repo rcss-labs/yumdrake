@@ -2,6 +2,7 @@ apiVersion: yumdrake/v1
 kind: Job
 job: deploy-backend
 title: "Backend and microservices"
+folder: Backend
 
 environment:
   labels: [dev, preprod, prod]
