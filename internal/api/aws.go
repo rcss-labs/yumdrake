@@ -217,8 +217,8 @@ func (s *server) createAWSAccount(w http.ResponseWriter, r *http.Request) {
 	req.Name = strings.TrimSpace(req.Name)
 	req.AccountID = strings.TrimSpace(req.AccountID)
 	switch {
-	case req.Name == "" || utf8.RuneCountInString(req.Name) > 100:
-		invalid(w, "name is required and at most 100 characters")
+	case !validAccountName(req.Name):
+		invalid(w, accountNameProblem)
 		return
 	case !awsAccountIDPattern.MatchString(req.AccountID):
 		invalid(w, "account_id must be 12 digits")
@@ -230,9 +230,7 @@ func (s *server) createAWSAccount(w http.ResponseWriter, r *http.Request) {
 		deploySecret, problem = req.Deploy.check("deploy")
 		if problem == "" {
 			if problems := req.roleAccountProblems(); len(problems) > 0 {
-				var body problemsBody
-				body.Error.Code, body.Error.Message, body.Error.Problems = codeInvalid, "a role is in another account than the connection", problems
-				writeJSON(w, http.StatusUnprocessableEntity, body)
+				writeRoleAccountProblems(w, problems)
 				return
 			}
 			s.storeAWSAccount(w, r, req, discoverySecret, deploySecret)
@@ -240,6 +238,21 @@ func (s *server) createAWSAccount(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	invalid(w, problem)
+}
+
+const accountNameProblem = "name is required and at most 100 characters"
+
+// validAccountName is the name rule of create and edit; name is already trimmed.
+func validAccountName(name string) bool {
+	return name != "" && utf8.RuneCountInString(name) <= 100
+}
+
+// writeRoleAccountProblems is the 422 answer of create and edit for a role in
+// another account than the connection.
+func writeRoleAccountProblems(w http.ResponseWriter, problems spec.Problems) {
+	var body problemsBody
+	body.Error.Code, body.Error.Message, body.Error.Problems = codeInvalid, "a role is in another account than the connection", problems
+	writeJSON(w, http.StatusUnprocessableEntity, body)
 }
 
 // roleARNAccount is the account in a role ARN that passed the role pattern.
@@ -352,8 +365,8 @@ func (s *server) updateAWSAccount(w http.ResponseWriter, r *http.Request) {
 		invalid(w, "account_id cannot change; connect a new account instead")
 		return
 	}
-	if req.Name == "" || utf8.RuneCountInString(req.Name) > 100 {
-		invalid(w, "name is required and at most 100 characters")
+	if !validAccountName(req.Name) {
+		invalid(w, accountNameProblem)
 		return
 	}
 	discovery, problem := req.Discovery.checkEdit("discovery", stored.Discovery)
@@ -368,9 +381,7 @@ func (s *server) updateAWSAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	roles := awsAccountRequest{AccountID: stored.AccountID, Discovery: req.Discovery, Deploy: req.Deploy}
 	if problems := roles.roleAccountProblems(); len(problems) > 0 {
-		var body problemsBody
-		body.Error.Code, body.Error.Message, body.Error.Problems = codeInvalid, "a role is in another account than the connection", problems
-		writeJSON(w, http.StatusUnprocessableEntity, body)
+		writeRoleAccountProblems(w, problems)
 		return
 	}
 	discoveryChange, err := s.sealAWSChange(r.Context(), awsx.PurposeDiscovery, discovery)

@@ -260,8 +260,10 @@ var (
 )
 
 // assignmentOfDeploySecret matches the one way an UPDATE may name the column: as
-// the target of an assignment from a parameter.
-var assignmentOfDeploySecret = regexp.MustCompile(`deploy_secret_ciphertext\s*=\s*\$\d+`)
+// an assignment target directly in the SET list (right after SET or a comma),
+// from a parameter or NULL, and followed by the next assignment or clause. A
+// comparison such as CASE WHEN deploy_secret_ciphertext = $3 does not match.
+var assignmentOfDeploySecret = regexp.MustCompile(`(?:\bset\s+|,\s*)deploy_secret_ciphertext\s*=\s*(?:\$\d+|null)\s*(?:,|\bwhere\b|\breturning\b|$)`)
 
 // onlyAssignsDeploySecret reports whether lower (a lower-cased query) is an
 // UPDATE of aws_accounts whose every mention of deploy_secret_ciphertext is
@@ -269,6 +271,11 @@ var assignmentOfDeploySecret = regexp.MustCompile(`deploy_secret_ciphertext\s*=\
 // not copied into another column, not tested in a WHERE, not RETURNed.
 func onlyAssignsDeploySecret(lower string) bool {
 	if !strings.HasPrefix(strings.TrimSpace(lower), "update aws_accounts") {
+		return false
+	}
+	// No expression can hide a comparison: the statements that write the
+	// column have no parentheses.
+	if strings.Contains(lower, "(") {
 		return false
 	}
 	mentions := strings.Count(lower, "deploy_secret_ciphertext")
@@ -334,6 +341,12 @@ func TestDeploySecretScannerFlagsReadsAndPassesWrites(t *testing.T) {
 		{"update copying the column", `package p; const q = "UPDATE aws_accounts SET x = deploy_secret_ciphertext"`, 1},
 		{"update returning the column", `package p; const q = "UPDATE aws_accounts SET deploy_secret_ciphertext = $3 RETURNING deploy_secret_ciphertext"`, 1},
 		{"update filtering on the column", `package p; const q = "UPDATE aws_accounts SET name = $2 WHERE deploy_secret_ciphertext IS NULL"`, 1},
+		{"update assigning null", `package p; const q = "UPDATE aws_accounts SET deploy_secret_ciphertext = NULL WHERE id = $1"`, 0},
+		{"update assigning after other columns", `package p; const q = "UPDATE aws_accounts SET name = $2, deploy_secret_ciphertext = $3, version = version + 1 WHERE id = $1 RETURNING id"`, 0},
+		{"update comparing the column in a CASE", `package p; const q = "UPDATE aws_accounts SET name = CASE WHEN deploy_secret_ciphertext = $3 THEN $4 ELSE name END WHERE id = $1"`, 1},
+		{"update comparing the column inside SET", `package p; const q = "UPDATE aws_accounts SET name = $2, x = (deploy_secret_ciphertext = $3) WHERE id = $1"`, 1},
+		{"update returning a comparison of the column", `package p; const q = "UPDATE aws_accounts SET name = $2 RETURNING id, deploy_secret_ciphertext = $3"`, 1},
+		{"update filtering on a comparison of the column", `package p; const q = "UPDATE aws_accounts SET name = $2 WHERE id = $1, deploy_secret_ciphertext = $3"`, 1},
 		{"update of another table naming the column", `package p; const q = "UPDATE users SET deploy_secret_ciphertext = $3"`, 1},
 		{"select star of another table", `package p; const q = "SELECT * FROM users"`, 0},
 		{"decrypt with the discovery purpose", `package p; func f() { c.Decrypt(ctx, awsx.PurposeDiscovery, b) }`, 0},
