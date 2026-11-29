@@ -2,11 +2,28 @@
 # It is an override, not a profile, so that exactly one service publishes a
 # port in each mode: here the caddy front does, and the orchestrator does not.
 # Needs Docker Compose v2.24 or newer for `!reset`.
+#
+# The Compose network has a fixed subnet and Caddy a fixed address in it, and the
+# orchestrator believes X-Forwarded-For only from that address
+# (YUMDRAKE_TRUSTED_PROXIES). Without it, the sign-in limits would count every
+# client as the proxy. If 172.29.77.0/24 clashes with a network on your host,
+# change the subnet, the address and the trusted-proxy value together.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.29.77.0/24
+
 services:
   orchestrator:
     ports: !reset []
+    environment:
+      YUMDRAKE_TRUSTED_PROXIES: 172.29.77.10
 
   caddy:
+    networks:
+      default:
+        ipv4_address: 172.29.77.10
     image: ${YUMDRAKE_CADDY_IMAGE:-yumdrake-caddy:local}
     build:
       context: ./caddy

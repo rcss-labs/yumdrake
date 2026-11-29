@@ -59,6 +59,16 @@ Rules to keep this true:
 - Prefer **roles** (with an external ID) over access keys for the account connections. Then Yumdrake stores no long-lived AWS secret.
 - Scope the deployment role to the clusters, services, repositories, buckets, task definition families and `iam:PassRole` targets that Yumdrake needs. The Terraform example in `deploy/terraform/example/target-account` is written this way.
 
+## Environments that share an AWS account
+
+Permissions can be limited by label, environment or folder, but the AWS side cannot: an AWS account has one deployment connection, so every environment in that account is deployed with the same deployment role, whatever the labels say. Two environments with different labels in one AWS account are therefore separated only by Yumdrake's own checks. Anyone who can change the role's reach, or who controls an inventory file, can make one label's jobs touch the other's resources.
+
+Yumdrake closes the obvious route: the inventory is refused when one ECS service, or one env-file or TOML destination, appears under more than one environment, and a TOML source cannot be another environment's destination. It does not warn about accounts shared between labels. When labels must be kept apart for real, put them in **separate AWS accounts**, each with its own connection and a deployment role scoped to that label's clusters, services, repositories and buckets.
+
+## Accepted risk: a service account's token is a second identity
+
+A token of a `service` account acts as that account. Whoever holds the token (a global admin mints it) also has their own account, and can start a run with one identity and approve it with the other. The rule that the approver must not be the person who started the run compares identities, not people, and Yumdrake cannot tell that two identities belong to one person. It is an accepted risk. Reduce it by keeping the number of global admins small, by giving a service account only the actions its pipeline needs (never the approve action), and by reading the audit log, where the admin who minted each token is recorded.
+
 ## Encryption and KMS purposes
 
 Stored secrets are encrypted before they reach the database: GitHub tokens and App keys, AWS access keys, the Slack token and the SAML keys. Config copies and archived logs are encrypted when they are written to a directory.

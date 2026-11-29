@@ -75,7 +75,7 @@ chmod 600 .env
 Replace every `<placeholder>`. Generate the secrets like this:
 
 ```sh
-openssl rand -hex 24      # YUMDRAKE_DATABASE_PASSWORD, and again for YUMDRAKE_VALKEY_PASSWORD
+openssl rand -hex 24      # YUMDRAKE_DATABASE_PASSWORD, and again, each time a new value, for the other four passwords in .env (two database roles, two Valkey users)
 openssl rand -base64 32   # YUMDRAKE_LOCAL_SECRET_KEY
 ```
 

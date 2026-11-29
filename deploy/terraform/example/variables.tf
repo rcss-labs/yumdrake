@@ -57,6 +57,16 @@ variable "private_subnet_ids" {
   }
 }
 
+variable "load_balancer_subnet_cidrs" {
+  description = "CIDR blocks of the subnets the load balancer sits in (the CIDRs of private_subnet_ids). They become YUMDRAKE_TRUSTED_PROXIES: the orchestrator believes X-Forwarded-For only on connections from these addresses, so the sign-in limits count the real client and not the load balancer."
+  type        = list(string)
+
+  validation {
+    condition     = length(var.load_balancer_subnet_cidrs) > 0 && alltrue([for cidr in var.load_balancer_subnet_cidrs : can(cidrnetmask(cidr)) && cidr != "0.0.0.0/0"])
+    error_message = "Give at least one valid IPv4 CIDR block, and not 0.0.0.0/0."
+  }
+}
+
 variable "client_cidr_blocks" {
   description = "CIDR blocks of the networks that may reach the internal load balancer on port 443 (for example the office or VPN range). Never 0.0.0.0/0."
   type        = list(string)

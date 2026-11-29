@@ -33,6 +33,11 @@ output "database_secret_arn" {
   value       = aws_db_instance.this.master_user_secret[0].secret_arn
 }
 
+output "migrate_task_definition" {
+  description = "Family of the one-off migrate task definition. Run it before the first start and after every upgrade (see the README)."
+  value       = aws_ecs_task_definition.migrate.family
+}
+
 output "secrets_kms_key_arn" {
   description = "ARN of the KMS key for stored secrets (YUMDRAKE_KMS_KEY_ID)."
   value       = aws_kms_key.secrets.arn

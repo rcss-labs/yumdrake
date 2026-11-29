@@ -25,15 +25,20 @@ resource "aws_cloudwatch_log_group" "runner" {
   retention_in_days = var.cloudwatch_log_retention_days
 }
 
+resource "aws_cloudwatch_log_group" "migrate" {
+  name              = "/${local.name}/migrate"
+  retention_in_days = var.cloudwatch_log_retention_days
+}
+
 locals {
   # Settings both services read. Secrets are never plain values: the database
-  # password comes from Secrets Manager (see secrets below).
+  # and cache passwords come from Secrets Manager (see secrets below). The
+  # database URL and the cache user are each service's own (added below).
   common_environment = concat(
     [
       { name = "AWS_REGION", value = var.region },
       { name = "YUMDRAKE_ENV", value = "prod" }, # read from plan 4 onward
       { name = "YUMDRAKE_LOG_LEVEL", value = var.log_level },
-      { name = "YUMDRAKE_DATABASE_URL", value = local.database_url }, # no password: PGPASSWORD below
       { name = "YUMDRAKE_VALKEY_ADDR", value = local.valkey_addr },
       { name = "YUMDRAKE_VALKEY_TLS", value = "true" },                  # read by the orchestrator once it supports TLS; the cache has encryption in transit
       { name = "YUMDRAKE_SECRETS_MODE", value = "kms" },                 # read from plan 5 onward
@@ -44,15 +49,29 @@ locals {
     ],
   )
 
-  # The database URL has no password. The PostgreSQL client library reads the
-  # PGPASSWORD environment variable when the URL has none, and ECS fills it from
-  # the "password" field of the secret that RDS manages. Check that your version
-  # of the application's database driver does this (see the README).
-  common_secrets = [
+  # The database URLs have no password. The PostgreSQL client library reads the
+  # PGPASSWORD environment variable when the URL has none. Each task gets only
+  # its own: the services their own role's password, and the migrate task the
+  # owner's password (the "password" field of the secret RDS manages) together
+  # with the two service passwords it sets. Check that your version of the
+  # application's database driver reads PGPASSWORD (see the README).
+  orchestrator_secrets = [
+    { name = "PGPASSWORD", valueFrom = aws_secretsmanager_secret.service["orchestrator-database"].arn },
+    { name = "YUMDRAKE_VALKEY_PASSWORD", valueFrom = aws_secretsmanager_secret.service["orchestrator-cache"].arn },
+  ]
+  runner_secrets = [
+    { name = "PGPASSWORD", valueFrom = aws_secretsmanager_secret.service["runner-database"].arn },
+    { name = "YUMDRAKE_VALKEY_PASSWORD", valueFrom = aws_secretsmanager_secret.service["runner-cache"].arn },
+  ]
+  migrate_secrets = [
     { name = "PGPASSWORD", valueFrom = "${aws_db_instance.this.master_user_secret[0].secret_arn}:password::" },
+    { name = "YUMDRAKE_ORCHESTRATOR_DATABASE_PASSWORD", valueFrom = aws_secretsmanager_secret.service["orchestrator-database"].arn },
+    { name = "YUMDRAKE_RUNNER_DATABASE_PASSWORD", valueFrom = aws_secretsmanager_secret.service["runner-database"].arn },
   ]
 
-  orchestrator_environment = concat(local.common_environment, [
+  # What the orchestrator and the migrate task share: the migrate task loads the
+  # orchestrator's settings too, and only its database URL differs.
+  orchestrator_base_environment = concat(local.common_environment, [
     { name = "YUMDRAKE_PUBLIC_URL", value = local.public_url },
     { name = "YUMDRAKE_HTTP_ADDR", value = ":8080" },
     { name = "YUMDRAKE_LOG_BUCKET", value = aws_s3_bucket.log_archive.id }, # read from plan 5 onward
@@ -63,7 +82,22 @@ locals {
     { name = "YUMDRAKE_METRICS_DIMENSIONS", value = join(",", [for k, v in var.metric_dimensions : "${k}=${v}"]) },
   ])
 
+  orchestrator_environment = concat(local.orchestrator_base_environment, [
+    { name = "YUMDRAKE_DATABASE_URL", value = local.orchestrator_database_url },
+    { name = "YUMDRAKE_VALKEY_USERNAME", value = local.orchestrator_cache_user },
+    # The migrate task applies the migrations before the service starts.
+    { name = "YUMDRAKE_MIGRATE_ON_START", value = "false" },
+    # The load balancer is the only proxy whose X-Forwarded-For is believed.
+    { name = "YUMDRAKE_TRUSTED_PROXIES", value = join(",", var.load_balancer_subnet_cidrs) },
+  ])
+
+  migrate_environment = concat(local.orchestrator_base_environment, [
+    { name = "YUMDRAKE_DATABASE_URL", value = local.migrate_database_url },
+  ])
+
   runner_environment = concat(local.common_environment, [
+    { name = "YUMDRAKE_DATABASE_URL", value = local.runner_database_url },
+    { name = "YUMDRAKE_VALKEY_USERNAME", value = local.runner_cache_user },
     { name = "YUMDRAKE_RUNNER_CONCURRENCY", value = tostring(var.runner_concurrency) }, # read from plan 4 onward
     { name = "YUMDRAKE_ARTIFACT_BUCKET", value = aws_s3_bucket.config_copies.id },      # read from plan 5 onward
     { name = "YUMDRAKE_ARTIFACT_KMS_KEY_ID", value = aws_kms_key.config_copies.arn },   # read from plan 5 onward
@@ -82,7 +116,7 @@ resource "aws_ecs_task_definition" "orchestrator" {
   network_mode             = "awsvpc"
   cpu                      = var.orchestrator_cpu
   memory                   = var.orchestrator_memory
-  execution_role_arn       = aws_iam_role.execution.arn
+  execution_role_arn       = aws_iam_role.execution["orchestrator"].arn
   task_role_arn            = aws_iam_role.orchestrator_task.arn
 
   runtime_platform {
@@ -98,7 +132,7 @@ resource "aws_ecs_task_definition" "orchestrator" {
 
       portMappings           = [{ containerPort = 8080, protocol = "tcp" }]
       environment            = local.orchestrator_environment
-      secrets                = local.common_secrets
+      secrets                = local.orchestrator_secrets
       readonlyRootFilesystem = true
       stopTimeout            = 30
 
@@ -155,6 +189,48 @@ resource "aws_ecs_service" "orchestrator" {
   depends_on = [aws_lb_listener.https]
 }
 
+# ---------------------------------------------------------------- migrate
+
+# A one-off task, not a service: run it before the first start and after every
+# upgrade (see the README). It is the only task that holds the database owner's
+# password; it applies the migrations and sets the two service roles' passwords.
+# It has no task role, because it calls no AWS API.
+resource "aws_ecs_task_definition" "migrate" {
+  family                   = "${local.name}-migrate"
+  requires_compatibilities = ["FARGATE"]
+  network_mode             = "awsvpc"
+  cpu                      = var.orchestrator_cpu
+  memory                   = var.orchestrator_memory
+  execution_role_arn       = aws_iam_role.execution["migrate"].arn
+
+  runtime_platform {
+    operating_system_family = "LINUX"
+    cpu_architecture        = var.cpu_architecture
+  }
+
+  container_definitions = jsonencode([
+    merge({
+      name      = "migrate"
+      image     = local.orchestrator_image
+      essential = true
+      command   = ["migrate"]
+
+      environment            = local.migrate_environment
+      secrets                = local.migrate_secrets
+      readonlyRootFilesystem = true
+
+      logConfiguration = {
+        logDriver = "awslogs"
+        options = {
+          "awslogs-group"         = aws_cloudwatch_log_group.migrate.name
+          "awslogs-region"        = var.region
+          "awslogs-stream-prefix" = "migrate"
+        }
+      }
+    }, local.repository_credentials)
+  ])
+}
+
 # ---------------------------------------------------------------- runner
 
 resource "aws_ecs_task_definition" "runner" {
@@ -163,7 +239,7 @@ resource "aws_ecs_task_definition" "runner" {
   network_mode             = "awsvpc"
   cpu                      = var.runner_cpu
   memory                   = var.runner_memory
-  execution_role_arn       = aws_iam_role.execution.arn
+  execution_role_arn       = aws_iam_role.execution["runner"].arn
   task_role_arn            = aws_iam_role.runner_task.arn
 
   runtime_platform {
@@ -180,7 +256,7 @@ resource "aws_ecs_task_definition" "runner" {
       # No port mappings: the runner takes no inbound traffic. Its own health
       # endpoint listens on loopback inside the container only.
       environment            = local.runner_environment
-      secrets                = local.common_secrets
+      secrets                = local.runner_secrets
       readonlyRootFilesystem = true
       stopTimeout            = 30
 

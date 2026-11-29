@@ -35,7 +35,18 @@ locals {
   config_copies_bucket_name = "${local.name}-config-copies-${local.account_id}"
   log_archive_bucket_name   = "${local.name}-log-archive-${local.account_id}"
 
-  database_url = "postgres://${var.database_username}@${aws_db_instance.this.address}:${aws_db_instance.this.port}/${var.database_name}?sslmode=require"
-  valkey_addr  = "${aws_elasticache_replication_group.this.primary_endpoint_address}:6379"
-  public_url   = "https://${var.orchestrator_hostname}"
+  # One database URL per login, none with a password (PGPASSWORD carries it).
+  # The owner's URL is for the migrate task alone; each service connects as its
+  # own least-privilege role (created by the migrate task).
+  database_address          = "${aws_db_instance.this.address}:${aws_db_instance.this.port}/${var.database_name}?sslmode=require"
+  migrate_database_url      = "postgres://${var.database_username}@${local.database_address}"
+  orchestrator_database_url = "postgres://yumdrake_orchestrator@${local.database_address}"
+  runner_database_url       = "postgres://yumdrake_runner@${local.database_address}"
+
+  # The ElastiCache users (cache.tf) the two services sign in as.
+  orchestrator_cache_user = "orchestrator"
+  runner_cache_user       = "runner"
+
+  valkey_addr = "${aws_elasticache_replication_group.this.primary_endpoint_address}:6379"
+  public_url  = "https://${var.orchestrator_hostname}"
 }

@@ -5,7 +5,9 @@
 #     writes the log archive. No access to config copies.
 #   runner task role: assumes ONLY deployment roles; decrypts deployment
 #     credentials and the GitHub connection; uses the config-copies key and bucket.
-#   execution role: what ECS itself needs to start the tasks (logs, secrets).
+#   execution roles (one each for the orchestrator, the runner and the migrate
+#     task): what ECS itself needs to start that task (its logs, its secrets).
+#     Only the migrate role reads the database owner's password.
 
 data "aws_iam_policy_document" "tasks_trust" {
   statement {
@@ -144,32 +146,67 @@ resource "aws_iam_role_policy" "runner_task" {
   policy = data.aws_iam_policy_document.runner_task.json
 }
 
-# ---------------------------------------------------------------- execution role
+# ---------------------------------------------------------------- execution roles
+
+# One execution role per task definition, so that each task's secrets can be
+# read by its own role alone. Only the migrate role may read the database
+# owner's password (the secret RDS manages); the services read their own
+# passwords. The secrets are encrypted with the AWS-managed Secrets Manager key,
+# whose key policy already lets principals that may call Secrets Manager use it.
+locals {
+  execution_roles = {
+    orchestrator = {
+      log_group_arn = aws_cloudwatch_log_group.orchestrator.arn
+      secret_arns = [
+        aws_secretsmanager_secret.service["orchestrator-database"].arn,
+        aws_secretsmanager_secret.service["orchestrator-cache"].arn,
+      ]
+    }
+    runner = {
+      log_group_arn = aws_cloudwatch_log_group.runner.arn
+      secret_arns = [
+        aws_secretsmanager_secret.service["runner-database"].arn,
+        aws_secretsmanager_secret.service["runner-cache"].arn,
+      ]
+    }
+    migrate = {
+      log_group_arn = aws_cloudwatch_log_group.migrate.arn
+      secret_arns = [
+        aws_db_instance.this.master_user_secret[0].secret_arn,
+        aws_secretsmanager_secret.service["orchestrator-database"].arn,
+        aws_secretsmanager_secret.service["runner-database"].arn,
+      ]
+    }
+  }
+}
 
 resource "aws_iam_role" "execution" {
-  name               = "${local.name}-execution"
+  for_each = local.execution_roles
+
+  name               = "${local.name}-execution-${each.key}"
   assume_role_policy = data.aws_iam_policy_document.tasks_trust.json
 }
 
 data "aws_iam_policy_document" "execution" {
+  for_each = local.execution_roles
+
   statement {
-    sid       = "WriteServiceLogs"
+    sid       = "WriteOwnLogs"
     actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
-    resources = ["${aws_cloudwatch_log_group.orchestrator.arn}:*", "${aws_cloudwatch_log_group.runner.arn}:*"] # :* is the log streams of these two groups
+    resources = ["${each.value.log_group_arn}:*"] # :* is the log streams of this one group
   }
 
-  # The database password is a JSON field of the secret RDS manages. It is
-  # encrypted with the AWS-managed Secrets Manager key, whose key policy already
-  # lets principals that may call Secrets Manager use it.
   statement {
-    sid       = "ReadDatabasePasswordAndRegistryCredentials"
+    sid       = "ReadOwnSecretsAndRegistryCredentials"
     actions   = ["secretsmanager:GetSecretValue"]
-    resources = compact([aws_db_instance.this.master_user_secret[0].secret_arn, var.registry_credentials_secret_arn])
+    resources = compact(concat(each.value.secret_arns, [var.registry_credentials_secret_arn]))
   }
 }
 
 resource "aws_iam_role_policy" "execution" {
+  for_each = local.execution_roles
+
   name   = "execution"
-  role   = aws_iam_role.execution.id
-  policy = data.aws_iam_policy_document.execution.json
+  role   = aws_iam_role.execution[each.key].id
+  policy = data.aws_iam_policy_document.execution[each.key].json
 }

@@ -159,7 +159,26 @@ Test a restore on a spare host before you need it.
 
    `--build` is needed: Caddy is built locally from `deploy/compose/caddy` and tagged `yumdrake-caddy:local`; it is not published, so a plain `docker compose pull` would try to fetch that name from a registry. `--ignore-buildable` leaves it out. If the images are in a private ghcr.io package, run `docker login ghcr.io` first.
 
-On ECS, change `image_version` and apply your Terraform in your deployment system.
+On ECS, change `image_version` and apply your Terraform in your deployment system, then run the one-off `yumdrake-migrate` task (see below) before the new services take traffic.
+
+### Upgrading from a release with one database login and one Valkey password
+
+Do these once, in this order, with the application stopped or quiet:
+
+1. **Database roles.** Add `YUMDRAKE_ORCHESTRATOR_DATABASE_PASSWORD` and `YUMDRAKE_RUNNER_DATABASE_PASSWORD` to `.env` (two different generated values). `YUMDRAKE_DATABASE_PASSWORD` stays the owner's, and only PostgreSQL and the `migrate` service read it. See [Database roles](#database-roles).
+2. **Valkey users.** Replace `YUMDRAKE_VALKEY_PASSWORD` in `.env` with `YUMDRAKE_ORCHESTRATOR_VALKEY_PASSWORD` and `YUMDRAKE_RUNNER_VALKEY_PASSWORD`. See [Valkey users](#valkey-users).
+3. **Local secret keys** (`YUMDRAKE_SECRETS_MODE=local`, the Compose setup). Set the new keys, and enter the connections again; see [Local secret keys](#local-secret-keys). The old encrypted values cannot be read by the new keys.
+4. **Migrate.** With Compose, `docker compose up -d` runs the `migrate` service first: it applies the migrations as the owner and sets the two role passwords, and the services start after it succeeds. On ECS, apply the Terraform (it creates the migrate task definition, the password secrets and the cache users), then run the task once with the orchestrator's subnets and security group:
+
+   ```sh
+   aws ecs run-task --profile <profile> --region <region> --cluster <ecs_cluster_name> \
+     --launch-type FARGATE --task-definition <migrate_task_definition> \
+     --network-configuration "awsvpcConfiguration={subnets=[<private subnet>],securityGroups=[<orchestrator security group>],assignPublicIp=DISABLED}"
+   ```
+
+   Check the task's log group `/<name>/migrate` for `migrated` and a stopped task with exit code 0. Run it again before each later upgrade.
+5. **Everyone signs in again.** Sessions are stored under a new key shape, so people sign in once after the upgrade (see below).
+6. **Proxy setting.** Set `YUMDRAKE_TRUSTED_PROXIES` if you run your own proxy; see [Behind a proxy](#behind-a-proxy).
 
 If you still have log archives written by a pre-release build (plain gzip, before archives were encrypted), move the old archive files aside rather than deleting them: `docker run --rm -v yumdrake-compose_log-archive:/v alpine:3.22.2 sh -c 'mkdir -p /v/pre-encryption && mv /v/runs /v/pre-encryption/'`. The runs concerned show "older log lines for this step are no longer available". Remove the `pre-encryption` directory yourself when you no longer need it.
 
@@ -205,9 +224,24 @@ Each service can connect to Valkey as its own ACL user (`YUMDRAKE_VALKEY_USERNAM
 
 The rules are built by `cache.OrchestratorACLRules(prefix)` and `cache.RunnerACLRules(prefix)`. With an empty prefix they are, for the orchestrator, `resetkeys resetchannels ~* &* +@all -@admin -@dangerous` and, for the runner, `resetkeys resetchannels -@all &wake:* +subscribe +unsubscribe +publish +ping`. Create the two users with `ACL SETUSER <name> on ><password> <rules>`, and switch the default user off once both services use theirs. The health check connects as the orchestrator's user.
 
+Both shipped setups do this for you:
+
+- **Compose** starts Valkey with the two users and the default user off, and gives each service its user and password (`YUMDRAKE_ORCHESTRATOR_VALKEY_PASSWORD` and `YUMDRAKE_RUNNER_VALKEY_PASSWORD` in `.env`).
+- **ECS** creates two ElastiCache users, a disabled default user and a user group in `cache.tf`, with the passwords in Secrets Manager. If you use a key prefix, change the rules in `cache.tf` and the Compose file to start with it.
+
+## Behind a proxy
+
+The sign-in limits count each client by the address of its connection. A proxy or load balancer in front of the orchestrator hides that address unless the orchestrator is told to believe the proxy's `X-Forwarded-For` header, and it believes it only for the addresses in `YUMDRAKE_TRUSTED_PROXIES` (comma-separated IP addresses or CIDR ranges). List only your own proxies: anything else could write that header and pick the address it is counted under.
+
+- **Compose with the HTTPS front:** `compose.tls.yaml` gives the Compose network a fixed subnet (`172.29.77.0/24`) and Caddy a fixed address (`172.29.77.10`), and sets the variable to that address. If the subnet clashes with one on your host, change the subnet, the address and the variable together.
+- **ECS:** the variable comes from `load_balancer_subnet_cidrs`, the CIDRs of the subnets the load balancer sits in.
+- **Your own proxy:** set `YUMDRAKE_TRUSTED_PROXIES` to its address or range, and have it set `X-Forwarded-For`. Left empty, every client looks like the proxy and shares one set of limits.
+
+When people see `429` "too many failed sign-ins" for everyone at once, the variable is probably missing. To clear the failed-sign-in counters of one email, run `unlock` (see [Orchestrator and runner commands](#orchestrator-and-runner-commands)); the limits themselves are in [Security](security.md).
+
 ## Secrets in process arguments
 
-Valkey is started with `--requirepass`, so its password is visible in the Valkey container's process list. Anyone who can run `docker exec` or `docker top` on the host can read it. Treat access to the Docker socket as full access to Yumdrake.
+Valkey is started with its two users' passwords on the command line, so they are visible in the Valkey container's process list. Anyone who can run `docker exec` or `docker top` on the host can read them. Treat access to the Docker socket as full access to Yumdrake.
 
 ## Troubleshooting
 

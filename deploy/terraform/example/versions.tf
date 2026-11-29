@@ -6,5 +6,10 @@ terraform {
       source  = "hashicorp/aws"
       version = "~> 6.74.0"
     }
+    # Generates the service passwords (see secrets.tf).
+    random = {
+      source  = "hashicorp/random"
+      version = "~> 3.8"
+    }
   }
 }

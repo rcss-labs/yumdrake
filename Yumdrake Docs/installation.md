@@ -61,7 +61,7 @@ Replace every `<placeholder>`. The services refuse to start with a placeholder s
 - `YUMDRAKE_PUBLIC_HOST` is the DNS name and `YUMDRAKE_PUBLIC_URL` is `https://` plus the same name. They must match. If `YUMDRAKE_HTTPS_PORT` is not 443, the URL must include the port (`https://yumdrake.example.com:8443`), or sign-in fails with an origin error.
 - `YUMDRAKE_VERSION` is the release tag to run.
 - Generate the secrets:
-  - `openssl rand -hex 24` for `YUMDRAKE_DATABASE_PASSWORD`, and again for `YUMDRAKE_VALKEY_PASSWORD`.
+  - `openssl rand -hex 24` for `YUMDRAKE_DATABASE_PASSWORD`, and again, each a different value, for `YUMDRAKE_ORCHESTRATOR_DATABASE_PASSWORD`, `YUMDRAKE_RUNNER_DATABASE_PASSWORD`, `YUMDRAKE_ORCHESTRATOR_VALKEY_PASSWORD` and `YUMDRAKE_RUNNER_VALKEY_PASSWORD`.
   - `openssl rand -base64 32` for `YUMDRAKE_LOCAL_SECRET_KEY`.
 
 **Keep `YUMDRAKE_LOCAL_SECRET_KEY` safe, and apart from the data.** It encrypts stored connections, config copies and log archives. If it is lost, those are unreadable, and changing it has the same effect. `.env` is ignored by Git; never commit it.
@@ -181,6 +181,7 @@ It names no account, region, host name, certificate, VPC or identity provider. E
 | `region`, `environment`, `owner` | none | Where, the short name of this installation, and who owns it. |
 | `vpc_id`, `private_subnet_ids` | none | Existing network. Two subnets or more. |
 | `client_cidr_blocks` | none | Networks that may reach the load balancer on 443. |
+| `load_balancer_subnet_cidrs` | none | The CIDRs of the subnets the load balancer sits in. Becomes `YUMDRAKE_TRUSTED_PROXIES`, so the sign-in limits count the real client. See [Behind a proxy](operations.md#behind-a-proxy). |
 | `orchestrator_hostname`, `certificate_arn` | none | The host name people type, and the ACM certificate that covers it. It becomes `YUMDRAKE_PUBLIC_URL`. |
 | `image_repository`, `image_version` | none | Where the images are, and the exact tag of both. |
 | `orchestrator_desired_count` | `2` | Orchestrator tasks. |
