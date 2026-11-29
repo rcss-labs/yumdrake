@@ -1802,7 +1802,7 @@ export const handlers: HttpHandler[] = [
     const versions = serviceVersionsOf(run)
     const services = Object.fromEntries(broken.map((service) => [service, versions[service] ?? '']))
     const rerun = createPlannedRun({ job, environment: run.environment, services, selection: selectionOfServices(job, services), me })
-    recordAudit('run.rerun_failed', 'run', rerun.id, { source: run.id })
+    recordAudit('run.create', 'run', rerun.id, { rerun_of: run.id })
     if (fields(body).start === true) {
       rerun.auto_start = true
       startRun(rerun, me)

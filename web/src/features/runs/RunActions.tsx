@@ -208,7 +208,7 @@ export function RunActions({ run, reload }: RunActionsProps) {
       />
       <ConfirmDialog
         open={confirming === 'restore'}
-        {...restoreDialogCopy(changed)}
+        {...restoreDialogCopy(changed, run.approval_required)}
         danger
         onConfirm={() => confirmThen(() => restore.mutateAsync({ start: true }), true)}
         onCancel={() => setConfirming(null)}

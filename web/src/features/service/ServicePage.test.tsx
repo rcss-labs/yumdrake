@@ -189,6 +189,17 @@ describe('Restore', () => {
     expect(location().pathname).toBe('/runs/200')
   })
 
+  it('says the restore waits for approval when the source run needed approval', async () => {
+    const user = userEvent.setup()
+    server.use(http.get('/api/v1/runs/12', () => HttpResponse.json({ id: 12, approval_required: true })))
+    show(restorer())
+    const region = await screen.findByRole('region', { name: 'Running in hetzner-01' })
+    await user.click(await within(region).findByRole('button', { name: 'Restore' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Restore 1 service?' })
+    await vi.waitFor(() => expect(dialog).toHaveTextContent('This restores backend-api to what they ran before. It waits for approval before it starts.'))
+    expect(dialog).not.toHaveTextContent('Nothing waits for a second click')
+  })
+
   it('shows what went wrong and stays on the page when the restore is refused', async () => {
     const user = userEvent.setup()
     server.use(

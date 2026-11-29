@@ -437,6 +437,24 @@ describe('Run again', () => {
   })
 })
 
+describe('Restore dialog text', () => {
+  it('says the restore starts now when no approval is needed', async () => {
+    storedRun(runIds.succeeded).approval_required = false
+    renderRun(runIds.succeeded, adminMe)
+    await userEvent.click(await screen.findByRole('button', { name: 'Restore' }))
+    expect(await screen.findByRole('dialog')).toHaveTextContent('starts the restore now. Nothing waits for a second click.')
+  })
+
+  it('says the restore waits for approval when the run needed it', async () => {
+    storedRun(runIds.succeeded).approval_required = true
+    renderRun(runIds.succeeded, adminMe)
+    await userEvent.click(await screen.findByRole('button', { name: 'Restore' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent('It waits for approval before it starts.')
+    expect(dialog).not.toHaveTextContent('Nothing waits for a second click')
+  })
+})
+
 describe('Restore', () => {
   it('lists the services that go back, then creates the restore run and goes to it', async () => {
     const view = renderRun(runIds.succeeded, adminMe)
