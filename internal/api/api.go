@@ -176,6 +176,9 @@ type server struct {
 	verifySlots chan struct{}
 	// sourceGate allows one password check in flight per client source.
 	sourceGate *sourceGate
+	// afterCurrentPasswordCheck is a test seam: it runs once the current
+	// password of a password change is verified. Nil in production.
+	afterCurrentPasswordCheck func()
 	// keys caches the decrypted SAML keys (see keyCacheTTL).
 	keys keyCache
 	// streams counts the open event streams against the limits.

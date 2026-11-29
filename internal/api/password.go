@@ -112,11 +112,31 @@ func (s *server) changePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	if !check.OK {
 		// Counted like a failed sign-in: the counters stay.
-		s.auditRefusal(r, principal, "user.password_change_failed", principal.UserID, principal.Email, check.Reason)
+		s.auditRefusal(r, principal, "user.password_change_refused", principal.UserID, principal.Email, check.Reason)
 		invalid(w, messageCurrentPasswordWrong)
 		return
 	}
-	hash, err := auth.HashPassword(req.NewPassword)
+	// The right password was proven: like a sign-in, reset this source's counter,
+	// so a weak new password afterwards is not counted as a failure.
+	ctx, cancel := s.valkeyContext(r)
+	err := s.Valkey.Do(ctx, s.Valkey.B().Del().Key(check.FailureKey).Build()).Error()
+	cancel()
+	if err != nil {
+		s.valkeyFailed(w, "reset password change failure counter", err)
+		return
+	}
+	if s.afterCurrentPasswordCheck != nil {
+		s.afterCurrentPasswordCheck()
+	}
+	// The new password is hashed under a verify slot too, so changes cannot
+	// exceed the cap on concurrent 64 MiB hashes.
+	release, ok := s.acquireVerifySlot(r.Context())
+	if !ok {
+		w.Header().Set("Retry-After", "1")
+		signInUnavailable(w)
+		return
+	}
+	hash, err := hashPasswordHoldingSlot(release, req.NewPassword)
 	switch {
 	case errors.Is(err, auth.ErrWeakPassword):
 		invalid(w, err.Error())

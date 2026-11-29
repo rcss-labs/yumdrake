@@ -110,8 +110,9 @@ func TestChangePasswordWrongCurrentRefusedAndCounted(t *testing.T) {
 	if perSource != 1 {
 		t.Errorf("per-email counter = %d, want 1", perSource)
 	}
-	if got := h.auditWith("user.password_change_failed"); len(got) != 1 {
-		t.Errorf("user.password_change_failed rows = %d, want 1", len(got))
+	got := h.auditWith("user.password_change_refused")
+	if len(got) != 1 || !strings.Contains(string(got[0].Detail), "bad_credentials") {
+		t.Errorf("user.password_change_refused rows = %v, want one with reason bad_credentials", got)
 	}
 	h.expect(h.login(user.Email, testPassword), http.StatusOK, "")
 }
@@ -171,6 +172,52 @@ func TestChangePasswordClearsLockoutCounters(t *testing.T) {
 
 	if left := h.failureCounters(user.Email); len(left) != 0 {
 		t.Errorf("counters left after the change: %d, want none", len(left))
+	}
+}
+
+func TestChangePasswordWeakAfterCorrectCurrentNotCounted(t *testing.T) {
+	h := newHarness(t)
+	user := h.newUser("weakuncounted")
+	sid := h.newSession(user.ID)
+
+	h.expect(h.changePassword(sid, testPassword, "short"), http.StatusBadRequest, "invalid")
+	for key, n := range h.failureCounters(user.Email) {
+		// Like sign-in, only the email's counter for this source is reset; the
+		// all-sources backstop is left to expire.
+		if n != 0 && !strings.Contains(key, "login-failures-all:") {
+			t.Errorf("counter %s = %d after a correct current password, want 0 (or gone)", key, n)
+		}
+	}
+}
+
+// The hashing of the new password takes a verify slot like a sign-in does, so
+// password changes cannot push the number of 64 MiB hashes past the cap.
+func TestChangePasswordHashRespectsVerifySlots(t *testing.T) {
+	h := newHarness(t)
+	user := h.newUser("hashslots")
+	sid := h.newSession(user.ID)
+	before := h.storedHash(user.ID)
+
+	deps := h.deps
+	deps.Now = time.Now
+	deps.VerifyWait = 20 * time.Millisecond
+	s := &server{Deps: deps, verifySlots: make(chan struct{}, 1), sourceGate: newSourceGate()}
+	// The current password is checked with the slot free; then the slot is taken.
+	s.afterCurrentPasswordCheck = func() { s.verifySlots <- struct{}{} }
+	handler := s.authenticate(s.authenticatedMux(nil))
+
+	body, _ := json.Marshal(map[string]string{"current_password": testPassword, "new_password": newTestPassword})
+	req := httptest.NewRequest("POST", "/api/v1/me/password", bytes.NewReader(body))
+	req.Header.Set("Origin", publicURL)
+	req.AddCookie(&http.Cookie{Name: session.CookieName, Value: sid})
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != "1" {
+		t.Fatalf("status %d, Retry-After %q; want 503 and 1", rec.Code, rec.Header().Get("Retry-After"))
+	}
+	if h.storedHash(user.ID) != before {
+		t.Error("the password changed without a hashing slot")
 	}
 }
 
