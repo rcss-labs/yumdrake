@@ -157,6 +157,17 @@ describe('the groups and permissions section', () => {
     expect(post?.body).toEqual({ group_id: 2, action: 'restore', label: 'prod', folder_id: 3 })
   })
 
+  it('names a nested folder by its full path in the grant form and in the grant row', async () => {
+    const user = userEvent.setup()
+    await openGroups()
+    const form = await startGrant(user, 'QA', 'Restore versions')
+    expect(within(within(form).getByLabelText('Folder')).getByRole('option', { name: 'Backend / Payments' })).toBeInTheDocument()
+    await user.selectOptions(within(form).getByLabelText('Folder'), 'Backend / Payments')
+    await user.click(within(form).getByRole('button', { name: 'Add grant' }))
+    const row = await within(group('QA')).findByRole('row', { name: /Restore versions/ })
+    expect(row).toHaveTextContent('Backend / Payments')
+  })
+
   it('offers the inventory labels and accepts a new valid one', async () => {
     const user = userEvent.setup()
     await openGroups()

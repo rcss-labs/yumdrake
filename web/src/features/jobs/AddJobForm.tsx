@@ -1,15 +1,12 @@
 import { useState, type FormEvent } from 'react'
 import { ApiError, errorMessage } from '../../api/client'
-import type { Folder, JobDetail } from '../../api/types'
-import { Button, Card, Field, Note, Select, TextInput } from '../../ui'
+import type { JobDetail } from '../../api/types'
+import { Button, Card, Field, Note, TextInput } from '../../ui'
 import { useRegisterJob } from './queries'
 
-type FieldName = 'repo' | 'branch' | 'path' | 'folder'
+type FieldName = 'repo' | 'branch' | 'path'
 
 interface AddJobFormProps {
-  folders: Folder[]
-  /** The folder the job starts in. */
-  initialFolderId: number
   onAdded: (job: JobDetail) => void
   onCancel: () => void
 }
@@ -21,11 +18,10 @@ function fieldOf(error: ApiError): FieldName | undefined {
     return undefined
   }
   const first = error.message.trim().split(/[\s_]/)[0]
-  return first === 'repo' || first === 'branch' || first === 'path' || first === 'folder' ? first : undefined
+  return first === 'repo' || first === 'branch' || first === 'path' ? first : undefined
 }
 
-export function AddJobForm({ folders, initialFolderId, onAdded, onCancel }: AddJobFormProps) {
-  const [folderId, setFolderId] = useState(initialFolderId)
+export function AddJobForm({ onAdded, onCancel }: AddJobFormProps) {
   const [repo, setRepo] = useState('')
   const [branch, setBranch] = useState('main')
   const [path, setPath] = useState('')
@@ -33,7 +29,7 @@ export function AddJobForm({ folders, initialFolderId, onAdded, onCancel }: AddJ
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    register.mutate({ folder_id: folderId, repo: repo.trim(), branch: branch.trim(), path: path.trim() }, { onSuccess: onAdded })
+    register.mutate({ repo: repo.trim(), branch: branch.trim(), path: path.trim() }, { onSuccess: onAdded })
   }
 
   const error = register.error
@@ -49,19 +45,10 @@ export function AddJobForm({ folders, initialFolderId, onAdded, onCancel }: AddJ
           <h2>Add job</h2>
           <p className="jobs-sub">
             Point Yumdrake at a YAML file in GitHub. It reads and checks the file, builds the job&apos;s page from it, and re-reads it
-            whenever the repository changes.
+            whenever the repository changes. The job&apos;s folder comes from the folder line in its YAML.
           </p>
         </div>
         <div className="jobs-form-grid">
-          <Field label="Folder for the new job" error={fieldError('folder')}>
-            <Select value={folderId} onChange={(event) => setFolderId(Number(event.target.value))}>
-              {folders.map((folder) => (
-                <option key={folder.id} value={folder.id}>
-                  {folder.name}
-                </option>
-              ))}
-            </Select>
-          </Field>
           <Field label="Repository" hint="Owner and name, for example example-org/search" error={fieldError('repo')}>
             <TextInput value={repo} onChange={(event) => setRepo(event.target.value)} />
           </Field>

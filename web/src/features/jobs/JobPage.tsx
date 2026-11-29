@@ -7,6 +7,7 @@ import { DefinitionTab } from './DefinitionTab'
 import { HistoryTab } from './HistoryTab'
 import { JobFacts } from './JobFacts'
 import { RunTab } from './RunTab'
+import { jobFolderText } from './folderPaths'
 import { useJob } from './jobQueries'
 import './job-page.css'
 
@@ -67,7 +68,7 @@ export function JobPage() {
           <>
             <Link to="/jobs">Jobs</Link>
             <span aria-hidden="true">/</span>
-            <span>{job.folder}</span>
+            <span>{job.folder === '' ? 'No folder yet' : jobFolderText(job.folder)}</span>
           </>
         }
         title={job.title || job.path}

@@ -213,17 +213,20 @@ export interface JobDefinition {
 
 // ---- Folders and jobs -------------------------------------------------------
 
+/** A folder level. Folders come from the `folder:` line of job YAML; nothing creates or moves them in the API. */
 export interface Folder {
   id: number
   name: string
+  /** null at the top level. */
+  parent_id: number | null
+  /** The names from the top down, ending with this folder's own: ["Backend", "Payments"]. */
+  path: string[]
+  /** Jobs in this folder and in every folder below it. */
+  job_count_total: number
 }
 
 export interface FoldersResponse {
   folders: Folder[]
-}
-
-export interface CreateFolderRequest {
-  name: string
 }
 
 export interface JobSummary {
@@ -266,14 +269,9 @@ export interface JobDetail extends JobSummary {
 }
 
 export interface RegisterJobRequest {
-  folder_id: number
   repo: string
   branch: string
   path: string
-}
-
-export interface MoveJobRequest {
-  folder_id: number
 }
 
 /** GET /api/v1/admin/inventory-source: empty strings when none is stored. PUT takes the same fields. */

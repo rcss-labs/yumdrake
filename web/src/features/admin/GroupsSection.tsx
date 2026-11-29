@@ -1,7 +1,8 @@
 import { useId, useState, type FormEvent } from 'react'
 import { errorMessage } from '../../api/client'
 import { ApiError } from '../../api/error'
-import type { Action, AdminGrant, AdminGroup, CreateGrantRequest, IdpMapping } from '../../api/types'
+import type { Action, AdminGrant, AdminGroup, CreateGrantRequest, Folder, IdpMapping } from '../../api/types'
+import { folderText } from '../jobs/folderPaths'
 import { Button, Card, DataTable, EmptyState, ErrorState, Field, Loading, Note, Select, TextInput } from '../../ui'
 import {
   useAddGrant,
@@ -135,7 +136,7 @@ function CreateGroupForm() {
 interface GroupCardProps {
   group: AdminGroup
   grants: AdminGrant[]
-  folders: { id: number; name: string }[]
+  folders: Folder[]
   environmentNames: string[]
   labels: string[]
 }
@@ -152,7 +153,10 @@ function GroupCard({ group, grants, folders, environmentNames, labels }: GroupCa
       : describeError(setAdmin.error)
     : undefined
 
-  const folderName = (id: number) => folders.find((folder) => folder.id === id)?.name ?? `Folder ${id}`
+  const folderName = (id: number) => {
+    const folder = folders.find((candidate) => candidate.id === id)
+    return folder ? folderText(folder) : `Folder ${id}`
+  }
 
   return (
     <section className="ui-card groups-card" aria-labelledby={headingId}>
@@ -240,7 +244,7 @@ function GroupCard({ group, grants, folders, environmentNames, labels }: GroupCa
 
 interface AddGrantFormProps {
   group: AdminGroup
-  folders: { id: number; name: string }[]
+  folders: Folder[]
   environmentNames: string[]
   labels: string[]
 }
@@ -323,7 +327,7 @@ function AddGrantForm({ group, folders, environmentNames, labels }: AddGrantForm
               <option value="">Any folder</option>
               {folders.map((folder) => (
                 <option key={folder.id} value={folder.id}>
-                  {folder.name}
+                  {folderText(folder)}
                 </option>
               ))}
             </Select>

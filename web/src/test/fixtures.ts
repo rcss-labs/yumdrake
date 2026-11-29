@@ -184,10 +184,15 @@ export const servicesFixture: Service[] = inventoryFixture.services.map((summary
 
 // ---- Folders and jobs -----------------------------------------------------------
 
-export const foldersFixture: Folder[] = [
-  { id: 1, name: 'Backend' },
-  { id: 2, name: 'Portal' },
-  { id: 3, name: 'Releases' },
+/** A folder as the mock keeps it; job_count_total is counted from the jobs when the list is served. */
+export type StoredFolder = Omit<Folder, 'job_count_total'>
+
+export const foldersFixture: StoredFolder[] = [
+  { id: 1, name: 'Backend', parent_id: null, path: ['Backend'] },
+  { id: 2, name: 'Portal', parent_id: null, path: ['Portal'] },
+  { id: 3, name: 'Releases', parent_id: null, path: ['Releases'] },
+  { id: 4, name: 'Payments', parent_id: 1, path: ['Backend', 'Payments'] },
+  { id: 5, name: 'Archive', parent_id: null, path: ['Archive'] },
 ]
 
 export function buildJobDefinition(id: string, title: string, groups: NonNullable<JobDefinition['groups']>, approvalLabels: string[]): JobDefinition {
@@ -290,8 +295,8 @@ export const jobsFixture: StoredJob[] = [
     id: 2,
     job_id: 'deploy-billing',
     title: 'Billing service only',
-    folder_id: 1,
-    folder: 'Backend',
+    folder_id: 4,
+    folder: 'Backend/Payments',
     repo: 'example-org/deploy-jobs',
     branch: 'main',
     path: 'jobs/deploy-billing.yaml',
@@ -575,7 +580,7 @@ export interface MockState {
   inventory: Inventory
   inventorySource: { repo: string; branch: string; path: string }
   services: Service[]
-  folders: Folder[]
+  folders: StoredFolder[]
   jobs: StoredJob[]
   users: AdminUser[]
   groups: AdminGroup[]
@@ -624,6 +629,6 @@ export function createMockState(): MockState {
     freezes: freezesFixture,
     slack: slackFixture,
     devices: {},
-    nextId: { folder: 4, job: 5, user: 10, group: 3, grant: 4, audit: 6, connection: 3, aws: 3, token: 2, run: 110, freeze: 3 },
+    nextId: { folder: 6, job: 5, user: 10, group: 3, grant: 4, audit: 6, connection: 3, aws: 3, token: 2, run: 110, freeze: 3 },
   })
 }

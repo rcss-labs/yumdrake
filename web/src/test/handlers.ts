@@ -1072,25 +1072,15 @@ export const handlers: HttpHandler[] = [
   }),
 
   // Folders
-  route('GET', '/api/v1/folders', view, () => json({ folders: state.folders })),
-
-  route(
-    'POST',
-    '/api/v1/folders',
-    manageJobs(),
-    ({ body }) => {
-      const name = text(fields(body).name).trim()
-      if (name === '' || name.length > 100) {
-        return invalid('name is required and at most 100 characters')
-      }
-      if (state.folders.some((folder) => folder.name === name)) {
-        return conflict(`a folder named "${name}" already exists`)
-      }
-      const folder = { id: takeId('folder'), name }
-      state.folders.push(folder)
-      recordAudit('folder.create', 'folder', folder.id, { name })
-      return json(folder, 201)
-    },
+  // job_count_total counts the jobs in the folder and below it, from each job's folder path.
+  route('GET', '/api/v1/folders', view, () =>
+    json({
+      folders: state.folders.map((folder) => {
+        const own = folder.path.join('/')
+        const total = state.jobs.filter((job) => job.folder === own || job.folder.startsWith(`${own}/`)).length
+        return { ...folder, job_count_total: total }
+      }),
+    }),
   ),
 
   // Jobs
@@ -1105,16 +1095,12 @@ export const handlers: HttpHandler[] = [
   route(
     'POST',
     '/api/v1/jobs',
-    manageJobs(({ body }) => ({ folderId: whole(fields(body).folder_id) })),
+    manageJobs(),
     ({ body }) => {
       const request = fields(body)
-      const folderId = whole(request.folder_id)
       const repo = text(request.repo)
       const branch = text(request.branch)
       const path = text(request.path)
-      if (folderId <= 0) {
-        return invalid('folder_id is required')
-      }
       if (!validRepo(repo)) {
         return invalid(`repo "${repo}" must look like owner/name`)
       }
@@ -1123,10 +1109,6 @@ export const handlers: HttpHandler[] = [
       }
       if (path.trim() === '') {
         return invalid('path is required')
-      }
-      const folder = state.folders.find((candidate) => candidate.id === folderId)
-      if (!folder) {
-        return invalid(`folder ${folderId} does not exist`)
       }
       if (state.jobs.some((job) => job.repo === repo && job.branch === branch && job.path === path)) {
         return conflict(`${repo} on branch ${branch} at ${path} is already registered`)
@@ -1137,8 +1119,9 @@ export const handlers: HttpHandler[] = [
         id: takeId('job'),
         job_id: broken ? '' : jobId,
         title: broken ? '' : jobId,
-        folder_id: folder.id,
-        folder: folder.name,
+        // The folder comes from the YAML on the first good sync; until then the job has none.
+        folder_id: 0,
+        folder: '',
         repo,
         branch,
         path,
@@ -1159,33 +1142,6 @@ export const handlers: HttpHandler[] = [
       state.jobs.push(created)
       recordAudit('job.register', 'job', created.id, { repo, branch, path })
       return json(jobDetail(created), 201)
-    },
-  ),
-
-  route(
-    'PATCH',
-    '/api/v1/jobs/:id',
-    manageJobs(({ params }) => ({ folderId: findJob(params.id)?.folder_id })),
-    ({ params, body, me }) => {
-      const job = findJob(params.id)
-      if (!job) {
-        return notFound('job')
-      }
-      const folderId = whole(fields(body).folder_id)
-      if (folderId <= 0) {
-        return invalid('folder_id is required')
-      }
-      const folder = state.folders.find((candidate) => candidate.id === folderId)
-      if (!folder) {
-        return invalid(`folder ${folderId} does not exist`)
-      }
-      if (me && !can(me, 'manage_jobs', { folderId })) {
-        return errorResponse(403, 'forbidden', 'You do not have permission to do this')
-      }
-      job.folder_id = folder.id
-      job.folder = folder.name
-      recordAudit('job.move', 'job', job.id, { folder: folder.name })
-      return json(jobDetail(job))
     },
   ),
 
