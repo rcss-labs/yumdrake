@@ -950,6 +950,7 @@ func (s *server) accessRoutes() []routeDef {
 		{"GET /api/v1/admin/audit", auth.ViewAudit, s.listAudit},
 		// Every signed-in principal has View; these touch only the caller's own data.
 		{"GET /api/v1/tokens", auth.View, s.listTokens},
+		{"POST /api/v1/me/password", auth.View, s.changePassword},
 		{"POST /api/v1/tokens", auth.View, s.createToken},
 		{"DELETE /api/v1/tokens/{id}", auth.View, s.revokeToken},
 		// Session principals only: the handler answers 403 to a bearer token.

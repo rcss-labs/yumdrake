@@ -328,6 +328,7 @@ var sessionOnlyRoutes = map[string]bool{
 	"GET /api/v1/cli/login/request":  true,
 	"POST /api/v1/tokens":            true,
 	"DELETE /api/v1/tokens/{id}":     true,
+	"POST /api/v1/me/password":       true,
 }
 
 func TestEveryRouteEnforcesItsAction(t *testing.T) {
@@ -338,6 +339,7 @@ func TestEveryRouteEnforcesItsAction(t *testing.T) {
 	// route given the wrong action, or added or dropped, makes this differ.
 	expected := map[string]auth.Action{
 		"GET /api/v1/me":                               auth.View,
+		"POST /api/v1/me/password":                     auth.View,
 		"POST /api/v1/auth/logout":                     auth.View,
 		"GET /api/v1/inventory":                        auth.View,
 		"GET /api/v1/inventory/services/{name}":        auth.View,

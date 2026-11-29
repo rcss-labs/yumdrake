@@ -139,6 +139,20 @@ func SetDisabled(ctx context.Context, db DBTX, userID int64, disabled bool) erro
 	return nil
 }
 
+// SetPasswordHash replaces the password hash of a local user. A SAML or
+// service user, or an unknown id, is ErrNotFound: only local accounts sign in
+// with a password a person may change.
+func SetPasswordHash(ctx context.Context, db DBTX, userID int64, hash string) error {
+	tag, err := db.Exec(ctx, "UPDATE users SET password_hash = $2 WHERE id = $1 AND source = 'local'", userID, hash)
+	if err != nil {
+		return fmt.Errorf("set password hash: %w", mapError(err))
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("set password hash: %w", ErrNotFound)
+	}
+	return nil
+}
+
 // ListUsers returns users ordered by email.
 func ListUsers(ctx context.Context, db DBTX) ([]User, error) {
 	rows, err := db.Query(ctx, "SELECT "+userColumns+" FROM users ORDER BY email")
