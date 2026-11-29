@@ -957,8 +957,8 @@ func TestEditGithubConnectionDropsTheCachedClient(t *testing.T) {
 	}
 	// The owner cannot change.
 	code, got := h.do("PUT", connectionEditPath(id), map[string]any{"version": 2, "owner": "someone-else", "method": "token", "token": "ghp_x-token-value"})
-	if code != http.StatusUnprocessableEntity || !strings.Contains(errorMessage(got), "owner cannot change") {
-		t.Errorf("owner change = %d %v, want 422", code, got)
+	if code != http.StatusBadRequest || !strings.Contains(errorMessage(got), "owner cannot change") {
+		t.Errorf("owner change = %d %v, want 400", code, got)
 	}
 }
 
@@ -971,8 +971,8 @@ func TestEditGithubConnectionNewAppIDNeedsANewKey(t *testing.T) {
 
 	// A new app id keeps the old key out of the question.
 	code, _ := h.do("PUT", connectionEditPath(id), map[string]any{"version": 1, "method": "app", "app_id": 8, "installation_id": 9})
-	if code != http.StatusUnprocessableEntity {
-		t.Fatalf("new app id without a key = %d, want 422", code)
+	if code != http.StatusBadRequest {
+		t.Fatalf("new app id without a key = %d, want 400", code)
 	}
 	// The same app, a new installation, keeps the stored key.
 	got := h.mustDo("PUT", connectionEditPath(id), map[string]any{"version": 1, "method": "app", "app_id": 7, "installation_id": 10}, http.StatusOK)
@@ -984,7 +984,7 @@ func TestEditGithubConnectionNewAppIDNeedsANewKey(t *testing.T) {
 		t.Errorf("stored key changed: %v", err)
 	}
 	// Switching to a token needs one.
-	if code, _ := h.do("PUT", connectionEditPath(id), map[string]any{"version": 2, "method": "token"}); code != http.StatusUnprocessableEntity {
-		t.Errorf("app to token without a token = %d, want 422", code)
+	if code, _ := h.do("PUT", connectionEditPath(id), map[string]any{"version": 2, "method": "token"}); code != http.StatusBadRequest {
+		t.Errorf("app to token without a token = %d, want 400", code)
 	}
 }

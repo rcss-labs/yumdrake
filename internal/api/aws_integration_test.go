@@ -357,8 +357,8 @@ func TestEditAWSAccountCannotChangeAccountID(t *testing.T) {
 	body := awsEditBody(1, "prod", keepKeyCredential(), keepKeyCredential())
 	body["account_id"] = "999999999999"
 	code, got := h.do("PUT", awsEditPath(id), body)
-	if code != http.StatusUnprocessableEntity || errorCode(t, got) != "invalid" || !strings.Contains(errorMessage(got), "account_id cannot change") {
-		t.Fatalf("PUT = %d %v, want 422 invalid about account_id", code, got)
+	if code != http.StatusBadRequest || errorCode(t, got) != "invalid" || !strings.Contains(errorMessage(got), "account_id cannot change") {
+		t.Fatalf("PUT = %d %v, want 400 invalid about account_id", code, got)
 	}
 	if after, _, _ := h.storedAWSAccount(id); after != before {
 		t.Errorf("row = %+v, want it unchanged", after)
@@ -417,8 +417,8 @@ func TestEditAWSAccountWithNewSecretReplacesIt(t *testing.T) {
 	}
 	// A new key id with no new secret would pair the old secret with it.
 	code, _ := h.do("PUT", awsEditPath(id), awsEditBody(2, "prod", map[string]any{"method": "key", "access_key_id": "AKIAANOTHERKEYID004"}, keepKeyCredential()))
-	if code != http.StatusUnprocessableEntity {
-		t.Errorf("new key id without a secret = %d, want 422", code)
+	if code != http.StatusBadRequest {
+		t.Errorf("new key id without a secret = %d, want 400", code)
 	}
 }
 
@@ -528,8 +528,8 @@ func TestEditAWSDeployKeyToRoleClearsTheSecret(t *testing.T) {
 	}
 	// And back to a key needs the new key's secret.
 	code, _ := h.do("PUT", awsEditPath(id), awsEditBody(2, "prod", keepKeyCredential(), keepKeyCredential()))
-	if code != http.StatusUnprocessableEntity {
-		t.Errorf("role to key without a key = %d, want 422", code)
+	if code != http.StatusBadRequest {
+		t.Errorf("role to key without a key = %d, want 400", code)
 	}
 }
 

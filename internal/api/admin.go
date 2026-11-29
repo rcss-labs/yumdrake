@@ -209,12 +209,12 @@ func (s *server) updateConnection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if owner := strings.ToLower(strings.TrimSpace(req.Owner)); owner != "" && owner != stored.Owner {
-		unprocessable(w, "owner cannot change; create a new connection instead")
+		invalid(w, "owner cannot change; create a new connection instead")
 		return
 	}
 	plaintext, problem := req.secretChange(stored)
 	if problem != "" {
-		unprocessable(w, problem)
+		invalid(w, problem)
 		return
 	}
 	change := store.SecretChange{}

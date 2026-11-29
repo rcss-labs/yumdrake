@@ -310,11 +310,6 @@ func (s *server) storeAWSAccount(w http.ResponseWriter, r *http.Request, req aws
 // staleConnectionMessage is the 409 text of an edit made against an outdated copy.
 const staleConnectionMessage = "This connection was changed by someone else since you opened it. Reload it and make your changes again."
 
-// unprocessable is the answer to an edit that is well formed but not allowed.
-func unprocessable(w http.ResponseWriter, message string) {
-	writeError(w, http.StatusUnprocessableEntity, codeInvalid, message)
-}
-
 // awsAccountEditRequest is the body of an edit. Version is the one the
 // administrator read; account_id may be sent back but cannot change.
 type awsAccountEditRequest struct {
@@ -354,21 +349,21 @@ func (s *server) updateAWSAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	req.Name = strings.TrimSpace(req.Name)
 	if accountID := strings.TrimSpace(req.AccountID); accountID != "" && accountID != stored.AccountID {
-		unprocessable(w, "account_id cannot change; connect a new account instead")
+		invalid(w, "account_id cannot change; connect a new account instead")
 		return
 	}
 	if req.Name == "" || utf8.RuneCountInString(req.Name) > 100 {
-		unprocessable(w, "name is required and at most 100 characters")
+		invalid(w, "name is required and at most 100 characters")
 		return
 	}
 	discovery, problem := req.Discovery.checkEdit("discovery", stored.Discovery)
 	if problem != "" {
-		unprocessable(w, problem)
+		invalid(w, problem)
 		return
 	}
 	deploy, problem := req.Deploy.checkEdit("deploy", stored.Deploy)
 	if problem != "" {
-		unprocessable(w, problem)
+		invalid(w, problem)
 		return
 	}
 	roles := awsAccountRequest{AccountID: stored.AccountID, Discovery: req.Discovery, Deploy: req.Deploy}
