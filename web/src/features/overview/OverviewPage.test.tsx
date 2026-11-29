@@ -2,11 +2,12 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Overview } from '../../api/types'
+import type { Inventory, Overview, RunState, RunSummary } from '../../api/types'
 import { overviewFixture } from '../../test/handlers'
 import { renderApp } from '../../test/render'
 import { delayNext, failNext, requests, server } from '../../test/server'
 import { OverviewPage } from './OverviewPage'
+import { Route, Routes } from 'react-router-dom'
 
 const path = '/api/v1/analytics/overview'
 
@@ -113,28 +114,12 @@ describe('the overview content', () => {
     expect(screen.getByText('3 failures')).toBeInTheDocument()
     expect(screen.getByText('Health check failed')).toBeInTheDocument()
   })
-
-  it('links each item that needs attention to its run', async () => {
-    renderApp(<OverviewPage />)
-    const link = await screen.findByRole('link', { name: /deploy-billing/ })
-    expect(link).toHaveAttribute('href', '/runs/41')
-    expect(link).toHaveTextContent('billing-api did not become healthy')
-    expect(link).toHaveTextContent('Failed')
-  })
-
-  it('shows the last run per environment, or that there is none yet', async () => {
-    renderApp(<OverviewPage />)
-    const table = await screen.findByRole('table', { name: 'Environments' })
-    const rows = within(table).getAllByRole('row')
-    expect(within(rows[1]!).getByRole('link', { name: '#41' })).toHaveAttribute('href', '/runs/41')
-    expect(within(rows[2]!).getByText('No runs yet')).toBeInTheDocument()
-  })
 })
 
 describe('the filters', () => {
   it('starts with all environments and 14 days, without putting them in the address', async () => {
     const { location } = renderApp(<OverviewPage />)
-    await screen.findByRole('table', { name: 'Environments' })
+    await screen.findByRole('table', { name: 'Runs per day' })
     expect(requests.find((r) => r.path === path)?.search).toBe('?days=14')
     expect(location().search).toBe('')
     expect(screen.getByRole('button', { name: 'All environments' })).toHaveAttribute('aria-pressed', 'true')
@@ -161,7 +146,7 @@ describe('the filters', () => {
 
   it('reads both filters from the address', async () => {
     renderApp(<OverviewPage />, { route: '/?label=preprod&days=7' })
-    await screen.findByRole('table', { name: 'Environments' })
+    await screen.findByRole('table', { name: 'Runs per day' })
     const seen = requests.find((r) => r.path === path)!
     expect(seen.search).toContain('label=preprod')
     expect(seen.search).toContain('days=7')
@@ -190,7 +175,7 @@ describe('loading and failing', () => {
     delayNext('GET', path, 50)
     renderApp(<OverviewPage />)
     expect(screen.getByRole('status')).toBeInTheDocument()
-    await screen.findByRole('table', { name: 'Environments' }, { timeout: 2000 })
+    await screen.findByRole('table', { name: 'Runs per day' }, { timeout: 2000 })
   })
 
   it('shows the error with a retry that loads the page', async () => {
@@ -199,6 +184,234 @@ describe('loading and failing', () => {
     renderApp(<OverviewPage />)
     expect(await screen.findByRole('alert')).toHaveTextContent('The overview could not be read')
     await user.click(screen.getByRole('button', { name: 'Try again' }))
-    expect(await screen.findByRole('table', { name: 'Environments' })).toBeInTheDocument()
+    expect(await screen.findByRole('table', { name: 'Runs per day' })).toBeInTheDocument()
+  })
+})
+
+const minute = 60_000
+const now = Date.parse('2026-11-28T12:00:00Z')
+const ago = (ms: number) => new Date(now - ms).toISOString()
+
+let nextRunId = 500
+function run(over: Partial<RunSummary> & { state: RunState }): RunSummary {
+  const id = over.id ?? nextRunId++
+  return {
+    id,
+    kind: 'deploy',
+    job_source_id: 1,
+    job_id: 'deploy-backend',
+    environment: 'prod-01',
+    label: 'prod',
+    wait_reason: '',
+    end_reason: '',
+    manifest_id: '',
+    requested_by: 1,
+    via: 'web',
+    created_at: ago(40 * minute),
+    state_changed_at: ago(minute),
+    started_at: ago(5 * minute),
+    finished_at: null,
+    job_name: 'Backend and microservices',
+    requested_by_name: 'Dana',
+    services: [],
+    summary: { counts: {} as RunSummary['summary']['counts'], failures: [] },
+    ...over,
+  }
+}
+
+function answerRuns(rows: () => RunSummary[]) {
+  server.use(
+    http.get('/api/v1/runs', ({ request }) => {
+      const wanted = new URL(request.url).searchParams.getAll('state')
+      const runs = rows().filter((r) => wanted.length === 0 || wanted.includes(r.state))
+      return HttpResponse.json({ runs, next_before: null })
+    }),
+  )
+}
+
+function panel(name: string) {
+  return screen.getByRole('heading', { name }).closest('.ui-card') as HTMLElement
+}
+
+function renderWithJob(route = '/') {
+  return renderApp(
+    <Routes>
+      <Route path="/" element={<OverviewPage />} />
+      <Route path="/jobs/:id" element={<p>job page</p>} />
+      <Route path="/runs/:id" element={<p>run page</p>} />
+    </Routes>,
+    { route },
+  )
+}
+
+describe('running now', () => {
+  it('lists only running and cancelling runs with environment, label, job and the time they have run', async () => {
+    answerRuns(() => [
+      run({ id: 1, state: 'running', started_at: ago(5 * minute + 3000) }),
+      run({ id: 2, state: 'cancelling', environment: 'hetzner-01', label: 'dev', job_name: 'Billing', job_source_id: 2, started_at: ago(9 * minute) }),
+      run({ id: 3, state: 'queued' }),
+      run({ id: 4, state: 'succeeded', finished_at: ago(minute) }),
+    ])
+    renderWithJob()
+    const table = within(await screen.findByRole('table', { name: 'Running now' }))
+    const rows = table.getAllByRole('row').slice(1)
+    expect(rows).toHaveLength(2)
+    expect(rows[0]).toHaveTextContent('prod-01')
+    expect(rows[0]).toHaveTextContent('prod')
+    expect(rows[0]).toHaveTextContent('Backend and microservices')
+    expect(rows[0]).toHaveTextContent('5m 3s')
+    expect(rows[1]).toHaveTextContent('hetzner-01')
+  })
+
+  it('counts the running time up every second', async () => {
+    answerRuns(() => [run({ id: 1, state: 'running', started_at: ago(10 * 1000) })])
+    renderWithJob()
+    await screen.findByText('10s')
+    vi.setSystemTime(now + 3000)
+    expect(await screen.findByText('13s', undefined, { timeout: 3000 })).toBeInTheDocument()
+  })
+
+  it('drops a run from the list on the next refresh once it is no longer running', async () => {
+    let rows = [run({ id: 1, state: 'running' })]
+    answerRuns(() => rows)
+    renderWithJob()
+    await screen.findByRole('table', { name: 'Running now' })
+    rows = [run({ id: 1, state: 'succeeded', finished_at: ago(1000) })]
+    await waitFor(() => expect(screen.getByText('Nothing is running right now')).toBeInTheDocument(), { timeout: 8000 })
+  }, 15000)
+
+  it('sends you to the job page when you click the row', async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    answerRuns(() => [run({ id: 1, state: 'running', job_source_id: 7 })])
+    const { location } = renderWithJob()
+    await user.click(await within(await screen.findByRole('table', { name: 'Running now' })).findByRole('link', { name: /Backend and microservices/ }))
+    expect(location().pathname).toBe('/jobs/7')
+  })
+
+  it('shows only the runs of the chosen label', async () => {
+    answerRuns(() => [
+      run({ id: 1, state: 'running', label: 'prod', environment: 'prod-01' }),
+      run({ id: 2, state: 'running', label: 'dev', environment: 'hetzner-01' }),
+    ])
+    renderWithJob('/?label=dev')
+    const table = within(await screen.findByRole('table', { name: 'Running now' }))
+    expect(table.getAllByRole('row')).toHaveLength(2)
+    expect(table.getByText('hetzner-01')).toBeInTheDocument()
+    expect(table.queryByText('prod-01')).not.toBeInTheDocument()
+  })
+})
+
+describe('needs attention', () => {
+  const rowsOf = async () => within(await screen.findByRole('table', { name: 'Needs attention' })).getAllByRole('row').slice(1)
+
+  it('shows a failed run from 10 minutes ago with what failed and links it to the job', async () => {
+    answerRuns(() => [
+      run({
+        id: 41,
+        state: 'failed',
+        finished_at: ago(10 * minute),
+        summary: {
+          counts: {} as RunSummary['summary']['counts'],
+          failures: [{ leg_id: 1, service: 'billing-api', step: 'deploy', kind: 'step', state: 'failed', short: 'did not become healthy', detail: '' }],
+        },
+      }),
+    ])
+    renderWithJob()
+    const rows = await rowsOf()
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toHaveTextContent('Failed')
+    expect(rows[0]).toHaveTextContent('billing-api')
+    expect(rows[0]).toHaveTextContent('did not become healthy')
+    expect(rows[0]).toHaveTextContent('10 minutes ago')
+    expect(within(rows[0]!).getByRole('link', { name: '#41' })).toHaveAttribute('href', '/runs/41')
+    expect(within(rows[0]!).getAllByRole('link').some((l) => l.getAttribute('href') === '/jobs/1')).toBe(true)
+  })
+
+  it('leaves out a run that ended 31 minutes ago', async () => {
+    answerRuns(() => [run({ id: 41, state: 'failed', finished_at: ago(31 * minute) })])
+    renderWithJob()
+    expect(await screen.findByText('Nothing needs attention')).toBeInTheDocument()
+  })
+
+  it('removes a failed run once a later run of the same job in the same environment succeeded', async () => {
+    answerRuns(() => [
+      run({ id: 41, state: 'failed', finished_at: ago(10 * minute) }),
+      run({ id: 42, state: 'succeeded', finished_at: ago(2 * minute) }),
+    ])
+    renderWithJob()
+    expect(await screen.findByText('Nothing needs attention')).toBeInTheDocument()
+  })
+
+  it('keeps it when the later success is in another environment or another job', async () => {
+    answerRuns(() => [
+      run({ id: 41, state: 'failed', finished_at: ago(10 * minute) }),
+      run({ id: 42, state: 'succeeded', environment: 'hetzner-01', finished_at: ago(2 * minute) }),
+      run({ id: 43, state: 'succeeded', job_source_id: 2, finished_at: ago(2 * minute) }),
+      run({ id: 40, state: 'succeeded', finished_at: ago(20 * minute) }),
+    ])
+    renderWithJob()
+    expect(await rowsOf()).toHaveLength(1)
+  })
+
+  it('shows partially succeeded, cancelled and needs reconciliation runs', async () => {
+    answerRuns(() => [
+      run({ id: 51, state: 'partially_succeeded', environment: 'e1', finished_at: ago(5 * minute) }),
+      run({ id: 52, state: 'cancelled', environment: 'e2', end_reason: 'Cancelled by Omer Katz', finished_at: ago(6 * minute) }),
+      run({ id: 53, state: 'needs_reconciliation', environment: 'e3', state_changed_at: ago(7 * minute) }),
+    ])
+    renderWithJob()
+    const rows = await rowsOf()
+    expect(rows).toHaveLength(3)
+    expect(rows[1]).toHaveTextContent('Cancelled by Omer Katz')
+    expect(rows[2]).toHaveTextContent('Outcome not confirmed')
+  })
+
+  it('drops a row when it passes 30 minutes, without a reload', async () => {
+    answerRuns(() => [run({ id: 41, state: 'failed', finished_at: ago(29 * minute + 30_000) })])
+    renderWithJob()
+    expect(await rowsOf()).toHaveLength(1)
+    vi.setSystemTime(now + minute)
+    expect(await screen.findByText('Nothing needs attention', undefined, { timeout: 3000 })).toBeInTheDocument()
+  })
+
+  it('shows only the runs of the chosen label', async () => {
+    answerRuns(() => [
+      run({ id: 41, state: 'failed', label: 'prod', environment: 'prod-01', finished_at: ago(minute) }),
+      run({ id: 42, state: 'failed', label: 'dev', environment: 'hetzner-01', finished_at: ago(minute) }),
+    ])
+    renderWithJob('/?label=dev')
+    const rows = await rowsOf()
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toHaveTextContent('hetzner-01')
+  })
+})
+
+describe('the overview layout and labels', () => {
+  it('no longer has an Environments panel', async () => {
+    renderWithJob()
+    await screen.findByRole('table', { name: 'Runs per day' })
+    expect(screen.queryByRole('heading', { name: 'Environments' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('table', { name: 'Environments' })).not.toBeInTheDocument()
+    expect(panel('Running now')).toBeInTheDocument()
+  })
+
+  it('offers all environments, dev and prod when the inventory has those labels', async () => {
+    server.use(
+      http.get('/api/v1/inventory', () =>
+        HttpResponse.json({ environments: [{ environment: 'a', label: 'dev' }, { environment: 'b', label: 'prod' }, { environment: 'c', label: 'prod' }], services: [] }),
+      ),
+    )
+    renderWithJob()
+    const group = await screen.findByRole('group', { name: 'Environment label' })
+    await waitFor(() => expect(within(group).getAllByRole('button')).toHaveLength(3))
+    expect(within(group).getAllByRole('button').map((b) => b.textContent)).toEqual(['All environments', 'dev', 'prod'])
+  })
+
+  it('offers only All environments when the inventory has none', async () => {
+    server.use(http.get('/api/v1/inventory', () => HttpResponse.json({ environments: [], services: [] } as Partial<Inventory>)))
+    renderWithJob()
+    const group = await screen.findByRole('group', { name: 'Environment label' })
+    await screen.findByRole('table', { name: 'Runs per day' })
+    expect(within(group).getAllByRole('button').map((b) => b.textContent)).toEqual(['All environments'])
   })
 })
