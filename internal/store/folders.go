@@ -11,15 +11,12 @@ import (
 const MaxFolderDepth = 8
 
 var (
-	// ErrFolderCycle is returned when a folder would be moved inside itself or
-	// one of its own descendants.
-	ErrFolderCycle = errors.New("a folder cannot be moved inside itself")
 	// ErrFolderTooDeep is returned when a folder would sit below MaxFolderDepth levels.
 	ErrFolderTooDeep = errors.New("folders can be nested at most 8 levels deep")
 )
 
-// foldersLockKey serialises changes to the folder tree, so two concurrent moves
-// cannot each pass the cycle and depth checks and together make a cycle.
+// foldersLockKey serialises changes to the folder tree, so two concurrent syncs
+// cannot both create the same missing level or together pass the depth check.
 const foldersLockKey = 7301900001
 
 // Folder groups job sources and other folders. A name is unique, ignoring case,
@@ -89,53 +86,10 @@ func CreateFolderUnder(ctx context.Context, db DBTX, name string, parentID int64
 	return created, nil
 }
 
-// MoveFolder moves a folder (and everything in it) inside parentID, or to the
-// top level when parentID is zero. It returns ErrNotFound for an unknown folder,
-// ErrInvalidReference for an unknown parent, ErrFolderCycle when the parent is
-// the folder or one of its descendants, ErrFolderTooDeep when the moved tree
-// would reach below MaxFolderDepth levels and ErrDuplicate when a sibling under
-// the new parent has the same name (ignoring case).
-func MoveFolder(ctx context.Context, db DBTX, id, parentID int64) error {
-	err := inFolderTx(ctx, db, func(tx DBTX) error {
-		parents, err := folderParents(ctx, tx)
-		if err != nil {
-			return err
-		}
-		if _, ok := parents[id]; !ok {
-			return ErrNotFound
-		}
-		if parentID != 0 {
-			if _, ok := parents[parentID]; !ok {
-				return ErrInvalidReference
-			}
-			for at := parentID; at != 0; at = parents[at] {
-				if at == id {
-					return ErrFolderCycle
-				}
-			}
-			if depthOf(parents, parentID)+subtreeHeight(parents, id) > MaxFolderDepth {
-				return ErrFolderTooDeep
-			}
-		}
-		var parent *int64
-		if parentID != 0 {
-			parent = &parentID
-		}
-		if _, err := tx.Exec(ctx, "UPDATE folders SET parent_id = $2 WHERE id = $1", id, parent); err != nil {
-			return mapError(err)
-		}
-		return nil
-	})
-	if err != nil {
-		return wrapFolderError("move folder", err)
-	}
-	return nil
-}
-
-// wrapFolderError adds context to an error, except the two rule errors whose
+// wrapFolderError adds context to an error, except the depth rule error whose
 // text is shown to the person as it stands.
 func wrapFolderError(context string, err error) error {
-	if errors.Is(err, ErrFolderCycle) || errors.Is(err, ErrFolderTooDeep) {
+	if errors.Is(err, ErrFolderTooDeep) {
 		return err
 	}
 	return fmt.Errorf("%s: %w", context, err)
@@ -264,20 +218,6 @@ func depthOf(parents map[int64]int64, id int64) int {
 		depth++
 	}
 	return depth
-}
-
-// subtreeHeight is the number of levels in the tree rooted at id, itself included.
-func subtreeHeight(parents map[int64]int64, id int64) int {
-	height := 1
-	for other := range parents {
-		for at, n := other, 0; at != 0; at, n = parents[at], n+1 {
-			if at == id {
-				height = max(height, n+1)
-				break
-			}
-		}
-	}
-	return height
 }
 
 // EnsureFolderPath returns the id of the folder at the given path (names from

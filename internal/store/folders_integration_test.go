@@ -63,22 +63,12 @@ func TestListFoldersReturnsParentAndPath(t *testing.T) {
 	}
 }
 
-func TestMoveFolderRefusesCyclesAndTooDeepTrees(t *testing.T) {
+func TestCreateFolderRefusesANinthLevel(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	pool := newPool(t)
-	a := newFolder(t, pool, "A")
-	b := mustSubfolder(t, pool, "B", a.ID)
-	c := mustSubfolder(t, pool, "C", b.ID)
 
-	for name, move := range map[string][2]int64{"into itself": {a.ID, a.ID}, "into a child": {a.ID, b.ID}, "into a grandchild": {a.ID, c.ID}} {
-		err := MoveFolder(ctx, pool, move[0], move[1])
-		if !errors.Is(err, ErrFolderCycle) || err.Error() != "a folder cannot be moved inside itself" {
-			t.Errorf("%s = %v, want ErrFolderCycle", name, err)
-		}
-	}
-
-	// A chain of 8 is allowed; a 9th level is not, by create or by move.
+	// A chain of 8 is allowed; a 9th level is not.
 	parent := newFolder(t, pool, "L1")
 	for level := 2; level <= 8; level++ {
 		parent = mustSubfolder(t, pool, fmt.Sprintf("L%d", level), parent.ID)
@@ -86,45 +76,6 @@ func TestMoveFolderRefusesCyclesAndTooDeepTrees(t *testing.T) {
 	_, err := CreateFolderUnder(ctx, pool, "L9", parent.ID)
 	if !errors.Is(err, ErrFolderTooDeep) || err.Error() != "folders can be nested at most 8 levels deep" {
 		t.Fatalf("create at depth 9 = %v, want ErrFolderTooDeep", err)
-	}
-	// Moving A (A > B > C, 3 levels) under the level-7 folder would reach level 10.
-	if err := MoveFolder(ctx, pool, a.ID, parent.ID); !errors.Is(err, ErrFolderTooDeep) {
-		t.Fatalf("move a deep subtree = %v, want ErrFolderTooDeep", err)
-	}
-	// ... and leaves nothing changed.
-	folders, _ := ListFolders(ctx, pool)
-	for _, f := range folders {
-		if f.ID == a.ID && f.ParentID != 0 {
-			t.Fatalf("A has parent %d after the refused move", f.ParentID)
-		}
-	}
-}
-
-func TestMoveFolderToAnotherParentAndToTheTop(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	pool := newPool(t)
-	a := newFolder(t, pool, "A")
-	other := newFolder(t, pool, "Other")
-	b := mustSubfolder(t, pool, "B", a.ID)
-	mustSubfolder(t, pool, "B", other.ID)
-	if err := MoveFolder(ctx, pool, b.ID, other.ID); !errors.Is(err, ErrDuplicate) {
-		t.Fatalf("move onto a sibling with the same name = %v, want ErrDuplicate", err)
-	}
-	if err := MoveFolder(ctx, pool, 999999, 0); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("move an unknown folder = %v, want ErrNotFound", err)
-	}
-	if err := MoveFolder(ctx, pool, b.ID, 999999); !errors.Is(err, ErrInvalidReference) {
-		t.Fatalf("move under an unknown parent = %v, want ErrInvalidReference", err)
-	}
-	if err := MoveFolder(ctx, pool, b.ID, 0); err != nil {
-		t.Fatalf("move to the top: %v", err)
-	}
-	folders, _ := ListFolders(ctx, pool)
-	for _, f := range folders {
-		if f.ID == b.ID && (f.ParentID != 0 || !reflect.DeepEqual(f.Path, []string{"B"})) {
-			t.Fatalf("B after the move = %+v, want top-level", f)
-		}
 	}
 }
 
