@@ -111,7 +111,7 @@ The GitHub Actions workflow `.github/workflows/ci.yml` runs on every pull reques
 | `web-e2e` | `make web-e2e` (`aws-runs.spec.ts` is skipped) |
 | `system` | `make compose-check` |
 
-CI runs no Floci tests. Before a pull request that touches AWS calls, the runner's steps or the demo, run them locally: `make dev-up test-floci`, `make test-e2e` with `YUMDRAKE_TEST_AWS_ENDPOINT=http://localhost:4577`, `make web-e2e` with `YUMDRAKE_E2E_AWS_ENDPOINT=http://localhost:4577`, and `make demo-check`.
+CI runs no Floci tests. They are local QA tests, run on a maintainer's machine when a maintainer asks for a QA pass: `make dev-up test-floci`, `make test-e2e` with `YUMDRAKE_TEST_AWS_ENDPOINT=http://localhost:4577`, `make web-e2e` with `YUMDRAKE_E2E_AWS_ENDPOINT=http://localhost:4577`, and `make demo-check`.
 
 The release workflow `.github/workflows/release.yml` builds and publishes the two images to `ghcr.io` for `linux/amd64` and `linux/arm64` when a tag starting with `v` is pushed. It builds no CLI archives; `make cli-dist` does.
 
