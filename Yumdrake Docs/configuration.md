@@ -4,7 +4,7 @@ The orchestrator and the runner are configured only through environment variable
 
 Durations are Go durations such as `20s`, `5m` or `168h`, and must be greater than zero unless a row says otherwise. Booleans must be exactly `true` or `false`.
 
-Both binaries also accept subcommands: `version` and `healthcheck` (which runs a health check against the service's own address). The orchestrator has two more, `create-admin` and `unlock`; see [Operations](operations.md).
+Both binaries also accept subcommands: `version` and `healthcheck` (which runs a health check against the service's own address). The orchestrator has three more, `create-admin`, `unlock` and `migrate`, and the runner has `local-deploy-public-key`; see [Operations](operations.md).
 
 Exit codes of both services: `0` clean shutdown, `1` start-up or serve failure, `2` configuration or usage error, `130` a second SIGINT or SIGTERM during shutdown forced an immediate exit.
 
@@ -31,10 +31,11 @@ Set these identically on the orchestrator and on every runner, except where a ro
 | `YUMDRAKE_LOCAL_DEPLOY_PUBLIC_KEY` | none | Orchestrator, when mode is `local` | The runner's public key, as printed by `yumdrake-runner local-deploy-public-key`. The orchestrator seals AWS deployment credentials to it. |
 | `YUMDRAKE_LOCAL_RUNNER_SECRET_KEY` | none | Runner, when mode is `local` | Base64 of exactly 32 bytes. Encrypts the runner's own secrets and opens AWS deployment credentials. The orchestrator refuses to start if it is set. |
 
-The keys committed to the repository for the demo and the development stack are refused, for every one of the four variables, unless `YUMDRAKE_ENV=dev`.
 | `YUMDRAKE_KMS_KEY_ID` | none | When mode is `kms` | Id, ARN or alias of the AWS KMS key that encrypts stored secrets. Up to 2048 characters, no spaces. |
 | `YUMDRAKE_AWS_ENDPOINT_URL` | empty (real AWS) | No | An `http://` or `https://` URL that every AWS call goes to, for an emulator such as Floci. |
 | `YUMDRAKE_GITHUB_API_URL` | `https://api.github.com` | No | An `http://` or `https://` URL with a host. Set it for GitHub Enterprise Server, or in tests. |
+
+The keys committed to the repository for the demo and the development stack are refused, for every one of the four local-key variables, unless `YUMDRAKE_ENV=dev`.
 
 The AWS SDK reads its own variables too (`AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_ENDPOINT_URL` and the rest of the default credential chain). The Compose files and the Terraform example set them for you.
 
@@ -80,6 +81,8 @@ In `kms` mode the same data is encrypted by `YUMDRAKE_KMS_KEY_ID` using the defa
 | `YUMDRAKE_LIMIT_PER_ACCOUNT` | `20` | No | The same limit for one AWS account. |
 | `YUMDRAKE_TOKEN_SSO_MAX_AGE` | `168h` | No | At least `1h`. How recent a SAML user's last SSO sign-in must be for their CLI tokens to work. |
 | `YUMDRAKE_TRUSTED_PROXIES` | empty | No | Comma-separated IP addresses or CIDR ranges of the reverse proxies in front of the orchestrator. `X-Forwarded-For` is believed only on connections from these; otherwise the connection's address is the client's address, which the sign-in limits count. Set it when a proxy such as Caddy sits in front, or every sign-in looks like it comes from the proxy. |
+| `YUMDRAKE_MAX_EVENT_STREAMS` | `200` | No | Whole number from 1 to 10000. The most live event streams (`GET /api/v1/runs/{id}/events`) one orchestrator process serves at once. Over it, the answer is `429`. |
+| `YUMDRAKE_MAX_EVENT_STREAMS_PER_USER` | `8` | No | Whole number from 1 to 100. The most event streams one user may hold at once. |
 | `YUMDRAKE_LOG_ARCHIVE_DIR` | empty | No | Absolute path. When set, logs of settled legs are moved there from PostgreSQL, encrypted, and are still served by the API. Cannot be combined with `YUMDRAKE_LOG_BUCKET`. |
 | `YUMDRAKE_LOG_BUCKET` | empty | No | S3 bucket (3 to 63 lowercase letters, digits, `-` or `.`) that settled legs' logs are archived to, as `runs/<run>/legs/<leg>.ndjson.gz`, with S3-managed encryption. Uses the orchestrator's own AWS identity. Cannot be combined with `YUMDRAKE_LOG_ARCHIVE_DIR`. |
 | `YUMDRAKE_LOG_ARCHIVE_INTERVAL` | `1m` | No | How often settled legs are archived. Used only when an archive is set. |
@@ -123,8 +126,10 @@ These are read by `deploy/compose/compose.yaml` and turned into the variables ab
 | `YUMDRAKE_HTTP_REDIRECT_PORT` | `80` | Host port for the redirect and certificate validation. |
 | `YUMDRAKE_HTTP_BIND` | `127.0.0.1` | Without the HTTPS front: the address the orchestrator publishes on. |
 | `YUMDRAKE_HTTP_PORT` | `8080` | Without the HTTPS front: the port it publishes on. |
-| `YUMDRAKE_DATABASE_PASSWORD` | none | PostgreSQL password. Required. |
-| `YUMDRAKE_VALKEY_PASSWORD` | none | Valkey password. Required. |
+| `YUMDRAKE_DATABASE_PASSWORD` | none | The password of the PostgreSQL owner. Only PostgreSQL and the `migrate` service read it. Required. |
+| `YUMDRAKE_ORCHESTRATOR_DATABASE_PASSWORD`, `YUMDRAKE_RUNNER_DATABASE_PASSWORD` | none | The passwords of the `yumdrake_orchestrator` and `yumdrake_runner` database roles. The `migrate` service sets them; each service gets only its own. Required. |
+| `YUMDRAKE_ORCHESTRATOR_VALKEY_PASSWORD`, `YUMDRAKE_RUNNER_VALKEY_PASSWORD` | none | The passwords of the two Valkey users. Each service gets only its own, as `YUMDRAKE_VALKEY_PASSWORD`. Required. |
+| `YUMDRAKE_CADDY_IMAGE` | `yumdrake-caddy:local` | The image of the HTTPS front. By default it is built from `deploy/compose/caddy`. |
 | `YUMDRAKE_LOCAL_SECRET_KEY` | none | The orchestrator's encryption key. Required. |
 | `YUMDRAKE_LOCAL_SHARED_SECRET_KEY` | none | The key both services use for GitHub connections. Required. |
 | `YUMDRAKE_LOCAL_RUNNER_SECRET_KEY` | none | The runner's encryption key. Required; only the runners receive it. |

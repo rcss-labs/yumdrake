@@ -87,6 +87,6 @@ Start with **Admin, System health** (it lists problems in words) and the run's l
 | Symptom | Likely cause and fix |
 | --- | --- |
 | The run page does not update live | The proxy buffers or closes the event stream. Disable buffering for `/api/v1/runs/*/events` and raise the idle timeout (the Terraform example uses 300 seconds). |
-| Everyone appears to sign in from the same address | Expected: Yumdrake has no per-client limits. Rate limit the sign-in routes at the proxy. |
+| Everyone appears to sign in from the same address, or everyone gets `429` at once | `YUMDRAKE_TRUSTED_PROXIES` does not list your proxy, so every client looks like the proxy and shares one set of sign-in limits. See [Behind a proxy](operations.md#behind-a-proxy). The other sign-in routes have no limit of their own; rate limit them at the proxy. |
 
 If none of this helps, collect the orchestrator and runner logs around the time of the problem (without secrets) and open an issue. For a security problem, see [Security](security.md#reporting-a-vulnerability).
