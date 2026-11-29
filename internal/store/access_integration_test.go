@@ -192,7 +192,7 @@ func TestGrantValidation(t *testing.T) {
 
 	invalid := map[string]Grant{
 		"unknown action":         {GroupID: g.ID, Action: "destroy"},
-		"unknown label":          {GroupID: g.ID, Action: "run", Label: "staging"},
+		"malformed label":        {GroupID: g.ID, Action: "run", Label: "Bad Label"},
 		"label and environment":  {GroupID: g.ID, Action: "run", Label: "dev", Environment: "eu"},
 		"scoped manage_access":   {GroupID: g.ID, Action: "manage_access", Label: "dev"},
 		"foldered manage_jobs":   {GroupID: g.ID, Action: "manage_jobs", FolderID: f.ID},
@@ -224,6 +224,12 @@ func TestGrantValidation(t *testing.T) {
 	if _, err := CreateGrant(ctx, pool, Grant{GroupID: g.ID, Action: "run", Label: "dev", FolderID: f.ID}); !errors.Is(err, ErrDuplicate) {
 		t.Fatalf("duplicate grant = %v, want ErrDuplicate", err)
 	}
+	// Any well-formed label is saved, and '' still means any label.
+	for _, label := range []string{"staging-eu", ""} {
+		if saved, err := CreateGrant(ctx, pool, Grant{GroupID: g.ID, Action: "cancel", Label: label}); err != nil || saved.Label != label {
+			t.Fatalf("grant with label %q = %+v, %v, want it saved", label, saved, err)
+		}
+	}
 	// Two unscoped duplicates are also caught (NULL folder).
 	if _, err := CreateGrant(ctx, pool, Grant{GroupID: g.ID, Action: "manage_jobs"}); err != nil {
 		t.Fatalf("manage_jobs: %v", err)
@@ -243,8 +249,25 @@ func TestGrantValidation(t *testing.T) {
 	if err := DeleteGrant(ctx, pool, valid.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("second delete = %v, want ErrNotFound", err)
 	}
-	if list, err := ListGrants(ctx, pool); err != nil || len(list) != 1 {
+	// manage_jobs plus the two cancel grants saved above.
+	if list, err := ListGrants(ctx, pool); err != nil || len(list) != 3 {
 		t.Fatalf("ListGrants = %+v, %v", list, err)
+	}
+}
+
+func TestGrantLabelFormatIsEnforcedByTheDatabase(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := newPool(t)
+	g, err := CreateGroup(ctx, pool, "ops", false)
+	if err != nil {
+		t.Fatalf("CreateGroup: %v", err)
+	}
+	if _, err := pool.Exec(ctx, "INSERT INTO grants (group_id, action, label) VALUES ($1, 'run', 'staging-eu')", g.ID); err != nil {
+		t.Errorf("raw insert of a custom label: %v", err)
+	}
+	if _, err := pool.Exec(ctx, "INSERT INTO grants (group_id, action, label) VALUES ($1, 'run', 'Bad Label')", g.ID); err == nil {
+		t.Error("raw insert of a malformed label succeeded")
 	}
 }
 
