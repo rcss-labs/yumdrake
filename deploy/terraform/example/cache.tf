@@ -43,8 +43,9 @@ resource "aws_elasticache_replication_group" "this" {
 # orchestrator may use every command except the administrative and dangerous
 # groups; the runner can only send and receive wake-ups.
 #
-# The passwords are write-only: Terraform generates them as ephemeral values
-# (secrets.tf) and passes them on without storing them in the state. To change
+# The passwords are write-only: each is generated once, stored in its Secrets
+# Manager secret (secrets.tf), and read back from that secret as an ephemeral
+# value, so nothing is kept in the state. To change
 # one, raise local.service_password_version.
 resource "aws_elasticache_user" "orchestrator" {
   user_id       = "${local.name}-cache-orchestrator"
@@ -52,7 +53,7 @@ resource "aws_elasticache_user" "orchestrator" {
   engine        = "valkey"
   access_string = "on ~* &* +@all -@admin -@dangerous"
 
-  passwords_wo         = ephemeral.aws_secretsmanager_random_password.service["orchestrator-cache"].random_password
+  passwords_wo         = ephemeral.aws_secretsmanager_secret_version.cache["orchestrator-cache"].secret_string
   passwords_wo_version = local.service_password_version
 }
 
@@ -62,7 +63,7 @@ resource "aws_elasticache_user" "runner" {
   engine        = "valkey"
   access_string = "on -@all &wake:* +subscribe +unsubscribe +publish +ping"
 
-  passwords_wo         = ephemeral.aws_secretsmanager_random_password.service["runner-cache"].random_password
+  passwords_wo         = ephemeral.aws_secretsmanager_secret_version.cache["runner-cache"].secret_string
   passwords_wo_version = local.service_password_version
 }
 

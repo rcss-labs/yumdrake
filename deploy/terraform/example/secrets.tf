@@ -49,3 +49,14 @@ resource "aws_secretsmanager_secret_version" "service" {
   secret_string_wo         = ephemeral.aws_secretsmanager_random_password.service[each.key].random_password
   secret_string_wo_version = local.service_password_version
 }
+
+# The ElastiCache users (cache.tf) take their password from the stored secret,
+# not from the generator again, so a user that is replaced or created again
+# always gets the same password as the secret the service reads. Reading the
+# secret is ephemeral too, and the dependency on the secret version makes the
+# read wait until the password is stored.
+ephemeral "aws_secretsmanager_secret_version" "cache" {
+  for_each = toset(["orchestrator-cache", "runner-cache"])
+
+  secret_id = aws_secretsmanager_secret_version.service[each.key].secret_id
+}

@@ -22,6 +22,7 @@ const (
 	composeTLSFile = "compose/compose.tls.yaml"
 	cacheTerraform = "terraform/example/cache.tf"
 	ecsTerraform   = "terraform/example/ecs.tf"
+	iamTerraform   = "terraform/example/iam.tf"
 )
 
 func readFile(t *testing.T, path string) string {
@@ -34,7 +35,9 @@ func readFile(t *testing.T, path string) string {
 }
 
 type composeService struct {
-	Environment map[string]any `yaml:"environment"`
+	Environment map[string]any            `yaml:"environment"`
+	EnvFile     any                       `yaml:"env_file"`
+	Networks    map[string]map[string]any `yaml:"networks"`
 }
 
 type composeDoc struct {
@@ -50,7 +53,7 @@ func loadCompose(t *testing.T, path string) composeDoc {
 	return doc
 }
 
-var variableReference = regexp.MustCompile(`\$\{([A-Z0-9_]+)`)
+var variableReference = regexp.MustCompile(`\$\{?([A-Z0-9_]+)`)
 
 // referencedVariables lists the .env variables a service's environment reads.
 func referencedVariables(svc composeService) []string {
@@ -148,6 +151,17 @@ func TestComposeServicesDoNotHoldEachOthersCredentials(t *testing.T) {
 	}
 }
 
+// An env_file would hand a service every variable in .env, owner password and
+// the other service's credentials included.
+func TestComposeServicesDoNotLoadAnEnvFile(t *testing.T) {
+	doc := loadCompose(t, composeFile)
+	for _, name := range []string{"orchestrator", "runner", "migrate"} {
+		if svc := requireService(t, doc, name); svc.EnvFile != nil {
+			t.Errorf("the %s service sets env_file %v", name, svc.EnvFile)
+		}
+	}
+}
+
 func TestOnlyPostgresAndMigrateReadTheOwnerPassword(t *testing.T) {
 	doc := loadCompose(t, composeFile)
 	allowed := map[string]bool{"postgres": true, "migrate": true}
@@ -182,9 +196,13 @@ func TestComposeTLSTrustsOnlyTheFixedCaddyAddress(t *testing.T) {
 		}
 	}
 	doc := loadCompose(t, composeTLSFile)
-	orch := requireService(t, doc, "orchestrator")
-	if fmt.Sprint(orch.Environment["YUMDRAKE_TRUSTED_PROXIES"]) == "" {
-		t.Error("the orchestrator does not trust the Caddy address when the TLS front is on")
+	trusted := fmt.Sprint(requireService(t, doc, "orchestrator").Environment["YUMDRAKE_TRUSTED_PROXIES"])
+	caddy := fmt.Sprint(requireService(t, doc, "caddy").Networks["default"]["ipv4_address"])
+	if trusted != caddy {
+		t.Errorf("the orchestrator trusts %q, want exactly Caddy's address %q", trusted, caddy)
+	}
+	if caddy == "" || caddy == "<nil>" || strings.Contains(trusted, "/") || strings.Contains(trusted, ",") {
+		t.Errorf("the trusted proxy %q must be a single address, not a range or a list", trusted)
 	}
 }
 
@@ -199,6 +217,15 @@ func TestTerraformOnlyTheMigrateTaskReadsTheMasterSecret(t *testing.T) {
 	line := text[strings.LastIndex(text[:index], "\n")+1:]
 	if !strings.HasPrefix(strings.TrimSpace(line), "{ name = \"PGPASSWORD\"") {
 		t.Errorf("the master secret is not the migrate task's PGPASSWORD: %q", strings.TrimSpace(line))
+	}
+	// The execution roles: only the migrate entry may name the master secret.
+	iam := readFile(t, iamTerraform)
+	if n := strings.Count(iam, "master_user_secret"); n != 1 {
+		t.Fatalf("%s references the master secret %d times, want once", iamTerraform, n)
+	}
+	if strings.Index(iam, "master_user_secret") < strings.Index(iam, "migrate = {") ||
+		strings.Index(iam, "migrate = {") < strings.Index(iam, "execution_roles = {") {
+		t.Errorf("%s names the master secret outside the migrate entry of execution_roles", iamTerraform)
 	}
 	if !strings.Contains(text, "migrate_secrets") || !strings.Contains(text, `"${local.name}-migrate"`) {
 		t.Errorf("%s has no yumdrake-migrate task definition", ecsTerraform)

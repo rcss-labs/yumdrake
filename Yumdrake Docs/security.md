@@ -118,7 +118,7 @@ Messages to Slack never contain env file values, log text or raw error bodies, a
 ## Hardening the host
 
 - The Compose services run with a read-only root file system, all Linux capabilities dropped (Caddy keeps only `NET_BIND_SERVICE`), `no-new-privileges`, and resource limits. PostgreSQL and Valkey are never published.
-- Valkey's password is visible in its container's process list. Anyone who can use the Docker socket on the host has full access to Yumdrake. Restrict it.
+- Valkey's two passwords are visible in its container's process list, and every service's passwords are visible in its container's environment, so also through `docker inspect`. Anyone who can use the Docker socket on the host has full access to Yumdrake. Restrict it.
 - Keep `.env` at mode 600, out of Git, and out of backups that others can read. Backups hold password hashes and encrypted secrets.
 - On ECS, keep the load balancer internal and limit `client_cidr_blocks`. Never use `0.0.0.0/0`.
 - Pin image tags. Never run `latest`.
