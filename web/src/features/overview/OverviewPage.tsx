@@ -6,7 +6,6 @@ import {
   ErrorState,
   Loading,
   PageHeader,
-  RankList,
   Segmented,
   Select,
   StatTile,
@@ -14,7 +13,7 @@ import {
   relativeTime,
 } from '../../ui'
 import { useInventory } from '../inventory/queries'
-import { NeedsAttention, RunningNow } from './OverviewRuns'
+import { JobHistory, NeedsAttention, RunningNow } from './OverviewRuns'
 import { useOverview } from './queries'
 import './overview.css'
 
@@ -168,27 +167,11 @@ export function OverviewPage() {
               <BarChart caption="Runs per day" days={chartDays} series={series} height={200} />
             </div>
           </Card>
-          <Card className="ov-panel">
-            <h2>Services that failed most</h2>
-            <p className="ov-sub ov-lead">Failed deployments per service in the period</p>
-            <div className="ov-panel-body">
-              <RankList
-                items={data.top_failing.map((item) => ({
-                  key: item.service,
-                  label: item.service,
-                  value: item.failures,
-                  detail: item.common_reason,
-                  href: `/services/${encodeURIComponent(item.service)}`,
-                }))}
-                valueLabel={(count) => plural(count, 'failure')}
-                empty="No failed deployments in this period"
-              />
-            </div>
-          </Card>
         </div>
         <div className="ov-row ov-row-tables">
           <RunningNow label={label} />
           <NeedsAttention label={label} />
+          <JobHistory label={label} />
         </div>
       </div>
     </div>

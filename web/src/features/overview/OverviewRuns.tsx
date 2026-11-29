@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import type { RunState, RunSummary } from '../../api/types'
 import { Card, DataTable, ErrorState, Loading, StatusPill, Tag, Time, formatDuration } from '../../ui'
 import type { DataColumn } from '../../ui'
-import { attentionWindowMs, endedAt, useFinishedRuns, useRunningRuns } from './queries'
+import { attentionWindowMs, endedAt, startedOrCreated, useFinishedRuns, useRecentRuns, useRunningRuns } from './queries'
 
 const badStates: RunState[] = ['failed', 'partially_succeeded', 'cancelled', 'needs_reconciliation']
 
@@ -83,6 +83,38 @@ const attentionColumns: DataColumn<RunSummary>[] = [
   { key: 'what', header: 'What happened', render: whatHappened },
   { key: 'when', header: 'When', className: 'ov-nowrap', render: (run) => <Time iso={endedAt(run)} /> },
 ]
+
+const historyColumns: DataColumn<RunSummary>[] = [
+  attentionColumns[0]!,
+  attentionColumns[1]!,
+  attentionColumns[2]!,
+  attentionColumns[3]!,
+  { key: 'when', header: 'When', className: 'ov-nowrap', render: (run) => <Time iso={startedOrCreated(run)} /> },
+]
+
+export function JobHistory({ label }: { label: string }) {
+  const query = useRecentRuns(label)
+  return (
+    <Card flush className="ov-panel">
+      <h2 className="ov-flush-title">Job history</h2>
+      {query.isPending ? (
+        <Loading />
+      ) : query.isError ? (
+        <ErrorState error={query.error} onRetry={() => void query.refetch()} />
+      ) : (
+        <DataTable
+          className="ov-panel-body ov-rowlinks"
+          label="Job history"
+          columns={historyColumns}
+          rows={query.data}
+          rowKey={(run) => run.id}
+          minWidth={520}
+          empty={<p className="ov-empty">No runs yet</p>}
+        />
+      )}
+    </Card>
+  )
+}
 
 export function RunningNow({ label }: { label: string }) {
   const now = useNow()

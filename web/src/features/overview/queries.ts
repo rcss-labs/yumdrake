@@ -60,3 +60,31 @@ export function useFinishedRuns() {
     refetchInterval: refreshMs,
   })
 }
+
+export const historySize = 30
+const maxHistoryPages = 10
+
+/** When the run started, else when it was created: the order of the job history. */
+export const startedOrCreated = (run: RunSummary): string => run.started_at ?? run.created_at
+
+/**
+ * The 30 newest runs of any state for a label ("" = all). The API has no label filter, so with a label it
+ * pages back (100 a page, at most 10 pages) until 30 runs of that label are found.
+ */
+export function useRecentRuns(label: string) {
+  return useQuery<RunSummary[], ApiError>({
+    queryKey: ['runs', 'overview', 'history', label],
+    queryFn: async () => {
+      const found: RunSummary[] = []
+      let before: number | undefined
+      for (let pages = 0; pages < maxHistoryPages; pages++) {
+        const page = await api<RunsResponse>('GET', runsPath({ limit: label === '' ? historySize : pageSize, before }))
+        found.push(...page.runs.filter((run) => label === '' || run.label === label))
+        if (page.next_before === null || found.length >= historySize || label === '') break
+        before = page.next_before
+      }
+      return found.sort((a, b) => Date.parse(startedOrCreated(b)) - Date.parse(startedOrCreated(a))).slice(0, historySize)
+    },
+    refetchInterval: refreshMs,
+  })
+}

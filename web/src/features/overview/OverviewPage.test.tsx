@@ -31,7 +31,8 @@ const zeroRuns: Partial<Overview> = {
 }
 
 function tile(label: string) {
-  return screen.getByText(label).closest('.ui-tile') as HTMLElement
+  // A status pill in Job history can carry the same words as a tile label.
+  return screen.getAllByText(label).map((element) => element.closest('.ui-tile')).find(Boolean) as HTMLElement
 }
 
 beforeEach(() => {
@@ -92,7 +93,6 @@ describe('a period with no runs', () => {
     expect(within(tile('Success rate')).getByText('No runs in this period')).toBeInTheDocument()
     expect(within(tile('Median duration')).getByText('No runs in this period')).toBeInTheDocument()
     expect(within(tile('Waiting for approval')).getByText('Nothing is waiting')).toBeInTheDocument()
-    expect(screen.getByText('No failed deployments in this period')).toBeInTheDocument()
     const text = container.textContent ?? ''
     for (const bad of ['NaN', 'Infinity', 'undefined', 'null', '0%']) {
       expect(text).not.toContain(bad)
@@ -108,11 +108,11 @@ describe('the overview content', () => {
     expect(screen.getByRole('button', { name: new RegExp(`^${Number(first.date.slice(8))} November 2026: `) })).toBeInTheDocument()
   })
 
-  it('lists the services that failed most and links each to its page', async () => {
+  it('no longer lists the services that failed most', async () => {
     renderApp(<OverviewPage />)
-    expect(await screen.findByRole('link', { name: 'billing-api' })).toHaveAttribute('href', '/services/billing-api')
-    expect(screen.getByText('3 failures')).toBeInTheDocument()
-    expect(screen.getByText('Health check failed')).toBeInTheDocument()
+    await screen.findByRole('table', { name: 'Runs per day' })
+    expect(screen.queryByRole('heading', { name: 'Services that failed most' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Health check failed')).not.toBeInTheDocument()
   })
 })
 
@@ -426,6 +426,52 @@ describe('needs attention', () => {
     const rows = await rowsOf()
     expect(rows).toHaveLength(1)
     expect(rows[0]).toHaveTextContent('hetzner-01')
+  })
+})
+
+describe('job history', () => {
+  const historyRows = async () => within(await screen.findByRole('table', { name: 'Job history' })).getAllByRole('row').slice(1)
+
+  it('shows at most the 30 newest runs of any state, newest first', async () => {
+    const states: RunState[] = ['succeeded', 'failed', 'running', 'cancelled', 'queued']
+    answerRuns(() =>
+      Array.from({ length: 40 }, (_, i) =>
+        run({ id: 600 + i, state: states[i % states.length]!, environment: `env-${i}`, started_at: ago((40 - i) * minute), finished_at: ago((40 - i) * minute) }),
+      ),
+    )
+    renderWithJob()
+    const rows = await historyRows()
+    expect(rows).toHaveLength(30)
+    expect(rows[0]).toHaveTextContent('env-39')
+    expect(rows[29]).toHaveTextContent('env-10')
+    expect(rows[0]).toHaveTextContent('#639')
+  })
+
+  it('shows only the runs of the chosen label', async () => {
+    answerRuns(() => [
+      run({ id: 1, state: 'succeeded', label: 'prod', environment: 'prod-01' }),
+      run({ id: 2, state: 'failed', label: 'dev', environment: 'hetzner-01' }),
+    ])
+    renderWithJob('/?label=dev')
+    const rows = await historyRows()
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toHaveTextContent('hetzner-01')
+  })
+
+  it('links the row to the job page with the job and environment as its name', async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    answerRuns(() => [run({ id: 1, state: 'succeeded', job_source_id: 9 })])
+    const { location } = renderWithJob()
+    const rows = await historyRows()
+    expect(within(rows[0]!).getByRole('link', { name: '#1' })).toHaveAttribute('href', '/runs/1')
+    await user.click(within(rows[0]!).getByRole('link', { name: 'Backend and microservices in prod-01' }))
+    expect(location().pathname).toBe('/jobs/9')
+  })
+
+  it('says so when there are no runs', async () => {
+    answerRuns(() => [])
+    renderWithJob()
+    expect(await screen.findByText('No runs yet')).toBeInTheDocument()
   })
 })
 

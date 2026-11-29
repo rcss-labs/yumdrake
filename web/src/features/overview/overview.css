@@ -33,14 +33,14 @@
 }
 .ov-row-chart {
   flex: 2 1 0;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
 }
 /* On a short window the chart row gives way first (it may shrink to nothing); the tables keep 140px each. */
 .ov-row-tables {
   flex: 3 1 0;
   min-height: 140px;
-  /* Running now takes 30% of the width, Needs attention the other 70%. */
-  grid-template-columns: minmax(0, 3fr) minmax(0, 7fr);
+  /* Running now 30%, Needs attention 40%, Job history 30% of the width. */
+  grid-template-columns: minmax(0, 3fr) minmax(0, 4fr) minmax(0, 3fr);
 }
 /* No room side by side: the panels stack and share the row's height. */
 @media (max-width: 900px) {
@@ -50,7 +50,7 @@
     grid-auto-rows: minmax(0, 1fr);
   }
   .ov-row-tables {
-    min-height: 296px;
+    min-height: 440px;
   }
 }
 .ov-panel {
