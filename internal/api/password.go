@@ -167,6 +167,21 @@ type resetRefusal struct {
 
 func (e *resetRefusal) Error() string { return e.message }
 
+// PasswordResetRefusal says why the user cannot be given a reset link: reason
+// is for the audit log and message is for the person. Both are empty when the
+// user can. The web API and the break-glass command share it.
+func PasswordResetRefusal(u store.User) (reason, message string) {
+	switch {
+	case u.Source == "saml":
+		return "saml", messageResetSAML
+	case u.Source != "local":
+		return "service", messageResetService
+	case u.Disabled:
+		return "disabled", messageResetDisabled
+	}
+	return "", ""
+}
+
 // errResetLinkUnusable is a redeem that must look like any other bad link.
 var errResetLinkUnusable = errors.New("reset link unusable")
 
@@ -200,13 +215,8 @@ func (s *server) createPasswordReset(w http.ResponseWriter, r *http.Request) {
 			return audit.Event{}, err
 		}
 		target = user
-		switch {
-		case user.Source == "saml":
-			return audit.Event{}, &resetRefusal{"saml", messageResetSAML}
-		case user.Source != "local":
-			return audit.Event{}, &resetRefusal{"service", messageResetService}
-		case user.Disabled:
-			return audit.Event{}, &resetRefusal{"disabled", messageResetDisabled}
+		if reason, message := PasswordResetRefusal(user); reason != "" {
+			return audit.Event{}, &resetRefusal{reason, message}
 		}
 		if !principal.Admin {
 			// The same power rule as disabling the user: an administrator, or a
