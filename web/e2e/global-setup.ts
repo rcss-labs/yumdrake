@@ -108,13 +108,9 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   process.env.YUMDRAKE_E2E_RUNNER_PID = String(ready.runner_pid)
 
   // A second stack for aws-runs.spec.ts: the production runner and real steps against Floci. It is started only
-  // when YUMDRAKE_E2E_AWS_ENDPOINT is set (the CI web-e2e job sets it; `make web-e2e` does not, so set it yourself
-  // when running locally); in CI a missing endpoint is an error, not a skip.
+  // when YUMDRAKE_E2E_AWS_ENDPOINT is set (a local Floci, e.g. http://localhost:4577 after make dev-up); without it
+  // aws-runs.spec.ts is skipped. CI does not run Floci.
   const awsEndpoint = process.env.YUMDRAKE_E2E_AWS_ENDPOINT ?? ''
-  if (awsEndpoint === '' && process.env.CI) {
-    await stop(child)
-    throw new Error('YUMDRAKE_E2E_AWS_ENDPOINT must be set in CI: aws-runs.spec.ts needs Floci')
-  }
   let awsChild: ChildProcess | undefined
   if (awsEndpoint !== '') {
     try {

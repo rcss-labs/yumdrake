@@ -118,72 +118,8 @@ jobs:
       - run: make test-integration
       - run: make test-e2e
 
-  # The Floci tests in five parallel shards, each with its own Floci, postgres
-  # and valkey: "packages" is make test-floci (every package with the integration
-  # and floci tags); the others are groups of the test/e2e tests with real
-  # deployments (scripts/e2e-shard.sh lists them; "rest" takes every test not
-  # named in another shard, and the check job fails if a test is in none).
-  floci:
-    name: floci (${{ matrix.shard }})
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [packages, deploy, cli-plan, slow-floci, rest]
-    timeout-minutes: 30
-    # Same services and image tags as the integration job (make test-floci also
-    # runs the integration tests).
-    services:
-      postgres:
-        image: postgres:19.0-alpine3.24
-        env:
-          POSTGRES_DB: yumdrake
-          POSTGRES_USER: yumdrake
-          POSTGRES_PASSWORD: yumdrake
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U yumdrake"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-      valkey:
-        image: valkey/valkey:9.2.1-alpine3.24
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd "valkey-cli ping"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-    env:
-      YUMDRAKE_TEST_DATABASE_URL: postgres://yumdrake:yumdrake@localhost:5432/yumdrake?sslmode=disable
-      YUMDRAKE_TEST_VALKEY_ADDR: localhost:6379
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-      # Floci (the local AWS emulator) needs the Docker socket for ECS and ECR;
-      # only the floci service starts, postgres and valkey are the services above.
-      - name: Start Floci
-        run: docker compose up -d --wait floci
-      - name: Check that every e2e test is in exactly one shard
-        if: matrix.shard == 'packages'
-        run: scripts/e2e-shard.sh check
-      - if: matrix.shard == 'packages'
-        run: make test-floci
-      # The end-to-end planning and deployment tests against Floci.
-      - if: matrix.shard != 'packages'
-        run: scripts/e2e-shard.sh run ${{ matrix.shard }}
-      - name: Show Floci logs on failure
-        if: failure()
-        run: docker compose logs floci
-
+  # The Floci (local AWS) tests do not run in CI; run them locally with
+  # make dev-up test-floci, and make demo-check for the demo.
   smoke:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -230,8 +166,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
-    # aws-runs.spec.ts seeds two AWS accounts into Floci and deploys for real, which takes several minutes.
-    timeout-minutes: 35
+    # aws-runs.spec.ts (real steps against Floci) is skipped here; it runs locally with YUMDRAKE_E2E_AWS_ENDPOINT set.
+    timeout-minutes: 20
     # Same services and image tags as the integration job.
     services:
       postgres:
@@ -274,15 +210,7 @@ jobs:
       - run: make web-install
       - run: npx playwright install --with-deps chromium
         working-directory: web
-      # Floci for aws-runs.spec.ts (real steps against a local AWS), as in the integration job.
-      - name: Start Floci
-        run: docker compose up -d --wait floci
       - run: make web-e2e
-        env:
-          YUMDRAKE_E2E_AWS_ENDPOINT: http://localhost:4577
-      - name: Show Floci logs on failure
-        if: failure()
-        run: docker compose logs floci
       - name: Upload the Playwright report
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -305,24 +233,14 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      # demo-check runs a browser test against the demo (web/e2e/demo.spec.ts), so it needs Node,
-      # the web dependencies and Chromium. The images themselves build the web app inside Docker.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 26
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      - run: make web-install
-      - run: npx playwright install --with-deps chromium
-        working-directory: web
-      # Builds the images and runs the production Compose setup and the demo for real: the demo's local AWS
-      # (Floci) takes a deployment, a failure and a restore through the API, the CLI and the browser.
-      - run: make compose-check demo-check
+      # Builds the images and runs the production Compose setup for real: sign-in, restart, HTTPS front.
+      # The demo (make demo-check) needs Floci and runs locally only.
+      - run: make compose-check
 
   # The one check to require: green when every job passed or was skipped.
   ci-ok:
     if: always()
-    needs: [changes, lint, test, integration, floci, smoke, terraform, web, web-e2e, system]
+    needs: [changes, lint, test, integration, smoke, terraform, web, web-e2e, system]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

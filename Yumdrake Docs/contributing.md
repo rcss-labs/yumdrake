@@ -105,11 +105,13 @@ The GitHub Actions workflow `.github/workflows/ci.yml` runs on every pull reques
 | `lint` | `make lint` |
 | `test` | `make test` and `make cli-dist` |
 | `integration` | `make test-integration` and `make test-e2e` |
-| `floci` | `make test-floci` and `make test-e2e` with Floci |
 | `smoke` | `make smoke` |
 | `terraform` | `make tf-check` |
-| `web` | `make web-install web-lint web-test web-build`, then `make web-e2e` |
-| `system` | `make compose-check demo-check` |
+| `web` | `make web-install web-lint web-test web-build` |
+| `web-e2e` | `make web-e2e` (`aws-runs.spec.ts` is skipped) |
+| `system` | `make compose-check` |
+
+CI runs no Floci tests. Before a pull request that touches AWS calls, the runner's steps or the demo, run them locally: `make dev-up test-floci`, `make test-e2e` with `YUMDRAKE_TEST_AWS_ENDPOINT=http://localhost:4577`, `make web-e2e` with `YUMDRAKE_E2E_AWS_ENDPOINT=http://localhost:4577`, and `make demo-check`.
 
 The release workflow `.github/workflows/release.yml` builds and publishes the two images to `ghcr.io` for `linux/amd64` and `linux/arm64` when a tag starting with `v` is pushed. It builds no CLI archives; `make cli-dist` does.
 
