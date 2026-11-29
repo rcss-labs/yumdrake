@@ -16,7 +16,7 @@ const tabs: TabItem[] = [
   { id: 'run', label: 'Run' },
   { id: 'definition', label: 'Definition' },
 ]
-const defaultTab = 'definition'
+const defaultTab = 'history'
 const panelId = (tabId: string) => `job-panel-${tabId}`
 
 function serviceCount(job: JobDetail): number {
