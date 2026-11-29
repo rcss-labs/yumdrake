@@ -81,11 +81,12 @@ Response `200`: the user, as for `GET /api/v1/me`, and the cookie. Errors: `401`
 
 Request: `{"current_password": "...", "new_password": "..."}`. Session only: a token gets `403` "password change needs a browser session". Only `local` users can change a password.
 
-The new password must be at least 12 characters, at most 1024, and different from the current one. Success is `204`. It ends every other session of the user and clears their failed sign-in counters; the session that made the change stays signed in. Tokens are kept.
+The new password must be at least 12 characters, at most 1024, and different from the current one. Success is `204`. It ends every other session of the user and clears their failed sign-in counters; the session that made the change stays signed in. Tokens are kept. A pending reset link for the user is voided.
 
 Errors, all with code `invalid` unless stated:
 
 - `400` "the current password is wrong". This is never `401`, so the web application does not sign the user out.
+- `400` "current_password and new_password are required and at most 1024 characters".
 - `400` "the new password must differ from the current one".
 - `400` "password must be at least 12 characters" for a weak new password.
 - `400` "your password is managed by your identity provider" for a `saml` user, and "password change is for local users only" for a `service` account.
@@ -100,7 +101,8 @@ The token is single use. A successful redeem ends every session of the user and 
 
 Errors:
 
-- `400` "this reset link is invalid, used or expired" for every bad link: malformed, unknown, used, expired, or belonging to a user who is now disabled or not `local`. A bad link is never told apart from another. A disabled user's link is not used up.
+- `400` "this reset link is invalid, used or expired" for every bad link: malformed, unknown, used, expired, belonging to a user who is now disabled or not `local`, or made by someone who is now disabled or no longer has the power to reset that user (a link made on the command line has no such check). A bad link is never told apart from another. Such a link is not used up.
+- `400` "new_password is required and at most 1024 characters".
 - `400` "password must be at least 12 characters" for a weak password. The link is not used up.
 - `403` "cross-origin request refused".
 - `429` "too many attempts; try again later", with `Retry-After`.
@@ -116,13 +118,16 @@ No body. Needs `manage_access` and a browser session: a token gets `403` "creati
 
 The link is `<public URL>/reset-password#<token>`. The token is in the fragment, so it is not sent to the server when the page is opened. It works once, for 24 hours. A new link replaces the one before it. The link is shown once; it is never stored in readable form.
 
-Errors, all `422` unless stated:
+Errors:
 
+- `403` "creating a reset link needs a browser session" for a token.
 - `403` "use the change password form on your profile for your own password" for your own account.
+- `403` "only an administrator may change administrator access" when a non-admin caller targets a user in an administrator group.
+- `403` "you may only manage grants for an action and scope you hold yourself" when the user is in a group wider than the caller's own.
+- `404` "user not found".
 - `422` "this user signs in through the identity provider; their password is managed there" for a `saml` user.
 - `422` "only local users can be given a reset link" for a `service` account.
 - `422` "this user is disabled".
-- `403` when a non-admin caller would touch admin power, or a group wider than their own.
 
 Each refusal of a permitted action is audited as `user.password_reset_refused`.
 
