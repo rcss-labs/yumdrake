@@ -125,8 +125,8 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 	}
 	var targets []target
 	var header restoreHeader // set for a restore
-	// A restore reads no inventory, so it uses the label default.
-	configFallback := spec.Environment{Label: run.Label}.UsesConfigFallback()
+	// Only a plan reads env files (a restore never does), so only it sets this.
+	var configFallback bool
 	if run.Kind == "restore" {
 		var err error
 		if header, targets, err = x.restoreTargets(ctx, run); err != nil {

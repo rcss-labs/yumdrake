@@ -206,6 +206,10 @@ func TestGrantValidation(t *testing.T) {
 			t.Errorf("%s: error = %v, want ErrInvalid", name, err)
 		}
 	}
+	// The store's own check names the label; the database CHECK would not.
+	if err := validateGrant(Grant{GroupID: g.ID, Action: "run", Label: "Bad Label"}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), `"Bad Label"`) {
+		t.Errorf("validateGrant(Bad Label) = %v, want ErrInvalid naming the label", err)
+	}
 	// The CHECK constraints refuse the same rows when Go validation is bypassed.
 	if _, err := pool.Exec(ctx, "INSERT INTO grants (group_id, action, label) VALUES ($1, 'manage_access', 'dev')", g.ID); err == nil {
 		t.Error("raw scoped manage_access insert succeeded")
