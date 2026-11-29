@@ -13,7 +13,7 @@ no action, resource or principal wildcard.
 
 | # | Role | Sid | Actions | Resources | `*` |
 |---|---|---|---|---|---|
-| 1 | all three roles | trust (`tasks_trust`) | `sts:AssumeRole` | principal `ecs-tasks.amazonaws.com`, `aws:SourceAccount` equals this account | none |
+| 1 | all five roles (two task roles, three execution roles) | trust (`tasks_trust`) | `sts:AssumeRole` | principal `ecs-tasks.amazonaws.com`, `aws:SourceAccount` equals this account | none |
 | 2 | orchestrator task | AssumeDiscoveryRolesOnly | `sts:AssumeRole` | `var.discovery_role_arns` (validated: full ARNs, no wildcard; statement absent when empty) | none |
 | 3 | orchestrator task | UseOwnSecretsPurposes | `kms:Decrypt`, `kms:Encrypt` | secrets key; condition `purpose` in `aws-discovery`, `github-connection`, `slack`, `saml-sp-key`, `saml-relay-key` | none |
 | 4 | orchestrator task | EncryptDeploymentSecretsNeverDecrypt | `kms:Encrypt` | secrets key; condition `purpose` = `aws-deploy` | none |
@@ -24,8 +24,14 @@ no action, resource or principal wildcard.
 | 9 | runner task | UseConfigCopiesKeyThroughS3 | `kms:Decrypt`, `kms:GenerateDataKey` | config-copies key; condition `kms:ViaService` = S3 in this region | none |
 | 10 | runner task | ReadAndWriteConfigCopies | `s3:GetObject`, `s3:PutObject` | `<config bucket>/*` | `/*`: as 5 |
 | 11 | runner task | ListConfigCopies | `s3:ListBucket` | config bucket | none |
-| 12 | execution | WriteServiceLogs | `logs:CreateLogStream`, `logs:PutLogEvents` | the two log groups `:*` | `:*`: log streams of those two groups; AWS has no finer ARN |
-| 13 | execution | ReadDatabasePasswordAndRegistryCredentials | `secretsmanager:GetSecretValue` | the RDS-managed secret, plus the registry secret if set | none |
+| 12 | each of the three execution roles | WriteOwnLogs | `logs:CreateLogStream`, `logs:PutLogEvents` | that task's own log group `:*` | `:*`: log streams of that one group; AWS has no finer ARN |
+| 13 | orchestrator execution | ReadOwnSecretsAndRegistryCredentials | `secretsmanager:GetSecretValue` | the orchestrator's database-password and cache-password secrets, plus the registry secret if set | none |
+| 13a | runner execution | ReadOwnSecretsAndRegistryCredentials | `secretsmanager:GetSecretValue` | the runner's database-password and cache-password secrets, plus the registry secret if set | none |
+| 13b | migrate execution | ReadOwnSecretsAndRegistryCredentials | `secretsmanager:GetSecretValue` | the RDS-managed master secret, the two services' database-password secrets, plus the registry secret if set | none |
+
+Only the migrate execution role (13b) can read the database owner's password: the
+orchestrator and runner roles (13, 13a) read their own service passwords and
+nothing else. The migrate task has no task role, because it calls no AWS API.
 
 The orchestrator has no `sts:AssumeRole` on anything but discovery roles, no
 `kms:Decrypt` for `aws-deploy`, and no access to the config bucket or its key.
@@ -61,7 +67,7 @@ decrypt for the discovery, Slack or SAML purposes.
 | 31 | deployment | ListConfigBuckets | `s3:ListBucket` | named buckets | none |
 | 32 | deployment | PassOnlyTheNamedRolesToEcs | `iam:PassRole` | `var.passable_role_arns` (validated: full ARNs, no wildcard); `iam:PassedToService` = `ecs-tasks.amazonaws.com` | none |
 
-**Totals.** 32 statements. No statement has a `*` action except 14, 17 (the AWS
+**Totals.** 34 statements (32 numbered, plus 13a and 13b). No statement has a `*` action except 14, 17 (the AWS
 default key statement) and 20 (a Deny). Resource `*` appears in 22 and 26 (AWS
 offers no resource-level control) and in the six key-policy statements, where it
 means "this key". Principal `*` appears only in three Deny statements (16, 19,
@@ -85,7 +91,7 @@ both the roles and the key policy.
 | `plan` and `apply` never run | `make tf-check` runs `fmt -check` and `init -backend=false` + `validate` only; CI the same, with no credentials |
 | Terraform 1.17.2 accepted; provider pinned to a verified range | `versions.tf`: `>= 1.17.2, < 2.0.0`; AWS `~> 6.74.0` (6.74.0 installed by `init`); lock files carry hashes for linux and macOS, amd64 and arm64 |
 | Names lowercase with hyphens, consistent | `local.name` (`<prefix>-<environment>`) used by every resource; `name_prefix` and `environment` validated against `^[a-z][a-z0-9-]*$`; bucket names derived from it |
-| No secret in any `.tf` or example file | Database password generated and kept by RDS (`manage_master_user_password`); task gets it from Secrets Manager (`PGPASSWORD`). The external ids are `sensitive` variables, passed through `TF_VAR_*`, not in the example file. No key, token or password anywhere |
+| No secret in any `.tf` or example file | Owner password generated and kept by RDS (`manage_master_user_password`), read by the migrate task alone (`PGPASSWORD`). The four service passwords (two database roles, two cache users) are generated as ephemeral values in `secrets.tf` and passed only to write-only arguments (`secret_string_wo`, `passwords_wo`), so they are in Secrets Manager and ElastiCache but not in any file, the plan or the Terraform state. The external ids are `sensitive` variables, passed through `TF_VAR_*`, not in the example file. No key, token or password anywhere |
 | Orchestrator can assume only discovery roles; cannot decrypt deployment secrets | Statements 2, 3, 4 and Deny 16 |
 | Runner can assume only deployment roles | Statement 7 |
 | `iam:PassRole` limited to named task and execution roles | Statement 32, with an ARN validation that refuses wildcards |
@@ -98,6 +104,9 @@ both the roles and the key policy.
 | Config-copies bucket expires objects after 30 days | `storage.tf` lifecycle rule `expire-after-30-days` (and non-current versions after 1 day) |
 | RDS backups, point-in-time recovery, deletion protection | `database.tf`: `backup_retention_period >= 1` (validated 1 to 35), `deletion_protection = true`, final snapshot kept |
 | Load balancer does not time out the event stream early | `load-balancer.tf`: `idle_timeout = var.load_balancer_idle_timeout_seconds`, default 300, with a comment saying why |
-| Secrets never plain values in task definitions | Only `PGPASSWORD` is a secret, via `secrets`/`valueFrom`; every `environment` entry is non-secret (URLs, ARNs, names, switches) |
+| Secrets never plain values in task definitions | Only `PGPASSWORD`, `YUMDRAKE_VALKEY_PASSWORD` and the migrate task's two service-password variables are secrets, via `secrets`/`valueFrom`; every `environment` entry is non-secret (URLs, ARNs, names, switches, CIDRs) |
+| Each service holds only its own credentials | `ecs.tf`: `orchestrator_secrets`, `runner_secrets` and `migrate_secrets` are separate lists; the master secret appears once, in `migrate_secrets`; one execution role per task (`iam.tf`); checked by `deploy/deploy_files_test.go` |
+| Cache access limited per service, default user off | `cache.tf`: users `orchestrator` and `runner` with the access strings of `internal/cache/acl.go` (kept equal by `deploy/deploy_files_test.go`), the default user `off` with no commands, one user group on the replication group |
+| `X-Forwarded-For` believed only from the load balancer | `ecs.tf`: `YUMDRAKE_TRUSTED_PROXIES` from `var.load_balancer_subnet_cidrs` (validated CIDRs, not `0.0.0.0/0`) |
 | Variables from later plans documented | `ecs.tf` comments "read from plan N onward"; listed in the README |
 | Shell snippets fail on error | `make tf-check` and the workflow steps start with `set -euo pipefail` (or are single commands run by the shell with `-e` semantics from `||`/`exit 1`) |

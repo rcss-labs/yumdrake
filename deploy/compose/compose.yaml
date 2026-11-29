@@ -18,7 +18,6 @@ name: yumdrake-compose
 # runner takes the shared key and its own key. Neither holds the other's.
 x-app-environment: &app-environment
   YUMDRAKE_VALKEY_ADDR: valkey:6379
-  YUMDRAKE_VALKEY_PASSWORD: ${YUMDRAKE_VALKEY_PASSWORD:?set YUMDRAKE_VALKEY_PASSWORD in .env (copy .env.example)}
   YUMDRAKE_SECRETS_MODE: local
   YUMDRAKE_LOG_LEVEL: ${YUMDRAKE_LOG_LEVEL:-info}
   AWS_REGION: ${YUMDRAKE_AWS_REGION:-}
@@ -54,20 +53,32 @@ services:
     image: valkey/valkey:9.2.1-alpine3.24
     user: "999:999"
     restart: unless-stopped
-    # The password is in the server's process arguments inside the container.
+    # Two users and no default user. The passwords are in the server's process
+    # arguments inside the container. The rules are the ones in
+    # internal/cache/acl.go (a test keeps them equal); set -f stops the shell
+    # from expanding the * in them.
     command:
       - sh
       - -c
-      - exec valkey-server --requirepass "$$YUMDRAKE_VALKEY_PASSWORD" --appendonly yes
+      - |
+        set -f
+        exec valkey-server --appendonly yes \
+          --user default off \
+          --user orchestrator on ">$$ORCHESTRATOR_PASSWORD" $$ORCHESTRATOR_RULES \
+          --user runner on ">$$RUNNER_PASSWORD" $$RUNNER_RULES
     environment:
-      YUMDRAKE_VALKEY_PASSWORD: ${YUMDRAKE_VALKEY_PASSWORD:?set YUMDRAKE_VALKEY_PASSWORD in .env (copy .env.example)}
-      # The health check authenticates through the environment, not the command line.
-      REDISCLI_AUTH: ${YUMDRAKE_VALKEY_PASSWORD}
-      VALKEYCLI_AUTH: ${YUMDRAKE_VALKEY_PASSWORD}
+      ORCHESTRATOR_PASSWORD: ${YUMDRAKE_ORCHESTRATOR_VALKEY_PASSWORD:?set YUMDRAKE_ORCHESTRATOR_VALKEY_PASSWORD in .env (copy .env.example)}
+      RUNNER_PASSWORD: ${YUMDRAKE_RUNNER_VALKEY_PASSWORD:?set YUMDRAKE_RUNNER_VALKEY_PASSWORD in .env (copy .env.example)}
+      ORCHESTRATOR_RULES: resetkeys resetchannels ~* &* +@all -@admin -@dangerous
+      RUNNER_RULES: resetkeys resetchannels -@all &wake:* +subscribe +unsubscribe +publish +ping
+      # The health check signs in as the orchestrator's user through the
+      # environment, not the command line.
+      REDISCLI_AUTH: ${YUMDRAKE_ORCHESTRATOR_VALKEY_PASSWORD}
+      VALKEYCLI_AUTH: ${YUMDRAKE_ORCHESTRATOR_VALKEY_PASSWORD}
     volumes:
       - valkey-data:/data
     healthcheck:
-      test: ["CMD-SHELL", "valkey-cli ping | grep -q PONG"]
+      test: ["CMD-SHELL", "valkey-cli --user orchestrator ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 20
@@ -120,6 +131,8 @@ services:
     restart: unless-stopped
     environment:
       <<: *app-environment
+      YUMDRAKE_VALKEY_USERNAME: orchestrator
+      YUMDRAKE_VALKEY_PASSWORD: ${YUMDRAKE_ORCHESTRATOR_VALKEY_PASSWORD:?set YUMDRAKE_ORCHESTRATOR_VALKEY_PASSWORD in .env (copy .env.example)}
       YUMDRAKE_LOCAL_SECRET_KEY: ${YUMDRAKE_LOCAL_SECRET_KEY:?set YUMDRAKE_LOCAL_SECRET_KEY in .env (generate one with openssl rand -base64 32)}
       YUMDRAKE_LOCAL_SHARED_SECRET_KEY: ${YUMDRAKE_LOCAL_SHARED_SECRET_KEY:?set YUMDRAKE_LOCAL_SHARED_SECRET_KEY in .env (generate one with openssl rand -base64 32)}
       YUMDRAKE_LOCAL_DEPLOY_PUBLIC_KEY: ${YUMDRAKE_LOCAL_DEPLOY_PUBLIC_KEY:?set YUMDRAKE_LOCAL_DEPLOY_PUBLIC_KEY in .env (print it with the runner's local-deploy-public-key command)}
@@ -168,6 +181,8 @@ services:
     restart: unless-stopped
     environment:
       <<: *app-environment
+      YUMDRAKE_VALKEY_USERNAME: runner
+      YUMDRAKE_VALKEY_PASSWORD: ${YUMDRAKE_RUNNER_VALKEY_PASSWORD:?set YUMDRAKE_RUNNER_VALKEY_PASSWORD in .env (copy .env.example)}
       YUMDRAKE_LOCAL_SHARED_SECRET_KEY: ${YUMDRAKE_LOCAL_SHARED_SECRET_KEY:?set YUMDRAKE_LOCAL_SHARED_SECRET_KEY in .env (generate one with openssl rand -base64 32)}
       YUMDRAKE_LOCAL_RUNNER_SECRET_KEY: ${YUMDRAKE_LOCAL_RUNNER_SECRET_KEY:?set YUMDRAKE_LOCAL_RUNNER_SECRET_KEY in .env (generate one with openssl rand -base64 32)}
       YUMDRAKE_DATABASE_URL: postgres://yumdrake_runner@postgres:5432/yumdrake?sslmode=disable

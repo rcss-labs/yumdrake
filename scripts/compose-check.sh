@@ -186,7 +186,8 @@ deploy_public_key="$(docker run --rm -e "YUMDRAKE_LOCAL_RUNNER_SECRET_KEY=$runne
 	echo "YUMDRAKE_DATABASE_PASSWORD=$(openssl rand -hex 16)"
 	echo "YUMDRAKE_ORCHESTRATOR_DATABASE_PASSWORD=$(openssl rand -hex 16)"
 	echo "YUMDRAKE_RUNNER_DATABASE_PASSWORD=$(openssl rand -hex 16)"
-	echo "YUMDRAKE_VALKEY_PASSWORD=$(openssl rand -hex 16)"
+	echo "YUMDRAKE_ORCHESTRATOR_VALKEY_PASSWORD=$(openssl rand -hex 16)"
+	echo "YUMDRAKE_RUNNER_VALKEY_PASSWORD=$(openssl rand -hex 16)"
 	echo "YUMDRAKE_LOCAL_SECRET_KEY=$(openssl rand -base64 32)"
 	echo "YUMDRAKE_LOCAL_SHARED_SECRET_KEY=$(openssl rand -base64 32)"
 	echo "YUMDRAKE_LOCAL_RUNNER_SECRET_KEY=$runner_secret_key"
@@ -259,6 +260,9 @@ check "plain mode: the same admin signs in after down and up" sign_in "$plain_ur
 
 # --- TLS mode ---------------------------------------------------------------
 echo "compose-check: TLS mode: starting the stack with the Caddy front"
+# The TLS file gives the Compose network a fixed subnet, which replaces the
+# network; stop the plain stack first (volumes kept) so nothing is attached.
+compose_plain down >/dev/null 2>&1 || abort "TLS mode: stopping the plain stack failed"
 tls_url="https://localhost:$tls_port"
 # The last assignment in an env file wins.
 set_public_url "$tls_url"

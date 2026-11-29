@@ -21,7 +21,14 @@ default are required.
   after 30 days) and the log archive (expiry set by `log_archive_retention_days`).
 - Security groups. The runner has no inbound rule. The database and the cache
   accept connections from the two services only.
-- Task roles for the orchestrator and the runner, and a task execution role.
+- Task roles for the orchestrator and the runner, and one task execution role
+  for each of the orchestrator, the runner and the migrate task.
+- Secrets Manager secrets for the two services' database and cache passwords
+  (generated here as ephemeral values), two ElastiCache users with a
+  disabled default user and a user group, and a one-off `yumdrake-migrate` task
+  definition. Only the migrate task reads the database owner's password; the
+  orchestrator and the runner connect as their own database roles and cache
+  users.
 - An ECS cluster on Fargate with an orchestrator service behind an internal HTTPS
   load balancer, and a runner service that scales on the `QueueDepth` metric.
 - CloudWatch log groups and five alarms to an SNS topic you provide.
@@ -85,11 +92,40 @@ or do not emit metrics, so match `image_version` to the plan you have.
   `ecs.tf` sets `YUMDRAKE_VALKEY_TLS=true` for both services; the application
   reads it from plan 11 onward (an older version ignores it and cannot reach the
   cache).
-- **Database password.** The database URL carries no password. The task gets
-  `PGPASSWORD` from the Secrets Manager secret, which the PostgreSQL driver reads
-  when the URL has none (the application tests this). The URL uses
-  `sslmode=require`; use `verify-full` if you add the RDS certificate bundle to
-  the image.
+- **Database passwords.** The database URLs carry no password. Each task gets
+  `PGPASSWORD` from its own Secrets Manager secret, which the PostgreSQL driver
+  reads when the URL has none (the application tests this): the orchestrator and
+  the runner each their own role's password, and the migrate task the owner's
+  (the secret RDS manages). The URLs use `sslmode=require`; use `verify-full` if
+  you add the RDS certificate bundle to the image.
+- **Run the migrate task before the services use a new version.** After the
+  first apply, and after every change of `image_version`, run the
+  `yumdrake-migrate` task once (output `migrate_task_definition`) in the
+  orchestrator's subnets and security group. It applies the migrations as the
+  owner and sets the two service roles' passwords; the services start with
+  `YUMDRAKE_MIGRATE_ON_START=false` and cannot do it themselves.
+
+  ```sh
+  aws ecs run-task --profile <profile> --region <region> \
+    --cluster "$(terraform output -raw ecs_cluster_name)" --launch-type FARGATE \
+    --task-definition "$(terraform output -raw migrate_task_definition)" \
+    --network-configuration 'awsvpcConfiguration={subnets=[<private subnet>],securityGroups=[<orchestrator security group>],assignPublicIp=DISABLED}'
+  ```
+- **Valkey users.** `cache.tf` creates the `orchestrator` and `runner` users with
+  the access strings from `internal/cache/acl.go` (kept equal by
+  `deploy/deploy_files_test.go`) and turns the default user off. If you set a
+  key prefix (`YUMDRAKE_VALKEY_KEY_PREFIX`), start the key and channel patterns
+  with it.
+- **Generated passwords stay out of the state.** The four service passwords come
+  from the ephemeral `aws_secretsmanager_random_password` and go only into
+  write-only arguments (`secret_string_wo` of the secrets, `passwords_wo` of the
+  cache users), so the state and the plan never hold them. To rotate them, raise
+  `service_password_version` in `secrets.tf` and apply, then run the migrate
+  task. The access strings in `cache.tf` leave out `resetkeys` and
+  `resetchannels`, which ElastiCache does not list; a new user starts with
+  nothing, so the rules are the same.
+- **Trusted proxies.** `load_balancer_subnet_cidrs` becomes
+  `YUMDRAKE_TRUSTED_PROXIES` on the orchestrator.
 - **Encryption purposes.** The purposes in `locals.tf` (`aws-discovery`,
   `aws-deploy`, `github-connection`, `slack`, `saml-sp-key`, `saml-relay-key`) are the ones the
   plans name. If a later version adds a purpose, add it to the right list there.

@@ -51,8 +51,11 @@ Edit `.env` and replace every `<placeholder>`:
   fails with an origin error.
 - `YUMDRAKE_VERSION` is the release tag to run (for example `v1.0.0`).
 - Generate each secret and paste it in:
-  - `openssl rand -hex 24` for `YUMDRAKE_DATABASE_PASSWORD` and again for
-    `YUMDRAKE_VALKEY_PASSWORD`.
+  - `openssl rand -hex 24` for `YUMDRAKE_DATABASE_PASSWORD` (the owner, seen
+    only by PostgreSQL and the one-off `migrate` service) and again, each a
+    different value, for `YUMDRAKE_ORCHESTRATOR_DATABASE_PASSWORD`,
+    `YUMDRAKE_RUNNER_DATABASE_PASSWORD`, `YUMDRAKE_ORCHESTRATOR_VALKEY_PASSWORD`
+    and `YUMDRAKE_RUNNER_VALKEY_PASSWORD`.
   - `openssl rand -base64 32` for each of `YUMDRAKE_LOCAL_SECRET_KEY`,
     `YUMDRAKE_LOCAL_SHARED_SECRET_KEY` and `YUMDRAKE_LOCAL_RUNNER_SECRET_KEY`
     (a different value each). Each service gets only its own.
@@ -146,7 +149,21 @@ For a host behind your own proxy or load balancer, set
 `YUMDRAKE_HTTP_BIND:YUMDRAKE_HTTP_PORT` (default `127.0.0.1:8080`), and
 `YUMDRAKE_PUBLIC_URL` must be the address people use through your proxy
 (`https://` is required except for `localhost`). Make the proxy pass the event
-stream through unbuffered.
+stream through unbuffered. Also set `YUMDRAKE_TRUSTED_PROXIES` on the
+orchestrator (add it to its `environment`) to your proxy's address or range, so
+the sign-in limits count the real client and not the proxy. With the HTTPS
+front, `compose.tls.yaml` sets it to Caddy's fixed address
+(`172.29.77.10` in the fixed subnet `172.29.77.0/24`); change all three
+together if that subnet clashes with a network on your host.
+
+## Who holds which credential
+
+`postgres` and the one-off `migrate` service alone see the database owner's
+password. The orchestrator and the runner connect to PostgreSQL as their own
+roles and to Valkey as their own users, each with its own password; Valkey runs
+with its default user off. Each service also gets only its own local secret
+keys. Compose starts `migrate` first on every `docker compose up`, and the
+services wait for it.
 
 ## Upgrade, backup, restore
 

@@ -9,6 +9,10 @@ vpc_id             = "vpc-REPLACE-ME"
 private_subnet_ids = ["subnet-REPLACE-ME-1", "subnet-REPLACE-ME-2"]
 client_cidr_blocks = ["CIDR-OF-YOUR-CLIENT-NETWORK"]
 
+# The CIDRs of the subnets above, where the load balancer sits: the only
+# addresses whose X-Forwarded-For the orchestrator believes.
+load_balancer_subnet_cidrs = ["CIDR-OF-SUBNET-1", "CIDR-OF-SUBNET-2"]
+
 orchestrator_hostname = "yumdrake.REPLACE-ME.example"
 certificate_arn       = "arn:aws:acm:REGION:ACCOUNT-ID:certificate/REPLACE-ME"
 
