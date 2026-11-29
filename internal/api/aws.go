@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -53,20 +54,12 @@ type awsAccountRequest struct {
 func (c awsCredentialRequest) check(label string) ([]byte, string) {
 	switch c.Method {
 	case "role":
-		switch {
-		case !awsRoleARNPattern.MatchString(c.RoleARN):
-			return nil, label + ` needs role_arn, an IAM role ARN such as arn:aws:iam::123456789012:role/name`
-		case c.ExternalID != "" && (len(c.ExternalID) > 1224 || !awsExternalIDRegexp.MatchString(c.ExternalID)):
-			return nil, label + " external_id has characters AWS does not accept or is too long"
-		case c.AccessKeyID != "" || c.SecretAccessKey != "":
-			return nil, label + ` method "role" takes only role_arn and external_id`
-		}
-		return nil, ""
+		return nil, c.checkRole(label)
 	case "key":
 		switch {
 		case !awsAccessKeyPattern.MatchString(c.AccessKeyID):
 			return nil, label + " needs access_key_id (12 to 128 letters and digits)"
-		case c.SecretAccessKey == "" || utf8.RuneCountInString(c.SecretAccessKey) > 512 || strings.ContainsAny(c.SecretAccessKey, " \t\r\n"):
+		case !validSecretAccessKey(c.SecretAccessKey):
 			return nil, label + " needs secret_access_key (no spaces, at most 512 characters)"
 		case c.RoleARN != "" || c.ExternalID != "":
 			return nil, label + ` method "key" takes only access_key_id and secret_access_key`
@@ -74,6 +67,74 @@ func (c awsCredentialRequest) check(label string) ([]byte, string) {
 		return []byte(c.SecretAccessKey), ""
 	default:
 		return nil, label + ` method must be "role" or "key"`
+	}
+}
+
+// checkRole validates a credential of method "role"; create and edit share it.
+func (c awsCredentialRequest) checkRole(label string) string {
+	switch {
+	case !awsRoleARNPattern.MatchString(c.RoleARN):
+		return label + ` needs role_arn, an IAM role ARN such as arn:aws:iam::123456789012:role/name`
+	case c.ExternalID != "" && (len(c.ExternalID) > 1224 || !awsExternalIDRegexp.MatchString(c.ExternalID)):
+		return label + " external_id has characters AWS does not accept or is too long"
+	case c.AccessKeyID != "" || c.SecretAccessKey != "":
+		return label + ` method "role" takes only role_arn and external_id`
+	}
+	return ""
+}
+
+func validSecretAccessKey(secret string) bool {
+	return secret != "" && utf8.RuneCountInString(secret) <= 512 && !strings.ContainsAny(secret, " \t\r\n")
+}
+
+// editedAWSCredential is the outcome of checking one credential of an edit:
+// what to store and what to do with the secret.
+type editedAWSCredential struct {
+	credential store.AWSCredential
+	// plaintext is the new secret access key to encrypt; replace says whether
+	// the stored ciphertext changes (with nil plaintext it is cleared).
+	plaintext []byte
+	replace   bool
+}
+
+// checkEdit validates one credential of an edit against the stored one. An
+// empty access_key_id on method "key" keeps the stored id (the screen knows
+// only its last 4 characters), and an empty secret keeps the stored secret,
+// but only for the id it was stored with: a new access_key_id, or a switch to
+// "key", needs its secret in the same request.
+func (c awsCredentialRequest) checkEdit(label string, stored store.AWSCredential) (editedAWSCredential, string) {
+	switch c.Method {
+	case "role":
+		if problem := c.checkRole(label); problem != "" {
+			return editedAWSCredential{}, problem
+		}
+		// A role has no secret; one that was a key drops its ciphertext.
+		return editedAWSCredential{credential: c.credential(), replace: stored.Method == "key"}, ""
+	case "key":
+		keyID := c.AccessKeyID
+		if keyID == "" {
+			if stored.Method != "key" {
+				return editedAWSCredential{}, label + " needs access_key_id and secret_access_key"
+			}
+			keyID = stored.AccessKeyID
+		}
+		switch {
+		case !awsAccessKeyPattern.MatchString(keyID):
+			return editedAWSCredential{}, label + " needs access_key_id (12 to 128 letters and digits)"
+		case c.RoleARN != "" || c.ExternalID != "":
+			return editedAWSCredential{}, label + ` method "key" takes only access_key_id and secret_access_key`
+		case c.SecretAccessKey != "" && !validSecretAccessKey(c.SecretAccessKey):
+			return editedAWSCredential{}, label + " needs secret_access_key (no spaces, at most 512 characters)"
+		case c.SecretAccessKey == "" && (stored.Method != "key" || keyID != stored.AccessKeyID):
+			return editedAWSCredential{}, label + " needs secret_access_key with a new access_key_id"
+		}
+		edited := editedAWSCredential{credential: store.AWSCredential{Method: "key", AccessKeyID: keyID}}
+		if c.SecretAccessKey != "" {
+			edited.plaintext, edited.replace = []byte(c.SecretAccessKey), true
+		}
+		return edited, ""
+	default:
+		return editedAWSCredential{}, label + ` method must be "role" or "key"`
 	}
 }
 
@@ -106,6 +167,8 @@ type awsAccountResponse struct {
 	Deploy       awsCredentialView `json:"deploy"`
 	Environments []string          `json:"environments"`
 	CreatedAt    time.Time         `json:"created_at"`
+	// Version is what an edit must send back; see updateAWSAccount.
+	Version int64 `json:"version"`
 }
 
 // environmentsByAccount maps an AWS account id to the names of the environments
@@ -125,7 +188,7 @@ func (s *server) environmentsByAccount(ctx context.Context) (map[string][]string
 func awsAccountView(a store.AWSAccount, environments map[string][]string) awsAccountResponse {
 	names := append([]string{}, environments[a.AccountID]...)
 	return awsAccountResponse{ID: a.ID, Name: a.Name, AccountID: a.AccountID,
-		Discovery: credentialView(a.Discovery), Deploy: credentialView(a.Deploy), Environments: names, CreatedAt: a.CreatedAt}
+		Discovery: credentialView(a.Discovery), Deploy: credentialView(a.Deploy), Environments: names, CreatedAt: a.CreatedAt, Version: a.Version}
 }
 
 func (s *server) listAWSAccounts(w http.ResponseWriter, r *http.Request) {
@@ -154,8 +217,8 @@ func (s *server) createAWSAccount(w http.ResponseWriter, r *http.Request) {
 	req.Name = strings.TrimSpace(req.Name)
 	req.AccountID = strings.TrimSpace(req.AccountID)
 	switch {
-	case req.Name == "" || utf8.RuneCountInString(req.Name) > 100:
-		invalid(w, "name is required and at most 100 characters")
+	case !validAccountName(req.Name):
+		invalid(w, accountNameProblem)
 		return
 	case !awsAccountIDPattern.MatchString(req.AccountID):
 		invalid(w, "account_id must be 12 digits")
@@ -167,9 +230,7 @@ func (s *server) createAWSAccount(w http.ResponseWriter, r *http.Request) {
 		deploySecret, problem = req.Deploy.check("deploy")
 		if problem == "" {
 			if problems := req.roleAccountProblems(); len(problems) > 0 {
-				var body problemsBody
-				body.Error.Code, body.Error.Message, body.Error.Problems = codeInvalid, "a role is in another account than the connection", problems
-				writeJSON(w, http.StatusUnprocessableEntity, body)
+				writeRoleAccountProblems(w, problems)
 				return
 			}
 			s.storeAWSAccount(w, r, req, discoverySecret, deploySecret)
@@ -177,6 +238,21 @@ func (s *server) createAWSAccount(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	invalid(w, problem)
+}
+
+const accountNameProblem = "name is required and at most 100 characters"
+
+// validAccountName is the name rule of create and edit; name is already trimmed.
+func validAccountName(name string) bool {
+	return name != "" && utf8.RuneCountInString(name) <= 100
+}
+
+// writeRoleAccountProblems is the 422 answer of create and edit for a role in
+// another account than the connection.
+func writeRoleAccountProblems(w http.ResponseWriter, problems spec.Problems) {
+	var body problemsBody
+	body.Error.Code, body.Error.Message, body.Error.Problems = codeInvalid, "a role is in another account than the connection", problems
+	writeJSON(w, http.StatusUnprocessableEntity, body)
 }
 
 // roleARNAccount is the account in a role ARN that passed the role pattern.
@@ -242,6 +318,153 @@ func (s *server) storeAWSAccount(w http.ResponseWriter, r *http.Request, req aws
 		return
 	}
 	writeJSON(w, http.StatusCreated, awsAccountView(created, environments))
+}
+
+// staleConnectionMessage is the 409 text of an edit made against an outdated copy.
+const staleConnectionMessage = "This connection was changed by someone else since you opened it. Reload it and make your changes again."
+
+// awsAccountEditRequest is the body of an edit. Version is the one the
+// administrator read; account_id may be sent back but cannot change.
+type awsAccountEditRequest struct {
+	Version   int64                `json:"version"`
+	Name      string               `json:"name"`
+	AccountID string               `json:"account_id"`
+	Discovery awsCredentialRequest `json:"discovery"`
+	Deploy    awsCredentialRequest `json:"deploy"`
+}
+
+func (s *server) updateAWSAccount(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		notFound(w, "AWS account")
+		return
+	}
+	var req awsAccountEditRequest
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	if req.Version < 1 {
+		invalid(w, "version is required")
+		return
+	}
+	stored, err := store.AWSAccountByID(r.Context(), s.Pool, id)
+	if errors.Is(err, store.ErrNotFound) {
+		notFound(w, "AWS account")
+		return
+	}
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	if stored.Version != req.Version {
+		writeError(w, http.StatusConflict, codeConflict, staleConnectionMessage)
+		return
+	}
+	req.Name = strings.TrimSpace(req.Name)
+	if accountID := strings.TrimSpace(req.AccountID); accountID != "" && accountID != stored.AccountID {
+		invalid(w, "account_id cannot change; connect a new account instead")
+		return
+	}
+	if !validAccountName(req.Name) {
+		invalid(w, accountNameProblem)
+		return
+	}
+	discovery, problem := req.Discovery.checkEdit("discovery", stored.Discovery)
+	if problem != "" {
+		invalid(w, problem)
+		return
+	}
+	deploy, problem := req.Deploy.checkEdit("deploy", stored.Deploy)
+	if problem != "" {
+		invalid(w, problem)
+		return
+	}
+	roles := awsAccountRequest{AccountID: stored.AccountID, Discovery: req.Discovery, Deploy: req.Deploy}
+	if problems := roles.roleAccountProblems(); len(problems) > 0 {
+		writeRoleAccountProblems(w, problems)
+		return
+	}
+	discoveryChange, err := s.sealAWSChange(r.Context(), awsx.PurposeDiscovery, discovery)
+	if err != nil {
+		s.internalError(w, r, fmt.Errorf("encrypt discovery secret: %w", err))
+		return
+	}
+	deployChange, err := s.sealAWSChange(r.Context(), awsx.PurposeDeploy, deploy)
+	if err != nil {
+		s.internalError(w, r, fmt.Errorf("encrypt deployment secret: %w", err))
+		return
+	}
+	changed := changedAWSFields(req.Name, stored, discovery, deploy)
+	var updated store.AWSAccount
+	err = s.auditedWrite(r, func(ctx context.Context, tx pgx.Tx) (audit.Event, error) {
+		var err error
+		updated, err = store.UpdateAWSAccount(ctx, tx, store.AWSAccount{
+			ID: id, Name: req.Name, Discovery: discovery.credential, Deploy: deploy.credential,
+		}, req.Version, discoveryChange, deployChange)
+		// Field names only: never a value, a secret or a key id.
+		return audit.Event{Action: "aws_account.update", TargetType: "aws_account", TargetID: strconv.FormatInt(id, 10),
+			Detail: map[string]any{"account_id": stored.AccountID, "changed": changed}}, err
+	})
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		notFound(w, "AWS account")
+		return
+	case errors.Is(err, store.ErrStale):
+		writeError(w, http.StatusConflict, codeConflict, staleConnectionMessage)
+		return
+	case errors.Is(err, store.ErrDuplicate):
+		writeError(w, http.StatusConflict, codeConflict, "an account with that name or account id already exists")
+		return
+	case err != nil:
+		s.internalError(w, r, err)
+		return
+	}
+	environments, err := s.environmentsByAccount(r.Context())
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, awsAccountView(updated, environments))
+}
+
+// sealAWSChange encrypts the new secret of an edited credential, if it has one.
+func (s *server) sealAWSChange(ctx context.Context, purpose string, c editedAWSCredential) (store.SecretChange, error) {
+	if !c.replace {
+		return store.SecretChange{}, nil
+	}
+	ciphertext, err := s.sealAWSSecret(ctx, purpose, c.plaintext)
+	return store.SecretChange{Set: true, Ciphertext: ciphertext}, err
+}
+
+// changedAWSFields names, sorted, the fields an edit changes. Names only.
+func changedAWSFields(name string, stored store.AWSAccount, discovery, deploy editedAWSCredential) []string {
+	changed := []string{}
+	if name != stored.Name {
+		changed = append(changed, "name")
+	}
+	for _, c := range []struct {
+		label  string
+		before store.AWSCredential
+		after  editedAWSCredential
+	}{{label: "discovery", before: stored.Discovery, after: discovery}, {label: "deploy", before: stored.Deploy, after: deploy}} {
+		if c.after.credential.Method != c.before.Method {
+			changed = append(changed, c.label+".method")
+		}
+		if c.after.credential.RoleARN != c.before.RoleARN {
+			changed = append(changed, c.label+".role_arn")
+		}
+		if c.after.credential.ExternalID != c.before.ExternalID {
+			changed = append(changed, c.label+".external_id")
+		}
+		if c.after.credential.AccessKeyID != c.before.AccessKeyID {
+			changed = append(changed, c.label+".access_key_id")
+		}
+		if len(c.after.plaintext) > 0 {
+			changed = append(changed, c.label+".secret_access_key")
+		}
+	}
+	sort.Strings(changed)
+	return changed
 }
 
 // sealAWSSecret encrypts a secret under purpose; nil (the role method) stays nil.

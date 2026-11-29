@@ -34,11 +34,18 @@ type githubSources struct {
 	log    *slog.Logger
 
 	mu      sync.Mutex
-	clients map[string]*github.Client
+	clients map[string]cachedClient
+}
+
+// cachedClient is a client with the version of the connection it was built
+// from, so an edit made through another process is noticed on the next lookup.
+type cachedClient struct {
+	client  *github.Client
+	version int64
 }
 
 func newGitHubSources(pool *pgxpool.Pool, cipher secrets.Cipher, apiURL string, log *slog.Logger) *githubSources {
-	return &githubSources{pool: pool, cipher: cipher, apiURL: apiURL, log: log, clients: map[string]*github.Client{}}
+	return &githubSources{pool: pool, cipher: cipher, apiURL: apiURL, log: log, clients: map[string]cachedClient{}}
 }
 
 // GitHubClients returns the function the runner reads config sources with: the
@@ -64,8 +71,17 @@ func (g *githubSources) client(ctx context.Context, owner string) (*github.Clien
 	key := strings.ToLower(owner)
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if client, ok := g.clients[key]; ok {
-		return client, nil
+	version, err := store.ConnectionVersion(ctx, g.pool, key)
+	if errors.Is(err, store.ErrNotFound) {
+		delete(g.clients, key)
+		return nil, fmt.Errorf("no GitHub connection is configured for owner %q", key)
+	}
+	if err != nil {
+		g.log.Warn("could not load GitHub connection", "owner", key, "error", err.Error())
+		return nil, fmt.Errorf("cannot load the GitHub connection for owner %q", key)
+	}
+	if cached, ok := g.clients[key]; ok && cached.version == version {
+		return cached.client, nil
 	}
 	connection, ciphertext, err := store.ConnectionSecret(ctx, g.pool, key)
 	if errors.Is(err, store.ErrNotFound) {
@@ -90,12 +106,13 @@ func (g *githubSources) client(ctx context.Context, owner string) (*github.Clien
 		g.log.Warn("stored GitHub credentials are unusable", "owner", key)
 		return nil, fmt.Errorf("the stored GitHub connection for owner %q is unusable", key)
 	}
-	g.clients[key] = client
+	g.clients[key] = cachedClient{client: client, version: connection.Version}
 	return client, nil
 }
 
 // Forget drops the cached client for owner (called when its connection is
-// created, so no stale client outlives a change).
+// created or edited through this process's API). Other processes notice an
+// edit through the connection's version, which client compares on each lookup.
 func (g *githubSources) Forget(owner string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()

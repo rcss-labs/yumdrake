@@ -12,7 +12,7 @@ What you can rotate, and how, depends on the secret. This page lists each one an
 | PostgreSQL password | `.env`, or Secrets Manager | [Change it and restart](#database-and-valkey-passwords) |
 | The local secret keys (`YUMDRAKE_LOCAL_SECRET_KEY` and two more) | `.env` | [Do not change it](#the-local-secret-key) |
 | AWS credentials of the hosts | Instance role, or `.env` | [Rotate outside Yumdrake](#aws-credentials) |
-| AWS credentials and GitHub tokens stored in Yumdrake | Encrypted in the database | [No replace operation](#credentials-stored-in-yumdrake) |
+| AWS credentials and GitHub tokens stored in Yumdrake | Encrypted in the database | [Edit the connection](#credentials-stored-in-yumdrake) |
 | SAML signing key | Encrypted in the database | Generated on first use; there is no rotation operation |
 
 ## CLI tokens
@@ -68,6 +68,12 @@ On ECS, with `YUMDRAKE_SECRETS_MODE=kms`, the key is an AWS KMS key. Use KMS's o
 
 ## Credentials stored in Yumdrake
 
-An AWS account connection and a GitHub connection can be created, listed and (for AWS) tested, but this version has no operation to edit or delete them, and creating a second one for the same account name, account ID or GitHub owner is refused (`409`). That is why a role is the recommended method for AWS: Yumdrake stores only the role ARN and external ID, not a secret. Prefer a GitHub App or a token you do not expect to rotate soon, and set an expiry you can live with.
+To rotate a stored secret, edit its connection and press **Replace** on the secret. The new value is encrypted and the old one is overwritten; it can never be read back. Keep the old credential working until the new one is saved and tested, then revoke it at its provider.
 
-If you must replace a stored credential, plan it as a data change with a person who owns the database; there is no supported path through the product.
+- **AWS access key** (**Admin, AWS accounts**): in IAM, create a new access key for the user. Edit the account and enter the new key ID; the secret field then opens. Enter the new secret and save. Test the account, then delete the old key in IAM.
+- **GitHub token** (**Admin, GitHub**): create a new token. Edit the connection, press **Replace** on the access token, enter the new token, and save. Then revoke the old token.
+- **GitHub App private key**: generate a new private key for the App. Edit the connection, press **Replace** on the private key, and save. Then delete the old key in the App settings. A changed App ID always needs its private key too.
+
+A role has no secret to rotate: Yumdrake stores only its ARN and external ID. Edit the account to change either. The owner of a GitHub connection and the AWS account ID cannot change; create a new connection for those.
+
+After a save, the orchestrator and runners use the new credentials as described in [Operations](../operations.md#editing-connections).

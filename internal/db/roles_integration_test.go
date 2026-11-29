@@ -16,6 +16,7 @@ import (
 
 	"github.com/rcss-labs/yumdrake/internal/auth"
 	"github.com/rcss-labs/yumdrake/internal/db"
+	"github.com/rcss-labs/yumdrake/internal/store"
 	"github.com/rcss-labs/yumdrake/internal/testutil/testroles"
 )
 
@@ -363,4 +364,24 @@ func TestCheckServiceRole(t *testing.T) {
 			}
 		}
 	})
+}
+
+// The runner reads the account row, version included, on every credential
+// lookup; the column grant must cover it or deployments stop working.
+func TestRunnerCanReadAWSAccountVersion(t *testing.T) {
+	t.Parallel()
+	ownerURL, _, runnerURL := testroles.New(t)
+	owner, runner := connect(t, ownerURL), connect(t, runnerURL)
+	ctx := context.Background()
+	if _, err := owner.Exec(ctx, `INSERT INTO aws_accounts (name, account_id, discovery_method, discovery_role_arn, deploy_method, deploy_role_arn)
+		VALUES ('prod', '123456789012', 'role', 'arn:aws:iam::123456789012:role/read', 'role', 'arn:aws:iam::123456789012:role/deploy')`); err != nil {
+		t.Fatalf("insert account: %v", err)
+	}
+	account, err := store.AWSAccountByAccountID(ctx, runner, "123456789012")
+	if err != nil {
+		t.Fatalf("runner reading the account: %v", err)
+	}
+	if account.Version != 1 {
+		t.Fatalf("version = %d, want 1", account.Version)
+	}
 }
