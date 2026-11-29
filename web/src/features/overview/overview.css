@@ -39,7 +39,8 @@
 .ov-row-tables {
   flex: 3 1 0;
   min-height: 140px;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  /* Running now takes 30% of the width, Needs attention the other 70%. */
+  grid-template-columns: minmax(0, 3fr) minmax(0, 7fr);
 }
 /* No room side by side: the panels stack and share the row's height. */
 @media (max-width: 900px) {
