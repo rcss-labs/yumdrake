@@ -101,7 +101,7 @@ export function RunActions({ run, reload }: RunActionsProps) {
   }
 
   const startNow = () => perform(() => start.mutateAsync({ manifest_id: run.manifest_id }))
-  const askOrStart = () => (run.label === 'prod' ? setConfirming('start') : void startNow())
+  const askOrStart = () => (run.approval_required ?setConfirming('start') : void startNow())
 
   const buttons: { name: string; variant?: 'primary' | 'danger'; disabled?: boolean; onClick(): void }[] = []
   const state = run.state

@@ -181,6 +181,7 @@ describe('Start', () => {
   it('asks first in prod, then posts the manifest id', async () => {
     const run = moveStoredRun(runIds.waitingApproval, 'planned', { approval: null })
     run.label = 'prod'
+    run.approval_required = true
     run.requested_by = adminMe.id
     renderRun(run.id, adminMe)
     await userEvent.click(await screen.findByRole('button', { name: 'Start' }))
@@ -191,6 +192,39 @@ describe('Start', () => {
     await waitFor(() => expect(posts('/start')).toHaveLength(1))
     expect(posts('/start')[0]!.body).toEqual({ manifest_id: run.manifest_id })
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it('asks first when the job needs approval in the environment label, whatever the label is', async () => {
+    const run = moveStoredRun(runIds.waitingApproval, 'planned', { approval: null })
+    run.label = 'staging-eu'
+    run.approval_required = true
+    run.requested_by = adminMe.id
+    renderRun(run.id, adminMe)
+    await userEvent.click(await screen.findByRole('button', { name: 'Start' }))
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    expect(posts('/start')).toHaveLength(0)
+  })
+
+  it('starts at once in a label that needs no approval', async () => {
+    const run = moveStoredRun(runIds.waitingApproval, 'planned', { approval: null })
+    run.label = 'staging-eu'
+    run.approval_required = false
+    run.requested_by = adminMe.id
+    renderRun(run.id, adminMe)
+    await userEvent.click(await screen.findByRole('button', { name: 'Start' }))
+    await waitFor(() => expect(posts('/start')).toHaveLength(1))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('starts at once in prod when the job has no approval rule for it', async () => {
+    const run = moveStoredRun(runIds.waitingApproval, 'planned', { approval: null })
+    run.label = 'prod'
+    run.approval_required = false
+    run.requested_by = adminMe.id
+    renderRun(run.id, adminMe)
+    await userEvent.click(await screen.findByRole('button', { name: 'Start' }))
+    await waitFor(() => expect(posts('/start')).toHaveLength(1))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
   it('is hidden from someone who did not plan the run, admins included, and says who can start it', async () => {
