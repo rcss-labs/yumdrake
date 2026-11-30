@@ -70,7 +70,7 @@ const (
 	MaxWorkspacePath       = 512
 	MaxCodeBytes           = 16 * 1024
 	DefaultMaxObjects      = 10000
-	MaxMaxObjects          = 1000000
+	MaxMaxObjects          = 100000 // what a plan can list under one target (resolve.MaxListedObjects)
 	DefaultRunCodeCPU      = 2048
 	DefaultRunCodeMemory   = 4096
 	DefaultRetries         = 2
@@ -91,6 +91,7 @@ const (
 var (
 	envVarNamePattern   = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,63}$`)
 	varNamePattern      = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+	digestPattern       = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 	imagePattern        = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,254}$`)
 	bucketNamePattern   = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
 	distributionPattern = regexp.MustCompile(`^arn:aws:cloudfront::(\d{12}):distribution/[A-Z0-9]+$`)
@@ -149,8 +150,8 @@ func ImageProblem(image string) string {
 		return fmt.Sprintf("image %q is not a valid image reference", image)
 	}
 	ref, digest, hasDigest := strings.Cut(image, "@")
-	if hasDigest && !strings.HasPrefix(digest, "sha256:") {
-		return fmt.Sprintf("image %q: a digest must look like sha256:<hex>", image)
+	if hasDigest && !digestPattern.MatchString(digest) {
+		return fmt.Sprintf("image %q: a digest must look like sha256:<64 hex characters>", image)
 	}
 	last := ref[strings.LastIndex(ref, "/")+1:]
 	_, tag, hasTag := strings.Cut(last, ":")

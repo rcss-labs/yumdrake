@@ -36,6 +36,7 @@ import (
 
 	"github.com/rcss-labs/yumdrake/internal/awsx"
 	"github.com/rcss-labs/yumdrake/internal/manifest"
+	"github.com/rcss-labs/yumdrake/internal/mimetype"
 	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/runner"
 	"github.com/rcss-labs/yumdrake/internal/spec"
@@ -387,7 +388,7 @@ func (l *leg) putFile(ctx context.Context, api workspace.S3, ws *workspace.Works
 		return err
 	}
 	defer func() { _ = body.Close() }()
-	n, err := workspace.Upload(ctx, api, destination.Bucket, key, body, l.partSize())
+	n, err := workspace.UploadWithType(ctx, api, destination.Bucket, key, mimetype.ForFile(key), body, l.partSize())
 	res.Objects, res.Bytes = res.Objects+1, res.Bytes+n
 	if err == nil && n != expected {
 		// Whatever was written is an object of the wrong size: it may be at the destination.
@@ -398,7 +399,8 @@ func (l *leg) putFile(ctx context.Context, api workspace.S3, ws *workspace.Works
 
 func (l *leg) putFolder(ctx context.Context, api workspace.S3, ws *workspace.Workspace, destination spec.S3Location, res *Result) error {
 	err := ws.ReadFolder(ctx, l.plan.From, func(name string, _ int64, r io.Reader) error {
-		n, err := workspace.Upload(ctx, api, destination.Bucket, destination.Key+name, r, l.partSize())
+		key := destination.Key + name
+		n, err := workspace.UploadWithType(ctx, api, destination.Bucket, key, mimetype.ForFile(key), r, l.partSize())
 		if err == nil {
 			res.Objects, res.Bytes = res.Objects+1, res.Bytes+n
 		}

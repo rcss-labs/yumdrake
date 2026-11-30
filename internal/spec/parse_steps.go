@@ -163,7 +163,10 @@ func (p *parser) s3ActionStep(n *yaml.Node, fields map[string]*yaml.Node, step *
 			step.Account = p.accountField(node, "account")
 		}
 		if node := fields["max_objects"]; node != nil {
-			step.MaxObjects = p.integer(node, "max_objects", 1, MaxMaxObjects)
+			step.MaxObjects = p.integer(node, "max_objects", 1, int(^uint(0)>>1))
+			if step.MaxObjects > MaxMaxObjects {
+				p.add(node.Line, "max_objects is %d, but a plan lists at most %d objects under a target, so a limit above that can never be checked", step.MaxObjects, MaxMaxObjects)
+			}
 		}
 	}
 }

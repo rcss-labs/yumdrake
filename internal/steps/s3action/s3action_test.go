@@ -52,6 +52,8 @@ type world struct {
 	uploads map[string]*pendingUpload
 	// onCall, when set, runs after every recorded call, outside the lock.
 	onCall func(call string)
+	// types holds the Content-Type each object was written with ("<bucket>/<key>").
+	types map[string]string
 	// cut makes a GetObject whose "<bucket>/<key>" contains the text deliver
 	// only that many bytes and then fail like a body cut short.
 	cut map[string]int
@@ -68,7 +70,13 @@ type pendingUpload struct {
 }
 
 func newWorld() *world {
-	return &world{objects: map[string]map[string]memObject{}, fail: map[string]error{}, cut: map[string]int{}, uploads: map[string]*pendingUpload{}}
+	return &world{objects: map[string]map[string]memObject{}, fail: map[string]error{}, cut: map[string]int{}, types: map[string]string{}, uploads: map[string]*pendingUpload{}}
+}
+
+func (w *world) recordType(target string, contentType *string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.types[target] = aws.ToString(contentType)
 }
 
 func etagOf(data []byte) string {
@@ -189,6 +197,7 @@ func (a acct) PutObject(_ context.Context, in *s3.PutObjectInput, _ ...func(*s3.
 		return nil, err
 	}
 	a.w.put(a.account, target, data)
+	a.w.recordType(target, in.ContentType)
 	return &s3.PutObjectOutput{}, nil
 }
 
@@ -237,6 +246,7 @@ func (a acct) CreateMultipartUpload(_ context.Context, in *s3.CreateMultipartUpl
 	if err := a.w.check(a.account, "CreateMultipartUpload", target); err != nil {
 		return nil, err
 	}
+	a.w.recordType(target, in.ContentType)
 	a.w.mu.Lock()
 	defer a.w.mu.Unlock()
 	id := fmt.Sprintf("up-%d", len(a.w.uploads)+1)

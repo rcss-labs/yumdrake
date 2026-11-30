@@ -28,6 +28,15 @@ func (w *Workspace) upload(ctx context.Context, key string, r io.Reader) (int64,
 
 // Upload streams r to s3://bucket/key as described for workspace uploads.
 func Upload(ctx context.Context, client S3, bucket, key string, source io.Reader, partSize int64) (int64, error) {
+	return UploadWithType(ctx, client, bucket, key, "", source, partSize)
+}
+
+// UploadWithType is Upload with the object's Content-Type; "" leaves it to S3's default.
+func UploadWithType(ctx context.Context, client S3, bucket, key, contentType string, source io.Reader, partSize int64) (int64, error) {
+	var typeHeader *string
+	if contentType != "" {
+		typeHeader = aws.String(contentType)
+	}
 	r := &sourceReader{r: source}
 	first := make([]byte, partSize)
 	n, err := io.ReadFull(r, first)
@@ -39,6 +48,7 @@ func Upload(ctx context.Context, client S3, bucket, key string, source io.Reader
 	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
 		_, putErr := client.PutObject(ctx, &s3.PutObjectInput{
 			Bucket: aws.String(bucket), Key: aws.String(key), Body: bytes.NewReader(first[:n]), ContentLength: aws.Int64(int64(n)),
+			ContentType: typeHeader,
 		})
 		if putErr != nil {
 			return 0, fmt.Errorf("workspace: put %s: %w", key, putErr)
@@ -48,7 +58,7 @@ func Upload(ctx context.Context, client S3, bucket, key string, source io.Reader
 		return 0, fmt.Errorf("workspace: read the data for %s: %w", key, err)
 	}
 
-	created, err := client.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{Bucket: aws.String(bucket), Key: aws.String(key)})
+	created, err := client.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{Bucket: aws.String(bucket), Key: aws.String(key), ContentType: typeHeader})
 	if err != nil {
 		return 0, fmt.Errorf("workspace: start the upload of %s: %w", key, err)
 	}
