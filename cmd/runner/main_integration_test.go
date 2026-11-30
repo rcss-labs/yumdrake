@@ -225,6 +225,31 @@ func TestRunnerRegistersRealStepsByDefault(t *testing.T) {
 	}
 }
 
+func TestRunnerRegistersRealPublishAndInvalidationExecutors(t *testing.T) {
+	_, _, runnerURL := testroles.New(t)
+	env := runnerEnv(t, runnerURL, freeAddr(t), "30s")
+	cfg, err := config.LoadRunner(envFrom(env))
+	if err != nil {
+		t.Fatalf("LoadRunner: %v", err)
+	}
+	pool, err := db.Open(context.Background(), cfg.DatabaseURL)
+	if err != nil {
+		t.Fatalf("db.Open: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	r := newRunner(cfg, pool, nil, nil, log)
+	if err := registerExecutors(context.Background(), cfg, pool, r, log); err != nil {
+		t.Fatalf("registerExecutors: %v", err)
+	}
+	executors := r.Executors()
+	for _, kind := range []string{"s3-publish", "cf-invalidation"} {
+		if executors[kind] == nil || isFakeExecutor(executors[kind]) {
+			t.Errorf("kind %q is not a real executor: %T", kind, executors[kind])
+		}
+	}
+}
+
 func TestFakeModeKeepsFakeDeploySteps(t *testing.T) {
 	_, _, runnerURL := testroles.New(t)
 	env := runnerEnv(t, runnerURL, freeAddr(t), "30s")

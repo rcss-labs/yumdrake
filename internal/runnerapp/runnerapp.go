@@ -75,6 +75,8 @@ func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner,
 		Options:        cfg.AWS,
 		PollEvery:      cfg.RolloutPoll,
 		DefaultTimeout: cfg.RolloutTimeout,
+
+		VerifyURLDeny: cfg.VerifyURLDeny, VerifyURLAllow: cfg.VerifyURLAllow,
 	}
 	r.Register("ecs-restart", ecsservice.NewRestart(serviceDeps))
 	r.Register("verify", ecsservice.NewVerify(serviceDeps))
@@ -127,6 +129,7 @@ func registerGenericSteps(cfg config.Runner, id identity, pool *pgxpool.Pool, co
 		Options:   cfg.AWS,
 		Workspace: workspaceDeps,
 		Artifacts: copies,
+		TempDir:   cfg.TempDir,
 	}))
 	r.Register("cf-invalidation", cfinvalidation.New(cfinvalidation.Deps{
 		AWS:            id.credentials.For,

@@ -41,6 +41,7 @@ import (
 	ecstypes "github.com/aws/aws-sdk-go-v2/service/ecs/types"
 
 	"github.com/rcss-labs/yumdrake/internal/awsx"
+	"github.com/rcss-labs/yumdrake/internal/hostrules"
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/runner"
@@ -102,6 +103,14 @@ type Deps struct {
 	// reported; default 15s, as for ecs-deploy. verify has its own stable_for.
 	StableFor time.Duration
 	Clock     Clock // nil means real time
+
+	// VerifyURLDeny and VerifyURLAllow are the operator's limits on the URLs a
+	// verify step may call (YUMDRAKE_VERIFY_URL_DENY and _ALLOW), on top of the
+	// built-in refusals. A URL whose host name matches a deny entry, or whose
+	// connected address lies in a deny CIDR, is refused at once. When
+	// VerifyURLAllow is not empty only a host name that matches it, or an
+	// address inside one of its CIDRs, is allowed. Deny wins over allow.
+	VerifyURLDeny, VerifyURLAllow hostrules.Rules
 
 	// urlNet is how verify reaches a URL. It is not exported and never set by
 	// configuration: only tests in this package change it.

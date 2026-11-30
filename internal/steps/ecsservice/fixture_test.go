@@ -9,6 +9,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 
+	"github.com/rcss-labs/yumdrake/internal/hostrules"
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/runner"
@@ -38,6 +39,8 @@ type fixture struct {
 	noECS bool
 	// urlNet is how the URL check reaches the network.
 	urlNet urlNetwork
+	// verifyDeny and verifyAllow are the operator's limits given through Deps.
+	verifyDeny, verifyAllow hostrules.Rules
 	// awsAsked counts the requests for credentials.
 	awsAsked int
 }
@@ -79,7 +82,7 @@ func (f *fixture) run(use string) queue.Outcome {
 		},
 		Clients:   func(aws.Config) Clients { return Clients{ECS: f.aws, Scaling: f.aws, ELB: f.aws} },
 		PollEvery: 5 * time.Second, DefaultTimeout: 10 * time.Minute, StableFor: 15 * time.Second, Clock: f.clock,
-		urlNet: f.urlNet,
+		urlNet: f.urlNet, VerifyURLDeny: f.verifyDeny, VerifyURLAllow: f.verifyAllow,
 	}
 	var executor runner.Executor
 	switch use {

@@ -19,6 +19,7 @@ import (
 	"unicode"
 
 	"github.com/rcss-labs/yumdrake/internal/awsx"
+	"github.com/rcss-labs/yumdrake/internal/hostrules"
 )
 
 // Common holds the settings shared by both service binaries.
@@ -178,6 +179,19 @@ type Runner struct {
 	// RunCode is where run-code steps start their one-off tasks
 	// (YUMDRAKE_RUN_CODE_*), with the runner's own identity.
 	RunCode RunCode
+
+	// VerifyURLDeny (YUMDRAKE_VERIFY_URL_DENY) and VerifyURLAllow
+	// (YUMDRAKE_VERIFY_URL_ALLOW) are the operator's limits on the URLs a verify
+	// step may call: comma-separated CIDRs, addresses, host names and *.suffix
+	// patterns. A host that matches a deny entry, or whose connected address is
+	// in a deny CIDR, is refused; when the allow list is set only matching hosts
+	// and addresses are called. Deny wins over allow.
+	VerifyURLDeny, VerifyURLAllow hostrules.Rules
+
+	// TempDir (YUMDRAKE_TEMP_DIR, an absolute path; default the operating
+	// system's temp directory) is where s3-publish unpacks the folder it
+	// publishes; it needs room for the workspace unpack limit plus the archive.
+	TempDir string
 }
 
 // RunCode holds the settings of the run-code step. The runner starts the task
@@ -473,6 +487,12 @@ func LoadRunner(getenv func(string) string) (Runner, error) {
 	cfg.RolloutPoll = l.duration("YUMDRAKE_ROLLOUT_POLL", "5s")
 	cfg.RolloutTimeout = l.duration("YUMDRAKE_ROLLOUT_TIMEOUT", "15m")
 	cfg.RunCode = l.runCode()
+	cfg.VerifyURLDeny = l.hostRules("YUMDRAKE_VERIFY_URL_DENY")
+	cfg.VerifyURLAllow = l.hostRules("YUMDRAKE_VERIFY_URL_ALLOW")
+	cfg.TempDir = l.getenv("YUMDRAKE_TEMP_DIR")
+	if cfg.TempDir != "" && !filepath.IsAbs(cfg.TempDir) {
+		l.fail("YUMDRAKE_TEMP_DIR", "must be an absolute path")
+	}
 	if cfg.Lease > 0 && cfg.Heartbeat >= cfg.Lease {
 		l.fail("YUMDRAKE_HEARTBEAT", "must be shorter than YUMDRAKE_LEASE")
 	}
@@ -481,6 +501,17 @@ func LoadRunner(getenv func(string) string) (Runner, error) {
 		return Runner{}, err
 	}
 	return cfg, nil
+}
+
+// hostRules reads a comma-separated list of CIDRs, addresses, host names and
+// *.suffix patterns. A bad entry is not echoed back (it could be anything).
+func (l *loader) hostRules(variable string) hostrules.Rules {
+	rules, err := hostrules.Parse(hostrules.Split(l.getenv(variable)))
+	if err != nil {
+		l.fail(variable, "must list CIDRs, IP addresses, host names or *.suffix patterns, separated by commas")
+		return hostrules.Rules{}
+	}
+	return rules
 }
 
 // publicURL reads the address users reach the service at. It must be https,
