@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/store"
@@ -198,6 +199,15 @@ func Build(job spec.Job, inv spec.Inventory, envName string, sel Selection) (Bui
 				for field, account := range expanded.AccountFields() {
 					needAccount(account, fmt.Sprintf("%s of step %s", field, step.Name))
 				}
+			}
+		}
+	}
+	// Locks compare whole strings, so s3://b/a/ and s3://b/a/b/ would not
+	// conflict; a run that writes both would have one step undo the other.
+	for _, outer := range sortedKeys(resources) {
+		for _, inner := range sortedKeys(resources) {
+			if strings.HasPrefix(outer, "s3://") && strings.HasSuffix(outer, "/") && inner != outer && strings.HasPrefix(inner, outer) {
+				add("the run writes to %s and also to %s, which lies inside it: one step would overwrite or delete what the other wrote", outer, inner)
 			}
 		}
 	}

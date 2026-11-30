@@ -411,6 +411,22 @@ func TestBuildNonECSServiceLocksItsWritesAndNamesTheAccountsItNeeds(t *testing.T
 	}
 }
 
+func TestBuildRefusesWriteTargetsWhereOneLiesInsideTheOther(t *testing.T) {
+	job, inv := frontendFixture()
+	// A publish into live/ would delete or overwrite what a put wrote below it,
+	// and the locks, which compare whole strings, would not see the clash.
+	job.Steps = append(job.Steps, spec.Step{Name: "note", Use: "s3-action", Do: "put", Group: "site", From: "in", To: "s3://{bucket}/live/notes/readme.txt", ToAccount: "444444444444"})
+	_, problems := Build(job, inv, "staging", Selection{"site": {Version: "1.2.3", Services: map[string]string{"site": ""}}})
+	if len(problems) != 1 || !strings.Contains(problems[0].Message, "s3://site-staging/live/") || !strings.Contains(problems[0].Message, "s3://site-staging/live/notes/readme.txt") {
+		t.Errorf("problems = %v, want one that names both locations", problems)
+	}
+	// Side by side is fine.
+	job.Steps[len(job.Steps)-1].To = "s3://{bucket}/livenotes/readme.txt"
+	if _, problems := Build(job, inv, "staging", Selection{"site": {Version: "1.2.3", Services: map[string]string{"site": ""}}}); len(problems) > 0 {
+		t.Errorf("problems = %v", problems)
+	}
+}
+
 func TestBuildVersionlessNonECSServiceNeedsNoVersion(t *testing.T) {
 	job, inv := frontendFixture()
 	job.Steps[0].From = "s3://builds/fixed/site.zip"
