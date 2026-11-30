@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/rcss-labs/yumdrake/internal/cli"
@@ -80,6 +81,16 @@ func (s *session) listJobs() ([]jobSummary, error) {
 
 // findJob resolves the job id from the YAML to the server's job. An unknown
 // id is an error that names the closest ids.
+// apiRef is how the API addresses the job in /api/v1/jobs/{id}: by its own id,
+// which cannot be mistaken for another job's row number; the row number only
+// for a job registered before ids were required.
+func (j jobSummary) apiRef() string {
+	if j.JobID != "" {
+		return url.PathEscape(j.JobID)
+	}
+	return strconv.FormatInt(j.ID, 10)
+}
+
 func (s *session) findJob(jobID string) (jobSummary, error) {
 	jobs, err := s.listJobs()
 	if err != nil {
@@ -287,7 +298,7 @@ func jobsShow(args []string, stdout, stderr io.Writer, e env) int {
 		return fail(stderr, err)
 	}
 	var raw json.RawMessage
-	if err := s.client.Do(s.ctx, http.MethodGet, fmt.Sprintf("/api/v1/jobs/%d", job.ID), nil, &raw); err != nil {
+	if err := s.client.Do(s.ctx, http.MethodGet, "/api/v1/jobs/"+job.apiRef(), nil, &raw); err != nil {
 		return fail(stderr, err)
 	}
 	if s.json() {
@@ -366,7 +377,7 @@ func versionsCmd(args []string, stdout, stderr io.Writer, e env) int {
 		return fail(stderr, err)
 	}
 	var raw json.RawMessage
-	path := fmt.Sprintf("/api/v1/jobs/%d/versions?environment=%s", job.ID, url.QueryEscape(envName))
+	path := fmt.Sprintf("/api/v1/jobs/%s/versions?environment=%s", job.apiRef(), url.QueryEscape(envName))
 	if err := s.client.Do(s.ctx, http.MethodGet, path, nil, &raw); err != nil {
 		return fail(stderr, unsupportedOn404(err, "version lists"))
 	}

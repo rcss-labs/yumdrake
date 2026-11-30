@@ -158,21 +158,21 @@ func (s *session) planRun(jobID string, sf *selectionFlags) (*planned, error) {
 		return nil, err
 	}
 	var detail jobDetail
-	if err := s.client.Do(s.ctx, http.MethodGet, fmt.Sprintf("/api/v1/jobs/%d", job.ID), nil, &detail); err != nil {
+	if err := s.client.Do(s.ctx, http.MethodGet, "/api/v1/jobs/"+job.apiRef(), nil, &detail); err != nil {
 		return nil, err
 	}
 	if detail.Definition == nil {
 		return nil, usageError("job %q has no readable definition yet; run `yumdrake jobs show %s` to see its problems", jobID, jobID)
 	}
 	selection, err := buildSelection(*detail.Definition, sf.sets, sf.only, sf.latest, func(group string) (string, error) {
-		return s.newestCommonVersion(job.ID, sf.env, group)
+		return s.newestCommonVersion(job.apiRef(), sf.env, group)
 	})
 	if err != nil {
 		return nil, err
 	}
 	body := map[string]any{"environment": sf.env, "selection": selection, "start": false}
 	var created runDetail
-	if err := s.client.Do(s.ctx, http.MethodPost, fmt.Sprintf("/api/v1/jobs/%d/runs", job.ID), body, &created); err != nil {
+	if err := s.client.Do(s.ctx, http.MethodPost, fmt.Sprintf("/api/v1/jobs/%s/runs", job.apiRef()), body, &created); err != nil {
 		return nil, err
 	}
 	return s.planCreated(job, created.ID)
@@ -206,9 +206,9 @@ func (s *session) planCreated(job jobSummary, id int64) (*planned, error) {
 }
 
 // newestCommonVersion is the first tag every service of the group has.
-func (s *session) newestCommonVersion(jobID int64, envName, group string) (string, error) {
+func (s *session) newestCommonVersion(jobRef, envName, group string) (string, error) {
 	var versions jobVersions
-	path := fmt.Sprintf("/api/v1/jobs/%d/versions?environment=%s", jobID, url.QueryEscape(envName))
+	path := fmt.Sprintf("/api/v1/jobs/%s/versions?environment=%s", jobRef, url.QueryEscape(envName))
 	if err := s.client.Do(s.ctx, http.MethodGet, path, nil, &versions); err != nil {
 		return "", unsupportedOn404(err, "version lists")
 	}

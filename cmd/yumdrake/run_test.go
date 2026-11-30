@@ -141,7 +141,7 @@ func TestPlanCreatesAPlannedRunAndPrintsIt(t *testing.T) {
 	}
 	contains(t, "plan", stdout, "Run 14", "roll-backends", "dev-01", "billing", "1.3.9 -> 1.4.2", "app.env: changed",
 		"added NEW_FLAG", "removed OLD_FLAG", "changed DB_POOL", `fallback branch "dev"`, "2 passed", "1 not verified", "0 failed", "yumdrake runs start 14")
-	posts := f.requests("POST /api/v1/jobs/3/runs")
+	posts := f.requests("POST /api/v1/jobs/roll-backends/runs")
 	if len(posts) != 1 {
 		t.Fatalf("create requests = %d", len(posts))
 	}
@@ -223,7 +223,7 @@ func TestPlanCatchesATypoBeforeCreatingAnything(t *testing.T) {
 				t.Errorf("exit = %d, want 2", code)
 			}
 			contains(t, "stderr", stderr, tt.wants...)
-			if n := len(f.requests("POST /api/v1/jobs/3/runs")); n != 0 {
+			if n := len(f.requests("POST /api/v1/jobs/roll-backends/runs")); n != 0 {
 				t.Errorf("%d runs were created", n)
 			}
 		})
@@ -240,7 +240,7 @@ func TestPlanWithLatestUsesTheNewestCommonVersion(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
-	posts := f.requests("POST /api/v1/jobs/3/runs")
+	posts := f.requests("POST /api/v1/jobs/roll-backends/runs")
 	if len(posts) != 1 || !strings.Contains(posts[0].Body, `"1.4.2"`) || !strings.Contains(posts[0].Body, `"2.0.1"`) {
 		t.Errorf("create requests = %+v", posts)
 	}

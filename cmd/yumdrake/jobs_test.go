@@ -66,7 +66,7 @@ func TestJobsShowDescribesGroupsStepsAndProblems(t *testing.T) {
 	}
 	contains(t, "jobs show", stdout, "backends", "billing", "orders", "workers", "mailer",
 		"roll-backends", "needs copy-backends (per service)", "needs roll-backends (whole step)")
-	if got := api.requests("GET /api/v1/jobs/3"); len(got) != 1 {
+	if got := api.requests("GET /api/v1/jobs/roll-backends"); len(got) != 1 {
 		t.Errorf("job detail requests = %d, want 1 (the id resolves to server id 3)", len(got))
 	}
 
@@ -97,7 +97,7 @@ func TestUnknownJobListsNearbyIds(t *testing.T) {
 	if strings.Contains(stderr, "nightly-cleanup") {
 		t.Errorf("an unrelated job is listed as nearby: %s", stderr)
 	}
-	if got := api.requests("GET /api/v1/jobs/3"); len(got) != 0 {
+	if got := api.requests("GET /api/v1/jobs/roll-backends"); len(got) != 0 {
 		t.Errorf("job detail was fetched for an unknown id")
 	}
 }
@@ -130,7 +130,7 @@ func TestVersionsListsCommonTagsPerGroup(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
 	contains(t, "versions", stdout, "backends", "1.4.2, 1.4.1", "workers", "mailer: AccessDenied")
-	if got := api.requests("GET /api/v1/jobs/3/versions"); len(got) != 1 || got[0].Query != "environment=dev-01" {
+	if got := api.requests("GET /api/v1/jobs/roll-backends/versions"); len(got) != 1 || got[0].Query != "environment=dev-01" {
 		t.Errorf("requests = %+v", got)
 	}
 }
@@ -274,10 +274,10 @@ func TestJobLookupAmbiguousListsMatches(t *testing.T) {
 		t.Errorf("exit = %d, want 2", code)
 	}
 	contains(t, "stderr", stderr, "more than one job", "backend/roll.yaml", "web/roll.yaml")
-	if got := api.requests("GET /api/v1/jobs/3"); len(got) != 0 {
+	if got := api.requests("GET /api/v1/jobs/roll-backends"); len(got) != 0 {
 		t.Errorf("a job was picked: %v", got)
 	}
-	if got := api.requests("GET /api/v1/jobs/4"); len(got) != 0 {
+	if got := api.requests("GET /api/v1/jobs/roll-frontends"); len(got) != 0 {
 		t.Errorf("a job was picked: %v", got)
 	}
 }
@@ -289,7 +289,7 @@ func TestJobLookupExactPathWins(t *testing.T) {
 	// request would match two jobs.
 	api.reply("GET /api/v1/jobs", 200, map[string]any{"jobs": []map[string]any{
 		{"id": 3, "job_id": "roll", "path": "backend/roll.yaml", "folder": "Platform", "runnable": true, "approval_labels": []string{}},
-		{"id": 4, "job_id": "roll", "path": "web/roll.yaml", "folder": "Web", "runnable": true, "approval_labels": []string{}},
+		{"id": 4, "job_id": "roll-web", "path": "web/roll.yaml", "folder": "Web", "runnable": true, "approval_labels": []string{}},
 		{"id": 6, "job_id": "roll-team", "path": "team/web/roll.yaml", "folder": "Team", "runnable": true, "approval_labels": []string{}},
 	}})
 	api.reply("GET /api/v1/jobs/{id}", 200, jobDetailFixture())
@@ -297,7 +297,7 @@ func TestJobLookupExactPathWins(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
-	if got := api.requests("GET /api/v1/jobs/4"); len(got) != 1 {
+	if got := api.requests("GET /api/v1/jobs/roll-web"); len(got) != 1 {
 		t.Errorf("job 4 was fetched %d times, want 1", len(got))
 	}
 }

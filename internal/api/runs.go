@@ -488,19 +488,11 @@ type createRunRequest struct {
 }
 
 func (s *server) createRun(w http.ResponseWriter, r *http.Request) {
-	jobID, ok := pathID(r)
+	job, ok := s.jobFromPath(w, r)
 	if !ok {
-		notFound(w, "job")
 		return
 	}
-	if _, err := store.GetJobSource(r.Context(), s.Pool, jobID); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			notFound(w, "job")
-		} else {
-			s.internalError(w, r, err)
-		}
-		return
-	}
+	jobID := job.ID
 	principal, ok := s.principal(w, r)
 	if !ok {
 		return

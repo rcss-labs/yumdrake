@@ -405,6 +405,9 @@ func (p *parser) configName(n *yaml.Node, context string) string {
 	return value
 }
 
+// ValidJobID reports whether id is a well-formed job id (the `job:` line of a job file).
+func ValidJobID(id string) bool { return namePattern.MatchString(id) }
+
 func (p *parser) name(n *yaml.Node, context string) string {
 	value := p.text(n, context)
 	if value != "" && !namePattern.MatchString(value) {

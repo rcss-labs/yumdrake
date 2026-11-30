@@ -49,7 +49,7 @@ func TestJobAndServiceIncludeSource(t *testing.T) {
 	}
 
 	// A job that was never good has no text.
-	h.src.put(jobsRepo, "j2", "jobs/broken.yaml", []byte("apiVersion: yumdrake/v1\nkind: Job\nbogus: true\n"))
+	h.src.put(jobsRepo, "j2", "jobs/broken.yaml", []byte("apiVersion: yumdrake/v1\nkind: Job\njob: broken\nbogus: true\n"))
 	never := h.registerJobAt("jobs/broken.yaml")
 	if source, present := never["source"]; !present || source != "" {
 		t.Errorf("never-good job source = %#v, want the empty string", source)
@@ -81,7 +81,7 @@ func TestJobListIncludesServicesAndApprovalLabels(t *testing.T) {
 	h.src.put(jobsRepo, "j1", "jobs/lite.yaml", []byte(lite))
 	h.registerJobAt("jobs/lite.yaml")
 
-	h.src.put(jobsRepo, "j1", "jobs/broken.yaml", []byte("apiVersion: yumdrake/v1\nkind: Job\nbogus: true\n"))
+	h.src.put(jobsRepo, "j1", "jobs/broken.yaml", []byte("apiVersion: yumdrake/v1\nkind: Job\njob: broken\nbogus: true\n"))
 	h.registerJobAt("jobs/broken.yaml")
 
 	code, raw := h.doRaw("GET", "/api/v1/jobs", h.adminToken, nil)
@@ -259,8 +259,11 @@ func TestNonAdminRegistersOnlyProtectedBranches(t *testing.T) {
 	if code, body := register(holder, "main"); code != http.StatusCreated {
 		t.Fatalf("protected branch = %d %v, want 201", code, body)
 	}
-	if code, body := register(h.adminToken, "topic"); code != http.StatusCreated {
-		t.Fatalf("admin on an unprotected branch = %d %v, want 201", code, body)
+	// The same file on the topic branch would repeat the job id, so the topic branch has a file of its own.
+	h.src.put(jobsRepo, "j1", "jobs/topic.yaml", jobFileWithID(t, "topic-job"))
+	code, raw := h.doRaw("POST", "/api/v1/jobs", h.adminToken, map[string]any{"repo": jobsRepo, "branch": "topic", "path": "jobs/topic.yaml"})
+	if code != http.StatusCreated {
+		t.Fatalf("admin on an unprotected branch = %d %s, want 201", code, raw)
 	}
 }
 
