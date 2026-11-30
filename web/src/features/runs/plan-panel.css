@@ -68,3 +68,28 @@
 .plan-body .ui-table th {
   background: transparent;
 }
+.plan-steps {
+  margin-top: 12px;
+}
+.plan-steps-title {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.plan-step {
+  display: grid;
+  gap: 4px;
+}
+.plan-step-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.plan-step-line {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.plan-step-emphasis {
+  color: var(--wait-t, var(--ink));
+  font-weight: 700;
+}

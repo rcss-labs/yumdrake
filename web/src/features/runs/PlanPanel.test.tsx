@@ -319,4 +319,47 @@ describe("PlanPanel after the run has failed its preflight", () => {
       await screen.findByRole("table", { name: /plan/i }),
     ).toBeInTheDocument();
   });
+
+  it("shows the steps of a service without ECS fields in plain words, with dashes instead of versions", async () => {
+    const plan = mockState().plans[runIds.planned]!;
+    const service = plan.services[1]!;
+    Object.assign(service, {
+      version: "",
+      previous_version: "",
+      image_digest: "",
+      ecs_service: "",
+      ecr_repository: "",
+      previous_task_definition: "",
+      config: [],
+      steps: [
+        { name: "fetch", use: "s3-action", do: "get", from: "s3://builds/1.2.3/", from_account: "555566667777", target: "in", source: { prefix: true, count: 42, total_size: 19_188_736 } },
+        { name: "wipe", use: "s3-action", do: "delete", target: "s3://site-bucket/old/", account: "111122223333", max_objects: 10, matched: { count: 4, total_size: 40 } },
+        { name: "build", use: "run-code", image: "node:22", path: "web", code_sha256: "0123456789abcdef" },
+        { name: "publish", use: "s3-publish", from: "dist", to: "s3://site-bucket/live/", to_account: "666677778888", delete: false },
+        { name: "flush", use: "cf-invalidation", distribution: "E1", paths: ["/*"] },
+        { name: "probe", use: "verify", url: "https://example.org", expect_status: 200 },
+        { name: "broken", use: "s3-action", do: "get", from: "s3://nope/", unreadable: true },
+      ],
+    });
+    await renderPlan(runIds.planned);
+    const row = rowOf(service.name);
+    const steps = within(within(row).getByRole("region", { name: "Steps" }));
+    expect(steps.getByText(/Copy s3:\/\/builds\/1.2.3\/ \(read with account 555566667777\) into the workspace as "in"/)).toBeInTheDocument();
+    expect(steps.getByText("42 objects, 18.3 MB under s3://builds/1.2.3/")).toBeInTheDocument();
+    expect(steps.getByText("4 objects, 40 B (at most 10)").tagName).toBe("STRONG");
+    expect(steps.getByText(/Run node:22 in "web"/)).toBeInTheDocument();
+    expect(steps.getByText("code sha256 0123456789ab")).toBeInTheDocument();
+    expect(steps.getByText(/removes files not in the new tree: no/)).toBeInTheDocument();
+    expect(steps.getByText("The list of changed files is known only when the step runs.")).toBeInTheDocument();
+    expect(steps.getByText("Invalidate /* on distribution E1")).toBeInTheDocument();
+    expect(steps.getByText("Check that https://example.org answers 200")).toBeInTheDocument();
+    expect(steps.getByText(/could not read what this step works on/)).toBeInTheDocument();
+    expect(within(row).queryByText("unknown")).not.toBeInTheDocument();
+    expect(within(within(row).getAllByRole("cell")[2]!).getByText("–")).toBeInTheDocument();
+  });
+
+  it("shows no Steps section for a service without steps", async () => {
+    await renderPlan(runIds.planned);
+    expect(screen.queryByRole("region", { name: "Steps" })).not.toBeInTheDocument();
+  });
 });

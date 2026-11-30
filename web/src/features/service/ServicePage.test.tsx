@@ -221,3 +221,29 @@ describe('Restore', () => {
     expect(screen.queryByText('The run page')).not.toBeInTheDocument()
   })
 })
+
+describe('a service without an ECS service', () => {
+  it('says not applicable instead of an error, and shows vars, the versions source and the TOML account', async () => {
+    answer((page) => {
+      page.service.versions = { ...page.service.versions, from: 's3://builds/{version}/{service}.zip', account: '555566667777' }
+      page.service.environments['hetzner-01'] = {
+        ecs_service: '',
+        ecr_repository: '',
+        vars: { SITE_BUCKET: 'site-bucket' },
+        env_files: [],
+        tomls: [{ name: 'site.toml', source: 'cfg/site.toml', destination: 's3://site/site.toml', line: 9, source_account: '555566667777' }],
+        line: 5,
+      }
+      page.environments[0]!.cell = { ...runningCell(''), state: 'not_applicable' }
+    })
+    show()
+    const dev = within(await screen.findByRole('region', { name: 'Running in hetzner-01' }))
+    expect(dev.getByText('Not applicable: this service has no ECS service')).toBeInTheDocument()
+    expect(dev.queryByText('Could not read')).not.toBeInTheDocument()
+    expect(dev.queryByText('Unknown version')).not.toBeInTheDocument()
+    expect(await screen.findByText('SITE_BUCKET = site-bucket')).toBeInTheDocument()
+    expect(screen.getByText(/s3:\/\/builds\/\{version\}\/\{service\}\.zip \(account 555566667777\)/)).toBeInTheDocument()
+    expect(screen.getByText('read with account 555566667777')).toBeInTheDocument()
+    expect(screen.getByText(/No ECS service: this service is not deployed to ECS/)).toBeInTheDocument()
+  })
+})

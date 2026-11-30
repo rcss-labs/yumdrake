@@ -335,4 +335,53 @@ describe('the Run tab', () => {
     expect(paths).not.toContain('/api/v1/jobs/1/versions')
     expect(paths).not.toContain('/api/v1/jobs/1/runs')
   })
+
+  describe('with a service that has no ECS service', () => {
+    const reason = 'has no versions: no ecr_repository and no versions.from'
+
+    it('offers no version picker in a group that needs none and can plan it', async () => {
+      mockState().jobs.find((job) => job.id === 3)!.definition!.groups = [
+        { id: 'portal', label: 'Portal services', services: ['site'], needs_version: false, line: 6 },
+      ]
+      server.use(
+        http.get('/api/v1/jobs/deploy-portal/versions', () =>
+          HttpResponse.json({ groups: { portal: { common: [], services: { site: [] }, unavailable: {} } } }),
+        ),
+      )
+      renderRunTab(3)
+      expect(await portalGroup()).toBeChecked()
+      expect(screen.queryByRole('combobox', { name: /version/i })).not.toBeInTheDocument()
+      expect(await planButton()).toBeEnabled()
+    })
+
+    it('lists the versions the server read from versions.from and plans the newest', async () => {
+      const object = (tag: string) => ({ tag, digest: '', pushed_at: '2026-11-26T12:00:00Z' })
+      mockState().jobs.find((job) => job.id === 3)!.definition!.groups = [
+        { id: 'portal', label: 'Portal services', services: ['site'], needs_version: true, line: 6 },
+      ]
+      server.use(
+        http.get('/api/v1/jobs/deploy-portal/versions', () =>
+          HttpResponse.json({ groups: { portal: { common: ['2.0.0', '1.9.0'], services: { site: ['2.0.0', '1.9.0'].map(object) }, unavailable: {} } } }),
+        ),
+      )
+      renderRunTab(3)
+      expect(await screen.findByRole('combobox', { name: 'Portal services version' })).toHaveValue('2.0.0')
+      await userEvent.click(await planButton())
+      await waitFor(() => expect(created()).toHaveLength(1))
+      expect(created()[0]!.body).toMatchObject({ selection: { portal: { version: '2.0.0', services: { site: '2.0.0' } } } })
+    })
+
+    it('says in plain words why a service with neither ECR nor versions.from cannot be run', async () => {
+      mockState().jobs.find((job) => job.id === 3)!.definition!.groups = [
+        { id: 'portal', label: 'Portal services', services: ['site'], needs_version: true, line: 6 },
+      ]
+      server.use(
+        http.get('/api/v1/jobs/deploy-portal/versions', () =>
+          HttpResponse.json({ groups: { portal: { common: [], services: {}, unavailable: { site: reason } } } }),
+        ),
+      )
+      renderRunTab(3)
+      expect(await screen.findByText(`Not available: ${reason}`)).toBeInTheDocument()
+    })
+  })
 })

@@ -158,11 +158,16 @@ export interface Toml {
   source: string;
   destination: string;
   line: number;
+  /** The AWS account the file is read with, when it is not the environment's own. */
+  source_account?: string;
 }
 
 export interface ServiceEnvironment {
+  /** "" for a service without ECS fields; ecr_repository is then "" too. */
   ecs_service: string;
   ecr_repository: string;
+  /** Names and values a step or a file may use as placeholders. */
+  vars?: Record<string, string>;
   env_files: EnvFile[];
   tomls: Toml[];
   line: number;
@@ -172,6 +177,10 @@ export interface VersionRule {
   pattern: string;
   sort: string;
   limit: number;
+  /** An s3://bucket/{version}/{service}.zip template the versions are listed from instead of ECR. */
+  from?: string;
+  /** The account that template is read with. */
+  account?: string;
 }
 
 /** GET /api/v1/inventory/services/{name} */
@@ -191,8 +200,20 @@ export interface JobNeed {
   line: number;
 }
 
+export type JobStepUse =
+  | "s3-action"
+  | "run-code"
+  | "s3-publish"
+  | "cf-invalidation";
+
+export interface CacheControlRule {
+  match: string;
+  value: string;
+}
+
 export interface JobStep {
   name: string;
+  /** One of the actions the server knows; JobStepUse lists the generic ones. */
   use: string;
   group: string;
   /** 0 means not set. */
@@ -203,6 +224,37 @@ export interface JobStep {
   stable_for?: number;
   /** ecs-resume only: the task count to fall back on. Absent when not set. */
   count?: number;
+  /** s3-action. */
+  do?: "get" | "put" | "delete";
+  from?: string;
+  from_account?: string;
+  to?: string;
+  to_account?: string;
+  target?: string;
+  account?: string;
+  max_objects?: number;
+  /** run-code. */
+  image?: string;
+  code?: string;
+  path?: string;
+  keep?: string[];
+  env?: Record<string, string>;
+  cpu?: number;
+  memory?: number;
+  retries_on_interruption?: number;
+  cache?: string;
+  /** s3-publish (from, to and to_account are shared with s3-action). */
+  delete?: boolean;
+  last?: string[];
+  cache_control?: CacheControlRule[];
+  allow_shrink?: boolean;
+  /** cf-invalidation. */
+  distribution?: string;
+  paths?: string[];
+  /** verify. */
+  url?: string;
+  expect_status?: number;
+  expect_text?: string;
   /** [] when the step needs nothing. */
   needs: JobNeed[];
   line: number;
@@ -1020,6 +1072,49 @@ export interface ConfigItem {
   not_restored?: string;
 }
 
+/** What an s3-action step will read, as pinned by the plan. */
+export interface PlanSource {
+  prefix: boolean;
+  count: number;
+  total_size: number;
+  list_hash?: string;
+  objects?: { key: string; etag: string; version_id?: string; size: number }[];
+}
+
+/** The resolved form of one generic step for one service (manifest.StepPlan). */
+export interface PlanStep {
+  name: string;
+  use: string;
+  do?: string;
+  from?: string;
+  from_account?: string;
+  to?: string;
+  to_account?: string;
+  target?: string;
+  account?: string;
+  max_objects?: number;
+  image?: string;
+  code_sha256?: string;
+  path?: string;
+  keep?: string[];
+  env?: Record<string, string>;
+  cpu?: number;
+  memory?: number;
+  cache?: string;
+  delete?: boolean;
+  last?: string[];
+  cache_control?: CacheControlRule[];
+  allow_shrink?: boolean;
+  distribution?: string;
+  paths?: string[];
+  url?: string;
+  expect_status?: number;
+  expect_text?: string;
+  source?: PlanSource;
+  matched?: { count: number; total_size: number };
+  unreadable?: boolean;
+}
+
 export interface PlanService {
   name: string;
   group: string;
@@ -1039,6 +1134,8 @@ export interface PlanService {
   scaling?: PlanScaling;
   /** The state an earlier shutdown saved on the service. */
   saved_state?: { count: number; run_id: number; scaling?: PlanScaling };
+  /** The resolved generic steps that cover the service; absent when none does. */
+  steps?: PlanStep[];
 }
 
 export interface PlanScaling {
@@ -1206,7 +1303,7 @@ export interface Overview {
 
 /** One service in one environment, as read from ECS. */
 export interface RunningCell {
-  state: "ok" | "error" | "absent";
+  state: "ok" | "error" | "absent" | "not_applicable";
   /** "" when ECS runs it but no version could be worked out. */
   version: string;
   /** "family:revision". */

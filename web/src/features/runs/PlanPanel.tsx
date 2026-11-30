@@ -5,11 +5,12 @@ import type {
   ConfigItem,
   Plan,
   PlanService,
+  PlanStep,
   RunDetail,
   RunStep,
 } from "../../api/types";
 import { Card, DataTable, Loading, Note, Tag, type DataColumn } from "../../ui";
-import { failedChecks, fallbackItems, taskNotes } from "./planModel";
+import { describeStep, failedChecks, fallbackItems, taskNotes } from "./planModel";
 import { useRunPlan } from "./queries";
 import "./plan-panel.css";
 
@@ -122,6 +123,46 @@ function ConfigEntry({ item }: { item: ConfigItem }) {
   );
 }
 
+function StepEntry({ step }: { step: PlanStep }) {
+  const words = describeStep(step);
+  return (
+    <li className="plan-step">
+      <span className="plan-step-head">
+        <span className="plan-mono">{words.name}</span>
+        <Tag>{words.use}</Tag>
+      </span>
+      <p className="plan-step-line">
+        {words.headline}
+        {words.emphasis && (
+          <>
+            {": "}
+            <strong className="plan-step-emphasis">{words.emphasis}</strong>
+          </>
+        )}
+      </p>
+      {words.details.map((detail) => (
+        <p key={detail} className="plan-step-line plan-old">
+          {detail}
+        </p>
+      ))}
+      {words.unreadable && <Note tone="warning">{words.unreadable}</Note>}
+    </li>
+  );
+}
+
+function StepList({ steps }: { steps: PlanStep[] }) {
+  return (
+    <section className="plan-steps" aria-label="Steps">
+      <h4 className="plan-steps-title">Steps</h4>
+      <ul className="plan-config">
+        {steps.map((step) => (
+          <StepEntry key={step.name} step={step} />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 /** A service no step deploys a version to: its plan has no version and is not a restore. */
 function isVersionless(service: PlanService, restore: boolean) {
   return !restore && service.version === "";
@@ -160,7 +201,7 @@ function columnsFor(
         isVersionless(service, restore) ? (
           <span className="plan-old">no version change</span>
         ) : !service.previous_version ? (
-          <span className="plan-old">unknown</span>
+          <span className="plan-old">{service.ecs_service === "" ? "–" : "unknown"}</span>
         ) : service.previous_version === service.version ? (
           <span className="plan-old">unchanged</span>
         ) : (
@@ -181,7 +222,10 @@ function columnsFor(
       header: "Task definition",
       render: (service) => (
         <span className="plan-mono">
-          {service.previous_task_definition}
+          {service.previous_task_definition === "" &&
+          !service.target_task_definition
+            ? "–"
+            : service.previous_task_definition}
           {service.target_task_definition && (
             <>
               {" "}
@@ -195,16 +239,22 @@ function columnsFor(
     {
       key: "config",
       header: "Config",
-      render: (service) =>
-        service.config.length === 0 ? (
-          <span className="plan-old">none</span>
-        ) : (
-          <ul className="plan-config">
-            {service.config.map((item) => (
-              <ConfigEntry key={`${item.kind}/${item.name}`} item={item} />
-            ))}
-          </ul>
-        ),
+      render: (service) => (
+        <>
+          {service.config.length === 0 ? (
+            <span className="plan-old">none</span>
+          ) : (
+            <ul className="plan-config">
+              {service.config.map((item) => (
+                <ConfigEntry key={`${item.kind}/${item.name}`} item={item} />
+              ))}
+            </ul>
+          )}
+          {service.steps && service.steps.length > 0 && (
+            <StepList steps={service.steps} />
+          )}
+        </>
+      ),
     },
   ];
 }

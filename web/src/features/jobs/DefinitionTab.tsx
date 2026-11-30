@@ -14,8 +14,42 @@ function needText(need: JobNeed) {
   return need.scope === 'service' ? `After ${need.step}, per service` : `After ${need.step}, the whole step`
 }
 
+const list = (items: string[] | undefined) => (items ?? []).join(', ')
+
+/** What the step does, field by field. Code is never printed; only its length. */
+function actionFacts(step: JobStep): string[] {
+  const account = (value: string | undefined) => (value ? ` (account ${value})` : '')
+  const facts: string[] = []
+  if (step.do) facts.push(`Does: ${step.do}`)
+  if (step.from) facts.push(`From: ${step.from}${account(step.from_account)}`)
+  if (step.to) facts.push(`To: ${step.to}${account(step.to_account)}`)
+  if (step.target) facts.push(`Target: ${step.target}`)
+  if (step.account) facts.push(`Account: ${step.account}`)
+  if (step.max_objects) facts.push(`At most ${step.max_objects} objects`)
+  if (step.image) facts.push(`Image: ${step.image}`)
+  if (step.path) facts.push(`Path: ${step.path}`)
+  if (step.keep && step.keep.length > 0) facts.push(`Keeps: ${list(step.keep)}`)
+  if (step.code) facts.push(`code: ${step.code.split('\n').length} lines`)
+  for (const [name, value] of Object.entries(step.env ?? {})) facts.push(`Env: ${name}=${value}`)
+  if (step.cpu) facts.push(`CPU: ${step.cpu}`)
+  if (step.memory) facts.push(`Memory: ${step.memory}`)
+  if (step.retries_on_interruption) facts.push(`Retries after an interruption: ${step.retries_on_interruption}`)
+  if (step.cache) facts.push(`Cache: ${step.cache}`)
+  if (step.delete !== undefined) facts.push(`Removes files not in the new tree: ${step.delete ? 'yes' : 'no'}`)
+  if (step.last && step.last.length > 0) facts.push(`Uploaded last: ${list(step.last)}`)
+  for (const rule of step.cache_control ?? []) facts.push(`Cache-Control for ${rule.match}: ${rule.value}`)
+  if (step.allow_shrink) facts.push('May publish a much smaller tree')
+  if (step.distribution) facts.push(`Distribution: ${step.distribution}`)
+  if (step.paths && step.paths.length > 0) facts.push(`Invalidates: ${list(step.paths)}`)
+  if (step.url) facts.push(`URL: ${step.url}`)
+  if (step.expect_status) facts.push(`Expects status ${step.expect_status}`)
+  if (step.expect_text) facts.push(`Expects text: ${step.expect_text}`)
+  return facts
+}
+
 function stepFacts(step: JobStep): string[] {
   return [
+    ...actionFacts(step),
     ...(step.needs ?? []).map(needText),
     ...(step.max_parallel > 0 ? [`Up to ${step.max_parallel} at a time`] : []),
     ...(step.timeout > 0 ? [`Timeout ${formatDuration(step.timeout)}`] : []),

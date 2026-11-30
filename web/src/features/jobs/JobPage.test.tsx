@@ -128,6 +128,34 @@ describe('the job page', () => {
     expect(within(within(panel).getByRole('listitem', { name: 'start' })).getByText('Resumes to 3 tasks when nothing was recorded')).toBeInTheDocument()
   })
 
+  it('lists the fields of the generic steps, and the length of code instead of the code', async () => {
+    const base = { group: 'backends', max_parallel: 0, timeout: 0, needs: [], line: 40 }
+    mockState().jobs[0]!.definition!.steps.push(
+      { ...base, name: 'delete-old', use: 's3-action', do: 'delete', target: 's3://site-bucket/old/', account: '111122223333', max_objects: 10 },
+      { ...base, name: 'build', use: 'run-code', image: 'node:22', path: 'web', keep: ['dist'], code: 'npm ci\nnpm run build\n', env: { MODE: 'prod' }, cpu: 1024, memory: 2048, cache: 'npm' },
+      { ...base, name: 'publish', use: 's3-publish', from: 'dist', to: 's3://site-bucket/live/', to_account: '666677778888', delete: true, last: ['*.html'], cache_control: [{ match: '*.js', value: 'max-age=31536000' }] },
+      { ...base, name: 'flush', use: 'cf-invalidation', distribution: 'E123', paths: ['/*'] },
+      { ...base, name: 'probe', use: 'verify', url: 'https://example.org', expect_status: 200, expect_text: 'ok' },
+    )
+    renderJob('/jobs/deploy-backend?tab=definition')
+    const panel = await definitionPanel()
+    const item = (name: string) => within(panel).getByRole('listitem', { name })
+    expect(within(item('delete-old')).getByText('Does: delete')).toBeInTheDocument()
+    expect(within(item('delete-old')).getByText('Target: s3://site-bucket/old/')).toBeInTheDocument()
+    expect(within(item('delete-old')).getByText('Account: 111122223333')).toBeInTheDocument()
+    expect(within(item('delete-old')).getByText('At most 10 objects')).toBeInTheDocument()
+    expect(within(item('build')).getByText('code: 3 lines')).toBeInTheDocument()
+    expect(within(item('build')).queryByText(/npm ci/)).not.toBeInTheDocument()
+    expect(within(item('build')).getByText('Env: MODE=prod')).toBeInTheDocument()
+    expect(within(item('build')).getByText('Keeps: dist')).toBeInTheDocument()
+    expect(within(item('publish')).getByText('To: s3://site-bucket/live/ (account 666677778888)')).toBeInTheDocument()
+    expect(within(item('publish')).getByText('Removes files not in the new tree: yes')).toBeInTheDocument()
+    expect(within(item('publish')).getByText('Cache-Control for *.js: max-age=31536000')).toBeInTheDocument()
+    expect(within(item('flush')).getByText('Invalidates: /*')).toBeInTheDocument()
+    expect(within(item('probe')).getByText('Expects status 200')).toBeInTheDocument()
+    expect(within(item('probe')).getByText('URL: https://example.org')).toBeInTheDocument()
+  })
+
   it('shows where the job is read from and when', async () => {
     renderJob('/jobs/deploy-backend?tab=definition')
     const panel = await definitionPanel()

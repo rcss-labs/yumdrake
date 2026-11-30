@@ -86,6 +86,7 @@ function EnvironmentCard({ serviceName, item }: { serviceName: string; item: Ser
           <Tag>{item.label}</Tag>
         </h3>
         {cell.state === 'absent' && <p className="svc-muted">Not set up</p>}
+        {cell.state === 'not_applicable' && <p className="svc-muted">Not applicable: this service has no ECS service</p>}
         {cell.state === 'error' && (
           <p className="svc-error">
             Could not read <span className="mono">{cell.error}</span>
@@ -141,6 +142,19 @@ export function ServicePage() {
           { label: 'Version pattern', value: <span className="mono">{service.versions.pattern}</span> },
           { label: 'Sorted by', value: <span className="mono">{service.versions.sort}</span> },
           { label: 'Versions offered', value: <span className="mono">{service.versions.limit}</span> },
+          ...(service.versions.from
+            ? [
+                {
+                  label: 'Versions listed from',
+                  value: (
+                    <span className="mono">
+                      {service.versions.from}
+                      {service.versions.account ? ` (account ${service.versions.account})` : ''}
+                    </span>
+                  ),
+                },
+              ]
+            : []),
           { label: 'Defined in', value: <span className="mono">{service.file}</span> },
         ]}
       />

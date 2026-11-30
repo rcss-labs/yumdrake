@@ -33,6 +33,10 @@ describe('intendedOperation', () => {
     ['verify', 'Check that billing is healthy and stays healthy'],
     ['ecs-shutdown', 'Shut billing down (desired count 0) after recording its task count'],
     ['ecs-resume', 'Start billing again at its recorded task count'],
+    ['s3-action', "Copy or delete S3 objects for billing (the run's plan lists the exact locations)"],
+    ['run-code', 'Run the build code for billing in a one-off task'],
+    ['s3-publish', 'Publish the built site for billing to its bucket'],
+    ['cf-invalidation', 'Invalidate the CloudFront cache for billing'],
   ])('words %s without a version', (use, sentence) => {
     expect(intendedOperation(leg, use)).toBe(sentence)
   })

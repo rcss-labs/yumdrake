@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { plansFixture, runIds } from "../../test/fixtures";
 import type { PlanService, RunStep } from "../../api/types";
-import { failedChecks, fallbackItems, taskNotes } from "./planModel";
+import type { PlanStep } from "../../api/types";
+import { describeStep, failedChecks, fallbackItems, formatBytes, taskNotes } from "./planModel";
 
 describe("failedChecks", () => {
   it("returns only the checks that failed", () => {
@@ -157,5 +158,87 @@ describe("taskNotes", () => {
       "Tasks: 2 running, 3 wanted",
       "Auto scaling: between 2 and 10 tasks",
     ]);
+  });
+});
+
+describe("formatBytes", () => {
+  it("uses the largest unit that keeps the number small", () => {
+    expect(formatBytes(9)).toBe("9 B");
+    expect(formatBytes(1536)).toBe("1.5 KB");
+    expect(formatBytes(19_188_736)).toBe("18.3 MB");
+  });
+});
+
+describe("describeStep", () => {
+  const step = (over: Partial<PlanStep>): PlanStep => ({ name: "s", use: "s3-action", ...over });
+
+  it("words a get of one object with its size and ETag", () => {
+    const words = describeStep(
+      step({
+        do: "get",
+        from: "s3://builds/1.2.3/site.zip",
+        from_account: "555566667777",
+        target: "in",
+        source: { prefix: false, count: 1, total_size: 9, objects: [{ key: "1.2.3/site.zip", etag: "abc", size: 9 }] },
+      }),
+    );
+    expect(words.headline).toBe('Copy s3://builds/1.2.3/site.zip (read with account 555566667777) into the workspace as "in"');
+    expect(words.details).toEqual(['1 object, 9 B, ETag "abc"']);
+  });
+
+  it("words a get of a prefix with its count and total size", () => {
+    const words = describeStep(
+      step({ do: "get", from: "s3://builds/1.2.3/", target: "in", source: { prefix: true, count: 42, total_size: 19_188_736 } }),
+    );
+    expect(words.details).toEqual(["42 objects, 18.3 MB under s3://builds/1.2.3/"]);
+  });
+
+  it("words a put and keeps the account of the destination", () => {
+    expect(describeStep(step({ do: "put", from: "dist", to: "s3://site-bucket/live/", to_account: "666677778888" })).headline).toBe(
+      'Copy workspace "dist" to s3://site-bucket/live/ (written with account 666677778888)',
+    );
+  });
+
+  it("puts what a delete removes in the emphasised part, with the limit", () => {
+    const words = describeStep(
+      step({ do: "delete", target: "s3://site-bucket/old/", account: "111122223333", max_objects: 10, matched: { count: 4, total_size: 40 } }),
+    );
+    expect(words.headline).toBe("Delete s3://site-bucket/old/ with account 111122223333");
+    expect(words.emphasis).toBe("4 objects, 40 B (at most 10)");
+  });
+
+  it("words run-code with the shortened code hash, the env as resolved and where the code is shown", () => {
+    const words = describeStep(
+      step({ use: "run-code", image: "node:22", path: "web", keep: ["dist", "logs"], env: { MODE: "prod" }, code_sha256: "0123456789abcdef0123" }),
+    );
+    expect(words.headline).toBe('Run node:22 in "web", keep dist, logs');
+    expect(words.details).toEqual(["MODE=prod", "code sha256 0123456789ab", "The code is shown in the job definition."]);
+    expect(describeStep(step({ use: "run-code", image: "node:22" })).headline).toBe("Run node:22 in the workspace root");
+  });
+
+  it("words s3-publish with delete yes or no, the last files and that the file list is known later", () => {
+    const words = describeStep(
+      step({ use: "s3-publish", from: "dist", to: "s3://site-bucket/live/", to_account: "666677778888", delete: true, last: ["*.html"] }),
+    );
+    expect(words.headline).toBe(
+      'Publish workspace "dist" to s3://site-bucket/live/ with account 666677778888; removes files not in the new tree: yes; uploaded last: *.html',
+    );
+    expect(words.details).toContain("The list of changed files is known only when the step runs.");
+    expect(describeStep(step({ use: "s3-publish", from: "dist", to: "s3://b/" })).headline).toContain("removes files not in the new tree: no");
+  });
+
+  it("words an invalidation and a verify with a url", () => {
+    expect(describeStep(step({ use: "cf-invalidation", distribution: "arn:aws:cloudfront::1:distribution/E1", paths: ["/*"] })).headline).toBe(
+      "Invalidate /* on distribution arn:aws:cloudfront::1:distribution/E1",
+    );
+    expect(describeStep(step({ use: "verify", url: "https://example.org", expect_status: 200, expect_text: "ok" })).headline).toBe(
+      'Check that https://example.org answers 200 and contains "ok"',
+    );
+  });
+
+  it("says when the plan could not read what the step works on", () => {
+    expect(describeStep(step({ do: "get", from: "s3://b/k", unreadable: true })).unreadable).toBe(
+      "The plan could not read what this step works on; see the failed checks.",
+    );
   });
 });

@@ -4,6 +4,7 @@ import type {
   ConfigItem,
   Plan,
   PlanService,
+  PlanStep,
   RunStep,
 } from "../../api/types";
 
@@ -90,4 +91,132 @@ export function taskNotes(service: PlanService, steps: RunStep[]): string[] {
       );
   }
   return notes;
+}
+
+/** A size in bytes in the unit a person reads at a glance: "9 B", "18.3 MB". */
+export function formatBytes(bytes: number): string {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit++;
+  }
+  const text = unit === 0 ? String(value) : value.toFixed(1);
+  return `${text} ${units[unit]}`;
+}
+
+function objects(count: number) {
+  return `${count} ${count === 1 ? "object" : "objects"}`;
+}
+
+/** The words for one resolved step: a headline, an emphasised part (what a delete removes), and further lines. */
+export interface StepDescription {
+  name: string;
+  use: string;
+  headline: string;
+  /** Said with the weight of a warning, after the headline. */
+  emphasis?: string;
+  details: string[];
+  /** Set when the plan could not read what the step works on. */
+  unreadable?: string;
+}
+
+const withAccount = (account: string | undefined, verb: string) =>
+  account ? ` (${verb} with account ${account})` : "";
+
+function s3ActionWords(step: PlanStep): Pick<StepDescription, "headline" | "emphasis" | "details"> {
+  const details: string[] = [];
+  const source = step.source;
+  if (step.do === "get") {
+    if (source) {
+      const first = source.objects?.[0];
+      details.push(
+        source.prefix
+          ? `${objects(source.count)}, ${formatBytes(source.total_size)} under ${step.from ?? ""}`
+          : first
+            ? `${objects(source.count)}, ${formatBytes(source.total_size)}, ETag "${first.etag}"`
+            : `${objects(source.count)}, ${formatBytes(source.total_size)}`,
+      );
+    }
+    return {
+      headline: `Copy ${step.from ?? ""}${withAccount(step.from_account, "read")} into the workspace${step.target ? ` as "${step.target}"` : ""}`,
+      details,
+    };
+  }
+  if (step.do === "put") {
+    return {
+      headline: `Copy workspace "${step.from ?? ""}" to ${step.to ?? ""}${withAccount(step.to_account, "written")}`,
+      details,
+    };
+  }
+  if (step.do === "delete") {
+    const limit = step.max_objects ? ` (at most ${step.max_objects})` : "";
+    return {
+      headline: `Delete ${step.target ?? ""}${step.account ? ` with account ${step.account}` : ""}`,
+      emphasis: step.matched
+        ? `${objects(step.matched.count)}, ${formatBytes(step.matched.total_size)}${limit}`
+        : undefined,
+      details,
+    };
+  }
+  return { headline: `S3 action ${step.do ?? ""}`.trim(), details };
+}
+
+/** Plain words for each kind of generic step in a plan; the exact sentences are what the plan panel shows. */
+export function describeStep(step: PlanStep): StepDescription {
+  const base = { name: step.name, use: step.use };
+  const unreadable = step.unreadable
+    ? "The plan could not read what this step works on; see the failed checks."
+    : undefined;
+  switch (step.use) {
+    case "s3-action":
+      return { ...base, ...s3ActionWords(step), unreadable };
+    case "run-code": {
+      const where = step.path ? `"${step.path}"` : "the workspace root";
+      const keep = step.keep && step.keep.length > 0 ? `, keep ${step.keep.join(", ")}` : "";
+      const details = Object.entries(step.env ?? {}).map(([name, value]) => `${name}=${value}`);
+      if (step.cpu || step.memory) {
+        details.push(
+          [step.cpu ? `cpu ${step.cpu}` : "", step.memory ? `memory ${step.memory}` : ""]
+            .filter(Boolean)
+            .join(", "),
+        );
+      }
+      if (step.cache) details.push(`cache ${step.cache}`);
+      if (step.code_sha256) details.push(`code sha256 ${step.code_sha256.slice(0, 12)}`);
+      details.push("The code is shown in the job definition.");
+      return { ...base, headline: `Run ${step.image ?? ""} in ${where}${keep}`, details, unreadable };
+    }
+    case "s3-publish": {
+      const lastFiles = step.last && step.last.length > 0 ? `; uploaded last: ${step.last.join(", ")}` : "";
+      const details = (step.cache_control ?? []).map((rule) => `Cache-Control for ${rule.match}: ${rule.value}`);
+      if (step.allow_shrink) details.push("The new tree may be much smaller than the one now published.");
+      details.push("The list of changed files is known only when the step runs.");
+      return {
+        ...base,
+        headline: `Publish workspace "${step.from ?? ""}" to ${step.to ?? ""}${step.to_account ? ` with account ${step.to_account}` : ""}; removes files not in the new tree: ${step.delete ? "yes" : "no"}${lastFiles}`,
+        details,
+        unreadable,
+      };
+    }
+    case "cf-invalidation":
+      return {
+        ...base,
+        headline: `Invalidate ${(step.paths ?? []).join(", ")} on distribution ${step.distribution ?? ""}`,
+        details: [],
+        unreadable,
+      };
+    case "verify":
+      return {
+        ...base,
+        headline: step.url
+          ? `Check that ${step.url} answers${step.expect_status ? ` ${step.expect_status}` : ""}${step.expect_text ? ` and contains "${step.expect_text}"` : ""}`
+          : "Check that the service is healthy",
+        details: [],
+        unreadable,
+      };
+    default:
+      return { ...base, headline: `${step.use} ${step.name}`, details: [], unreadable };
+  }
 }

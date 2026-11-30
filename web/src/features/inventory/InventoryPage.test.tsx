@@ -569,6 +569,44 @@ describe('the services tab', () => {
   })
 })
 
+describe('the services tab for a service without an ECS service', () => {
+  it('shows none in the ECS columns and, when opened, its vars and no ECS rows', async () => {
+    server.use(
+      http.get('/api/v1/inventory', () => {
+        const services = inventoryFixture.services.map((service) =>
+          service.name !== 'backend-api'
+            ? service
+            : {
+                ...service,
+                blocks: {
+                  ...service.blocks,
+                  'hetzner-02': {
+                    ...service.blocks['hetzner-02']!,
+                    ecs_service: '',
+                    ecr_repository: '',
+                    vars: { SITE_BUCKET: 'site-bucket' },
+                    tomls: [{ name: 'site.toml', source: 'cfg/site.toml', destination: 's3://x/site.toml', line: 9, source_account: '555566667777' }],
+                  },
+                },
+              },
+        )
+        return HttpResponse.json({ ...inventoryFixture, services })
+      }),
+    )
+    const { table } = await servicesTable()
+    await userEvent.click(serviceToggle(table, 'backend-api'))
+    const toggle = envToggle(table, 'hetzner-02')
+    const cells = within(toggle.closest('tr')!).getAllByRole('cell')
+    expect(cells[2]).toHaveTextContent('none')
+    expect(cells[3]).toHaveTextContent('none')
+    await userEvent.click(toggle)
+    const detail = document.getElementById(toggle.getAttribute('aria-controls')!)!
+    expect(within(detail).getByText('SITE_BUCKET = site-bucket')).toBeInTheDocument()
+    expect(within(detail).getByText(/read with account 555566667777/)).toBeInTheDocument()
+    expect(within(detail).queryByText('ECR repository')).not.toBeInTheDocument()
+  })
+})
+
 describe('loading and failure', () => {
   it('shows a loading state, then the inventory', async () => {
     delayNext('GET', '/api/v1/inventory', 100)

@@ -1,6 +1,6 @@
 import { Fragment, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import type { Inventory, ServiceEnvironment, ServiceSummary } from '../../api/types'
+import type { EnvFile, Inventory, ServiceEnvironment, ServiceSummary, Toml } from '../../api/types'
 import { Card, CodeBlock, SearchBox } from '../../ui'
 import { cx } from '../../ui/classnames'
 import { servicePath } from '../service/servicePath'
@@ -41,12 +41,35 @@ function Short({ full, short }: { full: string; short: string }) {
   )
 }
 
+function hasEcs(block: ServiceEnvironment) {
+  return block.ecs_service !== '' || block.ecr_repository !== ''
+}
+
 function names(files: { name: string }[] | null) {
   if (!files || files.length === 0) return <span className="inv-muted">none</span>
   return <span className="mono">{files.map((file) => file.name).join(SEPARATOR)}</span>
 }
 
-function FileList({ title, files }: { title: string; files: { name: string; source: string; destination: string }[] | null }) {
+function VarList({ vars }: { vars: Record<string, string> | undefined }) {
+  const entries = Object.entries(vars ?? {})
+  if (entries.length === 0) return null
+  return (
+    <div>
+      <dt>Vars</dt>
+      <dd>
+        <ul className="inv-file-list">
+          {entries.map(([name, value]) => (
+            <li key={name} className="mono">
+              {`${name} = ${value}`}
+            </li>
+          ))}
+        </ul>
+      </dd>
+    </div>
+  )
+}
+
+function FileList({ title, files }: { title: string; files: (Toml | EnvFile)[] | null }) {
   if (!files || files.length === 0) return null
   return (
     <div>
@@ -56,6 +79,7 @@ function FileList({ title, files }: { title: string; files: { name: string; sour
           {files.map((file) => (
             <li key={`${file.name}:${file.source}`} className="mono">
               {`${file.name}: ${file.source} → ${file.destination}`}
+              {'source_account' in file && file.source_account ? ` (read with account ${file.source_account})` : ''}
             </li>
           ))}
         </ul>
@@ -85,14 +109,24 @@ function ServiceDetail({ row }: { row: ServiceRow }) {
             </Link>
           </dd>
         </div>
-        <div>
-          <dt>ECS service</dt>
-          <dd className="mono">{block.ecs_service}</dd>
-        </div>
-        <div>
-          <dt>ECR repository</dt>
-          <dd className="mono">{block.ecr_repository}</dd>
-        </div>
+        {hasEcs(block) ? (
+          <>
+            <div>
+              <dt>ECS service</dt>
+              <dd className="mono">{block.ecs_service}</dd>
+            </div>
+            <div>
+              <dt>ECR repository</dt>
+              <dd className="mono">{block.ecr_repository}</dd>
+            </div>
+          </>
+        ) : (
+          <div>
+            <dt>ECS service</dt>
+            <dd className="inv-muted">None: this service has no ECS service</dd>
+          </div>
+        )}
+        <VarList vars={block.vars} />
         <FileList title="Env files" files={block.env_files} />
         <FileList title="TOML files" files={block.tomls} />
       </dl>
@@ -241,10 +275,18 @@ export function ServicesTab({ inventory }: { inventory: Inventory }) {
                                   </td>
                                   <td />
                                   <td>
-                                    <Short full={row.block.ecs_service} short={shortEcs(row.block.ecs_service)} />
+                                    {row.block.ecs_service === '' ? (
+                                      <span className="inv-muted">none</span>
+                                    ) : (
+                                      <Short full={row.block.ecs_service} short={shortEcs(row.block.ecs_service)} />
+                                    )}
                                   </td>
                                   <td>
-                                    <Short full={row.block.ecr_repository} short={shortEcr(row.block.ecr_repository)} />
+                                    {row.block.ecr_repository === '' ? (
+                                      <span className="inv-muted">none</span>
+                                    ) : (
+                                      <Short full={row.block.ecr_repository} short={shortEcr(row.block.ecr_repository)} />
+                                    )}
                                   </td>
                                   <td>{names(row.block.env_files)}</td>
                                   <td>{names(row.block.tomls)}</td>
