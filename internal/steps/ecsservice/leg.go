@@ -325,9 +325,6 @@ func (l *leg) stoppedTasks(deploymentID string, since time.Time) (tasks []ecstyp
 			Cluster: aws.String(l.ref.Cluster), ServiceName: aws.String(l.ref.Service),
 			DesiredStatus: ecstypes.DesiredStatusStopped, NextToken: token,
 		}
-		if deploymentID != "" {
-			in.StartedBy = aws.String(deploymentID)
-		}
 		list, err := l.cl.ECS.ListTasks(callCtx, in)
 		cancel()
 		if err != nil {
@@ -346,6 +343,11 @@ func (l *leg) stoppedTasks(deploymentID string, since time.Time) (tasks []ecstyp
 			return nil, resolve.ErrorDetail("ecs:DescribeTasks", err)
 		}
 		for _, t := range out.Tasks {
+			// ListTasks cannot combine a service name with a startedBy filter, so the
+			// deployment's tasks are picked out here.
+			if deploymentID != "" && aws.ToString(t.StartedBy) != deploymentID {
+				continue
+			}
 			if t.StoppedAt != nil && t.StoppedAt.Before(since) {
 				continue
 			}

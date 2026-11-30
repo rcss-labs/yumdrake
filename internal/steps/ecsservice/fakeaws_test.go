@@ -313,9 +313,7 @@ func (f *fakeAWS) ListTasks(_ context.Context, in *ecs.ListTasksInput, _ ...func
 	}
 	var arns []string
 	for _, t := range f.stopped {
-		if in.StartedBy == nil || aws.ToString(t.StartedBy) == *in.StartedBy {
-			arns = append(arns, aws.ToString(t.TaskArn))
-		}
+		arns = append(arns, aws.ToString(t.TaskArn))
 	}
 	return &ecs.ListTasksOutput{TaskArns: arns}, nil
 }
