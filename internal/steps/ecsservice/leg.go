@@ -102,6 +102,10 @@ type Deps struct {
 	// reported; default 15s, as for ecs-deploy. verify has its own stable_for.
 	StableFor time.Duration
 	Clock     Clock // nil means real time
+
+	// urlNet is how verify reaches a URL. It is not exported and never set by
+	// configuration: only tests in this package change it.
+	urlNet urlNetwork
 }
 
 // Result is the leg's result.
@@ -149,6 +153,10 @@ type leg struct {
 	step    spec.Step // the step's parameters, from the run's job snapshot
 	ops     []store.Op
 	timeout time.Duration
+	// probe is the URL check of a verify step; urlOnly says the service has no
+	// ECS fields, so the URL is all there is to check.
+	probe   *urlProbe
+	urlOnly bool
 
 	res          Result
 	cancelLogged bool
@@ -165,12 +173,6 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 	}
 	if task.Step != nil {
 		l.step = stepParameters(task.Run.JobSnapshot, task.Step.Name)
-		if task.Step.Use == "verify" && l.step.URL != "" {
-			// The address check is a later part of the verify step; until it exists a
-			// step that asks for it must not pass as if it had been done.
-			env.Log("error", "The URL check of verify is not available yet in this version of Yumdrake.")
-			return l.end("failed", "the URL check of verify is not available yet", "this version of Yumdrake cannot check an address; remove url from the step or update the runner")
-		}
 	}
 
 	var m manifest.Manifest
@@ -187,6 +189,16 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 	if !found {
 		env.Log("error", "The run's manifest has no entry for this service.")
 		return l.end("failed", "the run's manifest has no entry for this service", "")
+	}
+	if task.Step != nil && task.Step.Use == "verify" {
+		if out := l.prepareURL(); out != nil {
+			return *out
+		}
+	}
+	if l.urlOnly {
+		// A service without ECS fields has nothing in ECS to read: the URL is the whole check.
+		l.pending = map[string]bool{}
+		return x.run(l)
 	}
 	ref, err := awsx.ParseECSService(l.service.ECSService)
 	if err != nil {

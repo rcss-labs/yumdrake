@@ -34,6 +34,12 @@ type fixture struct {
 	timeout time.Duration
 	// versionless: the manifest service has no version, as the new actions' plans.
 	awsErr error
+	// noECS makes the manifest service one without ECS fields.
+	noECS bool
+	// urlNet is how the URL check reaches the network.
+	urlNet urlNetwork
+	// awsAsked counts the requests for credentials.
+	awsAsked int
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -45,9 +51,12 @@ func newFixture(t *testing.T) *fixture {
 func (f *fixture) run(use string) queue.Outcome {
 	f.t.Helper()
 	f.step.Use = use
-	raw, err := json.Marshal(manifest.Manifest{ID: "manifest-1", RunID: runID, AWSAccount: account, Services: []manifest.Service{{
-		Name: "web", Group: "g", ECSService: serviceARN, PreviousTaskDefinition: taskDef,
-	}}})
+	svc := manifest.Service{Name: "web", Group: "g", ECSService: serviceARN, PreviousTaskDefinition: taskDef}
+	if f.noECS {
+		svc.ECSService, svc.PreviousTaskDefinition = "", ""
+	}
+	svc.Steps = []manifest.StepPlan{{Name: f.step.Name, Use: use, URL: f.step.URL, ExpectStatus: f.step.EffectiveExpectStatus(), ExpectText: f.step.ExpectText}}
+	raw, err := json.Marshal(manifest.Manifest{ID: "manifest-1", RunID: runID, AWSAccount: account, Services: []manifest.Service{svc}})
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -62,6 +71,7 @@ func (f *fixture) run(use string) queue.Outcome {
 	}
 	d := Deps{
 		AWS: func(_ context.Context, acct, r, session string) (aws.Config, error) {
+			f.awsAsked++
 			if acct != account || r != region || !strings.HasPrefix(session, "yumdrake-runner-run-") {
 				f.t.Errorf("credentials asked for %s in %s as %s", acct, r, session)
 			}
@@ -69,6 +79,7 @@ func (f *fixture) run(use string) queue.Outcome {
 		},
 		Clients:   func(aws.Config) Clients { return Clients{ECS: f.aws, Scaling: f.aws, ELB: f.aws} },
 		PollEvery: 5 * time.Second, DefaultTimeout: 10 * time.Minute, StableFor: 15 * time.Second, Clock: f.clock,
+		urlNet: f.urlNet,
 	}
 	var executor runner.Executor
 	switch use {

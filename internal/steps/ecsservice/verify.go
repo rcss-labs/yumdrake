@@ -26,7 +26,7 @@ func (l *leg) verify() queue.Outcome {
 	baseline := map[string]bool{} // tasks that had stopped before the first read
 	baselined := false
 	var stableSince time.Time
-	var lastReason, lastDetail string
+	var lastReason, lastDetail, urlNote string
 
 	for {
 		if l.ctx.Err() != nil {
@@ -38,19 +38,39 @@ func (l *leg) verify() queue.Outcome {
 			return l.end("cancelled", "cancelled while checking", "")
 		}
 
-		h, err := l.readHealth(baseline, &baselined)
-		var verdict HealthVerdict
-		if err != nil {
-			code := codeOf(err)
-			verdict = HealthVerdict{Reason: "could not read the service's health: " + code}
-			lastDetail = resolve.ErrorDetail("reading the service's health", err)
-			if isRefusal(err) && !isThrottle(err) {
-				l.env.Log("error", verdict.Reason)
-				return l.end("failed", verdict.Reason, lastDetail)
+		var err error
+		verdict := HealthVerdict{Healthy: true}
+		if !l.urlOnly {
+			var h Health
+			h, err = l.readHealth(baseline, &baselined)
+			if err != nil {
+				code := codeOf(err)
+				verdict = HealthVerdict{Reason: "could not read the service's health: " + code}
+				lastDetail = resolve.ErrorDetail("reading the service's health", err)
+				if isRefusal(err) && !isThrottle(err) {
+					l.env.Log("error", verdict.Reason)
+					return l.end("failed", verdict.Reason, lastDetail)
+				}
+			} else {
+				verdict = CheckHealth(h)
+				lastDetail = ""
 			}
-		} else {
-			verdict = CheckHealth(h)
-			lastDetail = ""
+		}
+		if l.probe != nil && !verdict.Fatal {
+			// The URL is asked on every poll: a service that is up in ECS but not
+			// answering is not healthy, and an address that must not be called ends
+			// the step at once.
+			uv := l.probe.check(l.ctx)
+			switch {
+			case uv.fatal:
+				l.env.Log("error", uv.reason)
+				return l.end("failed", uv.reason, uv.detail)
+			case !uv.healthy && verdict.Healthy:
+				verdict = HealthVerdict{Reason: uv.reason}
+			case uv.healthy && uv.note != urlNote:
+				urlNote = uv.note
+				l.env.Log("info", uv.note+".")
+			}
 		}
 		now := clock.Now()
 		switch {
