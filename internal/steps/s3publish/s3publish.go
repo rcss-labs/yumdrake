@@ -48,6 +48,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/runner"
 	"github.com/rcss-labs/yumdrake/internal/spec"
+	"github.com/rcss-labs/yumdrake/internal/steps/pin"
 	"github.com/rcss-labs/yumdrake/internal/steps/resolve"
 	"github.com/rcss-labs/yumdrake/internal/workspace"
 )
@@ -158,6 +159,8 @@ type leg struct {
 	dest spec.S3Location
 	api  workspace.S3
 	ws   *workspace.Workspace
+	// at is the identity of the folder the producing step confirmed; it is read at that.
+	at   workspace.At
 	step string
 	// changed is set once anything at the destination may have changed: an
 	// earlier attempt's change, or an upload or delete that went through here.
@@ -265,10 +268,11 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 
 	w := x.d.Workspace
 	l.ws = workspace.New(w.Client, w.Bucket, w.Prefix, task.Run.ID, task.Leg.Service, w.Limits, workspace.WithPartSize(w.PartSize))
-	entry, err := l.ws.Stat(ctx, l.plan.From)
+	entry, at, err := pin.Verify(ctx, env, l.ws, task.Run, l.step, task.Leg.Service, l.plan.From)
 	if err != nil {
 		return l.workspaceFailed("reading "+l.plan.From, err)
 	}
+	l.at = at
 	if entry.Kind != workspace.Folder {
 		return l.fail(l.plan.From+" is a file, not a folder", "s3-publish publishes a folder of the workspace")
 	}
@@ -295,9 +299,11 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 
 func (l *leg) workspaceFailed(what string, err error) queue.Outcome {
 	var missing *workspace.ErrNotWritten
+	var changed *workspace.ErrChanged
+	var unverified *pin.ErrCannotVerify
 	switch {
-	case errors.As(err, &missing):
-		return l.fail(missing.Error(), "")
+	case errors.As(err, &missing), errors.As(err, &changed), errors.As(err, &unverified):
+		return l.fail(err.Error(), "")
 	case errors.Is(err, workspace.ErrUnsafeEntry), errors.Is(err, workspace.ErrTooLarge), errors.Is(err, workspace.ErrTooManyEntries), errors.Is(err, workspace.ErrCorruptArchive):
 		return l.fail(what+" failed: "+err.Error(), "")
 	}

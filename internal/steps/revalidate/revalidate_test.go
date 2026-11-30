@@ -190,7 +190,10 @@ func (e *testEnv) Log(level, text string) {
 func (e *testEnv) Resume(any) (bool, error)                { return false, nil }
 func (e *testEnv) Checkpoint(context.Context, any) error   { return nil }
 func (e *testEnv) Ops(context.Context) ([]store.Op, error) { return nil, nil }
-func (e *testEnv) CancelRequested(context.Context) bool    { return e.cancel }
+func (e *testEnv) LegResult(context.Context, string, string) ([]byte, bool, error) {
+	return nil, false, nil
+}
+func (e *testEnv) CancelRequested(context.Context) bool { return e.cancel }
 func (e *testEnv) Do(context.Context, string, string, any, func() (any, error)) (store.Op, error) {
 	panic("revalidate must not use Env.Do")
 }

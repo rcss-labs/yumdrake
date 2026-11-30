@@ -63,7 +63,7 @@ func (l *leg) unpack(dir string) ([]fileEntry, int64, error) {
 	}
 	var files []fileEntry
 	var total int64
-	err := l.ws.ReadFolder(l.ctx, l.plan.From, func(name string, size int64, r io.Reader) error {
+	err := l.ws.ReadFolderAt(l.ctx, l.plan.From, l.at, func(name string, size int64, r io.Reader) error {
 		path := filepath.Join(root, filepath.FromSlash(name))
 		if rel, err := filepath.Rel(root, path); err != nil || strings.HasPrefix(rel, "..") {
 			return fmt.Errorf("%w: %q", workspace.ErrUnsafeEntry, name)

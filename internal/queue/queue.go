@@ -303,6 +303,21 @@ func (q *Queue) Ops(ctx context.Context, legID int64) ([]store.Op, error) {
 	return store.OpsOfLeg(ctx, q.pool, legID)
 }
 
+// LegResult returns the result of the succeeded leg of the run's step stepName
+// for service; found is false when there is no such leg or it has not succeeded.
+func (q *Queue) LegResult(ctx context.Context, runID int64, stepName, service string) ([]byte, bool, error) {
+	var result []byte
+	err := q.pool.QueryRow(ctx, `SELECT l.result FROM legs l JOIN run_steps st ON st.id = l.step_id
+		WHERE l.run_id = $1 AND st.name = $2 AND l.service = $3 AND l.state = 'succeeded'`, runID, stepName, service).Scan(&result)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("leg result: %w", store.MapError(err))
+	}
+	return result, true, nil
+}
+
 // CancelRequested reports whether the orchestrator asked for the leg to stop.
 // store.ErrNotFound for an unknown leg.
 func (q *Queue) CancelRequested(ctx context.Context, legID int64) (bool, error) {

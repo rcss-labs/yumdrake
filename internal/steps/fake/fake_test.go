@@ -48,7 +48,10 @@ func (e *recordingEnv) Checkpoint(_ context.Context, v any) error {
 	return err
 }
 func (e *recordingEnv) Ops(context.Context) ([]store.Op, error) { return nil, nil }
-func (e *recordingEnv) CancelRequested(context.Context) bool    { return false }
+func (e *recordingEnv) LegResult(context.Context, string, string) ([]byte, bool, error) {
+	return nil, false, nil
+}
+func (e *recordingEnv) CancelRequested(context.Context) bool { return false }
 func (e *recordingEnv) Do(_ context.Context, name, key string, _ any, fn func() (any, error)) (store.Op, error) {
 	e.mu.Lock()
 	if op, ok := e.ops[key]; ok && op.State == "done" {

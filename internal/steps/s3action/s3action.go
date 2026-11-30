@@ -40,6 +40,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/runner"
 	"github.com/rcss-labs/yumdrake/internal/spec"
+	"github.com/rcss-labs/yumdrake/internal/steps/pin"
 	"github.com/rcss-labs/yumdrake/internal/steps/resolve"
 	"github.com/rcss-labs/yumdrake/internal/workspace"
 )
@@ -85,6 +86,9 @@ type Deps struct {
 type Result struct {
 	Objects int   `json:"objects"`
 	Bytes   int64 `json:"bytes"`
+	// KeptOutputs is, for a get, the workspace entry it wrote as it is stored:
+	// the step that reads it later reads only that object (see package pin).
+	KeptOutputs []pin.Output `json:"kept_outputs,omitempty"`
 }
 
 type executor struct{ d Deps }
@@ -116,6 +120,25 @@ type leg struct {
 	plan manifest.StepPlan
 	// retrying is set once an interrupted change is done again under a retry key.
 	retrying bool
+	// at is the identity of the workspace entry a put reads, as its producing step recorded it.
+	at workspace.At
+}
+
+func (l *leg) stepName() string {
+	if l.task.Step == nil {
+		return ""
+	}
+	return l.task.Step.Name
+}
+
+// recordOutput reads back the entry a get just wrote, so a later reader can be held to it.
+func (l *leg) recordOutput(ws *workspace.Workspace, kind workspace.Kind) ([]pin.Output, *queue.Outcome) {
+	entry, err := ws.StatKind(l.ctx, l.plan.To, kind)
+	if err != nil {
+		out := l.workspaceFailed("checking "+l.plan.To+" in the workspace", err)
+		return nil, &out
+	}
+	return []pin.Output{{Path: l.plan.To, Kind: string(kind), ETag: entry.ETag, VersionID: entry.VersionID, Size: entry.Size}}, nil
 }
 
 // Execute runs the step for one service.
@@ -247,8 +270,12 @@ func (l *leg) getObject(api workspace.S3, ws *workspace.Workspace, source spec.S
 	if written != size {
 		return end("failed", "the object changed since planning", fmt.Sprintf("%d bytes were read, the plan pinned %d", written, size))
 	}
+	kept, outcome := l.recordOutput(ws, workspace.File)
+	if outcome != nil {
+		return *outcome
+	}
 	l.env.Log("ok", fmt.Sprintf("Copied s3://%s/%s (%d bytes) to the workspace as %s.", source.Bucket, pinned.Key, written, l.plan.To))
-	return succeeded(Result{Objects: 1, Bytes: written})
+	return succeeded(Result{Objects: 1, Bytes: written, KeptOutputs: kept})
 }
 
 func (l *leg) getPrefix(api workspace.S3, ws *workspace.Workspace, source spec.S3Location) queue.Outcome {
@@ -294,8 +321,12 @@ func (l *leg) getPrefix(api workspace.S3, ws *workspace.Workspace, source spec.S
 	if err != nil {
 		return l.workspaceFailed("keeping "+l.plan.From+" in the workspace", err)
 	}
+	kept, recorded := l.recordOutput(ws, workspace.Folder)
+	if recorded != nil {
+		return *recorded
+	}
 	l.env.Log("ok", fmt.Sprintf("Copied %d objects (%d bytes) from %s to the workspace as the folder %s.", objects, total, l.plan.From, l.plan.To))
-	return succeeded(Result{Objects: objects, Bytes: total})
+	return succeeded(Result{Objects: objects, Bytes: total, KeptOutputs: kept})
 }
 
 // fetch opens one pinned object: the read is conditional on the ETag the plan
@@ -329,9 +360,11 @@ func (l *leg) fetch(api workspace.S3, bucket string, pinned manifest.PinnedObjec
 
 func (l *leg) workspaceFailed(what string, err error) queue.Outcome {
 	var missing *workspace.ErrNotWritten
+	var swapped *workspace.ErrChanged
+	var unverified *pin.ErrCannotVerify
 	switch {
-	case errors.As(err, &missing):
-		return end("failed", missing.Error(), "")
+	case errors.As(err, &missing), errors.As(err, &swapped), errors.As(err, &unverified):
+		return end("failed", err.Error(), "")
 	case errors.Is(err, workspace.ErrUnsafeEntry), errors.Is(err, workspace.ErrTooLarge), errors.Is(err, workspace.ErrTooManyEntries), errors.Is(err, workspace.ErrCorruptArchive):
 		return end("failed", what+" failed: "+err.Error(), "")
 	}
@@ -347,10 +380,11 @@ func (l *leg) put() queue.Outcome {
 		return end("failed", "the plan's destination is not usable", "")
 	}
 	ws := l.workspace()
-	entry, err := ws.Stat(l.ctx, l.plan.From)
+	entry, at, err := pin.Verify(l.ctx, l.env, ws, l.task.Run, l.stepName(), l.task.Leg.Service, l.plan.From)
 	if err != nil {
 		return l.workspaceFailed("reading "+l.plan.From, err)
 	}
+	l.at = at
 	if entry.Kind == workspace.Folder && destination.Key != "" && !strings.HasSuffix(destination.Key, "/") {
 		return end("failed", "a folder needs a destination ending in /", l.plan.To)
 	}
@@ -383,7 +417,7 @@ func (l *leg) putFile(ctx context.Context, api workspace.S3, ws *workspace.Works
 	if key == "" || strings.HasSuffix(key, "/") {
 		key += path.Base(l.plan.From)
 	}
-	body, err := ws.ReadFile(ctx, l.plan.From)
+	body, err := ws.ReadFileAt(ctx, l.plan.From, l.at)
 	if err != nil {
 		return err
 	}
@@ -398,7 +432,7 @@ func (l *leg) putFile(ctx context.Context, api workspace.S3, ws *workspace.Works
 }
 
 func (l *leg) putFolder(ctx context.Context, api workspace.S3, ws *workspace.Workspace, destination spec.S3Location, res *Result) error {
-	err := ws.ReadFolder(ctx, l.plan.From, func(name string, _ int64, r io.Reader) error {
+	err := ws.ReadFolderAt(ctx, l.plan.From, l.at, func(name string, _ int64, r io.Reader) error {
 		key := destination.Key + name
 		n, err := workspace.UploadWithType(ctx, api, destination.Bucket, key, mimetype.ForFile(key), r, l.partSize())
 		if err == nil {
@@ -673,6 +707,12 @@ func (l *leg) change(name string, intent any, call func(ctx context.Context) (an
 	var missing *workspace.ErrNotWritten
 	if errors.As(fnErr, &missing) {
 		out := end("failed", missing.Error(), "")
+		return &out
+	}
+	// The pinned entry was refused when it was opened: nothing was read, so nothing was written.
+	var swapped *workspace.ErrChanged
+	if errors.As(fnErr, &swapped) && !l.retrying {
+		out := end("failed", swapped.Error(), "")
 		return &out
 	}
 	l.env.Log("error", "It is not known whether the change went through.")

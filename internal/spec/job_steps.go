@@ -129,22 +129,8 @@ func validateWorkspaceReads(job Job, add addProblem) {
 			continue
 		}
 		var writes []string
-		seen := map[string]bool{step.Name: true}
-		queue := []string{step.Name}
-		for len(queue) > 0 {
-			current := steps[queue[0]]
-			queue = queue[1:]
-			for _, need := range current.Needs {
-				target, exists := steps[need.Step]
-				if !exists || seen[need.Step] {
-					continue
-				}
-				seen[need.Step] = true
-				queue = append(queue, need.Step)
-				if target.Group == step.Group {
-					writes = append(writes, target.WorkspaceWrites()...)
-				}
-			}
+		for _, target := range neededSameGroup(steps, step) {
+			writes = append(writes, target.WorkspaceWrites()...)
 		}
 		for _, read := range reads {
 			covered := false
@@ -159,4 +145,77 @@ func validateWorkspaceReads(job Job, add addProblem) {
 			}
 		}
 	}
+}
+
+// neededSameGroup lists the steps of step's group that it needs, directly or
+// through other steps (any group on the way), nearest first.
+func neededSameGroup(steps map[string]Step, step Step) []Step {
+	var found []Step
+	seen := map[string]bool{step.Name: true}
+	queue := []string{step.Name}
+	for len(queue) > 0 {
+		current := steps[queue[0]]
+		queue = queue[1:]
+		for _, need := range current.Needs {
+			target, exists := steps[need.Step]
+			if !exists || seen[need.Step] {
+				continue
+			}
+			seen[need.Step] = true
+			queue = append(queue, need.Step)
+			if target.Group == step.Group {
+				found = append(found, target)
+			}
+		}
+	}
+	return found
+}
+
+// WorkspaceProducer finds the step that wrote the workspace path read by the
+// named step: a step of the same group it needs, directly or through others,
+// that writes exactly path (run-code keep, s3-action get to). When several
+// write it, the one that runs last is meant: a candidate another candidate
+// needs is an earlier write. ok is false when no step, or no single last
+// step, can be named.
+func (j Job) WorkspaceProducer(reader, path string) (producer Step, ok bool) {
+	steps := map[string]Step{}
+	for _, step := range j.Steps {
+		if _, dup := steps[step.Name]; !dup {
+			steps[step.Name] = step
+		}
+	}
+	start, exists := steps[reader]
+	if !exists {
+		return Step{}, false
+	}
+	var candidates []Step
+	for _, target := range neededSameGroup(steps, start) {
+		for _, written := range target.WorkspaceWrites() {
+			if WorkspaceCovers(written, path) {
+				candidates = append(candidates, target)
+				break
+			}
+		}
+	}
+	var last []Step
+	for _, candidate := range candidates {
+		earlier := false
+		for _, other := range candidates {
+			if other.Name == candidate.Name {
+				continue
+			}
+			for _, needed := range neededSameGroup(steps, other) {
+				if needed.Name == candidate.Name {
+					earlier = true
+				}
+			}
+		}
+		if !earlier {
+			last = append(last, candidate)
+		}
+	}
+	if len(last) != 1 {
+		return Step{}, false
+	}
+	return last[0], true
 }

@@ -1049,3 +1049,27 @@ func TestRunnerRoleClaimsAResolveLegWithItsFreezes(t *testing.T) {
 		t.Error("the freeze does not apply to a run of its environment and job")
 	}
 }
+
+func TestLegResultReadsOnlyASucceededLegOfTheStepAndService(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	e := newEnv(t)
+	e.addLeg("web", e.clock.Now())
+	c := e.claim("r")
+	if _, found, err := e.q.LegResult(ctx, e.runID, "deploy", "web"); err != nil || found {
+		t.Fatalf("LegResult of a leg that has not finished = %v, %v; want not found", found, err)
+	}
+	if err := e.q.Complete(ctx, c.Leg.ID, c.Leg.Generation, Outcome{State: "succeeded", Result: []byte(`{"kept_outputs":[]}`)}); err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	got, found, err := e.q.LegResult(ctx, e.runID, "deploy", "web")
+	if err != nil || !found || string(got) != `{"kept_outputs": []}` {
+		t.Fatalf("LegResult = %s, %v, %v", got, found, err)
+	}
+	if _, found, _ := e.q.LegResult(ctx, e.runID, "deploy", "other"); found {
+		t.Error("the result of another service's leg was returned")
+	}
+	if _, found, _ := e.q.LegResult(ctx, e.runID, "other-step", "web"); found {
+		t.Error("the result of another step's leg was returned")
+	}
+}

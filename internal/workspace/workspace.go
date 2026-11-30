@@ -244,8 +244,59 @@ func (w *Workspace) ReadFile(ctx context.Context, entry string) (io.ReadCloser, 
 	return w.open(ctx, w.FileKey(entry), entry)
 }
 
+// At names one stored object by identity: an entry read "at" it is refused
+// when the object is any other.
+type At struct {
+	ETag      string // as S3 gives it, quotes included
+	VersionID string // only on a versioned bucket
+}
+
+// ErrChanged says an entry is not the object a read was pinned to.
+type ErrChanged struct{ Path string }
+
+func (e *ErrChanged) Error() string {
+	return "the workspace entry " + e.Path + " changed after the step that made it finished"
+}
+
+// ReadFileAt is ReadFile, conditional on the stored object being at: the GET
+// carries If-Match (and the version), so S3 itself refuses a replaced object.
+// A refused read is *ErrChanged.
+func (w *Workspace) ReadFileAt(ctx context.Context, entry string, at At) (io.ReadCloser, error) {
+	if err := spec.ValidWorkspacePath(entry); err != nil {
+		return nil, fmt.Errorf("workspace path %q: %w", entry, err)
+	}
+	return w.openAt(ctx, w.FileKey(entry), entry, &at)
+}
+
+// ReadFolderAt is ReadFolder, conditional like ReadFileAt.
+func (w *Workspace) ReadFolderAt(ctx context.Context, entry string, at At, visit func(name string, size int64, r io.Reader) error) error {
+	if err := spec.ValidWorkspacePath(entry); err != nil {
+		return fmt.Errorf("workspace path %q: %w", entry, err)
+	}
+	body, err := w.openAt(ctx, w.FolderKey(entry), entry, &at)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = body.Close() }()
+	return Unpack(body, w.limits, visit)
+}
+
 func (w *Workspace) open(ctx context.Context, key, entry string) (io.ReadCloser, error) {
-	out, err := w.client.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(w.bucket), Key: aws.String(key)})
+	return w.openAt(ctx, key, entry, nil)
+}
+
+func (w *Workspace) openAt(ctx context.Context, key, entry string, at *At) (io.ReadCloser, error) {
+	input := &s3.GetObjectInput{Bucket: aws.String(w.bucket), Key: aws.String(key)}
+	if at != nil {
+		input.IfMatch = aws.String(at.ETag)
+		if at.VersionID != "" {
+			input.VersionId = aws.String(at.VersionID)
+		}
+	}
+	out, err := w.client.GetObject(ctx, input)
+	if at != nil && (isMissing(err) || isPreconditionFailed(err)) {
+		return nil, &ErrChanged{Path: entry}
+	}
 	if isMissing(err) {
 		return nil, &ErrNotWritten{Path: entry}
 	}
@@ -283,6 +334,15 @@ func DeleteRun(ctx context.Context, client S3, bucket, configPrefix string, runI
 		}
 		deleted += len(ids)
 	}
+}
+
+func isPreconditionFailed(err error) bool {
+	var coded interface{ ErrorCode() string }
+	if errors.As(err, &coded) && (coded.ErrorCode() == "PreconditionFailed" || coded.ErrorCode() == "NoSuchVersion") {
+		return true
+	}
+	var status interface{ HTTPStatusCode() int }
+	return errors.As(err, &status) && status.HTTPStatusCode() == 412
 }
 
 func isMissing(err error) bool {

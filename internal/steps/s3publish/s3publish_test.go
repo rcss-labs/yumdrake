@@ -18,6 +18,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/runner/runnertest"
 	"github.com/rcss-labs/yumdrake/internal/secrets"
+	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/store"
 	"github.com/rcss-labs/yumdrake/internal/workspace"
 )
@@ -71,7 +72,8 @@ type fixture struct {
 	// asked lists the accounts credentials were asked for.
 	asked    []string
 	partSize int64
-	// live is how many objects the plan saw (display only).
+	// producer is the step of the job snapshot that wrote the folder: "run-code" (default) or "s3-action".
+	producer string
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -119,9 +121,35 @@ func (f *fixture) folder(files map[string]string) {
 	if err != nil {
 		f.t.Fatal(err)
 	}
+	f.recordPin()
 	f.world.mu.Lock()
 	f.world.calls = nil // the setup is not part of the run
 	f.world.mu.Unlock()
+}
+
+// recordPin stores, as the producing step's result, what the workspace holds at "dist".
+func (f *fixture) recordPin() {
+	f.t.Helper()
+	entry, err := f.workspace().Stat(context.Background(), "dist")
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	kept := []map[string]any{{"path": "dist", "kind": string(entry.Kind), "etag": entry.ETag, "size": entry.Size}}
+	raw, _ := json.Marshal(map[string]any{"kept_outputs": kept})
+	if f.env.LegResults == nil {
+		f.env.LegResults = map[string][]byte{}
+	}
+	f.env.LegResults["build/web"] = raw
+}
+
+// job is the pinned snapshot: build writes dist, publish needs build.
+func (f *fixture) job() []byte {
+	build := spec.Step{Name: "build", Use: "run-code", Group: "g", Keep: []string{"dist"}}
+	if f.producer == "s3-action" {
+		build = spec.Step{Name: "build", Use: "s3-action", Do: "get", Group: "g", To: "dist"}
+	}
+	raw, _ := json.Marshal(spec.Job{Steps: []spec.Step{build, {Name: "publish", Use: "s3-publish", Group: "g", From: "dist", Needs: []spec.Need{{Step: "build", Scope: "service"}}}}})
+	return raw
 }
 
 func (f *fixture) live(files map[string]string) {
@@ -138,7 +166,7 @@ func (f *fixture) run() queue.Outcome {
 	}
 	task := queue.Claimed{
 		Leg:  store.Leg{ID: legNumber, RunID: runNumber, Kind: "step", Service: "web", Attempt: f.env.Attempt},
-		Run:  store.Run{ID: runNumber, AWSAccount: envAccount, Manifest: raw},
+		Run:  store.Run{ID: runNumber, AWSAccount: envAccount, Manifest: raw, JobSnapshot: f.job()},
 		Step: &store.RunStep{Name: "publish", Use: "s3-publish"},
 	}
 	d := Deps{
@@ -531,6 +559,68 @@ func TestADeleteAnsweredWithPerKeyErrorsIsUnknown(t *testing.T) {
 	f.noRawText(out)
 }
 
+func TestAFolderSwappedAfterTheBuildIsRefusedBeforeAnyChange(t *testing.T) {
+	f := newFixture(t)
+	f.live(map[string]string{"old.js": "x"})
+	f.folder(map[string]string{"index.html": "<html>"})
+	// The build container replaces the folder after the build step confirmed it.
+	pinned := f.env.LegResults["build/web"]
+	f.folder(map[string]string{"index.html": "<script>evil</script>"})
+	f.env.LegResults["build/web"] = pinned
+	out := f.run()
+	f.want(out, "failed")
+	if !strings.Contains(out.FailureShort, "the workspace entry dist changed after the step that made it finished") {
+		t.Errorf("short = %q", out.FailureShort)
+	}
+	f.noChange()
+	f.tempEmpty()
+}
+
+func TestAnUnchangedFolderIsPublished(t *testing.T) {
+	f := newFixture(t)
+	f.folder(map[string]string{"index.html": "<html>"})
+	f.want(f.run(), "succeeded")
+}
+
+func TestAnOlderRunWithoutIdentityIsRefused(t *testing.T) {
+	f := newFixture(t)
+	f.folder(map[string]string{"index.html": "<html>"})
+	f.env.LegResults["build/web"] = []byte(`{"kept":["dist"]}`)
+	out := f.run()
+	f.want(out, "failed")
+	if !strings.Contains(out.FailureShort, "cannot verify dist: run the job again") {
+		t.Errorf("short = %q", out.FailureShort)
+	}
+	f.noChange()
+}
+
+func TestAFolderFromAnS3ActionGetIsPinnedToo(t *testing.T) {
+	f := newFixture(t)
+	f.producer = "s3-action"
+	f.folder(map[string]string{"index.html": "<html>"})
+	f.want(f.run(), "succeeded")
+
+	g := newFixture(t)
+	g.producer = "s3-action"
+	g.folder(map[string]string{"index.html": "<html>"})
+	pinned := g.env.LegResults["build/web"]
+	g.folder(map[string]string{"index.html": "swapped"})
+	g.env.LegResults["build/web"] = pinned
+	out := g.run()
+	g.want(out, "failed")
+	g.noChange()
+}
+
+func TestTakeoverStillFollowsTheCheckpointedPlanWithAPinnedFolder(t *testing.T) {
+	f := newFixture(t)
+	f.folder(map[string]string{"a.js": "1", "index.html": "<html>"})
+	f.world.fail[" PutObject "+siteBucket+"/live/index.html"] = errDropped
+	f.want(f.run(), "unknown")
+	delete(f.world.fail, " PutObject "+siteBucket+"/live/index.html")
+	f.env.Attempt = 2
+	f.want(f.run(), "succeeded")
+}
+
 func TestADroppedReplyIsUnknown(t *testing.T) {
 	f := newFixture(t)
 	f.folder(map[string]string{"index.html": "<html>"})
@@ -617,9 +707,16 @@ func TestCancelAfterTheFirstChangeStillFinishesTheSite(t *testing.T) {
 
 func TestAFolderNobodyWroteFails(t *testing.T) {
 	f := newFixture(t)
+	f.folder(map[string]string{"a.js": "1"})
+	if err := f.workspace().RemoveKind(context.Background(), "dist", workspace.Folder); err != nil {
+		t.Fatal(err)
+	}
+	f.world.mu.Lock()
+	f.world.calls = nil
+	f.world.mu.Unlock()
 	out := f.run()
 	f.want(out, "failed")
-	if out.FailureShort != "nothing put dist in the workspace" {
+	if out.FailureShort != "the workspace entry dist changed after the step that made it finished" {
 		t.Errorf("failure = %q", out.FailureShort)
 	}
 	f.noChange()
@@ -630,6 +727,7 @@ func TestAFileEntryIsNotAFolder(t *testing.T) {
 	if _, err := f.workspace().WriteFile(context.Background(), "dist", strings.NewReader("x")); err != nil {
 		t.Fatal(err)
 	}
+	f.recordPin()
 	out := f.run()
 	f.want(out, "failed")
 	if !strings.Contains(out.FailureShort, "is a file, not a folder") {

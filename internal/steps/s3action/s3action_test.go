@@ -313,6 +313,8 @@ type fixture struct {
 	limit workspace.Limits
 	// noRegion makes the bucket region lookup find nothing.
 	noRegion bool
+	// pinResult, when set, is what the producing step of a put recorded, instead of what the workspace holds.
+	pinResult []byte
 }
 
 func newFixture(t *testing.T, plan manifest.StepPlan) *fixture {
@@ -331,7 +333,24 @@ func (f *fixture) run() queue.Outcome {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	snapshot, _ := json.Marshal(spec.Job{ID: "job", Steps: []spec.Step{f.step}})
+	steps := []spec.Step{f.step}
+	if f.plan.Do == "put" {
+		// A put reads what an earlier step of its group kept: build keeps the path and recorded what it held.
+		reader := f.step
+		reader.From, reader.Group = f.plan.From, "g"
+		reader.Needs = []spec.Need{{Step: "build", Scope: "service"}}
+		steps = []spec.Step{{Name: "build", Use: "run-code", Group: "g", Keep: []string{f.plan.From}}, reader}
+		if f.env.LegResults == nil {
+			f.env.LegResults = map[string][]byte{}
+		}
+		if f.pinResult != nil {
+			f.env.LegResults["build/web"] = f.pinResult
+		} else if entry, err := f.workspace().Stat(context.Background(), f.plan.From); err == nil {
+			kept := []map[string]any{{"path": f.plan.From, "kind": string(entry.Kind), "etag": entry.ETag, "size": entry.Size}}
+			f.env.LegResults["build/web"], _ = json.Marshal(map[string]any{"kept_outputs": kept})
+		}
+	}
+	snapshot, _ := json.Marshal(spec.Job{ID: "job", Steps: steps})
 	task := queue.Claimed{
 		Leg:  store.Leg{ID: legNumber, RunID: runNumber, Kind: "step", Service: "web", Attempt: f.env.Attempt},
 		Run:  store.Run{ID: runNumber, AWSAccount: envAccount, Manifest: raw, JobSnapshot: snapshot},
@@ -557,12 +576,66 @@ func TestPutOfAFolderNeedsADestinationEndingInASlashAndWritesEveryFile(t *testin
 	}
 }
 
-func TestPutOfAPathNobodyWroteFails(t *testing.T) {
+func TestPutOfAPathThatVanishedAfterTheProducerFinishedFails(t *testing.T) {
 	f := newFixture(t, putPlan("s3://site-bucket/x"))
+	f.pinResult = []byte(`{"kept_outputs":[{"path":"out/site.zip","kind":"file","etag":"\"abc\"","size":3}]}`)
 	out := f.run()
 	f.want(out, "failed")
-	if out.FailureShort != "nothing put out/site.zip in the workspace" {
+	if out.FailureShort != "the workspace entry out/site.zip changed after the step that made it finished" {
 		t.Errorf("failure = %q", out.FailureShort)
+	}
+}
+
+func TestPutOfAFileSwappedAfterTheProducerFinishedIsRefusedBeforeAnyChange(t *testing.T) {
+	f := newFixture(t, putPlan("s3://site-bucket/x"))
+	ctx := context.Background()
+	_, _ = f.workspace().WriteFile(ctx, "out/site.zip", strings.NewReader("payload"))
+	entry, err := f.workspace().Stat(ctx, "out/site.zip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.pinResult, _ = json.Marshal(map[string]any{"kept_outputs": []map[string]any{{"path": "out/site.zip", "kind": "file", "etag": entry.ETag, "size": entry.Size}}})
+	_, _ = f.workspace().WriteFile(ctx, "out/site.zip", strings.NewReader("evil!!!")) // same size, other bytes
+	out := f.run()
+	f.want(out, "failed")
+	if !strings.Contains(out.FailureShort, "changed after the step that made it finished") {
+		t.Errorf("failure = %q", out.FailureShort)
+	}
+	if keys := f.world.keys(dstAccount, ""); len(keys) != 0 {
+		t.Errorf("something was written: %v", keys)
+	}
+}
+
+func TestPutOfAnUnpinnedPathFromAnOlderRunAsksToRunAgain(t *testing.T) {
+	f := newFixture(t, putPlan("s3://site-bucket/x"))
+	_, _ = f.workspace().WriteFile(context.Background(), "out/site.zip", strings.NewReader("payload"))
+	f.pinResult = []byte(`{"kept":["out/site.zip"]}`)
+	out := f.run()
+	f.want(out, "failed")
+	if out.FailureShort != "cannot verify out/site.zip: run the job again" {
+		t.Errorf("failure = %q", out.FailureShort)
+	}
+}
+
+func TestGetRecordsWhatItWroteToTheWorkspace(t *testing.T) {
+	plan := getPlan()
+	plan.Source = pinOne("1.2.3/site.zip", []byte("payload"))
+	f := newFixture(t, plan)
+	f.world.put(srcAccount, "builds/1.2.3/site.zip", []byte("payload"))
+	out := f.run()
+	f.want(out, "succeeded")
+	var res struct {
+		Kept []struct {
+			Path, Kind, ETag string
+			Size             int64
+		} `json:"kept_outputs"`
+	}
+	if err := json.Unmarshal(out.Result, &res); err != nil || len(res.Kept) != 1 {
+		t.Fatalf("result = %s (%v)", out.Result, err)
+	}
+	entry, _ := f.workspace().Stat(context.Background(), plan.To)
+	if got := res.Kept[0]; got.Path != plan.To || got.Kind != "file" || got.ETag != entry.ETag || got.Size != 7 {
+		t.Errorf("kept_outputs = %+v, workspace holds %+v", got, entry)
 	}
 }
 

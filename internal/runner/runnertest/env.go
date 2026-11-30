@@ -33,6 +33,9 @@ type Env struct {
 	// AfterDo, when set, runs after each call to Do has finished (whatever it
 	// returned). A test uses it to request a cancel in the middle of a leg.
 	AfterDo func(e *Env)
+	// LegResults are the results of other legs LegResult returns, keyed
+	// "<step>/<service>".
+	LegResults map[string][]byte
 	// OpsErr, when set, is what Ops returns instead of the operations.
 	OpsErr error
 
@@ -105,6 +108,14 @@ func (e *Env) Ops(context.Context) ([]store.Op, error) {
 		return nil, e.OpsErr
 	}
 	return e.OpsSnapshot(), nil
+}
+
+// LegResult returns the entry of LegResults for the step and service.
+func (e *Env) LegResult(_ context.Context, stepName, service string) ([]byte, bool, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	result, ok := e.LegResults[stepName+"/"+service]
+	return result, ok, nil
 }
 
 // CancelRequested reports Cancel.

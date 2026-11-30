@@ -14,6 +14,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/runner/runnertest"
+	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/steps/resolve"
 	"github.com/rcss-labs/yumdrake/internal/store"
 	"github.com/rcss-labs/yumdrake/internal/workspace"
@@ -48,15 +49,28 @@ func TestFlociGetFromOneAccountPutAndDeleteInAnother(t *testing.T) {
 		BucketRegion: func(context.Context, string) string { return "us-east-1" },
 		Workspace:    WorkspaceDeps{Client: clientOf(own), Bucket: wsBucket, Prefix: "yd/"},
 	}
+	// The job: "the-step" gets into the workspace, "put" copies it out and needs it.
+	job, _ := json.Marshal(spec.Job{Steps: []spec.Step{
+		{Name: "the-step", Use: "s3-action", Do: "get", Group: "g", To: "in/site.zip"},
+		{Name: "put", Use: "s3-action", Do: "put", Group: "g", From: "in/site.zip", Needs: []spec.Need{{Step: "the-step", Scope: "service"}}},
+	}})
+	env := &runnertest.Env{Attempt: 1, LegResults: map[string][]byte{}}
 	run := func(plan manifest.StepPlan) queue.Outcome {
 		plan.Name, plan.Use = "the-step", "s3-action"
+		if plan.Do == "put" {
+			plan.Name = "put"
+		}
 		raw, _ := json.Marshal(manifest.Manifest{RunID: 5, Services: []manifest.Service{{Name: "web", Steps: []manifest.StepPlan{plan}}}})
 		task := queue.Claimed{
 			Leg:  store.Leg{ID: 1, RunID: 5, Kind: "step", Service: "web", Attempt: 1},
-			Run:  store.Run{ID: 5, Manifest: raw},
-			Step: &store.RunStep{Name: "the-step", Use: "s3-action"},
+			Run:  store.Run{ID: 5, Manifest: raw, JobSnapshot: job},
+			Step: &store.RunStep{Name: plan.Name, Use: "s3-action"},
 		}
-		return New(deps).Execute(context.Background(), &runnertest.Env{Attempt: 1}, task)
+		out := New(deps).Execute(context.Background(), env, task)
+		if plan.Do == "get" {
+			env.LegResults["the-step/web"] = out.Result
+		}
+		return out
 	}
 
 	source := clientOf(build)

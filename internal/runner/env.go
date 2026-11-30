@@ -85,6 +85,12 @@ type Env interface {
 	// must be enough for a later attempt to reconcile.
 	Do(ctx context.Context, name, key string, intent any, fn func() (result any, err error)) (store.Op, error)
 
+	// LegResult returns the stored result of the succeeded leg of the run's
+	// step stepName for service: what the step that produced an output says
+	// about it. found is false when that leg has not succeeded (or does not
+	// exist). It is read-only.
+	LegResult(ctx context.Context, stepName, service string) (result []byte, found bool, err error)
+
 	// CancelRequested reports whether a person asked for this leg to stop.
 	// Executors check it between stages and return a cancelled outcome. It
 	// never cancels ctx, and it returns false when the flag cannot be read
@@ -161,6 +167,10 @@ func (e *legEnv) Checkpoint(ctx context.Context, v any) error {
 
 func (e *legEnv) Ops(ctx context.Context) ([]store.Op, error) {
 	return e.q.Ops(ctx, e.leg.ID)
+}
+
+func (e *legEnv) LegResult(ctx context.Context, stepName, service string) ([]byte, bool, error) {
+	return e.q.LegResult(ctx, e.leg.RunID, stepName, service)
 }
 
 func (e *legEnv) CancelRequested(ctx context.Context) bool {

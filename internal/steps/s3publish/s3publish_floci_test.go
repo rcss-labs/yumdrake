@@ -15,6 +15,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/runner/runnertest"
+	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/store"
 	"github.com/rcss-labs/yumdrake/internal/workspace"
 	"github.com/rcss-labs/yumdrake/test/awstest"
@@ -72,12 +73,21 @@ func TestFlociPublishToAnotherAccountsBucket(t *testing.T) {
 		CacheControl: []manifest.CacheHeader{{Match: "*.css", Value: "max-age=31536000, immutable"}},
 	}
 	raw, _ := json.Marshal(manifest.Manifest{RunID: 5, Services: []manifest.Service{{Name: "web", Steps: []manifest.StepPlan{plan}}}})
+	job, _ := json.Marshal(spec.Job{Steps: []spec.Step{
+		{Name: "build", Use: "run-code", Group: "g", Keep: []string{"dist"}},
+		{Name: "publish", Use: "s3-publish", Group: "g", From: "dist", Needs: []spec.Need{{Step: "build", Scope: "service"}}},
+	}})
+	entry, err := ws.Stat(ctx, "dist")
+	if err != nil {
+		t.Fatal(err)
+	}
+	built, _ := json.Marshal(map[string]any{"kept_outputs": []map[string]any{{"path": "dist", "kind": "folder", "etag": entry.ETag, "version_id": entry.VersionID, "size": entry.Size}}})
 	task := queue.Claimed{
 		Leg:  store.Leg{ID: 1, RunID: 5, Kind: "step", Service: "web", Attempt: 1},
-		Run:  store.Run{ID: 5, Manifest: raw},
+		Run:  store.Run{ID: 5, Manifest: raw, JobSnapshot: job},
 		Step: &store.RunStep{Name: "publish", Use: "s3-publish"},
 	}
-	out := New(deps).Execute(ctx, &runnertest.Env{Attempt: 1}, task)
+	out := New(deps).Execute(ctx, &runnertest.Env{Attempt: 1, LegResults: map[string][]byte{"build/web": built}}, task)
 	if out.State != "succeeded" {
 		t.Fatalf("publish: %q %q %q", out.State, out.FailureShort, out.FailureDetail)
 	}
