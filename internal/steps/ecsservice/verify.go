@@ -44,7 +44,7 @@ func (l *leg) verify() queue.Outcome {
 			code := codeOf(err)
 			verdict = HealthVerdict{Reason: "could not read the service's health: " + code}
 			lastDetail = resolve.ErrorDetail("reading the service's health", err)
-			if isRefusal(err) {
+			if isRefusal(err) && !isThrottle(err) {
 				l.env.Log("error", verdict.Reason)
 				return l.end("failed", verdict.Reason, lastDetail)
 			}
@@ -103,9 +103,9 @@ func (l *leg) readHealth(baseline map[string]bool, baselined *bool) (Health, err
 	if svc.DesiredCount == 0 {
 		return h, nil
 	}
-	stopped, unread := l.stoppedTasks("", time.Time{})
-	if unread != "" {
-		return Health{}, fmt.Errorf("reading stopped tasks: %s", unread)
+	stopped, _, cause := l.stoppedTasks("", time.Time{})
+	if cause != nil {
+		return Health{}, cause // the original error, so its code and status are kept
 	}
 	for _, t := range stopped {
 		arn := aws.ToString(t.TaskArn)

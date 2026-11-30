@@ -33,6 +33,8 @@ type Env struct {
 	// AfterDo, when set, runs after each call to Do has finished (whatever it
 	// returned). A test uses it to request a cancel in the middle of a leg.
 	AfterDo func(e *Env)
+	// OpsErr, when set, is what Ops returns instead of the operations.
+	OpsErr error
 
 	mu     sync.Mutex
 	lines  []Line
@@ -98,7 +100,12 @@ func (e *Env) Checkpoint(_ context.Context, v any) error {
 }
 
 // Ops lists the operations.
-func (e *Env) Ops(context.Context) ([]store.Op, error) { return e.OpsSnapshot(), nil }
+func (e *Env) Ops(context.Context) ([]store.Op, error) {
+	if e.OpsErr != nil {
+		return nil, e.OpsErr
+	}
+	return e.OpsSnapshot(), nil
+}
 
 // CancelRequested reports Cancel.
 func (e *Env) CancelRequested(context.Context) bool {

@@ -1,6 +1,7 @@
 package ecsservice
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -165,6 +166,41 @@ func TestVerifyANewlyStoppedTaskBreaksTheWindow(t *testing.T) {
 	if elapsed := f.clock.Now().Sub(t0); elapsed < 30*time.Second {
 		t.Errorf("finished after %v: the stopped task did not restart the 20s window", elapsed)
 	}
+}
+
+func TestVerifyDoesNotNeedTheOperationsAndNeverEndsUnknownBecauseOfThem(t *testing.T) {
+	f := newFixture(t)
+	f.env.OpsErr = errors.New("database unavailable")
+	out := f.run("verify")
+	if out.State == "unknown" {
+		t.Fatalf("verify changes nothing and must never be unknown; outcome = %q %q", out.State, out.FailureShort)
+	}
+	f.want(out, "succeeded")
+}
+
+func TestVerifyThrottledReadsAreRetriedLikeServerErrors(t *testing.T) {
+	for _, code := range []string{"ThrottlingException", "Throttling", "RequestLimitExceeded", "TooManyRequestsException"} {
+		t.Run(code, func(t *testing.T) {
+			f := newFixture(t)
+			f.aws.failNext["ecs:DescribeServices"] = []error{refusal(400, code), refusal(400, code)}
+			f.aws.failNext["ecs:ListTasks"] = []error{refusal(400, code)}
+			f.want(f.run("verify"), "succeeded")
+		})
+	}
+}
+
+func TestVerifyARefusedTasksReadFailsAtOnceWithTheRealCode(t *testing.T) {
+	f := newFixture(t)
+	f.aws.failAlways["ecs:ListTasks"] = refusal(403, "AccessDenied")
+	out := f.run("verify")
+	f.want(out, "failed")
+	if !strings.Contains(out.FailureShort, "AccessDenied") {
+		t.Errorf("short = %q", out.FailureShort)
+	}
+	if f.clock.Now().Sub(t0) > 10*time.Second {
+		t.Errorf("waited %v for a permission error", f.clock.Now().Sub(t0))
+	}
+	f.noRawAWSText(out)
 }
 
 func TestVerifyCancelledBeforeAnyChangeEndsCancelled(t *testing.T) {

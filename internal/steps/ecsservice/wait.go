@@ -70,7 +70,7 @@ func (l *leg) waitRollout(target Target, since time.Time) queue.Outcome {
 			}
 			var tasksUnread string
 			if id != "" {
-				obs.StoppedTasks, tasksUnread = l.stoppedTasks(id, since)
+				obs.StoppedTasks, tasksUnread, _ = l.stoppedTasks(id, since)
 			}
 			v := JudgeRollout(obs, target, l.timeout)
 			windowed := v.State == "succeeded"

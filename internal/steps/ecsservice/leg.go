@@ -188,13 +188,16 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 	}
 	l.ref = ref
 
-	ops, err := env.Ops(ctx)
-	if err != nil {
-		env.Log("error", "The leg's earlier operations could not be read.")
-		return l.end("unknown", "could not read the leg's earlier operations", resolve.ErrorDetail("reading operations", err))
+	l.pending = map[string]bool{}
+	var ops []store.Op
+	if x.changes { // a step that changes nothing has no operations and holds no locks
+		ops, err = env.Ops(ctx)
+		if err != nil {
+			env.Log("error", "The leg's earlier operations could not be read.")
+			return l.end("unknown", "could not read the leg's earlier operations", resolve.ErrorDetail("reading operations", err))
+		}
 	}
 	l.ops = ops
-	l.pending = map[string]bool{}
 	for _, op := range ops {
 		if op.State == "intended" {
 			l.pending[op.Name] = true
@@ -316,7 +319,7 @@ func tagValue(svc ecstypes.Service, key string) string {
 // stoppedTasks returns the tasks the deployment started (all the service's tasks
 // when deploymentID is empty) that stopped at or after since, newest first. unread describes a failed read, in which case the round
 // must not count towards a stable window.
-func (l *leg) stoppedTasks(deploymentID string, since time.Time) (tasks []ecstypes.Task, unread string) {
+func (l *leg) stoppedTasks(deploymentID string, since time.Time) (tasks []ecstypes.Task, unread string, cause error) {
 	var arns []string
 	var token *string
 	for page := 0; page < maxTaskPages; page++ {
@@ -328,7 +331,7 @@ func (l *leg) stoppedTasks(deploymentID string, since time.Time) (tasks []ecstyp
 		list, err := l.cl.ECS.ListTasks(callCtx, in)
 		cancel()
 		if err != nil {
-			return nil, resolve.ErrorDetail("ecs:ListTasks", err)
+			return nil, resolve.ErrorDetail("ecs:ListTasks", err), err
 		}
 		arns = append(arns, list.TaskArns...)
 		if token = list.NextToken; token == nil {
@@ -340,7 +343,7 @@ func (l *leg) stoppedTasks(deploymentID string, since time.Time) (tasks []ecstyp
 		out, err := l.cl.ECS.DescribeTasks(callCtx, &ecs.DescribeTasksInput{Cluster: aws.String(l.ref.Cluster), Tasks: chunk})
 		cancel()
 		if err != nil {
-			return nil, resolve.ErrorDetail("ecs:DescribeTasks", err)
+			return nil, resolve.ErrorDetail("ecs:DescribeTasks", err), err
 		}
 		for _, t := range out.Tasks {
 			// ListTasks cannot combine a service name with a startedBy filter, so the
@@ -364,7 +367,7 @@ func (l *leg) stoppedTasks(deploymentID string, since time.Time) (tasks []ecstyp
 		}
 		return a.After(*b)
 	})
-	return tasks, ""
+	return tasks, "", nil
 }
 
 // --- changes through Env.Do ---------------------------------------------------------
@@ -418,6 +421,17 @@ func isRefusal(err error) bool {
 	}
 	status := response.HTTPStatusCode()
 	return status >= 400 && status < 500 && status != http.StatusRequestTimeout
+}
+
+// isThrottle reports whether err is AWS asking the caller to slow down. ECS and
+// ELB answer that with HTTP 400, so on a read it must be retried, not taken as a
+// refusal.
+func isThrottle(err error) bool {
+	switch resolve.ErrorCode(err) {
+	case "ThrottlingException", "Throttling", "RequestLimitExceeded", "TooManyRequestsException":
+		return true
+	}
+	return false
 }
 
 // refused turns a failed attempt into an outcome; nil means it went through.
