@@ -1,11 +1,11 @@
 .ui-logo {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
+  flex: none;
+  fill: var(--ink);
+  stroke: none;
 }
-.ui-logo span {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--ink);
+.ui-logo path,
+.ui-logo-open {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1;
 }
