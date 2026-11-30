@@ -172,13 +172,34 @@ func (w *Workspace) List(ctx context.Context) ([]Entry, error) {
 }
 
 // WriteFile stores r as the file entry; a later write of the same path
-// replaces it. The folder entry of the same path, if any, is left alone: the
-// two kinds do not share a key.
+// replaces it, and so does it replace a folder entry of that path: once the
+// file is stored the folder is removed, so the path holds one entry.
 func (w *Workspace) WriteFile(ctx context.Context, entry string, r io.Reader) (int64, error) {
 	if err := spec.ValidWorkspacePath(entry); err != nil {
 		return 0, fmt.Errorf("workspace path %q: %w", entry, err)
 	}
-	return w.upload(ctx, w.FileKey(entry), r)
+	n, err := w.upload(ctx, w.FileKey(entry), r)
+	if err != nil {
+		return 0, err
+	}
+	if err := w.remove(ctx, w.FolderKey(entry)); err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
+// remove deletes the object at key; a missing one is not an error.
+func (w *Workspace) remove(ctx context.Context, key string) error {
+	out, err := w.client.DeleteObjects(ctx, &s3.DeleteObjectsInput{
+		Bucket: aws.String(w.bucket), Delete: &s3types.Delete{Objects: []s3types.ObjectIdentifier{{Key: aws.String(key)}}, Quiet: aws.Bool(true)},
+	})
+	if err != nil {
+		return fmt.Errorf("workspace: remove %s: %w", key, err)
+	}
+	if len(out.Errors) > 0 {
+		return fmt.Errorf("workspace: remove %s: %s", key, aws.ToString(out.Errors[0].Code))
+	}
+	return nil
 }
 
 // ReadFile opens a file entry. The caller closes it.

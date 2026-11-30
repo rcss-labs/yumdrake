@@ -440,10 +440,12 @@ func (s Step) WorkspaceWrites() []string {
 	return nil
 }
 
-// WorkspaceCovers says whether writing the workspace path written also makes
-// read available: the same path, a folder entry above it, or entries below it.
+// WorkspaceCovers says whether writing the workspace path written makes read
+// available. Only the same path does: the workspace finds an entry by its exact
+// path, so a folder entry "a" does not hold an entry "a/b", and "a/b" does not
+// make "a" available.
 func WorkspaceCovers(written, read string) bool {
-	return written == read || strings.HasPrefix(read, written+"/") || strings.HasPrefix(written, read+"/")
+	return written == read
 }
 
 // Defaults of optional fields, so no caller repeats them.

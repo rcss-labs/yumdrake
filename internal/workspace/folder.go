@@ -127,7 +127,8 @@ func (w *Workspace) WriteFolder(ctx context.Context, entry string, fill func(*Fo
 		})
 		return fillErr
 	}
-	return nil
+	// The new folder is stored: it replaces a file entry of the same path.
+	return w.remove(ctx, w.FileKey(entry))
 }
 
 // ReadFolder streams the files of a folder entry to visit, in archive order.

@@ -232,7 +232,7 @@ const fullFrontendSteps = `  - name: pull
     group: site
     from: s3://build-bucket/{version}/{service}.zip
     from_account: "111111111111"
-    to: incoming/site
+    to: incoming
     timeout: 5m
   - name: build
     use: run-code
@@ -430,14 +430,36 @@ func TestWorkspaceReadIsSatisfiedByATransitiveWriter(t *testing.T) {
 	inv := genericInventory(t, apiService, siteService)
 	steps := `  - {name: w, use: s3-action, do: get, group: site, from: "s3://b-x/k/", to: incoming}
   - {name: mid, use: verify, group: site, url: "https://x.example.com", needs: [w]}
-  - {name: p, use: s3-publish, group: site, from: incoming/dist, to: "s3://{bucket}/", needs: [mid]}
+  - {name: p, use: s3-publish, group: site, from: incoming, to: "s3://{bucket}/", needs: [mid]}
 `
 	job, problems := ParseJob("jobs/frontend.yaml", []byte(jobYAML(siteGroup, steps)))
 	if len(problems) > 0 {
 		t.Fatal(problems)
 	}
 	if problems := ValidateJob(job, inv); len(problems) > 0 {
-		t.Fatalf("a folder written by an earlier step covers a path inside it: %v", problems)
+		t.Fatalf("the path an earlier step wrote is available to a later one: %v", problems)
+	}
+}
+
+func TestWorkspaceReadNeedsTheExactPathThatWasWritten(t *testing.T) {
+	inv := genericInventory(t, apiService, siteService)
+	for name, read := range map[string]string{"a path inside a written folder": "incoming/dist", "a folder above a written path": "incoming"} {
+		written := "incoming"
+		if read == "incoming" {
+			written = "incoming/dist"
+		}
+		steps := "  - {name: w, use: s3-action, do: get, group: site, from: \"s3://b-x/k/\", to: " + written + "}\n" +
+			"  - {name: p, use: s3-publish, group: site, from: " + read + ", to: \"s3://{bucket}/\", needs: [w]}\n"
+		job, problems := ParseJob("jobs/frontend.yaml", []byte(jobYAML(siteGroup, steps)))
+		if len(problems) > 0 {
+			t.Fatal(problems)
+		}
+		t.Run(name, func(t *testing.T) {
+			expectProblem(t, ValidateJob(job, inv), `reads "`+read+`" from the workspace, but no step it needs writes that path`)
+		})
+	}
+	if WorkspaceCovers("a", "a/b") || WorkspaceCovers("a/b", "a") || !WorkspaceCovers("a/b", "a/b") {
+		t.Error("WorkspaceCovers must accept the exact path only")
 	}
 }
 
