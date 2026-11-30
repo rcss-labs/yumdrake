@@ -77,6 +77,7 @@ type harnessOptions struct {
 	noInventory    bool
 	limits         Limits
 	slackChannel   string // job.notify.slack; empty means no notifications
+	onRunFinal     func(ctx context.Context, runID int64)
 }
 
 // harness is a migrated database with a job, an inventory and some people.
@@ -194,7 +195,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	}
 
 	awsseed.Connect(t, pool, testAWSAccount)
-	h.eng = New(Deps{DB: pool, Limits: opts.limits, Now: h.clock.Now, Publisher: h.pub, PublicURL: "https://yum.example"})
+	h.eng = New(Deps{DB: pool, Limits: opts.limits, Now: h.clock.Now, Publisher: h.pub, PublicURL: "https://yum.example", OnRunFinal: opts.onRunFinal})
 	return h
 }
 
