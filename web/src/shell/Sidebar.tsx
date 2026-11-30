@@ -6,6 +6,7 @@ import { canSomewhere } from '../auth/permissions'
 import { useMe, useSignOut } from '../auth/session'
 import { useApprovals } from '../features/runs/queries'
 import { Icon, type IconName } from '../ui'
+import { Logo } from '../ui/Logo'
 
 interface NavItem {
   to: string
@@ -93,11 +94,7 @@ export function Sidebar() {
   return (
     <div className="shell-side">
       <div className="shell-brand">
-        <span className="shell-logo" aria-hidden="true">
-          <span style={{ height: 10 }} />
-          <span style={{ height: 16 }} />
-          <span style={{ height: 6 }} />
-        </span>
+        <Logo />
         Yumdrake
       </div>
       <nav aria-label="Main" className="shell-navlist">

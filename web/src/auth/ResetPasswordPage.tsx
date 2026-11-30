@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 import { api, errorMessage } from '../api/client'
 import type { ApiError } from '../api/error'
 import type { RedeemPasswordResetRequest } from '../api/types'
+import { Logo } from '../ui/Logo'
 import { checkNewPassword, type NewPasswordErrors } from './newPassword'
 import './sign-in.css'
 
@@ -60,11 +61,7 @@ export function ResetPasswordPage() {
     <main className="sign-in">
       <div className="sign-in-card">
         <h1 className="sign-in-brand">
-          <span className="sign-in-logo" aria-hidden="true">
-            <span style={{ height: 10 }} />
-            <span style={{ height: 16 }} />
-            <span style={{ height: 6 }} />
-          </span>
+          <Logo />
           Yumdrake
         </h1>
         {done ? (
