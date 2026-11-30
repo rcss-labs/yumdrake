@@ -89,6 +89,16 @@ func TestResumeWarnsWhenAutoScalingIsPausedAndNothingRecordedItsSettings(t *test
 	}
 }
 
+func TestResumeTakeoverWhoseFirstReadFailsIsUnknownWhileAnEarlierChangeIsUnreconciled(t *testing.T) {
+	f := newFixture(t)
+	f.env.Attempt = 2
+	f.presetOp("set-desired-count", "set-desired-count:5001", "intended", t0.Add(-time.Minute))
+	f.aws.failAlways["ecs:DescribeServices+tags"] = refusal(400, "InvalidParameterException")
+	out := f.run("ecs-resume")
+	// Failing here would release the run's locks over a count change that may be in place.
+	f.want(out, "unknown")
+}
+
 func TestResumeWithNoRecordNoCountAndNothingRunningFails(t *testing.T) {
 	f := newFixture(t)
 	f.shutDown("", false)

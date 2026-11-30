@@ -76,6 +76,30 @@ func TestJudgeRollout(t *testing.T) {
 	}
 }
 
+func TestShutDown(t *testing.T) {
+	completed, inProgress := ecstypes.DeploymentRolloutStateCompleted, ecstypes.DeploymentRolloutStateInProgress
+	pending := service(0, 0, deployment("d", "PRIMARY", completed, 0))
+	pending.PendingCount = 1
+	cases := []struct {
+		name string
+		svc  ecstypes.Service
+		want bool
+	}{
+		{"nothing runs and the deployment is complete", service(0, 0, deployment("d", "PRIMARY", completed, 0)), true},
+		{"a task is still running", service(0, 1, deployment("d", "PRIMARY", completed, 0)), false},
+		{"a task is still pending", pending, false},
+		{"desired is not 0", service(1, 0, deployment("d", "PRIMARY", completed, 0)), false},
+		{"nothing runs but a deployment is IN_PROGRESS", service(0, 0, deployment("d", "PRIMARY", inProgress, 0)), false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := ShutDown(c.svc); got != c.want {
+				t.Fatalf("ShutDown = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
 func TestCheckHealth(t *testing.T) {
 	completed := ecstypes.DeploymentRolloutStateCompleted
 	healthy := service(2, 2, deployment("d", "PRIMARY", completed, 0))
