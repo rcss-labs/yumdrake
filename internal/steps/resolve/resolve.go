@@ -155,6 +155,10 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 	}
 	var targets []target
 	var header restoreHeader // set for a restore
+	// The job and inventory a deploy was planned against, to find the accounts
+	// its steps change besides the environment's own.
+	var planJob spec.Job
+	var planInv spec.Inventory
 	// Only a plan reads env files (a restore never does), so only it sets this.
 	var configFallback bool
 	if run.Kind == "restore" {
@@ -176,6 +180,7 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 				return failed("could not read the run's job", err.Error())
 			}
 		}
+		planJob, planInv = job, inv
 		targets, err = targetsOf(run.Selection, job, inv, run.Environment)
 		if err != nil {
 			env.Log("error", "Could not work out the services of the run: "+err.Error())
@@ -237,6 +242,29 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 	if reason := store.FrozenReason(run, active); reason != "" {
 		env.Log("error", "Frozen: "+reason)
 		m.Checks = append(m.Checks, manifest.Check{Name: "Frozen", Status: "failed", Detail: reason})
+	}
+	if run.Kind != "restore" {
+		// A freeze on an environment of an account the run changes holds it too.
+		var sel engine.Selection
+		if err := json.Unmarshal(run.Selection, &sel); err != nil {
+			return failed("could not read the run's selection", err.Error())
+		}
+		changes, err := engine.ForeignChangesOf(planJob, planInv, run.Environment, sel)
+		if err != nil {
+			env.Log("error", "Could not work out the accounts the run changes: "+err.Error())
+			return failed("could not work out the accounts the run changes", err.Error())
+		}
+		for _, change := range changes {
+			for _, foreign := range change.Environments {
+				frozenRun := run
+				frozenRun.Environment = foreign.Name
+				if reason := store.FrozenReason(frozenRun, active); reason != "" {
+					detail := fmt.Sprintf("%s (environment %s, account %s)", reason, foreign.Name, change.Account)
+					env.Log("error", "Frozen: "+detail)
+					m.Checks = append(m.Checks, manifest.Check{Name: "Frozen", Status: "failed", Detail: detail})
+				}
+			}
+		}
 	}
 	m.ID = manifest.Identity(m)
 	encoded, err := json.Marshal(m)

@@ -163,7 +163,37 @@ type runDetailView struct {
 	// Approval is the run's open approval, else the latest one; null when it never asked.
 	Approval *approvalView `json:"approval"`
 	Steps    []stepView    `json:"steps"`
+	// ForeignChanges are the AWS accounts other than the run's own that its
+	// selected steps change; empty for most runs.
+	ForeignChanges []foreignChangeView `json:"foreign_changes"`
 	runProgress
+}
+
+// foreignChangeView is one account a run changes besides its environment's: the
+// environments of it the job may run in (which the person needed run for, and
+// whose labels decide approval and freezes), and why it needs approval.
+type foreignChangeView struct {
+	Account              string                    `json:"account"`
+	Steps                []string                  `json:"steps"`
+	Environments         []spec.ForeignEnvironment `json:"environments"`
+	ApprovalEnvironments []string                  `json:"approval_environments"`
+	ApprovalReason       string                    `json:"approval_reason"`
+}
+
+func shapeForeignChanges(job spec.Job, changes []spec.ForeignChange) []foreignChangeView {
+	views := make([]foreignChangeView, 0, len(changes))
+	required := engine.ForeignApprovalEnvironments(job, changes)
+	for _, c := range changes {
+		view := foreignChangeView{Account: c.Account, Steps: c.Steps, Environments: c.Environments, ApprovalEnvironments: []string{}}
+		for _, env := range required[c.Account] {
+			view.ApprovalEnvironments = append(view.ApprovalEnvironments, env.Name)
+		}
+		if len(required[c.Account]) > 0 {
+			view.ApprovalReason = engine.ApprovalReason(c.Account, required[c.Account])
+		}
+		views = append(views, view)
+	}
+	return views
 }
 
 func summarizeRun(r store.Run, names store.RunNames) runSummaryView {
@@ -358,7 +388,10 @@ func (s *server) buildDetail(ctx context.Context, run store.Run) (runDetailView,
 		runSummaryView: summarizeRun(run, names[run.ID]), AWSAccount: run.AWSAccount, FolderID: run.FolderID,
 		InventoryCommit: run.InventoryCommit, JobCommit: run.JobCommit,
 		ApprovalRequired: run.ApprovalRequired, AutoStart: run.AutoStart,
-		Steps: make([]stepView, 0, len(steps)), runProgress: progress,
+		Steps: make([]stepView, 0, len(steps)), runProgress: progress, ForeignChanges: []foreignChangeView{},
+	}
+	if changes, job, err := engine.RunForeignChanges(ctx, s.Pool, run); err == nil {
+		out.ForeignChanges = shapeForeignChanges(job, changes)
 	}
 	for _, st := range steps {
 		out.Steps = append(out.Steps, stepView{ID: st.ID, Name: st.Name, Use: st.Use, Group: st.GroupID, Position: st.Position, MaxParallel: st.MaxParallel})
@@ -427,6 +460,7 @@ type problemsBody struct {
 func (s *server) engineError(w http.ResponseWriter, r *http.Request, err error) {
 	var selection *engine.SelectionError
 	var notRequester *engine.NotRequesterError
+	var foreignChange *engine.ForeignChangeError
 	switch {
 	case errors.As(err, &selection):
 		var body problemsBody
@@ -438,6 +472,8 @@ func (s *server) engineError(w http.ResponseWriter, r *http.Request, err error) 
 		writeJSON(w, http.StatusUnprocessableEntity, body)
 	case errors.As(err, &notRequester):
 		writeError(w, http.StatusForbidden, codeForbidden, notRequester.Error())
+	case errors.As(err, &foreignChange):
+		writeError(w, http.StatusForbidden, codeForbidden, foreignChange.Error())
 	case errors.Is(err, engine.ErrForbidden):
 		forbidden(w)
 	case errors.Is(err, engine.ErrManifestChanged):
