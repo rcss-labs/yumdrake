@@ -22,6 +22,7 @@ Yumdrake is a YAML-driven deployment tool for Amazon ECS. This folder is the ful
 
 | How-to | What it covers |
 | --- | --- |
+| [Write the YAML files](how-to/write-the-yaml-files.md) | A beginner's guide to `accounts.yaml`, service files and job files, with examples. Also in the web application as **How-To use Yumdrake**. |
 | [Connect an AWS account](how-to/connect-an-aws-account.md) | Give Yumdrake a discovery credential and a deployment credential. |
 | [Connect GitHub](how-to/connect-github.md) | Token or GitHub App, the inventory source and job files. |
 | [Set up SSO and group mappings](how-to/set-up-sso.md) | SAML sign-in and mapping identity-provider groups to Yumdrake groups. |

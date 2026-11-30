@@ -1,5 +1,7 @@
 # YAML reference
 
+New to YAML or to Yumdrake? Start with the beginner's guide, [Write the YAML files](how-to/write-the-yaml-files.md); this page is the full reference.
+
 Yumdrake reads three kinds of YAML file from GitHub:
 
 - `accounts.yaml`: the AWS accounts you deploy to and the environments in each.
