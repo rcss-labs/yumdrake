@@ -255,7 +255,7 @@ const fullFrontendSteps = `  - name: pull
     use: s3-publish
     group: site
     from: incoming/dist
-    to: s3://{bucket}/
+    to: s3://{bucket}/site/
     to_account: "{account}"
     delete: true
     last: ["*.html"]
@@ -367,6 +367,8 @@ func TestStepParseRejections(t *testing.T) {
 		{"image on verify", "  - {name: a, use: verify, group: site, url: \"https://x\", image: n:1}", "image is only allowed on run-code"},
 		{"publish without to", "  - {name: a, use: s3-publish, group: site, from: x}", `missing required field "to"`},
 		{"publish to without slash", "  - {name: a, use: s3-publish, group: site, from: x, to: \"s3://b/site\"}", "must end with /"},
+		{"publish to the bucket root", "  - {name: a, use: s3-publish, group: site, from: x, to: \"s3://b-site/\"}", "not the whole bucket"},
+		{"publish to a placeholder-only prefix", "  - {name: a, use: s3-publish, group: site, from: x, to: \"s3://b-site/{env}/\"}", "only placeholders"},
 		{"publish last empty pattern", "  - {name: a, use: s3-publish, group: site, from: x, to: \"s3://bucket/s/\", last: [\"\"]}", "last"},
 		{"publish last bad glob", "  - {name: a, use: s3-publish, group: site, from: x, to: \"s3://bucket/s/\", last: [\"[\"]}", "glob"},
 		{"publish cache_control without value", "  - {name: a, use: s3-publish, group: site, from: x, to: \"s3://bucket/s/\", cache_control: [{match: \"*\"}]}", `missing required field "value"`},
@@ -407,9 +409,9 @@ func TestValidateJobFrontendRejections(t *testing.T) {
 		{"literal account not in accounts", siteGroup, "  - {name: d, use: s3-action, do: delete, group: site, target: \"s3://b-x/y/\", account: \"999999999999\"}\n", "999999999999"},
 		{"placeholder account resolving to junk", siteGroup, "  - {name: d, use: s3-action, do: delete, group: site, target: \"s3://b-x/y/\", account: \"{bucket}\"}\n", "12 digits"},
 		{"distribution account not in accounts", siteGroup, "  - {name: c, use: cf-invalidation, group: site, distribution: \"arn:aws:cloudfront::999999999999:distribution/E1\"}\n", "999999999999"},
-		{"reads a path nothing wrote", siteGroup, "  - {name: p, use: s3-publish, group: site, from: dist, to: \"s3://{bucket}/\"}\n", `reads "dist"`},
-		{"reads a path only an unrelated step wrote", siteGroup, "  - {name: w, use: s3-action, do: get, group: site, from: \"s3://b-x/k\", to: dist}\n  - {name: p, use: s3-publish, group: site, from: dist, to: \"s3://{bucket}/\"}\n", `reads "dist"`},
-		{"writer in another group does not count", siteGroup + apiGroup, "  - {name: w, use: s3-action, do: get, group: api, from: \"s3://b-x/k\", to: dist}\n  - {name: p, use: s3-publish, group: site, from: dist, to: \"s3://{bucket}/\", needs: [w]}\n", `reads "dist"`},
+		{"reads a path nothing wrote", siteGroup, "  - {name: p, use: s3-publish, group: site, from: dist, to: \"s3://{bucket}/site/\"}\n", `reads "dist"`},
+		{"reads a path only an unrelated step wrote", siteGroup, "  - {name: w, use: s3-action, do: get, group: site, from: \"s3://b-x/k\", to: dist}\n  - {name: p, use: s3-publish, group: site, from: dist, to: \"s3://{bucket}/site/\"}\n", `reads "dist"`},
+		{"writer in another group does not count", siteGroup + apiGroup, "  - {name: w, use: s3-action, do: get, group: api, from: \"s3://b-x/k\", to: dist}\n  - {name: p, use: s3-publish, group: site, from: dist, to: \"s3://{bucket}/site/\", needs: [w]}\n", `reads "dist"`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -430,7 +432,7 @@ func TestWorkspaceReadIsSatisfiedByATransitiveWriter(t *testing.T) {
 	inv := genericInventory(t, apiService, siteService)
 	steps := `  - {name: w, use: s3-action, do: get, group: site, from: "s3://b-x/k/", to: incoming}
   - {name: mid, use: verify, group: site, url: "https://x.example.com", needs: [w]}
-  - {name: p, use: s3-publish, group: site, from: incoming, to: "s3://{bucket}/", needs: [mid]}
+  - {name: p, use: s3-publish, group: site, from: incoming, to: "s3://{bucket}/site/", needs: [mid]}
 `
 	job, problems := ParseJob("jobs/frontend.yaml", []byte(jobYAML(siteGroup, steps)))
 	if len(problems) > 0 {
@@ -449,7 +451,7 @@ func TestWorkspaceReadNeedsTheExactPathThatWasWritten(t *testing.T) {
 			written = "incoming/dist"
 		}
 		steps := "  - {name: w, use: s3-action, do: get, group: site, from: \"s3://b-x/k/\", to: " + written + "}\n" +
-			"  - {name: p, use: s3-publish, group: site, from: " + read + ", to: \"s3://{bucket}/\", needs: [w]}\n"
+			"  - {name: p, use: s3-publish, group: site, from: " + read + ", to: \"s3://{bucket}/site/\", needs: [w]}\n"
 		job, problems := ParseJob("jobs/frontend.yaml", []byte(jobYAML(siteGroup, steps)))
 		if len(problems) > 0 {
 			t.Fatal(problems)

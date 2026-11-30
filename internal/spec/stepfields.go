@@ -316,7 +316,7 @@ func (s Step) CheckExpanded() []string {
 			account("account", s.Account)
 		}
 	case "s3-publish":
-		location("to", s.To, false, true)
+		location("to", s.To, true, true)
 		account("to_account", s.ToAccount)
 	case "cf-invalidation":
 		if !distributionPattern.MatchString(s.Distribution) {

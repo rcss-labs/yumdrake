@@ -262,7 +262,7 @@ func (p *parser) plainTemplate(n *yaml.Node, context string) string {
 func (p *parser) s3PublishStep(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {
 	step.From = p.workspacePath(p.require(fields, n, "from"), "from")
 	toNode := p.require(fields, n, "to")
-	step.To = p.s3Template(toNode, "to", false, false)
+	step.To = p.s3Template(toNode, "to", true, true)
 	if key, ok := s3TemplateKey(step.To); ok && key != "" && !strings.HasSuffix(key, "/") {
 		p.add(toNode.Line, "to %q must end with /: it names the folder the site is published into", step.To)
 	}

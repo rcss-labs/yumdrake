@@ -170,7 +170,7 @@
           },
           "to": {
             "type": "string",
-            "description": "s3-action get: a workspace path. s3-action put and s3-publish: an s3:// location (s3-publish: ending in /). Placeholders {name} are allowed in an s3:// location."
+            "description": "s3-action get: a workspace path. s3-action put and s3-publish: an s3:// location (s3-publish: a key prefix ending in /, never the bucket root). Placeholders {name} are allowed in an s3:// location."
           },
           "to_account": {
             "type": "string",
