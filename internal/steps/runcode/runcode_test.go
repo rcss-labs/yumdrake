@@ -634,3 +634,14 @@ func TestCacheKeyIgnoresTheRunNumberButNotTheCode(t *testing.T) {
 		t.Error("changed var, same key")
 	}
 }
+
+func TestAnEnvNameYumdrakeReservesIsRefusedBeforeAnythingStarts(t *testing.T) {
+	for _, name := range []string{"YD_RUN", "AWS_SECRET_ACCESS_KEY"} {
+		h := newHarness(t, func(h *harness) { h.step.Env = map[string]string{name: "x"} })
+		out := h.execute()
+		wantState(t, out, "failed")
+		if len(h.ecs.runCalls) != 0 || !strings.Contains(out.FailureShort, name) {
+			t.Errorf("%s: failure %q, calls %d", name, out.FailureShort, len(h.ecs.runCalls))
+		}
+	}
+}
