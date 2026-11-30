@@ -7,6 +7,8 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	ecstypes "github.com/aws/aws-sdk-go-v2/service/ecs/types"
+
+	"github.com/rcss-labs/yumdrake/internal/steps/resumestate"
 )
 
 // shutDown puts the fake service in the state ecs-shutdown leaves it in.
@@ -16,7 +18,7 @@ func (f *fixture) shutDown(tag string, withScaling bool) {
 		f.aws.svc.Deployments[i].DesiredCount, f.aws.svc.Deployments[i].RunningCount = 0, 0
 	}
 	if tag != "" {
-		f.aws.tags[ResumeTagKey] = tag
+		f.aws.tags[resumestate.ResumeTagKey] = tag
 	}
 	if withScaling {
 		f.aws.withScalableTarget(allSuspended)
@@ -95,7 +97,7 @@ func TestResumeRestoresScalingFromTheTagBeforeTheCount(t *testing.T) {
 	if strings.Join(order, "|") != strings.Join(want, "|") {
 		t.Errorf("order = %v, want %v", order, want)
 	}
-	if s := f.aws.scaling(); s == nil || *s != (Scaling{Min: 2, Max: 10, SuspendedScaleOut: true}) {
+	if s := f.aws.scaling(); s == nil || *s != (resumestate.Scaling{Min: 2, Max: 10, SuspendedScaleOut: true}) {
 		t.Errorf("scaling = %+v", s)
 	}
 }
@@ -194,7 +196,7 @@ func TestResumeTakeoverDoesNotChangeTheCountAgain(t *testing.T) {
 	f := newFixture(t)
 	f.env.Attempt = 2
 	f.presetOp("set-desired-count", "set-desired-count:5001", "intended", t0.Add(-time.Minute))
-	f.aws.tags[ResumeTagKey] = "count=3/run=900"
+	f.aws.tags[resumestate.ResumeTagKey] = "count=3/run=900"
 	f.aws.svc.DesiredCount, f.aws.svc.RunningCount = 3, 3 // the update did go through
 	f.want(f.run("ecs-resume"), "succeeded")
 	if f.aws.called("ecs:UpdateService") != 0 {

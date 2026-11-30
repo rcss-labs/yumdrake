@@ -1,4 +1,4 @@
-package ecsservice
+package resumestate
 
 import (
 	"errors"

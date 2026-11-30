@@ -21,6 +21,7 @@ import (
 	smithyhttp "github.com/aws/smithy-go/transport/http"
 
 	"github.com/rcss-labs/yumdrake/internal/awsx"
+	"github.com/rcss-labs/yumdrake/internal/steps/resumestate"
 )
 
 const (
@@ -378,21 +379,25 @@ func (f *fakeAWS) DescribeTargetHealth(_ context.Context, in *elb.DescribeTarget
 }
 
 // withScalableTarget gives the fake a scalable target with these values.
-func (f *fakeAWS) withScalableTarget(s Scaling) {
+func (f *fakeAWS) withScalableTarget(s resumestate.Scaling) {
 	f.target = &aastypes.ScalableTarget{
-		ResourceId: aws.String(ScalableTargetID(mustRef())), MinCapacity: aws.Int32(s.Min), MaxCapacity: aws.Int32(s.Max), SuspendedState: suspendedState(s),
+		ResourceId: aws.String(resumestate.ScalableTargetID(mustRef())), MinCapacity: aws.Int32(s.Min), MaxCapacity: aws.Int32(s.Max), SuspendedState: resumestate.SuspendedState(s),
 	}
 }
 
-func (f *fakeAWS) scaling() *Scaling {
+func (f *fakeAWS) scaling() *resumestate.Scaling {
 	if f.target == nil {
 		return nil
 	}
-	s := scalingOf(*f.target)
+	s := resumestate.ScalingOf(*f.target)
 	return &s
 }
 
-func (f *fakeAWS) tag() string { f.mu.Lock(); defer f.mu.Unlock(); return f.tags[ResumeTagKey] }
+func (f *fakeAWS) tag() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.tags[resumestate.ResumeTagKey]
+}
 
 func mustRef() awsx.ECSServiceRef {
 	ref, err := awsx.ParseECSService(serviceARN)

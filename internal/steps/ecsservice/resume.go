@@ -11,6 +11,7 @@ import (
 
 	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/steps/resolve"
+	"github.com/rcss-labs/yumdrake/internal/steps/resumestate"
 )
 
 // errNoCount is returned by ResumeCount when nothing says how many tasks to run.
@@ -24,7 +25,7 @@ var errNoCount = errors.New("nothing recorded how many tasks this service had, a
 //
 // The step's count is a fallback for a stopped service only: it never scales a
 // service that already runs.
-func ResumeCount(saved *Record, stepCount int, desired int32) (int32, error) {
+func ResumeCount(saved *resumestate.Record, stepCount int, desired int32) (int32, error) {
 	switch {
 	case saved != nil:
 		return saved.Count, nil
@@ -47,7 +48,7 @@ func (l *leg) resume() queue.Outcome {
 	saved, err := savedRecord(svc)
 	if err != nil {
 		l.env.Log("error", "The state saved on the service could not be read; nothing was changed.")
-		return l.end("failed", "the state saved on the service could not be read", "The "+ResumeTagKey+" tag holds a value this version cannot read, so nothing was changed.")
+		return l.end("failed", "the state saved on the service could not be read", "The "+resumestate.ResumeTagKey+" tag holds a value this version cannot read, so nothing was changed.")
 	}
 	scaling, err := l.readScaling()
 	if err != nil {
@@ -100,7 +101,7 @@ func (l *leg) resume() queue.Outcome {
 
 // restoreScaling puts the recorded min, max and suspensions back on the scalable
 // target.
-func (l *leg) restoreScaling(want Scaling) *queue.Outcome {
+func (l *leg) restoreScaling(want resumestate.Scaling) *queue.Outcome {
 	needed := func() (bool, error) {
 		live, err := l.readScaling()
 		if err != nil {
@@ -113,11 +114,11 @@ func (l *leg) restoreScaling(want Scaling) *queue.Outcome {
 		return *live != want, nil
 	}
 	return l.ensure(opRestoreScaling, "restoring of auto scaling", "application-autoscaling:RegisterScalableTarget",
-		map[string]any{"resource": ScalableTargetID(l.ref), "scaling": want}, needed,
+		map[string]any{"resource": resumestate.ScalableTargetID(l.ref), "scaling": want}, needed,
 		func(ctx context.Context) (any, error) {
 			_, err := l.cl.Scaling.RegisterScalableTarget(ctx, &aas.RegisterScalableTargetInput{
-				ServiceNamespace: ScalableNamespace, ScalableDimension: ScalableDimension, ResourceId: aws.String(ScalableTargetID(l.ref)),
-				MinCapacity: aws.Int32(want.Min), MaxCapacity: aws.Int32(want.Max), SuspendedState: suspendedState(want),
+				ServiceNamespace: resumestate.ScalableNamespace, ScalableDimension: resumestate.ScalableDimension, ResourceId: aws.String(resumestate.ScalableTargetID(l.ref)),
+				MinCapacity: aws.Int32(want.Min), MaxCapacity: aws.Int32(want.Max), SuspendedState: resumestate.SuspendedState(want),
 			})
 			return want, err
 		})
@@ -133,11 +134,11 @@ func (l *leg) clearRecord() *queue.Outcome {
 		return hasResumeTag(svc), nil
 	}
 	return l.ensure(opClearResumeState, "removal of the saved state", "ecs:UntagResource",
-		map[string]string{"service": l.ref.Service, "tag": ResumeTagKey}, needed,
+		map[string]string{"service": l.ref.Service, "tag": resumestate.ResumeTagKey}, needed,
 		func(ctx context.Context) (any, error) {
 			_, err := l.cl.ECS.UntagResource(ctx, &ecs.UntagResourceInput{
-				ResourceArn: aws.String(l.service.ECSService), TagKeys: []string{ResumeTagKey},
+				ResourceArn: aws.String(l.service.ECSService), TagKeys: []string{resumestate.ResumeTagKey},
 			})
-			return map[string]string{"removed": ResumeTagKey}, err
+			return map[string]string{"removed": resumestate.ResumeTagKey}, err
 		})
 }

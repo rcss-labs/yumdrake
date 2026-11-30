@@ -45,6 +45,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/runner"
 	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/steps/resolve"
+	"github.com/rcss-labs/yumdrake/internal/steps/resumestate"
 	"github.com/rcss-labs/yumdrake/internal/store"
 )
 
@@ -258,20 +259,20 @@ func (l *leg) describe(withTags bool) (ecstypes.Service, error) {
 
 // readScaling returns the scaling of the service's scalable target, nil when it
 // has none.
-func (l *leg) readScaling() (*Scaling, error) {
+func (l *leg) readScaling() (*resumestate.Scaling, error) {
 	callCtx, cancel := l.callContext()
 	defer cancel()
 	out, err := l.cl.Scaling.DescribeScalableTargets(callCtx, &aas.DescribeScalableTargetsInput{
-		ServiceNamespace:  ScalableNamespace,
-		ScalableDimension: ScalableDimension,
-		ResourceIds:       []string{ScalableTargetID(l.ref)},
+		ServiceNamespace:  resumestate.ScalableNamespace,
+		ScalableDimension: resumestate.ScalableDimension,
+		ResourceIds:       []string{resumestate.ScalableTargetID(l.ref)},
 	})
 	if err != nil {
 		return nil, err
 	}
 	for _, t := range out.ScalableTargets {
-		if aws.ToString(t.ResourceId) == ScalableTargetID(l.ref) {
-			s := scalingOf(t)
+		if aws.ToString(t.ResourceId) == resumestate.ScalableTargetID(l.ref) {
+			s := resumestate.ScalingOf(t)
 			return &s, nil
 		}
 	}
@@ -280,12 +281,12 @@ func (l *leg) readScaling() (*Scaling, error) {
 
 // savedRecord is the decoded yumdrake:resume tag of svc: nil when there is
 // none, an error when the value cannot be read.
-func savedRecord(svc ecstypes.Service) (*Record, error) {
+func savedRecord(svc ecstypes.Service) (*resumestate.Record, error) {
 	for _, t := range svc.Tags {
-		if aws.ToString(t.Key) != ResumeTagKey {
+		if aws.ToString(t.Key) != resumestate.ResumeTagKey {
 			continue
 		}
-		r, err := DecodeRecord(aws.ToString(t.Value))
+		r, err := resumestate.DecodeRecord(aws.ToString(t.Value))
 		if err != nil {
 			return nil, err
 		}
@@ -296,7 +297,7 @@ func savedRecord(svc ecstypes.Service) (*Record, error) {
 
 func hasResumeTag(svc ecstypes.Service) bool {
 	for _, t := range svc.Tags {
-		if aws.ToString(t.Key) == ResumeTagKey {
+		if aws.ToString(t.Key) == resumestate.ResumeTagKey {
 			return true
 		}
 	}

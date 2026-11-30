@@ -1,4 +1,4 @@
-package ecsservice
+package resumestate
 
 import (
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -20,8 +20,8 @@ const (
 	ScalableDimension = aastypes.ScalableDimensionECSServiceDesiredCount
 )
 
-// scalingOf reads a scalable target's min, max and suspensions.
-func scalingOf(t aastypes.ScalableTarget) Scaling {
+// ScalingOf reads a scalable target's min, max and suspensions.
+func ScalingOf(t aastypes.ScalableTarget) Scaling {
 	s := Scaling{Min: aws.ToInt32(t.MinCapacity), Max: aws.ToInt32(t.MaxCapacity)}
 	if st := t.SuspendedState; st != nil {
 		s.SuspendedScaleIn = aws.ToBool(st.DynamicScalingInSuspended)
@@ -31,8 +31,8 @@ func scalingOf(t aastypes.ScalableTarget) Scaling {
 	return s
 }
 
-// suspendedState is the SDK form of s's suspensions.
-func suspendedState(s Scaling) *aastypes.SuspendedState {
+// SuspendedState is the SDK form of s's suspensions.
+func SuspendedState(s Scaling) *aastypes.SuspendedState {
 	return &aastypes.SuspendedState{
 		DynamicScalingInSuspended:  aws.Bool(s.SuspendedScaleIn),
 		DynamicScalingOutSuspended: aws.Bool(s.SuspendedScaleOut),

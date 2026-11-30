@@ -6,13 +6,15 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/rcss-labs/yumdrake/internal/steps/resumestate"
 )
 
-var allSuspended = Scaling{Min: 0, Max: 10, SuspendedScaleIn: true, SuspendedScaleOut: true, SuspendedSchedule: true}
+var allSuspended = resumestate.Scaling{Min: 0, Max: 10, SuspendedScaleIn: true, SuspendedScaleOut: true, SuspendedSchedule: true}
 
 func TestShutdownWritesTheTagBeforeLoweringScalingAndTheCount(t *testing.T) {
 	f := newFixture(t)
-	f.aws.withScalableTarget(Scaling{Min: 2, Max: 10})
+	f.aws.withScalableTarget(resumestate.Scaling{Min: 2, Max: 10})
 	out := f.run("ecs-shutdown")
 	f.want(out, "succeeded")
 
@@ -55,7 +57,7 @@ func TestShutdownWithoutAScalableTargetNeverTouchesAutoScalingWrites(t *testing.
 func TestShutdownOfAServiceAlreadyAtZeroWithoutATagRecordsAndChangesNothing(t *testing.T) {
 	f := newFixture(t)
 	f.aws.svc.DesiredCount, f.aws.svc.RunningCount = 0, 0
-	f.aws.withScalableTarget(Scaling{Min: 2, Max: 10})
+	f.aws.withScalableTarget(resumestate.Scaling{Min: 2, Max: 10})
 	f.want(f.run("ecs-shutdown"), "succeeded")
 	if len(f.env.DoKeys()) != 0 || f.aws.tag() != "" {
 		t.Errorf("a tag was written or a change made: %v, tag %q", f.aws.calls, f.aws.tag())
@@ -69,7 +71,7 @@ func TestShutdownOfAHalfShutDownServiceKeepsWhatTheTagRecorded(t *testing.T) {
 	f := newFixture(t)
 	f.aws.svc.DesiredCount, f.aws.svc.RunningCount = 0, 0
 	f.aws.withScalableTarget(allSuspended)
-	f.aws.tags[ResumeTagKey] = "count=3/min=2/max=10/suspended=000/run=900"
+	f.aws.tags[resumestate.ResumeTagKey] = "count=3/min=2/max=10/suspended=000/run=900"
 	f.want(f.run("ecs-shutdown"), "succeeded")
 	if got := f.aws.tag(); got != "count=3/min=2/max=10/suspended=000/run=1042" {
 		t.Errorf("tag = %q: the count and scaling the earlier shutdown recorded must survive", got)
@@ -83,7 +85,7 @@ func TestShutdownTakesCountFromLiveStateWhenOnlyScalingIsAlreadyLowered(t *testi
 	f := newFixture(t)
 	f.aws.svc.DesiredCount, f.aws.svc.RunningCount = 2, 2
 	f.aws.withScalableTarget(allSuspended)
-	f.aws.tags[ResumeTagKey] = "count=3/min=2/max=10/suspended=000/run=900"
+	f.aws.tags[resumestate.ResumeTagKey] = "count=3/min=2/max=10/suspended=000/run=900"
 	f.want(f.run("ecs-shutdown"), "succeeded")
 	if got := f.aws.tag(); got != "count=2/min=2/max=10/suspended=000/run=1042" {
 		t.Errorf("tag = %q: the live count (2) and the recorded scaling are what a resume needs", got)
@@ -112,7 +114,7 @@ func TestShutdownTakeoverDoesNotRepeatChangesAlreadyInPlace(t *testing.T) {
 	f.env.Resumed = []byte(`{"record":{"count":2,"scaling":{"min":2,"max":10,"suspended_scale_in":false,"suspended_scale_out":false,"suspended_scheduled":false},"run_id":1042}}`)
 	f.presetOp("save-resume-state", "save-resume-state:5001", "done", t0.Add(-time.Minute))
 	f.presetOp("lower-scaling", "lower-scaling:5001", "intended", t0.Add(-time.Minute))
-	f.aws.tags[ResumeTagKey] = "count=2/min=2/max=10/suspended=000/run=1042"
+	f.aws.tags[resumestate.ResumeTagKey] = "count=2/min=2/max=10/suspended=000/run=1042"
 	f.aws.withScalableTarget(allSuspended) // the lowering did go through
 	f.want(f.run("ecs-shutdown"), "succeeded")
 	if f.aws.called("aas:RegisterScalableTarget") != 0 {
@@ -154,7 +156,7 @@ func TestShutdownTimesOutAsFailedWhenTasksKeepRunning(t *testing.T) {
 
 func TestShutdownRefusedTagWriteChangesNothingElse(t *testing.T) {
 	f := newFixture(t)
-	f.aws.withScalableTarget(Scaling{Min: 2, Max: 10})
+	f.aws.withScalableTarget(resumestate.Scaling{Min: 2, Max: 10})
 	f.aws.failNext["ecs:TagResource"] = []error{refusal(400, "AccessDeniedException")}
 	out := f.run("ecs-shutdown")
 	f.want(out, "failed")
@@ -180,7 +182,7 @@ func TestShutdownCannotSeeAutoScalingFailsBeforeChangingAnything(t *testing.T) {
 
 func TestShutdownRefusesToOverwriteATagItCannotRead(t *testing.T) {
 	f := newFixture(t)
-	f.aws.tags[ResumeTagKey] = "somebody wrote this"
+	f.aws.tags[resumestate.ResumeTagKey] = "somebody wrote this"
 	out := f.run("ecs-shutdown")
 	f.want(out, "failed")
 	if len(f.env.DoKeys()) != 0 || f.aws.tag() != "somebody wrote this" {
@@ -212,7 +214,7 @@ func TestShutdownRecordIsCheckpointedBeforeAnyChange(t *testing.T) {
 	f.aws.failNext["ecs:TagResource"] = []error{refusal(400, "ValidationException")}
 	f.run("ecs-shutdown")
 	var plan struct {
-		Record *Record `json:"record"`
+		Record *resumestate.Record `json:"record"`
 	}
 	if err := json.Unmarshal(f.env.Resumed, &plan); err != nil || plan.Record == nil || plan.Record.Count != 2 {
 		t.Errorf("checkpoint = %s (%v)", f.env.Resumed, err)

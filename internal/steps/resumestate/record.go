@@ -1,4 +1,8 @@
-package ecsservice
+// Package resumestate is the saved state ecs-shutdown leaves on an ECS service and
+// ecs-resume reads back: the yumdrake:resume tag and its strict codec, and the
+// identity of the service's Application Auto Scaling target. It is pure (no I/O)
+// and imported by both the executors and resolve, which cannot import each other.
+package resumestate
 
 import (
 	"errors"
