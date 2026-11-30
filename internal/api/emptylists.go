@@ -1,10 +1,6 @@
 package api
 
-import (
-	"encoding/json"
-	"fmt"
-	"reflect"
-)
+import "reflect"
 
 // withEmptyLists makes every nil slice inside *v an empty one, so it encodes
 // as [] and not null. It is for stored documents (a parsed service or job)
@@ -42,23 +38,4 @@ func withEmptyLists(v reflect.Value) {
 			v.SetMapIndex(key, value)
 		}
 	}
-}
-
-// emptyLists returns a copy of the stored document raw (decoded as T) in which
-// every absent list is []. A document that is not valid JSON of that shape is
-// an error; null (no document yet) stays null.
-func emptyLists[T any](raw json.RawMessage) (json.RawMessage, error) {
-	if len(raw) == 0 || string(raw) == "null" {
-		return raw, nil
-	}
-	var doc T
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		return nil, fmt.Errorf("decode stored document: %w", err)
-	}
-	withEmptyLists(reflect.ValueOf(&doc))
-	out, err := json.Marshal(doc)
-	if err != nil {
-		return nil, fmt.Errorf("encode stored document: %w", err)
-	}
-	return out, nil
 }
