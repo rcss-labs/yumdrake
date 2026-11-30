@@ -25,6 +25,12 @@ type View struct {
 	// RequesterProblem is non-empty when a queued run's requester may no
 	// longer run it (permission removed, or disabled): the reason to end it with.
 	RequesterProblem string
+	// ForeignApprovalRequired is true when the run's pinned job and inventory
+	// show it changes an AWS account with an environment that needs approval.
+	// The view builder recomputes it, so a run stored before that rule
+	// existed (approval_required false) still waits for approval. Only filled
+	// for an auto-starting resolving run, where it decides the next state.
+	ForeignApprovalRequired bool
 	// RunningInEnv and RunningInAccount count legs of OTHER runs that are
 	// queued, claimed or running.
 	RunningInEnv, RunningInAccount int
@@ -241,7 +247,7 @@ func decideResolving(v View) Decision {
 		switch {
 		case !v.Run.AutoStart:
 			return Decision{NewState: "planned"}
-		case v.Run.ApprovalRequired:
+		case v.Run.ApprovalRequired || v.ForeignApprovalRequired:
 			return Decision{NewState: "waiting_approval"}
 		default:
 			return Decision{NewState: "queued"}

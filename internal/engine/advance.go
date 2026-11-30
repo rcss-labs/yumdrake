@@ -215,6 +215,11 @@ func (e *Engine) advanceLocked(ctx context.Context, tx pgx.Tx, run store.Run, o 
 			return err
 		}
 	}
+	if run.State == "resolving" && run.AutoStart {
+		if view.ForeignApprovalRequired, err = foreignApprovalRequired(ctx, tx, run); err != nil {
+			return err
+		}
+	}
 	if run.State == "queued" {
 		if err := e.checkQueuedRun(ctx, tx, &view); err != nil {
 			return err

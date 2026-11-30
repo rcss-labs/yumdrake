@@ -247,7 +247,7 @@ func (e *Engine) Start(ctx context.Context, p auth.Principal, runID int64) error
 			return fmt.Errorf("start run %d: %w", runID, ErrForbidden)
 		}
 		// A deploy that changes another account also needs run in every environment of it.
-		foreign, _, err := RunForeignChanges(ctx, tx, run)
+		foreign, pinnedJob, err := RunForeignChanges(ctx, tx, run)
 		if err != nil {
 			var unreadable *pinnedDataError
 			if errors.As(err, &unreadable) {
@@ -267,7 +267,8 @@ func (e *Engine) Start(ctx context.Context, p auth.Principal, runID int64) error
 			return fmt.Errorf("start run %d: %w: it is %s", runID, ErrWrongState, run.State)
 		}
 		next := "queued"
-		if run.ApprovalRequired {
+		// The stored flag is only what the code at creation knew; the pinned data decides too.
+		if run.ApprovalRequired || len(ForeignApprovalEnvironments(pinnedJob, foreign)) > 0 {
 			next = "waiting_approval"
 		}
 		if err := e.moveTo(ctx, tx, run, next, "", "Started by "+displayName(p), o); err != nil {

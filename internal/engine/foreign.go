@@ -102,6 +102,22 @@ func RunForeignChanges(ctx context.Context, db store.DBTX, run store.Run) ([]spe
 	return changes, job, nil
 }
 
+// foreignApprovalRequired reports whether the foreign change accounts of the run
+// (worked out from what it pinned) include an environment that needs approval.
+// A run whose pinned data cannot be read needs approval too: it must not slip
+// past the gate, and the approval step then refuses it with the reason.
+func foreignApprovalRequired(ctx context.Context, db store.DBTX, run store.Run) (bool, error) {
+	changes, job, err := RunForeignChanges(ctx, db, run)
+	if err != nil {
+		var unreadable *pinnedDataError
+		if errors.As(err, &unreadable) {
+			return true, nil
+		}
+		return false, err
+	}
+	return len(ForeignApprovalEnvironments(job, changes)) > 0, nil
+}
+
 // foreignTarget is the target of the run action in one environment of a
 // foreign change account, for the job's folder.
 func foreignTarget(env spec.ForeignEnvironment, folderID int64) auth.Target {
