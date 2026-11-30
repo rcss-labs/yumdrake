@@ -1,0 +1,281 @@
+package resolve
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+
+	"github.com/rcss-labs/yumdrake/internal/manifest"
+	"github.com/rcss-labs/yumdrake/internal/spec"
+)
+
+// Check names of the generic actions; each is followed by " <step name>".
+const (
+	checkPlaceholders         = "placeholders"
+	checkSourceReadable       = "source readable"
+	checkDestinationReachable = "destination reachable"
+	checkTargetListed         = "target listed"
+)
+
+// MaxListedObjects bounds how many objects a plan lists under one prefix.
+const MaxListedObjects = 100000
+
+// planSteps resolves the steps of the service's group that use the generic
+// actions: it fills in their placeholders, records the result in the manifest
+// and reads and checks the S3 side of the ones that have one, with the
+// credential of the account each side names.
+func (s *serviceRun) planSteps(ctx context.Context) {
+	if len(s.t.steps) == 0 {
+		return
+	}
+	environment := spec.Environment{Name: s.r.run.Environment, Label: s.r.run.Label, AWSAccount: s.r.run.AWSAccount}
+	values := spec.PlaceholderValues(environment, s.t.name, s.t.env.Vars, s.t.version, strconv.FormatInt(s.r.run.ID, 10))
+	for _, step := range s.t.steps {
+		name := checkPlaceholders + " " + step.Name
+		expanded, err := step.Expand(values)
+		if err != nil {
+			s.add(&s.core, name, "failed", err.Error())
+			s.svc.Steps = append(s.svc.Steps, manifest.StepPlan{Name: step.Name, Use: step.Use, Do: step.Do, Unreadable: true})
+			continue
+		}
+		if problems := expanded.CheckExpanded(); len(problems) > 0 {
+			s.add(&s.core, name, "failed", strings.Join(problems, "; "))
+			s.svc.Steps = append(s.svc.Steps, manifest.StepPlan{Name: step.Name, Use: step.Use, Do: step.Do, Unreadable: true})
+			continue
+		}
+		plan := s.stepPlanOf(expanded)
+		switch {
+		case step.Use == "s3-action" && step.Do == "get":
+			s.planGet(ctx, expanded, &plan)
+		case step.Use == "s3-action" && step.Do == "put", step.Use == "s3-publish":
+			s.planDestination(ctx, expanded, &plan)
+		case step.Use == "s3-action" && step.Do == "delete":
+			s.planDelete(ctx, expanded, &plan)
+		}
+		s.svc.Steps = append(s.svc.Steps, plan)
+	}
+}
+
+// stepPlanOf records the resolved fields of a filled-in step, with the
+// effective account of each S3 side.
+func (s *serviceRun) stepPlanOf(step spec.Step) manifest.StepPlan {
+	own := s.r.run.AWSAccount
+	orOwn := func(account string) string {
+		if account == "" {
+			return own
+		}
+		return account
+	}
+	plan := manifest.StepPlan{Name: step.Name, Use: step.Use, Do: step.Do}
+	switch step.Use {
+	case "s3-action":
+		switch step.Do {
+		case "get":
+			plan.From, plan.FromAccount, plan.To = step.From, orOwn(step.FromAccount), step.To
+		case "put":
+			plan.From, plan.To, plan.ToAccount = step.From, step.To, orOwn(step.ToAccount)
+		case "delete":
+			plan.Target, plan.Account, plan.MaxObjects = step.Target, orOwn(step.Account), step.EffectiveMaxObjects()
+		}
+	case "run-code":
+		sum := sha256.Sum256([]byte(step.Code))
+		plan.Image, plan.CodeSHA256, plan.Path, plan.Keep, plan.Env = step.Image, hex.EncodeToString(sum[:]), step.Path, step.Keep, step.Env
+		plan.CPU, plan.Memory = step.EffectiveCPU(), step.EffectiveMemory()
+		plan.Cache = step.Cache != nil && *step.Cache
+	case "s3-publish":
+		deletes := step.PublishDeletes()
+		plan.From, plan.To, plan.ToAccount = step.From, step.To, orOwn(step.ToAccount)
+		plan.Delete, plan.Last, plan.AllowShrink = &deletes, step.PublishLast(), step.AllowShrink != nil && *step.AllowShrink
+		for _, rule := range step.CacheControl {
+			plan.CacheControl = append(plan.CacheControl, manifest.CacheHeader{Match: rule.Match, Value: rule.Value})
+		}
+	case "cf-invalidation":
+		plan.Distribution, plan.Paths = step.Distribution, step.EffectiveInvalidationPaths()
+	case "verify":
+		plan.URL, plan.ExpectStatus, plan.ExpectText = step.URL, step.EffectiveExpectStatus(), step.ExpectText
+	}
+	return plan
+}
+
+// s3Reader returns the plan-side S3 client of account for bucket.
+func (s *serviceRun) s3Reader(ctx context.Context, account, bucket string) (S3PlanAPI, string) {
+	region := s.r.x.d.BucketRegion(ctx, bucket)
+	clients, err := s.r.clientsForAccount(ctx, account, region)
+	if err != nil {
+		return nil, ErrorDetail("sign-in", err)
+	}
+	api, ok := clients.PlanS3()
+	if !ok {
+		return nil, "the S3 client cannot list or head objects"
+	}
+	return api, ""
+}
+
+func (s *serviceRun) planGet(ctx context.Context, step spec.Step, plan *manifest.StepPlan) {
+	name := checkSourceReadable + " " + step.Name
+	location, _ := spec.ParseS3Location(step.From)
+	api, problem := s.s3Reader(ctx, plan.FromAccount, location.Bucket)
+	if api == nil {
+		plan.Unreadable = true
+		s.add(&s.sources, name, "failed", problem)
+		return
+	}
+	prefix := location.Key == "" || strings.HasSuffix(location.Key, "/")
+	if !prefix {
+		object, found, err := s.headObject(ctx, api, location)
+		switch {
+		case err != nil:
+			plan.Unreadable = true
+			s.add(&s.sources, name, "failed", ErrorDetail("s3:HeadObject", err))
+		case !found:
+			plan.Unreadable = true
+			s.add(&s.sources, name, "failed", step.From+" does not exist")
+		default:
+			plan.Source = &manifest.PinnedSource{Count: 1, TotalSize: object.Size, Objects: []manifest.PinnedObject{object}}
+			s.add(&s.sources, name, "passed", fmt.Sprintf("%d bytes, ETag %s, read with account %s", object.Size, object.ETag, plan.FromAccount))
+		}
+		return
+	}
+	objects, err := s.listObjects(ctx, api, location)
+	if err != nil {
+		plan.Unreadable = true
+		s.add(&s.sources, name, "failed", err.Error())
+		return
+	}
+	plan.Source = pinPrefix(objects)
+	s.add(&s.sources, name, "passed", fmt.Sprintf("%d objects, %d bytes under %s, read with account %s", plan.Source.Count, plan.Source.TotalSize, step.From, plan.FromAccount))
+}
+
+// pinPrefix pins a listing: the count, the total size, a hash of the sorted
+// key and ETag list and, for a short listing, the objects themselves.
+func pinPrefix(objects []manifest.PinnedObject) *manifest.PinnedSource {
+	pinned := &manifest.PinnedSource{Prefix: true, Count: len(objects)}
+	hash := sha256.New()
+	for _, object := range objects {
+		pinned.TotalSize += object.Size
+		_, _ = fmt.Fprintf(hash, "%s\t%s\t%s\n", object.Key, object.ETag, object.VersionID)
+	}
+	pinned.ListHash = hex.EncodeToString(hash.Sum(nil))
+	if len(objects) <= manifest.MaxPinnedObjects {
+		pinned.Objects = objects
+	}
+	return pinned
+}
+
+func (s *serviceRun) headObject(ctx context.Context, api S3PlanAPI, location spec.S3Location) (object manifest.PinnedObject, found bool, err error) {
+	found = true
+	err = s.call(ctx, "s3:HeadObject", "s3://"+location.Bucket+"/"+location.Key, func(ctx context.Context) error {
+		out, callErr := api.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(location.Bucket), Key: aws.String(location.Key)})
+		if isMissing(callErr) {
+			found = false
+			return nil
+		}
+		if callErr != nil {
+			return callErr
+		}
+		object = manifest.PinnedObject{
+			Key: location.Key, ETag: aws.ToString(out.ETag), VersionID: aws.ToString(out.VersionId), Size: aws.ToInt64(out.ContentLength),
+		}
+		return nil
+	})
+	return object, found, err
+}
+
+// listObjects lists every object under the prefix, sorted by key. More than
+// MaxListedObjects is an error: a plan never pretends to know a huge listing.
+func (s *serviceRun) listObjects(ctx context.Context, api S3PlanAPI, location spec.S3Location) ([]manifest.PinnedObject, error) {
+	var objects []manifest.PinnedObject
+	var token *string
+	for {
+		var page *s3.ListObjectsV2Output
+		err := s.call(ctx, "s3:ListObjectsV2", "s3://"+location.Bucket+"/"+location.Key, func(ctx context.Context) (callErr error) {
+			page, callErr = api.ListObjectsV2(ctx, &s3.ListObjectsV2Input{
+				Bucket: aws.String(location.Bucket), Prefix: aws.String(location.Key), ContinuationToken: token,
+			})
+			return callErr
+		})
+		if err != nil {
+			return nil, fmt.Errorf("%s", ErrorDetail("s3:ListObjectsV2", err))
+		}
+		for _, item := range page.Contents {
+			objects = append(objects, manifest.PinnedObject{Key: aws.ToString(item.Key), ETag: aws.ToString(item.ETag), Size: aws.ToInt64(item.Size)})
+		}
+		if len(objects) > MaxListedObjects {
+			return nil, fmt.Errorf("more than %d objects under s3://%s/%s", MaxListedObjects, location.Bucket, location.Key)
+		}
+		if !aws.ToBool(page.IsTruncated) || page.NextContinuationToken == nil {
+			break
+		}
+		token = page.NextContinuationToken
+	}
+	sort.Slice(objects, func(i, j int) bool { return objects[i].Key < objects[j].Key })
+	return objects, nil
+}
+
+func (s *serviceRun) planDestination(ctx context.Context, step spec.Step, plan *manifest.StepPlan) {
+	name := checkDestinationReachable + " " + step.Name
+	location, _ := spec.ParseS3Location(step.To)
+	api, problem := s.s3Reader(ctx, plan.ToAccount, location.Bucket)
+	if api == nil {
+		plan.Unreadable = true
+		s.add(&s.dest, name, "failed", problem)
+		return
+	}
+	err := s.call(ctx, "s3:HeadBucket", location.Bucket, func(ctx context.Context) error {
+		_, callErr := api.HeadBucket(ctx, &s3.HeadBucketInput{Bucket: aws.String(location.Bucket)})
+		return callErr
+	})
+	if err != nil {
+		plan.Unreadable = true
+		s.add(&s.dest, name, "failed", ErrorDetail("s3:HeadBucket", err))
+		return
+	}
+	s.add(&s.dest, name, "passed", fmt.Sprintf("bucket %s answers to account %s", location.Bucket, plan.ToAccount))
+}
+
+func (s *serviceRun) planDelete(ctx context.Context, step spec.Step, plan *manifest.StepPlan) {
+	name := checkTargetListed + " " + step.Name
+	location, _ := spec.ParseS3Location(step.Target)
+	api, problem := s.s3Reader(ctx, plan.Account, location.Bucket)
+	if api == nil {
+		plan.Unreadable = true
+		s.add(&s.core, name, "failed", problem)
+		return
+	}
+	var matched []manifest.PinnedObject
+	if strings.HasSuffix(location.Key, "/") {
+		var err error
+		if matched, err = s.listObjects(ctx, api, location); err != nil {
+			plan.Unreadable = true
+			s.add(&s.core, name, "failed", err.Error())
+			return
+		}
+	} else { // one exact key: never a longer key that merely starts with it
+		object, found, err := s.headObject(ctx, api, location)
+		if err != nil {
+			plan.Unreadable = true
+			s.add(&s.core, name, "failed", ErrorDetail("s3:HeadObject", err))
+			return
+		}
+		if found {
+			matched = append(matched, object)
+		}
+	}
+	var total int64
+	for _, object := range matched {
+		total += object.Size
+	}
+	plan.Matched = &manifest.Matched{Count: len(matched), TotalSize: total}
+	if limit := step.EffectiveMaxObjects(); len(matched) > limit {
+		s.add(&s.core, name, "failed", fmt.Sprintf("%d objects match %s, more than max_objects %d: nothing would be deleted", len(matched), step.Target, limit))
+		return
+	}
+	s.add(&s.core, name, "passed", fmt.Sprintf("%d objects, %d bytes would be deleted from %s with account %s", len(matched), total, step.Target, plan.Account))
+}

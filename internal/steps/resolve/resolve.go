@@ -93,6 +93,8 @@ type Deps struct {
 	Options awsx.Options
 	// Parallel bounds how many services are resolved at once. Default 8.
 	Parallel int
+	// BucketRegion learns the region of a bucket; nil means awsx.BucketRegion.
+	BucketRegion func(ctx context.Context, bucket string) string
 	// RetryBase is the first wait before revalidate repeats a transient AWS
 	// call; each retry doubles it. Default 500 ms.
 	RetryBase time.Duration
@@ -104,6 +106,10 @@ type executor struct{ d Deps }
 func New(d Deps) runner.Executor {
 	if d.Parallel < 1 {
 		d.Parallel = defaultParallel
+	}
+	if d.BucketRegion == nil {
+		options := d.Options
+		d.BucketRegion = func(ctx context.Context, bucket string) string { return awsx.BucketRegion(ctx, options, bucket) }
 	}
 	if d.Clients == nil {
 		options := d.Options
@@ -124,6 +130,9 @@ type target struct {
 	shutdown, resume bool
 	resumeCount      int
 	env              spec.ServiceEnv
+	// steps are the steps of the service's group that use the generic actions;
+	// the plan resolves their placeholders and reads and checks their S3 sides.
+	steps []spec.Step
 	// restore is set for a service of a restore run: what the run it
 	// restores recorded about it. Nil for a deploy.
 	restore *restoreOf
@@ -294,7 +303,7 @@ func targetsOf(rawSelection []byte, job spec.Job, inv spec.Inventory, environmen
 			}
 			chosen[name] = target{
 				name: name, group: group, version: version, versionless: versionless, env: entry,
-				shutdown: shutdown, resume: resume, resumeCount: resumeCount,
+				shutdown: shutdown, resume: resume, resumeCount: resumeCount, steps: genericSteps(job, group),
 			}
 		}
 	}
@@ -307,6 +316,26 @@ func targetsOf(rawSelection []byte, job spec.Job, inv spec.Inventory, environmen
 	}
 	sort.Slice(targets, func(i, j int) bool { return targets[i].name < targets[j].name })
 	return targets, nil
+}
+
+// genericSteps lists the steps of the group that use the actions whose
+// placeholders and S3 sides the plan resolves.
+func genericSteps(job spec.Job, group string) []spec.Step {
+	var steps []spec.Step
+	for _, step := range job.Steps {
+		if step.Group != group {
+			continue
+		}
+		switch step.Use {
+		case "s3-action", "run-code", "s3-publish", "cf-invalidation":
+			steps = append(steps, step)
+		case "verify":
+			if step.URL != "" {
+				steps = append(steps, step)
+			}
+		}
+	}
+	return steps
 }
 
 // coverage says whether the job has an ecs-shutdown or an ecs-resume step for
@@ -338,7 +367,7 @@ type resolution struct {
 	configFallback bool
 
 	mu      sync.Mutex
-	clients map[string]*clientsEntry // by region
+	clients map[string]*clientsEntry // by account and region
 	sources map[string]*sourceEntry  // by repository owner
 }
 
@@ -354,33 +383,41 @@ type sourceEntry struct {
 	err  error
 }
 
-// clientsFor returns the clients of the run's account in region. The
-// credential request is made, and logged, once per region.
+// clientsFor returns the clients of the run's account in region.
 func (r *resolution) clientsFor(ctx context.Context, region string) (Clients, error) {
+	return r.clientsForAccount(ctx, r.run.AWSAccount, region)
+}
+
+// clientsForAccount returns the clients that sign in to account in region. The
+// credential request is made, and logged, once per account and region. A step
+// that reads or writes another account's bucket gets that account's own
+// credential, never the environment's.
+func (r *resolution) clientsForAccount(ctx context.Context, account, region string) (Clients, error) {
+	key := account + "/" + region
 	r.mu.Lock()
-	entry, ok := r.clients[region]
+	entry, ok := r.clients[key]
 	if !ok {
 		entry = &clientsEntry{}
-		r.clients[region] = entry
+		r.clients[key] = entry
 	}
 	r.mu.Unlock()
 	entry.once.Do(func() {
 		callCtx, cancel := context.WithTimeout(ctx, CallTimeout)
 		defer cancel()
-		cfg, err := r.x.d.AWS(callCtx, r.run.AWSAccount, region, r.session)
+		cfg, err := r.x.d.AWS(callCtx, account, region, r.session)
 		if err == nil {
 			clients := r.x.d.Clients(cfg)
 			// A credential of another account would read that account's services.
-			if err = CheckCallerAccount(callCtx, clients, r.run.AWSAccount); err == nil {
+			if err = CheckCallerAccount(callCtx, clients, account); err == nil {
 				entry.c = clients
 			}
 		}
 		if err != nil {
 			entry.err = err
-			r.env.Log("error", "Credentials for account "+r.run.AWSAccount+" in "+region+": "+ErrorDetail("sign-in", err))
+			r.env.Log("error", "Credentials for account "+account+" in "+region+": "+ErrorDetail("sign-in", err))
 			return
 		}
-		r.env.Log("info", "Credentials for account "+r.run.AWSAccount+" in "+region+": ok.")
+		r.env.Log("info", "Credentials for account "+account+" in "+region+": ok.")
 	})
 	return entry.c, entry.err
 }
@@ -439,15 +476,22 @@ func (r *resolution) resolveService(ctx context.Context, t target) (result servi
 		s.restore(ctx)
 		return s.result()
 	}
-	s.checkService(ctx)
-	if t.shutdown || t.resume {
+	// A service without ECS fields (a static site) has no service to find and no
+	// task definition to remember.
+	if t.env.HasECS() {
+		s.checkService(ctx)
+	}
+	if (t.shutdown || t.resume) && t.env.HasECS() {
 		s.inspectScaling(ctx)
 	}
 	if t.versionless {
 		s.svc.ECRRepository = "" // nothing deploys an image, so the manifest names none
+		s.planSteps(ctx)
 		return s.result()
 	}
-	s.checkImage(ctx)
+	if t.env.HasECS() {
+		s.checkImage(ctx)
+	}
 	for _, f := range t.env.EnvFiles {
 		s.envFile(ctx, f)
 	}
@@ -455,6 +499,7 @@ func (r *resolution) resolveService(ctx context.Context, t target) (result servi
 		s.toml(ctx, f)
 	}
 	s.add(&s.dest, checkWrite, "not_verified", "cannot be proven without writing; the first write is the proof")
+	s.planSteps(ctx)
 	return s.result()
 }
 
@@ -785,7 +830,7 @@ func (s *serviceRun) toml(ctx context.Context, f spec.Toml) {
 	case err != nil:
 		s.add(&s.sources, name, "failed", err.Error())
 	default:
-		data, version, found, err := s.getObject(ctx, ref, f.Name+" source")
+		data, version, found, err := s.getObject(ctx, ref, f.Name+" source", f.SourceAccount)
 		switch {
 		case err != nil:
 			s.add(&s.sources, name, "failed", "could not read "+f.Source+": "+err.Error())
@@ -853,7 +898,7 @@ func (s *serviceRun) destination(ctx context.Context, item *manifest.ConfigItem,
 		s.add(&s.dest, name, "failed", err.Error())
 		return
 	}
-	data, _, found, err := s.getObject(ctx, ref, item.Name+" destination")
+	data, _, found, err := s.getObject(ctx, ref, item.Name+" destination", "")
 	if err != nil {
 		s.add(&s.dest, name, "failed", "could not read "+item.Destination+": "+err.Error())
 		return
@@ -893,11 +938,20 @@ func (s *serviceRun) destination(ctx context.Context, item *manifest.ConfigItem,
 // getObject reads an S3 object, at most artifacts.MaxObjectBytes of it. A
 // missing object is found == false, not an error. The error text is safe to
 // show: it carries the AWS code and request id and nothing else.
-func (s *serviceRun) getObject(ctx context.Context, ref awsx.S3Ref, label string) (data []byte, versionID string, found bool, err error) {
-	if s.region == "" {
+//
+// account is the account whose credential reads it: "" is the environment's.
+func (s *serviceRun) getObject(ctx context.Context, ref awsx.S3Ref, label, account string) (data []byte, versionID string, found bool, err error) {
+	region := s.region
+	if region == "" && !s.t.env.HasECS() {
+		region = s.r.x.d.BucketRegion(ctx, ref.Bucket)
+	}
+	if region == "" {
 		return nil, "", false, errors.New("the region is unknown")
 	}
-	clients, err := s.r.clientsFor(ctx, s.region)
+	if account == "" {
+		account = s.r.run.AWSAccount
+	}
+	clients, err := s.r.clientsForAccount(ctx, account, region)
 	if err != nil {
 		return nil, "", false, errors.New(ErrorDetail("sign-in", err))
 	}

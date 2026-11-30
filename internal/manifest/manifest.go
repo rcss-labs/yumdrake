@@ -45,6 +45,94 @@ type Service struct {
 	Scaling      *ScalingInfo `json:"scaling,omitempty"`
 	// SavedState is the decoded yumdrake:resume tag, when the service has one.
 	SavedState *SavedState `json:"saved_state,omitempty"`
+
+	// Steps is what the plan resolved for the steps of the service's group that
+	// use the generic actions (s3-action, run-code, s3-publish, cf-invalidation,
+	// verify with a url): placeholders filled in, accounts named, inputs pinned.
+	// It is part of Identity, because an approver approves these values; it is
+	// empty, and so absent, for a service no such step covers.
+	Steps []StepPlan `json:"steps,omitempty"`
+}
+
+// StepPlan is one step of a service's group as the plan resolved it. Only the
+// fields the step's action takes are set. Accounts and regions are the
+// effective ones: a field the job left out is filled with the environment's
+// account.
+type StepPlan struct {
+	Name string `json:"name"`
+	Use  string `json:"use"`
+	Do   string `json:"do,omitempty"`
+
+	From        string `json:"from,omitempty"`
+	FromAccount string `json:"from_account,omitempty"`
+	To          string `json:"to,omitempty"`
+	ToAccount   string `json:"to_account,omitempty"`
+	Target      string `json:"target,omitempty"`
+	Account     string `json:"account,omitempty"`
+	MaxObjects  int    `json:"max_objects,omitempty"`
+
+	Image      string            `json:"image,omitempty"`
+	CodeSHA256 string            `json:"code_sha256,omitempty"`
+	Path       string            `json:"path,omitempty"`
+	Keep       []string          `json:"keep,omitempty"`
+	Env        map[string]string `json:"env,omitempty"`
+	CPU        int               `json:"cpu,omitempty"`
+	Memory     int               `json:"memory,omitempty"`
+	Cache      bool              `json:"cache,omitempty"`
+
+	Delete       *bool         `json:"delete,omitempty"`
+	Last         []string      `json:"last,omitempty"`
+	CacheControl []CacheHeader `json:"cache_control,omitempty"`
+	AllowShrink  bool          `json:"allow_shrink,omitempty"`
+
+	Distribution string   `json:"distribution,omitempty"`
+	Paths        []string `json:"paths,omitempty"`
+
+	URL          string `json:"url,omitempty"`
+	ExpectStatus int    `json:"expect_status,omitempty"`
+	ExpectText   string `json:"expect_text,omitempty"`
+
+	// Source is what an s3-action get found; Matched is what a delete would remove.
+	Source  *PinnedSource `json:"source,omitempty"`
+	Matched *Matched      `json:"matched,omitempty"`
+	// Unreadable says the plan could not read the location (the check says why).
+	Unreadable bool `json:"unreadable,omitempty"`
+}
+
+// CacheHeader is one Cache-Control rule of an s3-publish step.
+type CacheHeader struct {
+	Match string `json:"match"`
+	Value string `json:"value"`
+}
+
+// MaxPinnedObjects bounds how many objects of a prefix are listed one by one
+// in a manifest; beyond it the count, total size and list hash stand for them.
+const MaxPinnedObjects = 200
+
+// PinnedSource is the S3 input of an s3-action get as the plan saw it. For one
+// object, Objects has it. For a prefix, Count, TotalSize and ListHash (a hash
+// of the sorted key and ETag list) pin the whole listing, and Objects holds the
+// objects themselves up to MaxPinnedObjects.
+type PinnedSource struct {
+	Prefix    bool           `json:"prefix"`
+	Count     int            `json:"count"`
+	TotalSize int64          `json:"total_size"`
+	ListHash  string         `json:"list_hash,omitempty"`
+	Objects   []PinnedObject `json:"objects,omitempty"`
+}
+
+// PinnedObject is one S3 object the plan saw.
+type PinnedObject struct {
+	Key       string `json:"key"`
+	ETag      string `json:"etag"`
+	VersionID string `json:"version_id,omitempty"`
+	Size      int64  `json:"size"`
+}
+
+// Matched is what the plan found at the target of an s3-action delete.
+type Matched struct {
+	Count     int   `json:"count"`
+	TotalSize int64 `json:"total_size"`
 }
 
 // ScalingInfo is the Application Auto Scaling target of a service. Exists is
@@ -115,6 +203,10 @@ type Check struct {
 // not-restored reason (restore only), which are omitted when empty so a deploy
 // keeps its identity.
 //
+// Steps (the resolved fields and pinned inputs of generic-action steps) are
+// included for the services that have any and omitted otherwise, so the identity
+// of every plan made before they existed is unchanged.
+//
 // Excluded: the manifest ID and run ID, label, checks, group, previous version,
 // ECR repository, the observed desired and running counts, scaling and saved state, artifact keys, change and key-diff fields, sizes and sources.
 // The encoding is fixed by the struct field order below; do not reorder or
@@ -135,6 +227,8 @@ func Identity(m Manifest) string {
 		PreviousTaskDefinition string        `json:"previous_task_definition"`
 		Config                 []configInput `json:"config"`
 		TargetTaskDefinition   string        `json:"target_task_definition,omitempty"`
+		// Steps are only present for services a generic-action step covers.
+		Steps []StepPlan `json:"steps,omitempty"`
 	}
 	type input struct {
 		Scheme          string         `json:"scheme"`
@@ -158,6 +252,7 @@ func Identity(m Manifest) string {
 			Name: s.Name, Version: s.Version, ImageDigest: s.ImageDigest,
 			ECSService: s.ECSService, PreviousTaskDefinition: s.PreviousTaskDefinition,
 			Config: make([]configInput, 0, len(s.Config)), TargetTaskDefinition: s.TargetTaskDefinition,
+			Steps: s.Steps,
 		}
 		for _, c := range s.Config {
 			si.Config = append(si.Config, configInput{Kind: c.Kind, Name: c.Name, Destination: c.Destination, SHA256: c.SHA256, NotRestored: c.NotRestored})

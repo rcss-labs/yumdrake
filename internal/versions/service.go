@@ -12,6 +12,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ecr"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 	valkey "github.com/valkey-io/valkey-go"
 
 	"github.com/rcss-labs/yumdrake/internal/awsx"
@@ -31,6 +32,9 @@ const (
 	sessionName = "yumdrake-orchestrator-versions"
 
 	reasonNotInEnvironment = "not in this environment"
+	// reasonNoVersions says a service has neither an image repository nor a
+	// bucket to list: it can only be used in groups that take no version.
+	reasonNoVersions = "has no versions: no ecr_repository and no versions.from"
 )
 
 // ErrUnknownEnvironment means the inventory has no such environment.
@@ -49,6 +53,11 @@ type Config struct {
 	// NewClient builds an ECR client from a configuration; the default is
 	// ecr.NewFromConfig. Tests replace it.
 	NewClient func(aws.Config) ECR
+	// NewS3Client builds an S3 client from a configuration, for services that list
+	// versions from a bucket (versions.from); the default is s3.NewFromConfig.
+	NewS3Client func(aws.Config) S3
+	// BucketRegion learns the region of a bucket; the default asks S3.
+	BucketRegion func(ctx context.Context, bucket string) string
 	// Valkey caches each repository's list for 60 seconds. Optional: without
 	// it, or while it is down, every call lists from ECR.
 	Valkey valkey.Client
@@ -65,6 +74,16 @@ type Service struct{ cfg Config }
 func New(cfg Config) *Service {
 	if cfg.NewClient == nil {
 		cfg.NewClient = func(c aws.Config) ECR { return ecr.NewFromConfig(c) }
+	}
+	if cfg.NewS3Client == nil {
+		options := cfg.AWS
+		cfg.NewS3Client = func(c aws.Config) S3 {
+			return s3.NewFromConfig(c, func(so *s3.Options) { so.UsePathStyle = options.UsePathStyleS3() })
+		}
+	}
+	if cfg.BucketRegion == nil {
+		options := cfg.AWS
+		cfg.BucketRegion = func(ctx context.Context, bucket string) string { return awsx.BucketRegion(ctx, options, bucket) }
 	}
 	return &Service{cfg: cfg}
 }
@@ -170,6 +189,12 @@ func (s *Service) listService(ctx context.Context, inv spec.Inventory, name, env
 	if !ok {
 		return listing{reason: reasonNotInEnvironment}
 	}
+	if service.Versions.From != "" {
+		return s.listFromS3(ctx, inv, service, envName)
+	}
+	if env.ECRRepository == "" {
+		return listing{reason: reasonNoVersions}
+	}
 	repo, err := awsx.ParseECRRepository(env.ECRRepository, s.cfg.AWS)
 	if err != nil {
 		return listing{reason: "invalid repository"}
@@ -249,4 +274,43 @@ func (s *Service) cacheSet(ctx context.Context, key string, found []Version) {
 	ctx, cancel := context.WithTimeout(ctx, valkeyTimeout)
 	defer cancel()
 	s.cfg.Valkey.Do(ctx, s.cfg.Valkey.B().Set().Key(key).Value(string(raw)).Ex(cacheTTL).Build())
+}
+
+// listFromS3 lists the versions of a service whose builds sit in a bucket, with
+// the discovery credential of versions.account (default: the environment's).
+func (s *Service) listFromS3(ctx context.Context, inv spec.Inventory, service spec.Service, envName string) listing {
+	layout, err := LayoutOf(service.Versions.From, service.Name)
+	if err != nil {
+		return listing{reason: "invalid versions.from"}
+	}
+	account := service.Versions.Account
+	if account == "" {
+		environment, _ := inv.Environment(envName)
+		account = environment.AWSAccount
+	}
+	key := s3CacheKey(s.cfg.KeyPrefix, account, layout, service.Versions)
+	if cached, ok := s.cacheGet(ctx, key); ok {
+		return listing{versions: cached}
+	}
+	config, err := s.cfg.Discovery.For(ctx, account, s.cfg.BucketRegion(ctx, layout.Bucket), sessionName)
+	if errors.Is(err, discovery.ErrNotConnected) {
+		return listing{reason: "AWS account " + account + " is not connected"}
+	}
+	if err != nil {
+		return listing{reason: errorCode(err)}
+	}
+	found, err := ListS3(ctx, s.cfg.NewS3Client(config), layout, service.Versions)
+	if err != nil {
+		return listing{reason: errorCode(err)}
+	}
+	if found == nil {
+		found = []Version{}
+	}
+	s.cacheSet(ctx, key, found)
+	return listing{versions: found}
+}
+
+func s3CacheKey(prefix, account string, layout S3Layout, rule spec.VersionRule) string {
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%q\x00%q\x00%d\x00%q\x00%q", rule.Pattern, rule.Sort, rule.Limit, layout.Prefix, layout.Suffix)))
+	return fmt.Sprintf("%sversions-s3:%s:%s:%s", prefix, account, layout.Bucket, hex.EncodeToString(sum[:8]))
 }

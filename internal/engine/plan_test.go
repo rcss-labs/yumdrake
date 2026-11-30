@@ -366,3 +366,59 @@ func TestBuildRerunSelectionWithEmptyVersions(t *testing.T) {
 		t.Errorf("legs = %d, want a resolve leg and one leg per step of o2", len(built.Legs))
 	}
 }
+
+// frontendFixture: one service without ECS fields, with vars, in a job that
+// reads a build bundle, builds, publishes and deletes.
+func frontendFixture() (spec.Job, spec.Inventory) {
+	inv := spec.Inventory{
+		Environments: []spec.Environment{{Name: "staging", Label: "nonprod", AWSAccount: testAccount}},
+		Services: map[string]spec.Service{"site": {Name: "site", Environments: map[string]spec.ServiceEnv{
+			"staging": {
+				Vars:  map[string]string{"bucket": "site-staging"},
+				Tomls: []spec.Toml{{Name: "app", Source: "s3://cfg/app.toml", Destination: "s3://cfg/staging/site.toml", SourceAccount: "222222222222"}},
+			},
+		}}},
+	}
+	job := spec.Job{
+		ID: "site", Labels: []string{"nonprod"},
+		Groups: []spec.Group{{ID: "site", Services: []string{"site"}}},
+		Steps: []spec.Step{
+			{Name: "pull", Use: "s3-action", Do: "get", Group: "site", From: "s3://builds/{version}/site.zip", FromAccount: "333333333333", To: "in"},
+			{Name: "publish", Use: "s3-publish", Group: "site", From: "in", To: "s3://{bucket}/live/", ToAccount: "444444444444", Needs: []spec.Need{{Step: "pull", Scope: "step"}}},
+			{Name: "clean", Use: "s3-action", Do: "delete", Group: "site", Target: "s3://{bucket}/old/", Needs: []spec.Need{{Step: "publish", Scope: "step"}}},
+		},
+	}
+	return job, inv
+}
+
+func TestBuildNonECSServiceLocksItsWritesAndNamesTheAccountsItNeeds(t *testing.T) {
+	job, inv := frontendFixture()
+	built, problems := Build(job, inv, "staging", Selection{"site": {Version: "1.2.3", Services: map[string]string{"site": ""}}})
+	if len(problems) > 0 {
+		t.Fatalf("problems: %v", problems)
+	}
+	want := []string{"s3://cfg/staging/site.toml", "s3://site-staging/live/", "s3://site-staging/old/"}
+	if !slices.Equal(built.Resources, want) {
+		t.Errorf("resources = %v, want %v", built.Resources, want)
+	}
+	for _, account := range []string{"222222222222", "333333333333", "444444444444"} {
+		if built.Accounts[account] == "" {
+			t.Errorf("account %s is not listed as needed: %v", account, built.Accounts)
+		}
+	}
+	if _, own := built.Accounts[testAccount]; own {
+		t.Errorf("the environment's own account is checked on its own: %v", built.Accounts)
+	}
+}
+
+func TestBuildVersionlessNonECSServiceNeedsNoVersion(t *testing.T) {
+	job, inv := frontendFixture()
+	job.Steps[0].From = "s3://builds/fixed/site.zip"
+	built, problems := Build(job, inv, "staging", Selection{"site": {Services: map[string]string{"site": ""}}})
+	if len(problems) > 0 {
+		t.Fatalf("problems: %v", problems)
+	}
+	if len(built.Legs) != 1+3 {
+		t.Errorf("legs = %d", len(built.Legs))
+	}
+}

@@ -70,7 +70,7 @@ func (d *fleetDiscovery) For(_ context.Context, accountID, region, sessionName s
 	if d.notConnected[accountID] {
 		return aws.Config{}, fmt.Errorf("account %s: %w", accountID, discovery.ErrNotConnected)
 	}
-	return aws.Config{Region: region}, nil
+	return aws.Config{Region: region, AppID: accountID}, nil
 }
 
 func newFleetService(ecrClient versions.ECR, disc versions.Discovery) *versions.Service {

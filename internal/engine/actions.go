@@ -62,7 +62,7 @@ func (e *Engine) create(ctx context.Context, p auth.Principal, jobSourceID int64
 	if len(problems) > 0 { // includes an unknown environment, which has no label to check
 		return store.Run{}, &SelectionError{Problems: problems}
 	}
-	if err := e.checkAccountsConnected(ctx, environment, built.Legs, inventory); err != nil {
+	if err := e.checkAccountsConnected(ctx, environment, built.Legs, inventory, built.Accounts); err != nil {
 		return store.Run{}, err
 	}
 	selectionJSON, err := json.Marshal(sel)
@@ -118,8 +118,13 @@ func (e *Engine) create(ctx context.Context, p auth.Principal, jobSourceID int64
 // checkAccountsConnected refuses, with ErrNotRunnable, a run whose
 // environment account, or the account of a selected service's ECR repository,
 // is not connected: its legs could never get credentials.
-func (e *Engine) checkAccountsConnected(ctx context.Context, environment spec.Environment, legs []store.Leg, inventory spec.Inventory) error {
+func (e *Engine) checkAccountsConnected(ctx context.Context, environment spec.Environment, legs []store.Leg, inventory spec.Inventory, others map[string]string) error {
 	needed := map[string]string{environment.AWSAccount: "the environment's account"}
+	for account, why := range others {
+		if _, seen := needed[account]; !seen {
+			needed[account] = why
+		}
+	}
 	for _, leg := range legs {
 		if leg.Kind != "step" || leg.Version == "" { // a version-less leg never reads ECR
 			continue

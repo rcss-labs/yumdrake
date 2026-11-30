@@ -75,6 +75,10 @@ func New(d resolve.Deps) runner.Executor {
 		options := d.Options
 		d.Clients = func(cfg aws.Config) resolve.Clients { return resolve.NewClients(cfg, options) }
 	}
+	if d.BucketRegion == nil {
+		options := d.Options
+		d.BucketRegion = func(ctx context.Context, bucket string) string { return awsx.BucketRegion(ctx, options, bucket) }
+	}
 	return &executor{d: d}
 }
 
@@ -228,7 +232,10 @@ func (r *revalidation) clientsFor(ctx context.Context, region string) (resolve.C
 func (r *revalidation) service(ctx context.Context, s manifest.Service) {
 	name := s.Name
 	region := ""
-	if ref, err := awsx.ParseECSService(s.ECSService); err == nil {
+	if s.ECSService == "" {
+		// A service without ECS fields has no service or task definition to
+		// re-check; its files and steps are checked below and by their executors.
+	} else if ref, err := awsx.ParseECSService(s.ECSService); err == nil {
 		region = ref.Region
 		r.taskDefinition(ctx, s, ref)
 	} else {
@@ -388,6 +395,9 @@ func (r *revalidation) destination(ctx context.Context, s manifest.Service, item
 	if err != nil {
 		r.unchecked(s.Name, "the destination of "+item.Name+" in the manifest is not usable")
 		return
+	}
+	if region == "" && s.ECSService == "" {
+		region = r.x.d.BucketRegion(ctx, ref.Bucket)
 	}
 	if region == "" {
 		r.unchecked(s.Name, "the region of "+item.Name+" is unknown")

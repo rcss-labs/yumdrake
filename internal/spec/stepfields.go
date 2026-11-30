@@ -376,6 +376,23 @@ func (s Step) AccountFields() map[string]string {
 	return fields
 }
 
+// WrittenS3Locations lists the filled-in S3 locations the step changes: they
+// are locked for the run.
+func (s Step) WrittenS3Locations() []string {
+	switch s.Use {
+	case "s3-action":
+		switch s.Do {
+		case "put":
+			return []string{s.To}
+		case "delete":
+			return []string{s.Target}
+		}
+	case "s3-publish":
+		return []string{s.To}
+	}
+	return nil
+}
+
 // UsesWorkspace says whether the step reads or writes the run's workspace.
 func (s Step) UsesWorkspace() bool {
 	switch s.Use {

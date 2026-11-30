@@ -43,6 +43,21 @@ type S3API interface {
 	GetObject(ctx context.Context, in *s3.GetObjectInput, opts ...func(*s3.Options)) (*s3.GetObjectOutput, error)
 }
 
+// S3PlanAPI is what the plan of an S3 step reads: one object's head, a prefix's
+// listing and whether a bucket can be reached. The client behind Clients.S3
+// implements it when the step needs it; *s3.Client does.
+type S3PlanAPI interface {
+	HeadObject(ctx context.Context, in *s3.HeadObjectInput, opts ...func(*s3.Options)) (*s3.HeadObjectOutput, error)
+	ListObjectsV2(ctx context.Context, in *s3.ListObjectsV2Input, opts ...func(*s3.Options)) (*s3.ListObjectsV2Output, error)
+	HeadBucket(ctx context.Context, in *s3.HeadBucketInput, opts ...func(*s3.Options)) (*s3.HeadBucketOutput, error)
+}
+
+// PlanS3 returns the client's S3 side as an S3PlanAPI.
+func (c Clients) PlanS3() (S3PlanAPI, bool) {
+	api, ok := c.S3.(S3PlanAPI)
+	return api, ok
+}
+
 // STSAPI is the part of the STS client the steps use: asking which account a
 // credential signs in to. *sts.Client satisfies it.
 type STSAPI interface {

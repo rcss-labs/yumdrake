@@ -34,6 +34,9 @@ type Built struct {
 	Legs []store.Leg
 	// Resources are the lock resources, sorted and unique.
 	Resources []string
+	// Accounts maps every AWS account other than the environment's, whose
+	// deployment role the run needs, to why (for the "not connected" refusal).
+	Accounts map[string]string
 }
 
 // Build turns a selection into the steps, legs and lock resources of a run. It
@@ -152,7 +155,13 @@ func Build(job spec.Job, inv spec.Inventory, envName string, sel Selection) (Bui
 	}
 
 	resources := map[string]bool{}
-	for _, chosenServices := range selected {
+	built.Accounts = map[string]string{}
+	needAccount := func(account, why string) {
+		if account != "" && account != environment.AWSAccount && built.Accounts[account] == "" {
+			built.Accounts[account] = why
+		}
+	}
+	for groupID, chosenServices := range selected {
 		for _, c := range chosenServices {
 			serviceEnv := inv.Services[c.service].Environments[envName]
 			if serviceEnv.ECSService != "" {
@@ -163,8 +172,31 @@ func Build(job spec.Job, inv spec.Inventory, envName string, sel Selection) (Bui
 			}
 			for _, toml := range serviceEnv.Tomls {
 				resources[toml.Destination] = true
+				needAccount(toml.SourceAccount, fmt.Sprintf("the source account of %s of %s", toml.Name, c.service))
+			}
+			// Steps that write to S3 lock what they write, and name the
+			// accounts whose roles they use.
+			values := spec.PlaceholderValues(environment, c.service, serviceEnv.Vars, c.version, "")
+			for _, step := range job.Steps {
+				if step.Group != groupID {
+					continue
+				}
+				expanded, err := step.Expand(values)
+				if err != nil {
+					add("step %q for service %q: %v", step.Name, c.service, err)
+					continue
+				}
+				for _, location := range expanded.WrittenS3Locations() {
+					resources[location] = true
+				}
+				for field, account := range expanded.AccountFields() {
+					needAccount(account, fmt.Sprintf("%s of step %s", field, step.Name))
+				}
 			}
 		}
+	}
+	if len(problems) > 0 {
+		return Built{}, problems.Sorted()
 	}
 	built.Resources = sortedKeys(resources)
 	return built, nil

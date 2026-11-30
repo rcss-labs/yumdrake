@@ -59,6 +59,9 @@ const (
 	StateOK     = "ok"
 	StateAbsent = "absent"
 	StateError  = "error"
+	// StateNotApplicable is the state of a service whose environment has no ECS
+	// service (a static site): there is nothing running to read.
+	StateNotApplicable = "not_applicable"
 
 	codeNotConnected    = "NotConnected"
 	codeServiceNotFound = "ServiceNotFound"
@@ -451,6 +454,11 @@ func (r *reader) read(ctx context.Context, inv spec.Inventory) []fact {
 			continue
 		}
 		t := &target{name: name, spec: block, f: fact{Service: name, State: StateOK, ReadAt: now}}
+		if !block.HasECS() {
+			t.f.State = StateNotApplicable
+			targets = append(targets, t)
+			continue
+		}
 		ref, err := awsx.ParseECSService(block.ECSService)
 		if err != nil {
 			t.fail(codeInvalidConfig, now)
