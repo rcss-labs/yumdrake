@@ -25,7 +25,7 @@ You need the `manage_connections` permission.
 
 Use **Test** on the account row. The test makes a real call with the discovery credential and checks that it signs in to the right account. For the deployment credential it only checks that a role ARN is in the right account: the runner confirms the account itself when it plans a run.
 
-An account is matched to environments by `aws_account` in `environments.yaml`, so the row shows which environments use it.
+An account is matched to environments by `aws_account` in `accounts.yaml`, where each account lists its environments, so the row shows which environments use it.
 
 ## Edit a connection
 

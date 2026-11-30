@@ -8,12 +8,12 @@ import (
 	"testing"
 )
 
-const testEnvFile = "environments.yaml"
+const testEnvFile = "accounts.yaml"
 
 // validModel parses the valid fixtures fresh, so each test may mutate its copy.
 func validModel(t *testing.T) ([]Environment, []Service) {
 	t.Helper()
-	envs, problems := ParseEnvironments(testEnvFile, readFixture(t, "valid/environments.yaml"))
+	envs, problems := ParseAccounts(testEnvFile, readFixture(t, "valid/accounts.yaml"))
 	if len(problems) > 0 {
 		t.Fatalf("environments: %v", problems)
 	}
@@ -65,6 +65,14 @@ func TestBuildInventoryRejections(t *testing.T) {
 		{"duplicate environment name",
 			func(envs *[]Environment, s []Service) []Service { *envs = append(*envs, (*envs)[1]); return s },
 			testEnvFile, `"dev-02"`, true},
+		{"duplicate environment name across accounts",
+			func(envs *[]Environment, s []Service) []Service {
+				clone := (*envs)[1]
+				clone.AWSAccount = "999999999999"
+				*envs = append(*envs, clone)
+				return s
+			},
+			testEnvFile, "defined more than once", true},
 		{"no environments",
 			func(envs *[]Environment, s []Service) []Service { *envs = nil; return s },
 			testEnvFile, "at least one environment", false},

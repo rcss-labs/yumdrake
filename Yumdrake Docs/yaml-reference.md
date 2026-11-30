@@ -2,11 +2,11 @@
 
 Yumdrake reads three kinds of YAML file from GitHub:
 
-- `environments.yaml`: the environments you deploy to.
+- `accounts.yaml`: the AWS accounts you deploy to and the environments in each.
 - `services/<name>.yaml`: one file per service.
 - A job file anywhere in a repository: one file per job.
 
-The inventory is `environments.yaml` plus the service files. You tell Yumdrake where it lives (repository, branch, and the path of the folder that holds `environments.yaml` and `services/`) under **Admin, Git sources**. Each job file is registered separately on the **Jobs** page.
+The inventory is `accounts.yaml` plus the service files. You tell Yumdrake where it lives (repository, branch, and the path of the folder that holds `accounts.yaml` and `services/`) under **Admin, Git sources**. Each job file is registered separately on the **Jobs** page.
 
 The examples on this page are the test fixtures in `internal/spec/testdata/valid`.
 
@@ -27,7 +27,7 @@ Problems are reported with the file and line, for example `services/orders.yaml:
 yumdrake validate <inventory-dir> [--job <file>]...
 ```
 
-`<inventory-dir>` holds `environments.yaml` and `services/`. Each `--job` file is parsed and checked against the inventory. Job files are cross-checked only when the inventory itself is valid. Exit code `0` means valid, `1` means problems were found, `2` is a usage error. See the [CLI reference](cli-reference.md#yumdrake-validate).
+`<inventory-dir>` holds `accounts.yaml` and `services/`. Each `--job` file is parsed and checked against the inventory. Job files are cross-checked only when the inventory itself is valid. Exit code `0` means valid, `1` means problems were found, `2` is a usage error. See the [CLI reference](cli-reference.md#yumdrake-validate).
 
 The JSON Schemas in `schemas/` (`environments.schema.json`, `service.schema.json`, `job.schema.json`) exist for editor completion only. The Go validator is the authority: a file the schema accepts can still fail `validate`. To get completion in an editor with the YAML language server, put a modeline at the top of a file:
 
@@ -37,33 +37,42 @@ apiVersion: yumdrake/v1
 kind: Service
 ```
 
-## environments.yaml
+## accounts.yaml
+
+AWS accounts own their environments. `accounts.yaml` no longer exists: Yumdrake reports a problem if it is still in the folder.
 
 ```yaml
 apiVersion: yumdrake/v1
-kind: Environments
-environments:
-  - name: hetzner-01
-    label: dev
-    aws_account: "111111111111"
-  - name: dev-02
-    label: dev
-    aws_account: "222222222222"
-  - name: preprod-01
-    label: preprod
-    aws_account: "333333333333"
-  - name: prod-01
-    label: prod
-    aws_account: "333333333333"
+kind: Accounts
+accounts:
+  - aws_account: "111111111111"
+    environments:
+      - name: hetzner-01
+        label: dev
+  - aws_account: "222222222222"
+    environments:
+      - name: dev-02
+        label: dev
+      - name: dev-03
+        label: dev
+  - aws_account: "333333333333"
+    environments:
+      - name: preprod-01
+        label: preprod
+      - name: prod-01
+        label: prod
 ```
 
 | Field | Type | Required | Rules |
 | --- | --- | --- | --- |
-| `environments` | list | Yes | At least one item. Names must be unique. |
-| `environments[].name` | string | Yes | A name. |
-| `environments[].label` | string | Yes | A label you choose, such as `dev`, `preprod` or `prod`: lowercase letters, digits and hyphens, starting with a letter, at most 32 characters. |
-| `environments[].config_fallback` | boolean | No | When `true` and a version has no env-file branch of its own (`v<version>`), the environment reads the `dev` branch. When `false`, the run fails instead. Omitted: `true` for label `dev`, `false` otherwise. |
-| `environments[].aws_account` | string | Yes | Exactly 12 digits, **written in quotes**. An unquoted number is an error, because YAML would drop leading zeros. |
+| `accounts` | list | Yes | At least one item. |
+| `accounts[].aws_account` | string | Yes | Exactly 12 digits, **written in quotes**. An unquoted number is an error, because YAML would drop leading zeros. Each account is listed once. |
+| `accounts[].environments` | list | Yes | At least one item. Environment names must be unique across the whole file. |
+| `accounts[].environments[].name` | string | Yes | A name. |
+| `accounts[].environments[].label` | string | Yes | A label you choose, such as `dev`, `preprod` or `prod`: lowercase letters, digits and hyphens, starting with a letter, at most 32 characters. |
+| `accounts[].environments[].config_fallback` | boolean | No | When `true` and a version has no env-file branch of its own (`v<version>`), the environment reads the `dev` branch. When `false`, the run fails instead. Omitted: `true` for label `dev`, `false` otherwise. |
+
+The account's name is not in the YAML: it comes from **Admin, AWS accounts**.
 
 ## Service files
 
@@ -116,8 +125,8 @@ environments:
 | `versions.pattern` | string | No | A regular expression (Go syntax) a tag must match to be offered. Default `^v?\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$`. |
 | `versions.sort` | string | No | `semver` (newest version first; a tag that is not a version sorts last) or `pushed` (newest push first). Default `semver`. |
 | `versions.limit` | integer | No | 1 to 1000. Default 100. |
-| `environments` | mapping | Yes | At least one entry. Each key is the name of an environment from `environments.yaml`. |
-| `environments.<env>.ecs_service` | string | Yes | A full ECS service ARN: `arn:aws:ecs:<region>:<account>:service/<cluster>/<service>`. The account must be the environment's `aws_account`. |
+| `environments` | mapping | Yes | At least one entry. Each key is the name of an environment from `accounts.yaml`. |
+| `environments.<env>.ecs_service` | string | Yes | A full ECS service ARN: `arn:aws:ecs:<region>:<account>:service/<cluster>/<service>`. The account must be the one the environment is listed under in `accounts.yaml`. |
 | `environments.<env>.ecr_repository` | string | Yes | A full repository URI: `<account>.dkr.ecr.<region>.amazonaws.com/<repository>`. |
 | `environments.<env>.env_files` | list | No | Env files to copy from GitHub. |
 | `environments.<env>.tomls` | list | No | TOML files to copy from S3. |
@@ -140,7 +149,7 @@ environments:
 
 ### Rules across files
 
-- A service may use only environments that exist in `environments.yaml`.
+- A service may use only environments that exist in `accounts.yaml`.
 - Two config files in one environment may not share a destination, even across services.
 - Each target belongs to one environment across the whole inventory. The same `ecs_service` ARN or the same destination under two environments, or a `source_toml_path` equal to another environment's destination, is refused. The message names both places.
 - The service's own ECS ARN account must equal the account of the environment it is listed under.

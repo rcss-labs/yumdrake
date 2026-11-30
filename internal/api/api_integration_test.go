@@ -298,7 +298,7 @@ func fixture(t *testing.T, rel string) []byte {
 }
 
 func (h *harness) pushInventory(commit string) {
-	h.src.put(invRepo, commit, invPath+"/environments.yaml", fixture(h.t, "environments.yaml"))
+	h.src.put(invRepo, commit, invPath+"/accounts.yaml", fixture(h.t, "accounts.yaml"))
 	h.src.put(invRepo, commit, invPath+"/services/orders.yaml", fixture(h.t, "services/orders.yaml"))
 	h.src.put(invRepo, commit, invPath+"/services/backend-api.yaml", fixture(h.t, "services/backend-api.yaml"))
 	h.src.setHead(invRepo, "main", commit)
@@ -571,7 +571,7 @@ func TestCorrectingTheInventoryPathActivatesAtTheSameHead(t *testing.T) {
 	}
 
 	// Moving to another path at the same head serves the new path's inventory.
-	h.src.put(invRepo, "c1", "other/environments.yaml", fixture(t, "environments.yaml"))
+	h.src.put(invRepo, "c1", "other/accounts.yaml", fixture(t, "accounts.yaml"))
 	h.src.put(invRepo, "c1", "other/services/orders.yaml", fixture(t, "services/orders.yaml"))
 	inv := put("other")
 	if services, _ := inv["services"].([]any); len(services) != 1 {

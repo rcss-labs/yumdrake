@@ -4,9 +4,9 @@ This page explains how Yumdrake behaves. The words are defined in the [Introduct
 
 ## Environments and labels
 
-Every environment has a name, an AWS account and one **label**, such as `dev`, `preprod` or `prod`. The label is what rules attach to. A job lists the labels it may run in, a job can require approval for some labels, permissions can be limited to a label, and a [freeze](how-to/freeze-an-environment.md) can cover a label.
+Every environment has a name, lives in one AWS account and has one **label**, such as `dev`, `preprod` or `prod`. The label is what rules attach to. A job lists the labels it may run in, a job can require approval for some labels, permissions can be limited to a label, and a [freeze](how-to/freeze-an-environment.md) can cover a label.
 
-Environments come from `environments.yaml` in your inventory repository. A label is free-form: you choose it, and it must be lowercase letters, digits and hyphens, starting with a letter, at most 32 characters.
+Environments come from `accounts.yaml`, listed under their AWS account, in your inventory repository. A label is free-form: you choose it, and it must be lowercase letters, digits and hyphens, starting with a letter, at most 32 characters.
 
 ## Services per environment
 

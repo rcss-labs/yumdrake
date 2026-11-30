@@ -56,7 +56,7 @@ type seedConfig struct {
 	BinaryImages bool
 }
 
-// demoEnvironments are the environments of platform/environments.yaml and where the local AWS holds them.
+// demoEnvironments are the environments of platform/accounts.yaml and where the local AWS holds them.
 var demoEnvironments = []awstest.EnvironmentSpec{
 	{Name: "dev", Label: "dev", Account: "111111111111"},
 	{Name: "qa", Label: "preprod", Account: "111111111111"},

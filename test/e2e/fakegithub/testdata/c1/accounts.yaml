@@ -1,2 +1,2 @@
 apiVersion: yumdrake/v1
-kind: Environments
+kind: Accounts

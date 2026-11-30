@@ -36,8 +36,9 @@ var (
 // the published JSON Schemas cannot drift from what the parser accepts.
 var (
 	headerFields      = []string{"apiVersion", "kind"}
-	environmentsFile  = []string{"environments"}
-	environmentFields = []string{"name", "label", "aws_account", "config_fallback"}
+	accountsFile      = []string{"accounts"}
+	accountFields     = []string{"aws_account", "environments"}
+	environmentFields = []string{"name", "label", "config_fallback"}
 	serviceFile       = []string{"name", "versions", "environments"}
 	versionsFields    = []string{"pattern", "sort", "limit"}
 	serviceEnvFields  = []string{"ecs_service", "ecr_repository", "env_files", "tomls"}
@@ -60,18 +61,32 @@ func withHeader(own []string) []string {
 
 const defaultVersionPattern = `^v?\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$`
 
-// ParseEnvironments parses the single environments file.
-func ParseEnvironments(file string, data []byte) (environments []Environment, problems Problems) {
+// ParseAccounts parses the single accounts file and flattens it: the
+// environments come back in file order, each carrying the AWS account of the
+// account that lists it.
+func ParseAccounts(file string, data []byte) (environments []Environment, problems Problems) {
 	p := &parser{file: file}
 	defer p.recoverPanic(&problems)
-	root := p.load(data, "Environments")
+	root := p.load(data, "Accounts")
 	if root == nil {
 		return nil, p.problems.Sorted()
 	}
-	fields := p.fields(root, "file", withHeader(environmentsFile)...)
-	items := p.sequence(p.require(fields, root, "environments"), "environments")
-	for _, item := range items {
-		environments = append(environments, p.environment(item))
+	fields := p.fields(root, "file", withHeader(accountsFile)...)
+	node := p.require(fields, root, "accounts")
+	if node != nil && node.Kind == yaml.SequenceNode && len(node.Content) == 0 {
+		p.add(node.Line, "no accounts defined: at least one account is required")
+	}
+	firstLine := map[string]int{}
+	for _, item := range p.sequenceOrEmpty(node, "accounts") {
+		account, accountEnvs := p.account(item)
+		if account != "" {
+			if first, dup := firstLine[account]; dup {
+				p.add(item.Line, "aws_account %q is listed more than once (first on line %d)", account, first)
+			} else {
+				firstLine[account] = item.Line
+			}
+		}
+		environments = append(environments, accountEnvs...)
 	}
 	return environments, p.problems.Sorted()
 }
@@ -524,19 +539,46 @@ func (p *parser) s3Location(n *yaml.Node, context string) string {
 	return value
 }
 
+// sequenceOrEmpty is sequence for lists whose emptiness the caller reports
+// with a message of its own.
+func (p *parser) sequenceOrEmpty(n *yaml.Node, context string) []*yaml.Node {
+	if n != nil && n.Kind == yaml.SequenceNode && len(n.Content) == 0 {
+		return nil
+	}
+	return p.sequence(n, context)
+}
+
+// account reads one account entry and returns its AWS account id with its
+// environments, each already stamped with that id.
+func (p *parser) account(n *yaml.Node) (string, []Environment) {
+	fields := p.fields(n, "account", accountFields...)
+	var id string
+	if node := p.require(fields, n, "aws_account"); node != nil {
+		if node.Kind == yaml.ScalarNode && node.ShortTag() != "!!str" {
+			p.add(node.Line, "aws_account %s must be written as a quoted string such as \"111111111111\"", node.Value)
+		} else {
+			id = p.matching(node, "aws_account", awsAccountPattern, "exactly 12 digits")
+		}
+	}
+	envsNode := p.require(fields, n, "environments")
+	if envsNode != nil && envsNode.Kind == yaml.SequenceNode && len(envsNode.Content) == 0 {
+		p.add(envsNode.Line, "account %q must have at least one environment", id)
+	}
+	var environments []Environment
+	for _, item := range p.sequenceOrEmpty(envsNode, "environments") {
+		environment := p.environment(item)
+		environment.AWSAccount = id
+		environments = append(environments, environment)
+	}
+	return id, environments
+}
+
 func (p *parser) environment(n *yaml.Node) Environment {
 	environment := Environment{Line: n.Line}
 	fields := p.fields(n, "environment", environmentFields...)
 	environment.Name = p.name(p.require(fields, n, "name"), "environment name")
 	environment.Label = p.label(p.require(fields, n, "label"))
 	environment.ConfigFallback = p.boolean(fields["config_fallback"], "config_fallback")
-	if account := p.require(fields, n, "aws_account"); account != nil {
-		if account.Kind == yaml.ScalarNode && account.ShortTag() != "!!str" {
-			p.add(account.Line, "aws_account %s must be written as a quoted string such as \"111111111111\"", account.Value)
-		} else {
-			environment.AWSAccount = p.matching(account, "aws_account", awsAccountPattern, "exactly 12 digits")
-		}
-	}
 	return environment
 }
 

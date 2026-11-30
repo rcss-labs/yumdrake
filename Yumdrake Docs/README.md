@@ -16,7 +16,7 @@ Yumdrake is a YAML-driven deployment tool for Amazon ECS. This folder is the ful
 | --- | --- |
 | [Installation](installation.md) | The Docker Compose setup for one host and the Terraform example for ECS. |
 | [Configuration](configuration.md) | Every environment variable of the orchestrator and the runner. |
-| [YAML reference](yaml-reference.md) | `environments.yaml`, service files and job files, field by field. |
+| [YAML reference](yaml-reference.md) | `accounts.yaml`, service files and job files, field by field. |
 
 ## Do things
 

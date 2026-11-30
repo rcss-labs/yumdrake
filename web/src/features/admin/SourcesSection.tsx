@@ -54,7 +54,7 @@ function InventorySourceForm({ stored }: { stored: InventorySource }) {
         <div>
           <h2>Inventory source</h2>
           <p className="conn-hint">
-            Yumdrake reads <span className="mono">environments.yaml</span> and <span className="mono">services/*.yaml</span> under this path.
+            Yumdrake reads <span className="mono">accounts.yaml</span> and <span className="mono">services/*.yaml</span> under this path.
             Saving replaces the current inventory source and reads it again.
           </p>
         </div>

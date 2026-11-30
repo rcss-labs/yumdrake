@@ -108,7 +108,7 @@ export const inventoryFixture: Inventory = {
     commit: 'ffee00112233445566778899aabbccddeeff0011',
     problems: [
       { file: 'services/billing.yaml', line: 14, message: 'ecs_service is required' },
-      { file: 'environments.yaml', line: 0, message: 'environment "hetzner-09" is declared twice' },
+      { file: 'accounts.yaml', line: 0, message: 'environment "hetzner-09" is declared twice' },
     ],
   },
   environments: [

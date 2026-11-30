@@ -24,8 +24,8 @@ func readFixture(t *testing.T, relative string) []byte {
 }
 
 // parser wrappers reduce each parse function to the shared problem list.
-func parseEnvironmentsProblems(file string, data []byte) Problems {
-	_, problems := ParseEnvironments(file, data)
+func parseAccountsProblems(file string, data []byte) Problems {
+	_, problems := ParseAccounts(file, data)
 	return problems
 }
 
@@ -40,8 +40,8 @@ func parseJobProblems(file string, data []byte) Problems {
 }
 
 func TestParseValidFixtures(t *testing.T) {
-	t.Run("environments", func(t *testing.T) {
-		envs, problems := ParseEnvironments("environments.yaml", readFixture(t, "valid/environments.yaml"))
+	t.Run("accounts", func(t *testing.T) {
+		envs, problems := ParseAccounts("accounts.yaml", readFixture(t, "valid/accounts.yaml"))
 		if len(problems) != 0 {
 			t.Fatalf("unexpected problems: %v", problems)
 		}
@@ -231,13 +231,18 @@ func TestParseRejections(t *testing.T) {
 		{"unknown step field", "job-unknown-step-field", parseJobProblems, `unknown field "colour"`},
 		{"use run", "job-use-run", parseJobProblems, `step use "run"`},
 		{"use verify", "job-use-verify", parseJobProblems, `step use "verify"`},
-		{"upper-case label", "env-label-uppercase", parseEnvironmentsProblems, `label "Prod"`},
-		{"label with a leading digit", "env-label-leading-digit", parseEnvironmentsProblems, `label "1dev"`},
-		{"label of 33 characters", "env-label-too-long", parseEnvironmentsProblems, `label "abcdefghijklmnopqrstuvwxyz0123456"`},
-		{"label with a space", "env-label-space", parseEnvironmentsProblems, `label "pre prod"`},
-		{"empty label", "env-label-empty", parseEnvironmentsProblems, "label must not be empty"},
-		{"aws_account bare number", "env-aws-account-number", parseEnvironmentsProblems, "quoted string"},
-		{"aws_account 11 digits", "env-aws-account-11-digits", parseEnvironmentsProblems, `aws_account "11111111111"`},
+		{"upper-case label", "accounts-label-uppercase", parseAccountsProblems, `label "Prod"`},
+		{"label with a leading digit", "accounts-label-leading-digit", parseAccountsProblems, `label "1dev"`},
+		{"label of 33 characters", "accounts-label-too-long", parseAccountsProblems, `label "abcdefghijklmnopqrstuvwxyz0123456"`},
+		{"label with a space", "accounts-label-space", parseAccountsProblems, `label "pre prod"`},
+		{"empty label", "accounts-label-empty", parseAccountsProblems, "label must not be empty"},
+		{"aws_account bare number", "accounts-aws-account-number", parseAccountsProblems, "quoted string"},
+		{"aws_account 11 digits", "accounts-aws-account-11-digits", parseAccountsProblems, `aws_account "11111111111"`},
+		{"aws_account on an environment", "accounts-aws-account-on-environment", parseAccountsProblems, `unknown field "aws_account"`},
+		{"account without environments list", "accounts-empty-environments", parseAccountsProblems, `account "111111111111" must have at least one environment`},
+		{"account missing environments", "accounts-missing-environments", parseAccountsProblems, `missing required field "environments"`},
+		{"same account twice", "accounts-duplicate-account", parseAccountsProblems, `aws_account "111111111111" is listed more than once (first on line 4)`},
+		{"no accounts", "accounts-none", parseAccountsProblems, "no accounts defined"},
 		{"ecs_service bare name", "service-ecs-bare-name", parseServiceProblems, `ecs_service "backend-api"`},
 		{"ecr_repository without host", "service-ecr-no-registry", parseServiceProblems, `ecr_repository "backend-api"`},
 		{"source_env_path two parts", "service-source-two-parts", parseServiceProblems, "example-org/backend-api.env"},
@@ -341,7 +346,7 @@ func TestParseNeverPanics(t *testing.T) {
 		name  string
 		parse func(string, []byte) Problems
 	}{
-		{"environments", parseEnvironmentsProblems},
+		{"accounts", parseAccountsProblems},
 		{"service", parseServiceProblems},
 		{"job", parseJobProblems},
 	}
@@ -470,7 +475,7 @@ func TestModelJSONRoundTrip(t *testing.T) {
 	if len(problems) != 0 {
 		t.Fatal(problems)
 	}
-	envs, problems := ParseEnvironments("e.yaml", readFixture(t, "valid/environments.yaml"))
+	envs, problems := ParseAccounts("a.yaml", readFixture(t, "valid/accounts.yaml"))
 	if len(problems) != 0 {
 		t.Fatal(problems)
 	}
@@ -523,5 +528,47 @@ func TestParseJobRecordsLinesOfNeedsAndLabels(t *testing.T) {
 	needs := job.Steps[3].Needs // mapping needs, with and without scope
 	if needs[0].Line != 43 || needs[1].Line != 45 {
 		t.Errorf("mapping need lines = %d, %d, want 43, 45", needs[0].Line, needs[1].Line)
+	}
+}
+
+func TestParseAccountsFlattensEnvironments(t *testing.T) {
+	envs, problems := ParseAccounts("accounts.yaml", readFixture(t, "valid/accounts.yaml"))
+	if len(problems) != 0 {
+		t.Fatalf("unexpected problems: %v", problems)
+	}
+	want := []struct{ name, account string }{
+		{"hetzner-01", "111111111111"},
+		{"dev-02", "222222222222"},
+		{"dev-03", "222222222222"},
+		{"preprod-01", "333333333333"},
+		{"prod-01", "333333333333"},
+	}
+	if len(envs) != len(want) {
+		t.Fatalf("got %d environments, want %d", len(envs), len(want))
+	}
+	for i, w := range want {
+		if envs[i].Name != w.name || envs[i].AWSAccount != w.account || envs[i].Line == 0 {
+			t.Errorf("environment %d = %+v, want %s in account %s", i, envs[i], w.name, w.account)
+		}
+	}
+}
+
+func TestParseAccountsRejectionsCarryLines(t *testing.T) {
+	tests := []struct {
+		fixture string
+		line    int
+	}{
+		{"accounts-duplicate-account", 8},
+		{"accounts-empty-environments", 5},
+		{"accounts-none", 3},
+		{"accounts-aws-account-on-environment", 8},
+	}
+	for _, tt := range tests {
+		t.Run(tt.fixture, func(t *testing.T) {
+			problems := parseAccountsProblems(tt.fixture+".yaml", readFixture(t, "invalid/"+tt.fixture+".yaml"))
+			if len(problems) != 1 || problems[0].Line != tt.line {
+				t.Fatalf("problems = %v, want one on line %d", problems, tt.line)
+			}
+		})
 	}
 }

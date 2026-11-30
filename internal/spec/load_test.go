@@ -20,7 +20,7 @@ func copyValidInventory(t *testing.T) string {
 			t.Fatal(err)
 		}
 	}
-	write("environments.yaml")
+	write("accounts.yaml")
 	write("services/backend-api.yaml")
 	write("services/orders.yaml")
 	return dir
@@ -50,5 +50,26 @@ func TestLoadDirReportsYmlServiceFiles(t *testing.T) {
 	_, _, problems := LoadDir(dir, nil)
 	if len(problems) != 1 || problems[0].File != renamed || !strings.Contains(problems[0].Message, ".yaml extension") {
 		t.Fatalf("problems = %v, want one problem naming %s about the .yaml extension", problems, renamed)
+	}
+}
+
+func TestLoadDirReportsReplacedEnvironmentsFile(t *testing.T) {
+	dir := t.TempDir()
+	old := filepath.Join(dir, "environments.yaml")
+	if err := os.WriteFile(old, []byte("apiVersion: yumdrake/v1\nkind: Environments\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, problems := LoadDir(dir, nil)
+	var replaced, missing bool
+	for _, problem := range problems {
+		if problem.File == old && strings.Contains(problem.Message, "replaced by accounts.yaml") {
+			replaced = true
+		}
+		if problem.File == filepath.Join(dir, "accounts.yaml") && problem.Message == "file does not exist" {
+			missing = true
+		}
+	}
+	if !replaced || !missing {
+		t.Fatalf("problems = %v, want the replaced-file problem on environments.yaml and the missing accounts.yaml", problems)
 	}
 }

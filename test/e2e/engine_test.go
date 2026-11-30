@@ -73,19 +73,19 @@ func writeEngineFixture(t *testing.T, smokeScope string, governance bool) string
 		}
 	}
 	var environments strings.Builder
-	environments.WriteString("apiVersion: yumdrake/v1\nkind: Environments\nenvironments:\n")
+	environments.WriteString("apiVersion: yumdrake/v1\nkind: Accounts\naccounts:\n  - aws_account: \"111111111111\"\n    environments:\n")
 	envNames := []string{"env-a", "env-b", "env-c"}
 	for _, name := range envNames {
-		fmt.Fprintf(&environments, "  - name: %s\n    label: dev\n    aws_account: \"111111111111\"\n", name)
+		fmt.Fprintf(&environments, "      - name: %s\n        label: dev\n", name)
 	}
 	jobLabels, jobGovernance := "[dev]", ""
 	if governance {
 		envNames = append(envNames, "env-prod")
-		environments.WriteString("  - name: env-prod\n    label: prod\n    aws_account: \"111111111111\"\n")
+		environments.WriteString("      - name: env-prod\n        label: prod\n")
 		jobLabels = "[dev, prod]"
 		jobGovernance = "approval:\n  when:\n    labels: [prod]\nnotify:\n  slack: \"#deploys\"\n"
 	}
-	write("environments.yaml", environments.String())
+	write("accounts.yaml", environments.String())
 	for _, service := range strings.Fields(backendServices + " " + microServices) {
 		var b strings.Builder
 		fmt.Fprintf(&b, "apiVersion: yumdrake/v1\nkind: Service\nname: %s\nenvironments:\n", service)

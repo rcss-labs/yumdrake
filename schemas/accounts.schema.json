@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://yumdrake.dev/schemas/accounts.schema.json",
+  "title": "yumdrake Accounts file",
+  "description": "The inventory's accounts.yaml: AWS accounts and the environments each one holds. The Go validator is the authority; this schema is for editor completion.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["apiVersion", "kind", "accounts"],
+  "properties": {
+    "apiVersion": {
+      "const": "yumdrake/v1"
+    },
+    "kind": {
+      "const": "Accounts"
+    },
+    "accounts": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["aws_account", "environments"],
+        "properties": {
+          "aws_account": {
+            "type": "string",
+            "description": "Twelve-digit AWS account id. Quote it in YAML. Each account is listed once.",
+            "pattern": "^\\d{12}$"
+          },
+          "environments": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "label"],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "description": "Environment name, lowercase with digits and hyphens, unique across the file.",
+                  "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                },
+                "label": {
+                  "type": "string",
+                  "description": "A label you choose, such as dev, preprod or prod: lowercase letters, digits and hyphens, starting with a letter, at most 32 characters.",
+                  "pattern": "^[a-z][a-z0-9-]{0,31}$"
+                },
+                "config_fallback": {
+                  "type": "boolean",
+                  "description": "Read the dev config branch when the version has no branch of its own. Default true for the dev label, false otherwise."
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

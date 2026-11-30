@@ -14,7 +14,11 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/store"
 )
 
-const environmentsFile = "environments.yaml"
+const (
+	accountsFile = "accounts.yaml"
+	// replacedEnvironmentsFile is the file accounts.yaml replaced; finding it is a problem.
+	replacedEnvironmentsFile = "environments.yaml"
+)
 
 // SyncInventory reads the inventory source and activates its head commit when
 // every file at that commit is valid. Any problem leaves the active snapshot
@@ -200,7 +204,7 @@ func (e *Engine) readInventory(ctx context.Context, source Source, src store.Inv
 	if errors.Is(err, github.ErrNotFound) && dir != "" {
 		// The commit was just read from the branch head, so a missing
 		// directory is a wrong path: reported below as a missing
-		// environments.yaml, not as a source failure.
+		// accounts.yaml, not as a source failure.
 		files, err = nil, nil
 	}
 	if err != nil {
@@ -208,7 +212,7 @@ func (e *Engine) readInventory(ctx context.Context, source Source, src store.Inv
 	}
 
 	var problems spec.Problems
-	var haveEnvironments bool
+	var haveAccounts bool
 	var serviceFiles []string
 	for _, file := range files {
 		relative, ok := strings.CutPrefix(file, prefix)
@@ -216,8 +220,10 @@ func (e *Engine) readInventory(ctx context.Context, source Source, src store.Inv
 			continue
 		}
 		switch {
-		case relative == environmentsFile:
-			haveEnvironments = true
+		case relative == accountsFile:
+			haveAccounts = true
+		case relative == replacedEnvironmentsFile:
+			problems = append(problems, spec.ReplacedEnvironmentsProblem(replacedEnvironmentsFile))
 		case strings.HasPrefix(relative, "services/") && strings.HasSuffix(relative, ".yml") &&
 			!strings.Contains(strings.TrimPrefix(relative, "services/"), "/"):
 			problems = append(problems, spec.YmlExtensionProblem(relative))
@@ -230,18 +236,18 @@ func (e *Engine) readInventory(ctx context.Context, source Source, src store.Inv
 	// The text of every file read, kept with the snapshot built from it.
 	sources := map[string]string{}
 	var environments []spec.Environment
-	if haveEnvironments {
-		data, err := source.ReadFile(ctx, src.Repo, commit, prefix+environmentsFile)
+	if haveAccounts {
+		data, err := source.ReadFile(ctx, src.Repo, commit, prefix+accountsFile)
 		if err != nil {
-			return spec.Inventory{}, nil, nil, fail("read inventory file", err, "commit", commit, "file", environmentsFile)
+			return spec.Inventory{}, nil, nil, fail("read inventory file", err, "commit", commit, "file", accountsFile)
 		}
-		sources[environmentsFile] = string(data)
+		sources[accountsFile] = string(data)
 		var found spec.Problems
-		environments, found = spec.ParseEnvironments(environmentsFile, data)
+		environments, found = spec.ParseAccounts(accountsFile, data)
 		problems = append(problems, found...)
 	} else {
-		problems = append(problems, spec.Problem{File: environmentsFile,
-			Message: fmt.Sprintf("%s is required but was not found at commit %s", environmentsFile, commit)})
+		problems = append(problems, spec.Problem{File: accountsFile,
+			Message: fmt.Sprintf("%s is required but was not found at commit %s", accountsFile, commit)})
 	}
 
 	var services []spec.Service
@@ -260,7 +266,7 @@ func (e *Engine) readInventory(ctx context.Context, source Source, src store.Inv
 	if len(problems) == 0 {
 		var cross spec.Problems
 		var inventory spec.Inventory
-		inventory, cross = spec.BuildInventory(environmentsFile, environments, services)
+		inventory, cross = spec.BuildInventory(accountsFile, environments, services)
 		return inventory, sources, cross, nil
 	}
 	return spec.Inventory{}, nil, problems.Sorted(), nil

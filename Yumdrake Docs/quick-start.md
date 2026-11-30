@@ -110,7 +110,7 @@ Sign in at your public URL, then open **Admin**:
 
 1. **AWS accounts**: connect each account that holds ECS services. See [Connect an AWS account](how-to/connect-an-aws-account.md).
 2. **GitHub**: add a token or a GitHub App for the owner of your config repositories. See [Connect GitHub](how-to/connect-github.md).
-3. **Git sources**: set the inventory source (repository, branch and path of the folder that holds `environments.yaml` and `services/`). See the [YAML reference](yaml-reference.md).
+3. **Git sources**: set the inventory source (repository, branch and path of the folder that holds `accounts.yaml` and `services/`). See the [YAML reference](yaml-reference.md).
 4. On the **Jobs** page, register a job file. Its `folder:` line decides where it appears.
 
 Check your YAML before you push it:

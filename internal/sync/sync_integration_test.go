@@ -195,7 +195,7 @@ func (h *harness) configureInventory() {
 
 // pushInventory publishes the valid fixture inventory at commit and moves head.
 func (h *harness) pushInventory(commit string) {
-	h.src.put(invRepo, commit, invPath+"/environments.yaml", fixture(h.t, "environments.yaml"))
+	h.src.put(invRepo, commit, invPath+"/accounts.yaml", fixture(h.t, "accounts.yaml"))
 	h.src.put(invRepo, commit, invPath+"/services/orders.yaml", fixture(h.t, "services/orders.yaml"))
 	h.src.put(invRepo, commit, invPath+"/services/backend-api.yaml", fixture(h.t, "services/backend-api.yaml"))
 	h.src.setHead(invRepo, "main", commit)
@@ -651,12 +651,12 @@ func TestMissingConnectionIsASourceError(t *testing.T) {
 	}
 }
 
-func TestMissingEnvironmentsFileIsAProblemNotASourceError(t *testing.T) {
+func TestMissingAccountsFileIsAProblemNotASourceError(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	h.configureInventory()
 	h.pushInventory("c1")
-	h.src.remove(invRepo, "c1", invPath+"/environments.yaml")
+	h.src.remove(invRepo, "c1", invPath+"/accounts.yaml")
 	if err := h.engine.SyncInventory(context.Background()); err != nil {
 		t.Fatalf("SyncInventory: %v", err)
 	}
@@ -664,8 +664,25 @@ func TestMissingEnvironmentsFileIsAProblemNotASourceError(t *testing.T) {
 		t.Fatal("nothing should be active")
 	}
 	st := h.status()
-	if st.ProblemsCommit != "c1" || !strings.Contains(problemsText(t, st.Problems), "environments.yaml") {
+	if st.ProblemsCommit != "c1" || !strings.Contains(problemsText(t, st.Problems), "accounts.yaml") {
 		t.Fatalf("unexpected status: %+v", st)
+	}
+}
+
+func TestLeftoverEnvironmentsFileIsAProblem(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.configureInventory()
+	h.pushInventory("c1")
+	h.src.put(invRepo, "c1", invPath+"/environments.yaml", []byte("apiVersion: yumdrake/v1\nkind: Environments\n"))
+	if err := h.engine.SyncInventory(context.Background()); err != nil {
+		t.Fatalf("SyncInventory: %v", err)
+	}
+	if _, ok, _ := store.ActiveSnapshot(context.Background(), h.pool); ok {
+		t.Fatal("nothing should be active")
+	}
+	if text := problemsText(t, h.status().Problems); !strings.Contains(text, "replaced by accounts.yaml") {
+		t.Fatalf("problems = %s, want the replaced-file problem", text)
 	}
 }
 
@@ -883,7 +900,7 @@ func TestMovedInventoryPathReplacesTheActiveInventoryAtTheSameHead(t *testing.T)
 	before := h.active()
 
 	// A second, smaller inventory at the same commit under another path.
-	h.src.put(invRepo, "c1", "other/environments.yaml", fixture(t, "environments.yaml"))
+	h.src.put(invRepo, "c1", "other/accounts.yaml", fixture(t, "accounts.yaml"))
 	h.src.put(invRepo, "c1", "other/services/orders.yaml", fixture(t, "services/orders.yaml"))
 	h.tick()
 	h.setSource("other")
@@ -907,7 +924,7 @@ func TestSourceChangeIsReadByThePollEvenAfterAFailedAttempt(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	h.firstSync()
-	h.src.put(invRepo, "c1", "other/environments.yaml", fixture(t, "environments.yaml"))
+	h.src.put(invRepo, "c1", "other/accounts.yaml", fixture(t, "accounts.yaml"))
 	h.src.put(invRepo, "c1", "other/services/orders.yaml", fixture(t, "services/orders.yaml"))
 	h.setSource("other")
 
@@ -980,7 +997,7 @@ func TestMissingInventoryDirectoryIsAProblemNotASourceError(t *testing.T) {
 	if err := h.engine.SyncInventory(context.Background()); err != nil {
 		t.Fatalf("SyncInventory: %v, want a problem rather than a source error", err)
 	}
-	if st := h.status(); st.ProblemsCommit != "c1" || !strings.Contains(problemsText(t, st.Problems), "environments.yaml") {
+	if st := h.status(); st.ProblemsCommit != "c1" || !strings.Contains(problemsText(t, st.Problems), "accounts.yaml") {
 		t.Fatalf("unexpected status: %+v", st)
 	}
 }

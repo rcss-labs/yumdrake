@@ -27,7 +27,7 @@ const usageText = `usage: yumdrake <command>
 
 Commands:
   validate <inventory-dir> [--job <file>]...
-      Check environments.yaml, services/*.yaml and any job files.
+      Check accounts.yaml, services/*.yaml and any job files.
       Prints problems as file:line: message on stderr and a summary on stdout.
       Exit 0 when valid, 1 when problems are found, 2 on a usage error.
   login [--server URL] [--no-browser] [--with-token]
