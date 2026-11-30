@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom'
 import { Note, exactTime } from '../../ui'
 import { useFreezes } from '../runs/queries'
 
@@ -11,7 +12,8 @@ export function FreezeBanner({ environment, label }: { environment?: string; lab
     <>
       {matching.map((freeze) => (
         <Note key={freeze.id} tone="warning">
-          {`Deployments to ${freeze.environment || freeze.label} are frozen until ${exactTime(freeze.expires_at)}: ${freeze.reason}`}
+          {`Deployments to ${freeze.environment || freeze.label} are frozen until ${exactTime(freeze.expires_at)}: ${freeze.reason}`}{' '}
+          <Link to="/freezes">See all freezes</Link>
         </Note>
       ))}
     </>

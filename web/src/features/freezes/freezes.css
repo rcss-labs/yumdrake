@@ -1,0 +1,29 @@
+/* Freezes screen: the form, the table names and the section title. */
+.freezes-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+.freezes-form h2 {
+  margin: 0;
+  font-size: 16px;
+}
+.freezes-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 16px;
+}
+.freezes-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.freezes-name {
+  font-weight: 500;
+}
+.freezes-title {
+  margin: 24px 0 12px;
+  font-size: 16px;
+}

@@ -2,11 +2,11 @@
 
 A freeze stops deployments to one label or one environment until a time you choose. Use it for a release window, an incident or a holiday.
 
-You need `manage_access` to create or lift a freeze. Everyone can see freezes.
+You need `manage_access` to create or lift a freeze. Everyone can see the **Freezes** screen, but the form and the **Lift** buttons appear only for people with `manage_access`.
 
 ## Create a freeze
 
-1. Open **Admin, Freezes**.
+1. Open **Freezes** in the sidebar.
 2. Under **Freeze deployments**, choose what to freeze: **A label** (any label you use, such as `dev`, `preprod` or `prod`) or **An environment**. Exactly one of the two.
 3. Enter a **reason**. It is shown to everyone who tries to deploy while the freeze lasts. Up to 300 characters.
 4. Choose when it **ends**. It must be in the future and at most 30 days away.

@@ -13,6 +13,11 @@ describe('the freeze banner', () => {
     expect(await screen.findByText(`Deployments to prod are frozen until ${until}: Quarter-end change freeze`)).toBeInTheDocument()
   })
 
+  it('links to the freezes screen', async () => {
+    renderApp(<FreezeBanner label="prod" />, { me: adminMe })
+    expect(await screen.findByRole('link', { name: 'See all freezes' })).toHaveAttribute('href', '/freezes')
+  })
+
   it('names the environment of an environment freeze', async () => {
     mockState().freezes.push({
       id: 3,

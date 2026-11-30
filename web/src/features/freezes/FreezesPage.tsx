@@ -2,13 +2,15 @@ import { useId, useState } from 'react'
 import type { FormEvent } from 'react'
 import { errorMessage } from '../../api/client'
 import type { Freeze } from '../../api/types'
-import { Button, Card, ConfirmDialog, DataTable, EmptyState, ErrorState, Field, Loading, Note, Select, TextInput, Time } from '../../ui'
+import { can } from '../../auth/permissions'
+import { useMe } from '../../auth/session'
+import { Button, Card, ConfirmDialog, DataTable, EmptyState, ErrorState, Field, Loading, Note, PageHeader, Select, TextInput, Time } from '../../ui'
 import type { DataColumn } from '../../ui'
-import { useCreateFreeze, useLiftFreeze } from '../freezes/freezeActions'
+import { useInventory } from '../admin/connectionsQueries'
+import { labelError } from '../admin/labels'
+import { useCreateFreeze, useLiftFreeze } from './freezeActions'
 import { useFreezes } from '../runs/queries'
-import { useInventory } from './connectionsQueries'
-import { labelError } from './labels'
-import './connections.css'
+import './freezes.css'
 
 const hourMs = 3_600_000
 const dayMs = 24 * hourMs
@@ -74,9 +76,9 @@ function FreezeForm() {
 
   return (
     <Card>
-      <form className="conn-form" onSubmit={(event) => void submit(event)} noValidate>
+      <form className="freezes-form" onSubmit={(event) => void submit(event)} noValidate>
         <h2>Freeze deployments</h2>
-        <div className="conn-grid">
+        <div className="freezes-grid">
           <Field label="Freeze">
             <Select value={kind} onChange={(event) => setKind(event.target.value as 'label' | 'environment')}>
               <option value="label">A label</option>
@@ -117,7 +119,7 @@ function FreezeForm() {
         <Field label="Reason" error={errors.reason} hint="Shown to everyone who tries to deploy while the freeze lasts.">
           <TextInput autoComplete="off" value={reason} onChange={(event) => setReason(event.target.value)} />
         </Field>
-        <div className="conn-grid">
+        <div className="freezes-grid">
           <Field label="Length">
             <Select value={length} onChange={(event) => setLength(event.target.value)}>
               {Object.entries(presets).map(([value, preset]) => (
@@ -135,7 +137,7 @@ function FreezeForm() {
           )}
         </div>
         {errors.form && <Note tone="error">{errors.form}</Note>}
-        <div className="conn-actions">
+        <div className="freezes-actions">
           <Button type="submit" variant="primary" loading={create.isPending}>
             Freeze deployments
           </Button>
@@ -145,7 +147,9 @@ function FreezeForm() {
   )
 }
 
-export function FreezesSection() {
+export function FreezesPage() {
+  const me = useMe()
+  const canManage = can(me, 'manage_access')
   const freezes = useFreezes()
   const lift = useLiftFreeze()
   const [lifting, setLifting] = useState<Freeze | null>(null)
@@ -163,23 +167,24 @@ export function FreezesSection() {
     }
   }
 
+  const liftColumn: DataColumn<Freeze> = {
+    key: 'lift',
+    header: 'Lift',
+    render: (freeze) => (
+      <Button size="sm" aria-label={`Lift ${scopeOf(freeze)}`} onClick={() => setLifting(freeze)}>
+        Lift
+      </Button>
+    ),
+  }
   const activeColumns: DataColumn<Freeze>[] = [
-    { key: 'scope', header: 'Scope', render: (freeze) => <span className="conn-name">{scopeOf(freeze)}</span> },
+    { key: 'scope', header: 'Scope', render: (freeze) => <span className="freezes-name">{scopeOf(freeze)}</span> },
     { key: 'reason', header: 'Reason', render: (freeze) => freeze.reason },
     { key: 'who', header: 'Frozen by', render: (freeze) => freeze.created_by_name },
     { key: 'until', header: 'Until', render: (freeze) => <Time iso={freeze.expires_at} /> },
-    {
-      key: 'lift',
-      header: 'Lift',
-      render: (freeze) => (
-        <Button size="sm" aria-label={`Lift ${scopeOf(freeze)}`} onClick={() => setLifting(freeze)}>
-          Lift
-        </Button>
-      ),
-    },
+    ...(canManage ? [liftColumn] : []),
   ]
   const endedColumns: DataColumn<Freeze>[] = [
-    { key: 'scope', header: 'Scope', render: (freeze) => <span className="conn-name">{scopeOf(freeze)}</span> },
+    { key: 'scope', header: 'Scope', render: (freeze) => <span className="freezes-name">{scopeOf(freeze)}</span> },
     { key: 'reason', header: 'Reason', render: (freeze) => freeze.reason },
     { key: 'who', header: 'Frozen by', render: (freeze) => freeze.created_by_name },
     {
@@ -196,9 +201,7 @@ export function FreezesSection() {
 
   return (
     <>
-      <div className="conn-intro">
-        <p>While a freeze lasts, nobody can start a deployment in its label or environment. Runs already going are not stopped.</p>
-      </div>
+      <PageHeader title="Freezes" lead="While a freeze lasts, no deployment can start in its environment or label. Runs already going are not stopped." />
       {failure && <Note tone="error">{failure}</Note>}
       {freezes.isPending && <Loading />}
       {freezes.error && <ErrorState error={freezes.error} onRetry={() => void freezes.refetch()} />}
@@ -214,8 +217,8 @@ export function FreezesSection() {
               empty={<EmptyState title="No active freezes">Deployments are open everywhere.</EmptyState>}
             />
           </Card>
-          <FreezeForm />
-          <h2 className="conn-title">Recently ended</h2>
+          {canManage && <FreezeForm />}
+          <h2 className="freezes-title">Recently ended</h2>
           <Card flush>
             <DataTable
               label="Ended freezes"

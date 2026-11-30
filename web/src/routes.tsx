@@ -1,6 +1,7 @@
 import { Navigate, Route, Routes } from 'react-router-dom'
 import { AdminPage } from './features/admin/AdminPage'
 import { ApprovalsPage } from './features/approvals/ApprovalsPage'
+import { FreezesPage } from './features/freezes/FreezesPage'
 import { InventoryPage } from './features/inventory/InventoryPage'
 import { OverviewPage } from './features/overview/OverviewPage'
 import { JobPage } from './features/jobs/JobPage'
@@ -25,12 +26,14 @@ export function AppRoutes() {
       <Route path="/runs/:id" element={<RunPage />} />
       <Route path="/queue" element={<QueuePage />} />
       <Route path="/approvals" element={<ApprovalsPage />} />
+      <Route path="/freezes" element={<FreezesPage />} />
       <Route path="/versions" element={<Navigate to="/" replace />} />
       <Route path="/services/:name" element={<ServicePage />} />
       <Route path="/inventory" element={<InventoryPage />} />
       <Route path="/cli" element={<TokensPage />} />
       <Route path="/cli/confirm" element={<ConfirmDevicePage />} />
       <Route path="/profile" element={<ProfilePage />} />
+      <Route path="/admin/freezes" element={<Navigate to="/freezes" replace />} />
       <Route path="/admin/:section?" element={<AdminPage />} />
       <Route path="*" element={<NotFound />} />
     </Routes>

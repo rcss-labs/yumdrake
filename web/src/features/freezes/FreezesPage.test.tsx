@@ -3,10 +3,10 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../../App'
 import { renderApp } from '../../test/render'
-import { accessManagerMe, mockState, requests } from '../../test/server'
+import { accessManagerMe, adminMe, mockState, requests, viewerMe } from '../../test/server'
 import { mockNow } from '../../test/fixtures'
 
-const route = '/admin/freezes'
+const route = '/freezes'
 const createPath = '/api/v1/admin/freezes'
 
 beforeEach(() => {
@@ -29,7 +29,7 @@ function labelChoices(input: HTMLElement): string[] {
 
 const posts = () => requests.filter((request) => request.method === 'POST' && request.path === createPath)
 
-describe('the freezes section', () => {
+describe('the freezes page', () => {
   it('lists active freezes with scope, reason, who and until when, and recent ended ones', async () => {
     await openSection()
     const active = screen.getByRole('row', { name: /Quarter-end change freeze/ })
@@ -117,5 +117,29 @@ describe('the freezes section', () => {
     expect(mockState().freezes.find((freeze) => freeze.id === 1)?.ended_at).not.toBeNull()
     const ended = within(await screen.findByRole('table', { name: 'Ended freezes' }))
     expect(await ended.findByText('Quarter-end change freeze')).toBeInTheDocument()
+  })
+
+  it('shows a viewer the active and ended freezes without the form or a Lift button', async () => {
+    renderApp(<App />, { route, me: viewerMe })
+    await screen.findByRole('table', { name: 'Active freezes' })
+    expect(screen.getByRole('heading', { level: 1, name: 'Freezes' })).toBeInTheDocument()
+    expect(screen.getByRole('row', { name: /Quarter-end change freeze/ })).toBeInTheDocument()
+    expect(screen.getByRole('row', { name: /Database migration/ })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Freeze deployments' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Lift/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('columnheader', { name: 'Lift' })).not.toBeInTheDocument()
+  })
+
+  it('gives an administrator the form and the Lift buttons', async () => {
+    renderApp(<App />, { route, me: adminMe })
+    await screen.findByRole('table', { name: 'Active freezes' })
+    expect(screen.getByRole('button', { name: 'Freeze deployments' })).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: /^Lift/ }).length).toBeGreaterThan(0)
+  })
+
+  it('sends the old admin address to the new page', async () => {
+    renderApp(<App />, { route: '/admin/freezes', me: accessManagerMe })
+    expect(await screen.findByRole('heading', { level: 1, name: 'Freezes' })).toBeInTheDocument()
+    expect(screen.queryByRole('tablist', { name: 'Admin sections' })).not.toBeInTheDocument()
   })
 })

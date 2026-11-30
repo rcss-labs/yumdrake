@@ -2,7 +2,6 @@ import type { ComponentType } from 'react'
 import type { Action } from '../../api/types'
 import { AuditSection } from './AuditSection'
 import { AWSAccountsSection } from './AWSAccountsSection'
-import { FreezesSection } from './FreezesSection'
 import { GitHubSection } from './GitHubSection'
 import { GroupsSection } from './GroupsSection'
 import { HealthPage } from '../health/HealthPage'
@@ -25,7 +24,6 @@ export const adminSections: readonly AdminSection[] = [
   { slug: 'users', label: 'Users', action: 'manage_access', component: UsersSection },
   { slug: 'groups', label: 'Groups and permissions', action: 'manage_access', component: GroupsSection },
   { slug: 'sso', label: 'Single sign-on', action: 'manage_access', component: SSOSection },
-  { slug: 'freezes', label: 'Freezes', action: 'manage_access', component: FreezesSection },
   { slug: 'aws', label: 'AWS accounts', action: 'manage_connections', component: AWSAccountsSection },
   { slug: 'github', label: 'GitHub', action: 'manage_connections', component: GitHubSection },
   { slug: 'sources', label: 'Git sources', action: 'manage_connections', component: SourcesSection },
