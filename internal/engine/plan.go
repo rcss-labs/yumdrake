@@ -73,6 +73,11 @@ func Build(job spec.Job, inv spec.Inventory, envName string, sel Selection) (Bui
 			continue
 		}
 		choice := sel[groupID]
+		needsVersion := job.GroupNeedsVersion(groupID)
+		if !needsVersion && choice.Version != "" {
+			add("group %q takes no version: none of its steps deploys a version", groupID)
+			continue
+		}
 		for _, name := range sortedKeys(choice.Services) {
 			if !slices.Contains(group.Services, name) {
 				add("service %q is not in group %q", name, groupID)
@@ -91,7 +96,11 @@ func Build(job spec.Job, inv spec.Inventory, envName string, sel Selection) (Bui
 			if version == "" {
 				version = choice.Version
 			}
-			if version == "" {
+			if !needsVersion && version != "" {
+				add("group %q takes no version: none of its steps deploys a version", groupID)
+				break
+			}
+			if needsVersion && version == "" {
 				add("service %q has no version: set one for the service or for group %q", name, groupID)
 				continue
 			}

@@ -270,3 +270,99 @@ func TestBuildLockResourcesAreUnique(t *testing.T) {
 		t.Errorf("resources = %v, want each shared resource once: %v", built.Resources, want)
 	}
 }
+
+// mixedFixture adds a version-less group "ops" (restart, then verify) to the
+// deploy job of fixture.
+func mixedFixture() (spec.Job, spec.Inventory) {
+	job, inv := fixture()
+	for _, name := range []string{"o1", "o2"} {
+		inv.Services[name] = spec.Service{Name: name, Environments: map[string]spec.ServiceEnv{
+			"staging": {ECSService: ecsARN(name + "-staging")},
+		}}
+	}
+	job.Groups = append(job.Groups, spec.Group{ID: "ops", Services: []string{"o1", "o2"}})
+	job.Steps = append(job.Steps,
+		spec.Step{Name: "restart-ops", Use: "ecs-restart", Group: "ops"},
+		spec.Step{Name: "check-ops", Use: "verify", Group: "ops", Needs: []spec.Need{{Step: "restart-ops", Scope: "service"}}},
+	)
+	return job, inv
+}
+
+func TestBuildVersionlessGroupHasLegsWithoutVersion(t *testing.T) {
+	job, inv := mixedFixture()
+	built, problems := Build(job, inv, "staging", Selection{"ops": {Services: map[string]string{"o1": "", "o2": ""}}})
+	if len(problems) != 0 {
+		t.Fatalf("unexpected problems: %v", problems)
+	}
+	if len(built.Steps) != 2 || len(built.Legs) != 1+4 {
+		t.Fatalf("steps = %d, legs = %d, want 2 steps and 1 resolve + 4 step legs", len(built.Steps), len(built.Legs))
+	}
+	for _, leg := range built.Legs[1:] {
+		if leg.Version != "" || leg.Kind != "step" {
+			t.Errorf("leg = %+v, want a step leg without a version", leg)
+		}
+	}
+	if !slices.Contains(built.Resources, ecsARN("o1-staging")) {
+		t.Errorf("resources = %v, want the ECS service locked", built.Resources)
+	}
+}
+
+func TestBuildMixedJobRequiresVersionOnlyForDeployGroup(t *testing.T) {
+	job, inv := mixedFixture()
+	sel := Selection{
+		"workers": {Version: "2.0.0", Services: map[string]string{"w1": ""}},
+		"ops":     {Services: map[string]string{"o1": ""}},
+	}
+	built, problems := Build(job, inv, "staging", sel)
+	if len(problems) != 0 {
+		t.Fatalf("unexpected problems: %v", problems)
+	}
+	versions := map[string]string{}
+	for _, leg := range built.Legs[1:] {
+		versions[leg.Service] = leg.Version
+	}
+	if versions["w1"] != "2.0.0" || versions["o1"] != "" {
+		t.Errorf("versions = %v", versions)
+	}
+
+	sel["workers"] = GroupSelection{Services: map[string]string{"w1": ""}}
+	if _, problems := Build(job, inv, "staging", sel); !strings.Contains(problemMessages(problems), `service "w1" has no version`) {
+		t.Errorf("problems = %v, want the deploy group to still need a version", problems)
+	}
+}
+
+func TestBuildGroupWithCopyConfigAndRestartStillNeedsVersion(t *testing.T) {
+	job, inv := fixture()
+	job.Steps = append(job.Steps, spec.Step{Name: "restart-api", Use: "ecs-restart", Group: "api"})
+	_, problems := Build(job, inv, "staging", Selection{"api": {Services: map[string]string{"a1": ""}}})
+	if !strings.Contains(problemMessages(problems), `service "a1" has no version`) {
+		t.Errorf("problems = %v", problems)
+	}
+}
+
+func TestBuildRejectsVersionForVersionlessGroup(t *testing.T) {
+	job, inv := mixedFixture()
+	for name, sel := range map[string]Selection{
+		"group version":   {"ops": {Version: "1.0.0", Services: map[string]string{"o1": ""}}},
+		"service version": {"ops": {Services: map[string]string{"o1": "1.0.0"}}},
+	} {
+		_, problems := Build(job, inv, "staging", sel)
+		want := `group "ops" takes no version: none of its steps deploys a version`
+		if !strings.Contains(problemMessages(problems), want) {
+			t.Errorf("%s: problems = %v, want %q", name, problems, want)
+		}
+	}
+}
+
+func TestBuildRerunSelectionWithEmptyVersions(t *testing.T) {
+	job, inv := mixedFixture()
+	// A re-run feeds back the versions of the failed legs: "" for every service of a version-less group.
+	sel := Selection{"ops": {Services: map[string]string{"o2": ""}}}
+	built, problems := Build(job, inv, "staging", sel)
+	if len(problems) != 0 {
+		t.Fatalf("unexpected problems: %v", problems)
+	}
+	if len(built.Legs) != 1+2 {
+		t.Errorf("legs = %d, want a resolve leg and one leg per step of o2", len(built.Legs))
+	}
+}

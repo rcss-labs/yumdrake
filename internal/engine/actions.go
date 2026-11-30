@@ -121,7 +121,7 @@ func (e *Engine) create(ctx context.Context, p auth.Principal, jobSourceID int64
 func (e *Engine) checkAccountsConnected(ctx context.Context, environment spec.Environment, legs []store.Leg, inventory spec.Inventory) error {
 	needed := map[string]string{environment.AWSAccount: "the environment's account"}
 	for _, leg := range legs {
-		if leg.Kind != "step" {
+		if leg.Kind != "step" || leg.Version == "" { // a version-less leg never reads ECR
 			continue
 		}
 		uri := inventory.Services[leg.Service].Environments[environment.Name].ECRRepository

@@ -238,9 +238,11 @@ func (r *revalidation) service(ctx context.Context, s manifest.Service) {
 		// A restore puts the service on a task definition that exists already:
 		// that is what must still be usable, not an image found by digest.
 		r.targetTaskDefinition(ctx, s, region)
-	} else {
+	} else if s.ImageDigest != "" {
 		r.image(ctx, s, &region)
 	}
+	// Otherwise nothing deploys an image (a restart, a check, a shutdown or a
+	// resume): the task definition check above is all there is to re-check.
 	for _, item := range s.Config {
 		r.destination(ctx, s, item, region)
 		r.storedCopy(ctx, name, item.Name, "new", item.ArtifactKey, item.SHA256)

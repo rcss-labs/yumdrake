@@ -584,6 +584,34 @@ func TestRevalidateChecksTheTargetTaskDefinitionOfARestore(t *testing.T) {
 	})
 }
 
+// versionlessHarness is a run planned for a restart: the service has neither
+// an image digest nor config, only the task definition it ran at planning.
+func versionlessHarness() *harness {
+	h := newHarness()
+	svc := &h.manifest.Services[0]
+	svc.Version, svc.ImageDigest, svc.ECRRepository, svc.Config = "", "", "", nil
+	h.manifest.ID = manifest.Identity(h.manifest)
+	return h
+}
+
+func TestRevalidateOfAVersionlessServiceSkipsTheImage(t *testing.T) {
+	t.Run("unchanged passes without DescribeImages", func(t *testing.T) {
+		h := versionlessHarness()
+		out := h.run(t)
+		if out.State != "succeeded" {
+			t.Fatalf("outcome = %q %q: %s\nlog:\n%s", out.State, out.FailureShort, out.FailureDetail, h.env.text())
+		}
+		if contains(h.aws.calls, "ecr:DescribeImages") {
+			t.Errorf("DescribeImages was called for a service with no image; calls = %v", h.aws.calls)
+		}
+	})
+	t.Run("a redeploy since planning is still drift", func(t *testing.T) {
+		h := versionlessHarness()
+		h.aws.taskDef = webTaskDef6
+		h.wantDrift(t, h.run(t), "web", webTaskDef, webTaskDef6)
+	})
+}
+
 func contains(list []string, want string) bool {
 	for _, item := range list {
 		if item == want {

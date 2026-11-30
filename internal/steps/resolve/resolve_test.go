@@ -1102,3 +1102,81 @@ func TestFreezeOfTheEnvironmentIsAFailedPreflightCheck(t *testing.T) {
 		}
 	})
 }
+
+// --- version-less groups ----------------------------------------------------
+
+// withJob gives the claimed run the job snapshot a real run carries: group
+// "all" deploys a version, group "ops" only restarts and verifies.
+func withJob(t *testing.T, task queue.Claimed) queue.Claimed {
+	t.Helper()
+	job := spec.Job{
+		ID:     testJobID,
+		Groups: []spec.Group{{ID: "all", Services: []string{"web", "api"}}, {ID: "ops", Services: []string{"web", "api"}}},
+		Steps: []spec.Step{
+			{Name: "config", Use: "copy-config", Group: "all"},
+			{Name: "roll", Use: "ecs-deploy", Group: "all"},
+			{Name: "restart", Use: "ecs-restart", Group: "ops"},
+			{Name: "check", Use: "verify", Group: "ops"},
+		},
+	}
+	task.Run.JobSnapshot = mustJSON(t, job)
+	return task
+}
+
+func TestVersionlessServiceResolvesWithoutImageOrConfig(t *testing.T) {
+	h := newHarness()
+	githubAsked := 0
+	h.deps.GitHub = func(context.Context, string) (resolve.Source, error) { githubAsked++; return h.gh, nil }
+	sel := engine.Selection{"ops": {Services: map[string]string{"web": ""}}}
+	out, m := h.run(t, withJob(t, claimed(t, "prod", sel)))
+	if out.State != "succeeded" {
+		t.Fatalf("State = %q (%s: %s), want succeeded", out.State, out.FailureShort, out.FailureDetail)
+	}
+	web := serviceOf(t, m, "web")
+	if web.Version != "" || web.ImageDigest != "" || len(web.Config) != 0 || web.ECSService != webARN || web.PreviousTaskDefinition != webTaskDef {
+		t.Errorf("web = %+v, want the service with no version, digest or config", web)
+	}
+	for _, call := range []string{"ecr:DescribeImages", "s3:GetObject"} {
+		if h.aws.callCount(call) != 0 {
+			t.Errorf("%s was called for a version-less service", call)
+		}
+	}
+	if githubAsked != 0 || len(h.gh.heads) != 0 || len(h.artifacts.items) != 0 {
+		t.Errorf("config sources were touched: github factory %d times, %d heads, %d artifacts", githubAsked, len(h.gh.heads), len(h.artifacts.items))
+	}
+	var names []string
+	for _, c := range m.Checks {
+		names = append(names, c.Name+"="+c.Status)
+	}
+	if got := strings.Join(names, ","); got != "service exists=passed" {
+		t.Errorf("checks = %s", got)
+	}
+}
+
+func TestSameServiceInDeployAndVersionlessGroupKeepsItsVersion(t *testing.T) {
+	h := newHarness()
+	sel := engine.Selection{
+		"all": {Version: "1.4.2", Services: map[string]string{"web": ""}},
+		"ops": {Services: map[string]string{"web": ""}},
+	}
+	out, m := h.run(t, withJob(t, claimed(t, "prod", sel)))
+	if out.State != "succeeded" {
+		t.Fatalf("State = %q (%s: %s)", out.State, out.FailureShort, out.FailureDetail)
+	}
+	if web := serviceOf(t, m, "web"); web.Version != "1.4.2" || web.ImageDigest != webDigest {
+		t.Errorf("web = %+v, want the deployed version", web)
+	}
+}
+
+// The identity of a plan that deploys a version must not change when
+// version-less groups exist: it is pinned to the value the code produced before.
+func TestVersionfulIdentityIsPinned(t *testing.T) {
+	h := newHarness()
+	_, withoutSnapshot := h.run(t, claimed(t, "prod", defaultSelection()))
+	_, withSnapshot := h.run(t, withJob(t, claimed(t, "prod", defaultSelection())))
+	// Produced by the code before version-less groups existed.
+	const want = "72fdbbd4134076e6b04a89cbc09478af277e0bac799720c672739b70883a812b"
+	if withoutSnapshot.ID != want || withSnapshot.ID != want {
+		t.Errorf("identity = %q (no snapshot), %q (with snapshot), want %q", withoutSnapshot.ID, withSnapshot.ID, want)
+	}
+}

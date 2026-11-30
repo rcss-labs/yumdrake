@@ -222,6 +222,10 @@ func VersionsSummary(run store.Run) string {
 		if label == "" {
 			label = group.ID
 		}
+		if chosen.Version == "" {
+			parts = append(parts, fmt.Sprintf("%s (%d)", label, len(chosen.Services)))
+			continue
+		}
 		parts = append(parts, fmt.Sprintf("%s %s (%d)", label, chosen.Version, len(chosen.Services)))
 	}
 	return strings.Join(parts, ", ")

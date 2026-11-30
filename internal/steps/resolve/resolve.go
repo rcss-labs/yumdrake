@@ -111,7 +111,10 @@ func New(d Deps) runner.Executor {
 // target is one service to resolve.
 type target struct {
 	name, group, version string
-	env                  spec.ServiceEnv
+	// versionless is set for a service that only version-less steps cover (restart,
+	// verify, shutdown, resume): there is no image to find and no config to read.
+	versionless bool
+	env         spec.ServiceEnv
 	// restore is set for a service of a restore run: what the run it
 	// restores recorded about it. Nil for a deploy.
 	restore *restoreOf
@@ -139,7 +142,14 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 			env.Log("error", fmt.Sprintf("Could not read inventory snapshot %d: %v", run.InventorySnapshotID, err))
 			return failed("could not read the inventory snapshot", err.Error())
 		}
-		targets, err = targetsOf(run.Selection, inv, run.Environment)
+		var job spec.Job
+		if len(run.JobSnapshot) > 0 {
+			if err = json.Unmarshal(run.JobSnapshot, &job); err != nil {
+				env.Log("error", "Could not read the run's job snapshot: "+err.Error())
+				return failed("could not read the run's job", err.Error())
+			}
+		}
+		targets, err = targetsOf(run.Selection, job, inv, run.Environment)
 		if err != nil {
 			env.Log("error", "Could not work out the services of the run: "+err.Error())
 			return failed("the run's selection does not match its inventory snapshot", err.Error())
@@ -234,8 +244,10 @@ func failed(short, detail string) queue.Outcome {
 
 // targetsOf lists the selected services, sorted by name, with the version
 // each gets (the service's override, else its group's) and its entry for the
-// environment in the inventory snapshot.
-func targetsOf(rawSelection []byte, inv spec.Inventory, environment string) ([]target, error) {
+// environment in the inventory snapshot. A service of a group that needs no
+// version (see spec.Job.GroupNeedsVersion) may have none; if the same service
+// also sits in a group that deploys a version, it keeps that version.
+func targetsOf(rawSelection []byte, job spec.Job, inv spec.Inventory, environment string) ([]target, error) {
 	var selection engine.Selection
 	if err := json.Unmarshal(rawSelection, &selection); err != nil {
 		return nil, fmt.Errorf("decode the selection: %w", err)
@@ -254,11 +266,16 @@ func targetsOf(rawSelection []byte, inv spec.Inventory, environment string) ([]t
 			if version == "" {
 				version = choice.Version
 			}
-			if version == "" {
+			versionless := version == "" && !job.GroupNeedsVersion(group)
+			if version == "" && !versionless {
 				return nil, fmt.Errorf("service %q has no version", name)
 			}
 			if prior, dup := chosen[name]; dup {
-				if prior.version != version {
+				switch {
+				case prior.versionless && !versionless:
+					prior.version, prior.versionless, prior.group = version, false, group
+					chosen[name] = prior
+				case !prior.versionless && !versionless && prior.version != version:
 					return nil, fmt.Errorf("service %q is selected in groups %q and %q with different versions", name, prior.group, group)
 				}
 				continue
@@ -267,7 +284,7 @@ func targetsOf(rawSelection []byte, inv spec.Inventory, environment string) ([]t
 			if !ok {
 				return nil, fmt.Errorf("service %q has no entry for environment %q in the inventory snapshot", name, environment)
 			}
-			chosen[name] = target{name: name, group: group, version: version, env: entry}
+			chosen[name] = target{name: name, group: group, version: version, versionless: versionless, env: entry}
 		}
 	}
 	if len(chosen) == 0 {
@@ -392,6 +409,10 @@ func (r *resolution) resolveService(ctx context.Context, t target) (result servi
 		return s.result()
 	}
 	s.checkService(ctx)
+	if t.versionless {
+		s.svc.ECRRepository = "" // nothing deploys an image, so the manifest names none
+		return s.result()
+	}
 	s.checkImage(ctx)
 	for _, f := range t.env.EnvFiles {
 		s.envFile(ctx, f)
