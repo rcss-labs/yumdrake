@@ -34,6 +34,10 @@
   text-decoration: none;
   line-height: 1.35;
 }
+.howto-toc > ol > li > a {
+  font-weight: 600;
+  color: var(--ink);
+}
 .howto-toc a:hover {
   color: var(--accent);
   text-decoration: underline;
