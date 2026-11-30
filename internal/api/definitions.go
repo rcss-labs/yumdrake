@@ -563,6 +563,14 @@ func (s *server) registerJob(w http.ResponseWriter, r *http.Request) {
 	})
 	switch {
 	case errors.Is(err, store.ErrDuplicate):
+		// Another registration got in between the check above and the insert. Either the same file or the
+		// same job id was taken; say which when the id's owner can be found.
+		if owner, lookupErr := store.GetJobSourceByJobID(r.Context(), s.Pool, jobID); lookupErr == nil &&
+			(owner.Repo != req.Repo || owner.Branch != req.Branch || owner.Path != req.Path) {
+			writeError(w, http.StatusConflict, codeConflict,
+				fmt.Sprintf("job id %q is already used by %s on branch %s at %s", jobID, owner.Repo, owner.Branch, owner.Path))
+			return
+		}
 		writeError(w, http.StatusConflict, codeConflict,
 			fmt.Sprintf("%s on branch %s at %s is already registered", req.Repo, req.Branch, req.Path))
 		return

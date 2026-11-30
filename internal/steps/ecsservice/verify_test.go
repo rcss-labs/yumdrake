@@ -179,7 +179,7 @@ func TestVerifyDoesNotNeedTheOperationsAndNeverEndsUnknownBecauseOfThem(t *testi
 }
 
 func TestVerifyThrottledReadsAreRetriedLikeServerErrors(t *testing.T) {
-	for _, code := range []string{"ThrottlingException", "Throttling", "RequestLimitExceeded", "TooManyRequestsException"} {
+	for _, code := range []string{"ThrottlingException", "Throttling", "RequestLimitExceeded", "TooManyRequestsException", "ThrottledException"} {
 		t.Run(code, func(t *testing.T) {
 			f := newFixture(t)
 			f.aws.failNext["ecs:DescribeServices"] = []error{refusal(400, code), refusal(400, code)}

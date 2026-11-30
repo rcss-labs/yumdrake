@@ -79,8 +79,6 @@ func (s *session) listJobs() ([]jobSummary, error) {
 	return out.Jobs, nil
 }
 
-// findJob resolves the job id from the YAML to the server's job. An unknown
-// id is an error that names the closest ids.
 // apiRef is how the API addresses the job in /api/v1/jobs/{id}: by its own id,
 // which cannot be mistaken for another job's row number; the row number only
 // for a job registered before ids were required.
@@ -91,6 +89,8 @@ func (j jobSummary) apiRef() string {
 	return strconv.FormatInt(j.ID, 10)
 }
 
+// findJob resolves the job id from the YAML to the server's job. An unknown
+// id is an error that names the closest ids.
 func (s *session) findJob(jobID string) (jobSummary, error) {
 	jobs, err := s.listJobs()
 	if err != nil {

@@ -34,6 +34,7 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/aws/retry"
 	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	aas "github.com/aws/aws-sdk-go-v2/service/applicationautoscaling"
 	"github.com/aws/aws-sdk-go-v2/service/ecs"
@@ -425,13 +426,10 @@ func isRefusal(err error) bool {
 
 // isThrottle reports whether err is AWS asking the caller to slow down. ECS and
 // ELB answer that with HTTP 400, so on a read it must be retried, not taken as a
-// refusal.
+// refusal. The codes are the AWS SDK's own list of throttle codes.
 func isThrottle(err error) bool {
-	switch resolve.ErrorCode(err) {
-	case "ThrottlingException", "Throttling", "RequestLimitExceeded", "TooManyRequestsException":
-		return true
-	}
-	return false
+	_, throttled := retry.DefaultThrottleErrorCodes[resolve.ErrorCode(err)]
+	return throttled
 }
 
 // refused turns a failed attempt into an outcome; nil means it went through.
