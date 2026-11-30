@@ -167,6 +167,28 @@ func TestRestartTakeoverForcesAgainWhenNoDeploymentFollowedTheIntent(t *testing.
 	}
 }
 
+func TestRestartTakeoverDoesNotAdoptTheDeploymentThatExistedBeforeTheIntent(t *testing.T) {
+	f := newFixture(t)
+	intended := t0.Add(-30 * time.Second)
+	f.presetOp("force-new-deployment", "force-new-deployment:5001", "intended", intended)
+	f.env.PresetOps[0].Intent = []byte(`{"cluster":"prod","service":"web","previous_deployment":"ecs-svc/old"}`)
+	f.env.Attempt = 2
+	// The earlier attempt crashed before UpdateService applied; the only deployment
+	// is the one that finished 30s before the intent, inside the clock-skew margin.
+	before := intended.Add(-30 * time.Second)
+	f.aws.svc.Deployments[0].CreatedAt = &before
+	out := f.run("ecs-restart")
+	f.want(out, "succeeded")
+	if f.aws.called("ecs:UpdateService") != 1 {
+		t.Errorf("the pre-existing deployment must not be adopted; calls = %v", f.aws.calls)
+	}
+	var res Result
+	_ = json.Unmarshal(out.Result, &res)
+	if res.Adopted || res.DeploymentID != "ecs-svc/new1" {
+		t.Errorf("result = %s, want the newly forced deployment", out.Result)
+	}
+}
+
 func TestRestartFailsAtTheTimeout(t *testing.T) {
 	f := newFixture(t)
 	f.timeout = time.Minute

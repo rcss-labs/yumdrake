@@ -48,7 +48,7 @@ func (l *leg) restart() queue.Outcome {
 			return l.end("succeeded", "", "")
 		}
 		var out *queue.Outcome
-		if st, out = l.forceDeployment(); out != nil {
+		if st, out = l.forceDeployment(primaryDeploymentID(svc)); out != nil {
 			return *out
 		}
 		if out := l.checkpoint(st); out != nil {
@@ -62,9 +62,9 @@ func (l *leg) restart() queue.Outcome {
 // forceDeployment makes the one change of the step and returns the deployment
 // it created. After an interrupted attempt it adopts the deployment created at
 // or after the intended time (less clock skew) instead of forcing a second one.
-func (l *leg) forceDeployment() (restartState, *queue.Outcome) {
+func (l *leg) forceDeployment(previousPrimary string) (restartState, *queue.Outcome) {
 	key := opForceNewDeployment + ":" + strconv.FormatInt(l.task.Leg.ID, 10)
-	intent := map[string]string{"cluster": l.ref.Cluster, "service": l.ref.Service}
+	intent := map[string]string{"cluster": l.ref.Cluster, "service": l.ref.Service, "previous_deployment": previousPrimary}
 	start := l.x.d.Clock.Now()
 
 	var created restartState
@@ -84,7 +84,7 @@ func (l *leg) forceDeployment() (restartState, *queue.Outcome) {
 	a := l.once(opForceNewDeployment, key, intent, call)
 	if errors.Is(a.err, runner.ErrAmbiguous) {
 		intended := l.opTime(opForceNewDeployment)
-		adopted, ok, err := l.deploymentSince(intended)
+		adopted, ok, err := l.deploymentSince(intended, l.previousDeployment())
 		if err != nil {
 			l.env.Log("error", fmt.Sprintf("An interrupted restart could not be checked (%s).", codeOf(err)))
 			return restartState{}, l.stopped("unknown", "could not check an interrupted restart", resolve.ErrorDetail("ecs:DescribeServices", err))
@@ -110,7 +110,7 @@ func (l *leg) forceDeployment() (restartState, *queue.Outcome) {
 	}
 	if created.DeploymentID == "" {
 		// The answer did not name the deployment: find the one created since the call.
-		found, ok, err := l.deploymentSince(start)
+		found, ok, err := l.deploymentSince(start, previousPrimary)
 		if err != nil || !ok {
 			l.env.Log("error", "The new deployment could not be identified.")
 			return restartState{}, l.stopped("unknown", "could not identify the new deployment", "")
@@ -121,16 +121,45 @@ func (l *leg) forceDeployment() (restartState, *queue.Outcome) {
 	return created, nil
 }
 
+// previousDeployment is the id of the PRIMARY deployment the first attempt saw
+// before it asked for a new one, from that attempt's recorded intent; empty when
+// the intent does not carry it.
+func (l *leg) previousDeployment() string {
+	for _, op := range l.ops {
+		if op.Name != opForceNewDeployment {
+			continue
+		}
+		var intent struct {
+			Previous string `json:"previous_deployment"`
+		}
+		_ = json.Unmarshal(op.Intent, &intent)
+		return intent.Previous
+	}
+	return ""
+}
+
+// primaryDeploymentID is the id of the service's PRIMARY deployment, "" if none.
+func primaryDeploymentID(svc ecstypes.Service) string {
+	for _, d := range svc.Deployments {
+		if aws.ToString(d.Status) == "PRIMARY" {
+			return aws.ToString(d.Id)
+		}
+	}
+	return ""
+}
+
 // deploymentSince returns the newest deployment created at or after t less the
-// clock skew between the database and ECS.
-func (l *leg) deploymentSince(t time.Time) (restartState, bool, error) {
+// clock skew between the database and ECS. The deployment named exclude (the one
+// that existed before the change was asked for) is never returned: this leg did
+// not create it.
+func (l *leg) deploymentSince(t time.Time, exclude string) (restartState, bool, error) {
 	svc, err := l.describe(false)
 	if err != nil {
 		return restartState{}, false, err
 	}
 	var best ecstypes.Deployment
 	for _, d := range svc.Deployments {
-		if d.CreatedAt == nil || (!t.IsZero() && d.CreatedAt.Before(t.Add(-clockSkew))) {
+		if d.CreatedAt == nil || (exclude != "" && aws.ToString(d.Id) == exclude) || (!t.IsZero() && d.CreatedAt.Before(t.Add(-clockSkew))) {
 			continue
 		}
 		if best.CreatedAt == nil || d.CreatedAt.After(*best.CreatedAt) {
