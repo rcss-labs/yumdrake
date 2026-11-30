@@ -58,6 +58,37 @@ func TestResumeFallsBackToTheStepsCountWhenNothingWasRecorded(t *testing.T) {
 	}
 }
 
+func TestResumeWarnsWhenAutoScalingIsPausedAndNothingRecordedItsSettings(t *testing.T) {
+	const want = "auto scaling is paused and nothing recorded its settings; set it by hand"
+	tests := []struct {
+		name     string
+		tag      string
+		wantWarn bool
+	}{
+		{"no tag", "", true},
+		{"tag without scaling", "count=3/run=900", true},
+		{"tag with scaling", "count=3/min=2/max=10/suspended=000/run=900", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.step.Count = 3
+			f.shutDown(tc.tag, true) // the live target is min 0, all suspended
+			out := f.run("ecs-resume")
+			f.want(out, "succeeded")
+			warned := false
+			for _, l := range f.env.Lines() {
+				if l.Level == "warn" && strings.Contains(l.Text, want) {
+					warned = true
+				}
+			}
+			if warned != tc.wantWarn {
+				t.Errorf("warned = %v, want %v\n%s", warned, tc.wantWarn, f.log())
+			}
+		})
+	}
+}
+
 func TestResumeWithNoRecordNoCountAndNothingRunningFails(t *testing.T) {
 	f := newFixture(t)
 	f.shutDown("", false)

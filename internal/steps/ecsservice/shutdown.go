@@ -33,15 +33,23 @@ func PlanShutdown(desired int32, scaling *resumestate.Scaling, saved *resumestat
 		return nil
 	}
 	r := resumestate.Record{Count: desired, RunID: runID}
+	fromSaved := false
 	if desired == 0 {
-		r.Count = saved.Count
+		r.Count, fromSaved = saved.Count, true
 	}
 	if scaling != nil {
 		live := *scaling
-		if live.IsShutDown() && saved != nil && saved.Scaling != nil {
-			live = *saved.Scaling
+		switch {
+		case !live.IsShutDown():
+			r.Scaling = &live
+		case saved != nil && saved.Scaling != nil:
+			r.Scaling, fromSaved = saved.Scaling, true
 		}
-		r.Scaling = &live
+		// A scaling that already looks shut down with no recorded settings is not
+		// recorded: restoring it later would leave auto scaling off for good.
+	}
+	if fromSaved {
+		r.RunID = saved.RunID // the run that really recorded the values
 	}
 	return &r
 }
@@ -72,6 +80,12 @@ func (l *leg) shutdown() queue.Outcome {
 			return l.end("failed", "could not read the service's auto scaling: "+codeOf(err), resolve.ErrorDetail("application-autoscaling:DescribeScalableTargets", err))
 		}
 		plan = shutdownPlan{Record: PlanShutdown(svc.DesiredCount, scaling, saved, l.task.Run.ID)}
+		switch {
+		case plan.Record == nil && scaling != nil && !scaling.IsShutDown():
+			l.env.Log("warn", "auto scaling is still active for this service and may start tasks again; it was not changed because nothing recorded its settings")
+		case plan.Record != nil && plan.Record.Scaling == nil && scaling != nil && scaling.IsShutDown():
+			l.env.Log("warn", "auto scaling already looks shut down and nothing recorded its settings, so only the task count is recorded; set the scaling by hand after the resume")
+		}
 		if out := l.checkpoint(plan); out != nil {
 			return *out
 		}

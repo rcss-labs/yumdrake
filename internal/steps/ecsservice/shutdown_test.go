@@ -73,8 +73,8 @@ func TestShutdownOfAHalfShutDownServiceKeepsWhatTheTagRecorded(t *testing.T) {
 	f.aws.withScalableTarget(allSuspended)
 	f.aws.tags[resumestate.ResumeTagKey] = "count=3/min=2/max=10/suspended=000/run=900"
 	f.want(f.run("ecs-shutdown"), "succeeded")
-	if got := f.aws.tag(); got != "count=3/min=2/max=10/suspended=000/run=1042" {
-		t.Errorf("tag = %q: the count and scaling the earlier shutdown recorded must survive", got)
+	if got := f.aws.tag(); got != "count=3/min=2/max=10/suspended=000/run=900" {
+		t.Errorf("tag = %q: the count, scaling and run id the earlier shutdown recorded must survive", got)
 	}
 	if f.aws.called("aas:RegisterScalableTarget") != 0 || f.aws.called("ecs:UpdateService") != 0 {
 		t.Errorf("the service was already shut down, but %v", f.aws.calls)
@@ -87,8 +87,71 @@ func TestShutdownTakesCountFromLiveStateWhenOnlyScalingIsAlreadyLowered(t *testi
 	f.aws.withScalableTarget(allSuspended)
 	f.aws.tags[resumestate.ResumeTagKey] = "count=3/min=2/max=10/suspended=000/run=900"
 	f.want(f.run("ecs-shutdown"), "succeeded")
-	if got := f.aws.tag(); got != "count=2/min=2/max=10/suspended=000/run=1042" {
-		t.Errorf("tag = %q: the live count (2) and the recorded scaling are what a resume needs", got)
+	if got := f.aws.tag(); got != "count=2/min=2/max=10/suspended=000/run=900" {
+		t.Errorf("tag = %q: the live count (2) and the recorded scaling are what a resume needs, and the run that recorded the scaling stays", got)
+	}
+}
+
+func TestShutdownKeepsTheRunIdOfTheTagItTakesAnythingFrom(t *testing.T) {
+	f := newFixture(t)
+	f.aws.svc.DesiredCount, f.aws.svc.RunningCount = 0, 0
+	f.aws.tags[resumestate.ResumeTagKey] = "count=3/run=900"
+	f.want(f.run("ecs-shutdown"), "succeeded")
+	if got := f.aws.tag(); got != "count=3/run=900" {
+		t.Errorf("tag = %q: a second shutdown must not claim the record for itself", got)
+	}
+}
+
+func TestShutdownOfAServiceAtZeroWithoutATagWarnsThatActiveAutoScalingWasLeftAlone(t *testing.T) {
+	tests := []struct {
+		name     string
+		scaling  *resumestate.Scaling
+		wantWarn bool
+	}{
+		{"min above zero", &resumestate.Scaling{Min: 2, Max: 10}, true},
+		{"min zero but not suspended", &resumestate.Scaling{Min: 0, Max: 10, SuspendedScaleIn: true, SuspendedScaleOut: true}, true},
+		{"already lowered", &allSuspended, false},
+		{"no scalable target", nil, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.aws.svc.DesiredCount, f.aws.svc.RunningCount = 0, 0
+			if tc.scaling != nil {
+				f.aws.withScalableTarget(*tc.scaling)
+			}
+			f.want(f.run("ecs-shutdown"), "succeeded")
+			warned := false
+			for _, l := range f.env.Lines() {
+				if l.Level == "warn" && strings.Contains(l.Text, "auto scaling is still active for this service and may start tasks again") {
+					warned = true
+				}
+			}
+			if warned != tc.wantWarn {
+				t.Errorf("warned = %v, want %v\n%s", warned, tc.wantWarn, f.log())
+			}
+		})
+	}
+}
+
+func TestShutdownWithoutATagDoesNotRecordScalingThatAlreadyLooksShutDown(t *testing.T) {
+	f := newFixture(t) // desired 2
+	f.aws.withScalableTarget(allSuspended)
+	f.want(f.run("ecs-shutdown"), "succeeded")
+	if got := f.aws.tag(); got != "count=2/run=1042" {
+		t.Errorf("tag = %q, want the count only", got)
+	}
+	if f.aws.called("aas:RegisterScalableTarget") != 0 {
+		t.Errorf("the scalable target must be left alone: %v", f.aws.calls)
+	}
+	warned := false
+	for _, l := range f.env.Lines() {
+		if l.Level == "warn" && strings.Contains(l.Text, "auto scaling already looks shut down and nothing recorded its settings") {
+			warned = true
+		}
+	}
+	if !warned {
+		t.Errorf("no warning:\n%s", f.log())
 	}
 }
 

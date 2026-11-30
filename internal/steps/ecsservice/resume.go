@@ -62,6 +62,9 @@ func (l *leg) resume() queue.Outcome {
 	}
 	l.res.Count = count
 
+	if (saved == nil || saved.Scaling == nil) && scaling != nil && scaling.IsShutDown() {
+		l.env.Log("warn", "auto scaling is paused and nothing recorded its settings; set it by hand")
+	}
 	if saved != nil && saved.Scaling != nil {
 		if scaling == nil {
 			l.env.Log("warn", "The service has no scalable target any more; the recorded scaling is not put back.")
