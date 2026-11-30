@@ -72,8 +72,10 @@ func TestFlociPublishThenRestoreTheSite(t *testing.T) {
 		t.Fatal(err)
 	}
 	deps := Deps{
-		AWS:          func(_ context.Context, _, region, _ string) (aws.Config, error) { return site.AWSConfig(region), nil },
-		S3:           func(cfg aws.Config) workspace.S3 { return s3.NewFromConfig(cfg, func(o *s3.Options) { o.UsePathStyle = true }) },
+		AWS: func(_ context.Context, _, region, _ string) (aws.Config, error) { return site.AWSConfig(region), nil },
+		S3: func(cfg aws.Config) workspace.S3 {
+			return s3.NewFromConfig(cfg, func(o *s3.Options) { o.UsePathStyle = true })
+		},
 		BucketRegion: func(context.Context, string) string { return "us-east-1" },
 		Workspace:    WorkspaceDeps{Client: clientOf(own), Bucket: wsBkt, Prefix: "yd/"},
 		Artifacts:    artifacts.NewS3(clientOf(own), artBkt, ""),
