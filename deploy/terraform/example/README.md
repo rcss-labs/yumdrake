@@ -40,6 +40,11 @@ default are required.
   users.
 - An ECS cluster on Fargate with an orchestrator service behind an internal HTTPS
   load balancer, and a runner service that scales on the `QueueDepth` metric.
+  The runner's root file system is read-only; its one writable path is `/tmp`, a
+  task volume on ephemeral storage (`runner_ephemeral_storage_gib`, 21 to 200 GiB,
+  by default `runner_concurrency` x 6 GiB + 1: per publish at once, the 2 GiB
+  workspace unpack limit plus the 4 GiB archive cap). `s3-publish` unpacks the
+  folder there (`YUMDRAKE_TEMP_DIR=/tmp`).
 - CloudWatch log groups and five alarms to an SNS topic you provide.
 
 ## What it assumes already exists

@@ -171,6 +171,17 @@ variable "runner_memory" {
   default     = 1024
 }
 
+variable "runner_ephemeral_storage_gib" {
+  description = "Ephemeral storage in GiB of each runner task (21 to 200), mounted at /tmp for s3-publish, which unpacks the folder it publishes there and builds the archive of the previous state. Each publish running at once needs the workspace unpack limit (YUMDRAKE_WORKSPACE_MAX_UNPACKED_BYTES, 2 GiB) plus the archive cap (4 GiB with the S3 artifact store), so with null the size is runner_concurrency x 6 GiB + 1, between 21 and 200. Set it lower when you lower the limits, or lower runner_concurrency if 200 GiB is not enough."
+  type        = number
+  default     = null
+
+  validation {
+    condition     = var.runner_ephemeral_storage_gib == null ? true : (var.runner_ephemeral_storage_gib >= 21 && var.runner_ephemeral_storage_gib <= 200)
+    error_message = "runner_ephemeral_storage_gib must be between 21 and 200, or null."
+  }
+}
+
 variable "runner_concurrency" {
   description = "Legs one runner executes at once (YUMDRAKE_RUNNER_CONCURRENCY)."
   type        = number
