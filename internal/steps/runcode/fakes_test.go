@@ -66,12 +66,17 @@ func (c *fakeClock) Sleep(ctx context.Context, d time.Duration) error {
 type object struct {
 	data []byte
 	kms  bool
+	mod  int // when it was written: later writes have higher numbers
 }
 
 type memStore struct {
 	mu      sync.Mutex
 	objects map[string]object
 	copies  int
+	writes  int
+	deleted []string
+	// onCopy, when set, runs before every CopyObject, with the source key.
+	onCopy func(m *memStore, fromKey string)
 }
 
 func newMemStore() *memStore { return &memStore{objects: map[string]object{}} }
@@ -79,7 +84,8 @@ func newMemStore() *memStore { return &memStore{objects: map[string]object{}} }
 func (m *memStore) set(key string, data []byte) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.objects[key] = object{data: data}
+	m.writes++
+	m.objects[key] = object{data: data, mod: m.writes}
 }
 
 func (m *memStore) get(key string) ([]byte, bool) {
@@ -116,7 +122,10 @@ func (m *memStore) HeadObject(_ context.Context, in *s3.HeadObjectInput, _ ...fu
 	if !ok {
 		return nil, &s3types.NotFound{}
 	}
-	out := &s3.HeadObjectOutput{ContentLength: aws.Int64(int64(len(o.data))), ETag: aws.String(etagOf(o.data))}
+	out := &s3.HeadObjectOutput{
+		ContentLength: aws.Int64(int64(len(o.data))), ETag: aws.String(etagOf(o.data)),
+		LastModified: aws.Time(time.Unix(1_700_000_000+int64(o.mod), 0)),
+	}
 	if o.kms {
 		out.ServerSideEncryption = s3types.ServerSideEncryptionAwsKms
 	}
@@ -140,17 +149,30 @@ func (m *memStore) ListObjectsV2(_ context.Context, in *s3.ListObjectsV2Input, _
 	return out, nil
 }
 
-func (m *memStore) DeleteObjects(context.Context, *s3.DeleteObjectsInput, ...func(*s3.Options)) (*s3.DeleteObjectsOutput, error) {
+func (m *memStore) DeleteObjects(_ context.Context, in *s3.DeleteObjectsInput, _ ...func(*s3.Options)) (*s3.DeleteObjectsOutput, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, id := range in.Delete.Objects {
+		delete(m.objects, aws.ToString(id.Key))
+		m.deleted = append(m.deleted, aws.ToString(id.Key))
+	}
 	return &s3.DeleteObjectsOutput{}, nil
 }
 
 func (m *memStore) CopyObject(_ context.Context, in *s3.CopyObjectInput, _ ...func(*s3.Options)) (*s3.CopyObjectOutput, error) {
 	source := aws.ToString(in.CopySource)
 	_, key, _ := strings.Cut(source, "/")
+	key, _, _ = strings.Cut(key, "?versionId=")
 	key, _ = url.PathUnescape(key)
+	if m.onCopy != nil {
+		m.onCopy(m, key)
+	}
 	data, ok := m.get(key)
 	if !ok {
 		return nil, &s3types.NoSuchKey{}
+	}
+	if match := aws.ToString(in.CopySourceIfMatch); match != "" && match != etagOf(data) {
+		return nil, refusal(412, "PreconditionFailed")
 	}
 	m.mu.Lock()
 	m.copies++
@@ -519,6 +541,8 @@ type harness struct {
 	runID   int64
 	tamper  func(code string) string
 	region  string
+	// produceFiles makes the finished task put files, not folders.
+	produceFiles bool
 }
 
 func newHarness(t *testing.T, modify ...func(*harness)) *harness {
@@ -548,9 +572,14 @@ func (h *harness) ws() *workspace.Workspace {
 	return workspace.New(h.store, "yd-ws", "yd/", h.runID, "web", workspace.Limits{})
 }
 
-// produce is what a finished task did: the kept paths are in the workspace.
+// produce is what a finished task did: the kept paths are in the workspace,
+// as folders unless produceFiles says files.
 func (h *harness) produce() {
 	for _, keep := range h.step.Keep {
+		if h.produceFiles {
+			h.store.set(h.ws().FileKey(keep), []byte("contents of "+keep))
+			continue
+		}
 		h.store.set(h.ws().FolderKey(keep), []byte("archive of "+keep))
 	}
 }

@@ -165,6 +165,8 @@ type state struct {
 	Spot int `json:"spot"`
 	// Started is when the step first started; its timeout counts from then.
 	Started time.Time `json:"started,omitempty"`
+	// Marks is what each kept path held before the current task started.
+	Marks map[string]keepMark `json:"marks,omitempty"`
 	// LogEvents is how many log events were copied, so a takeover does not copy them again.
 	LogEvents int `json:"log_events,omitempty"`
 }
@@ -345,6 +347,9 @@ func (l *leg) run() queue.Outcome {
 			continue
 		}
 		// The code exited 0.
+		if out := l.settleKept(); out != nil {
+			return *out
+		}
 		if out := l.confirmKept(); out != nil {
 			return *out
 		}

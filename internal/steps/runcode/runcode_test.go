@@ -1,6 +1,7 @@
 package runcode
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/runner/runnertest"
 	"github.com/rcss-labs/yumdrake/internal/store"
+	"github.com/rcss-labs/yumdrake/internal/workspace"
 )
 
 func exited(code int32) script {
@@ -499,6 +501,54 @@ func TestAKeptEntryMissingAfterExitZeroFails(t *testing.T) {
 	}
 }
 
+func TestAKeptPathHoldsWhatTheTaskWroteNotAStaleEntryOfTheOtherKind(t *testing.T) {
+	keepOut := func(h *harness) { h.step.Keep = []string{"out"} }
+	ctx := context.Background()
+	t.Run("a file entry of an earlier step, kept now as a folder", func(t *testing.T) {
+		h := newHarness(t, keepOut)
+		h.seedFile("out", "stale file")
+		wantState(t, h.execute(), "succeeded")
+		if _, stale := h.store.get(h.ws().FileKey("out")); stale {
+			t.Error("the stale file entry is still in the workspace")
+		}
+		entry, err := h.ws().Stat(ctx, "out")
+		if err != nil || entry.Kind != workspace.Folder {
+			t.Errorf("readers see %+v, %v; want the folder", entry, err)
+		}
+	})
+	t.Run("a folder entry of an earlier step, kept now as a file", func(t *testing.T) {
+		h := newHarness(t, keepOut)
+		h.produceFiles = true
+		h.store.set(h.ws().FolderKey("out"), []byte("stale archive"))
+		wantState(t, h.execute(), "succeeded")
+		if _, stale := h.store.get(h.ws().FolderKey("out")); stale {
+			t.Error("the stale folder entry is still in the workspace")
+		}
+		if entry, err := h.ws().Stat(ctx, "out"); err != nil || entry.Kind != workspace.File {
+			t.Errorf("readers see %+v, %v; want the file", entry, err)
+		}
+	})
+	t.Run("an entry the task did not write is missing, however old", func(t *testing.T) {
+		h := newHarness(t, keepOut)
+		h.seedFile("out", "stale file")
+		h.ecs.scripts = []script{{exit: exitOf(0), stopCode: ecstypes.TaskStopCodeEssentialContainerExited}}
+		out := h.execute()
+		wantState(t, out, "failed")
+		if out.FailureShort != "the code finished but did not produce out" {
+			t.Errorf("failure = %q", out.FailureShort)
+		}
+	})
+	t.Run("the same bytes written again still count as written", func(t *testing.T) {
+		h := newHarness(t, keepOut)
+		h.store.set(h.ws().FolderKey("out"), []byte("archive of out"))
+		h.seedFile("out", "stale file")
+		wantState(t, h.execute(), "succeeded")
+		if _, stale := h.store.get(h.ws().FileKey("out")); stale {
+			t.Error("the stale file entry is still in the workspace")
+		}
+	})
+}
+
 func TestNoPresignedLinkReachesTheLogOrAnOutcome(t *testing.T) {
 	check := func(t *testing.T, h *harness, out queue.Outcome) {
 		t.Helper()
@@ -654,6 +704,28 @@ func TestCacheStoresOnSuccessAndAnIdenticalBuildReusesIt(t *testing.T) {
 	}
 	if _, ok := h.store.get("yd/runs/6/web/dirs/dist.tgz"); !ok {
 		t.Error("the cached entry was not copied into the workspace")
+	}
+}
+
+func TestARestoredOutputReplacesAStaleEntryOfTheOtherKind(t *testing.T) {
+	h := newHarness(t, cacheOn())
+	h.seedFile("src/a.txt", "A")
+	wantState(t, h.execute(), "succeeded")
+
+	second := newHarness(t, cacheOn())
+	second.store = h.store
+	second.runID = 6
+	second.seedFile("src/a.txt", "A")
+	second.seedFile("dist", "stale file of an earlier step")
+	wantState(t, second.executeAs(6), "succeeded")
+	if len(second.ecs.runCalls) != 0 {
+		t.Fatal("the cache was not used")
+	}
+	if _, stale := h.store.get("yd/runs/6/web/files/dist"); stale {
+		t.Error("the stale file entry survived the restore")
+	}
+	if entry, err := second.ws().Stat(context.Background(), "dist"); err != nil || entry.Kind != workspace.Folder {
+		t.Errorf("readers see %+v, %v; want the restored folder", entry, err)
 	}
 }
 

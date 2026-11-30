@@ -144,7 +144,12 @@ func (l *leg) startOrAdopt(spot int, inputs []input, vars []Var) (string, *queue
 	if out != nil {
 		return "", out
 	}
-	if out := l.checkpoint(); out != nil { // the start time must outlive this attempt before a task exists
+	// What the kept paths hold now and the start time must outlive this attempt
+	// before a task exists.
+	if out := l.markKeeps(); out != nil {
+		return "", out
+	}
+	if out := l.checkpoint(); out != nil {
 		return "", out
 	}
 	cfg := l.x.d.Config

@@ -184,6 +184,14 @@ func (c *cacheRun) restore() (bool, *queue.Outcome) {
 			l.env.Log("warn", "The cached output could not be copied ("+codeOf(err)+"); the code runs.")
 			return false, nil
 		}
+		kind := workspace.File
+		if entry.Kind == string(workspace.Folder) {
+			kind = workspace.Folder
+		}
+		if out := l.dropOtherKind(entry.Path, kind); out != nil {
+			l.env.Log("warn", "The cached output could not replace what the workspace held; the code runs.")
+			return false, nil
+		}
 	}
 	if out := l.confirmKept(); out != nil {
 		l.env.Log("warn", "The cached output is incomplete; the code runs.")

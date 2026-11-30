@@ -19,6 +19,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -122,28 +123,61 @@ type Entry struct {
 	Path string
 	Kind Kind
 	Size int64 // the stored size: a folder's is its archive's
+	// ETag, VersionID and LastModified identify the stored object. Stat and
+	// StatKind fill them (ETag as S3 gives it, quotes included; VersionID only
+	// on a versioned bucket); List does not.
+	ETag         string
+	VersionID    string
+	LastModified time.Time
 }
 
 // Stat finds an entry by path: a file entry first, then a folder entry. A path
 // no step wrote gives *ErrNotWritten.
 func (w *Workspace) Stat(ctx context.Context, entry string) (Entry, error) {
+	for _, kind := range []Kind{File, Folder} {
+		found, err := w.StatKind(ctx, entry, kind)
+		var missing *ErrNotWritten
+		if errors.As(err, &missing) {
+			continue
+		}
+		return found, err
+	}
+	return Entry{}, &ErrNotWritten{Path: entry}
+}
+
+// StatKind looks at one kind of entry only: a path can hold a file entry and a
+// folder entry at the same time when a task wrote one over the other. A kind
+// that is not there gives *ErrNotWritten.
+func (w *Workspace) StatKind(ctx context.Context, entry string, kind Kind) (Entry, error) {
 	if err := spec.ValidWorkspacePath(entry); err != nil {
 		return Entry{}, fmt.Errorf("workspace path %q: %w", entry, err)
 	}
-	for _, candidate := range []struct {
-		kind Kind
-		key  string
-	}{{File, w.FileKey(entry)}, {Folder, w.FolderKey(entry)}} {
-		out, err := w.client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(w.bucket), Key: aws.String(candidate.key)})
-		if isMissing(err) {
-			continue
-		}
-		if err != nil {
-			return Entry{}, fmt.Errorf("workspace: head %s: %w", candidate.key, err)
-		}
-		return Entry{Path: entry, Kind: candidate.kind, Size: aws.ToInt64(out.ContentLength)}, nil
+	key := w.FileKey(entry)
+	if kind == Folder {
+		key = w.FolderKey(entry)
 	}
-	return Entry{}, &ErrNotWritten{Path: entry}
+	out, err := w.client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(w.bucket), Key: aws.String(key)})
+	if isMissing(err) {
+		return Entry{}, &ErrNotWritten{Path: entry}
+	}
+	if err != nil {
+		return Entry{}, fmt.Errorf("workspace: head %s: %w", key, err)
+	}
+	return Entry{
+		Path: entry, Kind: kind, Size: aws.ToInt64(out.ContentLength),
+		ETag: aws.ToString(out.ETag), VersionID: aws.ToString(out.VersionId), LastModified: aws.ToTime(out.LastModified),
+	}, nil
+}
+
+// RemoveKind deletes one kind of entry; one that is not there is not an error.
+func (w *Workspace) RemoveKind(ctx context.Context, entry string, kind Kind) error {
+	if err := spec.ValidWorkspacePath(entry); err != nil {
+		return fmt.Errorf("workspace path %q: %w", entry, err)
+	}
+	if kind == Folder {
+		return w.remove(ctx, w.FolderKey(entry))
+	}
+	return w.remove(ctx, w.FileKey(entry))
 }
 
 // List lists every entry of the workspace, sorted by key.

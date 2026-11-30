@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -67,7 +68,10 @@ func (m *memS3) HeadObject(_ context.Context, in *s3.HeadObjectInput, _ ...func(
 	if !ok {
 		return nil, &s3types.NotFound{}
 	}
-	return &s3.HeadObjectOutput{ContentLength: aws.Int64(int64(len(data)))}, nil
+	return &s3.HeadObjectOutput{
+		ContentLength: aws.Int64(int64(len(data))), ETag: aws.String(fmt.Sprintf(`"etag-%d"`, len(data))),
+		VersionId: aws.String("v1"), LastModified: aws.Time(time.Unix(1_700_000_000, 0)),
+	}, nil
 }
 
 func (m *memS3) ListObjectsV2(_ context.Context, in *s3.ListObjectsV2Input, _ ...func(*s3.Options)) (*s3.ListObjectsV2Output, error) {
@@ -446,5 +450,37 @@ func TestWriterRefusesWhatTheReaderRefuses(t *testing.T) {
 	})
 	if !errors.Is(err, workspace.ErrUnsafeEntry) {
 		t.Errorf("err = %v", err)
+	}
+}
+
+func TestStatKindSeesEachKindAloneWithItsIdentityAndRemoveKindDropsOne(t *testing.T) {
+	ctx := context.Background()
+	client := newMemS3()
+	ws := workspace.New(client, "bucket", "p/", 1, "web", workspace.Limits{})
+	if _, err := ws.WriteFile(ctx, "out", strings.NewReader("abc")); err != nil {
+		t.Fatal(err)
+	}
+	client.objects[ws.FolderKey("out")] = []byte("archive!")
+
+	file, err := ws.StatKind(ctx, "out", workspace.File)
+	if err != nil || file.Kind != workspace.File || file.Size != 3 || file.ETag != `"etag-3"` || file.VersionID != "v1" || file.LastModified.IsZero() {
+		t.Fatalf("file = %+v, err = %v", file, err)
+	}
+	folder, err := ws.StatKind(ctx, "out", workspace.Folder)
+	if err != nil || folder.Kind != workspace.Folder || folder.ETag != `"etag-8"` {
+		t.Fatalf("folder = %+v, err = %v", folder, err)
+	}
+	if err := ws.RemoveKind(ctx, "out", workspace.File); err != nil {
+		t.Fatal(err)
+	}
+	var missing *workspace.ErrNotWritten
+	if _, err := ws.StatKind(ctx, "out", workspace.File); !errors.As(err, &missing) {
+		t.Errorf("the removed file is still there: %v", err)
+	}
+	if _, err := ws.StatKind(ctx, "out", workspace.Folder); err != nil {
+		t.Errorf("the folder went with it: %v", err)
+	}
+	if err := ws.RemoveKind(ctx, "out", workspace.File); err != nil {
+		t.Errorf("removing what is not there failed: %v", err)
 	}
 }
