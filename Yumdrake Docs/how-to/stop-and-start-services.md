@@ -36,6 +36,8 @@ A job with `verify` changes nothing. It succeeds when the service has stayed hea
 
 - **Restore does not apply.** A restore puts a version back. These runs change no version, so the run page has no **Restore** button for them. The opposite of a shutdown is a job with `ecs-resume`.
 - **A half-done shutdown can be finished.** The count is written before anything is changed. If a run stops halfway, run the shutdown job again for that service, or run the resume job to put it back.
+- **Other tools must leave the tag alone.** The count lives only in the `yumdrake:resume` tag on the ECS service. If Terraform or another tool manages the service's tags and removes it while the service is stopped, the record is gone. Make that tool ignore the tag, and give the `ecs-resume` step a `count` so a start still works without it.
+- **The plan warns about auto scaling it cannot put back.** If a service's auto scaling is paused, or still active on a stopped service, and nothing recorded its settings, the plan and the run's log say so and leave it as it is. Set the scaling by hand in that case.
 - **They need extra AWS permissions.** `ecs:TagResource`, `ecs:UntagResource` and `ecs:ListTagsForResource` on the services, `application-autoscaling:DescribeScalableTargets` and `application-autoscaling:RegisterScalableTarget` for shutdown and resume, and `elasticloadbalancing:DescribeTargetHealth` for `verify` on a service with a load balancer. See [Installation](../installation.md).
 
 ## From the CLI

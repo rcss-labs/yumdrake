@@ -544,6 +544,8 @@ Use it to switch an environment off, for example at night or while something is 
 
 Two things to know. A shut-down service is not brought back with Restore, because a shutdown is not a deployment. You start it again with a job that uses `ecs-resume`. And a group with only this action asks for no version.
 
+If another tool also manages the tags of your ECS services, for example Terraform, tell it to leave the `yumdrake:resume` tag alone. A tool that removes the tag while the service is stopped removes the only record of the count. A later `ecs-resume` then has nothing to put back and uses the `count` written on its step, so give the resume step a `count` when your services are managed that way.
+
 ### Action: ecs-resume
 
 `ecs-resume` starts a service that `ecs-shutdown` stopped. For each service in the group it puts back what was written down, and waits until the service is running again.
