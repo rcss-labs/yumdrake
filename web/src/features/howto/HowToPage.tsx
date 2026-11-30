@@ -29,9 +29,14 @@ const sections = sectionsOf(headings)
 function useScrollToHash() {
   const { hash } = useLocation()
   useEffect(() => {
-    if (hash.length > 1) {
-      document.getElementById(decodeURIComponent(hash.slice(1)))?.scrollIntoView?.()
+    if (hash.length <= 1) return
+    let id = hash.slice(1)
+    try {
+      id = decodeURIComponent(id)
+    } catch {
+      // A hand-typed address may not be valid percent-encoding; it then names no heading.
     }
+    document.getElementById(id)?.scrollIntoView?.()
   }, [hash])
 }
 

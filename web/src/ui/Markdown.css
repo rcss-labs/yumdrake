@@ -107,3 +107,7 @@
 .md-callout p:last-child {
   margin-bottom: 0;
 }
+/* The first column usually names a field or a file: breaking it mid-word makes it unreadable. */
+.md-table td:first-child code {
+  white-space: nowrap;
+}

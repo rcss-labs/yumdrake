@@ -483,9 +483,9 @@ By default a step waits for the **whole** other step: every service must finish 
     max_parallel: 2
 ```
 
-How many legs of this step may run at the same time. Without it there is no limit, and every service in the group is rolled at once.
+How many legs of this step may run at the same time. Without it the step sets no limit of its own, and the services in the group are rolled together.
 
-> **Why limit it?** Rolling everything at once is fastest, but if the new version is broken, everything is broken together. With `max_parallel: 1` services are rolled one after another, and a failure stops the rest.
+> **Why limit it?** Rolling everything at once is fastest, but if the new version is broken, everything is broken together. With `max_parallel: 1` services are rolled one after another, so a broken version reaches one service at a time and you have time to cancel the run. A failed service does not stop the others in the same step. To stop at the first failure, put the services in separate groups and join their steps with `needs`, as in [One group before another](#one-group-before-another).
 
 ### Optional: timeout
 
@@ -739,4 +739,4 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `steps[].max_parallel` | No | At least 1. Left out: no limit. |
 | `steps[].timeout` | No | A duration. Only on `ecs-deploy` steps. Left out: 15 minutes. |
 
-The [YAML reference](../yaml-reference.md) lists every rule in full.
+The [YAML reference](../yaml-reference.md), in the same documentation folder as this guide, lists every rule in full.

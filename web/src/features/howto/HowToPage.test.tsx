@@ -1,7 +1,12 @@
 import { screen, within } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../../App'
 import { renderApp } from '../../test/render'
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
+})
 
 describe('the how-to page', () => {
   it('has one page title and the guide as its article', async () => {
@@ -34,5 +39,26 @@ describe('the how-to page', () => {
     for (const marker of ['```', '**', '| ---', '](']) {
       expect(text, `leftover ${marker}`).not.toContain(marker)
     }
+    const unparsedBlocks = within(article)
+      .queryAllByRole('paragraph')
+      .map((paragraph) => paragraph.textContent ?? '')
+      .filter((paragraph) => /^(#{1,6} |> |\|)/.test(paragraph))
+    expect(unparsedBlocks).toEqual([])
+  })
+
+  it('scrolls to the heading named in the address when opened directly', async () => {
+    const scrolled: string[] = []
+    Element.prototype.scrollIntoView = function scrollIntoView(this: Element) {
+      scrolled.push(this.id)
+    }
+    renderApp(<App />, { route: '/how-to#step-3-a-job-file' })
+    await screen.findByRole('heading', { name: 'Step 3: a job file' })
+    expect(scrolled).toEqual(['step-3-a-job-file'])
+  })
+
+  it('still shows the guide when the address has a broken or unknown heading', async () => {
+    renderApp(<App />, { route: '/how-to#%E0' })
+    expect(await screen.findByRole('heading', { level: 1, name: 'How-To use Yumdrake' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Write the YAML files' })).toBeInTheDocument()
   })
 })

@@ -78,6 +78,12 @@ describe('Markdown', () => {
     expect(screen.getByText(/doc/)).toBeInTheDocument()
   })
 
+  it('never makes a link out of an address that is not a web address', () => {
+    const { container } = show('[run](javascript:alert(1)) and [mail](mailto:a@example.com) and [file](file:///etc/hosts)')
+    expect(screen.queryAllByRole('link')).toEqual([])
+    expect(container).toHaveTextContent('run')
+  })
+
   it('keeps inline code literal', () => {
     show("Use `'^v?\\d+\\.\\d+$'` and `<owner>/<repo>` but `**not bold** [x](#y)`.")
     expect(screen.getByText("'^v?\\d+\\.\\d+$'").tagName).toBe('CODE')
