@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { errorMessage } from '../../api/client'
+import { useMe } from '../../auth/session'
 import type { AdminToken } from '../../api/types'
 import { Button, Card, ConfirmDialog, DataTable, EmptyState, ErrorState, Loading, Note, SearchBox, Tag, Time, type DataColumn } from '../../ui'
 import { useAdminTokens, useRevokeAnyToken } from './tokensQueries'
@@ -14,6 +15,7 @@ function matches(token: AdminToken, query: string): boolean {
 }
 
 export function TokensSection() {
+  const me = useMe()
   const tokens = useAdminTokens()
   const revoke = useRevokeAnyToken()
   const [query, setQuery] = useState('')
@@ -51,7 +53,7 @@ export function TokensSection() {
       header: 'Expires',
       render: (token) => (
         <span className="admin-tokens-expires">
-          <Time iso={token.expires_at} className="admin-tokens-nowrap" />
+          <Time iso={token.expires_at} fallback="does not expire" className="admin-tokens-nowrap" />
           {token.expired && <Tag>expired</Tag>}
         </span>
       ),
@@ -59,11 +61,13 @@ export function TokensSection() {
     {
       key: 'actions',
       header: <span className="ui-visually-hidden">Actions</span>,
-      render: (token) => (
-        <Button size="sm" variant="danger" aria-label={`Revoke ${token.name} of ${token.owner.name}`} onClick={() => setConfirming(token)}>
-          Revoke
-        </Button>
-      ),
+      // Only an administrator may revoke an administrator's token; the server refuses anyone else.
+      render: (token) =>
+        me.admin || !token.owner.admin ? (
+          <Button size="sm" variant="danger" aria-label={`Revoke ${token.name} of ${token.owner.name}`} onClick={() => setConfirming(token)}>
+            Revoke
+          </Button>
+        ) : null,
     },
   ]
 

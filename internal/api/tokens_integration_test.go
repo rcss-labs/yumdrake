@@ -686,6 +686,9 @@ func TestAdminListsEveryActiveToken(t *testing.T) {
 		}
 		last = id
 	}
+	if _, isArray := decodeObject(t, h.send(sent{method: "GET", path: adminTokensPath, sessionID: sessionID, origin: publicURL}))["tokens"].([]any); !isArray {
+		t.Errorf("tokens is not a JSON array")
+	}
 	for _, secret := range []string{"hash", "plaintext", "ymd_"} {
 		if strings.Contains(strings.ToLower(h.send(sent{method: "GET", path: adminTokensPath, sessionID: sessionID, origin: publicURL}).Body.String()), secret) {
 			t.Errorf("the list mentions %q", secret)
@@ -759,4 +762,45 @@ func TestAdminTokenRoutesRefuseATokenCaller(t *testing.T) {
 	both := sent{method: "DELETE", path: adminTokensPath + "/" + itoa(victimTok.ID), bearer: h.adminToken, sessionID: h.newSession(h.admin.ID), origin: publicURL}
 	h.expect(h.send(both), http.StatusForbidden, "forbidden")
 	h.expect(h.send(sent{method: "GET", path: "/api/v1/me", bearer: victimPlain}), http.StatusOK, "")
+}
+
+// Like changing an administrator's account, revoking an administrator's token
+// is an administrator's act: manage_access alone does not reach it.
+func TestOnlyAdministratorsRevokeAdministratorsTokens(t *testing.T) {
+	h := newHarness(t)
+	manager := h.newUser("tokenmanager")
+	h.grant(manager.ID, "manage_access")
+	managerSession := h.newSession(manager.ID)
+	regular := h.newUser("regularowner")
+	regularPlain, regularTok := h.newToken(regular.ID)
+	adminPlain, adminTok := h.newToken(h.admin.ID)
+
+	// The list shows who is an administrator, so the screen can hide the button.
+	tokens := h.adminTokens(managerSession)
+	if owner := tokenListed(tokens, adminTok.ID)["owner"].(map[string]any); owner["admin"] != true {
+		t.Errorf("an administrator's token has owner %v, want admin true", owner)
+	}
+	if owner := tokenListed(tokens, regularTok.ID)["owner"].(map[string]any); owner["admin"] != false {
+		t.Errorf("a regular user's token has owner %v, want admin false", owner)
+	}
+
+	// A manager may revoke a regular user's token.
+	h.expect(h.send(sent{method: "DELETE", path: adminTokensPath + "/" + itoa(regularTok.ID), sessionID: managerSession, origin: publicURL}), http.StatusNoContent, "")
+	h.expect(h.send(sent{method: "GET", path: "/api/v1/me", bearer: regularPlain}), http.StatusUnauthorized, "unauthorized")
+
+	// But not an administrator's: refused, still working, nothing audited.
+	rec := h.send(sent{method: "DELETE", path: adminTokensPath + "/" + itoa(adminTok.ID), sessionID: managerSession, origin: publicURL})
+	h.expect(rec, http.StatusForbidden, "forbidden")
+	if got := errorMessage(decodeObject(t, rec)); got != errAdminRequired.Error() {
+		t.Errorf("message = %q, want %q", got, errAdminRequired.Error())
+	}
+	h.expect(h.send(sent{method: "GET", path: "/api/v1/me", bearer: adminPlain}), http.StatusOK, "")
+	for _, e := range h.auditEntries() {
+		if e.Action == "token.revoke" && e.TargetID == itoa(adminTok.ID) {
+			t.Errorf("a refused revoke was audited: %+v", e)
+		}
+	}
+	// An administrator still may.
+	h.expect(h.send(sent{method: "DELETE", path: adminTokensPath + "/" + itoa(adminTok.ID), sessionID: h.newSession(h.admin.ID), origin: publicURL}), http.StatusNoContent, "")
+	h.expect(h.send(sent{method: "GET", path: "/api/v1/me", bearer: adminPlain}), http.StatusUnauthorized, "unauthorized")
 }

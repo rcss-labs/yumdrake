@@ -1408,6 +1408,7 @@ export const handlers: HttpHandler[] = [
   // Every user's tokens, for administrators
   route('GET', '/api/v1/admin/tokens', manageAccess, () => {
     const owners = new Map(state.users.map((user) => [user.id, user]))
+    const isAdminOwner = (user: AdminUser) => user.groups.some((ref) => state.groups.find((group) => group.id === ref.id)?.admin)
     const tokens: AdminToken[] = []
     for (const [ownerId, owned] of Object.entries(state.tokens)) {
       const owner = owners.get(Number(ownerId))
@@ -1416,15 +1417,20 @@ export const handlers: HttpHandler[] = [
       }
       for (const token of owned) {
         const expired = token.expires_at !== null && Date.parse(token.expires_at) <= Date.parse(now())
-        tokens.push({ ...token, expired, owner: { id: owner.id, name: owner.name, email: owner.email, source: owner.source } })
+        tokens.push({ ...token, expired, owner: { id: owner.id, name: owner.name, email: owner.email, source: owner.source, admin: isAdminOwner(owner) } })
       }
     }
     return json({ tokens: tokens.sort((a, b) => b.id - a.id) })
   }),
 
-  route('DELETE', '/api/v1/admin/tokens/:id', manageAccess, ({ params }) => {
+  route('DELETE', '/api/v1/admin/tokens/:id', manageAccess, ({ me, params }) => {
     for (const [ownerId, owned] of Object.entries(state.tokens)) {
       if (owned.some((token) => String(token.id) === params.id)) {
+        const owner = state.users.find((user) => user.id === Number(ownerId))
+        const ownerIsAdmin = owner?.groups.some((ref) => state.groups.find((group) => group.id === ref.id)?.admin)
+        if (ownerIsAdmin && !me?.admin) {
+          return errorResponse(403, 'forbidden', 'only an administrator may change administrator access')
+        }
         state.tokens[Number(ownerId)] = owned.filter((token) => String(token.id) !== params.id)
         recordAudit('token.revoke', 'token', params.id, { owner_id: Number(ownerId), by_admin: true })
         return noContent()

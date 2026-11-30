@@ -570,7 +570,8 @@ export interface TokensResponse {
 export interface AdminToken extends ApiToken {
   /** True for a token past its expiry that nobody has revoked. */
   expired: boolean
-  owner: { id: number; name: string; email: string; source: UserSource }
+  /** `admin`: the owner is in an admin group, so only an administrator may revoke the token. */
+  owner: { id: number; name: string; email: string; source: UserSource; admin: boolean }
 }
 
 export interface AdminTokensResponse {

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"math/big"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -245,6 +246,8 @@ type tokenOwnerResponse struct {
 	Name   string `json:"name"`
 	Email  string `json:"email"`
 	Source string `json:"source"`
+	// Admin is whether the owner is in an admin group: only an administrator may revoke their tokens.
+	Admin bool `json:"admin"`
 }
 
 type adminTokenResponse struct {
@@ -266,20 +269,39 @@ func (s *server) listAllTokens(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
+	adminGroups, err := adminGroupIDs(r.Context(), s.Pool)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	ownerIsAdmin := map[int64]bool{}
+	for _, t := range tokens {
+		if _, seen := ownerIsAdmin[t.UserID]; seen {
+			continue
+		}
+		groups, err := store.GroupsOfUser(r.Context(), s.Pool, t.UserID)
+		if err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		ownerIsAdmin[t.UserID] = slices.ContainsFunc(groups, func(g store.Group) bool { return adminGroups[g.ID] })
+	}
 	now := s.Now()
 	out := make([]adminTokenResponse, 0, len(tokens))
 	for _, t := range tokens {
 		out = append(out, adminTokenResponse{
 			tokenResponse: tokenView(t.Token),
 			Expired:       t.ExpiresAt != nil && !t.ExpiresAt.After(now),
-			Owner:         tokenOwnerResponse{ID: t.UserID, Name: t.OwnerName, Email: t.OwnerEmail, Source: t.OwnerSource},
+			Owner:         tokenOwnerResponse{ID: t.UserID, Name: t.OwnerName, Email: t.OwnerEmail, Source: t.OwnerSource, Admin: ownerIsAdmin[t.UserID]},
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"tokens": out})
 }
 
 // revokeAnyToken revokes one token of any user (browser session only). An
-// unknown or already revoked token is a 404.
+// unknown or already revoked token is a 404. As with changing an
+// administrator's account, only an administrator may revoke the token of
+// someone in an admin group: the refusal rolls the revoke back and is not audited.
 func (s *server) revokeAnyToken(w http.ResponseWriter, r *http.Request) {
 	principal, _ := PrincipalFrom(r.Context())
 	if principal.Via != viaSession {
@@ -295,6 +317,11 @@ func (s *server) revokeAnyToken(w http.ResponseWriter, r *http.Request) {
 		ownerID, err := store.RevokeTokenByID(ctx, tx, id, s.Now())
 		if err != nil {
 			return audit.Event{}, err
+		}
+		if !principal.Admin {
+			if err := refuseAdminPowerInUserChange(ctx, tx, ownerID, true, nil, nil); err != nil {
+				return audit.Event{}, err
+			}
 		}
 		return audit.Event{Action: "token.revoke", TargetType: "token", TargetID: idString(id),
 			Detail: map[string]any{"owner_id": ownerID, "by_admin": true}}, nil

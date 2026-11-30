@@ -90,7 +90,7 @@ const routes: Route[] = [
   { method: 'PUT', path: '/api/v1/admin/sso', body: { enabled: false, idp_metadata_xml: '', entity_id: '', groups_attribute: 'groups', email_attribute: '', name_attribute: 'displayName' }, allowed: adminMe, success: 200 },
   { method: 'POST', path: '/api/v1/admin/sso/test', allowed: accessManagerMe, success: 200 },
   { method: 'GET', path: '/api/v1/admin/tokens', allowed: accessManagerMe, success: 200 },
-  { method: 'DELETE', path: '/api/v1/admin/tokens/1', allowed: accessManagerMe, success: 204 },
+  { method: 'DELETE', path: '/api/v1/admin/tokens/2', allowed: accessManagerMe, success: 204 },
   { method: 'GET', path: '/api/v1/tokens', allowed: 'anyone', success: 200 },
   { method: 'POST', path: '/api/v1/tokens', body: { name: 'ci' }, allowed: 'anyone', success: 201 },
   { method: 'DELETE', path: '/api/v1/tokens/1', allowed: 'anyone', success: 204 },

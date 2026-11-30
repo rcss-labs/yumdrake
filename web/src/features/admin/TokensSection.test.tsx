@@ -39,7 +39,7 @@ describe('the CLI tokens section', () => {
     const deploy = within(rowOf('ci deploy'))
     expect(deploy.getByText('ci-pipeline')).toBeInTheDocument()
     expect(deploy.getByText('service')).toBeInTheDocument()
-    expect(deploy.getByText('never')).toBeInTheDocument() // does not expire
+    expect(deploy.getByText('does not expire')).toBeInTheDocument()
     expect(deploy.queryByText('expired')).not.toBeInTheDocument()
     const old = within(rowOf('old pipeline'))
     expect(old.getByText('expired')).toBeInTheDocument()
@@ -68,6 +68,23 @@ describe('the CLI tokens section', () => {
     mockState().tokens = {}
     renderApp(<App />, { route: '/admin/tokens', me: adminMe })
     expect(await screen.findByText('No active tokens.')).toBeInTheDocument()
+  })
+
+  it('hides Revoke on an administrator\'s token from someone who is not an administrator', async () => {
+    await openTokens(accessManagerMe)
+    expect(within(rowOf('laptop cli')).queryByRole('button', { name: /Revoke/ })).not.toBeInTheDocument()
+    expect(within(rowOf('omer laptop')).getByRole('button', { name: 'Revoke omer laptop of Omer Katz' })).toBeInTheDocument()
+  })
+
+  it('shows Revoke on every token to an administrator', async () => {
+    await openTokens(adminMe)
+    expect(within(rowOf('laptop cli')).getByRole('button', { name: 'Revoke laptop cli of Dana Levi' })).toBeInTheDocument()
+  })
+
+  it('shows "does not expire" for a token without an expiry, and "never" for one never used', async () => {
+    await openTokens()
+    expect(within(rowOf('ci deploy')).getByText('does not expire')).toBeInTheDocument()
+    expect(within(rowOf('omer laptop')).getByText('never')).toBeInTheDocument()
   })
 
   it('asks before revoking, and Go back leaves the token alone', async () => {
