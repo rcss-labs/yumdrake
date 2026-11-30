@@ -12,7 +12,7 @@ const testJobFile = "jobs/deploy-backend.yaml"
 func validJobAndInventory(t *testing.T) (Job, Inventory) {
 	t.Helper()
 	envs, services := validModel(t)
-	inv, problems := BuildInventory(testEnvFile, envs, services)
+	inv, problems := BuildInventory(testAccountsFile, envs, services)
 	if len(problems) > 0 {
 		t.Fatalf("inventory: %v", problems)
 	}

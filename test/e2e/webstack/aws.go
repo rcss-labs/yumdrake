@@ -77,8 +77,8 @@ func loadAWSFixture(gh *fakegithub.Server, w *awsWorld) error {
 		return os.WriteFile(path, []byte(content), 0o600)
 	}
 
-	var environments strings.Builder
-	environments.WriteString("apiVersion: yumdrake/v1\nkind: Accounts\naccounts:\n")
+	var accounts strings.Builder
+	accounts.WriteString("apiVersion: yumdrake/v1\nkind: Accounts\naccounts:\n")
 	var accountOrder []string
 	byAccount := map[string][]string{}
 	for _, name := range []string{awstest.DevEnvironment, awstest.ProdEnvironment} {
@@ -89,9 +89,9 @@ func loadAWSFixture(gh *fakegithub.Server, w *awsWorld) error {
 		byAccount[e.Account] = append(byAccount[e.Account], fmt.Sprintf("      - name: %s\n        label: %s\n", e.Name, e.Label))
 	}
 	for _, id := range accountOrder {
-		fmt.Fprintf(&environments, "  - aws_account: %q\n    environments:\n%s", id, strings.Join(byAccount[id], ""))
+		fmt.Fprintf(&accounts, "  - aws_account: %q\n    environments:\n%s", id, strings.Join(byAccount[id], ""))
 	}
-	if err := write("accounts.yaml", environments.String()); err != nil {
+	if err := write("accounts.yaml", accounts.String()); err != nil {
 		return err
 	}
 	for _, service := range awstest.Services {

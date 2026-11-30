@@ -330,8 +330,8 @@ func (s *flociStack) loadGitHub(o flociOpts) {
 			t.Fatalf("write %s: %v", name, err)
 		}
 	}
-	var environments strings.Builder
-	environments.WriteString("apiVersion: yumdrake/v1\nkind: Accounts\naccounts:\n")
+	var accounts strings.Builder
+	accounts.WriteString("apiVersion: yumdrake/v1\nkind: Accounts\naccounts:\n")
 	var accountOrder []string
 	byAccount := map[string][]string{}
 	for _, name := range []string{devEnv, prodEnv} {
@@ -342,9 +342,9 @@ func (s *flociStack) loadGitHub(o flociOpts) {
 		byAccount[e.acct.ID] = append(byAccount[e.acct.ID], fmt.Sprintf("      - name: %s\n        label: %s\n", e.name, e.label))
 	}
 	for _, id := range accountOrder {
-		fmt.Fprintf(&environments, "  - aws_account: %q\n    environments:\n%s", id, strings.Join(byAccount[id], ""))
+		fmt.Fprintf(&accounts, "  - aws_account: %q\n    environments:\n%s", id, strings.Join(byAccount[id], ""))
 	}
-	write("accounts.yaml", environments.String())
+	write("accounts.yaml", accounts.String())
 	for _, name := range planServices {
 		var b strings.Builder
 		fmt.Fprintf(&b, "apiVersion: yumdrake/v1\nkind: Service\nname: %s\nversions:\n  pattern: '^v?\\d+\\.\\d+\\.\\d+$'\n  sort: semver\n  limit: 100\nenvironments:\n", name)
