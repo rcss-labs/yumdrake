@@ -41,6 +41,10 @@ func UploadWithType(ctx context.Context, client S3, bucket, key, contentType str
 type Headers struct {
 	ContentType  string
 	CacheControl string
+	// IfMatch makes the write succeed only when the stored object has this ETag;
+	// IfNoneMatch ("*") only when there is none. S3 answers 412 otherwise. Both
+	// go on the PutObject, or on the CompleteMultipartUpload of a large object.
+	IfMatch, IfNoneMatch string
 }
 
 // UploadWithHeaders is Upload with the object's Content-Type and Cache-Control.
@@ -51,6 +55,13 @@ func UploadWithHeaders(ctx context.Context, client S3, bucket, key string, heade
 	}
 	if headers.CacheControl != "" {
 		cacheHeader = aws.String(headers.CacheControl)
+	}
+	var ifMatch, ifNoneMatch *string
+	if headers.IfMatch != "" {
+		ifMatch = aws.String(headers.IfMatch)
+	}
+	if headers.IfNoneMatch != "" {
+		ifNoneMatch = aws.String(headers.IfNoneMatch)
 	}
 	r := &sourceReader{r: source}
 	first := make([]byte, partSize)
@@ -63,7 +74,7 @@ func UploadWithHeaders(ctx context.Context, client S3, bucket, key string, heade
 	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
 		_, putErr := client.PutObject(ctx, &s3.PutObjectInput{
 			Bucket: aws.String(bucket), Key: aws.String(key), Body: bytes.NewReader(first[:n]), ContentLength: aws.Int64(int64(n)),
-			ContentType: typeHeader, CacheControl: cacheHeader,
+			ContentType: typeHeader, CacheControl: cacheHeader, IfMatch: ifMatch, IfNoneMatch: ifNoneMatch,
 		})
 		if putErr != nil {
 			return 0, fmt.Errorf("workspace: put %s: %w", key, putErr)
@@ -124,7 +135,7 @@ func UploadWithHeaders(ctx context.Context, client S3, bucket, key string, heade
 	}
 	if _, err := client.CompleteMultipartUpload(ctx, &s3.CompleteMultipartUploadInput{
 		Bucket: aws.String(bucket), Key: aws.String(key), UploadId: uploadID,
-		MultipartUpload: &s3types.CompletedMultipartUpload{Parts: parts},
+		MultipartUpload: &s3types.CompletedMultipartUpload{Parts: parts}, IfMatch: ifMatch, IfNoneMatch: ifNoneMatch,
 	}); err != nil {
 		abort()
 		return 0, fmt.Errorf("workspace: finish the upload of %s: %w", key, err)

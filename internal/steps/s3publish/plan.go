@@ -3,6 +3,7 @@ package s3publish
 import (
 	"archive/tar"
 	"compress/gzip"
+	"context"
 	"crypto/md5" //nolint:gosec // S3 ETags of plain objects are MD5; this compares with them
 	"encoding/hex"
 	"encoding/json"
@@ -14,6 +15,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -43,6 +45,10 @@ type plannedFile struct {
 	Key  string `json:"key"` // relative to the destination prefix
 	Size int64  `json:"size"`
 	MD5  string `json:"md5"`
+	// ETag is the ETag of the live object the upload overwrites, as it was
+	// archived: the write is conditional on it (If-Match). Empty means the key
+	// is new and the write is If-None-Match: *.
+	ETag string `json:"etag,omitempty"`
 }
 
 // savedPlan is what the first attempt works out before it changes anything,
@@ -53,6 +59,9 @@ type savedPlan struct {
 	Unchanged int           `json:"unchanged"`
 	// Deletes are full keys, sorted. Only these are ever deleted.
 	Deletes []string `json:"deletes"`
+	// DeleteETags holds, for each key of Deletes, the ETag it had when it was
+	// archived: the delete names it, so an object that changed since is kept.
+	DeleteETags map[string]string `json:"delete_etags,omitempty"`
 }
 
 // unpack streams the folder entry to disk under dir and describes every file.
@@ -130,6 +139,11 @@ func (l *leg) derive(dir string, files []fileEntry) (*savedPlan, checkpoint, *qu
 	if len(files) == 0 {
 		return refuse("nothing to publish: "+l.plan.From+" holds no files", "")
 	}
+	for _, file := range files {
+		if len(l.dest.Key)+len(file.Rel) > maxKeyBytes {
+			return refuse(file.Rel+" would get a key longer than S3 allows", "")
+		}
+	}
 	target := "s3://" + l.dest.Bucket + "/" + l.dest.Key
 	live, err := resolve.ListPrefix(l.ctx, l.api, l.dest.Bucket, l.dest.Key)
 	if errors.Is(err, resolve.ErrTooManyObjects) {
@@ -155,15 +169,13 @@ func (l *leg) derive(dir string, files []fileEntry) (*savedPlan, checkpoint, *qu
 	newKeys := make(map[string]bool, len(files))
 	var overwritten, deleted []manifest.PinnedObject
 	var added []string
-	for _, file := range files {
-		key := l.dest.Key + file.Rel
-		newKeys[key] = true
-		current, exists := liveByKey[key]
-		if sum, plain := etagIsMD5(current.ETag); exists && plain && sum == file.MD5 && current.Size == file.Size {
-			plan.Unchanged++
-			continue
+	var sameBytes []fileEntry
+	upload := func(file fileEntry, current manifest.PinnedObject, exists bool) {
+		planned := plannedFile{Key: file.Rel, Size: file.Size, MD5: file.MD5}
+		if exists {
+			planned.ETag = current.ETag
 		}
-		plan.Uploads = append(plan.Uploads, plannedFile{Key: file.Rel, Size: file.Size, MD5: file.MD5})
+		plan.Uploads = append(plan.Uploads, planned)
 		cp.Bytes += file.Size
 		if exists {
 			overwritten = append(overwritten, current)
@@ -171,11 +183,43 @@ func (l *leg) derive(dir string, files []fileEntry) (*savedPlan, checkpoint, *qu
 			added = append(added, file.Rel)
 		}
 	}
+	for _, file := range files {
+		key := l.dest.Key + file.Rel
+		newKeys[key] = true
+		current, exists := liveByKey[key]
+		if sum, plain := etagIsMD5(current.ETag); exists && plain && sum == file.MD5 && current.Size == file.Size {
+			sameBytes = append(sameBytes, file)
+			continue
+		}
+		upload(file, current, exists)
+	}
+	// A file whose bytes are already live still goes up when its Content-Type
+	// or Cache-Control is not what the rules say now (a corrected rule must
+	// reach files that did not change).
+	stale, err := l.headersToFix(sameBytes)
+	if err != nil {
+		l.env.Log("error", "The headers of the live files could not be read; nothing was changed.")
+		return refuse("could not read the headers of the live files; nothing was changed", resolve.ErrorDetail("s3:HeadObject", err))
+	}
+	for _, file := range sameBytes {
+		if stale[file.Rel] {
+			upload(file, liveByKey[l.dest.Key+file.Rel], true)
+		} else {
+			plan.Unchanged++
+		}
+	}
+	if len(stale) > 0 {
+		l.env.Log("info", fmt.Sprintf("%d files only need new headers.", len(stale)))
+	}
+	sort.Slice(plan.Uploads, func(i, j int) bool { return plan.Uploads[i].Key < plan.Uploads[j].Key })
+	sort.Strings(added)
 	if l.plan.Delete == nil || *l.plan.Delete {
+		plan.DeleteETags = map[string]string{}
 		for _, object := range live {
 			if !newKeys[object.Key] {
 				deleted = append(deleted, object)
 				plan.Deletes = append(plan.Deletes, object.Key)
+				plan.DeleteETags[object.Key] = object.ETag
 			}
 		}
 	}
@@ -224,6 +268,20 @@ func (l *leg) derive(dir string, files []fileEntry) (*savedPlan, checkpoint, *qu
 	}
 	l.env.Log("ok", fmt.Sprintf("Saved the previous state of the site (%d objects, %d bytes) and the plan; %d new files can be removed again.", len(archived), archiveBytes, len(added)))
 	return plan, cp, nil
+}
+
+// underDestination says whether key lies under the destination prefix, with no
+// "." or ".." segment that could lead out of it.
+func (l *leg) underDestination(key string) bool {
+	if !strings.HasPrefix(key, l.dest.Key) {
+		return false
+	}
+	for _, segment := range strings.Split(key, "/") {
+		if segment == ".." || segment == "." {
+			return false
+		}
+	}
+	return true
 }
 
 // archiveDetail never carries a secret: archive errors name keys, not contents.
@@ -279,6 +337,7 @@ func (l *leg) writeArchive(path string, objects []manifest.PinnedObject, reasons
 			Key: strings.TrimPrefix(object.Key, l.dest.Key), Size: object.Size, ETag: object.ETag, Reason: reasons[object.Key],
 			ContentType: aws.ToString(out.ContentType), CacheControl: aws.ToString(out.CacheControl), ContentEncoding: aws.ToString(out.ContentEncoding),
 			ContentDisposition: aws.ToString(out.ContentDisposition), ContentLanguage: aws.ToString(out.ContentLanguage),
+			Metadata: out.Metadata, WebsiteRedirectLocation: aws.ToString(out.WebsiteRedirectLocation),
 		})
 		if err := put(fmt.Sprintf("object-%d.json", i+1), meta); err != nil {
 			_ = out.Body.Close()
@@ -306,6 +365,27 @@ func (l *leg) writeArchive(path string, objects []manifest.PinnedObject, reasons
 	return total, f.Sync()
 }
 
+// headersToFix returns the files (by Rel) whose live object has another
+// Content-Type or Cache-Control than the rules give, reading the live headers
+// with at most headCalls requests at a time.
+func (l *leg) headersToFix(files []fileEntry) (map[string]bool, error) {
+	stale := map[string]bool{}
+	var mu sync.Mutex
+	err := parallelUploads(l.ctx, headCalls, files, func(ctx context.Context, file fileEntry) error {
+		out, err := l.api.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(l.dest.Bucket), Key: aws.String(l.dest.Key + file.Rel)})
+		if err != nil {
+			return err
+		}
+		if aws.ToString(out.ContentType) != file.ContentType || aws.ToString(out.CacheControl) != file.CacheControl {
+			mu.Lock()
+			stale[file.Rel] = true
+			mu.Unlock()
+		}
+		return nil
+	})
+	return stale, err
+}
+
 // loadPlan reads the plan an earlier attempt saved and checks that the folder
 // in the workspace is still the one it was made from.
 func (l *leg) loadPlan(cp checkpoint, files []fileEntry) (*savedPlan, error) {
@@ -322,6 +402,21 @@ func (l *leg) loadPlan(cp checkpoint, files []fileEntry) (*savedPlan, error) {
 	var plan savedPlan
 	if err := json.Unmarshal(data, &plan); err != nil || plan.Version != 1 {
 		return nil, errors.New("the saved plan cannot be read")
+	}
+	// Defence in depth: whatever was stored, the plan only ever touches keys
+	// under the destination prefix, and every delete names an archived ETag.
+	for _, key := range plan.Deletes {
+		if !l.underDestination(key) {
+			return nil, fmt.Errorf("the plan lists a key outside %s", l.dest.Key)
+		}
+		if plan.DeleteETags[key] == "" {
+			return nil, errors.New("the plan names no ETag for a key it deletes")
+		}
+	}
+	for _, planned := range plan.Uploads {
+		if !l.underDestination(l.dest.Key + planned.Key) {
+			return nil, fmt.Errorf("the plan lists a key outside %s", l.dest.Key)
+		}
 	}
 	byRel := make(map[string]fileEntry, len(files))
 	for _, file := range files {

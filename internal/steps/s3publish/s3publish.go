@@ -64,6 +64,8 @@ const (
 	defaultTimeout  = 30 * time.Minute
 	defaultParallel = 8
 	largeUploads    = 2 // files that go up in parts hold a part-sized buffer each
+	headCalls       = 16
+	maxKeyBytes     = 1024 // S3's limit on the length of a key
 )
 
 // WorkspaceDeps is the run workspace as the runner uses it.
@@ -397,7 +399,7 @@ func (l *leg) publish(dir string) queue.Outcome {
 	l.noteCancel()
 	if len(saved.Deletes) > 0 {
 		if out := l.change(opPrune, map[string]any{"deletes": len(saved.Deletes), "to": l.plan.To}, func(ctx context.Context, _ bool) error {
-			return l.deleteAll(ctx, saved.Deletes)
+			return l.deleteAll(ctx, saved.Deletes, saved.DeleteETags)
 		}); out != nil {
 			return *out
 		}
@@ -467,6 +469,12 @@ func (l *leg) change(name string, intent any, call func(ctx context.Context, ret
 		l.env.Log("error", "An earlier attempt's change was refused and is not repeated.")
 		out := end("failed", "an earlier attempt's change was refused", "")
 		return &out
+	case refused && errors.As(fnErr, new(*conflictError)):
+		var conflict *conflictError
+		_ = errors.As(fnErr, &conflict)
+		l.env.Log("error", "The live object changed after it was archived; nothing was changed.")
+		out := end("failed", conflict.Error(), "")
+		return &out
 	case refused:
 		var local *localError
 		if errors.As(fnErr, &local) {
@@ -483,9 +491,37 @@ func (l *leg) change(name string, intent any, call func(ctx context.Context, ret
 		out := end("unknown", "could not record the change", resolve.ErrorDetail("recording the change", err))
 		return &out
 	}
+	var conflict *conflictError
+	if errors.As(fnErr, &conflict) {
+		l.env.Log("error", "A live object changed after it was archived and was not touched; the publish stopped part-way.")
+		out := end("unknown", conflict.Error(), "the publish stopped part-way; the objects it did change are in the archive")
+		return &out
+	}
 	l.env.Log("error", "It is not known whether the change went through.")
 	out := end("unknown", "could not confirm the change", resolve.ErrorDetail("s3", fnErr))
 	return &out
+}
+
+// conflictError says the live object is not the one that was archived: some
+// writer outside this publish changed it, and the write that was conditional on
+// the archived state was refused.
+type conflictError struct {
+	key string
+	err error
+}
+
+func (e *conflictError) Error() string {
+	return "the site changed while it was being published: " + e.key
+}
+func (e *conflictError) Unwrap() error { return e.err }
+
+// isPreconditionFailed reports whether err is S3 refusing a condition.
+func isPreconditionFailed(err error) bool {
+	if statusOf(err) == http.StatusPreconditionFailed {
+		return true
+	}
+	var coded interface{ ErrorCode() string }
+	return errors.As(err, &coded) && (coded.ErrorCode() == "PreconditionFailed" || coded.ErrorCode() == "ConditionalRequestConflict")
 }
 
 // localError is a failure of the runner's own disk, not of S3.

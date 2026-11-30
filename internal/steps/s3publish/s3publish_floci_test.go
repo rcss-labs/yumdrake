@@ -33,12 +33,15 @@ func TestFlociPublishToAnotherAccountsBucket(t *testing.T) {
 	own.Bucket(wsBkt, false)
 	own.Bucket(artBkt, false)
 	site.PutObject(siteBkt, "live/index.html", []byte("<html>old</html>"))
-	site.PutObject(siteBkt, "live/app.js", []byte("same"))
 	site.PutObject(siteBkt, "live/stale.js", []byte("stale"))
 	site.PutObject(siteBkt, "other/keep.txt", []byte("not ours"))
 
 	clientOf := func(a *awstest.Account) *s3.Client {
 		return s3.NewFromConfig(a.AWSConfig("us-east-1"), func(o *s3.Options) { o.UsePathStyle = true })
+	}
+	// app.js is live with the bytes and the Content-Type the publish will give it: it stays untouched.
+	if _, err := clientOf(site).PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(siteBkt), Key: aws.String("live/app.js"), Body: strings.NewReader("same"), ContentType: aws.String("text/javascript; charset=utf-8")}); err != nil {
+		t.Fatal(err)
 	}
 	ws := workspace.New(clientOf(own), wsBkt, "yd/", 5, "web", workspace.Limits{})
 	err := ws.WriteFolder(ctx, "dist", func(f *workspace.FolderWriter) error {

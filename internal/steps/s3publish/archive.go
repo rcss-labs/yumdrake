@@ -61,6 +61,10 @@ type ObjectMeta struct {
 	ContentEncoding    string `json:"content_encoding,omitempty"`
 	ContentDisposition string `json:"content_disposition,omitempty"`
 	ContentLanguage    string `json:"content_language,omitempty"`
+	// Metadata is the object's user metadata (x-amz-meta-*), without the prefix.
+	Metadata map[string]string `json:"metadata,omitempty"`
+	// WebsiteRedirectLocation is the object's x-amz-website-redirect-location.
+	WebsiteRedirectLocation string `json:"website_redirect_location,omitempty"`
 	// Reason is "overwritten" or "deleted".
 	Reason string `json:"reason"`
 }

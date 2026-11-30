@@ -16,6 +16,7 @@ import (
 
 	"github.com/rcss-labs/yumdrake/internal/artifacts"
 	"github.com/rcss-labs/yumdrake/internal/manifest"
+	"github.com/rcss-labs/yumdrake/internal/mimetype"
 	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/runner/runnertest"
 	"github.com/rcss-labs/yumdrake/internal/secrets"
@@ -40,6 +41,8 @@ type recordingStore struct {
 	artifacts.FileStore
 	w          *world
 	failPutErr error
+	// afterPlan runs once the plan has been stored, that is just before the first change.
+	afterPlan func()
 }
 
 func (s *recordingStore) PutFile(ctx context.Context, runID int64, service, kind, name string, previous bool, path string) (string, string, int64, error) {
@@ -59,7 +62,11 @@ func (s *recordingStore) Put(ctx context.Context, runID int64, service, kind, na
 	if s.failPutErr != nil {
 		return "", "", s.failPutErr
 	}
-	return s.FileStore.Put(ctx, runID, service, kind, name, previous, data)
+	key, sum, err := s.FileStore.Put(ctx, runID, service, kind, name, previous, data)
+	if err == nil && s.afterPlan != nil && strings.HasSuffix(name, ".plan.json") {
+		s.afterPlan()
+	}
+	return key, sum, err
 }
 
 type fixture struct {
@@ -155,9 +162,18 @@ func (f *fixture) job() []byte {
 	return raw
 }
 
+// live puts files under the destination prefix with the headers a publish of
+// the fixture's plan would give them (so they count as unchanged when equal).
 func (f *fixture) live(files map[string]string) {
 	for name, data := range files {
-		f.world.put(dstAccount, siteBucket+"/live/"+name, []byte(data))
+		o := object{data: []byte(data), etag: etagOf([]byte(data)), contentType: mimetype.ForFile(name)}
+		for _, rule := range f.plan.CacheControl {
+			if match(rule.Match, name) {
+				o.cacheControl = rule.Value
+				break
+			}
+		}
+		f.world.putObject(dstAccount, siteBucket+"/live/"+name, o)
 	}
 }
 

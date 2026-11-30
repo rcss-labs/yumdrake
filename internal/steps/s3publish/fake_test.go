@@ -28,6 +28,8 @@ type object struct {
 	contentType, cacheControl string
 	contentEncoding, language string
 	contentDisposition        string
+	metadata                  map[string]string
+	redirect                  string
 }
 
 // world is a set of S3 accounts, each with its own buckets, and the ordered
@@ -42,6 +44,11 @@ type world struct {
 	// afterPut runs once a PutObject whose target contains the key has stored
 	// its object: what it returns is the reply the caller gets.
 	afterPut map[string]func(ctx context.Context) error
+	// conditions records, per "PutObject <bucket/key>" and "CompleteMultipartUpload <bucket/key>", the
+	// conditions the request carried as "if-match=<etag> if-none-match=<value>".
+	conditions map[string]string
+	// deleteETags records, per deleted "bucket/key", the ETag the delete named.
+	deleteETags map[string]string
 	// deleteErrors makes DeleteObjects answer 200 with a per-key error for a key containing the text.
 	deleteErrors map[string]string
 }
@@ -53,7 +60,7 @@ type pendingUpload struct {
 }
 
 func newWorld() *world {
-	return &world{objects: map[string]map[string]object{}, fail: map[string]error{}, uploads: map[string]*pendingUpload{}}
+	return &world{objects: map[string]map[string]object{}, fail: map[string]error{}, uploads: map[string]*pendingUpload{}, conditions: map[string]string{}, deleteETags: map[string]string{}}
 }
 
 func etagOf(data []byte) string {
@@ -165,6 +172,7 @@ func (a acct) GetObject(_ context.Context, in *s3.GetObjectInput, _ ...func(*s3.
 		Body: io.NopCloser(bytes.NewReader(o.data)), ContentLength: aws.Int64(int64(len(o.data))), ETag: aws.String(o.etag),
 		ContentType: strPtr(o.contentType), CacheControl: strPtr(o.cacheControl), ContentEncoding: strPtr(o.contentEncoding),
 		ContentLanguage: strPtr(o.language), ContentDisposition: strPtr(o.contentDisposition),
+		Metadata: o.metadata, WebsiteRedirectLocation: strPtr(o.redirect),
 	}, nil
 }
 
@@ -184,6 +192,12 @@ func (a acct) PutObject(ctx context.Context, in *s3.PutObjectInput, _ ...func(*s
 	if err != nil {
 		return nil, err
 	}
+	a.w.mu.Lock()
+	a.w.conditions["PutObject "+target] = "if-match=" + aws.ToString(in.IfMatch) + " if-none-match=" + aws.ToString(in.IfNoneMatch)
+	a.w.mu.Unlock()
+	if err := a.w.condition(a.account, target, aws.ToString(in.IfMatch), aws.ToString(in.IfNoneMatch)); err != nil {
+		return nil, err
+	}
 	a.w.putObject(a.account, target, object{data: data, etag: etagOf(data), contentType: aws.ToString(in.ContentType), cacheControl: aws.ToString(in.CacheControl)})
 	for fragment, hook := range a.w.afterPut {
 		if strings.Contains(target, fragment) {
@@ -195,6 +209,18 @@ func (a acct) PutObject(ctx context.Context, in *s3.PutObjectInput, _ ...func(*s
 	return &s3.PutObjectOutput{}, nil
 }
 
+// condition checks an If-Match / If-None-Match pair against the stored object.
+func (w *world) condition(account, target, ifMatch, ifNoneMatch string) error {
+	o, exists := w.get(account, target)
+	if ifNoneMatch == "*" && exists {
+		return &apiError{code: "PreconditionFailed", status: 412}
+	}
+	if ifMatch != "" && (!exists || o.etag != ifMatch) {
+		return &apiError{code: "PreconditionFailed", status: 412}
+	}
+	return nil
+}
+
 func (a acct) HeadObject(_ context.Context, in *s3.HeadObjectInput, _ ...func(*s3.Options)) (*s3.HeadObjectOutput, error) {
 	target := aws.ToString(in.Bucket) + "/" + aws.ToString(in.Key)
 	if err := a.w.record(a.account, "HeadObject", target); err != nil {
@@ -204,7 +230,11 @@ func (a acct) HeadObject(_ context.Context, in *s3.HeadObjectInput, _ ...func(*s
 	if !ok {
 		return nil, &s3types.NotFound{}
 	}
-	return &s3.HeadObjectOutput{ContentLength: aws.Int64(int64(len(o.data))), ETag: aws.String(o.etag)}, nil
+	if match := aws.ToString(in.IfMatch); match != "" && match != o.etag {
+		return nil, &apiError{code: "PreconditionFailed", status: 412}
+	}
+	return &s3.HeadObjectOutput{ContentLength: aws.Int64(int64(len(o.data))), ETag: aws.String(o.etag),
+		ContentType: strPtr(o.contentType), CacheControl: strPtr(o.cacheControl)}, nil
 }
 
 func (a acct) ListObjectsV2(_ context.Context, in *s3.ListObjectsV2Input, _ ...func(*s3.Options)) (*s3.ListObjectsV2Output, error) {
@@ -225,8 +255,10 @@ func (a acct) ListObjectsV2(_ context.Context, in *s3.ListObjectsV2Input, _ ...f
 func (a acct) DeleteObjects(_ context.Context, in *s3.DeleteObjectsInput, _ ...func(*s3.Options)) (*s3.DeleteObjectsOutput, error) {
 	bucket := aws.ToString(in.Bucket)
 	var names []string
+	etags := map[string]string{}
 	for _, id := range in.Delete.Objects {
 		names = append(names, aws.ToString(id.Key))
+		etags[aws.ToString(id.Key)] = aws.ToString(id.ETag)
 	}
 	if err := a.w.record(a.account, "DeleteObjects", bucket+" "+strings.Join(names, ",")); err != nil {
 		return nil, err
@@ -236,6 +268,18 @@ func (a acct) DeleteObjects(_ context.Context, in *s3.DeleteObjectsInput, _ ...f
 	out := &s3.DeleteObjectsOutput{}
 	for _, name := range names {
 		denied := false
+		if etag := etags[name]; etag != "" {
+			a.w.deleteETags[bucket+"/"+name] = etag
+			o, exists := a.w.objects[a.account][bucket+"/"+name]
+			switch {
+			case !exists:
+				out.Errors = append(out.Errors, s3types.Error{Key: aws.String(name), Code: aws.String("NoSuchKey"), Message: aws.String("secret detail")})
+				denied = true
+			case o.etag != etag:
+				out.Errors = append(out.Errors, s3types.Error{Key: aws.String(name), Code: aws.String("PreconditionFailed"), Message: aws.String("secret detail")})
+				denied = true
+			}
+		}
 		for fragment, code := range a.w.deleteErrors {
 			if strings.Contains(name, fragment) {
 				out.Errors = append(out.Errors, s3types.Error{Key: aws.String(name), Code: aws.String(code), Message: aws.String("secret detail")})
@@ -275,6 +319,12 @@ func (a acct) UploadPart(_ context.Context, in *s3.UploadPartInput, _ ...func(*s
 func (a acct) CompleteMultipartUpload(_ context.Context, in *s3.CompleteMultipartUploadInput, _ ...func(*s3.Options)) (*s3.CompleteMultipartUploadOutput, error) {
 	a.w.mu.Lock()
 	up := a.w.uploads[aws.ToString(in.UploadId)]
+	a.w.conditions["CompleteMultipartUpload "+up.key] = "if-match=" + aws.ToString(in.IfMatch) + " if-none-match=" + aws.ToString(in.IfNoneMatch)
+	a.w.mu.Unlock()
+	if err := a.w.condition(up.account, up.key, aws.ToString(in.IfMatch), aws.ToString(in.IfNoneMatch)); err != nil {
+		return nil, err
+	}
+	a.w.mu.Lock()
 	var all []byte
 	for _, part := range in.MultipartUpload.Parts {
 		all = append(all, up.parts[aws.ToInt32(part.PartNumber)]...)
