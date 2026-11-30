@@ -51,6 +51,10 @@ const (
 	checkConfigSource  = "config source"        // followed by " <file name>"
 	checkDestination   = "destination readable" // followed by " <file name>"
 	checkWrite         = "write permission"
+	// checks of the services an ecs-shutdown or ecs-resume step covers
+	checkScalingReadable = "scaling readable"
+	checkSavedReadable   = "saved state readable"
+	checkResumeCount     = "resume count known"
 )
 
 // Source reads the env-file repository. Plan 2's *github.Client satisfies it
@@ -114,7 +118,12 @@ type target struct {
 	// versionless is set for a service that only version-less steps cover (restart,
 	// verify, shutdown, resume): there is no image to find and no config to read.
 	versionless bool
-	env         spec.ServiceEnv
+	// shutdown and resume are set when an ecs-shutdown or ecs-resume step covers
+	// the service's group; only then does the plan read its tags and scaling.
+	// resumeCount is the largest count of a covering ecs-resume step (0: none).
+	shutdown, resume bool
+	resumeCount      int
+	env              spec.ServiceEnv
 	// restore is set for a service of a restore run: what the run it
 	// restores recorded about it. Nil for a deploy.
 	restore *restoreOf
@@ -269,17 +278,24 @@ func targetsOf(rawSelection []byte, job spec.Job, inv spec.Inventory, environmen
 			if version == "" && !versionless {
 				return nil, fmt.Errorf("service %q has no version", name)
 			}
+			shutdown, resume, resumeCount := coverage(job, group)
 			if prior, dup := chosen[name]; dup {
 				if prior.version != version {
 					return nil, fmt.Errorf("service %q is selected in groups %q and %q with different versions", name, prior.group, group)
 				}
+				prior.shutdown, prior.resume = prior.shutdown || shutdown, prior.resume || resume
+				prior.resumeCount = max(prior.resumeCount, resumeCount)
+				chosen[name] = prior
 				continue
 			}
 			entry, ok := inv.Services[name].Environments[environment]
 			if !ok {
 				return nil, fmt.Errorf("service %q has no entry for environment %q in the inventory snapshot", name, environment)
 			}
-			chosen[name] = target{name: name, group: group, version: version, versionless: versionless, env: entry}
+			chosen[name] = target{
+				name: name, group: group, version: version, versionless: versionless, env: entry,
+				shutdown: shutdown, resume: resume, resumeCount: resumeCount,
+			}
 		}
 	}
 	if len(chosen) == 0 {
@@ -291,6 +307,24 @@ func targetsOf(rawSelection []byte, job spec.Job, inv spec.Inventory, environmen
 	}
 	sort.Slice(targets, func(i, j int) bool { return targets[i].name < targets[j].name })
 	return targets, nil
+}
+
+// coverage says whether the job has an ecs-shutdown or an ecs-resume step for
+// the group, and the largest count of its ecs-resume steps.
+func coverage(job spec.Job, group string) (shutdown, resume bool, resumeCount int) {
+	for _, step := range job.Steps {
+		if step.Group != group {
+			continue
+		}
+		switch step.Use {
+		case "ecs-shutdown":
+			shutdown = true
+		case "ecs-resume":
+			resume = true
+			resumeCount = max(resumeCount, step.Count)
+		}
+	}
+	return shutdown, resume, resumeCount
 }
 
 // resolution is the state shared by the services of one attempt.
@@ -380,6 +414,8 @@ type serviceRun struct {
 	r      *resolution
 	t      target
 	region string // where the service runs; S3 is read there too
+	// serviceOK is set when the "service exists" check passed.
+	serviceOK bool
 
 	svc                 manifest.Service
 	core, sources, dest []manifest.Check
@@ -404,6 +440,9 @@ func (r *resolution) resolveService(ctx context.Context, t target) (result servi
 		return s.result()
 	}
 	s.checkService(ctx)
+	if t.shutdown || t.resume {
+		s.inspectScaling(ctx)
+	}
 	if t.versionless {
 		s.svc.ECRRepository = "" // nothing deploys an image, so the manifest names none
 		return s.result()
@@ -536,6 +575,7 @@ func (s *serviceRun) checkService(ctx context.Context) {
 	}
 	s.svc.PreviousTaskDefinition = taskDefinition
 	s.svc.PreviousVersion = previousVersion(td, s.t.env.ECRRepository)
+	s.serviceOK = true
 	s.add(&s.core, checkServiceExists, "passed", "ACTIVE, running "+taskDefinition)
 }
 

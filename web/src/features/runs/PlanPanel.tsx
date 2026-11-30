@@ -1,49 +1,69 @@
-import { useEffect, useRef } from 'react'
-import { isFinalRunState } from '../../api/types'
-import type { Check, ConfigItem, Plan, PlanService, RunDetail } from '../../api/types'
-import { Card, DataTable, Loading, Note, Tag, type DataColumn } from '../../ui'
-import { failedChecks, fallbackItems } from './planModel'
-import { useRunPlan } from './queries'
-import './plan-panel.css'
+import { useEffect, useRef } from "react";
+import { isFinalRunState } from "../../api/types";
+import type {
+  Check,
+  ConfigItem,
+  Plan,
+  PlanService,
+  RunDetail,
+  RunStep,
+} from "../../api/types";
+import { Card, DataTable, Loading, Note, Tag, type DataColumn } from "../../ui";
+import { failedChecks, fallbackItems, taskNotes } from "./planModel";
+import { useRunPlan } from "./queries";
+import "./plan-panel.css";
 
-const OPEN_STATES: RunDetail['state'][] = ['planned', 'waiting_approval']
+const OPEN_STATES: RunDetail["state"][] = ["planned", "waiting_approval"];
 
 function plural(count: number, one: string, many: string) {
-  return `${count} ${count === 1 ? one : many}`
+  return `${count} ${count === 1 ? one : many}`;
 }
 
 function summaryLine(plan: Plan) {
-  const changing = plan.services.flatMap((service) => service.config).filter((item) => item.change === 'new' || item.change === 'changed').length
-  const services = plural(plan.services.length, 'service', 'services')
-  if (changing === 0) return `Plan: ${services}, no config files change`
-  return `Plan: ${services}, ${changing} ${changing === 1 ? 'config file changes' : 'config files change'}`
+  const changing = plan.services
+    .flatMap((service) => service.config)
+    .filter(
+      (item) => item.change === "new" || item.change === "changed",
+    ).length;
+  const services = plural(plan.services.length, "service", "services");
+  if (changing === 0) return `Plan: ${services}, no config files change`;
+  return `Plan: ${services}, ${changing} ${changing === 1 ? "config file changes" : "config files change"}`;
 }
 
 function joinNames(names: string[]) {
-  return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : (names[0] ?? '')
+  return names.length > 1
+    ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`
+    : (names[0] ?? "");
 }
 
 interface FallbackGroup {
-  branch: string | undefined
-  version: string
-  services: string[]
+  branch: string | undefined;
+  version: string;
+  services: string[];
 }
 
 // One group per (fallback branch, version) so each sentence names the right branch and version.
-function groupFallbacks(found: ReturnType<typeof fallbackItems>): FallbackGroup[] {
-  const groups = new Map<string, FallbackGroup>()
+function groupFallbacks(
+  found: ReturnType<typeof fallbackItems>,
+): FallbackGroup[] {
+  const groups = new Map<string, FallbackGroup>();
   for (const { service, item } of found) {
-    const key = `${item.branch ?? ''}\u0000${service.version}`
-    const group = groups.get(key) ?? { branch: item.branch, version: service.version, services: [] }
-    if (!group.services.includes(service.name)) group.services.push(service.name)
-    groups.set(key, group)
+    const key = `${item.branch ?? ""}\u0000${service.version}`;
+    const group = groups.get(key) ?? {
+      branch: item.branch,
+      version: service.version,
+      services: [],
+    };
+    if (!group.services.includes(service.name))
+      group.services.push(service.name);
+    groups.set(key, group);
   }
-  return [...groups.values()]
+  return [...groups.values()];
 }
 
 function fallbackSentence(group: FallbackGroup) {
-  const from = group.branch ? `branch ${group.branch}` : 'another branch'
-  return `Env files for ${joinNames(group.services)} come from ${from} because branch v${group.version} does not exist`
+  const from = group.branch ? `branch ${group.branch}` : "another branch";
+  return `Env files for ${joinNames(group.services)} come from ${from} because branch v${group.version} does not exist`;
 }
 
 function CheckList({ checks }: { checks: Check[] }) {
@@ -51,15 +71,16 @@ function CheckList({ checks }: { checks: Check[] }) {
     <ul className="plan-checks">
       {checks.map((check) => (
         <li key={`${check.name}/${check.service}`}>
-          <strong>{check.name}</strong> for <span className="plan-mono">{check.service}</span>: {check.detail}
+          <strong>{check.name}</strong> for{" "}
+          <span className="plan-mono">{check.service}</span>: {check.detail}
         </li>
       ))}
     </ul>
-  )
+  );
 }
 
 function KeyList({ label, keys }: { label: string; keys: string[] }) {
-  if (keys.length === 0) return null
+  if (keys.length === 0) return null;
   return (
     <div className="plan-keys">
       <span className="plan-keys-label">{label}</span>
@@ -69,16 +90,19 @@ function KeyList({ label, keys }: { label: string; keys: string[] }) {
         </Tag>
       ))}
     </div>
-  )
+  );
 }
 
 function ConfigEntry({ item }: { item: ConfigItem }) {
-  const keys = item.kind === 'env' && item.change === 'changed' ? item.keys : null
+  const keys =
+    item.kind === "env" && item.change === "changed" ? item.keys : null;
   return (
     <li className="plan-config-item">
       <span className="plan-config-head">
         <span className="plan-mono">{item.name}</span>
-        <Tag data-change={item.change}>{item.change === 'unknown' ? 'Unknown' : item.change}</Tag>
+        <Tag data-change={item.change}>
+          {item.change === "unknown" ? "Unknown" : item.change}
+        </Tag>
       </span>
       {keys && (
         <>
@@ -87,27 +111,51 @@ function ConfigEntry({ item }: { item: ConfigItem }) {
           <KeyList label="Changed" keys={keys.changed} />
           {keys.hidden ? (
             <Note>
-              {keys.hidden} {keys.hidden === 1 ? 'name' : 'names'} not shown because they look like values
+              {keys.hidden} {keys.hidden === 1 ? "name" : "names"} not shown
+              because they look like values
             </Note>
           ) : null}
         </>
       )}
       {item.not_restored && <Note tone="warning">{item.not_restored}</Note>}
     </li>
-  )
+  );
 }
 
 /** A service no step deploys a version to: its plan has no version and is not a restore. */
 function isVersionless(service: PlanService, restore: boolean) {
-  return !restore && service.version === ''
+  return !restore && service.version === "";
 }
 
-function columnsFor(restore: boolean): DataColumn<PlanService>[] {
+function columnsFor(
+  restore: boolean,
+  steps: RunStep[],
+  withTasks: boolean,
+): DataColumn<PlanService>[] {
+  const tasksColumn: DataColumn<PlanService>[] = withTasks
+    ? [
+        {
+          key: "tasks",
+          header: "Tasks",
+          render: (service) => (
+            <ul className="plan-config">
+              {taskNotes(service, steps).map((note) => (
+                <li key={note}>{note}</li>
+              ))}
+            </ul>
+          ),
+        },
+      ]
+    : [];
   return [
-    { key: 'service', header: 'Service', render: (service) => <span className="plan-mono">{service.name}</span> },
     {
-      key: 'from',
-      header: restore ? 'Now' : 'From',
+      key: "service",
+      header: "Service",
+      render: (service) => <span className="plan-mono">{service.name}</span>,
+    },
+    {
+      key: "from",
+      header: restore ? "Now" : "From",
       render: (service) =>
         isVersionless(service, restore) ? (
           <span className="plan-old">no version change</span>
@@ -120,23 +168,33 @@ function columnsFor(restore: boolean): DataColumn<PlanService>[] {
         ),
     },
     {
-      key: 'to',
-      header: restore ? 'Restored to' : 'To',
-      render: (service) => <span className="plan-mono">{isVersionless(service, restore) ? '–' : service.version}</span>,
-    },
-    {
-      key: 'task',
-      header: 'Task definition',
+      key: "to",
+      header: restore ? "Restored to" : "To",
       render: (service) => (
         <span className="plan-mono">
-          {service.previous_task_definition}
-          {service.target_task_definition && <> {'→'} {service.target_task_definition}</>}
+          {isVersionless(service, restore) ? "–" : service.version}
         </span>
       ),
     },
     {
-      key: 'config',
-      header: 'Config',
+      key: "task",
+      header: "Task definition",
+      render: (service) => (
+        <span className="plan-mono">
+          {service.previous_task_definition}
+          {service.target_task_definition && (
+            <>
+              {" "}
+              {"→"} {service.target_task_definition}
+            </>
+          )}
+        </span>
+      ),
+    },
+    ...tasksColumn,
+    {
+      key: "config",
+      header: "Config",
       render: (service) =>
         service.config.length === 0 ? (
           <span className="plan-old">none</span>
@@ -148,24 +206,24 @@ function columnsFor(restore: boolean): DataColumn<PlanService>[] {
           </ul>
         ),
     },
-  ]
+  ];
 }
 
 export function PlanPanel({ run }: { run: RunDetail }) {
-  const { data: plan, error, isPending, refetch } = useRunPlan(run.id)
+  const { data: plan, error, isPending, refetch } = useRunPlan(run.id);
 
   // A 404 means "not planned yet". When the run's state moves past resolving (a state event on an open page),
   // ask again, so the plan appears without a reload, also for a person who cannot start the run.
   // The ref holds the state the run was in when the plan was last asked for. It moves only when we ask again, so a
   // state event that arrives while the first request is in flight is still seen once that request answers 404.
-  const stateAtLastAsk = useRef(run.state)
-  const notPlanned = error?.status === 404
+  const stateAtLastAsk = useRef(run.state);
+  const notPlanned = error?.status === 404;
   useEffect(() => {
-    if (!notPlanned || stateAtLastAsk.current === run.state) return
-    if (run.state === 'resolving') return
-    stateAtLastAsk.current = run.state
-    void refetch()
-  }, [run.state, notPlanned, refetch])
+    if (!notPlanned || stateAtLastAsk.current === run.state) return;
+    if (run.state === "resolving") return;
+    stateAtLastAsk.current = run.state;
+    void refetch();
+  }, [run.state, notPlanned, refetch]);
 
   if (isPending || notPlanned) {
     return (
@@ -176,10 +234,12 @@ export function PlanPanel({ run }: { run: RunDetail }) {
         ) : isFinalRunState(run.state) ? (
           <p className="plan-old">This run has no plan.</p>
         ) : (
-          <p className="plan-old">Loading plan. It appears once the run has been planned.</p>
+          <p className="plan-old">
+            Loading plan. It appears once the run has been planned.
+          </p>
         )}
       </Card>
-    )
+    );
   }
   if (error || !plan) {
     return (
@@ -187,14 +247,16 @@ export function PlanPanel({ run }: { run: RunDetail }) {
         <h2 className="plan-title">Plan</h2>
         <Note tone="error">The plan could not be loaded: {error?.message}</Note>
       </Card>
-    )
+    );
   }
 
-  const restore = run.kind === 'restore' || plan.restore_of != null
-  const failed = failedChecks(plan)
-  const fallbacks = fallbackItems(plan)
-  const fallbackGroups = groupFallbacks(fallbacks)
-  const unverified = plan.checks.filter((check) => check.status === 'not_verified')
+  const restore = run.kind === "restore" || plan.restore_of != null;
+  const failed = failedChecks(plan);
+  const fallbacks = fallbackItems(plan);
+  const fallbackGroups = groupFallbacks(fallbacks);
+  const unverified = plan.checks.filter(
+    (check) => check.status === "not_verified",
+  );
 
   return (
     <Card className="plan-panel">
@@ -202,7 +264,8 @@ export function PlanPanel({ run }: { run: RunDetail }) {
       {failed.length > 0 && (
         <Note tone="error" className="plan-failed">
           <p>
-            <strong>This run cannot start.</strong> {plural(failed.length, 'check failed', 'checks failed')}.
+            <strong>This run cannot start.</strong>{" "}
+            {plural(failed.length, "check failed", "checks failed")}.
           </p>
           <CheckList checks={failed} />
         </Note>
@@ -216,19 +279,31 @@ export function PlanPanel({ run }: { run: RunDetail }) {
           {fallbackGroups.length > 0 && (
             <Note tone="warning">
               {fallbackGroups.map((group) => (
-                <p key={`${group.branch}/${group.version}`}>{fallbackSentence(group)}</p>
+                <p key={`${group.branch}/${group.version}`}>
+                  {fallbackSentence(group)}
+                </p>
               ))}
             </Note>
           )}
           {unverified.length > 0 && (
             <Note tone="info">
-              {plural(unverified.length, 'check', 'checks')} could not be verified:{' '}
-              {unverified.map((check) => `${check.name} for ${check.service}`).join(', ')}.
+              {plural(unverified.length, "check", "checks")} could not be
+              verified:{" "}
+              {unverified
+                .map((check) => `${check.name} for ${check.service}`)
+                .join(", ")}
+              .
             </Note>
           )}
           <DataTable
             label="Plan"
-            columns={columnsFor(restore)}
+            columns={columnsFor(
+              restore,
+              run.steps,
+              plan.services.some(
+                (service) => service.desired_count !== undefined,
+              ),
+            )}
             rows={plan.services}
             rowKey={(service) => service.name}
             empty={<p className="plan-old">The plan changes no services.</p>}
@@ -237,5 +312,5 @@ export function PlanPanel({ run }: { run: RunDetail }) {
         </div>
       </details>
     </Card>
-  )
+  );
 }

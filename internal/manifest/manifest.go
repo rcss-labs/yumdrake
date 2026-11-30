@@ -35,6 +35,35 @@ type Service struct {
 	PreviousVersion        string       `json:"previous_version"`                 // "" if unknown
 	TargetTaskDefinition   string       `json:"target_task_definition,omitempty"` // restore only: exact task definition ARN to put the service on; "" for a deploy
 	Config                 []ConfigItem `json:"config"`                           // env files then TOMLs, in inventory order
+
+	// What the plan saw of a service that an ecs-shutdown or ecs-resume step
+	// covers. Informational only: none of it is part of Identity, so a count that
+	// changes between plan and run does not invalidate an approval (the steps
+	// read the live state again).
+	DesiredCount *int32       `json:"desired_count,omitempty"`
+	RunningCount *int32       `json:"running_count,omitempty"`
+	Scaling      *ScalingInfo `json:"scaling,omitempty"`
+	// SavedState is the decoded yumdrake:resume tag, when the service has one.
+	SavedState *SavedState `json:"saved_state,omitempty"`
+}
+
+// ScalingInfo is the Application Auto Scaling target of a service. Exists is
+// false when the service has none; the other fields are then zero.
+type ScalingInfo struct {
+	Exists bool  `json:"exists"`
+	Min    int32 `json:"min"`
+	Max    int32 `json:"max"`
+	// Suspended is true when dynamic scale-in, scale-out and scheduled scaling
+	// are all suspended.
+	Suspended bool `json:"suspended"`
+}
+
+// SavedState is what an earlier ecs-shutdown recorded on the service.
+type SavedState struct {
+	Count int32 `json:"count"`
+	RunID int64 `json:"run_id"`
+	// Scaling is the recorded auto scaling; nil when the shutdown recorded none.
+	Scaling *ScalingInfo `json:"scaling,omitempty"`
 }
 
 // ConfigItem is one config file pinned for a service.
@@ -87,7 +116,7 @@ type Check struct {
 // keeps its identity.
 //
 // Excluded: the manifest ID and run ID, label, checks, group, previous version,
-// ECR repository, artifact keys, change and key-diff fields, sizes and sources.
+// ECR repository, the observed desired and running counts, scaling and saved state, artifact keys, change and key-diff fields, sizes and sources.
 // The encoding is fixed by the struct field order below; do not reorder or
 // rename fields without a deliberate identity-version change.
 func Identity(m Manifest) string {

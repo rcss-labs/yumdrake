@@ -37,6 +37,32 @@ type planServiceView struct {
 	PreviousVersion        string           `json:"previous_version"`
 	TargetTaskDefinition   string           `json:"target_task_definition,omitempty"`
 	Config                 []planConfigView `json:"config"`
+	// What the plan saw of a service an ecs-shutdown or ecs-resume step covers;
+	// absent for every other service.
+	DesiredCount *int32              `json:"desired_count,omitempty"`
+	RunningCount *int32              `json:"running_count,omitempty"`
+	Scaling      *planScalingView    `json:"scaling,omitempty"`
+	SavedState   *planSavedStateView `json:"saved_state,omitempty"`
+}
+
+type planScalingView struct {
+	Exists    bool  `json:"exists"`
+	Min       int32 `json:"min"`
+	Max       int32 `json:"max"`
+	Suspended bool  `json:"suspended"`
+}
+
+type planSavedStateView struct {
+	Count   int32            `json:"count"`
+	RunID   int64            `json:"run_id"`
+	Scaling *planScalingView `json:"scaling,omitempty"`
+}
+
+func scalingView(s *manifest.ScalingInfo) *planScalingView {
+	if s == nil {
+		return nil
+	}
+	return &planScalingView{Exists: s.Exists, Min: s.Min, Max: s.Max, Suspended: s.Suspended}
 }
 
 type planConfigView struct {
@@ -111,6 +137,10 @@ func planOf(m manifest.Manifest) planView {
 			PreviousTaskDefinition: s.PreviousTaskDefinition, PreviousVersion: s.PreviousVersion,
 			TargetTaskDefinition: s.TargetTaskDefinition,
 			Config:               make([]planConfigView, 0, len(s.Config)),
+			DesiredCount:         s.DesiredCount, RunningCount: s.RunningCount, Scaling: scalingView(s.Scaling),
+		}
+		if s.SavedState != nil {
+			sv.SavedState = &planSavedStateView{Count: s.SavedState.Count, RunID: s.SavedState.RunID, Scaling: scalingView(s.SavedState.Scaling)}
 		}
 		for _, c := range s.Config {
 			cv := planConfigView{

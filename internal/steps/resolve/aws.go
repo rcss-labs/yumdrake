@@ -9,6 +9,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
+	aas "github.com/aws/aws-sdk-go-v2/service/applicationautoscaling"
 	"github.com/aws/aws-sdk-go-v2/service/ecr"
 	"github.com/aws/aws-sdk-go-v2/service/ecs"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -23,6 +24,13 @@ import (
 type ECSAPI interface {
 	DescribeServices(ctx context.Context, in *ecs.DescribeServicesInput, opts ...func(*ecs.Options)) (*ecs.DescribeServicesOutput, error)
 	DescribeTaskDefinition(ctx context.Context, in *ecs.DescribeTaskDefinitionInput, opts ...func(*ecs.Options)) (*ecs.DescribeTaskDefinitionOutput, error)
+}
+
+// ScalingAPI is the part of the Application Auto Scaling client the resolve step
+// uses, to show what an ecs-shutdown would lower. *applicationautoscaling.Client
+// satisfies it.
+type ScalingAPI interface {
+	DescribeScalableTargets(ctx context.Context, in *aas.DescribeScalableTargetsInput, opts ...func(*aas.Options)) (*aas.DescribeScalableTargetsOutput, error)
 }
 
 // ECRAPI is the part of the ECR client the steps use. *ecr.Client satisfies it.
@@ -47,6 +55,8 @@ type Clients struct {
 	ECR ECRAPI
 	S3  S3API
 	STS STSAPI
+	// Scaling is only used for services an ecs-shutdown or ecs-resume step covers.
+	Scaling ScalingAPI
 }
 
 // NewClients builds the SDK clients over cfg. S3 uses path-style addressing
@@ -58,6 +68,8 @@ func NewClients(cfg aws.Config, o awsx.Options) Clients {
 		ECR: ecr.NewFromConfig(cfg),
 		S3:  s3.NewFromConfig(cfg, func(so *s3.Options) { so.UsePathStyle = o.UsePathStyleS3() }),
 		STS: sts.NewFromConfig(cfg),
+
+		Scaling: aas.NewFromConfig(cfg),
 	}
 }
 
