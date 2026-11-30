@@ -557,6 +557,38 @@ func TestSetInventorySourceSyncsAndInventoryIsServed(t *testing.T) {
 	}
 }
 
+func TestInventoryGroupsEnvironmentsByAccount(t *testing.T) {
+	h := newHarness(t)
+	before := h.mustDo("GET", "/api/v1/inventory", nil, http.StatusOK)
+	if accounts, ok := before["accounts"].([]any); !ok || len(accounts) != 0 {
+		t.Errorf("accounts without an inventory = %v, want []", before["accounts"])
+	}
+
+	h.pushInventory("c1")
+	h.setInventorySource()
+	// Only the second account of the fixture is connected in Admin.
+	h.mustDo("POST", "/api/v1/admin/aws-accounts", map[string]any{
+		"name": "acct-b", "account_id": "222222222222",
+		"discovery": awsKeyCredential("AKIADISCOVERYKEY0001", "discovery/Secret+AccessKey/0123456789abcdef"),
+		"deploy":    awsKeyCredential("AKIADEPLOYKEYXXXX002", "deploy/Secret+AccessKey/fedcba9876543210"),
+	}, http.StatusCreated)
+
+	inv := h.mustDo("GET", "/api/v1/inventory", nil, http.StatusOK)
+	got, err := json.Marshal(inv["accounts"])
+	if err != nil {
+		t.Fatalf("encode accounts: %v", err)
+	}
+	want := `[{"aws_account":"111111111111","environments":["hetzner-01"],"name":null},` +
+		`{"aws_account":"222222222222","environments":["dev-02","dev-03"],"name":"acct-b"},` +
+		`{"aws_account":"333333333333","environments":["preprod-01","prod-01"],"name":null}]`
+	if string(got) != want {
+		t.Errorf("accounts = %s, want %s", got, want)
+	}
+	if envs, _ := inv["environments"].([]any); len(envs) != 5 {
+		t.Errorf("the flat environments list changed: %v", inv["environments"])
+	}
+}
+
 func TestCorrectingTheInventoryPathActivatesAtTheSameHead(t *testing.T) {
 	h := newHarness(t)
 	h.pushInventory("c1")

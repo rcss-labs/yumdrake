@@ -30,7 +30,17 @@ type inventoryResponse struct {
 	SyncErrorAt  *time.Time           `json:"sync_error_at"`
 	Rejected     *rejected            `json:"rejected"`
 	Environments []environmentSummary `json:"environments"`
-	Services     []serviceSummary     `json:"services"`
+	// Accounts groups Environments by AWS account, in order of first appearance.
+	Accounts []accountSummary `json:"accounts"`
+	Services []serviceSummary `json:"services"`
+}
+
+// accountSummary is an AWS account of the active inventory. Name is the name
+// it is connected under in Admin, null when it is not connected.
+type accountSummary struct {
+	AWSAccount   string   `json:"aws_account"`
+	Name         *string  `json:"name"`
+	Environments []string `json:"environments"`
 }
 
 // rejected is a newer commit that failed validation; the active one stays.
@@ -60,7 +70,7 @@ func (s *server) inventoryView(ctx context.Context) (inventoryResponse, spec.Inv
 	}
 	out := inventoryResponse{
 		CheckedAt: status.CheckedAt, SyncError: status.SyncError, SyncErrorAt: status.SyncErrorAt,
-		Environments: []environmentSummary{}, Services: []serviceSummary{},
+		Environments: []environmentSummary{}, Accounts: []accountSummary{}, Services: []serviceSummary{},
 	}
 	if status.Problems != nil && status.ProblemsCommit != "" {
 		var problems spec.Problems
@@ -99,12 +109,46 @@ func (s *server) inventoryView(ctx context.Context) (inventoryResponse, spec.Inv
 }
 
 func (s *server) getInventory(w http.ResponseWriter, r *http.Request) {
-	view, _, _, _, err := s.inventoryView(r.Context())
+	view, inventory, _, active, err := s.inventoryView(r.Context())
 	if err != nil {
 		s.internalError(w, r, err)
 		return
 	}
+	// Only this route shows account names, so the lookup stays out of inventoryView.
+	if active {
+		connected, err := store.ListAWSAccounts(r.Context(), s.Pool)
+		if err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		view.Accounts = accountSummaries(inventory, connected)
+	}
 	writeJSON(w, http.StatusOK, view)
+}
+
+// accountSummaries groups the environments of the inventory by AWS account and
+// names the accounts that are connected.
+func accountSummaries(inventory spec.Inventory, connected []store.AWSAccount) []accountSummary {
+	names := make(map[string]string, len(connected))
+	for _, account := range connected {
+		names[account.AccountID] = account.Name
+	}
+	out := []accountSummary{}
+	position := map[string]int{}
+	for _, environment := range inventory.Environments {
+		i, seen := position[environment.AWSAccount]
+		if !seen {
+			summary := accountSummary{AWSAccount: environment.AWSAccount, Environments: []string{}}
+			if name, ok := names[environment.AWSAccount]; ok {
+				summary.Name = &name
+			}
+			i = len(out)
+			position[environment.AWSAccount] = i
+			out = append(out, summary)
+		}
+		out[i].Environments = append(out[i].Environments, environment.Name)
+	}
+	return out
 }
 
 func (s *server) getService(w http.ResponseWriter, r *http.Request) {

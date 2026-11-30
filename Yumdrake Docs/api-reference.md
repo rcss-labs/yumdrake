@@ -180,10 +180,12 @@ The CLI polls `POST /api/v1/cli/login/token` with `{"device_code": "..."}`, no f
  "rejected": {"commit": "a1b2...", "problems": [{"file": "services/orders.yaml", "line": 7, "message": "..."}]},
  "environments": [{"name": "dev-02", "label": "dev", "aws_account": "222222222222", "config_fallback": true},
   {"name": "prod-01", "label": "prod", "aws_account": "333333333333", "config_fallback": false}],
+ "accounts": [{"aws_account": "222222222222", "name": "dev-account", "environments": ["dev-02"]},
+  {"aws_account": "333333333333", "name": null, "environments": ["prod-01"]}],
  "services": [{"name": "orders", "environments": ["dev-02", "prod-01"]}]}
 ```
 
-`rejected` is null unless a newer commit was refused.
+`rejected` is null unless a newer commit was refused. `environments` is the flat list of every environment; `accounts` groups the same environments by the AWS account that owns them in `accounts.yaml`, accounts in order of first appearance and environments in file order. `name` is the name the account is connected under in Admin, and null when it is not connected. `accounts` is `[]` while no inventory is active.
 
 `POST /api/v1/jobs` takes `{"repo": "example-org/deploy-config", "branch": "main", "path": "jobs/deploy-backend.yaml"}`; `path` is required. A `folder_id` is refused (`400`): the job's folder comes from `folder:` in its file, is created by the first good sync, and follows the file afterwards (audit entries `folder.create` and `job.folder_change`, made by the system). `409` if that file is already registered. For a caller who is not an administrator, `400` if the branch is not protected on GitHub or does not exist, and `503` if GitHub cannot be reached to check; nothing is stored in those cases.
 
