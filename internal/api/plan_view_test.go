@@ -82,3 +82,32 @@ func TestPlanViewShowsTheTaskStateOfShutdownAndResumeServices(t *testing.T) {
 		t.Errorf("api = %+v: a service nothing inspected must show nothing", api)
 	}
 }
+
+// A service a generic-action step covers shows what the plan resolved for each
+// step; a service none covers carries no steps field at all.
+func TestPlanViewShowsTheResolvedStepsOfAFrontendService(t *testing.T) {
+	site := manifest.Service{Name: "site", Steps: []manifest.StepPlan{{
+		Name: "pull", Use: "s3-action", Do: "get", From: "s3://builds/1.2.3/site.zip", FromAccount: "555566667777", To: "in",
+		Source: &manifest.PinnedSource{Count: 1, TotalSize: 9, Objects: []manifest.PinnedObject{{Key: "1.2.3/site.zip", ETag: "e", Size: 9}}},
+	}, {
+		Name: "clean", Use: "s3-action", Do: "delete", Target: "s3://b/old/", Account: "111122223333", MaxObjects: 10, Matched: &manifest.Matched{Count: 4, TotalSize: 40},
+	}}}
+	raw, err := json.Marshal(planOf(manifest.Manifest{Services: []manifest.Service{site, {Name: "api"}}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"from_account":"555566667777"`, `"total_size":9`, `"matched":{"count":4,"total_size":40}`, `"max_objects":10`} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("plan = %s, want it to contain %s", raw, want)
+		}
+	}
+	var decoded struct {
+		Services []map[string]json.RawMessage `json:"services"`
+	}
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if _, has := decoded.Services[1]["steps"]; has {
+		t.Errorf("a service without such steps must have no steps field: %v", decoded.Services[1])
+	}
+}

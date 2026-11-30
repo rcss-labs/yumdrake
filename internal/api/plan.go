@@ -43,6 +43,11 @@ type planServiceView struct {
 	RunningCount *int32              `json:"running_count,omitempty"`
 	Scaling      *planScalingView    `json:"scaling,omitempty"`
 	SavedState   *planSavedStateView `json:"saved_state,omitempty"`
+	// Steps is what the plan resolved for the steps of the service's group that use
+	// s3-action, run-code, s3-publish, cf-invalidation or verify with a url:
+	// placeholders filled in, the accounts each side uses, and what was pinned or
+	// found. Absent for a service no such step covers.
+	Steps []manifest.StepPlan `json:"steps,omitempty"`
 }
 
 type planScalingView struct {
@@ -138,6 +143,7 @@ func planOf(m manifest.Manifest) planView {
 			TargetTaskDefinition: s.TargetTaskDefinition,
 			Config:               make([]planConfigView, 0, len(s.Config)),
 			DesiredCount:         s.DesiredCount, RunningCount: s.RunningCount, Scaling: scalingView(s.Scaling),
+			Steps: s.Steps,
 		}
 		if s.SavedState != nil {
 			sv.SavedState = &planSavedStateView{Count: s.SavedState.Count, RunID: s.SavedState.RunID, Scaling: scalingView(s.SavedState.Scaling)}

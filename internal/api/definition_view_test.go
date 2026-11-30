@@ -72,3 +72,38 @@ func TestJobDefinitionViewKeepsNullForAJobWithoutADefinition(t *testing.T) {
 		}
 	}
 }
+
+// A group whose steps write {version} needs one, and the new step fields reach
+// the definition view with their json names.
+func TestJobDefinitionViewCarriesTheFieldsOfTheGenericActions(t *testing.T) {
+	job := spec.Job{
+		ID:     "site",
+		Groups: []spec.Group{{ID: "pinned", Services: []string{"site"}}, {ID: "latest", Services: []string{"other"}}},
+		Steps: []spec.Step{
+			{Name: "pull", Use: "s3-action", Do: "get", Group: "pinned", From: "s3://b/{version}/x.zip", To: "in"},
+			{Name: "clean", Use: "s3-action", Do: "delete", Group: "latest", Target: "s3://b/old/", MaxObjects: 5},
+			{Name: "check", Use: "verify", Group: "latest", URL: "https://x.example.com", ExpectStatus: 204},
+		},
+	}
+	stored, _ := json.Marshal(job)
+	raw, err := jobDefinitionView(stored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var view struct {
+		Groups []struct {
+			ID           string `json:"id"`
+			NeedsVersion bool   `json:"needs_version"`
+		} `json:"groups"`
+		Steps []map[string]any `json:"steps"`
+	}
+	if err := json.Unmarshal(raw, &view); err != nil {
+		t.Fatal(err)
+	}
+	if !view.Groups[0].NeedsVersion || view.Groups[1].NeedsVersion {
+		t.Errorf("groups = %+v, want only the {version} group to need a version", view.Groups)
+	}
+	if view.Steps[0]["do"] != "get" || view.Steps[0]["from"] != "s3://b/{version}/x.zip" || view.Steps[1]["max_objects"] != float64(5) || view.Steps[2]["url"] != "https://x.example.com" {
+		t.Errorf("steps = %v", view.Steps)
+	}
+}
