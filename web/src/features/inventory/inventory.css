@@ -192,6 +192,22 @@
   flex-direction: column;
   gap: 16px;
 }
+/* Every account has its own table; fixed layout and shared widths line their columns up. */
+.inv-accounts .ui-table {
+  table-layout: fixed;
+}
+.inv-accounts .inv-col-env {
+  width: 30%;
+}
+.inv-accounts .inv-col-label {
+  width: 20%;
+}
+.inv-accounts .inv-col-fallback {
+  width: 30%;
+}
+.inv-accounts .inv-col-services {
+  width: 20%;
+}
 .inv-account-head {
   display: flex;
   justify-content: space-between;

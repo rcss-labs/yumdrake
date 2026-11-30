@@ -15,14 +15,16 @@ function AccountCard({
   const count = environments.length
 
   const columns: DataColumn<EnvironmentSummary>[] = [
-    { key: 'name', header: 'Environment', render: (row) => <span className="mono inv-strong">{row.name}</span> },
-    { key: 'label', header: 'Label', render: (row) => <Tag>{row.label}</Tag> },
+    // Fixed widths (inventory.css) keep the columns aligned across every account's table.
+    { key: 'name', header: 'Environment', className: 'inv-col-env', render: (row) => <span className="mono inv-strong">{row.name}</span> },
+    { key: 'label', header: 'Label', className: 'inv-col-label', render: (row) => <Tag>{row.label}</Tag> },
     {
       key: 'config_fallback',
       header: 'Config fallback',
+      className: 'inv-col-fallback',
       render: (row) => `Config fallback: ${row.config_fallback ? 'on' : 'off'}`,
     },
-    { key: 'services', header: 'Services set up', className: 'num', render: (row) => serviceCount(row.name) },
+    { key: 'services', header: 'Services set up', className: 'num inv-col-services', render: (row) => serviceCount(row.name) },
   ]
 
   return (
