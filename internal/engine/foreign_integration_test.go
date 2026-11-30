@@ -33,29 +33,38 @@ func newForeignHarness(t *testing.T, opts harnessOptions) *harness {
 		},
 		Services: map[string]spec.Service{},
 	}
-	var g, hh []string
+	var g, hh, k []string
 	for _, name := range []string{"s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8"} {
-		if name <= "s4" {
+		switch {
+		case name <= "s4":
 			g = append(g, name)
-		} else {
+		case name <= "s6":
 			hh = append(hh, name)
+		default:
+			k = append(k, name)
 		}
 		envs := map[string]spec.ServiceEnv{}
 		for _, env := range inv.Environments {
+			target := env.AWSAccount // the account a "k" step changes: the environment's own, except s8 in staging
+			if name == "s8" && env.Name == testEnvironment {
+				target = foreignAccount
+			}
 			envs[env.Name] = spec.ServiceEnv{
 				ECSService: "arn:aws:ecs:eu-west-1:" + env.AWSAccount + ":service/cluster/" + name + "-" + env.Name,
-				Vars:       map[string]string{"bucket": name + "-" + env.Name},
+				Vars:       map[string]string{"bucket": name + "-" + env.Name, "target": target},
 			}
 		}
 		inv.Services[name] = spec.Service{Name: name, Versions: testVersions, Environments: envs}
 	}
 	job := spec.Job{
 		ID: testJobID, Title: "Release", Labels: []string{testLabel, "prod"},
-		Groups: []spec.Group{{ID: "g", Services: g}, {ID: "h", Services: hh}},
+		Groups: []spec.Group{{ID: "g", Services: g}, {ID: "h", Services: hh}, {ID: "k", Services: k}},
 		Steps: []spec.Step{
 			{Name: "deploy", Use: "ecs-deploy", Group: "g"},
 			{Name: "wipe", Use: "s3-action", Do: "delete", Group: "g", Target: "s3://{bucket}/old/", Account: foreignAccount, MaxObjects: 5},
 			{Name: "deploy-h", Use: "ecs-deploy", Group: "h"},
+			{Name: "deploy-k", Use: "ecs-deploy", Group: "k"},
+			{Name: "wipe-k", Use: "s3-action", Do: "delete", Group: "k", Target: "s3://{bucket}/k/", Account: "{target}", MaxObjects: 5},
 		},
 	}
 	if len(opts.approvalFor) > 0 {
@@ -171,6 +180,18 @@ func TestOnlySelectedServicesCountForTheForeignAccount(t *testing.T) {
 	}
 	if run.ApprovalRequired {
 		t.Error("a run that changes no foreign account must not need approval because of one")
+	}
+}
+
+func TestAnUnselectedServiceOfASelectedGroupDoesNotCount(t *testing.T) {
+	h := newForeignHarness(t, harnessOptions{})
+	devOnly, _ := h.scopedPerson("dev-only", grant("run", "dev", ""))
+	// s7's step changes the environment's own account; only s8's changes the prod account.
+	if _, err := h.createIn(devOnly, selectionOf("k", "s7")); err != nil {
+		t.Errorf("selecting only s7: %v", err)
+	}
+	if _, err := h.createIn(devOnly, selectionOf("k", "s7", "s8")); !errors.Is(err, ErrForbidden) {
+		t.Errorf("selecting s8 too = %v, want ErrForbidden", err)
 	}
 }
 

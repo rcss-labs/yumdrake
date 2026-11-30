@@ -123,6 +123,10 @@ A person with the `restore` permission has two choices for each unknown leg:
 
 A global admin can also **release the locks** of a run stuck in `needs_reconciliation` without reconciling it. The run then fails. See [Handle a failed or unknown run](how-to/handle-a-failed-or-unknown-run.md).
 
+## Changing another AWS account
+
+A step may read from any connected account, but one that changes another account (an `s3-action` `put` or `delete`, an `s3-publish`, a `cf-invalidation`) names a *changed account* that is not the run environment's own. The job must be allowed to run in that account: at least one of its environments carries one of the job's labels, otherwise the job has a problem (`step "x" changes AWS account N, but the job may not run in any environment of that account`). For a run, the environments of that account the job allows decide three things: you need `run` in every one of them (`this job changes AWS account N (step "x"), and you may not run jobs in E there`), the run needs approval when any of them has a label in `approval.when.labels` (and the approver needs `approve` for the run's own environment and for each of those), and a freeze on any of them holds the run in `queued`. Only the steps of the selected services count, worked out from the job and inventory the run was planned with. The run page, the plan and `yumdrake approvals list` show these accounts. A restore changes no other account. The per-account concurrency limit is unchanged.
+
 ## Restore and re-run
 
 **Restore** creates a new run that puts the services a finished run changed back to what they were before it: the previous task definition and the previous config copies. You can restore all of them or some. The restore run is planned like any other (it shows warnings for config it cannot restore, such as a file that did not exist before), follows the approval rule of the job's current good version for the environment's current label (approval is required if there is none), and is never started automatically. The permission needed is `restore`, checked on the environment's current label and the job's current folder.
