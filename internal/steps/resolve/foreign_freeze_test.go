@@ -27,7 +27,9 @@ func TestFreezeOfAChangedAccountsEnvironmentIsAFailedPreflightCheck(t *testing.T
 	}
 	run := func(freeze store.Freeze) []string {
 		h := newHarness()
-		h.deps.AWS = func(_ context.Context, _, region, _ string) (aws.Config, error) { return aws.Config{Region: region}, nil }
+		h.deps.AWS = func(_ context.Context, _, region, _ string) (aws.Config, error) {
+			return aws.Config{Region: region}, nil
+		}
 		h.deps.Inventory = func(context.Context, int64) (spec.Inventory, error) {
 			inv := inventory()
 			inv.Environments = append(inv.Environments,

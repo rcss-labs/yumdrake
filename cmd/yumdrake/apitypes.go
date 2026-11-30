@@ -120,8 +120,8 @@ type runDetail struct {
 	// the run's steps change.
 	ForeignChanges []foreignChange `json:"foreign_changes"`
 	Steps          []runStep       `json:"steps"`
-	Legs             []runLeg     `json:"legs"`
-	Summary          struct {
+	Legs           []runLeg        `json:"legs"`
+	Summary        struct {
 		Counts   map[string]int `json:"counts"`
 		Failures []runFailure   `json:"failures"`
 	} `json:"summary"`
