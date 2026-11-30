@@ -214,7 +214,7 @@ func TestRunnerRegistersRealStepsByDefault(t *testing.T) {
 	_, _, runnerURL := testroles.New(t)
 	env := runnerEnv(t, runnerURL, freeAddr(t), "30s")
 	kinds := registeredKinds(t, env)
-	want := []string{"resolve", "revalidate", "copy-config", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume"}
+	want := []string{"resolve", "revalidate", "copy-config", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "run-code", "s3-publish", "cf-invalidation"}
 	if len(kinds) != len(want) {
 		t.Errorf("registered kinds = %v, want exactly %v", kinds, want)
 	}
@@ -245,7 +245,7 @@ func TestFakeModeKeepsFakeDeploySteps(t *testing.T) {
 		t.Fatalf("registerExecutors: %v", err)
 	}
 	executors := r.Executors()
-	for _, kind := range []string{"copy-config", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume"} {
+	for _, kind := range []string{"copy-config", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "run-code", "s3-publish", "cf-invalidation"} {
 		if !isFakeExecutor(executors[kind]) {
 			t.Errorf("kind %q should be the fake in dev fake mode", kind)
 		}

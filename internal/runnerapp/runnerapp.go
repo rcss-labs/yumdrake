@@ -30,6 +30,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/steps/ecsservice"
 	"github.com/rcss-labs/yumdrake/internal/steps/resolve"
 	"github.com/rcss-labs/yumdrake/internal/steps/revalidate"
+	"github.com/rcss-labs/yumdrake/internal/steps/runcode"
 	"github.com/rcss-labs/yumdrake/internal/steps/s3action"
 	"github.com/rcss-labs/yumdrake/internal/store"
 	"github.com/rcss-labs/yumdrake/internal/workspace"
@@ -42,8 +43,8 @@ type Registrar interface {
 
 // RegisterExecutors registers the real executors on r, replacing any fakes
 // registered earlier under those names: "resolve", "revalidate",
-// "copy-config", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown" and
-// "ecs-resume". The artifact store is built once and shared
+// "copy-config", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown",
+// "ecs-resume", "s3-action" and "run-code". The artifact store is built once and shared
 // by the steps that read or write config copies.
 func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner, pool *pgxpool.Pool, r Registrar) error {
 	id, err := newIdentity(ctx, log, cfg, pool)
@@ -78,14 +79,14 @@ func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner,
 	r.Register("verify", ecsservice.NewVerify(serviceDeps))
 	r.Register("ecs-shutdown", ecsservice.NewShutdown(serviceDeps))
 	r.Register("ecs-resume", ecsservice.NewResume(serviceDeps))
-	registerGenericSteps(cfg, id, r)
+	registerGenericSteps(cfg, id, pool, r)
 	return nil
 }
 
-// registerGenericSteps registers the actions of frontend jobs. s3-action is
-// real. The others have no executor in this version: a leg that reaches one
-// fails at once with a clear message instead of "no executor".
-func registerGenericSteps(cfg config.Runner, id identity, r Registrar) {
+// registerGenericSteps registers the actions of frontend jobs. s3-action and
+// run-code are real. The others have no executor in this version: a leg that
+// reaches one fails at once with a clear message instead of "no executor".
+func registerGenericSteps(cfg config.Runner, id identity, pool *pgxpool.Pool, r Registrar) {
 	clientOf := func(c aws.Config) workspace.S3 {
 		return s3.NewFromConfig(c, func(o *s3.Options) { o.UsePathStyle = cfg.AWS.UsePathStyleS3() })
 	}
@@ -98,7 +99,21 @@ func registerGenericSteps(cfg config.Runner, id identity, r Registrar) {
 			Limits: workspace.Limits{MaxUnpackedBytes: cfg.Workspace.MaxUnpackedBytes, MaxEntries: cfg.Workspace.MaxEntries},
 		},
 	}))
-	for _, action := range []string{"run-code", "s3-publish", "cf-invalidation"} {
+	r.Register("run-code", runcode.New(runcode.Deps{
+		Config:  cfg.RunCode,
+		ECS:     runcode.NewECS(id.awsConfig),
+		Logs:    runcode.NewLogs(id.awsConfig),
+		Presign: runcode.NewPresigner(id.awsConfig, cfg.AWS, cfg.RunCode.PresignEndpoint),
+		Store:   runcode.NewStore(id.awsConfig, cfg.AWS),
+		Workspace: runcode.WorkspaceDeps{
+			Bucket: cfg.Workspace.Bucket, Prefix: cfg.Workspace.Prefix,
+			Limits: workspace.Limits{MaxUnpackedBytes: cfg.Workspace.MaxUnpackedBytes, MaxEntries: cfg.Workspace.MaxEntries},
+		},
+		Inventory: inventoryOf(pool),
+		Region:    id.awsConfig.Region,
+		PollEvery: cfg.RolloutPoll,
+	}))
+	for _, action := range []string{"s3-publish", "cf-invalidation"} {
 		r.Register(action, notAvailable{action})
 	}
 }
@@ -150,9 +165,14 @@ func newIdentity(ctx context.Context, log *slog.Logger, cfg config.Runner, pool 
 // and writes config copies to the shared artifact store.
 func resolveDeps(cfg config.Runner, pool *pgxpool.Pool, id identity, copies artifacts.Store, log *slog.Logger) resolve.Deps {
 	githubClient := app.GitHubClients(pool, id.cipher, cfg.GitHubAPIURL, log)
+	missing := cfg.RunCode.Missing()
+	if id.awsConfig.Region == "" {
+		missing = append(missing, "AWS_REGION")
+	}
 	return resolve.Deps{
 		AWS:             id.credentials.For,
 		WorkspaceBucket: cfg.Workspace.Bucket,
+		RunCodeMissing:  missing,
 		GitHub: func(ctx context.Context, owner string) (resolve.Source, error) {
 			client, err := githubClient(ctx, owner)
 			if err != nil {
@@ -161,19 +181,24 @@ func resolveDeps(cfg config.Runner, pool *pgxpool.Pool, id identity, copies arti
 			return client, nil
 		},
 		Artifacts: copies,
-		Inventory: func(ctx context.Context, snapshotID int64) (spec.Inventory, error) {
-			snapshot, err := store.SnapshotByID(ctx, pool, snapshotID)
-			if err != nil {
-				return spec.Inventory{}, err
-			}
-			var inventory spec.Inventory
-			if err := json.Unmarshal(snapshot.Inventory, &inventory); err != nil {
-				return spec.Inventory{}, fmt.Errorf("inventory snapshot %d does not decode: %w", snapshotID, err)
-			}
-			return inventory, nil
-		},
+		Inventory: inventoryOf(pool),
 		SourceRun: func(ctx context.Context, runID int64) (store.Run, error) { return store.GetRun(ctx, pool, runID) },
 		Options:   cfg.AWS,
+	}
+}
+
+// inventoryOf reads the inventory snapshot a run was planned against by id.
+func inventoryOf(pool *pgxpool.Pool) func(ctx context.Context, snapshotID int64) (spec.Inventory, error) {
+	return func(ctx context.Context, snapshotID int64) (spec.Inventory, error) {
+		snapshot, err := store.SnapshotByID(ctx, pool, snapshotID)
+		if err != nil {
+			return spec.Inventory{}, err
+		}
+		var inventory spec.Inventory
+		if err := json.Unmarshal(snapshot.Inventory, &inventory); err != nil {
+			return spec.Inventory{}, fmt.Errorf("inventory snapshot %d does not decode: %w", snapshotID, err)
+		}
+		return inventory, nil
 	}
 }
 

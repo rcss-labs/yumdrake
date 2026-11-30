@@ -96,6 +96,9 @@ type Deps struct {
 	// WorkspaceBucket is the run workspace bucket (YUMDRAKE_WORKSPACE_BUCKET);
 	// empty means none, and a job whose steps use the workspace fails its plan.
 	WorkspaceBucket string
+	// RunCodeMissing names the runner settings a run-code step needs that are
+	// not set (config.RunCode.Missing); a job with such a step fails its plan.
+	RunCodeMissing []string
 	// BucketRegion learns the region of a bucket; nil means awsx.BucketRegion.
 	BucketRegion func(ctx context.Context, bucket string) string
 	// RetryBase is the first wait before revalidate repeats a transient AWS

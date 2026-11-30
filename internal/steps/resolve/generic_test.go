@@ -422,3 +422,40 @@ func TestAWorkspaceStepFailsThePlanWhenNoWorkspaceBucketIsConfigured(t *testing.
 		t.Errorf("a delete needs no workspace: %q %s", out.State, out.FailureDetail)
 	}
 }
+
+func runCodeStep() spec.Step {
+	return spec.Step{Name: "build", Use: "run-code", Group: "site", Image: "node:20.11-alpine", Code: "npm run build\n", Keep: []string{"dist"}}
+}
+
+func TestARunCodeStepFailsThePlanWhenTheRunnerCannotStartTasks(t *testing.T) {
+	missing := []string{"YUMDRAKE_RUN_CODE_CLUSTER", "YUMDRAKE_RUN_CODE_LOG_GROUP"}
+	h, task := newFrontendHarness(t, []spec.Step{runCodeStep()})
+	h.deps.RunCodeMissing = missing
+	out, m := h.run(t, task)
+	c, ok := check(m, "site", "run-code is configured")
+	if out.State != "failed" || !ok || c.Status != "failed" {
+		t.Fatalf("state %q, check %+v (%v)", out.State, c, ok)
+	}
+	for _, name := range missing {
+		if !strings.Contains(c.Detail, name) {
+			t.Errorf("the check does not name %s: %q", name, c.Detail)
+		}
+	}
+
+	t.Run("a runner with every setting passes the check", func(t *testing.T) {
+		h, task := newFrontendHarness(t, []spec.Step{runCodeStep()})
+		_, m := h.run(t, task)
+		if c, ok := check(m, "site", "run-code is configured"); !ok || c.Status != "passed" {
+			t.Errorf("check %+v (%v)", c, ok)
+		}
+	})
+	t.Run("a job without run-code is not asked", func(t *testing.T) {
+		h, task := newFrontendHarness(t, []spec.Step{getStep("s3://builds/x.zip", "")})
+		h.world.put(account, "builds/x.zip", []byte("z"))
+		h.deps.RunCodeMissing = missing
+		_, m := h.run(t, task)
+		if _, ok := check(m, "site", "run-code is configured"); ok {
+			t.Error("a check that does not apply was added")
+		}
+	})
+}

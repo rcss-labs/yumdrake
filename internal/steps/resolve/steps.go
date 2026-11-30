@@ -20,6 +20,7 @@ import (
 // Check names of the generic actions; each is followed by " <step name>".
 const (
 	checkWorkspace            = "workspace configured"
+	checkRunCode              = "run-code is configured"
 	checkPlaceholders         = "placeholders"
 	checkSourceReadable       = "source readable"
 	checkDestinationReachable = "destination reachable"
@@ -47,6 +48,17 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 			s.add(&s.core, checkWorkspace, "failed", "step "+step.Name+" uses the run workspace, but YUMDRAKE_WORKSPACE_BUCKET is not set on the runner")
 			break
 		}
+	}
+	for _, step := range s.t.steps {
+		if step.Use != "run-code" {
+			continue
+		}
+		if missing := s.r.x.d.RunCodeMissing; len(missing) > 0 {
+			s.add(&s.core, checkRunCode, "failed", "step "+step.Name+" runs code in a one-off task, but these runner settings are not set: "+strings.Join(missing, ", "))
+		} else {
+			s.add(&s.core, checkRunCode, "passed", "the runner can start one-off tasks for the run-code steps")
+		}
+		break
 	}
 	environment := spec.Environment{Name: s.r.run.Environment, Label: s.r.run.Label, AWSAccount: s.r.run.AWSAccount}
 	values := spec.PlaceholderValues(environment, s.t.name, s.t.env.Vars, s.t.version, strconv.FormatInt(s.r.run.ID, 10))
