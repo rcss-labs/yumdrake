@@ -326,6 +326,15 @@ export function PlanPanel({ run }: { run: RunDetail }) {
           <span className="plan-summary">{summaryLine(plan)}</span>
         </summary>
         <div className="plan-body">
+          {(run.foreign_changes ?? []).map((change) => (
+            <Note tone="info" key={change.account}>
+              This run also changes AWS account {change.account} (
+              {change.steps.join(", ")}). Permission, approval and freezes
+              follow its environments:{" "}
+              {change.environments.map((env) => env.name).join(", ")}.
+              {change.approval_reason ? ` It ${change.approval_reason}.` : ""}
+            </Note>
+          ))}
           {fallbackGroups.length > 0 && (
             <Note tone="warning">
               {fallbackGroups.map((group) => (

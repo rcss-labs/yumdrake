@@ -864,8 +864,20 @@ export interface Approval {
   decided_at?: string | null;
 }
 
+/** An AWS account other than the run's own that its steps change. */
+export interface ForeignChange {
+  account: string;
+  steps: string[];
+  /** The environments of the account the job may run in: permission, approval and freezes follow them. */
+  environments: { name: string; label: string }[];
+  approval_environments: string[];
+  /** "" when the account does not make the run need approval. */
+  approval_reason: string;
+}
+
 /** GET /api/v1/runs/{id}, and the answer of every run action. */
 export interface RunDetail extends RunBase {
+  foreign_changes?: ForeignChange[];
   aws_account: string;
   folder_id: number;
   inventory_commit: string;
@@ -1186,6 +1198,8 @@ export interface ApprovalItem {
   versions: { service: string; version: string }[];
   can_approve: boolean;
   reason: string;
+  /** Why the run needs approval beyond its own label: one line per other AWS account it changes. */
+  foreign_reasons?: string[];
   job_source_id?: number;
   job_name?: string;
   label?: string;
