@@ -71,6 +71,8 @@ const (
 	// findGrace is how many looks at ECS, one poll apart, an attempt gives a task
 	// whose start is in doubt before it ends the leg unknown.
 	findAttempts = 4
+	// maxListPages bounds how many pages of a cluster's stopped tasks are read.
+	maxListPages = 10
 )
 
 // Bounds on what is copied from the task's log into the leg log.

@@ -397,15 +397,20 @@ func (f *fakeECS) ListTasks(_ context.Context, in *ecs.ListTasksInput, _ ...func
 	if f.listErr != nil {
 		return nil, f.listErr
 	}
+	if in.StartedBy != nil && in.DesiredStatus != "" {
+		return nil, refusal(400, "InvalidParameterException") // as ECS: startedBy must be the only filter
+	}
 	out := &ecs.ListTasksOutput{}
 	for _, t := range f.tasks {
-		if t.startedBy != aws.ToString(in.StartedBy) {
+		stopped := aws.ToString(f.view(t).LastStatus) == "STOPPED"
+		wantStopped := in.DesiredStatus == ecstypes.DesiredStatusStopped
+		if stopped != wantStopped {
 			continue
 		}
-		stopped := aws.ToString(f.view(t).LastStatus) == "STOPPED"
-		if stopped == (in.DesiredStatus == ecstypes.DesiredStatusStopped) {
-			out.TaskArns = append(out.TaskArns, t.arn)
+		if in.StartedBy != nil && t.startedBy != aws.ToString(in.StartedBy) {
+			continue
 		}
+		out.TaskArns = append(out.TaskArns, t.arn)
 	}
 	return out, nil
 }

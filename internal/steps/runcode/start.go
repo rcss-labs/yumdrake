@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -240,50 +241,70 @@ func (l *leg) notStarted(reason string) *queue.Outcome {
 }
 
 // findTask looks for a task by its startedBy value among the running and the
-// stopped ones. Several tasks with one tag are not expected; the newest wins.
+// stopped ones. ECS lists only tasks whose desired status is RUNNING when the
+// startedBy filter is used, and refuses that filter together with any other,
+// so the stopped ones are listed on their own and told apart by their tag after
+// they are described. Several tasks with one tag are not expected; the newest wins.
 func (l *leg) findTask(by string) (*ecstypes.Task, error) {
-	var arns []string
-	for _, status := range []ecstypes.DesiredStatus{ecstypes.DesiredStatusRunning, ecstypes.DesiredStatusStopped} {
-		var token *string
-		for page := 0; page < 10; page++ {
-			var list *ecs.ListTasksOutput
-			err := l.readRetry(func(ctx context.Context) (err error) {
-				list, err = l.x.d.ECS.ListTasks(ctx, &ecs.ListTasksInput{
-					Cluster: aws.String(l.x.d.Config.Cluster), StartedBy: aws.String(by), DesiredStatus: status, NextToken: token,
-				})
-				return err
-			})
-			if err != nil {
-				return nil, err
-			}
-			arns = append(arns, list.TaskArns...)
-			if token = list.NextToken; token == nil {
-				break
-			}
-		}
+	running, err := l.listTasks(&ecs.ListTasksInput{StartedBy: aws.String(by)})
+	if err != nil {
+		return nil, err
 	}
-	if len(arns) == 0 {
-		return nil, nil
-	}
-	var described *ecs.DescribeTasksOutput
-	err := l.readRetry(func(ctx context.Context) (err error) {
-		described, err = l.x.d.ECS.DescribeTasks(ctx, &ecs.DescribeTasksInput{Cluster: aws.String(l.x.d.Config.Cluster), Tasks: arns})
-		return err
-	})
+	stopped, err := l.listTasks(&ecs.ListTasksInput{DesiredStatus: ecstypes.DesiredStatusStopped})
 	if err != nil {
 		return nil, err
 	}
 	var newest *ecstypes.Task
-	for i := range described.Tasks {
-		t := &described.Tasks[i]
-		if aws.ToString(t.StartedBy) != "" && aws.ToString(t.StartedBy) != by {
-			continue
+	consider := func(arns []string, needTag bool) error {
+		for chunk := range slices.Chunk(arns, 100) {
+			var described *ecs.DescribeTasksOutput
+			err := l.readRetry(func(ctx context.Context) (err error) {
+				described, err = l.x.d.ECS.DescribeTasks(ctx, &ecs.DescribeTasksInput{Cluster: aws.String(l.x.d.Config.Cluster), Tasks: chunk})
+				return err
+			})
+			if err != nil {
+				return err
+			}
+			for i := range described.Tasks {
+				t := &described.Tasks[i]
+				if aws.ToString(t.StartedBy) != by && (needTag || aws.ToString(t.StartedBy) != "") {
+					continue
+				}
+				if newest == nil || (t.CreatedAt != nil && newest.CreatedAt != nil && t.CreatedAt.After(*newest.CreatedAt)) {
+					newest = t
+				}
+			}
 		}
-		if newest == nil || (t.CreatedAt != nil && newest.CreatedAt != nil && t.CreatedAt.After(*newest.CreatedAt)) {
-			newest = t
-		}
+		return nil
+	}
+	if err := consider(running, false); err != nil {
+		return nil, err
+	}
+	if err := consider(stopped, true); err != nil {
+		return nil, err
 	}
 	return newest, nil
+}
+
+// listTasks lists the cluster's task ARNs for one filter, page by page.
+func (l *leg) listTasks(in *ecs.ListTasksInput) ([]string, error) {
+	var arns []string
+	in.Cluster = aws.String(l.x.d.Config.Cluster)
+	for page := 0; page < maxListPages; page++ {
+		var list *ecs.ListTasksOutput
+		err := l.readRetry(func(ctx context.Context) (err error) {
+			list, err = l.x.d.ECS.ListTasks(ctx, in)
+			return err
+		})
+		if err != nil {
+			return nil, err
+		}
+		arns = append(arns, list.TaskArns...)
+		if in.NextToken = list.NextToken; in.NextToken == nil {
+			break
+		}
+	}
+	return arns, nil
 }
 
 // readRetry repeats a read that failed for a reason that may pass.
