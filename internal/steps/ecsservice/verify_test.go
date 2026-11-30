@@ -208,3 +208,16 @@ func TestVerifyCancelledBeforeAnyChangeEndsCancelled(t *testing.T) {
 	f.env.SetCancel(true)
 	f.want(f.run("verify"), "cancelled")
 }
+
+func TestVerifyWithAURLFailsClearlyUntilTheAddressCheckExists(t *testing.T) {
+	f := newFixture(t)
+	f.step.URL = "https://example.com/"
+	out := f.run("verify")
+	f.want(out, "failed")
+	if !strings.Contains(out.FailureShort, "not available yet") {
+		t.Errorf("failure = %q", out.FailureShort)
+	}
+	if len(f.aws.calls) != 0 {
+		t.Errorf("AWS was asked: %v", f.aws.calls)
+	}
+}

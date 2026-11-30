@@ -106,6 +106,10 @@ func deploySteps(r Registrar, f *fakes) {
 		{"verify", "checking the health of the service", "service has been healthy for the whole window"},
 		{"ecs-shutdown", "recording the task count and scaling the service to zero", "service is shut down"},
 		{"ecs-resume", "putting the recorded task count back", "service is running again"},
+		{"s3-action", "copying S3 objects", "the S3 objects are copied"},
+		{"run-code", "running the build in a pretend one-off task", "the code exited with status 0"},
+		{"s3-publish", "publishing the folder to the pretend site bucket", "the site is published"},
+		{"cf-invalidation", "asking the pretend distribution to invalidate its paths", "the invalidation is complete"},
 	} {
 		r.Register(action.use, runner.Executor(executorFunc(f.versionless(action.use, action.doing, action.done))))
 	}

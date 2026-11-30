@@ -12,6 +12,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/runner"
+	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/store"
 )
 
@@ -94,14 +95,15 @@ func stepClaim(use, version string) queue.Claimed {
 
 func TestRegisterCoversEveryKind(t *testing.T) {
 	executors := registered(t, Options{})
-	for _, kind := range []string{"resolve", "revalidate", "copy-config", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume"} {
+	// Every action a job may use has a fake, so a job of any of them runs with the fake runner.
+	for _, kind := range append([]string{"resolve", "revalidate"}, spec.Actions...) {
 		if executors[kind] == nil {
 			t.Errorf("no executor registered for %q", kind)
 		}
 	}
 }
 
-var versionlessKinds = []string{"ecs-restart", "verify", "ecs-shutdown", "ecs-resume"}
+var versionlessKinds = []string{"ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "run-code", "s3-publish", "cf-invalidation"}
 
 // versionlessClaim is a step leg of a group that deploys no version: the
 // outcome words come from the service name.

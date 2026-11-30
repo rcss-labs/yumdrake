@@ -165,6 +165,12 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 	}
 	if task.Step != nil {
 		l.step = stepParameters(task.Run.JobSnapshot, task.Step.Name)
+		if task.Step.Use == "verify" && l.step.URL != "" {
+			// The address check is a later part of the verify step; until it exists a
+			// step that asks for it must not pass as if it had been done.
+			env.Log("error", "The URL check of verify is not available yet in this version of Yumdrake.")
+			return l.end("failed", "the URL check of verify is not available yet", "this version of Yumdrake cannot check an address; remove url from the step or update the runner")
+		}
 	}
 
 	var m manifest.Manifest

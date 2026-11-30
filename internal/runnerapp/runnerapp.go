@@ -21,6 +21,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/awsx"
 	"github.com/rcss-labs/yumdrake/internal/awsx/deploy"
 	"github.com/rcss-labs/yumdrake/internal/config"
+	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/runner"
 	"github.com/rcss-labs/yumdrake/internal/secrets"
 	"github.com/rcss-labs/yumdrake/internal/spec"
@@ -29,7 +30,9 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/steps/ecsservice"
 	"github.com/rcss-labs/yumdrake/internal/steps/resolve"
 	"github.com/rcss-labs/yumdrake/internal/steps/revalidate"
+	"github.com/rcss-labs/yumdrake/internal/steps/s3action"
 	"github.com/rcss-labs/yumdrake/internal/store"
+	"github.com/rcss-labs/yumdrake/internal/workspace"
 )
 
 // Registrar is what RegisterExecutors needs; *runner.Runner satisfies it.
@@ -75,7 +78,37 @@ func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner,
 	r.Register("verify", ecsservice.NewVerify(serviceDeps))
 	r.Register("ecs-shutdown", ecsservice.NewShutdown(serviceDeps))
 	r.Register("ecs-resume", ecsservice.NewResume(serviceDeps))
+	registerGenericSteps(cfg, id, r)
 	return nil
+}
+
+// registerGenericSteps registers the actions of frontend jobs. s3-action is
+// real. The others have no executor in this version: a leg that reaches one
+// fails at once with a clear message instead of "no executor".
+func registerGenericSteps(cfg config.Runner, id identity, r Registrar) {
+	clientOf := func(c aws.Config) workspace.S3 {
+		return s3.NewFromConfig(c, func(o *s3.Options) { o.UsePathStyle = cfg.AWS.UsePathStyleS3() })
+	}
+	r.Register("s3-action", s3action.New(s3action.Deps{
+		AWS:     id.credentials.For,
+		S3:      clientOf,
+		Options: cfg.AWS,
+		Workspace: s3action.WorkspaceDeps{
+			Client: clientOf(id.awsConfig), Bucket: cfg.Workspace.Bucket, Prefix: cfg.Workspace.Prefix,
+			Limits: workspace.Limits{MaxUnpackedBytes: cfg.Workspace.MaxUnpackedBytes, MaxEntries: cfg.Workspace.MaxEntries},
+		},
+	}))
+	for _, action := range []string{"run-code", "s3-publish", "cf-invalidation"} {
+		r.Register(action, notAvailable{action})
+	}
+}
+
+// notAvailable is the executor of an action this version cannot run yet.
+type notAvailable struct{ action string }
+
+func (n notAvailable) Execute(_ context.Context, env runner.Env, _ queue.Claimed) queue.Outcome {
+	env.Log("error", n.action+" is not available yet in this version of Yumdrake.")
+	return queue.Outcome{State: "failed", FailureShort: n.action + " is not available yet", FailureDetail: "this version of Yumdrake has no executor for " + n.action + "; update the runner"}
 }
 
 // identity is what the runner's real executors are built from: the runner's

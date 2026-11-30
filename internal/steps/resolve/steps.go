@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -24,6 +25,11 @@ const (
 	checkDestinationReachable = "destination reachable"
 	checkTargetListed         = "target listed"
 )
+
+// S3Lister is the listing half of an S3 client.
+type S3Lister interface {
+	ListObjectsV2(ctx context.Context, in *s3.ListObjectsV2Input, opts ...func(*s3.Options)) (*s3.ListObjectsV2Output, error)
+}
 
 // MaxListedObjects bounds how many objects a plan lists under one prefix.
 const MaxListedObjects = 100000
@@ -156,13 +162,13 @@ func (s *serviceRun) planGet(ctx context.Context, step spec.Step, plan *manifest
 		s.add(&s.sources, name, "failed", err.Error())
 		return
 	}
-	plan.Source = pinPrefix(objects)
+	plan.Source = PinPrefix(objects)
 	s.add(&s.sources, name, "passed", fmt.Sprintf("%d objects, %d bytes under %s, read with account %s", plan.Source.Count, plan.Source.TotalSize, step.From, plan.FromAccount))
 }
 
-// pinPrefix pins a listing: the count, the total size, a hash of the sorted
+// PinPrefix pins a listing: the count, the total size, a hash of the sorted
 // key and ETag list and, for a short listing, the objects themselves.
-func pinPrefix(objects []manifest.PinnedObject) *manifest.PinnedSource {
+func PinPrefix(objects []manifest.PinnedObject) *manifest.PinnedSource {
 	pinned := &manifest.PinnedSource{Prefix: true, Count: len(objects)}
 	hash := sha256.New()
 	for _, object := range objects {
@@ -195,27 +201,44 @@ func (s *serviceRun) headObject(ctx context.Context, api S3PlanAPI, location spe
 	return object, found, err
 }
 
-// listObjects lists every object under the prefix, sorted by key. More than
-// MaxListedObjects is an error: a plan never pretends to know a huge listing.
+// listObjects lists every object under the prefix, sorted by key, as one logged call.
 func (s *serviceRun) listObjects(ctx context.Context, api S3PlanAPI, location spec.S3Location) ([]manifest.PinnedObject, error) {
+	var objects []manifest.PinnedObject
+	err := s.call(ctx, "s3:ListObjectsV2", "s3://"+location.Bucket+"/"+location.Key, func(ctx context.Context) (callErr error) {
+		objects, callErr = ListPrefix(ctx, api, location.Bucket, location.Key)
+		return callErr
+	})
+	if errors.Is(err, ErrTooManyObjects) {
+		return nil, fmt.Errorf("more than %d objects under s3://%s/%s", MaxListedObjects, location.Bucket, location.Key)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s", ErrorDetail("s3:ListObjectsV2", err))
+	}
+	return objects, nil
+}
+
+// ErrTooManyObjects says a listing is longer than MaxListedObjects.
+var ErrTooManyObjects = errors.New("too many objects")
+
+// ListPrefix lists every object under a prefix, sorted by key. More than
+// MaxListedObjects gives ErrTooManyObjects: nothing here pretends to know a
+// huge listing. The plan and the executors both use it, so what is pinned and
+// what is checked are listed the same way.
+func ListPrefix(ctx context.Context, api S3Lister, bucket, prefix string) ([]manifest.PinnedObject, error) {
 	var objects []manifest.PinnedObject
 	var token *string
 	for {
-		var page *s3.ListObjectsV2Output
-		err := s.call(ctx, "s3:ListObjectsV2", "s3://"+location.Bucket+"/"+location.Key, func(ctx context.Context) (callErr error) {
-			page, callErr = api.ListObjectsV2(ctx, &s3.ListObjectsV2Input{
-				Bucket: aws.String(location.Bucket), Prefix: aws.String(location.Key), ContinuationToken: token,
-			})
-			return callErr
-		})
+		callCtx, cancel := context.WithTimeout(ctx, CallTimeout)
+		page, err := api.ListObjectsV2(callCtx, &s3.ListObjectsV2Input{Bucket: aws.String(bucket), Prefix: aws.String(prefix), ContinuationToken: token})
+		cancel()
 		if err != nil {
-			return nil, fmt.Errorf("%s", ErrorDetail("s3:ListObjectsV2", err))
+			return nil, err
 		}
 		for _, item := range page.Contents {
 			objects = append(objects, manifest.PinnedObject{Key: aws.ToString(item.Key), ETag: aws.ToString(item.ETag), Size: aws.ToInt64(item.Size)})
 		}
 		if len(objects) > MaxListedObjects {
-			return nil, fmt.Errorf("more than %d objects under s3://%s/%s", MaxListedObjects, location.Bucket, location.Key)
+			return nil, ErrTooManyObjects
 		}
 		if !aws.ToBool(page.IsTruncated) || page.NextContinuationToken == nil {
 			break
