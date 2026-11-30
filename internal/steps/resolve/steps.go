@@ -195,6 +195,33 @@ func PinPrefix(objects []manifest.PinnedObject) *manifest.PinnedSource {
 	return pinned
 }
 
+// PinMatched pins the objects a delete would remove: count, total size, a hash
+// of the sorted keys and, for a short list, the keys themselves. The plan and
+// the delete executor both use it, so the two hashes are comparable.
+func PinMatched(objects []manifest.PinnedObject) *manifest.Matched {
+	keys := make([]string, len(objects))
+	matched := &manifest.Matched{Count: len(objects)}
+	for i, object := range objects {
+		keys[i] = object.Key
+		matched.TotalSize += object.Size
+	}
+	sort.Strings(keys)
+	matched.KeysHash = HashKeys(keys)
+	if len(keys) <= manifest.MaxPinnedObjects {
+		matched.Keys = keys
+	}
+	return matched
+}
+
+// HashKeys is the hash of a sorted key list that Matched.KeysHash holds.
+func HashKeys(sortedKeys []string) string {
+	hash := sha256.New()
+	for _, key := range sortedKeys {
+		_, _ = fmt.Fprintf(hash, "%s\n", key)
+	}
+	return hex.EncodeToString(hash.Sum(nil))
+}
+
 func (s *serviceRun) headObject(ctx context.Context, api S3PlanAPI, location spec.S3Location) (object manifest.PinnedObject, found bool, err error) {
 	found = true
 	err = s.call(ctx, "s3:HeadObject", "s3://"+location.Bucket+"/"+location.Key, func(ctx context.Context) error {
@@ -311,11 +338,8 @@ func (s *serviceRun) planDelete(ctx context.Context, step spec.Step, plan *manif
 			matched = append(matched, object)
 		}
 	}
-	var total int64
-	for _, object := range matched {
-		total += object.Size
-	}
-	plan.Matched = &manifest.Matched{Count: len(matched), TotalSize: total}
+	plan.Matched = PinMatched(matched)
+	total := plan.Matched.TotalSize
 	if limit := step.EffectiveMaxObjects(); len(matched) > limit {
 		s.add(&s.core, name, "failed", fmt.Sprintf("%d objects match %s, more than max_objects %d: nothing would be deleted", len(matched), step.Target, limit))
 		return

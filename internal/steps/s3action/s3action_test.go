@@ -50,6 +50,8 @@ type world struct {
 	// answer with the error.
 	fail    map[string]error
 	uploads map[string]*pendingUpload
+	// onCall, when set, runs after every recorded call, outside the lock.
+	onCall func(call string)
 	// cut makes a GetObject whose "<bucket>/<key>" contains the text deliver
 	// only that many bytes and then fail like a body cut short.
 	cut map[string]int
@@ -119,14 +121,19 @@ func (w *world) callsBy(account string) []string {
 func (w *world) check(account, op, target string) error {
 	call := account + " " + op + " " + target
 	w.mu.Lock()
-	defer w.mu.Unlock()
 	w.calls = append(w.calls, call)
+	var injected error
 	for fragment, err := range w.fail {
 		if strings.Contains(call, fragment) {
-			return err
+			injected = err
 		}
 	}
-	return nil
+	hook := w.onCall
+	w.mu.Unlock()
+	if hook != nil {
+		hook(call)
+	}
+	return injected
 }
 
 // refusal is an HTTP 4xx answer; errDropped is a reply that never came.
@@ -599,12 +606,17 @@ func TestLargePutGoesUpAsMultipart(t *testing.T) {
 
 // ---- delete ----
 
-func deletePlan(target string, planned, max int) manifest.StepPlan {
-	return manifest.StepPlan{Do: "delete", Target: target, Account: dstAccount, MaxObjects: max, Matched: &manifest.Matched{Count: planned}}
+// deletePlan is the plan of a delete that saw exactly the given keys (bucket keys).
+func deletePlan(target string, max int, keys ...string) manifest.StepPlan {
+	objects := make([]manifest.PinnedObject, len(keys))
+	for i, key := range keys {
+		objects[i] = manifest.PinnedObject{Key: key, Size: 1}
+	}
+	return manifest.StepPlan{Do: "delete", Target: target, Account: dstAccount, MaxObjects: max, Matched: resolve.PinMatched(objects)}
 }
 
 func TestDeleteOfAPrefixRemovesOnlyThatPrefixWithTheAccountsCredential(t *testing.T) {
-	f := newFixture(t, deletePlan("s3://site-bucket/old/", 2, 10))
+	f := newFixture(t, deletePlan("s3://site-bucket/old/", 10, "old/a", "old/b/c"))
 	f.world.put(dstAccount, "site-bucket/old/a", []byte("1"))
 	f.world.put(dstAccount, "site-bucket/old/b/c", []byte("2"))
 	f.world.put(dstAccount, "site-bucket/older/keep", []byte("3"))
@@ -620,7 +632,7 @@ func TestDeleteOfAPrefixRemovesOnlyThatPrefixWithTheAccountsCredential(t *testin
 }
 
 func TestDeleteOfOneKeyKeepsLongerKeys(t *testing.T) {
-	f := newFixture(t, deletePlan("s3://site-bucket/index.html", 1, 10))
+	f := newFixture(t, deletePlan("s3://site-bucket/index.html", 10, "index.html"))
 	f.world.put(dstAccount, "site-bucket/index.html", []byte("1"))
 	f.world.put(dstAccount, "site-bucket/index.html.map", []byte("2"))
 	f.want(f.run(), "succeeded")
@@ -630,7 +642,7 @@ func TestDeleteOfOneKeyKeepsLongerKeys(t *testing.T) {
 }
 
 func TestDeleteRefusesMoreThanMaxObjectsBeforeDeletingAnything(t *testing.T) {
-	f := newFixture(t, deletePlan("s3://site-bucket/old/", 2, 2))
+	f := newFixture(t, deletePlan("s3://site-bucket/old/", 2, "old/a", "old/b"))
 	for _, k := range []string{"a", "b", "c"} {
 		f.world.put(dstAccount, "site-bucket/old/"+k, []byte(k))
 	}
@@ -647,7 +659,7 @@ func TestDeleteRefusesMoreThanMaxObjectsBeforeDeletingAnything(t *testing.T) {
 }
 
 func TestDeleteRefusesMoreObjectsThanThePlanShowed(t *testing.T) {
-	f := newFixture(t, deletePlan("s3://site-bucket/old/", 1, 10))
+	f := newFixture(t, deletePlan("s3://site-bucket/old/", 10, "old/a"))
 	f.world.put(dstAccount, "site-bucket/old/a", []byte("a"))
 	f.world.put(dstAccount, "site-bucket/old/b", []byte("b"))
 	out := f.run()
@@ -658,7 +670,7 @@ func TestDeleteRefusesMoreObjectsThanThePlanShowed(t *testing.T) {
 }
 
 func TestDeleteAfterAnInterruptedAttemptFinishesWhatIsLeft(t *testing.T) {
-	f := newFixture(t, deletePlan("s3://site-bucket/old/", 3, 10))
+	f := newFixture(t, deletePlan("s3://site-bucket/old/", 10, "old/a", "old/b", "old/c"))
 	f.world.put(dstAccount, "site-bucket/old/c", []byte("c")) // a and b went in the first attempt
 	f.env.Attempt = 2
 	f.env.PresetOps = []store.Op{{ID: 1, Seq: 1, Name: "delete-objects", Key: "delete-objects:900", State: "intended"}}
@@ -668,7 +680,7 @@ func TestDeleteAfterAnInterruptedAttemptFinishesWhatIsLeft(t *testing.T) {
 	}
 
 	// Nothing left: the earlier attempt finished, so nothing is deleted again.
-	g := newFixture(t, deletePlan("s3://site-bucket/old/", 3, 10))
+	g := newFixture(t, deletePlan("s3://site-bucket/old/", 10, "old/a", "old/b", "old/c"))
 	g.env.Attempt = 2
 	g.env.PresetOps = []store.Op{{ID: 1, Seq: 1, Name: "delete-objects", Key: "delete-objects:900", State: "intended"}}
 	g.want(g.run(), "succeeded")
@@ -680,14 +692,14 @@ func TestDeleteAfterAnInterruptedAttemptFinishesWhatIsLeft(t *testing.T) {
 }
 
 func TestDeleteRefusedIsFailedAndDroppedReplyIsUnknown(t *testing.T) {
-	f := newFixture(t, deletePlan("s3://site-bucket/old/", 1, 10))
+	f := newFixture(t, deletePlan("s3://site-bucket/old/", 10, "old/a"))
 	f.world.put(dstAccount, "site-bucket/old/a", []byte("a"))
 	f.world.fail[dstAccount+" DeleteObjects"] = refusal(403)
 	out := f.run()
 	f.want(out, "failed")
 	f.noRawText(out)
 
-	g := newFixture(t, deletePlan("s3://site-bucket/old/", 1, 10))
+	g := newFixture(t, deletePlan("s3://site-bucket/old/", 10, "old/a"))
 	g.world.put(dstAccount, "site-bucket/old/a", []byte("a"))
 	g.world.fail[dstAccount+" DeleteObjects"] = errDropped
 	out = g.run()

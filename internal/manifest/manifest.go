@@ -133,6 +133,11 @@ type PinnedObject struct {
 type Matched struct {
 	Count     int   `json:"count"`
 	TotalSize int64 `json:"total_size"`
+	// KeysHash is a hash of the sorted keys the plan saw, and Keys the keys
+	// themselves up to MaxPinnedObjects: the delete refuses an object under the
+	// target that the plan did not see.
+	KeysHash string   `json:"keys_hash,omitempty"`
+	Keys     []string `json:"keys,omitempty"`
 }
 
 // ScalingInfo is the Application Auto Scaling target of a service. Exists is

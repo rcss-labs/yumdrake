@@ -83,7 +83,7 @@ func TestFlociGetFromOneAccountPutAndDeleteInAnother(t *testing.T) {
 		t.Errorf("put wrote %q (found %v)", got, ok)
 	}
 
-	if out := run(manifest.StepPlan{Do: "delete", Target: "s3://" + siteBucket + "/old/", Account: site.ID, MaxObjects: 10, Matched: &manifest.Matched{Count: 2}}); out.State != "succeeded" {
+	if out := run(manifest.StepPlan{Do: "delete", Target: "s3://" + siteBucket + "/old/", Account: site.ID, MaxObjects: 10, Matched: resolve.PinMatched([]manifest.PinnedObject{{Key: "old/a", Size: 1}, {Key: "old/b", Size: 1}})}); out.State != "succeeded" {
 		t.Fatalf("delete: %q %q %q", out.State, out.FailureShort, out.FailureDetail)
 	}
 	if _, ok := site.Object(siteBucket, "old/a"); ok {

@@ -24,6 +24,7 @@ import (
 	"io"
 	"net/http"
 	"path"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -112,6 +113,8 @@ type leg struct {
 	env  runner.Env
 	task queue.Claimed
 	plan manifest.StepPlan
+	// retrying is set once an interrupted change is done again under a retry key.
+	retrying bool
 }
 
 // Execute runs the step for one service.
@@ -429,18 +432,33 @@ func (l *leg) delete() queue.Outcome {
 		return []manifest.PinnedObject{{Key: target.Key, Size: aws.ToInt64(got.ContentLength)}}, nil
 	}
 
+	// What may be deleted is fixed before anything is: the first attempt may only
+	// delete objects the plan saw, and every later attempt only what the first
+	// one checked and saved (objects can disappear, never appear).
+	ops, _ := l.env.Ops(l.ctx)
+	takeover := len(ops) > 0
+	var saved deleteCheckpoint
+	resumed, _ := l.env.Resume(&saved)
 	current, err := matches(l.ctx)
 	if err != nil {
 		return end("failed", "could not list "+l.plan.Target, resolve.ErrorDetail("s3:ListObjectsV2", err))
 	}
-	if limit := l.plan.MaxObjects; limit > 0 && len(current) > limit {
-		return end("failed", fmt.Sprintf("%d objects match, more than max_objects %d", len(current), limit), "nothing was deleted")
+	allowed := saved.Keys
+	if !resumed || saved.Keys == nil {
+		allowed = l.plan.Matched.Keys
 	}
-	// Fewer objects than planned is fine (some were removed already); more is not.
-	ops, _ := l.env.Ops(l.ctx)
-	if len(ops) == 0 && len(current) > l.plan.Matched.Count {
-		return end("failed", "more objects match than the plan showed: changed since planning",
-			fmt.Sprintf("%d objects were planned under %s, now there are %d; nothing was deleted", l.plan.Matched.Count, l.plan.Target, len(current)))
+	if err := l.guardDelete(current, takeover, allowed); err != nil {
+		var changed *changedError
+		if errors.As(err, &changed) {
+			return end("failed", changed.short, "nothing was deleted")
+		}
+		return end("failed", err.Error(), "")
+	}
+	if !takeover {
+		allowed = keysOf(current)
+		if err := l.env.Checkpoint(l.ctx, deleteCheckpoint{Keys: allowed}); err != nil {
+			return end("failed", "could not save the objects to delete", resolve.ErrorDetail("saving the plan of the delete", err))
+		}
 	}
 
 	var deleted Result
@@ -448,6 +466,9 @@ func (l *leg) delete() queue.Outcome {
 		deleted = Result{}
 		now, err := matches(ctx)
 		if err != nil {
+			return nil, err
+		}
+		if err := l.guardDelete(now, takeover || l.retrying, allowed); err != nil {
 			return nil, err
 		}
 		return deleted, l.deleteAll(ctx, api, target.Bucket, now, &deleted)
@@ -462,6 +483,72 @@ func (l *leg) delete() queue.Outcome {
 	}
 	l.env.Log("ok", fmt.Sprintf("Deleted %d objects (%d bytes) from %s.", deleted.Objects, deleted.Bytes, l.plan.Target))
 	return succeeded(deleted)
+}
+
+// deleteCheckpoint is what a delete saves before it deletes: the keys it
+// checked, which no later attempt may exceed.
+type deleteCheckpoint struct {
+	Keys []string `json:"delete_keys"`
+}
+
+// changedError says the objects to delete are not the ones that were planned
+// or saved; nothing was deleted.
+type changedError struct{ short string }
+
+func (e *changedError) Error() string { return e.short }
+
+func keysOf(objects []manifest.PinnedObject) []string {
+	keys := make([]string, len(objects))
+	for i, object := range objects {
+		keys[i] = object.Key
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// guardDelete checks a fresh listing at the moment of deleting. It must stay
+// within max_objects. On the first attempt it may hold only keys the plan saw:
+// the planned keys, or for a long list the same hash. On a later attempt it may
+// hold only keys of allowed (what the first attempt saved, else the plan's keys).
+func (l *leg) guardDelete(fresh []manifest.PinnedObject, later bool, allowed []string) error {
+	keys := keysOf(fresh)
+	if limit := l.plan.MaxObjects; limit > 0 && len(keys) > limit {
+		return &changedError{short: fmt.Sprintf("%d objects match, more than max_objects %d", len(keys), limit)}
+	}
+	changed := &changedError{short: fmt.Sprintf("the objects under %s changed since planning: %d found, %d planned", l.plan.Target, len(keys), l.plan.Matched.Count)}
+	matched := l.plan.Matched
+	switch {
+	case later:
+		if allowed == nil && matched.Count > manifest.MaxPinnedObjects {
+			return errors.New("the keys the first attempt checked were not saved, so the objects to delete cannot be verified")
+		}
+		known := make(map[string]bool, len(allowed))
+		for _, key := range allowed {
+			known[key] = true
+		}
+		for _, key := range keys {
+			if !known[key] {
+				return changed
+			}
+		}
+	case matched.KeysHash == "":
+		return errors.New("the plan did not pin the objects to delete: run the plan again")
+	case matched.Count > manifest.MaxPinnedObjects:
+		if resolve.HashKeys(keys) != matched.KeysHash {
+			return changed
+		}
+	default:
+		known := make(map[string]bool, len(matched.Keys))
+		for _, key := range matched.Keys {
+			known[key] = true
+		}
+		for _, key := range keys {
+			if !known[key] {
+				return changed
+			}
+		}
+	}
+	return nil
 }
 
 func (l *leg) deleteAll(ctx context.Context, api workspace.S3, bucket string, objects []manifest.PinnedObject, res *Result) error {
@@ -501,6 +588,7 @@ func (l *leg) change(name string, intent any, call func(ctx context.Context) (an
 	key := name + ":" + strconv.FormatInt(l.task.Leg.ID, 10)
 	var fnErr error
 	fnRan, refused := false, false
+	var changed *changedError
 	run := func(key string) error {
 		fnRan, refused, fnErr = false, false, nil
 		_, err := l.env.Do(l.ctx, name, key, intent, func() (any, error) {
@@ -508,6 +596,10 @@ func (l *leg) change(name string, intent any, call func(ctx context.Context) (an
 			result, err := call(l.ctx)
 			if err != nil {
 				fnErr = err
+				if errors.As(err, &changed) {
+					refused = true // nothing was deleted
+					return nil, err
+				}
 				if isRefusal(err) && !errors.Is(err, runner.ErrMaybeApplied) && l.ctx.Err() == nil {
 					refused = true
 					return nil, err
@@ -538,6 +630,7 @@ func (l *leg) change(name string, intent any, call func(ctx context.Context) (an
 			out := end("unknown", "cancelled while an interrupted attempt may have changed things", "")
 			return &out
 		}
+		l.retrying = true
 		err = run(fmt.Sprintf("%s:retry-%d", key, l.task.Leg.Attempt))
 	}
 	switch {
@@ -546,6 +639,10 @@ func (l *leg) change(name string, intent any, call func(ctx context.Context) (an
 	case errors.Is(err, runner.ErrPreviouslyFailed):
 		l.env.Log("error", "An earlier attempt's change was refused and is not repeated.")
 		out := end("failed", "an earlier attempt's change was refused", "")
+		return &out
+	case refused && changed != nil:
+		l.env.Log("error", "The objects to delete changed since planning; nothing was deleted.")
+		out := end("failed", changed.short, "nothing was deleted")
 		return &out
 	case refused:
 		code := resolve.ErrorCode(fnErr)
