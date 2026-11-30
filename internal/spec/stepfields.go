@@ -1,0 +1,497 @@
+package spec
+
+import (
+	"errors"
+	"fmt"
+	"net/url"
+	"path"
+	"regexp"
+	"sort"
+	"strings"
+	"unicode"
+)
+
+// This file is the single home of the per-action rules of step fields: which
+// action takes which field, which fields take placeholders, which actions use
+// the workspace and what they read and write there. The parser, ValidateJob,
+// the resolver, the executors and the API all ask these functions.
+
+// stepFieldUses maps a field that only some actions take to those actions.
+// Fields every action takes (name, use, group, needs, max_parallel, and timeout
+// except on copy-config) are not listed.
+var stepFieldUses = map[string][]string{
+	"stable_for":              {"verify"},
+	"count":                   {"ecs-resume"},
+	"do":                      {"s3-action"},
+	"from":                    {"s3-action", "s3-publish"},
+	"to":                      {"s3-action", "s3-publish"},
+	"from_account":            {"s3-action"},
+	"to_account":              {"s3-action", "s3-publish"},
+	"target":                  {"s3-action"},
+	"account":                 {"s3-action"},
+	"max_objects":             {"s3-action"},
+	"image":                   {"run-code"},
+	"code":                    {"run-code"},
+	"path":                    {"run-code"},
+	"keep":                    {"run-code"},
+	"env":                     {"run-code"},
+	"cpu":                     {"run-code"},
+	"memory":                  {"run-code"},
+	"retries_on_interruption": {"run-code"},
+	"cache":                   {"run-code"},
+	"delete":                  {"s3-publish"},
+	"last":                    {"s3-publish"},
+	"cache_control":           {"s3-publish"},
+	"allow_shrink":            {"s3-publish"},
+	"distribution":            {"cf-invalidation"},
+	"paths":                   {"cf-invalidation"},
+	"url":                     {"verify"},
+	"expect_status":           {"verify"},
+	"expect_text":             {"verify"},
+}
+
+// s3ActionFieldDo maps an s3-action field to the do values that take it.
+var s3ActionFieldDo = map[string][]string{
+	"from":         {"get", "put"},
+	"to":           {"get", "put"},
+	"from_account": {"get"},
+	"to_account":   {"put"},
+	"target":       {"delete"},
+	"account":      {"delete"},
+	"max_objects":  {"delete"},
+}
+
+// StepFieldUses lists the actions that take a field, nil for a field every
+// action takes.
+func StepFieldUses(field string) []string { return append([]string(nil), stepFieldUses[field]...) }
+
+// Limits of the new step fields.
+const (
+	MaxWorkspacePath       = 512
+	MaxCodeBytes           = 16 * 1024
+	DefaultMaxObjects      = 10000
+	MaxMaxObjects          = 1000000
+	DefaultRunCodeCPU      = 2048
+	DefaultRunCodeMemory   = 4096
+	DefaultRetries         = 2
+	MaxRetries             = 5
+	DefaultExpectStatus    = 200
+	maxEnvEntries          = 64
+	maxEnvValueBytes       = 4096
+	maxListEntries         = 100
+	maxPatternLength       = 256
+	maxHeaderValueLength   = 256
+	maxVarNameLength       = 32
+	maxVarValueLength      = 256
+	maxVarsPerEnvironment  = 64
+	maxExpectTextBytes     = 1024
+	defaultInvalidateAllOf = "/*"
+)
+
+var (
+	envVarNamePattern   = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,63}$`)
+	varNamePattern      = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+	imagePattern        = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,254}$`)
+	bucketNamePattern   = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
+	distributionPattern = regexp.MustCompile(`^arn:aws:cloudfront::(\d{12}):distribution/[A-Z0-9]+$`)
+)
+
+// DefaultInvalidationPaths is what cf-invalidation invalidates when it names no paths.
+func DefaultInvalidationPaths() []string { return []string{defaultInvalidateAllOf} }
+
+// ValidWorkspacePath checks a path of the run's workspace: relative,
+// "/"-separated, without empty, "." or ".." segments, backslashes, control
+// characters or braces, at most 512 characters. The workspace package and the
+// parser share it.
+func ValidWorkspacePath(p string) error {
+	switch {
+	case p == "":
+		return errors.New("must not be empty")
+	case len(p) > MaxWorkspacePath:
+		return fmt.Errorf("is longer than %d characters", MaxWorkspacePath)
+	case strings.HasPrefix(p, "/"):
+		return errors.New("must be relative: no leading /")
+	case strings.ContainsRune(p, '\\'):
+		return errors.New("must not contain a backslash")
+	case strings.ContainsAny(p, "{}"):
+		return errors.New("must not contain braces: placeholders are not allowed in a workspace path")
+	case strings.IndexFunc(p, unicode.IsControl) >= 0:
+		return errors.New("must not contain control characters")
+	}
+	for _, segment := range strings.Split(p, "/") {
+		if segment == "" || segment == "." || segment == ".." {
+			return errors.New(`must not have an empty, "." or ".." segment`)
+		}
+	}
+	return nil
+}
+
+// FargateSizeProblem is "" when cpu and memory (MiB) form a Fargate size.
+func FargateSizeProblem(cpu, memory int) string {
+	type span struct{ low, high, step int }
+	sizes := map[int]span{
+		256: {512, 2048, 512}, 512: {1024, 4096, 1024}, 1024: {2048, 8192, 1024}, 2048: {4096, 16384, 1024},
+		4096: {8192, 30720, 1024}, 8192: {16384, 61440, 4096}, 16384: {32768, 122880, 8192},
+	}
+	s, ok := sizes[cpu]
+	if !ok {
+		return fmt.Sprintf("cpu %d is not a Fargate size: use 256, 512, 1024, 2048, 4096, 8192 or 16384", cpu)
+	}
+	if memory < s.low || memory > s.high || (memory-s.low)%s.step != 0 {
+		return fmt.Sprintf("memory %d is not available with cpu %d: use %d to %d MiB in steps of %d", memory, cpu, s.low, s.high, s.step)
+	}
+	return ""
+}
+
+// ImageProblem is "" when image names a tag or digest and the tag is not latest.
+func ImageProblem(image string) string {
+	if !imagePattern.MatchString(image) {
+		return fmt.Sprintf("image %q is not a valid image reference", image)
+	}
+	ref, digest, hasDigest := strings.Cut(image, "@")
+	if hasDigest && !strings.HasPrefix(digest, "sha256:") {
+		return fmt.Sprintf("image %q: a digest must look like sha256:<hex>", image)
+	}
+	last := ref[strings.LastIndex(ref, "/")+1:]
+	_, tag, hasTag := strings.Cut(last, ":")
+	switch {
+	case !hasTag && !hasDigest:
+		return fmt.Sprintf("image %q needs an explicit tag or digest", image)
+	case hasTag && tag == "":
+		return fmt.Sprintf("image %q has an empty tag", image)
+	case tag == "latest" && !hasDigest:
+		return fmt.Sprintf("image %q uses the latest tag, which moves: pin a tag or a digest", image)
+	}
+	return ""
+}
+
+// S3Location is a parsed s3://<bucket>/<key>.
+type S3Location struct{ Bucket, Key string }
+
+// ParseS3Location parses a filled-in s3:// location. The key may be empty (the
+// bucket root); callers that need one say so.
+func ParseS3Location(value string) (S3Location, error) {
+	rest, ok := strings.CutPrefix(value, "s3://")
+	bucket, key, hasKey := strings.Cut(rest, "/")
+	if !ok || !hasKey || !bucketNamePattern.MatchString(bucket) {
+		return S3Location{}, fmt.Errorf("%q is not s3://<bucket>/<key> with a valid bucket name", value)
+	}
+	return S3Location{Bucket: bucket, Key: key}, nil
+}
+
+// s3TemplateKey returns the key part of a not yet filled in s3 location, and
+// whether the text has the s3://<bucket>/ shape at all.
+func s3TemplateKey(value string) (key string, ok bool) {
+	rest, hasScheme := strings.CutPrefix(value, "s3://")
+	bucket, key, hasKey := strings.Cut(rest, "/")
+	return key, hasScheme && hasKey && bucket != ""
+}
+
+// templateField is one string of a step that takes placeholders.
+type templateField struct {
+	name  string
+	value *string
+}
+
+// templateFields lists the fields of s that take placeholders. It points into
+// s, so substitution through it changes s.
+func (s *Step) templateFields() []templateField {
+	var fields []templateField
+	add := func(name string, value *string) { fields = append(fields, templateField{name, value}) }
+	switch s.Use {
+	case "s3-action":
+		switch s.Do {
+		case "get":
+			add("from", &s.From)
+			add("from_account", &s.FromAccount)
+		case "put":
+			add("to", &s.To)
+			add("to_account", &s.ToAccount)
+		case "delete":
+			add("target", &s.Target)
+			add("account", &s.Account)
+		}
+	case "run-code":
+		for name := range s.Env {
+			value := s.Env[name]
+			add("env "+name, &value)
+		}
+	case "s3-publish":
+		add("to", &s.To)
+		add("to_account", &s.ToAccount)
+	case "cf-invalidation":
+		add("distribution", &s.Distribution)
+		for i := range s.Paths {
+			add(fmt.Sprintf("paths[%d]", i), &s.Paths[i])
+		}
+	case "verify":
+		add("url", &s.URL)
+	}
+	return fields
+}
+
+// UsesPlaceholder says whether a field of the step writes {name}.
+func (s Step) UsesPlaceholder(name string) bool {
+	for _, field := range s.templateFields() {
+		names, err := TemplateNames(*field.value)
+		if err == nil && contains(names, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// Expand returns a copy of the step with every placeholder filled in.
+func (s Step) Expand(values map[string]string) (Step, error) {
+	out := s
+	out.Env = nil
+	if s.Env != nil {
+		out.Env = make(map[string]string, len(s.Env))
+		for name, value := range s.Env {
+			out.Env[name] = value
+		}
+	}
+	out.Paths = append([]string(nil), s.Paths...)
+	var problems []string
+	switch out.Use {
+	case "run-code":
+		for name, value := range out.Env {
+			filled, err := Substitute(value, values)
+			if err != nil {
+				problems = append(problems, fmt.Sprintf("env %s: %v", name, err))
+				continue
+			}
+			out.Env[name] = filled
+		}
+	default:
+		for _, field := range out.templateFields() {
+			filled, err := Substitute(*field.value, values)
+			if err != nil {
+				problems = append(problems, fmt.Sprintf("%s: %v", field.name, err))
+				continue
+			}
+			*field.value = filled
+		}
+	}
+	if len(problems) > 0 {
+		sort.Strings(problems)
+		return Step{}, errors.New(strings.Join(problems, "; "))
+	}
+	return out, nil
+}
+
+// CheckExpanded checks the shape of a step whose placeholders are filled in:
+// the accounts, S3 locations, distribution, paths and URL that the text of the
+// job could only check once the values were known. Each result is one problem.
+func (s Step) CheckExpanded() []string {
+	var problems []string
+	account := func(field, value string) {
+		if value != "" && !awsAccountPattern.MatchString(value) {
+			problems = append(problems, fmt.Sprintf("%s %q is not an AWS account id (exactly 12 digits) once the placeholders are filled in", field, value))
+		}
+	}
+	location := func(field, value string, needKey, needSlash bool) {
+		loc, err := ParseS3Location(value)
+		switch {
+		case err != nil:
+			problems = append(problems, fmt.Sprintf("%s is invalid once the placeholders are filled in: %v", field, err))
+		case needKey && loc.Key == "":
+			problems = append(problems, fmt.Sprintf("%s %q has an empty key once the placeholders are filled in", field, value))
+		case needSlash && loc.Key != "" && !strings.HasSuffix(loc.Key, "/"):
+			problems = append(problems, fmt.Sprintf("%s %q must end with / once the placeholders are filled in", field, value))
+		}
+	}
+	switch s.Use {
+	case "s3-action":
+		switch s.Do {
+		case "get":
+			location("from", s.From, false, false)
+			account("from_account", s.FromAccount)
+		case "put":
+			location("to", s.To, false, false)
+			account("to_account", s.ToAccount)
+		case "delete":
+			location("target", s.Target, true, false)
+			account("account", s.Account)
+		}
+	case "s3-publish":
+		location("to", s.To, false, true)
+		account("to_account", s.ToAccount)
+	case "cf-invalidation":
+		if !distributionPattern.MatchString(s.Distribution) {
+			problems = append(problems, fmt.Sprintf("distribution %q is not a CloudFront distribution ARN (arn:aws:cloudfront::<account>:distribution/<id>) once the placeholders are filled in", s.Distribution))
+		}
+		for _, p := range s.Paths {
+			if !strings.HasPrefix(p, "/") {
+				problems = append(problems, fmt.Sprintf("paths item %q must start with / once the placeholders are filled in", p))
+			}
+		}
+	case "verify":
+		if s.URL != "" {
+			if u, err := url.Parse(s.URL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+				problems = append(problems, fmt.Sprintf("url %q is not an http or https address once the placeholders are filled in", s.URL))
+			}
+		}
+	case "run-code":
+		for name, value := range s.Env {
+			if len(value) > maxEnvValueBytes {
+				problems = append(problems, fmt.Sprintf("env %s is longer than %d bytes once the placeholders are filled in", name, maxEnvValueBytes))
+			}
+		}
+	}
+	return problems
+}
+
+// DistributionAccount returns the account id inside a filled-in distribution ARN.
+func DistributionAccount(arn string) (string, bool) {
+	m := distributionPattern.FindStringSubmatch(arn)
+	if m == nil {
+		return "", false
+	}
+	return m[1], true
+}
+
+// AccountFields lists the account ids a filled-in step names, with the field
+// each came from: the explicit account fields and the account in a distribution
+// ARN. A field left out names the environment's own account and is not listed.
+func (s Step) AccountFields() map[string]string {
+	fields := map[string]string{}
+	add := func(name, value string) {
+		if value != "" {
+			fields[name] = value
+		}
+	}
+	switch s.Use {
+	case "s3-action":
+		add("from_account", s.FromAccount)
+		add("to_account", s.ToAccount)
+		add("account", s.Account)
+	case "s3-publish":
+		add("to_account", s.ToAccount)
+	case "cf-invalidation":
+		if account, ok := DistributionAccount(s.Distribution); ok {
+			add("distribution", account)
+		}
+	}
+	return fields
+}
+
+// UsesWorkspace says whether the step reads or writes the run's workspace.
+func (s Step) UsesWorkspace() bool {
+	switch s.Use {
+	case "run-code", "s3-publish":
+		return true
+	case "s3-action":
+		return s.Do == "get" || s.Do == "put"
+	}
+	return false
+}
+
+// ActionUsesWorkspace says whether some step of the action uses the workspace;
+// an s3-action only does with do: get or put.
+func ActionUsesWorkspace(use string) bool {
+	return use == "run-code" || use == "s3-publish" || use == "s3-action"
+}
+
+// WorkspaceReads lists the workspace paths the step reads.
+func (s Step) WorkspaceReads() []string {
+	switch s.Use {
+	case "s3-action":
+		if s.Do == "put" {
+			return []string{s.From}
+		}
+	case "s3-publish":
+		return []string{s.From}
+	case "run-code":
+		if s.Path != "" {
+			return []string{s.Path}
+		}
+	}
+	return nil
+}
+
+// WorkspaceWrites lists the workspace paths the step writes.
+func (s Step) WorkspaceWrites() []string {
+	switch s.Use {
+	case "s3-action":
+		if s.Do == "get" {
+			return []string{s.To}
+		}
+	case "run-code":
+		return append([]string(nil), s.Keep...)
+	}
+	return nil
+}
+
+// WorkspaceCovers says whether writing the workspace path written also makes
+// read available: the same path, a folder entry above it, or entries below it.
+func WorkspaceCovers(written, read string) bool {
+	return written == read || strings.HasPrefix(read, written+"/") || strings.HasPrefix(written, read+"/")
+}
+
+// Defaults of optional fields, so no caller repeats them.
+
+// EffectiveMaxObjects is max_objects or its default.
+func (s Step) EffectiveMaxObjects() int {
+	if s.MaxObjects == 0 {
+		return DefaultMaxObjects
+	}
+	return s.MaxObjects
+}
+
+// EffectiveExpectStatus is expect_status or 200.
+func (s Step) EffectiveExpectStatus() int {
+	if s.ExpectStatus == 0 {
+		return DefaultExpectStatus
+	}
+	return s.ExpectStatus
+}
+
+// EffectiveInvalidationPaths is paths or ["/*"].
+func (s Step) EffectiveInvalidationPaths() []string {
+	if len(s.Paths) == 0 {
+		return DefaultInvalidationPaths()
+	}
+	return s.Paths
+}
+
+// EffectiveCPU and EffectiveMemory are the Fargate size of a run-code step.
+func (s Step) EffectiveCPU() int {
+	if s.CPU == 0 {
+		return DefaultRunCodeCPU
+	}
+	return s.CPU
+}
+
+// EffectiveMemory is memory (MiB) or its default.
+func (s Step) EffectiveMemory() int {
+	if s.Memory == 0 {
+		return DefaultRunCodeMemory
+	}
+	return s.Memory
+}
+
+// EffectiveRetries is retries_on_interruption or 2.
+func (s Step) EffectiveRetries() int {
+	if s.RetriesOnInterruption == nil {
+		return DefaultRetries
+	}
+	return *s.RetriesOnInterruption
+}
+
+// PublishDeletes is delete or true.
+func (s Step) PublishDeletes() bool { return s.Delete == nil || *s.Delete }
+
+// PublishLast is last or ["*.html"].
+func (s Step) PublishLast() []string {
+	if s.Last == nil {
+		return []string{"*.html"}
+	}
+	return s.Last
+}
+
+// ValidGlob says whether pattern is a well-formed glob.
+func ValidGlob(pattern string) bool {
+	_, err := path.Match(pattern, "")
+	return err == nil
+}

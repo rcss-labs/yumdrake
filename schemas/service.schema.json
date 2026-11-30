@@ -29,8 +29,18 @@
           "description": "Regular expression a tag must match. Default ^v?\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.]+)?$."
         },
         "sort": {
-          "description": "Ordering of versions. Default semver.",
+          "description": "Ordering of versions. Default semver. pushed cannot be used with from.",
           "enum": ["semver", "pushed"]
+        },
+        "from": {
+          "type": "string",
+          "description": "List versions from S3 instead of ECR: s3://<bucket>/<key template> with {version} exactly once, as a whole path segment, and optionally {service}. A version is offered when the folder named by {version} holds the templated object.",
+          "pattern": "^s3://[^/{}]+/.*\\{version\\}.*$"
+        },
+        "account": {
+          "type": "string",
+          "description": "The AWS account whose discovery role lists from. Default: the environment's account. Needs from.",
+          "pattern": "^\\d{12}$"
         },
         "limit": {
           "type": "integer",
@@ -49,11 +59,25 @@
         "^[a-z0-9][a-z0-9-]{0,62}$": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["ecs_service", "ecr_repository"],
+          "dependentRequired": {
+            "ecs_service": ["ecr_repository"],
+            "ecr_repository": ["ecs_service"]
+          },
           "properties": {
+            "vars": {
+              "type": "object",
+              "description": "Named values that steps write as {name}. Names: lower-case letters, digits and underscores, starting with a letter, at most 32, not a built-in placeholder (env, label, service, version, account, run). Values: at most 256 characters, no control characters.",
+              "additionalProperties": false,
+              "patternProperties": {
+                "^[a-z][a-z0-9_]{0,31}$": {
+                  "type": "string",
+                  "maxLength": 256
+                }
+              }
+            },
             "ecs_service": {
               "type": "string",
-              "description": "ARN of the ECS service in this environment.",
+              "description": "ARN of the ECS service in this environment. Give it together with ecr_repository, or leave both out for a service that has no ECS service.",
               "pattern": "^arn:aws:ecs:[a-z0-9-]+:\\d{12}:service/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+$"
             },
             "ecr_repository": {
@@ -109,6 +133,11 @@
                     "type": "string",
                     "description": "S3 destination as s3://<bucket>/<key>.",
                     "pattern": "^s3://[^/]+/.+$"
+                  },
+                  "source_account": {
+                    "type": "string",
+                    "description": "The AWS account whose role reads the source. Default: the environment's account.",
+                    "pattern": "^\\d{12}$"
                   }
                 }
               }

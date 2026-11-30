@@ -10,6 +10,11 @@ func TestActionNeedsVersion(t *testing.T) {
 		"verify":       false,
 		"ecs-shutdown": false,
 		"ecs-resume":   false,
+		"s3-action":    false,
+		"run-code":     false,
+		"s3-publish":   false,
+
+		"cf-invalidation": false,
 	}
 	for use, needs := range want {
 		if got := ActionNeedsVersion(use); got != needs {

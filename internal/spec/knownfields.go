@@ -33,6 +33,7 @@ func KnownFields(kind string) []string {
 		under("versions.", versionsFields)
 		paths = append(paths, "environments.*")
 		under("environments.*.", serviceEnvFields)
+		paths = append(paths, "environments.*.vars.*")
 		under("environments.*.env_files[].", envFileFields)
 		under("environments.*.tomls[].", tomlFields)
 	case "Job":
@@ -44,6 +45,8 @@ func KnownFields(kind string) []string {
 		under("approval.when.", approvalWhen)
 		under("notify.", notifyFields)
 		under("steps[].", stepFields)
+		paths = append(paths, "steps[].env.*")
+		under("steps[].cache_control[].", cacheControlFields)
 		under("steps[].needs[].", needFields)
 	default:
 		return nil

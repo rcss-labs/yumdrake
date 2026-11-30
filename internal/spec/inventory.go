@@ -68,6 +68,10 @@ func BuildInventory(accountsFile string, envs []Environment, services []Service)
 	destinations := map[string]claimed{}
 	ecsServices := map[string]claimed{}
 	var tomlSources []sourceUse
+	accounts := map[string]bool{}
+	for _, environment := range envs {
+		accounts[environment.AWSAccount] = true
+	}
 	for _, service := range ordered {
 		expected := strings.TrimSuffix(path.Base(service.File), ".yaml")
 		if service.Name != expected {
@@ -83,6 +87,9 @@ func BuildInventory(accountsFile string, envs []Environment, services []Service)
 			continue
 		}
 
+		if account := service.Versions.Account; account != "" && !accounts[account] {
+			add(service.File, service.Line, "versions.account %q is not an account in %s", account, accountsFile)
+		}
 		envNames := make([]string, 0, len(service.Environments))
 		for name := range service.Environments {
 			envNames = append(envNames, name)
@@ -116,6 +123,9 @@ func BuildInventory(accountsFile string, envs []Environment, services []Service)
 					add(service.File, toml.Line, "toml name %q is used more than once in %s/%s", toml.Name, service.Name, envName)
 				}
 				seenTomls[toml.Name] = true
+				if account := toml.SourceAccount; account != "" && !accounts[account] {
+					add(service.File, toml.Line, "source_account %q of toml %q is not an account in %s", account, toml.Name, accountsFile)
+				}
 				claimTarget(destinations, add, "destination", service.File, toml.Line, envName, toml.Destination)
 				tomlSources = append(tomlSources, sourceUse{file: service.File, line: toml.Line, envName: envName, source: toml.Source})
 			}

@@ -1,0 +1,115 @@
+package spec
+
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+)
+
+// Built-in placeholder names. Anything else a step writes in braces must be a
+// var of the service in the environment the run targets.
+var builtinPlaceholders = []string{"env", "label", "service", "version", "account", "run"}
+
+// IsBuiltinPlaceholder says whether name is one of the placeholders Yumdrake
+// itself fills in.
+func IsBuiltinPlaceholder(name string) bool { return contains(builtinPlaceholders, name) }
+
+// BuiltinPlaceholders lists the built-in names in documentation order.
+func BuiltinPlaceholders() []string { return append([]string(nil), builtinPlaceholders...) }
+
+var placeholderName = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+
+// TemplatePart is a run of literal text or one placeholder. Name is empty for
+// a literal.
+type TemplatePart struct {
+	Literal string
+	Name    string
+}
+
+// ParseTemplate splits s into literals and placeholders. "{{" and "}}" are
+// literal braces. It is the one place that knows the syntax: validation and
+// substitution both go through it.
+func ParseTemplate(s string) ([]TemplatePart, error) {
+	var parts []TemplatePart
+	var literal strings.Builder
+	flush := func() {
+		if literal.Len() > 0 {
+			parts = append(parts, TemplatePart{Literal: literal.String()})
+			literal.Reset()
+		}
+	}
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; c {
+		case '{':
+			if i+1 < len(s) && s[i+1] == '{' {
+				literal.WriteByte('{')
+				i++
+				continue
+			}
+			end := strings.IndexByte(s[i+1:], '}')
+			if end < 0 {
+				return nil, errors.New("unclosed { in the text: write {{ for a literal brace")
+			}
+			name := s[i+1 : i+1+end]
+			switch {
+			case name == "":
+				return nil, errors.New("empty placeholder {}")
+			case !placeholderName.MatchString(name):
+				return nil, fmt.Errorf("invalid placeholder name {%s}: use lower-case letters, digits and underscores, starting with a letter", name)
+			}
+			flush()
+			parts = append(parts, TemplatePart{Name: name})
+			i += end + 1
+		case '}':
+			if i+1 < len(s) && s[i+1] == '}' {
+				literal.WriteByte('}')
+				i++
+				continue
+			}
+			return nil, errors.New("unmatched } in the text: write }} for a literal brace")
+		default:
+			literal.WriteByte(c)
+		}
+	}
+	flush()
+	return parts, nil
+}
+
+// TemplateNames lists the placeholder names s uses, in order, with repeats.
+func TemplateNames(s string) ([]string, error) {
+	parts, err := ParseTemplate(s)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, part := range parts {
+		if part.Name != "" {
+			names = append(names, part.Name)
+		}
+	}
+	return names, nil
+}
+
+// Substitute replaces every placeholder of s with its value. A placeholder
+// without a value is an error. Values are inserted as they are and never
+// scanned again.
+func Substitute(s string, values map[string]string) (string, error) {
+	parts, err := ParseTemplate(s)
+	if err != nil {
+		return "", err
+	}
+	var out strings.Builder
+	for _, part := range parts {
+		if part.Name == "" {
+			out.WriteString(part.Literal)
+			continue
+		}
+		value, ok := values[part.Name]
+		if !ok {
+			return "", fmt.Errorf("unknown placeholder {%s}", part.Name)
+		}
+		out.WriteString(value)
+	}
+	return out.String(), nil
+}
