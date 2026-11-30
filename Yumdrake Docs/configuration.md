@@ -158,6 +158,18 @@ What the runner's own role needs, in addition to the workspace bucket's read, wr
 - **`cf-invalidation`** uses the deployment role of the account in the distribution's ARN, in `us-east-1`. `YUMDRAKE_ROLLOUT_TIMEOUT` bounds the wait when the step has no `timeout`. An invalidation that does not complete in time fails the step but is not cancelled in CloudFront.
 - **The URL check of `verify`** calls the URL from the runner on every poll, with a 10 second timeout, at most 5 redirects (only within the same host name), no cookies, credentials or proxy, and `User-Agent: yumdrake-verify`; it reads at most 1 MiB of the body and never logs it. The runner refuses, before connecting and at connect time, addresses that are loopback, link-local (`169.254.0.0/16`, `fe80::/10`), unspecified or multicast, the cloud metadata IPv6 range (`fd00:ec2::/32`), and those written as IPv4-mapped, IPv4-compatible (`::a.b.c.d`), IPv4-translated (`::ffff:0:a.b.c.d`) or NAT64 IPv6. A connection that fails for any reason (refused, timed out, reset, unreachable) reads "could not reach <url>", so the text does not show which ports of the runner's network are open; only "no such host" and "TLS error" are told apart. The operator can narrow the URLs further with `YUMDRAKE_VERIFY_URL_DENY` and `YUMDRAKE_VERIFY_URL_ALLOW` (see the runner table). **Private ranges (`10/8`, `172.16/12`, `192.168/16`, `fc00::/7`) are allowed**, because internal services are a legitimate target: whoever can write a job can make the runner call anything on the runner's network that is in these ranges.
 
+### What to set up for each action, at a glance
+
+| Action | What the operator sets up |
+| --- | --- |
+| `s3-action` `get` and `put`, `run-code`, `s3-publish` | The workspace: `YUMDRAKE_WORKSPACE_BUCKET` (and optionally `YUMDRAKE_WORKSPACE_PREFIX`) on the orchestrator and every runner, a bucket in Yumdrake's own account, and the runner's and the orchestrator's own AWS identity allowed to read, write and delete in it. A lifecycle rule for `<prefix>runs/` (and `<prefix>cache/`). |
+| `s3-action` (all three) | The deployment role of each account a step names may read (`get`), write (`put`) or delete (`delete`) in the buckets used. |
+| `run-code` | `YUMDRAKE_RUN_CODE_CLUSTER`, `_SUBNETS`, `_SECURITY_GROUPS`, `_EXECUTION_ROLE_ARN` and `_LOG_GROUP` on every runner, a cluster with the capacity provider (`FARGATE_SPOT` by default), subnets that reach S3, the image registry and CloudWatch Logs, and the runner's role allowed to start tasks. Without them the plan fails with `run-code is configured`. |
+| `s3-publish` | The deployment role of the destination account may list, read, write and delete in the site bucket. The runner needs a writable temporary directory with room for the unpacked folder and the archive (`YUMDRAKE_TEMP_DIR`) and an artifact store (`YUMDRAKE_ARTIFACT_BUCKET` or `YUMDRAKE_ARTIFACT_DIR`). |
+| `cf-invalidation` | The deployment role of the account in the distribution's ARN may create and read invalidations of it. |
+| `verify` with a `url` | The runner must reach the address. Optionally narrow it with `YUMDRAKE_VERIFY_URL_DENY` and `YUMDRAKE_VERIFY_URL_ALLOW`. |
+| `versions.from` | The discovery role of `versions.account` (or of the environment's account) may list the build bucket and read the heads of its objects. |
+
 ## Variables of the Compose files
 
 These are read by `deploy/compose/compose.yaml` and turned into the variables above. They live in `.env`; see [Installation](installation.md#docker-compose).
@@ -202,6 +214,8 @@ The Compose file also sets `YUMDRAKE_SECRETS_MODE=local`, `YUMDRAKE_LOG_ARCHIVE_
 | `YUMDRAKE_E2E_AWS_ENDPOINT` | Browser test | URL of the Floci stack that the AWS pages of the browser test use. Empty by default; CI sets `http://localhost:4577`, and the test refuses to start in CI without it. |
 
 ## Demo variables
+
+The demo's sample frontend needs the settings above too. `compose.demo.yaml` sets them on the runner: `YUMDRAKE_WORKSPACE_BUCKET=yd-ws-demo` (also on the orchestrator), `YUMDRAKE_RUN_CODE_CLUSTER=yd-run-demo`, `YUMDRAKE_RUN_CODE_SUBNETS=subnet-default-us-east-1-a`, `YUMDRAKE_RUN_CODE_SECURITY_GROUPS=sg-default-us-east-1`, `YUMDRAKE_RUN_CODE_EXECUTION_ROLE_ARN=arn:aws:iam::333333333333:role/yd-run-exec`, `YUMDRAKE_RUN_CODE_LOG_GROUP=/yd/run-demo` and `YUMDRAKE_RUN_CODE_S3_ENDPOINT=http://floci:4566` (the task is a container the local AWS starts on the demo's network, where Floci answers at `floci`). `demo.env` gives the orchestrator and the runner the access key of the demo's platform account (`333333333333`), which is where the local AWS keeps that workspace bucket, cluster and log group.
 
 These are read by the demo's helper (`cmd/yumdrake-demo`) and by `deploy/compose/compose.demo.yaml`. See `deploy/compose/README.md`, "Try the demo".
 

@@ -66,6 +66,25 @@ Start with **Admin, System health** (it lists problems in words) and the run's l
 | A run was in flight during an upgrade or restart | It is resumed by another runner or ends `unknown`; check the run page. |
 | "the person who started the run no longer has permission" | The requester was disabled or lost `run` while the run waited. |
 
+## Frontend steps
+
+| Symptom | Likely cause and fix |
+| --- | --- |
+| Plan check `workspace configured` fails: `step x uses the run workspace, but YUMDRAKE_WORKSPACE_BUCKET is not set on the runner` | Set `YUMDRAKE_WORKSPACE_BUCKET` (see [Configuration](configuration.md#what-to-set-up-for-each-action-at-a-glance)). |
+| Plan check `run-code is configured` fails and lists settings | Set the listed `YUMDRAKE_RUN_CODE_*` variables on the runner. |
+| The step ends with status 96, 97, 98 or 99 | 96: the task could not fetch its script (it started more than 10 minutes late, or the subnet cannot reach S3). 97: an input could not be downloaded, or the image has no `curl` or `tar`. 98: a path in `keep` is missing, is a link, or could not be uploaded. 99: the code itself exited with 96 to 99. The log shows the line `yumdrake: ...`. |
+| `the object changed since planning`, or `the objects under <target> changed since planning: <n> found, <m> planned` | Something wrote to the source or the target between the plan and the step. Nothing was changed. Plan and run again. |
+| `the workspace entry <path> changed after the step that made it finished` | The file a step produced was replaced before the next step read it. Nothing was changed. Run again. |
+| `cannot verify <path>: run the job again` | The run holds no record of who wrote that workspace path (an older run). Run the job again. |
+| `refusing to publish N files over M: the new tree is less than half the live one; set allow_shrink: true if that is intended` | The build is much smaller than the live site. Look at the build first; set `allow_shrink: true` only when it is right. Nothing was changed. |
+| `nothing to publish: <folder> holds no files` | The build step produced an empty folder. Fix the build. |
+| `the site changed while it was being published: <key>` | Something else wrote under the destination during the publish. The step ends `unknown`; the archive of the previous state names what was replaced. Check the site, then use Check again or Reconcile. |
+| `the URL resolves to an address verify may not call`, or `the URL is not allowed by the runner's settings` | The address is loopback, link-local or similar, or the operator's `YUMDRAKE_VERIFY_URL_DENY` or `_ALLOW` excludes it. Use an address the runner may call. |
+| `could not reach <url>` | The runner cannot connect to the address (refused, timed out, no route). Check the address and the runner's network. |
+| `<url> answered 404, expected 200` | The page is not there yet or is not at that address; check `url`, `expect_status` and the invalidation. |
+| `step "x" changes AWS account N, but the job may not run in any environment of that account`, or `this job changes AWS account N ... and you may not run jobs in E there` | See [Working across AWS accounts](how-to/write-the-yaml-files.md#working-across-aws-accounts). |
+| A version is "not in this environment" or `invalid versions.from` | The service has no block for that environment, or `versions.from` has no `{version}` segment. |
+
 ## Data and encryption
 
 | Symptom | Likely cause and fix |

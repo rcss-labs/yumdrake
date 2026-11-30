@@ -979,7 +979,7 @@ steps:
     from: public
     to: "s3://{site_bucket}/site/"
     cache_control:
-      - match: "assets/**"
+      - match: "assets/*"
         value: "public, max-age=31536000"
 ```
 
@@ -993,7 +993,7 @@ steps:
 | `cache_control:` | Optional. A list of `match` and `value`: the `Cache-Control` header for the files that match. The first rule that matches a file wins. |
 | `allow_shrink:` | Optional. `true` allows a folder with fewer than half the files that are live now. |
 
-A pattern without a `/` is compared with the name of a file at any depth, so `*.html` means every HTML file of the site. A pattern with a `/` is compared with the whole path, one part at a time; `*` never crosses a `/`, and a part that is `**` means any number of folders.
+A pattern without a `/` is compared with the name of a file at any depth, so `*.html` means every HTML file of the site. A pattern with a `/` is compared with the whole path, one part at a time; `*` never crosses a `/`, and a part made of two stars in a row means any number of folders.
 
 What happens for each service:
 

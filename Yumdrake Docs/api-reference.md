@@ -201,7 +201,7 @@ In every route under `/api/v1/jobs/{id}` (the detail, `sync`, `versions` and `ru
 
 A job registered before ids were required may have an empty `job_id`. It stays in the list with its problems, and the API still reaches it by its row number (for example to sync it), but the web app gives it no page: its row is not a link until a sync reads a valid, unused `job:` id from its file.
 
-In a job's `definition`, each group has `needs_version` (true when a step of the group uses `copy-config` or `ecs-deploy`), and each step has `name`, `use` (one of `copy-config`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`), `group`, `max_parallel`, `timeout`, `needs`, and, only when set, `stable_for` (`verify`) and `count` (`ecs-resume`). Durations are in nanoseconds.
+In a job's `definition`, each group has `needs_version` (true when a step of the group uses `copy-config` or `ecs-deploy`, or writes `{version}` in one of its fields), and each step has `name`, `use` (one of `copy-config`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `s3-action`, `run-code`, `s3-publish`, `cf-invalidation`), `group`, `max_parallel`, `timeout`, `needs`, and, only when set, the fields of its action under the names used in the YAML: `stable_for` and `url`, `expect_status`, `expect_text` (`verify`), `count` (`ecs-resume`), `do`, `from`, `from_account`, `to`, `to_account`, `target`, `account`, `max_objects` (`s3-action`), `image`, `code`, `path`, `keep`, `env`, `cpu`, `memory`, `retries_on_interruption`, `cache` (`run-code`), `delete`, `last`, `cache_control`, `allow_shrink` (`s3-publish`), `distribution` and `paths` (`cf-invalidation`). Durations are in nanoseconds. A service's block in the inventory also has `vars`, and a `tomls` item `source_account` when set; the service's `versions` has `from` and `account` when set.
 
 A job summary has `id`, `job_id`, `title`, `folder_id` (0 until the first good sync), `folder` (the path, such as `Backend/Payments`), `repo`, `branch`, `path`, `runnable`, `commit`, `synced_at`, `checked_at`, `problem_count`, `sync_error`, `sync_error_at`, `services`, `approval_labels` and `labels` (the environment labels the last good definition may run in; `[]` when there is none). The detail adds `definition` (the last good parsed job, or null), `source` (its YAML), `problems` and `problems_commit`.
 
@@ -215,7 +215,7 @@ A job summary has `id`, `job_id`, `title`, `folder_id` (0 until the first good s
 
 Errors: `400` for a missing or unknown environment, `409` when the job or the inventory has no valid definition yet, `503` when version lists are not available.
 
-`GET /api/v1/versions/running` answers `{"environments": [...], "rows": [{"service", "cells": [{"state", "version", "task_definition", "by_yumdrake", "run_id", "last_deploy_failed"}]}]}`, where `state` is `ok`, `absent` or `error`. `?refresh=1` reads AWS again instead of the cache and needs `manage_connections`.
+`GET /api/v1/versions/running` answers `{"environments": [...], "rows": [{"service", "cells": [{"state", "version", "task_definition", "by_yumdrake", "run_id", "last_deploy_failed"}]}]}`, where `state` is `ok`, `absent`, `error` or `not_applicable` (the service has no ECS service in that environment, such as a static site, so there is nothing running to read; `version` is empty). `?refresh=1` reads AWS again instead of the cache and needs `manage_connections`.
 
 ## Runs
 
@@ -248,7 +248,7 @@ Errors: `400` for a missing or unknown environment, `409` when the job or the in
  "start": false}
 ```
 
-`selection` maps a group id to `{"version": ..., "services": {...}}`. `services` lists the selected services; each value is a version override, and `""` means the group's `version`. A service that is not listed is not deployed. For a group that takes no version (`needs_version` is `false` in the job definition: none of its steps uses `copy-config` or `ecs-deploy`), leave `version` out and give every override as `""`; a version for such a group is a `422` with the problem `group "x" takes no version: none of its steps deploys a version`. With `"start": true` the run starts as soon as its plan is ready.
+`selection` maps a group id to `{"version": ..., "services": {...}}`. `services` lists the selected services; each value is a version override, and `""` means the group's `version`. A service that is not listed is not deployed. For a group that takes no version (`needs_version` is `false` in the job definition: none of its steps uses `copy-config` or `ecs-deploy` or writes `{version}`), leave `version` out and give every override as `""`; a version for such a group is a `422` with the problem `group "x" takes no version: none of its steps deploys a version`. With `"start": true` the run starts as soon as its plan is ready.
 
 Errors: `403` without `run` for that environment's label, environment and folder; `404` for an unknown job; `409` when the job has problems or was never read, no inventory is active, or an account is not connected; `422` with `error.problems` when the selection names an unknown group, service or environment, or one the job's labels do not allow.
 
@@ -263,6 +263,7 @@ Every run action answers with the run detail:
  "created_at": "...", "state_changed_at": "...", "started_at": "...", "finished_at": null,
  "aws_account": "222222222222", "folder_id": 1, "inventory_commit": "...", "job_commit": "...",
  "approval_required": false, "auto_start": false, "approval": null,
+ "foreign_changes": [],
  "steps": [{"id": 1, "name": "roll-backends", "use": "ecs-deploy", "group": "backends", "position": 1, "max_parallel": 2}],
  "cancel_requested": false,
  "legs": [{"id": 101, "step_id": 1, "step": "roll-backends", "kind": "step", "service": "backend-api", "version": "1.4.2",
@@ -274,6 +275,8 @@ Every run action answers with the run detail:
 ```
 
 Each entry of `summary.failures` (legs that are `failed` or `unknown`) is `{"leg_id", "service", "step", "kind", "state", "short", "detail"}`.
+
+`foreign_changes` lists the AWS accounts other than the run's own that the selected steps change, each as `{"account", "steps", "environments", "approval_environments", "approval_reason"}`: `steps` are the step names, `environments` (`{name, label}`) are the environments of that account the job's labels allow (the person who starts the run needs `run` in each), `approval_environments` are those whose labels need an approval, and `approval_reason` says why the run needs one (empty when it does not). It is `[]` for most runs. `locks` also lists the S3 locations the run writes.
 
 `kind` is `deploy` or `restore`. `via` is `web` for a session and `cli` for a token. `state` and `wait_reason` are described in [Concepts](concepts.md#runs-and-their-states). A final run has `end_reason`, a waiting run has `wait_reason`, never both. `approval` is the open or latest approval, or null.
 
@@ -306,6 +309,8 @@ Query parameters, all optional: `job` (a job source id), `environment`, `state` 
  "checks": [{"name": "image exists", "service": "backend-api", "status": "passed", "detail": ""}]}
 ```
 
+A service of the plan also has `steps`: for each step of its group that uses `s3-action`, `run-code`, `s3-publish`, `cf-invalidation` or a `verify` with a `url`, one item with `name`, `use` and the step filled in for that service: `do`, `from`, `from_account`, `to`, `to_account`, `target`, `account`, `max_objects`, `image`, `code_sha256` (the code itself is in the job), `path`, `keep`, `env`, `cpu`, `memory`, `cache`, `delete`, `last`, `cache_control`, `allow_shrink`, `distribution`, `paths`, `url`, `expect_status`, `expect_text`. An account field holds the account that will be used, the environment's own when the step names none. A `get` also has `source` (`{prefix, count, total_size, list_hash, objects: [{key, etag, size}]}`, what the plan found), a `delete` has `matched` (the same, for the objects it would remove) and a step the plan could not read has `unreadable: true`. The checks of these steps are named after the step: `version exists`, `workspace configured`, `run-code is configured`, `placeholders <step>`, `source readable <step>`, `target listed <step>`, `destination reachable <step>` and `distribution exists <step>`. A `run-code` check fails when a runner setting is missing and names the missing settings.
+
 A restore's plan also has `restore_of`, each service's `target_task_definition`, and `not_restored` on a config item it leaves alone. Env file values never appear.
 
 A service of a group that takes no version has `version: ""`. A service covered by an `ecs-shutdown` or `ecs-resume` step also has `desired_count` and `running_count` (what the plan read from ECS), `scaling` (`{"exists", "min", "max", "suspended"}`, the service's auto scaling) and, when an earlier shutdown left a record, `saved_state` (`{"count", "run_id", "scaling"}`: the task count recorded by that run and the auto scaling settings to put back). These fields are left out for every other service. Such a plan also has the checks `scaling readable` (auto scaling could be read), `saved state readable` and, for `ecs-resume`, `resume count known` (a count is recorded, the step has a `count`, the service already runs, or the same job shuts the service down first).
@@ -333,7 +338,7 @@ One user may hold 8 streams and one orchestrator process 200 (`YUMDRAKE_MAX_EVEN
 
 `GET /api/v1/approvals` answers `{"approvals": [{"run_id", "job_id", "job_name", "job_source_id", "environment", "label", "versions", "manifest_id", "requested_by", "requested_by_name", "requested_at", "expires_at", "can_approve", "reason"}]}`, oldest request first. `reason` says why you cannot decide ("You started this run.").
 
-`POST .../approve` takes `{"manifest_id": "...", "comment": "..."}`. `manifest_id` is required: it names the plan the approver saw. `POST .../reject` takes `{"comment": "..."}`. Errors: `409` "The plan changed. Reload and review it again."; `409` "This run was already decided."; `409` "The approval expired before the decision. The run has been expired."; `403` if you lack `approve` or you started the run and are not an admin.
+`POST .../approve` takes `{"manifest_id": "...", "comment": "..."}`. `manifest_id` is required: it names the plan the approver saw. `POST .../reject` takes `{"comment": "..."}`. Errors: `409` "The plan changed. Reload and review it again."; `409` "This run was already decided."; `409` "The approval expired before the decision. The run has been expired."; `403` if you lack `approve` or you started the run and are not an admin. An item of the list also has `foreign_reasons`: one sentence for each other AWS account the run changes whose approval rule applies, and `reason` says when the changed accounts cannot be worked out.
 
 ### Restore, re-run and legs
 

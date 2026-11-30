@@ -30,6 +30,8 @@ Without `--service`, every service run 12 changed is restored. Without `--yes` t
 
 Restore puts versions and config files back. It does not undo `ecs-restart`, `verify`, `ecs-shutdown` or `ecs-resume`: they change no version, so a run made only of them has no **Restore** button. To undo a shutdown, run a job with `ecs-resume`. See [Stop and start services](stop-and-start-services.md).
 
+It does not undo `s3-action`, `run-code` or `cf-invalidation` either: a `put` and a `delete` are not recorded for restore, a build changes nothing outside its workspace, and an invalidation cannot be taken back. A run that publishes a site with `s3-publish` can be restored: Restore puts back the files a publish replaced or removed and removes the files it added, leaving alone anything changed since. See [Deploy a frontend](deploy-a-frontend.md).
+
 ## What is not restored
 
 The plan warns about each config file it leaves alone:

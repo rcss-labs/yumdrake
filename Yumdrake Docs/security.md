@@ -63,6 +63,24 @@ Rules to keep this true:
 
   Frontend jobs add three things the deployment role may do, each only for the buckets and distributions you name in the example: read build buckets, write and delete the files of site buckets, and invalidate named CloudFront distributions. A role that may write a site bucket may also delete everything in it, so list only the buckets a job may change, and use a prefix per site; Yumdrake's own guards (a publish never targets a bucket root, refuses a new tree under half the size of the live one, and saves the files it replaces first) are protection against mistakes, not against someone who controls the job file. The runner's own role (not the deployment role) keeps the workspace bucket and, for `run-code`, starts tasks in one named cluster and passes two named roles to ECS.
 
+## What run-code isolates, and what it does not
+
+A `run-code` step runs the job's own code, so whoever can write a job file can run code. Yumdrake limits what that code can reach:
+
+- **Isolated.** The code runs in its own Fargate task, not on the runner. It receives no AWS credentials of the runner and none of a deployment role; its task definition holds no environment. It can read and write only the workspace entries it was given links for: one link to download each entry it may read and one to upload each path it keeps. Those links expire shortly after the step ends, and Yumdrake deletes the script that holds them as soon as the task runs. It sees no other run's files and no other service's workspace. Placeholders are never pasted into its code, so a version or a var cannot change what the code is.
+- **Not isolated.** The code can reach whatever the task's network reaches: the internet, if the subnets have a route to it, and any internal address the security groups allow. Give the task's security groups no route to Yumdrake's PostgreSQL, Valkey or API. The code can send anything it can read (the files of its workspace, its `env`, the vars of the service) to a place it chooses. If you set a task role, the code has that role. The image is whatever the job names; pin it by digest when the tags in its registry can move. A kept output is checked against what the step recorded, but what the code writes there is the code's own choice, and the plan shows only the code's hash.
+- **Cost and time.** A step is bounded by its `timeout` (at most 6 hours) and its size. A task that runs longer is stopped.
+
+Treat a `run-code` step as you treat a CI job: people who can change job files can run code in your account.
+
+## The URL check of verify
+
+A `verify` step with a `url` makes the runner call an address chosen by whoever writes the job. The runner refuses loopback, link-local (including the cloud metadata service), unspecified and multicast addresses, and resolves a name once, then connects to the address it checked. Private ranges are allowed on purpose. Everything the runner's network can reach in them can be called by a job author, and a status or a text match can tell the author whether it answered. Deny what must stay out of reach with `YUMDRAKE_VERIFY_URL_DENY`: **at least the addresses of Yumdrake's own PostgreSQL, Valkey and API**, and any internal service whose answer should not be probed. With `YUMDRAKE_VERIFY_URL_ALLOW` you can instead list the only hosts and ranges a job may ask. A refused address fails the step with `the URL resolves to an address verify may not call` or `the URL is not allowed by the runner's settings`. The answer is never logged.
+
+## Changing another AWS account
+
+A job may read from any connected account. A step that changes another account (`put`, `delete`, `s3-publish`, `cf-invalidation`) needs the job to be allowed in an environment of that account, the person who starts the run needs `run` in every such environment, and the run follows those environments' approvals and freezes. See [Concepts](concepts.md#changing-another-aws-account). The rule guards the boundary between accounts. It does not separate environments of one account, it does not look inside the account (the role decides which bucket a step may write), and it does not cover a `run-code` step.
+
 ## Environments that share an AWS account
 
 Permissions can be limited by label, environment or folder, but the AWS side cannot: an AWS account has one deployment connection, so every environment in that account is deployed with the same deployment role, whatever the labels say. Two environments with different labels in one AWS account are therefore separated only by Yumdrake's own checks. Anyone who can change the role's reach, or who controls an inventory file, can make one label's jobs touch the other's resources.

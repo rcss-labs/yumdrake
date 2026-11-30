@@ -56,7 +56,33 @@ A job step uses an action. These are the actions available today:
 - **`ecs-shutdown`** writes the service's task count (and its auto scaling settings) to the tag `yumdrake:resume` on the ECS service before it changes anything, lowers and suspends auto scaling when the service has it, sets the desired count to 0 and waits for the tasks to stop.
 - **`ecs-resume`** puts back what `ecs-shutdown` recorded: auto scaling first, then the count, waits until the service is steady, and then removes the tag. A service with no record keeps the count it has when it already runs, otherwise it gets the step's `count`; with neither, the step fails.
 
-A group whose steps are only `ecs-restart`, `verify`, `ecs-shutdown` and `ecs-resume` takes no version: nothing in it deploys one. A group that also has `copy-config` or `ecs-deploy` needs a version as before. Restore does not cover these four actions: a run made only of them has nothing to restore, and the inverse of a shutdown is a run of a job with `ecs-resume`.
+- **`s3-action`** moves files between S3 and the run's workspace, or deletes from S3. `get` copies an object, or every object under a folder, into the workspace; it reads only what the plan pinned and fails with `the object changed since planning` when an object differs. `put` copies a workspace file or folder to S3 and never deletes. `delete` removes the objects its `target` named when the plan was made, and nothing else: if the objects found when it runs are not the planned ones, it deletes nothing.
+- **`run-code`** runs the job's shell code in a one-off container (a Fargate task, usually on Spot) in Yumdrake's own AWS account. The container gets links for the workspace files it may read and for the paths it keeps, and no AWS credentials. See [Security](security.md#what-run-code-isolates-and-what-it-does-not).
+- **`s3-publish`** makes an S3 folder equal a workspace folder. It saves what it will overwrite or delete first, uploads new and changed files (HTML last by default) and removes the files the folder lacks. It refuses an empty folder, a much smaller one (unless `allow_shrink`), a destination with more than 100,000 objects and a whole bucket.
+- **`cf-invalidation`** asks CloudFront to invalidate paths of a distribution, once for each service, and waits until it is complete.
+- **`verify` with a `url`** also (or, for a service without ECS fields, only) asks a web address from the runner on every look.
+
+A group whose steps are only `ecs-restart`, `verify`, `ecs-shutdown` and `ecs-resume` takes no version: nothing in it deploys one. A group that also has `copy-config` or `ecs-deploy`, or a step that writes `{version}` in one of its fields, needs a version as before. Restore does not cover `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `s3-action`, `run-code` and `cf-invalidation`: a run made only of them has nothing to restore, and the inverse of a shutdown is a run of a job with `ecs-resume`. Restore of `s3-publish` is below.
+
+### Services without ECS
+
+A service whose environments have no `ecs_service` and `ecr_repository` is not an ECS service. It can have config files, `vars` and versions listed from S3. Only the actions that do not act on an ECS service can run for it. The running-versions page shows it as `not applicable` and the plan has no task definition for it.
+
+### Versions from S3
+
+`versions.from` in a service file lists versions from the folders of a bucket (`s3://<bucket>/<key with {version}>`) instead of the tags of an ECR repository, read with the connection of `versions.account` (default: the environment's account). The list is cached for 60 seconds like an ECR list. A chosen version must match `versions.pattern` and hold no `/`, and the plan checks that the object exists (`version exists`).
+
+### The workspace
+
+Steps that move files hand them to each other through the run's workspace: files and folders in the bucket `YUMDRAKE_WORKSPACE_BUCKET`, under `<prefix>runs/<run id>/<service>/`. Each service of each run has its own. It is empty at the start, only the steps of the same service use it, and the orchestrator deletes it when the run reaches a final state (a lifecycle rule on the bucket is the backstop). A step may read only a path that a step it needs wrote, and a writer's entry is recorded so that the reader reads exactly that object.
+
+### Placeholders and vars
+
+Fields of steps may hold `{env}`, `{label}`, `{service}`, `{version}`, `{account}`, `{run}` and the `vars` of the service in the run's environment. They are filled in when the run is planned, and the filled-in values are in the plan. They never work inside `code`.
+
+### What can be restored
+
+Restore puts back what a run changed from the copies made when it was planned. It covers `copy-config` and `ecs-deploy`. Restore puts back the files a publish replaced or removed and removes the files it added, leaving alone anything changed since. `s3-action`, `run-code` and `cf-invalidation` cannot be restored: they leave nothing a restore can put back, because a get or a build changes nothing outside the workspace, a put and a delete are not recorded for restore, and an invalidation cannot be taken back.
 
 A step runs once per selected service of its group. Each of those is a **leg**. A step can `need` other steps: by default it waits for the whole other step, and with `scope: service` it waits only for the same service's leg of that step. `max_parallel` limits how many legs of one step run at once.
 
@@ -104,7 +130,7 @@ A freeze blocks deployments to one environment, either every job in it or only t
 
 ## Locks, the queue and capacity
 
-When a started run reaches the front, it takes a lock on every resource it touches: each ECS service and each config destination. Two runs that touch the same resource cannot run at the same time; the later one waits in `queued`. The Queue page shows which run blocks which.
+When a started run reaches the front, it takes a lock on every resource it touches: each ECS service, each config destination and each S3 location a step writes (the `to` of a `put` or a publish, the `target` of a delete). Two runs that touch the same resource cannot run at the same time; the later one waits in `queued`. A lock on an S3 folder (a location ending in `/`) conflicts with a lock on the same folder or on any location inside it, in another run. One run may not write the same location twice, or a folder and a location inside it: the plan refuses it. The Queue page shows which run blocks which.
 
 Two limits cap how many legs of other runs are active at once: `YUMDRAKE_LIMIT_PER_ENVIRONMENT` (10) and `YUMDRAKE_LIMIT_PER_ACCOUNT` (20). They are soft limits. A run held back by them shows `waiting for capacity in <environment>`.
 

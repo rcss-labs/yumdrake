@@ -101,7 +101,7 @@ test('the deployer deploys the site at a version listed from S3 and the page is 
   const published = await (await api.get(`/api/v1/runs?job=${jobId}&environment=qa&state=succeeded&limit=1`)).json()
   const live: string | undefined = published.runs[0]?.services[0]?.version
   const builds = ['2.2.0', '2.1.0', '2.0.0']
-  const version = builds.find((candidate) => candidate !== live) ?? builds[0]
+  const version = builds.find((candidate) => candidate !== live) ?? '2.2.0'
 
   await page.goto(`${baseURL}/sign-in`)
   await page.getByLabel('Email').fill(email)
