@@ -14,7 +14,10 @@ account Yumdrake itself runs in).
   orchestrator task role, and only with the discovery external id.
 - `<name_prefix>-deployment`: the role the runner assumes to deploy. It can
   register task definitions, tag revisions of named families, update named
-  services, read named ECR repositories, read and write the named config
+  services, tag and untag the named services (the ecs-shutdown and ecs-resume
+  steps keep a task count there), read and lower auto scaling and read load
+  balancer target health (the shutdown, resume and verify steps; both calls
+  accept only `*` as the resource), read named ECR repositories, read and write the named config
   buckets, and `iam:PassRole` for the named task and execution roles only, and
   only to ECS tasks. It trusts only the runner task role, and only with the
   deployment external id. It may use the KMS keys in `config_bucket_kms_key_arns`

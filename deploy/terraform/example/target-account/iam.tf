@@ -105,6 +105,32 @@ data "aws_iam_policy_document" "deployment" {
     resources = local.task_definition
   }
 
+  # ecs-shutdown remembers a service's task count and auto scaling in a tag on the
+  # service (yumdrake:resume); ecs-resume reads it back and removes it. Reading the
+  # tags is also what DescribeServices with tags needs.
+  statement {
+    sid       = "TagNamedServicesToRememberTheirTaskCount"
+    actions   = ["ecs:TagResource", "ecs:UntagResource", "ecs:ListTagsForResource"]
+    resources = local.service_arns
+  }
+
+  # Application Auto Scaling offers no resource-level control for these two calls
+  # on an ECS service's scalable target, so the resource has to be "*". The
+  # runner only lowers and restores the minimum, the maximum and the suspensions
+  # of a target that exists; it never creates, deletes or changes a policy.
+  statement {
+    sid       = "ReadAndLowerAutoScalingOfServices"
+    actions   = ["application-autoscaling:DescribeScalableTargets", "application-autoscaling:RegisterScalableTarget"]
+    resources = ["*"]
+  }
+
+  # The verify step reads target health; ELB has no resource-level control for it.
+  statement {
+    sid       = "ReadLoadBalancerTargetHealth"
+    actions   = ["elasticloadbalancing:DescribeTargetHealth"]
+    resources = ["*"]
+  }
+
   statement {
     sid       = "UpdateAndObserveNamedServices"
     actions   = ["ecs:UpdateService", "ecs:DescribeServices", "ecs:DescribeClusters", "ecs:ListServices", "ecs:ListTasks", "ecs:DescribeTasks"]

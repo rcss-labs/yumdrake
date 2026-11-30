@@ -66,9 +66,12 @@ decrypt for the discovery, Slack or SAML purposes.
 | 30 | deployment | ReadAndWriteConfigFiles | `s3:GetObject`, `s3:PutObject` | `<named bucket>/*` | `/*`: objects of a named bucket |
 | 31 | deployment | ListConfigBuckets | `s3:ListBucket` | named buckets | none |
 | 32 | deployment | PassOnlyTheNamedRolesToEcs | `iam:PassRole` | `var.passable_role_arns` (validated: full ARNs, no wildcard); `iam:PassedToService` = `ecs-tasks.amazonaws.com` | none |
+| 33 | deployment | TagNamedServicesToRememberTheirTaskCount | `ecs:TagResource`, `UntagResource`, `ListTagsForResource` | services of named clusters (`service/<cluster>/*`) | `/*` after the cluster name: services of a named cluster. Used by ecs-shutdown and ecs-resume to keep the `yumdrake:resume` tag |
+| 34 | deployment | ReadAndLowerAutoScalingOfServices | `application-autoscaling:DescribeScalableTargets`, `RegisterScalableTarget` | `*` | AWS has no resource-level control for these calls on an ECS service's scalable target. The runner only lowers and restores min, max and suspensions of an existing target |
+| 35 | deployment | ReadLoadBalancerTargetHealth | `elasticloadbalancing:DescribeTargetHealth` | `*` | AWS has no resource-level control for reading target health. Read-only; used by the verify step |
 
-**Totals.** 34 statements (32 numbered, plus 13a and 13b). No statement has a `*` action except 14, 17 (the AWS
-default key statement) and 20 (a Deny). Resource `*` appears in 22 and 26 (AWS
+**Totals.** 37 statements (35 numbered, plus 13a and 13b). No statement has a `*` action except 14, 17 (the AWS
+default key statement) and 20 (a Deny). Resource `*` appears in 22, 26, 34 and 35 (AWS
 offers no resource-level control) and in the six key-policy statements, where it
 means "this key". Principal `*` appears only in three Deny statements (16, 19,
 20). The rest use named ARNs, or `/*`, `:*` suffixes inside a named parent.

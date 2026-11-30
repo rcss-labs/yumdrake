@@ -59,7 +59,7 @@ Rules to keep this true:
 
 - Give the orchestrator and the runners **different** AWS identities. With Compose, use two IAM users, one allowed to assume only discovery roles and one only deployment roles. Never give both the same user.
 - Prefer **roles** (with an external ID) over access keys for the account connections. Then Yumdrake stores no long-lived AWS secret.
-- Scope the deployment role to the clusters, services, repositories, buckets, task definition families and `iam:PassRole` targets that Yumdrake needs. The Terraform example in `deploy/terraform/example/target-account` is written this way.
+- Scope the deployment role to the clusters, services, repositories, buckets, task definition families and `iam:PassRole` targets that Yumdrake needs. The Terraform example in `deploy/terraform/example/target-account` is written this way. Three permissions cannot be scoped that way, because AWS accepts only `*` for them: reading and changing Application Auto Scaling targets (used to lower and restore auto scaling around a shutdown) and reading load balancer target health (used by `verify`). The role can tag and untag only the services of the named clusters, which is where a shutdown keeps the task count it will put back.
 
 ## Environments that share an AWS account
 
