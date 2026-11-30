@@ -1,0 +1,42 @@
+package spec
+
+import "testing"
+
+func TestActionNeedsVersion(t *testing.T) {
+	want := map[string]bool{
+		"copy-config":  true,
+		"ecs-deploy":   true,
+		"ecs-restart":  false,
+		"verify":       false,
+		"ecs-shutdown": false,
+		"ecs-resume":   false,
+	}
+	for use, needs := range want {
+		if got := ActionNeedsVersion(use); got != needs {
+			t.Errorf("ActionNeedsVersion(%q) = %v, want %v", use, got, needs)
+		}
+	}
+	if len(want) != len(Actions) {
+		t.Errorf("Actions lists %d uses, this table %d: keep them together", len(Actions), len(want))
+	}
+}
+
+func TestGroupNeedsVersion(t *testing.T) {
+	job := Job{Steps: []Step{
+		{Name: "config", Use: "copy-config", Group: "api"},
+		{Name: "restart", Use: "ecs-restart", Group: "api"},
+		{Name: "restart-web", Use: "ecs-restart", Group: "web"},
+		{Name: "check-web", Use: "verify", Group: "web"},
+		{Name: "roll-jobs", Use: "ecs-deploy", Group: "jobs"},
+	}}
+	for group, want := range map[string]bool{
+		"api":     true,  // copy-config makes the whole group need a version
+		"web":     false, // restart and verify only
+		"jobs":    true,
+		"unknown": false, // a group no step covers deploys nothing
+	} {
+		if got := job.GroupNeedsVersion(group); got != want {
+			t.Errorf("GroupNeedsVersion(%q) = %v, want %v", group, got, want)
+		}
+	}
+}

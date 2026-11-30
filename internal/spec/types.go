@@ -122,8 +122,12 @@ type Step struct {
 	Group       string        `json:"group"`
 	MaxParallel int           `json:"max_parallel"` // 0 means not set
 	Timeout     time.Duration `json:"timeout"`      // 0 means not set
-	Needs       []Need        `json:"needs"`
-	Line        int           `json:"line"`
+	// StableFor is how long a verify step needs the service healthy; 0 means not set.
+	StableFor time.Duration `json:"stable_for,omitempty"`
+	// Count is the fallback task count of an ecs-resume step; 0 means not set.
+	Count int    `json:"count,omitempty"`
+	Needs []Need `json:"needs"`
+	Line  int    `json:"line"`
 }
 
 // Group is a named list of services; Job.Groups keeps file order.

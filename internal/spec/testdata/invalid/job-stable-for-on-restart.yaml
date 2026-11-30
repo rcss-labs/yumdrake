@@ -1,0 +1,16 @@
+apiVersion: yumdrake/v1
+kind: Job
+job: deploy-backend
+title: "Backend"
+folder: Backend
+environment:
+  labels: [dev, prod]
+groups:
+  backends:
+    label: Backend services
+    services: [backend-api]
+steps:
+  - name: restart-backends
+    group: backends
+    use: ecs-restart
+    stable_for: 30s

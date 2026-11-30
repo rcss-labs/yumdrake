@@ -128,7 +128,7 @@
           },
           "use": {
             "description": "Step type.",
-            "enum": ["copy-config", "ecs-deploy"]
+            "enum": ["copy-config", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume"]
           },
           "group": {
             "type": "string",
@@ -141,8 +141,19 @@
           },
           "timeout": {
             "type": "string",
-            "description": "Go duration such as 15m. Only valid for use: ecs-deploy; the Go validator enforces that.",
+            "description": "Go duration such as 15m. Valid for every action except copy-config; the Go validator enforces that.",
             "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$"
+          },
+          "stable_for": {
+            "type": "string",
+            "description": "Go duration from 1s to 1h. How long the service must stay healthy without a break. Only valid for use: verify; the Go validator enforces that. Default 30s.",
+            "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$"
+          },
+          "count": {
+            "type": "integer",
+            "description": "Fallback task count when nothing was recorded. Only valid for use: ecs-resume; the Go validator enforces that.",
+            "minimum": 1,
+            "maximum": 10000
           },
           "needs": {
             "type": "array",

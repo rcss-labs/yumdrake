@@ -50,7 +50,7 @@ var (
 	approvalFields    = []string{"when", "expires"}
 	approvalWhen      = []string{"labels"}
 	notifyFields      = []string{"slack"}
-	stepFields        = []string{"name", "use", "group", "max_parallel", "timeout", "needs"}
+	stepFields        = []string{"name", "use", "group", "max_parallel", "timeout", "stable_for", "count", "needs"}
 	needFields        = []string{"step", "scope"}
 )
 
@@ -718,13 +718,28 @@ func (p *parser) step(n *yaml.Node) Step {
 	step := Step{Line: n.Line}
 	fields := p.fields(n, "step", stepFields...)
 	step.Name = p.name(p.require(fields, n, "name"), "step name")
-	step.Use = p.oneOf(p.require(fields, n, "use"), "step use", []string{"copy-config", "ecs-deploy"})
+	step.Use = p.oneOf(p.require(fields, n, "use"), "step use", Actions)
 	step.Group = p.name(p.require(fields, n, "group"), "step group")
 	step.MaxParallel = p.integer(fields["max_parallel"], "max_parallel", 1, int(^uint(0)>>1))
 	if node := fields["timeout"]; node != nil {
 		step.Timeout = p.duration(node, "timeout")
-		if step.Use != "ecs-deploy" {
-			p.add(node.Line, "timeout is only allowed on ecs-deploy steps, but step %q uses %q", step.Name, step.Use)
+		if step.Use == "copy-config" {
+			p.add(node.Line, "timeout is not allowed on copy-config steps, but step %q uses %q", step.Name, step.Use)
+		}
+	}
+	if node := fields["stable_for"]; node != nil {
+		step.StableFor = p.duration(node, "stable_for")
+		if step.StableFor != 0 && (step.StableFor < time.Second || step.StableFor > time.Hour) {
+			p.add(node.Line, "stable_for %q must be between 1s and 1h", node.Value)
+		}
+		if step.Use != "verify" {
+			p.add(node.Line, "stable_for is only allowed on verify steps, but step %q uses %q", step.Name, step.Use)
+		}
+	}
+	if node := fields["count"]; node != nil {
+		step.Count = p.integer(node, "count", 1, 10000)
+		if step.Use != "ecs-resume" {
+			p.add(node.Line, "count is only allowed on ecs-resume steps, but step %q uses %q", step.Name, step.Use)
 		}
 	}
 	for _, item := range p.optionalSequence(fields["needs"], "needs") {
