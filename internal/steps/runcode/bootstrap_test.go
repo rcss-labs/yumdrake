@@ -384,6 +384,60 @@ func TestBootstrapRunsForReal(t *testing.T) {
 		}
 	})
 
+	t.Run("paths that start with a dash are paths, never options", func(t *testing.T) {
+		for _, dir := range []string{"-dash", "--help", "-x"} {
+			t.Run(dir, func(t *testing.T) {
+				store, server := newFakeStore(map[string][]byte{
+					"/files/f": []byte("file"),
+					"/dirs/d":  tarGz(t, map[string]string{"in.txt": "inside"}, nil),
+				})
+				defer server.Close()
+				script := mustBootstrap(t, BootstrapInput{
+					Downloads: []Download{
+						{Path: dir + "/f", URL: server.URL + "/files/f"},
+						{Path: dir + "/d", Folder: true, URL: server.URL + "/dirs/d"},
+					},
+					Dir:  dir + "/d",
+					Code: "cat in.txt > copy.txt\nmkdir -p out\necho built > out/b.txt\necho top > ../../" + dir + "-top\n",
+					Uploads: []Upload{
+						{Path: dir + "/d/out", FileURL: server.URL + "/put/out-file", FolderURL: server.URL + "/put/out-dir"},
+						{Path: dir + "/d/copy.txt", FileURL: server.URL + "/put/copy", FolderURL: server.URL + "/put/copy-dir"},
+						{Path: dir + "-top", FileURL: server.URL + "/put/top", FolderURL: server.URL + "/put/top-dir"},
+					},
+				})
+				status, output, _ := runScript(t, script)
+				if status != 0 {
+					t.Fatalf("status %d\n%s", status, output)
+				}
+				if _, ok := store.put("/put/out-dir"); !ok {
+					t.Errorf("the kept folder %s/d/out was not uploaded\n%s", dir, output)
+				}
+				if got, _ := store.put("/put/copy"); string(got) != "inside" {
+					t.Errorf("the kept file under %s = %q\n%s", dir, got, output)
+				}
+				if got, _ := store.put("/put/top"); string(got) != "top\n" {
+					t.Errorf("the kept top-level file %s-top = %q\n%s", dir, got, output)
+				}
+			})
+		}
+	})
+
+	t.Run("a step whose path itself starts with a dash runs there", func(t *testing.T) {
+		store, server := newFakeStore(nil)
+		defer server.Close()
+		script := mustBootstrap(t, BootstrapInput{
+			Dir:     "-x",
+			Code:    "echo here > r.txt\n",
+			Uploads: []Upload{{Path: "-x/r.txt", FileURL: server.URL + "/put/r", FolderURL: server.URL + "/put/r-dir"}},
+		})
+		if status, output, _ := runScript(t, script); status != 0 {
+			t.Fatalf("status %d\n%s", status, output)
+		}
+		if got, _ := store.put("/put/r"); string(got) != "here\n" {
+			t.Errorf("kept = %q", got)
+		}
+	})
+
 	t.Run("a kept file that is a link fails too", func(t *testing.T) {
 		store, server := newFakeStore(nil)
 		defer server.Close()

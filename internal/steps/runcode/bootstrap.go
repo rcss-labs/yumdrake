@@ -55,6 +55,11 @@ var variableName = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
 // or interpreted, whatever it holds.
 func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
+// rel returns the workspace path as one quoted word that starts with "./", so
+// a path that begins with a dash is never read as an option by mkdir, cd, tar
+// or curl (BusyBox tools included).
+func rel(p string) string { return quote("./" + p) }
+
 // Bootstrap returns the script the task runs. It is a pure function of its
 // input. Every value (paths, links, variable values) goes in as one
 // single-quoted word and the user's code goes in through a quoted
@@ -101,17 +106,17 @@ func Bootstrap(in BootstrapInput) (string, error) {
 		if d.Folder {
 			archive := fmt.Sprintf(`"$yd_root/tmp/in-%d.tgz"`, i)
 			line("mkdir -p %s && curl -fsS --retry 3 -o %s %s && tar -xzf %s -C %s && rm -f %s || yd_fail %d %s",
-				quote(d.Path), archive, quote(d.URL), archive, quote(d.Path), archive, StatusDownload, failure)
+				rel(d.Path), archive, quote(d.URL), archive, rel(d.Path), archive, StatusDownload, failure)
 		} else {
 			line("mkdir -p %s && curl -fsS --retry 3 -o %s %s || yd_fail %d %s",
-				quote(parentOf(d.Path)), quote(d.Path), quote(d.URL), StatusDownload, failure)
+				rel(parentOf(d.Path)), rel(d.Path), quote(d.URL), StatusDownload, failure)
 		}
 	}
 	dir := "."
 	if in.Dir != "" {
 		dir = in.Dir
 	}
-	line("mkdir -p %s && cd %s || yd_fail %d %s", quote(dir), quote(dir), StatusDownload, quote("could not enter "+dir))
+	line("mkdir -p %s && cd %s || yd_fail %d %s", rel(dir), rel(dir), StatusDownload, quote("could not enter "+dir))
 	for _, v := range in.Vars {
 		line("%s=%s", v.Name, quote(v.Value))
 		line("export %s", v.Name)
@@ -142,7 +147,7 @@ func Bootstrap(in BootstrapInput) (string, error) {
 }
 
 func writeKeep(b *strings.Builder, i int, u Upload) {
-	p := quote(u.Path)
+	p := rel(u.Path)
 	archive := fmt.Sprintf(`"$yd_root/tmp/out-%d.tgz"`, i)
 	fail := func(message string) string {
 		return fmt.Sprintf("yd_fail %d %s", StatusKeep, message)
