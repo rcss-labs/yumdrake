@@ -111,6 +111,7 @@ export const inventoryFixture: Inventory = {
       { file: 'accounts.yaml', line: 0, message: 'environment "hetzner-09" is declared twice' },
     ],
   },
+  source: 'accounts:\n  - aws_account: "111111111111"\n    environments: [hetzner-01]\n',
   accounts: [
     { aws_account: '111111111111', name: 'demo-dev', environments: ['hetzner-01', 'hetzner-02', 'hetzner-03'] },
     { aws_account: '222222222222', name: null, environments: ['preprod-01'] },

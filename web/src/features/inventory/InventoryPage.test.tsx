@@ -26,6 +26,7 @@ const noSourceInventory: Inventory = {
   accounts: [],
   environments: [],
   services: [],
+  source: '',
 }
 
 function showInventory(route = '/inventory', me = viewerMe) {
@@ -57,7 +58,22 @@ describe('the accounts tab', () => {
     expect(await accountCard('333333333333')).toHaveAccessibleName(/333333333333 · demo-prod/)
     expect(screen.getByRole('tab', { name: 'Accounts', selected: true })).toBeInTheDocument()
     expect(screen.queryByRole('tab', { name: 'Environments' })).not.toBeInTheDocument()
-    expect(screen.getAllByRole('region')).toHaveLength(3)
+    expect(screen.getAllByRole('region')).toHaveLength(4)
+  })
+
+  it('shows accounts.yaml read-only below the last account card', async () => {
+    showInventory()
+    const source = await screen.findByRole('region', { name: 'accounts.yaml' })
+    expect(source.textContent).toBe(inventoryFixture.source)
+    const last = await accountCard('333333333333')
+    expect(last.compareDocumentPosition(source) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('shows no accounts.yaml box when the snapshot has no text for it', async () => {
+    server.use(http.get('/api/v1/inventory', () => HttpResponse.json({ ...inventoryFixture, source: '' })))
+    showInventory()
+    await accountCard('111111111111')
+    expect(screen.queryByRole('region', { name: 'accounts.yaml' })).not.toBeInTheDocument()
   })
 
   it('says Not connected for an account that is not connected under Admin', async () => {

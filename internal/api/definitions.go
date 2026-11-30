@@ -33,6 +33,9 @@ type inventoryResponse struct {
 	// Accounts groups Environments by AWS account, in order of first appearance.
 	Accounts []accountSummary `json:"accounts"`
 	Services []serviceSummary `json:"services"`
+	// Source is the text of accounts.yaml at the active commit; empty when
+	// there is no active inventory or the snapshot holds no text for it.
+	Source string `json:"source"`
 }
 
 // accountSummary is an AWS account of the active inventory. Name is the name
@@ -91,6 +94,7 @@ func (s *server) inventoryView(ctx context.Context) (inventoryResponse, spec.Inv
 		return inventoryResponse{}, spec.Inventory{}, store.Snapshot{}, false, fmt.Errorf("decode active inventory: %w", err)
 	}
 	out.Commit, out.ActivatedAt = snapshot.Commit, &snapshot.ActivatedAt
+	out.Source = snapshot.Sources[yumsync.AccountsFile]
 	for _, environment := range inventory.Environments {
 		out.Environments = append(out.Environments, environmentSummary{
 			Name: environment.Name, Label: environment.Label, AWSAccount: environment.AWSAccount,

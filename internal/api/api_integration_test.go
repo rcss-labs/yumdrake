@@ -563,6 +563,9 @@ func TestInventoryGroupsEnvironmentsByAccount(t *testing.T) {
 	if accounts, ok := before["accounts"].([]any); !ok || len(accounts) != 0 {
 		t.Errorf("accounts without an inventory = %v, want []", before["accounts"])
 	}
+	if before["source"] != "" {
+		t.Errorf("source without an inventory = %v, want empty", before["source"])
+	}
 
 	h.pushInventory("c1")
 	h.setInventorySource()
@@ -586,6 +589,9 @@ func TestInventoryGroupsEnvironmentsByAccount(t *testing.T) {
 	}
 	if envs, _ := inv["environments"].([]any); len(envs) != 5 {
 		t.Errorf("the flat environments list changed: %v", inv["environments"])
+	}
+	if inv["source"] != string(fixture(t, "accounts.yaml")) {
+		t.Errorf("source = %q, want the accounts.yaml of the active commit byte for byte", inv["source"])
 	}
 }
 

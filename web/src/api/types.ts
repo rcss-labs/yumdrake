@@ -130,6 +130,8 @@ export interface Inventory {
   sync_error_at: string | null
   rejected: RejectedInventory | null
   accounts: AccountSummary[]
+  /** Text of accounts.yaml at the active commit; empty when there is none. */
+  source: string
   environments: EnvironmentSummary[]
   services: ServiceSummary[]
 }

@@ -15,7 +15,8 @@ import (
 )
 
 const (
-	accountsFile = "accounts.yaml"
+	// AccountsFile is the file that declares the AWS accounts and their environments.
+	AccountsFile = "accounts.yaml"
 	// replacedEnvironmentsFile is the file accounts.yaml replaced; finding it is a problem.
 	replacedEnvironmentsFile = "environments.yaml"
 )
@@ -220,7 +221,7 @@ func (e *Engine) readInventory(ctx context.Context, source Source, src store.Inv
 			continue
 		}
 		switch {
-		case relative == accountsFile:
+		case relative == AccountsFile:
 			haveAccounts = true
 		case relative == replacedEnvironmentsFile:
 			problems = append(problems, spec.ReplacedEnvironmentsProblem(replacedEnvironmentsFile))
@@ -237,17 +238,17 @@ func (e *Engine) readInventory(ctx context.Context, source Source, src store.Inv
 	sources := map[string]string{}
 	var environments []spec.Environment
 	if haveAccounts {
-		data, err := source.ReadFile(ctx, src.Repo, commit, prefix+accountsFile)
+		data, err := source.ReadFile(ctx, src.Repo, commit, prefix+AccountsFile)
 		if err != nil {
-			return spec.Inventory{}, nil, nil, fail("read inventory file", err, "commit", commit, "file", accountsFile)
+			return spec.Inventory{}, nil, nil, fail("read inventory file", err, "commit", commit, "file", AccountsFile)
 		}
-		sources[accountsFile] = string(data)
+		sources[AccountsFile] = string(data)
 		var found spec.Problems
-		environments, found = spec.ParseAccounts(accountsFile, data)
+		environments, found = spec.ParseAccounts(AccountsFile, data)
 		problems = append(problems, found...)
 	} else {
-		problems = append(problems, spec.Problem{File: accountsFile,
-			Message: fmt.Sprintf("%s is required but was not found at commit %s", accountsFile, commit)})
+		problems = append(problems, spec.Problem{File: AccountsFile,
+			Message: fmt.Sprintf("%s is required but was not found at commit %s", AccountsFile, commit)})
 	}
 
 	var services []spec.Service
@@ -266,7 +267,7 @@ func (e *Engine) readInventory(ctx context.Context, source Source, src store.Inv
 	if len(problems) == 0 {
 		var cross spec.Problems
 		var inventory spec.Inventory
-		inventory, cross = spec.BuildInventory(accountsFile, environments, services)
+		inventory, cross = spec.BuildInventory(AccountsFile, environments, services)
 		return inventory, sources, cross, nil
 	}
 	return spec.Inventory{}, nil, problems.Sorted(), nil

@@ -1,5 +1,5 @@
 import type { AccountSummary, EnvironmentSummary, Inventory } from '../../api/types'
-import { Card, DataTable, Tag } from '../../ui'
+import { Card, CodeBlock, DataTable, Tag } from '../../ui'
 import type { DataColumn } from '../../ui'
 
 function AccountCard({
@@ -72,6 +72,7 @@ export function AccountsTab({ inventory }: { inventory: Inventory }) {
           serviceCount={serviceCount}
         />
       ))}
+      {inventory.source !== '' && <CodeBlock label="accounts.yaml">{inventory.source}</CodeBlock>}
     </div>
   )
 }
