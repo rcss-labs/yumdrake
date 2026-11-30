@@ -144,6 +144,9 @@ func (l *leg) startOrAdopt(spot int, inputs []input, vars []Var) (string, *queue
 	if out != nil {
 		return "", out
 	}
+	if out := l.checkpoint(); out != nil { // the start time must outlive this attempt before a task exists
+		return "", out
+	}
 	cfg := l.x.d.Config
 	public := ecstypes.AssignPublicIpDisabled
 	if cfg.AssignPublicIP {

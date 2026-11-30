@@ -355,6 +355,23 @@ func TestTheStepTimeoutStopsTheTask(t *testing.T) {
 	}
 }
 
+func TestATakeoverKeepsTheOriginalDeadline(t *testing.T) {
+	h := newHarness(t, func(h *harness) { h.timeout = time.Minute })
+	began := h.clock.Now()
+	started := began.Add(-2 * time.Minute).UTC().Format(time.RFC3339)
+	h.env.Resumed = []byte(`{"spot":0,"started":"` + started + `"}`)
+	h.pre = []store.Op{{Name: "run-task", Key: "run-task:77:0", State: "intended"}}
+	h.ecs.addTask("yd-rc-5-77-0", script{polls: 100000, exit: exitOf(0), stopCode: ecstypes.TaskStopCodeEssentialContainerExited})
+	out := h.execute()
+	wantState(t, out, "failed")
+	if out.FailureShort != "the code did not finish within 1m0s" || h.ecs.stopCalls != 1 {
+		t.Errorf("failure = %q, stop calls = %d", out.FailureShort, h.ecs.stopCalls)
+	}
+	if waited := h.clock.Now().Sub(began); waited > 4*5*time.Second {
+		t.Errorf("the takeover waited %s: its timeout started again", waited)
+	}
+}
+
 func TestACancelStopsTheTask(t *testing.T) {
 	t.Run("while the code runs", func(t *testing.T) {
 		h := newHarness(t)

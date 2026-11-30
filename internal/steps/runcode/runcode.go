@@ -163,6 +163,8 @@ func New(d Deps) runner.Executor {
 type state struct {
 	// Spot is the number of the Spot attempt in progress (0 for the first task).
 	Spot int `json:"spot"`
+	// Started is when the step first started; its timeout counts from then.
+	Started time.Time `json:"started,omitempty"`
 	// LogEvents is how many log events were copied, so a takeover does not copy them again.
 	LogEvents int `json:"log_events,omitempty"`
 }
@@ -251,7 +253,6 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 	if task.Step.Timeout > 0 {
 		l.timeout = task.Step.Timeout
 	}
-	l.deadline = x.d.Clock.Now().Add(l.timeout)
 	l.ws = workspace.New(x.d.Store, x.d.Workspace.Bucket, x.d.Workspace.Prefix, task.Run.ID, task.Leg.Service, x.d.Workspace.Limits)
 	l.logs = logCopier{}
 
@@ -273,6 +274,12 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 	} else if !found {
 		l.st = state{}
 	}
+	// The timeout counts from the first start of the step, so a takeover keeps
+	// the deadline of the attempt before it (and the links made for it).
+	if l.st.Started.IsZero() {
+		l.st.Started = x.d.Clock.Now()
+	}
+	l.deadline = l.st.Started.Add(l.timeout)
 	out := l.run()
 	return l.scrub(out)
 }
