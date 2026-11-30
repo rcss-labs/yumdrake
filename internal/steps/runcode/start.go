@@ -250,7 +250,9 @@ func (l *leg) findTask(by string) (*ecstypes.Task, error) {
 	if err != nil {
 		return nil, err
 	}
-	stopped, err := l.listTasks(&ecs.ListTasksInput{DesiredStatus: ecstypes.DesiredStatusStopped})
+	// The family narrows the stopped listing; ECS allows it next to desiredStatus
+	// and refuses only startedBy together with any other filter.
+	stopped, err := l.listTasks(&ecs.ListTasksInput{DesiredStatus: ecstypes.DesiredStatusStopped, Family: aws.String(taskFamily(l.shape()))})
 	if err != nil {
 		return nil, err
 	}

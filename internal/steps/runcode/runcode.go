@@ -234,7 +234,11 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 		env.Log("error", "The step's code is not the code the plan showed.")
 		return end("failed", "the step's code is not the code the plan showed", "run the plan again")
 	}
-	if missing := x.d.Config.Missing(); len(missing) > 0 {
+	missing := x.d.Config.Missing()
+	if x.d.Region == "" {
+		missing = append(missing, "AWS_REGION")
+	}
+	if len(missing) > 0 {
 		env.Log("error", "run-code is not configured on this runner.")
 		return end("failed", "run-code is not configured on the runner", "unset: "+strings.Join(missing, ", "))
 	}

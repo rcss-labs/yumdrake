@@ -677,3 +677,79 @@ func TestAnEnvNameYumdrakeReservesIsRefusedBeforeAnythingStarts(t *testing.T) {
 		}
 	}
 }
+
+func TestOnlySpotCodesAreRetried(t *testing.T) {
+	for _, code := range []ecstypes.TaskStopCode{ecstypes.TaskStopCodeInfrastructureHealth, ecstypes.TaskStopCodeServiceSchedulerInitiated} {
+		t.Run(string(code), func(t *testing.T) {
+			h := newHarness(t)
+			h.ecs.scripts = []script{{stopCode: code, reason: "something else"}, exited(0)}
+			out := h.execute()
+			wantState(t, out, "failed")
+			if len(h.ecs.runCalls) != 1 || !strings.Contains(out.FailureShort, string(code)) {
+				t.Errorf("RunTask calls = %d, failure = %q: a stop that is not Spot was retried", len(h.ecs.runCalls), out.FailureShort)
+			}
+		})
+	}
+}
+
+func TestACancelBetweenSpotAttemptsStopsTheRetries(t *testing.T) {
+	h := newHarness(t)
+	h.ecs.scripts = []script{spotInterrupted(), exited(0)}
+	h.ecs.onDescribe = func(task *fakeTask) {
+		if task.describes >= task.polls { // the interrupted task is seen stopped
+			h.env.SetCancel(true)
+		}
+	}
+	out := h.execute()
+	wantState(t, out, "cancelled")
+	if len(h.ecs.runCalls) != 1 {
+		t.Errorf("RunTask calls = %d: a task was started after the cancel", len(h.ecs.runCalls))
+	}
+}
+
+func TestATakeoverAfterEcsForgotTheTaskEndsUnknown(t *testing.T) {
+	h := newHarness(t)
+	h.pre = []store.Op{{Name: "run-task", Key: "run-task:77:0", State: "done", Result: []byte(`{"task_arn":"arn:aws:ecs:eu-west-1:111111111111:task/yd-builds/gone"}`)}}
+	h.ecs.forget = true
+	out := h.execute()
+	wantState(t, out, "unknown")
+	if len(h.ecs.runCalls) != 0 {
+		t.Errorf("RunTask calls = %d: a second task was started blind", len(h.ecs.runCalls))
+	}
+}
+
+func TestTheStoppedTaskListingIsLimitedToTheTaskFamily(t *testing.T) {
+	h := newHarness(t)
+	wantState(t, h.execute(), "succeeded")
+	var family string
+	for name := range h.ecs.defs {
+		family = name
+	}
+	byTag, stopped := 0, 0
+	for _, call := range h.ecs.listCalls {
+		switch {
+		case call.StartedBy != nil:
+			byTag++
+			if call.Family != nil || call.DesiredStatus != "" {
+				t.Errorf("startedBy must be the only filter of its call: %+v", call)
+			}
+		case call.DesiredStatus == ecstypes.DesiredStatusStopped:
+			stopped++
+			if aws.ToString(call.Family) != family {
+				t.Errorf("the stopped listing has family %q, want %q", aws.ToString(call.Family), family)
+			}
+		}
+	}
+	if byTag == 0 || stopped == 0 {
+		t.Fatalf("listings: %d by tag, %d stopped", byTag, stopped)
+	}
+}
+
+func TestTheExecutorNeedsTheRunnersRegion(t *testing.T) {
+	h := newHarness(t, func(h *harness) { h.region = "" })
+	out := h.execute()
+	wantState(t, out, "failed")
+	if !strings.Contains(out.FailureDetail, "AWS_REGION") || len(h.ecs.runCalls) != 0 {
+		t.Errorf("failure = %q / %q", out.FailureShort, out.FailureDetail)
+	}
+}

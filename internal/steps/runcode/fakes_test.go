@@ -294,6 +294,7 @@ func exitOf(n int32) *int32 { return &n }
 
 type fakeTask struct {
 	arn, startedBy string
+	family         string
 	describes      int
 	polls          int
 	script         script
@@ -315,6 +316,12 @@ type fakeECS struct {
 	listErr     error
 	ignoreStop  bool
 	leakLinks   bool
+	// onDescribe, when set, runs on every DescribeTasks of a known task.
+	onDescribe func(t *fakeTask)
+	// listCalls are the ListTasks inputs, as they were when called.
+	listCalls []ecs.ListTasksInput
+	// forget makes DescribeTasks and ListTasks know no task at all.
+	forget bool
 }
 
 func (f *fakeECS) next() script {
@@ -352,6 +359,9 @@ func (f *fakeECS) RunTask(_ context.Context, in *ecs.RunTaskInput, _ ...func(*ec
 		return nil, errDropped
 	}
 	t := f.addTask(aws.ToString(in.StartedBy), s)
+	if arn := aws.ToString(in.TaskDefinition); strings.Contains(arn, "task-definition/") {
+		t.family, _, _ = strings.Cut(arn[strings.Index(arn, "task-definition/")+len("task-definition/"):], ":")
+	}
 	if s.dropReply {
 		return nil, errDropped
 	}
@@ -377,12 +387,18 @@ func (f *fakeECS) DescribeTasks(_ context.Context, in *ecs.DescribeTasksInput, _
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	out := &ecs.DescribeTasksOutput{}
+	if f.forget {
+		return out, nil
+	}
 	for _, arn := range in.Tasks {
 		for _, t := range f.tasks {
 			if t.arn != arn {
 				continue
 			}
 			t.describes++
+			if f.onDescribe != nil {
+				f.onDescribe(t)
+			}
 			view := f.view(t)
 			if aws.ToString(view.LastStatus) == "STOPPED" && !t.stopped && t.script.produce && t.script.exit != nil && *t.script.exit == 0 {
 				f.h.produce()
@@ -397,10 +413,14 @@ func (f *fakeECS) DescribeTasks(_ context.Context, in *ecs.DescribeTasksInput, _
 func (f *fakeECS) ListTasks(_ context.Context, in *ecs.ListTasksInput, _ ...func(*ecs.Options)) (*ecs.ListTasksOutput, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.listCalls = append(f.listCalls, *in)
 	if f.listErr != nil {
 		return nil, f.listErr
 	}
-	if in.StartedBy != nil && in.DesiredStatus != "" {
+	if f.forget {
+		return &ecs.ListTasksOutput{}, nil
+	}
+	if in.StartedBy != nil && (in.DesiredStatus != "" || in.Family != nil) {
 		return nil, refusal(400, "InvalidParameterException") // as ECS: startedBy must be the only filter
 	}
 	out := &ecs.ListTasksOutput{}
@@ -411,6 +431,9 @@ func (f *fakeECS) ListTasks(_ context.Context, in *ecs.ListTasksInput, _ ...func
 			continue
 		}
 		if in.StartedBy != nil && t.startedBy != aws.ToString(in.StartedBy) {
+			continue
+		}
+		if in.Family != nil && t.family != "" && t.family != aws.ToString(in.Family) {
 			continue
 		}
 		out.TaskArns = append(out.TaskArns, t.arn)
@@ -482,6 +505,7 @@ type harness struct {
 	pre     []store.Op
 	runID   int64
 	tamper  func(code string) string
+	region  string
 }
 
 func newHarness(t *testing.T, modify ...func(*harness)) *harness {
@@ -493,10 +517,11 @@ func newHarness(t *testing.T, modify ...func(*harness)) *harness {
 			Cluster: "yd-builds", Subnets: []string{"subnet-a"}, SecurityGroups: []string{"sg-1"},
 			ExecutionRoleARN: "arn:aws:iam::111111111111:role/exec", LogGroup: "/yd/run-code", CapacityProvider: "FARGATE_SPOT", CPUArchitecture: "X86_64",
 		},
-		step:  spec.Step{Name: "build", Use: "run-code", Image: "node:20.11-alpine", Code: "npm ci && npm run build\n", Keep: []string{"dist"}, Path: "src"},
-		runID: 5,
-		leg:   store.Leg{ID: 77, RunID: 5, Kind: "step", Service: "web", Attempt: 1, Version: "1.2.3"},
-		vars:  map[string]string{"api_url": "https://api.example.com"},
+		step:   spec.Step{Name: "build", Use: "run-code", Image: "node:20.11-alpine", Code: "npm ci && npm run build\n", Keep: []string{"dist"}, Path: "src"},
+		runID:  5,
+		region: "eu-west-1",
+		leg:    store.Leg{ID: 77, RunID: 5, Kind: "step", Service: "web", Attempt: 1, Version: "1.2.3"},
+		vars:   map[string]string{"api_url": "https://api.example.com"},
 	}
 	h.ecs = &fakeECS{h: h}
 	h.step.Env = map[string]string{"API": "https://api"}
@@ -554,7 +579,7 @@ func (h *harness) executeAs(runID int64) queue.Outcome {
 		Inventory: func(context.Context, int64) (spec.Inventory, error) {
 			return spec.Inventory{Services: map[string]spec.Service{"web": {Environments: map[string]spec.ServiceEnv{"prod": {Vars: h.vars}}}}}, nil
 		},
-		Region: "eu-west-1", PollEvery: 5 * time.Second, Clock: h.clock,
+		Region: h.region, PollEvery: 5 * time.Second, Clock: h.clock,
 	}
 	return New(deps).Execute(context.Background(), h.env, claimed)
 }
