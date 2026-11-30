@@ -1,0 +1,186 @@
+package runcode
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+)
+
+// Exit statuses the script itself uses. A status of the user's code that would
+// collide with one of them is reported as StatusCodeCollides, so the runner can
+// always tell "the bootstrap failed" from "the code failed".
+const (
+	StatusFetch        = 96 // the script could not be fetched (set by the task's own command)
+	StatusDownload     = 97 // an input could not be downloaded, or the image lacks curl or tar
+	StatusKeep         = 98 // a kept path is missing, holds a link, or could not be packed or uploaded
+	StatusCodeCollides = 99 // the code itself exited with 96, 97, 98 or 99
+)
+
+// Download is one workspace entry the task fetches before the code runs.
+type Download struct {
+	Path   string // the workspace path, which is also where it is put
+	Folder bool   // a folder entry is a tar.gz that is unpacked into Path
+	URL    string // a presigned GET link
+}
+
+// Upload is one path the step keeps. The code may have produced a file or a
+// folder there, so both links are given; the script uses the one that fits.
+type Upload struct {
+	Path      string
+	FileURL   string // a presigned PUT link for the file entry's key
+	FolderURL string // a presigned PUT link for the folder entry's key
+}
+
+// Var is one environment variable the code receives.
+type Var struct{ Name, Value string }
+
+// BootstrapInput is everything the script is made from.
+type BootstrapInput struct {
+	Downloads []Download
+	Dir       string // workspace path the code runs in; "" is the workspace root
+	Vars      []Var
+	Code      string
+	Uploads   []Upload
+	// Delimiter is the here-document delimiter; tests set it, otherwise a random
+	// one is chosen. One that occurs in the code is never used.
+	Delimiter string
+}
+
+var variableName = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
+
+// quote returns s as one single-quoted shell word: nothing in it is expanded
+// or interpreted, whatever it holds.
+func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// Bootstrap returns the script the task runs. It is a pure function of its
+// input. Every value (paths, links, variable values) goes in as one
+// single-quoted word and the user's code goes in through a quoted
+// here-document, so nothing a job file, a var or a version holds can run as
+// shell in the script itself. The whole script is one function that is called
+// on the last line: a download cut short is a syntax error and runs nothing.
+func Bootstrap(in BootstrapInput) (string, error) {
+	for _, v := range in.Vars {
+		if !variableName.MatchString(v.Name) {
+			return "", fmt.Errorf("%q is not a usable environment variable name", v.Name)
+		}
+		if strings.ContainsRune(v.Value, 0) {
+			return "", fmt.Errorf("the value of %s holds a NUL byte", v.Name)
+		}
+	}
+	delimiter, err := pickDelimiter(in.Code, in.Delimiter)
+	if err != nil {
+		return "", err
+	}
+	for _, u := range in.Uploads {
+		if strings.ContainsAny(u.FileURL+u.FolderURL, "\n\r") {
+			return "", errors.New("a link holds a line break")
+		}
+	}
+
+	var b strings.Builder
+	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
+	line("#!/bin/sh")
+	line("# Made by Yumdrake for one run-code step. It holds links that stop working when the step is over.")
+	line("set -eu")
+	line("yd_fail() { yd_status=$1; shift; echo \"yumdrake: $*\" >&2; exit \"$yd_status\"; }")
+	line("yd_firstlink() { while IFS= read -r yd_line; do case $yd_line in (l*|h*) printf '%%s' \"$yd_line\"; break;; esac; done; }")
+	line("yd_main() {")
+	line("command -v curl >/dev/null 2>&1 || yd_fail %d 'the image has no curl'", StatusDownload)
+	line("command -v tar >/dev/null 2>&1 || yd_fail %d 'the image has no tar'", StatusDownload)
+	line("yd_root=$(mktemp -d \"${TMPDIR:-/tmp}/yd.XXXXXX\") || yd_fail %d 'could not create a working folder'", StatusDownload)
+	line("mkdir -p \"$yd_root/ws\" \"$yd_root/tmp\" || yd_fail %d 'could not create a working folder'", StatusDownload)
+	line("cd \"$yd_root/ws\" || yd_fail %d 'could not enter the working folder'", StatusDownload)
+	for i, d := range in.Downloads {
+		if strings.ContainsAny(d.URL, "\n\r") {
+			return "", errors.New("a link holds a line break")
+		}
+		failure := quote("could not download the workspace entry " + d.Path)
+		if d.Folder {
+			archive := fmt.Sprintf(`"$yd_root/tmp/in-%d.tgz"`, i)
+			line("mkdir -p %s && curl -fsS --retry 3 -o %s %s && tar -xzf %s -C %s && rm -f %s || yd_fail %d %s",
+				quote(d.Path), archive, quote(d.URL), archive, quote(d.Path), archive, StatusDownload, failure)
+		} else {
+			line("mkdir -p %s && curl -fsS --retry 3 -o %s %s || yd_fail %d %s",
+				quote(parentOf(d.Path)), quote(d.Path), quote(d.URL), StatusDownload, failure)
+		}
+	}
+	dir := "."
+	if in.Dir != "" {
+		dir = in.Dir
+	}
+	line("mkdir -p %s && cd %s || yd_fail %d %s", quote(dir), quote(dir), StatusDownload, quote("could not enter "+dir))
+	for _, v := range in.Vars {
+		line("%s=%s", v.Name, quote(v.Value))
+		line("export %s", v.Name)
+	}
+	line("cat > \"$yd_root/code.sh\" <<'%s'", delimiter)
+	b.WriteString(in.Code)
+	if !strings.HasSuffix(in.Code, "\n") {
+		b.WriteString("\n")
+	}
+	line("%s", delimiter)
+	line("yd_code=0")
+	line("sh -e \"$yd_root/code.sh\" </dev/null || yd_code=$?")
+	line("if [ \"$yd_code\" -ne 0 ]; then")
+	line("echo \"yumdrake: the code exited with status $yd_code\" >&2")
+	line("case $yd_code in (%d|%d|%d|%d) yd_code=%d;; esac", StatusFetch, StatusDownload, StatusKeep, StatusCodeCollides, StatusCodeCollides)
+	line("exit \"$yd_code\"")
+	line("fi")
+	if len(in.Uploads) > 0 {
+		line("cd \"$yd_root/ws\"")
+	}
+	for i, u := range in.Uploads {
+		writeKeep(&b, i, u)
+	}
+	line("exit 0")
+	line("}")
+	line("yd_main")
+	return b.String(), nil
+}
+
+func writeKeep(b *strings.Builder, i int, u Upload) {
+	p := quote(u.Path)
+	archive := fmt.Sprintf(`"$yd_root/tmp/out-%d.tgz"`, i)
+	fail := func(message string) string {
+		return fmt.Sprintf("yd_fail %d %s", StatusKeep, message)
+	}
+	fmt.Fprintf(b, "if [ -L %s ]; then %s\n", p, fail(quote("the kept path "+u.Path+" is a link; links cannot be kept in the workspace")))
+	fmt.Fprintf(b, "elif [ -d %s ]; then\n", p)
+	fmt.Fprintf(b, "tar -czf %s -C %s . || %s\n", archive, p, fail(quote("could not pack the kept folder "+u.Path)))
+	fmt.Fprintf(b, "yd_link=$(tar -tvzf %s | yd_firstlink)\n", archive)
+	fmt.Fprintf(b, "[ -z \"$yd_link\" ] || yd_fail %d %s \"$yd_link\"\n", StatusKeep, quote("the kept folder "+u.Path+" holds a link, which cannot be kept in the workspace:"))
+	fmt.Fprintf(b, "curl -fsS --retry 3 -T %s %s || %s\n", archive, quote(u.FolderURL), fail(quote("could not upload the kept folder "+u.Path)))
+	fmt.Fprintf(b, "elif [ -f %s ]; then\n", p)
+	fmt.Fprintf(b, "curl -fsS --retry 3 -T %s %s || %s\n", p, quote(u.FileURL), fail(quote("could not upload the kept file "+u.Path)))
+	fmt.Fprintf(b, "else %s\n", fail(quote("the code did not produce the kept path "+u.Path)))
+	fmt.Fprintf(b, "fi\n")
+}
+
+func parentOf(p string) string {
+	if i := strings.LastIndex(p, "/"); i > 0 {
+		return p[:i]
+	}
+	return "."
+}
+
+// pickDelimiter returns the here-document delimiter: wanted when it does not
+// occur in the code, otherwise a random one that does not.
+func pickDelimiter(code, wanted string) (string, error) {
+	if wanted != "" && !strings.Contains(code, wanted) {
+		return wanted, nil
+	}
+	for range 20 {
+		raw := make([]byte, 12)
+		if _, err := rand.Read(raw); err != nil {
+			return "", fmt.Errorf("no random delimiter: %w", err)
+		}
+		candidate := "YD_CODE_" + strings.ToUpper(hex.EncodeToString(raw))
+		if !strings.Contains(code, candidate) {
+			return candidate, nil
+		}
+	}
+	return "", errors.New("no delimiter that is absent from the code could be found")
+}
