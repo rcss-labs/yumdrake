@@ -101,6 +101,9 @@ test('a person signs in, reads jobs and inventory, manages access and signs out'
   // The job: its steps and the YAML source.
   await jobLink.click()
   await expect(page.getByRole('heading', { name: jobTitle, level: 1 })).toBeVisible()
+  // A job opens on its History tab; the steps and the YAML are on Definition.
+  await expect(page.getByRole('tab', { name: 'History', selected: true })).toBeVisible()
+  await page.getByRole('tab', { name: 'Definition' }).click()
   await expect(page.getByRole('tab', { name: 'Definition', selected: true })).toBeVisible()
   for (const step of ['config-backends', 'roll-backends', 'config-microservices', 'roll-microservices']) {
     await expect(page.getByRole('listitem', { name: step })).toBeVisible()
