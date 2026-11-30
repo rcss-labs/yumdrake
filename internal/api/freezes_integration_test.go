@@ -220,7 +220,24 @@ func TestListFreezesKeepsFreezesOfEnvironmentsThatLeftTheInventory(t *testing.T)
 	}
 }
 
-func TestFreezeRoutesNeedManageAccessToWrite(t *testing.T) {
+// grantScoped gives the user a group with one grant limited to a label or an
+// environment (leave the other empty).
+func (h *harness) grantScoped(userID int64, action, label, environment string) {
+	h.t.Helper()
+	ctx := context.Background()
+	group, err := store.CreateGroup(ctx, h.pool, "g-"+uniqueEmail(h.t, action), false)
+	if err != nil {
+		h.t.Fatalf("CreateGroup: %v", err)
+	}
+	if err := store.SetManualMembership(ctx, h.pool, userID, group.ID, true); err != nil {
+		h.t.Fatalf("SetManualMembership: %v", err)
+	}
+	if _, err := store.CreateGrant(ctx, h.pool, store.Grant{GroupID: group.ID, Action: action, Label: label, Environment: environment}); err != nil {
+		h.t.Fatalf("CreateGrant: %v", err)
+	}
+}
+
+func TestFreezeRoutesNeedTheFreezeActionsToWrite(t *testing.T) {
 	h := newHarness(t)
 	user := h.newUser("viewer")
 	token, _ := h.newToken(user.ID)
@@ -231,6 +248,94 @@ func TestFreezeRoutesNeedManageAccessToWrite(t *testing.T) {
 	h.expect(h.send(sent{method: "GET", path: "/api/v1/freezes", bearer: token}), http.StatusOK, "")
 	if slices.Contains(h.auditActions(), "freeze.create") {
 		t.Errorf("a refused request was audited")
+	}
+}
+
+func TestManageAccessAloneCannotFreezeOrLift(t *testing.T) {
+	h := newHarness(t)
+	h.freezeWorld()
+	created := h.createFreeze(map[string]any{"environment": "dev-02", "reason": "hold", "expires_at": expiryIn(time.Hour)})
+	user := h.newUser("access-manager")
+	h.grant(user.ID, "manage_access")
+	token, _ := h.newToken(user.ID)
+	body := map[string]any{"environment": "dev-02", "reason": "hold", "expires_at": expiryIn(time.Hour)}
+	h.expect(h.send(sent{method: "POST", path: "/api/v1/admin/freezes", bearer: token, body: body}), http.StatusForbidden, "forbidden")
+	path := "/api/v1/admin/freezes/" + strconv.FormatInt(int64(created["id"].(float64)), 10)
+	h.expect(h.send(sent{method: "DELETE", path: path, bearer: token}), http.StatusForbidden, "forbidden")
+}
+
+func TestFreezeIsLimitedToTheGrantedScope(t *testing.T) {
+	h := newHarness(t)
+	h.freezeWorld()
+	byLabel := h.newUser("freeze-dev-label")
+	h.grantScoped(byLabel.ID, "freeze", "dev", "")
+	labelToken, _ := h.newToken(byLabel.ID)
+	byEnv := h.newUser("freeze-dev-env")
+	h.grantScoped(byEnv.ID, "freeze", "", "dev-02")
+	envToken, _ := h.newToken(byEnv.ID)
+
+	for name, token := range map[string]string{"label": labelToken, "environment": envToken} {
+		dev := map[string]any{"environment": "dev-02", "reason": "hold " + name, "expires_at": expiryIn(time.Hour)}
+		h.expect(h.send(sent{method: "POST", path: "/api/v1/admin/freezes", bearer: token, body: dev}), http.StatusCreated, "")
+		prod := map[string]any{"environment": "prod-01", "reason": "hold " + name, "expires_at": expiryIn(time.Hour)}
+		h.expect(h.send(sent{method: "POST", path: "/api/v1/admin/freezes", bearer: token, body: prod}), http.StatusForbidden, "forbidden")
+	}
+	// freeze does not carry lift_freeze.
+	created := h.createFreeze(map[string]any{"environment": "dev-02", "reason": "x", "expires_at": expiryIn(time.Hour)})
+	path := "/api/v1/admin/freezes/" + strconv.FormatInt(int64(created["id"].(float64)), 10)
+	h.expect(h.send(sent{method: "DELETE", path: path, bearer: labelToken}), http.StatusForbidden, "forbidden")
+}
+
+func TestLiftFreezeIsLimitedToTheGrantedScope(t *testing.T) {
+	h := newHarness(t)
+	h.freezeWorld()
+	devFreeze := h.createFreeze(map[string]any{"environment": "dev-02", "reason": "d", "expires_at": expiryIn(time.Hour)})
+	prodFreeze := h.createFreeze(map[string]any{"environment": "prod-01", "reason": "p", "expires_at": expiryIn(time.Hour)})
+	path := func(f map[string]any) string {
+		return "/api/v1/admin/freezes/" + strconv.FormatInt(int64(f["id"].(float64)), 10)
+	}
+	user := h.newUser("lift-dev")
+	h.grantScoped(user.ID, "lift_freeze", "dev", "")
+	token, _ := h.newToken(user.ID)
+	h.expect(h.send(sent{method: "DELETE", path: path(prodFreeze), bearer: token}), http.StatusForbidden, "forbidden")
+	h.expect(h.send(sent{method: "DELETE", path: path(devFreeze), bearer: token}), http.StatusNoContent, "")
+}
+
+func TestLiftFreezeOfAnEnvironmentThatLeftTheInventoryNeedsAnUnlabelledMatch(t *testing.T) {
+	h := newHarness(t)
+	now := time.Now().UTC()
+	f, err := store.CreateFreeze(context.Background(), h.pool, store.Freeze{
+		Environment: "retired-env", Reason: "old hold", CreatedBy: h.admin.ID, CreatedAt: now, ExpiresAt: now.Add(time.Hour),
+	})
+	if err != nil {
+		t.Fatalf("CreateFreeze: %v", err)
+	}
+	path := "/api/v1/admin/freezes/" + strconv.FormatInt(f.ID, 10)
+	labelled := h.newUser("lift-label")
+	h.grantScoped(labelled.ID, "lift_freeze", "dev", "")
+	labelledToken, _ := h.newToken(labelled.ID)
+	h.expect(h.send(sent{method: "DELETE", path: path, bearer: labelledToken}), http.StatusForbidden, "forbidden")
+	named := h.newUser("lift-named")
+	h.grantScoped(named.ID, "lift_freeze", "", "retired-env")
+	namedToken, _ := h.newToken(named.ID)
+	h.expect(h.send(sent{method: "DELETE", path: path, bearer: namedToken}), http.StatusNoContent, "")
+}
+
+func TestFolderScopedFreezeGrantIsRefused(t *testing.T) {
+	h := newHarness(t)
+	folder, err := store.CreateFolder(context.Background(), h.pool, "Backend")
+	if err != nil {
+		t.Fatalf("CreateFolder: %v", err)
+	}
+	group, err := store.CreateGroup(context.Background(), h.pool, "freezers", false)
+	if err != nil {
+		t.Fatalf("CreateGroup: %v", err)
+	}
+	for _, action := range []string{"freeze", "lift_freeze"} {
+		body := map[string]any{"group_id": group.ID, "action": action, "folder_id": folder.ID}
+		h.expect(h.send(sent{method: "POST", path: "/api/v1/admin/grants", bearer: h.adminToken, body: body}), http.StatusBadRequest, "invalid")
+		ok := map[string]any{"group_id": group.ID, "action": action, "label": "dev"}
+		h.expect(h.send(sent{method: "POST", path: "/api/v1/admin/grants", bearer: h.adminToken, body: ok}), http.StatusCreated, "")
 	}
 }
 

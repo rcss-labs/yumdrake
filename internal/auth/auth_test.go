@@ -6,7 +6,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/store"
 )
 
-var allActions = []Action{View, ViewLogs, Run, Cancel, Approve, Restore, ManageJobs, ManageConnections, ManageAccess, ViewAudit}
+var allActions = []Action{View, ViewLogs, Run, Cancel, Approve, Restore, ManageJobs, ManageConnections, ManageAccess, ViewAudit, Freeze, LiftFreeze}
 
 func TestCan(t *testing.T) {
 	t.Parallel()
@@ -43,6 +43,16 @@ func TestCan(t *testing.T) {
 		{"scoped grant does not match the zero target", Principal{Grants: []store.Grant{grant("run", "dev", "", 0)}}, Run, Target{}, false},
 		{"environment-only grant does not match the zero target", Principal{Grants: []store.Grant{grant("run", "", "hetzner-01", 0)}}, Run, Target{}, false},
 		{"folder-only grant does not match a target in no folder", Principal{Grants: []store.Grant{grant("run", "", "", 3)}}, Run, Target{Label: "dev", Environment: "hetzner-01"}, false},
+		{"freeze is a known scoped action", Principal{Grants: []store.Grant{grant("freeze", "dev", "", 0)}}, Freeze, dev, true},
+		{"freeze scoped to dev refuses prod", Principal{Grants: []store.Grant{grant("freeze", "dev", "", 0)}}, Freeze, prod, false},
+		{"freeze scoped to an environment allows it", Principal{Grants: []store.Grant{grant("freeze", "", "hetzner-01", 0)}}, Freeze, dev, true},
+		{"freeze scoped to an environment refuses a target without that environment", Principal{Grants: []store.Grant{grant("freeze", "", "hetzner-01", 0)}}, Freeze, Target{Environment: "other"}, false},
+		{"lift_freeze scoped to dev allows dev", Principal{Grants: []store.Grant{grant("lift_freeze", "dev", "", 0)}}, LiftFreeze, dev, true},
+		{"lift_freeze scoped to dev refuses prod", Principal{Grants: []store.Grant{grant("lift_freeze", "dev", "", 0)}}, LiftFreeze, prod, false},
+		{"lift_freeze scoped by label refuses an environment with no label", Principal{Grants: []store.Grant{grant("lift_freeze", "dev", "", 0)}}, LiftFreeze, Target{Environment: "gone"}, false},
+		{"lift_freeze scoped by name matches an environment with no label", Principal{Grants: []store.Grant{grant("lift_freeze", "", "gone", 0)}}, LiftFreeze, Target{Environment: "gone"}, true},
+		{"freeze does not imply lift_freeze", Principal{Grants: []store.Grant{grant("freeze", "", "", 0)}}, LiftFreeze, dev, false},
+		{"manage_access does not imply freeze", Principal{Grants: []store.Grant{grant("manage_access", "", "", 0)}}, Freeze, dev, false},
 		{"unknown action refused with a grant of that name", Principal{Grants: []store.Grant{grant("teleport", "", "", 0)}}, Action("teleport"), dev, false},
 		{"unknown action refused for admin", Principal{Admin: true}, Action("teleport"), dev, false},
 	}
@@ -99,5 +109,22 @@ func TestMayApproveRunStartedBy(t *testing.T) {
 				t.Fatalf("MayApproveRunStartedBy(%d) = %v, want %v", tc.starter, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestCanSomewhere(t *testing.T) {
+	t.Parallel()
+	scoped := Principal{Grants: []store.Grant{{Action: "freeze", Label: "dev"}}}
+	if !scoped.CanSomewhere(Freeze) {
+		t.Error("a scoped freeze grant is not 'somewhere'")
+	}
+	if scoped.CanSomewhere(LiftFreeze) {
+		t.Error("freeze grant counted as lift_freeze")
+	}
+	if !(Principal{Admin: true}).CanSomewhere(LiftFreeze) {
+		t.Error("admin lacks CanSomewhere")
+	}
+	if (Principal{}).CanSomewhere(Freeze) {
+		t.Error("no grants counted as somewhere")
 	}
 }

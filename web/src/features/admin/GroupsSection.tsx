@@ -23,6 +23,8 @@ import './groups.css'
 
 // The permission rule (Plan 3): these four actions apply everywhere and take no scope.
 const GLOBAL_ACTIONS: readonly Action[] = ['manage_jobs', 'manage_connections', 'manage_access', 'view_audit']
+// Scoped by label or environment like run, but never by folder: a freeze belongs to an environment.
+const FOLDERLESS_ACTIONS: readonly Action[] = ['freeze', 'lift_freeze']
 // "view" is always allowed to everyone, so it is never granted.
 const GRANTABLE_ACTIONS: readonly Action[] = [
   'view_logs',
@@ -30,6 +32,7 @@ const GRANTABLE_ACTIONS: readonly Action[] = [
   'cancel',
   'approve',
   'restore',
+  ...FOLDERLESS_ACTIONS,
   ...GLOBAL_ACTIONS,
 ]
 
@@ -44,9 +47,12 @@ const ACTION_WORDS: Record<Action, string> = {
   manage_connections: 'Manage connections',
   manage_access: 'Manage access',
   view_audit: 'View audit log',
+  freeze: 'Freeze deployments',
+  lift_freeze: 'Lift freezes',
 }
 
 const isGlobal = (action: Action) => GLOBAL_ACTIONS.includes(action)
+const hasFolderScope = (action: Action) => !isGlobal(action) && !FOLDERLESS_ACTIONS.includes(action)
 
 function describeError(error: unknown): string {
   if (error instanceof ApiError && error.status === 403) {
@@ -184,13 +190,19 @@ function GroupCard({ group, grants, folders, environmentNames, labels }: GroupCa
         minWidth={520}
         empty={
           group.admin ? (
-            <EmptyState title="Nothing to grant">Administrators can do everything. Grants are not needed for this group.</EmptyState>
+            <EmptyState title="Nothing to grant">
+              Administrators can do everything. Grants are not needed for this group.
+            </EmptyState>
           ) : (
             <EmptyState title="No grants yet">Add one below. A group with no grants can only view.</EmptyState>
           )
         }
         columns={[
-          { key: 'action', header: 'Action', render: (grant) => ACTION_WORDS[grant.action] },
+          {
+            key: 'action',
+            header: 'Action',
+            render: (grant) => ACTION_WORDS[grant.action],
+          },
           {
             key: 'where',
             header: 'Label or environment',
@@ -206,7 +218,12 @@ function GroupCard({ group, grants, folders, environmentNames, labels }: GroupCa
           {
             key: 'folder',
             header: 'Folder',
-            render: (grant) => (isGlobal(grant.action) ? 'Not scoped' : grant.folder_id ? folderName(grant.folder_id) : 'Any folder'),
+            render: (grant) =>
+              !hasFolderScope(grant.action)
+                ? 'Not scoped'
+                : grant.folder_id
+                  ? folderName(grant.folder_id)
+                  : 'Any folder',
           },
           {
             key: 'remove',
@@ -219,7 +236,11 @@ function GroupCard({ group, grants, folders, environmentNames, labels }: GroupCa
                     size="sm"
                     variant="danger"
                     loading={removeGrant.isPending}
-                    onClick={() => removeGrant.mutate(grant.id, { onSettled: () => setConfirming(null) })}
+                    onClick={() =>
+                      removeGrant.mutate(grant.id, {
+                        onSettled: () => setConfirming(null),
+                      })
+                    }
                   >
                     Confirm remove
                   </Button>
@@ -265,7 +286,7 @@ function AddGrantForm({ group, folders, environmentNames, labels }: AddGrantForm
     if (scoped) {
       if (label) body.label = label
       if (environment) body.environment = environment
-      if (folderId) body.folder_id = Number(folderId)
+      if (folderId && hasFolderScope(action)) body.folder_id = Number(folderId)
     }
     add.mutate(body, {
       onSuccess: () => {
@@ -322,16 +343,18 @@ function AddGrantForm({ group, folders, environmentNames, labels }: AddGrantForm
               ))}
             </Select>
           </Field>
-          <Field label="Folder">
-            <Select value={folderId} onChange={(event) => setFolderId(event.target.value)}>
-              <option value="">Any folder</option>
-              {folders.map((folder) => (
-                <option key={folder.id} value={folder.id}>
-                  {folderText(folder)}
-                </option>
-              ))}
-            </Select>
-          </Field>
+          {hasFolderScope(action) && (
+            <Field label="Folder">
+              <Select value={folderId} onChange={(event) => setFolderId(event.target.value)}>
+                <option value="">Any folder</option>
+                {folders.map((folder) => (
+                  <option key={folder.id} value={folder.id}>
+                    {folderText(folder)}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          )}
         </>
       )}
       <Button type="submit" variant="primary" loading={add.isPending}>
@@ -360,16 +383,28 @@ function MappingsCard({ mappings, groups }: { mappings: IdpMapping[]; groups: Ad
     <Card flush className="groups-mappings">
       <div className="groups-mappings-head">
         <h2>Identity provider group mappings</h2>
-        <p className="groups-hint">People who sign in with single sign-on join the Yumdrake group mapped to each group the identity provider reports.</p>
+        <p className="groups-hint">
+          People who sign in with single sign-on join the Yumdrake group mapped to each group the identity provider
+          reports.
+        </p>
       </div>
       <DataTable
         label="Identity provider group mappings"
         rows={mappings}
         rowKey={(mapping) => mapping.idp_group}
         minWidth={480}
-        empty={<EmptyState title="No identity provider groups are mapped">Add a mapping below so people land in the right group when they sign in.</EmptyState>}
+        empty={
+          <EmptyState title="No identity provider groups are mapped">
+            Add a mapping below so people land in the right group when they sign in.
+          </EmptyState>
+        }
         columns={[
-          { key: 'idp', header: 'Identity provider group', className: 'mono', render: (mapping) => mapping.idp_group },
+          {
+            key: 'idp',
+            header: 'Identity provider group',
+            className: 'mono',
+            render: (mapping) => mapping.idp_group,
+          },
           {
             key: 'group',
             header: 'Yumdrake group',
@@ -378,7 +413,12 @@ function MappingsCard({ mappings, groups }: { mappings: IdpMapping[]; groups: Ad
                 size="sm"
                 aria-label={`Yumdrake group for ${mapping.idp_group}`}
                 value={String(mapping.group_id)}
-                onChange={(event) => put.mutate({ idpGroup: mapping.idp_group, group_id: Number(event.target.value) })}
+                onChange={(event) =>
+                  put.mutate({
+                    idpGroup: mapping.idp_group,
+                    group_id: Number(event.target.value),
+                  })
+                }
               >
                 {groups.map((group) => (
                   <option key={group.id} value={group.id}>
@@ -399,7 +439,11 @@ function MappingsCard({ mappings, groups }: { mappings: IdpMapping[]; groups: Ad
                     size="sm"
                     variant="danger"
                     loading={remove.isPending}
-                    onClick={() => remove.mutate(mapping.idp_group, { onSettled: () => setConfirming(null) })}
+                    onClick={() =>
+                      remove.mutate(mapping.idp_group, {
+                        onSettled: () => setConfirming(null),
+                      })
+                    }
                   >
                     Confirm remove
                   </Button>
@@ -428,7 +472,12 @@ function MappingsCard({ mappings, groups }: { mappings: IdpMapping[]; groups: Ad
             ))}
           </Select>
         </Field>
-        <Button type="submit" variant="primary" loading={put.isPending} disabled={idpGroup.trim() === '' || groups.length === 0}>
+        <Button
+          type="submit"
+          variant="primary"
+          loading={put.isPending}
+          disabled={idpGroup.trim() === '' || groups.length === 0}
+        >
           Add mapping
         </Button>
       </form>

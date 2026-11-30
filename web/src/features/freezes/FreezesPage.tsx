@@ -8,7 +8,7 @@ import type {
   Freeze,
   JobSummary,
 } from "../../api/types";
-import { can } from "../../auth/permissions";
+import { can, canSomewhere } from "../../auth/permissions";
 import { useMe } from "../../auth/session";
 import {
   Button,
@@ -65,6 +65,7 @@ function jobsText(freeze: Freeze, titles: Map<string, string>): string {
 }
 
 function FreezeForm({ account }: { account: string }) {
+  const me = useMe();
   const inventory = useInventory();
   const jobsQuery = useJobs();
   const create = useCreateFreeze();
@@ -85,8 +86,16 @@ function FreezeForm({ account }: { account: string }) {
   const accounts = (inventory.data?.accounts ?? []).filter(
     (candidate) => account === "" || candidate.aws_account === account,
   );
+  // Only environments the person may freeze are offered.
   const knownEnvironments = new Set(
-    (inventory.data?.environments ?? []).map((candidate) => candidate.name),
+    (inventory.data?.environments ?? [])
+      .filter((candidate) =>
+        can(me, "freeze", {
+          label: candidate.label,
+          environment: candidate.name,
+        }),
+      )
+      .map((candidate) => candidate.name),
   );
   const allJobs = jobsQuery.data?.jobs ?? [];
   const jobsFor = (name: string): JobSummary[] => {
@@ -298,7 +307,8 @@ function FreezeForm({ account }: { account: string }) {
 
 export function FreezesPage() {
   const me = useMe();
-  const canManage = can(me, "manage_access");
+  const canFreeze = canSomewhere(me, "freeze");
+  const canLiftAny = canSomewhere(me, "lift_freeze");
   const freezes = useFreezes();
   const lift = useLiftFreeze();
   const inventory = useInventory();
@@ -337,18 +347,27 @@ export function FreezesPage() {
     setParams(next);
   };
 
+  // An environment that left the inventory has no label: only an unlabelled grant matches it.
+  const mayLift = (freeze: Freeze) =>
+    can(me, "lift_freeze", {
+      label: environments.find(
+        (candidate) => candidate.name === freeze.environment,
+      )?.label,
+      environment: freeze.environment,
+    });
   const liftColumn: DataColumn<Freeze> = {
     key: "lift",
     header: "Lift",
-    render: (freeze) => (
-      <Button
-        size="sm"
-        aria-label={`Lift ${freeze.environment}`}
-        onClick={() => setLifting(freeze)}
-      >
-        Lift
-      </Button>
-    ),
+    render: (freeze) =>
+      mayLift(freeze) ? (
+        <Button
+          size="sm"
+          aria-label={`Lift ${freeze.environment}`}
+          onClick={() => setLifting(freeze)}
+        >
+          Lift
+        </Button>
+      ) : null,
   };
   const environmentColumn: DataColumn<Freeze> = {
     key: "environment",
@@ -385,7 +404,7 @@ export function FreezesPage() {
       header: "Until",
       render: (freeze) => <Time iso={freeze.expires_at} />,
     },
-    ...(canManage ? [liftColumn] : []),
+    ...(canLiftAny ? [liftColumn] : []),
   ];
   const endedColumns: DataColumn<Freeze>[] = [
     environmentColumn,
@@ -442,7 +461,7 @@ export function FreezesPage() {
       {freezes.data && (
         <div
           className={
-            canManage
+            canFreeze
               ? "freezes-layout freezes-layout-managed"
               : "freezes-layout"
           }
@@ -469,7 +488,7 @@ export function FreezesPage() {
               />
             </Card>
           </section>
-          {canManage && <FreezeForm account={account} />}
+          {canFreeze && <FreezeForm account={account} />}
           <section className="freezes-ended">
             <Card flush>
               <h2 className="freezes-title">Recently ended</h2>

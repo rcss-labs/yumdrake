@@ -253,6 +253,23 @@ const view = { action: 'view' } as const
 const manageJobs = (target?: (ctx: Context) => Target): Guard => ({ action: 'manage_jobs', target })
 const manageConnections: Guard = { action: 'manage_connections' }
 const manageAccess: Guard = { action: 'manage_access' }
+/** The label of an inventory environment; '' for one that is not in the inventory. */
+const labelOfEnvironment = (environment: string): string =>
+  state.inventory.environments.find((candidate) => candidate.name === environment)?.label ?? ''
+const freezeGuard: Guard = {
+  action: 'freeze',
+  target: ({ body }) => {
+    const environment = text(fields(body).environment).trim()
+    return { label: labelOfEnvironment(environment), environment }
+  },
+}
+const liftFreezeGuard: Guard = {
+  action: 'lift_freeze',
+  target: ({ params }) => {
+    const environment = state.freezes.find((candidate) => String(candidate.id) === params.id)?.environment ?? ''
+    return { label: labelOfEnvironment(environment), environment }
+  },
+}
 
 // ---- Derived views ----------------------------------------------------------------------
 
@@ -1313,6 +1330,9 @@ export const handlers: HttpHandler[] = [
     if (text(request.label) !== '' && !LABEL_PATTERN.test(text(request.label))) {
       return invalid(`label "${text(request.label)}" is invalid: ${LABEL_MESSAGE}`)
     }
+    if ((action === 'freeze' || action === 'lift_freeze') && whole(request.folder_id) !== 0) {
+      return invalid(`${action} cannot be limited to a folder`)
+    }
     const grant = {
       id: takeId('grant'),
       group_id: groupId,
@@ -1837,7 +1857,7 @@ export const handlers: HttpHandler[] = [
     return json({ active, ended })
   }),
 
-  route('POST', '/api/v1/admin/freezes', manageAccess, ({ me, body }) => {
+  route('POST', '/api/v1/admin/freezes', freezeGuard, ({ me, body }) => {
     const request = fields(body)
     const environment = text(request.environment).trim()
     const jobs = Array.isArray(request.jobs) ? request.jobs.map((job) => text(job).trim()) : []
@@ -1875,7 +1895,7 @@ export const handlers: HttpHandler[] = [
     return json(freeze, 201)
   }),
 
-  route('DELETE', '/api/v1/admin/freezes/:id', manageAccess, ({ me, params }) => {
+  route('DELETE', '/api/v1/admin/freezes/:id', liftFreezeGuard, ({ me, params }) => {
     const freeze = state.freezes.find((candidate) => String(candidate.id) === params.id)
     if (!freeze) {
       return notFound('freeze')

@@ -386,7 +386,7 @@ The settings are `{"enabled", "idp_metadata_xml", "entity_id", "entity_id_defaul
 
 ### Users, groups, grants and mappings
 
-The routes in this section need `manage_access`, except `GET /api/v1/admin/audit`, which needs `view_audit`.
+The routes in this section need `manage_access`, except `GET /api/v1/admin/audit`, which needs `view_audit`, and the [freeze routes](#freezes), which need `freeze` and `lift_freeze`.
 
 | Method and path | Does |
 | --- | --- |
@@ -406,7 +406,7 @@ The routes in this section need `manage_access`, except `GET /api/v1/admin/audit
 | `DELETE /api/v1/admin/grants/{id}` | `204`. |
 | `GET /api/v1/admin/audit` | The audit log. |
 
-A grant's `action` is one of `view_logs`, `run`, `cancel`, `approve`, `restore`, `manage_jobs`, `manage_connections`, `manage_access`, `view_audit`. `label` is any valid label (lowercase letters, digits and hyphens, starting with a letter, at most 32 characters), which need not be used by an environment yet; give a label or an environment, not both; `manage_jobs`, `manage_connections`, `manage_access` and `view_audit` cannot be limited at all. `folder_id` 0 means any folder; a folder grant also covers the folders inside that folder.
+A grant's `action` is one of `view_logs`, `run`, `cancel`, `approve`, `restore`, `freeze`, `lift_freeze`, `manage_jobs`, `manage_connections`, `manage_access`, `view_audit`. `label` is any valid label (lowercase letters, digits and hyphens, starting with a letter, at most 32 characters), which need not be used by an environment yet; give a label or an environment, not both; `manage_jobs`, `manage_connections`, `manage_access` and `view_audit` cannot be limited at all, and `freeze` and `lift_freeze` cannot be limited to a folder (`400`). `folder_id` 0 means any folder; a folder grant also covers the folders inside that folder.
 
 Errors for these routes: `403` when a non-admin touches administrator power, or a grant wider than their own, or a grant of `manage_access`, `manage_connections`, `manage_jobs` or `view_audit`, or creating an account, or disabling or enabling a user who is in a group holding more than the caller does; `409` "at least one enabled user must stay in an admin group", or when the thing already exists; `400` "the request names a group or folder that does not exist".
 
@@ -423,8 +423,8 @@ Errors for these routes: `403` when a non-admin touches administrator power, or 
 | Method and path | Permission | Does |
 | --- | --- | --- |
 | `GET /api/v1/freezes` | `view` | `{"active": [...], "ended": [...]}`. Ended freezes are those from the last 30 days, at most 50. |
-| `POST /api/v1/admin/freezes` | `manage_access` | Creates a freeze. `201`. |
-| `DELETE /api/v1/admin/freezes/{id}` | `manage_access` | Lifts it. `204`. |
+| `POST /api/v1/admin/freezes` | `freeze` | Creates a freeze. `201`. The permission is checked against the environment and its label in the active inventory; a failure is `403`. |
+| `DELETE /api/v1/admin/freezes/{id}` | `lift_freeze` | Lifts it. `204`. Checked against the freeze's environment; for an environment that left the inventory only a grant with no label (unscoped, or naming that environment) counts. |
 
 Create takes `{"environment": "prod-01", "jobs": ["deploy-backend"], "reason": "Release week", "expires_at": "2026-12-05T09:00:00Z"}`. `environment` must be in the active inventory. `jobs` lists job ids that must be registered jobs; leave it out or empty to freeze every job in the environment. An unknown environment or job id is a `400` and nothing is stored, and so is a job whose last good definition does not allow the environment's label (or that has none): `job "<id>" cannot run in environment "<env>" (label "<label>")`. `reason` is required and at most 300 characters; `expires_at` must be in the future and at most 30 days away. A freeze is `{"id", "environment", "jobs", "reason", "created_by", "created_by_name", "created_at", "expires_at", "ended_at", "ended_by_name", "active"}`.
 

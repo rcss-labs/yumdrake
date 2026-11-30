@@ -23,12 +23,17 @@ type Grant struct {
 var grantActions = map[string]bool{
 	"view_logs": true, "run": true, "cancel": true, "approve": true, "restore": true,
 	"manage_jobs": true, "manage_connections": true, "manage_access": true, "view_audit": true,
+	"freeze": true, "lift_freeze": true,
 }
 
 // unscopedActions cannot be limited to a label, environment or folder.
 var unscopedActions = map[string]bool{
 	"manage_jobs": true, "manage_connections": true, "manage_access": true, "view_audit": true,
 }
+
+// folderlessActions can be limited to a label or an environment but not to a
+// folder: a freeze belongs to an environment.
+var folderlessActions = map[string]bool{"freeze": true, "lift_freeze": true}
 
 func validateGrant(g Grant) error {
 	switch {
@@ -42,6 +47,8 @@ func validateGrant(g Grant) error {
 		return fmt.Errorf("%w: negative folder id", ErrInvalid)
 	case unscopedActions[g.Action] && (g.Label != "" || g.Environment != "" || g.FolderID != 0):
 		return fmt.Errorf("%w: %s cannot be limited to a label, environment or folder", ErrInvalid, g.Action)
+	case folderlessActions[g.Action] && g.FolderID != 0:
+		return fmt.Errorf("%w: %s cannot be limited to a folder", ErrInvalid, g.Action)
 	}
 	return nil
 }

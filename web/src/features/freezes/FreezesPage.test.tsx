@@ -6,6 +6,8 @@ import { renderApp } from "../../test/render";
 import {
   accessManagerMe,
   adminMe,
+  devFreezerMe,
+  freezeManagerMe,
   mockState,
   requests,
   viewerMe,
@@ -32,8 +34,8 @@ const posts = () =>
     (request) => request.method === "POST" && request.path === createPath,
   );
 
-async function openAt(route: string) {
-  const view = renderApp(<App />, { route, me: accessManagerMe });
+async function openAt(route: string, me = freezeManagerMe) {
+  const view = renderApp(<App />, { route, me });
   // An empty list shows its empty state instead of the table, so wait for the form and the second section.
   await screen.findByRole("button", { name: "Freeze deployments" });
   await screen.findByRole("heading", { name: "Recently ended" });
@@ -133,6 +135,53 @@ describe("the freezes page", () => {
     expect(screen.queryByRole("complementary")).not.toBeInTheDocument();
     expect(screen.queryByRole("form")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Reason")).not.toBeInTheDocument();
+  });
+
+  it("gives a person who only manages access no panel and no Lift button", async () => {
+    renderApp(<App />, { route, me: accessManagerMe });
+    await screen.findByRole("table", { name: "Active freezes" });
+    expect(screen.queryByRole("complementary")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /^Lift/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("limits the environment choices to where the person may freeze", async () => {
+    await openAt(route, devFreezerMe);
+    expect(environmentOptions()).toEqual([
+      "Choose an environment",
+      "hetzner-01",
+      "hetzner-02",
+      "hetzner-03",
+    ]);
+  });
+
+  it("shows Lift only on freezes the person may lift", async () => {
+    mockState().freezes.push(freezeIn("hetzner-01", [], "Dev hold"));
+    await openAt(route, devFreezerMe);
+    expect(
+      within(screen.getByRole("row", { name: /Dev hold/ })).getByRole(
+        "button",
+        { name: /^Lift/ },
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("row", { name: /Quarter-end change freeze/ })).queryByRole(
+        "button",
+        { name: /^Lift/ },
+      ),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows the form to a person who may freeze but not lift, with no Lift button", async () => {
+    const freezeOnly = {
+      ...freezeManagerMe,
+      grants: freezeManagerMe.grants.filter((grant) => grant.action === "freeze"),
+    };
+    await openAt(route, freezeOnly);
+    expect(
+      screen.queryByRole("button", { name: /^Lift/ }),
+    ).not.toBeInTheDocument();
   });
 
   it("shows the account beside the environment instead of in a column of its own", async () => {

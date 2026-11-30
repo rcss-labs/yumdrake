@@ -4,6 +4,8 @@ import type { ApiError } from '../api/error'
 import type { Action, JobDetail, JobSummary, Me, RunDetail, Service } from '../api/types'
 import {
   accessManagerMe,
+  devFreezerMe,
+  freezeManagerMe,
   adminMe,
   auditorMe,
   connectionsManagerMe,
@@ -114,8 +116,8 @@ const routes: Route[] = [
   { method: 'POST', path: '/api/v1/runs/103/approve', body: { manifest_id: fakeHash(103) }, allowed: grantee('approve'), success: 200 },
   { method: 'POST', path: '/api/v1/runs/103/reject', body: {}, allowed: grantee('approve'), success: 200 },
   { method: 'GET', path: '/api/v1/freezes', allowed: 'anyone', success: 200 },
-  { method: 'POST', path: '/api/v1/admin/freezes', body: { environment: 'hetzner-01', jobs: [], reason: 'Demo day', expires_at: '2026-11-29T00:00:00Z' }, allowed: accessManagerMe, success: 201 },
-  { method: 'DELETE', path: '/api/v1/admin/freezes/1', allowed: accessManagerMe, success: 204 },
+  { method: 'POST', path: '/api/v1/admin/freezes', body: { environment: 'hetzner-01', jobs: [], reason: 'Demo day', expires_at: '2026-11-29T00:00:00Z' }, allowed: freezeManagerMe, success: 201 },
+  { method: 'DELETE', path: '/api/v1/admin/freezes/1', allowed: freezeManagerMe, success: 204 },
   { method: 'GET', path: '/api/v1/admin/slack', allowed: connectionsManagerMe, success: 200 },
   { method: 'PUT', path: '/api/v1/admin/slack', body: { token: 'xoxb-example' }, allowed: connectionsManagerMe, success: 200 },
   { method: 'POST', path: '/api/v1/admin/slack/test', body: { channel: '#deployments' }, allowed: connectionsManagerMe, success: 200 },
@@ -413,6 +415,17 @@ describe('the mock run routes keep state and answer like the server', () => {
     signInAs(devOnly)
     await expect(api('GET', `/api/v1/runs/${runIds.partiallySucceeded}/log`)).resolves.toBeDefined() // hetzner-02 is dev
     await expect(api('GET', `/api/v1/runs/${runIds.waitingApproval}/log`)).rejects.toMatchObject({ status: 403 }) // prod
+  })
+
+  it('limits freezing and lifting to the scope of the grant, and refuses a folder on them', async () => {
+    signInAs(devFreezerMe)
+    const body = (environment: string) => ({ environment, jobs: [], reason: 'x', expires_at: '2026-11-29T00:00:00Z' })
+    await expect(api('POST', '/api/v1/admin/freezes', body('prod-01'))).rejects.toMatchObject({ status: 403 })
+    await api('POST', '/api/v1/admin/freezes', body('hetzner-01'))
+    await expect(api('DELETE', '/api/v1/admin/freezes/1')).rejects.toMatchObject({ status: 403 })
+    signInAs(accessManagerMe)
+    await expect(api('POST', '/api/v1/admin/freezes', body('hetzner-01'))).rejects.toMatchObject({ status: 403 })
+    await expect(api('POST', '/api/v1/admin/grants', { group_id: 2, action: 'freeze', folder_id: 3 })).rejects.toMatchObject({ status: 400 })
   })
 
   it('keeps freezes: validates, lists active and ended, and lifts one', async () => {

@@ -22,6 +22,9 @@ const (
 	ManageConnections Action = "manage_connections"
 	ManageAccess      Action = "manage_access"
 	ViewAudit         Action = "view_audit"
+	// Freeze and LiftFreeze are scoped by label or environment (never folder).
+	Freeze     Action = "freeze"
+	LiftFreeze Action = "lift_freeze"
 )
 
 // knownActions is the closed set of actions. Anything else is refused for
@@ -29,6 +32,7 @@ const (
 var knownActions = map[Action]bool{
 	View: true, ViewLogs: true, Run: true, Cancel: true, Approve: true, Restore: true,
 	ManageJobs: true, ManageConnections: true, ManageAccess: true, ViewAudit: true,
+	Freeze: true, LiftFreeze: true,
 }
 
 // Target is what an action is aimed at. The zero value is for actions that
@@ -72,6 +76,26 @@ func (p Principal) Can(a Action, t Target) bool {
 	for _, grants := range [][]store.Grant{p.Grants, p.inherited} {
 		for _, g := range grants {
 			if g.Action == string(a) && grantCovers(g, t) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// CanSomewhere reports whether the principal holds a for at least one target,
+// whatever its scope. It is a coarse gate for routes whose exact target is only
+// known inside the handler, which must still call Can.
+func (p Principal) CanSomewhere(a Action) bool {
+	if !knownActions[a] {
+		return false
+	}
+	if p.Admin || a == View {
+		return true
+	}
+	for _, grants := range [][]store.Grant{p.Grants, p.inherited} {
+		for _, g := range grants {
+			if g.Action == string(a) {
 				return true
 			}
 		}

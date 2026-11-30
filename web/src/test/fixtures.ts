@@ -92,8 +92,34 @@ export const qaMe: Me = {
   source: 'local',
 }
 
+/** May freeze and lift freezes in every environment (freeze, lift_freeze; unscoped). */
+export const freezeManagerMe: Me = {
+  id: 10,
+  email: 'noa@example.com',
+  name: 'Noa Peretz',
+  admin: false,
+  grants: [
+    { action: 'freeze', label: '', environment: '', folder_id: 0 },
+    { action: 'lift_freeze', label: '', environment: '', folder_id: 0 },
+  ],
+  source: 'local',
+}
+
+/** May freeze and lift freezes only in dev-labelled environments. */
+export const devFreezerMe: Me = {
+  id: 11,
+  email: 'gil@example.com',
+  name: 'Gil Harel',
+  admin: false,
+  grants: [
+    { action: 'freeze', label: 'dev', environment: '', folder_id: 0 },
+    { action: 'lift_freeze', label: 'dev', environment: '', folder_id: 0 },
+  ],
+  source: 'local',
+}
+
 /** Every preset, so the mock server can sign any of them in by email. */
-export const mePresets: Me[] = [adminMe, viewerMe, jobManagerMe, accessManagerMe, connectionsManagerMe, auditorMe, qaMe]
+export const mePresets: Me[] = [adminMe, viewerMe, jobManagerMe, accessManagerMe, connectionsManagerMe, auditorMe, qaMe, freezeManagerMe, devFreezerMe]
 
 // ---- Inventory -----------------------------------------------------------------
 

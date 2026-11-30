@@ -18,6 +18,8 @@ export type Action =
   | 'manage_connections'
   | 'manage_access'
   | 'view_audit'
+  | 'freeze'
+  | 'lift_freeze'
 
 export const ALL_ACTIONS: readonly Action[] = [
   'view',
@@ -30,6 +32,8 @@ export const ALL_ACTIONS: readonly Action[] = [
   'manage_connections',
   'manage_access',
   'view_audit',
+  'freeze',
+  'lift_freeze',
 ]
 
 /** A grant as the server sends it: an empty label or environment, or folder_id 0, means "any". */

@@ -2,7 +2,7 @@
 
 A freeze stops deployments to one environment, of all jobs or of the jobs you pick, until a time you choose. Use it for a release window, an incident or a holiday.
 
-You need `manage_access` to create or lift a freeze. Everyone can see the **Freezes** screen, but the form and the **Lift** buttons appear only for people with `manage_access`.
+You need `freeze` to create a freeze and `lift_freeze` to lift one. Both can be limited to a label or an environment, so a person may be able to freeze `dev` but not `prod`. Everyone can see the **Freezes** screen, but the form appears only for people with `freeze`, and offers only the environments they may freeze. A **Lift** button appears only on freezes in environments where the person has `lift_freeze`. `manage_access` does not cover freezes; global admins can do both everywhere.
 
 ## Create a freeze
 
@@ -22,7 +22,7 @@ If several freezes apply to a run, the run names the one that ends last.
 
 ## Lift a freeze early
 
-On **Admin, Freezes**, lift the freeze from the list of active freezes. Waiting runs continue. The page keeps recently ended freezes (the last 30 days, up to 50) for reference.
+On **Freezes**, lift the freeze from the list of active freezes. Waiting runs continue. The page keeps recently ended freezes (the last 30 days, up to 50) for reference.
 
 Creating and lifting a freeze are written to the audit log (`freeze.create`, `freeze.lift`).
 

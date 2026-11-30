@@ -31,8 +31,8 @@ const (
 func (s *server) freezeRoutes() []routeDef {
 	return []routeDef{
 		{"GET /api/v1/freezes", auth.View, s.listFreezes},
-		{"POST /api/v1/admin/freezes", auth.ManageAccess, s.createFreeze},
-		{"DELETE /api/v1/admin/freezes/{id}", auth.ManageAccess, s.liftFreeze},
+		{"POST /api/v1/admin/freezes", auth.Freeze, s.createFreeze},
+		{"DELETE /api/v1/admin/freezes/{id}", auth.LiftFreeze, s.liftFreeze},
 	}
 }
 
@@ -160,8 +160,17 @@ func (s *server) createFreeze(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	principal, _ := PrincipalFrom(r.Context())
+	label, _, err := s.environmentLabel(r.Context(), req.Environment)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	if !principal.Can(auth.Freeze, auth.Target{Label: label, Environment: req.Environment}) {
+		forbidden(w)
+		return
+	}
 	var created store.Freeze
-	err := s.auditedWrite(r, func(ctx context.Context, tx pgx.Tx) (audit.Event, error) {
+	err = s.auditedWrite(r, func(ctx context.Context, tx pgx.Tx) (audit.Event, error) {
 		var err error
 		created, err = store.CreateFreeze(ctx, tx, store.Freeze{
 			Environment: req.Environment, Jobs: jobs, Reason: strings.TrimSpace(req.Reason),
@@ -267,7 +276,28 @@ func (s *server) liftFreeze(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	principal, _ := PrincipalFrom(r.Context())
-	err := s.auditedWrite(r, func(ctx context.Context, tx pgx.Tx) (audit.Event, error) {
+	all, err := store.ListFreezes(r.Context(), s.Pool, 500)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	index := slices.IndexFunc(all, func(f store.Freeze) bool { return f.ID == id })
+	if index < 0 {
+		notFound(w, "freeze")
+		return
+	}
+	// An environment that left the inventory has no label: only a grant that
+	// names no label (unscoped, or by environment name) covers it.
+	label, _, err := s.environmentLabel(r.Context(), all[index].Environment)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	if !principal.Can(auth.LiftFreeze, auth.Target{Label: label, Environment: all[index].Environment}) {
+		forbidden(w)
+		return
+	}
+	err = s.auditedWrite(r, func(ctx context.Context, tx pgx.Tx) (audit.Event, error) {
 		if err := store.LiftFreeze(ctx, tx, id, principal.UserID, s.Now()); err != nil {
 			return audit.Event{}, err
 		}
@@ -278,6 +308,25 @@ func (s *server) liftFreeze(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// environmentLabel returns the label of an environment of the active
+// inventory; found is false (and label "") when there is no active inventory
+// or the environment is not in it.
+func (s *server) environmentLabel(ctx context.Context, environment string) (label string, found bool, err error) {
+	snapshot, active, err := store.ActiveSnapshot(ctx, s.Pool)
+	if err != nil || !active {
+		return "", false, err
+	}
+	var inventory spec.Inventory
+	if err := json.Unmarshal(snapshot.Inventory, &inventory); err != nil {
+		return "", false, fmt.Errorf("decode active inventory: %w", err)
+	}
+	target, ok := inventory.Environment(environment)
+	if !ok {
+		return "", false, nil
+	}
+	return target.Label, true, nil
 }
 
 // lastGoodLabels returns the environment labels the job's last good

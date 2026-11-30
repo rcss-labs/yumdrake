@@ -245,6 +245,25 @@ describe('the groups and permissions section', () => {
     expect(post?.body).toEqual({ group_id: 2, action })
   })
 
+  it.each([
+    ['Freeze deployments', 'freeze'],
+    ['Lift freezes', 'lift_freeze'],
+  ] as const)('offers %s with a label or environment scope and no folder', async (label, action) => {
+    const user = userEvent.setup()
+    await openGroups()
+    const form = await startGrant(user, 'QA', label)
+    expect(within(form).getByLabelText('Label')).toBeInTheDocument()
+    expect(within(form).getByLabelText('Environment')).toBeInTheDocument()
+    expect(within(form).queryByLabelText('Folder')).not.toBeInTheDocument()
+    await user.type(within(form).getByLabelText('Label'), 'dev')
+    await user.click(within(form).getByRole('button', { name: 'Add grant' }))
+    const row = await within(group('QA')).findByRole('row', { name: new RegExp(label) })
+    expect(row).toHaveTextContent('Label dev')
+    expect(row).toHaveTextContent('Not scoped')
+    const post = requests.filter((r) => r.method === 'POST' && r.path === '/api/v1/admin/grants').at(-1)
+    expect(post?.body).toEqual({ group_id: 2, action, label: 'dev' })
+  })
+
   it('shows a grant error next to the add form', async () => {
     const user = userEvent.setup()
     await openGroups()
