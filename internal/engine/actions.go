@@ -62,6 +62,13 @@ func (e *Engine) create(ctx context.Context, p auth.Principal, jobSourceID int64
 	if len(problems) > 0 { // includes an unknown environment, which has no label to check
 		return store.Run{}, &SelectionError{Problems: problems}
 	}
+	foreign, err := ForeignChangesOf(job, inventory, envName, sel)
+	if err != nil {
+		return store.Run{}, fmt.Errorf("create run: %w: %w", ErrNotRunnable, err)
+	}
+	if err := checkForeignRun(p, source.FolderID, foreign); err != nil {
+		return store.Run{}, fmt.Errorf("create run: %w", err)
+	}
 	if err := e.checkAccountsConnected(ctx, environment, built.Legs, inventory, built.Accounts); err != nil {
 		return store.Run{}, err
 	}
@@ -83,7 +90,7 @@ func (e *Engine) create(ctx context.Context, p auth.Principal, jobSourceID int64
 		InventoryCommit: snapshot.Commit, JobCommit: source.LastGoodCommit, InventorySnapshotID: snapshot.ID,
 		Environment: envName, Label: environment.Label, AWSAccount: environment.AWSAccount, FolderID: source.FolderID,
 		Selection: selectionJSON, LockResources: built.Resources,
-		ApprovalRequired: needsApproval(job, environment.Label), AutoStart: autoStart,
+		ApprovalRequired: needsApproval(job, environment.Label) || len(ForeignApprovalEnvironments(job, foreign)) > 0, AutoStart: autoStart,
 		State: "resolving", RequestedBy: p.UserID, Via: via, CreatedAt: now, ParentRunID: parentRunID,
 	}
 
@@ -238,6 +245,18 @@ func (e *Engine) Start(ctx context.Context, p auth.Principal, runID int64) error
 		}
 		if !p.Can(needed, targetOf(run)) {
 			return fmt.Errorf("start run %d: %w", runID, ErrForbidden)
+		}
+		// A deploy that changes another account also needs run in every environment of it.
+		foreign, _, err := RunForeignChanges(ctx, tx, run)
+		if err != nil {
+			var unreadable *pinnedDataError
+			if errors.As(err, &unreadable) {
+				return fmt.Errorf("start run %d: %w", runID, &ForeignChangeError{Message: "could not work out which AWS accounts the run changes: " + err.Error()})
+			}
+			return fmt.Errorf("start run %d: %w", runID, err)
+		}
+		if err := checkForeignRun(p, run.FolderID, foreign); err != nil {
+			return fmt.Errorf("start run %d: %w", runID, err)
 		}
 		// Approval rules compare the approver with whoever started the run, so the starter must be the
 		// requester: otherwise a second person could start and then approve someone else's run alone.

@@ -1,0 +1,220 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/rcss-labs/yumdrake/internal/auth"
+	"github.com/rcss-labs/yumdrake/internal/spec"
+	"github.com/rcss-labs/yumdrake/internal/store"
+)
+
+// A run that changes an AWS account other than its environment's (a foreign
+// change account A, see spec.ForeignChanges) answers to E(A), the environments
+// of A the job may run in: the person needs run in every one of them, approval
+// follows their labels and a freeze on any of them holds the run. The set is
+// always worked out from what the run pinned (its job snapshot, inventory
+// snapshot and selection), never from current files, so it is the same at
+// create, approve, start and lock time. A restore only copies config back in
+// its own environment and changes no foreign account.
+
+// pinnedDataError means what a run pinned cannot be read or worked out, which
+// is final (unlike a database error, which is retried).
+type pinnedDataError struct{ err error }
+
+func (e *pinnedDataError) Error() string { return e.err.Error() }
+func (e *pinnedDataError) Unwrap() error { return e.err }
+
+// ForeignChangeError is ErrForbidden with the words that name what is missing.
+type ForeignChangeError struct{ Message string }
+
+func (e *ForeignChangeError) Error() string { return e.Message }
+
+func (e *ForeignChangeError) Is(target error) bool { return target == ErrForbidden }
+
+// chosenServices lists the selected services in group order, each with the
+// version it gets.
+func chosenServices(job spec.Job, sel Selection) []spec.ChosenService {
+	var chosen []spec.ChosenService
+	for _, group := range job.Groups {
+		choice, ok := sel[group.ID]
+		if !ok {
+			continue
+		}
+		for _, name := range group.Services {
+			override, selected := choice.Services[name]
+			if !selected {
+				continue
+			}
+			version := choice.Version
+			if override != "" {
+				version = override
+			}
+			chosen = append(chosen, spec.ChosenService{Group: group.ID, Service: name, Version: version})
+		}
+	}
+	return chosen
+}
+
+// ForeignChangesOf works out the foreign change accounts of a run of the job in
+// the environment, for the selected services only.
+func ForeignChangesOf(job spec.Job, inv spec.Inventory, envName string, sel Selection) ([]spec.ForeignChange, error) {
+	environment, ok := inv.Environment(envName)
+	if !ok {
+		return nil, fmt.Errorf("environment %q is not in the inventory", envName)
+	}
+	return spec.ForeignChanges(job, inv, environment, chosenServices(job, sel))
+}
+
+// RunForeignChanges works out the foreign change accounts of a run from its
+// pinned job snapshot, inventory snapshot and selection. A restore has none.
+// An error means the pinned data cannot be read: callers must refuse then.
+func RunForeignChanges(ctx context.Context, db store.DBTX, run store.Run) ([]spec.ForeignChange, spec.Job, error) {
+	var job spec.Job
+	if run.Kind == "restore" {
+		return nil, job, nil
+	}
+	if err := json.Unmarshal(run.JobSnapshot, &job); err != nil {
+		return nil, job, &pinnedDataError{fmt.Errorf("decode the job snapshot: %w", err)}
+	}
+	var sel Selection
+	if err := json.Unmarshal(run.Selection, &sel); err != nil {
+		return nil, job, &pinnedDataError{fmt.Errorf("decode the selection: %w", err)}
+	}
+	snapshot, err := store.SnapshotByID(ctx, db, run.InventorySnapshotID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, job, &pinnedDataError{err}
+	}
+	if err != nil {
+		return nil, job, err
+	}
+	var inv spec.Inventory
+	if err := json.Unmarshal(snapshot.Inventory, &inv); err != nil {
+		return nil, job, &pinnedDataError{fmt.Errorf("decode the inventory snapshot: %w", err)}
+	}
+	changes, err := ForeignChangesOf(job, inv, run.Environment, sel)
+	if err != nil {
+		return nil, job, &pinnedDataError{err}
+	}
+	return changes, job, nil
+}
+
+// foreignTarget is the target of the run action in one environment of a
+// foreign change account, for the job's folder.
+func foreignTarget(env spec.ForeignEnvironment, folderID int64) auth.Target {
+	return auth.Target{Label: env.Label, Environment: env.Name, FolderID: folderID}
+}
+
+// MissingForeignRun returns the foreign change account, its first step and the
+// environments of it where p lacks run, "" when p may run in all of E(A) for
+// every account. An account with an empty E(A) is refused with no environment
+// named: the job may not run there at all.
+func MissingForeignRun(p auth.Principal, folderID int64, changes []spec.ForeignChange) (change spec.ForeignChange, missing []string, refused bool) {
+	for _, c := range changes {
+		if len(c.Environments) == 0 {
+			return c, nil, true
+		}
+		for _, env := range c.Environments {
+			if !p.Can(auth.Run, foreignTarget(env, folderID)) {
+				missing = append(missing, env.Name)
+			}
+		}
+		if len(missing) > 0 {
+			return c, missing, true
+		}
+	}
+	return spec.ForeignChange{}, nil, false
+}
+
+// foreignRunRefusal words the refusal for MissingForeignRun's result.
+func foreignRunRefusal(c spec.ForeignChange, missing []string) *ForeignChangeError {
+	if len(missing) == 0 {
+		return &ForeignChangeError{fmt.Sprintf("this job changes AWS account %s (step %q), but the job may not run in any environment of that account", c.Account, c.Steps[0])}
+	}
+	return &ForeignChangeError{fmt.Sprintf("this job changes AWS account %s (step %q), and you may not run jobs in %s there", c.Account, c.Steps[0], strings.Join(missing, ", "))}
+}
+
+// checkForeignRun refuses p unless it may run in all of E(A) of every foreign
+// change account of the run.
+func checkForeignRun(p auth.Principal, folderID int64, changes []spec.ForeignChange) error {
+	if c, missing, refused := MissingForeignRun(p, folderID, changes); refused {
+		return foreignRunRefusal(c, missing)
+	}
+	return nil
+}
+
+// ForeignApprovalEnvironments lists, per foreign change account, the
+// environments of E(A) whose label the job requires approval for.
+func ForeignApprovalEnvironments(job spec.Job, changes []spec.ForeignChange) map[string][]spec.ForeignEnvironment {
+	required := map[string][]spec.ForeignEnvironment{}
+	for _, c := range changes {
+		for _, env := range c.Environments {
+			if needsApproval(job, env.Label) {
+				required[c.Account] = append(required[c.Account], env)
+			}
+		}
+	}
+	return required
+}
+
+// ApprovalReason words why a foreign change account makes a run need approval.
+func ApprovalReason(account string, environments []spec.ForeignEnvironment) string {
+	names := make([]string, len(environments))
+	for i, env := range environments {
+		names[i] = env.Name
+	}
+	return fmt.Sprintf("needs approval because it changes account %s (%s)", account, strings.Join(names, ", "))
+}
+
+// MayApproveForeign reports whether p has approve for every environment of E(A)
+// that requires approval, for the run's folder; when not, it names the first
+// such environment that p lacks.
+func MayApproveForeign(p auth.Principal, folderID int64, job spec.Job, changes []spec.ForeignChange) (string, bool) {
+	required := ForeignApprovalEnvironments(job, changes)
+	for _, c := range changes {
+		for _, env := range required[c.Account] {
+			if !p.Can(auth.Approve, foreignTarget(env, folderID)) {
+				return env.Name, false
+			}
+		}
+	}
+	return "", true
+}
+
+// foreignChecks fills the View fields for the foreign change accounts of a
+// queued run: whether its requester may still run in all of E(A), and whether
+// a freeze applies to any environment of it. The run's own checks come first.
+func (e *Engine) foreignChecks(ctx context.Context, tx store.DBTX, view *View, requester auth.Principal, active []store.Freeze) error {
+	run := view.Run
+	changes, _, err := RunForeignChanges(ctx, tx, run)
+	if err != nil {
+		var unreadable *pinnedDataError
+		if errors.As(err, &unreadable) {
+			view.RequesterProblem = "could not work out which AWS accounts the run changes: " + err.Error()
+			return nil
+		}
+		return err
+	}
+	if c, missing, refused := MissingForeignRun(requester, run.FolderID, changes); refused {
+		reason := foreignRunRefusal(c, missing).Message
+		view.RequesterProblem = reasonRequesterLostPermission + ": " + reason
+		return nil
+	}
+	if view.Frozen != "" {
+		return nil
+	}
+	for _, c := range changes {
+		for _, env := range c.Environments {
+			frozenRun := run
+			frozenRun.Environment = env.Name
+			if reason := store.FrozenReason(frozenRun, active); reason != "" {
+				view.Frozen = fmt.Sprintf("%s (environment %s, account %s)", reason, env.Name, c.Account)
+				return nil
+			}
+		}
+	}
+	return nil
+}
