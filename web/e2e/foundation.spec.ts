@@ -118,10 +118,20 @@ test('a person signs in, reads jobs and inventory, manages access and signs out'
   // Inventory: five environments grouped under their AWS accounts, then a service's blocks.
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Inventory' }).click()
   await expect(page.getByRole('heading', { name: 'Inventory', level: 1 })).toBeVisible()
-  // The Accounts tab is the default: one card per AWS account, its environments in a table inside.
-  const environments = page.getByRole('table', { name: /^Environments in / })
-  for (const name of ['hetzner-01', 'dev-02', 'dev-03', 'preprod-01', 'prod-01']) {
-    await expect(environments.getByRole('cell', { name, exact: true })).toBeVisible()
+  // The Accounts tab is the default: one region per AWS account, its environments in a table inside.
+  // Only 111111111111 is connected (as web-e2e-dev); the other accounts of the fixture are not.
+  const accountsInFixture = [
+    { id: '111111111111', heading: '111111111111 · web-e2e-dev', environments: ['hetzner-01'] },
+    { id: '222222222222', heading: '222222222222 · Not connected', environments: ['dev-02', 'dev-03'] },
+    { id: '333333333333', heading: '333333333333 · Not connected', environments: ['preprod-01', 'prod-01'] },
+  ]
+  for (const account of accountsInFixture) {
+    await expect(page.getByRole('region', { name: account.heading, exact: true })).toBeVisible()
+    const rows = page.getByRole('table', { name: `Environments in ${account.id}`, exact: true }).getByRole('row')
+    await expect(rows).toHaveCount(account.environments.length + 1) // header row + one per environment
+    for (const name of account.environments) {
+      await expect(rows.getByRole('cell', { name, exact: true })).toBeVisible()
+    }
   }
   await shot(page, testInfo.outputDir, '04-inventory-environments')
 
