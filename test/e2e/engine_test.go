@@ -1163,7 +1163,7 @@ steps:
     use: s3-publish
     group: site
     from: in/dist
-    to: s3://{bucket}/
+    to: s3://{bucket}/site/
     needs: [build]
   - name: invalidate
     use: cf-invalidation
