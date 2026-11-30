@@ -197,7 +197,8 @@ export function describeStep(step: PlanStep): StepDescription {
       const lastFiles = step.last && step.last.length > 0 ? `; uploaded last: ${step.last.join(", ")}` : "";
       const details = (step.cache_control ?? []).map((rule) => `Cache-Control for ${rule.match}: ${rule.value}`);
       if (step.allow_shrink) details.push("The new tree may be much smaller than the one now published.");
-      details.push("The list of changed files is known only when the step runs.");
+      details.push("The files to change are known after the build, when the step runs.");
+      details.push("The files it replaces or removes are saved first, so the previous site can be put back.");
       return {
         ...base,
         headline: `Publish workspace "${step.from ?? ""}" to ${step.to ?? ""}${step.to_account ? ` with account ${step.to_account}` : ""}; removes files not in the new tree: ${step.delete ? "yes" : "no"}${lastFiles}`,

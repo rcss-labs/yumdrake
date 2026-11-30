@@ -223,8 +223,9 @@ describe("describeStep", () => {
     expect(words.headline).toBe(
       'Publish workspace "dist" to s3://site-bucket/live/ with account 666677778888; removes files not in the new tree: yes; uploaded last: *.html',
     );
-    expect(words.details).toContain("The list of changed files is known only when the step runs.");
-    expect(describeStep(step({ use: "s3-publish", from: "dist", to: "s3://b/" })).headline).toContain("removes files not in the new tree: no");
+    expect(words.details).toContain("The files to change are known after the build, when the step runs.");
+    expect(words.details).toContain("The files it replaces or removes are saved first, so the previous site can be put back.");
+    expect(describeStep(step({ use: "s3-publish", from: "dist", to: "s3://b/live/" })).headline).toContain("removes files not in the new tree: no");
   });
 
   it("words an invalidation with the account inside the distribution ARN, and a verify with a url", () => {

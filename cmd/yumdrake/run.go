@@ -355,7 +355,7 @@ func describeStep(step stepmf.StepPlan) string {
 		} else {
 			text += "; files not in the new tree are removed"
 		}
-		return text + "; the list of changed files is known only when the step runs"
+		return text + "; the files to change are known after the build, when the step runs; the files it replaces or removes are saved first"
 	case "cf-invalidation":
 		return fmt.Sprintf("invalidate %s on %s", strings.Join(step.Paths, ", "), step.Distribution)
 	case "verify":

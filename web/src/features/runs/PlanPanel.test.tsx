@@ -350,7 +350,7 @@ describe("PlanPanel after the run has failed its preflight", () => {
     expect(steps.getByText(/Run node:22 in "web"/)).toBeInTheDocument();
     expect(steps.getByText("code sha256 0123456789ab")).toBeInTheDocument();
     expect(steps.getByText(/removes files not in the new tree: no/)).toBeInTheDocument();
-    expect(steps.getByText("The list of changed files is known only when the step runs.")).toBeInTheDocument();
+    expect(steps.getByText("The files to change are known after the build, when the step runs.")).toBeInTheDocument();
     expect(steps.getByText("Invalidate /* on distribution E1")).toBeInTheDocument();
     expect(steps.getByText("Check that https://example.org answers 200")).toBeInTheDocument();
     expect(steps.getByText(/could not read what this step works on/)).toBeInTheDocument();
