@@ -14,7 +14,12 @@ interface ServiceRow {
   block: ServiceEnvironment
 }
 
-type Entry = { kind: 'group'; account: Inventory['accounts'][number] } | ({ kind: 'service' } & ServiceRow)
+type Account = Inventory['accounts'][number]
+
+interface AccountServices {
+  account: Account
+  services: { service: ServiceSummary; environments: string[] }[]
+}
 
 const COLUMN_COUNT = 6
 
@@ -59,8 +64,12 @@ function FileList({ title, files }: { title: string; files: { name: string; sour
   )
 }
 
-function detailId(row: ServiceRow) {
-  return `service-detail-${row.service.name}-${row.environment}`
+function envRowId(account: string, service: string, environment: string) {
+  return `service-env-${account}-${service}-${environment}`
+}
+
+function detailId(account: string, service: string, environment: string) {
+  return `service-detail-${account}-${service}-${environment}`
 }
 
 function ServiceDetail({ row }: { row: ServiceRow }) {
@@ -94,22 +103,57 @@ function ServiceDetail({ row }: { row: ServiceRow }) {
   )
 }
 
+/** The account whose group a link opens: the one named, else (old links) the one holding the environment, else the service. */
+function resolveAccount(groups: AccountServices[], params: URLSearchParams) {
+  const named = params.get('account')
+  if (named) return named
+  const service = params.get('service') ?? ''
+  const environment = params.get('env') ?? ''
+  const holder = groups.find(({ account, services }) =>
+    services.some((entry) => entry.service.name === service && (environment === '' || entry.environments.includes(environment))) &&
+    (environment === '' || account.environments.includes(environment)),
+  )
+  return holder?.account.aws_account ?? ''
+}
+
 export function ServicesTab({ inventory }: { inventory: Inventory }) {
   const [params, setParams] = useSearchParams()
   const [search, setSearch] = useState('')
-  const openService = params.get('service') ?? ''
-  const openEnvironment = params.get('env') ?? ''
   const needle = search.trim().toLowerCase()
 
-  function toggle(row: ServiceRow, isOpen: boolean) {
+  // Per account, the services that have a block in one of its environments (environments in the account's order).
+  const groups: AccountServices[] = inventory.accounts.flatMap((account) => {
+    const services = inventory.services.flatMap((service) => {
+      const environments = account.environments.filter((environment) => service.blocks[environment])
+      if (environments.length === 0 || !service.name.toLowerCase().includes(needle)) return []
+      return [{ service, environments }]
+    })
+    return services.length === 0 ? [] : [{ account, services }]
+  })
+
+  const openService = params.get('service') ?? ''
+  const openEnvironment = params.get('env') ?? ''
+  const openAccount = resolveAccount(groups, params)
+
+  function toggleService(account: string, service: string, isOpen: boolean) {
     const next = new URLSearchParams(params)
+    next.delete('env')
     if (isOpen) {
+      next.delete('account')
       next.delete('service')
-      next.delete('env')
     } else {
-      next.set('service', row.service.name)
-      next.set('env', row.environment)
+      next.set('account', account)
+      next.set('service', service)
     }
+    setParams(next)
+  }
+
+  function toggleEnvironment(account: string, service: string, environment: string, isOpen: boolean) {
+    const next = new URLSearchParams(params)
+    next.set('account', account)
+    next.set('service', service)
+    if (isOpen) next.delete('env')
+    else next.set('env', environment)
     setParams(next)
   }
 
@@ -121,24 +165,12 @@ export function ServicesTab({ inventory }: { inventory: Inventory }) {
     )
   }
 
-  // Account, then its environments in order, then the services that have a block there.
-  const entries: Entry[] = inventory.accounts.flatMap((account) => {
-    const rows: Entry[] = account.environments.flatMap((environment) =>
-      inventory.services.flatMap((service) => {
-        const block = service.blocks[environment]
-        if (!block || !service.name.toLowerCase().includes(needle)) return []
-        return [{ kind: 'service' as const, service, environment, block }]
-      }),
-    )
-    return rows.length === 0 ? [] : [{ kind: 'group' as const, account }, ...rows]
-  })
-
   return (
     <Card flush className="inv-services-card">
       <div className="inv-search">
         <SearchBox label="Find a service" value={search} onChange={setSearch} />
       </div>
-      {entries.length === 0 ? (
+      {groups.length === 0 ? (
         <p className="inv-empty">
           <strong>No service matches</strong>
           <br />
@@ -157,52 +189,81 @@ export function ServicesTab({ inventory }: { inventory: Inventory }) {
               </tr>
             </thead>
             <tbody>
-              {entries.map((entry) => {
-                if (entry.kind === 'group') {
-                  return (
-                    <tr key={`account:${entry.account.aws_account}`} className="ui-row-group">
-                      <td colSpan={COLUMN_COUNT}>
-                        <AccountGroup account={entry.account} />
-                      </td>
-                    </tr>
-                  )
-                }
-                const isOpen = entry.service.name === openService && entry.environment === openEnvironment
-                const id = detailId(entry)
-                return (
-                  <Fragment key={`${entry.environment}:${entry.service.name}`}>
-                    {/* The button in the first cell is the keyboard and assistive-technology control; its click bubbles here, so a click anywhere on the row toggles exactly once. */}
-                    <tr className={cx('inv-row', isOpen && 'ui-row-selected')} onClick={() => toggle(entry, isOpen)}>
-                      <td>
-                        <button
-                          type="button"
-                          className="inv-toggle mono inv-strong"
-                          aria-expanded={isOpen}
-                          aria-controls={id}
+              {groups.map(({ account, services }) => (
+                <Fragment key={account.aws_account}>
+                  <tr className="ui-row-group">
+                    <td colSpan={COLUMN_COUNT}>
+                      <AccountGroup account={account} />
+                    </td>
+                  </tr>
+                  {services.map(({ service, environments }) => {
+                    const isServiceOpen = account.aws_account === openAccount && service.name === openService
+                    const envIds = environments.map((environment) => envRowId(account.aws_account, service.name, environment))
+                    return (
+                      <Fragment key={service.name}>
+                        {/* The button in the first cell is the keyboard and assistive-technology control; its click bubbles to the row, so a click anywhere on the row toggles exactly once. */}
+                        <tr
+                          className={cx('inv-row', isServiceOpen && 'ui-row-selected')}
+                          onClick={() => toggleService(account.aws_account, service.name, isServiceOpen)}
                         >
-                          {entry.service.name}
-                        </button>
-                      </td>
-                      <td className="mono">{entry.environment}</td>
-                      <td>
-                        <Short full={entry.block.ecs_service} short={shortEcs(entry.block.ecs_service)} />
-                      </td>
-                      <td>
-                        <Short full={entry.block.ecr_repository} short={shortEcr(entry.block.ecr_repository)} />
-                      </td>
-                      <td>{names(entry.block.env_files)}</td>
-                      <td>{names(entry.block.tomls)}</td>
-                    </tr>
-                    {isOpen && (
-                      <tr id={id} className="inv-detail-row">
-                        <td colSpan={COLUMN_COUNT}>
-                          <ServiceDetail row={entry} />
-                        </td>
-                      </tr>
-                    )}
-                  </Fragment>
-                )
-              })}
+                          <td>
+                            <button
+                              type="button"
+                              className="inv-toggle mono inv-strong"
+                              aria-expanded={isServiceOpen}
+                              aria-controls={envIds.join(' ')}
+                            >
+                              {service.name}
+                            </button>
+                          </td>
+                          <td className="mono">{environments.join(SEPARATOR)}</td>
+                          <td />
+                          <td />
+                          <td />
+                          <td />
+                        </tr>
+                        {isServiceOpen &&
+                          environments.map((environment) => {
+                            const row: ServiceRow = { service, environment, block: service.blocks[environment]! }
+                            const isEnvOpen = environment === openEnvironment
+                            const id = detailId(account.aws_account, service.name, environment)
+                            return (
+                              <Fragment key={environment}>
+                                <tr
+                                  id={envRowId(account.aws_account, service.name, environment)}
+                                  className={cx('inv-row', 'inv-env-row', isEnvOpen && 'ui-row-selected')}
+                                  onClick={() => toggleEnvironment(account.aws_account, service.name, environment, isEnvOpen)}
+                                >
+                                  <td className="inv-env-cell">
+                                    <button type="button" className="inv-toggle mono" aria-expanded={isEnvOpen} aria-controls={id}>
+                                      {environment}
+                                    </button>
+                                  </td>
+                                  <td />
+                                  <td>
+                                    <Short full={row.block.ecs_service} short={shortEcs(row.block.ecs_service)} />
+                                  </td>
+                                  <td>
+                                    <Short full={row.block.ecr_repository} short={shortEcr(row.block.ecr_repository)} />
+                                  </td>
+                                  <td>{names(row.block.env_files)}</td>
+                                  <td>{names(row.block.tomls)}</td>
+                                </tr>
+                                {isEnvOpen && (
+                                  <tr id={id} className="inv-detail-row">
+                                    <td colSpan={COLUMN_COUNT}>
+                                      <ServiceDetail row={row} />
+                                    </td>
+                                  </tr>
+                                )}
+                              </Fragment>
+                            )
+                          })}
+                      </Fragment>
+                    )
+                  })}
+                </Fragment>
+              ))}
             </tbody>
           </table>
         </div>

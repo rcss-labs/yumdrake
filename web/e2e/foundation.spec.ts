@@ -141,11 +141,16 @@ test('a person signs in, reads jobs and inventory, manages access and signs out'
   await page.getByRole('tab', { name: 'Services' }).click()
   const services = page.getByRole('table', { name: 'Services by account' })
   await expect(services).toBeVisible()
+  // A service appears once per account; it opens to its environments, and an environment opens to its block.
   const toggle = services.getByRole('button', { name: 'backend-api' }).first()
   await expect(toggle).toHaveAttribute('aria-expanded', 'false')
   await toggle.click()
   await expect(toggle).toHaveAttribute('aria-expanded', 'true')
-  await expect(page.getByRole('region', { name: /^services\/backend-api\.yaml · / })).toBeVisible()
+  const environmentToggle = services.getByRole('button', { name: 'hetzner-01' })
+  await expect(environmentToggle).toHaveAttribute('aria-expanded', 'false')
+  await environmentToggle.click()
+  await expect(environmentToggle).toHaveAttribute('aria-expanded', 'true')
+  await expect(page.getByRole('region', { name: 'services/backend-api.yaml · hetzner-01' })).toBeVisible()
   await shot(page, testInfo.outputDir, '05-inventory-services')
 
   // Admin users: the administrator made by create-admin is listed.

@@ -207,3 +207,6 @@
 .inv-row {
   cursor: pointer;
 }
+.ui-table tbody tr.inv-env-row td.inv-env-cell {
+  padding-left: 28px;
+}

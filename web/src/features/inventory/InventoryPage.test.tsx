@@ -252,16 +252,34 @@ async function servicesTable(route = '/inventory?tab=services') {
   return { ...view, table }
 }
 
-function toggleFor(table: HTMLElement, service: string, environment: string) {
-  const row = within(table)
-    .getAllByRole('row')
-    .find((candidate) => {
-      const cells = within(candidate).queryAllByRole('cell')
-      return cells.length > 1 && cells[0]?.textContent === service && cells[1]?.textContent === environment
-    })
-  if (!row) throw new Error(`no row for ${service} in ${environment}`)
-  return within(row).getByRole('button', { name: service })
+/** The rows of one account's group, from its group row to the next one. */
+function accountRows(table: HTMLElement, account: string) {
+  const rows = bodyRows(table)
+  const start = rows.findIndex((row) => row.textContent?.startsWith(account))
+  if (start < 0) throw new Error(`no group for ${account}`)
+  const rest = rows.slice(start + 1)
+  const end = rest.findIndex((row) => within(row).queryAllByRole('cell').length === 1 && row.className.includes('ui-row-group'))
+  return end < 0 ? rest : rest.slice(0, end)
 }
+
+function rowWithButton(table: HTMLElement, name: string, nth = 0) {
+  const row = within(table)
+    .getAllByRole('button', { name })
+    .map((button) => button.closest('tr')!)
+  if (!row[nth]) throw new Error(`no row for ${name}`)
+  return row[nth]!
+}
+
+/** The service toggle in the first account (111111111111) unless an index picks a later one. */
+function serviceToggle(table: HTMLElement, service: string, nth = 0) {
+  return within(rowWithButton(table, service, nth)).getByRole('button', { name: service })
+}
+
+function envToggle(table: HTMLElement, environment: string) {
+  return within(table).getByRole('button', { name: environment })
+}
+
+const FIRST_ACCOUNT = '111111111111'
 
 describe('the services tab', () => {
   it('is one table with the six service columns', async () => {
@@ -278,7 +296,7 @@ describe('the services tab', () => {
     expect(screen.queryByRole('region', { name: 'accounts.yaml' })).not.toBeInTheDocument()
   })
 
-  it('orders rows account, then environment, then service, under the same group rows as the accounts tab', async () => {
+  it('shows each service once per account with its environment names, and no environment rows until opened', async () => {
     const { table } = await servicesTable()
     const rows = bodyRows(table).map((row) =>
       within(row)
@@ -287,11 +305,8 @@ describe('the services tab', () => {
     )
     expect(rows.map((cells) => (cells.length === 1 ? cells[0] : `${cells[0]} @ ${cells[1]}`))).toEqual([
       '111111111111 · demo-dev · 3 environments',
-      'backend-api @ hetzner-01',
-      'billing @ hetzner-01',
-      'backend-api @ hetzner-02',
-      'billing @ hetzner-02',
-      'backend-api @ hetzner-03',
+      'backend-api @ hetzner-01 · hetzner-02 · hetzner-03',
+      'billing @ hetzner-01 · hetzner-02',
       '222222222222 · Not connected · 1 environment',
       'backend-api @ preprod-01',
       'billing @ preprod-01',
@@ -299,9 +314,10 @@ describe('the services tab', () => {
       'backend-api @ prod-01',
       'billing @ prod-01',
     ])
+    expect(serviceToggle(table, 'backend-api')).toHaveAttribute('aria-expanded', 'false')
   })
 
-  it('shows short ECS and ECR text with the full value in the title, and none for empty file lists', async () => {
+  it('opens a service on click to one row per environment, indented, with short ECS and ECR and the full value in the title', async () => {
     server.use(
       http.get('/api/v1/inventory', () => {
         const services = inventoryFixture.services.map((service) => ({
@@ -319,30 +335,42 @@ describe('the services tab', () => {
         return HttpResponse.json({ ...inventoryFixture, services })
       }),
     )
-    const { table } = await servicesTable()
-    const row = bodyRows(table)[1]!
-    const cells = within(row).getAllByRole('cell')
+    const { table, location } = await servicesTable()
+    const toggle = serviceToggle(table, 'backend-api')
+    await userEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(location().search).toContain('account=111111111111')
+    expect(location().search).toContain('service=backend-api')
+    expect(location().search).not.toContain('env=')
+    const rows = accountRows(table, FIRST_ACCOUNT)
+    expect(rows.map((row) => within(row).getAllByRole('cell')[0]?.textContent)).toEqual([
+      'backend-api',
+      'hetzner-01',
+      'hetzner-02',
+      'hetzner-03',
+      'billing',
+    ])
+    const cells = within(rows[1]!).getAllByRole('cell')
+    expect(cells[0]!.className).toContain('inv-env-cell')
     expect(cells[2]).toHaveTextContent('cluster/backend-api-hetzner-01')
     expect(within(cells[2]!).getByTitle('arn:aws:ecs:eu-central-1:111111111111:service/cluster/backend-api-hetzner-01')).toBeInTheDocument()
     expect(cells[3]).toHaveTextContent(/^backend-api$/)
     expect(within(cells[3]!).getByTitle('111111111111.dkr.ecr.eu-central-1.amazonaws.com/backend-api')).toBeInTheDocument()
     expect(cells[4]).toHaveTextContent('backend-api.env')
     expect(cells[5]).toHaveTextContent('none')
-    expect(within(bodyRows(table)[2]!).getAllByRole('cell')[4]).toHaveTextContent('none')
+    expect(screen.queryByRole('region')).not.toBeInTheDocument()
   })
 
-  it('expands a row on click with its details and exactly its block of the service file', async () => {
+  it('opens an environment on click with its details and exactly its block of the service file', async () => {
     const { table, location } = await servicesTable()
-    const toggle = toggleFor(table, 'backend-api', 'hetzner-02')
+    await userEvent.click(serviceToggle(table, 'backend-api'))
+    const toggle = envToggle(table, 'hetzner-02')
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
     await userEvent.click(toggle)
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
-    expect(toggle).toHaveAttribute('aria-controls', expect.stringMatching(/./))
-    expect(document.getElementById(toggle.getAttribute('aria-controls')!)).toBeInTheDocument()
-    expect(location().search).toContain('service=backend-api')
     expect(location().search).toContain('env=hetzner-02')
-    expect(location().search).toContain('tab=services')
     const detail = document.getElementById(toggle.getAttribute('aria-controls')!)!
+    expect(detail).toBeInTheDocument()
     expect(within(detail).getByText('backend-api-hetzner-02')).toBeInTheDocument()
     expect(within(detail).getByText('111111111111.dkr.ecr.eu-central-1.amazonaws.com/backend-api')).toBeInTheDocument()
     expect(
@@ -365,52 +393,90 @@ describe('the services tab', () => {
     )
   })
 
-  it('toggles when any cell of the row is clicked, once per click', async () => {
+  it('toggles when any cell of a service or environment row is clicked, once per click', async () => {
     const { table } = await servicesTable()
-    const toggle = toggleFor(table, 'backend-api', 'hetzner-01')
-    const environmentCell = toggle.closest('tr')!.querySelectorAll('td')[1]!
-    await userEvent.click(environmentCell)
+    const toggle = serviceToggle(table, 'backend-api')
+    const environmentsCell = toggle.closest('tr')!.querySelectorAll('td')[1]!
+    await userEvent.click(environmentsCell)
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
-    await userEvent.click(environmentCell)
+    await userEvent.click(environmentsCell)
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
     await userEvent.click(toggle)
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
+
+    const env = envToggle(table, 'hetzner-01')
+    const ecsCell = env.closest('tr')!.querySelectorAll('td')[2]!
+    await userEvent.click(ecsCell)
+    expect(env).toHaveAttribute('aria-expanded', 'true')
+    await userEvent.click(ecsCell)
+    expect(env).toHaveAttribute('aria-expanded', 'false')
+    await userEvent.click(env)
+    expect(env).toHaveAttribute('aria-expanded', 'true')
   })
 
   it('does not collapse when the expanded details are clicked', async () => {
     const { table } = await servicesTable()
-    const toggle = toggleFor(table, 'backend-api', 'hetzner-01')
-    await userEvent.click(toggle)
+    const service = serviceToggle(table, 'backend-api')
+    await userEvent.click(service)
+    const env = envToggle(table, 'hetzner-01')
+    await userEvent.click(env)
     await userEvent.click(screen.getByRole('region', { name: 'services/backend-api.yaml · hetzner-01' }))
-    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(env).toHaveAttribute('aria-expanded', 'true')
+    expect(service).toHaveAttribute('aria-expanded', 'true')
   })
 
-  it('shows TOML files in the details of a service that has them', async () => {
+  it('shows TOML files in the details of an environment that has them', async () => {
     const { table } = await servicesTable()
-    await userEvent.click(toggleFor(table, 'billing', 'prod-01'))
+    await userEvent.click(serviceToggle(table, 'billing', 2))
+    await userEvent.click(envToggle(table, 'prod-01'))
     expect(
       screen.getByText('billing.toml: s3://main-config-bucket/prod-01/billing.toml → s3://prod-01-config/toml/billing.toml'),
     ).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'services/billing.yaml · prod-01' })).toBeInTheDocument()
   })
 
-  it('collapses the open row when another is opened, and when it is clicked again', async () => {
-    const { table } = await servicesTable()
-    const first = toggleFor(table, 'backend-api', 'hetzner-01')
-    const second = toggleFor(table, 'billing', 'prod-01')
+  it('keeps one service open at a time, and closing a service closes its environment', async () => {
+    const { table, location } = await servicesTable()
+    const first = serviceToggle(table, 'backend-api')
+    const second = serviceToggle(table, 'billing')
     await userEvent.click(first)
+    await userEvent.click(envToggle(table, 'hetzner-01'))
     await userEvent.click(second)
     expect(first).toHaveAttribute('aria-expanded', 'false')
     expect(second).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.queryByRole('region')).not.toBeInTheDocument()
+    expect(location().search).not.toContain('env=')
+    await userEvent.click(envToggle(table, 'hetzner-02'))
     expect(screen.getAllByRole('region')).toHaveLength(1)
-    expect(screen.getByRole('region', { name: 'services/billing.yaml · prod-01' })).toBeInTheDocument()
     await userEvent.click(second)
     expect(second).toHaveAttribute('aria-expanded', 'false')
     expect(screen.queryByRole('region')).not.toBeInTheDocument()
+    expect(location().search).not.toContain('service=')
+    expect(location().search).not.toContain('account=')
+  })
+
+  it('opens one environment at a time within a service', async () => {
+    const { table } = await servicesTable()
+    await userEvent.click(serviceToggle(table, 'backend-api'))
+    await userEvent.click(envToggle(table, 'hetzner-01'))
+    await userEvent.click(envToggle(table, 'hetzner-02'))
+    expect(envToggle(table, 'hetzner-01')).toHaveAttribute('aria-expanded', 'false')
+    expect(envToggle(table, 'hetzner-02')).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getAllByRole('region')).toHaveLength(1)
+  })
+
+  it('links the service toggle to its environment rows', async () => {
+    const { table } = await servicesTable()
+    const toggle = serviceToggle(table, 'backend-api')
+    await userEvent.click(toggle)
+    const ids = toggle.getAttribute('aria-controls')!.split(' ')
+    expect(ids).toHaveLength(3)
+    ids.forEach((id) => expect(document.getElementById(id)).toBeInTheDocument())
   })
 
   it('toggles from the keyboard with Enter and Space', async () => {
     const { table } = await servicesTable()
-    const toggle = toggleFor(table, 'backend-api', 'hetzner-01')
+    const toggle = serviceToggle(table, 'backend-api')
     toggle.focus()
     await userEvent.keyboard('{Enter}')
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
@@ -418,20 +484,35 @@ describe('the services tab', () => {
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
   })
 
-  it('restores the expanded row from ?service= and ?env= on load', async () => {
-    const { table } = await servicesTable('/inventory?tab=services&service=billing&env=preprod-01')
-    expect(toggleFor(table, 'billing', 'preprod-01')).toHaveAttribute('aria-expanded', 'true')
-    expect(toggleFor(table, 'billing', 'hetzner-01')).toHaveAttribute('aria-expanded', 'false')
+  it('restores the open service and environment from ?account=, ?service= and ?env= on load', async () => {
+    const { table } = await servicesTable('/inventory?tab=services&account=222222222222&service=billing&env=preprod-01')
+    expect(serviceToggle(table, 'billing', 1)).toHaveAttribute('aria-expanded', 'true')
+    expect(serviceToggle(table, 'billing', 0)).toHaveAttribute('aria-expanded', 'false')
+    expect(envToggle(table, 'preprod-01')).toHaveAttribute('aria-expanded', 'true')
     expect(screen.getByRole('region', { name: 'services/billing.yaml · preprod-01' })).toBeInTheDocument()
   })
 
-  it('narrows by search and hides groups left without rows', async () => {
+  it('opens only the service when the link has no env', async () => {
+    const { table } = await servicesTable('/inventory?tab=services&account=333333333333&service=billing')
+    expect(serviceToggle(table, 'billing', 2)).toHaveAttribute('aria-expanded', 'true')
+    expect(envToggle(table, 'prod-01')).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('region')).not.toBeInTheDocument()
+  })
+
+  it('opens the account that holds the environment for an old ?service=&env= link without an account', async () => {
+    const { table } = await servicesTable('/inventory?tab=services&service=billing&env=preprod-01')
+    expect(serviceToggle(table, 'billing', 1)).toHaveAttribute('aria-expanded', 'true')
+    expect(serviceToggle(table, 'billing', 0)).toHaveAttribute('aria-expanded', 'false')
+    expect(envToggle(table, 'preprod-01')).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('region', { name: 'services/billing.yaml · preprod-01' })).toBeInTheDocument()
+  })
+
+  it('narrows by search and hides groups left without services', async () => {
     const { table } = await servicesTable()
     await userEvent.type(screen.getByRole('searchbox', { name: 'Find a service' }), 'bill')
     const rows = bodyRows(table).map((row) => within(row).getAllByRole('cell')[0]?.textContent)
     expect(rows).toEqual([
       '111111111111 · demo-dev · 3 environments',
-      'billing',
       'billing',
       '222222222222 · Not connected · 1 environment',
       'billing',
@@ -481,8 +562,8 @@ describe('the services tab', () => {
         }),
       ),
     )
-    const { table } = await servicesTable('/inventory?tab=services&service=backend-api&env=hetzner-01')
-    expect(toggleFor(table, 'backend-api', 'hetzner-01')).toHaveAttribute('aria-expanded', 'true')
+    const { table } = await servicesTable('/inventory?tab=services&account=111111111111&service=backend-api&env=hetzner-01')
+    expect(envToggle(table, 'hetzner-01')).toHaveAttribute('aria-expanded', 'true')
     expect(screen.getByText('ECS service', { selector: 'dt' })).toBeInTheDocument()
     expect(screen.queryByRole('region')).not.toBeInTheDocument()
   })
