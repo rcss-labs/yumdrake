@@ -32,7 +32,7 @@ func ResumeCount(saved *resumestate.Record, stepCount int, desired int32) (int32
 	case desired > 0:
 		return desired, nil
 	case stepCount > 0:
-		return int32(stepCount), nil
+		return int32(stepCount), nil //nolint:gosec // the job parser limits count to 1..10000
 	}
 	return 0, errNoCount
 }

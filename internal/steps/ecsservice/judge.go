@@ -244,7 +244,7 @@ func CheckHealth(h Health) HealthVerdict {
 			return unhealthy("%d unhealthy targets in a load balancer target group", counts[elbtypes.TargetHealthStateEnumUnhealthy])
 		case counts[elbtypes.TargetHealthStateEnumInitial] > 0:
 			return unhealthy("%d targets in a load balancer target group are still initial", counts[elbtypes.TargetHealthStateEnumInitial])
-		case int32(counts[elbtypes.TargetHealthStateEnumHealthy]) < svc.DesiredCount:
+		case counts[elbtypes.TargetHealthStateEnumHealthy] < int(svc.DesiredCount):
 			return unhealthy("%d of %d targets are healthy in a load balancer target group", counts[elbtypes.TargetHealthStateEnumHealthy], svc.DesiredCount)
 		}
 	}

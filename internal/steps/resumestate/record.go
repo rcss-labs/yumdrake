@@ -123,7 +123,7 @@ func DecodeRecord(value string) (Record, error) {
 	if err != nil {
 		return fail("count: %v", err)
 	}
-	r.Count = int32(min(count, maxCount+1))
+	r.Count = int32(min(count, maxCount+1)) //nolint:gosec // clamped to maxCount+1, which fits; validate refuses it
 	if r.RunID, err = decimal(values[len(parts)-1]); err != nil {
 		return fail("run: %v", err)
 	}
@@ -136,7 +136,7 @@ func DecodeRecord(value string) (Record, error) {
 		if err != nil {
 			return fail("max: %v", err)
 		}
-		s := &Scaling{Min: int32(min(lo, maxCount+1)), Max: int32(min(hi, maxCount+1))}
+		s := &Scaling{Min: int32(min(lo, maxCount+1)), Max: int32(min(hi, maxCount+1))} //nolint:gosec // clamped like count
 		flags := values[3]
 		if len(flags) != 3 || strings.Trim(flags, "01") != "" {
 			return fail("suspended must be three digits, each 0 or 1")
