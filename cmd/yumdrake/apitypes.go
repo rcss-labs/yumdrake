@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"time"
 
+	stepmf "github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/spec"
 )
 
@@ -205,6 +206,8 @@ type manifestService struct {
 	PreviousVersion        string           `json:"previous_version"`
 	TargetTaskDefinition   string           `json:"target_task_definition"`
 	Config                 []manifestConfig `json:"config"`
+	// Steps is what the plan resolved for the generic-action steps that cover the service.
+	Steps []stepmf.StepPlan `json:"steps"`
 }
 
 type manifestConfig struct {

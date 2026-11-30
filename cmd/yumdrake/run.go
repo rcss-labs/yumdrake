@@ -11,11 +11,14 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/rcss-labs/yumdrake/internal/cli"
+	stepmf "github.com/rcss-labs/yumdrake/internal/manifest"
 )
 
 const selectionHelp = `Choosing what to deploy:
@@ -251,6 +254,9 @@ func (s *session) printPlan(p *planned) int {
 	}
 	for _, svc := range p.plan.Services {
 		s.textf("  %s (%s): %s\n", svc.Name, orDash(svc.Group), describeChange(svc))
+		for _, step := range svc.Steps {
+			s.textf("    step %s: %s\n", step.Name, describeStep(step))
+		}
 		for _, c := range svc.Config {
 			s.textf("    %s: %s%s\n", c.Name, orDash(c.Change), describeKeys(c.Keys))
 			if c.Fallback {
@@ -292,6 +298,99 @@ func (s *session) printPlan(p *planned) int {
 		s.textf("\n")
 	}
 	return failed
+}
+
+// describeStep says in a sentence what a generic-action step will do for a
+// service, with the placeholders filled in, the accounts it uses and what the
+// plan pinned or found.
+func describeStep(step stepmf.StepPlan) string {
+	if step.Unreadable {
+		return "the plan could not read what this step works on; see the failed checks"
+	}
+	switch step.Use {
+	case "s3-action":
+		switch step.Do {
+		case "get":
+			return fmt.Sprintf("copy %s (read with account %s) into the workspace as %q; %s", step.From, orDash(step.FromAccount), step.To, describePinned(step))
+		case "put":
+			return fmt.Sprintf("copy workspace %q to %s (written with account %s)", step.From, step.To, orDash(step.ToAccount))
+		case "delete":
+			count := "the objects are not counted"
+			if step.Matched != nil {
+				count = fmt.Sprintf("%s (at most %d allowed)", describeCount(step.Matched.Count, step.Matched.TotalSize), step.MaxObjects)
+			}
+			return fmt.Sprintf("delete %s with account %s: %s", step.Target, orDash(step.Account), count)
+		}
+	case "run-code":
+		path := "the workspace root"
+		if step.Path != "" {
+			path = strconv.Quote(step.Path)
+		}
+		text := fmt.Sprintf("run %s in %s", step.Image, path)
+		if len(step.Keep) > 0 {
+			text += ", keep " + strings.Join(step.Keep, ", ")
+		}
+		names := make([]string, 0, len(step.Env))
+		for name := range step.Env {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			text += fmt.Sprintf("; %s=%s", name, step.Env[name])
+		}
+		return text
+	case "s3-publish":
+		text := fmt.Sprintf("publish workspace %q to %s (written with account %s)", step.From, step.To, orDash(step.ToAccount))
+		if step.Delete != nil && !*step.Delete {
+			text += "; files not in the new tree are kept"
+		} else {
+			text += "; files not in the new tree are removed"
+		}
+		return text + "; the list of changed files is known only when the step runs"
+	case "cf-invalidation":
+		return fmt.Sprintf("invalidate %s on %s", strings.Join(step.Paths, ", "), step.Distribution)
+	case "verify":
+		text := fmt.Sprintf("check that %s answers %d", step.URL, step.ExpectStatus)
+		if step.ExpectText != "" {
+			text += fmt.Sprintf(" and contains %q", step.ExpectText)
+		}
+		return text
+	}
+	return step.Use
+}
+
+func describePinned(step stepmf.StepPlan) string {
+	if step.Source == nil {
+		return "nothing pinned"
+	}
+	if step.Source.Prefix {
+		return describeCount(step.Source.Count, step.Source.TotalSize) + " under " + step.From
+	}
+	return describeCount(step.Source.Count, step.Source.TotalSize)
+}
+
+func describeCount(count int, size int64) string {
+	noun := "objects"
+	if count == 1 {
+		noun = "object"
+	}
+	return fmt.Sprintf("%d %s, %s", count, noun, humanBytes(size))
+}
+
+// humanBytes writes a size the way the web app does: bytes, then KiB, MiB, GiB.
+func humanBytes(n int64) string {
+	const unit = 1024
+	if n < unit {
+		return fmt.Sprintf("%d B", n)
+	}
+	value, suffix := float64(n), []string{"KiB", "MiB", "GiB", "TiB"}
+	for i := range suffix {
+		value /= unit
+		if value < unit || i == len(suffix)-1 {
+			return fmt.Sprintf("%.1f %s", value, suffix[i])
+		}
+	}
+	return fmt.Sprintf("%d B", n)
 }
 
 func describeChange(svc manifestService) string {
