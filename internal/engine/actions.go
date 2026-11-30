@@ -389,6 +389,10 @@ func (e *Engine) CheckAgain(ctx context.Context, p auth.Principal, runID, legID 
 		if err != nil {
 			return fmt.Errorf("check again run %d: %w", runID, err)
 		}
+		// The leg may write again, so a foreign change account needs what a starter needs.
+		if err := e.checkForeignBeforeWriting(ctx, tx, p, run); err != nil {
+			return fmt.Errorf("check again run %d: %w", runID, err)
+		}
 		now := e.now()
 		if err := store.SetLegState(ctx, tx, legID, legQueued, now); err != nil {
 			return legMovedAsWrongState(err)

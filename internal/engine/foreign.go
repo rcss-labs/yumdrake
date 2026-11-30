@@ -222,15 +222,49 @@ func (e *Engine) foreignChecks(ctx context.Context, tx store.DBTX, view *View, r
 	if view.Frozen != "" {
 		return nil
 	}
+	view.Frozen, _ = foreignFreeze(run, changes, active)
+	return nil
+}
+
+// foreignFreeze returns the reason, and the account, of the first freeze that
+// applies to an environment of E(A) of a foreign change account; "" when none.
+func foreignFreeze(run store.Run, changes []spec.ForeignChange, active []store.Freeze) (reason, account string) {
 	for _, c := range changes {
 		for _, env := range c.Environments {
 			frozenRun := run
 			frozenRun.Environment = env.Name
-			if reason := store.FrozenReason(frozenRun, active); reason != "" {
-				view.Frozen = fmt.Sprintf("%s (environment %s, account %s)", reason, env.Name, c.Account)
-				return nil
+			if why := store.FrozenReason(frozenRun, active); why != "" {
+				return fmt.Sprintf("%s (environment %s, account %s)", why, env.Name, c.Account), c.Account
 			}
 		}
+	}
+	return "", ""
+}
+
+// checkForeignBeforeWriting is for an action that queues a leg which may write
+// again (check again): the person needs run in every environment of E(A) of
+// each foreign change account, as a starter does, and no freeze may apply.
+func (e *Engine) checkForeignBeforeWriting(ctx context.Context, tx store.DBTX, p auth.Principal, run store.Run) error {
+	changes, _, err := RunForeignChanges(ctx, tx, run)
+	if err != nil {
+		var unreadable *pinnedDataError
+		if errors.As(err, &unreadable) {
+			return &ForeignChangeError{Message: "could not work out which AWS accounts the run changes: " + err.Error()}
+		}
+		return err
+	}
+	if err := checkForeignRun(p, run.FolderID, changes); err != nil {
+		return err
+	}
+	if len(changes) == 0 {
+		return nil
+	}
+	active, err := store.ActiveFreezes(ctx, tx, e.now())
+	if err != nil {
+		return err
+	}
+	if reason, account := foreignFreeze(run, changes, active); reason != "" {
+		return &ForeignChangeError{Message: fmt.Sprintf("this run changes AWS account %s, and a freeze holds it: %s", account, reason)}
 	}
 	return nil
 }
