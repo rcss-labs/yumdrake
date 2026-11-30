@@ -1114,7 +1114,7 @@ How many legs of this step may run at the same time. Without it the step sets no
     timeout: 30m
 ```
 
-How long the step waits for one service before it gives up. Without it the wait is 15 minutes, except for `run-code` and `s3-publish`, which wait 30 minutes. `run-code` accepts at most 6 hours. `timeout` is allowed on every action except `copy-config`, which does not wait for anything.
+How long the step waits for one service before it gives up. Without it the wait is 15 minutes, except for `s3-action`, `run-code` and `s3-publish`, which wait 30 minutes. `run-code` accepts at most 6 hours. `timeout` is allowed on every action except `copy-config`, which does not wait for anything.
 
 > **Why change it?** A service with many tasks or a slow start-up can need more than 15 minutes to roll. Raise the timeout for that step, so that a slow but healthy rollout is not reported as a failure.
 
@@ -1686,7 +1686,7 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `steps[].group` | Yes | A group id from `groups`. |
 | `steps[].needs` | No | Step names, or mappings with `step` and `scope` (`step` or `service`). |
 | `steps[].max_parallel` | No | At least 1. Left out: no limit. |
-| `steps[].timeout` | No | A duration. On every action except `copy-config`. Left out: 15 minutes (30 for `run-code` and `s3-publish`). At most 6 hours on `run-code`. |
+| `steps[].timeout` | No | A duration. On every action except `copy-config`. Left out: 15 minutes (30 for `s3-action`, `run-code` and `s3-publish`). At most 6 hours on `run-code`. |
 | `steps[].stable_for` | No | A duration from 1 second to 1 hour. Only on `verify` steps. Left out: 30 seconds. |
 | `steps[].count` | No | A whole number from 1 to 10000. Only on `ecs-resume` steps. Used only when nothing was recorded for the service. |
 | `steps[].do` | With `s3-action` | `get`, `put` or `delete`. |
