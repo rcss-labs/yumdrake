@@ -4,6 +4,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"testing"
 )
 
@@ -25,6 +26,40 @@ func TestStartRequiresApprovalWhenTheStoredFlagIsFalseButAForeignAccountNeedsIt(
 		t.Fatal(err)
 	}
 	h.expectState(run.ID, "waiting_approval")
+}
+
+func TestRejectNeedsOnlyApproveOnTheRunsOwnTarget(t *testing.T) {
+	h := newForeignHarness(t, harnessOptions{approvalFor: []string{"prod"}})
+	both, _ := h.scopedPerson("both", grant("run", "dev", ""), grant("run", "prod", ""))
+	run := h.plannedFor(both, selectionOf("g", "s1"))
+	if err := h.eng.Start(context.Background(), both, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	run = h.expectState(run.ID, "waiting_approval")
+
+	ctx := context.Background()
+	devApprover, _ := h.scopedPerson("dev-approver", grant("approve", "dev", ""))
+	if err := h.eng.Approve(ctx, devApprover, run.ID, run.ManifestID, ""); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("Approve with approve only on the run's own target = %v, want ErrForbidden", err)
+	}
+	if err := h.eng.Reject(ctx, devApprover, run.ID, "not now"); err != nil {
+		t.Fatalf("Reject with approve only on the run's own target: %v", err)
+	}
+	h.expectState(run.ID, "rejected")
+}
+
+func TestRejectStillNeedsApproveOnTheRunsOwnTarget(t *testing.T) {
+	h := newForeignHarness(t, harnessOptions{approvalFor: []string{"prod"}})
+	both, _ := h.scopedPerson("both", grant("run", "dev", ""), grant("run", "prod", ""))
+	run := h.plannedFor(both, selectionOf("g", "s1"))
+	if err := h.eng.Start(context.Background(), both, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	h.expectState(run.ID, "waiting_approval")
+	prodOnly, _ := h.scopedPerson("prod-only", grant("approve", "prod", ""))
+	if err := h.eng.Reject(context.Background(), prodOnly, run.ID, ""); !errors.Is(err, ErrForbidden) {
+		t.Errorf("Reject with approve only in the foreign account = %v, want ErrForbidden", err)
+	}
 }
 
 func TestAutoStartRequiresApprovalWhenTheStoredFlagIsFalseButAForeignAccountNeedsIt(t *testing.T) {

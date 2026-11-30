@@ -111,16 +111,20 @@ func (e *Engine) decide(ctx context.Context, p auth.Principal, runID int64, acti
 		if !p.MayApproveRunStartedBy(run.RequestedBy, targetOf(run)) {
 			return fmt.Errorf("%s %d: %w", action, runID, ErrForbidden)
 		}
-		foreign, job, err := RunForeignChanges(ctx, tx, run)
-		if err != nil {
-			var unreadable *pinnedDataError
-			if errors.As(err, &unreadable) {
-				return fmt.Errorf("%s %d: %w", action, runID, &ForeignChangeError{Message: "could not work out which AWS accounts the run changes: " + err.Error()})
+		// Only approving lets the run change foreign accounts; a rejection changes nothing
+		// anywhere, so it needs what it needed before: approve on the run's own target.
+		if next != "rejected" {
+			foreign, job, err := RunForeignChanges(ctx, tx, run)
+			if err != nil {
+				var unreadable *pinnedDataError
+				if errors.As(err, &unreadable) {
+					return fmt.Errorf("%s %d: %w", action, runID, &ForeignChangeError{Message: "could not work out which AWS accounts the run changes: " + err.Error()})
+				}
+				return err
 			}
-			return err
-		}
-		if missing, ok := MayApproveForeign(p, run.FolderID, job, foreign); !ok {
-			return fmt.Errorf("%s %d: %w", action, runID, &ForeignChangeError{Message: "this run changes AWS accounts that need approval in " + missing + ", and you may not approve there"})
+			if missing, ok := MayApproveForeign(p, run.FolderID, job, foreign); !ok {
+				return fmt.Errorf("%s %d: %w", action, runID, &ForeignChangeError{Message: "this run changes AWS accounts that need approval in " + missing + ", and you may not approve there"})
+			}
 		}
 		if run.State != "waiting_approval" {
 			latest, found, err := store.LatestApproval(ctx, tx, runID)
