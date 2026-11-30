@@ -89,7 +89,8 @@ func writeEngineFixture(t *testing.T, smokeScope string, governance bool) string
 	write("accounts.yaml", environments.String())
 	for _, service := range strings.Fields(backendServices + " " + microServices + " " + opsServices) {
 		var b strings.Builder
-		fmt.Fprintf(&b, "apiVersion: yumdrake/v1\nkind: Service\nname: %s\nenvironments:\n", service)
+		// The fake runs use versions like v1.0.0-env-a, which the default pattern does not accept.
+		fmt.Fprintf(&b, "apiVersion: yumdrake/v1\nkind: Service\nname: %s\nversions:\n  pattern: '^[0-9A-Za-z][0-9A-Za-z._-]*$'\nenvironments:\n", service)
 		for _, env := range envNames {
 			fmt.Fprintf(&b, "  %s:\n    ecs_service: arn:aws:ecs:eu-central-1:111111111111:service/%s/%s\n", env, env, service)
 			fmt.Fprintf(&b, "    ecr_repository: 111111111111.dkr.ecr.eu-central-1.amazonaws.com/%s\n", service)
@@ -1145,7 +1146,7 @@ steps:
     do: get
     group: site
     from: s3://build-bucket/{version}/{service}.zip
-    to: in/site.zip
+    to: in
   - name: build
     use: run-code
     group: site
