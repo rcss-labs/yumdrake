@@ -96,3 +96,26 @@ variable "passable_role_arns" {
     error_message = "Give at least one full IAM role ARN, with no wildcard."
   }
 }
+
+variable "build_bucket_names" {
+  description = "Names of the S3 buckets that hold the builds (for example {version}/{service}.zip) Yumdrake lists to offer versions and reads with s3-action get. Read-only: the discovery role may list them and read their object heads, the deployment role may also read their objects. Leave empty when no job reads a build from this account."
+  type        = list(string)
+  default     = []
+}
+
+variable "site_bucket_names" {
+  description = "Names of the S3 buckets that hold a published site (s3-publish, and s3-action put and delete). The deployment role may list them and write, replace and delete their objects, and read them (a publish saves the previous files before it changes anything). Name only the buckets a job may change. Leave empty when no job writes a site into this account."
+  type        = list(string)
+  default     = []
+}
+
+variable "cloudfront_distribution_arns" {
+  description = "ARNs of the CloudFront distributions a cf-invalidation step may invalidate in this account (arn:aws:cloudfront::ACCOUNT:distribution/ID). The deployment role may create and read invalidations of these distributions and read the distributions themselves. Leave empty when no job invalidates a distribution here."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for arn in var.cloudfront_distribution_arns : can(regex("^arn:aws[a-z-]*:cloudfront::[0-9]{12}:distribution/[A-Z0-9]+$", arn))])
+    error_message = "Give full distribution ARNs (arn:aws:cloudfront::ACCOUNT:distribution/ID), with no wildcard."
+  }
+}

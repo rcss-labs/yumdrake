@@ -22,6 +22,15 @@ account Yumdrake itself runs in).
   only to ECS tasks. It trusts only the runner task role, and only with the
   deployment external id. It may use the KMS keys in `config_bucket_kms_key_arns`
   through S3 only, and that permission exists only when that variable is set.
+  For frontend jobs, and only for the lists you fill in: it reads the files of
+  `build_bucket_names` (`s3-action get`), lists, writes, replaces, deletes and
+  reads the files of `site_bucket_names` (`s3-publish`, `s3-action put` and
+  `delete`; reading is for the copy a publish keeps of every file it replaces or
+  removes), and creates and reads invalidations of the distributions in
+  `cloudfront_distribution_arns` and reads those distributions (`cf-invalidation`;
+  these three CloudFront actions accept a distribution as the resource).
+  The discovery role may also list `build_bucket_names` and read the head of
+  their objects, to offer the folders of a build bucket as versions.
 
 ## What it assumes already exists
 

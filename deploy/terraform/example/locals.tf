@@ -33,7 +33,13 @@ locals {
   deployment_purpose = "aws-deploy"
 
   config_copies_bucket_name = "${local.name}-config-copies-${local.account_id}"
-  log_archive_bucket_name   = "${local.name}-log-archive-${local.account_id}"
+  workspace_bucket_name     = "${local.name}-workspace-${local.account_id}"
+
+  run_code_enabled = var.run_code_cluster_arn != ""
+  # The cluster's name is the last part of its ARN.
+  run_code_cluster_name   = local.run_code_enabled ? element(split("/", var.run_code_cluster_arn), 1) : ""
+  run_code_passable_roles = compact([var.run_code_execution_role_arn, var.run_code_task_role_arn])
+  log_archive_bucket_name = "${local.name}-log-archive-${local.account_id}"
 
   # One database URL per login, none with a password (PGPASSWORD carries it).
   # The owner's URL is for the migrate task alone; each service connects as its

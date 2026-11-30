@@ -25,3 +25,13 @@ alarm_topic_arn            = "arn:aws:sns:REGION:ACCOUNT-ID:REPLACE-ME"
 # Fill these in after applying the target-account module (see the README).
 discovery_role_arns  = []
 deployment_role_arns = []
+
+# Frontend jobs: the workspace bucket (files steps pass to each other) and, if a
+# job runs code in a one-off Fargate task, the settings of run-code. Leave them out
+# when no job uses these steps.
+# workspace_enabled           = true
+# run_code_cluster_arn        = "arn:aws:ecs:REGION:ACCOUNT-ID:cluster/REPLACE-ME"
+# run_code_subnet_ids         = ["subnet-REPLACE-ME-1", "subnet-REPLACE-ME-2"]
+# run_code_security_group_ids = ["sg-REPLACE-ME"]
+# run_code_execution_role_arn = "arn:aws:iam::ACCOUNT-ID:role/REPLACE-ME-execution"
+# run_code_log_group_name     = "REPLACE-ME-log-group"

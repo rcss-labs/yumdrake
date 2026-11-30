@@ -25,6 +25,16 @@ no action, resource or principal wildcard.
 | 10 | runner task | ReadAndWriteConfigCopies | `s3:GetObject`, `s3:PutObject` | `<config bucket>/*` | `/*`: as 5 |
 | 11 | runner task | ListConfigCopies | `s3:ListBucket` | config bucket | none |
 | 12 | each of the three execution roles | WriteOwnLogs | `logs:CreateLogStream`, `logs:PutLogEvents` | that task's own log group `:*` | `:*`: log streams of that one group; AWS has no finer ARN |
+| 11a | orchestrator task | DeleteFinishedRunFilesFromWorkspace (only with `workspace_enabled`) | `s3:DeleteObject` | `<workspace bucket>/*` | `/*`: as 5 |
+| 11b | orchestrator task | ListWorkspaceToFindRunFiles (only with `workspace_enabled`) | `s3:ListBucket` | workspace bucket | none |
+| 11c | runner task | ReadWriteAndDeleteWorkspaceFiles (only with `workspace_enabled`) | `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:AbortMultipartUpload` | `<workspace bucket>/*` | `/*`: as 5 |
+| 11d | runner task | ListWorkspace (only with `workspace_enabled`) | `s3:ListBucket` | workspace bucket | none |
+| 11e | runner task | RegisterAndReadRunCodeTaskDefinitions (only with `run_code_cluster_arn`) | `ecs:RegisterTaskDefinition`, `ecs:DescribeTaskDefinition` | `*` | ECS has no resource-level control for registering or reading a task definition; the runner registers families named `yumdrake-run-code-<hash>` only |
+| 11f | runner task | RunTasksOfTheRunCodeFamiliesInTheNamedCluster (only with `run_code_cluster_arn`) | `ecs:RunTask` | `task-definition/yumdrake-run-code-*:*`; condition `ecs:cluster` equals the cluster ARN | `-*` and `:*`: the hash of the family and the revision number |
+| 11g | runner task | ObserveAndStopTasksOfTheNamedCluster (only with `run_code_cluster_arn`) | `ecs:DescribeTasks`, `ecs:StopTask` | `task/<cluster>/*` | `/*`: tasks of the one named cluster |
+| 11h | runner task | ListTasksOfTheNamedCluster (only with `run_code_cluster_arn`) | `ecs:ListTasks` | `*`; condition `ecs:cluster` equals the cluster ARN | `ListTasks` has no resource to name; the condition keeps it to the one cluster |
+| 11i | runner task | ReadRunCodeLogs (only with `run_code_cluster_arn`) | `logs:GetLogEvents` | the run-code log group `:*` | `:*`: log streams of that one group |
+| 11j | runner task | PassOnlyTheRunCodeRolesToEcs (only with `run_code_cluster_arn`) | `iam:PassRole` | the execution role and, if set, the task role; `iam:PassedToService` = `ecs-tasks.amazonaws.com` | none (variables validated: full ARNs) |
 | 13 | orchestrator execution | ReadOwnSecretsAndRegistryCredentials | `secretsmanager:GetSecretValue` | the orchestrator's database-password and cache-password secrets, plus the registry secret if set | none |
 | 13a | runner execution | ReadOwnSecretsAndRegistryCredentials | `secretsmanager:GetSecretValue` | the runner's database-password and cache-password secrets, plus the registry secret if set | none |
 | 13b | migrate execution | ReadOwnSecretsAndRegistryCredentials | `secretsmanager:GetSecretValue` | the RDS-managed master secret, the two services' database-password secrets, plus the registry secret if set | none |
@@ -48,7 +58,7 @@ decrypt for the discovery, Slack or SAML purposes.
 | 17 | config-copies key | EnableIamPolicies | `kms:*` | account root; resource `*` | as 14 |
 | 18 | config-copies key | KeyAdministrationWithoutUse | same 16 actions | administrators; resource `*` | as 15 |
 | 19 | config-copies key | OnlyTheRunnerUsesTheKey (Deny) | `kms:Decrypt`, `kms:ReEncryptFrom`, `kms:GenerateDataKey`, `kms:GenerateDataKeyWithoutPlaintext` unless principal is the runner task role | principal `*`; resource `*` | as 16 |
-| 20 | both buckets | DenyInsecureTransport (Deny) | `s3:*` when `aws:SecureTransport` is false | principal `*`; bucket and `bucket/*` | `s3:*` and principal `*`: the point is that no action on any path may use plain HTTP |
+| 20 | all buckets (the workspace bucket too, when it exists) | DenyInsecureTransport (Deny) | `s3:*` when `aws:SecureTransport` is false | principal `*`; bucket and `bucket/*` | `s3:*` and principal `*`: the point is that no action on any path may use plain HTTP |
 
 ### `target-account/` (`iam.tf`)
 
@@ -70,8 +80,17 @@ decrypt for the discovery, Slack or SAML purposes.
 | 34 | deployment | ReadAndLowerAutoScalingOfServices | `application-autoscaling:DescribeScalableTargets`, `RegisterScalableTarget` | `*` | AWS has no resource-level control for these calls on an ECS service's scalable target. The runner only lowers and restores min, max and suspensions of an existing target |
 | 35 | deployment | ReadLoadBalancerTargetHealth | `elasticloadbalancing:DescribeTargetHealth` | `*` | AWS has no resource-level control for reading target health. Read-only; used by the verify step |
 
-**Totals.** 37 statements (35 numbered, plus 13a and 13b). No statement has a `*` action except 14, 17 (the AWS
-default key statement) and 20 (a Deny). Resource `*` appears in 22, 26, 34 and 35 (AWS
+| 36 | discovery | ListNamedBuildBuckets (only with `build_bucket_names`) | `s3:ListBucket` | named build buckets | none |
+| 37 | discovery | HeadObjectsOfNamedBuildBuckets (only with `build_bucket_names`) | `s3:GetObject` | `<named bucket>/*` | `/*`: objects of a named bucket. HeadObject is authorised by `s3:GetObject`, so this also lets the role read them |
+| 38 | deployment | ReadFilesOfNamedBuildBuckets (only with `build_bucket_names`) | `s3:GetObject` | `<named bucket>/*` | `/*`: as 30 |
+| 39 | deployment | ListNamedBuildBuckets (only with `build_bucket_names`) | `s3:ListBucket` | named build buckets | none |
+| 40 | deployment | WriteReplaceAndDeleteFilesOfNamedSiteBuckets (only with `site_bucket_names`) | `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:AbortMultipartUpload` | `<named bucket>/*` | `/*`: as 30. This statement can delete every object of a named site bucket: name only buckets a job may change |
+| 41 | deployment | ListNamedSiteBuckets (only with `site_bucket_names`) | `s3:ListBucket` | named site buckets | none |
+| 42 | deployment | InvalidateNamedDistributions (only with `cloudfront_distribution_arns`) | `cloudfront:CreateInvalidation`, `cloudfront:GetInvalidation`, `cloudfront:GetDistribution` | the named distribution ARNs | none (variable validated: full ARNs) |
+
+**Totals.** 54 statements (42 numbered, plus 13a, 13b and 11a to 11j). Statements 11a to 11j, 36 to 42 and the workspace bucket policy (20, repeated for the third bucket) exist only when the variable that
+enables them is set. No statement has a `*` action except 14, 17 (the AWS
+default key statement) and 20 (a Deny). Resource `*` appears in 11e, 11h, 22, 26, 34 and 35 (AWS
 offers no resource-level control) and in the six key-policy statements, where it
 means "this key". Principal `*` appears only in three Deny statements (16, 19,
 20). The rest use named ARNs, or `/*`, `:*` suffixes inside a named parent.

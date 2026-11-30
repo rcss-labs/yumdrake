@@ -4,7 +4,9 @@
 #     purposes; can encrypt (never decrypt) deployment credentials; reads and
 #     writes the log archive. No access to config copies.
 #   runner task role: assumes ONLY deployment roles; decrypts deployment
-#     credentials and the GitHub connection; uses the config-copies key and bucket.
+#     credentials and the GitHub connection; uses the config-copies key and bucket;
+#     with workspace_enabled, the workspace bucket; with run_code_cluster_arn, starts
+#     one-off tasks in that cluster.
 #   execution roles (one each for the orchestrator, the runner and the migrate
 #     task): what ECS itself needs to start that task (its logs, its secrets).
 #     Only the migrate role reads the database owner's password.
@@ -77,6 +79,25 @@ data "aws_iam_policy_document" "orchestrator_task" {
     actions   = ["s3:ListBucket"]
     resources = [aws_s3_bucket.log_archive.arn]
   }
+
+  # The orchestrator deletes a run's files from the workspace when the run ends.
+  dynamic "statement" {
+    for_each = var.workspace_enabled ? [1] : []
+    content {
+      sid       = "DeleteFinishedRunFilesFromWorkspace"
+      actions   = ["s3:DeleteObject"]
+      resources = ["${aws_s3_bucket.workspace[0].arn}/*"] # every object in this one bucket: S3 object ARNs end in /*
+    }
+  }
+
+  dynamic "statement" {
+    for_each = var.workspace_enabled ? [1] : []
+    content {
+      sid       = "ListWorkspaceToFindRunFiles"
+      actions   = ["s3:ListBucket"]
+      resources = [aws_s3_bucket.workspace[0].arn]
+    }
+  }
 }
 
 resource "aws_iam_role_policy" "orchestrator_task" {
@@ -138,12 +159,122 @@ data "aws_iam_policy_document" "runner_task" {
     actions   = ["s3:ListBucket"]
     resources = [aws_s3_bucket.config_copies.arn]
   }
+
+  # The workspace, with the runner's own identity: it moves files between steps,
+  # signs the links a run-code task uses, and clears what a build left. Also the
+  # previous state of a publish is kept in the config-copies bucket above, not here.
+  dynamic "statement" {
+    for_each = var.workspace_enabled ? [1] : []
+    content {
+      sid       = "ReadWriteAndDeleteWorkspaceFiles"
+      actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload"]
+      resources = ["${aws_s3_bucket.workspace[0].arn}/*"] # every object in this one bucket: S3 object ARNs end in /*
+    }
+  }
+
+  dynamic "statement" {
+    for_each = var.workspace_enabled ? [1] : []
+    content {
+      sid       = "ListWorkspace"
+      actions   = ["s3:ListBucket"]
+      resources = [aws_s3_bucket.workspace[0].arn]
+    }
+  }
+
+  # run-code. ECS has no resource-level control for registering a task
+  # definition, so the resource has to be "*"; the runner registers families
+  # named yumdrake-run-code-<hash> and nothing else.
+  dynamic "statement" {
+    for_each = local.run_code_enabled ? [1] : []
+    content {
+      sid       = "RegisterAndReadRunCodeTaskDefinitions"
+      actions   = ["ecs:RegisterTaskDefinition", "ecs:DescribeTaskDefinition"]
+      resources = ["*"]
+    }
+  }
+
+  dynamic "statement" {
+    for_each = local.run_code_enabled ? [1] : []
+    content {
+      sid       = "RunTasksOfTheRunCodeFamiliesInTheNamedCluster"
+      actions   = ["ecs:RunTask"]
+      resources = ["arn:${local.partition}:ecs:${var.region}:${local.account_id}:task-definition/yumdrake-run-code-*:*"] # every revision of the yumdrake-run-code-<hash> families
+      condition {
+        test     = "ArnEquals"
+        variable = "ecs:cluster"
+        values   = [var.run_code_cluster_arn]
+      }
+    }
+  }
+
+  dynamic "statement" {
+    for_each = local.run_code_enabled ? [1] : []
+    content {
+      sid       = "ObserveAndStopTasksOfTheNamedCluster"
+      actions   = ["ecs:DescribeTasks", "ecs:StopTask"]
+      resources = ["arn:${local.partition}:ecs:${var.region}:${local.account_id}:task/${local.run_code_cluster_name}/*"] # tasks of the one named cluster
+    }
+  }
+
+  # ListTasks has no resource to name; the condition keeps it to the one cluster.
+  dynamic "statement" {
+    for_each = local.run_code_enabled ? [1] : []
+    content {
+      sid       = "ListTasksOfTheNamedCluster"
+      actions   = ["ecs:ListTasks"]
+      resources = ["*"]
+      condition {
+        test     = "ArnEquals"
+        variable = "ecs:cluster"
+        values   = [var.run_code_cluster_arn]
+      }
+    }
+  }
+
+  dynamic "statement" {
+    for_each = local.run_code_enabled ? [1] : []
+    content {
+      sid       = "ReadRunCodeLogs"
+      actions   = ["logs:GetLogEvents"]
+      resources = ["arn:${local.partition}:logs:${var.region}:${local.account_id}:log-group:${var.run_code_log_group_name}:*"] # log streams of that one group
+    }
+  }
+
+  dynamic "statement" {
+    for_each = local.run_code_enabled ? [1] : []
+    content {
+      sid       = "PassOnlyTheRunCodeRolesToEcs"
+      actions   = ["iam:PassRole"]
+      resources = local.run_code_passable_roles
+      condition {
+        test     = "StringEquals"
+        variable = "iam:PassedToService"
+        values   = ["ecs-tasks.amazonaws.com"]
+      }
+    }
+  }
 }
 
 resource "aws_iam_role_policy" "runner_task" {
   name   = "runner"
   role   = aws_iam_role.runner_task.id
   policy = data.aws_iam_policy_document.runner_task.json
+
+  # The settings of run-code belong together: a half-set group would give the runner
+  # permissions for tasks it cannot start, or tasks it cannot read the log of.
+  lifecycle {
+    precondition {
+      condition     = !local.run_code_enabled || var.workspace_enabled
+      error_message = "run-code keeps its files in the workspace: set workspace_enabled to true with run_code_cluster_arn."
+    }
+    precondition {
+      condition = !local.run_code_enabled || (
+        length(var.run_code_subnet_ids) > 0 && length(var.run_code_security_group_ids) > 0 &&
+        var.run_code_execution_role_arn != "" && var.run_code_log_group_name != ""
+      )
+      error_message = "With run_code_cluster_arn set, also set run_code_subnet_ids, run_code_security_group_ids, run_code_execution_role_arn and run_code_log_group_name."
+    }
+  }
 }
 
 # ---------------------------------------------------------------- execution roles

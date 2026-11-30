@@ -82,7 +82,20 @@ locals {
     { name = "YUMDRAKE_METRICS_DIMENSIONS", value = join(",", [for k, v in var.metric_dimensions : "${k}=${v}"]) },
   ])
 
-  orchestrator_environment = concat(local.orchestrator_base_environment, [
+  # The workspace bucket: the orchestrator deletes a run's files from it, the runner moves them.
+  workspace_environment = var.workspace_enabled ? [{ name = "YUMDRAKE_WORKSPACE_BUCKET", value = aws_s3_bucket.workspace[0].id }] : []
+
+  run_code_environment = local.run_code_enabled ? concat([
+    { name = "YUMDRAKE_RUN_CODE_CLUSTER", value = var.run_code_cluster_arn },
+    { name = "YUMDRAKE_RUN_CODE_SUBNETS", value = join(",", var.run_code_subnet_ids) },
+    { name = "YUMDRAKE_RUN_CODE_SECURITY_GROUPS", value = join(",", var.run_code_security_group_ids) },
+    { name = "YUMDRAKE_RUN_CODE_EXECUTION_ROLE_ARN", value = var.run_code_execution_role_arn },
+    { name = "YUMDRAKE_RUN_CODE_LOG_GROUP", value = var.run_code_log_group_name },
+    ], var.run_code_task_role_arn == "" ? [] : [
+    { name = "YUMDRAKE_RUN_CODE_TASK_ROLE_ARN", value = var.run_code_task_role_arn },
+  ]) : []
+
+  orchestrator_environment = concat(local.orchestrator_base_environment, local.workspace_environment, [
     { name = "YUMDRAKE_DATABASE_URL", value = local.orchestrator_database_url },
     { name = "YUMDRAKE_VALKEY_USERNAME", value = local.orchestrator_cache_user },
     # The migrate task applies the migrations before the service starts.
@@ -101,7 +114,7 @@ locals {
     { name = "YUMDRAKE_RUNNER_CONCURRENCY", value = tostring(var.runner_concurrency) }, # read from plan 4 onward
     { name = "YUMDRAKE_ARTIFACT_BUCKET", value = aws_s3_bucket.config_copies.id },      # read from plan 5 onward
     { name = "YUMDRAKE_ARTIFACT_KMS_KEY_ID", value = aws_kms_key.config_copies.arn },   # read from plan 5 onward
-  ])
+  ], local.workspace_environment, local.run_code_environment)
 
   repository_credentials = var.registry_credentials_secret_arn == null ? {} : {
     repositoryCredentials = { credentialsParameter = var.registry_credentials_secret_arn }
