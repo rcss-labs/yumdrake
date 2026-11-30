@@ -55,6 +55,9 @@ func validateStepsAgainstInventory(job Job, inv Inventory, add addProblem) {
 		}
 	}
 
+	foreign := map[string]*foreignChangeProblem{}
+	defer reportForeignChanges(foreign, job, add)
+
 	for _, step := range job.Steps {
 		group, ok := job.Group(step.Group)
 		if !ok {
@@ -86,6 +89,7 @@ func validateStepsAgainstInventory(job Job, inv Inventory, add addProblem) {
 				for _, problem := range expanded.CheckExpanded() {
 					report(step.Line, "step %q, service %q in environment %q: %s", step.Name, name, environment.Name, problem)
 				}
+				validateForeignChange(foreign, job, inv, step, expanded, environment)
 				fields := expanded.AccountFields()
 				names := make([]string, 0, len(fields))
 				for field := range fields {
