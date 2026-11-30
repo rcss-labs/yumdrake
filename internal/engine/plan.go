@@ -162,6 +162,8 @@ func Build(job spec.Job, inv spec.Inventory, envName string, sel Selection) (Bui
 	}
 
 	resources := map[string]bool{}
+	type writer struct{ step, service string }
+	writers := map[string][]writer{} // S3 location -> who writes it
 	built.Accounts = map[string]string{}
 	needAccount := func(account, why string) {
 		if account != "" && account != environment.AWSAccount && built.Accounts[account] == "" {
@@ -195,6 +197,7 @@ func Build(job spec.Job, inv spec.Inventory, envName string, sel Selection) (Bui
 				}
 				for _, location := range expanded.WrittenS3Locations() {
 					resources[location] = true
+					writers[location] = append(writers[location], writer{step.Name, c.service})
 				}
 				for field, account := range expanded.AccountFields() {
 					needAccount(account, fmt.Sprintf("%s of step %s", field, step.Name))
@@ -202,8 +205,31 @@ func Build(job spec.Job, inv spec.Inventory, envName string, sel Selection) (Bui
 			}
 		}
 	}
-	// Locks compare whole strings, so s3://b/a/ and s3://b/a/b/ would not
-	// conflict; a run that writes both would have one step undo the other.
+	// One location is written once: two writers of it would undo each other
+	// (the locks of the run are a set, so this is where they are counted).
+	for _, location := range sortedKeys(writers) {
+		list := writers[location]
+		if len(list) < 2 {
+			continue
+		}
+		stepNames := map[string]bool{}
+		for _, w := range list {
+			stepNames[w.step] = true
+		}
+		var names []string
+		for _, w := range list {
+			if len(stepNames) == len(list) {
+				names = append(names, w.step)
+			} else {
+				names = append(names, w.step+" for "+w.service)
+			}
+		}
+		sort.Strings(names)
+		add("the run writes to %s more than once (steps %s): one would overwrite or delete what the other wrote", location, strings.Join(names, ", "))
+	}
+	// A prefix lock and a lock inside it are different strings within this
+	// run; a run that writes both would have one step undo the other. (The
+	// locks across runs compare prefixes, see store.AcquireLocks.)
 	for _, outer := range sortedKeys(resources) {
 		for _, inner := range sortedKeys(resources) {
 			if strings.HasPrefix(outer, "s3://") && strings.HasSuffix(outer, "/") && inner != outer && strings.HasPrefix(inner, outer) {

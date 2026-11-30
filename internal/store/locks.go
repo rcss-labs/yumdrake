@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -24,6 +25,16 @@ const maxAcquireAttempts = 5
 // because another run holds it, the whole attempt is rolled back to a
 // savepoint so the rows inserted before the conflict do not survive, even if
 // the caller commits the surrounding transaction.
+//
+// S3 prefixes: a resource that starts with "s3://" and ends with "/" is a
+// prefix lock. It also conflicts with another run's lock on any resource
+// inside it, and a wanted resource inside another run's prefix lock. The check
+// is starts_with over run_locks (no pattern, so a "%", "_" or backslash in a
+// key means itself). The table holds one row per resource of an active run, so
+// it is scanned without an extra index. Two transactions that could conflict
+// this way take the same advisory lock first, so each sees the other's
+// committed rows (a prefix and a key inside it have different primary keys,
+// which the insert alone would not serialise).
 func AcquireLocks(ctx context.Context, tx DBTX, runID int64, resources []string, at time.Time) (map[string]int64, error) {
 	sorted := uniqueSorted(resources)
 	heldBy := map[string]int64{}
@@ -49,6 +60,11 @@ func tryAcquire(ctx context.Context, tx DBTX, runID int64, sorted []string, at t
 	}
 	defer func() { _ = sp.Rollback(ctx) }() // no-op after Commit
 
+	if anyS3(sorted) {
+		if _, err := sp.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, s3PrefixLockKey); err != nil {
+			return nil, false, err
+		}
+	}
 	if _, err := sp.Exec(ctx,
 		`INSERT INTO run_locks (resource, run_id, acquired_at)
 		 SELECT r, $2, $3 FROM unnest($1::text[]) WITH ORDINALITY AS t(r, n) ORDER BY n
@@ -75,6 +91,13 @@ func tryAcquire(ctx context.Context, tx DBTX, runID int64, sorted []string, at t
 	}
 
 	held = map[string]int64{}
+	nested, err := s3PrefixConflicts(ctx, sp, runID, sorted)
+	if err != nil {
+		return nil, false, err
+	}
+	for resource, owner := range nested {
+		held[resource] = owner
+	}
 	for _, resource := range sorted {
 		owner, present := owners[resource]
 		switch {
@@ -89,6 +112,46 @@ func tryAcquire(ctx context.Context, tx DBTX, runID int64, sorted []string, at t
 		return held, false, sp.Rollback(ctx) // drop the partial inserts
 	}
 	return held, false, sp.Commit(ctx)
+}
+
+// s3PrefixLockKey is the advisory lock that orders acquisitions involving S3 resources.
+const s3PrefixLockKey int64 = 0x796473327078 // "yds3px"
+
+func anyS3(resources []string) bool {
+	for _, resource := range resources {
+		if strings.HasPrefix(resource, "s3://") {
+			return true
+		}
+	}
+	return false
+}
+
+// s3PrefixConflicts finds, for each wanted resource, another run's lock that
+// is a prefix of it (a held S3 prefix) or lies inside it (when it is itself a
+// prefix). Equal strings are not reported here; the primary key finds them. The
+// lowest holder is named when several hold.
+func s3PrefixConflicts(ctx context.Context, tx DBTX, runID int64, wanted []string) (map[string]int64, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT t.r, min(l.run_id)
+		FROM unnest($1::text[]) AS t(r)
+		JOIN run_locks l ON l.run_id <> $2 AND l.resource <> t.r AND (
+			(l.resource LIKE 's3://%/' AND starts_with(t.r, l.resource))
+			OR (t.r LIKE 's3://%/' AND starts_with(l.resource, t.r)))
+		GROUP BY t.r`, wanted, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int64{}
+	for rows.Next() {
+		var resource string
+		var owner int64
+		if err := rows.Scan(&resource, &owner); err != nil {
+			return nil, err
+		}
+		out[resource] = owner
+	}
+	return out, rows.Err()
 }
 
 func uniqueSorted(in []string) []string {

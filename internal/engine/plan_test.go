@@ -427,6 +427,27 @@ func TestBuildRefusesWriteTargetsWhereOneLiesInsideTheOther(t *testing.T) {
 	}
 }
 
+func TestBuildRefusesTwoWritersOfTheSameLocation(t *testing.T) {
+	job, inv := frontendFixture()
+	selection := Selection{"site": {Version: "1.2.3", Services: map[string]string{"site": ""}}}
+	// A second step publishing to the same prefix would undo the first.
+	job.Steps = append(job.Steps, spec.Step{Name: "again", Use: "s3-publish", Group: "site", From: "in", To: "s3://{bucket}/live/", ToAccount: "444444444444", Needs: []spec.Need{{Step: "pull", Scope: "step"}}})
+	_, problems := Build(job, inv, "staging", selection)
+	if len(problems) != 1 || !strings.Contains(problems[0].Message, "the run writes to s3://site-staging/live/ more than once (steps again, publish)") {
+		t.Errorf("problems = %v, want one naming the location and both steps", problems)
+	}
+}
+
+func TestBuildRefusesTwoServicesWritingTheSameLocation(t *testing.T) {
+	job, inv := frontendFixture()
+	inv.Services["site2"] = inv.Services["site"]
+	job.Groups[0].Services = []string{"site", "site2"}
+	_, problems := Build(job, inv, "staging", Selection{"site": {Version: "1.2.3", Services: map[string]string{"site": "", "site2": ""}}})
+	if len(problems) == 0 || !strings.Contains(problemMessages(problems), "more than once") {
+		t.Errorf("problems = %v, want a location written more than once", problems)
+	}
+}
+
 func TestBuildVersionlessNonECSServiceNeedsNoVersion(t *testing.T) {
 	job, inv := frontendFixture()
 	job.Steps[0].From = "s3://builds/fixed/site.zip"
