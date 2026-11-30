@@ -22,13 +22,11 @@ import (
 // restoreGroup is the selection group, and the step group, of a restore run.
 const restoreGroup = "restore"
 
-// Operation names that mean a leg changed something in the environment.
-var changingOperations = []string{"put-config", "update-service"}
-
 // CreateRestore plans a restore of what a finished run changed: each chosen
 // service goes back to the task definition and the config copies the source
-// run recorded as previous. Empty services means every service the source run
-// changed. With autoStart the run moves on by itself once its plan is ready
+// run recorded as previous, and each published site it replaced is put back
+// as far as nobody changed it since (LoadRestoreScopes says what counts as
+// changed). Empty services means every service the source run changed. With autoStart the run moves on by itself once its plan is ready
 // (to waiting for approval when the job needs it); without, it waits as
 // planned for a person to start it.
 // It needs the restore permission on the environment's current label and the
@@ -87,10 +85,11 @@ func (e *Engine) CreateRestore(ctx context.Context, p auth.Principal, sourceRunI
 	if err := json.Unmarshal(source.Manifest, &sourceManifest); err != nil {
 		return store.Run{}, fmt.Errorf("restore run %d: decode its plan: %w", sourceRunID, err)
 	}
-	changed, err := store.ServicesWithDoneOperation(ctx, e.db, sourceRunID, changingOperations...)
+	scopes, err := LoadRestoreScopes(ctx, e.db, sourceRunID)
 	if err != nil {
 		return store.Run{}, fmt.Errorf("restore run %d: %w", sourceRunID, err)
 	}
+	changed := scopes.Services()
 	if len(changed) == 0 {
 		return store.Run{}, fmt.Errorf("restore run %d: %w: nothing in run #%d can be restored", sourceRunID, ErrWrongState, sourceRunID)
 	}
@@ -112,22 +111,62 @@ func (e *Engine) CreateRestore(ctx context.Context, p auth.Principal, sourceRunI
 	}
 	versions := map[string]string{}
 	resources := map[string]bool{}
+	connect := map[string]string{} // the foreign accounts the sites live in
+	var sites []RestorePublishRef
 	for _, name := range chosen {
 		service, ok := byName[name]
 		if !ok {
 			return store.Run{}, fmt.Errorf("restore run %d: %w: the plan of run #%d has no service %q", sourceRunID, store.ErrInvalid, sourceRunID, name)
 		}
-		versions[name] = service.PreviousVersion
-		if service.ECSService != "" {
-			resources[service.ECSService] = true
+		versions[name] = "" // a service that only published has no previous version
+		if scopes[name].ECS {
+			versions[name] = service.PreviousVersion
+			if service.ECSService != "" {
+				resources[service.ECSService] = true
+			}
+			for _, item := range service.Config {
+				resources[item.Destination] = true
+			}
 		}
-		for _, item := range service.Config {
-			resources[item.Destination] = true
+		for _, site := range scopes[name].Publishes {
+			plan, found := sourcePlanOf(sourceManifest, name, site.Step)
+			if !found || plan.To == "" || plan.ToAccount == "" {
+				return store.Run{}, fmt.Errorf("restore run %d: %w: the plan of run #%d has no destination for step %q of %q", sourceRunID, store.ErrInvalid, sourceRunID, site.Step, name)
+			}
+			resources[plan.To] = true // the lock on the destination prefix, as the publish took it
+			sites = append(sites, RestorePublishRef{Service: name, SourceStep: site.Step, Account: plan.ToAccount})
+			if plan.ToAccount != source.AWSAccount {
+				connect[plan.ToAccount] = fmt.Sprintf("the destination account of %s of %s", RestorePublishStepName(site.Step), name)
+			}
 		}
 	}
 
-	// A restore touches no ECR repository, so only the environment's account must be connected.
-	if err := e.checkAccountsConnected(ctx, current, nil, spec.Inventory{}, nil); err != nil {
+	// A restore of a site changes the destination's account, which the job may not be allowed to run in
+	// (a foreign change account, as for a deploy; the permission needed in each environment is restore).
+	if len(sites) > 0 {
+		var pinnedJob spec.Job
+		if err := json.Unmarshal(source.JobSnapshot, &pinnedJob); err != nil {
+			return store.Run{}, fmt.Errorf("restore run %d: decode the job snapshot: %w", sourceRunID, err)
+		}
+		pinnedSnapshot, err := store.SnapshotByID(ctx, e.db, source.InventorySnapshotID)
+		if err != nil {
+			return store.Run{}, fmt.Errorf("restore run %d: %w: the inventory the run was planned against: %w", sourceRunID, ErrNotRunnable, err)
+		}
+		var pinnedInventory spec.Inventory
+		if err := json.Unmarshal(pinnedSnapshot.Inventory, &pinnedInventory); err != nil {
+			return store.Run{}, fmt.Errorf("restore run %d: decode the inventory snapshot: %w", sourceRunID, err)
+		}
+		pinnedEnvironment, ok := pinnedInventory.Environment(source.Environment)
+		if !ok {
+			return store.Run{}, fmt.Errorf("restore run %d: %w: environment %s is not in the inventory the run was planned against", sourceRunID, ErrNotRunnable, source.Environment)
+		}
+		if err := checkForeignRun(p, auth.Restore, jobSource.FolderID, RestoreForeignChanges(pinnedJob, pinnedInventory, pinnedEnvironment, sites)); err != nil {
+			return store.Run{}, fmt.Errorf("restore run %d: %w", sourceRunID, err)
+		}
+	}
+
+	// A restore touches no ECR repository, so only the accounts it writes to must be connected.
+	if err := e.checkAccountsConnected(ctx, current, nil, spec.Inventory{}, connect); err != nil {
 		return store.Run{}, err
 	}
 
@@ -147,7 +186,7 @@ func (e *Engine) CreateRestore(ctx context.Context, p auth.Principal, sourceRunI
 	}
 
 	now := e.now()
-	steps, legs := restorePlan(chosen, versions, now)
+	steps, legs := restorePlan(chosen, versions, scopes, now)
 	parent := source.ID
 	run := store.Run{
 		Kind: "restore", ParentRunID: &parent,
@@ -184,11 +223,15 @@ func (e *Engine) CreateRestore(ctx context.Context, p auth.Principal, sourceRunI
 	return created, nil
 }
 
-// restorePlan is the two generated steps of a restore and their legs: the
-// queued resolve leg, then a pending leg of each step for each service. The
-// steps set no MaxParallel (0 means no limit, as decide.go reads it) and no
-// Timeout (0, as for a job step that sets none).
-func restorePlan(services []string, versions map[string]string, now time.Time) ([]store.RunStep, []store.Leg) {
+// restorePlan is the generated steps of a restore and their legs: the queued
+// resolve leg, then a pending leg of each step for each service it applies
+// to. The config and deploy steps cover the services that copied config or
+// deployed; each publish step of the run being restored has a step of its own
+// for the services that ran it. Publish restores need nothing else: they are
+// independent of the deploy of the same service. The steps set no MaxParallel
+// (0 means no limit, as decide.go reads it) and no Timeout (0, as for a job
+// step that sets none).
+func restorePlan(services []string, versions map[string]string, scopes RestoreScopes, now time.Time) ([]store.RunStep, []store.Leg) {
 	needs := func(list []spec.Need) []byte {
 		encoded, err := json.Marshal(list)
 		if err != nil { // a slice of plain structs cannot fail to encode
@@ -196,18 +239,35 @@ func restorePlan(services []string, versions map[string]string, now time.Time) (
 		}
 		return encoded
 	}
-	steps := []store.RunStep{
-		{Name: "restore-config", Use: "copy-config", GroupID: restoreGroup, Position: 0, Needs: needs([]spec.Need{})},
-		{Name: "restore-deploy", Use: "ecs-deploy", GroupID: restoreGroup, Position: 1,
-			Needs: needs([]spec.Need{{Step: "restore-config", Scope: "service"}})},
-	}
 	queuedAt := now
 	legs := []store.Leg{{Kind: "resolve", State: legQueued, QueuedAt: &queuedAt}}
-	for index := range steps {
-		stepIndex := int64(index)
+	var steps []store.RunStep
+	addStep := func(step store.RunStep, applies func(name string) bool) {
+		step.Position, step.GroupID = len(steps), restoreGroup
+		stepIndex := int64(len(steps))
+		steps = append(steps, step)
 		for _, name := range services {
-			legs = append(legs, store.Leg{StepID: &stepIndex, Kind: "step", Service: name, Version: versions[name], State: legPending})
+			if applies(name) {
+				legs = append(legs, store.Leg{StepID: &stepIndex, Kind: "step", Service: name, Version: versions[name], State: legPending})
+			}
 		}
+	}
+	hasECS := func(name string) bool { return scopes[name].ECS }
+	if slices.ContainsFunc(services, hasECS) {
+		addStep(store.RunStep{Name: "restore-config", Use: "copy-config", Needs: needs([]spec.Need{})}, hasECS)
+		addStep(store.RunStep{Name: "restore-deploy", Use: "ecs-deploy", Needs: needs([]spec.Need{{Step: "restore-config", Scope: "service"}})}, hasECS)
+	}
+	sites := map[string]bool{}
+	for _, name := range services {
+		for _, site := range scopes[name].Publishes {
+			sites[site.Step] = true
+		}
+	}
+	for _, sourceStep := range sortedKeys(sites) {
+		ran := func(name string) bool {
+			return slices.ContainsFunc(scopes[name].Publishes, func(site PublishSource) bool { return site.Step == sourceStep })
+		}
+		addStep(store.RunStep{Name: RestorePublishStepName(sourceStep), Use: RestorePublishUse, Needs: needs([]spec.Need{})}, ran)
 	}
 	return steps, legs
 }

@@ -70,13 +70,11 @@ func ForeignChangesOf(job spec.Job, inv spec.Inventory, envName string, sel Sele
 }
 
 // RunForeignChanges works out the foreign change accounts of a run from its
-// pinned job snapshot, inventory snapshot and selection. A restore has none.
-// An error means the pinned data cannot be read: callers must refuse then.
+// pinned job snapshot, inventory snapshot and selection. For a restore they are
+// the accounts of the sites it puts back, which the plan of the run it restores
+// names. An error means the pinned data cannot be read: callers must refuse then.
 func RunForeignChanges(ctx context.Context, db store.DBTX, run store.Run) ([]spec.ForeignChange, spec.Job, error) {
 	var job spec.Job
-	if run.Kind == "restore" {
-		return nil, job, nil
-	}
 	if err := json.Unmarshal(run.JobSnapshot, &job); err != nil {
 		return nil, job, &pinnedDataError{fmt.Errorf("decode the job snapshot: %w", err)}
 	}
@@ -94,6 +92,10 @@ func RunForeignChanges(ctx context.Context, db store.DBTX, run store.Run) ([]spe
 	var inv spec.Inventory
 	if err := json.Unmarshal(snapshot.Inventory, &inv); err != nil {
 		return nil, job, &pinnedDataError{fmt.Errorf("decode the inventory snapshot: %w", err)}
+	}
+	if run.Kind == "restore" {
+		changes, err := restoreForeignOf(ctx, db, run, job, inv)
+		return changes, job, err
 	}
 	changes, err := ForeignChangesOf(job, inv, run.Environment, sel)
 	if err != nil {
@@ -124,17 +126,17 @@ func foreignTarget(env spec.ForeignEnvironment, folderID int64) auth.Target {
 	return auth.Target{Label: env.Label, Environment: env.Name, FolderID: folderID}
 }
 
-// MissingForeignRun returns the foreign change account, its first step and the
-// environments of it where p lacks run, "" when p may run in all of E(A) for
-// every account. An account with an empty E(A) is refused with no environment
+// MissingForeignRun returns the foreign change account and the environments of
+// it where p lacks the action (run for a deploy, restore for a restore), none
+// when p may act in all of E(A) for every account. An account with an empty E(A) is refused with no environment
 // named: the job may not run there at all.
-func MissingForeignRun(p auth.Principal, folderID int64, changes []spec.ForeignChange) (change spec.ForeignChange, missing []string, refused bool) {
+func MissingForeignRun(p auth.Principal, action auth.Action, folderID int64, changes []spec.ForeignChange) (change spec.ForeignChange, missing []string, refused bool) {
 	for _, c := range changes {
 		if len(c.Environments) == 0 {
 			return c, nil, true
 		}
 		for _, env := range c.Environments {
-			if !p.Can(auth.Run, foreignTarget(env, folderID)) {
+			if !p.Can(action, foreignTarget(env, folderID)) {
 				missing = append(missing, env.Name)
 			}
 		}
@@ -146,18 +148,24 @@ func MissingForeignRun(p auth.Principal, folderID int64, changes []spec.ForeignC
 }
 
 // foreignRunRefusal words the refusal for MissingForeignRun's result.
-func foreignRunRefusal(c spec.ForeignChange, missing []string) *ForeignChangeError {
+func foreignRunRefusal(action auth.Action, c spec.ForeignChange, missing []string) *ForeignChangeError {
+	if action == auth.Restore {
+		if len(missing) == 0 {
+			return &ForeignChangeError{fmt.Sprintf("this restore changes AWS account %s (step %q), but the job may not run in any environment of that account", c.Account, c.Steps[0])}
+		}
+		return &ForeignChangeError{fmt.Sprintf("this restore changes AWS account %s (step %q), and you may not restore in %s there", c.Account, c.Steps[0], strings.Join(missing, ", "))}
+	}
 	if len(missing) == 0 {
 		return &ForeignChangeError{fmt.Sprintf("this job changes AWS account %s (step %q), but the job may not run in any environment of that account", c.Account, c.Steps[0])}
 	}
 	return &ForeignChangeError{fmt.Sprintf("this job changes AWS account %s (step %q), and you may not run jobs in %s there", c.Account, c.Steps[0], strings.Join(missing, ", "))}
 }
 
-// checkForeignRun refuses p unless it may run in all of E(A) of every foreign
-// change account of the run.
-func checkForeignRun(p auth.Principal, folderID int64, changes []spec.ForeignChange) error {
-	if c, missing, refused := MissingForeignRun(p, folderID, changes); refused {
-		return foreignRunRefusal(c, missing)
+// checkForeignRun refuses p unless it has the action (run, or restore for a
+// restore) in all of E(A) of every foreign change account of the run.
+func checkForeignRun(p auth.Principal, action auth.Action, folderID int64, changes []spec.ForeignChange) error {
+	if c, missing, refused := MissingForeignRun(p, action, folderID, changes); refused {
+		return foreignRunRefusal(action, c, missing)
 	}
 	return nil
 }
@@ -214,8 +222,8 @@ func (e *Engine) foreignChecks(ctx context.Context, tx store.DBTX, view *View, r
 		}
 		return err
 	}
-	if c, missing, refused := MissingForeignRun(requester, run.FolderID, changes); refused {
-		reason := foreignRunRefusal(c, missing).Message
+	if c, missing, refused := MissingForeignRun(requester, runAction(run), run.FolderID, changes); refused {
+		reason := foreignRunRefusal(runAction(run), c, missing).Message
 		view.RequesterProblem = reasonRequesterLostPermission + ": " + reason
 		return nil
 	}
@@ -253,7 +261,7 @@ func (e *Engine) checkForeignBeforeWriting(ctx context.Context, tx store.DBTX, p
 		}
 		return err
 	}
-	if err := checkForeignRun(p, run.FolderID, changes); err != nil {
+	if err := checkForeignRun(p, runAction(run), run.FolderID, changes); err != nil {
 		return err
 	}
 	if len(changes) == 0 {

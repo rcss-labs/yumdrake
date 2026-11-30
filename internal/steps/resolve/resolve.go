@@ -89,6 +89,10 @@ type Deps struct {
 	// SourceRun returns a run by id (store.GetRun). A restore run reads the plan
 	// of the run it restores through it.
 	SourceRun func(ctx context.Context, runID int64) (store.Run, error)
+	// RestoreScopes says what a run changed, service by service
+	// (engine.LoadRestoreScopes). Nil treats every service of a restore as a
+	// deploy to put back and no site as published.
+	RestoreScopes func(ctx context.Context, runID int64) (engine.RestoreScopes, error)
 	// Options are the deployment-wide AWS settings (emulator endpoint); they
 	// decide how ECR repository URIs are parsed and S3 is addressed.
 	Options awsx.Options
@@ -244,16 +248,21 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 		env.Log("error", "Frozen: "+reason)
 		m.Checks = append(m.Checks, manifest.Check{Name: "Frozen", Status: "failed", Detail: reason})
 	}
-	if run.Kind != "restore" {
+	{
 		// A freeze on an environment of an account the run changes holds it too.
-		var sel engine.Selection
-		if err := json.Unmarshal(run.Selection, &sel); err != nil {
-			return failed("could not read the run's selection", err.Error())
-		}
-		changes, err := engine.ForeignChangesOf(planJob, planInv, run.Environment, sel)
-		if err != nil {
-			env.Log("error", "Could not work out the accounts the run changes: "+err.Error())
-			return failed("could not work out the accounts the run changes", err.Error())
+		var changes []spec.ForeignChange
+		if run.Kind == "restore" {
+			changes = x.restoreForeignChanges(ctx, run, results)
+		} else {
+			var sel engine.Selection
+			if err := json.Unmarshal(run.Selection, &sel); err != nil {
+				return failed("could not read the run's selection", err.Error())
+			}
+			var err error
+			if changes, err = engine.ForeignChangesOf(planJob, planInv, run.Environment, sel); err != nil {
+				env.Log("error", "Could not work out the accounts the run changes: "+err.Error())
+				return failed("could not work out the accounts the run changes", err.Error())
+			}
 		}
 		for _, change := range changes {
 			for _, foreign := range change.Environments {

@@ -109,6 +109,7 @@ func deploySteps(r Registrar, f *fakes) {
 		{"s3-action", "copying S3 objects", "the S3 objects are copied"},
 		{"run-code", "running the build in a pretend one-off task", "the code exited with status 0"},
 		{"s3-publish", "publishing the folder to the pretend site bucket", "the site is published"},
+		{"restore-publish", "putting the previous site back in the pretend site bucket", "the previous site is back"},
 		{"cf-invalidation", "asking the pretend distribution to invalidate its paths", "the invalidation is complete"},
 	} {
 		r.Register(action.use, runner.Executor(executorFunc(f.versionless(action.use, action.doing, action.done))))

@@ -40,6 +40,9 @@ type ArtifactReader interface {
 type restoreOf struct {
 	run     int64
 	service manifest.Service
+	// scope says what the run changed in this service: the ECS service and
+	// config copies, and the published sites to put back.
+	scope engine.RestoreScope
 }
 
 // restoreHeader is what the manifest of a restore takes from the source run's.
@@ -81,17 +84,35 @@ func (x *executor) restoreTargets(ctx context.Context, run store.Run) (restoreHe
 	for _, s := range sourcePlan.Services {
 		byName[s.Name] = s
 	}
+	var scopes engine.RestoreScopes
+	if x.d.RestoreScopes != nil {
+		if scopes, err = x.d.RestoreScopes(ctx, *run.ParentRunID); err != nil {
+			return restoreHeader{}, nil, fmt.Errorf("read what run #%d changed: %w", *run.ParentRunID, err)
+		}
+	}
 	targets := make([]target, 0, len(names))
 	for _, name := range names {
 		service, ok := byName[name]
 		if !ok {
 			return restoreHeader{}, nil, fmt.Errorf("run #%d did not deploy service %q", *run.ParentRunID, name)
 		}
-		targets = append(targets, target{
+		scope := engine.RestoreScope{ECS: true} // without a record of the operations every service is restored as a deploy
+		if scopes != nil {
+			if found, changed := scopes[name]; changed {
+				scope = *found
+			} else {
+				return restoreHeader{}, nil, fmt.Errorf("run #%d did not change service %q", *run.ParentRunID, name)
+			}
+		}
+		t := target{
 			name: name, group: service.Group, version: service.PreviousVersion,
 			env:     spec.ServiceEnv{ECSService: service.ECSService, ECRRepository: service.ECRRepository},
-			restore: &restoreOf{run: *run.ParentRunID, service: service},
-		})
+			restore: &restoreOf{run: *run.ParentRunID, service: service, scope: scope},
+		}
+		if !scope.ECS { // only a site is put back: no previous version, no ECS service to look at
+			t.version, t.env = "", spec.ServiceEnv{}
+		}
+		targets = append(targets, t)
 	}
 	return restoreHeader{run: *run.ParentRunID, inventoryCommit: sourcePlan.InventoryCommit, jobCommit: sourcePlan.JobCommit}, targets, nil
 }
@@ -102,14 +123,19 @@ func (x *executor) restoreTargets(ctx context.Context, run store.Run) (restoreHe
 // restore can itself be restored.
 func (s *serviceRun) restore(ctx context.Context) {
 	source := s.t.restore.service
-	s.svc.TargetTaskDefinition = source.PreviousTaskDefinition
+	if s.t.restore.scope.ECS {
+		s.svc.TargetTaskDefinition = source.PreviousTaskDefinition
 
-	s.checkService(ctx) // the current task definition and version, and the region
-	s.checkTargetTaskDefinition(ctx, source.PreviousTaskDefinition)
-	for _, item := range source.Config {
-		s.restoreItem(ctx, item)
+		s.checkService(ctx) // the current task definition and version, and the region
+		s.checkTargetTaskDefinition(ctx, source.PreviousTaskDefinition)
+		for _, item := range source.Config {
+			s.restoreItem(ctx, item)
+		}
+		s.add(&s.dest, checkWrite, "not_verified", "cannot be proven without writing; the first write is the proof")
 	}
-	s.add(&s.dest, checkWrite, "not_verified", "cannot be proven without writing; the first write is the proof")
+	for _, site := range s.t.restore.scope.Publishes {
+		s.restorePublish(ctx, site)
+	}
 }
 
 // checkTargetTaskDefinition requires the task definition to restore to to be

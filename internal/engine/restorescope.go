@@ -1,0 +1,250 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/rcss-labs/yumdrake/internal/auth"
+	"github.com/rcss-labs/yumdrake/internal/manifest"
+	"github.com/rcss-labs/yumdrake/internal/spec"
+	"github.com/rcss-labs/yumdrake/internal/store"
+)
+
+// What a finished run changed, per service, decides what a restore of it
+// does. This file is the one place that says which operations count.
+
+// ECSOperations are the operation names of a config copy and an ECS deploy: a
+// service with one of them done is restored to its previous config files and
+// task definition.
+var ECSOperations = []string{"put-config", "update-service"}
+
+// PublishOperations are the operation names of an s3-publish (or restore-publish)
+// step: a service with one of them done has a site to put back. They are the
+// names s3publish records; its tests keep the two together.
+var PublishOperations = []string{"publish-objects", "prune-objects"}
+
+// RestorePublishUse is the internal action of a step that puts a site back.
+const RestorePublishUse = "restore-publish"
+
+// RestorePublishPrefix starts the name of each such step; the rest is the name
+// of the step of the source run it puts back.
+const RestorePublishPrefix = "restore-publish-"
+
+// RestorePublishStepName is the name of the restore step for a source step.
+func RestorePublishStepName(sourceStep string) string { return RestorePublishPrefix + sourceStep }
+
+// SourceStepName is the name of the source step a restore-publish step puts back.
+func SourceStepName(restoreStep string) (string, bool) {
+	return strings.CutPrefix(restoreStep, RestorePublishPrefix)
+}
+
+// PublishSource is a publish (or restore) step of the run being restored,
+// with the saved copy of the site it replaced.
+type PublishSource struct {
+	Step string // the name of the step in the source run
+	Use  string // "s3-publish" or "restore-publish"
+	// Bucket and Prefix are what the leg's result recorded; "" when it has no
+	// result (the leg ended before it could write one).
+	Bucket, Prefix string
+	// The stored archive of the previous state and the stored plan; empty when
+	// the leg recorded none.
+	ArchiveKey, ArchiveSHA256, PlanKey, PlanSHA256 string
+}
+
+// RestoreScope is what one service of a run changed.
+type RestoreScope struct {
+	// ECS is set when the service put config files or updated its ECS service:
+	// the restore puts the previous task definition and config files back.
+	ECS bool
+	// Publishes are the publish steps that changed the site, by step name.
+	Publishes []PublishSource
+}
+
+// RestoreScopes is the scope of every service a run changed.
+type RestoreScopes map[string]*RestoreScope
+
+// Services lists the services of the scopes, sorted.
+func (s RestoreScopes) Services() []string {
+	names := make([]string, 0, len(s))
+	for name := range s {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// savedLegRecord is the part of a publish leg's result, or of its last
+// checkpoint, a restore reads: both carry the archive under "archive".
+type savedLegRecord struct {
+	Bucket  string `json:"bucket"`
+	Prefix  string `json:"prefix"`
+	Archive *struct {
+		Key        string `json:"key"`
+		SHA256     string `json:"sha256"`
+		PlanKey    string `json:"plan_key"`
+		PlanSHA256 string `json:"plan_sha256"`
+	} `json:"archive"`
+}
+
+// LoadRestoreScopes works out, from the operations a run recorded as done,
+// what each service of it changed.
+func LoadRestoreScopes(ctx context.Context, db store.DBTX, runID int64) (RestoreScopes, error) {
+	scopes := RestoreScopes{}
+	ecs, err := store.ServicesWithDoneOperation(ctx, db, runID, ECSOperations...)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range ecs {
+		scopes[name] = &RestoreScope{ECS: true}
+	}
+	ops, err := store.DoneStepOperations(ctx, db, runID, PublishOperations...)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	for _, op := range ops {
+		if op.Use != "s3-publish" && op.Use != RestorePublishUse {
+			continue
+		}
+		if key := op.Service + "\x00" + op.Step; seen[key] {
+			continue
+		} else {
+			seen[key] = true
+		}
+		source := PublishSource{Step: op.Step, Use: op.Use}
+		for _, raw := range [][]byte{op.Result, op.Resume} { // the result when the leg finished, else its checkpoint
+			var record savedLegRecord
+			if len(raw) == 0 || json.Unmarshal(raw, &record) != nil || record.Archive == nil {
+				continue
+			}
+			source.Bucket, source.Prefix = record.Bucket, record.Prefix
+			source.ArchiveKey, source.ArchiveSHA256 = record.Archive.Key, record.Archive.SHA256
+			source.PlanKey, source.PlanSHA256 = record.Archive.PlanKey, record.Archive.PlanSHA256
+			break
+		}
+		if scopes[op.Service] == nil {
+			scopes[op.Service] = &RestoreScope{}
+		}
+		scopes[op.Service].Publishes = append(scopes[op.Service].Publishes, source)
+	}
+	return scopes, nil
+}
+
+// RestorePublishRef is one site a restore puts back: the service, the step of
+// the run being restored and the AWS account it lives in.
+type RestorePublishRef struct{ Service, SourceStep, Account string }
+
+// RestoreForeignChanges works out the foreign change accounts of a restore:
+// the accounts other than the environment's own that its publish restores
+// write to, with the environments of each the job may run in (E(A)).
+func RestoreForeignChanges(job spec.Job, inv spec.Inventory, environment spec.Environment, refs []RestorePublishRef) []spec.ForeignChange {
+	found := map[string]map[string]bool{}
+	for _, ref := range refs {
+		if ref.Account == "" || ref.Account == environment.AWSAccount {
+			continue
+		}
+		if found[ref.Account] == nil {
+			found[ref.Account] = map[string]bool{}
+		}
+		found[ref.Account][RestorePublishStepName(ref.SourceStep)] = true
+	}
+	accounts := make([]string, 0, len(found))
+	for account := range found {
+		accounts = append(accounts, account)
+	}
+	sort.Strings(accounts)
+	changes := make([]spec.ForeignChange, 0, len(accounts))
+	for _, account := range accounts {
+		steps := make([]string, 0, len(found[account]))
+		for name := range found[account] {
+			steps = append(steps, name)
+		}
+		sort.Strings(steps)
+		changes = append(changes, spec.ForeignChange{Account: account, Steps: steps, Environments: spec.EnvironmentsOfAccount(job, inv, account)})
+	}
+	return changes
+}
+
+// sourcePlanOf finds the plan of a step of a service in the manifest of the run being restored.
+func sourcePlanOf(source manifest.Manifest, service, step string) (manifest.StepPlan, bool) {
+	for _, s := range source.Services {
+		if s.Name != service {
+			continue
+		}
+		for _, plan := range s.Steps {
+			if plan.Name == step {
+				return plan, true
+			}
+		}
+	}
+	return manifest.StepPlan{}, false
+}
+
+// restoreForeignOf works out the foreign change accounts of an existing
+// restore run from what it pinned: the restore-publish steps and legs it has,
+// and the plan of the run it restores, which says each destination account.
+func restoreForeignOf(ctx context.Context, db store.DBTX, run store.Run, job spec.Job, inv spec.Inventory) ([]spec.ForeignChange, error) {
+	if run.ParentRunID == nil {
+		return nil, &pinnedDataError{errors.New("the restore run does not say which run it restores")}
+	}
+	environment, ok := inv.Environment(run.Environment)
+	if !ok {
+		return nil, &pinnedDataError{fmt.Errorf("environment %q is not in the inventory", run.Environment)}
+	}
+	source, err := store.GetRun(ctx, db, *run.ParentRunID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, &pinnedDataError{err}
+		}
+		return nil, err
+	}
+	var sourcePlan manifest.Manifest
+	if len(source.Manifest) > 0 {
+		if err := json.Unmarshal(source.Manifest, &sourcePlan); err != nil {
+			return nil, &pinnedDataError{fmt.Errorf("decode the plan of run #%d: %w", source.ID, err)}
+		}
+	}
+	steps, err := store.StepsOfRun(ctx, db, run.ID)
+	if err != nil {
+		return nil, err
+	}
+	legs, err := store.LegsOfRun(ctx, db, run.ID)
+	if err != nil {
+		return nil, err
+	}
+	stepByID := map[int64]store.RunStep{}
+	for _, step := range steps {
+		stepByID[step.ID] = step
+	}
+	var refs []RestorePublishRef
+	for _, leg := range legs {
+		if leg.Kind != "step" || leg.StepID == nil {
+			continue
+		}
+		step := stepByID[*leg.StepID]
+		sourceStep, isRestore := SourceStepName(step.Name)
+		if step.Use != RestorePublishUse || !isRestore {
+			continue
+		}
+		plan, found := sourcePlanOf(sourcePlan, leg.Service, sourceStep)
+		if !found {
+			return nil, &pinnedDataError{fmt.Errorf("run #%d has no plan for step %q of service %q", source.ID, sourceStep, leg.Service)}
+		}
+		refs = append(refs, RestorePublishRef{Service: leg.Service, SourceStep: sourceStep, Account: plan.ToAccount})
+	}
+	return RestoreForeignChanges(job, inv, environment, refs), nil
+}
+
+// runAction is the permission that starts and re-checks a run of its kind: a
+// restore needs restore, a deploy run. It is also the permission needed in
+// every environment of a foreign account the run changes.
+func runAction(run store.Run) auth.Action {
+	if run.Kind == "restore" {
+		return auth.Restore
+	}
+	return auth.Run
+}

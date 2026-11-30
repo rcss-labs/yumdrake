@@ -66,7 +66,7 @@ func (e *Engine) create(ctx context.Context, p auth.Principal, jobSourceID int64
 	if err != nil {
 		return store.Run{}, fmt.Errorf("create run: %w: %w", ErrNotRunnable, err)
 	}
-	if err := checkForeignRun(p, source.FolderID, foreign); err != nil {
+	if err := checkForeignRun(p, auth.Run, source.FolderID, foreign); err != nil {
 		return store.Run{}, fmt.Errorf("create run: %w", err)
 	}
 	if err := e.checkAccountsConnected(ctx, environment, built.Legs, inventory, built.Accounts); err != nil {
@@ -239,14 +239,11 @@ func (e *Engine) Start(ctx context.Context, p auth.Principal, runID int64) error
 			return fmt.Errorf("start run %d: %w", runID, err)
 		}
 		// A restore goes through the restore permission, a deploy through run.
-		needed := auth.Run
-		if run.Kind == "restore" {
-			needed = auth.Restore
-		}
+		needed := runAction(run)
 		if !p.Can(needed, targetOf(run)) {
 			return fmt.Errorf("start run %d: %w", runID, ErrForbidden)
 		}
-		// A deploy that changes another account also needs run in every environment of it.
+		// A run that changes another account also needs the same permission in every environment of it.
 		foreign, pinnedJob, err := RunForeignChanges(ctx, tx, run)
 		if err != nil {
 			var unreadable *pinnedDataError
@@ -255,7 +252,7 @@ func (e *Engine) Start(ctx context.Context, p auth.Principal, runID int64) error
 			}
 			return fmt.Errorf("start run %d: %w", runID, err)
 		}
-		if err := checkForeignRun(p, run.FolderID, foreign); err != nil {
+		if err := checkForeignRun(p, needed, run.FolderID, foreign); err != nil {
 			return fmt.Errorf("start run %d: %w", runID, err)
 		}
 		// Approval rules compare the approver with whoever started the run, so the starter must be the

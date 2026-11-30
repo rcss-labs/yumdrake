@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -99,14 +100,14 @@ func stepClaim(use, version string) queue.Claimed {
 func TestRegisterCoversEveryKind(t *testing.T) {
 	executors := registered(t, Options{})
 	// Every action a job may use has a fake, so a job of any of them runs with the fake runner.
-	for _, kind := range append([]string{"resolve", "revalidate"}, spec.Actions...) {
+	for _, kind := range append([]string{"resolve", "revalidate"}, append(slices.Clone(spec.Actions), spec.InternalActions...)...) {
 		if executors[kind] == nil {
 			t.Errorf("no executor registered for %q", kind)
 		}
 	}
 }
 
-var versionlessKinds = []string{"ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "run-code", "s3-publish", "cf-invalidation"}
+var versionlessKinds = []string{"ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "run-code", "s3-publish", "restore-publish", "cf-invalidation"}
 
 // versionlessClaim is a step leg of a group that deploys no version: the
 // outcome words come from the service name.

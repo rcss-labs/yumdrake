@@ -331,10 +331,3 @@ func TestARunWithoutAForeignAccountKeepsItsOldBehaviour(t *testing.T) {
 		t.Errorf("RunForeignChanges = %+v, %v; want none", changes, err)
 	}
 }
-
-func TestARestoreRunHasNoForeignAccounts(t *testing.T) {
-	changes, _, err := RunForeignChanges(context.Background(), nil, store.Run{Kind: "restore"})
-	if err != nil || len(changes) != 0 {
-		t.Errorf("RunForeignChanges of a restore = %+v, %v; want none", changes, err)
-	}
-}

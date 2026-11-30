@@ -8,6 +8,7 @@ package sitediff
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -140,6 +141,17 @@ func Left(items []Item) []manifest.LeftAlone {
 		}
 	}
 	return out
+}
+
+var plainMD5 = regexp.MustCompile(`^"?[0-9a-f]{32}"?$`)
+
+// PlainMD5 returns the MD5 an ETag stands for when it is the MD5 of the whole
+// object (not a multipart or encrypted one), without its quotes.
+func PlainMD5(etag string) (string, bool) {
+	if !plainMD5.MatchString(etag) {
+		return "", false
+	}
+	return strings.Trim(etag, `"`), true
 }
 
 // Nothing words why there is nothing to restore, for counts that have no put-back or removal.

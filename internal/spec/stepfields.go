@@ -396,7 +396,7 @@ func (s Step) WrittenS3Locations() []string {
 		case "delete":
 			return []string{s.Target}
 		}
-	case "s3-publish":
+	case "s3-publish", "restore-publish":
 		return []string{s.To}
 	}
 	return nil
