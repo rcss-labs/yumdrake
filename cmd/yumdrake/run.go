@@ -266,6 +266,14 @@ func (s *session) printPlan(p *planned) int {
 		s.textf("  %s (%s): %s\n", svc.Name, orDash(svc.Group), describeChange(svc))
 		for _, step := range svc.Steps {
 			s.textf("    step %s: %s\n", step.Name, describeStep(step))
+			if step.Restore != nil {
+				for _, left := range step.Restore.Left {
+					s.textf("    WARNING: %s is not restored: %s\n", left.Key, left.Reason)
+				}
+				if more := step.Restore.LeftAlone - len(step.Restore.Left); more > 0 {
+					s.textf("    WARNING: %d more files are not restored\n", more)
+				}
+			}
 		}
 		for _, c := range svc.Config {
 			s.textf("    %s: %s%s\n", c.Name, orDash(c.Change), describeKeys(c.Keys))
@@ -366,6 +374,12 @@ func describeStep(step stepmf.StepPlan) string {
 			text += "; files not in the new tree are removed"
 		}
 		return text + "; the files to change are known after the build, when the step runs; the files it replaces or removes are saved first"
+	case "restore-publish":
+		if step.Restore == nil {
+			return fmt.Sprintf("put the previous site at %s back", step.To)
+		}
+		text := fmt.Sprintf("put the site at %s back as run #%d found it (written with account %s)", step.To, step.Restore.SourceRun, orDash(step.ToAccount))
+		return text + fmt.Sprintf(": %d files put back, %d removed, %d left alone because they changed since; the files it replaces or removes are saved first", step.Restore.PutBack, step.Restore.Remove, step.Restore.LeftAlone)
 	case "cf-invalidation":
 		return fmt.Sprintf("invalidate %s on %s", strings.Join(step.Paths, ", "), step.Distribution)
 	case "verify":

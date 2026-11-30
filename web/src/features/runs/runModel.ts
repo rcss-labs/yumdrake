@@ -5,9 +5,11 @@ import type { StatusKey } from '../../ui'
 
 const stepLegs = (run: RunDetail): RunLeg[] => run.legs.filter((leg) => leg.kind === 'step' && leg.service !== '')
 
-// Only these actions leave something a restore can put back (config files, a task definition). A restart, a
-// check, a shutdown or a resume does not; the inverse of a shutdown is a job that resumes.
-const restorableUses = ['copy-config', 'ecs-deploy']
+// Only these actions leave something a restore can put back (config files, a task definition, a published
+// site). A restart, a check, a shutdown or a resume does not; the inverse of a shutdown is a job that resumes.
+// The server decides the same way from the operations the legs recorded (engine.LoadRestoreScopes).
+const restorableUses = ['copy-config', 'ecs-deploy', 's3-publish', 'restore-publish']
+const siteUses = ['s3-publish', 'restore-publish']
 
 export interface ServiceProgress {
   service: string
@@ -16,7 +18,7 @@ export interface ServiceProgress {
   status: LegState
   /** Every step of the service succeeded. */
   updated: boolean
-  /** A copy-config or ecs-deploy leg of the service succeeded, so a restore has something to undo. */
+  /** A copy-config, ecs-deploy or s3-publish leg of the service succeeded, so a restore has something to undo. */
   changed: boolean
 }
 
@@ -58,6 +60,12 @@ export function changedServices(run: RunDetail): string[] {
   return serviceProgress(run)
     .filter((service) => service.changed)
     .map((service) => service.service)
+}
+
+/** Whether a restore of the run puts a published site back (some changed service ran an s3-publish step). */
+export function restoresSite(run: RunDetail): boolean {
+  const siteSteps = new Set(run.steps.filter((step) => siteUses.includes(step.use)).map((step) => step.name))
+  return stepLegs(run).some((leg) => leg.state === 'succeeded' && siteSteps.has(leg.step))
 }
 
 /** The selection to plan again: the one the run was made with, or one rebuilt from its step legs (group, version, per-service versions). */

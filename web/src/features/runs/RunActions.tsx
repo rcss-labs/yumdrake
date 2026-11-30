@@ -18,7 +18,7 @@ import {
 import { failedChecks } from './planModel'
 import { useApprovals, useRunPlan } from './queries'
 import { restoreDialogCopy } from './restoreCopy'
-import { changedServices, selectionToRepeat, serviceProgress } from './runModel'
+import { changedServices, restoresSite, selectionToRepeat, serviceProgress } from './runModel'
 
 type Confirming = 'start' | 'cancel' | 'discard' | 'reject' | 'restore'
 
@@ -208,7 +208,7 @@ export function RunActions({ run, reload }: RunActionsProps) {
       />
       <ConfirmDialog
         open={confirming === 'restore'}
-        {...restoreDialogCopy(changed, run.approval_required)}
+        {...restoreDialogCopy(changed, run.approval_required, restoresSite(run))}
         danger
         onConfirm={() => confirmThen(() => restore.mutateAsync({ start: true }), true)}
         onCancel={() => setConfirming(null)}

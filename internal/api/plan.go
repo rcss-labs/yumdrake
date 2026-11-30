@@ -143,7 +143,7 @@ func planOf(m manifest.Manifest) planView {
 			TargetTaskDefinition: s.TargetTaskDefinition,
 			Config:               make([]planConfigView, 0, len(s.Config)),
 			DesiredCount:         s.DesiredCount, RunningCount: s.RunningCount, Scaling: scalingView(s.Scaling),
-			Steps: s.Steps,
+			Steps: manifest.RedactedSteps(s.Steps),
 		}
 		if s.SavedState != nil {
 			sv.SavedState = &planSavedStateView{Count: s.SavedState.Count, RunID: s.SavedState.RunID, Scaling: scalingView(s.SavedState.Scaling)}

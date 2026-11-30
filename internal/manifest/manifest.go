@@ -358,15 +358,22 @@ func (m Manifest) Redacted() Manifest {
 			s.Config[j].ArtifactKey = ""
 			s.Config[j].PreviousArtifactKey = ""
 		}
-		s.Steps = append([]StepPlan(nil), s.Steps...)
-		for j := range s.Steps {
-			if s.Steps[j].Restore != nil {
-				kept := *s.Steps[j].Restore
-				kept.ArchiveKey, kept.PlanKey = "", ""
-				s.Steps[j].Restore = &kept
-			}
-		}
+		s.Steps = RedactedSteps(s.Steps)
 		out.Services[i] = s
+	}
+	return out
+}
+
+// RedactedSteps is a copy of the steps without the stored copies a restore
+// step names (keys and checksums of the archive and the saved plan).
+func RedactedSteps(steps []StepPlan) []StepPlan {
+	out := append([]StepPlan(nil), steps...)
+	for i := range out {
+		if out[i].Restore != nil {
+			kept := *out[i].Restore
+			kept.ArchiveKey, kept.ArchiveSHA256, kept.PlanKey, kept.PlanSHA256 = "", "", "", ""
+			out[i].Restore = &kept
+		}
 	}
 	return out
 }

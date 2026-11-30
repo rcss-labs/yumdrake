@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 
+	"github.com/rcss-labs/yumdrake/internal/engine"
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/runner/runnertest"
@@ -109,6 +111,16 @@ func aSite(t *testing.T) (*fixture, restoreOf) {
 	f.world.put(dstAccount, siteBucket+"/livex/other", []byte("not ours"))
 	f.folder(map[string]string{"a.html": "A1", "c.js": "C1"})
 	return f, f.publishFor(t)
+}
+
+// The engine decides which services a restore can put back from these names.
+func TestTheOperationNamesAreTheOnesTheEngineLooksFor(t *testing.T) {
+	if got := []string{opUpload, opPrune}; !slices.Equal(got, engine.PublishOperations) {
+		t.Errorf("operations = %v, the engine looks for %v", got, engine.PublishOperations)
+	}
+	if engine.RestorePublishUse != "restore-publish" {
+		t.Errorf("the engine names the restore action %q", engine.RestorePublishUse)
+	}
 }
 
 func TestARestoreReversesAPublishExactly(t *testing.T) {

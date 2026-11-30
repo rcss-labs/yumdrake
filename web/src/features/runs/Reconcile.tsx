@@ -36,6 +36,8 @@ export function intendedOperation(leg: RunLeg, use: string): string {
       return `Run the build code for ${leg.service} in a one-off task`
     case 's3-publish':
       return `Publish the built site for ${leg.service} to its bucket`
+    case 'restore-publish':
+      return `Put the previous site of ${leg.service} back in its bucket`
     case 'cf-invalidation':
       return `Invalidate the CloudFront cache for ${leg.service}`
     default:

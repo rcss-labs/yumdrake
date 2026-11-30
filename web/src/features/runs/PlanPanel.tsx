@@ -163,9 +163,9 @@ function StepList({ steps }: { steps: PlanStep[] }) {
   );
 }
 
-/** A service no step deploys a version to: its plan has no version and is not a restore. */
+/** A service no step deploys a version to: its plan has no version and puts no task definition back (a site restore). */
 function isVersionless(service: PlanService, restore: boolean) {
-  return !restore && service.version === "";
+  return service.version === "" && (!restore || !service.target_task_definition);
 }
 
 function columnsFor(

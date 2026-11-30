@@ -206,6 +206,25 @@ export function describeStep(step: PlanStep): StepDescription {
         unreadable,
       };
     }
+    case "restore-publish": {
+      const restore = step.restore;
+      const left = restore?.left ?? [];
+      const details = left.slice(0, 10).map((file) => `Left alone: ${file.key}: ${file.reason}`);
+      if (restore && restore.left_alone > Math.min(left.length, 10)) {
+        details.push(`and ${restore.left_alone - Math.min(left.length, 10)} more files are left alone`);
+      }
+      details.push("The files it replaces or removes are saved first, so this restore can be restored too.");
+      details.push("The live files are compared again when the step runs; a file that changed since stays as it is.");
+      return {
+        ...base,
+        headline: `Put the site at ${step.to ?? ""} back as run #${restore?.source_run ?? ""} found it${withAccount(step.to_account, "written")}`,
+        emphasis: restore
+          ? `${restore.put_back} files put back, ${restore.remove} removed, ${restore.left_alone} left alone`
+          : undefined,
+        details,
+        unreadable,
+      };
+    }
     case "cf-invalidation":
       return {
         ...base,

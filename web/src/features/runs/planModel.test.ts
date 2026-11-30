@@ -228,6 +228,31 @@ describe("describeStep", () => {
     expect(describeStep(step({ use: "s3-publish", from: "dist", to: "s3://b/live/" })).headline).toContain("removes files not in the new tree: no");
   });
 
+  it("words a restore of a site with what goes back, what is removed and what is left alone", () => {
+    const words = describeStep(
+      step({
+        use: "restore-publish",
+        to: "s3://site-bucket/live/",
+        to_account: "666677778888",
+        restore: {
+          source_run: 7,
+          source_step: "publish",
+          bucket: "site-bucket",
+          prefix: "live/",
+          put_back: 4,
+          remove: 2,
+          left_alone: 12,
+          left: Array.from({ length: 12 }, (_, i) => ({ key: `f${i}.html`, reason: "changed since run #7" })),
+        },
+      }),
+    );
+    expect(words.headline).toBe("Put the site at s3://site-bucket/live/ back as run #7 found it (written with account 666677778888)");
+    expect(words.emphasis).toBe("4 files put back, 2 removed, 12 left alone");
+    expect(words.details).toContain("Left alone: f0.html: changed since run #7");
+    expect(words.details).toContain("and 2 more files are left alone");
+    expect(words.details).toContain("The files it replaces or removes are saved first, so this restore can be restored too.");
+  });
+
   it("words an invalidation with the account inside the distribution ARN, and a verify with a url", () => {
     expect(
       describeStep(step({ use: "cf-invalidation", distribution: "arn:aws:cloudfront::999999999999:distribution/E1", paths: ["/*"] })).headline,

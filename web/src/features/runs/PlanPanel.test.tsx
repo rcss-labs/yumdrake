@@ -248,6 +248,55 @@ describe("PlanPanel", () => {
     );
   });
 
+  it("shows a restored site in plain words: what goes back, what is removed, what is left alone and why", async () => {
+    const plan = mockState().plans[runIds.restoreSucceeded]!;
+    plan.services = [
+      {
+        ...plan.services[0]!,
+        name: "marketing",
+        ecs_service: "",
+        previous_task_definition: "",
+        previous_version: "",
+        target_task_definition: "",
+        version: "",
+        config: [],
+        steps: [
+          {
+            name: "restore-publish-publish",
+            use: "restore-publish",
+            to: "s3://site-bucket/live/",
+            to_account: "666677778888",
+            restore: {
+              source_run: 7,
+              source_step: "publish",
+              bucket: "site-bucket",
+              prefix: "live/",
+              put_back: 3,
+              remove: 1,
+              left_alone: 1,
+              left: [{ key: "a.html", reason: "changed since run #7" }],
+            },
+          },
+        ],
+      },
+    ];
+    await renderPlan(runIds.restoreSucceeded);
+    const row = rowOf("marketing");
+    expect(
+      within(row).getByText(
+        /Put the site at s3:\/\/site-bucket\/live\/ back as run #7 found it \(written with account 666677778888\)/,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(row).getByText("3 files put back, 1 removed, 1 left alone"),
+    ).toBeInTheDocument();
+    expect(
+      within(row).getByText("Left alone: a.html: changed since run #7"),
+    ).toBeInTheDocument();
+    // A site has no version to restore to.
+    expect(within(row).getAllByRole("cell")[2]).toHaveTextContent("–");
+  });
+
   it('labels a deploy "From" and "To"', async () => {
     await renderPlan(runIds.planned);
     expect(

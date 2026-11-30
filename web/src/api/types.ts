@@ -1127,6 +1127,22 @@ export interface PlanStep {
   source?: PlanSource;
   matched?: { count: number; total_size: number };
   unreadable?: boolean;
+  /** Only for a restore-publish step: the site it puts back. */
+  restore?: PlanRestore;
+}
+
+/** What a restore of a published site does (manifest.RestorePublish, without the stored copies). */
+export interface PlanRestore {
+  source_run: number;
+  source_step: string;
+  bucket: string;
+  prefix: string;
+  /** What the plan saw of the live prefix; the step looks again when it runs. */
+  put_back: number;
+  remove: number;
+  already_back?: number;
+  left_alone: number;
+  left?: { key: string; reason: string }[];
 }
 
 export interface PlanService {

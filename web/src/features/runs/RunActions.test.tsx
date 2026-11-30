@@ -83,6 +83,37 @@ describe('Restore after the actions that deploy no version', () => {
     expect(screen.queryByRole('button', { name: 'Restore' })).not.toBeInTheDocument()
   })
 
+  it('is offered for a run whose only changing step is a publish, and says the site is put back file by file', async () => {
+    const run = moveStoredRun(runIds.succeeded, 'succeeded')
+    run.steps.forEach((step) => {
+      step.use = 's3-publish'
+    })
+    renderRun(runIds.succeeded, adminMe)
+    await userEvent.click(await screen.findByRole('button', { name: 'Restore' }))
+    expect(await screen.findByRole('dialog')).toHaveTextContent('A published site is put back file by file; a file that changed since the run is left alone.')
+  })
+
+  it('is hidden when the run only copied S3 objects, ran code or invalidated a cache', async () => {
+    const run = moveStoredRun(runIds.succeeded, 'succeeded')
+    const uses = ['s3-action', 'run-code', 'cf-invalidation']
+    run.steps.forEach((step, index) => {
+      step.use = uses[index % uses.length]!
+    })
+    renderRun(runIds.succeeded, adminMe)
+    await screen.findByTestId('run-lead')
+    await waitFor(() => expect(requests.some((request) => request.path.endsWith('/plan'))).toBe(true))
+    expect(screen.queryByRole('button', { name: 'Restore' })).not.toBeInTheDocument()
+  })
+
+  it('is offered on a restore run that put a site back, so the restore can be restored', async () => {
+    const run = moveStoredRun(runIds.succeeded, 'succeeded', { kind: 'restore' })
+    run.steps.forEach((step) => {
+      step.use = 'restore-publish'
+    })
+    renderRun(runIds.succeeded, adminMe)
+    expect(await actionNames()).toEqual(['Restore'])
+  })
+
   it('is still shown beside such a step when a deploy step succeeded', async () => {
     const run = moveStoredRun(runIds.succeeded, 'succeeded')
     run.steps.push({ ...run.steps[0]!, id: 9999, name: 'check', use: 'verify', position: 9 })
