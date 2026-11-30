@@ -245,8 +245,7 @@ func failed(short, detail string) queue.Outcome {
 // targetsOf lists the selected services, sorted by name, with the version
 // each gets (the service's override, else its group's) and its entry for the
 // environment in the inventory snapshot. A service of a group that needs no
-// version (see spec.Job.GroupNeedsVersion) may have none; if the same service
-// also sits in a group that deploys a version, it keeps that version.
+// version (see spec.Job.GroupNeedsVersion) may have none.
 func targetsOf(rawSelection []byte, job spec.Job, inv spec.Inventory, environment string) ([]target, error) {
 	var selection engine.Selection
 	if err := json.Unmarshal(rawSelection, &selection); err != nil {
@@ -271,11 +270,7 @@ func targetsOf(rawSelection []byte, job spec.Job, inv spec.Inventory, environmen
 				return nil, fmt.Errorf("service %q has no version", name)
 			}
 			if prior, dup := chosen[name]; dup {
-				switch {
-				case prior.versionless && !versionless:
-					prior.version, prior.versionless, prior.group = version, false, group
-					chosen[name] = prior
-				case !prior.versionless && !versionless && prior.version != version:
+				if prior.version != version {
 					return nil, fmt.Errorf("service %q is selected in groups %q and %q with different versions", name, prior.group, group)
 				}
 				continue

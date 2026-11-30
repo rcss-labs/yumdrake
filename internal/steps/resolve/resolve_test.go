@@ -1153,21 +1153,6 @@ func TestVersionlessServiceResolvesWithoutImageOrConfig(t *testing.T) {
 	}
 }
 
-func TestSameServiceInDeployAndVersionlessGroupKeepsItsVersion(t *testing.T) {
-	h := newHarness()
-	sel := engine.Selection{
-		"all": {Version: "1.4.2", Services: map[string]string{"web": ""}},
-		"ops": {Services: map[string]string{"web": ""}},
-	}
-	out, m := h.run(t, withJob(t, claimed(t, "prod", sel)))
-	if out.State != "succeeded" {
-		t.Fatalf("State = %q (%s: %s)", out.State, out.FailureShort, out.FailureDetail)
-	}
-	if web := serviceOf(t, m, "web"); web.Version != "1.4.2" || web.ImageDigest != webDigest {
-		t.Errorf("web = %+v, want the deployed version", web)
-	}
-}
-
 // The identity of a plan that deploys a version must not change when
 // version-less groups exist: it is pinned to the value the code produced before.
 func TestVersionfulIdentityIsPinned(t *testing.T) {

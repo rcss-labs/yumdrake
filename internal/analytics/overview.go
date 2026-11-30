@@ -201,7 +201,7 @@ func loadDays(ctx context.Context, db store.DBTX, out *Overview, label string, f
 	return rows.Err()
 }
 
-// loadTopFailing groups the failed ecs-deploy and copy-config legs of the
+// loadTopFailing groups the failed step legs of the
 // period by service. The common reason is the most frequent non-empty short
 // failure of the service, the alphabetically first on a tie.
 func loadTopFailing(ctx context.Context, db store.DBTX, out *Overview, label string, from, now time.Time) error {
@@ -209,7 +209,7 @@ func loadTopFailing(ctx context.Context, db store.DBTX, out *Overview, label str
 		f AS (
 			SELECT l.service, l.failure_short
 			FROM c JOIN legs l ON l.run_id = c.id JOIN run_steps s ON s.id = l.step_id
-			WHERE c.ts >= $2 AND c.ts <= $3 AND l.state = 'failed' AND s.use IN ('ecs-deploy', 'copy-config')),
+			WHERE c.ts >= $2 AND c.ts <= $3 AND l.state = 'failed' AND s.use IN ('ecs-deploy', 'copy-config', 'ecs-restart', 'verify', 'ecs-shutdown', 'ecs-resume')),
 		totals AS (SELECT service, count(*) AS failures FROM f GROUP BY service),
 		reasons AS (
 			SELECT DISTINCT ON (service) service, failure_short

@@ -318,6 +318,19 @@ func TestTopFailingWithCommonReason(t *testing.T) {
 	}
 }
 
+func TestTopFailingCountsEveryStepAction(t *testing.T) {
+	f := newFixture(t, prodAndStaging...)
+	f.finished("failed", day(15, 1, 0), time.Minute, func(s *seed) {
+		for _, use := range []string{"ecs-restart", "verify", "ecs-shutdown", "ecs-resume"} {
+			s.legs = append(s.legs, seedLeg{use, "ops", "not stable", "failed"})
+		}
+	})
+	got := f.load("", 7).TopFailing
+	if want := []ServiceFailures{{"ops", 4, "not stable"}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("TopFailing = %+v, want %+v", got, want)
+	}
+}
+
 func TestAttentionExcludesFailuresFixedByALaterRun(t *testing.T) {
 	f := newFixture(t, prodAndStaging...)
 	// deploy-api in prod-eu failed, then a later run succeeded: not shown.

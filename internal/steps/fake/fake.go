@@ -77,7 +77,7 @@ type Registrar interface {
 	Register(kind string, e runner.Executor)
 }
 
-// Register adds the fakes for resolve, revalidate, copy-config and ecs-deploy.
+// Register adds the fakes for resolve, revalidate and every step action.
 func Register(r Registrar, opts Options) {
 	f := newFakes(opts)
 	r.Register("resolve", runner.Executor(executorFunc(f.resolve)))
@@ -85,8 +85,8 @@ func Register(r Registrar, opts Options) {
 	deploySteps(r, f)
 }
 
-// RegisterDeploySteps adds only the fakes for copy-config and ecs-deploy, so
-// the real resolve and revalidate stay in place.
+// RegisterDeploySteps adds only the fakes for the step actions, so the real
+// resolve and revalidate stay in place.
 func RegisterDeploySteps(r Registrar, opts Options) {
 	deploySteps(r, newFakes(opts))
 }
@@ -101,6 +101,45 @@ func newFakes(opts Options) *fakes {
 func deploySteps(r Registrar, f *fakes) {
 	r.Register("copy-config", runner.Executor(executorFunc(f.copyConfig)))
 	r.Register("ecs-deploy", runner.Executor(executorFunc(f.ecsDeploy)))
+	for _, action := range []struct{ use, doing, done string }{
+		{"ecs-restart", "forcing a new deployment of the same task definition", "service is stable after the restart"},
+		{"verify", "checking the health of the service", "service has been healthy for the whole window"},
+		{"ecs-shutdown", "recording the task count and scaling the service to zero", "service is shut down"},
+		{"ecs-resume", "putting the recorded task count back", "service is running again"},
+	} {
+		r.Register(action.use, runner.Executor(executorFunc(f.versionless(action.use, action.doing, action.done))))
+	}
+}
+
+// selector is the word that picks a fake step's outcome (fail, unknown, slow):
+// the leg's version when it has one, otherwise the service name, because the
+// actions that need no version have none.
+func selector(task queue.Claimed) string {
+	if task.Leg.Version != "" {
+		return task.Leg.Version
+	}
+	return task.Leg.Service
+}
+
+// versionless is the fake of an action that needs no version.
+func (f *fakes) versionless(use, doing, done string) func(context.Context, runner.Env, queue.Claimed) queue.Outcome {
+	return func(ctx context.Context, env runner.Env, task queue.Claimed) queue.Outcome {
+		word := selector(task)
+		if strings.Contains(word, "fail") {
+			env.Log("info", fmt.Sprintf("%s: %s", use, task.Leg.Service))
+			if !pause(ctx, f.opts.StepTime) {
+				return stopped(env, ctx)
+			}
+			env.Log("error", "the service did not reach the state this step waits for")
+			return queue.Outcome{State: "failed", FailureShort: "service did not reach the expected state", FailureDetail: "the fake service was told to fail"}
+		}
+		if strings.Contains(word, "unknown") {
+			env.Log("info", fmt.Sprintf("%s: %s", use, task.Leg.Service))
+			env.Log("warn", "lost contact with the cluster; the outcome is not known")
+			return queue.Outcome{State: "unknown", FailureShort: "outcome unknown", FailureDetail: "lost contact with the cluster"}
+		}
+		return f.change(ctx, env, task, use, doing, done)
+	}
 }
 
 type executorFunc func(ctx context.Context, env runner.Env, task queue.Claimed) queue.Outcome
@@ -167,7 +206,7 @@ func (f *fakes) resolve(ctx context.Context, env runner.Env, task queue.Claimed)
 			// A previous task definition gives the service page a restore source.
 			services = append(services, manifest.Service{Name: s, Group: g, Version: version, Config: []manifest.ConfigItem{},
 				PreviousTaskDefinition: fmt.Sprintf("arn:aws:ecs:fake:000000000000:task-definition/%s:1", s)})
-			env.Log("info", fmt.Sprintf("selected %s %s in group %s", s, version, g))
+			env.Log("info", strings.TrimSpace(fmt.Sprintf("selected %s %s", s, version))+" in group "+g)
 		}
 	}
 	if !pause(ctx, f.opts.StepTime) {
@@ -227,7 +266,7 @@ func (f *fakes) ecsDeploy(ctx context.Context, env runner.Env, task queue.Claime
 func (f *fakes) change(ctx context.Context, env runner.Env, task queue.Claimed, use, doing, done string) queue.Outcome {
 	key := fmt.Sprintf("%s/%s/%s", use, task.Leg.Service, task.Leg.Version)
 	duration := f.opts.StepTime
-	if strings.Contains(task.Leg.Version, "slow") {
+	if strings.Contains(selector(task), "slow") {
 		duration = f.opts.SlowFor
 	}
 	env.Log("info", fmt.Sprintf("%s: %s %s", use, task.Leg.Service, task.Leg.Version))

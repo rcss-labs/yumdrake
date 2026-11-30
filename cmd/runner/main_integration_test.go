@@ -245,7 +245,7 @@ func TestFakeModeKeepsFakeDeploySteps(t *testing.T) {
 		t.Fatalf("registerExecutors: %v", err)
 	}
 	executors := r.Executors()
-	for _, kind := range []string{"copy-config", "ecs-deploy"} {
+	for _, kind := range []string{"copy-config", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume"} {
 		if !isFakeExecutor(executors[kind]) {
 			t.Errorf("kind %q should be the fake in dev fake mode", kind)
 		}
