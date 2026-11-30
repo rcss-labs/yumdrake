@@ -250,7 +250,7 @@ describe('the Run tab', () => {
 
   it('shows the freeze banner for a frozen environment', async () => {
     renderRunTab(1, '&env=prod-01')
-    expect(await screen.findByText(/Deployments to prod are frozen until .*: Quarter-end change freeze/)).toBeInTheDocument()
+    expect(await screen.findByText(/Deployments to prod-01 are frozen until .*: Quarter-end change freeze/)).toBeInTheDocument()
   })
 
   it('shows a loading state while the versions load', async () => {

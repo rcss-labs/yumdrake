@@ -114,7 +114,7 @@ const routes: Route[] = [
   { method: 'POST', path: '/api/v1/runs/103/approve', body: { manifest_id: fakeHash(103) }, allowed: grantee('approve'), success: 200 },
   { method: 'POST', path: '/api/v1/runs/103/reject', body: {}, allowed: grantee('approve'), success: 200 },
   { method: 'GET', path: '/api/v1/freezes', allowed: 'anyone', success: 200 },
-  { method: 'POST', path: '/api/v1/admin/freezes', body: { label: 'dev', reason: 'Demo day', expires_at: '2026-11-29T00:00:00Z' }, allowed: accessManagerMe, success: 201 },
+  { method: 'POST', path: '/api/v1/admin/freezes', body: { environment: 'hetzner-01', jobs: [], reason: 'Demo day', expires_at: '2026-11-29T00:00:00Z' }, allowed: accessManagerMe, success: 201 },
   { method: 'DELETE', path: '/api/v1/admin/freezes/1', allowed: accessManagerMe, success: 204 },
   { method: 'GET', path: '/api/v1/admin/slack', allowed: connectionsManagerMe, success: 200 },
   { method: 'PUT', path: '/api/v1/admin/slack', body: { token: 'xoxb-example' }, allowed: connectionsManagerMe, success: 200 },
@@ -410,12 +410,12 @@ describe('the mock run routes keep state and answer like the server', () => {
     signInAs(adminMe)
     const lists = () => api<{ active: { id: number }[]; ended: { id: number }[] }>('GET', '/api/v1/freezes')
     expect(await lists()).toMatchObject({ active: [{ id: 1 }], ended: [{ id: 2 }] })
-    await expect(api('POST', '/api/v1/admin/freezes', { label: 'dev', reason: '', expires_at: '2026-11-29T00:00:00Z' })).rejects.toMatchObject({ status: 400 })
-    await expect(api('POST', '/api/v1/admin/freezes', { label: 'dev', environment: 'hetzner-01', reason: 'x', expires_at: '2026-11-29T00:00:00Z' })).rejects.toMatchObject({ status: 400 })
-    await expect(api('POST', '/api/v1/admin/freezes', { label: 'dev', reason: 'x', expires_at: '2027-03-01T00:00:00Z' })).rejects.toMatchObject({ status: 400 })
-    await expect(api('POST', '/api/v1/admin/freezes', { label: 'Bad Label', reason: 'x', expires_at: '2026-11-29T00:00:00Z' })).rejects.toMatchObject({ status: 400 })
+    await expect(api('POST', '/api/v1/admin/freezes', { environment: 'hetzner-01', jobs: [], reason: '', expires_at: '2026-11-29T00:00:00Z' })).rejects.toMatchObject({ status: 400 })
+    await expect(api('POST', '/api/v1/admin/freezes', { environment: 'nowhere', jobs: [], reason: 'x', expires_at: '2026-11-29T00:00:00Z' })).rejects.toMatchObject({ status: 400 })
+    await expect(api('POST', '/api/v1/admin/freezes', { environment: 'hetzner-01', jobs: ['no-such-job'], reason: 'x', expires_at: '2026-11-29T00:00:00Z' })).rejects.toMatchObject({ status: 400 })
+    await expect(api('POST', '/api/v1/admin/freezes', { environment: 'hetzner-01', jobs: [], reason: 'x', expires_at: '2027-03-01T00:00:00Z' })).rejects.toMatchObject({ status: 400 })
     await expect(api('POST', '/api/v1/admin/grants', { group_id: 2, action: 'run', label: 'Bad Label' })).rejects.toMatchObject({ status: 400 })
-    await api('POST', '/api/v1/admin/freezes', { environment: 'hetzner-01', reason: 'Demo day', expires_at: '2026-11-29T00:00:00Z' })
+    await api('POST', '/api/v1/admin/freezes', { environment: 'hetzner-01', jobs: ['deploy-backend'], reason: 'Demo day', expires_at: '2026-11-29T00:00:00Z' })
     expect((await lists()).active.map((freeze) => freeze.id)).toEqual([1, 3])
     await api('DELETE', '/api/v1/admin/freezes/1')
     expect(await lists()).toMatchObject({ active: [{ id: 3 }], ended: [{ id: 1 }, { id: 2 }] })

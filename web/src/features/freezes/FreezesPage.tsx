@@ -1,13 +1,30 @@
-import { useId, useState } from 'react'
+import { useState } from 'react'
 import type { FormEvent } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { errorMessage } from '../../api/client'
-import type { Freeze } from '../../api/types'
+import type { AccountSummary, EnvironmentSummary, Freeze, JobSummary } from '../../api/types'
 import { can } from '../../auth/permissions'
 import { useMe } from '../../auth/session'
-import { Button, Card, ConfirmDialog, DataTable, EmptyState, ErrorState, Field, Loading, Note, PageHeader, Select, TextInput, Time } from '../../ui'
+import {
+  Button,
+  Card,
+  Checkbox,
+  ConfirmDialog,
+  DataTable,
+  EmptyState,
+  ErrorState,
+  Field,
+  Loading,
+  Note,
+  PageHeader,
+  Segmented,
+  Select,
+  TextInput,
+  Time,
+} from '../../ui'
 import type { DataColumn } from '../../ui'
 import { useInventory } from '../admin/connectionsQueries'
-import { labelError } from '../admin/labels'
+import { useJobs } from '../jobs/queries'
 import { useCreateFreeze, useLiftFreeze } from './freezeActions'
 import { useFreezes } from '../runs/queries'
 import './freezes.css'
@@ -22,32 +39,51 @@ const presets: Record<string, { label: string; ms: number }> = {
   '1d': { label: '1 day', ms: dayMs },
 }
 
-const scopeOf = (freeze: Freeze) => freeze.environment || freeze.label
+const accountText = (account: AccountSummary) => `${account.aws_account} · ${account.name ?? 'Not connected'}`
 
-function FreezeForm() {
+/** The account each environment belongs to; an environment that left the inventory has none. */
+function accountOfEnvironment(
+  environments: EnvironmentSummary[],
+  accounts: AccountSummary[],
+  environment: string,
+): AccountSummary | undefined {
+  const accountId = environments.find((candidate) => candidate.name === environment)?.aws_account
+  return accounts.find((account) => account.aws_account === accountId)
+}
+
+function jobsText(freeze: Freeze, titles: Map<string, string>): string {
+  if (freeze.jobs.length === 0) return 'All jobs'
+  return freeze.jobs.map((id) => titles.get(id) || id).join(', ')
+}
+
+function FreezeForm({ account }: { account: string }) {
   const inventory = useInventory()
+  const jobsQuery = useJobs()
   const create = useCreateFreeze()
-  const labelListId = useId()
-  const [kind, setKind] = useState<'label' | 'environment'>('label')
-  const [label, setLabel] = useState('')
   const [environment, setEnvironment] = useState('')
+  const [scope, setScope] = useState<'all' | 'specific'>('all')
+  const [chosenJobs, setChosenJobs] = useState<string[]>([])
   const [reason, setReason] = useState('')
   const [length, setLength] = useState('4h')
   const [days, setDays] = useState('')
-  const [errors, setErrors] = useState<{ scope?: string; reason?: string; days?: string; form?: string }>({})
+  const [errors, setErrors] = useState<{
+    environment?: string
+    jobs?: string
+    reason?: string
+    days?: string
+    form?: string
+  }>({})
 
-  const environments = inventory.data?.environments ?? []
-  const labels = [...new Set(environments.map((candidate) => candidate.label))].sort()
+  const accounts = (inventory.data?.accounts ?? []).filter((candidate) => account === '' || candidate.aws_account === account)
+  const knownEnvironments = new Set((inventory.data?.environments ?? []).map((candidate) => candidate.name))
+  const jobs = (jobsQuery.data?.jobs ?? []).filter((job) => job.job_id !== '')
+  const folders = [...new Set(jobs.map((job) => job.folder))]
 
   async function submit(event: FormEvent) {
     event.preventDefault()
     const found: typeof errors = {}
-    const scope = kind === 'label' ? label : environment
-    if (scope === '') found.scope = kind === 'label' ? 'Choose a label' : 'Choose an environment'
-    else if (kind === 'label') {
-      const problem = labelError(label)
-      if (problem) found.scope = problem
-    }
+    if (environment === '') found.environment = 'Choose an environment'
+    if (scope === 'specific' && chosenJobs.length === 0) found.jobs = 'Choose at least one job'
     if (reason.trim() === '') found.reason = 'Give a reason so others know why'
     let duration = presets[length]?.ms ?? 0
     if (length === 'custom') {
@@ -63,58 +99,85 @@ function FreezeForm() {
     if (Object.keys(found).length > 0) return
     try {
       await create.mutateAsync({
-        ...(kind === 'label' ? { label } : { environment }),
+        environment,
+        jobs: scope === 'specific' ? chosenJobs : [],
         reason: reason.trim(),
         expires_at: new Date(Date.now() + duration).toISOString(),
       })
       setReason('')
       setDays('')
+      setChosenJobs([])
     } catch (failure) {
       setErrors({ form: errorMessage(failure) })
     }
   }
 
+  const toggleJob = (jobId: string, on: boolean) =>
+    setChosenJobs((current) => (on ? [...current, jobId] : current.filter((candidate) => candidate !== jobId)))
+
   return (
     <Card>
       <form className="freezes-form" onSubmit={(event) => void submit(event)} noValidate>
         <h2>Freeze deployments</h2>
-        <div className="freezes-grid">
-          <Field label="Freeze">
-            <Select value={kind} onChange={(event) => setKind(event.target.value as 'label' | 'environment')}>
-              <option value="label">A label</option>
-              <option value="environment">An environment</option>
-            </Select>
-          </Field>
-          {kind === 'label' ? (
-            <>
-              <Field label="Label" error={errors.scope ?? labelError(label)}>
-                <TextInput
-                  value={label}
-                  list={labelListId}
-                  placeholder="Choose or type a label"
-                  autoComplete="off"
-                  onChange={(event) => setLabel(event.target.value)}
-                />
-              </Field>
-              <datalist id={labelListId}>
-                {labels.map((name) => (
-                  <option key={name} value={name} />
-                ))}
-              </datalist>
-            </>
-          ) : (
-            <Field label="Environment" error={errors.scope}>
-              <Select value={environment} onChange={(event) => setEnvironment(event.target.value)}>
-                <option value="">Choose an environment</option>
-                {environments.map((candidate) => (
-                  <option key={candidate.name} value={candidate.name}>
-                    {candidate.name}
-                  </option>
-                ))}
-              </Select>
-            </Field>
+        <Field label="Environment" error={errors.environment}>
+          <Select value={environment} onChange={(event) => setEnvironment(event.target.value)}>
+            <option value="">Choose an environment</option>
+            {accounts.map((candidate) => (
+              <optgroup key={candidate.aws_account} label={accountText(candidate)}>
+                {candidate.environments
+                  .filter((name) => knownEnvironments.has(name))
+                  .map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+              </optgroup>
+            ))}
+          </Select>
+        </Field>
+        <div className="ui-field">
+          <span className="ui-field-label">Jobs</span>
+          <Segmented
+            label="Which jobs"
+            value={scope}
+            onChange={(value) => setScope(value as 'all' | 'specific')}
+            options={[
+              { value: 'all', label: 'All jobs' },
+              { value: 'specific', label: 'Specific jobs' },
+            ]}
+          />
+          {errors.jobs && (
+            <p className="ui-field-error" role="alert">
+              {errors.jobs}
+            </p>
           )}
         </div>
+        {scope === 'specific' && (
+          <div className="freezes-jobs">
+            {jobsQuery.isPending && <Loading />}
+            {jobsQuery.error && <ErrorState error={jobsQuery.error} onRetry={() => void jobsQuery.refetch()} />}
+            {folders.map((folder) => (
+              <fieldset key={folder} className="freezes-folder">
+                <legend>{folder || 'No folder'}</legend>
+                {jobs
+                  .filter((job: JobSummary) => job.folder === folder)
+                  .map((job) => (
+                    <Checkbox
+                      key={job.job_id}
+                      value={job.job_id}
+                      checked={chosenJobs.includes(job.job_id)}
+                      onChange={(event) => toggleJob(job.job_id, event.target.checked)}
+                      label={
+                        <>
+                          {job.title || job.job_id} <span className="freezes-job-id">{job.job_id}</span>
+                        </>
+                      }
+                    />
+                  ))}
+              </fieldset>
+            ))}
+          </div>
+        )}
         {/* The kit has no Textarea; a single-line TextInput is enough for a one-sentence reason. */}
         <Field label="Reason" error={errors.reason} hint="Shown to everyone who tries to deploy while the freeze lasts.">
           <TextInput autoComplete="off" value={reason} onChange={(event) => setReason(event.target.value)} />
@@ -152,6 +215,10 @@ export function FreezesPage() {
   const canManage = can(me, 'manage_access')
   const freezes = useFreezes()
   const lift = useLiftFreeze()
+  const inventory = useInventory()
+  const jobsQuery = useJobs()
+  const [params, setParams] = useSearchParams()
+  const account = params.get('account') ?? ''
   const [lifting, setLifting] = useState<Freeze | null>(null)
   const [failure, setFailure] = useState('')
 
@@ -167,26 +234,85 @@ export function FreezesPage() {
     }
   }
 
+  const accounts = inventory.data?.accounts ?? []
+  const environments = inventory.data?.environments ?? []
+  const titles = new Map((jobsQuery.data?.jobs ?? []).map((job) => [job.job_id, job.title]))
+  const accountOf = (freeze: Freeze) => accountOfEnvironment(environments, accounts, freeze.environment)
+  // A freeze whose environment left the inventory has no account and shows only under All accounts.
+  const inAccount = (freeze: Freeze) => account === '' || accountOf(freeze)?.aws_account === account
+  const chooseAccount = (value: string) => {
+    const next = new URLSearchParams(params)
+    if (value === '') next.delete('account')
+    else next.set('account', value)
+    setParams(next)
+  }
+
   const liftColumn: DataColumn<Freeze> = {
     key: 'lift',
     header: 'Lift',
     render: (freeze) => (
-      <Button size="sm" aria-label={`Lift ${scopeOf(freeze)}`} onClick={() => setLifting(freeze)}>
+      <Button size="sm" aria-label={`Lift ${freeze.environment}`} onClick={() => setLifting(freeze)}>
         Lift
       </Button>
     ),
   }
   const activeColumns: DataColumn<Freeze>[] = [
-    { key: 'scope', header: 'Scope', render: (freeze) => <span className="freezes-name">{scopeOf(freeze)}</span> },
+    {
+      key: 'environment',
+      header: 'Environment',
+      render: (freeze) => <span className="freezes-name">{freeze.environment}</span>,
+    },
+    {
+      key: 'account',
+      header: 'Account',
+      render: (freeze) => {
+        const found = accountOf(freeze)
+        return found ? accountText(found) : 'Unknown'
+      },
+    },
+    {
+      key: 'jobs',
+      header: 'Jobs',
+      render: (freeze) => jobsText(freeze, titles),
+    },
     { key: 'reason', header: 'Reason', render: (freeze) => freeze.reason },
-    { key: 'who', header: 'Frozen by', render: (freeze) => freeze.created_by_name },
-    { key: 'until', header: 'Until', render: (freeze) => <Time iso={freeze.expires_at} /> },
+    {
+      key: 'who',
+      header: 'Frozen by',
+      render: (freeze) => freeze.created_by_name,
+    },
+    {
+      key: 'until',
+      header: 'Until',
+      render: (freeze) => <Time iso={freeze.expires_at} />,
+    },
     ...(canManage ? [liftColumn] : []),
   ]
   const endedColumns: DataColumn<Freeze>[] = [
-    { key: 'scope', header: 'Scope', render: (freeze) => <span className="freezes-name">{scopeOf(freeze)}</span> },
+    {
+      key: 'environment',
+      header: 'Environment',
+      render: (freeze) => <span className="freezes-name">{freeze.environment}</span>,
+    },
+    {
+      key: 'account',
+      header: 'Account',
+      render: (freeze) => {
+        const found = accountOf(freeze)
+        return found ? accountText(found) : 'Unknown'
+      },
+    },
+    {
+      key: 'jobs',
+      header: 'Jobs',
+      render: (freeze) => jobsText(freeze, titles),
+    },
     { key: 'reason', header: 'Reason', render: (freeze) => freeze.reason },
-    { key: 'who', header: 'Frozen by', render: (freeze) => freeze.created_by_name },
+    {
+      key: 'who',
+      header: 'Frozen by',
+      render: (freeze) => freeze.created_by_name,
+    },
     {
       key: 'ended',
       header: 'Ended',
@@ -201,7 +327,22 @@ export function FreezesPage() {
 
   return (
     <>
-      <PageHeader title="Freezes" lead="While a freeze lasts, no deployment can start in its environment or label. Runs already going are not stopped." />
+      <PageHeader
+        title="Freezes"
+        lead="While a freeze lasts, no deployment of its jobs can start in its environment. Runs already going are not stopped."
+      />
+      <div className="freezes-filter">
+        <Field label="Account">
+          <Select value={account} onChange={(event) => chooseAccount(event.target.value)}>
+            <option value="">All accounts</option>
+            {accounts.map((candidate) => (
+              <option key={candidate.aws_account} value={candidate.aws_account}>
+                {accountText(candidate)}
+              </option>
+            ))}
+          </Select>
+        </Field>
+      </div>
       {failure && <Note tone="error">{failure}</Note>}
       {freezes.isPending && <Loading />}
       {freezes.error && <ErrorState error={freezes.error} onRetry={() => void freezes.refetch()} />}
@@ -211,21 +352,21 @@ export function FreezesPage() {
             <DataTable
               label="Active freezes"
               columns={activeColumns}
-              rows={freezes.data.active}
+              rows={freezes.data.active.filter(inAccount)}
               rowKey={(freeze) => freeze.id}
-              minWidth={640}
+              minWidth={820}
               empty={<EmptyState title="No active freezes">Deployments are open everywhere.</EmptyState>}
             />
           </Card>
-          {canManage && <FreezeForm />}
+          {canManage && <FreezeForm account={account} />}
           <h2 className="freezes-title">Recently ended</h2>
           <Card flush>
             <DataTable
               label="Ended freezes"
               columns={endedColumns}
-              rows={freezes.data.ended}
+              rows={freezes.data.ended.filter(inAccount)}
               rowKey={(freeze) => freeze.id}
-              minWidth={640}
+              minWidth={820}
               empty={<EmptyState title="No ended freezes">Freezes appear here after they expire or are lifted.</EmptyState>}
             />
           </Card>
@@ -233,7 +374,7 @@ export function FreezesPage() {
       )}
       <ConfirmDialog
         open={lifting !== null}
-        title={`Lift the freeze on ${lifting ? scopeOf(lifting) : ''}?`}
+        title={`Lift the freeze on ${lifting?.environment ?? ''}?`}
         body="Deployments there can start again at once. Nothing already stopped is resumed."
         confirmLabel="Lift freeze"
         onConfirm={() => void confirmLift()}

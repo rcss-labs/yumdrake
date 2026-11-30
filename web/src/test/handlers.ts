@@ -1839,20 +1839,18 @@ export const handlers: HttpHandler[] = [
 
   route('POST', '/api/v1/admin/freezes', manageAccess, ({ me, body }) => {
     const request = fields(body)
-    const label = text(request.label).trim()
     const environment = text(request.environment).trim()
+    const jobs = Array.isArray(request.jobs) ? request.jobs.map((job) => text(job).trim()) : []
     const reason = text(request.reason).trim()
     if (reason === '') {
       return invalid('reason is required')
     }
-    if ((label === '') === (environment === '')) {
-      return invalid('give a label or an environment, not both and not neither')
-    }
-    if (label !== '' && !LABEL_PATTERN.test(label)) {
-      return invalid(`label "${label}" is invalid: ${LABEL_MESSAGE}`)
-    }
-    if (environment !== '' && !state.inventory.environments.some((candidate) => candidate.name === environment)) {
+    if (!state.inventory.environments.some((candidate) => candidate.name === environment)) {
       return invalid(`environment "${environment}" is not in the inventory`)
+    }
+    const unknownJob = jobs.find((job) => !state.jobs.some((candidate) => candidate.job_id === job))
+    if (unknownJob !== undefined) {
+      return invalid(`job "${unknownJob}" is not registered`)
     }
     const expires = Date.parse(text(request.expires_at))
     if (Number.isNaN(expires) || expires <= Date.parse(now())) {
@@ -1863,8 +1861,8 @@ export const handlers: HttpHandler[] = [
     }
     const freeze: Freeze = {
       id: takeId('freeze'),
-      label,
       environment,
+      jobs: [...new Set(jobs)],
       reason,
       created_by_name: me?.name ?? '',
       created_at: now(),
@@ -1873,7 +1871,7 @@ export const handlers: HttpHandler[] = [
       ended_by_name: '',
     }
     state.freezes.push(freeze)
-    recordAudit('freeze.create', 'freeze', freeze.id, { label, environment, reason })
+    recordAudit('freeze.create', 'freeze', freeze.id, { environment, jobs, reason })
     return json(freeze, 201)
   }),
 

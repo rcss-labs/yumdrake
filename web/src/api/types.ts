@@ -1051,10 +1051,9 @@ export interface ApprovalsResponse {
 
 export interface Freeze {
   id: number
-  /** "" when the freeze is for an environment. */
-  label: string
-  /** "" when the freeze is for a label. */
   environment: string
+  /** Job ids the freeze covers; empty means every job. */
+  jobs: string[]
   reason: string
   created_by_name: string
   created_at: string
@@ -1070,8 +1069,9 @@ export interface FreezesResponse {
 }
 
 export interface CreateFreezeRequest {
-  label?: string
-  environment?: string
+  environment: string
+  /** Job ids; empty freezes every job in the environment. */
+  jobs: string[]
   reason: string
   /** ISO 8601, at most 30 days ahead. */
   expires_at: string

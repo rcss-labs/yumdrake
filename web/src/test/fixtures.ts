@@ -555,12 +555,12 @@ export const tokensFixture: Record<number, ApiToken[]> = {
 
 // ---- Freezes and Slack (Plan 7) ----------------------------------------------------------------
 
-/** One active freeze (every prod run) and one that has ended (a database migration in preprod-01). */
+/** One active freeze (every job in prod-01) and one that has ended (a database migration of the billing job in preprod-01). */
 export const freezesFixture: Freeze[] = [
   {
     id: 1,
-    label: 'prod',
-    environment: '',
+    environment: 'prod-01',
+    jobs: [],
     reason: 'Quarter-end change freeze',
     created_by_name: 'Dana Levi',
     created_at: t('2026-11-26T09:00:00Z'),
@@ -570,8 +570,8 @@ export const freezesFixture: Freeze[] = [
   },
   {
     id: 2,
-    label: '',
     environment: 'preprod-01',
+    jobs: ['deploy-billing'],
     reason: 'Database migration',
     created_by_name: 'Ron Shapira',
     created_at: t('2026-11-25T08:00:00Z'),
