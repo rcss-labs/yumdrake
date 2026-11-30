@@ -1331,7 +1331,7 @@ func TestResumeCountKnown(t *testing.T) {
 		{"the service already runs tasks", "on", 2, "", 0, "passed", "already runs"},
 		{"a shutdown step in the same job records it", "cycle", 2, "", 0, "passed", "ecs-shutdown"},
 		{"at 0, no tag, no count: a shutdown step in the same job records nothing", "cycle", 0, "", 0, "failed", "ecs-shutdown step in this job would record nothing"},
-		{"at 0 with a tag, a shutdown step in the same job", "cycle", 0, savedTag, 0, "passed", "recorded"},		{"nothing says how many", "on", 0, "", 0, "failed", "nothing recorded how many tasks"},
+		{"at 0 with a tag, a shutdown step in the same job", "cycle", 0, savedTag, 0, "passed", "recorded"}, {"nothing says how many", "on", 0, "", 0, "failed", "nothing recorded how many tasks"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
