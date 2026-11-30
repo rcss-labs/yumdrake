@@ -392,11 +392,18 @@ func (l *leg) putFile(ctx context.Context, api workspace.S3, ws *workspace.Works
 }
 
 func (l *leg) putFolder(ctx context.Context, api workspace.S3, ws *workspace.Workspace, destination spec.S3Location, res *Result) error {
-	return ws.ReadFolder(ctx, l.plan.From, func(name string, _ int64, r io.Reader) error {
+	err := ws.ReadFolder(ctx, l.plan.From, func(name string, _ int64, r io.Reader) error {
 		n, err := workspace.Upload(ctx, api, destination.Bucket, destination.Key+name, r, l.partSize())
-		res.Objects, res.Bytes = res.Objects+1, res.Bytes+n
+		if err == nil {
+			res.Objects, res.Bytes = res.Objects+1, res.Bytes+n
+		}
 		return err
 	})
+	if err != nil && res.Objects > 0 && isRefusal(err) {
+		// Earlier objects went up: a refusal now is a partly applied change.
+		return fmt.Errorf("%w: %w", runner.ErrMaybeApplied, err)
+	}
+	return err
 }
 
 func (l *leg) partSize() int64 {
