@@ -79,6 +79,11 @@ func approvalsList(args []string, stdout, stderr io.Writer, e env) int {
 		table.Row(itoa(a.RunID), a.JobID, a.Environment, orDash(a.RequestedByName), formatTimePtr(a.ExpiresAt), can)
 	}
 	_ = table.Flush()
+	for _, a := range out.Approvals {
+		for _, why := range a.ForeignReasons {
+			s.printf("Run %d %s\n", a.RunID, why)
+		}
+	}
 	return exitOK
 }
 

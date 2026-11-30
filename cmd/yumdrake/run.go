@@ -248,6 +248,16 @@ func (s *session) waitForPlan(id int64) (runDetail, error) {
 func (s *session) printPlan(p *planned) int {
 	run := p.run
 	s.textf("\nRun %d: %s in %s (%s), %s\n", run.ID, run.JobID, run.Environment, run.Label, run.State)
+	for _, change := range run.ForeignChanges {
+		var where []string
+		for _, env := range change.Environments {
+			where = append(where, fmt.Sprintf("%s (%s)", env.Name, env.Label))
+		}
+		s.textf("Changes AWS account %s (step %s); it follows the environments %s\n", change.Account, strings.Join(change.Steps, ", "), strings.Join(where, ", "))
+		if change.ApprovalReason != "" {
+			s.textf("  %s\n", change.ApprovalReason)
+		}
+	}
 	if p.plan == nil {
 		s.textf("There is no plan: %s\n", orDash(run.EndReason))
 		return 0
