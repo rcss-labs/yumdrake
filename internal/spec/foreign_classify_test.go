@@ -55,3 +55,25 @@ func TestAnUnclassifiedActionFailsValidationAndTheEngineInput(t *testing.T) {
 		t.Errorf("ForeignChanges = %v, want the unclassified-action error", err)
 	}
 }
+
+func TestAnAccountCannotDependOnTheRunId(t *testing.T) {
+	const head = "apiVersion: yumdrake/v1\nkind: Job\njob: pages\ntitle: Pages\nfolder: Web\nenvironment:\n  labels: [dev]\ngroups:\n  g:\n    services: [site]\nsteps:\n"
+	cases := map[string]string{
+		"delete account":     "  - {name: s, use: s3-action, do: delete, group: g, target: \"s3://b-x/y/\", account: \"{run}\"}\n",
+		"put to_account":     "  - {name: s, use: s3-action, do: put, group: g, from: dist, to: \"s3://b-x/k\", to_account: \"22223333{run}\"}\n",
+		"get from_account":   "  - {name: s, use: s3-action, do: get, group: g, from: \"s3://b-x/k\", to: dist, from_account: \"{run}\"}\n",
+		"publish to_account": "  - {name: s, use: s3-publish, group: g, from: dist, to: \"s3://b-x/site/\", to_account: \"{run}\"}\n",
+		"distribution":       "  - {name: s, use: cf-invalidation, group: g, distribution: \"arn:aws:cloudfront::{run}:distribution/E1\", paths: [\"/*\"]}\n",
+	}
+	for name, step := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, problems := ParseJob("jobs/pages.yaml", []byte(head+step))
+			expectProblem(t, problems, "an account cannot depend on {run}")
+		})
+	}
+	// {run} elsewhere in a distribution ARN is not an account.
+	step := "  - {name: s, use: cf-invalidation, group: g, distribution: \"arn:aws:cloudfront::111111111111:distribution/E{run}\", paths: [\"/*\"]}\n"
+	if _, problems := ParseJob("jobs/pages.yaml", []byte(head+step)); len(problems) > 0 {
+		t.Errorf("{run} outside the account position is allowed, got %v", problems)
+	}
+}
