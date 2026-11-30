@@ -56,8 +56,8 @@ func (a *Account) EnsureDistribution(comment string) (id string) {
 		}}},
 		DefaultCacheBehavior: &cftypes.DefaultCacheBehavior{
 			TargetOriginId: aws.String("s3"), ViewerProtocolPolicy: cftypes.ViewerProtocolPolicyAllowAll,
-			ForwardedValues: &cftypes.ForwardedValues{QueryString: aws.Bool(false), Cookies: &cftypes.CookiePreference{Forward: cftypes.ItemSelectionNone}},
-			MinTTL:          aws.Int64(0),
+			// The AWS-managed CachingDisabled policy.
+			CachePolicyId: aws.String("4135ea2d-6df8-44a3-9df3-4b5a84be39ad"),
 		},
 	}})
 	if err != nil || out.Distribution == nil {

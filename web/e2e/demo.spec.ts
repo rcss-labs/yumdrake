@@ -40,15 +40,19 @@ async function deployThroughApi(api: APIRequestContext, jobId: string, group: st
 // The demo keeps its state between runs of this file, and the first test needs web at 1.4.1 in qa (it deploys 1.4.2,
 // so that the plan shows a changed env file): put it there, whatever an earlier run left.
 // One sign-in serves the whole file: the demo refuses more than 20 sign-in requests from one source in a window.
-let api: APIRequestContext
+let signedInApi: APIRequestContext | undefined
+function apiSession(): APIRequestContext {
+  if (!signedInApi) throw new Error('the deployer is not signed in through the API')
+  return signedInApi
+}
 test.beforeAll(async () => {
   test.setTimeout(300_000)
   expect(baseURL, 'YUMDRAKE_DEMO_URL must be the address of the running demo').not.toBe('')
-  api = await deployerApi()
-  await deployThroughApi(api, 'deploy-web', 'web', 'web', '1.4.1')
+  signedInApi = await deployerApi()
+  await deployThroughApi(signedInApi, 'deploy-web', 'web', 'web', '1.4.1')
 })
 test.afterAll(async () => {
-  await api.dispose()
+  await signedInApi?.dispose()
 })
 
 test('the deployer picks a version, runs it, reads the plan and it succeeds', async ({ page }) => {
@@ -97,6 +101,7 @@ test('the deployer deploys the site at a version listed from S3 and the page is 
 
   // Pick a version other than the one published last, so that the run has something to change and the test can be
   // repeated on the same demo.
+  const api = apiSession()
   const jobId = await jobNumber(api, 'deploy-site')
   const published = await (await api.get(`/api/v1/runs?job=${jobId}&environment=qa&state=succeeded&limit=1`)).json()
   const live: string | undefined = published.runs[0]?.services[0]?.version
