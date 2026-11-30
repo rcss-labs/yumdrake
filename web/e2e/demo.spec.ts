@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { type APIRequestContext, expect, request, test } from '@playwright/test'
 
 // The demo in a real browser (scripts/demo-check.sh runs this against the demo it started, through
 // playwright.demo.config.ts): the deployer signs in with the demo's public sign-in, picks a version in the version
@@ -8,6 +8,48 @@ import { expect, test } from '@playwright/test'
 const baseURL = process.env.YUMDRAKE_DEMO_URL ?? ''
 const email = 'deployer@demo.yumdrake.test'
 const password = 'demo-deployer-password' // public: it is printed in the README
+
+// The deployer through the API, for what a test has to put right before it starts (a run is a deployment, so the
+// state it leaves is the next test's starting point) and for what it reads about earlier runs.
+async function deployerApi(): Promise<APIRequestContext> {
+  const api = await request.newContext({ baseURL, extraHTTPHeaders: { Origin: baseURL } })
+  const signedIn = await api.post('/api/v1/auth/login', { data: { email, password } })
+  expect(signedIn.ok(), 'the deployer signs in through the API').toBe(true)
+  return api
+}
+
+async function jobNumber(api: APIRequestContext, jobId: string): Promise<number> {
+  const jobs = await (await api.get('/api/v1/jobs')).json()
+  const job = jobs.jobs.find((item: { job_id: string }) => item.job_id === jobId)
+  expect(job, `the demo has the job ${jobId}`).toBeTruthy()
+  return job.id
+}
+
+// deployThroughApi runs a job in qa for its one group and waits for the run to end.
+async function deployThroughApi(api: APIRequestContext, jobId: string, group: string, service: string, version: string) {
+  const planned = await api.post(`/api/v1/jobs/${await jobNumber(api, jobId)}/runs`, {
+    data: { environment: 'qa', selection: { [group]: { version, services: { [service]: '' } } }, start: true },
+  })
+  expect(planned.status(), 'the run is planned and started').toBe(201)
+  const { id } = await planned.json()
+  await expect
+    .poll(async () => (await (await api.get(`/api/v1/runs/${id}`)).json()).state, { timeout: 240_000, intervals: [2000] })
+    .toBe('succeeded')
+}
+
+// The demo keeps its state between runs of this file, and the first test needs web at 1.4.1 in qa (it deploys 1.4.2,
+// so that the plan shows a changed env file): put it there, whatever an earlier run left.
+// One sign-in serves the whole file: the demo refuses more than 20 sign-in requests from one source in a window.
+let api: APIRequestContext
+test.beforeAll(async () => {
+  test.setTimeout(300_000)
+  expect(baseURL, 'YUMDRAKE_DEMO_URL must be the address of the running demo').not.toBe('')
+  api = await deployerApi()
+  await deployThroughApi(api, 'deploy-web', 'web', 'web', '1.4.1')
+})
+test.afterAll(async () => {
+  await api.dispose()
+})
 
 test('the deployer picks a version, runs it, reads the plan and it succeeds', async ({ page }) => {
   expect(baseURL, 'YUMDRAKE_DEMO_URL must be the address of the running demo').not.toBe('')
@@ -45,6 +87,51 @@ test('the deployer picks a version, runs it, reads the plan and it succeeds', as
   await expect(plan.getByText('NEW_FLAG')).toHaveCount(1)
 
   await expect(page.getByRole('heading', { name: /^Run #\d+/ }).getByText('Succeeded', { exact: true })).toBeVisible({ timeout: 240_000 })
+  expect(problems, 'the browser reported errors').toEqual([])
+})
+
+test('the deployer deploys the site at a version listed from S3 and the page is published', async ({ page }) => {
+  expect(baseURL, 'YUMDRAKE_DEMO_URL must be the address of the running demo').not.toBe('')
+  const problems: string[] = []
+  page.on('pageerror', (error) => problems.push(`page error: ${error.message}`))
+
+  // Pick a version other than the one published last, so that the run has something to change and the test can be
+  // repeated on the same demo.
+  const jobId = await jobNumber(api, 'deploy-site')
+  const published = await (await api.get(`/api/v1/runs?job=${jobId}&environment=qa&state=succeeded&limit=1`)).json()
+  const live: string | undefined = published.runs[0]?.services[0]?.version
+  const builds = ['2.2.0', '2.1.0', '2.0.0']
+  const version = builds.find((candidate) => candidate !== live) ?? builds[0]
+
+  await page.goto(`${baseURL}/sign-in`)
+  await page.getByLabel('Email').fill(email)
+  await page.getByLabel('Password').fill(password)
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page).not.toHaveURL(/sign-in/)
+
+  await page.goto(`${baseURL}/jobs`)
+  await page.getByRole('table', { name: 'Jobs' }).getByRole('link', { name: 'Deploy the site', exact: true }).click()
+  await expect(page).toHaveURL(/\/jobs\/deploy-site$/)
+  await page.getByRole('tab', { name: 'Run' }).click()
+  await expect(page.getByRole('heading', { name: 'Environment', level: 2 })).toBeVisible()
+  await page.getByLabel('Environment', { exact: true }).selectOption({ label: 'qa (preprod)' })
+
+  // The picker lists the folders of the build bucket, which the demo helper put there, the newest first.
+  const picker = page.getByLabel('Demo site version')
+  await expect(picker.locator('option')).toHaveText(['2.2.0 (newest)', '2.1.0', '2.0.0'])
+  await picker.selectOption(version)
+  await expect(page.getByText(`Demo site: 1 service at ${version}`)).toBeVisible()
+  await page.getByRole('button', { name: 'Run', exact: true }).click()
+
+  await expect(page).toHaveURL(/\/runs\/\d+$/)
+  // The plan says where the site goes, before anything is changed.
+  const plan = page.locator('.plan-panel')
+  await expect(plan).toContainText('s3://yd-site-demo-qa/qa/site/')
+  await expect(page.getByRole('heading', { name: /^Run #\d+/ }).getByText('Succeeded', { exact: true })).toBeVisible({ timeout: 280_000 })
+  // Every step of the job ran: two reads, the build, the publish, the invalidation and the check.
+  for (const step of ['artifact', 'config', 'build', 'publish', 'clear-cache', 'check']) {
+    await expect(page.getByRole('button', { name: new RegExp(`^${step} 1/1 Succeeded`) })).toBeVisible()
+  }
   expect(problems, 'the browser reported errors').toEqual([])
 })
 

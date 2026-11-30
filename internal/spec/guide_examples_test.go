@@ -54,6 +54,22 @@ func TestHowToGuideExamplesStayValid(t *testing.T) {
 	if len(jobs) < 6 {
 		t.Fatalf("found %d job examples, want at least 6", len(jobs))
 	}
+	// The frontend part of the guide is checked too: a service without ECS fields that has vars and lists its
+	// versions from S3, and recipes that use each of the file actions.
+	frontend := services["site"]
+	if frontend == "" || regexp.MustCompile(`(?m)^\s+ecs_service:`).MatchString(frontend) ||
+		!regexp.MustCompile(`(?m)^\s+vars:`).MatchString(frontend) || !regexp.MustCompile(`(?m)^\s+from: s3://`).MatchString(frontend) {
+		t.Fatal("the guide has no complete example of a service without ECS fields, with vars and versions.from")
+	}
+	for _, action := range []string{"s3-action", "run-code", "s3-publish", "cf-invalidation"} {
+		found := false
+		for _, job := range jobs {
+			found = found || regexp.MustCompile(`(?m)^\s+use: `+action+`$`).MatchString(job)
+		}
+		if !found {
+			t.Errorf("no job or recipe of the guide uses %s", action)
+		}
+	}
 
 	envs, problems := ParseAccounts(testAccountsFile, []byte(accounts))
 	if len(problems) > 0 {

@@ -189,6 +189,62 @@ A service does not have to exist in every environment. List only the ones it run
 
 > **Why full ARNs and addresses and not short names?** A full ARN names exactly one thing in one account and one region, so Yumdrake can never deploy to a service with the same short name somewhere else. It also lets Yumdrake check that the account in the ARN is the account the environment belongs to, and refuse the file when it is not.
 
+### A service that is not an ECS service
+
+Not everything you deploy runs in ECS. A static website, for example, is a set of files in an S3 bucket. Such a service has no `ecs_service` and no `ecr_repository`. It only has `vars` (see the next section), and, if it needs them, config files.
+
+```yaml
+apiVersion: yumdrake/v1
+kind: Service
+name: landing
+environments:
+  dev-01:
+    vars:
+      bucket: example-landing-dev
+  prod-01:
+    vars:
+      bucket: example-landing-prod
+```
+
+| Line | Meaning |
+| --- | --- |
+| `name: landing` | The service's name, equal to the file name. |
+| `vars:` | Values this service has in this environment. Jobs read them as `{bucket}`. See [Block: vars](#block-vars). |
+
+`ecs_service` and `ecr_repository` come as a pair: write both or neither. With only one of them Yumdrake says that the other is missing.
+
+A step that acts on an ECS service, such as `ecs-deploy`, cannot run for a service without one. The parser says so when you write the job: `step "roll" uses ecs-deploy, but service "landing" has no ecs_service in environment "dev-01"`. The actions for this kind of service are `s3-action`, `run-code`, `s3-publish`, `cf-invalidation`, `copy-config` and `verify` with a `url`.
+
+> **Why allow a service with no ECS fields?** A job is a list of services and what to do with them. A website is a service too: it has a name, it exists in some environments, it has a version and it has config. Treating it as a service means it gets the same plan, approval, permissions and history as everything else.
+
+### Block: vars
+
+`vars` are named values that belong to one service in one environment. Steps use them to say "the bucket of this environment" without the job file naming every bucket.
+
+```yaml
+    vars:
+      site_bucket: example-site-dev
+      distribution_id: E1DEV0EXAMPLE
+      site_url: https://dev.example.com/
+```
+
+| Line | Meaning |
+| --- | --- |
+| `site_bucket:` | The name of the variable, then its value. A step writes `{site_bucket}` and Yumdrake puts the value of the environment the run is in. |
+
+The rules:
+
+- A name uses lower-case letters, digits and underscores, starts with a letter and has at most 32 characters. `site_bucket` is a name; `Site-Bucket` is not.
+- A name must not be one of the built-in placeholders (`env`, `label`, `service`, `version`, `account`, `run`). Yumdrake says `var name "env" is a built-in placeholder; pick another name`.
+- An environment has at most 64 vars. A value is text of at most 256 bytes without control characters. Write numbers and account numbers in quotes.
+- Every environment of the service writes its own value. A job that uses `{site_bucket}` is refused when a service of its group has no such var in an environment the job may run in.
+
+Vars are not secrets. They are shown in the plan and in the run page. Keep passwords and keys out of them.
+
+`run-code` steps also receive every var, as an environment variable named `YD_VAR_` and the name in upper case: `site_bucket` arrives as `YD_VAR_SITE_BUCKET`.
+
+> **Why per environment?** The job is written once and used in every environment. Only the values change: the bucket in `dev-01` is not the bucket in `prod-01`. Keeping the values in the service file, next to the environment they belong to, means the job file never has to be copied.
+
 ### Block: env_files
 
 Add this block when the service reads settings from an env file. This and the following examples are `services/api.yaml`.
@@ -232,6 +288,7 @@ Add this block when the service reads a TOML file that already sits in S3 and mu
 | `name: api.toml` | A short name for the file. No `/`, and unique within this service and environment. |
 | `source_toml_path:` | Where the file is read: `s3://<bucket>/<key>`. |
 | `destination_toml_path:` | Where the file is written: `s3://<bucket>/<key>`. |
+| `source_account:` | Optional. The AWS account whose connection reads the source, in quotes. Without it, the account of the environment reads it. See [Working across AWS accounts](#working-across-aws-accounts). |
 
 The only difference from `env_files` is the source: env files come from GitHub, TOML files come from S3.
 
@@ -251,10 +308,45 @@ versions:
 | `pattern:` | A regular expression. Only tags that match it are offered. | Tags such as `1.4.2`, `v1.4.2` and `1.4.2-rc.1` are offered. |
 | `sort:` | `semver` puts the highest version first. `pushed` puts the most recently pushed tag first. | `semver` |
 | `limit:` | How many tags to list, from 1 to 1000. | `100` |
+| `from:` | Only for a service without ECR. List the folders of a bucket instead of the ECR tags. See [Versions from S3](#versions-from-s3). | Tags of the ECR repository |
+| `account:` | The account whose connection reads `from`. Needs `from`. | The account of the environment |
 
 > **Why filter tags at all?** A repository usually also holds tags nobody should deploy, such as `latest` or a tag per commit. The pattern keeps them out of the list, so the person deploying sees only real releases.
 
 Leave the whole block out when the defaults suit you. Use `sort: pushed` when your tags are not version numbers, for example dates or build numbers.
+
+### Versions from S3
+
+A service that is not an ECS service has no image tags, but it can still have versions: a build is often a file in a bucket, in a folder named after the version. Add `from` to the `versions` block, and Yumdrake lists the folders instead of the ECR tags.
+
+```yaml
+versions:
+  pattern: '^\d+\.\d+\.\d+$'
+  from: s3://example-builds/site/{version}/site.zip
+  account: "111111111111"
+```
+
+| Line | Meaning |
+| --- | --- |
+| `from:` | Where the builds are: `s3://<bucket>/<key>`. The key holds `{version}` exactly once, as a whole part of the path. `{service}` is filled in with the service's name if you write it. The bucket name is written out, with no placeholder. |
+| `account:` | Optional. The account whose connection reads the bucket, in quotes. Without it, the account of the environment is used. It needs `from`. |
+
+With the layout in the example, a bucket that holds these objects:
+
+```text
+site/2.0.0/site.zip
+site/2.1.0/site.zip
+site/2.1.0/notes.txt
+site/draft/site.zip
+```
+
+offers the versions `2.1.0` and `2.0.0`. `draft` does not match the pattern. Yumdrake lists only the folders that match `pattern` and that hold the object the template names, newest first by `semver`. If the template ends at `{version}`, the folder alone is the version.
+
+`sort: pushed` cannot be used with `from`, because an S3 folder has no push time. Use `semver`.
+
+A version a person chooses must match the service's `pattern` and must not contain a `/`. This is checked when the run is planned, and the plan has a check `version exists` that looks for the object in the bucket.
+
+> **Why can the account be different?** Builds are often kept in one account, for example a build account, and deployed to several others. `account` says which connection reads them. See [Working across AWS accounts](#working-across-aws-accounts).
 
 ### A complete service file
 
@@ -289,6 +381,40 @@ environments:
         destination_env_path: s3://prod-01-config/env/api/api.env
 ```
 
+### A complete service file for a frontend
+
+Here is `services/site.yaml`: a website that is built from a zip in a bucket and published to a bucket per environment.
+
+```yaml
+apiVersion: yumdrake/v1
+kind: Service
+name: site
+versions:
+  pattern: '^\d+\.\d+\.\d+$'
+  sort: semver
+  limit: 50
+  from: s3://example-builds/site/{version}/site.zip
+  account: "111111111111"
+environments:
+  dev-01:
+    vars:
+      site_bucket: example-site-dev
+      distribution_id: E1DEV0EXAMPLE
+      site_url: https://dev.example.com/
+    tomls:
+      - name: site.toml
+        source_toml_path: s3://example-config/dev-01/site.toml
+        destination_toml_path: s3://example-site-dev/config/site.toml
+        source_account: "222222222222"
+  prod-01:
+    vars:
+      site_bucket: example-site-prod
+      distribution_id: E1PROD0EXAMPLE
+      site_url: https://www.example.com/
+```
+
+The next section of the jobs, [Placeholders](#placeholders), shows how a job uses these vars.
+
 ### Rules that span service files
 
 Yumdrake checks the inventory as a whole, and refuses it when:
@@ -296,7 +422,8 @@ Yumdrake checks the inventory as a whole, and refuses it when:
 - a service uses an environment that is not in `accounts.yaml`;
 - the account in an `ecs_service` ARN is not the account of its environment;
 - two config files in one environment have the same destination, even in different services;
-- the same ECS service or the same destination appears under two environments.
+- the same ECS service or the same destination appears under two environments;
+- a `versions.account` or a `source_account` names an account that is not in `accounts.yaml`.
 
 > **Why?** Each of these would make two deployments overwrite each other, or send one environment's deployment to another. They are caught when you write the file, not during a run.
 
@@ -387,7 +514,7 @@ yumdrake run deploy-shop --env dev-01 --set backends=2.31.0 --set workers=1.4.2
 
 > **Why groups?** Services that are released together would otherwise need the same version typed many times. One group means one choice. Groups also let a person run part of a job, for example only `backends`, and let steps be written once for many services.
 
-A group whose steps only restart, check, stop or start services does not deploy a version, so it asks for none. The web application shows no version picker for it, and `yumdrake run` needs no `--set` for it. Giving it a version is an error. A group that also has a `copy-config` or `ecs-deploy` step asks for a version as before.
+A group whose steps only restart, check, stop or start services does not deploy a version, so it asks for none. The web application shows no version picker for it, and `yumdrake run` needs no `--set` for it. Giving it a version is an error. A group that also has a `copy-config` or `ecs-deploy` step, or a step that writes `{version}` in one of its fields, asks for a version as before.
 
 How to choose your groups:
 
@@ -421,11 +548,84 @@ steps:
 | `stable_for:` | Optional. Only on `verify`. How long the service must stay healthy. See [Optional: stable_for](#optional-stable_for). |
 | `count:` | Optional. Only on `ecs-resume`. The number of tasks to start when nothing was recorded. See [Optional: count](#optional-count). |
 
+The actions that work with files have more fields, such as `from`, `to` and `code`. Each is described with its action.
+
 A step runs once for each service in its group. With three services in `backends`, the step `roll` does three separate pieces of work, one per service. Each piece is called a **leg**, and the run page shows every leg with its own state and log.
+
+### Placeholders
+
+A **placeholder** is a name in curly braces, such as `{env}`, that Yumdrake replaces with a value when it plans a run. It lets one job file work in every environment.
+
+```yaml
+    from: "s3://{build_bucket}/site/{version}/site.zip"
+```
+
+For a run of the service `site` in `prod-01` at version `2.1.0`, with a var `build_bucket` of `example-builds`, this becomes `s3://example-builds/site/2.1.0/site.zip`. Put quotes around a value that starts with a placeholder or has a `{`, because YAML reads a bare `{` as the start of a mapping.
+
+The built-in placeholders:
+
+| Placeholder | Value |
+| --- | --- |
+| `{env}` | The name of the environment the run is in, such as `prod-01`. |
+| `{label}` | The label of that environment, such as `prod`. |
+| `{service}` | The name of the service the step is working on. |
+| `{version}` | The version chosen for the service's group. |
+| `{account}` | The AWS account number of the environment. |
+| `{run}` | The number of the run. |
+
+Every var of the service in that environment is a placeholder too. See [Block: vars](#block-vars).
+
+The rules:
+
+- A step is filled in once for every service, so the same step can name a different bucket for each service.
+- A name that is neither built in nor a var is an error: `unknown placeholder {site_buket}`. Yumdrake checks every environment the job may run in when you write the file, so the typo is found before anyone runs the job.
+- A step that writes `{version}` needs a version, like `copy-config` and `ecs-deploy` do: its group asks for one when the run is started.
+- `{run}` cannot be used in an account (`an account cannot depend on {run}`), because Yumdrake works out which accounts a run changes before the run exists.
+- To write a brace itself, write it twice: `{{` and `}}`.
+
+Placeholders work in these fields, and only in these:
+
+| Action | Fields |
+| --- | --- |
+| `s3-action` | `from` and `from_account` with `do: get`; `to` and `to_account` with `do: put`; `target` and `account` with `do: delete`. |
+| `run-code` | The values of `env`. |
+| `s3-publish` | `to` and `to_account`. |
+| `cf-invalidation` | `distribution` and every item of `paths`. |
+| `verify` | `url`. |
+
+A path in the workspace (`to` of a get, `from` of a put or a publish, `path`, `keep`) is never filled in. It must be plain text, so that the files a step reads can be matched with the files another step wrote.
+
+**Placeholders do not work inside `code`.** Yumdrake does not change the text of the code you wrote. To give the code a value, put the placeholder in `env` and read the environment variable in the code:
+
+```yaml
+    env:
+      SITE_URL: "{site_url}"
+    code: |
+      echo "building for $SITE_URL"
+```
+
+> **Why not in `code`?** The code is a program. If values were pasted into its text, a version or a var containing a quote or a semicolon could change what the program does. An environment variable is data: the shell never reads it as a command. The code stays the same text in every run, which is also what lets Yumdrake and the people reviewing the plan know exactly what will run.
+
+### The workspace
+
+Some steps move files: one downloads a build from S3, another unpacks and builds it, another uploads the result. They need a place to hand the files to each other. That place is the **workspace**.
+
+The workspace is a private set of files that belongs to one run. It is kept in an S3 bucket that your administrator set up for Yumdrake. It is not your bucket and nothing you publish ever comes from anywhere else.
+
+- **Each service of each run has its own workspace.** With three services in a group, there are three workspaces, and the steps of one service never see the files of another.
+- **It is empty when the run starts and gone when the run ends.** Yumdrake deletes it, and the bucket also expires old files as a second safety.
+- **It holds files and folders.** An entry is either one file or one folder with files in it. Each entry has a path such as `site.zip` or `public`. The path is relative, written with `/`, and has no `.` or `..` parts, no backslash and no braces.
+- **A step can only read what a step it needs wrote.** `s3-action get` and `run-code` (with `keep`) write entries. `s3-action put`, `s3-publish` and `run-code` read them. If a step reads `public` and no step it needs writes `public`, Yumdrake refuses the job when you write it: `step "publish" reads "public" from the workspace, but no step it needs writes that path (a step writes with s3-action get or run-code keep, and must be listed in needs, directly or through other steps)`.
+
+A path must match exactly: an entry `public` is not found by a step that reads `public/index.html`. A `run-code` step is the exception: it works on a disk, so it is given every entry at or below its `path`.
+
+The steps that wrote an entry record exactly which object they wrote. A step that reads it later reads only that object. If something replaced the object in between, the step fails with `the workspace entry <path> changed after the step that made it finished`.
+
+> **Why a workspace and not "run this on the build machine"?** Each step is its own piece of work with its own log, state and timeout. A failed build leaves nothing half-published, a restart of a step starts from files that are known, and the person approving a run can see the order of the steps: where the files come from, what builds them and where they go.
 
 ### The actions a step can use
 
-An **action** is the kind of work a step does. You choose it with `use:`. The sections below describe each action available today: what it does, when to use it, and an example.
+An **action** is the kind of work a step does. You choose it with `use:`. The sections below describe each action: what it does, when to use it, and an example. The first group works on ECS services. The second group, from `s3-action` on, works on files, builds and websites, and does not need an ECS service.
 
 ### Action: copy-config
 
@@ -498,7 +698,7 @@ Two things to know. `ecs-restart` changes no version, so a group with only this 
 
 ### Action: verify
 
-`verify` checks that a service is healthy and changes nothing. For each service in the group it reads the state of the service, again and again, until the service has been healthy for a while without a break.
+`verify` checks that a service is healthy and changes nothing. For each service in the group it reads the state of the service, again and again, until the service has been healthy for a while without a break. With a `url` it can ask a web address instead of ECS, or as well; see [Checking an address](#checking-an-address).
 
 ```yaml
 steps:
@@ -518,6 +718,36 @@ What happens for each service:
 Use it after a rollout, so that a deployment is only called a success when the service is really up. Use it on its own to find out whether an environment is in good shape.
 
 Two things to know. `verify` never changes anything, so it is safe to run at any time. And it fails at once on a service that is shut down (desired count 0), because a service with no tasks is not healthy; it does not wait for the timeout.
+
+#### Checking an address
+
+`verify` can also ask a web address instead of ECS, or as well. Use it for a website: the question is not whether a service is running, but whether the page is there.
+
+```yaml
+steps:
+  - name: check-site
+    use: verify
+    group: site
+    url: "{site_url}"
+    expect_status: 200
+    expect_text: Welcome
+    stable_for: 30s
+    timeout: 5m
+```
+
+| Line | Meaning |
+| --- | --- |
+| `url:` | The address, `http://` or `https://`. Placeholders work. |
+| `expect_status:` | Optional. The status the address must answer. Default 200. Needs `url`. |
+| `expect_text:` | Optional. Text that must be in the first 1 MiB of the answer, at most 1024 bytes. Needs `url`. |
+
+What happens for each service: Yumdrake asks the address from the runner on every look. The answer is healthy when the status is the expected one and the text, if you gave one, is in the page. As with ECS, the step succeeds when the answer has been healthy for `stable_for`, and fails when the `timeout` passes. When the service also has ECS fields, both must be healthy at the same time. A service without ECS fields is checked by its address alone, and a step with no `url` for such a service fails with `verify has nothing to check: the service has no ECS fields and the step names no url`.
+
+The address is asked from the runner, so it must be one the runner can reach. Yumdrake refuses addresses that would turn the check against the runner itself or the cloud: loopback (`127.0.0.1`), link-local (including the metadata service at `169.254.169.254`), unspecified, multicast and the IPv6 metadata range. The step fails at once with `the URL resolves to an address verify may not call`. Private addresses (`10.x`, `172.16.x`, `192.168.x`) are allowed, so you can check an internal site. Your administrator can narrow this further; then a refused address fails with `the URL is not allowed by the runner's settings`.
+
+The check sends no credentials, follows redirects only within the same host name, and never writes the answer to a log. A connection that fails says `could not reach <url>`, whatever the reason.
+
+> **Why does the step ask again on every look and not once?** A site can be up for a second and then break. A page that was cached before the invalidation, or a deployment that is still spreading, can answer wrongly for a short time. Asking again until the answer has been right for `stable_for` is how a person would check it too.
 
 ### Action: ecs-shutdown
 
@@ -569,6 +799,252 @@ What happens for each service:
 Use it to start what a shutdown stopped. See [Start it again](#start-it-again).
 
 Two things to know. `count` is only a fallback for a service nothing was recorded for, such as one that was stopped by hand: it never overrides a recorded number. And a group with only this action asks for no version, because the service starts again with the version it already has.
+
+### Action: s3-action
+
+`s3-action` moves files between S3 and the run's [workspace](#the-workspace), or deletes them from S3. What it does is chosen by `do:`, which has three values: `get`, `put` and `delete`.
+
+#### do: get
+
+`get` copies what is in S3 into the workspace, so that a later step can use it.
+
+```yaml
+steps:
+  - name: get-build
+    use: s3-action
+    do: get
+    group: site
+    from: "s3://example-builds/site/{version}/site.zip"
+    from_account: "111111111111"
+    to: site.zip
+```
+
+| Line | Meaning |
+| --- | --- |
+| `do: get` | Copy from S3 to the workspace. |
+| `from:` | The S3 location: `s3://<bucket>/<key>`. A key that ends with `/`, or no key at all, means the whole folder. Placeholders work. |
+| `from_account:` | Optional. The account whose connection reads it, in quotes. Without it, the account of the environment. Placeholders work. |
+| `to:` | The workspace path to write. Plain text. |
+
+What happens for each service:
+
+1. When the run is planned, Yumdrake looks at what `from` names and writes down each object's key, size and ETag (S3's fingerprint of the content). The plan fails if the object cannot be read.
+2. When the step runs, it reads only objects that still match what the plan saw. If one changed or went away, the step fails with `the object changed since planning` and writes nothing.
+3. A single object becomes a file in the workspace at `to`. A folder becomes a workspace folder at `to`, holding every object below it, with its path inside the folder.
+
+Use it to bring in a build, a config file or a folder of files.
+
+The one thing a beginner gets wrong is the slash. `from: s3://example-builds/site` names one object called `site`. `from: s3://example-builds/site/` names every object below the folder `site/`.
+
+#### do: put
+
+`put` copies from the workspace to S3. It overwrites objects with the same key and never deletes anything.
+
+```yaml
+  - name: put-flags
+    use: s3-action
+    do: put
+    group: site
+    from: flags.json
+    to: "s3://{site_bucket}/config/"
+```
+
+| Line | Meaning |
+| --- | --- |
+| `do: put` | Copy from the workspace to S3. |
+| `from:` | The workspace path to read. A step it needs must have written it. |
+| `to:` | The S3 location: `s3://<bucket>/<key>`. For a file, a key that ends with `/` keeps the file's name. For a folder, the key must end with `/`. |
+| `to_account:` | Optional. The account whose connection writes it. Changing another account has [a rule](#working-across-aws-accounts). |
+
+What happens for each service: Yumdrake checks that the workspace entry is the one the step that wrote it recorded, then uploads the file, or every file of the folder, to S3. The content type is chosen from the file name. The location in `to` is locked for the run, so no other run writes there at the same time.
+
+#### do: delete
+
+`delete` removes objects from S3.
+
+```yaml
+  - name: remove-old
+    use: s3-action
+    do: delete
+    group: site
+    target: "s3://{site_bucket}/old/"
+    max_objects: 100
+```
+
+| Line | Meaning |
+| --- | --- |
+| `do: delete` | Remove objects. |
+| `target:` | What to remove. A key that ends with `/` is every object below that folder. Any other key is that one object, and never a longer key that starts the same way. The key cannot be empty, and part of it must be written out: `s3://{site_bucket}/{x}` is refused, because the placeholder could be empty. |
+| `account:` | Optional. The account whose connection deletes. |
+| `max_objects:` | Optional. The most objects the step may delete. Default 10000, at most 100000. |
+
+What happens for each service:
+
+1. When the run is planned, Yumdrake lists what `target` matches and writes the list down. If more than `max_objects` match, the plan fails and nothing would be deleted.
+2. When the step runs, it lists again. If the list is not the one the plan saw, it deletes nothing and fails with `the objects under <target> changed since planning: <n> found, <m> planned`.
+3. It deletes the objects.
+
+Use it to remove an old release or a folder of temporary files.
+
+> **Why is the plan so strict about delete?** A delete cannot be undone. The person who approves a run sees how many objects it will remove and from where, and Yumdrake refuses to remove anything else, even if someone adds a file to the folder between the approval and the run.
+
+Rules for the fields: each is allowed only with some values of `do`. `from_account` only with `get`, `to_account` only with `put`, and `target`, `account` and `max_objects` only with `delete`. The parser says `from_account is only allowed with do: get, but step "x" has do: put`.
+
+An `s3-action` step cannot be restored: a restore does not undo a get, a put or a delete.
+
+### Action: run-code
+
+`run-code` runs your own shell code. It starts a one-off container in Yumdrake's own AWS account (a Fargate task, usually on Spot), gives it the workspace files it needs, runs your code, and takes back the paths you ask to keep.
+
+```yaml
+steps:
+  - name: build
+    use: run-code
+    group: site
+    image: curlimages/curl:8.11.1
+    path: build
+    keep: [build/public]
+    env:
+      SITE_URL: "{site_url}"
+    code: |
+      unzip -q site.zip
+      sh build.sh
+    timeout: 20m
+```
+
+| Line | Meaning |
+| --- | --- |
+| `image:` | The container image the code runs in. A tag or a digest is required, and `latest` is refused. The image must have `sh`, `tar` and `curl`; the code can use whatever else it has. |
+| `code:` | The shell code, at most 16 KiB. Yumdrake runs it with `sh -e`, so the first command that fails stops it. |
+| `path:` | Optional. A workspace path. The code runs in that folder, and receives the workspace entries at or below it. Without it the code runs at the root of the workspace. |
+| `keep:` | Optional. The paths, from the root of the workspace, that the code leaves for later steps. Each is a file or a folder. |
+| `env:` | Optional. Environment variables for the code. Placeholders work in the values. Names starting `YD_` or `AWS_` are refused. |
+| `cpu:` and `memory:` | Optional. The size of the container. Default 2048 and 4096 (MiB). They must make a size Fargate offers, for example 2048 and 4096. |
+| `retries_on_interruption:` | Optional. How many times to start again when Spot takes the container away. Default 2, at most 5. |
+| `cache:` | Optional. `true` reuses the kept files of an earlier run when nothing that could change them is different. |
+| `timeout:` | Optional. Default 30 minutes, at most 6 hours. |
+
+What happens for each service:
+
+1. Yumdrake gives the container a short-lived link for each workspace entry it may read, and a link for each path it may write. The container gets nothing else: no AWS credentials, and no way to reach any other file of the workspace.
+2. The container downloads the entries, goes into `path`, sets the environment variables and runs the code.
+3. When the code ends well, the container uploads each `keep` path. A path the code did not produce fails the step.
+4. Yumdrake notes exactly what was uploaded, so that a later step reads that and nothing else.
+
+The code finds these environment variables, besides those in `env`:
+
+| Variable | Value |
+| --- | --- |
+| `YD_ENV`, `YD_LABEL` | The name and the label of the environment. |
+| `YD_SERVICE`, `YD_VERSION` | The service and its version. |
+| `YD_ACCOUNT` | The AWS account number of the environment. |
+| `YD_RUN` | The run number. |
+| `YD_VAR_<NAME>` | One for each var of the service in this environment, with the name in upper case. |
+
+The log of the container appears in the run page, line by line.
+
+When the container stops with a status of 96, 97, 98 or 99, the problem is in the start or the end, not in your code:
+
+| Status | Meaning |
+| --- | --- |
+| 96 | The container could not fetch its script. |
+| 97 | An input could not be downloaded, or the image has no `curl` or no `tar`. |
+| 98 | A kept path is missing, holds a link, or could not be packed or uploaded. |
+| 99 | Your code itself exited with 96, 97, 98 or 99, which Yumdrake reports as 99 so that the meanings stay clear. |
+
+Use it for work no ready-made action does: unpack an archive, build a site, generate a file.
+
+Things a beginner gets wrong:
+
+- The code runs in a new container each time. Nothing stays except the paths in `keep`. A path that is not in `keep` is gone when the code ends.
+- A `keep` path is counted from the root of the workspace, even when `path` is set. With `path: build`, the folder `public` inside it is `build/public`.
+- Links cannot be kept. A kept folder that holds a link is refused with status 98.
+- Spot can take the container away, and Yumdrake then starts it again, up to `retries_on_interruption` times. The code must be safe to run twice.
+
+> **Why does the container get no AWS credentials?** Your code can be anything, including a build tool that runs hundreds of packages. If the container held a deployment role, any of them could use it. The container gets links for exactly the files it was promised, and the deployment itself is done by the later steps, which are written in the job and shown in the plan.
+
+`cache: true` makes Yumdrake keep what the step produced, per environment and service. A later run with the same image, code, path, `keep`, `env`, `YD_` values (except the run number) and workspace inputs reuses it and does not start a container. Anything that differs, including the version, runs the code.
+
+A `run-code` step is not restorable. It changes nothing outside the workspace.
+
+### Action: s3-publish
+
+`s3-publish` makes a folder in S3 hold exactly the files of a folder in the workspace. It is the action for publishing a website.
+
+```yaml
+steps:
+  - name: publish
+    use: s3-publish
+    group: site
+    from: public
+    to: "s3://{site_bucket}/site/"
+    cache_control:
+      - match: "assets/**"
+        value: "public, max-age=31536000"
+```
+
+| Line | Meaning |
+| --- | --- |
+| `from:` | The workspace folder to publish. A step it needs must have written it. |
+| `to:` | The S3 folder to publish into: `s3://<bucket>/<key>/`. The key ends with `/` and cannot be empty, so the whole bucket cannot be the target. |
+| `to_account:` | Optional. The account whose connection writes. Changing another account has [a rule](#working-across-aws-accounts). |
+| `delete:` | Optional. `true` (the default) removes files in `to` that the folder does not have. `false` leaves them. |
+| `last:` | Optional. Patterns of files uploaded after all the others. Default `["*.html"]`. |
+| `cache_control:` | Optional. A list of `match` and `value`: the `Cache-Control` header for the files that match. The first rule that matches a file wins. |
+| `allow_shrink:` | Optional. `true` allows a folder with fewer than half the files that are live now. |
+
+A pattern without a `/` is compared with the name of a file at any depth, so `*.html` means every HTML file of the site. A pattern with a `/` is compared with the whole path, one part at a time; `*` never crosses a `/`, and a part that is `**` means any number of folders.
+
+What happens for each service:
+
+1. Yumdrake unpacks the folder on the runner and lists the files live under `to`.
+2. It checks the guards. It refuses an empty folder, a destination with more than 100000 objects, and, unless `allow_shrink` is true, a folder with fewer than half as many files as the live site.
+3. **Before it changes anything**, it saves every object it will overwrite or delete, and the names of the files it adds, in an archive, together with the plan. If it cannot save them, it changes nothing.
+4. It uploads the files that are new or different. A file with the same content but a different `Content-Type` or `Cache-Control` is uploaded again. Files that match `last` go up after all the others, so a visitor never gets a page that points to files that are not there yet.
+5. It removes the live files the folder does not have, when `delete` is true, and only those it listed in step 1 with the content it saw.
+
+If anything under `to` changes while the step runs, for example another process writes a file, the step stops with `the site changed while it was being published: <key>`. The outcome is then `unknown`, and the archive says what was done.
+
+Restore puts back the files a publish replaced or removed and removes the files it added, leaving alone anything changed since.
+
+Use it for a website or any set of files that must equal a folder.
+
+Things a beginner gets wrong:
+
+- `to` needs the final `/`. `s3://bucket/site` is refused; write `s3://bucket/site/`.
+- `delete: true` is the default, so the folder in `to` must belong to this site alone. Anything else that lives there is removed.
+- A folder with only a few files over a big site is refused on purpose. That is usually a build that went wrong. If it is right, set `allow_shrink: true`.
+- A run cannot publish to a folder and also write into it from another step, or publish to a folder and to a folder inside it. Yumdrake says `the run writes to s3://... and also to s3://..., which lies inside it`.
+
+> **Why is the archive made before the upload?** A publish replaces files people are using. If the new site is wrong, the old one must still exist somewhere. Saving it first is the only way to have it when the step fails halfway.
+
+### Action: cf-invalidation
+
+`cf-invalidation` tells CloudFront to forget its cached copies of some paths, so that visitors get the files that were just published.
+
+```yaml
+steps:
+  - name: clear
+    use: cf-invalidation
+    group: site
+    distribution: "arn:aws:cloudfront::{account}:distribution/{distribution_id}"
+    paths: ["/index.html", "/assets/*"]
+```
+
+| Line | Meaning |
+| --- | --- |
+| `distribution:` | The ARN of the distribution: `arn:aws:cloudfront::<account>:distribution/<id>`. The account in it decides which connection is used. Placeholders work. |
+| `paths:` | Optional. The paths to invalidate, each starting with `/`. Up to 100. Default `["/*"]`, which is everything. |
+
+What happens for each service:
+
+1. When the run is planned, Yumdrake checks that the distribution exists, with the account in the ARN.
+2. The step asks CloudFront for one invalidation of the paths, once for each service. If the answer is lost, it asks again with the same request, and CloudFront answers with the invalidation it already made.
+3. It waits until CloudFront says the invalidation is complete, or until the `timeout` passes (15 minutes when you do not set one). A timeout does not stop the invalidation: CloudFront may still finish it.
+
+Use it right after `s3-publish`, so that nobody sees an old copy.
+
+A distribution in another account is a change to that account, with [the same rule](#working-across-aws-accounts) as `put`. A `cf-invalidation` step is not restorable.
 
 ### Putting steps in order: needs
 
@@ -638,7 +1114,7 @@ How many legs of this step may run at the same time. Without it the step sets no
     timeout: 30m
 ```
 
-How long the step waits for one service before it gives up. Without it the wait is 15 minutes. `timeout` is allowed on every action except `copy-config`, which does not wait for anything.
+How long the step waits for one service before it gives up. Without it the wait is 15 minutes, except for `run-code` and `s3-publish`, which wait 30 minutes. `run-code` accepts at most 6 hours. `timeout` is allowed on every action except `copy-config`, which does not wait for anything.
 
 > **Why change it?** A service with many tasks or a slow start-up can need more than 15 minutes to roll. Raise the timeout for that step, so that a slow but healthy rollout is not reported as a failure.
 
@@ -651,7 +1127,7 @@ How long the step waits for one service before it gives up. Without it the wait 
     stable_for: 1m
 ```
 
-How long a service must stay healthy, without a single break, before `verify` succeeds. From 1 second to 1 hour. Without it the time is 30 seconds. `stable_for` is allowed only on `verify` steps.
+How long a service, or an address, must stay healthy, without a single break, before `verify` succeeds. From 1 second to 1 hour. Without it the time is 30 seconds. `stable_for` is allowed only on `verify` steps.
 
 > **Why wait at all?** A service can look healthy for a moment and then crash. Waiting a little catches the service that starts, serves for ten seconds and stops. A longer time is more certain and slower.
 
@@ -744,6 +1220,39 @@ steps:
 ```
 
 Read as a story: copy the backends' config; roll each backend as soon as its own config is in place, two at a time, waiting up to 20 minutes for each; when every backend has rolled, roll the workers.
+
+## Working across AWS accounts
+
+Everything so far happens in the account of the environment the run is in. Some jobs need another account: the builds are in a build account, the website is in a customer account. The files name the account where they need it:
+
+| Field | Where | Meaning |
+| --- | --- | --- |
+| `versions.account` | Service file | The account that reads the build bucket for the version list and for `version exists`. |
+| `source_account` | `tomls` item of a service file | The account that reads the TOML file's source. |
+| `from_account` | `s3-action` with `do: get` | The account that reads the objects. |
+| `to_account` | `s3-action` with `do: put`, and `s3-publish` | The account that writes. |
+| `account` | `s3-action` with `do: delete` | The account that deletes. |
+| The account in `distribution` | `cf-invalidation` | The account that asks CloudFront. |
+
+Write an account as 12 digits in quotes, or as a placeholder that gives them, such as `"{account}"`. Leave it out, and it is the account of the environment. Each account must be listed in `accounts.yaml`: Yumdrake says `from_account "333333333333" is not an account in accounts.yaml` when it is not.
+
+**Reading is always allowed.** A job may read from any connected account: `versions.account`, `source_account` and `from_account` need nothing more.
+
+**Changing another account has a rule.** A step that writes to, deletes in or invalidates an account other than the one of the run's environment *changes* that account. For that:
+
+1. **The job must be allowed to run in that account.** At least one environment of the other account must have a label the job lists in `environment.labels`. Otherwise the parser says `step "put-file" changes AWS account 222222222222, but the job may not run in any environment of that account (its labels are dev); seen when it runs in dev-01`.
+2. **The person who starts the run needs `run` in every such environment.** Those are the environments of the other account whose labels the job allows. Without it, the run is refused with the account and the step named.
+3. **That account's approvals and freezes apply.** If one of those environments has a label that needs approval, the run waits for an approval, and the approver needs `approve` there too. A freeze on one of them holds the run in `queued`.
+
+The plan, the run page and `yumdrake approvals list` show the accounts a run changes and why it needs an approval.
+
+> **Why a rule for changes and not for reads?** A read cannot break anything in the other account. A write can. The people who decide what may happen in the production account should also decide who can write into it from a job that started somewhere else, and the labels, permissions and approvals they already use are how they do it.
+
+The rule does not cover everything. It guards the boundary between accounts and nothing else:
+
+- It does not separate environments that share one account. A step can change anything in the account of its own environment, whatever the labels.
+- It does not look inside the other account. Which bucket or folder a step may write to is decided by the role Yumdrake holds there, not by the job.
+- It does not apply to `run-code`, which runs your own code and holds no AWS credentials, or to buckets in other accounts that the environment's own role reaches through a bucket policy.
 
 ## Recipes
 
@@ -917,6 +1426,158 @@ steps:
 
 With `max_parallel: 1` the second service is restarted only after the first one is running again, so the environment is never down all at once.
 
+### Deploy a frontend built at deploy time
+
+The build is a zip in a bucket, and each environment has its own config file. The job gets both, builds the site in a container, publishes it, clears the CDN and checks the address. This uses the `site` service of [A complete service file for a frontend](#a-complete-service-file-for-a-frontend).
+
+```yaml
+groups:
+  site:
+    label: The site
+    services: [site]
+
+steps:
+  - name: get-build
+    use: s3-action
+    do: get
+    group: site
+    from: "s3://example-builds/site/{version}/site.zip"
+    from_account: "111111111111"
+    to: site.zip
+  - name: get-config
+    use: s3-action
+    do: get
+    group: site
+    from: "s3://example-config/{env}/site.toml"
+    from_account: "222222222222"
+    to: site.toml
+  - name: build
+    use: run-code
+    group: site
+    image: curlimages/curl:8.11.1
+    keep: [public]
+    timeout: 20m
+    needs:
+      - step: get-build
+        scope: service
+      - step: get-config
+        scope: service
+    code: |
+      unzip -q site.zip -d src
+      cp site.toml src/config.toml
+      (cd src && sh build.sh)
+      mkdir public
+      cp -r src/dist/. public/
+      files=$(find public -type f | wc -l)
+      if [ "$files" -lt 10 ]; then
+        echo "only $files files were built, at least 10 are expected" >&2
+        exit 1
+      fi
+  - name: publish
+    use: s3-publish
+    group: site
+    from: public
+    to: "s3://{site_bucket}/site/"
+    needs:
+      - step: build
+        scope: service
+  - name: clear-cache
+    use: cf-invalidation
+    group: site
+    distribution: "arn:aws:cloudfront::{account}:distribution/{distribution_id}"
+    needs:
+      - step: publish
+        scope: service
+  - name: check
+    use: verify
+    group: site
+    url: "{site_url}"
+    stable_for: 30s
+    needs:
+      - step: clear-cache
+        scope: service
+```
+
+The build step has a guard. If the build produced fewer than ten files, the code exits with an error, the step fails, and nothing is published. `s3-publish` has its own guards, but only your own count knows what a good build of your site looks like. Change `10` to a number that suits your site. The build fails the first time a build tool breaks quietly, and the live site is not touched.
+
+### Publish a ready-made folder
+
+The build already exists as a folder of files in S3, so nothing has to be built.
+
+```yaml
+groups:
+  site:
+    services: [site]
+
+steps:
+  - name: get-folder
+    use: s3-action
+    do: get
+    group: site
+    from: "s3://example-builds/site/{version}/dist/"
+    from_account: "111111111111"
+    to: dist
+  - name: publish
+    use: s3-publish
+    group: site
+    from: dist
+    to: "s3://{site_bucket}/site/"
+    needs:
+      - step: get-folder
+        scope: service
+```
+
+The `/` at the end of `from` makes the step copy the whole folder. Without it, it would look for one object called `dist`.
+
+### Copy a file between accounts
+
+Read a file from one account and put it in the account of the environment.
+
+```yaml
+groups:
+  site:
+    services: [site]
+
+steps:
+  - name: get-flags
+    use: s3-action
+    do: get
+    group: site
+    from: "s3://example-config/shared/{env}/flags.json"
+    from_account: "222222222222"
+    to: flags.json
+  - name: put-flags
+    use: s3-action
+    do: put
+    group: site
+    from: flags.json
+    to: "s3://{site_bucket}/config/"
+    needs:
+      - step: get-flags
+        scope: service
+```
+
+Reading from account `222222222222` is always allowed. The put goes to the account of the environment, so it needs no extra permission. To write into another account, add `to_account` to the put: then [the rule for changing another account](#working-across-aws-accounts) applies.
+
+### Clear a CDN path after a deploy
+
+Make the CDN forget some paths without publishing anything, for example after someone fixed a file by hand.
+
+```yaml
+groups:
+  site:
+    services: [site]
+
+steps:
+  - name: clear-cache
+    use: cf-invalidation
+    group: site
+    distribution: "arn:aws:cloudfront::{account}:distribution/{distribution_id}"
+    paths: ["/index.html", "/assets/*"]
+```
+
+This job asks for no version. To clear the cache after a publish, put the same step at the end of the publishing job, with `needs` on the publish step, as in the first recipe.
+
 ## Check your files
 
 Check the files on your own computer before you push them. The `yumdrake` command line does this without connecting to anything:
@@ -960,6 +1621,22 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `group "x" takes no version: none of its steps deploys a version` | You gave a version to a group that only restarts, checks, stops or starts services. Leave the version out. |
 | `needs scope "service" requires the same group` | A `scope: service` need joins two steps of different groups. Use the same group, or remove the scope. |
 | `steps form a dependency cycle` | Two steps need each other, directly or through others. Remove one of the `needs`. |
+| `step "x" uses ecs-deploy, but service "y" has no ecs_service in environment "z"` | The action works on an ECS service and this service has none there. Use an action for files, or add `ecs_service` and `ecr_repository`. |
+| `var name "env" is a built-in placeholder; pick another name` | A var cannot be called `env`, `label`, `service`, `version`, `account` or `run`. Pick another name. |
+| `unknown placeholder {x}` | The name in braces is not a built-in and not a var of the service in that environment. Check the spelling, and that every environment of the service has the var. |
+| `from_account is only allowed with do: get, but step "x" has do: put` | The field belongs to another `do`. `from_account` goes with `get`, `to_account` with `put`, and `target`, `account` and `max_objects` with `delete`. |
+| `code is only allowed on run-code steps, but step "x" uses "y"` | Remove the field, or change the step to the action that takes it. |
+| `step "x" reads "p" from the workspace, but no step it needs writes that path` | Add the step that writes `p` (a `get` with `to: p`, or a `run-code` with `keep: [p]`) and list it in `needs`. The path must be the same text. |
+| `image "x" needs an explicit tag or digest` | Write `image: name:1.2.3`. A tag called `latest` is refused too. |
+| `env name "AWS_X" is invalid: names starting with AWS_ are reserved` | Rename the variable. Names starting with `YD_` are reserved as well. |
+| `timeout 7h0m0s is more than 6h on a run-code step` | A `run-code` step may take at most 6 hours. |
+| `to "s3://b/site" must end with /: it names the folder the site is published into` | Add the final `/` to the `to` of `s3-publish`. |
+| `to "s3://b/" has no key: name at least a key prefix, not the whole bucket` | A publish or a delete needs a folder of the bucket. It never takes the whole bucket. |
+| `target "s3://b/{x}" is refused: its key is only placeholders` | Write part of the key out, such as `s3://b/{x}/old/`, so that an empty value cannot reach the whole bucket. |
+| `versions.from "..." must contain {version} exactly once` | Write `{version}` once, as a whole part of the path, such as `s3://builds/site/{version}/site.zip`. |
+| `expect_status needs url: it is the answer expected from that address` | `expect_status` and `expect_text` belong to a `verify` step with a `url`. |
+| `step "x" changes AWS account N, but the job may not run in any environment of that account` | The step writes to another account. Add a label of an environment of that account to `environment.labels`, or write in the account of the environment. See [Working across AWS accounts](#working-across-aws-accounts). |
+| `from_account "N" is not an account in accounts.yaml` | The account is not listed. Check the 12 digits, or add the account to `accounts.yaml`. |
 
 ## Every field at a glance
 
@@ -982,11 +1659,14 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `versions.pattern` | No | A regular expression that tags must match. |
 | `versions.sort` | No | `semver` (default) or `pushed`. |
 | `versions.limit` | No | 1 to 1000. Default 100. |
+| `versions.from` | No | `s3://<bucket>/<key>` with `{version}` once as a whole path part, and optionally `{service}`. The bucket is written out. Lists folders of a bucket instead of ECR tags. |
+| `versions.account` | No | A 12-digit account in quotes, in `accounts.yaml`. Needs `versions.from`. Default: the account of the environment. |
 | `environments` | Yes | At least one entry. Each key is an environment name from `accounts.yaml`. |
-| `environments.<env>.ecs_service` | Yes | A full ECS service ARN, in the environment's account. |
-| `environments.<env>.ecr_repository` | Yes | A full ECR repository address. |
+| `environments.<env>.ecs_service` | With `ecr_repository` | A full ECS service ARN, in the environment's account. Write both or neither. |
+| `environments.<env>.ecr_repository` | With `ecs_service` | A full ECR repository address. |
+| `environments.<env>.vars` | No | Names (lower-case letters, digits, underscores, at most 32, not a built-in) to text of at most 256 bytes. At most 64 per environment. |
 | `environments.<env>.env_files[]` | No | `name`, `source_env_path` (`<owner>/<repo>/<path>`) and `destination_env_path` (`s3://<bucket>/<key>`). |
-| `environments.<env>.tomls[]` | No | `name`, `source_toml_path` and `destination_toml_path` (both `s3://<bucket>/<key>`). |
+| `environments.<env>.tomls[]` | No | `name`, `source_toml_path` and `destination_toml_path` (both `s3://<bucket>/<key>`), and optionally `source_account`, a 12-digit account in quotes. |
 
 ### Job file
 
@@ -1002,12 +1682,37 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `approval.expires` | No | A duration. Default `24h`. |
 | `notify.slack` | No | A channel name starting with `#`, in quotes. |
 | `steps[].name` | Yes | A name, unique in the job. |
-| `steps[].use` | Yes | An action: `copy-config`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown` or `ecs-resume`. |
+| `steps[].use` | Yes | An action: `copy-config`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `s3-action`, `run-code`, `s3-publish` or `cf-invalidation`. |
 | `steps[].group` | Yes | A group id from `groups`. |
 | `steps[].needs` | No | Step names, or mappings with `step` and `scope` (`step` or `service`). |
 | `steps[].max_parallel` | No | At least 1. Left out: no limit. |
-| `steps[].timeout` | No | A duration. On every action except `copy-config`. Left out: 15 minutes. |
+| `steps[].timeout` | No | A duration. On every action except `copy-config`. Left out: 15 minutes (30 for `run-code` and `s3-publish`). At most 6 hours on `run-code`. |
 | `steps[].stable_for` | No | A duration from 1 second to 1 hour. Only on `verify` steps. Left out: 30 seconds. |
 | `steps[].count` | No | A whole number from 1 to 10000. Only on `ecs-resume` steps. Used only when nothing was recorded for the service. |
+| `steps[].do` | With `s3-action` | `get`, `put` or `delete`. |
+| `steps[].from` | With `get`, `put` and `s3-publish` | `get`: an S3 location. `put` and `s3-publish`: a workspace path. Placeholders only in an S3 location. |
+| `steps[].to` | With `get`, `put` and `s3-publish` | `get`: a workspace path. `put`: an S3 location. `s3-publish`: an S3 folder ending in `/`, never a whole bucket. |
+| `steps[].from_account` | No | With `do: get`. A 12-digit account in quotes, or a placeholder. Default: the account of the environment. |
+| `steps[].to_account` | No | With `do: put` and on `s3-publish`. As above. Changing another account has a rule. |
+| `steps[].target` | With `delete` | An S3 location with a written-out key. A key ending in `/` is a folder. |
+| `steps[].account` | No | With `do: delete`. As above. |
+| `steps[].max_objects` | No | With `do: delete`. From 1 to 100000. Default 10000. |
+| `steps[].image` | With `run-code` | An image with a tag (not `latest`) or a digest. It needs `sh`, `tar` and `curl`. |
+| `steps[].code` | With `run-code` | Shell code, at most 16 KiB. No placeholders. |
+| `steps[].path` | No | A workspace path where the code runs. |
+| `steps[].keep` | No | A list of workspace paths the code leaves for later steps. |
+| `steps[].env` | No | Names to text. Placeholders work in the values. No names that start with `YD_` or `AWS_`. |
+| `steps[].cpu`, `steps[].memory` | No | A size Fargate offers. Default 2048 and 4096. |
+| `steps[].retries_on_interruption` | No | 0 to 5. Default 2. |
+| `steps[].cache` | No | `true` or `false`. |
+| `steps[].delete` | No | On `s3-publish`. `true` (default) or `false`. |
+| `steps[].last` | No | On `s3-publish`. Patterns of files uploaded last. Default `["*.html"]`. |
+| `steps[].cache_control` | No | On `s3-publish`. A list of `match` and `value`. |
+| `steps[].allow_shrink` | No | On `s3-publish`. `true` or `false`. Default `false`. |
+| `steps[].distribution` | With `cf-invalidation` | A CloudFront distribution ARN. |
+| `steps[].paths` | No | On `cf-invalidation`. Up to 100 paths starting with `/`. Default `["/*"]`. |
+| `steps[].url` | No | On `verify`. An `http://` or `https://` address. |
+| `steps[].expect_status` | No | On `verify`, with `url`. 100 to 599. Default 200. |
+| `steps[].expect_text` | No | On `verify`, with `url`. Text of at most 1024 bytes. |
 
 The [YAML reference](../yaml-reference.md), in the same documentation folder as this guide, lists every rule in full.
