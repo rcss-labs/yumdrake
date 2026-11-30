@@ -78,6 +78,7 @@ var demoFolders = []struct {
 }{
 	{"Backend", []string{"jobs/deploy-api.yaml", "jobs/deploy-all.yaml"}},
 	{"Frontend", []string{"jobs/deploy-web.yaml"}},
+	{"Operations", []string{"jobs/restart-services.yaml", "jobs/stop-services.yaml", "jobs/start-services.yaml"}},
 }
 
 var demoPeople = []demoUser{
