@@ -1,0 +1,5 @@
+apiVersion: yumdrake/v1
+kind: Accounts
+accounts:
+  - aws_account: 123
+    environments: []

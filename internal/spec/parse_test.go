@@ -277,6 +277,23 @@ func TestParseRejections(t *testing.T) {
 	}
 }
 
+// An account whose id is unusable has no id to quote; the problem must not print `account ""`.
+func TestParseEmptyAccountWithUnusableIDOmitsBlankID(t *testing.T) {
+	problems := parseAccountsProblems("accounts-empty-environments-bad-id.yaml", readFixture(t, "invalid/accounts-empty-environments-bad-id.yaml"))
+	var found bool
+	for _, problem := range problems {
+		if strings.Contains(problem.Message, `account ""`) {
+			t.Errorf("message names an empty account id: %q", problem.Message)
+		}
+		if strings.Contains(problem.Message, "account must have at least one environment") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("no problem says %q: %v", "account must have at least one environment", problems)
+	}
+}
+
 func TestSourceEnvPathRefusesDotSegmentsAndEscapes(t *testing.T) {
 	base := string(readFixture(t, "invalid/service-source-two-parts.yaml"))
 	service := func(path string) Problems {

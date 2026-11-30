@@ -562,7 +562,11 @@ func (p *parser) account(n *yaml.Node) (string, []Environment) {
 	}
 	envsNode := p.require(fields, n, "environments")
 	if envsNode != nil && envsNode.Kind == yaml.SequenceNode && len(envsNode.Content) == 0 {
-		p.add(envsNode.Line, "account %q must have at least one environment", id)
+		if id == "" {
+			p.add(envsNode.Line, "account must have at least one environment")
+		} else {
+			p.add(envsNode.Line, "account %q must have at least one environment", id)
+		}
 	}
 	var environments []Environment
 	for _, item := range p.sequenceOrEmpty(envsNode, "environments") {
