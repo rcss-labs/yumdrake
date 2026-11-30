@@ -9,7 +9,7 @@ Open **Jobs** and select a job. The **Run** tab is where you choose what to depl
 ## 2. Choose the environment and versions
 
 1. Choose an **environment**. Only environments whose label the job allows are offered.
-2. Pick a version for each group in the version picker. The picker lists tags that every service of the group has in common, newest first, using each service's version rule (see the [YAML reference](../yaml-reference.md#service-files)). The **Versions** page shows what is deployed now in every environment.
+2. Pick a version for each group in the version picker. The picker lists tags that every service of the group has in common, newest first, using each service's version rule (see the [YAML reference](../yaml-reference.md#service-files)).
 3. To give one service its own version, or to leave some services out, use **Choose services**.
 
 ## 3. Run
@@ -55,5 +55,4 @@ If a leg ends **unknown**, the run waits for a person. See [Handle a failed or u
 | Runs | Every run, filterable by job, environment, state and text. |
 | Queue | Runs waiting or running, which lock blocks which, and the runners. |
 | Approvals | Runs waiting for approval and whether you may decide each. |
-| Versions | What is deployed now, per service and environment. |
 | Inventory | The environments and services Yumdrake read, the active commit, and any rejected commit with its problems. |

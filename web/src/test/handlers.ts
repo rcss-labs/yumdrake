@@ -39,7 +39,6 @@ import type {
   Overview,
   QueueView,
   RunningCell,
-  RunningMatrix,
   ServicePage,
   SystemHealth,
   Problem,
@@ -720,20 +719,6 @@ export const absentCell: RunningCell = {
   behind: false,
   error: '',
   read_at: '',
-}
-
-/** The default answer of GET /api/v1/versions/running: two environments of different labels. */
-export function runningFixture(): RunningMatrix {
-  return {
-    environments: [
-      { name: 'hetzner-01', label: 'dev', aws_account: '111111111111', config_fallback: true },
-      { name: 'prod-01', label: 'prod', aws_account: '333333333333', config_fallback: false },
-    ],
-    rows: [
-      { service: 'backend-api', cells: [runningCell('1.4.2'), runningCell('1.4.2')] },
-      { service: 'billing', cells: [runningCell('2.0.1'), absentCell] },
-    ],
-  }
 }
 
 /** The default answer of GET /api/v1/queue: two runners, one run running, one waiting on it, one lock. */
@@ -1931,14 +1916,7 @@ export const handlers: HttpHandler[] = [
     return json(channel.includes('missing') ? { ok: false, code: 'channel_not_found' } : { ok: true, code: '' })
   }),
 
-  // ---- Running versions and the service page (Plan 9) ----
-  route('GET', '/api/v1/versions/running', view, ({ url, me }) => {
-    if (url.searchParams.get('refresh') === '1' && me && !can(me, 'manage_connections')) {
-      return errorResponse(403, 'forbidden', 'You do not have permission to do this')
-    }
-    return json(runningFixture())
-  }),
-
+  // ---- The service page (Plan 9) ----
   route('GET', '/api/v1/services/:name', view, ({ params }) => {
     const service = state.services.find((candidate) => candidate.name === params.name)
     return service ? json(servicePageFixture(service)) : notFound('service')

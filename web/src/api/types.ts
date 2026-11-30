@@ -1173,18 +1173,6 @@ export interface RunningCell {
   read_at: string
 }
 
-export interface RunningRow {
-  service: string
-  /** One cell per environment of the matrix, in the same order. */
-  cells: RunningCell[]
-}
-
-/** GET /api/v1/versions/running (?refresh=1 reads ECS again; needs manage_connections). */
-export interface RunningMatrix {
-  environments: EnvironmentSummary[]
-  rows: RunningRow[]
-}
-
 export interface ServiceEnvironmentRunning {
   environment: string
   label: string

@@ -9,7 +9,7 @@ import type { DataColumn } from '../../ui'
 import { ServiceInventoryBlock } from '../inventory/ServiceInventoryBlock'
 import { useRestoreRun } from '../runs/actions'
 import { restoreDialogCopy } from '../runs/restoreCopy'
-import { MarkerWithWords, markersOf } from '../versions/markers'
+import { MarkerWithWords, markersOf } from './markers'
 import './service.css'
 
 interface ConfigRow extends ServiceConfigItem {
@@ -134,7 +134,7 @@ export function ServicePage() {
 
   return (
     <>
-      <PageHeader title={service.name} crumbs={<Link to="/versions">Versions</Link>} />
+      <PageHeader title={service.name} crumbs={<Link to="/inventory?tab=services">Inventory</Link>} />
       <Facts
         className="svc-facts"
         items={[

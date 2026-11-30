@@ -23,7 +23,6 @@ const navGroups: NavItem[][] = [
     { to: '/approvals', label: 'Approvals', icon: 'approvals' },
   ],
   [
-    { to: '/versions', label: 'Versions', icon: 'versions' },
     { to: '/inventory', label: 'Inventory', icon: 'inventory' },
   ],
   [{ to: '/cli', label: 'CLI', icon: 'cli' }],

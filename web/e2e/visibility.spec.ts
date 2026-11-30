@@ -2,10 +2,10 @@ import { expect, test, type Page } from '@playwright/test'
 import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { resumeRunner, stopRunner } from './runner'
-import { stubApprovals, stubFreezes, stubRunningVersions } from './stubs'
+import { stubApprovals, stubFreezes } from './stubs'
 
 // The visibility screens in a real browser: the real orchestrator, the real runner with fake steps, and no AWS
-// (the orchestrator's AWS address is unreachable on purpose). Only GET /api/v1/versions/running is stubbed.
+// (the orchestrator's AWS address is unreachable on purpose).
 //
 // This file must run last: it pauses the runner. Playwright runs files in alphabetical order, and "visibility"
 // sorts after foundation and runs. afterAll resumes the runner whatever happens.
@@ -48,12 +48,11 @@ test.afterAll(() => {
   resumeRunner()
 })
 
-test('the overview, versions, service, queue and health screens tell the truth about real runs', async ({ page }) => {
+test('the overview, service, queue and health screens tell the truth about real runs', async ({ page }) => {
   test.setTimeout(240_000)
   expect(baseURL, 'the global setup must provide the orchestrator address').not.toBe('')
   await stubApprovals(page)
   await stubFreezes(page)
-  await stubRunningVersions(page)
 
   // Sign in. The password is set natively so no step title shows it.
   await page.goto(`${baseURL}/sign-in`)
@@ -112,47 +111,6 @@ test('the overview, versions, service, queue and health screens tell the truth a
   await expect
     .poll(() => page.evaluate(() => (document.scrollingElement?.scrollHeight ?? 0) <= window.innerHeight + 1))
     .toBe(true)
-
-  // ---- Versions: the stubbed matrix, a search and "Only differences" ----
-  await page.goto(`${baseURL}/versions`)
-  await expect(page.getByRole('heading', { name: 'Versions', level: 1 })).toBeVisible()
-  const matrix = page.getByRole('table', { name: 'Running versions' })
-  await expect(matrix.getByRole('link', { name: service })).toBeVisible()
-  await expect(matrix.getByRole('link', { name: 'billing' })).toBeVisible()
-  await expect(matrix.getByRole('link', { name: 'orders' })).toBeVisible()
-  await expect(page.getByText('3 of 3 services')).toBeVisible()
-  await shots(page, 'versions')
-
-  // ---- Versions on a narrow screen: the matrix scrolls inside its card and the service column stays put ----
-  const viewport = page.viewportSize()
-  expect(viewport, 'the viewport the test uses').not.toBeNull()
-  await page.setViewportSize({ width: 380, height: 800 })
-  const pageWidth = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, inner: window.innerWidth }))
-  expect(pageWidth.scroll, 'the page does not scroll sideways').toBeLessThanOrEqual(pageWidth.inner)
-  const wrapper = page.locator('.versions-scroll')
-  expect(await wrapper.evaluate((element) => element.scrollWidth > element.clientWidth), 'the matrix overflows its card').toBe(true)
-  const serviceCell = matrix.locator('tbody tr').first().locator('td.versions-service-col')
-  expect(await serviceCell.evaluate((element) => getComputedStyle(element).position), 'the service column is sticky').toBe('sticky')
-  const offset = await wrapper.evaluate((element) => {
-    element.scrollLeft = element.scrollWidth
-    const cell = element.querySelector('tbody tr td.versions-service-col') as HTMLElement
-    return cell.getBoundingClientRect().left - element.getBoundingClientRect().left
-  })
-  expect(Math.abs(offset), 'the service column stays at the left edge after scrolling').toBeLessThanOrEqual(1)
-  await page.setViewportSize(viewport!)
-  await page.getByRole('searchbox', { name: 'Find a service' }).fill('ord')
-  await expect(matrix.getByRole('link', { name: 'orders' })).toBeVisible()
-  await expect(matrix.getByRole('link', { name: service })).toHaveCount(0)
-  await expect(page.getByText('1 of 3 services')).toBeVisible()
-  await page.getByRole('searchbox', { name: 'Find a service' }).fill('')
-  await expect(page.getByText('3 of 3 services')).toBeVisible()
-  // The box is controlled by the address, which the router updates a moment after the click: click, then wait.
-  await page.getByLabel('Only differences').click()
-  await expect(page.getByLabel('Only differences')).toBeChecked()
-  await expect(matrix.getByRole('link', { name: 'orders' })).toHaveCount(0)
-  await expect(matrix.getByRole('link', { name: service })).toBeVisible()
-  await expect(matrix.getByRole('link', { name: 'billing' })).toBeVisible()
-  await expect(page.getByText('2 of 3 services')).toBeVisible()
 
   // ---- A service page: its deployment history and a way to restore ----
   await page.goto(`${baseURL}/services/${service}`)
