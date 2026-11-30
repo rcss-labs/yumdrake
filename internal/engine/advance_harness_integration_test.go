@@ -19,6 +19,10 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/testutil/testdb"
 )
 
+// testVersions is the version rule of the fixture services: the fake runs use
+// versions like "1.0", which the default pattern does not accept.
+var testVersions = spec.VersionRule{Pattern: `^[0-9.]+$`}
+
 const (
 	testEnvironment = "staging"
 	testLabel       = "dev"
@@ -150,7 +154,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	for i := 1; i <= 8; i++ {
 		name := fmt.Sprintf("s%d", i)
 		names = append(names, name)
-		inv.Services[name] = spec.Service{Name: name, Environments: map[string]spec.ServiceEnv{
+		inv.Services[name] = spec.Service{Name: name, Versions: testVersions, Environments: map[string]spec.ServiceEnv{
 			testEnvironment: {
 				ECSService: fmt.Sprintf("arn:aws:ecs:eu-west-1:%s:service/cluster/%s-staging", testAWSAccount, name),
 				Tomls:      []spec.Toml{{Name: "app", Destination: fmt.Sprintf("s3://cfg/staging/%s.toml", name)}},

@@ -50,7 +50,7 @@ func newRunFixture(t *testing.T) *runFixture {
 				Tomls:      []spec.Toml{{Name: "app", Destination: fmt.Sprintf("s3://cfg/%s/%s.toml", env, name)}},
 			}
 		}
-		inventory.Services[name] = spec.Service{Name: name, Environments: envs}
+		inventory.Services[name] = spec.Service{Name: name, Versions: spec.VersionRule{Pattern: `^[0-9.]+$`}, Environments: envs}
 	}
 	awsseed.Connect(t, h.pool, "111122223333", "444455556666") // runs need their accounts connected
 	if _, err := store.ActivateSnapshot(ctx, h.pool, "inv1", mustMarshal(t, inventory), nil, time.Now()); err != nil {

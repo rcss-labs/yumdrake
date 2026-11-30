@@ -142,6 +142,9 @@ type target struct {
 	// restore is set for a service of a restore run: what the run it
 	// restores recorded about it. Nil for a deploy.
 	restore *restoreOf
+	// versions is the service's version rule; its From makes the plan check
+	// that the chosen version exists there.
+	versions spec.VersionRule
 }
 
 // Execute resolves the run's selection into a manifest. See the package comment.
@@ -293,6 +296,11 @@ func targetsOf(rawSelection []byte, job spec.Job, inv spec.Inventory, environmen
 			if version == "" && !versionless {
 				return nil, fmt.Errorf("service %q has no version", name)
 			}
+			if version != "" {
+				if err := inv.Services[name].Versions.CheckVersion(name, version); err != nil {
+					return nil, err
+				}
+			}
 			shutdown, resume, resumeCount := coverage(job, group)
 			if prior, dup := chosen[name]; dup {
 				if prior.version != version {
@@ -308,7 +316,7 @@ func targetsOf(rawSelection []byte, job spec.Job, inv spec.Inventory, environmen
 				return nil, fmt.Errorf("service %q has no entry for environment %q in the inventory snapshot", name, environment)
 			}
 			chosen[name] = target{
-				name: name, group: group, version: version, versionless: versionless, env: entry,
+				name: name, group: group, version: version, versionless: versionless, env: entry, versions: inv.Services[name].Versions,
 				shutdown: shutdown, resume: resume, resumeCount: resumeCount, steps: genericSteps(job, group),
 			}
 		}
@@ -497,6 +505,9 @@ func (r *resolution) resolveService(ctx context.Context, t target) (result servi
 	}
 	if t.env.HasECS() {
 		s.checkImage(ctx)
+	}
+	if t.versions.From != "" {
+		s.checkVersionExists(ctx)
 	}
 	for _, f := range t.env.EnvFiles {
 		s.envFile(ctx, f)

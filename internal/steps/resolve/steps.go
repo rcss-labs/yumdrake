@@ -25,6 +25,7 @@ const (
 	checkSourceReadable       = "source readable"
 	checkDestinationReachable = "destination reachable"
 	checkTargetListed         = "target listed"
+	checkVersionExists        = "version exists"
 )
 
 // S3Lister is the listing half of an S3 client.
@@ -320,4 +321,48 @@ func (s *serviceRun) planDelete(ctx context.Context, step spec.Step, plan *manif
 		return
 	}
 	s.add(&s.core, name, "passed", fmt.Sprintf("%d objects, %d bytes would be deleted from %s with account %s", len(matched), total, step.Target, plan.Account))
+}
+
+// checkVersionExists looks, with the account of versions.from, for the object
+// (or, when the template ends at the version folder, for any object under it)
+// that makes the chosen version one the service's list would offer.
+func (s *serviceRun) checkVersionExists(ctx context.Context) {
+	filled, err := spec.Substitute(s.t.versions.From, map[string]string{"service": s.t.name, "version": s.t.version})
+	location, parseErr := spec.ParseS3Location(filled)
+	if err != nil || parseErr != nil {
+		s.add(&s.core, checkVersionExists, "failed", "versions.from does not give a location for version "+s.t.version)
+		return
+	}
+	account := s.t.versions.Account
+	if account == "" {
+		account = s.r.run.AWSAccount
+	}
+	api, problem := s.s3Reader(ctx, account, location.Bucket)
+	if api == nil {
+		s.add(&s.core, checkVersionExists, "failed", problem)
+		return
+	}
+	found := true
+	target := "s3://" + location.Bucket + "/" + location.Key
+	if folder := strings.HasSuffix(s.t.versions.From, "{version}") || strings.HasSuffix(s.t.versions.From, "{version}/"); folder {
+		// The version folder alone is the version.
+		location.Key = strings.TrimSuffix(location.Key, "/") + "/"
+		target = "s3://" + location.Bucket + "/" + location.Key
+		var objects []manifest.PinnedObject
+		err = s.call(ctx, "s3:ListObjectsV2", target, func(ctx context.Context) (callErr error) {
+			objects, callErr = ListPrefix(ctx, api, location.Bucket, location.Key)
+			return callErr
+		})
+		found = len(objects) > 0
+	} else {
+		_, found, err = s.headObject(ctx, api, location)
+	}
+	switch {
+	case err != nil && !errors.Is(err, ErrTooManyObjects):
+		s.add(&s.core, checkVersionExists, "failed", ErrorDetail("s3", err))
+	case !found && !errors.Is(err, ErrTooManyObjects):
+		s.add(&s.core, checkVersionExists, "failed", target+" does not exist")
+	default:
+		s.add(&s.core, checkVersionExists, "passed", target+" exists, read with account "+account)
+	}
 }

@@ -107,6 +107,12 @@ func Build(job spec.Job, inv spec.Inventory, envName string, sel Selection) (Bui
 				add("service %q has no version: set one for the service or for group %q", name, groupID)
 				continue
 			}
+			if version != "" {
+				if err := inv.Services[name].Versions.CheckVersion(name, version); err != nil {
+					add("%s", err)
+					continue
+				}
+			}
 			selected[groupID] = append(selected[groupID], chosen{name, version})
 			total++
 		}
