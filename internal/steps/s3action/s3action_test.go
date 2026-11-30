@@ -126,14 +126,14 @@ func (w *world) check(account, op, target string) error {
 	return nil
 }
 
-// refusal is an HTTP 4xx answer; dropped is a reply that never came.
+// refusal is an HTTP 4xx answer; errDropped is a reply that never came.
 func refusal(status int) error {
 	return &awshttp.ResponseError{ResponseError: &smithyhttp.ResponseError{
 		Response: &smithyhttp.Response{Response: &http.Response{StatusCode: status}}, Err: errors.New("secret detail of the refusal"),
 	}}
 }
 
-var dropped = errors.New("connection reset by peer: secret detail of the drop")
+var errDropped = errors.New("connection reset by peer: secret detail of the drop")
 
 // acct is the S3 client of one account of the world.
 type acct struct {
@@ -411,10 +411,7 @@ func TestGetOfAPrefixStoresOneFolderEntryAndChecksTheListing(t *testing.T) {
 	if err != nil || len(files) != 2 || files["index.html"] != "<html>" || files["assets/app.js"] != "js" {
 		t.Errorf("folder = %v, %v", files, err)
 	}
-	var stored []string
-	for _, key := range f.world.keys(runIdentity, workspaceBkt+"/") {
-		stored = append(stored, key)
-	}
+	stored := f.world.keys(runIdentity, workspaceBkt+"/")
 	if len(stored) != 1 || !strings.HasSuffix(stored[0], "/dirs/in.tgz") {
 		t.Errorf("workspace objects = %v, want one tar.gz", stored)
 	}
@@ -544,7 +541,7 @@ func TestPutRefusedIsFailedAndNeverRepeated(t *testing.T) {
 func TestPutWhoseReplyDroppedIsUnknown(t *testing.T) {
 	f := newFixture(t, putPlan("s3://site-bucket/x"))
 	_, _ = f.workspace().WriteFile(context.Background(), "out/site.zip", strings.NewReader("p"))
-	f.world.fail[dstAccount+" PutObject"] = dropped
+	f.world.fail[dstAccount+" PutObject"] = errDropped
 	out := f.run()
 	f.want(out, "unknown")
 	f.noRawText(out)
@@ -676,7 +673,7 @@ func TestDeleteRefusedIsFailedAndDroppedReplyIsUnknown(t *testing.T) {
 
 	g := newFixture(t, deletePlan("s3://site-bucket/old/", 1, 10))
 	g.world.put(dstAccount, "site-bucket/old/a", []byte("a"))
-	g.world.fail[dstAccount+" DeleteObjects"] = dropped
+	g.world.fail[dstAccount+" DeleteObjects"] = errDropped
 	out = g.run()
 	g.want(out, "unknown")
 	g.noRawText(out)

@@ -50,7 +50,7 @@ type FolderWriter struct {
 // Add writes one file. size must be the exact number of bytes r yields.
 func (f *FolderWriter) Add(name string, size int64, r io.Reader) error {
 	if err := validEntryName(name); err != nil {
-		return fmt.Errorf("%w: %q %v", ErrUnsafeEntry, name, err)
+		return fmt.Errorf("%w: %q %w", ErrUnsafeEntry, name, err)
 	}
 	if err := claim(f.names, f.dirs, name); err != nil {
 		return err
@@ -133,7 +133,7 @@ func (w *Workspace) ReadFolder(ctx context.Context, entry string, visit func(nam
 func Unpack(r io.Reader, limits Limits, visit func(name string, size int64, r io.Reader) error) error {
 	gz, err := gzip.NewReader(r)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrCorruptArchive, errors.Unwrap(err))
+		return fmt.Errorf("%w: %w", ErrCorruptArchive, err)
 	}
 	defer func() { _ = gz.Close() }()
 	// The decompressed stream is bounded as a whole, so a gzip bomb or a header
@@ -171,7 +171,7 @@ func Unpack(r io.Reader, limits Limits, visit func(name string, size int64, r io
 				continue
 			}
 			if err := validEntryName(name); err != nil {
-				return fmt.Errorf("%w: %q %v", ErrUnsafeEntry, header.Name, err)
+				return fmt.Errorf("%w: %q %w", ErrUnsafeEntry, header.Name, err)
 			}
 			if names[name] {
 				return fmt.Errorf("%w: %q is both a file and a folder", ErrUnsafeEntry, header.Name)
@@ -179,7 +179,7 @@ func Unpack(r io.Reader, limits Limits, visit func(name string, size int64, r io
 			dirs[name] = true
 		case tar.TypeReg:
 			if err := validEntryName(header.Name); err != nil {
-				return fmt.Errorf("%w: %q %v", ErrUnsafeEntry, header.Name, err)
+				return fmt.Errorf("%w: %q %w", ErrUnsafeEntry, header.Name, err)
 			}
 			if header.Size < 0 || header.Size > limits.MaxUnpackedBytes-total {
 				return fmt.Errorf("%w (%d bytes)", ErrTooLarge, limits.MaxUnpackedBytes)

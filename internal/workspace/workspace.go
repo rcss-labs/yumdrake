@@ -17,7 +17,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"path"
 	"strconv"
 	"strings"
 
@@ -246,6 +245,3 @@ func isMissing(err error) bool {
 	}
 	return false
 }
-
-// cleanEntry is path.Clean's refusal-only cousin: the name must already be clean.
-func cleanEntry(name string) bool { return name != "" && path.Clean(name) == name }

@@ -399,7 +399,7 @@ func TestExistingServicesGetNoStepPlans(t *testing.T) {
 			t.Errorf("%s has step plans: %+v", s.Name, s.Steps)
 		}
 	}
-	var _ manifest.Manifest = m
+	_ = manifest.Manifest{}
 }
 
 func jsonMarshal(v any) ([]byte, error) { return json.Marshal(v) }

@@ -96,6 +96,14 @@ func writeEngineFixture(t *testing.T, smokeScope string, governance bool) string
 		}
 		write("services/"+service+".yaml", b.String())
 	}
+	// A service without ECS fields, and the job that deploys it as a frontend.
+	var site strings.Builder
+	site.WriteString("apiVersion: yumdrake/v1\nkind: Service\nname: site\nversions:\n  from: s3://build-bucket/{version}/{service}.zip\nenvironments:\n")
+	for _, env := range envNames {
+		fmt.Fprintf(&site, "  %s:\n    vars:\n      bucket: site-%s\n      dist_id: E1%s\n", env, env, strings.ToUpper(strings.TrimPrefix(env, "env-")))
+	}
+	write("services/site.yaml", site.String())
+	write("jobs/deploy-site.yaml", frontendJob)
 	write("jobs/deploy-all.yaml", fmt.Sprintf(`apiVersion: yumdrake/v1
 kind: Job
 job: deploy-all
@@ -1117,3 +1125,53 @@ func TestTwoOrchestratorsProduceOneConsistentRun(t *testing.T) {
 		}
 	}
 }
+
+// frontendJob pulls a build, builds it, publishes it, invalidates the cache and
+// checks the address: one step of each of the five new kinds of work.
+const frontendJob = `apiVersion: yumdrake/v1
+kind: Job
+job: deploy-site
+title: "Deploy the site"
+folder: Web
+environment:
+  labels: [dev]
+groups:
+  site:
+    label: The site
+    services: [site]
+steps:
+  - name: pull
+    use: s3-action
+    do: get
+    group: site
+    from: s3://build-bucket/{version}/{service}.zip
+    to: in/site.zip
+  - name: build
+    use: run-code
+    group: site
+    image: node:20.11-alpine
+    path: in
+    keep: [in/dist]
+    code: |
+      npm ci
+      npm run build
+    env:
+      SITE_BUCKET: "{bucket}"
+    needs: [pull]
+  - name: publish
+    use: s3-publish
+    group: site
+    from: in/dist
+    to: s3://{bucket}/
+    needs: [build]
+  - name: invalidate
+    use: cf-invalidation
+    group: site
+    distribution: arn:aws:cloudfront::{account}:distribution/{dist_id}
+    needs: [publish]
+  - name: check
+    use: verify
+    group: site
+    url: https://{bucket}.example.com/
+    needs: [invalidate]
+`
