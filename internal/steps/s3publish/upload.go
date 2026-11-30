@@ -92,6 +92,8 @@ func (l *leg) putFile(ctx context.Context, file fileEntry) error {
 	defer func() { _ = f.Close() }()
 	key := l.dest.Key + file.Rel
 	partSize := l.x.d.Workspace.PartSize
+	sent := l.sending()
+	defer func() { sent(err) }()
 	if file.Size > partSize {
 		_, err = workspace.UploadWithHeaders(ctx, l.api, l.dest.Bucket, key, workspace.Headers{ContentType: file.ContentType, CacheControl: file.CacheControl}, f, partSize)
 	} else {
@@ -104,11 +106,7 @@ func (l *leg) putFile(ctx context.Context, file fileEntry) error {
 		}
 		_, err = l.api.PutObject(ctx, input)
 	}
-	if err != nil {
-		return err
-	}
-	l.changed.Store(true)
-	return nil
+	return err
 }
 
 // deleteAll removes the keys the plan lists, in batches. A key that is
@@ -121,11 +119,12 @@ func (l *leg) deleteAll(ctx context.Context, keys []string) error {
 		for i, key := range batch {
 			ids[i] = s3types.ObjectIdentifier{Key: aws.String(key)}
 		}
+		sent := l.sending()
 		out, err := l.api.DeleteObjects(ctx, &s3.DeleteObjectsInput{Bucket: aws.String(l.dest.Bucket), Delete: &s3types.Delete{Objects: ids, Quiet: aws.Bool(true)}})
+		sent(err)
 		if err != nil {
 			return err
 		}
-		l.changed.Store(true)
 		if len(out.Errors) > 0 {
 			return fmtMaybe("%d objects were not removed (%s)", len(out.Errors), aws.ToString(out.Errors[0].Code))
 		}

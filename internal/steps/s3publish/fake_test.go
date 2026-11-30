@@ -39,6 +39,11 @@ type world struct {
 	// fail makes calls whose "<account> <op> <target>" contains the text answer with the error.
 	fail    map[string]error
 	uploads map[string]*pendingUpload
+	// afterPut runs once a PutObject whose target contains the key has stored
+	// its object: what it returns is the reply the caller gets.
+	afterPut map[string]func(ctx context.Context) error
+	// deleteErrors makes DeleteObjects answer 200 with a per-key error for a key containing the text.
+	deleteErrors map[string]string
 }
 
 type pendingUpload struct {
@@ -170,7 +175,7 @@ func strPtr(s string) *string {
 	return &s
 }
 
-func (a acct) PutObject(_ context.Context, in *s3.PutObjectInput, _ ...func(*s3.Options)) (*s3.PutObjectOutput, error) {
+func (a acct) PutObject(ctx context.Context, in *s3.PutObjectInput, _ ...func(*s3.Options)) (*s3.PutObjectOutput, error) {
 	target := aws.ToString(in.Bucket) + "/" + aws.ToString(in.Key)
 	if err := a.w.record(a.account, "PutObject", target); err != nil {
 		return nil, err
@@ -180,6 +185,13 @@ func (a acct) PutObject(_ context.Context, in *s3.PutObjectInput, _ ...func(*s3.
 		return nil, err
 	}
 	a.w.putObject(a.account, target, object{data: data, etag: etagOf(data), contentType: aws.ToString(in.ContentType), cacheControl: aws.ToString(in.CacheControl)})
+	for fragment, hook := range a.w.afterPut {
+		if strings.Contains(target, fragment) {
+			if err := hook(ctx); err != nil {
+				return nil, err
+			}
+		}
+	}
 	return &s3.PutObjectOutput{}, nil
 }
 
@@ -221,10 +233,20 @@ func (a acct) DeleteObjects(_ context.Context, in *s3.DeleteObjectsInput, _ ...f
 	}
 	a.w.mu.Lock()
 	defer a.w.mu.Unlock()
+	out := &s3.DeleteObjectsOutput{}
 	for _, name := range names {
-		delete(a.w.objects[a.account], bucket+"/"+name)
+		denied := false
+		for fragment, code := range a.w.deleteErrors {
+			if strings.Contains(name, fragment) {
+				out.Errors = append(out.Errors, s3types.Error{Key: aws.String(name), Code: aws.String(code), Message: aws.String("secret detail")})
+				denied = true
+			}
+		}
+		if !denied {
+			delete(a.w.objects[a.account], bucket+"/"+name)
+		}
 	}
-	return &s3.DeleteObjectsOutput{}, nil
+	return out, nil
 }
 
 func (a acct) CreateMultipartUpload(_ context.Context, in *s3.CreateMultipartUploadInput, _ ...func(*s3.Options)) (*s3.CreateMultipartUploadOutput, error) {

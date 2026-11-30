@@ -162,8 +162,32 @@ type leg struct {
 	// changed is set once anything at the destination may have changed: an
 	// earlier attempt's change, or an upload or delete that went through here.
 	changed atomic.Bool
+	// pending counts uploads and deletes that were sent and not yet answered
+	// or answered other than with a definite refusal: each of them may have
+	// reached S3, even when its reply was lost to a cancel.
+	pending atomic.Int64
 	// cancelNoted keeps the "finishing anyway" line to one.
 	cancelNoted bool
+}
+
+// maybeChanged reports whether anything at the destination may have changed.
+func (l *leg) maybeChanged() bool { return l.changed.Load() || l.pending.Load() > 0 }
+
+// sending is called right before a request that can change an object goes
+// out; the returned func says how it ended. Only a definite refusal (an HTTP
+// 4xx answer) shows that nothing happened.
+func (l *leg) sending() func(err error) {
+	l.pending.Add(1)
+	return func(err error) {
+		if err != nil && isRefusal(err) {
+			l.pending.Add(-1)
+			return
+		}
+		if err == nil {
+			l.pending.Add(-1)
+			l.changed.Store(true)
+		}
+	}
 }
 
 func end(state, short, detail string) queue.Outcome {
@@ -173,7 +197,7 @@ func end(state, short, detail string) queue.Outcome {
 // fail ends the leg: failed when nothing at the destination can have changed,
 // unknown when it may have (a failed leg releases the run's locks).
 func (l *leg) fail(short, detail string) queue.Outcome {
-	if l.changed.Load() {
+	if l.maybeChanged() {
 		l.env.Log("error", "It is not known how far the publish went: "+short+".")
 		return end("unknown", short, detail)
 	}
@@ -380,10 +404,10 @@ func (l *leg) change(name string, intent any, call func(ctx context.Context, ret
 				return nil, err
 			case l.ctx.Err() != nil:
 				return nil, fmt.Errorf("%w: %w", runner.ErrMaybeApplied, err)
-			case errors.As(err, &local) && !l.changed.Load(), isRefusal(err) && !l.changed.Load():
+			case errors.As(err, &local) && !l.maybeChanged(), isRefusal(err) && !l.maybeChanged():
 				refused = true
 				return nil, err
-			case isRefusal(err):
+			case isRefusal(err), errors.As(err, &local):
 				return nil, fmt.Errorf("%w: %w", runner.ErrMaybeApplied, err)
 			}
 			return nil, fmt.Errorf("%w: no answer: %w", runner.ErrMaybeApplied, err)

@@ -494,6 +494,43 @@ func TestARefusalBeforeAnyChangeFailsAndAfterOneIsUnknown(t *testing.T) {
 	g.tempEmpty()
 }
 
+func TestAnUploadThatWentThroughBeforeASiblingWasRefusedIsUnknown(t *testing.T) {
+	f := newFixture(t)
+	f.folder(map[string]string{"a.js": "1", "b.js": "2"})
+	// a.js reaches S3 but its reply is lost to the cancel that b.js's refusal causes.
+	f.world.afterPut = map[string]func(context.Context) error{"/live/a.js": func(ctx context.Context) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}}
+	f.world.fail[" PutObject "+siteBucket+"/live/b.js"] = refusal(403)
+	out := f.run()
+	f.want(out, "unknown")
+	f.noRawText(out)
+	f.tempEmpty()
+}
+
+func TestAFailedUploadSendsNoLastFileAndNoDelete(t *testing.T) {
+	f := newFixture(t)
+	f.live(map[string]string{"stale.js": "x"})
+	f.folder(map[string]string{"a.js": "1", "index.html": "<html>"})
+	f.world.fail[" PutObject "+siteBucket+"/live/a.js"] = refusal(403)
+	out := f.run()
+	f.want(out, "failed")
+	if f.world.count(" PutObject "+siteBucket+"/live/index.html") != 0 || f.world.count(" DeleteObjects ") != 0 {
+		t.Errorf("the last file or the delete went out after a failed upload: %v", f.world.log())
+	}
+}
+
+func TestADeleteAnsweredWithPerKeyErrorsIsUnknown(t *testing.T) {
+	f := newFixture(t)
+	f.live(map[string]string{"stale.js": "x"})
+	f.folder(map[string]string{"a.js": "1"})
+	f.world.deleteErrors = map[string]string{"stale.js": "AccessDenied"}
+	out := f.run()
+	f.want(out, "unknown")
+	f.noRawText(out)
+}
+
 func TestADroppedReplyIsUnknown(t *testing.T) {
 	f := newFixture(t)
 	f.folder(map[string]string{"index.html": "<html>"})
