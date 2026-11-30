@@ -252,6 +252,7 @@ func TestParseRejections(t *testing.T) {
 		{"wrong kind", "job-wrong-kind", parseJobProblems, `wrong kind "Service"`},
 		{"unknown top-level field", "job-unknown-top-field", parseJobProblems, `unknown field "inputs"`},
 		{"unknown step field", "job-unknown-step-field", parseJobProblems, `unknown field "colour"`},
+		{"job id of digits only", "job-id-digits-only", parseJobProblems, `job "7" is invalid: a job id needs at least one letter, so it cannot be confused with a job's number`},
 		{"use run", "job-use-run", parseJobProblems, `step use "run"`},
 		{"use restart", "job-use-restart", parseJobProblems, `step use "restart"`},
 		{"stable_for on ecs-restart", "job-stable-for-on-restart", parseJobProblems, "stable_for is only allowed on verify steps"},

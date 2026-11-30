@@ -128,7 +128,11 @@ func ParseJob(file string, data []byte) (job Job, problems Problems) {
 	}
 	fields := p.fields(root, "job", withHeader(jobFile)...)
 	job = Job{File: file}
-	job.ID = p.name(p.require(fields, root, "job"), "job id")
+	jobNode := p.require(fields, root, "job")
+	job.ID = p.name(jobNode, "job id")
+	if job.ID != "" && namePattern.MatchString(job.ID) && !hasLetter(job.ID) {
+		p.add(jobNode.Line, "job %q is invalid: %s", job.ID, jobIDNeedsLetter)
+	}
 	job.Title = p.text(p.require(fields, root, "title"), "title")
 	if fields != nil {
 		if node, ok := fields["folder"]; ok {
@@ -405,8 +409,13 @@ func (p *parser) configName(n *yaml.Node, context string) string {
 	return value
 }
 
-// ValidJobID reports whether id is a well-formed job id (the `job:` line of a job file).
-func ValidJobID(id string) bool { return namePattern.MatchString(id) }
+const jobIDNeedsLetter = "a job id needs at least one letter, so it cannot be confused with a job's number"
+
+func hasLetter(s string) bool { return strings.ContainsAny(s, "abcdefghijklmnopqrstuvwxyz") }
+
+// ValidJobID reports whether id is a well-formed job id (the `job:` line of a job file): a name with at
+// least one letter, because an id of digits only could be taken for a job's number.
+func ValidJobID(id string) bool { return namePattern.MatchString(id) && hasLetter(id) }
 
 func (p *parser) name(n *yaml.Node, context string) string {
 	value := p.text(n, context)

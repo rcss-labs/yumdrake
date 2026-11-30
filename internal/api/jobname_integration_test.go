@@ -69,15 +69,19 @@ func TestJobRoutesTakeTheTextIdOrTheNumber(t *testing.T) {
 	}
 }
 
-// A job that is literally called "1" must win over the job in row 1.
+// A job whose id is a number must win over the job in that row. Registration no longer accepts such an id,
+// so the row is given one directly in the store, as an older release could have registered it.
 func TestJobCalledLikeANumberWinsOverTheRow(t *testing.T) {
 	h := newHarness(t)
 	h.pushInventory("c1")
 	h.setInventorySource()
 	h.pushJob("j1")
 	h.registerJob() // row 1, job id deploy-backend
-	h.src.put(jobsRepo, "j1", "jobs/one.yaml", jobFileWithID(t, "1"))
-	h.registerJobAt("jobs/one.yaml") // row 2, job id "1"
+	h.src.put(jobsRepo, "j1", "jobs/one.yaml", jobFileWithID(t, "one"))
+	second := h.registerJobAt("jobs/one.yaml") // row 2
+	if _, err := h.pool.Exec(context.Background(), "UPDATE job_sources SET job_id = '1' WHERE id = $1", int64(second["id"].(float64))); err != nil {
+		t.Fatal(err)
+	}
 
 	got := h.mustDo("GET", "/api/v1/jobs/1", nil, http.StatusOK)
 	if got["job_id"] != "1" {
@@ -100,10 +104,11 @@ func TestRegisterRefusesAFileWithoutAValidJobId(t *testing.T) {
 		content string // empty: the file does not exist
 		want    string // a text the problems must contain
 	}{
-		"no job line":         {strings.Replace(valid, "job: deploy-backend\n", "", 1), "job"},
-		"invalid job id":      {strings.Replace(valid, "job: deploy-backend", "job: Deploy_Backend", 1), "invalid"},
-		"unparseable YAML":    {"job: [unclosed\n  - : :\n", ""},
-		"file does not exist": {"", "not found"},
+		"no job line":           {strings.Replace(valid, "job: deploy-backend\n", "", 1), "job"},
+		"invalid job id":        {strings.Replace(valid, "job: deploy-backend", "job: Deploy_Backend", 1), "invalid"},
+		"job id of digits only": {strings.Replace(valid, "job: deploy-backend", "job: \"7\"", 1), "needs at least one letter"},
+		"unparseable YAML":      {"job: [unclosed\n  - : :\n", ""},
+		"file does not exist":   {"", "not found"},
 	} {
 		path := "jobs/" + strings.ReplaceAll(name, " ", "-") + ".yaml"
 		if file.content != "" {
@@ -164,5 +169,26 @@ func TestRegisterRefusesAJobIdAnotherFileUses(t *testing.T) {
 	}
 	if h.jobSourceCount() != 1 {
 		t.Errorf("rows stored = %d, want 1", h.jobSourceCount())
+	}
+}
+
+// A file whose job: line becomes digits only is a problem like any other: the job keeps its last good version.
+func TestSyncKeepsTheLastGoodVersionWhenTheJobIdBecomesDigits(t *testing.T) {
+	h := newHarness(t)
+	h.pushInventory("c1")
+	h.setInventorySource()
+	h.pushJob("j1")
+	h.registerJob()
+
+	h.src.put(jobsRepo, "j2", jobPath, jobFileWithID(t, `"7"`))
+	h.src.setHead(jobsRepo, "main", "j2")
+	got := h.mustDo("POST", "/api/v1/jobs/deploy-backend/sync", nil, http.StatusOK)
+
+	text, _ := json.Marshal(got["problems"])
+	if !strings.Contains(string(text), "needs at least one letter") {
+		t.Errorf("problems = %s, want the job id problem", text)
+	}
+	if got["job_id"] != "deploy-backend" || got["runnable"] != true {
+		t.Errorf("job_id = %v runnable = %v, want the last good version kept", got["job_id"], got["runnable"])
 	}
 }
