@@ -1,0 +1,37 @@
+# A frontend: a static site, not an ECS service. Its environments hold no ecs_service or ecr_repository, only vars
+# the jobs write as {placeholders}. Its versions are the folders of the build bucket (site/<version>/site.zip),
+# which sits in the first account, so the other account lists them with versions.account.
+# The ids of the distributions are chosen by the demo's local AWS: the demo helper swaps the stand-in ids
+# (EDEMO...SITE) for the real ones before it serves this file. site_url is where the demo helper serves the
+# published page (it stands in for the CDN), because the local AWS gives an anonymous reader no access to a bucket.
+apiVersion: yumdrake/v1
+kind: Service
+name: site
+versions:
+  pattern: '^\d+\.\d+\.\d+$'
+  sort: semver
+  limit: 20
+  from: s3://yd-build-demo/site/{version}/site.zip
+  account: "111111111111"
+environments:
+  dev:
+    vars:
+      build_bucket: yd-build-demo
+      build_account: "111111111111"
+      site_bucket: yd-site-demo-dev
+      distribution_id: EDEMODEVSITE
+      site_url: http://demo:9000/site/dev/index.html
+  qa:
+    vars:
+      build_bucket: yd-build-demo
+      build_account: "111111111111"
+      site_bucket: yd-site-demo-qa
+      distribution_id: EDEMOQASITE
+      site_url: http://demo:9000/site/qa/index.html
+  prod:
+    vars:
+      build_bucket: yd-build-demo
+      build_account: "111111111111"
+      site_bucket: yd-site-demo-prod
+      distribution_id: EDEMOPRODSITE
+      site_url: http://demo:9000/site/prod/index.html

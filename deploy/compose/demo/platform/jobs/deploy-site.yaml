@@ -1,0 +1,92 @@
+apiVersion: yumdrake/v1
+kind: Job
+job: deploy-site
+title: "Deploy the site"
+folder: Frontend
+
+environment:
+  labels: [dev, preprod, prod]
+
+groups:
+  site:
+    label: Demo site
+    services: [site]
+
+approval:
+  when:
+    labels: [prod]
+  expires: 24h
+
+# The build: get the zip of the chosen version and the environment's config file, unpack and fill the page in a
+# one-off task, publish the result to the environment's site bucket, clear the CDN and ask the page back.
+steps:
+  - name: artifact
+    use: s3-action
+    do: get
+    group: site
+    from: "s3://{build_bucket}/site/{version}/site.zip"
+    from_account: "{build_account}"
+    to: site.zip
+  - name: config
+    use: s3-action
+    do: get
+    group: site
+    from: "s3://{build_bucket}/config/{env}/site.toml"
+    from_account: "{build_account}"
+    to: site.toml
+  - name: build
+    use: run-code
+    group: site
+    image: curlimages/curl:8.11.1
+    keep: [public]
+    timeout: 10m
+    needs:
+      - step: artifact
+        scope: service
+      - step: config
+        scope: service
+    code: |
+      unzip -q site.zip -d src
+      banner=$(sed -n 's/^banner = "\(.*\)"$/\1/p' site.toml)
+      accent=$(sed -n 's/^accent = "\(.*\)"$/\1/p' site.toml)
+      mkdir -p public/assets
+      sed -e "s|__VERSION__|$YD_VERSION|g" -e "s|__ENV__|$YD_ENV|g" \
+          -e "s|__BANNER__|$banner|g" -e "s|__ACCENT__|$accent|g" \
+          src/index.html.tmpl > public/index.html
+      cp src/assets/* public/assets/
+      files=$(find public -type f | wc -l)
+      if [ "$files" -lt 3 ]; then
+        echo "only $files files were built, at least 3 are expected" >&2
+        exit 1
+      fi
+      echo "built $files files for $YD_VERSION in $YD_ENV"
+  - name: publish
+    use: s3-publish
+    group: site
+    from: public
+    to: "s3://{site_bucket}/{env}/site/"
+    cache_control:
+      - match: "assets/*"
+        value: "public, max-age=3600"
+    needs:
+      - step: build
+        scope: service
+  - name: clear-cache
+    use: cf-invalidation
+    group: site
+    distribution: "arn:aws:cloudfront::{account}:distribution/{distribution_id}"
+    paths: ["/index.html", "/assets/*"]
+    needs:
+      - step: publish
+        scope: service
+  - name: check
+    use: verify
+    group: site
+    url: "{site_url}"
+    expect_status: 200
+    expect_text: Yumdrake demo site
+    stable_for: 5s
+    timeout: 3m
+    needs:
+      - step: clear-cache
+        scope: service

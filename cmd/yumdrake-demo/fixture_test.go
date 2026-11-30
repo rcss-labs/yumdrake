@@ -36,8 +36,22 @@ func TestDemoFixtureIsValid(t *testing.T) {
 			t.Errorf("environment %+v is not one the demo seeds into its local AWS (demoEnvironments)", env)
 		}
 	}
-	if got := len(inventory.Services); got != len(awstest.Services) {
-		t.Errorf("services = %d, want the %d the local AWS is seeded with", got, len(awstest.Services))
+	// The ECS services are the ones the local AWS is seeded with; the frontend has no ECS service.
+	var ecsServices, frontends []string
+	for name, service := range inventory.Services {
+		if service.Environments["dev"].HasECS() {
+			ecsServices = append(ecsServices, name)
+		} else {
+			frontends = append(frontends, name)
+		}
+	}
+	slices.Sort(ecsServices)
+	slices.Sort(frontends)
+	if !slices.Equal(ecsServices, slices.Sorted(slices.Values(awstest.Services))) {
+		t.Errorf("ECS services = %v, want the %v the local AWS is seeded with", ecsServices, awstest.Services)
+	}
+	if !slices.Equal(frontends, []string{"site"}) {
+		t.Errorf("services without ECS = %v, want [site] (see frontend.go)", frontends)
 	}
 	if len(loaded) != len(jobs) {
 		t.Errorf("loaded jobs = %d, want %d", len(loaded), len(jobs))

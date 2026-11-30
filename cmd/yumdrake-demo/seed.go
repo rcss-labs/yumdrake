@@ -54,6 +54,9 @@ type seedConfig struct {
 	AWSEndpoint  string
 	AWS          awstest.StackOptions
 	BinaryImages bool
+	// OnAWS, when set, is called once the local AWS is seeded, with what the platform files need to name (the
+	// distribution ids the emulator chose). It runs before the inventory source is registered.
+	OnAWS func(*frontendStack) error
 }
 
 // demoEnvironments are the environments of platform/accounts.yaml and where the local AWS holds them.
@@ -77,7 +80,7 @@ var demoFolders = []struct {
 	jobs []string
 }{
 	{"Backend", []string{"jobs/deploy-api.yaml", "jobs/deploy-all.yaml"}},
-	{"Frontend", []string{"jobs/deploy-web.yaml"}},
+	{"Frontend", []string{"jobs/deploy-web.yaml", "jobs/deploy-site.yaml", "jobs/clear-site-cache.yaml"}},
 	{"Operations", []string{"jobs/restart-services.yaml", "jobs/stop-services.yaml", "jobs/start-services.yaml"}},
 }
 
@@ -183,17 +186,27 @@ func (s *seeder) ensureConnection(ctx context.Context) error {
 }
 
 // ensureLocalAWS seeds the demo's local AWS: services running 1.4.1, images for 1.4.2 and a crashing 1.4.3 of api,
-// and the buckets with the files a deployment copies. It finds what is there and creates only what is missing.
+// the buckets with the files a deployment copies, and the frontend (builds, site buckets, distributions, and what
+// run-code needs). It finds what is there and creates only what is missing.
 func (s *seeder) ensureLocalAWS(_ context.Context) error {
 	program := &awstest.Program{}
 	defer program.Close()
-	return program.Run(func() {
+	var frontend *frontendStack
+	err := program.Run(func() {
 		world := awstest.NewWorld(s.cfg.AWSEndpoint, program)
 		if s.cfg.BinaryImages {
 			world.UseBinaryImages()
 		}
 		awstest.SeedStack(world, s.cfg.AWS)
+		frontend = seedFrontend(world, s.cfg.AWS)
 	})
+	if err != nil {
+		return err
+	}
+	if s.cfg.OnAWS != nil {
+		return s.cfg.OnAWS(frontend)
+	}
+	return nil
 }
 
 // awsAccountSecret is the secret key of every demo account in the local AWS, which checks only the access key id.
