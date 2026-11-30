@@ -365,6 +365,26 @@ describe('the services tab', () => {
     )
   })
 
+  it('toggles when any cell of the row is clicked, once per click', async () => {
+    const { table } = await servicesTable()
+    const toggle = toggleFor(table, 'backend-api', 'hetzner-01')
+    const environmentCell = toggle.closest('tr')!.querySelectorAll('td')[1]!
+    await userEvent.click(environmentCell)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    await userEvent.click(environmentCell)
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await userEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('does not collapse when the expanded details are clicked', async () => {
+    const { table } = await servicesTable()
+    const toggle = toggleFor(table, 'backend-api', 'hetzner-01')
+    await userEvent.click(toggle)
+    await userEvent.click(screen.getByRole('region', { name: 'services/backend-api.yaml · hetzner-01' }))
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  })
+
   it('shows TOML files in the details of a service that has them', async () => {
     const { table } = await servicesTable()
     await userEvent.click(toggleFor(table, 'billing', 'prod-01'))

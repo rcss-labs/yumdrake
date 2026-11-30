@@ -2,6 +2,7 @@ import { Fragment, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import type { Inventory, ServiceEnvironment, ServiceSummary } from '../../api/types'
 import { Card, CodeBlock, SearchBox } from '../../ui'
+import { cx } from '../../ui/classnames'
 import { servicePath } from '../service/servicePath'
 import { AccountGroup, SEPARATOR } from './AccountGroup'
 import { environmentBlock } from './serviceYaml'
@@ -170,14 +171,14 @@ export function ServicesTab({ inventory }: { inventory: Inventory }) {
                 const id = detailId(entry)
                 return (
                   <Fragment key={`${entry.environment}:${entry.service.name}`}>
-                    <tr className={isOpen ? 'ui-row-selected' : undefined}>
+                    {/* The button in the first cell is the keyboard and assistive-technology control; its click bubbles here, so a click anywhere on the row toggles exactly once. */}
+                    <tr className={cx('inv-row', isOpen && 'ui-row-selected')} onClick={() => toggle(entry, isOpen)}>
                       <td>
                         <button
                           type="button"
                           className="inv-toggle mono inv-strong"
                           aria-expanded={isOpen}
                           aria-controls={id}
-                          onClick={() => toggle(entry, isOpen)}
                         >
                           {entry.service.name}
                         </button>

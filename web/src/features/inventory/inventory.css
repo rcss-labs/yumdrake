@@ -204,3 +204,6 @@
   flex-direction: column;
   gap: 4px;
 }
+.inv-row {
+  cursor: pointer;
+}
