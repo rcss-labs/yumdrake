@@ -16,6 +16,8 @@ github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.14 h1:yp9x98m1JqB3V/pQkfa+0uzyu9C
 github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.14/go.mod h1:OWqBN2lc37Pd1XDcBtl2l+vfgKrnfVM2vStOSCCI608=
 github.com/aws/aws-sdk-go-v2/service/applicationautoscaling v1.51.14 h1:cPokVkTTea3S5Z+lzVRw+XcB3eMl2/rPgZ2TXgJYmfI=
 github.com/aws/aws-sdk-go-v2/service/applicationautoscaling v1.51.14/go.mod h1:30FzymV3V1OXcvqp2z8a2THVtfuj2t0ZpRAAJzjjRYc=
+github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs v1.92.2 h1:EgZ2zXnUAlPTkSvUicRCR5bBHm5ws9pGidRgmwCRQ9U=
+github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs v1.92.2/go.mod h1:LvyCX/2B66WkJ3qgeD2QGZtQaCInPQxZcFOAenHJz2s=
 github.com/aws/aws-sdk-go-v2/service/ecr v1.69.2 h1:ivDdjL0eqQ9DZIc0tDz6g6q8BHjvDOIypD288ePUPN4=
 github.com/aws/aws-sdk-go-v2/service/ecr v1.69.2/go.mod h1:2vvhwechC5E5R1y7ZYD3EEvD8zEMKIJJ4rAGf/fAeG4=
 github.com/aws/aws-sdk-go-v2/service/ecs v1.106.2 h1:PXz4oW9ZDyZWSrxQMkBXIPQc93R0uTwuWAlTIMYzYjs=

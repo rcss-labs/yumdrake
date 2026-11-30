@@ -174,7 +174,63 @@ type Runner struct {
 	// checks a service's rollout. RolloutTimeout (YUMDRAKE_ROLLOUT_TIMEOUT,
 	// default 15m) is how long it waits before it reports the rollout unconfirmed.
 	RolloutPoll, RolloutTimeout time.Duration
+
+	// RunCode is where run-code steps start their one-off tasks
+	// (YUMDRAKE_RUN_CODE_*), with the runner's own identity.
+	RunCode RunCode
 }
+
+// RunCode holds the settings of the run-code step. The runner starts the task
+// in Yumdrake's own account and region with its own AWS identity, so none of
+// these is a deployment role.
+type RunCode struct {
+	// Cluster (YUMDRAKE_RUN_CODE_CLUSTER) is the ECS cluster's name or ARN.
+	Cluster string
+	// Subnets and SecurityGroups (YUMDRAKE_RUN_CODE_SUBNETS and
+	// YUMDRAKE_RUN_CODE_SECURITY_GROUPS, comma separated) are the task's network.
+	Subnets, SecurityGroups []string
+	// AssignPublicIP (YUMDRAKE_RUN_CODE_ASSIGN_PUBLIC_IP, default false) gives the
+	// task a public address; needed when the subnets have no NAT or endpoints.
+	AssignPublicIP bool
+	// ExecutionRoleARN (YUMDRAKE_RUN_CODE_EXECUTION_ROLE_ARN) pulls the image and
+	// writes the log. TaskRoleARN (YUMDRAKE_RUN_CODE_TASK_ROLE_ARN, optional) is
+	// what the user's code runs as; it needs no permission for Yumdrake to work.
+	ExecutionRoleARN, TaskRoleARN string
+	// LogGroup (YUMDRAKE_RUN_CODE_LOG_GROUP) must exist; the tasks log to it.
+	LogGroup string
+	// CapacityProvider (YUMDRAKE_RUN_CODE_CAPACITY_PROVIDER, default FARGATE_SPOT).
+	CapacityProvider string
+	// CPUArchitecture (YUMDRAKE_RUN_CODE_CPU_ARCHITECTURE, X86_64 or ARM64,
+	// default X86_64) must match the images the jobs name.
+	CPUArchitecture string
+	// PresignEndpoint (YUMDRAKE_RUN_CODE_S3_ENDPOINT, optional) is the S3 address
+	// put in the links the task uses, for an emulator whose address differs
+	// between the runner and a container. Empty means the runner's own.
+	PresignEndpoint string
+}
+
+// Missing lists the variables a run-code step needs that are not set.
+func (r RunCode) Missing() []string {
+	var missing []string
+	for _, setting := range []struct {
+		name string
+		set  bool
+	}{
+		{"YUMDRAKE_RUN_CODE_CLUSTER", r.Cluster != ""},
+		{"YUMDRAKE_RUN_CODE_SUBNETS", len(r.Subnets) > 0},
+		{"YUMDRAKE_RUN_CODE_SECURITY_GROUPS", len(r.SecurityGroups) > 0},
+		{"YUMDRAKE_RUN_CODE_EXECUTION_ROLE_ARN", r.ExecutionRoleARN != ""},
+		{"YUMDRAKE_RUN_CODE_LOG_GROUP", r.LogGroup != ""},
+	} {
+		if !setting.set {
+			missing = append(missing, setting.name)
+		}
+	}
+	return missing
+}
+
+// Configured says whether every required run-code setting is set.
+func (r RunCode) Configured() bool { return len(r.Missing()) == 0 }
 
 const redactedPassword = "REDACTED"
 
@@ -416,6 +472,7 @@ func LoadRunner(getenv func(string) string) (Runner, error) {
 	cfg.Poll = l.duration("YUMDRAKE_RUNNER_POLL", "2s")
 	cfg.RolloutPoll = l.duration("YUMDRAKE_ROLLOUT_POLL", "5s")
 	cfg.RolloutTimeout = l.duration("YUMDRAKE_ROLLOUT_TIMEOUT", "15m")
+	cfg.RunCode = l.runCode()
 	if cfg.Lease > 0 && cfg.Heartbeat >= cfg.Lease {
 		l.fail("YUMDRAKE_HEARTBEAT", "must be shorter than YUMDRAKE_LEASE")
 	}
@@ -780,4 +837,81 @@ func (l *loader) positiveInt64(variable, fallback string) int64 {
 		return 0
 	}
 	return n
+}
+
+var (
+	roleARNPattern      = regexp.MustCompile(`^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]{1,512}$`)
+	ecsNamePattern      = regexp.MustCompile(`^[A-Za-z0-9:/_.-]{1,1000}$`)
+	logGroupPattern     = regexp.MustCompile(`^[A-Za-z0-9_/.#-]{1,512}$`)
+	networkIDPattern    = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
+	capacityNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,255}$`)
+)
+
+// runCode reads the YUMDRAKE_RUN_CODE_* settings. Every one is optional here:
+// a runner that never runs code needs none, and a job with a run-code step
+// fails its plan with "run-code is configured" when one is missing.
+func (l *loader) runCode() RunCode {
+	var r RunCode
+	r.Cluster = l.getenv("YUMDRAKE_RUN_CODE_CLUSTER")
+	if r.Cluster != "" && !ecsNamePattern.MatchString(r.Cluster) {
+		l.fail("YUMDRAKE_RUN_CODE_CLUSTER", "must be a cluster name or ARN")
+	}
+	r.Subnets = l.idList("YUMDRAKE_RUN_CODE_SUBNETS")
+	r.SecurityGroups = l.idList("YUMDRAKE_RUN_CODE_SECURITY_GROUPS")
+	switch raw := l.valueOr("YUMDRAKE_RUN_CODE_ASSIGN_PUBLIC_IP", "false"); raw {
+	case "true":
+		r.AssignPublicIP = true
+	case "false":
+	default:
+		l.fail("YUMDRAKE_RUN_CODE_ASSIGN_PUBLIC_IP", `must be "true" or "false"`)
+	}
+	r.ExecutionRoleARN = l.roleARN("YUMDRAKE_RUN_CODE_EXECUTION_ROLE_ARN")
+	r.TaskRoleARN = l.roleARN("YUMDRAKE_RUN_CODE_TASK_ROLE_ARN")
+	r.LogGroup = l.getenv("YUMDRAKE_RUN_CODE_LOG_GROUP")
+	if r.LogGroup != "" && !logGroupPattern.MatchString(r.LogGroup) {
+		l.fail("YUMDRAKE_RUN_CODE_LOG_GROUP", "must be a CloudWatch Logs group name")
+	}
+	r.CapacityProvider = l.valueOr("YUMDRAKE_RUN_CODE_CAPACITY_PROVIDER", "FARGATE_SPOT")
+	if !capacityNamePattern.MatchString(r.CapacityProvider) {
+		l.fail("YUMDRAKE_RUN_CODE_CAPACITY_PROVIDER", "must be a capacity provider name such as FARGATE_SPOT or FARGATE")
+	}
+	r.CPUArchitecture = l.valueOr("YUMDRAKE_RUN_CODE_CPU_ARCHITECTURE", "X86_64")
+	if r.CPUArchitecture != "X86_64" && r.CPUArchitecture != "ARM64" {
+		l.fail("YUMDRAKE_RUN_CODE_CPU_ARCHITECTURE", "must be X86_64 or ARM64")
+	}
+	if raw := l.getenv("YUMDRAKE_RUN_CODE_S3_ENDPOINT"); raw != "" {
+		u, err := url.Parse(raw)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
+			l.fail("YUMDRAKE_RUN_CODE_S3_ENDPOINT", "must be an http or https address without user info")
+		} else {
+			r.PresignEndpoint = strings.TrimRight(raw, "/")
+		}
+	}
+	return r
+}
+
+// idList reads a comma separated list of subnet or security group ids.
+func (l *loader) idList(variable string) []string {
+	var ids []string
+	for _, item := range strings.Split(l.getenv(variable), ",") {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		if !networkIDPattern.MatchString(item) {
+			l.fail(variable, "must be a comma separated list of ids such as subnet-0abc")
+			return nil
+		}
+		ids = append(ids, item)
+	}
+	return ids
+}
+
+func (l *loader) roleARN(variable string) string {
+	value := l.getenv(variable)
+	if value != "" && !roleARNPattern.MatchString(value) {
+		l.fail(variable, "must be an IAM role ARN")
+		return ""
+	}
+	return value
 }
