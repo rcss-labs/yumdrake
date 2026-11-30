@@ -97,6 +97,64 @@ type StepPlan struct {
 	Matched *Matched      `json:"matched,omitempty"`
 	// Unreadable says the plan could not read the location (the check says why).
 	Unreadable bool `json:"unreadable,omitempty"`
+
+	// Restore is set for a restore-publish step: the publish it puts back.
+	Restore *RestorePublish `json:"restore,omitempty"`
+}
+
+// MaxPinnedLeft bounds how many left-alone files a restore plan lists one by one.
+const MaxPinnedLeft = 200
+
+// RestorePublish is what a restore-publish step pins about the publish (or
+// restore) it puts back. To and ToAccount of the step are the destination the
+// source step recorded.
+type RestorePublish struct {
+	SourceRun  int64  `json:"source_run"`
+	SourceStep string `json:"source_step"`
+	// Bucket and Prefix are what the source leg's result says it wrote to.
+	Bucket string `json:"bucket"`
+	Prefix string `json:"prefix"`
+	// The saved previous state of the site and the saved plan of the source step.
+	ArchiveKey    string `json:"archive_key,omitempty"`
+	ArchiveSHA256 string `json:"archive_sha256,omitempty"`
+	PlanKey       string `json:"plan_key,omitempty"`
+	PlanSHA256    string `json:"plan_sha256,omitempty"`
+
+	// What the plan saw of the live prefix. Informational: the step looks at
+	// the live prefix again when it runs, and none of this is part of Identity.
+	PutBack     int         `json:"put_back"`
+	Remove      int         `json:"remove"`
+	AlreadyBack int         `json:"already_back,omitempty"`
+	LeftAlone   int         `json:"left_alone"`
+	Left        []LeftAlone `json:"left,omitempty"` // up to MaxPinnedLeft
+}
+
+// LeftAlone is one file a restore does not touch, and why.
+type LeftAlone struct {
+	Key    string `json:"key"`
+	Reason string `json:"reason"`
+}
+
+// identitySteps is the steps as Identity sees them: what a restore-publish
+// step saw of the live prefix is left out, so a prefix another run changed
+// meanwhile does not void an approval.
+func identitySteps(steps []StepPlan) []StepPlan {
+	var out []StepPlan
+	for i, step := range steps {
+		if step.Restore != nil {
+			if out == nil {
+				out = append([]StepPlan(nil), steps...)
+			}
+			pinned := *step.Restore
+			pinned.PutBack, pinned.Remove, pinned.AlreadyBack, pinned.LeftAlone, pinned.Left = 0, 0, 0, 0, nil
+			step.Restore = &pinned
+			out[i] = step
+		}
+	}
+	if out == nil {
+		return steps
+	}
+	return out
 }
 
 // CacheHeader is one Cache-Control rule of an s3-publish step.
@@ -257,7 +315,7 @@ func Identity(m Manifest) string {
 			Name: s.Name, Version: s.Version, ImageDigest: s.ImageDigest,
 			ECSService: s.ECSService, PreviousTaskDefinition: s.PreviousTaskDefinition,
 			Config: make([]configInput, 0, len(s.Config)), TargetTaskDefinition: s.TargetTaskDefinition,
-			Steps: s.Steps,
+			Steps: identitySteps(s.Steps),
 		}
 		for _, c := range s.Config {
 			si.Config = append(si.Config, configInput{Kind: c.Kind, Name: c.Name, Destination: c.Destination, SHA256: c.SHA256, NotRestored: c.NotRestored})
@@ -299,6 +357,14 @@ func (m Manifest) Redacted() Manifest {
 		for j := range s.Config {
 			s.Config[j].ArtifactKey = ""
 			s.Config[j].PreviousArtifactKey = ""
+		}
+		s.Steps = append([]StepPlan(nil), s.Steps...)
+		for j := range s.Steps {
+			if s.Steps[j].Restore != nil {
+				kept := *s.Steps[j].Restore
+				kept.ArchiveKey, kept.PlanKey = "", ""
+				s.Steps[j].Restore = &kept
+			}
 		}
 		out.Services[i] = s
 	}

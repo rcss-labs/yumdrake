@@ -6,6 +6,11 @@ var Actions = []string{
 	"s3-action", "run-code", "s3-publish", "cf-invalidation",
 }
 
+// InternalActions are step actions a restore run generates. A job file cannot
+// use them (the parser only takes Actions), but each is classified for the
+// cross-account rule like any other.
+var InternalActions = []string{"restore-publish"}
+
 // ActionNeedsVersion says whether a step action works on a version: it copies
 // that version's configuration or deploys that version's image. This is the
 // single place that rule lives; every other layer asks it. A step of another
