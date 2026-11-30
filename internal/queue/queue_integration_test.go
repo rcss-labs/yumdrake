@@ -1032,7 +1032,7 @@ func TestRunnerRoleClaimsAResolveLegWithItsFreezes(t *testing.T) {
 	queuedAt := e.clock.Now()
 	if _, err := store.InsertLeg(context.Background(), e.pool, store.Leg{
 		RunID: e.runID, Kind: "resolve", State: "queued", QueuedAt: &queuedAt,
-		Input: store.FreezesInput([]store.Freeze{{Label: "prod", Reason: "release freeze", ExpiresAt: until}}),
+		Input: store.FreezesInput([]store.Freeze{{Environment: "prod-1", Jobs: []string{"deploy-backend"}, Reason: "release freeze", ExpiresAt: until}}),
 	}); err != nil {
 		t.Fatalf("InsertLeg: %v", err)
 	}
@@ -1045,7 +1045,7 @@ func TestRunnerRoleClaimsAResolveLegWithItsFreezes(t *testing.T) {
 	if err != nil || len(active) != 1 {
 		t.Fatalf("claimed freezes = %+v, %v; want the one in the input", active, err)
 	}
-	if reason := store.FrozenReason(store.Run{Label: "prod"}, active); reason == "" {
-		t.Error("the freeze does not apply to a run of its label")
+	if reason := store.FrozenReason(store.Run{Environment: "prod-1", JobID: "deploy-backend"}, active); reason == "" {
+		t.Error("the freeze does not apply to a run of its environment and job")
 	}
 }

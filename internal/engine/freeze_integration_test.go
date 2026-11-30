@@ -13,10 +13,10 @@ import (
 )
 
 // freeze stores a freeze that starts now and ends after lasts.
-func (h *harness) freeze(label, environment, reason string, lasts time.Duration) store.Freeze {
+func (h *harness) freeze(environment string, jobs []string, reason string, lasts time.Duration) store.Freeze {
 	h.t.Helper()
 	f, err := store.CreateFreeze(context.Background(), h.pool, store.Freeze{
-		Label: label, Environment: environment, Reason: reason,
+		Environment: environment, Jobs: jobs, Reason: reason,
 		CreatedBy: h.admin.UserID, CreatedAt: h.clock.Now(), ExpiresAt: h.clock.Now().Add(lasts),
 	})
 	if err != nil {
@@ -40,7 +40,11 @@ func (h *harness) queuedRun(services ...string) store.Run {
 func (h *harness) expectFrozen(runID int64, f store.Freeze) {
 	h.t.Helper()
 	got := h.expectState(runID, "queued")
-	want := "frozen: " + f.Reason + ", until " + f.ExpiresAt.UTC().Format("2006-01-02 15:04 UTC")
+	named := f.Reason
+	if len(f.Jobs) > 0 {
+		named += " (" + strings.Join(f.Jobs, ", ") + ")"
+	}
+	want := "frozen: " + named + ", until " + f.ExpiresAt.UTC().Format("2006-01-02 15:04 UTC")
 	if got.WaitReason != want {
 		h.t.Fatalf("wait reason %q, want %q", got.WaitReason, want)
 	}
@@ -54,33 +58,42 @@ func (h *harness) expectFrozen(runID int64, f store.Freeze) {
 	}
 }
 
-func TestFrozenLabelBlocksQueuedRunWithReason(t *testing.T) {
+func TestFrozenEnvironmentBlocksQueuedRunWithReason(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
-	f := h.freeze(testLabel, "", "quarter-end change freeze", 2*time.Hour)
+	f := h.freeze(testEnvironment, nil, "quarter-end change freeze", 2*time.Hour)
 	run := h.queuedRun("s1")
 	h.advance(run.ID)
 	h.expectFrozen(run.ID, f)
 }
 
-func TestFrozenEnvironmentOnlyBlocksThatEnvironment(t *testing.T) {
+func TestFreezeOfAnotherEnvironmentDoesNotBlock(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
-	h.freeze("", "production", "other environment", time.Hour)
-	h.freeze("other-label", "", "other label", time.Hour)
+	h.freeze("production", nil, "other environment", time.Hour)
+	h.freeze("production", []string{testJobID}, "other environment, this job", time.Hour)
 	run := h.queuedRun("s1")
 	h.advance(run.ID)
 	h.expectState(run.ID, "running")
+}
 
+func TestJobFreezeBlocksOnlyTheListedJobs(t *testing.T) {
+	h := newHarness(t, harnessOptions{})
+	f := h.freeze(testEnvironment, []string{testJobID}, "release job is on hold", time.Hour)
+	blocked := h.queuedRun("s1")
+	h.advance(blocked.ID)
+	h.expectFrozen(blocked.ID, f)
+
+	// Review Focus 1: a freeze that names other jobs lets this one through.
 	h2 := newHarness(t, harnessOptions{})
-	f := h2.freeze("", testEnvironment, "staging is frozen", time.Hour)
-	blocked := h2.queuedRun("s1")
-	h2.advance(blocked.ID)
-	h2.expectFrozen(blocked.ID, f)
+	h2.freeze(testEnvironment, []string{"some-other-job"}, "another job is on hold", time.Hour)
+	run := h2.queuedRun("s1")
+	h2.advance(run.ID)
+	h2.expectState(run.ID, "running")
 }
 
 func TestRunningRunContinuesUnderFreeze(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
 	run := h.running("s1")
-	h.freeze(testLabel, "", "freeze after start", time.Hour)
+	h.freeze(testEnvironment, nil, "freeze after start", time.Hour)
 	h.pastRevalidation(run.ID)
 	h.expectState(run.ID, "running")
 	if len(h.locks(run.ID)) == 0 {
@@ -99,7 +112,7 @@ func TestRunningRunContinuesUnderFreeze(t *testing.T) {
 
 func TestRunStartsWhenFreezeLifted(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
-	f := h.freeze(testLabel, "", "hold", time.Hour)
+	f := h.freeze(testEnvironment, nil, "hold", time.Hour)
 	run := h.queuedRun("s1")
 	h.advance(run.ID)
 	h.expectFrozen(run.ID, f)
@@ -116,7 +129,7 @@ func TestRunStartsWhenFreezeLifted(t *testing.T) {
 
 func TestRunStartsWhenFreezeExpires(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
-	f := h.freeze(testLabel, "", "short hold", 30*time.Minute)
+	f := h.freeze(testEnvironment, nil, "short hold", 30*time.Minute)
 	run := h.queuedRun("s1")
 	h.advance(run.ID)
 	h.expectFrozen(run.ID, f)
@@ -132,8 +145,8 @@ func TestRunStartsWhenFreezeExpires(t *testing.T) {
 
 func TestLongestFreezeGivesTheReason(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
-	h.freeze(testLabel, "", "short", time.Hour)
-	long := h.freeze("", testEnvironment, "long", 5*time.Hour)
+	h.freeze(testEnvironment, []string{testJobID}, "short", time.Hour)
+	long := h.freeze(testEnvironment, nil, "long", 5*time.Hour)
 	run := h.queuedRun("s1")
 	h.advance(run.ID)
 	h.expectFrozen(run.ID, long)
@@ -150,7 +163,7 @@ func TestFreezeCreatedWhileRunWaitsForLocksStillBlocksIt(t *testing.T) {
 		t.Fatalf("B waits with %q, want it to wait for A's locks", got.WaitReason)
 	}
 
-	f := h.freeze(testLabel, "", "freeze while waiting", time.Hour)
+	f := h.freeze(testEnvironment, nil, "freeze while waiting", time.Hour)
 	h.failRevalidateWithDrift(h.legByKind(a.ID, "revalidate").ID)
 	h.advance(a.ID)
 	h.expectState(a.ID, "invalidated")
@@ -170,7 +183,7 @@ func TestFreezeCreatedWhileRunWaitsForLocksStillBlocksIt(t *testing.T) {
 func TestPlanningAndApprovingAreNotBlocked(t *testing.T) {
 	h := newHarness(t, harnessOptions{approvalFor: []string{testLabel}})
 	ctx := context.Background()
-	f := h.freeze(testLabel, "", "hold", time.Hour)
+	f := h.freeze(testEnvironment, nil, "hold", time.Hour)
 
 	run := h.create(h.starter, false, "s1")
 	h.advance(run.ID)
@@ -251,8 +264,8 @@ func (h *harness) expectUnauthorizedEnd(runID int64, reason string) {
 // freezes in force to the resolve leg when it queues it.
 func TestResolveLegCarriesTheFreezesInForceAndNoUserIds(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
-	f := h.freeze(testLabel, "", "quarter-end change freeze", 2*time.Hour)
-	h.freeze("other-label", "", "unrelated", time.Hour)
+	f := h.freeze(testEnvironment, []string{testJobID}, "quarter-end change freeze", 2*time.Hour)
+	h.freeze("production", nil, "unrelated", time.Hour)
 	run := h.planned(h.starter, "s1")
 
 	var resolve *store.Leg

@@ -4,14 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 )
 
-// Freeze blocks runs from starting. It names exactly one of a label or an
-// environment, and is active from creation until ExpiresAt or until lifted.
+// Freeze blocks runs from starting. It names an environment and either every
+// job in it (Jobs empty) or only the listed job ids, and is active from
+// creation until ExpiresAt or until lifted.
 type Freeze struct {
 	ID                   int64
-	Label, Environment   string // exactly one is set
+	Environment          string
+	Jobs                 []string // job ids; empty means every job in the environment
 	Reason               string
 	CreatedBy            int64
 	CreatedAt, ExpiresAt time.Time
@@ -19,29 +23,31 @@ type Freeze struct {
 	LiftedAt             *time.Time
 }
 
-const freezeColumns = `id, label, environment, reason, created_by, created_at, expires_at, lifted_by, lifted_at`
+const freezeColumns = `id, environment, jobs, reason, created_by, created_at, expires_at, lifted_by, lifted_at`
 
 func scanFreeze(r rowScanner) (Freeze, error) {
 	var f Freeze
-	err := r.Scan(&f.ID, &f.Label, &f.Environment, &f.Reason, &f.CreatedBy, &f.CreatedAt, &f.ExpiresAt, &f.LiftedBy, &f.LiftedAt)
+	err := r.Scan(&f.ID, &f.Environment, &f.Jobs, &f.Reason, &f.CreatedBy, &f.CreatedAt, &f.ExpiresAt, &f.LiftedBy, &f.LiftedAt)
 	return f, err
 }
 
-// CreateFreeze stores a freeze. ErrInvalid unless exactly one of Label and
-// Environment is set (checked here and by a CHECK constraint); a zero
-// CreatedAt means now.
+// CreateFreeze stores a freeze. ErrInvalid unless Environment is set (checked
+// here and by a CHECK constraint); a zero CreatedAt means now.
 func CreateFreeze(ctx context.Context, tx DBTX, f Freeze) (Freeze, error) {
-	if (f.Label == "") == (f.Environment == "") {
-		return Freeze{}, fmt.Errorf("create freeze: %w: exactly one of label and environment is required", ErrInvalid)
+	if f.Environment == "" {
+		return Freeze{}, fmt.Errorf("create freeze: %w: an environment is required", ErrInvalid)
+	}
+	if f.Jobs == nil {
+		f.Jobs = []string{}
 	}
 	var created any
 	if !f.CreatedAt.IsZero() {
 		created = dbTime(f.CreatedAt)
 	}
 	row := tx.QueryRow(ctx,
-		`INSERT INTO freezes (label, environment, reason, created_by, created_at, expires_at)
+		`INSERT INTO freezes (environment, jobs, reason, created_by, created_at, expires_at)
 		 VALUES ($1, $2, $3, $4, coalesce($5::timestamptz, now()), $6) RETURNING `+freezeColumns,
-		f.Label, f.Environment, f.Reason, f.CreatedBy, created, dbTime(f.ExpiresAt))
+		f.Environment, f.Jobs, f.Reason, f.CreatedBy, created, dbTime(f.ExpiresAt))
 	got, err := scanFreeze(row)
 	if err != nil {
 		return Freeze{}, fmt.Errorf("create freeze: %w", mapError(err))
@@ -106,8 +112,8 @@ func queryFreezes(ctx context.Context, db DBTX, query string, args ...any) ([]Fr
 // freezeNotice is what a runner is told about a freeze: enough to word it, and
 // no user ids.
 type freezeNotice struct {
-	Label       string    `json:"label,omitempty"`
-	Environment string    `json:"environment,omitempty"`
+	Environment string    `json:"environment"`
+	Jobs        []string  `json:"jobs"`
 	Reason      string    `json:"reason"`
 	ExpiresAt   time.Time `json:"expires_at"`
 }
@@ -116,7 +122,11 @@ type freezeNotice struct {
 func FreezesInput(active []Freeze) []byte {
 	notices := make([]freezeNotice, 0, len(active))
 	for _, f := range active {
-		notices = append(notices, freezeNotice{Label: f.Label, Environment: f.Environment, Reason: f.Reason, ExpiresAt: f.ExpiresAt})
+		jobs := f.Jobs
+		if jobs == nil {
+			jobs = []string{}
+		}
+		notices = append(notices, freezeNotice{Environment: f.Environment, Jobs: jobs, Reason: f.Reason, ExpiresAt: f.ExpiresAt})
 	}
 	encoded, err := json.Marshal(struct {
 		Freezes []freezeNotice `json:"freezes"`
@@ -128,7 +138,9 @@ func FreezesInput(active []Freeze) []byte {
 }
 
 // FreezesFromInput decodes what FreezesInput wrote. An empty input, or one
-// without the field, means no freeze is known.
+// without the field, means no freeze is known. Inputs written before job
+// freezes may hold label freezes; those decode without an environment, so they
+// never apply.
 func FreezesFromInput(input []byte) ([]Freeze, error) {
 	if len(input) == 0 {
 		return nil, nil
@@ -141,7 +153,7 @@ func FreezesFromInput(input []byte) ([]Freeze, error) {
 	}
 	freezes := make([]Freeze, 0, len(decoded.Freezes))
 	for _, n := range decoded.Freezes {
-		freezes = append(freezes, Freeze{Label: n.Label, Environment: n.Environment, Reason: n.Reason, ExpiresAt: n.ExpiresAt})
+		freezes = append(freezes, Freeze{Environment: n.Environment, Jobs: n.Jobs, Reason: n.Reason, ExpiresAt: n.ExpiresAt})
 	}
 	return freezes, nil
 }
@@ -149,20 +161,29 @@ func FreezesFromInput(input []byte) ([]Freeze, error) {
 // freezeTimeLayout is how a freeze's end is worded.
 const freezeTimeLayout = "2006-01-02 15:04 UTC"
 
+// Covers reports whether the freeze stops the run: same environment, and every
+// job or the run's job among the listed ones.
+func (f Freeze) Covers(run Run) bool {
+	return f.Environment != "" && f.Environment == run.Environment &&
+		(len(f.Jobs) == 0 || slices.Contains(f.Jobs, run.JobID))
+}
+
 // FrozenReason words the freeze that blocks a run, or "" when none does. When
 // several apply it names the one that ends last (the lowest id on a tie), as
 // that is the one the run has to wait for.
 func FrozenReason(run Run, active []Freeze) string {
 	var blocking *Freeze
 	for i := range active {
-		f := active[i]
-		applies := (f.Label != "" && f.Label == run.Label) || (f.Environment != "" && f.Environment == run.Environment)
-		if applies && (blocking == nil || f.ExpiresAt.After(blocking.ExpiresAt)) {
+		if active[i].Covers(run) && (blocking == nil || active[i].ExpiresAt.After(blocking.ExpiresAt)) {
 			blocking = &active[i]
 		}
 	}
 	if blocking == nil {
 		return ""
 	}
-	return fmt.Sprintf("%s, until %s", blocking.Reason, blocking.ExpiresAt.UTC().Format(freezeTimeLayout))
+	reason := blocking.Reason
+	if len(blocking.Jobs) > 0 {
+		reason += " (" + strings.Join(blocking.Jobs, ", ") + ")"
+	}
+	return fmt.Sprintf("%s, until %s", reason, blocking.ExpiresAt.UTC().Format(freezeTimeLayout))
 }

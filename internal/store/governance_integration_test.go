@@ -5,6 +5,7 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 )
@@ -178,7 +179,7 @@ func TestExpiredApprovals(t *testing.T) {
 	}
 }
 
-func TestFreezeNeedsExactlyOneScope(t *testing.T) {
+func TestFreezeNeedsAnEnvironmentAndKeepsItsJobs(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	pool := newPool(t)
@@ -186,31 +187,31 @@ func TestFreezeNeedsExactlyOneScope(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	base := Freeze{Reason: "release week", CreatedBy: fx.userID, CreatedAt: now, ExpiresAt: now.Add(time.Hour)}
 
-	both := base
-	both.Label, both.Environment = "prod", "prod-eu"
-	if _, err := CreateFreeze(ctx, pool, both); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("both scopes: got %v, want ErrInvalid", err)
-	}
 	if _, err := CreateFreeze(ctx, pool, base); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("no scope: got %v, want ErrInvalid", err)
+		t.Fatalf("no environment: got %v, want ErrInvalid", err)
 	}
 	// The schema enforces it too, for any writer that skips the Go check.
 	if _, err := pool.Exec(ctx,
-		`INSERT INTO freezes (label, environment, reason, created_by, created_at, expires_at) VALUES ('a', 'b', 'x', $1, now(), now() + interval '1 hour')`,
+		`INSERT INTO freezes (environment, reason, created_by, created_at, expires_at) VALUES ('', 'x', $1, now(), now() + interval '1 hour')`,
 		fx.userID); !errors.Is(MapError(err), ErrInvalid) {
-		t.Fatalf("direct insert with both scopes: got %v, want a check violation", err)
+		t.Fatalf("direct insert without an environment: got %v, want a check violation", err)
 	}
 
-	byLabel := base
-	byLabel.Label = "prod"
-	got, err := CreateFreeze(ctx, pool, byLabel)
-	if err != nil || got.ID == 0 || got.Label != "prod" || got.Environment != "" {
-		t.Fatalf("label freeze = %+v, %v", got, err)
+	all := base
+	all.Environment = "prod-eu"
+	got, err := CreateFreeze(ctx, pool, all)
+	if err != nil || got.ID == 0 || got.Environment != "prod-eu" || got.Jobs == nil || len(got.Jobs) != 0 {
+		t.Fatalf("all-jobs freeze = %+v, %v; want an empty, non-nil job list", got, err)
 	}
-	byEnv := base
-	byEnv.Environment = "prod-eu"
-	if got, err := CreateFreeze(ctx, pool, byEnv); err != nil || got.Environment != "prod-eu" {
-		t.Fatalf("environment freeze = %+v, %v", got, err)
+	some := all
+	some.Jobs = []string{"deploy-backend", "release"}
+	got, err = CreateFreeze(ctx, pool, some)
+	if err != nil || !slices.Equal(got.Jobs, some.Jobs) {
+		t.Fatalf("job freeze = %+v, %v; want the jobs kept in order", got, err)
+	}
+	listed, err := ListFreezes(ctx, pool, 10)
+	if err != nil || len(listed) != 2 || !slices.Equal(listed[0].Jobs, some.Jobs) || len(listed[1].Jobs) != 0 {
+		t.Fatalf("ListFreezes = %+v, %v; want the jobs round-tripped", listed, err)
 	}
 }
 
@@ -228,8 +229,8 @@ func TestActiveFreezesExcludeLiftedAndExpired(t *testing.T) {
 		t.Fatalf("empty ListFreezes = %#v, %v; want empty non-nil slice", all, err)
 	}
 
-	mk := func(label string, expires time.Time) Freeze {
-		f, err := CreateFreeze(ctx, pool, Freeze{Label: label, Reason: "r", CreatedBy: fx.userID, CreatedAt: now.Add(-time.Hour), ExpiresAt: expires})
+	mk := func(environment string, expires time.Time) Freeze {
+		f, err := CreateFreeze(ctx, pool, Freeze{Environment: environment, Reason: "r", CreatedBy: fx.userID, CreatedAt: now.Add(-time.Hour), ExpiresAt: expires})
 		if err != nil {
 			t.Fatalf("CreateFreeze: %v", err)
 		}

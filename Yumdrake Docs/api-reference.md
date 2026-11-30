@@ -426,7 +426,7 @@ Errors for these routes: `403` when a non-admin touches administrator power, or 
 | `POST /api/v1/admin/freezes` | `manage_access` | Creates a freeze. `201`. |
 | `DELETE /api/v1/admin/freezes/{id}` | `manage_access` | Lifts it. `204`. |
 
-Create takes `{"label": "prod", "reason": "Release week", "expires_at": "2026-12-05T09:00:00Z"}`, or `"environment": "prod-01"` instead of `label`. Give exactly one of the two. `reason` is required and at most 300 characters; `expires_at` must be in the future and at most 30 days away. A freeze is `{"id", "label", "environment", "reason", "created_by", "created_by_name", "created_at", "expires_at", "ended_at", "ended_by_name", "active"}`.
+Create takes `{"environment": "prod-01", "jobs": ["deploy-backend"], "reason": "Release week", "expires_at": "2026-12-05T09:00:00Z"}`. `environment` must be in the active inventory. `jobs` lists job ids that must be registered jobs; leave it out or empty to freeze every job in the environment. An unknown environment or job id is a `400` and nothing is stored. `reason` is required and at most 300 characters; `expires_at` must be in the future and at most 30 days away. A freeze is `{"id", "environment", "jobs", "reason", "created_by", "created_by_name", "created_at", "expires_at", "ended_at", "ended_by_name", "active"}`.
 
 ## Health and system endpoints
 

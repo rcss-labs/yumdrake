@@ -4,7 +4,7 @@ This page explains how Yumdrake behaves. The words are defined in the [Introduct
 
 ## Environments and labels
 
-Every environment has a name, lives in one AWS account and has one **label**, such as `dev`, `preprod` or `prod`. The label is what rules attach to. A job lists the labels it may run in, a job can require approval for some labels, permissions can be limited to a label, and a [freeze](how-to/freeze-an-environment.md) can cover a label.
+Every environment has a name, lives in one AWS account and has one **label**, such as `dev`, `preprod` or `prod`. The label is what rules attach to. A job lists the labels it may run in, a job can require approval for some labels, permissions can be limited to a label.
 
 Environments come from `accounts.yaml`, listed under their AWS account, in your inventory repository. A label is free-form: you choose it, and it must be lowercase letters, digits and hyphens, starting with a letter, at most 32 characters.
 
@@ -93,7 +93,7 @@ See [Require approvals](how-to/require-approvals.md).
 
 ## Freezes
 
-A freeze blocks deployments to a label or to one environment until a time you choose, at most 30 days away. It does not stop planning, approving or starting a run, but the plan shows a failed `Frozen` check while the freeze lasts. A freeze stops a started run from taking its locks. The run waits in `queued` with the wait reason `frozen: <reason>, until <time>`, and goes on when the freeze ends or is lifted. Runs that already hold locks are not interrupted. See [Freeze an environment](how-to/freeze-an-environment.md).
+A freeze blocks deployments to one environment, either every job in it or only the jobs you list, until a time you choose, at most 30 days away. It does not stop planning, approving or starting a run, but the plan shows a failed `Frozen` check while the freeze lasts. A freeze stops a started run from taking its locks. The run waits in `queued` with the wait reason `frozen: <reason>, until <time>` (`frozen: <reason> (<jobs>), until <time>` when the freeze lists jobs), and goes on when the freeze ends or is lifted. Runs that already hold locks are not interrupted. See [Freeze an environment](how-to/freeze-an-environment.md).
 
 ## Locks, the queue and capacity
 

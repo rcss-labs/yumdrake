@@ -2,8 +2,10 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -35,9 +37,10 @@ func (s *server) freezeRoutes() []routeDef {
 }
 
 type freezeResponse struct {
-	ID            int64      `json:"id"`
-	Label         string     `json:"label"`
-	Environment   string     `json:"environment"`
+	ID          int64  `json:"id"`
+	Environment string `json:"environment"`
+	// Jobs are the job ids the freeze covers; empty means every job.
+	Jobs          []string   `json:"jobs"`
 	Reason        string     `json:"reason"`
 	CreatedBy     int64      `json:"created_by"`
 	CreatedByName string     `json:"created_by_name"`
@@ -62,7 +65,7 @@ func (s *server) freezeView(ctx context.Context, names map[int64]string, f store
 		return freezeResponse{}, err
 	}
 	view := freezeResponse{
-		ID: f.ID, Label: f.Label, Environment: f.Environment, Reason: f.Reason,
+		ID: f.ID, Environment: f.Environment, Jobs: nonNilStrings(f.Jobs), Reason: f.Reason,
 		CreatedBy: f.CreatedBy, CreatedByName: creator,
 		CreatedAt: f.CreatedAt.UTC(), ExpiresAt: f.ExpiresAt.UTC(),
 		Active: f.LiftedAt == nil && f.ExpiresAt.After(now),
@@ -123,9 +126,17 @@ func (s *server) listFreezes(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// nonNilStrings keeps a list a JSON array when it is empty.
+func nonNilStrings(list []string) []string {
+	if list == nil {
+		return []string{}
+	}
+	return list
+}
+
 type createFreezeRequest struct {
-	Label       string     `json:"label"`
 	Environment string     `json:"environment"`
+	Jobs        []string   `json:"jobs"` // job ids; empty or absent means every job
 	Reason      string     `json:"reason"`
 	ExpiresAt   *time.Time `json:"expires_at"`
 }
@@ -140,16 +151,24 @@ func (s *server) createFreeze(w http.ResponseWriter, r *http.Request) {
 		invalid(w, problem)
 		return
 	}
+	jobs := uniqueStrings(req.Jobs)
+	if problem, err := s.unknownFreezeTarget(r.Context(), req.Environment, jobs); err != nil {
+		s.internalError(w, r, err)
+		return
+	} else if problem != "" {
+		invalid(w, problem)
+		return
+	}
 	principal, _ := PrincipalFrom(r.Context())
 	var created store.Freeze
 	err := s.auditedWrite(r, func(ctx context.Context, tx pgx.Tx) (audit.Event, error) {
 		var err error
 		created, err = store.CreateFreeze(ctx, tx, store.Freeze{
-			Label: req.Label, Environment: req.Environment, Reason: strings.TrimSpace(req.Reason),
+			Environment: req.Environment, Jobs: jobs, Reason: strings.TrimSpace(req.Reason),
 			CreatedBy: principal.UserID, CreatedAt: now, ExpiresAt: *req.ExpiresAt,
 		})
 		return audit.Event{Action: "freeze.create", TargetType: "freeze", TargetID: idString(created.ID), Detail: map[string]any{
-			"label": created.Label, "environment": created.Environment, "reason": created.Reason, "expires_at": created.ExpiresAt.UTC(),
+			"environment": created.Environment, "jobs": nonNilStrings(created.Jobs), "reason": created.Reason, "expires_at": created.ExpiresAt.UTC(),
 		}}, err
 	})
 	if err != nil {
@@ -172,12 +191,12 @@ func validateFreeze(req createFreezeRequest, now time.Time) string {
 		return "reason is required"
 	case utf8.RuneCountInString(reason) > maxFreezeReasonRunes:
 		return "reason is too long"
-	case (req.Label == "") == (req.Environment == ""):
-		return "give exactly one of label and environment"
-	case req.Environment != "" && !environmentPattern.MatchString(req.Environment):
+	case req.Environment == "":
+		return "environment is required"
+	case !environmentPattern.MatchString(req.Environment):
 		return "environment must be an environment name: lower case letters, digits and hyphens, at most 63 characters"
-	case req.Label != "" && !spec.ValidLabel(req.Label):
-		return fmt.Sprintf("label %q is invalid: %s", req.Label, spec.LabelRule)
+	case slices.Contains(req.Jobs, ""):
+		return "job ids must not be empty"
 	case req.ExpiresAt == nil:
 		return "expires_at is required"
 	case !req.ExpiresAt.After(now):
@@ -186,6 +205,51 @@ func validateFreeze(req createFreezeRequest, now time.Time) string {
 		return "expires_at must be at most 30 days from now"
 	}
 	return ""
+}
+
+// uniqueStrings drops repeats and keeps the first occurrence's order.
+func uniqueStrings(list []string) []string {
+	out := make([]string, 0, len(list))
+	for _, item := range list {
+		if !slices.Contains(out, item) {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+// unknownFreezeTarget returns what is wrong with the environment or job ids of
+// a create request, checked against the active inventory and the registered
+// jobs, or "".
+func (s *server) unknownFreezeTarget(ctx context.Context, environment string, jobs []string) (string, error) {
+	snapshot, active, err := store.ActiveSnapshot(ctx, s.Pool)
+	if err != nil {
+		return "", err
+	}
+	if !active {
+		return "no inventory is active, so there is no environment to freeze", nil
+	}
+	var inventory spec.Inventory
+	if err := json.Unmarshal(snapshot.Inventory, &inventory); err != nil {
+		return "", fmt.Errorf("decode active inventory: %w", err)
+	}
+	if _, ok := inventory.Environment(environment); !ok {
+		return fmt.Sprintf("environment %q is not in the inventory", environment), nil
+	}
+	if len(jobs) == 0 {
+		return "", nil
+	}
+	sources, err := store.ListJobSources(ctx, s.Pool)
+	if err != nil {
+		return "", err
+	}
+	for _, job := range jobs {
+		known := slices.ContainsFunc(sources, func(source store.JobSource) bool { return source.JobID == job })
+		if !known {
+			return fmt.Sprintf("job %q is not a known job", job), nil
+		}
+	}
+	return "", nil
 }
 
 func (s *server) liftFreeze(w http.ResponseWriter, r *http.Request) {

@@ -19,7 +19,7 @@ type View struct {
 	// IntendedLegs holds the ids of legs that have an operation in the intended
 	// state: a change may have been made and its outcome is not recorded.
 	IntendedLegs map[int64]bool
-	// Frozen is a non-empty reason when a freeze blocks the run's label or
+	// Frozen is a non-empty reason when a freeze blocks the run's job in its
 	// environment. Only filled for queued runs.
 	Frozen string
 	// RequesterProblem is non-empty when a queued run's requester may no
