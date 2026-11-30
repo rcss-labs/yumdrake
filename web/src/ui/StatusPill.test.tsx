@@ -13,7 +13,7 @@ const runExpected: Record<RunStatus, string> = {
   cancelling: 'Cancelling',
   needs_reconciliation: 'Needs reconciliation',
   succeeded: 'Succeeded',
-  partially_succeeded: 'Partly succeeded',
+  partially_succeeded: 'Failed',
   failed: 'Failed',
   cancelled: 'Cancelled',
   rejected: 'Rejected',
@@ -72,9 +72,9 @@ describe('StatusPill', () => {
     expect(new Set(shapes).size).toBe(4)
   })
 
-  it('shows a partly succeeded run as a failure shape and tone', () => {
-    const { shape, tone } = shapeOf('partially_succeeded')
-    expect([shape, tone]).toEqual(['diamond', 'bad'])
+  it('shows a partly succeeded run exactly like a failed one: the word, the shape and the tone', () => {
+    expect(shapeOf('partially_succeeded')).toEqual(shapeOf('failed'))
+    expect(shapeOf('partially_succeeded').text).toBe('Failed')
   })
 
   it('maps the brief shapes', () => {

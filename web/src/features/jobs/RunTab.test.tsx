@@ -17,7 +17,7 @@ function renderRunTab(jobId: number, search = '', me = adminMe) {
   )
 }
 
-const planButton = () => screen.findByRole('button', { name: 'Plan this run' })
+const planButton = () => screen.findByRole('button', { name: 'Run' })
 const environmentSelect = () => screen.findByRole('combobox', { name: 'Environment' })
 const created = () => requests.filter((request) => request.method === 'POST' && /^\/api\/v1\/jobs\/\d+\/runs$/.test(request.path))
 
@@ -102,12 +102,12 @@ describe('the Run tab', () => {
     await userEvent.click(screen.getByRole('checkbox', { name: 'billing' }))
     expect(screen.getByText('1 of 2 selected')).toBeInTheDocument()
     expect(screen.getByRole('checkbox', { name: /Portal services/ })).not.toBeChecked()
-    await userEvent.click(screen.getByRole('button', { name: 'Plan this run' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Run' }))
     await waitFor(() => expect(created()).toHaveLength(1))
     expect(created()[0]!.body).toEqual({
       environment: 'hetzner-01',
       selection: { portal: { version: '1.9.4', services: { 'backend-api': '1.9.4' } } },
-      start: false,
+      start: true,
     })
   })
 
@@ -117,12 +117,12 @@ describe('the Run tab', () => {
     await portalGroup()
     await userEvent.click(screen.getByRole('button', { name: 'Choose services' }))
     await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Version for billing' }), '2.4.0')
-    await userEvent.click(screen.getByRole('button', { name: 'Plan this run' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Run' }))
     await waitFor(() => expect(created()).toHaveLength(1))
     expect(created()[0]!.body).toEqual({
       environment: 'hetzner-01',
       selection: { portal: { version: '1.9.4', services: { 'backend-api': '1.9.4', billing: '2.4.0' } } },
-      start: false,
+      start: true,
     })
   })
 
@@ -131,7 +131,7 @@ describe('the Run tab', () => {
     await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Backend services version' }), '1.9.2')
     await userEvent.click(await planButton())
     expect(await screen.findByText('Run page')).toBeInTheDocument()
-    expect(created()[0]!.body).toEqual({ environment: 'hetzner-01', selection: { backends: { version: '1.9.2', services: { 'backend-api': '1.9.2' } } }, start: false })
+    expect(created()[0]!.body).toEqual({ environment: 'hetzner-01', selection: { backends: { version: '1.9.2', services: { 'backend-api': '1.9.2' } } }, start: true })
     expect(view.location().pathname).toBe('/runs/110')
   })
 
@@ -145,12 +145,12 @@ describe('the Run tab', () => {
     expect(billing).not.toBeChecked()
     expect(screen.getByText(/not in this environment/)).toBeInTheDocument()
     expect(screen.getByText('1 of 2 selected')).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Plan this run' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Run' }))
     await waitFor(() => expect(created()).toHaveLength(1))
     expect(created()[0]!.body).toEqual({
       environment: 'hetzner-03',
       selection: { portal: { version: '1.9.4', services: { 'backend-api': '1.9.4' } } },
-      start: false,
+      start: true,
     })
   })
 
@@ -160,7 +160,7 @@ describe('the Run tab', () => {
     await userEvent.click(await portalGroup())
     expect(screen.getByText('0 of 2 selected')).toBeInTheDocument()
     expect(screen.getByText('Nothing is selected yet')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Plan this run' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Run' })).toBeDisabled()
     expect(created()).toHaveLength(0)
   })
 
@@ -169,6 +169,29 @@ describe('the Run tab', () => {
     expect(await screen.findByText(/This job needs approval in prod/)).toBeInTheDocument()
     expect(screen.getByText('1 service selected')).toBeInTheDocument()
     expect(screen.getByText('Backend services: 1 service at 1.9.4')).toBeInTheDocument()
+  })
+
+  it('creates the run straight away when the label needs no approval, with no confirmation', async () => {
+    renderRunTab(1)
+    await userEvent.click(await planButton())
+    expect(await screen.findByText('Run page')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(created()).toHaveLength(1)
+  })
+
+  it('confirms first when the label needs approval, and says the run will wait for it', async () => {
+    renderRunTab(1, '&env=prod-01')
+    await userEvent.click(await planButton())
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent(/wait for approval/i)
+    expect(created()).toHaveLength(0)
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Go back' }))
+    expect(created()).toHaveLength(0)
+    await userEvent.click(await planButton())
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Run and wait for approval' }))
+    expect(await screen.findByText('Run page')).toBeInTheDocument()
+    expect(created()).toHaveLength(1)
+    expect((created()[0]!.body as { start: boolean }).start).toBe(true)
   })
 
   it('shows the problems of a 422 next to the form and stays on the page', async () => {
@@ -192,7 +215,7 @@ describe('the Run tab', () => {
     expect(within(alert).getByText('service "backend-api" has no config for hetzner-01')).toBeInTheDocument()
     expect(within(alert).getByText('jobs/deploy-backend.yaml:6')).toBeInTheDocument()
     expect(screen.queryByText('Run page')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Plan this run' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Run' })).toBeEnabled()
   })
 
   it('shows another failure as a message and stays on the page', async () => {
@@ -207,7 +230,7 @@ describe('the Run tab', () => {
     expect(await screen.findByText('Your role may not run jobs in dev')).toBeInTheDocument()
     expect(await screen.findByRole('checkbox', { name: /Backend services/ })).toBeDisabled()
     expect(screen.getByRole('combobox', { name: 'Backend services version' })).toBeDisabled()
-    expect(screen.queryByRole('button', { name: 'Plan this run' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Run' })).not.toBeInTheDocument()
   })
 
   it('allows a label the person has a grant for and not another', async () => {
@@ -215,14 +238,14 @@ describe('the Run tab', () => {
     expect(await screen.findByText('Your role may not run jobs in prod')).toBeInTheDocument()
     await userEvent.selectOptions(await environmentSelect(), 'hetzner-01')
     await waitFor(() => expect(screen.queryByText(/Your role may not run jobs/)).not.toBeInTheDocument())
-    expect(screen.getByRole('button', { name: 'Plan this run' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Run' })).toBeEnabled()
   })
 
   it('says why a job that was never read cannot be run, instead of showing the form', async () => {
     renderRunTab(4)
     expect(await screen.findByText(/This job cannot be run/)).toBeInTheDocument()
     expect(screen.queryByRole('combobox', { name: 'Environment' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Plan this run' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Run' })).not.toBeInTheDocument()
   })
 
   it('shows the freeze banner for a frozen environment', async () => {
@@ -242,7 +265,7 @@ describe('the Run tab', () => {
     failNext('GET', '/api/v1/jobs/1/versions', 502, 'upstream', 'ECR did not answer')
     renderRunTab(1)
     expect(await screen.findByText('ECR did not answer')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Plan this run' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Run' })).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await planButton()).toBeInTheDocument()
   })

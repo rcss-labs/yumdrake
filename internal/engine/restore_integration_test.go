@@ -90,7 +90,7 @@ func TestCreateRestoreBuildsTwoStepsForChangedServices(t *testing.T) {
 		[]manifest.Service{restoreService("s1"), restoreService("s2"), restoreService("s3")},
 		map[string]string{"s1": "put-config", "s2": "update-service"}) // s3 changed nothing
 
-	restore, err := h.eng.CreateRestore(context.Background(), h.starter, source.ID, nil, "cli")
+	restore, err := h.eng.CreateRestore(context.Background(), h.starter, source.ID, nil, "cli", false)
 	if err != nil {
 		t.Fatalf("CreateRestore: %v", err)
 	}
@@ -182,7 +182,7 @@ func TestCreateRestoreWithNamedServicesRestoresOnlyThose(t *testing.T) {
 		[]manifest.Service{restoreService("s1"), restoreService("s2")},
 		map[string]string{"s1": "update-service", "s2": "put-config"})
 
-	restore, err := h.eng.CreateRestore(context.Background(), h.starter, source.ID, []string{"s2"}, "web")
+	restore, err := h.eng.CreateRestore(context.Background(), h.starter, source.ID, []string{"s2"}, "web", false)
 	if err != nil {
 		t.Fatalf("CreateRestore: %v", err)
 	}
@@ -199,7 +199,7 @@ func TestCreateRestoreWithNamedServicesRestoresOnlyThose(t *testing.T) {
 		t.Errorf("restore legs are for %v, want only s2", services)
 	}
 
-	_, err = h.eng.CreateRestore(context.Background(), h.starter, source.ID, []string{"s1", "nope"}, "web")
+	_, err = h.eng.CreateRestore(context.Background(), h.starter, source.ID, []string{"s1", "nope"}, "web", false)
 	if !errors.Is(err, store.ErrInvalid) || !strings.Contains(err.Error(), `the run did not change service "nope"`) {
 		t.Errorf("CreateRestore with an unchanged service = %v, want ErrInvalid naming it", err)
 	}
@@ -211,7 +211,7 @@ func TestCreateRestoreNeedsRestorePermission(t *testing.T) {
 	before := len(h.audits("run.restore"))
 
 	for name, person := range map[string]auth.Principal{"stranger": h.stranger, "approver": h.approver} {
-		if _, err := h.eng.CreateRestore(context.Background(), person, source.ID, nil, "web"); !errors.Is(err, ErrForbidden) {
+		if _, err := h.eng.CreateRestore(context.Background(), person, source.ID, nil, "web", false); !errors.Is(err, ErrForbidden) {
 			t.Errorf("%s: CreateRestore = %v, want ErrForbidden", name, err)
 		}
 	}
@@ -234,23 +234,23 @@ func TestRestoreOfRunThatChangedNothingIsRefused(t *testing.T) {
 	h.recordOp(leg.ID, "update-service", "intended")
 	h.recordOp(h.stepLeg(failedRun.ID, "config", "s1").ID, "put-config", "failed")
 	h.recordOp(leg.ID, "describe", "done")
-	if _, err := h.eng.CreateRestore(ctx, h.starter, failedRun.ID, nil, "web"); !errors.Is(err, ErrWrongState) || !strings.Contains(err.Error(), fmt.Sprintf("nothing in run #%d can be restored", failedRun.ID)) {
+	if _, err := h.eng.CreateRestore(ctx, h.starter, failedRun.ID, nil, "web", false); !errors.Is(err, ErrWrongState) || !strings.Contains(err.Error(), fmt.Sprintf("nothing in run #%d can be restored", failedRun.ID)) {
 		t.Errorf("restore of a run that changed nothing = %v, want ErrWrongState saying nothing can be restored", err)
 	}
 
 	// A run still going cannot be restored, even when it has changed something.
 	running := h.finishedRun("running", []manifest.Service{restoreService("s1")}, map[string]string{"s1": "update-service"})
-	if _, err := h.eng.CreateRestore(ctx, h.starter, running.ID, nil, "web"); !errors.Is(err, ErrWrongState) {
+	if _, err := h.eng.CreateRestore(ctx, h.starter, running.ID, nil, "web", false); !errors.Is(err, ErrWrongState) {
 		t.Errorf("restore of a running run = %v, want ErrWrongState", err)
 	}
 
 	// A run that never resolved has no manifest.
 	unplanned := h.create(h.starter, false, "s1")
 	h.endRun(unplanned.ID, "cancelled")
-	if _, err := h.eng.CreateRestore(ctx, h.starter, unplanned.ID, nil, "web"); !errors.Is(err, ErrWrongState) {
+	if _, err := h.eng.CreateRestore(ctx, h.starter, unplanned.ID, nil, "web", false); !errors.Is(err, ErrWrongState) {
 		t.Errorf("restore of a run without a manifest = %v, want ErrWrongState", err)
 	}
-	if _, err := h.eng.CreateRestore(ctx, h.starter, 987654, nil, "web"); !errors.Is(err, store.ErrNotFound) {
+	if _, err := h.eng.CreateRestore(ctx, h.starter, 987654, nil, "web", false); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("restore of an unknown run = %v, want ErrNotFound", err)
 	}
 }
@@ -258,7 +258,7 @@ func TestRestoreOfRunThatChangedNothingIsRefused(t *testing.T) {
 func TestRestoreCanItselfBeRestored(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
 	source := h.finishedRun("succeeded", []manifest.Service{restoreService("s1")}, map[string]string{"s1": "update-service"})
-	first, err := h.eng.CreateRestore(context.Background(), h.starter, source.ID, nil, "web")
+	first, err := h.eng.CreateRestore(context.Background(), h.starter, source.ID, nil, "web", false)
 	if err != nil {
 		t.Fatalf("CreateRestore: %v", err)
 	}
@@ -279,7 +279,7 @@ func TestRestoreCanItselfBeRestored(t *testing.T) {
 	h.endRun(first.ID, "succeeded")
 	h.recordOp(h.stepLeg(first.ID, "restore-deploy", "s1").ID, "update-service", "done")
 
-	second, err := h.eng.CreateRestore(context.Background(), h.starter, first.ID, nil, "web")
+	second, err := h.eng.CreateRestore(context.Background(), h.starter, first.ID, nil, "web", false)
 	if err != nil {
 		t.Fatalf("restoring a restore: %v", err)
 	}
@@ -314,7 +314,7 @@ func TestRerunSelectionCoversFailedSkippedAndCancelled(t *testing.T) {
 		t.Errorf("selection = %+v, want %+v (the failed, skipped and cancelled services at the versions they had)", sel, want)
 	}
 
-	rerun, err := h.eng.CreateRerun(ctx, h.starter, source.ID, "web")
+	rerun, err := h.eng.CreateRerun(ctx, h.starter, source.ID, "web", false)
 	if err != nil {
 		t.Fatalf("CreateRerun: %v", err)
 	}
@@ -333,7 +333,7 @@ func TestRerunSelectionCoversFailedSkippedAndCancelled(t *testing.T) {
 		t.Errorf("audit of the rerun = %s (%v), want rerun_of %d", audited.Detail, err, source.ID)
 	}
 
-	if _, err := h.eng.CreateRerun(ctx, h.stranger, source.ID, "web"); !errors.Is(err, ErrForbidden) {
+	if _, err := h.eng.CreateRerun(ctx, h.stranger, source.ID, "web", false); !errors.Is(err, ErrForbidden) {
 		t.Errorf("CreateRerun by a stranger = %v, want ErrForbidden", err)
 	}
 }
@@ -349,7 +349,7 @@ func TestRerunSelectionRefusals(t *testing.T) {
 
 	source := h.finishedRun("failed", []manifest.Service{restoreService("s1")}, map[string]string{"s1": "update-service"})
 	h.setLeg(h.stepLeg(source.ID, "deploy", "s1").ID, "failed")
-	restore, err := h.eng.CreateRestore(ctx, h.starter, source.ID, nil, "web")
+	restore, err := h.eng.CreateRestore(ctx, h.starter, source.ID, nil, "web", false)
 	if err != nil {
 		t.Fatalf("CreateRestore: %v", err)
 	}
@@ -394,7 +394,7 @@ func (h *harness) finishedRunWithSelection(sel Selection) store.Run {
 func (h *harness) plannedRestore() store.Run {
 	h.t.Helper()
 	source := h.finishedRun("succeeded", []manifest.Service{restoreService("s1")}, map[string]string{"s1": "update-service"})
-	restore, err := h.eng.CreateRestore(context.Background(), h.starter, source.ID, nil, "web")
+	restore, err := h.eng.CreateRestore(context.Background(), h.starter, source.ID, nil, "web", false)
 	if err != nil {
 		h.t.Fatalf("CreateRestore: %v", err)
 	}
@@ -448,7 +448,7 @@ func TestCreateRestoreRefusesDisconnectedAccount(t *testing.T) {
 	if _, err := h.pool.Exec(context.Background(), `DELETE FROM aws_accounts WHERE account_id = $1`, testAWSAccount); err != nil {
 		t.Fatalf("disconnect: %v", err)
 	}
-	_, err := h.eng.CreateRestore(context.Background(), h.starter, source.ID, nil, "web")
+	_, err := h.eng.CreateRestore(context.Background(), h.starter, source.ID, nil, "web", false)
 	if !errors.Is(err, ErrNotRunnable) || !strings.Contains(err.Error(), testAWSAccount) {
 		t.Errorf("CreateRestore on a disconnected account = %v, want ErrNotRunnable naming the account", err)
 	}
@@ -487,7 +487,7 @@ func TestRestoreNeedsTheApprovalTheJobNowRequires(t *testing.T) {
 	if err := store.SaveJobGood(context.Background(), h.pool, h.sourceID, mustJSON(t, job), "", job.ID, job.Title, "jobcommit2", h.clock.Now()); err != nil {
 		t.Fatalf("SaveJobGood: %v", err)
 	}
-	restore, err := h.eng.CreateRestore(context.Background(), h.starter, source.ID, nil, "web")
+	restore, err := h.eng.CreateRestore(context.Background(), h.starter, source.ID, nil, "web", false)
 	if err != nil {
 		t.Fatalf("CreateRestore: %v", err)
 	}
@@ -506,10 +506,10 @@ func TestRestoreChecksTheJobsCurrentFolder(t *testing.T) {
 	if err := store.MoveJobSource(context.Background(), h.pool, h.sourceID, other.ID); err != nil {
 		t.Fatalf("MoveJobSource: %v", err)
 	}
-	if _, err := h.eng.CreateRestore(context.Background(), h.scopedRestorer(store.Grant{FolderID: h.folderID}), source.ID, nil, "web"); !errors.Is(err, ErrForbidden) {
+	if _, err := h.eng.CreateRestore(context.Background(), h.scopedRestorer(store.Grant{FolderID: h.folderID}), source.ID, nil, "web", false); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("CreateRestore by the old folder's restorer = %v, want ErrForbidden", err)
 	}
-	restore, err := h.eng.CreateRestore(context.Background(), h.scopedRestorer(store.Grant{FolderID: other.ID}), source.ID, nil, "web")
+	restore, err := h.eng.CreateRestore(context.Background(), h.scopedRestorer(store.Grant{FolderID: other.ID}), source.ID, nil, "web", false)
 	if err != nil {
 		t.Fatalf("CreateRestore by the new folder's restorer: %v", err)
 	}
@@ -523,10 +523,10 @@ func TestRestoreUsesTheEnvironmentsCurrentLabel(t *testing.T) {
 	source := h.finishedRestorable()
 	h.activateInventory(spec.Environment{Name: testEnvironment, Label: "prod", AWSAccount: testAWSAccount})
 
-	if _, err := h.eng.CreateRestore(context.Background(), h.scopedRestorer(store.Grant{Label: testLabel}), source.ID, nil, "web"); !errors.Is(err, ErrForbidden) {
+	if _, err := h.eng.CreateRestore(context.Background(), h.scopedRestorer(store.Grant{Label: testLabel}), source.ID, nil, "web", false); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("CreateRestore with a grant for the old label = %v, want ErrForbidden", err)
 	}
-	restore, err := h.eng.CreateRestore(context.Background(), h.scopedRestorer(store.Grant{Label: "prod"}), source.ID, nil, "web")
+	restore, err := h.eng.CreateRestore(context.Background(), h.scopedRestorer(store.Grant{Label: "prod"}), source.ID, nil, "web", false)
 	if err != nil {
 		t.Fatalf("CreateRestore with a grant for the current label: %v", err)
 	}
@@ -539,7 +539,7 @@ func TestRestoreRefusedWhenEnvironmentChangedAccount(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
 	source := h.finishedRestorable()
 	h.activateInventory(spec.Environment{Name: testEnvironment, Label: testLabel, AWSAccount: "999988887777"})
-	if _, err := h.eng.CreateRestore(context.Background(), h.starter, source.ID, nil, "web"); !errors.Is(err, ErrNotRunnable) {
+	if _, err := h.eng.CreateRestore(context.Background(), h.starter, source.ID, nil, "web", false); !errors.Is(err, ErrNotRunnable) {
 		t.Fatalf("CreateRestore after the environment moved account = %v, want ErrNotRunnable", err)
 	}
 }
@@ -548,7 +548,7 @@ func TestRestoreRefusedWhenEnvironmentIsGone(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
 	source := h.finishedRestorable()
 	h.activateInventory(spec.Environment{Name: "other", Label: testLabel, AWSAccount: testAWSAccount})
-	if _, err := h.eng.CreateRestore(context.Background(), h.starter, source.ID, nil, "web"); !errors.Is(err, ErrNotRunnable) {
+	if _, err := h.eng.CreateRestore(context.Background(), h.starter, source.ID, nil, "web", false); !errors.Is(err, ErrNotRunnable) {
 		t.Fatalf("CreateRestore after the environment left the inventory = %v, want ErrNotRunnable", err)
 	}
 }
@@ -565,7 +565,7 @@ func TestRestoreRefusedWhenJobIsGone(t *testing.T) {
 			t.Fatalf("%s: %v", statement, err)
 		}
 	}
-	if _, err := h.eng.CreateRestore(context.Background(), h.starter, source.ID, nil, "web"); !errors.Is(err, ErrNotRunnable) {
+	if _, err := h.eng.CreateRestore(context.Background(), h.starter, source.ID, nil, "web", false); !errors.Is(err, ErrNotRunnable) {
 		t.Fatalf("CreateRestore after the job was unregistered = %v, want ErrNotRunnable", err)
 	}
 }
@@ -576,7 +576,7 @@ func TestRestoreRequiresApprovalWithoutAGoodJobVersion(t *testing.T) {
 	if _, err := h.pool.Exec(context.Background(), `UPDATE job_sources SET last_good = NULL`); err != nil {
 		t.Fatal(err)
 	}
-	restore, err := h.eng.CreateRestore(context.Background(), h.starter, source.ID, nil, "web")
+	restore, err := h.eng.CreateRestore(context.Background(), h.starter, source.ID, nil, "web", false)
 	if err != nil {
 		t.Fatalf("CreateRestore: %v", err)
 	}
@@ -591,7 +591,7 @@ func TestRestoreWorksWhileJobYAMLIsBroken(t *testing.T) {
 	if err := store.SaveJobProblems(context.Background(), h.pool, h.sourceID, []byte(`[{"message":"broken"}]`), "jobcommit3", false, h.clock.Now()); err != nil {
 		t.Fatalf("SaveJobProblems: %v", err)
 	}
-	restore, err := h.eng.CreateRestore(context.Background(), h.starter, source.ID, nil, "web")
+	restore, err := h.eng.CreateRestore(context.Background(), h.starter, source.ID, nil, "web", false)
 	if err != nil {
 		t.Fatalf("CreateRestore while the job's YAML has problems: %v", err)
 	}
@@ -604,7 +604,7 @@ func TestRestoreByPersonWithoutRestoreLearnsNothingAboutTheEnvironment(t *testin
 	h := newHarness(t, harnessOptions{})
 	source := h.finishedRestorable()
 	h.activateInventory(spec.Environment{Name: testEnvironment, Label: testLabel, AWSAccount: "999988887777"})
-	if _, err := h.eng.CreateRestore(context.Background(), h.stranger, source.ID, nil, "web"); !errors.Is(err, ErrForbidden) {
+	if _, err := h.eng.CreateRestore(context.Background(), h.stranger, source.ID, nil, "web", false); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("CreateRestore by a person without restore after the environment moved account = %v, want ErrForbidden", err)
 	}
 }

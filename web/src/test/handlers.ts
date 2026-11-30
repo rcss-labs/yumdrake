@@ -14,6 +14,7 @@ import type { HttpHandler } from 'msw'
 import { can } from '../auth/permissions'
 import type { Target } from '../auth/permissions'
 import { ALL_ACTIONS } from '../api/types'
+import { LABEL_MESSAGE, LABEL_PATTERN } from '../features/admin/labels'
 import type {
   Action,
   AdminGroup,
@@ -725,8 +726,8 @@ export const absentCell: RunningCell = {
 export function runningFixture(): RunningMatrix {
   return {
     environments: [
-      { name: 'hetzner-01', label: 'dev', aws_account: '111111111111' },
-      { name: 'prod-01', label: 'prod', aws_account: '333333333333' },
+      { name: 'hetzner-01', label: 'dev', aws_account: '111111111111', config_fallback: true },
+      { name: 'prod-01', label: 'prod', aws_account: '333333333333', config_fallback: false },
     ],
     rows: [
       { service: 'backend-api', cells: [runningCell('1.4.2'), runningCell('1.4.2')] },
@@ -1071,25 +1072,15 @@ export const handlers: HttpHandler[] = [
   }),
 
   // Folders
-  route('GET', '/api/v1/folders', view, () => json({ folders: state.folders })),
-
-  route(
-    'POST',
-    '/api/v1/folders',
-    manageJobs(),
-    ({ body }) => {
-      const name = text(fields(body).name).trim()
-      if (name === '' || name.length > 100) {
-        return invalid('name is required and at most 100 characters')
-      }
-      if (state.folders.some((folder) => folder.name === name)) {
-        return conflict(`a folder named "${name}" already exists`)
-      }
-      const folder = { id: takeId('folder'), name }
-      state.folders.push(folder)
-      recordAudit('folder.create', 'folder', folder.id, { name })
-      return json(folder, 201)
-    },
+  // job_count_total counts the jobs in the folder and below it, from each job's folder path.
+  route('GET', '/api/v1/folders', view, () =>
+    json({
+      folders: state.folders.map((folder) => {
+        const own = folder.path.join('/')
+        const total = state.jobs.filter((job) => job.folder === own || job.folder.startsWith(`${own}/`)).length
+        return { ...folder, job_count_total: total }
+      }),
+    }),
   ),
 
   // Jobs
@@ -1104,16 +1095,12 @@ export const handlers: HttpHandler[] = [
   route(
     'POST',
     '/api/v1/jobs',
-    manageJobs(({ body }) => ({ folderId: whole(fields(body).folder_id) })),
+    manageJobs(),
     ({ body }) => {
       const request = fields(body)
-      const folderId = whole(request.folder_id)
       const repo = text(request.repo)
       const branch = text(request.branch)
       const path = text(request.path)
-      if (folderId <= 0) {
-        return invalid('folder_id is required')
-      }
       if (!validRepo(repo)) {
         return invalid(`repo "${repo}" must look like owner/name`)
       }
@@ -1122,10 +1109,6 @@ export const handlers: HttpHandler[] = [
       }
       if (path.trim() === '') {
         return invalid('path is required')
-      }
-      const folder = state.folders.find((candidate) => candidate.id === folderId)
-      if (!folder) {
-        return invalid(`folder ${folderId} does not exist`)
       }
       if (state.jobs.some((job) => job.repo === repo && job.branch === branch && job.path === path)) {
         return conflict(`${repo} on branch ${branch} at ${path} is already registered`)
@@ -1136,8 +1119,9 @@ export const handlers: HttpHandler[] = [
         id: takeId('job'),
         job_id: broken ? '' : jobId,
         title: broken ? '' : jobId,
-        folder_id: folder.id,
-        folder: folder.name,
+        // The folder comes from the YAML on the first good sync; until then the job has none.
+        folder_id: 0,
+        folder: '',
         repo,
         branch,
         path,
@@ -1158,33 +1142,6 @@ export const handlers: HttpHandler[] = [
       state.jobs.push(created)
       recordAudit('job.register', 'job', created.id, { repo, branch, path })
       return json(jobDetail(created), 201)
-    },
-  ),
-
-  route(
-    'PATCH',
-    '/api/v1/jobs/:id',
-    manageJobs(({ params }) => ({ folderId: findJob(params.id)?.folder_id })),
-    ({ params, body, me }) => {
-      const job = findJob(params.id)
-      if (!job) {
-        return notFound('job')
-      }
-      const folderId = whole(fields(body).folder_id)
-      if (folderId <= 0) {
-        return invalid('folder_id is required')
-      }
-      const folder = state.folders.find((candidate) => candidate.id === folderId)
-      if (!folder) {
-        return invalid(`folder ${folderId} does not exist`)
-      }
-      if (me && !can(me, 'manage_jobs', { folderId })) {
-        return errorResponse(403, 'forbidden', 'You do not have permission to do this')
-      }
-      job.folder_id = folder.id
-      job.folder = folder.name
-      recordAudit('job.move', 'job', job.id, { folder: folder.name })
-      return json(jobDetail(job))
     },
   ),
 
@@ -1367,6 +1324,9 @@ export const handlers: HttpHandler[] = [
     }
     if (!state.groups.some((group) => group.id === groupId)) {
       return invalid(`group ${groupId} does not exist`)
+    }
+    if (text(request.label) !== '' && !LABEL_PATTERN.test(text(request.label))) {
+      return invalid(`label "${text(request.label)}" is invalid: ${LABEL_MESSAGE}`)
     }
     const grant = {
       id: takeId('grant'),
@@ -1779,10 +1739,14 @@ export const handlers: HttpHandler[] = [
       me,
     })
     recordAudit('run.restore', 'run', restore.id, { source: run.id })
+    if (fields(body).start === true) {
+      restore.auto_start = true
+      startRun(restore, me)
+    }
     return json(runView(restore), 201)
   }),
 
-  runRoute('POST', '/api/v1/runs/:id/rerun-failed', 'run', (_ctx, run, me) => {
+  runRoute('POST', '/api/v1/runs/:id/rerun-failed', 'run', ({ body }, run, me) => {
     const broken = [...new Set(run.legs.filter((leg) => leg.kind === 'step' && ['failed', 'unknown', 'skipped', 'cancelled'].includes(leg.state)).map((leg) => leg.service))]
     const job = state.jobs.find((candidate) => candidate.id === run.job_source_id)
     if (broken.length === 0) {
@@ -1794,7 +1758,11 @@ export const handlers: HttpHandler[] = [
     const versions = serviceVersionsOf(run)
     const services = Object.fromEntries(broken.map((service) => [service, versions[service] ?? '']))
     const rerun = createPlannedRun({ job, environment: run.environment, services, selection: selectionOfServices(job, services), me })
-    recordAudit('run.rerun_failed', 'run', rerun.id, { source: run.id })
+    recordAudit('run.create', 'run', rerun.id, { rerun_of: run.id })
+    if (fields(body).start === true) {
+      rerun.auto_start = true
+      startRun(rerun, me)
+    }
     return json(runView(rerun), 201)
   }),
 
@@ -1894,6 +1862,9 @@ export const handlers: HttpHandler[] = [
     }
     if ((label === '') === (environment === '')) {
       return invalid('give a label or an environment, not both and not neither')
+    }
+    if (label !== '' && !LABEL_PATTERN.test(label)) {
+      return invalid(`label "${label}" is invalid: ${LABEL_MESSAGE}`)
     }
     if (environment !== '' && !state.inventory.environments.some((candidate) => candidate.name === environment)) {
       return invalid(`environment "${environment}" is not in the inventory`)

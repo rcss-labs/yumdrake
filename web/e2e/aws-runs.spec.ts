@@ -66,8 +66,8 @@ async function openJob(page: Page) {
   await expect(page.getByRole('heading', { name: jobTitle, level: 1 })).toBeVisible()
 }
 
-/** From the job page: choose the environment and the group's version, and plan. Lands on the run page, planned. */
-async function planRun(page: Page, environment: string, version: string, overrides: Record<string, string> = {}) {
+/** From the job page: choose the environment and the group's version, and run. The run starts at once and lands on the run page. */
+async function startRun(page: Page, environment: string, version: string, overrides: Record<string, string> = {}, needsApproval = false) {
   await openJob(page)
   await page.getByRole('tab', { name: 'Run' }).click()
   await expect(page.getByRole('heading', { name: 'Environment', level: 2 })).toBeVisible()
@@ -84,20 +84,22 @@ async function planRun(page: Page, environment: string, version: string, overrid
   for (const [service, tag] of Object.entries(overrides)) {
     await expect(page.getByText(`${service} at ${tag}`)).toBeVisible()
   }
-  await page.getByRole('button', { name: 'Plan this run' }).click()
+  await page.getByRole('button', { name: 'Run', exact: true }).click()
+  if (needsApproval) {
+    await page.getByRole('dialog', { name: `Run in ${environment}?` }).getByRole('button', { name: 'Run and wait for approval' }).click()
+  }
   await expect(page).toHaveURL(/\/runs\/\d+$/)
-  await expect(page.getByTestId('run-lead')).toHaveText('Review the plan, then start')
 }
 
 const runTitle = (page: Page) => page.getByRole('heading', { name: /^Run #\d+/ })
 
-test('a deployment is planned, fails in one service, is re-run, restored, and a prod run is approved by a second person', async ({ browser }) => {
+test('a deployment starts at once, fails in one service, is re-run, restored, and a prod run is approved by a second person', async ({ browser }) => {
   test.skip(baseURL === '', 'needs a local Floci: set YUMDRAKE_E2E_AWS_ENDPOINT')
   test.setTimeout(30 * 60_000)
   const page = await personPage(browser, deployer.email, deployer.password)
 
   // ---- Dev run: 1.4.2 for the group, api overridden to 1.4.3, whose image crashes ----
-  await planRun(page, 'dev-1', '1.4.2', { api: '1.4.3' })
+  await startRun(page, 'dev-1', '1.4.2', { api: '1.4.3' })
   const firstRunUrl = page.url()
 
   // The plan shows the version changes and, for a changed env file, which keys are added, removed and changed.
@@ -110,8 +112,6 @@ test('a deployment is planned, fails in one service, is re-run, restored, and a 
   await expect(plan.getByText('OLD_FLAG')).toBeVisible()
   await expect(plan.getByText('API_KEY')).toBeVisible()
 
-  await page.getByRole('button', { name: 'Start', exact: true }).click()
-  await expect(page.getByTestId('run-lead')).not.toHaveText('Review the plan, then start')
   // The service strip fills while the page stays open: a marker set on the window survives only if nothing reloaded.
   await page.evaluate(() => {
     ;(window as unknown as { __noReload: boolean }).__noReload = true
@@ -120,7 +120,7 @@ test('a deployment is planned, fails in one service, is re-run, restored, and a 
   await expect(strip.locator('[data-status="succeeded"]')).toHaveCount(2, rollout)
 
   // The run ends partly succeeded and says which service failed and why.
-  await expect(runTitle(page).getByText('Partly succeeded')).toBeVisible(rollout)
+  await expect(runTitle(page).getByText('Failed')).toBeVisible(rollout)
   expect(await page.evaluate(() => (window as unknown as { __noReload?: boolean }).__noReload), 'the page was reloaded').toBe(true)
   const failed = page.getByRole('region', { name: 'What failed' })
   await expect(failed).toContainText('api')
@@ -143,30 +143,24 @@ test('a deployment is planned, fails in one service, is re-run, restored, and a 
     timeout: 180_000,
   })
   await page.goto(firstRunUrl)
-  await expect(runTitle(page).getByText('Partly succeeded')).toBeVisible()
+  await expect(runTitle(page).getByText('Failed')).toBeVisible()
   await page.getByRole('button', { name: 'Re-run failed' }).click()
   await expect(page).not.toHaveURL(firstRunUrl)
   await expect(page).toHaveURL(/\/runs\/\d+$/)
-  await expect(page.getByTestId('run-lead')).toHaveText('Review the plan, then start')
-  await page.getByRole('button', { name: 'Start', exact: true }).click()
   await expect(runTitle(page).getByText('Succeeded', { exact: true })).toBeVisible(rollout)
 
   // ---- Restore the first run: a plan back to 1.4.1, and then the services run it again ----
   await page.goto(firstRunUrl)
   await page.getByRole('button', { name: 'Restore' }).click()
   const restoreDialog = page.getByRole('dialog', { name: /^Restore \d+ services?\?$/ })
-  await restoreDialog.getByRole('button', { name: 'Plan the restore' }).click()
+  await restoreDialog.getByRole('button', { name: 'Restore now' }).click()
   await expect(page).not.toHaveURL(firstRunUrl)
   await expect(page).toHaveURL(/\/runs\/\d+$/)
-  await expect(page.getByTestId('run-lead')).toHaveText('Review the plan, then start')
   await expect(page.locator('.plan-panel')).toContainText('1.4.1')
-  await page.getByRole('button', { name: 'Start', exact: true }).click()
   await expect(runTitle(page).getByText('Succeeded', { exact: true })).toBeVisible(rollout)
 
   // ---- Prod run: needs approval; a second signed-in person approves it from the Approvals page ----
-  await planRun(page, 'prod-1', '1.4.2')
-  await page.getByRole('button', { name: 'Start', exact: true }).click()
-  await page.getByRole('dialog', { name: 'Start in prod-1?' }).getByRole('button', { name: 'Start in prod' }).click()
+  await startRun(page, 'prod-1', '1.4.2', {}, true)
   await expect(runTitle(page).getByText('Waiting for approval')).toBeVisible()
   const prodRunUrl = page.url()
 

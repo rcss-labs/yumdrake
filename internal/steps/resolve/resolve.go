@@ -125,6 +125,8 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 	}
 	var targets []target
 	var header restoreHeader // set for a restore
+	// Only a plan reads env files (a restore never does), so only it sets this.
+	var configFallback bool
 	if run.Kind == "restore" {
 		var err error
 		if header, targets, err = x.restoreTargets(ctx, run); err != nil {
@@ -142,11 +144,14 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 			env.Log("error", "Could not work out the services of the run: "+err.Error())
 			return failed("the run's selection does not match its inventory snapshot", err.Error())
 		}
+		if environment, found := inv.Environment(run.Environment); found {
+			configFallback = environment.UsesConfigFallback()
+		}
 	}
 	env.Log("info", fmt.Sprintf("Resolving %d services for %s (%s) in account %s.", len(targets), run.Environment, run.Label, run.AWSAccount))
 
 	r := &resolution{
-		x: x, env: env, run: run,
+		x: x, env: env, run: run, configFallback: configFallback,
 		session: fmt.Sprintf("yumdrake-runner-run-%d", run.ID),
 		clients: map[string]*clientsEntry{}, sources: map[string]*sourceEntry{},
 	}
@@ -282,6 +287,9 @@ type resolution struct {
 	env     runner.Env
 	run     store.Run
 	session string
+	// configFallback is the environment's setting, read from the inventory
+	// snapshot the run was planned against.
+	configFallback bool
 
 	mu      sync.Mutex
 	clients map[string]*clientsEntry // by region
@@ -668,9 +676,9 @@ func (s *serviceRun) readEnvSource(ctx context.Context, f spec.EnvFile, item *ma
 	}); err != nil {
 		return fileFact{}, "could not look up branch " + versionBranch + ": " + githubDetail(err)
 	}
-	branch, fallback, ok := ChooseBranch(exists, s.r.run.Label)
+	branch, fallback, ok := ChooseBranch(exists, s.r.configFallback)
 	if !ok {
-		return fileFact{}, fmt.Sprintf("branch %s does not exist in %s and label %q has no fallback branch", versionBranch, repo, s.r.run.Label)
+		return fileFact{}, fmt.Sprintf("branch %s does not exist in %s and environment %q has config fallback off", versionBranch, repo, s.r.run.Environment)
 	}
 	if branch == "" {
 		branch = versionBranch

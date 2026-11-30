@@ -79,6 +79,7 @@ function stateSentence(run: RunDetail): ReactNode {
     case 'succeeded':
       return `All ${plural(total, 'service')} updated`
     case 'partially_succeeded':
+      return `Failed, ${updated} of ${plural(total, 'service')} updated`
     case 'failed':
       return `${updated} of ${plural(total, 'service')} updated`
     case 'cancelled': {
@@ -111,7 +112,7 @@ const planningStates: RunDetail['state'][] = ['resolving', 'planned', 'waiting_a
 
 export function RunPage() {
   const { id = '' } = useParams()
-  // Keyed by the run so moving to another run (after Restore or Plan again) starts with a clean page.
+  // Keyed by the run so moving to another run (after Restore or Run again) starts with a clean page.
   return <RunView key={id} id={Number(id)} />
 }
 

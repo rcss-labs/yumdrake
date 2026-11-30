@@ -223,7 +223,7 @@ func TestAccessEndToEnd(t *testing.T) {
 	// The member's session: view yes, manage jobs and the audit log no.
 	member := signInAs(t, base, memberEmail, memberPassword)
 	member.expect(http.StatusOK, "", http.MethodGet, "/api/v1/jobs", nil)
-	member.expect(http.StatusForbidden, "forbidden", http.MethodPost, "/api/v1/folders", map[string]any{"name": "Nope"})
+	member.expect(http.StatusForbidden, "forbidden", http.MethodPost, "/api/v1/jobs", map[string]any{"repo": "acme/x", "branch": "main", "path": "x.yaml"})
 	member.expect(http.StatusForbidden, "forbidden", http.MethodGet, "/api/v1/admin/audit", nil)
 
 	// A token for the member through the device flow: start, confirm in the
@@ -262,7 +262,7 @@ func TestAccessEndToEnd(t *testing.T) {
 	}
 	withToken := caller{t: t, base: base, token: collected.Token}
 	withToken.expect(http.StatusOK, "", http.MethodGet, "/api/v1/jobs", nil)
-	withToken.expect(http.StatusForbidden, "forbidden", http.MethodPost, "/api/v1/folders", map[string]any{"name": "Nope"})
+	withToken.expect(http.StatusForbidden, "forbidden", http.MethodPost, "/api/v1/jobs", map[string]any{"repo": "acme/x", "branch": "main", "path": "x.yaml"})
 
 	// Disabling the user refuses the cookie and the token at once.
 	admin.expect(http.StatusOK, "", http.MethodPatch, "/api/v1/admin/users/"+strconv.FormatInt(user.ID, 10),

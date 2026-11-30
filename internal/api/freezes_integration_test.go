@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -45,6 +46,14 @@ func TestCreateFreezeReturnsTheFreezeAndAudits(t *testing.T) {
 	}
 }
 
+func TestCreateFreezeWithCustomLabel(t *testing.T) {
+	h := newHarness(t)
+	created := h.createFreeze(map[string]any{"label": "staging-eu", "reason": "hold", "expires_at": expiryIn(time.Hour)})
+	if created["label"] != "staging-eu" || created["active"] != true {
+		t.Errorf("unexpected freeze %v", created)
+	}
+}
+
 func TestCreateFreezeValidation(t *testing.T) {
 	h := newHarness(t)
 	valid := func() map[string]any {
@@ -60,6 +69,9 @@ func TestCreateFreezeValidation(t *testing.T) {
 		"no expiry":          func(m map[string]any) { delete(m, "expires_at") },
 		"expiry not a time":  func(m map[string]any) { m["expires_at"] = "tomorrow" },
 		"bad environment":    func(m map[string]any) { m["environment"] = "Not An Environment" },
+		"upper-case label":   func(m map[string]any) { delete(m, "environment"); m["label"] = "Staging" },
+		"label with a space": func(m map[string]any) { delete(m, "environment"); m["label"] = "pre prod" },
+		"label of 33 chars":  func(m map[string]any) { delete(m, "environment"); m["label"] = strings.Repeat("a", 33) },
 	}
 	for name, mutate := range cases {
 		body := valid()

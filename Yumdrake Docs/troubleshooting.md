@@ -53,14 +53,14 @@ Start with **Admin, System health** (it lists problems in words) and the run's l
 | `422` "the selection cannot be planned" | The selection names an unknown group, service or environment, or one the job's labels do not allow. The response lists each problem. |
 | Plan check "image exists" fails | The tag is not in ECR, or the discovery role cannot read the repository. |
 | Plan check "service exists" fails | The ECS service ARN is wrong, or the role cannot see it. |
-| Plan check "config source" fails | The env file path or the branch for the version does not exist. Only `dev` environments fall back to the `dev` branch. |
+| Plan check "config source" fails | The env file path or the branch for the version does not exist. Only environments with `config_fallback` on (the default for label `dev`) fall back to the `dev` branch. |
 | Plan check "destination readable" or "write permission" fails | The deployment role cannot read or write the S3 destination, or the bucket's KMS key is not allowed. |
 | The run is `resolving` for a long time | No runner is running, or none can reach Valkey or the database. See System health. |
 | The run is `queued` with "frozen: ..." | A [freeze](how-to/freeze-an-environment.md) applies. |
 | The run is `queued` and another run is named | Another run holds the same ECS service or config destination. It will go on when that run finishes. |
 | "waiting for capacity in <env>" | The per-environment or per-account limit is reached. |
 | "The plan changed. Reload and review it again." | The run was planned again after you opened it. Reload and approve the new plan. |
-| The run ends `invalidated` | The environment changed between the plan and the start. Plan again. |
+| The run ends `invalidated` | The environment changed between the plan and the start. Run again. |
 | The run ends `expired` | Nobody started it within an hour, or nobody approved it in time. |
 | The run is `needs_reconciliation` | A leg ended `unknown`. See [Handle a failed or unknown run](how-to/handle-a-failed-or-unknown-run.md). |
 | A run was in flight during an upgrade or restart | It is resumed by another runner or ends `unknown`; check the run page. |

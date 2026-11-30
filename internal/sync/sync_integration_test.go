@@ -204,11 +204,8 @@ func (h *harness) pushInventory(commit string) {
 func (h *harness) addJob(path string) int64 {
 	h.t.Helper()
 	ctx := context.Background()
-	folder, err := store.CreateFolder(ctx, h.pool, fmt.Sprintf("folder-%d", len(h.jobIDs)))
-	if err != nil {
-		h.t.Fatalf("CreateFolder: %v", err)
-	}
-	js, err := store.CreateJobSource(ctx, h.pool, store.JobSource{FolderID: folder.ID, Repo: jobsRepo, Branch: "main", Path: path})
+	// A new job has no folder: its first good sync reads one from the file.
+	js, err := store.CreateJobSource(ctx, h.pool, store.JobSource{Repo: jobsRepo, Branch: "main", Path: path})
 	if err != nil {
 		h.t.Fatalf("CreateJobSource: %v", err)
 	}

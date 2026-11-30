@@ -51,8 +51,7 @@ func TestVersionsEndpoint(t *testing.T) {
 	h.pushInventory("c1")
 	h.pushJob("j1")
 	h.setInventorySource()
-	folder := h.createFolder("Backends")
-	created := h.registerJob(folder)
+	created := h.registerJob()
 	path := "/api/v1/jobs/" + itoa(int64(created["id"].(float64))) + "/versions"
 
 	type groupBody struct {

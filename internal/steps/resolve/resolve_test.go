@@ -437,27 +437,24 @@ func TestBranchFor(t *testing.T) {
 
 func TestChooseBranch(t *testing.T) {
 	tests := []struct {
-		name         string
-		exists       bool
-		label        string
-		wantBranch   string
-		wantFallback bool
-		wantOK       bool
+		name           string
+		exists         bool
+		configFallback bool
+		wantBranch     string
+		wantFallback   bool
+		wantOK         bool
 	}{
-		{"exists in dev", true, "dev", "", false, true},
-		{"exists in preprod", true, "preprod", "", false, true},
-		{"exists in prod", true, "prod", "", false, true},
-		{"missing in dev falls back", false, "dev", "dev", true, true},
-		{"missing in preprod fails", false, "preprod", "", false, false},
-		{"missing in prod fails", false, "prod", "", false, false},
-		{"missing in an unknown label fails", false, "staging", "", false, false},
+		{"exists with the fallback on", true, true, "", false, true},
+		{"exists with the fallback off", true, false, "", false, true},
+		{"missing with the fallback on", false, true, "dev", true, true},
+		{"missing with the fallback off", false, false, "", false, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			branch, fallback, ok := resolve.ChooseBranch(tt.exists, tt.label)
+			branch, fallback, ok := resolve.ChooseBranch(tt.exists, tt.configFallback)
 			if branch != tt.wantBranch || fallback != tt.wantFallback || ok != tt.wantOK {
-				t.Errorf("ChooseBranch(%v, %q) = (%q, %v, %v), want (%q, %v, %v)",
-					tt.exists, tt.label, branch, fallback, ok, tt.wantBranch, tt.wantFallback, tt.wantOK)
+				t.Errorf("ChooseBranch(%v, %v) = (%q, %v, %v), want (%q, %v, %v)",
+					tt.exists, tt.configFallback, branch, fallback, ok, tt.wantBranch, tt.wantFallback, tt.wantOK)
 			}
 		})
 	}
@@ -608,8 +605,45 @@ func TestMissingBranchInProdFailsAndInDevFallsBack(t *testing.T) {
 		})
 	}
 
+	withFlag := func(h *harness, label string, flag *bool) {
+		h.deps.Inventory = func(context.Context, int64) (spec.Inventory, error) {
+			inv := inventory()
+			inv.Environments[0].Label, inv.Environments[0].ConfigFallback = label, flag
+			return inv, nil
+		}
+	}
+
+	t.Run("an explicit config_fallback turns the fallback on for any label", func(t *testing.T) {
+		on := true
+		h := newHarness()
+		withFlag(h, "staging-eu", &on)
+		delete(h.gh.branches, "v1.4.2")
+		out, m := h.run(t, claimed(t, "staging-eu", sel))
+		if out.State != "succeeded" {
+			t.Fatalf("outcome = %q %q %q", out.State, out.FailureShort, out.FailureDetail)
+		}
+		if env := serviceOf(t, m, "web").Config[0]; env.Branch != "dev" || !env.Fallback {
+			t.Errorf("env item = %+v, want fallback to dev", env)
+		}
+	})
+
+	t.Run("config_fallback off stops a dev environment falling back", func(t *testing.T) {
+		off := false
+		h := newHarness()
+		withFlag(h, "dev", &off)
+		delete(h.gh.branches, "v1.4.2")
+		out, m := h.run(t, claimed(t, "dev", sel))
+		if out.State != "failed" {
+			t.Fatalf("outcome = %q, want failed", out.State)
+		}
+		if c, _ := check(m, "web", "config source web.env"); !strings.Contains(c.Detail, "config fallback off") {
+			t.Errorf("detail = %q, want it to say the config fallback is off", c.Detail)
+		}
+	})
+
 	t.Run("dev falls back and says so", func(t *testing.T) {
 		h := newHarness()
+		withFlag(h, "dev", nil)
 		delete(h.gh.branches, "v1.4.2")
 		out, m := h.run(t, claimed(t, "dev", sel))
 		if out.State != "succeeded" {

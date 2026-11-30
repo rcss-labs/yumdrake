@@ -33,17 +33,17 @@ test.afterEach(async ({ browserName }, testInfo) => {
   problems.length = 0
 })
 
-/** From the job page's Run tab: pick the versions, plan, and land on the run page. Returns the run's number. */
-async function planRun(page: Page, backendsVersion: string) {
+/** From the job page's Run tab: pick the versions and return the Run button, which starts the run at once. */
+async function chooseRun(page: Page, backendsVersion: string) {
   await page.getByRole('tab', { name: 'Run' }).click()
   await expect(page.getByRole('heading', { name: 'Environment', level: 2 })).toBeVisible()
   await page.getByLabel('Backend services version').selectOption(backendsVersion)
   planned.backends = backendsVersion
   await expect(page.getByText('1 service selected')).toBeVisible()
-  return page.getByRole('button', { name: 'Plan this run' })
+  return page.getByRole('button', { name: 'Run', exact: true })
 }
 
-test('a run with a failing service is planned, started, watched and read, and a slow one is cancelled', async ({ page }) => {
+test('a run with a failing service starts at once, is watched and read, and a slow one is cancelled', async ({ page }) => {
   test.setTimeout(300_000)
   expect(baseURL, 'the global setup must provide the orchestrator address').not.toBe('')
 
@@ -75,19 +75,15 @@ test('a run with a failing service is planned, started, watched and read, and a 
   const jobUrl = page.url()
 
   // ---- First run: backend-api at a failing version (orders is not in hetzner-01, so it cannot be selected) ----
-  let planButton = await planRun(page, '1.0.0-fail')
+  let runButton = await chooseRun(page, '1.0.0-fail')
   await expect(page.getByText('Backend services: 1 service at 1.0.0-fail')).toBeVisible()
   await shots(page, 'run-tab')
-  await planButton.click()
+  await runButton.click()
 
+  // There is no plan stage to start by hand: the state changes by itself, without a reload, to running and then a final state.
   await expect(page).toHaveURL(/\/runs\/\d+$/)
   const failingRunUrl = page.url()
-  await expect(page.getByTestId('run-lead')).toHaveText('Review the plan, then start')
-  await shots(page, 'run-planned')
-  await page.getByRole('button', { name: 'Start', exact: true }).click()
-
-  // The state changes by itself, without a reload: planned -> running -> a final state.
-  await expect(page.getByTestId('run-lead')).not.toHaveText('Review the plan, then start')
+  await expect(page.getByRole('button', { name: 'Start', exact: true })).toHaveCount(0)
   // Lines arrive while the page stays open: a marker set on the window survives only if nothing reloaded.
   await page.evaluate(() => { (window as unknown as { __noReload: boolean }).__noReload = true })
   const consoleRegion = page.getByRole('region', { name: 'Console' })
@@ -98,7 +94,7 @@ test('a run with a failing service is planned, started, watched and read, and a 
   await expect(tree.getByRole('button', { name: /backend-api/ }).first()).toBeVisible()
   await shots(page, 'run-running')
 
-  await expect(page.getByRole('heading', { name: /^Run #\d+/ }).getByText('Partly succeeded')).toBeVisible({ timeout: 90_000 })
+  await expect(page.getByRole('heading', { name: /^Run #\d+/ }).getByText('Failed')).toBeVisible({ timeout: 90_000 })
   const failed = page.getByRole('region', { name: 'What failed' })
   await expect(failed).toContainText('backend-api')
   await expect(failed).toContainText('the new tasks did not become healthy')
@@ -123,11 +119,10 @@ test('a run with a failing service is planned, started, watched and read, and a 
 
   // ---- Second run: a slow version, cancelled from the run page ----
   await page.goto(jobUrl)
-  planButton = await planRun(page, '1.0.0-slow')
-  await planButton.click()
+  runButton = await chooseRun(page, '1.0.0-slow')
+  await runButton.click()
   await expect(page).toHaveURL(/\/runs\/\d+$/)
   const slowRunUrl = page.url()
-  await page.getByRole('button', { name: 'Start', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible({ timeout: 30_000 })
   await page.getByRole('button', { name: 'Cancel', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Cancel this run?' })
@@ -145,7 +140,7 @@ test('a run with a failing service is planned, started, watched and read, and a 
   const runNumber = (url: string) => url.split('/').pop() ?? ''
   await expect(runsTable.getByRole('link', { name: `#${runNumber(failingRunUrl)}` })).toBeVisible()
   await expect(runsTable.getByRole('link', { name: `#${runNumber(slowRunUrl)}` })).toBeVisible()
-  await expect(runsTable).toContainText('Partly succeeded')
+  await expect(runsTable).toContainText('Failed')
   await expect(runsTable).toContainText('Cancelled')
   await shots(page, 'runs-list')
 

@@ -371,16 +371,21 @@ func (h *harness) setInventorySource() {
 	h.mustDo("PUT", "/api/v1/admin/inventory-source", map[string]string{"repo": invRepo, "branch": "main", "path": invPath}, http.StatusOK)
 }
 
+// createFolder makes a folder directly: the API has no way to, because folders
+// come from the job files.
 func (h *harness) createFolder(name string) int64 {
 	h.t.Helper()
-	body := h.mustDo("POST", "/api/v1/folders", map[string]string{"name": name}, http.StatusCreated)
-	return int64(body["id"].(float64))
+	folder, err := store.CreateFolder(context.Background(), h.pool, name)
+	if err != nil {
+		h.t.Fatalf("CreateFolder: %v", err)
+	}
+	return folder.ID
 }
 
-func (h *harness) registerJob(folderID int64) map[string]any {
+func (h *harness) registerJob() map[string]any {
 	h.t.Helper()
 	return h.mustDo("POST", "/api/v1/jobs", map[string]any{
-		"folder_id": folderID, "repo": jobsRepo, "branch": "main", "path": jobPath,
+		"repo": jobsRepo, "branch": "main", "path": jobPath,
 	}, http.StatusCreated)
 }
 
@@ -508,6 +513,18 @@ func TestSetInventorySourceSyncsAndInventoryIsServed(t *testing.T) {
 	if envs, _ := inv["environments"].([]any); len(envs) != 5 {
 		t.Errorf("environments = %v, want 5", inv["environments"])
 	}
+	var sawDev, sawOther bool
+	for _, entry := range inv["environments"].([]any) {
+		env := entry.(map[string]any)
+		isDev := env["label"] == "dev"
+		sawDev, sawOther = sawDev || isDev, sawOther || !isDev
+		if env["config_fallback"] != isDev {
+			t.Errorf("environment %v: config_fallback = %v, want %v (on for dev only)", env["name"], env["config_fallback"], isDev)
+		}
+	}
+	if !sawDev || !sawOther {
+		t.Errorf("the fixture needs a dev and a non-dev environment (dev %v, other %v)", sawDev, sawOther)
+	}
 	services, _ := inv["services"].([]any)
 	if len(services) != 2 {
 		t.Fatalf("services = %v, want 2", inv["services"])
@@ -578,9 +595,8 @@ func TestRegisterJobSyncsAndReturnsDefinition(t *testing.T) {
 	h.pushInventory("c1")
 	h.setInventorySource()
 	h.pushJob("j1")
-	folder := h.createFolder("Backends")
 
-	job := h.registerJob(folder)
+	job := h.registerJob()
 	if job["job_id"] != "deploy-backend" || job["runnable"] != true || job["commit"] != "j1" {
 		t.Errorf("registered job = %v, want deploy-backend runnable at j1", job)
 	}
@@ -603,7 +619,7 @@ func TestRegisterJobSyncsAndReturnsDefinition(t *testing.T) {
 		t.Fatalf("jobs = %v, want 1", list["jobs"])
 	}
 	row := items[0].(map[string]any)
-	if row["folder"] != "Backends" || row["repo"] != jobsRepo || row["problem_count"] != float64(0) {
+	if row["folder"] != "Backend" || row["repo"] != jobsRepo || row["problem_count"] != float64(0) {
 		t.Errorf("job row = %v", row)
 	}
 }
@@ -613,34 +629,31 @@ func TestRegisterSameFileTwiceIsConflict(t *testing.T) {
 	h.pushInventory("c1")
 	h.setInventorySource()
 	h.pushJob("j1")
-	folder := h.createFolder("Backends")
-	h.registerJob(folder)
-	code, body := h.do("POST", "/api/v1/jobs", map[string]any{"folder_id": folder, "repo": jobsRepo, "branch": "main", "path": jobPath})
+	h.registerJob()
+	code, body := h.do("POST", "/api/v1/jobs", map[string]any{"repo": jobsRepo, "branch": "main", "path": jobPath})
 	if code != http.StatusConflict || errorCode(t, body) != "conflict" {
 		t.Errorf("second register = %d %v, want 409 conflict", code, body)
 	}
 }
 
-func TestMoveJobBetweenFolders(t *testing.T) {
+func TestRegisteredJobTakesItsFolderFromTheFile(t *testing.T) {
 	h := newHarness(t)
 	h.pushInventory("c1")
 	h.setInventorySource()
 	h.pushJob("j1")
-	from, to := h.createFolder("From"), h.createFolder("To")
-	id := int64(h.registerJob(from)["id"].(float64))
-
-	moved := h.mustDo("PATCH", fmt.Sprintf("/api/v1/jobs/%d", id), map[string]any{"folder_id": to}, http.StatusOK)
-	if moved["folder_id"] != float64(to) || moved["folder"] != "To" {
-		t.Errorf("moved job = %v, want folder To", moved)
+	job := h.registerJob()
+	if job["folder"] != "Backend" || job["folder_id"] == float64(0) {
+		t.Fatalf("registered job = folder %v (id %v), want Backend from the file", job["folder"], job["folder_id"])
 	}
-
-	code, body := h.do("PATCH", fmt.Sprintf("/api/v1/jobs/%d", id), map[string]any{"folder_id": 987654})
-	if code != http.StatusBadRequest || errorCode(t, body) != "invalid" || !strings.Contains(errorMessage(body), "987654") {
-		t.Errorf("move to unknown folder = %d %v, want 400 invalid naming 987654", code, body)
+	list := h.mustDo("GET", "/api/v1/folders", nil, http.StatusOK)
+	folders, _ := list["folders"].([]any)
+	if len(folders) != 1 || folders[0].(map[string]any)["job_count_total"] != float64(1) {
+		t.Errorf("folders = %v, want Backend holding one job", list["folders"])
 	}
-	code, body = h.do("POST", "/api/v1/jobs", map[string]any{"folder_id": 987654, "repo": jobsRepo, "branch": "main", "path": "jobs/other.yaml"})
-	if code != http.StatusBadRequest || errorCode(t, body) != "invalid" || !strings.Contains(errorMessage(body), "987654") {
-		t.Errorf("register in unknown folder = %d %v, want 400 invalid naming 987654", code, body)
+	// The folder is not a request field any more.
+	code, body := h.do("POST", "/api/v1/jobs", map[string]any{"folder_id": 1, "repo": jobsRepo, "branch": "main", "path": "jobs/other.yaml"})
+	if code != http.StatusBadRequest || errorCode(t, body) != "invalid" {
+		t.Errorf("register with folder_id = %d %v, want 400 invalid", code, body)
 	}
 }
 
@@ -648,14 +661,10 @@ func TestUnknownJobIs404(t *testing.T) {
 	h := newHarness(t)
 	for _, tc := range []struct{ method, path string }{
 		{"GET", "/api/v1/jobs/4242"},
-		{"PATCH", "/api/v1/jobs/4242"},
 		{"POST", "/api/v1/jobs/4242/sync"},
 		{"GET", "/api/v1/jobs/not-a-number"},
 	} {
 		var body any
-		if tc.method == "PATCH" {
-			body = map[string]any{"folder_id": 1}
-		}
 		code, got := h.do(tc.method, tc.path, body)
 		if code != http.StatusNotFound || errorCode(t, got) != "not_found" {
 			t.Errorf("%s %s = %d %v, want 404 not_found", tc.method, tc.path, code, got)
@@ -668,7 +677,7 @@ func TestSyncJobNowAndSourceErrorIsShown(t *testing.T) {
 	h.pushInventory("c1")
 	h.setInventorySource()
 	h.pushJob("j1")
-	id := int64(h.registerJob(h.createFolder("Backends"))["id"].(float64))
+	id := int64(h.registerJob()["id"].(float64))
 
 	h.src.setErr(errors.New("github is down"))
 	job := h.mustDo("POST", fmt.Sprintf("/api/v1/jobs/%d/sync", id), nil, http.StatusOK)
@@ -724,11 +733,11 @@ func TestInventoryShowsProblemsOfRejectedCommitAlongsideActiveOne(t *testing.T) 
 
 func TestUnknownJSONFieldIsInvalid(t *testing.T) {
 	h := newHarness(t)
-	code, body := h.do("POST", "/api/v1/folders", `{"name":"x","surprise":true}`)
+	code, body := h.do("POST", "/api/v1/admin/groups", `{"name":"x","surprise":true}`)
 	if code != http.StatusBadRequest || errorCode(t, body) != "invalid" {
 		t.Errorf("unknown field = %d %v, want 400 invalid", code, body)
 	}
-	code, body = h.do("POST", "/api/v1/folders", `{"name":"x"} {"name":"y"}`)
+	code, body = h.do("POST", "/api/v1/admin/groups", `{"name":"x"} {"name":"y"}`)
 	if code != http.StatusBadRequest || errorCode(t, body) != "invalid" {
 		t.Errorf("trailing data = %d %v, want 400 invalid", code, body)
 	}
@@ -737,20 +746,23 @@ func TestUnknownJSONFieldIsInvalid(t *testing.T) {
 func TestOversizedBodyIsRejected(t *testing.T) {
 	h := newHarness(t)
 	huge := `{"name":"` + strings.Repeat("a", 2<<20) + `"}`
-	code, body := h.do("POST", "/api/v1/folders", huge)
+	code, body := h.do("POST", "/api/v1/admin/groups", huge)
 	if code != http.StatusRequestEntityTooLarge || errorCode(t, body) != "invalid" {
 		t.Errorf("oversized body = %d %v, want 413 invalid", code, body)
 	}
 }
 
-func TestFoldersCreateListAndRejectDuplicates(t *testing.T) {
+func TestFolderCreateAndMoveRoutesAreGone(t *testing.T) {
 	h := newHarness(t)
-	h.createFolder("Payments")
-	if code, body := h.do("POST", "/api/v1/folders", map[string]string{"name": "payments"}); code != http.StatusConflict || errorCode(t, body) != "conflict" {
-		t.Errorf("duplicate folder = %d %v, want 409 conflict", code, body)
-	}
-	if code, body := h.do("POST", "/api/v1/folders", map[string]string{"name": "  "}); code != http.StatusBadRequest || errorCode(t, body) != "invalid" {
-		t.Errorf("blank folder = %d %v, want 400 invalid", code, body)
+	id := h.createFolder("Payments")
+	for _, tc := range []struct{ method, path string }{
+		{"POST", "/api/v1/folders"},
+		{"PATCH", fmt.Sprintf("/api/v1/folders/%d", id)},
+		{"PATCH", "/api/v1/jobs/1"},
+	} {
+		if code, body := h.do(tc.method, tc.path, map[string]any{"name": "x", "parent_id": nil, "folder_id": id}); code != http.StatusNotFound && code != http.StatusMethodNotAllowed {
+			t.Errorf("%s %s = %d %v, want it not served", tc.method, tc.path, code, body)
+		}
 	}
 	list := h.mustDo("GET", "/api/v1/folders", nil, http.StatusOK)
 	if folders, _ := list["folders"].([]any); len(folders) != 1 {
@@ -785,8 +797,7 @@ func TestInternalSyncFailureIsInternalError(t *testing.T) {
 		t.Errorf("the internal detail leaked into the response: %v", body)
 	}
 
-	folder := h.createFolder("Backends")
-	code, body = h.do("POST", "/api/v1/jobs", map[string]any{"folder_id": folder, "repo": jobsRepo, "branch": "main", "path": jobPath})
+	code, body = h.do("POST", "/api/v1/jobs", map[string]any{"repo": jobsRepo, "branch": "main", "path": jobPath})
 	if code != http.StatusInternalServerError || errorCode(t, body) != "internal" {
 		t.Errorf("register job with failing sync = %d %v, want 500 internal", code, body)
 	}

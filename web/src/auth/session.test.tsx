@@ -20,7 +20,7 @@ function CreateFolderForm() {
     event.preventDefault()
     setMessage('')
     try {
-      await api('POST', '/api/v1/folders', { name: 'Tools' })
+      await api('POST', '/api/v1/jobs', { repo: 'o/r', branch: 'main', path: 'jobs/x.yaml' })
       setMessage('Folder created')
     } catch {
       setMessage('Folder not created')
@@ -107,7 +107,7 @@ describe('SessionProvider', () => {
     await user.click(await screen.findByRole('button', { name: 'Create folder' }))
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Folder created'))
     // The session ends now: the request the next click makes is answered with 401.
-    failNext('POST', '/api/v1/folders', 401, 'unauthorized', 'Sign in again')
+    failNext('POST', '/api/v1/jobs', 401, 'unauthorized', 'Sign in again')
     await user.click(await screen.findByRole('button', { name: 'Create folder' }))
 
     expect(await screen.findByRole('button', { name: 'Sign in' })).toBeInTheDocument()
@@ -122,7 +122,7 @@ describe('SessionProvider', () => {
     expect(await screen.findByText('Create a folder')).toBeInTheDocument()
     expect(location().pathname).toBe('/jobs/7')
     // Nothing was sent again behind the person's back: two clicks, two posts, and none after sign-in.
-    expect(requests.filter((request) => request.method === 'POST' && request.path === '/api/v1/folders')).toHaveLength(2)
+    expect(requests.filter((request) => request.method === 'POST' && request.path === '/api/v1/jobs')).toHaveLength(2)
     expect(screen.getByRole('status')).toHaveTextContent('')
   })
 
@@ -130,7 +130,7 @@ describe('SessionProvider', () => {
     renderApp(<CreateFolderForm />, { route: '/jobs/7', me: jobManagerMe })
     const user = userEvent.setup()
     await screen.findByText('Create a folder')
-    failNext('POST', '/api/v1/folders', 401, 'unauthorized', 'Sign in again')
+    failNext('POST', '/api/v1/jobs', 401, 'unauthorized', 'Sign in again')
     await user.click(screen.getByRole('button', { name: 'Create folder' }))
     await screen.findByRole('button', { name: 'Sign in' })
     await user.type(screen.getByLabelText('Email'), jobManagerMe.email)
@@ -138,7 +138,7 @@ describe('SessionProvider', () => {
     await user.click(screen.getByRole('button', { name: 'Sign in' }))
     await screen.findByText('Create a folder')
     await new Promise((resolve) => setTimeout(resolve, 50))
-    expect(requests.filter((request) => request.method === 'POST' && request.path === '/api/v1/folders')).toHaveLength(1)
+    expect(requests.filter((request) => request.method === 'POST' && request.path === '/api/v1/jobs')).toHaveLength(1)
   })
 
   it('signs out through the logout route and shows sign-in', async () => {

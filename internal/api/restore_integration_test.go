@@ -120,6 +120,18 @@ func TestRestoreAndRerunEndpointsPermissionsAndAudit(t *testing.T) {
 					t.Errorf("re-run services = %v, want only the failed s2", services)
 				}
 			}},
+		{"restore with start", restorer, func() int64 { return f.finishedRun("failed") }, "/restore", map[string]any{"start": true}, 201, "run.restore",
+			func(t *testing.T, _ int64, got map[string]any) {
+				if got["auto_start"] != true {
+					t.Errorf("auto_start = %v, want true when the request asked to start", got["auto_start"])
+				}
+			}},
+		{"re-run failed with start", runner, func() int64 { return f.finishedRun("partially_succeeded") }, "/rerun-failed", map[string]any{"start": true}, 201, "run.create",
+			func(t *testing.T, _ int64, got map[string]any) {
+				if got["auto_start"] != true {
+					t.Errorf("auto_start = %v, want true when the request asked to start", got["auto_start"])
+				}
+			}},
 		{"re-run failed without run", restorer, func() int64 { return f.finishedRun("partially_succeeded") }, "/rerun-failed", map[string]any{}, 403, "", nil},
 		{"re-run a run that is still going", runner, func() int64 { return f.finishedRun("running") }, "/rerun-failed", map[string]any{}, 409, "", nil},
 		{"re-run a run with nothing to re-run", runner, func() int64 {
@@ -311,7 +323,9 @@ func TestRestoreChecksTheJobsCurrentFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	newTeam := f.userWith("newteam", store.Grant{Action: "restore", FolderID: other.ID})
-	f.mustDo("PATCH", fmt.Sprintf("/api/v1/jobs/%d", f.jobID), map[string]any{"folder_id": other.ID}, http.StatusOK)
+	if err := store.MoveJobSource(context.Background(), f.pool, f.jobID, other.ID); err != nil { // as a sync does when the file's folder changes
+		t.Fatal(err)
+	}
 
 	// Control: the old team can no longer deploy the job.
 	if code, _ := f.post(oldTeam, fmt.Sprintf("/api/v1/jobs/%d/runs", f.jobID), selectionBody(devEnvironment, false, "s1")); code != http.StatusForbidden {

@@ -168,6 +168,7 @@ func TestParseAppliesDefaults(t *testing.T) {
 kind: Job
 job: deploy-backend
 title: Backend
+folder: Backend
 environment:
   labels: [prod]
 groups:
@@ -208,8 +209,8 @@ func TestParseReportsLineNumbers(t *testing.T) {
 	if len(problems) != 1 {
 		t.Fatalf("got %d problems, want 1: %v", len(problems), problems)
 	}
-	if problems[0].Line != 14 {
-		t.Errorf("line = %d, want 14", problems[0].Line)
+	if problems[0].Line != 15 {
+		t.Errorf("line = %d, want 15", problems[0].Line)
 	}
 	if problems[0].File != "jobs/bad.yaml" || !strings.Contains(problems[0].Message, "build") {
 		t.Errorf("problem = %+v", problems[0])
@@ -230,7 +231,11 @@ func TestParseRejections(t *testing.T) {
 		{"unknown step field", "job-unknown-step-field", parseJobProblems, `unknown field "colour"`},
 		{"use run", "job-use-run", parseJobProblems, `step use "run"`},
 		{"use verify", "job-use-verify", parseJobProblems, `step use "verify"`},
-		{"label staging", "job-label-staging", parseJobProblems, `label "staging"`},
+		{"upper-case label", "env-label-uppercase", parseEnvironmentsProblems, `label "Prod"`},
+		{"label with a leading digit", "env-label-leading-digit", parseEnvironmentsProblems, `label "1dev"`},
+		{"label of 33 characters", "env-label-too-long", parseEnvironmentsProblems, `label "abcdefghijklmnopqrstuvwxyz0123456"`},
+		{"label with a space", "env-label-space", parseEnvironmentsProblems, `label "pre prod"`},
+		{"empty label", "env-label-empty", parseEnvironmentsProblems, "label must not be empty"},
 		{"aws_account bare number", "env-aws-account-number", parseEnvironmentsProblems, "quoted string"},
 		{"aws_account 11 digits", "env-aws-account-11-digits", parseEnvironmentsProblems, `aws_account "11111111111"`},
 		{"ecs_service bare name", "service-ecs-bare-name", parseServiceProblems, `ecs_service "backend-api"`},
@@ -436,6 +441,7 @@ func TestGroupLabelIsOptional(t *testing.T) {
 kind: Job
 job: deploy-backend
 title: Backend
+folder: Backend
 environment:
   labels: [dev]
 groups:
@@ -505,17 +511,17 @@ func TestParseJobRecordsLinesOfNeedsAndLabels(t *testing.T) {
 	if len(problems) > 0 {
 		t.Fatalf("unexpected problems: %v", problems)
 	}
-	if job.LabelsLine != 7 {
-		t.Errorf("LabelsLine = %d, want 7", job.LabelsLine)
+	if job.LabelsLine != 8 {
+		t.Errorf("LabelsLine = %d, want 8", job.LabelsLine)
 	}
-	if job.Approval == nil || job.Approval.Line != 19 {
-		t.Errorf("Approval = %+v, want Line 19", job.Approval)
+	if job.Approval == nil || job.Approval.Line != 20 {
+		t.Errorf("Approval = %+v, want Line 20", job.Approval)
 	}
-	if got := job.Steps[1].Needs[0].Line; got != 34 { // scalar need
-		t.Errorf("scalar need line = %d, want 34", got)
+	if got := job.Steps[1].Needs[0].Line; got != 35 { // scalar need
+		t.Errorf("scalar need line = %d, want 35", got)
 	}
 	needs := job.Steps[3].Needs // mapping needs, with and without scope
-	if needs[0].Line != 42 || needs[1].Line != 44 {
-		t.Errorf("mapping need lines = %d, %d, want 42, 44", needs[0].Line, needs[1].Line)
+	if needs[0].Line != 43 || needs[1].Line != 45 {
+		t.Errorf("mapping need lines = %d, %d, want 43, 45", needs[0].Line, needs[1].Line)
 	}
 }

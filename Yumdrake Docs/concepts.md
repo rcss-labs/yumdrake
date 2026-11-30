@@ -4,9 +4,9 @@ This page explains how Yumdrake behaves. The words are defined in the [Introduct
 
 ## Environments and labels
 
-Every environment has a name, an AWS account and one **label**: `dev`, `preprod` or `prod`. The label is what rules attach to. A job lists the labels it may run in, a job can require approval for some labels, permissions can be limited to a label, and a [freeze](how-to/freeze-an-environment.md) can cover a label.
+Every environment has a name, an AWS account and one **label**, such as `dev`, `preprod` or `prod`. The label is what rules attach to. A job lists the labels it may run in, a job can require approval for some labels, permissions can be limited to a label, and a [freeze](how-to/freeze-an-environment.md) can cover a label.
 
-Environments come from `environments.yaml` in your inventory repository. There are no other labels.
+Environments come from `environments.yaml` in your inventory repository. A label is free-form: you choose it, and it must be lowercase letters, digits and hyphens, starting with a letter, at most 32 characters.
 
 ## Services per environment
 
@@ -16,7 +16,7 @@ Each service also has a version rule: a regular expression that image tags must 
 
 ## Jobs and folders
 
-A job is one YAML file in a Git repository. You **register** it in Yumdrake by giving its repository, branch and path, and a **folder**. Folders only group jobs; they matter because a permission can be limited to a folder.
+A job is one YAML file in a Git repository. You **register** it in Yumdrake by giving its repository, branch and path. The job file names its own **folder** (`folder: Backend` or a nested `folder: Backend/Payments`); Yumdrake creates the folders and moves the job when the file changes, on the next sync. Folders only group jobs; they matter because a permission can be limited to a folder. Folders can sit inside folders, up to 8 levels deep, and a name only has to be unique among the folders with the same parent. A permission limited to a folder also covers every folder inside it, but never the folder above it or a sibling.
 
 Yumdrake reads the inventory and every job again every `YUMDRAKE_SYNC_INTERVAL` (60 seconds by default). A problem in a file never takes down what was working: the last good version stays in use, the problems are shown next to it, and a run can only be created while the job has no problems.
 
@@ -34,16 +34,16 @@ A run is one job executed in one environment. Its state tells you where it is:
 | `cancelling` | A cancel was requested and legs in flight are stopping. |
 | `needs_reconciliation` | At least one leg ended `unknown`. Locks stay held until a person acts. |
 | `succeeded` | Every step succeeded. |
-| `partially_succeeded` | Some services were updated and some were not. |
+| `partially_succeeded` | Some services were updated and some were not. The web application shows it as **Failed**, with the count of updated services ("Failed, 2 of 3 updated"); the API and CLI keep the separate state. |
 | `failed` | The run failed. |
 | `cancelled` | Cancelled by a person. |
 | `rejected` | An approver rejected the plan. |
 | `expired` | Nobody started the plan within an hour, or nobody approved it in time. |
-| `invalidated` | The environment changed between the plan and the start, so nothing was run. Plan again. |
+| `invalidated` | The environment changed between the plan and the start, so nothing was run. Run again. |
 
 `succeeded`, `partially_succeeded`, `failed`, `cancelled`, `rejected`, `expired` and `invalidated` are final. Locks are released when a run reaches a final state.
 
-A run may be created with "start" set, in which case it starts as soon as its plan is ready. Otherwise the person who planned it starts it; nobody else can, admins included.
+A run may be created with "start" set, in which case it starts as soon as its plan is ready, as the person who created it and with the checks a manual start has: if the job needs approval it goes to `waiting_approval`, if a freeze applies it waits in `queued` with the reason, and if the plan's checks fail it ends `failed` before anything changes. The web application always sets it, for **Run**, **Run again**, **Re-run failed** and **Restore**. Without "start", the run waits as `planned` and only the person who planned it can start it, admins included.
 
 ## Steps and legs
 
@@ -72,7 +72,7 @@ The plan has an ID. When someone approves or starts it, they act on that exact p
 
 Env files come from GitHub, named `<owner>/<repo>/<path>`. Yumdrake reads them from the branch named after the version, with a leading `v` added if it is missing: version `1.4.2` reads branch `v1.4.2`.
 
-If that branch does not exist, an environment labelled `dev` falls back to the branch `dev`, and the plan marks the file with a fallback warning. Any other label does not fall back: the plan fails its check and the run cannot start. TOML files are read from S3, from the current object version at planning time.
+If that branch does not exist, an environment with `config_fallback` on (the default for label `dev`) falls back to the branch `dev`, and the plan marks the file with a fallback warning. An environment with `config_fallback` off does not fall back: the plan fails its check and the run cannot start. TOML files are read from S3, from the current object version at planning time.
 
 ## Config copies
 

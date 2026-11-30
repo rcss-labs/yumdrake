@@ -81,15 +81,37 @@ test('the overview, versions, service, queue and health screens tell the truth a
   await expect(page.getByRole('heading', { name: 'Overview', level: 1 })).toBeVisible()
   await expect(page.getByText('Success rate', { exact: true })).toBeVisible()
   await expect(page.getByRole('link', { name: new RegExp(`${service}|Backend`) }).first()).toBeVisible()
-  const attention = page.getByRole('link', { name: new RegExp(`${environment}`) }).first()
+  const attention = page.getByRole('table', { name: 'Needs attention' }).getByRole('row').filter({ hasText: environment }).first()
   await expect(attention).toBeVisible()
   await expect(page.getByText(failure).first()).toBeVisible()
   await expect(page.getByRole('link', { name: `#${failedRun}` }).first()).toBeVisible()
-  // The environments table names the newest run of hetzner-01, which is the failed one; the clean one shows
-  // in the counts (at least the two runs of this spec) and on the service page below.
-  const lastRuns = page.getByRole('table', { name: /environments/i })
-  await expect(lastRuns.getByRole('row').filter({ hasText: environment }).getByRole('link', { name: `#${failedRun}` })).toBeVisible()
+  // The page never scrolls as a whole, at either window size.
+  for (const size of [
+    { width: 1440, height: 900 },
+    { width: 1280, height: 720 },
+  ]) {
+    await page.setViewportSize(size)
+    await expect
+      .poll(() => page.evaluate(() => (document.scrollingElement?.scrollHeight ?? 0) <= window.innerHeight + 1))
+      .toBe(true)
+    // Every panel's box sits fully inside the window.
+    for (const name of ['Runs per day', 'Job history', 'Running now', 'Needs attention', 'Services that failed most']) {
+      const box = await page.getByRole('heading', { name, level: 2 }).locator('xpath=ancestor::div[contains(@class,"ui-card")][1]').boundingBox()
+      expect(box, `${name} panel`).not.toBeNull()
+      expect(box!.x).toBeGreaterThanOrEqual(0)
+      expect(box!.y).toBeGreaterThanOrEqual(0)
+      expect(box!.x + box!.width).toBeLessThanOrEqual(size.width)
+      expect(box!.y + box!.height).toBeLessThanOrEqual(size.height)
+    }
+  }
   await shots(page, 'overview')
+
+  // The Jobs page fits the window too.
+  await page.goto(`${baseURL}/jobs`)
+  await expect(page.getByRole('heading', { name: 'Jobs', level: 1 })).toBeVisible()
+  await expect
+    .poll(() => page.evaluate(() => (document.scrollingElement?.scrollHeight ?? 0) <= window.innerHeight + 1))
+    .toBe(true)
 
   // ---- Versions: the stubbed matrix, a search and "Only differences" ----
   await page.goto(`${baseURL}/versions`)

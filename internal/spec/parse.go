@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -36,13 +37,13 @@ var (
 var (
 	headerFields      = []string{"apiVersion", "kind"}
 	environmentsFile  = []string{"environments"}
-	environmentFields = []string{"name", "label", "aws_account"}
+	environmentFields = []string{"name", "label", "aws_account", "config_fallback"}
 	serviceFile       = []string{"name", "versions", "environments"}
 	versionsFields    = []string{"pattern", "sort", "limit"}
 	serviceEnvFields  = []string{"ecs_service", "ecr_repository", "env_files", "tomls"}
 	envFileFields     = []string{"name", "source_env_path", "destination_env_path"}
 	tomlFields        = []string{"name", "source_toml_path", "destination_toml_path"}
-	jobFile           = []string{"job", "title", "environment", "groups", "approval", "notify", "steps"}
+	jobFile           = []string{"job", "title", "folder", "environment", "groups", "approval", "notify", "steps"}
 	jobEnvironment    = []string{"labels"}
 	groupFields       = []string{"label", "services"}
 	approvalFields    = []string{"when", "expires"}
@@ -56,8 +57,6 @@ var (
 func withHeader(own []string) []string {
 	return append(append([]string{}, headerFields...), own...)
 }
-
-var allowedLabels = []string{"dev", "preprod", "prod"}
 
 const defaultVersionPattern = `^v?\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$`
 
@@ -116,6 +115,13 @@ func ParseJob(file string, data []byte) (job Job, problems Problems) {
 	job = Job{File: file}
 	job.ID = p.name(p.require(fields, root, "job"), "job id")
 	job.Title = p.text(p.require(fields, root, "title"), "title")
+	if fields != nil {
+		if node, ok := fields["folder"]; ok {
+			job.Folder = p.folderPath(node)
+		} else {
+			p.add(root.Line, "folder is required, for example folder: Backend")
+		}
+	}
 
 	environment := p.fields(p.require(fields, root, "environment"), "environment", jobEnvironment...)
 	labelsNode := p.require(environment, fields["environment"], "labels")
@@ -392,6 +398,38 @@ func (p *parser) name(n *yaml.Node, context string) string {
 	return value
 }
 
+// folderPath reads a job's folder: 1 to MaxFolderDepth names separated by "/",
+// each 1 to MaxFolderNameLength characters once trimmed, without control
+// characters. It returns the names trimmed and joined with "/", or "" when there
+// is a problem.
+func (p *parser) folderPath(n *yaml.Node) string {
+	value := p.text(n, "folder")
+	if value == "" {
+		return ""
+	}
+	parts := strings.Split(value, "/")
+	if len(parts) > MaxFolderDepth {
+		p.add(n.Line, "folder %q has %d levels, at most %d are allowed", value, len(parts), MaxFolderDepth)
+		return ""
+	}
+	for i, part := range parts {
+		part = strings.TrimSpace(part)
+		parts[i] = part
+		switch {
+		case part == "":
+			p.add(n.Line, "folder %q must not have an empty part: write names separated by single /", value)
+			return ""
+		case utf8.RuneCountInString(part) > MaxFolderNameLength:
+			p.add(n.Line, "folder %q has a name longer than %d characters; each name is at most %d characters", value, MaxFolderNameLength, MaxFolderNameLength)
+			return ""
+		case strings.IndexFunc(part, unicode.IsControl) >= 0:
+			p.add(n.Line, "folder %q must not contain control characters", value)
+			return ""
+		}
+	}
+	return strings.Join(parts, "/")
+}
+
 func (p *parser) oneOf(n *yaml.Node, context string, allowed []string) string {
 	value := p.text(n, context)
 	if value != "" && !contains(allowed, value) {
@@ -400,12 +438,34 @@ func (p *parser) oneOf(n *yaml.Node, context string, allowed []string) string {
 	return value
 }
 
+// label reads one label and checks it against the shared label rule.
+func (p *parser) label(n *yaml.Node) string {
+	value := p.text(n, "label")
+	if value != "" && !ValidLabel(value) {
+		p.add(n.Line, "label %q is invalid: %s", value, LabelRule)
+	}
+	return value
+}
+
 func (p *parser) labels(n *yaml.Node, context string) []string {
 	var labels []string
 	for _, item := range p.sequence(n, context) {
-		labels = append(labels, p.oneOf(item, "label", allowedLabels))
+		labels = append(labels, p.label(item))
 	}
 	return labels
+}
+
+// boolean reads a YAML true or false.
+func (p *parser) boolean(n *yaml.Node, context string) *bool {
+	if n == nil {
+		return nil
+	}
+	if n.Kind != yaml.ScalarNode || n.ShortTag() != "!!bool" {
+		p.add(n.Line, "%s must be a boolean (true or false), found %s", context, describe(n))
+		return nil
+	}
+	value := n.Value == "true"
+	return &value
 }
 
 func (p *parser) integer(n *yaml.Node, context string, minimum, maximum int) int {
@@ -468,7 +528,8 @@ func (p *parser) environment(n *yaml.Node) Environment {
 	environment := Environment{Line: n.Line}
 	fields := p.fields(n, "environment", environmentFields...)
 	environment.Name = p.name(p.require(fields, n, "name"), "environment name")
-	environment.Label = p.oneOf(p.require(fields, n, "label"), "label", allowedLabels)
+	environment.Label = p.label(p.require(fields, n, "label"))
+	environment.ConfigFallback = p.boolean(fields["config_fallback"], "config_fallback")
 	if account := p.require(fields, n, "aws_account"); account != nil {
 		if account.Kind == yaml.ScalarNode && account.ShortTag() != "!!str" {
 			p.add(account.Line, "aws_account %s must be written as a quoted string such as \"111111111111\"", account.Value)

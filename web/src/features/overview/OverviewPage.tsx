@@ -1,9 +1,8 @@
-import { Link, useSearchParams } from 'react-router-dom'
-import type { Overview, OverviewAttention, OverviewEnvironment } from '../../api/types'
+import { useSearchParams } from 'react-router-dom'
+import type { Overview } from '../../api/types'
 import {
   BarChart,
   Card,
-  DataTable,
   ErrorState,
   Loading,
   PageHeader,
@@ -11,14 +10,11 @@ import {
   Segmented,
   Select,
   StatTile,
-  StatusPill,
-  Tag,
-  Time,
   formatDuration,
   relativeTime,
 } from '../../ui'
-import type { DataColumn } from '../../ui'
 import { useInventory } from '../inventory/queries'
+import { JobHistory, NeedsAttention, RunningNow } from './OverviewRuns'
 import { useOverview } from './queries'
 import './overview.css'
 
@@ -98,46 +94,6 @@ function Tiles({ data, period }: { data: Overview; period: string }) {
   )
 }
 
-function Attention({ items }: { items: OverviewAttention[] }) {
-  if (items.length === 0) return <p className="ov-empty">Nothing needs attention</p>
-  return (
-    <ul className="ov-attention">
-      {items.map((item) => (
-        <li key={item.run_id}>
-          <Link to={`/runs/${item.run_id}`} className="ov-att">
-            <StatusPill status={item.state} />
-            <span className="ov-att-main">
-              <span className="ov-att-title">
-                {item.job} in <span className="mono">{item.environment}</span>
-              </span>
-              <span className="ov-att-reason">{item.reason}</span>
-              <span className="ov-sub">
-                {item.by && `${item.by} · `}
-                <Time iso={item.at} />
-              </span>
-            </span>
-          </Link>
-        </li>
-      ))}
-    </ul>
-  )
-}
-
-const environmentColumns: DataColumn<OverviewEnvironment>[] = [
-  { key: 'environment', header: 'Environment', className: 'ov-nowrap', render: (row) => <span className="mono">{row.environment}</span> },
-  { key: 'label', header: 'Label', render: (row) => <Tag>{row.label}</Tag> },
-  {
-    key: 'run',
-    header: 'Last run',
-    className: 'ov-nowrap',
-    render: (row) =>
-      row.run_id === null ? <span className="ov-sub">No runs yet</span> : <Link to={`/runs/${row.run_id}`}>#{row.run_id}</Link>,
-  },
-  { key: 'state', header: 'State', render: (row) => (row.run_id === null || row.state === '' ? null : <StatusPill status={row.state} />) },
-  { key: 'job', header: 'Job', render: (row) => row.job },
-  { key: 'at', header: 'When', className: 'ov-nowrap', render: (row) => (row.at ? <Time iso={row.at} /> : null) },
-]
-
 export function OverviewPage() {
   const [params, setParams] = useSearchParams()
   const label = params.get('label') ?? ''
@@ -172,18 +128,18 @@ export function OverviewPage() {
 
   if (overview.isPending) {
     return (
-      <>
+      <div className="page-fit ov-page">
         {header}
         <Loading />
-      </>
+      </div>
     )
   }
   if (overview.isError) {
     return (
-      <>
+      <div className="page-fit ov-page">
         {header}
         <ErrorState error={overview.error} onRetry={() => void overview.refetch()} />
-      </>
+      </div>
     )
   }
 
@@ -201,50 +157,41 @@ export function OverviewPage() {
   }))
 
   return (
-    <>
+    <div className="page-fit ov-page">
       {header}
-      <div className={stale ? 'ov-stale' : undefined} aria-busy={stale}>
-      <Tiles data={data} period={period} />
-      <div className="ov-row">
-        <Card className="ov-wide">
-          <h2>Runs per day</h2>
-          <BarChart caption="Runs per day" days={chartDays} series={series} height={200} />
-        </Card>
-        <Card className="ov-narrow">
-          <h2>Services that failed most</h2>
-          <p className="ov-sub ov-lead">Failed deployments per service in the period</p>
-          <RankList
-            items={data.top_failing.map((item) => ({
-              key: item.service,
-              label: item.service,
-              value: item.failures,
-              detail: item.common_reason,
-              href: `/services/${encodeURIComponent(item.service)}`,
-            }))}
-            valueLabel={(count) => plural(count, 'failure')}
-            empty="No failed deployments in this period"
-          />
-        </Card>
+      <div className={stale ? 'ov-body ov-stale' : 'ov-body'} aria-busy={stale}>
+        <Tiles data={data} period={period} />
+        <div className="ov-row ov-row-chart">
+          <Card className="ov-panel">
+            <h2>Runs per day</h2>
+            <div className="ov-panel-body">
+              <BarChart caption="Runs per day" days={chartDays} series={series} height={200} />
+            </div>
+          </Card>
+          <JobHistory label={label} />
+        </div>
+        <div className="ov-row ov-row-tables">
+          <RunningNow label={label} />
+          <NeedsAttention label={label} />
+          <Card className="ov-panel">
+            <h2>Services that failed most</h2>
+            <p className="ov-sub ov-lead">Failed deployments per service in the period</p>
+            <div className="ov-panel-body">
+              <RankList
+                items={data.top_failing.map((item) => ({
+                  key: item.service,
+                  label: item.service,
+                  value: item.failures,
+                  detail: item.common_reason,
+                  href: `/services/${encodeURIComponent(item.service)}`,
+                }))}
+                valueLabel={(count) => plural(count, 'failure')}
+                empty="No failed deployments in this period"
+              />
+            </div>
+          </Card>
+        </div>
       </div>
-      <div className="ov-row">
-        <Card className="ov-narrow">
-          <h2>Needs attention</h2>
-          <p className="ov-sub ov-lead">Latest runs that failed and were not fixed by a later run, and runs waiting for approval</p>
-          <Attention items={data.attention} />
-        </Card>
-        <Card flush className="ov-wide">
-          <h2 className="ov-flush-title">Environments</h2>
-          <DataTable
-            label="Environments"
-            columns={environmentColumns}
-            rows={data.environments}
-            rowKey={(row) => row.environment}
-            minWidth={560}
-            empty={<p className="ov-empty">No environments to show</p>}
-          />
-        </Card>
-      </div>
-      </div>
-    </>
+    </div>
   )
 }

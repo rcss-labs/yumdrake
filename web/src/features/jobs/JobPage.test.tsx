@@ -47,8 +47,14 @@ describe('the job page', () => {
     expect(screen.getByRole('button', { name: 'Run this job' })).toBeEnabled()
   })
 
+  it('opens on the History tab when no tab is asked for', async () => {
+    renderJob('/jobs/1')
+    expect(await screen.findByRole('tab', { name: 'History' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: 'Definition' })).toHaveAttribute('aria-selected', 'false')
+  })
+
   it('opens the Run tab from the Run this job button', async () => {
-    const view = renderJob('/jobs/1')
+    const view = renderJob('/jobs/1?tab=definition')
     await definitionPanel()
     await userEvent.click(screen.getByRole('button', { name: 'Run this job' }))
     expect(view.location().search).toBe('?tab=run')
@@ -85,7 +91,7 @@ describe('the job page', () => {
 
   it('lists groups, services and steps with the dependency wording for both scopes', async () => {
     makeTwoGroupJob()
-    renderJob('/jobs/1')
+    renderJob('/jobs/1?tab=definition')
     const panel = await definitionPanel()
     expect(within(panel).getByText('Backend services')).toBeInTheDocument()
     expect(within(panel).getByText('backend-api')).toBeInTheDocument()
@@ -102,7 +108,7 @@ describe('the job page', () => {
   })
 
   it('shows where the job is read from and when', async () => {
-    renderJob('/jobs/1')
+    renderJob('/jobs/1?tab=definition')
     const panel = await definitionPanel()
     expect(within(panel).getByText('example-org/deploy-jobs')).toBeInTheDocument()
     expect(within(panel).getByText('main')).toBeInTheDocument()
@@ -111,7 +117,7 @@ describe('the job page', () => {
   })
 
   it('warns that the last good version is in use and lists each problem as file:line', async () => {
-    renderJob('/jobs/3')
+    renderJob('/jobs/3?tab=definition')
     const panel = await definitionPanel()
     const note = within(panel).getByText(/last good version/i).closest('.ui-note') as HTMLElement
     expect(within(note).getByText(/is still in use/i)).toBeInTheDocument()
@@ -122,7 +128,7 @@ describe('the job page', () => {
   })
 
   it('shows the reason a never-read job cannot run, without crashing', async () => {
-    renderJob('/jobs/4')
+    renderJob('/jobs/4?tab=definition')
     expect(await screen.findByRole('heading', { level: 1, name: 'release/yumdrake.yaml' })).toBeInTheDocument()
     const panel = await definitionPanel()
     expect(within(panel).getByRole('alert')).toHaveTextContent('was not found or the connection has no access')
@@ -139,7 +145,7 @@ describe('the job page', () => {
       problems_commit: '5555555555555555555555555555555555555555',
     }
     server.use(http.get('/api/v1/jobs/4', () => HttpResponse.json(never)))
-    renderJob('/jobs/4')
+    renderJob('/jobs/4?tab=definition')
     const panel = await definitionPanel()
     expect(within(panel).getByText(/no good version has been read yet/i)).toBeInTheDocument()
     expect(panel).not.toHaveTextContent('last good version')
@@ -150,20 +156,20 @@ describe('the job page', () => {
 
   it('shows no file block when no text is stored for the job', async () => {
     mockState().jobs[0]!.source = ''
-    renderJob('/jobs/1')
+    renderJob('/jobs/1?tab=definition')
     await definitionPanel()
     expect(screen.queryByRole('region', { name: 'Job file' })).not.toBeInTheDocument()
   })
 
   it('shows the raw YAML of the last good version', async () => {
-    renderJob('/jobs/1')
+    renderJob('/jobs/1?tab=definition')
     const file = await screen.findByRole('region', { name: 'Job file' })
     expect(file).toHaveTextContent('job: deploy-backend')
     expect(file).toHaveTextContent('labels: [prod]')
   })
 
   it('re-reads from GitHub and refreshes the job', async () => {
-    renderJob('/jobs/1')
+    renderJob('/jobs/1?tab=definition')
     const button = await screen.findByRole('button', { name: 'Re-read from GitHub' })
     await userEvent.click(button)
     await waitFor(() => expect(requests.some((r) => r.method === 'POST' && r.path === '/api/v1/jobs/1/sync')).toBe(true))
@@ -173,20 +179,20 @@ describe('the job page', () => {
 
   it('shows a sync failure next to the button', async () => {
     failNext('POST', '/api/v1/jobs/1/sync', 502, 'upstream', 'GitHub did not answer')
-    renderJob('/jobs/1')
+    renderJob('/jobs/1?tab=definition')
     await userEvent.click(await screen.findByRole('button', { name: 'Re-read from GitHub' }))
     expect(await screen.findByText('GitHub did not answer')).toBeInTheDocument()
   })
 
   it('hides Re-read from GitHub without manage_jobs and asks the server for nothing it would refuse', async () => {
-    renderJob('/jobs/1', viewerMe)
+    renderJob('/jobs/1?tab=definition', viewerMe)
     await definitionPanel()
     expect(screen.queryByRole('button', { name: 'Re-read from GitHub' })).not.toBeInTheDocument()
     expect(requests.some((r) => r.method === 'POST')).toBe(false)
   })
 
   it('keeps the tab in the URL', async () => {
-    const view = renderJob('/jobs/1')
+    const view = renderJob('/jobs/1?tab=definition')
     await definitionPanel()
     await userEvent.click(screen.getByRole('tab', { name: 'History' }))
     expect(view.location().search).toBe('?tab=history')

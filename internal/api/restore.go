@@ -27,6 +27,9 @@ func decodeOptionalBody(w http.ResponseWriter, r *http.Request, dst any) bool {
 // restoreRequest is the body of the restore endpoint. Every field is optional.
 type restoreRequest struct {
 	Services []string `json:"services"`
+	// Start moves the restore on by itself once its plan is ready, with the
+	// checks a person's Start has: approval, freezes and the requester's permission.
+	Start bool `json:"start"`
 }
 
 // restoreRun plans a restore of what a finished run changed. The services are
@@ -46,7 +49,7 @@ func (s *server) restoreRun(w http.ResponseWriter, r *http.Request) {
 	if !decodeOptionalBody(w, r, &req) {
 		return
 	}
-	run, err := s.Runs.CreateRestore(r.Context(), principal, id, req.Services, viaOf(principal))
+	run, err := s.Runs.CreateRestore(r.Context(), principal, id, req.Services, viaOf(principal), req.Start)
 	if err != nil {
 		s.engineError(w, r, err)
 		return
@@ -66,11 +69,13 @@ func (s *server) rerunFailed(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var req struct{}
+	var req struct {
+		Start bool `json:"start"`
+	}
 	if !decodeOptionalBody(w, r, &req) {
 		return
 	}
-	run, err := s.Runs.CreateRerun(r.Context(), principal, id, viaOf(principal))
+	run, err := s.Runs.CreateRerun(r.Context(), principal, id, viaOf(principal), req.Start)
 	if err != nil {
 		s.engineError(w, r, err)
 		return

@@ -18,7 +18,7 @@ Not on its own: there are no triggers. A pipeline can start a run with `yumdrake
 
 ## Which labels exist? Can I add `staging`?
 
-Only `dev`, `preprod` and `prod`. Environments carry one of them; use the environment name for finer distinctions.
+Any label you choose, as long as it is lowercase letters, digits and hyphens, starts with a letter and is at most 32 characters. `dev`, `preprod` and `prod` are common examples. Environments carry one label, and a job, approval or grant can name any valid label, even one no environment uses yet. Use the environment name for finer distinctions.
 
 ## Can one run deploy to several environments?
 
@@ -46,7 +46,7 @@ No. A plan shows the names of env file keys that are added, removed or changed, 
 
 ## Where do env files come from?
 
-From GitHub, from the branch named after the version (`1.4.2` reads branch `v1.4.2`). In a `dev` environment, a missing branch falls back to `dev` with a warning; elsewhere it fails the plan.
+From GitHub, from the branch named after the version (`1.4.2` reads branch `v1.4.2`). In an environment with `config_fallback` on (the default for label `dev`), a missing branch falls back to `dev` with a warning; otherwise it fails the plan.
 
 ## How long are config copies kept?
 

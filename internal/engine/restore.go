@@ -28,10 +28,12 @@ var changingOperations = []string{"put-config", "update-service"}
 // CreateRestore plans a restore of what a finished run changed: each chosen
 // service goes back to the task definition and the config copies the source
 // run recorded as previous. Empty services means every service the source run
-// changed. The new run is never started here: a person reads its plan first.
+// changed. With autoStart the run moves on by itself once its plan is ready
+// (to waiting for approval when the job needs it); without, it waits as
+// planned for a person to start it.
 // It needs the restore permission on the environment's current label and the
 // job's current folder, and the job and environment must still exist.
-func (e *Engine) CreateRestore(ctx context.Context, p auth.Principal, sourceRunID int64, services []string, via string) (store.Run, error) {
+func (e *Engine) CreateRestore(ctx context.Context, p auth.Principal, sourceRunID int64, services []string, via string, autoStart bool) (store.Run, error) {
 	source, err := store.GetRun(ctx, e.db, sourceRunID)
 	if err != nil {
 		return store.Run{}, fmt.Errorf("restore run %d: %w", sourceRunID, err)
@@ -153,7 +155,7 @@ func (e *Engine) CreateRestore(ctx context.Context, p auth.Principal, sourceRunI
 		InventoryCommit: source.InventoryCommit, JobCommit: source.JobCommit, InventorySnapshotID: source.InventorySnapshotID,
 		Environment: source.Environment, Label: current.Label, AWSAccount: source.AWSAccount, FolderID: jobSource.FolderID,
 		Selection: selectionJSON, LockResources: sortedKeys(resources),
-		ApprovalRequired: approvalRequired, AutoStart: false,
+		ApprovalRequired: approvalRequired, AutoStart: autoStart,
 		State: "resolving", RequestedBy: p.UserID, Via: via, CreatedAt: now,
 	}
 
@@ -172,7 +174,7 @@ func (e *Engine) CreateRestore(ctx context.Context, p auth.Principal, sourceRunI
 		}
 		return audit.Record(ctx, tx, &p, now, audit.Event{
 			Action: "run.restore", TargetType: "run", TargetID: fmt.Sprint(created.ID),
-			Detail: map[string]any{"source_run_id": sourceRunID, "services": chosen, "via": via},
+			Detail: map[string]any{"source_run_id": sourceRunID, "services": chosen, "via": via, "auto_start": autoStart},
 		})
 	})
 	if err != nil {
@@ -265,11 +267,12 @@ func (e *Engine) RerunSelection(ctx context.Context, p auth.Principal, sourceRun
 }
 
 // CreateRerun creates the normal run RerunSelection describes, as a child of
-// the source run. It is planned like any run and never starts by itself.
-func (e *Engine) CreateRerun(ctx context.Context, p auth.Principal, sourceRunID int64, via string) (store.Run, error) {
+// the source run. It is planned like any run and starts by itself only when
+// autoStart is set.
+func (e *Engine) CreateRerun(ctx context.Context, p auth.Principal, sourceRunID int64, via string, autoStart bool) (store.Run, error) {
 	jobSourceID, envName, sel, err := e.RerunSelection(ctx, p, sourceRunID)
 	if err != nil {
 		return store.Run{}, err
 	}
-	return e.create(ctx, p, jobSourceID, envName, sel, via, false, &sourceRunID)
+	return e.create(ctx, p, jobSourceID, envName, sel, via, autoStart, &sourceRunID)
 }

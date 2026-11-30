@@ -401,7 +401,7 @@ func bringUp(ctx context.Context, cleanup *cleaner, binary string, mode stackMod
 		out          any
 	}
 	accountSteps := []step{{http.MethodPost, "/api/v1/admin/aws-accounts", map[string]any{"name": "web-e2e-dev", "account_id": "111111111111", "discovery": fakeKey, "deploy": fakeKey}, nil}}
-	wantCommit, wantEnvironments, jobFile, folderName := commit, 5, jobPath, "Backend"
+	wantCommit, wantEnvironments, jobFile := commit, 5, jobPath
 	if world != nil {
 		// The seeded accounts, with keys Floci accepts: the account id is the access key id.
 		accountSteps = nil
@@ -410,7 +410,7 @@ func bringUp(ctx context.Context, cleanup *cleaner, binary string, mode stackMod
 			accountSteps = append(accountSteps, step{http.MethodPost, "/api/v1/admin/aws-accounts",
 				map[string]any{"name": "web-e2e-" + name, "account_id": e.Account, "discovery": awsKey(e.Account), "deploy": awsKey(e.Account)}, nil})
 		}
-		wantCommit, wantEnvironments, jobFile, folderName = awsCommit, 2, awsJobPath, "Everything"
+		wantCommit, wantEnvironments, jobFile = awsCommit, 2, awsJobPath
 	}
 	steps := append(accountSteps,
 		step{http.MethodPost, "/api/v1/admin/github-connections", map[string]any{"owner": "acme", "method": "token", "token": githubToken}, nil},
@@ -421,18 +421,12 @@ func bringUp(ctx context.Context, cleanup *cleaner, binary string, mode stackMod
 			return ready{}, err
 		}
 	}
-	var folder struct {
-		ID int64 `json:"id"`
-	}
-	if err := api.call(http.MethodPost, "/api/v1/folders", map[string]any{"name": folderName}, &folder); err != nil {
-		return ready{}, err
-	}
 	var job struct {
 		ID       int64 `json:"id"`
 		Runnable bool  `json:"runnable"`
 	}
 	if err := api.call(http.MethodPost, "/api/v1/jobs", map[string]any{
-		"folder_id": folder.ID, "repo": repo, "branch": branch, "path": jobFile}, &job); err != nil {
+		"repo": repo, "branch": branch, "path": jobFile}, &job); err != nil {
 		return ready{}, err
 	}
 

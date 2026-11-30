@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ApiError } from '../../api/error'
 import { useApiGet, useCan } from '../../api/hooks'
-import type { ServiceConfigItem, ServiceDeployment, ServiceEnvironmentRunning, ServicePage as ServicePageBody } from '../../api/types'
+import type { RunDetail, ServiceConfigItem,ServiceDeployment, ServiceEnvironmentRunning, ServicePage as ServicePageBody } from '../../api/types'
 import { NotFound } from '../../shell/NotFound'
 import { Button, Card, ConfirmDialog, DataTable, ErrorState, Facts, Loading, Note, PageHeader, StatusPill, Tag, Time, relativeTime } from '../../ui'
 import type { DataColumn } from '../../ui'
@@ -46,6 +46,8 @@ const configColumns: DataColumn<ConfigRow>[] = [
 function Restore({ serviceName, runId }: { serviceName: string; runId: number }) {
   const navigate = useNavigate()
   const restore = useRestoreRun(runId)
+  // A restore needs the approval the job asks for in this label, which the run it restores from also needed.
+  const source = useApiGet<Pick<RunDetail, 'approval_required'>>(['runs', 'detail', String(runId)], `/api/v1/runs/${runId}`)
   const [asking, setAsking] = useState(false)
   const [failure, setFailure] = useState('')
 
@@ -53,7 +55,7 @@ function Restore({ serviceName, runId }: { serviceName: string; runId: number })
     setAsking(false)
     setFailure('')
     try {
-      const run = await restore.mutateAsync({ services: [serviceName] })
+      const run = await restore.mutateAsync({ services: [serviceName], start: true })
       navigate(`/runs/${run.id}`)
     } catch (caught) {
       setFailure(caught instanceof Error ? caught.message : 'The restore could not be planned. Try again.')
@@ -66,7 +68,7 @@ function Restore({ serviceName, runId }: { serviceName: string; runId: number })
         Restore
       </Button>
       {failure !== '' && <Note tone="error">{failure}</Note>}
-      <ConfirmDialog open={asking} {...restoreDialogCopy([serviceName])} danger onConfirm={() => void plan()} onCancel={() => setAsking(false)} />
+      <ConfirmDialog open={asking} {...restoreDialogCopy([serviceName], source.data?.approval_required === true)} danger onConfirm={() => void plan()} onCancel={() => setAsking(false)} />
     </>
   )
 }

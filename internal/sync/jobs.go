@@ -15,12 +15,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 	gosync "sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/rcss-labs/yumdrake/internal/audit"
 	"github.com/rcss-labs/yumdrake/internal/github"
 	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/store"
@@ -173,6 +175,9 @@ func (e *Engine) syncJob(ctx context.Context, jobSourceID int64) error {
 	if err == nil {
 		err = store.SaveJobProblems(ctx, tx, job.ID, nil, head, true, at)
 	}
+	if err == nil {
+		err = applyJobFolder(ctx, tx, job, parsed.Folder, at)
+	}
 	if errors.Is(err, store.ErrDuplicate) {
 		_ = tx.Rollback(ctx)
 		duplicate := spec.Problems{{File: job.Path, Line: 0, Message: fmt.Sprintf("job id %q is already used by another job source", parsed.ID)}}
@@ -185,6 +190,49 @@ func (e *Engine) syncJob(ctx context.Context, jobSourceID int64) error {
 		return fmt.Errorf("commit job save: %w", err)
 	}
 	return nil
+}
+
+// applyJobFolder puts the job in the folder its file names, creating any level
+// of the path that is missing. Every folder it creates is audited as
+// folder.create, and a change of the job's folder as job.folder_change, both
+// by the system, in the transaction that stores the good version.
+func applyJobFolder(ctx context.Context, tx store.DBTX, job store.JobSource, folder string, at time.Time) error {
+	folderID, created, err := store.EnsureFolderPath(ctx, tx, strings.Split(folder, "/"))
+	if err != nil {
+		// Cut the chain: a folder rule must not look like a duplicate job id.
+		return fmt.Errorf("place job in folder %q: %v", folder, err) //nolint:errorlint // see above
+	}
+	for _, f := range created {
+		detail := map[string]any{"name": f.Name, "path": strings.Join(f.Path, "/")}
+		if f.ParentID != 0 {
+			detail["parent_id"] = f.ParentID
+		}
+		err := audit.Record(ctx, tx, nil, at, audit.Event{Action: "folder.create", TargetType: "folder",
+			TargetID: strconv.FormatInt(f.ID, 10), Detail: detail})
+		if err != nil {
+			return err
+		}
+	}
+	if folderID == job.FolderID {
+		return nil
+	}
+	from := ""
+	if job.FolderID != 0 {
+		folders, err := store.ListFolders(ctx, tx)
+		if err != nil {
+			return err
+		}
+		for _, f := range folders {
+			if f.ID == job.FolderID {
+				from = strings.Join(f.Path, "/")
+			}
+		}
+	}
+	if err := store.MoveJobSource(ctx, tx, job.ID, folderID); err != nil {
+		return err
+	}
+	return audit.Record(ctx, tx, nil, at, audit.Event{Action: "job.folder_change", TargetType: "job_source",
+		TargetID: strconv.FormatInt(job.ID, 10), Detail: map[string]any{"from": from, "to": folder, "path": job.Path}})
 }
 
 // newestSeenCommit is the newest commit read for the job: the one the stored

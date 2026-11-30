@@ -1,5 +1,5 @@
 // What the run page works out from a run's legs: which services it changes, how far each has got, and what
-// Plan again, Restore and the strip need.
+// Run again, Restore and the strip need.
 import type { LegState, RunDetail, RunLeg, Selection } from '../../api/types'
 import type { StatusKey } from '../../ui'
 

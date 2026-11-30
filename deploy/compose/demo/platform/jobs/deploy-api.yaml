@@ -2,6 +2,7 @@ apiVersion: yumdrake/v1
 kind: Job
 job: deploy-api
 title: "Deploy the API"
+folder: Backend
 
 environment:
   labels: [dev, preprod, prod]

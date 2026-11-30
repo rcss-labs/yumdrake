@@ -8,38 +8,117 @@
   opacity: 0.55;
   transition: opacity 0.2s var(--ease);
 }
+.ov-page {
+  gap: 16px;
+}
+.ov-body {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
 .ov-tiles {
+  flex: none;
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
   gap: 16px;
-  margin-bottom: 16px;
 }
+/* The rows share the height left over (chart 2 : tables 3); each panel scrolls inside its own box. */
+/* Both rows share one 10-column grid with the same gap: Runs per day 60%, Job history 40%;
+   below, Running now 30%, Needs attention 40%, Services that failed most 30%. */
 .ov-row {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
   gap: 16px;
-  margin-bottom: 16px;
-  align-items: flex-start;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: repeat(10, minmax(0, 1fr));
 }
-/* min-width 0 lets a card shrink below its widest content, so a wide table scrolls inside it. */
-.ov-wide {
-  flex: 2 1 520px;
-  min-width: 0;
+.ov-row-chart {
+  flex: 2 1 0;
 }
-.ov-narrow {
-  flex: 1 1 300px;
-  min-width: 0;
+.ov-row-chart > :nth-child(1) { grid-column: span 6; }
+.ov-row-chart > :nth-child(2) { grid-column: span 4; }
+/* On a short window the chart row gives way first (it may shrink to nothing); the tables keep 140px each. */
+.ov-row-tables {
+  flex: 3 1 0;
+  min-height: 140px;
 }
-.ov-row h2 {
+/* Running now 30%, Needs attention 40%, Services that failed most 30% of the width. */
+.ov-row-tables > :nth-child(1) { grid-column: span 3; }
+.ov-row-tables > :nth-child(2) { grid-column: span 4; }
+.ov-row-tables > :nth-child(3) { grid-column: span 3; }
+/* No room side by side: the panels stack and share the row's height. */
+@media (max-width: 900px) {
+  .ov-row {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    grid-auto-rows: minmax(0, 1fr);
+  }
+  .ov-row > * {
+    grid-column: auto;
+  }
+  .ov-row-tables {
+    min-height: 440px;
+  }
+}
+.ov-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.ov-panel > h2,
+.ov-panel > p {
+  flex: none;
+}
+.ov-panel > h2 {
   margin: 0 0 12px;
   font-size: 15px;
   font-weight: 500;
 }
-.ov-row h2 + .ov-lead {
+.ov-panel > h2 + .ov-lead {
   margin-top: -8px;
 }
+.ov-panel-body {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+}
+.ov-panel .ui-table th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
 .ov-flush-title {
-  padding: 20px 20px 0;
+  padding: 20px 20px 12px;
+}
+.ov-panel.ui-card-flush > h2 {
+  margin: 0;
+}
+/* The whole row is one link: the job link stretches over it, the run number stays on top. */
+.ov-rowlinks .ui-table tbody tr {
+  position: relative;
+}
+.ov-rowlink {
+  color: inherit;
+  text-decoration: none;
+}
+.ov-rowlink::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+.ov-rowlinks .ui-table tbody tr:hover .ov-rowlink {
+  text-decoration: underline;
+}
+.ov-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.ov-runlink {
+  position: relative;
+  z-index: 1;
 }
 .ov-sub {
   color: var(--ink3);
@@ -56,40 +135,4 @@
   padding: 24px 0;
   text-align: center;
   color: var(--ink3);
-}
-.ov-attention {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.ov-attention li {
-  border-bottom: 1px solid var(--line);
-}
-.ov-attention li:last-child {
-  border-bottom: 0;
-}
-.ov-att {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  align-items: flex-start;
-  padding: 12px 0;
-  color: inherit;
-  text-decoration: none;
-}
-.ov-att:hover .ov-att-title {
-  text-decoration: underline;
-}
-.ov-att-reason {
-  overflow-wrap: anywhere;
-}
-.ov-att-main {
-  align-self: stretch;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.ov-att-title {
-  font-weight: 500;
 }

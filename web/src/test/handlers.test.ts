@@ -66,11 +66,9 @@ const routes: Route[] = [
   },
   { method: 'POST', path: '/api/v1/admin/aws-accounts/1/test', allowed: connectionsManagerMe, success: 200 },
   { method: 'GET', path: '/api/v1/folders', allowed: 'anyone', success: 200 },
-  { method: 'POST', path: '/api/v1/folders', body: { name: 'Tools' }, allowed: jobManagerMe, success: 201 },
   { method: 'GET', path: '/api/v1/jobs', allowed: 'anyone', success: 200 },
-  { method: 'POST', path: '/api/v1/jobs', body: { folder_id: 1, repo: 'o/r', branch: 'main', path: 'jobs/x.yaml' }, allowed: jobManagerMe, success: 201 },
+  { method: 'POST', path: '/api/v1/jobs', body: { repo: 'o/r', branch: 'main', path: 'jobs/x.yaml' }, allowed: jobManagerMe, success: 201 },
   { method: 'GET', path: '/api/v1/jobs/3', allowed: 'anyone', success: 200 },
-  { method: 'PATCH', path: '/api/v1/jobs/1', body: { folder_id: 2 }, allowed: jobManagerMe, success: 200 },
   { method: 'POST', path: '/api/v1/jobs/1/sync', allowed: jobManagerMe, success: 200 },
   { method: 'GET', path: '/api/v1/admin/users', allowed: accessManagerMe, success: 200 },
   { method: 'POST', path: '/api/v1/admin/users', body: { email: 'n@example.com', name: 'N', source: 'local', password: 'a-long-password-1' }, allowed: adminMe, success: 201 },
@@ -415,6 +413,8 @@ describe('the mock run routes keep state and answer like the server', () => {
     await expect(api('POST', '/api/v1/admin/freezes', { label: 'dev', reason: '', expires_at: '2026-11-29T00:00:00Z' })).rejects.toMatchObject({ status: 400 })
     await expect(api('POST', '/api/v1/admin/freezes', { label: 'dev', environment: 'hetzner-01', reason: 'x', expires_at: '2026-11-29T00:00:00Z' })).rejects.toMatchObject({ status: 400 })
     await expect(api('POST', '/api/v1/admin/freezes', { label: 'dev', reason: 'x', expires_at: '2027-03-01T00:00:00Z' })).rejects.toMatchObject({ status: 400 })
+    await expect(api('POST', '/api/v1/admin/freezes', { label: 'Bad Label', reason: 'x', expires_at: '2026-11-29T00:00:00Z' })).rejects.toMatchObject({ status: 400 })
+    await expect(api('POST', '/api/v1/admin/grants', { group_id: 2, action: 'run', label: 'Bad Label' })).rejects.toMatchObject({ status: 400 })
     await api('POST', '/api/v1/admin/freezes', { environment: 'hetzner-01', reason: 'Demo day', expires_at: '2026-11-29T00:00:00Z' })
     expect((await lists()).active.map((freeze) => freeze.id)).toEqual([1, 3])
     await api('DELETE', '/api/v1/admin/freezes/1')

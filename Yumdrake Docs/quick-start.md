@@ -27,11 +27,10 @@ The demo has three environments (`dev` and `qa` in one AWS account, `prod` in an
 ### A first deployment
 
 1. Open the job "Deploy the whole platform" from **Jobs**.
-2. Choose an environment such as `dev`, pick version 1.4.2 in the version picker, and select **Plan this run**.
-3. Read the plan: the version change of each service, the config changes (key names only) and the checks.
-4. Select **Start**.
+2. Choose an environment such as `dev`, pick version 1.4.2 in the version picker, and select **Run**.
+3. The run starts by itself. Read the plan on the run page: the version change of each service, the config changes (key names only) and the checks.
 
-To see a failure, use **Choose services** and set `api` to 1.4.3. The run ends partly succeeded, "What failed" names the `api` and its exit code, and **Restore** puts the other services back.
+To see a failure, use **Choose services** and set `api` to 1.4.3. The run ends **Failed** (the page says how many services were updated), "What failed" names the `api` and its exit code, and **Restore** puts the other services back.
 
 ### The same thing from the command line
 
@@ -112,7 +111,7 @@ Sign in at your public URL, then open **Admin**:
 1. **AWS accounts**: connect each account that holds ECS services. See [Connect an AWS account](how-to/connect-an-aws-account.md).
 2. **GitHub**: add a token or a GitHub App for the owner of your config repositories. See [Connect GitHub](how-to/connect-github.md).
 3. **Git sources**: set the inventory source (repository, branch and path of the folder that holds `environments.yaml` and `services/`). See the [YAML reference](yaml-reference.md).
-4. On the **Jobs** page, create a folder and register a job file.
+4. On the **Jobs** page, register a job file. Its `folder:` line decides where it appears.
 
 Check your YAML before you push it:
 

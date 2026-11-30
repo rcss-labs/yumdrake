@@ -22,7 +22,7 @@ When the cause is fixed:
 
 ## The run is `invalidated`, `rejected` or `expired`
 
-Nothing was changed. `invalidated` means the environment moved between the plan and the start (someone else deployed, or a config file changed), so the plan no longer holds. **Plan again** and review the new plan.
+Nothing was changed. `invalidated` means the environment moved between the plan and the start (someone else deployed, or a config file changed), so the plan no longer holds. **Run again** and review the new plan.
 
 ## The run is `needs_reconciliation`
 

@@ -42,9 +42,10 @@ describe('api', () => {
   })
 
   it('sends a JSON body with a JSON content type', async () => {
-    await api('POST', '/api/v1/folders', { name: 'Tools' })
-    const sent = requests.find((request) => request.method === 'POST' && request.path === '/api/v1/folders')
-    expect(sent?.body).toEqual({ name: 'Tools' })
+    const job = { repo: 'o/r', branch: 'main', path: 'jobs/x.yaml' }
+    await api('POST', '/api/v1/jobs', job)
+    const sent = requests.find((request) => request.method === 'POST' && request.path === '/api/v1/jobs')
+    expect(sent?.body).toEqual(job)
   })
 
   it('returns undefined for 204 No Content', async () => {

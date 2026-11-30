@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import type { FormEvent } from 'react'
 import { errorMessage } from '../../api/client'
 import type { Freeze } from '../../api/types'
@@ -7,6 +7,7 @@ import type { DataColumn } from '../../ui'
 import { useCreateFreeze, useLiftFreeze } from '../freezes/freezeActions'
 import { useFreezes } from '../runs/queries'
 import { useInventory } from './connectionsQueries'
+import { labelError } from './labels'
 import './connections.css'
 
 const hourMs = 3_600_000
@@ -24,6 +25,7 @@ const scopeOf = (freeze: Freeze) => freeze.environment || freeze.label
 function FreezeForm() {
   const inventory = useInventory()
   const create = useCreateFreeze()
+  const labelListId = useId()
   const [kind, setKind] = useState<'label' | 'environment'>('label')
   const [label, setLabel] = useState('')
   const [environment, setEnvironment] = useState('')
@@ -40,6 +42,10 @@ function FreezeForm() {
     const found: typeof errors = {}
     const scope = kind === 'label' ? label : environment
     if (scope === '') found.scope = kind === 'label' ? 'Choose a label' : 'Choose an environment'
+    else if (kind === 'label') {
+      const problem = labelError(label)
+      if (problem) found.scope = problem
+    }
     if (reason.trim() === '') found.reason = 'Give a reason so others know why'
     let duration = presets[length]?.ms ?? 0
     if (length === 'custom') {
@@ -78,16 +84,22 @@ function FreezeForm() {
             </Select>
           </Field>
           {kind === 'label' ? (
-            <Field label="Label" error={errors.scope}>
-              <Select value={label} onChange={(event) => setLabel(event.target.value)}>
-                <option value="">Choose a label</option>
+            <>
+              <Field label="Label" error={errors.scope ?? labelError(label)}>
+                <TextInput
+                  value={label}
+                  list={labelListId}
+                  placeholder="Choose or type a label"
+                  autoComplete="off"
+                  onChange={(event) => setLabel(event.target.value)}
+                />
+              </Field>
+              <datalist id={labelListId}>
                 {labels.map((name) => (
-                  <option key={name} value={name}>
-                    {name}
-                  </option>
+                  <option key={name} value={name} />
                 ))}
-              </Select>
-            </Field>
+              </datalist>
+            </>
           ) : (
             <Field label="Environment" error={errors.scope}>
               <Select value={environment} onChange={(event) => setEnvironment(event.target.value)}>

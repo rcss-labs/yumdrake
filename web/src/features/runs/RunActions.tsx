@@ -9,7 +9,7 @@ import { Button, ConfirmDialog, Note } from '../../ui'
 import {
   useApproveRun,
   useCancelRun,
-  usePlanAgain,
+  useRunAgain,
   useRejectRun,
   useRerunFailed,
   useRestoreRun,
@@ -72,7 +72,7 @@ export function RunActions({ run, reload }: RunActionsProps) {
   const reject = useRejectRun(run.id)
   const rerun = useRerunFailed(run.id)
   const restore = useRestoreRun(run.id)
-  const planAgain = usePlanAgain(run.job_source_id)
+  const planAgain = useRunAgain(run.job_source_id)
 
   // Runs an action. A 409 means the run changed meanwhile: reload it and say what the server said.
   const perform = async (action: () => Promise<RunDetail>, goToResult = false) => {
@@ -101,7 +101,7 @@ export function RunActions({ run, reload }: RunActionsProps) {
   }
 
   const startNow = () => perform(() => start.mutateAsync({ manifest_id: run.manifest_id }))
-  const askOrStart = () => (run.label === 'prod' ? setConfirming('start') : void startNow())
+  const askOrStart = () => (run.approval_required ? setConfirming('start') : void startNow())
 
   const buttons: { name: string; variant?: 'primary' | 'danger'; disabled?: boolean; onClick(): void }[] = []
   const state = run.state
@@ -127,17 +127,17 @@ export function RunActions({ run, reload }: RunActionsProps) {
   // The server refuses both on a restore run: it is restored again, not re-run or re-planned.
   const isRestore = run.kind === 'restore'
   if (!isRestore && mayRerun.includes(state) && mayRun && progress.some((service) => !service.updated)) {
-    buttons.push({ name: 'Re-run failed', onClick: () => void perform(() => rerun.mutateAsync({}), true) })
+    buttons.push({ name: 'Re-run failed', onClick: () => void perform(() => rerun.mutateAsync({ start: true }), true) })
   }
   if (restorable.includes(state) && mayRestore && changed.length > 0) {
     buttons.push({ name: 'Restore', onClick: () => setConfirming('restore') })
   }
   if (!isRestore && mayPlanAgain.includes(state) && mayRun) {
     buttons.push({
-      name: 'Plan again',
+      name: 'Run again',
       onClick: () =>
         void perform(
-          () => planAgain.mutateAsync({ environment: run.environment, selection: selectionToRepeat(run), start: false }),
+          () => planAgain.mutateAsync({ environment: run.environment, selection: selectionToRepeat(run), start: true }),
           true,
         ),
     })
@@ -208,9 +208,9 @@ export function RunActions({ run, reload }: RunActionsProps) {
       />
       <ConfirmDialog
         open={confirming === 'restore'}
-        {...restoreDialogCopy(changed)}
+        {...restoreDialogCopy(changed, run.approval_required)}
         danger
-        onConfirm={() => confirmThen(() => restore.mutateAsync({}), true)}
+        onConfirm={() => confirmThen(() => restore.mutateAsync({ start: true }), true)}
         onCancel={() => setConfirming(null)}
       />
     </div>

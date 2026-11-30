@@ -25,11 +25,11 @@ The owner of that repository needs a connection first.
 
 ## Register a job
 
-1. Open **Jobs**. If you have no folder yet, create one.
-2. Use the add-job form: choose the folder and enter the repository, branch and path of the job file.
+1. Put `folder:` in the job file, for example `folder: Backend` or `folder: Backend/Payments`. See the [YAML reference](../yaml-reference.md).
+2. Open **Jobs** and use the add-job form: enter the repository, branch and path of the job file. There is no folder to choose; the file decides, and Yumdrake creates the folder if it does not exist.
 3. Yumdrake reads the file once. If it has problems, they are listed on the job, and the job cannot run until they are fixed.
 
-The `manage_jobs` permission is needed to create folders and register jobs. Only an administrator may register a branch that is not protected on GitHub; anyone else must register a protected branch. Protection is checked when the job is registered, not at later syncs.
+The `manage_jobs` permission is needed to register jobs. To move a job to another folder, change `folder:` in its file; the job moves on the next sync and the change is in the audit log. Only an administrator may register a branch that is not protected on GitHub; anyone else must register a protected branch. Protection is checked when the job is registered, not at later syncs.
 
 ## How syncing works
 
@@ -55,4 +55,4 @@ If someone else saved a change to this connection after you opened the form, the
 | --- | --- |
 | A sync error is shown next to the source | The owner has no connection, the token expired, or it cannot see that repository. Fix the connection; the last good data stays in use meanwhile. |
 | The inventory is "rejected" | A problem in your YAML; the page lists it. |
-| The plan check "config source" fails | The runner could not read the env file: wrong path, the branch for the version does not exist (only `dev` falls back), or the token cannot read it. |
+| The plan check "config source" fails | The runner could not read the env file: wrong path, the branch for the version does not exist (only environments with `config_fallback` on fall back), or the token cannot read it. |

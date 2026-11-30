@@ -111,7 +111,7 @@ describe('the CLI tokens page', () => {
     await screen.findByTestId('new-token-value')
 
     await userEvent.click(screen.getByRole('link', { name: 'Jobs' }))
-    await screen.findByRole('heading', { name: 'Jobs' })
+    await screen.findByRole('heading', { name: 'Jobs', level: 1 })
     await userEvent.click(screen.getByRole('link', { name: 'CLI' }))
 
     await screen.findByRole('table', { name: 'Your CLI tokens' })
@@ -127,7 +127,7 @@ describe('the CLI tokens page', () => {
     await screen.findByText('cache check', { selector: 'td *, td' })
 
     await userEvent.click(screen.getByRole('link', { name: 'Jobs' }))
-    await screen.findByRole('heading', { name: 'Jobs' })
+    await screen.findByRole('heading', { name: 'Jobs', level: 1 })
 
     await waitFor(() => {
       const mutations = queryClient.getMutationCache().getAll().map((mutation) => JSON.stringify(mutation.state))

@@ -70,7 +70,8 @@ type demoUser struct {
 	email, name, password, group string
 }
 
-// demoFolders maps a folder to the job files in it.
+// demoFolders maps a folder to the job files in it. The files name their own folder (folder: in the YAML);
+// this list says which files to register.
 var demoFolders = []struct {
 	name string
 	jobs []string
@@ -129,7 +130,6 @@ func seed(ctx context.Context, cfg seedConfig) error {
 		{"the GitHub connection", s.ensureConnection},
 		{"the AWS accounts", s.ensureAWSAccounts},
 		{"the inventory source", s.ensureInventorySource},
-		{"the folders", s.ensureFolders},
 		{"the jobs", s.ensureJobs},
 		{"the groups", s.ensureGroups},
 		{"the people", s.ensurePeople},
@@ -229,39 +229,7 @@ func (s *seeder) ensureInventorySource(ctx context.Context) error {
 		map[string]any{"repo": demoRepo, "branch": demoBranch}, nil)
 }
 
-func (s *seeder) folderIDs(ctx context.Context) (map[string]int64, error) {
-	folders, err := store.ListFolders(ctx, s.pool)
-	if err != nil {
-		return nil, err
-	}
-	ids := make(map[string]int64, len(folders))
-	for _, f := range folders {
-		ids[f.Name] = f.ID
-	}
-	return ids, nil
-}
-
-func (s *seeder) ensureFolders(ctx context.Context) error {
-	ids, err := s.folderIDs(ctx)
-	if err != nil {
-		return err
-	}
-	for _, folder := range demoFolders {
-		if _, ok := ids[folder.name]; ok {
-			continue
-		}
-		if err := s.api.call(ctx, http.MethodPost, "/api/v1/folders", map[string]any{"name": folder.name}, nil); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func (s *seeder) ensureJobs(ctx context.Context) error {
-	ids, err := s.folderIDs(ctx)
-	if err != nil {
-		return err
-	}
 	jobs, err := store.ListJobSources(ctx, s.pool)
 	if err != nil {
 		return err
@@ -276,7 +244,7 @@ func (s *seeder) ensureJobs(ctx context.Context) error {
 				continue
 			}
 			if err := s.api.call(ctx, http.MethodPost, "/api/v1/jobs", map[string]any{
-				"folder_id": ids[folder.name], "repo": demoRepo, "branch": demoBranch, "path": path}, nil); err != nil {
+				"repo": demoRepo, "branch": demoBranch, "path": path}, nil); err != nil {
 				return err
 			}
 		}

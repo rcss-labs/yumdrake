@@ -2,6 +2,7 @@ apiVersion: yumdrake/v1
 kind: Job
 job: deploy-all
 title: "Deploy the whole platform"
+folder: Backend
 
 environment:
   labels: [dev, preprod, prod]
