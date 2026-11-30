@@ -117,6 +117,35 @@ In `kms` mode the same data is encrypted by `YUMDRAKE_KMS_KEY_ID` using the defa
 | `YUMDRAKE_FAKE_STEPS` | `false` | No | `true` makes the step actions pretend. Only with `YUMDRAKE_ENV=dev`; the runner refuses to start otherwise. For development. |
 | `YUMDRAKE_FAKE_RESOLVE` | `false` | No | `true` also keeps the fake resolve and revalidate steps. Only with `YUMDRAKE_FAKE_STEPS=true`. For development. |
 
+### Running code (`run-code`)
+
+A `run-code` step runs the job's own shell code in a one-off Fargate task. The runner starts the task with **its own AWS identity**, in Yumdrake's own account and region (`AWS_REGION`); no deployment role is involved. A job with a `run-code` step fails its plan with the check `run-code is configured` when a required setting is missing, and names the missing variables. The settings are read by the runner only.
+
+| Variable | Default | Required | Meaning |
+| --- | --- | --- | --- |
+| `YUMDRAKE_RUN_CODE_CLUSTER` | none | For `run-code` | Name or ARN of the ECS cluster the tasks run in. |
+| `YUMDRAKE_RUN_CODE_SUBNETS` | none | For `run-code` | Comma separated subnet ids for the task's network interface. |
+| `YUMDRAKE_RUN_CODE_SECURITY_GROUPS` | none | For `run-code` | Comma separated security group ids. |
+| `YUMDRAKE_RUN_CODE_ASSIGN_PUBLIC_IP` | `false` | No | `true` gives the task a public address, which a subnet without a NAT gateway or VPC endpoints needs to reach S3, the image registry and the log service. |
+| `YUMDRAKE_RUN_CODE_EXECUTION_ROLE_ARN` | none | For `run-code` | The ECS task execution role: it pulls the image and writes the log. |
+| `YUMDRAKE_RUN_CODE_TASK_ROLE_ARN` | empty | No | The role the user's code runs as. Yumdrake needs it to have no permission at all; give it only what the build itself needs (for example an npm registry token in Secrets Manager). Empty means the code has no AWS identity. |
+| `YUMDRAKE_RUN_CODE_LOG_GROUP` | none | For `run-code` | CloudWatch Logs group the tasks write to. It must exist; the runner does not create it. |
+| `YUMDRAKE_RUN_CODE_CAPACITY_PROVIDER` | `FARGATE_SPOT` | No | Capacity provider of the task. `FARGATE` runs it on on-demand capacity. The cluster must have the provider attached. |
+| `YUMDRAKE_RUN_CODE_CPU_ARCHITECTURE` | `X86_64` | No | `X86_64` or `ARM64`. The images the jobs name must be built for it. |
+| `YUMDRAKE_RUN_CODE_S3_ENDPOINT` | empty | No | The S3 address put in the links the task uses, when it differs from the runner's own (an emulator reached by another host name from inside a container). Leave it empty on AWS. |
+
+How a step runs:
+
+- The runner writes a start-up script into the run's workspace and starts the task with a short command that fetches it through one presigned link (a few hundred characters; ECS allows 8192 for all overrides). The script downloads the workspace entries the step may read (the entries that cover its `path`: the path itself, a folder above it, or entries below it; every entry when `path` is the workspace root), runs the code with `sh -e` in `path`, and, only when the code exits 0, uploads each `keep` path through a link for exactly that workspace key. Folders travel as `tar.gz`; a kept folder that holds a symbolic link fails the step and names the link, because the workspace refuses links.
+- The code receives `YD_ENV`, `YD_LABEL`, `YD_SERVICE`, `YD_VERSION`, `YD_ACCOUNT`, `YD_RUN`, one `YD_VAR_<NAME>` for each var of the service's environment, and the step's `env`. Nothing else: not the runner's credentials, not its database address. The task has no environment in its definition.
+- **What the image must contain:** `sh`, `tar` and `curl` (BusyBox is enough), a writable `/tmp` (or `TMPDIR`), and a CPU architecture that matches `YUMDRAKE_RUN_CODE_CPU_ARCHITECTURE`. The image's own `ENTRYPOINT` is replaced by `sh -c`.
+- **Links** are signed with the runner's own credentials and live as long as the step's timeout plus 10 minutes (30 minutes of timeout when the step has none). A link stops working when the credentials that signed it expire, so the runner's role session must last longer than your longest `run-code` step; the runner starts nothing when its credentials expire in less than 5 minutes and says so when they expire before the timeout. Credentials that do not expire (the instance or task role of an ECS or EC2 runner is refreshed by the SDK, and static keys do not expire) are no problem.
+- **Spot:** when ECS reclaims the capacity (`SpotInterruption` or `TerminationNotice`) the runner starts the code again, up to `retries_on_interruption` times (default 2), each task tagged `startedBy` `yd-rc-<run>-<leg>-<attempt>` so an attempt that takes over finds the task instead of starting another.
+- **Logs:** the task's output is copied into the leg's log, at most 2000 lines or 256 KiB; the rest stays in CloudWatch Logs. A log that cannot be read only warns.
+- **Cache (`cache: true`):** a successful build stores its `keep` entries under `<YUMDRAKE_WORKSPACE_PREFIX>cache/<key>/`, and an identical later build copies them into its workspace without starting a task. The key covers the image reference (a mutable tag is trusted: pin by digest when the registry's tags move), the code, the path, the `keep` list, the step's `env`, `YD_*` values and vars (not the run number), and the identity of every workspace entry the step may read: the pinned objects for an entry an `s3-action get` wrote, otherwise the object's ETag. An entry whose ETag says nothing about its content (an object encrypted with a KMS key) leaves the step uncached, with a log line. Add an S3 lifecycle rule for `<prefix>cache/`.
+
+What the runner's own role needs, in addition to the workspace bucket's read, write and delete: `ecs:RegisterTaskDefinition`, `ecs:DescribeTaskDefinition`, `ecs:RunTask`, `ecs:DescribeTasks`, `ecs:ListTasks`, `ecs:StopTask`, `logs:GetLogEvents` on the log group, and `iam:PassRole` on the execution role and the task role (with `iam:PassedToService` set to `ecs-tasks.amazonaws.com`). `s3:CopyObject` inside the bucket needs the same read and write permissions. The task role needs nothing for Yumdrake, and the execution role needs the AWS-managed `AmazonECSTaskExecutionRolePolicy` for the registry and the log group. The subnets need a route to S3, to the image registry (Docker Hub, ECR) and to CloudWatch Logs, either through a NAT gateway or VPC endpoints, or a public address (`YUMDRAKE_RUN_CODE_ASSIGN_PUBLIC_IP`).
+
 ## Variables of the Compose files
 
 These are read by `deploy/compose/compose.yaml` and turned into the variables above. They live in `.env`; see [Installation](installation.md#docker-compose).

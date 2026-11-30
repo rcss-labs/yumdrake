@@ -338,6 +338,15 @@ func describeStep(step stepmf.StepPlan) string {
 		for _, name := range names {
 			text += fmt.Sprintf("; %s=%s", name, step.Env[name])
 		}
+		if step.CPU > 0 || step.Memory > 0 {
+			text += fmt.Sprintf("; %d cpu units, %d MiB", step.CPU, step.Memory)
+		}
+		if step.Cache {
+			text += "; cache on: an identical earlier build is reused"
+		}
+		if len(step.CodeSHA256) >= 12 {
+			text += "; code sha256 " + step.CodeSHA256[:12] + " (the code is in the job definition)"
+		}
 		return text
 	case "s3-publish":
 		text := fmt.Sprintf("publish workspace %q to %s (written with account %s)", step.From, step.To, orDash(step.ToAccount))
