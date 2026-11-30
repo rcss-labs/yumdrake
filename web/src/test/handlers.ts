@@ -18,6 +18,7 @@ import { LABEL_MESSAGE, LABEL_PATTERN } from '../features/admin/labels'
 import type {
   Action,
   AdminGroup,
+  AdminToken,
   AdminUser,
   ApiLogLine,
   Approval,
@@ -1402,6 +1403,34 @@ export const handlers: HttpHandler[] = [
         ? 'The metadata is valid and has a signing certificate and a sign-on endpoint'
         : 'The metadata could not be read',
     })
+  }),
+
+  // Every user's tokens, for administrators
+  route('GET', '/api/v1/admin/tokens', manageAccess, () => {
+    const owners = new Map(state.users.map((user) => [user.id, user]))
+    const tokens: AdminToken[] = []
+    for (const [ownerId, owned] of Object.entries(state.tokens)) {
+      const owner = owners.get(Number(ownerId))
+      if (!owner) {
+        continue
+      }
+      for (const token of owned) {
+        const expired = token.expires_at !== null && Date.parse(token.expires_at) <= Date.parse(now())
+        tokens.push({ ...token, expired, owner: { id: owner.id, name: owner.name, email: owner.email, source: owner.source } })
+      }
+    }
+    return json({ tokens: tokens.sort((a, b) => b.id - a.id) })
+  }),
+
+  route('DELETE', '/api/v1/admin/tokens/:id', manageAccess, ({ params }) => {
+    for (const [ownerId, owned] of Object.entries(state.tokens)) {
+      if (owned.some((token) => String(token.id) === params.id)) {
+        state.tokens[Number(ownerId)] = owned.filter((token) => String(token.id) !== params.id)
+        recordAudit('token.revoke', 'token', params.id, { owner_id: Number(ownerId), by_admin: true })
+        return noContent()
+      }
+    }
+    return notFound('token')
   }),
 
   // The caller's own tokens

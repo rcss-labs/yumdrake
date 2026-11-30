@@ -948,6 +948,8 @@ func (s *server) accessRoutes() []routeDef {
 		{"GET /api/v1/admin/grants", auth.ManageAccess, s.listGrants},
 		{"POST /api/v1/admin/grants", auth.ManageAccess, s.createGrant},
 		{"DELETE /api/v1/admin/grants/{id}", auth.ManageAccess, s.deleteGrant},
+		{"GET /api/v1/admin/tokens", auth.ManageAccess, s.listAllTokens},
+		{"DELETE /api/v1/admin/tokens/{id}", auth.ManageAccess, s.revokeAnyToken},
 		{"GET /api/v1/admin/audit", auth.ViewAudit, s.listAudit},
 		// Every signed-in principal has View; these touch only the caller's own data.
 		{"GET /api/v1/tokens", auth.View, s.listTokens},

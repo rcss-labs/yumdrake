@@ -566,6 +566,17 @@ export interface TokensResponse {
   tokens: ApiToken[]
 }
 
+/** One row of the administrators' list of every user's active tokens. */
+export interface AdminToken extends ApiToken {
+  /** True for a token past its expiry that nobody has revoked. */
+  expired: boolean
+  owner: { id: number; name: string; email: string; source: UserSource }
+}
+
+export interface AdminTokensResponse {
+  tokens: AdminToken[]
+}
+
 export interface CreateTokenRequest {
   name: string
   /** Lifetime in days; the server defaults to 90 and caps at 365. */

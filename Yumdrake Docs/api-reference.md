@@ -149,10 +149,14 @@ The CLI polls `POST /api/v1/cli/login/token` with `{"device_code": "..."}`, no f
 | `POST /api/v1/tokens` | `view`, session only | Creates a token. |
 | `DELETE /api/v1/tokens/{id}` | `view` | Revokes one of your tokens. `204`. |
 | `POST /api/v1/admin/users/{id}/tokens` | Global admin, session only | Mints a token for a `service` user. |
+| `GET /api/v1/admin/tokens` | `manage_access`, session only | Every token of every user that is not revoked, newest first: `{"tokens": [{"id", "name", "created_at", "last_used_at", "expires_at", "expired", "owner": {"id", "name", "email", "source"}}]}`. `source` is `local`, `service` or `saml`; `expired` is true for a token past its expiry that nobody revoked. `[]` when there are none. |
+| `DELETE /api/v1/admin/tokens/{id}` | `manage_access`, session only | Revokes any user's token. `204`; `404` for an unknown or already revoked token. Audited as `token.revoke` with `{"owner_id", "by_admin": true}`. |
 
 `POST /api/v1/tokens` takes `{"name": "ci", "ttl_days": 90}`. The name is required and at most 100 characters. `ttl_days` is 0 (the default, 90 days) to 365. `201`, with the token fields and `"plaintext": "ymd_..."`, which is shown only here. A request made with a token answers `403` "Sign in with your browser to manage tokens". A token may revoke only itself.
 
 `POST /api/v1/admin/users/{id}/tokens` has the same body and answer. It needs a global admin (`manage_access` alone is not enough) and a browser session. It answers `422` unless the user is an enabled `service` user. It is audited with the token's id and name, never its value.
+
+The two `/api/v1/admin/tokens` routes answer `403` "Sign in with your browser to manage tokens" to a request made with a token, so a token can never list or revoke other people's tokens.
 
 ## Inventory, folders and jobs
 

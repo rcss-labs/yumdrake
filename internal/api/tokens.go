@@ -238,6 +238,74 @@ func (s *server) revokeToken(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// ---- every user's tokens, for administrators ----
+
+type tokenOwnerResponse struct {
+	ID     int64  `json:"id"`
+	Name   string `json:"name"`
+	Email  string `json:"email"`
+	Source string `json:"source"`
+}
+
+type adminTokenResponse struct {
+	tokenResponse
+	Expired bool               `json:"expired"`
+	Owner   tokenOwnerResponse `json:"owner"`
+}
+
+// listAllTokens shows every token that is not revoked, whoever owns it. A
+// browser session only: a token must never be able to survey other people's.
+func (s *server) listAllTokens(w http.ResponseWriter, r *http.Request) {
+	principal, _ := PrincipalFrom(r.Context())
+	if principal.Via != viaSession {
+		writeError(w, http.StatusForbidden, codeForbidden, messageTokensNeedSession)
+		return
+	}
+	tokens, err := store.ListActiveTokensWithOwners(r.Context(), s.Pool)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	now := s.Now()
+	out := make([]adminTokenResponse, 0, len(tokens))
+	for _, t := range tokens {
+		out = append(out, adminTokenResponse{
+			tokenResponse: tokenView(t.Token),
+			Expired:       t.ExpiresAt != nil && !t.ExpiresAt.After(now),
+			Owner:         tokenOwnerResponse{ID: t.UserID, Name: t.OwnerName, Email: t.OwnerEmail, Source: t.OwnerSource},
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"tokens": out})
+}
+
+// revokeAnyToken revokes one token of any user (browser session only). An
+// unknown or already revoked token is a 404.
+func (s *server) revokeAnyToken(w http.ResponseWriter, r *http.Request) {
+	principal, _ := PrincipalFrom(r.Context())
+	if principal.Via != viaSession {
+		writeError(w, http.StatusForbidden, codeForbidden, messageTokensNeedSession)
+		return
+	}
+	id, ok := pathID(r)
+	if !ok {
+		notFound(w, "token")
+		return
+	}
+	err := s.auditedWrite(r, func(ctx context.Context, tx pgx.Tx) (audit.Event, error) {
+		ownerID, err := store.RevokeTokenByID(ctx, tx, id, s.Now())
+		if err != nil {
+			return audit.Event{}, err
+		}
+		return audit.Event{Action: "token.revoke", TargetType: "token", TargetID: idString(id),
+			Detail: map[string]any{"owner_id": ownerID, "by_admin": true}}, nil
+	})
+	if err != nil {
+		s.writeAccessError(w, r, err, "token")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // ---- device sign-in for the CLI ----
 //
 // State lives in Valkey for ten minutes under keys that never contain the

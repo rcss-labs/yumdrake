@@ -100,6 +100,9 @@ type listRoute struct {
 // cannot be forgotten.
 var notAListResponse = map[string]bool{
 	"GET /api/v1/admin/idp-mappings/{idpGroup}": true,
+	// Session only (a token gets 403, which this table's token cannot pass); the list is built
+	// with make([]..., 0), and TestAdminListsEveryActiveToken checks the populated shape.
+	"GET /api/v1/admin/tokens": true,
 	// The device request lookup holds two strings and a number: no slice fields.
 	"GET /api/v1/cli/login/request": true,
 	// ssoSettingsView holds only strings and a bool: no slice fields.

@@ -324,11 +324,13 @@ var adminOnlyRoutes = map[string]bool{
 
 // sessionOnlyRoutes answer 403 to any request made with a token.
 var sessionOnlyRoutes = map[string]bool{
-	"POST /api/v1/cli/login/confirm": true,
-	"GET /api/v1/cli/login/request":  true,
-	"POST /api/v1/tokens":            true,
-	"DELETE /api/v1/tokens/{id}":     true,
-	"POST /api/v1/me/password":       true,
+	"POST /api/v1/cli/login/confirm":   true,
+	"GET /api/v1/cli/login/request":    true,
+	"POST /api/v1/tokens":              true,
+	"DELETE /api/v1/tokens/{id}":       true,
+	"POST /api/v1/me/password":         true,
+	"GET /api/v1/admin/tokens":         true,
+	"DELETE /api/v1/admin/tokens/{id}": true,
 }
 
 func TestEveryRouteEnforcesItsAction(t *testing.T) {
@@ -367,6 +369,8 @@ func TestEveryRouteEnforcesItsAction(t *testing.T) {
 		"POST /api/v1/admin/users":                     auth.ManageAccess,
 		"POST /api/v1/admin/users/{id}/tokens":         auth.ManageAccess,
 		"POST /api/v1/admin/users/{id}/password-reset": auth.ManageAccess,
+		"GET /api/v1/admin/tokens":                     auth.ManageAccess,
+		"DELETE /api/v1/admin/tokens/{id}":             auth.ManageAccess,
 		"PATCH /api/v1/admin/users/{id}":               auth.ManageAccess,
 		"GET /api/v1/admin/groups":                     auth.ManageAccess,
 		"POST /api/v1/admin/groups":                    auth.ManageAccess,
@@ -458,8 +462,8 @@ func TestEveryRouteEnforcesItsAction(t *testing.T) {
 			token, _ = h.newToken(u.ID)
 			granted[route.action] = token
 		}
-		// Changing the SSO settings needs Admin on top of manage_access.
-		if rec := h.send(sent{method: method, path: path, bearer: token}); rec.Code == http.StatusForbidden && !adminOnlyRoutes[route.pattern] {
+		// Changing the SSO settings needs Admin on top of manage_access; session-only routes refuse any token.
+		if rec := h.send(sent{method: method, path: path, bearer: token}); rec.Code == http.StatusForbidden && !adminOnlyRoutes[route.pattern] && !sessionOnlyRoutes[route.pattern] {
 			t.Errorf("%s with %s granted still got 403", name, route.action)
 		}
 	}

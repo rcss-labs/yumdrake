@@ -1,0 +1,29 @@
+.admin-tokens {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.admin-tokens-owner {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.admin-tokens-owner-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-weight: 500;
+}
+.admin-tokens-muted {
+  color: var(--ink3);
+}
+.admin-tokens-expires {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.admin-tokens-nowrap {
+  white-space: nowrap;
+}

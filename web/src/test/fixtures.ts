@@ -584,6 +584,11 @@ export const tokensFixture: Record<number, ApiToken[]> = {
       last_used_at: t('2026-11-26T12:00:00Z'),
     },
   ],
+  3: [{ id: 2, name: 'omer laptop', created_at: t('2026-11-05T10:00:00Z'), expires_at: t('2027-02-03T10:00:00Z'), last_used_at: null }],
+  4: [
+    { id: 3, name: 'ci deploy', created_at: t('2026-11-10T10:00:00Z'), expires_at: null, last_used_at: t('2026-11-27T11:50:00Z') },
+    { id: 4, name: 'old pipeline', created_at: t('2026-06-01T10:00:00Z'), expires_at: t('2026-09-01T10:00:00Z'), last_used_at: t('2026-08-30T10:00:00Z') },
+  ],
 }
 
 // ---- Freezes and Slack (Plan 7) ----------------------------------------------------------------
@@ -684,6 +689,6 @@ export function createMockState(): MockState {
     freezes: freezesFixture,
     slack: slackFixture,
     devices: {},
-    nextId: { folder: 6, job: 5, user: 10, group: 3, grant: 4, audit: 6, connection: 3, aws: 3, token: 2, run: 110, freeze: 3 },
+    nextId: { folder: 6, job: 5, user: 10, group: 3, grant: 4, audit: 6, connection: 3, aws: 3, token: 5, run: 110, freeze: 3 },
   })
 }
