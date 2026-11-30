@@ -152,7 +152,8 @@ func (s *server) createFreeze(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	jobs := uniqueStrings(req.Jobs)
-	if problem, err := s.unknownFreezeTarget(r.Context(), req.Environment, jobs); err != nil {
+	// The environment must exist before its label, and so the permission, is known.
+	if problem, err := s.unknownFreezeTarget(r.Context(), req.Environment, nil); err != nil {
 		s.internalError(w, r, err)
 		return
 	} else if problem != "" {
@@ -167,6 +168,13 @@ func (s *server) createFreeze(w http.ResponseWriter, r *http.Request) {
 	}
 	if !principal.Can(auth.Freeze, auth.Target{Label: label, Environment: req.Environment}) {
 		forbidden(w)
+		return
+	}
+	if problem, err := s.unknownFreezeTarget(r.Context(), req.Environment, jobs); err != nil {
+		s.internalError(w, r, err)
+		return
+	} else if problem != "" {
+		invalid(w, problem)
 		return
 	}
 	var created store.Freeze
@@ -276,24 +284,19 @@ func (s *server) liftFreeze(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	principal, _ := PrincipalFrom(r.Context())
-	all, err := store.ListFreezes(r.Context(), s.Pool, 500)
+	freeze, err := store.GetFreeze(r.Context(), s.Pool, id)
 	if err != nil {
-		s.internalError(w, r, err)
-		return
-	}
-	index := slices.IndexFunc(all, func(f store.Freeze) bool { return f.ID == id })
-	if index < 0 {
-		notFound(w, "freeze")
+		s.writeAccessError(w, r, err, "freeze")
 		return
 	}
 	// An environment that left the inventory has no label: only a grant that
 	// names no label (unscoped, or by environment name) covers it.
-	label, _, err := s.environmentLabel(r.Context(), all[index].Environment)
+	label, _, err := s.environmentLabel(r.Context(), freeze.Environment)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
 	}
-	if !principal.Can(auth.LiftFreeze, auth.Target{Label: label, Environment: all[index].Environment}) {
+	if !principal.Can(auth.LiftFreeze, auth.Target{Label: label, Environment: freeze.Environment}) {
 		forbidden(w)
 		return
 	}

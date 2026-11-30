@@ -524,3 +524,32 @@ func TestNotificationStats(t *testing.T) {
 		t.Fatalf("stats = %d pending, %d failed, oldest %v (want %v), %v", pending, failed, oldest, older, err)
 	}
 }
+
+func TestGetFreezeFindsAFreezeBeyondTheNewestListed(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := newPool(t)
+	fx := newRunFixture(t, pool)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	make1 := func(env string) Freeze {
+		f, err := CreateFreeze(ctx, pool, Freeze{Environment: env, Reason: "r", CreatedBy: fx.userID, CreatedAt: now, ExpiresAt: now.Add(time.Hour)})
+		if err != nil {
+			t.Fatalf("CreateFreeze: %v", err)
+		}
+		return f
+	}
+	oldest := make1("env-oldest")
+	for i := 0; i < 3; i++ {
+		make1("env-newer")
+	}
+	if listed, _ := ListFreezes(ctx, pool, 2); len(listed) != 2 {
+		t.Fatalf("ListFreezes(2) = %d rows", len(listed))
+	}
+	got, err := GetFreeze(ctx, pool, oldest.ID)
+	if err != nil || got.ID != oldest.ID || got.Environment != "env-oldest" {
+		t.Fatalf("GetFreeze = %+v, %v; want the oldest freeze", got, err)
+	}
+	if _, err := GetFreeze(ctx, pool, 999999); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("GetFreeze of an unknown id: %v, want ErrNotFound", err)
+	}
+}

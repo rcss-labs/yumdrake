@@ -279,6 +279,9 @@ func TestFreezeIsLimitedToTheGrantedScope(t *testing.T) {
 		h.expect(h.send(sent{method: "POST", path: "/api/v1/admin/freezes", bearer: token, body: dev}), http.StatusCreated, "")
 		prod := map[string]any{"environment": "prod-01", "reason": "hold " + name, "expires_at": expiryIn(time.Hour)}
 		h.expect(h.send(sent{method: "POST", path: "/api/v1/admin/freezes", bearer: token, body: prod}), http.StatusForbidden, "forbidden")
+		// The permission is checked before the job ids, so a refused caller learns nothing about jobs.
+		prod["jobs"] = []string{"no-such-job"}
+		h.expect(h.send(sent{method: "POST", path: "/api/v1/admin/freezes", bearer: token, body: prod}), http.StatusForbidden, "forbidden")
 	}
 	// freeze does not carry lift_freeze.
 	created := h.createFreeze(map[string]any{"environment": "dev-02", "reason": "x", "expires_at": expiryIn(time.Hour)})

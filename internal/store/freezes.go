@@ -70,6 +70,15 @@ func LiftFreeze(ctx context.Context, tx DBTX, id, by int64, at time.Time) error 
 	return nil
 }
 
+// GetFreeze returns the freeze with the id, whatever its state, or ErrNotFound.
+func GetFreeze(ctx context.Context, db DBTX, id int64) (Freeze, error) {
+	f, err := scanFreeze(db.QueryRow(ctx, "SELECT "+freezeColumns+" FROM freezes WHERE id = $1", id))
+	if err != nil {
+		return Freeze{}, fmt.Errorf("get freeze: %w", mapError(err))
+	}
+	return f, nil
+}
+
 // ActiveFreezes returns the freezes that are neither lifted nor expired at
 // now, oldest first.
 func ActiveFreezes(ctx context.Context, db DBTX, now time.Time) ([]Freeze, error) {

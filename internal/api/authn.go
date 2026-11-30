@@ -151,14 +151,14 @@ func (s *server) deleteSession(r *http.Request, id string) {
 	}
 }
 
-// require lets a request through only when its principal may perform action on
-// the target. target may be nil for actions that have no scope; an error from
-// it is a 404 when it wraps store.ErrNotFound and a 500 otherwise. Without a
-// principal (authenticate did not run) the answer is 401.
 // somewhereActions are scoped actions whose routes are gated on holding the
 // action for any target; the handler then checks the exact target.
 var somewhereActions = map[auth.Action]bool{auth.Freeze: true, auth.LiftFreeze: true}
 
+// require lets a request through only when its principal may perform action on
+// the target. target may be nil for actions that have no scope; an error from
+// it is a 404 when it wraps store.ErrNotFound and a 500 otherwise. Without a
+// principal (authenticate did not run) the answer is 401.
 func (s *server) require(action auth.Action, target func(*http.Request) (auth.Target, error)) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
