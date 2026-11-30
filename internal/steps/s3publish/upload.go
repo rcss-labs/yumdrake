@@ -187,7 +187,7 @@ func (l *leg) deleteAll(ctx context.Context, keys []string, etags map[string]str
 				continue
 			}
 			if aws.ToString(e.Code) == "PreconditionFailed" {
-				return fmt.Errorf("%w: %w", runner.ErrMaybeApplied, &conflictError{key: aws.ToString(e.Key)})
+				return fmt.Errorf("%w: %w", runner.ErrMaybeApplied, &conflictError{key: aws.ToString(e.Key), restoring: l.restoring})
 			}
 			failed = append(failed, e)
 		}

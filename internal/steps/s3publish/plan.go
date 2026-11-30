@@ -62,6 +62,14 @@ type savedPlan struct {
 	// DeleteETags holds, for each key of Deletes, the ETag it had when it was
 	// archived: the delete names it, so an object that changed since is kept.
 	DeleteETags map[string]string `json:"delete_etags,omitempty"`
+	// LeftAlone is set by a restore: the keys it did not touch and why.
+	LeftAlone []skippedKey `json:"left_alone,omitempty"`
+}
+
+// skippedKey is a file a restore leaves as it is.
+type skippedKey struct {
+	Key    string `json:"key"`
+	Reason string `json:"reason"`
 }
 
 // unpack streams the folder entry to disk under dir and describes every file.

@@ -111,6 +111,9 @@ type Result struct {
 	Uploaded  int    `json:"uploaded"`
 	Unchanged int    `json:"unchanged"`
 	Deleted   int    `json:"deleted"`
+	// LeftAlone is set by a restore: the files it did not touch because
+	// something else changed them since.
+	LeftAlone int `json:"left_alone,omitempty"`
 	// Bytes is what was uploaded.
 	Bytes   int64       `json:"bytes"`
 	Archive *ArchiveRef `json:"archive,omitempty"`
@@ -132,6 +135,11 @@ type executor struct{ d Deps }
 
 // New returns the "s3-publish" executor.
 func New(d Deps) runner.Executor {
+	return &executor{d: d.withDefaults()}
+}
+
+// withDefaults fills in what a caller left out.
+func (d Deps) withDefaults() Deps {
 	if d.S3 == nil {
 		options := d.Options
 		d.S3 = func(cfg aws.Config) workspace.S3 {
@@ -151,7 +159,7 @@ func New(d Deps) runner.Executor {
 	if d.Workspace.PartSize <= 0 {
 		d.Workspace.PartSize = 16 << 20
 	}
-	return &executor{d: d}
+	return d
 }
 
 // leg is one execution of the step for one service.
@@ -178,6 +186,8 @@ type leg struct {
 	pending atomic.Int64
 	// cancelNoted keeps the "finishing anyway" line to one.
 	cancelNoted bool
+	// restoring is set for a restore-publish step.
+	restoring bool
 }
 
 // maybeChanged reports whether anything at the destination may have changed.
@@ -216,14 +226,54 @@ func (l *leg) fail(short, detail string) queue.Outcome {
 
 // Execute runs the step for one service.
 func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claimed) queue.Outcome {
-	l := &leg{x: x, env: env, task: task}
+	l := newLeg(x.d, env, task)
+	ctx, cancel, out := l.begin(ctx)
+	if out != nil {
+		return *out
+	}
+	defer cancel()
+	w := x.d.Workspace
+	l.ws = workspace.New(w.Client, w.Bucket, w.Prefix, task.Run.ID, task.Leg.Service, w.Limits, workspace.WithPartSize(w.PartSize))
+	entry, at, err := pin.Verify(ctx, env, l.ws, task.Run, l.step, task.Leg.Service, l.plan.From)
+	if err != nil {
+		return l.workspaceFailed("reading "+l.plan.From, err)
+	}
+	l.at = at
+	if entry.Kind != workspace.Folder {
+		return l.fail(l.plan.From+" is a file, not a folder", "s3-publish publishes a folder of the workspace")
+	}
+	if out := l.connect(ctx); out != nil {
+		return *out
+	}
+	dir, out := l.tempDir()
+	if out != nil {
+		return *out
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	return l.publish(dir)
+}
+
+func newLeg(d Deps, env runner.Env, task queue.Claimed) *leg {
+	l := &leg{x: &executor{d: d}, env: env, task: task}
 	if task.Step != nil {
 		l.step = task.Step.Name
+	}
+	return l
+}
+
+// begin is what a publish and a restore start the same way: it finds the
+// step's plan and destination, learns from the operations whether an earlier
+// attempt changed anything, keeps the time the step first started and checks
+// for a cancel. The returned context carries the step's timeout.
+func (l *leg) begin(ctx context.Context) (context.Context, context.CancelFunc, *queue.Outcome) {
+	x, env, task := l.x, l.env, l.task
+	stop := func(o queue.Outcome) (context.Context, context.CancelFunc, *queue.Outcome) {
+		return ctx, func() {}, &o
 	}
 	var m manifest.Manifest
 	if json.Unmarshal(task.Run.Manifest, &m) != nil {
 		env.Log("error", "The run's manifest could not be read.")
-		return end("failed", "the run's manifest could not be read", "")
+		return stop(end("failed", "the run's manifest could not be read", ""))
 	}
 	found := false
 	for _, service := range m.Services {
@@ -238,15 +288,15 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 	}
 	if !found {
 		env.Log("error", "The run's plan has nothing for this step and service.")
-		return end("failed", "the run's plan has no plan for this step and service", "")
+		return stop(end("failed", "the run's plan has no plan for this step and service", ""))
 	}
 	if l.plan.Unreadable {
 		env.Log("error", "The plan could not read what this step works on.")
-		return end("failed", "the plan could not read what this step works on", "see the plan's failed checks")
+		return stop(end("failed", "the plan could not read what this step works on", "see the plan's failed checks"))
 	}
 	dest, err := spec.ParseS3Location(l.plan.To)
 	if err != nil || !strings.HasSuffix(dest.Key, "/") || dest.Key == "/" {
-		return end("failed", "the plan's destination is not usable", "a publish needs a key prefix ending in /")
+		return stop(end("failed", "the plan's destination is not usable", "a publish needs a key prefix ending in /"))
 	}
 	l.dest = dest
 
@@ -257,7 +307,7 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 	ops, err := env.Ops(ctx)
 	if err != nil {
 		env.Log("error", "The leg's earlier operations could not be read.")
-		return end("unknown", "could not read the leg's earlier operations", resolve.ErrorDetail("reading operations", err))
+		return stop(end("unknown", "could not read the leg's earlier operations", resolve.ErrorDetail("reading operations", err)))
 	}
 	for _, op := range ops {
 		if op.Name == opUpload || op.Name == opPrune {
@@ -270,7 +320,7 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 	resumed, err := env.Resume(&first)
 	if err != nil {
 		env.Log("error", "The checkpoint of an earlier attempt cannot be read.")
-		return l.fail("the checkpoint of an earlier attempt cannot be read", resolve.ErrorDetail("reading the checkpoint", err))
+		return stop(l.fail("the checkpoint of an earlier attempt cannot be read", resolve.ErrorDetail("reading the checkpoint", err)))
 	}
 	now := time.Now
 	if x.d.Now != nil {
@@ -282,52 +332,52 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 		if !resumed {
 			if err := env.Checkpoint(ctx, checkpoint{Started: l.started}); err != nil {
 				env.Log("error", "Progress could not be saved.")
-				return l.fail("could not save progress", resolve.ErrorDetail("saving progress", err))
+				return stop(l.fail("could not save progress", resolve.ErrorDetail("saving progress", err)))
 			}
 		}
 	}
 	remaining := l.started.Add(timeout).Sub(now())
 	if remaining <= 0 {
 		env.Log("error", "The step's timeout has passed since it first started.")
-		return l.fail("the step's timeout of "+timeout.String()+" has passed since it first started", "")
+		return stop(l.fail("the step's timeout of "+timeout.String()+" has passed since it first started", ""))
 	}
 	ctx, cancel := context.WithTimeout(ctx, remaining)
-	defer cancel()
 	l.ctx = ctx
 	if !l.changed.Load() && env.CancelRequested(ctx) {
 		env.Log("warn", "Cancelled before anything was changed.")
-		return end("cancelled", "cancelled before anything was changed", "")
+		cancel()
+		return stop(end("cancelled", "cancelled before anything was changed", ""))
 	}
+	return ctx, cancel, nil
+}
 
-	w := x.d.Workspace
-	l.ws = workspace.New(w.Client, w.Bucket, w.Prefix, task.Run.ID, task.Leg.Service, w.Limits, workspace.WithPartSize(w.PartSize))
-	entry, at, err := pin.Verify(ctx, env, l.ws, task.Run, l.step, task.Leg.Service, l.plan.From)
-	if err != nil {
-		return l.workspaceFailed("reading "+l.plan.From, err)
-	}
-	l.at = at
-	if entry.Kind != workspace.Folder {
-		return l.fail(l.plan.From+" is a file, not a folder", "s3-publish publishes a folder of the workspace")
-	}
-	region := x.d.BucketRegion(ctx, dest.Bucket)
+// connect finds the region of the destination bucket and signs in to the
+// destination account.
+func (l *leg) connect(ctx context.Context) *queue.Outcome {
+	region := l.x.d.BucketRegion(ctx, l.dest.Bucket)
 	if region == "" {
-		env.Log("error", "Could not find the region of bucket "+dest.Bucket+".")
-		return l.fail("could not find the region of bucket "+dest.Bucket, "")
+		l.env.Log("error", "Could not find the region of bucket "+l.dest.Bucket+".")
+		out := l.fail("could not find the region of bucket "+l.dest.Bucket, "")
+		return &out
 	}
-	cfg, err := x.d.AWS(ctx, l.plan.ToAccount, region, sessionPrefix+strconv.FormatInt(task.Run.ID, 10))
+	cfg, err := l.x.d.AWS(ctx, l.plan.ToAccount, region, sessionPrefix+strconv.FormatInt(l.task.Run.ID, 10))
 	if err != nil {
-		env.Log("error", "Could not get credentials for account "+l.plan.ToAccount+".")
-		return l.fail("could not get credentials for account "+l.plan.ToAccount, resolve.ErrorDetail("sign-in", err))
+		l.env.Log("error", "Could not get credentials for account "+l.plan.ToAccount+".")
+		out := l.fail("could not get credentials for account "+l.plan.ToAccount, resolve.ErrorDetail("sign-in", err))
+		return &out
 	}
-	l.api = x.d.S3(cfg)
+	l.api = l.x.d.S3(cfg)
+	return nil
+}
 
-	dir, err := os.MkdirTemp(x.d.TempDir, "yumdrake-publish-")
+func (l *leg) tempDir() (string, *queue.Outcome) {
+	dir, err := os.MkdirTemp(l.x.d.TempDir, "yumdrake-publish-")
 	if err != nil {
-		env.Log("error", "The runner could not make a temporary directory.")
-		return l.fail("the runner could not make a temporary directory", resolve.ErrorDetail("making a directory", err))
+		l.env.Log("error", "The runner could not make a temporary directory.")
+		out := l.fail("the runner could not make a temporary directory", resolve.ErrorDetail("making a directory", err))
+		return "", &out
 	}
-	defer func() { _ = os.RemoveAll(dir) }()
-	return l.publish(dir)
+	return dir, nil
 }
 
 func (l *leg) workspaceFailed(what string, err error) queue.Outcome {
@@ -508,9 +558,14 @@ func (l *leg) change(name string, intent any, call func(ctx context.Context, ret
 type conflictError struct {
 	key string
 	err error
+	// restoring words the message for a restore step.
+	restoring bool
 }
 
 func (e *conflictError) Error() string {
+	if e.restoring {
+		return "the site changed while it was being restored: " + e.key
+	}
 	return "the site changed while it was being published: " + e.key
 }
 func (e *conflictError) Unwrap() error { return e.err }

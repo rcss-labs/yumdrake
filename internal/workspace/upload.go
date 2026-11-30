@@ -41,6 +41,11 @@ func UploadWithType(ctx context.Context, client S3, bucket, key, contentType str
 type Headers struct {
 	ContentType  string
 	CacheControl string
+	// The rest are set only when an object is put back as it was: the other
+	// headers, the user metadata and the website redirect it had.
+	ContentEncoding, ContentDisposition, ContentLanguage string
+	Metadata                                             map[string]string
+	WebsiteRedirectLocation                              string
 	// IfMatch makes the write succeed only when the stored object has this ETag;
 	// IfNoneMatch ("*") only when there is none. S3 answers 412 otherwise. Both
 	// go on the PutObject, or on the CompleteMultipartUpload of a large object.
@@ -75,6 +80,9 @@ func UploadWithHeaders(ctx context.Context, client S3, bucket, key string, heade
 		_, putErr := client.PutObject(ctx, &s3.PutObjectInput{
 			Bucket: aws.String(bucket), Key: aws.String(key), Body: bytes.NewReader(first[:n]), ContentLength: aws.Int64(int64(n)),
 			ContentType: typeHeader, CacheControl: cacheHeader, IfMatch: ifMatch, IfNoneMatch: ifNoneMatch,
+			ContentEncoding: optional(headers.ContentEncoding), ContentDisposition: optional(headers.ContentDisposition),
+			ContentLanguage: optional(headers.ContentLanguage), Metadata: headers.Metadata,
+			WebsiteRedirectLocation: optional(headers.WebsiteRedirectLocation),
 		})
 		if putErr != nil {
 			return 0, fmt.Errorf("workspace: put %s: %w", key, putErr)
@@ -84,7 +92,12 @@ func UploadWithHeaders(ctx context.Context, client S3, bucket, key string, heade
 		return 0, fmt.Errorf("workspace: read the data for %s: %w", key, err)
 	}
 
-	created, err := client.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{Bucket: aws.String(bucket), Key: aws.String(key), ContentType: typeHeader, CacheControl: cacheHeader})
+	created, err := client.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{
+		Bucket: aws.String(bucket), Key: aws.String(key), ContentType: typeHeader, CacheControl: cacheHeader,
+		ContentEncoding: optional(headers.ContentEncoding), ContentDisposition: optional(headers.ContentDisposition),
+		ContentLanguage: optional(headers.ContentLanguage), Metadata: headers.Metadata,
+		WebsiteRedirectLocation: optional(headers.WebsiteRedirectLocation),
+	})
 	if err != nil {
 		return 0, fmt.Errorf("workspace: start the upload of %s: %w", key, err)
 	}
@@ -141,6 +154,13 @@ func UploadWithHeaders(ctx context.Context, client S3, bucket, key string, heade
 		return 0, fmt.Errorf("workspace: finish the upload of %s: %w", key, err)
 	}
 	return total, nil
+}
+
+func optional(value string) *string {
+	if value == "" {
+		return nil
+	}
+	return aws.String(value)
 }
 
 // sourceReader remembers an error of the source other than a clean io.EOF, so

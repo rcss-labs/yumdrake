@@ -41,6 +41,8 @@ type recordingStore struct {
 	artifacts.FileStore
 	w          *world
 	failPutErr error
+	// getFileErr is what GetFile answers instead of the stored file.
+	getFileErr error
 	// afterPlan runs once the plan has been stored, that is just before the first change.
 	afterPlan func()
 }
@@ -53,6 +55,16 @@ func (s *recordingStore) PutFile(ctx context.Context, runID int64, service, kind
 		return "", "", 0, s.failPutErr
 	}
 	return s.FileStore.PutFile(ctx, runID, service, kind, name, previous, path)
+}
+
+func (s *recordingStore) GetFile(ctx context.Context, key, wantSHA256, dest string) error {
+	if err := s.w.record("artifacts", "GetFile", key); err != nil {
+		return err
+	}
+	if s.getFileErr != nil {
+		return s.getFileErr
+	}
+	return s.FileStore.GetFile(ctx, key, wantSHA256, dest)
 }
 
 func (s *recordingStore) Put(ctx context.Context, runID int64, service, kind, name string, previous bool, data []byte) (string, string, error) {

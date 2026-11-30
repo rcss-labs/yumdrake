@@ -57,6 +57,7 @@ type pendingUpload struct {
 	account, key         string
 	contentType, control string
 	parts                map[int32][]byte
+	headers              object // the other headers the upload was created with
 }
 
 func newWorld() *world {
@@ -198,7 +199,9 @@ func (a acct) PutObject(ctx context.Context, in *s3.PutObjectInput, _ ...func(*s
 	if err := a.w.condition(a.account, target, aws.ToString(in.IfMatch), aws.ToString(in.IfNoneMatch)); err != nil {
 		return nil, err
 	}
-	a.w.putObject(a.account, target, object{data: data, etag: etagOf(data), contentType: aws.ToString(in.ContentType), cacheControl: aws.ToString(in.CacheControl)})
+	a.w.putObject(a.account, target, object{data: data, etag: etagOf(data), contentType: aws.ToString(in.ContentType), cacheControl: aws.ToString(in.CacheControl),
+		contentEncoding: aws.ToString(in.ContentEncoding), language: aws.ToString(in.ContentLanguage), contentDisposition: aws.ToString(in.ContentDisposition),
+		metadata: in.Metadata, redirect: aws.ToString(in.WebsiteRedirectLocation)})
 	for fragment, hook := range a.w.afterPut {
 		if strings.Contains(target, fragment) {
 			if err := hook(ctx); err != nil {
@@ -301,7 +304,9 @@ func (a acct) CreateMultipartUpload(_ context.Context, in *s3.CreateMultipartUpl
 	a.w.mu.Lock()
 	defer a.w.mu.Unlock()
 	id := fmt.Sprintf("up-%d", len(a.w.uploads)+1)
-	a.w.uploads[id] = &pendingUpload{account: a.account, key: target, contentType: aws.ToString(in.ContentType), control: aws.ToString(in.CacheControl), parts: map[int32][]byte{}}
+	a.w.uploads[id] = &pendingUpload{account: a.account, key: target, contentType: aws.ToString(in.ContentType), control: aws.ToString(in.CacheControl), parts: map[int32][]byte{},
+		headers: object{contentEncoding: aws.ToString(in.ContentEncoding), language: aws.ToString(in.ContentLanguage), contentDisposition: aws.ToString(in.ContentDisposition),
+			metadata: in.Metadata, redirect: aws.ToString(in.WebsiteRedirectLocation)}}
 	return &s3.CreateMultipartUploadOutput{UploadId: aws.String(id)}, nil
 }
 
@@ -331,7 +336,9 @@ func (a acct) CompleteMultipartUpload(_ context.Context, in *s3.CompleteMultipar
 	}
 	delete(a.w.uploads, aws.ToString(in.UploadId))
 	a.w.mu.Unlock()
-	a.w.putObject(up.account, up.key, object{data: all, etag: `"multipart-3"`, contentType: up.contentType, cacheControl: up.control})
+	stored := up.headers
+	stored.data, stored.etag, stored.contentType, stored.cacheControl = all, `"multipart-3"`, up.contentType, up.control
+	a.w.putObject(up.account, up.key, stored)
 	_ = a.w.record(up.account, "CompleteMultipartUpload", up.key)
 	return &s3.CompleteMultipartUploadOutput{}, nil
 }

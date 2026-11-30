@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"sort"
 	"strings"
 	"sync"
@@ -1032,9 +1033,16 @@ func (s *serviceRun) getObject(ctx context.Context, ref awsx.S3Ref, label, accou
 	return data, versionID, true, nil
 }
 
+// IsMissing reports whether err says an object or stored copy is not there
+// (an S3 "no such key", or a missing file of the directory store).
+func IsMissing(err error) bool { return isMissing(err) }
+
 func isMissing(err error) bool {
 	if err == nil {
 		return false
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return true
 	}
 	var noKey *s3types.NoSuchKey
 	var notFound *s3types.NotFound
