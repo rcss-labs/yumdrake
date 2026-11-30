@@ -44,3 +44,24 @@ test('the deployer picks a version, runs it, reads the plan and it succeeds', as
   await expect(page.getByRole('heading', { name: /^Run #\d+/ }).getByText('Succeeded', { exact: true })).toBeVisible({ timeout: 240_000 })
   expect(problems, 'the browser reported errors').toEqual([])
 })
+
+test('the viewer opens the how-to guide and jumps to a step from the on-page navigation', async ({ page }) => {
+  expect(baseURL, 'YUMDRAKE_DEMO_URL must be the address of the running demo').not.toBe('')
+  const problems: string[] = []
+  page.on('pageerror', (error) => problems.push(`page error: ${error.message}`))
+
+  await page.goto(`${baseURL}/sign-in`)
+  await page.getByLabel('Email').fill('viewer@demo.yumdrake.test')
+  await page.getByLabel('Password').fill('demo-viewer-password') // public: it is printed in the README
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page).not.toHaveURL(/sign-in/)
+
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'How-To use Yumdrake' }).click()
+  await expect(page.getByRole('heading', { name: 'How-To use Yumdrake', level: 1 })).toBeVisible()
+
+  const step = page.getByRole('heading', { name: 'Step 3: a job file' })
+  await expect(step).not.toBeInViewport()
+  await page.getByRole('navigation', { name: 'On this page' }).getByRole('link', { name: 'Step 3: a job file' }).click()
+  await expect(step).toBeInViewport()
+  expect(problems, 'the browser reported errors').toEqual([])
+})
