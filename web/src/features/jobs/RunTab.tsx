@@ -246,7 +246,7 @@ function RunForm({ job, groups, environment, environments, onEnvironment }: RunF
 
       <Card className="run-card run-summary">
         <h2>{`Plan for ${environment.name}`}</h2>
-        <FreezeBanner environment={environment.name} label={environment.label} />
+        <FreezeBanner environment={environment.name} job={job.job_id} />
         {total === 0 ? (
           <p className="job-sub">Nothing is selected yet</p>
         ) : (

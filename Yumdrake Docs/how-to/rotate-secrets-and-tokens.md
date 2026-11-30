@@ -23,6 +23,8 @@ Tokens look like `ymd_...`. They are shown once, stored only as a SHA-256 hash, 
 2. Revoke the old one on the **CLI** page, or run `yumdrake logout` on the machine that holds it. `logout` revokes that machine's token on the server and removes it from the config file.
 3. Creating and revoking tokens needs a browser session: a token cannot renew itself. A token can only revoke itself.
 
+To revoke someone else's token (a leaked token, a colleague who left), an administrator with `manage_access` opens **Admin, CLI tokens**. It lists every token that is not revoked with its owner, when it was last used and when it expires; search by owner or token name and press **Revoke**. The token stops working at once and the audit log records `token.revoke` with the owner. A token cannot do this: it needs a browser session.
+
 A person's tokens are revoked at once when the person is **disabled**; enabling them again does not bring the tokens back. A token of a SAML user also stops working when their last SSO sign-in is older than `YUMDRAKE_TOKEN_SSO_MAX_AGE` (168 hours by default); they run `yumdrake login` again.
 
 ## Service account tokens

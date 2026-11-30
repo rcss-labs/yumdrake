@@ -18,6 +18,7 @@ import { LABEL_MESSAGE, LABEL_PATTERN } from '../features/admin/labels'
 import type {
   Action,
   AdminGroup,
+  AdminToken,
   AdminUser,
   ApiLogLine,
   Approval,
@@ -39,7 +40,6 @@ import type {
   Overview,
   QueueView,
   RunningCell,
-  RunningMatrix,
   ServicePage,
   SystemHealth,
   Problem,
@@ -254,12 +254,29 @@ const view = { action: 'view' } as const
 const manageJobs = (target?: (ctx: Context) => Target): Guard => ({ action: 'manage_jobs', target })
 const manageConnections: Guard = { action: 'manage_connections' }
 const manageAccess: Guard = { action: 'manage_access' }
+/** The label of an inventory environment; '' for one that is not in the inventory. */
+const labelOfEnvironment = (environment: string): string =>
+  state.inventory.environments.find((candidate) => candidate.name === environment)?.label ?? ''
+const freezeGuard: Guard = {
+  action: 'freeze',
+  target: ({ body }) => {
+    const environment = text(fields(body).environment).trim()
+    return { label: labelOfEnvironment(environment), environment }
+  },
+}
+const liftFreezeGuard: Guard = {
+  action: 'lift_freeze',
+  target: ({ params }) => {
+    const environment = state.freezes.find((candidate) => String(candidate.id) === params.id)?.environment ?? ''
+    return { label: labelOfEnvironment(environment), environment }
+  },
+}
 
 // ---- Derived views ----------------------------------------------------------------------
 
-function jobCounts(job: StoredJob): Pick<JobSummary, 'services' | 'approval_labels'> {
+function jobCounts(job: StoredJob): Pick<JobSummary, 'services' | 'approval_labels' | 'labels'> {
   const services = new Set((job.definition?.groups ?? []).flatMap((group) => group.services ?? []))
-  return { services: services.size, approval_labels: job.definition?.approval?.labels ?? [] }
+  return { services: services.size, approval_labels: job.definition?.approval?.labels ?? [], labels: job.definition?.labels ?? [] }
 }
 
 function jobSummary(job: StoredJob): JobSummary {
@@ -720,20 +737,6 @@ export const absentCell: RunningCell = {
   behind: false,
   error: '',
   read_at: '',
-}
-
-/** The default answer of GET /api/v1/versions/running: two environments of different labels. */
-export function runningFixture(): RunningMatrix {
-  return {
-    environments: [
-      { name: 'hetzner-01', label: 'dev', aws_account: '111111111111', config_fallback: true },
-      { name: 'prod-01', label: 'prod', aws_account: '333333333333', config_fallback: false },
-    ],
-    rows: [
-      { service: 'backend-api', cells: [runningCell('1.4.2'), runningCell('1.4.2')] },
-      { service: 'billing', cells: [runningCell('2.0.1'), absentCell] },
-    ],
-  }
 }
 
 /** The default answer of GET /api/v1/queue: two runners, one run running, one waiting on it, one lock. */
@@ -1328,6 +1331,9 @@ export const handlers: HttpHandler[] = [
     if (text(request.label) !== '' && !LABEL_PATTERN.test(text(request.label))) {
       return invalid(`label "${text(request.label)}" is invalid: ${LABEL_MESSAGE}`)
     }
+    if ((action === 'freeze' || action === 'lift_freeze') && whole(request.folder_id) !== 0) {
+      return invalid(`${action} cannot be limited to a folder`)
+    }
     const grant = {
       id: takeId('grant'),
       group_id: groupId,
@@ -1397,6 +1403,40 @@ export const handlers: HttpHandler[] = [
         ? 'The metadata is valid and has a signing certificate and a sign-on endpoint'
         : 'The metadata could not be read',
     })
+  }),
+
+  // Every user's tokens, for administrators
+  route('GET', '/api/v1/admin/tokens', manageAccess, () => {
+    const owners = new Map(state.users.map((user) => [user.id, user]))
+    const isAdminOwner = (user: AdminUser) => user.groups.some((ref) => state.groups.find((group) => group.id === ref.id)?.admin)
+    const tokens: AdminToken[] = []
+    for (const [ownerId, owned] of Object.entries(state.tokens)) {
+      const owner = owners.get(Number(ownerId))
+      if (!owner) {
+        continue
+      }
+      for (const token of owned) {
+        const expired = token.expires_at !== null && Date.parse(token.expires_at) <= Date.parse(now())
+        tokens.push({ ...token, expired, owner: { id: owner.id, name: owner.name, email: owner.email, source: owner.source, admin: isAdminOwner(owner) } })
+      }
+    }
+    return json({ tokens: tokens.sort((a, b) => b.id - a.id) })
+  }),
+
+  route('DELETE', '/api/v1/admin/tokens/:id', manageAccess, ({ me, params }) => {
+    for (const [ownerId, owned] of Object.entries(state.tokens)) {
+      if (owned.some((token) => String(token.id) === params.id)) {
+        const owner = state.users.find((user) => user.id === Number(ownerId))
+        const ownerIsAdmin = owner?.groups.some((ref) => state.groups.find((group) => group.id === ref.id)?.admin)
+        if (ownerIsAdmin && !me?.admin) {
+          return errorResponse(403, 'forbidden', 'only an administrator may change administrator access')
+        }
+        state.tokens[Number(ownerId)] = owned.filter((token) => String(token.id) !== params.id)
+        recordAudit('token.revoke', 'token', params.id, { owner_id: Number(ownerId), by_admin: true })
+        return noContent()
+      }
+    }
+    return notFound('token')
   }),
 
   // The caller's own tokens
@@ -1852,22 +1892,20 @@ export const handlers: HttpHandler[] = [
     return json({ active, ended })
   }),
 
-  route('POST', '/api/v1/admin/freezes', manageAccess, ({ me, body }) => {
+  route('POST', '/api/v1/admin/freezes', freezeGuard, ({ me, body }) => {
     const request = fields(body)
-    const label = text(request.label).trim()
     const environment = text(request.environment).trim()
+    const jobs = Array.isArray(request.jobs) ? request.jobs.map((job) => text(job).trim()) : []
     const reason = text(request.reason).trim()
     if (reason === '') {
       return invalid('reason is required')
     }
-    if ((label === '') === (environment === '')) {
-      return invalid('give a label or an environment, not both and not neither')
-    }
-    if (label !== '' && !LABEL_PATTERN.test(label)) {
-      return invalid(`label "${label}" is invalid: ${LABEL_MESSAGE}`)
-    }
-    if (environment !== '' && !state.inventory.environments.some((candidate) => candidate.name === environment)) {
+    if (!state.inventory.environments.some((candidate) => candidate.name === environment)) {
       return invalid(`environment "${environment}" is not in the inventory`)
+    }
+    const unknownJob = jobs.find((job) => !state.jobs.some((candidate) => candidate.job_id === job))
+    if (unknownJob !== undefined) {
+      return invalid(`job "${unknownJob}" is not registered`)
     }
     const expires = Date.parse(text(request.expires_at))
     if (Number.isNaN(expires) || expires <= Date.parse(now())) {
@@ -1878,8 +1916,8 @@ export const handlers: HttpHandler[] = [
     }
     const freeze: Freeze = {
       id: takeId('freeze'),
-      label,
       environment,
+      jobs: [...new Set(jobs)],
       reason,
       created_by_name: me?.name ?? '',
       created_at: now(),
@@ -1888,11 +1926,11 @@ export const handlers: HttpHandler[] = [
       ended_by_name: '',
     }
     state.freezes.push(freeze)
-    recordAudit('freeze.create', 'freeze', freeze.id, { label, environment, reason })
+    recordAudit('freeze.create', 'freeze', freeze.id, { environment, jobs, reason })
     return json(freeze, 201)
   }),
 
-  route('DELETE', '/api/v1/admin/freezes/:id', manageAccess, ({ me, params }) => {
+  route('DELETE', '/api/v1/admin/freezes/:id', liftFreezeGuard, ({ me, params }) => {
     const freeze = state.freezes.find((candidate) => String(candidate.id) === params.id)
     if (!freeze) {
       return notFound('freeze')
@@ -1931,14 +1969,7 @@ export const handlers: HttpHandler[] = [
     return json(channel.includes('missing') ? { ok: false, code: 'channel_not_found' } : { ok: true, code: '' })
   }),
 
-  // ---- Running versions and the service page (Plan 9) ----
-  route('GET', '/api/v1/versions/running', view, ({ url, me }) => {
-    if (url.searchParams.get('refresh') === '1' && me && !can(me, 'manage_connections')) {
-      return errorResponse(403, 'forbidden', 'You do not have permission to do this')
-    }
-    return json(runningFixture())
-  }),
-
+  // ---- The service page (Plan 9) ----
   route('GET', '/api/v1/services/:name', view, ({ params }) => {
     const service = state.services.find((candidate) => candidate.name === params.name)
     return service ? json(servicePageFixture(service)) : notFound('service')

@@ -3,15 +3,15 @@ import { errorMessage } from '../../api/client'
 import { useCan } from '../../api/hooks'
 import type { Inventory } from '../../api/types'
 import { Button, EmptyState, ErrorState, Facts, Loading, Note, PageHeader, ProblemList, Tabs } from '../../ui'
-import { EnvironmentsTab } from './EnvironmentsTab'
+import { AccountsTab } from './AccountsTab'
 import { ServicesTab } from './ServicesTab'
 import { useInventory, useSyncInventory } from './queries'
 import './inventory.css'
 
-type TabId = 'environments' | 'services'
+type TabId = 'accounts' | 'services'
 
 const tabs = [
-  { id: 'environments', label: 'Environments' },
+  { id: 'accounts', label: 'Accounts' },
   { id: 'services', label: 'Services' },
 ]
 
@@ -51,7 +51,7 @@ export function InventoryPage() {
   const [params, setParams] = useSearchParams()
   const inventory = useInventory()
   const sync = useSyncInventory()
-  const active: TabId = params.get('tab') === 'services' ? 'services' : 'environments'
+  const active: TabId = params.get('tab') === 'services' ? 'services' : 'accounts'
 
   function selectTab(id: string) {
     const next = new URLSearchParams(params)
@@ -59,7 +59,7 @@ export function InventoryPage() {
     setParams(next)
   }
 
-  const actions = canManage ? (
+  const syncControl = canManage ? (
     <div className="inv-sync">
       {sync.isError && <span className="inv-sync-error">{errorMessage(sync.error)}</span>}
       <Button loading={sync.isPending} onClick={() => sync.mutate()}>
@@ -68,13 +68,30 @@ export function InventoryPage() {
     </div>
   ) : undefined
 
-  const header = (
+  const buildHeader = (facts?: Inventory) => (
     <PageHeader
       title="Inventory"
-      lead="Defined in YAML in git, read-only here. Environments and services come from the active commit."
-      actions={actions}
+      lead="Defined in YAML in git, read-only here. AWS accounts, their environments and services come from the active commit."
+      actions={
+        facts || syncControl ? (
+          <div className="inv-header-side">
+            {facts && (
+              <Facts
+                className="inv-facts"
+                items={[
+                  { label: 'Active commit', value: <Commit commit={facts.commit} /> },
+                  { label: 'Activated', value: formatTime(facts.activated_at) },
+                  { label: 'Last checked', value: formatTime(facts.checked_at) },
+                ]}
+              />
+            )}
+            {syncControl}
+          </div>
+        ) : undefined
+      }
     />
   )
+  const header = buildHeader()
 
   if (inventory.isPending) {
     return (
@@ -132,19 +149,11 @@ export function InventoryPage() {
 
   return (
     <>
-      {header}
-      <Facts
-        className="inv-facts"
-        items={[
-          { label: 'Active commit', value: <Commit commit={data.commit} /> },
-          { label: 'Activated', value: formatTime(data.activated_at) },
-          { label: 'Last checked', value: formatTime(data.checked_at) },
-        ]}
-      />
+      {buildHeader(data)}
       {notes}
       <Tabs label="Inventory sections" tabs={tabs} active={active} onChange={selectTab} panelId={panelId} />
       <div role="tabpanel" id={panelId(active)} className="inv-panel">
-        {active === 'environments' ? <EnvironmentsTab inventory={data} /> : <ServicesTab inventory={data} />}
+        {active === 'accounts' ? <AccountsTab inventory={data} /> : <ServicesTab inventory={data} />}
       </div>
     </>
   )

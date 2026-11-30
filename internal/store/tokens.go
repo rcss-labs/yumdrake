@@ -107,3 +107,46 @@ func RevokeAllTokens(ctx context.Context, db DBTX, userID int64, at time.Time) (
 	}
 	return tag.RowsAffected(), nil
 }
+
+// TokenWithOwner is an active token with the account it belongs to.
+type TokenWithOwner struct {
+	Token
+	OwnerName   string
+	OwnerEmail  string
+	OwnerSource string
+}
+
+// ListActiveTokensWithOwners returns every token that is not revoked (expired
+// ones included, so an administrator can still clear them), newest first.
+func ListActiveTokensWithOwners(ctx context.Context, db DBTX) ([]TokenWithOwner, error) {
+	rows, err := db.Query(ctx, `SELECT t.id, t.user_id, t.name, t.created_at, t.last_used_at, t.expires_at, t.revoked_at,
+		u.name, u.email, u.source
+		FROM api_tokens t JOIN users u ON u.id = t.user_id
+		WHERE t.revoked_at IS NULL ORDER BY t.id DESC`)
+	if err != nil {
+		return nil, fmt.Errorf("list active tokens: %w", err)
+	}
+	defer rows.Close()
+	var out []TokenWithOwner
+	for rows.Next() {
+		var t TokenWithOwner
+		if err := rows.Scan(&t.ID, &t.UserID, &t.Name, &t.CreatedAt, &t.LastUsedAt, &t.ExpiresAt, &t.RevokedAt,
+			&t.OwnerName, &t.OwnerEmail, &t.OwnerSource); err != nil {
+			return nil, fmt.Errorf("scan token: %w", err)
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// RevokeTokenByID revokes any user's token that is not revoked yet and returns
+// its owner. ErrNotFound for an unknown or already revoked token.
+func RevokeTokenByID(ctx context.Context, db DBTX, id int64, at time.Time) (ownerID int64, err error) {
+	err = db.QueryRow(ctx,
+		"UPDATE api_tokens SET revoked_at = $2 WHERE id = $1 AND revoked_at IS NULL RETURNING user_id",
+		id, dbTime(at)).Scan(&ownerID)
+	if err != nil {
+		return 0, fmt.Errorf("revoke token by id: %w", mapError(err))
+	}
+	return ownerID, nil
+}

@@ -98,6 +98,12 @@ type listRoute struct {
 // notAListResponse names the GET routes that answer a single object with no
 // list inside; every other GET route must be in the table below, so a new one
 // cannot be forgotten.
+// sessionOnlyListRoutes answer lists but refuse the bearer token this table uses;
+// each is checked for a non-null array with a session in its own test.
+var sessionOnlyListRoutes = map[string]bool{
+	"GET /api/v1/admin/tokens": true, // TestAdminListsEveryActiveToken
+}
+
 var notAListResponse = map[string]bool{
 	"GET /api/v1/admin/idp-mappings/{idpGroup}": true,
 	// The device request lookup holds two strings and a number: no slice fields.
@@ -197,8 +203,8 @@ func TestNoRouteReturnsNullForAList(t *testing.T) {
 	listed["GET /api/v1/jobs/{id}/versions"] = true
 	listed["GET /api/v1/versions/running"] = true // 409 on an empty database; checked populated below
 	for _, route := range (&server{}).routes() {
-		if strings.HasPrefix(route.pattern, "GET ") && !listed[route.pattern] && !notAListResponse[route.pattern] {
-			t.Errorf("%s is neither in the list-shape table nor in notAListResponse", route.pattern)
+		if strings.HasPrefix(route.pattern, "GET ") && !listed[route.pattern] && !notAListResponse[route.pattern] && !sessionOnlyListRoutes[route.pattern] {
+			t.Errorf("%s is in none of the list-shape table, notAListResponse and sessionOnlyListRoutes", route.pattern)
 		}
 	}
 

@@ -115,23 +115,42 @@ test('a person signs in, reads jobs and inventory, manages access and signs out'
   await expect(yaml).toContainText('use: ecs-deploy')
   await shot(page, testInfo.outputDir, '03-job-definition')
 
-  // Inventory: five environments, then a service's blocks.
+  // Inventory: five environments grouped under their AWS accounts, then a service's blocks.
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Inventory' }).click()
   await expect(page.getByRole('heading', { name: 'Inventory', level: 1 })).toBeVisible()
-  const environments = page.getByRole('table', { name: 'Environments' })
-  await expect(environments.getByRole('row')).toHaveCount(6) // header and five environments
-  for (const name of ['hetzner-01', 'dev-02', 'dev-03', 'preprod-01', 'prod-01']) {
-    await expect(environments.getByRole('cell', { name, exact: true })).toBeVisible()
+  // The Accounts tab is the default: one table, a group row per AWS account followed by its environments.
+  // Only 111111111111 is connected (as web-e2e-dev); the other accounts of the fixture are not.
+  const accountsInFixture = [
+    { heading: '111111111111 · web-e2e-dev · 1 environment', environments: ['hetzner-01'] },
+    { heading: '222222222222 · Not connected · 2 environments', environments: ['dev-02', 'dev-03'] },
+    { heading: '333333333333 · Not connected · 2 environments', environments: ['preprod-01', 'prod-01'] },
+  ]
+  const environmentsTable = page.getByRole('table', { name: 'Environments by account', exact: true })
+  const tableRows = environmentsTable.getByRole('row')
+  // header row + one group row and one row per environment for each account
+  await expect(tableRows).toHaveCount(1 + accountsInFixture.reduce((sum, account) => sum + 1 + account.environments.length, 0))
+  const expectedRows = accountsInFixture.flatMap((account) => [account.heading, ...account.environments])
+  for (const [index, expected] of expectedRows.entries()) {
+    // Row 0 is the header; a group row is one cell, an environment row starts with its name.
+    const row = tableRows.nth(index + 1)
+    if (expected.includes(' · ')) await expect(row.getByRole('cell')).toHaveText(expected)
+    else await expect(row.getByRole('cell').first()).toHaveText(expected)
   }
   await shot(page, testInfo.outputDir, '04-inventory-environments')
 
   await page.getByRole('tab', { name: 'Services' }).click()
-  const services = page.getByRole('list', { name: 'Services' })
-  await expect(services.getByRole('listitem')).toHaveCount(2)
-  await services.getByRole('button', { name: /backend-api/ }).click()
-  await expect(page.getByRole('heading', { name: 'backend-api', level: 2 })).toBeVisible()
-  await expect(page.getByRole('region', { name: 'hetzner-01' })).toBeVisible()
-  await expect(page.getByRole('region', { name: 'prod-01' })).toBeVisible()
+  const services = page.getByRole('table', { name: 'Services by account' })
+  await expect(services).toBeVisible()
+  // A service appears once per account; it opens to its environments, and an environment opens to its block.
+  const toggle = services.getByRole('button', { name: 'backend-api' }).first()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  const environmentToggle = services.getByRole('button', { name: 'hetzner-01' })
+  await expect(environmentToggle).toHaveAttribute('aria-expanded', 'false')
+  await environmentToggle.click()
+  await expect(environmentToggle).toHaveAttribute('aria-expanded', 'true')
+  await expect(page.getByRole('region', { name: 'services/backend-api.yaml · hetzner-01' })).toBeVisible()
   await shot(page, testInfo.outputDir, '05-inventory-services')
 
   // Admin users: the administrator made by create-admin is listed.

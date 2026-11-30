@@ -56,7 +56,7 @@ type seedConfig struct {
 	BinaryImages bool
 }
 
-// demoEnvironments are the environments of platform/environments.yaml and where the local AWS holds them.
+// demoEnvironments are the environments of platform/accounts.yaml and where the local AWS holds them.
 var demoEnvironments = []awstest.EnvironmentSpec{
 	{Name: "dev", Label: "dev", Account: "111111111111"},
 	{Name: "qa", Label: "preprod", Account: "111111111111"},
@@ -87,7 +87,7 @@ var demoPeople = []demoUser{
 
 type demoGrant struct{ group, action, environment string }
 
-// The deployer may run, cancel and restore in dev and qa, approve in prod (so the admin's prod runs have a second
+// The deployer may run, cancel, restore and freeze (and lift freezes) in dev and qa, approve in prod (so the admin's prod runs have a second
 // person), and read logs everywhere; the viewer only reads.
 var demoGrants = []demoGrant{
 	{deployersGroup, "run", "dev"},
@@ -96,6 +96,10 @@ var demoGrants = []demoGrant{
 	{deployersGroup, "cancel", "qa"},
 	{deployersGroup, "restore", "dev"},
 	{deployersGroup, "restore", "qa"},
+	{deployersGroup, "freeze", "dev"},
+	{deployersGroup, "freeze", "qa"},
+	{deployersGroup, "lift_freeze", "dev"},
+	{deployersGroup, "lift_freeze", "qa"},
 	{deployersGroup, "approve", "prod"},
 	{deployersGroup, "view_logs", ""},
 	{viewersGroup, "view_logs", ""},

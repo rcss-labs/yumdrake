@@ -393,6 +393,62 @@ func TestTokenLifecycle(t *testing.T) {
 	}
 }
 
+func TestListActiveTokensWithOwnersAndRevokeByID(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := newPool(t)
+	svc, _ := CreateLocalUser(ctx, pool, "tokens-svc@example.com", "svc", "service", "")
+	person, _ := CreateLocalUser(ctx, pool, "tokens-person@example.com", "person", "local", "h")
+	expires := nanosecondNow().Add(24 * time.Hour)
+	first, err := CreateToken(ctx, pool, svc.ID, "ci", []byte{21, 1}, expires)
+	if err != nil {
+		t.Fatalf("CreateToken: %v", err)
+	}
+	second, _ := CreateToken(ctx, pool, person.ID, "laptop", []byte{21, 2}, time.Time{})
+	gone, _ := CreateToken(ctx, pool, person.ID, "old", []byte{21, 3}, expires)
+	if err := RevokeToken(ctx, pool, gone.ID, person.ID, nanosecondNow()); err != nil {
+		t.Fatalf("RevokeToken: %v", err)
+	}
+
+	listed, err := ListActiveTokensWithOwners(ctx, pool)
+	if err != nil {
+		t.Fatalf("ListActiveTokensWithOwners: %v", err)
+	}
+	var ours []TokenWithOwner
+	for _, entry := range listed {
+		if entry.UserID == svc.ID || entry.UserID == person.ID {
+			ours = append(ours, entry)
+		}
+		if entry.ID == gone.ID {
+			t.Fatalf("a revoked token is listed")
+		}
+	}
+	if len(ours) != 2 || ours[0].ID != second.ID || ours[1].ID != first.ID {
+		t.Fatalf("listed = %+v, want the newest token first and the revoked one left out", ours)
+	}
+	if ours[0].OwnerName != "person" || ours[0].OwnerEmail != "tokens-person@example.com" || ours[0].OwnerSource != "local" ||
+		ours[1].OwnerSource != "service" || ours[0].ExpiresAt != nil || ours[1].ExpiresAt == nil {
+		t.Fatalf("owners or expiry wrong: %+v", ours)
+	}
+
+	if _, err := RevokeTokenByID(ctx, pool, 999999999, time.Now()); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown id = %v, want ErrNotFound", err)
+	}
+	if _, err := RevokeTokenByID(ctx, pool, gone.ID, time.Now()); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("already revoked = %v, want ErrNotFound", err)
+	}
+	owner, err := RevokeTokenByID(ctx, pool, first.ID, nanosecondNow())
+	if err != nil || owner != svc.ID {
+		t.Fatalf("RevokeTokenByID = %d, %v; want the owner %d", owner, err, svc.ID)
+	}
+	if _, err := RevokeTokenByID(ctx, pool, first.ID, time.Now()); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("second revoke = %v, want ErrNotFound", err)
+	}
+	if again, _ := TokenByHash(ctx, pool, []byte{21, 1}); again.RevokedAt == nil {
+		t.Fatal("the token is not revoked")
+	}
+}
+
 func TestAuditIsNewestFirstWithKeysetPaging(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

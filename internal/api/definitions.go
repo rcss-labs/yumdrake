@@ -30,7 +30,20 @@ type inventoryResponse struct {
 	SyncErrorAt  *time.Time           `json:"sync_error_at"`
 	Rejected     *rejected            `json:"rejected"`
 	Environments []environmentSummary `json:"environments"`
-	Services     []serviceSummary     `json:"services"`
+	// Accounts groups Environments by AWS account, in order of first appearance.
+	Accounts []accountSummary `json:"accounts"`
+	Services []serviceSummary `json:"services"`
+	// Source is the text of accounts.yaml at the active commit; empty when
+	// there is no active inventory or the snapshot holds no text for it.
+	Source string `json:"source"`
+}
+
+// accountSummary is an AWS account of the active inventory. Name is the name
+// it is connected under in Admin, null when it is not connected.
+type accountSummary struct {
+	AWSAccount   string   `json:"aws_account"`
+	Name         *string  `json:"name"`
+	Environments []string `json:"environments"`
 }
 
 // rejected is a newer commit that failed validation; the active one stays.
@@ -47,9 +60,17 @@ type environmentSummary struct {
 	ConfigFallback bool `json:"config_fallback"`
 }
 
+// serviceSummary is a service of the inventory with everything the inventory
+// page shows about it, so the page needs no request per service.
 type serviceSummary struct {
 	Name         string   `json:"name"`
 	Environments []string `json:"environments"`
+	File         string   `json:"file"`
+	// Blocks holds the block of each environment in Environments.
+	Blocks map[string]spec.ServiceEnv `json:"blocks"`
+	// Source is the text of File at the active commit; empty for a snapshot
+	// stored before the text was kept.
+	Source string `json:"source"`
 }
 
 // inventoryView builds the response from the stored snapshot and status.
@@ -60,7 +81,7 @@ func (s *server) inventoryView(ctx context.Context) (inventoryResponse, spec.Inv
 	}
 	out := inventoryResponse{
 		CheckedAt: status.CheckedAt, SyncError: status.SyncError, SyncErrorAt: status.SyncErrorAt,
-		Environments: []environmentSummary{}, Services: []serviceSummary{},
+		Environments: []environmentSummary{}, Accounts: []accountSummary{}, Services: []serviceSummary{},
 	}
 	if status.Problems != nil && status.ProblemsCommit != "" {
 		var problems spec.Problems
@@ -81,15 +102,20 @@ func (s *server) inventoryView(ctx context.Context) (inventoryResponse, spec.Inv
 		return inventoryResponse{}, spec.Inventory{}, store.Snapshot{}, false, fmt.Errorf("decode active inventory: %w", err)
 	}
 	out.Commit, out.ActivatedAt = snapshot.Commit, &snapshot.ActivatedAt
+	out.Source = snapshot.Sources[yumsync.AccountsFile]
 	for _, environment := range inventory.Environments {
 		out.Environments = append(out.Environments, environmentSummary{
 			Name: environment.Name, Label: environment.Label, AWSAccount: environment.AWSAccount,
 			ConfigFallback: environment.UsesConfigFallback()})
 	}
 	for _, name := range inventory.ServiceNames() {
-		summary := serviceSummary{Name: name, Environments: []string{}}
+		service := inventory.Services[name]
+		withEmptyLists(reflect.ValueOf(&service))
+		summary := serviceSummary{Name: name, Environments: []string{}, File: service.File,
+			Blocks: map[string]spec.ServiceEnv{}, Source: snapshot.Sources[service.File]}
 		for _, environment := range inventory.Environments {
-			if _, ok := inventory.Services[name].Environments[environment.Name]; ok {
+			if block, ok := service.Environments[environment.Name]; ok {
+				summary.Blocks[environment.Name] = block
 				summary.Environments = append(summary.Environments, environment.Name)
 			}
 		}
@@ -99,12 +125,46 @@ func (s *server) inventoryView(ctx context.Context) (inventoryResponse, spec.Inv
 }
 
 func (s *server) getInventory(w http.ResponseWriter, r *http.Request) {
-	view, _, _, _, err := s.inventoryView(r.Context())
+	view, inventory, _, active, err := s.inventoryView(r.Context())
 	if err != nil {
 		s.internalError(w, r, err)
 		return
 	}
+	// Only this route shows account names, so the lookup stays out of inventoryView.
+	if active {
+		connected, err := store.ListAWSAccounts(r.Context(), s.Pool)
+		if err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		view.Accounts = accountSummaries(inventory, connected)
+	}
 	writeJSON(w, http.StatusOK, view)
+}
+
+// accountSummaries groups the environments of the inventory by AWS account and
+// names the accounts that are connected.
+func accountSummaries(inventory spec.Inventory, connected []store.AWSAccount) []accountSummary {
+	names := make(map[string]string, len(connected))
+	for _, account := range connected {
+		names[account.AccountID] = account.Name
+	}
+	out := []accountSummary{}
+	position := map[string]int{}
+	for _, environment := range inventory.Environments {
+		i, seen := position[environment.AWSAccount]
+		if !seen {
+			summary := accountSummary{AWSAccount: environment.AWSAccount, Environments: []string{}}
+			if name, ok := names[environment.AWSAccount]; ok {
+				summary.Name = &name
+			}
+			i = len(out)
+			position[environment.AWSAccount] = i
+			out = append(out, summary)
+		}
+		out[i].Environments = append(out[i].Environments, environment.Name)
+	}
+	return out
 }
 
 func (s *server) getService(w http.ResponseWriter, r *http.Request) {
@@ -235,6 +295,9 @@ type jobSummary struct {
 	// need approval. Both are empty (0 and []) until the first good read.
 	Services       int      `json:"services"`
 	ApprovalLabels []string `json:"approval_labels"`
+	// Labels are the environment labels the last good definition may run in
+	// ([] until the first good read).
+	Labels []string `json:"labels"`
 }
 
 type jobDetail struct {
@@ -254,19 +317,20 @@ func summarize(job store.JobSource, folderNames map[int64]string) (jobSummary, s
 			return jobSummary{}, nil, fmt.Errorf("decode problems of job source %d: %w", job.ID, err)
 		}
 	}
-	services, approvalLabels := 0, []string{}
+	services, approvalLabels, labels := 0, []string{}, []string{}
 	if job.LastGood != nil {
 		var definition spec.Job
 		if err := json.Unmarshal(job.LastGood, &definition); err != nil {
 			return jobSummary{}, nil, fmt.Errorf("decode last good of job source %d: %w", job.ID, err)
 		}
 		services = distinctServices(definition)
+		labels = nonNilStrings(definition.Labels)
 		if definition.Approval != nil && definition.Approval.Labels != nil {
 			approvalLabels = definition.Approval.Labels
 		}
 	}
 	return jobSummary{
-		Services: services, ApprovalLabels: approvalLabels,
+		Services: services, ApprovalLabels: approvalLabels, Labels: labels,
 		ID: job.ID, JobID: job.JobID, Title: job.Title, FolderID: job.FolderID, Folder: folderNames[job.FolderID],
 		Repo: job.Repo, Branch: job.Branch, Path: job.Path, Runnable: job.Runnable, Commit: job.LastGoodCommit,
 		SyncedAt: job.SyncedAt, CheckedAt: job.CheckedAt, ProblemCount: len(problems),

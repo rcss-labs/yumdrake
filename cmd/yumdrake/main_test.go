@@ -61,8 +61,8 @@ func TestValidateMissingDirectoryExits1(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("exit code = %d, want 1", code)
 	}
-	if !strings.Contains(stderr, "environments.yaml") {
-		t.Errorf("stderr = %q, want it to name environments.yaml", stderr)
+	if !strings.Contains(stderr, "accounts.yaml") {
+		t.Errorf("stderr = %q, want it to name accounts.yaml", stderr)
 	}
 	if !strings.HasPrefix(stdout, "FAILED: ") {
 		t.Errorf("stdout = %q, want prefix %q", stdout, "FAILED: ")

@@ -1,5 +1,22 @@
-.inv-facts {
-  margin-bottom: 16px;
+/* Header facts: a compact inline list beside the title, no card. */
+.inv-header-side {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+}
+.ui-facts.inv-facts {
+  background: none;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  gap: 4px 0;
+}
+.inv-facts > div {
+  padding: 0 14px;
+}
+.inv-facts dt {
+  margin-bottom: 0;
 }
 .inv-commit {
   font-weight: 500;
@@ -41,61 +58,13 @@
   color: var(--ink3);
 }
 
-/* Services: list on the left, detail on the right, one column below 700px. */
-.inv-services {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 20px;
-  align-items: flex-start;
-}
-.inv-list-card {
-  flex: 1 1 280px;
-  max-width: 380px;
-}
+/* Services: one table, a group row per AWS account, expandable rows. */
 .inv-search {
   padding: 12px;
   border-bottom: 1px solid var(--line);
 }
 .inv-search .ui-search {
   max-width: none;
-}
-.inv-list {
-  list-style: none;
-  margin: 0;
-  padding: 6px;
-  max-height: 600px;
-  overflow-y: auto;
-}
-.inv-item {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  min-height: 32px;
-  padding: 4px 10px;
-  border: 0;
-  border-radius: 6px;
-  background: none;
-  color: var(--ink);
-  text-align: left;
-  overflow-wrap: anywhere;
-}
-.inv-item:hover {
-  background: var(--raised);
-}
-.inv-item[aria-current='true'],
-.inv-item[aria-current='true']:hover {
-  background: var(--run-b);
-}
-.inv-item-sub {
-  font-size: 12px;
-  color: var(--ink3);
-  white-space: nowrap;
-}
-.inv-main {
-  flex: 3 1 460px;
-  min-width: 0;
 }
 .inv-detail {
   display: flex;
@@ -180,8 +149,64 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-@media (max-width: 700px) {
-  .inv-list-card {
-    max-width: none;
-  }
+
+/* Accounts: one table, a group row per AWS account. */
+.inv-accounts {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.inv-group {
+  overflow-wrap: anywhere;
+}
+.inv-muted {
+  color: var(--ink3);
+  font-weight: 400;
+}
+.inv-services-table td {
+  overflow-wrap: anywhere;
+}
+.inv-toggle {
+  border: 0;
+  background: none;
+  padding: 4px 0;
+  min-height: 32px;
+  color: var(--accent);
+  text-align: left;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: transparent;
+}
+.inv-toggle:hover {
+  text-decoration-color: currentColor;
+}
+.inv-toggle[aria-expanded='true']::before {
+  content: '\25BE\00a0';
+}
+.inv-toggle[aria-expanded='false']::before {
+  content: '\25B8\00a0';
+}
+.ui-table tbody tr.inv-detail-row td,
+.ui-table tbody tr.inv-detail-row:hover td {
+  background: var(--bg);
+}
+.inv-expanded {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.inv-file-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.inv-row {
+  cursor: pointer;
+}
+.ui-table tbody tr.inv-env-row td.inv-env-cell {
+  padding-left: 28px;
 }

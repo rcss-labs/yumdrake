@@ -151,6 +151,10 @@ func (s *server) deleteSession(r *http.Request, id string) {
 	}
 }
 
+// somewhereActions are scoped actions whose routes are gated on holding the
+// action for any target; the handler then checks the exact target.
+var somewhereActions = map[auth.Action]bool{auth.Freeze: true, auth.LiftFreeze: true}
+
 // require lets a request through only when its principal may perform action on
 // the target. target may be nil for actions that have no scope; an error from
 // it is a 404 when it wraps store.ErrNotFound and a 500 otherwise. Without a
@@ -174,7 +178,12 @@ func (s *server) require(action auth.Action, target func(*http.Request) (auth.Ta
 					return
 				}
 			}
-			if !principal.Can(action, t) {
+			allowed := principal.Can(action, t)
+			if target == nil && somewhereActions[action] {
+				// The exact target is only known to the handler, which checks it.
+				allowed = principal.CanSomewhere(action)
+			}
+			if !allowed {
 				writeError(w, http.StatusForbidden, codeForbidden, "you do not have permission to do this")
 				return
 			}

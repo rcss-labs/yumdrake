@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rcss-labs/yumdrake/internal/auth"
 	"github.com/rcss-labs/yumdrake/internal/session"
 	"github.com/rcss-labs/yumdrake/internal/store"
 )
@@ -611,4 +612,195 @@ func TestDisablingDropsDeviceSignInsConfirmedByTheUser(t *testing.T) {
 	if decodeObject(t, rec)["status"] != "pending" {
 		t.Error("a pending sign-in was dropped")
 	}
+}
+
+// ---- the admin's view of everyone's tokens ----
+
+const adminTokensPath = "/api/v1/admin/tokens"
+
+func (h *harness) adminTokens(sessionID string) []map[string]any {
+	h.t.Helper()
+	rec := h.send(sent{method: "GET", path: adminTokensPath, sessionID: sessionID, origin: publicURL})
+	h.expect(rec, http.StatusOK, "")
+	var out []map[string]any
+	for _, raw := range decodeObject(h.t, rec)["tokens"].([]any) {
+		out = append(out, raw.(map[string]any))
+	}
+	return out
+}
+
+func tokenListed(tokens []map[string]any, id int64) map[string]any {
+	for _, t := range tokens {
+		if int64(t["id"].(float64)) == id {
+			return t
+		}
+	}
+	return nil
+}
+
+func TestAdminListsEveryActiveToken(t *testing.T) {
+	h := newHarness(t)
+	person := h.newUser("lister")
+	_, personTok := h.newToken(person.ID)
+	svc := h.newServiceUser("lister-bot")
+	_, svcTok := h.newToken(svc.ID)
+	_, revoked := h.newToken(person.ID)
+	if err := store.RevokeToken(context.Background(), h.pool, revoked.ID, person.ID, time.Now()); err != nil {
+		t.Fatalf("RevokeToken: %v", err)
+	}
+	_, expired, err := auth.NewToken(context.Background(), h.pool, person.ID, "stale", time.Hour, time.Now().Add(-48*time.Hour))
+	if err != nil {
+		t.Fatalf("NewToken: %v", err)
+	}
+	accessUser := h.newUser("accessmanager")
+	h.grant(accessUser.ID, "manage_access")
+	sessionID := h.newSession(accessUser.ID)
+
+	tokens := h.adminTokens(sessionID)
+	if tokenListed(tokens, revoked.ID) != nil {
+		t.Errorf("a revoked token is listed")
+	}
+	mine := tokenListed(tokens, personTok.ID)
+	if mine == nil || mine["name"] != "test" || mine["expired"] != false || mine["created_at"] == nil || mine["expires_at"] == nil {
+		t.Fatalf("person's token = %v", mine)
+	}
+	if _, ok := mine["last_used_at"]; !ok {
+		t.Errorf("last_used_at is missing")
+	}
+	owner := mine["owner"].(map[string]any)
+	if int64(owner["id"].(float64)) != person.ID || owner["name"] != "lister" || owner["email"] != person.Email || owner["source"] != "local" {
+		t.Errorf("owner = %v", owner)
+	}
+	if bot := tokenListed(tokens, svcTok.ID); bot == nil || bot["owner"].(map[string]any)["source"] != "service" {
+		t.Errorf("the service account's token = %v", bot)
+	}
+	if stale := tokenListed(tokens, expired.ID); stale == nil || stale["expired"] != true {
+		t.Errorf("an expired token = %v, want it listed with expired true", stale)
+	}
+	// Newest first.
+	last := int64(1 << 62)
+	for _, entry := range tokens {
+		id := int64(entry["id"].(float64))
+		if id >= last {
+			t.Fatalf("tokens are not newest first")
+		}
+		last = id
+	}
+	if _, isArray := decodeObject(t, h.send(sent{method: "GET", path: adminTokensPath, sessionID: sessionID, origin: publicURL}))["tokens"].([]any); !isArray {
+		t.Errorf("tokens is not a JSON array")
+	}
+	for _, secret := range []string{"hash", "plaintext", "ymd_"} {
+		if strings.Contains(strings.ToLower(h.send(sent{method: "GET", path: adminTokensPath, sessionID: sessionID, origin: publicURL}).Body.String()), secret) {
+			t.Errorf("the list mentions %q", secret)
+		}
+	}
+}
+
+func TestAdminRevokesAnotherUsersToken(t *testing.T) {
+	h := newHarness(t)
+	owner := h.newUser("tokenowner")
+	plaintext, tok := h.newToken(owner.ID)
+	h.expect(h.send(sent{method: "GET", path: "/api/v1/me", bearer: plaintext}), http.StatusOK, "")
+	adminSession := h.newSession(h.admin.ID)
+	path := adminTokensPath + "/" + itoa(tok.ID)
+
+	h.expect(h.send(sent{method: "DELETE", path: path, sessionID: adminSession, origin: publicURL}), http.StatusNoContent, "")
+	h.expect(h.send(sent{method: "GET", path: "/api/v1/me", bearer: plaintext}), http.StatusUnauthorized, "unauthorized")
+	if tokenListed(h.adminTokens(adminSession), tok.ID) != nil {
+		t.Errorf("the revoked token is still listed")
+	}
+	var entry *store.AuditEntry
+	for _, e := range h.auditEntries() {
+		if e.Action == "token.revoke" && e.TargetID == itoa(tok.ID) {
+			entry = &e
+			break
+		}
+	}
+	if entry == nil || entry.ActorID == nil || *entry.ActorID != h.admin.ID || entry.TargetType != "token" {
+		t.Fatalf("audit entry = %+v, want token.revoke by the admin", entry)
+	}
+	var detail map[string]any
+	if err := json.Unmarshal(entry.Detail, &detail); err != nil || int64(detail["owner_id"].(float64)) != owner.ID || detail["by_admin"] != true {
+		t.Errorf("audit detail = %s, want owner_id and by_admin", entry.Detail)
+	}
+	// Gone is gone: a second revoke, an unknown id and a malformed id are all 404.
+	h.expect(h.send(sent{method: "DELETE", path: path, sessionID: adminSession, origin: publicURL}), http.StatusNotFound, "not_found")
+	h.expect(h.send(sent{method: "DELETE", path: adminTokensPath + "/999999999", sessionID: adminSession, origin: publicURL}), http.StatusNotFound, "not_found")
+	h.expect(h.send(sent{method: "DELETE", path: adminTokensPath + "/abc", sessionID: adminSession, origin: publicURL}), http.StatusNotFound, "not_found")
+}
+
+func TestAdminTokenRoutesNeedManageAccess(t *testing.T) {
+	h := newHarness(t)
+	victim := h.newUser("protected")
+	victimPlain, victimTok := h.newToken(victim.ID)
+	plain := h.newUser("nogrant")
+	plainSession := h.newSession(plain.ID)
+
+	h.expect(h.send(sent{method: "GET", path: adminTokensPath, sessionID: plainSession, origin: publicURL}), http.StatusForbidden, "forbidden")
+	h.expect(h.send(sent{method: "DELETE", path: adminTokensPath + "/" + itoa(victimTok.ID), sessionID: plainSession, origin: publicURL}), http.StatusForbidden, "forbidden")
+	h.expect(h.send(sent{method: "GET", path: "/api/v1/me", bearer: victimPlain}), http.StatusOK, "")
+}
+
+// A token must never manage other people's tokens, even the token of an administrator.
+func TestAdminTokenRoutesRefuseATokenCaller(t *testing.T) {
+	h := newHarness(t)
+	victim := h.newUser("tokenvictim")
+	victimPlain, victimTok := h.newToken(victim.ID)
+	const message = "Sign in with your browser to manage tokens"
+
+	rec := h.send(sent{method: "GET", path: adminTokensPath, bearer: h.adminToken})
+	h.expect(rec, http.StatusForbidden, "forbidden")
+	if got := errorMessage(decodeObject(t, rec)); got != message {
+		t.Errorf("message = %q, want %q", got, message)
+	}
+	rec = h.send(sent{method: "DELETE", path: adminTokensPath + "/" + itoa(victimTok.ID), bearer: h.adminToken})
+	h.expect(rec, http.StatusForbidden, "forbidden")
+	if got := errorMessage(decodeObject(t, rec)); got != message {
+		t.Errorf("message = %q, want %q", got, message)
+	}
+	// A token that also carries a valid admin session is still a token.
+	both := sent{method: "DELETE", path: adminTokensPath + "/" + itoa(victimTok.ID), bearer: h.adminToken, sessionID: h.newSession(h.admin.ID), origin: publicURL}
+	h.expect(h.send(both), http.StatusForbidden, "forbidden")
+	h.expect(h.send(sent{method: "GET", path: "/api/v1/me", bearer: victimPlain}), http.StatusOK, "")
+}
+
+// Like changing an administrator's account, revoking an administrator's token
+// is an administrator's act: manage_access alone does not reach it.
+func TestOnlyAdministratorsRevokeAdministratorsTokens(t *testing.T) {
+	h := newHarness(t)
+	manager := h.newUser("tokenmanager")
+	h.grant(manager.ID, "manage_access")
+	managerSession := h.newSession(manager.ID)
+	regular := h.newUser("regularowner")
+	regularPlain, regularTok := h.newToken(regular.ID)
+	adminPlain, adminTok := h.newToken(h.admin.ID)
+
+	// The list shows who is an administrator, so the screen can hide the button.
+	tokens := h.adminTokens(managerSession)
+	if owner := tokenListed(tokens, adminTok.ID)["owner"].(map[string]any); owner["admin"] != true {
+		t.Errorf("an administrator's token has owner %v, want admin true", owner)
+	}
+	if owner := tokenListed(tokens, regularTok.ID)["owner"].(map[string]any); owner["admin"] != false {
+		t.Errorf("a regular user's token has owner %v, want admin false", owner)
+	}
+
+	// A manager may revoke a regular user's token.
+	h.expect(h.send(sent{method: "DELETE", path: adminTokensPath + "/" + itoa(regularTok.ID), sessionID: managerSession, origin: publicURL}), http.StatusNoContent, "")
+	h.expect(h.send(sent{method: "GET", path: "/api/v1/me", bearer: regularPlain}), http.StatusUnauthorized, "unauthorized")
+
+	// But not an administrator's: refused, still working, nothing audited.
+	rec := h.send(sent{method: "DELETE", path: adminTokensPath + "/" + itoa(adminTok.ID), sessionID: managerSession, origin: publicURL})
+	h.expect(rec, http.StatusForbidden, "forbidden")
+	if got := errorMessage(decodeObject(t, rec)); got != errAdminRequired.Error() {
+		t.Errorf("message = %q, want %q", got, errAdminRequired.Error())
+	}
+	h.expect(h.send(sent{method: "GET", path: "/api/v1/me", bearer: adminPlain}), http.StatusOK, "")
+	for _, e := range h.auditEntries() {
+		if e.Action == "token.revoke" && e.TargetID == itoa(adminTok.ID) {
+			t.Errorf("a refused revoke was audited: %+v", e)
+		}
+	}
+	// An administrator still may.
+	h.expect(h.send(sent{method: "DELETE", path: adminTokensPath + "/" + itoa(adminTok.ID), sessionID: h.newSession(h.admin.ID), origin: publicURL}), http.StatusNoContent, "")
+	h.expect(h.send(sent{method: "GET", path: "/api/v1/me", bearer: adminPlain}), http.StatusUnauthorized, "unauthorized")
 }

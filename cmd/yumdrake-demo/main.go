@@ -188,7 +188,7 @@ func printSignIns(w io.Writer, publicURL string) {
 Yumdrake demo is ready: %s
 
   admin     %s   %s    everything
-  deployer  %s   %s   run and restore in dev and qa, approve prod
+  deployer  %s   %s   run, restore and freeze in dev and qa, approve prod
   viewer    %s   %s     look only
 
 These passwords are public. The demo works only on localhost.

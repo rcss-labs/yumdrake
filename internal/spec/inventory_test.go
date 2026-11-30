@@ -8,12 +8,12 @@ import (
 	"testing"
 )
 
-const testEnvFile = "environments.yaml"
+const testAccountsFile = "accounts.yaml"
 
 // validModel parses the valid fixtures fresh, so each test may mutate its copy.
 func validModel(t *testing.T) ([]Environment, []Service) {
 	t.Helper()
-	envs, problems := ParseEnvironments(testEnvFile, readFixture(t, "valid/environments.yaml"))
+	envs, problems := ParseAccounts(testAccountsFile, readFixture(t, "valid/accounts.yaml"))
 	if len(problems) > 0 {
 		t.Fatalf("environments: %v", problems)
 	}
@@ -31,7 +31,7 @@ func validModel(t *testing.T) ([]Environment, []Service) {
 
 func TestBuildInventoryAcceptsValidFixtures(t *testing.T) {
 	envs, services := validModel(t)
-	inv, problems := BuildInventory(testEnvFile, envs, services)
+	inv, problems := BuildInventory(testAccountsFile, envs, services)
 	if len(problems) > 0 {
 		t.Fatalf("unexpected problems: %v", problems)
 	}
@@ -64,10 +64,18 @@ func TestBuildInventoryRejections(t *testing.T) {
 	}{
 		{"duplicate environment name",
 			func(envs *[]Environment, s []Service) []Service { *envs = append(*envs, (*envs)[1]); return s },
-			testEnvFile, `"dev-02"`, true},
+			testAccountsFile, `"dev-02"`, true},
+		{"duplicate environment name across accounts",
+			func(envs *[]Environment, s []Service) []Service {
+				clone := (*envs)[1]
+				clone.AWSAccount = "999999999999"
+				*envs = append(*envs, clone)
+				return s
+			},
+			testAccountsFile, "defined more than once", true},
 		{"no environments",
 			func(envs *[]Environment, s []Service) []Service { *envs = nil; return s },
-			testEnvFile, "at least one environment", false},
+			testAccountsFile, "at least one environment", false},
 		{"duplicate service name",
 			func(_ *[]Environment, s []Service) []Service {
 				// Name matches its file, so only the duplicate rule can fire.
@@ -133,7 +141,7 @@ func TestBuildInventoryRejections(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			envs, services := validModel(t)
 			services = tt.mutate(&envs, services)
-			_, problems := BuildInventory(testEnvFile, envs, services)
+			_, problems := BuildInventory(testAccountsFile, envs, services)
 			if len(problems) == 0 {
 				t.Fatal("expected a problem, got none")
 			}
@@ -157,7 +165,7 @@ func TestBuildInventoryReportsAllProblemsAtOnce(t *testing.T) {
 	e.ECSService = "arn:aws:ecs:eu-central-1:999999999999:service/dev-02/orders"
 	services[1].Environments["dev-02"] = e
 
-	_, problems := BuildInventory(testEnvFile, envs, services)
+	_, problems := BuildInventory(testAccountsFile, envs, services)
 	if len(problems) != 2 {
 		t.Fatalf("want 2 problems, got %v", problems)
 	}
@@ -170,11 +178,11 @@ func TestBuildInventoryReportsAllProblemsAtOnce(t *testing.T) {
 }
 
 func TestBuildInventoryHandlesEmptyInput(t *testing.T) {
-	_, problems := BuildInventory(testEnvFile, nil, nil)
-	if len(problems) != 1 || problems[0].File != testEnvFile {
+	_, problems := BuildInventory(testAccountsFile, nil, nil)
+	if len(problems) != 1 || problems[0].File != testAccountsFile {
 		t.Errorf("empty input: %v", problems)
 	}
-	_, problems = BuildInventory(testEnvFile, []Environment{{Name: "a", AWSAccount: "111111111111"}},
+	_, problems = BuildInventory(testAccountsFile, []Environment{{Name: "a", AWSAccount: "111111111111"}},
 		[]Service{{File: "services/x.yaml", Name: "x"}})
 	if len(problems) != 1 {
 		t.Errorf("service with nil environments: %v", problems)
@@ -183,7 +191,7 @@ func TestBuildInventoryHandlesEmptyInput(t *testing.T) {
 
 func TestInventoryJSONRoundTrip(t *testing.T) {
 	envs, services := validModel(t)
-	inv, _ := BuildInventory(testEnvFile, envs, services)
+	inv, _ := BuildInventory(testAccountsFile, envs, services)
 	data, err := json.Marshal(inv)
 	if err != nil {
 		t.Fatal(err)
@@ -223,7 +231,7 @@ func TestSameECSServiceUnderTwoEnvironmentsIsAProblem(t *testing.T) {
 		e.Line = 5
 		services[1].Environments[name] = e
 	}
-	_, problems := BuildInventory(testEnvFile, envs, services)
+	_, problems := BuildInventory(testAccountsFile, envs, services)
 	p, ok := problemMentioning(problems, shared, "used under environment", "hetzner-01", "dev-02", "services/orders.yaml:")
 	if !ok {
 		t.Fatalf("no problem naming both environments and both places; got %v", problems)
@@ -239,7 +247,7 @@ func TestSameDestinationUnderTwoEnvironmentsIsAProblem(t *testing.T) {
 	e := services[1].Environments["dev-02"]
 	e.Tomls = append(e.Tomls, Toml{Name: "clash.toml", Source: "s3://b/clash.toml", Destination: destination, Line: 9})
 	services[1].Environments["dev-02"] = e
-	_, problems := BuildInventory(testEnvFile, envs, services)
+	_, problems := BuildInventory(testAccountsFile, envs, services)
 	if _, ok := problemMentioning(problems, destination, "hetzner-01", "dev-02", "services/backend-api.yaml:"); !ok {
 		t.Fatalf("no problem naming both environments and both places; got %v", problems)
 	}
@@ -251,7 +259,7 @@ func TestTomlSourceFromAnotherEnvironmentsDestinationIsAProblem(t *testing.T) {
 	e := services[1].Environments["dev-02"]
 	e.Tomls = append(e.Tomls, Toml{Name: "borrowed.toml", Source: destination, Destination: "s3://dev-02-config/borrowed.toml", Line: 9})
 	services[1].Environments["dev-02"] = e
-	_, problems := BuildInventory(testEnvFile, envs, services)
+	_, problems := BuildInventory(testAccountsFile, envs, services)
 	if _, ok := problemMentioning(problems, destination, "hetzner-01", "dev-02", "source"); !ok {
 		t.Fatalf("no problem for a source that is another environment's destination; got %v", problems)
 	}
@@ -263,7 +271,7 @@ func TestTomlSourceFromItsOwnEnvironmentsDestinationIsAllowed(t *testing.T) {
 	e := services[0].Environments["hetzner-01"]
 	e.Tomls = append(e.Tomls, Toml{Name: "own.toml", Source: destination, Destination: "s3://hetzner-01-config/own.toml", Line: 9})
 	services[0].Environments["hetzner-01"] = e
-	if _, problems := BuildInventory(testEnvFile, envs, services); len(problems) > 0 {
+	if _, problems := BuildInventory(testAccountsFile, envs, services); len(problems) > 0 {
 		t.Fatalf("unexpected problems: %v", problems)
 	}
 }

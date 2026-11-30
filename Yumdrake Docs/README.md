@@ -16,7 +16,7 @@ Yumdrake is a YAML-driven deployment tool for Amazon ECS. This folder is the ful
 | --- | --- |
 | [Installation](installation.md) | The Docker Compose setup for one host and the Terraform example for ECS. |
 | [Configuration](configuration.md) | Every environment variable of the orchestrator and the runner. |
-| [YAML reference](yaml-reference.md) | `environments.yaml`, service files and job files, field by field. |
+| [YAML reference](yaml-reference.md) | `accounts.yaml`, service files and job files, field by field. |
 
 ## Do things
 
@@ -29,7 +29,7 @@ Yumdrake is a YAML-driven deployment tool for Amazon ECS. This folder is the ful
 | [Change or reset a password](how-to/change-or-reset-a-password.md) | Change your own password, send a reset link, and break-glass reset from the command line. |
 | [Set up Slack notifications](how-to/set-up-slack-notifications.md) | A bot token and a channel per job. |
 | [Require approvals](how-to/require-approvals.md) | Make a label need a second person. |
-| [Freeze an environment](how-to/freeze-an-environment.md) | Stop deployments to a label or an environment for a while. |
+| [Freeze an environment](how-to/freeze-an-environment.md) | Stop deployments of all jobs, or of chosen jobs, to an environment for a while. |
 | [Deploy from the web](how-to/deploy-from-the-web.md) | Plan, review and start a run in the browser. |
 | [Deploy from the CLI or a pipeline](how-to/deploy-from-the-cli-or-a-pipeline.md) | Tokens, exit codes and `-o json`. |
 | [Handle a failed or unknown run](how-to/handle-a-failed-or-unknown-run.md) | Check again, reconcile, re-run, release locks. |

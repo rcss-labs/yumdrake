@@ -298,7 +298,7 @@ func fixture(t *testing.T, rel string) []byte {
 }
 
 func (h *harness) pushInventory(commit string) {
-	h.src.put(invRepo, commit, invPath+"/environments.yaml", fixture(h.t, "environments.yaml"))
+	h.src.put(invRepo, commit, invPath+"/accounts.yaml", fixture(h.t, "accounts.yaml"))
 	h.src.put(invRepo, commit, invPath+"/services/orders.yaml", fixture(h.t, "services/orders.yaml"))
 	h.src.put(invRepo, commit, invPath+"/services/backend-api.yaml", fixture(h.t, "services/backend-api.yaml"))
 	h.src.setHead(invRepo, "main", commit)
@@ -557,6 +557,87 @@ func TestSetInventorySourceSyncsAndInventoryIsServed(t *testing.T) {
 	}
 }
 
+func TestInventoryGroupsEnvironmentsByAccount(t *testing.T) {
+	h := newHarness(t)
+	before := h.mustDo("GET", "/api/v1/inventory", nil, http.StatusOK)
+	if accounts, ok := before["accounts"].([]any); !ok || len(accounts) != 0 {
+		t.Errorf("accounts without an inventory = %v, want []", before["accounts"])
+	}
+	if before["source"] != "" {
+		t.Errorf("source without an inventory = %v, want empty", before["source"])
+	}
+
+	h.pushInventory("c1")
+	h.setInventorySource()
+	// Only the second account of the fixture is connected in Admin.
+	h.mustDo("POST", "/api/v1/admin/aws-accounts", map[string]any{
+		"name": "acct-b", "account_id": "222222222222",
+		"discovery": awsKeyCredential("AKIADISCOVERYKEY0001", "discovery/Secret+AccessKey/0123456789abcdef"),
+		"deploy":    awsKeyCredential("AKIADEPLOYKEYXXXX002", "deploy/Secret+AccessKey/fedcba9876543210"),
+	}, http.StatusCreated)
+
+	inv := h.mustDo("GET", "/api/v1/inventory", nil, http.StatusOK)
+	got, err := json.Marshal(inv["accounts"])
+	if err != nil {
+		t.Fatalf("encode accounts: %v", err)
+	}
+	want := `[{"aws_account":"111111111111","environments":["hetzner-01"],"name":null},` +
+		`{"aws_account":"222222222222","environments":["dev-02","dev-03"],"name":"acct-b"},` +
+		`{"aws_account":"333333333333","environments":["preprod-01","prod-01"],"name":null}]`
+	if string(got) != want {
+		t.Errorf("accounts = %s, want %s", got, want)
+	}
+	if envs, _ := inv["environments"].([]any); len(envs) != 5 {
+		t.Errorf("the flat environments list changed: %v", inv["environments"])
+	}
+	if inv["source"] != string(fixture(t, "accounts.yaml")) {
+		t.Errorf("source = %q, want the accounts.yaml of the active commit byte for byte", inv["source"])
+	}
+}
+
+func TestInventoryServicesCarryBlocksAndSource(t *testing.T) {
+	h := newHarness(t)
+	h.pushInventory("c1")
+	h.setInventorySource()
+
+	inv := h.mustDo("GET", "/api/v1/inventory", nil, http.StatusOK)
+	services, _ := inv["services"].([]any)
+	var orders map[string]any
+	for _, entry := range services {
+		if service, _ := entry.(map[string]any); service["name"] == "orders" {
+			orders = service
+		}
+	}
+	if orders == nil {
+		t.Fatalf("orders missing from services %v", inv["services"])
+	}
+	if orders["file"] != "services/orders.yaml" {
+		t.Errorf("file = %v, want services/orders.yaml", orders["file"])
+	}
+	if orders["source"] != string(fixture(t, "services/orders.yaml")) {
+		t.Errorf("source = %q, want the service file byte for byte", orders["source"])
+	}
+	environments, _ := orders["environments"].([]any)
+	blocks, _ := orders["blocks"].(map[string]any)
+	if len(environments) == 0 || len(blocks) != len(environments) {
+		t.Fatalf("environments %v, blocks %v: want one block per environment", environments, blocks)
+	}
+	for _, name := range environments {
+		block, _ := blocks[name.(string)].(map[string]any)
+		if block == nil {
+			t.Fatalf("no block for %v in %v", name, blocks)
+		}
+		if ecs, _ := block["ecs_service"].(string); ecs == "" {
+			t.Errorf("%v: ecs_service empty in %v", name, block)
+		}
+		for _, list := range []string{"env_files", "tomls"} {
+			if _, ok := block[list].([]any); !ok {
+				t.Errorf("%v: %s = %v, want an array, never null", name, list, block[list])
+			}
+		}
+	}
+}
+
 func TestCorrectingTheInventoryPathActivatesAtTheSameHead(t *testing.T) {
 	h := newHarness(t)
 	h.pushInventory("c1")
@@ -571,7 +652,7 @@ func TestCorrectingTheInventoryPathActivatesAtTheSameHead(t *testing.T) {
 	}
 
 	// Moving to another path at the same head serves the new path's inventory.
-	h.src.put(invRepo, "c1", "other/environments.yaml", fixture(t, "environments.yaml"))
+	h.src.put(invRepo, "c1", "other/accounts.yaml", fixture(t, "accounts.yaml"))
 	h.src.put(invRepo, "c1", "other/services/orders.yaml", fixture(t, "services/orders.yaml"))
 	inv := put("other")
 	if services, _ := inv["services"].([]any); len(services) != 1 {

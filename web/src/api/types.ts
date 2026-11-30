@@ -18,6 +18,8 @@ export type Action =
   | 'manage_connections'
   | 'manage_access'
   | 'view_audit'
+  | 'freeze'
+  | 'lift_freeze'
 
 export const ALL_ACTIONS: readonly Action[] = [
   'view',
@@ -30,6 +32,8 @@ export const ALL_ACTIONS: readonly Action[] = [
   'manage_connections',
   'manage_access',
   'view_audit',
+  'freeze',
+  'lift_freeze',
 ]
 
 /** A grant as the server sends it: an empty label or environment, or folder_id 0, means "any". */
@@ -105,12 +109,25 @@ export interface ServiceSummary {
   name: string
   /** Names of the environments that have a block for this service. */
   environments: string[]
+  /** Path of the service file in the inventory repository. */
+  file: string
+  /** The block of each environment in `environments`. */
+  blocks: Record<string, ServiceEnvironment>
+  /** Text of the service file at the active commit; empty when the snapshot has none. */
+  source: string
 }
 
 /** The rejected newer commit of the inventory repository; the active commit stays in use. */
 export interface RejectedInventory {
   commit: string
   problems: Problem[]
+}
+
+/** An AWS account and the environments it owns; name is null when it is not connected under Admin, AWS accounts. */
+export interface AccountSummary {
+  aws_account: string
+  name: string | null
+  environments: string[]
 }
 
 /** GET /api/v1/inventory, POST /api/v1/inventory/sync and PUT /api/v1/admin/inventory-source. */
@@ -122,6 +139,9 @@ export interface Inventory {
   sync_error: string
   sync_error_at: string | null
   rejected: RejectedInventory | null
+  accounts: AccountSummary[]
+  /** Text of accounts.yaml at the active commit; empty when there is none. */
+  source: string
   environments: EnvironmentSummary[]
   services: ServiceSummary[]
 }
@@ -251,6 +271,8 @@ export interface JobSummary {
   services: number
   /** Environment labels whose runs need approval (empty when none do or the job was never good). */
   approval_labels: string[]
+  /** Environment labels the last good definition may run in (empty when the job was never good). */
+  labels: string[]
 }
 
 export interface JobsResponse {
@@ -542,6 +564,18 @@ export interface ApiToken {
 
 export interface TokensResponse {
   tokens: ApiToken[]
+}
+
+/** One row of the administrators' list of every user's active tokens. */
+export interface AdminToken extends ApiToken {
+  /** True for a token past its expiry that nobody has revoked. */
+  expired: boolean
+  /** `admin`: the owner is in an admin group, so only an administrator may revoke the token. */
+  owner: { id: number; name: string; email: string; source: UserSource; admin: boolean }
+}
+
+export interface AdminTokensResponse {
+  tokens: AdminToken[]
 }
 
 export interface CreateTokenRequest {
@@ -1035,10 +1069,9 @@ export interface ApprovalsResponse {
 
 export interface Freeze {
   id: number
-  /** "" when the freeze is for an environment. */
-  label: string
-  /** "" when the freeze is for a label. */
   environment: string
+  /** Job ids the freeze covers; empty means every job. */
+  jobs: string[]
   reason: string
   created_by_name: string
   created_at: string
@@ -1054,8 +1087,9 @@ export interface FreezesResponse {
 }
 
 export interface CreateFreezeRequest {
-  label?: string
-  environment?: string
+  environment: string
+  /** Job ids; empty freezes every job in the environment. */
+  jobs: string[]
   reason: string
   /** ISO 8601, at most 30 days ahead. */
   expires_at: string
@@ -1155,18 +1189,6 @@ export interface RunningCell {
   /** The AWS error code when state is "error", otherwise "". */
   error: string
   read_at: string
-}
-
-export interface RunningRow {
-  service: string
-  /** One cell per environment of the matrix, in the same order. */
-  cells: RunningCell[]
-}
-
-/** GET /api/v1/versions/running (?refresh=1 reads ECS again; needs manage_connections). */
-export interface RunningMatrix {
-  environments: EnvironmentSummary[]
-  rows: RunningRow[]
 }
 
 export interface ServiceEnvironmentRunning {

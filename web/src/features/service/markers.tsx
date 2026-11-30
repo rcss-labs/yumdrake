@@ -1,6 +1,5 @@
 // The three things worth noticing about a running version. Each is a shape plus words, never colour alone.
 import type { RunningCell } from '../../api/types'
-import './versions.css'
 
 export type MarkerKey = 'behind' | 'failed' | 'outside'
 
@@ -23,7 +22,7 @@ export function markersOf(cell: RunningCell): MarkerKey[] {
 
 function Shape({ marker }: { marker: MarkerKey }) {
   return (
-    <svg className="versions-shape" data-marker={marker} viewBox="0 0 12 12" aria-hidden="true" focusable="false">
+    <svg className="marker-shape" data-marker={marker} viewBox="0 0 12 12" aria-hidden="true" focusable="false">
       {marker === 'behind' && <path d="M6 2v8M2.5 6.5 6 10l3.5-3.5" />}
       {marker === 'failed' && <path d="M2.5 2.5l7 7M9.5 2.5l-7 7" />}
       {marker === 'outside' && <circle cx="6" cy="6" r="3.5" />}
@@ -34,9 +33,9 @@ function Shape({ marker }: { marker: MarkerKey }) {
 /** A marker inside a cell: the shape, with its short words for assistive technology. */
 export function Marker({ marker }: { marker: MarkerKey }) {
   return (
-    <span className="versions-mark" title={markerText[marker].legend}>
+    <span className="marker" title={markerText[marker].legend}>
       <Shape marker={marker} />
-      <span className="versions-sr">{markerText[marker].short}</span>
+      <span className="marker-sr">{markerText[marker].short}</span>
     </span>
   )
 }
@@ -44,7 +43,7 @@ export function Marker({ marker }: { marker: MarkerKey }) {
 /** A marker with its words on screen, for the legend and a row's detail. */
 export function MarkerWithWords({ marker }: { marker: MarkerKey }) {
   return (
-    <span className="versions-mark-words">
+    <span className="marker-words">
       <Shape marker={marker} />
       {markerText[marker].legend}
     </span>

@@ -1,6 +1,6 @@
 # Connect GitHub
 
-Yumdrake reads three kinds of things from GitHub: the inventory (`environments.yaml` and `services/`), the job files, and the env files that `copy-config` deploys. Each GitHub **owner** (a user or an organisation) needs one connection.
+Yumdrake reads three kinds of things from GitHub: the inventory (`accounts.yaml` and `services/`), the job files, and the env files that `copy-config` deploys. Each GitHub **owner** (a user or an organisation) needs one connection.
 
 You need the `manage_connections` permission.
 
@@ -18,7 +18,7 @@ Yumdrake only reads from GitHub. It never pushes.
 ## Set the inventory source
 
 1. Open **Admin, Git sources**.
-2. Under **Inventory source**, enter the **repository** (`owner/name`), the **branch** and the **path** of the folder that holds `environments.yaml` and `services/` (for example `inventory`, or empty for the repository root).
+2. Under **Inventory source**, enter the **repository** (`owner/name`), the **branch** and the **path** of the folder that holds `accounts.yaml` and `services/` (for example `inventory`, or empty for the repository root).
 3. Save. Yumdrake reads it once straight away.
 
 The owner of that repository needs a connection first.

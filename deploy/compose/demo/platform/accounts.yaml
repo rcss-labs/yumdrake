@@ -3,14 +3,15 @@
 # Labels are free-form (dev, preprod, prod here). The dev config fallback comes
 # from config_fallback, which defaults on for label dev and off for the others.
 apiVersion: yumdrake/v1
-kind: Environments
-environments:
-  - name: dev
-    label: dev
-    aws_account: "111111111111"
-  - name: qa
-    label: preprod
-    aws_account: "111111111111"
-  - name: prod
-    label: prod
-    aws_account: "222222222222"
+kind: Accounts
+accounts:
+  - aws_account: "111111111111"
+    environments:
+      - name: dev
+        label: dev
+      - name: qa
+        label: preprod
+  - aws_account: "222222222222"
+    environments:
+      - name: prod
+        label: prod

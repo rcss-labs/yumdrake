@@ -166,7 +166,7 @@ function RunView({ id }: { id: number }) {
       )}
       <RunActions run={run} reload={live.reload} />
       <RunFacts run={run} />
-      {planningStates.includes(run.state) && <FreezeBanner environment={run.environment} label={run.label} />}
+      {planningStates.includes(run.state) && <FreezeBanner environment={run.environment} job={run.job_id} />}
       {run.state === 'needs_reconciliation' && <Reconcile run={run} onShowLog={setScope} />}
       {(failedStates.includes(run.state) || run.state === 'cancelled') && <WhatFailed run={run} onShowLog={setScope} />}
       <PlanPanel run={run} />

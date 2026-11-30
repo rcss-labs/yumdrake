@@ -1,6 +1,0 @@
-apiVersion: yumdrake/v1
-kind: Environments
-environments:
-  - name: hetzner-01
-    label: dev
-    aws_account: "11111111111"

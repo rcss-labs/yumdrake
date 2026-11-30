@@ -67,12 +67,12 @@ func TestEnvironmentUsesConfigFallback(t *testing.T) {
 
 func TestParseFreeFormLabels(t *testing.T) {
 	environmentsWith := func(extra string) []byte {
-		return []byte("apiVersion: yumdrake/v1\nkind: Environments\nenvironments:\n" +
-			"  - name: stage-eu\n    label: staging-eu\n    aws_account: \"111111111111\"\n" + extra)
+		return []byte("apiVersion: yumdrake/v1\nkind: Accounts\naccounts:\n  - aws_account: \"111111111111\"\n    environments:\n" +
+			"      - name: stage-eu\n        label: staging-eu\n" + extra)
 	}
 
 	t.Run("a custom label parses", func(t *testing.T) {
-		envs, problems := ParseEnvironments("environments.yaml", environmentsWith(""))
+		envs, problems := ParseAccounts("accounts.yaml", environmentsWith(""))
 		if len(problems) != 0 || len(envs) != 1 || envs[0].Label != "staging-eu" {
 			t.Fatalf("envs = %+v, problems = %v", envs, problems)
 		}
@@ -82,9 +82,9 @@ func TestParseFreeFormLabels(t *testing.T) {
 	})
 
 	t.Run("config_fallback true on a prod environment sets the flag", func(t *testing.T) {
-		data := []byte("apiVersion: yumdrake/v1\nkind: Environments\nenvironments:\n" +
-			"  - name: prod-1\n    label: prod\n    aws_account: \"111111111111\"\n    config_fallback: true\n")
-		envs, problems := ParseEnvironments("environments.yaml", data)
+		data := []byte("apiVersion: yumdrake/v1\nkind: Accounts\naccounts:\n  - aws_account: \"111111111111\"\n    environments:\n" +
+			"      - name: prod-1\n        label: prod\n        config_fallback: true\n")
+		envs, problems := ParseAccounts("accounts.yaml", data)
 		if len(problems) != 0 || len(envs) != 1 || envs[0].ConfigFallback == nil || !*envs[0].ConfigFallback {
 			t.Fatalf("envs = %+v, problems = %v", envs, problems)
 		}
@@ -94,30 +94,30 @@ func TestParseFreeFormLabels(t *testing.T) {
 	})
 
 	t.Run("config_fallback must be a boolean", func(t *testing.T) {
-		data := []byte("apiVersion: yumdrake/v1\nkind: Environments\nenvironments:\n" +
-			"  - name: prod-1\n    label: prod\n    aws_account: \"111111111111\"\n    config_fallback: \"yes\"\n")
-		_, problems := ParseEnvironments("environments.yaml", data)
+		data := []byte("apiVersion: yumdrake/v1\nkind: Accounts\naccounts:\n  - aws_account: \"111111111111\"\n    environments:\n" +
+			"      - name: prod-1\n        label: prod\n        config_fallback: \"yes\"\n")
+		_, problems := ParseAccounts("accounts.yaml", data)
 		if len(problems) != 1 || !strings.Contains(problems[0].Message, "config_fallback") || !strings.Contains(problems[0].Message, "boolean") {
 			t.Fatalf("problems = %v, want one saying config_fallback must be a boolean", problems)
 		}
 	})
 
 	invalid := []struct{ fixture, label string }{
-		{"env-label-uppercase", `"Prod"`},
-		{"env-label-leading-digit", `"1dev"`},
-		{"env-label-too-long", `"abcdefghijklmnopqrstuvwxyz0123456"`},
-		{"env-label-space", `"pre prod"`},
+		{"accounts-label-uppercase", `"Prod"`},
+		{"accounts-label-leading-digit", `"1dev"`},
+		{"accounts-label-too-long", `"abcdefghijklmnopqrstuvwxyz0123456"`},
+		{"accounts-label-space", `"pre prod"`},
 	}
 	for _, tt := range invalid {
 		t.Run(tt.fixture+" is refused naming the label", func(t *testing.T) {
-			problems := parseEnvironmentsProblems(tt.fixture+".yaml", readFixture(t, "invalid/"+tt.fixture+".yaml"))
+			problems := parseAccountsProblems(tt.fixture+".yaml", readFixture(t, "invalid/"+tt.fixture+".yaml"))
 			if len(problems) != 1 || !strings.Contains(problems[0].Message, "label "+tt.label+" is invalid") {
 				t.Fatalf("problems = %v, want one naming label %s", problems, tt.label)
 			}
 		})
 	}
 	t.Run("an empty label is refused", func(t *testing.T) {
-		problems := parseEnvironmentsProblems("env-label-empty.yaml", readFixture(t, "invalid/env-label-empty.yaml"))
+		problems := parseAccountsProblems("accounts-label-empty.yaml", readFixture(t, "invalid/accounts-label-empty.yaml"))
 		if len(problems) != 1 || !strings.Contains(problems[0].Message, "label") {
 			t.Fatalf("problems = %v, want one about the label", problems)
 		}

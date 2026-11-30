@@ -52,6 +52,13 @@ describe('the service page', () => {
     expect(screen.getByText('Sorted by')).toBeInTheDocument()
   })
 
+  it('has a breadcrumb back to the services in the inventory', async () => {
+    show()
+    await screen.findByRole('heading', { level: 1, name: 'backend-api' })
+    expect(screen.getByRole('link', { name: 'Inventory' })).toHaveAttribute('href', '/inventory?tab=services')
+    expect(screen.queryByRole('link', { name: 'Versions' })).not.toBeInTheDocument()
+  })
+
   it('shows one card per environment with its version, markers, task definition and read time', async () => {
     show()
     const dev = within(await screen.findByRole('region', { name: 'Running in hetzner-01' }))

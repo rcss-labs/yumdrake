@@ -367,3 +367,32 @@ func TestOpenHonoursPGPASSWORD(t *testing.T) {
 		t.Errorf("Open with a wrong PGPASSWORD: error = %v, want an authentication failure (28P01)", err)
 	}
 }
+
+func TestGrantsTableAcceptsFreezeActionsOnlyWithoutAFolder(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dbURL := testdb.New(t)
+	if err := Migrate(ctx, dbURL); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+	pool, err := Open(ctx, dbURL)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer pool.Close()
+	var groupID, folderID int64
+	if err := pool.QueryRow(ctx, "INSERT INTO groups (name) VALUES ('g') RETURNING id").Scan(&groupID); err != nil {
+		t.Fatalf("insert group: %v", err)
+	}
+	if err := pool.QueryRow(ctx, "INSERT INTO folders (name) VALUES ('f') RETURNING id").Scan(&folderID); err != nil {
+		t.Fatalf("insert folder: %v", err)
+	}
+	for _, action := range []string{"freeze", "lift_freeze"} {
+		if _, err := pool.Exec(ctx, "INSERT INTO grants (group_id, action, label) VALUES ($1, $2, 'dev')", groupID, action); err != nil {
+			t.Errorf("%s scoped by label: %v", action, err)
+		}
+		if _, err := pool.Exec(ctx, "INSERT INTO grants (group_id, action, folder_id) VALUES ($1, $2, $3)", groupID, action, folderID); err == nil {
+			t.Errorf("%s with a folder was accepted, want the CHECK to refuse it", action)
+		}
+	}
+}

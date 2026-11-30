@@ -74,7 +74,7 @@ func TestListFilesRecursiveAndScoped(t *testing.T) {
 		t.Fatal(err)
 	}
 	sort.Strings(all)
-	want := []string{"environments.yaml", "jobs/deploy.yaml", "services/orders.yaml"}
+	want := []string{"accounts.yaml", "jobs/deploy.yaml", "services/orders.yaml"}
 	if !reflect.DeepEqual(all, want) {
 		t.Fatalf("all = %v, want %v", all, want)
 	}
@@ -217,7 +217,7 @@ func TestRequestCountersAndConcurrency(t *testing.T) {
 // httptest server started for it.
 func TestHandlerServesWithoutOwnListener(t *testing.T) {
 	srv := fakegithub.NewUnstarted(token)
-	srv.AddCommit(repo, "aaa111", map[string][]byte{"environments.yaml": []byte("x")})
+	srv.AddCommit(repo, "aaa111", map[string][]byte{"accounts.yaml": []byte("x")})
 	srv.SetHead(repo, "main", "aaa111")
 
 	ts := httptest.NewServer(srv.Handler())

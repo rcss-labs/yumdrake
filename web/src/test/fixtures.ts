@@ -20,6 +20,7 @@ import type {
   Plan,
   RunDetail,
   Service,
+  ServiceSummary,
   SlackSettings,
   SsoSettings,
 } from '../api/types'
@@ -91,8 +92,34 @@ export const qaMe: Me = {
   source: 'local',
 }
 
+/** May freeze and lift freezes in every environment (freeze, lift_freeze; unscoped). */
+export const freezeManagerMe: Me = {
+  id: 10,
+  email: 'noa@example.com',
+  name: 'Noa Peretz',
+  admin: false,
+  grants: [
+    { action: 'freeze', label: '', environment: '', folder_id: 0 },
+    { action: 'lift_freeze', label: '', environment: '', folder_id: 0 },
+  ],
+  source: 'local',
+}
+
+/** May freeze and lift freezes only in dev-labelled environments. */
+export const devFreezerMe: Me = {
+  id: 11,
+  email: 'gil@example.com',
+  name: 'Gil Harel',
+  admin: false,
+  grants: [
+    { action: 'freeze', label: 'dev', environment: '', folder_id: 0 },
+    { action: 'lift_freeze', label: 'dev', environment: '', folder_id: 0 },
+  ],
+  source: 'local',
+}
+
 /** Every preset, so the mock server can sign any of them in by email. */
-export const mePresets: Me[] = [adminMe, viewerMe, jobManagerMe, accessManagerMe, connectionsManagerMe, auditorMe, qaMe]
+export const mePresets: Me[] = [adminMe, viewerMe, jobManagerMe, accessManagerMe, connectionsManagerMe, auditorMe, qaMe, freezeManagerMe, devFreezerMe]
 
 // ---- Inventory -----------------------------------------------------------------
 
@@ -108,9 +135,15 @@ export const inventoryFixture: Inventory = {
     commit: 'ffee00112233445566778899aabbccddeeff0011',
     problems: [
       { file: 'services/billing.yaml', line: 14, message: 'ecs_service is required' },
-      { file: 'environments.yaml', line: 0, message: 'environment "hetzner-09" is declared twice' },
+      { file: 'accounts.yaml', line: 0, message: 'environment "hetzner-09" is declared twice' },
     ],
   },
+  source: 'accounts:\n  - aws_account: "111111111111"\n    environments: [hetzner-01]\n',
+  accounts: [
+    { aws_account: '111111111111', name: 'demo-dev', environments: ['hetzner-01', 'hetzner-02', 'hetzner-03'] },
+    { aws_account: '222222222222', name: null, environments: ['preprod-01'] },
+    { aws_account: '333333333333', name: 'demo-prod', environments: ['prod-01'] },
+  ],
   environments: [
     { name: 'hetzner-01', label: 'dev', aws_account: '111111111111', config_fallback: true },
     { name: 'hetzner-02', label: 'dev', aws_account: '111111111111', config_fallback: true },
@@ -119,54 +152,19 @@ export const inventoryFixture: Inventory = {
     { name: 'prod-01', label: 'prod', aws_account: '333333333333', config_fallback: false },
   ],
   services: [
-    { name: 'backend-api', environments: ['hetzner-01', 'hetzner-02', 'hetzner-03', 'preprod-01', 'prod-01'] },
-    { name: 'billing', environments: ['hetzner-01', 'hetzner-02', 'preprod-01', 'prod-01'] },
+    summaryFixture('backend-api', ['hetzner-01', 'hetzner-02', 'hetzner-03', 'preprod-01', 'prod-01']),
+    summaryFixture('billing', ['hetzner-01', 'hetzner-02', 'preprod-01', 'prod-01']),
   ],
+}
+
+function summaryFixture(name: string, environments: string[]): ServiceSummary {
+  const service = serviceFixture(name, environments)
+  return { name, environments, file: service.file, blocks: service.environments, source: service.source }
 }
 
 function serviceFixture(name: string, environments: string[]): Service {
   const perEnvironment: Service['environments'] = {}
-  environments.forEach((environment, index) => {
-    perEnvironment[environment] = {
-      ecs_service: `${name}-${environment}`,
-      ecr_repository: `${environment.startsWith('prod') ? '333333333333' : '111111111111'}.dkr.ecr.eu-central-1.amazonaws.com/${name}`,
-      env_files:
-        name === 'backend-api'
-          ? [
-              {
-                name: 'backend-api.env',
-                source: `example-org/env-config-repo/${environment}/backend-api/backend-api.env`,
-                destination: `s3://${environment}-config/env/backend-api/backend-api.env`,
-                line: 12 + index,
-              },
-            ]
-          : [],
-      tomls:
-        name === 'billing'
-          ? [
-              {
-                name: 'billing.toml',
-                source: `s3://main-config-bucket/${environment}/billing.toml`,
-                destination: `s3://${environment}-config/toml/billing.toml`,
-                line: 20 + index,
-              },
-            ]
-          : [],
-      line: 10 + index,
-    }
-  })
-  return {
-    file: `services/${name}.yaml`,
-    name,
-    versions: { pattern: '^\\d+\\.\\d+\\.\\d+$', sort: 'semver', limit: 20 },
-    environments: perEnvironment,
-    line: 2,
-    source: serviceYaml(name),
-  }
-}
-
-function serviceYaml(name: string): string {
-  return [
+  const yaml = [
     'apiVersion: yumdrake/v1',
     'kind: Service',
     `name: ${name}`,
@@ -174,8 +172,58 @@ function serviceYaml(name: string): string {
     "  pattern: '^\\d+\\.\\d+\\.\\d+$'",
     '  sort: semver',
     '  limit: 20',
-    '',
-  ].join('\n')
+    'environments:',
+  ]
+  environments.forEach((environment) => {
+    const ecs = `${name}-${environment}`
+    const ecr = `${environment.startsWith('prod') ? '333333333333' : '111111111111'}.dkr.ecr.eu-central-1.amazonaws.com/${name}`
+    const envFiles =
+      name === 'backend-api'
+        ? [
+            {
+              name: 'backend-api.env',
+              source: `example-org/env-config-repo/${environment}/backend-api/backend-api.env`,
+              destination: `s3://${environment}-config/env/backend-api/backend-api.env`,
+              line: 0,
+            },
+          ]
+        : []
+    const tomls =
+      name === 'billing'
+        ? [
+            {
+              name: 'billing.toml',
+              source: `s3://main-config-bucket/${environment}/billing.toml`,
+              destination: `s3://${environment}-config/toml/billing.toml`,
+              line: 0,
+            },
+          ]
+        : []
+    yaml.push(`  ${environment}:`)
+    const line = yaml.length + 1 // the first field, one line below the key
+    yaml.push(`    ecs_service: ${ecs}`, `    ecr_repository: ${ecr}`)
+    for (const [field, files] of [
+      ['env_files', envFiles],
+      ['tomls', tomls],
+    ] as const) {
+      if (files.length === 0) continue
+      yaml.push(`    ${field}:`)
+      for (const file of files) {
+        yaml.push(`      - name: ${file.name}`, `        source: ${file.source}`, `        destination: ${file.destination}`)
+        file.line = yaml.length - 2
+      }
+    }
+    perEnvironment[environment] = { ecs_service: ecs, ecr_repository: ecr, env_files: envFiles, tomls, line }
+  })
+  yaml.push('')
+  return {
+    file: `services/${name}.yaml`,
+    name,
+    versions: { pattern: '^\\d+\\.\\d+\\.\\d+$', sort: 'semver', limit: 20 },
+    environments: perEnvironment,
+    line: 2,
+    source: yaml.join('\n'),
+  }
 }
 
 export const servicesFixture: Service[] = inventoryFixture.services.map((summary) =>
@@ -195,12 +243,18 @@ export const foldersFixture: StoredFolder[] = [
   { id: 5, name: 'Archive', parent_id: null, path: ['Archive'] },
 ]
 
-export function buildJobDefinition(id: string, title: string, groups: NonNullable<JobDefinition['groups']>, approvalLabels: string[]): JobDefinition {
+export function buildJobDefinition(
+  id: string,
+  title: string,
+  groups: NonNullable<JobDefinition['groups']>,
+  approvalLabels: string[],
+  labels: string[] = ['dev', 'preprod', 'prod'],
+): JobDefinition {
   return {
     file: `jobs/${id}.yaml`,
     id,
     title,
-    labels: ['dev', 'preprod', 'prod'],
+    labels,
     labels_line: 4,
     groups,
     approval: approvalLabels.length > 0 ? { labels: approvalLabels, expires: 4 * 3600 * 1e9, line: 9 } : null,
@@ -237,6 +291,7 @@ const portalDefinition = buildJobDefinition(
   'Portal services',
   [{ id: 'portal', label: 'Portal services', services: ['backend-api', 'billing'], line: 6 }],
   [],
+  ['dev', 'preprod'], // not allowed in prod, so the freeze form leaves it out there
 )
 
 /** A job file as it would sit in git, written from the definition so the two agree. */
@@ -267,7 +322,7 @@ function jobYaml(definition: JobDefinition): string {
 const recent = t('2026-11-27T09:00:00Z')
 
 /** A job as the mock keeps it; the list counts (services, approval labels) are derived from the definition when it is served. */
-export type StoredJob = Omit<JobDetail, 'services' | 'approval_labels'>
+export type StoredJob = Omit<JobDetail, 'services' | 'approval_labels' | 'labels'>
 
 export const jobsFixture: StoredJob[] = [
   {
@@ -529,16 +584,21 @@ export const tokensFixture: Record<number, ApiToken[]> = {
       last_used_at: t('2026-11-26T12:00:00Z'),
     },
   ],
+  3: [{ id: 2, name: 'omer laptop', created_at: t('2026-11-05T10:00:00Z'), expires_at: t('2027-02-03T10:00:00Z'), last_used_at: null }],
+  4: [
+    { id: 3, name: 'ci deploy', created_at: t('2026-11-10T10:00:00Z'), expires_at: null, last_used_at: t('2026-11-27T11:50:00Z') },
+    { id: 4, name: 'old pipeline', created_at: t('2026-06-01T10:00:00Z'), expires_at: t('2026-09-01T10:00:00Z'), last_used_at: t('2026-08-30T10:00:00Z') },
+  ],
 }
 
 // ---- Freezes and Slack (Plan 7) ----------------------------------------------------------------
 
-/** One active freeze (every prod run) and one that has ended (a database migration in preprod-01). */
+/** One active freeze (every job in prod-01) and one that has ended (a database migration of the billing job in preprod-01). */
 export const freezesFixture: Freeze[] = [
   {
     id: 1,
-    label: 'prod',
-    environment: '',
+    environment: 'prod-01',
+    jobs: [],
     reason: 'Quarter-end change freeze',
     created_by_name: 'Dana Levi',
     created_at: t('2026-11-26T09:00:00Z'),
@@ -548,8 +608,8 @@ export const freezesFixture: Freeze[] = [
   },
   {
     id: 2,
-    label: '',
     environment: 'preprod-01',
+    jobs: ['deploy-billing'],
     reason: 'Database migration',
     created_by_name: 'Ron Shapira',
     created_at: t('2026-11-25T08:00:00Z'),
@@ -629,6 +689,6 @@ export function createMockState(): MockState {
     freezes: freezesFixture,
     slack: slackFixture,
     devices: {},
-    nextId: { folder: 6, job: 5, user: 10, group: 3, grant: 4, audit: 6, connection: 3, aws: 3, token: 2, run: 110, freeze: 3 },
+    nextId: { folder: 6, job: 5, user: 10, group: 3, grant: 4, audit: 6, connection: 3, aws: 3, token: 5, run: 110, freeze: 3 },
   })
 }

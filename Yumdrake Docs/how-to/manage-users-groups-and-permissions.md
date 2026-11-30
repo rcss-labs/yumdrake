@@ -14,12 +14,14 @@ You need `manage_access`. Some changes need a global admin, as explained below.
 | `cancel` | Cancel and discard runs. |
 | `approve` | Approve or reject a plan that waits for approval. |
 | `restore` | Restore a finished run, and check again or reconcile an unknown leg. |
+| `freeze` | Create a freeze on an environment. |
+| `lift_freeze` | Lift a freeze early. |
 | `manage_jobs` | Register and sync jobs. Registering an unprotected branch is for administrators only. |
 | `manage_connections` | AWS accounts, GitHub, inventory source, Slack, System health. |
-| `manage_access` | Users, groups, grants, mappings, freezes, releasing locks. |
+| `manage_access` | Users, groups, grants, mappings, releasing locks. |
 | `view_audit` | Read the audit log. |
 
-`run`, `cancel`, `approve`, `restore` and `view_logs` can be limited. A grant can name **one label** (any valid label, such as `dev`, `preprod` or `prod`; a label no environment uses yet is allowed) or **one environment**, not both, and optionally one **folder**. A scope that is left empty matches everything. A folder scope covers the folder and every folder inside it, not the folder above it or a sibling: a `run` grant on `Backend` lets a person run jobs in `Backend/Payments`, a grant on `Backend/Payments` does not cover jobs in `Backend`. `manage_jobs`, `manage_connections`, `manage_access` and `view_audit` cannot be limited.
+`run`, `cancel`, `approve`, `restore` and `view_logs` can be limited by label, environment and folder. `freeze` and `lift_freeze` can be limited by label or environment but not by folder, because a freeze belongs to an environment; a freeze grant scoped to a folder is refused. A grant can name **one label** (any valid label, such as `dev`, `preprod` or `prod`; a label no environment uses yet is allowed) or **one environment**, not both, and optionally one **folder**. A scope that is left empty matches everything. A folder scope covers the folder and every folder inside it, not the folder above it or a sibling: a `run` grant on `Backend` lets a person run jobs in `Backend/Payments`, a grant on `Backend/Payments` does not cover jobs in `Backend`. `manage_jobs`, `manage_connections`, `manage_access` and `view_audit` cannot be limited.
 
 A group marked **admin** has every action.
 

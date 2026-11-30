@@ -22,7 +22,7 @@ describe('the application shell', () => {
       'Runs',
       'Queue',
       'Approvals',
-      'Versions',
+      'Freezes',
       'Inventory',
       'CLI',
       'Admin',
@@ -105,12 +105,17 @@ describe('the application shell', () => {
     for (const [route, title] of [
       ['/runs', 'Runs'],
       ['/approvals', 'Approvals'],
-      ['/versions', 'Versions'],
     ] as const) {
       const { unmount } = renderApp(<App />, { route })
       expect(await screen.findByRole('heading', { level: 1, name: title })).toBeInTheDocument()
       unmount()
     }
+  })
+
+  it('sends an old /versions link to the Overview', async () => {
+    const { location } = renderApp(<App />, { route: '/versions' })
+    expect(await screen.findByRole('heading', { level: 1, name: 'Overview' })).toBeInTheDocument()
+    expect(location().pathname).toBe('/')
   })
 
   it('shows no access, and asks the admin endpoints for nothing, to a non-admin on an admin address', async () => {

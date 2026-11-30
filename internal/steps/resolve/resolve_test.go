@@ -340,6 +340,9 @@ func inventory() spec.Inventory {
 	}
 }
 
+// testJobID is the job of every claimed run.
+const testJobID = "deploy-backend"
+
 func claimed(t *testing.T, label string, sel engine.Selection) queue.Claimed {
 	t.Helper()
 	selection, err := json.Marshal(sel)
@@ -349,7 +352,7 @@ func claimed(t *testing.T, label string, sel engine.Selection) queue.Claimed {
 	return queue.Claimed{
 		Leg: store.Leg{ID: 1, RunID: runID, Kind: "resolve"},
 		Run: store.Run{
-			ID: runID, Environment: "prod-1", Label: label, AWSAccount: account,
+			ID: runID, JobID: testJobID, Environment: "prod-1", Label: label, AWSAccount: account,
 			InventoryCommit: "inv-commit", JobCommit: "job-commit", InventorySnapshotID: snapshotID,
 			Selection: selection,
 		},
@@ -1048,21 +1051,24 @@ func TestThrottlingIsRetriedThenFails(t *testing.T) {
 	}
 }
 
-func TestFrozenLabelOrEnvironmentIsAFailedPreflightCheck(t *testing.T) {
+func TestFreezeOfTheEnvironmentIsAFailedPreflightCheck(t *testing.T) {
 	until := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
-	for name, freeze := range map[string]store.Freeze{
-		"label":       {Label: "prod", Reason: "release freeze", ExpiresAt: until},
-		"environment": {Environment: "prod-1", Reason: "release freeze", ExpiresAt: until},
+	for name, c := range map[string]struct {
+		freeze store.Freeze
+		want   string
+	}{
+		"all jobs":      {store.Freeze{Environment: "prod-1", Reason: "release freeze", ExpiresAt: until}, "release freeze, until 2026-12-01 09:00 UTC"},
+		"the run's job": {store.Freeze{Environment: "prod-1", Jobs: []string{testJobID}, Reason: "release freeze", ExpiresAt: until}, "release freeze (" + testJobID + "), until 2026-12-01 09:00 UTC"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness()
 			task := claimed(t, "prod", defaultSelection())
-			task.Leg.Input = store.FreezesInput([]store.Freeze{freeze})
+			task.Leg.Input = store.FreezesInput([]store.Freeze{c.freeze})
 			out, m := h.run(t, task)
 
-			c, ok := check(m, "", "Frozen")
-			if !ok || c.Status != "failed" || c.Detail != "release freeze, until 2026-12-01 09:00 UTC" {
-				t.Fatalf("freeze check = %+v, %v; want a failed Frozen check worded with the reason and the end", c, ok)
+			got, ok := check(m, "", "Frozen")
+			if !ok || got.Status != "failed" || got.Detail != c.want {
+				t.Fatalf("freeze check = %+v, %v; want a failed Frozen check worded %q", got, ok, c.want)
 			}
 			if out.State != "failed" || out.FailureShort != "preflight failed: 1 checks" {
 				t.Errorf("outcome = %q %q, want a failed preflight with that one check", out.State, out.FailureShort)
@@ -1070,13 +1076,29 @@ func TestFrozenLabelOrEnvironmentIsAFailedPreflightCheck(t *testing.T) {
 		})
 	}
 
-	t.Run("another label is not frozen", func(t *testing.T) {
+	// Review Focus 1 and 2: freezes that must not block this run.
+	for name, freeze := range map[string]store.Freeze{
+		"another environment":     {Environment: "dev-1", Reason: "x", ExpiresAt: until},
+		"another job in this env": {Environment: "prod-1", Jobs: []string{"some-other-job"}, Reason: "x", ExpiresAt: until},
+	} {
+		t.Run(name+" is not frozen", func(t *testing.T) {
+			h := newHarness()
+			task := claimed(t, "prod", defaultSelection())
+			task.Leg.Input = store.FreezesInput([]store.Freeze{freeze})
+			out, m := h.run(t, task)
+			if _, ok := check(m, "", "Frozen"); ok || out.State != "succeeded" {
+				t.Errorf("the freeze changed the outcome: %q, %+v", out.State, m.Checks)
+			}
+		})
+	}
+
+	t.Run("an old label freeze in the leg input never blocks", func(t *testing.T) {
 		h := newHarness()
 		task := claimed(t, "prod", defaultSelection())
-		task.Leg.Input = store.FreezesInput([]store.Freeze{{Label: "dev", Reason: "x", ExpiresAt: until}})
+		task.Leg.Input = []byte(`{"freezes":[{"label":"prod","reason":"x","expires_at":"2026-12-01T09:00:00Z"}]}`)
 		out, m := h.run(t, task)
 		if _, ok := check(m, "", "Frozen"); ok || out.State != "succeeded" {
-			t.Errorf("a freeze on another label changed the outcome: %q, %+v", out.State, m.Checks)
+			t.Errorf("an old label freeze changed the outcome: %q, %+v", out.State, m.Checks)
 		}
 	})
 }

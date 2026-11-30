@@ -61,7 +61,7 @@ func TestAutoStartDeployWithFailedChecksDoesNotStart(t *testing.T) {
 
 func TestAutoStartDeployUnderFreezeWaitsWithTheReason(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
-	f := h.freeze(testLabel, "", "quarter-end change freeze", 2*time.Hour)
+	f := h.freeze(testEnvironment, nil, "quarter-end change freeze", 2*time.Hour)
 	run := h.create(h.starter, true, "s1")
 	h.advance(run.ID)
 	h.resolved(run.ID)

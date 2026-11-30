@@ -9,13 +9,13 @@ import (
 	"sort"
 )
 
-// LoadDir reads <inventoryDir>/environments.yaml and every
+// LoadDir reads <inventoryDir>/accounts.yaml and every
 // <inventoryDir>/services/*.yaml, builds the inventory, then parses each job
 // file. Jobs are checked against the inventory only when the inventory itself
 // is free of problems, because a broken inventory would make every job look
 // wrong too. Problems carry the paths as given (inventoryDir joined with the
 // file name, or the job path unchanged) and are sorted. A missing
-// environments.yaml is a problem, not an error return.
+// accounts.yaml is a problem, not an error return.
 func LoadDir(inventoryDir string, jobFiles []string) (Inventory, []Job, Problems) {
 	var problems Problems
 	readFailure := func(path string, err error) {
@@ -27,11 +27,14 @@ func LoadDir(inventoryDir string, jobFiles []string) (Inventory, []Job, Problems
 	}
 
 	var inv Inventory
-	envPath := filepath.Join(inventoryDir, "environments.yaml")
-	if data, err := readFile(envPath); err != nil {
-		readFailure(envPath, err)
+	accountsPath := filepath.Join(inventoryDir, "accounts.yaml")
+	if oldPath := filepath.Join(inventoryDir, "environments.yaml"); fileExists(oldPath) {
+		problems = append(problems, ReplacedEnvironmentsProblem(oldPath))
+	}
+	if data, err := readFile(accountsPath); err != nil {
+		readFailure(accountsPath, err)
 	} else {
-		environments, parseProblems := ParseEnvironments(envPath, data)
+		environments, parseProblems := ParseAccounts(accountsPath, data)
 		problems = append(problems, parseProblems...)
 
 		servicePaths, err := filepath.Glob(filepath.Join(inventoryDir, "services", "*.yaml"))
@@ -65,7 +68,7 @@ func LoadDir(inventoryDir string, jobFiles []string) (Inventory, []Job, Problems
 		}
 
 		var inventoryProblems Problems
-		inv, inventoryProblems = BuildInventory(envPath, environments, services)
+		inv, inventoryProblems = BuildInventory(accountsPath, environments, services)
 		problems = append(problems, inventoryProblems...)
 	}
 	inventoryValid := len(problems) == 0
@@ -85,6 +88,17 @@ func LoadDir(inventoryDir string, jobFiles []string) (Inventory, []Job, Problems
 		jobs = append(jobs, job)
 	}
 	return inv, jobs, problems.Sorted()
+}
+
+// ReplacedEnvironmentsProblem is the problem for a leftover environments.yaml,
+// which accounts.yaml replaced.
+func ReplacedEnvironmentsProblem(file string) Problem {
+	return Problem{File: file, Message: "environments.yaml was replaced by accounts.yaml: list each environment under its AWS account"}
+}
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }
 
 // YmlExtensionProblem is the problem for a service file named *.yml, which the

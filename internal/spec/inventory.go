@@ -39,7 +39,7 @@ func (inv Inventory) ServiceNames() []string {
 // destination clashes. It reports every problem at once, sorted. The returned
 // inventory holds the first definition of any duplicated name; callers must
 // not use it when problems are returned.
-func BuildInventory(envFile string, envs []Environment, services []Service) (Inventory, Problems) {
+func BuildInventory(accountsFile string, envs []Environment, services []Service) (Inventory, Problems) {
 	var problems Problems
 	add := func(file string, line int, format string, args ...any) {
 		problems = append(problems, Problem{File: file, Line: line, Message: fmt.Sprintf(format, args...)})
@@ -47,12 +47,12 @@ func BuildInventory(envFile string, envs []Environment, services []Service) (Inv
 
 	inv := Inventory{Services: map[string]Service{}}
 	if len(envs) == 0 {
-		add(envFile, 0, "no environments defined: at least one environment is required")
+		add(accountsFile, 0, "no environments defined: at least one environment is required")
 	}
 	known := map[string]Environment{}
 	for _, environment := range envs {
 		if first, dup := known[environment.Name]; dup {
-			add(envFile, environment.Line, "environment %q is defined more than once (first on line %d)", environment.Name, first.Line)
+			add(accountsFile, environment.Line, "environment %q is defined more than once (first on line %d)", environment.Name, first.Line)
 			continue
 		}
 		known[environment.Name] = environment

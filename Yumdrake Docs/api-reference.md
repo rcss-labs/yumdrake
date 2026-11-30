@@ -149,10 +149,14 @@ The CLI polls `POST /api/v1/cli/login/token` with `{"device_code": "..."}`, no f
 | `POST /api/v1/tokens` | `view`, session only | Creates a token. |
 | `DELETE /api/v1/tokens/{id}` | `view` | Revokes one of your tokens. `204`. |
 | `POST /api/v1/admin/users/{id}/tokens` | Global admin, session only | Mints a token for a `service` user. |
+| `GET /api/v1/admin/tokens` | `manage_access`, session only | Every token of every user that is not revoked, newest first: `{"tokens": [{"id", "name", "created_at", "last_used_at", "expires_at", "expired", "owner": {"id", "name", "email", "source"}}]}`. `source` is `local`, `service` or `saml`; `expired` is true for a token past its expiry that nobody revoked. `[]` when there are none. |
+| `DELETE /api/v1/admin/tokens/{id}` | `manage_access`, session only | Revokes any user's token. `204`; `404` for an unknown or already revoked token. Audited as `token.revoke` with `{"owner_id", "by_admin": true}`. |
 
 `POST /api/v1/tokens` takes `{"name": "ci", "ttl_days": 90}`. The name is required and at most 100 characters. `ttl_days` is 0 (the default, 90 days) to 365. `201`, with the token fields and `"plaintext": "ymd_..."`, which is shown only here. A request made with a token answers `403` "Sign in with your browser to manage tokens". A token may revoke only itself.
 
 `POST /api/v1/admin/users/{id}/tokens` has the same body and answer. It needs a global admin (`manage_access` alone is not enough) and a browser session. It answers `422` unless the user is an enabled `service` user. It is audited with the token's id and name, never its value.
+
+The two `/api/v1/admin/tokens` routes answer `403` "Sign in with your browser to manage tokens" to a request made with a token, so a token can never list or revoke other people's tokens.
 
 ## Inventory, folders and jobs
 
@@ -180,14 +184,20 @@ The CLI polls `POST /api/v1/cli/login/token` with `{"device_code": "..."}`, no f
  "rejected": {"commit": "a1b2...", "problems": [{"file": "services/orders.yaml", "line": 7, "message": "..."}]},
  "environments": [{"name": "dev-02", "label": "dev", "aws_account": "222222222222", "config_fallback": true},
   {"name": "prod-01", "label": "prod", "aws_account": "333333333333", "config_fallback": false}],
- "services": [{"name": "orders", "environments": ["dev-02", "prod-01"]}]}
+ "accounts": [{"aws_account": "222222222222", "name": "dev-account", "environments": ["dev-02"]},
+  {"aws_account": "333333333333", "name": null, "environments": ["prod-01"]}],
+ "services": [{"name": "orders", "environments": ["dev-02", "prod-01"], "file": "services/orders.yaml",
+  "blocks": {"dev-02": {"ecs_service": "cluster/orders", "ecr_repository": "222222222222.dkr.ecr.eu-central-1.amazonaws.com/orders", "env_files": [], "tomls": [], "line": 10},
+   "prod-01": {"ecs_service": "cluster/orders", "ecr_repository": "333333333333.dkr.ecr.eu-central-1.amazonaws.com/orders", "env_files": [], "tomls": [], "line": 16}},
+  "source": "apiVersion: yumdrake/v1\n..."}],
+ "source": "accounts:\n  - aws_account: ..."}
 ```
 
-`rejected` is null unless a newer commit was refused.
+`rejected` is null unless a newer commit was refused. `environments` is the flat list of every environment; `accounts` groups the same environments by the AWS account that owns them in `accounts.yaml`, accounts in order of first appearance and environments in file order. `name` is the name the account is connected under in Admin, and null when it is not connected. `accounts` is `[]` while no inventory is active. `source` is the text of `accounts.yaml` at the active commit, and `""` when no inventory is active or the snapshot holds no text for it. Each entry of `services` lists the service's `environments` (in the order of `environments` above), its `file`, a `blocks` map from each of those environments to its block (`ecs_service`, `ecr_repository`, `env_files`, `tomls`, `line`; lists are `[]`, never null), and `source`, the text of the service file at the active commit (`""` when the snapshot holds none).
 
 `POST /api/v1/jobs` takes `{"repo": "example-org/deploy-config", "branch": "main", "path": "jobs/deploy-backend.yaml"}`; `path` is required. A `folder_id` is refused (`400`): the job's folder comes from `folder:` in its file, is created by the first good sync, and follows the file afterwards (audit entries `folder.create` and `job.folder_change`, made by the system). `409` if that file is already registered. For a caller who is not an administrator, `400` if the branch is not protected on GitHub or does not exist, and `503` if GitHub cannot be reached to check; nothing is stored in those cases.
 
-A job summary has `id`, `job_id`, `title`, `folder_id` (0 until the first good sync), `folder` (the path, such as `Backend/Payments`), `repo`, `branch`, `path`, `runnable`, `commit`, `synced_at`, `checked_at`, `problem_count`, `sync_error`, `sync_error_at`, `services` and `approval_labels`. The detail adds `definition` (the last good parsed job, or null), `source` (its YAML), `problems` and `problems_commit`.
+A job summary has `id`, `job_id`, `title`, `folder_id` (0 until the first good sync), `folder` (the path, such as `Backend/Payments`), `repo`, `branch`, `path`, `runnable`, `commit`, `synced_at`, `checked_at`, `problem_count`, `sync_error`, `sync_error_at`, `services`, `approval_labels` and `labels` (the environment labels the last good definition may run in; `[]` when there is none). The detail adds `definition` (the last good parsed job, or null), `source` (its YAML), `problems` and `problems_commit`.
 
 `GET /api/v1/jobs/{id}/versions?environment=dev-02` (the parameter is required) answers:
 
@@ -380,7 +390,7 @@ The settings are `{"enabled", "idp_metadata_xml", "entity_id", "entity_id_defaul
 
 ### Users, groups, grants and mappings
 
-The routes in this section need `manage_access`, except `GET /api/v1/admin/audit`, which needs `view_audit`.
+The routes in this section need `manage_access`, except `GET /api/v1/admin/audit`, which needs `view_audit`, and the [freeze routes](#freezes), which need `freeze` and `lift_freeze`.
 
 | Method and path | Does |
 | --- | --- |
@@ -400,7 +410,7 @@ The routes in this section need `manage_access`, except `GET /api/v1/admin/audit
 | `DELETE /api/v1/admin/grants/{id}` | `204`. |
 | `GET /api/v1/admin/audit` | The audit log. |
 
-A grant's `action` is one of `view_logs`, `run`, `cancel`, `approve`, `restore`, `manage_jobs`, `manage_connections`, `manage_access`, `view_audit`. `label` is any valid label (lowercase letters, digits and hyphens, starting with a letter, at most 32 characters), which need not be used by an environment yet; give a label or an environment, not both; `manage_jobs`, `manage_connections`, `manage_access` and `view_audit` cannot be limited at all. `folder_id` 0 means any folder; a folder grant also covers the folders inside that folder.
+A grant's `action` is one of `view_logs`, `run`, `cancel`, `approve`, `restore`, `freeze`, `lift_freeze`, `manage_jobs`, `manage_connections`, `manage_access`, `view_audit`. `label` is any valid label (lowercase letters, digits and hyphens, starting with a letter, at most 32 characters), which need not be used by an environment yet; give a label or an environment, not both; `manage_jobs`, `manage_connections`, `manage_access` and `view_audit` cannot be limited at all, and `freeze` and `lift_freeze` cannot be limited to a folder (`400`). `folder_id` 0 means any folder; a folder grant also covers the folders inside that folder.
 
 Errors for these routes: `403` when a non-admin touches administrator power, or a grant wider than their own, or a grant of `manage_access`, `manage_connections`, `manage_jobs` or `view_audit`, or creating an account, or disabling or enabling a user who is in a group holding more than the caller does; `409` "at least one enabled user must stay in an admin group", or when the thing already exists; `400` "the request names a group or folder that does not exist".
 
@@ -417,10 +427,10 @@ Errors for these routes: `403` when a non-admin touches administrator power, or 
 | Method and path | Permission | Does |
 | --- | --- | --- |
 | `GET /api/v1/freezes` | `view` | `{"active": [...], "ended": [...]}`. Ended freezes are those from the last 30 days, at most 50. |
-| `POST /api/v1/admin/freezes` | `manage_access` | Creates a freeze. `201`. |
-| `DELETE /api/v1/admin/freezes/{id}` | `manage_access` | Lifts it. `204`. |
+| `POST /api/v1/admin/freezes` | `freeze` | Creates a freeze. `201`. The permission is checked against the environment and its label in the active inventory; a failure is `403`. |
+| `DELETE /api/v1/admin/freezes/{id}` | `lift_freeze` | Lifts it. `204`. Checked against the freeze's environment; for an environment that left the inventory only a grant with no label (unscoped, or naming that environment) counts. |
 
-Create takes `{"label": "prod", "reason": "Release week", "expires_at": "2026-12-05T09:00:00Z"}`, or `"environment": "prod-01"` instead of `label`. Give exactly one of the two. `reason` is required and at most 300 characters; `expires_at` must be in the future and at most 30 days away. A freeze is `{"id", "label", "environment", "reason", "created_by", "created_by_name", "created_at", "expires_at", "ended_at", "ended_by_name", "active"}`.
+Create takes `{"environment": "prod-01", "jobs": ["deploy-backend"], "reason": "Release week", "expires_at": "2026-12-05T09:00:00Z"}`. `environment` must be in the active inventory. `jobs` lists job ids that must be registered jobs; leave it out or empty to freeze every job in the environment. An unknown environment or job id is a `400` and nothing is stored, and so is a job whose last good definition does not allow the environment's label (or that has none): `job "<id>" cannot run in environment "<env>" (label "<label>")`. `reason` is required and at most 300 characters; `expires_at` must be in the future and at most 30 days away. A freeze is `{"id", "environment", "jobs", "reason", "created_by", "created_by_name", "created_at", "expires_at", "ended_at", "ended_by_name", "active"}`.
 
 ## Health and system endpoints
 

@@ -24,9 +24,9 @@ describe('the admin page', () => {
     const { names } = await tabNames(adminMe)
     expect(names).toEqual([
       'Users',
+      'CLI tokens',
       'Groups and permissions',
       'Single sign-on',
-      'Freezes',
       'AWS accounts',
       'GitHub',
       'Git sources',
@@ -38,7 +38,7 @@ describe('the admin page', () => {
 
   it('shows only the access sections to an access manager', async () => {
     const { names } = await tabNames(accessManagerMe)
-    expect(names).toEqual(['Users', 'Groups and permissions', 'Single sign-on', 'Freezes'])
+    expect(names).toEqual(['Users', 'CLI tokens', 'Groups and permissions', 'Single sign-on'])
   })
 
   it('shows only the connection sections to a connections manager', async () => {

@@ -54,6 +54,7 @@ const LIST_FIELDS: ReadonlySet<string> = new Set([
   'groups',
   'jobs',
   'labels',
+  'labels',
   'legs',
   'lines',
   'locks',

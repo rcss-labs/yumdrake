@@ -22,6 +22,7 @@ import (
 const (
 	testEnvironment = "staging"
 	testLabel       = "dev"
+	testJobID       = "release"
 	testAWSAccount  = "111122223333"
 )
 

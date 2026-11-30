@@ -1,7 +1,7 @@
 package spec
 
 // KnownFields lists every key the parser accepts for a file kind
-// ("Environments", "Service" or "Job") as dotted paths, one entry per key
+// ("Accounts", "Service" or "Job") as dotted paths, one entry per key
 // including keys that only hold other keys. It returns nil for an unknown kind.
 //
 // Path notation:
@@ -24,9 +24,10 @@ func KnownFields(kind string) []string {
 
 	under("", headerFields)
 	switch kind {
-	case "Environments":
-		under("", environmentsFile)
-		under("environments[].", environmentFields)
+	case "Accounts":
+		under("", accountsFile)
+		under("accounts[].", accountFields)
+		under("accounts[].environments[].", environmentFields)
 	case "Service":
 		under("", serviceFile)
 		under("versions.", versionsFields)

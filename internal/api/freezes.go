@@ -2,8 +2,10 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -29,15 +31,16 @@ const (
 func (s *server) freezeRoutes() []routeDef {
 	return []routeDef{
 		{"GET /api/v1/freezes", auth.View, s.listFreezes},
-		{"POST /api/v1/admin/freezes", auth.ManageAccess, s.createFreeze},
-		{"DELETE /api/v1/admin/freezes/{id}", auth.ManageAccess, s.liftFreeze},
+		{"POST /api/v1/admin/freezes", auth.Freeze, s.createFreeze},
+		{"DELETE /api/v1/admin/freezes/{id}", auth.LiftFreeze, s.liftFreeze},
 	}
 }
 
 type freezeResponse struct {
-	ID            int64      `json:"id"`
-	Label         string     `json:"label"`
-	Environment   string     `json:"environment"`
+	ID          int64  `json:"id"`
+	Environment string `json:"environment"`
+	// Jobs are the job ids the freeze covers; empty means every job.
+	Jobs          []string   `json:"jobs"`
 	Reason        string     `json:"reason"`
 	CreatedBy     int64      `json:"created_by"`
 	CreatedByName string     `json:"created_by_name"`
@@ -62,7 +65,7 @@ func (s *server) freezeView(ctx context.Context, names map[int64]string, f store
 		return freezeResponse{}, err
 	}
 	view := freezeResponse{
-		ID: f.ID, Label: f.Label, Environment: f.Environment, Reason: f.Reason,
+		ID: f.ID, Environment: f.Environment, Jobs: nonNilStrings(f.Jobs), Reason: f.Reason,
 		CreatedBy: f.CreatedBy, CreatedByName: creator,
 		CreatedAt: f.CreatedAt.UTC(), ExpiresAt: f.ExpiresAt.UTC(),
 		Active: f.LiftedAt == nil && f.ExpiresAt.After(now),
@@ -123,9 +126,17 @@ func (s *server) listFreezes(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// nonNilStrings keeps a list a JSON array when it is empty.
+func nonNilStrings(list []string) []string {
+	if list == nil {
+		return []string{}
+	}
+	return list
+}
+
 type createFreezeRequest struct {
-	Label       string     `json:"label"`
 	Environment string     `json:"environment"`
+	Jobs        []string   `json:"jobs"` // job ids; empty or absent means every job
 	Reason      string     `json:"reason"`
 	ExpiresAt   *time.Time `json:"expires_at"`
 }
@@ -140,16 +151,41 @@ func (s *server) createFreeze(w http.ResponseWriter, r *http.Request) {
 		invalid(w, problem)
 		return
 	}
+	jobs := uniqueStrings(req.Jobs)
+	// The environment must exist before its label, and so the permission, is known.
+	if problem, err := s.unknownFreezeTarget(r.Context(), req.Environment, nil); err != nil {
+		s.internalError(w, r, err)
+		return
+	} else if problem != "" {
+		invalid(w, problem)
+		return
+	}
 	principal, _ := PrincipalFrom(r.Context())
+	label, _, err := s.environmentLabel(r.Context(), req.Environment)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	if !principal.Can(auth.Freeze, auth.Target{Label: label, Environment: req.Environment}) {
+		forbidden(w)
+		return
+	}
+	if problem, err := s.unknownFreezeTarget(r.Context(), req.Environment, jobs); err != nil {
+		s.internalError(w, r, err)
+		return
+	} else if problem != "" {
+		invalid(w, problem)
+		return
+	}
 	var created store.Freeze
-	err := s.auditedWrite(r, func(ctx context.Context, tx pgx.Tx) (audit.Event, error) {
+	err = s.auditedWrite(r, func(ctx context.Context, tx pgx.Tx) (audit.Event, error) {
 		var err error
 		created, err = store.CreateFreeze(ctx, tx, store.Freeze{
-			Label: req.Label, Environment: req.Environment, Reason: strings.TrimSpace(req.Reason),
+			Environment: req.Environment, Jobs: jobs, Reason: strings.TrimSpace(req.Reason),
 			CreatedBy: principal.UserID, CreatedAt: now, ExpiresAt: *req.ExpiresAt,
 		})
 		return audit.Event{Action: "freeze.create", TargetType: "freeze", TargetID: idString(created.ID), Detail: map[string]any{
-			"label": created.Label, "environment": created.Environment, "reason": created.Reason, "expires_at": created.ExpiresAt.UTC(),
+			"environment": created.Environment, "jobs": nonNilStrings(created.Jobs), "reason": created.Reason, "expires_at": created.ExpiresAt.UTC(),
 		}}, err
 	})
 	if err != nil {
@@ -172,12 +208,12 @@ func validateFreeze(req createFreezeRequest, now time.Time) string {
 		return "reason is required"
 	case utf8.RuneCountInString(reason) > maxFreezeReasonRunes:
 		return "reason is too long"
-	case (req.Label == "") == (req.Environment == ""):
-		return "give exactly one of label and environment"
-	case req.Environment != "" && !environmentPattern.MatchString(req.Environment):
+	case req.Environment == "":
+		return "environment is required"
+	case !environmentPattern.MatchString(req.Environment):
 		return "environment must be an environment name: lower case letters, digits and hyphens, at most 63 characters"
-	case req.Label != "" && !spec.ValidLabel(req.Label):
-		return fmt.Sprintf("label %q is invalid: %s", req.Label, spec.LabelRule)
+	case slices.ContainsFunc(req.Jobs, func(id string) bool { return strings.TrimSpace(id) == "" }):
+		return "job ids must not be empty"
 	case req.ExpiresAt == nil:
 		return "expires_at is required"
 	case !req.ExpiresAt.After(now):
@@ -188,6 +224,59 @@ func validateFreeze(req createFreezeRequest, now time.Time) string {
 	return ""
 }
 
+// uniqueStrings drops repeats and keeps the first occurrence's order.
+func uniqueStrings(list []string) []string {
+	out := make([]string, 0, len(list))
+	for _, item := range list {
+		if !slices.Contains(out, item) {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+// unknownFreezeTarget returns what is wrong with the environment or job ids of
+// a create request, checked against the active inventory and the registered
+// jobs, or "".
+func (s *server) unknownFreezeTarget(ctx context.Context, environment string, jobs []string) (string, error) {
+	snapshot, active, err := store.ActiveSnapshot(ctx, s.Pool)
+	if err != nil {
+		return "", err
+	}
+	if !active {
+		return "no inventory is active, so there is no environment to freeze", nil
+	}
+	var inventory spec.Inventory
+	if err := json.Unmarshal(snapshot.Inventory, &inventory); err != nil {
+		return "", fmt.Errorf("decode active inventory: %w", err)
+	}
+	target, ok := inventory.Environment(environment)
+	if !ok {
+		return fmt.Sprintf("environment %q is not in the inventory", environment), nil
+	}
+	if len(jobs) == 0 {
+		return "", nil
+	}
+	sources, err := store.ListJobSources(ctx, s.Pool)
+	if err != nil {
+		return "", err
+	}
+	for _, job := range jobs {
+		index := slices.IndexFunc(sources, func(source store.JobSource) bool { return source.JobID == job })
+		if index < 0 {
+			return fmt.Sprintf("job %q is not a known job", job), nil
+		}
+		labels, err := lastGoodLabels(sources[index])
+		if err != nil {
+			return "", err
+		}
+		if !slices.Contains(labels, target.Label) {
+			return fmt.Sprintf("job %q cannot run in environment %q (label %q)", job, environment, target.Label), nil
+		}
+	}
+	return "", nil
+}
+
 func (s *server) liftFreeze(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(r)
 	if !ok {
@@ -195,7 +284,23 @@ func (s *server) liftFreeze(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	principal, _ := PrincipalFrom(r.Context())
-	err := s.auditedWrite(r, func(ctx context.Context, tx pgx.Tx) (audit.Event, error) {
+	freeze, err := store.GetFreeze(r.Context(), s.Pool, id)
+	if err != nil {
+		s.writeAccessError(w, r, err, "freeze")
+		return
+	}
+	// An environment that left the inventory has no label: only a grant that
+	// names no label (unscoped, or by environment name) covers it.
+	label, _, err := s.environmentLabel(r.Context(), freeze.Environment)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	if !principal.Can(auth.LiftFreeze, auth.Target{Label: label, Environment: freeze.Environment}) {
+		forbidden(w)
+		return
+	}
+	err = s.auditedWrite(r, func(ctx context.Context, tx pgx.Tx) (audit.Event, error) {
 		if err := store.LiftFreeze(ctx, tx, id, principal.UserID, s.Now()); err != nil {
 			return audit.Event{}, err
 		}
@@ -206,4 +311,36 @@ func (s *server) liftFreeze(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// environmentLabel returns the label of an environment of the active
+// inventory; found is false (and label "") when there is no active inventory
+// or the environment is not in it.
+func (s *server) environmentLabel(ctx context.Context, environment string) (label string, found bool, err error) {
+	snapshot, active, err := store.ActiveSnapshot(ctx, s.Pool)
+	if err != nil || !active {
+		return "", false, err
+	}
+	var inventory spec.Inventory
+	if err := json.Unmarshal(snapshot.Inventory, &inventory); err != nil {
+		return "", false, fmt.Errorf("decode active inventory: %w", err)
+	}
+	target, ok := inventory.Environment(environment)
+	if !ok {
+		return "", false, nil
+	}
+	return target.Label, true, nil
+}
+
+// lastGoodLabels returns the environment labels the job's last good
+// definition allows: [] (never nil) when it has none.
+func lastGoodLabels(job store.JobSource) ([]string, error) {
+	if job.LastGood == nil {
+		return []string{}, nil
+	}
+	var definition spec.Job
+	if err := json.Unmarshal(job.LastGood, &definition); err != nil {
+		return nil, fmt.Errorf("decode last good of job source %d: %w", job.ID, err)
+	}
+	return nonNilStrings(definition.Labels), nil
 }
