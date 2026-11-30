@@ -1,0 +1,99 @@
+package workspace
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
+)
+
+const (
+	// defaultPartSize is the size of one multipart part: 16 MiB leaves room for
+	// objects up to 160 GB within S3's 10000 parts.
+	defaultPartSize = 16 << 20
+	maxParts        = 10000
+)
+
+// upload streams r into key. An object that fits in one part is one PutObject;
+// a larger one is a multipart upload that is aborted if anything fails, so no
+// half-written object is left. It returns the bytes stored.
+func (w *Workspace) upload(ctx context.Context, key string, r io.Reader) (int64, error) {
+	return Upload(ctx, w.client, w.bucket, key, r, w.partSize)
+}
+
+// Upload streams r to s3://bucket/key as described for workspace uploads.
+func Upload(ctx context.Context, client S3, bucket, key string, r io.Reader, partSize int64) (int64, error) {
+	first := make([]byte, partSize)
+	n, err := io.ReadFull(r, first)
+	switch {
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		_, putErr := client.PutObject(ctx, &s3.PutObjectInput{
+			Bucket: aws.String(bucket), Key: aws.String(key), Body: bytes.NewReader(first[:n]), ContentLength: aws.Int64(int64(n)),
+		})
+		if putErr != nil {
+			return 0, fmt.Errorf("workspace: put %s: %w", key, putErr)
+		}
+		return int64(n), nil
+	case err != nil:
+		return 0, fmt.Errorf("workspace: read the data for %s: %w", key, err)
+	}
+
+	created, err := client.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{Bucket: aws.String(bucket), Key: aws.String(key)})
+	if err != nil {
+		return 0, fmt.Errorf("workspace: start the upload of %s: %w", key, err)
+	}
+	uploadID := created.UploadId
+	abort := func() {
+		// The caller's context may be what failed; the abort must still go out.
+		_, _ = client.AbortMultipartUpload(context.WithoutCancel(ctx), &s3.AbortMultipartUploadInput{
+			Bucket: aws.String(bucket), Key: aws.String(key), UploadId: uploadID,
+		})
+	}
+	var parts []s3types.CompletedPart
+	total := int64(0)
+	buffer := first
+	size := n
+	for number, finalPart := int32(1), false; ; number++ {
+		if number > maxParts {
+			abort()
+			return 0, fmt.Errorf("workspace: %s needs more than %d parts; raise the part size", key, maxParts)
+		}
+		out, err := client.UploadPart(ctx, &s3.UploadPartInput{
+			Bucket: aws.String(bucket), Key: aws.String(key), UploadId: uploadID, PartNumber: aws.Int32(number),
+			Body: bytes.NewReader(buffer[:size]), ContentLength: aws.Int64(int64(size)),
+		})
+		if err != nil {
+			abort()
+			return 0, fmt.Errorf("workspace: upload part %d of %s: %w", number, key, err)
+		}
+		parts = append(parts, s3types.CompletedPart{ETag: out.ETag, PartNumber: aws.Int32(number)})
+		total += int64(size)
+		if finalPart {
+			break
+		}
+
+		size, err = io.ReadFull(r, buffer)
+		if errors.Is(err, io.EOF) { // nothing left after the last full part
+			break
+		}
+		if errors.Is(err, io.ErrUnexpectedEOF) { // the next part is the last, and shorter
+			finalPart = true
+		} else if err != nil {
+			abort()
+			return 0, fmt.Errorf("workspace: read the data for %s: %w", key, err)
+		}
+	}
+	if _, err := client.CompleteMultipartUpload(ctx, &s3.CompleteMultipartUploadInput{
+		Bucket: aws.String(bucket), Key: aws.String(key), UploadId: uploadID,
+		MultipartUpload: &s3types.CompletedMultipartUpload{Parts: parts},
+	}); err != nil {
+		abort()
+		return 0, fmt.Errorf("workspace: finish the upload of %s: %w", key, err)
+	}
+	return total, nil
+}

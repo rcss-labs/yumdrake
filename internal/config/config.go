@@ -16,12 +16,18 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/rcss-labs/yumdrake/internal/awsx"
 )
 
 // Common holds the settings shared by both service binaries.
 type Common struct {
+	// Workspace is where steps that move files between S3 locations and tasks
+	// keep their files for the length of a run (YUMDRAKE_WORKSPACE_*). The
+	// runner uses it; the orchestrator deletes a run's prefix when the run ends.
+	Workspace Workspace
+
 	DatabaseURL string
 	ValkeyAddr  string
 	// ValkeyPassword is the Valkey AUTH password (YUMDRAKE_VALKEY_PASSWORD).
@@ -112,6 +118,25 @@ type Orchestrator struct {
 	SyncSettings
 }
 
+// Workspace holds the settings of the run workspace.
+type Workspace struct {
+	// Bucket (YUMDRAKE_WORKSPACE_BUCKET) is in Yumdrake's own account and is used
+	// with the service's own identity. Empty: jobs that use a workspace action
+	// fail their plan.
+	Bucket string
+	// Prefix (YUMDRAKE_WORKSPACE_PREFIX) goes in front of "runs/<run id>/"; it is
+	// empty or ends with a slash.
+	Prefix string
+	// MaxUnpackedBytes (YUMDRAKE_WORKSPACE_MAX_UNPACKED_BYTES, default 2 GiB) and
+	// MaxEntries (YUMDRAKE_WORKSPACE_MAX_ENTRIES, default 100000) bound what
+	// unpacking one folder entry may produce.
+	MaxUnpackedBytes int64
+	MaxEntries       int
+}
+
+// Configured says whether a workspace bucket is set.
+func (w Workspace) Configured() bool { return w.Bucket != "" }
+
 // Runner holds the settings of the runner service.
 type Runner struct {
 	Common
@@ -192,6 +217,7 @@ func (l *loader) refusePlaceholder(variable, value string) {
 
 func (l *loader) loadCommon(service string) Common {
 	var c Common
+	c.Workspace = l.workspace()
 
 	c.DatabaseURL = l.getenv("YUMDRAKE_DATABASE_URL")
 	if reason := validateDatabaseURL(c.DatabaseURL); reason != "" {
@@ -713,4 +739,45 @@ func passwordPattern(password string) *regexp.Regexp {
 		pattern.WriteString("(?:" + strings.Join(alternatives, "|") + ")")
 	}
 	return regexp.MustCompile(pattern.String())
+}
+
+// workspace reads the YUMDRAKE_WORKSPACE_* settings.
+func (l *loader) workspace() Workspace {
+	var w Workspace
+	w.Bucket = l.getenv("YUMDRAKE_WORKSPACE_BUCKET")
+	if w.Bucket != "" && (!bucketNamePattern.MatchString(w.Bucket) || strings.Contains(w.Bucket, "..")) {
+		l.fail("YUMDRAKE_WORKSPACE_BUCKET", "must be a valid S3 bucket name (3 to 63 lowercase letters, digits, '-' or '.')")
+	}
+	w.Prefix = l.getenv("YUMDRAKE_WORKSPACE_PREFIX")
+	if w.Prefix != "" {
+		switch {
+		case w.Bucket == "":
+			l.fail("YUMDRAKE_WORKSPACE_PREFIX", "needs YUMDRAKE_WORKSPACE_BUCKET to be set")
+		case strings.HasPrefix(w.Prefix, "/") || strings.Contains(w.Prefix, "//") || len(w.Prefix) > 200:
+			l.fail("YUMDRAKE_WORKSPACE_PREFIX", "must not start with /, contain //, or be longer than 200 characters")
+		case strings.IndexFunc(w.Prefix, unicode.IsControl) >= 0:
+			l.fail("YUMDRAKE_WORKSPACE_PREFIX", "must not contain control characters")
+		default:
+			for _, segment := range strings.Split(w.Prefix, "/") {
+				if segment == ".." || segment == "." {
+					l.fail("YUMDRAKE_WORKSPACE_PREFIX", `must not contain "." or ".." segments`)
+				}
+			}
+		}
+		if !strings.HasSuffix(w.Prefix, "/") {
+			w.Prefix += "/"
+		}
+	}
+	w.MaxUnpackedBytes = l.positiveInt64("YUMDRAKE_WORKSPACE_MAX_UNPACKED_BYTES", "2147483648")
+	w.MaxEntries = l.positiveInt("YUMDRAKE_WORKSPACE_MAX_ENTRIES", "100000")
+	return w
+}
+
+func (l *loader) positiveInt64(variable, fallback string) int64 {
+	n, err := strconv.ParseInt(l.valueOr(variable, fallback), 10, 64)
+	if err != nil || n < 1 {
+		l.fail(variable, "must be a whole number of at least 1")
+		return 0
+	}
+	return n
 }

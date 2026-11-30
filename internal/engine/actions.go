@@ -213,6 +213,7 @@ func (e *Engine) moveTo(ctx context.Context, tx pgx.Tx, run store.Run, state, re
 		if err := store.ReleaseLocks(ctx, tx, run.ID); err != nil {
 			return err
 		}
+		o.finished = true
 	}
 	o.runChanged = true
 	return nil

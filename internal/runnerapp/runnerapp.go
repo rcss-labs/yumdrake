@@ -118,7 +118,8 @@ func newIdentity(ctx context.Context, log *slog.Logger, cfg config.Runner, pool 
 func resolveDeps(cfg config.Runner, pool *pgxpool.Pool, id identity, copies artifacts.Store, log *slog.Logger) resolve.Deps {
 	githubClient := app.GitHubClients(pool, id.cipher, cfg.GitHubAPIURL, log)
 	return resolve.Deps{
-		AWS: id.credentials.For,
+		AWS:             id.credentials.For,
+		WorkspaceBucket: cfg.Workspace.Bucket,
 		GitHub: func(ctx context.Context, owner string) (resolve.Source, error) {
 			client, err := githubClient(ctx, owner)
 			if err != nil {

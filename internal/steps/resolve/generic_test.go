@@ -169,6 +169,7 @@ func newFrontendHarness(t *testing.T, steps []spec.Step) (*frontendHarness, queu
 		h.sessions = append(h.sessions, session)
 		return aws.Config{Region: region, AppID: accountID}, nil
 	}
+	h.deps.WorkspaceBucket = "yd-workspace"
 	h.deps.BucketRegion = func(context.Context, string) string { return region }
 	h.deps.Clients = func(cfg aws.Config) resolve.Clients {
 		client := accountS3{w: world, account: cfg.AppID}
@@ -402,3 +403,22 @@ func TestExistingServicesGetNoStepPlans(t *testing.T) {
 }
 
 func jsonMarshal(v any) ([]byte, error) { return json.Marshal(v) }
+
+func TestAWorkspaceStepFailsThePlanWhenNoWorkspaceBucketIsConfigured(t *testing.T) {
+	h, task := newFrontendHarness(t, []spec.Step{getStep("s3://builds/x.zip", "")})
+	h.world.put(account, "builds/x.zip", []byte("z"))
+	h.deps.WorkspaceBucket = ""
+	out, m := h.run(t, task)
+	c, ok := check(m, "site", "workspace configured")
+	if out.State != "failed" || !ok || c.Status != "failed" || !strings.Contains(c.Detail, "YUMDRAKE_WORKSPACE_BUCKET") {
+		t.Errorf("state %q, check %+v (%v)", out.State, c, ok)
+	}
+
+	// A delete uses no workspace and plans without one.
+	del := spec.Step{Name: "clean", Use: "s3-action", Do: "delete", Group: "site", Target: "s3://{bucket}/old/"}
+	h2, task2 := newFrontendHarness(t, []spec.Step{del})
+	h2.deps.WorkspaceBucket = ""
+	if out, _ := h2.run(t, task2); out.State != "succeeded" {
+		t.Errorf("a delete needs no workspace: %q %s", out.State, out.FailureDetail)
+	}
+}

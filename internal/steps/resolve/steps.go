@@ -18,6 +18,7 @@ import (
 
 // Check names of the generic actions; each is followed by " <step name>".
 const (
+	checkWorkspace            = "workspace configured"
 	checkPlaceholders         = "placeholders"
 	checkSourceReadable       = "source readable"
 	checkDestinationReachable = "destination reachable"
@@ -34,6 +35,12 @@ const MaxListedObjects = 100000
 func (s *serviceRun) planSteps(ctx context.Context) {
 	if len(s.t.steps) == 0 {
 		return
+	}
+	for _, step := range s.t.steps {
+		if step.UsesWorkspace() && s.r.x.d.WorkspaceBucket == "" {
+			s.add(&s.core, checkWorkspace, "failed", "step "+step.Name+" uses the run workspace, but YUMDRAKE_WORKSPACE_BUCKET is not set on the runner")
+			break
+		}
 	}
 	environment := spec.Environment{Name: s.r.run.Environment, Label: s.r.run.Label, AWSAccount: s.r.run.AWSAccount}
 	values := spec.PlaceholderValues(environment, s.t.name, s.t.env.Vars, s.t.version, strconv.FormatInt(s.r.run.ID, 10))

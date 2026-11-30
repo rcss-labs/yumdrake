@@ -34,6 +34,12 @@ Set these identically on the orchestrator and on every runner, except where a ro
 | `YUMDRAKE_KMS_KEY_ID` | none | When mode is `kms` | Id, ARN or alias of the AWS KMS key that encrypts stored secrets. Up to 2048 characters, no spaces. |
 | `YUMDRAKE_AWS_ENDPOINT_URL` | empty (real AWS) | No | An `http://` or `https://` URL that every AWS call goes to, for an emulator such as Floci. |
 | `YUMDRAKE_GITHUB_API_URL` | `https://api.github.com` | No | An `http://` or `https://` URL with a host. Set it for GitHub Enterprise Server, or in tests. |
+| `YUMDRAKE_WORKSPACE_BUCKET` | empty | No | S3 bucket in Yumdrake's own account where steps keep the files they pass to each other during a run (`s3-action get` and `put`, `run-code`, `s3-publish`). The runner uses it to move files; the orchestrator deletes a run's files when the run reaches a final state. Without it, a job with such a step fails its plan with "workspace configured". |
+| `YUMDRAKE_WORKSPACE_PREFIX` | empty | No | Key prefix in that bucket, for example `yumdrake/`; a missing trailing `/` is added. Files live under `<prefix>runs/<run id>/<service>/`. Needs the bucket. |
+| `YUMDRAKE_WORKSPACE_MAX_UNPACKED_BYTES` | `2147483648` | No | The most a folder kept in the workspace may unpack to. A larger archive fails the step. |
+| `YUMDRAKE_WORKSPACE_MAX_ENTRIES` | `100000` | No | The most entries a folder kept in the workspace may hold. A larger archive fails the step. |
+
+Add an S3 lifecycle rule to the workspace bucket that expires objects under `<prefix>runs/` after a few days (and, when you use `run-code` with `cache: true`, a separate rule for `<prefix>cache/`). Yumdrake deletes a run's files itself, best effort; the rule is the backstop when it could not.
 
 The keys committed to the repository for the demo and the development stack are refused, for every one of the four local-key variables, unless `YUMDRAKE_ENV=dev`.
 

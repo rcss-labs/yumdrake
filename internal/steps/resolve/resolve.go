@@ -93,6 +93,9 @@ type Deps struct {
 	Options awsx.Options
 	// Parallel bounds how many services are resolved at once. Default 8.
 	Parallel int
+	// WorkspaceBucket is the run workspace bucket (YUMDRAKE_WORKSPACE_BUCKET);
+	// empty means none, and a job whose steps use the workspace fails its plan.
+	WorkspaceBucket string
 	// BucketRegion learns the region of a bucket; nil means awsx.BucketRegion.
 	BucketRegion func(ctx context.Context, bucket string) string
 	// RetryBase is the first wait before revalidate repeats a transient AWS

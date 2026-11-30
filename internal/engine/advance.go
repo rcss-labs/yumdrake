@@ -71,6 +71,10 @@ type Deps struct {
 	AWS awsx.Options
 	// PublicURL is the address notifications link to (config.PublicURL).
 	PublicURL string
+	// OnRunFinal is called, best effort and in the background, after a run has
+	// reached a final state and the change is committed. The workspace cleanup
+	// uses it. Optional.
+	OnRunFinal func(ctx context.Context, runID int64)
 }
 
 // Engine creates runs, advances them under a run row lock and carries out
@@ -82,6 +86,8 @@ type Engine struct {
 	log    *slog.Logger
 	pub    Publisher
 	aws    awsx.Options
+	// onRunFinal is Deps.OnRunFinal.
+	onRunFinal func(ctx context.Context, runID int64)
 	// publicURL is the base of the run links in notifications.
 	publicURL string
 	// lastPruned is when the loop last deleted old runner rows and system
@@ -91,7 +97,7 @@ type Engine struct {
 
 // New builds an Engine, filling defaults for the clock, logger and limits.
 func New(deps Deps) *Engine {
-	e := &Engine{db: deps.DB, limits: deps.Limits, now: deps.Now, log: deps.Log, pub: deps.Publisher, aws: deps.AWS, publicURL: deps.PublicURL}
+	e := &Engine{db: deps.DB, limits: deps.Limits, now: deps.Now, log: deps.Log, pub: deps.Publisher, aws: deps.AWS, publicURL: deps.PublicURL, onRunFinal: deps.OnRunFinal}
 	if e.limits == (Limits{}) {
 		e.limits = Limits{PerEnvironment: defaultLimitPerEnvironment, PerAccount: defaultLimitPerAccount}
 	}
@@ -117,9 +123,15 @@ func ApprovalExpiry(r store.Run) time.Duration {
 // outcome collects what to announce once a transaction has committed.
 type outcome struct {
 	runChanged, legsQueued bool
+	// finished is set when the run reached a final state.
+	finished bool
 }
 
 func (e *Engine) publish(ctx context.Context, runID int64, o outcome) {
+	if o.finished && e.onRunFinal != nil {
+		// Detached from the caller's context: the caller may be gone when this runs.
+		go e.onRunFinal(context.WithoutCancel(ctx), runID)
+	}
 	if e.pub == nil {
 		return
 	}
@@ -292,6 +304,7 @@ func (e *Engine) apply(ctx context.Context, tx pgx.Tx, run store.Run, legs []sto
 		}
 		newState, wait := run.State, d.WaitReason
 		entersFinal := d.NewState != "" && isFinalRunState(d.NewState)
+		o.finished = o.finished || entersFinal
 		if d.NewState != "" {
 			newState = d.NewState
 		}
