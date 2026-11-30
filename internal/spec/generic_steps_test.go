@@ -487,3 +487,29 @@ func TestExistingActionsKeepTheirRules(t *testing.T) {
 		}
 	}
 }
+
+// A run-code step works on a disk: files put inside its folder, and a folder
+// written above it, are what it runs on, so they satisfy its read.
+func TestRunCodeReadsWhatLiesInItsFolder(t *testing.T) {
+	inv := genericInventory(t, apiService, siteService)
+	run := func(written string) []Problem {
+		steps := "  - {name: w, use: s3-action, do: get, group: site, from: \"s3://b-x/k/app.zip\", to: " + written + "}\n" +
+			"  - {name: build, use: run-code, group: site, image: \"node:20.13.1\", path: src, code: \"true\", needs: [w]}\n"
+		job, problems := ParseJob("jobs/frontend.yaml", []byte(jobYAML(siteGroup, steps)))
+		if len(problems) > 0 {
+			t.Fatal(problems)
+		}
+		return ValidateJob(job, inv)
+	}
+	for _, written := range []string{"src", "src/app.zip", "src/deep/app.zip"} {
+		if problems := run(written); len(problems) > 0 {
+			t.Errorf("a step that wrote %q feeds a run-code step in src: %v", written, problems)
+		}
+	}
+	for _, written := range []string{"other/app.zip", "srcs/app.zip", "app.zip"} {
+		expectProblem(t, run(written), `reads "src" from the workspace, but no step it needs writes that path`)
+	}
+	if !WorkspaceUnder("src/a", "src") || !WorkspaceUnder("src", "src/a") || !WorkspaceUnder("src", "src") || WorkspaceUnder("srcs/a", "src") || WorkspaceUnder("a", "src") {
+		t.Error("WorkspaceUnder must accept the folder, what lies in it and what holds it, and nothing else")
+	}
+}

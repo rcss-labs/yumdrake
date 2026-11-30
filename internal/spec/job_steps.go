@@ -139,7 +139,7 @@ func validateWorkspaceReads(job Job, add addProblem) {
 		for _, read := range reads {
 			covered := false
 			for _, written := range writes {
-				if WorkspaceCovers(written, read) {
+				if WorkspaceCovers(written, read) || (step.Use == "run-code" && WorkspaceUnder(written, read)) {
 					covered = true
 					break
 				}

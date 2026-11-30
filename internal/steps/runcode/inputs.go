@@ -73,7 +73,7 @@ func (l *leg) inputs() ([]input, *queue.Outcome) {
 	}
 	var inputs []input
 	for _, entry := range entries {
-		if l.plan.Path != "" && !spec.WorkspaceCovers(entry.Path, l.plan.Path) {
+		if l.plan.Path != "" && !spec.WorkspaceUnder(entry.Path, l.plan.Path) {
 			continue
 		}
 		key := l.ws.FileKey(entry.Path)

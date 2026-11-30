@@ -449,6 +449,14 @@ func WorkspaceCovers(written, read string) bool {
 	return written == read
 }
 
+// WorkspaceUnder says whether the workspace entry lies in, is, or contains the
+// folder a run-code step runs in. That step works on a disk, not on single
+// entries: it is handed every entry at or below its path, and the entry that
+// holds its path when a folder above it was written.
+func WorkspaceUnder(entry, folder string) bool {
+	return entry == folder || strings.HasPrefix(entry, folder+"/") || strings.HasPrefix(folder, entry+"/")
+}
+
 // Defaults of optional fields, so no caller repeats them.
 
 // EffectiveMaxObjects is max_objects or its default.
