@@ -27,7 +27,10 @@ const navGroups: NavItem[][] = [
   [
     { to: '/inventory', label: 'Inventory', icon: 'inventory' },
   ],
-  [{ to: '/cli', label: 'CLI', icon: 'cli' }],
+  [
+    { to: '/cli', label: 'CLI', icon: 'cli' },
+    { to: '/how-to', label: 'How-To use Yumdrake', icon: 'howto' },
+  ],
 ]
 
 const adminItem: NavItem = { to: '/admin', label: 'Admin', icon: 'admin' }
