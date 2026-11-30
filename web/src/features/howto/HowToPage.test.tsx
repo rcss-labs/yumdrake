@@ -19,10 +19,10 @@ describe('the how-to page', () => {
   it('has an on-page navigation linking to the steps', async () => {
     renderApp(<App />, { route: '/how-to' })
     const nav = await screen.findByRole('navigation', { name: 'On this page' })
-    expect(within(nav).getByRole('link', { name: 'Step 1: accounts.yaml' })).toHaveAttribute('href', '#step-1-accountsyaml')
-    expect(within(nav).getByRole('link', { name: 'Step 2: a service file' })).toHaveAttribute('href', '#step-2-a-service-file')
-    expect(within(nav).getByRole('link', { name: 'Step 3: a job file' })).toHaveAttribute('href', '#step-3-a-job-file')
-    expect(screen.getByRole('heading', { name: 'Step 3: a job file' })).toHaveAttribute('id', 'step-3-a-job-file')
+    expect(within(nav).getByRole('link', { name: 'Accounts' })).toHaveAttribute('href', '#accounts')
+    expect(within(nav).getByRole('link', { name: 'Services' })).toHaveAttribute('href', '#services')
+    expect(within(nav).getByRole('link', { name: 'Jobs' })).toHaveAttribute('href', '#jobs')
+    expect(screen.getByRole('heading', { name: 'Jobs' })).toHaveAttribute('id', 'jobs')
   })
 
   it('shows the examples and the tables of the guide', async () => {
@@ -51,9 +51,9 @@ describe('the how-to page', () => {
     Element.prototype.scrollIntoView = function scrollIntoView(this: Element) {
       scrolled.push(this.id)
     }
-    renderApp(<App />, { route: '/how-to#step-3-a-job-file' })
-    await screen.findByRole('heading', { name: 'Step 3: a job file' })
-    expect(scrolled).toEqual(['step-3-a-job-file'])
+    renderApp(<App />, { route: '/how-to#jobs' })
+    await screen.findByRole('heading', { name: 'Jobs' })
+    expect(scrolled).toEqual(['jobs'])
   })
 
   it('still shows the guide when the address has a broken or unknown heading', async () => {

@@ -96,7 +96,7 @@ The other rules hold everywhere:
 
 > **Why so strict?** A deployment tool that silently skips a misspelled key would deploy something other than what you wrote. Yumdrake refuses the file instead, and keeps using the last good version until you fix it. A mistake in a file never breaks what was already working.
 
-## Step 1: accounts.yaml
+## Accounts
 
 This file lists your AWS accounts and, under each account, the environments that live in it. An **environment** is one place a service can run, such as a development cluster or the production cluster.
 
@@ -156,7 +156,7 @@ Yumdrake reads a service's env files from a Git branch named after the version b
 
 The account's display name is not in this file. An administrator sets it in the web application under **Admin, AWS accounts**.
 
-## Step 2: a service file
+## Services
 
 A service file describes one service: where it runs in each environment and which config files it needs there. It lives at `services/<name>.yaml`, and the `name` inside must equal the file name. This one is `services/worker.yaml`.
 
@@ -300,7 +300,7 @@ Yumdrake checks the inventory as a whole, and refuses it when:
 
 > **Why?** Each of these would make two deployments overwrite each other, or send one environment's deployment to another. They are caught when you write the file, not during a run.
 
-## Step 3: a job file
+## Jobs
 
 A **job** is a deployment you can run: a set of services, the steps that deploy them, and the rules around them. When someone runs a job they pick an environment and a version, and Yumdrake does the rest.
 

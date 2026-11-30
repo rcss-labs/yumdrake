@@ -59,9 +59,9 @@ test('the viewer opens the how-to guide and jumps to a step from the on-page nav
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Docs / How-To' }).click()
   await expect(page.getByRole('heading', { name: 'Docs / How-To', level: 1 })).toBeVisible()
 
-  const step = page.getByRole('heading', { name: 'Step 3: a job file' })
+  const step = page.getByRole('heading', { name: 'Jobs', exact: true })
   await expect(step).not.toBeInViewport()
-  await page.getByRole('navigation', { name: 'On this page' }).getByRole('link', { name: 'Step 3: a job file' }).click()
+  await page.getByRole('navigation', { name: 'On this page' }).getByRole('link', { name: 'Jobs', exact: true }).click()
   await expect(step).toBeInViewport()
   expect(problems, 'the browser reported errors').toEqual([])
 })
