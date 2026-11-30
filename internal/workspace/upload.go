@@ -33,9 +33,24 @@ func Upload(ctx context.Context, client S3, bucket, key string, source io.Reader
 
 // UploadWithType is Upload with the object's Content-Type; "" leaves it to S3's default.
 func UploadWithType(ctx context.Context, client S3, bucket, key, contentType string, source io.Reader, partSize int64) (int64, error) {
-	var typeHeader *string
-	if contentType != "" {
-		typeHeader = aws.String(contentType)
+	return UploadWithHeaders(ctx, client, bucket, key, Headers{ContentType: contentType}, source, partSize)
+}
+
+// Headers are the response headers an uploaded object is stored with; an
+// empty one is left to S3's default.
+type Headers struct {
+	ContentType  string
+	CacheControl string
+}
+
+// UploadWithHeaders is Upload with the object's Content-Type and Cache-Control.
+func UploadWithHeaders(ctx context.Context, client S3, bucket, key string, headers Headers, source io.Reader, partSize int64) (int64, error) {
+	var typeHeader, cacheHeader *string
+	if headers.ContentType != "" {
+		typeHeader = aws.String(headers.ContentType)
+	}
+	if headers.CacheControl != "" {
+		cacheHeader = aws.String(headers.CacheControl)
 	}
 	r := &sourceReader{r: source}
 	first := make([]byte, partSize)
@@ -48,7 +63,7 @@ func UploadWithType(ctx context.Context, client S3, bucket, key, contentType str
 	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
 		_, putErr := client.PutObject(ctx, &s3.PutObjectInput{
 			Bucket: aws.String(bucket), Key: aws.String(key), Body: bytes.NewReader(first[:n]), ContentLength: aws.Int64(int64(n)),
-			ContentType: typeHeader,
+			ContentType: typeHeader, CacheControl: cacheHeader,
 		})
 		if putErr != nil {
 			return 0, fmt.Errorf("workspace: put %s: %w", key, putErr)
@@ -58,7 +73,7 @@ func UploadWithType(ctx context.Context, client S3, bucket, key, contentType str
 		return 0, fmt.Errorf("workspace: read the data for %s: %w", key, err)
 	}
 
-	created, err := client.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{Bucket: aws.String(bucket), Key: aws.String(key), ContentType: typeHeader})
+	created, err := client.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{Bucket: aws.String(bucket), Key: aws.String(key), ContentType: typeHeader, CacheControl: cacheHeader})
 	if err != nil {
 		return 0, fmt.Errorf("workspace: start the upload of %s: %w", key, err)
 	}
