@@ -11,7 +11,7 @@ afterEach(() => {
 describe('the how-to page', () => {
   it('has one page title and the guide as its article', async () => {
     renderApp(<App />, { route: '/how-to' })
-    expect(await screen.findByRole('heading', { level: 1, name: 'How-To use Yumdrake' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: 'Docs / How-To' })).toBeInTheDocument()
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
     expect(screen.getByRole('heading', { name: 'Write the YAML files' })).toBeInTheDocument()
   })
@@ -58,7 +58,7 @@ describe('the how-to page', () => {
 
   it('still shows the guide when the address has a broken or unknown heading', async () => {
     renderApp(<App />, { route: '/how-to#%E0' })
-    expect(await screen.findByRole('heading', { level: 1, name: 'How-To use Yumdrake' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: 'Docs / How-To' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Write the YAML files' })).toBeInTheDocument()
   })
 })

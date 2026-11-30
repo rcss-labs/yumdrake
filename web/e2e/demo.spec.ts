@@ -56,8 +56,8 @@ test('the viewer opens the how-to guide and jumps to a step from the on-page nav
   await page.getByRole('button', { name: 'Sign in' }).click()
   await expect(page).not.toHaveURL(/sign-in/)
 
-  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'How-To use Yumdrake' }).click()
-  await expect(page.getByRole('heading', { name: 'How-To use Yumdrake', level: 1 })).toBeVisible()
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Docs / How-To' }).click()
+  await expect(page.getByRole('heading', { name: 'Docs / How-To', level: 1 })).toBeVisible()
 
   const step = page.getByRole('heading', { name: 'Step 3: a job file' })
   await expect(step).not.toBeInViewport()

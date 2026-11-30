@@ -25,7 +25,7 @@ describe('the application shell', () => {
       'Freezes',
       'Inventory',
       'CLI',
-      'How-To use Yumdrake',
+      'Docs / How-To',
       'Admin',
     ])
   })

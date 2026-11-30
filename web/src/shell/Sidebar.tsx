@@ -29,7 +29,7 @@ const navGroups: NavItem[][] = [
   ],
   [
     { to: '/cli', label: 'CLI', icon: 'cli' },
-    { to: '/how-to', label: 'How-To use Yumdrake', icon: 'howto' },
+    { to: '/how-to', label: 'Docs / How-To', icon: 'howto' },
   ],
 ]
 

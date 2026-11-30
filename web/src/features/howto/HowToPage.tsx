@@ -44,7 +44,7 @@ export function HowToPage() {
   useScrollToHash()
   return (
     <>
-      <PageHeader title="How-To use Yumdrake" />
+      <PageHeader title="Docs / How-To" />
       <div className="howto">
         <nav className="howto-toc" aria-label="On this page">
           <p className="howto-toc-title">On this page</p>
