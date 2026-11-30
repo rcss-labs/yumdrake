@@ -301,6 +301,8 @@ type fixture struct {
 	// sessions are the (account, region) pairs credentials were asked for.
 	asked []string
 	limit workspace.Limits
+	// noRegion makes the bucket region lookup find nothing.
+	noRegion bool
 }
 
 func newFixture(t *testing.T, plan manifest.StepPlan) *fixture {
@@ -333,9 +335,14 @@ func (f *fixture) run() queue.Outcome {
 			}
 			return aws.Config{AppID: account, Region: region}, nil
 		},
-		S3:           func(cfg aws.Config) workspace.S3 { return acct{f.world, cfg.AppID} },
-		BucketRegion: func(context.Context, string) string { return "eu-west-1" },
-		Workspace:    WorkspaceDeps{Client: acct{f.world, runIdentity}, Bucket: workspaceBkt, Prefix: "pre/", Limits: f.limit, PartSize: 1024},
+		S3: func(cfg aws.Config) workspace.S3 { return acct{f.world, cfg.AppID} },
+		BucketRegion: func(context.Context, string) string {
+			if f.noRegion {
+				return ""
+			}
+			return "eu-west-1"
+		},
+		Workspace: WorkspaceDeps{Client: acct{f.world, runIdentity}, Bucket: workspaceBkt, Prefix: "pre/", Limits: f.limit, PartSize: 1024},
 	}
 	return New(d).Execute(context.Background(), f.env, task)
 }

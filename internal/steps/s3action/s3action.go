@@ -188,6 +188,11 @@ func succeeded(res Result) queue.Outcome {
 // account's deployment credential.
 func (l *leg) clientFor(account, bucket string) (workspace.S3, *queue.Outcome) {
 	region := l.x.d.BucketRegion(l.ctx, bucket)
+	if region == "" {
+		l.env.Log("error", "Could not find the region of bucket "+bucket+".")
+		out := end("failed", "could not find the region of bucket "+bucket, "")
+		return nil, &out
+	}
 	cfg, err := l.x.d.AWS(l.ctx, account, region, sessionPrefix+strconv.FormatInt(l.task.Run.ID, 10))
 	if err != nil {
 		l.env.Log("error", "Could not get credentials for account "+account+".")

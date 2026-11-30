@@ -133,6 +133,9 @@ func (s *serviceRun) stepPlanOf(step spec.Step) manifest.StepPlan {
 // s3Reader returns the plan-side S3 client of account for bucket.
 func (s *serviceRun) s3Reader(ctx context.Context, account, bucket string) (S3PlanAPI, string) {
 	region := s.r.x.d.BucketRegion(ctx, bucket)
+	if region == "" {
+		return nil, "could not find the region of bucket " + bucket
+	}
 	clients, err := s.r.clientsForAccount(ctx, account, region)
 	if err != nil {
 		return nil, ErrorDetail("sign-in", err)

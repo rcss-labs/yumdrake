@@ -963,6 +963,9 @@ func (s *serviceRun) getObject(ctx context.Context, ref awsx.S3Ref, label, accou
 		region = s.r.x.d.BucketRegion(ctx, ref.Bucket)
 	}
 	if region == "" {
+		if !s.t.env.HasECS() {
+			return nil, "", false, errors.New("could not find the region of bucket " + ref.Bucket)
+		}
 		return nil, "", false, errors.New("the region is unknown")
 	}
 	if account == "" {

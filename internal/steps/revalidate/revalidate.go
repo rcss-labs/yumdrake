@@ -400,6 +400,10 @@ func (r *revalidation) destination(ctx context.Context, s manifest.Service, item
 		region = r.x.d.BucketRegion(ctx, ref.Bucket)
 	}
 	if region == "" {
+		if s.ECSService == "" {
+			r.unchecked(s.Name, "could not find the region of bucket "+ref.Bucket)
+			return
+		}
 		r.unchecked(s.Name, "the region of "+item.Name+" is unknown")
 		return
 	}

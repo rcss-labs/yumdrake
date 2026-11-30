@@ -292,7 +292,11 @@ func (s *Service) listFromS3(ctx context.Context, inv spec.Inventory, service sp
 	if cached, ok := s.cacheGet(ctx, key); ok {
 		return listing{versions: cached}
 	}
-	config, err := s.cfg.Discovery.For(ctx, account, s.cfg.BucketRegion(ctx, layout.Bucket), sessionName)
+	region := s.cfg.BucketRegion(ctx, layout.Bucket)
+	if region == "" {
+		return listing{reason: "could not find the region of bucket " + layout.Bucket}
+	}
+	config, err := s.cfg.Discovery.For(ctx, account, region, sessionName)
 	if errors.Is(err, discovery.ErrNotConnected) {
 		return listing{reason: "AWS account " + account + " is not connected"}
 	}
