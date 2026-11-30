@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs"
@@ -273,6 +274,36 @@ func (l *leg) copyLogs(arn string) {
 	}
 }
 
+// plainLine makes one line of the task's output safe to show in a terminal:
+// control characters other than tab (ESC, CR, BEL and the C1 range, which
+// start escape and OSC sequences) and bytes that are not valid UTF-8 are
+// dropped, and a line over maxLogLineSize bytes is cut with an ellipsis. The
+// code is not trusted, so what it prints must not move an operator's cursor,
+// rewrite the screen or reach the clipboard.
+func plainLine(line string) string {
+	var b strings.Builder
+	cut := false
+	for i, r := range line {
+		if r == utf8.RuneError {
+			if _, size := utf8.DecodeRuneInString(line[i:]); size == 1 {
+				continue
+			}
+		}
+		if (r < 0x20 && r != '\t') || (r >= 0x7f && r <= 0x9f) {
+			continue
+		}
+		if b.Len()+utf8.RuneLen(r) > maxLogLineSize {
+			cut = true
+			break
+		}
+		b.WriteRune(r)
+	}
+	if cut {
+		b.WriteString("…")
+	}
+	return b.String()
+}
+
 // addLogLine copies one event; false means the bound was reached.
 func (l *leg) addLogLine(message, group, stream string) bool {
 	for _, line := range strings.Split(strings.TrimRight(message, "\r\n"), "\n") {
@@ -282,12 +313,10 @@ func (l *leg) addLogLine(message, group, stream string) bool {
 			l.env.Log("warn", fmt.Sprintf("log truncated: the task wrote more than %d lines or %d KiB; the rest is only in CloudWatch Logs (group %s, stream %s).", maxLogLines, maxLogBytes>>10, group, stream))
 			return false
 		}
-		if len(line) > maxLogLineSize {
-			line = line[:maxLogLineSize] + " [line cut]"
-		}
+		line = plainLine(redact(line, l.links))
 		l.logs.lines++
 		l.logs.bytes += len(line)
-		l.env.Log("info", redact(line, l.links))
+		l.env.Log("info", line)
 	}
 	return true
 }

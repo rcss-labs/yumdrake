@@ -440,6 +440,38 @@ func TestTheTaskLogIsCopiedAndBounded(t *testing.T) {
 	})
 }
 
+func TestTaskOutputCannotDriveAnOperatorsTerminal(t *testing.T) {
+	h := newHarness(t)
+	s := exited(0)
+	s.logs = []string{
+		"before\x1b[2Jafter",
+		"osc\x1b]52;c;aGk=\x07done",
+		"over\rwritten",
+		"c1\u009b2Jbyte",
+		"raw\x9bbyte",
+		"tab\tkept",
+		strings.Repeat("x", 10000),
+	}
+	h.ecs.scripts = []script{s}
+	wantState(t, h.execute(), "succeeded")
+	for _, l := range h.env.Lines() {
+		for _, r := range l.Text {
+			if (r < 0x20 && r != '\t') || (r >= 0x7f && r <= 0x9f) {
+				t.Errorf("control character %U in the leg log line %q", r, l.Text)
+			}
+		}
+		if len(l.Text) > 4200 {
+			t.Errorf("a log line of %d bytes was copied", len(l.Text))
+		}
+	}
+	text := h.lines()
+	for _, want := range []string{"before[2Jafter", "overwritten", "tab\tkept", "…"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the log lacks %q:\n%.600s", want, text)
+		}
+	}
+}
+
 func TestAKeptEntryMissingAfterExitZeroFails(t *testing.T) {
 	h := newHarness(t)
 	h.ecs.scripts = []script{{exit: exitOf(0), stopCode: ecstypes.TaskStopCodeEssentialContainerExited}} // produces nothing

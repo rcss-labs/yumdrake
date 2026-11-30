@@ -79,7 +79,7 @@ const (
 const (
 	maxLogLines    = 2000
 	maxLogBytes    = 256 << 10
-	maxLogLineSize = 2000
+	maxLogLineSize = 4 << 10
 )
 
 // maxOverrideChars is ECS's limit for the overrides of a RunTask call; the
