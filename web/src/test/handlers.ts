@@ -256,9 +256,9 @@ const manageAccess: Guard = { action: 'manage_access' }
 
 // ---- Derived views ----------------------------------------------------------------------
 
-function jobCounts(job: StoredJob): Pick<JobSummary, 'services' | 'approval_labels'> {
+function jobCounts(job: StoredJob): Pick<JobSummary, 'services' | 'approval_labels' | 'labels'> {
   const services = new Set((job.definition?.groups ?? []).flatMap((group) => group.services ?? []))
-  return { services: services.size, approval_labels: job.definition?.approval?.labels ?? [] }
+  return { services: services.size, approval_labels: job.definition?.approval?.labels ?? [], labels: job.definition?.labels ?? [] }
 }
 
 function jobSummary(job: StoredJob): JobSummary {

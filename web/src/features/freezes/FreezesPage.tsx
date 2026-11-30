@@ -76,8 +76,20 @@ function FreezeForm({ account }: { account: string }) {
 
   const accounts = (inventory.data?.accounts ?? []).filter((candidate) => account === '' || candidate.aws_account === account)
   const knownEnvironments = new Set((inventory.data?.environments ?? []).map((candidate) => candidate.name))
-  const jobs = (jobsQuery.data?.jobs ?? []).filter((job) => job.job_id !== '')
+  const allJobs = jobsQuery.data?.jobs ?? []
+  const jobsFor = (name: string): JobSummary[] => {
+    const label = (inventory.data?.environments ?? []).find((candidate) => candidate.name === name)?.label
+    if (label === undefined) return []
+    return allJobs.filter((job) => job.job_id !== '' && job.runnable && job.labels.includes(label))
+  }
+  const jobs = jobsFor(environment)
   const folders = [...new Set(jobs.map((job) => job.folder))]
+
+  function chooseEnvironment(name: string) {
+    setEnvironment(name)
+    const allowed = new Set(jobsFor(name).map((job) => job.job_id))
+    setChosenJobs((current) => current.filter((jobId) => allowed.has(jobId)))
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault()
@@ -120,7 +132,7 @@ function FreezeForm({ account }: { account: string }) {
       <form className="freezes-form" onSubmit={(event) => void submit(event)} noValidate>
         <h2>Freeze deployments</h2>
         <Field label="Environment" error={errors.environment}>
-          <Select value={environment} onChange={(event) => setEnvironment(event.target.value)}>
+          <Select value={environment} onChange={(event) => chooseEnvironment(event.target.value)}>
             <option value="">Choose an environment</option>
             {accounts.map((candidate) => (
               <optgroup key={candidate.aws_account} label={accountText(candidate)}>
@@ -156,6 +168,10 @@ function FreezeForm({ account }: { account: string }) {
           <div className="freezes-jobs">
             {jobsQuery.isPending && <Loading />}
             {jobsQuery.error && <ErrorState error={jobsQuery.error} onRetry={() => void jobsQuery.refetch()} />}
+            {environment === '' && <p className="freezes-jobs-empty">Choose an environment first</p>}
+            {environment !== '' && !jobsQuery.isPending && !jobsQuery.error && jobs.length === 0 && (
+              <p className="freezes-jobs-empty">No job can run in {environment}.</p>
+            )}
             {folders.map((folder) => (
               <fieldset key={folder} className="freezes-folder">
                 <legend>{folder || 'No folder'}</legend>
@@ -355,7 +371,11 @@ export function FreezesPage() {
               rows={freezes.data.active.filter(inAccount)}
               rowKey={(freeze) => freeze.id}
               minWidth={820}
-              empty={<EmptyState title="No active freezes">Deployments are open everywhere.</EmptyState>}
+              empty={
+                <EmptyState title="No active freezes">
+                  {account === '' ? 'Deployments are open everywhere.' : 'Deployments are open in this account.'}
+                </EmptyState>
+              }
             />
           </Card>
           {canManage && <FreezeForm account={account} />}

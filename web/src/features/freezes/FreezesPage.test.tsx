@@ -110,6 +110,16 @@ describe('the freezes page', () => {
     expect(environmentOptions()).toEqual(['Choose an environment', 'hetzner-01', 'hetzner-02', 'hetzner-03'])
   })
 
+  it('says deployments are open in this account when an account is chosen, and everywhere otherwise', async () => {
+    mockState().freezes = []
+    await openAt('/freezes?account=111111111111')
+    expect(screen.getByText('Deployments are open in this account.')).toBeInTheDocument()
+    expect(screen.queryByText('Deployments are open everywhere.')).not.toBeInTheDocument()
+    await userEvent.selectOptions(screen.getByLabelText('Account'), '')
+    expect(screen.getByText('Deployments are open everywhere.')).toBeInTheDocument()
+    expect(screen.queryByText('Deployments are open in this account.')).not.toBeInTheDocument()
+  })
+
   it('shows a freeze whose environment left the inventory under Unknown, only for all accounts', async () => {
     mockState().freezes.push(freezeIn('retired-env', [], 'Old freeze', true))
     await openSection()
@@ -191,6 +201,7 @@ describe('the freezes page', () => {
 
   it('lists only jobs that have an id, by title with the id', async () => {
     await openSection()
+    await userEvent.selectOptions(screen.getByLabelText('Environment'), 'hetzner-01')
     await userEvent.click(screen.getByRole('button', { name: 'Specific jobs' }))
     expect(
       await screen.findByRole('checkbox', {
@@ -199,6 +210,60 @@ describe('the freezes page', () => {
     ).toBeInTheDocument()
     expect(screen.getAllByRole('checkbox').every((box) => (box as HTMLInputElement).value !== '')).toBe(true)
     expect(screen.getByText('deploy-backend')).toBeInTheDocument()
+  })
+
+  it('asks for an environment before it lists any job', async () => {
+    await openSection()
+    await userEvent.click(screen.getByRole('button', { name: 'Specific jobs' }))
+    expect(await screen.findByText('Choose an environment first')).toBeInTheDocument()
+    expect(screen.queryAllByRole('checkbox')).toHaveLength(0)
+  })
+
+  it('lists only the jobs whose labels allow the chosen environment', async () => {
+    await openSection()
+    await userEvent.click(screen.getByRole('button', { name: 'Specific jobs' }))
+    await userEvent.selectOptions(screen.getByLabelText('Environment'), 'prod-01')
+    expect(
+      await screen.findByRole('checkbox', {
+        name: /Backend and microservices/,
+      }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: /Billing service only/ })).toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: /Portal services/ })).not.toBeInTheDocument()
+    await userEvent.selectOptions(screen.getByLabelText('Environment'), 'hetzner-01')
+    expect(await screen.findByRole('checkbox', { name: /Portal services/ })).toBeInTheDocument()
+  })
+
+  it('says no job can run in the environment, and blocks Specific jobs, when none is allowed there', async () => {
+    mockState().jobs.forEach((job) => {
+      if (job.definition) job.definition.labels = ['dev']
+    })
+    await openSection()
+    await userEvent.selectOptions(screen.getByLabelText('Environment'), 'prod-01')
+    await userEvent.click(screen.getByRole('button', { name: 'Specific jobs' }))
+    expect(await screen.findByText('No job can run in prod-01.')).toBeInTheDocument()
+    expect(screen.queryAllByRole('checkbox')).toHaveLength(0)
+    await userEvent.type(screen.getByLabelText('Reason'), 'Holiday')
+    await userEvent.click(screen.getByRole('button', { name: 'Freeze deployments' }))
+    expect(await screen.findByText('Choose at least one job')).toBeInTheDocument()
+    expect(posts()).toHaveLength(0)
+  })
+
+  it('drops checked jobs that the newly chosen environment does not allow', async () => {
+    await openSection()
+    await userEvent.selectOptions(screen.getByLabelText('Environment'), 'hetzner-01')
+    await userEvent.click(screen.getByRole('button', { name: 'Specific jobs' }))
+    await userEvent.click(await screen.findByRole('checkbox', { name: /Billing service only/ }))
+    await userEvent.click(screen.getByRole('checkbox', { name: /Portal services/ }))
+    await userEvent.selectOptions(screen.getByLabelText('Environment'), 'prod-01')
+    expect(screen.getByRole('checkbox', { name: /Billing service only/ })).toBeChecked()
+    await userEvent.type(screen.getByLabelText('Reason'), 'Holiday')
+    await userEvent.click(screen.getByRole('button', { name: 'Freeze deployments' }))
+    await waitFor(() => expect(posts()).toHaveLength(1))
+    expect(posts()[0]?.body).toMatchObject({
+      environment: 'prod-01',
+      jobs: ['deploy-billing'],
+    })
   })
 
   it('needs at least one job when specific jobs are chosen', async () => {

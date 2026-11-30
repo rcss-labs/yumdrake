@@ -267,6 +267,8 @@ export interface JobSummary {
   services: number
   /** Environment labels whose runs need approval (empty when none do or the job was never good). */
   approval_labels: string[]
+  /** Environment labels the last good definition may run in (empty when the job was never good). */
+  labels: string[]
 }
 
 export interface JobsResponse {

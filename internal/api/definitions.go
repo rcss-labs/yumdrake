@@ -295,6 +295,9 @@ type jobSummary struct {
 	// need approval. Both are empty (0 and []) until the first good read.
 	Services       int      `json:"services"`
 	ApprovalLabels []string `json:"approval_labels"`
+	// Labels are the environment labels the last good definition may run in
+	// ([] until the first good read).
+	Labels []string `json:"labels"`
 }
 
 type jobDetail struct {
@@ -314,19 +317,20 @@ func summarize(job store.JobSource, folderNames map[int64]string) (jobSummary, s
 			return jobSummary{}, nil, fmt.Errorf("decode problems of job source %d: %w", job.ID, err)
 		}
 	}
-	services, approvalLabels := 0, []string{}
+	services, approvalLabels, labels := 0, []string{}, []string{}
 	if job.LastGood != nil {
 		var definition spec.Job
 		if err := json.Unmarshal(job.LastGood, &definition); err != nil {
 			return jobSummary{}, nil, fmt.Errorf("decode last good of job source %d: %w", job.ID, err)
 		}
 		services = distinctServices(definition)
+		labels = nonNilStrings(definition.Labels)
 		if definition.Approval != nil && definition.Approval.Labels != nil {
 			approvalLabels = definition.Approval.Labels
 		}
 	}
 	return jobSummary{
-		Services: services, ApprovalLabels: approvalLabels,
+		Services: services, ApprovalLabels: approvalLabels, Labels: labels,
 		ID: job.ID, JobID: job.JobID, Title: job.Title, FolderID: job.FolderID, Folder: folderNames[job.FolderID],
 		Repo: job.Repo, Branch: job.Branch, Path: job.Path, Runnable: job.Runnable, Commit: job.LastGoodCommit,
 		SyncedAt: job.SyncedAt, CheckedAt: job.CheckedAt, ProblemCount: len(problems),

@@ -195,7 +195,7 @@ func validateFreeze(req createFreezeRequest, now time.Time) string {
 		return "environment is required"
 	case !environmentPattern.MatchString(req.Environment):
 		return "environment must be an environment name: lower case letters, digits and hyphens, at most 63 characters"
-	case slices.Contains(req.Jobs, ""):
+	case slices.ContainsFunc(req.Jobs, func(id string) bool { return strings.TrimSpace(id) == "" }):
 		return "job ids must not be empty"
 	case req.ExpiresAt == nil:
 		return "expires_at is required"
@@ -233,7 +233,8 @@ func (s *server) unknownFreezeTarget(ctx context.Context, environment string, jo
 	if err := json.Unmarshal(snapshot.Inventory, &inventory); err != nil {
 		return "", fmt.Errorf("decode active inventory: %w", err)
 	}
-	if _, ok := inventory.Environment(environment); !ok {
+	target, ok := inventory.Environment(environment)
+	if !ok {
 		return fmt.Sprintf("environment %q is not in the inventory", environment), nil
 	}
 	if len(jobs) == 0 {
@@ -244,9 +245,16 @@ func (s *server) unknownFreezeTarget(ctx context.Context, environment string, jo
 		return "", err
 	}
 	for _, job := range jobs {
-		known := slices.ContainsFunc(sources, func(source store.JobSource) bool { return source.JobID == job })
-		if !known {
+		index := slices.IndexFunc(sources, func(source store.JobSource) bool { return source.JobID == job })
+		if index < 0 {
 			return fmt.Sprintf("job %q is not a known job", job), nil
+		}
+		labels, err := lastGoodLabels(sources[index])
+		if err != nil {
+			return "", err
+		}
+		if !slices.Contains(labels, target.Label) {
+			return fmt.Sprintf("job %q cannot run in environment %q (label %q)", job, environment, target.Label), nil
 		}
 	}
 	return "", nil
@@ -270,4 +278,17 @@ func (s *server) liftFreeze(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// lastGoodLabels returns the environment labels the job's last good
+// definition allows: [] (never nil) when it has none.
+func lastGoodLabels(job store.JobSource) ([]string, error) {
+	if job.LastGood == nil {
+		return []string{}, nil
+	}
+	var definition spec.Job
+	if err := json.Unmarshal(job.LastGood, &definition); err != nil {
+		return nil, fmt.Errorf("decode last good of job source %d: %w", job.ID, err)
+	}
+	return nonNilStrings(definition.Labels), nil
 }

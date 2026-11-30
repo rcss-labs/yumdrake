@@ -217,12 +217,18 @@ export const foldersFixture: StoredFolder[] = [
   { id: 5, name: 'Archive', parent_id: null, path: ['Archive'] },
 ]
 
-export function buildJobDefinition(id: string, title: string, groups: NonNullable<JobDefinition['groups']>, approvalLabels: string[]): JobDefinition {
+export function buildJobDefinition(
+  id: string,
+  title: string,
+  groups: NonNullable<JobDefinition['groups']>,
+  approvalLabels: string[],
+  labels: string[] = ['dev', 'preprod', 'prod'],
+): JobDefinition {
   return {
     file: `jobs/${id}.yaml`,
     id,
     title,
-    labels: ['dev', 'preprod', 'prod'],
+    labels,
     labels_line: 4,
     groups,
     approval: approvalLabels.length > 0 ? { labels: approvalLabels, expires: 4 * 3600 * 1e9, line: 9 } : null,
@@ -259,6 +265,7 @@ const portalDefinition = buildJobDefinition(
   'Portal services',
   [{ id: 'portal', label: 'Portal services', services: ['backend-api', 'billing'], line: 6 }],
   [],
+  ['dev', 'preprod'], // not allowed in prod, so the freeze form leaves it out there
 )
 
 /** A job file as it would sit in git, written from the definition so the two agree. */
@@ -289,7 +296,7 @@ function jobYaml(definition: JobDefinition): string {
 const recent = t('2026-11-27T09:00:00Z')
 
 /** A job as the mock keeps it; the list counts (services, approval labels) are derived from the definition when it is served. */
-export type StoredJob = Omit<JobDetail, 'services' | 'approval_labels'>
+export type StoredJob = Omit<JobDetail, 'services' | 'approval_labels' | 'labels'>
 
 export const jobsFixture: StoredJob[] = [
   {

@@ -237,6 +237,15 @@ describe('the mock API', () => {
     expect(byId(4)).toMatchObject({ services: 0, approval_labels: [] })
   })
 
+  it('lists the labels of each job definition, and [] for a job never read', async () => {
+    signInAs(adminMe)
+    const { jobs } = await api<{ jobs: JobSummary[] }>('GET', '/api/v1/jobs')
+    const byId = (id: number) => jobs.find((job) => job.id === id)
+    expect(byId(1)?.labels).toEqual(['dev', 'preprod', 'prod'])
+    expect(byId(3)?.labels).toEqual(['dev', 'preprod'])
+    expect(byId(4)?.labels).toEqual([])
+  })
+
   it('sends [] on the wire for the locks of a run that holds none, as the Go server does', async () => {
     const run = (await (await fetch('/api/v1/runs/109')).json()) as { locks: unknown }
     expect(run.locks).toEqual([])

@@ -104,7 +104,8 @@ func TestCreateFreezeValidation(t *testing.T) {
 		"bad environment":     {func(m map[string]any) { m["environment"] = "Not An Environment" }, ""},
 		"unknown environment": {func(m map[string]any) { m["environment"] = "nowhere-9" }, `"nowhere-9"`},
 		"unknown job":         {func(m map[string]any) { m["jobs"] = []string{"deploy-backend", "no-such-job"} }, `"no-such-job"`},
-		"blank job id":        {func(m map[string]any) { m["jobs"] = []string{""} }, "job"},
+		"blank job id":        {func(m map[string]any) { m["jobs"] = []string{""} }, "job ids must not be empty"},
+		"whitespace job id":   {func(m map[string]any) { m["jobs"] = []string{"  "} }, "job ids must not be empty"},
 	}
 	for name, c := range cases {
 		body := valid()
@@ -230,5 +231,76 @@ func TestFreezeRoutesNeedManageAccessToWrite(t *testing.T) {
 	h.expect(h.send(sent{method: "GET", path: "/api/v1/freezes", bearer: token}), http.StatusOK, "")
 	if slices.Contains(h.auditActions(), "freeze.create") {
 		t.Errorf("a refused request was audited")
+	}
+}
+
+const devOnlyJob = `apiVersion: yumdrake/v1
+kind: Job
+job: dev-only
+title: "Dev only"
+folder: Backend
+
+environment:
+  labels: [dev]
+
+groups:
+  backends:
+    label: Backend services
+    services: [backend-api]
+
+steps:
+  - name: roll-backends
+    use: ecs-deploy
+    group: backends
+`
+
+func TestCreateFreezeRefusesJobsThatCannotRunInTheEnvironment(t *testing.T) {
+	h := newHarness(t)
+	h.freezeWorld()
+	h.src.put(jobsRepo, "j1", "jobs/dev-only.yaml", []byte(devOnlyJob))
+	h.registerJobAt("jobs/dev-only.yaml")
+	h.src.put(jobsRepo, "j1", "jobs/never-good.yaml", []byte("apiVersion: yumdrake/v1\nkind: Job\nbogus: true\n"))
+	h.registerJobAt("jobs/never-good.yaml")
+
+	body := func(env string, jobs ...string) map[string]any {
+		return map[string]any{"environment": env, "jobs": jobs, "reason": "hold", "expires_at": expiryIn(time.Hour)}
+	}
+	code, got := h.do("POST", "/api/v1/admin/freezes", body("prod-01", "deploy-backend", "dev-only"))
+	if want := `job "dev-only" cannot run in environment "prod-01" (label "prod")`; code != http.StatusBadRequest || errorCode(t, got) != "invalid" || errorMessage(got) != want {
+		t.Errorf("job outside the label: got %d %v, want 400 %q", code, got, want)
+	}
+	// A registered job that never had a good definition cannot run anywhere.
+	if code, got := h.do("POST", "/api/v1/admin/freezes", body("dev-02", "never-good")); code != http.StatusBadRequest {
+		t.Errorf("never-good job: got %d %v, want 400", code, got)
+	}
+	if list := h.mustDo("GET", "/api/v1/freezes", nil, http.StatusOK); len(list["active"].([]any)) != 0 {
+		t.Errorf("a refused freeze was stored: %v", list)
+	}
+	h.createFreeze(body("dev-02", "deploy-backend", "dev-only"))
+}
+
+func TestListJobsCarriesTheLabelsOfTheLastGoodDefinition(t *testing.T) {
+	h := newHarness(t)
+	h.freezeWorld()
+	h.src.put(jobsRepo, "j1", "jobs/never-good.yaml", []byte("apiVersion: yumdrake/v1\nkind: Job\nbogus: true\n"))
+	h.registerJobAt("jobs/never-good.yaml")
+
+	got := h.mustDo("GET", "/api/v1/jobs", nil, http.StatusOK)
+	jobs, _ := got["jobs"].([]any)
+	if len(jobs) != 2 {
+		t.Fatalf("jobs = %v, want 2", got)
+	}
+	for _, item := range jobs {
+		job := item.(map[string]any)
+		labels, isList := job["labels"].([]any)
+		if !isList {
+			t.Fatalf("job %v: labels = %#v, want a list (never null)", job["job_id"], job["labels"])
+		}
+		if job["job_id"] == "deploy-backend" && (len(labels) != 3 || labels[0] != "dev" || labels[1] != "preprod" || labels[2] != "prod") {
+			t.Errorf("deploy-backend labels = %v, want [dev preprod prod]", labels)
+		}
+		if job["job_id"] != "deploy-backend" && len(labels) != 0 {
+			t.Errorf("never-good job labels = %v, want []", labels)
+		}
 	}
 }

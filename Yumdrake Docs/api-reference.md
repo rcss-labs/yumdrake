@@ -193,7 +193,7 @@ The CLI polls `POST /api/v1/cli/login/token` with `{"device_code": "..."}`, no f
 
 `POST /api/v1/jobs` takes `{"repo": "example-org/deploy-config", "branch": "main", "path": "jobs/deploy-backend.yaml"}`; `path` is required. A `folder_id` is refused (`400`): the job's folder comes from `folder:` in its file, is created by the first good sync, and follows the file afterwards (audit entries `folder.create` and `job.folder_change`, made by the system). `409` if that file is already registered. For a caller who is not an administrator, `400` if the branch is not protected on GitHub or does not exist, and `503` if GitHub cannot be reached to check; nothing is stored in those cases.
 
-A job summary has `id`, `job_id`, `title`, `folder_id` (0 until the first good sync), `folder` (the path, such as `Backend/Payments`), `repo`, `branch`, `path`, `runnable`, `commit`, `synced_at`, `checked_at`, `problem_count`, `sync_error`, `sync_error_at`, `services` and `approval_labels`. The detail adds `definition` (the last good parsed job, or null), `source` (its YAML), `problems` and `problems_commit`.
+A job summary has `id`, `job_id`, `title`, `folder_id` (0 until the first good sync), `folder` (the path, such as `Backend/Payments`), `repo`, `branch`, `path`, `runnable`, `commit`, `synced_at`, `checked_at`, `problem_count`, `sync_error`, `sync_error_at`, `services`, `approval_labels` and `labels` (the environment labels the last good definition may run in; `[]` when there is none). The detail adds `definition` (the last good parsed job, or null), `source` (its YAML), `problems` and `problems_commit`.
 
 `GET /api/v1/jobs/{id}/versions?environment=dev-02` (the parameter is required) answers:
 
@@ -426,7 +426,7 @@ Errors for these routes: `403` when a non-admin touches administrator power, or 
 | `POST /api/v1/admin/freezes` | `manage_access` | Creates a freeze. `201`. |
 | `DELETE /api/v1/admin/freezes/{id}` | `manage_access` | Lifts it. `204`. |
 
-Create takes `{"environment": "prod-01", "jobs": ["deploy-backend"], "reason": "Release week", "expires_at": "2026-12-05T09:00:00Z"}`. `environment` must be in the active inventory. `jobs` lists job ids that must be registered jobs; leave it out or empty to freeze every job in the environment. An unknown environment or job id is a `400` and nothing is stored. `reason` is required and at most 300 characters; `expires_at` must be in the future and at most 30 days away. A freeze is `{"id", "environment", "jobs", "reason", "created_by", "created_by_name", "created_at", "expires_at", "ended_at", "ended_by_name", "active"}`.
+Create takes `{"environment": "prod-01", "jobs": ["deploy-backend"], "reason": "Release week", "expires_at": "2026-12-05T09:00:00Z"}`. `environment` must be in the active inventory. `jobs` lists job ids that must be registered jobs; leave it out or empty to freeze every job in the environment. An unknown environment or job id is a `400` and nothing is stored, and so is a job whose last good definition does not allow the environment's label (or that has none): `job "<id>" cannot run in environment "<env>" (label "<label>")`. `reason` is required and at most 300 characters; `expires_at` must be in the future and at most 30 days away. A freeze is `{"id", "environment", "jobs", "reason", "created_by", "created_by_name", "created_at", "expires_at", "ended_at", "ended_by_name", "active"}`.
 
 ## Health and system endpoints
 
