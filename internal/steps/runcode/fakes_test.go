@@ -3,7 +3,6 @@ package runcode
 import (
 	"bytes"
 	"context"
-	"crypto/md5"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -90,7 +89,11 @@ func (m *memStore) get(key string) ([]byte, bool) {
 	return o.data, ok
 }
 
-func etagOf(data []byte) string { sum := md5.Sum(data); return `"` + hex.EncodeToString(sum[:]) + `"` }
+// etagOf is a stand-in for S3's content hash: equal content, equal ETag.
+func etagOf(data []byte) string {
+	sum := sha256.Sum256(data)
+	return `"` + hex.EncodeToString(sum[:16]) + `"`
+}
 
 func (m *memStore) GetObject(_ context.Context, in *s3.GetObjectInput, _ ...func(*s3.Options)) (*s3.GetObjectOutput, error) {
 	o, ok := m.get(aws.ToString(in.Key))

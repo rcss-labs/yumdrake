@@ -1,6 +1,7 @@
 package runcode
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -81,7 +82,7 @@ func TestBootstrapEnvironmentValuesCannotBreakOut(t *testing.T) {
 			if err := os.WriteFile(path, []byte(script), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			cmd := exec.Command("sh", path)
+			cmd := exec.Command("sh", path) //nolint:gosec // the script under test, in a temp dir
 			cmd.Env = append(os.Environ(), "TMPDIR="+dir)
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("script failed: %v\n%s", err, out)
@@ -125,7 +126,7 @@ func TestBootstrapPassesCodeThatLooksLikeADelimiterIntact(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "script.sh")
 	_ = os.WriteFile(path, []byte(script), 0o600)
-	cmd := exec.Command("sh", path)
+	cmd := exec.Command("sh", path) //nolint:gosec // the script under test, in a temp dir
 	cmd.Env = append(os.Environ(), "TMPDIR="+dir)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("script failed: %v\n%s", err, out)
@@ -195,8 +196,8 @@ func tarGz(t *testing.T, files map[string]string, links map[string]string) []byt
 	dir := t.TempDir()
 	for name, content := range files {
 		full := filepath.Join(dir, name)
-		_ = os.MkdirAll(filepath.Dir(full), 0o755)
-		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+		_ = os.MkdirAll(filepath.Dir(full), 0o750)
+		if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -205,7 +206,7 @@ func tarGz(t *testing.T, files map[string]string, links map[string]string) []byt
 			t.Fatal(err)
 		}
 	}
-	out, err := exec.Command("tar", "-czf", "-", "-C", dir, ".").Output()
+	out, err := exec.Command("tar", "-czf", "-", "-C", dir, ".").Output() //nolint:gosec // dir is a temp dir of this test
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,11 +220,12 @@ func runScript(t *testing.T, script string) (status int, output string, work str
 	if err := os.WriteFile(path, []byte(script), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("sh", path)
+	cmd := exec.Command("sh", path) //nolint:gosec // the script under test, in a temp dir
 	cmd.Env = append(os.Environ(), "TMPDIR="+work)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		if exit, ok := err.(*exec.ExitError); ok {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
 			return exit.ExitCode(), string(out), work
 		}
 		t.Fatal(err)
@@ -234,7 +236,7 @@ func runScript(t *testing.T, script string) (status int, output string, work str
 func readKept(t *testing.T, data []byte) map[string]string {
 	t.Helper()
 	dir := t.TempDir()
-	cmd := exec.Command("tar", "-xzf", "-", "-C", dir)
+	cmd := exec.Command("tar", "-xzf", "-", "-C", dir) //nolint:gosec // dir is a temp dir of this test
 	cmd.Stdin = strings.NewReader(string(data))
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("the kept archive is not readable: %v\n%s", err, out)
@@ -242,7 +244,7 @@ func readKept(t *testing.T, data []byte) map[string]string {
 	got := map[string]string{}
 	_ = filepath.Walk(dir, func(p string, info os.FileInfo, err error) error {
 		if err == nil && info.Mode().IsRegular() {
-			b, _ := os.ReadFile(p)
+			b, _ := os.ReadFile(p) //nolint:gosec // a file of the archive this test just unpacked
 			rel, _ := filepath.Rel(dir, p)
 			got[rel] = string(b)
 		}
