@@ -353,7 +353,7 @@ func (l *leg) request() (string, error) {
 		}
 		tooMany := resolve.ErrorCode(err) == "TooManyInvalidationsInProgress"
 		lost := !tooMany && !isRefusal(err) && !errors.Is(err, runner.ErrMaybeApplied) && l.ctx.Err() == nil
-		if !(tooMany || lost) || !clock.Now().Add(backoff).Before(l.deadline) {
+		if (!tooMany && !lost) || !clock.Now().Add(backoff).Before(l.deadline) {
 			return "", err
 		}
 		if tooMany {
