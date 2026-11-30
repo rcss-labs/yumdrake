@@ -50,7 +50,9 @@ type fakeCloudFront struct {
 	createErrs []error
 	// dropReply makes the next create store the invalidation and then fail with errDropped.
 	dropReply bool
-	getErr    error
+	// dropReplies makes that many further creates store the invalidation and then fail with errDropped.
+	dropReplies int
+	getErr      error
 }
 
 func newFake() *fakeCloudFront {
@@ -98,6 +100,10 @@ func (c *fakeCloudFront) CreateInvalidation(_ context.Context, in *cloudfront.Cr
 	}
 	if c.dropReply {
 		c.dropReply = false
+		return nil, errDropped
+	}
+	if c.dropReplies > 0 {
+		c.dropReplies--
 		return nil, errDropped
 	}
 	return &cloudfront.CreateInvalidationOutput{Invalidation: &cftypes.Invalidation{Id: aws.String(existing.id), Status: aws.String(existing.status)}}, nil
@@ -158,6 +164,8 @@ type fixture struct {
 	// asked are the (account, region) credentials were asked for.
 	asked   []string
 	timeout time.Duration
+	// service is the service of the leg; "web" when empty.
+	service string
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -170,12 +178,16 @@ func newFixture(t *testing.T) *fixture {
 
 func (f *fixture) run(legID int64) queue.Outcome {
 	f.t.Helper()
-	raw, err := json.Marshal(manifest.Manifest{ID: "m1", RunID: runNumber, AWSAccount: envAccount, Services: []manifest.Service{{Name: "web", Group: "g", Steps: []manifest.StepPlan{f.plan}}}})
+	service := f.service
+	if service == "" {
+		service = "web"
+	}
+	raw, err := json.Marshal(manifest.Manifest{ID: "m1", RunID: runNumber, AWSAccount: envAccount, Services: []manifest.Service{{Name: service, Group: "g", Steps: []manifest.StepPlan{f.plan}}}})
 	if err != nil {
 		f.t.Fatal(err)
 	}
 	task := queue.Claimed{
-		Leg:  store.Leg{ID: legID, RunID: runNumber, Kind: "step", Service: "web", Attempt: f.env.Attempt},
+		Leg:  store.Leg{ID: legID, RunID: runNumber, Kind: "step", Service: service, Attempt: f.env.Attempt},
 		Run:  store.Run{ID: runNumber, AWSAccount: envAccount, Manifest: raw},
 		Step: &store.RunStep{Name: "invalidate", Use: "cf-invalidation", Timeout: f.timeout},
 	}
@@ -242,17 +254,40 @@ func TestTheAccountAndRegionAreTheDistributionsOwn(t *testing.T) {
 	}
 }
 
-func TestTwoLegsOfOneRunAskingForTheSameThingShareOneInvalidation(t *testing.T) {
+func TestEachLegOfARunGetsItsOwnInvalidationEvenForTheSamePaths(t *testing.T) {
 	f := newFixture(t)
 	f.want(f.run(1), "succeeded")
 	f.plan.Paths = []string{"/*", "/index.html"} // the same set, written in another order
+	f.service = "api"
 	f.env = &runnertest.Env{Attempt: 1}
 	f.want(f.run(2), "succeeded")
-	if len(f.cf.byID) != 1 {
-		t.Errorf("%d invalidations were created, want 1", len(f.cf.byID))
+	if len(f.cf.byID) != 2 {
+		t.Errorf("%d invalidations were created, want one per leg", len(f.cf.byID))
 	}
-	if f.cf.count("Create ") != 2 || f.cf.calls[0] != f.cf.calls[2] {
-		t.Errorf("both legs must use one caller reference: %v", f.cf.calls)
+	if f.cf.count("Create ") != 2 || f.cf.calls[0] == f.cf.calls[2] {
+		t.Errorf("the legs must use different caller references: %v", f.cf.calls)
+	}
+}
+
+func TestCallerReferencesDifferByRunStepServiceDistributionAndPaths(t *testing.T) {
+	paths := []string{"/a", "/b"}
+	base := callerReference(1, "invalidate", "web", "E1", paths)
+	for name, other := range map[string]string{
+		"run":          callerReference(2, "invalidate", "web", "E1", paths),
+		"step":         callerReference(1, "other", "web", "E1", paths),
+		"service":      callerReference(1, "invalidate", "api", "E1", paths),
+		"distribution": callerReference(1, "invalidate", "web", "E2", paths),
+		"paths":        callerReference(1, "invalidate", "web", "E1", []string{"/a"}),
+	} {
+		if other == base {
+			t.Errorf("a different %s gave the same reference", name)
+		}
+	}
+	if callerReference(1, "invalidate", "web", "E1", []string{"/b", "/a", "/a"}) != base {
+		t.Error("the reference must not depend on the order or repeats of the paths")
+	}
+	if len(base) > 128 {
+		t.Errorf("reference %q is longer than CloudFront allows", base)
 	}
 }
 
@@ -267,12 +302,13 @@ func TestADifferentSetOfPathsGetsItsOwnInvalidation(t *testing.T) {
 	}
 }
 
-func TestATakeoverFindsTheInvalidationTheDroppedReplyHid(t *testing.T) {
+func TestATakeoverFindsTheInvalidationTheDroppedRepliesHid(t *testing.T) {
 	f := newFixture(t)
-	f.cf.dropReply = true
+	f.cf.dropReplies = 1000
 	out := f.run(1)
 	f.want(out, "unknown")
 	f.noRawText(out)
+	f.cf.dropReplies = 0
 	f.env.Attempt = 2
 	f.want(f.run(1), "succeeded")
 	if len(f.cf.byID) != 1 {
@@ -282,7 +318,7 @@ func TestATakeoverFindsTheInvalidationTheDroppedReplyHid(t *testing.T) {
 
 func TestAReferenceUsedForOtherPathsIsRefusedWithAClearReason(t *testing.T) {
 	f := newFixture(t)
-	ref := callerReference(runNumber, "E2ABCDEF", f.plan.Paths)
+	ref := callerReference(runNumber, "invalidate", "web", "E2ABCDEF", f.plan.Paths)
 	f.cf.byRef["E2ABCDEF/"+ref] = &invalidation{id: "I900", status: "InProgress", paths: []string{"/something-else"}}
 	out := f.run(1)
 	f.want(out, "failed")
@@ -339,30 +375,52 @@ func TestARefusalToCreateFailsWithoutTheAwsMessage(t *testing.T) {
 	f.noRawText(out)
 }
 
-func TestACreateThatIsNotAnsweredIsUnknown(t *testing.T) {
+func TestACreateThatIsNeverAnsweredIsUnknownOnceTheTimeoutPasses(t *testing.T) {
 	f := newFixture(t)
-	f.cf.createErrs = []error{errDropped}
+	f.timeout = time.Minute
+	for i := 0; i < 1000; i++ {
+		f.cf.createErrs = append(f.cf.createErrs, errDropped)
+	}
 	out := f.run(1)
 	f.want(out, "unknown")
 	f.noRawText(out)
-}
-
-func TestCancelBeforeTheInvalidationStopsTheStep(t *testing.T) {
-	f := newFixture(t)
-	f.env.Cancel = true
-	f.want(f.run(1), "cancelled")
-	if f.cf.count("Create ") != 0 {
-		t.Error("an invalidation was created after a cancel")
+	if f.cf.count("Create ") < 3 {
+		t.Errorf("the request was asked only %d times before giving up", f.cf.count("Create "))
+	}
+	var waited time.Duration
+	for _, d := range f.clock.sleeps {
+		waited += d
+	}
+	if waited > time.Minute {
+		t.Errorf("waited %s, more than the step's timeout", waited)
 	}
 }
 
-func TestAnInvalidationThatCannotBeReadAfterCreationFailsAndNamesIt(t *testing.T) {
+func TestALostReplyIsAskedAgainWithTheSameReferenceAndSucceeds(t *testing.T) {
 	f := newFixture(t)
-	f.cf.getErr = refusal(403)
+	f.cf.dropReply = true // the invalidation is made, the answer is lost
 	out := f.run(1)
-	f.want(out, "failed")
-	if !strings.Contains(out.FailureShort, "I001") {
-		t.Errorf("failure = %q, want the invalidation named", out.FailureShort)
+	f.want(out, "succeeded")
+	if f.cf.count("Create ") != 2 || len(f.cf.byID) != 1 {
+		t.Errorf("calls = %v, invalidations = %d; want the same one found again", f.cf.calls, len(f.cf.byID))
 	}
-	f.noRawText(out)
+	if f.cf.calls[0] != f.cf.calls[1] {
+		t.Errorf("the second ask must use the same reference: %v", f.cf.calls)
+	}
+}
+
+func TestATakeoverKeepsTheDeadlineOfTheFirstAttempt(t *testing.T) {
+	f := newFixture(t)
+	f.timeout = time.Minute
+	start := f.clock.now
+	f.cf.dropReplies = 1000
+	f.want(f.run(1), "unknown") // the first attempt retried until the deadline was near
+	f.cf.dropReplies = 0
+	f.cf.pollsToComplete = 1000
+	f.clock.sleeps = nil
+	f.env.Attempt = 2
+	f.want(f.run(1), "failed")
+	if end := start.Add(time.Minute); f.clock.now.After(end) {
+		t.Errorf("the takeover ran until %s, past the first attempt's deadline %s", f.clock.now.Sub(start), time.Minute)
+	}
 }

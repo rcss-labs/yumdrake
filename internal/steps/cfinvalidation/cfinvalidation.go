@@ -5,11 +5,12 @@
 // The distribution is named by its ARN, which carries the account: the step
 // signs in with that account's deployment credential in us-east-1, where the
 // CloudFront API lives. The caller reference of the request is a hash of the
-// run, the distribution and the sorted paths, so every leg of a run that asks
-// for the same thing gets the same invalidation (CloudFront answers a repeated
-// request with the same reference and the same paths with the invalidation it
-// already made), and a later attempt after a lost reply finds it again. The
-// same reference with other paths is refused by CloudFront
+// run, the step, the service, the distribution and the sorted paths: one per
+// leg, so a leg never adopts an invalidation another leg made before its own
+// publish finished. CloudFront answers a repeated request with the same
+// reference and the same paths with the invalidation it already made, so a
+// lost reply is simply asked again (in the attempt, and in a takeover after
+// it). The same reference with other paths is refused by CloudFront
 // (InvalidationBatchAlreadyExists); the step fails with a clear reason.
 //
 // IAM actions called: cloudfront:CreateInvalidation and
@@ -133,9 +134,10 @@ func end(state, short, detail string) queue.Outcome {
 }
 
 // callerReference is the idempotency key of the request: a short hash of the
-// run, the distribution and the sorted, de-duplicated paths.
-func callerReference(runID int64, distributionID string, paths []string) string {
-	sum := sha256.Sum256([]byte(strconv.FormatInt(runID, 10) + "\n" + distributionID + "\n" + strings.Join(sortedPaths(paths), "\n")))
+// run, step, service, distribution and the sorted, de-duplicated paths (well
+// within CloudFront's 128 characters).
+func callerReference(runID int64, stepName, service, distributionID string, paths []string) string {
+	sum := sha256.Sum256([]byte(strconv.FormatInt(runID, 10) + "\n" + stepName + "\n" + service + "\n" + distributionID + "\n" + strings.Join(sortedPaths(paths), "\n")))
 	return "yd-" + hex.EncodeToString(sum[:10])
 }
 
@@ -190,7 +192,6 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 		timeout = task.Step.Timeout
 	}
 	clock := x.d.Clock
-	deadline := clock.Now().Add(timeout)
 
 	ops, err := env.Ops(ctx)
 	if err != nil {
@@ -201,6 +202,27 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 		env.Log("warn", "Cancelled before anything was changed.")
 		return end("cancelled", "cancelled before anything was changed", "")
 	}
+	// The timeout counts from the first start of the step: a takeover keeps the
+	// deadline of the attempt before it.
+	var st state
+	if found, err := env.Resume(&st); err != nil {
+		env.Log("error", "The leg's saved progress could not be read.")
+		return end("unknown", "could not read the leg's saved progress", resolve.ErrorDetail("reading progress", err))
+	} else if !found {
+		st = state{}
+	}
+	if st.Started.IsZero() {
+		st.Started = clock.Now()
+		if err := env.Checkpoint(ctx, st); err != nil {
+			env.Log("error", "Progress could not be saved.")
+			outcome := "failed"
+			if len(ops) > 0 {
+				outcome = "unknown"
+			}
+			return end(outcome, "could not save progress", resolve.ErrorDetail("saving progress", err))
+		}
+	}
+	deadline := st.Started.Add(timeout)
 	cfg, err := x.d.AWS(ctx, account, region, sessionPrefix+strconv.FormatInt(task.Run.ID, 10))
 	if err != nil {
 		env.Log("error", "Could not get credentials for account "+account+".")
@@ -212,6 +234,11 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 		return *out
 	}
 	return l.wait(invalidationID)
+}
+
+// state is what the leg checkpoints: when the step first started.
+type state struct {
+	Started time.Time `json:"started"`
 }
 
 type leg struct {
@@ -226,6 +253,10 @@ type leg struct {
 	timeout      time.Duration
 }
 
+func (l *leg) reference() string {
+	return callerReference(l.task.Run.ID, l.task.Step.Name, l.task.Leg.Service, l.distribution, l.paths)
+}
+
 // created is what the create operation records.
 type created struct {
 	ID string `json:"invalidation_id"`
@@ -235,7 +266,7 @@ type created struct {
 // with the same reference is safe, so an interrupted attempt simply asks again.
 func (l *leg) create() (string, *queue.Outcome) {
 	key := opCreate + ":" + strconv.FormatInt(l.task.Leg.ID, 10)
-	intent := map[string]any{"distribution": l.distribution, "paths": l.paths, "reference": callerReference(l.task.Run.ID, l.distribution, l.paths)}
+	intent := map[string]any{"distribution": l.distribution, "paths": l.paths, "reference": l.reference()}
 	var fnErr error
 	fnRan, refused := false, false
 	run := func(key string) (string, error) {
@@ -308,7 +339,7 @@ func (l *leg) request() (string, error) {
 		out, err := l.api.CreateInvalidation(callCtx, &cloudfront.CreateInvalidationInput{
 			DistributionId: aws.String(l.distribution),
 			InvalidationBatch: &cftypes.InvalidationBatch{
-				CallerReference: aws.String(callerReference(l.task.Run.ID, l.distribution, l.paths)),
+				CallerReference: aws.String(l.reference()),
 				Paths:           &cftypes.Paths{Quantity: aws.Int32(int32(len(l.paths))), Items: l.paths}, //nolint:gosec // bounded by the parser's list limit
 			},
 		})
@@ -320,10 +351,16 @@ func (l *leg) request() (string, error) {
 			l.env.Log("info", fmt.Sprintf("CloudFront has invalidation %s for %d paths on distribution %s.", aws.ToString(out.Invalidation.Id), len(l.paths), l.distribution))
 			return aws.ToString(out.Invalidation.Id), nil
 		}
-		if resolve.ErrorCode(err) != "TooManyInvalidationsInProgress" || !clock.Now().Add(backoff).Before(l.deadline) {
+		tooMany := resolve.ErrorCode(err) == "TooManyInvalidationsInProgress"
+		lost := !tooMany && !isRefusal(err) && !errors.Is(err, runner.ErrMaybeApplied) && l.ctx.Err() == nil
+		if !(tooMany || lost) || !clock.Now().Add(backoff).Before(l.deadline) {
 			return "", err
 		}
-		l.env.Log("warn", fmt.Sprintf("CloudFront has too many invalidations in progress; trying again in %s.", backoff))
+		if tooMany {
+			l.env.Log("warn", fmt.Sprintf("CloudFront has too many invalidations in progress; trying again in %s.", backoff))
+		} else {
+			l.env.Log("warn", fmt.Sprintf("CloudFront did not answer (%s); asking again with the same reference in %s.", resolve.ErrorCode(err), backoff))
+		}
 		if err := clock.Sleep(l.ctx, backoff); err != nil {
 			return "", err
 		}
