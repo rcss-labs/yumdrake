@@ -419,14 +419,50 @@ A step runs once for each service in its group. With three services in `backends
 
 ### The actions a step can use
 
-An **action** is the kind of work a step does. These are the actions available today:
+An **action** is the kind of work a step does. You choose it with `use:`. The sections below describe each action available today: what it does, when to use it, and an example.
 
-| Action | What it does | Use it when |
-| --- | --- | --- |
-| `copy-config` | Writes each service's env files and TOML files to their S3 destinations, then reads them back to check them. A file that already has the right content is left alone. | The services in the group have `env_files` or `tomls`. |
-| `ecs-deploy` | Creates a new revision of the service's task definition with the chosen image, updates the ECS service to it, and waits until the rollout has finished. | Always. This is the step that changes the running version. |
+### Action: copy-config
 
-A service with no config files simply has nothing to copy, so a `copy-config` step over a mixed group is harmless.
+`copy-config` puts a service's config files in place. For each service in the group it takes the env files and TOML files listed in the service file and writes them to their S3 destinations.
+
+```yaml
+steps:
+  - name: config
+    use: copy-config
+    group: backends
+```
+
+What happens for each service:
+
+1. Yumdrake takes the files the plan pinned: the env files from GitHub and the TOML files from S3, exactly as they were when the run was planned.
+2. It writes each file to its destination. A file that already has the right content is left alone.
+3. It reads each file back and checks that what was written is what was planned.
+
+Use it when the services in the group have `env_files` or `tomls`. A service with no config files simply has nothing to copy, so a `copy-config` step over a mixed group is harmless.
+
+`copy-config` does not restart anything. The running containers keep the config they started with; the new config is read by the containers that the next `ecs-deploy` step starts.
+
+### Action: ecs-deploy
+
+`ecs-deploy` changes the version that is running. For each service in the group it tells ECS to run the image of the version chosen for the run, and waits until the new containers have replaced the old ones.
+
+```yaml
+steps:
+  - name: roll
+    use: ecs-deploy
+    group: backends
+    timeout: 20m
+```
+
+What happens for each service:
+
+1. Yumdrake creates a new revision of the service's task definition. It is a copy of the current one with the new image.
+2. It updates the ECS service to that revision. ECS starts new containers and stops the old ones.
+3. It waits and watches the rollout until ECS reports that it has finished or failed, or until the `timeout` passes (15 minutes when you do not set one).
+
+Use it in every job that deploys a version: this is the action that changes what is running. It is also the only action that accepts `timeout`.
+
+Yumdrake remembers the task definition the service had before, so a later restore can put it back.
 
 > **Why are copying config and deploying separate steps?** Because the order matters and you control it. New containers read their config when they start, so the config must be in place before the rollout begins. Writing two steps and joining them with `needs` makes that order explicit, and when something fails, the run page shows which half failed.
 
