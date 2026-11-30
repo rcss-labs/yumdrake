@@ -21,10 +21,10 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/awsx"
 	"github.com/rcss-labs/yumdrake/internal/awsx/deploy"
 	"github.com/rcss-labs/yumdrake/internal/config"
-	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/runner"
 	"github.com/rcss-labs/yumdrake/internal/secrets"
 	"github.com/rcss-labs/yumdrake/internal/spec"
+	"github.com/rcss-labs/yumdrake/internal/steps/cfinvalidation"
 	"github.com/rcss-labs/yumdrake/internal/steps/copyconfig"
 	"github.com/rcss-labs/yumdrake/internal/steps/ecsdeploy"
 	"github.com/rcss-labs/yumdrake/internal/steps/ecsservice"
@@ -32,6 +32,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/steps/revalidate"
 	"github.com/rcss-labs/yumdrake/internal/steps/runcode"
 	"github.com/rcss-labs/yumdrake/internal/steps/s3action"
+	"github.com/rcss-labs/yumdrake/internal/steps/s3publish"
 	"github.com/rcss-labs/yumdrake/internal/store"
 	"github.com/rcss-labs/yumdrake/internal/workspace"
 )
@@ -44,7 +45,7 @@ type Registrar interface {
 // RegisterExecutors registers the real executors on r, replacing any fakes
 // registered earlier under those names: "resolve", "revalidate",
 // "copy-config", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown",
-// "ecs-resume", "s3-action" and "run-code". The artifact store is built once and shared
+// "ecs-resume", "s3-action", "run-code", "s3-publish" and "cf-invalidation". The artifact store is built once and shared
 // by the steps that read or write config copies.
 func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner, pool *pgxpool.Pool, r Registrar) error {
 	id, err := newIdentity(ctx, log, cfg, pool)
@@ -79,14 +80,17 @@ func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner,
 	r.Register("verify", ecsservice.NewVerify(serviceDeps))
 	r.Register("ecs-shutdown", ecsservice.NewShutdown(serviceDeps))
 	r.Register("ecs-resume", ecsservice.NewResume(serviceDeps))
-	registerGenericSteps(cfg, id, pool, r)
+	files, ok := copies.(artifacts.FileStore)
+	if !ok {
+		return fmt.Errorf("the artifact store cannot keep files, which s3-publish needs")
+	}
+	registerGenericSteps(cfg, id, pool, files, r)
 	return nil
 }
 
-// registerGenericSteps registers the actions of frontend jobs. s3-action and
-// run-code are real. The others have no executor in this version: a leg that
-// reaches one fails at once with a clear message instead of "no executor".
-func registerGenericSteps(cfg config.Runner, id identity, pool *pgxpool.Pool, r Registrar) {
+// registerGenericSteps registers the actions of frontend jobs: s3-action,
+// run-code, s3-publish and cf-invalidation.
+func registerGenericSteps(cfg config.Runner, id identity, pool *pgxpool.Pool, copies artifacts.FileStore, r Registrar) {
 	clientOf := func(c aws.Config) workspace.S3 {
 		return s3.NewFromConfig(c, func(o *s3.Options) { o.UsePathStyle = cfg.AWS.UsePathStyleS3() })
 	}
@@ -113,17 +117,23 @@ func registerGenericSteps(cfg config.Runner, id identity, pool *pgxpool.Pool, r 
 		Region:    id.awsConfig.Region,
 		PollEvery: cfg.RolloutPoll,
 	}))
-	for _, action := range []string{"s3-publish", "cf-invalidation"} {
-		r.Register(action, notAvailable{action})
+	workspaceDeps := s3publish.WorkspaceDeps{
+		Client: clientOf(id.awsConfig), Bucket: cfg.Workspace.Bucket, Prefix: cfg.Workspace.Prefix,
+		Limits: workspace.Limits{MaxUnpackedBytes: cfg.Workspace.MaxUnpackedBytes, MaxEntries: cfg.Workspace.MaxEntries},
 	}
-}
-
-// notAvailable is the executor of an action this version cannot run yet.
-type notAvailable struct{ action string }
-
-func (n notAvailable) Execute(_ context.Context, env runner.Env, _ queue.Claimed) queue.Outcome {
-	env.Log("error", n.action+" is not available yet in this version of Yumdrake.")
-	return queue.Outcome{State: "failed", FailureShort: n.action + " is not available yet", FailureDetail: "this version of Yumdrake has no executor for " + n.action + "; update the runner"}
+	r.Register("s3-publish", s3publish.New(s3publish.Deps{
+		AWS:       id.credentials.For,
+		S3:        clientOf,
+		Options:   cfg.AWS,
+		Workspace: workspaceDeps,
+		Artifacts: copies,
+	}))
+	r.Register("cf-invalidation", cfinvalidation.New(cfinvalidation.Deps{
+		AWS:            id.credentials.For,
+		Options:        cfg.AWS,
+		PollEvery:      cfg.RolloutPoll,
+		DefaultTimeout: cfg.RolloutTimeout,
+	}))
 }
 
 // identity is what the runner's real executors are built from: the runner's

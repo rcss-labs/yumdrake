@@ -10,6 +10,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	aas "github.com/aws/aws-sdk-go-v2/service/applicationautoscaling"
+	"github.com/aws/aws-sdk-go-v2/service/cloudfront"
 	"github.com/aws/aws-sdk-go-v2/service/ecr"
 	"github.com/aws/aws-sdk-go-v2/service/ecs"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -58,6 +59,12 @@ func (c Clients) PlanS3() (S3PlanAPI, bool) {
 	return api, ok
 }
 
+// CloudFrontAPI is the part of the CloudFront client the plan of a
+// cf-invalidation step uses. *cloudfront.Client satisfies it.
+type CloudFrontAPI interface {
+	GetDistribution(ctx context.Context, in *cloudfront.GetDistributionInput, opts ...func(*cloudfront.Options)) (*cloudfront.GetDistributionOutput, error)
+}
+
 // STSAPI is the part of the STS client the steps use: asking which account a
 // credential signs in to. *sts.Client satisfies it.
 type STSAPI interface {
@@ -72,6 +79,8 @@ type Clients struct {
 	STS STSAPI
 	// Scaling is only used for services an ecs-shutdown or ecs-resume step covers.
 	Scaling ScalingAPI
+	// CloudFront is only used for the distribution of a cf-invalidation step.
+	CloudFront CloudFrontAPI
 }
 
 // NewClients builds the SDK clients over cfg. S3 uses path-style addressing
@@ -85,6 +94,8 @@ func NewClients(cfg aws.Config, o awsx.Options) Clients {
 		STS: sts.NewFromConfig(cfg),
 
 		Scaling: aas.NewFromConfig(cfg),
+
+		CloudFront: cloudfront.NewFromConfig(cfg),
 	}
 }
 

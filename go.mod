@@ -7,6 +7,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/config v1.33.23
 	github.com/aws/aws-sdk-go-v2/credentials v1.21.5
 	github.com/aws/aws-sdk-go-v2/service/applicationautoscaling v1.51.14
+	github.com/aws/aws-sdk-go-v2/service/cloudfront v1.78.2
 	github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs v1.92.2
 	github.com/aws/aws-sdk-go-v2/service/ecr v1.69.2
 	github.com/aws/aws-sdk-go-v2/service/ecs v1.106.2

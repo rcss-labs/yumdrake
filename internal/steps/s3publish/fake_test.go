@@ -17,6 +17,7 @@ import (
 	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/smithy-go"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
 )
 
@@ -276,8 +277,8 @@ type apiError struct {
 	status int
 }
 
-func (e *apiError) Error() string        { return e.code + ": secret detail" }
-func (e *apiError) ErrorCode() string    { return e.code }
-func (e *apiError) ErrorMessage() string { return "secret detail" }
-func (e *apiError) ErrorFault() int      { return 0 }
-func (e *apiError) HTTPStatusCode() int  { return e.status }
+func (e *apiError) Error() string                 { return e.code + ": secret detail" }
+func (e *apiError) ErrorCode() string             { return e.code }
+func (e *apiError) ErrorMessage() string          { return "secret detail" }
+func (e *apiError) ErrorFault() smithy.ErrorFault { return smithy.FaultUnknown }
+func (e *apiError) HTTPStatusCode() int           { return e.status }

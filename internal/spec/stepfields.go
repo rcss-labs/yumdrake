@@ -352,6 +352,14 @@ func DistributionAccount(arn string) (string, bool) {
 	return m[1], true
 }
 
+// DistributionID returns the distribution id inside a filled-in distribution ARN.
+func DistributionID(arn string) (string, bool) {
+	if _, ok := DistributionAccount(arn); !ok {
+		return "", false
+	}
+	return arn[strings.LastIndex(arn, "/")+1:], true
+}
+
 // AccountFields lists the account ids a filled-in step names, with the field
 // each came from: the explicit account fields and the account in a distribution
 // ARN. A field left out names the environment's own account and is not listed.

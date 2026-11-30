@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/cloudfront"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 
 	"github.com/rcss-labs/yumdrake/internal/manifest"
@@ -26,6 +27,7 @@ const (
 	checkDestinationReachable = "destination reachable"
 	checkTargetListed         = "target listed"
 	checkVersionExists        = "version exists"
+	checkDistributionExists   = "distribution exists"
 )
 
 // S3Lister is the listing half of an S3 client.
@@ -80,8 +82,12 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 		switch {
 		case step.Use == "s3-action" && step.Do == "get":
 			s.planGet(ctx, expanded, &plan)
-		case step.Use == "s3-action" && step.Do == "put", step.Use == "s3-publish":
+		case step.Use == "s3-action" && step.Do == "put":
 			s.planDestination(ctx, expanded, &plan)
+		case step.Use == "s3-publish":
+			s.planPublish(ctx, expanded, &plan)
+		case step.Use == "cf-invalidation":
+			s.planInvalidation(ctx, expanded, &plan)
 		case step.Use == "s3-action" && step.Do == "delete":
 			s.planDelete(ctx, expanded, &plan)
 		}
@@ -311,6 +317,79 @@ func (s *serviceRun) planDestination(ctx context.Context, step spec.Step, plan *
 		return
 	}
 	s.add(&s.dest, name, "passed", fmt.Sprintf("bucket %s answers to account %s", location.Bucket, plan.ToAccount))
+}
+
+// planPublish checks the destination like a put does, and also lists the live
+// prefix to show its count and size in the check. They are not pinned in the
+// manifest, whose identity covers the steps: a live prefix that another run
+// changed meanwhile must not void the approval, because a publish works out
+// its own changes when it runs, from the folder the build makes.
+func (s *serviceRun) planPublish(ctx context.Context, step spec.Step, plan *manifest.StepPlan) {
+	name := checkDestinationReachable + " " + step.Name
+	location, _ := spec.ParseS3Location(step.To)
+	api, problem := s.s3Reader(ctx, plan.ToAccount, location.Bucket)
+	if api == nil {
+		plan.Unreadable = true
+		s.add(&s.dest, name, "failed", problem)
+		return
+	}
+	err := s.call(ctx, "s3:HeadBucket", location.Bucket, func(ctx context.Context) error {
+		_, callErr := api.HeadBucket(ctx, &s3.HeadBucketInput{Bucket: aws.String(location.Bucket)})
+		return callErr
+	})
+	if err != nil {
+		plan.Unreadable = true
+		s.add(&s.dest, name, "failed", ErrorDetail("s3:HeadBucket", err))
+		return
+	}
+	live, err := s.listObjects(ctx, api, location)
+	if err != nil {
+		plan.Unreadable = true
+		s.add(&s.dest, name, "failed", err.Error())
+		return
+	}
+	var size int64
+	for _, object := range live {
+		size += object.Size
+	}
+	s.add(&s.dest, name, "passed", fmt.Sprintf("bucket %s answers to account %s; %s holds %d objects (%d bytes) now. The files to change are known after the build, when the step runs",
+		location.Bucket, plan.ToAccount, step.To, len(live), size))
+}
+
+// cloudFrontRegion is where the CloudFront API is signed.
+const cloudFrontRegion = "us-east-1"
+
+// planInvalidation checks, with the credential of the account in the
+// distribution's ARN, that the distribution exists.
+func (s *serviceRun) planInvalidation(ctx context.Context, step spec.Step, plan *manifest.StepPlan) {
+	name := checkDistributionExists + " " + step.Name
+	account, _ := spec.DistributionAccount(step.Distribution)
+	id, _ := spec.DistributionID(step.Distribution)
+	clients, err := s.r.clientsForAccount(ctx, account, cloudFrontRegion)
+	if err != nil {
+		plan.Unreadable = true
+		s.add(&s.core, name, "failed", ErrorDetail("sign-in", err))
+		return
+	}
+	if clients.CloudFront == nil {
+		plan.Unreadable = true
+		s.add(&s.core, name, "failed", "the CloudFront client is not available")
+		return
+	}
+	var status string
+	err = s.call(ctx, "cloudfront:GetDistribution", id, func(ctx context.Context) error {
+		out, callErr := clients.CloudFront.GetDistribution(ctx, &cloudfront.GetDistributionInput{Id: aws.String(id)})
+		if callErr == nil && out.Distribution != nil {
+			status = aws.ToString(out.Distribution.Status)
+		}
+		return callErr
+	})
+	if err != nil {
+		plan.Unreadable = true
+		s.add(&s.core, name, "failed", ErrorDetail("cloudfront:GetDistribution", err))
+		return
+	}
+	s.add(&s.core, name, "passed", fmt.Sprintf("distribution %s exists in account %s (%s); it will be asked to invalidate %s", id, account, status, strings.Join(plan.Paths, ", ")))
 }
 
 func (s *serviceRun) planDelete(ctx context.Context, step spec.Step, plan *manifest.StepPlan) {

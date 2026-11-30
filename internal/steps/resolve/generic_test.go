@@ -14,6 +14,8 @@ import (
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/cloudfront"
+	cftypes "github.com/aws/aws-sdk-go-v2/service/cloudfront/types"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
@@ -42,6 +44,8 @@ type s3World struct {
 	calls   []string                        // "<account> <op> <bucket>/<key>"
 	// unreachable lists "<account> <bucket>" pairs HeadBucket refuses.
 	unreachable map[string]bool
+	// distributions lists "<account> <id>" pairs GetDistribution finds.
+	distributions map[string]bool
 }
 
 type memObject struct {
@@ -50,7 +54,7 @@ type memObject struct {
 }
 
 func newS3World() *s3World {
-	return &s3World{objects: map[string]map[string]memObject{}, unreachable: map[string]bool{}}
+	return &s3World{objects: map[string]map[string]memObject{}, unreachable: map[string]bool{}, distributions: map[string]bool{}}
 }
 
 func (w *s3World) put(account, bucketKey string, data []byte) {
@@ -151,6 +155,17 @@ func (c accountS3) HeadBucket(_ context.Context, in *s3.HeadBucketInput, _ ...fu
 	return &s3.HeadBucketOutput{}, nil
 }
 
+// GetDistribution answers for the distributions the world lists.
+func (c accountS3) GetDistribution(_ context.Context, in *cloudfront.GetDistributionInput, _ ...func(*cloudfront.Options)) (*cloudfront.GetDistributionOutput, error) {
+	c.w.record(c.account, "GetDistribution", aws.ToString(in.Id))
+	if !c.w.distributions[c.account+" "+aws.ToString(in.Id)] {
+		return nil, &cftypes.NoSuchDistribution{Message: aws.String("secret detail")}
+	}
+	return &cloudfront.GetDistributionOutput{Distribution: &cftypes.Distribution{
+		Id: in.Id, Status: aws.String("Deployed"), DomainName: aws.String("d111.cloudfront.net"),
+	}}, nil
+}
+
 // frontendHarness is the harness with a multi-account S3, a non-ECS service
 // "site" with vars, and the job steps given.
 type frontendHarness struct {
@@ -173,7 +188,7 @@ func newFrontendHarness(t *testing.T, steps []spec.Step) (*frontendHarness, queu
 	h.deps.BucketRegion = func(context.Context, string) string { return region }
 	h.deps.Clients = func(cfg aws.Config) resolve.Clients {
 		client := accountS3{w: world, account: cfg.AppID}
-		return resolve.Clients{ECS: h.aws, ECR: h.aws, S3: client, STS: client, Scaling: h.aws}
+		return resolve.Clients{ECS: h.aws, ECR: h.aws, S3: client, STS: client, Scaling: h.aws, CloudFront: client}
 	}
 	inv := inventory()
 	inv.Services["site"] = spec.Service{Name: "site", Environments: map[string]spec.ServiceEnv{"prod-1": {
@@ -458,4 +473,66 @@ func TestARunCodeStepFailsThePlanWhenTheRunnerCannotStartTasks(t *testing.T) {
 			t.Error("a check that does not apply was added")
 		}
 	})
+}
+
+func TestPublishChecksTheDestinationAndShowsTheLivePrefix(t *testing.T) {
+	step := spec.Step{Name: "publish", Use: "s3-publish", Group: "site", From: "dist", To: "s3://{bucket}/live/", ToAccount: siteAccount}
+	h, task := newFrontendHarness(t, []spec.Step{step})
+	h.world.put(siteAccount, "site-bucket/live/index.html", []byte("<html>"))
+	h.world.put(siteAccount, "site-bucket/live/app.js", []byte("js"))
+	h.world.put(siteAccount, "site-bucket/other/x", []byte("not under the prefix"))
+	out, m := h.run(t, task)
+	if out.State != "succeeded" {
+		t.Fatalf("State = %q (%s)", out.State, out.FailureDetail)
+	}
+	c, _ := check(m, "site", "destination reachable publish")
+	if c.Status != "passed" || !strings.Contains(c.Detail, "2 objects (8 bytes)") || !strings.Contains(c.Detail, "known after the build") {
+		t.Errorf("check = %+v", c)
+	}
+	// The live prefix is shown, not pinned: it is not part of the manifest's identity.
+	if plan := serviceOf(t, m, "site").Steps[0]; plan.Source != nil {
+		t.Errorf("the live prefix must not be pinned in the manifest: %+v", plan.Source)
+	}
+	for _, call := range h.world.callsBy(account) {
+		if strings.Contains(call, "site-bucket") {
+			t.Errorf("the environment's account touched the destination: %s", call)
+		}
+	}
+}
+
+func TestPublishToAnUnreachableBucketFailsTheCheck(t *testing.T) {
+	step := spec.Step{Name: "publish", Use: "s3-publish", Group: "site", From: "dist", To: "s3://{bucket}/live/", ToAccount: siteAccount}
+	h, task := newFrontendHarness(t, []spec.Step{step})
+	h.world.unreachable[siteAccount+" site-bucket"] = true
+	out, m := h.run(t, task)
+	c, _ := check(m, "site", "destination reachable publish")
+	if out.State != "failed" || c.Status != "failed" || !strings.Contains(c.Detail, "AccessDenied") {
+		t.Errorf("state %q, check %+v", out.State, c)
+	}
+}
+
+func TestInvalidationChecksTheDistributionWithTheAccountInItsARN(t *testing.T) {
+	step := spec.Step{Name: "invalidate", Use: "cf-invalidation", Group: "site", Distribution: "arn:aws:cloudfront::" + siteAccount + ":distribution/{dist}"}
+	h, task := newFrontendHarness(t, []spec.Step{step})
+	h.world.distributions[siteAccount+" E1"] = true
+	out, m := h.run(t, task)
+	if out.State != "succeeded" {
+		t.Fatalf("State = %q (%s)", out.State, out.FailureDetail)
+	}
+	c, _ := check(m, "site", "distribution exists invalidate")
+	if c.Status != "passed" || !strings.Contains(c.Detail, "E1") || !strings.Contains(c.Detail, siteAccount) {
+		t.Errorf("check = %+v", c)
+	}
+	for _, call := range h.world.callsBy(account) {
+		if strings.Contains(call, "GetDistribution") {
+			t.Errorf("the environment's account asked about the distribution: %s", call)
+		}
+	}
+
+	delete(h.world.distributions, siteAccount+" E1")
+	out, m = h.run(t, task)
+	c, _ = check(m, "site", "distribution exists invalidate")
+	if out.State != "failed" || c.Status != "failed" || !strings.Contains(c.Detail, "NoSuchDistribution") || strings.Contains(c.Detail, "secret detail") {
+		t.Errorf("state %q, check %+v", out.State, c)
+	}
 }
