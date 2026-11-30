@@ -47,6 +47,13 @@ type Presigner interface {
 	CredentialLife(ctx context.Context) (remaining time.Duration, limited bool, err error)
 }
 
+// CredentialRefresher is implemented by a Presigner whose credentials are
+// cached: RefreshCredentials drops the cached ones so that the next
+// CredentialLife asks the provider again.
+type CredentialRefresher interface {
+	RefreshCredentials(ctx context.Context)
+}
+
 // sdkPresigner signs with the SDK. endpoint, when set, is the S3 address the
 // links point at (an emulator whose address differs between the runner and a
 // container).
@@ -85,6 +92,13 @@ func (p *sdkPresigner) Put(ctx context.Context, bucket, key string, lifetime tim
 		return "", err
 	}
 	return out.URL, nil
+}
+
+// RefreshCredentials invalidates the SDK's credentials cache, when there is one.
+func (p *sdkPresigner) RefreshCredentials(context.Context) {
+	if cache, ok := p.credentials.(*aws.CredentialsCache); ok {
+		cache.Invalidate()
+	}
 }
 
 func (p *sdkPresigner) CredentialLife(ctx context.Context) (time.Duration, bool, error) {

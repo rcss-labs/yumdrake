@@ -188,6 +188,10 @@ type fakePresign struct {
 	gets    []string
 	puts    []string
 	lastTTL time.Duration
+	// refreshLife is the life of the credentials after RefreshCredentials; 0
+	// means refreshing changes nothing. refreshes counts the calls.
+	refreshLife time.Duration
+	refreshes   int
 }
 
 func (p *fakePresign) link(kind, bucket, key string, ttl time.Duration) string {
@@ -211,6 +215,15 @@ func (p *fakePresign) Get(_ context.Context, bucket, key string, ttl time.Durati
 
 func (p *fakePresign) Put(_ context.Context, bucket, key string, ttl time.Duration) (string, error) {
 	return p.link("put", bucket, key, ttl), nil
+}
+
+func (p *fakePresign) RefreshCredentials(context.Context) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.refreshes++
+	if p.refreshLife > 0 {
+		p.life = p.refreshLife
+	}
 }
 
 func (p *fakePresign) CredentialLife(context.Context) (time.Duration, bool, error) {

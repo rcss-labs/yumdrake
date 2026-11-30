@@ -8,6 +8,9 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
+// maxRunCodeTimeout is the longest timeout of a run-code step.
+const maxRunCodeTimeout = 6 * time.Hour
+
 func (p *parser) step(n *yaml.Node) Step {
 	step := Step{Line: n.Line}
 	fields := p.fields(n, "step", stepFields...)
@@ -20,6 +23,9 @@ func (p *parser) step(n *yaml.Node) Step {
 		if step.Use == "copy-config" {
 			p.add(node.Line, "timeout is not allowed on copy-config steps, but step %q uses %q", step.Name, step.Use)
 		}
+	}
+	if node := fields["timeout"]; node != nil && step.Use == "run-code" && step.Timeout > maxRunCodeTimeout {
+		p.add(node.Line, "timeout %s is more than 6h on a run-code step: the task's presigned links are signed with the runner's role session, which lasts a few hours at most, and a link cannot live longer than 7 days", step.Timeout)
 	}
 	for _, item := range p.optionalSequence(fields["needs"], "needs") {
 		step.Needs = append(step.Needs, p.need(item))

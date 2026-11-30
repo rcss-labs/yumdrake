@@ -559,6 +559,41 @@ func TestLinksOutliveTheStepButNotTheCredentials(t *testing.T) {
 	})
 }
 
+func TestCredentialsThatAreTooShortAreRefreshedBeforeTheStepGivesUp(t *testing.T) {
+	t.Run("fresh credentials last long enough: full links", func(t *testing.T) {
+		h := newHarness(t, func(h *harness) { h.timeout = time.Hour })
+		h.presign.limited, h.presign.life, h.presign.refreshLife = true, 20*time.Minute, 3*time.Hour
+		wantState(t, h.execute(), "succeeded")
+		if h.presign.refreshes != 1 || h.presign.lastTTL != time.Hour+linkMargin {
+			t.Errorf("refreshes = %d, lifetime = %s", h.presign.refreshes, h.presign.lastTTL)
+		}
+		if strings.Contains(h.lines(), "credentials expire") {
+			t.Errorf("a warning was given although fresh credentials were enough:\n%s", h.lines())
+		}
+	})
+	t.Run("credentials about to expire are replaced and the step starts", func(t *testing.T) {
+		h := newHarness(t)
+		h.presign.limited, h.presign.life, h.presign.refreshLife = true, time.Minute, 3*time.Hour
+		wantState(t, h.execute(), "succeeded")
+	})
+	t.Run("fresh credentials that are still short cap the links and warn", func(t *testing.T) {
+		h := newHarness(t, func(h *harness) { h.timeout = time.Hour })
+		h.presign.limited, h.presign.life, h.presign.refreshLife = true, 20*time.Minute, 30*time.Minute
+		wantState(t, h.execute(), "succeeded")
+		if h.presign.refreshes != 1 || h.presign.lastTTL != 30*time.Minute || !strings.Contains(h.lines(), "credentials expire in 30m0s") {
+			t.Errorf("refreshes = %d, lifetime %s\n%s", h.presign.refreshes, h.presign.lastTTL, h.lines())
+		}
+	})
+	t.Run("credentials that last long enough are left alone", func(t *testing.T) {
+		h := newHarness(t, func(h *harness) { h.timeout = time.Hour })
+		h.presign.limited, h.presign.life = true, 5*time.Hour
+		wantState(t, h.execute(), "succeeded")
+		if h.presign.refreshes != 0 {
+			t.Errorf("refreshes = %d", h.presign.refreshes)
+		}
+	})
+}
+
 func cacheOn() func(*harness) {
 	return func(h *harness) {
 		on := true

@@ -116,6 +116,14 @@ func (l *leg) prepare(spot int, inputs []input, vars []Var) (prepared, *queue.Ou
 	if err != nil {
 		return fail("failed", "could not tell how long the runner's AWS credentials last", err)
 	}
+	if refresher, ok := l.x.d.Presign.(CredentialRefresher); ok && limited && left < lifetime {
+		// The SDK hands out cached role credentials until shortly before they
+		// expire, so the life seen here can be far below what new ones give.
+		refresher.RefreshCredentials(l.ctx)
+		if left, limited, err = l.x.d.Presign.CredentialLife(l.ctx); err != nil {
+			return fail("failed", "could not tell how long the runner's AWS credentials last", err)
+		}
+	}
 	if limited {
 		if left < minLinkLife {
 			l.env.Log("error", "The runner's AWS credentials expire in "+left.Round(time.Second).String()+"; the task's links would not outlive the task.")

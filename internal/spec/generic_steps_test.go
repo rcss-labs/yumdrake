@@ -384,6 +384,7 @@ func TestStepParseRejections(t *testing.T) {
 		{"expect_text without url", "  - {name: a, use: verify, group: site, expect_text: ok}", "expect_text needs url"},
 		{"url on ecs-restart", "  - {name: a, use: ecs-restart, group: site, url: \"https://x\"}", "url is only allowed on verify"},
 		{"expect_text empty", "  - {name: a, use: verify, group: site, url: \"https://x\", expect_text: \"\"}", "expect_text"},
+		{"run-code timeout over 6h", "  - {name: a, use: run-code, group: site, image: n:1, code: x, timeout: 6h1m}", "more than 6h on a run-code step"},
 		{"timeout on copy-config still refused", "  - {name: a, use: copy-config, group: site, timeout: 1m}", "timeout is not allowed on copy-config"},
 	}
 	for _, tc := range cases {
@@ -513,5 +514,12 @@ func TestRunCodeReadsWhatLiesInItsFolder(t *testing.T) {
 	}
 	if !WorkspaceUnder("src/a", "src") || !WorkspaceUnder("src", "src/a") || !WorkspaceUnder("src", "src") || WorkspaceUnder("srcs/a", "src") || WorkspaceUnder("a", "src") {
 		t.Error("WorkspaceUnder must accept the folder, what lies in it and what holds it, and nothing else")
+	}
+}
+
+func TestRunCodeTimeoutOfSixHoursIsAllowed(t *testing.T) {
+	_, problems := ParseJob("jobs/frontend.yaml", []byte(jobYAML(siteGroup, "  - {name: a, use: run-code, group: site, image: n:1, code: x, timeout: 6h}\n")))
+	if len(problems) != 0 {
+		t.Fatalf("problems: %v", problems)
 	}
 }
