@@ -33,12 +33,12 @@ function showInventory(route = '/inventory', me = viewerMe) {
   return renderApp(<InventoryPage />, { route, me })
 }
 
-async function accountCard(accountId: string) {
-  return screen.findByRole('region', { name: new RegExp(accountId) })
+async function environmentsTable() {
+  return screen.findByRole('table', { name: 'Environments by account' })
 }
 
-async function environmentsTable(accountId = '111111111111') {
-  return within(await accountCard(accountId)).findByRole('table', { name: /Environments/ })
+function bodyRows(table: HTMLElement) {
+  return within(table).getAllByRole('row').slice(1)
 }
 
 describe('the inventory header', () => {
@@ -52,61 +52,76 @@ describe('the inventory header', () => {
 })
 
 describe('the accounts tab', () => {
-  it('is the default tab and shows one card per AWS account, headed by its id and connected name', async () => {
+  it('is the default tab and shows one table for every account', async () => {
     showInventory()
-    expect(await accountCard('111111111111')).toHaveAccessibleName(/111111111111 · demo-dev/)
-    expect(await accountCard('333333333333')).toHaveAccessibleName(/333333333333 · demo-prod/)
+    const table = await environmentsTable()
+    expect(screen.getAllByRole('table')).toHaveLength(1)
+    expect(within(table).getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual([
+      'Environment',
+      'Label',
+      'Config fallback',
+      'Services',
+    ])
     expect(screen.getByRole('tab', { name: 'Accounts', selected: true })).toBeInTheDocument()
     expect(screen.queryByRole('tab', { name: 'Environments' })).not.toBeInTheDocument()
-    expect(screen.getAllByRole('region')).toHaveLength(4)
   })
 
-  it('shows accounts.yaml read-only below the last account card', async () => {
+  it('groups the environments under a row per account with its id, name and environment count', async () => {
     showInventory()
+    const rows = bodyRows(await environmentsTable())
+    const groups = rows.filter((row) => within(row).queryAllByRole('cell').length === 1).map((row) => row.textContent)
+    expect(groups).toEqual([
+      '111111111111 · demo-dev · 3 environments',
+      '222222222222 · Not connected · 1 environment',
+      '333333333333 · demo-prod · 1 environment',
+    ])
+  })
+
+  it('lists each environment under its account with label, config fallback on or off, and its services', async () => {
+    showInventory()
+    const rows = bodyRows(await environmentsTable()).map((row) =>
+      within(row)
+        .getAllByRole('cell')
+        .map((cell) => cell.textContent),
+    )
+    expect(rows).toEqual([
+      ['111111111111 · demo-dev · 3 environments'],
+      ['hetzner-01', 'dev', 'on', 'backend-api · billing'],
+      ['hetzner-02', 'dev', 'on', 'backend-api · billing'],
+      ['hetzner-03', 'dev', 'on', 'backend-api'],
+      ['222222222222 · Not connected · 1 environment'],
+      ['preprod-01', 'preprod', 'off', 'backend-api · billing'],
+      ['333333333333 · demo-prod · 1 environment'],
+      ['prod-01', 'prod', 'off', 'backend-api · billing'],
+    ])
+  })
+
+  it('says none for an environment without services', async () => {
+    server.use(
+      http.get('/api/v1/inventory', () =>
+        HttpResponse.json({ ...inventoryFixture, services: [] }),
+      ),
+    )
+    showInventory()
+    const rows = bodyRows(await environmentsTable())
+    expect(within(rows[1]!).getAllByRole('cell')[3]).toHaveTextContent('none')
+  })
+
+  it('shows accounts.yaml read-only below the table', async () => {
+    showInventory()
+    const table = await environmentsTable()
     const source = await screen.findByRole('region', { name: 'accounts.yaml' })
     expect(source.textContent).toBe(inventoryFixture.source)
-    const last = await accountCard('333333333333')
-    expect(last.compareDocumentPosition(source) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(table.compareDocumentPosition(source) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    const regions = screen.getAllByRole('region')
+    expect(regions[regions.length - 1]).toBe(source)
   })
 
   it('shows no accounts.yaml box when the snapshot has no text for it', async () => {
     server.use(http.get('/api/v1/inventory', () => HttpResponse.json({ ...inventoryFixture, source: '' })))
     showInventory()
-    await accountCard('111111111111')
+    await environmentsTable()
     expect(screen.queryByRole('region', { name: 'accounts.yaml' })).not.toBeInTheDocument()
-  })
-
-  it('says Not connected for an account that is not connected under Admin', async () => {
-    showInventory()
-    const card = await accountCard('222222222222')
-    expect(within(card).getByRole('heading', { name: /222222222222 · Not connected/ })).toBeInTheDocument()
-    expect(within(await accountCard('111111111111')).queryByText('Not connected')).not.toBeInTheDocument()
-  })
-
-  it('counts the environments of each account', async () => {
-    showInventory()
-    expect(within(await accountCard('111111111111')).getByText('3 environments')).toBeInTheDocument()
-    expect(within(await accountCard('222222222222')).getByText('1 environment')).toBeInTheDocument()
-  })
-
-  it('lists only that account\'s environments with label, config fallback and services count, and no AWS account column', async () => {
-    showInventory()
-    const table = await environmentsTable('111111111111')
-    expect(within(table).queryByRole('columnheader', { name: 'AWS account' })).not.toBeInTheDocument()
-    const rows = within(table).getAllByRole('row').slice(1)
-    expect(rows).toHaveLength(3)
-    const first = within(rows[0]!).getAllByRole('cell')
-    expect(first.map((cell) => cell.textContent)).toEqual(['hetzner-01', 'dev', 'Config fallback: on', '2'])
-    const third = within(rows[2]!).getAllByRole('cell')
-    expect(third.map((cell) => cell.textContent)).toEqual(['hetzner-03', 'dev', 'Config fallback: on', '1'])
-    const prod = within(await environmentsTable('333333333333')).getAllByRole('row').slice(1)
-    expect(prod).toHaveLength(1)
-    expect(within(prod[0]!).getAllByRole('cell').map((cell) => cell.textContent)).toEqual([
-      'prod-01',
-      'prod',
-      'Config fallback: off',
-      '2',
-    ])
   })
 
   it('shows an empty message when there are no accounts', async () => {

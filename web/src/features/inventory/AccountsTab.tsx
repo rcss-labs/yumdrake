@@ -2,59 +2,54 @@ import type { AccountSummary, EnvironmentSummary, Inventory } from '../../api/ty
 import { Card, CodeBlock, DataTable, Tag } from '../../ui'
 import type { DataColumn } from '../../ui'
 
-function AccountCard({
-  account,
-  environments,
-  serviceCount,
-}: {
-  account: AccountSummary
-  environments: EnvironmentSummary[]
-  serviceCount: (environment: string) => number
-}) {
-  const headingId = `inventory-account-${account.aws_account}`
-  const count = environments.length
+// One table holds every account: a group row per account, then its environments.
+type Row =
+  | { kind: 'group'; account: AccountSummary }
+  | { kind: 'environment'; environment: EnvironmentSummary; services: string[] }
 
-  const columns: DataColumn<EnvironmentSummary>[] = [
-    // Fixed widths (inventory.css) keep the columns aligned across every account's table.
-    { key: 'name', header: 'Environment', className: 'inv-col-env', render: (row) => <span className="mono inv-strong">{row.name}</span> },
-    { key: 'label', header: 'Label', className: 'inv-col-label', render: (row) => <Tag>{row.label}</Tag> },
-    {
-      key: 'config_fallback',
-      header: 'Config fallback',
-      className: 'inv-col-fallback',
-      render: (row) => `Config fallback: ${row.config_fallback ? 'on' : 'off'}`,
-    },
-    { key: 'services', header: 'Services set up', className: 'num inv-col-services', render: (row) => serviceCount(row.name) },
-  ]
+const SEPARATOR = ' · '
 
+function groupText(account: AccountSummary) {
+  const count = account.environments.length
   return (
-    <section aria-labelledby={headingId}>
-      <Card flush>
-        <header className="inv-account-head">
-          <h2 id={headingId} className="inv-account-title">
-            <span className="mono">{account.aws_account}</span> · {account.name ?? <span className="inv-muted">Not connected</span>}
-          </h2>
-          <span className="inv-account-count">
-            {count} {count === 1 ? 'environment' : 'environments'}
-          </span>
-        </header>
-        <DataTable
-          label={`Environments in ${account.aws_account}`}
-          columns={columns}
-          rows={environments}
-          rowKey={(row) => row.name}
-          minWidth={420}
-          empty={<p className="inv-empty">No environments are defined for this account.</p>}
-        />
-      </Card>
-    </section>
+    <span className="inv-group">
+      <span className="mono inv-strong">{account.aws_account}</span>
+      {SEPARATOR}
+      {account.name ?? <span className="inv-muted">Not connected</span>}
+      {SEPARATOR}
+      <span className="inv-muted">
+        {count} {count === 1 ? 'environment' : 'environments'}
+      </span>
+    </span>
   )
 }
 
+const columns: DataColumn<Row>[] = [
+  {
+    key: 'environment',
+    header: 'Environment',
+    render: (row) =>
+      row.kind === 'group' ? groupText(row.account) : <span className="mono inv-strong">{row.environment.name}</span>,
+  },
+  { key: 'label', header: 'Label', render: (row) => row.kind === 'environment' && <Tag>{row.environment.label}</Tag> },
+  {
+    key: 'config_fallback',
+    header: 'Config fallback',
+    render: (row) => row.kind === 'environment' && (row.environment.config_fallback ? 'on' : 'off'),
+  },
+  {
+    key: 'services',
+    header: 'Services',
+    render: (row) =>
+      row.kind === 'environment' &&
+      (row.services.length === 0 ? <span className="inv-muted">none</span> : row.services.join(SEPARATOR)),
+  },
+]
+
 export function AccountsTab({ inventory }: { inventory: Inventory }) {
-  const serviceCount = (environment: string) =>
-    inventory.services.filter((service) => service.environments.includes(environment)).length
   const byName = new Map(inventory.environments.map((environment) => [environment.name, environment]))
+  const servicesIn = (environment: string) =>
+    inventory.services.filter((service) => service.environments.includes(environment)).map((service) => service.name)
 
   if (inventory.accounts.length === 0) {
     return (
@@ -64,16 +59,27 @@ export function AccountsTab({ inventory }: { inventory: Inventory }) {
     )
   }
 
+  const rows: Row[] = inventory.accounts.flatMap((account) => [
+    { kind: 'group' as const, account },
+    ...account.environments.flatMap((name) => {
+      const environment = byName.get(name)
+      return environment ? [{ kind: 'environment' as const, environment, services: servicesIn(name) }] : []
+    }),
+  ])
+
   return (
     <div className="inv-accounts">
-      {inventory.accounts.map((account) => (
-        <AccountCard
-          key={account.aws_account}
-          account={account}
-          environments={account.environments.flatMap((name) => byName.get(name) ?? [])}
-          serviceCount={serviceCount}
+      <Card flush>
+        <DataTable
+          label="Environments by account"
+          columns={columns}
+          rows={rows}
+          rowKey={(row) => (row.kind === 'group' ? `account:${row.account.aws_account}` : `env:${row.environment.name}`)}
+          rowKind={(row) => (row.kind === 'group' ? 'group' : undefined)}
+          minWidth={520}
+          empty={<p className="inv-empty">No environments are defined for this account.</p>}
         />
-      ))}
+      </Card>
       {inventory.source !== '' && <CodeBlock label="accounts.yaml">{inventory.source}</CodeBlock>}
     </div>
   )

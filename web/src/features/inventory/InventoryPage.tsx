@@ -59,7 +59,7 @@ export function InventoryPage() {
     setParams(next)
   }
 
-  const actions = canManage ? (
+  const syncControl = canManage ? (
     <div className="inv-sync">
       {sync.isError && <span className="inv-sync-error">{errorMessage(sync.error)}</span>}
       <Button loading={sync.isPending} onClick={() => sync.mutate()}>
@@ -68,13 +68,30 @@ export function InventoryPage() {
     </div>
   ) : undefined
 
-  const header = (
+  const buildHeader = (facts?: Inventory) => (
     <PageHeader
       title="Inventory"
       lead="Defined in YAML in git, read-only here. AWS accounts, their environments and services come from the active commit."
-      actions={actions}
+      actions={
+        facts || syncControl ? (
+          <div className="inv-header-side">
+            {facts && (
+              <Facts
+                className="inv-facts"
+                items={[
+                  { label: 'Active commit', value: <Commit commit={facts.commit} /> },
+                  { label: 'Activated', value: formatTime(facts.activated_at) },
+                  { label: 'Last checked', value: formatTime(facts.checked_at) },
+                ]}
+              />
+            )}
+            {syncControl}
+          </div>
+        ) : undefined
+      }
     />
   )
+  const header = buildHeader()
 
   if (inventory.isPending) {
     return (
@@ -132,15 +149,7 @@ export function InventoryPage() {
 
   return (
     <>
-      {header}
-      <Facts
-        className="inv-facts"
-        items={[
-          { label: 'Active commit', value: <Commit commit={data.commit} /> },
-          { label: 'Activated', value: formatTime(data.activated_at) },
-          { label: 'Last checked', value: formatTime(data.checked_at) },
-        ]}
-      />
+      {buildHeader(data)}
       {notes}
       <Tabs label="Inventory sections" tabs={tabs} active={active} onChange={selectTab} panelId={panelId} />
       <div role="tabpanel" id={panelId(active)} className="inv-panel">
