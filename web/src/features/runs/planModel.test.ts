@@ -178,7 +178,7 @@ describe("describeStep", () => {
         do: "get",
         from: "s3://builds/1.2.3/site.zip",
         from_account: "555566667777",
-        target: "in",
+        to: "in",
         source: { prefix: false, count: 1, total_size: 9, objects: [{ key: "1.2.3/site.zip", etag: "abc", size: 9 }] },
       }),
     );
@@ -188,7 +188,7 @@ describe("describeStep", () => {
 
   it("words a get of a prefix with its count and total size", () => {
     const words = describeStep(
-      step({ do: "get", from: "s3://builds/1.2.3/", target: "in", source: { prefix: true, count: 42, total_size: 19_188_736 } }),
+      step({ do: "get", from: "s3://builds/1.2.3/", to: "in", source: { prefix: true, count: 42, total_size: 19_188_736 } }),
     );
     expect(words.details).toEqual(["42 objects, 18.3 MB under s3://builds/1.2.3/"]);
   });
@@ -227,10 +227,11 @@ describe("describeStep", () => {
     expect(describeStep(step({ use: "s3-publish", from: "dist", to: "s3://b/" })).headline).toContain("removes files not in the new tree: no");
   });
 
-  it("words an invalidation and a verify with a url", () => {
-    expect(describeStep(step({ use: "cf-invalidation", distribution: "arn:aws:cloudfront::1:distribution/E1", paths: ["/*"] })).headline).toBe(
-      "Invalidate /* on distribution arn:aws:cloudfront::1:distribution/E1",
-    );
+  it("words an invalidation with the account inside the distribution ARN, and a verify with a url", () => {
+    expect(
+      describeStep(step({ use: "cf-invalidation", distribution: "arn:aws:cloudfront::999999999999:distribution/E1", paths: ["/*"] })).headline,
+    ).toBe("Invalidate /* on distribution arn:aws:cloudfront::999999999999:distribution/E1 (invalidated with account 999999999999)");
+    expect(describeStep(step({ use: "cf-invalidation", distribution: "E1", paths: ["/a", "/b"] })).headline).toBe("Invalidate /a, /b on distribution E1");
     expect(describeStep(step({ use: "verify", url: "https://example.org", expect_status: 200, expect_text: "ok" })).headline).toBe(
       'Check that https://example.org answers 200 and contains "ok"',
     );

@@ -332,7 +332,7 @@ describe("PlanPanel after the run has failed its preflight", () => {
       previous_task_definition: "",
       config: [],
       steps: [
-        { name: "fetch", use: "s3-action", do: "get", from: "s3://builds/1.2.3/", from_account: "555566667777", target: "in", source: { prefix: true, count: 42, total_size: 19_188_736 } },
+        { name: "fetch", use: "s3-action", do: "get", from: "s3://builds/1.2.3/", from_account: "555566667777", to: "in", source: { prefix: true, count: 42, total_size: 19_188_736 } },
         { name: "wipe", use: "s3-action", do: "delete", target: "s3://site-bucket/old/", account: "111122223333", max_objects: 10, matched: { count: 4, total_size: 40 } },
         { name: "build", use: "run-code", image: "node:22", path: "web", code_sha256: "0123456789abcdef" },
         { name: "publish", use: "s3-publish", from: "dist", to: "s3://site-bucket/live/", to_account: "666677778888", delete: false },

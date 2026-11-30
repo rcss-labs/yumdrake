@@ -228,8 +228,10 @@ export interface JobStep {
   do?: "get" | "put" | "delete";
   from?: string;
   from_account?: string;
+  /** The workspace path a get puts its files in, the destination of a put. */
   to?: string;
   to_account?: string;
+  /** What a delete removes. */
   target?: string;
   account?: string;
   max_objects?: number;
@@ -1100,7 +1102,7 @@ export interface PlanStep {
   env?: Record<string, string>;
   cpu?: number;
   memory?: number;
-  cache?: string;
+  cache?: boolean;
   delete?: boolean;
   last?: string[];
   cache_control?: CacheControlRule[];

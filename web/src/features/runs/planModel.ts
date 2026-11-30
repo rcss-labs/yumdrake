@@ -140,7 +140,7 @@ function s3ActionWords(step: PlanStep): Pick<StepDescription, "headline" | "emph
       );
     }
     return {
-      headline: `Copy ${step.from ?? ""}${withAccount(step.from_account, "read")} into the workspace${step.target ? ` as "${step.target}"` : ""}`,
+      headline: `Copy ${step.from ?? ""}${withAccount(step.from_account, "read")} into the workspace${step.to ? ` as "${step.to}"` : ""}`,
       details,
     };
   }
@@ -161,6 +161,11 @@ function s3ActionWords(step: PlanStep): Pick<StepDescription, "headline" | "emph
     };
   }
   return { headline: `S3 action ${step.do ?? ""}`.trim(), details };
+}
+
+/** The account inside a CloudFront distribution ARN (arn:aws:cloudfront::<account>:distribution/<id>), if it is one. */
+function distributionAccount(distribution: string | undefined): string | undefined {
+  return /^arn:[^:]*:cloudfront::(\d{12}):distribution\//.exec(distribution ?? "")?.[1];
 }
 
 /** Plain words for each kind of generic step in a plan; the exact sentences are what the plan panel shows. */
@@ -203,7 +208,7 @@ export function describeStep(step: PlanStep): StepDescription {
     case "cf-invalidation":
       return {
         ...base,
-        headline: `Invalidate ${(step.paths ?? []).join(", ")} on distribution ${step.distribution ?? ""}`,
+        headline: `Invalidate ${(step.paths ?? []).join(", ")} on distribution ${step.distribution ?? ""}${withAccount(distributionAccount(step.distribution), "invalidated")}`,
         details: [],
         unreadable,
       };
