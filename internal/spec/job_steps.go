@@ -59,6 +59,12 @@ func validateStepsAgainstInventory(job Job, inv Inventory, add addProblem) {
 	defer reportForeignChanges(foreign, job, add)
 
 	for _, step := range job.Steps {
+		if _, err := step.ChangeClass(); err != nil && step.Use != "" { // a step with no action was reported by the parser
+			report(step.Line, "step %q: %v", step.Name, err)
+		}
+	}
+
+	for _, step := range job.Steps {
 		group, ok := job.Group(step.Group)
 		if !ok {
 			continue // reported by validateSteps

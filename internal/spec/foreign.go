@@ -33,11 +33,50 @@ type ForeignChange struct {
 // ChosenService is one selected service of a run with the version it gets.
 type ChosenService struct{ Group, Service, Version string }
 
+// ChangeClass says what a step action can change, for the cross-account rule.
+type ChangeClass string
+
+const (
+	// ChangesOwnAccountOnly: only the environment's own account (config copy, ECS).
+	ChangesOwnAccountOnly ChangeClass = "own-account"
+	// ChangesNoAccount: changes no AWS account through Yumdrake's deployment
+	// roles (verify, run-code).
+	ChangesNoAccount ChangeClass = "no-account"
+	// ReadsOnly: reads, never writes (s3-action get).
+	ReadsOnly ChangeClass = "reads-only"
+	// MayChangeNamedAccount: may change an account the step names.
+	MayChangeNamedAccount ChangeClass = "named-account"
+)
+
+// ChangeClass classifies the step's action. An action nobody classified is an
+// error, so the rule fails closed when an action is added.
+func (s Step) ChangeClass() (ChangeClass, error) {
+	switch s.Use {
+	case "copy-config", "ecs-deploy", "ecs-restart", "ecs-shutdown", "ecs-resume":
+		return ChangesOwnAccountOnly, nil
+	case "verify", "run-code":
+		return ChangesNoAccount, nil
+	case "s3-publish", "cf-invalidation":
+		return MayChangeNamedAccount, nil
+	case "s3-action":
+		switch s.Do {
+		case "get":
+			return ReadsOnly, nil
+		case "put", "delete":
+			return MayChangeNamedAccount, nil
+		}
+	}
+	return "", fmt.Errorf("action %q is not classified for the cross-account rule", s.Use)
+}
+
 // ChangedAccounts lists the account ids a filled-in step changes, as opposed
 // to reads: an s3-action put (to_account) or delete (account), an s3-publish
 // (to_account) and the account inside a cf-invalidation's distribution ARN.
 // An account left out names the environment's own account and is not listed.
 func (s Step) ChangedAccounts() []string {
+	if class, err := s.ChangeClass(); err != nil || class != MayChangeNamedAccount {
+		return nil
+	}
 	var account string
 	switch s.Use {
 	case "s3-action":
@@ -87,6 +126,9 @@ func ForeignChanges(job Job, inv Inventory, environment Environment, chosen []Ch
 		for _, step := range job.Steps {
 			if step.Group != c.Group {
 				continue
+			}
+			if _, err := step.ChangeClass(); err != nil {
+				return nil, fmt.Errorf("step %q: %w", step.Name, err)
 			}
 			expanded, err := step.Expand(values)
 			if err != nil {
