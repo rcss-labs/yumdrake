@@ -342,7 +342,7 @@ func (s *serviceRun) checkVersionExists(ctx context.Context) {
 		s.add(&s.core, checkVersionExists, "failed", problem)
 		return
 	}
-	found := true
+	var found bool
 	target := "s3://" + location.Bucket + "/" + location.Key
 	if folder := strings.HasSuffix(s.t.versions.From, "{version}") || strings.HasSuffix(s.t.versions.From, "{version}/"); folder {
 		// The version folder alone is the version.
