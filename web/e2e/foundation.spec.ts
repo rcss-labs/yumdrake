@@ -115,11 +115,11 @@ test('a person signs in, reads jobs and inventory, manages access and signs out'
   await expect(yaml).toContainText('use: ecs-deploy')
   await shot(page, testInfo.outputDir, '03-job-definition')
 
-  // Inventory: five environments, then a service's blocks.
+  // Inventory: five environments grouped under their AWS accounts, then a service's blocks.
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Inventory' }).click()
   await expect(page.getByRole('heading', { name: 'Inventory', level: 1 })).toBeVisible()
-  const environments = page.getByRole('table', { name: 'Environments' })
-  await expect(environments.getByRole('row')).toHaveCount(6) // header and five environments
+  // The Accounts tab is the default: one card per AWS account, its environments in a table inside.
+  const environments = page.getByRole('table', { name: /^Environments in / })
   for (const name of ['hetzner-01', 'dev-02', 'dev-03', 'preprod-01', 'prod-01']) {
     await expect(environments.getByRole('cell', { name, exact: true })).toBeVisible()
   }

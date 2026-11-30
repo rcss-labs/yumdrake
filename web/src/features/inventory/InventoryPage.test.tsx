@@ -23,6 +23,7 @@ const noSourceInventory: Inventory = {
   sync_error: '',
   sync_error_at: null,
   rejected: null,
+  accounts: [],
   environments: [],
   services: [],
 }
@@ -31,8 +32,12 @@ function showInventory(route = '/inventory', me = viewerMe) {
   return renderApp(<InventoryPage />, { route, me })
 }
 
-async function environmentsTable() {
-  return screen.findByRole('table', { name: 'Environments' })
+async function accountCard(accountId: string) {
+  return screen.findByRole('region', { name: new RegExp(accountId) })
+}
+
+async function environmentsTable(accountId = '111111111111') {
+  return within(await accountCard(accountId)).findByRole('table', { name: /Environments/ })
 }
 
 describe('the inventory header', () => {
@@ -45,36 +50,68 @@ describe('the inventory header', () => {
   })
 })
 
-describe('the environments tab', () => {
-  it('lists each environment with its label, AWS account and how many services exist there', async () => {
+describe('the accounts tab', () => {
+  it('is the default tab and shows one card per AWS account, headed by its id and connected name', async () => {
     showInventory()
-    const table = await environmentsTable()
-    const rows = within(table).getAllByRole('row').slice(1)
-    expect(rows).toHaveLength(5)
-    const first = within(rows[0]!).getAllByRole('cell')
-    expect(first.map((cell) => cell.textContent)).toEqual(['hetzner-01', 'dev', 'Config fallback: on', '111111111111', '2'])
-    const third = within(rows[2]!).getAllByRole('cell')
-    expect(third.map((cell) => cell.textContent)).toEqual(['hetzner-03', 'dev', 'Config fallback: on', '111111111111', '1'])
-    const last = within(rows[4]!).getAllByRole('cell')
-    expect(last.map((cell) => cell.textContent)).toEqual(['prod-01', 'prod', 'Config fallback: off', '333333333333', '2'])
+    expect(await accountCard('111111111111')).toHaveAccessibleName(/111111111111 · demo-dev/)
+    expect(await accountCard('333333333333')).toHaveAccessibleName(/333333333333 · demo-prod/)
+    expect(screen.getByRole('tab', { name: 'Accounts', selected: true })).toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: 'Environments' })).not.toBeInTheDocument()
+    expect(screen.getAllByRole('region')).toHaveLength(3)
   })
 
-  it('says whether each environment falls back to the dev config branch', async () => {
+  it('says Not connected for an account that is not connected under Admin', async () => {
     showInventory()
-    const table = await environmentsTable()
+    const card = await accountCard('222222222222')
+    expect(within(card).getByRole('heading', { name: /222222222222 · Not connected/ })).toBeInTheDocument()
+    expect(within(await accountCard('111111111111')).queryByText('Not connected')).not.toBeInTheDocument()
+  })
+
+  it('counts the environments of each account', async () => {
+    showInventory()
+    expect(within(await accountCard('111111111111')).getByText('3 environments')).toBeInTheDocument()
+    expect(within(await accountCard('222222222222')).getByText('1 environment')).toBeInTheDocument()
+  })
+
+  it('lists only that account\'s environments with label, config fallback and services count, and no AWS account column', async () => {
+    showInventory()
+    const table = await environmentsTable('111111111111')
+    expect(within(table).queryByRole('columnheader', { name: 'AWS account' })).not.toBeInTheDocument()
     const rows = within(table).getAllByRole('row').slice(1)
-    expect(within(rows[0]!).getByText('Config fallback: on')).toBeInTheDocument()
-    expect(within(rows[4]!).getByText('Config fallback: off')).toBeInTheDocument()
+    expect(rows).toHaveLength(3)
+    const first = within(rows[0]!).getAllByRole('cell')
+    expect(first.map((cell) => cell.textContent)).toEqual(['hetzner-01', 'dev', 'Config fallback: on', '2'])
+    const third = within(rows[2]!).getAllByRole('cell')
+    expect(third.map((cell) => cell.textContent)).toEqual(['hetzner-03', 'dev', 'Config fallback: on', '1'])
+    const prod = within(await environmentsTable('333333333333')).getAllByRole('row').slice(1)
+    expect(prod).toHaveLength(1)
+    expect(within(prod[0]!).getAllByRole('cell').map((cell) => cell.textContent)).toEqual([
+      'prod-01',
+      'prod',
+      'Config fallback: off',
+      '2',
+    ])
+  })
+
+  it('shows an empty message when there are no accounts', async () => {
+    server.use(http.get('/api/v1/inventory', () => HttpResponse.json({ ...inventoryFixture, accounts: [], environments: [] })))
+    showInventory()
+    expect(await screen.findByText('No AWS accounts are defined in this commit.')).toBeInTheDocument()
   })
 
   it('is shown in a tab panel and switches to services from the tab', async () => {
     const { location } = showInventory()
     await environmentsTable()
-    expect(screen.getByRole('tab', { name: 'Environments', selected: true })).toBeInTheDocument()
     expect(screen.getByRole('tabpanel')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('tab', { name: 'Services' }))
     expect(location().search).toContain('tab=services')
     expect(await screen.findByRole('searchbox', { name: 'Find a service' })).toBeInTheDocument()
+  })
+
+  it('falls back to the accounts tab for the old ?tab=environments link', async () => {
+    showInventory('/inventory?tab=environments')
+    await environmentsTable()
+    expect(screen.getByRole('tab', { name: 'Accounts', selected: true })).toBeInTheDocument()
   })
 })
 

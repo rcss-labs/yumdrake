@@ -3,15 +3,15 @@ import { errorMessage } from '../../api/client'
 import { useCan } from '../../api/hooks'
 import type { Inventory } from '../../api/types'
 import { Button, EmptyState, ErrorState, Facts, Loading, Note, PageHeader, ProblemList, Tabs } from '../../ui'
-import { EnvironmentsTab } from './EnvironmentsTab'
+import { AccountsTab } from './AccountsTab'
 import { ServicesTab } from './ServicesTab'
 import { useInventory, useSyncInventory } from './queries'
 import './inventory.css'
 
-type TabId = 'environments' | 'services'
+type TabId = 'accounts' | 'services'
 
 const tabs = [
-  { id: 'environments', label: 'Environments' },
+  { id: 'accounts', label: 'Accounts' },
   { id: 'services', label: 'Services' },
 ]
 
@@ -51,7 +51,7 @@ export function InventoryPage() {
   const [params, setParams] = useSearchParams()
   const inventory = useInventory()
   const sync = useSyncInventory()
-  const active: TabId = params.get('tab') === 'services' ? 'services' : 'environments'
+  const active: TabId = params.get('tab') === 'services' ? 'services' : 'accounts'
 
   function selectTab(id: string) {
     const next = new URLSearchParams(params)
@@ -71,7 +71,7 @@ export function InventoryPage() {
   const header = (
     <PageHeader
       title="Inventory"
-      lead="Defined in YAML in git, read-only here. Environments and services come from the active commit."
+      lead="Defined in YAML in git, read-only here. AWS accounts, their environments and services come from the active commit."
       actions={actions}
     />
   )
@@ -144,7 +144,7 @@ export function InventoryPage() {
       {notes}
       <Tabs label="Inventory sections" tabs={tabs} active={active} onChange={selectTab} panelId={panelId} />
       <div role="tabpanel" id={panelId(active)} className="inv-panel">
-        {active === 'environments' ? <EnvironmentsTab inventory={data} /> : <ServicesTab inventory={data} />}
+        {active === 'accounts' ? <AccountsTab inventory={data} /> : <ServicesTab inventory={data} />}
       </div>
     </>
   )

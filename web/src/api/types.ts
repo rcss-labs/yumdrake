@@ -113,6 +113,13 @@ export interface RejectedInventory {
   problems: Problem[]
 }
 
+/** An AWS account and the environments it owns; name is null when it is not connected under Admin, AWS accounts. */
+export interface AccountSummary {
+  aws_account: string
+  name: string | null
+  environments: string[]
+}
+
 /** GET /api/v1/inventory, POST /api/v1/inventory/sync and PUT /api/v1/admin/inventory-source. */
 export interface Inventory {
   /** Empty before the first activation. */
@@ -122,6 +129,7 @@ export interface Inventory {
   sync_error: string
   sync_error_at: string | null
   rejected: RejectedInventory | null
+  accounts: AccountSummary[]
   environments: EnvironmentSummary[]
   services: ServiceSummary[]
 }

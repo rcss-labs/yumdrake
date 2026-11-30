@@ -185,3 +185,32 @@
     max-width: none;
   }
 }
+
+/* Accounts: one card per AWS account, its environments inside. */
+.inv-accounts {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.inv-account-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.inv-account-title {
+  margin: 0;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.inv-account-count {
+  font-size: 13px;
+  color: var(--ink3);
+}
+.inv-muted {
+  color: var(--ink3);
+  font-weight: 400;
+}
