@@ -47,7 +47,7 @@ A run may be created with "start" set, in which case it starts as soon as its pl
 
 ## Steps and legs
 
-A job step uses one of two actions:
+A job step uses an action. These are the actions available today:
 
 - **`copy-config`** writes the config files of each selected service to their S3 destinations. A file that already holds the planned content is left alone. After writing, the file is read back and its hash checked.
 - **`ecs-deploy`** registers a new revision of the service's task definition (the previous revision with the new image and tags that name the run) and updates the ECS service to it. It then polls the rollout until it is judged or the step's `timeout` (default: `YUMDRAKE_ROLLOUT_TIMEOUT`, 15 minutes) passes; that wait is not cut short by a cancel once the service has been updated.

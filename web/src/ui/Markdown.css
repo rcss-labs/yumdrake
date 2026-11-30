@@ -2,7 +2,6 @@
   color: var(--ink);
   font-size: 15px;
   line-height: 1.65;
-  max-width: 78ch;
   min-width: 0;
 }
 .md > :first-child {

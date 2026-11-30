@@ -411,13 +411,15 @@ steps:
 | Line | Meaning |
 | --- | --- |
 | `name:` | The step's name, unique in the job. It is shown on the run page and used by `needs`. |
-| `use:` | The action: `copy-config` or `ecs-deploy`. These are the only two. |
+| `use:` | The action the step performs, such as `copy-config` or `ecs-deploy`. See [The actions a step can use](#the-actions-a-step-can-use). |
 | `group:` | The group whose services the step works on. |
 | `needs:` | Optional. The steps that must succeed first. |
 
 A step runs once for each service in its group. With three services in `backends`, the step `roll` does three separate pieces of work, one per service. Each piece is called a **leg**, and the run page shows every leg with its own state and log.
 
-### The two actions
+### The actions a step can use
+
+An **action** is the kind of work a step does. These are the actions available today:
 
 | Action | What it does | Use it when |
 | --- | --- | --- |
@@ -426,7 +428,7 @@ A step runs once for each service in its group. With three services in `backends
 
 A service with no config files simply has nothing to copy, so a `copy-config` step over a mixed group is harmless.
 
-> **Why are they separate steps?** Because the order matters and you control it. New containers read their config when they start, so the config must be in place before the rollout begins. Writing two steps and joining them with `needs` makes that order explicit, and when something fails, the run page shows which half failed.
+> **Why are copying config and deploying separate steps?** Because the order matters and you control it. New containers read their config when they start, so the config must be in place before the rollout begins. Writing two steps and joining them with `needs` makes that order explicit, and when something fails, the run page shows which half failed.
 
 ### Putting steps in order: needs
 
@@ -733,7 +735,7 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `approval.expires` | No | A duration. Default `24h`. |
 | `notify.slack` | No | A channel name starting with `#`, in quotes. |
 | `steps[].name` | Yes | A name, unique in the job. |
-| `steps[].use` | Yes | `copy-config` or `ecs-deploy`. |
+| `steps[].use` | Yes | An action: `copy-config` or `ecs-deploy`. |
 | `steps[].group` | Yes | A group id from `groups`. |
 | `steps[].needs` | No | Step names, or mappings with `step` and `scope` (`step` or `service`). |
 | `steps[].max_parallel` | No | At least 1. Left out: no limit. |
