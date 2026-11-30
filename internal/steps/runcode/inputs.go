@@ -138,6 +138,11 @@ func (l *leg) prepare(spot int, inputs []input, vars []Var) (prepared, *queue.Ou
 	}
 	lifetime = lifetime.Round(time.Second)
 
+	// Scripts of earlier attempts hold links that may still be live: they go
+	// before a new one is written.
+	l.scriptsPending = true
+	l.removeScripts()
+
 	var p prepared
 	remember := func(link string) string { p.links = append(p.links, link); return link }
 	in := BootstrapInput{Dir: l.plan.Path, Vars: vars, Code: l.step.Code}
@@ -173,7 +178,10 @@ func (l *leg) prepare(spot int, inputs []input, vars []Var) (prepared, *queue.Ou
 	if _, err := workspace.Upload(l.ctx, l.x.d.Store, l.ws.Bucket(), scriptKey, strings.NewReader(script), 16<<20); err != nil {
 		return fail("failed", "could not store the task's script in the workspace", err)
 	}
-	link, err := l.x.d.Presign.Get(l.ctx, l.ws.Bucket(), scriptKey, lifetime)
+	l.scriptsPending = true
+	// The start command is the one link that can be read from the task's
+	// description: it lives only long enough for a task to start.
+	link, err := l.x.d.Presign.Get(l.ctx, l.ws.Bucket(), scriptKey, min(lifetime, bootstrapLinkLife))
 	if err != nil {
 		return fail("failed", "could not sign a link for the task's script", err)
 	}

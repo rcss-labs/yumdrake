@@ -22,6 +22,7 @@ const (
 	verdictExited = iota // the code exited 0
 	verdictOutcome
 	verdictInterrupted
+	verdictFetchFailed // the task could not fetch its script: nothing of the code ran
 )
 
 type verdict struct {
@@ -41,6 +42,7 @@ func (l *leg) wait(arn string, spot int) verdict {
 	var failingSince time.Time
 	var stopAt time.Time
 	stopSent, timedOut, cancelled := false, false, false
+	var runningSince time.Time
 	for {
 		if l.ctx.Err() != nil {
 			l.env.Log("warn", "Stopped while waiting; the outcome is not known.")
@@ -65,6 +67,18 @@ func (l *leg) wait(arn string, spot int) verdict {
 		default:
 			failingSince = time.Time{}
 			l.copyLogs(arn)
+			// The task fetches its script first thing after it starts running; a
+			// poll later, or once it has stopped, the script is not needed.
+			switch aws.ToString(task.LastStatus) {
+			case "RUNNING":
+				if runningSince.IsZero() {
+					runningSince = clock.Now()
+				} else if clock.Now().Sub(runningSince) >= l.x.d.PollEvery {
+					l.removeScripts()
+				}
+			case "STOPPED":
+				l.removeScripts()
+			}
 			if aws.ToString(task.LastStatus) == "STOPPED" {
 				_ = clock.Sleep(l.ctx, logSettle)
 				l.copyLogs(arn)
@@ -162,6 +176,10 @@ func (l *leg) judge(task ecstypes.Task, timedOut, cancelled bool) verdict {
 	case timedOut && ours:
 		l.env.Log("error", "The code did not finish within "+l.timeout.String()+"; the task was stopped.")
 		return ended("failed", "the code did not finish within "+l.timeout.String(), "the task was stopped")
+	case exit != nil && *exit == StatusFetch && !l.st.FetchRetried:
+		// The task started too late for its script's short-lived link, or could
+		// not reach S3 at that moment. The code has not run, so once more is safe.
+		return verdict{kind: verdictFetchFailed}
 	case exit != nil:
 		return l.exitFailure(*exit)
 	case ours:

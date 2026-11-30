@@ -2,6 +2,7 @@ package runcode
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -89,7 +90,7 @@ func TestTheScriptGetsOnlyTheEntriesTheStepMayReadAndTheDeclaredVariables(t *tes
 	h.seedFile("unrelated.txt", "x")
 	h.execute()
 
-	script, ok := h.store.get("yd/runs/5/web/steps/77-1-0/bootstrap.sh")
+	script, ok := h.store.written["yd/runs/5/web/steps/77-1-0/bootstrap.sh"]
 	if !ok {
 		t.Fatal("the bootstrap script is not in the workspace")
 	}
@@ -126,7 +127,7 @@ func TestEntriesAboveThePathAreInputsToo(t *testing.T) {
 	h.store.set(h.ws().FolderKey("app"), []byte("app"))
 	h.store.set(h.ws().FolderKey("other"), []byte("other"))
 	h.execute()
-	script, _ := h.store.get("yd/runs/5/web/steps/77-1-0/bootstrap.sh")
+	script := h.store.written["yd/runs/5/web/steps/77-1-0/bootstrap.sh"]
 	if !strings.Contains(string(script), "dirs/app.tgz") || strings.Contains(string(script), "dirs/other.tgz") {
 		t.Errorf("script:\n%s", script)
 	}
@@ -180,7 +181,7 @@ func TestBootstrapStatusesAreWordedForTheOperator(t *testing.T) {
 	} {
 		t.Run(fmt.Sprint(status), func(t *testing.T) {
 			h := newHarness(t)
-			h.ecs.scripts = []script{exited(status)}
+			h.ecs.scripts = []script{exited(status), exited(status)} // a failed fetch is tried once more
 			out := h.execute()
 			wantState(t, out, "failed")
 			if !strings.Contains(out.FailureShort, want) {
@@ -603,16 +604,16 @@ func TestLinksOutliveTheStepButNotTheCredentials(t *testing.T) {
 	t.Run("lifetime is the timeout plus a margin", func(t *testing.T) {
 		h := newHarness(t, func(h *harness) { h.timeout = 20 * time.Minute })
 		wantState(t, h.execute(), "succeeded")
-		if want := 20*time.Minute + linkMargin; h.presign.lastTTL != want {
-			t.Errorf("link lifetime = %s, want %s", h.presign.lastTTL, want)
+		if want := 20*time.Minute + linkMargin; h.uploadTTL() != want {
+			t.Errorf("link lifetime = %s, want %s", h.uploadTTL(), want)
 		}
 	})
 	t.Run("credentials that expire sooner cap it and say so", func(t *testing.T) {
 		h := newHarness(t, func(h *harness) { h.timeout = time.Hour })
 		h.presign.limited, h.presign.life = true, 30*time.Minute
 		wantState(t, h.execute(), "succeeded")
-		if h.presign.lastTTL != 30*time.Minute || !strings.Contains(h.lines(), "credentials expire in 30m0s") {
-			t.Errorf("lifetime %s\n%s", h.presign.lastTTL, h.lines())
+		if h.uploadTTL() != 30*time.Minute || !strings.Contains(h.lines(), "credentials expire in 30m0s") {
+			t.Errorf("lifetime %s\n%s", h.uploadTTL(), h.lines())
 		}
 	})
 	t.Run("credentials about to expire start nothing", func(t *testing.T) {
@@ -631,8 +632,8 @@ func TestCredentialsThatAreTooShortAreRefreshedBeforeTheStepGivesUp(t *testing.T
 		h := newHarness(t, func(h *harness) { h.timeout = time.Hour })
 		h.presign.limited, h.presign.life, h.presign.refreshLife = true, 20*time.Minute, 3*time.Hour
 		wantState(t, h.execute(), "succeeded")
-		if h.presign.refreshes != 1 || h.presign.lastTTL != time.Hour+linkMargin {
-			t.Errorf("refreshes = %d, lifetime = %s", h.presign.refreshes, h.presign.lastTTL)
+		if h.presign.refreshes != 1 || h.uploadTTL() != time.Hour+linkMargin {
+			t.Errorf("refreshes = %d, lifetime = %s", h.presign.refreshes, h.uploadTTL())
 		}
 		if strings.Contains(h.lines(), "credentials expire") {
 			t.Errorf("a warning was given although fresh credentials were enough:\n%s", h.lines())
@@ -647,8 +648,8 @@ func TestCredentialsThatAreTooShortAreRefreshedBeforeTheStepGivesUp(t *testing.T
 		h := newHarness(t, func(h *harness) { h.timeout = time.Hour })
 		h.presign.limited, h.presign.life, h.presign.refreshLife = true, 20*time.Minute, 30*time.Minute
 		wantState(t, h.execute(), "succeeded")
-		if h.presign.refreshes != 1 || h.presign.lastTTL != 30*time.Minute || !strings.Contains(h.lines(), "credentials expire in 30m0s") {
-			t.Errorf("refreshes = %d, lifetime %s\n%s", h.presign.refreshes, h.presign.lastTTL, h.lines())
+		if h.presign.refreshes != 1 || h.uploadTTL() != 30*time.Minute || !strings.Contains(h.lines(), "credentials expire in 30m0s") {
+			t.Errorf("refreshes = %d, lifetime %s\n%s", h.presign.refreshes, h.uploadTTL(), h.lines())
 		}
 	})
 	t.Run("credentials that last long enough are left alone", func(t *testing.T) {
@@ -875,5 +876,218 @@ func TestTheExecutorNeedsTheRunnersRegion(t *testing.T) {
 	wantState(t, out, "failed")
 	if !strings.Contains(out.FailureDetail, "AWS_REGION") || len(h.ecs.runCalls) != 0 {
 		t.Errorf("failure = %q / %q", out.FailureShort, out.FailureDetail)
+	}
+}
+
+func TestTheBootstrapScriptIsDeletedOnceTheTaskHasFetchedIt(t *testing.T) {
+	t.Run("after the task is seen running for a poll, not before", func(t *testing.T) {
+		h := newHarness(t)
+		h.ecs.scripts = []script{{polls: 6, exit: exitOf(0), stopCode: ecstypes.TaskStopCodeEssentialContainerExited, produce: true}}
+		var seen []int // the number of bootstrap scripts at each look at the task
+		h.ecs.onDescribe = func(*fakeTask) { seen = append(seen, len(h.store.bootstraps())) }
+		wantState(t, h.execute(), "succeeded")
+		if len(seen) < 4 || seen[0] != 1 || seen[len(seen)-1] != 0 {
+			t.Fatalf("scripts in the workspace at each poll: %v", seen)
+		}
+		if seen[1] != 1 || seen[2] != 0 {
+			t.Errorf("the script goes after the task was seen running at two polls, not sooner or later: %v", seen)
+		}
+	})
+	t.Run("on every way a step can end", func(t *testing.T) {
+		cases := map[string]script{
+			"a failing code": exited(2), "a refused start": {refuse: true}, "no task started": {startFailure: "no capacity"},
+		}
+		for name, s := range cases {
+			t.Run(name, func(t *testing.T) {
+				h := newHarness(t)
+				h.ecs.scripts = []script{s}
+				h.execute()
+				if left := h.store.bootstraps(); len(left) != 0 {
+					t.Errorf("left in the workspace: %v", left)
+				}
+			})
+		}
+		t.Run("a timeout", func(t *testing.T) {
+			h := newHarness(t, func(h *harness) { h.timeout = time.Minute })
+			h.ecs.scripts = []script{{polls: 100000, exit: exitOf(0), stopCode: ecstypes.TaskStopCodeEssentialContainerExited}}
+			h.ecs.ignoreStop = true // the task cannot be stopped: the step ends unknown
+			h.execute()
+			if left := h.store.bootstraps(); len(left) != 0 {
+				t.Errorf("left in the workspace: %v", left)
+			}
+		})
+		t.Run("a cache hit", func(t *testing.T) {
+			h := newHarness(t, cacheOn())
+			h.store.set("yd/runs/5/web/steps/77-0-0/bootstrap.sh", []byte("an earlier attempt's"))
+			wantState(t, h.execute(), "succeeded")
+			wantState(t, func() queue.Outcome {
+				second := newHarness(t, cacheOn())
+				second.store = h.store
+				second.store.set("yd/runs/6/web/steps/77-0-0/bootstrap.sh", []byte("an earlier attempt's"))
+				return second.executeAs(6)
+			}(), "succeeded")
+			if left := h.store.bootstraps(); len(left) != 0 {
+				t.Errorf("left in the workspace: %v", left)
+			}
+		})
+	})
+	t.Run("a failed deletion only warns and is tried again", func(t *testing.T) {
+		h := newHarness(t)
+		h.ecs.scripts = []script{{polls: 6, exit: exitOf(0), stopCode: ecstypes.TaskStopCodeEssentialContainerExited, produce: true}}
+		failures := 2
+		h.store.failDelete = func() error {
+			if failures > 0 {
+				failures--
+				return refusal(403, "AccessDenied")
+			}
+			return nil
+		}
+		wantState(t, h.execute(), "succeeded")
+		if left := h.store.bootstraps(); len(left) != 0 || failures != 0 {
+			t.Errorf("left %v, failures not used up: %d", left, failures)
+		}
+		if !strings.Contains(h.lines(), "warn: The task's start-up script could not be deleted from the workspace (AccessDenied)") {
+			t.Errorf("no warning:\n%s", h.lines())
+		}
+	})
+}
+
+func TestASpotRetryDeletesTheOldScriptBeforeItWritesAFreshOne(t *testing.T) {
+	h := newHarness(t)
+	h.ecs.scripts = []script{spotInterrupted(), exited(0)}
+	var atRun [][]string
+	h.ecs.onRun = func() { atRun = append(atRun, h.store.bootstraps()) }
+	wantState(t, h.execute(), "succeeded")
+	if len(h.ecs.runCalls) != 2 {
+		t.Fatalf("RunTask calls = %d", len(h.ecs.runCalls))
+	}
+	if len(atRun) != 2 || len(atRun[0]) != 1 || len(atRun[1]) != 1 || atRun[0][0] == atRun[1][0] {
+		t.Errorf("scripts in the workspace at each start: %v; want one each time, a different one", atRun)
+	}
+	first := h.ecs.runCalls[0].Overrides.ContainerOverrides[0].Command[0]
+	second := h.ecs.runCalls[1].Overrides.ContainerOverrides[0].Command[0]
+	if first == second {
+		t.Error("the second task got the first one's link")
+	}
+}
+
+func TestATakeoverThatStartsAFreshTaskDeletesWhatTheEarlierAttemptLeft(t *testing.T) {
+	h := newHarness(t)
+	h.store.set("yd/runs/5/web/steps/77-0-0/bootstrap.sh", []byte("left by attempt 0, whose links are still live"))
+	var atRun []string
+	h.ecs.onRun = func() { atRun = h.store.bootstraps() }
+	wantState(t, h.execute(), "succeeded")
+	if len(atRun) != 1 || atRun[0] != "yd/runs/5/web/steps/77-1-0/bootstrap.sh" {
+		t.Errorf("scripts at the start of the new task: %v", atRun)
+	}
+}
+
+func TestOnlyTheBootstrapLinkIsShortLived(t *testing.T) {
+	h := newHarness(t, func(h *harness) { h.timeout = 2 * time.Hour })
+	wantState(t, h.execute(), "succeeded")
+	boot := h.presign.ttls["yd/runs/5/web/steps/77-1-0/bootstrap.sh"]
+	if boot != bootstrapLinkLife {
+		t.Errorf("the bootstrap link lives %s, want %s", boot, bootstrapLinkLife)
+	}
+	if put := h.presign.ttls["yd/runs/5/web/dirs/dist.tgz"]; put != 2*time.Hour+linkMargin {
+		t.Errorf("an upload link lives %s", put)
+	}
+}
+
+func TestATaskThatCannotFetchItsScriptIsStartedOnceMore(t *testing.T) {
+	zero := 0
+	t.Run("a late start is retried once, with no Spot retry used", func(t *testing.T) {
+		h := newHarness(t, func(h *harness) { h.step.RetriesOnInterruption = &zero })
+		h.ecs.scripts = []script{exited(96), exited(0)}
+		wantState(t, h.execute(), "succeeded")
+		values := startedByValues(h)
+		if len(values) != 2 || values[0] == values[1] {
+			t.Errorf("startedBy values = %v", values)
+		}
+		if !strings.Contains(h.lines(), "warn: The task could not fetch its start-up script") {
+			t.Errorf("no warning:\n%s", h.lines())
+		}
+	})
+	t.Run("the second failure ends the step", func(t *testing.T) {
+		h := newHarness(t)
+		h.ecs.scripts = []script{exited(96), exited(96), exited(0)}
+		out := h.execute()
+		wantState(t, out, "failed")
+		if len(h.ecs.runCalls) != 2 || !strings.Contains(out.FailureShort, "could not fetch its start-up script") {
+			t.Errorf("calls = %d, failure = %q", len(h.ecs.runCalls), out.FailureShort)
+		}
+	})
+}
+
+func TestTheResultPinsEachKeptOutput(t *testing.T) {
+	h := newHarness(t)
+	out := h.execute()
+	wantState(t, out, "succeeded")
+	var result Result
+	if err := json.Unmarshal(out.Result, &result); err != nil {
+		t.Fatal(err)
+	}
+	stored, _ := h.store.get("yd/runs/5/web/dirs/dist.tgz")
+	want := KeptOutput{Path: "dist", Kind: "folder", ETag: etagOf(stored), Size: int64(len(stored))}
+	if len(result.KeptOutputs) != 1 || result.KeptOutputs[0] != want {
+		t.Errorf("kept outputs = %+v, want [%+v]", result.KeptOutputs, want)
+	}
+}
+
+func TestAnOutputThatChangesBeforeItIsCachedIsNotCachedAndFailsTheStep(t *testing.T) {
+	h := newHarness(t, cacheOn())
+	h.store.onCopy = func(m *memStore, from string) {
+		if strings.Contains(from, "/runs/") {
+			m.set(from, []byte("swapped by someone else"))
+		}
+	}
+	out := h.execute()
+	wantState(t, out, "failed")
+	if out.FailureShort != "the kept output dist changed after the code finished" {
+		t.Errorf("failure = %q", out.FailureShort)
+	}
+	if !strings.Contains(h.lines(), "warn: the output changed after the step finished; it is not cached") {
+		t.Errorf("no warning:\n%s", h.lines())
+	}
+	for key := range h.store.objects {
+		if strings.HasPrefix(key, "yd/cache/") {
+			t.Errorf("cached despite the change: %s", key)
+		}
+	}
+}
+
+func TestACachedOutputThatIsIncompleteAfterTheRestoreRunsTheCode(t *testing.T) {
+	h := newHarness(t, cacheOn())
+	wantState(t, h.execute(), "succeeded")
+
+	second := newHarness(t, cacheOn())
+	second.store = h.store
+	second.runID = 6
+	h.store.afterCopy = func(m *memStore, to string) {
+		if strings.Contains(to, "/runs/6/") {
+			m.remove(to) // gone again before the step looks
+		}
+	}
+	wantState(t, second.executeAs(6), "succeeded")
+	if len(second.ecs.runCalls) != 1 {
+		t.Errorf("RunTask calls = %d: an incomplete restore was taken for a hit", len(second.ecs.runCalls))
+	}
+	if !strings.Contains(second.lines(), "The cached output is incomplete; the code runs.") {
+		t.Errorf("log:\n%s", second.lines())
+	}
+}
+
+func TestAReusedOutputIsPinnedToo(t *testing.T) {
+	h := newHarness(t, cacheOn())
+	wantState(t, h.execute(), "succeeded")
+	second := newHarness(t, cacheOn())
+	second.store = h.store
+	second.runID = 6
+	out := second.executeAs(6)
+	wantState(t, out, "succeeded")
+	var result Result
+	_ = json.Unmarshal(out.Result, &result)
+	if !result.Reused || len(result.KeptOutputs) != 1 || result.KeptOutputs[0].ETag == "" || result.KeptOutputs[0].Path != "dist" {
+		t.Errorf("result = %+v", result)
 	}
 }

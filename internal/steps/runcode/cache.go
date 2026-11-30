@@ -5,13 +5,16 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"sort"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 
 	"github.com/rcss-labs/yumdrake/internal/manifest"
@@ -32,6 +35,8 @@ import (
 type cacheRun struct {
 	l    *leg
 	base string // key prefix ending in "/"
+	// kept is what restore confirmed in the workspace after a hit.
+	kept []KeptOutput
 }
 
 type cacheMarker struct {
@@ -193,10 +198,12 @@ func (c *cacheRun) restore() (bool, *queue.Outcome) {
 			return false, nil
 		}
 	}
-	if out := l.confirmKept(); out != nil {
+	kept, out := l.confirmKept()
+	if out != nil {
 		l.env.Log("warn", "The cached output is incomplete; the code runs.")
 		return false, nil
 	}
+	c.kept = kept
 	return true, nil
 }
 
@@ -216,33 +223,65 @@ func sameKept(marker cacheMarker, keep []string) bool {
 	return true
 }
 
-// store keeps the step's output for the next identical build. It never fails
-// the step.
-func (c *cacheRun) store() {
+// store keeps the step's output for the next identical build. Each entry is
+// copied only while it is still the object the step verified (its ETag): an
+// entry that changed since is a swapped output, which is never cached and fails
+// the step, so nothing downstream reads it. Any other failure to cache is a
+// warning.
+func (c *cacheRun) store(kept []KeptOutput) *queue.Outcome {
 	l := c.l
 	var marker cacheMarker
-	for _, keep := range l.plan.Keep {
-		entry, err := l.ws.Stat(l.ctx, keep)
-		if err != nil {
-			l.env.Log("warn", "The output could not be cached ("+codeOf(err)+").")
-			return
-		}
-		marker.Entries = append(marker.Entries, cacheEntry{Path: keep, Kind: string(entry.Kind)})
-	}
 	callCtx, cancel := l.callContext()
 	defer cancel()
-	for _, entry := range marker.Entries {
-		cached, live := c.keys(entry)
-		if err := c.copy(callCtx, live, cached); err != nil {
-			l.env.Log("warn", "The output could not be cached ("+codeOf(err)+").")
-			return
+	for _, output := range kept {
+		if output.ETag == "" {
+			l.env.Log("warn", "The output could not be cached: "+output.Path+" has no ETag to check it against.")
+			return nil
 		}
+		entry := cacheEntry{Path: output.Path, Kind: output.Kind}
+		cached, live := c.keys(entry)
+		if err := c.copyIfMatch(callCtx, live, cached, output); err != nil {
+			if isPreconditionFailed(err) {
+				l.env.Log("warn", "the output changed after the step finished; it is not cached")
+				l.env.Log("error", "The kept output "+output.Path+" changed after the code finished.")
+				out := end("failed", "the kept output "+output.Path+" changed after the code finished", "")
+				return &out
+			}
+			l.env.Log("warn", "The output could not be cached ("+codeOf(err)+").")
+			return nil
+		}
+		marker.Entries = append(marker.Entries, entry)
 	}
 	raw, _ := json.Marshal(marker)
 	// The marker goes last: an entry without it is never used.
 	if _, err := workspace.Upload(callCtx, l.x.d.Store, l.ws.Bucket(), c.base+"ok", strings.NewReader(string(raw)), 1<<20); err != nil {
 		l.env.Log("warn", "The output could not be cached ("+codeOf(err)+").")
-		return
+		return nil
 	}
 	l.env.Log("info", fmt.Sprintf("Cached the output for the next identical build (%d entries).", len(marker.Entries)))
+	return nil
+}
+
+// copyIfMatch copies a live entry into the cache if it is still the object
+// that was verified.
+func (c *cacheRun) copyIfMatch(ctx context.Context, fromKey, toKey string, output KeptOutput) error {
+	bucket := c.l.ws.Bucket()
+	source := copySource(bucket, fromKey)
+	if output.VersionID != "" {
+		source += "?versionId=" + url.QueryEscape(output.VersionID)
+	}
+	_, err := c.l.x.d.Store.CopyObject(ctx, &s3.CopyObjectInput{
+		Bucket: aws.String(bucket), Key: aws.String(toKey), CopySource: aws.String(source), CopySourceIfMatch: aws.String(output.ETag),
+	})
+	return err
+}
+
+// isPreconditionFailed reports whether S3 refused a conditional request
+// because the condition did not hold.
+func isPreconditionFailed(err error) bool {
+	if resolve.ErrorCode(err) == "PreconditionFailed" {
+		return true
+	}
+	var response *awshttp.ResponseError
+	return errors.As(err, &response) && response.HTTPStatusCode() == http.StatusPreconditionFailed
 }

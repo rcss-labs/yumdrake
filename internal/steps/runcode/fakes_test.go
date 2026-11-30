@@ -74,9 +74,15 @@ type memStore struct {
 	objects map[string]object
 	copies  int
 	writes  int
+	// written keeps every object that was ever stored, deleted or not.
+	written map[string][]byte
 	deleted []string
 	// onCopy, when set, runs before every CopyObject, with the source key.
 	onCopy func(m *memStore, fromKey string)
+	// afterCopy, when set, runs after a CopyObject has written its destination.
+	afterCopy func(m *memStore, toKey string)
+	// failDelete, when set, is asked before each DeleteObjects; an error fails it.
+	failDelete func() error
 }
 
 func newMemStore() *memStore { return &memStore{objects: map[string]object{}} }
@@ -85,6 +91,10 @@ func (m *memStore) set(key string, data []byte) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.writes++
+	if m.written == nil {
+		m.written = map[string][]byte{}
+	}
+	m.written[key] = data
 	m.objects[key] = object{data: data, mod: m.writes}
 }
 
@@ -150,6 +160,11 @@ func (m *memStore) ListObjectsV2(_ context.Context, in *s3.ListObjectsV2Input, _
 }
 
 func (m *memStore) DeleteObjects(_ context.Context, in *s3.DeleteObjectsInput, _ ...func(*s3.Options)) (*s3.DeleteObjectsOutput, error) {
+	if m.failDelete != nil {
+		if err := m.failDelete(); err != nil {
+			return nil, err
+		}
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, id := range in.Delete.Objects {
@@ -178,6 +193,9 @@ func (m *memStore) CopyObject(_ context.Context, in *s3.CopyObjectInput, _ ...fu
 	m.copies++
 	m.mu.Unlock()
 	m.set(aws.ToString(in.Key), data)
+	if m.afterCopy != nil {
+		m.afterCopy(m, aws.ToString(in.Key))
+	}
 	return &s3.CopyObjectOutput{}, nil
 }
 
@@ -214,6 +232,8 @@ type fakePresign struct {
 	// means refreshing changes nothing. refreshes counts the calls.
 	refreshLife time.Duration
 	refreshes   int
+	// ttls is the life each link was signed for, by key.
+	ttls map[string]time.Duration
 }
 
 func (p *fakePresign) link(kind, bucket, key string, ttl time.Duration) string {
@@ -221,6 +241,10 @@ func (p *fakePresign) link(kind, bucket, key string, ttl time.Duration) string {
 	defer p.mu.Unlock()
 	p.n++
 	p.lastTTL = ttl
+	if p.ttls == nil {
+		p.ttls = map[string]time.Duration{}
+	}
+	p.ttls[key] = ttl
 	link := fmt.Sprintf("https://%s.s3.example.com/%s?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Expires=%d&X-Amz-Signature=sig%d", bucket, key, int(ttl.Seconds()), p.n)
 	p.issued = append(p.issued, link)
 	if kind == "get" {
@@ -353,6 +377,8 @@ type fakeECS struct {
 	leakLinks   bool
 	// onDescribe, when set, runs on every DescribeTasks of a known task.
 	onDescribe func(t *fakeTask)
+	// onRun, when set, runs at the start of every RunTask.
+	onRun func()
 	// listCalls are the ListTasks inputs, as they were when called.
 	listCalls []ecs.ListTasksInput
 	// forget makes DescribeTasks and ListTasks know no task at all.
@@ -382,6 +408,9 @@ func (f *fakeECS) RunTask(_ context.Context, in *ecs.RunTaskInput, _ ...func(*ec
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.runCalls = append(f.runCalls, in)
+	if f.onRun != nil {
+		f.onRun()
+	}
 	f.lastCommand = in.Overrides.ContainerOverrides[0].Command[0]
 	s := f.next()
 	if s.refuse {
@@ -632,4 +661,30 @@ func (h *harness) lines() string {
 		b.WriteString(l.Level + ": " + l.Text + "\n")
 	}
 	return b.String()
+}
+
+// bootstraps are the start-up scripts that lie in the workspace.
+func (m *memStore) bootstraps() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var keys []string
+	for key := range m.objects {
+		if strings.HasSuffix(key, "/bootstrap.sh") {
+			keys = append(keys, key)
+		}
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// remove deletes an object, as another party with access to the bucket could.
+func (m *memStore) remove(key string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.objects, key)
+}
+
+// uploadTTL is the life of the upload link of the default kept folder.
+func (h *harness) uploadTTL() time.Duration {
+	return h.presign.ttls["yd/runs/5/web/dirs/dist.tgz"]
 }

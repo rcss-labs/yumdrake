@@ -62,6 +62,10 @@ const (
 	// linkMargin is added to the step's timeout for the life of a link: the task
 	// needs time to start and the uploads come last.
 	linkMargin = 10 * time.Minute
+	// bootstrapLinkLife is the life of the link in the task's start command. That
+	// link is readable by whoever may describe the task, so it lives only as
+	// long as a task needs to start and fetch the script.
+	bootstrapLinkLife = 10 * time.Minute
 	// minLinkLife is the least credential life left for which a task is started.
 	minLinkLife = 5 * time.Minute
 	// stopGrace is how long a task that was asked to stop may keep running.
@@ -141,6 +145,19 @@ type Result struct {
 	// ExitStatus is the code's exit status when a task ran.
 	ExitStatus *int     `json:"exit_status,omitempty"`
 	Kept       []string `json:"kept,omitempty"`
+	// KeptOutputs pins each kept entry as the step verified it: readers of the
+	// output can check that what they read is that object.
+	KeptOutputs []KeptOutput `json:"kept_outputs,omitempty"`
+}
+
+// KeptOutput is one kept entry as it was when the step confirmed it. ETag is
+// as S3 gives it (with its quotes); VersionID is set on a versioned bucket.
+type KeptOutput struct {
+	Path      string `json:"path"`
+	Kind      string `json:"kind"` // "file" or "folder"
+	ETag      string `json:"etag"`
+	VersionID string `json:"version_id,omitempty"`
+	Size      int64  `json:"size"`
 }
 
 type executor struct{ d Deps }
@@ -165,6 +182,10 @@ type state struct {
 	Spot int `json:"spot"`
 	// Started is when the step first started; its timeout counts from then.
 	Started time.Time `json:"started,omitempty"`
+	// Interrupted is how many tasks Spot capacity reclaimed, FetchRetried that a
+	// task that could not fetch its script was started once more.
+	Interrupted  int  `json:"interrupted,omitempty"`
+	FetchRetried bool `json:"fetch_retried,omitempty"`
 	// Marks is what each kept path held before the current task started.
 	Marks map[string]keepMark `json:"marks,omitempty"`
 	// LogEvents is how many log events were copied, so a takeover does not copy them again.
@@ -185,6 +206,11 @@ type leg struct {
 	ops      []opRecord
 	st       state
 	res      Result
+
+	// scriptsPending says that start-up scripts may be in the workspace, and
+	// scriptWarned that a failed deletion was already reported.
+	scriptsPending bool
+	scriptWarned   bool
 
 	// links are every presigned link made, to scrub them from anything shown.
 	links []string
@@ -282,7 +308,9 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 		l.st.Started = x.d.Clock.Now()
 	}
 	l.deadline = l.st.Started.Add(l.timeout)
+	l.scriptsPending = true // an earlier attempt may have left one
 	out := l.run()
+	l.removeScripts()
 	return l.scrub(out)
 }
 
@@ -317,7 +345,7 @@ func (l *leg) run() queue.Outcome {
 			return *out
 		} else if hit {
 			l.env.Log("ok", "reused the output of an earlier identical build")
-			l.res = Result{Reused: true, Kept: append([]string(nil), l.plan.Keep...)}
+			l.res = Result{Reused: true, Kept: append([]string(nil), l.plan.Keep...), KeptOutputs: cache.kept}
 			return l.succeeded()
 		}
 	}
@@ -333,12 +361,23 @@ func (l *leg) run() queue.Outcome {
 		switch verdict.kind {
 		case verdictOutcome:
 			return verdict.outcome
-		case verdictInterrupted:
-			if spot >= retries {
-				l.env.Log("error", fmt.Sprintf("The task was interrupted %d %s; the retries are used up.", spot+1, times(spot+1)))
-				return end("failed", fmt.Sprintf("interrupted %d %s by Spot capacity being reclaimed", spot+1, times(spot+1)), "raise retries_on_interruption, or use a capacity provider that is not Spot")
+		case verdictFetchFailed:
+			l.env.Log("warn", "The task could not fetch its start-up script (its link may have expired before the task started); starting it again once.")
+			l.st.FetchRetried = true
+			l.st.Spot, l.st.LogEvents = spot+1, 0
+			l.logs = logCopier{}
+			if out := l.checkpoint(); out != nil {
+				return *out
 			}
-			l.env.Log("warn", fmt.Sprintf("The task was interrupted by Spot capacity being reclaimed (%d of %d allowed retries used); starting it again.", spot+1, retries))
+			continue
+		case verdictInterrupted:
+			interrupted := l.st.Interrupted + 1
+			if l.st.Interrupted >= retries {
+				l.env.Log("error", fmt.Sprintf("The task was interrupted %d %s; the retries are used up.", interrupted, times(interrupted)))
+				return end("failed", fmt.Sprintf("interrupted %d %s by Spot capacity being reclaimed", interrupted, times(interrupted)), "raise retries_on_interruption, or use a capacity provider that is not Spot")
+			}
+			l.env.Log("warn", fmt.Sprintf("The task was interrupted by Spot capacity being reclaimed (%d of %d allowed retries used); starting it again.", interrupted, retries))
+			l.st.Interrupted = interrupted
 			l.st.Spot, l.st.LogEvents = spot+1, 0
 			l.logs = logCopier{}
 			if out := l.checkpoint(); out != nil {
@@ -350,14 +389,18 @@ func (l *leg) run() queue.Outcome {
 		if out := l.settleKept(); out != nil {
 			return *out
 		}
-		if out := l.confirmKept(); out != nil {
+		kept, out := l.confirmKept()
+		if out != nil {
 			return *out
 		}
 		if cache != nil {
-			cache.store()
+			if out := cache.store(kept); out != nil {
+				return *out
+			}
 		}
 		l.res.ExitStatus = verdict.exit
 		l.res.Kept = append([]string(nil), l.plan.Keep...)
+		l.res.KeptOutputs = kept
 		l.env.Log("ok", "The code finished and its kept paths are in the workspace.")
 		return l.succeeded()
 	}
@@ -376,22 +419,27 @@ func (l *leg) succeeded() queue.Outcome {
 	return out
 }
 
-// confirmKept checks that every kept entry is in the workspace.
-func (l *leg) confirmKept() *queue.Outcome {
+// confirmKept checks that every kept entry is in the workspace and returns
+// each as it is now: its ETag, version and size are what readers of the output
+// are held to.
+func (l *leg) confirmKept() ([]KeptOutput, *queue.Outcome) {
+	kept := make([]KeptOutput, 0, len(l.plan.Keep))
 	for _, keep := range l.plan.Keep {
-		if _, err := l.ws.Stat(l.ctx, keep); err != nil {
+		entry, err := l.ws.Stat(l.ctx, keep)
+		if err != nil {
 			var missing *workspace.ErrNotWritten
 			if errors.As(err, &missing) {
 				l.env.Log("error", "The code finished, but "+keep+" is not in the workspace.")
 				out := end("failed", "the code finished but did not produce "+keep, "")
-				return &out
+				return nil, &out
 			}
 			l.env.Log("error", "The workspace could not be read ("+codeOf(err)+").")
 			out := end("unknown", "could not check that "+keep+" is in the workspace", resolve.ErrorDetail("the workspace", err))
-			return &out
+			return nil, &out
 		}
+		kept = append(kept, KeptOutput{Path: keep, Kind: string(entry.Kind), ETag: entry.ETag, VersionID: entry.VersionID, Size: entry.Size})
 	}
-	return nil
+	return kept, nil
 }
 
 func (l *leg) checkpoint() *queue.Outcome {
