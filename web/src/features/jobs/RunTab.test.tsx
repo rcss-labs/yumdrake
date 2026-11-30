@@ -21,14 +21,14 @@ function renderRunTab(jobId: number, search = '', me = adminMe) {
 
 const planButton = () => screen.findByRole('button', { name: 'Run' })
 const environmentSelect = () => screen.findByRole('combobox', { name: 'Environment' })
-const created = () => requests.filter((request) => request.method === 'POST' && /^\/api\/v1\/jobs\/\d+\/runs$/.test(request.path))
+const created = () => requests.filter((request) => request.method === 'POST' && /^\/api\/v1\/jobs\/[^/]+\/runs$/.test(request.path))
 
 // Job 3 deploys backend-api and billing as one group, "Portal services". The mock's two services share no tag,
 // so these tests arrange versions with a common tag.
 function portalVersions() {
   const image = (tag: string) => ({ tag, digest: `sha256:${tag}`, pushed_at: '2026-11-26T12:00:00Z' })
   server.use(
-    http.get('/api/v1/jobs/3/versions', ({ request }) => {
+    http.get('/api/v1/jobs/deploy-portal/versions', ({ request }) => {
       const environment = new URL(request.url).searchParams.get('environment')
       const backend = ['1.9.4', '1.9.3', '1.9.2'].map(image)
       if (environment === 'hetzner-03') {
@@ -57,7 +57,7 @@ describe('the Run tab', () => {
   it('treats a null unavailable map as empty, as Go sends a nil map', async () => {
     const image = { tag: '1.9.4', digest: 'sha256:1.9.4', pushed_at: '2026-11-26T12:00:00Z' }
     server.use(
-      http.get('/api/v1/jobs/3/versions', () =>
+      http.get('/api/v1/jobs/deploy-portal/versions', () =>
         HttpResponse.json({ groups: { portal: { common: ['1.9.4'], services: { 'backend-api': [image] }, unavailable: null } } }),
       ),
     )
@@ -69,7 +69,7 @@ describe('the Run tab', () => {
 
   it('treats a null services map as empty', async () => {
     server.use(
-      http.get('/api/v1/jobs/3/versions', () =>
+      http.get('/api/v1/jobs/deploy-portal/versions', () =>
         HttpResponse.json({ groups: { portal: { common: null, services: null, unavailable: { billing: 'not in this environment' } } } }),
       ),
     )
@@ -201,7 +201,7 @@ describe('the Run tab', () => {
         { id: 'ops', label: 'Operations', services: ['billing'], needs_version: false, line: 9 },
       ]
       server.use(
-        http.get('/api/v1/jobs/3/versions', () =>
+        http.get('/api/v1/jobs/deploy-portal/versions', () =>
           HttpResponse.json({
             groups: { portal: { common: [], services: { 'backend-api': [] }, unavailable: {} }, ops: { common: [], services: { billing: [] }, unavailable: {} } },
           }),
@@ -274,7 +274,7 @@ describe('the Run tab', () => {
   })
 
   it('shows another failure as a message and stays on the page', async () => {
-    failNext('POST', '/api/v1/jobs/1/runs', 500, 'internal', 'The database is down')
+    failNext('POST', '/api/v1/jobs/deploy-backend/runs', 500, 'internal', 'The database is down')
     renderRunTab(1)
     await userEvent.click(await planButton())
     expect(await screen.findByText('The database is down')).toBeInTheDocument()
@@ -309,7 +309,7 @@ describe('the Run tab', () => {
   })
 
   it('shows a loading state while the versions load', async () => {
-    delayNext('GET', '/api/v1/jobs/1/versions', 200)
+    delayNext('GET', '/api/v1/jobs/deploy-backend/versions', 200)
     renderRunTab(1)
     await environmentSelect()
     expect(await screen.findByRole('status')).toBeInTheDocument()
@@ -317,11 +317,22 @@ describe('the Run tab', () => {
   })
 
   it('shows an error with a retry when the versions cannot be read', async () => {
-    failNext('GET', '/api/v1/jobs/1/versions', 502, 'upstream', 'ECR did not answer')
+    failNext('GET', '/api/v1/jobs/deploy-backend/versions', 502, 'upstream', 'ECR did not answer')
     renderRunTab(1)
     expect(await screen.findByText('ECR did not answer')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Run' })).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await planButton()).toBeInTheDocument()
+  })
+
+  it('addresses the job by its id, never by its row number, when it reads versions and starts a run', async () => {
+    renderRunTab(1)
+    await userEvent.click(await planButton())
+    await waitFor(() => expect(created()).toHaveLength(1))
+    const paths = requests.map((request) => request.path)
+    expect(paths).toContain('/api/v1/jobs/deploy-backend/versions')
+    expect(paths).toContain('/api/v1/jobs/deploy-backend/runs')
+    expect(paths).not.toContain('/api/v1/jobs/1/versions')
+    expect(paths).not.toContain('/api/v1/jobs/1/runs')
   })
 })

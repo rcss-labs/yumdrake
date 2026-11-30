@@ -438,8 +438,8 @@ describe('Run again', () => {
     const view = renderRun(runIds.invalidated, adminMe)
     await userEvent.click(await screen.findByRole('button', { name: 'Run again' }))
     const run = storedRun(runIds.invalidated)
-    await waitFor(() => expect(requests.some((request) => request.method === 'POST' && request.path === `/api/v1/jobs/${run.job_source_id}/runs`)).toBe(true))
-    const request = requests.find((seen) => seen.method === 'POST' && seen.path === `/api/v1/jobs/${run.job_source_id}/runs`)!
+    await waitFor(() => expect(requests.some((request) => request.method === 'POST' && request.path === `/api/v1/jobs/${run.job_id}/runs`)).toBe(true))
+    const request = requests.find((seen) => seen.method === 'POST' && seen.path === `/api/v1/jobs/${run.job_id}/runs`)!
     expect(request.body).toEqual({ environment: run.environment, selection: selectionToRepeat({ ...run, selection: undefined }), start: true })
     await waitFor(() => expect(view.location().pathname).toBe('/runs/110'))
   })
@@ -450,7 +450,7 @@ describe('Run again', () => {
     const view = renderRun(runIds.invalidated, adminMe)
     await userEvent.click(await screen.findByRole('button', { name: 'Run again' }))
     await waitFor(() => expect(view.location().pathname).toBe('/runs/110'))
-    const request = requests.find((seen) => seen.method === 'POST' && seen.path === `/api/v1/jobs/${run.job_source_id}/runs`)!
+    const request = requests.find((seen) => seen.method === 'POST' && seen.path === `/api/v1/jobs/${run.job_id}/runs`)!
     const body = request.body as { selection: Record<string, { version: string; services?: Record<string, string> }> }
     const groups = Object.values(body.selection)
     expect(groups.length).toBeGreaterThan(0)

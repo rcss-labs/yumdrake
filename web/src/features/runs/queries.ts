@@ -15,7 +15,7 @@ import type {
 export const runsKey = ['runs'] as const
 export const runsListKey = (filter: RunsFilter): QueryKey => ['runs', 'list', filter]
 export const runPlanKey = (runId: number | string): QueryKey => ['runs', 'plan', String(runId)]
-export const jobVersionsKey = (jobId: number | string, environment: string): QueryKey => ['job-versions', String(jobId), environment]
+export const jobVersionsKey = (jobId: string, environment: string): QueryKey => ['job-versions', jobId, environment]
 export const approvalsKey = ['approvals'] as const
 export const freezesKey = ['freezes'] as const
 export const slackKey = ['admin', 'slack'] as const
@@ -65,10 +65,10 @@ function normaliseVersions(data: JobVersions): JobVersions {
 }
 
 /** GET /api/v1/jobs/{id}/versions?environment=: what each group's services can be deployed at. Waits for an environment. */
-export function useJobVersions(jobId: number | string, environment: string, options: QueryOptions = {}) {
+export function useJobVersions(jobId: string, environment: string, options: QueryOptions = {}) {
   return useApiGet<JobVersions>(
     jobVersionsKey(jobId, environment),
-    `/api/v1/jobs/${jobId}/versions?environment=${encodeURIComponent(environment)}`,
+    `/api/v1/jobs/${encodeURIComponent(jobId)}/versions?environment=${encodeURIComponent(environment)}`,
     { ...options, enabled: environment !== '' && (options.enabled ?? true), select: normaliseVersions },
   )
 }

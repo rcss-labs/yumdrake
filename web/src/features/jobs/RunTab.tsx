@@ -69,8 +69,8 @@ interface RunFormProps {
 function RunForm({ job, groups, environment, environments, onEnvironment }: RunFormProps) {
   const canDo = useCan()
   const navigate = useNavigate()
-  const versionsQuery = useJobVersions(job.id, environment.name)
-  const create = useCreateRun(job.id)
+  const versionsQuery = useJobVersions(job.job_id, environment.name)
+  const create = useCreateRun(job.job_id)
   const [choices, setChoices] = useState<Choices>({ unticked: {}, versions: {}, overrides: {} })
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const [confirming, setConfirming] = useState(false)

@@ -1,4 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { useApiGet, useApiMutation } from '../../api/hooks'
 import type { JobDetail } from '../../api/types'
 
@@ -10,9 +11,16 @@ export function useJob(id: string) {
 /** Reads the job file from GitHub again; on success the job is shown from the answer and refetched. */
 export function useSyncJob(id: string) {
   const queryClient = useQueryClient()
+  const navigate = useNavigate()
+  const location = useLocation()
   return useApiMutation<JobDetail>('POST', `/api/v1/jobs/${encodeURIComponent(id)}/sync`, {
     onSuccess: (job) => {
-      queryClient.setQueryData(['jobs', id], job)
+      queryClient.setQueryData(['jobs', job.job_id], job)
+      if (job.job_id !== id) {
+        // The file's `job:` line changed: the job lives at its new address, and the old one no longer names it.
+        queryClient.removeQueries({ queryKey: ['jobs', id], exact: true })
+        navigate({ pathname: `/jobs/${encodeURIComponent(job.job_id)}`, search: location.search }, { replace: true })
+      }
     },
     // Marks the list and this job stale (a key prefix match), so the page refreshes from the server.
     invalidate: [['jobs']],

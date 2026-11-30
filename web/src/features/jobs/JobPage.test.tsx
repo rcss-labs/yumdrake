@@ -260,4 +260,21 @@ describe('the job facts row', () => {
     expect(asked).toHaveLength(1)
     expect(new URLSearchParams(asked[0]!.search).get('job')).toBe('1')
   })
+
+  it('follows a job whose job: line changed when Sync reads the new id, instead of showing not found', async () => {
+    server.use(
+      http.post('/api/v1/jobs/deploy-backend/sync', async ({ request }) => {
+        const job = mockState().jobs[0]!
+        job.job_id = 'deploy-backend-renamed'
+        const detail = await (await fetch(new URL('/api/v1/jobs/deploy-backend-renamed', request.url))).json()
+        return HttpResponse.json(detail)
+      }),
+    )
+    const view = renderJob('/jobs/deploy-backend?tab=definition')
+    await userEvent.click(await screen.findByRole('button', { name: 'Re-read from GitHub' }))
+    await waitFor(() => expect(view.location().pathname).toBe('/jobs/deploy-backend-renamed'))
+    expect(view.location().search).toBe('?tab=definition')
+    expect(await screen.findByRole('heading', { level: 1, name: 'Backend and microservices' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Job not found' })).not.toBeInTheDocument()
+  })
 })

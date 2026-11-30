@@ -72,7 +72,7 @@ export function RunActions({ run, reload }: RunActionsProps) {
   const reject = useRejectRun(run.id)
   const rerun = useRerunFailed(run.id)
   const restore = useRestoreRun(run.id)
-  const planAgain = useRunAgain(run.job_source_id)
+  const planAgain = useRunAgain(run.job_id)
 
   // Runs an action. A 409 means the run changed meanwhile: reload it and say what the server said.
   const perform = async (action: () => Promise<RunDetail>, goToResult = false) => {
