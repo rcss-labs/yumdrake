@@ -309,8 +309,8 @@ describe('the mock run routes keep state and answer like the server', () => {
     signInAs(adminMe)
     const twoGroups = mockState().jobs[0]!.definition!
     twoGroups.groups = [
-      { id: 'backends', label: 'Backend services', services: ['backend-api'], line: 6 },
-      { id: 'billing', label: 'Billing', services: ['billing'], line: 9 },
+      { id: 'backends', label: 'Backend services', services: ['backend-api'], needs_version: true, line: 6 },
+      { id: 'billing', label: 'Billing', services: ['billing'], needs_version: true, line: 9 },
     ]
     const created = await api<RunDetail>('POST', '/api/v1/jobs/1/runs', { environment: 'hetzner-01', selection: { backends: { version: '1.9.4', services: { 'backend-api': '' } } }, start: false })
     expect(created.state).toBe('planned')

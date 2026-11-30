@@ -70,6 +70,27 @@ describe('which buttons each state shows an admin', () => {
   })
 })
 
+describe('Restore after the actions that deploy no version', () => {
+  it('is hidden when every step of the run only restarts, checks, shuts down or resumes', async () => {
+    const run = moveStoredRun(runIds.succeeded, 'succeeded')
+    const uses = ['ecs-restart', 'verify', 'ecs-shutdown', 'ecs-resume']
+    run.steps.forEach((step, index) => {
+      step.use = uses[index % uses.length]!
+    })
+    renderRun(runIds.succeeded, adminMe)
+    await screen.findByTestId('run-lead')
+    await waitFor(() => expect(requests.some((request) => request.path.endsWith('/plan'))).toBe(true))
+    expect(screen.queryByRole('button', { name: 'Restore' })).not.toBeInTheDocument()
+  })
+
+  it('is still shown beside such a step when a deploy step succeeded', async () => {
+    const run = moveStoredRun(runIds.succeeded, 'succeeded')
+    run.steps.push({ ...run.steps[0]!, id: 9999, name: 'check', use: 'verify', position: 9 })
+    renderRun(runIds.succeeded, adminMe)
+    expect(await actionNames()).toEqual(['Restore'])
+  })
+})
+
 describe('a person who may only view', () => {
   it.each([
     ['planned', runIds.planned],

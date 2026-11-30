@@ -21,6 +21,15 @@ export function intendedOperation(leg: RunLeg, use: string): string {
       return `Copy configuration for ${target}`
     case 'verify-health':
       return `Check ${target} is healthy`
+    // The actions below deploy no version, so their legs have none and the sentence names the service alone.
+    case 'ecs-restart':
+      return `Restart ${leg.service} with a new deployment of the same task definition`
+    case 'verify':
+      return `Check that ${leg.service} is healthy and stays healthy`
+    case 'ecs-shutdown':
+      return `Shut ${leg.service} down (desired count 0) after recording its task count`
+    case 'ecs-resume':
+      return `Start ${leg.service} again at its recorded task count`
     default:
       return `Run ${use || leg.step} for ${target}`
   }

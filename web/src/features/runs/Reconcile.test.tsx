@@ -1,11 +1,11 @@
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import type { Me, RunDetail } from '../../api/types'
+import type { Me, RunDetail, RunLeg } from '../../api/types'
 import { renderApp } from '../../test/render'
 import { runIds } from '../../test/fixtures'
 import { delayNext, failNext, mockState, requests, viewerMe } from '../../test/server'
-import { Reconcile } from './Reconcile'
+import { Reconcile, intendedOperation } from './Reconcile'
 
 function unknownRun(): RunDetail {
   const run = mockState().runs.find((candidate) => candidate.id === runIds.needsReconciliation)
@@ -24,6 +24,23 @@ async function renderPanel(run: RunDetail, me: Me | undefined, onShowLog = vi.fn
 function rowOf(service: string) {
   return screen.getByRole('row', { name: new RegExp(service) })
 }
+
+describe('intendedOperation', () => {
+  const leg = { service: 'billing', version: '', step: 'step' } as RunLeg
+
+  it.each([
+    ['ecs-restart', 'Restart billing with a new deployment of the same task definition'],
+    ['verify', 'Check that billing is healthy and stays healthy'],
+    ['ecs-shutdown', 'Shut billing down (desired count 0) after recording its task count'],
+    ['ecs-resume', 'Start billing again at its recorded task count'],
+  ])('words %s without a version', (use, sentence) => {
+    expect(intendedOperation(leg, use)).toBe(sentence)
+  })
+
+  it('still words a deploy with its version', () => {
+    expect(intendedOperation({ ...leg, version: '1.9.3' }, 'ecs-deploy')).toBe('Update service to billing:1.9.3')
+  })
+})
 
 describe('Reconcile', () => {
   it('shows a row per unknown leg with what was intended and why it is unknown', async () => {

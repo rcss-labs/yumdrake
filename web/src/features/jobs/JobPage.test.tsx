@@ -21,8 +21,8 @@ function renderJob(route: string, me = jobManagerMe) {
 function makeTwoGroupJob() {
   const definition = mockState().jobs[0]!.definition!
   definition.groups = [
-    { id: 'backends', label: 'Backend services', services: ['backend-api', 'worker'], line: 6 },
-    { id: 'billing', label: 'Billing', services: ['billing'], line: 9 },
+    { id: 'backends', label: 'Backend services', services: ['backend-api', 'worker'], needs_version: true, line: 6 },
+    { id: 'billing', label: 'Billing', services: ['billing'], needs_version: true, line: 9 },
   ]
   definition.steps = [
     { name: 'config-backends', use: 'copy-config', group: 'backends', max_parallel: 4, timeout: 0, needs: [], line: 14 },
@@ -105,6 +105,21 @@ describe('the job page', () => {
     expect(within(billing).getByText('After config-backends, the whole step')).toBeInTheDocument()
     const first = within(panel).getByRole('listitem', { name: 'config-backends' })
     expect(within(first).getByText('Up to 4 at a time')).toBeInTheDocument()
+  })
+
+  it('shows how long a verify step needs a healthy service and the fallback count of a resume step', async () => {
+    makeTwoGroupJob()
+    const steps = mockState().jobs.find((job) => job.id === 1)!.definition!.steps
+    steps.push(
+      { name: 'check', use: 'verify', group: 'backends', max_parallel: 0, timeout: 300 * 1e9, stable_for: 45 * 1e9, needs: [], line: 30 },
+      { name: 'start', use: 'ecs-resume', group: 'backends', max_parallel: 0, timeout: 0, count: 3, needs: [], line: 33 },
+    )
+    renderJob('/jobs/1?tab=definition')
+    const panel = await definitionPanel()
+    const check = within(panel).getByRole('listitem', { name: 'check' })
+    expect(within(check).getByText('Healthy for 45 seconds')).toBeInTheDocument()
+    expect(within(check).getByText('Timeout 5 minutes')).toBeInTheDocument()
+    expect(within(within(panel).getByRole('listitem', { name: 'start' })).getByText('Resumes to 3 tasks when nothing was recorded')).toBeInTheDocument()
   })
 
   it('shows where the job is read from and when', async () => {

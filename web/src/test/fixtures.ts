@@ -263,7 +263,7 @@ export function buildJobDefinition(
       { name: 'copy-config', use: 'copy-config', group: groups[0]?.id ?? '', max_parallel: 4, timeout: 0, needs: [], line: 14 },
       {
         name: 'deploy',
-        use: 'deploy-ecs',
+        use: 'ecs-deploy',
         group: groups[0]?.id ?? '',
         max_parallel: 0,
         timeout: 600 * 1e9,
@@ -277,19 +277,19 @@ export function buildJobDefinition(
 const backendDefinition = buildJobDefinition(
   'deploy-backend',
   'Backend and microservices',
-  [{ id: 'backends', label: 'Backend services', services: ['backend-api'], line: 6 }],
+  [{ id: 'backends', label: 'Backend services', services: ['backend-api'], needs_version: true, line: 6 }],
   ['prod'],
 )
 const billingDefinition = buildJobDefinition(
   'deploy-billing',
   'Billing service only',
-  [{ id: 'billing', label: 'billing', services: ['billing'], line: 6 }],
+  [{ id: 'billing', label: 'billing', services: ['billing'], needs_version: true, line: 6 }],
   [],
 )
 const portalDefinition = buildJobDefinition(
   'deploy-portal',
   'Portal services',
-  [{ id: 'portal', label: 'Portal services', services: ['backend-api', 'billing'], line: 6 }],
+  [{ id: 'portal', label: 'Portal services', services: ['backend-api', 'billing'], needs_version: true, line: 6 }],
   [],
   ['dev', 'preprod'], // not allowed in prod, so the freeze form leaves it out there
 )

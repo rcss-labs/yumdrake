@@ -97,6 +97,11 @@ function ConfigEntry({ item }: { item: ConfigItem }) {
   )
 }
 
+/** A service no step deploys a version to: its plan has no version and is not a restore. */
+function isVersionless(service: PlanService, restore: boolean) {
+  return !restore && service.version === ''
+}
+
 function columnsFor(restore: boolean): DataColumn<PlanService>[] {
   return [
     { key: 'service', header: 'Service', render: (service) => <span className="plan-mono">{service.name}</span> },
@@ -104,7 +109,9 @@ function columnsFor(restore: boolean): DataColumn<PlanService>[] {
       key: 'from',
       header: restore ? 'Now' : 'From',
       render: (service) =>
-        !service.previous_version ? (
+        isVersionless(service, restore) ? (
+          <span className="plan-old">no version change</span>
+        ) : !service.previous_version ? (
           <span className="plan-old">unknown</span>
         ) : service.previous_version === service.version ? (
           <span className="plan-old">unchanged</span>
@@ -115,7 +122,7 @@ function columnsFor(restore: boolean): DataColumn<PlanService>[] {
     {
       key: 'to',
       header: restore ? 'Restored to' : 'To',
-      render: (service) => <span className="plan-mono">{service.version}</span>,
+      render: (service) => <span className="plan-mono">{isVersionless(service, restore) ? '–' : service.version}</span>,
     },
     {
       key: 'task',

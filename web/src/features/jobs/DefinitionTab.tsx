@@ -19,6 +19,8 @@ function stepFacts(step: JobStep): string[] {
     ...(step.needs ?? []).map(needText),
     ...(step.max_parallel > 0 ? [`Up to ${step.max_parallel} at a time`] : []),
     ...(step.timeout > 0 ? [`Timeout ${formatDuration(step.timeout)}`] : []),
+    ...(step.stable_for ? [`Healthy for ${formatDuration(step.stable_for)}`] : []),
+    ...(step.count ? [`Resumes to ${step.count} ${step.count === 1 ? 'task' : 'tasks'} when nothing was recorded`] : []),
   ]
 }
 

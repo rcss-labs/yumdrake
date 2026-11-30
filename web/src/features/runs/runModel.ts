@@ -5,6 +5,10 @@ import type { StatusKey } from '../../ui'
 
 const stepLegs = (run: RunDetail): RunLeg[] => run.legs.filter((leg) => leg.kind === 'step' && leg.service !== '')
 
+// Only these actions leave something a restore can put back (config files, a task definition). A restart, a
+// check, a shutdown or a resume does not; the inverse of a shutdown is a job that resumes.
+const restorableUses = ['copy-config', 'ecs-deploy']
+
 export interface ServiceProgress {
   service: string
   version: string
@@ -12,7 +16,7 @@ export interface ServiceProgress {
   status: LegState
   /** Every step of the service succeeded. */
   updated: boolean
-  /** Something of the service succeeded, so a restore has something to undo. */
+  /** A copy-config or ecs-deploy leg of the service succeeded, so a restore has something to undo. */
   changed: boolean
 }
 
@@ -28,6 +32,7 @@ function overall(states: LegState[]): LegState {
 
 /** One entry per service, in the order the run first mentions them. */
 export function serviceProgress(run: RunDetail): ServiceProgress[] {
+  const restorableSteps = new Set(run.steps.filter((step) => restorableUses.includes(step.use)).map((step) => step.name))
   const byService = new Map<string, RunLeg[]>()
   for (const leg of stepLegs(run)) byService.set(leg.service, [...(byService.get(leg.service) ?? []), leg])
   return Array.from(byService, ([service, legs]) => {
@@ -37,7 +42,7 @@ export function serviceProgress(run: RunDetail): ServiceProgress[] {
       version: legs[0]?.version ?? '',
       status: overall(states),
       updated: states.every((state) => state === 'succeeded'),
-      changed: states.includes('succeeded'),
+      changed: legs.some((leg) => leg.state === 'succeeded' && restorableSteps.has(leg.step)),
     }
   })
 }

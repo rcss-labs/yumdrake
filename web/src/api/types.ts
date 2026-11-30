@@ -199,6 +199,10 @@ export interface JobStep {
   max_parallel: number
   /** Nanoseconds (Go time.Duration); 0 means not set. */
   timeout: number
+  /** Nanoseconds; how long a verify step needs the service healthy. Absent when not set. */
+  stable_for?: number
+  /** ecs-resume only: the task count to fall back on. Absent when not set. */
+  count?: number
   /** [] when the step needs nothing. */
   needs: JobNeed[]
   line: number
@@ -208,6 +212,8 @@ export interface JobGroup {
   id: string
   label: string
   services: string[]
+  /** False for a group whose steps deploy no version (restart, verify, shutdown, resume): a run names none for it. */
+  needs_version: boolean
   line: number
 }
 

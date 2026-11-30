@@ -35,6 +35,20 @@ describe('PlanPanel', () => {
     expect(within(changed).getByText(plan.services[0]!.previous_task_definition)).toBeInTheDocument()
   })
 
+  it('says "no version change" for a service the run does not deploy a version to, instead of an empty From and To', async () => {
+    const plan = mockState().plans[runIds.planned]!
+    const service = plan.services[1]!
+    service.version = ''
+    service.previous_version = '1.9.3'
+    service.image_digest = ''
+    service.config = []
+    await renderPlan(runIds.planned)
+    const row = rowOf(service.name)
+    expect(within(row).getByText('no version change')).toBeInTheDocument()
+    expect(within(row).queryByText('unknown')).not.toBeInTheDocument()
+    expect(within(row).queryByText('1.9.3')).not.toBeInTheDocument()
+  })
+
   it('lists added, removed and changed key names of a changed env file', async () => {
     await renderPlan(runIds.planned)
     const row = rowOf('backend-api')

@@ -164,6 +164,59 @@ describe('the Run tab', () => {
     expect(created()).toHaveLength(0)
   })
 
+  describe('a group whose steps deploy no version', () => {
+    // Job 2 has one group, "billing". Here its steps only restart the service, so the API says it needs no version.
+    const makeBillingVersionless = () => {
+      mockState().jobs.find((job) => job.id === 2)!.definition!.groups[0]!.needs_version = false
+    }
+
+    it('shows its services with no version picker and plans without a version', async () => {
+      makeBillingVersionless()
+      renderRunTab(2)
+      expect(await screen.findByRole('checkbox', { name: /billing/ })).toBeChecked()
+      expect(screen.queryByRole('combobox', { name: /version/i })).not.toBeInTheDocument()
+      expect(screen.getByText('billing: 1 service')).toBeInTheDocument()
+      expect(screen.queryByText(/no version that all its services share/)).not.toBeInTheDocument()
+      await userEvent.click(await planButton())
+      await waitFor(() => expect(created()).toHaveLength(1))
+      expect(created()[0]!.body).toEqual({ environment: 'hetzner-01', selection: { billing: { version: '', services: { billing: '' } } }, start: true })
+    })
+
+    it('does not offer a version override for one of its services', async () => {
+      const job = mockState().jobs.find((candidate) => candidate.id === 3)!
+      job.definition!.groups[0]!.needs_version = false
+      renderRunTab(3)
+      await portalGroup()
+      await userEvent.click(screen.getByRole('button', { name: 'Choose services' }))
+      expect(screen.getByRole('checkbox', { name: 'billing' })).toBeChecked()
+      expect(screen.queryByRole('combobox', { name: 'Version for billing' })).not.toBeInTheDocument()
+    })
+
+    it('leaves the version of a deploy group beside it required', async () => {
+      const job = mockState().jobs.find((candidate) => candidate.id === 3)!
+      job.definition!.groups = [
+        { id: 'portal', label: 'Portal services', services: ['backend-api'], needs_version: true, line: 6 },
+        { id: 'ops', label: 'Operations', services: ['billing'], needs_version: false, line: 9 },
+      ]
+      server.use(
+        http.get('/api/v1/jobs/3/versions', () =>
+          HttpResponse.json({
+            groups: { portal: { common: [], services: { 'backend-api': [] }, unavailable: {} }, ops: { common: [], services: { billing: [] }, unavailable: {} } },
+          }),
+        ),
+      )
+      renderRunTab(3)
+      expect(await screen.findByRole('checkbox', { name: /Operations/ })).toBeChecked()
+      expect(screen.getByRole('combobox', { name: 'Portal services version' })).toBeInTheDocument()
+      expect(screen.queryByRole('combobox', { name: 'Operations version' })).not.toBeInTheDocument()
+      expect(screen.getByText(/has no version that all its services share/)).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Run' })).toBeDisabled()
+      // Without the deploy group the version-less one plans on its own.
+      await userEvent.click(screen.getByRole('checkbox', { name: /Portal services/ }))
+      expect(screen.getByRole('button', { name: 'Run' })).toBeEnabled()
+    })
+  })
+
   it('summarises the selection and warns when the label needs approval', async () => {
     renderRunTab(1, '&env=prod-01')
     expect(await screen.findByText(/This job needs approval in prod/)).toBeInTheDocument()
