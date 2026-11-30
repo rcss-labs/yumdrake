@@ -60,9 +60,17 @@ type environmentSummary struct {
 	ConfigFallback bool `json:"config_fallback"`
 }
 
+// serviceSummary is a service of the inventory with everything the inventory
+// page shows about it, so the page needs no request per service.
 type serviceSummary struct {
 	Name         string   `json:"name"`
 	Environments []string `json:"environments"`
+	File         string   `json:"file"`
+	// Blocks holds the block of each environment in Environments.
+	Blocks map[string]spec.ServiceEnv `json:"blocks"`
+	// Source is the text of File at the active commit; empty for a snapshot
+	// stored before the text was kept.
+	Source string `json:"source"`
 }
 
 // inventoryView builds the response from the stored snapshot and status.
@@ -101,9 +109,13 @@ func (s *server) inventoryView(ctx context.Context) (inventoryResponse, spec.Inv
 			ConfigFallback: environment.UsesConfigFallback()})
 	}
 	for _, name := range inventory.ServiceNames() {
-		summary := serviceSummary{Name: name, Environments: []string{}}
+		service := inventory.Services[name]
+		withEmptyLists(reflect.ValueOf(&service))
+		summary := serviceSummary{Name: name, Environments: []string{}, File: service.File,
+			Blocks: map[string]spec.ServiceEnv{}, Source: snapshot.Sources[service.File]}
 		for _, environment := range inventory.Environments {
-			if _, ok := inventory.Services[name].Environments[environment.Name]; ok {
+			if block, ok := service.Environments[environment.Name]; ok {
+				summary.Blocks[environment.Name] = block
 				summary.Environments = append(summary.Environments, environment.Name)
 			}
 		}

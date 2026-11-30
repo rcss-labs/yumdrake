@@ -105,6 +105,12 @@ export interface ServiceSummary {
   name: string
   /** Names of the environments that have a block for this service. */
   environments: string[]
+  /** Path of the service file in the inventory repository. */
+  file: string
+  /** The block of each environment in `environments`. */
+  blocks: Record<string, ServiceEnvironment>
+  /** Text of the service file at the active commit; empty when the snapshot has none. */
+  source: string
 }
 
 /** The rejected newer commit of the inventory repository; the active commit stays in use. */

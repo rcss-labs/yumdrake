@@ -20,6 +20,7 @@ import type {
   Plan,
   RunDetail,
   Service,
+  ServiceSummary,
   SlackSettings,
   SsoSettings,
 } from '../api/types'
@@ -125,9 +126,14 @@ export const inventoryFixture: Inventory = {
     { name: 'prod-01', label: 'prod', aws_account: '333333333333', config_fallback: false },
   ],
   services: [
-    { name: 'backend-api', environments: ['hetzner-01', 'hetzner-02', 'hetzner-03', 'preprod-01', 'prod-01'] },
-    { name: 'billing', environments: ['hetzner-01', 'hetzner-02', 'preprod-01', 'prod-01'] },
+    summaryFixture('backend-api', ['hetzner-01', 'hetzner-02', 'hetzner-03', 'preprod-01', 'prod-01']),
+    summaryFixture('billing', ['hetzner-01', 'hetzner-02', 'preprod-01', 'prod-01']),
   ],
+}
+
+function summaryFixture(name: string, environments: string[]): ServiceSummary {
+  const service = serviceFixture(name, environments)
+  return { name, environments, file: service.file, blocks: service.environments, source: service.source }
 }
 
 function serviceFixture(name: string, environments: string[]): Service {

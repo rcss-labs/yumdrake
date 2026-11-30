@@ -595,6 +595,49 @@ func TestInventoryGroupsEnvironmentsByAccount(t *testing.T) {
 	}
 }
 
+func TestInventoryServicesCarryBlocksAndSource(t *testing.T) {
+	h := newHarness(t)
+	h.pushInventory("c1")
+	h.setInventorySource()
+
+	inv := h.mustDo("GET", "/api/v1/inventory", nil, http.StatusOK)
+	services, _ := inv["services"].([]any)
+	var orders map[string]any
+	for _, entry := range services {
+		if service, _ := entry.(map[string]any); service["name"] == "orders" {
+			orders = service
+		}
+	}
+	if orders == nil {
+		t.Fatalf("orders missing from services %v", inv["services"])
+	}
+	if orders["file"] != "services/orders.yaml" {
+		t.Errorf("file = %v, want services/orders.yaml", orders["file"])
+	}
+	if orders["source"] != string(fixture(t, "services/orders.yaml")) {
+		t.Errorf("source = %q, want the service file byte for byte", orders["source"])
+	}
+	environments, _ := orders["environments"].([]any)
+	blocks, _ := orders["blocks"].(map[string]any)
+	if len(environments) == 0 || len(blocks) != len(environments) {
+		t.Fatalf("environments %v, blocks %v: want one block per environment", environments, blocks)
+	}
+	for _, name := range environments {
+		block, _ := blocks[name.(string)].(map[string]any)
+		if block == nil {
+			t.Fatalf("no block for %v in %v", name, blocks)
+		}
+		if ecs, _ := block["ecs_service"].(string); ecs == "" {
+			t.Errorf("%v: ecs_service empty in %v", name, block)
+		}
+		for _, list := range []string{"env_files", "tomls"} {
+			if _, ok := block[list].([]any); !ok {
+				t.Errorf("%v: %s = %v, want an array, never null", name, list, block[list])
+			}
+		}
+	}
+}
+
 func TestCorrectingTheInventoryPathActivatesAtTheSameHead(t *testing.T) {
 	h := newHarness(t)
 	h.pushInventory("c1")
