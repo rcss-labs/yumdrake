@@ -22,6 +22,8 @@ test('the deployer picks a version, runs it, reads the plan and it succeeds', as
 
   await page.goto(`${baseURL}/jobs`)
   await page.getByRole('table', { name: 'Jobs' }).getByRole('link', { name: 'Deploy the web frontend' }).click()
+  // A job is addressed by its own id, not by a database number.
+  await expect(page).toHaveURL(/\/jobs\/deploy-web$/)
   await page.getByRole('tab', { name: 'Run' }).click()
   await expect(page.getByRole('heading', { name: 'Environment', level: 2 })).toBeVisible()
   await page.getByLabel('Environment', { exact: true }).selectOption({ label: 'qa (preprod)' })
