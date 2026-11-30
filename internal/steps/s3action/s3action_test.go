@@ -50,6 +50,9 @@ type world struct {
 	// answer with the error.
 	fail    map[string]error
 	uploads map[string]*pendingUpload
+	// cut makes a GetObject whose "<bucket>/<key>" contains the text deliver
+	// only that many bytes and then fail like a body cut short.
+	cut map[string]int
 }
 
 type memObject struct {
@@ -63,7 +66,7 @@ type pendingUpload struct {
 }
 
 func newWorld() *world {
-	return &world{objects: map[string]map[string]memObject{}, fail: map[string]error{}, uploads: map[string]*pendingUpload{}}
+	return &world{objects: map[string]map[string]memObject{}, fail: map[string]error{}, cut: map[string]int{}, uploads: map[string]*pendingUpload{}}
 }
 
 func etagOf(data []byte) string {
@@ -153,8 +156,21 @@ func (a acct) GetObject(_ context.Context, in *s3.GetObjectInput, _ ...func(*s3.
 	if match := aws.ToString(in.IfMatch); match != "" && match != etagOf(data) {
 		return nil, &smithyAPIError{code: "PreconditionFailed", status: 412}
 	}
-	return &s3.GetObjectOutput{Body: io.NopCloser(bytes.NewReader(data)), ContentLength: aws.Int64(int64(len(data))), ETag: aws.String(etagOf(data))}, nil
+	body := io.NopCloser(bytes.NewReader(data))
+	a.w.mu.Lock()
+	for fragment, n := range a.w.cut {
+		if strings.Contains(target, fragment) && n < len(data) {
+			body = io.NopCloser(io.MultiReader(bytes.NewReader(data[:n]), cutError{}))
+		}
+	}
+	a.w.mu.Unlock()
+	return &s3.GetObjectOutput{Body: body, ContentLength: aws.Int64(int64(len(data))), ETag: aws.String(etagOf(data))}, nil
 }
+
+// cutError is what Go's HTTP client returns when a body ends early.
+type cutError struct{}
+
+func (cutError) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
 
 func (a acct) PutObject(_ context.Context, in *s3.PutObjectInput, _ ...func(*s3.Options)) (*s3.PutObjectOutput, error) {
 	target := aws.ToString(in.Bucket) + "/" + aws.ToString(in.Key)

@@ -27,10 +27,15 @@ func (w *Workspace) upload(ctx context.Context, key string, r io.Reader) (int64,
 }
 
 // Upload streams r to s3://bucket/key as described for workspace uploads.
-func Upload(ctx context.Context, client S3, bucket, key string, r io.Reader, partSize int64) (int64, error) {
+func Upload(ctx context.Context, client S3, bucket, key string, source io.Reader, partSize int64) (int64, error) {
+	r := &sourceReader{r: source}
 	first := make([]byte, partSize)
 	n, err := io.ReadFull(r, first)
 	switch {
+	case r.err != nil:
+		// io.ReadFull passes the source's own error through, and a body cut short
+		// is io.ErrUnexpectedEOF, which is also ReadFull's "ended early" signal.
+		return 0, fmt.Errorf("workspace: read the data for %s: %w", key, r.err)
 	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
 		_, putErr := client.PutObject(ctx, &s3.PutObjectInput{
 			Bucket: aws.String(bucket), Key: aws.String(key), Body: bytes.NewReader(first[:n]), ContentLength: aws.Int64(int64(n)),
@@ -78,6 +83,10 @@ func Upload(ctx context.Context, client S3, bucket, key string, r io.Reader, par
 		}
 
 		size, err = io.ReadFull(r, buffer)
+		if r.err != nil {
+			abort()
+			return 0, fmt.Errorf("workspace: read the data for %s: %w", key, r.err)
+		}
 		if errors.Is(err, io.EOF) { // nothing left after the last full part
 			break
 		}
@@ -96,4 +105,19 @@ func Upload(ctx context.Context, client S3, bucket, key string, r io.Reader, par
 		return 0, fmt.Errorf("workspace: finish the upload of %s: %w", key, err)
 	}
 	return total, nil
+}
+
+// sourceReader remembers an error of the source other than a clean io.EOF, so
+// it cannot be mistaken for the signals io.ReadFull makes itself.
+type sourceReader struct {
+	r   io.Reader
+	err error
+}
+
+func (s *sourceReader) Read(p []byte) (int, error) {
+	n, err := s.r.Read(p)
+	if err != nil && err != io.EOF { //nolint:errorlint // only a clean, unwrapped EOF is the end of the data
+		s.err = err
+	}
+	return n, err
 }

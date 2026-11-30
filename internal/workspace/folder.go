@@ -11,6 +11,10 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
+
 	"github.com/rcss-labs/yumdrake/internal/spec"
 )
 
@@ -94,10 +98,14 @@ func (w *Workspace) WriteFolder(ctx context.Context, entry string, fill func(*Fo
 		return fmt.Errorf("workspace path %q: %w", entry, err)
 	}
 	pr, pw := io.Pipe()
+	var fillErr error
+	packed := make(chan struct{})
 	go func() {
+		defer close(packed)
 		gz := gzip.NewWriter(pw)
 		fw := &FolderWriter{tw: tar.NewWriter(gz), names: map[string]bool{}, dirs: map[string]bool{}}
 		err := fill(fw)
+		fillErr = err
 		if err == nil {
 			err = fw.tw.Close()
 		}
@@ -108,7 +116,18 @@ func (w *Workspace) WriteFolder(ctx context.Context, entry string, fill func(*Fo
 	}()
 	_, err := w.upload(ctx, w.FolderKey(entry), pr)
 	_ = pr.CloseWithError(err) // lets the packing goroutine end if the upload gave up
-	return err
+	<-packed
+	if err != nil {
+		return err
+	}
+	if fillErr != nil {
+		// The upload reported success but the folder was not filled completely: do not keep it.
+		_, _ = w.client.DeleteObjects(context.WithoutCancel(ctx), &s3.DeleteObjectsInput{
+			Bucket: aws.String(w.bucket), Delete: &s3types.Delete{Objects: []s3types.ObjectIdentifier{{Key: aws.String(w.FolderKey(entry))}}, Quiet: aws.Bool(true)},
+		})
+		return fillErr
+	}
+	return nil
 }
 
 // ReadFolder streams the files of a folder entry to visit, in archive order.

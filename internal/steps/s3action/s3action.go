@@ -354,7 +354,7 @@ func (l *leg) put() queue.Outcome {
 		uploaded = Result{}
 		var err error
 		if entry.Kind == workspace.File {
-			err = l.putFile(ctx, api, ws, destination, &uploaded)
+			err = l.putFile(ctx, api, ws, destination, entry.Size, &uploaded)
 		} else {
 			err = l.putFolder(ctx, api, ws, destination, &uploaded)
 		}
@@ -369,7 +369,7 @@ func (l *leg) put() queue.Outcome {
 	return succeeded(uploaded)
 }
 
-func (l *leg) putFile(ctx context.Context, api workspace.S3, ws *workspace.Workspace, destination spec.S3Location, res *Result) error {
+func (l *leg) putFile(ctx context.Context, api workspace.S3, ws *workspace.Workspace, destination spec.S3Location, expected int64, res *Result) error {
 	key := destination.Key
 	if key == "" || strings.HasSuffix(key, "/") {
 		key += path.Base(l.plan.From)
@@ -381,6 +381,10 @@ func (l *leg) putFile(ctx context.Context, api workspace.S3, ws *workspace.Works
 	defer func() { _ = body.Close() }()
 	n, err := workspace.Upload(ctx, api, destination.Bucket, key, body, l.partSize())
 	res.Objects, res.Bytes = res.Objects+1, res.Bytes+n
+	if err == nil && n != expected {
+		// Whatever was written is an object of the wrong size: it may be at the destination.
+		return fmt.Errorf("%w: %d bytes were read from the workspace, it holds %d", runner.ErrMaybeApplied, n, expected)
+	}
 	return err
 }
 
