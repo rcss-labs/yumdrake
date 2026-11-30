@@ -135,7 +135,7 @@ func TestEveryChangingActionCountsAsAChange(t *testing.T) {
 	inv := foreignInventory(t)
 	steps := map[string]string{
 		"put":     "  - {name: s, use: s3-action, do: put, group: g, from: dist, to: \"s3://{bucket}/k\", to_account: \"222222222222\"}\n",
-		"publish": "  - {name: s, use: s3-publish, group: g, from: dist, to: \"s3://{bucket}/\", to_account: \"222222222222\"}\n",
+		"publish": "  - {name: s, use: s3-publish, group: g, from: dist, to: \"s3://{bucket}/site/\", to_account: \"222222222222\"}\n",
 		"cf":      "  - {name: s, use: cf-invalidation, group: g, distribution: \"arn:aws:cloudfront::222222222222:distribution/E1\", paths: [\"/*\"]}\n",
 	}
 	prelude := "  - {name: w, use: s3-action, do: get, group: g, from: \"s3://b-x/k\", to: dist}\n"
