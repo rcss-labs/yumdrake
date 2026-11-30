@@ -11,7 +11,6 @@ import {
   inventoryFixture,
   requests,
   server,
-  servicesFixture,
   viewerMe,
 } from '../../test/server'
 import { InventoryPage } from './InventoryPage'
@@ -136,7 +135,7 @@ describe('the accounts tab', () => {
     expect(screen.getByRole('tabpanel')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('tab', { name: 'Services' }))
     expect(location().search).toContain('tab=services')
-    expect(await screen.findByRole('searchbox', { name: 'Find a service' })).toBeInTheDocument()
+    expect(await screen.findByRole('table', { name: 'Services by account' })).toBeInTheDocument()
   })
 
   it('falls back to the accounts tab for the old ?tab=environments link', async () => {
@@ -247,109 +246,225 @@ describe('Sync from git', () => {
   })
 })
 
+async function servicesTable(route = '/inventory?tab=services') {
+  const view = showInventory(route)
+  const table = await screen.findByRole('table', { name: 'Services by account' })
+  return { ...view, table }
+}
+
+function toggleFor(table: HTMLElement, service: string, environment: string) {
+  const row = within(table)
+    .getAllByRole('row')
+    .find((candidate) => {
+      const cells = within(candidate).queryAllByRole('cell')
+      return cells.length > 1 && cells[0]?.textContent === service && cells[1]?.textContent === environment
+    })
+  if (!row) throw new Error(`no row for ${service} in ${environment}`)
+  return within(row).getByRole('button', { name: service })
+}
+
 describe('the services tab', () => {
-  it('lists services with how many environments they are in, and narrows by search', async () => {
-    showInventory('/inventory?tab=services')
-    const list = await screen.findByRole('list', { name: 'Services' })
-    expect(within(list).getByRole('button', { name: /backend-api/ })).toHaveTextContent('all environments')
-    expect(within(list).getByRole('button', { name: /billing/ })).toHaveTextContent('4 of 5 environments')
-    await userEvent.type(screen.getByRole('searchbox', { name: 'Find a service' }), 'bill')
-    expect(within(list).queryByRole('button', { name: /backend-api/ })).not.toBeInTheDocument()
-    expect(within(list).getByRole('button', { name: /billing/ })).toBeInTheDocument()
+  it('is one table with the six service columns', async () => {
+    const { table } = await servicesTable()
+    expect(screen.getAllByRole('table')).toHaveLength(1)
+    expect(within(table).getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual([
+      'Service',
+      'Environment',
+      'ECS service',
+      'ECR repository',
+      'Env files',
+      'TOML files',
+    ])
+    expect(screen.queryByRole('region', { name: 'accounts.yaml' })).not.toBeInTheDocument()
   })
 
-  it('says no service matches, and what to do', async () => {
-    showInventory('/inventory?tab=services')
-    await userEvent.type(await screen.findByRole('searchbox', { name: 'Find a service' }), 'zzz')
-    expect(screen.getByText('No service matches')).toBeInTheDocument()
+  it('orders rows account, then environment, then service, under the same group rows as the accounts tab', async () => {
+    const { table } = await servicesTable()
+    const rows = bodyRows(table).map((row) =>
+      within(row)
+        .getAllByRole('cell')
+        .map((cell) => cell.textContent),
+    )
+    expect(rows.map((cells) => (cells.length === 1 ? cells[0] : `${cells[0]} @ ${cells[1]}`))).toEqual([
+      '111111111111 · demo-dev · 3 environments',
+      'backend-api @ hetzner-01',
+      'billing @ hetzner-01',
+      'backend-api @ hetzner-02',
+      'billing @ hetzner-02',
+      'backend-api @ hetzner-03',
+      '222222222222 · Not connected · 1 environment',
+      'backend-api @ preprod-01',
+      'billing @ preprod-01',
+      '333333333333 · demo-prod · 1 environment',
+      'backend-api @ prod-01',
+      'billing @ prod-01',
+    ])
   })
 
-  it('asks for a service until one is chosen', async () => {
-    showInventory('/inventory?tab=services')
-    expect(await screen.findByText('Choose a service to see its environments.')).toBeInTheDocument()
-  })
-
-  it('shows the version rule and one block per environment when a service is chosen', async () => {
-    const { location } = showInventory('/inventory?tab=services')
-    await userEvent.click(await screen.findByRole('button', { name: /backend-api/ }))
-    expect(location().search).toContain('service=backend-api')
-    expect(await screen.findByRole('heading', { name: 'backend-api' })).toBeInTheDocument()
-    expect(screen.getByText('^\\d+\\.\\d+\\.\\d+$')).toBeInTheDocument()
-    const blocks = screen.getAllByRole('region')
-    expect(blocks).toHaveLength(6) // five environments and the service's file
-    const prod = screen.getByRole('region', { name: 'prod-01' })
-    expect(within(prod).getByText('backend-api-prod-01')).toBeInTheDocument()
-    expect(within(prod).getByText('333333333333.dkr.ecr.eu-central-1.amazonaws.com/backend-api')).toBeInTheDocument()
-    expect(within(prod).getByText('backend-api.env')).toBeInTheDocument()
-    expect(within(prod).getByText('example-org/env-config-repo/prod-01/backend-api/backend-api.env')).toBeInTheDocument()
-    expect(within(prod).getByText('s3://prod-01-config/env/backend-api/backend-api.env')).toBeInTheDocument()
-  })
-
-  it('links the chosen service name to its page', async () => {
-    showInventory('/inventory?tab=services&service=backend-api')
-    const heading = await screen.findByRole('heading', { name: 'backend-api' })
-    expect(within(heading).getByRole('link', { name: 'backend-api' })).toHaveAttribute('href', '/services/backend-api')
-  })
-
-  it("shows the service's file under its name", async () => {
-    showInventory('/inventory?tab=services&service=backend-api')
-    const file = await screen.findByRole('region', { name: 'services/backend-api.yaml' })
-    expect(file).toHaveTextContent('name: backend-api')
-  })
-
-  it('shows no file block when no text is stored for the service', async () => {
+  it('shows short ECS and ECR text with the full value in the title, and none for empty file lists', async () => {
     server.use(
-      http.get('/api/v1/inventory/services/backend-api', () =>
-        HttpResponse.json({ ...servicesFixture.find((service) => service.name === 'backend-api'), source: '' }),
+      http.get('/api/v1/inventory', () => {
+        const services = inventoryFixture.services.map((service) => ({
+          ...service,
+          blocks: Object.fromEntries(
+            Object.entries(service.blocks).map(([env, block]) => [
+              env,
+              {
+                ...block,
+                ecs_service: `arn:aws:ecs:eu-central-1:111111111111:service/cluster/${block.ecs_service}`,
+              },
+            ]),
+          ),
+        }))
+        return HttpResponse.json({ ...inventoryFixture, services })
+      }),
+    )
+    const { table } = await servicesTable()
+    const row = bodyRows(table)[1]!
+    const cells = within(row).getAllByRole('cell')
+    expect(cells[2]).toHaveTextContent('cluster/backend-api-hetzner-01')
+    expect(within(cells[2]!).getByTitle('arn:aws:ecs:eu-central-1:111111111111:service/cluster/backend-api-hetzner-01')).toBeInTheDocument()
+    expect(cells[3]).toHaveTextContent(/^backend-api$/)
+    expect(within(cells[3]!).getByTitle('111111111111.dkr.ecr.eu-central-1.amazonaws.com/backend-api')).toBeInTheDocument()
+    expect(cells[4]).toHaveTextContent('backend-api.env')
+    expect(cells[5]).toHaveTextContent('none')
+    expect(within(bodyRows(table)[2]!).getAllByRole('cell')[4]).toHaveTextContent('none')
+  })
+
+  it('expands a row on click with its details and exactly its block of the service file', async () => {
+    const { table, location } = await servicesTable()
+    const toggle = toggleFor(table, 'backend-api', 'hetzner-02')
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await userEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(toggle).toHaveAttribute('aria-controls', expect.stringMatching(/./))
+    expect(document.getElementById(toggle.getAttribute('aria-controls')!)).toBeInTheDocument()
+    expect(location().search).toContain('service=backend-api')
+    expect(location().search).toContain('env=hetzner-02')
+    expect(location().search).toContain('tab=services')
+    const detail = document.getElementById(toggle.getAttribute('aria-controls')!)!
+    expect(within(detail).getByText('backend-api-hetzner-02')).toBeInTheDocument()
+    expect(within(detail).getByText('111111111111.dkr.ecr.eu-central-1.amazonaws.com/backend-api')).toBeInTheDocument()
+    expect(
+      within(detail).getByText(
+        'backend-api.env: example-org/env-config-repo/hetzner-02/backend-api/backend-api.env → s3://hetzner-02-config/env/backend-api/backend-api.env',
+      ),
+    ).toBeInTheDocument()
+    expect(within(detail).getByRole('link', { name: 'backend-api' })).toHaveAttribute('href', '/services/backend-api')
+    const block = screen.getByRole('region', { name: 'services/backend-api.yaml · hetzner-02' })
+    expect(block.textContent).toBe(
+      [
+        '  hetzner-02:',
+        '    ecs_service: backend-api-hetzner-02',
+        '    ecr_repository: 111111111111.dkr.ecr.eu-central-1.amazonaws.com/backend-api',
+        '    env_files:',
+        '      - name: backend-api.env',
+        '        source: example-org/env-config-repo/hetzner-02/backend-api/backend-api.env',
+        '        destination: s3://hetzner-02-config/env/backend-api/backend-api.env',
+      ].join('\n'),
+    )
+  })
+
+  it('shows TOML files in the details of a service that has them', async () => {
+    const { table } = await servicesTable()
+    await userEvent.click(toggleFor(table, 'billing', 'prod-01'))
+    expect(
+      screen.getByText('billing.toml: s3://main-config-bucket/prod-01/billing.toml → s3://prod-01-config/toml/billing.toml'),
+    ).toBeInTheDocument()
+  })
+
+  it('collapses the open row when another is opened, and when it is clicked again', async () => {
+    const { table } = await servicesTable()
+    const first = toggleFor(table, 'backend-api', 'hetzner-01')
+    const second = toggleFor(table, 'billing', 'prod-01')
+    await userEvent.click(first)
+    await userEvent.click(second)
+    expect(first).toHaveAttribute('aria-expanded', 'false')
+    expect(second).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getAllByRole('region')).toHaveLength(1)
+    expect(screen.getByRole('region', { name: 'services/billing.yaml · prod-01' })).toBeInTheDocument()
+    await userEvent.click(second)
+    expect(second).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('region')).not.toBeInTheDocument()
+  })
+
+  it('toggles from the keyboard with Enter and Space', async () => {
+    const { table } = await servicesTable()
+    const toggle = toggleFor(table, 'backend-api', 'hetzner-01')
+    toggle.focus()
+    await userEvent.keyboard('{Enter}')
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    await userEvent.keyboard(' ')
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('restores the expanded row from ?service= and ?env= on load', async () => {
+    const { table } = await servicesTable('/inventory?tab=services&service=billing&env=preprod-01')
+    expect(toggleFor(table, 'billing', 'preprod-01')).toHaveAttribute('aria-expanded', 'true')
+    expect(toggleFor(table, 'billing', 'hetzner-01')).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByRole('region', { name: 'services/billing.yaml · preprod-01' })).toBeInTheDocument()
+  })
+
+  it('narrows by search and hides groups left without rows', async () => {
+    const { table } = await servicesTable()
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Find a service' }), 'bill')
+    const rows = bodyRows(table).map((row) => within(row).getAllByRole('cell')[0]?.textContent)
+    expect(rows).toEqual([
+      '111111111111 · demo-dev · 3 environments',
+      'billing',
+      'billing',
+      '222222222222 · Not connected · 1 environment',
+      'billing',
+      '333333333333 · demo-prod · 1 environment',
+      'billing',
+    ])
+    expect(within(table).queryByRole('button', { name: 'backend-api' })).not.toBeInTheDocument()
+  })
+
+  it('hides the group of an account none of whose environments has a service', async () => {
+    server.use(
+      http.get('/api/v1/inventory', () =>
+        HttpResponse.json({
+          ...inventoryFixture,
+          services: inventoryFixture.services.map((service) => ({
+            ...service,
+            environments: service.environments.filter((env) => env !== 'preprod-01'),
+            blocks: Object.fromEntries(Object.entries(service.blocks).filter(([env]) => env !== 'preprod-01')),
+          })),
+        }),
       ),
     )
-    showInventory('/inventory?tab=services&service=backend-api')
-    await screen.findByRole('heading', { name: 'backend-api' })
-    expect(screen.queryByRole('region', { name: 'services/backend-api.yaml' })).not.toBeInTheDocument()
+    const { table } = await servicesTable()
+    expect(within(table).queryByText(/222222222222/)).not.toBeInTheDocument()
+    expect(within(table).getByText(/333333333333/)).toBeInTheDocument()
   })
 
-  it('shows a loading state while a chosen service loads', async () => {
-    delayNext('GET', '/api/v1/inventory/services/backend-api', 100)
-    showInventory('/inventory?tab=services&service=backend-api')
-    await screen.findByRole('list', { name: 'Services' })
-    expect(await screen.findByText('Loading')).toBeInTheDocument()
-    expect(await screen.findByRole('heading', { name: 'backend-api' })).toBeInTheDocument()
+  it('says no service matches, and what to do, instead of an empty table', async () => {
+    await servicesTable()
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Find a service' }), 'zzz')
+    expect(screen.getByText('No service matches')).toBeInTheDocument()
+    expect(screen.queryByRole('table')).not.toBeInTheDocument()
   })
 
-  it('shows TOML files, and copes with a service that has no env files', async () => {
-    showInventory('/inventory?tab=services&service=billing')
-    const block = await screen.findByRole('region', { name: 'hetzner-01' })
-    expect(within(block).getByText('billing.toml')).toBeInTheDocument()
-    expect(within(block).getByText('s3://main-config-bucket/hetzner-01/billing.toml')).toBeInTheDocument()
-    expect(within(block).getByText('No env files')).toBeInTheDocument()
+  it('says so when no services are defined', async () => {
+    server.use(http.get('/api/v1/inventory', () => HttpResponse.json({ ...inventoryFixture, services: [] })))
+    showInventory('/inventory?tab=services')
+    expect(await screen.findByText('No services are defined in this commit.')).toBeInTheDocument()
   })
 
-  it('narrows to one environment and keeps the choice in the address', async () => {
-    const { location } = showInventory('/inventory?tab=services&service=billing')
-    await screen.findByRole('region', { name: 'hetzner-01' })
-    const narrow = screen.getByRole('group', { name: 'Environment to show' })
-    expect(within(narrow).getAllByRole('button').map((b) => b.textContent)).toEqual([
-      'All',
-      'hetzner-01',
-      'hetzner-02',
-      'preprod-01',
-      'prod-01',
-    ])
-    await userEvent.click(within(narrow).getByRole('button', { name: 'prod-01' }))
-    expect(location().search).toContain('env=prod-01')
-    expect(screen.getAllByRole('region')).toHaveLength(2) // the environment and the service's file
-    expect(screen.getByRole('region', { name: 'prod-01' })).toBeInTheDocument()
-    await userEvent.click(within(narrow).getByRole('button', { name: 'All' }))
-    expect(location().search).not.toContain('env=')
-    expect(screen.getAllByRole('region')).toHaveLength(5) // four environments and the service's file
-  })
-
-  it('shows an error with a retry when the service cannot be loaded', async () => {
-    failNext('GET', '/api/v1/inventory/services/billing', 500, 'internal', 'Could not read billing')
-    showInventory('/inventory?tab=services&service=billing')
-    expect(await screen.findByText('Could not read billing')).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
-    expect(await screen.findByRole('region', { name: 'hetzner-01' })).toBeInTheDocument()
+  it('still shows the details, with no file block, when no text is stored for the service file', async () => {
+    server.use(
+      http.get('/api/v1/inventory', () =>
+        HttpResponse.json({
+          ...inventoryFixture,
+          services: inventoryFixture.services.map((service) => ({ ...service, source: '' })),
+        }),
+      ),
+    )
+    const { table } = await servicesTable('/inventory?tab=services&service=backend-api&env=hetzner-01')
+    expect(toggleFor(table, 'backend-api', 'hetzner-01')).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('ECS service', { selector: 'dt' })).toBeInTheDocument()
+    expect(screen.queryByRole('region')).not.toBeInTheDocument()
   })
 })
 

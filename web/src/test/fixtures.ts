@@ -138,47 +138,7 @@ function summaryFixture(name: string, environments: string[]): ServiceSummary {
 
 function serviceFixture(name: string, environments: string[]): Service {
   const perEnvironment: Service['environments'] = {}
-  environments.forEach((environment, index) => {
-    perEnvironment[environment] = {
-      ecs_service: `${name}-${environment}`,
-      ecr_repository: `${environment.startsWith('prod') ? '333333333333' : '111111111111'}.dkr.ecr.eu-central-1.amazonaws.com/${name}`,
-      env_files:
-        name === 'backend-api'
-          ? [
-              {
-                name: 'backend-api.env',
-                source: `example-org/env-config-repo/${environment}/backend-api/backend-api.env`,
-                destination: `s3://${environment}-config/env/backend-api/backend-api.env`,
-                line: 12 + index,
-              },
-            ]
-          : [],
-      tomls:
-        name === 'billing'
-          ? [
-              {
-                name: 'billing.toml',
-                source: `s3://main-config-bucket/${environment}/billing.toml`,
-                destination: `s3://${environment}-config/toml/billing.toml`,
-                line: 20 + index,
-              },
-            ]
-          : [],
-      line: 10 + index,
-    }
-  })
-  return {
-    file: `services/${name}.yaml`,
-    name,
-    versions: { pattern: '^\\d+\\.\\d+\\.\\d+$', sort: 'semver', limit: 20 },
-    environments: perEnvironment,
-    line: 2,
-    source: serviceYaml(name),
-  }
-}
-
-function serviceYaml(name: string): string {
-  return [
+  const yaml = [
     'apiVersion: yumdrake/v1',
     'kind: Service',
     `name: ${name}`,
@@ -186,8 +146,58 @@ function serviceYaml(name: string): string {
     "  pattern: '^\\d+\\.\\d+\\.\\d+$'",
     '  sort: semver',
     '  limit: 20',
-    '',
-  ].join('\n')
+    'environments:',
+  ]
+  environments.forEach((environment) => {
+    const ecs = `${name}-${environment}`
+    const ecr = `${environment.startsWith('prod') ? '333333333333' : '111111111111'}.dkr.ecr.eu-central-1.amazonaws.com/${name}`
+    const envFiles =
+      name === 'backend-api'
+        ? [
+            {
+              name: 'backend-api.env',
+              source: `example-org/env-config-repo/${environment}/backend-api/backend-api.env`,
+              destination: `s3://${environment}-config/env/backend-api/backend-api.env`,
+              line: 0,
+            },
+          ]
+        : []
+    const tomls =
+      name === 'billing'
+        ? [
+            {
+              name: 'billing.toml',
+              source: `s3://main-config-bucket/${environment}/billing.toml`,
+              destination: `s3://${environment}-config/toml/billing.toml`,
+              line: 0,
+            },
+          ]
+        : []
+    yaml.push(`  ${environment}:`)
+    const line = yaml.length + 1 // the first field, one line below the key
+    yaml.push(`    ecs_service: ${ecs}`, `    ecr_repository: ${ecr}`)
+    for (const [field, files] of [
+      ['env_files', envFiles],
+      ['tomls', tomls],
+    ] as const) {
+      if (files.length === 0) continue
+      yaml.push(`    ${field}:`)
+      for (const file of files) {
+        yaml.push(`      - name: ${file.name}`, `        source: ${file.source}`, `        destination: ${file.destination}`)
+        file.line = yaml.length - 2
+      }
+    }
+    perEnvironment[environment] = { ecs_service: ecs, ecr_repository: ecr, env_files: envFiles, tomls, line }
+  })
+  yaml.push('')
+  return {
+    file: `services/${name}.yaml`,
+    name,
+    versions: { pattern: '^\\d+\\.\\d+\\.\\d+$', sort: 'semver', limit: 20 },
+    environments: perEnvironment,
+    line: 2,
+    source: yaml.join('\n'),
+  }
 }
 
 export const servicesFixture: Service[] = inventoryFixture.services.map((summary) =>

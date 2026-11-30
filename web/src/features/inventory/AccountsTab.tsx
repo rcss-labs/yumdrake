@@ -1,35 +1,19 @@
 import type { AccountSummary, EnvironmentSummary, Inventory } from '../../api/types'
 import { Card, CodeBlock, DataTable, Tag } from '../../ui'
 import type { DataColumn } from '../../ui'
+import { AccountGroup, SEPARATOR } from './AccountGroup'
 
 // One table holds every account: a group row per account, then its environments.
 type Row =
   | { kind: 'group'; account: AccountSummary }
   | { kind: 'environment'; environment: EnvironmentSummary; services: string[] }
 
-const SEPARATOR = ' · '
-
-function groupText(account: AccountSummary) {
-  const count = account.environments.length
-  return (
-    <span className="inv-group">
-      <span className="mono inv-strong">{account.aws_account}</span>
-      {SEPARATOR}
-      {account.name ?? <span className="inv-muted">Not connected</span>}
-      {SEPARATOR}
-      <span className="inv-muted">
-        {count} {count === 1 ? 'environment' : 'environments'}
-      </span>
-    </span>
-  )
-}
-
 const columns: DataColumn<Row>[] = [
   {
     key: 'environment',
     header: 'Environment',
     render: (row) =>
-      row.kind === 'group' ? groupText(row.account) : <span className="mono inv-strong">{row.environment.name}</span>,
+      row.kind === 'group' ? <AccountGroup account={row.account} /> : <span className="mono inv-strong">{row.environment.name}</span>,
   },
   { key: 'label', header: 'Label', render: (row) => row.kind === 'environment' && <Tag>{row.environment.label}</Tag> },
   {
