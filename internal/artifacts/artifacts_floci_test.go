@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 
@@ -152,5 +153,35 @@ func TestPreviousCopiesUseSeparateKeys(t *testing.T) {
 	}
 	if _, err := store.Get(ctx, "other/9/web/values/a", curSum); err == nil {
 		t.Error("Get accepted a key outside manifests/")
+	}
+}
+
+func TestPutFileGetFileRoundTripBeyondTheByteSliceLimit(t *testing.T) {
+	ctx := context.Background()
+	store, acct, bucket, _ := newStore(t, "")
+	data := bytes.Repeat([]byte("site bytes "), (artifacts.MaxObjectBytes+1024)/11+1)
+	src := t.TempDir() + "/previous.tgz"
+	if err := os.WriteFile(src, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	key, digest, size, err := store.PutFile(ctx, 42, "web", "publish", "publish.tgz", true, src)
+	if err != nil {
+		t.Fatalf("PutFile: %v", err)
+	}
+	if want := "manifests/42/web/previous/publish/publish.tgz"; key != want || size != int64(len(data)) || digest != sum(data) {
+		t.Errorf("key %q size %d digest %q", key, size, digest)
+	}
+	if got, ok := acct.Object(bucket, key); !ok || !bytes.Equal(got, data) {
+		t.Error("the stored object is not the file")
+	}
+	dest := t.TempDir() + "/back.tgz"
+	if err := store.GetFile(ctx, key, digest, dest); err != nil {
+		t.Fatalf("GetFile: %v", err)
+	}
+	if back, _ := os.ReadFile(dest); !bytes.Equal(back, data) { //nolint:gosec // a path of this test
+		t.Error("the file came back different")
+	}
+	if err := store.GetFile(ctx, key, sum([]byte("other")), dest+"2"); !errors.Is(err, artifacts.ErrCorrupt) {
+		t.Errorf("a wrong checksum gave %v, want ErrCorrupt", err)
 	}
 }
