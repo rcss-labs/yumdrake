@@ -38,7 +38,8 @@ func TestForJobCachesForSixtySecondsAndWorksWithoutValkey(t *testing.T) {
 	prefix := fmt.Sprintf("versions-test-%d:", time.Now().UnixNano())
 	const env = "prod-01"
 	build := func(rule spec.VersionRule) (spec.Job, spec.Inventory) {
-		return spec.Job{ID: "j", Groups: []spec.Group{{ID: "g", Services: []string{"alpha"}}}},
+		return spec.Job{ID: "j", Groups: []spec.Group{{ID: "g", Services: []string{"alpha"}}},
+				Steps: []spec.Step{{Name: "deploy", Use: "ecs-deploy", Group: "g"}}},
 			spec.Inventory{Environments: []spec.Environment{{Name: env}},
 				Services: map[string]spec.Service{"alpha": serviceIn("alpha", env, "111111111111", rule)}}
 	}

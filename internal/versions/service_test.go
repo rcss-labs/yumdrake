@@ -119,7 +119,7 @@ func TestForJobIsolatesOneServicesFailure(t *testing.T) {
 	job := spec.Job{ID: "deploy", Groups: []spec.Group{
 		{ID: "apps", Services: []string{"alpha", "beta", "broken", "offsite", "elsewhere"}},
 		{ID: "empty"},
-	}}
+	}, Steps: []spec.Step{{Name: "deploy", Use: "ecs-deploy", Group: "apps"}}}
 	// The AWS message holds request detail that must never reach the result.
 	denied := &smithy.GenericAPIError{Code: "AccessDeniedException", Message: "role arn:aws:iam::111111111111:role/secret-detail is not allowed"}
 	client := &fleetECR{
@@ -177,6 +177,41 @@ func TestForJobIsolatesOneServicesFailure(t *testing.T) {
 	}
 }
 
+func TestForJobDoesNotListImagesForAVersionlessGroup(t *testing.T) {
+	const env = "prod-01"
+	inv := spec.Inventory{
+		Environments: []spec.Environment{{Name: env}},
+		Services: map[string]spec.Service{
+			"alpha": serviceIn("alpha", env, "111111111111", semverRule),
+			"beta":  serviceIn("beta", env, "999999999999", semverRule), // its account is not connected
+			"elsewhere": {Name: "elsewhere", Versions: semverRule, Environments: map[string]spec.ServiceEnv{
+				"dev-01": {ECRRepository: fmt.Sprintf(repoPrefix, "111111111111") + "elsewhere"},
+			}},
+		},
+	}
+	job := spec.Job{ID: "operate", Groups: []spec.Group{{ID: "ops", Services: []string{"alpha", "beta", "elsewhere"}}},
+		Steps: []spec.Step{{Name: "restart", Use: "ecs-restart", Group: "ops"}}}
+	client := &fleetECR{images: map[string][]ecrtypes.ImageDetail{"alpha": fleetImages("1.0.0")}}
+	disc := &fleetDiscovery{notConnected: map[string]bool{"999999999999": true}}
+
+	got, err := newFleetService(client, disc).ForJob(context.Background(), job, inv, env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ops := got.Groups["ops"]
+	for _, name := range []string{"alpha", "beta"} {
+		if versions, listed := ops.Services[name]; !listed || len(versions) != 0 {
+			t.Errorf("%s = %v (listed %v), want it listed with no versions", name, versions, listed)
+		}
+	}
+	if reason := ops.Unavailable["elsewhere"]; reason != "not in this environment" || len(ops.Unavailable) != 1 {
+		t.Errorf("Unavailable = %v, want only elsewhere as not in this environment", ops.Unavailable)
+	}
+	if client.calls.Load() != 0 {
+		t.Errorf("ECR was called %d times for a group that deploys no version", client.calls.Load())
+	}
+}
+
 func TestForJobListsAtMostEightRepositoriesAtATime(t *testing.T) {
 	const env = "prod-01"
 	inv := spec.Inventory{Environments: []spec.Environment{{Name: env}}, Services: map[string]spec.Service{}}
@@ -188,7 +223,8 @@ func TestForJobListsAtMostEightRepositoriesAtATime(t *testing.T) {
 		inv.Services[name] = serviceIn(name, env, "111111111111", semverRule)
 		client.images[name] = fleetImages("1.0.0")
 	}
-	job := spec.Job{ID: "wide", Groups: []spec.Group{{ID: "all", Services: names}}}
+	job := spec.Job{ID: "wide", Groups: []spec.Group{{ID: "all", Services: names}},
+		Steps: []spec.Step{{Name: "deploy", Use: "ecs-deploy", Group: "all"}}}
 
 	done := make(chan error, 1)
 	go func() {

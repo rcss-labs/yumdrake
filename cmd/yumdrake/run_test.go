@@ -704,3 +704,10 @@ func TestRunDeclinedJSONPrintsOneDocument(t *testing.T) {
 		t.Errorf("exit %d started %v out %+v", code, f.started(), out)
 	}
 }
+
+func TestDescribeChangeOfAVersionlessServiceHasNoArrow(t *testing.T) {
+	got := describeChange(manifestService{Name: "billing", PreviousVersion: "1.3.9"})
+	if strings.Contains(got, "->") || got != "no version change" {
+		t.Errorf("describeChange = %q, want a sentence with no arrow", got)
+	}
+}

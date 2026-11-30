@@ -310,6 +310,36 @@ type jobDetail struct {
 	ProblemsCommit string        `json:"problems_commit"`
 }
 
+// jobDefinitionView is the stored job as the web app and the CLI read it: lists
+// are never null, and each group says whether a run must name a version for it
+// (spec.Job.GroupNeedsVersion), so no client keeps its own list of actions.
+func jobDefinitionView(raw json.RawMessage) (json.RawMessage, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return raw, nil
+	}
+	var job spec.Job
+	if err := json.Unmarshal(raw, &job); err != nil {
+		return nil, fmt.Errorf("decode stored document: %w", err)
+	}
+	withEmptyLists(reflect.ValueOf(&job))
+	type groupView struct {
+		spec.Group
+		NeedsVersion bool `json:"needs_version"`
+	}
+	groups := make([]groupView, len(job.Groups))
+	for i, group := range job.Groups {
+		groups[i] = groupView{Group: group, NeedsVersion: job.GroupNeedsVersion(group.ID)}
+	}
+	out, err := json.Marshal(struct {
+		spec.Job
+		Groups []groupView `json:"groups"` // shadows the embedded job's groups
+	}{Job: job, Groups: groups})
+	if err != nil {
+		return nil, fmt.Errorf("encode stored document: %w", err)
+	}
+	return out, nil
+}
+
 func summarize(job store.JobSource, folderNames map[int64]string) (jobSummary, spec.Problems, error) {
 	var problems spec.Problems
 	if job.Problems != nil {
@@ -378,7 +408,7 @@ func (s *server) detail(ctx context.Context, id int64) (jobDetail, error) {
 	if problems == nil {
 		problems = spec.Problems{}
 	}
-	definition, err := emptyLists[spec.Job](job.LastGood)
+	definition, err := jobDefinitionView(job.LastGood)
 	if err != nil {
 		return jobDetail{}, fmt.Errorf("job source %d: %w", id, err)
 	}

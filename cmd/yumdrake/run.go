@@ -298,6 +298,9 @@ func describeChange(svc manifestService) string {
 	if svc.Version == "" && svc.TargetTaskDefinition != "" {
 		return fmt.Sprintf("task definition %s -> %s", orDash(svc.PreviousTaskDefinition), svc.TargetTaskDefinition)
 	}
+	if svc.Version == "" { // a service of a group that deploys no version
+		return "no version change"
+	}
 	previous := svc.PreviousVersion
 	if previous == "" {
 		previous = "unknown"

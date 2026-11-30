@@ -16,6 +16,8 @@ type selectionGroup struct {
 	Services map[string]string `json:"services"`
 }
 
+const takesNoVersion = "group %q takes no version: none of its steps deploys a version"
+
 // buildSelection turns --set and --only into the server's selection, checking
 // every name against the job's definition so that nothing is created for a
 // typo. Every problem found is reported at once, with the valid names.
@@ -25,6 +27,8 @@ type selectionGroup struct {
 //   - --only NAME,... narrows the selection to the named groups or services.
 //   - A selected group with no version for some service is an error, unless
 //     useLatest is set: then latest(group) gives its newest common version.
+//   - A group that takes no version (job.GroupNeedsVersion is false) is selected
+//     without --set; --set for it is an error and --latest skips it.
 func buildSelection(job spec.Job, sets, only []string, useLatest bool, latest func(group string) (string, error)) (map[string]selectionGroup, error) {
 	var problems []string
 	problem := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
@@ -56,6 +60,10 @@ func buildSelection(job spec.Job, sets, only []string, useLatest bool, latest fu
 		}
 		groupID, serviceName, isService := strings.Cut(key, ".")
 		if group, whole := job.Group(key); whole {
+			if !job.GroupNeedsVersion(group.ID) {
+				problem(takesNoVersion, group.ID)
+				continue
+			}
 			groupVersion[group.ID] = version
 			continue
 		}
@@ -66,6 +74,10 @@ func buildSelection(job spec.Job, sets, only []string, useLatest bool, latest fu
 		}
 		if !isService || !slices.Contains(group.Services, serviceName) {
 			problem("service %q is not in group %q. Services of %s: %s", serviceName, groupID, groupID, listNames(group.Services))
+			continue
+		}
+		if !job.GroupNeedsVersion(groupID) {
+			problem(takesNoVersion, groupID)
 			continue
 		}
 		if serviceVersion[groupID] == nil {
@@ -101,6 +113,13 @@ func buildSelection(job spec.Job, sets, only []string, useLatest bool, latest fu
 			continue
 		}
 		choice := selectionGroup{Version: groupVersion[group.ID], Services: map[string]string{}}
+		if !job.GroupNeedsVersion(group.ID) { // nothing in it deploys a version: no --set, and --latest skips it
+			for _, service := range chosen {
+				choice.Services[service] = ""
+			}
+			selection[group.ID] = choice
+			continue
+		}
 		var missing []string
 		for _, service := range chosen {
 			override := serviceVersion[group.ID][service]

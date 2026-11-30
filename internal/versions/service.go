@@ -104,12 +104,14 @@ func (s *Service) ForJob(ctx context.Context, job spec.Job, inv spec.Inventory, 
 	// number at a time.
 	type slot struct {
 		group, service string
-		result         listing
+		// versionless: no step of the group deploys a version, so ECR is not asked.
+		versionless bool
+		result      listing
 	}
 	var slots []*slot
 	for _, group := range job.Groups {
 		for _, name := range group.Services {
-			slots = append(slots, &slot{group: group.ID, service: name})
+			slots = append(slots, &slot{group: group.ID, service: name, versionless: !job.GroupNeedsVersion(group.ID)})
 		}
 	}
 	limit := make(chan struct{}, maxConcurrentLists)
@@ -120,6 +122,10 @@ func (s *Service) ForJob(ctx context.Context, job spec.Job, inv spec.Inventory, 
 			defer wg.Done()
 			limit <- struct{}{}
 			defer func() { <-limit }()
+			if sl.versionless {
+				sl.result = listVersionless(inv, sl.service, envName)
+				return
+			}
 			sl.result = s.listService(ctx, inv, sl.service, envName)
 		}()
 	}
@@ -144,6 +150,15 @@ func (s *Service) ForJob(ctx context.Context, job spec.Job, inv spec.Inventory, 
 		out.Groups[id] = g
 	}
 	return out, nil
+}
+
+// listVersionless lists a service of a group that deploys no version: it is
+// there when the environment has it, with no versions to pick.
+func listVersionless(inv spec.Inventory, name, envName string) listing {
+	if _, ok := inv.Services[name].Environments[envName]; !ok {
+		return listing{reason: reasonNotInEnvironment}
+	}
+	return listing{versions: []Version{}}
 }
 
 func (s *Service) listService(ctx context.Context, inv spec.Inventory, name, envName string) listing {
