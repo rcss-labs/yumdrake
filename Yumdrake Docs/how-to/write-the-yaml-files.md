@@ -340,7 +340,7 @@ folder: Shop
 
 | Line | Meaning |
 | --- | --- |
-| `job:` | The job's id. It is a name, and it is what you type in the command line: `yumdrake run deploy-worker`. |
+| `job:` | The job's id. It is a name with at least one letter, so `7` is refused and `deploy-7` is fine. It is what you type in the command line: `yumdrake run deploy-worker`. |
 | `title:` | The text people see in the web application. Write it for a person. |
 | `folder:` | The folder the job is shown in. A single name such as `Shop`, or a path such as `Shop/Payments`, up to 8 levels. |
 
@@ -992,7 +992,7 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 
 | Field | Required | Rules |
 | --- | --- | --- |
-| `job` | Yes | The job's id, a name. |
+| `job` | Yes | The job's id, a name with at least one letter. |
 | `title` | Yes | Text for people. Not empty. |
 | `folder` | Yes | One name, or up to 8 names separated by `/`. |
 | `environment.labels` | Yes | At least one label. |

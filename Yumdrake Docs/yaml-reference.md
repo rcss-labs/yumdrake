@@ -208,7 +208,7 @@ steps:
 
 | Field | Type | Required | Rules |
 | --- | --- | --- | --- |
-| `job` | string | Yes | The job id: a name. This is what `yumdrake run <job>` takes. |
+| `job` | string | Yes | The job id: a name of lower-case letters, digits and hyphens, starting with a letter or digit, at most 63 characters, with at least one letter (`7` is refused, `release-7` is fine) so it cannot be confused with a job's number. This is what `yumdrake run <job>` takes. |
 | `title` | string | Yes | Shown in the web application. Not empty. |
 | `folder` | string | Yes | The folder the job sits in. A single name (`Backend`) or a nested path (`Backend/Payments`): 1 to 8 names separated by `/`, each 1 to 64 characters, trimmed, without control characters. Names are matched ignoring case. Folders that do not exist are created the next time the job is read, and changing `folder` moves the job on the next read. Folders left empty stay, because permissions may point at them. A missing `folder` is a problem: `folder is required, for example folder: Backend`. |
 | `environment.labels` | list | Yes | At least one label, each once. Any valid label (see `environments[].label`). Only environments with one of these labels are offered. A label no environment uses yet matches nothing. |
