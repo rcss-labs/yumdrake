@@ -57,17 +57,37 @@ export function taskNotes(service: PlanService, steps: RunStep[]): string[] {
         : `Will stop; the count and auto scaling are saved on the service`,
     );
   }
+  const live = service.scaling;
+  if (shutdown && desired === 0 && !service.saved_state && live?.exists) {
+    if (live.min > 0 || !live.suspended)
+      notes.push(
+        "Auto scaling is still active and may start tasks again; the shutdown does not change it because nothing recorded its settings",
+      );
+  }
   if (resume) {
     const saved = service.saved_state;
-    if (saved)
+    if (shutdown && desired > 0)
+      notes.push("Will resume to the count the shutdown step records");
+    else if (saved && desired > 0)
+      notes.push(
+        `Running now with ${tasks(desired)}; will be set to ${tasks(saved.count)} recorded by run #${saved.run_id}`,
+      );
+    else if (saved)
       notes.push(
         `Will resume to ${tasks(saved.count)} (recorded by run #${saved.run_id})`,
       );
-    else if (shutdown)
-      notes.push("Will resume to the count the shutdown step records");
     else if (desired > 0)
       notes.push(`Keeps its ${tasks(desired)}; nothing is recorded to resume`);
     else notes.push("Will resume to the count named in the step");
+    if (
+      live?.exists &&
+      live.min === 0 &&
+      live.suspended &&
+      !saved?.scaling?.exists
+    )
+      notes.push(
+        "Auto scaling is paused and nothing recorded its settings; set it by hand",
+      );
   }
   return notes;
 }

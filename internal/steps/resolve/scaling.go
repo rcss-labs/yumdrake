@@ -137,12 +137,15 @@ func (s *serviceRun) checkResumeCount(saved *resumestate.Record, desired int32) 
 	switch {
 	case saved != nil:
 		s.add(&s.core, checkResumeCount, "passed", fmt.Sprintf("the service recorded %d tasks (run #%d)", saved.Count, saved.RunID))
+	case desired > 0 && s.t.shutdown:
+		s.add(&s.core, checkResumeCount, "passed", fmt.Sprintf("the service runs %d tasks and an ecs-shutdown step in this job records them before the resume", desired))
 	case desired > 0:
 		s.add(&s.core, checkResumeCount, "passed", fmt.Sprintf("the service already runs %d tasks and keeps that count", desired))
 	case s.t.resumeCount > 0:
 		s.add(&s.core, checkResumeCount, "passed", fmt.Sprintf("nothing is recorded, so the step's count of %d is used", s.t.resumeCount))
 	case s.t.shutdown:
-		s.add(&s.core, checkResumeCount, "passed", "an ecs-shutdown step in this job records the count before the resume")
+		// A shutdown of a service already at 0 with no tag records nothing.
+		s.add(&s.core, checkResumeCount, "failed", "nothing recorded how many tasks this service had, it is at 0 so an ecs-shutdown step in this job would record nothing, and the step has no count")
 	default:
 		s.add(&s.core, checkResumeCount, "failed", "nothing recorded how many tasks this service had, and the step has no count")
 	}

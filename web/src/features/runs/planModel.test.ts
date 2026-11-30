@@ -86,14 +86,70 @@ describe("taskNotes", () => {
     ]);
   });
 
-  it("knows a resume after a shutdown of the same group reads the count the shutdown records", () => {
-    const stopped = { ...service, desired_count: 0, running_count: 0 };
+  it("knows a resume after a shutdown of the same group reads the count the shutdown records, when the service runs", () => {
     expect(
-      taskNotes(stopped, [step("ecs-shutdown"), step("ecs-resume")]),
+      taskNotes(service, [step("ecs-shutdown"), step("ecs-resume")]),
     ).toContain("Will resume to the count the shutdown step records");
+  });
+
+  it("does not promise a count when the service is already stopped and nothing is recorded", () => {
+    const stopped = { ...service, desired_count: 0, running_count: 0 };
+    const notes = taskNotes(stopped, [
+      step("ecs-shutdown"),
+      step("ecs-resume"),
+    ]);
+    expect(notes).toContain("Already stopped; nothing to record");
+    expect(notes).not.toContain(
+      "Will resume to the count the shutdown step records",
+    );
+  });
+
+  it("says plainly that a recorded count wins over a service that already runs", () => {
+    const running = {
+      ...service,
+      desired_count: 5,
+      running_count: 5,
+      saved_state: { count: 3, run_id: 1042 },
+    };
+    expect(taskNotes(running, [step("ecs-resume")])).toContain(
+      "Running now with 5 tasks; will be set to 3 tasks recorded by run #1042",
+    );
+  });
+
+  it("warns that active auto scaling is left alone by a shutdown of a stopped service with nothing recorded", () => {
+    const stopped = { ...service, desired_count: 0, running_count: 0 };
+    expect(taskNotes(stopped, [step("ecs-shutdown")])).toContain(
+      "Auto scaling is still active and may start tasks again; the shutdown does not change it because nothing recorded its settings",
+    );
+    const lowered = {
+      ...stopped,
+      scaling: { exists: true, min: 0, max: 10, suspended: true },
+    };
+    expect(taskNotes(lowered, [step("ecs-shutdown")]).join("\n")).not.toContain(
+      "still active",
+    );
+  });
+
+  it("warns when a resume finds auto scaling paused and nothing recorded its settings", () => {
+    const paused = {
+      ...service,
+      desired_count: 0,
+      running_count: 0,
+      saved_state: { count: 3, run_id: 1042 },
+      scaling: { exists: true, min: 0, max: 10, suspended: true },
+    };
+    const warning =
+      "Auto scaling is paused and nothing recorded its settings; set it by hand";
+    expect(taskNotes(paused, [step("ecs-resume")])).toContain(warning);
     expect(
-      taskNotes(stopped, [step("ecs-shutdown"), step("ecs-resume")]),
-    ).toContain("Already stopped; nothing to record");
+      taskNotes(
+        {
+          ...paused,
+          saved_state: { ...paused.saved_state, scaling: paused.scaling },
+        },
+        [step("ecs-resume")],
+      ),
+    ).not.toContain(warning);
   });
 
   it("ignores steps of other groups", () => {
