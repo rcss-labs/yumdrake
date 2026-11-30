@@ -379,13 +379,15 @@ A **group** is a set of services that are deployed together and normally get the
 | `label:` | Optional. The text people see for the group in the web application. |
 | `services:` | The services in the group. Each must exist in the inventory, and a service may be in only one group of a job. |
 
-When someone starts a run, they choose one version per group. From the command line that looks like this:
+When someone starts a run, they choose one version per group, as long as a step of the group deploys a version. From the command line that looks like this:
 
 ```sh
 yumdrake run deploy-shop --env dev-01 --set backends=2.31.0 --set workers=1.4.2
 ```
 
 > **Why groups?** Services that are released together would otherwise need the same version typed many times. One group means one choice. Groups also let a person run part of a job, for example only `backends`, and let steps be written once for many services.
+
+A group whose steps only restart, check, stop or start services does not deploy a version, so it asks for none. The web application shows no version picker for it, and `yumdrake run` needs no `--set` for it. Giving it a version is an error. A group that also has a `copy-config` or `ecs-deploy` step asks for a version as before.
 
 How to choose your groups:
 
@@ -414,6 +416,10 @@ steps:
 | `use:` | The action the step performs, such as `copy-config` or `ecs-deploy`. See [The actions a step can use](#the-actions-a-step-can-use). |
 | `group:` | The group whose services the step works on. |
 | `needs:` | Optional. The steps that must succeed first. |
+| `max_parallel:` | Optional. How many services the step works on at once. See [Optional: max_parallel](#optional-max_parallel). |
+| `timeout:` | Optional. How long the step waits for one service. Not allowed on `copy-config`. See [Optional: timeout](#optional-timeout). |
+| `stable_for:` | Optional. Only on `verify`. How long the service must stay healthy. See [Optional: stable_for](#optional-stable_for). |
+| `count:` | Optional. Only on `ecs-resume`. The number of tasks to start when nothing was recorded. See [Optional: count](#optional-count). |
 
 A step runs once for each service in its group. With three services in `backends`, the step `roll` does three separate pieces of work, one per service. Each piece is called a **leg**, and the run page shows every leg with its own state and log.
 
@@ -460,11 +466,107 @@ What happens for each service:
 2. It updates the ECS service to that revision. ECS starts new containers and stops the old ones.
 3. It waits and watches the rollout until ECS reports that it has finished or failed, or until the `timeout` passes (15 minutes when you do not set one).
 
-Use it in every job that deploys a version: this is the action that changes what is running. It is also the only action that accepts `timeout`.
+Use it in every job that deploys a version: this is the action that changes what is running.
+
+Only the containers that run the service's own image are changed. Yumdrake looks at the image of each container in the task definition. Every container whose image comes from the service's `ecr_repository` gets the new image, pinned by its digest. A container from another repository, such as a logging sidecar, is left as it is. If no container uses the service's repository, the step fails with `no container uses the service's repository`.
 
 Yumdrake remembers the task definition the service had before, so a later restore can put it back.
 
 > **Why are copying config and deploying separate steps?** Because the order matters and you control it. New containers read their config when they start, so the config must be in place before the rollout begins. Writing two steps and joining them with `needs` makes that order explicit, and when something fails, the run page shows which half failed.
+
+### Action: ecs-restart
+
+`ecs-restart` starts the containers of a service again without changing anything about them. For each service in the group it tells ECS to replace the running tasks with new ones from the same task definition, and waits until the new tasks are running.
+
+```yaml
+steps:
+  - name: restart
+    use: ecs-restart
+    group: backends
+    timeout: 10m
+```
+
+What happens for each service:
+
+1. Yumdrake reads the service. If its desired count is 0, nothing runs, so there is nothing to restart and the step succeeds at once.
+2. It tells ECS to start a new deployment of the service. The task definition stays the same, so the version stays the same.
+3. It waits and watches that deployment until ECS has replaced the old tasks and the new ones are running, or until the `timeout` passes (15 minutes when you do not set one).
+
+Use it when the containers must start again but the version must not change. The usual case is new config: containers read their config only when they start, so after a `copy-config` step they need a restart to see it. See [Change config without a new version](#change-config-without-a-new-version).
+
+Two things to know. `ecs-restart` changes no version, so a group with only this action asks for no version. And a restart is not a deployment: it cannot be undone with Restore, because there is nothing to put back.
+
+### Action: verify
+
+`verify` checks that a service is healthy and changes nothing. For each service in the group it reads the state of the service, again and again, until the service has been healthy for a while without a break.
+
+```yaml
+steps:
+  - name: check
+    use: verify
+    group: backends
+    stable_for: 1m
+    timeout: 10m
+```
+
+What happens for each service:
+
+1. Yumdrake reads the service from ECS. The service is healthy when it is active, its desired count is above 0, as many tasks run as it wants, its one deployment is complete, and no task has stopped since the step began. When the service has a load balancer, every target must also be healthy.
+2. If the service is healthy, the step starts a clock. If it stops being healthy, the clock starts again from zero.
+3. When the service has stayed healthy for `stable_for` (30 seconds when you do not set one), the step succeeds. If that has not happened by the `timeout` (15 minutes when you do not set one), the step fails and says what was wrong at the last look.
+
+Use it after a rollout, so that a deployment is only called a success when the service is really up. Use it on its own to find out whether an environment is in good shape.
+
+Two things to know. `verify` never changes anything, so it is safe to run at any time. And it fails at once on a service that is shut down (desired count 0), because a service with no tasks is not healthy; it does not wait for the timeout.
+
+### Action: ecs-shutdown
+
+`ecs-shutdown` stops a service without deleting it. For each service in the group it remembers how many tasks the service had, sets the desired count to 0, and waits until the tasks have stopped.
+
+```yaml
+steps:
+  - name: stop
+    use: ecs-shutdown
+    group: everything
+    timeout: 10m
+```
+
+What happens for each service:
+
+1. Yumdrake reads the service and, if the service has auto scaling, its scaling settings.
+2. It writes down what it found: the number of tasks and, with auto scaling, the minimum, the maximum and which scaling is suspended. It writes this as a tag named `yumdrake:resume` on the ECS service itself.
+3. If the service has auto scaling, it lowers the minimum to 0 and suspends the scaling, so that auto scaling does not start the tasks again.
+4. It sets the desired count to 0 and waits until no task is running, or until the `timeout` passes (15 minutes when you do not set one).
+
+Use it to switch an environment off, for example at night or while something is repaired. A service that is already at 0 with nothing written down succeeds and nothing is changed.
+
+> **Why is the count written on the service, and before anything changes?** The count has to survive until someone starts the service again, which may be days later and in a different run. A tag on the service stays with the service, so no other storage can get out of step with it. It is written first, so that if Yumdrake stops halfway, the count is never lost: running the step again finishes the job.
+
+Two things to know. A shut-down service is not brought back with Restore, because a shutdown is not a deployment. You start it again with a job that uses `ecs-resume`. And a group with only this action asks for no version.
+
+### Action: ecs-resume
+
+`ecs-resume` starts a service that `ecs-shutdown` stopped. For each service in the group it puts back what was written down, and waits until the service is running again.
+
+```yaml
+steps:
+  - name: start
+    use: ecs-resume
+    group: everything
+    count: 1
+    timeout: 10m
+```
+
+What happens for each service:
+
+1. Yumdrake reads the `yumdrake:resume` tag on the ECS service and works out how many tasks to start. It uses the recorded number. When nothing was recorded and the service is already running, it leaves the service as it is. When nothing was recorded and the service is stopped, it uses the step's `count`. When there is no `count` either, the step fails with `nothing recorded how many tasks this service had, and the step has no count`.
+2. If the service has auto scaling and its settings were recorded, it puts them back first: the minimum, the maximum and the suspended scaling.
+3. It sets the desired count and waits until the service is running that many tasks, or until the `timeout` passes (15 minutes when you do not set one).
+4. Only then does it remove the tag. A resume that fails can therefore be run again.
+
+Use it to start what a shutdown stopped. See [Start it again](#start-it-again).
+
+Two things to know. `count` is only a fallback for a service nothing was recorded for, such as one that was stopped by hand: it never overrides a recorded number. And a group with only this action asks for no version, because the service starts again with the version it already has.
 
 ### Putting steps in order: needs
 
@@ -534,9 +636,35 @@ How many legs of this step may run at the same time. Without it the step sets no
     timeout: 30m
 ```
 
-How long `ecs-deploy` waits for one service's rollout before it gives up. Without it the wait is 15 minutes. `timeout` is allowed only on `ecs-deploy` steps.
+How long the step waits for one service before it gives up. Without it the wait is 15 minutes. `timeout` is allowed on every action except `copy-config`, which does not wait for anything.
 
 > **Why change it?** A service with many tasks or a slow start-up can need more than 15 minutes to roll. Raise the timeout for that step, so that a slow but healthy rollout is not reported as a failure.
+
+### Optional: stable_for
+
+```yaml
+  - name: check
+    use: verify
+    group: backends
+    stable_for: 1m
+```
+
+How long a service must stay healthy, without a single break, before `verify` succeeds. From 1 second to 1 hour. Without it the time is 30 seconds. `stable_for` is allowed only on `verify` steps.
+
+> **Why wait at all?** A service can look healthy for a moment and then crash. Waiting a little catches the service that starts, serves for ten seconds and stops. A longer time is more certain and slower.
+
+### Optional: count
+
+```yaml
+  - name: start
+    use: ecs-resume
+    group: everything
+    count: 2
+```
+
+How many tasks `ecs-resume` starts for a service that nothing was recorded for. From 1 to 10000. `count` is allowed only on `ecs-resume` steps, and it is used only when the service is stopped and has no recorded number.
+
+> **Why a fallback?** A service stopped by hand, or stopped before Yumdrake wrote anything down, has no recorded number. Without a fallback the step would have to guess, and Yumdrake does not guess. With `count` you say what you want in that case.
 
 ### Optional block: approval
 
@@ -689,6 +817,104 @@ steps:
     needs: [roll-backends]
 ```
 
+### Deploy, then check it is healthy
+
+```yaml
+groups:
+  backends:
+    services: [api]
+
+steps:
+  - name: config
+    use: copy-config
+    group: backends
+  - name: roll
+    use: ecs-deploy
+    group: backends
+    needs:
+      - step: config
+        scope: service
+  - name: check
+    use: verify
+    group: backends
+    stable_for: 30s
+    needs:
+      - step: roll
+        scope: service
+```
+
+The run succeeds only when the service is still healthy 30 seconds after the rollout. The check starts for each service as soon as that service has rolled.
+
+### Change config without a new version
+
+```yaml
+groups:
+  backends:
+    services: [api, worker]
+
+steps:
+  - name: config
+    use: copy-config
+    group: backends
+  - name: restart
+    use: ecs-restart
+    group: backends
+    needs:
+      - step: config
+        scope: service
+```
+
+This job copies the config again and then restarts the containers so that they read it. It asks for a version, because `copy-config` needs one: the version whose config branch is copied. Pick the version that is running now.
+
+### Stop an environment
+
+```yaml
+groups:
+  everything:
+    label: Everything
+    services: [api, worker]
+
+steps:
+  - name: stop
+    use: ecs-shutdown
+    group: everything
+```
+
+This job asks for no version. Run it in an environment and every service of the group is stopped, with its task count written down.
+
+### Start it again
+
+```yaml
+groups:
+  everything:
+    label: Everything
+    services: [api, worker]
+
+steps:
+  - name: start
+    use: ecs-resume
+    group: everything
+    count: 1
+```
+
+Every service gets back the number of tasks that was written down when it was stopped. A service nothing was written down for gets 1.
+
+### Restart everything, one at a time
+
+```yaml
+groups:
+  everything:
+    services: [api, worker]
+
+steps:
+  - name: restart
+    use: ecs-restart
+    group: everything
+    max_parallel: 1
+```
+
+With `max_parallel: 1` the second service is restarted only after the first one is running again, so the environment is never down all at once.
+
 ## Check your files
 
 Check the files on your own computer before you push them. The `yumdrake` command line does this without connecting to anything:
@@ -726,7 +952,10 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `ecs_service ... is in account ... but environment ... is account ...` | The ARN belongs to another AWS account than the environment. Check which account the environment is listed under in `accounts.yaml`. |
 | `source_env_path "..." is invalid: expected <owner>/<repo>/<path>` | The path needs three parts: the owner, the repository and the path of the file. |
 | `folder is required, for example folder: Backend` | Add a `folder:` line to the job file. |
-| `timeout is only allowed on ecs-deploy steps` | Remove `timeout` from the `copy-config` step. |
+| `timeout is not allowed on copy-config steps, but step "x" uses "copy-config"` | Remove `timeout` from the `copy-config` step. The other actions accept it. |
+| `stable_for is only allowed on verify steps, but step "x" uses "y"` | Remove `stable_for`, or change the step to `use: verify`. |
+| `count is only allowed on ecs-resume steps, but step "x" uses "y"` | Remove `count`, or change the step to `use: ecs-resume`. |
+| `group "x" takes no version: none of its steps deploys a version` | You gave a version to a group that only restarts, checks, stops or starts services. Leave the version out. |
 | `needs scope "service" requires the same group` | A `scope: service` need joins two steps of different groups. Use the same group, or remove the scope. |
 | `steps form a dependency cycle` | Two steps need each other, directly or through others. Remove one of the `needs`. |
 
@@ -771,10 +1000,12 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `approval.expires` | No | A duration. Default `24h`. |
 | `notify.slack` | No | A channel name starting with `#`, in quotes. |
 | `steps[].name` | Yes | A name, unique in the job. |
-| `steps[].use` | Yes | An action: `copy-config` or `ecs-deploy`. |
+| `steps[].use` | Yes | An action: `copy-config`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown` or `ecs-resume`. |
 | `steps[].group` | Yes | A group id from `groups`. |
 | `steps[].needs` | No | Step names, or mappings with `step` and `scope` (`step` or `service`). |
 | `steps[].max_parallel` | No | At least 1. Left out: no limit. |
-| `steps[].timeout` | No | A duration. Only on `ecs-deploy` steps. Left out: 15 minutes. |
+| `steps[].timeout` | No | A duration. On every action except `copy-config`. Left out: 15 minutes. |
+| `steps[].stable_for` | No | A duration from 1 second to 1 hour. Only on `verify` steps. Left out: 30 seconds. |
+| `steps[].count` | No | A whole number from 1 to 10000. Only on `ecs-resume` steps. Used only when nothing was recorded for the service. |
 
 The [YAML reference](../yaml-reference.md), in the same documentation folder as this guide, lists every rule in full.

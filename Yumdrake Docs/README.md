@@ -33,6 +33,7 @@ Yumdrake is a YAML-driven deployment tool for Amazon ECS. This folder is the ful
 | [Freeze an environment](how-to/freeze-an-environment.md) | Stop deployments of all jobs, or of chosen jobs, to an environment for a while. |
 | [Deploy from the web](how-to/deploy-from-the-web.md) | Plan, review and start a run in the browser. |
 | [Deploy from the CLI or a pipeline](how-to/deploy-from-the-cli-or-a-pipeline.md) | Tokens, exit codes and `-o json`. |
+| [Stop and start services](how-to/stop-and-start-services.md) | Shut services down, start them again, restart them and check their health. |
 | [Handle a failed or unknown run](how-to/handle-a-failed-or-unknown-run.md) | Check again, reconcile, re-run, release locks. |
 | [Restore a previous version](how-to/restore-a-previous-version.md) | Put a run's services back as they were. |
 | [Read logs and the System health page](how-to/read-logs-and-system-health.md) | Where to look when something is wrong. |

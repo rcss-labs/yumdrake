@@ -22,7 +22,7 @@ The first build takes a few minutes. When it finishes, open <http://localhost:18
 | Deployer | `deployer@demo.yumdrake.test` | `demo-deployer-password` | Plan, run, cancel and restore in `dev` and `qa`, approve `prod`, read logs |
 | Viewer | `viewer@demo.yumdrake.test` | `demo-viewer-password` | Look only |
 
-The demo has three environments (`dev` and `qa` in one AWS account, `prod` in another), three services (`web`, `api`, `worker`) and three jobs. In the local AWS every service runs version 1.4.1. Images for 1.4.2 exist, and so does a 1.4.3 of `api` whose container exits at once, so you can watch both a deployment that succeeds and one that fails.
+The demo has three environments (`dev` and `qa` in one AWS account, `prod` in another), three services (`web`, `api`, `worker`) and six jobs: three deploy jobs ("Deploy the whole platform", "Deploy the API", which also checks the API is healthy afterwards, and "Deploy the web frontend") and three in the folder Operations ("Restart services", "Stop services" and "Start services"). In the local AWS every service runs version 1.4.1. Images for 1.4.2 exist, and so does a 1.4.3 of `api` whose container exits at once, so you can watch both a deployment that succeeds and one that fails.
 
 ### A first deployment
 
@@ -31,6 +31,10 @@ The demo has three environments (`dev` and `qa` in one AWS account, `prod` in an
 3. The run starts by itself. Read the plan on the run page: the version change of each service, the config changes (key names only) and the checks.
 
 To see a failure, use **Choose services** and set `api` to 1.4.3. The run ends **Failed** (the page says how many services were updated), "What failed" names the `api` and its exit code, and **Restore** puts the other services back.
+
+### Stop and start services
+
+Open "Stop services" in the folder Operations, choose `qa`, and tick only `worker`. There is no version picker, because stopping a service deploys no version. When the run has succeeded, the `worker` service runs no task. Run "Start services" for `worker` in `qa` to bring it back. See [Stop and start services](how-to/stop-and-start-services.md).
 
 ### The same thing from the command line
 

@@ -26,6 +26,10 @@ yumdrake restore 12 --service billing --yes --watch
 
 Without `--service`, every service run 12 changed is restored. Without `--yes` the command shows the plan and asks.
 
+## What Restore does not undo
+
+Restore puts versions and config files back. It does not undo `ecs-restart`, `verify`, `ecs-shutdown` or `ecs-resume`: they change no version, so a run made only of them has no **Restore** button. To undo a shutdown, run a job with `ecs-resume`. See [Stop and start services](stop-and-start-services.md).
+
 ## What is not restored
 
 The plan warns about each config file it leaves alone:

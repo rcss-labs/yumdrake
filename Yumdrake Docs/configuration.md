@@ -106,9 +106,9 @@ In `kms` mode the same data is encrypted by `YUMDRAKE_KMS_KEY_ID` using the defa
 | `YUMDRAKE_LEASE` | `30s` | No | How long a claimed leg belongs to a runner without a heartbeat. A leg is taken over at most 4 times; when its lease runs out a fifth time, the leg becomes `unknown`. |
 | `YUMDRAKE_HEARTBEAT` | `10s` | No | How often the runner renews its leases. Must be shorter than `YUMDRAKE_LEASE`. |
 | `YUMDRAKE_RUNNER_POLL` | `2s` | No | How often the runner looks for queued legs when no wake-up arrived. |
-| `YUMDRAKE_ROLLOUT_POLL` | `5s` | No | How often `ecs-deploy` checks a service's rollout. |
-| `YUMDRAKE_ROLLOUT_TIMEOUT` | `15m` | No | How long `ecs-deploy` waits before it reports the rollout unconfirmed. |
-| `YUMDRAKE_FAKE_STEPS` | `false` | No | `true` makes `copy-config` and `ecs-deploy` pretend. Only with `YUMDRAKE_ENV=dev`; the runner refuses to start otherwise. For development. |
+| `YUMDRAKE_ROLLOUT_POLL` | `5s` | No | How often the ECS steps check a service. |
+| `YUMDRAKE_ROLLOUT_TIMEOUT` | `15m` | No | How long an ECS step (every action except `copy-config`) waits before it gives up, when the step has no `timeout`. |
+| `YUMDRAKE_FAKE_STEPS` | `false` | No | `true` makes the step actions pretend. Only with `YUMDRAKE_ENV=dev`; the runner refuses to start otherwise. For development. |
 | `YUMDRAKE_FAKE_RESOLVE` | `false` | No | `true` also keeps the fake resolve and revalidate steps. Only with `YUMDRAKE_FAKE_STEPS=true`. For development. |
 
 ## Variables of the Compose files

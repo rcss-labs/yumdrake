@@ -197,6 +197,8 @@ The two `/api/v1/admin/tokens` routes answer `403` "Sign in with your browser to
 
 `POST /api/v1/jobs` takes `{"repo": "example-org/deploy-config", "branch": "main", "path": "jobs/deploy-backend.yaml"}`; `path` is required. A `folder_id` is refused (`400`): the job's folder comes from `folder:` in its file, is created by the first good sync, and follows the file afterwards (audit entries `folder.create` and `job.folder_change`, made by the system). `409` if that file is already registered. For a caller who is not an administrator, `400` if the branch is not protected on GitHub or does not exist, and `503` if GitHub cannot be reached to check; nothing is stored in those cases.
 
+In a job's `definition`, each group has `needs_version` (true when a step of the group uses `copy-config` or `ecs-deploy`), and each step has `name`, `use` (one of `copy-config`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`), `group`, `max_parallel`, `timeout`, `needs`, and, only when set, `stable_for` (`verify`) and `count` (`ecs-resume`). Durations are in nanoseconds.
+
 A job summary has `id`, `job_id`, `title`, `folder_id` (0 until the first good sync), `folder` (the path, such as `Backend/Payments`), `repo`, `branch`, `path`, `runnable`, `commit`, `synced_at`, `checked_at`, `problem_count`, `sync_error`, `sync_error_at`, `services`, `approval_labels` and `labels` (the environment labels the last good definition may run in; `[]` when there is none). The detail adds `definition` (the last good parsed job, or null), `source` (its YAML), `problems` and `problems_commit`.
 
 `GET /api/v1/jobs/{id}/versions?environment=dev-02` (the parameter is required) answers:
@@ -242,7 +244,7 @@ Errors: `400` for a missing or unknown environment, `409` when the job or the in
  "start": false}
 ```
 
-`selection` maps a group id to `{"version": ..., "services": {...}}`. `services` lists the selected services; each value is a version override, and `""` means the group's `version`. A service that is not listed is not deployed. With `"start": true` the run starts as soon as its plan is ready.
+`selection` maps a group id to `{"version": ..., "services": {...}}`. `services` lists the selected services; each value is a version override, and `""` means the group's `version`. A service that is not listed is not deployed. For a group that takes no version (`needs_version` is `false` in the job definition: none of its steps uses `copy-config` or `ecs-deploy`), leave `version` out and give every override as `""`; a version for such a group is a `422` with the problem `group "x" takes no version: none of its steps deploys a version`. With `"start": true` the run starts as soon as its plan is ready.
 
 Errors: `403` without `run` for that environment's label, environment and folder; `404` for an unknown job; `409` when the job has problems or was never read, no inventory is active, or an account is not connected; `422` with `error.problems` when the selection names an unknown group, service or environment, or one the job's labels do not allow.
 
@@ -301,6 +303,8 @@ Query parameters, all optional: `job` (a job source id), `environment`, `state` 
 ```
 
 A restore's plan also has `restore_of`, each service's `target_task_definition`, and `not_restored` on a config item it leaves alone. Env file values never appear.
+
+A service of a group that takes no version has `version: ""`. A service covered by an `ecs-shutdown` or `ecs-resume` step also has `desired_count` and `running_count` (what the plan read from ECS), `scaling` (`{"exists", "min", "max", "suspended"}`, the service's auto scaling) and, when an earlier shutdown left a record, `saved_state` (`{"count", "run_id", "scaling"}`: the task count recorded by that run and the auto scaling settings to put back). These fields are left out for every other service. Such a plan also has the checks `scaling readable` (auto scaling could be read), `saved state readable` and, for `ecs-resume`, `resume count known` (a count is recorded, the step has a `count`, the service already runs, or the same job shuts the service down first).
 
 ### GET /api/v1/runs/{id}/log
 

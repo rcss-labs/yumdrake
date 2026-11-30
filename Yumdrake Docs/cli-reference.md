@@ -151,10 +151,12 @@ The options that choose what a run deploys are the same for `plan` and `run`:
 | Option | Meaning |
 | --- | --- |
 | `--env ENV` | The environment. Required. |
-| `--set GROUP=VERSION` | Deploy the whole group at `VERSION`. Repeatable. |
+| `--set GROUP=VERSION` | Deploy the whole group at `VERSION`. Repeatable. Not allowed for a group that takes no version (the error is `group "x" takes no version: none of its steps deploys a version`). |
 | `--set GROUP.SERVICE=VERSION` | Give one service of the group its own version. |
 | `--only NAME[,NAME]...` | Narrow the selection to these groups or services. |
-| `--latest` | A group with no `--set` takes its newest common version. |
+| `--latest` | A group with no `--set` takes its newest common version. A group that takes no version is skipped. |
+
+A group needs a version when one of its steps uses `copy-config` or `ecs-deploy`. A group whose steps only use `ecs-restart`, `verify`, `ecs-shutdown` or `ecs-resume` is selected without `--set`, and its services show in the plan with no version change.
 
 Every name is checked against the job before anything is created, and all the problems are reported together with the valid names.
 

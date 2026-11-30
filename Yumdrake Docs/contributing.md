@@ -58,7 +58,7 @@ To work on the web application, run the orchestrator on 8080 and `npm --prefix w
 
 ### Fake steps
 
-`YUMDRAKE_ENV=dev YUMDRAKE_FAKE_STEPS=true bin/yumdrake-runner` makes `copy-config` and `ecs-deploy` pretend. Resolving and revalidating stay real, so a run still needs AWS access (Floci works), a GitHub connection and an artifact setting. The version you choose decides how a fake `ecs-deploy` ends: a version containing `fail` fails, `unknown` ends unknown, `slow` takes 30 seconds, anything else succeeds after about two seconds. An environment whose name contains `stale` fails revalidation.
+`YUMDRAKE_ENV=dev YUMDRAKE_FAKE_STEPS=true bin/yumdrake-runner` makes every step action pretend. Resolving and revalidating stay real, so a run still needs AWS access (Floci works), a GitHub connection and an artifact setting. The version you choose decides how a fake step ends (for a step that deploys no version, the service's name does): a version containing `fail` fails, `unknown` ends unknown, `slow` takes 30 seconds, anything else succeeds after about two seconds. An environment whose name contains `stale` fails revalidation.
 
 ## `make` targets
 

@@ -50,7 +50,13 @@ A run may be created with "start" set, in which case it starts as soon as its pl
 A job step uses an action. These are the actions available today:
 
 - **`copy-config`** writes the config files of each selected service to their S3 destinations. A file that already holds the planned content is left alone. After writing, the file is read back and its hash checked.
-- **`ecs-deploy`** registers a new revision of the service's task definition (the previous revision with the new image and tags that name the run) and updates the ECS service to it. It then polls the rollout until it is judged or the step's `timeout` (default: `YUMDRAKE_ROLLOUT_TIMEOUT`, 15 minutes) passes; that wait is not cut short by a cancel once the service has been updated.
+- **`ecs-deploy`** registers a new revision of the service's task definition (the previous revision with the new image and tags that name the run) and updates the ECS service to it. It then polls the rollout until it is judged or the step's `timeout` (default: `YUMDRAKE_ROLLOUT_TIMEOUT`, 15 minutes) passes; that wait is not cut short by a cancel once the service has been updated. Every container whose image comes from the service's `ecr_repository` gets the new image, pinned by digest; containers from other repositories are untouched.
+- **`ecs-restart`** forces a new deployment of the service's current task definition, so the containers start again with the same version (for example to read new config), and waits for that deployment to complete. A service with desired count 0 succeeds with nothing to do.
+- **`verify`** changes nothing. It waits until the service has stayed healthy for the step's `stable_for` (default 30 seconds) and fails at the step's `timeout`. See [the guide](how-to/write-the-yaml-files.md#action-verify) for what healthy means.
+- **`ecs-shutdown`** writes the service's task count (and its auto scaling settings) to the tag `yumdrake:resume` on the ECS service before it changes anything, lowers and suspends auto scaling when the service has it, sets the desired count to 0 and waits for the tasks to stop.
+- **`ecs-resume`** puts back what `ecs-shutdown` recorded: auto scaling first, then the count, waits until the service is steady, and then removes the tag. A service with no record keeps the count it has when it already runs, otherwise it gets the step's `count`; with neither, the step fails.
+
+A group whose steps are only `ecs-restart`, `verify`, `ecs-shutdown` and `ecs-resume` takes no version: nothing in it deploys one. A group that also has `copy-config` or `ecs-deploy` needs a version as before. Restore does not cover these four actions: a run made only of them has nothing to restore, and the inverse of a shutdown is a run of a job with `ecs-resume`.
 
 A step runs once per selected service of its group. Each of those is a **leg**. A step can `need` other steps: by default it waits for the whole other step, and with `scope: service` it waits only for the same service's leg of that step. `max_parallel` limits how many legs of one step run at once.
 
@@ -64,6 +70,7 @@ The plan (also called the manifest) pins what a run will do:
 
 - For each service: the image tag, the image **digest** at planning time, the ECS service, and the **previous** task definition and version.
 - For each config file: where it comes from, where it goes, its checksum and size, whether it changes, and for env files which **key names** are added, removed or changed. Values are never shown or stored in the plan. A name that looks like a value (a very long name, or a long mixed-case name with digits and no underscore) is counted, not shown.
+- For a service covered by an `ecs-shutdown` or `ecs-resume` step: how many tasks it has and runs now, its auto scaling settings, and the count recorded by an earlier shutdown.
 - The **checks** that were made: that the service exists, that the image exists, that each config source can be read, that each destination can be read, that Yumdrake can write, and that no [freeze](#freezes) applies (the check is named `Frozen`).
 
 The plan has an ID. When someone approves or starts it, they act on that exact plan: if the run is planned again in the meantime, the approval is refused with "The plan changed. Reload and review it again." Just before the steps run, the revalidate leg compares the real environment with the plan, and the run ends `invalidated` if it moved.

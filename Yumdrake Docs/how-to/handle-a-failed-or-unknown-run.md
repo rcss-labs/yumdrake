@@ -34,6 +34,14 @@ The run page shows each unknown leg with **what was intended** and **why it is u
 2. **Check again**, if you are not sure: the leg is queued once more, and a runner asks AWS what the world looks like now and settles the leg as `succeeded`, `failed` or, still in doubt, `unknown` again. From the CLI: `yumdrake runs check-again RUN --leg ID`.
 3. **Reconcile**: record what really happened, **Mark succeeded** or **Mark failed**. From the CLI: `yumdrake runs reconcile RUN --leg ID --outcome succeeded` (or `failed`). The text output of `yumdrake runs show RUN` does not print leg ids; get them with `yumdrake runs show RUN -o json | jq '.summary.failures[] | {leg_id, service, state}'`.
 
+For the actions that do not deploy a version, look at different things:
+
+- **`ecs-restart`:** in ECS, see whether the service has a new deployment and whether it completed. Check again can settle it.
+- **`ecs-shutdown`:** see the service's desired count and its `yumdrake:resume` tag. The tag is written before anything changes, so a service with the tag and a count above 0 was not yet stopped. To finish a half-done shutdown, run the shutdown job again for that service: it reuses the recorded count and does not record the lowered one. To undo it, run a resume job.
+- **`ecs-resume`:** see the desired count. The tag is removed only after the service is running again, so a service that still has the tag can be resumed again.
+
+`verify` changes nothing and never ends unknown: it either succeeds or fails.
+
 Reconciling never resumes the run. Services that depended on the unknown leg stay skipped. When no leg is unknown any more and all legs are settled, the run ends as `succeeded`, `partially_succeeded` or `failed`, and its locks are released. Then use **Re-run failed** for what was skipped.
 
 ### Release the locks without reconciling

@@ -28,7 +28,7 @@ Yumdrake has four parts:
 | Job | A saved recipe: which services, in which groups, which steps in which order, and which labels need approval. |
 | Folder | A way to group jobs, set by `folder:` in the job file; folders can be nested. Permissions can be limited to a folder and cover the folders inside it. |
 | Run | One execution of a job in one environment, with chosen versions. A run has a state, a plan and a log. |
-| Step | One kind of action in a job: `copy-config` writes config files, `ecs-deploy` rolls a service. |
+| Step | One kind of action in a job: `copy-config` writes config files, `ecs-deploy` rolls a service, `ecs-restart` starts its containers again, `verify` checks it is healthy, `ecs-shutdown` stops it and `ecs-resume` starts it again. |
 | Leg | One step for one service, or one of the two system steps (resolving the plan and revalidating it). Legs are what runners claim and run. |
 
 A job is defined in a YAML file. Its steps name a group of services, so a step such as `roll-backends` becomes one leg per selected service of the `backends` group. Steps can wait for other steps, either as a whole or service by service, and `max_parallel` limits how many legs of a step run at once.
@@ -49,7 +49,7 @@ See [Concepts](concepts.md) for the details.
 - It does **not start by itself**. There are no triggers, schedules or webhooks. A person or a pipeline starts every run, through the web application or the API.
 - It does **not deploy to several environments in one run**. A run targets one environment.
 - It does **not store application secrets**. Plans show the names of changed keys in env files, never their values.
-- It is **not a general workflow engine**. Jobs have two step kinds, `copy-config` and `ecs-deploy`.
+- It is **not a general workflow engine**. Jobs use a fixed set of step actions for ECS services: they write config, deploy, restart, verify, shut down and resume.
 
 ## Where to go next
 

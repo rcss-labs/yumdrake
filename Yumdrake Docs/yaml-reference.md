@@ -221,17 +221,34 @@ steps:
 | `notify.slack` | string | No | A channel name starting with `#`. See [Set up Slack notifications](how-to/set-up-slack-notifications.md). |
 | `steps` | list | Yes | At least one step. |
 | `steps[].name` | string | Yes | A name, unique in the job. |
-| `steps[].use` | string | Yes | `copy-config` or `ecs-deploy`. |
+| `steps[].use` | string | Yes | One of `copy-config`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown` and `ecs-resume`. |
 | `steps[].group` | string | Yes | A group id defined in `groups`. |
 | `steps[].max_parallel` | integer | No | At least 1. How many legs of this step run at once. Not set means no limit. |
-| `steps[].timeout` | duration | No | Only on `ecs-deploy` steps. Overrides the runner's rollout timeout for this step. |
+| `steps[].timeout` | duration | No | On every action except `copy-config`. Overrides the runner's rollout timeout for this step. |
+| `steps[].stable_for` | duration | No | Only on `verify` steps. How long the service must stay healthy without a break. From `1s` to `1h`. Default `30s`. |
+| `steps[].count` | integer | No | Only on `ecs-resume` steps. The number of tasks to start for a service nothing was recorded for. From 1 to 10000. |
 | `steps[].needs` | list | No | Each item is a step name, or a mapping with `step` and `scope`. |
 | `steps[].needs[].step` | string | Yes | A step of this job, not the step itself. No cycles are allowed. |
 | `steps[].needs[].scope` | string | No | `step` (default): wait for the whole other step. `service`: wait only for the same service's leg of that step; both steps must use the same group. |
 
 A bare name in `needs`, as in `needs: [config-backends]`, means `scope: step`.
 
-`timeout` is how long `ecs-deploy` waits for the rollout of one service. Without it the runner's `YUMDRAKE_ROLLOUT_TIMEOUT` (15 minutes) applies; see [Configuration](configuration.md#runner).
+`timeout` is how long the step waits for one service: for the rollout of `ecs-deploy` and `ecs-restart`, for the tasks to stop in `ecs-shutdown`, for the service to be steady in `ecs-resume`, and for the service to be healthy in `verify`. Without it the runner's `YUMDRAKE_ROLLOUT_TIMEOUT` (15 minutes) applies; see [Configuration](configuration.md#runner).
+
+What each action does:
+
+| Action | Does | Needs a version |
+| --- | --- | --- |
+| `copy-config` | Writes the service's config files to their S3 destinations. | Yes |
+| `ecs-deploy` | Registers a task definition revision with the new image and updates the service. Every container whose image comes from the service's `ecr_repository` gets the new image, pinned by digest; containers from other repositories are untouched. It fails with `no container uses the service's repository` when none matches. | Yes |
+| `ecs-restart` | Forces a new deployment of the service's current task definition and waits for it. A service with desired count 0 succeeds with nothing to do. | No |
+| `verify` | Changes nothing. Waits until the service has been healthy for `stable_for`: ACTIVE, desired count above 0, running count equal to desired count, one COMPLETED deployment, no task stopped since the step began, and healthy load balancer targets when the service has a load balancer. Fails at `timeout`, and at once on a service whose desired count is 0. | No |
+| `ecs-shutdown` | Records the task count (and the auto scaling minimum, maximum and suspensions) in the ECS service tag `yumdrake:resume` before changing anything, lowers and suspends auto scaling when the service has it, sets the desired count to 0 and waits for the tasks to stop. A service already at 0 with nothing recorded succeeds and nothing is changed. | No |
+| `ecs-resume` | Starts the recorded number of tasks. Without a record, a service that already runs is left as it is, a stopped one gets the step's `count`, and with no `count` the step fails with `nothing recorded how many tasks this service had, and the step has no count`. Puts auto scaling back first, then the count, waits until the service is steady, then removes the tag. | No |
+
+A group needs a version when any of its steps uses `copy-config` or `ecs-deploy`. A group whose steps use only the other actions takes no version: the web application shows no version picker for it, the command line needs no `--set`, and giving a version is the error `group "x" takes no version: none of its steps deploys a version`. A group with a `copy-config` step followed by `ecs-restart` needs a version, because `copy-config` reads the config branch of that version. In the API the job definition marks each group with `needs_version`.
+
+Runs of `ecs-restart`, `verify`, `ecs-shutdown` and `ecs-resume` cannot be restored. The inverse of a shutdown is a job with `ecs-resume`.
 
 ## Common mistakes
 
@@ -242,6 +259,9 @@ A bare name in `needs`, as in `needs: [config-backends]`, means `scope: step`.
 | `ecs_service ... is in account ... but environment ... is account ...` | The ARN belongs to another account than the environment. |
 | `source_env_path "..." is invalid: expected <owner>/<repo>/<path>` | The path needs the owner, the repository and a file path. |
 | `source_env_path "..." is invalid: the path must not contain ...` | Remove `.` or `..` segments, backslashes, percent signs and control characters from the path. |
-| `timeout is only allowed on ecs-deploy steps` | Remove `timeout` from a `copy-config` step. |
+| `timeout is not allowed on copy-config steps, but step "x" uses "copy-config"` | Remove `timeout` from the `copy-config` step. |
+| `stable_for is only allowed on verify steps, but step "x" uses "y"` | Remove `stable_for` or use `verify`. |
+| `count is only allowed on ecs-resume steps, but step "x" uses "y"` | Remove `count` or use `ecs-resume`. |
+| `group "x" takes no version: none of its steps deploys a version` | A version was given for a group that only restarts, checks, stops or starts services. |
 | `needs scope "service" requires the same group` | A service-scoped need links two steps of different groups. |
 | `steps form a dependency cycle` | Remove one of the `needs`. |
