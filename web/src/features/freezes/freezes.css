@@ -16,12 +16,15 @@
     grid-template-areas:
       'active panel'
       'ended panel';
+    /* Active sizes to its content; Ended takes whatever height the panel adds, so the cards never gap. */
+    grid-template-rows: auto 1fr;
   }
   .freezes-layout-managed .freezes-active {
     grid-area: active;
   }
   .freezes-layout-managed .freezes-ended {
     grid-area: ended;
+    align-self: start;
   }
   .freezes-layout-managed .freezes-panel {
     grid-area: panel;
