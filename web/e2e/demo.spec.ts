@@ -39,9 +39,59 @@ test('the deployer picks a version, runs it, reads the plan and it succeeds', as
   await expect(plan).toContainText('1.4.1')
   await expect(plan).toContainText('1.4.2')
   await expect(plan).toContainText('web.env')
-  await expect(plan.getByText('NEW_FLAG')).toBeVisible()
+  // Not toBeVisible: the demo starts the run at once, and the plan folds away when the run is running.
+  await expect(plan.getByText('NEW_FLAG')).toHaveCount(1)
 
   await expect(page.getByRole('heading', { name: /^Run #\d+/ }).getByText('Succeeded', { exact: true })).toBeVisible({ timeout: 240_000 })
+  expect(problems, 'the browser reported errors').toEqual([])
+})
+
+test('the deployer stops the worker in qa with no version picker, then starts it again', async ({ page }) => {
+  expect(baseURL, 'YUMDRAKE_DEMO_URL must be the address of the running demo').not.toBe('')
+  const problems: string[] = []
+  page.on('pageerror', (error) => problems.push(`page error: ${error.message}`))
+
+  await page.goto(`${baseURL}/sign-in`)
+  await page.getByLabel('Email').fill(email)
+  await page.getByLabel('Password').fill(password)
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page).not.toHaveURL(/sign-in/)
+
+  // Runs only the worker of "Stop services" or "Start services" in qa. Neither job deploys a version, so the Run tab has no picker.
+  async function runForWorker(jobTitle: string) {
+    await page.goto(`${baseURL}/jobs`)
+    await page.getByRole('table', { name: 'Jobs' }).getByRole('link', { name: jobTitle, exact: true }).click()
+    await page.getByRole('tab', { name: 'Run' }).click()
+    await expect(page.getByRole('heading', { name: 'Environment', level: 2 })).toBeVisible()
+    await page.getByLabel('Environment', { exact: true }).selectOption({ label: 'qa (preprod)' })
+    await expect(page.getByLabel('Everything version')).toHaveCount(0)
+    await page.getByRole('button', { name: 'Choose services' }).click()
+    await page.getByRole('checkbox', { name: 'web', exact: true }).uncheck()
+    await page.getByRole('checkbox', { name: 'api', exact: true }).uncheck()
+    await expect(page.getByRole('checkbox', { name: 'worker', exact: true })).toBeChecked()
+    await page.getByRole('button', { name: 'Run', exact: true }).click()
+    await expect(page).toHaveURL(/\/runs\/\d+$/)
+    await expect(page.getByRole('heading', { name: /^Run #\d+/ }).getByText('Succeeded', { exact: true })).toBeVisible({ timeout: 240_000 })
+  }
+
+  let stopped = false
+  let started = false
+  try {
+    await runForWorker('Stop services')
+    stopped = true
+    await runForWorker('Start services')
+    started = true
+  } finally {
+    if (stopped && !started) {
+      // A failed assertion must not leave the demo's worker stopped: start it through the API, as the signed-in deployer.
+      const jobs = await (await page.request.get(`${baseURL}/api/v1/jobs`)).json()
+      const job = jobs.jobs.find((item: { job_id: string }) => item.job_id === 'start-services')
+      await page.request.post(`${baseURL}/api/v1/jobs/${job.id}/runs`, {
+        headers: { Origin: baseURL },
+        data: { environment: 'qa', selection: { all: { services: { worker: '' } } }, start: true },
+      })
+    }
+  }
   expect(problems, 'the browser reported errors').toEqual([])
 })
 
