@@ -103,4 +103,11 @@ func TestApprovalsListSaysWhyAForeignAccountNeedsApprovalAndWhoMayApprove(t *tes
 	if got := item(bothApprover); got["can_approve"] != true {
 		t.Errorf("approver for both: can_approve = %v, want true (%v)", got["can_approve"], got["reason"])
 	}
+
+	// When the accounts the run changes cannot be worked out, nobody is shown as able to approve.
+	f.exec(`UPDATE runs SET job_snapshot = '"unreadable"'::jsonb WHERE id = $1`, id)
+	got = item(bothApprover)
+	if got["can_approve"] != false || got["reason"] != "could not work out which AWS accounts this run changes" {
+		t.Errorf("unreadable run: can_approve %v reason %q, want false and the could-not-work-out reason", got["can_approve"], got["reason"])
+	}
 }

@@ -150,9 +150,13 @@ func (s *server) listApprovals(w http.ResponseWriter, r *http.Request) {
 			s.internalError(w, r, err)
 			return
 		}
-		// A run whose pinned data cannot be read shows no foreign accounts here; deciding it is refused by the engine.
-		changes, changesJob, _ := engine.RunForeignChanges(r.Context(), s.Pool, run)
+		// A run whose pinned data cannot be read shows no foreign accounts and no approval: the engine
+		// refuses to decide it, so it is not offered as approvable either.
+		changes, changesJob, changesErr := engine.RunForeignChanges(r.Context(), s.Pool, run)
 		reason := approvalApproverReason(principal, run, changesJob, changes)
+		if reason == "" && changesErr != nil {
+			reason = "could not work out which AWS accounts this run changes"
+		}
 		items = append(items, approvalItemView{
 			RunID: run.ID, JobID: run.JobID, JobName: job.Title, JobSourceID: run.JobSourceID,
 			Environment: run.Environment, Label: run.Label,
