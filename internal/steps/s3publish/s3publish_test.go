@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 
@@ -72,6 +73,8 @@ type fixture struct {
 	// asked lists the accounts credentials were asked for.
 	asked    []string
 	partSize int64
+	// now is the runner's clock; the zero time means the real one.
+	now time.Time
 	// producer is the step of the job snapshot that wrote the folder: "run-code" (default) or "s3-action".
 	producer string
 }
@@ -182,6 +185,9 @@ func (f *fixture) run() queue.Outcome {
 		Workspace:    WorkspaceDeps{Client: acct{f.world, runIdentity}, Bucket: workspaceBkt, Prefix: "pre/", Limits: f.limit, PartSize: f.partSize},
 		Artifacts:    f.store,
 		TempDir:      f.tmp,
+	}
+	if !f.now.IsZero() {
+		d.Now = func() time.Time { return f.now }
 	}
 	return New(d).Execute(context.Background(), f.env, task)
 }
@@ -619,6 +625,23 @@ func TestTakeoverStillFollowsTheCheckpointedPlanWithAPinnedFolder(t *testing.T) 
 	delete(f.world.fail, " PutObject "+siteBucket+"/live/index.html")
 	f.env.Attempt = 2
 	f.want(f.run(), "succeeded")
+}
+
+func TestATakeoverKeepsTheDeadlineOfTheFirstAttempt(t *testing.T) {
+	f := newFixture(t)
+	f.now = time.Unix(1_700_000_000, 0)
+	f.folder(map[string]string{"a.js": "1", "index.html": "<html>"})
+	f.world.fail[" PutObject "+siteBucket+"/live/index.html"] = errDropped
+	f.want(f.run(), "unknown")
+	delete(f.world.fail, " PutObject "+siteBucket+"/live/index.html")
+	// The default timeout (30 minutes) has passed since the first attempt started.
+	f.now = f.now.Add(31 * time.Minute)
+	f.env.Attempt = 2
+	before := f.world.count(" PutObject ")
+	f.want(f.run(), "unknown")
+	if f.world.count(" PutObject ") != before {
+		t.Error("the takeover kept uploading after the first attempt's deadline")
+	}
 }
 
 func TestADroppedReplyIsUnknown(t *testing.T) {

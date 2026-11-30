@@ -97,6 +97,9 @@ type Deps struct {
 	Parallel int
 	// DefaultTimeout bounds a leg whose step has no timeout; default 30m.
 	DefaultTimeout time.Duration
+	// Now is the clock; nil means time.Now. The timeout counts from the first
+	// start of the step, which the checkpoint keeps.
+	Now func() time.Time
 }
 
 // Result is the leg's result. Stage 4's restore reads Archive.
@@ -159,6 +162,8 @@ type leg struct {
 	dest spec.S3Location
 	api  workspace.S3
 	ws   *workspace.Workspace
+	// started is when the step first started (kept in the checkpoint).
+	started time.Time
 	// at is the identity of the folder the producing step confirmed; it is read at that.
 	at   workspace.At
 	step string
@@ -247,10 +252,6 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 	if task.Step != nil && task.Step.Timeout > 0 {
 		timeout = task.Step.Timeout
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	l.ctx = ctx
-
 	ops, err := env.Ops(ctx)
 	if err != nil {
 		env.Log("error", "The leg's earlier operations could not be read.")
@@ -261,6 +262,36 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 			l.changed.Store(true)
 		}
 	}
+	// The timeout counts from the first start of the step, which the checkpoint
+	// keeps: a takeover does not get a fresh one.
+	var first checkpoint
+	resumed, err := env.Resume(&first)
+	if err != nil {
+		env.Log("error", "The checkpoint of an earlier attempt cannot be read.")
+		return l.fail("the checkpoint of an earlier attempt cannot be read", resolve.ErrorDetail("reading the checkpoint", err))
+	}
+	now := time.Now
+	if x.d.Now != nil {
+		now = x.d.Now
+	}
+	l.started = first.Started
+	if l.started.IsZero() {
+		l.started = now()
+		if !resumed {
+			if err := env.Checkpoint(ctx, checkpoint{Started: l.started}); err != nil {
+				env.Log("error", "Progress could not be saved.")
+				return l.fail("could not save progress", resolve.ErrorDetail("saving progress", err))
+			}
+		}
+	}
+	remaining := l.started.Add(timeout).Sub(now())
+	if remaining <= 0 {
+		env.Log("error", "The step's timeout has passed since it first started.")
+		return l.fail("the step's timeout of "+timeout.String()+" has passed since it first started", "")
+	}
+	ctx, cancel := context.WithTimeout(ctx, remaining)
+	defer cancel()
+	l.ctx = ctx
 	if !l.changed.Load() && env.CancelRequested(ctx) {
 		env.Log("warn", "Cancelled before anything was changed.")
 		return end("cancelled", "cancelled before anything was changed", "")
@@ -318,6 +349,8 @@ type checkpoint struct {
 	Unchanged int        `json:"unchanged"`
 	Deletes   int        `json:"deletes"`
 	Bytes     int64      `json:"bytes"`
+	// Started is when the step first started; its timeout counts from then.
+	Started time.Time `json:"started,omitempty"`
 }
 
 func (l *leg) publish(dir string) queue.Outcome {

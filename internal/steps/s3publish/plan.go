@@ -217,6 +217,7 @@ func (l *leg) derive(dir string, files []fileEntry) (*savedPlan, checkpoint, *qu
 		l.env.Log("error", "The plan could not be stored; nothing was changed.")
 		return refuse("could not save the plan of the publish; nothing was changed", resolve.ErrorDetail("storing the plan", err))
 	}
+	cp.Started = l.started
 	cp.Archive = ArchiveRef{Key: key, SHA256: sum, Bytes: size, Objects: len(archived), Added: len(added), PlanKey: planKey, PlanSHA256: planSum}
 	if err := l.env.Checkpoint(l.ctx, cp); err != nil {
 		return refuse("could not save the plan of the publish; nothing was changed", resolve.ErrorDetail("saving the checkpoint", err))
