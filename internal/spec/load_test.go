@@ -60,9 +60,10 @@ func TestLoadDirReportsReplacedEnvironmentsFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, _, problems := LoadDir(dir, nil)
+	const wantMessage = "environments.yaml was replaced by accounts.yaml: list each environment under its AWS account"
 	var replaced, missing bool
 	for _, problem := range problems {
-		if problem.File == old && strings.Contains(problem.Message, "replaced by accounts.yaml") {
+		if problem.File == old && problem.Line == 0 && problem.Message == wantMessage {
 			replaced = true
 		}
 		if problem.File == filepath.Join(dir, "accounts.yaml") && problem.Message == "file does not exist" {

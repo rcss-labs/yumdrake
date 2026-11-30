@@ -93,7 +93,7 @@ func LoadDir(inventoryDir string, jobFiles []string) (Inventory, []Job, Problems
 // ReplacedEnvironmentsProblem is the problem for a leftover environments.yaml,
 // which accounts.yaml replaced.
 func ReplacedEnvironmentsProblem(file string) Problem {
-	return Problem{File: file, Message: "environments.yaml was replaced by accounts.yaml: list environments under their AWS account (kind: Accounts)"}
+	return Problem{File: file, Message: "environments.yaml was replaced by accounts.yaml: list each environment under its AWS account"}
 }
 
 func fileExists(path string) bool {

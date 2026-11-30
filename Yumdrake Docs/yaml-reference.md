@@ -12,7 +12,7 @@ The examples on this page are the test fixtures in `internal/spec/testdata/valid
 
 ## Rules for every file
 
-- `apiVersion: yumdrake/v1` and `kind` must both be present, in any position in the file. `kind` is `Environments`, `Service` or `Job`.
+- `apiVersion: yumdrake/v1` and `kind` must both be present, in any position in the file. `kind` is `Accounts`, `Service` or `Job`.
 - A file is at most 1 MiB, holds exactly one YAML document, is nested at most 32 levels deep, and does not use YAML aliases.
 - Keys that are not listed here are errors, and so are duplicate keys. Misspelled fields are never ignored.
 - Service files must end in `.yaml`. A file under `services/` that is not a valid Service is a problem, not ignored: `yumdrake validate` exits 1 and sync rejects the commit. A `services/*.yml` file is reported as a problem for the same reason.
@@ -29,7 +29,7 @@ yumdrake validate <inventory-dir> [--job <file>]...
 
 `<inventory-dir>` holds `accounts.yaml` and `services/`. Each `--job` file is parsed and checked against the inventory. Job files are cross-checked only when the inventory itself is valid. Exit code `0` means valid, `1` means problems were found, `2` is a usage error. See the [CLI reference](cli-reference.md#yumdrake-validate).
 
-The JSON Schemas in `schemas/` (`environments.schema.json`, `service.schema.json`, `job.schema.json`) exist for editor completion only. The Go validator is the authority: a file the schema accepts can still fail `validate`. To get completion in an editor with the YAML language server, put a modeline at the top of a file:
+The JSON Schemas in `schemas/` (`accounts.schema.json`, `service.schema.json`, `job.schema.json`) exist for editor completion only. The Go validator is the authority: a file the schema accepts can still fail `validate`. To get completion in an editor with the YAML language server, put a modeline at the top of a file:
 
 ```yaml
 # yaml-language-server: $schema=<path or URL of service.schema.json>
@@ -39,7 +39,7 @@ kind: Service
 
 ## accounts.yaml
 
-AWS accounts own their environments. `accounts.yaml` no longer exists: Yumdrake reports a problem if it is still in the folder.
+AWS accounts own their environments. `environments.yaml` no longer exists: Yumdrake reports a problem if it is still in the folder.
 
 ```yaml
 apiVersion: yumdrake/v1
