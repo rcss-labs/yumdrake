@@ -1,5 +1,6 @@
 // Package runnerapp wires the runner's real step executors (resolve,
-// revalidate, copy-config and ecs-deploy). cmd/runner and the
+// revalidate, copy-config, ecs-deploy, ecs-restart, verify, ecs-shutdown and
+// ecs-resume). cmd/runner and the
 // end-to-end tests both call RegisterExecutors, so the tests cover the same
 // wiring production uses. Only the runner may import it: it builds deployment
 // credentials (internal/awsx/deploy), which the orchestrator must never reach.
@@ -25,6 +26,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/steps/copyconfig"
 	"github.com/rcss-labs/yumdrake/internal/steps/ecsdeploy"
+	"github.com/rcss-labs/yumdrake/internal/steps/ecsservice"
 	"github.com/rcss-labs/yumdrake/internal/steps/resolve"
 	"github.com/rcss-labs/yumdrake/internal/steps/revalidate"
 	"github.com/rcss-labs/yumdrake/internal/store"
@@ -37,7 +39,8 @@ type Registrar interface {
 
 // RegisterExecutors registers the real executors on r, replacing any fakes
 // registered earlier under those names: "resolve", "revalidate",
-// "copy-config" and "ecs-deploy". The artifact store is built once and shared
+// "copy-config", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown" and
+// "ecs-resume". The artifact store is built once and shared
 // by the steps that read or write config copies.
 func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner, pool *pgxpool.Pool, r Registrar) error {
 	id, err := newIdentity(ctx, log, cfg, pool)
@@ -62,6 +65,16 @@ func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner,
 		PollEvery:      cfg.RolloutPoll,
 		DefaultTimeout: cfg.RolloutTimeout,
 	}))
+	serviceDeps := ecsservice.Deps{
+		AWS:            id.credentials.For,
+		Options:        cfg.AWS,
+		PollEvery:      cfg.RolloutPoll,
+		DefaultTimeout: cfg.RolloutTimeout,
+	}
+	r.Register("ecs-restart", ecsservice.NewRestart(serviceDeps))
+	r.Register("verify", ecsservice.NewVerify(serviceDeps))
+	r.Register("ecs-shutdown", ecsservice.NewShutdown(serviceDeps))
+	r.Register("ecs-resume", ecsservice.NewResume(serviceDeps))
 	return nil
 }
 
