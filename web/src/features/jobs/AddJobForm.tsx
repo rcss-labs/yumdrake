@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { ApiError, errorMessage } from '../../api/client'
 import type { JobDetail } from '../../api/types'
-import { Button, Card, Field, Note, TextInput } from '../../ui'
+import { Button, Card, Field, Note, ProblemList, TextInput } from '../../ui'
 import { useRegisterJob } from './queries'
 
 type FieldName = 'repo' | 'branch' | 'path'
@@ -33,7 +33,6 @@ export function AddJobForm({ onAdded, onCancel }: AddJobFormProps) {
   }
 
   const error = register.error
-  const conflict = error?.status === 409
   const onField = error ? fieldOf(error) : undefined
   const message = error ? errorMessage(error) : undefined
   const fieldError = (name: FieldName) => (onField === name ? message : undefined)
@@ -60,7 +59,10 @@ export function AddJobForm({ onAdded, onCancel }: AddJobFormProps) {
           </Field>
         </div>
         {error && !onField && (
-          <Note tone="error">{conflict ? 'This file is already registered as a job' : message}</Note>
+          <Note tone="error">
+            {message}
+            {error.problems.length > 0 && <ProblemList problems={error.problems} />}
+          </Note>
         )}
         <div className="jobs-actions">
           <Button type="submit" variant="primary" disabled={repo.trim() === '' || path.trim() === ''} loading={register.isPending}>

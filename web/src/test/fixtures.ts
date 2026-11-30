@@ -395,7 +395,7 @@ export const jobsFixture: StoredJob[] = [
   {
     // Never read successfully: no definition, so it cannot be started; the reason is the sync error.
     id: 4,
-    job_id: '',
+    job_id: 'release-platform',
     title: '',
     folder_id: 3,
     folder: 'Releases',

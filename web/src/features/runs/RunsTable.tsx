@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom'
 import type { RunSummary } from '../../api/types'
 import { DataTable, legStatusLabels, ServiceStrip, StatusPill, Tag, Time, formatDuration } from '../../ui'
 import type { DataColumn } from '../../ui'
+import { jobAddress } from '../jobs/folderPaths'
 import './runs.css'
 
 const shownFailures = 2
@@ -72,7 +73,7 @@ export function RunsTable({ runs, showJob }: { runs: RunSummary[]; showJob: bool
     columns.push({
       key: 'job',
       header: 'Job',
-      render: (run) => <Link to={`/jobs/${run.job_source_id}`}>{run.job_name || run.job_id}</Link>,
+      render: (run) => <Link to={jobAddress(run.job_id)}>{run.job_name || run.job_id}</Link>,
     })
   }
   columns.push(

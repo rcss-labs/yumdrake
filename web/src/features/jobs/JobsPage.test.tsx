@@ -50,6 +50,26 @@ describe('JobsPage', () => {
     expect(groupRow('No folder yet')).toHaveTextContent('1 job')
   })
 
+  it('lists a job registered before jobs had ids with its problems, but not as a link', async () => {
+    const template = mockState().jobs[0]!
+    mockState().jobs.push({
+      ...template,
+      id: 91,
+      job_id: '',
+      title: 'Legacy job',
+      path: 'old/legacy.yaml',
+      runnable: false,
+      problem_count: 1,
+      problems: [{ file: 'old/legacy.yaml', line: 1, message: 'missing required field "job"' }],
+    })
+    renderJobs()
+    await screen.findByRole('link', { name: 'Portal services' })
+    expect(screen.queryByRole('link', { name: 'Legacy job' })).not.toBeInTheDocument()
+    const row = screen.getByText('Legacy job').closest('tr') as HTMLElement
+    expect(within(row).getByRole('img', { name: 'Has problems (1)' })).toBeInTheDocument()
+    expect(within(row).queryByRole('link')).not.toBeInTheDocument()
+  })
+
   it('has no State column', async () => {
     renderJobs()
     await screen.findByRole('link', { name: 'Portal services' })
@@ -58,7 +78,7 @@ describe('JobsPage', () => {
 
   it('links each job to its page', async () => {
     renderJobs()
-    expect(await screen.findByRole('link', { name: 'Portal services' })).toHaveAttribute('href', '/jobs/3')
+    expect(await screen.findByRole('link', { name: 'Portal services' })).toHaveAttribute('href', '/jobs/deploy-portal')
   })
 
   it('shows deploys, approval, state and last run for each job', async () => {
@@ -189,19 +209,19 @@ describe('JobsPage', () => {
   })
 
   it('makes every level of the path a link to that level', async () => {
-    renderJobs(adminMe, '/jobs?folder=4')
+    renderJobs(adminMe, '/jobs?folder=Backend/Payments')
     await screen.findByRole('link', { name: 'Billing service only' })
     const links = within(headline()).getAllByRole('link')
     expect(links.map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
       ['Jobs', '/jobs'],
-      ['Backend', '/jobs?folder=1'],
-      ['Payments', '/jobs?folder=4'],
+      ['Backend', '/jobs?folder=Backend'],
+      ['Payments', '/jobs?folder=Backend/Payments'],
     ])
   })
 
   it('lists only the open folder\'s own jobs until "Include subfolders" is ticked', async () => {
     const user = userEvent.setup()
-    renderJobs(adminMe, '/jobs?folder=1')
+    renderJobs(adminMe, '/jobs?folder=Backend')
     await screen.findByRole('link', { name: 'Backend and microservices' })
     expect(screen.queryByRole('link', { name: 'Billing service only' })).not.toBeInTheDocument()
     const toggle = screen.getByRole('checkbox', { name: 'Include subfolders' })
@@ -218,16 +238,36 @@ describe('JobsPage', () => {
     const { location } = renderJobs()
     await screen.findByRole('link', { name: 'Portal services' })
     await user.click(tile('Portal'))
-    expect(location().search).toBe('?folder=2')
+    expect(location().search).toBe('?folder=Portal')
     expect(headline()).toHaveTextContent('Jobs / Portal')
     expect(screen.getByRole('link', { name: 'Portal services' })).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Billing service only' })).not.toBeInTheDocument()
     expect(groupRows()).toHaveLength(0)
   })
 
+  it('finds a nested folder with a space in its name, whatever the case of the address', async () => {
+    mockState().folders.push({ id: 6, name: 'Release Notes', parent_id: 3, path: ['Releases', 'Release Notes'] })
+    const template = mockState().jobs[0]!
+    mockState().jobs.push({ ...template, id: 92, job_id: 'publish-notes', title: 'Publish notes', folder_id: 6, folder: 'Releases/Release Notes' })
+    const user = userEvent.setup()
+    const { location } = renderJobs(adminMe, '/jobs?folder=releases/release%20NOTES')
+    expect(await screen.findByRole('link', { name: 'Publish notes' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Portal services' })).not.toBeInTheDocument()
+    expect(headline()).toHaveTextContent('Jobs / Releases / Release Notes')
+    expect(within(headline()).getByRole('link', { name: 'Release Notes' })).toHaveAttribute('href', '/jobs?folder=Releases/Release%20Notes')
+    await user.click(within(headline()).getByRole('link', { name: 'Releases' }))
+    expect(location().search).toBe('?folder=Releases')
+  })
+
+  it('says so when the address names a folder that does not exist, and shows every job', async () => {
+    renderJobs(adminMe, '/jobs?folder=2')
+    expect(await screen.findByText(/There is no folder “2”/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Portal services' })).toBeInTheDocument()
+  })
+
   it('goes back to all jobs from the Jobs link in the headline', async () => {
     const user = userEvent.setup()
-    const { location } = renderJobs(adminMe, '/jobs?folder=2')
+    const { location } = renderJobs(adminMe, '/jobs?folder=Portal')
     await screen.findByRole('link', { name: 'Portal services' })
     await user.click(within(headline()).getByRole('link', { name: 'Jobs' }))
     expect(location().search).toBe('')
@@ -237,7 +277,7 @@ describe('JobsPage', () => {
 
   it('searches within the open folder', async () => {
     const user = userEvent.setup()
-    renderJobs(adminMe, '/jobs?folder=1')
+    renderJobs(adminMe, '/jobs?folder=Backend')
     await screen.findByRole('link', { name: 'Backend and microservices' })
     await user.type(screen.getByRole('searchbox', { name: 'Find a job' }), 'portal')
     expect(screen.getByText('No job matches your search')).toBeInTheDocument()
@@ -245,14 +285,14 @@ describe('JobsPage', () => {
   })
 
   it('says an empty folder has no jobs yet', async () => {
-    renderJobs(adminMe, '/jobs?folder=5')
+    renderJobs(adminMe, '/jobs?folder=Archive')
     expect(await screen.findByText('No jobs in this folder yet')).toBeInTheDocument()
     expect(screen.queryByText('No job matches your search')).not.toBeInTheDocument()
   })
 
   it('has no folder picker in the Add job form and says the folder comes from the YAML', async () => {
     const user = userEvent.setup()
-    renderJobs(adminMe, '/jobs?folder=2')
+    renderJobs(adminMe, '/jobs?folder=Portal')
     await screen.findByRole('link', { name: 'Portal services' })
     await user.click(screen.getByRole('button', { name: 'Add job' }))
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
@@ -293,7 +333,7 @@ describe('JobsPage', () => {
     expect(created).toMatchObject({ repo: 'example-org/search', branch: 'main', path: 'deploy/search.yaml' })
     const posted = requests.find((request) => request.method === 'POST' && request.path === '/api/v1/jobs')
     expect(posted?.body).toEqual({ repo: 'example-org/search', branch: 'main', path: 'deploy/search.yaml' })
-    expect(location().pathname).toBe(`/jobs/${created?.id}`)
+    expect(location().pathname).toBe('/jobs/search')
   })
 
   it('says a file that is already a job is registered, and keeps what was typed', async () => {
@@ -304,8 +344,22 @@ describe('JobsPage', () => {
     await user.type(screen.getByRole('textbox', { name: 'Repository' }), 'example-org/deploy-jobs')
     await user.type(screen.getByRole('textbox', { name: 'Path to the job YAML' }), 'jobs/deploy-backend.yaml')
     await user.click(screen.getByRole('button', { name: 'Read YAML and add job' }))
-    expect(await screen.findByText('This file is already registered as a job')).toBeInTheDocument()
+    expect(await screen.findByText(/is already registered/)).toBeInTheDocument()
     expect(screen.getByRole('textbox', { name: 'Repository' })).toHaveValue('example-org/deploy-jobs')
+  })
+
+  it('shows the problems of a file that cannot be registered and keeps what was typed', async () => {
+    const user = userEvent.setup()
+    renderJobs()
+    await screen.findByRole('link', { name: 'Portal services' })
+    await user.click(screen.getByRole('button', { name: 'Add job' }))
+    await user.type(screen.getByRole('textbox', { name: 'Repository' }), 'example-org/deploy-jobs')
+    await user.type(screen.getByRole('textbox', { name: 'Path to the job YAML' }), 'jobs/broken.yaml')
+    await user.click(screen.getByRole('button', { name: 'Read YAML and add job' }))
+    expect(await screen.findByText(/must be a readable job file with a valid job id/)).toBeInTheDocument()
+    expect(screen.getByText(/missing required field "job"/)).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: 'Path to the job YAML' })).toHaveValue('jobs/broken.yaml')
+    expect(mockState().jobs.some((job) => job.path === 'jobs/broken.yaml')).toBe(false)
   })
 
   it('shows a field error on its field', async () => {

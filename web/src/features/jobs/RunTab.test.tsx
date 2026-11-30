@@ -7,13 +7,15 @@ import { adminMe, delayNext, failNext, mockState, qaMe, requests, server, viewer
 import { renderApp } from '../../test/render'
 import { JobPage } from './JobPage'
 
+const jobAddressOf: Record<number, string> = { 1: 'deploy-backend', 2: 'deploy-billing', 3: 'deploy-portal', 4: 'release-platform' }
+
 function renderRunTab(jobId: number, search = '', me = adminMe) {
   return renderApp(
     <Routes>
       <Route path="/jobs/:id" element={<JobPage />} />
       <Route path="/runs/:id" element={<p>Run page</p>} />
     </Routes>,
-    { route: `/jobs/${jobId}?tab=run${search}`, me },
+    { route: `/jobs/${jobAddressOf[jobId]}?tab=run${search}`, me },
   )
 }
 

@@ -29,7 +29,7 @@ describe('RunsTable', () => {
     expect(within(row).getByRole('link', { name: '#105' })).toHaveAttribute('href', '/runs/105')
     expect(within(row).getByText('Failed')).toBeInTheDocument()
     expect(within(row).queryByText(/partly succeeded/i)).not.toBeInTheDocument()
-    expect(within(row).getByRole('link', { name: 'Portal services' })).toHaveAttribute('href', '/jobs/3')
+    expect(within(row).getByRole('link', { name: 'Portal services' })).toHaveAttribute('href', '/jobs/deploy-portal')
     expect(within(row).getByText('hetzner-02')).toBeInTheDocument()
     expect(within(row).getByText('dev')).toBeInTheDocument()
   })

@@ -18,6 +18,7 @@ import { WhatFailed } from './WhatFailed'
 import { plural, serviceProgress, updatedCount } from './runModel'
 import { useConsoleScope } from './scope'
 import { useRunLive } from './useRunLive'
+import { jobAddress } from '../jobs/folderPaths'
 import './run-page.css'
 
 /** The server's wait reason, with "run #N" linking to that run. */
@@ -144,7 +145,7 @@ function RunView({ id }: { id: number }) {
           <>
             <Link to="/jobs">Jobs</Link>
             <span aria-hidden="true">/</span>
-            <Link to={`/jobs/${run.job_source_id}`}>{run.job_name || run.job_id}</Link>
+            <Link to={jobAddress(run.job_id)}>{run.job_name || run.job_id}</Link>
             <span aria-hidden="true">/</span>
             <span>Run #{run.id}</span>
           </>

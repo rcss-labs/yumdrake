@@ -292,8 +292,12 @@ function jobDetail(job: StoredJob): JobDetail {
   return { ...job, ...jobCounts(job) }
 }
 
+/** Like the server: the job's own id first, then (all digits) its row number for older clients. */
 function findJob(idText: string): StoredJob | undefined {
-  return state.jobs.find((job) => String(job.id) === idText)
+  return (
+    state.jobs.find((job) => job.job_id !== '' && job.job_id === idText) ??
+    (/^\d+$/.test(idText) ? state.jobs.find((job) => String(job.id) === idText) : undefined)
+  )
 }
 
 function userView(user: AdminUser): AdminUser {
@@ -1099,7 +1103,7 @@ export const handlers: HttpHandler[] = [
     return job ? json(jobDetail(job)) : notFound('job')
   }),
 
-  // A path containing "broken" is read with problems and no good version (the job is not runnable).
+  // A path containing "broken" is a file without a valid job id: the registration is refused with its problems.
   route(
     'POST',
     '/api/v1/jobs',
@@ -1122,30 +1126,42 @@ export const handlers: HttpHandler[] = [
         return conflict(`${repo} on branch ${branch} at ${path} is already registered`)
       }
       const jobId = (path.split('/').pop() ?? path).replace(/\.ya?ml$/, '')
-      const broken = path.includes('broken')
+      if (path.includes('broken')) {
+        return json(
+          {
+            error: {
+              code: 'invalid',
+              message: 'the file cannot be registered: it must be a readable job file with a valid job id',
+              problems: [{ file: path, line: 3, message: 'missing required field "job"' }],
+            },
+          },
+          422,
+        )
+      }
+      if (state.jobs.some((job) => job.job_id === jobId)) {
+        return conflict(`job id "${jobId}" is already used by another job file`)
+      }
       const created: StoredJob = {
         id: takeId('job'),
-        job_id: broken ? '' : jobId,
-        title: broken ? '' : jobId,
+        job_id: jobId,
+        title: jobId,
         // The folder comes from the YAML on the first good sync; until then the job has none.
         folder_id: 0,
         folder: '',
         repo,
         branch,
         path,
-        runnable: !broken,
-        commit: broken ? '' : '5555555555555555555555555555555555555555',
-        synced_at: broken ? null : now(),
+        runnable: true,
+        commit: '5555555555555555555555555555555555555555',
+        synced_at: now(),
         checked_at: now(),
-        problem_count: broken ? 1 : 0,
+        problem_count: 0,
         sync_error: '',
         sync_error_at: null,
-        definition: broken
-          ? null
-          : buildJobDefinition(jobId, jobId, [{ id: 'all', label: 'All services', services: ['backend-api'], needs_version: true, line: 6 }], []),
-        source: broken ? '' : `apiVersion: yumdrake/v1\nkind: Job\njob: ${jobId}\n`,
-        problems: broken ? [{ file: path, line: 3, message: 'labels must list at least one environment label' }] : [],
-        problems_commit: broken ? '6666666666666666666666666666666666666666' : '',
+        definition: buildJobDefinition(jobId, jobId, [{ id: 'all', label: 'All services', services: ['backend-api'], needs_version: true, line: 6 }], []),
+        source: `apiVersion: yumdrake/v1\nkind: Job\njob: ${jobId}\n`,
+        problems: [],
+        problems_commit: '',
       }
       state.jobs.push(created)
       recordAudit('job.register', 'job', created.id, { repo, branch, path })

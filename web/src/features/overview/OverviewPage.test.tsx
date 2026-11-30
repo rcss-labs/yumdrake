@@ -302,7 +302,7 @@ describe('running now', () => {
     answerRuns(() => [run({ id: 1, state: 'running', job_source_id: 7 })])
     const { location } = renderWithJob()
     await user.click(await within(await screen.findByRole('table', { name: 'Running now' })).findByRole('link', { name: /Backend and microservices/ }))
-    expect(location().pathname).toBe('/jobs/7')
+    expect(location().pathname).toBe('/jobs/deploy-backend')
   })
 
   it('shows only the runs of the chosen label', async () => {
@@ -341,7 +341,7 @@ describe('needs attention', () => {
     expect(rows[0]).toHaveTextContent('did not become healthy')
     expect(rows[0]).toHaveTextContent('10 minutes ago')
     expect(within(rows[0]!).getByRole('link', { name: '#41' })).toHaveAttribute('href', '/runs/41')
-    expect(within(rows[0]!).getByRole('link', { name: 'Backend and microservices in prod-01' })).toHaveAttribute('href', '/jobs/1')
+    expect(within(rows[0]!).getByRole('link', { name: 'Backend and microservices in prod-01' })).toHaveAttribute('href', '/jobs/deploy-backend')
   })
 
   it('finds a failed run that sits on the second page of the list', async () => {
@@ -475,7 +475,7 @@ describe('job history', () => {
     const rows = await historyRows()
     expect(within(rows[0]!).getByRole('link', { name: '#1' })).toHaveAttribute('href', '/runs/1')
     await user.click(within(rows[0]!).getByRole('link', { name: 'Backend and microservices in prod-01' }))
-    expect(location().pathname).toBe('/jobs/9')
+    expect(location().pathname).toBe('/jobs/deploy-backend')
   })
 
   it('says so when there are no runs', async () => {
