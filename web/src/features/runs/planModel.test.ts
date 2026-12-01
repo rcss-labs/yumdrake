@@ -1,23 +1,271 @@
-import { describe, expect, it } from 'vitest'
-import { plansFixture, runIds } from '../../test/fixtures'
-import { failedChecks, fallbackItems } from './planModel'
+import { describe, expect, it } from "vitest";
+import { plansFixture, runIds } from "../../test/fixtures";
+import type { PlanService, RunStep } from "../../api/types";
+import type { PlanStep } from "../../api/types";
+import { describeStep, failedChecks, fallbackItems, formatBytes, taskNotes } from "./planModel";
 
-describe('failedChecks', () => {
-  it('returns only the checks that failed', () => {
-    const plan = plansFixture[runIds.plannedFailedCheck]!
-    expect(failedChecks(plan)).toEqual([expect.objectContaining({ name: 'image-exists', service: 'billing', status: 'failed' })])
-  })
+describe("failedChecks", () => {
+  it("returns only the checks that failed", () => {
+    const plan = plansFixture[runIds.plannedFailedCheck]!;
+    expect(failedChecks(plan)).toEqual([
+      expect.objectContaining({
+        name: "image-exists",
+        service: "billing",
+        status: "failed",
+      }),
+    ]);
+  });
 
-  it('is empty when every check passed or could not be verified, and before the plan has loaded', () => {
-    expect(failedChecks(plansFixture[runIds.planned])).toEqual([])
-    expect(failedChecks(undefined)).toEqual([])
-  })
-})
+  it("is empty when every check passed or could not be verified, and before the plan has loaded", () => {
+    expect(failedChecks(plansFixture[runIds.planned])).toEqual([]);
+    expect(failedChecks(undefined)).toEqual([]);
+  });
+});
 
-describe('fallbackItems', () => {
-  it('finds the config files that came from the dev branch', () => {
-    const found = fallbackItems(plansFixture[runIds.planned])
-    expect(found.map(({ service, item }) => `${service.name}/${item.name}`)).toEqual(['backend-api/backend-api.env'])
-    expect(fallbackItems(plansFixture[runIds.plannedFailedCheck])).toEqual([])
-  })
-})
+describe("fallbackItems", () => {
+  it("finds the config files that came from the dev branch", () => {
+    const found = fallbackItems(plansFixture[runIds.planned]);
+    expect(
+      found.map(({ service, item }) => `${service.name}/${item.name}`),
+    ).toEqual(["backend-api/backend-api.env"]);
+    expect(fallbackItems(plansFixture[runIds.plannedFailedCheck])).toEqual([]);
+  });
+});
+
+describe("taskNotes", () => {
+  const service: PlanService = {
+    name: "web",
+    group: "ops",
+    version: "",
+    image_digest: "",
+    ecs_service: "",
+    ecr_repository: "",
+    previous_task_definition: "",
+    previous_version: "",
+    config: [],
+    desired_count: 3,
+    running_count: 2,
+    scaling: { exists: true, min: 2, max: 10, suspended: false },
+  };
+  const step = (use: string, group = "ops"): RunStep => ({
+    id: 1,
+    name: use,
+    use,
+    group,
+    position: 0,
+    max_parallel: 0,
+  });
+
+  it("says nothing for a service no shutdown or resume step covers", () => {
+    expect(
+      taskNotes({ ...service, desired_count: undefined }, [
+        step("ecs-restart"),
+      ]),
+    ).toEqual([]);
+  });
+
+  it("says how many tasks run, what auto scaling holds, and that a shutdown will stop them", () => {
+    expect(taskNotes(service, [step("ecs-shutdown")])).toEqual([
+      "Tasks: 2 running, 3 wanted",
+      "Auto scaling: between 2 and 10 tasks",
+      "Will stop; the count and auto scaling are saved on the service",
+    ]);
+  });
+
+  it("names the recorded count and the run that recorded it for a resume", () => {
+    const stopped = {
+      ...service,
+      desired_count: 0,
+      running_count: 0,
+      saved_state: { count: 3, run_id: 1042 },
+      scaling: { exists: false, min: 0, max: 0, suspended: false },
+    };
+    expect(taskNotes(stopped, [step("ecs-resume")])).toEqual([
+      "Tasks: 0 running",
+      "No auto scaling",
+      "Will resume to 3 tasks (recorded by run #1042)",
+    ]);
+  });
+
+  it("knows a resume after a shutdown of the same group reads the count the shutdown records, when the service runs", () => {
+    expect(
+      taskNotes(service, [step("ecs-shutdown"), step("ecs-resume")]),
+    ).toContain("Will resume to the count the shutdown step records");
+  });
+
+  it("does not promise a count when the service is already stopped and nothing is recorded", () => {
+    const stopped = { ...service, desired_count: 0, running_count: 0 };
+    const notes = taskNotes(stopped, [
+      step("ecs-shutdown"),
+      step("ecs-resume"),
+    ]);
+    expect(notes).toContain("Already stopped; nothing to record");
+    expect(notes).not.toContain(
+      "Will resume to the count the shutdown step records",
+    );
+  });
+
+  it("says plainly that a recorded count wins over a service that already runs", () => {
+    const running = {
+      ...service,
+      desired_count: 5,
+      running_count: 5,
+      saved_state: { count: 3, run_id: 1042 },
+    };
+    expect(taskNotes(running, [step("ecs-resume")])).toContain(
+      "Running now with 5 tasks; will be set to 3 tasks recorded by run #1042",
+    );
+  });
+
+  it("warns that active auto scaling is left alone by a shutdown of a stopped service with nothing recorded", () => {
+    const stopped = { ...service, desired_count: 0, running_count: 0 };
+    expect(taskNotes(stopped, [step("ecs-shutdown")])).toContain(
+      "Auto scaling is still active and may start tasks again; the shutdown does not change it because nothing recorded its settings",
+    );
+    const lowered = {
+      ...stopped,
+      scaling: { exists: true, min: 0, max: 10, suspended: true },
+    };
+    expect(taskNotes(lowered, [step("ecs-shutdown")]).join("\n")).not.toContain(
+      "still active",
+    );
+  });
+
+  it("warns when a resume finds auto scaling paused and nothing recorded its settings", () => {
+    const paused = {
+      ...service,
+      desired_count: 0,
+      running_count: 0,
+      saved_state: { count: 3, run_id: 1042 },
+      scaling: { exists: true, min: 0, max: 10, suspended: true },
+    };
+    const warning =
+      "Auto scaling is paused and nothing recorded its settings; set it by hand";
+    expect(taskNotes(paused, [step("ecs-resume")])).toContain(warning);
+    expect(
+      taskNotes(
+        {
+          ...paused,
+          saved_state: { ...paused.saved_state, scaling: paused.scaling },
+        },
+        [step("ecs-resume")],
+      ),
+    ).not.toContain(warning);
+  });
+
+  it("ignores steps of other groups", () => {
+    expect(taskNotes(service, [step("ecs-shutdown", "other")])).toEqual([
+      "Tasks: 2 running, 3 wanted",
+      "Auto scaling: between 2 and 10 tasks",
+    ]);
+  });
+});
+
+describe("formatBytes", () => {
+  it("uses the largest unit that keeps the number small", () => {
+    expect(formatBytes(9)).toBe("9 B");
+    expect(formatBytes(1536)).toBe("1.5 KB");
+    expect(formatBytes(19_188_736)).toBe("18.3 MB");
+  });
+});
+
+describe("describeStep", () => {
+  const step = (over: Partial<PlanStep>): PlanStep => ({ name: "s", use: "s3-action", ...over });
+
+  it("words a get of one object with its size and ETag", () => {
+    const words = describeStep(
+      step({
+        do: "get",
+        from: "s3://builds/1.2.3/site.zip",
+        from_account: "555566667777",
+        to: "in",
+        source: { prefix: false, count: 1, total_size: 9, objects: [{ key: "1.2.3/site.zip", etag: "abc", size: 9 }] },
+      }),
+    );
+    expect(words.headline).toBe('Copy s3://builds/1.2.3/site.zip (read with account 555566667777) into the workspace as "in"');
+    expect(words.details).toEqual(['1 object, 9 B, ETag "abc"']);
+  });
+
+  it("words a get of a prefix with its count and total size", () => {
+    const words = describeStep(
+      step({ do: "get", from: "s3://builds/1.2.3/", to: "in", source: { prefix: true, count: 42, total_size: 19_188_736 } }),
+    );
+    expect(words.details).toEqual(["42 objects, 18.3 MB under s3://builds/1.2.3/"]);
+  });
+
+  it("words a put and keeps the account of the destination", () => {
+    expect(describeStep(step({ do: "put", from: "dist", to: "s3://site-bucket/live/", to_account: "666677778888" })).headline).toBe(
+      'Copy workspace "dist" to s3://site-bucket/live/ (written with account 666677778888)',
+    );
+  });
+
+  it("puts what a delete removes in the emphasised part, with the limit", () => {
+    const words = describeStep(
+      step({ do: "delete", target: "s3://site-bucket/old/", account: "111122223333", max_objects: 10, matched: { count: 4, total_size: 40 } }),
+    );
+    expect(words.headline).toBe("Delete s3://site-bucket/old/ with account 111122223333");
+    expect(words.emphasis).toBe("4 objects, 40 B (at most 10)");
+  });
+
+  it("words run-code with the shortened code hash, the env as resolved and where the code is shown", () => {
+    const words = describeStep(
+      step({ use: "run-code", image: "node:22", path: "web", keep: ["dist", "logs"], env: { MODE: "prod" }, code_sha256: "0123456789abcdef0123" }),
+    );
+    expect(words.headline).toBe('Run node:22 in "web", keep dist, logs');
+    expect(words.details).toEqual(["MODE=prod", "code sha256 0123456789ab", "The code is shown in the job definition."]);
+    expect(describeStep(step({ use: "run-code", image: "node:22" })).headline).toBe("Run node:22 in the workspace root");
+  });
+
+  it("words s3-publish with delete yes or no, the last files and that the file list is known later", () => {
+    const words = describeStep(
+      step({ use: "s3-publish", from: "dist", to: "s3://site-bucket/live/", to_account: "666677778888", delete: true, last: ["*.html"] }),
+    );
+    expect(words.headline).toBe(
+      'Publish workspace "dist" to s3://site-bucket/live/ with account 666677778888; removes files not in the new tree: yes; uploaded last: *.html',
+    );
+    expect(words.details).toContain("The files to change are known after the build, when the step runs.");
+    expect(words.details).toContain("The files it replaces or removes are saved first, so the previous site can be put back.");
+    expect(describeStep(step({ use: "s3-publish", from: "dist", to: "s3://b/live/" })).headline).toContain("removes files not in the new tree: no");
+  });
+
+  it("words a restore of a site with what goes back, what is removed and what is left alone", () => {
+    const words = describeStep(
+      step({
+        use: "restore-publish",
+        to: "s3://site-bucket/live/",
+        to_account: "666677778888",
+        restore: {
+          source_run: 7,
+          source_step: "publish",
+          bucket: "site-bucket",
+          prefix: "live/",
+          put_back: 4,
+          remove: 2,
+          left_alone: 12,
+          left: Array.from({ length: 12 }, (_, i) => ({ key: `f${i}.html`, reason: "changed since run #7" })),
+        },
+      }),
+    );
+    expect(words.headline).toBe("Put the site at s3://site-bucket/live/ back as run #7 found it (written with account 666677778888)");
+    expect(words.emphasis).toBe("4 files put back, 2 removed, 12 left alone");
+    expect(words.details).toContain("Left alone: f0.html: changed since run #7");
+    expect(words.details).toContain("and 2 more files are left alone");
+    expect(words.details).toContain("The files it replaces or removes are saved first, so this restore can be restored too.");
+  });
+
+  it("words an invalidation with the account inside the distribution ARN, and a verify with a url", () => {
+    expect(
+      describeStep(step({ use: "cf-invalidation", distribution: "arn:aws:cloudfront::999999999999:distribution/E1", paths: ["/*"] })).headline,
+    ).toBe("Invalidate /* on distribution arn:aws:cloudfront::999999999999:distribution/E1 (invalidated with account 999999999999)");
+    expect(describeStep(step({ use: "cf-invalidation", distribution: "E1", paths: ["/a", "/b"] })).headline).toBe("Invalidate /a, /b on distribution E1");
+    expect(describeStep(step({ use: "verify", url: "https://example.org", expect_status: 200, expect_text: "ok" })).headline).toBe(
+      'Check that https://example.org answers 200 and contains "ok"',
+    );
+  });
+
+  it("says when the plan could not read what the step works on", () => {
+    expect(describeStep(step({ do: "get", from: "s3://b/k", unreadable: true })).unreadable).toBe(
+      "The plan could not read what this step works on; see the failed checks.",
+    );
+  });
+});

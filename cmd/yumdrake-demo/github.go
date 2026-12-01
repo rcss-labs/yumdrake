@@ -15,8 +15,10 @@ const (
 	demoRepo       = demoOwner + "/platform"
 	demoConfigRepo = demoOwner + "/config"
 	demoBranch     = "main"
-	// demoMainCommit is the head of main; the inventory is active when it is the active commit.
-	demoMainCommit = "1111111111111111111111111111111111111111"
+	// demoMainCommit is the head of main; the inventory is active when it is the active commit. Change it whenever
+	// the sample files change: Yumdrake reads a commit once, so a demo that has already run picks up new files only
+	// under a new commit id.
+	demoMainCommit = "1111111111111111111111111111111111111112"
 )
 
 // The env files of the config repository. The running version (the one the seeded services run and the

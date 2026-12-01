@@ -9,6 +9,8 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
+	aas "github.com/aws/aws-sdk-go-v2/service/applicationautoscaling"
+	"github.com/aws/aws-sdk-go-v2/service/cloudfront"
 	"github.com/aws/aws-sdk-go-v2/service/ecr"
 	"github.com/aws/aws-sdk-go-v2/service/ecs"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -25,6 +27,13 @@ type ECSAPI interface {
 	DescribeTaskDefinition(ctx context.Context, in *ecs.DescribeTaskDefinitionInput, opts ...func(*ecs.Options)) (*ecs.DescribeTaskDefinitionOutput, error)
 }
 
+// ScalingAPI is the part of the Application Auto Scaling client the resolve step
+// uses, to show what an ecs-shutdown would lower. *applicationautoscaling.Client
+// satisfies it.
+type ScalingAPI interface {
+	DescribeScalableTargets(ctx context.Context, in *aas.DescribeScalableTargetsInput, opts ...func(*aas.Options)) (*aas.DescribeScalableTargetsOutput, error)
+}
+
 // ECRAPI is the part of the ECR client the steps use. *ecr.Client satisfies it.
 type ECRAPI interface {
 	DescribeImages(ctx context.Context, in *ecr.DescribeImagesInput, opts ...func(*ecr.Options)) (*ecr.DescribeImagesOutput, error)
@@ -33,6 +42,27 @@ type ECRAPI interface {
 // S3API is the part of the S3 client the steps use. *s3.Client satisfies it.
 type S3API interface {
 	GetObject(ctx context.Context, in *s3.GetObjectInput, opts ...func(*s3.Options)) (*s3.GetObjectOutput, error)
+}
+
+// S3PlanAPI is what the plan of an S3 step reads: one object's head, a prefix's
+// listing and whether a bucket can be reached. The client behind Clients.S3
+// implements it when the step needs it; *s3.Client does.
+type S3PlanAPI interface {
+	HeadObject(ctx context.Context, in *s3.HeadObjectInput, opts ...func(*s3.Options)) (*s3.HeadObjectOutput, error)
+	ListObjectsV2(ctx context.Context, in *s3.ListObjectsV2Input, opts ...func(*s3.Options)) (*s3.ListObjectsV2Output, error)
+	HeadBucket(ctx context.Context, in *s3.HeadBucketInput, opts ...func(*s3.Options)) (*s3.HeadBucketOutput, error)
+}
+
+// PlanS3 returns the client's S3 side as an S3PlanAPI.
+func (c Clients) PlanS3() (S3PlanAPI, bool) {
+	api, ok := c.S3.(S3PlanAPI)
+	return api, ok
+}
+
+// CloudFrontAPI is the part of the CloudFront client the plan of a
+// cf-invalidation step uses. *cloudfront.Client satisfies it.
+type CloudFrontAPI interface {
+	GetDistribution(ctx context.Context, in *cloudfront.GetDistributionInput, opts ...func(*cloudfront.Options)) (*cloudfront.GetDistributionOutput, error)
 }
 
 // STSAPI is the part of the STS client the steps use: asking which account a
@@ -47,6 +77,10 @@ type Clients struct {
 	ECR ECRAPI
 	S3  S3API
 	STS STSAPI
+	// Scaling is only used for services an ecs-shutdown or ecs-resume step covers.
+	Scaling ScalingAPI
+	// CloudFront is only used for the distribution of a cf-invalidation step.
+	CloudFront CloudFrontAPI
 }
 
 // NewClients builds the SDK clients over cfg. S3 uses path-style addressing
@@ -58,6 +92,10 @@ func NewClients(cfg aws.Config, o awsx.Options) Clients {
 		ECR: ecr.NewFromConfig(cfg),
 		S3:  s3.NewFromConfig(cfg, func(so *s3.Options) { so.UsePathStyle = o.UsePathStyleS3() }),
 		STS: sts.NewFromConfig(cfg),
+
+		Scaling: aas.NewFromConfig(cfg),
+
+		CloudFront: cloudfront.NewFromConfig(cfg),
 	}
 }
 

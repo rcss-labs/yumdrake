@@ -270,3 +270,192 @@ func TestBuildLockResourcesAreUnique(t *testing.T) {
 		t.Errorf("resources = %v, want each shared resource once: %v", built.Resources, want)
 	}
 }
+
+// mixedFixture adds a version-less group "ops" (restart, then verify) to the
+// deploy job of fixture.
+func mixedFixture() (spec.Job, spec.Inventory) {
+	job, inv := fixture()
+	for _, name := range []string{"o1", "o2"} {
+		inv.Services[name] = spec.Service{Name: name, Environments: map[string]spec.ServiceEnv{
+			"staging": {ECSService: ecsARN(name + "-staging")},
+		}}
+	}
+	job.Groups = append(job.Groups, spec.Group{ID: "ops", Services: []string{"o1", "o2"}})
+	job.Steps = append(job.Steps,
+		spec.Step{Name: "restart-ops", Use: "ecs-restart", Group: "ops"},
+		spec.Step{Name: "check-ops", Use: "verify", Group: "ops", Needs: []spec.Need{{Step: "restart-ops", Scope: "service"}}},
+	)
+	return job, inv
+}
+
+func TestBuildVersionlessGroupHasLegsWithoutVersion(t *testing.T) {
+	job, inv := mixedFixture()
+	built, problems := Build(job, inv, "staging", Selection{"ops": {Services: map[string]string{"o1": "", "o2": ""}}})
+	if len(problems) != 0 {
+		t.Fatalf("unexpected problems: %v", problems)
+	}
+	if len(built.Steps) != 2 || len(built.Legs) != 1+4 {
+		t.Fatalf("steps = %d, legs = %d, want 2 steps and 1 resolve + 4 step legs", len(built.Steps), len(built.Legs))
+	}
+	for _, leg := range built.Legs[1:] {
+		if leg.Version != "" || leg.Kind != "step" {
+			t.Errorf("leg = %+v, want a step leg without a version", leg)
+		}
+	}
+	if !slices.Contains(built.Resources, ecsARN("o1-staging")) {
+		t.Errorf("resources = %v, want the ECS service locked", built.Resources)
+	}
+}
+
+func TestBuildMixedJobRequiresVersionOnlyForDeployGroup(t *testing.T) {
+	job, inv := mixedFixture()
+	sel := Selection{
+		"workers": {Version: "2.0.0", Services: map[string]string{"w1": ""}},
+		"ops":     {Services: map[string]string{"o1": ""}},
+	}
+	built, problems := Build(job, inv, "staging", sel)
+	if len(problems) != 0 {
+		t.Fatalf("unexpected problems: %v", problems)
+	}
+	versions := map[string]string{}
+	for _, leg := range built.Legs[1:] {
+		versions[leg.Service] = leg.Version
+	}
+	if versions["w1"] != "2.0.0" || versions["o1"] != "" {
+		t.Errorf("versions = %v", versions)
+	}
+
+	sel["workers"] = GroupSelection{Services: map[string]string{"w1": ""}}
+	if _, problems := Build(job, inv, "staging", sel); !strings.Contains(problemMessages(problems), `service "w1" has no version`) {
+		t.Errorf("problems = %v, want the deploy group to still need a version", problems)
+	}
+}
+
+func TestBuildGroupWithCopyConfigAndRestartStillNeedsVersion(t *testing.T) {
+	job, inv := fixture()
+	job.Steps = append(job.Steps, spec.Step{Name: "restart-api", Use: "ecs-restart", Group: "api"})
+	_, problems := Build(job, inv, "staging", Selection{"api": {Services: map[string]string{"a1": ""}}})
+	if !strings.Contains(problemMessages(problems), `service "a1" has no version`) {
+		t.Errorf("problems = %v", problems)
+	}
+}
+
+func TestBuildRejectsVersionForVersionlessGroup(t *testing.T) {
+	job, inv := mixedFixture()
+	for name, sel := range map[string]Selection{
+		"group version":   {"ops": {Version: "1.0.0", Services: map[string]string{"o1": ""}}},
+		"service version": {"ops": {Services: map[string]string{"o1": "1.0.0"}}},
+	} {
+		_, problems := Build(job, inv, "staging", sel)
+		want := `group "ops" takes no version: none of its steps deploys a version`
+		if !strings.Contains(problemMessages(problems), want) {
+			t.Errorf("%s: problems = %v, want %q", name, problems, want)
+		}
+	}
+}
+
+func TestBuildRerunSelectionWithEmptyVersions(t *testing.T) {
+	job, inv := mixedFixture()
+	// A re-run feeds back the versions of the failed legs: "" for every service of a version-less group.
+	sel := Selection{"ops": {Services: map[string]string{"o2": ""}}}
+	built, problems := Build(job, inv, "staging", sel)
+	if len(problems) != 0 {
+		t.Fatalf("unexpected problems: %v", problems)
+	}
+	if len(built.Legs) != 1+2 {
+		t.Errorf("legs = %d, want a resolve leg and one leg per step of o2", len(built.Legs))
+	}
+}
+
+// frontendFixture: one service without ECS fields, with vars, in a job that
+// reads a build bundle, builds, publishes and deletes.
+func frontendFixture() (spec.Job, spec.Inventory) {
+	inv := spec.Inventory{
+		Environments: []spec.Environment{{Name: "staging", Label: "nonprod", AWSAccount: testAccount}},
+		Services: map[string]spec.Service{"site": {Name: "site", Environments: map[string]spec.ServiceEnv{
+			"staging": {
+				Vars:  map[string]string{"bucket": "site-staging"},
+				Tomls: []spec.Toml{{Name: "app", Source: "s3://cfg/app.toml", Destination: "s3://cfg/staging/site.toml", SourceAccount: "222222222222"}},
+			},
+		}}},
+	}
+	job := spec.Job{
+		ID: "site", Labels: []string{"nonprod"},
+		Groups: []spec.Group{{ID: "site", Services: []string{"site"}}},
+		Steps: []spec.Step{
+			{Name: "pull", Use: "s3-action", Do: "get", Group: "site", From: "s3://builds/{version}/site.zip", FromAccount: "333333333333", To: "in"},
+			{Name: "publish", Use: "s3-publish", Group: "site", From: "in", To: "s3://{bucket}/live/", ToAccount: "444444444444", Needs: []spec.Need{{Step: "pull", Scope: "step"}}},
+			{Name: "clean", Use: "s3-action", Do: "delete", Group: "site", Target: "s3://{bucket}/old/", Needs: []spec.Need{{Step: "publish", Scope: "step"}}},
+		},
+	}
+	return job, inv
+}
+
+func TestBuildNonECSServiceLocksItsWritesAndNamesTheAccountsItNeeds(t *testing.T) {
+	job, inv := frontendFixture()
+	built, problems := Build(job, inv, "staging", Selection{"site": {Version: "1.2.3", Services: map[string]string{"site": ""}}})
+	if len(problems) > 0 {
+		t.Fatalf("problems: %v", problems)
+	}
+	want := []string{"s3://cfg/staging/site.toml", "s3://site-staging/live/", "s3://site-staging/old/"}
+	if !slices.Equal(built.Resources, want) {
+		t.Errorf("resources = %v, want %v", built.Resources, want)
+	}
+	for _, account := range []string{"222222222222", "333333333333", "444444444444"} {
+		if built.Accounts[account] == "" {
+			t.Errorf("account %s is not listed as needed: %v", account, built.Accounts)
+		}
+	}
+	if _, own := built.Accounts[testAccount]; own {
+		t.Errorf("the environment's own account is checked on its own: %v", built.Accounts)
+	}
+}
+
+func TestBuildRefusesWriteTargetsWhereOneLiesInsideTheOther(t *testing.T) {
+	job, inv := frontendFixture()
+	// A publish into live/ would delete or overwrite what a put wrote below it,
+	// and the locks, which compare whole strings, would not see the clash.
+	job.Steps = append(job.Steps, spec.Step{Name: "note", Use: "s3-action", Do: "put", Group: "site", From: "in", To: "s3://{bucket}/live/notes/readme.txt", ToAccount: "444444444444"})
+	_, problems := Build(job, inv, "staging", Selection{"site": {Version: "1.2.3", Services: map[string]string{"site": ""}}})
+	if len(problems) != 1 || !strings.Contains(problems[0].Message, "s3://site-staging/live/") || !strings.Contains(problems[0].Message, "s3://site-staging/live/notes/readme.txt") {
+		t.Errorf("problems = %v, want one that names both locations", problems)
+	}
+	// Side by side is fine.
+	job.Steps[len(job.Steps)-1].To = "s3://{bucket}/livenotes/readme.txt"
+	if _, problems := Build(job, inv, "staging", Selection{"site": {Version: "1.2.3", Services: map[string]string{"site": ""}}}); len(problems) > 0 {
+		t.Errorf("problems = %v", problems)
+	}
+}
+
+func TestBuildRefusesTwoWritersOfTheSameLocation(t *testing.T) {
+	job, inv := frontendFixture()
+	selection := Selection{"site": {Version: "1.2.3", Services: map[string]string{"site": ""}}}
+	// A second step publishing to the same prefix would undo the first.
+	job.Steps = append(job.Steps, spec.Step{Name: "again", Use: "s3-publish", Group: "site", From: "in", To: "s3://{bucket}/live/", ToAccount: "444444444444", Needs: []spec.Need{{Step: "pull", Scope: "step"}}})
+	_, problems := Build(job, inv, "staging", selection)
+	if len(problems) != 1 || !strings.Contains(problems[0].Message, "the run writes to s3://site-staging/live/ more than once (steps again, publish)") {
+		t.Errorf("problems = %v, want one naming the location and both steps", problems)
+	}
+}
+
+func TestBuildRefusesTwoServicesWritingTheSameLocation(t *testing.T) {
+	job, inv := frontendFixture()
+	inv.Services["site2"] = inv.Services["site"]
+	job.Groups[0].Services = []string{"site", "site2"}
+	_, problems := Build(job, inv, "staging", Selection{"site": {Version: "1.2.3", Services: map[string]string{"site": "", "site2": ""}}})
+	if len(problems) == 0 || !strings.Contains(problemMessages(problems), "more than once") {
+		t.Errorf("problems = %v, want a location written more than once", problems)
+	}
+}
+
+func TestBuildVersionlessNonECSServiceNeedsNoVersion(t *testing.T) {
+	job, inv := frontendFixture()
+	job.Steps[0].From = "s3://builds/fixed/site.zip"
+	built, problems := Build(job, inv, "staging", Selection{"site": {Services: map[string]string{"site": ""}}})
+	if len(problems) > 0 {
+		t.Fatalf("problems: %v", problems)
+	}
+	if len(built.Legs) != 1+3 {
+		t.Errorf("legs = %d", len(built.Legs))
+	}
+}

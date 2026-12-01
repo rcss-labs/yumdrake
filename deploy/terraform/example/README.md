@@ -19,6 +19,15 @@ default are required.
 - A Valkey replication group on ElastiCache, encrypted at rest and in transit.
 - Two private, encrypted, versioned S3 buckets: config copies (objects expire
   after 30 days) and the log archive (expiry set by `log_archive_retention_days`).
+- With `workspace_enabled`, a private, encrypted, unversioned workspace bucket
+  where a run keeps the files its steps pass to each other, with lifecycle rules
+  that expire `runs/` after `workspace_retention_days` and `cache/` after
+  `workspace_cache_retention_days`, and the access the runner and the orchestrator
+  need to it. With `run_code_cluster_arn` also the settings and the permissions of
+  `run-code`: start one-off tasks in that cluster, read their log, pass two named
+  roles to ECS. The cluster, the subnets, the security group, the execution role
+  and the log group are yours: it creates none of them. A publish keeps the
+  previous state of the site in the config-copies bucket, so it is kept for 30 days.
 - Security groups. The runner has no inbound rule. The database and the cache
   accept connections from the two services only.
 - Task roles for the orchestrator and the runner, and one task execution role
@@ -31,6 +40,11 @@ default are required.
   users.
 - An ECS cluster on Fargate with an orchestrator service behind an internal HTTPS
   load balancer, and a runner service that scales on the `QueueDepth` metric.
+  The runner's root file system is read-only; its one writable path is `/tmp`, a
+  task volume on ephemeral storage (`runner_ephemeral_storage_gib`, 21 to 200 GiB,
+  by default `runner_concurrency` x 6 GiB + 1: per publish at once, the 2 GiB
+  workspace unpack limit plus the 4 GiB archive cap). `s3-publish` unpacks the
+  folder there (`YUMDRAKE_TEMP_DIR=/tmp`).
 - CloudWatch log groups and five alarms to an SNS topic you provide.
 
 ## What it assumes already exists

@@ -14,7 +14,68 @@ func selectionJob() spec.Job {
 	return spec.Job{ID: "roll", Groups: []spec.Group{
 		{ID: "backends", Services: []string{"billing", "orders"}},
 		{ID: "workers", Services: []string{"mailer", "billing"}},
+	}, Steps: []spec.Step{
+		{Name: "roll-backends", Use: "ecs-deploy", Group: "backends"},
+		{Name: "roll-workers", Use: "ecs-deploy", Group: "workers"},
 	}}
+}
+
+// mixedSelectionJob adds "ops", a group that only restarts and verifies, so it takes no version.
+func mixedSelectionJob() spec.Job {
+	job := selectionJob()
+	job.Groups = append(job.Groups, spec.Group{ID: "ops", Services: []string{"cache", "billing"}})
+	job.Steps = append(job.Steps,
+		spec.Step{Name: "restart-ops", Use: "ecs-restart", Group: "ops"},
+		spec.Step{Name: "check-ops", Use: "verify", Group: "ops"})
+	return job
+}
+
+func TestBuildSelectionVersionlessGroup(t *testing.T) {
+	latest := func(group string) (string, error) { return "", errors.New("--latest must skip " + group) }
+	t.Run("is selected without --set", func(t *testing.T) {
+		got, err := buildSelection(mixedSelectionJob(), nil, []string{"ops"}, false, latest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]selectionGroup{"ops": {Version: "", Services: map[string]string{"cache": "", "billing": ""}}}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("selection = %+v, want %+v", got, want)
+		}
+	})
+	t.Run("--latest skips it and still picks the other group", func(t *testing.T) {
+		got, err := buildSelection(mixedSelectionJob(), []string{"backends=1.0.0", "workers=1.0.0"}, nil, true,
+			func(g string) (string, error) {
+				if g == "ops" {
+					return "", errors.New("--latest must skip ops")
+				}
+				return "9", nil
+			})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got["ops"].Version != "" || len(got["ops"].Services) != 2 {
+			t.Errorf("ops = %+v", got["ops"])
+		}
+	})
+	t.Run("a version for it is an error", func(t *testing.T) {
+		for _, set := range []string{"ops=1.0.0", "ops.cache=1.0.0"} {
+			_, err := buildSelection(mixedSelectionJob(), []string{set}, []string{"ops"}, false, latest)
+			if err == nil || !strings.Contains(err.Error(), `group "ops" takes no version: none of its steps deploys a version`) {
+				t.Errorf("--set %s: err = %v", set, err)
+			}
+			if cli.ExitCodeFor(err) != 2 {
+				t.Errorf("exit code = %d, want 2", cli.ExitCodeFor(err))
+			}
+		}
+	})
+	t.Run("a group with copy-config and a restart still needs a version", func(t *testing.T) {
+		job := mixedSelectionJob()
+		job.Steps = append(job.Steps, spec.Step{Name: "config-ops", Use: "copy-config", Group: "ops"})
+		_, err := buildSelection(job, nil, []string{"ops"}, false, latest)
+		if err == nil || !strings.Contains(err.Error(), "--set ops=VERSION") {
+			t.Errorf("err = %v", err)
+		}
+	})
 }
 
 func TestBuildSelection(t *testing.T) {

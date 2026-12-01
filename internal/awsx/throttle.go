@@ -23,6 +23,10 @@ func TakeThrottles() int64 { return throttled.Swap(0) }
 // retryer hides it. Clients built from the returned configuration are counted.
 func ObserveThrottles(cfg aws.Config) aws.Config {
 	cfg.APIOptions = append(cfg.APIOptions[:len(cfg.APIOptions):len(cfg.APIOptions)], func(stack *middleware.Stack) error {
+		// A presigning client has no retry step, and nothing to count: it makes no call.
+		if _, hasRetry := stack.Finalize.Get("Retry"); !hasRetry {
+			return nil
+		}
 		return stack.Finalize.Insert(countThrottle, "Retry", middleware.After)
 	})
 	return cfg

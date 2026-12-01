@@ -367,7 +367,7 @@ func TestCreateFreezeRefusesJobsThatCannotRunInTheEnvironment(t *testing.T) {
 	h.freezeWorld()
 	h.src.put(jobsRepo, "j1", "jobs/dev-only.yaml", []byte(devOnlyJob))
 	h.registerJobAt("jobs/dev-only.yaml")
-	h.src.put(jobsRepo, "j1", "jobs/never-good.yaml", []byte("apiVersion: yumdrake/v1\nkind: Job\nbogus: true\n"))
+	h.src.put(jobsRepo, "j1", "jobs/never-good.yaml", []byte("apiVersion: yumdrake/v1\nkind: Job\njob: never-good\nbogus: true\n"))
 	h.registerJobAt("jobs/never-good.yaml")
 
 	body := func(env string, jobs ...string) map[string]any {
@@ -390,7 +390,7 @@ func TestCreateFreezeRefusesJobsThatCannotRunInTheEnvironment(t *testing.T) {
 func TestListJobsCarriesTheLabelsOfTheLastGoodDefinition(t *testing.T) {
 	h := newHarness(t)
 	h.freezeWorld()
-	h.src.put(jobsRepo, "j1", "jobs/never-good.yaml", []byte("apiVersion: yumdrake/v1\nkind: Job\nbogus: true\n"))
+	h.src.put(jobsRepo, "j1", "jobs/never-good.yaml", []byte("apiVersion: yumdrake/v1\nkind: Job\njob: never-good\nbogus: true\n"))
 	h.registerJobAt("jobs/never-good.yaml")
 
 	got := h.mustDo("GET", "/api/v1/jobs", nil, http.StatusOK)

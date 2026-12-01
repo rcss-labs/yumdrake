@@ -44,6 +44,7 @@ yumdrake run deploy-backend --env dev-02 --set backends=1.4.2 --yes --watch
 - `--set GROUP=VERSION` deploys a whole group; `--set GROUP.SERVICE=VERSION` overrides one service.
 - `--only NAME,...` narrows the selection to groups or services.
 - `--latest` lets a group with no `--set` take its newest common version.
+- A group that deploys no version (its steps only restart, check, stop or start services) needs no `--set`; `--set` for it is an error, `--latest` skips it, and `--only` works as usual. For example `yumdrake run stop-services --env qa --only worker --yes --watch`.
 - `--yes` skips the question, `--watch` follows the run, `--logs` prints every log line.
 
 Without a terminal and without `--yes` the run is planned, not started, and the exit code is 5.

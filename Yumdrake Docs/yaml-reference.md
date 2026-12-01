@@ -1,5 +1,7 @@
 # YAML reference
 
+New to YAML or to Yumdrake? Start with the beginner's guide, [Write the YAML files](how-to/write-the-yaml-files.md); this page is the full reference.
+
 Yumdrake reads three kinds of YAML file from GitHub:
 
 - `accounts.yaml`: the AWS accounts you deploy to and the environments in each.
@@ -125,11 +127,42 @@ environments:
 | `versions.pattern` | string | No | A regular expression (Go syntax) a tag must match to be offered. Default `^v?\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$`. |
 | `versions.sort` | string | No | `semver` (newest version first; a tag that is not a version sorts last) or `pushed` (newest push first). Default `semver`. |
 | `versions.limit` | integer | No | 1 to 1000. Default 100. |
+| `versions.from` | string | No | List the versions from an S3 location instead of an ECR repository: `s3://<bucket>/<key>`. The bucket is written out. The key holds `{version}` exactly once, as a whole path segment, and may hold `{service}`. The versions are the folders at the place of `{version}` that match `versions.pattern` and hold the rest of the key; if the key ends at `{version}`, the folder alone is the version. Not with `sort: pushed`. |
+| `versions.account` | string | No | The account, 12 digits in quotes and listed in `accounts.yaml`, whose connection lists `versions.from` and checks that the chosen version exists. Needs `versions.from`. Default: the account of the environment. |
 | `environments` | mapping | Yes | At least one entry. Each key is the name of an environment from `accounts.yaml`. |
-| `environments.<env>.ecs_service` | string | Yes | A full ECS service ARN: `arn:aws:ecs:<region>:<account>:service/<cluster>/<service>`. The account must be the one the environment is listed under in `accounts.yaml`. |
-| `environments.<env>.ecr_repository` | string | Yes | A full repository URI: `<account>.dkr.ecr.<region>.amazonaws.com/<repository>`. |
+| `environments.<env>.ecs_service` | string | With `ecr_repository` | A full ECS service ARN: `arn:aws:ecs:<region>:<account>:service/<cluster>/<service>`. The account must be the one the environment is listed under in `accounts.yaml`. Write both `ecs_service` and `ecr_repository`, or neither. |
+| `environments.<env>.ecr_repository` | string | With `ecs_service` | A full repository URI: `<account>.dkr.ecr.<region>.amazonaws.com/<repository>`. |
+| `environments.<env>.vars` | mapping | No | Named values for the placeholders of the steps. See [Vars](#vars). |
 | `environments.<env>.env_files` | list | No | Env files to copy from GitHub. |
 | `environments.<env>.tomls` | list | No | TOML files to copy from S3. |
+
+### A service without ECS fields
+
+A service whose environments have neither `ecs_service` nor `ecr_repository` is not an ECS service: it has config files, vars and, with `versions.from`, versions listed from S3. A step that acts on an ECS service (`ecs-deploy`, `ecs-restart`, `ecs-shutdown`, `ecs-resume`, and `verify` without a `url`) is refused for it: `step "x" uses ecs-deploy, but service "y" has no ecs_service in environment "z"` (for `verify`: `step "x" (verify) needs an ECS service or a url, but service "y" has no ecs_service in environment "z"`). The running-versions matrix shows such a service as `not_applicable`.
+
+```yaml
+apiVersion: yumdrake/v1
+kind: Service
+name: site
+versions:
+  pattern: '^\d+\.\d+\.\d+$'
+  from: s3://example-builds/site/{version}/site.zip
+  account: "111111111111"
+environments:
+  dev-01:
+    vars:
+      site_bucket: example-site-dev
+      distribution_id: E1DEV0EXAMPLE
+```
+
+### Vars
+
+`vars` maps a name to a value for one service in one environment. A step reads it as `{name}` (see [Placeholders](#placeholders)); a `run-code` step also gets it as the environment variable `YD_VAR_<NAME>`.
+
+- The name uses lower-case letters, digits and underscores, starts with a letter and has at most 32 characters. A built-in placeholder name is refused: `var name "env" is a built-in placeholder; pick another name`.
+- The value is a string of at most 256 bytes without control characters. Quote numbers.
+- At most 64 vars per environment.
+- Vars are shown in the plan and on the run page. They are not secrets.
 
 ### Env files
 
@@ -146,6 +179,7 @@ environments:
 | `name` | string | Yes | One path segment: no `/`. Unique within the service and environment. |
 | `source_toml_path` | string | Yes | `s3://<bucket>/<key>`. |
 | `destination_toml_path` | string | Yes | `s3://<bucket>/<key>`. |
+| `source_account` | string | No | The account, 12 digits in quotes and listed in `accounts.yaml`, whose connection reads the source. Default: the account of the environment. |
 
 ### Rules across files
 
@@ -153,6 +187,7 @@ environments:
 - Two config files in one environment may not share a destination, even across services.
 - Each target belongs to one environment across the whole inventory. The same `ecs_service` ARN or the same destination under two environments, or a `source_toml_path` equal to another environment's destination, is refused. The message names both places.
 - The service's own ECS ARN account must equal the account of the environment it is listed under.
+- `versions.account` and every `source_account` must be accounts of `accounts.yaml`.
 
 ## Job files
 
@@ -206,7 +241,7 @@ steps:
 
 | Field | Type | Required | Rules |
 | --- | --- | --- | --- |
-| `job` | string | Yes | The job id: a name. This is what `yumdrake run <job>` takes. |
+| `job` | string | Yes | The job id: a name of lower-case letters, digits and hyphens, starting with a letter or digit, at most 63 characters, with at least one letter (`7` is refused, `release-7` is fine) so it cannot be confused with a job's number. This is what `yumdrake run <job>` takes. |
 | `title` | string | Yes | Shown in the web application. Not empty. |
 | `folder` | string | Yes | The folder the job sits in. A single name (`Backend`) or a nested path (`Backend/Payments`): 1 to 8 names separated by `/`, each 1 to 64 characters, trimmed, without control characters. Names are matched ignoring case. Folders that do not exist are created the next time the job is read, and changing `folder` moves the job on the next read. Folders left empty stay, because permissions may point at them. A missing `folder` is a problem: `folder is required, for example folder: Backend`. |
 | `environment.labels` | list | Yes | At least one label, each once. Any valid label (see `environments[].label`). Only environments with one of these labels are offered. A label no environment uses yet matches nothing. |
@@ -219,17 +254,93 @@ steps:
 | `notify.slack` | string | No | A channel name starting with `#`. See [Set up Slack notifications](how-to/set-up-slack-notifications.md). |
 | `steps` | list | Yes | At least one step. |
 | `steps[].name` | string | Yes | A name, unique in the job. |
-| `steps[].use` | string | Yes | `copy-config` or `ecs-deploy`. |
+| `steps[].use` | string | Yes | One of `copy-config`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `s3-action`, `run-code`, `s3-publish` and `cf-invalidation`. |
 | `steps[].group` | string | Yes | A group id defined in `groups`. |
 | `steps[].max_parallel` | integer | No | At least 1. How many legs of this step run at once. Not set means no limit. |
-| `steps[].timeout` | duration | No | Only on `ecs-deploy` steps. Overrides the runner's rollout timeout for this step. |
+| `steps[].timeout` | duration | No | On every action except `copy-config`. Overrides the default wait of the action (the runner's rollout timeout for the ECS actions; 30 minutes for `s3-action`, `run-code` and `s3-publish`; 15 minutes for `cf-invalidation`). On `run-code` at most `6h`. |
+| `steps[].stable_for` | duration | No | Only on `verify` steps. How long the service must stay healthy without a break. From `1s` to `1h`. Default `30s`. |
+| `steps[].count` | integer | No | Only on `ecs-resume` steps. The number of tasks to start for a service nothing was recorded for. From 1 to 10000. |
 | `steps[].needs` | list | No | Each item is a step name, or a mapping with `step` and `scope`. |
 | `steps[].needs[].step` | string | Yes | A step of this job, not the step itself. No cycles are allowed. |
 | `steps[].needs[].scope` | string | No | `step` (default): wait for the whole other step. `service`: wait only for the same service's leg of that step; both steps must use the same group. |
 
+The fields of the actions for files, builds and websites. Each is allowed only on the action named; elsewhere the parser says `<field> is only allowed on <actions> steps, but step "x" uses "y"`.
+
+| Field | Type | Action | Rules |
+| --- | --- | --- | --- |
+| `steps[].do` | string | `s3-action` | Required. `get`, `put` or `delete`. |
+| `steps[].from` | string | `s3-action` (`get`, `put`), `s3-publish` | `get`: an S3 location `s3://<bucket>/<key>`; a key that ends with `/`, or none, is a folder. `put` and `s3-publish`: a workspace path. |
+| `steps[].to` | string | `s3-action` (`get`, `put`), `s3-publish` | `get`: a workspace path. `put`: an S3 location (a folder needs a key ending in `/`). `s3-publish`: an S3 folder whose key ends with `/`; the whole bucket is refused. |
+| `steps[].from_account` | string | `s3-action` (`get`) | The account that reads. 12 digits in quotes, or a placeholder. Default: the environment's account. |
+| `steps[].to_account` | string | `s3-action` (`put`), `s3-publish` | The account that writes. As above. Changing another account has [a rule](#changing-another-account). |
+| `steps[].target` | string | `s3-action` (`delete`) | Required. An S3 location whose key is not empty and has a written-out part. A key ending in `/` is a folder; any other key is exactly that object. |
+| `steps[].account` | string | `s3-action` (`delete`) | The account that deletes. As above. |
+| `steps[].max_objects` | integer | `s3-action` (`delete`) | 1 to 100000. Default 10000. More matches than this fail the plan. |
+| `steps[].image` | string | `run-code` | Required. A tag or a `sha256:` digest; no tag means refused (`image "x" needs an explicit tag or digest`), and so does `latest` without a digest. The image needs `sh`, `tar` and `curl`. |
+| `steps[].code` | string | `run-code` | Required. At most 16 KiB. Run with `sh -e`. Placeholders are never filled in. |
+| `steps[].path` | string | `run-code` | A workspace path. The code runs in it, and is given the entries at or below it. Default: the root. |
+| `steps[].keep` | list | `run-code` | Workspace paths, from the root, that the step leaves for later steps. Each must exist after the code; links are refused. |
+| `steps[].env` | mapping | `run-code` | Up to 64 names (`[A-Z_][A-Z0-9_]*`, not starting `YD_` or `AWS_`) to values of at most 4096 bytes. Placeholders work in the values. |
+| `steps[].cpu`, `steps[].memory` | integer | `run-code` | A Fargate size, memory in MiB. Default 2048 and 4096. |
+| `steps[].retries_on_interruption` | integer | `run-code` | 0 to 5. How many times to start the task again when Spot takes it. Default 2. |
+| `steps[].cache` | boolean | `run-code` | `true` reuses the kept paths when everything the code can see is the same. |
+| `steps[].delete` | boolean | `s3-publish` | Default `true`: remove live files the folder lacks. |
+| `steps[].last` | list | `s3-publish` | Glob patterns of files uploaded after the others. Default `["*.html"]`; `[]` means no file goes last. At most 100. |
+| `steps[].cache_control` | list | `s3-publish` | Items with `match` (a glob) and `value` (a header value of at most 256 characters). The first rule that matches a file sets its `Cache-Control`. |
+| `steps[].allow_shrink` | boolean | `s3-publish` | `true` allows publishing fewer than half the files that are live. Default `false`. |
+| `steps[].distribution` | string | `cf-invalidation` | Required. `arn:aws:cloudfront::<account>:distribution/<id>`. Placeholders work. The account in it decides which connection is used. |
+| `steps[].paths` | list | `cf-invalidation` | Paths starting with `/` (or a placeholder). At most 100. Default `["/*"]`. |
+| `steps[].url` | string | `verify` | An `http://` or `https://` address (placeholders work). The step asks it on every look. |
+| `steps[].expect_status` | integer | `verify` | 100 to 599. Default 200. Needs `url`. |
+| `steps[].expect_text` | string | `verify` | At most 1024 bytes that the first 1 MiB of the answer must hold. Needs `url`. |
+
 A bare name in `needs`, as in `needs: [config-backends]`, means `scope: step`.
 
-`timeout` is how long `ecs-deploy` waits for the rollout of one service. Without it the runner's `YUMDRAKE_ROLLOUT_TIMEOUT` (15 minutes) applies; see [Configuration](configuration.md#runner).
+`timeout` is how long the step waits for one service: for the rollout of `ecs-deploy` and `ecs-restart`, for the tasks to stop in `ecs-shutdown`, for the service to be steady in `ecs-resume`, and for the service to be healthy in `verify`. Without it the runner's `YUMDRAKE_ROLLOUT_TIMEOUT` (15 minutes) applies; see [Configuration](configuration.md#runner).
+
+What each action does:
+
+| Action | Does | Needs a version |
+| --- | --- | --- |
+| `copy-config` | Writes the service's config files to their S3 destinations. | Yes |
+| `ecs-deploy` | Registers a task definition revision with the new image and updates the service. Every container whose image comes from the service's `ecr_repository` gets the new image, pinned by digest; containers from other repositories are untouched. It fails with `no container uses the service's repository` when none matches. | Yes |
+| `ecs-restart` | Forces a new deployment of the service's current task definition and waits for it. A service with desired count 0 succeeds with nothing to do. | No |
+| `verify` | Changes nothing. Waits until the service has been healthy for `stable_for`: ACTIVE, desired count above 0, running count equal to desired count, one COMPLETED deployment, no task stopped since the step began, and healthy load balancer targets when the service has a load balancer. Fails at `timeout`, and at once on a service whose desired count is 0. With a `url` it also (or, for a service without ECS fields, only) asks that address from the runner on every look: the answer must have the expected status and text. Loopback, link-local, unspecified and multicast addresses and the metadata ranges are refused (`the URL resolves to an address verify may not call`), and so is anything the operator's `YUMDRAKE_VERIFY_URL_DENY` or `YUMDRAKE_VERIFY_URL_ALLOW` excludes (`the URL is not allowed by the runner's settings`). | No |
+| `ecs-shutdown` | Records the task count (and the auto scaling minimum, maximum and suspensions) in the ECS service tag `yumdrake:resume` before changing anything, lowers and suspends auto scaling when the service has it, sets the desired count to 0 and waits for the tasks to stop. A service already at 0 with nothing recorded succeeds and nothing is changed. | No |
+| `ecs-resume` | Starts the recorded number of tasks. Without a record, a service that already runs is left as it is, a stopped one gets the step's `count`, and with no `count` the step fails with `nothing recorded how many tasks this service had, and the step has no count`. Puts auto scaling back first, then the count, waits until the service is steady, then removes the tag. | No |
+| `s3-action` | `get` copies S3 objects (or a folder) into the run's workspace; `put` copies a workspace file or folder to S3 and never deletes; `delete` removes the objects of `target`. `get` fails with `the object changed since planning` when an object is not the one the plan saw; `delete` fails with `the objects under <target> changed since planning: <n> found, <m> planned` and deletes nothing. | Only if a field writes `{version}` |
+| `run-code` | Runs `code` in a one-off Fargate task in Yumdrake's own account, with the workspace entries it may read, and keeps the `keep` paths in the workspace. Exit statuses 96 to 99 are Yumdrake's (see [Troubleshooting](troubleshooting.md)). | Only if a field writes `{version}` |
+| `s3-publish` | Makes the S3 folder `to` hold exactly the files of the workspace folder `from`. Saves what it will overwrite or delete first, uploads new and changed files (those matching `last` after the others), removes the live files the folder lacks when `delete` is true. Refuses an empty folder, a folder with fewer than half the live files unless `allow_shrink` is true, more than 100000 live objects, and a whole bucket. | Only if a field writes `{version}` |
+| `cf-invalidation` | Asks CloudFront for one invalidation of `paths` per service and waits until it is complete. | Only if a field writes `{version}` |
+
+A group needs a version when any of its steps uses `copy-config` or `ecs-deploy`, or writes `{version}` in a field that takes placeholders. A group whose steps use only the other actions takes no version: the web application shows no version picker for it, the command line needs no `--set`, and giving a version is the error `group "x" takes no version: none of its steps deploys a version`. A group with a `copy-config` step followed by `ecs-restart` needs a version, because `copy-config` reads the config branch of that version. In the API the job definition marks each group with `needs_version`.
+
+Runs of `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `s3-action`, `run-code` and `cf-invalidation` cannot be restored. The inverse of a shutdown is a job with `ecs-resume`. A run of `s3-publish` can be restored: Restore puts back the files a publish replaced or removed and removes the files it added, leaving alone anything changed since.
+
+### Placeholders
+
+A name in braces in a field that takes placeholders is filled in once for every service of the group, for the environment of the run.
+
+| Placeholder | Value |
+| --- | --- |
+| `{env}`, `{label}` | The name and the label of the run's environment. |
+| `{service}` | The service the step is working on. |
+| `{version}` | The version chosen for the group. A step that writes it needs a version. |
+| `{account}` | The environment's AWS account. |
+| `{run}` | The run's number. Refused in an account field (`an account cannot depend on {run}`). |
+| any var | The var of the service in that environment. |
+
+Placeholders work in: `from` and `from_account` (`s3-action` `get`), `to` and `to_account` (`put`), `target` and `account` (`delete`), the values of `env`, `to` and `to_account` of `s3-publish`, `distribution` and `paths` of `cf-invalidation`, and `url` of `verify`. They never work in a workspace path, in `image` or in `code`. `{{` and `}}` write a literal brace. An unknown name is an error (`unknown placeholder {x}`), found in every environment the job may run in when the file is read. Once filled in, an account must be 12 digits, an S3 location well formed, a distribution an ARN and a URL an `http` or `https` address.
+
+### The workspace
+
+Steps that move files use the run's workspace: files and folders kept in the S3 bucket of `YUMDRAKE_WORKSPACE_BUCKET`, one set for each service of each run, deleted when the run ends. `s3-action get` and `run-code` (`keep`) write entries; `s3-action put`, `s3-publish` and `run-code` read them. A path is relative, `/`-separated, at most 512 characters, with no empty, `.` or `..` part, backslash, brace or control character. A step may read a path only when a step it needs (directly or through others, in the same group) writes exactly that path; otherwise the file is refused with `step "x" reads "p" from the workspace, but no step it needs writes that path`. A `run-code` step is given every entry at or below its `path`. A reader is held to the object the writer recorded: `the workspace entry <path> changed after the step that made it finished`.
+
+### Changing another account
+
+Reading from another connected account (`versions.account`, `source_account`, `from_account`) is always allowed. A step that changes an account other than the run's own (`to_account`, `account` of a delete, the account in a `distribution`) needs the job to be allowed in an environment of that account (one of its labels is in `environment.labels`): `step "x" changes AWS account N, but the job may not run in any environment of that account (its labels are ...); seen when it runs in ...`. The person starting the run needs `run` in every such environment, the run follows those environments' approvals and freezes, and every account must be one of `accounts.yaml`. See [Concepts](concepts.md#changing-another-aws-account).
+
+Two steps of one run may not write the same S3 location, and a folder may not be written together with a location inside it: `the run writes to s3://... more than once` and `the run writes to s3://... and also to s3://..., which lies inside it`.
 
 ## Common mistakes
 
@@ -240,6 +351,23 @@ A bare name in `needs`, as in `needs: [config-backends]`, means `scope: step`.
 | `ecs_service ... is in account ... but environment ... is account ...` | The ARN belongs to another account than the environment. |
 | `source_env_path "..." is invalid: expected <owner>/<repo>/<path>` | The path needs the owner, the repository and a file path. |
 | `source_env_path "..." is invalid: the path must not contain ...` | Remove `.` or `..` segments, backslashes, percent signs and control characters from the path. |
-| `timeout is only allowed on ecs-deploy steps` | Remove `timeout` from a `copy-config` step. |
+| `timeout is not allowed on copy-config steps, but step "x" uses "copy-config"` | Remove `timeout` from the `copy-config` step. |
+| `stable_for is only allowed on verify steps, but step "x" uses "y"` | Remove `stable_for` or use `verify`. |
+| `count is only allowed on ecs-resume steps, but step "x" uses "y"` | Remove `count` or use `ecs-resume`. |
+| `group "x" takes no version: none of its steps deploys a version` | A version was given for a group that only restarts, checks, stops or starts services. |
 | `needs scope "service" requires the same group` | A service-scoped need links two steps of different groups. |
 | `steps form a dependency cycle` | Remove one of the `needs`. |
+| `unknown placeholder {x}` | The name is neither built in nor a var of the service in an environment the job may run in. |
+| `var name "x" is a built-in placeholder; pick another name` | Rename the var. |
+| `<field> is only allowed on <action> steps, but step "x" uses "y"` | The field belongs to another action. |
+| `<field> is only allowed with do: <get or put or delete>, but step "x" has do: <y>` | The field belongs to another value of `do`. |
+| `step "x" reads "p" from the workspace, but no step it needs writes that path` | A step must write `p` (`get` `to`, or `run-code` `keep`) and be in `needs`, with the same text. |
+| `to "s3://b/site" must end with /: it names the folder the site is published into` | An `s3-publish` destination is a folder. |
+| `target "..." is refused: its key is only placeholders ...` | Write part of the key out. |
+| `image "x:latest" uses the latest tag, which moves: pin a tag or a digest` | Pin a tag or a digest. |
+| `timeout ... is more than 6h on a run-code step: ...` | A `run-code` step is at most 6 hours. |
+| `versions.from "..." must contain {version} exactly once` | One `{version}`, as a whole path segment. |
+| `versions.sort: pushed cannot be used with versions.from` | Use `semver`. |
+| `expect_status needs url: ...` | `expect_status` and `expect_text` need `url`. |
+| `step "x" changes AWS account N, but the job may not run in any environment of that account` | See [Changing another account](#changing-another-account). |
+| `<field> "N" is not an account in accounts.yaml` | List the account or fix the number. |

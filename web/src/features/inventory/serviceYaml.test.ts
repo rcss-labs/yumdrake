@@ -75,3 +75,13 @@ describe('environmentBlock', () => {
     expect(environmentBlock(source, summary('qa', 6), 'qa')).toBe(source)
   })
 })
+
+describe('environmentBlock for a service without ECS fields', () => {
+  const text = ['name: site', 'environments:', '  prod:', '    vars:', '      BUCKET: site-bucket', '      DEV: "x"', '  dev:', '    vars:', '      BUCKET: dev-bucket', ''].join('\n')
+  const block: ServiceEnvironment = { ecs_service: '', ecr_repository: '', vars: { BUCKET: 'site-bucket' }, env_files: [], tomls: [], line: 4 }
+
+  it('returns the block that starts with vars, including its nested names', () => {
+    const service: ServiceSummary = { name: 'site', environments: ['prod'], file: 'services/site.yaml', blocks: { prod: block }, source: text }
+    expect(environmentBlock(text, service, 'prod')).toBe(['  prod:', '    vars:', '      BUCKET: site-bucket', '      DEV: "x"'].join('\n'))
+  })
+})

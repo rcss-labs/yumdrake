@@ -84,22 +84,38 @@ type Toml struct {
 	Name        string `json:"name"`
 	Source      string `json:"source"`
 	Destination string `json:"destination"`
-	Line        int    `json:"line"`
+	// SourceAccount is the account whose role reads Source; "" means the
+	// environment's own account.
+	SourceAccount string `json:"source_account,omitempty"`
+	Line          int    `json:"line"`
 }
 
 type VersionRule struct {
 	Pattern string `json:"pattern"`
 	Sort    string `json:"sort"`
 	Limit   int    `json:"limit"`
+	// From lists versions from an S3 location instead of an ECR repository:
+	// s3://<bucket>/<key template> with {version} once and optionally {service}.
+	From string `json:"from,omitempty"`
+	// Account is the account whose discovery credential lists From; "" means the
+	// environment's own account.
+	Account string `json:"account,omitempty"`
 }
 
+// ServiceEnv is one environment block of a service file. ECSService and
+// ECRRepository come as a pair: both set (an ECS service) or both empty (a
+// service that only owns files, workspaces and vars).
 type ServiceEnv struct {
-	ECSService    string    `json:"ecs_service"`
-	ECRRepository string    `json:"ecr_repository"`
-	EnvFiles      []EnvFile `json:"env_files"`
-	Tomls         []Toml    `json:"tomls"`
-	Line          int       `json:"line"`
+	ECSService    string            `json:"ecs_service"`
+	ECRRepository string            `json:"ecr_repository"`
+	Vars          map[string]string `json:"vars,omitempty"`
+	EnvFiles      []EnvFile         `json:"env_files"`
+	Tomls         []Toml            `json:"tomls"`
+	Line          int               `json:"line"`
 }
+
+// HasECS says whether the environment has an ECS service to deploy to.
+func (e ServiceEnv) HasECS() bool { return e.ECSService != "" }
 
 type Service struct {
 	File         string                `json:"file"`
@@ -122,8 +138,56 @@ type Step struct {
 	Group       string        `json:"group"`
 	MaxParallel int           `json:"max_parallel"` // 0 means not set
 	Timeout     time.Duration `json:"timeout"`      // 0 means not set
-	Needs       []Need        `json:"needs"`
-	Line        int           `json:"line"`
+	// StableFor is how long a verify step needs the service healthy; 0 means not set.
+	StableFor time.Duration `json:"stable_for,omitempty"`
+	// Count is the fallback task count of an ecs-resume step; 0 means not set.
+	Count int    `json:"count,omitempty"`
+	Needs []Need `json:"needs"`
+	Line  int    `json:"line"`
+
+	// s3-action. From and To are an S3 location or a workspace path depending
+	// on Do; see StepFields.
+	Do          string `json:"do,omitempty"`
+	From        string `json:"from,omitempty"`
+	FromAccount string `json:"from_account,omitempty"`
+	To          string `json:"to,omitempty"`
+	ToAccount   string `json:"to_account,omitempty"`
+	Target      string `json:"target,omitempty"`
+	Account     string `json:"account,omitempty"`
+	MaxObjects  int    `json:"max_objects,omitempty"` // 0 means not set
+
+	// run-code
+	Image                 string            `json:"image,omitempty"`
+	Code                  string            `json:"code,omitempty"`
+	Path                  string            `json:"path,omitempty"`
+	Keep                  []string          `json:"keep,omitempty"`
+	Env                   map[string]string `json:"env,omitempty"`
+	CPU                   int               `json:"cpu,omitempty"`    // 0 means not set
+	Memory                int               `json:"memory,omitempty"` // 0 means not set
+	RetriesOnInterruption *int              `json:"retries_on_interruption,omitempty"`
+	Cache                 *bool             `json:"cache,omitempty"`
+
+	// s3-publish (From, To and ToAccount are shared with s3-action)
+	Delete       *bool              `json:"delete,omitempty"`
+	Last         []string           `json:"last,omitempty"`
+	CacheControl []CacheControlRule `json:"cache_control,omitempty"`
+	AllowShrink  *bool              `json:"allow_shrink,omitempty"`
+
+	// cf-invalidation
+	Distribution string   `json:"distribution,omitempty"`
+	Paths        []string `json:"paths,omitempty"`
+
+	// verify with a URL
+	URL          string `json:"url,omitempty"`
+	ExpectStatus int    `json:"expect_status,omitempty"` // 0 means 200
+	ExpectText   string `json:"expect_text,omitempty"`
+}
+
+// CacheControlRule sets the Cache-Control header of the published files whose
+// path matches Match.
+type CacheControlRule struct {
+	Match string `json:"match"`
+	Value string `json:"value"`
 }
 
 // Group is a named list of services; Job.Groups keeps file order.

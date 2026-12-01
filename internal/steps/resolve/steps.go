@@ -1,0 +1,474 @@
+package resolve
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/cloudfront"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+
+	"github.com/rcss-labs/yumdrake/internal/manifest"
+	"github.com/rcss-labs/yumdrake/internal/spec"
+)
+
+// Check names of the generic actions; each is followed by " <step name>".
+const (
+	checkWorkspace            = "workspace configured"
+	checkRunCode              = "run-code is configured"
+	checkPlaceholders         = "placeholders"
+	checkSourceReadable       = "source readable"
+	checkDestinationReachable = "destination reachable"
+	checkTargetListed         = "target listed"
+	checkVersionExists        = "version exists"
+	checkDistributionExists   = "distribution exists"
+)
+
+// S3Lister is the listing half of an S3 client.
+type S3Lister interface {
+	ListObjectsV2(ctx context.Context, in *s3.ListObjectsV2Input, opts ...func(*s3.Options)) (*s3.ListObjectsV2Output, error)
+}
+
+// MaxListedObjects bounds how many objects a plan lists under one prefix.
+const MaxListedObjects = 100000
+
+// planSteps resolves the steps of the service's group that use the generic
+// actions: it fills in their placeholders, records the result in the manifest
+// and reads and checks the S3 side of the ones that have one, with the
+// credential of the account each side names.
+func (s *serviceRun) planSteps(ctx context.Context) {
+	if len(s.t.steps) == 0 {
+		return
+	}
+	for _, step := range s.t.steps {
+		if step.UsesWorkspace() && s.r.x.d.WorkspaceBucket == "" {
+			s.add(&s.core, checkWorkspace, "failed", "step "+step.Name+" uses the run workspace, but YUMDRAKE_WORKSPACE_BUCKET is not set on the runner")
+			break
+		}
+	}
+	for _, step := range s.t.steps {
+		if step.Use != "run-code" {
+			continue
+		}
+		if missing := s.r.x.d.RunCodeMissing; len(missing) > 0 {
+			s.add(&s.core, checkRunCode, "failed", "step "+step.Name+" runs code in a one-off task, but these runner settings are not set: "+strings.Join(missing, ", "))
+		} else {
+			s.add(&s.core, checkRunCode, "passed", "the runner can start one-off tasks for the run-code steps")
+		}
+		break
+	}
+	environment := spec.Environment{Name: s.r.run.Environment, Label: s.r.run.Label, AWSAccount: s.r.run.AWSAccount}
+	values := spec.PlaceholderValues(environment, s.t.name, s.t.env.Vars, s.t.version, strconv.FormatInt(s.r.run.ID, 10))
+	for _, step := range s.t.steps {
+		name := checkPlaceholders + " " + step.Name
+		expanded, err := step.Expand(values)
+		if err != nil {
+			s.add(&s.core, name, "failed", err.Error())
+			s.svc.Steps = append(s.svc.Steps, manifest.StepPlan{Name: step.Name, Use: step.Use, Do: step.Do, Unreadable: true})
+			continue
+		}
+		if problems := expanded.CheckExpanded(); len(problems) > 0 {
+			s.add(&s.core, name, "failed", strings.Join(problems, "; "))
+			s.svc.Steps = append(s.svc.Steps, manifest.StepPlan{Name: step.Name, Use: step.Use, Do: step.Do, Unreadable: true})
+			continue
+		}
+		plan := s.stepPlanOf(expanded)
+		switch {
+		case step.Use == "s3-action" && step.Do == "get":
+			s.planGet(ctx, expanded, &plan)
+		case step.Use == "s3-action" && step.Do == "put":
+			s.planDestination(ctx, expanded, &plan)
+		case step.Use == "s3-publish":
+			s.planPublish(ctx, expanded, &plan)
+		case step.Use == "cf-invalidation":
+			s.planInvalidation(ctx, expanded, &plan)
+		case step.Use == "s3-action" && step.Do == "delete":
+			s.planDelete(ctx, expanded, &plan)
+		}
+		s.svc.Steps = append(s.svc.Steps, plan)
+	}
+}
+
+// stepPlanOf records the resolved fields of a filled-in step, with the
+// effective account of each S3 side.
+func (s *serviceRun) stepPlanOf(step spec.Step) manifest.StepPlan {
+	own := s.r.run.AWSAccount
+	orOwn := func(account string) string {
+		if account == "" {
+			return own
+		}
+		return account
+	}
+	plan := manifest.StepPlan{Name: step.Name, Use: step.Use, Do: step.Do}
+	switch step.Use {
+	case "s3-action":
+		switch step.Do {
+		case "get":
+			plan.From, plan.FromAccount, plan.To = step.From, orOwn(step.FromAccount), step.To
+		case "put":
+			plan.From, plan.To, plan.ToAccount = step.From, step.To, orOwn(step.ToAccount)
+		case "delete":
+			plan.Target, plan.Account, plan.MaxObjects = step.Target, orOwn(step.Account), step.EffectiveMaxObjects()
+		}
+	case "run-code":
+		sum := sha256.Sum256([]byte(step.Code))
+		plan.Image, plan.CodeSHA256, plan.Path, plan.Keep, plan.Env = step.Image, hex.EncodeToString(sum[:]), step.Path, step.Keep, step.Env
+		plan.CPU, plan.Memory = step.EffectiveCPU(), step.EffectiveMemory()
+		plan.Cache = step.Cache != nil && *step.Cache
+	case "s3-publish":
+		deletes := step.PublishDeletes()
+		plan.From, plan.To, plan.ToAccount = step.From, step.To, orOwn(step.ToAccount)
+		plan.Delete, plan.Last, plan.AllowShrink = &deletes, step.PublishLast(), step.AllowShrink != nil && *step.AllowShrink
+		for _, rule := range step.CacheControl {
+			plan.CacheControl = append(plan.CacheControl, manifest.CacheHeader{Match: rule.Match, Value: rule.Value})
+		}
+	case "cf-invalidation":
+		plan.Distribution, plan.Paths = step.Distribution, step.EffectiveInvalidationPaths()
+	case "verify":
+		plan.URL, plan.ExpectStatus, plan.ExpectText = step.URL, step.EffectiveExpectStatus(), step.ExpectText
+	}
+	return plan
+}
+
+// s3Reader returns the plan-side S3 client of account for bucket.
+func (s *serviceRun) s3Reader(ctx context.Context, account, bucket string) (S3PlanAPI, string) {
+	region := s.r.x.d.BucketRegion(ctx, bucket)
+	if region == "" {
+		return nil, "could not find the region of bucket " + bucket
+	}
+	clients, err := s.r.clientsForAccount(ctx, account, region)
+	if err != nil {
+		return nil, ErrorDetail("sign-in", err)
+	}
+	api, ok := clients.PlanS3()
+	if !ok {
+		return nil, "the S3 client cannot list or head objects"
+	}
+	return api, ""
+}
+
+func (s *serviceRun) planGet(ctx context.Context, step spec.Step, plan *manifest.StepPlan) {
+	name := checkSourceReadable + " " + step.Name
+	location, _ := spec.ParseS3Location(step.From)
+	api, problem := s.s3Reader(ctx, plan.FromAccount, location.Bucket)
+	if api == nil {
+		plan.Unreadable = true
+		s.add(&s.sources, name, "failed", problem)
+		return
+	}
+	prefix := location.Key == "" || strings.HasSuffix(location.Key, "/")
+	if !prefix {
+		object, found, err := s.headObject(ctx, api, location)
+		switch {
+		case err != nil:
+			plan.Unreadable = true
+			s.add(&s.sources, name, "failed", ErrorDetail("s3:HeadObject", err))
+		case !found:
+			plan.Unreadable = true
+			s.add(&s.sources, name, "failed", step.From+" does not exist")
+		default:
+			plan.Source = &manifest.PinnedSource{Count: 1, TotalSize: object.Size, Objects: []manifest.PinnedObject{object}}
+			s.add(&s.sources, name, "passed", fmt.Sprintf("%d bytes, ETag %s, read with account %s", object.Size, object.ETag, plan.FromAccount))
+		}
+		return
+	}
+	objects, err := s.listObjects(ctx, api, location)
+	if err != nil {
+		plan.Unreadable = true
+		s.add(&s.sources, name, "failed", err.Error())
+		return
+	}
+	plan.Source = PinPrefix(objects)
+	s.add(&s.sources, name, "passed", fmt.Sprintf("%d objects, %d bytes under %s, read with account %s", plan.Source.Count, plan.Source.TotalSize, step.From, plan.FromAccount))
+}
+
+// PinPrefix pins a listing: the count, the total size, a hash of the sorted
+// key and ETag list and, for a short listing, the objects themselves.
+func PinPrefix(objects []manifest.PinnedObject) *manifest.PinnedSource {
+	pinned := &manifest.PinnedSource{Prefix: true, Count: len(objects)}
+	hash := sha256.New()
+	for _, object := range objects {
+		pinned.TotalSize += object.Size
+		_, _ = fmt.Fprintf(hash, "%s\t%s\t%s\n", object.Key, object.ETag, object.VersionID)
+	}
+	pinned.ListHash = hex.EncodeToString(hash.Sum(nil))
+	if len(objects) <= manifest.MaxPinnedObjects {
+		pinned.Objects = objects
+	}
+	return pinned
+}
+
+// PinMatched pins the objects a delete would remove: count, total size, a hash
+// of the sorted keys and, for a short list, the keys themselves. The plan and
+// the delete executor both use it, so the two hashes are comparable.
+func PinMatched(objects []manifest.PinnedObject) *manifest.Matched {
+	keys := make([]string, len(objects))
+	matched := &manifest.Matched{Count: len(objects)}
+	for i, object := range objects {
+		keys[i] = object.Key
+		matched.TotalSize += object.Size
+	}
+	sort.Strings(keys)
+	matched.KeysHash = HashKeys(keys)
+	if len(keys) <= manifest.MaxPinnedObjects {
+		matched.Keys = keys
+	}
+	return matched
+}
+
+// HashKeys is the hash of a sorted key list that Matched.KeysHash holds.
+func HashKeys(sortedKeys []string) string {
+	hash := sha256.New()
+	for _, key := range sortedKeys {
+		_, _ = fmt.Fprintf(hash, "%s\n", key)
+	}
+	return hex.EncodeToString(hash.Sum(nil))
+}
+
+func (s *serviceRun) headObject(ctx context.Context, api S3PlanAPI, location spec.S3Location) (object manifest.PinnedObject, found bool, err error) {
+	found = true
+	err = s.call(ctx, "s3:HeadObject", "s3://"+location.Bucket+"/"+location.Key, func(ctx context.Context) error {
+		out, callErr := api.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(location.Bucket), Key: aws.String(location.Key)})
+		if isMissing(callErr) {
+			found = false
+			return nil
+		}
+		if callErr != nil {
+			return callErr
+		}
+		object = manifest.PinnedObject{
+			Key: location.Key, ETag: aws.ToString(out.ETag), VersionID: aws.ToString(out.VersionId), Size: aws.ToInt64(out.ContentLength),
+		}
+		return nil
+	})
+	return object, found, err
+}
+
+// listObjects lists every object under the prefix, sorted by key, as one logged call.
+func (s *serviceRun) listObjects(ctx context.Context, api S3PlanAPI, location spec.S3Location) ([]manifest.PinnedObject, error) {
+	var objects []manifest.PinnedObject
+	err := s.call(ctx, "s3:ListObjectsV2", "s3://"+location.Bucket+"/"+location.Key, func(ctx context.Context) (callErr error) {
+		objects, callErr = ListPrefix(ctx, api, location.Bucket, location.Key)
+		return callErr
+	})
+	if errors.Is(err, ErrTooManyObjects) {
+		return nil, fmt.Errorf("more than %d objects under s3://%s/%s", MaxListedObjects, location.Bucket, location.Key)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s", ErrorDetail("s3:ListObjectsV2", err))
+	}
+	return objects, nil
+}
+
+// ErrTooManyObjects says a listing is longer than MaxListedObjects.
+var ErrTooManyObjects = errors.New("too many objects")
+
+// ListPrefix lists every object under a prefix, sorted by key. More than
+// MaxListedObjects gives ErrTooManyObjects: nothing here pretends to know a
+// huge listing. The plan and the executors both use it, so what is pinned and
+// what is checked are listed the same way.
+func ListPrefix(ctx context.Context, api S3Lister, bucket, prefix string) ([]manifest.PinnedObject, error) {
+	var objects []manifest.PinnedObject
+	var token *string
+	for {
+		callCtx, cancel := context.WithTimeout(ctx, CallTimeout)
+		page, err := api.ListObjectsV2(callCtx, &s3.ListObjectsV2Input{Bucket: aws.String(bucket), Prefix: aws.String(prefix), ContinuationToken: token})
+		cancel()
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range page.Contents {
+			objects = append(objects, manifest.PinnedObject{Key: aws.ToString(item.Key), ETag: aws.ToString(item.ETag), Size: aws.ToInt64(item.Size)})
+		}
+		if len(objects) > MaxListedObjects {
+			return nil, ErrTooManyObjects
+		}
+		if !aws.ToBool(page.IsTruncated) || page.NextContinuationToken == nil {
+			break
+		}
+		token = page.NextContinuationToken
+	}
+	sort.Slice(objects, func(i, j int) bool { return objects[i].Key < objects[j].Key })
+	return objects, nil
+}
+
+func (s *serviceRun) planDestination(ctx context.Context, step spec.Step, plan *manifest.StepPlan) {
+	name := checkDestinationReachable + " " + step.Name
+	location, _ := spec.ParseS3Location(step.To)
+	api, problem := s.s3Reader(ctx, plan.ToAccount, location.Bucket)
+	if api == nil {
+		plan.Unreadable = true
+		s.add(&s.dest, name, "failed", problem)
+		return
+	}
+	err := s.call(ctx, "s3:HeadBucket", location.Bucket, func(ctx context.Context) error {
+		_, callErr := api.HeadBucket(ctx, &s3.HeadBucketInput{Bucket: aws.String(location.Bucket)})
+		return callErr
+	})
+	if err != nil {
+		plan.Unreadable = true
+		s.add(&s.dest, name, "failed", ErrorDetail("s3:HeadBucket", err))
+		return
+	}
+	s.add(&s.dest, name, "passed", fmt.Sprintf("bucket %s answers to account %s", location.Bucket, plan.ToAccount))
+}
+
+// planPublish checks the destination like a put does, and also lists the live
+// prefix to show its count and size in the check. They are not pinned in the
+// manifest, whose identity covers the steps: a live prefix that another run
+// changed meanwhile must not void the approval, because a publish works out
+// its own changes when it runs, from the folder the build makes.
+func (s *serviceRun) planPublish(ctx context.Context, step spec.Step, plan *manifest.StepPlan) {
+	name := checkDestinationReachable + " " + step.Name
+	location, _ := spec.ParseS3Location(step.To)
+	api, problem := s.s3Reader(ctx, plan.ToAccount, location.Bucket)
+	if api == nil {
+		plan.Unreadable = true
+		s.add(&s.dest, name, "failed", problem)
+		return
+	}
+	err := s.call(ctx, "s3:HeadBucket", location.Bucket, func(ctx context.Context) error {
+		_, callErr := api.HeadBucket(ctx, &s3.HeadBucketInput{Bucket: aws.String(location.Bucket)})
+		return callErr
+	})
+	if err != nil {
+		plan.Unreadable = true
+		s.add(&s.dest, name, "failed", ErrorDetail("s3:HeadBucket", err))
+		return
+	}
+	live, err := s.listObjects(ctx, api, location)
+	if err != nil {
+		plan.Unreadable = true
+		s.add(&s.dest, name, "failed", err.Error())
+		return
+	}
+	var size int64
+	for _, object := range live {
+		size += object.Size
+	}
+	s.add(&s.dest, name, "passed", fmt.Sprintf("bucket %s answers to account %s; %s holds %d objects (%d bytes) now. The files to change are known after the build, when the step runs",
+		location.Bucket, plan.ToAccount, step.To, len(live), size))
+}
+
+// cloudFrontRegion is where the CloudFront API is signed.
+const cloudFrontRegion = "us-east-1"
+
+// planInvalidation checks, with the credential of the account in the
+// distribution's ARN, that the distribution exists.
+func (s *serviceRun) planInvalidation(ctx context.Context, step spec.Step, plan *manifest.StepPlan) {
+	name := checkDistributionExists + " " + step.Name
+	account, _ := spec.DistributionAccount(step.Distribution)
+	id, _ := spec.DistributionID(step.Distribution)
+	clients, err := s.r.clientsForAccount(ctx, account, cloudFrontRegion)
+	if err != nil {
+		plan.Unreadable = true
+		s.add(&s.core, name, "failed", ErrorDetail("sign-in", err))
+		return
+	}
+	if clients.CloudFront == nil {
+		plan.Unreadable = true
+		s.add(&s.core, name, "failed", "the CloudFront client is not available")
+		return
+	}
+	var status string
+	err = s.call(ctx, "cloudfront:GetDistribution", id, func(ctx context.Context) error {
+		out, callErr := clients.CloudFront.GetDistribution(ctx, &cloudfront.GetDistributionInput{Id: aws.String(id)})
+		if callErr == nil && out.Distribution != nil {
+			status = aws.ToString(out.Distribution.Status)
+		}
+		return callErr
+	})
+	if err != nil {
+		plan.Unreadable = true
+		s.add(&s.core, name, "failed", ErrorDetail("cloudfront:GetDistribution", err))
+		return
+	}
+	s.add(&s.core, name, "passed", fmt.Sprintf("distribution %s exists in account %s (%s); it will be asked to invalidate %s", id, account, status, strings.Join(plan.Paths, ", ")))
+}
+
+func (s *serviceRun) planDelete(ctx context.Context, step spec.Step, plan *manifest.StepPlan) {
+	name := checkTargetListed + " " + step.Name
+	location, _ := spec.ParseS3Location(step.Target)
+	api, problem := s.s3Reader(ctx, plan.Account, location.Bucket)
+	if api == nil {
+		plan.Unreadable = true
+		s.add(&s.core, name, "failed", problem)
+		return
+	}
+	var matched []manifest.PinnedObject
+	if strings.HasSuffix(location.Key, "/") {
+		var err error
+		if matched, err = s.listObjects(ctx, api, location); err != nil {
+			plan.Unreadable = true
+			s.add(&s.core, name, "failed", err.Error())
+			return
+		}
+	} else { // one exact key: never a longer key that merely starts with it
+		object, found, err := s.headObject(ctx, api, location)
+		if err != nil {
+			plan.Unreadable = true
+			s.add(&s.core, name, "failed", ErrorDetail("s3:HeadObject", err))
+			return
+		}
+		if found {
+			matched = append(matched, object)
+		}
+	}
+	plan.Matched = PinMatched(matched)
+	total := plan.Matched.TotalSize
+	if limit := step.EffectiveMaxObjects(); len(matched) > limit {
+		s.add(&s.core, name, "failed", fmt.Sprintf("%d objects match %s, more than max_objects %d: nothing would be deleted", len(matched), step.Target, limit))
+		return
+	}
+	s.add(&s.core, name, "passed", fmt.Sprintf("%d objects, %d bytes would be deleted from %s with account %s", len(matched), total, step.Target, plan.Account))
+}
+
+// checkVersionExists looks, with the account of versions.from, for the object
+// (or, when the template ends at the version folder, for any object under it)
+// that makes the chosen version one the service's list would offer.
+func (s *serviceRun) checkVersionExists(ctx context.Context) {
+	filled, err := spec.Substitute(s.t.versions.From, map[string]string{"service": s.t.name, "version": s.t.version})
+	location, parseErr := spec.ParseS3Location(filled)
+	if err != nil || parseErr != nil {
+		s.add(&s.core, checkVersionExists, "failed", "versions.from does not give a location for version "+s.t.version)
+		return
+	}
+	account := s.t.versions.Account
+	if account == "" {
+		account = s.r.run.AWSAccount
+	}
+	api, problem := s.s3Reader(ctx, account, location.Bucket)
+	if api == nil {
+		s.add(&s.core, checkVersionExists, "failed", problem)
+		return
+	}
+	var found bool
+	target := "s3://" + location.Bucket + "/" + location.Key
+	if folder := strings.HasSuffix(s.t.versions.From, "{version}") || strings.HasSuffix(s.t.versions.From, "{version}/"); folder {
+		// The version folder alone is the version.
+		location.Key = strings.TrimSuffix(location.Key, "/") + "/"
+		target = "s3://" + location.Bucket + "/" + location.Key
+		var objects []manifest.PinnedObject
+		err = s.call(ctx, "s3:ListObjectsV2", target, func(ctx context.Context) (callErr error) {
+			objects, callErr = ListPrefix(ctx, api, location.Bucket, location.Key)
+			return callErr
+		})
+		found = len(objects) > 0
+	} else {
+		_, found, err = s.headObject(ctx, api, location)
+	}
+	switch {
+	case err != nil && !errors.Is(err, ErrTooManyObjects):
+		s.add(&s.core, checkVersionExists, "failed", ErrorDetail("s3", err))
+	case !found && !errors.Is(err, ErrTooManyObjects):
+		s.add(&s.core, checkVersionExists, "failed", target+" does not exist")
+	default:
+		s.add(&s.core, checkVersionExists, "passed", target+" exists, read with account "+account)
+	}
+}

@@ -34,6 +34,7 @@ function unavailableReason(service: string, versions: GroupVersions | undefined)
 }
 
 function groupVersion(group: JobGroup, versions: GroupVersions | undefined, choices: Choices): string {
+  if (!group.needs_version) return ''
   return choices.versions[group.id] ?? versions?.common[0] ?? ''
 }
 
@@ -47,8 +48,8 @@ function buildSelection(groups: JobGroup[], data: JobVersions, choices: Choices)
     const selected = availableServices(group, versions).filter((service) => !choices.unticked[serviceKey(group, service)])
     if (selected.length === 0) continue
     const version = groupVersion(group, versions, choices)
-    if (version === '') missingVersion = true
-    const effective = (service: string) => choices.overrides[serviceKey(group, service)] || version
+    if (group.needs_version && version === '') missingVersion = true
+    const effective = (service: string) => (group.needs_version ? choices.overrides[serviceKey(group, service)] || version : '')
     const overrides = selected.filter((service) => effective(service) !== version).map((service): [string, string] => [service, effective(service)])
     // The engine selects only the services a group names (an absent `services` selects none), so every selected service is named.
     selection[group.id] = { version, services: Object.fromEntries(selected.map((service) => [service, effective(service)])) }
@@ -68,8 +69,8 @@ interface RunFormProps {
 function RunForm({ job, groups, environment, environments, onEnvironment }: RunFormProps) {
   const canDo = useCan()
   const navigate = useNavigate()
-  const versionsQuery = useJobVersions(job.id, environment.name)
-  const create = useCreateRun(job.id)
+  const versionsQuery = useJobVersions(job.job_id, environment.name)
+  const create = useCreateRun(job.job_id)
   const [choices, setChoices] = useState<Choices>({ unticked: {}, versions: {}, overrides: {} })
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const [confirming, setConfirming] = useState(false)
@@ -169,19 +170,21 @@ function RunForm({ job, groups, environment, environments, onEnvironment }: RunF
                     })
                   }
                 />
-                <Field label={`${group.label} version`} className="run-version">
-                  <Select
-                    className="mono"
-                    value={version}
-                    disabled={!allowed || common.length === 0}
-                    onChange={(event) => change((current) => ({ ...current, versions: { ...current.versions, [group.id]: event.target.value } }))}
-                  >
-                    {common.length === 0 && <option value="">No common version</option>}
-                    {common.map((tag, index) => (
-                      <option key={tag} value={tag}>{index === 0 ? `${tag} (newest)` : tag}</option>
-                    ))}
-                  </Select>
-                </Field>
+                {group.needs_version && (
+                  <Field label={`${group.label} version`} className="run-version">
+                    <Select
+                      className="mono"
+                      value={version}
+                      disabled={!allowed || common.length === 0}
+                      onChange={(event) => change((current) => ({ ...current, versions: { ...current.versions, [group.id]: event.target.value } }))}
+                    >
+                      {common.length === 0 && <option value="">No common version</option>}
+                      {common.map((tag, index) => (
+                        <option key={tag} value={tag}>{index === 0 ? `${tag} (newest)` : tag}</option>
+                      ))}
+                    </Select>
+                  </Field>
+                )}
               </div>
               {members.length > 1 && (
                 <div>
@@ -213,7 +216,7 @@ function RunForm({ job, groups, environment, environments, onEnvironment }: RunF
                             })
                           }
                         />
-                        {isAvailable ? (
+                        {isAvailable && !group.needs_version ? null : isAvailable ? (
                           <Select
                             size="sm"
                             className="mono"
@@ -241,7 +244,9 @@ function RunForm({ job, groups, environment, environments, onEnvironment }: RunF
             </Card>
           )
         })}
-        <p className="job-sub">A group's version list shows the tags every service of the group has.</p>
+        {groups.some((group) => group.needs_version) && (
+          <p className="job-sub">A group's version list shows the tags every service of the group has.</p>
+        )}
       </div>
 
       <Card className="run-card run-summary">
@@ -255,7 +260,9 @@ function RunForm({ job, groups, environment, environments, onEnvironment }: RunF
             <ol className="run-plan-list">
               {lines.map((line) => (
                 <li key={line.group.id}>
-                  {`${line.group.label}: ${line.count} ${plural(line.count)} at ${line.version || 'no version'}`}
+                  {line.group.needs_version
+                    ? `${line.group.label}: ${line.count} ${plural(line.count)} at ${line.version || 'no version'}`
+                    : `${line.group.label}: ${line.count} ${plural(line.count)}`}
                   {line.overrides.map(([service, tag]) => (
                     <span key={service} className="run-override">{`${service} at ${tag}`}</span>
                   ))}

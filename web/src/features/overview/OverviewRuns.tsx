@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import type { RunState, RunSummary } from '../../api/types'
 import { Card, DataTable, ErrorState, Loading, StatusPill, Tag, Time, formatDuration } from '../../ui'
 import type { DataColumn } from '../../ui'
+import { jobAddress } from '../jobs/folderPaths'
 import { attentionWindowMs, endedAt, startedOrCreated, useFinishedRuns, useRecentRuns, useRunningRuns } from './queries'
 
 const badStates: RunState[] = ['failed', 'partially_succeeded', 'cancelled', 'needs_reconciliation']
@@ -45,7 +46,7 @@ const inLabel = (label: string) => (run: RunSummary) => label === '' || run.labe
 /** Stretched link: the whole table row is one click target and one tab stop. */
 function RowLink({ run, children }: { run: RunSummary; children: string }) {
   return (
-    <Link to={`/jobs/${run.job_source_id}`} className="ov-rowlink" aria-label={`${children} in ${run.environment}`}>
+    <Link to={jobAddress(run.job_id)} className="ov-rowlink" aria-label={`${children} in ${run.environment}`}>
       {children}
     </Link>
   )

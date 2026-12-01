@@ -8,6 +8,8 @@ const orchestrator = 'http://localhost:8080'
 export default defineConfig({
   plugins: [react()],
   server: {
+    // The how-to page imports the guide from the documentation folder above web/.
+    fs: { allow: ['..'] },
     proxy: {
       '/api': orchestrator,
       '/saml': orchestrator,

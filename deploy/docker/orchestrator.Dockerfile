@@ -4,6 +4,8 @@ WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
 COPY web/ ./
+# The how-to page imports this guide (../../../../Yumdrake Docs/... from web/src/features/howto); the JSON form keeps the space.
+COPY ["Yumdrake Docs/how-to/write-the-yaml-files.md", "/Yumdrake Docs/how-to/write-the-yaml-files.md"]
 RUN npm run build
 
 # Build stage: official Go image pinned to an exact patch release.

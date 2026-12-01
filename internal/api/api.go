@@ -28,6 +28,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/running"
 	"github.com/rcss-labs/yumdrake/internal/secrets"
 	"github.com/rcss-labs/yumdrake/internal/session"
+	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/store"
 	"github.com/rcss-labs/yumdrake/internal/versions"
 )
@@ -60,6 +61,9 @@ type Syncer interface {
 	// BranchProtected asks GitHub whether a branch is protected; a failure to
 	// reach GitHub matches sync.ErrSource.
 	BranchProtected(ctx context.Context, repo, branch string) (bool, error)
+	// ReadJobID reads a job file before it is registered and returns the job
+	// id it declares ("" with problems when it has no valid one).
+	ReadJobID(ctx context.Context, repo, branch, path string) (string, spec.Problems, error)
 }
 
 // DiscoveryCredentials is implemented by *discovery.Provider.

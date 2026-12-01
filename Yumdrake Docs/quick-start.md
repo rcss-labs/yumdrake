@@ -22,7 +22,7 @@ The first build takes a few minutes. When it finishes, open <http://localhost:18
 | Deployer | `deployer@demo.yumdrake.test` | `demo-deployer-password` | Plan, run, cancel and restore in `dev` and `qa`, approve `prod`, read logs |
 | Viewer | `viewer@demo.yumdrake.test` | `demo-viewer-password` | Look only |
 
-The demo has three environments (`dev` and `qa` in one AWS account, `prod` in another), three services (`web`, `api`, `worker`) and three jobs. In the local AWS every service runs version 1.4.1. Images for 1.4.2 exist, and so does a 1.4.3 of `api` whose container exits at once, so you can watch both a deployment that succeeds and one that fails.
+The demo has three environments (`dev` and `qa` in one AWS account, `prod` in another), three ECS services (`web`, `api`, `worker`), a website (`site`, which is not an ECS service) and eight jobs. In the folder Backend are "Deploy the whole platform" and "Deploy the API" (which also checks the API is healthy afterwards). In the folder Frontend are "Deploy the web frontend", "Deploy the site" and "Clear the site cache". In the folder Operations are "Restart services", "Stop services" and "Start services". In the local AWS every ECS service runs version 1.4.1. Images for 1.4.2 exist, and so does a 1.4.3 of `api` whose container exits at once, so you can watch both a deployment that succeeds and one that fails.
 
 ### A first deployment
 
@@ -31,6 +31,22 @@ The demo has three environments (`dev` and `qa` in one AWS account, `prod` in an
 3. The run starts by itself. Read the plan on the run page: the version change of each service, the config changes (key names only) and the checks.
 
 To see a failure, use **Choose services** and set `api` to 1.4.3. The run ends **Failed** (the page says how many services were updated), "What failed" names the `api` and its exit code, and **Restore** puts the other services back.
+
+### Deploy the site
+
+"Deploy the site" in the folder Frontend builds a small website and publishes it. Open it, choose `qa`, and pick a version in the version picker: the picker lists the folders of a build bucket (`2.0.0`, `2.1.0` and `2.2.0`), not image tags. Select **Run**. The plan shows each step in words: the zip and the config file it will read, the container the build runs in, where the page will be published and which paths of the distribution will be cleared. The run then:
+
+1. gets the zip of the version and the config file of the environment from the build bucket (`s3-action`);
+2. runs the build in a real one-off container, which unpacks the zip, writes the environment's text and the version into the page, and stops if fewer than three files come out (`run-code`);
+3. publishes the result to the `qa` site bucket, saving the files it replaces first (`s3-publish`);
+4. invalidates the site's distribution (`cf-invalidation`);
+5. asks the published page for its text (`verify` with a `url`).
+
+Run it again with another version and the page changes: it shows the version and the environment's own banner. "Clear the site cache" is only the invalidation. The `prod` environment needs a second person to approve. The build needs a container image: the first run downloads `curlimages/curl` into the local AWS's Docker, which needs internet access once.
+
+### Stop and start services
+
+Open "Stop services" in the folder Operations, choose `qa`, and tick only `worker`. There is no version picker, because stopping a service deploys no version. When the run has succeeded, the `worker` service runs no task. Run "Start services" for `worker` in `qa` to bring it back. See [Stop and start services](how-to/stop-and-start-services.md).
 
 ### The same thing from the command line
 

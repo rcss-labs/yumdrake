@@ -122,7 +122,8 @@ func serve(getenv func(string) string, listen string, stdout, stderr io.Writer) 
 		_, _ = io.WriteString(stderr, "yumdrake-demo: YUMDRAKE_DEMO_ORCHESTRATOR_URL, YUMDRAKE_DEMO_AWS_ENDPOINT, YUMDRAKE_PUBLIC_URL and YUMDRAKE_DATABASE_URL are required\n\n"+usage)
 		return exitUsage
 	}
-	gh, err := newDemoGitHub(filepath.Clean(valueOr(getenv, "YUMDRAKE_DEMO_DATA", "/demo/platform")))
+	dataDir := filepath.Clean(valueOr(getenv, "YUMDRAKE_DEMO_DATA", "/demo/platform"))
+	gh, err := newDemoGitHub(dataDir)
 	if err != nil {
 		log.Error("fake GitHub", "error", err.Error())
 		return exitFailure
@@ -137,6 +138,7 @@ func serve(getenv func(string) string, listen string, stdout, stderr io.Writer) 
 		}
 		_, _ = io.WriteString(w, "ok\n")
 	})
+	mux.Handle("GET /site/{env}/{file...}", siteHandler(awsEndpoint, demoAWS))
 	mux.Handle("/", gh.Handler())
 	// Listening first: the orchestrator reads the fake GitHub while the seeding waits for it.
 	listener, err := net.Listen("tcp", listen)
@@ -155,6 +157,19 @@ func serve(getenv func(string) string, listen string, stdout, stderr io.Writer) 
 		seedDone <- seed(ctx, seedConfig{
 			OrchestratorURL: orchestratorURL, PublicURL: publicURL, DatabaseURL: databaseURL, Log: log,
 			AWSEndpoint: awsEndpoint, AWS: demoAWS, BinaryImages: true,
+			OnAWS: func(frontend *frontendStack) error {
+				// The platform files name the distributions by stand-in ids; the emulator chose the real ones.
+				replace := map[string]string{}
+				for env, id := range frontend.DistributionIDs {
+					replace[distributionStandIn(env)] = id
+				}
+				files, err := platformFiles(dataDir, replace)
+				if err != nil {
+					return fmt.Errorf("read the sample platform files: %w", err)
+				}
+				gh.AddCommit(demoRepo, demoMainCommit, files)
+				return nil
+			},
 		})
 	}()
 

@@ -26,6 +26,32 @@ yumdrake restore 12 --service billing --yes --watch
 
 Without `--service`, every service run 12 changed is restored. Without `--yes` the command shows the plan and asks.
 
+## What Restore does not undo
+
+Restore puts versions and config files back. It does not undo `ecs-restart`, `verify`, `ecs-shutdown` or `ecs-resume`: they change no version, so a run made only of them has no **Restore** button. To undo a shutdown, run a job with `ecs-resume`. See [Stop and start services](stop-and-start-services.md).
+
+It does not undo `s3-action`, `run-code` or `cf-invalidation` either: a `put` and a `delete` are not recorded for restore, a build changes nothing outside its workspace, and an invalidation cannot be taken back. A run that publishes a site with `s3-publish` can be restored: Restore puts back the files a publish replaced or removed and removes the files it added, leaving alone anything changed since. See [Deploy a frontend](deploy-a-frontend.md).
+
+## Restore a published site
+
+When a run published a site with `s3-publish`, Restore puts that site back the way the publish found it.
+
+Before a publish changes anything, it saves the files it will replace or remove, and the list of files it adds. Restore works from that saved copy, file by file:
+
+- A file the publish replaced or removed is put back, with its headers.
+- A file the publish added is removed.
+- A file that someone changed since, by a later publish or by hand, is left alone. The plan and the run's log name it with "changed since run #N".
+
+A publish that stopped part-way, for example because the runner died or an answer from S3 was lost, can be restored too, once its run has finished (a run in `needs_reconciliation` has not: check it again or reconcile it first, see [Handle a failed or unknown run](handle-a-failed-or-unknown-run.md)). Restore puts back what the publish did change and leaves everything it never reached as it is. A publish that stopped before it saved the previous files changed nothing and has nothing to restore.
+
+If no file can be put back or removed, the restore fails before it changes anything. Before its first change, a restore saves what it is about to replace or remove, so a restore can itself be restored.
+
+Three limits apply:
+
+- The saved copy is kept for 30 days, like config copies. After that, or if the copy is missing or damaged, the plan fails and nothing is changed. A service that also deployed to ECS in that run cannot be restored either until then; restore the other services of the run.
+- Only files under the folder the publish wrote to are touched.
+- If the site lives in another AWS account than the run's environment, you need the `restore` permission in the run's environment and in every environment of that account the job may run in. Approval and freezes of those environments apply. See [Concepts](../concepts.md#changing-another-aws-account).
+
 ## What is not restored
 
 The plan warns about each config file it leaves alone:

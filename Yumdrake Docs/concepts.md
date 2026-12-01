@@ -47,10 +47,42 @@ A run may be created with "start" set, in which case it starts as soon as its pl
 
 ## Steps and legs
 
-A job step uses one of two actions:
+A job step uses an action. These are the actions available today:
 
 - **`copy-config`** writes the config files of each selected service to their S3 destinations. A file that already holds the planned content is left alone. After writing, the file is read back and its hash checked.
-- **`ecs-deploy`** registers a new revision of the service's task definition (the previous revision with the new image and tags that name the run) and updates the ECS service to it. It then polls the rollout until it is judged or the step's `timeout` (default: `YUMDRAKE_ROLLOUT_TIMEOUT`, 15 minutes) passes; that wait is not cut short by a cancel once the service has been updated.
+- **`ecs-deploy`** registers a new revision of the service's task definition (the previous revision with the new image and tags that name the run) and updates the ECS service to it. It then polls the rollout until it is judged or the step's `timeout` (default: `YUMDRAKE_ROLLOUT_TIMEOUT`, 15 minutes) passes; that wait is not cut short by a cancel once the service has been updated. Every container whose image comes from the service's `ecr_repository` gets the new image, pinned by digest; containers from other repositories are untouched.
+- **`ecs-restart`** forces a new deployment of the service's current task definition, so the containers start again with the same version (for example to read new config), and waits for that deployment to complete. A service with desired count 0 succeeds with nothing to do.
+- **`verify`** changes nothing. It waits until the service has stayed healthy for the step's `stable_for` (default 30 seconds) and fails at the step's `timeout`. See [the guide](how-to/write-the-yaml-files.md#action-verify) for what healthy means.
+- **`ecs-shutdown`** writes the service's task count (and its auto scaling settings) to the tag `yumdrake:resume` on the ECS service before it changes anything, lowers and suspends auto scaling when the service has it, sets the desired count to 0 and waits for the tasks to stop.
+- **`ecs-resume`** puts back what `ecs-shutdown` recorded: auto scaling first, then the count, waits until the service is steady, and then removes the tag. A service with no record keeps the count it has when it already runs, otherwise it gets the step's `count`; with neither, the step fails.
+
+- **`s3-action`** moves files between S3 and the run's workspace, or deletes from S3. `get` copies an object, or every object under a folder, into the workspace; it reads only what the plan pinned and fails with `the object changed since planning` when an object differs. `put` copies a workspace file or folder to S3 and never deletes. `delete` removes the objects its `target` named when the plan was made, and nothing else: if the objects found when it runs are not the planned ones, it deletes nothing.
+- **`run-code`** runs the job's shell code in a one-off container (a Fargate task, usually on Spot) in Yumdrake's own AWS account. The container gets links for the workspace files it may read and for the paths it keeps, and no AWS credentials. See [Security](security.md#what-run-code-isolates-and-what-it-does-not).
+- **`s3-publish`** makes an S3 folder equal a workspace folder. It saves what it will overwrite or delete first, uploads new and changed files (HTML last by default) and removes the files the folder lacks. It refuses an empty folder, a much smaller one (unless `allow_shrink`), a destination with more than 100,000 objects and a whole bucket.
+- **`cf-invalidation`** asks CloudFront to invalidate paths of a distribution, once for each service, and waits until it is complete.
+- **`verify` with a `url`** also (or, for a service without ECS fields, only) asks a web address from the runner on every look.
+
+A group whose steps are only `ecs-restart`, `verify`, `ecs-shutdown` and `ecs-resume` takes no version: nothing in it deploys one. A group that also has `copy-config` or `ecs-deploy`, or a step that writes `{version}` in one of its fields, needs a version as before. Restore does not cover `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `s3-action`, `run-code` and `cf-invalidation`: a run made only of them has nothing to restore, and the inverse of a shutdown is a run of a job with `ecs-resume`. Restore of `s3-publish` is below.
+
+### Services without ECS
+
+A service whose environments have no `ecs_service` and `ecr_repository` is not an ECS service. It can have config files, `vars` and versions listed from S3. Only the actions that do not act on an ECS service can run for it. The running-versions page shows it as `not applicable` and the plan has no task definition for it.
+
+### Versions from S3
+
+`versions.from` in a service file lists versions from the folders of a bucket (`s3://<bucket>/<key with {version}>`) instead of the tags of an ECR repository, read with the connection of `versions.account` (default: the environment's account). The list is cached for 60 seconds like an ECR list. A chosen version must match `versions.pattern` and hold no `/`, and the plan checks that the object exists (`version exists`).
+
+### The workspace
+
+Steps that move files hand them to each other through the run's workspace: files and folders in the bucket `YUMDRAKE_WORKSPACE_BUCKET`, under `<prefix>runs/<run id>/<service>/`. Each service of each run has its own. It is empty at the start, only the steps of the same service use it, and the orchestrator deletes it when the run reaches a final state (a lifecycle rule on the bucket is the backstop). A step may read only a path that a step it needs wrote, and a writer's entry is recorded so that the reader reads exactly that object.
+
+### Placeholders and vars
+
+Fields of steps may hold `{env}`, `{label}`, `{service}`, `{version}`, `{account}`, `{run}` and the `vars` of the service in the run's environment. They are filled in when the run is planned, and the filled-in values are in the plan. They never work inside `code`.
+
+### What can be restored
+
+Restore puts back what a run changed from the copies made when it was planned. It covers `copy-config` and `ecs-deploy`. Restore puts back the files a publish replaced or removed and removes the files it added, leaving alone anything changed since. `s3-action`, `run-code` and `cf-invalidation` cannot be restored: they leave nothing a restore can put back, because a get or a build changes nothing outside the workspace, a put and a delete are not recorded for restore, and an invalidation cannot be taken back.
 
 A step runs once per selected service of its group. Each of those is a **leg**. A step can `need` other steps: by default it waits for the whole other step, and with `scope: service` it waits only for the same service's leg of that step. `max_parallel` limits how many legs of one step run at once.
 
@@ -64,6 +96,7 @@ The plan (also called the manifest) pins what a run will do:
 
 - For each service: the image tag, the image **digest** at planning time, the ECS service, and the **previous** task definition and version.
 - For each config file: where it comes from, where it goes, its checksum and size, whether it changes, and for env files which **key names** are added, removed or changed. Values are never shown or stored in the plan. A name that looks like a value (a very long name, or a long mixed-case name with digits and no underscore) is counted, not shown.
+- For a service covered by an `ecs-shutdown` or `ecs-resume` step: how many tasks it has and runs now, its auto scaling settings, and the count recorded by an earlier shutdown.
 - The **checks** that were made: that the service exists, that the image exists, that each config source can be read, that each destination can be read, that Yumdrake can write, and that no [freeze](#freezes) applies (the check is named `Frozen`).
 
 The plan has an ID. When someone approves or starts it, they act on that exact plan: if the run is planned again in the meantime, the approval is refused with "The plan changed. Reload and review it again." Just before the steps run, the revalidate leg compares the real environment with the plan, and the run ends `invalidated` if it moved.
@@ -97,7 +130,7 @@ A freeze blocks deployments to one environment, either every job in it or only t
 
 ## Locks, the queue and capacity
 
-When a started run reaches the front, it takes a lock on every resource it touches: each ECS service and each config destination. Two runs that touch the same resource cannot run at the same time; the later one waits in `queued`. The Queue page shows which run blocks which.
+When a started run reaches the front, it takes a lock on every resource it touches: each ECS service, each config destination and each S3 location a step writes (the `to` of a `put` or a publish, the `target` of a delete). Two runs that touch the same resource cannot run at the same time; the later one waits in `queued`. A lock on an S3 folder (a location ending in `/`) conflicts with a lock on the same folder or on any location inside it, in another run. One run may not write the same location twice, or a folder and a location inside it: the plan refuses it. The Queue page shows which run blocks which.
 
 Two limits cap how many legs of other runs are active at once: `YUMDRAKE_LIMIT_PER_ENVIRONMENT` (10) and `YUMDRAKE_LIMIT_PER_ACCOUNT` (20). They are soft limits. A run held back by them shows `waiting for capacity in <environment>`.
 
@@ -115,6 +148,18 @@ A person with the `restore` permission has two choices for each unknown leg:
 - **Reconcile** records what really happened, as `succeeded` or `failed`, after the person looked at the service. The run does not resume; services that depended on that leg stay skipped.
 
 A global admin can also **release the locks** of a run stuck in `needs_reconciliation` without reconciling it. The run then fails. See [Handle a failed or unknown run](how-to/handle-a-failed-or-unknown-run.md).
+
+## Changing another AWS account
+
+A step may read from any connected account, but one that changes another account (an `s3-action` `put` or `delete`, an `s3-publish`, a `cf-invalidation`) names a *changed account* that is not the run environment's own. The job must be allowed to run in that account: at least one of its environments carries one of the job's labels, otherwise the job has a problem (`step "x" changes AWS account N, but the job may not run in any environment of that account`). For a run, the environments of that account the job allows decide three things: you need `run` in every one of them (`this job changes AWS account N (step "x"), and you may not run jobs in E there`), the run needs approval when any of them has a label in `approval.when.labels` (and the approver needs `approve` for the run's own environment and for each of those), and a freeze on any of them holds the run in `queued`. Only the steps of the selected services count, worked out from the job and inventory the run was planned with. The run page, the plan and `yumdrake approvals list` show these accounts. A restore changes no other account. The per-account concurrency limit is unchanged.
+
+What this protects, in plain words: it guards the boundary between AWS accounts. A step may change another account only if the job is allowed to run there, and only people who may run, approve and (when frozen) wait for the environments of that account, judged by the labels the job allows, may do it. It does not separate environments that share one account: a step in one environment can change anything in the same account, whatever the labels. It also does not cover a `run-code` step, which runs your own code with its own access, or buckets in other accounts that are reachable through bucket policies instead of Yumdrake's connected accounts.
+
+A restore of a published site changes the account the site lives in, so the same rule applies to it, with `restore` in place of `run`: the person needs `restore` in the run's own environment and in every environment of the changed account that the job may run in.
+
+"Check again" on an unknown step of such a run re-queues a step that may write again, so it needs `restore` in the run's own environment and also the same `run` permission in every environment of the changed account that starting the run needed, and it is refused while a freeze applies to one of those environments. Recording what happened ("reconcile") and releasing locks are unchanged: they make no call to AWS.
+
+Rejecting a run that waits for approval needs only `approve` for the run's own environment, as before, because a rejection changes nothing in any account. Approving it also needs `approve` for each environment of the changed account that requires approval.
 
 ## Restore and re-run
 

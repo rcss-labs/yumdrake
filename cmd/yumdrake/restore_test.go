@@ -46,6 +46,23 @@ func TestRestorePrintsThePlanWithWarningsThenStartsOnYes(t *testing.T) {
 	}
 }
 
+func TestRestoreOfASitePrintsWhatGoesBackAndWhatIsLeftAlone(t *testing.T) {
+	h, f := restoreFlow(t)
+	m := manifestFixture(false)
+	m["services"] = []map[string]any{{"name": "billing", "group": "backends", "version": "", "config": []map[string]any{},
+		"steps": []map[string]any{{"name": "restore-publish-publish", "use": "restore-publish", "to": "s3://site/live/", "to_account": "666677778888",
+			"restore": map[string]any{"source_run": 12, "source_step": "publish", "bucket": "site", "prefix": "live/", "put_back": 4, "remove": 2, "left_alone": 3,
+				"left": []map[string]any{{"key": "a.html", "reason": "changed since run #12"}}}}}}}
+	f.reply("GET /api/v1/runs/{id}/plan", 200, m)
+	h.stdinTerminal, h.stdin = true, "y\n"
+	code, stdout, stderr := h.run("restore", "12")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	contains(t, "plan", stdout, "put the site at s3://site/live/ back as run #12 found it", "4 files put back, 2 removed, 3 left alone",
+		"WARNING: a.html is not restored: changed since run #12", "WARNING: 2 more files are not restored")
+}
+
 func TestRestoreOfEveryServiceSendsNoNames(t *testing.T) {
 	h, f := restoreFlow(t)
 	code, _, _ := h.run("restore", "12", "--yes")

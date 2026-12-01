@@ -32,3 +32,25 @@ export function subtreeIds(folders: Folder[], root: Folder): Set<number> {
   }
   return ids
 }
+
+/** The Jobs page address of a folder: its names from the top, each encoded, joined with "/" ("/jobs?folder=Backend/Payments"). */
+export const folderAddress = (folder: Pick<Folder, 'path'>): string =>
+  `/jobs?folder=${folder.path.map(encodeURIComponent).join('/')}`
+
+/**
+ * The folder a `?folder=` value names: its names from the top joined with "/", matched ignoring case.
+ * Names are unique among siblings, so at most one folder matches. Undefined for an unknown path.
+ */
+export function findFolderByPath(folders: Folder[], address: string): Folder | undefined {
+  if (address === '') return undefined
+  let current: Folder | undefined
+  for (const name of address.split('/')) {
+    const parentId: number | null = current?.id ?? null
+    current = folders.find((folder) => folder.parent_id === parentId && folder.name.toLowerCase() === name.trim().toLowerCase())
+    if (current === undefined) return undefined
+  }
+  return current
+}
+
+/** The page of a job, addressed by its own id (the `job:` line of its YAML). */
+export const jobAddress = (jobId: string): string => `/jobs/${encodeURIComponent(jobId)}`

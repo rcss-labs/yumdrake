@@ -82,7 +82,20 @@ locals {
     { name = "YUMDRAKE_METRICS_DIMENSIONS", value = join(",", [for k, v in var.metric_dimensions : "${k}=${v}"]) },
   ])
 
-  orchestrator_environment = concat(local.orchestrator_base_environment, [
+  # The workspace bucket: the orchestrator deletes a run's files from it, the runner moves them.
+  workspace_environment = var.workspace_enabled ? [{ name = "YUMDRAKE_WORKSPACE_BUCKET", value = aws_s3_bucket.workspace[0].id }] : []
+
+  run_code_environment = local.run_code_enabled ? concat([
+    { name = "YUMDRAKE_RUN_CODE_CLUSTER", value = var.run_code_cluster_arn },
+    { name = "YUMDRAKE_RUN_CODE_SUBNETS", value = join(",", var.run_code_subnet_ids) },
+    { name = "YUMDRAKE_RUN_CODE_SECURITY_GROUPS", value = join(",", var.run_code_security_group_ids) },
+    { name = "YUMDRAKE_RUN_CODE_EXECUTION_ROLE_ARN", value = var.run_code_execution_role_arn },
+    { name = "YUMDRAKE_RUN_CODE_LOG_GROUP", value = var.run_code_log_group_name },
+    ], var.run_code_task_role_arn == "" ? [] : [
+    { name = "YUMDRAKE_RUN_CODE_TASK_ROLE_ARN", value = var.run_code_task_role_arn },
+  ]) : []
+
+  orchestrator_environment = concat(local.orchestrator_base_environment, local.workspace_environment, [
     { name = "YUMDRAKE_DATABASE_URL", value = local.orchestrator_database_url },
     { name = "YUMDRAKE_VALKEY_USERNAME", value = local.orchestrator_cache_user },
     # The migrate task applies the migrations before the service starts.
@@ -99,9 +112,17 @@ locals {
     { name = "YUMDRAKE_DATABASE_URL", value = local.runner_database_url },
     { name = "YUMDRAKE_VALKEY_USERNAME", value = local.runner_cache_user },
     { name = "YUMDRAKE_RUNNER_CONCURRENCY", value = tostring(var.runner_concurrency) }, # read from plan 4 onward
-    { name = "YUMDRAKE_ARTIFACT_BUCKET", value = aws_s3_bucket.config_copies.id },      # read from plan 5 onward
-    { name = "YUMDRAKE_ARTIFACT_KMS_KEY_ID", value = aws_kms_key.config_copies.arn },   # read from plan 5 onward
-  ])
+    # s3-publish unpacks the folder it publishes here: the one writable path of the runner.
+    { name = "YUMDRAKE_TEMP_DIR", value = "/tmp" },
+    { name = "YUMDRAKE_ARTIFACT_BUCKET", value = aws_s3_bucket.config_copies.id },    # read from plan 5 onward
+    { name = "YUMDRAKE_ARTIFACT_KMS_KEY_ID", value = aws_kms_key.config_copies.arn }, # read from plan 5 onward
+  ], local.workspace_environment, local.run_code_environment)
+
+  # Disk for s3-publish: per leg that publishes at once, the workspace unpack
+  # limit (YUMDRAKE_WORKSPACE_MAX_UNPACKED_BYTES, 2 GiB) plus the archive of the
+  # previous state (at most 4 GiB with the S3 artifact store). Fargate allows 21
+  # to 200 GiB.
+  runner_ephemeral_storage_gib = coalesce(var.runner_ephemeral_storage_gib, min(200, max(21, var.runner_concurrency * 6 + 1)))
 
   repository_credentials = var.registry_credentials_secret_arn == null ? {} : {
     repositoryCredentials = { credentialsParameter = var.registry_credentials_secret_arn }
@@ -247,6 +268,17 @@ resource "aws_ecs_task_definition" "runner" {
     cpu_architecture        = var.cpu_architecture
   }
 
+  # The root file system is read-only; s3-publish needs room to unpack a folder
+  # and to build the archive of the previous state, so /tmp is a task volume on
+  # the task's ephemeral storage (size: var.runner_ephemeral_storage_gib).
+  ephemeral_storage {
+    size_in_gib = local.runner_ephemeral_storage_gib
+  }
+
+  volume {
+    name = "tmp"
+  }
+
   container_definitions = jsonencode([
     merge({
       name      = "runner"
@@ -259,6 +291,8 @@ resource "aws_ecs_task_definition" "runner" {
       secrets                = local.runner_secrets
       readonlyRootFilesystem = true
       stopTimeout            = 30
+
+      mountPoints = [{ sourceVolume = "tmp", containerPath = "/tmp", readOnly = false }]
 
       healthCheck = {
         command     = ["CMD", "/yumdrake-runner", "healthcheck"]

@@ -7,19 +7,34 @@ import './inventory.css'
 function EnvironmentBlock({ name, block }: { name: string; block: ServiceEnvironment }) {
   const envFiles = block.env_files ?? []
   const tomls = block.tomls ?? []
+  const vars = Object.entries(block.vars ?? {})
   return (
     <section className="inv-block" aria-label={name}>
       <h3 className="mono">{name}</h3>
-      <dl className="inv-pairs">
-        <div>
-          <dt>ECS service</dt>
-          <dd className="mono">{block.ecs_service}</dd>
+      {block.ecs_service !== '' || block.ecr_repository !== '' ? (
+        <dl className="inv-pairs">
+          <div>
+            <dt>ECS service</dt>
+            <dd className="mono">{block.ecs_service}</dd>
+          </div>
+          <div>
+            <dt>ECR repository</dt>
+            <dd className="mono">{block.ecr_repository}</dd>
+          </div>
+        </dl>
+      ) : (
+        <p className="inv-empty-line">No ECS service: this service is not deployed to ECS.</p>
+      )}
+      {vars.length > 0 && (
+        <div className="inv-files">
+          <h4>Vars</h4>
+          <ul>
+            {vars.map(([varName, value]) => (
+              <li key={varName} className="mono">{`${varName} = ${value}`}</li>
+            ))}
+          </ul>
         </div>
-        <div>
-          <dt>ECR repository</dt>
-          <dd className="mono">{block.ecr_repository}</dd>
-        </div>
-      </dl>
+      )}
       <FileList title="Env files" emptyText="No env files" files={envFiles} />
       <FileList title="TOML files" emptyText="No TOML files" files={tomls} />
     </section>
@@ -33,7 +48,7 @@ function FileList({
 }: {
   title: string
   emptyText: string
-  files: { name: string; source: string; destination: string }[]
+  files: { name: string; source: string; destination: string; source_account?: string }[]
 }) {
   return (
     <div className="inv-files">
@@ -48,6 +63,7 @@ function FileList({
               <span className="inv-file-line">
                 <span className="inv-file-label">Source</span>
                 <span className="mono">{file.source}</span>
+                {file.source_account && <span>{`read with account ${file.source_account}`}</span>}
               </span>
               <span className="inv-file-line">
                 <span className="inv-file-label">Destination</span>
@@ -105,6 +121,12 @@ export function ServiceInventoryBlock({ service, environmentOrder, withHeading =
               <dd className="mono">{service.versions.limit}</dd>
             </div>
           </dl>
+          {service.versions.from && (
+            <p className="inv-empty-line">
+              Versions are listed from <span className="mono">{service.versions.from}</span>
+              {service.versions.account ? <> (account <span className="mono">{service.versions.account}</span>)</> : null}
+            </p>
+          )}
         </div>
       )}
       <Segmented label="Environment to show" options={options} value={shown.length === 1 && environment !== '' ? environment : ''} onChange={pick} />

@@ -1,0 +1,25 @@
+apiVersion: yumdrake/v1
+kind: Job
+job: start-services
+title: "Start services"
+folder: Operations
+
+environment:
+  labels: [dev, preprod, prod]
+
+groups:
+  all:
+    label: Everything
+    services: [web, api, worker]
+
+approval:
+  when:
+    labels: [prod]
+  expires: 24h
+
+steps:
+  - name: start
+    use: ecs-resume
+    group: all
+    count: 1
+    timeout: 10m

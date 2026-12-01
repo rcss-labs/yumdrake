@@ -62,7 +62,14 @@ func (e *Engine) create(ctx context.Context, p auth.Principal, jobSourceID int64
 	if len(problems) > 0 { // includes an unknown environment, which has no label to check
 		return store.Run{}, &SelectionError{Problems: problems}
 	}
-	if err := e.checkAccountsConnected(ctx, environment, built.Legs, inventory); err != nil {
+	foreign, err := ForeignChangesOf(job, inventory, envName, sel)
+	if err != nil {
+		return store.Run{}, fmt.Errorf("create run: %w: %w", ErrNotRunnable, err)
+	}
+	if err := checkForeignRun(p, auth.Run, source.FolderID, foreign); err != nil {
+		return store.Run{}, fmt.Errorf("create run: %w", err)
+	}
+	if err := e.checkAccountsConnected(ctx, environment, built.Legs, inventory, built.Accounts); err != nil {
 		return store.Run{}, err
 	}
 	selectionJSON, err := json.Marshal(sel)
@@ -83,7 +90,7 @@ func (e *Engine) create(ctx context.Context, p auth.Principal, jobSourceID int64
 		InventoryCommit: snapshot.Commit, JobCommit: source.LastGoodCommit, InventorySnapshotID: snapshot.ID,
 		Environment: envName, Label: environment.Label, AWSAccount: environment.AWSAccount, FolderID: source.FolderID,
 		Selection: selectionJSON, LockResources: built.Resources,
-		ApprovalRequired: needsApproval(job, environment.Label), AutoStart: autoStart,
+		ApprovalRequired: needsApproval(job, environment.Label) || len(ForeignApprovalEnvironments(job, foreign)) > 0, AutoStart: autoStart,
 		State: "resolving", RequestedBy: p.UserID, Via: via, CreatedAt: now, ParentRunID: parentRunID,
 	}
 
@@ -118,10 +125,15 @@ func (e *Engine) create(ctx context.Context, p auth.Principal, jobSourceID int64
 // checkAccountsConnected refuses, with ErrNotRunnable, a run whose
 // environment account, or the account of a selected service's ECR repository,
 // is not connected: its legs could never get credentials.
-func (e *Engine) checkAccountsConnected(ctx context.Context, environment spec.Environment, legs []store.Leg, inventory spec.Inventory) error {
+func (e *Engine) checkAccountsConnected(ctx context.Context, environment spec.Environment, legs []store.Leg, inventory spec.Inventory, others map[string]string) error {
 	needed := map[string]string{environment.AWSAccount: "the environment's account"}
+	for account, why := range others {
+		if _, seen := needed[account]; !seen {
+			needed[account] = why
+		}
+	}
 	for _, leg := range legs {
-		if leg.Kind != "step" {
+		if leg.Kind != "step" || leg.Version == "" { // a version-less leg never reads ECR
 			continue
 		}
 		uri := inventory.Services[leg.Service].Environments[environment.Name].ECRRepository
@@ -208,6 +220,7 @@ func (e *Engine) moveTo(ctx context.Context, tx pgx.Tx, run store.Run, state, re
 		if err := store.ReleaseLocks(ctx, tx, run.ID); err != nil {
 			return err
 		}
+		o.finished = true
 	}
 	o.runChanged = true
 	return nil
@@ -226,12 +239,21 @@ func (e *Engine) Start(ctx context.Context, p auth.Principal, runID int64) error
 			return fmt.Errorf("start run %d: %w", runID, err)
 		}
 		// A restore goes through the restore permission, a deploy through run.
-		needed := auth.Run
-		if run.Kind == "restore" {
-			needed = auth.Restore
-		}
+		needed := runAction(run)
 		if !p.Can(needed, targetOf(run)) {
 			return fmt.Errorf("start run %d: %w", runID, ErrForbidden)
+		}
+		// A run that changes another account also needs the same permission in every environment of it.
+		foreign, pinnedJob, err := RunForeignChanges(ctx, tx, run)
+		if err != nil {
+			var unreadable *pinnedDataError
+			if errors.As(err, &unreadable) {
+				return fmt.Errorf("start run %d: %w", runID, &ForeignChangeError{Message: "could not work out which AWS accounts the run changes: " + err.Error()})
+			}
+			return fmt.Errorf("start run %d: %w", runID, err)
+		}
+		if err := checkForeignRun(p, needed, run.FolderID, foreign); err != nil {
+			return fmt.Errorf("start run %d: %w", runID, err)
 		}
 		// Approval rules compare the approver with whoever started the run, so the starter must be the
 		// requester: otherwise a second person could start and then approve someone else's run alone.
@@ -242,7 +264,8 @@ func (e *Engine) Start(ctx context.Context, p auth.Principal, runID int64) error
 			return fmt.Errorf("start run %d: %w: it is %s", runID, ErrWrongState, run.State)
 		}
 		next := "queued"
-		if run.ApprovalRequired {
+		// The stored flag is only what the code at creation knew; the pinned data decides too.
+		if run.ApprovalRequired || len(ForeignApprovalEnvironments(pinnedJob, foreign)) > 0 {
 			next = "waiting_approval"
 		}
 		if err := e.moveTo(ctx, tx, run, next, "", "Started by "+displayName(p), o); err != nil {
@@ -361,6 +384,10 @@ func (e *Engine) CheckAgain(ctx context.Context, p auth.Principal, runID, legID 
 	return e.inTx(ctx, runID, func(tx pgx.Tx, o *outcome) error {
 		run, leg, err := e.unknownLegOf(ctx, tx, p, runID, legID)
 		if err != nil {
+			return fmt.Errorf("check again run %d: %w", runID, err)
+		}
+		// The leg may write again, so a foreign change account needs what a starter needs.
+		if err := e.checkForeignBeforeWriting(ctx, tx, p, run); err != nil {
 			return fmt.Errorf("check again run %d: %w", runID, err)
 		}
 		now := e.now()

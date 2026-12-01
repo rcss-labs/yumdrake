@@ -38,16 +38,18 @@ func scanJobSource(row interface{ Scan(...any) error }) (JobSource, error) {
 }
 
 // CreateJobSource registers a source. A zero FolderID leaves it without a
-// folder until its first good sync reads one from the job file. It returns
-// ErrDuplicate when (repo, branch, path) is already tracked.
+// folder until its first good sync reads one from the job file. JobID is the
+// id the file declares, kept from the start so a job whose file has other
+// problems still has an address. It returns ErrDuplicate when (repo, branch,
+// path) is already tracked or JobID belongs to another source.
 func CreateJobSource(ctx context.Context, db DBTX, s JobSource) (JobSource, error) {
 	var folder *int64
 	if s.FolderID != 0 {
 		folder = &s.FolderID
 	}
 	row := db.QueryRow(ctx,
-		`INSERT INTO job_sources (folder_id, repo, branch, path) VALUES ($1, $2, $3, $4)
-		 RETURNING `+jobSourceColumns, folder, s.Repo, s.Branch, s.Path)
+		`INSERT INTO job_sources (folder_id, repo, branch, path, job_id) VALUES ($1, $2, $3, $4, $5)
+		 RETURNING `+jobSourceColumns, folder, s.Repo, s.Branch, s.Path, s.JobID)
 	created, err := scanJobSource(row)
 	if err != nil {
 		return JobSource{}, fmt.Errorf("create job source: %w", mapError(err))
@@ -78,6 +80,20 @@ func GetJobSource(ctx context.Context, db DBTX, id int64) (JobSource, error) {
 	s, err := scanJobSource(db.QueryRow(ctx, "SELECT "+jobSourceColumns+" FROM job_sources WHERE id = $1", id))
 	if err != nil {
 		return JobSource{}, fmt.Errorf("get job source: %w", mapError(err))
+	}
+	return s, nil
+}
+
+// GetJobSourceByJobID returns the source whose job file declares jobID (the
+// `job:` line), or ErrNotFound. An empty jobID never matches: sources that
+// were never read have no id.
+func GetJobSourceByJobID(ctx context.Context, db DBTX, jobID string) (JobSource, error) {
+	if jobID == "" {
+		return JobSource{}, fmt.Errorf("get job source by job id: %w", ErrNotFound)
+	}
+	s, err := scanJobSource(db.QueryRow(ctx, "SELECT "+jobSourceColumns+" FROM job_sources WHERE job_id = $1", jobID))
+	if err != nil {
+		return JobSource{}, fmt.Errorf("get job source by job id: %w", mapError(err))
 	}
 	return s, nil
 }

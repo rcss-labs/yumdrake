@@ -28,19 +28,6 @@
   font-weight: 600;
 }
 
-.sign-in-logo {
-  display: flex;
-  align-items: flex-end;
-  gap: 2px;
-  height: 16px;
-}
-
-.sign-in-logo span {
-  width: 4px;
-  border-radius: 1px;
-  background: var(--ink);
-}
-
 .sign-in-sub {
   margin: 0;
   color: var(--ink3);

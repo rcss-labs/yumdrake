@@ -18,7 +18,7 @@ import {
 import { failedChecks } from './planModel'
 import { useApprovals, useRunPlan } from './queries'
 import { restoreDialogCopy } from './restoreCopy'
-import { changedServices, selectionToRepeat, serviceProgress } from './runModel'
+import { changedServices, restoresSite, selectionToRepeat, serviceProgress } from './runModel'
 
 type Confirming = 'start' | 'cancel' | 'discard' | 'reject' | 'restore'
 
@@ -72,7 +72,7 @@ export function RunActions({ run, reload }: RunActionsProps) {
   const reject = useRejectRun(run.id)
   const rerun = useRerunFailed(run.id)
   const restore = useRestoreRun(run.id)
-  const planAgain = useRunAgain(run.job_source_id)
+  const planAgain = useRunAgain(run.job_id)
 
   // Runs an action. A 409 means the run changed meanwhile: reload it and say what the server said.
   const perform = async (action: () => Promise<RunDetail>, goToResult = false) => {
@@ -208,7 +208,7 @@ export function RunActions({ run, reload }: RunActionsProps) {
       />
       <ConfirmDialog
         open={confirming === 'restore'}
-        {...restoreDialogCopy(changed, run.approval_required)}
+        {...restoreDialogCopy(changed, run.approval_required, restoresSite(run))}
         danger
         onConfirm={() => confirmThen(() => restore.mutateAsync({ start: true }), true)}
         onCancel={() => setConfirming(null)}

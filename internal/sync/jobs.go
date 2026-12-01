@@ -293,6 +293,45 @@ func (e *Engine) revalidateJobs(ctx context.Context, tx store.DBTX, inventory sp
 	return nil
 }
 
+// ReadJobID reads the job file at the head of the branch, before anything is
+// registered, and returns the job id its `job:` line declares. The id is ""
+// when the file cannot be read to a valid one (the file or branch is missing,
+// the YAML does not parse, `job:` is missing or malformed), and problems then
+// say why. When the id is valid, problems are the file's other problems, which
+// do not stop a registration. Nothing is stored. A failure to reach GitHub
+// matches ErrSource.
+func (e *Engine) ReadJobID(ctx context.Context, repo, branch, path string) (id string, problems spec.Problems, err error) {
+	source, err := e.sourceForRepo(ctx, repo)
+	if err != nil {
+		return "", nil, e.sourceError("job source", err, "repo", repo)
+	}
+	notFound := func() (string, spec.Problems, error) {
+		return "", spec.Problems{{File: path, Message: fmt.Sprintf("file %s was not found on branch %s of %s", path, branch, repo)}}, nil
+	}
+	head, err := source.HeadCommit(ctx, repo, branch)
+	if errors.Is(err, github.ErrNotFound) {
+		return notFound()
+	}
+	if err != nil {
+		return "", nil, e.sourceError("read job branch head", err, "repo", repo, "branch", branch)
+	}
+	data, err := source.ReadFile(ctx, repo, head, path)
+	if errors.Is(err, github.ErrNotFound) {
+		return notFound()
+	}
+	if err != nil {
+		return "", nil, e.sourceError("read job file", err, "repo", repo, "branch", branch, "commit", head)
+	}
+	parsed, problems := spec.ParseJob(path, data)
+	if !spec.ValidJobID(parsed.ID) {
+		if len(problems) == 0 {
+			problems = spec.Problems{{File: path, Message: "the file does not declare a valid job id"}}
+		}
+		return "", problems, nil
+	}
+	return parsed.ID, problems, nil
+}
+
 // BranchProtected asks GitHub whether branch of repo is protected. A failure
 // to reach GitHub matches ErrSource.
 func (e *Engine) BranchProtected(ctx context.Context, repo, branch string) (bool, error) {

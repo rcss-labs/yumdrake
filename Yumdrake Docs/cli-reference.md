@@ -151,10 +151,12 @@ The options that choose what a run deploys are the same for `plan` and `run`:
 | Option | Meaning |
 | --- | --- |
 | `--env ENV` | The environment. Required. |
-| `--set GROUP=VERSION` | Deploy the whole group at `VERSION`. Repeatable. |
+| `--set GROUP=VERSION` | Deploy the whole group at `VERSION`. Repeatable. Not allowed for a group that takes no version (the error is `group "x" takes no version: none of its steps deploys a version`). |
 | `--set GROUP.SERVICE=VERSION` | Give one service of the group its own version. |
 | `--only NAME[,NAME]...` | Narrow the selection to these groups or services. |
-| `--latest` | A group with no `--set` takes its newest common version. |
+| `--latest` | A group with no `--set` takes its newest common version. A group that takes no version is skipped. |
+
+A group needs a version when one of its steps uses `copy-config` or `ecs-deploy`, or writes `{version}` in one of its fields (as the file actions of a frontend job do). A group whose steps only use `ecs-restart`, `verify`, `ecs-shutdown` or `ecs-resume`, or file actions that do not write `{version}`, is selected without `--set`, and its services show in the plan with no version change. For a service listed from S3 the version is the name of a folder of the build bucket, such as `--set site=2.1.0`.
 
 Every name is checked against the job before anything is created, and all the problems are reported together with the valid names.
 
@@ -164,7 +166,7 @@ Every name is checked against the job before anything is created, and all the pr
 yumdrake plan JOB --env ENV [--set ...] [--only ...] [--latest] [-o json]
 ```
 
-Creates a planned run and prints its plan: the version changes, the config changes (key names only, never values), the checks, any fallback warnings and the run number. The run is **not started**; start it within an hour. Exit `0` when every check passed, `1` when one failed. With `-o json` it prints `{"run": ..., "plan": ...}`.
+Creates a planned run and prints its plan: the version changes, the config changes (key names only, never values), one line `step <name>: ...` for each file step of each service (what it copies, runs, publishes, invalidates or checks, with the accounts it uses and what the plan pinned), the AWS accounts the run changes besides its own (`Changes AWS account N (step x); it follows the environments ...`, and the reason it needs an approval), the checks, any fallback warnings and the run number. The run is **not started**; start it within an hour. Exit `0` when every check passed, `1` when one failed. With `-o json` it prints `{"run": ..., "plan": ...}`.
 
 ```sh
 yumdrake plan deploy-backend --env dev-02 --set backends=1.4.2

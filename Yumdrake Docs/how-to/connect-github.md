@@ -27,7 +27,9 @@ The owner of that repository needs a connection first.
 
 1. Put `folder:` in the job file, for example `folder: Backend` or `folder: Backend/Payments`. See the [YAML reference](../yaml-reference.md).
 2. Open **Jobs** and use the add-job form: enter the repository, branch and path of the job file. There is no folder to choose; the file decides, and Yumdrake creates the folder if it does not exist.
-3. Yumdrake reads the file once. If it has problems, they are listed on the job, and the job cannot run until they are fixed.
+3. Yumdrake reads the file before it stores anything. The file must be readable and declare a valid `job:` id (lower-case letters, digits and hyphens): the id is the job's name and its web address, for example `/jobs/deploy-backend`, and the name the CLI takes in `yumdrake run`. If the file cannot be read, does not parse, or has no valid `job:`, the form lists the problems and the job is not registered. Two files cannot declare the same id; the second one is refused with the id and the file that already uses it. If the id is valid but the file has other problems, the job is registered, the problems are listed on it, and it cannot run until they are fixed.
+
+A job's folder is addressed by its path of names, for example `/jobs?folder=Backend/Payments`. If you change `job:` in the file, the job's id and web address change on the next sync.
 
 The `manage_jobs` permission is needed to register jobs. To move a job to another folder, change `folder:` in its file; the job moves on the next sync and the change is in the audit log. Only an administrator may register a branch that is not protected on GitHub; anyone else must register a protected branch. Protection is checked when the job is registered, not at later syncs.
 

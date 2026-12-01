@@ -21,8 +21,8 @@ function renderJob(route: string, me = jobManagerMe) {
 function makeTwoGroupJob() {
   const definition = mockState().jobs[0]!.definition!
   definition.groups = [
-    { id: 'backends', label: 'Backend services', services: ['backend-api', 'worker'], line: 6 },
-    { id: 'billing', label: 'Billing', services: ['billing'], line: 9 },
+    { id: 'backends', label: 'Backend services', services: ['backend-api', 'worker'], needs_version: true, line: 6 },
+    { id: 'billing', label: 'Billing', services: ['billing'], needs_version: true, line: 9 },
   ]
   definition.steps = [
     { name: 'config-backends', use: 'copy-config', group: 'backends', max_parallel: 4, timeout: 0, needs: [], line: 14 },
@@ -34,9 +34,15 @@ function makeTwoGroupJob() {
 const definitionPanel = () => screen.findByRole('tabpanel', { name: 'Definition' })
 
 describe('the job page', () => {
+  it('opens the job of its own id and shows nothing of another job for an old numeric address', async () => {
+    renderJob('/jobs/3')
+    expect(await screen.findByRole('heading', { name: 'Job not found' })).toBeInTheDocument()
+    expect(screen.queryByText('Portal services')).not.toBeInTheDocument()
+  })
+
   it('shows the header facts for a two-group job', async () => {
     makeTwoGroupJob()
-    renderJob('/jobs/1')
+    renderJob('/jobs/deploy-backend')
     expect(await screen.findByRole('heading', { level: 1, name: 'Backend and microservices' })).toBeInTheDocument()
     const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' })
     expect(within(crumbs).getByRole('link', { name: 'Jobs' })).toHaveAttribute('href', '/jobs')
@@ -48,13 +54,13 @@ describe('the job page', () => {
   })
 
   it('opens on the History tab when no tab is asked for', async () => {
-    renderJob('/jobs/1')
+    renderJob('/jobs/deploy-backend')
     expect(await screen.findByRole('tab', { name: 'History' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('tab', { name: 'Definition' })).toHaveAttribute('aria-selected', 'false')
   })
 
   it('opens the Run tab from the Run this job button', async () => {
-    const view = renderJob('/jobs/1?tab=definition')
+    const view = renderJob('/jobs/deploy-backend?tab=definition')
     await definitionPanel()
     await userEvent.click(screen.getByRole('button', { name: 'Run this job' }))
     expect(view.location().search).toBe('?tab=run')
@@ -63,16 +69,16 @@ describe('the job page', () => {
   })
 
   it('cannot run a job that was never read successfully', async () => {
-    renderJob('/jobs/4')
+    renderJob('/jobs/release-platform')
     expect(await screen.findByRole('button', { name: 'Run this job' })).toBeDisabled()
   })
 
   it('says no approval is needed when the definition has none', async () => {
-    renderJob('/jobs/2')
+    renderJob('/jobs/deploy-billing')
     expect(await screen.findByText('No approval needed')).toBeInTheDocument()
   })
 
-  it('shows not found for an unknown id, with a way back to Jobs', async () => {
+  it('shows not found for an unknown id, and for a row number, with a way back to Jobs', async () => {
     renderJob('/jobs/999')
     expect(await screen.findByRole('heading', { name: 'Job not found' })).toBeInTheDocument()
     await userEvent.click(screen.getByRole('link', { name: 'Go to Jobs' }))
@@ -80,9 +86,9 @@ describe('the job page', () => {
   })
 
   it('shows a loading state, then a readable error with a retry', async () => {
-    delayNext('GET', '/api/v1/jobs/1', 50)
-    failNext('GET', '/api/v1/jobs/1', 500, 'internal', 'The database is down')
-    renderJob('/jobs/1')
+    delayNext('GET', '/api/v1/jobs/deploy-backend', 50)
+    failNext('GET', '/api/v1/jobs/deploy-backend', 500, 'internal', 'The database is down')
+    renderJob('/jobs/deploy-backend')
     expect(await screen.findByText('Loading')).toBeInTheDocument()
     expect(await screen.findByText('The database is down')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
@@ -91,7 +97,7 @@ describe('the job page', () => {
 
   it('lists groups, services and steps with the dependency wording for both scopes', async () => {
     makeTwoGroupJob()
-    renderJob('/jobs/1?tab=definition')
+    renderJob('/jobs/deploy-backend?tab=definition')
     const panel = await definitionPanel()
     expect(within(panel).getByText('Backend services')).toBeInTheDocument()
     expect(within(panel).getByText('backend-api')).toBeInTheDocument()
@@ -107,8 +113,51 @@ describe('the job page', () => {
     expect(within(first).getByText('Up to 4 at a time')).toBeInTheDocument()
   })
 
+  it('shows how long a verify step needs a healthy service and the fallback count of a resume step', async () => {
+    makeTwoGroupJob()
+    const steps = mockState().jobs.find((job) => job.id === 1)!.definition!.steps
+    steps.push(
+      { name: 'check', use: 'verify', group: 'backends', max_parallel: 0, timeout: 300 * 1e9, stable_for: 45 * 1e9, needs: [], line: 30 },
+      { name: 'start', use: 'ecs-resume', group: 'backends', max_parallel: 0, timeout: 0, count: 3, needs: [], line: 33 },
+    )
+    renderJob('/jobs/deploy-backend?tab=definition')
+    const panel = await definitionPanel()
+    const check = within(panel).getByRole('listitem', { name: 'check' })
+    expect(within(check).getByText('Healthy for 45 seconds')).toBeInTheDocument()
+    expect(within(check).getByText('Timeout 5 minutes')).toBeInTheDocument()
+    expect(within(within(panel).getByRole('listitem', { name: 'start' })).getByText('Resumes to 3 tasks when nothing was recorded')).toBeInTheDocument()
+  })
+
+  it('lists the fields of the generic steps, and the length of code instead of the code', async () => {
+    const base = { group: 'backends', max_parallel: 0, timeout: 0, needs: [], line: 40 }
+    mockState().jobs[0]!.definition!.steps.push(
+      { ...base, name: 'delete-old', use: 's3-action', do: 'delete', target: 's3://site-bucket/old/', account: '111122223333', max_objects: 10 },
+      { ...base, name: 'build', use: 'run-code', image: 'node:22', path: 'web', keep: ['dist'], code: 'npm ci\nnpm run build\n', env: { MODE: 'prod' }, cpu: 1024, memory: 2048, cache: 'npm' },
+      { ...base, name: 'publish', use: 's3-publish', from: 'dist', to: 's3://site-bucket/live/', to_account: '666677778888', delete: true, last: ['*.html'], cache_control: [{ match: '*.js', value: 'max-age=31536000' }] },
+      { ...base, name: 'flush', use: 'cf-invalidation', distribution: 'E123', paths: ['/*'] },
+      { ...base, name: 'probe', use: 'verify', url: 'https://example.org', expect_status: 200, expect_text: 'ok' },
+    )
+    renderJob('/jobs/deploy-backend?tab=definition')
+    const panel = await definitionPanel()
+    const item = (name: string) => within(panel).getByRole('listitem', { name })
+    expect(within(item('delete-old')).getByText('Does: delete')).toBeInTheDocument()
+    expect(within(item('delete-old')).getByText('Target: s3://site-bucket/old/')).toBeInTheDocument()
+    expect(within(item('delete-old')).getByText('Account: 111122223333')).toBeInTheDocument()
+    expect(within(item('delete-old')).getByText('At most 10 objects')).toBeInTheDocument()
+    expect(within(item('build')).getByText('code: 3 lines')).toBeInTheDocument()
+    expect(within(item('build')).queryByText(/npm ci/)).not.toBeInTheDocument()
+    expect(within(item('build')).getByText('Env: MODE=prod')).toBeInTheDocument()
+    expect(within(item('build')).getByText('Keeps: dist')).toBeInTheDocument()
+    expect(within(item('publish')).getByText('To: s3://site-bucket/live/ (account 666677778888)')).toBeInTheDocument()
+    expect(within(item('publish')).getByText('Removes files not in the new tree: yes')).toBeInTheDocument()
+    expect(within(item('publish')).getByText('Cache-Control for *.js: max-age=31536000')).toBeInTheDocument()
+    expect(within(item('flush')).getByText('Invalidates: /*')).toBeInTheDocument()
+    expect(within(item('probe')).getByText('Expects status 200')).toBeInTheDocument()
+    expect(within(item('probe')).getByText('URL: https://example.org')).toBeInTheDocument()
+  })
+
   it('shows where the job is read from and when', async () => {
-    renderJob('/jobs/1?tab=definition')
+    renderJob('/jobs/deploy-backend?tab=definition')
     const panel = await definitionPanel()
     expect(within(panel).getByText('example-org/deploy-jobs')).toBeInTheDocument()
     expect(within(panel).getByText('main')).toBeInTheDocument()
@@ -117,7 +166,7 @@ describe('the job page', () => {
   })
 
   it('warns that the last good version is in use and lists each problem as file:line', async () => {
-    renderJob('/jobs/3?tab=definition')
+    renderJob('/jobs/deploy-portal?tab=definition')
     const panel = await definitionPanel()
     const note = within(panel).getByText(/last good version/i).closest('.ui-note') as HTMLElement
     expect(within(note).getByText(/is still in use/i)).toBeInTheDocument()
@@ -128,7 +177,7 @@ describe('the job page', () => {
   })
 
   it('shows the reason a never-read job cannot run, without crashing', async () => {
-    renderJob('/jobs/4?tab=definition')
+    renderJob('/jobs/release-platform?tab=definition')
     expect(await screen.findByRole('heading', { level: 1, name: 'release/yumdrake.yaml' })).toBeInTheDocument()
     const panel = await definitionPanel()
     expect(within(panel).getByRole('alert')).toHaveTextContent('was not found or the connection has no access')
@@ -138,61 +187,60 @@ describe('the job page', () => {
   it('says no good version exists yet, with the id and problems, for a job that never had a good read', async () => {
     const never = {
       ...mockState().jobs[3]!,
-      job_id: 'new-job',
       problem_count: 1,
       sync_error: '',
       problems: [{ file: 'release/yumdrake.yaml', line: 3, message: 'id is missing' }],
       problems_commit: '5555555555555555555555555555555555555555',
     }
-    server.use(http.get('/api/v1/jobs/4', () => HttpResponse.json(never)))
-    renderJob('/jobs/4?tab=definition')
+    server.use(http.get('/api/v1/jobs/release-platform', () => HttpResponse.json(never)))
+    renderJob('/jobs/release-platform?tab=definition')
     const panel = await definitionPanel()
     expect(within(panel).getByText(/no good version has been read yet/i)).toBeInTheDocument()
     expect(panel).not.toHaveTextContent('last good version')
     expect(within(panel).getByText('release/yumdrake.yaml:3')).toBeInTheDocument()
     expect(within(panel).getByText('5555555')).toBeInTheDocument()
-    expect(screen.getByText('new-job')).toBeInTheDocument()
+    expect(screen.getByText('release-platform')).toBeInTheDocument()
   })
 
   it('shows no file block when no text is stored for the job', async () => {
     mockState().jobs[0]!.source = ''
-    renderJob('/jobs/1?tab=definition')
+    renderJob('/jobs/deploy-backend?tab=definition')
     await definitionPanel()
     expect(screen.queryByRole('region', { name: 'Job file' })).not.toBeInTheDocument()
   })
 
   it('shows the raw YAML of the last good version', async () => {
-    renderJob('/jobs/1?tab=definition')
+    renderJob('/jobs/deploy-backend?tab=definition')
     const file = await screen.findByRole('region', { name: 'Job file' })
     expect(file).toHaveTextContent('job: deploy-backend')
     expect(file).toHaveTextContent('labels: [prod]')
   })
 
   it('re-reads from GitHub and refreshes the job', async () => {
-    renderJob('/jobs/1?tab=definition')
+    renderJob('/jobs/deploy-backend?tab=definition')
     const button = await screen.findByRole('button', { name: 'Re-read from GitHub' })
     await userEvent.click(button)
-    await waitFor(() => expect(requests.some((r) => r.method === 'POST' && r.path === '/api/v1/jobs/1/sync')).toBe(true))
-    await waitFor(() => expect(requests.filter((r) => r.method === 'GET' && r.path === '/api/v1/jobs/1').length).toBeGreaterThan(1))
+    await waitFor(() => expect(requests.some((r) => r.method === 'POST' && r.path === '/api/v1/jobs/deploy-backend/sync')).toBe(true))
+    await waitFor(() => expect(requests.filter((r) => r.method === 'GET' && r.path === '/api/v1/jobs/deploy-backend').length).toBeGreaterThan(1))
     expect(await screen.findByRole('button', { name: 'Re-read from GitHub' })).toBeEnabled()
   })
 
   it('shows a sync failure next to the button', async () => {
-    failNext('POST', '/api/v1/jobs/1/sync', 502, 'upstream', 'GitHub did not answer')
-    renderJob('/jobs/1?tab=definition')
+    failNext('POST', '/api/v1/jobs/deploy-backend/sync', 502, 'upstream', 'GitHub did not answer')
+    renderJob('/jobs/deploy-backend?tab=definition')
     await userEvent.click(await screen.findByRole('button', { name: 'Re-read from GitHub' }))
     expect(await screen.findByText('GitHub did not answer')).toBeInTheDocument()
   })
 
   it('hides Re-read from GitHub without manage_jobs and asks the server for nothing it would refuse', async () => {
-    renderJob('/jobs/1?tab=definition', viewerMe)
+    renderJob('/jobs/deploy-backend?tab=definition', viewerMe)
     await definitionPanel()
     expect(screen.queryByRole('button', { name: 'Re-read from GitHub' })).not.toBeInTheDocument()
     expect(requests.some((r) => r.method === 'POST')).toBe(false)
   })
 
   it('keeps the tab in the URL', async () => {
-    const view = renderJob('/jobs/1?tab=definition')
+    const view = renderJob('/jobs/deploy-backend?tab=definition')
     await definitionPanel()
     await userEvent.click(screen.getByRole('tab', { name: 'History' }))
     expect(view.location().search).toBe('?tab=history')
@@ -202,7 +250,7 @@ describe('the job page', () => {
   })
 
   it('opens the tab named in the URL', async () => {
-    renderJob('/jobs/1?tab=run')
+    renderJob('/jobs/deploy-backend?tab=run')
     expect(await screen.findByRole('tabpanel', { name: 'Run' })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: 'Run' })).toHaveAttribute('aria-selected', 'true')
   })
@@ -218,7 +266,7 @@ describe('the job facts row', () => {
     runs.push({ ...template, id: 300, state: 'partially_succeeded' })
     // A cancelled run is newest, but it is not a finished deploy: it stays out of the rate.
     runs.push({ ...template, id: 301, state: 'cancelled' })
-    renderJob('/jobs/1')
+    renderJob('/jobs/deploy-backend')
     await waitFor(() => expect(fact('Runs')).toHaveTextContent('5'))
     expect(fact('Last run')).toHaveTextContent(/^Cancelled, /)
     expect(fact('Success rate')).toHaveTextContent('50% of 4 finished runs')
@@ -226,7 +274,7 @@ describe('the job facts row', () => {
   })
 
   it('says so when a job has never run or nothing has finished yet', async () => {
-    renderJob('/jobs/4')
+    renderJob('/jobs/release-platform')
     await waitFor(() => expect(fact('Last run')).toHaveTextContent('Never run'))
     expect(fact('Success rate')).toHaveTextContent('No finished runs yet')
     expect(fact('Last success')).toHaveTextContent('None yet')
@@ -234,10 +282,27 @@ describe('the job facts row', () => {
   })
 
   it('asks for this job\'s runs once, whichever tab is open', async () => {
-    renderJob('/jobs/1?tab=definition')
+    renderJob('/jobs/deploy-backend?tab=definition')
     await waitFor(() => expect(fact('Runs')).toHaveTextContent('3'))
     const asked = requests.filter((request) => request.path === '/api/v1/runs')
     expect(asked).toHaveLength(1)
     expect(new URLSearchParams(asked[0]!.search).get('job')).toBe('1')
+  })
+
+  it('follows a job whose job: line changed when Sync reads the new id, instead of showing not found', async () => {
+    server.use(
+      http.post('/api/v1/jobs/deploy-backend/sync', async ({ request }) => {
+        const job = mockState().jobs[0]!
+        job.job_id = 'deploy-backend-renamed'
+        const detail = await (await fetch(new URL('/api/v1/jobs/deploy-backend-renamed', request.url))).json()
+        return HttpResponse.json(detail)
+      }),
+    )
+    const view = renderJob('/jobs/deploy-backend?tab=definition')
+    await userEvent.click(await screen.findByRole('button', { name: 'Re-read from GitHub' }))
+    await waitFor(() => expect(view.location().pathname).toBe('/jobs/deploy-backend-renamed'))
+    expect(view.location().search).toBe('?tab=definition')
+    expect(await screen.findByRole('heading', { level: 1, name: 'Backend and microservices' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Job not found' })).not.toBeInTheDocument()
   })
 })

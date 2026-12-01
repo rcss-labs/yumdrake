@@ -40,18 +40,26 @@ var (
 	accountFields     = []string{"aws_account", "environments"}
 	environmentFields = []string{"name", "label", "config_fallback"}
 	serviceFile       = []string{"name", "versions", "environments"}
-	versionsFields    = []string{"pattern", "sort", "limit"}
-	serviceEnvFields  = []string{"ecs_service", "ecr_repository", "env_files", "tomls"}
+	versionsFields    = []string{"pattern", "sort", "limit", "from", "account"}
+	serviceEnvFields  = []string{"ecs_service", "ecr_repository", "vars", "env_files", "tomls"}
 	envFileFields     = []string{"name", "source_env_path", "destination_env_path"}
-	tomlFields        = []string{"name", "source_toml_path", "destination_toml_path"}
+	tomlFields        = []string{"name", "source_toml_path", "destination_toml_path", "source_account"}
 	jobFile           = []string{"job", "title", "folder", "environment", "groups", "approval", "notify", "steps"}
 	jobEnvironment    = []string{"labels"}
 	groupFields       = []string{"label", "services"}
 	approvalFields    = []string{"when", "expires"}
 	approvalWhen      = []string{"labels"}
 	notifyFields      = []string{"slack"}
-	stepFields        = []string{"name", "use", "group", "max_parallel", "timeout", "needs"}
-	needFields        = []string{"step", "scope"}
+	stepFields        = []string{
+		"name", "use", "group", "max_parallel", "timeout", "stable_for", "count", "needs",
+		"do", "from", "from_account", "to", "to_account", "target", "account", "max_objects",
+		"image", "code", "path", "keep", "env", "cpu", "memory", "retries_on_interruption", "cache",
+		"delete", "last", "cache_control", "allow_shrink",
+		"distribution", "paths",
+		"url", "expect_status", "expect_text",
+	}
+	cacheControlFields = []string{"match", "value"}
+	needFields         = []string{"step", "scope"}
 )
 
 // withHeader prepends apiVersion and kind to a file's own top-level keys.
@@ -128,7 +136,11 @@ func ParseJob(file string, data []byte) (job Job, problems Problems) {
 	}
 	fields := p.fields(root, "job", withHeader(jobFile)...)
 	job = Job{File: file}
-	job.ID = p.name(p.require(fields, root, "job"), "job id")
+	jobNode := p.require(fields, root, "job")
+	job.ID = p.name(jobNode, "job id")
+	if job.ID != "" && namePattern.MatchString(job.ID) && !hasLetter(job.ID) {
+		p.add(jobNode.Line, "job %q is invalid: %s", job.ID, jobIDNeedsLetter)
+	}
 	job.Title = p.text(p.require(fields, root, "title"), "title")
 	if fields != nil {
 		if node, ok := fields["folder"]; ok {
@@ -405,6 +417,14 @@ func (p *parser) configName(n *yaml.Node, context string) string {
 	return value
 }
 
+const jobIDNeedsLetter = "a job id needs at least one letter, so it cannot be confused with a job's number"
+
+func hasLetter(s string) bool { return strings.ContainsAny(s, "abcdefghijklmnopqrstuvwxyz") }
+
+// ValidJobID reports whether id is a well-formed job id (the `job:` line of a job file): a name with at
+// least one letter, because an id of digits only could be taken for a job's number.
+func ValidJobID(id string) bool { return namePattern.MatchString(id) && hasLetter(id) }
+
 func (p *parser) name(n *yaml.Node, context string) string {
 	value := p.text(n, context)
 	if value != "" && !namePattern.MatchString(value) {
@@ -608,16 +628,96 @@ func (p *parser) versions(n *yaml.Node) VersionRule {
 	if node := fields["limit"]; node != nil {
 		rule.Limit = p.integer(node, "versions.limit", 1, 1000)
 	}
+	if node := fields["from"]; node != nil {
+		rule.From = p.versionsFrom(node)
+		if rule.Sort == "pushed" && fields["sort"] != nil {
+			p.add(fields["sort"].Line, "versions.sort: pushed cannot be used with versions.from: an S3 listing has no push time; use semver")
+		}
+	}
+	if node := fields["account"]; node != nil {
+		rule.Account = p.quotedAccount(node, "versions.account")
+		if fields["from"] == nil {
+			p.add(node.Line, "versions.account needs versions.from: it names the account whose role lists that location")
+		}
+	}
 	return rule
+}
+
+// versionsFrom checks s3://<bucket>/<key template> with {version} once, as a
+// whole path segment of the key, and optionally {service}.
+func (p *parser) versionsFrom(n *yaml.Node) string {
+	value := p.text(n, "versions.from")
+	if value == "" {
+		return ""
+	}
+	parts, err := ParseTemplate(value)
+	if err != nil {
+		p.add(n.Line, "versions.from %q is invalid: %v", value, err)
+		return value
+	}
+	key, ok := s3TemplateKey(value)
+	if !ok {
+		p.add(n.Line, "versions.from %q is invalid: expected s3://<bucket>/<key template>", value)
+		return value
+	}
+	bucket := strings.TrimSuffix(strings.TrimPrefix(value, "s3://"), "/"+key)
+	if strings.ContainsAny(bucket, "{}") {
+		p.add(n.Line, "versions.from %q is invalid: the bucket must be written out, without placeholders", value)
+	} else if !bucketNamePattern.MatchString(bucket) {
+		p.add(n.Line, "versions.from %q is invalid: %q is not a valid bucket name", value, bucket)
+	}
+	versionCount := 0
+	for _, part := range parts {
+		switch part.Name {
+		case "":
+		case "version":
+			versionCount++
+		case "service":
+		default:
+			p.add(n.Line, "versions.from %q is invalid: {%s} is not available here; only {version} and {service} are", value, part.Name)
+		}
+	}
+	if versionCount != 1 {
+		p.add(n.Line, "versions.from %q must contain {version} exactly once", value)
+		return value
+	}
+	whole := false
+	for _, segment := range strings.Split(key, "/") {
+		if segment == "{version}" {
+			whole = true
+		}
+	}
+	if !whole {
+		if strings.Contains(bucket, "version") {
+			p.add(n.Line, "versions.from %q is invalid: {version} cannot be in the bucket", value)
+		} else {
+			p.add(n.Line, "versions.from %q is invalid: {version} must be a whole path segment, such as .../{version}/...", value)
+		}
+	}
+	return value
+}
+
+// quotedAccount reads a 12-digit AWS account id written as a quoted string.
+func (p *parser) quotedAccount(n *yaml.Node, context string) string {
+	if n.Kind == yaml.ScalarNode && n.ShortTag() != "!!str" {
+		p.add(n.Line, "%s %s must be written as a quoted string such as \"111111111111\"", context, n.Value)
+		return ""
+	}
+	return p.matching(n, context, awsAccountPattern, "exactly 12 digits")
 }
 
 func (p *parser) serviceEnv(n *yaml.Node) ServiceEnv {
 	env := ServiceEnv{Line: n.Line}
 	fields := p.fields(n, "service environment", serviceEnvFields...)
-	env.ECSService = p.matching(p.require(fields, n, "ecs_service"), "ecs_service", ecsServicePattern,
-		"a full ARN such as arn:aws:ecs:<region>:<account>:service/<cluster>/<service>")
-	env.ECRRepository = p.matching(p.require(fields, n, "ecr_repository"), "ecr_repository", ecrRepositoryRegexp,
-		"a full URI such as <account>.dkr.ecr.<region>.amazonaws.com/<repository>")
+	// ecs_service and ecr_repository come as a pair: both, or neither (a service
+	// that only owns files and vars, such as a static site).
+	if fields != nil && (fields["ecs_service"] != nil || fields["ecr_repository"] != nil) {
+		env.ECSService = p.matching(p.require(fields, n, "ecs_service"), "ecs_service", ecsServicePattern,
+			"a full ARN such as arn:aws:ecs:<region>:<account>:service/<cluster>/<service>")
+		env.ECRRepository = p.matching(p.require(fields, n, "ecr_repository"), "ecr_repository", ecrRepositoryRegexp,
+			"a full URI such as <account>.dkr.ecr.<region>.amazonaws.com/<repository>")
+	}
+	env.Vars = p.vars(fields["vars"])
 	for _, item := range p.optionalSequence(fields["env_files"], "env_files") {
 		itemFields := p.fields(item, "env file", envFileFields...)
 		file := EnvFile{Line: item.Line}
@@ -632,9 +732,58 @@ func (p *parser) serviceEnv(n *yaml.Node) ServiceEnv {
 		toml.Name = p.configName(p.require(itemFields, item, "name"), "toml name")
 		toml.Source = p.s3Location(p.require(itemFields, item, "source_toml_path"), "source_toml_path")
 		toml.Destination = p.s3Location(p.require(itemFields, item, "destination_toml_path"), "destination_toml_path")
+		if node := itemFields["source_account"]; node != nil {
+			toml.SourceAccount = p.quotedAccount(node, "source_account")
+		}
 		env.Tomls = append(env.Tomls, toml)
 	}
 	return env
+}
+
+// vars reads a service environment's vars: names to short strings.
+func (p *parser) vars(n *yaml.Node) map[string]string {
+	if n == nil {
+		return nil
+	}
+	fields := p.fields(n, "vars")
+	if fields == nil {
+		return nil
+	}
+	if len(fields) > maxVarsPerEnvironment {
+		p.add(n.Line, "vars has %d entries, at most %d are allowed", len(fields), maxVarsPerEnvironment)
+	}
+	vars := make(map[string]string, len(fields))
+	for _, key := range p.orderedKeys(n) {
+		name := key.Value
+		switch {
+		case IsBuiltinPlaceholder(name):
+			p.add(key.Line, "var name %q is a built-in placeholder; pick another name", name)
+		case len(name) > maxVarNameLength || !varNamePattern.MatchString(name):
+			p.add(key.Line, "var name %q is invalid: use lower-case letters, digits and underscores, starting with a letter, at most %d characters", name, maxVarNameLength)
+		}
+		node := fields[name]
+		if node == nil {
+			continue
+		}
+		value := p.plainString(node, "var "+name)
+		if len(value) > maxVarValueLength {
+			p.add(node.Line, "var %s is %d bytes, at most %d are allowed", name, len(value), maxVarValueLength)
+		}
+		if strings.IndexFunc(value, unicode.IsControl) >= 0 {
+			p.add(node.Line, "var %s must not contain a control character", name)
+		}
+		vars[name] = value
+	}
+	return vars
+}
+
+// plainString reads a scalar as a string, accepting the empty string.
+func (p *parser) plainString(n *yaml.Node, context string) string {
+	if n.Kind != yaml.ScalarNode || n.ShortTag() == "!!null" {
+		p.add(n.Line, "%s must be a string, found %s", context, describe(n))
+		return ""
+	}
+	return n.Value
 }
 
 // optionalSequence is sequence for optional fields, where an absent field is fine.
@@ -712,25 +861,6 @@ func (p *parser) approval(n *yaml.Node) *Approval {
 		}
 	}
 	return approval
-}
-
-func (p *parser) step(n *yaml.Node) Step {
-	step := Step{Line: n.Line}
-	fields := p.fields(n, "step", stepFields...)
-	step.Name = p.name(p.require(fields, n, "name"), "step name")
-	step.Use = p.oneOf(p.require(fields, n, "use"), "step use", []string{"copy-config", "ecs-deploy"})
-	step.Group = p.name(p.require(fields, n, "group"), "step group")
-	step.MaxParallel = p.integer(fields["max_parallel"], "max_parallel", 1, int(^uint(0)>>1))
-	if node := fields["timeout"]; node != nil {
-		step.Timeout = p.duration(node, "timeout")
-		if step.Use != "ecs-deploy" {
-			p.add(node.Line, "timeout is only allowed on ecs-deploy steps, but step %q uses %q", step.Name, step.Use)
-		}
-	}
-	for _, item := range p.optionalSequence(fields["needs"], "needs") {
-		step.Needs = append(step.Needs, p.need(item))
-	}
-	return step
 }
 
 // need reads a needs item: a bare step name or a {step, scope} mapping.

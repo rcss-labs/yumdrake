@@ -21,6 +21,25 @@ export function intendedOperation(leg: RunLeg, use: string): string {
       return `Copy configuration for ${target}`
     case 'verify-health':
       return `Check ${target} is healthy`
+    // The actions below deploy no version, so their legs have none and the sentence names the service alone.
+    case 'ecs-restart':
+      return `Restart ${leg.service} with a new deployment of the same task definition`
+    case 'verify':
+      return `Check that ${leg.service} is healthy and stays healthy`
+    case 'ecs-shutdown':
+      return `Shut ${leg.service} down (desired count 0) after recording its task count`
+    case 'ecs-resume':
+      return `Start ${leg.service} again at its recorded task count`
+    case 's3-action':
+      return `Copy or delete S3 objects for ${leg.service} (the run's plan lists the exact locations)`
+    case 'run-code':
+      return `Run the build code for ${leg.service} in a one-off task`
+    case 's3-publish':
+      return `Publish the built site for ${leg.service} to its bucket`
+    case 'restore-publish':
+      return `Put the previous site of ${leg.service} back in its bucket`
+    case 'cf-invalidation':
+      return `Invalidate the CloudFront cache for ${leg.service}`
     default:
       return `Run ${use || leg.step} for ${target}`
   }

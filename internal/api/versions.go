@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"net/http"
 	"time"
@@ -49,23 +48,13 @@ func (c connectionChecks) Error(ctx context.Context, kind, ref, code string, at 
 // getJobVersions answers GET /api/v1/jobs/{id}/versions?environment=<name>:
 // the image versions each service of the job's groups can be deployed at.
 func (s *server) getJobVersions(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathID(r)
+	source, ok := s.jobFromPath(w, r)
 	if !ok {
-		notFound(w, "job")
 		return
 	}
 	envName := r.URL.Query().Get("environment")
 	if envName == "" {
 		invalid(w, "environment is required")
-		return
-	}
-	source, err := store.GetJobSource(r.Context(), s.Pool, id)
-	if errors.Is(err, store.ErrNotFound) {
-		notFound(w, "job")
-		return
-	}
-	if err != nil {
-		s.internalError(w, r, err)
 		return
 	}
 	if s.Versions == nil {

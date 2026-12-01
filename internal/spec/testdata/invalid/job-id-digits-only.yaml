@@ -1,0 +1,15 @@
+apiVersion: yumdrake/v1
+kind: Job
+job: "7"
+title: "Backend"
+folder: Backend
+environment:
+  labels: [dev, staging]
+groups:
+  backends:
+    label: Backend services
+    services: [backend-api]
+steps:
+  - name: config-backends
+    group: backends
+    use: copy-config

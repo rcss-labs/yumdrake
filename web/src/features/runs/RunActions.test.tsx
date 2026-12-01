@@ -70,6 +70,58 @@ describe('which buttons each state shows an admin', () => {
   })
 })
 
+describe('Restore after the actions that deploy no version', () => {
+  it('is hidden when every step of the run only restarts, checks, shuts down or resumes', async () => {
+    const run = moveStoredRun(runIds.succeeded, 'succeeded')
+    const uses = ['ecs-restart', 'verify', 'ecs-shutdown', 'ecs-resume']
+    run.steps.forEach((step, index) => {
+      step.use = uses[index % uses.length]!
+    })
+    renderRun(runIds.succeeded, adminMe)
+    await screen.findByTestId('run-lead')
+    await waitFor(() => expect(requests.some((request) => request.path.endsWith('/plan'))).toBe(true))
+    expect(screen.queryByRole('button', { name: 'Restore' })).not.toBeInTheDocument()
+  })
+
+  it('is offered for a run whose only changing step is a publish, and says the site is put back file by file', async () => {
+    const run = moveStoredRun(runIds.succeeded, 'succeeded')
+    run.steps.forEach((step) => {
+      step.use = 's3-publish'
+    })
+    renderRun(runIds.succeeded, adminMe)
+    await userEvent.click(await screen.findByRole('button', { name: 'Restore' }))
+    expect(await screen.findByRole('dialog')).toHaveTextContent('A published site is put back file by file; a file that changed since the run is left alone.')
+  })
+
+  it('is hidden when the run only copied S3 objects, ran code or invalidated a cache', async () => {
+    const run = moveStoredRun(runIds.succeeded, 'succeeded')
+    const uses = ['s3-action', 'run-code', 'cf-invalidation']
+    run.steps.forEach((step, index) => {
+      step.use = uses[index % uses.length]!
+    })
+    renderRun(runIds.succeeded, adminMe)
+    await screen.findByTestId('run-lead')
+    await waitFor(() => expect(requests.some((request) => request.path.endsWith('/plan'))).toBe(true))
+    expect(screen.queryByRole('button', { name: 'Restore' })).not.toBeInTheDocument()
+  })
+
+  it('is offered on a restore run that put a site back, so the restore can be restored', async () => {
+    const run = moveStoredRun(runIds.succeeded, 'succeeded', { kind: 'restore' })
+    run.steps.forEach((step) => {
+      step.use = 'restore-publish'
+    })
+    renderRun(runIds.succeeded, adminMe)
+    expect(await actionNames()).toEqual(['Restore'])
+  })
+
+  it('is still shown beside such a step when a deploy step succeeded', async () => {
+    const run = moveStoredRun(runIds.succeeded, 'succeeded')
+    run.steps.push({ ...run.steps[0]!, id: 9999, name: 'check', use: 'verify', position: 9 })
+    renderRun(runIds.succeeded, adminMe)
+    expect(await actionNames()).toEqual(['Restore'])
+  })
+})
+
 describe('a person who may only view', () => {
   it.each([
     ['planned', runIds.planned],
@@ -417,8 +469,8 @@ describe('Run again', () => {
     const view = renderRun(runIds.invalidated, adminMe)
     await userEvent.click(await screen.findByRole('button', { name: 'Run again' }))
     const run = storedRun(runIds.invalidated)
-    await waitFor(() => expect(requests.some((request) => request.method === 'POST' && request.path === `/api/v1/jobs/${run.job_source_id}/runs`)).toBe(true))
-    const request = requests.find((seen) => seen.method === 'POST' && seen.path === `/api/v1/jobs/${run.job_source_id}/runs`)!
+    await waitFor(() => expect(requests.some((request) => request.method === 'POST' && request.path === `/api/v1/jobs/${run.job_id}/runs`)).toBe(true))
+    const request = requests.find((seen) => seen.method === 'POST' && seen.path === `/api/v1/jobs/${run.job_id}/runs`)!
     expect(request.body).toEqual({ environment: run.environment, selection: selectionToRepeat({ ...run, selection: undefined }), start: true })
     await waitFor(() => expect(view.location().pathname).toBe('/runs/110'))
   })
@@ -429,7 +481,7 @@ describe('Run again', () => {
     const view = renderRun(runIds.invalidated, adminMe)
     await userEvent.click(await screen.findByRole('button', { name: 'Run again' }))
     await waitFor(() => expect(view.location().pathname).toBe('/runs/110'))
-    const request = requests.find((seen) => seen.method === 'POST' && seen.path === `/api/v1/jobs/${run.job_source_id}/runs`)!
+    const request = requests.find((seen) => seen.method === 'POST' && seen.path === `/api/v1/jobs/${run.job_id}/runs`)!
     const body = request.body as { selection: Record<string, { version: string; services?: Record<string, string> }> }
     const groups = Object.values(body.selection)
     expect(groups.length).toBeGreaterThan(0)

@@ -171,6 +171,17 @@ variable "runner_memory" {
   default     = 1024
 }
 
+variable "runner_ephemeral_storage_gib" {
+  description = "Ephemeral storage in GiB of each runner task (21 to 200), mounted at /tmp for s3-publish, which unpacks the folder it publishes there and builds the archive of the previous state. Each publish running at once needs the workspace unpack limit (YUMDRAKE_WORKSPACE_MAX_UNPACKED_BYTES, 2 GiB) plus the archive cap (4 GiB with the S3 artifact store), so with null the size is runner_concurrency x 6 GiB + 1, between 21 and 200. Set it lower when you lower the limits, or lower runner_concurrency if 200 GiB is not enough."
+  type        = number
+  default     = null
+
+  validation {
+    condition     = var.runner_ephemeral_storage_gib == null ? true : (var.runner_ephemeral_storage_gib >= 21 && var.runner_ephemeral_storage_gib <= 200)
+    error_message = "runner_ephemeral_storage_gib must be between 21 and 200, or null."
+  }
+}
+
 variable "runner_concurrency" {
   description = "Legs one runner executes at once (YUMDRAKE_RUNNER_CONCURRENCY)."
   type        = number
@@ -361,4 +372,90 @@ variable "oldest_queued_leg_age_alarm_seconds" {
   description = "Alarm when the oldest queued leg has waited longer than this many seconds."
   type        = number
   default     = 300
+}
+
+# ---------------------------------------------------------------- frontend steps (s3-action, run-code, s3-publish)
+
+variable "workspace_enabled" {
+  description = "Create the workspace bucket: the S3 bucket where a run keeps the files its steps pass to each other (s3-action get and put, run-code, s3-publish), and give the runner and the orchestrator the access they need to it. Leave it false when no job uses these steps."
+  type        = bool
+  default     = false
+}
+
+variable "workspace_retention_days" {
+  description = "Days after which the files of a run (under runs/) are deleted from the workspace bucket. Yumdrake deletes them itself when a run ends; this is the backstop. Longer than your longest run."
+  type        = number
+  default     = 7
+
+  validation {
+    condition     = var.workspace_retention_days >= 2
+    error_message = "Keep run files for at least 2 days: S3 expiry works in whole days and a run must not lose its files."
+  }
+}
+
+variable "workspace_cache_retention_days" {
+  description = "Days after which a reused build (under cache/, written by run-code steps with cache: true) is deleted from the workspace bucket."
+  type        = number
+  default     = 30
+
+  validation {
+    condition     = var.workspace_cache_retention_days >= 1
+    error_message = "Keep cached builds for at least 1 day."
+  }
+}
+
+variable "run_code_cluster_arn" {
+  description = "ARN of the ECS cluster the run-code tasks run in (it needs the FARGATE_SPOT capacity provider attached). Empty means run-code is not configured: the runner gets no permission to start tasks and the plan check run-code is configured fails for a job that uses it. Needs workspace_enabled."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.run_code_cluster_arn == "" || can(regex("^arn:aws[a-z-]*:ecs:[a-z0-9-]+:[0-9]{12}:cluster/[A-Za-z0-9_-]+$", var.run_code_cluster_arn))
+    error_message = "Give the full ECS cluster ARN (arn:aws:ecs:REGION:ACCOUNT:cluster/NAME), or leave it empty."
+  }
+}
+
+variable "run_code_subnet_ids" {
+  description = "Subnet ids for the network interface of a run-code task. They need a route to S3, to the image registry and to CloudWatch Logs (NAT gateway or VPC endpoints). Required when run_code_cluster_arn is set."
+  type        = list(string)
+  default     = []
+}
+
+variable "run_code_security_group_ids" {
+  description = "Security group ids for a run-code task. It needs outbound access only; give it no inbound rule. Required when run_code_cluster_arn is set."
+  type        = list(string)
+  default     = []
+}
+
+variable "run_code_execution_role_arn" {
+  description = "ARN of the ECS task execution role of the run-code tasks (it pulls the image and writes the log: AmazonECSTaskExecutionRolePolicy). Required when run_code_cluster_arn is set. The runner may pass this role to ECS and no other."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.run_code_execution_role_arn == "" || can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$", var.run_code_execution_role_arn))
+    error_message = "Give the full IAM role ARN, with no wildcard, or leave it empty."
+  }
+}
+
+variable "run_code_task_role_arn" {
+  description = "ARN of the role the user's code runs as. Yumdrake needs it to have no permission at all; give it only what a build itself needs. Empty means the code has no AWS identity. The runner may pass this role to ECS."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.run_code_task_role_arn == "" || can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$", var.run_code_task_role_arn))
+    error_message = "Give the full IAM role ARN, with no wildcard, or leave it empty."
+  }
+}
+
+variable "run_code_log_group_name" {
+  description = "Name of the CloudWatch Logs group the run-code tasks write to. It must exist (the runner does not create it). Required when run_code_cluster_arn is set."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.run_code_log_group_name == "" || can(regex("^[A-Za-z0-9_./#-]{1,512}$", var.run_code_log_group_name))
+    error_message = "Give the log group name: letters, digits and _ . / # - only."
+  }
 }

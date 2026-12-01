@@ -33,6 +33,7 @@ import (
 	yumsync "github.com/rcss-labs/yumdrake/internal/sync"
 	"github.com/rcss-labs/yumdrake/internal/wake"
 	"github.com/rcss-labs/yumdrake/internal/webui"
+	"github.com/rcss-labs/yumdrake/internal/workspace"
 )
 
 // OrchestratorServiceName is the name the orchestrator logs under.
@@ -105,12 +106,13 @@ func OrchestratorExtension(cfg config.Orchestrator) func(context.Context, *slog.
 		syncEngine := yumsync.NewEngine(pool, sources.For, log, time.Now)
 		bus := wake.New(client, log, wake.WithKeyPrefix(cfg.ValkeyKeyPrefix))
 		runEngine := engine.New(engine.Deps{
-			DB:        pool,
-			Limits:    engine.Limits{PerEnvironment: cfg.LimitPerEnvironment, PerAccount: cfg.LimitPerAccount},
-			Log:       log,
-			Publisher: bus,
-			AWS:       cfg.AWS,
-			PublicURL: cfg.PublicURL,
+			DB:         pool,
+			Limits:     engine.Limits{PerEnvironment: cfg.LimitPerEnvironment, PerAccount: cfg.LimitPerAccount},
+			Log:        log,
+			Publisher:  bus,
+			AWS:        cfg.AWS,
+			PublicURL:  cfg.PublicURL,
+			OnRunFinal: workspaceCleanup(awsConfig, cfg.Common, log),
 		})
 		// Archived legs are read back from the bucket or directory they were written to.
 		var archive logs.Archive
@@ -276,6 +278,28 @@ func archiveLoop(ctx context.Context, archiver settledLegArchiver, every time.Du
 			log.Error("log archive retention round failed", "error", err.Error())
 		} else if n > 0 {
 			log.Info("deleted expired log archives", "archives", n)
+		}
+	}
+}
+
+// workspaceCleanup returns the engine's hook that deletes a run's workspace when
+// the run reaches a final state, or nil when no workspace bucket is configured.
+// It is best effort: a failure is logged and the bucket's lifecycle rule (see the
+// configuration guide) is the backstop. It uses Yumdrake's own identity.
+func workspaceCleanup(awsConfig aws.Config, cfg config.Common, log *slog.Logger) func(context.Context, int64) {
+	if !cfg.Workspace.Configured() {
+		return nil
+	}
+	client := s3.NewFromConfig(awsConfig, func(o *s3.Options) { o.UsePathStyle = cfg.AWS.UsePathStyleS3() })
+	return func(ctx context.Context, runID int64) {
+		ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		defer cancel()
+		deleted, err := workspace.DeleteRun(ctx, client, cfg.Workspace.Bucket, cfg.Workspace.Prefix, runID)
+		switch {
+		case err != nil:
+			log.Warn("could not delete the workspace of a finished run", "run", runID, "deleted", deleted, "error", err.Error())
+		case deleted > 0:
+			log.Info("deleted the workspace of a finished run", "run", runID, "objects", deleted)
 		}
 	}
 }

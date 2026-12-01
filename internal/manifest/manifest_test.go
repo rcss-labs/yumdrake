@@ -225,3 +225,30 @@ func TestManifestIdentityUnchangedForExistingManifests(t *testing.T) {
 		t.Fatalf("hidden count changed the identity: %s", got)
 	}
 }
+
+func TestIdentityIncludesResolvedStepsOnlyWhenThereAreAny(t *testing.T) {
+	base := Manifest{Environment: "dev", AWSAccount: "111111111111", Services: []Service{{Name: "site"}}}
+	plain := Identity(base)
+
+	withSteps := base
+	withSteps.Services = []Service{{Name: "site", Steps: []StepPlan{{
+		Name: "pull", Use: "s3-action", Do: "get", From: "s3://b/k", FromAccount: "111111111111", To: "in",
+		Source: &PinnedSource{Count: 1, TotalSize: 5, Objects: []PinnedObject{{Key: "k", ETag: "e1", Size: 5}}},
+	}}}}
+	if Identity(withSteps) == plain {
+		t.Fatal("the resolved steps are what an approver approves: they must change the identity")
+	}
+
+	changed := withSteps
+	changed.Services = []Service{{Name: "site", Steps: []StepPlan{withSteps.Services[0].Steps[0]}}}
+	changed.Services[0].Steps[0].Source = &PinnedSource{Count: 1, TotalSize: 5, Objects: []PinnedObject{{Key: "k", ETag: "e2", Size: 5}}}
+	if Identity(changed) == Identity(withSteps) {
+		t.Error("a pinned object that changed must change the identity")
+	}
+
+	empty := base
+	empty.Services = []Service{{Name: "site", Steps: []StepPlan{}}}
+	if Identity(empty) != plain {
+		t.Error("an empty list of steps must not change the identity of an existing plan")
+	}
+}

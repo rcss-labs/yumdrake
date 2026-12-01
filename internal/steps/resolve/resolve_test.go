@@ -17,6 +17,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/aws/retry"
 	"github.com/aws/aws-sdk-go-v2/credentials"
+	aas "github.com/aws/aws-sdk-go-v2/service/applicationautoscaling"
+	aastypes "github.com/aws/aws-sdk-go-v2/service/applicationautoscaling/types"
 	"github.com/aws/aws-sdk-go-v2/service/ecr"
 	ecrtypes "github.com/aws/aws-sdk-go-v2/service/ecr/types"
 	"github.com/aws/aws-sdk-go-v2/service/ecs"
@@ -93,6 +95,10 @@ type stubAWS struct {
 	callerAccount string
 	// hangECS makes DescribeServices wait for its context, like a stalled connection.
 	hangECS bool
+	// scalable holds the scalable targets by service name; scalingErr is what
+	// DescribeScalableTargets answers instead, when set.
+	scalable   map[string]aastypes.ScalableTarget
+	scalingErr error
 }
 
 type stubObject struct {
@@ -114,7 +120,27 @@ func (s *stubAWS) GetCallerIdentity(context.Context, *sts.GetCallerIdentityInput
 	return &sts.GetCallerIdentityOutput{Account: aws.String(account)}, nil
 }
 
+func (s *stubAWS) DescribeScalableTargets(_ context.Context, in *aas.DescribeScalableTargetsInput, _ ...func(*aas.Options)) (*aas.DescribeScalableTargetsOutput, error) {
+	s.record("aas:DescribeScalableTargets")
+	if s.scalingErr != nil {
+		return nil, s.scalingErr
+	}
+	out := &aas.DescribeScalableTargetsOutput{}
+	for _, id := range in.ResourceIds {
+		for name, target := range s.scalable {
+			if id == "service/main/"+name {
+				out.ScalableTargets = append(out.ScalableTargets, target)
+			}
+		}
+	}
+	return out, nil
+}
+
 func (s *stubAWS) DescribeServices(ctx context.Context, in *ecs.DescribeServicesInput, _ ...func(*ecs.Options)) (*ecs.DescribeServicesOutput, error) {
+	withTags := len(in.Include) > 0
+	if withTags {
+		s.record("ecs:DescribeServices+tags")
+	}
 	s.record("ecs:DescribeServices")
 	if s.hangECS {
 		<-ctx.Done()
@@ -123,6 +149,9 @@ func (s *stubAWS) DescribeServices(ctx context.Context, in *ecs.DescribeServices
 	out := &ecs.DescribeServicesOutput{}
 	for _, name := range in.Services {
 		if svc, ok := s.services[name]; ok {
+			if !withTags {
+				svc.Tags = nil
+			}
 			out.Services = append(out.Services, svc)
 		} else {
 			out.Failures = append(out.Failures, ecstypes.Failure{Arn: aws.String(name), Reason: aws.String("MISSING")})
@@ -311,7 +340,10 @@ func (e *testEnv) Log(level, text string) {
 func (e *testEnv) Resume(any) (bool, error)                { return false, nil }
 func (e *testEnv) Checkpoint(context.Context, any) error   { return nil }
 func (e *testEnv) Ops(context.Context) ([]store.Op, error) { return nil, nil }
-func (e *testEnv) CancelRequested(context.Context) bool    { return e.cancel }
+func (e *testEnv) LegResult(context.Context, string, string) ([]byte, bool, error) {
+	return nil, false, nil
+}
+func (e *testEnv) CancelRequested(context.Context) bool { return e.cancel }
 func (e *testEnv) Do(context.Context, string, string, any, func() (any, error)) (store.Op, error) {
 	panic("resolve must not use Env.Do")
 }
@@ -384,7 +416,7 @@ func newHarness() *harness {
 			return aws.Config{Region: region}, nil
 		},
 		Clients: func(aws.Config) resolve.Clients {
-			return resolve.Clients{ECS: h.aws, ECR: h.aws, S3: h.aws, STS: h.aws}
+			return resolve.Clients{ECS: h.aws, ECR: h.aws, S3: h.aws, STS: h.aws, Scaling: h.aws}
 		},
 		GitHub:    func(context.Context, string) (resolve.Source, error) { return h.gh, nil },
 		Artifacts: h.artifacts,
@@ -1101,4 +1133,247 @@ func TestFreezeOfTheEnvironmentIsAFailedPreflightCheck(t *testing.T) {
 			t.Errorf("an old label freeze changed the outcome: %q, %+v", out.State, m.Checks)
 		}
 	})
+}
+
+// --- version-less groups ----------------------------------------------------
+
+// withJob gives the claimed run the job snapshot a real run carries: group
+// "all" deploys a version, group "ops" only restarts and verifies.
+func withJob(t *testing.T, task queue.Claimed) queue.Claimed {
+	t.Helper()
+	job := spec.Job{
+		ID:     testJobID,
+		Groups: []spec.Group{{ID: "all", Services: []string{"web", "api"}}, {ID: "ops", Services: []string{"web", "api"}}},
+		Steps: []spec.Step{
+			{Name: "config", Use: "copy-config", Group: "all"},
+			{Name: "roll", Use: "ecs-deploy", Group: "all"},
+			{Name: "restart", Use: "ecs-restart", Group: "ops"},
+			{Name: "check", Use: "verify", Group: "ops"},
+		},
+	}
+	task.Run.JobSnapshot = mustJSON(t, job)
+	return task
+}
+
+func TestVersionlessServiceResolvesWithoutImageOrConfig(t *testing.T) {
+	h := newHarness()
+	githubAsked := 0
+	h.deps.GitHub = func(context.Context, string) (resolve.Source, error) { githubAsked++; return h.gh, nil }
+	sel := engine.Selection{"ops": {Services: map[string]string{"web": ""}}}
+	out, m := h.run(t, withJob(t, claimed(t, "prod", sel)))
+	if out.State != "succeeded" {
+		t.Fatalf("State = %q (%s: %s), want succeeded", out.State, out.FailureShort, out.FailureDetail)
+	}
+	web := serviceOf(t, m, "web")
+	if web.Version != "" || web.ImageDigest != "" || len(web.Config) != 0 || web.ECSService != webARN || web.PreviousTaskDefinition != webTaskDef {
+		t.Errorf("web = %+v, want the service with no version, digest or config", web)
+	}
+	for _, call := range []string{"ecr:DescribeImages", "s3:GetObject"} {
+		if h.aws.callCount(call) != 0 {
+			t.Errorf("%s was called for a version-less service", call)
+		}
+	}
+	if githubAsked != 0 || len(h.gh.heads) != 0 || len(h.artifacts.items) != 0 {
+		t.Errorf("config sources were touched: github factory %d times, %d heads, %d artifacts", githubAsked, len(h.gh.heads), len(h.artifacts.items))
+	}
+	var names []string
+	for _, c := range m.Checks {
+		names = append(names, c.Name+"="+c.Status)
+	}
+	if got := strings.Join(names, ","); got != "service exists=passed" {
+		t.Errorf("checks = %s", got)
+	}
+}
+
+// The identity of a plan that deploys a version must not change when
+// version-less groups exist: it is pinned to the value the code produced before.
+func TestVersionfulIdentityIsPinned(t *testing.T) {
+	h := newHarness()
+	_, withoutSnapshot := h.run(t, claimed(t, "prod", defaultSelection()))
+	_, withSnapshot := h.run(t, withJob(t, claimed(t, "prod", defaultSelection())))
+	// Produced by the code before version-less groups existed.
+	const want = "72fdbbd4134076e6b04a89cbc09478af277e0bac799720c672739b70883a812b"
+	if withoutSnapshot.ID != want || withSnapshot.ID != want {
+		t.Errorf("identity = %q (no snapshot), %q (with snapshot), want %q", withoutSnapshot.ID, withSnapshot.ID, want)
+	}
+}
+
+// --- shutdown and resume: what a plan reads and checks ------------------------------
+
+const savedTag = "count=3/min=2/max=10/suspended=000/run=1042"
+
+// withSteps gives the run a job whose group "off" shuts services down, group "on"
+// resumes them (with count when it is not 0), and group "cycle" does both.
+func withSteps(t *testing.T, task queue.Claimed, resumeCount int) queue.Claimed {
+	t.Helper()
+	group := func(id string) spec.Group { return spec.Group{ID: id, Services: []string{"web", "api"}} }
+	job := spec.Job{
+		ID:     testJobID,
+		Groups: []spec.Group{group("all"), group("ops"), group("off"), group("on"), group("cycle")},
+		Steps: []spec.Step{
+			{Name: "config", Use: "copy-config", Group: "all"},
+			{Name: "roll", Use: "ecs-deploy", Group: "all"},
+			{Name: "restart", Use: "ecs-restart", Group: "ops"},
+			{Name: "stop", Use: "ecs-shutdown", Group: "off"},
+			{Name: "start", Use: "ecs-resume", Group: "on", Count: resumeCount},
+			{Name: "stop-again", Use: "ecs-shutdown", Group: "cycle"},
+			{Name: "start-again", Use: "ecs-resume", Group: "cycle"},
+		},
+	}
+	task.Run.JobSnapshot = mustJSON(t, job)
+	return task
+}
+
+func (s *stubAWS) setService(name string, desired, running int32, tag string) {
+	svc := s.services[name]
+	svc.DesiredCount, svc.RunningCount = desired, running
+	svc.Tags = nil
+	if tag != "" {
+		svc.Tags = []ecstypes.Tag{{Key: aws.String("yumdrake:resume"), Value: aws.String(tag)}}
+	}
+	s.services[name] = svc
+}
+
+func (s *stubAWS) setScalable(name string, min, max int32) {
+	if s.scalable == nil {
+		s.scalable = map[string]aastypes.ScalableTarget{}
+	}
+	s.scalable[name] = aastypes.ScalableTarget{
+		ResourceId: aws.String("service/main/" + name), MinCapacity: aws.Int32(min), MaxCapacity: aws.Int32(max),
+		SuspendedState: &aastypes.SuspendedState{DynamicScalingInSuspended: aws.Bool(false), DynamicScalingOutSuspended: aws.Bool(false), ScheduledScalingSuspended: aws.Bool(false)},
+	}
+}
+
+func selectionOf(group string) engine.Selection {
+	return engine.Selection{group: {Services: map[string]string{"web": ""}}}
+}
+
+func TestPlanOfJobsWithoutShutdownOrResumeMakesNoScalingOrTagCalls(t *testing.T) {
+	h := newHarness()
+	out, m := h.run(t, withSteps(t, claimed(t, "prod", selectionOf("ops")), 0))
+	if out.State != "succeeded" {
+		t.Fatalf("State = %q (%s)", out.State, out.FailureDetail)
+	}
+	if h.aws.callCount("aas:DescribeScalableTargets") != 0 || h.aws.callCount("ecs:DescribeServices+tags") != 0 {
+		t.Errorf("a restart plan read tags or scaling: %v", h.aws.calls)
+	}
+	if web := serviceOf(t, m, "web"); web.DesiredCount != nil || web.Scaling != nil || web.SavedState != nil {
+		t.Errorf("web = %+v: nothing was read, so nothing may be shown", web)
+	}
+	// A plan that deploys a version reads no scaling either.
+	h2 := newHarness()
+	h2.run(t, withSteps(t, claimed(t, "prod", defaultSelection()), 0))
+	if h2.aws.callCount("aas:DescribeScalableTargets") != 0 || h2.aws.callCount("ecs:DescribeServices+tags") != 0 {
+		t.Errorf("a deploy plan read tags or scaling: %v", h2.aws.calls)
+	}
+}
+
+func TestPlanOfAShutdownShowsTheTasksAndTheScaling(t *testing.T) {
+	h := newHarness()
+	h.aws.setService("web", 3, 2, "")
+	h.aws.setScalable("web", 2, 10)
+	out, m := h.run(t, withSteps(t, claimed(t, "prod", selectionOf("off")), 0))
+	if out.State != "succeeded" {
+		t.Fatalf("State = %q (%s)", out.State, out.FailureDetail)
+	}
+	web := serviceOf(t, m, "web")
+	if web.DesiredCount == nil || *web.DesiredCount != 3 || *web.RunningCount != 2 {
+		t.Errorf("tasks = %v / %v", web.DesiredCount, web.RunningCount)
+	}
+	if web.Scaling == nil || *web.Scaling != (manifest.ScalingInfo{Exists: true, Min: 2, Max: 10}) {
+		t.Errorf("scaling = %+v", web.Scaling)
+	}
+	if web.SavedState != nil || web.Version != "" || web.ImageDigest != "" {
+		t.Errorf("web = %+v", web)
+	}
+	if c, ok := check(m, "web", "scaling readable"); !ok || c.Status != "passed" {
+		t.Errorf("scaling readable = %+v, %v", c, ok)
+	}
+	if _, ok := check(m, "web", "resume count known"); ok {
+		t.Error("a shutdown plan has no resume count check")
+	}
+}
+
+func TestPlanShowsASavedStateTheServiceAlreadyHas(t *testing.T) {
+	h := newHarness()
+	h.aws.setService("web", 0, 0, savedTag)
+	h.aws.setScalable("web", 0, 10)
+	_, m := h.run(t, withSteps(t, claimed(t, "prod", selectionOf("on")), 0))
+	web := serviceOf(t, m, "web")
+	want := &manifest.SavedState{Count: 3, RunID: 1042, Scaling: &manifest.ScalingInfo{Exists: true, Min: 2, Max: 10}}
+	if web.SavedState == nil || web.SavedState.Count != 3 || web.SavedState.RunID != 1042 || web.SavedState.Scaling == nil || *web.SavedState.Scaling != *want.Scaling {
+		t.Errorf("saved state = %+v", web.SavedState)
+	}
+}
+
+func TestScalingReadableFailsWhenAWSRefusesTheRead(t *testing.T) {
+	h := newHarness()
+	h.aws.scalingErr = &smithy.GenericAPIError{Code: "AccessDeniedException", Message: "secret-internal-text"}
+	out, m := h.run(t, withSteps(t, claimed(t, "prod", selectionOf("off")), 0))
+	c, ok := check(m, "web", "scaling readable")
+	if !ok || c.Status != "failed" || !strings.Contains(c.Detail, "AccessDeniedException") || strings.Contains(c.Detail, "secret-internal-text") {
+		t.Errorf("check = %+v, %v", c, ok)
+	}
+	if out.State != "failed" {
+		t.Errorf("State = %q: a shutdown that cannot see auto scaling must not start", out.State)
+	}
+}
+
+func TestResumeCountKnown(t *testing.T) {
+	cases := []struct {
+		name        string
+		group       string
+		desired     int32
+		tag         string
+		stepCount   int
+		wantStatus  string
+		wantContain string
+	}{
+		{"a recorded count", "on", 0, savedTag, 0, "passed", "recorded"},
+		{"the step's count", "on", 0, "", 4, "passed", "step's count"},
+		{"the service already runs tasks", "on", 2, "", 0, "passed", "already runs"},
+		{"a shutdown step in the same job records it", "cycle", 2, "", 0, "passed", "ecs-shutdown"},
+		{"at 0, no tag, no count: a shutdown step in the same job records nothing", "cycle", 0, "", 0, "failed", "ecs-shutdown step in this job would record nothing"},
+		{"at 0 with a tag, a shutdown step in the same job", "cycle", 0, savedTag, 0, "passed", "recorded"}, {"nothing says how many", "on", 0, "", 0, "failed", "nothing recorded how many tasks"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHarness()
+			h.aws.setService("web", c.desired, c.desired, c.tag)
+			out, m := h.run(t, withSteps(t, claimed(t, "prod", selectionOf(c.group)), c.stepCount))
+			got, ok := check(m, "web", "resume count known")
+			if !ok || got.Status != c.wantStatus || !strings.Contains(got.Detail, c.wantContain) {
+				t.Fatalf("check = %+v (found %v), want %s containing %q", got, ok, c.wantStatus, c.wantContain)
+			}
+			if (c.wantStatus == "failed") != (out.State == "failed") {
+				t.Errorf("State = %q", out.State)
+			}
+		})
+	}
+}
+
+func TestPlanFailsWhenTheSavedStateCannotBeRead(t *testing.T) {
+	h := newHarness()
+	h.aws.setService("web", 0, 0, "count=banana")
+	out, m := h.run(t, withSteps(t, claimed(t, "prod", selectionOf("on")), 4))
+	c, ok := check(m, "web", "saved state readable")
+	if !ok || c.Status != "failed" || out.State != "failed" {
+		t.Errorf("check = %+v (%v), State = %q", c, ok, out.State)
+	}
+}
+
+// The counts a plan shows are information: they are not pinned by the identity,
+// so a count that moves between plan and approval does not invalidate it.
+func TestVersionlessIdentityDoesNotChangeWithTheDesiredCount(t *testing.T) {
+	ids := map[string]bool{}
+	for _, desired := range []int32{0, 2, 7} {
+		h := newHarness()
+		h.aws.setService("web", desired, desired, "")
+		h.aws.setScalable("web", 1, 5)
+		_, m := h.run(t, withSteps(t, claimed(t, "prod", selectionOf("off")), 0))
+		ids[m.ID] = true
+	}
+	if len(ids) != 1 {
+		t.Errorf("identity changed with the desired count: %v", ids)
+	}
 }

@@ -28,3 +28,11 @@ steps:
     needs:
       - step: config
         scope: service
+  - name: check
+    use: verify
+    group: api
+    stable_for: 10s
+    timeout: 5m
+    needs:
+      - step: roll
+        scope: service

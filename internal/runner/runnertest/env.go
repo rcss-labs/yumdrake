@@ -28,9 +28,16 @@ type Env struct {
 	// Attempt is the attempt number of the leg being run; tests copy it into
 	// the store.Leg they pass to Execute.
 	Attempt int
+	// Resumed is the checkpoint an earlier attempt left; Checkpoint replaces it.
+	Resumed []byte
 	// AfterDo, when set, runs after each call to Do has finished (whatever it
 	// returned). A test uses it to request a cancel in the middle of a leg.
 	AfterDo func(e *Env)
+	// LegResults are the results of other legs LegResult returns, keyed
+	// "<step>/<service>".
+	LegResults map[string][]byte
+	// OpsErr, when set, is what Ops returns instead of the operations.
+	OpsErr error
 
 	mu     sync.Mutex
 	lines  []Line
@@ -69,14 +76,47 @@ func (e *Env) DoKeys() []string {
 	return append([]string(nil), e.doKeys...)
 }
 
-// Resume finds no checkpoint.
-func (e *Env) Resume(any) (bool, error) { return false, nil }
+// Resume decodes the last checkpoint (Resumed, or what Checkpoint stored).
+func (e *Env) Resume(v any) (bool, error) {
+	e.mu.Lock()
+	data := e.Resumed
+	e.mu.Unlock()
+	if len(data) == 0 {
+		return false, nil
+	}
+	if err := json.Unmarshal(data, v); err != nil {
+		return true, fmt.Errorf("decode checkpoint: %w", err)
+	}
+	return true, nil
+}
 
-// Checkpoint accepts and forgets a checkpoint.
-func (e *Env) Checkpoint(context.Context, any) error { return nil }
+// Checkpoint keeps v for Resume, as the real one does.
+func (e *Env) Checkpoint(_ context.Context, v any) error {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return fmt.Errorf("encode checkpoint: %w", err)
+	}
+	e.mu.Lock()
+	e.Resumed = data
+	e.mu.Unlock()
+	return nil
+}
 
 // Ops lists the operations.
-func (e *Env) Ops(context.Context) ([]store.Op, error) { return e.OpsSnapshot(), nil }
+func (e *Env) Ops(context.Context) ([]store.Op, error) {
+	if e.OpsErr != nil {
+		return nil, e.OpsErr
+	}
+	return e.OpsSnapshot(), nil
+}
+
+// LegResult returns the entry of LegResults for the step and service.
+func (e *Env) LegResult(_ context.Context, stepName, service string) ([]byte, bool, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	result, ok := e.LegResults[stepName+"/"+service]
+	return result, ok, nil
+}
 
 // CancelRequested reports Cancel.
 func (e *Env) CancelRequested(context.Context) bool {

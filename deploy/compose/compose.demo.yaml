@@ -1,8 +1,10 @@
 # The demo: an overlay on compose.yaml that builds the images locally, adds a
 # local AWS emulator (Floci) and a helper that seeds it, serves a fake GitHub
 # and fills a fresh Yumdrake with sample data. The runner runs the real steps
-# (copy-config, ecs-deploy, resolve, revalidate) against Floci: services really
-# roll in containers there, and one version of the API really crashes. Nothing
+# (copy-config, ecs-deploy, resolve, revalidate, and for the demo site s3-action,
+# run-code, s3-publish, cf-invalidation and verify with a URL) against Floci:
+# services really roll in containers there, one version of the API really
+# crashes, and the site is really built in a one-off container. Nothing
 # real is read or changed: Floci, the fake GitHub and every credential are
 # local and public.
 #
@@ -53,6 +55,9 @@ services:
       # The fake GitHub served by the demo service.
       YUMDRAKE_GITHUB_API_URL: http://demo:9000
       YUMDRAKE_SYNC_INTERVAL: 10s
+      # The run workspace: the orchestrator deletes a run's files when the run ends. The bucket is in the demo's
+      # platform account (333333333333, the access key of the orchestrator and the runner: demo.env).
+      YUMDRAKE_WORKSPACE_BUCKET: yd-ws-demo
     depends_on:
       floci:
         condition: service_healthy
@@ -71,6 +76,17 @@ services:
       # Rolling out a service in Floci takes a stability window and a container start.
       YUMDRAKE_ROLLOUT_POLL: 2s
       YUMDRAKE_ROLLOUT_TIMEOUT: 5m
+      # What the frontend steps need (the demo site). The workspace bucket, the cluster and the log group are in
+      # the platform account, which is the runner's own identity here (demo.env); the subnet and the security
+      # group are the ones Floci gives every account's default VPC. The one-off task is a container Floci starts
+      # next to the others on this project's network, so it reaches Floci's S3 at http://floci:4566.
+      YUMDRAKE_WORKSPACE_BUCKET: yd-ws-demo
+      YUMDRAKE_RUN_CODE_CLUSTER: yd-run-demo
+      YUMDRAKE_RUN_CODE_SUBNETS: subnet-default-us-east-1-a
+      YUMDRAKE_RUN_CODE_SECURITY_GROUPS: sg-default-us-east-1
+      YUMDRAKE_RUN_CODE_EXECUTION_ROLE_ARN: arn:aws:iam::333333333333:role/yd-run-exec
+      YUMDRAKE_RUN_CODE_LOG_GROUP: /yd/run-demo
+      YUMDRAKE_RUN_CODE_S3_ENDPOINT: http://floci:4566
     depends_on:
       floci:
         condition: service_healthy

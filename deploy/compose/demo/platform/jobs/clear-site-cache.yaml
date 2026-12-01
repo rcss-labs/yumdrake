@@ -1,0 +1,19 @@
+apiVersion: yumdrake/v1
+kind: Job
+job: clear-site-cache
+title: "Clear the site cache"
+folder: Frontend
+
+environment:
+  labels: [dev, preprod]
+
+groups:
+  site:
+    label: Demo site
+    services: [site]
+
+steps:
+  - name: clear-cache
+    use: cf-invalidation
+    group: site
+    distribution: "arn:aws:cloudfront::{account}:distribution/{distribution_id}"

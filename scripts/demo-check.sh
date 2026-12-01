@@ -24,7 +24,9 @@ other projects are never touched. Checks:
     deployer, plans and runs a job with --yes, and the services run the new
     version in the local AWS
   - the browser test (web/e2e/demo.spec.ts) signs in, picks a version in the
-    picker, reads the plan, starts a run and watches it succeed
+    picker, reads the plan, starts a run and watches it succeed; it also
+    deploys the demo site (a version listed from S3, a build in a one-off
+    container, a publish, an invalidation and a URL check)
 On exit the floci-aws-* containers this demo's Floci started (found by the
 project's Compose network, never another Floci's) are removed, then the project
 with `down -v --remove-orphans`, and the script checks that nothing remains.

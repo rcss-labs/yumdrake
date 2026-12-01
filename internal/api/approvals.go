@@ -81,6 +81,9 @@ type approvalItemView struct {
 	ExpiresAt       time.Time `json:"expires_at"`
 	CanApprove      bool      `json:"can_approve"`
 	Reason          string    `json:"reason"`
+	// ForeignReasons say why the run needs approval beyond its own label: one
+	// line per foreign change account whose environments require it.
+	ForeignReasons []string `json:"foreign_reasons"`
 }
 
 // approvalListResponse wraps the list: the command-line tool reads "approvals".
@@ -91,16 +94,30 @@ type approvalListResponse struct {
 // approvalApproverReason says why the principal may not decide a run's approval
 // ("" when they may). Having no permission is the more basic reason, so it
 // comes first.
-func approvalApproverReason(p auth.Principal, run store.Run) string {
+func approvalApproverReason(p auth.Principal, run store.Run, job spec.Job, changes []spec.ForeignChange) string {
 	target := targetOfRun(run)
 	switch {
-	case p.MayApproveRunStartedBy(run.RequestedBy, target):
-		return ""
 	case !p.Can(auth.Approve, target):
 		return "You do not have approve permission in " + run.Label + "."
-	default:
+	case !p.MayApproveRunStartedBy(run.RequestedBy, target):
 		return "You started this run."
 	}
+	if missing, ok := engine.MayApproveForeign(p, run.FolderID, job, changes); !ok {
+		return "You do not have approve permission in " + missing + ", which this run changes."
+	}
+	return ""
+}
+
+// foreignReasons words, per foreign change account that needs approval, why.
+func foreignReasons(job spec.Job, changes []spec.ForeignChange) []string {
+	reasons := []string{}
+	required := engine.ForeignApprovalEnvironments(job, changes)
+	for _, c := range changes {
+		if environments := required[c.Account]; len(environments) > 0 {
+			reasons = append(reasons, engine.ApprovalReason(c.Account, environments))
+		}
+	}
+	return reasons
 }
 
 // listApprovals lists the runs waiting for approval, oldest request first. An
@@ -133,12 +150,19 @@ func (s *server) listApprovals(w http.ResponseWriter, r *http.Request) {
 			s.internalError(w, r, err)
 			return
 		}
-		reason := approvalApproverReason(principal, run)
+		// A run whose pinned data cannot be read shows no foreign accounts and no approval: the engine
+		// refuses to decide it, so it is not offered as approvable either.
+		changes, changesJob, changesErr := engine.RunForeignChanges(r.Context(), s.Pool, run)
+		reason := approvalApproverReason(principal, run, changesJob, changes)
+		if reason == "" && changesErr != nil {
+			reason = "could not work out which AWS accounts this run changes"
+		}
 		items = append(items, approvalItemView{
 			RunID: run.ID, JobID: run.JobID, JobName: job.Title, JobSourceID: run.JobSourceID,
 			Environment: run.Environment, Label: run.Label,
 			Versions: engine.VersionEntries(run), ManifestID: a.ManifestID, RequestedBy: a.RequestedBy, RequestedByName: name,
 			RequestedAt: a.RequestedAt, ExpiresAt: a.ExpiresAt, CanApprove: reason == "", Reason: reason,
+			ForeignReasons: foreignReasons(changesJob, changes),
 		})
 	}
 	writeJSON(w, http.StatusOK, approvalListResponse{Approvals: items})

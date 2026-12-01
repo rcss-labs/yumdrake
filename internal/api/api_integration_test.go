@@ -35,6 +35,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/logs"
 	"github.com/rcss-labs/yumdrake/internal/secrets"
 	"github.com/rcss-labs/yumdrake/internal/session"
+	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/store"
 	yumsync "github.com/rcss-labs/yumdrake/internal/sync"
 	"github.com/rcss-labs/yumdrake/internal/testutil/testdb"
@@ -105,7 +106,7 @@ func (f *fakeSource) ReadFile(_ context.Context, repo, commit, path string) ([]b
 	defer f.mu.Unlock()
 	data, ok := f.files[repo+"@"+commit+"/"+path]
 	if !ok {
-		return nil, fmt.Errorf("fake: %s@%s/%s: not found", repo, commit, path)
+		return nil, fmt.Errorf("fake: %s@%s/%s: %w", repo, commit, path, github.ErrNotFound)
 	}
 	return data, nil
 }
@@ -859,6 +860,9 @@ func (s stubSyncer) SetInventorySource(context.Context, store.InventorySource, f
 	return s.err
 }
 func (s stubSyncer) SyncJob(context.Context, int64) error { return s.err }
+func (s stubSyncer) ReadJobID(context.Context, string, string, string) (string, spec.Problems, error) {
+	return "stub-job", nil, nil
+}
 func (s stubSyncer) BranchProtected(context.Context, string, string) (bool, error) {
 	return true, s.err
 }

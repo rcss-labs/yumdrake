@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"time"
 
+	stepmf "github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/spec"
 )
 
@@ -60,6 +61,16 @@ type runSummary struct {
 	FinishedAt  *time.Time `json:"finished_at"`
 }
 
+type foreignChange struct {
+	Account      string   `json:"account"`
+	Steps        []string `json:"steps"`
+	Environments []struct {
+		Name  string `json:"name"`
+		Label string `json:"label"`
+	} `json:"environments"`
+	ApprovalReason string `json:"approval_reason"`
+}
+
 type runStep struct {
 	ID    int64  `json:"id"`
 	Name  string `json:"name"`
@@ -105,9 +116,12 @@ type runDetail struct {
 	ApprovalRequired bool         `json:"approval_required"`
 	CancelRequested  bool         `json:"cancel_requested"`
 	Approval         *runApproval `json:"approval"`
-	Steps            []runStep    `json:"steps"`
-	Legs             []runLeg     `json:"legs"`
-	Summary          struct {
+	// ForeignChanges are the AWS accounts besides the environment's own that
+	// the run's steps change.
+	ForeignChanges []foreignChange `json:"foreign_changes"`
+	Steps          []runStep       `json:"steps"`
+	Legs           []runLeg        `json:"legs"`
+	Summary        struct {
 		Counts   map[string]int `json:"counts"`
 		Failures []runFailure   `json:"failures"`
 	} `json:"summary"`
@@ -183,6 +197,7 @@ type approvalItem struct {
 	Versions        json.RawMessage `json:"versions"`
 	CanApprove      bool            `json:"can_approve"`
 	Reason          string          `json:"reason"`
+	ForeignReasons  []string        `json:"foreign_reasons"`
 }
 
 // manifest is the redacted manifest of GET /runs/{id}/plan (Plan 5 Task 6,
@@ -205,6 +220,8 @@ type manifestService struct {
 	PreviousVersion        string           `json:"previous_version"`
 	TargetTaskDefinition   string           `json:"target_task_definition"`
 	Config                 []manifestConfig `json:"config"`
+	// Steps is what the plan resolved for the generic-action steps that cover the service.
+	Steps []stepmf.StepPlan `json:"steps"`
 }
 
 type manifestConfig struct {

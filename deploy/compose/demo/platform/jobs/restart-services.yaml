@@ -1,0 +1,24 @@
+apiVersion: yumdrake/v1
+kind: Job
+job: restart-services
+title: "Restart services"
+folder: Operations
+
+environment:
+  labels: [dev, preprod, prod]
+
+groups:
+  all:
+    label: Everything
+    services: [web, api, worker]
+
+approval:
+  when:
+    labels: [prod]
+  expires: 24h
+
+steps:
+  - name: restart
+    use: ecs-restart
+    group: all
+    timeout: 10m

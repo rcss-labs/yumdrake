@@ -152,6 +152,29 @@ func TestParseValidFixtures(t *testing.T) {
 	})
 }
 
+func TestParseNewActionsFixture(t *testing.T) {
+	job, problems := ParseJob("jobs/operate-backend.yaml", readFixture(t, "valid/job-new-actions.yaml"))
+	if len(problems) != 0 {
+		t.Fatalf("unexpected problems: %v", problems)
+	}
+	if len(job.Steps) != 4 {
+		t.Fatalf("got %d steps, want 4", len(job.Steps))
+	}
+	restart, verify, shutdown, resume := job.Steps[0], job.Steps[1], job.Steps[2], job.Steps[3]
+	if restart.Use != "ecs-restart" || restart.Timeout != 10*time.Minute {
+		t.Errorf("restart = %+v", restart)
+	}
+	if verify.Use != "verify" || verify.StableFor != 45*time.Second || verify.Timeout != 5*time.Minute {
+		t.Errorf("verify = %+v", verify)
+	}
+	if shutdown.Use != "ecs-shutdown" || shutdown.StableFor != 0 || shutdown.Count != 0 {
+		t.Errorf("shutdown = %+v", shutdown)
+	}
+	if resume.Use != "ecs-resume" || resume.Count != 3 || resume.Timeout != 20*time.Minute {
+		t.Errorf("resume = %+v", resume)
+	}
+}
+
 func TestParseAppliesDefaults(t *testing.T) {
 	t.Run("service without versions", func(t *testing.T) {
 		svc, problems := ParseService("orders.yaml", readFixture(t, "valid/services/orders.yaml"))
@@ -229,8 +252,13 @@ func TestParseRejections(t *testing.T) {
 		{"wrong kind", "job-wrong-kind", parseJobProblems, `wrong kind "Service"`},
 		{"unknown top-level field", "job-unknown-top-field", parseJobProblems, `unknown field "inputs"`},
 		{"unknown step field", "job-unknown-step-field", parseJobProblems, `unknown field "colour"`},
+		{"job id of digits only", "job-id-digits-only", parseJobProblems, `job "7" is invalid: a job id needs at least one letter, so it cannot be confused with a job's number`},
 		{"use run", "job-use-run", parseJobProblems, `step use "run"`},
-		{"use verify", "job-use-verify", parseJobProblems, `step use "verify"`},
+		{"use restart", "job-use-restart", parseJobProblems, `step use "restart"`},
+		{"stable_for on ecs-restart", "job-stable-for-on-restart", parseJobProblems, "stable_for is only allowed on verify steps"},
+		{"stable_for over an hour", "job-stable-for-too-long", parseJobProblems, "stable_for"},
+		{"count on verify", "job-count-on-verify", parseJobProblems, "count is only allowed on ecs-resume steps"},
+		{"count zero", "job-count-zero", parseJobProblems, "count is 0, must be between 1 and 10000"},
 		{"upper-case label", "accounts-label-uppercase", parseAccountsProblems, `label "Prod"`},
 		{"label with a leading digit", "accounts-label-leading-digit", parseAccountsProblems, `label "1dev"`},
 		{"label of 33 characters", "accounts-label-too-long", parseAccountsProblems, `label "abcdefghijklmnopqrstuvwxyz0123456"`},
@@ -253,7 +281,7 @@ func TestParseRejections(t *testing.T) {
 		{"pattern does not compile", "service-pattern-invalid", parseServiceProblems, `versions.pattern "("`},
 		{"limit zero", "service-limit-zero", parseServiceProblems, "versions.limit is 0"},
 		{"max_parallel zero", "job-max-parallel-zero", parseJobProblems, "max_parallel is 0"},
-		{"timeout on copy-config", "job-timeout-on-copy-config", parseJobProblems, "timeout is only allowed on ecs-deploy"},
+		{"timeout on copy-config", "job-timeout-on-copy-config", parseJobProblems, "timeout is not allowed on copy-config steps"},
 		{"needs scope leg", "job-needs-scope-leg", parseJobProblems, `needs scope "leg"`},
 		{"slack without hash", "job-slack-no-hash", parseJobProblems, `notify.slack "deployments" must start with #`},
 		{"upper-case job id", "job-uppercase-id", parseJobProblems, `job id "Deploy-Backend"`},

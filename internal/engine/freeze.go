@@ -47,7 +47,7 @@ func (e *Engine) checkQueuedRun(ctx context.Context, tx pgx.Tx, view *View) erro
 		return err
 	}
 	view.Frozen = store.FrozenReason(run, active)
-	return nil
+	return e.foreignChecks(ctx, tx, view, requester, active)
 }
 
 // attachFreezes gives each resolve leg the freezes in force, so the runner shows

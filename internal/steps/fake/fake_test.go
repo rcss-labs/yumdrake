@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/runner"
+	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/store"
 )
 
@@ -47,7 +49,10 @@ func (e *recordingEnv) Checkpoint(_ context.Context, v any) error {
 	return err
 }
 func (e *recordingEnv) Ops(context.Context) ([]store.Op, error) { return nil, nil }
-func (e *recordingEnv) CancelRequested(context.Context) bool    { return false }
+func (e *recordingEnv) LegResult(context.Context, string, string) ([]byte, bool, error) {
+	return nil, false, nil
+}
+func (e *recordingEnv) CancelRequested(context.Context) bool { return false }
 func (e *recordingEnv) Do(_ context.Context, name, key string, _ any, fn func() (any, error)) (store.Op, error) {
 	e.mu.Lock()
 	if op, ok := e.ops[key]; ok && op.State == "done" {
@@ -94,10 +99,66 @@ func stepClaim(use, version string) queue.Claimed {
 
 func TestRegisterCoversEveryKind(t *testing.T) {
 	executors := registered(t, Options{})
-	for _, kind := range []string{"resolve", "revalidate", "copy-config", "ecs-deploy"} {
+	// Every action a job may use has a fake, so a job of any of them runs with the fake runner.
+	for _, kind := range append([]string{"resolve", "revalidate"}, append(slices.Clone(spec.Actions), spec.InternalActions...)...) {
 		if executors[kind] == nil {
 			t.Errorf("no executor registered for %q", kind)
 		}
+	}
+}
+
+var versionlessKinds = []string{"ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "run-code", "s3-publish", "restore-publish", "cf-invalidation"}
+
+// versionlessClaim is a step leg of a group that deploys no version: the
+// outcome words come from the service name.
+func versionlessClaim(use, service string) queue.Claimed {
+	claim := stepClaim(use, "")
+	claim.Leg.Service = service
+	return claim
+}
+
+func TestVersionlessFakesSucceedAndApplyOnceWithoutAVersion(t *testing.T) {
+	for _, kind := range versionlessKinds {
+		t.Run(kind, func(t *testing.T) {
+			world := NewWorld()
+			exec := registered(t, Options{StepTime: time.Millisecond, World: world})[kind]
+			env := newRecordingEnv()
+			for range 2 {
+				if out := exec.Execute(context.Background(), env, versionlessClaim(kind, "billing")); out.State != "succeeded" {
+					t.Fatalf("outcome = %+v, want succeeded", out)
+				}
+			}
+			if got := world.Count(kind + "/billing/"); got != 1 {
+				t.Errorf("world count = %d, want 1 (keys %v)", got, world.Keys())
+			}
+		})
+	}
+}
+
+func TestVersionlessFakesTakeTheirOutcomeFromTheServiceName(t *testing.T) {
+	for _, kind := range versionlessKinds {
+		t.Run(kind, func(t *testing.T) {
+			exec := registered(t, Options{StepTime: time.Millisecond, SlowFor: 80 * time.Millisecond, World: NewWorld()})[kind]
+			if out := exec.Execute(context.Background(), newRecordingEnv(), versionlessClaim(kind, "billing-fail")); out.State != "failed" {
+				t.Errorf("a service named *fail* gave %+v, want failed", out)
+			}
+			if out := exec.Execute(context.Background(), newRecordingEnv(), versionlessClaim(kind, "unknown-billing")); out.State != "unknown" {
+				t.Errorf("a service named *unknown* gave %+v, want unknown", out)
+			}
+			start := time.Now()
+			if out := exec.Execute(context.Background(), newRecordingEnv(), versionlessClaim(kind, "slow-billing")); out.State != "succeeded" || time.Since(start) < 80*time.Millisecond {
+				t.Errorf("a service named *slow* gave %+v after %v, want a slow success", out, time.Since(start))
+			}
+		})
+	}
+}
+
+func TestVersionBeatsServiceNameAsSelector(t *testing.T) {
+	exec := registered(t, Options{StepTime: time.Millisecond, World: NewWorld()})["ecs-restart"]
+	claim := stepClaim("ecs-restart", "1.0.0") // the service "billing" has a version here
+	claim.Leg.Service = "billing-fail"
+	if out := exec.Execute(context.Background(), newRecordingEnv(), claim); out.State != "succeeded" {
+		t.Errorf("outcome = %+v, want the leg's version, not the service name, to pick the outcome", out)
 	}
 }
 

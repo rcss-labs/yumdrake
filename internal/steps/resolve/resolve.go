@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"sort"
 	"strings"
 	"sync"
@@ -51,6 +52,10 @@ const (
 	checkConfigSource  = "config source"        // followed by " <file name>"
 	checkDestination   = "destination readable" // followed by " <file name>"
 	checkWrite         = "write permission"
+	// checks of the services an ecs-shutdown or ecs-resume step covers
+	checkScalingReadable = "scaling readable"
+	checkSavedReadable   = "saved state readable"
+	checkResumeCount     = "resume count known"
 )
 
 // Source reads the env-file repository. Plan 2's *github.Client satisfies it
@@ -84,11 +89,23 @@ type Deps struct {
 	// SourceRun returns a run by id (store.GetRun). A restore run reads the plan
 	// of the run it restores through it.
 	SourceRun func(ctx context.Context, runID int64) (store.Run, error)
+	// RestoreScopes says what a run changed, service by service
+	// (engine.LoadRestoreScopes). Nil treats every service of a restore as a
+	// deploy to put back and no site as published.
+	RestoreScopes func(ctx context.Context, runID int64) (engine.RestoreScopes, error)
 	// Options are the deployment-wide AWS settings (emulator endpoint); they
 	// decide how ECR repository URIs are parsed and S3 is addressed.
 	Options awsx.Options
 	// Parallel bounds how many services are resolved at once. Default 8.
 	Parallel int
+	// WorkspaceBucket is the run workspace bucket (YUMDRAKE_WORKSPACE_BUCKET);
+	// empty means none, and a job whose steps use the workspace fails its plan.
+	WorkspaceBucket string
+	// RunCodeMissing names the runner settings a run-code step needs that are
+	// not set (config.RunCode.Missing); a job with such a step fails its plan.
+	RunCodeMissing []string
+	// BucketRegion learns the region of a bucket; nil means awsx.BucketRegion.
+	BucketRegion func(ctx context.Context, bucket string) string
 	// RetryBase is the first wait before revalidate repeats a transient AWS
 	// call; each retry doubles it. Default 500 ms.
 	RetryBase time.Duration
@@ -101,6 +118,10 @@ func New(d Deps) runner.Executor {
 	if d.Parallel < 1 {
 		d.Parallel = defaultParallel
 	}
+	if d.BucketRegion == nil {
+		options := d.Options
+		d.BucketRegion = func(ctx context.Context, bucket string) string { return awsx.BucketRegion(ctx, options, bucket) }
+	}
 	if d.Clients == nil {
 		options := d.Options
 		d.Clients = func(cfg aws.Config) Clients { return NewClients(cfg, options) }
@@ -111,10 +132,24 @@ func New(d Deps) runner.Executor {
 // target is one service to resolve.
 type target struct {
 	name, group, version string
-	env                  spec.ServiceEnv
+	// versionless is set for a service that only version-less steps cover (restart,
+	// verify, shutdown, resume): there is no image to find and no config to read.
+	versionless bool
+	// shutdown and resume are set when an ecs-shutdown or ecs-resume step covers
+	// the service's group; only then does the plan read its tags and scaling.
+	// resumeCount is the largest count of a covering ecs-resume step (0: none).
+	shutdown, resume bool
+	resumeCount      int
+	env              spec.ServiceEnv
+	// steps are the steps of the service's group that use the generic actions;
+	// the plan resolves their placeholders and reads and checks their S3 sides.
+	steps []spec.Step
 	// restore is set for a service of a restore run: what the run it
 	// restores recorded about it. Nil for a deploy.
 	restore *restoreOf
+	// versions is the service's version rule; its From makes the plan check
+	// that the chosen version exists there.
+	versions spec.VersionRule
 }
 
 // Execute resolves the run's selection into a manifest. See the package comment.
@@ -125,6 +160,10 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 	}
 	var targets []target
 	var header restoreHeader // set for a restore
+	// The job and inventory a deploy was planned against, to find the accounts
+	// its steps change besides the environment's own.
+	var planJob spec.Job
+	var planInv spec.Inventory
 	// Only a plan reads env files (a restore never does), so only it sets this.
 	var configFallback bool
 	if run.Kind == "restore" {
@@ -139,7 +178,15 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 			env.Log("error", fmt.Sprintf("Could not read inventory snapshot %d: %v", run.InventorySnapshotID, err))
 			return failed("could not read the inventory snapshot", err.Error())
 		}
-		targets, err = targetsOf(run.Selection, inv, run.Environment)
+		var job spec.Job
+		if len(run.JobSnapshot) > 0 {
+			if err = json.Unmarshal(run.JobSnapshot, &job); err != nil {
+				env.Log("error", "Could not read the run's job snapshot: "+err.Error())
+				return failed("could not read the run's job", err.Error())
+			}
+		}
+		planJob, planInv = job, inv
+		targets, err = targetsOf(run.Selection, job, inv, run.Environment)
 		if err != nil {
 			env.Log("error", "Could not work out the services of the run: "+err.Error())
 			return failed("the run's selection does not match its inventory snapshot", err.Error())
@@ -201,6 +248,34 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 		env.Log("error", "Frozen: "+reason)
 		m.Checks = append(m.Checks, manifest.Check{Name: "Frozen", Status: "failed", Detail: reason})
 	}
+	{
+		// A freeze on an environment of an account the run changes holds it too.
+		var changes []spec.ForeignChange
+		if run.Kind == "restore" {
+			changes = x.restoreForeignChanges(ctx, run, results)
+		} else {
+			var sel engine.Selection
+			if err := json.Unmarshal(run.Selection, &sel); err != nil {
+				return failed("could not read the run's selection", err.Error())
+			}
+			var err error
+			if changes, err = engine.ForeignChangesOf(planJob, planInv, run.Environment, sel); err != nil {
+				env.Log("error", "Could not work out the accounts the run changes: "+err.Error())
+				return failed("could not work out the accounts the run changes", err.Error())
+			}
+		}
+		for _, change := range changes {
+			for _, foreign := range change.Environments {
+				frozenRun := run
+				frozenRun.Environment = foreign.Name
+				if reason := store.FrozenReason(frozenRun, active); reason != "" {
+					detail := fmt.Sprintf("%s (environment %s, account %s)", reason, foreign.Name, change.Account)
+					env.Log("error", "Frozen: "+detail)
+					m.Checks = append(m.Checks, manifest.Check{Name: "Frozen", Status: "failed", Detail: detail})
+				}
+			}
+		}
+	}
 	m.ID = manifest.Identity(m)
 	encoded, err := json.Marshal(m)
 	if err != nil {
@@ -234,8 +309,9 @@ func failed(short, detail string) queue.Outcome {
 
 // targetsOf lists the selected services, sorted by name, with the version
 // each gets (the service's override, else its group's) and its entry for the
-// environment in the inventory snapshot.
-func targetsOf(rawSelection []byte, inv spec.Inventory, environment string) ([]target, error) {
+// environment in the inventory snapshot. A service of a group that needs no
+// version (see spec.Job.GroupNeedsVersion) may have none.
+func targetsOf(rawSelection []byte, job spec.Job, inv spec.Inventory, environment string) ([]target, error) {
 	var selection engine.Selection
 	if err := json.Unmarshal(rawSelection, &selection); err != nil {
 		return nil, fmt.Errorf("decode the selection: %w", err)
@@ -254,20 +330,33 @@ func targetsOf(rawSelection []byte, inv spec.Inventory, environment string) ([]t
 			if version == "" {
 				version = choice.Version
 			}
-			if version == "" {
+			versionless := version == "" && !job.GroupNeedsVersion(group)
+			if version == "" && !versionless {
 				return nil, fmt.Errorf("service %q has no version", name)
 			}
+			if version != "" {
+				if err := inv.Services[name].Versions.CheckVersion(name, version); err != nil {
+					return nil, err
+				}
+			}
+			shutdown, resume, resumeCount := coverage(job, group)
 			if prior, dup := chosen[name]; dup {
 				if prior.version != version {
 					return nil, fmt.Errorf("service %q is selected in groups %q and %q with different versions", name, prior.group, group)
 				}
+				prior.shutdown, prior.resume = prior.shutdown || shutdown, prior.resume || resume
+				prior.resumeCount = max(prior.resumeCount, resumeCount)
+				chosen[name] = prior
 				continue
 			}
 			entry, ok := inv.Services[name].Environments[environment]
 			if !ok {
 				return nil, fmt.Errorf("service %q has no entry for environment %q in the inventory snapshot", name, environment)
 			}
-			chosen[name] = target{name: name, group: group, version: version, env: entry}
+			chosen[name] = target{
+				name: name, group: group, version: version, versionless: versionless, env: entry, versions: inv.Services[name].Versions,
+				shutdown: shutdown, resume: resume, resumeCount: resumeCount, steps: genericSteps(job, group),
+			}
 		}
 	}
 	if len(chosen) == 0 {
@@ -281,6 +370,44 @@ func targetsOf(rawSelection []byte, inv spec.Inventory, environment string) ([]t
 	return targets, nil
 }
 
+// genericSteps lists the steps of the group that use the actions whose
+// placeholders and S3 sides the plan resolves.
+func genericSteps(job spec.Job, group string) []spec.Step {
+	var steps []spec.Step
+	for _, step := range job.Steps {
+		if step.Group != group {
+			continue
+		}
+		switch step.Use {
+		case "s3-action", "run-code", "s3-publish", "cf-invalidation":
+			steps = append(steps, step)
+		case "verify":
+			if step.URL != "" {
+				steps = append(steps, step)
+			}
+		}
+	}
+	return steps
+}
+
+// coverage says whether the job has an ecs-shutdown or an ecs-resume step for
+// the group, and the largest count of its ecs-resume steps.
+func coverage(job spec.Job, group string) (shutdown, resume bool, resumeCount int) {
+	for _, step := range job.Steps {
+		if step.Group != group {
+			continue
+		}
+		switch step.Use {
+		case "ecs-shutdown":
+			shutdown = true
+		case "ecs-resume":
+			resume = true
+			resumeCount = max(resumeCount, step.Count)
+		}
+	}
+	return shutdown, resume, resumeCount
+}
+
 // resolution is the state shared by the services of one attempt.
 type resolution struct {
 	x       *executor
@@ -292,7 +419,7 @@ type resolution struct {
 	configFallback bool
 
 	mu      sync.Mutex
-	clients map[string]*clientsEntry // by region
+	clients map[string]*clientsEntry // by account and region
 	sources map[string]*sourceEntry  // by repository owner
 }
 
@@ -308,33 +435,41 @@ type sourceEntry struct {
 	err  error
 }
 
-// clientsFor returns the clients of the run's account in region. The
-// credential request is made, and logged, once per region.
+// clientsFor returns the clients of the run's account in region.
 func (r *resolution) clientsFor(ctx context.Context, region string) (Clients, error) {
+	return r.clientsForAccount(ctx, r.run.AWSAccount, region)
+}
+
+// clientsForAccount returns the clients that sign in to account in region. The
+// credential request is made, and logged, once per account and region. A step
+// that reads or writes another account's bucket gets that account's own
+// credential, never the environment's.
+func (r *resolution) clientsForAccount(ctx context.Context, account, region string) (Clients, error) {
+	key := account + "/" + region
 	r.mu.Lock()
-	entry, ok := r.clients[region]
+	entry, ok := r.clients[key]
 	if !ok {
 		entry = &clientsEntry{}
-		r.clients[region] = entry
+		r.clients[key] = entry
 	}
 	r.mu.Unlock()
 	entry.once.Do(func() {
 		callCtx, cancel := context.WithTimeout(ctx, CallTimeout)
 		defer cancel()
-		cfg, err := r.x.d.AWS(callCtx, r.run.AWSAccount, region, r.session)
+		cfg, err := r.x.d.AWS(callCtx, account, region, r.session)
 		if err == nil {
 			clients := r.x.d.Clients(cfg)
 			// A credential of another account would read that account's services.
-			if err = CheckCallerAccount(callCtx, clients, r.run.AWSAccount); err == nil {
+			if err = CheckCallerAccount(callCtx, clients, account); err == nil {
 				entry.c = clients
 			}
 		}
 		if err != nil {
 			entry.err = err
-			r.env.Log("error", "Credentials for account "+r.run.AWSAccount+" in "+region+": "+ErrorDetail("sign-in", err))
+			r.env.Log("error", "Credentials for account "+account+" in "+region+": "+ErrorDetail("sign-in", err))
 			return
 		}
-		r.env.Log("info", "Credentials for account "+r.run.AWSAccount+" in "+region+": ok.")
+		r.env.Log("info", "Credentials for account "+account+" in "+region+": ok.")
 	})
 	return entry.c, entry.err
 }
@@ -368,6 +503,8 @@ type serviceRun struct {
 	r      *resolution
 	t      target
 	region string // where the service runs; S3 is read there too
+	// serviceOK is set when the "service exists" check passed.
+	serviceOK bool
 
 	svc                 manifest.Service
 	core, sources, dest []manifest.Check
@@ -391,8 +528,25 @@ func (r *resolution) resolveService(ctx context.Context, t target) (result servi
 		s.restore(ctx)
 		return s.result()
 	}
-	s.checkService(ctx)
-	s.checkImage(ctx)
+	// A service without ECS fields (a static site) has no service to find and no
+	// task definition to remember.
+	if t.env.HasECS() {
+		s.checkService(ctx)
+	}
+	if (t.shutdown || t.resume) && t.env.HasECS() {
+		s.inspectScaling(ctx)
+	}
+	if t.versionless {
+		s.svc.ECRRepository = "" // nothing deploys an image, so the manifest names none
+		s.planSteps(ctx)
+		return s.result()
+	}
+	if t.env.HasECS() {
+		s.checkImage(ctx)
+	}
+	if t.versions.From != "" {
+		s.checkVersionExists(ctx)
+	}
 	for _, f := range t.env.EnvFiles {
 		s.envFile(ctx, f)
 	}
@@ -400,6 +554,7 @@ func (r *resolution) resolveService(ctx context.Context, t target) (result servi
 		s.toml(ctx, f)
 	}
 	s.add(&s.dest, checkWrite, "not_verified", "cannot be proven without writing; the first write is the proof")
+	s.planSteps(ctx)
 	return s.result()
 }
 
@@ -520,6 +675,7 @@ func (s *serviceRun) checkService(ctx context.Context) {
 	}
 	s.svc.PreviousTaskDefinition = taskDefinition
 	s.svc.PreviousVersion = previousVersion(td, s.t.env.ECRRepository)
+	s.serviceOK = true
 	s.add(&s.core, checkServiceExists, "passed", "ACTIVE, running "+taskDefinition)
 }
 
@@ -729,7 +885,7 @@ func (s *serviceRun) toml(ctx context.Context, f spec.Toml) {
 	case err != nil:
 		s.add(&s.sources, name, "failed", err.Error())
 	default:
-		data, version, found, err := s.getObject(ctx, ref, f.Name+" source")
+		data, version, found, err := s.getObject(ctx, ref, f.Name+" source", f.SourceAccount)
 		switch {
 		case err != nil:
 			s.add(&s.sources, name, "failed", "could not read "+f.Source+": "+err.Error())
@@ -797,7 +953,7 @@ func (s *serviceRun) destination(ctx context.Context, item *manifest.ConfigItem,
 		s.add(&s.dest, name, "failed", err.Error())
 		return
 	}
-	data, _, found, err := s.getObject(ctx, ref, item.Name+" destination")
+	data, _, found, err := s.getObject(ctx, ref, item.Name+" destination", "")
 	if err != nil {
 		s.add(&s.dest, name, "failed", "could not read "+item.Destination+": "+err.Error())
 		return
@@ -837,11 +993,23 @@ func (s *serviceRun) destination(ctx context.Context, item *manifest.ConfigItem,
 // getObject reads an S3 object, at most artifacts.MaxObjectBytes of it. A
 // missing object is found == false, not an error. The error text is safe to
 // show: it carries the AWS code and request id and nothing else.
-func (s *serviceRun) getObject(ctx context.Context, ref awsx.S3Ref, label string) (data []byte, versionID string, found bool, err error) {
-	if s.region == "" {
+//
+// account is the account whose credential reads it: "" is the environment's.
+func (s *serviceRun) getObject(ctx context.Context, ref awsx.S3Ref, label, account string) (data []byte, versionID string, found bool, err error) {
+	region := s.region
+	if region == "" && !s.t.env.HasECS() {
+		region = s.r.x.d.BucketRegion(ctx, ref.Bucket)
+	}
+	if region == "" {
+		if !s.t.env.HasECS() {
+			return nil, "", false, errors.New("could not find the region of bucket " + ref.Bucket)
+		}
 		return nil, "", false, errors.New("the region is unknown")
 	}
-	clients, err := s.r.clientsFor(ctx, s.region)
+	if account == "" {
+		account = s.r.run.AWSAccount
+	}
+	clients, err := s.r.clientsForAccount(ctx, account, region)
 	if err != nil {
 		return nil, "", false, errors.New(ErrorDetail("sign-in", err))
 	}
@@ -874,9 +1042,16 @@ func (s *serviceRun) getObject(ctx context.Context, ref awsx.S3Ref, label string
 	return data, versionID, true, nil
 }
 
+// IsMissing reports whether err says an object or stored copy is not there
+// (an S3 "no such key", or a missing file of the directory store).
+func IsMissing(err error) bool { return isMissing(err) }
+
 func isMissing(err error) bool {
 	if err == nil {
 		return false
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return true
 	}
 	var noKey *s3types.NoSuchKey
 	var notFound *s3types.NotFound

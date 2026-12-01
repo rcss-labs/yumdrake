@@ -7,26 +7,28 @@ import { adminMe, delayNext, failNext, mockState, qaMe, requests, server, viewer
 import { renderApp } from '../../test/render'
 import { JobPage } from './JobPage'
 
+const jobAddressOf: Record<number, string> = { 1: 'deploy-backend', 2: 'deploy-billing', 3: 'deploy-portal', 4: 'release-platform' }
+
 function renderRunTab(jobId: number, search = '', me = adminMe) {
   return renderApp(
     <Routes>
       <Route path="/jobs/:id" element={<JobPage />} />
       <Route path="/runs/:id" element={<p>Run page</p>} />
     </Routes>,
-    { route: `/jobs/${jobId}?tab=run${search}`, me },
+    { route: `/jobs/${jobAddressOf[jobId]}?tab=run${search}`, me },
   )
 }
 
 const planButton = () => screen.findByRole('button', { name: 'Run' })
 const environmentSelect = () => screen.findByRole('combobox', { name: 'Environment' })
-const created = () => requests.filter((request) => request.method === 'POST' && /^\/api\/v1\/jobs\/\d+\/runs$/.test(request.path))
+const created = () => requests.filter((request) => request.method === 'POST' && /^\/api\/v1\/jobs\/[^/]+\/runs$/.test(request.path))
 
 // Job 3 deploys backend-api and billing as one group, "Portal services". The mock's two services share no tag,
 // so these tests arrange versions with a common tag.
 function portalVersions() {
   const image = (tag: string) => ({ tag, digest: `sha256:${tag}`, pushed_at: '2026-11-26T12:00:00Z' })
   server.use(
-    http.get('/api/v1/jobs/3/versions', ({ request }) => {
+    http.get('/api/v1/jobs/deploy-portal/versions', ({ request }) => {
       const environment = new URL(request.url).searchParams.get('environment')
       const backend = ['1.9.4', '1.9.3', '1.9.2'].map(image)
       if (environment === 'hetzner-03') {
@@ -55,7 +57,7 @@ describe('the Run tab', () => {
   it('treats a null unavailable map as empty, as Go sends a nil map', async () => {
     const image = { tag: '1.9.4', digest: 'sha256:1.9.4', pushed_at: '2026-11-26T12:00:00Z' }
     server.use(
-      http.get('/api/v1/jobs/3/versions', () =>
+      http.get('/api/v1/jobs/deploy-portal/versions', () =>
         HttpResponse.json({ groups: { portal: { common: ['1.9.4'], services: { 'backend-api': [image] }, unavailable: null } } }),
       ),
     )
@@ -67,7 +69,7 @@ describe('the Run tab', () => {
 
   it('treats a null services map as empty', async () => {
     server.use(
-      http.get('/api/v1/jobs/3/versions', () =>
+      http.get('/api/v1/jobs/deploy-portal/versions', () =>
         HttpResponse.json({ groups: { portal: { common: null, services: null, unavailable: { billing: 'not in this environment' } } } }),
       ),
     )
@@ -164,6 +166,59 @@ describe('the Run tab', () => {
     expect(created()).toHaveLength(0)
   })
 
+  describe('a group whose steps deploy no version', () => {
+    // Job 2 has one group, "billing". Here its steps only restart the service, so the API says it needs no version.
+    const makeBillingVersionless = () => {
+      mockState().jobs.find((job) => job.id === 2)!.definition!.groups[0]!.needs_version = false
+    }
+
+    it('shows its services with no version picker and plans without a version', async () => {
+      makeBillingVersionless()
+      renderRunTab(2)
+      expect(await screen.findByRole('checkbox', { name: /billing/ })).toBeChecked()
+      expect(screen.queryByRole('combobox', { name: /version/i })).not.toBeInTheDocument()
+      expect(screen.getByText('billing: 1 service')).toBeInTheDocument()
+      expect(screen.queryByText(/no version that all its services share/)).not.toBeInTheDocument()
+      await userEvent.click(await planButton())
+      await waitFor(() => expect(created()).toHaveLength(1))
+      expect(created()[0]!.body).toEqual({ environment: 'hetzner-01', selection: { billing: { version: '', services: { billing: '' } } }, start: true })
+    })
+
+    it('does not offer a version override for one of its services', async () => {
+      const job = mockState().jobs.find((candidate) => candidate.id === 3)!
+      job.definition!.groups[0]!.needs_version = false
+      renderRunTab(3)
+      await portalGroup()
+      await userEvent.click(screen.getByRole('button', { name: 'Choose services' }))
+      expect(screen.getByRole('checkbox', { name: 'billing' })).toBeChecked()
+      expect(screen.queryByRole('combobox', { name: 'Version for billing' })).not.toBeInTheDocument()
+    })
+
+    it('leaves the version of a deploy group beside it required', async () => {
+      const job = mockState().jobs.find((candidate) => candidate.id === 3)!
+      job.definition!.groups = [
+        { id: 'portal', label: 'Portal services', services: ['backend-api'], needs_version: true, line: 6 },
+        { id: 'ops', label: 'Operations', services: ['billing'], needs_version: false, line: 9 },
+      ]
+      server.use(
+        http.get('/api/v1/jobs/deploy-portal/versions', () =>
+          HttpResponse.json({
+            groups: { portal: { common: [], services: { 'backend-api': [] }, unavailable: {} }, ops: { common: [], services: { billing: [] }, unavailable: {} } },
+          }),
+        ),
+      )
+      renderRunTab(3)
+      expect(await screen.findByRole('checkbox', { name: /Operations/ })).toBeChecked()
+      expect(screen.getByRole('combobox', { name: 'Portal services version' })).toBeInTheDocument()
+      expect(screen.queryByRole('combobox', { name: 'Operations version' })).not.toBeInTheDocument()
+      expect(screen.getByText(/has no version that all its services share/)).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Run' })).toBeDisabled()
+      // Without the deploy group the version-less one plans on its own.
+      await userEvent.click(screen.getByRole('checkbox', { name: /Portal services/ }))
+      expect(screen.getByRole('button', { name: 'Run' })).toBeEnabled()
+    })
+  })
+
   it('summarises the selection and warns when the label needs approval', async () => {
     renderRunTab(1, '&env=prod-01')
     expect(await screen.findByText(/This job needs approval in prod/)).toBeInTheDocument()
@@ -219,7 +274,7 @@ describe('the Run tab', () => {
   })
 
   it('shows another failure as a message and stays on the page', async () => {
-    failNext('POST', '/api/v1/jobs/1/runs', 500, 'internal', 'The database is down')
+    failNext('POST', '/api/v1/jobs/deploy-backend/runs', 500, 'internal', 'The database is down')
     renderRunTab(1)
     await userEvent.click(await planButton())
     expect(await screen.findByText('The database is down')).toBeInTheDocument()
@@ -254,7 +309,7 @@ describe('the Run tab', () => {
   })
 
   it('shows a loading state while the versions load', async () => {
-    delayNext('GET', '/api/v1/jobs/1/versions', 200)
+    delayNext('GET', '/api/v1/jobs/deploy-backend/versions', 200)
     renderRunTab(1)
     await environmentSelect()
     expect(await screen.findByRole('status')).toBeInTheDocument()
@@ -262,11 +317,71 @@ describe('the Run tab', () => {
   })
 
   it('shows an error with a retry when the versions cannot be read', async () => {
-    failNext('GET', '/api/v1/jobs/1/versions', 502, 'upstream', 'ECR did not answer')
+    failNext('GET', '/api/v1/jobs/deploy-backend/versions', 502, 'upstream', 'ECR did not answer')
     renderRunTab(1)
     expect(await screen.findByText('ECR did not answer')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Run' })).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await planButton()).toBeInTheDocument()
+  })
+
+  it('addresses the job by its id, never by its row number, when it reads versions and starts a run', async () => {
+    renderRunTab(1)
+    await userEvent.click(await planButton())
+    await waitFor(() => expect(created()).toHaveLength(1))
+    const paths = requests.map((request) => request.path)
+    expect(paths).toContain('/api/v1/jobs/deploy-backend/versions')
+    expect(paths).toContain('/api/v1/jobs/deploy-backend/runs')
+    expect(paths).not.toContain('/api/v1/jobs/1/versions')
+    expect(paths).not.toContain('/api/v1/jobs/1/runs')
+  })
+
+  describe('with a service that has no ECS service', () => {
+    const reason = 'has no versions: no ecr_repository and no versions.from'
+
+    it('offers no version picker in a group that needs none and can plan it', async () => {
+      mockState().jobs.find((job) => job.id === 3)!.definition!.groups = [
+        { id: 'portal', label: 'Portal services', services: ['site'], needs_version: false, line: 6 },
+      ]
+      server.use(
+        http.get('/api/v1/jobs/deploy-portal/versions', () =>
+          HttpResponse.json({ groups: { portal: { common: [], services: { site: [] }, unavailable: {} } } }),
+        ),
+      )
+      renderRunTab(3)
+      expect(await portalGroup()).toBeChecked()
+      expect(screen.queryByRole('combobox', { name: /version/i })).not.toBeInTheDocument()
+      expect(await planButton()).toBeEnabled()
+    })
+
+    it('lists the versions the server read from versions.from and plans the newest', async () => {
+      const object = (tag: string) => ({ tag, digest: '', pushed_at: '2026-11-26T12:00:00Z' })
+      mockState().jobs.find((job) => job.id === 3)!.definition!.groups = [
+        { id: 'portal', label: 'Portal services', services: ['site'], needs_version: true, line: 6 },
+      ]
+      server.use(
+        http.get('/api/v1/jobs/deploy-portal/versions', () =>
+          HttpResponse.json({ groups: { portal: { common: ['2.0.0', '1.9.0'], services: { site: ['2.0.0', '1.9.0'].map(object) }, unavailable: {} } } }),
+        ),
+      )
+      renderRunTab(3)
+      expect(await screen.findByRole('combobox', { name: 'Portal services version' })).toHaveValue('2.0.0')
+      await userEvent.click(await planButton())
+      await waitFor(() => expect(created()).toHaveLength(1))
+      expect(created()[0]!.body).toMatchObject({ selection: { portal: { version: '2.0.0', services: { site: '2.0.0' } } } })
+    })
+
+    it('says in plain words why a service with neither ECR nor versions.from cannot be run', async () => {
+      mockState().jobs.find((job) => job.id === 3)!.definition!.groups = [
+        { id: 'portal', label: 'Portal services', services: ['site'], needs_version: true, line: 6 },
+      ]
+      server.use(
+        http.get('/api/v1/jobs/deploy-portal/versions', () =>
+          HttpResponse.json({ groups: { portal: { common: [], services: {}, unavailable: { site: reason } } } }),
+        ),
+      )
+      renderRunTab(3)
+      expect(await screen.findByText(`Not available: ${reason}`)).toBeInTheDocument()
+    })
   })
 })

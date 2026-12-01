@@ -1,12 +1,247 @@
 // Small questions about a plan that more than one screen asks.
-import type { Check, ConfigItem, Plan, PlanService } from '../../api/types'
+import type {
+  Check,
+  ConfigItem,
+  Plan,
+  PlanService,
+  PlanStep,
+  RunStep,
+} from "../../api/types";
 
 /** The checks that failed; the run cannot be started while there is one. A plan not loaded yet has none. */
 export function failedChecks(plan: Plan | undefined): Check[] {
-  return plan?.checks.filter((check) => check.status === 'failed') ?? []
+  return plan?.checks.filter((check) => check.status === "failed") ?? [];
 }
 
 /** Config items that used the dev branch because the version's own branch does not exist. */
-export function fallbackItems(plan: Plan | undefined): { service: PlanService; item: ConfigItem }[] {
-  return (plan?.services ?? []).flatMap((service) => service.config.filter((item) => item.fallback).map((item) => ({ service, item })))
+export function fallbackItems(
+  plan: Plan | undefined,
+): { service: PlanService; item: ConfigItem }[] {
+  return (plan?.services ?? []).flatMap((service) =>
+    service.config
+      .filter((item) => item.fallback)
+      .map((item) => ({ service, item })),
+  );
+}
+
+function tasks(count: number) {
+  return `${count} ${count === 1 ? "task" : "tasks"}`;
+}
+
+/**
+ * Plain sentences about the tasks of a service an ecs-shutdown or ecs-resume step covers: how many run now,
+ * what auto scaling holds, and what the run will do. Empty for a service nothing of the kind covers.
+ */
+export function taskNotes(service: PlanService, steps: RunStep[]): string[] {
+  if (service.desired_count === undefined) return [];
+  const covering = steps.filter((step) => step.group === service.group);
+  const shutdown = covering.some((step) => step.use === "ecs-shutdown");
+  const resume = covering.some((step) => step.use === "ecs-resume");
+  const desired = service.desired_count;
+  const running = service.running_count ?? 0;
+  const notes = [
+    desired === running
+      ? `Tasks: ${running} running`
+      : `Tasks: ${running} running, ${desired} wanted`,
+  ];
+  if (service.scaling) {
+    notes.push(
+      service.scaling.exists
+        ? `Auto scaling: between ${service.scaling.min} and ${service.scaling.max} tasks${service.scaling.suspended ? ", paused" : ""}`
+        : "No auto scaling",
+    );
+  }
+  if (shutdown) {
+    notes.push(
+      desired === 0 && !service.saved_state
+        ? "Already stopped; nothing to record"
+        : `Will stop; the count and auto scaling are saved on the service`,
+    );
+  }
+  const live = service.scaling;
+  if (shutdown && desired === 0 && !service.saved_state && live?.exists) {
+    if (live.min > 0 || !live.suspended)
+      notes.push(
+        "Auto scaling is still active and may start tasks again; the shutdown does not change it because nothing recorded its settings",
+      );
+  }
+  if (resume) {
+    const saved = service.saved_state;
+    if (shutdown && desired > 0)
+      notes.push("Will resume to the count the shutdown step records");
+    else if (saved && desired > 0)
+      notes.push(
+        `Running now with ${tasks(desired)}; will be set to ${tasks(saved.count)} recorded by run #${saved.run_id}`,
+      );
+    else if (saved)
+      notes.push(
+        `Will resume to ${tasks(saved.count)} (recorded by run #${saved.run_id})`,
+      );
+    else if (desired > 0)
+      notes.push(`Keeps its ${tasks(desired)}; nothing is recorded to resume`);
+    else notes.push("Will resume to the count named in the step");
+    if (
+      live?.exists &&
+      live.min === 0 &&
+      live.suspended &&
+      !saved?.scaling?.exists
+    )
+      notes.push(
+        "Auto scaling is paused and nothing recorded its settings; set it by hand",
+      );
+  }
+  return notes;
+}
+
+/** A size in bytes in the unit a person reads at a glance: "9 B", "18.3 MB". */
+export function formatBytes(bytes: number): string {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit++;
+  }
+  const text = unit === 0 ? String(value) : value.toFixed(1);
+  return `${text} ${units[unit]}`;
+}
+
+function objects(count: number) {
+  return `${count} ${count === 1 ? "object" : "objects"}`;
+}
+
+/** The words for one resolved step: a headline, an emphasised part (what a delete removes), and further lines. */
+export interface StepDescription {
+  name: string;
+  use: string;
+  headline: string;
+  /** Said with the weight of a warning, after the headline. */
+  emphasis?: string;
+  details: string[];
+  /** Set when the plan could not read what the step works on. */
+  unreadable?: string;
+}
+
+const withAccount = (account: string | undefined, verb: string) =>
+  account ? ` (${verb} with account ${account})` : "";
+
+function s3ActionWords(step: PlanStep): Pick<StepDescription, "headline" | "emphasis" | "details"> {
+  const details: string[] = [];
+  const source = step.source;
+  if (step.do === "get") {
+    if (source) {
+      const first = source.objects?.[0];
+      details.push(
+        source.prefix
+          ? `${objects(source.count)}, ${formatBytes(source.total_size)} under ${step.from ?? ""}`
+          : first
+            ? `${objects(source.count)}, ${formatBytes(source.total_size)}, ETag "${first.etag}"`
+            : `${objects(source.count)}, ${formatBytes(source.total_size)}`,
+      );
+    }
+    return {
+      headline: `Copy ${step.from ?? ""}${withAccount(step.from_account, "read")} into the workspace${step.to ? ` as "${step.to}"` : ""}`,
+      details,
+    };
+  }
+  if (step.do === "put") {
+    return {
+      headline: `Copy workspace "${step.from ?? ""}" to ${step.to ?? ""}${withAccount(step.to_account, "written")}`,
+      details,
+    };
+  }
+  if (step.do === "delete") {
+    const limit = step.max_objects ? ` (at most ${step.max_objects})` : "";
+    return {
+      headline: `Delete ${step.target ?? ""}${step.account ? ` with account ${step.account}` : ""}`,
+      emphasis: step.matched
+        ? `${objects(step.matched.count)}, ${formatBytes(step.matched.total_size)}${limit}`
+        : undefined,
+      details,
+    };
+  }
+  return { headline: `S3 action ${step.do ?? ""}`.trim(), details };
+}
+
+/** The account inside a CloudFront distribution ARN (arn:aws:cloudfront::<account>:distribution/<id>), if it is one. */
+function distributionAccount(distribution: string | undefined): string | undefined {
+  return /^arn:[^:]*:cloudfront::(\d{12}):distribution\//.exec(distribution ?? "")?.[1];
+}
+
+/** Plain words for each kind of generic step in a plan; the exact sentences are what the plan panel shows. */
+export function describeStep(step: PlanStep): StepDescription {
+  const base = { name: step.name, use: step.use };
+  const unreadable = step.unreadable
+    ? "The plan could not read what this step works on; see the failed checks."
+    : undefined;
+  switch (step.use) {
+    case "s3-action":
+      return { ...base, ...s3ActionWords(step), unreadable };
+    case "run-code": {
+      const where = step.path ? `"${step.path}"` : "the workspace root";
+      const keep = step.keep && step.keep.length > 0 ? `, keep ${step.keep.join(", ")}` : "";
+      const details = Object.entries(step.env ?? {}).map(([name, value]) => `${name}=${value}`);
+      if (step.cpu || step.memory) {
+        details.push(
+          [step.cpu ? `cpu ${step.cpu}` : "", step.memory ? `memory ${step.memory}` : ""]
+            .filter(Boolean)
+            .join(", "),
+        );
+      }
+      if (step.cache) details.push(`cache ${step.cache}`);
+      if (step.code_sha256) details.push(`code sha256 ${step.code_sha256.slice(0, 12)}`);
+      details.push("The code is shown in the job definition.");
+      return { ...base, headline: `Run ${step.image ?? ""} in ${where}${keep}`, details, unreadable };
+    }
+    case "s3-publish": {
+      const lastFiles = step.last && step.last.length > 0 ? `; uploaded last: ${step.last.join(", ")}` : "";
+      const details = (step.cache_control ?? []).map((rule) => `Cache-Control for ${rule.match}: ${rule.value}`);
+      if (step.allow_shrink) details.push("The new tree may be much smaller than the one now published.");
+      details.push("The files to change are known after the build, when the step runs.");
+      details.push("The files it replaces or removes are saved first, so the previous site can be put back.");
+      return {
+        ...base,
+        headline: `Publish workspace "${step.from ?? ""}" to ${step.to ?? ""}${step.to_account ? ` with account ${step.to_account}` : ""}; removes files not in the new tree: ${step.delete ? "yes" : "no"}${lastFiles}`,
+        details,
+        unreadable,
+      };
+    }
+    case "restore-publish": {
+      const restore = step.restore;
+      const left = restore?.left ?? [];
+      const details = left.slice(0, 10).map((file) => `Left alone: ${file.key}: ${file.reason}`);
+      if (restore && restore.left_alone > Math.min(left.length, 10)) {
+        details.push(`and ${restore.left_alone - Math.min(left.length, 10)} more files are left alone`);
+      }
+      details.push("The files it replaces or removes are saved first, so this restore can be restored too.");
+      details.push("The live files are compared again when the step runs; a file that changed since stays as it is.");
+      return {
+        ...base,
+        headline: `Put the site at ${step.to ?? ""} back as run #${restore?.source_run ?? ""} found it${withAccount(step.to_account, "written")}`,
+        emphasis: restore
+          ? `${restore.put_back} files put back, ${restore.remove} removed, ${restore.left_alone} left alone`
+          : undefined,
+        details,
+        unreadable,
+      };
+    }
+    case "cf-invalidation":
+      return {
+        ...base,
+        headline: `Invalidate ${(step.paths ?? []).join(", ")} on distribution ${step.distribution ?? ""}${withAccount(distributionAccount(step.distribution), "invalidated")}`,
+        details: [],
+        unreadable,
+      };
+    case "verify":
+      return {
+        ...base,
+        headline: step.url
+          ? `Check that ${step.url} answers${step.expect_status ? ` ${step.expect_status}` : ""}${step.expect_text ? ` and contains "${step.expect_text}"` : ""}`
+          : "Check that the service is healthy",
+        details: [],
+        unreadable,
+      };
+    default:
+      return { ...base, headline: `${step.use} ${step.name}`, details: [], unreadable };
+  }
 }

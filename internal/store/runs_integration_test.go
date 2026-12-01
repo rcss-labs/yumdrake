@@ -852,3 +852,115 @@ func TestSetLegStateWillNotCancelAQueuedLegWithAnIntendedOperation(t *testing.T)
 		}
 	}
 }
+
+// A held S3 prefix lock conflicts with any resource inside it, and a wanted
+// prefix conflicts with any held resource inside it; siblings that merely share
+// leading characters do not conflict, and nothing else is a prefix.
+func TestAcquireLocksComparesS3Prefixes(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := newPool(t)
+	fx := newRunFixture(t, pool)
+	at := nanosecondNow()
+
+	cases := []struct {
+		name           string
+		held, wanted   string
+		wantConflictBy bool
+	}{
+		{"equal prefixes", "s3://b/a/", "s3://b/a/", true},
+		{"held prefix covers a wanted key", "s3://b/a/", "s3://b/a/x/y.txt", true},
+		{"held prefix covers a wanted nested prefix", "s3://b/a/", "s3://b/a/x/", true},
+		{"wanted prefix covers a held key", "s3://b/a/x.txt", "s3://b/a/", true},
+		{"wanted prefix covers a held nested prefix", "s3://b/a/x/", "s3://b/a/", true},
+		{"the bucket root covers everything in it", "s3://b/", "s3://b/a/x", true},
+		{"siblings sharing leading characters", "s3://b/a/", "s3://b/ab/", false},
+		{"a key is not a prefix of a longer key", "s3://b/a", "s3://b/ab", false},
+		{"another bucket", "s3://b/a/", "s3://c/a/x", false},
+		{"non-S3 resources compare whole strings", "svc/a/", "svc/a/b", false},
+		{"percent and underscore are plain characters", "s3://b/a_/", "s3://b/ax/y", false},
+		{"percent is plain too", "s3://b/100%/", "s3://b/1000/y", false},
+	}
+	for _, tc := range cases {
+		holder, waiter := fx.insert(t, pool, "queued"), fx.insert(t, pool, "queued")
+		if held, err := AcquireLocks(ctx, pool, holder.ID, []string{tc.held}, at); err != nil || len(held) != 0 {
+			t.Fatalf("%s: holder = %v, %v", tc.name, held, err)
+		}
+		// The waiter also wants something free: all or nothing.
+		held, err := AcquireLocks(ctx, pool, waiter.ID, []string{"free-" + tc.name, tc.wanted}, at)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if tc.wantConflictBy {
+			if !reflect.DeepEqual(held, map[string]int64{tc.wanted: holder.ID}) {
+				t.Errorf("%s: heldBy = %v, want %s held by run %d", tc.name, held, tc.wanted, holder.ID)
+			}
+			if got, _ := LocksOfRun(ctx, pool, waiter.ID); len(got) != 0 {
+				t.Errorf("%s: the refused run holds %v", tc.name, got)
+			}
+		} else if len(held) != 0 {
+			t.Errorf("%s: heldBy = %v, want no conflict", tc.name, held)
+		}
+		if err := ReleaseLocks(ctx, pool, holder.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := ReleaseLocks(ctx, pool, waiter.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A run's own locks never block it, and two runs that ask at once for a prefix
+// and a key inside it cannot both win.
+func TestAcquireLocksPrefixAndNestedConcurrentlyOneWinner(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := newPool(t)
+	fx := newRunFixture(t, pool)
+	run1, run2 := fx.insert(t, pool, "queued"), fx.insert(t, pool, "queued")
+	at := nanosecondNow()
+
+	if held, err := AcquireLocks(ctx, pool, run1.ID, []string{"s3://own/a/", "s3://own/a/x"}, at); err != nil || len(held) != 0 {
+		t.Fatalf("a run's own prefix and nested lock = %v, %v", held, err)
+	}
+	if err := ReleaseLocks(ctx, pool, run1.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	acquire := func(runID int64, resource string, start <-chan struct{}) (map[string]int64, error) {
+		<-start
+		tx, err := pool.Begin(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+		held, err := AcquireLocks(ctx, tx, runID, []string{resource}, at)
+		if err != nil {
+			return nil, err
+		}
+		return held, tx.Commit(ctx)
+	}
+	for round := 0; round < 50; round++ {
+		prefix, nested := fmt.Sprintf("s3://race%d/live/", round), fmt.Sprintf("s3://race%d/live/index.html", round)
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		var held1, held2 map[string]int64
+		var err1, err2 error
+		wg.Add(2)
+		go func() { defer wg.Done(); held1, err1 = acquire(run1.ID, prefix, start) }()
+		go func() { defer wg.Done(); held2, err2 = acquire(run2.ID, nested, start) }()
+		close(start)
+		wg.Wait()
+		if err1 != nil || err2 != nil {
+			t.Fatalf("round %d: %v / %v", round, err1, err2)
+		}
+		if won1, won2 := len(held1) == 0, len(held2) == 0; won1 == won2 {
+			t.Fatalf("round %d: both reported win=%v (held1=%v held2=%v)", round, won1, held1, held2)
+		}
+		for _, id := range []int64{run1.ID, run2.ID} {
+			if err := ReleaseLocks(ctx, pool, id); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}

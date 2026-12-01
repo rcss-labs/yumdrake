@@ -13,5 +13,5 @@ export const useApproveRun = (runId: number) => useApiMutation<RunDetail, Approv
 export const useRejectRun = (runId: number) => useApiMutation<RunDetail, { comment?: string }>('POST', runPath(runId, 'reject'), { invalidate })
 export const useRerunFailed = (runId: number) => useApiMutation<RunDetail, RerunRequest>('POST', runPath(runId, 'rerun-failed'), { invalidate })
 export const useRestoreRun = (runId: number) => useApiMutation<RunDetail, RestoreRequest>('POST', runPath(runId, 'restore'), { invalidate })
-export const useRunAgain = (jobSourceId: number) =>
-  useApiMutation<RunDetail, CreateRunRequest>('POST', `/api/v1/jobs/${jobSourceId}/runs`, { invalidate })
+export const useRunAgain = (jobId: string) =>
+  useApiMutation<RunDetail, CreateRunRequest>('POST', `/api/v1/jobs/${encodeURIComponent(jobId)}/runs`, { invalidate })

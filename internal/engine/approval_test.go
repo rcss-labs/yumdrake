@@ -76,6 +76,10 @@ func TestVersionsSummary(t *testing.T) {
 		{"a group without a label shows its id", Selection{
 			"bare": {Version: "9", Services: map[string]string{"x": ""}},
 		}, "bare 9 (1)"},
+		{"a version-less group prints without a version", Selection{
+			"bare":  {Services: map[string]string{"x": ""}},
+			"micro": {Version: "1.4.2", Services: map[string]string{"m1": ""}},
+		}, "Microservices 1.4.2 (1), bare (1)"},
 		{"nothing selected", Selection{}, ""},
 	}
 	for _, c := range cases {

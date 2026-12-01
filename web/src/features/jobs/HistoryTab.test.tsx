@@ -16,7 +16,7 @@ const lastSearch = () => new URLSearchParams(requests.filter((request) => reques
 
 describe('the History tab', () => {
   it("lists only this job's runs, without a Job column or a search box", async () => {
-    renderApp(<HistoryTab job={jobNumber(3)} />, { route: '/jobs/3?tab=history' })
+    renderApp(<HistoryTab job={jobNumber(3)} />, { route: '/jobs/deploy-portal?tab=history' })
     await screen.findByRole('link', { name: '#106' })
     expect(runLinks()).toEqual(['#106', '#105', '#104', '#101'])
     expect(lastSearch().get('job')).toBe('3')
@@ -25,7 +25,7 @@ describe('the History tab', () => {
   })
 
   it('filters by status and environment, keeping the tab in the URL', async () => {
-    const view = renderApp(<HistoryTab job={jobNumber(3)} />, { route: '/jobs/3?tab=history' })
+    const view = renderApp(<HistoryTab job={jobNumber(3)} />, { route: '/jobs/deploy-portal?tab=history' })
     await screen.findByRole('link', { name: '#106' })
     await userEvent.click(screen.getByRole('button', { name: 'Failed' }))
     await waitFor(() => expect(runLinks()).toEqual(['#106', '#105']))
@@ -40,12 +40,12 @@ describe('the History tab', () => {
   })
 
   it('says the job has not run yet when it has no runs at all', async () => {
-    renderApp(<HistoryTab job={jobNumber(4)} />, { route: '/jobs/4?tab=history' })
+    renderApp(<HistoryTab job={jobNumber(4)} />, { route: '/jobs/release-platform?tab=history' })
     expect(await screen.findByText('This job has not run yet')).toBeInTheDocument()
   })
 
   it('says no run matches when filters hide every run', async () => {
-    renderApp(<HistoryTab job={jobNumber(3)} />, { route: '/jobs/3?tab=history&status=succeeded' })
+    renderApp(<HistoryTab job={jobNumber(3)} />, { route: '/jobs/deploy-portal?tab=history&status=succeeded' })
     expect(await screen.findByText('No runs match these filters')).toBeInTheDocument()
   })
 })

@@ -577,3 +577,23 @@ func TestHangingEnvironmentTimesOutAloneAndPageStillRenders(t *testing.T) {
 		t.Errorf("Matrix with a cancelled request context returned no error")
 	}
 }
+
+// A service without ECS fields has no running version: its cell says the
+// matrix does not apply, makes no AWS call and does not disturb the others.
+func TestServiceWithoutECSFieldsIsNotApplicable(t *testing.T) {
+	w := newWorld()
+	w.run(acctEU, "main", "api", repoURI(acctEU, "api")+":2.0.0", nil)
+	site := spec.Service{Name: "site", Versions: spec.VersionRule{Pattern: `^\d+$`, Sort: "semver", Limit: 5},
+		Environments: map[string]spec.ServiceEnv{"prod-eu": {Vars: map[string]string{"bucket": "site"}}}}
+	inv := inventoryOf([]spec.Environment{envEU}, serviceSpec("api", "semver", envEU), site)
+	m, err := newService(t, w, Config{}).Matrix(context.Background(), inv)
+	if err != nil {
+		t.Fatalf("Matrix: %v", err)
+	}
+	if c := cellOf(t, m, "site", "prod-eu"); c.State != StateNotApplicable || c.Error != "" || c.Version != "" {
+		t.Errorf("site cell = %+v, want not applicable", c)
+	}
+	if c := cellOf(t, m, "api", "prod-eu"); c.State != StateOK || c.Version != "2.0.0" {
+		t.Errorf("api cell = %+v", c)
+	}
+}

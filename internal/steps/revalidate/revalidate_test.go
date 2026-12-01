@@ -190,7 +190,10 @@ func (e *testEnv) Log(level, text string) {
 func (e *testEnv) Resume(any) (bool, error)                { return false, nil }
 func (e *testEnv) Checkpoint(context.Context, any) error   { return nil }
 func (e *testEnv) Ops(context.Context) ([]store.Op, error) { return nil, nil }
-func (e *testEnv) CancelRequested(context.Context) bool    { return e.cancel }
+func (e *testEnv) LegResult(context.Context, string, string) ([]byte, bool, error) {
+	return nil, false, nil
+}
+func (e *testEnv) CancelRequested(context.Context) bool { return e.cancel }
 func (e *testEnv) Do(context.Context, string, string, any, func() (any, error)) (store.Op, error) {
 	panic("revalidate must not use Env.Do")
 }
@@ -581,6 +584,34 @@ func TestRevalidateChecksTheTargetTaskDefinitionOfARestore(t *testing.T) {
 			t.Errorf("outcome = %q %q (%s), want a failure to check that names the code", out.State, out.FailureShort, out.FailureDetail)
 		}
 		h.noLeaks(t, out)
+	})
+}
+
+// versionlessHarness is a run planned for a restart: the service has neither
+// an image digest nor config, only the task definition it ran at planning.
+func versionlessHarness() *harness {
+	h := newHarness()
+	svc := &h.manifest.Services[0]
+	svc.Version, svc.ImageDigest, svc.ECRRepository, svc.Config = "", "", "", nil
+	h.manifest.ID = manifest.Identity(h.manifest)
+	return h
+}
+
+func TestRevalidateOfAVersionlessServiceSkipsTheImage(t *testing.T) {
+	t.Run("unchanged passes without DescribeImages", func(t *testing.T) {
+		h := versionlessHarness()
+		out := h.run(t)
+		if out.State != "succeeded" {
+			t.Fatalf("outcome = %q %q: %s\nlog:\n%s", out.State, out.FailureShort, out.FailureDetail, h.env.text())
+		}
+		if contains(h.aws.calls, "ecr:DescribeImages") {
+			t.Errorf("DescribeImages was called for a service with no image; calls = %v", h.aws.calls)
+		}
+	})
+	t.Run("a redeploy since planning is still drift", func(t *testing.T) {
+		h := versionlessHarness()
+		h.aws.taskDef = webTaskDef6
+		h.wantDrift(t, h.run(t), "web", webTaskDef, webTaskDef6)
 	})
 }
 

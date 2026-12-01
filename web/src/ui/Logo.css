@@ -1,0 +1,11 @@
+.ui-logo {
+  flex: none;
+  fill: var(--ink);
+  stroke: none;
+}
+.ui-logo path,
+.ui-logo-open {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1;
+}

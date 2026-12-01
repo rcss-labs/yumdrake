@@ -1,5 +1,6 @@
 // Package runnerapp wires the runner's real step executors (resolve,
-// revalidate, copy-config and ecs-deploy). cmd/runner and the
+// revalidate, copy-config, ecs-deploy, ecs-restart, verify, ecs-shutdown and
+// ecs-resume). cmd/runner and the
 // end-to-end tests both call RegisterExecutors, so the tests cover the same
 // wiring production uses. Only the runner may import it: it builds deployment
 // credentials (internal/awsx/deploy), which the orchestrator must never reach.
@@ -20,14 +21,21 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/awsx"
 	"github.com/rcss-labs/yumdrake/internal/awsx/deploy"
 	"github.com/rcss-labs/yumdrake/internal/config"
+	"github.com/rcss-labs/yumdrake/internal/engine"
 	"github.com/rcss-labs/yumdrake/internal/runner"
 	"github.com/rcss-labs/yumdrake/internal/secrets"
 	"github.com/rcss-labs/yumdrake/internal/spec"
+	"github.com/rcss-labs/yumdrake/internal/steps/cfinvalidation"
 	"github.com/rcss-labs/yumdrake/internal/steps/copyconfig"
 	"github.com/rcss-labs/yumdrake/internal/steps/ecsdeploy"
+	"github.com/rcss-labs/yumdrake/internal/steps/ecsservice"
 	"github.com/rcss-labs/yumdrake/internal/steps/resolve"
 	"github.com/rcss-labs/yumdrake/internal/steps/revalidate"
+	"github.com/rcss-labs/yumdrake/internal/steps/runcode"
+	"github.com/rcss-labs/yumdrake/internal/steps/s3action"
+	"github.com/rcss-labs/yumdrake/internal/steps/s3publish"
 	"github.com/rcss-labs/yumdrake/internal/store"
+	"github.com/rcss-labs/yumdrake/internal/workspace"
 )
 
 // Registrar is what RegisterExecutors needs; *runner.Runner satisfies it.
@@ -37,7 +45,8 @@ type Registrar interface {
 
 // RegisterExecutors registers the real executors on r, replacing any fakes
 // registered earlier under those names: "resolve", "revalidate",
-// "copy-config" and "ecs-deploy". The artifact store is built once and shared
+// "copy-config", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown",
+// "ecs-resume", "s3-action", "run-code", "s3-publish" and "cf-invalidation". The artifact store is built once and shared
 // by the steps that read or write config copies.
 func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner, pool *pgxpool.Pool, r Registrar) error {
 	id, err := newIdentity(ctx, log, cfg, pool)
@@ -62,7 +71,76 @@ func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner,
 		PollEvery:      cfg.RolloutPoll,
 		DefaultTimeout: cfg.RolloutTimeout,
 	}))
+	serviceDeps := ecsservice.Deps{
+		AWS:            id.credentials.For,
+		Options:        cfg.AWS,
+		PollEvery:      cfg.RolloutPoll,
+		DefaultTimeout: cfg.RolloutTimeout,
+
+		VerifyURLDeny: cfg.VerifyURLDeny, VerifyURLAllow: cfg.VerifyURLAllow,
+	}
+	r.Register("ecs-restart", ecsservice.NewRestart(serviceDeps))
+	r.Register("verify", ecsservice.NewVerify(serviceDeps))
+	r.Register("ecs-shutdown", ecsservice.NewShutdown(serviceDeps))
+	r.Register("ecs-resume", ecsservice.NewResume(serviceDeps))
+	files, ok := copies.(artifacts.FileStore)
+	if !ok {
+		return fmt.Errorf("the artifact store cannot keep files, which s3-publish needs")
+	}
+	registerGenericSteps(cfg, id, pool, files, r)
 	return nil
+}
+
+// registerGenericSteps registers the actions of frontend jobs: s3-action,
+// run-code, s3-publish and cf-invalidation.
+func registerGenericSteps(cfg config.Runner, id identity, pool *pgxpool.Pool, copies artifacts.FileStore, r Registrar) {
+	clientOf := func(c aws.Config) workspace.S3 {
+		return s3.NewFromConfig(c, func(o *s3.Options) { o.UsePathStyle = cfg.AWS.UsePathStyleS3() })
+	}
+	r.Register("s3-action", s3action.New(s3action.Deps{
+		AWS:     id.credentials.For,
+		S3:      clientOf,
+		Options: cfg.AWS,
+		Workspace: s3action.WorkspaceDeps{
+			Client: clientOf(id.awsConfig), Bucket: cfg.Workspace.Bucket, Prefix: cfg.Workspace.Prefix,
+			Limits: workspace.Limits{MaxUnpackedBytes: cfg.Workspace.MaxUnpackedBytes, MaxEntries: cfg.Workspace.MaxEntries},
+		},
+	}))
+	r.Register("run-code", runcode.New(runcode.Deps{
+		Config:  cfg.RunCode,
+		ECS:     runcode.NewECS(id.awsConfig),
+		Logs:    runcode.NewLogs(id.awsConfig),
+		Presign: runcode.NewPresigner(id.awsConfig, cfg.AWS, cfg.RunCode.PresignEndpoint),
+		Store:   runcode.NewStore(id.awsConfig, cfg.AWS),
+		Workspace: runcode.WorkspaceDeps{
+			Bucket: cfg.Workspace.Bucket, Prefix: cfg.Workspace.Prefix,
+			Limits: workspace.Limits{MaxUnpackedBytes: cfg.Workspace.MaxUnpackedBytes, MaxEntries: cfg.Workspace.MaxEntries},
+		},
+		Inventory: inventoryOf(pool),
+		Region:    id.awsConfig.Region,
+		PollEvery: cfg.RolloutPoll,
+	}))
+	workspaceDeps := s3publish.WorkspaceDeps{
+		Client: clientOf(id.awsConfig), Bucket: cfg.Workspace.Bucket, Prefix: cfg.Workspace.Prefix,
+		Limits: workspace.Limits{MaxUnpackedBytes: cfg.Workspace.MaxUnpackedBytes, MaxEntries: cfg.Workspace.MaxEntries},
+	}
+	publishDeps := s3publish.Deps{
+		AWS:       id.credentials.For,
+		S3:        clientOf,
+		Options:   cfg.AWS,
+		Workspace: workspaceDeps,
+		Artifacts: copies,
+		TempDir:   cfg.TempDir,
+	}
+	r.Register("s3-publish", s3publish.New(publishDeps))
+	// restore-publish is generated by a restore run; no job file can name it.
+	r.Register(engine.RestorePublishUse, s3publish.NewRestore(publishDeps))
+	r.Register("cf-invalidation", cfinvalidation.New(cfinvalidation.Deps{
+		AWS:            id.credentials.For,
+		Options:        cfg.AWS,
+		PollEvery:      cfg.RolloutPoll,
+		DefaultTimeout: cfg.RolloutTimeout,
+	}))
 }
 
 // identity is what the runner's real executors are built from: the runner's
@@ -104,8 +182,14 @@ func newIdentity(ctx context.Context, log *slog.Logger, cfg config.Runner, pool 
 // and writes config copies to the shared artifact store.
 func resolveDeps(cfg config.Runner, pool *pgxpool.Pool, id identity, copies artifacts.Store, log *slog.Logger) resolve.Deps {
 	githubClient := app.GitHubClients(pool, id.cipher, cfg.GitHubAPIURL, log)
+	missing := cfg.RunCode.Missing()
+	if id.awsConfig.Region == "" {
+		missing = append(missing, "AWS_REGION")
+	}
 	return resolve.Deps{
-		AWS: id.credentials.For,
+		AWS:             id.credentials.For,
+		WorkspaceBucket: cfg.Workspace.Bucket,
+		RunCodeMissing:  missing,
 		GitHub: func(ctx context.Context, owner string) (resolve.Source, error) {
 			client, err := githubClient(ctx, owner)
 			if err != nil {
@@ -114,19 +198,27 @@ func resolveDeps(cfg config.Runner, pool *pgxpool.Pool, id identity, copies arti
 			return client, nil
 		},
 		Artifacts: copies,
-		Inventory: func(ctx context.Context, snapshotID int64) (spec.Inventory, error) {
-			snapshot, err := store.SnapshotByID(ctx, pool, snapshotID)
-			if err != nil {
-				return spec.Inventory{}, err
-			}
-			var inventory spec.Inventory
-			if err := json.Unmarshal(snapshot.Inventory, &inventory); err != nil {
-				return spec.Inventory{}, fmt.Errorf("inventory snapshot %d does not decode: %w", snapshotID, err)
-			}
-			return inventory, nil
-		},
+		Inventory: inventoryOf(pool),
 		SourceRun: func(ctx context.Context, runID int64) (store.Run, error) { return store.GetRun(ctx, pool, runID) },
-		Options:   cfg.AWS,
+		RestoreScopes: func(ctx context.Context, runID int64) (engine.RestoreScopes, error) {
+			return engine.LoadRestoreScopes(ctx, pool, runID)
+		},
+		Options: cfg.AWS,
+	}
+}
+
+// inventoryOf reads the inventory snapshot a run was planned against by id.
+func inventoryOf(pool *pgxpool.Pool) func(ctx context.Context, snapshotID int64) (spec.Inventory, error) {
+	return func(ctx context.Context, snapshotID int64) (spec.Inventory, error) {
+		snapshot, err := store.SnapshotByID(ctx, pool, snapshotID)
+		if err != nil {
+			return spec.Inventory{}, err
+		}
+		var inventory spec.Inventory
+		if err := json.Unmarshal(snapshot.Inventory, &inventory); err != nil {
+			return spec.Inventory{}, fmt.Errorf("inventory snapshot %d does not decode: %w", snapshotID, err)
+		}
+		return inventory, nil
 	}
 }
 

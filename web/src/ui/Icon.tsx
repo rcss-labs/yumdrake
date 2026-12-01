@@ -11,6 +11,7 @@ export type IconName =
   | 'queue'
   | 'inventory'
   | 'cli'
+  | 'howto'
   | 'admin'
   | 'search'
   | 'folder'
@@ -47,6 +48,7 @@ const drawings: Record<IconName, ReactNode> = {
     </>
   ),
   cli: <path d="m4 17 6-6-6-6M12 19h8" />,
+  howto: <path d="M12 6.5C10.5 5 8 4.5 4 4.5v13c4 0 6.5.5 8 2 1.5-1.5 4-2 8-2v-13c-4 0-6.5.5-8 2zM12 6.5v13" />,
   admin: <path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6l7-3z" />,
   search: (
     <>

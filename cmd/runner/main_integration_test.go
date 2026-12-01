@@ -214,13 +214,38 @@ func TestRunnerRegistersRealStepsByDefault(t *testing.T) {
 	_, _, runnerURL := testroles.New(t)
 	env := runnerEnv(t, runnerURL, freeAddr(t), "30s")
 	kinds := registeredKinds(t, env)
-	want := []string{"resolve", "revalidate", "copy-config", "ecs-deploy"}
+	want := []string{"resolve", "revalidate", "copy-config", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "run-code", "s3-publish", "restore-publish", "cf-invalidation"}
 	if len(kinds) != len(want) {
 		t.Errorf("registered kinds = %v, want exactly %v", kinds, want)
 	}
 	for _, kind := range want {
 		if !kinds[kind] {
 			t.Errorf("kind %q is not registered", kind)
+		}
+	}
+}
+
+func TestRunnerRegistersRealPublishAndInvalidationExecutors(t *testing.T) {
+	_, _, runnerURL := testroles.New(t)
+	env := runnerEnv(t, runnerURL, freeAddr(t), "30s")
+	cfg, err := config.LoadRunner(envFrom(env))
+	if err != nil {
+		t.Fatalf("LoadRunner: %v", err)
+	}
+	pool, err := db.Open(context.Background(), cfg.DatabaseURL)
+	if err != nil {
+		t.Fatalf("db.Open: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	r := newRunner(cfg, pool, nil, nil, log)
+	if err := registerExecutors(context.Background(), cfg, pool, r, log); err != nil {
+		t.Fatalf("registerExecutors: %v", err)
+	}
+	executors := r.Executors()
+	for _, kind := range []string{"s3-publish", "restore-publish", "cf-invalidation"} {
+		if executors[kind] == nil || isFakeExecutor(executors[kind]) {
+			t.Errorf("kind %q is not a real executor: %T", kind, executors[kind])
 		}
 	}
 }
@@ -245,7 +270,7 @@ func TestFakeModeKeepsFakeDeploySteps(t *testing.T) {
 		t.Fatalf("registerExecutors: %v", err)
 	}
 	executors := r.Executors()
-	for _, kind := range []string{"copy-config", "ecs-deploy"} {
+	for _, kind := range []string{"copy-config", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "run-code", "s3-publish", "restore-publish", "cf-invalidation"} {
 		if !isFakeExecutor(executors[kind]) {
 			t.Errorf("kind %q should be the fake in dev fake mode", kind)
 		}

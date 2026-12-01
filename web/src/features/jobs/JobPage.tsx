@@ -39,18 +39,23 @@ export function JobPage() {
   const query = useJob(id)
 
   if (query.isPending) return <Loading />
+  const notFound = (
+    <>
+      <PageHeader title="Job not found" lead="There is no job at this address. It may have been removed." />
+      <Card>
+        <Link to="/jobs">Go to Jobs</Link>
+      </Card>
+    </>
+  )
   if (query.isError) {
     if (query.error instanceof ApiError && query.error.status === 404) {
-      return (
-        <>
-          <PageHeader title="Job not found" lead="There is no job at this address. It may have been removed." />
-          <Card>
-            <Link to="/jobs">Go to Jobs</Link>
-          </Card>
-        </>
-      )
+      return notFound
     }
     return <ErrorState error={query.error} onRetry={() => void query.refetch()} />
+  }
+  // The API still takes a row number in place of a job's id, for existing clients; a web address names the job only.
+  if (query.data.job_id !== id) {
+    return notFound
   }
 
   const job = query.data

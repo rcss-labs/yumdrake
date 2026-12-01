@@ -22,6 +22,7 @@ Yumdrake is a YAML-driven deployment tool for Amazon ECS. This folder is the ful
 
 | How-to | What it covers |
 | --- | --- |
+| [Write the YAML files](how-to/write-the-yaml-files.md) | A beginner's guide to `accounts.yaml`, service files and job files, with examples. Also in the web application as **How-To use Yumdrake**. |
 | [Connect an AWS account](how-to/connect-an-aws-account.md) | Give Yumdrake a discovery credential and a deployment credential. |
 | [Connect GitHub](how-to/connect-github.md) | Token or GitHub App, the inventory source and job files. |
 | [Set up SSO and group mappings](how-to/set-up-sso.md) | SAML sign-in and mapping identity-provider groups to Yumdrake groups. |
@@ -32,6 +33,8 @@ Yumdrake is a YAML-driven deployment tool for Amazon ECS. This folder is the ful
 | [Freeze an environment](how-to/freeze-an-environment.md) | Stop deployments of all jobs, or of chosen jobs, to an environment for a while. |
 | [Deploy from the web](how-to/deploy-from-the-web.md) | Plan, review and start a run in the browser. |
 | [Deploy from the CLI or a pipeline](how-to/deploy-from-the-cli-or-a-pipeline.md) | Tokens, exit codes and `-o json`. |
+| [Deploy a frontend](how-to/deploy-a-frontend.md) | Build a website from a zip in S3, publish it, clear the CDN and check the address. |
+| [Stop and start services](how-to/stop-and-start-services.md) | Shut services down, start them again, restart them and check their health. |
 | [Handle a failed or unknown run](how-to/handle-a-failed-or-unknown-run.md) | Check again, reconcile, re-run, release locks. |
 | [Restore a previous version](how-to/restore-a-previous-version.md) | Put a run's services back as they were. |
 | [Read logs and the System health page](how-to/read-logs-and-system-health.md) | Where to look when something is wrong. |

@@ -1143,7 +1143,7 @@ func TestCreateRunRefusedWhenAccountNotConnected(t *testing.T) {
 		if name == "s1" {
 			env.ECRRepository = ecrAccount + ".dkr.ecr.eu-west-1.amazonaws.com/s1"
 		}
-		inv.Services[name] = spec.Service{Name: name, Environments: map[string]spec.ServiceEnv{testEnvironment: env}}
+		inv.Services[name] = spec.Service{Name: name, Versions: testVersions, Environments: map[string]spec.ServiceEnv{testEnvironment: env}}
 	}
 	if _, err := store.ActivateSnapshot(ctx, h.pool, "invcommit2", mustJSON(t, inv), nil, h.clock.Now()); err != nil {
 		t.Fatal(err)

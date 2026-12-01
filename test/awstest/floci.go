@@ -193,6 +193,27 @@ func (a *Account) Role(name string) (arn string) {
 	return parsed.Arn
 }
 
+// Subnet is a subnet of the region's default VPC, for tests that start tasks.
+func (a *Account) Subnet(region string) string { return a.subnet(region) }
+
+// SecurityGroup is a security group of the region's default VPC, for tests
+// that start tasks.
+func (a *Account) SecurityGroup(region string) string {
+	a.w.t.Helper()
+	out := a.queryCall("ec2", region, url.Values{
+		"Action":  {"DescribeSecurityGroups"},
+		"Version": {"2016-11-15"},
+	})
+	var parsed struct {
+		Groups []string `xml:"securityGroupInfo>item>groupId"`
+	}
+	if err := xml.Unmarshal(out, &parsed); err != nil || len(parsed.Groups) == 0 {
+		a.w.t.Fatalf("awstest: DescribeSecurityGroups in %s: no group (%v): %s", region, err, out)
+	}
+	sort.Strings(parsed.Groups)
+	return parsed.Groups[0]
+}
+
 // subnet finds a subnet of the region's default VPC with DescribeSubnets.
 func (a *Account) subnet(region string) string {
 	a.w.t.Helper()

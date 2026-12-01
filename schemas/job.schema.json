@@ -15,8 +15,8 @@
     },
     "job": {
       "type": "string",
-      "description": "Job name, unique across the job files.",
-      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+      "description": "Job name, unique across the job files. It needs at least one letter, so it cannot be confused with a job's number.",
+      "pattern": "^(?=.*[a-z])[a-z0-9][a-z0-9-]{0,62}$"
     },
     "title": {
       "type": "string",
@@ -128,7 +128,7 @@
           },
           "use": {
             "description": "Step type.",
-            "enum": ["copy-config", "ecs-deploy"]
+            "enum": ["copy-config", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "run-code", "s3-publish", "cf-invalidation"]
           },
           "group": {
             "type": "string",
@@ -141,8 +141,159 @@
           },
           "timeout": {
             "type": "string",
-            "description": "Go duration such as 15m. Only valid for use: ecs-deploy; the Go validator enforces that.",
+            "description": "Go duration such as 15m. Valid for every action except copy-config; the Go validator enforces that.",
             "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$"
+          },
+          "stable_for": {
+            "type": "string",
+            "description": "Go duration from 1s to 1h. How long the service must stay healthy without a break. Only valid for use: verify; the Go validator enforces that. Default 30s.",
+            "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$"
+          },
+          "count": {
+            "type": "integer",
+            "description": "Fallback task count when nothing was recorded. Only valid for use: ecs-resume; the Go validator enforces that.",
+            "minimum": 1,
+            "maximum": 10000
+          },
+          "do": {
+            "description": "s3-action only: get copies from S3 into the workspace, put copies from the workspace to S3, delete removes objects.",
+            "enum": ["get", "put", "delete"]
+          },
+          "from": {
+            "type": "string",
+            "description": "s3-action get: an s3:// location (a trailing / is a prefix). s3-action put and s3-publish: a workspace path. Placeholders {name} are allowed in an s3:// location."
+          },
+          "from_account": {
+            "type": "string",
+            "description": "s3-action get only: the AWS account whose role reads the source, quoted 12 digits or a placeholder. Default: the environment's account.",
+            "pattern": "^(\\d{12}|.*\\{[a-z][a-z0-9_]*\\}.*)$"
+          },
+          "to": {
+            "type": "string",
+            "description": "s3-action get: a workspace path. s3-action put and s3-publish: an s3:// location (s3-publish: a key prefix ending in /, never the bucket root). Placeholders {name} are allowed in an s3:// location."
+          },
+          "to_account": {
+            "type": "string",
+            "description": "s3-action put and s3-publish: the AWS account whose role writes the destination, quoted 12 digits or a placeholder. Default: the environment's account.",
+            "pattern": "^(\\d{12}|.*\\{[a-z][a-z0-9_]*\\}.*)$"
+          },
+          "target": {
+            "type": "string",
+            "description": "s3-action delete only: the s3:// object, or prefix when it ends in /, to delete. The key must be written out in part."
+          },
+          "account": {
+            "type": "string",
+            "description": "s3-action delete only: the AWS account whose role deletes, quoted 12 digits or a placeholder. Default: the environment's account.",
+            "pattern": "^(\\d{12}|.*\\{[a-z][a-z0-9_]*\\}.*)$"
+          },
+          "max_objects": {
+            "type": "integer",
+            "description": "s3-action delete only: more objects than this fails the step before anything is deleted. Default 10000.",
+            "minimum": 1,
+            "maximum": 100000
+          },
+          "image": {
+            "type": "string",
+            "description": "run-code only: the container image, with an explicit tag or digest (latest is refused). It needs sh, tar and curl."
+          },
+          "code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16384,
+            "description": "run-code only: the shell code to run. Placeholders are never filled in here; use env."
+          },
+          "path": {
+            "type": "string",
+            "description": "run-code only: the workspace folder to run in. Default: the workspace root."
+          },
+          "keep": {
+            "type": "array",
+            "minItems": 1,
+            "description": "run-code only: workspace paths saved after the code succeeds.",
+            "items": { "type": "string" }
+          },
+          "env": {
+            "type": "object",
+            "description": "run-code only: environment variables for the code. Names are upper case and do not start with YD_ or AWS_. Values may use placeholders.",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^[A-Z_][A-Z0-9_]{0,63}$": { "type": "string" }
+            }
+          },
+          "cpu": {
+            "type": "integer",
+            "description": "run-code only: Fargate CPU units (256, 512, 1024, 2048, 4096, 8192 or 16384). Default 2048.",
+            "minimum": 1,
+            "maximum": 16384
+          },
+          "memory": {
+            "type": "integer",
+            "description": "run-code only: Fargate memory in MiB, valid for the cpu. Default 4096.",
+            "minimum": 1,
+            "maximum": 122880
+          },
+          "retries_on_interruption": {
+            "type": "integer",
+            "description": "run-code only: how many times to start again after a Spot interruption. Default 2.",
+            "minimum": 0,
+            "maximum": 5
+          },
+          "cache": {
+            "type": "boolean",
+            "description": "run-code only: reuse the kept result when nothing it depends on changed. Default false."
+          },
+          "delete": {
+            "type": "boolean",
+            "description": "s3-publish only: remove live objects that are not in the new tree. Default true."
+          },
+          "last": {
+            "type": "array",
+            "description": "s3-publish only: glob patterns of files uploaded after everything else. Default [\"*.html\"].",
+            "items": { "type": "string", "minLength": 1, "maxLength": 256 }
+          },
+          "cache_control": {
+            "type": "array",
+            "minItems": 1,
+            "description": "s3-publish only: Cache-Control headers by glob.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["match", "value"],
+              "properties": {
+                "match": { "type": "string", "minLength": 1, "maxLength": 256 },
+                "value": { "type": "string", "minLength": 1, "maxLength": 256 }
+              }
+            }
+          },
+          "allow_shrink": {
+            "type": "boolean",
+            "description": "s3-publish only: allow the new tree to have fewer than half as many files as the live prefix. Default false."
+          },
+          "distribution": {
+            "type": "string",
+            "description": "cf-invalidation only: the distribution ARN, arn:aws:cloudfront::<account>:distribution/<id>. Placeholders are allowed."
+          },
+          "paths": {
+            "type": "array",
+            "minItems": 1,
+            "description": "cf-invalidation only: the paths to invalidate, each starting with /. Default [\"/*\"].",
+            "items": { "type": "string" }
+          },
+          "url": {
+            "type": "string",
+            "description": "verify only: an http or https address that must answer as expected. Placeholders are allowed."
+          },
+          "expect_status": {
+            "type": "integer",
+            "description": "verify only, with url: the expected HTTP status. Default 200.",
+            "minimum": 100,
+            "maximum": 599
+          },
+          "expect_text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "description": "verify only, with url: text the first 1 MiB of the answer must contain."
           },
           "needs": {
             "type": "array",

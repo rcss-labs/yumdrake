@@ -26,6 +26,11 @@ function ApprovalCard({ item, onReject }: { item: ApprovalItem; onReject: (item:
         <div className="approvals-sub">
           {versions ? `${versions}. ` : ''}Requested <Time iso={item.requested_at} />. Expires <Time iso={item.expires_at} />.
         </div>
+        {(item.foreign_reasons ?? []).map((why) => (
+          <div className="approvals-sub" key={why}>
+            This run {why}.
+          </div>
+        ))}
         <div className="approvals-sub">{item.can_approve ? 'You can approve this run.' : item.reason}</div>
       </div>
       <div className="approvals-actions">

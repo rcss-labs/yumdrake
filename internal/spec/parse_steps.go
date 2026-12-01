@@ -1,0 +1,381 @@
+package spec
+
+import (
+	"strings"
+	"time"
+	"unicode"
+
+	"go.yaml.in/yaml/v3"
+)
+
+// maxRunCodeTimeout is the longest timeout of a run-code step.
+const maxRunCodeTimeout = 6 * time.Hour
+
+func (p *parser) step(n *yaml.Node) Step {
+	step := Step{Line: n.Line}
+	fields := p.fields(n, "step", stepFields...)
+	step.Name = p.name(p.require(fields, n, "name"), "step name")
+	step.Use = p.oneOf(p.require(fields, n, "use"), "step use", Actions)
+	step.Group = p.name(p.require(fields, n, "group"), "step group")
+	step.MaxParallel = p.integer(fields["max_parallel"], "max_parallel", 1, int(^uint(0)>>1))
+	if node := fields["timeout"]; node != nil {
+		step.Timeout = p.duration(node, "timeout")
+		if step.Use == "copy-config" {
+			p.add(node.Line, "timeout is not allowed on copy-config steps, but step %q uses %q", step.Name, step.Use)
+		}
+	}
+	if node := fields["timeout"]; node != nil && step.Use == "run-code" && step.Timeout > maxRunCodeTimeout {
+		p.add(node.Line, "timeout %s is more than 6h on a run-code step: the task's presigned links are signed with the runner's role session, which lasts a few hours at most, and a link cannot live longer than 7 days", step.Timeout)
+	}
+	for _, item := range p.optionalSequence(fields["needs"], "needs") {
+		step.Needs = append(step.Needs, p.need(item))
+	}
+
+	// Fields of one action only: refuse them on any other.
+	for _, key := range stepFields {
+		node := fields[key]
+		uses, restricted := stepFieldUses[key]
+		if node != nil && restricted && step.Use != "" && !contains(uses, step.Use) {
+			p.add(node.Line, "%s is only allowed on %s steps, but step %q uses %q", key, strings.Join(uses, " and "), step.Name, step.Use)
+			delete(fields, key)
+		}
+	}
+	if fields == nil {
+		return step
+	}
+
+	if node := fields["stable_for"]; node != nil {
+		step.StableFor = p.duration(node, "stable_for")
+		if step.StableFor != 0 && (step.StableFor < time.Second || step.StableFor > time.Hour) {
+			p.add(node.Line, "stable_for %q must be between 1s and 1h", node.Value)
+		}
+	}
+	if node := fields["count"]; node != nil {
+		step.Count = p.integer(node, "count", 1, 10000)
+	}
+	switch step.Use {
+	case "s3-action":
+		p.s3ActionStep(n, fields, &step)
+	case "run-code":
+		p.runCodeStep(n, fields, &step)
+	case "s3-publish":
+		p.s3PublishStep(n, fields, &step)
+	case "cf-invalidation":
+		p.cfInvalidationStep(n, fields, &step)
+	case "verify":
+		p.verifyStep(fields, &step)
+	}
+	return step
+}
+
+// template reads a field that takes placeholders and checks their syntax.
+func (p *parser) template(n *yaml.Node, context string) string {
+	value := p.text(n, context)
+	if value == "" {
+		return ""
+	}
+	if _, err := ParseTemplate(value); err != nil {
+		p.add(n.Line, "%s %q is invalid: %v", context, value, err)
+	}
+	return value
+}
+
+// workspacePath reads a path of the run's workspace.
+func (p *parser) workspacePath(n *yaml.Node, context string) string {
+	value := p.text(n, context)
+	if value == "" {
+		return ""
+	}
+	if err := ValidWorkspacePath(value); err != nil {
+		p.add(n.Line, "%s: workspace path %q is invalid: it %v", context, value, err)
+	}
+	return value
+}
+
+// accountField reads an account id: 12 quoted digits, or text with placeholders
+// that must resolve to them (checked once the placeholders are filled in).
+func (p *parser) accountField(n *yaml.Node, context string) string {
+	if n.Kind == yaml.ScalarNode && n.ShortTag() != "!!str" {
+		p.add(n.Line, "%s %s must be written as a quoted string such as \"111111111111\"", context, n.Value)
+		return ""
+	}
+	value := p.template(n, context)
+	p.refuseRunInAccount(n, context, value)
+	if value != "" && !strings.ContainsAny(value, "{}") && !awsAccountPattern.MatchString(value) {
+		p.add(n.Line, "%s %q is invalid: expected exactly 12 digits", context, value)
+	}
+	return value
+}
+
+// refuseRunInAccount refuses {run} in an account: the cross-account rule works
+// the account out before any run exists, so it cannot depend on the run id.
+func (p *parser) refuseRunInAccount(n *yaml.Node, context, value string) {
+	if names, err := TemplateNames(value); err == nil && contains(names, "run") {
+		p.add(n.Line, "%s %q: an account cannot depend on {run}", context, value)
+	}
+}
+
+// s3Template reads an S3 location with placeholders. needKey asks for a key;
+// onlyPlaceholders refuses a key that has no written-out character, because a
+// placeholder could resolve to nothing.
+func (p *parser) s3Template(n *yaml.Node, context string, needKey, refuseBareKey bool) string {
+	value := p.template(n, context)
+	if value == "" {
+		return ""
+	}
+	key, ok := s3TemplateKey(value)
+	switch {
+	case !ok:
+		p.add(n.Line, "%s %q is invalid: expected s3://<bucket>/<key>", context, value)
+	case needKey && key == "":
+		p.add(n.Line, "%s %q has no key: name at least a key prefix, not the whole bucket", context, value)
+	case refuseBareKey && !hasWrittenOutKey(key):
+		p.add(n.Line, "%s %q is refused: its key is only placeholders, which could resolve to nothing and reach the whole bucket; write part of the key out", context, value)
+	}
+	return value
+}
+
+// hasWrittenOutKey says whether a key template has a character outside
+// placeholders and slashes.
+func hasWrittenOutKey(key string) bool {
+	parts, err := ParseTemplate(key)
+	if err != nil {
+		return true // the syntax error is reported on its own
+	}
+	for _, part := range parts {
+		if strings.Trim(part.Literal, "/") != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *parser) s3ActionStep(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {
+	doNode := p.require(fields, n, "do")
+	step.Do = p.oneOf(doNode, "do", []string{"get", "put", "delete"})
+	for key, allowedDo := range s3ActionFieldDo {
+		if node := fields[key]; node != nil && step.Do != "" && !contains(allowedDo, step.Do) {
+			p.add(node.Line, "%s is only allowed with do: %s, but step %q has do: %s", key, strings.Join(allowedDo, " or "), step.Name, step.Do)
+			delete(fields, key)
+		}
+	}
+	switch step.Do {
+	case "get":
+		step.From = p.s3Template(p.require(fields, n, "from"), "from", false, false)
+		step.To = p.workspacePath(p.require(fields, n, "to"), "to")
+		if node := fields["from_account"]; node != nil {
+			step.FromAccount = p.accountField(node, "from_account")
+		}
+	case "put":
+		step.From = p.workspacePath(p.require(fields, n, "from"), "from")
+		step.To = p.s3Template(p.require(fields, n, "to"), "to", false, false)
+		if node := fields["to_account"]; node != nil {
+			step.ToAccount = p.accountField(node, "to_account")
+		}
+	case "delete":
+		step.Target = p.s3Template(p.require(fields, n, "target"), "target", true, true)
+		if node := fields["account"]; node != nil {
+			step.Account = p.accountField(node, "account")
+		}
+		if node := fields["max_objects"]; node != nil {
+			step.MaxObjects = p.integer(node, "max_objects", 1, int(^uint(0)>>1))
+			if step.MaxObjects > MaxMaxObjects {
+				p.add(node.Line, "max_objects is %d, but a plan lists at most %d objects under a target, so a limit above that can never be checked", step.MaxObjects, MaxMaxObjects)
+			}
+		}
+	}
+}
+
+func (p *parser) runCodeStep(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {
+	if node := p.require(fields, n, "image"); node != nil {
+		step.Image = p.text(node, "image")
+		if step.Image != "" {
+			if problem := ImageProblem(step.Image); problem != "" {
+				p.add(node.Line, "%s", problem)
+			}
+		}
+	}
+	if node := p.require(fields, n, "code"); node != nil {
+		step.Code = p.text(node, "code")
+		if len(step.Code) > MaxCodeBytes {
+			p.add(node.Line, "code is %d bytes, at most %d are allowed", len(step.Code), MaxCodeBytes)
+		}
+	}
+	if node := fields["path"]; node != nil {
+		step.Path = p.workspacePath(node, "path")
+	}
+	if node := fields["keep"]; node != nil {
+		for _, item := range p.sequence(node, "keep") {
+			step.Keep = append(step.Keep, p.workspacePath(item, "keep item"))
+		}
+	}
+	if node := fields["env"]; node != nil {
+		step.Env = p.runCodeEnv(node)
+	}
+	if node := fields["cpu"]; node != nil {
+		step.CPU = p.integer(node, "cpu", 1, 16384)
+	}
+	if node := fields["memory"]; node != nil {
+		step.Memory = p.integer(node, "memory", 1, 122880)
+	}
+	if fields["cpu"] != nil || fields["memory"] != nil {
+		anchor := fields["memory"]
+		if anchor == nil {
+			anchor = fields["cpu"]
+		}
+		if problem := FargateSizeProblem(step.EffectiveCPU(), step.EffectiveMemory()); problem != "" {
+			p.add(anchor.Line, "%s", problem)
+		}
+	}
+	if node := fields["retries_on_interruption"]; node != nil {
+		retries := p.integer(node, "retries_on_interruption", 0, MaxRetries)
+		step.RetriesOnInterruption = &retries
+	}
+	if node := fields["cache"]; node != nil {
+		step.Cache = p.boolean(node, "cache")
+	}
+}
+
+func (p *parser) runCodeEnv(n *yaml.Node) map[string]string {
+	fields := p.fields(n, "env")
+	if fields == nil {
+		return nil
+	}
+	if len(fields) > maxEnvEntries {
+		p.add(n.Line, "env has %d entries, at most %d are allowed", len(fields), maxEnvEntries)
+	}
+	env := make(map[string]string, len(fields))
+	for _, key := range p.orderedKeys(n) {
+		name := key.Value
+		switch {
+		case !envVarNamePattern.MatchString(name):
+			p.add(key.Line, "env name %q is invalid: use upper-case letters, digits and underscores, starting with a letter or underscore", name)
+		case strings.HasPrefix(name, "YD_"):
+			p.add(key.Line, "env name %q is invalid: names starting with YD_ are set by Yumdrake", name)
+		case strings.HasPrefix(name, "AWS_"):
+			p.add(key.Line, "env name %q is invalid: names starting with AWS_ are reserved; the code gets no AWS credentials", name)
+		}
+		if node := fields[name]; node != nil {
+			env[name] = p.plainTemplate(node, "env "+name)
+		}
+	}
+	return env
+}
+
+// plainTemplate is template for a value that may be empty.
+func (p *parser) plainTemplate(n *yaml.Node, context string) string {
+	value := p.plainString(n, context)
+	if _, err := ParseTemplate(value); err != nil {
+		p.add(n.Line, "%s %q is invalid: %v", context, value, err)
+	}
+	if len(value) > maxEnvValueBytes {
+		p.add(n.Line, "%s is %d bytes, at most %d are allowed", context, len(value), maxEnvValueBytes)
+	}
+	return value
+}
+
+func (p *parser) s3PublishStep(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {
+	step.From = p.workspacePath(p.require(fields, n, "from"), "from")
+	toNode := p.require(fields, n, "to")
+	step.To = p.s3Template(toNode, "to", true, true)
+	if key, ok := s3TemplateKey(step.To); ok && key != "" && !strings.HasSuffix(key, "/") {
+		p.add(toNode.Line, "to %q must end with /: it names the folder the site is published into", step.To)
+	}
+	if node := fields["to_account"]; node != nil {
+		step.ToAccount = p.accountField(node, "to_account")
+	}
+	if node := fields["delete"]; node != nil {
+		step.Delete = p.boolean(node, "delete")
+	}
+	if node := fields["last"]; node != nil {
+		step.Last = []string{}
+		items := p.sequenceOrEmpty(node, "last")
+		if len(items) > maxListEntries {
+			p.add(node.Line, "last has %d patterns, at most %d are allowed", len(items), maxListEntries)
+		}
+		for _, item := range items {
+			step.Last = append(step.Last, p.glob(item, "last pattern"))
+		}
+	}
+	if node := fields["cache_control"]; node != nil {
+		items := p.sequence(node, "cache_control")
+		if len(items) > maxListEntries {
+			p.add(node.Line, "cache_control has %d rules, at most %d are allowed", len(items), maxListEntries)
+		}
+		for _, item := range items {
+			ruleFields := p.fields(item, "cache_control item", cacheControlFields...)
+			rule := CacheControlRule{Match: p.glob(p.require(ruleFields, item, "match"), "cache_control match")}
+			if node := p.require(ruleFields, item, "value"); node != nil {
+				rule.Value = p.text(node, "cache_control value")
+				if len(rule.Value) > maxHeaderValueLength || strings.IndexFunc(rule.Value, unicode.IsControl) >= 0 {
+					p.add(node.Line, "cache_control value %q must be at most %d characters without control characters", rule.Value, maxHeaderValueLength)
+				}
+			}
+			step.CacheControl = append(step.CacheControl, rule)
+		}
+	}
+	if node := fields["allow_shrink"]; node != nil {
+		step.AllowShrink = p.boolean(node, "allow_shrink")
+	}
+}
+
+// glob reads a glob pattern.
+func (p *parser) glob(n *yaml.Node, context string) string {
+	value := p.text(n, context)
+	if value == "" {
+		return ""
+	}
+	if len(value) > maxPatternLength || !ValidGlob(value) {
+		p.add(n.Line, "%s %q is not a valid glob (at most %d characters; * ? [..] are the wildcards)", context, value, maxPatternLength)
+	}
+	return value
+}
+
+func (p *parser) cfInvalidationStep(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {
+	if node := p.require(fields, n, "distribution"); node != nil {
+		step.Distribution = p.template(node, "distribution")
+		if parts := strings.SplitN(step.Distribution, ":", 6); len(parts) > 4 {
+			p.refuseRunInAccount(node, "distribution account", parts[4])
+		}
+		if step.Distribution != "" && !strings.ContainsAny(step.Distribution, "{}") && !distributionPattern.MatchString(step.Distribution) {
+			p.add(node.Line, "distribution %q is invalid: expected arn:aws:cloudfront::<account>:distribution/<id>", step.Distribution)
+		}
+	}
+	if node := fields["paths"]; node != nil {
+		items := p.sequence(node, "paths")
+		if len(items) > maxListEntries {
+			p.add(node.Line, "paths has %d entries, at most %d are allowed", len(items), maxListEntries)
+		}
+		for _, item := range items {
+			value := p.template(item, "paths item")
+			if value != "" && !strings.HasPrefix(value, "/") && !strings.HasPrefix(value, "{") {
+				p.add(item.Line, "paths item %q must start with /", value)
+			}
+			step.Paths = append(step.Paths, value)
+		}
+	}
+}
+
+func (p *parser) verifyStep(fields map[string]*yaml.Node, step *Step) {
+	if node := fields["url"]; node != nil {
+		step.URL = p.template(node, "url")
+		if step.URL != "" && !strings.HasPrefix(step.URL, "http://") && !strings.HasPrefix(step.URL, "https://") && !strings.HasPrefix(step.URL, "{") {
+			p.add(node.Line, "url %q is invalid: expected an http:// or https:// address", step.URL)
+		}
+	}
+	if node := fields["expect_status"]; node != nil {
+		step.ExpectStatus = p.integer(node, "expect_status", 100, 599)
+		if step.URL == "" {
+			p.add(node.Line, "expect_status needs url: it is the answer expected from that address")
+		}
+	}
+	if node := fields["expect_text"]; node != nil {
+		step.ExpectText = p.text(node, "expect_text")
+		if len(step.ExpectText) > maxExpectTextBytes {
+			p.add(node.Line, "expect_text is %d bytes, at most %d are allowed", len(step.ExpectText), maxExpectTextBytes)
+		}
+		if step.URL == "" {
+			p.add(node.Line, "expect_text needs url: it is the text expected in the answer from that address")
+		}
+	}
+}

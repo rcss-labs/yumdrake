@@ -24,11 +24,11 @@ Yumdrake has four parts:
 | Term | Meaning |
 | --- | --- |
 | Environment | A place you deploy to, such as `prod-01`. It has a name, a label (such as `dev`, `preprod` or `prod`) and an AWS account. |
-| Service | One thing you deploy. A service file says, for each environment it exists in, which ECS service and ECR repository to use and which config files go with it. |
+| Service | One thing you deploy. A service file says, for each environment it exists in, which ECS service and ECR repository to use (or, for a website, which values belong to the environment) and which config files go with it. |
 | Job | A saved recipe: which services, in which groups, which steps in which order, and which labels need approval. |
 | Folder | A way to group jobs, set by `folder:` in the job file; folders can be nested. Permissions can be limited to a folder and cover the folders inside it. |
 | Run | One execution of a job in one environment, with chosen versions. A run has a state, a plan and a log. |
-| Step | One kind of action in a job: `copy-config` writes config files, `ecs-deploy` rolls a service. |
+| Step | One kind of action in a job: `copy-config` writes config files, `ecs-deploy` rolls a service, `ecs-restart` starts its containers again, `verify` checks it is healthy, `ecs-shutdown` stops it and `ecs-resume` starts it again. The actions for files, builds and websites are `s3-action` (copy or delete S3 objects), `run-code` (run your code in a container), `s3-publish` (make an S3 folder equal a folder of the run), `cf-invalidation` (clear a CDN cache) and `verify` with a `url`. |
 | Leg | One step for one service, or one of the two system steps (resolving the plan and revalidating it). Legs are what runners claim and run. |
 
 A job is defined in a YAML file. Its steps name a group of services, so a step such as `roll-backends` becomes one leg per selected service of the `backends` group. Steps can wait for other steps, either as a whole or service by service, and `max_parallel` limits how many legs of a step run at once.
@@ -37,7 +37,7 @@ A run goes through these phases:
 
 1. **Plan.** A runner reads ECS, ECR, GitHub and S3, and pins exactly what will happen: image digests, config file contents, previous task definitions. The result is the plan, identified by a plan ID.
 2. **Review.** A person reads the plan. If the job needs approval for the environment's label, a second person must approve that exact plan.
-3. **Run.** The run takes locks on the ECS services and config destinations it touches, a runner checks that nothing changed since the plan was made, and then the steps run.
+3. **Run.** The run takes locks on the ECS services, config destinations and S3 locations it touches, a runner checks that nothing changed since the plan was made, and then the steps run.
 4. **Finish.** Locks are released, the state settles, and Slack is told if you set that up.
 
 See [Concepts](concepts.md) for the details.
@@ -49,7 +49,7 @@ See [Concepts](concepts.md) for the details.
 - It does **not start by itself**. There are no triggers, schedules or webhooks. A person or a pipeline starts every run, through the web application or the API.
 - It does **not deploy to several environments in one run**. A run targets one environment.
 - It does **not store application secrets**. Plans show the names of changed keys in env files, never their values.
-- It is **not a general workflow engine**. Jobs have two step kinds, `copy-config` and `ecs-deploy`.
+- It is **not a general workflow engine**. Jobs use a fixed set of step actions for ECS services: they write config, deploy, restart, verify, shut down and resume.
 
 ## Where to go next
 

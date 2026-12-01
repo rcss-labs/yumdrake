@@ -23,17 +23,6 @@
   line-height: 24px;
   padding: 4px 10px 16px;
 }
-.shell-logo {
-  display: flex;
-  align-items: flex-end;
-  gap: 2px;
-  height: 16px;
-}
-.shell-logo span {
-  width: 4px;
-  border-radius: 1px;
-  background: var(--ink);
-}
 .shell-navlist {
   display: flex;
   flex-direction: column;

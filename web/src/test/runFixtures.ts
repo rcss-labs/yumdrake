@@ -171,7 +171,7 @@ export interface RunSpec {
 
 const defaultSteps = [
   { name: 'copy-config', use: 'copy-config' },
-  { name: 'deploy', use: 'deploy-ecs' },
+  { name: 'deploy', use: 'ecs-deploy' },
 ]
 
 const addSeconds = (iso: string, seconds: number) => new Date(Date.parse(iso) + seconds * 1000).toISOString()
@@ -524,7 +524,7 @@ function runsFixture(): { runs: RunDetail[]; plans: Record<number, Plan> } {
     services: { 'backend-api': '1.9.3', billing: '2.3.9' },
     steps: [
       { name: 'copy-config', use: 'copy-config' },
-      { name: 'deploy', use: 'deploy-ecs' },
+      { name: 'deploy', use: 'ecs-deploy' },
       { name: 'verify', use: 'verify-health' },
     ],
     legs: standardLegs(

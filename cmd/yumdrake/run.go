@@ -11,11 +11,14 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/rcss-labs/yumdrake/internal/cli"
+	stepmf "github.com/rcss-labs/yumdrake/internal/manifest"
 )
 
 const selectionHelp = `Choosing what to deploy:
@@ -158,21 +161,21 @@ func (s *session) planRun(jobID string, sf *selectionFlags) (*planned, error) {
 		return nil, err
 	}
 	var detail jobDetail
-	if err := s.client.Do(s.ctx, http.MethodGet, fmt.Sprintf("/api/v1/jobs/%d", job.ID), nil, &detail); err != nil {
+	if err := s.client.Do(s.ctx, http.MethodGet, "/api/v1/jobs/"+job.apiRef(), nil, &detail); err != nil {
 		return nil, err
 	}
 	if detail.Definition == nil {
 		return nil, usageError("job %q has no readable definition yet; run `yumdrake jobs show %s` to see its problems", jobID, jobID)
 	}
 	selection, err := buildSelection(*detail.Definition, sf.sets, sf.only, sf.latest, func(group string) (string, error) {
-		return s.newestCommonVersion(job.ID, sf.env, group)
+		return s.newestCommonVersion(job.apiRef(), sf.env, group)
 	})
 	if err != nil {
 		return nil, err
 	}
 	body := map[string]any{"environment": sf.env, "selection": selection, "start": false}
 	var created runDetail
-	if err := s.client.Do(s.ctx, http.MethodPost, fmt.Sprintf("/api/v1/jobs/%d/runs", job.ID), body, &created); err != nil {
+	if err := s.client.Do(s.ctx, http.MethodPost, fmt.Sprintf("/api/v1/jobs/%s/runs", job.apiRef()), body, &created); err != nil {
 		return nil, err
 	}
 	return s.planCreated(job, created.ID)
@@ -206,9 +209,9 @@ func (s *session) planCreated(job jobSummary, id int64) (*planned, error) {
 }
 
 // newestCommonVersion is the first tag every service of the group has.
-func (s *session) newestCommonVersion(jobID int64, envName, group string) (string, error) {
+func (s *session) newestCommonVersion(jobRef, envName, group string) (string, error) {
 	var versions jobVersions
-	path := fmt.Sprintf("/api/v1/jobs/%d/versions?environment=%s", jobID, url.QueryEscape(envName))
+	path := fmt.Sprintf("/api/v1/jobs/%s/versions?environment=%s", jobRef, url.QueryEscape(envName))
 	if err := s.client.Do(s.ctx, http.MethodGet, path, nil, &versions); err != nil {
 		return "", unsupportedOn404(err, "version lists")
 	}
@@ -245,12 +248,33 @@ func (s *session) waitForPlan(id int64) (runDetail, error) {
 func (s *session) printPlan(p *planned) int {
 	run := p.run
 	s.textf("\nRun %d: %s in %s (%s), %s\n", run.ID, run.JobID, run.Environment, run.Label, run.State)
+	for _, change := range run.ForeignChanges {
+		var where []string
+		for _, env := range change.Environments {
+			where = append(where, fmt.Sprintf("%s (%s)", env.Name, env.Label))
+		}
+		s.textf("Changes AWS account %s (step %s); it follows the environments %s\n", change.Account, strings.Join(change.Steps, ", "), strings.Join(where, ", "))
+		if change.ApprovalReason != "" {
+			s.textf("  %s\n", change.ApprovalReason)
+		}
+	}
 	if p.plan == nil {
 		s.textf("There is no plan: %s\n", orDash(run.EndReason))
 		return 0
 	}
 	for _, svc := range p.plan.Services {
 		s.textf("  %s (%s): %s\n", svc.Name, orDash(svc.Group), describeChange(svc))
+		for _, step := range svc.Steps {
+			s.textf("    step %s: %s\n", step.Name, describeStep(step))
+			if step.Restore != nil {
+				for _, left := range step.Restore.Left {
+					s.textf("    WARNING: %s is not restored: %s\n", left.Key, left.Reason)
+				}
+				if more := step.Restore.LeftAlone - len(step.Restore.Left); more > 0 {
+					s.textf("    WARNING: %d more files are not restored\n", more)
+				}
+			}
+		}
 		for _, c := range svc.Config {
 			s.textf("    %s: %s%s\n", c.Name, orDash(c.Change), describeKeys(c.Keys))
 			if c.Fallback {
@@ -294,9 +318,123 @@ func (s *session) printPlan(p *planned) int {
 	return failed
 }
 
+// describeStep says in a sentence what a generic-action step will do for a
+// service, with the placeholders filled in, the accounts it uses and what the
+// plan pinned or found.
+func describeStep(step stepmf.StepPlan) string {
+	if step.Unreadable {
+		return "the plan could not read what this step works on; see the failed checks"
+	}
+	switch step.Use {
+	case "s3-action":
+		switch step.Do {
+		case "get":
+			return fmt.Sprintf("copy %s (read with account %s) into the workspace as %q; %s", step.From, orDash(step.FromAccount), step.To, describePinned(step))
+		case "put":
+			return fmt.Sprintf("copy workspace %q to %s (written with account %s)", step.From, step.To, orDash(step.ToAccount))
+		case "delete":
+			count := "the objects are not counted"
+			if step.Matched != nil {
+				count = fmt.Sprintf("%s (at most %d allowed)", describeCount(step.Matched.Count, step.Matched.TotalSize), step.MaxObjects)
+			}
+			return fmt.Sprintf("delete %s with account %s: %s", step.Target, orDash(step.Account), count)
+		}
+	case "run-code":
+		path := "the workspace root"
+		if step.Path != "" {
+			path = strconv.Quote(step.Path)
+		}
+		text := fmt.Sprintf("run %s in %s", step.Image, path)
+		if len(step.Keep) > 0 {
+			text += ", keep " + strings.Join(step.Keep, ", ")
+		}
+		names := make([]string, 0, len(step.Env))
+		for name := range step.Env {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			text += fmt.Sprintf("; %s=%s", name, step.Env[name])
+		}
+		if step.CPU > 0 || step.Memory > 0 {
+			text += fmt.Sprintf("; %d cpu units, %d MiB", step.CPU, step.Memory)
+		}
+		if step.Cache {
+			text += "; cache on: an identical earlier build is reused"
+		}
+		if len(step.CodeSHA256) >= 12 {
+			text += "; code sha256 " + step.CodeSHA256[:12] + " (the code is in the job definition)"
+		}
+		return text
+	case "s3-publish":
+		text := fmt.Sprintf("publish workspace %q to %s (written with account %s)", step.From, step.To, orDash(step.ToAccount))
+		if step.Delete != nil && !*step.Delete {
+			text += "; files not in the new tree are kept"
+		} else {
+			text += "; files not in the new tree are removed"
+		}
+		return text + "; the files to change are known after the build, when the step runs; the files it replaces or removes are saved first"
+	case "restore-publish":
+		if step.Restore == nil {
+			return fmt.Sprintf("put the previous site at %s back", step.To)
+		}
+		text := fmt.Sprintf("put the site at %s back as run #%d found it (written with account %s)", step.To, step.Restore.SourceRun, orDash(step.ToAccount))
+		return text + fmt.Sprintf(": %d files put back, %d removed, %d left alone because they changed since; the files it replaces or removes are saved first", step.Restore.PutBack, step.Restore.Remove, step.Restore.LeftAlone)
+	case "cf-invalidation":
+		return fmt.Sprintf("invalidate %s on %s", strings.Join(step.Paths, ", "), step.Distribution)
+	case "verify":
+		text := fmt.Sprintf("check that %s answers %d", step.URL, step.ExpectStatus)
+		if step.ExpectText != "" {
+			text += fmt.Sprintf(" and contains %q", step.ExpectText)
+		}
+		return text
+	}
+	return step.Use
+}
+
+func describePinned(step stepmf.StepPlan) string {
+	if step.Source == nil {
+		return "nothing pinned"
+	}
+	if step.Source.Prefix {
+		return describeCount(step.Source.Count, step.Source.TotalSize) + " under " + step.From
+	}
+	return describeCount(step.Source.Count, step.Source.TotalSize)
+}
+
+func describeCount(count int, size int64) string {
+	noun := "objects"
+	if count == 1 {
+		noun = "object"
+	}
+	return fmt.Sprintf("%d %s, %s", count, noun, humanBytes(size))
+}
+
+// humanBytes writes a size the way the web app does: bytes, then KiB, MiB, GiB.
+func humanBytes(n int64) string {
+	const unit = 1024
+	if n < unit {
+		return fmt.Sprintf("%d B", n)
+	}
+	value, suffix := float64(n), []string{"KiB", "MiB", "GiB", "TiB"}
+	for i := range suffix {
+		value /= unit
+		if value < unit || i == len(suffix)-1 {
+			return fmt.Sprintf("%.1f %s", value, suffix[i])
+		}
+	}
+	return fmt.Sprintf("%d B", n)
+}
+
 func describeChange(svc manifestService) string {
 	if svc.Version == "" && svc.TargetTaskDefinition != "" {
 		return fmt.Sprintf("task definition %s -> %s", orDash(svc.PreviousTaskDefinition), svc.TargetTaskDefinition)
+	}
+	if svc.Version == "" { // a service of a group that deploys no version
+		return "no version change"
+	}
+	if svc.PreviousVersion == "" && svc.PreviousTaskDefinition == "" { // not an ECS service: nothing runs to compare with
+		return "version " + svc.Version
 	}
 	previous := svc.PreviousVersion
 	if previous == "" {

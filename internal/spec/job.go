@@ -104,6 +104,8 @@ func ValidateJob(job Job, inv Inventory) Problems {
 	validateLabels(job, add)
 	validateGroups(job, inv, add)
 	validateSteps(job, add)
+	validateWorkspaceReads(job, add)
+	validateStepsAgainstInventory(job, inv, add)
 	return problems.Sorted()
 }
 

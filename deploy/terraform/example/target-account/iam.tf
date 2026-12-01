@@ -16,6 +16,14 @@ locals {
   task_definition = [for family in var.task_definition_families : "arn:${local.partition}:ecs:${var.region}:${local.account_id}:task-definition/${family}:*"]
   bucket_arns     = [for name in var.config_bucket_names : "arn:${local.partition}:s3:::${name}"]
   object_arns     = [for name in var.config_bucket_names : "arn:${local.partition}:s3:::${name}/*"] # every object in a named bucket
+
+  build_bucket_arns = [for name in var.build_bucket_names : "arn:${local.partition}:s3:::${name}"]
+  build_object_arns = [for name in var.build_bucket_names : "arn:${local.partition}:s3:::${name}/*"] # every object in a named build bucket
+  site_bucket_arns  = [for name in var.site_bucket_names : "arn:${local.partition}:s3:::${name}"]
+  site_object_arns  = [for name in var.site_bucket_names : "arn:${local.partition}:s3:::${name}/*"] # every object in a named site bucket
+  has_build_buckets = length(var.build_bucket_names) > 0
+  has_site_buckets  = length(var.site_bucket_names) > 0
+  has_distributions = length(var.cloudfront_distribution_arns) > 0
 }
 
 # ---------------------------------------------------------------- discovery
@@ -59,6 +67,28 @@ data "aws_iam_policy_document" "discovery" {
     sid       = "ReadNamedRepositories"
     actions   = ["ecr:DescribeRepositories", "ecr:DescribeImages", "ecr:ListImages"]
     resources = var.ecr_repository_arns
+  }
+
+  # Versions of a frontend are the folders of a build bucket: the orchestrator
+  # lists a bucket and looks at the head of one object in each folder.
+  # HeadObject is authorised by s3:GetObject, so the object statement is the
+  # one that reads; the role can fetch objects of these buckets and nothing else.
+  dynamic "statement" {
+    for_each = local.has_build_buckets ? [1] : []
+    content {
+      sid       = "ListNamedBuildBuckets"
+      actions   = ["s3:ListBucket"]
+      resources = local.build_bucket_arns
+    }
+  }
+
+  dynamic "statement" {
+    for_each = local.has_build_buckets ? [1] : []
+    content {
+      sid       = "HeadObjectsOfNamedBuildBuckets"
+      actions   = ["s3:GetObject"]
+      resources = local.build_object_arns
+    }
   }
 }
 
@@ -105,6 +135,32 @@ data "aws_iam_policy_document" "deployment" {
     resources = local.task_definition
   }
 
+  # ecs-shutdown remembers a service's task count and auto scaling in a tag on the
+  # service (yumdrake:resume); ecs-resume reads it back and removes it. Reading the
+  # tags is also what DescribeServices with tags needs.
+  statement {
+    sid       = "TagNamedServicesToRememberTheirTaskCount"
+    actions   = ["ecs:TagResource", "ecs:UntagResource", "ecs:ListTagsForResource"]
+    resources = local.service_arns
+  }
+
+  # Application Auto Scaling offers no resource-level control for these two calls
+  # on an ECS service's scalable target, so the resource has to be "*". The
+  # runner only lowers and restores the minimum, the maximum and the suspensions
+  # of a target that exists; it never creates, deletes or changes a policy.
+  statement {
+    sid       = "ReadAndLowerAutoScalingOfServices"
+    actions   = ["application-autoscaling:DescribeScalableTargets", "application-autoscaling:RegisterScalableTarget"]
+    resources = ["*"]
+  }
+
+  # The verify step reads target health; ELB has no resource-level control for it.
+  statement {
+    sid       = "ReadLoadBalancerTargetHealth"
+    actions   = ["elasticloadbalancing:DescribeTargetHealth"]
+    resources = ["*"]
+  }
+
   statement {
     sid       = "UpdateAndObserveNamedServices"
     actions   = ["ecs:UpdateService", "ecs:DescribeServices", "ecs:DescribeClusters", "ecs:ListServices", "ecs:ListTasks", "ecs:DescribeTasks"]
@@ -127,6 +183,56 @@ data "aws_iam_policy_document" "deployment" {
     sid       = "ListConfigBuckets"
     actions   = ["s3:ListBucket"]
     resources = local.bucket_arns
+  }
+
+  # s3-action get: read a build from the named build buckets, nothing else.
+  dynamic "statement" {
+    for_each = local.has_build_buckets ? [1] : []
+    content {
+      sid       = "ReadFilesOfNamedBuildBuckets"
+      actions   = ["s3:GetObject"]
+      resources = local.build_object_arns
+    }
+  }
+
+  dynamic "statement" {
+    for_each = local.has_build_buckets ? [1] : []
+    content {
+      sid       = "ListNamedBuildBuckets"
+      actions   = ["s3:ListBucket"]
+      resources = local.build_bucket_arns
+    }
+  }
+
+  # s3-publish and s3-action put and delete: write a site into the named site
+  # buckets. GetObject is for the copy a publish keeps of every file it replaces
+  # or removes; AbortMultipartUpload cleans up a large file that failed half-way.
+  dynamic "statement" {
+    for_each = local.has_site_buckets ? [1] : []
+    content {
+      sid       = "WriteReplaceAndDeleteFilesOfNamedSiteBuckets"
+      actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload"]
+      resources = local.site_object_arns
+    }
+  }
+
+  dynamic "statement" {
+    for_each = local.has_site_buckets ? [1] : []
+    content {
+      sid       = "ListNamedSiteBuckets"
+      actions   = ["s3:ListBucket"]
+      resources = local.site_bucket_arns
+    }
+  }
+
+  # cf-invalidation. These three actions accept a distribution as the resource.
+  dynamic "statement" {
+    for_each = local.has_distributions ? [1] : []
+    content {
+      sid       = "InvalidateNamedDistributions"
+      actions   = ["cloudfront:CreateInvalidation", "cloudfront:GetInvalidation", "cloudfront:GetDistribution"]
+      resources = var.cloudfront_distribution_arns
+    }
   }
 
   # Config buckets encrypted with SSE-KMS: S3 calls KMS as the caller, so the role

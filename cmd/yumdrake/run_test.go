@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	stepmf "github.com/rcss-labs/yumdrake/internal/manifest"
 	"io"
 	"net/http"
 	"strings"
@@ -141,7 +142,7 @@ func TestPlanCreatesAPlannedRunAndPrintsIt(t *testing.T) {
 	}
 	contains(t, "plan", stdout, "Run 14", "roll-backends", "dev-01", "billing", "1.3.9 -> 1.4.2", "app.env: changed",
 		"added NEW_FLAG", "removed OLD_FLAG", "changed DB_POOL", `fallback branch "dev"`, "2 passed", "1 not verified", "0 failed", "yumdrake runs start 14")
-	posts := f.requests("POST /api/v1/jobs/3/runs")
+	posts := f.requests("POST /api/v1/jobs/roll-backends/runs")
 	if len(posts) != 1 {
 		t.Fatalf("create requests = %d", len(posts))
 	}
@@ -223,7 +224,7 @@ func TestPlanCatchesATypoBeforeCreatingAnything(t *testing.T) {
 				t.Errorf("exit = %d, want 2", code)
 			}
 			contains(t, "stderr", stderr, tt.wants...)
-			if n := len(f.requests("POST /api/v1/jobs/3/runs")); n != 0 {
+			if n := len(f.requests("POST /api/v1/jobs/roll-backends/runs")); n != 0 {
 				t.Errorf("%d runs were created", n)
 			}
 		})
@@ -240,7 +241,7 @@ func TestPlanWithLatestUsesTheNewestCommonVersion(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
-	posts := f.requests("POST /api/v1/jobs/3/runs")
+	posts := f.requests("POST /api/v1/jobs/roll-backends/runs")
 	if len(posts) != 1 || !strings.Contains(posts[0].Body, `"1.4.2"`) || !strings.Contains(posts[0].Body, `"2.0.1"`) {
 		t.Errorf("create requests = %+v", posts)
 	}
@@ -702,5 +703,67 @@ func TestRunDeclinedJSONPrintsOneDocument(t *testing.T) {
 	decodeOne(t, stdout, &out)
 	if code != 5 || f.started() || out.Run["id"] == nil || out.Plan["id"] != "abc123" || out.Started == nil || *out.Started {
 		t.Errorf("exit %d started %v out %+v", code, f.started(), out)
+	}
+}
+
+func TestDescribeChangeOfAVersionlessServiceHasNoArrow(t *testing.T) {
+	got := describeChange(manifestService{Name: "billing", PreviousVersion: "1.3.9"})
+	if strings.Contains(got, "->") || got != "no version change" {
+		t.Errorf("describeChange = %q, want a sentence with no arrow", got)
+	}
+}
+
+func TestDescribeStepSaysWhatEachGenericStepWillDoInPlainWords(t *testing.T) {
+	cases := []struct {
+		name string
+		step stepmf.StepPlan
+		want []string
+	}{
+		{"get an object", stepmf.StepPlan{Name: "pull", Use: "s3-action", Do: "get", From: "s3://builds/1.2.3/site.zip", FromAccount: "555566667777", To: "in",
+			Source: &stepmf.PinnedSource{Count: 1, TotalSize: 2048, Objects: []stepmf.PinnedObject{{Key: "1.2.3/site.zip", ETag: `"abc"`, Size: 2048}}}},
+			[]string{"copy s3://builds/1.2.3/site.zip", "account 555566667777", `workspace as "in"`, "1 object, 2.0 KiB"}},
+		{"get a prefix", stepmf.StepPlan{Name: "pull", Use: "s3-action", Do: "get", From: "s3://builds/1.2.3/", FromAccount: "555566667777", To: "in",
+			Source: &stepmf.PinnedSource{Prefix: true, Count: 42, TotalSize: 3 << 20}},
+			[]string{"42 objects, 3.0 MiB", "under s3://builds/1.2.3/"}},
+		{"put", stepmf.StepPlan{Name: "save", Use: "s3-action", Do: "put", From: "dist", To: "s3://site/live/", ToAccount: "666677778888"},
+			[]string{`workspace "dist"`, "s3://site/live/", "account 666677778888"}},
+		{"delete shows the count", stepmf.StepPlan{Name: "clean", Use: "s3-action", Do: "delete", Target: "s3://site/old/", Account: "111122223333", MaxObjects: 10,
+			Matched: &stepmf.Matched{Count: 4, TotalSize: 40}},
+			[]string{"delete s3://site/old/", "4 objects, 40 B", "at most 10", "account 111122223333"}},
+		{"run-code", stepmf.StepPlan{Name: "build", Use: "run-code", Image: "node:20.11-alpine", Path: "in", Keep: []string{"in/dist"}, Env: map[string]string{"API_URL": "https://api.prod.example.com"},
+			CPU: 2048, Memory: 4096, Cache: true, CodeSHA256: "0123456789abcdef0123456789abcdef"},
+			[]string{"node:20.11-alpine", `in "in"`, "keep in/dist", "API_URL=https://api.prod.example.com", "2048 cpu units", "4096 MiB", "cache on", "code sha256 0123456789ab"}},
+		{"publish", stepmf.StepPlan{Name: "publish", Use: "s3-publish", From: "in/dist", To: "s3://site/live/", ToAccount: "666677778888", Last: []string{"*.html"}},
+			[]string{`workspace "in/dist"`, "s3://site/live/", "known after the build"}},
+		{"restore of a site", stepmf.StepPlan{Name: "restore-publish-publish", Use: "restore-publish", To: "s3://site/live/", ToAccount: "666677778888",
+			Restore: &stepmf.RestorePublish{SourceRun: 7, PutBack: 4, Remove: 2, LeftAlone: 1}},
+			[]string{"put the site at s3://site/live/ back as run #7 found it", "account 666677778888", "4 files put back, 2 removed, 1 left alone because they changed since"}},
+		{"invalidation", stepmf.StepPlan{Name: "inv", Use: "cf-invalidation", Distribution: "arn:aws:cloudfront::666677778888:distribution/E1", Paths: []string{"/*"}},
+			[]string{"invalidate /*", "arn:aws:cloudfront::666677778888:distribution/E1"}},
+		{"url check", stepmf.StepPlan{Name: "check", Use: "verify", URL: "https://x.example.com/", ExpectStatus: 200, ExpectText: "Welcome"},
+			[]string{"https://x.example.com/", "200", `"Welcome"`}},
+		{"unreadable", stepmf.StepPlan{Name: "pull", Use: "s3-action", Do: "get", Unreadable: true}, []string{"could not read"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := describeStep(tc.step)
+			for _, fragment := range tc.want {
+				if !strings.Contains(got, fragment) {
+					t.Errorf("describeStep = %q, want it to contain %q", got, fragment)
+				}
+			}
+		})
+	}
+}
+
+// A service that is not an ECS service has nothing running to compare with, so
+// its plan line names the version alone and does not call the previous one unknown.
+func TestDescribeChangeOfAServiceWithoutECSNamesTheVersionAlone(t *testing.T) {
+	if got := describeChange(manifestService{Name: "site", Version: "2.1.0"}); got != "version 2.1.0" {
+		t.Errorf("describeChange = %q, want %q", got, "version 2.1.0")
+	}
+	ecs := manifestService{Name: "api", Version: "1.4.2", PreviousTaskDefinition: "arn:aws:ecs:us-east-1:111111111111:task-definition/api:7"}
+	if got := describeChange(ecs); got != "unknown -> 1.4.2" {
+		t.Errorf("describeChange of an ECS service with no known version = %q, want it to keep the arrow", got)
 	}
 }

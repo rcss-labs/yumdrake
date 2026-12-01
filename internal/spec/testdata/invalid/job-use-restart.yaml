@@ -12,4 +12,4 @@ groups:
 steps:
   - name: config-backends
     group: backends
-    use: verify
+    use: restart

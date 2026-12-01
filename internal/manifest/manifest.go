@@ -35,6 +35,186 @@ type Service struct {
 	PreviousVersion        string       `json:"previous_version"`                 // "" if unknown
 	TargetTaskDefinition   string       `json:"target_task_definition,omitempty"` // restore only: exact task definition ARN to put the service on; "" for a deploy
 	Config                 []ConfigItem `json:"config"`                           // env files then TOMLs, in inventory order
+
+	// What the plan saw of a service that an ecs-shutdown or ecs-resume step
+	// covers. Informational only: none of it is part of Identity, so a count that
+	// changes between plan and run does not invalidate an approval (the steps
+	// read the live state again).
+	DesiredCount *int32       `json:"desired_count,omitempty"`
+	RunningCount *int32       `json:"running_count,omitempty"`
+	Scaling      *ScalingInfo `json:"scaling,omitempty"`
+	// SavedState is the decoded yumdrake:resume tag, when the service has one.
+	SavedState *SavedState `json:"saved_state,omitempty"`
+
+	// Steps is what the plan resolved for the steps of the service's group that
+	// use the generic actions (s3-action, run-code, s3-publish, cf-invalidation,
+	// verify with a url): placeholders filled in, accounts named, inputs pinned.
+	// It is part of Identity, because an approver approves these values; it is
+	// empty, and so absent, for a service no such step covers.
+	Steps []StepPlan `json:"steps,omitempty"`
+}
+
+// StepPlan is one step of a service's group as the plan resolved it. Only the
+// fields the step's action takes are set. Accounts and regions are the
+// effective ones: a field the job left out is filled with the environment's
+// account.
+type StepPlan struct {
+	Name string `json:"name"`
+	Use  string `json:"use"`
+	Do   string `json:"do,omitempty"`
+
+	From        string `json:"from,omitempty"`
+	FromAccount string `json:"from_account,omitempty"`
+	To          string `json:"to,omitempty"`
+	ToAccount   string `json:"to_account,omitempty"`
+	Target      string `json:"target,omitempty"`
+	Account     string `json:"account,omitempty"`
+	MaxObjects  int    `json:"max_objects,omitempty"`
+
+	Image      string            `json:"image,omitempty"`
+	CodeSHA256 string            `json:"code_sha256,omitempty"`
+	Path       string            `json:"path,omitempty"`
+	Keep       []string          `json:"keep,omitempty"`
+	Env        map[string]string `json:"env,omitempty"`
+	CPU        int               `json:"cpu,omitempty"`
+	Memory     int               `json:"memory,omitempty"`
+	Cache      bool              `json:"cache,omitempty"`
+
+	Delete       *bool         `json:"delete,omitempty"`
+	Last         []string      `json:"last,omitempty"`
+	CacheControl []CacheHeader `json:"cache_control,omitempty"`
+	AllowShrink  bool          `json:"allow_shrink,omitempty"`
+
+	Distribution string   `json:"distribution,omitempty"`
+	Paths        []string `json:"paths,omitempty"`
+
+	URL          string `json:"url,omitempty"`
+	ExpectStatus int    `json:"expect_status,omitempty"`
+	ExpectText   string `json:"expect_text,omitempty"`
+
+	// Source is what an s3-action get found; Matched is what a delete would remove.
+	Source  *PinnedSource `json:"source,omitempty"`
+	Matched *Matched      `json:"matched,omitempty"`
+	// Unreadable says the plan could not read the location (the check says why).
+	Unreadable bool `json:"unreadable,omitempty"`
+
+	// Restore is set for a restore-publish step: the publish it puts back.
+	Restore *RestorePublish `json:"restore,omitempty"`
+}
+
+// MaxPinnedLeft bounds how many left-alone files a restore plan lists one by one.
+const MaxPinnedLeft = 200
+
+// RestorePublish is what a restore-publish step pins about the publish (or
+// restore) it puts back. To and ToAccount of the step are the destination the
+// source step recorded.
+type RestorePublish struct {
+	SourceRun  int64  `json:"source_run"`
+	SourceStep string `json:"source_step"`
+	// Bucket and Prefix are what the source leg's result says it wrote to.
+	Bucket string `json:"bucket"`
+	Prefix string `json:"prefix"`
+	// The saved previous state of the site and the saved plan of the source step.
+	ArchiveKey    string `json:"archive_key,omitempty"`
+	ArchiveSHA256 string `json:"archive_sha256,omitempty"`
+	PlanKey       string `json:"plan_key,omitempty"`
+	PlanSHA256    string `json:"plan_sha256,omitempty"`
+
+	// What the plan saw of the live prefix. Informational: the step looks at
+	// the live prefix again when it runs, and none of this is part of Identity.
+	PutBack     int         `json:"put_back"`
+	Remove      int         `json:"remove"`
+	AlreadyBack int         `json:"already_back,omitempty"`
+	LeftAlone   int         `json:"left_alone"`
+	Left        []LeftAlone `json:"left,omitempty"` // up to MaxPinnedLeft
+}
+
+// LeftAlone is one file a restore does not touch, and why.
+type LeftAlone struct {
+	Key    string `json:"key"`
+	Reason string `json:"reason"`
+}
+
+// identitySteps is the steps as Identity sees them: what a restore-publish
+// step saw of the live prefix is left out, so a prefix another run changed
+// meanwhile does not void an approval.
+func identitySteps(steps []StepPlan) []StepPlan {
+	var out []StepPlan
+	for i, step := range steps {
+		if step.Restore != nil {
+			if out == nil {
+				out = append([]StepPlan(nil), steps...)
+			}
+			pinned := *step.Restore
+			pinned.PutBack, pinned.Remove, pinned.AlreadyBack, pinned.LeftAlone, pinned.Left = 0, 0, 0, 0, nil
+			step.Restore = &pinned
+			out[i] = step
+		}
+	}
+	if out == nil {
+		return steps
+	}
+	return out
+}
+
+// CacheHeader is one Cache-Control rule of an s3-publish step.
+type CacheHeader struct {
+	Match string `json:"match"`
+	Value string `json:"value"`
+}
+
+// MaxPinnedObjects bounds how many objects of a prefix are listed one by one
+// in a manifest; beyond it the count, total size and list hash stand for them.
+const MaxPinnedObjects = 200
+
+// PinnedSource is the S3 input of an s3-action get as the plan saw it. For one
+// object, Objects has it. For a prefix, Count, TotalSize and ListHash (a hash
+// of the sorted key and ETag list) pin the whole listing, and Objects holds the
+// objects themselves up to MaxPinnedObjects.
+type PinnedSource struct {
+	Prefix    bool           `json:"prefix"`
+	Count     int            `json:"count"`
+	TotalSize int64          `json:"total_size"`
+	ListHash  string         `json:"list_hash,omitempty"`
+	Objects   []PinnedObject `json:"objects,omitempty"`
+}
+
+// PinnedObject is one S3 object the plan saw.
+type PinnedObject struct {
+	Key       string `json:"key"`
+	ETag      string `json:"etag"`
+	VersionID string `json:"version_id,omitempty"`
+	Size      int64  `json:"size"`
+}
+
+// Matched is what the plan found at the target of an s3-action delete.
+type Matched struct {
+	Count     int   `json:"count"`
+	TotalSize int64 `json:"total_size"`
+	// KeysHash is a hash of the sorted keys the plan saw, and Keys the keys
+	// themselves up to MaxPinnedObjects: the delete refuses an object under the
+	// target that the plan did not see.
+	KeysHash string   `json:"keys_hash,omitempty"`
+	Keys     []string `json:"keys,omitempty"`
+}
+
+// ScalingInfo is the Application Auto Scaling target of a service. Exists is
+// false when the service has none; the other fields are then zero.
+type ScalingInfo struct {
+	Exists bool  `json:"exists"`
+	Min    int32 `json:"min"`
+	Max    int32 `json:"max"`
+	// Suspended is true when dynamic scale-in, scale-out and scheduled scaling
+	// are all suspended.
+	Suspended bool `json:"suspended"`
+}
+
+// SavedState is what an earlier ecs-shutdown recorded on the service.
+type SavedState struct {
+	Count int32 `json:"count"`
+	RunID int64 `json:"run_id"`
+	// Scaling is the recorded auto scaling; nil when the shutdown recorded none.
+	Scaling *ScalingInfo `json:"scaling,omitempty"`
 }
 
 // ConfigItem is one config file pinned for a service.
@@ -86,8 +266,12 @@ type Check struct {
 // not-restored reason (restore only), which are omitted when empty so a deploy
 // keeps its identity.
 //
+// Steps (the resolved fields and pinned inputs of generic-action steps) are
+// included for the services that have any and omitted otherwise, so the identity
+// of every plan made before they existed is unchanged.
+//
 // Excluded: the manifest ID and run ID, label, checks, group, previous version,
-// ECR repository, artifact keys, change and key-diff fields, sizes and sources.
+// ECR repository, the observed desired and running counts, scaling and saved state, artifact keys, change and key-diff fields, sizes and sources.
 // The encoding is fixed by the struct field order below; do not reorder or
 // rename fields without a deliberate identity-version change.
 func Identity(m Manifest) string {
@@ -106,6 +290,8 @@ func Identity(m Manifest) string {
 		PreviousTaskDefinition string        `json:"previous_task_definition"`
 		Config                 []configInput `json:"config"`
 		TargetTaskDefinition   string        `json:"target_task_definition,omitempty"`
+		// Steps are only present for services a generic-action step covers.
+		Steps []StepPlan `json:"steps,omitempty"`
 	}
 	type input struct {
 		Scheme          string         `json:"scheme"`
@@ -129,6 +315,7 @@ func Identity(m Manifest) string {
 			Name: s.Name, Version: s.Version, ImageDigest: s.ImageDigest,
 			ECSService: s.ECSService, PreviousTaskDefinition: s.PreviousTaskDefinition,
 			Config: make([]configInput, 0, len(s.Config)), TargetTaskDefinition: s.TargetTaskDefinition,
+			Steps: identitySteps(s.Steps),
 		}
 		for _, c := range s.Config {
 			si.Config = append(si.Config, configInput{Kind: c.Kind, Name: c.Name, Destination: c.Destination, SHA256: c.SHA256, NotRestored: c.NotRestored})
@@ -171,7 +358,22 @@ func (m Manifest) Redacted() Manifest {
 			s.Config[j].ArtifactKey = ""
 			s.Config[j].PreviousArtifactKey = ""
 		}
+		s.Steps = RedactedSteps(s.Steps)
 		out.Services[i] = s
+	}
+	return out
+}
+
+// RedactedSteps is a copy of the steps without the stored copies a restore
+// step names (keys and checksums of the archive and the saved plan).
+func RedactedSteps(steps []StepPlan) []StepPlan {
+	out := append([]StepPlan(nil), steps...)
+	for i := range out {
+		if out[i].Restore != nil {
+			kept := *out[i].Restore
+			kept.ArchiveKey, kept.ArchiveSHA256, kept.PlanKey, kept.PlanSHA256 = "", "", "", ""
+			out[i].Restore = &kept
+		}
 	}
 	return out
 }

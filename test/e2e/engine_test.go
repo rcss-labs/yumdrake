@@ -47,6 +47,7 @@ const (
 
 	backendServices = "b1 b2 b3 b4"
 	microServices   = "m1 m2 m3"
+	opsServices     = "o1 o2" // the version-less group
 )
 
 // ---- the fixture: one job over two groups of 4 and 3 services ----
@@ -86,15 +87,24 @@ func writeEngineFixture(t *testing.T, smokeScope string, governance bool) string
 		jobGovernance = "approval:\n  when:\n    labels: [prod]\nnotify:\n  slack: \"#deploys\"\n"
 	}
 	write("accounts.yaml", environments.String())
-	for _, service := range strings.Fields(backendServices + " " + microServices) {
+	for _, service := range strings.Fields(backendServices + " " + microServices + " " + opsServices) {
 		var b strings.Builder
-		fmt.Fprintf(&b, "apiVersion: yumdrake/v1\nkind: Service\nname: %s\nenvironments:\n", service)
+		// The fake runs use versions like v1.0.0-env-a, which the default pattern does not accept.
+		fmt.Fprintf(&b, "apiVersion: yumdrake/v1\nkind: Service\nname: %s\nversions:\n  pattern: '^[0-9A-Za-z][0-9A-Za-z._-]*$'\nenvironments:\n", service)
 		for _, env := range envNames {
 			fmt.Fprintf(&b, "  %s:\n    ecs_service: arn:aws:ecs:eu-central-1:111111111111:service/%s/%s\n", env, env, service)
 			fmt.Fprintf(&b, "    ecr_repository: 111111111111.dkr.ecr.eu-central-1.amazonaws.com/%s\n", service)
 		}
 		write("services/"+service+".yaml", b.String())
 	}
+	// A service without ECS fields, and the job that deploys it as a frontend.
+	var site strings.Builder
+	site.WriteString("apiVersion: yumdrake/v1\nkind: Service\nname: site\nversions:\n  from: s3://build-bucket/{version}/{service}.zip\nenvironments:\n")
+	for _, env := range envNames {
+		fmt.Fprintf(&site, "  %s:\n    vars:\n      bucket: site-%s\n      dist_id: E1%s\n", env, env, strings.ToUpper(strings.TrimPrefix(env, "env-")))
+	}
+	write("services/site.yaml", site.String())
+	write("jobs/deploy-site.yaml", frontendJob)
 	write("jobs/deploy-all.yaml", fmt.Sprintf(`apiVersion: yumdrake/v1
 kind: Job
 job: deploy-all
@@ -109,6 +119,9 @@ environment:
   micro:
     label: Microservices
     services: [%s]
+  ops:
+    label: Operations
+    services: [o1, o2]
 steps:
   - name: config-backends
     use: copy-config
@@ -133,6 +146,29 @@ steps:
     group: micro
     needs:
       - step: config-micro
+        scope: service
+  - name: restart-ops
+    use: ecs-restart
+    group: ops
+  - name: check-ops
+    use: verify
+    group: ops
+    stable_for: 5s
+    needs:
+      - step: restart-ops
+        scope: service
+  - name: stop-ops
+    use: ecs-shutdown
+    group: ops
+    needs:
+      - step: check-ops
+        scope: service
+  - name: start-ops
+    use: ecs-resume
+    group: ops
+    count: 2
+    needs:
+      - step: stop-ops
         scope: service
 `, jobLabels, jobGovernance, strings.Join(strings.Fields(backendServices), ", "), strings.Join(strings.Fields(microServices), ", "), smokeScope))
 	return dir
@@ -564,6 +600,35 @@ func TestRunSucceedsEndToEnd(t *testing.T) {
 		if countLines(lines, 0, transition) != 1 {
 			t.Errorf("the run-level log has %d lines containing %q, want 1", countLines(lines, 0, transition), transition)
 		}
+	}
+}
+
+// A group whose steps deploy no version (restart, verify, shutdown, resume) is
+// planned and run without one, next to a group that does deploy a version.
+func TestVersionlessGroupRunsToSuccessNextToADeployGroup(t *testing.T) {
+	s := startEngine(t, engineOpts{})
+	sel := selection("v1.0.0", "b2") // the backends group, at v1.0.0
+	sel["ops"] = map[string]any{"services": map[string]string{"o1": "", "o2": ""}}
+	id := s.createRun("env-a", sel, true)
+	done := s.waitRun(id, "succeeded")
+
+	// resolve and revalidate; b2's config, roll and smoke; two services in each of the four ops steps.
+	if len(done.Legs) != 2+3+8 {
+		t.Errorf("run has %d legs, want 13", len(done.Legs))
+	}
+	for _, step := range []string{"restart-ops", "check-ops", "stop-ops", "start-ops"} {
+		for _, service := range []string{"o1", "o2"} {
+			leg := done.leg(t, step, service)
+			if leg.State != "succeeded" || leg.Version != "" {
+				t.Errorf("leg %s/%s = %s at version %q, want succeeded with no version", step, service, leg.State, leg.Version)
+			}
+		}
+	}
+	if leg := done.leg(t, "roll-backends", "b2"); leg.State != "succeeded" || leg.Version != "v1.0.0" {
+		t.Errorf("deploy leg = %s at %q, want succeeded at v1.0.0", leg.State, leg.Version)
+	}
+	if len(done.Locks) != 0 {
+		t.Errorf("a finished run still holds locks %v", done.Locks)
 	}
 }
 
@@ -1061,3 +1126,53 @@ func TestTwoOrchestratorsProduceOneConsistentRun(t *testing.T) {
 		}
 	}
 }
+
+// frontendJob pulls a build, builds it, publishes it, invalidates the cache and
+// checks the address: one step of each of the five new kinds of work.
+const frontendJob = `apiVersion: yumdrake/v1
+kind: Job
+job: deploy-site
+title: "Deploy the site"
+folder: Web
+environment:
+  labels: [dev]
+groups:
+  site:
+    label: The site
+    services: [site]
+steps:
+  - name: pull
+    use: s3-action
+    do: get
+    group: site
+    from: s3://build-bucket/{version}/{service}.zip
+    to: in
+  - name: build
+    use: run-code
+    group: site
+    image: node:20.11-alpine
+    path: in
+    keep: [in/dist]
+    code: |
+      npm ci
+      npm run build
+    env:
+      SITE_BUCKET: "{bucket}"
+    needs: [pull]
+  - name: publish
+    use: s3-publish
+    group: site
+    from: in/dist
+    to: s3://{bucket}/site/
+    needs: [build]
+  - name: invalidate
+    use: cf-invalidation
+    group: site
+    distribution: arn:aws:cloudfront::{account}:distribution/{dist_id}
+    needs: [publish]
+  - name: check
+    use: verify
+    group: site
+    url: https://{bucket}.example.com/
+    needs: [invalidate]
+`

@@ -4,6 +4,7 @@ import type { FormEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { ApiError, api } from '../api/client'
 import type { AuthMethods, Me } from '../api/types'
+import { Logo } from '../ui/Logo'
 import { Note } from '../ui/Note'
 import { safeNext } from './next'
 import { startSession } from './sessionCache'
@@ -93,11 +94,7 @@ export function SignIn() {
       <div className="sign-in-card">
         <div>
           <h1 className="sign-in-brand">
-            <span className="sign-in-logo" aria-hidden="true">
-              <span style={{ height: 10 }} />
-              <span style={{ height: 16 }} />
-              <span style={{ height: 6 }} />
-            </span>
+            <Logo />
             Yumdrake
           </h1>
           <p className="sign-in-sub">Deployment jobs for DevOps, QA and developers</p>

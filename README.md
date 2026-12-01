@@ -14,7 +14,7 @@ With Docker and Compose installed, from the repository root:
 make demo        # builds and starts the demo; the first build takes a few minutes
 ```
 
-Open <http://localhost:18280> and sign in as `admin@demo.yumdrake.test` with the password `demo-admin-password`. The demo runs the real deployment steps against a local AWS emulator, so nothing real is touched, and it refuses to run anywhere but localhost. Stop it with `make demo-down`.
+Open <http://localhost:18280> and sign in as `admin@demo.yumdrake.test` with the password `demo-admin-password`. The demo runs the real deployment steps against a local AWS emulator, so nothing real is touched, and it refuses to run anywhere but localhost. The sample frontend is built, published and checked for real too: open "Deploy the site" in the folder Frontend. Stop the demo with `make demo-down`.
 
 The [Quick start](Yumdrake%20Docs/quick-start.md) goes through the demo and through a first real deployment with Docker Compose.
 

@@ -38,9 +38,9 @@ describe('the run queries', () => {
   })
 
   it('reads the versions of a job in one environment, and waits for an environment', async () => {
-    const waiting = renderHook(() => useJobVersions(1, ''), { wrapper })
+    const waiting = renderHook(() => useJobVersions('deploy-backend', ''), { wrapper })
     expect(waiting.result.current.fetchStatus).toBe('idle')
-    const { result } = renderHook(() => useJobVersions(1, 'hetzner-01'), { wrapper })
+    const { result } = renderHook(() => useJobVersions('deploy-backend', 'hetzner-01'), { wrapper })
     await waitFor(() => expect(result.current.data).toBeDefined())
     expect(result.current.data?.groups.backends?.common).toContain('1.9.4')
   })

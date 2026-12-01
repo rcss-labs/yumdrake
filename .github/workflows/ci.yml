@@ -37,8 +37,10 @@ jobs:
             echo "code=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          git diff --name-only "$BASE_SHA...$HEAD_SHA" | tee /dev/stderr \
-            | { grep -v -E '(\.md$|^LICENSE$|^docs/|^Yumdrake Docs/|^deploy/terraform/)' || true; } > code-files.txt
+          git diff --name-only "$BASE_SHA...$HEAD_SHA" | tee /dev/stderr > changed-files.txt
+          { grep -v -E '(\.md$|^LICENSE$|^docs/|^Yumdrake Docs/|^deploy/terraform/)' changed-files.txt || true; } > code-files.txt
+          # The how-to guide is compiled into the web application and checked by a Go test, so it counts as code.
+          { grep -x 'Yumdrake Docs/how-to/write-the-yaml-files.md' changed-files.txt || true; } >> code-files.txt
           if [ -s code-files.txt ]; then
             echo "code=true" >> "$GITHUB_OUTPUT"
           else

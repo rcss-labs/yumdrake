@@ -16,12 +16,19 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/rcss-labs/yumdrake/internal/awsx"
+	"github.com/rcss-labs/yumdrake/internal/hostrules"
 )
 
 // Common holds the settings shared by both service binaries.
 type Common struct {
+	// Workspace is where steps that move files between S3 locations and tasks
+	// keep their files for the length of a run (YUMDRAKE_WORKSPACE_*). The
+	// runner uses it; the orchestrator deletes a run's prefix when the run ends.
+	Workspace Workspace
+
 	DatabaseURL string
 	ValkeyAddr  string
 	// ValkeyPassword is the Valkey AUTH password (YUMDRAKE_VALKEY_PASSWORD).
@@ -112,6 +119,25 @@ type Orchestrator struct {
 	SyncSettings
 }
 
+// Workspace holds the settings of the run workspace.
+type Workspace struct {
+	// Bucket (YUMDRAKE_WORKSPACE_BUCKET) is in Yumdrake's own account and is used
+	// with the service's own identity. Empty: jobs that use a workspace action
+	// fail their plan.
+	Bucket string
+	// Prefix (YUMDRAKE_WORKSPACE_PREFIX) goes in front of "runs/<run id>/"; it is
+	// empty or ends with a slash.
+	Prefix string
+	// MaxUnpackedBytes (YUMDRAKE_WORKSPACE_MAX_UNPACKED_BYTES, default 2 GiB) and
+	// MaxEntries (YUMDRAKE_WORKSPACE_MAX_ENTRIES, default 100000) bound what
+	// unpacking one folder entry may produce.
+	MaxUnpackedBytes int64
+	MaxEntries       int
+}
+
+// Configured says whether a workspace bucket is set.
+func (w Workspace) Configured() bool { return w.Bucket != "" }
+
 // Runner holds the settings of the runner service.
 type Runner struct {
 	Common
@@ -149,7 +175,76 @@ type Runner struct {
 	// checks a service's rollout. RolloutTimeout (YUMDRAKE_ROLLOUT_TIMEOUT,
 	// default 15m) is how long it waits before it reports the rollout unconfirmed.
 	RolloutPoll, RolloutTimeout time.Duration
+
+	// RunCode is where run-code steps start their one-off tasks
+	// (YUMDRAKE_RUN_CODE_*), with the runner's own identity.
+	RunCode RunCode
+
+	// VerifyURLDeny (YUMDRAKE_VERIFY_URL_DENY) and VerifyURLAllow
+	// (YUMDRAKE_VERIFY_URL_ALLOW) are the operator's limits on the URLs a verify
+	// step may call: comma-separated CIDRs, addresses, host names and *.suffix
+	// patterns. A host that matches a deny entry, or whose connected address is
+	// in a deny CIDR, is refused; when the allow list is set only matching hosts
+	// and addresses are called. Deny wins over allow.
+	VerifyURLDeny, VerifyURLAllow hostrules.Rules
+
+	// TempDir (YUMDRAKE_TEMP_DIR, an absolute path; default the operating
+	// system's temp directory) is where s3-publish unpacks the folder it
+	// publishes; it needs room for the workspace unpack limit plus the archive.
+	TempDir string
 }
+
+// RunCode holds the settings of the run-code step. The runner starts the task
+// in Yumdrake's own account and region with its own AWS identity, so none of
+// these is a deployment role.
+type RunCode struct {
+	// Cluster (YUMDRAKE_RUN_CODE_CLUSTER) is the ECS cluster's name or ARN.
+	Cluster string
+	// Subnets and SecurityGroups (YUMDRAKE_RUN_CODE_SUBNETS and
+	// YUMDRAKE_RUN_CODE_SECURITY_GROUPS, comma separated) are the task's network.
+	Subnets, SecurityGroups []string
+	// AssignPublicIP (YUMDRAKE_RUN_CODE_ASSIGN_PUBLIC_IP, default false) gives the
+	// task a public address; needed when the subnets have no NAT or endpoints.
+	AssignPublicIP bool
+	// ExecutionRoleARN (YUMDRAKE_RUN_CODE_EXECUTION_ROLE_ARN) pulls the image and
+	// writes the log. TaskRoleARN (YUMDRAKE_RUN_CODE_TASK_ROLE_ARN, optional) is
+	// what the user's code runs as; it needs no permission for Yumdrake to work.
+	ExecutionRoleARN, TaskRoleARN string
+	// LogGroup (YUMDRAKE_RUN_CODE_LOG_GROUP) must exist; the tasks log to it.
+	LogGroup string
+	// CapacityProvider (YUMDRAKE_RUN_CODE_CAPACITY_PROVIDER, default FARGATE_SPOT).
+	CapacityProvider string
+	// CPUArchitecture (YUMDRAKE_RUN_CODE_CPU_ARCHITECTURE, X86_64 or ARM64,
+	// default X86_64) must match the images the jobs name.
+	CPUArchitecture string
+	// PresignEndpoint (YUMDRAKE_RUN_CODE_S3_ENDPOINT, optional) is the S3 address
+	// put in the links the task uses, for an emulator whose address differs
+	// between the runner and a container. Empty means the runner's own.
+	PresignEndpoint string
+}
+
+// Missing lists the variables a run-code step needs that are not set.
+func (r RunCode) Missing() []string {
+	var missing []string
+	for _, setting := range []struct {
+		name string
+		set  bool
+	}{
+		{"YUMDRAKE_RUN_CODE_CLUSTER", r.Cluster != ""},
+		{"YUMDRAKE_RUN_CODE_SUBNETS", len(r.Subnets) > 0},
+		{"YUMDRAKE_RUN_CODE_SECURITY_GROUPS", len(r.SecurityGroups) > 0},
+		{"YUMDRAKE_RUN_CODE_EXECUTION_ROLE_ARN", r.ExecutionRoleARN != ""},
+		{"YUMDRAKE_RUN_CODE_LOG_GROUP", r.LogGroup != ""},
+	} {
+		if !setting.set {
+			missing = append(missing, setting.name)
+		}
+	}
+	return missing
+}
+
+// Configured says whether every required run-code setting is set.
+func (r RunCode) Configured() bool { return len(r.Missing()) == 0 }
 
 const redactedPassword = "REDACTED"
 
@@ -192,6 +287,7 @@ func (l *loader) refusePlaceholder(variable, value string) {
 
 func (l *loader) loadCommon(service string) Common {
 	var c Common
+	c.Workspace = l.workspace()
 
 	c.DatabaseURL = l.getenv("YUMDRAKE_DATABASE_URL")
 	if reason := validateDatabaseURL(c.DatabaseURL); reason != "" {
@@ -390,6 +486,13 @@ func LoadRunner(getenv func(string) string) (Runner, error) {
 	cfg.Poll = l.duration("YUMDRAKE_RUNNER_POLL", "2s")
 	cfg.RolloutPoll = l.duration("YUMDRAKE_ROLLOUT_POLL", "5s")
 	cfg.RolloutTimeout = l.duration("YUMDRAKE_ROLLOUT_TIMEOUT", "15m")
+	cfg.RunCode = l.runCode()
+	cfg.VerifyURLDeny = l.hostRules("YUMDRAKE_VERIFY_URL_DENY")
+	cfg.VerifyURLAllow = l.hostRules("YUMDRAKE_VERIFY_URL_ALLOW")
+	cfg.TempDir = l.getenv("YUMDRAKE_TEMP_DIR")
+	if cfg.TempDir != "" && !filepath.IsAbs(cfg.TempDir) {
+		l.fail("YUMDRAKE_TEMP_DIR", "must be an absolute path")
+	}
 	if cfg.Lease > 0 && cfg.Heartbeat >= cfg.Lease {
 		l.fail("YUMDRAKE_HEARTBEAT", "must be shorter than YUMDRAKE_LEASE")
 	}
@@ -398,6 +501,17 @@ func LoadRunner(getenv func(string) string) (Runner, error) {
 		return Runner{}, err
 	}
 	return cfg, nil
+}
+
+// hostRules reads a comma-separated list of CIDRs, addresses, host names and
+// *.suffix patterns. A bad entry is not echoed back (it could be anything).
+func (l *loader) hostRules(variable string) hostrules.Rules {
+	rules, err := hostrules.Parse(hostrules.Split(l.getenv(variable)))
+	if err != nil {
+		l.fail(variable, "must list CIDRs, IP addresses, host names or *.suffix patterns, separated by commas")
+		return hostrules.Rules{}
+	}
+	return rules
 }
 
 // publicURL reads the address users reach the service at. It must be https,
@@ -713,4 +827,122 @@ func passwordPattern(password string) *regexp.Regexp {
 		pattern.WriteString("(?:" + strings.Join(alternatives, "|") + ")")
 	}
 	return regexp.MustCompile(pattern.String())
+}
+
+// workspace reads the YUMDRAKE_WORKSPACE_* settings.
+func (l *loader) workspace() Workspace {
+	var w Workspace
+	w.Bucket = l.getenv("YUMDRAKE_WORKSPACE_BUCKET")
+	if w.Bucket != "" && (!bucketNamePattern.MatchString(w.Bucket) || strings.Contains(w.Bucket, "..")) {
+		l.fail("YUMDRAKE_WORKSPACE_BUCKET", "must be a valid S3 bucket name (3 to 63 lowercase letters, digits, '-' or '.')")
+	}
+	w.Prefix = l.getenv("YUMDRAKE_WORKSPACE_PREFIX")
+	if w.Prefix != "" {
+		switch {
+		case w.Bucket == "":
+			l.fail("YUMDRAKE_WORKSPACE_PREFIX", "needs YUMDRAKE_WORKSPACE_BUCKET to be set")
+		case strings.HasPrefix(w.Prefix, "/") || strings.Contains(w.Prefix, "//") || len(w.Prefix) > 200:
+			l.fail("YUMDRAKE_WORKSPACE_PREFIX", "must not start with /, contain //, or be longer than 200 characters")
+		case strings.IndexFunc(w.Prefix, unicode.IsControl) >= 0:
+			l.fail("YUMDRAKE_WORKSPACE_PREFIX", "must not contain control characters")
+		default:
+			for _, segment := range strings.Split(w.Prefix, "/") {
+				if segment == ".." || segment == "." {
+					l.fail("YUMDRAKE_WORKSPACE_PREFIX", `must not contain "." or ".." segments`)
+				}
+			}
+		}
+		if !strings.HasSuffix(w.Prefix, "/") {
+			w.Prefix += "/"
+		}
+	}
+	w.MaxUnpackedBytes = l.positiveInt64("YUMDRAKE_WORKSPACE_MAX_UNPACKED_BYTES", "2147483648")
+	w.MaxEntries = l.positiveInt("YUMDRAKE_WORKSPACE_MAX_ENTRIES", "100000")
+	return w
+}
+
+func (l *loader) positiveInt64(variable, fallback string) int64 {
+	n, err := strconv.ParseInt(l.valueOr(variable, fallback), 10, 64)
+	if err != nil || n < 1 {
+		l.fail(variable, "must be a whole number of at least 1")
+		return 0
+	}
+	return n
+}
+
+var (
+	roleARNPattern      = regexp.MustCompile(`^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]{1,512}$`)
+	ecsNamePattern      = regexp.MustCompile(`^[A-Za-z0-9:/_.-]{1,1000}$`)
+	logGroupPattern     = regexp.MustCompile(`^[A-Za-z0-9_/.#-]{1,512}$`)
+	networkIDPattern    = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
+	capacityNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,255}$`)
+)
+
+// runCode reads the YUMDRAKE_RUN_CODE_* settings. Every one is optional here:
+// a runner that never runs code needs none, and a job with a run-code step
+// fails its plan with "run-code is configured" when one is missing.
+func (l *loader) runCode() RunCode {
+	var r RunCode
+	r.Cluster = l.getenv("YUMDRAKE_RUN_CODE_CLUSTER")
+	if r.Cluster != "" && !ecsNamePattern.MatchString(r.Cluster) {
+		l.fail("YUMDRAKE_RUN_CODE_CLUSTER", "must be a cluster name or ARN")
+	}
+	r.Subnets = l.idList("YUMDRAKE_RUN_CODE_SUBNETS")
+	r.SecurityGroups = l.idList("YUMDRAKE_RUN_CODE_SECURITY_GROUPS")
+	switch raw := l.valueOr("YUMDRAKE_RUN_CODE_ASSIGN_PUBLIC_IP", "false"); raw {
+	case "true":
+		r.AssignPublicIP = true
+	case "false":
+	default:
+		l.fail("YUMDRAKE_RUN_CODE_ASSIGN_PUBLIC_IP", `must be "true" or "false"`)
+	}
+	r.ExecutionRoleARN = l.roleARN("YUMDRAKE_RUN_CODE_EXECUTION_ROLE_ARN")
+	r.TaskRoleARN = l.roleARN("YUMDRAKE_RUN_CODE_TASK_ROLE_ARN")
+	r.LogGroup = l.getenv("YUMDRAKE_RUN_CODE_LOG_GROUP")
+	if r.LogGroup != "" && !logGroupPattern.MatchString(r.LogGroup) {
+		l.fail("YUMDRAKE_RUN_CODE_LOG_GROUP", "must be a CloudWatch Logs group name")
+	}
+	r.CapacityProvider = l.valueOr("YUMDRAKE_RUN_CODE_CAPACITY_PROVIDER", "FARGATE_SPOT")
+	if !capacityNamePattern.MatchString(r.CapacityProvider) {
+		l.fail("YUMDRAKE_RUN_CODE_CAPACITY_PROVIDER", "must be a capacity provider name such as FARGATE_SPOT or FARGATE")
+	}
+	r.CPUArchitecture = l.valueOr("YUMDRAKE_RUN_CODE_CPU_ARCHITECTURE", "X86_64")
+	if r.CPUArchitecture != "X86_64" && r.CPUArchitecture != "ARM64" {
+		l.fail("YUMDRAKE_RUN_CODE_CPU_ARCHITECTURE", "must be X86_64 or ARM64")
+	}
+	if raw := l.getenv("YUMDRAKE_RUN_CODE_S3_ENDPOINT"); raw != "" {
+		u, err := url.Parse(raw)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
+			l.fail("YUMDRAKE_RUN_CODE_S3_ENDPOINT", "must be an http or https address without user info")
+		} else {
+			r.PresignEndpoint = strings.TrimRight(raw, "/")
+		}
+	}
+	return r
+}
+
+// idList reads a comma separated list of subnet or security group ids.
+func (l *loader) idList(variable string) []string {
+	var ids []string
+	for _, item := range strings.Split(l.getenv(variable), ",") {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		if !networkIDPattern.MatchString(item) {
+			l.fail(variable, "must be a comma separated list of ids such as subnet-0abc")
+			return nil
+		}
+		ids = append(ids, item)
+	}
+	return ids
+}
+
+func (l *loader) roleARN(variable string) string {
+	value := l.getenv(variable)
+	if value != "" && !roleARNPattern.MatchString(value) {
+		l.fail(variable, "must be an IAM role ARN")
+		return ""
+	}
+	return value
 }

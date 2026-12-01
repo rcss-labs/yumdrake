@@ -219,12 +219,23 @@ public, see "Why it refuses to run elsewhere"):
 | Viewer | `viewer@demo.yumdrake.test` | `demo-viewer-password` | look only |
 
 It comes with three environments (`dev` and `qa` in one AWS account, `prod` in
-another), three services (`web`, `api`, `worker`) and three jobs, read from a
-fake GitHub that the `demo` service serves. In the local AWS every service runs
+another), three ECS services (`web`, `api`, `worker`), a website (`site`) and eight jobs,
+read from a fake GitHub that the `demo` service serves. In the local AWS every service runs
 version 1.4.1; images for 1.4.2 and a 1.4.3 of the `api` exist, and the 1.4.3
 image exits at once, so you can see a deployment succeed and one fail. Every
 environment has buckets with env files and a TOML, so a plan shows which keys of
 a file change.
+
+The website is the demo of the frontend steps. "Deploy the site" (folder
+Frontend) gets a zip and a config file from a build bucket, builds a page in a
+real one-off container (`run-code`, image `curlimages/curl:8.11.1`, which Docker
+pulls the first time), publishes it to the environment's site bucket, invalidates
+its distribution and asks the page back (`verify` with a `url`). For that,
+`compose.demo.yaml` gives the runner the workspace bucket and the `run-code`
+settings, and `demo.env` gives the orchestrator and the runner the access key of
+the demo's platform account (see [Demo variables](../../Yumdrake%20Docs/configuration.md#demo-variables)).
+The demo helper serves the published page at `http://demo:9000/site/<env>/`,
+because the local AWS keeps another account's bucket from anonymous readers.
 
 Open the job "Deploy the whole platform" (or "Deploy the web frontend"), choose
 an environment, pick a version in the version picker, plan, read the plan and

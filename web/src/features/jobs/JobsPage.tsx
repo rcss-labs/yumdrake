@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import type { JobSummary, RunSummary } from '../../api/types'
+import type { Folder, JobSummary, RunSummary } from '../../api/types'
 import { canSomewhere } from '../../auth/permissions'
 import { useMe } from '../../auth/session'
-import { Button, Card, Checkbox, DataTable, EmptyState, ErrorState, Icon, Loading, PageHeader, SearchBox, StatusPill, Tag, Time } from '../../ui'
+import { Button, Card, Checkbox, DataTable, EmptyState, ErrorState, Icon, Loading, Note, PageHeader, SearchBox, StatusPill, Tag, Time } from '../../ui'
 import type { DataColumn } from '../../ui'
 import { AddJobForm } from './AddJobForm'
-import { jobFolderText, subtreeIds, trailTo } from './folderPaths'
+import { findFolderByPath, folderAddress, jobAddress, jobFolderText, subtreeIds, trailTo } from './folderPaths'
 import { useRuns } from '../runs/queries'
 import { useFolders, useJobs } from './queries'
 import './jobs.css'
@@ -86,14 +86,9 @@ export function JobsPage() {
   const foldersQuery = useFolders()
   const [search, setSearch] = useState('')
   const [includeSubfolders, setIncludeSubfolders] = useState(false)
-  const [params, setParams] = useSearchParams()
-  const openFolderParam = Number(params.get('folder'))
-  const openFolder = (id: number | undefined) => {
-    const next = new URLSearchParams(params)
-    if (id === undefined) next.delete('folder')
-    else next.set('folder', String(id))
-    setParams(next)
-  }
+  const [params] = useSearchParams()
+  const folderParam = params.get('folder') ?? ''
+  const openFolder = (folder: Folder | undefined) => navigate(folder === undefined ? '/jobs' : folderAddress(folder))
   const [addingJob, setAddingJob] = useState(false)
 
   // One request for the newest runs of every job; the list is newest first, so the first run seen per job is its last.
@@ -145,7 +140,7 @@ export function JobsPage() {
   }
 
   const query = search.trim().toLowerCase()
-  const opened = folders.find((folder) => folder.id === openFolderParam)
+  const opened = findFolderByPath(folders, folderParam)
   // The path to the open folder, from the top; the tiles are the folders one level below its last step.
   const trail = trailTo(folders, opened)
   const tileFolders = folders.filter((folder) => folder.parent_id === (opened?.id ?? null) && folder.job_count_total > 0)
@@ -189,7 +184,13 @@ export function JobsPage() {
         const { job } = row
         return (
           <>
-            <Link to={`/jobs/${job.id}`}>{job.title || job.path}</Link> <ProblemIcon job={job} />
+            {job.job_id === '' ? (
+              // A file registered before jobs had to name themselves: it has no address, so no page.
+              <span>{job.title || job.path}</span>
+            ) : (
+              <Link to={jobAddress(job.job_id)}>{job.title || job.path}</Link>
+            )}{' '}
+            <ProblemIcon job={job} />
             <div className="mono jobs-quiet">{job.job_id || `${job.repo} on ${job.branch}`}</div>
           </>
         )
@@ -203,7 +204,7 @@ export function JobsPage() {
   const lead = `${plural(allJobs.length, 'job', 'jobs')} in ${plural(folders.length, 'folder', 'folders')}. Each job has its own page, built from its YAML.`
 
   const addForm = canManage && addingJob && (
-    <AddJobForm onAdded={(job) => navigate(`/jobs/${job.id}`)} onCancel={() => setAddingJob(false)} />
+    <AddJobForm onAdded={(job) => navigate(jobAddress(job.job_id))} onCancel={() => setAddingJob(false)} />
   )
 
   if (allJobs.length === 0) {
@@ -231,7 +232,7 @@ export function JobsPage() {
             type="button"
             className="jobs-tile"
             aria-label={`${folder.name}, ${plural(folder.job_count_total, 'job', 'jobs')}`}
-            onClick={() => openFolder(folder.id)}
+            onClick={() => openFolder(folder)}
           >
             <FolderIcon />
             <span className="jobs-tile-name">{folder.name}</span>
@@ -248,10 +249,13 @@ export function JobsPage() {
         {trail.map((step) => (
           <span key={step.id}>
             {' / '}
-            <Link to={`/jobs?folder=${step.id}`}>{step.name}</Link>
+            <Link to={folderAddress(step)}>{step.name}</Link>
           </span>
         ))}
       </h2>
+      {folderParam !== '' && opened === undefined && (
+        <Note tone="warning">{`There is no folder “${folderParam}”, so every job is shown.`}</Note>
+      )}
       <Card flush className="jobs-table-card">
         <DataTable
           className="jobs-table-body"

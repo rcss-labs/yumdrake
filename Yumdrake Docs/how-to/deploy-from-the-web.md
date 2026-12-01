@@ -12,6 +12,8 @@ Open **Jobs** and select a job. The **Run** tab is where you choose what to depl
 2. Pick a version for each group in the version picker. The picker lists tags that every service of the group has in common, newest first, using each service's version rule (see the [YAML reference](../yaml-reference.md#service-files)).
 3. To give one service its own version, or to leave some services out, use **Choose services**.
 
+A group whose steps only restart, check, stop or start services deploys no version, so it has no version picker. Tick the services you want and run. The plan then shows "no version change" for them, and a Tasks column says what a shutdown or resume will do. See [Stop and start services](stop-and-start-services.md). A frontend job asks for a version too when a step writes `{version}`; its picker lists the folders of a build bucket (see [Deploy a frontend](deploy-a-frontend.md)).
+
 ## 3. Run
 
 Select **Run**. The run opens in the state `resolving` while a runner reads ECS, ECR, GitHub and S3, which takes a few seconds, and then starts by itself: there is no separate plan stage to confirm. If the job requires approval for the environment's label, the web application first asks you to confirm that the run will wait for approval.

@@ -310,6 +310,36 @@ type jobDetail struct {
 	ProblemsCommit string        `json:"problems_commit"`
 }
 
+// jobDefinitionView is the stored job as the web app and the CLI read it: lists
+// are never null, and each group says whether a run must name a version for it
+// (spec.Job.GroupNeedsVersion), so no client keeps its own list of actions.
+func jobDefinitionView(raw json.RawMessage) (json.RawMessage, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return raw, nil
+	}
+	var job spec.Job
+	if err := json.Unmarshal(raw, &job); err != nil {
+		return nil, fmt.Errorf("decode stored document: %w", err)
+	}
+	withEmptyLists(reflect.ValueOf(&job))
+	type groupView struct {
+		spec.Group
+		NeedsVersion bool `json:"needs_version"`
+	}
+	groups := make([]groupView, len(job.Groups))
+	for i, group := range job.Groups {
+		groups[i] = groupView{Group: group, NeedsVersion: job.GroupNeedsVersion(group.ID)}
+	}
+	out, err := json.Marshal(struct {
+		spec.Job
+		Groups []groupView `json:"groups"` // shadows the embedded job's groups
+	}{Job: job, Groups: groups})
+	if err != nil {
+		return nil, fmt.Errorf("encode stored document: %w", err)
+	}
+	return out, nil
+}
+
 func summarize(job store.JobSource, folderNames map[int64]string) (jobSummary, spec.Problems, error) {
 	var problems spec.Problems
 	if job.Problems != nil {
@@ -378,7 +408,7 @@ func (s *server) detail(ctx context.Context, id int64) (jobDetail, error) {
 	if problems == nil {
 		problems = spec.Problems{}
 	}
-	definition, err := emptyLists[spec.Job](job.LastGood)
+	definition, err := jobDefinitionView(job.LastGood)
 	if err != nil {
 		return jobDetail{}, fmt.Errorf("job source %d: %w", id, err)
 	}
@@ -420,13 +450,40 @@ func (s *server) listJobs(w http.ResponseWriter, r *http.Request) {
 	s.internalError(w, r, err)
 }
 
-func (s *server) getJob(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathID(r)
-	if !ok {
+// jobFromPath resolves the {id} of a /jobs/{id} route: a job's text id (the
+// `job:` line of its file) first, and only when no job has that id and the
+// segment is all digits, the row number older clients and the CLI send. It
+// writes the 404 or 500 itself and reports whether it found the job.
+func (s *server) jobFromPath(w http.ResponseWriter, r *http.Request) (store.JobSource, bool) {
+	segment := r.PathValue("id")
+	job, err := store.GetJobSourceByJobID(r.Context(), s.Pool, segment)
+	if errors.Is(err, store.ErrNotFound) {
+		if number, convErr := strconv.ParseInt(segment, 10, 64); convErr == nil && number > 0 && isDigits(segment) {
+			job, err = store.GetJobSource(r.Context(), s.Pool, number)
+		}
+	}
+	switch {
+	case errors.Is(err, store.ErrNotFound):
 		notFound(w, "job")
+		return store.JobSource{}, false
+	case err != nil:
+		s.internalError(w, r, err)
+		return store.JobSource{}, false
+	}
+	return job, true
+}
+
+// isDigits reports whether s is only ASCII digits (no sign, no spaces).
+func isDigits(s string) bool {
+	return s != "" && strings.Trim(s, "0123456789") == ""
+}
+
+func (s *server) getJob(w http.ResponseWriter, r *http.Request) {
+	job, ok := s.jobFromPath(w, r)
+	if !ok {
 		return
 	}
-	s.respondDetail(w, r, id, http.StatusOK)
+	s.respondDetail(w, r, job.ID, http.StatusOK)
 }
 
 // registerJob tracks a job file. Its folder is not part of the request: the
@@ -466,16 +523,54 @@ func (s *server) registerJob(w http.ResponseWriter, r *http.Request) {
 		}
 		protection = true
 	}
+	// The job's own id is read from the file first: a job without one would
+	// have no address, so nothing is stored for a file that has none.
+	jobID, fileProblems, err := s.Engine.ReadJobID(r.Context(), req.Repo, req.Branch, req.Path)
+	switch {
+	case errors.Is(err, yumsync.ErrSource) && r.Context().Err() == nil:
+		writeError(w, http.StatusServiceUnavailable, codeUnavailable, "GitHub could not be reached to read the job file; try again")
+		return
+	case err != nil:
+		s.internalError(w, r, fmt.Errorf("read job file before registering: %w", err))
+		return
+	case jobID == "":
+		var body problemsBody
+		body.Error.Code, body.Error.Message, body.Error.Problems = codeInvalid,
+			"the file cannot be registered: it must be a readable job file with a valid job id", fileProblems
+		writeJSON(w, http.StatusUnprocessableEntity, body)
+		return
+	}
+	switch owner, err := store.GetJobSourceByJobID(r.Context(), s.Pool, jobID); {
+	case err == nil && owner.Repo == req.Repo && owner.Branch == req.Branch && owner.Path == req.Path:
+		writeError(w, http.StatusConflict, codeConflict,
+			fmt.Sprintf("%s on branch %s at %s is already registered", req.Repo, req.Branch, req.Path))
+		return
+	case err == nil:
+		writeError(w, http.StatusConflict, codeConflict,
+			fmt.Sprintf("job id %q is already used by %s on branch %s at %s", jobID, owner.Repo, owner.Branch, owner.Path))
+		return
+	case !errors.Is(err, store.ErrNotFound):
+		s.internalError(w, r, err)
+		return
+	}
 	var created store.JobSource
-	err := s.auditedWrite(r, func(ctx context.Context, tx pgx.Tx) (audit.Event, error) {
+	err = s.auditedWrite(r, func(ctx context.Context, tx pgx.Tx) (audit.Event, error) {
 		var err error
-		created, err = store.CreateJobSource(ctx, tx, store.JobSource{Repo: req.Repo, Branch: req.Branch, Path: req.Path})
+		created, err = store.CreateJobSource(ctx, tx, store.JobSource{Repo: req.Repo, Branch: req.Branch, Path: req.Path, JobID: jobID})
 		return audit.Event{Action: "job.register", TargetType: "job_source", TargetID: strconv.FormatInt(created.ID, 10),
 			Detail: map[string]any{"repo": req.Repo, "branch": req.Branch, "path": req.Path,
 				"branch_protected": protection}}, err
 	})
 	switch {
 	case errors.Is(err, store.ErrDuplicate):
+		// Another registration got in between the check above and the insert. Either the same file or the
+		// same job id was taken; say which when the id's owner can be found.
+		if owner, lookupErr := store.GetJobSourceByJobID(r.Context(), s.Pool, jobID); lookupErr == nil &&
+			(owner.Repo != req.Repo || owner.Branch != req.Branch || owner.Path != req.Path) {
+			writeError(w, http.StatusConflict, codeConflict,
+				fmt.Sprintf("job id %q is already used by %s on branch %s at %s", jobID, owner.Repo, owner.Branch, owner.Path))
+			return
+		}
 		writeError(w, http.StatusConflict, codeConflict,
 			fmt.Sprintf("%s on branch %s at %s is already registered", req.Repo, req.Branch, req.Path))
 		return
@@ -490,19 +585,11 @@ func (s *server) registerJob(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) syncJob(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathID(r)
+	job, ok := s.jobFromPath(w, r)
 	if !ok {
-		notFound(w, "job")
 		return
 	}
-	if _, err := store.GetJobSource(r.Context(), s.Pool, id); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			notFound(w, "job")
-		} else {
-			s.internalError(w, r, err)
-		}
-		return
-	}
+	id := job.ID
 	if err := s.recordAudit(r.Context(), s.Pool, r, audit.Event{Action: "job.sync", TargetType: "job_source", TargetID: strconv.FormatInt(id, 10)}); err != nil {
 		s.internalError(w, r, err)
 		return
