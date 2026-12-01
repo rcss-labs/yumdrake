@@ -85,12 +85,17 @@ func (q *Queue) at() any {
 // leaseSeconds is the lease as a parameter for make_interval(secs => ...).
 func (q *Queue) leaseSeconds() float64 { return q.lease.Seconds() }
 
+// resolveAging is how long a resolve leg goes after every other kind of leg;
+// past it the leg competes in plain queued_at order, so steady step load
+// cannot starve planning.
+const resolveAging = 30 * time.Second
+
 // Claim gives the oldest queued leg (by queued_at, then id) to runnerID, with
-// resolve legs after every other kind: a resolve leg changes nothing, so a
-// flood of new runs cannot hold up legs of runs that are already executing.
+// resolve legs younger than resolveAging after every other kind: a resolve leg
+// changes nothing, so a flood of new runs cannot hold up legs of runs that are
+// already executing, but it is not held back for ever either.
 // The choice only picks a row; the fencing (generation, lease) is set by the
-// same UPDATE as before. A resolve leg waits only while other legs are queued,
-// which the per-environment and per-account limits keep bounded. The leg gets state
+// same UPDATE as before. The leg gets state
 // claimed, a new generation, one more attempt, a lease. It returns nil, nil when
 // nothing is queued. Concurrent claimers never get the same leg: the row is
 // chosen with FOR UPDATE SKIP LOCKED.
@@ -107,11 +112,11 @@ func (q *Queue) Claim(ctx context.Context, runnerID string) (*Claimed, error) {
 	var previousRunner string
 	err = tx.QueryRow(ctx,
 		`WITH picked AS (SELECT id, runner_id AS previous FROM legs WHERE state = 'queued'
-			ORDER BY (kind = 'resolve'), queued_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
+			ORDER BY (kind = 'resolve' AND queued_at > coalesce($2::timestamptz, now()) - make_interval(secs => $4::float8)), queued_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
 		 UPDATE legs SET state = 'claimed', generation = generation + 1, attempt = attempt + 1,
 			runner_id = $1, lease_until = coalesce($2::timestamptz, now()) + make_interval(secs => $3::float8)
 		 FROM picked WHERE legs.id = picked.id AND legs.state = 'queued'
-		 RETURNING legs.id, picked.previous`, runnerID, q.at(), q.leaseSeconds()).Scan(&legID, &previousRunner)
+		 RETURNING legs.id, picked.previous`, runnerID, q.at(), q.leaseSeconds(), resolveAging.Seconds()).Scan(&legID, &previousRunner)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

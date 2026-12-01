@@ -48,7 +48,7 @@ Rules that hold the line:
 
 ## Run quotas
 
-Any person or token with `run` can create runs, and every new run queues a resolve leg in the queue all runners share. To stop one loop from filling that queue, the orchestrator refuses a new run (also a restore or a re-run) with `429` when the person already has `YUMDRAKE_OPEN_RUNS_PER_USER` runs (20), or the environment `YUMDRAKE_OPEN_RUNS_PER_ENVIRONMENT` runs (100), in the states resolving, planned, waiting for approval or queued. The count and the insert happen under a per-person and a per-environment database lock, so concurrent requests cannot pass the cap. Administrators are not exempt. Runners also claim resolve legs last.
+Any person or token with `run` can create runs, and every new run queues a resolve leg in the queue all runners share. To stop one loop from filling that queue, the orchestrator refuses a new run (also a restore or a re-run) with `429` when the person already has `YUMDRAKE_OPEN_RUNS_PER_USER` runs (20), or the environment `YUMDRAKE_OPEN_RUNS_PER_ENVIRONMENT` runs (100), in the states resolving, planned, waiting for approval or queued. The count and the insert happen under a per-person and a per-environment database lock, so concurrent requests cannot pass the cap. Administrators are not exempt. Runners claim resolve legs after every other kind of leg, except that a resolve leg that has waited more than 30 seconds competes in queue order again, so steady deploy load cannot keep anyone from planning a run.
 
 ## Credential separation
 
