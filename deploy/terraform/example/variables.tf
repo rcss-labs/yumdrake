@@ -344,7 +344,7 @@ variable "cache_engine_version" {
 }
 
 variable "cache_parameter_group_name" {
-  description = "Parameter group matching cache_engine_version (for example default.valkey9)."
+  description = "Parameter group matching cache_engine_version (for example default.valkey9). Prefer one that sets maxmemory-policy to noeviction: every key Yumdrake stores expires, so the default volatile-lru would evict sessions and sign-in lockout counters under memory pressure instead of refusing new writes."
   type        = string
   default     = "default.valkey9"
 }

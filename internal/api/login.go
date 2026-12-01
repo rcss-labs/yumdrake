@@ -81,8 +81,13 @@ return {n, redis.call('PTTL', KEYS[1])}
 // reserveAttempt counts the attempt and reports whether it may go on. When it
 // may not, wait is how long the lock lasts.
 func (s *server) reserveAttempt(ctx context.Context, key string, limit int) (allowed bool, wait time.Duration, err error) {
+	return s.reserveAttemptFor(ctx, key, limit, s.LockoutWindow)
+}
+
+// reserveAttemptFor is reserveAttempt with a window of its own.
+func (s *server) reserveAttemptFor(ctx context.Context, key string, limit int, window time.Duration) (allowed bool, wait time.Duration, err error) {
 	reply, err := reserveScript.Exec(ctx, s.Valkey, []string{key},
-		[]string{strconv.FormatInt(s.LockoutWindow.Milliseconds(), 10), strconv.Itoa(limit)}).AsIntSlice()
+		[]string{strconv.FormatInt(window.Milliseconds(), 10), strconv.Itoa(limit)}).AsIntSlice()
 	if err != nil {
 		return false, 0, fmt.Errorf("reserve sign-in attempt: %w", err)
 	}

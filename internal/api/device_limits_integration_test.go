@@ -1,0 +1,83 @@
+//go:build integration
+
+package api
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"testing"
+)
+
+func (h *harness) deviceKeys() []string {
+	h.t.Helper()
+	var all []string
+	for _, kind := range []string{"device:*", "device-user:*", "device-poll:*"} {
+		keys, err := h.valkey.Do(context.Background(), h.valkey.B().Keys().Pattern(h.deps.KeyPrefix+kind).Build()).AsStrSlice()
+		if err != nil {
+			h.t.Fatalf("list device keys: %v", err)
+		}
+		all = append(all, keys...)
+	}
+	return all
+}
+
+func (h *harness) startDeviceFrom(remote string) *http.Response {
+	h.t.Helper()
+	return h.requestFrom(sent{method: "POST", path: "/api/v1/cli/login"}, remote, nil).Result()
+}
+
+// Starting a device sign-in needs no credentials, so one source may start only
+// a few: each start writes keys to Valkey that live for ten minutes.
+func TestDeviceLoginStartsAreLimitedPerSource(t *testing.T) {
+	h := newDeviceHarness(t)
+	for i := range maxDeviceStartsPerSource {
+		if got := h.startDeviceFrom("192.0.2.10:4000").StatusCode; got != http.StatusOK {
+			t.Fatalf("start %d = %d, want 200", i+1, got)
+		}
+	}
+	rec := h.requestFrom(sent{method: "POST", path: "/api/v1/cli/login"}, "192.0.2.10:4001", nil)
+	h.expect(rec, http.StatusTooManyRequests, "too_many_requests")
+	if rec.Header().Get("Retry-After") == "" {
+		t.Errorf("the 429 has no Retry-After")
+	}
+	if got := h.startDeviceFrom("192.0.2.11:4000").StatusCode; got != http.StatusOK {
+		t.Errorf("a different source = %d, want 200", got)
+	}
+	// Its own counter: password sign-in is not locked out by the starts.
+	login := h.send(sent{method: "POST", path: "/api/v1/auth/login", origin: publicURL,
+		body: map[string]any{"email": "nobody@example.com", "password": "wrong-password"}})
+	h.expect(login, http.StatusUnauthorized, "")
+}
+
+// Many sources together may not hold more than the cap of pending sign-ins.
+func TestDeviceLoginPendingCapAcrossSources(t *testing.T) {
+	h := newDeviceHarness(t)
+	h.rebuild(func(d *Deps) { d.MaxPendingDeviceLogins = 3 })
+	remotes := []string{"192.0.2.20:1", "192.0.2.21:1", "192.0.2.22:1", "192.0.2.23:1"}
+	for _, remote := range remotes[:3] {
+		if got := h.startDeviceFrom(remote).StatusCode; got != http.StatusOK {
+			t.Fatalf("start from %s = %d, want 200", remote, got)
+		}
+	}
+	before := len(h.deviceKeys())
+	rec := h.requestFrom(sent{method: "POST", path: "/api/v1/cli/login"}, remotes[3], nil)
+	h.expect(rec, http.StatusServiceUnavailable, "")
+	if rec.Header().Get("Retry-After") == "" {
+		t.Errorf("the refusal has no Retry-After")
+	}
+	if after := len(h.deviceKeys()); after != before {
+		t.Errorf("a refused start left device keys behind: %d before, %d after", before, after)
+	}
+}
+
+// A poll with a code that has no pending record must not create a key.
+func TestPollOfAnUnknownDeviceCodeLeavesNoKey(t *testing.T) {
+	h := newDeviceHarness(t)
+	before := len(h.deviceKeys())
+	h.expect(h.pollDevice(strings.Repeat("A", 43)), http.StatusBadRequest, "expired_token")
+	h.expect(h.pollDevice(strings.Repeat("B", 43)), http.StatusBadRequest, "expired_token")
+	if after := h.deviceKeys(); len(after) != before {
+		t.Errorf("polling unknown codes left keys behind: %v", after)
+	}
+}

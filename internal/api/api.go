@@ -109,6 +109,9 @@ type Deps struct {
 	// DevicePollInterval is how often a CLI may poll a device sign-in (default
 	// 5 seconds). Tests shorten it.
 	DevicePollInterval time.Duration
+	// MaxPendingDeviceLogins caps the device sign-ins pending at once across
+	// all sources (default 5000); a start beyond it is answered 503.
+	MaxPendingDeviceLogins int
 	// MaxConcurrentLogins bounds the password checks running at once (default
 	// 4): each uses 64 MiB, and sign-in is open to anyone. VerifyWait is how
 	// long a request waits for a slot before it is answered 503 (default 1s).
@@ -226,6 +229,9 @@ func New(deps Deps) http.Handler {
 	}
 	if deps.DevicePollInterval <= 0 {
 		deps.DevicePollInterval = defaultDevicePollInterval
+	}
+	if deps.MaxPendingDeviceLogins <= 0 {
+		deps.MaxPendingDeviceLogins = defaultMaxPendingDeviceLogins
 	}
 	if deps.Discovery == nil {
 		deps.Discovery = discovery.New(deps.Pool, deps.Cipher, deps.AWSConfig, deps.AWSOptions).WithLogger(deps.Log)

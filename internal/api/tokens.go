@@ -34,6 +34,12 @@ const (
 
 	// deviceTTL is how long a device sign-in can be completed.
 	deviceTTL = 10 * time.Minute
+	// maxDeviceStartsPerSource starts of a device sign-in from one source
+	// within deviceTTL are answered; later ones get 429 until the window ends.
+	maxDeviceStartsPerSource = 10
+	// defaultMaxPendingDeviceLogins bounds the pending sign-ins of all sources
+	// together, so many sources cannot fill Valkey either.
+	defaultMaxPendingDeviceLogins = 5000
 	// userCodeAlphabet leaves out 0, O, 1, I and L, which are easily mixed up.
 	userCodeAlphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 	userCodeLength   = 8
@@ -484,6 +490,56 @@ func (s *server) pollSeconds() int64 {
 	return int64((s.DevicePollInterval + time.Second - 1) / time.Second)
 }
 
+// takePendingSlotScript records one pending device sign-in in a sorted set
+// scored by its expiry time (Valkey's clock, in milliseconds). Entries past
+// their expiry are dropped first, so the count follows the records' own ten
+// minute expiry with no cleanup of its own, and a crash between this step and
+// the record's write cannot leak a slot for longer than the window. It returns
+// 1 when there was room (ARGV[2] is the cap) and 0 when not.
+var takePendingSlotScript = valkey.NewLuaScript(`
+local t = redis.call('TIME')
+local now = t[1] * 1000 + math.floor(t[2] / 1000)
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now)
+if redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[2]) then return 0 end
+redis.call('ZADD', KEYS[1], now + tonumber(ARGV[1]), ARGV[3])
+redis.call('PEXPIRE', KEYS[1], ARGV[1])
+return 1`)
+
+// allowDeviceStart applies the two limits of an anonymous start: a count per
+// source, then the cap on pending sign-ins of all sources. It answers (429 or
+// 503, or 503 for a Valkey failure) and returns false when the start must not go on.
+func (s *server) allowDeviceStart(w http.ResponseWriter, r *http.Request, hash string) bool {
+	source := sourceKey(clientIP(r, s.TrustedProxies))
+	sourceCounter := s.KeyPrefix + "device-start-ip:" + hashed(source)
+	ctx, cancel := context.WithTimeout(r.Context(), valkeyTimeout)
+	defer cancel()
+	allowed, wait, err := s.reserveAttemptFor(ctx, sourceCounter, maxDeviceStartsPerSource, deviceTTL)
+	if err != nil {
+		s.valkeyFailed(w, "count device sign-in start", err)
+		return false
+	}
+	if !allowed {
+		seconds := int64((wait + time.Second - 1) / time.Second)
+		w.Header().Set("Retry-After", strconv.FormatInt(seconds, 10))
+		writeError(w, http.StatusTooManyRequests, codeTooMany, "too many device sign-ins started from this address; try again later")
+		return false
+	}
+	room, err := takePendingSlotScript.Exec(ctx, s.Valkey, []string{s.KeyPrefix + "device-pending"},
+		[]string{strconv.FormatInt(deviceTTL.Milliseconds(), 10), strconv.Itoa(s.MaxPendingDeviceLogins), hash}).AsInt64()
+	if err != nil {
+		s.valkeyFailed(w, "reserve device sign-in slot", err)
+		return false
+	}
+	if room == 0 {
+		// The source did nothing wrong; do not charge it for a refused start.
+		s.refundAttempt(r, sourceCounter)
+		w.Header().Set("Retry-After", "60")
+		writeError(w, http.StatusServiceUnavailable, codeUnavailable, "too many device sign-ins are pending; try again later")
+		return false
+	}
+	return true
+}
+
 func (s *server) startDeviceLogin(w http.ResponseWriter, r *http.Request) {
 	raw := make([]byte, deviceCodeBytes)
 	if _, err := rand.Read(raw); err != nil {
@@ -492,6 +548,9 @@ func (s *server) startDeviceLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	deviceCode := base64.RawURLEncoding.EncodeToString(raw)
 	hash := deviceHash(deviceCode)
+	if !s.allowDeviceStart(w, r, hash) {
+		return
+	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), valkeyTimeout)
 	defer cancel()
@@ -722,7 +781,18 @@ func (s *server) pollDeviceLogin(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), valkeyTimeout)
 	defer cancel()
 	b := s.Valkey.B()
-	err := s.Valkey.Do(ctx, b.Set().Key(s.devicePollKey(hash)).Value("1").Nx().Px(s.DevicePollInterval).Build()).Error()
+	// A code with no device record gets no poll key: an open route must not be
+	// a way to write keys for codes nobody started.
+	exists, err := s.Valkey.Do(ctx, b.Exists().Key(s.deviceKey(hash)).Build()).AsInt64()
+	if err != nil {
+		s.valkeyFailed(w, "read device sign-in", err)
+		return
+	}
+	if exists == 0 {
+		writeError(w, http.StatusBadRequest, "expired_token", "the device code is unknown or has expired")
+		return
+	}
+	err = s.Valkey.Do(ctx, b.Set().Key(s.devicePollKey(hash)).Value("1").Nx().Px(s.DevicePollInterval).Build()).Error()
 	if isNil(err) {
 		w.Header().Set("Retry-After", strconv.FormatInt(s.pollSeconds(), 10))
 		writeError(w, http.StatusTooManyRequests, codeTooMany, "polling too fast; wait for the interval")

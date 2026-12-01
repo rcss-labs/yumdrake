@@ -57,12 +57,21 @@ services:
     # arguments inside the container. The rules are the ones in
     # internal/cache/acl.go (a test keeps them equal); set -f stops the shell
     # from expanding the * in them.
+    #
+    # maxmemory keeps Valkey under the container's 256m limit (room is left for
+    # the append-only file rewrite and buffers), so a flood of keys cannot get
+    # it OOM-killed and replayed from the append-only file. noeviction makes
+    # writes fail once it is full: every key here has an expiry, so an evicting
+    # policy would drop sessions and sign-in lockout counters (logging people
+    # out and lifting lockouts) to make room. Pending device sign-ins are
+    # capped by the application, far below this.
     command:
       - sh
       - -c
       - |
         set -f
         exec valkey-server --appendonly yes \
+          --maxmemory 192mb --maxmemory-policy noeviction \
           --user default off \
           --user orchestrator on ">$$ORCHESTRATOR_PASSWORD" $$ORCHESTRATOR_RULES \
           --user runner on ">$$RUNNER_PASSWORD" $$RUNNER_RULES
