@@ -263,11 +263,14 @@ func (e *Engine) recordIDChange(ctx context.Context, tx store.DBTX, job store.Jo
 // is written by people who may not hold those permissions. When the file names
 // another folder the job stays and the folder is kept as the pending move; it is
 // moved only when accept says the person pressing Sync may manage jobs in both
-// folders. The one exception is a job without any folder (a source registered
-// before folders were pinned and never read), which takes the file's folder.
+// folders. A job without any folder (registered while its file named no usable
+// folder, or a row from before folders were pinned) is treated the same way,
+// with "any folder" as the starting point: the sync only records the file's
+// folder as pending, and a person who may manage jobs without a folder limit
+// and in the named folder accepts it.
 // Every folder it creates is audited as folder.create and a move as
 // job.folder_change, in the transaction that stores the good version; the actor
-// is the accepting person, or the system for a job that had no folder.
+// is the accepting person.
 func placeJob(ctx context.Context, tx store.DBTX, job store.JobSource, folder string, accept *MoveAcceptance, at time.Time) (FolderMove, error) {
 	names := strings.Split(folder, "/")
 	folders, err := store.ListFolders(ctx, tx)
@@ -284,9 +287,7 @@ func placeJob(ctx context.Context, tx store.DBTX, job store.JobSource, folder st
 
 	var actor *auth.Principal
 	switch {
-	case job.FolderID == 0:
-		// Nothing is pinned yet: the file places the job, as the system.
-	case namedID == job.FolderID:
+	case job.FolderID != 0 && namedID == job.FolderID:
 		return FolderMove{}, store.SetJobPendingFolder(ctx, tx, job.ID, "")
 	case accept == nil:
 		return FolderMove{Pending: folder}, store.SetJobPendingFolder(ctx, tx, job.ID, folder)
@@ -297,6 +298,9 @@ func placeJob(ctx context.Context, tx store.DBTX, job store.JobSource, folder st
 		}
 		if accept.MayMove == nil || !accept.MayMove(job.FolderID, toID) {
 			reason := fmt.Sprintf("the file names folder %s; the job stays in %s because you may not manage jobs in both folders", folder, fromPath)
+			if job.FolderID == 0 {
+				reason = fmt.Sprintf("the file names folder %s; the job has no folder because you may not manage jobs in every folder and in %s", folder, folder)
+			}
 			return FolderMove{Pending: folder, Reason: reason}, store.SetJobPendingFolder(ctx, tx, job.ID, folder)
 		}
 		actor = &accept.Actor
