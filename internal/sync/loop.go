@@ -44,7 +44,7 @@ func (e *Engine) syncAll(ctx context.Context) error {
 			errs = append(errs, ctx.Err())
 			break
 		}
-		if err := e.syncJob(ctx, job.ID); err != nil {
+		if err := e.syncJob(ctx, job.ID, nil, &FolderMove{}); err != nil {
 			errs = append(errs, fmt.Errorf("sync job source %d (%s %s): %w", job.ID, job.Repo, job.Path, err))
 			if isRateLimited(err) {
 				break // more calls would only extend the limit

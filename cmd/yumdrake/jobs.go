@@ -311,6 +311,10 @@ func jobsShow(args []string, stdout, stderr io.Writer, e env) int {
 	}
 	s.printf("%s  %s\n", detail.JobID, detail.Title)
 	s.printf("Folder: %s\n", orDash(detail.Folder))
+	if detail.PendingFolder != "" {
+		s.printf("The file names folder %s; the job stays in %s until someone who may manage jobs in both folders accepts the move (they press Re-read from GitHub on the job page).\n",
+			detail.PendingFolder, orDash(detail.Folder))
+	}
 	def := detail.Definition
 	if def == nil {
 		s.printf("The definition has not been read successfully yet.\n")

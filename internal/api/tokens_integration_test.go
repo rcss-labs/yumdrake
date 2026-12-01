@@ -436,11 +436,9 @@ func TestDeviceCodeYieldsTokenOnce(t *testing.T) {
 	results := make(chan bool, readers)
 	for range readers {
 		go func() {
-			state, err := readDeviceState(context.Background(), h.valkey, key)
-			var record struct {
-				State string `json:"state"`
-			}
-			results <- err == nil && json.Unmarshal([]byte(state), &record) == nil && record.State == "confirmed"
+			state, err := readDeviceState(context.Background(), h.valkey, key, h.deps.KeyPrefix+"device-pending", "hash")
+			record, ok := (&server{Deps: h.deps}).parseDeviceRecord(key, state)
+			results <- err == nil && ok && record.State == deviceConfirmed
 		}()
 	}
 	sawConfirmed := 0
@@ -803,4 +801,22 @@ func TestOnlyAdministratorsRevokeAdministratorsTokens(t *testing.T) {
 	// An administrator still may.
 	h.expect(h.send(sent{method: "DELETE", path: adminTokensPath + "/" + itoa(adminTok.ID), sessionID: h.newSession(h.admin.ID), origin: publicURL}), http.StatusNoContent, "")
 	h.expect(h.send(sent{method: "GET", path: "/api/v1/me", bearer: adminPlain}), http.StatusUnauthorized, "unauthorized")
+}
+
+// Revoking a token weakens its owner as much as disabling them: a manager may
+// not do it for someone in a group holding a permission the manager lacks.
+func TestRevokeTokenNeedsPowerOverTheOwner(t *testing.T) {
+	h := newHarness(t)
+	manager := h.newUser("tokenpowermanager")
+	h.grant(manager.ID, "manage_access")
+	managerSession := h.newSession(manager.ID)
+	wide := h.newUser("tokenwideowner")
+	h.grant(wide.ID, "manage_jobs") // the manager does not hold manage_jobs
+	widePlain, wideTok := h.newToken(wide.ID)
+
+	rec := h.send(sent{method: "DELETE", path: adminTokensPath + "/" + itoa(wideTok.ID), sessionID: managerSession, origin: publicURL})
+	h.expect(rec, http.StatusForbidden, "forbidden")
+	h.expect(h.send(sent{method: "GET", path: "/api/v1/me", bearer: widePlain}), http.StatusOK, "")
+
+	h.expect(h.send(sent{method: "DELETE", path: adminTokensPath + "/" + itoa(wideTok.ID), sessionID: h.newSession(h.admin.ID), origin: publicURL}), http.StatusNoContent, "")
 }

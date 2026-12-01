@@ -21,6 +21,7 @@ import (
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
 
+	"github.com/rcss-labs/yumdrake/internal/awsx"
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/runner/runnertest"
@@ -57,6 +58,10 @@ type world struct {
 	// cut makes a GetObject whose "<bucket>/<key>" contains the text deliver
 	// only that many bytes and then fail like a body cut short.
 	cut map[string]int
+	// owners maps a bucket to the account that owns it. A request whose expected
+	// bucket owner (the account its client's configuration is bound to) is not
+	// that account is refused with 403, as S3 does. A bucket not listed has no owner check.
+	owners map[string]string
 }
 
 type memObject struct {
@@ -70,7 +75,7 @@ type pendingUpload struct {
 }
 
 func newWorld() *world {
-	return &world{objects: map[string]map[string]memObject{}, fail: map[string]error{}, cut: map[string]int{}, types: map[string]string{}, uploads: map[string]*pendingUpload{}}
+	return &world{objects: map[string]map[string]memObject{}, fail: map[string]error{}, cut: map[string]int{}, types: map[string]string{}, owners: map[string]string{}, uploads: map[string]*pendingUpload{}}
 }
 
 func (w *world) recordType(target string, contentType *string) {
@@ -157,11 +162,34 @@ var errDropped = errors.New("connection reset by peer: secret detail of the drop
 type acct struct {
 	w       *world
 	account string
+	// bound is the expected bucket owner the client's configuration carries.
+	bound string
+}
+
+// ownerRefusal answers 403 when target ("<bucket>/..." or "<bucket> ...") is in a
+// bucket owned by an account other than the one this client is bound to.
+func (a acct) ownerRefusal(target string) error {
+	bucket := target
+	if i := strings.IndexAny(target, "/ "); i >= 0 {
+		bucket = target[:i]
+	}
+	if owner, ok := a.w.owners[bucket]; ok && owner != a.bound {
+		return &smithyAPIError{code: "Forbidden", status: 403}
+	}
+	return nil
+}
+
+// check records the call, then answers as S3 would for it.
+func (a acct) check(op, target string) error {
+	if err := a.w.check(a.account, op, target); err != nil {
+		return err
+	}
+	return a.ownerRefusal(target)
 }
 
 func (a acct) GetObject(_ context.Context, in *s3.GetObjectInput, _ ...func(*s3.Options)) (*s3.GetObjectOutput, error) {
 	target := aws.ToString(in.Bucket) + "/" + aws.ToString(in.Key)
-	if err := a.w.check(a.account, "GetObject", target); err != nil {
+	if err := a.check("GetObject", target); err != nil {
 		return nil, err
 	}
 	data, ok := a.w.get(a.account, target)
@@ -189,7 +217,7 @@ func (cutError) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
 
 func (a acct) PutObject(_ context.Context, in *s3.PutObjectInput, _ ...func(*s3.Options)) (*s3.PutObjectOutput, error) {
 	target := aws.ToString(in.Bucket) + "/" + aws.ToString(in.Key)
-	if err := a.w.check(a.account, "PutObject", target); err != nil {
+	if err := a.check("PutObject", target); err != nil {
 		return nil, err
 	}
 	data, err := io.ReadAll(in.Body)
@@ -203,7 +231,7 @@ func (a acct) PutObject(_ context.Context, in *s3.PutObjectInput, _ ...func(*s3.
 
 func (a acct) HeadObject(_ context.Context, in *s3.HeadObjectInput, _ ...func(*s3.Options)) (*s3.HeadObjectOutput, error) {
 	target := aws.ToString(in.Bucket) + "/" + aws.ToString(in.Key)
-	if err := a.w.check(a.account, "HeadObject", target); err != nil {
+	if err := a.check("HeadObject", target); err != nil {
 		return nil, err
 	}
 	data, ok := a.w.get(a.account, target)
@@ -215,7 +243,7 @@ func (a acct) HeadObject(_ context.Context, in *s3.HeadObjectInput, _ ...func(*s
 
 func (a acct) ListObjectsV2(_ context.Context, in *s3.ListObjectsV2Input, _ ...func(*s3.Options)) (*s3.ListObjectsV2Output, error) {
 	bucket, prefix := aws.ToString(in.Bucket), aws.ToString(in.Prefix)
-	if err := a.w.check(a.account, "ListObjectsV2", bucket+"/"+prefix); err != nil {
+	if err := a.check("ListObjectsV2", bucket+"/"+prefix); err != nil {
 		return nil, err
 	}
 	out := &s3.ListObjectsV2Output{}
@@ -230,7 +258,7 @@ func (a acct) ListObjectsV2(_ context.Context, in *s3.ListObjectsV2Input, _ ...f
 
 func (a acct) DeleteObjects(_ context.Context, in *s3.DeleteObjectsInput, _ ...func(*s3.Options)) (*s3.DeleteObjectsOutput, error) {
 	bucket := aws.ToString(in.Bucket)
-	if err := a.w.check(a.account, "DeleteObjects", fmt.Sprintf("%s (%d keys)", bucket, len(in.Delete.Objects))); err != nil {
+	if err := a.check("DeleteObjects", fmt.Sprintf("%s (%d keys)", bucket, len(in.Delete.Objects))); err != nil {
 		return nil, err
 	}
 	a.w.mu.Lock()
@@ -243,7 +271,7 @@ func (a acct) DeleteObjects(_ context.Context, in *s3.DeleteObjectsInput, _ ...f
 
 func (a acct) CreateMultipartUpload(_ context.Context, in *s3.CreateMultipartUploadInput, _ ...func(*s3.Options)) (*s3.CreateMultipartUploadOutput, error) {
 	target := aws.ToString(in.Bucket) + "/" + aws.ToString(in.Key)
-	if err := a.w.check(a.account, "CreateMultipartUpload", target); err != nil {
+	if err := a.check("CreateMultipartUpload", target); err != nil {
 		return nil, err
 	}
 	a.w.recordType(target, in.ContentType)
@@ -324,7 +352,7 @@ func newFixture(t *testing.T, plan manifest.StepPlan) *fixture {
 }
 
 func (f *fixture) workspace() *workspace.Workspace {
-	return workspace.New(acct{f.world, runIdentity}, workspaceBkt, "pre/", runNumber, "web", f.limit, workspace.WithPartSize(1024))
+	return workspace.New(acct{f.world, runIdentity, ""}, workspaceBkt, "pre/", runNumber, "web", f.limit, workspace.WithPartSize(1024))
 }
 
 func (f *fixture) run() queue.Outcome {
@@ -362,16 +390,16 @@ func (f *fixture) run() queue.Outcome {
 			if !strings.HasPrefix(session, "yumdrake-runner-run-") {
 				f.t.Errorf("session %q", session)
 			}
-			return aws.Config{AppID: account, Region: region}, nil
+			return awsx.BindBucketOwner(aws.Config{AppID: account, Region: region}, account), nil
 		},
-		S3: func(cfg aws.Config) workspace.S3 { return acct{f.world, cfg.AppID} },
+		S3: func(cfg aws.Config) workspace.S3 { return acct{f.world, cfg.AppID, awsx.BucketOwnerOf(cfg)} },
 		BucketRegion: func(context.Context, string) string {
 			if f.noRegion {
 				return ""
 			}
 			return "eu-west-1"
 		},
-		Workspace: WorkspaceDeps{Client: acct{f.world, runIdentity}, Bucket: workspaceBkt, Prefix: "pre/", Limits: f.limit, PartSize: 1024},
+		Workspace: WorkspaceDeps{Client: acct{f.world, runIdentity, ""}, Bucket: workspaceBkt, Prefix: "pre/", Limits: f.limit, PartSize: 1024},
 	}
 	return New(d).Execute(context.Background(), f.env, task)
 }
@@ -456,7 +484,7 @@ func TestGetOfAPrefixStoresOneFolderEntryAndChecksTheListing(t *testing.T) {
 	f.world.put(srcAccount, "builds/1.2.3/assets/app.js", []byte("js"))
 	f.world.put(srcAccount, "builds/1.2.3/assets/", nil) // a folder marker
 	f.world.put(srcAccount, "builds/1.2.4/other", []byte("zz"))
-	listed, _ := resolve.ListPrefix(context.Background(), acct{f.world, srcAccount}, "builds", "1.2.3/")
+	listed, _ := resolve.ListPrefix(context.Background(), acct{f.world, srcAccount, ""}, "builds", "1.2.3/")
 	f.plan.Source = resolve.PinPrefix(listed)
 	out := f.run()
 	f.want(out, "succeeded")
@@ -481,7 +509,7 @@ func TestGetOfAPrefixThatGainedAnObjectFails(t *testing.T) {
 	plan.From, plan.To = "s3://builds/1.2.3/", "in"
 	f := newFixture(t, plan)
 	f.world.put(srcAccount, "builds/1.2.3/a", []byte("a"))
-	listed, _ := resolve.ListPrefix(context.Background(), acct{f.world, srcAccount}, "builds", "1.2.3/")
+	listed, _ := resolve.ListPrefix(context.Background(), acct{f.world, srcAccount, ""}, "builds", "1.2.3/")
 	f.plan.Source = resolve.PinPrefix(listed)
 	f.world.put(srcAccount, "builds/1.2.3/b", []byte("b")) // appeared after planning
 	out := f.run()
@@ -507,7 +535,7 @@ func TestAKeyThatCannotBeAWorkspaceNameFailsTheGet(t *testing.T) {
 	plan.From, plan.To = "s3://builds/x/", "in"
 	f := newFixture(t, plan)
 	f.world.put(srcAccount, "builds/x/../../escape", []byte("e"))
-	listed, _ := resolve.ListPrefix(context.Background(), acct{f.world, srcAccount}, "builds", "x/")
+	listed, _ := resolve.ListPrefix(context.Background(), acct{f.world, srcAccount, ""}, "builds", "x/")
 	f.plan.Source = resolve.PinPrefix(listed)
 	out := f.run()
 	f.want(out, "failed")
@@ -812,7 +840,7 @@ func TestAStepWithoutAPlanFailsClearly(t *testing.T) {
 }
 
 func (a acct) HeadBucket(_ context.Context, in *s3.HeadBucketInput, _ ...func(*s3.Options)) (*s3.HeadBucketOutput, error) {
-	if err := a.w.check(a.account, "HeadBucket", aws.ToString(in.Bucket)); err != nil {
+	if err := a.check("HeadBucket", aws.ToString(in.Bucket)); err != nil {
 		return nil, err
 	}
 	return &s3.HeadBucketOutput{}, nil

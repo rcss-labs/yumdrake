@@ -127,7 +127,7 @@ func (s *serviceRun) restorePublish(ctx context.Context, site engine.PublishSour
 		return callErr
 	})
 	if err != nil {
-		s.add(&s.dest, reachable, "failed", ErrorDetail("s3:HeadBucket", err))
+		s.add(&s.dest, reachable, "failed", bucketCheckDetail(err, location.Bucket, source.ToAccount))
 		return
 	}
 	live, err := s.listObjects(ctx, api, location)

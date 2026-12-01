@@ -77,6 +77,16 @@ func TestJobsShowDescribesGroupsStepsAndProblems(t *testing.T) {
 	contains(t, "problems", stdout, "jobs/roll.yaml:4: unknown group")
 }
 
+func TestJobsShowSaysWhenTheFileNamesAnotherFolder(t *testing.T) {
+	h, api := apiHarness(t)
+	detail := jobDetailFixture()
+	detail["pending_folder"] = "Sandbox"
+	api.reply("GET /api/v1/jobs/{id}", 200, detail)
+	_, stdout, _ := h.run("jobs", "show", "roll-backends")
+	contains(t, "pending folder", stdout, "Folder: Platform", "The file names folder Sandbox", "stays in Platform",
+		"someone who may manage jobs in both folders accepts the move")
+}
+
 func TestJobsShowJSON(t *testing.T) {
 	h, _ := apiHarness(t)
 	code, stdout, _ := h.run("jobs", "show", "roll-backends", "-o", "json")

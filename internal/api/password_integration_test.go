@@ -294,7 +294,7 @@ func TestChangePasswordValkeyDownChangesNothing(t *testing.T) {
 
 	// Signed in and counting work; ending the other sessions does not.
 	h.rebuild(func(d *Deps) {
-		d.Sessions = session.NewManager(failingSMEMBERS{h.valkey}, time.Now, session.WithKeyPrefix(h.deps.KeyPrefix))
+		d.Sessions = session.NewManager(failingSMEMBERS{h.valkey}, time.Now, session.TestRecordKey(), session.WithKeyPrefix(h.deps.KeyPrefix))
 	})
 	rec := h.changePassword(sid, testPassword, newTestPassword)
 	h.expect(rec, http.StatusServiceUnavailable, "unavailable")
@@ -484,9 +484,23 @@ func TestResetPowerRule(t *testing.T) {
 	h.grant(manager.ID, "manage_access")
 	managerSession := h.newSession(manager.ID)
 
-	t.Run("manage_access caller resets a user within their power", func(t *testing.T) {
+	t.Run("manage_access caller cannot reset any other user", func(t *testing.T) {
 		plain := h.newUser("resetplain")
-		h.expect(h.createReset(managerSession, plain.ID), http.StatusCreated, "")
+		rec := h.createReset(managerSession, plain.ID)
+		h.expect(rec, http.StatusForbidden, "forbidden")
+		if !strings.Contains(rec.Body.String(), errAdminRequired.Error()) {
+			t.Errorf("message = %s", failure(rec))
+		}
+		if h.resetRows(plain.ID) != 0 {
+			t.Error("a refused reset left a row")
+		}
+		if got := h.auditWith("user.password_reset_refused"); len(got) == 0 {
+			t.Error("no refused audit row")
+		}
+	})
+	t.Run("an administrator resets a plain user", func(t *testing.T) {
+		plain := h.newUser("resetplainbyadmin")
+		h.expect(h.createReset(adminSession, plain.ID), http.StatusCreated, "")
 	})
 	t.Run("manage_access caller cannot reset a user in a group with wider grants", func(t *testing.T) {
 		wide := h.newUser("resetwide")
@@ -806,24 +820,38 @@ func (h *harness) resetTokenBy(callerSession string, userID int64) string {
 	return fragment
 }
 
-func TestRedeemRefusedAfterTargetGainsPower(t *testing.T) {
-	h := newHarness(t)
-	manager := h.newUser("redeemmanager")
-	h.grant(manager.ID, "manage_access")
-	user := h.newUser("redeemgainspower")
-	token := h.resetTokenBy(h.newSession(manager.ID), user.ID)
-	before := h.storedHash(user.ID)
-
-	groups, err := store.ListGroups(context.Background(), h.pool)
+// newAdminCreator makes a user in the admin group who can manage access, and
+// returns the user and the admin group's id.
+func (h *harness) newAdminCreator(label string) (store.User, int64) {
+	h.t.Helper()
+	ctx := context.Background()
+	creator := h.newUser(label)
+	groups, err := store.ListGroups(ctx, h.pool)
 	if err != nil {
-		t.Fatal(err)
+		h.t.Fatal(err)
 	}
+	var adminGroup int64
 	for _, g := range groups {
 		if g.Admin {
-			if err := store.SetManualMembership(context.Background(), h.pool, user.ID, g.ID, true); err != nil {
-				t.Fatal(err)
-			}
+			adminGroup = g.ID
 		}
+	}
+	if err := store.SetManualMembership(ctx, h.pool, creator.ID, adminGroup, true); err != nil {
+		h.t.Fatal(err)
+	}
+	h.grant(creator.ID, "manage_access")
+	return creator, adminGroup
+}
+
+// A link is honoured only while its creator is still an administrator.
+func TestRedeemRefusedAfterCreatorLosesAdmin(t *testing.T) {
+	h := newHarness(t)
+	creator, adminGroup := h.newAdminCreator("redeemlostadmin")
+	user := h.newUser("redeemcreatorlostadmin")
+	token := h.resetTokenBy(h.newSession(creator.ID), user.ID)
+	before := h.storedHash(user.ID)
+	if err := store.SetManualMembership(context.Background(), h.pool, creator.ID, adminGroup, false); err != nil {
+		t.Fatal(err)
 	}
 
 	h.expectGenericRedeemRefusal(h.redeem(token, newTestPassword))
@@ -834,8 +862,7 @@ func TestRedeemRefusedAfterTargetGainsPower(t *testing.T) {
 
 func TestRedeemRefusedAfterCreatorDisabled(t *testing.T) {
 	h := newHarness(t)
-	manager := h.newUser("redeemdisabledcreator")
-	h.grant(manager.ID, "manage_access")
+	manager, _ := h.newAdminCreator("redeemdisabledcreator")
 	user := h.newUser("redeemcreatordisabled")
 	token := h.resetTokenBy(h.newSession(manager.ID), user.ID)
 	before := h.storedHash(user.ID)

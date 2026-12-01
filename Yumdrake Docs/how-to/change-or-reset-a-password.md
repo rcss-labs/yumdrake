@@ -28,11 +28,11 @@ Some rules:
 - The link works once, and for 24 hours. A newer link for the same user replaces the older one.
 - The link carries its secret after the `#`, so it is not sent to the server when the page opens. Yumdrake stores only a hash of it.
 - Using the link ends every session of that user. CLI tokens are kept.
-- The link is checked again when it is used. It stops working if the person who made it is disabled or can no longer reset that user, for example because the user has since joined an administrator group. The person then sees the same "invalid, used or expired" message, and you make a new link. A link made from the command line is not checked this way.
+- The link is checked again when it is used. It stops working if the person who made it is disabled or is no longer a global admin. The person then sees the same "invalid, used or expired" message, and you make a new link. A link made from the command line is not checked this way.
 - If the user changes their own password first, a pending link stops working.
 - You cannot make a link for your own account. Use the profile form for that.
 - You cannot make a link for an SSO user or a service account, or for a disabled user. Enable the user first.
-- A non-admin cannot reset an administrator, or a user in a group wider than their own. The same rule applies as for disabling a user.
+- Only a global admin can create a reset link for another user. A holder of `manage_access` who is not an admin cannot: a link lets its holder sign in as that user, which would give them a second identity.
 
 ## Break-glass from the command line
 

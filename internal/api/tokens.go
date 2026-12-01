@@ -34,6 +34,12 @@ const (
 
 	// deviceTTL is how long a device sign-in can be completed.
 	deviceTTL = 10 * time.Minute
+	// maxDeviceStartsPerSource starts of a device sign-in from one source
+	// within deviceTTL are answered; later ones get 429 until the window ends.
+	maxDeviceStartsPerSource = 10
+	// defaultMaxPendingDeviceLogins bounds the pending sign-ins of all sources
+	// together, so many sources cannot fill Valkey either.
+	defaultMaxPendingDeviceLogins = 5000
 	// userCodeAlphabet leaves out 0, O, 1, I and L, which are easily mixed up.
 	userCodeAlphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 	userCodeLength   = 8
@@ -301,7 +307,8 @@ func (s *server) listAllTokens(w http.ResponseWriter, r *http.Request) {
 // revokeAnyToken revokes one token of any user (browser session only). An
 // unknown or already revoked token is a 404. As with changing an
 // administrator's account, only an administrator may revoke the token of
-// someone in an admin group: the refusal rolls the revoke back and is not audited.
+// someone in an admin group, and a manager may revoke only the token of a user
+// whose groups are within their own power: the refusal rolls the revoke back and is not audited.
 func (s *server) revokeAnyToken(w http.ResponseWriter, r *http.Request) {
 	principal, _ := PrincipalFrom(r.Context())
 	if principal.Via != viaSession {
@@ -322,6 +329,16 @@ func (s *server) revokeAnyToken(w http.ResponseWriter, r *http.Request) {
 			if err := refuseAdminPowerInUserChange(ctx, tx, ownerID, true, nil, nil); err != nil {
 				return audit.Event{}, err
 			}
+			// Revoking weakens the owner as much as disabling them: same power rule.
+			memberOf, err := store.GroupsOfUser(ctx, tx, ownerID)
+			if err != nil {
+				return audit.Event{}, err
+			}
+			for _, g := range memberOf {
+				if err := checkGroupWithinPower(ctx, tx, principal, g.ID); err != nil {
+					return audit.Event{}, err
+				}
+			}
 		}
 		return audit.Event{Action: "token.revoke", TargetType: "token", TargetID: idString(id),
 			Detail: map[string]any{"owner_id": ownerID, "by_admin": true}}, nil
@@ -340,7 +357,7 @@ func (s *server) revokeAnyToken(w http.ResponseWriter, r *http.Request) {
 // the CLI trades for a token:
 //
 //	device:<sha256(device_code)>       JSON record, pending or confirmed
-//	device-user:<USER CODE>            sha256(device_code), consumed by the first confirmation
+//	device-user:<USER CODE>            sealed sha256(device_code), consumed by the first confirmation
 //	device-poll:<sha256(device_code)>  exists for one poll interval after a poll
 //
 // The value under device:<hash> is JSON (deviceRecord): the state, the user
@@ -358,6 +375,7 @@ func deviceHash(deviceCode string) string {
 
 func (s *server) deviceKey(hash string) string     { return s.KeyPrefix + "device:" + hash }
 func (s *server) deviceUserKey(code string) string { return s.KeyPrefix + "device-user:" + code }
+func (s *server) devicePendingKey() string         { return s.KeyPrefix + "device-pending" }
 func (s *server) devicePollKey(hash string) string { return s.KeyPrefix + "device-poll:" + hash }
 
 const (
@@ -376,20 +394,33 @@ type deviceRecord struct {
 	RequestedFrom string `json:"requested_from"`
 	UserAgent     string `json:"user_agent"`
 	StartedAt     int64  `json:"started_at"`
+	// UserCode ties the record to the code typed at the confirm page, so a
+	// code repointed at another sign-in confirms nothing.
+	UserCode string `json:"user_code"`
 }
 
-// parseDeviceRecord reads a stored value; ok is false for anything that is not
-// a pending or confirmed record.
-func parseDeviceRecord(raw string) (rec deviceRecord, ok bool) {
-	if err := json.Unmarshal([]byte(raw), &rec); err != nil {
+// parseDeviceRecord reads the value stored under key; ok is false for anything
+// that is not a pending or confirmed record this service wrote for that key:
+// a missing or wrong MAC (a hand-written record, or one copied from another
+// device's key) is the same as no record.
+func (s *server) parseDeviceRecord(key, raw string) (rec deviceRecord, ok bool) {
+	doc, ok := s.Sessions.OpenRecord(key, raw)
+	if !ok {
+		return deviceRecord{}, false
+	}
+	if err := json.Unmarshal(doc, &rec); err != nil {
 		return deviceRecord{}, false
 	}
 	return rec, rec.State == devicePending || rec.State == deviceConfirmed
 }
 
-func (rec deviceRecord) encode() (string, error) {
+// encode returns the value to store under key: the record with its MAC.
+func (s *server) encodeDeviceRecord(key string, rec deviceRecord) (string, error) {
 	raw, err := json.Marshal(rec)
-	return string(raw), err
+	if err != nil {
+		return "", err
+	}
+	return s.Sessions.SealRecord(key, raw), nil
 }
 
 // cleanUserAgent drops control characters and keeps at most
@@ -409,8 +440,8 @@ func cleanUserAgent(raw string) string {
 	return b.String()
 }
 
-func (s *server) newPendingDeviceRecord(r *http.Request) deviceRecord {
-	rec := deviceRecord{State: devicePending, UserAgent: cleanUserAgent(r.UserAgent()), StartedAt: s.Now().Unix()}
+func (s *server) newPendingDeviceRecord(r *http.Request, userCode string) deviceRecord {
+	rec := deviceRecord{State: devicePending, UserAgent: cleanUserAgent(r.UserAgent()), StartedAt: s.Now().Unix(), UserCode: userCode}
 	// An address that cannot be read is recorded as empty; the page says "unknown".
 	if addr := clientIP(r, s.TrustedProxies); addr.IsValid() {
 		rec.RequestedFrom = addr.String()
@@ -418,17 +449,55 @@ func (s *server) newPendingDeviceRecord(r *http.Request) deviceRecord {
 	return rec
 }
 
+// sealDeviceUser is the value stored under device-user:<code>: the device hash
+// with a MAC over the key, so a value written or copied by someone without the
+// record key is not accepted.
+func (s *server) sealDeviceUser(userCode, hash string) string {
+	return s.Sessions.SealRecord(s.deviceUserKey(userCode), []byte(hash))
+}
+
+// readDeviceUser returns the device hash a user code points to; found is false
+// for an unknown code or a value that is not sealed for this code. With consume
+// the value is deleted in the same step.
+func (s *server) readDeviceUser(ctx context.Context, userCode string, consume bool) (hash string, found bool, err error) {
+	key := s.deviceUserKey(userCode)
+	cmd := s.Valkey.B().Get().Key(key).Build()
+	if consume {
+		cmd = s.Valkey.B().Getdel().Key(key).Build()
+	}
+	raw, err := s.Valkey.Do(ctx, cmd).ToString()
+	if isNil(err) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	doc, ok := s.Sessions.OpenRecord(key, raw)
+	return string(doc), ok, nil
+}
+
+// readPendingDeviceFor is readPendingDevice for a presented user code: the
+// record must name that same code.
+func (s *server) readPendingDeviceFor(ctx context.Context, hash, userCode string) (rec deviceRecord, found bool, err error) {
+	rec, found, err = s.readPendingDevice(ctx, hash)
+	if err != nil || !found || rec.UserCode != userCode {
+		return deviceRecord{}, false, err
+	}
+	return rec, true, nil
+}
+
 // readPendingDevice returns the record of a sign-in that is still pending;
 // found is false when it is unknown, expired, not pending, or in the old shape.
 func (s *server) readPendingDevice(ctx context.Context, hash string) (rec deviceRecord, found bool, err error) {
-	raw, err := s.Valkey.Do(ctx, s.Valkey.B().Get().Key(s.deviceKey(hash)).Build()).ToString()
+	key := s.deviceKey(hash)
+	raw, err := s.Valkey.Do(ctx, s.Valkey.B().Get().Key(key).Build()).ToString()
 	if isNil(err) {
 		return rec, false, nil
 	}
 	if err != nil {
 		return rec, false, err
 	}
-	rec, ok := parseDeviceRecord(raw)
+	rec, ok := s.parseDeviceRecord(key, raw)
 	return rec, ok && rec.State == devicePending, nil
 }
 
@@ -473,6 +542,56 @@ func (s *server) pollSeconds() int64 {
 	return int64((s.DevicePollInterval + time.Second - 1) / time.Second)
 }
 
+// takePendingSlotScript records one pending device sign-in in a sorted set
+// scored by its expiry time (Valkey's clock, in milliseconds). Entries past
+// their expiry are dropped first, so the count follows the records' own ten
+// minute expiry with no cleanup of its own, and a crash between this step and
+// the record's write cannot leak a slot for longer than the window. It returns
+// 1 when there was room (ARGV[2] is the cap) and 0 when not.
+var takePendingSlotScript = valkey.NewLuaScript(`
+local t = redis.call('TIME')
+local now = t[1] * 1000 + math.floor(t[2] / 1000)
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now)
+if redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[2]) then return 0 end
+redis.call('ZADD', KEYS[1], now + tonumber(ARGV[1]), ARGV[3])
+redis.call('PEXPIRE', KEYS[1], ARGV[1])
+return 1`)
+
+// allowDeviceStart applies the two limits of an anonymous start: a count per
+// source, then the cap on pending sign-ins of all sources. It answers (429 or
+// 503, or 503 for a Valkey failure) and returns false when the start must not go on.
+func (s *server) allowDeviceStart(w http.ResponseWriter, r *http.Request, hash string) bool {
+	source := sourceKey(clientIP(r, s.TrustedProxies))
+	sourceCounter := s.KeyPrefix + "device-start-ip:" + hashed(source)
+	ctx, cancel := context.WithTimeout(r.Context(), valkeyTimeout)
+	defer cancel()
+	allowed, wait, err := s.reserveAttemptFor(ctx, sourceCounter, maxDeviceStartsPerSource, deviceTTL)
+	if err != nil {
+		s.valkeyFailed(w, "count device sign-in start", err)
+		return false
+	}
+	if !allowed {
+		seconds := int64((wait + time.Second - 1) / time.Second)
+		w.Header().Set("Retry-After", strconv.FormatInt(seconds, 10))
+		writeError(w, http.StatusTooManyRequests, codeTooMany, "too many device sign-ins started from this address; try again later")
+		return false
+	}
+	room, err := takePendingSlotScript.Exec(ctx, s.Valkey, []string{s.devicePendingKey()},
+		[]string{strconv.FormatInt(deviceTTL.Milliseconds(), 10), strconv.Itoa(s.MaxPendingDeviceLogins), hash}).AsInt64()
+	if err != nil {
+		s.valkeyFailed(w, "reserve device sign-in slot", err)
+		return false
+	}
+	if room == 0 {
+		// The source did nothing wrong; do not charge it for a refused start.
+		s.refundAttempt(r, sourceCounter)
+		w.Header().Set("Retry-After", "60")
+		writeError(w, http.StatusServiceUnavailable, codeUnavailable, "too many device sign-ins are pending; try again later")
+		return false
+	}
+	return true
+}
+
 func (s *server) startDeviceLogin(w http.ResponseWriter, r *http.Request) {
 	raw := make([]byte, deviceCodeBytes)
 	if _, err := rand.Read(raw); err != nil {
@@ -481,19 +600,13 @@ func (s *server) startDeviceLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	deviceCode := base64.RawURLEncoding.EncodeToString(raw)
 	hash := deviceHash(deviceCode)
+	if !s.allowDeviceStart(w, r, hash) {
+		return
+	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), valkeyTimeout)
 	defer cancel()
 	b := s.Valkey.B()
-	pending, err := s.newPendingDeviceRecord(r).encode()
-	if err != nil {
-		s.internalError(w, r, err)
-		return
-	}
-	if err := s.Valkey.Do(ctx, b.Set().Key(s.deviceKey(hash)).Value(pending).Ex(deviceTTL).Build()).Error(); err != nil {
-		s.valkeyFailed(w, "store device sign-in", err)
-		return
-	}
 	// A user code that is already in use is replaced by a fresh one.
 	for range 8 {
 		userCode, err := newUserCode()
@@ -501,12 +614,21 @@ func (s *server) startDeviceLogin(w http.ResponseWriter, r *http.Request) {
 			s.internalError(w, r, err)
 			return
 		}
-		err = s.Valkey.Do(ctx, b.Set().Key(s.deviceUserKey(userCode)).Value(hash).Nx().Ex(deviceTTL).Build()).Error()
+		err = s.Valkey.Do(ctx, b.Set().Key(s.deviceUserKey(userCode)).Value(s.sealDeviceUser(userCode, hash)).Nx().Ex(deviceTTL).Build()).Error()
 		if isNil(err) {
 			continue
 		}
 		if err != nil {
 			s.valkeyFailed(w, "store device user code", err)
+			return
+		}
+		pending, err := s.encodeDeviceRecord(s.deviceKey(hash), s.newPendingDeviceRecord(r, userCode))
+		if err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		if err := s.Valkey.Do(ctx, b.Set().Key(s.deviceKey(hash)).Value(pending).Ex(deviceTTL).Build()).Error(); err != nil {
+			s.valkeyFailed(w, "store device sign-in", err)
 			return
 		}
 		// The link carries no code: the person types the one their own terminal shows.
@@ -547,18 +669,18 @@ func (s *server) confirmDeviceLogin(w http.ResponseWriter, r *http.Request) {
 	b := s.Valkey.B()
 	// GETDEL: the first confirmation consumes the user code, so it cannot be
 	// confirmed again (by someone else) afterwards.
-	hash, err := s.Valkey.Do(ctx, b.Getdel().Key(s.deviceUserKey(userCode)).Build()).ToString()
-	if isNil(err) {
-		notFound(w, "device code")
-		return
-	}
+	hash, found, err := s.readDeviceUser(ctx, userCode, true)
 	if err != nil {
 		s.valkeyFailed(w, "read device user code", err)
 		return
 	}
+	if !found {
+		notFound(w, "device code")
+		return
+	}
 	// Only a pending sign-in in the current shape can be confirmed; the user
 	// code was consumed above, so nobody else races this write.
-	meta, found, err := s.readPendingDevice(ctx, hash)
+	meta, found, err := s.readPendingDeviceFor(ctx, hash, userCode)
 	if err != nil {
 		s.valkeyFailed(w, "read device sign-in", err)
 		return
@@ -569,7 +691,7 @@ func (s *server) confirmDeviceLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	confirmed := meta
 	confirmed.State, confirmed.UserID = deviceConfirmed, principal.UserID
-	value, err := confirmed.encode()
+	value, err := s.encodeDeviceRecord(s.deviceKey(hash), confirmed)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -589,6 +711,7 @@ func (s *server) confirmDeviceLogin(w http.ResponseWriter, r *http.Request) {
 		Detail: map[string]any{"requested_from": meta.RequestedFrom, "user_agent": meta.UserAgent}}); err != nil {
 		// Do not leave an approval nobody can see in the log.
 		_ = s.Valkey.Do(ctx, b.Del().Key(s.deviceKey(hash)).Build()).Error()
+		_ = s.Valkey.Do(ctx, b.Zrem().Key(s.devicePendingKey()).Member(hash).Build()).Error()
 		s.internalError(w, r, err)
 		return
 	}
@@ -615,16 +738,16 @@ func (s *server) lookupDeviceRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), valkeyTimeout)
 	defer cancel()
-	hash, err := s.Valkey.Do(ctx, s.Valkey.B().Get().Key(s.deviceUserKey(userCode)).Build()).ToString()
-	if isNil(err) {
-		notFound(w, "device code")
-		return
-	}
+	hash, found, err := s.readDeviceUser(ctx, userCode, false)
 	if err != nil {
 		s.valkeyFailed(w, "read device user code", err)
 		return
 	}
-	meta, found, err := s.readPendingDevice(ctx, hash)
+	if !found {
+		notFound(w, "device code")
+		return
+	}
+	meta, found, err := s.readPendingDeviceFor(ctx, hash, userCode)
 	if err != nil {
 		s.valkeyFailed(w, "read device sign-in", err)
 		return
@@ -678,18 +801,27 @@ func (s *server) allowConfirmAttempt(w http.ResponseWriter, r *http.Request) boo
 // pollScript returns the device state and, when it is confirmed, deletes it in
 // the same step: of any number of simultaneous polls exactly one sees
 // the confirmed record. (GET then DEL would let two of them both see it.) A
-// value that is not JSON is returned as it is and left to expire.
+// value that is not a sealed JSON record is returned as it is and left to
+// expire. The script only looks at the state to decide on deleting; the MAC is
+// checked by the caller (session.Manager.OpenRecord), and a forged "confirmed"
+// record being deleted here costs nothing.
 var pollScript = valkey.NewLuaScript(`
 local v = redis.call('GET', KEYS[1])
 if not v then return false end
-local ok, d = pcall(cjson.decode, v)
-if ok and type(d) == 'table' and d.state == 'confirmed' then redis.call('DEL', KEYS[1]) end
+local body = string.match(v, '^[^.]*%.[^.]*%.(.*)$') or v
+local ok, d = pcall(cjson.decode, body)
+if ok and type(d) == 'table' and d.state == 'confirmed' then
+  redis.call('DEL', KEYS[1])
+  redis.call('ZREM', KEYS[2], ARGV[1])
+end
 return v`)
 
 // readDeviceState returns the state under key, deleting it atomically when it
 // is confirmed.
-func readDeviceState(ctx context.Context, client valkey.Client, key string) (string, error) {
-	return pollScript.Exec(ctx, client, []string{key}, nil).ToString()
+// The pending-slot entry for hash (pendingKey) goes with it, so a collected
+// sign-in stops counting against the cap of pending ones.
+func readDeviceState(ctx context.Context, client valkey.Client, key, pendingKey, hash string) (string, error) {
+	return pollScript.Exec(ctx, client, []string{key, pendingKey}, []string{hash}).ToString()
 }
 
 // pollDeviceLogin answers {"status":"pending"} until the user confirmed, then
@@ -711,7 +843,18 @@ func (s *server) pollDeviceLogin(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), valkeyTimeout)
 	defer cancel()
 	b := s.Valkey.B()
-	err := s.Valkey.Do(ctx, b.Set().Key(s.devicePollKey(hash)).Value("1").Nx().Px(s.DevicePollInterval).Build()).Error()
+	// A code with no device record gets no poll key: an open route must not be
+	// a way to write keys for codes nobody started.
+	exists, err := s.Valkey.Do(ctx, b.Exists().Key(s.deviceKey(hash)).Build()).AsInt64()
+	if err != nil {
+		s.valkeyFailed(w, "read device sign-in", err)
+		return
+	}
+	if exists == 0 {
+		writeError(w, http.StatusBadRequest, "expired_token", "the device code is unknown or has expired")
+		return
+	}
+	err = s.Valkey.Do(ctx, b.Set().Key(s.devicePollKey(hash)).Value("1").Nx().Px(s.DevicePollInterval).Build()).Error()
 	if isNil(err) {
 		w.Header().Set("Retry-After", strconv.FormatInt(s.pollSeconds(), 10))
 		writeError(w, http.StatusTooManyRequests, codeTooMany, "polling too fast; wait for the interval")
@@ -721,7 +864,7 @@ func (s *server) pollDeviceLogin(w http.ResponseWriter, r *http.Request) {
 		s.valkeyFailed(w, "rate-limit device poll", err)
 		return
 	}
-	state, err := readDeviceState(ctx, s.Valkey, s.deviceKey(hash))
+	state, err := readDeviceState(ctx, s.Valkey, s.deviceKey(hash), s.devicePendingKey(), hash)
 	if isNil(err) {
 		writeError(w, http.StatusBadRequest, "expired_token", "the device code is unknown or has expired")
 		return
@@ -730,9 +873,10 @@ func (s *server) pollDeviceLogin(w http.ResponseWriter, r *http.Request) {
 		s.valkeyFailed(w, "read device sign-in", err)
 		return
 	}
-	record, ok := parseDeviceRecord(state)
+	record, ok := s.parseDeviceRecord(s.deviceKey(hash), state)
 	if !ok {
-		// The old shape, from before the upgrade: unknown.
+		// The old shape, or one with no valid MAC (not written by this
+		// service for this key): unknown.
 		writeError(w, http.StatusBadRequest, "expired_token", "the device code is unknown or has expired")
 		return
 	}

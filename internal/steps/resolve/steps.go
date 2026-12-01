@@ -6,13 +6,16 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/http"
 	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/aws/aws-sdk-go-v2/service/cloudfront"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/smithy-go"
 
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/spec"
@@ -298,6 +301,22 @@ func ListPrefix(ctx context.Context, api S3Lister, bucket, prefix string) ([]man
 	return objects, nil
 }
 
+// bucketCheckDetail describes a failed HeadBucket of the bucket the step names
+// for account. Every request of a connected account's client carries that
+// account as the expected bucket owner, so a 403 means the bucket is owned by
+// another account or that account's role cannot reach it: either way it is a
+// definite refusal, never a state to retry or to treat as unknown.
+func bucketCheckDetail(err error, bucket, account string) string {
+	var api smithy.APIError
+	var response *awshttp.ResponseError
+	denied := (errors.As(err, &api) && (api.ErrorCode() == "Forbidden" || api.ErrorCode() == "AccessDenied")) ||
+		(errors.As(err, &response) && response.HTTPStatusCode() == http.StatusForbidden)
+	if !denied {
+		return ErrorDetail("s3:HeadBucket", err)
+	}
+	return fmt.Sprintf("bucket %s is not owned by account %s, or cannot be reached with that account's role (%s)", bucket, account, ErrorDetail("s3:HeadBucket", err))
+}
+
 func (s *serviceRun) planDestination(ctx context.Context, step spec.Step, plan *manifest.StepPlan) {
 	name := checkDestinationReachable + " " + step.Name
 	location, _ := spec.ParseS3Location(step.To)
@@ -313,7 +332,7 @@ func (s *serviceRun) planDestination(ctx context.Context, step spec.Step, plan *
 	})
 	if err != nil {
 		plan.Unreadable = true
-		s.add(&s.dest, name, "failed", ErrorDetail("s3:HeadBucket", err))
+		s.add(&s.dest, name, "failed", bucketCheckDetail(err, location.Bucket, plan.ToAccount))
 		return
 	}
 	s.add(&s.dest, name, "passed", fmt.Sprintf("bucket %s answers to account %s", location.Bucket, plan.ToAccount))
@@ -339,7 +358,7 @@ func (s *serviceRun) planPublish(ctx context.Context, step spec.Step, plan *mani
 	})
 	if err != nil {
 		plan.Unreadable = true
-		s.add(&s.dest, name, "failed", ErrorDetail("s3:HeadBucket", err))
+		s.add(&s.dest, name, "failed", bucketCheckDetail(err, location.Bucket, plan.ToAccount))
 		return
 	}
 	live, err := s.listObjects(ctx, api, location)

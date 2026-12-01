@@ -47,6 +47,10 @@ type View struct {
 // legs finish.
 type Limits struct{ PerEnvironment, PerAccount int }
 
+// RunQuotas cap the runs that have been asked for but have not started
+// executing steps (see store.OpenRunStates). Zero means the default.
+type RunQuotas struct{ PerUser, PerEnvironment int }
+
 // Decision is what Advance should apply to a run in one transaction.
 type Decision struct {
 	QueueLegs, SkipLegs, CancelLegs []int64

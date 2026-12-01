@@ -170,14 +170,36 @@ type foreignChangeProblem struct {
 	environments  []string
 }
 
+// foreignCheck holds what validateForeignChange needs about the job and the
+// inventory, worked out once per validation instead of once per leg.
+type foreignCheck struct {
+	job      Job
+	inv      Inventory
+	accounts map[string]bool // the accounts of accounts.yaml
+	mayRun   map[string]bool // per account, memoised: has an environment the job's labels allow
+}
+
+func newForeignCheck(job Job, inv Inventory, accounts map[string]bool) *foreignCheck {
+	return &foreignCheck{job: job, inv: inv, accounts: accounts, mayRun: map[string]bool{}}
+}
+
+func (c *foreignCheck) jobMayRunIn(account string) bool {
+	allowed, known := c.mayRun[account]
+	if !known {
+		allowed = len(EnvironmentsOfAccount(c.job, c.inv, account)) > 0
+		c.mayRun[account] = allowed
+	}
+	return allowed
+}
+
 // validateForeignChange records that the step, run in the environment, changes
 // the account, when it is a foreign account the job may not run in.
-func validateForeignChange(found map[string]*foreignChangeProblem, job Job, inv Inventory, step Step, expanded Step, environment Environment) {
+func validateForeignChange(found map[string]*foreignChangeProblem, check *foreignCheck, step Step, expanded Step, environment Environment) {
 	for _, account := range expanded.ChangedAccounts() {
-		if account == environment.AWSAccount || !inv.accountIDs()[account] {
+		if account == environment.AWSAccount || !check.accounts[account] {
 			continue // own account; an unknown account is reported on its own
 		}
-		if len(EnvironmentsOfAccount(job, inv, account)) > 0 {
+		if check.jobMayRunIn(account) {
 			continue
 		}
 		key := step.Name + "\x00" + account

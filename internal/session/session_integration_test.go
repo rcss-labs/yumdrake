@@ -74,7 +74,7 @@ func randomUserID(t *testing.T) int64 {
 func newManager(t *testing.T) (*Manager, *fakeClock) {
 	t.Helper()
 	clock := newClock()
-	return NewManager(openClient(t, valkeyAddr(t)), clock.Now), clock
+	return NewManager(openClient(t, valkeyAddr(t)), clock.Now, TestRecordKey()), clock
 }
 
 func TestCreateGetDelete(t *testing.T) {
@@ -126,7 +126,7 @@ func TestCreateGetDelete(t *testing.T) {
 func TestGetMalformedIDIsNoSessionWithoutValkey(t *testing.T) {
 	// A client for a closed port: any Valkey call would give ErrUnavailable
 	// (or hang until the deadline), so ErrNoSession proves none was made.
-	m := NewManager(openClient(t, "127.0.0.1:1"), time.Now)
+	m := NewManager(openClient(t, "127.0.0.1:1"), time.Now, TestRecordKey())
 	ids := map[string]string{
 		"empty":                   "",
 		"too short":               "short",
@@ -336,7 +336,7 @@ func TestUserSetHasExpiry(t *testing.T) {
 
 func TestValkeyDownIsErrUnavailable(t *testing.T) {
 	t.Run("never reachable", func(t *testing.T) {
-		m := NewManager(openClient(t, "127.0.0.1:1"), time.Now)
+		m := NewManager(openClient(t, "127.0.0.1:1"), time.Now, TestRecordKey())
 		assertAllUnavailable(t, m, validLookingID())
 	})
 
@@ -344,7 +344,7 @@ func TestValkeyDownIsErrUnavailable(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		proxy := startProxy(t, valkeyAddr(t))
-		m := NewManager(openClient(t, proxy.addr), time.Now)
+		m := NewManager(openClient(t, proxy.addr), time.Now, TestRecordKey())
 		s, err := m.Create(ctx, randomUserID(t))
 		if err != nil {
 			t.Fatalf("Create through proxy: %v", err)
@@ -453,8 +453,8 @@ func TestKeyPrefixKeepsSharedValkeyUsersApart(t *testing.T) {
 	ctx := context.Background()
 	client := openClient(t, valkeyAddr(t))
 	suffix := randomUserID(t)
-	mine := NewManager(client, time.Now, WithKeyPrefix(fmt.Sprintf("test-%d-a:", suffix)))
-	other := NewManager(client, time.Now, WithKeyPrefix(fmt.Sprintf("test-%d-b:", suffix)))
+	mine := NewManager(client, time.Now, TestRecordKey(), WithKeyPrefix(fmt.Sprintf("test-%d-a:", suffix)))
+	other := NewManager(client, time.Now, TestRecordKey(), WithKeyPrefix(fmt.Sprintf("test-%d-b:", suffix)))
 
 	const sameUserID = 1
 	keep, err := mine.Create(ctx, sameUserID)
@@ -482,7 +482,7 @@ func prefixedManager(t *testing.T) (*Manager, *fakeClock, string) {
 	t.Helper()
 	clock := newClock()
 	prefix := fmt.Sprintf("test-%d-sess:", randomUserID(t))
-	return NewManager(openClient(t, valkeyAddr(t)), clock.Now, WithKeyPrefix(prefix)), clock, prefix
+	return NewManager(openClient(t, valkeyAddr(t)), clock.Now, TestRecordKey(), WithKeyPrefix(prefix)), clock, prefix
 }
 
 func TestSessionKeysNeverContainTheCookieValue(t *testing.T) {

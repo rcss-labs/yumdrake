@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -788,5 +789,29 @@ func TestLogRouteAnswers200WithAGapWhenTheArchiveObjectIsGone(t *testing.T) {
 	if gap["leg_id"] != float64(legs[0].ID) || gap["from_seq"] != float64(1) || gap["to_seq"] != float64(4) ||
 		gap["note"] != "older log lines for this step are no longer available" {
 		t.Errorf("gap = %v", gap)
+	}
+}
+
+func TestCreateRunPastTheOpenRunCapIs429(t *testing.T) {
+	f := newRunFixture(t)
+	path := fmt.Sprintf("/api/v1/jobs/%d/runs", f.jobID)
+	body := selectionBody(devEnvironment, false, "s1")
+	token := f.userWith("looper", store.Grant{Action: "run"})
+	other := f.userWith("other", store.Grant{Action: "run"})
+
+	for i := 0; i < 20; i++ { // the default cap per person
+		if code, got := f.post(token, path, body); code != http.StatusCreated {
+			t.Fatalf("run %d = %d %v, want 201", i+1, code, got)
+		}
+	}
+	code, got := f.post(token, path, body)
+	if code != http.StatusTooManyRequests || errorCode(t, got) != "too_many_requests" {
+		t.Fatalf("run 21 = %d %v, want 429 too_many_requests", code, got)
+	}
+	if message, _ := got["error"].(map[string]any)["message"].(string); !strings.Contains(message, "20 runs") || !strings.Contains(message, "cancel") {
+		t.Errorf("message %q does not say how many runs are open and how to free a slot", message)
+	}
+	if code, _ := f.post(other, path, body); code != http.StatusCreated {
+		t.Errorf("another person's run = %d, want 201", code)
 	}
 }

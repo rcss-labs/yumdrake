@@ -275,21 +275,24 @@ func (s *server) putInventorySource(w http.ResponseWriter, r *http.Request) {
 }
 
 type jobSummary struct {
-	ID           int64      `json:"id"`
-	JobID        string     `json:"job_id"`
-	Title        string     `json:"title"`
-	FolderID     int64      `json:"folder_id"`
-	Folder       string     `json:"folder"`
-	Repo         string     `json:"repo"`
-	Branch       string     `json:"branch"`
-	Path         string     `json:"path"`
-	Runnable     bool       `json:"runnable"`
-	Commit       string     `json:"commit"`
-	SyncedAt     *time.Time `json:"synced_at"`
-	CheckedAt    *time.Time `json:"checked_at"`
-	ProblemCount int        `json:"problem_count"`
-	SyncError    string     `json:"sync_error"`
-	SyncErrorAt  *time.Time `json:"sync_error_at"`
+	ID       int64  `json:"id"`
+	JobID    string `json:"job_id"`
+	Title    string `json:"title"`
+	FolderID int64  `json:"folder_id"`
+	Folder   string `json:"folder"`
+	// PendingFolder is the folder the job's file names when it differs from the
+	// folder the job is pinned in ("" when nothing is pending); see syncJob.
+	PendingFolder string     `json:"pending_folder"`
+	Repo          string     `json:"repo"`
+	Branch        string     `json:"branch"`
+	Path          string     `json:"path"`
+	Runnable      bool       `json:"runnable"`
+	Commit        string     `json:"commit"`
+	SyncedAt      *time.Time `json:"synced_at"`
+	CheckedAt     *time.Time `json:"checked_at"`
+	ProblemCount  int        `json:"problem_count"`
+	SyncError     string     `json:"sync_error"`
+	SyncErrorAt   *time.Time `json:"sync_error_at"`
 	// Services counts the distinct services the last good definition deploys
 	// across its groups, and ApprovalLabels lists the environment labels that
 	// need approval. Both are empty (0 and []) until the first good read.
@@ -361,7 +364,7 @@ func summarize(job store.JobSource, folderNames map[int64]string) (jobSummary, s
 	}
 	return jobSummary{
 		Services: services, ApprovalLabels: approvalLabels, Labels: labels,
-		ID: job.ID, JobID: job.JobID, Title: job.Title, FolderID: job.FolderID, Folder: folderNames[job.FolderID],
+		ID: job.ID, JobID: job.JobID, Title: job.Title, FolderID: job.FolderID, Folder: folderNames[job.FolderID], PendingFolder: job.PendingFolder,
 		Repo: job.Repo, Branch: job.Branch, Path: job.Path, Runnable: job.Runnable, Commit: job.LastGoodCommit,
 		SyncedAt: job.SyncedAt, CheckedAt: job.CheckedAt, ProblemCount: len(problems),
 		SyncError: job.SyncError, SyncErrorAt: job.SyncErrorAt,
@@ -486,8 +489,9 @@ func (s *server) getJob(w http.ResponseWriter, r *http.Request) {
 	s.respondDetail(w, r, job.ID, http.StatusOK)
 }
 
-// registerJob tracks a job file. Its folder is not part of the request: the
-// first good sync reads it from the file's `folder:` and creates it if needed.
+// registerJob tracks a job file. Its folder is not part of the request: it is
+// read from the file's `folder:` (created if needed) and pinned, so a later
+// change of that line does not move the job (see syncJob).
 func (s *server) registerJob(w http.ResponseWriter, r *http.Request) {
 	var req sourceRequest
 	if !decodeBody(w, r, &req) {
@@ -525,7 +529,7 @@ func (s *server) registerJob(w http.ResponseWriter, r *http.Request) {
 	}
 	// The job's own id is read from the file first: a job without one would
 	// have no address, so nothing is stored for a file that has none.
-	jobID, fileProblems, err := s.Engine.ReadJobID(r.Context(), req.Repo, req.Branch, req.Path)
+	jobID, fileFolder, fileProblems, err := s.Engine.ReadJobID(r.Context(), req.Repo, req.Branch, req.Path)
 	switch {
 	case errors.Is(err, yumsync.ErrSource) && r.Context().Err() == nil:
 		writeError(w, http.StatusServiceUnavailable, codeUnavailable, "GitHub could not be reached to read the job file; try again")
@@ -553,10 +557,49 @@ func (s *server) registerJob(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
+	// The folder the file names becomes the job's pinned folder, so registering
+	// takes manage_jobs on that folder (or, for one that does not exist yet, on
+	// the deepest existing folder above it; at the top level that is an
+	// unscoped grant). A file that names no usable folder (it has other
+	// problems) is registered without one; its first good read places it.
+	var folderPath []string
+	if fileFolder != "" {
+		folderPath = strings.Split(fileFolder, "/")
+		folders, err := store.ListFolders(r.Context(), s.Pool)
+		if err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		named, nearest := store.LocateFolderPath(folders, folderPath)
+		if principal, _ := PrincipalFrom(r.Context()); !mayManageJobsIn(principal, max(named, nearest)) {
+			writeError(w, http.StatusForbidden, codeForbidden,
+				fmt.Sprintf("you may not manage jobs in folder %s, which the file names", fileFolder))
+			return
+		}
+	}
 	var created store.JobSource
 	err = s.auditedWrite(r, func(ctx context.Context, tx pgx.Tx) (audit.Event, error) {
+		var folderID int64
+		if folderPath != nil {
+			var madeFolders []store.Folder
+			var err error
+			folderID, madeFolders, err = store.EnsureFolderPath(ctx, tx, folderPath)
+			if err != nil {
+				return audit.Event{}, err
+			}
+			for _, f := range madeFolders {
+				detail := map[string]any{"name": f.Name, "path": strings.Join(f.Path, "/")}
+				if f.ParentID != 0 {
+					detail["parent_id"] = f.ParentID
+				}
+				if err := s.recordAudit(ctx, tx, r, audit.Event{Action: "folder.create", TargetType: "folder",
+					TargetID: strconv.FormatInt(f.ID, 10), Detail: detail}); err != nil {
+					return audit.Event{}, err
+				}
+			}
+		}
 		var err error
-		created, err = store.CreateJobSource(ctx, tx, store.JobSource{Repo: req.Repo, Branch: req.Branch, Path: req.Path, JobID: jobID})
+		created, err = store.CreateJobSource(ctx, tx, store.JobSource{FolderID: folderID, Repo: req.Repo, Branch: req.Branch, Path: req.Path, JobID: jobID})
 		return audit.Event{Action: "job.register", TargetType: "job_source", TargetID: strconv.FormatInt(created.ID, 10),
 			Detail: map[string]any{"repo": req.Repo, "branch": req.Branch, "path": req.Path,
 				"branch_protected": protection}}, err
@@ -584,9 +627,26 @@ func (s *server) registerJob(w http.ResponseWriter, r *http.Request) {
 	s.respondDetail(w, r, created.ID, http.StatusCreated)
 }
 
+// folderMoveView tells a person who pressed Sync what happened to the folder
+// the job's file names: the job moved there, or it stays and why.
+type folderMoveView struct {
+	Status string `json:"status"` // "moved" or "pending"
+	Folder string `json:"folder"` // the folder the file names
+	Reason string `json:"reason,omitempty"`
+}
+
+// syncJob reads the job's file now. It is also how a folder move is accepted:
+// when the file names another folder than the one the job is pinned in, the job
+// moves only if the caller may manage jobs in both folders; otherwise the sync
+// does everything else and the response says the move is still pending.
 func (s *server) syncJob(w http.ResponseWriter, r *http.Request) {
 	job, ok := s.jobFromPath(w, r)
 	if !ok {
+		return
+	}
+	principal, _ := PrincipalFrom(r.Context())
+	if !mayManageJobsIn(principal, job.FolderID) {
+		writeError(w, http.StatusForbidden, codeForbidden, "you do not have permission to do this")
 		return
 	}
 	id := job.ID
@@ -594,8 +654,28 @@ func (s *server) syncJob(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	if s.syncFailed(w, r, s.Engine.SyncJob(r.Context(), id)) {
+	outcome, err := s.Engine.SyncJobAcceptingMove(r.Context(), id, yumsync.MoveAcceptance{Actor: principal, MayMove: mayMoveJob(principal)})
+	if s.syncFailed(w, r, err) {
 		return
 	}
-	s.respondDetail(w, r, id, http.StatusOK)
+	detail, err := s.detail(r.Context(), id)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		notFound(w, "job")
+		return
+	case err != nil:
+		s.internalError(w, r, err)
+		return
+	}
+	body := struct {
+		jobDetail
+		FolderMove *folderMoveView `json:"folder_move,omitempty"`
+	}{jobDetail: detail}
+	switch {
+	case outcome.Moved:
+		body.FolderMove = &folderMoveView{Status: "moved", Folder: detail.Folder}
+	case outcome.Pending != "":
+		body.FolderMove = &folderMoveView{Status: "pending", Folder: outcome.Pending, Reason: outcome.Reason}
+	}
+	writeJSON(w, http.StatusOK, body)
 }

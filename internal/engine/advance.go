@@ -26,7 +26,24 @@ var (
 	ErrNotRunnable = errors.New("job is not runnable")
 	// ErrWrongState means the run (or leg) is not in a state that allows the action.
 	ErrWrongState = errors.New("run is not in a state that allows this")
+	// ErrTooManyRuns means creating the run would exceed a cap on open runs.
+	ErrTooManyRuns = errors.New("too many open runs")
 )
+
+// TooManyRunsError says which cap a refused run hit and how many runs are open.
+type TooManyRunsError struct {
+	Environment string // empty when the person's own cap was hit
+	Open, Limit int
+}
+
+func (e *TooManyRunsError) Error() string {
+	if e.Environment != "" {
+		return fmt.Sprintf("too many open runs: %d runs in %s are still resolving, planned, waiting for approval or queued (the limit is %d); wait for them to start or finish, or cancel some", e.Open, e.Environment, e.Limit)
+	}
+	return fmt.Sprintf("too many open runs: you have %d runs that are still resolving, planned, waiting for approval or queued (the limit is %d); start, finish or cancel some first", e.Open, e.Limit)
+}
+
+func (e *TooManyRunsError) Is(target error) bool { return target == ErrTooManyRuns }
 
 // NotRequesterError is ErrForbidden for starting a planned run somebody else planned.
 type NotRequesterError struct{ RunID int64 }
@@ -50,6 +67,9 @@ const (
 
 	defaultLimitPerEnvironment = 10
 	defaultLimitPerAccount     = 20
+
+	defaultOpenRunsPerUser        = 20
+	defaultOpenRunsPerEnvironment = 100
 )
 
 // Publisher announces that something changed, so sleepers need not wait for
@@ -61,6 +81,7 @@ type Publisher interface {
 // Deps is what an Engine needs.
 type Deps struct {
 	DB     store.DBTX // a pool; every action opens its own transaction
+	Quotas RunQuotas  // caps on open runs; zero fields mean 20 per person and 100 per environment
 	Limits Limits     // zero value means the defaults, 10 per environment and 20 per account
 	Now    func() time.Time
 	Log    *slog.Logger
@@ -82,6 +103,7 @@ type Deps struct {
 type Engine struct {
 	db     store.DBTX
 	limits Limits
+	quotas RunQuotas
 	now    func() time.Time
 	log    *slog.Logger
 	pub    Publisher
@@ -97,9 +119,15 @@ type Engine struct {
 
 // New builds an Engine, filling defaults for the clock, logger and limits.
 func New(deps Deps) *Engine {
-	e := &Engine{db: deps.DB, limits: deps.Limits, now: deps.Now, log: deps.Log, pub: deps.Publisher, aws: deps.AWS, publicURL: deps.PublicURL, onRunFinal: deps.OnRunFinal}
+	e := &Engine{db: deps.DB, limits: deps.Limits, now: deps.Now, log: deps.Log, quotas: deps.Quotas, pub: deps.Publisher, aws: deps.AWS, publicURL: deps.PublicURL, onRunFinal: deps.OnRunFinal}
 	if e.limits == (Limits{}) {
 		e.limits = Limits{PerEnvironment: defaultLimitPerEnvironment, PerAccount: defaultLimitPerAccount}
+	}
+	if e.quotas.PerUser == 0 {
+		e.quotas.PerUser = defaultOpenRunsPerUser
+	}
+	if e.quotas.PerEnvironment == 0 {
+		e.quotas.PerEnvironment = defaultOpenRunsPerEnvironment
 	}
 	if e.now == nil {
 		e.now = time.Now

@@ -66,7 +66,7 @@ func TestHardeningSettingsInvalid(t *testing.T) {
 	}{
 		{"migrate url scheme", map[string]string{"YUMDRAKE_MIGRATE_DATABASE_URL": "mysql://x@h/db"}, "YUMDRAKE_MIGRATE_DATABASE_URL"},
 		{"migrate password placeholder", map[string]string{"YUMDRAKE_MIGRATE_DATABASE_PASSWORD": "<password>"}, "YUMDRAKE_MIGRATE_DATABASE_PASSWORD"},
-		{"valkey user without password", map[string]string{"YUMDRAKE_VALKEY_USERNAME": "yumdrake"}, "YUMDRAKE_VALKEY_USERNAME"},
+		{"valkey user without password", map[string]string{"YUMDRAKE_VALKEY_USERNAME": "yumdrake", "YUMDRAKE_VALKEY_PASSWORD": ""}, "YUMDRAKE_VALKEY_USERNAME"},
 		{"proxy garbage", map[string]string{"YUMDRAKE_TRUSTED_PROXIES": "10.0.0.1,not-an-ip"}, "YUMDRAKE_TRUSTED_PROXIES"},
 		{"proxy bad prefix", map[string]string{"YUMDRAKE_TRUSTED_PROXIES": "10.0.0.0/33"}, "YUMDRAKE_TRUSTED_PROXIES"},
 		{"streams zero", map[string]string{"YUMDRAKE_MAX_EVENT_STREAMS": "0"}, "YUMDRAKE_MAX_EVENT_STREAMS"},

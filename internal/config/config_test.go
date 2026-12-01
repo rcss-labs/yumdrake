@@ -49,6 +49,8 @@ func requiredEnv() map[string]string {
 	return map[string]string{
 		"YUMDRAKE_DATABASE_URL": validDatabaseURL,
 		"YUMDRAKE_VALKEY_ADDR":  validValkeyAddr,
+		// Required outside dev; TestValkeyAuthDefaults and the dev tests drop it.
+		"YUMDRAKE_VALKEY_PASSWORD": "valkey-test-password", //nolint:gosec // test value
 
 		"YUMDRAKE_LOCAL_SECRET_KEY":        validSecretKey,
 		"YUMDRAKE_LOCAL_SHARED_SECRET_KEY": validSharedKey,
@@ -190,6 +192,7 @@ func TestLoadOrchestratorOverrides(t *testing.T) {
 	env := map[string]string{
 		"YUMDRAKE_DATABASE_URL":     "postgresql://user@db.example:5433/other?sslmode=require",
 		"YUMDRAKE_VALKEY_ADDR":      "cache.example:6380",
+		"YUMDRAKE_VALKEY_PASSWORD":  "valkey-test-password", //nolint:gosec // test value
 		"YUMDRAKE_LOCAL_SECRET_KEY": validSecretKey,
 
 		"YUMDRAKE_LOCAL_SHARED_SECRET_KEY": validSharedKey,
@@ -771,6 +774,26 @@ func TestOrchestratorEngineSettings(t *testing.T) {
 	}
 }
 
+func TestOrchestratorOpenRunCaps(t *testing.T) {
+	cfg, err := LoadOrchestrator(envFrom(requiredEnv()))
+	if err != nil || cfg.OpenRunsPerUser != 20 || cfg.OpenRunsPerEnvironment != 100 {
+		t.Fatalf("defaults = %d, %d, %v; want 20, 100", cfg.OpenRunsPerUser, cfg.OpenRunsPerEnvironment, err)
+	}
+	env := requiredEnv()
+	env["YUMDRAKE_OPEN_RUNS_PER_USER"] = "5"
+	env["YUMDRAKE_OPEN_RUNS_PER_ENVIRONMENT"] = "7"
+	if cfg, err = LoadOrchestrator(envFrom(env)); err != nil || cfg.OpenRunsPerUser != 5 || cfg.OpenRunsPerEnvironment != 7 {
+		t.Fatalf("overrides = %d, %d, %v", cfg.OpenRunsPerUser, cfg.OpenRunsPerEnvironment, err)
+	}
+	for _, variable := range []string{"YUMDRAKE_OPEN_RUNS_PER_USER", "YUMDRAKE_OPEN_RUNS_PER_ENVIRONMENT"} {
+		env := requiredEnv()
+		env[variable] = "0"
+		if _, err := LoadOrchestrator(envFrom(env)); err == nil || !strings.Contains(err.Error(), variable) {
+			t.Errorf("%s=0: error = %v, want one naming the variable", variable, err)
+		}
+	}
+}
+
 func TestOrchestratorRunnerGoneAfter(t *testing.T) {
 	cfg, err := LoadOrchestrator(envFrom(requiredEnv()))
 	if err != nil || cfg.RunnerGoneAfter != 2*time.Minute {
@@ -884,5 +907,30 @@ func TestOrchestratorLogArchiveRetention(t *testing.T) {
 		if _, err := LoadOrchestrator(envFrom(env)); err == nil || !strings.Contains(err.Error(), "YUMDRAKE_LOG_ARCHIVE_RETENTION") {
 			t.Errorf("%q: error = %v, want one naming the variable", bad, err)
 		}
+	}
+}
+
+// The one-off database commands (migrate, create-admin, reset-password) never
+// connect to Valkey, so they load in prod without its password; the server and
+// the runner still refuse to.
+func TestOneOffCommandsNeedNoValkeyPassword(t *testing.T) {
+	env := requiredEnv()
+	delete(env, "YUMDRAKE_VALKEY_PASSWORD")
+	delete(env, "YUMDRAKE_VALKEY_ADDR")
+
+	if _, err := LoadOrchestratorWithoutValkey(envFrom(env)); err != nil {
+		t.Fatalf("LoadOrchestratorWithoutValkey() = %v, want it to load without Valkey settings", err)
+	}
+	if _, err := LoadOrchestrator(envFrom(env)); err == nil || !strings.Contains(err.Error(), "YUMDRAKE_VALKEY_PASSWORD") {
+		t.Errorf("LoadOrchestrator() = %v, want it to refuse a missing Valkey password", err)
+	}
+	if _, err := LoadRunner(runnerEnvFrom(env)); err == nil || !strings.Contains(err.Error(), "YUMDRAKE_VALKEY_PASSWORD") {
+		t.Errorf("LoadRunner() = %v, want it to refuse a missing Valkey password", err)
+	}
+
+	// A Valkey setting that is given is still checked.
+	env["YUMDRAKE_VALKEY_ADDR"] = "not a host"
+	if _, err := LoadOrchestratorWithoutValkey(envFrom(env)); err == nil {
+		t.Error("LoadOrchestratorWithoutValkey() accepted an invalid YUMDRAKE_VALKEY_ADDR")
 	}
 }

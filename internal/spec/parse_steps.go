@@ -27,7 +27,9 @@ func (p *parser) step(n *yaml.Node) Step {
 	if node := fields["timeout"]; node != nil && step.Use == "run-code" && step.Timeout > maxRunCodeTimeout {
 		p.add(node.Line, "timeout %s is more than 6h on a run-code step: the task's presigned links are signed with the runner's role session, which lasts a few hours at most, and a link cannot live longer than 7 days", step.Timeout)
 	}
-	for _, item := range p.optionalSequence(fields["needs"], "needs") {
+	needItems := p.optionalSequence(fields["needs"], "needs")
+	p.limitEntries(fields["needs"], len(needItems), "needs", maxNeedsPerStep)
+	for _, item := range needItems {
 		step.Needs = append(step.Needs, p.need(item))
 	}
 
@@ -96,7 +98,7 @@ func (p *parser) workspacePath(n *yaml.Node, context string) string {
 // that must resolve to them (checked once the placeholders are filled in).
 func (p *parser) accountField(n *yaml.Node, context string) string {
 	if n.Kind == yaml.ScalarNode && n.ShortTag() != "!!str" {
-		p.add(n.Line, "%s %s must be written as a quoted string such as \"111111111111\"", context, n.Value)
+		p.add(n.Line, "%s %s must be written as a quoted string such as \"111111111111\"", context, excerpt(n.Value))
 		return ""
 	}
 	value := p.template(n, context)
@@ -188,7 +190,7 @@ func (p *parser) s3ActionStep(n *yaml.Node, fields map[string]*yaml.Node, step *
 
 func (p *parser) runCodeStep(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {
 	if node := p.require(fields, n, "image"); node != nil {
-		step.Image = p.text(node, "image")
+		step.Image = p.singleLine(node, "image")
 		if step.Image != "" {
 			if problem := ImageProblem(step.Image); problem != "" {
 				p.add(node.Line, "%s", problem)
@@ -205,7 +207,9 @@ func (p *parser) runCodeStep(n *yaml.Node, fields map[string]*yaml.Node, step *S
 		step.Path = p.workspacePath(node, "path")
 	}
 	if node := fields["keep"]; node != nil {
-		for _, item := range p.sequence(node, "keep") {
+		keepItems := p.sequence(node, "keep")
+		p.limitEntries(node, len(keepItems), "keep", maxListEntries)
+		for _, item := range keepItems {
 			step.Keep = append(step.Keep, p.workspacePath(item, "keep item"))
 		}
 	}

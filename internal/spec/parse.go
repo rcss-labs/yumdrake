@@ -116,6 +116,7 @@ func ParseService(file string, data []byte) (service Service, problems Problems)
 	}
 	service.Versions = p.versions(fields["versions"])
 	envs := p.fields(p.require(fields, root, "environments"), "environments")
+	p.limitEntries(fields["environments"], len(envs), "environments", maxEnvironmentsPerSvc)
 	for _, key := range p.orderedKeys(fields["environments"]) {
 		p.name(key, "environment name")
 		service.Environments[key.Value] = p.serviceEnv(envs[key.Value])
@@ -141,7 +142,7 @@ func ParseJob(file string, data []byte) (job Job, problems Problems) {
 	if job.ID != "" && namePattern.MatchString(job.ID) && !hasLetter(job.ID) {
 		p.add(jobNode.Line, "job %q is invalid: %s", job.ID, jobIDNeedsLetter)
 	}
-	job.Title = p.text(p.require(fields, root, "title"), "title")
+	job.Title = p.singleLine(p.require(fields, root, "title"), "title")
 	if fields != nil {
 		if node, ok := fields["folder"]; ok {
 			job.Folder = p.folderPath(node)
@@ -164,14 +165,16 @@ func ParseJob(file string, data []byte) (job Job, problems Problems) {
 	}
 	if node := fields["notify"]; node != nil {
 		notify := p.fields(node, "notify", notifyFields...)
-		channel := p.text(p.require(notify, node, "slack"), "notify.slack")
+		channel := p.singleLine(p.require(notify, node, "slack"), "notify.slack")
 		if channel != "" && !strings.HasPrefix(channel, "#") {
 			p.add(notify["slack"].Line, "notify.slack %q must start with #", channel)
 		}
 		job.SlackChannel = channel
 	}
 
-	for _, item := range p.sequence(p.require(fields, root, "steps"), "steps") {
+	stepItems := p.sequence(p.require(fields, root, "steps"), "steps")
+	p.limitEntries(fields["steps"], len(stepItems), "steps", maxStepsPerJob)
+	for _, item := range stepItems {
 		job.Steps = append(job.Steps, p.step(item))
 	}
 	return job, p.problems.Sorted()
@@ -184,7 +187,7 @@ type parser struct {
 }
 
 func (p *parser) add(line int, format string, args ...any) {
-	p.problems = append(p.problems, Problem{File: p.file, Line: line, Message: fmt.Sprintf(format, args...)})
+	p.problems = append(p.problems, Problem{File: p.file, Line: line, Message: boundMessage(fmt.Sprintf(format, args...))})
 }
 
 // recoverPanic turns an unexpected panic into a problem so hostile input can
@@ -275,7 +278,7 @@ func (p *parser) checkTree(n *yaml.Node, depth int) bool {
 		return false
 	}
 	if n.Kind == yaml.AliasNode {
-		p.add(n.Line, "YAML alias *%s is not allowed", n.Value)
+		p.add(n.Line, "YAML alias *%s is not allowed", cutRunes(n.Value, maxExcerptRunes))
 		return false
 	}
 	for _, child := range n.Content {
@@ -307,7 +310,7 @@ func describe(n *yaml.Node) string {
 		if n.ShortTag() == "!!null" {
 			return "nothing"
 		}
-		return fmt.Sprintf("the value %q", n.Value)
+		return "a text value" // never the value: it may be a secret in a file that is not a Yumdrake file
 	}
 	return "an unsupported value"
 }
@@ -391,6 +394,24 @@ func (p *parser) sequence(n *yaml.Node, context string) []*yaml.Node {
 	return n.Content
 }
 
+// limitEntries reports a list or mapping with more than max entries, at the
+// line of its node (nil is a field that is not there).
+func (p *parser) limitEntries(n *yaml.Node, count int, context string, max int) {
+	if n != nil && count > max {
+		p.add(n.Line, "%s has %d entries, at most %d are allowed", context, count, max)
+	}
+}
+
+// singleLine is text for a field that is one line of display text: control
+// characters (an ESC would reach the terminal of whoever lists the job) are refused.
+func (p *parser) singleLine(n *yaml.Node, context string) string {
+	value := p.text(n, context)
+	if strings.IndexFunc(value, unicode.IsControl) >= 0 {
+		p.add(n.Line, "%s must not contain control characters", context)
+	}
+	return value
+}
+
 // text reads a scalar as a string; nil or null yields "" (already reported
 // as missing when required).
 func (p *parser) text(n *yaml.Node, context string) string {
@@ -410,7 +431,7 @@ func (p *parser) text(n *yaml.Node, context string) string {
 // configName is a config item's name. It becomes part of the key of the stored
 // copy, so it must be one path segment.
 func (p *parser) configName(n *yaml.Node, context string) string {
-	value := p.text(n, context)
+	value := p.singleLine(n, context)
 	if strings.Contains(value, "/") {
 		p.add(n.Line, "%s %q must not contain \"/\"", context, value)
 	}
@@ -484,7 +505,9 @@ func (p *parser) label(n *yaml.Node) string {
 
 func (p *parser) labels(n *yaml.Node, context string) []string {
 	var labels []string
-	for _, item := range p.sequence(n, context) {
+	items := p.sequence(n, context)
+	p.limitEntries(n, len(items), context, maxListEntries)
+	for _, item := range items {
 		labels = append(labels, p.label(item))
 	}
 	return labels
@@ -575,7 +598,7 @@ func (p *parser) account(n *yaml.Node) (string, []Environment) {
 	var id string
 	if node := p.require(fields, n, "aws_account"); node != nil {
 		if node.Kind == yaml.ScalarNode && node.ShortTag() != "!!str" {
-			p.add(node.Line, "aws_account %s must be written as a quoted string such as \"111111111111\"", node.Value)
+			p.add(node.Line, "aws_account %s must be written as a quoted string such as \"111111111111\"", excerpt(node.Value))
 		} else {
 			id = p.matching(node, "aws_account", awsAccountPattern, "exactly 12 digits")
 		}
@@ -615,7 +638,7 @@ func (p *parser) versions(n *yaml.Node) VersionRule {
 	if node := fields["pattern"]; node != nil {
 		if pattern := p.text(node, "versions.pattern"); pattern != "" {
 			if _, err := regexp.Compile(pattern); err != nil {
-				p.add(node.Line, "versions.pattern %q is not a valid regular expression: %v", pattern, err)
+				p.add(node.Line, "versions.pattern %q is not a valid regular expression: %s", pattern, regexpProblem(err))
 			}
 			rule.Pattern = pattern
 		}
@@ -700,7 +723,7 @@ func (p *parser) versionsFrom(n *yaml.Node) string {
 // quotedAccount reads a 12-digit AWS account id written as a quoted string.
 func (p *parser) quotedAccount(n *yaml.Node, context string) string {
 	if n.Kind == yaml.ScalarNode && n.ShortTag() != "!!str" {
-		p.add(n.Line, "%s %s must be written as a quoted string such as \"111111111111\"", context, n.Value)
+		p.add(n.Line, "%s %s must be written as a quoted string such as \"111111111111\"", context, excerpt(n.Value))
 		return ""
 	}
 	return p.matching(n, context, awsAccountPattern, "exactly 12 digits")
@@ -718,7 +741,9 @@ func (p *parser) serviceEnv(n *yaml.Node) ServiceEnv {
 			"a full URI such as <account>.dkr.ecr.<region>.amazonaws.com/<repository>")
 	}
 	env.Vars = p.vars(fields["vars"])
-	for _, item := range p.optionalSequence(fields["env_files"], "env_files") {
+	envFiles := p.optionalSequence(fields["env_files"], "env_files")
+	p.limitEntries(fields["env_files"], len(envFiles), "env_files", maxListEntries)
+	for _, item := range envFiles {
 		itemFields := p.fields(item, "env file", envFileFields...)
 		file := EnvFile{Line: item.Line}
 		file.Name = p.configName(p.require(itemFields, item, "name"), "env file name")
@@ -726,7 +751,9 @@ func (p *parser) serviceEnv(n *yaml.Node) ServiceEnv {
 		file.Destination = p.s3Location(p.require(itemFields, item, "destination_env_path"), "destination_env_path")
 		env.EnvFiles = append(env.EnvFiles, file)
 	}
-	for _, item := range p.optionalSequence(fields["tomls"], "tomls") {
+	tomls := p.optionalSequence(fields["tomls"], "tomls")
+	p.limitEntries(fields["tomls"], len(tomls), "tomls", maxListEntries)
+	for _, item := range tomls {
 		itemFields := p.fields(item, "toml", tomlFields...)
 		toml := Toml{Line: item.Line}
 		toml.Name = p.configName(p.require(itemFields, item, "name"), "toml name")
@@ -828,6 +855,7 @@ func (p *parser) groups(n *yaml.Node) []Group {
 		p.add(n.Line, "groups must not be empty")
 	}
 	var groups []Group
+	p.limitEntries(n, len(fields), "groups", maxGroupsPerJob)
 	for _, key := range p.orderedKeys(n) {
 		node := fields[key.Value]
 		if node == nil {
@@ -836,9 +864,11 @@ func (p *parser) groups(n *yaml.Node) []Group {
 		group := Group{ID: p.name(key, "group id"), Line: key.Line}
 		values := p.fields(node, "group "+key.Value, groupFields...)
 		if labelNode := values["label"]; labelNode != nil {
-			group.Label = p.text(labelNode, "group label")
+			group.Label = p.singleLine(labelNode, "group label")
 		}
-		for _, service := range p.sequence(p.require(values, node, "services"), "group services") {
+		serviceItems := p.sequence(p.require(values, node, "services"), "group services")
+		p.limitEntries(values["services"], len(serviceItems), "group services", maxServicesPerGroup)
+		for _, service := range serviceItems {
 			group.Services = append(group.Services, p.name(service, "service name"))
 		}
 		groups = append(groups, group)

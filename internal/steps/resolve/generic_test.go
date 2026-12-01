@@ -21,6 +21,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 	"github.com/aws/smithy-go"
 
+	"github.com/rcss-labs/yumdrake/internal/awsx"
 	"github.com/rcss-labs/yumdrake/internal/engine"
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/queue"
@@ -44,6 +45,10 @@ type s3World struct {
 	calls   []string                        // "<account> <op> <bucket>/<key>"
 	// unreachable lists "<account> <bucket>" pairs HeadBucket refuses.
 	unreachable map[string]bool
+	// owners maps a bucket to the account that owns it. A request whose
+	// expected owner (what the credential's configuration is bound to) is not
+	// that account gets 403, as S3 answers; a bucket not listed has no owner check.
+	owners map[string]string
 	// distributions lists "<account> <id>" pairs GetDistribution finds.
 	distributions map[string]bool
 }
@@ -54,7 +59,7 @@ type memObject struct {
 }
 
 func newS3World() *s3World {
-	return &s3World{objects: map[string]map[string]memObject{}, unreachable: map[string]bool{}, distributions: map[string]bool{}}
+	return &s3World{objects: map[string]map[string]memObject{}, unreachable: map[string]bool{}, owners: map[string]string{}, distributions: map[string]bool{}}
 }
 
 func (w *s3World) put(account, bucketKey string, data []byte) {
@@ -91,6 +96,16 @@ func etagOf(data []byte) string {
 type accountS3 struct {
 	w       *s3World
 	account string
+	// bound is the expected bucket owner the client's configuration carries.
+	bound string
+}
+
+// ownerRefusal is S3's answer when the bucket belongs to another account.
+func (c accountS3) ownerRefusal(bucket string) error {
+	if owner, ok := c.w.owners[bucket]; ok && owner != c.bound {
+		return &smithy.GenericAPIError{Code: "Forbidden", Message: "403 Forbidden"}
+	}
+	return nil
 }
 
 func (c accountS3) GetCallerIdentity(context.Context, *sts.GetCallerIdentityInput, ...func(*sts.Options)) (*sts.GetCallerIdentityOutput, error) {
@@ -106,6 +121,9 @@ func (c accountS3) lookup(bucket, key string) (memObject, bool) {
 
 func (c accountS3) GetObject(_ context.Context, in *s3.GetObjectInput, _ ...func(*s3.Options)) (*s3.GetObjectOutput, error) {
 	c.w.record(c.account, "GetObject", aws.ToString(in.Bucket)+"/"+aws.ToString(in.Key))
+	if err := c.ownerRefusal(aws.ToString(in.Bucket)); err != nil {
+		return nil, err
+	}
 	obj, ok := c.lookup(aws.ToString(in.Bucket), aws.ToString(in.Key))
 	if !ok {
 		return nil, &s3types.NoSuchKey{Message: aws.String("no such key")}
@@ -115,6 +133,9 @@ func (c accountS3) GetObject(_ context.Context, in *s3.GetObjectInput, _ ...func
 
 func (c accountS3) HeadObject(_ context.Context, in *s3.HeadObjectInput, _ ...func(*s3.Options)) (*s3.HeadObjectOutput, error) {
 	c.w.record(c.account, "HeadObject", aws.ToString(in.Bucket)+"/"+aws.ToString(in.Key))
+	if err := c.ownerRefusal(aws.ToString(in.Bucket)); err != nil {
+		return nil, err
+	}
 	obj, ok := c.lookup(aws.ToString(in.Bucket), aws.ToString(in.Key))
 	if !ok {
 		return nil, &s3types.NotFound{Message: aws.String("not found")}
@@ -129,6 +150,9 @@ func (c accountS3) HeadObject(_ context.Context, in *s3.HeadObjectInput, _ ...fu
 func (c accountS3) ListObjectsV2(_ context.Context, in *s3.ListObjectsV2Input, _ ...func(*s3.Options)) (*s3.ListObjectsV2Output, error) {
 	bucket, prefix := aws.ToString(in.Bucket), aws.ToString(in.Prefix)
 	c.w.record(c.account, "ListObjectsV2", bucket+"/"+prefix)
+	if err := c.ownerRefusal(bucket); err != nil {
+		return nil, err
+	}
 	c.w.mu.Lock()
 	defer c.w.mu.Unlock()
 	var keys []string
@@ -149,6 +173,9 @@ func (c accountS3) ListObjectsV2(_ context.Context, in *s3.ListObjectsV2Input, _
 
 func (c accountS3) HeadBucket(_ context.Context, in *s3.HeadBucketInput, _ ...func(*s3.Options)) (*s3.HeadBucketOutput, error) {
 	c.w.record(c.account, "HeadBucket", aws.ToString(in.Bucket))
+	if err := c.ownerRefusal(aws.ToString(in.Bucket)); err != nil {
+		return nil, err
+	}
 	if c.w.unreachable[c.account+" "+aws.ToString(in.Bucket)] {
 		return nil, &smithy.GenericAPIError{Code: "AccessDenied", Message: "denied"}
 	}
@@ -182,12 +209,13 @@ func newFrontendHarness(t *testing.T, steps []spec.Step) (*frontendHarness, queu
 			return aws.Config{}, fmt.Errorf("account %s is not connected", accountID)
 		}
 		h.sessions = append(h.sessions, session)
-		return aws.Config{Region: region, AppID: accountID}, nil
+		// The provider binds every connected account's configuration to the account.
+		return awsx.BindBucketOwner(aws.Config{Region: region, AppID: accountID}, accountID), nil
 	}
 	h.deps.WorkspaceBucket = "yd-workspace"
 	h.deps.BucketRegion = func(context.Context, string) string { return region }
 	h.deps.Clients = func(cfg aws.Config) resolve.Clients {
-		client := accountS3{w: world, account: cfg.AppID}
+		client := accountS3{w: world, account: cfg.AppID, bound: awsx.BucketOwnerOf(cfg)}
 		return resolve.Clients{ECS: h.aws, ECR: h.aws, S3: client, STS: client, Scaling: h.aws, CloudFront: client}
 	}
 	inv := inventory()
@@ -309,6 +337,37 @@ func TestPutChecksTheDestinationWithTheDestinationAccount(t *testing.T) {
 	out, m = h.run(t, task)
 	if c, _ := check(m, "site", "destination reachable save"); out.State != "failed" || c.Status != "failed" || !strings.Contains(c.Detail, "AccessDenied") {
 		t.Errorf("state %q, check %+v", out.State, c)
+	}
+}
+
+// A bucket belongs to one account. A step whose destination account is not the
+// bucket's owner is not a change in the owner's account, so the plan must refuse
+// it with a clear message instead of passing it as a change in another account.
+func TestPutToABucketOfAnotherAccountFailsTheDestinationCheck(t *testing.T) {
+	for _, step := range []spec.Step{
+		{Name: "save", Use: "s3-action", Do: "put", Group: "site", From: "in", To: "s3://{bucket}/backup/", ToAccount: siteAccount},
+		{Name: "save", Use: "s3-action", Do: "put", Group: "site", From: "in", To: "s3://{bucket}/backup/"}, // the environment's account
+		{Name: "save", Use: "s3-publish", Group: "site", From: "dist", To: "s3://{bucket}/live/", ToAccount: siteAccount},
+	} {
+		h, task := newFrontendHarness(t, []spec.Step{step})
+		h.world.owners["site-bucket"] = configAccount // not siteAccount, not the environment's account
+		out, m := h.run(t, task)
+		c, _ := check(m, "site", "destination reachable save")
+		if out.State != "failed" || c.Status != "failed" || !strings.Contains(c.Detail, "is not owned by account") {
+			t.Errorf("%s: state %q, check %+v", step.Use, out.State, c)
+		}
+		if strings.Contains(c.Detail, "answers to account") {
+			t.Errorf("%s: the check claims the bucket answers to the account: %q", step.Use, c.Detail)
+		}
+
+		h.world.owners["site-bucket"] = step.ToAccount
+		if step.ToAccount == "" {
+			h.world.owners["site-bucket"] = account
+		}
+		if out, m = h.run(t, task); out.State != "succeeded" {
+			c, _ = check(m, "site", "destination reachable save")
+			t.Errorf("%s: a bucket owned by the step's account: state %q, check %+v", step.Use, out.State, c)
+		}
 	}
 }
 

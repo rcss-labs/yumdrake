@@ -178,6 +178,51 @@ func TestClaimOrderAndFields(t *testing.T) {
 	}
 }
 
+// A resolve leg changes nothing, so an older one never goes ahead of a step
+// leg of a run that is already executing: a flood of new runs cannot delay
+// legs that are deploying.
+func TestClaimServesStepLegsBeforeResolveLegs(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	base := e.clock.Now()
+	resolve, err := store.InsertLeg(context.Background(), e.pool, store.Leg{
+		RunID: e.runID, Kind: "resolve", State: "queued", QueuedAt: &base,
+	})
+	if err != nil {
+		t.Fatalf("InsertLeg: %v", err)
+	}
+	step := e.addLeg("later-step", base.Add(time.Second))
+	if got := e.claim("r1").Leg.ID; got != step.ID {
+		t.Fatalf("first claim = leg %d, want the step leg %d before the older resolve leg", got, step.ID)
+	}
+	if got := e.claim("r2").Leg.ID; got != resolve.ID {
+		t.Fatalf("second claim = leg %d, want the resolve leg %d", got, resolve.ID)
+	}
+}
+
+// Resolve legs go last only while they are fresh: one that has waited past the
+// bound competes in plain queued_at order, so steady step load cannot keep
+// anyone from planning a run.
+func TestClaimServesAnAgedResolveLegBeforeNewerStepLegs(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	now := e.clock.Now()
+	aged := now.Add(-2 * time.Minute)
+	resolve, err := store.InsertLeg(context.Background(), e.pool, store.Leg{
+		RunID: e.runID, Kind: "resolve", State: "queued", QueuedAt: &aged,
+	})
+	if err != nil {
+		t.Fatalf("InsertLeg: %v", err)
+	}
+	step := e.addLeg("newer-step", now.Add(-time.Minute))
+	if got := e.claim("r1").Leg.ID; got != resolve.ID {
+		t.Fatalf("first claim = leg %d, want the aged resolve leg %d", got, resolve.ID)
+	}
+	if got := e.claim("r2").Leg.ID; got != step.ID {
+		t.Fatalf("second claim = leg %d, want the step leg %d", got, step.ID)
+	}
+}
+
 func TestClaimWithoutStepReturnsNilStep(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)

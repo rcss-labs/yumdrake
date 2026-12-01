@@ -15,6 +15,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 
 	"github.com/rcss-labs/yumdrake/internal/artifacts"
+	"github.com/rcss-labs/yumdrake/internal/awsx"
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/mimetype"
 	"github.com/rcss-labs/yumdrake/internal/queue"
@@ -121,7 +122,7 @@ func newFixture(t *testing.T) *fixture {
 }
 
 func (f *fixture) workspace() *workspace.Workspace {
-	return workspace.New(acct{f.world, runIdentity}, workspaceBkt, "pre/", runNumber, "web", f.limit, workspace.WithPartSize(1024))
+	return workspace.New(acct{f.world, runIdentity, ""}, workspaceBkt, "pre/", runNumber, "web", f.limit, workspace.WithPartSize(1024))
 }
 
 // folder puts the files into the workspace folder "dist".
@@ -206,11 +207,11 @@ func (f *fixture) run() queue.Outcome {
 			if !strings.HasPrefix(session, "yumdrake-runner-run-") {
 				f.t.Errorf("session %q", session)
 			}
-			return aws.Config{AppID: account, Region: region}, nil
+			return awsx.BindBucketOwner(aws.Config{AppID: account, Region: region}, account), nil
 		},
-		S3:           func(cfg aws.Config) workspace.S3 { return acct{f.world, cfg.AppID} },
+		S3:           func(cfg aws.Config) workspace.S3 { return acct{f.world, cfg.AppID, awsx.BucketOwnerOf(cfg)} },
 		BucketRegion: func(context.Context, string) string { return "eu-west-1" },
-		Workspace:    WorkspaceDeps{Client: acct{f.world, runIdentity}, Bucket: workspaceBkt, Prefix: "pre/", Limits: f.limit, PartSize: f.partSize},
+		Workspace:    WorkspaceDeps{Client: acct{f.world, runIdentity, ""}, Bucket: workspaceBkt, Prefix: "pre/", Limits: f.limit, PartSize: f.partSize},
 		Artifacts:    f.store,
 		TempDir:      f.tmp,
 	}

@@ -105,6 +105,10 @@ type Orchestrator struct {
 	NotifyInterval time.Duration
 	// LimitPerEnvironment and LimitPerAccount cap the legs running at once.
 	LimitPerEnvironment, LimitPerAccount int
+	// OpenRunsPerUser (YUMDRAKE_OPEN_RUNS_PER_USER, default 20) and
+	// OpenRunsPerEnvironment (YUMDRAKE_OPEN_RUNS_PER_ENVIRONMENT, default 100)
+	// cap the runs that are resolving, planned, waiting for approval or queued.
+	OpenRunsPerUser, OpenRunsPerEnvironment int
 	// TokenSSOMaxAge is how old the last SSO sign-in of a SAML user may be for
 	// their CLI tokens to keep working (YUMDRAKE_TOKEN_SSO_MAX_AGE, default 168h,
 	// at least 1h).
@@ -266,6 +270,9 @@ var keyPrefixPattern = regexp.MustCompile(`^[A-Za-z0-9_:-]{0,64}$`)
 type loader struct {
 	getenv   func(string) string
 	problems []error
+	// noValkey is set for the one-off commands that never connect to Valkey:
+	// its address and password are checked when given, but not required.
+	noValkey bool
 }
 
 func (l *loader) fail(variable, reason string) {
@@ -296,7 +303,9 @@ func (l *loader) loadCommon(service string) Common {
 
 	c.ValkeyAddr = l.getenv("YUMDRAKE_VALKEY_ADDR")
 	if c.ValkeyAddr == "" {
-		l.fail("YUMDRAKE_VALKEY_ADDR", "is required")
+		if !l.noValkey {
+			l.fail("YUMDRAKE_VALKEY_ADDR", "is required")
+		}
 	} else if reason := validateHostPort(c.ValkeyAddr); reason != "" {
 		l.fail("YUMDRAKE_VALKEY_ADDR", reason)
 	}
@@ -323,6 +332,10 @@ func (l *loader) loadCommon(service string) Common {
 		l.fail("YUMDRAKE_ENV", `must be "dev" or "prod"`)
 	}
 
+	if c.Env != "dev" && c.ValkeyPassword.Reveal() == "" && !l.noValkey {
+		l.fail("YUMDRAKE_VALKEY_PASSWORD", "is required outside dev: Valkey holds sessions and sign-in state, so it must not accept unauthenticated clients")
+	}
+
 	c.LogLevel = l.logLevel("YUMDRAKE_LOG_LEVEL", "info")
 	c.ShutdownTimeout = l.duration("YUMDRAKE_SHUTDOWN_TIMEOUT", "20s")
 	c.StartupTimeout = l.duration("YUMDRAKE_STARTUP_TIMEOUT", "60s")
@@ -342,7 +355,18 @@ func (l *loader) loadCommon(service string) Common {
 
 // LoadOrchestrator reads the orchestrator configuration from getenv.
 func LoadOrchestrator(getenv func(string) string) (Orchestrator, error) {
-	l := &loader{getenv: getenv}
+	return loadOrchestrator(&loader{getenv: getenv})
+}
+
+// LoadOrchestratorWithoutValkey is LoadOrchestrator for the one-off commands
+// that only use the database (migrate, create-admin, reset-password): the
+// Valkey address and password are not required, so those tasks need not be
+// given a credential they never use.
+func LoadOrchestratorWithoutValkey(getenv func(string) string) (Orchestrator, error) {
+	return loadOrchestrator(&loader{getenv: getenv, noValkey: true})
+}
+
+func loadOrchestrator(l *loader) (Orchestrator, error) {
 	var cfg Orchestrator
 	cfg.Common = l.loadCommon(serviceOrchestrator)
 	cfg.HTTPAddr = l.hostPort("YUMDRAKE_HTTP_ADDR", ":8080")
@@ -406,6 +430,8 @@ func LoadOrchestrator(getenv func(string) string) (Orchestrator, error) {
 	cfg.NotifyInterval = l.duration("YUMDRAKE_NOTIFY_INTERVAL", "5s")
 	cfg.LimitPerEnvironment = l.positiveInt("YUMDRAKE_LIMIT_PER_ENVIRONMENT", "10")
 	cfg.LimitPerAccount = l.positiveInt("YUMDRAKE_LIMIT_PER_ACCOUNT", "20")
+	cfg.OpenRunsPerUser = l.positiveInt("YUMDRAKE_OPEN_RUNS_PER_USER", "20")
+	cfg.OpenRunsPerEnvironment = l.positiveInt("YUMDRAKE_OPEN_RUNS_PER_ENVIRONMENT", "100")
 	cfg.TokenSSOMaxAge = l.duration("YUMDRAKE_TOKEN_SSO_MAX_AGE", "168h")
 	if cfg.TokenSSOMaxAge > 0 && cfg.TokenSSOMaxAge < minTokenSSOMaxAge {
 		l.fail("YUMDRAKE_TOKEN_SSO_MAX_AGE", "must be at least 1h")

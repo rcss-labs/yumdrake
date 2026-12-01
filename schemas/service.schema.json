@@ -53,6 +53,7 @@
     "environments": {
       "type": "object",
       "minProperties": 1,
+      "maxProperties": 50,
       "additionalProperties": false,
       "description": "One block per environment name.",
       "patternProperties": {
@@ -88,6 +89,7 @@
             "env_files": {
               "type": "array",
               "minItems": 1,
+              "maxItems": 100,
               "description": "Files copied from a repository into the environment's configuration.",
               "items": {
                 "type": "object",
@@ -114,6 +116,7 @@
             "tomls": {
               "type": "array",
               "minItems": 1,
+              "maxItems": 100,
               "description": "TOML files copied from S3 to S3.",
               "items": {
                 "type": "object",

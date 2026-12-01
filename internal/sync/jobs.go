@@ -23,6 +23,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/rcss-labs/yumdrake/internal/audit"
+	"github.com/rcss-labs/yumdrake/internal/auth"
 	"github.com/rcss-labs/yumdrake/internal/github"
 	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/store"
@@ -76,13 +77,53 @@ func NewEngine(pool *pgxpool.Pool, sources SourceFor, log *slog.Logger, now func
 const noInventoryMessage = "no active inventory yet"
 
 // SyncJob brings one job source up to date with the head of its branch. It
-// serialises with every other sync (see withLock).
+// serialises with every other sync (see withLock). It never moves a job to
+// another folder; see SyncJobAcceptingMove.
 func (e *Engine) SyncJob(ctx context.Context, jobSourceID int64) error {
-	return e.withLock(ctx, func(ctx context.Context) error { return e.syncJob(ctx, jobSourceID) })
+	return e.withLock(ctx, func(ctx context.Context) error {
+		return e.syncJob(ctx, jobSourceID, nil, &FolderMove{})
+	})
 }
 
-// syncJob is SyncJob without the lock; the caller must hold it.
-func (e *Engine) syncJob(ctx context.Context, jobSourceID int64) error {
+// MoveAcceptance is a person's request, made through a manual sync, to accept
+// the move of a job to the folder its file names. The move happens only when
+// MayMove says so; Actor is recorded as the author of the move.
+type MoveAcceptance struct {
+	Actor auth.Principal
+	// MayMove reports whether the person may manage jobs in both folders. from
+	// is the folder the job is pinned in; to is the folder its file names, or,
+	// when that does not exist yet, the deepest existing folder above it (0 when
+	// even the top level is new, which only an unscoped grant covers).
+	MayMove func(fromFolderID, toFolderID int64) bool
+}
+
+// FolderMove says what a sync did about a folder the file names that differs
+// from the job's pinned folder.
+type FolderMove struct {
+	// Moved is true when this sync moved the job.
+	Moved bool
+	// Pending is the folder the file names while the job stays where it is; ""
+	// when nothing is pending.
+	Pending string
+	// Reason, set with Pending on an acceptance that was refused, says why.
+	Reason string
+}
+
+// SyncJobAcceptingMove is SyncJob for a person who presses Sync: when the file
+// names another folder than the one the job is pinned in, the job moves if
+// accept.MayMove allows it. Otherwise it behaves like SyncJob and the result
+// says the move is still pending and why.
+func (e *Engine) SyncJobAcceptingMove(ctx context.Context, jobSourceID int64, accept MoveAcceptance) (FolderMove, error) {
+	var outcome FolderMove
+	err := e.withLock(ctx, func(ctx context.Context) error {
+		return e.syncJob(ctx, jobSourceID, &accept, &outcome)
+	})
+	return outcome, err
+}
+
+// syncJob is SyncJob without the lock; the caller must hold it. outcome is
+// filled in when the job's file was read and stored.
+func (e *Engine) syncJob(ctx context.Context, jobSourceID int64, accept *MoveAcceptance, outcome *FolderMove) error {
 	job, err := store.GetJobSource(ctx, e.pool, jobSourceID)
 	if err != nil {
 		return err
@@ -144,7 +185,10 @@ func (e *Engine) syncJob(ctx context.Context, jobSourceID int64) error {
 	// Unchanged means: nothing new at the head and the file was last checked
 	// against the inventory that is active now. A job re-validated at
 	// activation, or read since, has checked_at at or after ActivatedAt.
-	if head == newestSeenCommit(job) && job.CheckedAt != nil && !job.CheckedAt.Before(snapshot.ActivatedAt) {
+	// A person accepting a pending folder move reads the file again, so the
+	// move is decided on the file as it is now.
+	acceptingPending := accept != nil && job.PendingFolder != ""
+	if head == newestSeenCommit(job) && job.CheckedAt != nil && !job.CheckedAt.Before(snapshot.ActivatedAt) && !acceptingPending {
 		return store.TouchJobChecked(ctx, e.pool, job.ID, e.now())
 	}
 
@@ -172,11 +216,14 @@ func (e *Engine) syncJob(ctx context.Context, jobSourceID int64) error {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	err = store.SaveJobGood(ctx, tx, job.ID, definition, string(data), parsed.ID, parsed.Title, head, at)
+	if err == nil && job.JobID != "" && job.JobID != parsed.ID {
+		err = e.recordIDChange(ctx, tx, job, parsed.ID, at)
+	}
 	if err == nil {
 		err = store.SaveJobProblems(ctx, tx, job.ID, nil, head, true, at)
 	}
 	if err == nil {
-		err = applyJobFolder(ctx, tx, job, parsed.Folder, at)
+		*outcome, err = placeJob(ctx, tx, job, parsed.Folder, accept, at)
 	}
 	if errors.Is(err, store.ErrDuplicate) {
 		_ = tx.Rollback(ctx)
@@ -192,47 +239,101 @@ func (e *Engine) syncJob(ctx context.Context, jobSourceID int64) error {
 	return nil
 }
 
-// applyJobFolder puts the job in the folder its file names, creating any level
-// of the path that is missing. Every folder it creates is audited as
-// folder.create, and a change of the job's folder as job.folder_change, both
-// by the system, in the transaction that stores the good version.
-func applyJobFolder(ctx context.Context, tx store.DBTX, job store.JobSource, folder string, at time.Time) error {
-	folderID, created, err := store.EnsureFolderPath(ctx, tx, strings.Split(folder, "/"))
+// recordIDChange handles a job whose file now declares another `job:` id. A
+// freeze scoped to named jobs stores the id text, so the active freezes that
+// name the old id are rewritten to the new one in the same transaction;
+// otherwise renaming the job in its file would lift the freeze. The change is
+// audited as job.id_change, by the system.
+func (e *Engine) recordIDChange(ctx context.Context, tx store.DBTX, job store.JobSource, newID string, at time.Time) error {
+	frozen, err := store.RenameJobInFreezes(ctx, tx, job.JobID, newID, at)
+	if err != nil {
+		return err
+	}
+	detail := map[string]any{"from": job.JobID, "to": newID, "path": job.Path}
+	if len(frozen) > 0 {
+		detail["freezes"] = frozen
+	}
+	return audit.Record(ctx, tx, nil, at, audit.Event{Action: "job.id_change", TargetType: "job_source",
+		TargetID: strconv.FormatInt(job.ID, 10), Detail: detail})
+}
+
+// placeJob decides the folder of a job whose file names folder. A job's folder
+// is pinned: it is set when the job is registered and the sync never changes
+// it, because every folder-scoped permission is checked against it and the file
+// is written by people who may not hold those permissions. When the file names
+// another folder the job stays and the folder is kept as the pending move; it is
+// moved only when accept says the person pressing Sync may manage jobs in both
+// folders. A job without any folder (registered while its file named no usable
+// folder, or a row from before folders were pinned) is treated the same way,
+// with "any folder" as the starting point: the sync only records the file's
+// folder as pending, and a person who may manage jobs without a folder limit
+// and in the named folder accepts it.
+// Every folder it creates is audited as folder.create and a move as
+// job.folder_change, in the transaction that stores the good version; the actor
+// is the accepting person.
+func placeJob(ctx context.Context, tx store.DBTX, job store.JobSource, folder string, accept *MoveAcceptance, at time.Time) (FolderMove, error) {
+	names := strings.Split(folder, "/")
+	folders, err := store.ListFolders(ctx, tx)
+	if err != nil {
+		return FolderMove{}, err
+	}
+	namedID, nearestID := store.LocateFolderPath(folders, names)
+	fromPath := ""
+	for _, f := range folders {
+		if f.ID == job.FolderID {
+			fromPath = strings.Join(f.Path, "/")
+		}
+	}
+
+	var actor *auth.Principal
+	switch {
+	case job.FolderID != 0 && namedID == job.FolderID:
+		return FolderMove{}, store.SetJobPendingFolder(ctx, tx, job.ID, "")
+	case accept == nil:
+		return FolderMove{Pending: folder}, store.SetJobPendingFolder(ctx, tx, job.ID, folder)
+	default:
+		toID := namedID
+		if toID == 0 {
+			toID = nearestID
+		}
+		if accept.MayMove == nil || !accept.MayMove(job.FolderID, toID) {
+			reason := fmt.Sprintf("the file names folder %s; the job stays in %s because you may not manage jobs in both folders", folder, fromPath)
+			if job.FolderID == 0 {
+				reason = fmt.Sprintf("the file names folder %s; the job has no folder because you may not manage jobs in every folder and in %s", folder, folder)
+			}
+			return FolderMove{Pending: folder, Reason: reason}, store.SetJobPendingFolder(ctx, tx, job.ID, folder)
+		}
+		actor = &accept.Actor
+	}
+
+	folderID, created, err := store.EnsureFolderPath(ctx, tx, names)
 	if err != nil {
 		// Cut the chain: a folder rule must not look like a duplicate job id.
-		return fmt.Errorf("place job in folder %q: %v", folder, err) //nolint:errorlint // see above
+		return FolderMove{}, fmt.Errorf("place job in folder %q: %v", folder, err) //nolint:errorlint // see above
 	}
 	for _, f := range created {
 		detail := map[string]any{"name": f.Name, "path": strings.Join(f.Path, "/")}
 		if f.ParentID != 0 {
 			detail["parent_id"] = f.ParentID
 		}
-		err := audit.Record(ctx, tx, nil, at, audit.Event{Action: "folder.create", TargetType: "folder",
+		err := audit.Record(ctx, tx, actor, at, audit.Event{Action: "folder.create", TargetType: "folder",
 			TargetID: strconv.FormatInt(f.ID, 10), Detail: detail})
 		if err != nil {
-			return err
+			return FolderMove{}, err
 		}
+	}
+	if err := store.SetJobPendingFolder(ctx, tx, job.ID, ""); err != nil {
+		return FolderMove{}, err
 	}
 	if folderID == job.FolderID {
-		return nil
-	}
-	from := ""
-	if job.FolderID != 0 {
-		folders, err := store.ListFolders(ctx, tx)
-		if err != nil {
-			return err
-		}
-		for _, f := range folders {
-			if f.ID == job.FolderID {
-				from = strings.Join(f.Path, "/")
-			}
-		}
+		return FolderMove{}, nil
 	}
 	if err := store.MoveJobSource(ctx, tx, job.ID, folderID); err != nil {
-		return err
+		return FolderMove{}, err
 	}
-	return audit.Record(ctx, tx, nil, at, audit.Event{Action: "job.folder_change", TargetType: "job_source",
-		TargetID: strconv.FormatInt(job.ID, 10), Detail: map[string]any{"from": from, "to": folder, "path": job.Path}})
+	err = audit.Record(ctx, tx, actor, at, audit.Event{Action: "job.folder_change", TargetType: "job_source",
+		TargetID: strconv.FormatInt(job.ID, 10), Detail: map[string]any{"from": fromPath, "to": folder, "path": job.Path}})
+	return FolderMove{Moved: actor != nil}, err
 }
 
 // newestSeenCommit is the newest commit read for the job: the one the stored
@@ -294,42 +395,49 @@ func (e *Engine) revalidateJobs(ctx context.Context, tx store.DBTX, inventory sp
 }
 
 // ReadJobID reads the job file at the head of the branch, before anything is
-// registered, and returns the job id its `job:` line declares. The id is ""
+// registered, and returns the job id its `job:` line declares and the folder its
+// `folder:` line names ("" when the file does not name a valid one). The id is ""
 // when the file cannot be read to a valid one (the file or branch is missing,
 // the YAML does not parse, `job:` is missing or malformed), and problems then
 // say why. When the id is valid, problems are the file's other problems, which
 // do not stop a registration. Nothing is stored. A failure to reach GitHub
 // matches ErrSource.
-func (e *Engine) ReadJobID(ctx context.Context, repo, branch, path string) (id string, problems spec.Problems, err error) {
+func (e *Engine) ReadJobID(ctx context.Context, repo, branch, path string) (id, folder string, problems spec.Problems, err error) {
 	source, err := e.sourceForRepo(ctx, repo)
 	if err != nil {
-		return "", nil, e.sourceError("job source", err, "repo", repo)
+		return "", "", nil, e.sourceError("job source", err, "repo", repo)
 	}
-	notFound := func() (string, spec.Problems, error) {
-		return "", spec.Problems{{File: path, Message: fmt.Sprintf("file %s was not found on branch %s of %s", path, branch, repo)}}, nil
+	notFound := func() (string, string, spec.Problems, error) {
+		return "", "", spec.Problems{{File: path, Message: fmt.Sprintf("file %s was not found on branch %s of %s", path, branch, repo)}}, nil
 	}
 	head, err := source.HeadCommit(ctx, repo, branch)
 	if errors.Is(err, github.ErrNotFound) {
 		return notFound()
 	}
 	if err != nil {
-		return "", nil, e.sourceError("read job branch head", err, "repo", repo, "branch", branch)
+		return "", "", nil, e.sourceError("read job branch head", err, "repo", repo, "branch", branch)
 	}
 	data, err := source.ReadFile(ctx, repo, head, path)
 	if errors.Is(err, github.ErrNotFound) {
 		return notFound()
 	}
 	if err != nil {
-		return "", nil, e.sourceError("read job file", err, "repo", repo, "branch", branch, "commit", head)
+		return "", "", nil, e.sourceError("read job file", err, "repo", repo, "branch", branch, "commit", head)
+	}
+	// The caller names the file, and the connection may read files that are not
+	// job files at all: only a file that declares itself a job gets its
+	// problems reported.
+	if !spec.IsJobFile(data) {
+		return "", "", spec.Problems{{File: path, Message: "the file is not a Yumdrake job file: it must be a YAML mapping with apiVersion: yumdrake/v1 and kind: Job"}}, nil
 	}
 	parsed, problems := spec.ParseJob(path, data)
 	if !spec.ValidJobID(parsed.ID) {
 		if len(problems) == 0 {
 			problems = spec.Problems{{File: path, Message: "the file does not declare a valid job id"}}
 		}
-		return "", problems, nil
+		return "", "", problems, nil
 	}
-	return parsed.ID, problems, nil
+	return parsed.ID, parsed.Folder, problems, nil
 }
 
 // BranchProtected asks GitHub whether branch of repo is protected. A failure

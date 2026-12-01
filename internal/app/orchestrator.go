@@ -17,6 +17,7 @@ import (
 	valkey "github.com/valkey-io/valkey-go"
 
 	"github.com/rcss-labs/yumdrake/internal/api"
+	"github.com/rcss-labs/yumdrake/internal/auth"
 	"github.com/rcss-labs/yumdrake/internal/awsx"
 	"github.com/rcss-labs/yumdrake/internal/awsx/discovery"
 	"github.com/rcss-labs/yumdrake/internal/config"
@@ -102,12 +103,25 @@ func OrchestratorExtension(cfg config.Orchestrator) func(context.Context, *slog.
 		if err != nil {
 			return Extension{}, err
 		}
+		// Valkey records that decide who someone is are authenticated with a key
+		// only the orchestrator has. The random instance key kept sealed in
+		// Postgres works in both secrets modes (local keys and KMS) and is not
+		// the Valkey password, which the runner and Valkey's operators know.
+		secret, err := auth.LoadRelayKey(ctx, pool, cipher)
+		if err != nil {
+			return Extension{}, fmt.Errorf("session record key: %w", err)
+		}
+		recordKey, err := session.DeriveRecordKey(secret)
+		if err != nil {
+			return Extension{}, fmt.Errorf("session record key: %w", err)
+		}
 		sources := newGitHubSources(pool, cipher, cfg.GitHubAPIURL, log)
 		syncEngine := yumsync.NewEngine(pool, sources.For, log, time.Now)
 		bus := wake.New(client, log, wake.WithKeyPrefix(cfg.ValkeyKeyPrefix))
 		runEngine := engine.New(engine.Deps{
 			DB:         pool,
 			Limits:     engine.Limits{PerEnvironment: cfg.LimitPerEnvironment, PerAccount: cfg.LimitPerAccount},
+			Quotas:     engine.RunQuotas{PerUser: cfg.OpenRunsPerUser, PerEnvironment: cfg.OpenRunsPerEnvironment},
 			Log:        log,
 			Publisher:  bus,
 			AWS:        cfg.AWS,
@@ -138,7 +152,7 @@ func OrchestratorExtension(cfg config.Orchestrator) func(context.Context, *slog.
 			Slack:                  slack,
 			Log:                    log,
 			OnConnectionChanged:    sources.Forget,
-			Sessions:               session.NewManager(client, time.Now, session.WithKeyPrefix(cfg.ValkeyKeyPrefix)),
+			Sessions:               session.NewManager(client, time.Now, recordKey, session.WithKeyPrefix(cfg.ValkeyKeyPrefix)),
 			Valkey:                 client,
 			KeyPrefix:              cfg.ValkeyKeyPrefix,
 			PublicURL:              cfg.PublicURL,

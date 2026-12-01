@@ -76,6 +76,7 @@ type harnessOptions struct {
 	approvalExpiry time.Duration
 	noInventory    bool
 	limits         Limits
+	quotas         RunQuotas
 	slackChannel   string // job.notify.slack; empty means no notifications
 	onRunFinal     func(ctx context.Context, runID int64)
 }
@@ -195,7 +196,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	}
 
 	awsseed.Connect(t, pool, testAWSAccount)
-	h.eng = New(Deps{DB: pool, Limits: opts.limits, Now: h.clock.Now, Publisher: h.pub, PublicURL: "https://yum.example", OnRunFinal: opts.onRunFinal})
+	h.eng = New(Deps{DB: pool, Limits: opts.limits, Quotas: opts.quotas, Now: h.clock.Now, Publisher: h.pub, PublicURL: "https://yum.example", OnRunFinal: opts.onRunFinal})
 	return h
 }
 

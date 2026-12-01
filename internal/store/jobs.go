@@ -23,17 +23,20 @@ type JobSource struct {
 	// when the last contact succeeded) and SyncErrorAt when it happened.
 	SyncError   string
 	SyncErrorAt *time.Time
+	// PendingFolder is the folder path the job file names when it differs from
+	// the folder the job is pinned in (FolderID); "" when nothing is pending.
+	PendingFolder string
 }
 
 const jobSourceColumns = `id, COALESCE(folder_id, 0), repo, branch, path, job_id, title, last_good, last_good_commit, last_good_source,
 	runnable, problems, problems_commit, checked_at, synced_at,
-	COALESCE(sync_error, ''), sync_error_at`
+	COALESCE(sync_error, ''), sync_error_at, pending_folder`
 
 func scanJobSource(row interface{ Scan(...any) error }) (JobSource, error) {
 	var s JobSource
 	err := row.Scan(&s.ID, &s.FolderID, &s.Repo, &s.Branch, &s.Path, &s.JobID, &s.Title, &s.LastGood,
 		&s.LastGoodCommit, &s.LastGoodSource, &s.Runnable, &s.Problems, &s.ProblemsCommit, &s.CheckedAt, &s.SyncedAt,
-		&s.SyncError, &s.SyncErrorAt)
+		&s.SyncError, &s.SyncErrorAt, &s.PendingFolder)
 	return s, err
 }
 
@@ -107,6 +110,20 @@ func MoveJobSource(ctx context.Context, db DBTX, id, folderID int64) error {
 	}
 	if tag.RowsAffected() == 0 {
 		return fmt.Errorf("move job source: %w", ErrNotFound)
+	}
+	return nil
+}
+
+// SetJobPendingFolder records the folder path the job file names while the job
+// stays in its pinned folder; "" clears it. ErrNotFound when the source does not
+// exist.
+func SetJobPendingFolder(ctx context.Context, db DBTX, id int64, folder string) error {
+	tag, err := db.Exec(ctx, "UPDATE job_sources SET pending_folder = $2 WHERE id = $1", id, folder)
+	if err != nil {
+		return fmt.Errorf("set job pending folder: %w", mapError(err))
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("set job pending folder: %w", ErrNotFound)
 	}
 	return nil
 }

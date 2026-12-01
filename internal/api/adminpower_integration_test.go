@@ -155,8 +155,8 @@ func TestManageAccessStillManagesOrdinaryAccess(t *testing.T) {
 	if code := m.asManager("PATCH", "/api/v1/admin/users/"+itoa(plainUser.ID), map[string]any{"disabled": true}); code != http.StatusOK {
 		t.Errorf("disable a plain user: status %d, want 200", code)
 	}
-	if code := m.asManager("PATCH", "/api/v1/admin/users/"+itoa(plainUser.ID), map[string]any{"disabled": false}); code != http.StatusOK {
-		t.Errorf("enable a plain user: status %d, want 200", code)
+	if code := m.asManager("PATCH", "/api/v1/admin/users/"+itoa(plainUser.ID), map[string]any{"disabled": false}); code != http.StatusForbidden {
+		t.Errorf("enable a plain user: status %d, want 403 (administrators only)", code)
 	}
 	if code := m.asManager("PUT", "/api/v1/admin/idp-mappings/dir-devs", map[string]any{"group_id": group}); code != http.StatusOK {
 		t.Errorf("map a provider group to a plain group: status %d, want 200", code)
@@ -517,8 +517,8 @@ func TestManageAccessHolderCannotToggleUsersWithMorePower(t *testing.T) {
 	if code := m.asManager("PATCH", plainPath, map[string]any{"disabled": true}); code != http.StatusOK {
 		t.Errorf("disable a user with no extra power: status %d, want 200", code)
 	}
-	if code := m.asManager("PATCH", plainPath, map[string]any{"disabled": false}); code != http.StatusOK {
-		t.Errorf("enable it again: status %d, want 200", code)
+	if code := m.asManager("PATCH", plainPath, map[string]any{"disabled": false}); code != http.StatusForbidden {
+		t.Errorf("enable it again: status %d, want 403 (administrators only)", code)
 	}
 }
 
@@ -539,4 +539,20 @@ func TestManageJobsGrantIsAdminOnly(t *testing.T) {
 		t.Errorf("delete a manage_jobs grant: status %d, want 403", code)
 	}
 	m.expect(m.asAdmin("DELETE", "/api/v1/admin/grants/"+itoa(id), nil), http.StatusNoContent, "")
+}
+
+// Re-enabling a user is an administrator's act: a manager who could bring a
+// dormant account back would have a second identity to approve their own runs.
+func TestOnlyAdministratorsReEnableUsers(t *testing.T) {
+	m := newManagerHarness(t)
+	user := m.newUser("dormant")
+	path := "/api/v1/admin/users/" + itoa(user.ID)
+	m.expect(m.asAdmin("PATCH", path, map[string]any{"disabled": true}), http.StatusOK, "")
+	if code := m.asManager("PATCH", path, map[string]any{"disabled": false}); code != http.StatusForbidden {
+		t.Errorf("manager enables a disabled user: status %d, want 403", code)
+	}
+	if got, err := store.UserByID(context.Background(), m.pool, user.ID); err != nil || !got.Disabled {
+		t.Errorf("the refused request enabled the user (err %v)", err)
+	}
+	m.expect(m.asAdmin("PATCH", path, map[string]any{"disabled": false}), http.StatusOK, "")
 }

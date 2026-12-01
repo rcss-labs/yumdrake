@@ -30,6 +30,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/session"
 	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/store"
+	yumsync "github.com/rcss-labs/yumdrake/internal/sync"
 	"github.com/rcss-labs/yumdrake/internal/versions"
 )
 
@@ -58,12 +59,15 @@ type Syncer interface {
 	// SetInventorySource stores the source and syncs it as one serialised step.
 	SetInventorySource(ctx context.Context, source store.InventorySource, inTx func(context.Context, store.DBTX) error) error
 	SyncJob(ctx context.Context, jobSourceID int64) error
+	// SyncJobAcceptingMove is SyncJob for a person pressing Sync, who may
+	// thereby accept the move of the job to the folder its file names.
+	SyncJobAcceptingMove(ctx context.Context, jobSourceID int64, accept yumsync.MoveAcceptance) (yumsync.FolderMove, error)
 	// BranchProtected asks GitHub whether a branch is protected; a failure to
 	// reach GitHub matches sync.ErrSource.
 	BranchProtected(ctx context.Context, repo, branch string) (bool, error)
 	// ReadJobID reads a job file before it is registered and returns the job
-	// id it declares ("" with problems when it has no valid one).
-	ReadJobID(ctx context.Context, repo, branch, path string) (string, spec.Problems, error)
+	// id and the folder it names ("" with problems when it has no valid id).
+	ReadJobID(ctx context.Context, repo, branch, path string) (id, folder string, problems spec.Problems, err error)
 }
 
 // DiscoveryCredentials is implemented by *discovery.Provider.
@@ -105,6 +109,9 @@ type Deps struct {
 	// DevicePollInterval is how often a CLI may poll a device sign-in (default
 	// 5 seconds). Tests shorten it.
 	DevicePollInterval time.Duration
+	// MaxPendingDeviceLogins caps the device sign-ins pending at once across
+	// all sources (default 5000); a start beyond it is answered 503.
+	MaxPendingDeviceLogins int
 	// MaxConcurrentLogins bounds the password checks running at once (default
 	// 4): each uses 64 MiB, and sign-in is open to anyone. VerifyWait is how
 	// long a request waits for a slot before it is answered 503 (default 1s).
@@ -222,6 +229,9 @@ func New(deps Deps) http.Handler {
 	}
 	if deps.DevicePollInterval <= 0 {
 		deps.DevicePollInterval = defaultDevicePollInterval
+	}
+	if deps.MaxPendingDeviceLogins <= 0 {
+		deps.MaxPendingDeviceLogins = defaultMaxPendingDeviceLogins
 	}
 	if deps.Discovery == nil {
 		deps.Discovery = discovery.New(deps.Pool, deps.Cipher, deps.AWSConfig, deps.AWSOptions).WithLogger(deps.Log)

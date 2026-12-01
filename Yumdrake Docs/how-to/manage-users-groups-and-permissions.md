@@ -75,7 +75,8 @@ Example: a "Deployers" group with `run` and `view_logs` on label `dev`, and `run
 - can create or delete a grant, add a user to a group, or map an identity-provider group only for an action and scope they hold themselves. A grant wider than their own is refused;
 - cannot create or delete grants of `manage_access`, `manage_connections`, `manage_jobs` or `view_audit`. A grant of `approve` is allowed within their own power;
 - cannot create accounts (local or service). Only a global admin can;
-- can disable or enable a user only when every group the user is in, added by hand or mapped from the identity provider, holds no more than they do.
+- cannot create reset links for other users, or enable a disabled user. Both give a second identity that could approve their own runs, so they are for a global admin only;
+- can disable a user, or revoke a user's token, only when every group the user is in, added by hand or mapped from the identity provider, holds no more than they do.
 
 ## The audit log
 

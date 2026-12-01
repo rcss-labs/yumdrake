@@ -93,6 +93,8 @@ The other rules hold everywhere:
 - **Unknown keys are errors.** If you type `ecs_servic` instead of `ecs_service`, Yumdrake tells you the file and the line. It never ignores a key it does not know.
 - A key may appear only once in a mapping.
 - A file holds one YAML document and is at most 1 MiB.
+- A job has at most 200 steps and 100 groups. A group has at most 200 services, a step at most 50 `needs`, and `keep`, `paths`, `last`, `cache_control` and the label lists at most 100 entries each. A service has at most 50 environments and at most 100 `env_files` and 100 `tomls` per environment.
+- A `title`, a group `label`, `notify.slack`, a step `image` and the `name` of an env file or toml are one line of text without control characters.
 
 > **Why so strict?** A deployment tool that silently skips a misspelled key would deploy something other than what you wrote. Yumdrake refuses the file instead, and keeps using the last good version until you fix it. A mistake in a file never breaks what was already working.
 
@@ -469,9 +471,9 @@ folder: Shop
 | --- | --- |
 | `job:` | The job's id. It is a name with at least one letter, so `7` is refused and `deploy-7` is fine. It is what you type in the command line: `yumdrake run deploy-worker`. |
 | `title:` | The text people see in the web application. Write it for a person. |
-| `folder:` | The folder the job is shown in. A single name such as `Shop`, or a path such as `Shop/Payments`, up to 8 levels. |
+| `folder:` | The folder the job is shown in. A single name such as `Shop`, or a path such as `Shop/Payments`, up to 8 levels. Yumdrake reads it when the job is registered and keeps the job there; if you change it later, the job stays put and its page shows a notice until someone who may manage jobs in both folders presses Re-read from GitHub. |
 
-You do not create folders anywhere. Yumdrake creates a folder the first time a job names it, and moves the job when you change the line.
+You do not create folders anywhere. Yumdrake creates a folder the first time a job is registered into it. If you change the line later, the job stays where it is until someone who may manage jobs in both folders presses Re-read from GitHub on the job page.
 
 > **Why is the folder required?** Folders are how permissions are divided. An administrator can let a team run only the jobs in `Shop/Payments`. A job without a folder would belong to nobody, so Yumdrake asks you to decide.
 
@@ -643,6 +645,8 @@ What happens for each service:
 1. Yumdrake takes the files the plan pinned: the env files from GitHub and the TOML files from S3, exactly as they were when the run was planned.
 2. It writes each file to its destination. A file that already has the right content is left alone.
 3. It reads each file back and checks that what was written is what was planned.
+
+The destination buckets must be owned by the account of the environment: a bucket of another account is refused, even if its policy allows the role, and nothing is written.
 
 Use it when the services in the group have `env_files` or `tomls`. A service with no config files simply has nothing to copy, so a `copy-config` step over a mixed group is harmless.
 
@@ -1237,6 +1241,8 @@ Everything so far happens in the account of the environment the run is in. Some 
 Write an account as 12 digits in quotes, or as a placeholder that gives them, such as `"{account}"`. Leave it out, and it is the account of the environment. Each account must be listed in `accounts.yaml`: Yumdrake says `from_account "333333333333" is not an account in accounts.yaml` when it is not.
 
 **Reading is always allowed.** A job may read from any connected account: `versions.account`, `source_account` and `from_account` need nothing more.
+
+**A bucket must belong to the account that is named for it.** Every S3 request carries that account (the field above, or the environment's account when you leave it out) as the expected bucket owner. A bucket owned by another account is refused with a 403, even if its bucket policy lets the role in, and the plan says `bucket X is not owned by account N, or cannot be reached with that account's role`. This holds for `s3-action`, `s3-publish`, `copy-config`, `versions` and `tomls` alike. To work in a bucket of another account, name that account.
 
 **Changing another account has a rule.** A step that writes to, deletes in or invalidates an account other than the one of the run's environment *changes* that account. For that:
 
