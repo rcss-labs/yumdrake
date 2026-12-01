@@ -37,7 +37,7 @@ func Parse(entries []string) (Rules, error) {
 			if err != nil {
 				return Rules{}, fmt.Errorf("%q is not a CIDR", raw)
 			}
-			rules.prefixes = append(rules.prefixes, prefix.Masked())
+			rules.prefixes = append(rules.prefixes, unmapPrefix(prefix.Masked()))
 		case isAddr(entry):
 			addr, _ := netip.ParseAddr(entry)
 			rules.prefixes = append(rules.prefixes, netip.PrefixFrom(addr.Unmap(), addr.Unmap().BitLen()))
@@ -59,6 +59,15 @@ func Parse(entries []string) (Rules, error) {
 		}
 	}
 	return rules, nil
+}
+
+// unmapPrefix writes an IPv4-mapped IPv6 prefix (::ffff:a.b.c.d/N, N of 96 or
+// more) as the IPv4 prefix it stands for, as MatchAddr unmaps addresses.
+func unmapPrefix(prefix netip.Prefix) netip.Prefix {
+	if prefix.Addr().Is4In6() && prefix.Bits() >= 96 {
+		return netip.PrefixFrom(prefix.Addr().Unmap(), prefix.Bits()-96)
+	}
+	return prefix
 }
 
 func isAddr(s string) bool {

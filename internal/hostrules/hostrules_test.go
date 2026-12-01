@@ -46,3 +46,22 @@ func TestEmptyMatchesNothing(t *testing.T) {
 		t.Error("an empty list matched")
 	}
 }
+
+// A rule written in IPv4-mapped form names the same hosts as the IPv4 form:
+// addresses are matched unmapped, so the prefix must be too.
+func TestAMappedIPv6RuleMatchesTheIPv4Address(t *testing.T) {
+	rules, err := Parse([]string{"::ffff:10.0.0.0/104", "::ffff:192.168.1.7/128"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, addr := range []string{"10.1.2.3", "::ffff:10.9.9.9", "192.168.1.7"} {
+		if !rules.MatchAddr(netip.MustParseAddr(addr)) {
+			t.Errorf("%s should match", addr)
+		}
+	}
+	for _, addr := range []string{"11.0.0.1", "192.168.1.8", "2001:db8::1"} {
+		if rules.MatchAddr(netip.MustParseAddr(addr)) {
+			t.Errorf("%s should not match", addr)
+		}
+	}
+}
