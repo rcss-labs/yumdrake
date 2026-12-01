@@ -93,8 +93,9 @@ func (e *Engine) syncInventory(ctx context.Context) error {
 		at := e.now()
 		return store.SaveInventoryStatus(ctx, e.pool, store.InventoryStatus{CheckedAt: &at})
 	}
-	if status.Problems != nil && status.ProblemsCommit == head {
-		// Already rejected; a commit's content never changes.
+	if status.Problems != nil && status.ProblemsCommit == head && !e.firstBackfill("rejected:"+head) {
+		// Already rejected; a commit's content never changes. Each process
+		// checks it once more, since a newer release may accept it.
 		at := e.now()
 		status.CheckedAt = &at
 		return store.SaveInventoryStatus(ctx, e.pool, status)
@@ -111,6 +112,7 @@ func (e *Engine) syncInventory(ctx context.Context) error {
 			return fmt.Errorf("encode problems: %w", err)
 		}
 		e.log.Info("inventory commit rejected", "commit", head, "problems", len(problems))
+		e.firstBackfill("rejected:" + head) // this process has now checked it
 		return store.SaveInventoryStatus(ctx, e.pool, store.InventoryStatus{CheckedAt: &at, Problems: encoded, ProblemsCommit: head})
 	}
 
