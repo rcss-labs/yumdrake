@@ -968,6 +968,40 @@ func TestYmlServiceFileIsReportedNotIgnored(t *testing.T) {
 	}
 }
 
+func TestServicesInNestedFoldersAreRead(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.configureInventory()
+	h.src.put(invRepo, "c1", invPath+"/accounts.yaml", fixture(t, "accounts.yaml"))
+	h.src.put(invRepo, "c1", invPath+"/services/shop/payments/eu/orders.yaml", fixture(t, "services/orders.yaml"))
+	h.src.put(invRepo, "c1", invPath+"/services/backend-api.yaml", fixture(t, "services/backend-api.yaml"))
+	h.src.setHead(invRepo, "main", "c1")
+	if err := h.engine.SyncInventory(context.Background()); err != nil {
+		t.Fatalf("SyncInventory: %v", err)
+	}
+	inv := h.inventoryOf(h.active())
+	for _, name := range []string{"orders", "backend-api"} {
+		if _, ok := inv.Services[name]; !ok {
+			t.Errorf("service %q not in the active inventory; problems: %s", name, h.status().Problems)
+		}
+	}
+}
+
+func TestYmlServiceFileInANestedFolderIsReported(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.configureInventory()
+	h.pushInventory("c1")
+	h.src.put(invRepo, "c1", invPath+"/services/shop/eu/payments.yml", fixture(t, "services/orders.yaml"))
+	if err := h.engine.SyncInventory(context.Background()); err != nil {
+		t.Fatalf("SyncInventory: %v", err)
+	}
+	text := problemsText(t, h.status().Problems)
+	if !strings.Contains(text, "services/shop/eu/payments.yml") || !strings.Contains(text, ".yaml extension") {
+		t.Fatalf("problems do not name the nested .yml file:\n%s", text)
+	}
+}
+
 func TestRateLimitEndsTheRoundWithoutMoreGitHubCalls(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)

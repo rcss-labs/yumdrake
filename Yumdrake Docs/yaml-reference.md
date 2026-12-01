@@ -5,7 +5,7 @@ New to YAML or to Yumdrake? Start with the beginner's guide, [Write the YAML fil
 Yumdrake reads three kinds of YAML file from GitHub:
 
 - `accounts.yaml`: the AWS accounts you deploy to and the environments in each.
-- `services/<name>.yaml`: one file per service.
+- `services/<name>.yaml`: one file per service, directly in `services/` or in folders under it at any depth (`services/shop/payments/<name>.yaml`).
 - A job file anywhere in a repository: one file per job.
 
 The inventory is `accounts.yaml` plus the service files. You tell Yumdrake where it lives (repository, branch, and the path of the folder that holds `accounts.yaml` and `services/`) under **Admin, Git sources**. Each job file is registered separately on the **Jobs** page.
@@ -17,7 +17,7 @@ The examples on this page are the test fixtures in `internal/spec/testdata/valid
 - `apiVersion: yumdrake/v1` and `kind` must both be present, in any position in the file. `kind` is `Accounts`, `Service` or `Job`.
 - A file is at most 1 MiB, holds exactly one YAML document, is nested at most 32 levels deep, and does not use YAML aliases.
 - Keys that are not listed here are errors, and so are duplicate keys. Misspelled fields are never ignored.
-- Service files must end in `.yaml`. A file under `services/` that is not a valid Service is a problem, not ignored: `yumdrake validate` exits 1 and sync rejects the commit. A `services/*.yml` file is reported as a problem for the same reason.
+- Service files must end in `.yaml`. A file under `services/` that is not a valid Service is a problem, not ignored: `yumdrake validate` exits 1 and sync rejects the commit. A `.yml` file anywhere under `services/` is reported as a problem for the same reason.
 - Names (environments, services, jobs, steps, groups) use lower-case letters, digits and hyphens, start with a letter or digit, and have at most 63 characters.
 - Durations are written like `15m` or `24h` and must be greater than zero.
 
@@ -78,7 +78,7 @@ The account's name is not in the YAML: it comes from **Admin, AWS accounts**.
 
 ## Service files
 
-A service file lives at `services/<name>.yaml` and its `name` must equal the file name without `.yaml`.
+A service file lives at `services/<name>.yaml`, or in folders under `services/` at any depth, and its `name` must equal the file name without `.yaml`. Folders only organise the files: service names are unique across the whole inventory, whatever folder they are in.
 
 ```yaml
 apiVersion: yumdrake/v1

@@ -162,6 +162,8 @@ The account's display name is not in this file. An administrator sets it in the 
 
 A service file describes one service: where it runs in each environment and which config files it needs there. It lives at `services/<name>.yaml`, and the `name` inside must equal the file name. This one is `services/worker.yaml`.
 
+With many services, put the files in folders under `services/`, as deep as you like: `services/shop/payments/worker.yaml` is read the same way. Folders only keep the files tidy. The service is still called `worker`, and no other file in any folder may use that name.
+
 ### The smallest service
 
 ```yaml

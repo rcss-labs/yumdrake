@@ -225,11 +225,10 @@ func (e *Engine) readInventory(ctx context.Context, source Source, src store.Inv
 			haveAccounts = true
 		case relative == replacedEnvironmentsFile:
 			problems = append(problems, spec.ReplacedEnvironmentsProblem(replacedEnvironmentsFile))
-		case strings.HasPrefix(relative, "services/") && strings.HasSuffix(relative, ".yml") &&
-			!strings.Contains(strings.TrimPrefix(relative, "services/"), "/"):
+		// Service files may sit in folders under services/, at any depth.
+		case strings.HasPrefix(relative, "services/") && strings.HasSuffix(relative, ".yml"):
 			problems = append(problems, spec.YmlExtensionProblem(relative))
-		case strings.HasPrefix(relative, "services/") && strings.HasSuffix(relative, ".yaml") &&
-			!strings.Contains(strings.TrimPrefix(relative, "services/"), "/"):
+		case strings.HasPrefix(relative, "services/") && strings.HasSuffix(relative, ".yaml"):
 			serviceFiles = append(serviceFiles, relative)
 		}
 	}

@@ -53,6 +53,42 @@ func TestLoadDirReportsYmlServiceFiles(t *testing.T) {
 	}
 }
 
+func TestLoadDirReadsServicesInNestedFolders(t *testing.T) {
+	dir := copyValidInventory(t)
+	nested := filepath.Join(dir, "services", "shop", "payments", "eu")
+	if err := os.MkdirAll(nested, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(dir, "services", "orders.yaml"), filepath.Join(nested, "orders.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	inv, _, problems := LoadDir(dir, nil)
+	if len(problems) != 0 {
+		t.Fatalf("problems = %v, want none", problems)
+	}
+	for _, name := range []string{"orders", "backend-api"} {
+		if _, ok := inv.Services[name]; !ok {
+			t.Errorf("service %q not loaded; have %v", name, inv.Services)
+		}
+	}
+}
+
+func TestLoadDirReportsYmlServiceFilesInNestedFolders(t *testing.T) {
+	dir := copyValidInventory(t)
+	nested := filepath.Join(dir, "services", "shop", "eu")
+	if err := os.MkdirAll(nested, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	renamed := filepath.Join(nested, "payments.yml")
+	if err := os.WriteFile(renamed, readFixture(t, "valid/services/orders.yaml"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, problems := LoadDir(dir, nil)
+	if len(problems) != 1 || problems[0].File != renamed || !strings.Contains(problems[0].Message, ".yaml extension") {
+		t.Fatalf("problems = %v, want one problem naming %s about the .yaml extension", problems, renamed)
+	}
+}
+
 func TestLoadDirReportsReplacedEnvironmentsFile(t *testing.T) {
 	dir := t.TempDir()
 	old := filepath.Join(dir, "environments.yaml")
