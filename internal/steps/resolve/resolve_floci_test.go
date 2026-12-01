@@ -69,7 +69,7 @@ func TestResolveAgainstFloci(t *testing.T) {
 	gh := fakegithub.New("floci-test-token")
 	t.Cleanup(gh.Close)
 	gh.AddCommit("acme/config", "commit-1", map[string][]byte{"envs/web.env": env})
-	gh.SetHead("acme/config", "v1.4.2", "commit-1")
+	gh.SetHead("acme/config", "1.4.2", "commit-1")
 	ghClient, err := github.New(gh.URL(), nil, github.Credentials{Method: "token", Token: "floci-test-token"})
 	if err != nil {
 		t.Fatalf("github client: %v", err)
@@ -170,7 +170,7 @@ func TestResolveAgainstFloci(t *testing.T) {
 			t.Errorf("config[%d] previous artifact %q = %q, %v", i, item.PreviousArtifactKey, got, ok)
 		}
 		if item.Kind == "env" {
-			if item.Branch != "v1.4.2" || item.Commit != "commit-1" || item.Keys == nil ||
+			if item.Branch != "1.4.2" || item.Commit != "commit-1" || item.Keys == nil ||
 				strings.Join(item.Keys.Added, ",") != "KEY_B" || strings.Join(item.Keys.Removed, ",") != "KEY_C" || strings.Join(item.Keys.Changed, ",") != "KEY_A" {
 				t.Errorf("env item = %+v", item)
 			}

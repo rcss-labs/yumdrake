@@ -1,14 +1,10 @@
 package resolve
 
-import "strings"
-
-// BranchFor returns the env-file branch of a version: the version with a
-// leading "v", added when it is not already there.
+// BranchFor returns the env-file branch of a version: the version exactly as
+// chosen ("dev" reads dev, "v2.213.0" reads v2.213.0, "1.4.2" reads 1.4.2).
+// Nothing is added, since tags with and without a leading v are both common.
 func BranchFor(version string) string {
-	if strings.HasPrefix(version, "v") {
-		return version
-	}
-	return "v" + version
+	return version
 }
 
 // fallbackBranch is the branch an environment with the config fallback on

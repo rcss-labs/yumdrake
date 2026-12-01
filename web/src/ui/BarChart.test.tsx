@@ -20,6 +20,19 @@ function show(data = days) {
 }
 
 describe('BarChart', () => {
+  it('sizes bars and grid lines as shares of the plot when no height is given, so it fits its panel', () => {
+    const { container } = render(<BarChart caption="Runs per day" days={days} series={series} />)
+    const plot = container.querySelector<HTMLElement>('.ui-chart-plot')!
+    expect(plot.style.height).toBe('')
+    expect(plot).toHaveClass('ui-chart-plot-fill')
+    const day = screen.getByRole('button', { name: /^28 November 2026/ })
+    const succeeded = day.querySelector<HTMLElement>('[data-series="succeeded"]')!
+    expect(succeeded.style.height).toMatch(/%$/)
+    expect(parseFloat(succeeded.style.height)).toBeCloseTo((17 / 21) * 100, 3)
+    const grid = [...container.querySelectorAll<HTMLElement>('.ui-chart-grid')]
+    expect(grid.at(-1)?.style.bottom).toBe('100%')
+  })
+
   it('reads out the totals for the period until a day is focused', () => {
     show()
     expect(screen.getByText('3 days: 20 succeeded, 4 failed, 1 other')).toBeInTheDocument()

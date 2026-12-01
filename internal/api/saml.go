@@ -380,7 +380,11 @@ func (s *server) samlStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'nonce-"+scriptNonce+"'; form-action "+target)
+	// form-action is checked again on every redirect after the post, and identity
+	// providers send the browser on to their own sign-in page on another host
+	// (JumpCloud: sso.jumpcloud.com -> console.jumpcloud.com), so any https
+	// destination is allowed. The page is fixed markup with a nonce'd script.
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'nonce-"+scriptNonce+"'; form-action "+target+" https:")
 	_, _ = w.Write(authnRequest.PostWithNonce(handle, scriptNonce))
 }
 

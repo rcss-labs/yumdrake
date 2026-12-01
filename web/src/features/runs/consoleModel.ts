@@ -1,4 +1,4 @@
-// Pure helpers for the steps tree and the console: which leg a line belongs to, which lines a scope
+// Pure helpers for the run progress view and the console: which leg a line belongs to, which lines a scope
 // shows, and the rows the console draws. No React here, so the filtering can be memoised by its inputs.
 import type { LegState, LogGap, LogLine, RunLeg } from '../../api/types'
 import type { ConsoleScope } from './scope'
@@ -18,6 +18,7 @@ export function legInScope(leg: RunLeg, scope: ConsoleScope): boolean {
   if (scope.kind === 'step') return legInStep(leg, scope.step)
   // A service shows its lines from every step, config step included.
   if (scope.kind === 'service') return leg.kind === 'step' && leg.service === scope.service
+  if (scope.kind === 'leg') return leg.kind === 'step' && leg.step === scope.step && leg.service === scope.service
   return true
 }
 
@@ -115,6 +116,7 @@ export function buildConsoleView(
 export function scopeTitle(scope: ConsoleScope): string {
   if (scope.kind === 'step') return isPlanningStep(scope.step) ? scope.step.slice(1).replace(/^./, (c) => c.toUpperCase()) : scope.step
   if (scope.kind === 'service') return scope.service
+  if (scope.kind === 'leg') return `${scope.step} › ${scope.service}`
   return 'Whole run'
 }
 
@@ -126,8 +128,8 @@ export const LOG_PAGE_LIMIT = 1000
  */
 export function logPagePath(runId: number, scope: ConsoleScope, after = ''): string {
   const params = new URLSearchParams()
-  if (scope.kind === 'step' && !isPlanningStep(scope.step)) params.set('step', scope.step)
-  if (scope.kind === 'service') params.set('service', scope.service)
+  if ((scope.kind === 'step' || scope.kind === 'leg') && !isPlanningStep(scope.step)) params.set('step', scope.step)
+  if (scope.kind === 'service' || scope.kind === 'leg') params.set('service', scope.service)
   params.set('limit', String(LOG_PAGE_LIMIT))
   if (after !== '') params.set('after', after)
   return `/api/v1/runs/${runId}/log?${params.toString()}`

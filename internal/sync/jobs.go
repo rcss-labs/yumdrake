@@ -58,7 +58,8 @@ type Engine struct {
 	backfilled map[string]bool
 }
 
-// firstBackfill reports true once per key for the life of the engine.
+// firstBackfill reports true once per key for the life of the engine. It also
+// marks a rejected inventory commit as re-checked by this process.
 func (e *Engine) firstBackfill(key string) bool {
 	e.backfillMu.Lock()
 	defer e.backfillMu.Unlock()

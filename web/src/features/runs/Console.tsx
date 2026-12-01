@@ -62,7 +62,7 @@ export function Console({ run, live, scope }: { run: RunDetail; live: RunLive; s
   const noAccess = live.connection === 'no-access'
   const active = !isFinalRunState(run.state)
 
-  const scopeKey = `${scope.kind}:${scope.kind === 'step' ? scope.step : scope.kind === 'service' ? scope.service : ''}`
+  const scopeKey = `${scope.kind}:${scope.kind === 'step' ? scope.step : scope.kind === 'service' ? scope.service : scope.kind === 'leg' ? `${scope.step}/${scope.service}` : ''}`
 
   // Line numbers count from the first line ever held, so a line keeps its number when the oldest lines are
   // dropped at the cap and its memoised row is not redrawn. `dropped` is how many lines of this scope fell off.

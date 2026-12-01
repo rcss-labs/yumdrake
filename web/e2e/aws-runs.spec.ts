@@ -74,8 +74,8 @@ async function startRun(page: Page, environment: string, version: string, overri
   await page.getByLabel('Environment', { exact: true }).selectOption({ label: `${environment} (${environment.startsWith('prod') ? 'prod' : 'dev'})` })
   await page.getByLabel('Everything version').selectOption(version)
   if (Object.keys(overrides).length > 0) {
-    await page.getByRole('button', { name: 'Choose services' }).click()
     for (const [service, tag] of Object.entries(overrides)) {
+      await page.getByRole('button', { name: `Change version of ${service}` }).click()
       await page.getByLabel(`Version for ${service}`).selectOption(tag)
     }
   }

@@ -1,0 +1,407 @@
+// How a run is going, for any job shape. Three views of the same legs:
+//   By step     the steps in run order, each with a strip of its service legs, and the chosen step's legs;
+//   By service  one row per service with a segment per step, sized by how long it took;
+//   Full log    the whole run's log.
+// The chosen item is the console's scope (in the address), so the view follows the scope: the whole run is
+// the full log, a service is By service, a step is By step, and one leg stays in the view it was chosen from.
+import { useMemo, useState, useSyncExternalStore } from 'react'
+import { Link } from 'react-router-dom'
+import type { LegState, RunDetail, RunLeg, RunStep } from '../../api/types'
+import { isFinalRunState } from '../../api/types'
+import { Segmented, statusLabel, statusShape, statusTone } from '../../ui'
+import { servicePath } from '../service/servicePath'
+import { needsAttention, planningStep } from './consoleModel'
+import { wholeRun, type ConsoleScope } from './scope'
+import './run-progress.css'
+
+type View = 'step' | 'service' | 'log'
+
+const viewOptions = [
+  { value: 'step', label: 'By step' },
+  { value: 'service', label: 'By service' },
+  { value: 'log', label: 'Full log' },
+]
+
+// A clock for the running legs' "took so far", ticking every second while some leg is still at work.
+const secondListeners = new Set<() => void>()
+let secondTimer: ReturnType<typeof setInterval> | undefined
+function subscribeSeconds(listener: () => void): () => void {
+  secondListeners.add(listener)
+  secondTimer ??= setInterval(() => secondListeners.forEach((notify) => notify()), 1000)
+  return () => {
+    secondListeners.delete(listener)
+    if (secondListeners.size === 0 && secondTimer !== undefined) {
+      clearInterval(secondTimer)
+      secondTimer = undefined
+    }
+  }
+}
+const currentSecond = () => Math.floor(Date.now() / 1000) * 1000
+const noSubscription = () => () => {}
+
+/** Now, to the second; it only ticks while the run is not final (a final run's legs all have an end). */
+function useNow(ticking: boolean): number {
+  return useSyncExternalStore(ticking ? subscribeSeconds : noSubscription, currentSecond)
+}
+
+const ms = (iso: string | null) => (iso ? new Date(iso).getTime() : Number.NaN)
+
+/** Seconds the leg took, or has taken so far while it runs; null when it never started. */
+function secondsOf(leg: RunLeg, now: number): number | null {
+  const start = ms(leg.started_at)
+  if (Number.isNaN(start)) return null
+  const end = Number.isNaN(ms(leg.finished_at)) ? now : ms(leg.finished_at)
+  return Math.max(0, Math.round((end - start) / 1000))
+}
+
+export function duration(seconds: number): string {
+  if (seconds < 60) return `${seconds}s`
+  const minutes = Math.floor(seconds / 60)
+  if (minutes < 60) return `${minutes}m ${String(seconds % 60).padStart(2, '0')}s`
+  return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, '0')}m`
+}
+
+const pad = (value: number) => String(value).padStart(2, '0')
+function clock(iso: string | null): string {
+  const at = new Date(iso ?? '')
+  return Number.isNaN(at.getTime()) ? '' : `${pad(at.getHours())}:${pad(at.getMinutes())}:${pad(at.getSeconds())}`
+}
+
+const live = (state: LegState) => state === 'running' || state === 'claimed'
+
+/** The one state that stands for several legs: trouble first, then work in progress, then done. */
+function overall(states: LegState[]): LegState {
+  for (const state of ['failed', 'unknown', 'running', 'claimed'] as const) if (states.includes(state)) return state
+  if (states.length > 0 && states.every((state) => state === 'succeeded')) return 'succeeded'
+  for (const state of ['queued', 'pending'] as const) if (states.includes(state)) return state
+  if (states.includes('succeeded')) return 'succeeded'
+  return states[0] ?? 'pending'
+}
+
+function Mark({ state }: { state: LegState }) {
+  return (
+    <span className="rp-mark" data-tone={statusTone(state)}>
+      <span className="ui-shape" data-shape={statusShape(state)} aria-hidden="true" />
+    </span>
+  )
+}
+
+interface StepRow {
+  key: string // the step name, or ":resolve" / ":revalidate"
+  label: string
+  use: string
+  group: string
+  maxParallel: number
+  legs: RunLeg[]
+  planning: boolean
+}
+
+function buildRows(run: RunDetail): StepRow[] {
+  const rows: StepRow[] = []
+  for (const kind of ['resolve', 'revalidate'] as const) {
+    const legs = run.legs.filter((leg) => leg.kind === kind)
+    if (legs.length > 0) rows.push({ key: planningStep(kind), label: kind === 'resolve' ? 'Resolve' : 'Revalidate', use: 'plan', group: '', maxParallel: 0, legs, planning: true })
+  }
+  const steps: RunStep[] = [...run.steps].sort((a, b) => a.position - b.position)
+  for (const step of steps) {
+    rows.push({
+      key: step.name,
+      label: step.name,
+      use: step.use,
+      group: step.group,
+      maxParallel: step.max_parallel,
+      legs: run.legs.filter((leg) => leg.kind === 'step' && leg.step === step.name && leg.service !== ''),
+      planning: false,
+    })
+  }
+  return rows
+}
+
+/** Trouble first, then legs at work, then finished legs slowest first, then the ones that never ran. */
+function legOrder(now: number) {
+  const rank = (leg: RunLeg) => (needsAttention(leg.state) ? 0 : live(leg.state) ? 1 : leg.state === 'succeeded' ? 2 : 3)
+  return (a: RunLeg, b: RunLeg) => rank(a) - rank(b) || (secondsOf(b, now) ?? -1) - (secondsOf(a, now) ?? -1)
+}
+
+function spanOf(legs: RunLeg[], now: number): string {
+  const times = legs.map((leg) => secondsOf(leg, now)).filter((value): value is number => value !== null)
+  if (times.length === 0) return ''
+  const low = Math.min(...times)
+  const high = Math.max(...times)
+  return low === high ? duration(low) : `${duration(low)}–${duration(high)}`
+}
+
+export function RunProgress({ run, scope, onSelect }: { run: RunDetail; scope: ConsoleScope; onSelect(scope: ConsoleScope): void }) {
+  const now = useNow(!isFinalRunState(run.state))
+  const rows = useMemo(() => buildRows(run), [run])
+  const stepRows = rows.filter((row) => !row.planning)
+  // A leg chosen from By service stays in By service; every other leg shows in By step.
+  const [legView, setLegView] = useState<'step' | 'service'>('step')
+  const viewOf: View = scope.kind === 'run' ? 'log' : scope.kind === 'service' ? 'service' : scope.kind === 'leg' ? legView : 'step'
+
+  const services = useMemo(() => {
+    const seen: string[] = []
+    for (const row of stepRows) for (const leg of row.legs) if (!seen.includes(leg.service)) seen.push(leg.service)
+    return seen
+  }, [stepRows])
+
+  const firstStep = (stepRows.find((row) => row.legs.some((leg) => needsAttention(leg.state))) ?? stepRows[0] ?? rows[0])?.key
+  const switchView = (next: string) => {
+    if (next === 'log') onSelect(wholeRun)
+    if (next === 'service' && services[0]) onSelect({ kind: 'service', service: services[0] })
+    if (next === 'step' && firstStep) onSelect({ kind: 'step', step: firstStep })
+  }
+
+  // A step the run does not have (an old or mistyped address) falls back to the first step that needs attention.
+  const named = scope.kind === 'step' || scope.kind === 'leg' ? scope.step : undefined
+  const chosenStep = named !== undefined && rows.some((row) => row.key === named) ? named : firstStep
+  const chooseLeg = (from: 'step' | 'service', step: string, service: string) => {
+    setLegView(from)
+    const same = scope.kind === 'leg' && scope.step === step && scope.service === service
+    onSelect(same ? (from === 'step' ? { kind: 'step', step } : { kind: 'service', service }) : { kind: 'leg', step, service })
+  }
+
+  return (
+    <section className="rp" aria-label="Progress">
+      <div className="rp-head">
+        <h2>Progress</h2>
+        <div className="rp-legend" aria-hidden="true">
+          <span data-tone="ok">done</span>
+          <span data-tone="run">running</span>
+          <span data-tone="bad">failed</span>
+          <span data-tone="neutral">waiting or skipped</span>
+        </div>
+        <Segmented className="rp-views" label="Progress view" options={viewOptions} value={viewOf} onChange={switchView} />
+      </div>
+
+      {viewOf === 'step' && (
+        <div className="rp-split">
+          <div className="rp-steps" role="list" aria-label="Steps in run order">
+            {rows.map((row, index) => {
+              const state = overall(row.legs.map((leg) => leg.state))
+              const done = row.legs.filter((leg) => leg.state === 'succeeded').length
+              const first = index === 0 || rows[index - 1]?.planning !== row.planning
+              return (
+                <div key={row.key} role="listitem">
+                  {first && <div className="rp-phase">{row.planning ? 'Before deploy' : 'Steps'}</div>}
+                  <button
+                    type="button"
+                    className="rp-step"
+                    data-step={row.key}
+                    aria-current={chosenStep === row.key && scope.kind !== 'run' ? 'true' : undefined}
+                    onClick={() => onSelect({ kind: 'step', step: row.key })}
+                  >
+                    <Mark state={state} />
+                    <span className="rp-step-name">
+                      <b>{row.label}</b>
+                      {!row.planning && <span className="rp-use">{row.use}</span>}
+                      {!row.planning && (
+                        <span className="rp-sub">
+                          {row.group}
+                          {row.legs.length > 0 && ` · ${done}/${row.legs.length}`}
+                          {row.maxParallel > 0 && ` · ${row.maxParallel} at a time`}
+                        </span>
+                      )}
+                    </span>
+                    <span className="rp-span">{spanOf(row.legs, now)}</span>
+                    <span className="rp-sr">{statusLabel(state)}</span>
+                    {!row.planning && row.legs.length > 0 && (
+                      <span className="rp-strip" aria-hidden="true">
+                        {row.legs.map((leg) => (
+                          <span key={leg.id} className="rp-sq" data-testid="leg-square" data-tone={statusTone(leg.state)} title={`${leg.service}: ${statusLabel(leg.state)}`} />
+                        ))}
+                      </span>
+                    )}
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+          <StepLegs run={run} row={rows.find((row) => row.key === chosenStep)} scope={scope} now={now} onLeg={(step, service) => chooseLeg('step', step, service)} />
+        </div>
+      )}
+
+      {viewOf === 'service' && (
+        <ByService
+          run={run}
+          stepRows={stepRows}
+          services={services}
+          scope={scope}
+          now={now}
+          onService={(service) => onSelect({ kind: 'service', service })}
+          onLeg={(step, service) => chooseLeg('service', step, service)}
+        />
+      )}
+
+      {viewOf === 'log' && <p className="rp-note">The whole run in order: planning, then every step and service as it happened. Filter lines or show errors only to narrow it.</p>}
+    </section>
+  )
+}
+
+function StepLegs({
+  row,
+  scope,
+  now,
+  onLeg,
+}: {
+  run: RunDetail
+  row: StepRow | undefined
+  scope: ConsoleScope
+  now: number
+  onLeg(step: string, service: string): void
+}) {
+  if (!row) return null
+  if (row.planning || row.legs.length === 0) {
+    return (
+      <div className="rp-legs">
+        <div className="rp-legs-h">
+          <h3>{row.label}</h3>
+        </div>
+        <p className="rp-note">{row.planning ? 'Checks made before anything is deployed. Its log is below.' : 'This step has no service legs. Its log is below.'}</p>
+      </div>
+    )
+  }
+  const legs = [...row.legs].sort(legOrder(now))
+  const starts = legs.map((leg) => ms(leg.started_at)).filter((value) => !Number.isNaN(value))
+  const ends = legs.map((leg) => (Number.isNaN(ms(leg.finished_at)) ? (Number.isNaN(ms(leg.started_at)) ? Number.NaN : now) : ms(leg.finished_at))).filter((value) => !Number.isNaN(value))
+  const t0 = starts.length > 0 ? Math.min(...starts) : now
+  const t1 = Math.max(t0 + 1000, ...ends)
+  const finished = legs.filter((leg) => leg.state === 'succeeded')
+  const slowest = finished.length > 1 ? finished.reduce((a, b) => ((secondsOf(a, now) ?? 0) >= (secondsOf(b, now) ?? 0) ? a : b)).id : null
+
+  return (
+    <div className="rp-legs">
+      <div className="rp-legs-h">
+        <h3>{row.label}</h3>
+        <span className="rp-sub">{`${row.use} · ${row.group} · ${legs.length} ${legs.length === 1 ? 'service' : 'services'}`}</span>
+      </div>
+      <div className="rp-legs-scroll">
+        <table aria-label={`${row.label} legs`}>
+          <thead>
+            <tr>
+              <th>Service</th>
+              <th>When</th>
+              <th className="rp-num">Started</th>
+              <th className="rp-num">Took</th>
+            </tr>
+          </thead>
+          <tbody>
+            {legs.map((leg) => {
+              const seconds = secondsOf(leg, now)
+              const start = ms(leg.started_at)
+              const left = Number.isNaN(start) ? 0 : ((start - t0) / (t1 - t0)) * 100
+              const width = seconds === null ? 0 : Math.max(1.5, ((seconds * 1000) / (t1 - t0)) * 100)
+              const chosen = scope.kind === 'leg' && scope.step === row.key && scope.service === leg.service
+              return (
+                <tr key={leg.id} data-service={leg.service} aria-current={chosen ? 'true' : undefined}>
+                  <td className="rp-svc">
+                    <Mark state={leg.state} />
+                    <button type="button" className="rp-link" aria-label={`Show the log of ${leg.service} in ${row.key}`} onClick={() => onLeg(row.key, leg.service)}>
+                      {leg.service}
+                    </button>
+                    {needsAttention(leg.state) ? <span className="rp-tag rp-tag-bad">{statusLabel(leg.state)}</span> : <span className="rp-sr">{statusLabel(leg.state)}</span>}
+                    {leg.id === slowest && <span className="rp-tag rp-tag-slow">slowest</span>}
+                    {leg.attempt > 1 && <span className="rp-sub">attempt {leg.attempt}</span>}
+                    <Link className="rp-page" to={servicePath(leg.service)} aria-label={`${leg.service} service page`}>
+                      Page
+                    </Link>
+                  </td>
+                  <td className="rp-when">
+                    <span className="rp-bar">
+                      {seconds !== null && <span data-tone={statusTone(leg.state)} style={{ left: `${left}%`, width: `${Math.min(width, 100 - left)}%` }} />}
+                    </span>
+                  </td>
+                  <td className="rp-num">{clock(leg.started_at)}</td>
+                  <td className="rp-num">{seconds === null ? statusLabel(leg.state) : `${duration(seconds)}${live(leg.state) ? '…' : ''}`}</td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
+
+function ByService({
+  stepRows,
+  services,
+  scope,
+  now,
+  onService,
+  onLeg,
+}: {
+  run: RunDetail
+  stepRows: StepRow[]
+  services: string[]
+  scope: ConsoleScope
+  now: number
+  onService(service: string): void
+  onLeg(step: string, service: string): void
+}) {
+  // Services are listed under the group of the first step they take part in, groups in run order.
+  const groups: { group: string; steps: StepRow[]; services: string[] }[] = []
+  for (const service of services) {
+    const first = stepRows.find((row) => row.legs.some((leg) => leg.service === service))
+    const group = first?.group ?? ''
+    let entry = groups.find((candidate) => candidate.group === group)
+    if (!entry) {
+      entry = { group, steps: stepRows.filter((row) => row.group === group), services: [] }
+      groups.push(entry)
+    }
+    entry.services.push(service)
+  }
+
+  return (
+    <div className="rp-bysvc">
+      <table aria-label="Services">
+        <tbody>
+          {groups.map((entry) => [
+            <tr key={`g-${entry.group}`} className="rp-grp">
+              <th colSpan={3} scope="colgroup">
+                {entry.group}
+                <span className="rp-sub">{` · ${entry.steps.map((row) => row.label).join(' → ')}`}</span>
+              </th>
+            </tr>,
+            ...entry.services.map((service) => {
+              const parts = stepRows
+                .map((row) => ({ row, leg: row.legs.find((leg) => leg.service === service) }))
+                .filter((part): part is { row: StepRow; leg: RunLeg } => part.leg !== undefined)
+              const total = parts.reduce((sum, part) => sum + (secondsOf(part.leg, now) ?? 0), 0)
+              const chosen = scope.kind === 'service' && scope.service === service
+              return (
+                <tr key={service} className="rp-srow" aria-current={chosen ? 'true' : undefined}>
+                  <th scope="row">
+                    <button type="button" className="rp-link" onClick={() => onService(service)}>
+                      {service}
+                    </button>
+                  </th>
+                  <td className="rp-segs">
+                    {parts.map(({ row, leg }) => {
+                      const seconds = secondsOf(leg, now)
+                      const isChosen = scope.kind === 'leg' && scope.step === row.key && scope.service === service
+                      return (
+                        <button
+                          key={leg.id}
+                          type="button"
+                          className="rp-seg"
+                          data-tone={statusTone(leg.state)}
+                          aria-current={isChosen ? 'true' : undefined}
+                          style={{ flexGrow: Math.max(4, seconds ?? 4) }}
+                          aria-label={`${service} in ${row.key}: ${statusLabel(leg.state)}${seconds === null ? '' : `, ${duration(seconds)}`}`}
+                          title={`${row.key}: ${statusLabel(leg.state)}${seconds === null ? '' : `, ${duration(seconds)}`}`}
+                          onClick={() => onLeg(row.key, service)}
+                        />
+                      )
+                    })}
+                  </td>
+                  <td className="rp-num">{duration(total)}</td>
+                </tr>
+              )
+            }),
+          ])}
+        </tbody>
+      </table>
+    </div>
+  )
+}

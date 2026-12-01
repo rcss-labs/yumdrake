@@ -58,7 +58,7 @@ A run that is `resolving`, `queued`, `running` or `cancelling` when a command re
 yumdrake validate <inventory-dir> [--job <file>]...
 ```
 
-Checks `accounts.yaml`, `services/*.yaml` and any job files, with no network and no sign-in.
+Checks `accounts.yaml`, every `.yaml` file under `services/` (in folders at any depth) and any job files, with no network and no sign-in.
 
 - Each problem goes to standard error as `file:line: message`, sorted by file and line.
 - Standard output shows `OK: 5 environments, 2 services, 1 jobs` or `FAILED: N problems`.

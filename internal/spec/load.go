@@ -37,11 +37,10 @@ func LoadDir(inventoryDir string, jobFiles []string) (Inventory, []Job, Problems
 		environments, parseProblems := ParseAccounts(accountsPath, data)
 		problems = append(problems, parseProblems...)
 
-		servicePaths, err := filepath.Glob(filepath.Join(inventoryDir, "services", "*.yaml"))
+		servicePaths, ymlPaths, err := serviceFiles(filepath.Join(inventoryDir, "services"))
 		if err != nil {
 			readFailure(filepath.Join(inventoryDir, "services"), err)
 		}
-		sort.Strings(servicePaths)
 		var services []Service
 		for _, path := range servicePaths {
 			data, err := readFile(path)
@@ -58,11 +57,6 @@ func LoadDir(inventoryDir string, jobFiles []string) (Inventory, []Job, Problems
 			}
 			services = append(services, service)
 		}
-		ymlPaths, err := filepath.Glob(filepath.Join(inventoryDir, "services", "*.yml"))
-		if err != nil {
-			readFailure(filepath.Join(inventoryDir, "services"), err)
-		}
-		sort.Strings(ymlPaths)
 		for _, path := range ymlPaths {
 			problems = append(problems, YmlExtensionProblem(path))
 		}
@@ -94,6 +88,33 @@ func LoadDir(inventoryDir string, jobFiles []string) (Inventory, []Job, Problems
 // which accounts.yaml replaced.
 func ReplacedEnvironmentsProblem(file string) Problem {
 	return Problem{File: file, Message: "environments.yaml was replaced by accounts.yaml: list each environment under its AWS account"}
+}
+
+// serviceFiles lists the *.yaml and *.yml files under dir, in folders at any
+// depth, each list sorted. A missing dir is no files: accounts.yaml alone is a
+// valid inventory.
+func serviceFiles(dir string) (yamlPaths, ymlPaths []string, err error) {
+	err = filepath.WalkDir(dir, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			if path == dir && errors.Is(walkErr, fs.ErrNotExist) {
+				return filepath.SkipDir
+			}
+			return walkErr
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		switch filepath.Ext(path) {
+		case ".yaml":
+			yamlPaths = append(yamlPaths, path)
+		case ".yml":
+			ymlPaths = append(ymlPaths, path)
+		}
+		return nil
+	})
+	sort.Strings(yamlPaths)
+	sort.Strings(ymlPaths)
+	return yamlPaths, ymlPaths, err
 }
 
 func fileExists(path string) bool {

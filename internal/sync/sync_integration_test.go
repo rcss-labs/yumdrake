@@ -968,6 +968,78 @@ func TestYmlServiceFileIsReportedNotIgnored(t *testing.T) {
 	}
 }
 
+func TestServicesInNestedFoldersAreRead(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.configureInventory()
+	h.src.put(invRepo, "c1", invPath+"/accounts.yaml", fixture(t, "accounts.yaml"))
+	h.src.put(invRepo, "c1", invPath+"/services/shop/payments/eu/orders.yaml", fixture(t, "services/orders.yaml"))
+	h.src.put(invRepo, "c1", invPath+"/services/backend-api.yaml", fixture(t, "services/backend-api.yaml"))
+	h.src.setHead(invRepo, "main", "c1")
+	if err := h.engine.SyncInventory(context.Background()); err != nil {
+		t.Fatalf("SyncInventory: %v", err)
+	}
+	inv := h.inventoryOf(h.active())
+	for _, name := range []string{"orders", "backend-api"} {
+		if _, ok := inv.Services[name]; !ok {
+			t.Errorf("service %q not in the active inventory; problems: %s", name, h.status().Problems)
+		}
+	}
+}
+
+func TestYmlServiceFileInANestedFolderIsReported(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.configureInventory()
+	h.pushInventory("c1")
+	h.src.put(invRepo, "c1", invPath+"/services/shop/eu/payments.yml", fixture(t, "services/orders.yaml"))
+	if err := h.engine.SyncInventory(context.Background()); err != nil {
+		t.Fatalf("SyncInventory: %v", err)
+	}
+	text := problemsText(t, h.status().Problems)
+	if !strings.Contains(text, "services/shop/eu/payments.yml") || !strings.Contains(text, ".yaml extension") {
+		t.Fatalf("problems do not name the nested .yml file:\n%s", text)
+	}
+}
+
+// A commit rejected by one release may be valid under the next one (a rule was
+// relaxed), so a restarted server checks a rejected head again once. The same
+// process does not re-read it on every poll.
+func TestRejectedCommitIsCheckedAgainAfterARestart(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.configureInventory()
+	h.pushInventory("c1")
+	h.src.put(invRepo, "c1", invPath+"/services/payments.yml", fixture(t, "services/orders.yaml"))
+	if err := h.engine.SyncInventory(context.Background()); err != nil {
+		t.Fatalf("SyncInventory: %v", err)
+	}
+	if h.status().ProblemsCommit != "c1" {
+		t.Fatalf("c1 was not rejected: %+v", h.status())
+	}
+	// Stands in for a release whose rules accept what was refused before.
+	h.src.remove(invRepo, "c1", invPath+"/services/payments.yml")
+	h.tick()
+	if err := h.engine.SyncInventory(context.Background()); err != nil {
+		t.Fatalf("SyncInventory: %v", err)
+	}
+	if h.status().ProblemsCommit != "c1" {
+		t.Fatalf("the same process re-read a rejected commit: %+v", h.status())
+	}
+
+	restarted := NewEngine(h.pool,
+		func(context.Context, string) (Source, error) { return h.src, nil },
+		slog.New(slog.NewTextHandler(io.Discard, nil)),
+		func() time.Time { return h.clock })
+	h.tick()
+	if err := restarted.SyncInventory(context.Background()); err != nil {
+		t.Fatalf("SyncInventory after restart: %v", err)
+	}
+	if active := h.active(); active.Commit != "c1" {
+		t.Fatalf("active commit = %q after restart, want c1 accepted; status %+v", active.Commit, h.status())
+	}
+}
+
 func TestRateLimitEndsTheRoundWithoutMoreGitHubCalls(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)

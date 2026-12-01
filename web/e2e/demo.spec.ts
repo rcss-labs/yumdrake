@@ -159,7 +159,6 @@ test('the deployer stops the worker in qa with no version picker, then starts it
     await expect(page.getByRole('heading', { name: 'Environment', level: 2 })).toBeVisible()
     await page.getByLabel('Environment', { exact: true }).selectOption({ label: 'qa (preprod)' })
     await expect(page.getByLabel('Everything version')).toHaveCount(0)
-    await page.getByRole('button', { name: 'Choose services' }).click()
     await page.getByRole('checkbox', { name: 'web', exact: true }).uncheck()
     await page.getByRole('checkbox', { name: 'api', exact: true }).uncheck()
     await expect(page.getByRole('checkbox', { name: 'worker', exact: true })).toBeChecked()

@@ -90,9 +90,11 @@ test('a run with a failing service starts at once, is watched and read, and a sl
   const logLines = consoleRegion.getByRole('log', { name: 'Log lines' })
   await expect(consoleRegion.getByText(/[1-9]\d* of [1-9]\d* lines/)).toBeVisible({ timeout: 60_000 })
   await expect(logLines).not.toContainText('No log lines yet')
-  const tree = page.getByRole('navigation', { name: 'Steps and services' })
-  await expect(tree.getByRole('button', { name: /backend-api/ }).first()).toBeVisible()
+  const progress = page.getByRole('region', { name: 'Progress' })
+  await progress.getByRole('button', { name: 'By service' }).click()
+  await expect(progress.getByRole('button', { name: 'backend-api', exact: true })).toBeVisible()
   await shots(page, 'run-running')
+  await progress.getByRole('button', { name: 'Full log' }).click()
 
   await expect(page.getByRole('heading', { name: /^Run #\d+/ }).getByText('Failed')).toBeVisible({ timeout: 90_000 })
   const failed = page.getByRole('region', { name: 'What failed' })
@@ -114,7 +116,7 @@ test('a run with a failing service starts at once, is watched and read, and a sl
   await expect(consoleRegion.getByText(/[1-9]\d* error lines?/)).toBeVisible()
   await expect(logLines).toContainText('tasks started but the target group reports unhealthy')
   await expect(logLines).not.toContainText('Run created by')
-  await tree.getByRole('button', { name: /Whole run/ }).click()
+  await progress.getByRole('button', { name: 'Full log' }).click()
   await expect(logLines).toContainText('Run created by')
 
   // ---- Second run: a slow version, cancelled from the run page ----

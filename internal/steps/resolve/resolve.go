@@ -996,9 +996,12 @@ func (s *serviceRun) destination(ctx context.Context, item *manifest.ConfigItem,
 //
 // account is the account whose credential reads it: "" is the environment's.
 func (s *serviceRun) getObject(ctx context.Context, ref awsx.S3Ref, label, account string) (data []byte, versionID string, found bool, err error) {
-	region := s.region
-	if region == "" && !s.t.env.HasECS() {
-		region = s.r.x.d.BucketRegion(ctx, ref.Bucket)
+	// A bucket is read in its own region: config buckets often sit in another
+	// region than the service. The service's region is only the fallback when
+	// the bucket's region cannot be learned.
+	region := s.r.x.d.BucketRegion(ctx, ref.Bucket)
+	if region == "" {
+		region = s.region
 	}
 	if region == "" {
 		if !s.t.env.HasECS() {

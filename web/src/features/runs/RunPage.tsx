@@ -13,7 +13,7 @@ import { PlanPanel } from './PlanPanel'
 import { Reconcile } from './Reconcile'
 import { RunActions } from './RunActions'
 import { RunFacts } from './RunFacts'
-import { StepsTree } from './StepsTree'
+import { RunProgress } from './RunProgress'
 import { WhatFailed } from './WhatFailed'
 import { plural, serviceProgress, updatedCount } from './runModel'
 import { useConsoleScope } from './scope'
@@ -171,10 +171,8 @@ function RunView({ id }: { id: number }) {
       {run.state === 'needs_reconciliation' && <Reconcile run={run} onShowLog={setScope} />}
       {(failedStates.includes(run.state) || run.state === 'cancelled') && <WhatFailed run={run} onShowLog={setScope} />}
       <PlanPanel run={run} />
-      <div className="run-work">
-        <StepsTree run={run} lines={live.lines} scope={scope} onSelect={setScope} />
-        <Console run={run} live={live} scope={scope} />
-      </div>
+      <RunProgress run={run} scope={scope} onSelect={setScope} />
+      <Console run={run} live={live} scope={scope} />
     </div>
   )
 }

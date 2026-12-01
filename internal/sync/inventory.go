@@ -93,8 +93,9 @@ func (e *Engine) syncInventory(ctx context.Context) error {
 		at := e.now()
 		return store.SaveInventoryStatus(ctx, e.pool, store.InventoryStatus{CheckedAt: &at})
 	}
-	if status.Problems != nil && status.ProblemsCommit == head {
-		// Already rejected; a commit's content never changes.
+	if status.Problems != nil && status.ProblemsCommit == head && !e.firstBackfill("rejected:"+head) {
+		// Already rejected; a commit's content never changes. Each process
+		// checks it once more, since a newer release may accept it.
 		at := e.now()
 		status.CheckedAt = &at
 		return store.SaveInventoryStatus(ctx, e.pool, status)
@@ -111,6 +112,7 @@ func (e *Engine) syncInventory(ctx context.Context) error {
 			return fmt.Errorf("encode problems: %w", err)
 		}
 		e.log.Info("inventory commit rejected", "commit", head, "problems", len(problems))
+		e.firstBackfill("rejected:" + head) // this process has now checked it
 		return store.SaveInventoryStatus(ctx, e.pool, store.InventoryStatus{CheckedAt: &at, Problems: encoded, ProblemsCommit: head})
 	}
 
@@ -225,11 +227,10 @@ func (e *Engine) readInventory(ctx context.Context, source Source, src store.Inv
 			haveAccounts = true
 		case relative == replacedEnvironmentsFile:
 			problems = append(problems, spec.ReplacedEnvironmentsProblem(replacedEnvironmentsFile))
-		case strings.HasPrefix(relative, "services/") && strings.HasSuffix(relative, ".yml") &&
-			!strings.Contains(strings.TrimPrefix(relative, "services/"), "/"):
+		// Service files may sit in folders under services/, at any depth.
+		case strings.HasPrefix(relative, "services/") && strings.HasSuffix(relative, ".yml"):
 			problems = append(problems, spec.YmlExtensionProblem(relative))
-		case strings.HasPrefix(relative, "services/") && strings.HasSuffix(relative, ".yaml") &&
-			!strings.Contains(strings.TrimPrefix(relative, "services/"), "/"):
+		case strings.HasPrefix(relative, "services/") && strings.HasSuffix(relative, ".yaml"):
 			serviceFiles = append(serviceFiles, relative)
 		}
 	}

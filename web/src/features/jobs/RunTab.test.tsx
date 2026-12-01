@@ -100,7 +100,6 @@ describe('the Run tab', () => {
     portalVersions()
     renderRunTab(3)
     await portalGroup()
-    await userEvent.click(screen.getByRole('button', { name: 'Choose services' }))
     await userEvent.click(screen.getByRole('checkbox', { name: 'billing' }))
     expect(screen.getByText('1 of 2 selected')).toBeInTheDocument()
     expect(screen.getByRole('checkbox', { name: /Portal services/ })).not.toBeChecked()
@@ -117,8 +116,9 @@ describe('the Run tab', () => {
     portalVersions()
     renderRunTab(3)
     await portalGroup()
-    await userEvent.click(screen.getByRole('button', { name: 'Choose services' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Change version of billing' }))
     await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Version for billing' }), '2.4.0')
+    expect(screen.getByText('2.4.0', { selector: '.run-pill-override' })).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Run' }))
     await waitFor(() => expect(created()).toHaveLength(1))
     expect(created()[0]!.body).toEqual({
@@ -141,7 +141,6 @@ describe('the Run tab', () => {
     portalVersions()
     renderRunTab(3, '&env=hetzner-03')
     await portalGroup()
-    await userEvent.click(screen.getByRole('button', { name: 'Choose services' }))
     const billing = screen.getByRole('checkbox', { name: 'billing' })
     expect(billing).toBeDisabled()
     expect(billing).not.toBeChecked()
@@ -153,6 +152,91 @@ describe('the Run tab', () => {
       environment: 'hetzner-03',
       selection: { portal: { version: '1.9.4', services: { 'backend-api': '1.9.4' } } },
       start: true,
+    })
+  })
+
+  it('lists every service of a group without a click, one row each', async () => {
+    portalVersions()
+    renderRunTab(3)
+    await portalGroup()
+    expect(screen.queryByRole('button', { name: 'Choose services' })).not.toBeInTheDocument()
+    const rows = within(screen.getByRole('table', { name: 'Portal services services' })).getAllByRole('row').slice(1)
+    expect(rows.map((row) => within(row).getByRole('checkbox').getAttribute('aria-label'))).toEqual(['backend-api', 'billing'])
+    expect(within(rows[0]!).getByText('group version')).toBeInTheDocument()
+  })
+
+  it('lists a service the environment lacks last, unticked, with the reason', async () => {
+    portalVersions()
+    mockState().jobs.find((job) => job.id === 3)!.definition!.groups[0]!.services = ['billing', 'backend-api']
+    renderRunTab(3, '&env=hetzner-03')
+    await portalGroup()
+    const rows = within(screen.getByRole('table', { name: 'Portal services services' })).getAllByRole('row').slice(1)
+    expect(rows.map((row) => within(row).getByRole('checkbox').getAttribute('aria-label'))).toEqual(['backend-api', 'billing'])
+    expect(within(rows[1]!).getByRole('checkbox')).toBeDisabled()
+    expect(within(rows[1]!).getByText('Not available: not in this environment')).toBeInTheDocument()
+  })
+
+  it('puts a service back on the group version with Reset', async () => {
+    portalVersions()
+    renderRunTab(3)
+    await portalGroup()
+    await userEvent.click(screen.getByRole('button', { name: 'Change version of billing' }))
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Version for billing' }), '2.4.0')
+    await userEvent.click(screen.getByRole('button', { name: 'Reset version of billing' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Run' }))
+    await waitFor(() => expect(created()).toHaveLength(1))
+    expect(created()[0]!.body).toMatchObject({ selection: { portal: { version: '1.9.4', services: { 'backend-api': '1.9.4', billing: '1.9.4' } } } })
+  })
+
+  describe('the buttons that set every version at once', () => {
+    function taggedVersions(common: string[]) {
+      const image = (tag: string) => ({ tag, digest: `sha256:${tag}`, pushed_at: '2026-11-26T12:00:00Z' })
+      server.use(
+        http.get('/api/v1/jobs/deploy-portal/versions', () =>
+          HttpResponse.json({
+            groups: { portal: { common, services: { 'backend-api': [...common, 'extra'].map(image), billing: common.map(image) }, unavailable: {} } },
+          }),
+        ),
+      )
+    }
+
+    it('sets the group to dev, and to the highest v tag compared as numbers', async () => {
+      taggedVersions(['alexd___HY-1103', 'dev', 'v2.9.4', 'v2.213.0', 'v2.212.1', 'v3.0.0-rc.1'])
+      renderRunTab(3)
+      const version = await screen.findByRole('combobox', { name: 'Portal services version' })
+      expect(version).toHaveValue('alexd___HY-1103')
+      await userEvent.click(screen.getByRole('button', { name: 'Set to v2.213.0' }))
+      expect(version).toHaveValue('v2.213.0')
+      await userEvent.click(screen.getByRole('button', { name: 'Set to dev' }))
+      expect(version).toHaveValue('dev')
+    })
+
+    it('clears per-service versions, so the whole run is on the one tag', async () => {
+      taggedVersions(['dev', 'v1.2.0', 'v1.1.0'])
+      renderRunTab(3)
+      await portalGroup()
+      await userEvent.click(screen.getByRole('button', { name: 'Change version of billing' }))
+      await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Version for billing' }), 'v1.1.0')
+      await userEvent.click(screen.getByRole('button', { name: 'Set to dev' }))
+      await userEvent.click(screen.getByRole('button', { name: 'Run' }))
+      await waitFor(() => expect(created()).toHaveLength(1))
+      expect(created()[0]!.body).toMatchObject({ selection: { portal: { version: 'dev', services: { 'backend-api': 'dev', billing: 'dev' } } } })
+    })
+
+    it('is disabled when a group does not have the tag, and says so', async () => {
+      taggedVersions(['feature-x'])
+      renderRunTab(3)
+      await portalGroup()
+      expect(screen.getByRole('button', { name: 'Set to dev' })).toBeDisabled()
+      expect(screen.getByRole('button', { name: 'Set to latest v tag' })).toBeDisabled()
+      expect(screen.getByText('Not every group has a dev or vX.Y.Z version.')).toBeInTheDocument()
+    })
+
+    it('is not shown when no group deploys a version', async () => {
+      mockState().jobs.find((job) => job.id === 2)!.definition!.groups[0]!.needs_version = false
+      renderRunTab(2)
+      expect(await screen.findByRole('checkbox', { name: /billing/ })).toBeChecked()
+      expect(screen.queryByRole('button', { name: /^Set to/ })).not.toBeInTheDocument()
     })
   })
 
@@ -189,8 +273,8 @@ describe('the Run tab', () => {
       job.definition!.groups[0]!.needs_version = false
       renderRunTab(3)
       await portalGroup()
-      await userEvent.click(screen.getByRole('button', { name: 'Choose services' }))
-      expect(screen.getByRole('checkbox', { name: 'billing' })).toBeChecked()
+        expect(screen.getByRole('checkbox', { name: 'billing' })).toBeChecked()
+      expect(screen.queryByRole('button', { name: 'Change version of billing' })).not.toBeInTheDocument()
       expect(screen.queryByRole('combobox', { name: 'Version for billing' })).not.toBeInTheDocument()
     })
 

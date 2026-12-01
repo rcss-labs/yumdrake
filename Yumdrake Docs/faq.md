@@ -46,7 +46,7 @@ No. A plan shows the names of env file keys that are added, removed or changed, 
 
 ## Where do env files come from?
 
-From GitHub, from the branch named after the version (`1.4.2` reads branch `v1.4.2`). In an environment with `config_fallback` on (the default for label `dev`), a missing branch falls back to `dev` with a warning; otherwise it fails the plan.
+From GitHub, from the branch with the same name as the version (`v2.213.0` reads branch `v2.213.0`, `dev` reads `dev`). In an environment with `config_fallback` on (the default for label `dev`), a missing branch falls back to `dev` with a warning; otherwise it fails the plan.
 
 ## How long are config copies kept?
 

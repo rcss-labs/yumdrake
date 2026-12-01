@@ -18,6 +18,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	gosync "sync"
@@ -867,6 +868,20 @@ func TestStartPostsTheRequestWhenOnlyThePostBindingIsOffered(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "SAMLRequest") ||
 		!strings.Contains(rec.Header().Get("Content-Security-Policy"), "nonce-") {
 		t.Fatalf("start: status %d %s, want an auto-posting form with a CSP nonce", rec.Code, failure(rec))
+	}
+	// Browsers check form-action on every redirect after the post, and identity
+	// providers redirect to their own sign-in page on another host (JumpCloud:
+	// sso.jumpcloud.com -> console.jumpcloud.com), so any https target is allowed.
+	csp := rec.Header().Get("Content-Security-Policy")
+	allowsHTTPS := false
+	for _, directive := range strings.Split(csp, ";") {
+		fields := strings.Fields(directive)
+		if len(fields) > 0 && fields[0] == "form-action" && slices.Contains(fields[1:], "https:") {
+			allowsHTTPS = true
+		}
+	}
+	if !allowsHTTPS {
+		t.Fatalf("start: CSP %q, want form-action to allow https: so the identity provider can redirect", csp)
 	}
 }
 

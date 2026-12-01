@@ -165,7 +165,7 @@ export function OverviewPage() {
           <Card className="ov-panel">
             <h2>Runs per day</h2>
             <div className="ov-panel-body">
-              <BarChart caption="Runs per day" days={chartDays} series={series} height={200} />
+              <BarChart caption="Runs per day" days={chartDays} series={series} />
             </div>
           </Card>
           <JobHistory label={label} />

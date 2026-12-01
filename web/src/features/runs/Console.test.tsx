@@ -8,7 +8,7 @@ import { ApiError } from '../../api/error'
 import type { ApiLogLine, LogGap, LogLevel, LogLine, RunDetail, RunLive } from '../../api/types'
 import { failNext, mockState, requests, runIds } from '../../test/server'
 import { Console } from './Console'
-import { StepsTree } from './StepsTree'
+import { RunProgress } from './RunProgress'
 import { wholeRun, type ConsoleScope } from './scope'
 import { useRunLive } from './useRunLive'
 
@@ -70,6 +70,12 @@ describe('Console scope and counts', () => {
       'billing: NoSuchKey',
     ])
     expect(screen.getByText('3 of 3 lines, 1 error line')).toBeInTheDocument()
+  })
+
+  it('shows one leg: the lines of one service in one step, titled with both', () => {
+    const { container } = render(<Console run={run} live={liveOf(run, sample)} scope={{ kind: 'leg', step: 'copy-config', service: 'billing' }} />)
+    expect(rowsOf(container).map((text) => text.replace(/^.*?billing/, 'billing'))).toEqual(['billing: reading source', 'billing: NoSuchKey'])
+    expect(screen.getByText('copy-config › billing')).toBeInTheDocument()
   })
 
   it('shows a service with its lines from every step, including its config step', () => {
@@ -382,7 +388,7 @@ describe('Console with thousands of lines', () => {
       const [scope, setScope] = useState<ConsoleScope>(wholeRun)
       return (
         <MemoryRouter>
-          <StepsTree run={run} lines={lines} scope={scope} onSelect={setScope} />
+          <RunProgress run={run} scope={scope} onSelect={setScope} />
           <Console run={run} live={liveOf(run, lines)} scope={scope} />
         </MemoryRouter>
       )
@@ -408,7 +414,8 @@ describe('Console with thousands of lines', () => {
     expect(t5000).toBeLessThanOrEqual(15 * Math.max(t500, 50))
 
     const clickStart = process.cpuUsage()
-    await userEvent.click(screen.getAllByRole('button', { name: /^billing/ })[0] as HTMLElement)
+    await userEvent.click(screen.getByRole('button', { name: 'By service' }))
+    await userEvent.click(screen.getByRole('button', { name: 'billing' }))
     const shown = rowsOf(container)
     // A hang still fails: the test's own timeout ends it.
     expect(cpuMs(clickStart)).toBeLessThanOrEqual(15 * Math.max(t500, 50))

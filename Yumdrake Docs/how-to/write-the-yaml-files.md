@@ -146,7 +146,7 @@ A label uses lower-case letters, digits and hyphens, starts with a letter and ha
         config_fallback: true
 ```
 
-Yumdrake reads a service's env files from a Git branch named after the version being deployed: version `1.4.2` reads branch `v1.4.2`. `config_fallback` decides what happens when that branch does not exist.
+Yumdrake reads a service's env files from the Git branch with the same name as the version being deployed: version `v1.4.2` reads branch `v1.4.2`, and `dev` reads `dev`. `config_fallback` decides what happens when that branch does not exist.
 
 | Value | What happens when the branch is missing |
 | --- | --- |
@@ -161,6 +161,8 @@ The account's display name is not in this file. An administrator sets it in the 
 ## Services
 
 A service file describes one service: where it runs in each environment and which config files it needs there. It lives at `services/<name>.yaml`, and the `name` inside must equal the file name. This one is `services/worker.yaml`.
+
+With many services, put the files in folders under `services/`, as deep as you like: `services/shop/payments/worker.yaml` is read the same way. Folders only keep the files tidy. The service is still called `worker`, and no other file in any folder may use that name.
 
 ### The smallest service
 
@@ -423,7 +425,7 @@ Yumdrake checks the inventory as a whole, and refuses it when:
 
 - a service uses an environment that is not in `accounts.yaml`;
 - the account in an `ecs_service` ARN is not the account of its environment;
-- two config files in one environment have the same destination, even in different services;
+- two different config files in one environment have the same destination, even in different services. The same file (same source, same destination) may be listed under every service that reads it, for example one TOML shared by 50 services;
 - the same ECS service or the same destination appears under two environments;
 - a `versions.account` or a `source_account` names an account that is not in `accounts.yaml`.
 
