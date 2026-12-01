@@ -438,3 +438,41 @@ func TestAPublishThatStoppedPartWayRestoresExactlyWhatItChanged(t *testing.T) {
 		t.Errorf("the restore changed %v, want exactly a.js and b.css put back", changes)
 	}
 }
+
+// A restore that only puts headers back (the publish only changed them) has the
+// same bytes live before and after, so a takeover cannot tell from the listing
+// whether the first attempt sent it.
+func headerOnlyRestore(t *testing.T) (*fixture, restoreOf) {
+	t.Helper()
+	f := newFixture(t)
+	f.world.putObject(dstAccount, siteBucket+"/live/a.html", object{data: []byte("A0"), etag: etagOf([]byte("A0")), contentType: "text/plain"})
+	f.folder(map[string]string{"a.html": "A0"})
+	return f, f.publishFor(t)
+}
+
+func TestATakeoverOfARestoreSendsAHeaderOnlyPutBackTheFirstAttemptNeverSent(t *testing.T) {
+	f, r := headerOnlyRestore(t)
+	if got := f.object("a.html"); got.contentType == "text/plain" {
+		t.Fatalf("the publish did not change the headers: %+v", got)
+	}
+	f.world.fail[" PutObject "+siteBucket+"/live/a.html"] = errDropped
+	f.wantRestored(f.restore(r), "unknown", r)
+	delete(f.world.fail, " PutObject "+siteBucket+"/live/a.html")
+	r.env.Attempt = 2
+	f.wantRestored(f.restore(r), "succeeded", r)
+	if got := f.object("a.html"); got.contentType != "text/plain" || string(got.data) != "A0" {
+		t.Errorf("a.html = %+v, want the headers it had before the publish", got)
+	}
+}
+
+func TestATakeoverOfARestoreAfterAHeaderOnlyPutBackWasSentStillSucceeds(t *testing.T) {
+	f, r := headerOnlyRestore(t)
+	f.world.afterPut = map[string]func(context.Context) error{"live/a.html": func(context.Context) error { return errDropped }}
+	f.wantRestored(f.restore(r), "unknown", r)
+	f.world.afterPut = nil
+	r.env.Attempt = 2
+	f.wantRestored(f.restore(r), "succeeded", r)
+	if got := f.object("a.html"); got.contentType != "text/plain" {
+		t.Errorf("a.html = %+v", got)
+	}
+}

@@ -827,3 +827,51 @@ func TestPartialFilesOfAFailedRunAreRemovedFromTheTempDir(t *testing.T) {
 	f.want(out, "failed")
 	f.tempEmpty()
 }
+
+// ---- header-only uploads on a takeover ----
+
+// headerOnlySite has a live a.js whose bytes are the folder's but whose
+// Content-Type is wrong, next to a new z.js: the plan re-uploads a.js for its
+// headers only, so its planned ETag equals the live MD5 ETag.
+func headerOnlySite(t *testing.T) *fixture {
+	t.Helper()
+	f := newFixture(t)
+	f.world.putObject(dstAccount, siteBucket+"/live/a.js", object{data: []byte("A"), etag: etagOf([]byte("A")), contentType: "text/plain"})
+	f.folder(map[string]string{"a.js": "A", "z.js": "Z"})
+	return f
+}
+
+func TestATakeoverSendsAHeaderOnlyUploadTheFirstAttemptNeverSent(t *testing.T) {
+	f := headerOnlySite(t)
+	f.world.fail[" PutObject "+siteBucket+"/live/a.js"] = errDropped // never reaches S3
+	f.want(f.run(), "unknown")
+	if got := f.object("a.js"); got.contentType != "text/plain" {
+		t.Fatalf("a.js was changed by the failed attempt: %+v", got)
+	}
+	delete(f.world.fail, " PutObject "+siteBucket+"/live/a.js")
+	f.env.Attempt = 2
+	f.want(f.run(), "succeeded")
+	if got := f.object("a.js"); got.contentType != mimetype.ForFile("a.js") {
+		t.Errorf("a.js content type = %q, want %q: the takeover took the unsent header-only file for done", got.contentType, mimetype.ForFile("a.js"))
+	}
+	f.world.mu.Lock()
+	defer f.world.mu.Unlock()
+	if got := f.world.conditions["PutObject "+siteBucket+"/live/a.js"]; got != "if-match="+etagOf([]byte("A"))+" if-none-match=" {
+		t.Errorf("a.js condition = %q, want the archived ETag", got)
+	}
+}
+
+func TestATakeoverAfterAHeaderOnlyUploadWasSentStillSucceeds(t *testing.T) {
+	f := headerOnlySite(t)
+	f.world.afterPut = map[string]func(context.Context) error{"live/a.js": func(context.Context) error { return errDropped }} // stored, reply lost
+	f.want(f.run(), "unknown")
+	if got := f.object("a.js"); got.contentType != mimetype.ForFile("a.js") {
+		t.Fatalf("a.js = %+v, the first attempt should have stored it", got)
+	}
+	f.world.afterPut = nil
+	f.env.Attempt = 2
+	f.want(f.run(), "succeeded")
+	if got := f.object("a.js"); got.contentType != mimetype.ForFile("a.js") || string(got.data) != "A" {
+		t.Errorf("a.js = %+v", got)
+	}
+}

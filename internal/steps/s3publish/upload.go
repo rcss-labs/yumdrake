@@ -44,6 +44,9 @@ func (l *leg) uploadAll(ctx context.Context, files []fileEntry, plan *savedPlan,
 			if !ok {
 				continue
 			}
+			if headerOnly(planned[file.Rel].ETag, file.MD5) {
+				continue // the live bytes say nothing about whether the headers went up: send it again
+			}
 			if sum, plain := etagIsMD5(object.ETag); plain && sum == file.MD5 && object.Size == file.Size {
 				done[file.Rel] = true
 				continue
@@ -101,6 +104,16 @@ func (l *leg) uploadAll(ctx context.Context, files []fileEntry, plan *savedPlan,
 		}
 	}
 	return nil
+}
+
+// headerOnly reports whether an upload only changes headers: the object it
+// overwrites (plannedETag, as archived) already holds the bytes (md5, hex) it
+// writes. Its ETag is the same before and after, so the live object cannot show
+// whether the upload was sent; it is always sent again, which the If-Match on
+// the unchanged ETag makes idempotent.
+func headerOnly(plannedETag, md5 string) bool {
+	sum, plain := etagIsMD5(plannedETag)
+	return plain && sum == md5
 }
 
 // liveHolds reads a live object (conditional on the ETag the listing showed)

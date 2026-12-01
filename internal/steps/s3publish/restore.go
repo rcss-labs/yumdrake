@@ -422,8 +422,8 @@ func (l *leg) putBackAll(ctx context.Context, objects map[string]*archivedObject
 		for _, object := range live {
 			rel := strings.TrimPrefix(object.Key, l.dest.Key)
 			want, isPlanned := planned[rel]
-			if !isPlanned {
-				continue
+			if !isPlanned || headerOnly(want.ETag, want.MD5) {
+				continue // a header-only put back: the live bytes do not show whether it was sent
 			}
 			if sum, plain := etagIsMD5(object.ETag); plain && sum == want.MD5 && object.Size == want.Size {
 				done[rel] = true
