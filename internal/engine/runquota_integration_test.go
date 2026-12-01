@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/rcss-labs/yumdrake/internal/auth"
+	"github.com/rcss-labs/yumdrake/internal/manifest"
 )
 
 func (h *harness) tryCreate(p auth.Principal) error {
@@ -93,5 +94,22 @@ func TestConcurrentCreatesCannotPassThePersonsCap(t *testing.T) {
 	}
 	if created != 3 {
 		t.Errorf("%d concurrent creates succeeded, want exactly 3", created)
+	}
+}
+
+// A restore queues a resolve leg like any run, so it is refused past the
+// person's cap too.
+func TestCreateRestoreRefusesRunsPastThePersonsOpenRunCap(t *testing.T) {
+	h := newHarness(t, harnessOptions{quotas: RunQuotas{PerUser: 1, PerEnvironment: 100}})
+	source := h.finishedRun("succeeded", []manifest.Service{restoreService("s1")}, map[string]string{"s1": "update-service"})
+	h.create(h.starter, false, "s1")
+
+	_, err := h.eng.CreateRestore(context.Background(), h.starter, source.ID, nil, "web", false)
+	var tooMany *TooManyRunsError
+	if !errors.As(err, &tooMany) || !errors.Is(err, ErrTooManyRuns) {
+		t.Fatalf("CreateRestore past the cap = %v, want TooManyRunsError", err)
+	}
+	if tooMany.Open != 1 || tooMany.Limit != 1 {
+		t.Errorf("error = %+v, want 1 open of 1 for the person", tooMany)
 	}
 }
