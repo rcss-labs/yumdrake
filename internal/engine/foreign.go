@@ -120,6 +120,17 @@ func foreignApprovalRequired(ctx context.Context, db store.DBTX, run store.Run) 
 	return len(ForeignApprovalEnvironments(job, changes)) > 0, nil
 }
 
+// ApprovalNeeded is whether the run will wait for approval: the flag stored when
+// it was created, or a requirement of a foreign change account worked out from
+// what it pinned, as the engine decides when it starts (a run whose pinned data
+// cannot be read needs approval too).
+func ApprovalNeeded(ctx context.Context, db store.DBTX, run store.Run) (bool, error) {
+	if run.ApprovalRequired {
+		return true, nil
+	}
+	return foreignApprovalRequired(ctx, db, run)
+}
+
 // foreignTarget is the target of the run action in one environment of a
 // foreign change account, for the job's folder.
 func foreignTarget(env spec.ForeignEnvironment, folderID int64) auth.Target {

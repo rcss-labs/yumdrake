@@ -393,6 +393,10 @@ func (s *server) buildDetail(ctx context.Context, run store.Run) (runDetailView,
 	if changes, job, err := engine.RunForeignChanges(ctx, s.Pool, run); err == nil {
 		out.ForeignChanges = shapeForeignChanges(job, changes)
 	}
+	// The stored flag is only what the code at creation knew; the pinned data decides too.
+	if needed, err := engine.ApprovalNeeded(ctx, s.Pool, run); err == nil {
+		out.ApprovalRequired = needed
+	}
 	for _, st := range steps {
 		out.Steps = append(out.Steps, stepView{ID: st.ID, Name: st.Name, Use: st.Use, Group: st.GroupID, Position: st.Position, MaxParallel: st.MaxParallel})
 	}
