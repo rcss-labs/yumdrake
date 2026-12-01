@@ -71,6 +71,7 @@ func validateStepsAgainstInventory(job Job, inv Inventory, add addProblem) {
 		if !ok {
 			continue // reported by validateSteps
 		}
+		memo := newStepMemo(step)
 		for _, environment := range permitted {
 			for _, name := range group.Services {
 				service, known := inv.Services[name]
@@ -89,29 +90,109 @@ func validateStepsAgainstInventory(job Job, inv Inventory, add addProblem) {
 					}
 				}
 				values := PlaceholderValues(environment, name, block.Vars, "1.0.0", "1")
-				expanded, err := step.Expand(values)
-				if err != nil {
-					report(step.Line, "step %q, service %q in environment %q: %v", step.Name, name, environment.Name, err)
+				result := memo.get(environment, values, func() stepEvaluation {
+					return evaluateStep(step, values, foreign, check, environment, accounts)
+				})
+				if result.expandErr != "" {
+					report(step.Line, "step %q, service %q in environment %q: %s", step.Name, name, environment.Name, result.expandErr)
 					continue
 				}
-				for _, problem := range expanded.CheckExpanded() {
+				for _, problem := range result.problems {
 					report(step.Line, "step %q, service %q in environment %q: %s", step.Name, name, environment.Name, problem)
 				}
-				validateForeignChange(foreign, check, step, expanded, environment)
-				fields := expanded.AccountFields()
-				names := make([]string, 0, len(fields))
-				for field := range fields {
-					names = append(names, field)
-				}
-				sort.Strings(names)
-				for _, field := range names {
-					if account := fields[field]; awsAccountPattern.MatchString(account) && !accounts[account] {
-						report(step.Line, "step %q, service %q in environment %q: %s %q is not an account in accounts.yaml", step.Name, name, environment.Name, field, account)
-					}
+				for _, unknown := range result.unknownAccounts {
+					report(step.Line, "step %q, service %q in environment %q: %s %q is not an account in accounts.yaml", step.Name, name, environment.Name, unknown.field, unknown.account)
 				}
 			}
 		}
 	}
+}
+
+// onStepEvaluation is a test hook called once for every step evaluation that
+// is actually computed (not served from the memo).
+var onStepEvaluation func()
+
+type unknownAccount struct{ field, account string }
+
+// stepEvaluation is what a step comes to once its placeholders are filled in
+// for one service of one environment, without the service and environment
+// names, so that legs with the same values share it.
+type stepEvaluation struct {
+	expandErr       string
+	problems        []string
+	unknownAccounts []unknownAccount
+}
+
+func evaluateStep(step Step, values map[string]string, foreign map[string]*foreignChangeProblem, check *foreignCheck, environment Environment, accounts map[string]bool) stepEvaluation {
+	if onStepEvaluation != nil {
+		onStepEvaluation()
+	}
+	expanded, err := step.Expand(values)
+	if err != nil {
+		return stepEvaluation{expandErr: err.Error()}
+	}
+	result := stepEvaluation{problems: expanded.CheckExpanded()}
+	validateForeignChange(foreign, check, step, expanded, environment)
+	fields := expanded.AccountFields()
+	names := make([]string, 0, len(fields))
+	for field := range fields {
+		names = append(names, field)
+	}
+	sort.Strings(names)
+	for _, field := range names {
+		if account := fields[field]; awsAccountPattern.MatchString(account) && !accounts[account] {
+			result.unknownAccounts = append(result.unknownAccounts, unknownAccount{field, account})
+		}
+	}
+	return result
+}
+
+// stepMemo remembers evaluations of one step. The result depends on the
+// environment (its account decides what is foreign) and on the values of the
+// placeholders the step's fields write, so legs that agree on both share one
+// evaluation. A step whose placeholders cannot be listed is never remembered.
+type stepMemo struct {
+	names    []string
+	listable bool
+	done     map[string]stepEvaluation
+}
+
+func newStepMemo(step Step) *stepMemo {
+	memo := &stepMemo{listable: true, done: map[string]stepEvaluation{}}
+	seen := map[string]bool{}
+	for _, field := range step.templateFields() {
+		names, err := TemplateNames(*field.value)
+		if err != nil {
+			memo.listable = false
+			return memo
+		}
+		for _, name := range names {
+			if !seen[name] {
+				seen[name] = true
+				memo.names = append(memo.names, name)
+			}
+		}
+	}
+	sort.Strings(memo.names)
+	return memo
+}
+
+func (m *stepMemo) get(environment Environment, values map[string]string, compute func() stepEvaluation) stepEvaluation {
+	if !m.listable {
+		return compute()
+	}
+	var key strings.Builder
+	key.WriteString(environment.Name)
+	for _, name := range m.names {
+		value := values[name]
+		fmt.Fprintf(&key, "\x00%d:%s", len(value), value)
+	}
+	if found, ok := m.done[key.String()]; ok {
+		return found
+	}
+	result := compute()
+	m.done[key.String()] = result
+	return result
 }
 
 // validateWorkspaceReads refuses a step that reads a workspace path when no
