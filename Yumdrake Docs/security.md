@@ -46,6 +46,10 @@ Rules that hold the line:
 - A token of a `service` account is minted by a global admin, who is recorded in the audit log with the token's id and name, never its value.
 - The CLI stores its token in a file with mode 0600 and refuses a file that others can read. Send tokens only over HTTPS; the CLI refuses plain `http://` to remote hosts.
 
+## Run quotas
+
+Any person or token with `run` can create runs, and every new run queues a resolve leg in the queue all runners share. To stop one loop from filling that queue, the orchestrator refuses a new run (also a restore or a re-run) with `429` when the person already has `YUMDRAKE_OPEN_RUNS_PER_USER` runs (20), or the environment `YUMDRAKE_OPEN_RUNS_PER_ENVIRONMENT` runs (100), in the states resolving, planned, waiting for approval or queued. The count and the insert happen under a per-person and a per-environment database lock, so concurrent requests cannot pass the cap. Administrators are not exempt. Runners also claim resolve legs last.
+
 ## Credential separation
 
 An AWS account is connected with **two** credentials, and they are kept apart on purpose:

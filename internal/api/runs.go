@@ -465,6 +465,7 @@ func (s *server) engineError(w http.ResponseWriter, r *http.Request, err error) 
 	var selection *engine.SelectionError
 	var notRequester *engine.NotRequesterError
 	var foreignChange *engine.ForeignChangeError
+	var tooMany *engine.TooManyRunsError
 	switch {
 	case errors.As(err, &selection):
 		var body problemsBody
@@ -480,6 +481,8 @@ func (s *server) engineError(w http.ResponseWriter, r *http.Request, err error) 
 		writeError(w, http.StatusForbidden, codeForbidden, foreignChange.Error())
 	case errors.Is(err, engine.ErrForbidden):
 		forbidden(w)
+	case errors.As(err, &tooMany):
+		writeError(w, http.StatusTooManyRequests, codeTooMany, tooMany.Error())
 	case errors.Is(err, engine.ErrManifestChanged):
 		writeError(w, http.StatusConflict, codeConflict, "The plan changed. Reload and review it again.")
 	case errors.Is(err, engine.ErrApprovalExpired):

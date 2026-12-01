@@ -134,6 +134,8 @@ When a started run reaches the front, it takes a lock on every resource it touch
 
 Two limits cap how many legs of other runs are active at once: `YUMDRAKE_LIMIT_PER_ENVIRONMENT` (10) and `YUMDRAKE_LIMIT_PER_ACCOUNT` (20). They are soft limits. A run held back by them shows `waiting for capacity in <environment>`.
 
+Runs that have been asked for but have not started executing (resolving, planned, waiting for approval or queued) are capped too, because each one puts a resolve leg in the queue that every runner shares: 20 per person (`YUMDRAKE_OPEN_RUNS_PER_USER`) and 100 per environment (`YUMDRAKE_OPEN_RUNS_PER_ENVIRONMENT`). Creating, restoring or re-running past a cap is refused with `429` and a message that says how many runs are open; start, finish or cancel some to free a slot. Administrators are not exempt. Runners also claim resolve legs after every other kind of leg, so new plans never delay legs of runs that are deploying.
+
 A run is also stopped from starting if the person who started it no longer has permission or has been disabled; it fails with that reason.
 
 ## Unknown outcomes and reconciliation

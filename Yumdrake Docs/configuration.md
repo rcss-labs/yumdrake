@@ -85,6 +85,8 @@ In `kms` mode the same data is encrypted by `YUMDRAKE_KMS_KEY_ID` using the defa
 | `YUMDRAKE_RUNNER_GONE_AFTER` | `2m` | No | How long a runner may stay silent before the Queue and System health pages stop counting it. At least `20s`, twice the 10-second reporting interval. |
 | `YUMDRAKE_LIMIT_PER_ENVIRONMENT` | `10` | No | Whole number of at least 1. The most legs of other runs active at once in one environment. A soft limit: two orchestrators advancing runs at the same moment can overshoot it briefly. |
 | `YUMDRAKE_LIMIT_PER_ACCOUNT` | `20` | No | The same limit for one AWS account. |
+| `YUMDRAKE_OPEN_RUNS_PER_USER` | `20` | No | Whole number of at least 1. The most runs one person (or one of their tokens) may have while they are resolving, planned, waiting for approval or queued. Another run is refused with `429`. Administrators are not exempt. |
+| `YUMDRAKE_OPEN_RUNS_PER_ENVIRONMENT` | `100` | No | The same cap for one environment, over all people. |
 | `YUMDRAKE_TOKEN_SSO_MAX_AGE` | `168h` | No | At least `1h`. How recent a SAML user's last SSO sign-in must be for their CLI tokens to work. |
 | `YUMDRAKE_TRUSTED_PROXIES` | empty | No | Comma-separated IP addresses or CIDR ranges of the reverse proxies in front of the orchestrator. `X-Forwarded-For` is believed only on connections from these; otherwise the connection's address is the client's address, which the sign-in limits count. Set it when a proxy such as Caddy sits in front, or every sign-in looks like it comes from the proxy. |
 | `YUMDRAKE_MAX_EVENT_STREAMS` | `200` | No | Whole number from 1 to 10000. The most live event streams (`GET /api/v1/runs/{id}/events`) one orchestrator process serves at once. Over it, the answer is `429`. |

@@ -105,6 +105,10 @@ type Orchestrator struct {
 	NotifyInterval time.Duration
 	// LimitPerEnvironment and LimitPerAccount cap the legs running at once.
 	LimitPerEnvironment, LimitPerAccount int
+	// OpenRunsPerUser (YUMDRAKE_OPEN_RUNS_PER_USER, default 20) and
+	// OpenRunsPerEnvironment (YUMDRAKE_OPEN_RUNS_PER_ENVIRONMENT, default 100)
+	// cap the runs that are resolving, planned, waiting for approval or queued.
+	OpenRunsPerUser, OpenRunsPerEnvironment int
 	// TokenSSOMaxAge is how old the last SSO sign-in of a SAML user may be for
 	// their CLI tokens to keep working (YUMDRAKE_TOKEN_SSO_MAX_AGE, default 168h,
 	// at least 1h).
@@ -406,6 +410,8 @@ func LoadOrchestrator(getenv func(string) string) (Orchestrator, error) {
 	cfg.NotifyInterval = l.duration("YUMDRAKE_NOTIFY_INTERVAL", "5s")
 	cfg.LimitPerEnvironment = l.positiveInt("YUMDRAKE_LIMIT_PER_ENVIRONMENT", "10")
 	cfg.LimitPerAccount = l.positiveInt("YUMDRAKE_LIMIT_PER_ACCOUNT", "20")
+	cfg.OpenRunsPerUser = l.positiveInt("YUMDRAKE_OPEN_RUNS_PER_USER", "20")
+	cfg.OpenRunsPerEnvironment = l.positiveInt("YUMDRAKE_OPEN_RUNS_PER_ENVIRONMENT", "100")
 	cfg.TokenSSOMaxAge = l.duration("YUMDRAKE_TOKEN_SSO_MAX_AGE", "168h")
 	if cfg.TokenSSOMaxAge > 0 && cfg.TokenSSOMaxAge < minTokenSSOMaxAge {
 		l.fail("YUMDRAKE_TOKEN_SSO_MAX_AGE", "must be at least 1h")

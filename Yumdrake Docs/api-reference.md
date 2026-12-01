@@ -34,7 +34,7 @@ Every error looks like this:
 | 409 | `conflict` | The request clashes with the current state: a duplicate, a run in the wrong state, a changed plan, the last admin. |
 | 413 | `invalid` | The body is larger than 1 MB. |
 | 422 | `invalid` | The request is understood but cannot be carried out. For a selection that cannot be planned the body also has `error.problems`, a list of `{file, line, message}`. |
-| 429 | `too_many_requests` | Too many sign-in attempts or confirmations, or too many open event streams. `Retry-After` says how many seconds to wait. |
+| 429 | `too_many_requests` | Too many sign-in attempts or confirmations, too many open event streams, or too many open runs (see below). `Retry-After`, where sent, says how many seconds to wait; the open-runs refusal has none. |
 | 500 | `internal` | A failure on the server. The detail is in the orchestrator's log. |
 | 503 | `unavailable` | A dependency such as Valkey or AWS is not available. |
 
@@ -250,7 +250,7 @@ Errors: `400` for a missing or unknown environment, `409` when the job or the in
 
 `selection` maps a group id to `{"version": ..., "services": {...}}`. `services` lists the selected services; each value is a version override, and `""` means the group's `version`. A service that is not listed is not deployed. For a group that takes no version (`needs_version` is `false` in the job definition: none of its steps uses `copy-config` or `ecs-deploy` or writes `{version}`), leave `version` out and give every override as `""`; a version for such a group is a `422` with the problem `group "x" takes no version: none of its steps deploys a version`. With `"start": true` the run starts as soon as its plan is ready.
 
-Errors: `403` without `run` for that environment's label, environment and folder; `404` for an unknown job; `409` when the job has problems or was never read, no inventory is active, or an account is not connected; `422` with `error.problems` when the selection names an unknown group, service or environment, or one the job's labels do not allow.
+Errors: `403` without `run` for that environment's label, environment and folder; `404` for an unknown job; `409` when the job has problems or was never read, no inventory is active, or an account is not connected; `422` with `error.problems` when the selection names an unknown group, service or environment, or one the job's labels do not allow; `429` `too_many_requests` when the person already has 20 runs, or the environment 100, that are still resolving, planned, waiting for approval or queued (the message gives the count; start, finish or cancel some first). The same `429` can answer a restore or a re-run. It carries no `Retry-After`: the limit lifts when runs leave those states, not with time.
 
 ### The run
 

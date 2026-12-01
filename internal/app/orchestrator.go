@@ -108,6 +108,7 @@ func OrchestratorExtension(cfg config.Orchestrator) func(context.Context, *slog.
 		runEngine := engine.New(engine.Deps{
 			DB:         pool,
 			Limits:     engine.Limits{PerEnvironment: cfg.LimitPerEnvironment, PerAccount: cfg.LimitPerAccount},
+			Quotas:     engine.RunQuotas{PerUser: cfg.OpenRunsPerUser, PerEnvironment: cfg.OpenRunsPerEnvironment},
 			Log:        log,
 			Publisher:  bus,
 			AWS:        cfg.AWS,

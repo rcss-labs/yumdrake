@@ -771,6 +771,26 @@ func TestOrchestratorEngineSettings(t *testing.T) {
 	}
 }
 
+func TestOrchestratorOpenRunCaps(t *testing.T) {
+	cfg, err := LoadOrchestrator(envFrom(requiredEnv()))
+	if err != nil || cfg.OpenRunsPerUser != 20 || cfg.OpenRunsPerEnvironment != 100 {
+		t.Fatalf("defaults = %d, %d, %v; want 20, 100", cfg.OpenRunsPerUser, cfg.OpenRunsPerEnvironment, err)
+	}
+	env := requiredEnv()
+	env["YUMDRAKE_OPEN_RUNS_PER_USER"] = "5"
+	env["YUMDRAKE_OPEN_RUNS_PER_ENVIRONMENT"] = "7"
+	if cfg, err = LoadOrchestrator(envFrom(env)); err != nil || cfg.OpenRunsPerUser != 5 || cfg.OpenRunsPerEnvironment != 7 {
+		t.Fatalf("overrides = %d, %d, %v", cfg.OpenRunsPerUser, cfg.OpenRunsPerEnvironment, err)
+	}
+	for _, variable := range []string{"YUMDRAKE_OPEN_RUNS_PER_USER", "YUMDRAKE_OPEN_RUNS_PER_ENVIRONMENT"} {
+		env := requiredEnv()
+		env[variable] = "0"
+		if _, err := LoadOrchestrator(envFrom(env)); err == nil || !strings.Contains(err.Error(), variable) {
+			t.Errorf("%s=0: error = %v, want one naming the variable", variable, err)
+		}
+	}
+}
+
 func TestOrchestratorRunnerGoneAfter(t *testing.T) {
 	cfg, err := LoadOrchestrator(envFrom(requiredEnv()))
 	if err != nil || cfg.RunnerGoneAfter != 2*time.Minute {

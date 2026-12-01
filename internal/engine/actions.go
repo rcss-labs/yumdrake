@@ -96,6 +96,9 @@ func (e *Engine) create(ctx context.Context, p auth.Principal, jobSourceID int64
 
 	var created store.Run
 	err = e.inTx(ctx, 0, func(tx pgx.Tx, o *outcome) error {
+		if err := e.checkOpenRunCaps(ctx, tx, p.UserID, envName); err != nil {
+			return fmt.Errorf("create run: %w", err)
+		}
 		if err = e.attachFreezes(ctx, tx, legs, now); err != nil {
 			return fmt.Errorf("create run: %w", err)
 		}
@@ -120,6 +123,29 @@ func (e *Engine) create(ctx context.Context, p auth.Principal, jobSourceID int64
 	}
 	e.publish(ctx, created.ID, outcome{runChanged: true, legsQueued: true})
 	return created, nil
+}
+
+// checkOpenRunCaps refuses, with a *TooManyRunsError, a new run for a person
+// who already has their share of open runs (resolving, planned, waiting for
+// approval or queued) or for an environment that has its share. A resolve leg
+// is queued the moment a run exists and every runner claims from one queue, so
+// without a cap one person with the run permission could put any number of
+// legs ahead of everyone else's. It counts and locks inside the transaction
+// that inserts the run (see store.LockAndCountOpenRuns). Administrators are
+// not exempt: nothing else in the engine exempts them from limits, and an
+// admin's loop floods the queue like anyone's.
+func (e *Engine) checkOpenRunCaps(ctx context.Context, tx pgx.Tx, userID int64, environment string) error {
+	byUser, byEnvironment, err := store.LockAndCountOpenRuns(ctx, tx, userID, environment)
+	if err != nil {
+		return err
+	}
+	if byUser >= e.quotas.PerUser {
+		return &TooManyRunsError{Open: byUser, Limit: e.quotas.PerUser}
+	}
+	if byEnvironment >= e.quotas.PerEnvironment {
+		return &TooManyRunsError{Environment: environment, Open: byEnvironment, Limit: e.quotas.PerEnvironment}
+	}
+	return nil
 }
 
 // checkAccountsConnected refuses, with ErrNotRunnable, a run whose
