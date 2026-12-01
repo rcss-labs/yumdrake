@@ -157,7 +157,7 @@ func resetPassword(ctx context.Context, args []string, getenv func(string) strin
 		_, _ = io.WriteString(stderr, "reset-password: --email is required and nothing else is accepted\n\n"+resetPasswordUse)
 		return app.ExitUsage
 	}
-	cfg, err := config.LoadOrchestrator(getenv)
+	cfg, err := config.LoadOrchestratorWithoutValkey(getenv)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return app.ExitUsage
@@ -240,7 +240,7 @@ func createAdmin(ctx context.Context, args []string, getenv func(string) string,
 		_, _ = io.WriteString(stderr, "create-admin: --email and --name are required and nothing else is accepted\n\n"+createAdminUse)
 		return app.ExitUsage
 	}
-	cfg, err := config.LoadOrchestrator(getenv)
+	cfg, err := config.LoadOrchestratorWithoutValkey(getenv)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return app.ExitUsage

@@ -49,7 +49,7 @@ func migrate(ctx context.Context, args []string, getenv func(string) string, std
 		_, _ = io.WriteString(stderr, "migrate: no arguments are accepted\n\n"+migrateUse)
 		return app.ExitUsage
 	}
-	cfg, err := config.LoadOrchestrator(getenv)
+	cfg, err := config.LoadOrchestratorWithoutValkey(getenv)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return app.ExitUsage

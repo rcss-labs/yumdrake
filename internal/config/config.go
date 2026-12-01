@@ -270,6 +270,9 @@ var keyPrefixPattern = regexp.MustCompile(`^[A-Za-z0-9_:-]{0,64}$`)
 type loader struct {
 	getenv   func(string) string
 	problems []error
+	// noValkey is set for the one-off commands that never connect to Valkey:
+	// its address and password are checked when given, but not required.
+	noValkey bool
 }
 
 func (l *loader) fail(variable, reason string) {
@@ -300,7 +303,9 @@ func (l *loader) loadCommon(service string) Common {
 
 	c.ValkeyAddr = l.getenv("YUMDRAKE_VALKEY_ADDR")
 	if c.ValkeyAddr == "" {
-		l.fail("YUMDRAKE_VALKEY_ADDR", "is required")
+		if !l.noValkey {
+			l.fail("YUMDRAKE_VALKEY_ADDR", "is required")
+		}
 	} else if reason := validateHostPort(c.ValkeyAddr); reason != "" {
 		l.fail("YUMDRAKE_VALKEY_ADDR", reason)
 	}
@@ -327,7 +332,7 @@ func (l *loader) loadCommon(service string) Common {
 		l.fail("YUMDRAKE_ENV", `must be "dev" or "prod"`)
 	}
 
-	if c.Env != "dev" && c.ValkeyPassword.Reveal() == "" {
+	if c.Env != "dev" && c.ValkeyPassword.Reveal() == "" && !l.noValkey {
 		l.fail("YUMDRAKE_VALKEY_PASSWORD", "is required outside dev: Valkey holds sessions and sign-in state, so it must not accept unauthenticated clients")
 	}
 
@@ -350,7 +355,18 @@ func (l *loader) loadCommon(service string) Common {
 
 // LoadOrchestrator reads the orchestrator configuration from getenv.
 func LoadOrchestrator(getenv func(string) string) (Orchestrator, error) {
-	l := &loader{getenv: getenv}
+	return loadOrchestrator(&loader{getenv: getenv})
+}
+
+// LoadOrchestratorWithoutValkey is LoadOrchestrator for the one-off commands
+// that only use the database (migrate, create-admin, reset-password): the
+// Valkey address and password are not required, so those tasks need not be
+// given a credential they never use.
+func LoadOrchestratorWithoutValkey(getenv func(string) string) (Orchestrator, error) {
+	return loadOrchestrator(&loader{getenv: getenv, noValkey: true})
+}
+
+func loadOrchestrator(l *loader) (Orchestrator, error) {
 	var cfg Orchestrator
 	cfg.Common = l.loadCommon(serviceOrchestrator)
 	cfg.HTTPAddr = l.hostPort("YUMDRAKE_HTTP_ADDR", ":8080")

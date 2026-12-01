@@ -909,3 +909,28 @@ func TestOrchestratorLogArchiveRetention(t *testing.T) {
 		}
 	}
 }
+
+// The one-off database commands (migrate, create-admin, reset-password) never
+// connect to Valkey, so they load in prod without its password; the server and
+// the runner still refuse to.
+func TestOneOffCommandsNeedNoValkeyPassword(t *testing.T) {
+	env := requiredEnv()
+	delete(env, "YUMDRAKE_VALKEY_PASSWORD")
+	delete(env, "YUMDRAKE_VALKEY_ADDR")
+
+	if _, err := LoadOrchestratorWithoutValkey(envFrom(env)); err != nil {
+		t.Fatalf("LoadOrchestratorWithoutValkey() = %v, want it to load without Valkey settings", err)
+	}
+	if _, err := LoadOrchestrator(envFrom(env)); err == nil || !strings.Contains(err.Error(), "YUMDRAKE_VALKEY_PASSWORD") {
+		t.Errorf("LoadOrchestrator() = %v, want it to refuse a missing Valkey password", err)
+	}
+	if _, err := LoadRunner(runnerEnvFrom(env)); err == nil || !strings.Contains(err.Error(), "YUMDRAKE_VALKEY_PASSWORD") {
+		t.Errorf("LoadRunner() = %v, want it to refuse a missing Valkey password", err)
+	}
+
+	// A Valkey setting that is given is still checked.
+	env["YUMDRAKE_VALKEY_ADDR"] = "not a host"
+	if _, err := LoadOrchestratorWithoutValkey(envFrom(env)); err == nil {
+		t.Error("LoadOrchestratorWithoutValkey() accepted an invalid YUMDRAKE_VALKEY_ADDR")
+	}
+}
