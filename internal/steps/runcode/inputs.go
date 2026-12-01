@@ -1,6 +1,8 @@
 package runcode
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/spec"
+	"github.com/rcss-labs/yumdrake/internal/steps/pin"
 	"github.com/rcss-labs/yumdrake/internal/steps/resolve"
 	"github.com/rcss-labs/yumdrake/internal/workspace"
 )
@@ -52,15 +55,21 @@ func (l *leg) variables() ([]Var, *queue.Outcome) {
 // input is one workspace entry the task downloads.
 type input struct {
 	Entry workspace.Entry
-	// ETag is the stored object's ETag, and KMS says it is not a content hash.
+	// At is the identity the producing step recorded and the entry was verified
+	// to have: the download is signed for exactly this object. ETag is At's
+	// without its quotes, and KMS says it is not a content hash.
+	At   workspace.At
 	ETag string
 	KMS  bool
 }
 
-// inputs lists the workspace entries the step may read: those that cover its
+// inputs lists the workspace entries the step is given: those that cover its
 // path (the path itself, a folder above it, or entries below it), or all of
-// them when the step runs at the workspace root. Entries are the declared
-// inputs: nothing else of the workspace is given to the code.
+// them when the step runs at the workspace root, and that a step it needs
+// (directly or through others, in its group) wrote. An entry only a step it does
+// not wait for wrote is not given. Each entry given is held to what its producing
+// step recorded (pin.Verify) before any task starts: an entry that is not that
+// object is refused, and the link the task downloads it by is signed for it.
 func (l *leg) inputs() ([]input, *queue.Outcome) {
 	entries, err := l.ws.List(l.ctx)
 	if err != nil {
@@ -71,28 +80,94 @@ func (l *leg) inputs() ([]input, *queue.Outcome) {
 		}
 		return nil, &out
 	}
+	var job spec.Job
+	if err := json.Unmarshal(l.task.Run.JobSnapshot, &job); err != nil {
+		l.env.Log("error", "The run's job could not be read.")
+		out := end("failed", "the run's job could not be read", "")
+		return nil, &out
+	}
 	var inputs []input
+	seen := map[string]bool{}
 	for _, entry := range entries {
 		if l.plan.Path != "" && !spec.WorkspaceUnder(entry.Path, l.plan.Path) {
 			continue
 		}
-		key := l.ws.FileKey(entry.Path)
-		if entry.Kind == workspace.Folder {
-			key = l.ws.FolderKey(entry.Path)
+		if seen[entry.Path] || len(job.WorkspaceWriters(l.step.Name, entry.Path)) == 0 {
+			continue
 		}
-		head, err := l.x.d.Store.HeadObject(l.ctx, &s3.HeadObjectInput{Bucket: aws.String(l.ws.Bucket()), Key: aws.String(key)})
+		seen[entry.Path] = true
+		pinned, at, err := pin.Verify(l.ctx, l.env, l.ws, l.task.Run, l.step.Name, l.task.Leg.Service, entry.Path)
 		if err != nil {
+			var changed *workspace.ErrChanged
+			if errors.As(err, &changed) && l.ownsAlready(entry.Path) {
+				// This step's own earlier attempt rewrote a path it also reads: its
+				// task has already started, so the entry is not given to a new one.
+				l.env.Log("warn", "The workspace entry "+entry.Path+" was rewritten by an earlier attempt of this step; it is not given to a new task.")
+				continue
+			}
+			return nil, l.inputRefused(entry.Path, err)
+		}
+		head, err := l.x.d.Store.HeadObject(l.ctx, &s3.HeadObjectInput{Bucket: aws.String(l.ws.Bucket()), Key: aws.String(keyOf(l.ws, pinned)), IfMatch: aws.String(at.ETag), VersionId: versionOf(at)})
+		if err != nil {
+			if isPreconditionFailed(err) {
+				return nil, l.inputRefused(entry.Path, &workspace.ErrChanged{Path: entry.Path})
+			}
 			l.env.Log("error", "The workspace entry "+entry.Path+" could not be read ("+codeOf(err)+").")
 			out := end("failed", "could not read the workspace entry "+entry.Path, resolve.ErrorDetail("the workspace", err))
 			return nil, &out
 		}
 		inputs = append(inputs, input{
-			Entry: entry, ETag: strings.Trim(aws.ToString(head.ETag), `"`),
+			Entry: pinned, At: at, ETag: strings.Trim(at.ETag, `"`),
 			KMS: head.ServerSideEncryption == s3types.ServerSideEncryptionAwsKms || head.ServerSideEncryption == s3types.ServerSideEncryptionAwsKmsDsse,
 		})
 	}
 	sort.Slice(inputs, func(i, j int) bool { return inputs[i].Entry.Path < inputs[j].Entry.Path })
 	return inputs, nil
+}
+
+// ownsAlready says path is one this step keeps and an earlier attempt of the leg
+// already started a task, which may have written it.
+func (l *leg) ownsAlready(path string) bool {
+	if l.st.Marks == nil {
+		return false
+	}
+	for _, keep := range l.plan.Keep {
+		if spec.WorkspaceCovers(keep, path) {
+			return true
+		}
+	}
+	return false
+}
+
+// inputRefused ends the step before any task starts: nothing was changed.
+func (l *leg) inputRefused(path string, err error) *queue.Outcome {
+	var unverified *pin.ErrCannotVerify
+	var changed *workspace.ErrChanged
+	if errors.As(err, &unverified) || errors.As(err, &changed) {
+		l.env.Log("error", err.Error()+".")
+		out := end("failed", err.Error(), "")
+		return &out
+	}
+	l.env.Log("error", "The workspace entry "+path+" could not be read ("+codeOf(err)+").")
+	out := end("unknown", "could not read the workspace entry "+path, resolve.ErrorDetail("the workspace", err))
+	if l.ctx.Err() == nil {
+		out.State = "failed"
+	}
+	return &out
+}
+
+func keyOf(ws *workspace.Workspace, e workspace.Entry) string {
+	if e.Kind == workspace.Folder {
+		return ws.FolderKey(e.Path)
+	}
+	return ws.FileKey(e.Path)
+}
+
+func versionOf(at workspace.At) *string {
+	if at.VersionID == "" {
+		return nil
+	}
+	return aws.String(at.VersionID)
 }
 
 // prepared is what a task needs, ready to hand to RunTask.
@@ -147,15 +222,11 @@ func (l *leg) prepare(spot int, inputs []input, vars []Var) (prepared, *queue.Ou
 	remember := func(link string) string { p.links = append(p.links, link); return link }
 	in := BootstrapInput{Dir: l.plan.Path, Vars: vars, Code: l.step.Code}
 	for _, input := range inputs {
-		key := l.ws.FileKey(input.Entry.Path)
-		if input.Entry.Kind == workspace.Folder {
-			key = l.ws.FolderKey(input.Entry.Path)
-		}
-		link, err := l.x.d.Presign.Get(l.ctx, l.ws.Bucket(), key, lifetime)
+		link, err := l.x.d.Presign.GetAt(l.ctx, l.ws.Bucket(), keyOf(l.ws, input.Entry), input.At, lifetime)
 		if err != nil {
 			return fail("failed", "could not sign a link for "+input.Entry.Path, err)
 		}
-		in.Downloads = append(in.Downloads, Download{Path: input.Entry.Path, Folder: input.Entry.Kind == workspace.Folder, URL: remember(link)})
+		in.Downloads = append(in.Downloads, Download{Path: input.Entry.Path, Folder: input.Entry.Kind == workspace.Folder, URL: remember(link.URL), Headers: link.Headers})
 	}
 	for _, keep := range l.plan.Keep {
 		fileLink, err := l.x.d.Presign.Put(l.ctx, l.ws.Bucket(), l.ws.FileKey(keep), lifetime)

@@ -43,7 +43,7 @@ func startedByValues(h *harness) []string {
 func TestRunsTheCodeInOneTaskAndKeepsWhatItProduced(t *testing.T) {
 	h := newHarness(t)
 	h.seedFile("src/a.txt", "A")
-	h.store.set(h.ws().FolderKey("src/lib"), []byte("lib"))
+	h.seedFolder("src/lib", "lib")
 	h.seedFile("unrelated.txt", "not an input")
 	h.ecs.scripts = []script{{exit: exitOf(0), stopCode: ecstypes.TaskStopCodeEssentialContainerExited, produce: true, logs: []string{"installing", "built"}}}
 
@@ -86,7 +86,7 @@ func TestRunsTheCodeInOneTaskAndKeepsWhatItProduced(t *testing.T) {
 func TestTheScriptGetsOnlyTheEntriesTheStepMayReadAndTheDeclaredVariables(t *testing.T) {
 	h := newHarness(t)
 	h.seedFile("src/a.txt", "A")
-	h.store.set(h.ws().FolderKey("src/lib"), []byte("lib"))
+	h.seedFolder("src/lib", "lib")
 	h.seedFile("unrelated.txt", "x")
 	h.execute()
 
@@ -124,8 +124,8 @@ func TestTheScriptGetsOnlyTheEntriesTheStepMayReadAndTheDeclaredVariables(t *tes
 
 func TestEntriesAboveThePathAreInputsToo(t *testing.T) {
 	h := newHarness(t, func(h *harness) { h.step.Path = "app/web" })
-	h.store.set(h.ws().FolderKey("app"), []byte("app"))
-	h.store.set(h.ws().FolderKey("other"), []byte("other"))
+	h.seedFolder("app", "app")
+	h.store.set(h.ws().FolderKey("other"), []byte("other")) // outside the path: never given
 	h.execute()
 	script := h.store.written["yd/runs/5/web/steps/77-1-0/bootstrap.sh"]
 	if !strings.Contains(string(script), "dirs/app.tgz") || strings.Contains(string(script), "dirs/other.tgz") {
@@ -1089,5 +1089,60 @@ func TestAReusedOutputIsPinnedToo(t *testing.T) {
 	_ = json.Unmarshal(out.Result, &result)
 	if !result.Reused || len(result.KeptOutputs) != 1 || result.KeptOutputs[0].ETag == "" || result.KeptOutputs[0].Path != "dist" {
 		t.Errorf("result = %+v", result)
+	}
+}
+
+// ---- inputs are held to what the step that made them confirmed ----
+
+func noTaskStarted(t *testing.T, h *harness) {
+	t.Helper()
+	if len(h.ecs.runCalls) != 0 {
+		t.Errorf("a task was started with an input that is not verified")
+	}
+}
+
+func TestAnInputSwappedAfterItsStepFinishedIsRefusedBeforeAnyTask(t *testing.T) {
+	h := newHarness(t)
+	h.seedFile("src/a.txt", "A")
+	h.store.set(h.ws().FileKey("src/a.txt"), []byte("swapped by somebody"))
+	out := h.execute()
+	wantState(t, out, "failed")
+	if !strings.Contains(out.FailureShort, "the workspace entry src/a.txt changed after the step that made it finished") {
+		t.Errorf("failure = %q", out.FailureShort)
+	}
+	noTaskStarted(t, h)
+}
+
+func TestAnInputWithNoRecordOfItsProducerIsRefusedBeforeAnyTask(t *testing.T) {
+	h := newHarness(t)
+	h.seedFile("src/a.txt", "A")
+	delete(h.env.LegResults, "make-src-a.txt/web")
+	out := h.execute()
+	wantState(t, out, "failed")
+	if out.FailureShort != "cannot verify src/a.txt: run the job again" {
+		t.Errorf("failure = %q", out.FailureShort)
+	}
+	noTaskStarted(t, h)
+}
+
+func TestAtTheRootOnlyEntriesOfStepsItNeedsAreGiven(t *testing.T) {
+	h := newHarness(t, func(h *harness) { h.step.Path = "" })
+	h.seedFile("mine.txt", "A")
+	h.store.set(h.ws().FileKey("parallel.txt"), []byte("written by a step this one does not wait for"))
+	h.recordProducer("parallel.txt", workspace.File, h.ws().FileKey("parallel.txt"), false)
+	wantState(t, h.execute(), "succeeded")
+	script := h.store.written["yd/runs/5/web/steps/77-1-0/bootstrap.sh"]
+	if !strings.Contains(string(script), "files/mine.txt") || strings.Contains(string(script), "parallel.txt") {
+		t.Errorf("script:\n%s", script)
+	}
+}
+
+func TestEveryInputLinkIsSignedForTheVerifiedObject(t *testing.T) {
+	h := newHarness(t)
+	h.seedFile("src/a.txt", "A")
+	wantState(t, h.execute(), "succeeded")
+	at, ok := h.presign.pinned[h.ws().FileKey("src/a.txt")]
+	if !ok || at.ETag != etagOf([]byte("A")) {
+		t.Fatalf("pinned links = %+v, want src/a.txt signed for its recorded ETag", h.presign.pinned)
 	}
 }

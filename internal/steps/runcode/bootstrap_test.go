@@ -156,6 +156,8 @@ type fakeStore struct {
 	mu      sync.Mutex
 	objects map[string][]byte
 	puts    map[string][]byte
+	// ifMatch makes a GET of the path answer 412 unless it sends this If-Match, as S3 does for a signed header.
+	ifMatch map[string]string
 }
 
 func newFakeStore(objects map[string][]byte) (*fakeStore, *httptest.Server) {
@@ -171,6 +173,10 @@ func (s *fakeStore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		data, ok := s.objects[r.URL.Path]
 		if !ok {
 			http.NotFound(w, r)
+			return
+		}
+		if want, pinned := s.ifMatch[r.URL.Path]; pinned && r.Header.Get("If-Match") != want {
+			http.Error(w, "precondition failed", http.StatusPreconditionFailed)
 			return
 		}
 		_, _ = w.Write(data)
@@ -449,4 +455,52 @@ func TestBootstrapRunsForReal(t *testing.T) {
 			t.Errorf("status %d, uploads %v\n%s", status, store.puts, output)
 		}
 	})
+}
+
+func TestAPinnedInputIsFetchedWithItsETagAndAChangedOneIsReportedAsChanged(t *testing.T) {
+	const etag = `"abc123"`
+	store, server := newFakeStore(map[string][]byte{"/files/app.json": []byte("pinned bytes")})
+	defer server.Close()
+	store.ifMatch = map[string]string{"/files/app.json": etag}
+	download := func(headers map[string]string) BootstrapInput {
+		return BootstrapInput{
+			Downloads: []Download{{Path: "app.json", URL: server.URL + "/files/app.json", Headers: headers}},
+			Code:      "cp app.json copy.txt\n",
+		}
+	}
+
+	status, output, work := runScript(t, mustBootstrap(t, download(map[string]string{"If-Match": etag})))
+	if status != 0 {
+		t.Fatalf("a pinned download with the right ETag: status %d\n%s", status, output)
+	}
+	if got, _ := filepath.Glob(filepath.Join(work, "*", "ws", "copy.txt")); len(got) != 1 {
+		t.Errorf("the code did not see the input: %v", got)
+	}
+
+	status, output, _ = runScript(t, mustBootstrap(t, download(map[string]string{"If-Match": `"swapped"`})))
+	if status != StatusDownload || !strings.Contains(output, "the workspace entry app.json changed after the step that made it finished") {
+		t.Errorf("a changed input: status %d, output %q, want %d and the changed text", status, output, StatusDownload)
+	}
+
+	status, output, _ = runScript(t, mustBootstrap(t, BootstrapInput{Downloads: []Download{{Path: "gone.json", URL: server.URL + "/files/gone.json", Headers: map[string]string{"If-Match": etag}}}}))
+	if status != StatusDownload || !strings.Contains(output, "could not download the workspace entry gone.json") {
+		t.Errorf("a missing input: status %d, output %q", status, output)
+	}
+}
+
+func TestAHeaderValueCannotBreakOutOfItsShellWord(t *testing.T) {
+	store, server := newFakeStore(map[string][]byte{"/files/a": []byte("x")})
+	defer server.Close()
+	evil := `"x'; touch pwned; echo '"`
+	store.ifMatch = map[string]string{"/files/a": evil}
+	status, output, work := runScript(t, mustBootstrap(t, BootstrapInput{Downloads: []Download{{Path: "a", URL: server.URL + "/files/a", Headers: map[string]string{"If-Match": evil}}}}))
+	if status != 0 {
+		t.Fatalf("status %d\n%s", status, output)
+	}
+	if got, _ := filepath.Glob(filepath.Join(work, "*", "ws", "pwned")); len(got) != 0 {
+		t.Error("a header value ran as shell")
+	}
+	if _, err := Bootstrap(BootstrapInput{Downloads: []Download{{Path: "a", URL: "https://x", Headers: map[string]string{"If-Match": "a\nb"}}}}); err == nil {
+		t.Error("a header with a line break was accepted")
+	}
 }

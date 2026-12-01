@@ -41,10 +41,21 @@ type Store interface {
 type Presigner interface {
 	Get(ctx context.Context, bucket, key string, lifetime time.Duration) (string, error)
 	Put(ctx context.Context, bucket, key string, lifetime time.Duration) (string, error)
+	// GetAt is a download link for the object at the given identity and no other:
+	// signed for its version when it has one, else for its ETag, which the
+	// client must send as If-Match (in Link.Headers).
+	GetAt(ctx context.Context, bucket, key string, at workspace.At, lifetime time.Duration) (Link, error)
 	// CredentialLife is how long the signing credentials stay valid; limited is
 	// false when they do not expire or the runner cannot tell. A link stops
 	// working when the credentials that signed it expire.
 	CredentialLife(ctx context.Context) (remaining time.Duration, limited bool, err error)
+}
+
+// Link is a presigned address and the headers the client must send with it for
+// the signature to hold.
+type Link struct {
+	URL     string
+	Headers map[string]string
 }
 
 // CredentialRefresher is implemented by a Presigner whose credentials are
@@ -83,6 +94,23 @@ func (p *sdkPresigner) Get(ctx context.Context, bucket, key string, lifetime tim
 		return "", err
 	}
 	return out.URL, nil
+}
+
+func (p *sdkPresigner) GetAt(ctx context.Context, bucket, key string, at workspace.At, lifetime time.Duration) (Link, error) {
+	in := &s3.GetObjectInput{Bucket: aws.String(bucket), Key: aws.String(key)}
+	link := Link{}
+	if at.VersionID != "" {
+		in.VersionId = aws.String(at.VersionID)
+	} else {
+		in.IfMatch = aws.String(at.ETag)
+		link.Headers = map[string]string{"If-Match": at.ETag}
+	}
+	out, err := p.presign.PresignGetObject(ctx, in, func(o *s3.PresignOptions) { o.Expires = lifetime })
+	if err != nil {
+		return Link{}, err
+	}
+	link.URL = out.URL
+	return link, nil
 }
 
 func (p *sdkPresigner) Put(ctx context.Context, bucket, key string, lifetime time.Duration) (string, error) {

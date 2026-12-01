@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -24,6 +25,9 @@ type Download struct {
 	Path   string // the workspace path, which is also where it is put
 	Folder bool   // a folder entry is a tar.gz that is unpacked into Path
 	URL    string // a presigned GET link
+	// Headers are sent with the request: the link is signed for them (If-Match
+	// pins the ETag). A refusal of the condition (412) is reported as "changed".
+	Headers map[string]string
 }
 
 // Upload is one path the step keeps. The code may have produced a file or a
@@ -103,13 +107,19 @@ func Bootstrap(in BootstrapInput) (string, error) {
 			return "", errors.New("a link holds a line break")
 		}
 		failure := quote("could not download the workspace entry " + d.Path)
+		target := rel(d.Path)
 		if d.Folder {
-			archive := fmt.Sprintf(`"$yd_root/tmp/in-%d.tgz"`, i)
-			line("mkdir -p %s && curl -fsS --retry 3 -o %s %s && tar -xzf %s -C %s && rm -f %s || yd_fail %d %s",
-				rel(d.Path), archive, quote(d.URL), archive, rel(d.Path), archive, StatusDownload, failure)
+			target = fmt.Sprintf(`"$yd_root/tmp/in-%d.tgz"`, i)
+		}
+		fetch, err := downloadCommand(i, d, target)
+		if err != nil {
+			return "", err
+		}
+		if d.Folder {
+			line("mkdir -p %s && %s && tar -xzf %s -C %s && rm -f %s || yd_fail %d %s",
+				rel(d.Path), fetch, target, rel(d.Path), target, StatusDownload, failure)
 		} else {
-			line("mkdir -p %s && curl -fsS --retry 3 -o %s %s || yd_fail %d %s",
-				rel(parentOf(d.Path)), rel(d.Path), quote(d.URL), StatusDownload, failure)
+			line("mkdir -p %s && %s || yd_fail %d %s", rel(parentOf(d.Path)), fetch, StatusDownload, failure)
 		}
 	}
 	dir := "."
@@ -144,6 +154,32 @@ func Bootstrap(in BootstrapInput) (string, error) {
 	line("}")
 	line("yd_main")
 	return b.String(), nil
+}
+
+// downloadCommand is the curl command that fetches one input to target. An
+// input with headers (a pinned ETag) is fetched without -f so the status can be
+// read: 412 means the entry changed after the step that made it finished.
+func downloadCommand(i int, d Download, target string) (string, error) {
+	if len(d.Headers) == 0 {
+		return fmt.Sprintf("curl -fsS --retry 3 -o %s %s", target, quote(d.URL)), nil
+	}
+	names := make([]string, 0, len(d.Headers))
+	for name := range d.Headers {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var flags strings.Builder
+	for _, name := range names {
+		value := d.Headers[name]
+		if strings.ContainsAny(name+value, "\n\r") {
+			return "", errors.New("a header holds a line break")
+		}
+		flags.WriteString(" -H " + quote(name+": "+value))
+	}
+	status := fmt.Sprintf("yd_http_%d", i)
+	changed := quote("the workspace entry " + d.Path + " changed after the step that made it finished")
+	return fmt.Sprintf(`%[1]s=$(curl -sS --retry 3%[2]s -o %[3]s -w '%%{http_code}' %[4]s) && { [ "$%[1]s" = 200 ] || { [ "$%[1]s" = 412 ] && yd_fail %[5]d %[6]s; false; }; }`,
+		status, flags.String(), target, quote(d.URL), StatusDownload, changed), nil
 }
 
 func writeKeep(b *strings.Builder, i int, u Upload) {

@@ -178,25 +178,7 @@ func neededSameGroup(steps map[string]Step, step Step) []Step {
 // needs is an earlier write. ok is false when no step, or no single last
 // step, can be named.
 func (j Job) WorkspaceProducer(reader, path string) (producer Step, ok bool) {
-	steps := map[string]Step{}
-	for _, step := range j.Steps {
-		if _, dup := steps[step.Name]; !dup {
-			steps[step.Name] = step
-		}
-	}
-	start, exists := steps[reader]
-	if !exists {
-		return Step{}, false
-	}
-	var candidates []Step
-	for _, target := range neededSameGroup(steps, start) {
-		for _, written := range target.WorkspaceWrites() {
-			if WorkspaceCovers(written, path) {
-				candidates = append(candidates, target)
-				break
-			}
-		}
-	}
+	candidates, steps := j.workspaceWriters(reader, path)
 	var last []Step
 	for _, candidate := range candidates {
 		earlier := false
@@ -218,4 +200,36 @@ func (j Job) WorkspaceProducer(reader, path string) (producer Step, ok bool) {
 		return Step{}, false
 	}
 	return last[0], true
+}
+
+// WorkspaceWriters lists the steps of the same group that the named step needs,
+// directly or through others, and that write exactly path. An empty list means
+// no step the reader waits for made that entry (a step it does not need, such
+// as a parallel one, may have).
+func (j Job) WorkspaceWriters(reader, path string) []Step {
+	writers, _ := j.workspaceWriters(reader, path)
+	return writers
+}
+
+func (j Job) workspaceWriters(reader, path string) ([]Step, map[string]Step) {
+	steps := map[string]Step{}
+	for _, step := range j.Steps {
+		if _, dup := steps[step.Name]; !dup {
+			steps[step.Name] = step
+		}
+	}
+	start, exists := steps[reader]
+	if !exists {
+		return nil, steps
+	}
+	var candidates []Step
+	for _, target := range neededSameGroup(steps, start) {
+		for _, written := range target.WorkspaceWrites() {
+			if WorkspaceCovers(written, path) {
+				candidates = append(candidates, target)
+				break
+			}
+		}
+	}
+	return candidates, steps
 }

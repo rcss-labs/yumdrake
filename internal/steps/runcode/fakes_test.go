@@ -226,6 +226,8 @@ type fakePresign struct {
 	life    time.Duration
 	limited bool
 	gets    []string
+	// pinned is the identity each pinned link was signed for, by key.
+	pinned  map[string]workspace.At
 	puts    []string
 	lastTTL time.Duration
 	// refreshLife is the life of the credentials after RefreshCredentials; 0
@@ -257,6 +259,22 @@ func (p *fakePresign) link(kind, bucket, key string, ttl time.Duration) string {
 
 func (p *fakePresign) Get(_ context.Context, bucket, key string, ttl time.Duration) (string, error) {
 	return p.link("get", bucket, key, ttl), nil
+}
+
+// GetAt is a link for the object at the pinned identity: the version when there
+// is one, else the ETag as a header the client must send.
+func (p *fakePresign) GetAt(_ context.Context, bucket, key string, at workspace.At, ttl time.Duration) (Link, error) {
+	link := p.link("get", bucket, key, ttl)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.pinned == nil {
+		p.pinned = map[string]workspace.At{}
+	}
+	p.pinned[key] = at
+	if at.VersionID != "" {
+		return Link{URL: link + "&versionId=" + at.VersionID}, nil
+	}
+	return Link{URL: link, Headers: map[string]string{"If-Match": at.ETag}}, nil
 }
 
 func (p *fakePresign) Put(_ context.Context, bucket, key string, ttl time.Duration) (string, error) {
@@ -563,13 +581,15 @@ type harness struct {
 	plan    manifest.StepPlan
 	others  []manifest.StepPlan
 	jobStep []spec.Step
-	vars    map[string]string
-	leg     store.Leg
-	timeout time.Duration
-	pre     []store.Op
-	runID   int64
-	tamper  func(code string) string
-	region  string
+	// producers are the names of the seeded steps the step under test needs.
+	producers []string
+	vars      map[string]string
+	leg       store.Leg
+	timeout   time.Duration
+	pre       []store.Op
+	runID     int64
+	tamper    func(code string) string
+	region    string
 	// produceFiles makes the finished task put files, not folders.
 	produceFiles bool
 }
@@ -613,7 +633,35 @@ func (h *harness) produce() {
 	}
 }
 
-func (h *harness) seedFile(path, content string) { h.store.set(h.ws().FileKey(path), []byte(content)) }
+// seedFile and seedFolder put a workspace entry as a step the run-code step needs
+// would have left it: the producing step is in the job, and its leg result records
+// what the entry was when it finished (kept_outputs), as the real one does.
+func (h *harness) seedFile(path, content string) {
+	h.store.set(h.ws().FileKey(path), []byte(content))
+	h.recordProducer(path, workspace.File, h.ws().FileKey(path), true)
+}
+
+func (h *harness) seedFolder(path, content string) {
+	h.store.set(h.ws().FolderKey(path), []byte(content))
+	h.recordProducer(path, workspace.Folder, h.ws().FolderKey(path), true)
+}
+
+// recordProducer adds the step that wrote path to the job and its result to
+// the leg results; needed says whether the step under test waits for it.
+func (h *harness) recordProducer(path string, kind workspace.Kind, key string, needed bool) string {
+	name := "make-" + strings.ReplaceAll(path, "/", "-")
+	h.jobStep = append(h.jobStep, spec.Step{Name: name, Use: "run-code", Keep: []string{path}})
+	if needed {
+		h.producers = append(h.producers, name)
+	}
+	data, _ := h.store.get(key)
+	raw, _ := json.Marshal(map[string]any{"kept_outputs": []map[string]any{{"path": path, "kind": string(kind), "etag": etagOf(data), "size": len(data)}}})
+	if h.env.LegResults == nil {
+		h.env.LegResults = map[string][]byte{}
+	}
+	h.env.LegResults[name+"/web"] = raw
+	return name
+}
 
 func (h *harness) execute() queue.Outcome { return h.executeAs(5) }
 
@@ -629,7 +677,11 @@ func (h *harness) executeAs(runID int64) queue.Outcome {
 	}
 	steps := append(append([]manifest.StepPlan(nil), h.others...), h.plan)
 	raw, _ := json.Marshal(manifest.Manifest{RunID: runID, Services: []manifest.Service{{Name: "web", Steps: steps}}})
-	jobSteps := append(append([]spec.Step(nil), h.jobStep...), h.step)
+	own := h.step
+	for _, name := range h.producers {
+		own.Needs = append(own.Needs, spec.Need{Step: name, Scope: "service"})
+	}
+	jobSteps := append(append([]spec.Step(nil), h.jobStep...), own)
 	if h.tamper != nil {
 		jobSteps[len(jobSteps)-1].Code = h.tamper(h.step.Code)
 	}
