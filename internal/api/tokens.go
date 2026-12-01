@@ -375,6 +375,7 @@ func deviceHash(deviceCode string) string {
 
 func (s *server) deviceKey(hash string) string     { return s.KeyPrefix + "device:" + hash }
 func (s *server) deviceUserKey(code string) string { return s.KeyPrefix + "device-user:" + code }
+func (s *server) devicePendingKey() string         { return s.KeyPrefix + "device-pending" }
 func (s *server) devicePollKey(hash string) string { return s.KeyPrefix + "device-poll:" + hash }
 
 const (
@@ -575,7 +576,7 @@ func (s *server) allowDeviceStart(w http.ResponseWriter, r *http.Request, hash s
 		writeError(w, http.StatusTooManyRequests, codeTooMany, "too many device sign-ins started from this address; try again later")
 		return false
 	}
-	room, err := takePendingSlotScript.Exec(ctx, s.Valkey, []string{s.KeyPrefix + "device-pending"},
+	room, err := takePendingSlotScript.Exec(ctx, s.Valkey, []string{s.devicePendingKey()},
 		[]string{strconv.FormatInt(deviceTTL.Milliseconds(), 10), strconv.Itoa(s.MaxPendingDeviceLogins), hash}).AsInt64()
 	if err != nil {
 		s.valkeyFailed(w, "reserve device sign-in slot", err)
@@ -710,6 +711,7 @@ func (s *server) confirmDeviceLogin(w http.ResponseWriter, r *http.Request) {
 		Detail: map[string]any{"requested_from": meta.RequestedFrom, "user_agent": meta.UserAgent}}); err != nil {
 		// Do not leave an approval nobody can see in the log.
 		_ = s.Valkey.Do(ctx, b.Del().Key(s.deviceKey(hash)).Build()).Error()
+		_ = s.Valkey.Do(ctx, b.Zrem().Key(s.devicePendingKey()).Member(hash).Build()).Error()
 		s.internalError(w, r, err)
 		return
 	}
@@ -808,13 +810,18 @@ local v = redis.call('GET', KEYS[1])
 if not v then return false end
 local body = string.match(v, '^[^.]*%.[^.]*%.(.*)$') or v
 local ok, d = pcall(cjson.decode, body)
-if ok and type(d) == 'table' and d.state == 'confirmed' then redis.call('DEL', KEYS[1]) end
+if ok and type(d) == 'table' and d.state == 'confirmed' then
+  redis.call('DEL', KEYS[1])
+  redis.call('ZREM', KEYS[2], ARGV[1])
+end
 return v`)
 
 // readDeviceState returns the state under key, deleting it atomically when it
 // is confirmed.
-func readDeviceState(ctx context.Context, client valkey.Client, key string) (string, error) {
-	return pollScript.Exec(ctx, client, []string{key}, nil).ToString()
+// The pending-slot entry for hash (pendingKey) goes with it, so a collected
+// sign-in stops counting against the cap of pending ones.
+func readDeviceState(ctx context.Context, client valkey.Client, key, pendingKey, hash string) (string, error) {
+	return pollScript.Exec(ctx, client, []string{key, pendingKey}, []string{hash}).ToString()
 }
 
 // pollDeviceLogin answers {"status":"pending"} until the user confirmed, then
@@ -857,7 +864,7 @@ func (s *server) pollDeviceLogin(w http.ResponseWriter, r *http.Request) {
 		s.valkeyFailed(w, "rate-limit device poll", err)
 		return
 	}
-	state, err := readDeviceState(ctx, s.Valkey, s.deviceKey(hash))
+	state, err := readDeviceState(ctx, s.Valkey, s.deviceKey(hash), s.devicePendingKey(), hash)
 	if isNil(err) {
 		writeError(w, http.StatusBadRequest, "expired_token", "the device code is unknown or has expired")
 		return

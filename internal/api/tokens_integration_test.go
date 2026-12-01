@@ -436,7 +436,7 @@ func TestDeviceCodeYieldsTokenOnce(t *testing.T) {
 	results := make(chan bool, readers)
 	for range readers {
 		go func() {
-			state, err := readDeviceState(context.Background(), h.valkey, key)
+			state, err := readDeviceState(context.Background(), h.valkey, key, h.deps.KeyPrefix+"device-pending", "hash")
 			record, ok := (&server{Deps: h.deps}).parseDeviceRecord(key, state)
 			results <- err == nil && ok && record.State == deviceConfirmed
 		}()

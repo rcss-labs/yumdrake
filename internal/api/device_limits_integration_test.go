@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 func (h *harness) deviceKeys() []string {
@@ -79,5 +80,26 @@ func TestPollOfAnUnknownDeviceCodeLeavesNoKey(t *testing.T) {
 	h.expect(h.pollDevice(strings.Repeat("B", 43)), http.StatusBadRequest, "expired_token")
 	if after := h.deviceKeys(); len(after) != before {
 		t.Errorf("polling unknown codes left keys behind: %v", after)
+	}
+}
+
+// A sign-in that was collected no longer counts as pending, so its slot is
+// free for the next start without waiting out the ten minutes.
+func TestCollectingADeviceSignInFreesItsPendingSlot(t *testing.T) {
+	h := newDeviceHarness(t)
+	h.rebuild(func(d *Deps) { d.MaxPendingDeviceLogins = 1 })
+	user := h.newUser("slotuser")
+	sessionID := h.newSession(user.ID)
+
+	start := h.startDeviceLogin()
+	h.expect(h.requestFrom(sent{method: "POST", path: "/api/v1/cli/login"}, "192.0.2.50:1", nil), http.StatusServiceUnavailable, "")
+
+	h.expect(h.confirmDevice(sessionID, start["user_code"].(string)), http.StatusNoContent, "")
+	time.Sleep(350 * time.Millisecond)
+	if rec := h.pollDevice(start["device_code"].(string)); !strings.Contains(rec.Body.String(), `"token"`) {
+		t.Fatalf("collect = %d %s, want a token", rec.Code, rec.Body.String())
+	}
+	if got := h.startDeviceFrom("192.0.2.51:1").StatusCode; got != http.StatusOK {
+		t.Errorf("start after the slot was collected = %d, want 200", got)
 	}
 }
