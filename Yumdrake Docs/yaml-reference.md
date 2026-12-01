@@ -184,7 +184,7 @@ environments:
 ### Rules across files
 
 - A service may use only environments that exist in `accounts.yaml`.
-- Two config files in one environment may not share a destination, even across services.
+- Within one environment, a destination may be written by several services only when they copy the same file to it (the same `source_toml_path` and `source_account`, or the same env file `source`); two different files to one destination are refused.
 - Each target belongs to one environment across the whole inventory. The same `ecs_service` ARN or the same destination under two environments, or a `source_toml_path` equal to another environment's destination, is refused. The message names both places.
 - The service's own ECS ARN account must equal the account of the environment it is listed under.
 - `versions.account` and every `source_account` must be accounts of `accounts.yaml`.

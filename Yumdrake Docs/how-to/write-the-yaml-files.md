@@ -425,7 +425,7 @@ Yumdrake checks the inventory as a whole, and refuses it when:
 
 - a service uses an environment that is not in `accounts.yaml`;
 - the account in an `ecs_service` ARN is not the account of its environment;
-- two config files in one environment have the same destination, even in different services;
+- two different config files in one environment have the same destination, even in different services. The same file (same source, same destination) may be listed under every service that reads it, for example one TOML shared by 50 services;
 - the same ECS service or the same destination appears under two environments;
 - a `versions.account` or a `source_account` names an account that is not in `accounts.yaml`.
 

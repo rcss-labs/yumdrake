@@ -107,7 +107,7 @@ func BuildInventory(accountsFile string, envs []Environment, services []Service)
 					serviceEnv.ECSService, account, envName, environment.AWSAccount)
 			}
 
-			claimTarget(ecsServices, add, "ecs_service", service.File, serviceEnv.Line, envName, serviceEnv.ECSService)
+			claimTarget(ecsServices, add, "ecs_service", service.File, serviceEnv.Line, envName, serviceEnv.ECSService, "")
 
 			seenEnvFiles := map[string]bool{}
 			for _, file := range serviceEnv.EnvFiles {
@@ -115,7 +115,7 @@ func BuildInventory(accountsFile string, envs []Environment, services []Service)
 					add(service.File, file.Line, "env file name %q is used more than once in %s/%s", file.Name, service.Name, envName)
 				}
 				seenEnvFiles[file.Name] = true
-				claimTarget(destinations, add, "destination", service.File, file.Line, envName, file.Destination)
+				claimTarget(destinations, add, "destination", service.File, file.Line, envName, file.Destination, "env file "+file.Source)
 			}
 			seenTomls := map[string]bool{}
 			for _, toml := range serviceEnv.Tomls {
@@ -126,7 +126,8 @@ func BuildInventory(accountsFile string, envs []Environment, services []Service)
 				if account := toml.SourceAccount; account != "" && !accounts[account] {
 					add(service.File, toml.Line, "source_account %q of toml %q is not an account in %s", account, toml.Name, accountsFile)
 				}
-				claimTarget(destinations, add, "destination", service.File, toml.Line, envName, toml.Destination)
+				claimTarget(destinations, add, "destination", service.File, toml.Line, envName, toml.Destination,
+					"toml "+toml.SourceAccount+" "+toml.Source)
 				tomlSources = append(tomlSources, sourceUse{file: service.File, line: toml.Line, envName: envName, source: toml.Source})
 			}
 		}
@@ -142,10 +143,12 @@ func BuildInventory(accountsFile string, envs []Environment, services []Service)
 	return inv, problems.Sorted()
 }
 
-// claimed is the environment and place that first used a target.
+// claimed is the environment and place that first used a target, and for a
+// destination what is copied there.
 type claimed struct {
 	envName string
 	place   string
+	source  string
 }
 
 // sourceUse is a toml source and where it was written, kept for the check
@@ -157,24 +160,27 @@ type sourceUse struct {
 	source  string
 }
 
-// claimTarget records a target for an environment. Using it twice in one
-// environment, or at all in a second environment, is a problem; the message
-// names both places.
+// claimTarget records a target for an environment. Using it in a second
+// environment is a problem, and so is writing one destination twice in an
+// environment from different sources; the message names both places. source
+// says what is copied to a destination ("" for an ECS service): services that
+// share one config file may each list it.
 func claimTarget(claims map[string]claimed, add func(string, int, string, ...any),
-	kind, file string, line int, envName, target string) {
+	kind, file string, line int, envName, target, source string) {
 	if target == "" {
 		return
 	}
 	place := fmt.Sprintf("%s:%d", file, line)
 	first, dup := claims[target]
 	if !dup {
-		claims[target] = claimed{envName: envName, place: place}
+		claims[target] = claimed{envName: envName, place: place, source: source}
 		return
 	}
 	if first.envName == envName {
-		// Two services may name one ECS service in the same environment; two
-		// files may not write one destination.
-		if kind == "destination" {
+		// Two services may name one ECS service in the same environment, and
+		// may copy the same file to one destination; two different files may
+		// not write one destination.
+		if kind == "destination" && first.source != source {
 			add(file, line, "%s %q in environment %q is already used at %s", kind, target, envName, first.place)
 		}
 		return
