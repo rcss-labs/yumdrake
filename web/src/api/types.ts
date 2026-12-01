@@ -325,6 +325,8 @@ export interface JobSummary {
   synced_at: string | null;
   checked_at: string | null;
   problem_count: number;
+  /** The folder the job file names when it differs from the folder the job is pinned in (empty when nothing is pending). */
+  pending_folder: string;
   sync_error: string;
   sync_error_at: string | null;
   /** How many distinct services the last good definition deploys across its groups; 0 when it was never good. */
@@ -348,6 +350,8 @@ export interface JobDetail extends JobSummary {
   problems: Problem[];
   /** The commit the problems were found in. */
   problems_commit: string;
+  /** Only in the answer of POST /jobs/{id}/sync, when the file names another folder than the one the job is in. */
+  folder_move?: { status: 'moved' | 'pending'; folder: string; reason?: string };
 }
 
 export interface RegisterJobRequest {

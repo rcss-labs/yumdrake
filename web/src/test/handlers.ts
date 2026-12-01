@@ -1156,6 +1156,7 @@ export const handlers: HttpHandler[] = [
         synced_at: now(),
         checked_at: now(),
         problem_count: 0,
+        pending_folder: '',
         sync_error: '',
         sync_error_at: null,
         definition: buildJobDefinition(jobId, jobId, [{ id: 'all', label: 'All services', services: ['backend-api'], needs_version: true, line: 6 }], []),

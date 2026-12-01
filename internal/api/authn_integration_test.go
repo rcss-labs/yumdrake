@@ -263,18 +263,12 @@ func TestPlan2WritesRecordAuditEntries(t *testing.T) {
 	const secret = "ghp_audit-must-not-hold-this"
 	h.mustDo("POST", "/api/v1/admin/github-connections", map[string]any{"owner": "acme", "method": "token", "token": secret}, http.StatusCreated)
 
-	// The sync that follows a registration makes the folder and places the job in it, as the system.
-	want := []string{"inventory.source_set", "job.register", "folder.create", "job.folder_change", "connection.create"}
+	// Registering makes the file's folder, as the caller, and pins the job in it: the sync that follows moves nothing.
+	want := []string{"inventory.source_set", "folder.create", "job.register", "connection.create"}
 	if got := h.auditActions(); strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("audit actions = %v, want %v", got, want)
 	}
 	for _, e := range h.auditEntries() {
-		if e.Action == "folder.create" || e.Action == "job.folder_change" {
-			if e.Actor != "system" {
-				t.Errorf("entry %s has actor %q, want system", e.Action, e.Actor)
-			}
-			continue
-		}
 		if e.Actor != h.admin.Email || e.ActorID == nil || *e.ActorID != h.admin.ID {
 			t.Errorf("entry %s has actor %q, want the admin", e.Action, e.Actor)
 		}

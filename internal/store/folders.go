@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // MaxFolderDepth is how many levels folders can be nested (a top-level folder
@@ -257,4 +258,29 @@ func EnsureFolderPath(ctx context.Context, db DBTX, names []string) (int64, []Fo
 		return 0, nil, wrapFolderError("ensure folder path", err)
 	}
 	return id, created, nil
+}
+
+// LocateFolderPath finds the folder at names (compared ignoring case, as
+// store.EnsureFolderPath does). named is its id, 0 when it does not exist;
+// nearest is the id of the deepest folder of the path that exists (the folder
+// itself when it exists, 0 when not even the first level does).
+func LocateFolderPath(folders []Folder, names []string) (named, nearest int64) {
+	var parent int64
+	for i, name := range names {
+		var found int64
+		for _, f := range folders {
+			if f.ParentID == parent && strings.EqualFold(f.Name, name) {
+				found = f.ID
+				break
+			}
+		}
+		if found == 0 {
+			return 0, parent
+		}
+		parent = found
+		if i == len(names)-1 {
+			return found, found
+		}
+	}
+	return 0, parent
 }

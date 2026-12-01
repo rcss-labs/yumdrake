@@ -12,11 +12,14 @@ import (
 // reduced to the fields the command-line tool uses.
 
 type jobSummary struct {
-	ID             int64    `json:"id"`
-	JobID          string   `json:"job_id"`
-	Title          string   `json:"title"`
-	FolderID       int64    `json:"folder_id"`
-	Folder         string   `json:"folder"`
+	ID       int64  `json:"id"`
+	JobID    string `json:"job_id"`
+	Title    string `json:"title"`
+	FolderID int64  `json:"folder_id"`
+	Folder   string `json:"folder"`
+	// PendingFolder is the folder the job file names when it differs from the
+	// one the job is in.
+	PendingFolder  string   `json:"pending_folder"`
 	Repo           string   `json:"repo"`
 	Branch         string   `json:"branch"`
 	Path           string   `json:"path"`

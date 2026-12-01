@@ -471,9 +471,9 @@ folder: Shop
 | --- | --- |
 | `job:` | The job's id. It is a name with at least one letter, so `7` is refused and `deploy-7` is fine. It is what you type in the command line: `yumdrake run deploy-worker`. |
 | `title:` | The text people see in the web application. Write it for a person. |
-| `folder:` | The folder the job is shown in. A single name such as `Shop`, or a path such as `Shop/Payments`, up to 8 levels. |
+| `folder:` | The folder the job is shown in. A single name such as `Shop`, or a path such as `Shop/Payments`, up to 8 levels. Yumdrake reads it when the job is registered and keeps the job there; if you change it later, the job stays put and its page shows a notice until someone who may manage jobs in both folders presses Re-read from GitHub. |
 
-You do not create folders anywhere. Yumdrake creates a folder the first time a job names it, and moves the job when you change the line.
+You do not create folders anywhere. Yumdrake creates a folder the first time a job is registered into it. If you change the line later, the job stays where it is until someone who may manage jobs in both folders presses Re-read from GitHub on the job page.
 
 > **Why is the folder required?** Folders are how permissions are divided. An administrator can let a team run only the jobs in `Shop/Payments`. A job without a folder would belong to nobody, so Yumdrake asks you to decide.
 

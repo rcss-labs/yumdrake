@@ -30,6 +30,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/session"
 	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/store"
+	yumsync "github.com/rcss-labs/yumdrake/internal/sync"
 	"github.com/rcss-labs/yumdrake/internal/versions"
 )
 
@@ -58,12 +59,15 @@ type Syncer interface {
 	// SetInventorySource stores the source and syncs it as one serialised step.
 	SetInventorySource(ctx context.Context, source store.InventorySource, inTx func(context.Context, store.DBTX) error) error
 	SyncJob(ctx context.Context, jobSourceID int64) error
+	// SyncJobAcceptingMove is SyncJob for a person pressing Sync, who may
+	// thereby accept the move of the job to the folder its file names.
+	SyncJobAcceptingMove(ctx context.Context, jobSourceID int64, accept yumsync.MoveAcceptance) (yumsync.FolderMove, error)
 	// BranchProtected asks GitHub whether a branch is protected; a failure to
 	// reach GitHub matches sync.ErrSource.
 	BranchProtected(ctx context.Context, repo, branch string) (bool, error)
 	// ReadJobID reads a job file before it is registered and returns the job
-	// id it declares ("" with problems when it has no valid one).
-	ReadJobID(ctx context.Context, repo, branch, path string) (string, spec.Problems, error)
+	// id and the folder it names ("" with problems when it has no valid id).
+	ReadJobID(ctx context.Context, repo, branch, path string) (id, folder string, problems spec.Problems, err error)
 }
 
 // DiscoveryCredentials is implemented by *discovery.Provider.

@@ -860,8 +860,11 @@ func (s stubSyncer) SetInventorySource(context.Context, store.InventorySource, f
 	return s.err
 }
 func (s stubSyncer) SyncJob(context.Context, int64) error { return s.err }
-func (s stubSyncer) ReadJobID(context.Context, string, string, string) (string, spec.Problems, error) {
-	return "stub-job", nil, nil
+func (s stubSyncer) SyncJobAcceptingMove(context.Context, int64, yumsync.MoveAcceptance) (yumsync.FolderMove, error) {
+	return yumsync.FolderMove{}, s.err
+}
+func (s stubSyncer) ReadJobID(context.Context, string, string, string) (string, string, spec.Problems, error) {
+	return "stub-job", "Backend", nil, nil
 }
 func (s stubSyncer) BranchProtected(context.Context, string, string) (bool, error) {
 	return true, s.err
