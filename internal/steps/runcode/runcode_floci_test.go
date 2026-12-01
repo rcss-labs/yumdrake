@@ -54,6 +54,30 @@ type flociRun struct {
 	deps    Deps
 	runID   int64
 	service string
+	// seeded are the steps that wrote the inputs, and their recorded results.
+	seeded  []spec.Step
+	results map[string][]byte
+}
+
+// seed writes a workspace file as a step the step under test needs would have left it.
+func (f *flociRun) seed(path, content string) {
+	f.t.Helper()
+	ctx := context.Background()
+	ws := f.workspace()
+	if _, err := ws.WriteFile(ctx, path, strings.NewReader(content)); err != nil {
+		f.t.Fatal(err)
+	}
+	entry, err := ws.Stat(ctx, path)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	name := "make-" + strings.ReplaceAll(path, "/", "-")
+	f.seeded = append(f.seeded, spec.Step{Name: name, Use: "run-code", Keep: []string{path}})
+	raw, _ := json.Marshal(map[string]any{"kept_outputs": []map[string]any{{"path": path, "kind": string(entry.Kind), "etag": entry.ETag, "size": entry.Size}}})
+	if f.results == nil {
+		f.results = map[string][]byte{}
+	}
+	f.results[name+"/"+f.service] = raw
 }
 
 func newFlociRun(t *testing.T) *flociRun {
@@ -107,7 +131,11 @@ func (f *flociRun) runWith(step spec.Step, plan manifest.StepPlan, env *runnerte
 	plan.Image, plan.Path, plan.Keep, plan.Env, plan.CPU, plan.Memory = step.Image, step.Path, step.Keep, step.Env, 256, 512
 	plan.CodeSHA256 = codeSHA(step.Code)
 	manifestJSON, _ := json.Marshal(manifest.Manifest{RunID: f.runID, Services: []manifest.Service{{Name: f.service, Steps: []manifest.StepPlan{plan}}}})
-	snapshot, _ := json.Marshal(spec.Job{Steps: []spec.Step{step}})
+	for _, producer := range f.seeded {
+		step.Needs = append(step.Needs, spec.Need{Step: producer.Name, Scope: "service"})
+	}
+	snapshot, _ := json.Marshal(spec.Job{Steps: append(append([]spec.Step(nil), f.seeded...), step)})
+	env.LegResults = f.results
 	task := queue.Claimed{
 		Leg:  store.Leg{ID: 1, RunID: f.runID, Kind: "step", Service: f.service, Attempt: 1},
 		Run:  store.Run{ID: f.runID, Manifest: manifestJSON, JobSnapshot: snapshot, Environment: "prod", Label: "production", AWSAccount: "123456789012"},
@@ -128,9 +156,7 @@ func TestFlociRunsACodeInARealTask(t *testing.T) {
 	f := newFlociRun(t)
 	ctx := context.Background()
 	ws := f.workspace()
-	if _, err := ws.WriteFile(ctx, "in/app.json", strings.NewReader(`{"name":"app"}`)); err != nil {
-		t.Fatal(err)
-	}
+	f.seed("in/app.json", `{"name":"app"}`)
 	step := spec.Step{
 		Image: flociImage, Path: "in", Keep: []string{"in/out", "in/report.txt"},
 		Env:  map[string]string{"GREETING": "hello from the task"},
