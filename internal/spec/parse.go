@@ -187,7 +187,7 @@ type parser struct {
 }
 
 func (p *parser) add(line int, format string, args ...any) {
-	p.problems = append(p.problems, Problem{File: p.file, Line: line, Message: fmt.Sprintf(format, args...)})
+	p.problems = append(p.problems, Problem{File: p.file, Line: line, Message: boundMessage(fmt.Sprintf(format, args...))})
 }
 
 // recoverPanic turns an unexpected panic into a problem so hostile input can
@@ -278,7 +278,7 @@ func (p *parser) checkTree(n *yaml.Node, depth int) bool {
 		return false
 	}
 	if n.Kind == yaml.AliasNode {
-		p.add(n.Line, "YAML alias *%s is not allowed", n.Value)
+		p.add(n.Line, "YAML alias *%s is not allowed", cutRunes(n.Value, maxExcerptRunes))
 		return false
 	}
 	for _, child := range n.Content {
@@ -310,7 +310,7 @@ func describe(n *yaml.Node) string {
 		if n.ShortTag() == "!!null" {
 			return "nothing"
 		}
-		return fmt.Sprintf("the value %q", n.Value)
+		return "a text value" // never the value: it may be a secret in a file that is not a Yumdrake file
 	}
 	return "an unsupported value"
 }
@@ -588,7 +588,7 @@ func (p *parser) account(n *yaml.Node) (string, []Environment) {
 	var id string
 	if node := p.require(fields, n, "aws_account"); node != nil {
 		if node.Kind == yaml.ScalarNode && node.ShortTag() != "!!str" {
-			p.add(node.Line, "aws_account %s must be written as a quoted string such as \"111111111111\"", node.Value)
+			p.add(node.Line, "aws_account %s must be written as a quoted string such as \"111111111111\"", excerpt(node.Value))
 		} else {
 			id = p.matching(node, "aws_account", awsAccountPattern, "exactly 12 digits")
 		}
@@ -628,7 +628,7 @@ func (p *parser) versions(n *yaml.Node) VersionRule {
 	if node := fields["pattern"]; node != nil {
 		if pattern := p.text(node, "versions.pattern"); pattern != "" {
 			if _, err := regexp.Compile(pattern); err != nil {
-				p.add(node.Line, "versions.pattern %q is not a valid regular expression: %v", pattern, err)
+				p.add(node.Line, "versions.pattern %q is not a valid regular expression: %s", pattern, regexpProblem(err))
 			}
 			rule.Pattern = pattern
 		}
@@ -713,7 +713,7 @@ func (p *parser) versionsFrom(n *yaml.Node) string {
 // quotedAccount reads a 12-digit AWS account id written as a quoted string.
 func (p *parser) quotedAccount(n *yaml.Node, context string) string {
 	if n.Kind == yaml.ScalarNode && n.ShortTag() != "!!str" {
-		p.add(n.Line, "%s %s must be written as a quoted string such as \"111111111111\"", context, n.Value)
+		p.add(n.Line, "%s %s must be written as a quoted string such as \"111111111111\"", context, excerpt(n.Value))
 		return ""
 	}
 	return p.matching(n, context, awsAccountPattern, "exactly 12 digits")

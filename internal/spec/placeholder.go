@@ -66,7 +66,7 @@ func ParseTemplate(s string) ([]TemplatePart, error) {
 			case name == "":
 				return nil, errors.New("empty placeholder {}")
 			case !validPlaceholderName(name):
-				return nil, fmt.Errorf("invalid placeholder name {%s}: use lower-case letters, digits and underscores, starting with a letter", name)
+				return nil, fmt.Errorf("invalid placeholder name {%s}: use lower-case letters, digits and underscores, starting with a letter", cutRunes(name, maxExcerptRunes))
 			}
 			flush()
 			parts = append(parts, TemplatePart{Name: name})

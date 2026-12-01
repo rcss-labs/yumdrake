@@ -98,7 +98,7 @@ func (p *parser) workspacePath(n *yaml.Node, context string) string {
 // that must resolve to them (checked once the placeholders are filled in).
 func (p *parser) accountField(n *yaml.Node, context string) string {
 	if n.Kind == yaml.ScalarNode && n.ShortTag() != "!!str" {
-		p.add(n.Line, "%s %s must be written as a quoted string such as \"111111111111\"", context, n.Value)
+		p.add(n.Line, "%s %s must be written as a quoted string such as \"111111111111\"", context, excerpt(n.Value))
 		return ""
 	}
 	value := p.template(n, context)
