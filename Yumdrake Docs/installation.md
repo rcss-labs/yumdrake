@@ -195,7 +195,7 @@ It names no account, region, host name, certificate, VPC or identity provider. E
 | `discovery_role_arns`, `deployment_role_arns` | `[]` | The only roles the orchestrator and the runner may assume. |
 | `log_archive_retention_days` | `365` | How long archived run logs are kept. |
 | `cloudwatch_log_retention_days` | `90` | How long service logs are kept in CloudWatch Logs. |
-| `database_engine_version`, `database_instance_class` | `17`, `db.t4g.medium` | The database. Backups are kept `database_backup_retention_days` (14). |
+| `database_engine_version`, `database_instance_class` | `18`, `db.t4g.medium` | The database. Backups are kept `database_backup_retention_days` (14). |
 | `alarm_topic_arn` | none | The SNS topic for the alarms. |
 
 Every variable, with its description, is in `variables.tf`.
