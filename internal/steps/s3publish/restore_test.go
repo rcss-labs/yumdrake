@@ -392,3 +392,49 @@ func TestARestoreOfALargeObjectPutsItBackInPartsWithItsHeaders(t *testing.T) {
 		t.Errorf("big.bin = %d bytes %+v", len(got.data), got)
 	}
 }
+
+// A publish that stopped part-way (2 of its 5 uploads went through, the prune
+// never ran) is restored from the archive and plan its checkpoint kept: the
+// files it never wrote are already as before and are not touched.
+func TestAPublishThatStoppedPartWayRestoresExactlyWhatItChanged(t *testing.T) {
+	f := newFixture(t)
+	f.live(map[string]string{"a.js": "A0", "b.css": "B0", "x.html": "X0", "y.html": "Y0", "old1.js": "O1", "old2.js": "O2"})
+	f.folder(map[string]string{"a.js": "A1", "b.css": "B1", "x.html": "X1", "y.html": "Y1", "z.html": "Z1"}) // 5 uploads, 2 deletes
+	// The *.html files go last and never reach S3.
+	f.world.fail[" PutObject "+siteBucket+"/live/x.html"] = errDropped
+	f.world.fail[" PutObject "+siteBucket+"/live/y.html"] = errDropped
+	f.world.fail[" PutObject "+siteBucket+"/live/z.html"] = errDropped
+	f.want(f.run(), "unknown")
+	if got := liveFiles(f.world, "live/"); !equalMaps(got, map[string]string{"a.js": "A1", "b.css": "B1", "x.html": "X0", "y.html": "Y0", "old1.js": "O1", "old2.js": "O2"}) {
+		t.Fatalf("after the stopped publish: %v", got)
+	}
+	var checkpointed struct {
+		Archive ArchiveRef `json:"archive"`
+	}
+	if err := json.Unmarshal(f.env.Resumed, &checkpointed); err != nil || checkpointed.Archive.Key == "" {
+		t.Fatalf("checkpoint = %s (%v)", f.env.Resumed, err)
+	}
+	for fragment := range f.world.fail {
+		delete(f.world.fail, fragment)
+	}
+	f.world.mu.Lock()
+	f.world.calls = nil
+	f.world.mu.Unlock()
+
+	r := restoreOf{run: runNumber, step: "publish", thisRun: restoreNumber, env: &runnertest.Env{Attempt: 1},
+		result: Result{Bucket: siteBucket, Prefix: "live/", Archive: &checkpointed.Archive}}
+	f.wantRestored(f.restore(r), "succeeded", r)
+	if got := liveFiles(f.world, "live/"); !equalMaps(got, map[string]string{"a.js": "A0", "b.css": "B0", "x.html": "X0", "y.html": "Y0", "old1.js": "O1", "old2.js": "O2"}) {
+		t.Errorf("after the restore: %v", got)
+	}
+	var changes []string
+	for _, call := range f.world.log() {
+		if strings.Contains(call, " PutObject ") || strings.Contains(call, " DeleteObjects ") || strings.Contains(call, "CreateMultipartUpload") {
+			changes = append(changes, call)
+		}
+	}
+	slices.Sort(changes)
+	if len(changes) != 2 || !strings.Contains(changes[0], "live/a.js") || !strings.Contains(changes[1], "live/b.css") {
+		t.Errorf("the restore changed %v, want exactly a.js and b.css put back", changes)
+	}
+}

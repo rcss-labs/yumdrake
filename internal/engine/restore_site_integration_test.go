@@ -379,3 +379,58 @@ func TestARestoreWithoutASiteHasNoForeignAccounts(t *testing.T) {
 		t.Errorf("RunForeignChanges of a restore = %+v, %v; want none", changes, err)
 	}
 }
+
+// stoppedPublish ends a run whose publish stopped part-way: the publish-objects
+// operation stays intended and the archive is only in the leg's checkpoint.
+func (h *harness) stoppedPublish(runState string, withArchive bool) store.Run {
+	h.t.Helper()
+	run := h.plannedSite(h.starter, Selection{"q": {Services: map[string]string{"docs": ""}}}, []manifest.Service{docsSite()})
+	h.endRun(run.ID, runState)
+	leg := h.stepLeg(run.ID, "publish-own", "docs")
+	h.recordOp(leg.ID, "publish-objects", "intended")
+	resume := `{"archive":{"key":"","sha256":"","bytes":0,"objects":0,"added":0,"plan_key":"","plan_sha256":""},"started":"2026-01-01T00:00:00Z"}`
+	if withArchive {
+		resume = strings.Replace(archiveRecord(run.ID, "docs", "publish-own"), `{"bucket":"docs-bucket","prefix":"live/",`, `{`, 1)
+	}
+	if _, err := h.pool.Exec(context.Background(), `UPDATE legs SET state = 'unknown', resume = $2::jsonb WHERE id = $1`, leg.ID, resume); err != nil {
+		h.t.Fatalf("leg resume: %v", err)
+	}
+	return h.run(run.ID)
+}
+
+func TestAPublishThatStoppedPartWayIsRestorableOnceTheRunIsFinal(t *testing.T) {
+	h := newSiteHarness(t, harnessOptions{})
+	source := h.stoppedPublish("failed", true)
+
+	scopes, err := LoadRestoreScopes(context.Background(), h.pool, source.ID)
+	if err != nil || scopes["docs"] == nil || len(scopes["docs"].Publishes) != 1 || scopes["docs"].Publishes[0].ArchiveKey == "" {
+		t.Fatalf("LoadRestoreScopes = %+v (%v), want the docs site with the checkpoint's archive", scopes, err)
+	}
+	restore, err := h.eng.CreateRestore(context.Background(), h.starter, source.ID, nil, "cli", false)
+	if err != nil {
+		t.Fatalf("CreateRestore: %v", err)
+	}
+	if got := stepNames(h.stepsOf(restore.ID)); !slices.Equal(got, []string{"restore-publish-publish-own"}) {
+		t.Errorf("steps = %v", got)
+	}
+}
+
+func TestAPublishThatSavedNoArchiveChangedNothingAndIsNotRestorable(t *testing.T) {
+	h := newSiteHarness(t, harnessOptions{})
+	source := h.stoppedPublish("failed", false)
+	if _, err := h.eng.CreateRestore(context.Background(), h.starter, source.ID, nil, "cli", false); !errors.Is(err, ErrWrongState) {
+		t.Fatalf("CreateRestore = %v, want ErrWrongState", err)
+	}
+}
+
+func TestARunWaitingForReconciliationIsNotRestorableUntilAPersonSettlesIt(t *testing.T) {
+	h := newSiteHarness(t, harnessOptions{})
+	source := h.stoppedPublish("needs_reconciliation", true)
+	if _, err := h.eng.CreateRestore(context.Background(), h.starter, source.ID, nil, "cli", false); !errors.Is(err, ErrWrongState) {
+		t.Fatalf("CreateRestore while needs_reconciliation = %v, want ErrWrongState", err)
+	}
+	h.endRun(source.ID, "failed") // what reconciling the leg as failed leaves behind
+	if _, err := h.eng.CreateRestore(context.Background(), h.starter, source.ID, nil, "cli", false); err != nil {
+		t.Fatalf("CreateRestore after the run was settled: %v", err)
+	}
+}

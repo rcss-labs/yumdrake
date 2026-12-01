@@ -90,8 +90,10 @@ type savedLegRecord struct {
 	} `json:"archive"`
 }
 
-// LoadRestoreScopes works out, from the operations a run recorded as done,
-// what each service of it changed.
+// LoadRestoreScopes works out, from the operations a run recorded as done, what
+// each service of it changed. A publish operation still intended counts when its
+// leg saved an archive: the publish stopped part-way, and what it did change is
+// in the archive (a key it never wrote is "already as before" to the restore).
 func LoadRestoreScopes(ctx context.Context, db store.DBTX, runID int64) (RestoreScopes, error) {
 	scopes := RestoreScopes{}
 	ecs, err := store.ServicesWithDoneOperation(ctx, db, runID, ECSOperations...)
@@ -101,7 +103,7 @@ func LoadRestoreScopes(ctx context.Context, db store.DBTX, runID int64) (Restore
 	for _, name := range ecs {
 		scopes[name] = &RestoreScope{ECS: true}
 	}
-	ops, err := store.DoneStepOperations(ctx, db, runID, PublishOperations...)
+	ops, err := store.MaybeDoneStepOperations(ctx, db, runID, PublishOperations...)
 	if err != nil {
 		return nil, err
 	}
@@ -118,7 +120,7 @@ func LoadRestoreScopes(ctx context.Context, db store.DBTX, runID int64) (Restore
 		source := PublishSource{Step: op.Step, Use: op.Use}
 		for _, raw := range [][]byte{op.Result, op.Resume} { // the result when the leg finished, else its checkpoint
 			var record savedLegRecord
-			if len(raw) == 0 || json.Unmarshal(raw, &record) != nil || record.Archive == nil {
+			if len(raw) == 0 || json.Unmarshal(raw, &record) != nil || record.Archive == nil || record.Archive.Key == "" {
 				continue
 			}
 			source.Bucket, source.Prefix = record.Bucket, record.Prefix

@@ -178,21 +178,24 @@ type RestoreSource struct {
 // ecs-deploy leg for the service and a manifest that records a previous task
 // definition for it, or has a publish (or restore of a publish) leg of the
 // service that changed the site (a done publish-objects or prune-objects
-// operation). These are the same runs engine.CreateRestore accepts for the service.
+// operation, or an intended one whose leg saved an archive: a publish that
+// stopped part-way, offered once its run has ended in any final state a publish
+// can leave). These are the same runs engine.CreateRestore accepts for the service.
 func RestoreSources(ctx context.Context, db DBTX, service string) (map[string]RestoreSource, error) {
 	rows, err := db.Query(ctx, `
 		SELECT DISTINCT ON (r.environment) r.environment, r.id, r.folder_id
 		FROM runs r
-		WHERE r.kind IN ('deploy', 'restore') AND r.state IN ('succeeded', 'partially_succeeded')
-		  AND ((
+		WHERE r.kind IN ('deploy', 'restore')
+		  AND ((r.state IN ('succeeded', 'partially_succeeded') AND (
 			EXISTS (
 			SELECT 1 FROM legs l JOIN run_steps st ON st.id = l.step_id AND st.use = 'ecs-deploy'
 			WHERE l.run_id = r.id AND l.kind = 'step' AND l.service = $1 AND l.state = 'succeeded')
-			AND EXISTS (SELECT 1 FROM (`+manifestServiceSQL+`) AS m(s) WHERE coalesce(m.s ->> 'previous_task_definition', '') <> ''))
-		   OR EXISTS (
+			AND EXISTS (SELECT 1 FROM (`+manifestServiceSQL+`) AS m(s) WHERE coalesce(m.s ->> 'previous_task_definition', '') <> '')))
+		   OR (r.state IN ('succeeded', 'partially_succeeded', 'failed', 'cancelled') AND EXISTS (
 			SELECT 1 FROM legs l JOIN run_steps st ON st.id = l.step_id AND st.use IN ('s3-publish', 'restore-publish')
-			JOIN operations o ON o.leg_id = l.id AND o.state = 'done' AND o.name IN ('publish-objects', 'prune-objects')
-			WHERE l.run_id = r.id AND l.kind = 'step' AND l.service = $1))
+			JOIN operations o ON o.leg_id = l.id AND o.name IN ('publish-objects', 'prune-objects')
+			  AND (o.state = 'done' OR (o.state = 'intended' AND `+LegSavedArchiveSQL+`))
+			WHERE l.run_id = r.id AND l.kind = 'step' AND l.service = $1)))
 		ORDER BY r.environment, r.id DESC`, service)
 	if err != nil {
 		return nil, fmt.Errorf("restore sources: %w", err)
