@@ -216,6 +216,9 @@ func (e *Engine) syncJob(ctx context.Context, jobSourceID int64, accept *MoveAcc
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	err = store.SaveJobGood(ctx, tx, job.ID, definition, string(data), parsed.ID, parsed.Title, head, at)
+	if err == nil && job.JobID != "" && job.JobID != parsed.ID {
+		err = e.recordIDChange(ctx, tx, job, parsed.ID, at)
+	}
 	if err == nil {
 		err = store.SaveJobProblems(ctx, tx, job.ID, nil, head, true, at)
 	}
@@ -234,6 +237,24 @@ func (e *Engine) syncJob(ctx context.Context, jobSourceID int64, accept *MoveAcc
 		return fmt.Errorf("commit job save: %w", err)
 	}
 	return nil
+}
+
+// recordIDChange handles a job whose file now declares another `job:` id. A
+// freeze scoped to named jobs stores the id text, so the active freezes that
+// name the old id are rewritten to the new one in the same transaction;
+// otherwise renaming the job in its file would lift the freeze. The change is
+// audited as job.id_change, by the system.
+func (e *Engine) recordIDChange(ctx context.Context, tx store.DBTX, job store.JobSource, newID string, at time.Time) error {
+	frozen, err := store.RenameJobInFreezes(ctx, tx, job.JobID, newID, at)
+	if err != nil {
+		return err
+	}
+	detail := map[string]any{"from": job.JobID, "to": newID, "path": job.Path}
+	if len(frozen) > 0 {
+		detail["freezes"] = frozen
+	}
+	return audit.Record(ctx, tx, nil, at, audit.Event{Action: "job.id_change", TargetType: "job_source",
+		TargetID: strconv.FormatInt(job.ID, 10), Detail: detail})
 }
 
 // placeJob decides the folder of a job whose file names folder. A job's folder

@@ -126,7 +126,7 @@ See [Require approvals](how-to/require-approvals.md).
 
 ## Freezes
 
-A freeze blocks deployments to one environment, either every job in it or only the jobs you list, until a time you choose, at most 30 days away. It does not stop planning, approving or starting a run, but the plan shows a failed `Frozen` check while the freeze lasts. A freeze stops a started run from taking its locks. The run waits in `queued` with the wait reason `frozen: <reason>, until <time>` (`frozen: <reason> (<jobs>), until <time>` when the freeze lists jobs), and goes on when the freeze ends or is lifted. Runs that already hold locks are not interrupted. See [Freeze an environment](how-to/freeze-an-environment.md).
+A freeze blocks deployments to one environment, either every job in it or only the jobs you list, until a time you choose, at most 30 days away. It does not stop planning, approving or starting a run, but the plan shows a failed `Frozen` check while the freeze lasts. A freeze stops a started run from taking its locks. The run waits in `queued` with the wait reason `frozen: <reason>, until <time>` (`frozen: <reason> (<jobs>), until <time>` when the freeze lists jobs), and goes on when the freeze ends or is lifted. Runs that already hold locks are not interrupted. A freeze that lists jobs follows a job whose `job:` line is changed in its file: the sync rewrites the id in the active freezes and audits the change as `job.id_change`. See [Freeze an environment](how-to/freeze-an-environment.md).
 
 ## Locks, the queue and capacity
 

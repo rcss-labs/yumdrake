@@ -70,6 +70,28 @@ func LiftFreeze(ctx context.Context, tx DBTX, id, by int64, at time.Time) error 
 	return nil
 }
 
+// RenameJobInFreezes makes the active freezes that name the job id from follow
+// it to the id to, so renaming a job in its file does not lift a freeze scoped
+// to it. It returns the ids of the freezes it changed.
+func RenameJobInFreezes(ctx context.Context, tx DBTX, from, to string, at time.Time) ([]int64, error) {
+	rows, err := tx.Query(ctx,
+		`UPDATE freezes SET jobs = array_replace(jobs, $1, $2)
+		 WHERE $1 = ANY(jobs) AND lifted_at IS NULL AND expires_at > $3 RETURNING id`, from, to, dbTime(at))
+	if err != nil {
+		return nil, fmt.Errorf("rename job in freezes: %w", mapError(err))
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("rename job in freezes: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 // GetFreeze returns the freeze with the id, whatever its state, or ErrNotFound.
 func GetFreeze(ctx context.Context, db DBTX, id int64) (Freeze, error) {
 	f, err := scanFreeze(db.QueryRow(ctx, "SELECT "+freezeColumns+" FROM freezes WHERE id = $1", id))
