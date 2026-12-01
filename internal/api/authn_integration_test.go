@@ -208,7 +208,10 @@ func TestValkeyDownCookieIs503AndTokenStillWorks(t *testing.T) {
 	h := newHarness(t)
 	shortenValkeyTimeout(t)
 	dead := openValkey(t, "127.0.0.1:1")
-	h.rebuild(func(d *Deps) { d.Sessions = session.NewManager(dead, time.Now); d.Valkey = dead })
+	h.rebuild(func(d *Deps) {
+		d.Sessions = session.NewManager(dead, time.Now, session.TestRecordKey())
+		d.Valkey = dead
+	})
 
 	rec := h.send(sent{method: "GET", path: "/api/v1/me", sessionID: validLookingSessionID()})
 	h.expect(rec, http.StatusServiceUnavailable, "unavailable")

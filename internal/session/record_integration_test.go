@@ -77,8 +77,8 @@ func TestASessionRecordWithAnotherKeyIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	theirs := NewManager(client, clock.Now, WithKeyPrefix(prefix), WithRecordKey(theirKey))
-	ours := NewManager(client, clock.Now, WithKeyPrefix(prefix))
+	theirs := NewManager(client, clock.Now, theirKey, WithKeyPrefix(prefix))
+	ours := NewManager(client, clock.Now, TestRecordKey(), WithKeyPrefix(prefix))
 	ctx := context.Background()
 	id := newSessionID(t, theirs)
 	if _, err := ours.Get(ctx, id); !errors.Is(err, ErrNoSession) {

@@ -294,7 +294,7 @@ func TestChangePasswordValkeyDownChangesNothing(t *testing.T) {
 
 	// Signed in and counting work; ending the other sessions does not.
 	h.rebuild(func(d *Deps) {
-		d.Sessions = session.NewManager(failingSMEMBERS{h.valkey}, time.Now, session.WithKeyPrefix(h.deps.KeyPrefix))
+		d.Sessions = session.NewManager(failingSMEMBERS{h.valkey}, time.Now, session.TestRecordKey(), session.WithKeyPrefix(h.deps.KeyPrefix))
 	})
 	rec := h.changePassword(sid, testPassword, newTestPassword)
 	h.expect(rec, http.StatusServiceUnavailable, "unavailable")

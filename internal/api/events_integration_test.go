@@ -710,7 +710,7 @@ func (f *runFixture) streamCookie(sessionID string) map[string]string {
 func TestOpenStreamDoesNotKeepAnIdleSessionAlive(t *testing.T) {
 	f := newRunFixture(t)
 	clock := &fakeClock{}
-	sessions := session.NewManager(f.valkey, clock.now, session.WithKeyPrefix(f.deps.KeyPrefix))
+	sessions := session.NewManager(f.valkey, clock.now, session.TestRecordKey(), session.WithKeyPrefix(f.deps.KeyPrefix))
 	server := f.streamServer(func(d *Deps) {
 		d.StreamRecheckInterval = streamRecheck
 		d.Sessions = sessions
@@ -745,7 +745,7 @@ func TestStreamEndsWhenTheRecheckCannotRun(t *testing.T) {
 	f := newRunFixture(t)
 	// A session store of its own, so closing its connection leaves the rest of the test alone.
 	client := openValkey(t, valkeyAddr(t))
-	sessions := session.NewManager(client, time.Now, session.WithKeyPrefix(f.deps.KeyPrefix))
+	sessions := session.NewManager(client, time.Now, session.TestRecordKey(), session.WithKeyPrefix(f.deps.KeyPrefix))
 	server := f.streamServer(func(d *Deps) {
 		d.StreamRecheckInterval = streamRecheck
 		d.Sessions = sessions

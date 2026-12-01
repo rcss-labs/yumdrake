@@ -1000,7 +1000,7 @@ func TestProvisioningIsKeptAndAuditedWhenTheSessionCannotBeCreated(t *testing.T)
 	flow := idp.begin()
 	h.rebuild(func(d *Deps) {
 		hook := &hookValkey{Client: d.Valkey, fail: keyPrefix("session:")}
-		d.Valkey, d.Sessions = hook, session.NewManager(hook, time.Now)
+		d.Valkey, d.Sessions = hook, session.NewManager(hook, time.Now, session.TestRecordKey())
 	})
 	rec := h.postACS(flow, true)
 	expectSignInRedirect(t, rec, "unavailable")
@@ -1175,7 +1175,7 @@ func TestSAMLReplayKeysUseTheKeyPrefix(t *testing.T) {
 	handlerFor := func(prefix string) http.Handler {
 		d := base
 		d.KeyPrefix = prefix + uniqueEmail(t, "p") + ":"
-		d.Sessions = session.NewManager(d.Valkey, time.Now, session.WithKeyPrefix(d.KeyPrefix))
+		d.Sessions = session.NewManager(d.Valkey, time.Now, session.TestRecordKey(), session.WithKeyPrefix(d.KeyPrefix))
 		return New(d)
 	}
 	a, b := handlerFor("a"), handlerFor("b")

@@ -218,7 +218,10 @@ func TestLoginWhenValkeyIsDownIs503(t *testing.T) {
 	dead := openValkey(t, "127.0.0.1:1")
 
 	// Counters and sessions both down.
-	h.rebuild(func(d *Deps) { d.Sessions = session.NewManager(dead, time.Now); d.Valkey = dead })
+	h.rebuild(func(d *Deps) {
+		d.Sessions = session.NewManager(dead, time.Now, session.TestRecordKey())
+		d.Valkey = dead
+	})
 	rec := h.login(user.Email, testPassword)
 	h.expect(rec, http.StatusServiceUnavailable, "unavailable")
 	if sessionCookie(rec) != nil {
@@ -226,7 +229,7 @@ func TestLoginWhenValkeyIsDownIs503(t *testing.T) {
 	}
 
 	// Only the session store down: the password is right but no session can be made.
-	h.rebuild(func(d *Deps) { d.Sessions = session.NewManager(dead, time.Now) })
+	h.rebuild(func(d *Deps) { d.Sessions = session.NewManager(dead, time.Now, session.TestRecordKey()) })
 	rec = h.login(user.Email, testPassword)
 	h.expect(rec, http.StatusServiceUnavailable, "unavailable")
 	if sessionCookie(rec) != nil {

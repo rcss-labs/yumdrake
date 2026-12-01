@@ -77,13 +77,17 @@ type Option func(*Manager)
 func WithKeyPrefix(prefix string) Option { return func(m *Manager) { m.prefix = prefix } }
 
 // NewManager returns a Manager using c. now is injectable for tests.
-func NewManager(c valkey.Client, now func() time.Time, opts ...Option) *Manager {
-	m := &Manager{client: c, now: now}
+// recordKey (from DeriveRecordKey) authenticates the records the Manager
+// stores, and must be the same on every orchestrator replica and across
+// restarts, or everyone is signed out. It is required: NewManager panics
+// without one rather than silently use a key nobody else knows.
+func NewManager(c valkey.Client, now func() time.Time, recordKey []byte, opts ...Option) *Manager {
+	if len(recordKey) == 0 {
+		panic("session: NewManager needs a record key")
+	}
+	m := &Manager{client: c, now: now, recordKey: recordKey}
 	for _, opt := range opts {
 		opt(m)
-	}
-	if len(m.recordKey) == 0 {
-		m.recordKey = processRecordKey()
 	}
 	return m
 }

@@ -173,7 +173,7 @@ func TestDisableStandsWhenValkeyIsDown(t *testing.T) {
 	user := h.newUser("valkeydown")
 	shortenValkeyTimeout(t)
 	dead := openValkey(t, "127.0.0.1:1")
-	h.rebuild(func(d *Deps) { d.Sessions = session.NewManager(dead, time.Now) })
+	h.rebuild(func(d *Deps) { d.Sessions = session.NewManager(dead, time.Now, session.TestRecordKey()) })
 	rec := h.asAdmin("PATCH", "/api/v1/admin/users/"+itoa(user.ID), map[string]any{"disabled": true})
 	h.expect(rec, http.StatusOK, "")
 	if decodeObject(t, rec)["sessions_revoked"] != false {

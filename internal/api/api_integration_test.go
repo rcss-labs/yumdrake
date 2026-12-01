@@ -267,7 +267,7 @@ func newHarness(t *testing.T) *harness {
 		log, time.Now)
 	client := openValkey(t, valkeyAddr(t))
 	prefix := fmt.Sprintf("test-%x:", randomBytes(t, 8)) // runs sharing the Valkey must not see each other
-	sessions := session.NewManager(client, time.Now, session.WithKeyPrefix(prefix))
+	sessions := session.NewManager(client, time.Now, session.TestRecordKey(), session.WithKeyPrefix(prefix))
 	deps := Deps{
 		Pool: pool, Engine: engine, Cipher: cipher, Log: log,
 		Sessions: sessions, Valkey: client, KeyPrefix: prefix, PublicURL: publicURL,

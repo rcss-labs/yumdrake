@@ -30,9 +30,6 @@ func DeriveRecordKey(secret []byte) ([]byte, error) {
 	return hkdf.Key(sha256.New, secret, nil, recordMACLabel, recordKeySize)
 }
 
-// processRecordKey is used by a Manager given no key: random for this process
-// only, so records it writes are unreadable to anything else. Production passes
-// a key (WithRecordKey), shared by every orchestrator replica.
 var processRecordKey = sync.OnceValue(func() []byte {
 	key := make([]byte, recordKeySize)
 	if _, err := rand.Read(key); err != nil {
@@ -41,9 +38,10 @@ var processRecordKey = sync.OnceValue(func() []byte {
 	return key
 })
 
-// WithRecordKey sets the key (from DeriveRecordKey) that authenticates the
-// records the Manager stores.
-func WithRecordKey(key []byte) Option { return func(m *Manager) { m.recordKey = key } }
+// TestRecordKey returns a random key, the same for every caller in this
+// process. It is for tests only: a key nobody else holds ends every session at
+// the next restart. Production passes the key from DeriveRecordKey.
+func TestRecordKey() []byte { return processRecordKey() }
 
 func (m *Manager) mac(key string, doc []byte) []byte {
 	h := hmac.New(sha256.New, m.recordKey)

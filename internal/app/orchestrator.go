@@ -152,7 +152,7 @@ func OrchestratorExtension(cfg config.Orchestrator) func(context.Context, *slog.
 			Slack:                  slack,
 			Log:                    log,
 			OnConnectionChanged:    sources.Forget,
-			Sessions:               session.NewManager(client, time.Now, session.WithKeyPrefix(cfg.ValkeyKeyPrefix), session.WithRecordKey(recordKey)),
+			Sessions:               session.NewManager(client, time.Now, recordKey, session.WithKeyPrefix(cfg.ValkeyKeyPrefix)),
 			Valkey:                 client,
 			KeyPrefix:              cfg.ValkeyKeyPrefix,
 			PublicURL:              cfg.PublicURL,
