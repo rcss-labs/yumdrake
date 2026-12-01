@@ -804,3 +804,21 @@ func TestOnlyAdministratorsRevokeAdministratorsTokens(t *testing.T) {
 	h.expect(h.send(sent{method: "DELETE", path: adminTokensPath + "/" + itoa(adminTok.ID), sessionID: h.newSession(h.admin.ID), origin: publicURL}), http.StatusNoContent, "")
 	h.expect(h.send(sent{method: "GET", path: "/api/v1/me", bearer: adminPlain}), http.StatusUnauthorized, "unauthorized")
 }
+
+// Revoking a token weakens its owner as much as disabling them: a manager may
+// not do it for someone in a group holding a permission the manager lacks.
+func TestRevokeTokenNeedsPowerOverTheOwner(t *testing.T) {
+	h := newHarness(t)
+	manager := h.newUser("tokenpowermanager")
+	h.grant(manager.ID, "manage_access")
+	managerSession := h.newSession(manager.ID)
+	wide := h.newUser("tokenwideowner")
+	h.grant(wide.ID, "manage_jobs") // the manager does not hold manage_jobs
+	widePlain, wideTok := h.newToken(wide.ID)
+
+	rec := h.send(sent{method: "DELETE", path: adminTokensPath + "/" + itoa(wideTok.ID), sessionID: managerSession, origin: publicURL})
+	h.expect(rec, http.StatusForbidden, "forbidden")
+	h.expect(h.send(sent{method: "GET", path: "/api/v1/me", bearer: widePlain}), http.StatusOK, "")
+
+	h.expect(h.send(sent{method: "DELETE", path: adminTokensPath + "/" + itoa(wideTok.ID), sessionID: h.newSession(h.admin.ID), origin: publicURL}), http.StatusNoContent, "")
+}

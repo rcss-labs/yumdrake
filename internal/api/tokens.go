@@ -301,7 +301,8 @@ func (s *server) listAllTokens(w http.ResponseWriter, r *http.Request) {
 // revokeAnyToken revokes one token of any user (browser session only). An
 // unknown or already revoked token is a 404. As with changing an
 // administrator's account, only an administrator may revoke the token of
-// someone in an admin group: the refusal rolls the revoke back and is not audited.
+// someone in an admin group, and a manager may revoke only the token of a user
+// whose groups are within their own power: the refusal rolls the revoke back and is not audited.
 func (s *server) revokeAnyToken(w http.ResponseWriter, r *http.Request) {
 	principal, _ := PrincipalFrom(r.Context())
 	if principal.Via != viaSession {
@@ -321,6 +322,16 @@ func (s *server) revokeAnyToken(w http.ResponseWriter, r *http.Request) {
 		if !principal.Admin {
 			if err := refuseAdminPowerInUserChange(ctx, tx, ownerID, true, nil, nil); err != nil {
 				return audit.Event{}, err
+			}
+			// Revoking weakens the owner as much as disabling them: same power rule.
+			memberOf, err := store.GroupsOfUser(ctx, tx, ownerID)
+			if err != nil {
+				return audit.Event{}, err
+			}
+			for _, g := range memberOf {
+				if err := checkGroupWithinPower(ctx, tx, principal, g.ID); err != nil {
+					return audit.Event{}, err
+				}
 			}
 		}
 		return audit.Event{Action: "token.revoke", TargetType: "token", TargetID: idString(id),
