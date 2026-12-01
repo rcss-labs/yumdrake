@@ -6,6 +6,9 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +16,7 @@ import (
 
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/mimetype"
+	"github.com/rcss-labs/yumdrake/internal/steps/resolve"
 )
 
 // ---- guards of correct logic (each fails against the mutation named) ----
@@ -186,5 +190,98 @@ func TestARestoreRefusesAPinnedDestinationThatIsNotTheStepsTo(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// ---- ReadArchive refuses what it was not made to read ----
+
+func readCrafted(t *testing.T, raw []byte) (visited int, err error) {
+	t.Helper()
+	_, err = ReadArchive(bytes.NewReader(raw), func(ObjectMeta, io.Reader) error {
+		visited++
+		return nil
+	})
+	return visited, err
+}
+
+func goodObject(t *testing.T, n int, data string) []craftedEntry {
+	t.Helper()
+	meta := ObjectMeta{Key: "a.html", Size: int64(len(data)), ETag: etagOf([]byte(data)), Reason: "overwritten"}
+	return []craftedEntry{
+		{fmt.Sprintf("object-%d.json", n), jsonOf(t, meta)},
+		{fmt.Sprintf("object-%d.bin", n), []byte(data)},
+	}
+}
+
+func TestReadArchiveReadsWhatItDeclares(t *testing.T) {
+	entries := append([]craftedEntry{{archiveManifestName, jsonOf(t, ArchiveManifest{Version: 1, Bucket: "b", Prefix: "p/", Objects: 1})}}, goodObject(t, 1, "A0")...)
+	if visited, err := readCrafted(t, craftArchive(t, entries...)); err != nil || visited != 1 {
+		t.Fatalf("a well-formed archive: visited %d, %v", visited, err)
+	}
+}
+
+func TestReadArchiveRefusesEntriesAfterTheDeclaredObjects(t *testing.T) {
+	entries := append([]craftedEntry{{archiveManifestName, jsonOf(t, ArchiveManifest{Version: 1, Bucket: "b", Prefix: "p/", Objects: 1})}}, goodObject(t, 1, "A0")...)
+	entries = append(entries, craftedEntry{"object-2.json", []byte(`{}`)})
+	if _, err := readCrafted(t, craftArchive(t, entries...)); !errors.Is(err, ErrBadArchive) {
+		t.Errorf("an archive with an entry after its objects = %v, want ErrBadArchive", err)
+	}
+}
+
+func TestReadArchiveRefusesAManifestWithMoreObjectsThanAListingHolds(t *testing.T) {
+	raw := craftArchive(t, craftedEntry{archiveManifestName, jsonOf(t, ArchiveManifest{Version: 1, Bucket: "b", Prefix: "p/", Objects: resolve.MaxListedObjects + 1})})
+	visited, err := readCrafted(t, raw)
+	if !errors.Is(err, ErrBadArchive) || visited != 0 || !strings.Contains(err.Error(), "more than") {
+		t.Errorf("visited %d, %v; want ErrBadArchive saying the manifest lists more objects than allowed", visited, err)
+	}
+	if _, err := readCrafted(t, craftArchive(t, craftedEntry{archiveManifestName, jsonOf(t, ArchiveManifest{Version: 1, Objects: -1})})); !errors.Is(err, ErrBadArchive) {
+		t.Errorf("a negative object count = %v, want ErrBadArchive", err)
+	}
+}
+
+// The tar header of the second object declares more bytes than the archive may hold; none follow.
+func TestReadArchiveStopsWhenTheSizesAddUpToMoreThanTheLimit(t *testing.T) {
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	write := func(name string, data []byte, size int64) {
+		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o600, Size: size}); err != nil {
+			t.Fatal(err)
+		}
+		if data != nil {
+			if _, err := tw.Write(data); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	write(archiveManifestName, jsonOf(t, ArchiveManifest{Version: 1, Bucket: "b", Prefix: "p/", Objects: 2}), int64(len(jsonOf(t, ArchiveManifest{Version: 1, Bucket: "b", Prefix: "p/", Objects: 2}))))
+	first := jsonOf(t, ObjectMeta{Key: "a", Size: 2, Reason: "overwritten"})
+	write("object-1.json", first, int64(len(first)))
+	write("object-1.bin", []byte("A0"), 2)
+	huge := jsonOf(t, ObjectMeta{Key: "b", Size: MaxArchiveBytes, Reason: "overwritten"})
+	write("object-2.json", huge, int64(len(huge)))
+	write("object-2.bin", nil, MaxArchiveBytes) // 2 + MaxArchiveBytes bytes in all: over the limit; the data never comes
+	if err := gz.Close(); err != nil {          // the tar writer is left open: the declared data never follows
+		t.Fatal(err)
+	}
+	visited, err := readCrafted(t, buf.Bytes())
+	if !errors.Is(err, ErrBadArchive) || visited != 1 {
+		t.Errorf("visited %d, %v; want the first object read and then ErrBadArchive", visited, err)
+	}
+}
+
+func TestReadArchiveRefusesAnObjectWhoseDataIsNotItsDeclaredSize(t *testing.T) {
+	meta := ObjectMeta{Key: "a.html", Size: 5, Reason: "overwritten"}
+	entries := []craftedEntry{
+		{archiveManifestName, jsonOf(t, ArchiveManifest{Version: 1, Bucket: "b", Prefix: "p/", Objects: 1})},
+		{"object-1.json", jsonOf(t, meta)},
+		{"object-1.bin", []byte("A0")}, // 2 bytes, described as 5
+	}
+	if visited, err := readCrafted(t, craftArchive(t, entries...)); !errors.Is(err, ErrBadArchive) || visited != 0 {
+		t.Errorf("visited %d, %v; want ErrBadArchive", visited, err)
+	}
+	entries[1] = craftedEntry{"object-1.json", jsonOf(t, ObjectMeta{Key: "a.html", Size: -2, Reason: "overwritten"})}
+	if _, err := readCrafted(t, craftArchive(t, entries...)); !errors.Is(err, ErrBadArchive) {
+		t.Errorf("a negative size = %v, want ErrBadArchive", err)
 	}
 }

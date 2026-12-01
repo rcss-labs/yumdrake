@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+
+	"github.com/rcss-labs/yumdrake/internal/steps/resolve"
 )
 
 // The previous state of a published prefix is one tar.gz in the artifact
@@ -92,6 +94,11 @@ func ReadArchive(r io.Reader, visit func(meta ObjectMeta, data io.Reader) error)
 	if err := json.NewDecoder(io.LimitReader(tr, 64<<20)).Decode(&manifest); err != nil || manifest.Version != archiveVersion {
 		return manifest, bad("the manifest cannot be decoded")
 	}
+	// A publish archives only objects it listed under its prefix, which is capped.
+	if manifest.Objects < 0 || manifest.Objects > resolve.MaxListedObjects {
+		return manifest, bad("the manifest lists %d objects, more than the %d a publish can archive", manifest.Objects, resolve.MaxListedObjects)
+	}
+	var total int64
 	for n := 1; n <= manifest.Objects; n++ {
 		header, err = tr.Next()
 		if err != nil || header.Name != fmt.Sprintf("object-%d.json", n) {
@@ -102,12 +109,18 @@ func ReadArchive(r io.Reader, visit func(meta ObjectMeta, data io.Reader) error)
 			return manifest, bad("object %d cannot be decoded", n)
 		}
 		header, err = tr.Next()
-		if err != nil || header.Name != fmt.Sprintf("object-%d.bin", n) || header.Size != meta.Size {
+		if err != nil || header.Name != fmt.Sprintf("object-%d.bin", n) || meta.Size < 0 || header.Size != meta.Size {
 			return manifest, bad("object %d has no data of its size", n)
+		}
+		if total += meta.Size; total > MaxArchiveBytes {
+			return manifest, bad("the objects hold more than the %d bytes an archive may", MaxArchiveBytes)
 		}
 		if err := visit(meta, io.LimitReader(tr, meta.Size)); err != nil {
 			return manifest, err
 		}
+	}
+	if _, err := tr.Next(); !errors.Is(err, io.EOF) {
+		return manifest, bad("it holds more than the %d objects its manifest declares", manifest.Objects)
 	}
 	return manifest, nil
 }
