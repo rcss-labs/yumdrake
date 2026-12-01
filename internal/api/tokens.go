@@ -357,7 +357,7 @@ func (s *server) revokeAnyToken(w http.ResponseWriter, r *http.Request) {
 // the CLI trades for a token:
 //
 //	device:<sha256(device_code)>       JSON record, pending or confirmed
-//	device-user:<USER CODE>            sha256(device_code), consumed by the first confirmation
+//	device-user:<USER CODE>            sealed sha256(device_code), consumed by the first confirmation
 //	device-poll:<sha256(device_code)>  exists for one poll interval after a poll
 //
 // The value under device:<hash> is JSON (deviceRecord): the state, the user
@@ -393,6 +393,9 @@ type deviceRecord struct {
 	RequestedFrom string `json:"requested_from"`
 	UserAgent     string `json:"user_agent"`
 	StartedAt     int64  `json:"started_at"`
+	// UserCode ties the record to the code typed at the confirm page, so a
+	// code repointed at another sign-in confirms nothing.
+	UserCode string `json:"user_code"`
 }
 
 // parseDeviceRecord reads the value stored under key; ok is false for anything
@@ -436,13 +439,50 @@ func cleanUserAgent(raw string) string {
 	return b.String()
 }
 
-func (s *server) newPendingDeviceRecord(r *http.Request) deviceRecord {
-	rec := deviceRecord{State: devicePending, UserAgent: cleanUserAgent(r.UserAgent()), StartedAt: s.Now().Unix()}
+func (s *server) newPendingDeviceRecord(r *http.Request, userCode string) deviceRecord {
+	rec := deviceRecord{State: devicePending, UserAgent: cleanUserAgent(r.UserAgent()), StartedAt: s.Now().Unix(), UserCode: userCode}
 	// An address that cannot be read is recorded as empty; the page says "unknown".
 	if addr := clientIP(r, s.TrustedProxies); addr.IsValid() {
 		rec.RequestedFrom = addr.String()
 	}
 	return rec
+}
+
+// sealDeviceUser is the value stored under device-user:<code>: the device hash
+// with a MAC over the key, so a value written or copied by someone without the
+// record key is not accepted.
+func (s *server) sealDeviceUser(userCode, hash string) string {
+	return s.Sessions.SealRecord(s.deviceUserKey(userCode), []byte(hash))
+}
+
+// readDeviceUser returns the device hash a user code points to; found is false
+// for an unknown code or a value that is not sealed for this code. With consume
+// the value is deleted in the same step.
+func (s *server) readDeviceUser(ctx context.Context, userCode string, consume bool) (hash string, found bool, err error) {
+	key := s.deviceUserKey(userCode)
+	cmd := s.Valkey.B().Get().Key(key).Build()
+	if consume {
+		cmd = s.Valkey.B().Getdel().Key(key).Build()
+	}
+	raw, err := s.Valkey.Do(ctx, cmd).ToString()
+	if isNil(err) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	doc, ok := s.Sessions.OpenRecord(key, raw)
+	return string(doc), ok, nil
+}
+
+// readPendingDeviceFor is readPendingDevice for a presented user code: the
+// record must name that same code.
+func (s *server) readPendingDeviceFor(ctx context.Context, hash, userCode string) (rec deviceRecord, found bool, err error) {
+	rec, found, err = s.readPendingDevice(ctx, hash)
+	if err != nil || !found || rec.UserCode != userCode {
+		return deviceRecord{}, false, err
+	}
+	return rec, true, nil
 }
 
 // readPendingDevice returns the record of a sign-in that is still pending;
@@ -566,15 +606,6 @@ func (s *server) startDeviceLogin(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), valkeyTimeout)
 	defer cancel()
 	b := s.Valkey.B()
-	pending, err := s.encodeDeviceRecord(s.deviceKey(hash), s.newPendingDeviceRecord(r))
-	if err != nil {
-		s.internalError(w, r, err)
-		return
-	}
-	if err := s.Valkey.Do(ctx, b.Set().Key(s.deviceKey(hash)).Value(pending).Ex(deviceTTL).Build()).Error(); err != nil {
-		s.valkeyFailed(w, "store device sign-in", err)
-		return
-	}
 	// A user code that is already in use is replaced by a fresh one.
 	for range 8 {
 		userCode, err := newUserCode()
@@ -582,12 +613,21 @@ func (s *server) startDeviceLogin(w http.ResponseWriter, r *http.Request) {
 			s.internalError(w, r, err)
 			return
 		}
-		err = s.Valkey.Do(ctx, b.Set().Key(s.deviceUserKey(userCode)).Value(hash).Nx().Ex(deviceTTL).Build()).Error()
+		err = s.Valkey.Do(ctx, b.Set().Key(s.deviceUserKey(userCode)).Value(s.sealDeviceUser(userCode, hash)).Nx().Ex(deviceTTL).Build()).Error()
 		if isNil(err) {
 			continue
 		}
 		if err != nil {
 			s.valkeyFailed(w, "store device user code", err)
+			return
+		}
+		pending, err := s.encodeDeviceRecord(s.deviceKey(hash), s.newPendingDeviceRecord(r, userCode))
+		if err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		if err := s.Valkey.Do(ctx, b.Set().Key(s.deviceKey(hash)).Value(pending).Ex(deviceTTL).Build()).Error(); err != nil {
+			s.valkeyFailed(w, "store device sign-in", err)
 			return
 		}
 		// The link carries no code: the person types the one their own terminal shows.
@@ -628,18 +668,18 @@ func (s *server) confirmDeviceLogin(w http.ResponseWriter, r *http.Request) {
 	b := s.Valkey.B()
 	// GETDEL: the first confirmation consumes the user code, so it cannot be
 	// confirmed again (by someone else) afterwards.
-	hash, err := s.Valkey.Do(ctx, b.Getdel().Key(s.deviceUserKey(userCode)).Build()).ToString()
-	if isNil(err) {
-		notFound(w, "device code")
-		return
-	}
+	hash, found, err := s.readDeviceUser(ctx, userCode, true)
 	if err != nil {
 		s.valkeyFailed(w, "read device user code", err)
 		return
 	}
+	if !found {
+		notFound(w, "device code")
+		return
+	}
 	// Only a pending sign-in in the current shape can be confirmed; the user
 	// code was consumed above, so nobody else races this write.
-	meta, found, err := s.readPendingDevice(ctx, hash)
+	meta, found, err := s.readPendingDeviceFor(ctx, hash, userCode)
 	if err != nil {
 		s.valkeyFailed(w, "read device sign-in", err)
 		return
@@ -696,16 +736,16 @@ func (s *server) lookupDeviceRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), valkeyTimeout)
 	defer cancel()
-	hash, err := s.Valkey.Do(ctx, s.Valkey.B().Get().Key(s.deviceUserKey(userCode)).Build()).ToString()
-	if isNil(err) {
-		notFound(w, "device code")
-		return
-	}
+	hash, found, err := s.readDeviceUser(ctx, userCode, false)
 	if err != nil {
 		s.valkeyFailed(w, "read device user code", err)
 		return
 	}
-	meta, found, err := s.readPendingDevice(ctx, hash)
+	if !found {
+		notFound(w, "device code")
+		return
+	}
+	meta, found, err := s.readPendingDeviceFor(ctx, hash, userCode)
 	if err != nil {
 		s.valkeyFailed(w, "read device sign-in", err)
 		return
