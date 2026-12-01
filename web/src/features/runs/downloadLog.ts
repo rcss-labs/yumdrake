@@ -44,7 +44,8 @@ export async function fetchLogText(run: RunDetail, scope: ConsoleScope, maxPages
 }
 
 export function logFileName(run: RunDetail, scope: ConsoleScope): string {
-  const part = scope.kind === 'step' ? scope.step : scope.kind === 'service' ? scope.service : ''
+  const part =
+    scope.kind === 'step' ? scope.step : scope.kind === 'service' ? scope.service : scope.kind === 'leg' ? `${scope.step}-${scope.service}` : ''
   const safe = part.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '')
   return `run-${run.id}${safe ? `-${safe}` : ''}.log`
 }

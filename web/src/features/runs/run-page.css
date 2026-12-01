@@ -17,12 +17,6 @@
   flex-wrap: wrap;
   gap: 8px;
 }
-.run-work {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 16px;
-  align-items: flex-start;
-}
 .run-fail {
   border: 1px solid #e7b9af;
   border-radius: 12px;
