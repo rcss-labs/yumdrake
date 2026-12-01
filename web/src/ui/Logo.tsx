@@ -1,14 +1,18 @@
+import markUrl from '../assets/logo-mark.png'
+import wordmarkUrl from '../assets/logo-wordmark.png'
 import './Logo.css'
 
-// The Yumdrake mark: a process of three steps joined by a thin line, two done (filled) and the last still open.
-// Decorative, since the name always sits beside it.
+// The Yumdrake mark: three connected dots, a process of steps. Decorative, since the name always sits beside it.
 export function Logo() {
+  return <img className="ui-logo" src={markUrl} alt="" width="32" height="8" />
+}
+
+// The mark above the name, for the sign-in pages. The name stays in the text for screen readers and search.
+export function Wordmark() {
   return (
-    <svg className="ui-logo" viewBox="0 0 30 8" width="30" height="8" aria-hidden="true">
-      <path d="M7 4H12M18 4H23" />
-      <circle cx="4" cy="4" r="3" />
-      <circle cx="15" cy="4" r="3" />
-      <circle className="ui-logo-open" cx="26" cy="4" r="2.5" />
-    </svg>
+    <>
+      <img className="ui-wordmark" src={wordmarkUrl} alt="" width="213" height="80" />
+      <span className="ui-logo-name">Yumdrake</span>
+    </>
   )
 }

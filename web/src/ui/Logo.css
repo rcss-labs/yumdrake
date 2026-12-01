@@ -1,11 +1,24 @@
-.ui-logo {
+.ui-logo,
+.ui-wordmark {
   flex: none;
-  fill: var(--ink);
-  stroke: none;
+  display: block;
 }
-.ui-logo path,
-.ui-logo-open {
-  fill: none;
-  stroke: var(--ink);
-  stroke-width: 1;
+.ui-logo {
+  width: 32px;
+  height: 8px;
+}
+.ui-wordmark {
+  width: 213px;
+  height: 80px;
+  max-width: 100%;
+  object-fit: contain;
+}
+/* Visible to screen readers only. */
+.ui-logo-name {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }

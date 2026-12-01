@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom'
 import { api, errorMessage } from '../api/client'
 import type { ApiError } from '../api/error'
 import type { RedeemPasswordResetRequest } from '../api/types'
-import { Logo } from '../ui/Logo'
+import { Wordmark } from '../ui/Logo'
 import { checkNewPassword, type NewPasswordErrors } from './newPassword'
 import './sign-in.css'
 
@@ -61,8 +61,7 @@ export function ResetPasswordPage() {
     <main className="sign-in">
       <div className="sign-in-card">
         <h1 className="sign-in-brand">
-          <Logo />
-          Yumdrake
+          <Wordmark />
         </h1>
         {done ? (
           <div className="sign-in-form">
