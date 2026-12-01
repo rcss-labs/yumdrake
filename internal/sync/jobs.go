@@ -424,7 +424,7 @@ func (e *Engine) ReadJobID(ctx context.Context, repo, branch, path string) (id, 
 	// job files at all: only a file that declares itself a job gets its
 	// problems reported.
 	if !spec.IsJobFile(data) {
-		return "", spec.Problems{{File: path, Message: "the file is not a Yumdrake job file: it must be a YAML mapping with apiVersion: yumdrake/v1 and kind: Job"}}, nil
+		return "", "", spec.Problems{{File: path, Message: "the file is not a Yumdrake job file: it must be a YAML mapping with apiVersion: yumdrake/v1 and kind: Job"}}, nil
 	}
 	parsed, problems := spec.ParseJob(path, data)
 	if !spec.ValidJobID(parsed.ID) {
