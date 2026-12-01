@@ -285,3 +285,72 @@ func TestReadArchiveRefusesAnObjectWhoseDataIsNotItsDeclaredSize(t *testing.T) {
 		t.Errorf("a negative size = %v, want ErrBadArchive", err)
 	}
 }
+
+// ---- an already-deleted key is done, however S3 words the answer ----
+
+// Whether a conditional DeleteObjects of a key an earlier attempt already
+// deleted answers success, NoSuchKey or a precondition error is not documented:
+// a key in the checkpointed list that is no longer there is done in every case.
+func TestAPruneTakeoverTreatsAnAlreadyDeletedKeyAsDoneWhateverTheAnswer(t *testing.T) {
+	for _, code := range []string{"NoSuchKey", "PreconditionFailed", "ConditionalRequestConflict", "InternalError"} {
+		t.Run(code, func(t *testing.T) {
+			f := newFixture(t)
+			f.live(map[string]string{"old.js": "gone"})
+			f.folder(map[string]string{"a.js": "1"})
+			f.world.fail[" DeleteObjects "] = errDropped
+			f.want(f.run(), "unknown")
+			delete(f.world.fail, " DeleteObjects ")
+			// The first attempt's request did reach S3; only its reply was lost.
+			f.world.mu.Lock()
+			delete(f.world.objects[dstAccount], siteBucket+"/live/old.js")
+			f.world.missingKeyCode = code
+			f.world.mu.Unlock()
+			f.env.Attempt = 2
+			f.want(f.run(), "succeeded")
+			if got := liveFiles(f.world, "live/"); !equalMaps(got, map[string]string{"a.js": "1"}) {
+				t.Errorf("live = %v", got)
+			}
+		})
+	}
+}
+
+// A key that is still there with another ETag than the archived one is somebody
+// else's: it is kept and the publish says it changed.
+func TestAPruneTakeoverStillRefusesAKeyThatIsThereWithAnotherETag(t *testing.T) {
+	f := newFixture(t)
+	f.live(map[string]string{"old.js": "gone"})
+	f.folder(map[string]string{"a.js": "1"})
+	f.world.fail[" DeleteObjects "] = errDropped
+	f.want(f.run(), "unknown")
+	delete(f.world.fail, " DeleteObjects ")
+	f.world.put(dstAccount, siteBucket+"/live/old.js", []byte("somebody else's"))
+	f.env.Attempt = 2
+	out := f.run()
+	f.want(out, "unknown")
+	if !strings.Contains(out.FailureShort, "the site changed while it was being published: live/old.js") {
+		t.Errorf("failure = %q", out.FailureShort)
+	}
+	if got := f.object("old.js"); string(got.data) != "somebody else's" {
+		t.Errorf("old.js = %q, want it kept", got.data)
+	}
+}
+
+func TestARestoreTakeoverTreatsAnAlreadyRemovedKeyAsDoneWhateverTheAnswer(t *testing.T) {
+	for _, code := range []string{"NoSuchKey", "PreconditionFailed"} {
+		t.Run(code, func(t *testing.T) {
+			f, r := aSite(t)
+			f.world.fail[" DeleteObjects "] = errDropped // the puts go through; the removal of c.js is lost
+			f.wantRestored(f.restore(r), "unknown", r)
+			delete(f.world.fail, " DeleteObjects ")
+			f.world.mu.Lock()
+			delete(f.world.objects[dstAccount], siteBucket+"/live/c.js") // it did reach S3
+			f.world.missingKeyCode = code
+			f.world.mu.Unlock()
+			r.env.Attempt = 2
+			f.wantRestored(f.restore(r), "succeeded", r)
+			if got := liveFiles(f.world, "live/"); !equalMaps(got, map[string]string{"a.html": "A0", "b.css": "B0"}) {
+				t.Errorf("live = %v", got)
+			}
+		})
+	}
+}

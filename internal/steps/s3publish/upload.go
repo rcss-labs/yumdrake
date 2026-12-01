@@ -196,11 +196,22 @@ func (l *leg) deleteAll(ctx context.Context, keys []string, etags map[string]str
 		}
 		var failed []s3types.Error
 		for _, e := range out.Errors {
-			if aws.ToString(e.Code) == "NoSuchKey" { // already gone: what the delete wanted
+			code, key := aws.ToString(e.Code), aws.ToString(e.Key)
+			if code == "NoSuchKey" { // already gone: what the delete wanted
 				continue
 			}
-			if aws.ToString(e.Code) == "PreconditionFailed" {
-				return fmt.Errorf("%w: %w", runner.ErrMaybeApplied, &conflictError{key: aws.ToString(e.Key), restoring: l.restoring})
+			// How S3 words a conditional delete of a key an earlier attempt already
+			// deleted is not documented, so whatever the key's error says, a key that
+			// is no longer there is done, and one that is there is looked at as it is.
+			state, err := l.keyState(ctx, key, etags[key])
+			if err != nil {
+				return fmt.Errorf("%w: %w", runner.ErrMaybeApplied, err)
+			}
+			switch {
+			case state == keyGone:
+				continue
+			case state == keyOther || code == "PreconditionFailed":
+				return fmt.Errorf("%w: %w", runner.ErrMaybeApplied, &conflictError{key: key, restoring: l.restoring})
 			}
 			failed = append(failed, e)
 		}
@@ -209,6 +220,29 @@ func (l *leg) deleteAll(ctx context.Context, keys []string, etags map[string]str
 		}
 	}
 	return nil
+}
+
+type keyStateKind int
+
+const (
+	keyGone  keyStateKind = iota // no longer there
+	keyOther                     // there, with another ETag than the delete named
+	keySame                      // there, with that ETag
+)
+
+// keyState asks S3 about a key a delete was refused for.
+func (l *leg) keyState(ctx context.Context, key, etag string) (keyStateKind, error) {
+	head, err := l.api.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(l.dest.Bucket), Key: aws.String(key)})
+	if err != nil {
+		if resolve.IsMissing(err) {
+			return keyGone, nil
+		}
+		return keySame, err
+	}
+	if aws.ToString(head.ETag) != etag {
+		return keyOther, nil
+	}
+	return keySame, nil
 }
 
 func fmtMaybe(format string, args ...any) error {

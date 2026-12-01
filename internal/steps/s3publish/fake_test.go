@@ -51,6 +51,9 @@ type world struct {
 	deleteETags map[string]string
 	// deleteErrors makes DeleteObjects answer 200 with a per-key error for a key containing the text.
 	deleteErrors map[string]string
+	// missingKeyCode is the per-key error code a conditional delete of a key that is not there answers
+	// with; "" means NoSuchKey. (What S3 really says is not documented.)
+	missingKeyCode string
 }
 
 type pendingUpload struct {
@@ -276,7 +279,11 @@ func (a acct) DeleteObjects(_ context.Context, in *s3.DeleteObjectsInput, _ ...f
 			o, exists := a.w.objects[a.account][bucket+"/"+name]
 			switch {
 			case !exists:
-				out.Errors = append(out.Errors, s3types.Error{Key: aws.String(name), Code: aws.String("NoSuchKey"), Message: aws.String("secret detail")})
+				code := "NoSuchKey"
+				if a.w.missingKeyCode != "" {
+					code = a.w.missingKeyCode
+				}
+				out.Errors = append(out.Errors, s3types.Error{Key: aws.String(name), Code: aws.String(code), Message: aws.String("secret detail")})
 				denied = true
 			case o.etag != etag:
 				out.Errors = append(out.Errors, s3types.Error{Key: aws.String(name), Code: aws.String("PreconditionFailed"), Message: aws.String("secret detail")})
