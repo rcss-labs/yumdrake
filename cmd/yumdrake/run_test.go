@@ -755,3 +755,15 @@ func TestDescribeStepSaysWhatEachGenericStepWillDoInPlainWords(t *testing.T) {
 		})
 	}
 }
+
+// A service that is not an ECS service has nothing running to compare with, so
+// its plan line names the version alone and does not call the previous one unknown.
+func TestDescribeChangeOfAServiceWithoutECSNamesTheVersionAlone(t *testing.T) {
+	if got := describeChange(manifestService{Name: "site", Version: "2.1.0"}); got != "version 2.1.0" {
+		t.Errorf("describeChange = %q, want %q", got, "version 2.1.0")
+	}
+	ecs := manifestService{Name: "api", Version: "1.4.2", PreviousTaskDefinition: "arn:aws:ecs:us-east-1:111111111111:task-definition/api:7"}
+	if got := describeChange(ecs); got != "unknown -> 1.4.2" {
+		t.Errorf("describeChange of an ECS service with no known version = %q, want it to keep the arrow", got)
+	}
+}

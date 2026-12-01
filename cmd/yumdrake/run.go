@@ -433,6 +433,9 @@ func describeChange(svc manifestService) string {
 	if svc.Version == "" { // a service of a group that deploys no version
 		return "no version change"
 	}
+	if svc.PreviousVersion == "" && svc.PreviousTaskDefinition == "" { // not an ECS service: nothing runs to compare with
+		return "version " + svc.Version
+	}
 	previous := svc.PreviousVersion
 	if previous == "" {
 		previous = "unknown"

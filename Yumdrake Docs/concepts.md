@@ -155,6 +155,8 @@ A step may read from any connected account, but one that changes another account
 
 What this protects, in plain words: it guards the boundary between AWS accounts. A step may change another account only if the job is allowed to run there, and only people who may run, approve and (when frozen) wait for the environments of that account, judged by the labels the job allows, may do it. It does not separate environments that share one account: a step in one environment can change anything in the same account, whatever the labels. It also does not cover a `run-code` step, which runs your own code with its own access, or buckets in other accounts that are reachable through bucket policies instead of Yumdrake's connected accounts.
 
+A restore of a published site changes the account the site lives in, so the same rule applies to it, with `restore` in place of `run`: the person needs `restore` in the run's own environment and in every environment of the changed account that the job may run in.
+
 "Check again" on an unknown step of such a run re-queues a step that may write again, so it needs `restore` in the run's own environment and also the same `run` permission in every environment of the changed account that starting the run needed, and it is refused while a freeze applies to one of those environments. Recording what happened ("reconcile") and releasing locks are unchanged: they make no call to AWS.
 
 Rejecting a run that waits for approval needs only `approve` for the run's own environment, as before, because a rejection changes nothing in any account. Approving it also needs `approve` for each environment of the changed account that requires approval.
