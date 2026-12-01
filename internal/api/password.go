@@ -209,34 +209,23 @@ func PasswordResetRefusal(u store.User) (reason, message string) {
 // errResetLinkUnusable is a redeem that must look like any other bad link.
 var errResetLinkUnusable = errors.New("reset link unusable")
 
-// checkResetAllowed is the power rule for a reset link, applied when it is made
-// and again when it is redeemed. It is the same rule as disabling the user: an
-// administrator, or a user in a group wider than the caller's own, is out of
-// reach of a caller who is not an administrator.
-func checkResetAllowed(ctx context.Context, tx pgx.Tx, caller auth.Principal, targetID int64) error {
-	if caller.Admin {
-		return nil
-	}
-	if err := refuseAdminPowerInUserChange(ctx, tx, targetID, true, nil, nil); err != nil {
-		return err
-	}
-	groups, err := store.GroupsOfUser(ctx, tx, targetID)
-	if err != nil {
-		return err
-	}
-	for _, g := range groups {
-		if err := checkGroupWithinPower(ctx, tx, caller, g.ID); err != nil {
-			return err
-		}
+// checkResetAllowed is the rule for a reset link, applied when it is made and
+// again when it is redeemed: only an administrator may make one for another
+// user. A link lets its holder set the password and so sign in as that user;
+// for a caller who is not an administrator that would be a second identity,
+// which is why creating users is an administrator's act too.
+func checkResetAllowed(_ context.Context, _ pgx.Tx, caller auth.Principal, _ int64) error {
+	if !caller.Admin {
+		return errAdminRequired
 	}
 	return nil
 }
 
 // checkResetCreatorStillAllowed re-authorises a link that a person made: the
-// creator must still be enabled, still able to manage access and still within
-// power over the user. A link with no creator came from the command line.
+// creator must still be enabled and still an administrator. A link with no
+// creator came from the command line.
 // Failures wrap errResetLinkUnusable, and the reason holds no secret.
-func checkResetCreatorStillAllowed(ctx context.Context, tx pgx.Tx, createdBy *int64, targetID int64) error {
+func checkResetCreatorStillAllowed(ctx context.Context, tx pgx.Tx, createdBy *int64) error {
 	if createdBy == nil {
 		return nil
 	}
@@ -247,14 +236,8 @@ func checkResetCreatorStillAllowed(ctx context.Context, tx pgx.Tx, createdBy *in
 	case err != nil:
 		return err
 	}
-	if !creator.Admin && !creator.Can(auth.ManageAccess, auth.Target{}) {
-		return fmt.Errorf("%w: creator cannot manage access", errResetLinkUnusable)
-	}
-	if err := checkResetAllowed(ctx, tx, creator, targetID); err != nil {
-		if errors.Is(err, errAdminRequired) || errors.Is(err, errGrantTooWide) {
-			return fmt.Errorf("%w: creator lacks power over the user", errResetLinkUnusable)
-		}
-		return err
+	if !creator.Admin {
+		return fmt.Errorf("%w: creator is not an administrator", errResetLinkUnusable)
 	}
 	return nil
 }
@@ -425,7 +408,7 @@ func (s *server) redeemPasswordReset(w http.ResponseWriter, r *http.Request) {
 		// The creator's authority is checked again now: it may have changed since
 		// the link was made. A refusal rolls the consume back; the link can never
 		// pass while the creator lacks the power, so it is left to expire.
-		if err := checkResetCreatorStillAllowed(ctx, tx, createdBy, user.ID); err != nil {
+		if err := checkResetCreatorStillAllowed(ctx, tx, createdBy); err != nil {
 			return audit.Event{}, err
 		}
 		if err := store.SetPasswordHash(ctx, tx, user.ID, passwordHash); err != nil {

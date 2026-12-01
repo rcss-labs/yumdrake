@@ -117,6 +117,32 @@ describe('the users section', () => {
     expect(screen.queryByLabelText('Password')).not.toBeInTheDocument()
   })
 
+  it('offers neither reset links nor Enable to someone who holds manage_access but is not an administrator', async () => {
+    mockState().users = mockState().users.concat({
+      id: 40,
+      email: 'mira@example.com',
+      name: 'Mira Local',
+      source: 'local',
+      disabled: false,
+      groups: [],
+      last_sign_in_at: null,
+      created_at: '2026-10-06T10:00:00Z',
+    }, {
+      id: 41,
+      email: 'dee@example.com',
+      name: 'Dee Disabled',
+      source: 'local',
+      disabled: true,
+      groups: [],
+      last_sign_in_at: null,
+      created_at: '2026-10-06T10:00:00Z',
+    })
+    await openUsers(accessManagerMe)
+    expect(screen.getByRole('button', { name: 'Disable Mira Local' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Create reset link/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Enable / })).not.toBeInTheDocument()
+  })
+
   describe('creating a user', () => {
     it('uses a password field that is never pre-filled', async () => {
       await openUsers()

@@ -101,7 +101,7 @@ The token is single use. A successful redeem ends every session of the user and 
 
 Errors:
 
-- `400` "this reset link is invalid, used or expired" for every bad link: malformed, unknown, used, expired, belonging to a user who is now disabled or not `local`, or made by someone who is now disabled or no longer has the power to reset that user (a link made on the command line has no such check). A bad link is never told apart from another. Such a link is not used up.
+- `400` "this reset link is invalid, used or expired" for every bad link: malformed, unknown, used, expired, belonging to a user who is now disabled or not `local`, or made by someone who is now disabled or no longer a global admin (a link made on the command line has no such check). A bad link is never told apart from another. Such a link is not used up.
 - `400` "new_password is required and at most 1024 characters".
 - `400` "password must be at least 12 characters" for a weak password. The link is not used up.
 - `403` "cross-origin request refused".
@@ -110,7 +110,7 @@ Errors:
 
 ### POST /api/v1/admin/users/{id}/password-reset
 
-No body. Needs `manage_access` and a browser session: a token gets `403` "creating a reset link needs a browser session". A caller who is not a global admin is subject to the same power rules as disabling the user. Success is `201`, with `Cache-Control: no-store`:
+No body. Needs a global admin and a browser session: a token gets `403` "creating a reset link needs a browser session", and a caller who holds `manage_access` but is not a global admin gets `403` "only an administrator may change administrator access" (audited as `user.password_reset_refused`). Success is `201`, with `Cache-Control: no-store`:
 
 ```json
 {"link": "https://yumdrake.example.com/reset-password#...", "expires_at": "2026-11-30T09:00:00Z"}
@@ -150,7 +150,7 @@ The CLI polls `POST /api/v1/cli/login/token` with `{"device_code": "..."}`, no f
 | `DELETE /api/v1/tokens/{id}` | `view` | Revokes one of your tokens. `204`. |
 | `POST /api/v1/admin/users/{id}/tokens` | Global admin, session only | Mints a token for a `service` user. |
 | `GET /api/v1/admin/tokens` | `manage_access`, session only | Every token of every user that is not revoked, newest first: `{"tokens": [{"id", "name", "created_at", "last_used_at", "expires_at", "expired", "owner": {"id", "name", "email", "source"}}]}`. `source` is `local`, `service` or `saml`; `expired` is true for a token past its expiry that nobody revoked. `[]` when there are none. |
-| `DELETE /api/v1/admin/tokens/{id}` | `manage_access`, session only | Revokes any user's token. `204`; `404` for an unknown or already revoked token. Audited as `token.revoke` with `{"owner_id", "by_admin": true}`. |
+| `DELETE /api/v1/admin/tokens/{id}` | `manage_access`, session only | Revokes any user's token. `204`; `404` for an unknown or already revoked token; `403` for a caller who is not a global admin when the owner is in an admin group or in a group holding more than the caller does. Audited as `token.revoke` with `{"owner_id", "by_admin": true}`. |
 
 `POST /api/v1/tokens` takes `{"name": "ci", "ttl_days": 90}`. The name is required and at most 100 characters. `ttl_days` is 0 (the default, 90 days) to 365. `201`, with the token fields and `"plaintext": "ymd_..."`, which is shown only here. A request made with a token answers `403` "Sign in with your browser to manage tokens". A token may revoke only itself.
 
@@ -409,8 +409,8 @@ The routes in this section need `manage_access`, except `GET /api/v1/admin/audit
 | --- | --- |
 | `GET /api/v1/admin/users` | `{"users": [{"id", "email", "name", "source", "disabled", "last_sign_in_at", "created_at", "groups": [{"id", "name", "source"}]}]}`. `source` is `local`, `service` or `saml`; a group's `source` is `manual` or `idp`. |
 | `POST /api/v1/admin/users` | Creates a user: `{"email", "name", "source": "local"\|"service", "password"}`. The password is at least 12 characters. `201`. |
-| `PATCH /api/v1/admin/users/{id}` | `{"disabled": true}` and/or `{"group_ids": [1, 2]}` (the manual memberships). Disabling ends the sessions and revokes the tokens. |
-| `POST /api/v1/admin/users/{id}/password-reset` | Makes a one-time reset link for a local user. Session only. `201`. See [Sign-in](#sign-in). |
+| `PATCH /api/v1/admin/users/{id}` | `{"disabled": true}` and/or `{"group_ids": [1, 2]}` (the manual memberships). Disabling ends the sessions and revokes the tokens. Setting `disabled` to `false` on a disabled user needs a global admin; others get `403`. |
+| `POST /api/v1/admin/users/{id}/password-reset` | Global admin. Makes a one-time reset link for a local user. Session only. `201`. See [Sign-in](#sign-in). |
 | `GET /api/v1/admin/groups` | `{"groups": [{"id", "name", "admin", "member_count"}]}`. |
 | `POST /api/v1/admin/groups` | `{"name": "Deployers", "admin": false}`. `201`. |
 | `PATCH /api/v1/admin/groups/{id}` | `{"admin": true}`. |

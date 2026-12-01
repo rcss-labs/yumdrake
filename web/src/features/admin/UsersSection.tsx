@@ -128,7 +128,8 @@ function UsersTable({ users, canCreate, onEditGroups }: { users: AdminUser[]; ca
             user={user}
             confirming={confirmingId === user.id}
             busy={update.isPending && update.variables?.id === user.id}
-            canResetLink={user.source === 'local' && user.id !== me.id && !user.disabled}
+            canResetLink={me.admin && user.source === 'local' && user.id !== me.id && !user.disabled}
+            canEnable={me.admin}
             resetting={createReset.isPending && createReset.variables === user.id}
             onCreateResetLink={() => requestResetLink(user)}
             onEditGroups={() => onEditGroups(user.id)}
@@ -194,6 +195,7 @@ interface RowActionsProps {
   confirming: boolean
   busy: boolean
   canResetLink: boolean
+  canEnable: boolean
   resetting: boolean
   onCreateResetLink: () => void
   onEditGroups: () => void
@@ -208,6 +210,7 @@ function RowActions({
   confirming,
   busy,
   canResetLink,
+  canEnable,
   resetting,
   onCreateResetLink,
   onEditGroups,
@@ -253,9 +256,12 @@ function RowActions({
         </Button>
       )}
       {user.disabled ? (
-        <Button size="sm" loading={busy} aria-label={`Enable ${user.name}`} onClick={onEnable}>
-          Enable
-        </Button>
+        // Only an administrator may bring an account back: the server refuses anyone else.
+        canEnable && (
+          <Button size="sm" loading={busy} aria-label={`Enable ${user.name}`} onClick={onEnable}>
+            Enable
+          </Button>
+        )
       ) : (
         <Button data-focus="disable" size="sm" aria-label={`Disable ${user.name}`} onClick={onAskDisable}>
           Disable

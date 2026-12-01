@@ -335,6 +335,12 @@ func (s *server) updateUser(w http.ResponseWriter, r *http.Request) {
 					return err
 				}
 				principal, _ := PrincipalFrom(ctx)
+				if req.Disabled != nil && !*req.Disabled && user.Disabled {
+					// Bringing a dormant account back hands the caller a second identity
+					// (with a reset link, one that could approve their own runs), so only
+					// an administrator may do it, as only an administrator creates users.
+					return errAdminRequired
+				}
 				if req.Disabled != nil {
 					// Disabling or enabling a user changes what they can do, so it needs the
 					// same power as the groups they are in, whether put there by hand or by the provider.
