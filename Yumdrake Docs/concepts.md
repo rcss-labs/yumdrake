@@ -103,7 +103,7 @@ The plan has an ID. When someone approves or starts it, they act on that exact p
 
 ## Config files and branches
 
-Env files come from GitHub, named `<owner>/<repo>/<path>`. Yumdrake reads them from the branch named after the version, with a leading `v` added if it is missing: version `1.4.2` reads branch `v1.4.2`.
+Env files come from GitHub, named `<owner>/<repo>/<path>`. Yumdrake reads them from the branch with the same name as the version, exactly as chosen: version `v2.213.0` reads branch `v2.213.0`, `1.4.2` reads `1.4.2` and `dev` reads `dev`. Nothing is added to the name.
 
 If that branch does not exist, an environment with `config_fallback` on (the default for label `dev`) falls back to the branch `dev`, and the plan marks the file with a fallback warning. An environment with `config_fallback` off does not fall back: the plan fails its check and the run cannot start. TOML files are read from S3, from the current object version at planning time.
 

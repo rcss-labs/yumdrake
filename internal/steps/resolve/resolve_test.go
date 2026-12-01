@@ -255,7 +255,7 @@ type stubGitHub struct {
 
 func newStubGitHub() *stubGitHub {
 	return &stubGitHub{
-		branches: map[string]string{"v1.4.2": branchHead, "dev": devHead},
+		branches: map[string]string{"1.4.2": branchHead, "dev": devHead},
 		files:    map[string][]byte{branchHead + ":" + envPath: envContent, devHead + ":" + envPath: envContent},
 	}
 }
@@ -463,7 +463,8 @@ func serviceOf(t *testing.T, m manifest.Manifest, name string) manifest.Service 
 // --- branch -----------------------------------------------------------------
 
 func TestBranchFor(t *testing.T) {
-	for version, want := range map[string]string{"1.4.2": "v1.4.2", "v1.4.2": "v1.4.2", "2025-01": "v2025-01", "vnext": "vnext"} {
+	// The branch is the version exactly as chosen: tags with and without a leading v are both common.
+	for version, want := range map[string]string{"1.4.2": "1.4.2", "v1.4.2": "v1.4.2", "dev": "dev", "Sapir___HY-1155": "Sapir___HY-1155"} {
 		if got := resolve.BranchFor(version); got != want {
 			t.Errorf("BranchFor(%q) = %q, want %q", version, got, want)
 		}
@@ -541,7 +542,7 @@ func TestResolveHappyPathBuildsManifest(t *testing.T) {
 	}
 	env, toml := web.Config[0], web.Config[1]
 	if env.Name != "web.env" || env.Source != envSource || env.Destination != destEnvURI ||
-		env.Branch != "v1.4.2" || env.Commit != branchHead || env.Fallback ||
+		env.Branch != "1.4.2" || env.Commit != branchHead || env.Fallback ||
 		env.SHA256 != sha(envContent) || env.Size != int64(len(envContent)) ||
 		env.PreviousExists != true || env.PreviousSHA256 != sha(prevEnvContent) || env.Change != "changed" {
 		t.Errorf("env item = %+v", env)
@@ -620,14 +621,14 @@ func TestMissingBranchInProdFailsAndInDevFallsBack(t *testing.T) {
 	for _, label := range []string{"prod", "preprod"} {
 		t.Run(label+" fails and never reads dev", func(t *testing.T) {
 			h := newHarness()
-			delete(h.gh.branches, "v1.4.2")
+			delete(h.gh.branches, "1.4.2")
 			out, m := h.run(t, claimed(t, label, sel))
 			if out.State != "failed" || out.FailureShort != "preflight failed: 1 checks" {
 				t.Fatalf("outcome = %q %q", out.State, out.FailureShort)
 			}
 			c, _ := check(m, "web", "config source web.env")
-			if c.Status != "failed" || !strings.Contains(c.Detail, "v1.4.2") {
-				t.Errorf("check = %+v, want a failure naming the branch v1.4.2", c)
+			if c.Status != "failed" || !strings.Contains(c.Detail, "1.4.2") {
+				t.Errorf("check = %+v, want a failure naming the branch 1.4.2", c)
 			}
 			for _, branch := range h.gh.heads {
 				if branch == "dev" {
@@ -652,7 +653,7 @@ func TestMissingBranchInProdFailsAndInDevFallsBack(t *testing.T) {
 		on := true
 		h := newHarness()
 		withFlag(h, "staging-eu", &on)
-		delete(h.gh.branches, "v1.4.2")
+		delete(h.gh.branches, "1.4.2")
 		out, m := h.run(t, claimed(t, "staging-eu", sel))
 		if out.State != "succeeded" {
 			t.Fatalf("outcome = %q %q %q", out.State, out.FailureShort, out.FailureDetail)
@@ -666,7 +667,7 @@ func TestMissingBranchInProdFailsAndInDevFallsBack(t *testing.T) {
 		off := false
 		h := newHarness()
 		withFlag(h, "dev", &off)
-		delete(h.gh.branches, "v1.4.2")
+		delete(h.gh.branches, "1.4.2")
 		out, m := h.run(t, claimed(t, "dev", sel))
 		if out.State != "failed" {
 			t.Fatalf("outcome = %q, want failed", out.State)
@@ -679,7 +680,7 @@ func TestMissingBranchInProdFailsAndInDevFallsBack(t *testing.T) {
 	t.Run("dev falls back and says so", func(t *testing.T) {
 		h := newHarness()
 		withFlag(h, "dev", nil)
-		delete(h.gh.branches, "v1.4.2")
+		delete(h.gh.branches, "1.4.2")
 		out, m := h.run(t, claimed(t, "dev", sel))
 		if out.State != "succeeded" {
 			t.Fatalf("outcome = %q %q %q", out.State, out.FailureShort, out.FailureDetail)
@@ -702,7 +703,7 @@ func TestMissingFileInChosenBranchFails(t *testing.T) {
 		t.Fatalf("outcome = %q %q", out.State, out.FailureShort)
 	}
 	c, _ := check(m, "web", "config source web.env")
-	if c.Status != "failed" || !strings.Contains(c.Detail, envPath) || !strings.Contains(c.Detail, "v1.4.2") {
+	if c.Status != "failed" || !strings.Contains(c.Detail, envPath) || !strings.Contains(c.Detail, "1.4.2") {
 		t.Errorf("check = %+v, want a failure naming the path and branch", c)
 	}
 	// What the new file would change is not known, and the plan says so.

@@ -146,7 +146,7 @@ A label uses lower-case letters, digits and hyphens, starts with a letter and ha
         config_fallback: true
 ```
 
-Yumdrake reads a service's env files from a Git branch named after the version being deployed: version `1.4.2` reads branch `v1.4.2`. `config_fallback` decides what happens when that branch does not exist.
+Yumdrake reads a service's env files from the Git branch with the same name as the version being deployed: version `v1.4.2` reads branch `v1.4.2`, and `dev` reads `dev`. `config_fallback` decides what happens when that branch does not exist.
 
 | Value | What happens when the branch is missing |
 | --- | --- |

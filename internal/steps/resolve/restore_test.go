@@ -51,7 +51,7 @@ func restoreHarness(t *testing.T) *harness {
 			PreviousTaskDefinition: webOldTaskDef, PreviousVersion: "1.2.0",
 			Config: []manifest.ConfigItem{
 				{
-					Kind: "env", Name: "web.env", Source: envSource, Destination: destEnvURI, Branch: "v1.4.2", Commit: branchHead,
+					Kind: "env", Name: "web.env", Source: envSource, Destination: destEnvURI, Branch: "1.4.2", Commit: branchHead,
 					SHA256: sha(envContent), PreviousExists: true, PreviousSHA256: sha(prevEnvContent), PreviousArtifactKey: sourceEnvKey, Change: "changed",
 				},
 				{
