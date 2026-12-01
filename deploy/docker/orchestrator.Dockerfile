@@ -24,11 +24,16 @@ COPY --from=web /web/dist/ ./internal/webui/dist/
 RUN CGO_ENABLED=0 go build -trimpath \
     -ldflags "-X github.com/rcss-labs/yumdrake/internal/version.Version=${VERSION} -X github.com/rcss-labs/yumdrake/internal/version.Commit=${COMMIT}" \
     -o /out/yumdrake-orchestrator ./cmd/orchestrator
-# The log archive directory is created here because the final image has no shell.
+# The log archive directory is created here so the final stage needs no extra layer for it.
 RUN mkdir -p /out/log-archive
 
-# Final stage: distroless static, nonroot (tag gcr.io/distroless/static-debian13:nonroot).
-FROM gcr.io/distroless/static-debian13@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+# Final stage: Debian 13 slim (tag debian:trixie-20261123-slim), so operators get a shell over ECS exec.
+FROM debian@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 65532 nonroot \
+    && useradd --uid 65532 --gid 65532 --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin nonroot
 COPY --from=build /out/yumdrake-orchestrator /yumdrake-orchestrator
 # Owned by the service user so a named volume mounted here inherits the ownership.
 COPY --from=build --chown=65532:65532 /out/log-archive /var/lib/yumdrake/log-archive
