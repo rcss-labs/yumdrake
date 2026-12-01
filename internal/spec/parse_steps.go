@@ -190,7 +190,7 @@ func (p *parser) s3ActionStep(n *yaml.Node, fields map[string]*yaml.Node, step *
 
 func (p *parser) runCodeStep(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {
 	if node := p.require(fields, n, "image"); node != nil {
-		step.Image = p.text(node, "image")
+		step.Image = p.singleLine(node, "image")
 		if step.Image != "" {
 			if problem := ImageProblem(step.Image); problem != "" {
 				p.add(node.Line, "%s", problem)

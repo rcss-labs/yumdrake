@@ -142,7 +142,7 @@ func ParseJob(file string, data []byte) (job Job, problems Problems) {
 	if job.ID != "" && namePattern.MatchString(job.ID) && !hasLetter(job.ID) {
 		p.add(jobNode.Line, "job %q is invalid: %s", job.ID, jobIDNeedsLetter)
 	}
-	job.Title = p.text(p.require(fields, root, "title"), "title")
+	job.Title = p.singleLine(p.require(fields, root, "title"), "title")
 	if fields != nil {
 		if node, ok := fields["folder"]; ok {
 			job.Folder = p.folderPath(node)
@@ -165,7 +165,7 @@ func ParseJob(file string, data []byte) (job Job, problems Problems) {
 	}
 	if node := fields["notify"]; node != nil {
 		notify := p.fields(node, "notify", notifyFields...)
-		channel := p.text(p.require(notify, node, "slack"), "notify.slack")
+		channel := p.singleLine(p.require(notify, node, "slack"), "notify.slack")
 		if channel != "" && !strings.HasPrefix(channel, "#") {
 			p.add(notify["slack"].Line, "notify.slack %q must start with #", channel)
 		}
@@ -402,6 +402,16 @@ func (p *parser) limitEntries(n *yaml.Node, count int, context string, max int) 
 	}
 }
 
+// singleLine is text for a field that is one line of display text: control
+// characters (an ESC would reach the terminal of whoever lists the job) are refused.
+func (p *parser) singleLine(n *yaml.Node, context string) string {
+	value := p.text(n, context)
+	if strings.IndexFunc(value, unicode.IsControl) >= 0 {
+		p.add(n.Line, "%s must not contain control characters", context)
+	}
+	return value
+}
+
 // text reads a scalar as a string; nil or null yields "" (already reported
 // as missing when required).
 func (p *parser) text(n *yaml.Node, context string) string {
@@ -421,7 +431,7 @@ func (p *parser) text(n *yaml.Node, context string) string {
 // configName is a config item's name. It becomes part of the key of the stored
 // copy, so it must be one path segment.
 func (p *parser) configName(n *yaml.Node, context string) string {
-	value := p.text(n, context)
+	value := p.singleLine(n, context)
 	if strings.Contains(value, "/") {
 		p.add(n.Line, "%s %q must not contain \"/\"", context, value)
 	}
@@ -854,7 +864,7 @@ func (p *parser) groups(n *yaml.Node) []Group {
 		group := Group{ID: p.name(key, "group id"), Line: key.Line}
 		values := p.fields(node, "group "+key.Value, groupFields...)
 		if labelNode := values["label"]; labelNode != nil {
-			group.Label = p.text(labelNode, "group label")
+			group.Label = p.singleLine(labelNode, "group label")
 		}
 		serviceItems := p.sequence(p.require(values, node, "services"), "group services")
 		p.limitEntries(values["services"], len(serviceItems), "group services", maxServicesPerGroup)
