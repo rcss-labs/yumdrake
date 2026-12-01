@@ -523,3 +523,75 @@ func TestRunCodeTimeoutOfSixHoursIsAllowed(t *testing.T) {
 		t.Fatalf("problems: %v", problems)
 	}
 }
+
+// Two writers of one path that nothing orders cannot be verified at run time
+// (which one is meant is not known), and running again never helps: refuse the job.
+func TestTwoUnorderedWritersOfAReadWorkspacePathAreRefused(t *testing.T) {
+	inv := genericInventory(t, apiService, siteService)
+	writers := "  - {name: w1, use: s3-action, do: get, group: site, from: \"s3://b-x/k1\", to: dist}\n" +
+		"  - {name: w2, use: s3-action, do: get, group: site, from: \"s3://b-x/k2\", to: dist}\n"
+	publish := func(needs string) string {
+		return "  - {name: p, use: s3-publish, group: site, from: dist, to: \"s3://{bucket}/site/\", needs: " + needs + "}\n"
+	}
+	parse := func(steps string) Job {
+		job, problems := ParseJob("jobs/frontend.yaml", []byte(jobYAML(siteGroup, steps)))
+		if len(problems) > 0 {
+			t.Fatal(problems)
+		}
+		return job
+	}
+	expectProblem(t, ValidateJob(parse(writers+publish("[w1, w2]")), inv),
+		`step "p" reads "dist" from the workspace, but steps "w1" and "w2" both write it and neither waits for the other; make one need the other`)
+
+	chained := "  - {name: w1, use: s3-action, do: get, group: site, from: \"s3://b-x/k1\", to: dist}\n" +
+		"  - {name: w2, use: s3-action, do: get, group: site, from: \"s3://b-x/k2\", to: dist, needs: [w1]}\n"
+	if problems := ValidateJob(parse(chained+publish("[w2]")), inv); len(problems) > 0 {
+		t.Errorf("a chain (the later writer needs the earlier) is valid: %v", problems)
+	}
+}
+
+func TestWorkspaceProducerPicksTheLastWriterOfAChainAndFailsClosedOtherwise(t *testing.T) {
+	get := func(name, group string, needs ...string) Step {
+		step := Step{Name: name, Use: "s3-action", Do: "get", Group: group, To: "dist"}
+		for _, n := range needs {
+			step.Needs = append(step.Needs, Need{Step: n, Scope: "service"})
+		}
+		return step
+	}
+	reader := func(group string, needs ...string) Step {
+		step := Step{Name: "p", Use: "s3-publish", Group: group, From: "dist"}
+		for _, n := range needs {
+			step.Needs = append(step.Needs, Need{Step: n, Scope: "service"})
+		}
+		return step
+	}
+
+	chain := Job{Steps: []Step{get("early", "g"), get("late", "g", "early"), reader("g", "late")}}
+	if got, ok := chain.WorkspaceProducer("p", "dist"); !ok || got.Name != "late" {
+		t.Errorf("chain: producer = %q, %v; want the later writer", got.Name, ok)
+	}
+
+	diamond := Job{Steps: []Step{get("root", "g"), get("left", "g", "root"), get("right", "g", "root"), reader("g", "left", "right")}}
+	if got, ok := diamond.WorkspaceProducer("p", "dist"); ok {
+		t.Errorf("diamond: two unordered writers must fail closed, got %q", got.Name)
+	}
+
+	elsewhere := Job{Steps: []Step{get("other-group", "h"), get("mine", "g"), reader("g", "other-group", "mine")}}
+	if got, ok := elsewhere.WorkspaceProducer("p", "dist"); !ok || got.Name != "mine" {
+		t.Errorf("a writer in another group must be ignored: producer = %q, %v", got.Name, ok)
+	}
+
+	service := Job{Steps: []Step{get("w", "g"), {Name: "p", Use: "s3-publish", Group: "g", From: "dist", Needs: []Need{{Step: "w", Scope: "service"}}}}}
+	if got, ok := service.WorkspaceProducer("p", "dist"); !ok || got.Name != "w" {
+		t.Errorf("scope service need: producer = %q, %v", got.Name, ok)
+	}
+	if _, ok := service.WorkspaceProducer("p", "other"); ok {
+		t.Error("a path nobody wrote has no producer")
+	}
+	if _, ok := service.WorkspaceProducer("nobody", "dist"); ok {
+		t.Error("an unknown reader has no producer")
+	}
+	if got := diamond.WorkspaceWriters("p", "dist"); len(got) != 3 {
+		t.Errorf("writers = %d, want root, left and right", len(got))
+	}
+}

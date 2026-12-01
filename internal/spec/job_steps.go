@@ -3,6 +3,7 @@ package spec
 import (
 	"fmt"
 	"sort"
+	"strings"
 )
 
 // PlaceholderValues are the values of every placeholder for one service in one
@@ -142,6 +143,24 @@ func validateWorkspaceReads(job Job, add addProblem) {
 			}
 			if !covered {
 				add(step.Line, "step %q reads %q from the workspace, but no step it needs writes that path (a step writes with s3-action get or run-code keep, and must be listed in needs, directly or through other steps)", step.Name, read)
+				continue
+			}
+			var writers []Step
+			for _, target := range neededSameGroup(steps, step) {
+				for _, written := range target.WorkspaceWrites() {
+					if WorkspaceCovers(written, read) {
+						writers = append(writers, target)
+						break
+					}
+				}
+			}
+			if last := lastWriters(steps, writers); len(last) > 1 {
+				names := make([]string, len(last))
+				for i, writer := range last {
+					names[i] = fmt.Sprintf("%q", writer.Name)
+				}
+				sort.Strings(names)
+				add(step.Line, "step %q reads %q from the workspace, but steps %s both write it and neither waits for the other; make one need the other", step.Name, read, strings.Join(names, " and "))
 			}
 		}
 	}
@@ -179,6 +198,16 @@ func neededSameGroup(steps map[string]Step, step Step) []Step {
 // step, can be named.
 func (j Job) WorkspaceProducer(reader, path string) (producer Step, ok bool) {
 	candidates, steps := j.workspaceWriters(reader, path)
+	last := lastWriters(steps, candidates)
+	if len(last) != 1 {
+		return Step{}, false
+	}
+	return last[0], true
+}
+
+// lastWriters keeps the candidates no other candidate needs: the writes that
+// are not followed by another. More than one means two writers nothing orders.
+func lastWriters(steps map[string]Step, candidates []Step) []Step {
 	var last []Step
 	for _, candidate := range candidates {
 		earlier := false
@@ -196,10 +225,7 @@ func (j Job) WorkspaceProducer(reader, path string) (producer Step, ok bool) {
 			last = append(last, candidate)
 		}
 	}
-	if len(last) != 1 {
-		return Step{}, false
-	}
-	return last[0], true
+	return last
 }
 
 // WorkspaceWriters lists the steps of the same group that the named step needs,
