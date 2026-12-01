@@ -23,3 +23,6 @@ terraform.tfvars
 
 # Local documentation, kept on disk only
 /docs/
+
+# Tool caches written at the repository root
+/node_modules/
