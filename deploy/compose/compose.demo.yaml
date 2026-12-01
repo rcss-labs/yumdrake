@@ -92,7 +92,7 @@ services:
         condition: service_healthy
 
   floci:
-    image: floci/floci:2.5.0
+    image: floci/floci:2.6.0
     restart: unless-stopped
     # Services reach it at http://floci:4566. It is published only on loopback, on a port of its own (never 4566 or
     # 4577, which other tools use): Floci starts every ECS task by asking the Docker daemon to pull its image from a

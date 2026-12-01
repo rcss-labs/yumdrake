@@ -228,7 +228,7 @@ a file change.
 
 The website is the demo of the frontend steps. "Deploy the site" (folder
 Frontend) gets a zip and a config file from a build bucket, builds a page in a
-real one-off container (`run-code`, image `curlimages/curl:8.11.1`, which Docker
+real one-off container (`run-code`, image `curlimages/curl:8.23.0`, which Docker
 pulls the first time), publishes it to the environment's site bucket, invalidates
 its distribution and asks the page back (`verify` with a `url`). For that,
 `compose.demo.yaml` gives the runner the workspace bucket and the `run-code`

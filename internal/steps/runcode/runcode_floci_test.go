@@ -30,7 +30,7 @@ import (
 )
 
 // The image has sh, tar and curl (busybox), and Floci runs it for real.
-const flociImage = "curlimages/curl:8.11.1"
+const flociImage = "curlimages/curl:8.23.0"
 
 // taskEndpoint is the S3 address the task container uses: the emulator as seen
 // from a container that Floci started through the Docker socket. On Docker

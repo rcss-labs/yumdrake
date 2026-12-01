@@ -283,15 +283,15 @@ variable "database_username" {
 }
 
 variable "database_engine_version" {
-  description = "PostgreSQL version. A major version alone (for example 17) lets RDS pick the minor."
+  description = "PostgreSQL version. A major version alone (for example 18) lets RDS pick the minor."
   type        = string
-  default     = "17"
+  default     = "18"
 }
 
 variable "database_parameter_group_family" {
-  description = "Parameter group family matching database_engine_version (for example postgres17)."
+  description = "Parameter group family matching database_engine_version (for example postgres18)."
   type        = string
-  default     = "postgres17"
+  default     = "postgres18"
 }
 
 variable "database_instance_class" {
@@ -340,13 +340,13 @@ variable "cache_node_type" {
 variable "cache_engine_version" {
   description = "Valkey version."
   type        = string
-  default     = "8.0"
+  default     = "9.1"
 }
 
 variable "cache_parameter_group_name" {
-  description = "Parameter group matching cache_engine_version (for example default.valkey8)."
+  description = "Parameter group matching cache_engine_version (for example default.valkey9)."
   type        = string
-  default     = "default.valkey8"
+  default     = "default.valkey9"
 }
 
 variable "cache_node_count" {

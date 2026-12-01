@@ -63,7 +63,7 @@ endpoint="${YUMDRAKE_TEST_AWS_ENDPOINT:-http://localhost:4577}"
 port="${endpoint##*:}"
 port="${port%%/*}"
 
-floci_id="$(docker ps -q --filter "publish=${port}" --filter "ancestor=floci/floci:2.5.0" | head -n 1)"
+floci_id="$(docker ps -q --filter "publish=${port}" --filter "ancestor=floci/floci:2.6.0" | head -n 1)"
 if [[ -z "$floci_id" ]]; then
   echo "floci-clean: no Floci of ours publishes port ${port}; nothing to clean"
   exit 0
