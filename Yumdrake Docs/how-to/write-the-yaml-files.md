@@ -93,6 +93,7 @@ The other rules hold everywhere:
 - **Unknown keys are errors.** If you type `ecs_servic` instead of `ecs_service`, Yumdrake tells you the file and the line. It never ignores a key it does not know.
 - A key may appear only once in a mapping.
 - A file holds one YAML document and is at most 1 MiB.
+- A job has at most 200 steps and 100 groups. A group has at most 200 services, a step at most 50 `needs`, and `keep`, `paths`, `last`, `cache_control` and the label lists at most 100 entries each. A service has at most 50 environments and at most 100 `env_files` and 100 `tomls` per environment.
 
 > **Why so strict?** A deployment tool that silently skips a misspelled key would deploy something other than what you wrote. Yumdrake refuses the file instead, and keeps using the last good version until you fix it. A mistake in a file never breaks what was already working.
 

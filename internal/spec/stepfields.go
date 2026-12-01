@@ -79,6 +79,11 @@ const (
 	maxEnvEntries          = 64
 	maxEnvValueBytes       = 4096
 	maxListEntries         = 100
+	maxStepsPerJob         = 200
+	maxNeedsPerStep        = 50
+	maxGroupsPerJob        = 100
+	maxServicesPerGroup    = 200
+	maxEnvironmentsPerSvc  = 50
 	maxPatternLength       = 256
 	maxHeaderValueLength   = 256
 	maxVarNameLength       = 32

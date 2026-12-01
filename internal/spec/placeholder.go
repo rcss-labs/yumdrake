@@ -3,7 +3,6 @@ package spec
 import (
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 )
 
@@ -18,7 +17,18 @@ func IsBuiltinPlaceholder(name string) bool { return contains(builtinPlaceholder
 // BuiltinPlaceholders lists the built-in names in documentation order.
 func BuiltinPlaceholders() []string { return append([]string(nil), builtinPlaceholders...) }
 
-var placeholderName = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+// validPlaceholderName is ^[a-z][a-z0-9_]*$, written out because validation
+// checks it for every placeholder of every step in every service and environment.
+func validPlaceholderName(name string) bool {
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if c >= 'a' && c <= 'z' || i > 0 && (c >= '0' && c <= '9' || c == '_') {
+			continue
+		}
+		return false
+	}
+	return name != ""
+}
 
 // TemplatePart is a run of literal text or one placeholder. Name is empty for
 // a literal.
@@ -55,7 +65,7 @@ func ParseTemplate(s string) ([]TemplatePart, error) {
 			switch {
 			case name == "":
 				return nil, errors.New("empty placeholder {}")
-			case !placeholderName.MatchString(name):
+			case !validPlaceholderName(name):
 				return nil, fmt.Errorf("invalid placeholder name {%s}: use lower-case letters, digits and underscores, starting with a letter", name)
 			}
 			flush()

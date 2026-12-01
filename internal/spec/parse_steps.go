@@ -27,7 +27,9 @@ func (p *parser) step(n *yaml.Node) Step {
 	if node := fields["timeout"]; node != nil && step.Use == "run-code" && step.Timeout > maxRunCodeTimeout {
 		p.add(node.Line, "timeout %s is more than 6h on a run-code step: the task's presigned links are signed with the runner's role session, which lasts a few hours at most, and a link cannot live longer than 7 days", step.Timeout)
 	}
-	for _, item := range p.optionalSequence(fields["needs"], "needs") {
+	needItems := p.optionalSequence(fields["needs"], "needs")
+	p.limitEntries(fields["needs"], len(needItems), "needs", maxNeedsPerStep)
+	for _, item := range needItems {
 		step.Needs = append(step.Needs, p.need(item))
 	}
 
@@ -205,7 +207,9 @@ func (p *parser) runCodeStep(n *yaml.Node, fields map[string]*yaml.Node, step *S
 		step.Path = p.workspacePath(node, "path")
 	}
 	if node := fields["keep"]; node != nil {
-		for _, item := range p.sequence(node, "keep") {
+		keepItems := p.sequence(node, "keep")
+		p.limitEntries(node, len(keepItems), "keep", maxListEntries)
+		for _, item := range keepItems {
 			step.Keep = append(step.Keep, p.workspacePath(item, "keep item"))
 		}
 	}

@@ -47,6 +47,7 @@ func validateStepsAgainstInventory(job Job, inv Inventory, add addProblem) {
 		}
 	}
 	accounts := inv.accountIDs()
+	check := newForeignCheck(job, inv, accounts)
 	reported := map[string]bool{}
 	report := func(line int, format string, args ...any) {
 		message := fmt.Sprintf(format, args...)
@@ -96,7 +97,7 @@ func validateStepsAgainstInventory(job Job, inv Inventory, add addProblem) {
 				for _, problem := range expanded.CheckExpanded() {
 					report(step.Line, "step %q, service %q in environment %q: %s", step.Name, name, environment.Name, problem)
 				}
-				validateForeignChange(foreign, job, inv, step, expanded, environment)
+				validateForeignChange(foreign, check, step, expanded, environment)
 				fields := expanded.AccountFields()
 				names := make([]string, 0, len(fields))
 				for field := range fields {
@@ -118,19 +119,15 @@ func validateStepsAgainstInventory(job Job, inv Inventory, add addProblem) {
 // per service, and a service belongs to one group, so only steps of the same
 // group count as writers.
 func validateWorkspaceReads(job Job, add addProblem) {
-	steps := map[string]Step{}
-	for _, step := range job.Steps {
-		if _, dup := steps[step.Name]; !dup {
-			steps[step.Name] = step
-		}
-	}
+	graph := newStepGraph(job.Steps)
 	for _, step := range job.Steps {
 		reads := step.WorkspaceReads()
 		if len(reads) == 0 {
 			continue
 		}
+		needed := graph.neededSameGroup(step)
 		var writes []string
-		for _, target := range neededSameGroup(steps, step) {
+		for _, target := range needed {
 			writes = append(writes, target.WorkspaceWrites()...)
 		}
 		for _, read := range reads {
@@ -145,16 +142,8 @@ func validateWorkspaceReads(job Job, add addProblem) {
 				add(step.Line, "step %q reads %q from the workspace, but no step it needs writes that path (a step writes with s3-action get or run-code keep, and must be listed in needs, directly or through other steps)", step.Name, read)
 				continue
 			}
-			var writers []Step
-			for _, target := range neededSameGroup(steps, step) {
-				for _, written := range target.WorkspaceWrites() {
-					if WorkspaceCovers(written, read) {
-						writers = append(writers, target)
-						break
-					}
-				}
-			}
-			if last := lastWriters(steps, writers); len(last) > 1 {
+			writers := writersOf(needed, read)
+			if last := graph.lastWriters(writers); len(last) > 1 {
 				names := make([]string, len(last))
 				for i, writer := range last {
 					names[i] = fmt.Sprintf("%q", writer.Name)
@@ -166,28 +155,111 @@ func validateWorkspaceReads(job Job, add addProblem) {
 	}
 }
 
-// neededSameGroup lists the steps of step's group that it needs, directly or
-// through other steps (any group on the way), nearest first.
-func neededSameGroup(steps map[string]Step, step Step) []Step {
-	var found []Step
-	seen := map[string]bool{step.Name: true}
-	queue := []string{step.Name}
+// writersOf keeps the steps that write exactly path (or a path that covers it).
+func writersOf(steps []Step, path string) []Step {
+	var writers []Step
+	for _, target := range steps {
+		for _, written := range target.WorkspaceWrites() {
+			if WorkspaceCovers(written, path) {
+				writers = append(writers, target)
+				break
+			}
+		}
+	}
+	return writers
+}
+
+// stepGraph answers "which steps does this step need, directly or through
+// others" once per step. The needs may be cyclic or name unknown steps (the
+// validation that reports those can run after this one), so the search keeps a
+// visited set and never follows an unknown name.
+type stepGraph struct {
+	steps     map[string]Step // by name; with duplicate names the first wins
+	reachable map[string][]string
+	reachSet  map[string]map[string]bool
+}
+
+func newStepGraph(list []Step) *stepGraph {
+	graph := &stepGraph{
+		steps:     make(map[string]Step, len(list)),
+		reachable: map[string][]string{},
+		reachSet:  map[string]map[string]bool{},
+	}
+	for _, step := range list {
+		if _, dup := graph.steps[step.Name]; !dup {
+			graph.steps[step.Name] = step
+		}
+	}
+	return graph
+}
+
+// reach lists the names of the steps named step needs, directly or through
+// others, nearest first (breadth first, in the order of the needs), never the
+// step itself. The answer is computed once per name.
+func (g *stepGraph) reach(name string) []string {
+	if found, done := g.reachable[name]; done {
+		return found
+	}
+	var found []string
+	seen := map[string]bool{name: true}
+	queue := []string{name}
 	for len(queue) > 0 {
-		current := steps[queue[0]]
+		current := g.steps[queue[0]]
 		queue = queue[1:]
 		for _, need := range current.Needs {
-			target, exists := steps[need.Step]
-			if !exists || seen[need.Step] {
+			if _, exists := g.steps[need.Step]; !exists || seen[need.Step] {
 				continue
 			}
 			seen[need.Step] = true
 			queue = append(queue, need.Step)
-			if target.Group == step.Group {
-				found = append(found, target)
-			}
+			found = append(found, need.Step)
+		}
+	}
+	set := make(map[string]bool, len(found))
+	for _, n := range found {
+		set[n] = true
+	}
+	g.reachable[name] = found
+	g.reachSet[name] = set
+	return found
+}
+
+// neededSameGroup lists the steps of step's group that it needs, directly or
+// through other steps (any group on the way), nearest first.
+func (g *stepGraph) neededSameGroup(step Step) []Step {
+	var found []Step
+	for _, name := range g.reach(step.Name) {
+		if target := g.steps[name]; target.Group == step.Group {
+			found = append(found, target)
 		}
 	}
 	return found
+}
+
+// needsSameGroup reports whether other needs the step named name, directly or
+// through others, with that step in other's group.
+func (g *stepGraph) needsSameGroup(other Step, name string) bool {
+	g.reach(other.Name)
+	return g.reachSet[other.Name][name] && g.steps[name].Group == other.Group
+}
+
+// lastWriters keeps the candidates no other candidate needs: the writes that
+// are not followed by another. More than one means two writers nothing orders.
+func (g *stepGraph) lastWriters(candidates []Step) []Step {
+	var last []Step
+	for _, candidate := range candidates {
+		earlier := false
+		for _, other := range candidates {
+			if other.Name != candidate.Name && g.needsSameGroup(other, candidate.Name) {
+				earlier = true
+				break
+			}
+		}
+		if !earlier {
+			last = append(last, candidate)
+		}
+	}
+	return last
 }
 
 // WorkspaceProducer finds the step that wrote the workspace path read by the
@@ -197,35 +269,12 @@ func neededSameGroup(steps map[string]Step, step Step) []Step {
 // needs is an earlier write. ok is false when no step, or no single last
 // step, can be named.
 func (j Job) WorkspaceProducer(reader, path string) (producer Step, ok bool) {
-	candidates, steps := j.workspaceWriters(reader, path)
-	last := lastWriters(steps, candidates)
+	candidates, graph := j.workspaceWriters(reader, path)
+	last := graph.lastWriters(candidates)
 	if len(last) != 1 {
 		return Step{}, false
 	}
 	return last[0], true
-}
-
-// lastWriters keeps the candidates no other candidate needs: the writes that
-// are not followed by another. More than one means two writers nothing orders.
-func lastWriters(steps map[string]Step, candidates []Step) []Step {
-	var last []Step
-	for _, candidate := range candidates {
-		earlier := false
-		for _, other := range candidates {
-			if other.Name == candidate.Name {
-				continue
-			}
-			for _, needed := range neededSameGroup(steps, other) {
-				if needed.Name == candidate.Name {
-					earlier = true
-				}
-			}
-		}
-		if !earlier {
-			last = append(last, candidate)
-		}
-	}
-	return last
 }
 
 // WorkspaceWriters lists the steps of the same group that the named step needs,
@@ -237,25 +286,11 @@ func (j Job) WorkspaceWriters(reader, path string) []Step {
 	return writers
 }
 
-func (j Job) workspaceWriters(reader, path string) ([]Step, map[string]Step) {
-	steps := map[string]Step{}
-	for _, step := range j.Steps {
-		if _, dup := steps[step.Name]; !dup {
-			steps[step.Name] = step
-		}
-	}
-	start, exists := steps[reader]
+func (j Job) workspaceWriters(reader, path string) ([]Step, *stepGraph) {
+	graph := newStepGraph(j.Steps)
+	start, exists := graph.steps[reader]
 	if !exists {
-		return nil, steps
+		return nil, graph
 	}
-	var candidates []Step
-	for _, target := range neededSameGroup(steps, start) {
-		for _, written := range target.WorkspaceWrites() {
-			if WorkspaceCovers(written, path) {
-				candidates = append(candidates, target)
-				break
-			}
-		}
-	}
-	return candidates, steps
+	return writersOf(graph.neededSameGroup(start), path), graph
 }

@@ -116,6 +116,7 @@ func ParseService(file string, data []byte) (service Service, problems Problems)
 	}
 	service.Versions = p.versions(fields["versions"])
 	envs := p.fields(p.require(fields, root, "environments"), "environments")
+	p.limitEntries(fields["environments"], len(envs), "environments", maxEnvironmentsPerSvc)
 	for _, key := range p.orderedKeys(fields["environments"]) {
 		p.name(key, "environment name")
 		service.Environments[key.Value] = p.serviceEnv(envs[key.Value])
@@ -171,7 +172,9 @@ func ParseJob(file string, data []byte) (job Job, problems Problems) {
 		job.SlackChannel = channel
 	}
 
-	for _, item := range p.sequence(p.require(fields, root, "steps"), "steps") {
+	stepItems := p.sequence(p.require(fields, root, "steps"), "steps")
+	p.limitEntries(fields["steps"], len(stepItems), "steps", maxStepsPerJob)
+	for _, item := range stepItems {
 		job.Steps = append(job.Steps, p.step(item))
 	}
 	return job, p.problems.Sorted()
@@ -391,6 +394,14 @@ func (p *parser) sequence(n *yaml.Node, context string) []*yaml.Node {
 	return n.Content
 }
 
+// limitEntries reports a list or mapping with more than max entries, at the
+// line of its node (nil is a field that is not there).
+func (p *parser) limitEntries(n *yaml.Node, count int, context string, max int) {
+	if n != nil && count > max {
+		p.add(n.Line, "%s has %d entries, at most %d are allowed", context, count, max)
+	}
+}
+
 // text reads a scalar as a string; nil or null yields "" (already reported
 // as missing when required).
 func (p *parser) text(n *yaml.Node, context string) string {
@@ -484,7 +495,9 @@ func (p *parser) label(n *yaml.Node) string {
 
 func (p *parser) labels(n *yaml.Node, context string) []string {
 	var labels []string
-	for _, item := range p.sequence(n, context) {
+	items := p.sequence(n, context)
+	p.limitEntries(n, len(items), context, maxListEntries)
+	for _, item := range items {
 		labels = append(labels, p.label(item))
 	}
 	return labels
@@ -718,7 +731,9 @@ func (p *parser) serviceEnv(n *yaml.Node) ServiceEnv {
 			"a full URI such as <account>.dkr.ecr.<region>.amazonaws.com/<repository>")
 	}
 	env.Vars = p.vars(fields["vars"])
-	for _, item := range p.optionalSequence(fields["env_files"], "env_files") {
+	envFiles := p.optionalSequence(fields["env_files"], "env_files")
+	p.limitEntries(fields["env_files"], len(envFiles), "env_files", maxListEntries)
+	for _, item := range envFiles {
 		itemFields := p.fields(item, "env file", envFileFields...)
 		file := EnvFile{Line: item.Line}
 		file.Name = p.configName(p.require(itemFields, item, "name"), "env file name")
@@ -726,7 +741,9 @@ func (p *parser) serviceEnv(n *yaml.Node) ServiceEnv {
 		file.Destination = p.s3Location(p.require(itemFields, item, "destination_env_path"), "destination_env_path")
 		env.EnvFiles = append(env.EnvFiles, file)
 	}
-	for _, item := range p.optionalSequence(fields["tomls"], "tomls") {
+	tomls := p.optionalSequence(fields["tomls"], "tomls")
+	p.limitEntries(fields["tomls"], len(tomls), "tomls", maxListEntries)
+	for _, item := range tomls {
 		itemFields := p.fields(item, "toml", tomlFields...)
 		toml := Toml{Line: item.Line}
 		toml.Name = p.configName(p.require(itemFields, item, "name"), "toml name")
@@ -828,6 +845,7 @@ func (p *parser) groups(n *yaml.Node) []Group {
 		p.add(n.Line, "groups must not be empty")
 	}
 	var groups []Group
+	p.limitEntries(n, len(fields), "groups", maxGroupsPerJob)
 	for _, key := range p.orderedKeys(n) {
 		node := fields[key.Value]
 		if node == nil {
@@ -838,7 +856,9 @@ func (p *parser) groups(n *yaml.Node) []Group {
 		if labelNode := values["label"]; labelNode != nil {
 			group.Label = p.text(labelNode, "group label")
 		}
-		for _, service := range p.sequence(p.require(values, node, "services"), "group services") {
+		serviceItems := p.sequence(p.require(values, node, "services"), "group services")
+		p.limitEntries(values["services"], len(serviceItems), "group services", maxServicesPerGroup)
+		for _, service := range serviceItems {
 			group.Services = append(group.Services, p.name(service, "service name"))
 		}
 		groups = append(groups, group)
