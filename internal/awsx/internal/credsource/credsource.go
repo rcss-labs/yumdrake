@@ -165,7 +165,9 @@ func (s *Source) Config(ctx context.Context, req Request, secret func(context.Co
 	cfg := s.base.Copy()
 	cfg.Region = region
 	cfg.Credentials = provider
-	return cfg, nil
+	// Bound here, where every connected account's configuration is made, so an
+	// S3 client built from it can only reach buckets this account owns.
+	return awsx.BindBucketOwner(cfg, req.AccountID), nil
 }
 
 // ConfigUncached is Config without the cache: it always asks AWS for new
@@ -186,7 +188,7 @@ func (s *Source) ConfigUncached(ctx context.Context, req Request, secret func(co
 	cfg := s.base.Copy()
 	cfg.Region = req.Region
 	cfg.Credentials = aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) { return creds, nil })
-	return cfg, nil
+	return awsx.BindBucketOwner(cfg, req.AccountID), nil
 }
 
 // forget drops the entry of a fetch that failed, so failures do not pile up.

@@ -54,6 +54,10 @@ type world struct {
 	// missingKeyCode is the per-key error code a conditional delete of a key that is not there answers
 	// with; "" means NoSuchKey. (What S3 really says is not documented.)
 	missingKeyCode string
+	// owners maps a bucket to the account that owns it. A request whose expected
+	// bucket owner (the account its client's configuration is bound to) is not
+	// that account is refused with 403, as S3 does. A bucket not listed has no owner check.
+	owners map[string]string
 }
 
 type pendingUpload struct {
@@ -64,7 +68,7 @@ type pendingUpload struct {
 }
 
 func newWorld() *world {
-	return &world{objects: map[string]map[string]object{}, fail: map[string]error{}, uploads: map[string]*pendingUpload{}, conditions: map[string]string{}, deleteETags: map[string]string{}}
+	return &world{objects: map[string]map[string]object{}, fail: map[string]error{}, uploads: map[string]*pendingUpload{}, conditions: map[string]string{}, owners: map[string]string{}, deleteETags: map[string]string{}}
 }
 
 func etagOf(data []byte) string {
@@ -158,11 +162,34 @@ var errDropped = errors.New("connection reset by peer: secret detail of the drop
 type acct struct {
 	w       *world
 	account string
+	// bound is the expected bucket owner the client's configuration carries.
+	bound string
+}
+
+// ownerRefusal answers 403 when target ("<bucket>/..." or "<bucket> ...") is in a
+// bucket owned by an account other than the one this client is bound to.
+func (a acct) ownerRefusal(target string) error {
+	bucket := target
+	if i := strings.IndexAny(target, "/ "); i >= 0 {
+		bucket = target[:i]
+	}
+	if owner, ok := a.w.owners[bucket]; ok && owner != a.bound {
+		return &apiError{code: "Forbidden", status: 403}
+	}
+	return nil
+}
+
+// record logs the call, then answers as S3 would for it.
+func (a acct) record(op, target string) error {
+	if err := a.w.record(a.account, op, target); err != nil {
+		return err
+	}
+	return a.ownerRefusal(target)
 }
 
 func (a acct) GetObject(_ context.Context, in *s3.GetObjectInput, _ ...func(*s3.Options)) (*s3.GetObjectOutput, error) {
 	target := aws.ToString(in.Bucket) + "/" + aws.ToString(in.Key)
-	if err := a.w.record(a.account, "GetObject", target); err != nil {
+	if err := a.record("GetObject", target); err != nil {
 		return nil, err
 	}
 	o, ok := a.w.get(a.account, target)
@@ -189,7 +216,7 @@ func strPtr(s string) *string {
 
 func (a acct) PutObject(ctx context.Context, in *s3.PutObjectInput, _ ...func(*s3.Options)) (*s3.PutObjectOutput, error) {
 	target := aws.ToString(in.Bucket) + "/" + aws.ToString(in.Key)
-	if err := a.w.record(a.account, "PutObject", target); err != nil {
+	if err := a.record("PutObject", target); err != nil {
 		return nil, err
 	}
 	data, err := io.ReadAll(in.Body)
@@ -229,7 +256,7 @@ func (w *world) condition(account, target, ifMatch, ifNoneMatch string) error {
 
 func (a acct) HeadObject(_ context.Context, in *s3.HeadObjectInput, _ ...func(*s3.Options)) (*s3.HeadObjectOutput, error) {
 	target := aws.ToString(in.Bucket) + "/" + aws.ToString(in.Key)
-	if err := a.w.record(a.account, "HeadObject", target); err != nil {
+	if err := a.record("HeadObject", target); err != nil {
 		return nil, err
 	}
 	o, ok := a.w.get(a.account, target)
@@ -245,7 +272,7 @@ func (a acct) HeadObject(_ context.Context, in *s3.HeadObjectInput, _ ...func(*s
 
 func (a acct) ListObjectsV2(_ context.Context, in *s3.ListObjectsV2Input, _ ...func(*s3.Options)) (*s3.ListObjectsV2Output, error) {
 	bucket, prefix := aws.ToString(in.Bucket), aws.ToString(in.Prefix)
-	if err := a.w.record(a.account, "ListObjectsV2", bucket+"/"+prefix); err != nil {
+	if err := a.record("ListObjectsV2", bucket+"/"+prefix); err != nil {
 		return nil, err
 	}
 	out := &s3.ListObjectsV2Output{}
@@ -266,7 +293,7 @@ func (a acct) DeleteObjects(_ context.Context, in *s3.DeleteObjectsInput, _ ...f
 		names = append(names, aws.ToString(id.Key))
 		etags[aws.ToString(id.Key)] = aws.ToString(id.ETag)
 	}
-	if err := a.w.record(a.account, "DeleteObjects", bucket+" "+strings.Join(names, ",")); err != nil {
+	if err := a.record("DeleteObjects", bucket+" "+strings.Join(names, ",")); err != nil {
 		return nil, err
 	}
 	a.w.mu.Lock()
@@ -305,7 +332,7 @@ func (a acct) DeleteObjects(_ context.Context, in *s3.DeleteObjectsInput, _ ...f
 
 func (a acct) CreateMultipartUpload(_ context.Context, in *s3.CreateMultipartUploadInput, _ ...func(*s3.Options)) (*s3.CreateMultipartUploadOutput, error) {
 	target := aws.ToString(in.Bucket) + "/" + aws.ToString(in.Key)
-	if err := a.w.record(a.account, "CreateMultipartUpload", target); err != nil {
+	if err := a.record("CreateMultipartUpload", target); err != nil {
 		return nil, err
 	}
 	a.w.mu.Lock()

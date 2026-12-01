@@ -14,7 +14,7 @@ func TestGetOfAPrefixWhoseSecondObjectIsCutShortDoesNotSucceedOrStoreAFolder(t *
 	f := newFixture(t, plan)
 	f.world.put(srcAccount, "builds/1.2.3/a", []byte("first object"))
 	f.world.put(srcAccount, "builds/1.2.3/b", []byte("second object"))
-	listed, _ := resolve.ListPrefix(context.Background(), acct{f.world, srcAccount}, "builds", "1.2.3/")
+	listed, _ := resolve.ListPrefix(context.Background(), acct{f.world, srcAccount, ""}, "builds", "1.2.3/")
 	f.plan.Source = resolve.PinPrefix(listed)
 	f.world.cut["builds/1.2.3/b"] = 3
 	out := f.run()

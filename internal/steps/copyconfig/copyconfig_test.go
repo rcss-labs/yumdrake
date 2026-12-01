@@ -23,6 +23,7 @@ import (
 	smithyhttp "github.com/aws/smithy-go/transport/http"
 
 	"github.com/rcss-labs/yumdrake/internal/artifacts"
+	"github.com/rcss-labs/yumdrake/internal/awsx"
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/runner/runnertest"
@@ -56,14 +57,30 @@ type fakeS3 struct {
 	getErr func(key string) error
 	// blockPut makes PutObject wait until its context ends, like a stalled connection.
 	blockPut bool
+	// bound is the expected bucket owner of the client's configuration; owners
+	// maps a bucket to the account that owns it, and a request for a bucket
+	// owned by another account is refused with 403 like S3 does.
+	bound  string
+	owners map[string]string
 }
 
-func newFakeS3() *fakeS3 { return &fakeS3{objects: map[string][]byte{}} }
+// refusedByOwner is S3's 403 for a bucket owned by an account other than the bound one.
+func (f *fakeS3) refusedByOwner(bucket string) error {
+	if owner, ok := f.owners[bucket]; ok && owner != f.bound {
+		return refusal(403, "Forbidden", "403 Forbidden")
+	}
+	return nil
+}
+
+func newFakeS3() *fakeS3 { return &fakeS3{objects: map[string][]byte{}, owners: map[string]string{}} }
 
 func (f *fakeS3) GetObject(_ context.Context, in *s3.GetObjectInput, _ ...func(*s3.Options)) (*s3.GetObjectOutput, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	key := aws.ToString(in.Bucket) + "/" + aws.ToString(in.Key)
+	if err := f.refusedByOwner(aws.ToString(in.Bucket)); err != nil {
+		return nil, err
+	}
 	if f.getErr != nil {
 		if err := f.getErr(key); err != nil {
 			return nil, err
@@ -85,6 +102,9 @@ func (f *fakeS3) PutObject(ctx context.Context, in *s3.PutObjectInput, _ ...func
 	defer f.mu.Unlock()
 	key := aws.ToString(in.Bucket) + "/" + aws.ToString(in.Key)
 	f.puts = append(f.puts, key)
+	if err := f.refusedByOwner(aws.ToString(in.Bucket)); err != nil {
+		return nil, err
+	}
 	n := len(f.puts)
 	if f.putErr != nil {
 		if err := f.putErr(n, key); err != nil {
@@ -192,9 +212,10 @@ func (f *fixture) run() queue.Outcome {
 			if region != "eu-west-1" || session != "yumdrake-runner-run-42" {
 				f.t.Errorf("AWS called with region %q session %q", region, session)
 			}
-			return aws.Config{}, nil
+			// The provider binds the configuration to the account.
+			return awsx.BindBucketOwner(aws.Config{}, account), nil
 		},
-		S3:        func(aws.Config) copyconfig.S3API { return f.s3 },
+		S3:        func(cfg aws.Config) copyconfig.S3API { f.s3.bound = awsx.BucketOwnerOf(cfg); return f.s3 },
 		Artifacts: f.art,
 	})
 	return x.Execute(context.Background(), f.env, f.task)
@@ -239,6 +260,27 @@ func uri(f *fixture, names ...string) []string {
 		out = append(out, "s3://"+f.dest(n))
 	}
 	return out
+}
+
+// The config bucket must be owned by the environment's account: the requests
+// carry that account as the expected owner, so a bucket of another account is
+// refused and nothing is written.
+func TestACopyIntoABucketOfAnotherAccountWritesNothing(t *testing.T) {
+	f := newFixture(t, file{"web.env", "web.env", "A=1\n"})
+	f.s3.owners["dest-bucket"] = "999988887777"
+	out := f.run()
+	if out.State != "failed" {
+		t.Fatalf("outcome = %q %q: %s\n%s", out.State, out.FailureShort, out.FailureDetail, logText(f.env))
+	}
+	if len(f.s3.objects) != 0 {
+		t.Errorf("the other account's bucket was written: %v", f.s3.objects)
+	}
+
+	f2 := newFixture(t, file{"web.env", "web.env", "A=1\n"})
+	f2.s3.owners["dest-bucket"] = f2.account
+	if out := f2.run(); out.State != "succeeded" {
+		t.Fatalf("a bucket of the environment's account: %q %q\n%s", out.State, out.FailureShort, logText(f2.env))
+	}
 }
 
 func TestCopiesEveryItemAndVerifies(t *testing.T) {

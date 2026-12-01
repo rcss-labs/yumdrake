@@ -11,6 +11,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 
+	"github.com/rcss-labs/yumdrake/internal/awsx"
 	"github.com/rcss-labs/yumdrake/internal/engine"
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/queue"
@@ -73,9 +74,9 @@ func (f *fixture) restore(r restoreOf) queue.Outcome {
 	d := Deps{
 		AWS: func(_ context.Context, account, region, session string) (aws.Config, error) {
 			f.asked = append(f.asked, account)
-			return aws.Config{AppID: account, Region: region}, nil
+			return awsx.BindBucketOwner(aws.Config{AppID: account, Region: region}, account), nil
 		},
-		S3:           func(cfg aws.Config) workspace.S3 { return acct{f.world, cfg.AppID} },
+		S3:           func(cfg aws.Config) workspace.S3 { return acct{f.world, cfg.AppID, awsx.BucketOwnerOf(cfg)} },
 		BucketRegion: func(context.Context, string) string { return "eu-west-1" },
 		Artifacts:    f.store,
 		TempDir:      f.tmp,

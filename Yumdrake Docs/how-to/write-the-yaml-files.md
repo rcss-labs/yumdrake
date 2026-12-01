@@ -644,6 +644,8 @@ What happens for each service:
 2. It writes each file to its destination. A file that already has the right content is left alone.
 3. It reads each file back and checks that what was written is what was planned.
 
+The destination buckets must be owned by the account of the environment: a bucket of another account is refused, even if its policy allows the role, and nothing is written.
+
 Use it when the services in the group have `env_files` or `tomls`. A service with no config files simply has nothing to copy, so a `copy-config` step over a mixed group is harmless.
 
 `copy-config` does not restart anything. The running containers keep the config they started with; the new config is read by the containers that the next `ecs-deploy` step starts.
@@ -1237,6 +1239,8 @@ Everything so far happens in the account of the environment the run is in. Some 
 Write an account as 12 digits in quotes, or as a placeholder that gives them, such as `"{account}"`. Leave it out, and it is the account of the environment. Each account must be listed in `accounts.yaml`: Yumdrake says `from_account "333333333333" is not an account in accounts.yaml` when it is not.
 
 **Reading is always allowed.** A job may read from any connected account: `versions.account`, `source_account` and `from_account` need nothing more.
+
+**A bucket must belong to the account that is named for it.** Every S3 request carries that account (the field above, or the environment's account when you leave it out) as the expected bucket owner. A bucket owned by another account is refused with a 403, even if its bucket policy lets the role in, and the plan says `bucket X is not owned by account N, or cannot be reached with that account's role`. This holds for `s3-action`, `s3-publish`, `copy-config`, `versions` and `tomls` alike. To work in a bucket of another account, name that account.
 
 **Changing another account has a rule.** A step that writes to, deletes in or invalidates an account other than the one of the run's environment *changes* that account. For that:
 
