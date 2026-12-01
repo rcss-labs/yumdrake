@@ -65,7 +65,7 @@ func TestResetPasswordCommand(t *testing.T) {
 	t.Cleanup(client.Close)
 	prefix := env["YUMDRAKE_VALKEY_KEY_PREFIX"]
 	handler := api.New(api.Deps{
-		Pool: pool, Sessions: session.NewManager(client, time.Now, session.WithKeyPrefix(prefix)), Valkey: client,
+		Pool: pool, Sessions: session.NewManager(client, time.Now, session.TestRecordKey(), session.WithKeyPrefix(prefix)), Valkey: client,
 		KeyPrefix: prefix, PublicURL: publicURL,
 		Runs: runengine.New(runengine.Deps{DB: pool}), Logs: logs.NewReader(pool, nil),
 	})
