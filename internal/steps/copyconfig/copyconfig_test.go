@@ -166,6 +166,41 @@ type fixture struct {
 	task    queue.Claimed
 	awsErr  error
 	account string
+	// regions maps a bucket to the region it lives in; a client of another
+	// region gets S3's PermanentRedirect. Unlisted buckets are in eu-west-1.
+	regions map[string]string
+}
+
+// regionalS3 answers like S3 for a client signed for the wrong region.
+type regionalS3 struct {
+	*fakeS3
+	region  string
+	regions map[string]string
+}
+
+func (r regionalS3) wrongRegion(bucket *string) error {
+	want := r.regions[aws.ToString(bucket)]
+	if want == "" {
+		want = "eu-west-1"
+	}
+	if want != r.region {
+		return refusal(301, "PermanentRedirect", "use the bucket's own region")
+	}
+	return nil
+}
+
+func (r regionalS3) GetObject(ctx context.Context, in *s3.GetObjectInput, opts ...func(*s3.Options)) (*s3.GetObjectOutput, error) {
+	if err := r.wrongRegion(in.Bucket); err != nil {
+		return nil, err
+	}
+	return r.fakeS3.GetObject(ctx, in, opts...)
+}
+
+func (r regionalS3) PutObject(ctx context.Context, in *s3.PutObjectInput, opts ...func(*s3.Options)) (*s3.PutObjectOutput, error) {
+	if err := r.wrongRegion(in.Bucket); err != nil {
+		return nil, err
+	}
+	return r.fakeS3.PutObject(ctx, in, opts...)
 }
 
 func newFixture(t *testing.T, files ...file) *fixture {
@@ -209,13 +244,22 @@ func (f *fixture) run() queue.Outcome {
 			if f.awsErr != nil {
 				return aws.Config{}, f.awsErr
 			}
-			if region != "eu-west-1" || session != "yumdrake-runner-run-42" {
-				f.t.Errorf("AWS called with region %q session %q", region, session)
+			if session != "yumdrake-runner-run-42" {
+				f.t.Errorf("AWS called with session %q", session)
 			}
 			// The provider binds the configuration to the account.
-			return awsx.BindBucketOwner(aws.Config{}, account), nil
+			return awsx.BindBucketOwner(aws.Config{Region: region}, account), nil
 		},
-		S3:        func(cfg aws.Config) copyconfig.S3API { f.s3.bound = awsx.BucketOwnerOf(cfg); return f.s3 },
+		S3: func(cfg aws.Config) copyconfig.S3API {
+			f.s3.bound = awsx.BucketOwnerOf(cfg)
+			return regionalS3{fakeS3: f.s3, region: cfg.Region, regions: f.regions}
+		},
+		BucketRegion: func(_ context.Context, bucket string) string {
+			if region := f.regions[bucket]; region != "" {
+				return region
+			}
+			return "eu-west-1"
+		},
 		Artifacts: f.art,
 	})
 	return x.Execute(context.Background(), f.env, f.task)
@@ -826,4 +870,17 @@ func TestDoneOpButDestinationChangedIsWrittenAgain(t *testing.T) {
 	if keys := f.env.DoKeys(); len(keys) != 2 || keys[1] != "put-config:"+f.items[0].Destination+":retry-2" {
 		t.Errorf("Do keys = %v", keys)
 	}
+}
+
+// The service runs in eu-west-1 but its config buckets are elsewhere: each file
+// is read and written in its own bucket's region.
+func TestWritesEachFileInItsBucketsRegion(t *testing.T) {
+	f := newFixture(t, file{"web.env", "web.env", "A=1\n"}, file{"web.toml", "web.toml", "x = 1\n"})
+	f.items[1].Destination = "s3://toml-bucket/web.toml"
+	f.regions = map[string]string{"dest-bucket": "eu-central-1", "toml-bucket": "us-east-2"}
+	out := f.run()
+	if out.State != "succeeded" {
+		t.Fatalf("outcome = %q %q: %s\n%s", out.State, out.FailureShort, out.FailureDetail, logText(f.env))
+	}
+	want(t, "written", result(t, out).Written, "s3://dest-bucket/web.env", "s3://toml-bucket/web.toml")
 }

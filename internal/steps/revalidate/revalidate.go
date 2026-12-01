@@ -396,8 +396,10 @@ func (r *revalidation) destination(ctx context.Context, s manifest.Service, item
 		r.unchecked(s.Name, "the destination of "+item.Name+" in the manifest is not usable")
 		return
 	}
-	if region == "" && s.ECSService == "" {
-		region = r.x.d.BucketRegion(ctx, ref.Bucket)
+	// The destination bucket is read in its own region, which may differ from
+	// the service's; the service's region is only the fallback.
+	if bucketRegion := r.x.d.BucketRegion(ctx, ref.Bucket); bucketRegion != "" {
+		region = bucketRegion
 	}
 	if region == "" {
 		if s.ECSService == "" {

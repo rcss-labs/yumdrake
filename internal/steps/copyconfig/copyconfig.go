@@ -67,6 +67,10 @@ type Deps struct {
 	S3        func(cfg aws.Config) S3API
 	Artifacts ArtifactReader
 	Options   awsx.Options
+	// BucketRegion learns the region a bucket lives in ("" when it cannot be
+	// found). nil means awsx.BucketRegion. Config buckets often sit in another
+	// region than the service, so each file is written in its bucket's region.
+	BucketRegion func(ctx context.Context, bucket string) string
 }
 
 // Result is the leg's result in every outcome: each config item of the
@@ -94,6 +98,10 @@ func New(d Deps) runner.Executor {
 			return s3.NewFromConfig(cfg, func(o *s3.Options) { o.UsePathStyle = options.UsePathStyleS3() })
 		}
 	}
+	if d.BucketRegion == nil {
+		options := d.Options
+		d.BucketRegion = func(ctx context.Context, bucket string) string { return awsx.BucketRegion(ctx, options, bucket) }
+	}
 	return &executor{d: d}
 }
 
@@ -105,8 +113,8 @@ type leg struct {
 	task    queue.Claimed
 	service manifest.Service
 	items   []manifest.ConfigItem
-	region  string
-	client  S3API
+	region  string           // where the service runs: the fallback when a bucket's region cannot be found
+	clients map[string]S3API // region -> client, made on first use
 	ops     []store.Op
 
 	res   Result
@@ -115,7 +123,7 @@ type leg struct {
 
 // Execute copies the service's config files. See the package comment.
 func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claimed) queue.Outcome {
-	r := &leg{x: x, ctx: ctx, env: env, task: task, names: map[string]string{}}
+	r := &leg{x: x, ctx: ctx, env: env, task: task, names: map[string]string{}, clients: map[string]S3API{}}
 
 	var m manifest.Manifest
 	found := json.Unmarshal(task.Run.Manifest, &m) == nil
@@ -180,17 +188,13 @@ func (r *leg) item(i int, item manifest.ConfigItem, reconcile bool) *queue.Outco
 		env.Log("warn", fmt.Sprintf("%s: not restored: %s", item.Name, item.NotRestored))
 		return nil
 	}
-	if r.client == nil {
-		cfg, err := r.x.d.AWS(ctx, r.task.Run.AWSAccount, r.region, fmt.Sprintf("yumdrake-runner-run-%d", r.task.Run.ID))
-		if err != nil {
-			env.Log("error", fmt.Sprintf("Could not get credentials for account %s.", r.task.Run.AWSAccount))
-			state := "failed"
-			if r.hasIntendedOp() {
-				state = "unknown" // an earlier write is still unresolved: nothing says it did not happen
-			}
-			return r.stopped(i, state, "could not get credentials for account "+r.task.Run.AWSAccount, resolve.ErrorDetail("sign-in", err))
+	if _, err := r.s3For(item.Destination); err != nil {
+		env.Log("error", fmt.Sprintf("Could not get credentials for account %s.", r.task.Run.AWSAccount))
+		state := "failed"
+		if r.hasIntendedOp() {
+			state = "unknown" // an earlier write is still unresolved: nothing says it did not happen
 		}
-		r.client = r.x.d.S3(cfg)
+		return r.stopped(i, state, "could not get credentials for account "+r.task.Run.AWSAccount, resolve.ErrorDetail("sign-in", err))
 	}
 
 	current, missing, err := r.read(item.Destination)
@@ -321,7 +325,11 @@ func (r *leg) put(item manifest.ConfigItem, data []byte, key string) attempt {
 		// so it is wrapped as maybe applied and the leg ends unknown.
 		callCtx, cancel := context.WithTimeout(r.ctx, resolve.CallTimeout)
 		defer cancel()
-		_, err := r.client.PutObject(callCtx, &s3.PutObjectInput{
+		client, err := r.s3For(item.Destination)
+		if err != nil {
+			return nil, err
+		}
+		_, err = client.PutObject(callCtx, &s3.PutObjectInput{
 			Bucket: aws.String(ref.Bucket), Key: aws.String(ref.Key), Body: bytes.NewReader(data),
 		})
 		if err != nil {
@@ -359,6 +367,30 @@ func isRefusal(err error) bool {
 	return status >= 400 && status < 500 && status != http.StatusRequestTimeout
 }
 
+// s3For returns the client for the bucket of an s3:// URI, in the bucket's own
+// region (the service's region when the bucket's cannot be found), made once
+// per region.
+func (r *leg) s3For(uri string) (S3API, error) {
+	ref, err := awsx.ParseS3(uri)
+	if err != nil {
+		return nil, err
+	}
+	region := r.x.d.BucketRegion(r.ctx, ref.Bucket)
+	if region == "" {
+		region = r.region
+	}
+	if client, ok := r.clients[region]; ok {
+		return client, nil
+	}
+	cfg, err := r.x.d.AWS(r.ctx, r.task.Run.AWSAccount, region, fmt.Sprintf("yumdrake-runner-run-%d", r.task.Run.ID))
+	if err != nil {
+		return nil, err
+	}
+	client := r.x.d.S3(cfg)
+	r.clients[region] = client
+	return client, nil
+}
+
 // --- reading ----------------------------------------------------------------
 
 // read returns what the destination holds; missing is true when it holds
@@ -368,10 +400,14 @@ func (r *leg) read(destination string) (data []byte, missing bool, err error) {
 	if err != nil {
 		return nil, false, err
 	}
+	client, err := r.s3For(destination)
+	if err != nil {
+		return nil, false, err
+	}
 	// The deadline covers the body read too, so it is released after ReadAll.
 	callCtx, cancel := context.WithTimeout(r.ctx, resolve.CallTimeout)
 	defer cancel()
-	out, err := r.client.GetObject(callCtx, &s3.GetObjectInput{Bucket: aws.String(ref.Bucket), Key: aws.String(ref.Key)})
+	out, err := client.GetObject(callCtx, &s3.GetObjectInput{Bucket: aws.String(ref.Bucket), Key: aws.String(ref.Key)})
 	if err != nil {
 		if isMissing(err) {
 			return nil, true, nil
@@ -501,9 +537,6 @@ func (r *leg) stop(i int, state, short, detail string) queue.Outcome {
 // settle reads the destination of an item whose write is still intended and
 // files it under Written or NotWritten. It writes nothing.
 func (r *leg) settle(item manifest.ConfigItem) error {
-	if r.client == nil {
-		return errors.New("no S3 client")
-	}
 	current, missing, err := r.read(item.Destination)
 	if err != nil {
 		return err

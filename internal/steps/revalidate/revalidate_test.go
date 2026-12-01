@@ -212,7 +212,8 @@ type harness struct {
 	artifactsOverride resolve.ArtifactStore // used instead of artifacts when set
 	env               *testEnv
 	manifest          manifest.Manifest
-	raw               []byte // overrides the encoded manifest when set
+	raw               []byte            // overrides the encoded manifest when set
+	bucketRegions     map[string]string // bucket -> region; unlisted buckets are in eu-west-1
 }
 
 // putOnlyArtifacts is a store that can write but cannot read stored copies.
@@ -277,7 +278,16 @@ func (h *harness) run(t *testing.T) queue.Outcome {
 			sessions = append(sessions, session)
 			return aws.Config{Region: region}, nil
 		},
-		Clients:   func(aws.Config) resolve.Clients { return resolve.Clients{ECS: h.aws, ECR: h.aws, S3: h.aws} },
+		Clients: func(cfg aws.Config) resolve.Clients {
+			return resolve.Clients{ECS: h.aws, ECR: h.aws, S3: regionalS3{S3API: h.aws, region: cfg.Region, regions: h.bucketRegions}}
+		},
+		// Buckets are in the service's region unless a test says otherwise; never a real lookup.
+		BucketRegion: func(_ context.Context, bucket string) string {
+			if region := h.bucketRegions[bucket]; region != "" {
+				return region
+			}
+			return "eu-west-1"
+		},
 		Artifacts: h.artifacts,
 		RetryBase: time.Nanosecond,
 	}
@@ -626,3 +636,32 @@ func contains(list []string, want string) bool {
 
 // *artifacts.S3Store must satisfy the reader the executor looks for.
 var _ revalidate.ArtifactReader = (*artifacts.S3Store)(nil)
+
+// regionalS3 answers like S3 for a client signed for the wrong region.
+type regionalS3 struct {
+	resolve.S3API
+	region  string
+	regions map[string]string
+}
+
+func (r regionalS3) GetObject(ctx context.Context, in *s3.GetObjectInput, opts ...func(*s3.Options)) (*s3.GetObjectOutput, error) {
+	want := r.regions[aws.ToString(in.Bucket)]
+	if want == "" {
+		want = "eu-west-1"
+	}
+	if want != r.region {
+		return nil, &smithy.GenericAPIError{Code: "PermanentRedirect", Message: "use the bucket's own region"}
+	}
+	return r.S3API.GetObject(ctx, in, opts...)
+}
+
+// The destination bucket may be in another region than the service; it is
+// read in its own region.
+func TestDestinationInAnotherRegionThanTheServiceIsRead(t *testing.T) {
+	h := newHarness()
+	h.bucketRegions = map[string]string{"config-dest": "eu-central-1"}
+	out := h.run(t)
+	if out.State != "succeeded" {
+		t.Fatalf("outcome = %q %q: %s\nlog:\n%s", out.State, out.FailureShort, out.FailureDetail, h.env.text())
+	}
+}
