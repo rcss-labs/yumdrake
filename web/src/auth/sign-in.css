@@ -20,12 +20,9 @@
 
 .sign-in-brand {
   display: flex;
-  align-items: center;
-  gap: 10px;
+  justify-content: center;
+  margin: 0;
   padding-bottom: 8px;
-  font-size: 16px;
-  line-height: 24px;
-  font-weight: 600;
 }
 
 .sign-in-sub {
