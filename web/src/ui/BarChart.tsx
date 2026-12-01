@@ -20,8 +20,8 @@ export interface BarChartProps {
   days: BarChartDay[]
   /** In stacking order, bottom first. */
   series: BarChartSeries[]
-  /** Height of the plot in pixels. */
-  height: number
+  /** Height of the plot in pixels; without it the plot fills the height its container leaves. */
+  height?: number
   /** Names the chart and its table. */
   caption: string
 }
@@ -81,7 +81,7 @@ export function BarChart({ days, series, height, caption }: BarChartProps) {
   const labelled = visibleLabelIndexes(days.length, axisWidth > 0 ? (axisWidth - 8) / days.length : 0)
 
   return (
-    <div role="group" aria-label={caption} className="ui-chart">
+    <div role="group" aria-label={caption} className={height === undefined ? 'ui-chart ui-chart-fill' : 'ui-chart'}>
       <p className="ui-chart-readout num" data-readout>
         {focused ? readoutFor(focused) : periodReadout}
       </p>
@@ -93,9 +93,9 @@ export function BarChart({ days, series, height, caption }: BarChartProps) {
           </li>
         ))}
       </ul>
-      <div className="ui-chart-plot" style={{ height }}>
+      <div className={height === undefined ? 'ui-chart-plot ui-chart-plot-fill' : 'ui-chart-plot'} style={height === undefined ? undefined : { height }}>
         {ticksFor(max).map((tick) => (
-          <div key={tick} className="ui-chart-grid" style={{ bottom: max === 0 ? 0 : (tick / max) * height }} aria-hidden="true">
+          <div key={tick} className="ui-chart-grid" style={{ bottom: max === 0 ? 0 : `${(tick / max) * 100}%` }} aria-hidden="true">
             <span data-tick>{tick}</span>
           </div>
         ))}
@@ -120,7 +120,7 @@ export function BarChart({ days, series, height, caption }: BarChartProps) {
                   .map((entry) => {
                     const value = valueOf(day, entry.key)
                     return value > 0 ? (
-                      <span key={entry.key} data-series={entry.key} style={{ height: (value / max) * height, background: entry.color }} />
+                      <span key={entry.key} data-series={entry.key} style={{ height: `${(value / max) * 100}%`, background: entry.color }} />
                     ) : null
                   })}
               </button>
