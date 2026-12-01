@@ -1073,3 +1073,38 @@ func TestLegResultReadsOnlyASucceededLegOfTheStepAndService(t *testing.T) {
 		t.Error("the result of another step's leg was returned")
 	}
 }
+
+// A pinned read must never be satisfied by another run's leg of the same step and service.
+func TestLegResultNeverReturnsAnotherRunsLeg(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	e := newEnv(t)
+	first, err := store.GetRun(ctx, e.pool, e.runID)
+	if err != nil {
+		t.Fatalf("GetRun: %v", err)
+	}
+	other := first
+	other.ID = 0
+	created, err := store.InsertRun(ctx, e.pool, other, []store.RunStep{{Name: "deploy", Use: "ecs-deploy", Position: 0, Needs: []byte(`[]`)}}, nil)
+	if err != nil {
+		t.Fatalf("InsertRun: %v", err)
+	}
+	steps, err := store.StepsOfRun(ctx, e.pool, created.ID)
+	if err != nil || len(steps) != 1 {
+		t.Fatalf("StepsOfRun: %v", err)
+	}
+	now := e.clock.Now()
+	leg, err := store.InsertLeg(ctx, e.pool, store.Leg{RunID: created.ID, StepID: &steps[0].ID, Kind: "step", Service: "web", Version: "1.0", State: "succeeded", QueuedAt: &now})
+	if err != nil {
+		t.Fatalf("InsertLeg: %v", err)
+	}
+	if _, err := e.pool.Exec(ctx, `UPDATE legs SET result = '{"kept_outputs":[{"path":"dist"}]}'::jsonb WHERE id = $1`, leg.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, found, err := e.q.LegResult(ctx, created.ID, "deploy", "web"); err != nil || !found {
+		t.Fatalf("the run's own leg: %s, %v, %v", got, found, err)
+	}
+	if got, found, err := e.q.LegResult(ctx, e.runID, "deploy", "web"); err != nil || found {
+		t.Errorf("run %d got the result of run %d's leg: %s", e.runID, created.ID, got)
+	}
+}
