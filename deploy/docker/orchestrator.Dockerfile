@@ -1,5 +1,5 @@
 # Web stage: builds the React application from the lockfile.
-FROM node:26.13.1-alpine3.24 AS web
+FROM node:26.14.0-alpine3.24 AS web
 WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci

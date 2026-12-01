@@ -901,7 +901,7 @@ steps:
   - name: build
     use: run-code
     group: site
-    image: curlimages/curl:8.11.1
+    image: curlimages/curl:8.23.0
     path: build
     keep: [build/public]
     env:
@@ -1454,7 +1454,7 @@ steps:
   - name: build
     use: run-code
     group: site
-    image: curlimages/curl:8.11.1
+    image: curlimages/curl:8.23.0
     keep: [public]
     timeout: 20m
     needs:
