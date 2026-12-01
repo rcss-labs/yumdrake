@@ -25,7 +25,12 @@ func loadBoth(t *testing.T, env map[string]string) (Orchestrator, Runner) {
 
 func TestValkeyAuthDefaults(t *testing.T) {
 	t.Parallel()
-	orch, run := loadBoth(t, requiredEnv())
+	// Only dev may go without a password.
+	env := requiredEnv()
+	delete(env, "YUMDRAKE_VALKEY_PASSWORD")
+	env["YUMDRAKE_ENV"] = "dev"
+	env["YUMDRAKE_PUBLIC_URL"] = "http://localhost:8080"
+	orch, run := loadBoth(t, env)
 	for name, c := range map[string]Common{"orchestrator": orch.Common, "runner": run.Common} {
 		if c.ValkeyPassword.Reveal() != "" {
 			t.Errorf("%s: ValkeyPassword is set by default", name)

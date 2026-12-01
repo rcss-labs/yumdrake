@@ -321,6 +321,7 @@ func TestRunnerRefusesTheOwnerConnectionOutsideDev(t *testing.T) {
 	ownerURL, _, _ := testroles.New(t)
 	env := runnerEnv(t, ownerURL, freeAddr(t), "10s")
 	env["YUMDRAKE_ENV"] = "prod"
+	env["YUMDRAKE_VALKEY_PASSWORD"] = "test-valkey-password" // required outside dev; the test Valkey accepts any
 	env["YUMDRAKE_LOCAL_SHARED_SECRET_KEY"] = prodSharedKey
 	env["YUMDRAKE_LOCAL_RUNNER_SECRET_KEY"] = prodRunnerKey
 
@@ -341,6 +342,7 @@ func TestRunnerStartsAsItsOwnRoleOutsideDev(t *testing.T) {
 	addr := freeAddr(t)
 	env := runnerEnv(t, runnerURL, addr, "10s")
 	env["YUMDRAKE_ENV"] = "prod"
+	env["YUMDRAKE_VALKEY_PASSWORD"] = "test-valkey-password" // required outside dev; the test Valkey accepts any
 	env["YUMDRAKE_LOCAL_SHARED_SECRET_KEY"] = prodSharedKey
 	env["YUMDRAKE_LOCAL_RUNNER_SECRET_KEY"] = prodRunnerKey
 

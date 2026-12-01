@@ -49,6 +49,8 @@ func requiredEnv() map[string]string {
 	return map[string]string{
 		"YUMDRAKE_DATABASE_URL": validDatabaseURL,
 		"YUMDRAKE_VALKEY_ADDR":  validValkeyAddr,
+		// Required outside dev; TestValkeyAuthDefaults and the dev tests drop it.
+		"YUMDRAKE_VALKEY_PASSWORD": "valkey-test-password", //nolint:gosec // test value
 
 		"YUMDRAKE_LOCAL_SECRET_KEY":        validSecretKey,
 		"YUMDRAKE_LOCAL_SHARED_SECRET_KEY": validSharedKey,
@@ -190,6 +192,7 @@ func TestLoadOrchestratorOverrides(t *testing.T) {
 	env := map[string]string{
 		"YUMDRAKE_DATABASE_URL":     "postgresql://user@db.example:5433/other?sslmode=require",
 		"YUMDRAKE_VALKEY_ADDR":      "cache.example:6380",
+		"YUMDRAKE_VALKEY_PASSWORD":  "valkey-test-password", //nolint:gosec // test value
 		"YUMDRAKE_LOCAL_SECRET_KEY": validSecretKey,
 
 		"YUMDRAKE_LOCAL_SHARED_SECRET_KEY": validSharedKey,

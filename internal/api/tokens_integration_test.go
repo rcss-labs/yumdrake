@@ -437,10 +437,8 @@ func TestDeviceCodeYieldsTokenOnce(t *testing.T) {
 	for range readers {
 		go func() {
 			state, err := readDeviceState(context.Background(), h.valkey, key)
-			var record struct {
-				State string `json:"state"`
-			}
-			results <- err == nil && json.Unmarshal([]byte(state), &record) == nil && record.State == "confirmed"
+			record, ok := (&server{Deps: h.deps}).parseDeviceRecord(key, state)
+			results <- err == nil && ok && record.State == deviceConfirmed
 		}()
 	}
 	sawConfirmed := 0

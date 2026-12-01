@@ -327,6 +327,10 @@ func (l *loader) loadCommon(service string) Common {
 		l.fail("YUMDRAKE_ENV", `must be "dev" or "prod"`)
 	}
 
+	if c.Env != "dev" && c.ValkeyPassword.Reveal() == "" {
+		l.fail("YUMDRAKE_VALKEY_PASSWORD", "is required outside dev: Valkey holds sessions and sign-in state, so it must not accept unauthenticated clients")
+	}
+
 	c.LogLevel = l.logLevel("YUMDRAKE_LOG_LEVEL", "info")
 	c.ShutdownTimeout = l.duration("YUMDRAKE_SHUTDOWN_TIMEOUT", "20s")
 	c.StartupTimeout = l.duration("YUMDRAKE_STARTUP_TIMEOUT", "60s")

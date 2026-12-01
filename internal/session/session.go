@@ -62,6 +62,8 @@ type Manager struct {
 	client valkey.Client
 	now    func() time.Time
 	prefix string // in front of every key; empty in production
+	// recordKey authenticates the stored records (see record.go).
+	recordKey []byte
 
 	// afterListingUserSessions is a test seam called between reading a user's
 	// session ids and deleting them, to interleave a concurrent Create.
@@ -79,6 +81,9 @@ func NewManager(c valkey.Client, now func() time.Time, opts ...Option) *Manager 
 	m := &Manager{client: c, now: now}
 	for _, opt := range opts {
 		opt(m)
+	}
+	if len(m.recordKey) == 0 {
+		m.recordKey = processRecordKey()
 	}
 	return m
 }
@@ -131,8 +136,9 @@ func (m *Manager) Create(ctx context.Context, userID int64) (Session, error) {
 	}
 	b := m.client.B()
 	setKey := m.userSessionsKey(userID)
+	key := m.sessionKey(s.ID)
 	results := m.client.DoMulti(ctx,
-		b.Set().Key(m.sessionKey(s.ID)).Value(string(doc)).Px(IdleTimeout).Build(),
+		b.Set().Key(key).Value(m.SealRecord(key, doc)).Px(IdleTimeout).Build(),
 		b.Sadd().Key(setKey).Member(hashID(s.ID)).Build(),
 		// No session outlives MaxAge, so the set may expire that long after its latest addition.
 		b.Pexpire().Key(setKey).Milliseconds(MaxAge.Milliseconds()).Build(),
@@ -151,15 +157,22 @@ func (m *Manager) load(ctx context.Context, id string) (stored, time.Time, error
 	if !validID(id) {
 		return stored{}, time.Time{}, ErrNoSession
 	}
-	doc, err := m.client.Do(ctx, m.client.B().Get().Key(m.sessionKey(id)).Build()).ToString()
+	key := m.sessionKey(id)
+	value, err := m.client.Do(ctx, m.client.B().Get().Key(key).Build()).ToString()
 	if valkey.IsValkeyNil(err) {
 		return stored{}, time.Time{}, ErrNoSession
 	}
 	if err != nil {
 		return stored{}, time.Time{}, unavailable(err)
 	}
+	// A record that was not written by us for this key (no MAC, a wrong one,
+	// or one copied from another key) is no session.
+	doc, ok := m.OpenRecord(key, value)
+	if !ok {
+		return stored{}, time.Time{}, ErrNoSession
+	}
 	var st stored
-	if err := json.Unmarshal([]byte(doc), &st); err != nil {
+	if err := json.Unmarshal(doc, &st); err != nil {
 		// A corrupt record cannot authenticate anyone.
 		return stored{}, time.Time{}, ErrNoSession
 	}
@@ -200,7 +213,7 @@ func (m *Manager) Get(ctx context.Context, id string) (Session, error) {
 		return Session{}, ErrNoSession
 	}
 	// XX: do not resurrect a session deleted since the read above.
-	setErr := m.client.Do(ctx, m.client.B().Set().Key(key).Value(string(updated)).Xx().Px(ttl).Build()).Error()
+	setErr := m.client.Do(ctx, m.client.B().Set().Key(key).Value(m.SealRecord(key, updated)).Xx().Px(ttl).Build()).Error()
 	if valkey.IsValkeyNil(setErr) {
 		return Session{}, ErrNoSession
 	}
@@ -221,15 +234,16 @@ func (m *Manager) Delete(ctx context.Context, id string) error {
 		return nil
 	}
 	key := m.sessionKey(id)
-	doc, err := m.client.Do(ctx, m.client.B().Get().Key(key).Build()).ToString()
+	value, err := m.client.Do(ctx, m.client.B().Get().Key(key).Build()).ToString()
 	if err != nil && !valkey.IsValkeyNil(err) {
 		return unavailable(err)
 	}
 	b := m.client.B()
 	cmds := valkey.Commands{b.Del().Key(key).Build()}
 	if err == nil {
+		// A record that fails its MAC is still deleted; only its owner is unknown.
 		var st stored
-		if json.Unmarshal([]byte(doc), &st) == nil {
+		if doc, ok := m.OpenRecord(key, value); ok && json.Unmarshal(doc, &st) == nil {
 			cmds = append(cmds, b.Srem().Key(m.userSessionsKey(st.UserID)).Member(hashID(id)).Build())
 		}
 	}

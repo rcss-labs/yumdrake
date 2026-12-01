@@ -395,18 +395,28 @@ type deviceRecord struct {
 	StartedAt     int64  `json:"started_at"`
 }
 
-// parseDeviceRecord reads a stored value; ok is false for anything that is not
-// a pending or confirmed record.
-func parseDeviceRecord(raw string) (rec deviceRecord, ok bool) {
-	if err := json.Unmarshal([]byte(raw), &rec); err != nil {
+// parseDeviceRecord reads the value stored under key; ok is false for anything
+// that is not a pending or confirmed record this service wrote for that key:
+// a missing or wrong MAC (a hand-written record, or one copied from another
+// device's key) is the same as no record.
+func (s *server) parseDeviceRecord(key, raw string) (rec deviceRecord, ok bool) {
+	doc, ok := s.Sessions.OpenRecord(key, raw)
+	if !ok {
+		return deviceRecord{}, false
+	}
+	if err := json.Unmarshal(doc, &rec); err != nil {
 		return deviceRecord{}, false
 	}
 	return rec, rec.State == devicePending || rec.State == deviceConfirmed
 }
 
-func (rec deviceRecord) encode() (string, error) {
+// encode returns the value to store under key: the record with its MAC.
+func (s *server) encodeDeviceRecord(key string, rec deviceRecord) (string, error) {
 	raw, err := json.Marshal(rec)
-	return string(raw), err
+	if err != nil {
+		return "", err
+	}
+	return s.Sessions.SealRecord(key, raw), nil
 }
 
 // cleanUserAgent drops control characters and keeps at most
@@ -438,14 +448,15 @@ func (s *server) newPendingDeviceRecord(r *http.Request) deviceRecord {
 // readPendingDevice returns the record of a sign-in that is still pending;
 // found is false when it is unknown, expired, not pending, or in the old shape.
 func (s *server) readPendingDevice(ctx context.Context, hash string) (rec deviceRecord, found bool, err error) {
-	raw, err := s.Valkey.Do(ctx, s.Valkey.B().Get().Key(s.deviceKey(hash)).Build()).ToString()
+	key := s.deviceKey(hash)
+	raw, err := s.Valkey.Do(ctx, s.Valkey.B().Get().Key(key).Build()).ToString()
 	if isNil(err) {
 		return rec, false, nil
 	}
 	if err != nil {
 		return rec, false, err
 	}
-	rec, ok := parseDeviceRecord(raw)
+	rec, ok := s.parseDeviceRecord(key, raw)
 	return rec, ok && rec.State == devicePending, nil
 }
 
@@ -555,7 +566,7 @@ func (s *server) startDeviceLogin(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), valkeyTimeout)
 	defer cancel()
 	b := s.Valkey.B()
-	pending, err := s.newPendingDeviceRecord(r).encode()
+	pending, err := s.encodeDeviceRecord(s.deviceKey(hash), s.newPendingDeviceRecord(r))
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -639,7 +650,7 @@ func (s *server) confirmDeviceLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	confirmed := meta
 	confirmed.State, confirmed.UserID = deviceConfirmed, principal.UserID
-	value, err := confirmed.encode()
+	value, err := s.encodeDeviceRecord(s.deviceKey(hash), confirmed)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -748,11 +759,15 @@ func (s *server) allowConfirmAttempt(w http.ResponseWriter, r *http.Request) boo
 // pollScript returns the device state and, when it is confirmed, deletes it in
 // the same step: of any number of simultaneous polls exactly one sees
 // the confirmed record. (GET then DEL would let two of them both see it.) A
-// value that is not JSON is returned as it is and left to expire.
+// value that is not a sealed JSON record is returned as it is and left to
+// expire. The script only looks at the state to decide on deleting; the MAC is
+// checked by the caller (session.Manager.OpenRecord), and a forged "confirmed"
+// record being deleted here costs nothing.
 var pollScript = valkey.NewLuaScript(`
 local v = redis.call('GET', KEYS[1])
 if not v then return false end
-local ok, d = pcall(cjson.decode, v)
+local body = string.match(v, '^[^.]*%.[^.]*%.(.*)$') or v
+local ok, d = pcall(cjson.decode, body)
 if ok and type(d) == 'table' and d.state == 'confirmed' then redis.call('DEL', KEYS[1]) end
 return v`)
 
@@ -811,9 +826,10 @@ func (s *server) pollDeviceLogin(w http.ResponseWriter, r *http.Request) {
 		s.valkeyFailed(w, "read device sign-in", err)
 		return
 	}
-	record, ok := parseDeviceRecord(state)
+	record, ok := s.parseDeviceRecord(s.deviceKey(hash), state)
 	if !ok {
-		// The old shape, from before the upgrade: unknown.
+		// The old shape, or one with no valid MAC (not written by this
+		// service for this key): unknown.
 		writeError(w, http.StatusBadRequest, "expired_token", "the device code is unknown or has expired")
 		return
 	}

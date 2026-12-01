@@ -692,6 +692,8 @@ func setProdSecrets(t *testing.T, env map[string]string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Required outside dev. The test Valkey has no password, which accepts any.
+	env["YUMDRAKE_VALKEY_PASSWORD"] = "test-valkey-password"
 	env["YUMDRAKE_LOCAL_SECRET_KEY"] = prodSecretKey
 	env["YUMDRAKE_LOCAL_SHARED_SECRET_KEY"] = prodSharedKey
 	env["YUMDRAKE_LOCAL_DEPLOY_PUBLIC_KEY"] = base64.StdEncoding.EncodeToString(public)

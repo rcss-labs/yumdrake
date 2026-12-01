@@ -503,11 +503,14 @@ func (s *server) dropConfirmedDeviceSignIns(r *http.Request, userID int64) {
 }
 
 // dropConfirmedByScript deletes the key only while it holds a confirmed device
-// record of the given user id; any other value is left alone.
+// record of the given user id; any other value is left alone. The record is
+// "v1.<mac>.<json>" (see session.SealRecord); only the JSON is read here, and
+// deleting on a forged record is harmless.
 var dropConfirmedByScript = valkey.NewLuaScript(`
 local v = redis.call('GET', KEYS[1])
 if not v then return 0 end
-local ok, d = pcall(cjson.decode, v)
+local body = string.match(v, '^[^.]*%.[^.]*%.(.*)$') or v
+local ok, d = pcall(cjson.decode, body)
 if ok and type(d) == 'table' and d.state == 'confirmed' and d.user_id == tonumber(ARGV[1]) then
   return redis.call('DEL', KEYS[1])
 end
