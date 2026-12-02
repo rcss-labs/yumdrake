@@ -259,7 +259,7 @@ environments:
 | `region:` | The AWS region the machines are in. Required. The account is the environment's own. |
 | `tags:` | 1 to 10 tags. A machine is selected only when it has all of them. Keys and values are not empty, a key is at most 128 characters, a value at most 256, and a key does not start with `aws:`. |
 
-Two services in one environment cannot select the same machines: Yumdrake refuses the inventory, naming both services. Terminated instances are ignored. The machines are found again every time a job is planned, so a new instance with the right tags is picked up without a change to the file.
+Two services in one environment cannot have the same selector (the same region and the same tags): Yumdrake refuses the inventory, naming both services. Selectors that differ but overlap, such as `Role: web` and `Role: web, Env: dev`, are allowed, and a machine that matches both can be acted on by two jobs; the run locks are per selector, so those runs do not wait for each other. Terminated instances are ignored. The machines are found again every time a job is planned, so a new instance with the right tags is picked up without a change to the file.
 
 ### Block: vars
 
@@ -883,7 +883,7 @@ When the step runs, the instances that match must be the same ones the plan list
 
 **A reboot is never repeated.** If Yumdrake does not get an answer to the reboot call, it cannot know whether the instance was rebooted. Repeating it could reboot a machine twice, so the leg ends as unknown and you decide, as for any unknown outcome (see [Handle a failed or unknown run](handle-a-failed-or-unknown-run.md)). Stop and start can be repeated safely and are.
 
-**Access.** The deployment role needs the EC2 permissions. In the Terraform example set `enable_ec2_actions = true` in the target account. See [Connect an AWS account](connect-an-aws-account.md).
+**Access.** The deployment role needs the EC2 permissions. In the Terraform example set `enable_ec2_actions = true` in the target account. Starting an instance whose EBS volumes use a customer-managed KMS key also needs `kms:CreateGrant` on that key; without it the instance returns to `stopped` and the step times out. See [Connect an AWS account](connect-an-aws-account.md).
 
 ### Action: asg-action
 

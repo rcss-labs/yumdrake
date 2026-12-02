@@ -259,13 +259,24 @@ data "aws_iam_policy_document" "deployment" {
     }
   }
 
+  # ec2-action refuses an instance that belongs to an Auto Scaling group, and
+  # finds out with this call, so it is allowed with either variable.
+  dynamic "statement" {
+    for_each = var.enable_ec2_actions || var.enable_asg_actions ? [1] : []
+    content {
+      sid       = "FindWhichAutoScalingGroupAnInstanceBelongsTo"
+      actions   = ["autoscaling:DescribeAutoScalingInstances"]
+      resources = ["*"]
+    }
+  }
+
   # asg-action. The Describe calls take no resource; the four that change a group
   # are limited to groups of this account.
   dynamic "statement" {
     for_each = var.enable_asg_actions ? [1] : []
     content {
       sid       = "ReadAutoScalingGroupsInstancesAndRefreshes"
-      actions   = ["autoscaling:DescribeAutoScalingInstances", "autoscaling:DescribeAutoScalingGroups", "autoscaling:DescribeInstanceRefreshes"]
+      actions   = ["autoscaling:DescribeAutoScalingGroups", "autoscaling:DescribeInstanceRefreshes"]
       resources = ["*"]
     }
   }

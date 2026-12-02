@@ -121,7 +121,7 @@ variable "cloudfront_distribution_arns" {
 }
 
 variable "enable_ec2_actions" {
-  description = "Let the deployment role find, start, stop and reboot EC2 instances of this account, for ec2-action steps. The describe calls cannot be limited to a resource; the three that change an instance are limited to instances of this account. Leave false when no job uses ec2-action here."
+  description = "Let the deployment role find, start, stop and reboot EC2 instances of this account, for ec2-action steps (it also lets the role ask which Auto Scaling group an instance belongs to, which the plan check needs). The describe calls cannot be limited to a resource; the three that change an instance are limited to instances of this account. Leave false when no job uses ec2-action here."
   type        = bool
   default     = false
 }
