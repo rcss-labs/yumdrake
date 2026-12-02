@@ -1,6 +1,6 @@
 # Set up Slack notifications
 
-Yumdrake posts a short message to a Slack channel when a run asks for approval, is approved or rejected, starts, and finishes. The channel is set per job.
+Yumdrake posts a short message to a Slack channel when a run asks for approval, is approved or rejected, starts, and finishes. The channels are set per job.
 
 You need the `manage_connections` permission to store the Slack token, and a way to change the job file (a pull request) to choose the channel.
 
@@ -8,7 +8,7 @@ You need the `manage_connections` permission to store the Slack token, and a way
 
 In Slack, create an app, give its bot the permission to post messages (the `chat:write` scope, used through Slack's `chat.postMessage` method), install it in your workspace and copy the **bot token** (it starts with `xoxb-`).
 
-Invite the bot to every channel it should post in. A bot that is not a member of the channel cannot post there.
+Invite the bot to every channel it should post in, including the approval channel if the job has one. A bot that is not a member of the channel cannot post there.
 
 ## 2. Store the token
 
@@ -20,27 +20,32 @@ If Slack rejects the stored token at any time, the page marks it invalid and not
 
 ## 3. Choose the channel in the job
 
-Add `notify` to the job file:
+Add `notify` to the job file. To send the approval messages to another channel, add `slack` under `approval` too:
 
 ```yaml
+approval:
+  when:
+    labels: [prod]
+  slack: "#prod-approvals"
+
 notify:
   slack: "#deployments"
 ```
 
-The value must start with `#`. See the [YAML reference](../yaml-reference.md#job-files). Jobs without `notify` send nothing.
+Both values must start with `#` and be in quotes. `approval.slack` can also be `none`, which sends no approval messages. Without `approval.slack`, the approval messages go to `notify.slack`. Started and finished messages always go to `notify.slack`. A job with neither field sends nothing. See the [YAML reference](../yaml-reference.md#job-files).
 
 ## What is sent
 
 Each event is one card in the channel. Its edge is coloured by outcome (amber waiting for approval, blue started, green approved or succeeded, red rejected, failed or partly succeeded, grey cancelled or expired). The card has a title with a link to the run, the facts as labelled fields (who, the environment, each group's version and service count, how long it took), a button to the run, and a line with the run number, the environment and the AWS account. Notification previews on phones and desktops show a one-line summary.
 
-| When | Message |
-| --- | --- |
-| A run waits for approval | Who wants to run what, where, with which versions, and a link to the run. |
-| An approver approves | "Approved by ...". |
-| An approver rejects | "Rejected by ...". |
-| The approval window expires | "The approval request ... expired." |
-| A run starts running | "Started: ... by ...". |
-| A run ends as succeeded, partially succeeded, failed or cancelled, or goes to needs reconciliation | The outcome, how many services were updated, up to ten failures with a short reason, and a link. |
+| When | Channel | Message |
+| --- | --- | --- |
+| A run waits for approval | `approval.slack`, else `notify.slack` | Who wants to run what, where, with which versions, and a link to the run. |
+| An approver approves | `approval.slack`, else `notify.slack` | "Approved by ...". |
+| An approver rejects | `approval.slack`, else `notify.slack` | "Rejected by ...". |
+| The approval window expires | `approval.slack`, else `notify.slack` | "The approval request ... expired." |
+| A run starts running | `notify.slack` | "Started: ... by ...". |
+| A run ends as succeeded, partially succeeded, failed or cancelled, or goes to needs reconciliation | `notify.slack` | The outcome, how many services were updated, up to ten failures with a short reason, and a link. |
 
 Every sign-in with a local account (the break-glass admin, for example) also sends "Break-glass sign-in: <email> signed in with a local account at <time>" to the channel of every job that can run in a `prod` environment.
 

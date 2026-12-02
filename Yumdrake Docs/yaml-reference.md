@@ -214,6 +214,7 @@ approval:
   when:
     labels: [prod]
   expires: 24h
+  slack: "#prod-approvals"
 
 notify:
   slack: "#deployments"
@@ -252,6 +253,7 @@ steps:
 | `approval` | mapping | No | When present, `when` is required. |
 | `approval.when.labels` | list | Yes, with `approval` | Labels, each also listed in `environment.labels`. A run in an environment with one of these labels needs approval. |
 | `approval.expires` | duration | No | How long an approver has. Default `24h`. |
+| `approval.slack` | string | No | A channel starting with `#`: the approval messages (asked, approved, rejected, expired) go there. `none`: they are sent nowhere. Left out: they go to `notify.slack` when that is set. Started and finished messages always go to `notify.slack`. |
 | `notify.slack` | string | No | A channel name starting with `#`. See [Set up Slack notifications](how-to/set-up-slack-notifications.md). |
 | `steps` | list | Yes | At least one step. |
 | `steps[].name` | string | Yes | A name, unique in the job. |
@@ -350,6 +352,7 @@ Two steps of one run may not write the same S3 location, and a folder may not be
 | Message | Cause |
 | --- | --- |
 | `aws_account 111111111111 must be written as a quoted string` | Write `"111111111111"`. |
+| `approval.slack "..." must be a channel starting with # or none` | Write the channel in quotes, such as `"#prod-approvals"`, or `none`. An unquoted `#name` is a YAML comment. |
 | `service name "x" must equal the file name "y"` | Rename the file or the `name`. |
 | `ecs_service ... is in account ... but environment ... is account ...` | The ARN belongs to another account than the environment. |
 | `source_env_path "..." is invalid: expected <owner>/<repo>/<path>` | The path needs the owner, the repository and a file path. |

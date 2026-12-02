@@ -22,9 +22,31 @@ approval:
 
 Create a group, for example "Production approvers", and give it the `approve` action, limited to label `prod` (and, if you like, to a folder). Add the people. See [Manage users, groups and permissions](manage-users-groups-and-permissions.md).
 
+## Tell approvers in Slack
+
+If Slack is set up, the approval messages (asked, approved, rejected, expired) go to one channel. Which one depends on `approval.slack`:
+
+- A channel, such as `"#prod-approvals"`: the approval messages go there.
+- `none`: the approval messages are sent nowhere.
+- Left out: they go to `notify.slack`, when the job has it.
+
+Started and finished messages always go to `notify.slack`.
+
+```yaml
+approval:
+  when:
+    labels: [prod]
+  slack: "#prod-approvals"
+
+notify:
+  slack: "#deployments"
+```
+
+Write the channel in quotes. An unquoted `#prod-approvals` is a YAML comment, and the file is refused. See [Set up Slack notifications](set-up-slack-notifications.md).
+
 ## What happens
 
-1. A person plans a run in a `prod` environment and starts it. The run goes to `waiting_approval` and holds no locks. If Slack is set up, the channel is told.
+1. A person plans a run in a `prod` environment and starts it. The run goes to `waiting_approval` and holds no locks. If Slack is set up, the approval channel is told (see below).
 2. An approver opens **Approvals**, or the run, reads the plan and selects **Approve** or **Reject**, with an optional comment. From a terminal: `yumdrake approvals list`, then `yumdrake approvals approve RUN`.
 3. On approval the run is queued and goes on as any run. On rejection it ends `rejected`.
 4. If nobody decides in time, the run ends `expired`.
