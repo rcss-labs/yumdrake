@@ -80,6 +80,51 @@ export function useAddGrants() {
   })
 }
 
+export interface EditGrantsInput {
+  creates: { value: string; body: CreateGrantRequest }[]
+  deletes: { value: string; id: number }[]
+}
+
+export interface EditGrantsResult {
+  created: string[]
+  createFailed: GrantFailure[]
+  deleted: string[]
+  deleteFailed: GrantFailure[]
+}
+
+/**
+ * Applies an edit of a grant row: every create runs first, then the deletes, so a person never loses access in
+ * between. If any create fails nothing is deleted. Never rejects; the grants list and permissions are refreshed
+ * once, at the end.
+ */
+export function useEditGrants() {
+  const queryClient = useQueryClient()
+  return useMutation<EditGrantsResult, never, EditGrantsInput>({
+    mutationFn: async ({ creates, deletes }) => {
+      const result: EditGrantsResult = { created: [], createFailed: [], deleted: [], deleteFailed: [] }
+      for (const { value, body } of creates) {
+        try {
+          await api<AdminGrant>('POST', '/api/v1/admin/grants', body)
+          result.created.push(value)
+        } catch (error) {
+          result.createFailed.push({ value, error: error as ApiError })
+        }
+      }
+      if (result.createFailed.length > 0) return result
+      for (const { value, id } of deletes) {
+        try {
+          await api<void>('DELETE', `/api/v1/admin/grants/${id}`)
+          result.deleted.push(value)
+        } catch (error) {
+          result.deleteFailed.push({ value, error: error as ApiError })
+        }
+      }
+      return result
+    },
+    onSettled: () => Promise.all([queryClient.invalidateQueries({ queryKey: grantsKey }), refreshMe(queryClient)]),
+  })
+}
+
 export function useRemoveGrant() {
   const queryClient = useQueryClient()
   return useMutation<void, ApiError, number>({

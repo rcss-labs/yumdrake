@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import { errorMessage } from '../../api/client'
 import { ApiError } from '../../api/error'
 import type { Action, AdminGrant, AdminGroup, CreateGrantRequest, Folder, IdpMapping } from '../../api/types'
@@ -6,6 +6,7 @@ import { folderText } from '../jobs/folderPaths'
 import { Button, Card, Checkbox, DataTable, EmptyState, ErrorState, Field, Loading, Note, Select, TextInput } from '../../ui'
 import {
   useAddGrants,
+  useEditGrants,
   useCreateGroup,
   useFolderChoices,
   useGrants,
@@ -131,6 +132,8 @@ export function GroupsSection() {
   const mappings = useMappings()
   const folders = useFolderChoices()
   const inventory = useInventoryChoices()
+  // One row is edited at a time, across all groups.
+  const [editing, setEditing] = useState<{ groupId: number; key: string } | null>(null)
 
   if (groups.isPending || grants.isPending || mappings.isPending) {
     return <Loading />
@@ -169,6 +172,8 @@ export function GroupsSection() {
           folders={folderList}
           environmentNames={environments.map((environment) => environment.name)}
           labels={labels}
+          editingKey={editing?.groupId === group.id ? editing.key : null}
+          onEdit={(key) => setEditing(key === null ? null : { groupId: group.id, key })}
         />
       ))}
       <MappingsCard mappings={mappings.data.mappings} groups={groups.data.groups} />
@@ -205,15 +210,18 @@ interface GroupCardProps {
   folders: Folder[]
   environmentNames: string[]
   labels: string[]
+  editingKey: string | null
+  onEdit: (key: string | null) => void
 }
 
-function GroupCard({ group, grants, folders, environmentNames, labels }: GroupCardProps) {
+function GroupCard({ group, grants, folders, environmentNames, labels, editingKey, onEdit }: GroupCardProps) {
   const setAdmin = useSetGroupAdmin()
   const removeGrant = useRemoveGrant()
   const [confirming, setConfirming] = useState<number | null>(null)
   const headingId = `group-${group.id}-name`
   const rows = groupGrants(grants)
   const grantsById = new Map(grants.map((grant) => [grant.id, grant]))
+  const editingRow = editingKey === null ? undefined : rows.find((row) => row.key === editingKey)
 
   const adminError = setAdmin.error
     ? setAdmin.error.status === 409
@@ -282,10 +290,13 @@ function GroupCard({ group, grants, folders, environmentNames, labels }: GroupCa
           },
           {
             key: 'remove',
-            header: <span className="ui-visually-hidden">Remove</span>,
+            header: <span className="ui-visually-hidden">Actions</span>,
             className: 'groups-actions',
             render: (row) => (
               <span className="groups-remove-list">
+                <Button size="sm" onClick={() => onEdit(row.key)}>
+                  {`Edit grant ${ACTION_WORDS[row.action]}, ${scopeText(row, grantsById)}`}
+                </Button>
                 {row.items.map((item) =>
                   confirming === item.id ? (
                     <span className="groups-confirm" key={item.id}>
@@ -318,16 +329,31 @@ function GroupCard({ group, grants, folders, environmentNames, labels }: GroupCa
       />
       {removeGrant.error && <Note tone="error">{describeError(removeGrant.error)}</Note>}
 
-      <AddGrantForm group={group} folders={folders} environmentNames={environmentNames} labels={labels} />
+      {editingRow ? (
+        <GrantForm
+          key={editingRow.key}
+          group={group}
+          folders={folders}
+          environmentNames={environmentNames}
+          labels={labels}
+          editing={editingRow}
+          onClose={() => onEdit(null)}
+        />
+      ) : (
+        <GrantForm group={group} folders={folders} environmentNames={environmentNames} labels={labels} />
+      )}
     </section>
   )
 }
 
-interface AddGrantFormProps {
+interface GrantFormProps {
   group: AdminGroup
   folders: Folder[]
   environmentNames: string[]
   labels: string[]
+  /** The row being edited; without it the form adds grants. */
+  editing?: GrantRow
+  onClose?: () => void
 }
 
 type ScopeKind = 'any' | 'labels' | 'environments'
@@ -336,15 +362,33 @@ function describeFailures(failures: GrantFailure[]): string {
   return failures.map(({ value, error }) => `${value || 'Grant'}: ${describeError(error)}`).join(' ')
 }
 
-function AddGrantForm({ group, folders, environmentNames, labels }: AddGrantFormProps) {
+const itemKey = (kind: string, value: string) => `${kind}:${value}`
+
+function rowScope(row: GrantRow): ScopeKind {
+  if (row.items.every((item) => item.kind === 'label')) return 'labels'
+  if (row.items.every((item) => item.kind === 'environment')) return 'environments'
+  return 'any'
+}
+
+const rowValues = (row: GrantRow | undefined, kind: GrantItem['kind']) =>
+  row ? row.items.filter((item) => item.kind === kind).map((item) => item.value) : []
+
+function GrantForm({ group, folders, environmentNames, labels: knownLabels, editing, onClose }: GrantFormProps) {
   const add = useAddGrants()
-  const [action, setAction] = useState<Action>('run')
-  const [scope, setScope] = useState<ScopeKind>('any')
-  const [pickedLabels, setPickedLabels] = useState<string[]>([])
+  const edit = useEditGrants()
+  const [action, setAction] = useState<Action>(editing?.action ?? 'run')
+  const [scope, setScope] = useState<ScopeKind>(editing ? rowScope(editing) : 'any')
+  const [pickedLabels, setPickedLabels] = useState<string[]>(rowValues(editing, 'label'))
   const [otherLabel, setOtherLabel] = useState('')
-  const [pickedEnvironments, setPickedEnvironments] = useState<string[]>([])
-  const [folderId, setFolderId] = useState('')
+  const [pickedEnvironments, setPickedEnvironments] = useState<string[]>(rowValues(editing, 'environment'))
+  const [folderId, setFolderId] = useState(editing?.folderId ? String(editing.folderId) : '')
   const [failures, setFailures] = useState<GrantFailure[]>([])
+  const [leftovers, setLeftovers] = useState<GrantFailure[]>([])
+  // Grants this edit already created, so a retry after a partial failure does not create them twice.
+  const created = useRef(new Set<string>())
+  // A value of the edited row stays offered even if no environment uses it any more.
+  const labels = [...new Set([...knownLabels, ...rowValues(editing, 'label')])].sort()
+  const environments = [...new Set([...environmentNames, ...rowValues(editing, 'environment')])]
   const scoped = !isGlobal(action)
   const otherLabelError = scoped && scope === 'labels' ? labelError(otherLabel) : undefined
 
@@ -368,6 +412,10 @@ function AddGrantForm({ group, folders, environmentNames, labels }: AddGrantForm
             value,
             body: scope === 'labels' ? { ...base, label: value } : { ...base, environment: value },
           }))
+    if (editing) {
+      saveEdit(editing, base, items)
+      return
+    }
     add.mutate(items, {
       onSuccess: ({ succeeded, failed }) => {
         setFailures(failed)
@@ -379,8 +427,48 @@ function AddGrantForm({ group, folders, environmentNames, labels }: AddGrantForm
     })
   }
 
+  const saveEdit = (
+    row: GrantRow,
+    base: CreateGrantRequest,
+    items: { value: string; body: CreateGrantRequest }[],
+  ) => {
+    const sameBase = base.action === row.action && (base.folder_id ?? 0) === row.folderId
+    const kindOf = (body: CreateGrantRequest) => (body.label ? 'label' : body.environment ? 'environment' : 'other')
+    const wanted = new Set(items.map(({ value, body }) => itemKey(kindOf(body), value)))
+    const existing = new Set(row.items.map((item) => itemKey(item.kind, item.value)))
+    const creates = items.filter(({ value, body }) => {
+      const key = itemKey(kindOf(body), value)
+      if (sameBase && existing.has(key)) return false
+      return !created.current.has(`${base.action}|${base.folder_id ?? 0}|${key}`)
+    })
+    const deletes = row.items
+      .filter((item) => !sameBase || !wanted.has(itemKey(item.kind, item.value)))
+      .map((item) => ({ value: item.value, id: item.id }))
+    if (creates.length === 0 && deletes.length === 0) {
+      onClose?.()
+      return
+    }
+    edit.mutate(
+      { creates, deletes },
+      {
+        onSuccess: ({ created: made, createFailed, deleteFailed }) => {
+          for (const { value, body } of creates) {
+            if (made.includes(value)) created.current.add(`${base.action}|${base.folder_id ?? 0}|${itemKey(kindOf(body), value)}`)
+          }
+          setFailures(createFailed)
+          setLeftovers(deleteFailed)
+          if (createFailed.length === 0 && deleteFailed.length === 0) onClose?.()
+        },
+      },
+    )
+  }
+
   return (
-    <form className="groups-grant-form" onSubmit={submit} aria-label={`Add grant to ${group.name}`}>
+    <form
+      className="groups-grant-form"
+      onSubmit={submit}
+      aria-label={editing ? `Edit grant of ${group.name}` : `Add grant to ${group.name}`}
+    >
       <Field label="Action">
         <Select value={action} onChange={(event) => setAction(event.target.value as Action)}>
           {GRANTABLE_ACTIONS.map((value) => (
@@ -430,7 +518,7 @@ function AddGrantForm({ group, folders, environmentNames, labels }: AddGrantForm
           )}
           {scope === 'environments' && (
             <fieldset className="groups-choices" aria-label="Environments">
-              {environmentNames.map((value) => (
+              {environments.map((value) => (
                 <Checkbox
                   key={value}
                   label={value}
@@ -455,14 +543,25 @@ function AddGrantForm({ group, folders, environmentNames, labels }: AddGrantForm
           )}
         </>
       )}
-      <Button type="submit" variant="primary" loading={add.isPending} disabled={!canSubmit}>
-        Add grant
+      <Button type="submit" variant="primary" loading={add.isPending || edit.isPending} disabled={!canSubmit}>
+        {editing ? 'Save changes' : 'Add grant'}
       </Button>
+      {editing && (
+        <Button type="button" onClick={onClose}>
+          Cancel
+        </Button>
+      )}
       {!scoped && <p className="groups-hint">This action applies everywhere and has no scope.</p>}
       {failures.length > 0 && (
         <Note tone="error">
-          {failures.length === 1 ? 'This grant was not added' : 'These grants were not added'} and stays selected.{' '}
-          {describeFailures(failures)}
+          {failures.length === 1 ? 'This grant was not added' : 'These grants were not added'}
+          {editing ? ', so no old grant was removed.' : ' and stays selected.'} {describeFailures(failures)}
+        </Note>
+      )}
+      {leftovers.length > 0 && (
+        <Note tone="error">
+          The new grants were added, but {leftovers.length === 1 ? 'this old grant is' : 'these old grants are'} still
+          there. {describeFailures(leftovers)}
         </Note>
       )}
     </form>
