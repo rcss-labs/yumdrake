@@ -1,3 +1,4 @@
+import { keepPreviousData } from '@tanstack/react-query'
 // The GET queries of the run screens, with fixed keys so a mutation can invalidate exactly what it changed.
 // Mutations (start, cancel, approve, ...) are written by the screen that owns the button.
 import type { QueryKey } from '@tanstack/react-query'
@@ -35,6 +36,8 @@ export function runsPath(filter: RunsFilter = {}): string {
 
 interface QueryOptions {
   enabled?: boolean
+  /** Keep showing the previous key's data while a new key loads (isPlaceholderData is then true). */
+  keepPrevious?: boolean
   /** Milliseconds between refreshes; leave out to refresh only when something invalidates the query. */
   refetchInterval?: number
 }
@@ -69,7 +72,12 @@ export function useJobVersions(jobId: string, environment: string, options: Quer
   return useApiGet<JobVersions>(
     jobVersionsKey(jobId, environment),
     `/api/v1/jobs/${encodeURIComponent(jobId)}/versions?environment=${encodeURIComponent(environment)}`,
-    { ...options, enabled: environment !== '' && (options.enabled ?? true), select: normaliseVersions },
+    {
+      enabled: environment !== '' && (options.enabled ?? true),
+      refetchInterval: options.refetchInterval,
+      placeholderData: options.keepPrevious ? keepPreviousData : undefined,
+      select: normaliseVersions,
+    },
   )
 }
 

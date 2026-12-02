@@ -25,11 +25,12 @@ const created = () => requests.filter((request) => request.method === 'POST' && 
 
 // Job 3 deploys backend-api and billing as one group, "Portal services". The mock's two services share no tag,
 // so these tests arrange versions with a common tag.
-function portalVersions() {
+function portalVersions(hold?: Promise<void>) {
   const image = (tag: string) => ({ tag, digest: `sha256:${tag}`, pushed_at: '2026-11-26T12:00:00Z' })
   server.use(
-    http.get('/api/v1/jobs/deploy-portal/versions', ({ request }) => {
+    http.get('/api/v1/jobs/deploy-portal/versions', async ({ request }) => {
       const environment = new URL(request.url).searchParams.get('environment')
+      if (hold && environment === 'hetzner-02') await hold
       const backend = ['1.9.4', '1.9.3', '1.9.2'].map(image)
       if (environment === 'hetzner-03') {
         return HttpResponse.json({
@@ -83,6 +84,40 @@ describe('the Run tab', () => {
     await userEvent.selectOptions(await environmentSelect(), 'hetzner-02')
     expect(new URLSearchParams(view.location().search).get('env')).toBe('hetzner-02')
     expect(new URLSearchParams(view.location().search).get('tab')).toBe('run')
+  })
+
+  it('keeps the form and the choices while another environment loads', async () => {
+    let release = () => {}
+    portalVersions(new Promise<void>((resolve) => (release = resolve)))
+    renderRunTab(3)
+    await portalGroup()
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Portal services version' }), '1.9.3')
+    await userEvent.click(screen.getByRole('button', { name: 'Change version of billing' }))
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Version for billing' }), '2.4.0')
+    await userEvent.selectOptions(await environmentSelect(), 'hetzner-02')
+    // No blank loading page in between: the group stays on screen and running waits for the new versions.
+    expect(screen.getByRole('checkbox', { name: /Portal services/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Run' })).toBeDisabled()
+    expect(screen.getByText('Reading the versions in hetzner-02…')).toBeInTheDocument()
+    release()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Run' })).toBeEnabled())
+    expect(screen.getByRole('combobox', { name: 'Portal services version' })).toHaveValue('1.9.3')
+    await userEvent.click(screen.getByRole('button', { name: 'Run' }))
+    await waitFor(() => expect(created()).toHaveLength(1))
+    expect(created()[0]!.body).toEqual({
+      environment: 'hetzner-02',
+      selection: { portal: { version: '1.9.3', services: { 'backend-api': '1.9.3', billing: '2.4.0' } } },
+      start: true,
+    })
+  })
+
+  it('falls back to the newest version when the new environment lacks the chosen one', async () => {
+    portalVersions()
+    renderRunTab(3, '&env=hetzner-03')
+    await portalGroup()
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Portal services version' }), '1.9.2')
+    await userEvent.selectOptions(await environmentSelect(), 'hetzner-01')
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Portal services version' })).toHaveValue('1.9.4'))
   })
 
   it('starts with every service selected and the newest common version chosen', async () => {
@@ -211,16 +246,17 @@ describe('the Run tab', () => {
       expect(version).toHaveValue('dev')
     })
 
-    it('clears per-service versions, so the whole run is on the one tag', async () => {
+    it('keeps the version chosen for one service and sets the rest of the group', async () => {
       taggedVersions(['dev', 'v1.2.0', 'v1.1.0'])
       renderRunTab(3)
       await portalGroup()
       await userEvent.click(screen.getByRole('button', { name: 'Change version of billing' }))
       await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Version for billing' }), 'v1.1.0')
       await userEvent.click(screen.getByRole('button', { name: 'Set to dev' }))
+      expect(screen.getByText('v1.1.0', { selector: '.run-pill-override' })).toBeInTheDocument()
       await userEvent.click(screen.getByRole('button', { name: 'Run' }))
       await waitFor(() => expect(created()).toHaveLength(1))
-      expect(created()[0]!.body).toMatchObject({ selection: { portal: { version: 'dev', services: { 'backend-api': 'dev', billing: 'dev' } } } })
+      expect(created()[0]!.body).toMatchObject({ selection: { portal: { version: 'dev', services: { 'backend-api': 'dev', billing: 'v1.1.0' } } } })
     })
 
     it('is disabled when a group does not have the tag, and says so', async () => {

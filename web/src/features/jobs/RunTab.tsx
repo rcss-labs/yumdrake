@@ -33,9 +33,19 @@ function unavailableReason(service: string, versions: GroupVersions | undefined)
   return versions?.unavailable[service] ?? 'its versions could not be read'
 }
 
+/** The group's version: the one chosen if this environment has it, else the newest common one. */
 function groupVersion(group: JobGroup, versions: GroupVersions | undefined, choices: Choices): string {
   if (!group.needs_version) return ''
-  return choices.versions[group.id] ?? versions?.common[0] ?? ''
+  const common = versions?.common ?? []
+  const chosen = choices.versions[group.id]
+  return chosen !== undefined && common.includes(chosen) ? chosen : (common[0] ?? '')
+}
+
+/** A service's own version, if one was chosen and this environment has it; '' means the group's version. */
+function overrideOf(group: JobGroup, service: string, versions: GroupVersions | undefined, choices: Choices): string {
+  const chosen = choices.overrides[serviceKey(group, service)]
+  if (!chosen) return ''
+  return (versions?.services[service] ?? []).some((item) => item.tag === chosen) ? chosen : ''
 }
 
 /** The create body for the current choices. Groups with nothing selected are left out. */
@@ -49,7 +59,7 @@ function buildSelection(groups: JobGroup[], data: JobVersions, choices: Choices)
     if (selected.length === 0) continue
     const version = groupVersion(group, versions, choices)
     if (group.needs_version && version === '') missingVersion = true
-    const effective = (service: string) => (group.needs_version ? choices.overrides[serviceKey(group, service)] || version : '')
+    const effective = (service: string) => (group.needs_version ? overrideOf(group, service, versions, choices) || version : '')
     const overrides = selected.filter((service) => effective(service) !== version).map((service): [string, string] => [service, effective(service)])
     // The engine selects only the services a group names (an absent `services` selects none), so every selected service is named.
     selection[group.id] = { version, services: Object.fromEntries(selected.map((service) => [service, effective(service)])) }
@@ -88,7 +98,9 @@ interface RunFormProps {
 function RunForm({ job, groups, environment, environments, onEnvironment }: RunFormProps) {
   const canDo = useCan()
   const navigate = useNavigate()
-  const versionsQuery = useJobVersions(job.job_id, environment.name)
+  // Choices outlive a change of environment, and the previous environment's lists stay on screen until the
+  // new ones arrive; a choice the new environment does not have falls back to the default.
+  const versionsQuery = useJobVersions(job.job_id, environment.name, { keepPrevious: true })
   const create = useCreateRun(job.job_id)
   const [choices, setChoices] = useState<Choices>({ unticked: {}, versions: {}, overrides: {} })
   // The `group/service` row whose own version picker is open.
@@ -110,7 +122,15 @@ function RunForm({ job, groups, environment, environments, onEnvironment }: RunF
       <div className="run-env-pick">
       <h2>Environment</h2>
       <Field label="Environment">
-        <Select className="run-env" value={environment.name} onChange={(event) => onEnvironment(event.target.value)}>
+        <Select
+          className="run-env"
+          value={environment.name}
+          onChange={(event) => {
+            create.reset()
+            setEditing(null)
+            onEnvironment(event.target.value)
+          }}
+        >
           {environments.map((candidate) => (
             <option key={candidate.name} value={candidate.name}>{`${candidate.name} (${candidate.label})`}</option>
           ))}
@@ -121,6 +141,7 @@ function RunForm({ job, groups, environment, environments, onEnvironment }: RunF
         <span className="mono">{environment.aws_account}</span>.
       </p>
       {!allowed && <Note>Your role may not run jobs in {environment.label}</Note>}
+      {versionsQuery.isPlaceholderData && <p className="job-sub" role="status">Reading the versions in {environment.name}…</p>}
       </div>
     </Card>
   )
@@ -146,7 +167,7 @@ function RunForm({ job, groups, environment, environments, onEnvironment }: RunF
   const data = versionsQuery.data
   const { selection, lines, missingVersion } = buildSelection(groups, data, choices)
   const total = lines.reduce((sum, line) => sum + line.count, 0)
-  const canPlan = allowed && total > 0 && !missingVersion && !create.isPending
+  const canPlan = allowed && total > 0 && !missingVersion && !create.isPending && !versionsQuery.isPlaceholderData
 
   // The run starts as soon as its plan is ready, so a label that needs approval is confirmed here, before it is created.
   const run = () => {
@@ -164,7 +185,7 @@ function RunForm({ job, groups, environment, environments, onEnvironment }: RunF
   const devShared = everyGroupHas('dev')
   const setAll = (tag: string) => {
     setEditing(null)
-    change((current) => ({ ...current, versions: Object.fromEntries(versionGroups.map((group) => [group.id, tag])), overrides: {} }))
+    change((current) => ({ ...current, versions: Object.fromEntries(versionGroups.map((group) => [group.id, tag])) }))
   }
   const quickNote = !devShared && latest === ''
     ? 'Not every group has a dev or vX.Y.Z version.'
@@ -172,7 +193,7 @@ function RunForm({ job, groups, environment, environments, onEnvironment }: RunF
       ? 'Not every group has a dev version.'
       : latest === ''
         ? 'No vX.Y.Z version is shared by every group.'
-        : 'Sets every group to that version and clears per-service versions.'
+        : 'Sets every group to that version. A service given its own version keeps it.'
   const quickSet = versionGroups.length > 0 && (
     <div className="run-quick" role="group" aria-label="Set every version">
       <span className="run-quick-title">Set all versions</span>
@@ -273,7 +294,7 @@ function RunForm({ job, groups, environment, environments, onEnvironment }: RunF
                       const isAvailable = available.includes(service)
                       const reasonId = `run-reason-${group.id}-${service}`
                       const tags = (versions?.services[service] ?? []).map((item) => item.tag)
-                      const override = choices.overrides[key]
+                      const override = overrideOf(group, service, versions, choices) || undefined
                       const ticked = isAvailable && !choices.unticked[key]
                       const isEditing = editing === key
                       return (
@@ -437,7 +458,6 @@ export function RunTab({ job }: { job: JobDetail }) {
 
   return (
     <RunForm
-      key={environment.name}
       job={job}
       groups={definition.groups ?? []}
       environment={environment}
