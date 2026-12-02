@@ -446,6 +446,8 @@ func describeGroups(step stepmf.StepPlan) string {
 			switch {
 			case group.Recorded != nil:
 				lines = append(lines, fmt.Sprintf("Start %s at the recorded sizes (%s)", group.Name, sizeList(group.Recorded.Min, group.Recorded.Max, group.Recorded.Desired)))
+			case group.Desired > 0:
+				lines = append(lines, fmt.Sprintf("Leave %s alone: nothing was recorded and it already wants %s", group.Name, plural(int(group.Desired), "instance", "instances")))
 			case step.Count > 0:
 				lines = append(lines, fmt.Sprintf("Start %s with %s (nothing was recorded; now %s)", group.Name, plural(step.Count, "instance", "instances"), now))
 			default:

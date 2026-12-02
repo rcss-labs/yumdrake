@@ -13,6 +13,7 @@ environments:
     vars:
       workers_min: "abc"
       workers_max: "4"
+      jump_only: "3"
     ec2:
       region: eu-central-1
       tags: { Role: jumphost }
@@ -119,6 +120,8 @@ func TestTaggedActionValidation(t *testing.T) {
 		{"placeholder fills to a number", mixed, "{name: a, use: asg-action, do: set, group: box, max: \"{workers_max}\"}", ""},
 		{"no service has ec2", onlyExtra, "{name: a, use: ec2-action, do: stop, group: box}", `step "a" uses ec2-action, but no service of group "box" has an ec2 block in an environment the job may run in`},
 		{"no service has asg", onlyExtra, "{name: a, use: asg-action, do: stop, group: box}", `step "a" uses asg-action, but no service of group "box" has an asg block in an environment the job may run in`},
+		// The service without the block has no var jump_only: it has no leg, so it is not evaluated.
+		{"a var only the service with the block has", mixed, "{name: a, use: asg-action, do: set, group: box, max: \"{jump_only}\"}", ""},
 		{"one service has the block", mixed, "{name: a, use: ec2-action, do: stop, group: box}", ""},
 		{"set values in order", boxGroup, "{name: a, use: asg-action, do: set, group: box, min: 1, desired: 2, max: 4}", ""},
 	}

@@ -756,6 +756,9 @@ func TestDescribeStepSaysWhatEachGenericStepWillDoInPlainWords(t *testing.T) {
 		{"start a group at the recorded sizes", stepmf.StepPlan{Name: "n", Use: "asg-action", Do: "start",
 			Groups: []stepmf.PinnedGroup{{Name: "workers-dev", Recorded: &stepmf.GroupSizes{Min: i32(1), Max: i32(4), Desired: i32(2)}}}},
 			[]string{"Start workers-dev at the recorded sizes (min 1, max 4, desired 2)", "Not covered by Restore."}},
+		{"start a group that already runs is left alone", stepmf.StepPlan{Name: "n", Use: "asg-action", Do: "start", Count: 3,
+			Groups: []stepmf.PinnedGroup{{Name: "workers-dev", Min: 1, Max: 4, Desired: 2}}},
+			[]string{"Leave workers-dev alone: nothing was recorded and it already wants 2 instances"}},
 		{"refresh a group", stepmf.StepPlan{Name: "n", Use: "asg-action", Do: "refresh", Groups: []stepmf.PinnedGroup{{Name: "workers-dev"}}},
 			[]string{"Refresh the instances of workers-dev", "Not covered by Restore."}},
 	}

@@ -199,6 +199,8 @@ function asgWords(step: PlanStep): Pick<StepDescription, "headline" | "details">
       case "start":
         if (group.recorded)
           return `Start ${group.name} at the recorded sizes (${sizes(group.recorded.min, group.recorded.max, group.recorded.desired)})`;
+        if (group.desired > 0)
+          return `Leave ${group.name} alone: nothing was recorded and it already wants ${noun(group.desired, "instance", "instances")}`;
         return step.count
           ? `Start ${group.name} with ${noun(step.count, "instance", "instances")} (nothing was recorded; now ${now})`
           : `Start ${group.name} (nothing was recorded; now ${now})`;

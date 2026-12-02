@@ -294,6 +294,10 @@ describe("describeStep", () => {
     expect(headline({ do: "start", groups: [{ ...group, recorded: { min: 1, max: 4, desired: 2 } }] })).toBe(
       "Start workers-dev at the recorded sizes (min 1, max 4, desired 2)",
     );
+    expect(headline({ do: "start", count: 3 })).toBe("Leave workers-dev alone: nothing was recorded and it already wants 2 instances");
+    expect(headline({ do: "start", count: 3, groups: [{ ...group, desired: 0, min: 0 }] })).toBe(
+      "Start workers-dev with 3 instances (nothing was recorded; now min 0, max 4, desired 0)",
+    );
     expect(headline({ do: "refresh" })).toBe("Refresh the instances of workers-dev");
     expect(describeStep(step({ use: "asg-action", do: "stop", groups: [group] })).details).toContain("Not covered by Restore.");
   });
