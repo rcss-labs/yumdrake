@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"strings"
 	"time"
 
@@ -197,6 +198,7 @@ func ErrorDetail(operation string, err error) string {
 	code := "RequestFailed"
 	var api smithy.APIError
 	var mismatch *AccountMismatchError
+	var local *fs.PathError
 	switch {
 	case errors.As(err, &mismatch):
 		return fmt.Sprintf("%s failed: %s", operation, mismatch.Error())
@@ -206,6 +208,9 @@ func ErrorDetail(operation string, err error) string {
 		code = "Canceled"
 	case errors.Is(err, context.DeadlineExceeded):
 		code = "Timeout"
+	case errors.As(err, &local):
+		// A file on the runner itself: the system's words ("permission denied"), never the path.
+		code = local.Err.Error()
 	}
 	var response *awshttp.ResponseError
 	if errors.As(err, &response) && response.ServiceRequestID() != "" {
