@@ -71,6 +71,9 @@ func BuildInventory(accountsFile string, envs []Environment, services []Service,
 	destinations := map[string]claimed{}
 	ecsServices := map[string]claimed{}
 	var tomlSources []sourceUse
+	// The first service to name each selector in an environment, so a second
+	// one is refused: both would act on the same resources.
+	selectors := map[string]string{}
 	accounts := map[string]bool{}
 	for _, environment := range envs {
 		accounts[environment.AWSAccount] = true
@@ -111,6 +114,22 @@ func BuildInventory(accountsFile string, envs []Environment, services []Service,
 			if account, parsed := ecsAccount(serviceEnv.ECSService); parsed && account != environment.AWSAccount {
 				add(service.File, serviceEnv.Line, "ecs_service %q is in account %q but environment %q is account %q",
 					serviceEnv.ECSService, account, envName, environment.AWSAccount)
+			}
+
+			for _, block := range []struct {
+				kind, noun string
+				selector   *TagSelector
+			}{{"ec2", "EC2 instances", serviceEnv.EC2}, {"asg", "Auto Scaling groups", serviceEnv.ASG}} {
+				if block.selector == nil {
+					continue
+				}
+				key := block.selector.LockResource(block.kind, envName)
+				if first, dup := selectors[key]; dup && first != service.Name {
+					add(service.File, block.selector.Line, "services %q and %q select the same %s in environment %q",
+						first, service.Name, block.noun, envName)
+				} else if !dup {
+					selectors[key] = service.Name
+				}
 			}
 
 			claimTarget(ecsServices, add, "ecs_service", service.File, serviceEnv.Line, envName, serviceEnv.ECSService, "")

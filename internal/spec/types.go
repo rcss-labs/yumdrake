@@ -109,10 +109,46 @@ type ServiceEnv struct {
 	ECSService    string            `json:"ecs_service"`
 	ECRRepository string            `json:"ecr_repository"`
 	Vars          map[string]string `json:"vars,omitempty"`
-	EnvFiles      []EnvFile         `json:"env_files"`
-	Tomls         []Toml            `json:"tomls"`
-	Line          int               `json:"line"`
+	// EC2 and ASG name EC2 instances and Auto Scaling groups by tags, for the
+	// ec2-action and asg-action steps; nil when the environment has none.
+	EC2      *TagSelector `json:"ec2,omitempty"`
+	ASG      *TagSelector `json:"asg,omitempty"`
+	EnvFiles []EnvFile    `json:"env_files"`
+	Tomls    []Toml       `json:"tomls"`
+	Line     int          `json:"line"`
 }
+
+// TagSelector finds AWS resources by tags in one region of the environment's
+// account. Every tag must match.
+type TagSelector struct {
+	Region string            `json:"region"`
+	Tags   map[string]string `json:"tags"`
+	Line   int               `json:"line,omitempty"`
+}
+
+// LockResource is the name a run locks for this selector: kind ("ec2" or
+// "asg"), account, region and the tags sorted by key. Backslash, comma and
+// equals sign inside keys and values are escaped so two different selectors
+// never give the same text.
+func (s TagSelector) LockResource(kind, account string) string {
+	keys := make([]string, 0, len(s.Tags))
+	for key := range s.Tags {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	escape := strings.NewReplacer(`\`, `\\`, ",", `\,`, "=", `\=`)
+	pairs := make([]string, len(keys))
+	for i, key := range keys {
+		pairs[i] = escape.Replace(key) + "=" + escape.Replace(s.Tags[key])
+	}
+	return kind + ":" + account + ":" + s.Region + ":" + strings.Join(pairs, ",")
+}
+
+// HasEC2 says whether the environment names EC2 instances.
+func (e ServiceEnv) HasEC2() bool { return e.EC2 != nil }
+
+// HasASG says whether the environment names Auto Scaling groups.
+func (e ServiceEnv) HasASG() bool { return e.ASG != nil }
 
 // HasECS says whether the environment has an ECS service to deploy to.
 func (e ServiceEnv) HasECS() bool { return e.ECSService != "" }

@@ -92,6 +92,10 @@ const (
 	maxVarNameLength       = 32
 	maxVarValueLength      = 256
 	maxVarsPerEnvironment  = 64
+	minSelectorTags        = 1
+	maxSelectorTags        = 10
+	maxTagKeyLength        = 128
+	maxTagValueLength      = 256
 	maxExpectTextBytes     = 1024
 	defaultInvalidateAllOf = "/*"
 )

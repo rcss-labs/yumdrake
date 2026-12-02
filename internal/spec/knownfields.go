@@ -34,6 +34,10 @@ func KnownFields(kind string) []string {
 		paths = append(paths, "environments.*")
 		under("environments.*.", serviceEnvFields)
 		paths = append(paths, "environments.*.vars.*")
+		for _, block := range []string{"ec2", "asg"} {
+			under("environments.*."+block+".", tagSelectorFields)
+			paths = append(paths, "environments.*."+block+".tags.*")
+		}
 		under("environments.*.env_files[].", envFileFields)
 		under("environments.*.tomls[].", tomlFields)
 	case "Job":

@@ -319,3 +319,20 @@ func TestEnvFileAndTomlToOneDestinationIsAProblem(t *testing.T) {
 		t.Fatalf("no problem for an env file and a toml writing one destination; got %v", problems)
 	}
 }
+
+func TestSameSelectorInOneEnvironmentIsAProblem(t *testing.T) {
+	envs, services := validModel(t)
+	selector := &TagSelector{Region: "eu-central-1", Tags: map[string]string{"Role": "jump"}, Line: 3}
+	other := &TagSelector{Region: "eu-central-1", Tags: map[string]string{"Role": "jump"}, Line: 4}
+	a, b := services[0].Environments["dev-02"], services[1].Environments["dev-02"]
+	a.EC2, b.EC2 = selector, other
+	a.ASG, b.ASG = selector, other
+	services[0].Environments["dev-02"], services[1].Environments["dev-02"] = a, b
+	_, problems := BuildInventory(testAccountsFile, envs, services)
+	if _, ok := problemMentioning(problems, `services "backend-api" and "orders" select the same EC2 instances in environment "dev-02"`); !ok {
+		t.Errorf("no EC2 problem: %v", problems)
+	}
+	if _, ok := problemMentioning(problems, `select the same Auto Scaling groups in environment "dev-02"`); !ok {
+		t.Errorf("no ASG problem: %v", problems)
+	}
+}
