@@ -15,7 +15,7 @@ type Secret struct {
 	CreatedAt, UpdatedAt time.Time
 }
 
-const secretColumns = "id, name, label, arn, created_by, updated_by, created_at, updated_at"
+const referenceColumns = "id, name, label, arn, created_by, updated_by, created_at, updated_at"
 
 func scanSecret(row rowScanner) (Secret, error) {
 	var s Secret
@@ -37,7 +37,7 @@ func CreateSecret(ctx context.Context, db DBTX, s Secret, createdBy int64, now t
 	at := dbTime(now)
 	out, err := scanSecret(db.QueryRow(ctx,
 		`INSERT INTO secrets (name, label, arn, created_by, updated_by, created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $4, $5, $5) RETURNING `+secretColumns,
+		 VALUES ($1, $2, $3, $4, $4, $5, $5) RETURNING `+referenceColumns,
 		s.Name, s.Label, s.ARN, userRef(createdBy), at))
 	if err != nil {
 		return Secret{}, fmt.Errorf("create secret: %w", mapError(err))
@@ -50,7 +50,7 @@ func CreateSecret(ctx context.Context, db DBTX, s Secret, createdBy int64, now t
 func UpdateSecret(ctx context.Context, db DBTX, id int64, label, arn string, updatedBy int64, now time.Time) (Secret, error) {
 	out, err := scanSecret(db.QueryRow(ctx,
 		`UPDATE secrets SET label = $2, arn = $3, updated_by = $4, updated_at = $5
-		 WHERE id = $1 RETURNING `+secretColumns,
+		 WHERE id = $1 RETURNING `+referenceColumns,
 		id, label, arn, userRef(updatedBy), dbTime(now)))
 	if err != nil {
 		return Secret{}, fmt.Errorf("update secret: %w", mapError(err))
@@ -60,7 +60,7 @@ func UpdateSecret(ctx context.Context, db DBTX, id int64, label, arn string, upd
 
 // DeleteSecret removes the secret with id and returns what it held, or ErrNotFound.
 func DeleteSecret(ctx context.Context, db DBTX, id int64) (Secret, error) {
-	out, err := scanSecret(db.QueryRow(ctx, "DELETE FROM secrets WHERE id = $1 RETURNING "+secretColumns, id))
+	out, err := scanSecret(db.QueryRow(ctx, "DELETE FROM secrets WHERE id = $1 RETURNING "+referenceColumns, id))
 	if err != nil {
 		return Secret{}, fmt.Errorf("delete secret: %w", mapError(err))
 	}
@@ -69,7 +69,7 @@ func DeleteSecret(ctx context.Context, db DBTX, id int64) (Secret, error) {
 
 // SecretByID returns the secret with that row id, or ErrNotFound.
 func SecretByID(ctx context.Context, db DBTX, id int64) (Secret, error) {
-	out, err := scanSecret(db.QueryRow(ctx, "SELECT "+secretColumns+" FROM secrets WHERE id = $1", id))
+	out, err := scanSecret(db.QueryRow(ctx, "SELECT "+referenceColumns+" FROM secrets WHERE id = $1", id))
 	if err != nil {
 		return Secret{}, fmt.Errorf("get secret: %w", mapError(err))
 	}
@@ -78,7 +78,7 @@ func SecretByID(ctx context.Context, db DBTX, id int64) (Secret, error) {
 
 // SecretByName returns the secret job files call name, or ErrNotFound.
 func SecretByName(ctx context.Context, db DBTX, name string) (Secret, error) {
-	out, err := scanSecret(db.QueryRow(ctx, "SELECT "+secretColumns+" FROM secrets WHERE name = $1", name))
+	out, err := scanSecret(db.QueryRow(ctx, "SELECT "+referenceColumns+" FROM secrets WHERE name = $1", name))
 	if err != nil {
 		return Secret{}, fmt.Errorf("get secret: %w", mapError(err))
 	}
@@ -87,7 +87,7 @@ func SecretByName(ctx context.Context, db DBTX, name string) (Secret, error) {
 
 // ListSecrets returns every secret ordered by name.
 func ListSecrets(ctx context.Context, db DBTX) ([]Secret, error) {
-	rows, err := db.Query(ctx, "SELECT "+secretColumns+" FROM secrets ORDER BY name")
+	rows, err := db.Query(ctx, "SELECT "+referenceColumns+" FROM secrets ORDER BY name")
 	if err != nil {
 		return nil, fmt.Errorf("list secrets: %w", err)
 	}

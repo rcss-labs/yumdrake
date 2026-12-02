@@ -176,7 +176,7 @@ type Deps struct {
 	// SecretsAccount is the AWS account the orchestrator runs in (12 digits):
 	// a secret reference must point into it. Empty means references cannot be
 	// created yet. SecretsPrefix is where the secrets' names must start
-	// (default store.DefaultSecretPrefix).
+	// (default store.DefaultJobValuePrefix).
 	SecretsAccount, SecretsPrefix string
 }
 
