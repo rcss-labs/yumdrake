@@ -173,6 +173,11 @@ type Deps struct {
 	// server closes it and the client reconnects (default session.MaxAge, 24
 	// hours). Tests shorten it.
 	StreamMaxLifetime time.Duration
+	// SecretsAccount is the AWS account the orchestrator runs in (12 digits):
+	// a secret reference must point into it. Empty means references cannot be
+	// created yet. SecretsPrefix is where the secrets' names must start
+	// (default store.DefaultJobValuePrefix).
+	SecretsAccount, SecretsPrefix string
 }
 
 // valkeyTimeout bounds every Valkey call made for a request: against a dead
@@ -395,7 +400,7 @@ func (s *server) routes() []routeDef {
 		{"POST /api/v1/jobs/{id}/sync", auth.ManageJobs, s.syncJob},
 		{"GET /api/v1/jobs/{id}/versions", auth.View, s.getJobVersions},
 	}, append(s.runRoutes(), append(s.accessRoutes(), append(s.freezeRoutes(), append(s.slackRoutes(), append(s.overviewRoutes(), append(s.versionRoutes(),
-		append(s.queueRoutes(), append(s.serviceRoutes(), s.healthRoutes()...)...)...)...)...)...)...)...)...)
+		append(s.queueRoutes(), append(s.serviceRoutes(), append(s.secretRoutes(), s.healthRoutes()...)...)...)...)...)...)...)...)...)...)
 }
 
 type errorBody struct {

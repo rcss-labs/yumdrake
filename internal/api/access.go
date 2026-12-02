@@ -60,7 +60,7 @@ var errGrantTooWide = errors.New("you may only manage grants for an action and s
 // adminOnlyGrantActions can be granted or revoked only by a global admin.
 var adminOnlyGrantActions = map[string]bool{
 	string(auth.ManageAccess): true, string(auth.ManageConnections): true, string(auth.ViewAudit): true,
-	string(auth.ManageJobs): true,
+	string(auth.ManageJobs): true, string(auth.ManageSecrets): true,
 }
 
 // checkGrantAllowed is the rule for a caller without Admin: not an admin-only

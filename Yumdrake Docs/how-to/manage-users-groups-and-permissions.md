@@ -19,9 +19,10 @@ You need `manage_access`. Some changes need a global admin, as explained below.
 | `manage_jobs` | Register and sync jobs. Registering an unprotected branch is for administrators only. |
 | `manage_connections` | AWS accounts, GitHub, inventory source, Slack, System health. |
 | `manage_access` | Users, groups, grants, mappings, releasing locks. |
+| `manage_secrets` | Secret references (Admin, Secrets). See [Manage secrets](manage-secrets.md). |
 | `view_audit` | Read the audit log. |
 
-`run`, `cancel`, `approve`, `restore` and `view_logs` can be limited by label, environment and folder. `freeze` and `lift_freeze` can be limited by label or environment but not by folder, because a freeze belongs to an environment; a freeze grant scoped to a folder is refused. A grant can name **one label** (any valid label, such as `dev`, `preprod` or `prod`; a label no environment uses yet is allowed) or **one environment**, not both, and optionally one **folder**. A scope that is left empty matches everything. A folder scope covers the folder and every folder inside it, not the folder above it or a sibling: a `run` grant on `Backend` lets a person run jobs in `Backend/Payments`, a grant on `Backend/Payments` does not cover jobs in `Backend`. `manage_jobs`, `manage_connections`, `manage_access` and `view_audit` cannot be limited.
+`run`, `cancel`, `approve`, `restore` and `view_logs` can be limited by label, environment and folder. `freeze` and `lift_freeze` can be limited by label or environment but not by folder, because a freeze belongs to an environment; a freeze grant scoped to a folder is refused. A grant can name **one label** (any valid label, such as `dev`, `preprod` or `prod`; a label no environment uses yet is allowed) or **one environment**, not both, and optionally one **folder**. A scope that is left empty matches everything. A folder scope covers the folder and every folder inside it, not the folder above it or a sibling: a `run` grant on `Backend` lets a person run jobs in `Backend/Payments`, a grant on `Backend/Payments` does not cover jobs in `Backend`. `manage_jobs`, `manage_connections`, `manage_access`, `manage_secrets` and `view_audit` cannot be limited.
 
 A group marked **admin** has every action.
 
@@ -78,7 +79,7 @@ Example: a "Deployers" group with `run` and `view_logs` on label `dev`, and `run
 
 - cannot touch admin groups, their members or their mappings, or the SSO settings;
 - can create or delete a grant, add a user to a group, or map an identity-provider group only for an action and scope they hold themselves. A grant wider than their own is refused;
-- cannot create or delete grants of `manage_access`, `manage_connections`, `manage_jobs` or `view_audit`. A grant of `approve` is allowed within their own power;
+- cannot create or delete grants of `manage_access`, `manage_connections`, `manage_jobs`, `manage_secrets` or `view_audit`. A grant of `approve` is allowed within their own power;
 - cannot create accounts (local or service). Only a global admin can;
 - cannot create reset links for other users, or enable a disabled user. Both give a second identity that could approve their own runs, so they are for a global admin only;
 - can disable a user, or revoke a user's token, only when every group the user is in, added by hand or mapped from the identity provider, holds no more than they do.

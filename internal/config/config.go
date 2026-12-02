@@ -73,6 +73,13 @@ type Orchestrator struct {
 	// default 8) bound the open event streams.
 	MaxEventStreams        int
 	MaxEventStreamsPerUser int
+	// JobSecretsAccount (YUMDRAKE_SECRETS_ACCOUNT, 12 digits) is the AWS account
+	// the orchestrator runs in: a secret reference must point into it. Unset
+	// means secret references cannot be created yet. JobSecretsPrefix
+	// (YUMDRAKE_SECRETS_PREFIX, default yumdrake-jobs/) is where the secrets'
+	// names must start.
+	JobSecretsAccount string
+	JobSecretsPrefix  string
 	// PublicURL is the address users reach the service at (scheme, host and
 	// optional port, no trailing slash). Cookie requests must come from it.
 	PublicURL string
@@ -393,6 +400,7 @@ func loadOrchestrator(l *loader) (Orchestrator, error) {
 	cfg.TrustedProxies = l.trustedProxies("YUMDRAKE_TRUSTED_PROXIES")
 	cfg.MaxEventStreams = l.intInRange("YUMDRAKE_MAX_EVENT_STREAMS", "200", 1, 10000)
 	cfg.MaxEventStreamsPerUser = l.intInRange("YUMDRAKE_MAX_EVENT_STREAMS_PER_USER", "8", 1, 100)
+	cfg.JobSecretsAccount, cfg.JobSecretsPrefix = l.jobSecrets()
 
 	cfg.PublicURL = l.publicURL("YUMDRAKE_PUBLIC_URL")
 	if cfg.Env == "dev" && cfg.PublicURL != "" {
@@ -945,6 +953,24 @@ func (l *loader) runCode() RunCode {
 		}
 	}
 	return r
+}
+
+var (
+	secretsAccountPattern = regexp.MustCompile(`^[0-9]{12}$`)
+	secretsPrefixPattern  = regexp.MustCompile(`^[A-Za-z0-9_+=.@-]+(?:/[A-Za-z0-9_+=.@-]+)*/$`)
+)
+
+// jobSecrets reads the account and the name prefix of secret references.
+func (l *loader) jobSecrets() (account, prefix string) {
+	account = l.getenv("YUMDRAKE_SECRETS_ACCOUNT")
+	if account != "" && !secretsAccountPattern.MatchString(account) {
+		l.fail("YUMDRAKE_SECRETS_ACCOUNT", "must be a 12 digit AWS account id")
+	}
+	prefix = l.valueOr("YUMDRAKE_SECRETS_PREFIX", "yumdrake-jobs/")
+	if !secretsPrefixPattern.MatchString(prefix) {
+		l.fail("YUMDRAKE_SECRETS_PREFIX", "must be a Secrets Manager name prefix that ends with /, such as yumdrake-jobs/")
+	}
+	return account, prefix
 }
 
 // idList reads a comma separated list of subnet or security group ids.

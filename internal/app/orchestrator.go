@@ -166,6 +166,8 @@ func OrchestratorExtension(cfg config.Orchestrator) func(context.Context, *slog.
 			MaxEventStreamsPerUser: cfg.MaxEventStreamsPerUser,
 			AWSConfig:              awsConfig,
 			AWSOptions:             cfg.AWS,
+			SecretsAccount:         cfg.JobSecretsAccount,
+			SecretsPrefix:          cfg.JobSecretsPrefix,
 			Discovery:              discovery.New(pool, cipher, awsConfig, cfg.AWS).WithLogger(log),
 		})
 		// The queue is used only for Sweep, which compares against the database

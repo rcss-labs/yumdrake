@@ -148,6 +148,7 @@ func TestNoRouteReturnsNullForAList(t *testing.T) {
 		list("GET /api/v1/admin/aws-accounts", "/api/v1/admin/aws-accounts", reflect.TypeFor[struct {
 			Accounts []awsAccountResponse `json:"accounts"`
 		}]()),
+		list("GET /api/v1/admin/secrets", "/api/v1/admin/secrets", reflect.TypeFor[secretsResponse]()),
 		list("GET /api/v1/admin/users", "/api/v1/admin/users", reflect.TypeFor[struct {
 			Users []userResponse `json:"users"`
 		}]()),

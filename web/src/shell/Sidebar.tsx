@@ -40,6 +40,7 @@ function seesAdmin(me: Me): boolean {
     me.admin ||
     canSomewhere(me, 'manage_connections') ||
     canSomewhere(me, 'manage_access') ||
+    canSomewhere(me, 'manage_secrets') ||
     canSomewhere(me, 'view_audit')
   )
 }

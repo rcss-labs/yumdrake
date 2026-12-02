@@ -9,6 +9,7 @@ const GLOBAL_ACTIONS = [
   ['Manage jobs', 'manage_jobs'],
   ['Manage connections', 'manage_connections'],
   ['Manage access', 'manage_access'],
+  ['Manage secrets', 'manage_secrets'],
   ['View audit log', 'view_audit'],
 ] as const
 

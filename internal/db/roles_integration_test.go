@@ -110,7 +110,7 @@ func TestServiceRolesCannotDisableAuditTrigger(t *testing.T) {
 var neverRunner = []string{
 	"users", "groups", "group_members", "idp_group_mappings", "grants", "api_tokens", "approvals",
 	"audit_log", "instance_settings", "freezes", "notifications", "job_sources", "folders",
-	"password_resets",
+	"password_resets", "secrets",
 }
 
 var tablePrivileges = []string{"SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"}
@@ -183,6 +183,7 @@ var expectedPrivileges = map[string]struct{ orchestrator, runner string }{
 	"run_steps":           {"SELECT INSERT UPDATE DELETE", "SELECT"},
 	"runners":             {"SELECT INSERT UPDATE DELETE", "SELECT INSERT UPDATE"},
 	"runs":                {"SELECT INSERT UPDATE DELETE", "SELECT"},
+	"secrets":             {"SELECT INSERT UPDATE DELETE", ""},
 	"system_events":       {"SELECT INSERT UPDATE DELETE", "INSERT"},
 	"users":               {"SELECT INSERT UPDATE DELETE", ""},
 }

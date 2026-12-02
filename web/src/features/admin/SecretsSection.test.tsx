@@ -1,0 +1,207 @@
+import { screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it } from 'vitest'
+import { App } from '../../App'
+import { renderApp } from '../../test/render'
+import { adminMe, connectionsManagerMe, failNext, mockState, requests, secretsManagerMe, viewerMe } from '../../test/server'
+
+const route = '/admin/secrets'
+const goodArn = 'arn:aws:secretsmanager:eu-west-1:111122223333:secret:yumdrake-jobs/api-AbC123'
+
+async function openSection(me = secretsManagerMe) {
+  const rendered = renderApp(<App />, { route, me })
+  await screen.findByRole('table', { name: 'Secrets' })
+  return rendered
+}
+
+const rowOf = (name: string) => screen.getByRole('row', { name: new RegExp(name) })
+const writes = () => requests.filter((request) => request.path.startsWith('/api/v1/admin/secrets') && request.method !== 'GET')
+
+async function fillAddForm(values: { name?: string; label?: string; arn?: string }) {
+  const form = screen.getByRole('form', { name: 'Add a secret' })
+  if (values.name !== undefined) await userEvent.type(within(form).getByLabelText('Name'), values.name)
+  if (values.label !== undefined) await userEvent.type(within(form).getByLabelText('Label'), values.label)
+  if (values.arn !== undefined) await userEvent.type(within(form).getByLabelText('ARN'), values.arn)
+  return form
+}
+
+describe('the Secrets section', () => {
+  it('lists label, name, ARN and when it was updated', async () => {
+    await openSection()
+    const row = rowOf('db_password')
+    expect(within(row).getByText('Production database password')).toBeInTheDocument()
+    expect(within(row).getByText('db_password')).toHaveClass('mono')
+    expect(within(row).getByText(/yumdrake-jobs\/db\/password-AbC123/)).toHaveClass('mono')
+    expect(screen.getByRole('columnheader', { name: 'Updated' })).toBeInTheDocument()
+    expect(screen.getByRole('row', { name: /slack_webhook/ })).toBeInTheDocument()
+  })
+
+  it('says that only the reference is stored and where the value goes', async () => {
+    await openSection()
+    expect(
+      screen.getByText('Yumdrake stores only the reference. Put the value in AWS Secrets Manager under yumdrake-jobs/ in account 111122223333.'),
+    ).toBeInTheDocument()
+  })
+
+  it('shows an administrator the section too', async () => {
+    await openSection(adminMe)
+    expect(screen.getByRole('tab', { name: 'Secrets' })).toBeInTheDocument()
+  })
+
+  it('has no tab and makes no admin request for a person without manage_secrets', async () => {
+    renderApp(<App />, { route, me: connectionsManagerMe })
+    expect(await screen.findByText('You do not have access')).toBeInTheDocument()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(screen.queryByRole('tab', { name: 'Secrets' })).not.toBeInTheDocument()
+    expect(requests.filter((request) => request.path === '/api/v1/admin/secrets')).toEqual([])
+  })
+
+  it('shows the section to nobody else on the route either', async () => {
+    renderApp(<App />, { route, me: viewerMe })
+    expect(await screen.findByText('You do not have access')).toBeInTheDocument()
+  })
+
+  it('says when there are none yet', async () => {
+    mockState().secrets = []
+    renderApp(<App />, { route, me: secretsManagerMe })
+    expect(await screen.findByText('No secrets yet.')).toBeInTheDocument()
+  })
+
+  describe('adding a secret', () => {
+    it('sends name, label and ARN and shows the new row', async () => {
+      await openSection()
+      const form = await fillAddForm({ name: 'api_key', label: 'Partner API key', arn: goodArn })
+      await userEvent.click(within(form).getByRole('button', { name: 'Add secret' }))
+      expect(await screen.findByRole('row', { name: /api_key/ })).toBeInTheDocument()
+      expect(writes().map((request) => [request.method, request.body])).toEqual([['POST', { name: 'api_key', label: 'Partner API key', arn: goodArn }]])
+      expect(within(form).getByLabelText('Name')).toHaveValue('')
+    })
+
+    it.each([
+      ['a name with capitals', { name: 'ApiKey', label: 'L', arn: goodArn }, /Name must start with a lowercase letter/],
+      ['no name', { label: 'L', arn: goodArn }, /Name must start with a lowercase letter/],
+      ['no label', { name: 'api_key', arn: goodArn }, 'Label is required'],
+      ['a long label', { name: 'api_key', label: 'x'.repeat(201), arn: goodArn }, 'Label is at most 200 characters'],
+      ['no ARN', { name: 'api_key', label: 'L' }, /ARN must be a Secrets Manager ARN/],
+      [
+        'an ARN from another account',
+        { name: 'api_key', label: 'L', arn: 'arn:aws:secretsmanager:eu-west-1:999999999999:secret:yumdrake-jobs/api-AbC123' },
+        'ARN must be in AWS account 111122223333',
+      ],
+      [
+        'an ARN outside the prefix',
+        { name: 'api_key', label: 'L', arn: 'arn:aws:secretsmanager:eu-west-1:111122223333:secret:prod/api-AbC123' },
+        'The secret name in the ARN must start with yumdrake-jobs/',
+      ],
+    ])('refuses %s without asking the server', async (_case, values, message) => {
+      await openSection()
+      const form = await fillAddForm(values)
+      await userEvent.click(within(form).getByRole('button', { name: 'Add secret' }))
+      expect(await within(form).findByText(message)).toBeInTheDocument()
+      expect(writes()).toEqual([])
+    })
+
+    it('shows the server answer for a name that is taken', async () => {
+      await openSection()
+      const form = await fillAddForm({ name: 'db_password', label: 'Another', arn: goodArn })
+      await userEvent.click(within(form).getByRole('button', { name: 'Add secret' }))
+      expect(await within(form).findByText('a secret with that name already exists')).toBeInTheDocument()
+      expect(mockState().secrets).toHaveLength(2)
+    })
+
+    it('cannot add while the server has no account, and says what to set', async () => {
+      mockState().secretsSettings = { account: '', prefix: 'yumdrake-jobs/' }
+      await openSection()
+      expect(screen.getByText(/YUMDRAKE_SECRETS_ACCOUNT/)).toBeInTheDocument()
+      expect(within(screen.getByRole('form', { name: 'Add a secret' })).getByRole('button', { name: 'Add secret' })).toBeDisabled()
+    })
+  })
+
+  describe('editing a secret', () => {
+    async function openEdit(name: string) {
+      await openSection()
+      await userEvent.click(screen.getByRole('button', { name: `Edit ${name}` }))
+      return screen.getByRole('form', { name: `Edit ${name}` })
+    }
+
+    it('changes the label and the ARN and leaves the name read-only', async () => {
+      const form = await openEdit('db_password')
+      expect(within(form).getByLabelText('Name')).toHaveAttribute('readonly')
+      expect(within(form).getByLabelText('Name')).toHaveValue('db_password')
+      const label = within(form).getByLabelText('Label')
+      await userEvent.clear(label)
+      await userEvent.type(label, 'Primary database')
+      await userEvent.click(within(form).getByRole('button', { name: 'Save changes' }))
+      await waitFor(() => expect(screen.queryByRole('form', { name: 'Edit db_password' })).not.toBeInTheDocument())
+      expect(within(rowOf('db_password')).getByText('Primary database')).toBeInTheDocument()
+      expect(writes().map((request) => [request.method, request.path, request.body])).toEqual([
+        [
+          'PATCH',
+          '/api/v1/admin/secrets/1',
+          { label: 'Primary database', arn: 'arn:aws:secretsmanager:eu-west-1:111122223333:secret:yumdrake-jobs/db/password-AbC123' },
+        ],
+      ])
+    })
+
+    it('refuses an ARN from another account without asking the server', async () => {
+      const form = await openEdit('db_password')
+      const arn = within(form).getByLabelText('ARN')
+      await userEvent.clear(arn)
+      await userEvent.type(arn, 'arn:aws:secretsmanager:eu-west-1:999999999999:secret:yumdrake-jobs/x-AbC123')
+      await userEvent.click(within(form).getByRole('button', { name: 'Save changes' }))
+      expect(await within(form).findByText('ARN must be in AWS account 111122223333')).toBeInTheDocument()
+      expect(writes()).toEqual([])
+    })
+
+    it('refuses an empty label', async () => {
+      const form = await openEdit('db_password')
+      await userEvent.clear(within(form).getByLabelText('Label'))
+      await userEvent.click(within(form).getByRole('button', { name: 'Save changes' }))
+      expect(await within(form).findByText('Label is required')).toBeInTheDocument()
+      expect(writes()).toEqual([])
+    })
+
+    it('shows a failure of the server and keeps the form open', async () => {
+      const form = await openEdit('db_password')
+      failNext('PATCH', '/api/v1/admin/secrets/1', 500, 'internal', 'internal error')
+      await userEvent.click(within(form).getByRole('button', { name: 'Save changes' }))
+      expect(await within(form).findByText('internal error')).toBeInTheDocument()
+    })
+
+    it('closes without saving on Cancel', async () => {
+      const form = await openEdit('db_password')
+      await userEvent.click(within(form).getByRole('button', { name: 'Cancel' }))
+      expect(screen.queryByRole('form', { name: 'Edit db_password' })).not.toBeInTheDocument()
+      expect(writes()).toEqual([])
+    })
+  })
+
+  describe('deleting a secret', () => {
+    it('asks first and deletes after the confirmation', async () => {
+      await openSection()
+      await userEvent.click(screen.getByRole('button', { name: 'Delete db_password' }))
+      const dialog = await screen.findByRole('dialog')
+      expect(within(dialog).getByText('Delete db_password?')).toBeInTheDocument()
+      expect(writes()).toEqual([])
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Delete secret' }))
+      await waitFor(() => expect(screen.queryByRole('row', { name: /db_password/ })).not.toBeInTheDocument())
+      expect(writes().map((request) => [request.method, request.path])).toEqual([['DELETE', '/api/v1/admin/secrets/1']])
+    })
+
+    it('keeps the secret when the person goes back', async () => {
+      await openSection()
+      await userEvent.click(screen.getByRole('button', { name: 'Delete db_password' }))
+      await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Go back' }))
+      expect(writes()).toEqual([])
+      expect(screen.getByRole('row', { name: /db_password/ })).toBeInTheDocument()
+    })
+
+    it('shows why a delete failed', async () => {
+      await openSection()
+      failNext('DELETE', '/api/v1/admin/secrets/1', 500, 'internal', 'internal error')
+      await userEvent.click(screen.getByRole('button', { name: 'Delete db_password' }))
+      await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete secret' }))
+      expect(await screen.findByText('internal error')).toBeInTheDocument()
+    })
+  })
+})
