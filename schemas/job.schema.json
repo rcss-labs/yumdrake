@@ -285,6 +285,10 @@
             "type": "boolean",
             "description": "s3-publish only: allow the new tree to have fewer than half as many files as the live prefix. Default false."
           },
+          "replace_all": {
+            "type": "boolean",
+            "description": "s3-publish only: upload every file of the folder, even those already live with the same bytes and headers, instead of only the new and changed ones. Files not in the folder are still removed when delete is true. Default false."
+          },
           "distribution": {
             "type": "string",
             "description": "cf-invalidation only: the distribution ARN, arn:aws:cloudfront::<account>:distribution/<id>. Placeholders are allowed."

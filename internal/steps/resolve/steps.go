@@ -185,6 +185,7 @@ func (s *serviceRun) stepPlanOf(step spec.Step) manifest.StepPlan {
 		deletes := step.PublishDeletes()
 		plan.From, plan.To, plan.ToAccount = step.From, step.To, orOwn(step.ToAccount)
 		plan.Delete, plan.Last, plan.AllowShrink = &deletes, step.PublishLast(), step.AllowShrink != nil && *step.AllowShrink
+		plan.ReplaceAll = step.ReplaceAll != nil && *step.ReplaceAll
 		for _, rule := range step.CacheControl {
 			plan.CacheControl = append(plan.CacheControl, manifest.CacheHeader{Match: rule.Match, Value: rule.Value})
 		}

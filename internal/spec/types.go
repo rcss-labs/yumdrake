@@ -173,6 +173,7 @@ type Step struct {
 	Last         []string           `json:"last,omitempty"`
 	CacheControl []CacheControlRule `json:"cache_control,omitempty"`
 	AllowShrink  *bool              `json:"allow_shrink,omitempty"`
+	ReplaceAll   *bool              `json:"replace_all,omitempty"`
 
 	// cf-invalidation
 	Distribution string   `json:"distribution,omitempty"`

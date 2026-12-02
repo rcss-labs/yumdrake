@@ -265,6 +265,7 @@ const fullFrontendSteps = `  - name: pull
       - match: "assets/*"
         value: "max-age=31536000"
     allow_shrink: false
+    replace_all: true
     needs: [build]
   - name: invalidate
     use: cf-invalidation
@@ -312,7 +313,7 @@ func TestFullFrontendJobIsValid(t *testing.T) {
 		t.Errorf("run-code fields = %+v", build)
 	}
 	publish, _ := job.Step("publish")
-	if publish.Delete == nil || !*publish.Delete || len(publish.Last) != 1 || publish.CacheControl[0].Match != "assets/*" || publish.ToAccount != "{account}" {
+	if publish.Delete == nil || !*publish.Delete || len(publish.Last) != 1 || publish.CacheControl[0].Match != "assets/*" || publish.ToAccount != "{account}" || publish.ReplaceAll == nil || !*publish.ReplaceAll {
 		t.Errorf("s3-publish fields = %+v", publish)
 	}
 	check, _ := job.Step("check")
@@ -383,6 +384,8 @@ func TestStepParseRejections(t *testing.T) {
 		{"publish last bad glob", "  - {name: a, use: s3-publish, group: site, from: x, to: \"s3://bucket/s/\", last: [\"[\"]}", "glob"},
 		{"publish cache_control without value", "  - {name: a, use: s3-publish, group: site, from: x, to: \"s3://bucket/s/\", cache_control: [{match: \"*\"}]}", `missing required field "value"`},
 		{"publish delete not bool", "  - {name: a, use: s3-publish, group: site, from: x, to: \"s3://bucket/s/\", delete: maybe}", "boolean"},
+		{"publish replace_all not bool", "  - {name: a, use: s3-publish, group: site, from: x, to: \"s3://bucket/s/\", replace_all: maybe}", "boolean"},
+		{"replace_all on run-code", "  - {name: a, use: run-code, group: site, image: n:1, code: x, replace_all: true}", "replace_all is only allowed on s3-publish"},
 		{"delete on run-code", "  - {name: a, use: run-code, group: site, image: n:1, code: x, delete: true}", "delete is only allowed on s3-publish"},
 		{"distribution missing", "  - {name: a, use: cf-invalidation, group: site}", `missing required field "distribution"`},
 		{"distribution not an arn", "  - {name: a, use: cf-invalidation, group: site, distribution: E123}", "distribution"},
