@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-const testSecretValue = "Zq7!pass-w0rd.XYZ"
+const testMaskedValue = "Zq7!pass-w0rd.XYZ"
 
 // runSecretScript runs a generated script with sh, the secret in the
 // environment, and returns the two output streams separately.
@@ -45,8 +45,8 @@ func needAwk(t *testing.T) {
 
 func TestTheScriptMasksTheSecretInStdoutAndStderrAndKeepsTheExitStatus(t *testing.T) {
 	needAwk(t)
-	std := base64.StdEncoding.EncodeToString([]byte(testSecretValue))
-	header := base64.StdEncoding.EncodeToString([]byte("user:" + testSecretValue))
+	std := base64.StdEncoding.EncodeToString([]byte(testMaskedValue))
+	header := base64.StdEncoding.EncodeToString([]byte("user:" + testMaskedValue))
 	code := strings.Join([]string{
 		`echo "plain: $NPM_TOKEN"`,
 		`echo "base64: ` + std + `"`,
@@ -56,15 +56,15 @@ func TestTheScriptMasksTheSecretInStdoutAndStderrAndKeepsTheExitStatus(t *testin
 		`exit 3`,
 	}, "\n") + "\n"
 	script := mustBootstrap(t, BootstrapInput{Code: code, SecretNames: []string{"NPM_TOKEN"}})
-	if strings.Contains(script, testSecretValue) {
+	if strings.Contains(script, testMaskedValue) {
 		t.Fatal("the script holds the value")
 	}
-	status, stdout, stderr, _ := runSecretScript(t, script, []string{"NPM_TOKEN=" + testSecretValue}, os.Getenv("PATH"))
+	status, stdout, stderr, _ := runSecretScript(t, script, []string{"NPM_TOKEN=" + testMaskedValue}, os.Getenv("PATH"))
 	if status != 3 {
 		t.Errorf("exit status = %d, want the code's 3\nstderr: %s", status, stderr)
 	}
 	for _, text := range []string{stdout, stderr} {
-		for _, leak := range []string{testSecretValue, std[:10], header[8:20]} {
+		for _, leak := range []string{testMaskedValue, std[:10], header[8:20]} {
 			if strings.Contains(text, leak) {
 				t.Errorf("%q leaked in:\n%s", leak, text)
 			}
@@ -144,7 +144,7 @@ func TestTheScriptRefusesToRunTheCodeWithoutAwkOrWithAShortSecret(t *testing.T) 
 			}
 		}
 		script := mustBootstrap(t, BootstrapInput{Code: "touch ran\n", SecretNames: []string{"NPM_TOKEN"}})
-		status, _, stderr, work := runSecretScript(t, script, []string{"NPM_TOKEN=" + testSecretValue}, bin)
+		status, _, stderr, work := runSecretScript(t, script, []string{"NPM_TOKEN=" + testMaskedValue}, bin)
 		if status != StatusDownload || !strings.Contains(stderr, "no awk") {
 			t.Errorf("status %d, stderr %q", status, stderr)
 		}
