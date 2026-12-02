@@ -122,6 +122,14 @@ function scopeText(row: GrantRow, grants: Map<number, AdminGrant>): string {
     .join('; ')
 }
 
+/** Older data may hold a grant with both a label and an environment; the form cannot express it, so editing would widen it. */
+function hasBothScopes(row: GrantRow, grants: Map<number, AdminGrant>): boolean {
+  return row.items.some((item) => {
+    const grant = grants.get(item.id)
+    return item.kind === 'other' && !!grant && grant.label !== '' && grant.environment !== ''
+  })
+}
+
 function memberCount(count: number): string {
   return `${count} ${count === 1 ? 'member' : 'members'}`
 }
@@ -294,9 +302,11 @@ function GroupCard({ group, grants, folders, environmentNames, labels, editingKe
             className: 'groups-actions',
             render: (row) => (
               <span className="groups-remove-list">
-                <Button size="sm" onClick={() => onEdit(row.key)}>
-                  {`Edit grant ${ACTION_WORDS[row.action]}, ${scopeText(row, grantsById)}`}
-                </Button>
+                {!hasBothScopes(row, grantsById) && (
+                  <Button size="sm" onClick={() => onEdit(row.key)}>
+                    {`Edit grant ${ACTION_WORDS[row.action]}, ${scopeText(row, grantsById)}`}
+                  </Button>
+                )}
                 {row.items.map((item) =>
                   confirming === item.id ? (
                     <span className="groups-confirm" key={item.id}>

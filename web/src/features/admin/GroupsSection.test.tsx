@@ -555,6 +555,14 @@ describe('editing a grant', () => {
     expect(requests.slice(before)).toEqual([])
   })
 
+  it('offers no Edit for a legacy grant with both a label and an environment, which could only be widened', async () => {
+    mockState().grants.push({ id: 96, group_id: 2, action: 'cancel', label: 'dev', environment: 'hetzner-01', folder_id: 0 })
+    await openGroups()
+    const row = within(group('QA')).getByRole('row', { name: /Cancel runs/ })
+    expect(within(row).queryByRole('button', { name: /Edit grant/ })).not.toBeInTheDocument()
+    expect(within(row).getByRole('button', { name: 'Remove grant' })).toBeInTheDocument()
+  })
+
   it('edits an unscoped grant of a global action without scope controls', async () => {
     mockState().grants.push({ id: 95, group_id: 2, action: 'view_audit', label: '', environment: '', folder_id: 0 })
     const user = userEvent.setup()
