@@ -555,6 +555,13 @@ describe('editing a grant', () => {
     expect(requests.slice(before)).toEqual([])
   })
 
+  it('shows a short Edit button whose accessible name says which grant it edits', async () => {
+    seedCancel()
+    await openGroups()
+    const button = within(group('QA')).getByRole('button', { name: /Edit grant Cancel runs/ })
+    expect(button).toHaveTextContent(/^Edit$/)
+  })
+
   it('offers no Edit for a legacy grant with both a label and an environment, which could only be widened', async () => {
     mockState().grants.push({ id: 96, group_id: 2, action: 'cancel', label: 'dev', environment: 'hetzner-01', folder_id: 0 })
     await openGroups()

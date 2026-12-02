@@ -303,8 +303,8 @@ function GroupCard({ group, grants, folders, environmentNames, labels, editingKe
             render: (row) => (
               <span className="groups-remove-list">
                 {!hasBothScopes(row, grantsById) && (
-                  <Button size="sm" onClick={() => onEdit(row.key)}>
-                    {`Edit grant ${ACTION_WORDS[row.action]}, ${scopeText(row, grantsById)}`}
+                  <Button size="sm" aria-label={`Edit grant ${ACTION_WORDS[row.action]}, ${scopeText(row, grantsById)}`} onClick={() => onEdit(row.key)}>
+                    Edit
                   </Button>
                 )}
                 {row.items.map((item) =>
