@@ -369,6 +369,7 @@ func TestEveryRouteEnforcesItsAction(t *testing.T) {
 		"GET /api/v1/admin/tokens":                     auth.ManageAccess,
 		"DELETE /api/v1/admin/tokens/{id}":             auth.ManageAccess,
 		"PATCH /api/v1/admin/users/{id}":               auth.ManageAccess,
+		"DELETE /api/v1/admin/users/{id}":              auth.ManageAccess,
 		"GET /api/v1/admin/groups":                     auth.ManageAccess,
 		"POST /api/v1/admin/groups":                    auth.ManageAccess,
 		"PATCH /api/v1/admin/groups/{id}":              auth.ManageAccess,

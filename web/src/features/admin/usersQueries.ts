@@ -37,6 +37,17 @@ export function useCreatePasswordReset() {
   })
 }
 
+/** DELETE one user who has no history; the server answers 409 with its reason otherwise. */
+export function useDeleteUser() {
+  const queryClient = useQueryClient()
+  return useMutation<void, ApiError, number>({
+    mutationFn: (id) => api<void>('DELETE', `/api/v1/admin/users/${id}`),
+    onSuccess: async () => {
+      await Promise.all([usersKey, groupsKey].map((queryKey) => queryClient.invalidateQueries({ queryKey })))
+    },
+  })
+}
+
 export type UserChange = UpdateUserRequest & { id: number }
 
 /** PATCH one user; the id goes into the path and is not sent in the body. */

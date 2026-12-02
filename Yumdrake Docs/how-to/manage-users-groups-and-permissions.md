@@ -33,6 +33,9 @@ Open **Admin, Users**.
   - `local`: a person who signs in with an email and a password.
   - `service`: a machine account for pipelines. It has no browser, so an admin mints its token (see below).
 - **Disable** a user: all of their sessions end and all of their CLI tokens are revoked. Enabling the user again does not bring the tokens back.
+- **Delete** a user: removes the account for good, together with its sessions, tokens, group memberships and any pending reset link. Only a user with no history can be deleted. If the user ever requested or cancelled a run, requested or decided an approval, created or lifted a freeze, or appears as the actor in the audit log, Yumdrake refuses (409) and says the user can only be disabled. Those records name the person who did something, so the user row has to stay. You cannot delete your own account. The delete is recorded in the audit log as `user.delete` with the email. A deleted user's email can be used again: a person signing in with SSO is created fresh, and an admin can add a local user with the same address.
+- **Disable vs delete**: disable when someone leaves or a user has history (it keeps the record and can be undone with Enable). Delete only to clean up an account that was never used, such as one created by mistake.
+- The users list hides disabled users by default. Tick **Show disabled users** to see them and to enable them again. The choice is not remembered between visits.
 - **Groups** of a user: add or remove manual memberships. Memberships that come from SSO are shown separately and are replaced at every SSO sign-in.
 
 Users who sign in with SSO appear on their first sign-in.

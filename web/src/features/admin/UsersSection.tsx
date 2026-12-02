@@ -2,9 +2,9 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { errorMessage } from '../../api/client'
 import { useMe } from '../../auth/session'
 import type { AdminUser, PasswordResetLink, UserSource } from '../../api/types'
-import { Button, Card, Checkbox, DataTable, EmptyState, ErrorState, Field, Loading, Note, Select, StatusPill, Tag, TextInput, type DataColumn } from '../../ui'
+import { Button, Card, Checkbox, ConfirmDialog, DataTable, EmptyState, ErrorState, Field, Loading, Note, Select, StatusPill, Tag, TextInput, type DataColumn } from '../../ui'
 import { changeConflictMessage } from './messages'
-import { useCreatePasswordReset, useCreateUser, useGroups, useUpdateUser, useUsers } from './usersQueries'
+import { useCreatePasswordReset, useCreateUser, useDeleteUser, useGroups, useUpdateUser, useUsers } from './usersQueries'
 import './users.css'
 
 const sourceWords: Record<UserSource, string> = {
@@ -28,6 +28,8 @@ export function UsersSection() {
   const me = useMe()
   const users = useUsers()
   const [editingId, setEditingId] = useState<number | null>(null)
+  // Not remembered anywhere: every visit starts with disabled users hidden.
+  const [showDisabled, setShowDisabled] = useState(false)
 
   if (users.isPending) {
     return <Loading />
@@ -37,10 +39,12 @@ export function UsersSection() {
   }
   const rows = users.data.users
   const editing = rows.find((candidate) => candidate.id === editingId)
+  const visible = showDisabled ? rows : rows.filter((candidate) => !candidate.disabled)
 
   return (
     <div className="users-section">
-      <UsersTable users={rows} canCreate={me.admin} onEditGroups={setEditingId} />
+      <Checkbox label="Show disabled users" checked={showDisabled} onChange={(event) => setShowDisabled(event.target.checked)} />
+      <UsersTable users={visible} canCreate={me.admin} onEditGroups={setEditingId} />
       {editing && <GroupEditor key={editing.id} user={editing} onClose={() => setEditingId(null)} />}
       {me.admin && <CreateUserForm />}
     </div>
@@ -52,6 +56,8 @@ function UsersTable({ users, canCreate, onEditGroups }: { users: AdminUser[]; ca
   const me = useMe()
   const update = useUpdateUser()
   const createReset = useCreatePasswordReset()
+  const remove = useDeleteUser()
+  const [deleting, setDeleting] = useState<AdminUser | null>(null)
   const [failure, setFailure] = useState<{ id: number; message: string } | null>(null)
   const [sessionsLeft, setSessionsLeft] = useState<number | null>(null)
   // The link lives only here: it is shown once and is never stored or cached.
@@ -76,6 +82,17 @@ function UsersTable({ users, canCreate, onEditGroups }: { users: AdminUser[]; ca
         },
       },
     )
+  }
+
+  const confirmDelete = () => {
+    const target = deleting
+    setDeleting(null)
+    if (target === null) {
+      return
+    }
+    setFailure(null)
+    setSessionsLeft(null)
+    remove.mutate(target.id, { onError: (error) => setFailure({ id: target.id, message: changeConflictMessage(error) }) })
   }
 
   const requestResetLink = (user: AdminUser) => {
@@ -140,6 +157,12 @@ function UsersTable({ users, canCreate, onEditGroups }: { users: AdminUser[]; ca
             onCancel={() => setConfirmingId(null)}
             onDisable={() => change(user, true)}
             onEnable={() => change(user, false)}
+            canDelete={user.id !== me.id}
+            deleting={remove.isPending && remove.variables === user.id}
+            onDelete={() => {
+              setFailure(null)
+              setDeleting(user)
+            }}
           />
           {sessionsLeft === user.id && (
             <Note tone="warning">Their open sessions could not be ended. They are refused on every request anyway.</Note>
@@ -170,6 +193,15 @@ function UsersTable({ users, canCreate, onEditGroups }: { users: AdminUser[]; ca
           }
         />
       </Card>
+      <ConfirmDialog
+        open={deleting !== null}
+        title={`Delete ${deleting?.name ?? ''}?`}
+        body="This removes the account for good. Only users with no history can be deleted; otherwise disable them."
+        confirmLabel="Delete user"
+        danger
+        onConfirm={confirmDelete}
+        onCancel={() => setDeleting(null)}
+      />
       {resetFor && (
         <Card className="users-reset">
           <p>
@@ -203,6 +235,9 @@ interface RowActionsProps {
   onCancel: () => void
   onDisable: () => void
   onEnable: () => void
+  canDelete: boolean
+  deleting: boolean
+  onDelete: () => void
 }
 
 function RowActions({
@@ -218,6 +253,9 @@ function RowActions({
   onCancel,
   onDisable,
   onEnable,
+  canDelete,
+  deleting,
+  onDelete,
 }: RowActionsProps) {
   const container = useRef<HTMLDivElement>(null)
   const wasConfirming = useRef(false)
@@ -265,6 +303,11 @@ function RowActions({
       ) : (
         <Button data-focus="disable" size="sm" aria-label={`Disable ${user.name}`} onClick={onAskDisable}>
           Disable
+        </Button>
+      )}
+      {canDelete && (
+        <Button size="sm" variant="danger" loading={deleting} aria-label={`Delete ${user.name}`} onClick={onDelete}>
+          Delete
         </Button>
       )}
     </div>
