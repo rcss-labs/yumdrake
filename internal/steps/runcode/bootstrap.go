@@ -48,6 +48,11 @@ type BootstrapInput struct {
 	Vars      []Var
 	Code      string
 	Uploads   []Upload
+	// SecretNames are the names of the environment variables that hold secrets
+	// (ECS sets them; the script never holds a value). When there are any, the
+	// code's stdout and stderr go through a filter that replaces the values with
+	// ***, and the task fails before the code runs if it cannot do that.
+	SecretNames []string
 	// Delimiter is the here-document delimiter; tests set it, otherwise a random
 	// one is chosen. One that occurs in the code is never used.
 	Delimiter string
@@ -77,6 +82,11 @@ func Bootstrap(in BootstrapInput) (string, error) {
 		}
 		if strings.ContainsRune(v.Value, 0) {
 			return "", fmt.Errorf("the value of %s holds a NUL byte", v.Name)
+		}
+	}
+	for _, name := range in.SecretNames {
+		if !variableName.MatchString(name) {
+			return "", fmt.Errorf("%q is not a usable environment variable name", name)
 		}
 	}
 	delimiter, err := pickDelimiter(in.Code, in.Delimiter)
@@ -131,6 +141,9 @@ func Bootstrap(in BootstrapInput) (string, error) {
 		line("%s=%s", v.Name, quote(v.Value))
 		line("export %s", v.Name)
 	}
+	if len(in.SecretNames) > 0 {
+		writeMaskSetup(&b, in.SecretNames)
+	}
 	line("cat > \"$yd_root/code.sh\" <<'%s'", delimiter)
 	b.WriteString(in.Code)
 	if !strings.HasSuffix(in.Code, "\n") {
@@ -138,7 +151,15 @@ func Bootstrap(in BootstrapInput) (string, error) {
 	}
 	line("%s", delimiter)
 	line("yd_code=0")
-	line("sh -e \"$yd_root/code.sh\" </dev/null || yd_code=$?")
+	if len(in.SecretNames) > 0 {
+		// The code writes into the pipes the filters read; its own exit status is
+		// kept, and the filters are waited for so the last lines are not lost.
+		line("sh -e \"$yd_root/code.sh\" </dev/null >\"$yd_root/out\" 2>\"$yd_root/err\" || yd_code=$?")
+		line("wait \"$yd_p1\" || true")
+		line("wait \"$yd_p2\" || true")
+	} else {
+		line("sh -e \"$yd_root/code.sh\" </dev/null || yd_code=$?")
+	}
 	line("if [ \"$yd_code\" -ne 0 ]; then")
 	line("echo \"yumdrake: the code exited with status $yd_code\" >&2")
 	line("case $yd_code in (%d|%d|%d|%d) yd_code=%d;; esac", StatusFetch, StatusDownload, StatusKeep, StatusCodeCollides, StatusCodeCollides)

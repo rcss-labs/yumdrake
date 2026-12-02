@@ -21,7 +21,10 @@
 // IAM actions the runner's own role needs: ecs:RegisterTaskDefinition,
 // ecs:DescribeTaskDefinition, ecs:RunTask, ecs:DescribeTasks, ecs:ListTasks,
 // ecs:StopTask, iam:PassRole on the execution (and task) role,
-// logs:GetLogEvents, and read, write and delete on the workspace bucket.
+// logs:GetLogEvents, secretsmanager:GetSecretValue on the secrets the steps
+// use (to mask them in the log; see secrets.go), and read, write and delete on
+// the workspace bucket. The execution role needs the same permission, and
+// kms:Decrypt for a customer-managed key, because ECS reads the secrets with it.
 package runcode
 
 import (
@@ -120,9 +123,11 @@ type WorkspaceDeps struct {
 
 // Deps are what the executor needs from the outside.
 type Deps struct {
-	Config    config.RunCode
-	ECS       ECSAPI
-	Logs      LogsAPI
+	Config config.RunCode
+	ECS    ECSAPI
+	Logs   LogsAPI
+	// Secrets reads the values of a step's secrets, only to mask them in the log.
+	Secrets   SecretsAPI
 	Presign   Presigner
 	Store     Store
 	Workspace WorkspaceDeps
@@ -215,6 +220,9 @@ type leg struct {
 	// links are every presigned link made, to scrub them from anything shown.
 	links []string
 	logs  logCopier
+	// masks replaces the values of the step's secrets in anything shown. Nil
+	// when the step has no secrets. It holds the values: it is never logged.
+	masks *masker
 }
 
 // opRecord is the part of a recorded operation the leg looks at.
@@ -350,6 +358,10 @@ func (l *leg) run() queue.Outcome {
 		}
 	}
 
+	// The values are read only to mask them; a task never starts unmasked.
+	if out := l.loadMasks(); out != nil {
+		return *out
+	}
 	retries := l.step.EffectiveRetries()
 	for spot := l.st.Spot; ; spot++ {
 		l.st.Spot = spot

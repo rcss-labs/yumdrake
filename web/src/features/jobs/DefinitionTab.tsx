@@ -44,6 +44,8 @@ function actionFacts(step: JobStep): string[] {
   if (step.code) facts.push(`code: ${step.code.split("\n").length} lines`);
   for (const [name, value] of Object.entries(step.env ?? {}))
     facts.push(`Env: ${name}=${value}`);
+  for (const [name, secret] of Object.entries(step.secrets ?? {}))
+    facts.push(`Secret: ${name} ← ${secret}`);
   if (step.cpu) facts.push(`CPU: ${step.cpu}`);
   if (step.memory) facts.push(`Memory: ${step.memory}`);
   if (step.retries_on_interruption)

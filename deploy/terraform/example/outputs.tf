@@ -52,3 +52,20 @@ output "log_archive_bucket" {
   description = "Name of the bucket that holds archived run logs (YUMDRAKE_LOG_BUCKET)."
   value       = aws_s3_bucket.log_archive.id
 }
+
+# The permission the run-code execution role needs for a step's secrets: ECS reads
+# each value with it when the task starts. The example does not create that role;
+# attach this document to it (add kms:Decrypt on the key if a customer-managed
+# key encrypts the secrets).
+data "aws_iam_policy_document" "run_code_secrets" {
+  statement {
+    sid       = "ReadJobSecretsForRunCodeTasks"
+    actions   = ["secretsmanager:GetSecretValue"]
+    resources = [local.job_secrets_arn_pattern]
+  }
+}
+
+output "run_code_secrets_policy_json" {
+  description = "IAM policy document to attach to the run-code execution role (run_code_execution_role_arn) so ECS can read the secrets a run-code step uses, limited to job_secrets_prefix."
+  value       = data.aws_iam_policy_document.run_code_secrets.json
+}

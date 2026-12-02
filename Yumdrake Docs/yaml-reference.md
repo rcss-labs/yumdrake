@@ -277,11 +277,12 @@ The fields of the actions for files, builds and websites. Each is allowed only o
 | `steps[].target` | string | `s3-action` (`delete`) | Required. An S3 location whose key is not empty and has a written-out part. A key ending in `/` is a folder; any other key is exactly that object. |
 | `steps[].account` | string | `s3-action` (`delete`) | The account that deletes. As above. |
 | `steps[].max_objects` | integer | `s3-action` (`delete`) | 1 to 100000. Default 10000. More matches than this fail the plan. |
-| `steps[].image` | string | `run-code` | Required. A tag or a `sha256:` digest; no tag means refused (`image "x" needs an explicit tag or digest`), and so does `latest` without a digest. The image needs `sh`, `tar` and `curl`. |
+| `steps[].image` | string | `run-code` | Required. A tag or a `sha256:` digest; no tag means refused (`image "x" needs an explicit tag or digest`), and so does `latest` without a digest. The image needs `sh`, `tar` and `curl`, and `awk` and `mkfifo` when the step uses `secrets`. |
 | `steps[].code` | string | `run-code` | Required. At most 16 KiB. Run with `sh -e`. Placeholders are never filled in. |
 | `steps[].path` | string | `run-code` | A workspace path. The code runs in it, and is given the entries at or below it. Default: the root. |
 | `steps[].keep` | list | `run-code` | Workspace paths, from the root, that the step leaves for later steps. Each must exist after the code; links are refused. |
 | `steps[].env` | mapping | `run-code` | Up to 64 names (`[A-Z_][A-Z0-9_]*`, not starting `YD_` or `AWS_`) to values of at most 4096 bytes. Placeholders work in the values. |
+| `steps[].secrets` | mapping | `run-code` | Up to 32 entries of environment variable name to secret name, for example `NPM_TOKEN: npm_token`. Names follow the rules of `env` names and may not also be in `env`; a value is a secret defined under **Admin, Secrets** (`[a-z][a-z0-9_]{0,62}`). Placeholders are not filled in on either side. The plan pins each secret's ARN; the code gets the value as the variable, and the value is masked as `***` in the run log. A value shorter than 4 characters is refused. See [Manage secrets](how-to/manage-secrets.md). |
 | `steps[].cpu`, `steps[].memory` | integer | `run-code` | A Fargate size, memory in MiB. Default 2048 and 4096. |
 | `steps[].retries_on_interruption` | integer | `run-code` | 0 to 5. How many times to start the task again when Spot takes it. Default 2. |
 | `steps[].cache` | boolean | `run-code` | `true` reuses the kept paths when everything the code can see is the same. |

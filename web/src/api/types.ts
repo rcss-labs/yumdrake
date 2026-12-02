@@ -243,6 +243,8 @@ export interface JobStep {
   path?: string;
   keep?: string[];
   env?: Record<string, string>;
+  /** run-code: environment variable name to secret name (Admin, Secrets). */
+  secrets?: Record<string, string>;
   cpu?: number;
   memory?: number;
   retries_on_interruption?: number;
@@ -1119,6 +1121,8 @@ export interface PlanStep {
   path?: string;
   keep?: string[];
   env?: Record<string, string>;
+  /** The secrets the code gets, pinned to the ARN the plan found. Never a value. */
+  secrets?: { env: string; name: string; arn: string }[];
   cpu?: number;
   memory?: number;
   cache?: boolean;

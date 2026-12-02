@@ -226,6 +226,15 @@
               "^[A-Z_][A-Z0-9_]{0,63}$": { "type": "string" }
             }
           },
+          "secrets": {
+            "type": "object",
+            "description": "run-code only: secrets from Admin, Secrets that the code gets as environment variables, as ENV_NAME: secret_name. Env names follow the rules of env and may not also be in env; at most 32. Placeholders are not filled in. The value is never stored or shown by Yumdrake; the task's execution role reads it from AWS Secrets Manager.",
+            "additionalProperties": false,
+            "maxProperties": 32,
+            "patternProperties": {
+              "^[A-Z_][A-Z0-9_]{0,63}$": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,62}$" }
+            }
+          },
           "cpu": {
             "type": "integer",
             "description": "run-code only: Fargate CPU units (256, 512, 1024, 2048, 4096, 8192 or 16384). Default 2048.",

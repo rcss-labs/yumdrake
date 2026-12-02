@@ -8,6 +8,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs"
 	"github.com/aws/aws-sdk-go-v2/service/ecs"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
 
 	"github.com/rcss-labs/yumdrake/internal/awsx"
 	"github.com/rcss-labs/yumdrake/internal/workspace"
@@ -27,6 +28,13 @@ type ECSAPI interface {
 // LogsAPI is the part of the CloudWatch Logs client the executor uses.
 type LogsAPI interface {
 	GetLogEvents(ctx context.Context, in *cloudwatchlogs.GetLogEventsInput, opts ...func(*cloudwatchlogs.Options)) (*cloudwatchlogs.GetLogEventsOutput, error)
+}
+
+// SecretsAPI is the part of the Secrets Manager client the runner uses to read
+// a value it must mask; *secretsmanager.Client satisfies it. The region of each
+// call is set per call, from the secret's ARN.
+type SecretsAPI interface {
+	GetSecretValue(ctx context.Context, in *secretsmanager.GetSecretValueInput, opts ...func(*secretsmanager.Options)) (*secretsmanager.GetSecretValueOutput, error)
 }
 
 // Store is the runner's own identity's S3 client: what the workspace needs,
@@ -149,6 +157,9 @@ func NewECS(cfg aws.Config) ECSAPI { return ecs.NewFromConfig(cfg) }
 
 // NewLogs builds the CloudWatch Logs client.
 func NewLogs(cfg aws.Config) LogsAPI { return cloudwatchlogs.NewFromConfig(cfg) }
+
+// NewSecrets builds the Secrets Manager client of the runner's own identity.
+func NewSecrets(cfg aws.Config) SecretsAPI { return secretsmanager.NewFromConfig(cfg) }
 
 // NewStore builds the S3 client of the runner's own identity.
 func NewStore(cfg aws.Config, options awsx.Options) Store {

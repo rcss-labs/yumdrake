@@ -1,6 +1,8 @@
 package spec
 
 import (
+	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -358,6 +360,14 @@ func TestStepParseRejections(t *testing.T) {
 		{"env name lower case", "  - {name: a, use: run-code, group: site, image: n:1, code: x, env: {api_url: x}}", "env name"},
 		{"env name YD_", "  - {name: a, use: run-code, group: site, image: n:1, code: x, env: {YD_X: x}}", "YD_"},
 		{"env name AWS_", "  - {name: a, use: run-code, group: site, image: n:1, code: x, env: {AWS_X: x}}", "AWS_"},
+		{"secret env name lower case", "  - {name: a, use: run-code, group: site, image: n:1, code: x, secrets: {npm_token: npm_token}}", "secrets name"},
+		{"secret env name YD_", "  - {name: a, use: run-code, group: site, image: n:1, code: x, secrets: {YD_X: npm_token}}", "YD_"},
+		{"secret env name AWS_", "  - {name: a, use: run-code, group: site, image: n:1, code: x, secrets: {AWS_X: npm_token}}", "AWS_"},
+		{"secret name invalid", "  - {name: a, use: run-code, group: site, image: n:1, code: x, secrets: {T: NPM-Token}}", "secret name"},
+		{"secret name is a placeholder", "  - {name: a, use: run-code, group: site, image: n:1, code: x, secrets: {T: \"{env}\"}}", "secret name"},
+		{"secret collides with env", "  - {name: a, use: run-code, group: site, image: n:1, code: x, env: {T: x}, secrets: {T: npm_token}}", "both env and secrets"},
+		{"secrets too many", "  - {name: a, use: run-code, group: site, image: n:1, code: x, secrets: {" + manySecrets(33) + "}}", "at most 32"},
+		{"secrets on verify", "  - {name: a, use: verify, group: site, url: \"https://x\", secrets: {T: npm_token}}", "secrets is only allowed on run-code"},
 		{"cpu not a fargate size", "  - {name: a, use: run-code, group: site, image: n:1, code: x, cpu: 300}", "cpu"},
 		{"memory not valid for cpu", "  - {name: a, use: run-code, group: site, image: n:1, code: x, cpu: 256, memory: 8192}", "memory"},
 		{"memory without cpu uses the default cpu", "  - {name: a, use: run-code, group: site, image: n:1, code: x, memory: 1024}", "memory"},
@@ -596,5 +606,30 @@ func TestWorkspaceProducerPicksTheLastWriterOfAChainAndFailsClosedOtherwise(t *t
 	}
 	if got := diamond.WorkspaceWriters("p", "dist"); len(got) != 3 {
 		t.Errorf("writers = %d, want root, left and right", len(got))
+	}
+}
+
+func manySecrets(n int) string {
+	var entries []string
+	for i := 0; i < n; i++ {
+		entries = append(entries, fmt.Sprintf("S%d: s%d", i, i))
+	}
+	return strings.Join(entries, ", ")
+}
+
+func TestRunCodeSecretsParseAsEnvNameToSecretName(t *testing.T) {
+	steps := "  - {name: build, use: run-code, group: site, image: n:1, code: x, env: {A: b}, secrets: {NPM_TOKEN: npm_token, _X: db_password}}"
+	job, problems := ParseJob("jobs/frontend.yaml", []byte(jobYAML(siteGroup, steps)))
+	if len(problems) > 0 {
+		t.Fatalf("parse: %v", problems)
+	}
+	build, _ := job.Step("build")
+	want := map[string]string{"NPM_TOKEN": "npm_token", "_X": "db_password"}
+	if !reflect.DeepEqual(build.Secrets, want) {
+		t.Errorf("Secrets = %v, want %v", build.Secrets, want)
+	}
+	expanded, err := build.Expand(map[string]string{"env": "prod"})
+	if err != nil || !reflect.DeepEqual(expanded.Secrets, want) {
+		t.Errorf("Expand changed Secrets: %v, %v", expanded.Secrets, err)
 	}
 }

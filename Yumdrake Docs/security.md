@@ -77,6 +77,21 @@ A `run-code` step runs the job's own code, so whoever can write a job file can r
 
 Treat a `run-code` step as you treat a CI job: people who can change job files can run code in your account.
 
+## Secrets in run-code steps
+
+A step's `secrets` give the code values from AWS Secrets Manager as environment variables. The value never passes through Yumdrake's database, API, plan, manifest, audit log or run log: the plan pins the ARN, ECS reads the value with the execution role when the task starts, and the runner reads it once into memory only to mask it. Errors name the secret and the AWS error code, never the value.
+
+Masking has two layers. In the task, the code's stdout and stderr go through an `awk` filter that replaces the value, its base64 forms and each line of a multi-line value with `***` before they reach CloudWatch Logs; the task fails before the code runs if the filter cannot run. In the runner, the log is masked again when it is copied into the run log. A value shorter than 4 characters is refused, because masking it would destroy the log.
+
+What it does not protect against:
+
+- **A job that means to leak.** Code that reverses, splits, re-encodes or otherwise transforms the value, or sends it to another place (the network, the kept files of the workspace, a file the next step reads), defeats masking. Anyone who can write a job file can read every secret that job may name. Limit who can change job files, and give each secret only the access it needs. Defining a secret under **Admin, Secrets** (`manage_secrets`) makes it usable by every job.
+- **A task role.** If you give the code a task role, it may be able to read other secrets itself.
+- **The container environment.** Anyone who can read the task's environment on the host (the code can) sees the value; ECS API access does not show it.
+- **Fields of a JSON secret** printed on their own, and **binary output**, which the filter alters.
+
+The execution role and the runner's role need `secretsmanager:GetSecretValue` only on `yumdrake-jobs/*` (and `kms:Decrypt` for a customer-managed key); see [Manage secrets](how-to/manage-secrets.md#what-you-need-in-aws).
+
 ## The URL check of verify
 
 A `verify` step with a `url` makes the runner call an address chosen by whoever writes the job. The runner refuses loopback, link-local (including the cloud metadata service), unspecified and multicast addresses, and resolves a name once, then connects to the address it checked. Private ranges are allowed on purpose. Everything the runner's network can reach in them can be called by a job author, and a status or a text match can tell the author whether it answered. Deny what must stay out of reach with `YUMDRAKE_VERIFY_URL_DENY`: **at least the addresses of Yumdrake's own PostgreSQL, Valkey and API**, and any internal service whose answer should not be probed. With `YUMDRAKE_VERIFY_URL_ALLOW` you can instead list the only hosts and ranges a job may ask. A refused address fails the step with `the URL resolves to an address verify may not call` or `the URL is not allowed by the runner's settings`. The answer is never logged.

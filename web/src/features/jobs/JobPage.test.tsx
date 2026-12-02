@@ -269,6 +269,7 @@ describe("the job page", () => {
         keep: ["dist"],
         code: "npm ci\nnpm run build\n",
         env: { MODE: "prod" },
+        secrets: { NPM_TOKEN: "npm_token" },
         cpu: 1024,
         memory: 2048,
         cache: "npm",
@@ -322,6 +323,9 @@ describe("the job page", () => {
     expect(within(item("build")).queryByText(/npm ci/)).not.toBeInTheDocument();
     expect(
       within(item("build")).getByText("Env: MODE=prod"),
+    ).toBeInTheDocument();
+    expect(
+      within(item("build")).getByText("Secret: NPM_TOKEN ← npm_token"),
     ).toBeInTheDocument();
     expect(within(item("build")).getByText("Keeps: dist")).toBeInTheDocument();
     expect(

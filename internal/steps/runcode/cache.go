@@ -80,10 +80,15 @@ func (l *leg) newCache(inputs []input, vars []Var) *cacheRun {
 	}
 	keep := append([]string(nil), l.plan.Keep...)
 	sort.Strings(keep)
-	raw, _ := json.Marshal(map[string]any{
+	key := map[string]any{
 		"v": cacheKeyVersion, "image": l.plan.Image, "code": l.step.Code, "path": l.plan.Path, "keep": keep,
 		"env": observed, "arch": l.x.d.Config.CPUArchitecture, "inputs": ids,
-	})
+	}
+	if refs := l.secretRefs(); len(refs) > 0 {
+		// Names and ARNs, never values: a rotated value does not change the key.
+		key["secrets"] = refs
+	}
+	raw, _ := json.Marshal(key)
 	sum := sha256.Sum256(raw)
 	return &cacheRun{l: l, base: l.x.d.Workspace.Prefix + "cache/" + hex.EncodeToString(sum[:]) + "/"}
 }

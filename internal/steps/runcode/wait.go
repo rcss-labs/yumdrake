@@ -202,7 +202,7 @@ func (l *leg) exitFailure(status int) verdict {
 		return ended("failed", "the task could not fetch its start-up script", "the link to it may have expired or the subnets cannot reach S3")
 	case StatusDownload:
 		l.env.Log("error", "The task could not set up the workspace files.")
-		return ended("failed", "the task could not download the workspace files the code needs", "the image needs sh, tar and curl, and the subnets need a route to S3; the log says which")
+		return ended("failed", "the task could not download the workspace files the code needs", "the image needs sh, tar and curl (and awk and mkfifo for a step that uses secrets), and the subnets need a route to S3; the log says which")
 	case StatusKeep:
 		l.env.Log("error", "The code finished, but a path to keep was not usable.")
 		return ended("failed", "the code finished but a path to keep was missing, held a link, or could not be uploaded", "the log says which")
@@ -331,7 +331,7 @@ func (l *leg) addLogLine(message, group, stream string) bool {
 			l.env.Log("warn", fmt.Sprintf("log truncated: the task wrote more than %d lines or %d KiB; the rest is only in CloudWatch Logs (group %s, stream %s).", maxLogLines, maxLogBytes>>10, group, stream))
 			return false
 		}
-		line = plainLine(redact(line, l.links))
+		line = plainLine(redact(l.masks.apply(line), l.links))
 		l.logs.lines++
 		l.logs.bytes += len(line)
 		l.env.Log("info", line)
@@ -341,7 +341,7 @@ func (l *leg) addLogLine(message, group, stream string) bool {
 
 // scrub is the last guard: nothing that looks like a link leaves in an outcome.
 func (l *leg) scrub(out queue.Outcome) queue.Outcome {
-	out.FailureShort = redact(out.FailureShort, l.links)
-	out.FailureDetail = redact(out.FailureDetail, l.links)
+	out.FailureShort = redact(l.masks.apply(out.FailureShort), l.links)
+	out.FailureDetail = redact(l.masks.apply(out.FailureDetail), l.links)
 	return out
 }

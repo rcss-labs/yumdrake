@@ -592,6 +592,9 @@ type harness struct {
 	region    string
 	// produceFiles makes the finished task put files, not folders.
 	produceFiles bool
+	// secrets are what the plan pinned for the step; sm is Secrets Manager.
+	secrets []manifest.PlannedSecret
+	sm      *fakeSecrets
 }
 
 func newHarness(t *testing.T, modify ...func(*harness)) *harness {
@@ -610,6 +613,7 @@ func newHarness(t *testing.T, modify ...func(*harness)) *harness {
 		vars:   map[string]string{"api_url": "https://api.example.com"},
 	}
 	h.ecs = &fakeECS{h: h}
+	h.sm = &fakeSecrets{}
 	h.step.Env = map[string]string{"API": "https://api"}
 	for _, m := range modify {
 		m(h)
@@ -674,6 +678,7 @@ func (h *harness) executeAs(runID int64) queue.Outcome {
 	h.plan = manifest.StepPlan{
 		Name: h.step.Name, Use: "run-code", Image: h.step.Image, CodeSHA256: hex.EncodeToString(sum[:]), Path: h.step.Path,
 		Keep: h.step.Keep, Env: h.step.Env, CPU: 2048, Memory: 4096, Cache: h.step.Cache != nil && *h.step.Cache,
+		Secrets: h.secrets,
 	}
 	steps := append(append([]manifest.StepPlan(nil), h.others...), h.plan)
 	raw, _ := json.Marshal(manifest.Manifest{RunID: runID, Services: []manifest.Service{{Name: "web", Steps: steps}}})
@@ -697,7 +702,7 @@ func (h *harness) executeAs(runID int64) queue.Outcome {
 	h.env.PresetOps = append(h.env.PresetOps, h.pre...)
 	h.pre = nil
 	deps := Deps{
-		Config: h.cfg, ECS: h.ecs, Logs: h.logs, Presign: h.presign, Store: h.store,
+		Config: h.cfg, ECS: h.ecs, Logs: h.logs, Presign: h.presign, Store: h.store, Secrets: h.sm,
 		Workspace: WorkspaceDeps{Bucket: "yd-ws", Prefix: "yd/"},
 		Inventory: func(context.Context, int64) (spec.Inventory, error) {
 			return spec.Inventory{Services: map[string]spec.Service{"web": {Environments: map[string]spec.ServiceEnv{"prod": {Vars: h.vars}}}}}, nil
