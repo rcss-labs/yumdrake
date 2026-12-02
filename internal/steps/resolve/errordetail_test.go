@@ -34,10 +34,11 @@ func TestErrorDetailOfARealMkdirInAReadOnlyDirectory(t *testing.T) {
 		t.Skip("root can write anywhere")
 	}
 	dir := t.TempDir()
-	if err := os.Chmod(dir, 0o555); err != nil {
+	// Read and search only: creating an entry fails. The directory stays empty, so the test's
+	// cleanup can still remove it.
+	if err := os.Chmod(dir, 0o500); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
 	_, err := os.MkdirTemp(filepath.Join(dir), "x-")
 	if got := ErrorDetail("making a directory", err); got != "making a directory failed: permission denied" {
 		t.Errorf("ErrorDetail = %q", got)
