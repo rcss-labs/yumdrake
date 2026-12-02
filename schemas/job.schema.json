@@ -101,6 +101,11 @@
           "type": "string",
           "description": "Go duration such as 15m or 24h. Default 24h.",
           "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$"
+        },
+        "slack": {
+          "type": "string",
+          "description": "Slack channel for approval messages, starting with #, or none to send none. Without it they go to notify.slack.",
+          "pattern": "^(none|#\\S+)$"
         }
       }
     },

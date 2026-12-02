@@ -1158,6 +1158,7 @@ approval:
   when:
     labels: [prod]
   expires: 24h
+  slack: "#prod-approvals"
 ```
 
 A run in an environment with one of these labels does not start by itself. It waits until a second person approves it.
@@ -1166,6 +1167,7 @@ A run in an environment with one of these labels does not start by itself. It wa
 | --- | --- |
 | `when.labels:` | The labels that need an approval. Each one must also be in `environment.labels`. |
 | `expires:` | Optional. How long the approver has. Default `24h`. After that the run expires and nothing is deployed. |
+| `slack:` | Optional. A channel in quotes, such as `"#prod-approvals"`, for the approval messages. `none` sends them nowhere. Left out, they go to the `notify` channel. |
 
 > **Why?** A second pair of eyes before production. The approver sees the exact plan: which versions, which config keys change. The person who started the run cannot approve it themselves, unless they are a global administrator.
 
@@ -1176,7 +1178,7 @@ notify:
   slack: "#deployments"
 ```
 
-The Slack channel that hears about this job's runs. The name starts with `#` and must be in quotes, because YAML would otherwise read it as a comment. An administrator connects Slack once, under **Admin**.
+The Slack channel that hears about this job's runs. The name starts with `#` and must be in quotes, because YAML would otherwise read it as a comment. The approval messages go here too, unless `approval.slack` names another channel or `none`. An administrator connects Slack once, under **Admin**.
 
 ### A complete job file
 
@@ -1689,7 +1691,8 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `groups.<id>.services` | Yes | At least one service. A service is in only one group of a job. |
 | `approval.when.labels` | With `approval` | Labels that are also in `environment.labels`. |
 | `approval.expires` | No | A duration. Default `24h`. |
-| `notify.slack` | No | A channel name starting with `#`, in quotes. |
+| `approval.slack` | No | A channel starting with `#`, in quotes, or `none`. |
+| `notify.slack` | No | A channel name starting with `#`, in quotes. Also used for approval messages when `approval.slack` is not set. |
 | `steps[].name` | Yes | A name, unique in the job. |
 | `steps[].use` | Yes | An action: `copy-config`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `s3-action`, `run-code`, `s3-publish` or `cf-invalidation`. |
 | `steps[].group` | Yes | A group id from `groups`. |

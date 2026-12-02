@@ -78,6 +78,7 @@ type harnessOptions struct {
 	limits         Limits
 	quotas         RunQuotas
 	slackChannel   string // job.notify.slack; empty means no notifications
+	approvalSlack  string // job.approval.slack
 	onRunFinal     func(ctx context.Context, runID int64)
 }
 
@@ -173,7 +174,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	}
 	h.job.SlackChannel = opts.slackChannel
 	if len(opts.approvalFor) > 0 {
-		h.job.Approval = &spec.Approval{Labels: opts.approvalFor, Expires: opts.approvalExpiry}
+		h.job.Approval = &spec.Approval{Labels: opts.approvalFor, Expires: opts.approvalExpiry, Slack: opts.approvalSlack}
 	}
 
 	source, err := store.CreateJobSource(ctx, pool, store.JobSource{FolderID: folder.ID, Repo: "acme/jobs", Branch: "main", Path: "release.yaml"})

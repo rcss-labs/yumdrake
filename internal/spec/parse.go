@@ -47,7 +47,7 @@ var (
 	jobFile           = []string{"job", "title", "folder", "environment", "groups", "approval", "notify", "steps"}
 	jobEnvironment    = []string{"labels"}
 	groupFields       = []string{"label", "services"}
-	approvalFields    = []string{"when", "expires"}
+	approvalFields    = []string{"when", "expires", "slack"}
 	approvalWhen      = []string{"labels"}
 	notifyFields      = []string{"slack"}
 	stepFields        = []string{
@@ -912,6 +912,19 @@ func (p *parser) approval(n *yaml.Node) *Approval {
 	if node := fields["expires"]; node != nil {
 		if expires := p.duration(node, "approval.expires"); expires > 0 {
 			approval.Expires = expires
+		}
+	}
+	if node := fields["slack"]; node != nil {
+		// An unquoted #channel is a YAML comment, so the value is null: report it
+		// as an empty channel rather than as a missing string.
+		channel := ""
+		if node.ShortTag() != "!!null" {
+			channel = p.singleLine(node, "approval.slack")
+		}
+		if channel == ApprovalSlackNone || (len(channel) > 1 && strings.HasPrefix(channel, "#") && !strings.ContainsFunc(channel, unicode.IsSpace)) {
+			approval.Slack = channel
+		} else {
+			p.add(node.Line, "approval.slack %q must be a channel starting with # or none", channel)
 		}
 	}
 	return approval

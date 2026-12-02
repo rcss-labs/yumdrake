@@ -269,7 +269,7 @@ export function buildJobDefinition(
     labels,
     labels_line: 4,
     groups,
-    approval: approvalLabels.length > 0 ? { labels: approvalLabels, expires: 4 * 3600 * 1e9, line: 9 } : null,
+    approval: approvalLabels.length > 0 ? { labels: approvalLabels, expires: 4 * 3600 * 1e9, slack: '', line: 9 } : null,
     slack_channel: '#deployments',
     steps: [
       { name: 'copy-config', use: 'copy-config', group: groups[0]?.id ?? '', max_parallel: 4, timeout: 0, needs: [], line: 14 },

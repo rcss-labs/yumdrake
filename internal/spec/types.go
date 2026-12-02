@@ -200,10 +200,16 @@ type Group struct {
 	Line     int      `json:"line"`
 }
 
+// ApprovalSlackNone is the approval.slack value that sends approval messages nowhere.
+const ApprovalSlackNone = "none"
+
 type Approval struct {
 	Labels  []string      `json:"labels"`
 	Expires time.Duration `json:"expires"`
-	Line    int           `json:"line"` // line of approval.when.labels
+	// Slack is where approval messages go: "" when the file does not say (they
+	// follow notify.slack), ApprovalSlackNone, or a channel starting with #.
+	Slack string `json:"slack"`
+	Line  int    `json:"line"` // line of approval.when.labels
 }
 
 // Limits of a job's folder path.

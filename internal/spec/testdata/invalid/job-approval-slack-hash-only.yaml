@@ -1,0 +1,19 @@
+apiVersion: yumdrake/v1
+kind: Job
+job: deploy-backend
+title: "Backend"
+folder: Backend
+approval:
+  when:
+    labels: [prod]
+  slack: "#"
+environment:
+  labels: [dev, prod]
+groups:
+  backends:
+    label: Backend services
+    services: [backend-api]
+steps:
+  - name: config-backends
+    group: backends
+    use: copy-config

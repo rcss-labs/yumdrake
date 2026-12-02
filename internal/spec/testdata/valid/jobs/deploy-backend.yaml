@@ -19,6 +19,7 @@ approval:
   when:
     labels: [prod]
   expires: 24h
+  slack: "#approvers"
 
 notify:
   slack: "#deployments"
