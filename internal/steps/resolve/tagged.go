@@ -249,6 +249,33 @@ var refreshUnderWay = map[string]bool{
 	"Pending": true, "InProgress": true, "Cancelling": true, "RollbackInProgress": true, "Baking": true,
 }
 
+// CallError names the AWS action whose call failed, for a function that makes
+// several. Its text is the wrapped error's.
+type CallError struct {
+	API string
+	Err error
+}
+
+func (e *CallError) Error() string { return e.Err.Error() }
+func (e *CallError) Unwrap() error { return e.Err }
+
+// APIOf returns the action a CallError names, or fallback.
+func APIOf(err error, fallback string) string {
+	var call *CallError
+	if errors.As(err, &call) {
+		return call.API
+	}
+	return fallback
+}
+
+// UnreadableRecordError says a group's yumdrake:resume tag is not a record this
+// version can read. The group's name is the only thing it carries.
+type UnreadableRecordError struct{ Group string }
+
+func (e *UnreadableRecordError) Error() string {
+	return fmt.Sprintf("group %q has a %s tag that cannot be read", e.Group, resumestate.ResumeTagKey)
+}
+
 // FindGroups lists the Auto Scaling groups of the selector's region that carry
 // every tag, sorted by name, with their current sizes, the sizes recorded in
 // their yumdrake:resume tag and whether an instance refresh is under way. A tag
@@ -267,7 +294,7 @@ func FindGroups(ctx context.Context, api AutoScalingAPI, selector spec.TagSelect
 		page, err := api.DescribeAutoScalingGroups(callCtx, &autoscaling.DescribeAutoScalingGroupsInput{Filters: filters, NextToken: token})
 		cancel()
 		if err != nil {
-			return nil, err
+			return nil, &CallError{API: "autoscaling:DescribeAutoScalingGroups", Err: err}
 		}
 		for _, group := range page.AutoScalingGroups {
 			if !groupHasTags(group.Tags, selector.Tags) {
@@ -283,7 +310,7 @@ func FindGroups(ctx context.Context, api AutoScalingAPI, selector spec.TagSelect
 				}
 				record, err := resumestate.DecodeGroupRecord(aws.ToString(tag.Value))
 				if err != nil {
-					return nil, fmt.Errorf("group %q has a %s tag that cannot be read", pinned.Name, resumestate.ResumeTagKey)
+					return nil, &UnreadableRecordError{Group: pinned.Name}
 				}
 				pinned.Recorded = &manifest.GroupSizes{Min: &record.Min, Max: &record.Max, Desired: &record.Desired}
 			}
@@ -303,7 +330,7 @@ func FindGroups(ctx context.Context, api AutoScalingAPI, selector spec.TagSelect
 		refreshes, err := api.DescribeInstanceRefreshes(callCtx, &autoscaling.DescribeInstanceRefreshesInput{AutoScalingGroupName: aws.String(found[i].Name)})
 		cancel()
 		if err != nil {
-			return nil, err
+			return nil, &CallError{API: "autoscaling:DescribeInstanceRefreshes", Err: err}
 		}
 		for _, refresh := range refreshes.InstanceRefreshes {
 			if refreshUnderWay[string(refresh.Status)] {
@@ -359,11 +386,11 @@ func (s *serviceRun) planGroups(ctx context.Context, step spec.Step, plan *manif
 	case errors.Is(err, ErrTooManyResources):
 		fail(limit, fmt.Sprintf("more than %d groups match, at most %d are allowed", maxFoundResources, MaxGroupsPerLeg))
 		return
-	case err != nil && strings.Contains(err.Error(), resumestate.ResumeTagKey):
+	case errors.As(err, new(*UnreadableRecordError)):
 		fail(found, err.Error())
 		return
 	case err != nil:
-		fail(found, ErrorDetail("autoscaling:DescribeAutoScalingGroups", err))
+		fail(found, ErrorDetail(APIOf(err, "autoscaling:DescribeAutoScalingGroups"), err))
 		return
 	case len(groups) == 0:
 		fail(found, fmt.Sprintf("no Auto Scaling group in %s has the tags %s", selector.Region, FormatTags(selector.Tags)))

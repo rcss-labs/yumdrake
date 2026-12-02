@@ -343,12 +343,89 @@ func TestAThrottledReadDuringTheWaitIsWaitedOutAndAThrottledChangeIsNotARefusal(
 	if !strings.Contains(f.log(), "trying again") {
 		t.Errorf("the throttled read was not retried:\n%s", f.log())
 	}
+}
 
-	g := newFixture(t)
-	g.aws.add("i-1", "running")
-	g.aws.failNext["ec2:StopInstances"] = []error{refusal(503, "RequestLimitExceeded")}
-	out := g.run("stop")
-	g.want(out, "unknown") // throttled on a change: whether it went through is not known
+// A throttled call was turned away before it acted: stop and start are asked for again
+// within the leg's timeout, so the leg does not keep its locks as unknown.
+func TestAThrottledStopOrStartIsAskedForAgainAndSucceeds(t *testing.T) {
+	for _, do := range []string{"stop", "start"} {
+		t.Run(do, func(t *testing.T) {
+			f := newFixture(t)
+			from, api := "running", "ec2:StopInstances"
+			if do == "start" {
+				from, api = "stopped", "ec2:StartInstances"
+			}
+			f.aws.add("i-1", from)
+			f.aws.failNext[api] = []error{refusal(503, "RequestLimitExceeded"), refusal(503, "RequestLimitExceeded")}
+			f.want(f.run(do), "succeeded")
+			if f.aws.called(api) != 3 {
+				t.Errorf("%s was called %d times, want 3", api, f.aws.called(api))
+			}
+		})
+	}
+}
+
+func TestAChangeThrottledUntilTheTimeoutFailsWithTheCode(t *testing.T) {
+	f := newFixture(t)
+	f.aws.add("i-1", "running")
+	f.aws.failAlways["ec2:StopInstances"] = refusal(503, "RequestLimitExceeded")
+	out := f.run("stop")
+	f.want(out, "failed")
+	if !strings.Contains(out.FailureShort, "RequestLimitExceeded") {
+		t.Errorf("FailureShort = %q", out.FailureShort)
+	}
+}
+
+// A reboot has no state to look at afterwards, so a throttled reboot is not asked for again.
+func TestAThrottledRebootIsNotRepeatedAndEndsUnknown(t *testing.T) {
+	f := newFixture(t)
+	f.aws.add("i-1", "running")
+	f.aws.failNext["ec2:RebootInstances"] = []error{refusal(503, "RequestLimitExceeded")}
+	f.want(f.run("reboot"), "unknown")
+	if f.aws.called("ec2:RebootInstances") != 1 {
+		t.Errorf("reboot called %d times", f.aws.called("ec2:RebootInstances"))
+	}
+}
+
+// The pinned-set guard applies before the change only. An instance that is terminated while
+// a stop is being waited for counts as stopped; for start and reboot it fails the leg.
+func TestAnInstanceTerminatedDuringAStopWaitCountsAsStopped(t *testing.T) {
+	f := newFixture(t)
+	f.aws.add("i-1", "running")
+	f.aws.add("i-2", "running")
+	f.aws.settleIn = 3
+	reads := 0
+	f.aws.onCall = func(api string) {
+		if api != "ec2:DescribeInstances" {
+			return
+		}
+		reads++
+		if reads == 4 {
+			f.aws.mu.Lock()
+			f.aws.find("i-2").state, f.aws.find("i-2").target = "terminated", "terminated"
+			f.aws.mu.Unlock()
+		}
+	}
+	f.want(f.run("stop"), "succeeded")
+}
+
+// The read of the states that decides whether a change is still needed is asked again when throttled.
+func TestAThrottledReadOfTheStatesBeforeAChangeIsAskedAgain(t *testing.T) {
+	f := newFixture(t)
+	f.aws.add("i-1", "running")
+	reads := 0
+	f.aws.onCall = func(api string) {
+		if api != "ec2:DescribeInstances" {
+			return
+		}
+		reads++
+		if reads == 2 { // the read inside needed(), after the listing
+			f.aws.mu.Lock()
+			f.aws.failNext["ec2:DescribeInstances"] = []error{refusal(400, "RequestLimitExceeded")}
+			f.aws.mu.Unlock()
+		}
+	}
+	f.want(f.run("stop"), "succeeded")
 }
 
 func TestAThrottledListingBeforeTheChangeIsAskedAgain(t *testing.T) {

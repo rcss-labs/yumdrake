@@ -264,6 +264,16 @@ func (l *leg) states() (map[string]string, error) {
 	}
 }
 
+// statesNow is states for the reads that decide whether a change is still to be
+// made; a throttled one is asked again.
+func (l *leg) statesNow() (states map[string]string, err error) {
+	err = resolve.Retry(l.ctx, 4, time.Second, func(context.Context) error {
+		states, err = l.states()
+		return err
+	})
+	return states, err
+}
+
 // checksOK returns the ids whose instance and system status checks are ok.
 func (l *leg) checksOK() (map[string]bool, error) {
 	ok := make(map[string]bool, len(l.ids))
@@ -352,7 +362,7 @@ func (l *leg) change(op, label, api string, live []manifest.PinnedInstance, need
 		return map[string]int{"instances": len(ids)}, err
 	}
 	needed := func() (bool, error) {
-		states, err := l.states()
+		states, err := l.statesNow()
 		if err != nil {
 			return false, err
 		}
@@ -364,7 +374,7 @@ func (l *leg) change(op, label, api string, live []manifest.PinnedInstance, need
 		out := l.end("cancelled", "cancelled before the instances were changed", "")
 		return &out
 	}
-	return l.ensure(op, label, api, map[string]any{"instances": l.ids}, needed, call)
+	return l.ensure(op, label, api, map[string]any{"instances": l.ids}, true, needed, call)
 }
 
 // reboot reboots every instance once. An earlier attempt's reboot that may have
@@ -376,7 +386,7 @@ func (l *leg) reboot() *queue.Outcome {
 		_, err := l.cl.EC2.RebootInstances(ctx, &ec2.RebootInstancesInput{InstanceIds: l.ids})
 		return map[string]int{"instances": len(l.ids)}, err
 	}
-	return l.ensure(opReboot, "reboot of the instances", "ec2:RebootInstances", map[string]any{"instances": l.ids}, needed, call)
+	return l.ensure(opReboot, "reboot of the instances", "ec2:RebootInstances", map[string]any{"instances": l.ids}, false, needed, call)
 }
 
 // wait polls until every instance is in the wanted state, or the timeout passes.
@@ -476,11 +486,14 @@ type attempt struct {
 	fnRan  bool
 	fnErr  error // what fn returned, nil on success
 	refuse bool  // fnErr is a definite refusal
+	// throttled: AWS turned the call away before acting on it, and the change
+	// is safe to ask for again.
+	throttled bool
 }
 
 // once makes one change through Env.Do. call is the AWS call; it runs under the
 // per-call timeout.
-func (l *leg) once(name, key string, intent any, call func(ctx context.Context) (any, error)) attempt {
+func (l *leg) once(name, key string, intent any, repeatable bool, call func(ctx context.Context) (any, error)) attempt {
 	var a attempt
 	_, err := l.env.Do(l.ctx, name, key, intent, func() (any, error) {
 		a.fnRan = true
@@ -488,7 +501,7 @@ func (l *leg) once(name, key string, intent any, call func(ctx context.Context) 
 		defer cancel()
 		result, err := call(callCtx)
 		if err != nil {
-			return nil, l.classify(&a, err)
+			return nil, l.classify(&a, err, repeatable)
 		}
 		return result, nil
 	})
@@ -501,7 +514,13 @@ func (l *leg) once(name, key string, intent any, call func(ctx context.Context) 
 
 // classify marks a call's error as a refusal (HTTP 4xx: AWS looked at the
 // request and said no) or wraps it as maybe applied.
-func (l *leg) classify(a *attempt, err error) error {
+func (l *leg) classify(a *attempt, err error, repeatable bool) error {
+	if repeatable && isThrottle(err) {
+		// A throttled call was rejected before anything happened. The operation
+		// is recorded failed under this key, and the next try uses a new one.
+		a.fnErr, a.throttled = err, true
+		return err
+	}
 	if isRefusal(err) {
 		a.fnErr, a.refuse = err, true
 		return err
@@ -559,7 +578,7 @@ func (l *leg) refused(a attempt, label, api string) *queue.Outcome {
 // attempt (the change may already be in place) and again when an earlier
 // attempt left the change intended and unrecorded, in which case the change is
 // repeated under a retry key only if the live state still lacks it.
-func (l *leg) ensure(name, label, api string, intent any, needed func() (bool, error), call func(ctx context.Context) (any, error)) *queue.Outcome {
+func (l *leg) ensure(name, label, api string, intent any, repeatable bool, needed func() (bool, error), call func(ctx context.Context) (any, error)) *queue.Outcome {
 	key := name + ":" + strconv.FormatInt(l.task.Leg.ID, 10)
 	todo, err := needed()
 	if err != nil {
@@ -570,7 +589,14 @@ func (l *leg) ensure(name, label, api string, intent any, needed func() (bool, e
 		l.env.Log("info", "The "+label+" is already in place.")
 		return nil
 	}
-	a := l.once(name, key, intent, call)
+	a, inPlace, out := l.persist(name, key, intent, repeatable, needed, call, label, api)
+	if out != nil {
+		return out
+	}
+	if inPlace {
+		delete(l.pending, name)
+		return nil
+	}
 	if errors.Is(a.err, runner.ErrAmbiguous) {
 		todo, err = needed()
 		if err != nil {
@@ -581,7 +607,13 @@ func (l *leg) ensure(name, label, api string, intent any, needed func() (bool, e
 			l.env.Log("ok", "An earlier attempt's "+label+" is in place.")
 			return nil
 		}
-		a = l.once(name, fmt.Sprintf("%s:retry-%d", key, l.task.Leg.Attempt), intent, call)
+		a, inPlace, out = l.persist(name, fmt.Sprintf("%s:retry-%d", key, l.task.Leg.Attempt), intent, repeatable, needed, call, label, api)
+		if out != nil {
+			return out
+		}
+		if inPlace {
+			return nil
+		}
 	}
 	if out := l.refused(a, label, api); out != nil {
 		return out
@@ -593,6 +625,49 @@ func (l *leg) ensure(name, label, api string, intent any, needed func() (bool, e
 		l.env.Log("info", "An earlier attempt did the "+label+".")
 	}
 	return nil
+}
+
+// maxEarlierTries bounds how many earlier failed keys a repeatable change walks past.
+const maxEarlierTries = 50
+
+// persist makes the call under key. A throttled call of a repeatable change is
+// asked for again under a new key after a pause, once needed() has confirmed
+// the change is still to be made, until the leg's timeout passes. inPlace says
+// the live state turned out to have the change already.
+func (l *leg) persist(name, key string, intent any, repeatable bool, needed func() (bool, error), call func(ctx context.Context) (any, error), label, api string) (a attempt, inPlace bool, out *queue.Outcome) {
+	clock := l.x.d.Clock
+	start := clock.Now()
+	for try := 1; ; try++ {
+		tryKey := key
+		if try > 1 {
+			tryKey = fmt.Sprintf("%s:throttle-%d", key, try)
+		}
+		a = l.once(name, tryKey, intent, repeatable, call)
+		if repeatable && errors.Is(a.err, runner.ErrPreviouslyFailed) && try < maxEarlierTries {
+			// An earlier attempt's try failed: a throttle (worth asking again) or a
+			// refusal (which is simply refused again). Move to the next key.
+			continue
+		}
+		if !a.throttled {
+			return a, false, nil
+		}
+		if clock.Now().Sub(start) > l.timeout {
+			l.env.Log("error", fmt.Sprintf("%s was throttled for %s.", api, l.timeout))
+			return a, false, l.stopped("failed", fmt.Sprintf("%s was throttled for %s, so the %s was not made", codeOf(a.fnErr), l.timeout, label), resolve.ErrorDetail(api, a.fnErr))
+		}
+		l.env.Log("warn", fmt.Sprintf("%s was throttled; trying again.", api))
+		if err := clock.Sleep(l.ctx, l.x.d.PollEvery); err != nil {
+			return a, false, l.stopped("unknown", "stopped while waiting to repeat the "+label, "")
+		}
+		todo, err := needed()
+		if err != nil {
+			return a, false, l.readFailed(label, "ec2:DescribeInstances", err)
+		}
+		if !todo {
+			l.env.Log("ok", "The "+label+" is in place.")
+			return a, true, nil
+		}
+	}
 }
 
 func (l *leg) readFailed(what, api string, err error) *queue.Outcome {

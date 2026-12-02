@@ -120,10 +120,12 @@ func contains(list []string, value string) bool {
 // fakeASG answers the group-membership lookup of instances, and the group calls
 // of the asg-action plan.
 type fakeASG struct {
-	ec2    *fakeEC2
-	groups []fakeGroup
-	calls  []string
-	mu     sync.Mutex
+	ec2 *fakeEC2
+	// deniedRefreshes makes DescribeInstanceRefreshes answer AccessDenied.
+	deniedRefreshes bool
+	groups          []fakeGroup
+	calls           []string
+	mu              sync.Mutex
 }
 
 func (f *fakeASG) record(call string) {

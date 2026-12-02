@@ -108,6 +108,18 @@ func TestASGActionChecks(t *testing.T) {
 	}
 }
 
+// A denied DescribeInstanceRefreshes is reported under its own name, so the person adds the right permission.
+func TestASGActionPlanNamesTheActionWhoseCallWasDenied(t *testing.T) {
+	h, task := newTaggedHarness(t, []spec.Step{asgStep("stop")})
+	h.asg.groups = []fakeGroup{{name: "g", tags: workersTags(), min: 1, max: 4, desired: 2}}
+	h.asg.deniedRefreshes = true
+	_, m := h.run(t, task)
+	c, ok := check(m, "jump", "groups found pool")
+	if !ok || c.Status != "failed" || !strings.Contains(c.Detail, "autoscaling:DescribeInstanceRefreshes failed: AccessDenied") {
+		t.Errorf("check = %+v", c)
+	}
+}
+
 func TestASGActionPlanPinsTheCountOfAStart(t *testing.T) {
 	step := asgStep("start")
 	step.Count = 2

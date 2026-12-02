@@ -203,11 +203,14 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 	// The groups the tags select now must be the groups the plan pinned.
 	found, err := l.find()
 	switch {
-	case err != nil && strings.Contains(err.Error(), resumestate.ResumeTagKey):
-		env.Log("error", err.Error()+"; nothing was changed.")
-		return l.end("failed", err.Error(), "nothing was changed")
+	case errors.As(err, new(*resolve.UnreadableRecordError)):
+		var unreadable *resolve.UnreadableRecordError
+		_ = errors.As(err, &unreadable)
+		short := unreadable.Error()
+		env.Log("error", fmt.Sprintf("Group %s has a %s tag that cannot be read; nothing was changed.", unreadable.Group, resumestate.ResumeTagKey))
+		return l.end("failed", short, "nothing was changed")
 	case err != nil:
-		return *l.readFailed("listing of the groups", "autoscaling:DescribeAutoScalingGroups", err)
+		return *l.readFailed("listing of the groups", resolve.APIOf(err, "autoscaling:DescribeAutoScalingGroups"), err)
 	}
 	l.live = make(map[string]manifest.PinnedGroup, len(found))
 	var liveNames []string
@@ -343,6 +346,16 @@ func (l *leg) stop() queue.Outcome {
 			}
 			plan.Records[name] = &resumestate.GroupRecord{Min: group.Min, Max: group.Max, Desired: group.Desired, RunID: l.task.Run.ID}
 		}
+		// Every record is encoded before the first change, so a group whose
+		// sizes cannot be recorded stops the leg while nothing has changed yet.
+		for _, name := range l.names {
+			if record := plan.Records[name]; record != nil {
+				if _, err := resumestate.EncodeGroupRecord(*record); err != nil {
+					l.env.Log("error", fmt.Sprintf("The sizes of group %s cannot be recorded; nothing was changed.", name))
+					return l.end("failed", fmt.Sprintf("the sizes of group %q cannot be recorded", name), "nothing was changed")
+				}
+			}
+		}
 		if out := l.checkpoint(plan); out != nil {
 			return *out
 		}
@@ -386,6 +399,16 @@ func (l *leg) start() queue.Outcome {
 		record *manifest.GroupSizes
 	}
 	var restores []restore
+	// Every group is checked before the first change, so a group that cannot be
+	// started stops the leg while nothing has changed yet.
+	for _, name := range l.names {
+		group := l.live[name]
+		if group.Recorded == nil && group.Desired == 0 && l.plan.Count == 0 {
+			short := fmt.Sprintf("nothing recorded the sizes of group %q, and the step has no count", name)
+			l.env.Log("error", short+"; nothing was changed.")
+			return l.end("failed", short, "nothing was changed")
+		}
+	}
 	for _, name := range l.names {
 		group := l.live[name]
 		switch {
@@ -398,10 +421,6 @@ func (l *leg) start() queue.Outcome {
 			restores = append(restores, restore{name, sizes})
 		case group.Desired > 0:
 			l.env.Log("ok", fmt.Sprintf("Group %s has nothing recorded and already wants %d instances; it was left alone.", name, group.Desired))
-		case l.plan.Count == 0:
-			short := fmt.Sprintf("nothing recorded the sizes of group %q, and the step has no count", name)
-			l.env.Log("error", short)
-			return l.end("failed", short, "")
 		default:
 			count := int32(l.plan.Count) //nolint:gosec // count is at most 10000
 			if out := l.update(name, nil, nil, aws.Int32(count)); out != nil {
@@ -410,9 +429,13 @@ func (l *leg) start() queue.Outcome {
 			l.targets[name] = count
 		}
 	}
+	// A scaling policy may move desired while the leg waits: the wait is for the
+	// instances the group wants now, not for the number that was put back.
 	if out := l.waitOut(func(group astypes.AutoScalingGroup, name string) bool {
-		want, ok := l.targets[name]
-		return !ok || inService(group) == want
+		if _, started := l.targets[name]; !started {
+			return true
+		}
+		return inService(group) == aws.ToInt32(group.DesiredCapacity)
 	}, "still did not have all instances in service"); out != nil {
 		return *out
 	}
@@ -499,7 +522,7 @@ func (l *leg) tag(name, value string) *queue.Outcome {
 		return current != value, nil
 	}
 	return l.ensure(opTag, name, "saving of the sizes on group "+name, "autoscaling:CreateOrUpdateTags",
-		map[string]string{"group": name, "value": value}, needed,
+		map[string]string{"group": name, "value": value}, true, needed,
 		func(ctx context.Context) (any, error) {
 			_, err := l.cl.AutoScaling.CreateOrUpdateTags(ctx, &autoscaling.CreateOrUpdateTagsInput{Tags: []astypes.Tag{{
 				ResourceId: aws.String(name), ResourceType: aws.String("auto-scaling-group"),
@@ -520,7 +543,7 @@ func (l *leg) untag(name string) *queue.Outcome {
 		return present, nil
 	}
 	return l.ensure(opUntag, name, "removal of the saved sizes from group "+name, "autoscaling:DeleteTags",
-		map[string]string{"group": name}, needed,
+		map[string]string{"group": name}, true, needed,
 		func(ctx context.Context) (any, error) {
 			_, err := l.cl.AutoScaling.DeleteTags(ctx, &autoscaling.DeleteTagsInput{Tags: []astypes.Tag{{
 				ResourceId: aws.String(name), ResourceType: aws.String("auto-scaling-group"), Key: aws.String(resumestate.ResumeTagKey),
@@ -542,7 +565,7 @@ func (l *leg) update(name string, lo, hi, want *int32) *queue.Outcome {
 		return differs(lo, group.MinSize) || differs(hi, group.MaxSize) || differs(want, group.DesiredCapacity), nil
 	}
 	intent := map[string]any{"group": name, "min": lo, "max": hi, "desired": want}
-	return l.ensure(opUpdate, name, "change of the sizes of group "+name, "autoscaling:UpdateAutoScalingGroup", intent, needed,
+	return l.ensure(opUpdate, name, "change of the sizes of group "+name, "autoscaling:UpdateAutoScalingGroup", intent, true, needed,
 		func(ctx context.Context) (any, error) {
 			_, err := l.cl.AutoScaling.UpdateAutoScalingGroup(ctx, &autoscaling.UpdateAutoScalingGroupInput{
 				AutoScalingGroupName: aws.String(name), MinSize: lo, MaxSize: hi, DesiredCapacity: want,
@@ -576,7 +599,7 @@ func (l *leg) startRefresh(name string) *queue.Outcome {
 		return true, nil
 	}
 	out := l.ensure(opStartRefresh, name, "start of an instance refresh of group "+name, "autoscaling:StartInstanceRefresh",
-		map[string]string{"group": name}, needed,
+		map[string]string{"group": name}, false, needed,
 		func(ctx context.Context) (any, error) {
 			started, err := l.cl.AutoScaling.StartInstanceRefresh(ctx, &autoscaling.StartInstanceRefreshInput{AutoScalingGroupName: aws.String(name)})
 			if err != nil {
@@ -636,7 +659,7 @@ func (l *leg) wait(done func(group astypes.AutoScalingGroup, name string) bool, 
 			}
 			if clock.Now().Sub(failingSince) >= readFailureLimit {
 				l.env.Log("error", "The groups could not be read for "+readFailureLimit.String()+"; the outcome is not known.")
-				return l.end("unknown", "could not read the groups for "+readFailureLimit.String(), resolve.ErrorDetail("autoscaling:DescribeAutoScalingGroups", err))
+				return l.end("unknown", "could not read the groups for "+readFailureLimit.String(), resolve.ErrorDetail(resolve.APIOf(err, "autoscaling:DescribeAutoScalingGroups"), err))
 			}
 		default:
 			failing = false
@@ -759,12 +782,15 @@ type attempt struct {
 	fnRan  bool
 	fnErr  error // what fn returned, nil on success
 	refuse bool  // fnErr is a definite refusal
-	op     store.Op
+	// throttled: AWS turned the call away before acting on it, and the change
+	// is safe to ask for again.
+	throttled bool
+	op        store.Op
 }
 
 // once makes one change through Env.Do. call is the AWS call; it runs under the
 // per-call timeout.
-func (l *leg) once(name, key string, intent any, call func(ctx context.Context) (any, error)) attempt {
+func (l *leg) once(name, key string, intent any, repeatable bool, call func(ctx context.Context) (any, error)) attempt {
 	var a attempt
 	op, err := l.env.Do(l.ctx, name, key, intent, func() (any, error) {
 		a.fnRan = true
@@ -772,7 +798,7 @@ func (l *leg) once(name, key string, intent any, call func(ctx context.Context) 
 		defer cancel()
 		result, err := call(callCtx)
 		if err != nil {
-			return nil, l.classify(&a, err)
+			return nil, l.classify(&a, err, repeatable)
 		}
 		return result, nil
 	})
@@ -785,7 +811,13 @@ func (l *leg) once(name, key string, intent any, call func(ctx context.Context) 
 
 // classify marks a call's error as a refusal (HTTP 4xx: AWS looked at the
 // request and said no) or wraps it as maybe applied.
-func (l *leg) classify(a *attempt, err error) error {
+func (l *leg) classify(a *attempt, err error, repeatable bool) error {
+	if repeatable && isThrottle(err) {
+		// A throttled call was rejected before anything happened. The operation
+		// is recorded failed under this key, and the next try uses a new one.
+		a.fnErr, a.throttled = err, true
+		return err
+	}
 	if isRefusal(err) {
 		a.fnErr, a.refuse = err, true
 		return err
@@ -847,7 +879,7 @@ func (l *leg) key(name, group string) string {
 // attempt (the change may already be in place) and again when an earlier
 // attempt left the change intended and unrecorded, in which case the change is
 // repeated under a retry key only if the live state still lacks it.
-func (l *leg) ensure(name, group, label, api string, intent any, needed func() (bool, error), call func(ctx context.Context) (any, error)) *queue.Outcome {
+func (l *leg) ensure(name, group, label, api string, intent any, repeatable bool, needed func() (bool, error), call func(ctx context.Context) (any, error)) *queue.Outcome {
 	key := l.key(name, group)
 	todo, err := needed()
 	if err != nil {
@@ -858,7 +890,14 @@ func (l *leg) ensure(name, group, label, api string, intent any, needed func() (
 		l.env.Log("info", "The "+label+" is already in place.")
 		return nil
 	}
-	a := l.once(name, key, intent, call)
+	a, inPlace, out := l.persist(name, key, intent, repeatable, needed, call, label, api)
+	if out != nil {
+		return out
+	}
+	if inPlace {
+		delete(l.pending, key)
+		return nil
+	}
 	if errors.Is(a.err, runner.ErrAmbiguous) {
 		todo, err = needed()
 		if err != nil {
@@ -869,7 +908,13 @@ func (l *leg) ensure(name, group, label, api string, intent any, needed func() (
 			l.env.Log("ok", "An earlier attempt's "+label+" is in place.")
 			return nil
 		}
-		a = l.once(name, fmt.Sprintf("%s:retry-%d", key, l.task.Leg.Attempt), intent, call)
+		a, inPlace, out = l.persist(name, fmt.Sprintf("%s:retry-%d", key, l.task.Leg.Attempt), intent, repeatable, needed, call, label, api)
+		if out != nil {
+			return out
+		}
+		if inPlace {
+			return nil
+		}
 	}
 	if out := l.refused(a, label, api); out != nil {
 		return out
@@ -882,6 +927,49 @@ func (l *leg) ensure(name, group, label, api string, intent any, needed func() (
 		l.env.Log("info", "An earlier attempt did the "+label+".")
 	}
 	return nil
+}
+
+// maxEarlierTries bounds how many earlier failed keys a repeatable change walks past.
+const maxEarlierTries = 50
+
+// persist makes the call under key. A throttled call of a repeatable change is
+// asked for again under a new key after a pause, once needed() has confirmed
+// the change is still to be made, until the leg's timeout passes. inPlace says
+// the live state turned out to have the change already.
+func (l *leg) persist(name, key string, intent any, repeatable bool, needed func() (bool, error), call func(ctx context.Context) (any, error), label, api string) (a attempt, inPlace bool, out *queue.Outcome) {
+	clock := l.x.d.Clock
+	start := clock.Now()
+	for try := 1; ; try++ {
+		tryKey := key
+		if try > 1 {
+			tryKey = fmt.Sprintf("%s:throttle-%d", key, try)
+		}
+		a = l.once(name, tryKey, intent, repeatable, call)
+		if repeatable && errors.Is(a.err, runner.ErrPreviouslyFailed) && try < maxEarlierTries {
+			// An earlier attempt's try failed: a throttle (worth asking again) or a
+			// refusal (which is simply refused again). Move to the next key.
+			continue
+		}
+		if !a.throttled {
+			return a, false, nil
+		}
+		if clock.Now().Sub(start) > l.timeout {
+			l.env.Log("error", fmt.Sprintf("%s was throttled for %s.", api, l.timeout))
+			return a, false, l.stopped("failed", fmt.Sprintf("%s was throttled for %s, so the %s was not made", codeOf(a.fnErr), l.timeout, label), resolve.ErrorDetail(api, a.fnErr))
+		}
+		l.env.Log("warn", fmt.Sprintf("%s was throttled; trying again.", api))
+		if err := clock.Sleep(l.ctx, l.x.d.PollEvery); err != nil {
+			return a, false, l.stopped("unknown", "stopped while waiting to repeat the "+label, "")
+		}
+		todo, err := needed()
+		if err != nil {
+			return a, false, l.readFailed(label, api, err)
+		}
+		if !todo {
+			l.env.Log("ok", "The "+label+" is in place.")
+			return a, true, nil
+		}
+	}
 }
 
 func (l *leg) readFailed(what, api string, err error) *queue.Outcome {

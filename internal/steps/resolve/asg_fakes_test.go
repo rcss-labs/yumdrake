@@ -9,6 +9,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/autoscaling"
 	astypes "github.com/aws/aws-sdk-go-v2/service/autoscaling/types"
+	"github.com/aws/smithy-go"
 )
 
 // fakeGroup is one Auto Scaling group of the fake.
@@ -60,6 +61,9 @@ func (f *fakeASG) describeGroups(_ context.Context, in *autoscaling.DescribeAuto
 
 func (f *fakeASG) describeRefreshes(_ context.Context, in *autoscaling.DescribeInstanceRefreshesInput) (*autoscaling.DescribeInstanceRefreshesOutput, error) {
 	f.record("autoscaling:DescribeInstanceRefreshes")
+	if f.deniedRefreshes {
+		return nil, &smithy.GenericAPIError{Code: "AccessDenied", Message: "arn:aws:iam::1:role/secret is not authorized"}
+	}
 	out := &autoscaling.DescribeInstanceRefreshesOutput{}
 	for _, group := range f.groups {
 		if group.name == aws.ToString(in.AutoScalingGroupName) && group.refresh != "" {

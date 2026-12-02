@@ -585,7 +585,7 @@ func (s *serviceRun) call(ctx context.Context, operation, subject string, fn fun
 	defer cancel()
 	err := fn(callCtx)
 	if err != nil {
-		s.logf("error", "%s %s: %s", operation, subject, ErrorDetail(operation, err))
+		s.logf("error", "%s %s: %s", operation, subject, ErrorDetail(APIOf(err, operation), err))
 		return err
 	}
 	s.logf("info", "%s %s: ok", operation, subject)

@@ -411,3 +411,135 @@ func TestAnUnreadablePlanFails(t *testing.T) {
 		t.Errorf("calls: %v", f.aws.calls)
 	}
 }
+
+// A scaling policy may move desired while the leg waits, so start waits for the group's own desired.
+func TestStartWaitsForTheLiveDesiredWhenAScalingPolicyMovesItAndThenRemovesTheTag(t *testing.T) {
+	f := newFixture(t)
+	group := f.aws.add("workers-a", 0, 4, 0)
+	group.tags["yumdrake:resume"] = recordTag(1, 4, 2, 900)
+	f.aws.settleIn = 1
+	moved := false
+	f.aws.onCall = func(api string) {
+		if api == "autoscaling:DescribeAutoScalingGroups" && f.aws.called("autoscaling:UpdateAutoScalingGroup") > 0 && !moved {
+			moved = true
+			f.aws.mu.Lock()
+			group.desired = 3
+			f.aws.mu.Unlock()
+		}
+	}
+	f.want(f.run("start"), "succeeded")
+	if group.instances != 3 {
+		t.Errorf("instances = %d, want the 3 the policy asked for", group.instances)
+	}
+	if _, kept := group.tags["yumdrake:resume"]; kept {
+		t.Error("the tag was not removed")
+	}
+}
+
+// The tag is the only record of the sizes, so it stays until the instances are in service.
+func TestStartKeepsTheTagWhileTheInstancesAreNotInService(t *testing.T) {
+	f := newFixture(t)
+	group := f.aws.add("workers-a", 0, 4, 0)
+	group.tags["yumdrake:resume"] = recordTag(1, 4, 2, 900)
+	f.aws.stuck = true
+	f.want(f.run("start"), "failed")
+	if f.aws.called("autoscaling:DeleteTags") != 0 || group.tags["yumdrake:resume"] == "" {
+		t.Errorf("the tag was removed before the instances were in service: %v", f.aws.calls)
+	}
+}
+
+// Everything is validated before the first change: a later group that cannot be handled must not leave
+// the earlier ones changed.
+func TestAStartWithALaterGroupThatHasNothingRecordedAndNoCountChangesNothing(t *testing.T) {
+	f := newFixture(t)
+	first := f.aws.add("workers-a", 0, 4, 0)
+	first.tags["yumdrake:resume"] = recordTag(1, 4, 2, 900)
+	f.aws.add("workers-b", 0, 4, 0)
+	out := f.run("start")
+	f.want(out, "failed")
+	if len(f.changes()) != 0 || !strings.Contains(out.FailureShort, `"workers-b"`) {
+		t.Errorf("outcome = %q, changes %v", out.FailureShort, f.changes())
+	}
+}
+
+func TestAStopWithALaterGroupWhoseRecordCannotBeWrittenChangesNothing(t *testing.T) {
+	f := newFixture(t)
+	f.aws.add("workers-a", 1, 4, 2)
+	f.aws.add("workers-b", 1, 20000, 2) // a max the record cannot hold
+	out := f.run("stop")
+	f.want(out, "failed")
+	if len(f.changes()) != 0 {
+		t.Errorf("changes: %v", f.changes())
+	}
+	f.noRawAWSText(out)
+}
+
+// A throttled call was turned away before it acted: the idempotent changes are asked for again.
+func TestAThrottledGroupChangeIsAskedForAgain(t *testing.T) {
+	f := newFixture(t)
+	group := f.aws.add("workers-a", 0, 4, 0)
+	group.tags["yumdrake:resume"] = recordTag(1, 4, 2, 900)
+	for _, api := range []string{"autoscaling:UpdateAutoScalingGroup", "autoscaling:DeleteTags"} {
+		f.aws.failNext[api] = []error{refusal(400, "Throttling")}
+	}
+	f.want(f.run("start"), "succeeded")
+	if f.aws.called("autoscaling:UpdateAutoScalingGroup") != 2 || f.aws.called("autoscaling:DeleteTags") != 2 {
+		t.Errorf("calls: %v", f.aws.calls)
+	}
+
+	g := newFixture(t)
+	g.aws.add("workers-a", 1, 4, 2)
+	g.aws.failNext["autoscaling:CreateOrUpdateTags"] = []error{refusal(400, "Throttling")}
+	g.want(g.run("stop"), "succeeded")
+	if g.aws.called("autoscaling:CreateOrUpdateTags") != 2 {
+		t.Errorf("calls: %v", g.aws.calls)
+	}
+}
+
+func TestAChangeThrottledUntilTheTimeoutFailsWithTheCode(t *testing.T) {
+	f := newFixture(t)
+	f.aws.add("workers-a", 1, 4, 2)
+	f.aws.failAlways["autoscaling:CreateOrUpdateTags"] = refusal(400, "Throttling")
+	out := f.run("stop")
+	f.want(out, "failed")
+	if !strings.Contains(out.FailureShort, "Throttling") {
+		t.Errorf("FailureShort = %q", out.FailureShort)
+	}
+}
+
+// A refresh that may have started is never asked for again on a throttle: the answer is unknown.
+func TestAThrottledRefreshStartIsNotRepeatedAndEndsUnknown(t *testing.T) {
+	f := newFixture(t)
+	f.aws.add("workers-a", 1, 4, 2)
+	f.aws.failNext["autoscaling:StartInstanceRefresh"] = []error{refusal(400, "Throttling")}
+	f.want(f.run("refresh"), "unknown")
+	if f.aws.called("autoscaling:StartInstanceRefresh") != 1 {
+		t.Errorf("calls: %v", f.aws.calls)
+	}
+}
+
+// A refresh that began before the leg's operation was recorded is somebody else's: it is not adopted.
+func TestAnAmbiguousRefreshStartDoesNotAdoptARefreshThatBeganBeforeTheOperation(t *testing.T) {
+	f := newFixture(t)
+	group := f.aws.add("workers-a", 1, 4, 2)
+	f.presetOp("start-refresh", "start-refresh:5001:workers-a", "intended")
+	group.refreshes = append(group.refreshes, &fakeRefresh{id: "refresh-before", status: "Successful", startedAt: t0.Add(-10 * time.Minute)})
+	f.env.Attempt = 2
+	f.want(f.run("refresh"), "succeeded")
+	if f.aws.called("autoscaling:StartInstanceRefresh") != 1 {
+		t.Errorf("the earlier refresh was adopted: %v", f.aws.calls)
+	}
+}
+
+// A denied read is named by the action that was denied.
+func TestADeniedRefreshReadNamesItsOwnAction(t *testing.T) {
+	f := newFixture(t)
+	f.aws.add("workers-a", 1, 4, 2)
+	f.aws.failAlways["autoscaling:DescribeInstanceRefreshes"] = refusal(403, "AccessDenied")
+	out := f.run("stop")
+	f.want(out, "failed")
+	if !strings.Contains(out.FailureDetail, "autoscaling:DescribeInstanceRefreshes") {
+		t.Errorf("FailureDetail = %q", out.FailureDetail)
+	}
+	f.noRawAWSText(out)
+}
