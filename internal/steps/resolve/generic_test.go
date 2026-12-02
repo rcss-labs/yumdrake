@@ -599,8 +599,8 @@ func TestInvalidationChecksTheDistributionWithTheAccountInItsARN(t *testing.T) {
 }
 
 const (
-	secretsAccount = "123456789012"
-	npmTokenARN    = "arn:aws:secretsmanager:eu-west-1:123456789012:secret:yumdrake-jobs/npm_token-AbC123"
+	refsAccount = "123456789012"
+	npmRefARN   = "arn:aws:secretsmanager:eu-west-1:123456789012:secret:yumdrake-jobs/npm_token-AbC123"
 )
 
 func runCodeStepWithSecrets() spec.Step {
@@ -611,7 +611,7 @@ func runCodeStepWithSecrets() spec.Step {
 
 // withSecrets makes the plan know the named secrets (name to ARN).
 func withSecrets(h *frontendHarness, known map[string]string) {
-	h.deps.SecretsAccount = secretsAccount
+	h.deps.SecretsAccount = refsAccount
 	h.deps.SecretsPrefix = "yumdrake-jobs/"
 	h.deps.SecretByName = func(_ context.Context, name string) (store.Secret, error) {
 		arn, ok := known[name]
@@ -624,13 +624,13 @@ func withSecrets(h *frontendHarness, known map[string]string) {
 
 func TestARunCodeStepPlanPinsTheSecretARNsAndShowsNoValue(t *testing.T) {
 	h, task := newFrontendHarness(t, []spec.Step{runCodeStepWithSecrets()})
-	withSecrets(h, map[string]string{"npm_token": npmTokenARN})
+	withSecrets(h, map[string]string{"npm_token": npmRefARN})
 	out, m := h.run(t, task)
 	if out.State != "succeeded" {
 		t.Fatalf("State = %q (%s %s)", out.State, out.FailureShort, out.FailureDetail)
 	}
 	plan := serviceOf(t, m, "site").Steps[0]
-	want := []manifest.PlannedSecret{{Env: "NPM_TOKEN", Name: "npm_token", ARN: npmTokenARN}}
+	want := []manifest.PlannedSecret{{Env: "NPM_TOKEN", Name: "npm_token", ARN: npmRefARN}}
 	if !reflect.DeepEqual(plan.Secrets, want) {
 		t.Errorf("plan secrets = %+v, want %+v", plan.Secrets, want)
 	}
@@ -678,7 +678,7 @@ func TestARunCodeStepPlanRefusesAnARNOutsideTheAccountOrPrefix(t *testing.T) {
 
 func TestARunCodeStepWithSecretsFailsWhenTheRunnerHasNoSecretsAccount(t *testing.T) {
 	h, task := newFrontendHarness(t, []spec.Step{runCodeStepWithSecrets()})
-	withSecrets(h, map[string]string{"npm_token": npmTokenARN})
+	withSecrets(h, map[string]string{"npm_token": npmRefARN})
 	h.deps.SecretsAccount = ""
 	out, m := h.run(t, task)
 	c, _ := check(m, "site", "secrets defined build")
