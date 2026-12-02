@@ -408,8 +408,8 @@ func TestSSOHappyPathCreatesUserMapsGroupsAndSignsIn(t *testing.T) {
 		t.Fatalf("user = %+v, %v; want a saml user", user, err)
 	}
 	groups, _ := store.GroupsOfUser(context.Background(), h.pool, user.ID)
-	if len(groups) != 1 || groups[0].Name != "sso-admins" {
-		t.Errorf("groups = %+v, want only sso-admins (the unmapped group is ignored)", groups)
+	if len(groups) != 2 || groups[0].Name != "sso-admins" || groups[1].Name != "unmapped" {
+		t.Errorf("groups = %+v, want sso-admins and the auto-created unmapped group", groups)
 	}
 	var login *store.AuditEntry
 	for _, e := range h.auditEntries() {
@@ -1202,4 +1202,158 @@ func TestSAMLReplayKeysUseTheKeyPrefix(t *testing.T) {
 	// Under another prefix the same response must be accepted: it cannot see a's replay keys.
 	expectSignedIn(t, post(b), "/")
 	expectSignInRedirect(t, post(a), "rejected")
+}
+
+// groupByName finds a group ignoring case, or nil.
+func (h *harness) groupByName(name string) *store.Group {
+	h.t.Helper()
+	groups, err := store.ListGroups(context.Background(), h.pool)
+	if err != nil {
+		h.t.Fatalf("ListGroups: %v", err)
+	}
+	for _, g := range groups {
+		if strings.EqualFold(g.Name, name) {
+			return &g
+		}
+	}
+	return nil
+}
+
+func (h *harness) auditEntriesFor(action string) []store.AuditEntry {
+	var out []store.AuditEntry
+	for _, e := range h.auditEntries() {
+		if e.Action == action {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+func TestSSOCreatesUnmappedIDPGroupWithoutGrants(t *testing.T) {
+	h, idp, _ := ssoSetup(t)
+	ctx := context.Background()
+	email := uniqueEmail(t, "dave")
+	idp.signIn(email, "Dave", "platform-team", "platform-team")
+	h.ssoSignIn(idp)
+
+	created := h.groupByName("platform-team")
+	if created == nil || created.Admin {
+		t.Fatalf("group = %+v, want a created non-admin group", created)
+	}
+	mappings, _ := store.ListIDPMappings(ctx, h.pool)
+	if mappings["platform-team"] != created.ID {
+		t.Errorf("mappings = %v, want platform-team mapped to %d", mappings, created.ID)
+	}
+	user, _ := store.UserByEmail(ctx, h.pool, email)
+	groups, _ := store.GroupsOfUser(ctx, h.pool, user.ID)
+	if len(groups) != 1 || groups[0].ID != created.ID {
+		t.Errorf("groups = %+v, want only the created group", groups)
+	}
+	grants, err := store.ListGrants(ctx, h.pool)
+	if err != nil || len(grants) != 0 {
+		t.Errorf("grants = %+v, %v; want none", grants, err)
+	}
+	for _, action := range []string{"group.create", "idp_mapping.set"} {
+		entries := h.auditEntriesFor(action)
+		// ssoSetup creates its group directly, so only the SSO-created one is audited.
+		if len(entries) != 1 || entries[0].ActorID != nil {
+			t.Fatalf("%s audit entries = %+v, want exactly one without an actor id", action, entries)
+		}
+		var detail map[string]any
+		_ = json.Unmarshal(entries[0].Detail, &detail)
+		if detail["source"] != "sso" {
+			t.Errorf("%s detail = %v, want source sso", action, detail)
+		}
+	}
+
+	// A second sign-in reuses the group and the mapping.
+	h.ssoSignIn(idp)
+	if n := len(h.auditEntriesFor("group.create")); n != 1 {
+		t.Errorf("group.create entries after second sign-in = %d, want 1", n)
+	}
+	all, _ := store.ListGroups(ctx, h.pool)
+	if len(all) != 3 {
+		t.Errorf("groups = %+v, want sso-admins and platform-team only", all)
+	}
+}
+
+func TestSSODoesNotMapOntoAnExistingGroupOfTheSameName(t *testing.T) {
+	h, idp, _ := ssoSetup(t)
+	ctx := context.Background()
+	// The migrations seed an admin group named "admins".
+	existing := h.groupByName("admins")
+	if existing == nil || !existing.Admin {
+		t.Fatalf("seeded admin group = %+v, want an admin group named admins", existing)
+	}
+	email := uniqueEmail(t, "erin")
+	idp.signIn(email, "Erin", "admins")
+	if h.me(h.ssoSignIn(idp)).Admin {
+		t.Errorf("an IdP group named like an admin group made the user an admin")
+	}
+	mappings, _ := store.ListIDPMappings(ctx, h.pool)
+	if _, mapped := mappings["admins"]; mapped {
+		t.Errorf("mappings = %v, want admins left unmapped", mappings)
+	}
+	user, _ := store.UserByEmail(ctx, h.pool, email)
+	groups, _ := store.GroupsOfUser(ctx, h.pool, user.ID)
+	if len(groups) != 0 {
+		t.Errorf("groups = %+v, want none", groups)
+	}
+	if g := h.groupByName("admins"); g == nil || g.ID != existing.ID {
+		t.Errorf("group = %+v, want the original untouched", g)
+	}
+	if n := len(h.auditEntriesFor("group.create")); n != 0 {
+		t.Errorf("group.create entries = %d, want 0", n)
+	}
+}
+
+func TestSSOSkipsInvalidGroupNames(t *testing.T) {
+	h, idp, _ := ssoSetup(t)
+	ctx := context.Background()
+	idp.signIn(uniqueEmail(t, "frank"), "Frank", strings.Repeat("g", maxGroupNameLength+1), "bad\tname", "fine")
+	h.ssoSignIn(idp)
+	groups, _ := store.ListGroups(ctx, h.pool)
+	if len(groups) != 3 || h.groupByName("fine") == nil {
+		t.Errorf("groups = %+v, want the seeded admins, sso-admins and fine", groups)
+	}
+	mappings, _ := store.ListIDPMappings(ctx, h.pool)
+	if len(mappings) != 2 {
+		t.Errorf("mappings = %v, want eng-devops and fine", mappings)
+	}
+}
+
+func TestConcurrentSSOSignInsCreateOneGroup(t *testing.T) {
+	h, _, _ := ssoSetup(t)
+	ctx := context.Background()
+	emails := []string{uniqueEmail(t, "g1"), uniqueEmail(t, "g2"), uniqueEmail(t, "g3"), uniqueEmail(t, "g4")}
+	s := &server{Deps: h.deps}
+	s.Now = time.Now
+	var wg gosync.WaitGroup
+	errs := make(chan error, len(emails))
+	for _, email := range emails {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := s.provisionUser(ctx, email, "X", []string{"racing"})
+			errs <- err
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Errorf("provisionUser: %v", err)
+		}
+	}
+	created := h.groupByName("racing")
+	if created == nil {
+		t.Fatalf("group racing was not created")
+	}
+	for _, email := range emails {
+		user, _ := store.UserByEmail(ctx, h.pool, email)
+		groups, _ := store.GroupsOfUser(ctx, h.pool, user.ID)
+		if len(groups) != 1 || groups[0].ID != created.ID {
+			t.Errorf("%s groups = %+v, want the one created group", email, groups)
+		}
+	}
 }

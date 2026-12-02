@@ -44,7 +44,9 @@ Yumdrake generates its own signing key and certificate on first use and stores t
 How mappings are applied:
 
 - At every SSO sign-in, a person's memberships that come from the identity provider are **replaced** by what the mappings say for the groups in that sign-in.
-- Identity-provider groups with no mapping are ignored.
+- An identity-provider group with no mapping is created as a Yumdrake group of the same name, with no permissions, and mapped automatically. A new group gives no access until an admin [adds grants](manage-users-groups-and-permissions.md) to it.
+- A name that already exists as a Yumdrake group (ignoring case) is **not** mapped automatically, so a group at the identity provider cannot pick up permissions by sharing a name. Map it by hand if you want it.
+- Names that are not valid Yumdrake group names (empty, over 100 characters, or with control characters) are ignored. Automatically created groups are never admin groups.
 - Memberships an admin added by hand are kept.
 - A session lasts at most 24 hours, so a person removed from a group at the identity provider loses it a day later at the latest. Their CLI tokens stop working when the last SSO sign-in is older than `YUMDRAKE_TOKEN_SSO_MAX_AGE` (168 hours by default); they then need to run `yumdrake login` again.
 - Only a global admin may map a group to an **admin** group.
