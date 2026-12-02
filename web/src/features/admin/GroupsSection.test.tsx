@@ -434,3 +434,151 @@ describe('the groups and permissions section', () => {
     expect(requests.filter((r) => sectionRoutes.some((route) => r.path.startsWith(route)))).toEqual([])
   })
 })
+
+describe('editing a grant', () => {
+  const grantDeletes = () => requests.filter((r) => r.method === 'DELETE' && r.path.startsWith('/api/v1/admin/grants/'))
+  const seedCancel = () =>
+    mockState().grants.push(
+      { id: 90, group_id: 2, action: 'cancel', label: 'dev', environment: '', folder_id: 0 },
+      { id: 91, group_id: 2, action: 'cancel', label: 'staging', environment: '', folder_id: 0 },
+    )
+
+  async function openEditor(user: User, name: RegExp = /Edit grant Cancel runs/) {
+    await openGroups()
+    await user.click(within(group('QA')).getByRole('button', { name }))
+    return within(group('QA')).getByRole('form', { name: 'Edit grant of QA' })
+  }
+
+  it('prefills the form from the row and offers Save changes and Cancel', async () => {
+    seedCancel()
+    const user = userEvent.setup()
+    const form = await openEditor(user)
+    expect(within(form).getByLabelText('Action')).toHaveValue('cancel')
+    expect(within(form).getByRole('radio', { name: 'Specific labels' })).toBeChecked()
+    expect(within(form).getByRole('checkbox', { name: 'dev' })).toBeChecked()
+    expect(within(form).getByRole('checkbox', { name: 'staging' })).toBeChecked()
+    expect(within(form).getByRole('checkbox', { name: 'preprod' })).not.toBeChecked()
+    expect(within(form).getByRole('button', { name: 'Save changes' })).toBeInTheDocument()
+    expect(within(form).getByRole('button', { name: 'Cancel' })).toBeInTheDocument()
+    expect(within(group('QA')).queryByRole('form', { name: 'Add grant to QA' })).not.toBeInTheDocument()
+  })
+
+  it('creates only the newly ticked value', async () => {
+    seedCancel()
+    const user = userEvent.setup()
+    const form = await openEditor(user)
+    await tick(user, form, 'Labels', 'preprod')
+    await user.click(within(form).getByRole('button', { name: 'Save changes' }))
+    await waitFor(() => expect(within(group('QA')).queryByRole('form', { name: 'Edit grant of QA' })).not.toBeInTheDocument())
+    expect(grantPosts().map((r) => r.body)).toEqual([{ group_id: 2, action: 'cancel', label: 'preprod' }])
+    expect(grantDeletes()).toHaveLength(0)
+    expect(within(group('QA')).getByRole('row', { name: /Cancel runs/ })).toHaveTextContent('Labels dev, staging, preprod')
+  })
+
+  it('deletes only the unticked value', async () => {
+    seedCancel()
+    const user = userEvent.setup()
+    const form = await openEditor(user)
+    await tick(user, form, 'Labels', 'staging')
+    await user.click(within(form).getByRole('button', { name: 'Save changes' }))
+    await waitFor(() => expect(grantDeletes().map((r) => r.path)).toEqual(['/api/v1/admin/grants/91']))
+    expect(grantPosts()).toHaveLength(0)
+  })
+
+  it('creates every new grant before deleting the old ones when the action changes', async () => {
+    seedCancel()
+    const user = userEvent.setup()
+    const form = await openEditor(user)
+    await user.selectOptions(within(form).getByLabelText('Action'), 'Run jobs')
+    await user.click(within(form).getByRole('button', { name: 'Save changes' }))
+    await waitFor(() => expect(grantDeletes()).toHaveLength(2))
+    const writes = requests.filter((r) => r.method !== 'GET' && r.path.startsWith('/api/v1/admin/grants'))
+    expect(writes.map((r) => `${r.method} ${r.path}`)).toEqual([
+      'POST /api/v1/admin/grants',
+      'POST /api/v1/admin/grants',
+      'DELETE /api/v1/admin/grants/90',
+      'DELETE /api/v1/admin/grants/91',
+    ])
+    expect(grantPosts().map((r) => r.body)).toEqual([
+      { group_id: 2, action: 'run', label: 'dev' },
+      { group_id: 2, action: 'run', label: 'staging' },
+    ])
+  })
+
+  it('deletes nothing when a create fails, names the value and keeps the editor open', async () => {
+    seedCancel()
+    const user = userEvent.setup()
+    const form = await openEditor(user)
+    await user.selectOptions(within(form).getByLabelText('Action'), 'Run jobs')
+    failNext('POST', '/api/v1/admin/grants', 403, 'forbidden', 'You may not grant this scope')
+    await user.click(within(form).getByRole('button', { name: 'Save changes' }))
+    const alert = await within(form).findByRole('alert')
+    expect(alert).toHaveTextContent('dev')
+    expect(alert).toHaveTextContent('You may not grant this scope')
+    expect(grantDeletes()).toHaveLength(0)
+    expect(within(group('QA')).getByRole('form', { name: 'Edit grant of QA' })).toBeInTheDocument()
+  })
+
+  it('reports the old grants that are still there when a delete fails after the creates worked', async () => {
+    seedCancel()
+    const user = userEvent.setup()
+    const form = await openEditor(user)
+    await user.selectOptions(within(form).getByLabelText('Action'), 'Run jobs')
+    failNext('DELETE', '/api/v1/admin/grants/90', 500, 'internal', 'Could not delete')
+    await user.click(within(form).getByRole('button', { name: 'Save changes' }))
+    const alert = await within(form).findByRole('alert')
+    expect(alert).toHaveTextContent('still')
+    expect(alert).toHaveTextContent('dev')
+    expect(alert).not.toHaveTextContent('staging')
+    expect(grantDeletes()).toHaveLength(2)
+  })
+
+  it('closes without any request when nothing changed', async () => {
+    seedCancel()
+    const user = userEvent.setup()
+    const form = await openEditor(user)
+    const before = requests.length
+    await user.click(within(form).getByRole('button', { name: 'Save changes' }))
+    expect(within(group('QA')).queryByRole('form', { name: 'Edit grant of QA' })).not.toBeInTheDocument()
+    expect(requests.slice(before)).toEqual([])
+  })
+
+  it('closes on Cancel without any request', async () => {
+    seedCancel()
+    const user = userEvent.setup()
+    const form = await openEditor(user)
+    await tick(user, form, 'Labels', 'preprod')
+    const before = requests.length
+    await user.click(within(form).getByRole('button', { name: 'Cancel' }))
+    expect(within(group('QA')).queryByRole('form', { name: 'Edit grant of QA' })).not.toBeInTheDocument()
+    expect(within(group('QA')).getByRole('form', { name: 'Add grant to QA' })).toBeInTheDocument()
+    expect(requests.slice(before)).toEqual([])
+  })
+
+  it('shows a short Edit button whose accessible name says which grant it edits', async () => {
+    seedCancel()
+    await openGroups()
+    const button = within(group('QA')).getByRole('button', { name: /Edit grant Cancel runs/ })
+    expect(button).toHaveTextContent(/^Edit$/)
+  })
+
+  it('offers no Edit for a legacy grant with both a label and an environment, which could only be widened', async () => {
+    mockState().grants.push({ id: 96, group_id: 2, action: 'cancel', label: 'dev', environment: 'hetzner-01', folder_id: 0 })
+    await openGroups()
+    const row = within(group('QA')).getByRole('row', { name: /Cancel runs/ })
+    expect(within(row).queryByRole('button', { name: /Edit grant/ })).not.toBeInTheDocument()
+    expect(within(row).getByRole('button', { name: 'Remove grant' })).toBeInTheDocument()
+  })
+
+  it('edits an unscoped grant of a global action without scope controls', async () => {
+    mockState().grants.push({ id: 95, group_id: 2, action: 'view_audit', label: '', environment: '', folder_id: 0 })
+    const user = userEvent.setup()
+    const form = await openEditor(user, /Edit grant View audit log/)
+    expect(within(form).queryByRole('radio')).not.toBeInTheDocument()
+    expect(within(form).queryByLabelText('Folder')).not.toBeInTheDocument()
+    await user.selectOptions(within(form).getByLabelText('Action'), 'Manage jobs')
+    await user.click(within(form).getByRole('button', { name: 'Save changes' }))
+    await waitFor(() => expect(grantDeletes().map((r) => r.path)).toEqual(['/api/v1/admin/grants/95']))
+    expect(grantPosts().map((r) => r.body)).toEqual([{ group_id: 2, action: 'manage_jobs' }])
+  })
+})

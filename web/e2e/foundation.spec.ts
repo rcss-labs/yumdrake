@@ -167,7 +167,7 @@ test('a person signs in, reads jobs and inventory, manages access and signs out'
   const card = page.getByRole('region', { name: groupName })
   await expect(card).toBeVisible()
   await card.getByRole('button', { name: 'Add grant' }).click()
-  await expect(card.getByRole('table', { name: `Grants of ${groupName}` }).getByRole('cell', { name: 'Run jobs' })).toBeVisible()
+  await expect(card.getByRole('table', { name: `Grants of ${groupName}` }).getByRole('cell', { name: 'Run jobs', exact: true })).toBeVisible()
   await shot(page, testInfo.outputDir, '07-admin-groups')
 
   // Audit: both changes were recorded.
