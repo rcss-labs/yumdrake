@@ -139,6 +139,39 @@ func SetDisabled(ctx context.Context, db DBTX, userID int64, disabled bool) erro
 	return nil
 }
 
+// DeleteUser removes a user together with the rows that are only that user's
+// own state (group memberships, API and CLI tokens, a password reset). It
+// returns ErrUserHasHistory, changing nothing, when any run, approval, freeze or
+// audit entry names the user, and ErrNotFound for an unknown id. Call it in a
+// transaction: the history check and the delete must see the same rows.
+func DeleteUser(ctx context.Context, db DBTX, userID int64) error {
+	var hasHistory bool
+	err := db.QueryRow(ctx, `SELECT
+		EXISTS (SELECT 1 FROM runs WHERE requested_by = $1 OR cancel_requested_by = $1)
+		OR EXISTS (SELECT 1 FROM approvals WHERE requested_by = $1 OR decided_by = $1)
+		OR EXISTS (SELECT 1 FROM freezes WHERE created_by = $1 OR lifted_by = $1)
+		OR EXISTS (SELECT 1 FROM audit_log WHERE actor_id = $1)`, userID).Scan(&hasHistory)
+	if err != nil {
+		return fmt.Errorf("check user history: %w", mapError(err))
+	}
+	if hasHistory {
+		return ErrUserHasHistory
+	}
+	for _, table := range []string{"group_members", "api_tokens", "password_resets"} {
+		if _, err := db.Exec(ctx, "DELETE FROM "+table+" WHERE user_id = $1", userID); err != nil {
+			return fmt.Errorf("delete user %s: %w", table, mapError(err))
+		}
+	}
+	tag, err := db.Exec(ctx, "DELETE FROM users WHERE id = $1", userID)
+	if err != nil {
+		return fmt.Errorf("delete user: %w", mapError(err))
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("delete user: %w", ErrNotFound)
+	}
+	return nil
+}
+
 // SetPasswordHash replaces the password hash of a local user. A SAML or
 // service user, or an unknown id, is ErrNotFound: only local accounts sign in
 // with a password a person may change.

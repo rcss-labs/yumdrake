@@ -244,6 +244,7 @@ describe('the users section', () => {
 
     it('disables on confirm with a PATCH and shows the state, then enables without asking', async () => {
       const user = await openUsers()
+      await user.click(screen.getByRole('checkbox', { name: 'Show disabled users' }))
       await user.click(screen.getByRole('button', { name: 'Disable Omer Katz' }))
       await user.click(screen.getByRole('button', { name: 'Confirm disable of Omer Katz' }))
       expect(await within(rowOf('Omer Katz')).findByText('Disabled')).toBeInTheDocument()
@@ -266,6 +267,7 @@ describe('the users section', () => {
 
     it('shows no session warning when the sessions were ended', async () => {
       const user = await openUsers()
+      await user.click(screen.getByRole('checkbox', { name: 'Show disabled users' }))
       await user.click(screen.getByRole('button', { name: 'Disable Omer Katz' }))
       await user.click(screen.getByRole('button', { name: 'Confirm disable of Omer Katz' }))
       await within(rowOf('Omer Katz')).findByText('Disabled')
@@ -294,6 +296,7 @@ describe('the users section', () => {
         person.disabled = true
       }
       const user = await openUsers()
+      await user.click(screen.getByRole('checkbox', { name: 'Show disabled users' }))
       const [first, second] = screen.getAllByRole('button', { name: /^Enable / })
       delayNext('PATCH', '/api/v1/admin/users/3', 100)
       await user.click(first!)
@@ -317,6 +320,81 @@ describe('the users section', () => {
       await user.click(screen.getByRole('button', { name: 'Confirm disable of Dana Levi' }))
       expect(await screen.findByText('At least one enabled admin must remain')).toBeInTheDocument()
       expect(within(rowOf('Dana Levi')).getByText('Enabled')).toBeInTheDocument()
+    })
+  })
+
+  describe('hiding disabled users', () => {
+    function addDisabled() {
+      mockState().users = mockState().users.concat({
+        id: 41,
+        email: 'dee@example.com',
+        name: 'Dee Disabled',
+        source: 'local',
+        disabled: true,
+        groups: [],
+        last_sign_in_at: null,
+        created_at: '2026-10-06T10:00:00Z',
+      })
+    }
+
+    it('hides disabled users until Show disabled users is ticked, and hides them again when it is cleared', async () => {
+      addDisabled()
+      const user = await openUsers()
+      expect(screen.queryByRole('row', { name: /Dee Disabled/ })).not.toBeInTheDocument()
+      expect(within(rowOf('Omer Katz')).getByText('Enabled')).toBeInTheDocument()
+      const toggle = screen.getByRole('checkbox', { name: 'Show disabled users' })
+      expect(toggle).not.toBeChecked()
+      await user.click(toggle)
+      expect(within(rowOf('Dee Disabled')).getByText('Disabled')).toBeInTheDocument()
+      await user.click(toggle)
+      expect(screen.queryByRole('row', { name: /Dee Disabled/ })).not.toBeInTheDocument()
+    })
+
+    it('does not remember the choice in browser storage', async () => {
+      addDisabled()
+      const user = await openUsers()
+      await user.click(screen.getByRole('checkbox', { name: 'Show disabled users' }))
+      expect(window.localStorage.length).toBe(0)
+      expect(window.sessionStorage.length).toBe(0)
+    })
+  })
+
+  describe('deleting a user', () => {
+    const deletes = () => requests.filter((r) => r.method === 'DELETE' && r.path.startsWith('/api/v1/admin/users/'))
+
+    it('asks first and sends nothing on Go back', async () => {
+      const user = await openUsers()
+      await user.click(within(rowOf('Omer Katz')).getByRole('button', { name: 'Delete Omer Katz' }))
+      const dialog = await screen.findByRole('dialog')
+      expect(within(dialog).getByText('Delete Omer Katz?')).toBeInTheDocument()
+      await user.click(within(dialog).getByRole('button', { name: 'Go back' }))
+      expect(deletes()).toEqual([])
+      expect(screen.getByRole('row', { name: /Omer Katz/ })).toBeInTheDocument()
+    })
+
+    it('deletes on confirm and removes the row', async () => {
+      const user = await openUsers()
+      await user.click(within(rowOf('Omer Katz')).getByRole('button', { name: 'Delete Omer Katz' }))
+      await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete user' }))
+      await waitFor(() => expect(screen.queryByRole('row', { name: /Omer Katz/ })).not.toBeInTheDocument())
+      expect(deletes()).toHaveLength(1)
+      expect(deletes()[0]).toMatchObject({ path: '/api/v1/admin/users/3' })
+    })
+
+    it("shows the server's message when the user has history, and keeps the row", async () => {
+      const reason = 'this user has history (runs, approvals, freezes or audit entries) and can only be disabled'
+      server.use(http.delete('/api/v1/admin/users/3', () => HttpResponse.json({ error: { code: 'conflict', message: reason } }, { status: 409 })))
+      const user = await openUsers()
+      await user.click(within(rowOf('Omer Katz')).getByRole('button', { name: 'Delete Omer Katz' }))
+      await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete user' }))
+      expect(await screen.findByText(reason)).toBeInTheDocument()
+      expect(screen.getByRole('row', { name: /Omer Katz/ })).toBeInTheDocument()
+    })
+
+    it('offers no Delete for the signed-in person', async () => {
+      await openUsers()
+      expect(screen.queryByRole('button', { name: 'Delete Dana Levi' })).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Delete Omer Katz' })).toBeInTheDocument()
     })
   })
 
