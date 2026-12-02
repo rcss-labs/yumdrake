@@ -197,6 +197,7 @@ export function describeStep(step: PlanStep): StepDescription {
       const lastFiles = step.last && step.last.length > 0 ? `; uploaded last: ${step.last.join(", ")}` : "";
       const details = (step.cache_control ?? []).map((rule) => `Cache-Control for ${rule.match}: ${rule.value}`);
       if (step.allow_shrink) details.push("The new tree may be much smaller than the one now published.");
+      if (step.replace_all) details.push("replace_all: every file is uploaded, whether or not the same one is already published.");
       details.push("The files to change are known after the build, when the step runs.");
       details.push("The files it replaces or removes are saved first, so the previous site can be put back.");
       return {

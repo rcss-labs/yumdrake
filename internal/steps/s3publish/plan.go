@@ -195,7 +195,8 @@ func (l *leg) derive(dir string, files []fileEntry) (*savedPlan, checkpoint, *qu
 		key := l.dest.Key + file.Rel
 		newKeys[key] = true
 		current, exists := liveByKey[key]
-		if sum, plain := etagIsMD5(current.ETag); exists && plain && sum == file.MD5 && current.Size == file.Size {
+		// replace_all writes every file fresh: nothing counts as unchanged.
+		if sum, plain := etagIsMD5(current.ETag); !l.plan.ReplaceAll && exists && plain && sum == file.MD5 && current.Size == file.Size {
 			sameBytes = append(sameBytes, file)
 			continue
 		}
@@ -233,7 +234,11 @@ func (l *leg) derive(dir string, files []fileEntry) (*savedPlan, checkpoint, *qu
 	}
 	sort.Strings(plan.Deletes)
 	cp.Uploads, cp.Unchanged, cp.Deletes = len(plan.Uploads), plan.Unchanged, len(plan.Deletes)
-	l.env.Log("info", fmt.Sprintf("%d to upload, %d unchanged, %d to remove.", cp.Uploads, cp.Unchanged, cp.Deletes))
+	if l.plan.ReplaceAll {
+		l.env.Log("info", fmt.Sprintf("replace_all: all %d files will be uploaded, %d to remove.", cp.Uploads, cp.Deletes))
+	} else {
+		l.env.Log("info", fmt.Sprintf("%d to upload, %d unchanged, %d to remove.", cp.Uploads, cp.Unchanged, cp.Deletes))
+	}
 
 	archived := append(append([]manifest.PinnedObject(nil), overwritten...), deleted...)
 	reasons := map[string]string{}

@@ -424,7 +424,11 @@ func (l *leg) publish(dir string) queue.Outcome {
 			l.env.Log("error", "The plan saved by an earlier attempt cannot be used.")
 			return l.fail("the plan saved by an earlier attempt cannot be used", err.Error())
 		}
-		l.env.Log("info", fmt.Sprintf("Continuing the plan an earlier attempt saved: %d to upload, %d unchanged, %d to remove.", cp.Uploads, cp.Unchanged, cp.Deletes))
+		if l.plan.ReplaceAll {
+			l.env.Log("info", fmt.Sprintf("Continuing the plan an earlier attempt saved (replace_all): %d to upload, %d to remove.", cp.Uploads, cp.Deletes))
+		} else {
+			l.env.Log("info", fmt.Sprintf("Continuing the plan an earlier attempt saved: %d to upload, %d unchanged, %d to remove.", cp.Uploads, cp.Unchanged, cp.Deletes))
+		}
 	} else {
 		if l.changed.Load() {
 			l.env.Log("error", "An earlier attempt changed the site but its plan was not saved.")
@@ -455,8 +459,13 @@ func (l *leg) publish(dir string) queue.Outcome {
 		}
 	}
 	res := Result{Bucket: l.dest.Bucket, Prefix: l.dest.Key, Uploaded: cp.Uploads, Unchanged: cp.Unchanged, Deleted: cp.Deletes, Bytes: cp.Bytes, Archive: &cp.Archive}
-	l.env.Log("ok", fmt.Sprintf("Published %s to s3://%s/%s: %d uploaded (%d bytes), %d unchanged, %d removed.",
-		l.plan.From, l.dest.Bucket, l.dest.Key, res.Uploaded, res.Bytes, res.Unchanged, res.Deleted))
+	if l.plan.ReplaceAll {
+		l.env.Log("ok", fmt.Sprintf("Published %s to s3://%s/%s (replace_all): %d uploaded (%d bytes), %d removed.",
+			l.plan.From, l.dest.Bucket, l.dest.Key, res.Uploaded, res.Bytes, res.Deleted))
+	} else {
+		l.env.Log("ok", fmt.Sprintf("Published %s to s3://%s/%s: %d uploaded (%d bytes), %d unchanged, %d removed.",
+			l.plan.From, l.dest.Bucket, l.dest.Key, res.Uploaded, res.Bytes, res.Unchanged, res.Deleted))
+	}
 	raw, _ := json.Marshal(res) // plain numbers and strings cannot fail to encode
 	return queue.Outcome{State: "succeeded", Result: raw}
 }

@@ -43,6 +43,7 @@ var stepFieldUses = map[string][]string{
 	"last":                    {"s3-publish"},
 	"cache_control":           {"s3-publish"},
 	"allow_shrink":            {"s3-publish"},
+	"replace_all":             {"s3-publish"},
 	"distribution":            {"cf-invalidation"},
 	"paths":                   {"cf-invalidation"},
 	"url":                     {"verify"},
