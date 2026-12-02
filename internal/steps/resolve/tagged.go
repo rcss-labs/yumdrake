@@ -5,15 +5,18 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/autoscaling"
+	astypes "github.com/aws/aws-sdk-go-v2/service/autoscaling/types"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
 
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/spec"
+	"github.com/rcss-labs/yumdrake/internal/steps/resumestate"
 )
 
 // Check names of ec2-action and asg-action; each is followed by " <step name>".
@@ -216,4 +219,236 @@ func (s *serviceRun) checkNotInGroup(ctx context.Context, step spec.Step, client
 		return
 	}
 	s.add(&s.core, name, "passed", "none of the instances is in an Auto Scaling group")
+}
+
+// sizeOf reads a filled-in group size ("" is not given). CheckExpanded has
+// already refused anything that is not a whole number from 0 to 10000.
+func sizeOf(text string) *int32 {
+	if text == "" {
+		return nil
+	}
+	number, err := strconv.ParseInt(text, 10, 32)
+	if err != nil {
+		return nil
+	}
+	size := int32(number) //nolint:gosec // parsed with a 32-bit limit
+	return &size
+}
+
+// Check names of asg-action.
+const (
+	checkGroupsFound  = "groups found"
+	checkGroupLimit   = "group limit"
+	checkSizesValid   = "sizes valid"
+	checkCountFits    = "count fits"
+	checkNoRefreshNow = "no refresh in progress"
+)
+
+// refreshUnderWay lists the statuses of an instance refresh that has not ended.
+var refreshUnderWay = map[string]bool{
+	"Pending": true, "InProgress": true, "Cancelling": true, "RollbackInProgress": true, "Baking": true,
+}
+
+// FindGroups lists the Auto Scaling groups of the selector's region that carry
+// every tag, sorted by name, with their current sizes, the sizes recorded in
+// their yumdrake:resume tag and whether an instance refresh is under way. A tag
+// that cannot be read is an error naming the group, never a guess. A selector
+// that matches more than a thousand groups gives ErrTooManyResources. The plan
+// and the executor both use it.
+func FindGroups(ctx context.Context, api AutoScalingAPI, selector spec.TagSelector) ([]manifest.PinnedGroup, error) {
+	var filters []astypes.Filter
+	for _, key := range sortedKeys(selector.Tags) {
+		filters = append(filters, astypes.Filter{Name: aws.String("tag:" + key), Values: []string{selector.Tags[key]}})
+	}
+	var found []manifest.PinnedGroup
+	var token *string
+	for {
+		callCtx, cancel := context.WithTimeout(ctx, CallTimeout)
+		page, err := api.DescribeAutoScalingGroups(callCtx, &autoscaling.DescribeAutoScalingGroupsInput{Filters: filters, NextToken: token})
+		cancel()
+		if err != nil {
+			return nil, err
+		}
+		for _, group := range page.AutoScalingGroups {
+			if !groupHasTags(group.Tags, selector.Tags) {
+				continue
+			}
+			pinned := manifest.PinnedGroup{
+				Name: aws.ToString(group.AutoScalingGroupName),
+				Min:  aws.ToInt32(group.MinSize), Max: aws.ToInt32(group.MaxSize), Desired: aws.ToInt32(group.DesiredCapacity),
+			}
+			for _, tag := range group.Tags {
+				if aws.ToString(tag.Key) != resumestate.ResumeTagKey {
+					continue
+				}
+				record, err := resumestate.DecodeGroupRecord(aws.ToString(tag.Value))
+				if err != nil {
+					return nil, fmt.Errorf("group %q has a %s tag that cannot be read", pinned.Name, resumestate.ResumeTagKey)
+				}
+				pinned.Recorded = &manifest.GroupSizes{Min: &record.Min, Max: &record.Max, Desired: &record.Desired}
+			}
+			found = append(found, pinned)
+		}
+		if len(found) > maxFoundResources {
+			return nil, ErrTooManyResources
+		}
+		if page.NextToken == nil || aws.ToString(page.NextToken) == "" {
+			break
+		}
+		token = page.NextToken
+	}
+	sort.Slice(found, func(i, j int) bool { return found[i].Name < found[j].Name })
+	for i := range found {
+		callCtx, cancel := context.WithTimeout(ctx, CallTimeout)
+		refreshes, err := api.DescribeInstanceRefreshes(callCtx, &autoscaling.DescribeInstanceRefreshesInput{AutoScalingGroupName: aws.String(found[i].Name)})
+		cancel()
+		if err != nil {
+			return nil, err
+		}
+		for _, refresh := range refreshes.InstanceRefreshes {
+			if refreshUnderWay[string(refresh.Status)] {
+				found[i].Refreshing = true
+			}
+		}
+	}
+	return found, nil
+}
+
+// groupHasTags says whether the group's tags hold every wanted key and value.
+func groupHasTags(have []astypes.TagDescription, want map[string]string) bool {
+	for key, value := range want {
+		ok := false
+		for _, tag := range have {
+			if aws.ToString(tag.Key) == key && aws.ToString(tag.Value) == value {
+				ok = true
+				break
+			}
+		}
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// planGroups finds the groups of an asg-action step and pins them in the step's
+// plan, with the checks that fail before anything changes.
+func (s *serviceRun) planGroups(ctx context.Context, step spec.Step, plan *manifest.StepPlan) {
+	found := checkGroupsFound + " " + step.Name
+	selector := s.t.env.ASG
+	fail := func(name, detail string) {
+		plan.Unreadable = true
+		s.add(&s.core, name, "failed", detail)
+	}
+	clients, err := s.r.clientsForAccount(ctx, s.r.run.AWSAccount, selector.Region)
+	if err != nil {
+		fail(found, ErrorDetail("sign-in", err))
+		return
+	}
+	if clients.AutoScaling == nil {
+		fail(found, "this runner has no Auto Scaling client")
+		return
+	}
+	var groups []manifest.PinnedGroup
+	err = s.call(ctx, "autoscaling:DescribeAutoScalingGroups", FormatTags(selector.Tags), func(ctx context.Context) (callErr error) {
+		groups, callErr = FindGroups(ctx, clients.AutoScaling, *selector)
+		return callErr
+	})
+	limit := checkGroupLimit + " " + step.Name
+	switch {
+	case errors.Is(err, ErrTooManyResources):
+		fail(limit, fmt.Sprintf("more than %d groups match, at most %d are allowed", maxFoundResources, MaxGroupsPerLeg))
+		return
+	case err != nil && strings.Contains(err.Error(), resumestate.ResumeTagKey):
+		fail(found, err.Error())
+		return
+	case err != nil:
+		fail(found, ErrorDetail("autoscaling:DescribeAutoScalingGroups", err))
+		return
+	case len(groups) == 0:
+		fail(found, fmt.Sprintf("no Auto Scaling group in %s has the tags %s", selector.Region, FormatTags(selector.Tags)))
+		return
+	}
+	s.add(&s.core, found, "passed", fmt.Sprintf("%d groups in %s have the tags %s", len(groups), selector.Region, FormatTags(selector.Tags)))
+	if len(groups) > MaxGroupsPerLeg {
+		fail(limit, fmt.Sprintf("%d groups match, at most %d are allowed", len(groups), MaxGroupsPerLeg))
+		return
+	}
+	s.add(&s.core, limit, "passed", fmt.Sprintf("%d of at most %d", len(groups), MaxGroupsPerLeg))
+	plan.Groups = groups
+
+	switch step.Do {
+	case "set":
+		s.checkSizes(step, plan)
+	case "start":
+		s.checkCount(step, plan)
+	case "refresh":
+		name := checkNoRefreshNow + " " + step.Name
+		var busy []string
+		for _, group := range groups {
+			if group.Refreshing {
+				busy = append(busy, fmt.Sprintf("group %q already has an instance refresh in progress", group.Name))
+			}
+		}
+		if len(busy) > 0 {
+			s.add(&s.core, name, "failed", strings.Join(busy, "; "))
+		} else {
+			s.add(&s.core, name, "passed", "no group is being refreshed")
+		}
+	}
+}
+
+// checkSizes applies the given min, max and desired of an asg-action set to
+// each group's current sizes: the result must keep min <= desired <= max.
+func (s *serviceRun) checkSizes(step spec.Step, plan *manifest.StepPlan) {
+	name := checkSizesValid + " " + step.Name
+	var problems []string
+	for _, group := range plan.Groups {
+		lo, hi, want := group.Min, group.Max, group.Desired
+		if plan.Set.Min != nil {
+			lo = *plan.Set.Min
+		}
+		if plan.Set.Max != nil {
+			hi = *plan.Set.Max
+		}
+		if plan.Set.Desired != nil {
+			want = *plan.Set.Desired
+		}
+		switch {
+		case lo > want:
+			problems = append(problems, fmt.Sprintf("group %q: min %d is above desired %d", group.Name, lo, want))
+		case want > hi:
+			problems = append(problems, fmt.Sprintf("group %q: desired %d is above max %d", group.Name, want, hi))
+		}
+	}
+	if len(problems) > 0 {
+		s.add(&s.core, name, "failed", strings.Join(problems, "; "))
+		return
+	}
+	s.add(&s.core, name, "passed", "min <= desired <= max holds in every group once the sizes are applied")
+}
+
+// checkCount fails an asg-action start that has nothing to go on: a group that
+// is empty, has nothing recorded and cannot take the step's count.
+func (s *serviceRun) checkCount(step spec.Step, plan *manifest.StepPlan) {
+	name := checkCountFits + " " + step.Name
+	var problems []string
+	for _, group := range plan.Groups {
+		if group.Recorded != nil || group.Desired > 0 {
+			continue // restored from the record, or running and left alone
+		}
+		switch {
+		case step.Count == 0:
+			problems = append(problems, fmt.Sprintf("nothing recorded the sizes of group %q, and the step has no count", group.Name))
+		case int32(step.Count) > group.Max: //nolint:gosec // count is at most 10000
+			problems = append(problems, fmt.Sprintf("count %d is above max %d of group %q", step.Count, group.Max, group.Name))
+		case int32(step.Count) < group.Min: //nolint:gosec // count is at most 10000
+			problems = append(problems, fmt.Sprintf("count %d is below min %d of group %q", step.Count, group.Min, group.Name))
+		}
+	}
+	if len(problems) > 0 {
+		s.add(&s.core, name, "failed", strings.Join(problems, "; "))
+		return
+	}
+	s.add(&s.core, name, "passed", "every group can be started")
 }

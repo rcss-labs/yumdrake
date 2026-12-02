@@ -103,6 +103,8 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 			s.planDelete(ctx, expanded, &plan)
 		case step.Use == "ec2-action":
 			s.planInstances(ctx, expanded, &plan)
+		case step.Use == "asg-action":
+			s.planGroups(ctx, expanded, &plan)
 		}
 		s.svc.Steps = append(s.svc.Steps, plan)
 	}
@@ -201,6 +203,14 @@ func (s *serviceRun) stepPlanOf(step spec.Step) manifest.StepPlan {
 	case "ec2-action":
 		if selector := s.t.env.EC2; selector != nil {
 			plan.Region, plan.Tags = selector.Region, selector.Tags
+		}
+	case "asg-action":
+		if selector := s.t.env.ASG; selector != nil {
+			plan.Region, plan.Tags = selector.Region, selector.Tags
+		}
+		plan.Count = step.Count
+		if step.Do == "set" {
+			plan.Set = &manifest.GroupSizes{Min: sizeOf(step.Min), Max: sizeOf(step.Max), Desired: sizeOf(step.Desired)}
 		}
 	}
 	return plan
