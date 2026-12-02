@@ -25,9 +25,12 @@ func PlaceholderValues(environment Environment, service string, vars map[string]
 	return values
 }
 
-// accountIDs returns the set of accounts listed in accounts.yaml.
+// accountIDs returns the set of accounts listed in accounts.yaml, read-only ones included.
 func (inv Inventory) accountIDs() map[string]bool {
 	accounts := map[string]bool{}
+	for _, account := range inv.ReadOnlyAccounts {
+		accounts[account] = true
+	}
 	for _, environment := range inv.Environments {
 		accounts[environment.AWSAccount] = true
 	}

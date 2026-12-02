@@ -110,3 +110,22 @@ func TestLoadDirReportsReplacedEnvironmentsFile(t *testing.T) {
 		t.Fatalf("problems = %v, want the replaced-file problem on environments.yaml and the missing accounts.yaml", problems)
 	}
 }
+
+func TestLoadDirKeepsReadOnlyAccounts(t *testing.T) {
+	dir := copyValidInventory(t)
+	accounts := string(readFixture(t, "valid/accounts.yaml")) + "  - aws_account: \"999999999999\"\n    read_only: true\n"
+	if err := os.WriteFile(filepath.Join(dir, "accounts.yaml"), []byte(accounts), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	site := "apiVersion: yumdrake/v1\nkind: Service\nname: site\nversions:\n  from: s3://builds/{version}/site.zip\n  account: \"999999999999\"\nenvironments:\n  hetzner-01:\n    vars:\n      bucket: b-1\n"
+	if err := os.WriteFile(filepath.Join(dir, "services", "site.yaml"), []byte(site), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	inv, _, problems := LoadDir(dir, nil)
+	if len(problems) != 0 {
+		t.Fatalf("problems = %v, want none (a read-only account may be versions.account)", problems)
+	}
+	if len(inv.ReadOnlyAccounts) != 1 || inv.ReadOnlyAccounts[0] != "999999999999" {
+		t.Errorf("ReadOnlyAccounts = %v", inv.ReadOnlyAccounts)
+	}
+}

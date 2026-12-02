@@ -12,6 +12,9 @@ import (
 type Inventory struct {
 	Environments []Environment      `json:"environments"` // in file order
 	Services     map[string]Service `json:"services"`
+	// ReadOnlyAccounts have no environments: steps and versions may read from
+	// them, nothing may change them. In file order.
+	ReadOnlyAccounts []string `json:"read_only_accounts,omitempty"`
 }
 
 // Environment looks an environment up by name.
@@ -39,13 +42,13 @@ func (inv Inventory) ServiceNames() []string {
 // destination clashes. It reports every problem at once, sorted. The returned
 // inventory holds the first definition of any duplicated name; callers must
 // not use it when problems are returned.
-func BuildInventory(accountsFile string, envs []Environment, services []Service) (Inventory, Problems) {
+func BuildInventory(accountsFile string, envs []Environment, services []Service, readOnlyAccounts ...string) (Inventory, Problems) {
 	var problems Problems
 	add := func(file string, line int, format string, args ...any) {
 		problems = append(problems, Problem{File: file, Line: line, Message: fmt.Sprintf(format, args...)})
 	}
 
-	inv := Inventory{Services: map[string]Service{}}
+	inv := Inventory{Services: map[string]Service{}, ReadOnlyAccounts: readOnlyAccounts}
 	if len(envs) == 0 {
 		add(accountsFile, 0, "no environments defined: at least one environment is required")
 	}
@@ -71,6 +74,9 @@ func BuildInventory(accountsFile string, envs []Environment, services []Service)
 	accounts := map[string]bool{}
 	for _, environment := range envs {
 		accounts[environment.AWSAccount] = true
+	}
+	for _, account := range readOnlyAccounts {
+		accounts[account] = true
 	}
 	for _, service := range ordered {
 		expected := strings.TrimSuffix(path.Base(service.File), ".yaml")
