@@ -71,6 +71,9 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 	environment := spec.Environment{Name: s.r.run.Environment, Label: s.r.run.Label, AWSAccount: s.r.run.AWSAccount}
 	values := spec.PlaceholderValues(environment, s.t.name, s.t.env.Vars, s.t.version, strconv.FormatInt(s.r.run.ID, 10))
 	for _, step := range s.t.steps {
+		if !step.AppliesTo(s.t.env) {
+			continue // the service has no block for this step: nothing to plan
+		}
 		name := checkPlaceholders + " " + step.Name
 		expanded, err := step.Expand(values)
 		if err != nil {
@@ -98,6 +101,8 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 			s.planInvalidation(ctx, expanded, &plan)
 		case step.Use == "s3-action" && step.Do == "delete":
 			s.planDelete(ctx, expanded, &plan)
+		case step.Use == "ec2-action":
+			s.planInstances(ctx, expanded, &plan)
 		}
 		s.svc.Steps = append(s.svc.Steps, plan)
 	}
@@ -193,6 +198,10 @@ func (s *serviceRun) stepPlanOf(step spec.Step) manifest.StepPlan {
 		plan.Distribution, plan.Paths = step.Distribution, step.EffectiveInvalidationPaths()
 	case "verify":
 		plan.URL, plan.ExpectStatus, plan.ExpectText = step.URL, step.EffectiveExpectStatus(), step.ExpectText
+	case "ec2-action":
+		if selector := s.t.env.EC2; selector != nil {
+			plan.Region, plan.Tags = selector.Region, selector.Tags
+		}
 	}
 	return plan
 }
