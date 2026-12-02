@@ -112,6 +112,46 @@ type StepPlan struct {
 
 	// Restore is set for a restore-publish step: the publish it puts back.
 	Restore *RestorePublish `json:"restore,omitempty"`
+
+	// ec2-action and asg-action: the selector the step looks resources up by
+	// and what the plan found. The executor acts only on this pinned set and
+	// fails when the live set differs.
+	Region    string            `json:"region,omitempty"`
+	Tags      map[string]string `json:"tags,omitempty"`
+	Instances []PinnedInstance  `json:"instances,omitempty"`
+	Groups    []PinnedGroup     `json:"groups,omitempty"`
+	// Set is the min, max and desired of an asg-action set, filled in.
+	Set *GroupSizes `json:"set,omitempty"`
+	// Count is the instance count of an asg-action start for an empty group
+	// with nothing recorded.
+	Count int `json:"count,omitempty"`
+}
+
+// PinnedInstance is one EC2 instance an ec2-action step found. Only ID is part
+// of Identity; Name and State are what the plan saw.
+type PinnedInstance struct {
+	ID    string `json:"id"`
+	Name  string `json:"name,omitempty"`
+	State string `json:"state"`
+}
+
+// GroupSizes holds min, max and desired where each may be absent: the sizes an
+// asg-action set gives, or the sizes recorded in a group's yumdrake:resume tag.
+type GroupSizes struct {
+	Min     *int32 `json:"min,omitempty"`
+	Max     *int32 `json:"max,omitempty"`
+	Desired *int32 `json:"desired,omitempty"`
+}
+
+// PinnedGroup is one Auto Scaling group an asg-action step found. Only Name is
+// part of Identity; the sizes, Recorded and Refreshing are what the plan saw.
+type PinnedGroup struct {
+	Name       string      `json:"name"`
+	Min        int32       `json:"min"`
+	Max        int32       `json:"max"`
+	Desired    int32       `json:"desired"`
+	Recorded   *GroupSizes `json:"recorded,omitempty"`
+	Refreshing bool        `json:"refreshing,omitempty"`
 }
 
 // MaxPinnedLeft bounds how many left-alone files a restore plan lists one by one.
@@ -149,17 +189,40 @@ type LeftAlone struct {
 
 // identitySteps is the steps as Identity sees them: what a restore-publish
 // step saw of the live prefix is left out, so a prefix another run changed
-// meanwhile does not void an approval.
+// meanwhile does not void an approval; so is what an ec2-action or asg-action
+// step saw of its resources' present state (instance states and names, group
+// sizes, recorded sizes, a refresh under way), while the instance ids and group
+// names stay.
 func identitySteps(steps []StepPlan) []StepPlan {
 	var out []StepPlan
 	for i, step := range steps {
+		changed := false
 		if step.Restore != nil {
-			if out == nil {
-				out = append([]StepPlan(nil), steps...)
-			}
 			pinned := *step.Restore
 			pinned.PutBack, pinned.Remove, pinned.AlreadyBack, pinned.LeftAlone, pinned.Left = 0, 0, 0, 0, nil
 			step.Restore = &pinned
+			changed = true
+		}
+		if len(step.Instances) > 0 {
+			ids := make([]PinnedInstance, len(step.Instances))
+			for j, instance := range step.Instances {
+				ids[j] = PinnedInstance{ID: instance.ID}
+			}
+			step.Instances = ids
+			changed = true
+		}
+		if len(step.Groups) > 0 {
+			names := make([]PinnedGroup, len(step.Groups))
+			for j, group := range step.Groups {
+				names[j] = PinnedGroup{Name: group.Name}
+			}
+			step.Groups = names
+			changed = true
+		}
+		if changed {
+			if out == nil {
+				out = append([]StepPlan(nil), steps...)
+			}
 			out[i] = step
 		}
 	}

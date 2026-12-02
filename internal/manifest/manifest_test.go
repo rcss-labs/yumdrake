@@ -252,3 +252,54 @@ func TestIdentityIncludesResolvedStepsOnlyWhenThereAreAny(t *testing.T) {
 		t.Error("an empty list of steps must not change the identity of an existing plan")
 	}
 }
+
+func taggedManifest(mutate func(*StepPlan)) Manifest {
+	min, max, desired := int32(1), int32(4), int32(2)
+	step := StepPlan{
+		Name: "stop-box", Use: "ec2-action", Do: "stop", Region: "eu-central-1", Tags: map[string]string{"Role": "jump"},
+		Instances: []PinnedInstance{{ID: "i-1", Name: "jump-1", State: "running"}},
+		Groups: []PinnedGroup{{Name: "workers", Min: 1, Max: 4, Desired: 2,
+			Recorded: &GroupSizes{Min: &min, Max: &max, Desired: &desired}, Refreshing: true}},
+		Set: &GroupSizes{Min: &min}, Count: 2,
+	}
+	mutate(&step)
+	return Manifest{Environment: "dev", AWSAccount: "1", Services: []Service{{Name: "jump", Steps: []StepPlan{step}}}}
+}
+
+func TestWhatAnEC2OrASGPlanSawOfTheLiveStateIsNotPartOfTheIdentity(t *testing.T) {
+	base := Identity(taggedManifest(func(*StepPlan) {}))
+	same := map[string]func(*StepPlan){
+		"instance state": func(s *StepPlan) { s.Instances[0].State = "stopped" },
+		"instance name":  func(s *StepPlan) { s.Instances[0].Name = "renamed" },
+		"group sizes":    func(s *StepPlan) { s.Groups[0].Min, s.Groups[0].Max, s.Groups[0].Desired = 0, 9, 9 },
+		"recorded":       func(s *StepPlan) { s.Groups[0].Recorded = nil },
+		"refreshing":     func(s *StepPlan) { s.Groups[0].Refreshing = false },
+	}
+	for name, mutate := range same {
+		if got := Identity(taggedManifest(mutate)); got != base {
+			t.Errorf("%s changed the identity", name)
+		}
+	}
+	different := map[string]func(*StepPlan){
+		"instance id": func(s *StepPlan) { s.Instances[0].ID = "i-2" },
+		"group name":  func(s *StepPlan) { s.Groups[0].Name = "other" },
+		"set":         func(s *StepPlan) { v := int32(3); s.Set = &GroupSizes{Min: &v} },
+		"count":       func(s *StepPlan) { s.Count = 3 },
+		"do":          func(s *StepPlan) { s.Do = "start" },
+		"region":      func(s *StepPlan) { s.Region = "eu-west-1" },
+		"tags":        func(s *StepPlan) { s.Tags = map[string]string{"Role": "other"} },
+	}
+	for name, mutate := range different {
+		if got := Identity(taggedManifest(mutate)); got == base {
+			t.Errorf("%s did not change the identity", name)
+		}
+	}
+}
+
+func TestIdentityDoesNotChangeTheManifestItWasGiven(t *testing.T) {
+	m := taggedManifest(func(*StepPlan) {})
+	Identity(m)
+	if m.Services[0].Steps[0].Instances[0].State != "running" || m.Services[0].Steps[0].Groups[0].Desired != 2 || !m.Services[0].Steps[0].Groups[0].Refreshing {
+		t.Error("Identity changed the plan it hashed")
+	}
+}
