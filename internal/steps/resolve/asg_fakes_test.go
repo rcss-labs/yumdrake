@@ -17,7 +17,6 @@ type fakeGroup struct {
 	tags              map[string]string
 	min, max, desired int32
 	refresh           string // status of the group's latest instance refresh, "" for none
-	denyRefreshes     bool
 }
 
 func (f *fakeASG) describeGroups(_ context.Context, in *autoscaling.DescribeAutoScalingGroupsInput) (*autoscaling.DescribeAutoScalingGroupsOutput, error) {

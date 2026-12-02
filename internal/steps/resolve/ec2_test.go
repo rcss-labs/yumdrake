@@ -37,7 +37,6 @@ type fakeEC2 struct {
 	mu        sync.Mutex
 	instances []fakeInstance
 	calls     []string
-	regions   []string
 	denied    bool
 }
 
@@ -74,7 +73,7 @@ func (f *fakeEC2) DescribeInstances(_ context.Context, in *ec2.DescribeInstances
 	sort.Slice(matching, func(i, j int) bool { return matching[i].id < matching[j].id })
 	start := 0
 	if in.NextToken != nil {
-		fmt.Sscanf(*in.NextToken, "%d", &start)
+		_, _ = fmt.Sscanf(*in.NextToken, "%d", &start)
 	}
 	end := min(start+2, len(matching))
 	out := &ec2.DescribeInstancesOutput{}
