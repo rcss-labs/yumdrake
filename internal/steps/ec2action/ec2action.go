@@ -140,6 +140,8 @@ type leg struct {
 	started time.Time
 	// changed is set once a change of this attempt went through.
 	changed bool
+	// rebootedAt is when this attempt's reboot step finished.
+	rebootedAt time.Time
 }
 
 // throttleMarker starts the text of an operation recorded as failed because
@@ -403,7 +405,9 @@ func (l *leg) reboot() *queue.Outcome {
 		_, err := l.cl.EC2.RebootInstances(ctx, &ec2.RebootInstancesInput{InstanceIds: l.ids})
 		return map[string]int{"instances": len(l.ids)}, err
 	}
-	return l.ensure(opReboot, "reboot of the instances", "ec2:RebootInstances", map[string]any{"instances": l.ids}, false, needed, call)
+	out := l.ensure(opReboot, "reboot of the instances", "ec2:RebootInstances", map[string]any{"instances": l.ids}, false, needed, call)
+	l.rebootedAt = l.x.d.Clock.Now()
+	return out
 }
 
 // wait polls until every instance is in the wanted state, or the timeout passes.
@@ -411,9 +415,9 @@ func (l *leg) wait(res Result) queue.Outcome {
 	clock := l.x.d.Clock
 	start := l.started
 	// A reboot's status checks only count after the minimum wait, counted from
-	// the reboot itself when an earlier attempt made it.
-	rebooted := start
-	if at := l.opTime(opReboot); !at.IsZero() && at.Before(start) {
+	// the reboot call: this attempt's, or an earlier attempt's when it made it.
+	rebooted := l.rebootedAt
+	if at := l.opTime(opReboot); !at.IsZero() && at.Before(rebooted) {
 		rebooted = at
 	}
 	var failingSince time.Time
@@ -613,7 +617,9 @@ func (l *leg) ensure(name, label, api string, intent any, repeatable bool, neede
 		return out
 	}
 	if inPlace {
+		// Found in place after a throttled try: one of its tries made the change.
 		delete(l.pending, name)
+		l.changed = true
 		return nil
 	}
 	if errors.Is(a.err, runner.ErrAmbiguous) {
@@ -631,6 +637,7 @@ func (l *leg) ensure(name, label, api string, intent any, repeatable bool, neede
 			return out
 		}
 		if inPlace {
+			l.changed = true
 			return nil
 		}
 	}

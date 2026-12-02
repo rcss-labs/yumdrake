@@ -211,6 +211,25 @@ func TestRebootCallsOnceAndWaitsAtLeast30sEvenWhenTheChecksAreOk(t *testing.T) {
 	}
 }
 
+// The 30s count from the reboot call, not from the start of the leg: a slow listing before it does not shorten them.
+func TestTheRebootWaitCountsFromTheRebootNotFromTheLegStart(t *testing.T) {
+	f := newFixture(t)
+	f.aws.add("i-1", "running")
+	var rebootedAt time.Time
+	f.aws.onCall = func(api string) {
+		switch {
+		case api == "ec2:DescribeInstances" && f.aws.called("ec2:DescribeInstances") == 1:
+			_ = f.clock.Sleep(context.Background(), 40*time.Second) // the listing took 40s
+		case api == "ec2:RebootInstances":
+			rebootedAt = f.clock.Now()
+		}
+	}
+	f.want(f.run("reboot"), "succeeded")
+	if waited := f.clock.Now().Sub(rebootedAt); waited < 30*time.Second {
+		t.Errorf("succeeded %s after the reboot call, want at least 30s", waited)
+	}
+}
+
 func TestTimeoutFailsWithHowManyWereStillStopping(t *testing.T) {
 	f := newFixture(t)
 	f.aws.add("i-1", "running")
@@ -557,4 +576,38 @@ func TestAChangeThrottledPastTheTimeoutWhoseFinalReadFailsEndsUnknown(t *testing
 		}
 	}
 	f.want(f.run("stop"), "unknown")
+}
+
+// An earlier attempt recorded an operation, so a cancel during the backoff cannot claim nothing was changed.
+func TestACancelDuringTheBackoffIsNotCancelledWhenAnEarlierAttemptRecordedAnOperation(t *testing.T) {
+	f := newFixture(t)
+	f.aws.add("i-1", "running")
+	f.presetOp("stop-instances", "stop-instances:5001", "intended")
+	f.env.Attempt = 2
+	f.aws.failNext["ec2:StopInstances"] = []error{refusal(503, "RequestLimitExceeded")}
+	f.aws.onCall = func(api string) {
+		if api == "ec2:StopInstances" {
+			f.env.SetCancel(true)
+		}
+	}
+	f.want(f.run("stop"), "succeeded")
+}
+
+// Only the read made after the deadline shows the change in place: it decides, not the throttle.
+func TestAChangeThrottledPastTheTimeoutSucceedsWhenOnlyTheFinalReadShowsItInPlace(t *testing.T) {
+	f := newFixture(t)
+	f.aws.add("i-1", "running")
+	f.aws.failAlways["ec2:StopInstances"] = refusal(503, "RequestLimitExceeded")
+	appliedLate := false
+	f.aws.onCall = func(api string) {
+		switch {
+		case api == "ec2:StopInstances" && f.clock.Now().Sub(t0) > 10*time.Minute: // the try that finds the leg out of time
+			appliedLate = true
+		case api == "ec2:DescribeInstances" && appliedLate:
+			f.aws.mu.Lock()
+			f.aws.find("i-1").state = "stopped"
+			f.aws.mu.Unlock()
+		}
+	}
+	f.want(f.run("stop"), "succeeded")
 }

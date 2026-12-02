@@ -704,3 +704,124 @@ func TestStartDoesNotPassOnAStaleReadThatStillShowsDesiredZero(t *testing.T) {
 		t.Errorf("%d instances were in service when the tag was removed, want 2", atUntag)
 	}
 }
+
+// A throttled change that turns out to be in place has changed the group: a cancel during a later backoff
+// must not report the leg as cancelled before anything was changed.
+func TestACancelAfterAThrottledChangeWasFoundInPlaceIsNotCancelled(t *testing.T) {
+	f := newFixture(t)
+	a := f.aws.add("workers-a", 1, 4, 2)
+	f.aws.add("workers-b", 1, 4, 2)
+	throttled := refusal(400, "Throttling")
+	f.aws.failNext["autoscaling:CreateOrUpdateTags"] = []error{throttled, throttled}
+	f.aws.failNext["autoscaling:UpdateAutoScalingGroup"] = []error{throttled}
+	f.aws.onCall = func(api string) {
+		switch {
+		case api == "autoscaling:CreateOrUpdateTags" && f.aws.called(api) == 1: // an SDK-internal try applied it
+			f.aws.mu.Lock()
+			a.tags["yumdrake:resume"] = recordTag(1, 4, 2, runID)
+			f.aws.mu.Unlock()
+		case api == "autoscaling:UpdateAutoScalingGroup" && f.aws.called(api) == 1:
+			f.aws.mu.Lock()
+			a.min, a.desired = 0, 0
+			f.aws.mu.Unlock()
+		case api == "autoscaling:CreateOrUpdateTags" && f.aws.called(api) == 2: // workers-b's tag
+			f.env.SetCancel(true)
+		}
+	}
+	out := f.run("stop")
+	if out.State == "cancelled" {
+		t.Fatalf("outcome = cancelled (%s) with workers-a at min %d desired %d\nlog:\n%s", out.FailureShort, a.min, a.desired, f.log())
+	}
+	f.want(out, "succeeded")
+}
+
+// With a restored min of 0 a scaling policy may take the group to 0 once the restored desired has shown:
+// that is all in service, and the tag is removed.
+func TestStartPassesWhenAPolicyScalesToZeroAfterTheRestoredDesiredShowed(t *testing.T) {
+	f := newFixture(t)
+	group := f.aws.add("workers-a", 0, 4, 0)
+	group.tags["yumdrake:resume"] = recordTag(0, 4, 2, 900)
+	f.aws.settleIn = 2
+	f.timeout = time.Minute
+	reads := 0
+	f.aws.onCall = func(api string) {
+		if api != "autoscaling:DescribeAutoScalingGroups" || f.aws.called("autoscaling:UpdateAutoScalingGroup") == 0 {
+			return
+		}
+		reads++
+		if reads == 2 { // the first wait read showed desired 2; then the policy scaled in to 0
+			f.aws.mu.Lock()
+			group.desired = 0
+			f.aws.mu.Unlock()
+		}
+	}
+	f.want(f.run("start"), "succeeded")
+	if _, kept := group.tags["yumdrake:resume"]; kept {
+		t.Error("the tag was not removed")
+	}
+}
+
+// The wait has to see the restored min: a read with desired above 0 but below it is not the restored sizes.
+func TestStartDoesNotPassOnAReadWithDesiredBelowTheRestoredMin(t *testing.T) {
+	f := newFixture(t)
+	group := f.aws.add("workers-a", 0, 4, 0)
+	group.tags["yumdrake:resume"] = recordTag(2, 4, 3, 900)
+	f.aws.settleIn = 1
+	reads, atUntag := 0, int32(-1)
+	f.aws.onCall = func(api string) {
+		if api == "autoscaling:DeleteTags" {
+			f.aws.mu.Lock()
+			atUntag = group.instances
+			f.aws.mu.Unlock()
+		}
+		if api != "autoscaling:DescribeAutoScalingGroups" || f.aws.called("autoscaling:UpdateAutoScalingGroup") == 0 {
+			return
+		}
+		reads++
+		f.aws.mu.Lock()
+		defer f.aws.mu.Unlock()
+		switch reads {
+		case 1: // an in-between read: desired 1, min 0, one in service
+			group.min, group.desired, group.instances, group.countdown = 0, 1, 1, 0
+		case 2:
+			group.min, group.desired, group.countdown = 2, 3, 2
+		}
+	}
+	f.want(f.run("start"), "succeeded")
+	if atUntag != 3 {
+		t.Errorf("%d instances were in service when the tag was removed, want 3", atUntag)
+	}
+}
+
+// The wait shares the leg's one deadline: time spent throttled before it is not given back.
+func TestTheGroupWaitCountsFromTheLegStart(t *testing.T) {
+	f := newFixture(t)
+	f.aws.add("workers-a", 1, 4, 2)
+	f.set = &manifest.GroupSizes{Desired: size(3)}
+	f.timeout = 2 * time.Minute
+	f.aws.stuck = true
+	var throttles []error
+	for range 20 { // 100 seconds of throttling
+		throttles = append(throttles, refusal(400, "Throttling"))
+	}
+	f.aws.failNext["autoscaling:UpdateAutoScalingGroup"] = throttles
+	f.want(f.run("set"), "failed")
+	if elapsed := f.clock.Now().Sub(t0); elapsed > 2*time.Minute+10*time.Second {
+		t.Errorf("the leg ran %s, want at most the 2 minute timeout and a poll", elapsed)
+	}
+}
+
+// A change that went through counts as a change: a cancel during a later group's backoff does not end the leg cancelled.
+func TestACancelDuringALaterBackoffIsNotCancelledOnceAGroupWasChanged(t *testing.T) {
+	f := newFixture(t)
+	f.aws.add("workers-a", 1, 4, 2)
+	f.aws.add("workers-b", 1, 4, 2)
+	f.setMax()
+	f.aws.failNext["autoscaling:UpdateAutoScalingGroup"] = []error{nil, refusal(400, "Throttling")}
+	f.aws.onCall = func(api string) {
+		if api == "autoscaling:UpdateAutoScalingGroup" && f.aws.called(api) == 2 {
+			f.env.SetCancel(true)
+		}
+	}
+	f.want(f.run("set"), "succeeded")
+}

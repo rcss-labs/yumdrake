@@ -439,14 +439,19 @@ func (l *leg) start() queue.Outcome {
 	}
 	// A scaling policy may move desired while the leg waits: the wait is for the
 	// instances the group wants now, not for the number that was put back.
+	desiredSeen := map[string]bool{}
 	if out := l.waitOut(func(group astypes.AutoScalingGroup, name string) bool {
 		if _, started := l.targets[name]; !started {
 			return true
 		}
 		// A read that still shows the sizes from before the update (desired 0)
-		// must not count as "all in service".
+		// must not count as "all in service". Once desired above 0 has shown, a
+		// later 0 is a scaling policy's and counts.
 		desired := aws.ToInt32(group.DesiredCapacity)
-		if l.targets[name] > 0 && (desired == 0 || desired < l.minWanted[name]) {
+		if desired > 0 {
+			desiredSeen[name] = true
+		}
+		if l.targets[name] > 0 && ((desired == 0 && !desiredSeen[name]) || desired < l.minWanted[name]) {
 			return false
 		}
 		return inService(group) == desired
@@ -910,7 +915,9 @@ func (l *leg) ensure(name, group, label, api string, intent any, repeatable bool
 		return out
 	}
 	if inPlace {
+		// Found in place after a throttled try: one of its tries made the change.
 		delete(l.pending, key)
+		l.changed = true
 		return nil
 	}
 	if errors.Is(a.err, runner.ErrAmbiguous) {
@@ -928,6 +935,7 @@ func (l *leg) ensure(name, group, label, api string, intent any, repeatable bool
 			return out
 		}
 		if inPlace {
+			l.changed = true
 			return nil
 		}
 	}
