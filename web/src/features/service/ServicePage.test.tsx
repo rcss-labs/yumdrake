@@ -247,3 +247,22 @@ describe('a service without an ECS service', () => {
     expect(screen.getByText(/No ECS service: this service is not deployed to ECS/)).toBeInTheDocument()
   })
 })
+
+describe('a service with only Auto Scaling groups', () => {
+  it('names the groups the environment selects instead of saying it is not deployed to ECS', async () => {
+    answer((page) => {
+      page.service.environments['hetzner-01'] = {
+        ecs_service: '',
+        ecr_repository: '',
+        asg: { region: 'eu-west-1', tags: { Role: 'workers' }, line: 6 },
+        env_files: [],
+        tomls: [],
+        line: 5,
+      }
+      page.environments[0]!.cell = { ...runningCell(''), state: 'not_applicable' }
+    })
+    show()
+    expect(await screen.findByText('Auto Scaling groups with tags Role=workers in eu-west-1')).toBeInTheDocument()
+    expect(screen.queryByText(/No ECS service: this service is not deployed to ECS/)).not.toBeInTheDocument()
+  })
+})

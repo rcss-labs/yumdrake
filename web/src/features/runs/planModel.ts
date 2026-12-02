@@ -163,6 +163,56 @@ function s3ActionWords(step: PlanStep): Pick<StepDescription, "headline" | "emph
   return { headline: `S3 action ${step.do ?? ""}`.trim(), details };
 }
 
+const NOT_RESTORED = "Not covered by Restore.";
+
+const noun = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+
+function sizes(min: number | undefined, max: number | undefined, desired: number | undefined) {
+  return [
+    min === undefined ? "" : `min ${min}`,
+    max === undefined ? "" : `max ${max}`,
+    desired === undefined ? "" : `desired ${desired}`,
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
+
+function ec2Words(step: PlanStep): Pick<StepDescription, "headline" | "details"> {
+  const instances = step.instances ?? [];
+  const verb = { stop: "Stop", start: "Start", reboot: "Reboot" }[step.do ?? ""] ?? "Act on";
+  return {
+    headline: `${verb} ${noun(instances.length, "EC2 instance", "EC2 instances")}`,
+    details: [
+      ...instances.map((instance) => `${instance.name ? `${instance.id} ${instance.name}` : instance.id}, ${instance.state}`),
+      NOT_RESTORED,
+    ],
+  };
+}
+
+function asgWords(step: PlanStep): Pick<StepDescription, "headline" | "details"> {
+  const groups = step.groups ?? [];
+  const lines = groups.map((group) => {
+    const now = sizes(group.min, group.max, group.desired);
+    switch (step.do) {
+      case "stop":
+        return `Stop Auto Scaling group ${group.name} (now ${now})`;
+      case "start":
+        if (group.recorded)
+          return `Start ${group.name} at the recorded sizes (${sizes(group.recorded.min, group.recorded.max, group.recorded.desired)})`;
+        return step.count
+          ? `Start ${group.name} with ${noun(step.count, "instance", "instances")} (nothing was recorded; now ${now})`
+          : `Start ${group.name} (nothing was recorded; now ${now})`;
+      case "set":
+        return `Set ${group.name} to ${sizes(step.set?.min, step.set?.max, step.set?.desired)} (now ${now})`;
+      case "refresh":
+        return `Refresh the instances of ${group.name}`;
+      default:
+        return `Act on Auto Scaling group ${group.name}`;
+    }
+  });
+  return { headline: lines[0] ?? "Act on Auto Scaling groups", details: [...lines.slice(1), NOT_RESTORED] };
+}
+
 /** The account inside a CloudFront distribution ARN (arn:aws:cloudfront::<account>:distribution/<id>), if it is one. */
 function distributionAccount(distribution: string | undefined): string | undefined {
   return /^arn:[^:]*:cloudfront::(\d{12}):distribution\//.exec(distribution ?? "")?.[1];
@@ -226,6 +276,10 @@ export function describeStep(step: PlanStep): StepDescription {
         unreadable,
       };
     }
+    case "ec2-action":
+      return { ...base, ...ec2Words(step), unreadable };
+    case "asg-action":
+      return { ...base, ...asgWords(step), unreadable };
     case "cf-invalidation":
       return {
         ...base,

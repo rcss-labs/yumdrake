@@ -268,4 +268,33 @@ describe("describeStep", () => {
       "The plan could not read what this step works on; see the failed checks.",
     );
   });
+
+  it("words an ec2-action with a line per instance and says Restore does not cover it", () => {
+    const words = describeStep(
+      step({
+        use: "ec2-action",
+        do: "stop",
+        instances: [
+          { id: "i-0abc", name: "jumphost-1", state: "running" },
+          { id: "i-0abd", name: "jumphost-2", state: "running" },
+          { id: "i-0abe", state: "stopped" },
+        ],
+      }),
+    );
+    expect(words.headline).toBe("Stop 3 EC2 instances");
+    expect(words.details).toEqual(["i-0abc jumphost-1, running", "i-0abd jumphost-2, running", "i-0abe, stopped", "Not covered by Restore."]);
+    expect(describeStep(step({ use: "ec2-action", do: "reboot", instances: [{ id: "i-0abc", state: "running" }] })).headline).toBe("Reboot 1 EC2 instance");
+  });
+
+  it("words each asg-action with the sizes now, the recorded ones or the new ones", () => {
+    const group = { name: "workers-dev", min: 1, max: 4, desired: 2 };
+    const headline = (over: Partial<PlanStep>) => describeStep(step({ use: "asg-action", groups: [group], ...over })).headline;
+    expect(headline({ do: "stop" })).toBe("Stop Auto Scaling group workers-dev (now min 1, max 4, desired 2)");
+    expect(headline({ do: "set", set: { min: 2, max: 6, desired: 4 } })).toBe("Set workers-dev to min 2, max 6, desired 4 (now min 1, max 4, desired 2)");
+    expect(headline({ do: "start", groups: [{ ...group, recorded: { min: 1, max: 4, desired: 2 } }] })).toBe(
+      "Start workers-dev at the recorded sizes (min 1, max 4, desired 2)",
+    );
+    expect(headline({ do: "refresh" })).toBe("Refresh the instances of workers-dev");
+    expect(describeStep(step({ use: "asg-action", do: "stop", groups: [group] })).details).toContain("Not covered by Restore.");
+  });
 });

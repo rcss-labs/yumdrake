@@ -743,6 +743,21 @@ func TestDescribeStepSaysWhatEachGenericStepWillDoInPlainWords(t *testing.T) {
 		{"url check", stepmf.StepPlan{Name: "check", Use: "verify", URL: "https://x.example.com/", ExpectStatus: 200, ExpectText: "Welcome"},
 			[]string{"https://x.example.com/", "200", `"Welcome"`}},
 		{"unreadable", stepmf.StepPlan{Name: "pull", Use: "s3-action", Do: "get", Unreadable: true}, []string{"could not read"}},
+		{"stop instances", stepmf.StepPlan{Name: "night", Use: "ec2-action", Do: "stop", Instances: []stepmf.PinnedInstance{
+			{ID: "i-0abc", Name: "jumphost-1", State: "running"}, {ID: "i-0abd", Name: "jumphost-2", State: "running"}, {ID: "i-0abe", State: "stopped"}}},
+			[]string{"Stop 3 EC2 instances", "i-0abc jumphost-1, running", "i-0abe, stopped", "Not covered by Restore."}},
+		{"reboot one instance", stepmf.StepPlan{Name: "r", Use: "ec2-action", Do: "reboot", Instances: []stepmf.PinnedInstance{{ID: "i-0abc", Name: "jumphost-1", State: "running"}}},
+			[]string{"Reboot 1 EC2 instance", "Not covered by Restore."}},
+		{"stop a group", stepmf.StepPlan{Name: "n", Use: "asg-action", Do: "stop", Groups: []stepmf.PinnedGroup{{Name: "workers-dev", Min: 1, Max: 4, Desired: 2}}},
+			[]string{"Stop Auto Scaling group workers-dev (now min 1, max 4, desired 2)", "Not covered by Restore."}},
+		{"set a group", stepmf.StepPlan{Name: "n", Use: "asg-action", Do: "set", Set: &stepmf.GroupSizes{Min: i32(2), Max: i32(6), Desired: i32(4)},
+			Groups: []stepmf.PinnedGroup{{Name: "workers-dev", Min: 1, Max: 4, Desired: 2}}},
+			[]string{"Set workers-dev to min 2, max 6, desired 4 (now min 1, max 4, desired 2)", "Not covered by Restore."}},
+		{"start a group at the recorded sizes", stepmf.StepPlan{Name: "n", Use: "asg-action", Do: "start",
+			Groups: []stepmf.PinnedGroup{{Name: "workers-dev", Recorded: &stepmf.GroupSizes{Min: i32(1), Max: i32(4), Desired: i32(2)}}}},
+			[]string{"Start workers-dev at the recorded sizes (min 1, max 4, desired 2)", "Not covered by Restore."}},
+		{"refresh a group", stepmf.StepPlan{Name: "n", Use: "asg-action", Do: "refresh", Groups: []stepmf.PinnedGroup{{Name: "workers-dev"}}},
+			[]string{"Refresh the instances of workers-dev", "Not covered by Restore."}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -767,3 +782,5 @@ func TestDescribeChangeOfAServiceWithoutECSNamesTheVersionAlone(t *testing.T) {
 		t.Errorf("describeChange of an ECS service with no known version = %q, want it to keep the arrow", got)
 	}
 }
+
+func i32(n int32) *int32 { return &n }

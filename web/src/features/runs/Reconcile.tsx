@@ -38,6 +38,10 @@ export function intendedOperation(leg: RunLeg, use: string): string {
       return `Publish the built site for ${leg.service} to its bucket`
     case 'restore-publish':
       return `Put the previous site of ${leg.service} back in its bucket`
+    case 'ec2-action':
+      return `Start, stop or reboot the EC2 instances of ${leg.service} (check their state in the EC2 console)`
+    case 'asg-action':
+      return `Stop, start, resize or refresh the Auto Scaling groups of ${leg.service} (check the groups' sizes and instance refreshes in the EC2 console)`
     case 'cf-invalidation':
       return `Invalidate the CloudFront cache for ${leg.service}`
     default:

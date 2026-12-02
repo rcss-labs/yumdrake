@@ -34,6 +34,10 @@ function actionFacts(step: JobStep): string[] {
   if (step.do) facts.push(`Does: ${step.do}`);
   if (step.from) facts.push(`From: ${step.from}${account(step.from_account)}`);
   if (step.to) facts.push(`To: ${step.to}${account(step.to_account)}`);
+  if (step.min || step.max || step.desired)
+    facts.push(
+      `Sets: ${[step.min && `min ${step.min}`, step.max && `max ${step.max}`, step.desired && `desired ${step.desired}`].filter(Boolean).join(", ")}`,
+    );
   if (step.target) facts.push(`Target: ${step.target}`);
   if (step.account) facts.push(`Account: ${step.account}`);
   if (step.max_objects) facts.push(`At most ${step.max_objects} objects`);
@@ -83,7 +87,9 @@ function stepFacts(step: JobStep): string[] {
       : []),
     ...(step.count
       ? [
-          `Resumes to ${step.count} ${step.count === 1 ? "task" : "tasks"} when nothing was recorded`,
+          step.use === "asg-action"
+            ? `Starts ${step.count} ${step.count === 1 ? "instance" : "instances"} when nothing was recorded`
+            : `Resumes to ${step.count} ${step.count === 1 ? "task" : "tasks"} when nothing was recorded`,
         ]
       : []),
   ];
