@@ -111,6 +111,8 @@ func deploySteps(r Registrar, f *fakes) {
 		{"s3-publish", "publishing the folder to the pretend site bucket", "the site is published"},
 		{"restore-publish", "putting the previous site back in the pretend site bucket", "the previous site is back"},
 		{"cf-invalidation", "asking the pretend distribution to invalidate its paths", "the invalidation is complete"},
+		{"ec2-action", "starting, stopping or rebooting the pretend instances", "the pretend instances are in the wanted state"},
+		{"asg-action", "stopping, starting, resizing or refreshing the pretend groups", "the pretend groups are in the wanted state"},
 	} {
 		r.Register(action.use, runner.Executor(executorFunc(f.versionless(action.use, action.doing, action.done))))
 	}
