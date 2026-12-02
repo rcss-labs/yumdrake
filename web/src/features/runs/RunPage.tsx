@@ -13,10 +13,10 @@ import { PlanPanel } from './PlanPanel'
 import { Reconcile } from './Reconcile'
 import { RunActions } from './RunActions'
 import { RunFacts } from './RunFacts'
-import { RunProgress } from './RunProgress'
+import { defaultStep, RunProgress } from './RunProgress'
 import { WhatFailed } from './WhatFailed'
 import { plural, serviceProgress, updatedCount } from './runModel'
-import { useConsoleScope } from './scope'
+import { useConsoleScope, type ConsoleScope } from './scope'
 import { useRunLive } from './useRunLive'
 import { jobAddress } from '../jobs/folderPaths'
 import './run-page.css'
@@ -118,9 +118,12 @@ export function RunPage() {
 }
 
 function RunView({ id }: { id: number }) {
-  const [scope, setScope] = useConsoleScope()
+  const [addressScope, setScope, chosen] = useConsoleScope()
   const live = useRunWithLogAccess(id)
   const run = live.run
+  // An address that names no scope opens By step on the step that matters most; Full log is ?view=log.
+  const opening = !chosen && run ? defaultStep(run) : undefined
+  const scope: ConsoleScope = opening ? { kind: 'step', step: opening } : addressScope
 
   if (live.error && !run) {
     if (live.error instanceof ApiError && live.error.status === 404) {

@@ -4,6 +4,7 @@
 //   Full log    the whole run's log.
 // The chosen item is the console's scope (in the address), so the view follows the scope: the whole run is
 // the full log, a service is By service, a step is By step, and one leg stays in the view it was chosen from.
+// A run opens By step (RunPage picks defaultStep when the address names no scope).
 import { useMemo, useState, useSyncExternalStore } from 'react'
 import { Link } from 'react-router-dom'
 import type { LegState, RunDetail, RunLeg, RunStep } from '../../api/types'
@@ -131,6 +132,13 @@ function spanOf(legs: RunLeg[], now: number): string {
   return low === high ? duration(low) : `${duration(low)}–${duration(high)}`
 }
 
+/** The step a run opens on: the first one with a leg that needs attention, else the first step, else planning. */
+export function defaultStep(run: RunDetail): string | undefined {
+  const rows = buildRows(run)
+  const stepRows = rows.filter((row) => !row.planning)
+  return (stepRows.find((row) => row.legs.some((leg) => needsAttention(leg.state))) ?? stepRows[0] ?? rows[0])?.key
+}
+
 export function RunProgress({ run, scope, onSelect }: { run: RunDetail; scope: ConsoleScope; onSelect(scope: ConsoleScope): void }) {
   const now = useNow(!isFinalRunState(run.state))
   const rows = useMemo(() => buildRows(run), [run])
@@ -145,7 +153,7 @@ export function RunProgress({ run, scope, onSelect }: { run: RunDetail; scope: C
     return seen
   }, [stepRows])
 
-  const firstStep = (stepRows.find((row) => row.legs.some((leg) => needsAttention(leg.state))) ?? stepRows[0] ?? rows[0])?.key
+  const firstStep = defaultStep(run)
   const switchView = (next: string) => {
     if (next === 'log') onSelect(wholeRun)
     if (next === 'service' && services[0]) onSelect({ kind: 'service', service: services[0] })
