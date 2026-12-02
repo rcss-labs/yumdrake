@@ -275,7 +275,7 @@ data "aws_iam_policy_document" "deployment" {
   dynamic "statement" {
     for_each = var.enable_asg_actions ? [1] : []
     content {
-      sid       = "ReadAutoScalingGroupsInstancesAndRefreshes"
+      sid       = "ReadAutoScalingGroupsAndRefreshes"
       actions   = ["autoscaling:DescribeAutoScalingGroups", "autoscaling:DescribeInstanceRefreshes"]
       resources = ["*"]
     }
