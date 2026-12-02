@@ -221,6 +221,46 @@ A step that acts on an ECS service, such as `ecs-deploy`, cannot run for a servi
 
 > **Why allow a service with no ECS fields?** A job is a list of services and what to do with them. A website is a service too: it has a name, it exists in some environments, it has a version and it has config. Treating it as a service means it gets the same plan, approval, permissions and history as everything else.
 
+### Blocks: ec2 and asg
+
+A service can also be a set of EC2 instances or Auto Scaling groups that you find by tag. This is how a job stops a jump host at night, or resizes a group, without naming each machine.
+
+```yaml
+apiVersion: yumdrake/v1
+kind: Service
+name: jumphost
+environments:
+  dev-01:
+    ec2:
+      region: eu-central-1
+      tags:
+        Role: jumphost
+        Env: dev-01
+```
+
+```yaml
+apiVersion: yumdrake/v1
+kind: Service
+name: workers
+environments:
+  dev-01:
+    vars:
+      workers_max: "6"
+    asg:
+      region: eu-central-1
+      tags:
+        Role: workers
+        Env: dev-01
+```
+
+| Line | Meaning |
+| --- | --- |
+| `ec2:` or `asg:` | Which machines this environment has: EC2 instances, or Auto Scaling groups. A service may have both, and may also have ECS fields. |
+| `region:` | The AWS region the machines are in. Required. The account is the environment's own. |
+| `tags:` | 1 to 10 tags. A machine is selected only when it has all of them. Keys and values are not empty, a key is at most 128 characters, a value at most 256, and a key does not start with `aws:`. |
+
+Two services in one environment cannot select the same machines: Yumdrake refuses the inventory, naming both services. Terminated instances are ignored. The machines are found again every time a job is planned, so a new instance with the right tags is picked up without a change to the file.
+
 ### Block: vars
 
 `vars` are named values that belong to one service in one environment. Steps use them to say "the bucket of this environment" without the job file naming every bucket.
@@ -592,6 +632,7 @@ Placeholders work in these fields, and only in these:
 | Action | Fields |
 | --- | --- |
 | `s3-action` | `from` and `from_account` with `do: get`; `to` and `to_account` with `do: put`; `target` and `account` with `do: delete`. |
+| `asg-action` | `min`, `max` and `desired` with `do: set`. The text must fill in to a whole number from 0 to 10000. |
 | `run-code` | The values of `env`. |
 | `s3-publish` | `to` and `to_account`. |
 | `cf-invalidation` | `distribution` and every item of `paths`. |
@@ -805,6 +846,74 @@ What happens for each service:
 Use it to start what a shutdown stopped. See [Start it again](#start-it-again).
 
 Two things to know. `count` is only a fallback for a service nothing was recorded for, such as one that was stopped by hand: it never overrides a recorded number. And a group with only this action asks for no version, because the service starts again with the version it already has.
+
+### Action: ec2-action
+
+`ec2-action` starts, stops or reboots the EC2 instances that a service's `ec2` block selects by tag. `do` says which.
+
+```yaml
+steps:
+  - name: night
+    use: ec2-action
+    do: stop
+    group: machines
+    timeout: 10m
+```
+
+| `do` | What it does | The step is done when |
+| --- | --- | --- |
+| `stop` | Stops the instances that are not already stopped. | Every instance is `stopped`. |
+| `start` | Starts the instances that are not already running. | Every instance is `running` and both its instance and its system status checks are `ok`. |
+| `reboot` | Reboots the instances. | After at least 30 seconds, both status checks are `ok` again. |
+
+Only the services of the group that have an `ec2` block in the environment of the run get a leg; the others have nothing to do for this step. A group where no service has an `ec2` block is a mistake in the job, and the parser says so.
+
+The plan lists every instance it found, with its ID, its `Name` tag and its state, and it fails before anything changes when:
+
+- no instance matches the tags;
+- more than 50 instances match;
+- an instance belongs to an Auto Scaling group (the check says `use asg-action for it`, because the group would only start the instance again);
+- for `reboot`, an instance is not running.
+
+When the step runs, the instances that match must be the same ones the plan listed. If one was added or removed in between, the step fails with `the instances changed since planning` and calls nothing. An instance that already has the wanted state is left alone, so a step with nothing to do succeeds. There is no force-stop and no hibernation.
+
+**Locks.** A run locks one tag selector, which means one set of tags in one region of one account. Two runs with the same tags wait for each other. Two runs with different tags do not, even if some instance carries the tags of both.
+
+**Not covered by Restore.** A stop, start or reboot is not a deployment. The plan says `Not covered by Restore.` and a run of these steps is never offered a restore. To undo a stop, run a job with `do: start`.
+
+**A reboot is never repeated.** If Yumdrake does not get an answer to the reboot call, it cannot know whether the instance was rebooted. Repeating it could reboot a machine twice, so the leg ends as unknown and you decide, as for any unknown outcome (see [Handle a failed or unknown run](handle-a-failed-or-unknown-run.md)). Stop and start can be repeated safely and are.
+
+**Access.** The deployment role needs the EC2 permissions. In the Terraform example set `enable_ec2_actions = true` in the target account. See [Connect an AWS account](connect-an-aws-account.md).
+
+### Action: asg-action
+
+`asg-action` stops, starts, resizes or refreshes the Auto Scaling groups that a service's `asg` block selects by tag.
+
+```yaml
+steps:
+  - name: scale
+    use: asg-action
+    do: set
+    min: 2
+    max: "{workers_max}"
+    desired: 4
+    group: pool
+```
+
+| `do` | What it does | The step is done when |
+| --- | --- | --- |
+| `stop` | Writes the group's min, max and desired in a tag named `yumdrake:resume` on the group, then sets min and desired to 0. `max` is left alone. | The group has no instances. |
+| `start` | Puts the recorded sizes back, then removes the tag. Nothing recorded: a group that has instances is left alone, an empty group takes the step's `count`, and with no `count` the step fails. | The desired number of instances are in service. |
+| `refresh` | Starts an instance refresh with the group's own settings. | The refresh is `Successful`. `Failed`, `Cancelled` or a rollback fails the step. |
+| `set` | Sets the `min`, `max` and `desired` you give (at least one). | The desired number of instances are in service. |
+
+As for `ec2-action`, only services with an `asg` block get a leg, and the plan lists each group with its name and its current min, max and desired. For `start` it shows the recorded sizes and for `set` the new ones. The plan fails before anything changes when no group matches, when more than 20 match, when a `set` would break min <= desired <= max once applied (a `desired` above the group's own `max` fails even if you give no `max`), or when `refresh` finds a refresh in progress.
+
+The tag is written before any size changes, so if Yumdrake stops halfway the sizes are not lost, and it is not copied to the instances. A group that is already at 0 keeps the record it has, so stopping twice never replaces the real sizes with zeros. Like `ecs-shutdown`, tell other tools that manage the tags of your groups to leave `yumdrake:resume` alone.
+
+`min`, `max` and `desired` are whole numbers from 0 to 10000, or a [placeholder](#placeholders) that fills in to one. `count` is from 1 to 10000.
+
+The same rules as for `ec2-action` apply to the limit of changes at plan time, to the locks (per tag selector), to Restore (not covered) and to the permissions (`enable_asg_actions = true`).
 
 ### Action: s3-action
 
@@ -1138,6 +1247,10 @@ How long a service, or an address, must stay healthy, without a single break, be
 
 > **Why wait at all?** A service can look healthy for a moment and then crash. Waiting a little catches the service that starts, serves for ten seconds and stops. A longer time is more certain and slower.
 
+### Optional: count (on asg-action)
+
+`count` is also allowed on `asg-action` steps with `do: start`. It is the number of instances an empty group gets when nothing was recorded for it, and it never overrides a recorded size.
+
 ### Optional: count
 
 ```yaml
@@ -1421,6 +1534,27 @@ steps:
 
 Every service gets back the number of tasks that was written down when it was stopped. A service nothing was written down for gets 1.
 
+### Stop dev machines at night
+
+```yaml
+groups:
+  machines:
+    label: Dev machines
+    services: [jumphost, workers]
+
+steps:
+  - name: stop-jumphost
+    use: ec2-action
+    do: stop
+    group: machines
+  - name: stop-workers
+    use: asg-action
+    do: stop
+    group: machines
+```
+
+This job asks for no version. `jumphost` has an `ec2` block and `workers` has an `asg` block (see [Blocks: ec2 and asg](#blocks-ec2-and-asg)), so each step acts on one service and skips the other. Run it from a schedule in the evening. A second job with `do: start` in both steps brings the machines back in the morning, with the group sizes that the stop wrote down.
+
 ### Restart everything, one at a time
 
 ```yaml
@@ -1675,6 +1809,7 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `environments` | Yes | At least one entry. Each key is an environment name from `accounts.yaml`. |
 | `environments.<env>.ecs_service` | With `ecr_repository` | A full ECS service ARN, in the environment's account. Write both or neither. |
 | `environments.<env>.ecr_repository` | With `ecs_service` | A full ECR repository address. |
+| `environments.<env>.ec2`, `environments.<env>.asg` | No | `region` (an AWS region) and `tags` (1 to 10 entries; a key does not start with `aws:`). Used by `ec2-action` and `asg-action`. |
 | `environments.<env>.vars` | No | Names (lower-case letters, digits, underscores, at most 32, not a built-in) to text of at most 256 bytes. At most 64 per environment. |
 | `environments.<env>.env_files[]` | No | `name`, `source_env_path` (`<owner>/<repo>/<path>`) and `destination_env_path` (`s3://<bucket>/<key>`). |
 | `environments.<env>.tomls[]` | No | `name`, `source_toml_path` and `destination_toml_path` (both `s3://<bucket>/<key>`), and optionally `source_account`, a 12-digit account in quotes. |
@@ -1694,14 +1829,15 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `approval.slack` | No | A channel starting with `#`, in quotes, or `none`. |
 | `notify.slack` | No | A channel name starting with `#`, in quotes. Also used for approval messages when `approval.slack` is not set. |
 | `steps[].name` | Yes | A name, unique in the job. |
-| `steps[].use` | Yes | An action: `copy-config`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `s3-action`, `run-code`, `s3-publish` or `cf-invalidation`. |
+| `steps[].use` | Yes | An action: `copy-config`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ec2-action`, `asg-action`, `s3-action`, `run-code`, `s3-publish` or `cf-invalidation`. |
 | `steps[].group` | Yes | A group id from `groups`. |
 | `steps[].needs` | No | Step names, or mappings with `step` and `scope` (`step` or `service`). |
 | `steps[].max_parallel` | No | At least 1. Left out: no limit. |
 | `steps[].timeout` | No | A duration. On every action except `copy-config`. Left out: 15 minutes (30 for `s3-action`, `run-code` and `s3-publish`). At most 6 hours on `run-code`. |
 | `steps[].stable_for` | No | A duration from 1 second to 1 hour. Only on `verify` steps. Left out: 30 seconds. |
-| `steps[].count` | No | A whole number from 1 to 10000. Only on `ecs-resume` steps. Used only when nothing was recorded for the service. |
-| `steps[].do` | With `s3-action` | `get`, `put` or `delete`. |
+| `steps[].count` | No | A whole number from 1 to 10000. Only on `ecs-resume` and `asg-action` steps. Used only when nothing was recorded. |
+| `steps[].do` | With `s3-action`, `ec2-action` and `asg-action` | `s3-action`: `get`, `put` or `delete`. `ec2-action`: `start`, `stop` or `reboot`. `asg-action`: `start`, `stop`, `refresh` or `set`. |
+| `steps[].min`, `steps[].max`, `steps[].desired` | With `asg-action` `set`, at least one | A whole number from 0 to 10000, or a placeholder that fills in to one. |
 | `steps[].from` | With `get`, `put` and `s3-publish` | `get`: an S3 location. `put` and `s3-publish`: a workspace path. Placeholders only in an S3 location. |
 | `steps[].to` | With `get`, `put` and `s3-publish` | `get`: a workspace path. `put`: an S3 location. `s3-publish`: an S3 folder ending in `/`, never a whole bucket. |
 | `steps[].from_account` | No | With `do: get`. A 12-digit account in quotes, or a placeholder. Default: the account of the environment. |

@@ -24,6 +24,10 @@ locals {
   has_build_buckets = length(var.build_bucket_names) > 0
   has_site_buckets  = length(var.site_bucket_names) > 0
   has_distributions = length(var.cloudfront_distribution_arns) > 0
+
+  # ec2-action and asg-action find their targets by tag in any region of this account.
+  ec2_instance_arns = ["arn:${local.partition}:ec2:*:${local.account_id}:instance/*"]
+  asg_group_arns    = ["arn:${local.partition}:autoscaling:*:${local.account_id}:autoScalingGroup:*:autoScalingGroupName/*"]
 }
 
 # ---------------------------------------------------------------- discovery
@@ -232,6 +236,46 @@ data "aws_iam_policy_document" "deployment" {
       sid       = "InvalidateNamedDistributions"
       actions   = ["cloudfront:CreateInvalidation", "cloudfront:GetInvalidation", "cloudfront:GetDistribution"]
       resources = var.cloudfront_distribution_arns
+    }
+  }
+
+  # ec2-action. The Describe calls take no resource, so they are open to *; the
+  # three that change an instance are limited to instances of this account.
+  dynamic "statement" {
+    for_each = var.enable_ec2_actions ? [1] : []
+    content {
+      sid       = "ReadEc2InstancesAndTheirStatus"
+      actions   = ["ec2:DescribeInstances", "ec2:DescribeInstanceStatus"]
+      resources = ["*"]
+    }
+  }
+
+  dynamic "statement" {
+    for_each = var.enable_ec2_actions ? [1] : []
+    content {
+      sid       = "StartStopAndRebootInstancesOfThisAccount"
+      actions   = ["ec2:StartInstances", "ec2:StopInstances", "ec2:RebootInstances"]
+      resources = local.ec2_instance_arns
+    }
+  }
+
+  # asg-action. The Describe calls take no resource; the four that change a group
+  # are limited to groups of this account.
+  dynamic "statement" {
+    for_each = var.enable_asg_actions ? [1] : []
+    content {
+      sid       = "ReadAutoScalingGroupsInstancesAndRefreshes"
+      actions   = ["autoscaling:DescribeAutoScalingInstances", "autoscaling:DescribeAutoScalingGroups", "autoscaling:DescribeInstanceRefreshes"]
+      resources = ["*"]
+    }
+  }
+
+  dynamic "statement" {
+    for_each = var.enable_asg_actions ? [1] : []
+    content {
+      sid       = "ResizeTagAndRefreshAutoScalingGroupsOfThisAccount"
+      actions   = ["autoscaling:UpdateAutoScalingGroup", "autoscaling:CreateOrUpdateTags", "autoscaling:DeleteTags", "autoscaling:StartInstanceRefresh"]
+      resources = local.asg_group_arns
     }
   }
 

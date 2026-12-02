@@ -14,6 +14,8 @@ You need the `manage_connections` permission.
 1. Create the two roles in the target account. The Terraform example in `deploy/terraform/example/target-account` creates `<name_prefix>-discovery` and `<name_prefix>-deployment` with least-privilege policies; see [Installation](../installation.md#the-target-account-module). Each role trusts only the matching Yumdrake task role, and only with an external ID.
 2. Note both role ARNs and both external IDs.
 
+For jobs that use `ec2-action` or `asg-action`, set `enable_ec2_actions` or `enable_asg_actions` to `true` in the target account's Terraform (both default to false). They add to the deployment role: `ec2:DescribeInstances`, `ec2:DescribeInstanceStatus`, `ec2:StartInstances`, `ec2:StopInstances` and `ec2:RebootInstances`; and `autoscaling:DescribeAutoScalingInstances`, `autoscaling:DescribeAutoScalingGroups`, `autoscaling:DescribeInstanceRefreshes`, `autoscaling:UpdateAutoScalingGroup`, `autoscaling:CreateOrUpdateTags`, `autoscaling:DeleteTags` and `autoscaling:StartInstanceRefresh`. A missing permission fails the plan check with the action's name.
+
 ## Connect the account
 
 1. Open **Admin, AWS accounts**.

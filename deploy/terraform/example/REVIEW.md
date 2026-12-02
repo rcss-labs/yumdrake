@@ -89,10 +89,14 @@ decrypt for the discovery, Slack or SAML purposes.
 | 40 | deployment | WriteReplaceAndDeleteFilesOfNamedSiteBuckets (only with `site_bucket_names`) | `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:AbortMultipartUpload` | `<named bucket>/*` | `/*`: as 30. This statement can delete every object of a named site bucket: name only buckets a job may change |
 | 41 | deployment | ListNamedSiteBuckets (only with `site_bucket_names`) | `s3:ListBucket` | named site buckets | none |
 | 42 | deployment | InvalidateNamedDistributions (only with `cloudfront_distribution_arns`) | `cloudfront:CreateInvalidation`, `cloudfront:GetInvalidation`, `cloudfront:GetDistribution` | the named distribution ARNs | none (variable validated: full ARNs) |
+| 43 | deployment | ReadEc2InstancesAndTheirStatus (only with `enable_ec2_actions`) | `ec2:DescribeInstances`, `ec2:DescribeInstanceStatus` | `*` | resource `*`: the EC2 describe calls accept no resource |
+| 44 | deployment | StartStopAndRebootInstancesOfThisAccount (only with `enable_ec2_actions`) | `ec2:StartInstances`, `ec2:StopInstances`, `ec2:RebootInstances` | `instance/*` of this account, any region | `*` region and instance id: targets are found by tag in the regions the service files name |
+| 45 | deployment | ReadAutoScalingGroupsInstancesAndRefreshes (only with `enable_asg_actions`) | `autoscaling:DescribeAutoScalingInstances`, `autoscaling:DescribeAutoScalingGroups`, `autoscaling:DescribeInstanceRefreshes` | `*` | resource `*`: the Describe calls accept no resource |
+| 46 | deployment | ResizeTagAndRefreshAutoScalingGroupsOfThisAccount (only with `enable_asg_actions`) | `autoscaling:UpdateAutoScalingGroup`, `autoscaling:CreateOrUpdateTags`, `autoscaling:DeleteTags`, `autoscaling:StartInstanceRefresh` | `autoScalingGroup:*:autoScalingGroupName/*` of this account, any region | `*` region, uuid and group name: as 44 |
 
-**Totals.** 54 statements (42 numbered, plus 13a, 13b and 11a to 11j). Statements 11a to 11j, 36 to 42 and the workspace bucket policy (20, repeated for the third bucket) exist only when the variable that
+**Totals.** 58 statements (46 numbered, plus 13a, 13b and 11a to 11j). Statements 11a to 11j, 36 to 46 and the workspace bucket policy (20, repeated for the third bucket) exist only when the variable that
 enables them is set. No statement has a `*` action except 14, 17 (the AWS
-default key statement) and 20 (a Deny). Resource `*` appears in 11e, 11h, 22, 26, 34 and 35 (AWS
+default key statement) and 20 (a Deny). Resource `*` appears in 11e, 11h, 22, 26, 34, 35, 43 and 45 (AWS
 offers no resource-level control) and in the six key-policy statements, where it
 means "this key". Principal `*` appears only in three Deny statements (16, 19,
 20). The rest use named ARNs, or `/*`, `:*` suffixes inside a named parent.
