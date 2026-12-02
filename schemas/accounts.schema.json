@@ -19,7 +19,7 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["aws_account", "environments"],
+        "required": ["aws_account"],
         "properties": {
           "aws_account": {
             "type": "string",
@@ -50,6 +50,10 @@
                 }
               }
             }
+          },
+          "read_only": {
+            "type": "boolean",
+            "description": "true for an account with no environments (then leave environments out): versions and steps may read from it (versions.account, source_account, from_account), nothing may change it."
           }
         }
       }

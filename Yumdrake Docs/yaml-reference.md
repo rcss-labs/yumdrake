@@ -69,7 +69,8 @@ accounts:
 | --- | --- | --- | --- |
 | `accounts` | list | Yes | At least one item. |
 | `accounts[].aws_account` | string | Yes | Exactly 12 digits, **written in quotes**. An unquoted number is an error, because YAML would drop leading zeros. Each account is listed once. |
-| `accounts[].environments` | list | Yes | At least one item. Environment names must be unique across the whole file. |
+| `accounts[].environments` | list | Yes, unless `read_only` | At least one item. Environment names must be unique across the whole file. |
+| `accounts[].read_only` | boolean | No | `true` for an account with no environments that Yumdrake only reads from, such as a build bucket's account. Leave `environments` out. It can be `versions.account`, `source_account` and `from_account`; a step that would change it is refused, because no environment of the job is in it. The file still needs at least one environment in another account. |
 | `accounts[].environments[].name` | string | Yes | A name. |
 | `accounts[].environments[].label` | string | Yes | A label you choose, such as `dev`, `preprod` or `prod`: lowercase letters, digits and hyphens, starting with a letter, at most 32 characters. |
 | `accounts[].environments[].config_fallback` | boolean | No | When `true` and a version has no env-file branch of its own (`v<version>`), the environment reads the `dev` branch. When `false`, the run fails instead. Omitted: `true` for label `dev`, `false` otherwise. |

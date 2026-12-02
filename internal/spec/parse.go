@@ -37,7 +37,7 @@ var (
 var (
 	headerFields      = []string{"apiVersion", "kind"}
 	accountsFile      = []string{"accounts"}
-	accountFields     = []string{"aws_account", "environments"}
+	accountFields     = []string{"aws_account", "environments", "read_only"}
 	environmentFields = []string{"name", "label", "config_fallback"}
 	serviceFile       = []string{"name", "versions", "environments"}
 	versionsFields    = []string{"pattern", "sort", "limit", "from", "account"}
@@ -69,15 +69,30 @@ func withHeader(own []string) []string {
 
 const defaultVersionPattern = `^v?\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$`
 
+// AccountList is the accounts file, flattened: the environments in file order,
+// each carrying its account, and the read-only accounts (read_only: true, no
+// environments), which steps may read from but never change.
+type AccountList struct {
+	Environments []Environment
+	ReadOnly     []string
+}
+
 // ParseAccounts parses the single accounts file and flattens it: the
 // environments come back in file order, each carrying the AWS account of the
-// account that lists it.
+// account that lists it. Read-only accounts are left out; see ParseAccountList.
 func ParseAccounts(file string, data []byte) (environments []Environment, problems Problems) {
+	list, problems := ParseAccountList(file, data)
+	return list.Environments, problems
+}
+
+// ParseAccountList parses the single accounts file into its environments and
+// its read-only accounts.
+func ParseAccountList(file string, data []byte) (list AccountList, problems Problems) {
 	p := &parser{file: file}
 	defer p.recoverPanic(&problems)
 	root := p.load(data, "Accounts")
 	if root == nil {
-		return nil, p.problems.Sorted()
+		return AccountList{}, p.problems.Sorted()
 	}
 	fields := p.fields(root, "file", withHeader(accountsFile)...)
 	node := p.require(fields, root, "accounts")
@@ -86,7 +101,7 @@ func ParseAccounts(file string, data []byte) (environments []Environment, proble
 	}
 	firstLine := map[string]int{}
 	for _, item := range p.sequenceOrEmpty(node, "accounts") {
-		account, accountEnvs := p.account(item)
+		account, accountEnvs, readOnly := p.account(item)
 		if account != "" {
 			if first, dup := firstLine[account]; dup {
 				p.add(item.Line, "aws_account %q is listed more than once (first on line %d)", account, first)
@@ -94,9 +109,12 @@ func ParseAccounts(file string, data []byte) (environments []Environment, proble
 				firstLine[account] = item.Line
 			}
 		}
-		environments = append(environments, accountEnvs...)
+		list.Environments = append(list.Environments, accountEnvs...)
+		if readOnly && account != "" {
+			list.ReadOnly = append(list.ReadOnly, account)
+		}
 	}
-	return environments, p.problems.Sorted()
+	return list, p.problems.Sorted()
 }
 
 // ParseService parses one service file.
@@ -593,7 +611,7 @@ func (p *parser) sequenceOrEmpty(n *yaml.Node, context string) []*yaml.Node {
 
 // account reads one account entry and returns its AWS account id with its
 // environments, each already stamped with that id.
-func (p *parser) account(n *yaml.Node) (string, []Environment) {
+func (p *parser) account(n *yaml.Node) (string, []Environment, bool) {
 	fields := p.fields(n, "account", accountFields...)
 	var id string
 	if node := p.require(fields, n, "aws_account"); node != nil {
@@ -602,6 +620,12 @@ func (p *parser) account(n *yaml.Node) (string, []Environment) {
 		} else {
 			id = p.matching(node, "aws_account", awsAccountPattern, "exactly 12 digits")
 		}
+	}
+	if flag := p.boolean(fields["read_only"], "read_only"); flag != nil && *flag {
+		if fields["environments"] != nil {
+			p.add(fields["environments"].Line, "account %q is read_only, so it has no environments: remove environments or read_only", id)
+		}
+		return id, nil, true
 	}
 	envsNode := p.require(fields, n, "environments")
 	if envsNode != nil && envsNode.Kind == yaml.SequenceNode && len(envsNode.Content) == 0 {
@@ -617,7 +641,7 @@ func (p *parser) account(n *yaml.Node) (string, []Environment) {
 		environment.AWSAccount = id
 		environments = append(environments, environment)
 	}
-	return id, environments
+	return id, environments, false
 }
 
 func (p *parser) environment(n *yaml.Node) Environment {
