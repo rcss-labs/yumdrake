@@ -62,7 +62,7 @@ A global admin signs in to the browser and, from the user's row, mints a token f
 Open **Admin, Groups and permissions**.
 
 1. Create a group with a name (up to 100 characters). Only a global admin can create or change an admin group.
-2. Add grants to it: choose an action, and optionally a label or an environment, and a folder.
+2. Add grants to it: choose an action, then the scope: **Any environment**, **Specific labels** or **Specific environments**, and optionally a folder. With specific labels or environments, tick as many as you need (for labels you can also type one that no environment uses yet). Yumdrake creates one grant per ticked value, with the same action and folder. If some cannot be added (for example you may not grant that scope), the form names them and keeps them ticked; the ones that worked are not retried. The grants list shows grants of the same action and folder as one row, such as "Run jobs, Labels dev, staging"; each value has its own **Remove** button and removing it deletes only that grant.
 3. Add users to the group, or map an identity-provider group to it ([Set up SSO](set-up-sso.md)).
 
 Example: a "Deployers" group with `run` and `view_logs` on label `dev`, and `run`, `view_logs` and `cancel` on label `preprod`. A separate "Approvers" group with `approve` on label `prod`.

@@ -1,11 +1,11 @@
-import { useId, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { errorMessage } from '../../api/client'
 import { ApiError } from '../../api/error'
 import type { Action, AdminGrant, AdminGroup, CreateGrantRequest, Folder, IdpMapping } from '../../api/types'
 import { folderText } from '../jobs/folderPaths'
-import { Button, Card, DataTable, EmptyState, ErrorState, Field, Loading, Note, Select, TextInput } from '../../ui'
+import { Button, Card, Checkbox, DataTable, EmptyState, ErrorState, Field, Loading, Note, Select, TextInput } from '../../ui'
 import {
-  useAddGrant,
+  useAddGrants,
   useCreateGroup,
   useFolderChoices,
   useGrants,
@@ -14,6 +14,7 @@ import {
   useMappings,
   usePutMapping,
   useRemoveGrant,
+  type GrantFailure,
   useRemoveMapping,
   useSetGroupAdmin,
 } from './groupsQueries'
@@ -59,6 +60,65 @@ function describeError(error: unknown): string {
     return `${error.message || 'You do not have permission to do this.'}`
   }
   return errorMessage(error)
+}
+
+interface GrantItem {
+  id: number
+  kind: 'label' | 'environment' | 'other'
+  value: string
+}
+
+/** One table row: the grants of one action and folder that are limited by a single label or environment. */
+interface GrantRow {
+  key: string
+  action: Action
+  folderId: number
+  items: GrantItem[]
+}
+
+/**
+ * Grants of the same action and folder that each carry one label or one environment share a row, so a person
+ * who ticked several values sees one line. Grants with no scope (or, from older data, both) keep their own row.
+ */
+function groupGrants(grants: AdminGrant[]): GrantRow[] {
+  const rows: GrantRow[] = []
+  const byKey = new Map<string, GrantRow>()
+  for (const grant of grants) {
+    const single = !isGlobal(grant.action) && (grant.label !== '') !== (grant.environment !== '')
+    const item: GrantItem = single
+      ? grant.label
+        ? { id: grant.id, kind: 'label', value: grant.label }
+        : { id: grant.id, kind: 'environment', value: grant.environment }
+      : { id: grant.id, kind: 'other', value: '' }
+    const key = single ? `${grant.action}|${grant.folder_id}` : `grant-${grant.id}`
+    const existing = byKey.get(key)
+    if (existing) {
+      existing.items.push(item)
+      continue
+    }
+    const row: GrantRow = { key, action: grant.action, folderId: grant.folder_id, items: [item] }
+    byKey.set(key, row)
+    rows.push(row)
+  }
+  return rows
+}
+
+function scopeText(row: GrantRow, grants: Map<number, AdminGrant>): string {
+  if (isGlobal(row.action)) return 'Not scoped'
+  const values = (kind: GrantItem['kind']) => row.items.filter((item) => item.kind === kind).map((item) => item.value)
+  const labels = values('label')
+  const environments = values('environment')
+  if (labels.length === 0 && environments.length === 0) {
+    const grant = grants.get(row.items[0]?.id ?? 0)
+    const parts = [grant?.label ? `Label ${grant.label}` : '', grant?.environment ? `Environment ${grant.environment}` : ''].filter(Boolean)
+    return parts.length > 0 ? parts.join(', ') : 'Any environment'
+  }
+  return [
+    labels.length > 0 ? `${labels.length > 1 ? 'Labels' : 'Label'} ${labels.join(', ')}` : '',
+    environments.length > 0 ? `${environments.length > 1 ? 'Environments' : 'Environment'} ${environments.join(', ')}` : '',
+  ]
+    .filter(Boolean)
+    .join('; ')
 }
 
 function memberCount(count: number): string {
@@ -152,6 +212,8 @@ function GroupCard({ group, grants, folders, environmentNames, labels }: GroupCa
   const removeGrant = useRemoveGrant()
   const [confirming, setConfirming] = useState<number | null>(null)
   const headingId = `group-${group.id}-name`
+  const rows = groupGrants(grants)
+  const grantsById = new Map(grants.map((grant) => [grant.id, grant]))
 
   const adminError = setAdmin.error
     ? setAdmin.error.status === 409
@@ -185,8 +247,8 @@ function GroupCard({ group, grants, folders, environmentNames, labels }: GroupCa
 
       <DataTable
         label={`Grants of ${group.name}`}
-        rows={grants}
-        rowKey={(grant) => grant.id}
+        rows={rows}
+        rowKey={(row) => row.key}
         minWidth={520}
         empty={
           group.admin ? (
@@ -201,58 +263,56 @@ function GroupCard({ group, grants, folders, environmentNames, labels }: GroupCa
           {
             key: 'action',
             header: 'Action',
-            render: (grant) => ACTION_WORDS[grant.action],
+            render: (row) => ACTION_WORDS[row.action],
           },
           {
             key: 'where',
             header: 'Label or environment',
-            render: (grant) => {
-              if (isGlobal(grant.action)) return 'Not scoped'
-              const parts = [
-                grant.label ? `Label ${grant.label}` : '',
-                grant.environment ? `Environment ${grant.environment}` : '',
-              ].filter(Boolean)
-              return parts.length > 0 ? parts.join(', ') : 'Any environment'
-            },
+            render: (row) => scopeText(row, grantsById),
           },
           {
             key: 'folder',
             header: 'Folder',
-            render: (grant) =>
-              !hasFolderScope(grant.action)
+            render: (row) =>
+              !hasFolderScope(row.action)
                 ? 'Not scoped'
-                : grant.folder_id
-                  ? folderName(grant.folder_id)
+                : row.folderId
+                  ? folderName(row.folderId)
                   : 'Any folder',
           },
           {
             key: 'remove',
             header: <span className="ui-visually-hidden">Remove</span>,
             className: 'groups-actions',
-            render: (grant) =>
-              confirming === grant.id ? (
-                <span className="groups-confirm">
-                  <Button
-                    size="sm"
-                    variant="danger"
-                    loading={removeGrant.isPending}
-                    onClick={() =>
-                      removeGrant.mutate(grant.id, {
-                        onSettled: () => setConfirming(null),
-                      })
-                    }
-                  >
-                    Confirm remove
-                  </Button>
-                  <Button size="sm" onClick={() => setConfirming(null)}>
-                    Keep grant
-                  </Button>
-                </span>
-              ) : (
-                <Button size="sm" onClick={() => setConfirming(grant.id)}>
-                  Remove grant
-                </Button>
-              ),
+            render: (row) => (
+              <span className="groups-remove-list">
+                {row.items.map((item) =>
+                  confirming === item.id ? (
+                    <span className="groups-confirm" key={item.id}>
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        loading={removeGrant.isPending}
+                        onClick={() =>
+                          removeGrant.mutate(item.id, {
+                            onSettled: () => setConfirming(null),
+                          })
+                        }
+                      >
+                        Confirm remove
+                      </Button>
+                      <Button size="sm" onClick={() => setConfirming(null)}>
+                        Keep grant
+                      </Button>
+                    </span>
+                  ) : (
+                    <Button size="sm" key={item.id} onClick={() => setConfirming(item.id)}>
+                      {row.items.length > 1 ? `Remove ${item.kind} ${item.value}` : 'Remove grant'}
+                    </Button>
+                  ),
+                )}
+              </span>
+            ),
           },
         ]}
       />
@@ -270,29 +330,51 @@ interface AddGrantFormProps {
   labels: string[]
 }
 
+type ScopeKind = 'any' | 'labels' | 'environments'
+
+function describeFailures(failures: GrantFailure[]): string {
+  return failures.map(({ value, error }) => `${value || 'Grant'}: ${describeError(error)}`).join(' ')
+}
+
 function AddGrantForm({ group, folders, environmentNames, labels }: AddGrantFormProps) {
-  const add = useAddGrant()
+  const add = useAddGrants()
   const [action, setAction] = useState<Action>('run')
-  const [label, setLabel] = useState('')
-  const [environment, setEnvironment] = useState('')
+  const [scope, setScope] = useState<ScopeKind>('any')
+  const [pickedLabels, setPickedLabels] = useState<string[]>([])
+  const [otherLabel, setOtherLabel] = useState('')
+  const [pickedEnvironments, setPickedEnvironments] = useState<string[]>([])
   const [folderId, setFolderId] = useState('')
-  const labelListId = useId()
+  const [failures, setFailures] = useState<GrantFailure[]>([])
   const scoped = !isGlobal(action)
+  const otherLabelError = scoped && scope === 'labels' ? labelError(otherLabel) : undefined
+
+  const labelValues = [...pickedLabels, ...(otherLabel && !otherLabelError ? [otherLabel] : [])]
+  const values = scope === 'labels' ? labelValues : scope === 'environments' ? pickedEnvironments : []
+  const needsValues = scoped && scope !== 'any'
+  const canSubmit = !otherLabelError && (!needsValues || values.length > 0)
+
+  const toggle = (list: string[], value: string) =>
+    list.includes(value) ? list.filter((item) => item !== value) : [...list, value]
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    if (scoped && labelError(label)) return
-    const body: CreateGrantRequest = { group_id: group.id, action }
-    if (scoped) {
-      if (label) body.label = label
-      if (environment) body.environment = environment
-      if (folderId && hasFolderScope(action)) body.folder_id = Number(folderId)
-    }
-    add.mutate(body, {
-      onSuccess: () => {
-        setLabel('')
-        setEnvironment('')
-        setFolderId('')
+    if (!canSubmit) return
+    const base: CreateGrantRequest = { group_id: group.id, action }
+    if (scoped && folderId && hasFolderScope(action)) base.folder_id = Number(folderId)
+    const items =
+      !scoped || scope === 'any'
+        ? [{ value: '', body: base }]
+        : values.map((value) => ({
+            value,
+            body: scope === 'labels' ? { ...base, label: value } : { ...base, environment: value },
+          }))
+    add.mutate(items, {
+      onSuccess: ({ succeeded, failed }) => {
+        setFailures(failed)
+        setPickedLabels((current) => current.filter((value) => !succeeded.includes(value)))
+        setPickedEnvironments((current) => current.filter((value) => !succeeded.includes(value)))
+        if (succeeded.includes(otherLabel)) setOtherLabel('')
+        if (failed.length === 0) setFolderId('')
       },
     })
   }
@@ -310,39 +392,55 @@ function AddGrantForm({ group, folders, environmentNames, labels }: AddGrantForm
       </Field>
       {scoped && (
         <>
-          <Field
-            label="Label"
-            error={labelError(label)}
-            hint={environment || label ? 'A grant has a label or an environment, not both.' : undefined}
-          >
-            <TextInput
-              value={label}
-              list={labelListId}
-              placeholder="Any label"
-              autoComplete="off"
-              disabled={environment !== ''}
-              onChange={(event) => setLabel(event.target.value)}
-            />
-          </Field>
-          <datalist id={labelListId}>
-            {labels.map((value) => (
-              <option key={value} value={value} />
+          <div className="groups-scope" role="radiogroup" aria-label="Scope">
+            {(
+              [
+                ['any', 'Any environment'],
+                ['labels', 'Specific labels'],
+                ['environments', 'Specific environments'],
+              ] as const
+            ).map(([kind, text]) => (
+              <label key={kind} className="ui-check">
+                <input type="radio" name={`scope-${group.id}`} checked={scope === kind} onChange={() => setScope(kind)} />
+                <span>{text}</span>
+              </label>
             ))}
-          </datalist>
-          <Field label="Environment">
-            <Select
-              value={environment}
-              disabled={label !== ''}
-              onChange={(event) => setEnvironment(event.target.value)}
-            >
-              <option value="">Any environment</option>
-              {environmentNames.map((value) => (
-                <option key={value} value={value}>
-                  {value}
-                </option>
+            <p className="ui-field-hint">A grant has a label or an environment, not both. Tick several to add one grant for each.</p>
+          </div>
+          {scope === 'labels' && (
+            <fieldset className="groups-choices" aria-label="Labels">
+              {labels.map((value) => (
+                <Checkbox
+                  key={value}
+                  label={value}
+                  value={value}
+                  checked={pickedLabels.includes(value)}
+                  onChange={() => setPickedLabels((current) => toggle(current, value))}
+                />
               ))}
-            </Select>
-          </Field>
+              <Field label="Other label" error={otherLabelError}>
+                <TextInput
+                  value={otherLabel}
+                  placeholder="A label no environment uses yet"
+                  autoComplete="off"
+                  onChange={(event) => setOtherLabel(event.target.value)}
+                />
+              </Field>
+            </fieldset>
+          )}
+          {scope === 'environments' && (
+            <fieldset className="groups-choices" aria-label="Environments">
+              {environmentNames.map((value) => (
+                <Checkbox
+                  key={value}
+                  label={value}
+                  value={value}
+                  checked={pickedEnvironments.includes(value)}
+                  onChange={() => setPickedEnvironments((current) => toggle(current, value))}
+                />
+              ))}
+            </fieldset>
+          )}
           {hasFolderScope(action) && (
             <Field label="Folder">
               <Select value={folderId} onChange={(event) => setFolderId(event.target.value)}>
@@ -357,11 +455,16 @@ function AddGrantForm({ group, folders, environmentNames, labels }: AddGrantForm
           )}
         </>
       )}
-      <Button type="submit" variant="primary" loading={add.isPending}>
+      <Button type="submit" variant="primary" loading={add.isPending} disabled={!canSubmit}>
         Add grant
       </Button>
       {!scoped && <p className="groups-hint">This action applies everywhere and has no scope.</p>}
-      {add.error && <Note tone="error">{describeError(add.error)}</Note>}
+      {failures.length > 0 && (
+        <Note tone="error">
+          {failures.length === 1 ? 'This grant was not added' : 'These grants were not added'} and stays selected.{' '}
+          {describeFailures(failures)}
+        </Note>
+      )}
     </form>
   )
 }

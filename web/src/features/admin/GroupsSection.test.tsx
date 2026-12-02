@@ -20,10 +20,19 @@ async function openGroups(me = accessManagerMe) {
 
 const group = (name: string) => screen.getByRole('region', { name })
 
-/** The values the label input suggests: the options of the datalist its `list` attribute names. */
-function labelChoices(input: HTMLElement): string[] {
-  const list = document.getElementById(input.getAttribute('list') ?? '')
-  return Array.from(list?.querySelectorAll('option') ?? []).map((option) => option.value)
+type User = ReturnType<typeof userEvent.setup>
+
+const grantPosts = () => requests.filter((r) => r.method === 'POST' && r.path === '/api/v1/admin/grants')
+
+/** Choose the scope kind of the add-grant form: "Any environment", "Specific labels" or "Specific environments". */
+async function chooseScope(user: User, form: HTMLElement, kind: string) {
+  await user.click(within(form).getByRole('radio', { name: kind }))
+}
+
+/** Tick the named values of a checkbox list ("Labels" or "Environments") in the form. */
+async function tick(user: User, form: HTMLElement, list: string, ...values: string[]) {
+  const box = within(form).getByRole('group', { name: list })
+  for (const value of values) await user.click(within(box).getByRole('checkbox', { name: value }))
 }
 
 async function startGrant(user: ReturnType<typeof userEvent.setup>, groupName: string, actionLabel: string) {
@@ -145,9 +154,11 @@ describe('the groups and permissions section', () => {
     const user = userEvent.setup()
     await openGroups()
     const form = await startGrant(user, 'QA', 'Restore versions')
-    expect(within(within(form).getByLabelText('Environment')).getByRole('option', { name: 'hetzner-01' })).toBeInTheDocument()
+    await chooseScope(user, form, 'Specific environments')
+    expect(within(within(form).getByRole('group', { name: 'Environments' })).getByRole('checkbox', { name: 'hetzner-01' })).toBeInTheDocument()
     expect(within(within(form).getByLabelText('Folder')).getByRole('option', { name: 'Releases' })).toBeInTheDocument()
-    await user.type(within(form).getByLabelText('Label'), 'prod')
+    await chooseScope(user, form, 'Specific labels')
+    await tick(user, form, 'Labels', 'prod')
     await user.selectOptions(within(form).getByLabelText('Folder'), 'Releases')
     await user.click(within(form).getByRole('button', { name: 'Add grant' }))
     const row = await within(group('QA')).findByRole('row', { name: /Restore versions/ })
@@ -168,65 +179,152 @@ describe('the groups and permissions section', () => {
     expect(row).toHaveTextContent('Backend / Payments')
   })
 
-  it('offers the inventory labels and accepts a new valid one', async () => {
+  it('offers the inventory labels as checkboxes and accepts a new valid one next to them', async () => {
     const user = userEvent.setup()
     await openGroups()
     const form = await startGrant(user, 'QA', 'Run jobs')
-    const label = within(form).getByLabelText('Label')
-    expect(label).toHaveAttribute('placeholder', 'Any label')
-    await waitFor(() => expect(labelChoices(label)).toEqual(['dev', 'preprod', 'prod']))
-    await user.type(label, 'staging-eu')
+    await chooseScope(user, form, 'Specific labels')
+    const labels = within(form).getByRole('group', { name: 'Labels' })
+    await waitFor(() =>
+      expect(within(labels).getAllByRole('checkbox').map((box) => (box as HTMLInputElement).value)).toEqual(['dev', 'preprod', 'prod']),
+    )
+    await user.type(within(form).getByLabelText('Other label'), 'staging-eu')
     await user.click(within(form).getByRole('button', { name: 'Add grant' }))
-    await waitFor(() => expect(requests.some((r) => r.method === 'POST' && r.path === '/api/v1/admin/grants')).toBe(true))
-    const post = requests.find((r) => r.method === 'POST' && r.path === '/api/v1/admin/grants')
-    expect(post?.body).toEqual({ group_id: 2, action: 'run', label: 'staging-eu' })
+    await waitFor(() => expect(grantPosts()).toHaveLength(1))
+    expect(grantPosts()[0]?.body).toEqual({ group_id: 2, action: 'run', label: 'staging-eu' })
   })
 
   it('shows the label format message and does not submit an invalid label', async () => {
     const user = userEvent.setup()
     await openGroups()
     const form = await startGrant(user, 'QA', 'Run jobs')
-    await user.type(within(form).getByLabelText('Label'), 'Bad Label')
+    await chooseScope(user, form, 'Specific labels')
+    await user.type(within(form).getByLabelText('Other label'), 'Bad Label')
     expect(within(form).getByRole('alert')).toHaveTextContent(
       'A label is lowercase letters, digits and hyphens, starting with a letter, at most 32 characters',
     )
     await user.click(within(form).getByRole('button', { name: 'Add grant' }))
-    expect(requests.some((r) => r.method === 'POST' && r.path === '/api/v1/admin/grants')).toBe(false)
+    expect(grantPosts()).toHaveLength(0)
   })
 
   it('adds an environment-scoped grant', async () => {
     const user = userEvent.setup()
     await openGroups()
     const form = await startGrant(user, 'QA', 'Cancel runs')
-    await user.selectOptions(within(form).getByLabelText('Environment'), 'hetzner-02')
+    await chooseScope(user, form, 'Specific environments')
+    await tick(user, form, 'Environments', 'hetzner-02')
     await user.click(within(form).getByRole('button', { name: 'Add grant' }))
     expect(await within(group('QA')).findByRole('row', { name: /Cancel runs/ })).toHaveTextContent('Environment hetzner-02')
-    const post = requests.find((r) => r.method === 'POST' && r.path === '/api/v1/admin/grants')
-    expect(post?.body).toEqual({ group_id: 2, action: 'cancel', environment: 'hetzner-02' })
+    expect(grantPosts()[0]?.body).toEqual({ group_id: 2, action: 'cancel', environment: 'hetzner-02' })
   })
 
-  it('lets a grant carry a label or an environment, never both', async () => {
+  it('lets a grant carry labels or environments, never both: the scope kind decides', async () => {
     const user = userEvent.setup()
     await openGroups()
     const form = await startGrant(user, 'QA', 'Run jobs')
-    const label = within(form).getByLabelText('Label')
-    const environment = within(form).getByLabelText('Environment')
+    expect(within(form).getByRole('radio', { name: 'Any environment' })).toBeChecked()
+    expect(within(form).queryByRole('group', { name: 'Labels' })).not.toBeInTheDocument()
+    expect(within(form).queryByRole('group', { name: 'Environments' })).not.toBeInTheDocument()
 
-    await user.selectOptions(environment, 'hetzner-02')
-    expect(label).toBeDisabled()
-    expect(label).toHaveValue('')
-    await user.selectOptions(environment, 'Any environment')
-    expect(label).toBeEnabled()
-
-    await user.type(label, 'dev')
-    expect(environment).toBeDisabled()
+    await chooseScope(user, form, 'Specific labels')
+    await tick(user, form, 'Labels', 'dev')
+    await chooseScope(user, form, 'Specific environments')
+    expect(within(form).queryByRole('group', { name: 'Labels' })).not.toBeInTheDocument()
+    await tick(user, form, 'Environments', 'hetzner-01')
     await user.click(within(form).getByRole('button', { name: 'Add grant' }))
-    await waitFor(() => expect(requests.some((r) => r.method === 'POST' && r.path === '/api/v1/admin/grants')).toBe(true))
-    expect(requests.find((r) => r.method === 'POST' && r.path === '/api/v1/admin/grants')?.body).toEqual({
-      group_id: 2,
-      action: 'run',
-      label: 'dev',
-    })
+    await waitFor(() => expect(grantPosts()).toHaveLength(1))
+    expect(grantPosts()[0]?.body).toEqual({ group_id: 2, action: 'run', environment: 'hetzner-01' })
+  })
+
+  it('adds one grant per ticked label with the same action and folder, then refreshes the list once', async () => {
+    const user = userEvent.setup()
+    await openGroups()
+    const form = await startGrant(user, 'QA', 'Restore versions')
+    await chooseScope(user, form, 'Specific labels')
+    await tick(user, form, 'Labels', 'dev', 'preprod')
+    await user.selectOptions(within(form).getByLabelText('Folder'), 'Releases')
+    const listReads = () => requests.filter((r) => r.method === 'GET' && r.path === '/api/v1/admin/grants').length
+    const before = listReads()
+    await user.click(within(form).getByRole('button', { name: 'Add grant' }))
+    await waitFor(() => expect(grantPosts()).toHaveLength(2))
+    expect(grantPosts().map((r) => r.body)).toEqual([
+      { group_id: 2, action: 'restore', label: 'dev', folder_id: 3 },
+      { group_id: 2, action: 'restore', label: 'preprod', folder_id: 3 },
+    ])
+    const row = await within(group('QA')).findByRole('row', { name: /Restore versions/ })
+    await waitFor(() => expect(row).toHaveTextContent('Labels dev, preprod'))
+    expect(listReads()).toBe(before + 1)
+    expect(within(form).getByRole('checkbox', { name: 'dev' })).not.toBeChecked()
+  })
+
+  it('adds one grant per ticked environment', async () => {
+    const user = userEvent.setup()
+    await openGroups()
+    const form = await startGrant(user, 'QA', 'Cancel runs')
+    await chooseScope(user, form, 'Specific environments')
+    await tick(user, form, 'Environments', 'hetzner-01', 'hetzner-02')
+    await user.click(within(form).getByRole('button', { name: 'Add grant' }))
+    await waitFor(() => expect(grantPosts()).toHaveLength(2))
+    expect(grantPosts().map((r) => r.body)).toEqual([
+      { group_id: 2, action: 'cancel', environment: 'hetzner-01' },
+      { group_id: 2, action: 'cancel', environment: 'hetzner-02' },
+    ])
+  })
+
+  it('on a partial failure names the failed value, keeps it ticked and does not retry the one that worked', async () => {
+    const user = userEvent.setup()
+    await openGroups()
+    const form = await startGrant(user, 'QA', 'Cancel runs')
+    await chooseScope(user, form, 'Specific labels')
+    await tick(user, form, 'Labels', 'dev', 'preprod')
+    // Requests go out in the order ticked, so the first one (dev) fails and preprod succeeds.
+    failNext('POST', '/api/v1/admin/grants', 403, 'forbidden', 'You may not grant this scope')
+    await user.click(within(form).getByRole('button', { name: 'Add grant' }))
+    const alert = await within(form).findByRole('alert')
+    expect(alert).toHaveTextContent('dev')
+    expect(alert).toHaveTextContent('You may not grant this scope')
+    expect(alert).not.toHaveTextContent('preprod')
+    expect(within(form).getByRole('checkbox', { name: 'dev' })).toBeChecked()
+    expect(within(form).getByRole('checkbox', { name: 'preprod' })).not.toBeChecked()
+    expect(grantPosts()).toHaveLength(2)
+
+    await user.click(within(form).getByRole('button', { name: 'Add grant' }))
+    await waitFor(() => expect(grantPosts()).toHaveLength(3))
+    expect(grantPosts()[2]?.body).toEqual({ group_id: 2, action: 'cancel', label: 'dev' })
+    await waitFor(() => expect(within(form).queryByRole('alert')).not.toBeInTheDocument())
+  })
+
+  it('shows grants of the same action and folder as one row listing all their labels and environments', async () => {
+    mockState().grants.push(
+      { id: 90, group_id: 2, action: 'cancel', label: 'dev', environment: '', folder_id: 0 },
+      { id: 91, group_id: 2, action: 'cancel', label: 'staging', environment: '', folder_id: 0 },
+      { id: 92, group_id: 2, action: 'cancel', label: '', environment: 'hetzner-01', folder_id: 0 },
+      { id: 93, group_id: 2, action: 'cancel', label: 'dev', environment: '', folder_id: 3 },
+    )
+    await openGroups()
+    const rows = within(group('QA')).getAllByRole('row', { name: /Cancel runs/ })
+    expect(rows).toHaveLength(2)
+    expect(rows[0]).toHaveTextContent('Labels dev, staging')
+    expect(rows[0]).toHaveTextContent('Environment hetzner-01')
+    expect(rows[0]).toHaveTextContent('Any folder')
+    expect(rows[1]).toHaveTextContent('Label dev')
+    expect(rows[1]).toHaveTextContent('Releases')
+  })
+
+  it('removes only the one grant of a grouped row whose value the person removes', async () => {
+    mockState().grants.push(
+      { id: 90, group_id: 2, action: 'cancel', label: 'dev', environment: '', folder_id: 0 },
+      { id: 91, group_id: 2, action: 'cancel', label: 'staging', environment: '', folder_id: 0 },
+    )
+    const user = userEvent.setup()
+    await openGroups()
+    const row = within(group('QA')).getByRole('row', { name: /Cancel runs/ })
+    await user.click(within(row).getByRole('button', { name: 'Remove label staging' }))
+    expect(requests.some((r) => r.method === 'DELETE')).toBe(false)
+    await user.click(within(row).getByRole('button', { name: 'Confirm remove' }))
+    await waitFor(() => expect(requests.filter((r) => r.method === 'DELETE').map((r) => r.path)).toEqual(['/api/v1/admin/grants/91']))
+    await waitFor(() => expect(within(group('QA')).getByRole('row', { name: /Cancel runs/ })).not.toHaveTextContent('staging'))
+    expect(within(group('QA')).getByRole('row', { name: /Cancel runs/ })).toHaveTextContent('Label dev')
   })
 
   it.each(GLOBAL_ACTIONS)('never offers a scope for the global action %s', async (label, action) => {
@@ -234,10 +332,12 @@ describe('the groups and permissions section', () => {
     await openGroups()
     // Pick a scoped action first so a leftover scope would be visible.
     const form = await startGrant(user, 'QA', 'Run jobs')
-    await user.type(within(form).getByLabelText('Label'), 'dev')
+    await chooseScope(user, form, 'Specific labels')
+    await tick(user, form, 'Labels', 'dev')
     await user.selectOptions(within(form).getByLabelText('Action'), label)
-    expect(within(form).queryByLabelText('Label')).not.toBeInTheDocument()
-    expect(within(form).queryByLabelText('Environment')).not.toBeInTheDocument()
+    expect(within(form).queryByRole('radio')).not.toBeInTheDocument()
+    expect(within(form).queryByRole('group', { name: 'Labels' })).not.toBeInTheDocument()
+    expect(within(form).queryByRole('group', { name: 'Environments' })).not.toBeInTheDocument()
     expect(within(form).queryByLabelText('Folder')).not.toBeInTheDocument()
     await user.click(within(form).getByRole('button', { name: 'Add grant' }))
     await waitFor(() => expect(requests.some((r) => r.method === 'POST' && r.path === '/api/v1/admin/grants')).toBe(true))
@@ -252,10 +352,11 @@ describe('the groups and permissions section', () => {
     const user = userEvent.setup()
     await openGroups()
     const form = await startGrant(user, 'QA', label)
-    expect(within(form).getByLabelText('Label')).toBeInTheDocument()
-    expect(within(form).getByLabelText('Environment')).toBeInTheDocument()
+    expect(within(form).getByRole('radio', { name: 'Specific labels' })).toBeInTheDocument()
+    expect(within(form).getByRole('radio', { name: 'Specific environments' })).toBeInTheDocument()
     expect(within(form).queryByLabelText('Folder')).not.toBeInTheDocument()
-    await user.type(within(form).getByLabelText('Label'), 'dev')
+    await chooseScope(user, form, 'Specific labels')
+    await tick(user, form, 'Labels', 'dev')
     await user.click(within(form).getByRole('button', { name: 'Add grant' }))
     const row = await within(group('QA')).findByRole('row', { name: new RegExp(label) })
     expect(row).toHaveTextContent('Label dev')
