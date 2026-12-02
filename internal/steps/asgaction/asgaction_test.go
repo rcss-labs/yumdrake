@@ -3,6 +3,7 @@ package asgaction
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -542,4 +543,164 @@ func TestADeniedRefreshReadNamesItsOwnAction(t *testing.T) {
 		t.Errorf("FailureDetail = %q", out.FailureDetail)
 	}
 	f.noRawAWSText(out)
+}
+
+// presetFailed adds an operation an earlier attempt recorded as failed, with the text it recorded.
+func (f *fixture) presetFailed(name, key, text string) {
+	result, _ := json.Marshal(map[string]string{"error": text})
+	f.env.PresetOps = append(f.env.PresetOps, store.Op{ID: int64(len(f.env.PresetOps) + 1), Seq: len(f.env.PresetOps) + 1, Name: name, Key: key, State: "failed", Result: result, At: t0})
+}
+
+const throttledText = "yumdrake-throttled: operation error Auto Scaling: UpdateAutoScalingGroup, api error Throttling"
+
+func (f *fixture) setMax() {
+	f.set = &manifest.GroupSizes{Max: size(6)}
+}
+
+// After the backoff the live state is read again: a change that went through anyway is not made twice.
+func TestAThrottledUpdateThatWentThroughAfterAllIsNotCalledAgain(t *testing.T) {
+	f := newFixture(t)
+	group := f.aws.add("workers-a", 1, 4, 2)
+	f.setMax()
+	f.aws.failNext["autoscaling:UpdateAutoScalingGroup"] = []error{refusal(400, "Throttling")}
+	f.aws.onCall = func(api string) {
+		if api == "autoscaling:DescribeAutoScalingGroups" && f.aws.called("autoscaling:UpdateAutoScalingGroup") > 0 {
+			f.aws.mu.Lock()
+			group.max = 6
+			f.aws.mu.Unlock()
+		}
+	}
+	f.want(f.run("set"), "succeeded")
+	if f.aws.called("autoscaling:UpdateAutoScalingGroup") != 1 {
+		t.Errorf("update called %d times, want 1", f.aws.called("autoscaling:UpdateAutoScalingGroup"))
+	}
+}
+
+func TestKeysThatEarlierAttemptsRecordedAsThrottledAreWalkedPast(t *testing.T) {
+	f := newFixture(t)
+	f.aws.add("workers-a", 1, 4, 2)
+	f.setMax()
+	f.presetFailed("update-group", "update-group:5001:workers-a", throttledText)
+	for try := 2; try < 50; try++ {
+		f.presetFailed("update-group", fmt.Sprintf("update-group:5001:workers-a:throttle-%d", try), throttledText)
+	}
+	f.want(f.run("set"), "succeeded")
+	if f.aws.called("autoscaling:UpdateAutoScalingGroup") != 1 {
+		t.Errorf("update called %d times, want 1", f.aws.called("autoscaling:UpdateAutoScalingGroup"))
+	}
+}
+
+func TestAKeyAnEarlierAttemptRecordedAsRefusedIsNotSentAgain(t *testing.T) {
+	f := newFixture(t)
+	f.aws.add("workers-a", 1, 4, 2)
+	f.setMax()
+	f.presetFailed("update-group", "update-group:5001:workers-a", "operation error Auto Scaling: UpdateAutoScalingGroup, api error ValidationError")
+	out := f.run("set")
+	f.want(out, "failed")
+	if !strings.Contains(out.FailureShort, "refused") || f.aws.called("autoscaling:UpdateAutoScalingGroup") != 0 {
+		t.Errorf("outcome %q, calls %v", out.FailureShort, f.aws.calls)
+	}
+}
+
+func TestACancelDuringTheBackoffEndsCancelledWhenNothingWasChanged(t *testing.T) {
+	f := newFixture(t)
+	f.aws.add("workers-a", 1, 4, 2)
+	f.setMax()
+	f.aws.failAlways["autoscaling:UpdateAutoScalingGroup"] = refusal(400, "Throttling")
+	f.aws.onCall = func(api string) {
+		if api == "autoscaling:UpdateAutoScalingGroup" {
+			f.env.SetCancel(true)
+		}
+	}
+	f.want(f.run("set"), "cancelled")
+	if f.aws.called("autoscaling:UpdateAutoScalingGroup") != 1 {
+		t.Errorf("update called %d times, want 1", f.aws.called("autoscaling:UpdateAutoScalingGroup"))
+	}
+}
+
+func TestAChangeThrottledPastTheTimeoutIsReadOnceMoreBeforeItFails(t *testing.T) {
+	f := newFixture(t)
+	group := f.aws.add("workers-a", 1, 4, 2)
+	f.setMax()
+	f.aws.failAlways["autoscaling:UpdateAutoScalingGroup"] = refusal(400, "Throttling")
+	f.aws.onCall = func(api string) {
+		if api == "autoscaling:UpdateAutoScalingGroup" && f.clock.Now().After(t0.Add(10*time.Minute)) {
+			f.aws.mu.Lock()
+			group.max = 6 // the SDK's own retry had applied it
+			f.aws.mu.Unlock()
+		}
+	}
+	f.want(f.run("set"), "succeeded")
+}
+
+func TestAChangeThrottledPastTheTimeoutWhoseFinalReadFailsEndsUnknown(t *testing.T) {
+	f := newFixture(t)
+	f.aws.add("workers-a", 1, 4, 2)
+	f.setMax()
+	f.aws.failAlways["autoscaling:UpdateAutoScalingGroup"] = refusal(400, "Throttling")
+	f.aws.onCall = func(api string) {
+		if api == "autoscaling:UpdateAutoScalingGroup" && f.clock.Now().After(t0.Add(10*time.Minute)) {
+			f.aws.mu.Lock()
+			f.aws.failAlways["autoscaling:DescribeAutoScalingGroups"] = errDropped
+			f.aws.mu.Unlock()
+		}
+	}
+	f.want(f.run("set"), "unknown")
+}
+
+// One deadline covers every change of the leg: a hundred throttled tries per group do not each get a fresh ten minutes.
+func TestSustainedThrottlingOverManyGroupsEndsWithinTheLegTimeout(t *testing.T) {
+	f := newFixture(t)
+	for _, name := range []string{"workers-a", "workers-b", "workers-c", "workers-d", "workers-e"} {
+		f.aws.add(name, 1, 4, 2)
+	}
+	f.setMax()
+	// Each group is throttled a hundred times (500 seconds) and then goes through: with a fresh
+	// ten minutes per group the leg would succeed after 2500 seconds.
+	var throttles []error
+	for range 5 {
+		for range 100 {
+			throttles = append(throttles, refusal(400, "Throttling"))
+		}
+		throttles = append(throttles, nil)
+	}
+	f.aws.failNext["autoscaling:UpdateAutoScalingGroup"] = throttles
+	f.want(f.run("set"), "failed")
+	if elapsed := f.clock.Now().Sub(t0); elapsed > 11*time.Minute {
+		t.Errorf("the leg ran %s, want at most the 10 minute timeout and a poll", elapsed)
+	}
+}
+
+// The first describe after the update may still show the old sizes: desired 0 is not "all in service".
+func TestStartDoesNotPassOnAStaleReadThatStillShowsDesiredZero(t *testing.T) {
+	f := newFixture(t)
+	group := f.aws.add("workers-a", 0, 4, 0)
+	group.tags["yumdrake:resume"] = recordTag(1, 4, 2, 900)
+	f.aws.settleIn = 1
+	stale, atUntag := 0, int32(-1)
+	f.aws.onCall = func(api string) {
+		if api == "autoscaling:DeleteTags" {
+			f.aws.mu.Lock()
+			atUntag = group.instances
+			f.aws.mu.Unlock()
+		}
+		if api != "autoscaling:DescribeAutoScalingGroups" || f.aws.called("autoscaling:UpdateAutoScalingGroup") == 0 {
+			return
+		}
+		stale++
+		f.aws.mu.Lock()
+		defer f.aws.mu.Unlock()
+		if stale == 1 {
+			group.desired, group.min = 0, 0 // the read before the update showed
+		} else {
+			group.desired, group.min = 2, 1
+			if stale == 2 {
+				group.countdown = 3 // the real sizes show, the instances take three reads
+			}
+		}
+	}
+	f.want(f.run("start"), "succeeded")
+	if atUntag != 2 {
+		t.Errorf("%d instances were in service when the tag was removed, want 2", atUntag)
+	}
 }

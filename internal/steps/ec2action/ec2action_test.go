@@ -3,6 +3,7 @@ package ec2action
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -460,3 +461,100 @@ func (f *fixture) presetOp(name, key, state string) {
 }
 
 var _ = resolve.CallTimeout
+
+// presetFailed adds an operation an earlier attempt recorded as failed, with the text it recorded.
+func (f *fixture) presetFailed(name, key, text string) {
+	result, _ := json.Marshal(map[string]string{"error": text})
+	f.env.PresetOps = append(f.env.PresetOps, store.Op{ID: int64(len(f.env.PresetOps) + 1), Seq: len(f.env.PresetOps) + 1, Name: name, Key: key, State: "failed", Result: result, At: t0})
+}
+
+const throttledText = "yumdrake-throttled: operation error EC2: StopInstances, api error RequestLimitExceeded"
+
+// After the backoff the live state is read again: a change that went through anyway is not made twice.
+func TestAThrottledStopThatWentThroughAfterAllIsNotCalledAgain(t *testing.T) {
+	f := newFixture(t)
+	f.aws.add("i-1", "running")
+	f.aws.failNext["ec2:StopInstances"] = []error{refusal(503, "RequestLimitExceeded")}
+	f.aws.onCall = func(api string) {
+		if api == "ec2:DescribeInstances" && f.aws.called("ec2:StopInstances") > 0 {
+			f.aws.mu.Lock()
+			f.aws.find("i-1").state, f.aws.find("i-1").target = "stopped", "stopped"
+			f.aws.mu.Unlock()
+		}
+	}
+	f.want(f.run("stop"), "succeeded")
+	if f.aws.called("ec2:StopInstances") != 1 {
+		t.Errorf("StopInstances called %d times, want 1", f.aws.called("ec2:StopInstances"))
+	}
+}
+
+// A key an earlier attempt recorded as throttled is walked past, up to 49 earlier tries.
+func TestKeysThatEarlierAttemptsRecordedAsThrottledAreWalkedPast(t *testing.T) {
+	f := newFixture(t)
+	f.aws.add("i-1", "running")
+	f.presetFailed("stop-instances", "stop-instances:5001", throttledText)
+	for try := 2; try < 50; try++ {
+		f.presetFailed("stop-instances", fmt.Sprintf("stop-instances:5001:throttle-%d", try), throttledText)
+	}
+	f.want(f.run("stop"), "succeeded")
+	if f.aws.called("ec2:StopInstances") != 1 {
+		t.Errorf("StopInstances called %d times, want 1", f.aws.called("ec2:StopInstances"))
+	}
+}
+
+// A key an earlier attempt recorded as refused ends the leg failed and is never sent again.
+func TestAKeyAnEarlierAttemptRecordedAsRefusedIsNotSentAgain(t *testing.T) {
+	f := newFixture(t)
+	f.aws.add("i-1", "running")
+	f.presetFailed("stop-instances", "stop-instances:5001", "operation error EC2: StopInstances, api error UnauthorizedOperation")
+	out := f.run("stop")
+	f.want(out, "failed")
+	if !strings.Contains(out.FailureShort, "refused") || f.aws.called("ec2:StopInstances") != 0 {
+		t.Errorf("outcome %q, calls %v", out.FailureShort, f.aws.calls)
+	}
+}
+
+// A cancel requested while a throttled change waits ends the leg cancelled when nothing was changed.
+func TestACancelDuringTheBackoffEndsCancelledWhenNothingWasChanged(t *testing.T) {
+	f := newFixture(t)
+	f.aws.add("i-1", "running")
+	f.aws.failAlways["ec2:StopInstances"] = refusal(503, "RequestLimitExceeded")
+	f.aws.onCall = func(api string) {
+		if api == "ec2:StopInstances" {
+			f.env.SetCancel(true)
+		}
+	}
+	f.want(f.run("stop"), "cancelled")
+	if f.aws.called("ec2:StopInstances") != 1 {
+		t.Errorf("StopInstances called %d times, want 1", f.aws.called("ec2:StopInstances"))
+	}
+}
+
+// The last throttled try may have been applied by the SDK's own retries: one more read decides.
+func TestAChangeThrottledPastTheTimeoutIsReadOnceMoreBeforeItFails(t *testing.T) {
+	f := newFixture(t)
+	f.aws.add("i-1", "running")
+	f.aws.failAlways["ec2:StopInstances"] = refusal(503, "RequestLimitExceeded")
+	f.aws.onCall = func(api string) {
+		if api == "ec2:DescribeInstances" && f.clock.Now().After(t0.Add(10*time.Minute)) {
+			f.aws.mu.Lock()
+			f.aws.find("i-1").state, f.aws.find("i-1").target = "stopped", "stopped"
+			f.aws.mu.Unlock()
+		}
+	}
+	f.want(f.run("stop"), "succeeded")
+}
+
+func TestAChangeThrottledPastTheTimeoutWhoseFinalReadFailsEndsUnknown(t *testing.T) {
+	f := newFixture(t)
+	f.aws.add("i-1", "running")
+	f.aws.failAlways["ec2:StopInstances"] = refusal(503, "RequestLimitExceeded")
+	f.aws.onCall = func(api string) {
+		if api == "ec2:StopInstances" && f.clock.Now().After(t0.Add(10*time.Minute)) { // the call that finds the leg out of time
+			f.aws.mu.Lock()
+			f.aws.failAlways["ec2:DescribeInstances"] = errDropped
+			f.aws.mu.Unlock()
+		}
+	}
+	f.want(f.run("stop"), "unknown")
+}
