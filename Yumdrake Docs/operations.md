@@ -68,9 +68,10 @@ With `YUMDRAKE_METRICS=emf` the orchestrator writes CloudWatch **embedded metric
 
 | Metric | Unit | Meaning |
 | --- | --- | --- |
-| `QueueDepth` | Count | Legs waiting for a runner. Runner scaling follows it. |
+| `QueueDepth` | Count | Legs waiting for a runner. |
 | `OldestQueuedLegAge` | Seconds | How long the oldest queued leg has waited. |
 | `ActiveRunners` | Count | Runners seen within `YUMDRAKE_RUNNER_GONE_AFTER`. |
+| `RunnerUtilization` | Percent | Legs queued or in flight as a percentage of the live runners' slots; above 100 while legs wait. Runner scaling follows it. |
 | `ExpiredLeases` | Count | Leases that ran out in the last window. |
 | `RunsFinished` | Count | Runs that finished in the window. |
 | `RunsFailed` | Count | Of those, runs that ended `failed` or `partially_succeeded`. |
@@ -234,7 +235,7 @@ All services restart with the host (`restart: unless-stopped`). Data lives on na
 A runner executes up to `YUMDRAKE_RUNNER_CONCURRENCY` legs at once (8 by default). More throughput comes from more runners or higher concurrency.
 
 - **Compose:** set `YUMDRAKE_RUNNER_REPLICAS` in `.env` and run `docker compose up -d`. The default is 2.
-- **ECS:** the runner service scales on `QueueDepth` between `runner_min_count` and `runner_max_count`, aiming at `runner_queue_depth_target` queued legs per runner.
+- **ECS:** the runner service scales on `RunnerUtilization` between `runner_min_count` and `runner_max_count`, aiming at `runner_utilization_target` percent of the slots in use. The first `runner_on_demand_count` runners run on Fargate and the rest on Fargate Spot. While a runner has legs in flight it turns on ECS scale-in protection for its own task, so scaling in never stops a deploy part-way; a Spot reclaim still can, and then the leg is released by its lease and another runner resumes it.
 
 Keep **two or more** runners so that one can take over the work of another that stops. All runners must share one `YUMDRAKE_VALKEY_KEY_PREFIX` with the orchestrator, and the same `artifacts` volume (or the same S3 bucket), because the runner that executes a leg reads the config copies made by the one that planned it.
 

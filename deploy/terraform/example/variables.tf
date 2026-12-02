@@ -153,8 +153,14 @@ variable "runner_min_count" {
   default     = 2
 }
 
+variable "runner_on_demand_count" {
+  description = "How many runner tasks run on Fargate; every runner above this many runs on Fargate Spot."
+  type        = number
+  default     = 2
+}
+
 variable "runner_max_count" {
-  description = "Most runner tasks the queue-depth scaling may start."
+  description = "Most runner tasks the utilization scaling may start."
   type        = number
   default     = 10
 }
@@ -188,10 +194,10 @@ variable "runner_concurrency" {
   default     = 8
 }
 
-variable "runner_queue_depth_target" {
-  description = "Target value of the QueueDepth metric for runner scaling. Above it, more runners start."
+variable "runner_utilization_target" {
+  description = "Target of the RunnerUtilization metric (legs queued or in flight as a percentage of the runners' slots) for runner scaling. Above it, more runners start."
   type        = number
-  default     = 10
+  default     = 70
 }
 
 variable "metric_dimensions" {

@@ -157,7 +157,7 @@ It names no account, region, host name, certificate, VPC or identity provider. E
 - Two private, encrypted, versioned S3 buckets: config copies (objects expire after 30 days) and the log archive (objects expire after `log_archive_retention_days`, 365 by default, which also sets `YUMDRAKE_LOG_ARCHIVE_RETENTION`).
 - Security groups. The runner has no inbound rule; the database and the cache accept connections from the two services only.
 - Task roles for the orchestrator and the runner, and a task execution role.
-- An ECS cluster on Fargate with an orchestrator service behind an internal HTTPS load balancer, and a runner service that scales on the `QueueDepth` metric.
+- An ECS cluster on Fargate with an orchestrator service behind an internal HTTPS load balancer, and a runner service that scales on the `RunnerUtilization` metric, with the runners above `runner_on_demand_count` on Fargate Spot.
 - CloudWatch log groups and five alarms to an SNS topic you provide.
 
 ### What it assumes already exists
@@ -190,7 +190,8 @@ It names no account, region, host name, certificate, VPC or identity provider. E
 | `orchestrator_desired_count` | `2` | Orchestrator tasks. |
 | `runner_min_count`, `runner_max_count` | `2`, `10` | Runner tasks. Keep two or more so one runner can take over from another. |
 | `runner_concurrency` | `8` | Becomes `YUMDRAKE_RUNNER_CONCURRENCY`. |
-| `runner_queue_depth_target` | `10` | Target of the `QueueDepth` metric for runner scaling. |
+| `runner_on_demand_count` | `2` | Runners on Fargate; every runner above this many runs on Fargate Spot. |
+| `runner_utilization_target` | `70` | Target of the `RunnerUtilization` metric (percent of the runners' slots in use) for runner scaling. |
 | `metrics_mode` | `emf` | Becomes `YUMDRAKE_METRICS`. The alarms and scaling need it. |
 | `discovery_role_arns`, `deployment_role_arns` | `[]` | The only roles the orchestrator and the runner may assume. |
 | `log_archive_retention_days` | `365` | How long archived run logs are kept. |

@@ -114,6 +114,13 @@ resource "aws_iam_role" "runner_task" {
 }
 
 data "aws_iam_policy_document" "runner_task" {
+  # The runner protects its own task from scale-in while it has legs in flight.
+  statement {
+    sid       = "ProtectOwnTaskFromScaleIn"
+    actions   = ["ecs:GetTaskProtection", "ecs:UpdateTaskProtection"]
+    resources = ["arn:${local.partition}:ecs:${var.region}:${local.account_id}:task/${aws_ecs_cluster.this.name}/*"]
+  }
+
   # Deployment roles only. With an empty list there is no statement at all.
   dynamic "statement" {
     for_each = length(var.deployment_role_arns) > 0 ? [1] : []

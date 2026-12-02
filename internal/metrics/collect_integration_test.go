@@ -131,11 +131,15 @@ func TestCollect(t *testing.T) {
 	f.leg(t, running.ID, "queued", ago(300*time.Second))
 	f.leg(t, running.ID, "queued", ago(50*time.Second))
 	f.leg(t, running.ID, "running", ago(900*time.Second))
+	f.leg(t, running.ID, "claimed", ago(20*time.Second))
 	f.leg(t, running.ID, "pending", nil)
 
-	// Runners: seen within two minutes counts.
-	for id, seen := range map[string]time.Duration{"a": 10 * time.Second, "b": 119 * time.Second, "c": 121 * time.Second} {
-		if err := store.UpsertRunner(ctx, pool, store.RunnerInfo{ID: id, Version: "v", Concurrency: 1, StartedAt: now.Add(-time.Hour), LastSeenAt: now.Add(-seen)}); err != nil {
+	// Runners: seen within two minutes counts. The live ones have 7 + 1 = 8 slots; the gone one's 5 do not count.
+	for id, r := range map[string]struct {
+		seen  time.Duration
+		slots int
+	}{"a": {10 * time.Second, 7}, "b": {119 * time.Second, 1}, "c": {121 * time.Second, 5}} {
+		if err := store.UpsertRunner(ctx, pool, store.RunnerInfo{ID: id, Version: "v", Concurrency: r.slots, StartedAt: now.Add(-time.Hour), LastSeenAt: now.Add(-r.seen)}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -192,6 +196,7 @@ func TestCollect(t *testing.T) {
 		"QueueDepth":             2,
 		"OldestQueuedLegAge":     300,
 		"ActiveRunners":          2,
+		"RunnerUtilization":      50, // 2 queued + 1 running + 1 claimed legs over 8 live slots
 		"ExpiredLeases":          2,
 		"RunsFinished":           3, // now-10s, now, now-59s; not now-60s, not now+1s
 		"RunsFailed":             1, // the failed one at now; the partially_succeeded one is at now-60s
@@ -212,7 +217,7 @@ func TestCollect(t *testing.T) {
 	for _, s := range samples {
 		units[s.Name] = s.Unit
 	}
-	for name, want := range map[string]string{"QueueDepth": "Count", "OldestQueuedLegAge": "Seconds", "RunDuration": "Seconds", "SyncAge": "Seconds", "RunsFailed": "Count"} {
+	for name, want := range map[string]string{"QueueDepth": "Count", "OldestQueuedLegAge": "Seconds", "RunDuration": "Seconds", "SyncAge": "Seconds", "RunsFailed": "Count", "RunnerUtilization": "Percent"} {
 		if units[name] != want {
 			t.Errorf("unit of %s = %q, want %q", name, units[name], want)
 		}
@@ -226,7 +231,7 @@ func TestCollectOnAnEmptyDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Collect: %v", err)
 	}
-	for _, name := range []string{"QueueDepth", "OldestQueuedLegAge", "ActiveRunners", "ExpiredLeases", "RunsFinished", "RunsFailed",
+	for _, name := range []string{"QueueDepth", "OldestQueuedLegAge", "ActiveRunners", "RunnerUtilization", "ExpiredLeases", "RunsFinished", "RunsFailed",
 		"LogPersistenceFailures", "AWSThrottles", "NotificationFailures", "NotificationsPending"} {
 		if got := one(t, samples, name); got != 0 {
 			t.Errorf("%s = %v, want 0 on an empty database", name, got)

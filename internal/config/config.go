@@ -573,7 +573,7 @@ const maxMetricDimensions = 30
 // cannot be imported here: it would make an import cycle). A dimension may not
 // use one; a test in internal/metrics keeps this list in step with Collect.
 var MetricNames = []string{
-	"QueueDepth", "OldestQueuedLegAge", "ActiveRunners", "ExpiredLeases", "RunsFinished", "RunsFailed",
+	"QueueDepth", "OldestQueuedLegAge", "ActiveRunners", "RunnerUtilization", "ExpiredLeases", "RunsFinished", "RunsFailed",
 	"RunDuration", "SyncAge", "LogPersistenceFailures", "AWSThrottles", "NotificationFailures", "NotificationsPending",
 }
 

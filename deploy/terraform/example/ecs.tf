@@ -1,5 +1,5 @@
 # ECS on Fargate: the orchestrator behind the load balancer, the runner with no
-# inbound traffic and with scaling on queue depth.
+# inbound traffic and with scaling on slot utilization.
 #
 # Comments marked "read from plan N onward" name settings that the application
 # reads only from that plan of the implementation onward; earlier versions
@@ -13,6 +13,12 @@ resource "aws_ecs_cluster" "this" {
     name  = "containerInsights"
     value = "enabled"
   }
+}
+
+# Fargate for the orchestrator and the first runners, Fargate Spot for the runners scaling adds.
+resource "aws_ecs_cluster_capacity_providers" "this" {
+  cluster_name       = aws_ecs_cluster.this.name
+  capacity_providers = ["FARGATE", "FARGATE_SPOT"]
 }
 
 resource "aws_cloudwatch_log_group" "orchestrator" {
@@ -319,11 +325,24 @@ resource "aws_ecs_service" "runner" {
   cluster         = aws_ecs_cluster.this.id
   task_definition = aws_ecs_task_definition.runner.arn
   desired_count   = var.runner_min_count
-  launch_type     = "FARGATE"
 
   deployment_minimum_healthy_percent = 100
   deployment_maximum_percent         = 200
   propagate_tags                     = "SERVICE"
+
+  # The first runner_on_demand_count tasks run on Fargate, every task above them on
+  # Fargate Spot. A Spot reclaim stops a runner with two minutes' notice; the legs
+  # it had are released by their lease and resumed by another runner.
+  capacity_provider_strategy {
+    capacity_provider = "FARGATE"
+    base              = var.runner_on_demand_count
+    weight            = 0
+  }
+
+  capacity_provider_strategy {
+    capacity_provider = "FARGATE_SPOT"
+    weight            = 1
+  }
 
   deployment_circuit_breaker {
     enable   = true
@@ -335,6 +354,8 @@ resource "aws_ecs_service" "runner" {
     security_groups  = [aws_security_group.runner.id]
     assign_public_ip = false
   }
+
+  depends_on = [aws_ecs_cluster_capacity_providers.this]
 
   # Scaling owns the count after creation.
   lifecycle {
@@ -350,24 +371,26 @@ resource "aws_appautoscaling_target" "runner" {
   max_capacity       = var.runner_max_count
 }
 
-# Add runners while the queue is deeper than the target, remove them when it is
-# shallower. QueueDepth is emitted by the orchestrator (see metrics_mode).
-resource "aws_appautoscaling_policy" "runner_queue_depth" {
-  name               = "${local.name}-runner-queue-depth"
+# Keep the runners' slots about runner_utilization_target percent used: RunnerUtilization
+# is the legs queued or in flight over the slots of the live runners (emitted by the
+# orchestrator, see metrics_mode), so it passes 100 while legs wait. Runners protect
+# themselves from scale-in while they have legs in flight.
+resource "aws_appautoscaling_policy" "runner_utilization" {
+  name               = "${local.name}-runner-utilization"
   policy_type        = "TargetTrackingScaling"
   service_namespace  = aws_appautoscaling_target.runner.service_namespace
   scalable_dimension = aws_appautoscaling_target.runner.scalable_dimension
   resource_id        = aws_appautoscaling_target.runner.resource_id
 
   target_tracking_scaling_policy_configuration {
-    target_value       = var.runner_queue_depth_target
+    target_value       = var.runner_utilization_target
     scale_out_cooldown = 60
     scale_in_cooldown  = 300
 
     customized_metric_specification {
       namespace   = "Yumdrake"
-      metric_name = "QueueDepth"
-      statistic   = "Average"
+      metric_name = "RunnerUtilization"
+      statistic   = "Maximum"
 
       dynamic "dimensions" {
         for_each = var.metric_dimensions

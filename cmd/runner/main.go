@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"os"
 	"time"
 
@@ -204,6 +205,12 @@ func newRunner(cfg config.Runner, pool *pgxpool.Pool, sink runner.LineSink, bus 
 		WithShutdownTimeout(cfg.ShutdownTimeout).
 		WithRegistry(pool, 0).
 		WithSettledNotifier(func(runID int64) { bus.Publish(context.Background(), wake.TopicRuns, runID) })
+	// ECS sets ECS_AGENT_URI in every task; with it the runner keeps service
+	// autoscaling from stopping it while a leg is in flight.
+	if agent := os.Getenv("ECS_AGENT_URI"); agent != "" {
+		r.WithScaleInProtection(runner.ECSProtector{AgentURI: agent, Client: &http.Client{Timeout: 5 * time.Second}})
+		log.Info("scale-in protection follows the busy slots")
+	}
 	if cfg.FakeSteps && cfg.Env == "dev" {
 		fake.Register(r, devFakeOptions)
 		log.Warn("fake steps are registered; nothing real will be changed")

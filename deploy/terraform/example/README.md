@@ -39,7 +39,8 @@ default are required.
   orchestrator and the runner connect as their own database roles and cache
   users.
 - An ECS cluster on Fargate with an orchestrator service behind an internal HTTPS
-  load balancer, and a runner service that scales on the `QueueDepth` metric.
+  load balancer, and a runner service that scales on the `RunnerUtilization` metric
+  (the runners above `runner_on_demand_count` on Fargate Spot).
   The runner's root file system is read-only; its one writable path is `/tmp`, a
   task volume on ephemeral storage (`runner_ephemeral_storage_gib`, 21 to 200 GiB,
   by default `runner_concurrency` x 6 GiB + 1: per publish at once, the 2 GiB
