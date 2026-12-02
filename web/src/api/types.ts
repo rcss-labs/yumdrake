@@ -250,6 +250,7 @@ export interface JobStep {
   last?: string[];
   cache_control?: CacheControlRule[];
   allow_shrink?: boolean;
+  replace_all?: boolean;
   /** cf-invalidation. */
   distribution?: string;
   paths?: string[];
@@ -1123,6 +1124,7 @@ export interface PlanStep {
   last?: string[];
   cache_control?: CacheControlRule[];
   allow_shrink?: boolean;
+  replace_all?: boolean;
   distribution?: string;
   paths?: string[];
   url?: string;

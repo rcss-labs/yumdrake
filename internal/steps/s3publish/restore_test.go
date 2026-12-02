@@ -477,3 +477,25 @@ func TestATakeoverOfARestoreAfterAHeaderOnlyPutBackWasSentStillSucceeds(t *testi
 		t.Errorf("a.html = %+v", got)
 	}
 }
+
+func TestARestoreAfterAReplaceAllPublishPutsTheOldSiteBackExactly(t *testing.T) {
+	f := newFixture(t)
+	f.plan.ReplaceAll = true
+	f.world.putObject(dstAccount, siteBucket+"/live/a.html", object{data: []byte("A0"), etag: etagOf([]byte("A0")), contentType: "text/html; charset=latin1", cacheControl: "max-age=1", metadata: map[string]string{"owner": "web"}})
+	f.world.putObject(dstAccount, siteBucket+"/live/b.css", object{data: []byte("B0"), etag: etagOf([]byte("B0")), contentType: "text/css"})
+	f.world.putObject(dstAccount, siteBucket+"/live/gone.js", object{data: []byte("G0"), etag: etagOf([]byte("G0")), contentType: "text/javascript"})
+	// a.html keeps its bytes (rewritten with new headers), b.css changes, gone.js goes, c.js is new.
+	f.folder(map[string]string{"a.html": "A0", "b.css": "B1", "c.js": "C1"})
+	r := f.publishFor(t)
+	if o := f.object("a.html"); o.contentType == "text/html; charset=latin1" || o.cacheControl != "" {
+		t.Fatalf("the publish did not rewrite a.html: %+v", o)
+	}
+	out := f.restore(r)
+	f.wantRestored(out, "succeeded", r)
+	if got := liveFiles(f.world, "live/"); !equalMaps(got, map[string]string{"a.html": "A0", "b.css": "B0", "gone.js": "G0"}) {
+		t.Errorf("after the restore: %v", got)
+	}
+	if a := f.object("a.html"); a.contentType != "text/html; charset=latin1" || a.cacheControl != "max-age=1" || a.metadata["owner"] != "web" {
+		t.Errorf("a.html headers = %+v", a)
+	}
+}

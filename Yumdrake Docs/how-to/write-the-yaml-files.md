@@ -998,6 +998,7 @@ steps:
 | `last:` | Optional. Patterns of files uploaded after all the others. Default `["*.html"]`. |
 | `cache_control:` | Optional. A list of `match` and `value`: the `Cache-Control` header for the files that match. The first rule that matches a file wins. |
 | `allow_shrink:` | Optional. `true` allows a folder with fewer than half the files that are live now. |
+| `replace_all:` | Optional. `true` uploads every file of the folder, also those that are live already with the same content and headers. Default `false`. |
 
 A pattern without a `/` is compared with the name of a file at any depth, so `*.html` means every HTML file of the site. A pattern with a `/` is compared with the whole path, one part at a time; `*` never crosses a `/`, and a part made of two stars in a row means any number of folders.
 
@@ -1006,7 +1007,7 @@ What happens for each service:
 1. Yumdrake unpacks the folder on the runner and lists the files live under `to`.
 2. It checks the guards. It refuses an empty folder, a destination with more than 100000 objects, and, unless `allow_shrink` is true, a folder with fewer than half as many files as the live site.
 3. **Before it changes anything**, it saves every object it will overwrite or delete, and the names of the files it adds, in an archive, together with the plan. If it cannot save them, it changes nothing.
-4. It uploads the files that are new or different. A file with the same content but a different `Content-Type` or `Cache-Control` is uploaded again. Files that match `last` go up after all the others, so a visitor never gets a page that points to files that are not there yet.
+4. It uploads the files that are new or different (with `replace_all: true`, every file, whether or not an identical one is live). A file with the same content but a different `Content-Type` or `Cache-Control` is uploaded again. Files that match `last` go up after all the others, so a visitor never gets a page that points to files that are not there yet.
 5. It removes the live files the folder does not have, when `delete` is true, and only those it listed in step 1 with the content it saw.
 
 If anything under `to` changes while the step runs, for example another process writes a file, the step stops with `the site changed while it was being published: <key>`. The outcome is then `unknown`, and the archive says what was done.
@@ -1717,6 +1718,7 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `steps[].last` | No | On `s3-publish`. Patterns of files uploaded last. Default `["*.html"]`. |
 | `steps[].cache_control` | No | On `s3-publish`. A list of `match` and `value`. |
 | `steps[].allow_shrink` | No | On `s3-publish`. `true` or `false`. Default `false`. |
+| `steps[].replace_all` | No | On `s3-publish`. `true` or `false`. Default `false`. |
 | `steps[].distribution` | With `cf-invalidation` | A CloudFront distribution ARN. |
 | `steps[].paths` | No | On `cf-invalidation`. Up to 100 paths starting with `/`. Default `["/*"]`. |
 | `steps[].url` | No | On `verify`. An `http://` or `https://` address. |

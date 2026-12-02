@@ -60,6 +60,7 @@ function actionFacts(step: JobStep): string[] {
   for (const rule of step.cache_control ?? [])
     facts.push(`Cache-Control for ${rule.match}: ${rule.value}`);
   if (step.allow_shrink) facts.push("May publish a much smaller tree");
+  if (step.replace_all) facts.push("Uploads every file, changed or not");
   if (step.distribution) facts.push(`Distribution: ${step.distribution}`);
   if (step.paths && step.paths.length > 0)
     facts.push(`Invalidates: ${list(step.paths)}`);

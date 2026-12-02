@@ -321,6 +321,9 @@ func (p *parser) s3PublishStep(n *yaml.Node, fields map[string]*yaml.Node, step 
 	if node := fields["allow_shrink"]; node != nil {
 		step.AllowShrink = p.boolean(node, "allow_shrink")
 	}
+	if node := fields["replace_all"]; node != nil {
+		step.ReplaceAll = p.boolean(node, "replace_all")
+	}
 }
 
 // glob reads a glob pattern.

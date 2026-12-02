@@ -876,3 +876,86 @@ func TestATakeoverAfterAHeaderOnlyUploadWasSentStillSucceeds(t *testing.T) {
 		t.Errorf("a.js = %+v", got)
 	}
 }
+
+func TestReplaceAllUploadsEveryFileEvenWhenTheLiveOneIsIdentical(t *testing.T) {
+	f := newFixture(t)
+	f.plan.ReplaceAll = true
+	f.live(map[string]string{"index.html": "same", "app.js": "same-js", "old.js": "gone"})
+	f.folder(map[string]string{"index.html": "same", "app.js": "same-js", "new.css": "css"})
+	out := f.run()
+	f.want(out, "succeeded")
+	for _, key := range []string{"index.html", "app.js", "new.css"} {
+		if f.world.count(" PutObject "+siteBucket+"/live/"+key) != 1 {
+			t.Errorf("%s was not uploaded exactly once", key)
+		}
+	}
+	if got := liveFiles(f.world, "live/"); !equalMaps(got, map[string]string{"index.html": "same", "app.js": "same-js", "new.css": "css"}) {
+		t.Errorf("live = %v (old.js must be removed)", got)
+	}
+	res := f.result(out)
+	if res.Uploaded != 3 || res.Unchanged != 0 || res.Deleted != 1 {
+		t.Errorf("result = %+v", res)
+	}
+	log := f.logText()
+	if !strings.Contains(log, "replace_all: all 3 files will be uploaded, 1 to remove") || strings.Contains(log, "only need new headers") {
+		t.Errorf("log lacks the replace_all line:\n%s", log)
+	}
+	if strings.Contains(log, "unchanged") {
+		t.Errorf("log still talks of unchanged files:\n%s", log)
+	}
+	f.tempEmpty()
+}
+
+func TestReplaceAllStillUploadsTheLastFilesAfterEverythingElse(t *testing.T) {
+	f := newFixture(t)
+	f.plan.ReplaceAll = true
+	f.live(map[string]string{"a.js": "1", "index.html": "3"})
+	f.folder(map[string]string{"a.js": "1", "b.css": "2", "index.html": "3", "c.js": "7"})
+	f.want(f.run(), "succeeded")
+	var order []string
+	for _, call := range f.world.log() {
+		if strings.Contains(call, " PutObject ") {
+			order = append(order, strings.TrimPrefix(call, dstAccount+" PutObject "+siteBucket+"/live/"))
+		}
+	}
+	if len(order) != 4 || order[3] != "index.html" {
+		t.Errorf("upload order = %v, index.html must be last", order)
+	}
+}
+
+func TestReplaceAllKeepsTheDeleteFalseAndShrinkGuards(t *testing.T) {
+	f := newFixture(t)
+	f.plan.ReplaceAll = true
+	f.plan.Delete = aws.Bool(false)
+	f.live(map[string]string{"a.js": "a", "stale.js": "x"})
+	f.folder(map[string]string{"a.js": "a"})
+	f.want(f.run(), "succeeded")
+	if _, ok := f.world.get(dstAccount, siteBucket+"/live/stale.js"); !ok {
+		t.Error("delete: false must keep stale.js")
+	}
+
+	g := newFixture(t)
+	g.plan.ReplaceAll = true
+	g.live(map[string]string{"a": "1", "b": "1", "c": "1", "d": "1", "e": "1"})
+	g.folder(map[string]string{"a": "1"})
+	g.want(g.run(), "failed")
+	if g.world.count(" PutObject ") != 0 {
+		t.Error("the shrink guard must refuse before any upload")
+	}
+}
+
+func TestReplaceAllArchivesEveryOverwrittenObjectBeforeTheFirstChange(t *testing.T) {
+	f := newFixture(t)
+	f.plan.ReplaceAll = true
+	f.live(map[string]string{"same.txt": "same", "old.js": "gone"})
+	f.folder(map[string]string{"same.txt": "same", "new.css": "css"})
+	out := f.run()
+	f.want(out, "succeeded")
+	res := f.result(out)
+	if res.Archive == nil || res.Archive.Objects != 2 || res.Archive.Added != 1 {
+		t.Fatalf("archive = %+v, want same.txt and old.js archived, new.css added", res.Archive)
+	}
+	if a, c := f.world.indexOf("artifacts PutFile publish.tgz"), f.world.indexOf(" PutObject "); a < 0 || a > c {
+		t.Errorf("the archive (call %d) must come before the first upload (call %d)", a, c)
+	}
+}

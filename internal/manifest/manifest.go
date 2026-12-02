@@ -84,6 +84,7 @@ type StepPlan struct {
 	Last         []string      `json:"last,omitempty"`
 	CacheControl []CacheHeader `json:"cache_control,omitempty"`
 	AllowShrink  bool          `json:"allow_shrink,omitempty"`
+	ReplaceAll   bool          `json:"replace_all,omitempty"`
 
 	Distribution string   `json:"distribution,omitempty"`
 	Paths        []string `json:"paths,omitempty"`
