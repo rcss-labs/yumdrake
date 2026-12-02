@@ -69,6 +69,26 @@
   color: var(--ink3);
   font-size: 13px;
 }
+.groups-scope,
+.groups-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.groups-scope .ui-field-hint {
+  flex-basis: 100%;
+  margin: 0;
+}
+.groups-remove-list {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
 .groups-grant-form .ui-note {
   flex-basis: 100%;
 }

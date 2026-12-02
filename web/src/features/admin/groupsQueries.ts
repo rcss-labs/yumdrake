@@ -46,11 +46,37 @@ export function useSetGroupAdmin() {
   })
 }
 
-export function useAddGrant() {
+export interface GrantFailure {
+  /** The label or environment name that was being granted, or '' for an unscoped grant. */
+  value: string
+  error: ApiError
+}
+
+export interface AddGrantsResult {
+  succeeded: string[]
+  failed: GrantFailure[]
+}
+
+/**
+ * Creates one grant per item, one after another, and never rejects: a failure is reported with its value so the
+ * form can keep it selected. The grants list and permissions are refreshed once, after the last request.
+ */
+export function useAddGrants() {
   const queryClient = useQueryClient()
-  return useMutation<AdminGrant, ApiError, CreateGrantRequest>({
-    mutationFn: (body) => api<AdminGrant>('POST', '/api/v1/admin/grants', body),
-    onSuccess: () => Promise.all([queryClient.invalidateQueries({ queryKey: grantsKey }), refreshMe(queryClient)]),
+  return useMutation<AddGrantsResult, never, { value: string; body: CreateGrantRequest }[]>({
+    mutationFn: async (items) => {
+      const result: AddGrantsResult = { succeeded: [], failed: [] }
+      for (const { value, body } of items) {
+        try {
+          await api<AdminGrant>('POST', '/api/v1/admin/grants', body)
+          result.succeeded.push(value)
+        } catch (error) {
+          result.failed.push({ value, error: error as ApiError })
+        }
+      }
+      return result
+    },
+    onSettled: () => Promise.all([queryClient.invalidateQueries({ queryKey: grantsKey }), refreshMe(queryClient)]),
   })
 }
 
