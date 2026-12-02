@@ -25,6 +25,11 @@ RUN apt-get update \
 COPY --from=build /out/yumdrake-runner /yumdrake-runner
 # Owned by the service user so a named volume mounted here inherits the ownership.
 COPY --from=build --chown=65532:65532 /out/artifacts /var/lib/yumdrake/artifacts
+# /tmp is where s3-publish unpacks and archives; on ECS it is a task volume (the root file system is
+# read-only). Declaring it a volume makes Fargate copy this directory's mode (1777) to that volume,
+# which otherwise starts out root-owned 0755 and unwritable for the service user.
+RUN chmod 1777 /tmp
+VOLUME ["/tmp"]
 USER 65532:65532
 HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=3 CMD ["/yumdrake-runner","healthcheck"]
 ENTRYPOINT ["/yumdrake-runner"]
