@@ -51,7 +51,7 @@ const secretsAccountUnsetMessage = "secret references cannot be created yet: set
 
 func (s *server) secretsPrefix() string {
 	if s.SecretsPrefix == "" {
-		return store.DefaultSecretPrefix
+		return store.DefaultJobValuePrefix
 	}
 	return s.SecretsPrefix
 }
