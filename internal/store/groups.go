@@ -2,7 +2,10 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // Group is a set of users that grants attach to. Members of an Admin group are
@@ -21,6 +24,28 @@ func CreateGroup(ctx context.Context, db DBTX, name string, admin bool) (Group, 
 		return Group{}, fmt.Errorf("create group: %w", mapError(err))
 	}
 	return g, nil
+}
+
+// CreateIDPGroup creates a non-admin group called name and maps the identity-
+// provider group of that name to it, in one statement. It never touches an
+// existing group or mapping: when a group of that name exists (names are unique
+// ignoring case) or the name is already mapped, it creates nothing and returns
+// created == false. A concurrent transaction inserting the same name makes this
+// statement wait for it, then report false, so callers need no retry on a race.
+func CreateIDPGroup(ctx context.Context, db DBTX, name string) (group Group, created bool, err error) {
+	err = db.QueryRow(ctx, `WITH g AS (
+  INSERT INTO groups (name, admin) VALUES ($1, false) ON CONFLICT DO NOTHING RETURNING id, name, admin
+), m AS (
+  INSERT INTO idp_group_mappings (idp_group, group_id) SELECT $1, id FROM g ON CONFLICT (idp_group) DO NOTHING
+)
+SELECT id, name, admin FROM g`, name).Scan(&group.ID, &group.Name, &group.Admin)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return Group{}, false, nil
+	case err != nil:
+		return Group{}, false, fmt.Errorf("create idp group: %w", mapError(err))
+	}
+	return group, true, nil
 }
 
 func scanGroups(op string, rows interface {
