@@ -1,6 +1,7 @@
 package spec
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"reflect"
@@ -122,6 +123,9 @@ func TestParseValidFixtures(t *testing.T) {
 		if job.Approval == nil || !reflect.DeepEqual(job.Approval.Labels, []string{"prod"}) || job.Approval.Expires != 24*time.Hour {
 			t.Errorf("approval = %+v", job.Approval)
 		}
+		if job.Approval.Slack != "#approvers" {
+			t.Errorf("approval slack = %q, want #approvers", job.Approval.Slack)
+		}
 		if len(job.Groups) != 2 || job.Groups[0].ID != "backends" || job.Groups[1].ID != "microservices" {
 			t.Fatalf("groups = %+v", job.Groups)
 		}
@@ -227,6 +231,17 @@ steps:
 	})
 }
 
+func TestApprovalSlackNoneParses(t *testing.T) {
+	data := bytes.Replace(readFixture(t, "invalid/job-approval-slack-case.yaml"), []byte("slack: None"), []byte("slack: none"), 1)
+	job, problems := ParseJob("job.yaml", data)
+	if len(problems) != 0 {
+		t.Fatalf("unexpected problems: %v", problems)
+	}
+	if job.Approval == nil || job.Approval.Slack != ApprovalSlackNone {
+		t.Errorf("approval = %+v, want slack %q", job.Approval, ApprovalSlackNone)
+	}
+}
+
 func TestParseReportsLineNumbers(t *testing.T) {
 	problems := parseJobProblems("jobs/bad.yaml", readFixture(t, "invalid/job-use-build.yaml"))
 	if len(problems) != 1 {
@@ -284,6 +299,9 @@ func TestParseRejections(t *testing.T) {
 		{"timeout on copy-config", "job-timeout-on-copy-config", parseJobProblems, "timeout is not allowed on copy-config steps"},
 		{"needs scope leg", "job-needs-scope-leg", parseJobProblems, `needs scope "leg"`},
 		{"slack without hash", "job-slack-no-hash", parseJobProblems, `notify.slack "deployments" must start with #`},
+		{"approval slack without hash", "job-approval-slack-bad", parseJobProblems, `approval.slack "approvers" must be a channel starting with # or none`},
+		{"approval slack unquoted hash", "job-approval-slack-empty", parseJobProblems, `approval.slack "" must be a channel starting with # or none`},
+		{"approval slack wrong case none", "job-approval-slack-case", parseJobProblems, `approval.slack "None" must be a channel starting with # or none`},
 		{"upper-case job id", "job-uppercase-id", parseJobProblems, `job id "Deploy-Backend"`},
 	}
 	for _, tt := range tests {
@@ -567,12 +585,12 @@ func TestParseJobRecordsLinesOfNeedsAndLabels(t *testing.T) {
 	if job.Approval == nil || job.Approval.Line != 20 {
 		t.Errorf("Approval = %+v, want Line 20", job.Approval)
 	}
-	if got := job.Steps[1].Needs[0].Line; got != 35 { // scalar need
-		t.Errorf("scalar need line = %d, want 35", got)
+	if got := job.Steps[1].Needs[0].Line; got != 36 { // scalar need
+		t.Errorf("scalar need line = %d, want 36", got)
 	}
 	needs := job.Steps[3].Needs // mapping needs, with and without scope
-	if needs[0].Line != 43 || needs[1].Line != 45 {
-		t.Errorf("mapping need lines = %d, %d, want 43, 45", needs[0].Line, needs[1].Line)
+	if needs[0].Line != 44 || needs[1].Line != 46 {
+		t.Errorf("mapping need lines = %d, %d, want 44, 46", needs[0].Line, needs[1].Line)
 	}
 }
 

@@ -280,6 +280,8 @@ export interface JobApproval {
   labels: string[];
   /** Nanoseconds (Go time.Duration). */
   expires: number;
+  /** Where approval messages go: "" (follow notify), "none" or "#channel". */
+  slack: string;
   line: number;
 }
 
