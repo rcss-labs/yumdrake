@@ -176,7 +176,9 @@ type Step struct {
 	Timeout     time.Duration `json:"timeout"`      // 0 means not set
 	// StableFor is how long a verify step needs the service healthy; 0 means not set.
 	StableFor time.Duration `json:"stable_for,omitempty"`
-	// Count is the fallback task count of an ecs-resume step; 0 means not set.
+	// Count is the fallback task count of an ecs-resume step, or the number of
+	// instances an asg-action start gives an empty group with nothing recorded;
+	// 0 means not set.
 	Count int    `json:"count,omitempty"`
 	Needs []Need `json:"needs"`
 	Line  int    `json:"line"`
@@ -191,6 +193,12 @@ type Step struct {
 	Target      string `json:"target,omitempty"`
 	Account     string `json:"account,omitempty"`
 	MaxObjects  int    `json:"max_objects,omitempty"` // 0 means not set
+
+	// asg-action with do: set: a whole number written out, or text with
+	// placeholders that must fill in to one; "" means not set.
+	Min     string `json:"min,omitempty"`
+	Max     string `json:"max,omitempty"`
+	Desired string `json:"desired,omitempty"`
 
 	// run-code
 	Image                 string            `json:"image,omitempty"`

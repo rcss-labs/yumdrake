@@ -59,6 +59,7 @@ var (
 		"delete", "last", "cache_control", "allow_shrink", "replace_all",
 		"distribution", "paths",
 		"url", "expect_status", "expect_text",
+		"min", "max", "desired",
 	}
 	cacheControlFields = []string{"match", "value"}
 	needFields         = []string{"step", "scope"}

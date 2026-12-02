@@ -138,7 +138,7 @@
           },
           "use": {
             "description": "Step type.",
-            "enum": ["copy-config", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "run-code", "s3-publish", "cf-invalidation"]
+            "enum": ["copy-config", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "run-code", "s3-publish", "cf-invalidation", "ec2-action", "asg-action"]
           },
           "group": {
             "type": "string",
@@ -161,13 +161,34 @@
           },
           "count": {
             "type": "integer",
-            "description": "Fallback task count when nothing was recorded. Only valid for use: ecs-resume; the Go validator enforces that.",
+            "description": "Fallback count when nothing was recorded. ecs-resume: the task count. asg-action with do: start: the number of instances for an empty group with nothing recorded. The Go validator enforces which actions take it.",
             "minimum": 1,
             "maximum": 10000
           },
           "do": {
-            "description": "s3-action only: get copies from S3 into the workspace, put copies from the workspace to S3, delete removes objects.",
-            "enum": ["get", "put", "delete"]
+            "description": "s3-action: get copies from S3 into the workspace, put copies from the workspace to S3, delete removes objects. ec2-action: start, stop or reboot the instances found by the service's ec2 tags. asg-action: start restores the recorded sizes, stop records them and scales to 0, refresh replaces the instances, set gives min, max and desired.",
+            "enum": ["get", "put", "delete", "start", "stop", "reboot", "refresh", "set"]
+          },
+          "min": {
+            "description": "asg-action with do: set: the minimum size, 0 to 10000, or a placeholder that fills in to one.",
+            "oneOf": [
+              {"type": "integer", "minimum": 0, "maximum": 10000},
+              {"type": "string", "pattern": "\\{[a-z][a-z0-9_]*\\}"}
+            ]
+          },
+          "max": {
+            "description": "asg-action with do: set: the maximum size, 0 to 10000, or a placeholder that fills in to one.",
+            "oneOf": [
+              {"type": "integer", "minimum": 0, "maximum": 10000},
+              {"type": "string", "pattern": "\\{[a-z][a-z0-9_]*\\}"}
+            ]
+          },
+          "desired": {
+            "description": "asg-action with do: set: the desired size, 0 to 10000, or a placeholder that fills in to one. At least one of min, max, desired is required; min <= desired <= max among those given.",
+            "oneOf": [
+              {"type": "integer", "minimum": 0, "maximum": 10000},
+              {"type": "string", "pattern": "\\{[a-z][a-z0-9_]*\\}"}
+            ]
           },
           "from": {
             "type": "string",

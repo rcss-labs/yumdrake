@@ -3,7 +3,7 @@ package spec
 // Actions lists every step action a job may use, in documentation order.
 var Actions = []string{
 	"copy-config", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume",
-	"s3-action", "run-code", "s3-publish", "cf-invalidation",
+	"s3-action", "run-code", "s3-publish", "cf-invalidation", "ec2-action", "asg-action",
 }
 
 // InternalActions are step actions a restore run generates. A job file cannot

@@ -30,6 +30,7 @@ func TestTheClassOfEachAction(t *testing.T) {
 		"verify": ChangesNoAccount, "run-code": ChangesNoAccount,
 		"s3-publish": MayChangeNamedAccount, "cf-invalidation": MayChangeNamedAccount,
 		"restore-publish": MayChangeNamedAccount,
+		"ec2-action":      ChangesOwnAccountOnly, "asg-action": ChangesOwnAccountOnly,
 	}
 	for action, class := range want {
 		if got, err := (Step{Use: action}).ChangeClass(); err != nil || got != class {

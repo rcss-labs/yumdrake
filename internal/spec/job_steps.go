@@ -74,6 +74,9 @@ func validateStepsAgainstInventory(job Job, inv Inventory, add addProblem) {
 		if !ok {
 			continue // reported by validateSteps
 		}
+		if kind := step.SelectorKind(); kind != "" && !groupHasBlock(group, permitted, inv, step) {
+			report(step.Line, "step %q uses %s, but no service of group %q has an %s block in an environment the job may run in", step.Name, step.Use, group.ID, kind)
+		}
 		memo := newStepMemo(step)
 		for _, environment := range permitted {
 			for _, name := range group.Services {
@@ -84,6 +87,9 @@ func validateStepsAgainstInventory(job Job, inv Inventory, add addProblem) {
 				block, inEnvironment := service.Environments[environment.Name]
 				if !inEnvironment {
 					continue
+				}
+				if !step.AppliesTo(block) {
+					continue // the step runs only for services with its block
 				}
 				if step.NeedsECS() && !block.HasECS() {
 					if step.Use == "verify" {
@@ -109,6 +115,23 @@ func validateStepsAgainstInventory(job Job, inv Inventory, add addProblem) {
 			}
 		}
 	}
+}
+
+// groupHasBlock says whether some service of the group has the block the step's
+// action looks resources up in, in an environment the job may run in.
+func groupHasBlock(group Group, permitted []Environment, inv Inventory, step Step) bool {
+	for _, name := range group.Services {
+		service, known := inv.Services[name]
+		if !known {
+			return true // reported on its own
+		}
+		for _, environment := range permitted {
+			if block, ok := service.Environments[environment.Name]; ok && step.AppliesTo(block) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // onStepEvaluation is a test hook called once for every step evaluation that

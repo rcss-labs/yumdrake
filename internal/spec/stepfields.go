@@ -7,6 +7,7 @@ import (
 	"path"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -21,8 +22,11 @@ import (
 // except on copy-config) are not listed.
 var stepFieldUses = map[string][]string{
 	"stable_for":              {"verify"},
-	"count":                   {"ecs-resume"},
-	"do":                      {"s3-action"},
+	"count":                   {"ecs-resume", "asg-action"},
+	"do":                      {"s3-action", "ec2-action", "asg-action"},
+	"min":                     {"asg-action"},
+	"max":                     {"asg-action"},
+	"desired":                 {"asg-action"},
 	"from":                    {"s3-action", "s3-publish"},
 	"to":                      {"s3-action", "s3-publish"},
 	"from_account":            {"s3-action"},
@@ -61,6 +65,56 @@ var s3ActionFieldDo = map[string][]string{
 	"target":       {"delete"},
 	"account":      {"delete"},
 	"max_objects":  {"delete"},
+}
+
+// actionDo lists the do values of each action that has a do field.
+var actionDo = map[string][]string{
+	"s3-action":  {"get", "put", "delete"},
+	"ec2-action": {"start", "stop", "reboot"},
+	"asg-action": {"start", "stop", "refresh", "set"},
+}
+
+// asgActionFieldDo maps an asg-action field to the do values that take it.
+var asgActionFieldDo = map[string][]string{
+	"count":   {"start"},
+	"min":     {"set"},
+	"max":     {"set"},
+	"desired": {"set"},
+}
+
+// actionFieldDo maps an action with a do field to the do values each of its
+// optional fields takes.
+var actionFieldDo = map[string]map[string][]string{
+	"s3-action":  s3ActionFieldDo,
+	"asg-action": asgActionFieldDo,
+}
+
+// MaxGroupSize is the largest min, max and desired of an asg-action set.
+const MaxGroupSize = 10000
+
+// SelectorKind says which service block the step's action looks resources up
+// in: "ec2", "asg", or "" for an action that uses neither.
+func (s Step) SelectorKind() string {
+	switch s.Use {
+	case "ec2-action":
+		return "ec2"
+	case "asg-action":
+		return "asg"
+	}
+	return ""
+}
+
+// AppliesTo says whether the step runs for a service with the environment
+// block env. ec2-action and asg-action need the matching block; every other
+// action applies to every service.
+func (s Step) AppliesTo(env ServiceEnv) bool {
+	switch s.SelectorKind() {
+	case "ec2":
+		return env.HasEC2()
+	case "asg":
+		return env.HasASG()
+	}
+	return true
 }
 
 // StepFieldUses lists the actions that take a field, nil for a field every
@@ -225,6 +279,12 @@ func (s *Step) templateFields() []templateField {
 			add("target", &s.Target)
 			add("account", &s.Account)
 		}
+	case "asg-action":
+		if s.Do == "set" {
+			add("min", &s.Min)
+			add("max", &s.Max)
+			add("desired", &s.Desired)
+		}
 	case "run-code":
 		for name := range s.Env {
 			value := s.Env[name]
@@ -346,11 +406,42 @@ func (s Step) CheckExpanded() []string {
 				problems = append(problems, fmt.Sprintf("url %q is not an http or https address once the placeholders are filled in", s.URL))
 			}
 		}
+	case "asg-action":
+		if s.Do == "set" {
+			problems = append(problems, s.checkGroupSizes()...)
+		}
 	case "run-code":
 		for name, value := range s.Env {
 			if len(value) > maxEnvValueBytes {
 				problems = append(problems, fmt.Sprintf("env %s is longer than %d bytes once the placeholders are filled in", name, maxEnvValueBytes))
 			}
+		}
+	}
+	return problems
+}
+
+// checkGroupSizes checks the filled-in min, max and desired of an asg-action
+// set: each a whole number from 0 to MaxGroupSize and, among those given,
+// min <= desired <= max.
+func (s Step) checkGroupSizes() []string {
+	var problems []string
+	values := map[string]int{}
+	for _, field := range []struct{ name, text string }{{"min", s.Min}, {"max", s.Max}, {"desired", s.Desired}} {
+		if field.text == "" {
+			continue
+		}
+		number, err := strconv.Atoi(field.text)
+		if err != nil || number < 0 || number > MaxGroupSize || field.text != strconv.Itoa(number) {
+			problems = append(problems, fmt.Sprintf("%s %q is not a whole number between 0 and %d once the placeholders are filled in", field.name, field.text, MaxGroupSize))
+			continue
+		}
+		values[field.name] = number
+	}
+	for _, pair := range [][2]string{{"min", "desired"}, {"desired", "max"}, {"min", "max"}} {
+		low, haveLow := values[pair[0]]
+		high, haveHigh := values[pair[1]]
+		if haveLow && haveHigh && low > high {
+			problems = append(problems, fmt.Sprintf("%s %d is above %s %d once the placeholders are filled in: min must not be above desired, nor desired above max", pair[0], low, pair[1], high))
 		}
 	}
 	return problems

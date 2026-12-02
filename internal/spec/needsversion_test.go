@@ -15,6 +15,8 @@ func TestActionNeedsVersion(t *testing.T) {
 		"s3-publish":   false,
 
 		"cf-invalidation": false,
+		"ec2-action":      false,
+		"asg-action":      false,
 	}
 	for use, needs := range want {
 		if got := ActionNeedsVersion(use); got != needs {

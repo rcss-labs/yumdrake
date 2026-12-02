@@ -272,7 +272,7 @@ func TestParseRejections(t *testing.T) {
 		{"use restart", "job-use-restart", parseJobProblems, `step use "restart"`},
 		{"stable_for on ecs-restart", "job-stable-for-on-restart", parseJobProblems, "stable_for is only allowed on verify steps"},
 		{"stable_for over an hour", "job-stable-for-too-long", parseJobProblems, "stable_for"},
-		{"count on verify", "job-count-on-verify", parseJobProblems, "count is only allowed on ecs-resume steps"},
+		{"count on verify", "job-count-on-verify", parseJobProblems, "count is only allowed on ecs-resume and asg-action steps"},
 		{"count zero", "job-count-zero", parseJobProblems, "count is 0, must be between 1 and 10000"},
 		{"upper-case label", "accounts-label-uppercase", parseAccountsProblems, `label "Prod"`},
 		{"label with a leading digit", "accounts-label-leading-digit", parseAccountsProblems, `label "1dev"`},
