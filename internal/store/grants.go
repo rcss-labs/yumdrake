@@ -22,13 +22,13 @@ type Grant struct {
 // signed-in principal and is never a grant.
 var grantActions = map[string]bool{
 	"view_logs": true, "run": true, "cancel": true, "approve": true, "restore": true,
-	"manage_jobs": true, "manage_connections": true, "manage_access": true, "view_audit": true,
+	"manage_jobs": true, "manage_connections": true, "manage_access": true, "manage_secrets": true, "view_audit": true,
 	"freeze": true, "lift_freeze": true,
 }
 
 // unscopedActions cannot be limited to a label, environment or folder.
 var unscopedActions = map[string]bool{
-	"manage_jobs": true, "manage_connections": true, "manage_access": true, "view_audit": true,
+	"manage_jobs": true, "manage_connections": true, "manage_access": true, "manage_secrets": true, "view_audit": true,
 }
 
 // folderlessActions can be limited to a label or an environment but not to a

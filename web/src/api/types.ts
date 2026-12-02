@@ -17,6 +17,7 @@ export type Action =
   | "manage_jobs"
   | "manage_connections"
   | "manage_access"
+  | "manage_secrets"
   | "view_audit"
   | "freeze"
   | "lift_freeze";
@@ -31,6 +32,7 @@ export const ALL_ACTIONS: readonly Action[] = [
   "manage_jobs",
   "manage_connections",
   "manage_access",
+  "manage_secrets",
   "view_audit",
   "freeze",
   "lift_freeze",
@@ -1275,6 +1277,43 @@ export interface SlackTestResult {
   ok: boolean;
   /** Slack's error code when ok is false (for example "channel_not_found"); "" otherwise. */
   code: string;
+}
+
+// ---- Secret references ---------------------------------------------------------------
+
+/** A reference to a secret in AWS Secrets Manager. Yumdrake never holds the value. */
+export interface SecretRef {
+  id: number;
+  /** How job files refer to it; never changes. */
+  name: string;
+  label: string;
+  arn: string;
+  created_by: number | null;
+  created_by_name: string;
+  created_at: string;
+  updated_by: number | null;
+  updated_by_name: string;
+  updated_at: string;
+}
+
+/** GET /api/v1/admin/secrets (manage_secrets). `account` is "" until YUMDRAKE_SECRETS_ACCOUNT is set. */
+export interface SecretsResponse {
+  secrets: SecretRef[];
+  account: string;
+  prefix: string;
+}
+
+/** POST /api/v1/admin/secrets: 201 with the SecretRef; a name already taken answers 409. */
+export interface CreateSecretRequest {
+  name: string;
+  label: string;
+  arn: string;
+}
+
+/** PATCH /api/v1/admin/secrets/{id}: the name cannot change. */
+export interface UpdateSecretRequest {
+  label?: string;
+  arn?: string;
 }
 
 // ---- Overview (Plan 9) -------------------------------------------------------

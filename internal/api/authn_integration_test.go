@@ -414,6 +414,10 @@ func TestEveryRouteEnforcesItsAction(t *testing.T) {
 		"GET /api/v1/queue":                             auth.View,
 		"GET /api/v1/services/{name}":                   auth.View,
 		"GET /api/v1/system/health":                     auth.ManageConnections,
+		"GET /api/v1/admin/secrets":                     auth.ManageSecrets,
+		"POST /api/v1/admin/secrets":                    auth.ManageSecrets,
+		"PATCH /api/v1/admin/secrets/{id}":              auth.ManageSecrets,
+		"DELETE /api/v1/admin/secrets/{id}":             auth.ManageSecrets,
 	}
 	if len(routes) != len(expected) {
 		t.Fatalf("routes() has %d routes, the expected table %d", len(routes), len(expected))

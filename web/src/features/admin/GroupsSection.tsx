@@ -23,8 +23,8 @@ import { labelError } from './labels'
 import { changeConflictMessage } from './messages'
 import './groups.css'
 
-// The permission rule (Plan 3): these four actions apply everywhere and take no scope.
-const GLOBAL_ACTIONS: readonly Action[] = ['manage_jobs', 'manage_connections', 'manage_access', 'view_audit']
+// The permission rule (Plan 3): these five actions apply everywhere and take no scope.
+const GLOBAL_ACTIONS: readonly Action[] = ['manage_jobs', 'manage_connections', 'manage_access', 'manage_secrets', 'view_audit']
 // Scoped by label or environment like run, but never by folder: a freeze belongs to an environment.
 const FOLDERLESS_ACTIONS: readonly Action[] = ['freeze', 'lift_freeze']
 // "view" is always allowed to everyone, so it is never granted.
@@ -48,6 +48,7 @@ const ACTION_WORDS: Record<Action, string> = {
   manage_jobs: 'Manage jobs',
   manage_connections: 'Manage connections',
   manage_access: 'Manage access',
+  manage_secrets: 'Manage secrets',
   view_audit: 'View audit log',
   freeze: 'Freeze deployments',
   lift_freeze: 'Lift freezes',

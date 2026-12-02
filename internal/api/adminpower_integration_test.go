@@ -277,6 +277,7 @@ func TestManagerCanGrantOnlyWhatTheyHold(t *testing.T) {
 		"view_logs":             {"action": "view_logs", "label": "dev"},
 		"manage_access":         {"action": "manage_access"},
 		"manage_connections":    {"action": "manage_connections"},
+		"manage_secrets":        {"action": "manage_secrets"},
 		"view_audit":            {"action": "view_audit"},
 	} {
 		if code := grant(scopedToken, body); code != http.StatusForbidden {
@@ -287,7 +288,7 @@ func TestManagerCanGrantOnlyWhatTheyHold(t *testing.T) {
 		t.Errorf("grant what they hold: %d, want 201", code)
 	}
 	// An administrator can grant anything, including the three admin-only actions.
-	for _, action := range []string{"manage_access", "manage_connections", "view_audit", "run"} {
+	for _, action := range []string{"manage_access", "manage_connections", "manage_secrets", "view_audit", "run"} {
 		if rec := m.asAdmin("POST", "/api/v1/admin/grants", map[string]any{"group_id": target, "action": action}); rec.Code != http.StatusCreated {
 			t.Errorf("admin grants %s: %d, want 201", action, rec.Code)
 		}

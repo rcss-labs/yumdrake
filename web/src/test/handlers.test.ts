@@ -12,6 +12,7 @@ import {
   fakeHash,
   jobManagerMe,
   runIds,
+  secretsManagerMe,
   viewerMe,
 } from './fixtures'
 import { mockState, signInAs, signOut } from './server'
@@ -120,6 +121,16 @@ const routes: Route[] = [
   { method: 'GET', path: '/api/v1/freezes', allowed: 'anyone', success: 200 },
   { method: 'POST', path: '/api/v1/admin/freezes', body: { environment: 'hetzner-01', jobs: [], reason: 'Demo day', expires_at: '2026-11-29T00:00:00Z' }, allowed: freezeManagerMe, success: 201 },
   { method: 'DELETE', path: '/api/v1/admin/freezes/1', allowed: freezeManagerMe, success: 204 },
+  { method: 'GET', path: '/api/v1/admin/secrets', allowed: secretsManagerMe, success: 200 },
+  {
+    method: 'POST',
+    path: '/api/v1/admin/secrets',
+    body: { name: 'api_key', label: 'API key', arn: 'arn:aws:secretsmanager:eu-west-1:111122223333:secret:yumdrake-jobs/api-AbC123' },
+    allowed: secretsManagerMe,
+    success: 201,
+  },
+  { method: 'PATCH', path: '/api/v1/admin/secrets/1', body: { label: 'Renamed' }, allowed: secretsManagerMe, success: 200 },
+  { method: 'DELETE', path: '/api/v1/admin/secrets/1', allowed: secretsManagerMe, success: 204 },
   { method: 'GET', path: '/api/v1/admin/slack', allowed: connectionsManagerMe, success: 200 },
   { method: 'PUT', path: '/api/v1/admin/slack', body: { token: 'xoxb-example' }, allowed: connectionsManagerMe, success: 200 },
   { method: 'POST', path: '/api/v1/admin/slack/test', body: { channel: '#deployments' }, allowed: connectionsManagerMe, success: 200 },

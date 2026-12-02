@@ -21,6 +21,8 @@ import type {
   RunDetail,
   Service,
   ServiceSummary,
+  SecretRef,
+  SecretsResponse,
   SlackSettings,
   SsoSettings,
 } from '../api/types'
@@ -66,6 +68,16 @@ export const connectionsManagerMe: Me = {
   name: 'Tamar Golan',
   admin: false,
   grants: [{ action: 'manage_connections', label: '', environment: '', folder_id: 0 }],
+  source: 'local',
+}
+
+/** May manage secret references (manage_secrets). */
+export const secretsManagerMe: Me = {
+  id: 11,
+  email: 'shir@example.com',
+  name: 'Shir Dayan',
+  admin: false,
+  grants: [{ action: 'manage_secrets', label: '', environment: '', folder_id: 0 }],
   source: 'local',
 }
 
@@ -625,6 +637,36 @@ export const freezesFixture: Freeze[] = [
 
 export const slackFixture: SlackSettings = { token_set: true, set_at: t('2026-11-20T10:00:00Z'), set_by_name: 'Dana Levi' }
 
+/** The AWS account the mock orchestrator runs in, and where secret values must live. */
+export const secretsAccountFixture = '111122223333'
+
+export const secretsFixture: SecretRef[] = [
+  {
+    id: 1,
+    name: 'db_password',
+    label: 'Production database password',
+    arn: 'arn:aws:secretsmanager:eu-west-1:111122223333:secret:yumdrake-jobs/db/password-AbC123',
+    created_by: 1,
+    created_by_name: 'Dana Levi',
+    created_at: t('2026-11-20T10:00:00Z'),
+    updated_by: 1,
+    updated_by_name: 'Dana Levi',
+    updated_at: t('2026-11-21T10:00:00Z'),
+  },
+  {
+    id: 2,
+    name: 'slack_webhook',
+    label: 'Release channel webhook',
+    arn: 'arn:aws:secretsmanager:eu-west-1:111122223333:secret:yumdrake-jobs/slack-ZzY987',
+    created_by: 1,
+    created_by_name: 'Dana Levi',
+    created_at: t('2026-11-22T10:00:00Z'),
+    updated_by: 1,
+    updated_by_name: 'Dana Levi',
+    updated_at: t('2026-11-22T10:00:00Z'),
+  },
+]
+
 // ---- The mutable state of the mock server ------------------------------------------
 
 export interface PendingDevice {
@@ -665,6 +707,9 @@ export interface MockState {
   logGaps: Record<number, ApiLogGap[]>
   freezes: Freeze[]
   slack: SlackSettings
+  secrets: SecretRef[]
+  /** The account and name prefix the server reports for secret references; "" account means not configured. */
+  secretsSettings: Pick<SecretsResponse, 'account' | 'prefix'>
   devices: Record<string, PendingDevice>
   nextId: Record<string, number>
 }
@@ -692,7 +737,9 @@ export function createMockState(): MockState {
     logGaps: {},
     freezes: freezesFixture,
     slack: slackFixture,
+    secrets: secretsFixture,
+    secretsSettings: { account: secretsAccountFixture, prefix: 'yumdrake-jobs/' },
     devices: {},
-    nextId: { folder: 6, job: 5, user: 10, group: 3, grant: 4, audit: 6, connection: 3, aws: 3, token: 5, run: 110, freeze: 3 },
+    nextId: { folder: 6, job: 5, user: 10, group: 3, grant: 4, audit: 6, connection: 3, aws: 3, token: 5, run: 110, freeze: 3, secret: 3 },
   })
 }

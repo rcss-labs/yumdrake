@@ -38,6 +38,7 @@ import type {
   JobVersions,
   Me,
   Overview,
+  SecretRef,
   QueueView,
   RunningCell,
   ServicePage,
@@ -160,6 +161,23 @@ function takeId(prefix: string): number {
   return id
 }
 
+/** The rule of the server for a secret reference: Secrets Manager, this account, this prefix. */
+function secretArnProblem(arn: string): string {
+  const { account, prefix } = state.secretsSettings
+  const match = /^arn:aws:secretsmanager:[a-z]{2}(?:-[a-z]+)+-\d+:(\d{12}):secret:([A-Za-z0-9/_+=.@-]+)$/.exec(arn)
+  if (!match) {
+    return 'arn must be a Secrets Manager ARN'
+  }
+  const secretName = match[2] ?? ''
+  if (match[1] !== account) {
+    return `arn must be in AWS account ${account}, the account Yumdrake runs in`
+  }
+  if (!secretName.startsWith(prefix) || secretName.length === prefix.length) {
+    return `the secret's name must start with ${prefix}`
+  }
+  return ''
+}
+
 const now = () => '2026-11-27T12:00:00Z'
 
 function recordAudit(action: string, targetType: string, targetId: string | number, detail: Record<string, unknown> = {}) {
@@ -254,6 +272,7 @@ const view = { action: 'view' } as const
 const manageJobs = (target?: (ctx: Context) => Target): Guard => ({ action: 'manage_jobs', target })
 const manageConnections: Guard = { action: 'manage_connections' }
 const manageAccess: Guard = { action: 'manage_access' }
+const manageSecrets: Guard = { action: 'manage_secrets' }
 /** The label of an inventory environment; '' for one that is not in the inventory. */
 const labelOfEnvironment = (environment: string): string =>
   state.inventory.environments.find((candidate) => candidate.name === environment)?.label ?? ''
@@ -2002,6 +2021,91 @@ export const handlers: HttpHandler[] = [
       return json({ ok: false, code: 'not_configured' })
     }
     return json(channel.includes('missing') ? { ok: false, code: 'channel_not_found' } : { ok: true, code: '' })
+  }),
+
+  // ---- Secret references ----
+
+  route('GET', '/api/v1/admin/secrets', manageSecrets, () =>
+    json({ secrets: [...state.secrets].sort((a, b) => a.name.localeCompare(b.name)), ...state.secretsSettings }),
+  ),
+
+  route('POST', '/api/v1/admin/secrets', manageSecrets, ({ me, body }) => {
+    const request = fields(body)
+    const name = text(request.name)
+    const label = text(request.label).trim()
+    const arn = text(request.arn).trim()
+    if (state.secretsSettings.account === '') {
+      return errorResponse(422, 'invalid', 'secret references cannot be created yet: set YUMDRAKE_SECRETS_ACCOUNT to the AWS account Yumdrake runs in')
+    }
+    if (!/^[a-z][a-z0-9_]{0,62}$/.test(name)) {
+      return invalid('name is invalid')
+    }
+    if (label === '' || label.length > 200) {
+      return invalid('label is required and at most 200 characters')
+    }
+    const arnProblem = secretArnProblem(arn)
+    if (arnProblem !== '') {
+      return invalid(arnProblem)
+    }
+    if (state.secrets.some((secret) => secret.name === name)) {
+      return conflict('a secret with that name already exists')
+    }
+    const created: SecretRef = {
+      id: takeId('secret'),
+      name,
+      label,
+      arn,
+      created_by: me?.id ?? null,
+      created_by_name: me?.name ?? '',
+      created_at: now(),
+      updated_by: me?.id ?? null,
+      updated_by_name: me?.name ?? '',
+      updated_at: now(),
+    }
+    state.secrets.push(created)
+    recordAudit('secret.create', 'secret', created.id, { name, label, arn })
+    return json(created, 201)
+  }),
+
+  route('PATCH', '/api/v1/admin/secrets/:id', manageSecrets, ({ me, params, body }) => {
+    const secret = state.secrets.find((candidate) => String(candidate.id) === params.id)
+    if (!secret) {
+      return notFound('secret')
+    }
+    const request = fields(body)
+    if ('name' in request) {
+      return invalid('the name cannot be changed')
+    }
+    if (!('label' in request) && !('arn' in request)) {
+      return invalid('send a label or an arn to change; the name cannot be changed')
+    }
+    const label = 'label' in request ? text(request.label).trim() : secret.label
+    const arn = 'arn' in request ? text(request.arn).trim() : secret.arn
+    if (label === '' || label.length > 200) {
+      return invalid('label is required and at most 200 characters')
+    }
+    const arnProblem = secretArnProblem(arn)
+    if (arnProblem !== '') {
+      return invalid(arnProblem)
+    }
+    secret.label = label
+    secret.arn = arn
+    secret.updated_by = me?.id ?? null
+    secret.updated_by_name = me?.name ?? ''
+    secret.updated_at = now()
+    recordAudit('secret.update', 'secret', secret.id, { name: secret.name, label, arn })
+    return json(secret)
+  }),
+
+  route('DELETE', '/api/v1/admin/secrets/:id', manageSecrets, ({ params }) => {
+    const index = state.secrets.findIndex((candidate) => String(candidate.id) === params.id)
+    const secret = state.secrets[index]
+    if (!secret) {
+      return notFound('secret')
+    }
+    state.secrets.splice(index, 1)
+    recordAudit('secret.delete', 'secret', secret.id, { name: secret.name, label: secret.label, arn: secret.arn })
+    return noContent()
   }),
 
   // ---- The service page (Plan 9) ----
