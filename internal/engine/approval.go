@@ -219,15 +219,31 @@ func (e *Engine) approvalDue(ctx context.Context, tx pgx.Tx, run store.Run) (due
 // job's order, joined by ", " (a group without a label shows its id). A run
 // whose snapshot or selection cannot be read gives "".
 func VersionsSummary(run store.Run) string {
+	var parts []string
+	for _, g := range GroupVersions(run) {
+		if g.Version == "" {
+			parts = append(parts, fmt.Sprintf("%s (%d)", g.Label, g.Count))
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("%s %s (%d)", g.Label, g.Version, g.Count))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// GroupVersions lists the groups a run deploys, in the job's order: the
+// group's label (its id when it has none), its version and how many services
+// it selects. Groups that select nothing are left out; a run whose snapshot or
+// selection cannot be read gives nil.
+func GroupVersions(run store.Run) []notify.GroupVersion {
 	var job spec.Job
 	if err := json.Unmarshal(run.JobSnapshot, &job); err != nil {
-		return ""
+		return nil
 	}
 	var selection Selection
 	if err := json.Unmarshal(run.Selection, &selection); err != nil {
-		return ""
+		return nil
 	}
-	var parts []string
+	var out []notify.GroupVersion
 	for _, group := range job.Groups {
 		chosen, ok := selection[group.ID]
 		if !ok || len(chosen.Services) == 0 {
@@ -237,13 +253,9 @@ func VersionsSummary(run store.Run) string {
 		if label == "" {
 			label = group.ID
 		}
-		if chosen.Version == "" {
-			parts = append(parts, fmt.Sprintf("%s (%d)", label, len(chosen.Services)))
-			continue
-		}
-		parts = append(parts, fmt.Sprintf("%s %s (%d)", label, chosen.Version, len(chosen.Services)))
+		out = append(out, notify.GroupVersion{Label: label, Version: chosen.Version, Count: len(chosen.Services)})
 	}
-	return strings.Join(parts, ", ")
+	return out
 }
 
 // VersionEntry is one service a run deploys and the version it gets.

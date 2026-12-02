@@ -31,6 +31,8 @@ The value must start with `#`. See the [YAML reference](../yaml-reference.md#job
 
 ## What is sent
 
+Each event is one card in the channel. Its edge is coloured by outcome (amber waiting for approval, blue started, green approved or succeeded, red rejected, failed or partly succeeded, grey cancelled or expired). The card has a title with a link to the run, the facts as labelled fields (who, the environment, each group's version and service count, how long it took), a button to the run, and a line with the run number, the environment and the AWS account. Notification previews on phones and desktops show a one-line summary.
+
 | When | Message |
 | --- | --- |
 | A run waits for approval | Who wants to run what, where, with which versions, and a link to the run. |

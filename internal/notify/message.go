@@ -4,6 +4,7 @@ package notify
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/rcss-labs/yumdrake/internal/store"
 )
@@ -34,6 +35,10 @@ type Event struct {
 	// Updated and Total count services, for finished.
 	Updated, Total int
 	Failures       []Failure // for finished
+	// Groups are what the run deploys, group by group, for the card's fields.
+	Groups []GroupVersion
+	// ApprovalExpires is how long an approver has, for approval_requested.
+	ApprovalExpires time.Duration
 }
 
 // Failure is one failed service with a short reason (never a raw error body).

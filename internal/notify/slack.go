@@ -72,7 +72,16 @@ func (e *SlackError) Error() string {
 // Post sends text to channel with the given bot token.
 // Errors never contain the token or the raw response body.
 func (s *Slack) Post(ctx context.Context, token, channel, text string) error {
-	payload, err := json.Marshal(map[string]string{"channel": channel, "text": text})
+	return s.PostMessage(ctx, token, channel, Message{Text: text})
+}
+
+// PostMessage sends msg (its text and any attachments) to channel. Errors are
+// as for Post.
+func (s *Slack) PostMessage(ctx context.Context, token, channel string, msg Message) error {
+	payload, err := json.Marshal(struct {
+		Channel string `json:"channel"`
+		Message
+	}{channel, msg})
 	if err != nil {
 		return fmt.Errorf("slack: encode message: %w", err)
 	}
