@@ -16,7 +16,8 @@ import (
 
 // enqueueNotification queues the message of kind for a run's transition in the
 // transaction that makes it. The run is read again so the message words the
-// state stored now. A job without notify.slack queues nothing. Message content
+// state stored now. A job whose event has no channel (see notifyChannel) queues
+// nothing. Message content
 // never fails a transition: what cannot be read is left out of the text; only
 // database errors are returned.
 func (e *Engine) enqueueNotification(ctx context.Context, tx pgx.Tx, runID int64, kind, actor string, now time.Time) error {
@@ -25,7 +26,11 @@ func (e *Engine) enqueueNotification(ctx context.Context, tx pgx.Tx, runID int64
 		return err
 	}
 	var job spec.Job
-	if err := json.Unmarshal(run.JobSnapshot, &job); err != nil || job.SlackChannel == "" {
+	if err := json.Unmarshal(run.JobSnapshot, &job); err != nil {
+		return nil
+	}
+	channel := notifyChannel(job, kind)
+	if channel == "" {
 		return nil
 	}
 	event := notify.Event{
@@ -48,7 +53,27 @@ func (e *Engine) enqueueNotification(ctx context.Context, tx pgx.Tx, runID int64
 			return err
 		}
 	}
-	return notify.Enqueue(ctx, tx, job.SlackChannel, event, e.publicURL, now)
+	return notify.Enqueue(ctx, tx, channel, event, e.publicURL, now)
+}
+
+// notifyChannel is the Slack channel a message of kind goes to, or "" when it
+// goes nowhere. Approval messages use approval.slack when the job names one
+// ("none" silences them) and notify.slack otherwise; started and finished
+// always use notify.slack.
+func notifyChannel(job spec.Job, kind string) string {
+	switch kind {
+	case notify.KindApprovalRequested, notify.KindApproved, notify.KindRejected, notify.KindApprovalExpired:
+		if job.Approval != nil {
+			switch job.Approval.Slack {
+			case "":
+			case spec.ApprovalSlackNone:
+				return ""
+			default:
+				return job.Approval.Slack
+			}
+		}
+	}
+	return job.SlackChannel
 }
 
 // describeOutcome fills a finished event's counts and failures from the run's
