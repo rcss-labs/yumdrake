@@ -29,17 +29,15 @@ func TestErrorDetailNamesLocalFileErrors(t *testing.T) {
 	}
 }
 
-func TestErrorDetailOfARealMkdirInAReadOnlyDirectory(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root can write anywhere")
-	}
-	dir := t.TempDir()
-	if err := os.Chmod(dir, 0o555); err != nil {
+func TestErrorDetailOfARealMkdirThatFails(t *testing.T) {
+	// A temporary directory inside a regular file cannot be made: a real system error, no
+	// permission changes needed.
+	file := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
-	_, err := os.MkdirTemp(filepath.Join(dir), "x-")
-	if got := ErrorDetail("making a directory", err); got != "making a directory failed: permission denied" {
+	_, err := os.MkdirTemp(file, "x-")
+	if got := ErrorDetail("making a directory", err); got != "making a directory failed: not a directory" {
 		t.Errorf("ErrorDetail = %q", got)
 	}
 }
