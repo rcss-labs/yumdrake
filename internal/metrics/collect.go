@@ -18,6 +18,10 @@ const window = 60 * time.Second
 //
 //   - QueueDepth, OldestQueuedLegAge (0 when nothing is queued)
 //   - ActiveRunners: runners seen within store.RunnerGoneAfter
+//   - RunnerUtilization: legs queued, claimed or running as a percentage of
+//     the slots (concurrency) of those runners; above 100 when legs wait.
+//     Runner scaling tracks it. With no live runner it is 100 while any leg
+//     waits (so scaling adds one) and 0 otherwise.
 //   - ExpiredLeases, LogPersistenceFailures, AWSThrottles: system events in the
 //     window (AWSThrottles: throttling answers AWS gave this service or a runner)
 //   - RunsFinished, RunsFailed (failed or partially_succeeded), and one
@@ -50,6 +54,16 @@ func Collect(ctx context.Context, db store.DBTX, now time.Time) ([]Sample, error
 		return nil, fmt.Errorf("collect metrics: %w", err)
 	}
 	add("ActiveRunners", float64(len(runners)), "Count")
+
+	slots := 0
+	for _, r := range runners {
+		slots += r.Concurrency
+	}
+	var inFlight int
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM legs WHERE state IN ('claimed', 'running')`).Scan(&inFlight); err != nil {
+		return nil, fmt.Errorf("collect metrics: legs in flight: %w", err)
+	}
+	add("RunnerUtilization", utilization(queued+inFlight, slots), "Percent")
 
 	expired, err := store.CountEvents(ctx, db, "lease_expired", since)
 	if err != nil {
@@ -109,6 +123,18 @@ func Collect(ctx context.Context, db store.DBTX, now time.Time) ([]Sample, error
 	add("NotificationFailures", float64(notificationFailures), "Count")
 	add("NotificationsPending", float64(pending), "Count")
 	return samples, nil
+}
+
+// utilization is demand legs over slots as a percentage. Without slots any
+// demand counts as 100 so that scaling starts a runner.
+func utilization(demand, slots int) float64 {
+	if slots <= 0 {
+		if demand > 0 {
+			return 100
+		}
+		return 0
+	}
+	return 100 * float64(demand) / float64(slots)
 }
 
 // runDurations returns finished_at - started_at in seconds of the runs that

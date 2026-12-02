@@ -91,6 +91,9 @@ type Runner struct {
 	log         *slog.Logger
 	onSettled   func(runID int64)
 	registry    *registry // nil: the runner does not report itself
+	// protect is nil when the runner does not set scale-in protection.
+	protect      *protection
+	protectNudge chan struct{}
 
 	mu        sync.Mutex
 	executors map[string]Executor
@@ -178,6 +181,14 @@ func (r *Runner) Run(ctx context.Context, wake <-chan struct{}) error {
 		}()
 	}
 
+	if r.protect != nil {
+		// Like the beat, protection outlives ctx until the legs have drained.
+		protectCtx, stopProtect := context.WithCancel(context.WithoutCancel(ctx))
+		protectDone := make(chan struct{})
+		go func() { defer close(protectDone); r.protect.loop(protectCtx, r.busyNow, r.protectNudge) }()
+		defer func() { stopProtect(); <-protectDone }()
+	}
+
 	r.log.Info("runner started", "runner_id", r.id, "concurrency", r.concurrency)
 	for {
 		r.claimWhileFree(ctx, legCtx, &legs, slotFreed)
@@ -213,12 +224,14 @@ func (r *Runner) claimWhileFree(ctx, legCtx context.Context, legs *sync.WaitGrou
 			return
 		}
 		legs.Add(1)
+		r.nudgeProtection()
 		go func() {
 			defer legs.Done()
 			r.runLeg(legCtx, *claimed)
 			r.mu.Lock()
 			r.running--
 			r.mu.Unlock()
+			r.nudgeProtection()
 			select {
 			case slotFreed <- struct{}{}:
 			default:
