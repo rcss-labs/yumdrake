@@ -282,3 +282,23 @@ describe('the plan of a run that is still being planned', () => {
     expect(screen.queryByText(/Loading plan/)).not.toBeInTheDocument()
   })
 })
+
+describe('RunPage progress view', () => {
+  const view = () => screen.getByRole('group', { name: 'Progress view' })
+
+  it('opens By step on the first step that needs attention when the address names nothing', async () => {
+    renderRun(runIds.partiallySucceeded)
+    expect(await within(await screen.findByRole('group', { name: 'Progress view' })).findByRole('button', { name: 'By step' })).toHaveAttribute('aria-pressed', 'true')
+    const steps = screen.getByRole('list', { name: 'Steps in run order' })
+    expect(within(steps).getByRole('button', { name: /copy-config/ })).toHaveAttribute('aria-current', 'true')
+  })
+
+  it('opens the full log when the address asks for it, and Full log keeps it there', async () => {
+    renderRun(runIds.partiallySucceeded, undefined, '?view=log')
+    expect(await within(await screen.findByRole('group', { name: 'Progress view' })).findByRole('button', { name: 'Full log' })).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.click(within(view()).getByRole('button', { name: 'By step' }))
+    expect(within(view()).getByRole('button', { name: 'By step' })).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.click(within(view()).getByRole('button', { name: 'Full log' }))
+    expect(within(view()).getByRole('button', { name: 'Full log' })).toHaveAttribute('aria-pressed', 'true')
+  })
+})

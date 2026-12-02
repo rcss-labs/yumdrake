@@ -30,6 +30,10 @@ func (e *Engine) enqueueNotification(ctx context.Context, tx pgx.Tx, runID int64
 	}
 	event := notify.Event{
 		Kind: kind, Run: run, JobTitle: job.Title, Versions: VersionsSummary(run), Actor: actor,
+		Groups: GroupVersions(run),
+	}
+	if kind == notify.KindApprovalRequested && job.Approval != nil {
+		event.ApprovalExpires = job.Approval.Expires
 	}
 	if user, err := store.UserByID(ctx, tx, run.RequestedBy); err == nil {
 		event.Requester = user.Name

@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/rcss-labs/yumdrake/internal/notify"
 	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/store"
 )
@@ -89,5 +90,15 @@ func TestVersionsSummary(t *testing.T) {
 	}
 	if got := VersionsSummary(store.Run{}); got != "" {
 		t.Errorf("VersionsSummary of a run with no snapshot = %q, want empty", got)
+	}
+
+	groups := GroupVersions(run(Selection{
+		"micro":   {Version: "1.4.2", Services: map[string]string{"m1": "", "m2": ""}},
+		"bare":    {Services: map[string]string{"x": ""}},
+		"backend": {Version: "2.31.0", Services: map[string]string{}},
+	}))
+	want := []notify.GroupVersion{{Label: "Microservices", Version: "1.4.2", Count: 2}, {Label: "bare", Count: 1}}
+	if len(groups) != len(want) || groups[0] != want[0] || groups[1] != want[1] {
+		t.Errorf("GroupVersions = %+v, want %+v (job order, labels or ids, empty groups left out)", groups, want)
 	}
 }

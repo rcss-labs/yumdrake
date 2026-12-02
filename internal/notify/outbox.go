@@ -17,9 +17,7 @@ func Enqueue(ctx context.Context, tx store.DBTX, channel string, e Event, public
 	if channel == "" {
 		return nil
 	}
-	payload, err := json.Marshal(struct {
-		Text string `json:"text"`
-	}{Text(e, publicURL)})
+	payload, err := json.Marshal(Compose(e, publicURL))
 	if err != nil {
 		return fmt.Errorf("render notification: %w", err)
 	}

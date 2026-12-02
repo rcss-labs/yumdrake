@@ -6,7 +6,7 @@ import { renderApp } from '../../test/render'
 import { mockState } from '../../test/server'
 import { RunPage } from './RunPage'
 
-export function renderRun(id: number, me?: Me) {
+export function renderRun(id: number, me?: Me, search = '') {
   return renderApp(
     <Routes>
       <Route path="/runs/:id" element={<RunPage />} />
@@ -14,7 +14,7 @@ export function renderRun(id: number, me?: Me) {
       <Route path="/jobs" element={<p>Jobs list</p>} />
       <Route path="/jobs/:id" element={<p>Job page</p>} />
     </Routes>,
-    { route: `/runs/${id}`, me },
+    { route: `/runs/${id}${search}`, me },
   )
 }
 

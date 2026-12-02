@@ -199,12 +199,12 @@ const (
 // non-nil error only when ctx ended (the message is released first) or the
 // database failed.
 func (s *Sender) deliver(ctx context.Context, token string, n store.Notification) (deliveryResult, error) {
-	text, ok := messageText(n.Payload)
+	msg, ok := storedMessage(n.Payload)
 	if !ok {
 		return s.record(ctx, n, store.MarkNotificationRetry(ctx, s.pool, n.ID, "bad_payload", s.now(), true), deliveryResultFailed)
 	}
 
-	postErr := s.slack.Post(ctx, token, n.Channel, text)
+	postErr := s.slack.PostMessage(ctx, token, n.Channel, msg)
 	if postErr == nil {
 		// The post happened, so the sent mark is written even if shutdown began during it.
 		markCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownWriteTimeout)
@@ -326,15 +326,14 @@ func (s *Sender) recordSlackError(ctx context.Context, code string) {
 	}
 }
 
-// messageText reads the text out of a payload of the form {"text": "..."}.
-func messageText(payload []byte) (string, bool) {
-	var doc struct {
-		Text string `json:"text"`
+// storedMessage reads a queued payload: {"text": "..."} from before the cards,
+// or a whole Message. The text is required either way.
+func storedMessage(payload []byte) (Message, bool) {
+	var msg Message
+	if err := json.Unmarshal(payload, &msg); err != nil || strings.TrimSpace(msg.Text) == "" {
+		return Message{}, false
 	}
-	if err := json.Unmarshal(payload, &doc); err != nil || strings.TrimSpace(doc.Text) == "" {
-		return "", false
-	}
-	return doc.Text, true
+	return msg, true
 }
 
 // ErrorCode is the short, safe description of a failed post that is stored or

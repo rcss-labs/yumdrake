@@ -193,3 +193,38 @@ func TestCancelledContextGivesContextCanceled(t *testing.T) {
 		t.Errorf("error leaks the token: %q", err.Error())
 	}
 }
+
+func TestPostMessageSendsTheCard(t *testing.T) {
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		_, _ = io.WriteString(w, `{"ok":true}`)
+	}))
+	defer srv.Close()
+
+	msg := Message{Text: "Succeeded", Attachments: []Attachment{{Color: colorOK, Blocks: []Block{{"type": "divider"}}}}}
+	if err := NewSlack(srv.URL, nil).PostMessage(context.Background(), testToken, "C123", msg); err != nil {
+		t.Fatalf("PostMessage: %v", err)
+	}
+	attachments, _ := got["attachments"].([]any)
+	if got["channel"] != "C123" || got["text"] != "Succeeded" || len(attachments) != 1 {
+		t.Fatalf("body = %v, want the channel, the fallback text and one attachment", got)
+	}
+	if color := attachments[0].(map[string]any)["color"]; color != colorOK {
+		t.Errorf("attachment color = %v", color)
+	}
+}
+
+func TestStoredMessageReadsOldAndNewPayloads(t *testing.T) {
+	old, ok := storedMessage([]byte(`{"text":"Started: x"}`))
+	if !ok || old.Text != "Started: x" || len(old.Attachments) != 0 {
+		t.Errorf("old payload = %+v %v", old, ok)
+	}
+	card, ok := storedMessage([]byte(`{"text":"Succeeded","attachments":[{"color":"#2eb67d","blocks":[{"type":"divider"}]}]}`))
+	if !ok || card.Text != "Succeeded" || len(card.Attachments) != 1 || card.Attachments[0].Color != "#2eb67d" {
+		t.Errorf("card payload = %+v %v", card, ok)
+	}
+	if _, ok := storedMessage([]byte(`{"text":"  "}`)); ok {
+		t.Error("a payload without text must be refused")
+	}
+}
