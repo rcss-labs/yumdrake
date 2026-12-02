@@ -32,6 +32,13 @@ const (
 // environmentPattern is what an environment name looks like in the inventory.
 var environmentPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
+// errUserHasHistory is returned when a user to delete is named by runs, approvals,
+// freezes or audit entries.
+var errUserHasHistory = errors.New("this user has history (runs, approvals, freezes or audit entries) and can only be disabled")
+
+// errDeleteSelf is returned when an administrator tries to delete their own account.
+var errDeleteSelf = errors.New("you cannot delete your own account")
+
 // errLastAdmin is returned when a change would leave no enabled user in an
 // admin group.
 var errLastAdmin = errors.New("at least one enabled user must stay in an admin group")
@@ -121,6 +128,10 @@ func (s *server) writeAccessError(w http.ResponseWriter, r *http.Request, err er
 		writeError(w, http.StatusForbidden, codeForbidden, errAdminRequired.Error())
 	case errors.Is(err, errLastAdmin):
 		writeError(w, http.StatusConflict, codeConflict, errLastAdmin.Error())
+	case errors.Is(err, store.ErrUserHasHistory):
+		writeError(w, http.StatusConflict, codeConflict, errUserHasHistory.Error())
+	case errors.Is(err, errDeleteSelf):
+		writeError(w, http.StatusConflict, codeConflict, errDeleteSelf.Error())
 	case errors.Is(err, store.ErrDuplicate):
 		writeError(w, http.StatusConflict, codeConflict, what+" already exists")
 	case errors.Is(err, store.ErrInvalidReference):
@@ -439,6 +450,62 @@ func (s *server) updateUser(w http.ResponseWriter, r *http.Request) {
 	}
 	view.SessionsRevoked = sessionsDeleted
 	writeJSON(w, http.StatusOK, view)
+}
+
+// deleteUser removes a user who has no history. It needs the same power as
+// disabling one, so a caller without Admin is held to the same group checks.
+func (s *server) deleteUser(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		notFound(w, "user")
+		return
+	}
+	principal, _ := PrincipalFrom(r.Context())
+	if principal.UserID == id {
+		s.writeAccessError(w, r, errDeleteSelf, "user")
+		return
+	}
+	err := s.auditedWrite(r, func(ctx context.Context, tx pgx.Tx) (audit.Event, error) {
+		var event audit.Event
+		err := guardAdmins(ctx, tx, func() error {
+			user, err := store.UserByID(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			if !isAdmin(r) {
+				beforeManual, err := store.ManualGroupIDs(ctx, tx, id)
+				if err != nil {
+					return err
+				}
+				if err := refuseAdminPowerInUserChange(ctx, tx, id, true, beforeManual, nil); err != nil {
+					return err
+				}
+				memberOf, err := store.GroupsOfUser(ctx, tx, id)
+				if err != nil {
+					return err
+				}
+				for _, g := range memberOf {
+					if err := checkGroupWithinPower(ctx, tx, principal, g.ID); err != nil {
+						return err
+					}
+				}
+			}
+			if err := store.DeleteUser(ctx, tx, id); err != nil {
+				return err
+			}
+			event = audit.Event{Action: "user.delete", TargetType: "user", TargetID: idString(id),
+				Detail: map[string]any{"email": user.Email}}
+			return nil
+		})
+		return event, err
+	})
+	if err != nil {
+		s.writeAccessError(w, r, err, "user")
+		return
+	}
+	s.deleteUserSessions(r, id)
+	s.dropConfirmedDeviceSignIns(r, id)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // refuseAdminPowerInUserChange is the check a caller without Admin passes
@@ -945,6 +1012,7 @@ func (s *server) accessRoutes() []routeDef {
 		{"GET /api/v1/admin/users", auth.ManageAccess, s.listUsers},
 		{"POST /api/v1/admin/users", auth.ManageAccess, s.createUser},
 		{"PATCH /api/v1/admin/users/{id}", auth.ManageAccess, s.updateUser},
+		{"DELETE /api/v1/admin/users/{id}", auth.ManageAccess, s.deleteUser},
 		{"POST /api/v1/admin/users/{id}/tokens", auth.ManageAccess, s.createServiceToken},
 		{"POST /api/v1/admin/users/{id}/password-reset", auth.ManageAccess, s.createPasswordReset},
 		{"GET /api/v1/admin/groups", auth.ManageAccess, s.listGroups},

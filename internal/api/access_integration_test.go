@@ -51,7 +51,7 @@ func TestNonAdminCannotManageAccess(t *testing.T) {
 	user := h.newUser("plain")
 	token, _ := h.newToken(user.ID)
 	routes := []struct{ method, path string }{
-		{"GET", "/api/v1/admin/users"}, {"POST", "/api/v1/admin/users"}, {"PATCH", "/api/v1/admin/users/1"},
+		{"GET", "/api/v1/admin/users"}, {"POST", "/api/v1/admin/users"}, {"PATCH", "/api/v1/admin/users/1"}, {"DELETE", "/api/v1/admin/users/1"},
 		{"GET", "/api/v1/admin/groups"}, {"POST", "/api/v1/admin/groups"}, {"PATCH", "/api/v1/admin/groups/1"},
 		{"GET", "/api/v1/admin/idp-mappings"}, {"GET", "/api/v1/admin/idp-mappings/x"},
 		{"PUT", "/api/v1/admin/idp-mappings/x"}, {"DELETE", "/api/v1/admin/idp-mappings/x"},

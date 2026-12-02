@@ -17,6 +17,9 @@ var (
 	ErrNotFound = errors.New("not found")
 	// ErrDuplicate is returned when a uniqueness rule is violated.
 	ErrDuplicate = errors.New("already exists")
+	// ErrUserHasHistory is returned when a user cannot be deleted because runs,
+	// approvals, freezes or audit entries record what they did.
+	ErrUserHasHistory = errors.New("user has history")
 	// ErrInvalidReference is returned when a row refers to one that does not
 	// exist (for example a job source in an unknown folder).
 	ErrInvalidReference = errors.New("referenced row does not exist")

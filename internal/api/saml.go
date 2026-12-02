@@ -726,6 +726,9 @@ func (s *server) provisionUser(ctx context.Context, email, name string, idpGroup
 	if err != nil {
 		return store.User{}, err
 	}
+	if mappings, err = s.createUnmappedIDPGroups(ctx, tx, idpGroups, mappings); err != nil {
+		return store.User{}, err
+	}
 	wanted := map[int64]bool{}
 	for _, group := range idpGroups {
 		if id, ok := mappings[group]; ok {
@@ -768,6 +771,59 @@ func (s *server) provisionUser(ctx context.Context, email, name string, idpGroup
 		return store.User{}, fmt.Errorf("provision saml user: commit: %w", err)
 	}
 	return user, nil
+}
+
+// createUnmappedIDPGroups creates a Yumdrake group, with no grants and not an
+// admin group, for each identity-provider group that has no mapping, and maps
+// it. It returns the mappings to apply.
+//
+// A name that is not a valid group name is skipped. So is a name for which a
+// Yumdrake group already exists (matched ignoring case): mapping onto it would
+// silently hand its permissions to whoever the identity provider puts in a
+// group of that name (an IdP "admins" onto the admin group), so an admin must
+// map it by hand.
+//
+// Concurrency: store.CreateIDPGroup inserts with ON CONFLICT DO NOTHING instead
+// of failing on the unique name, because a unique violation would abort this
+// whole transaction and the sign-in. If another sign-in is creating the same
+// name, the insert waits for its commit and then reports "not created"; the
+// mappings are then read again, so the group the other transaction created and
+// mapped is used, while a group that exists without a mapping stays skipped.
+func (s *server) createUnmappedIDPGroups(ctx context.Context, tx pgx.Tx, idpGroups []string, mappings map[string]int64) (map[string]int64, error) {
+	seen := map[string]bool{}
+	skipped := false
+	for _, name := range idpGroups {
+		if _, mapped := mappings[name]; mapped || seen[name] {
+			continue
+		}
+		seen[name] = true
+		if len(name) > maxGroupNameLength || hasControlText(name, false) {
+			continue
+		}
+		group, created, err := store.CreateIDPGroup(ctx, tx, name)
+		if err != nil {
+			return nil, err
+		}
+		if !created {
+			skipped = true
+			continue
+		}
+		mappings[name] = group.ID
+		if err := audit.Record(ctx, tx, nil, s.Now(), audit.Event{
+			Action: "group.create", TargetType: "group", TargetID: strconv.FormatInt(group.ID, 10),
+			Detail: map[string]any{"name": name, "admin": false, "source": "sso"}}); err != nil {
+			return nil, err
+		}
+		if err := audit.Record(ctx, tx, nil, s.Now(), audit.Event{
+			Action: "idp_mapping.set", TargetType: "idp_mapping", TargetID: name,
+			Detail: map[string]any{"after": map[string]any{"group_id": group.ID}, "source": "sso"}}); err != nil {
+			return nil, err
+		}
+	}
+	if skipped {
+		return store.ListIDPMappings(ctx, tx)
+	}
+	return mappings, nil
 }
 
 // attributeValues returns the non-empty values of the attribute called name

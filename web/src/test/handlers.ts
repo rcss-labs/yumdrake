@@ -1239,6 +1239,19 @@ export const handlers: HttpHandler[] = [
     return json({ link: 'https://yumdrake.example.test/reset-password#mock-reset-token', expires_at: '2026-11-28T12:00:00Z' }, 201)
   }),
 
+  // The mock keeps no run history, so it never refuses for history; tests that need that 409 override this route.
+  route('DELETE', '/api/v1/admin/users/:id', manageAccess, ({ me, params }) => {
+    const index = state.users.findIndex((candidate) => String(candidate.id) === params.id)
+    if (index < 0) {
+      return notFound('user')
+    }
+    if (state.users[index]!.id === me?.id) {
+      return conflict('you cannot delete your own account')
+    }
+    state.users.splice(index, 1)
+    return noContent()
+  }),
+
   route('PATCH', '/api/v1/admin/users/:id', manageAccess, ({ params, body }) => {
     const user = state.users.find((candidate) => String(candidate.id) === params.id)
     if (!user) {
