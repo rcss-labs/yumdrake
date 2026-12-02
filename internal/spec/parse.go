@@ -921,7 +921,7 @@ func (p *parser) approval(n *yaml.Node) *Approval {
 		if node.ShortTag() != "!!null" {
 			channel = p.singleLine(node, "approval.slack")
 		}
-		if channel == ApprovalSlackNone || strings.HasPrefix(channel, "#") {
+		if channel == ApprovalSlackNone || (len(channel) > 1 && strings.HasPrefix(channel, "#") && !strings.ContainsFunc(channel, unicode.IsSpace)) {
 			approval.Slack = channel
 		} else {
 			p.add(node.Line, "approval.slack %q must be a channel starting with # or none", channel)

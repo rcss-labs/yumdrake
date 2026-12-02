@@ -47,7 +47,7 @@ Each event is one card in the channel. Its edge is coloured by outcome (amber wa
 | A run starts running | `notify.slack` | "Started: ... by ...". |
 | A run ends as succeeded, partially succeeded, failed or cancelled, or goes to needs reconciliation | `notify.slack` | The outcome, how many services were updated, up to ten failures with a short reason, and a link. |
 
-Every sign-in with a local account (the break-glass admin, for example) also sends "Break-glass sign-in: <email> signed in with a local account at <time>" to the channel of every job that can run in a `prod` environment.
+Every sign-in with a local account (the break-glass admin, for example) also sends "Break-glass sign-in: <email> signed in with a local account at <time>" to the `notify.slack` channel of every job that can run in a `prod` environment. A job that sets only `approval.slack` gets none.
 
 Messages never contain env file values, log text or raw error bodies.
 

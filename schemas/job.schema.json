@@ -105,7 +105,7 @@
         "slack": {
           "type": "string",
           "description": "Slack channel for approval messages, starting with #, or none to send none. Without it they go to notify.slack.",
-          "pattern": "^(none|#.+)$"
+          "pattern": "^(none|#\\S+)$"
         }
       }
     },

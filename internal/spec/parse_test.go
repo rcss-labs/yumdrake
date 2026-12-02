@@ -302,6 +302,8 @@ func TestParseRejections(t *testing.T) {
 		{"approval slack without hash", "job-approval-slack-bad", parseJobProblems, `approval.slack "approvers" must be a channel starting with # or none`},
 		{"approval slack unquoted hash", "job-approval-slack-empty", parseJobProblems, `approval.slack "" must be a channel starting with # or none`},
 		{"approval slack wrong case none", "job-approval-slack-case", parseJobProblems, `approval.slack "None" must be a channel starting with # or none`},
+		{"approval slack hash only", "job-approval-slack-hash-only", parseJobProblems, `approval.slack "#" must be a channel starting with # or none`},
+		{"approval slack with space", "job-approval-slack-space", parseJobProblems, `approval.slack "# x" must be a channel starting with # or none`},
 		{"upper-case job id", "job-uppercase-id", parseJobProblems, `job id "Deploy-Backend"`},
 	}
 	for _, tt := range tests {

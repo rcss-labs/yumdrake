@@ -46,7 +46,7 @@ Write the channel in quotes. An unquoted `#prod-approvals` is a YAML comment, an
 
 ## What happens
 
-1. A person plans a run in a `prod` environment and starts it. The run goes to `waiting_approval` and holds no locks. If Slack is set up, the approval channel is told (see below).
+1. A person plans a run in a `prod` environment and starts it. The run goes to `waiting_approval` and holds no locks. If Slack is set up, the approval channel is told (see "Tell approvers in Slack" above).
 2. An approver opens **Approvals**, or the run, reads the plan and selects **Approve** or **Reject**, with an optional comment. From a terminal: `yumdrake approvals list`, then `yumdrake approvals approve RUN`.
 3. On approval the run is queued and goes on as any run. On rejection it ends `rejected`.
 4. If nobody decides in time, the run ends `expired`.
