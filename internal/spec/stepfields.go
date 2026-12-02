@@ -35,6 +35,7 @@ var stepFieldUses = map[string][]string{
 	"path":                    {"run-code"},
 	"keep":                    {"run-code"},
 	"env":                     {"run-code"},
+	"secrets":                 {"run-code"},
 	"cpu":                     {"run-code"},
 	"memory":                  {"run-code"},
 	"retries_on_interruption": {"run-code"},
@@ -77,6 +78,7 @@ const (
 	MaxRetries             = 5
 	DefaultExpectStatus    = 200
 	maxEnvEntries          = 64
+	maxSecretEntries       = 32
 	maxEnvValueBytes       = 4096
 	maxListEntries         = 100
 	maxStepsPerJob         = 200
@@ -95,6 +97,7 @@ const (
 
 var (
 	envVarNamePattern   = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,63}$`)
+	secretNamePattern   = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
 	varNamePattern      = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 	digestPattern       = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 	imagePattern        = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,254}$`)

@@ -216,6 +216,9 @@ func (p *parser) runCodeStep(n *yaml.Node, fields map[string]*yaml.Node, step *S
 	if node := fields["env"]; node != nil {
 		step.Env = p.runCodeEnv(node)
 	}
+	if node := fields["secrets"]; node != nil {
+		step.Secrets = p.runCodeSecrets(node, step.Env)
+	}
 	if node := fields["cpu"]; node != nil {
 		step.CPU = p.integer(node, "cpu", 1, 16384)
 	}
@@ -264,6 +267,45 @@ func (p *parser) runCodeEnv(n *yaml.Node) map[string]string {
 		}
 	}
 	return env
+}
+
+// runCodeSecrets reads secrets: an environment variable name for each secret
+// name. The names follow the rules of env names; neither side takes
+// placeholders, and a name may not also be set by env.
+func (p *parser) runCodeSecrets(n *yaml.Node, env map[string]string) map[string]string {
+	fields := p.fields(n, "secrets")
+	if fields == nil {
+		return nil
+	}
+	if len(fields) > maxSecretEntries {
+		p.add(n.Line, "secrets has %d entries, at most %d are allowed", len(fields), maxSecretEntries)
+	}
+	secrets := make(map[string]string, len(fields))
+	for _, key := range p.orderedKeys(n) {
+		name := key.Value
+		switch {
+		case !envVarNamePattern.MatchString(name):
+			p.add(key.Line, "secrets name %q is invalid: use upper-case letters, digits and underscores, starting with a letter or underscore", name)
+		case strings.HasPrefix(name, "YD_"):
+			p.add(key.Line, "secrets name %q is invalid: names starting with YD_ are set by Yumdrake", name)
+		case strings.HasPrefix(name, "AWS_"):
+			p.add(key.Line, "secrets name %q is invalid: names starting with AWS_ are reserved; the code gets no AWS credentials", name)
+		}
+		if _, clash := env[name]; clash {
+			p.add(key.Line, "%q is set by both env and secrets", name)
+		}
+		node := fields[name]
+		if node == nil {
+			continue
+		}
+		value := p.plainString(node, "secret name for "+name)
+		if !secretNamePattern.MatchString(value) {
+			p.add(node.Line, "secret name %q is invalid: use lower-case letters, digits and underscores, starting with a letter (placeholders are not filled in here)", value)
+			continue
+		}
+		secrets[name] = value
+	}
+	return secrets
 }
 
 // plainTemplate is template for a value that may be empty.

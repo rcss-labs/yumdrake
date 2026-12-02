@@ -53,7 +53,7 @@ var (
 	stepFields        = []string{
 		"name", "use", "group", "max_parallel", "timeout", "stable_for", "count", "needs",
 		"do", "from", "from_account", "to", "to_account", "target", "account", "max_objects",
-		"image", "code", "path", "keep", "env", "cpu", "memory", "retries_on_interruption", "cache",
+		"image", "code", "path", "keep", "env", "secrets", "cpu", "memory", "retries_on_interruption", "cache",
 		"delete", "last", "cache_control", "allow_shrink",
 		"distribution", "paths",
 		"url", "expect_status", "expect_text",

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -27,6 +28,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/steps/resolve"
+	"github.com/rcss-labs/yumdrake/internal/store"
 )
 
 // Accounts of the generic-step tests. account (the environment's) is in resolve_test.go.
@@ -593,5 +595,102 @@ func TestInvalidationChecksTheDistributionWithTheAccountInItsARN(t *testing.T) {
 	c, _ = check(m, "site", "distribution exists invalidate")
 	if out.State != "failed" || c.Status != "failed" || !strings.Contains(c.Detail, "NoSuchDistribution") || strings.Contains(c.Detail, "secret detail") {
 		t.Errorf("state %q, check %+v", out.State, c)
+	}
+}
+
+const (
+	secretsAccount = "123456789012"
+	npmTokenARN    = "arn:aws:secretsmanager:eu-west-1:123456789012:secret:yumdrake-jobs/npm_token-AbC123"
+)
+
+func runCodeStepWithSecrets() spec.Step {
+	step := runCodeStep()
+	step.Secrets = map[string]string{"NPM_TOKEN": "npm_token"}
+	return step
+}
+
+// withSecrets makes the plan know the named secrets (name to ARN).
+func withSecrets(h *frontendHarness, known map[string]string) {
+	h.deps.SecretsAccount = secretsAccount
+	h.deps.SecretsPrefix = "yumdrake-jobs/"
+	h.deps.SecretByName = func(_ context.Context, name string) (store.Secret, error) {
+		arn, ok := known[name]
+		if !ok {
+			return store.Secret{}, store.ErrNotFound
+		}
+		return store.Secret{Name: name, ARN: arn}, nil
+	}
+}
+
+func TestARunCodeStepPlanPinsTheSecretARNsAndShowsNoValue(t *testing.T) {
+	h, task := newFrontendHarness(t, []spec.Step{runCodeStepWithSecrets()})
+	withSecrets(h, map[string]string{"npm_token": npmTokenARN})
+	out, m := h.run(t, task)
+	if out.State != "succeeded" {
+		t.Fatalf("State = %q (%s %s)", out.State, out.FailureShort, out.FailureDetail)
+	}
+	plan := serviceOf(t, m, "site").Steps[0]
+	want := []manifest.PlannedSecret{{Env: "NPM_TOKEN", Name: "npm_token", ARN: npmTokenARN}}
+	if !reflect.DeepEqual(plan.Secrets, want) {
+		t.Errorf("plan secrets = %+v, want %+v", plan.Secrets, want)
+	}
+	c, ok := check(m, "site", "secrets defined build")
+	if !ok || c.Status != "passed" || !strings.Contains(c.Detail, "NPM_TOKEN \u2190 secret npm_token") {
+		t.Errorf("check = %+v (%v)", c, ok)
+	}
+	if !strings.Contains(h.env.text(), "NPM_TOKEN \u2190 secret npm_token") {
+		t.Errorf("the log does not show the secret line:\n%s", h.env.text())
+	}
+}
+
+func TestARunCodeStepPlanFailsForAnUnknownSecret(t *testing.T) {
+	h, task := newFrontendHarness(t, []spec.Step{runCodeStepWithSecrets()})
+	withSecrets(h, map[string]string{})
+	out, m := h.run(t, task)
+	c, ok := check(m, "site", "secrets defined build")
+	if out.State != "failed" || !ok || c.Status != "failed" || !strings.Contains(c.Detail, `secret "npm_token" is not defined in Admin, Secrets`) {
+		t.Fatalf("state %q, check %+v (%v)", out.State, c, ok)
+	}
+	if plan := serviceOf(t, m, "site").Steps[0]; !plan.Unreadable {
+		t.Error("the step plan is not marked unreadable")
+	}
+}
+
+func TestARunCodeStepPlanRefusesAnARNOutsideTheAccountOrPrefix(t *testing.T) {
+	for name, arn := range map[string]string{
+		"another account": "arn:aws:secretsmanager:eu-west-1:999999999999:secret:yumdrake-jobs/npm_token-AbC123",
+		"another prefix":  "arn:aws:secretsmanager:eu-west-1:123456789012:secret:other/npm_token-AbC123",
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, task := newFrontendHarness(t, []spec.Step{runCodeStepWithSecrets()})
+			withSecrets(h, map[string]string{"npm_token": arn})
+			out, m := h.run(t, task)
+			c, _ := check(m, "site", "secrets defined build")
+			if out.State != "failed" || c.Status != "failed" || !strings.Contains(c.Detail, "npm_token") {
+				t.Errorf("state %q, check %+v", out.State, c)
+			}
+			if plan := serviceOf(t, m, "site").Steps[0]; len(plan.Secrets) != 0 {
+				t.Errorf("a refused ARN was pinned: %+v", plan.Secrets)
+			}
+		})
+	}
+}
+
+func TestARunCodeStepWithSecretsFailsWhenTheRunnerHasNoSecretsAccount(t *testing.T) {
+	h, task := newFrontendHarness(t, []spec.Step{runCodeStepWithSecrets()})
+	withSecrets(h, map[string]string{"npm_token": npmTokenARN})
+	h.deps.SecretsAccount = ""
+	out, m := h.run(t, task)
+	c, _ := check(m, "site", "secrets defined build")
+	if out.State != "failed" || c.Status != "failed" || !strings.Contains(c.Detail, "YUMDRAKE_SECRETS_ACCOUNT") {
+		t.Errorf("state %q, check %+v", out.State, c)
+	}
+}
+
+func TestARunCodeStepWithoutSecretsAddsNoSecretsCheck(t *testing.T) {
+	h, task := newFrontendHarness(t, []spec.Step{runCodeStep()})
+	_, m := h.run(t, task)
+	if _, ok := check(m, "site", "secrets defined build"); ok {
+		t.Error("a check that does not apply was added")
 	}
 }

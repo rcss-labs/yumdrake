@@ -45,7 +45,7 @@ func KnownFields(kind string) []string {
 		under("approval.when.", approvalWhen)
 		under("notify.", notifyFields)
 		under("steps[].", stepFields)
-		paths = append(paths, "steps[].env.*")
+		paths = append(paths, "steps[].env.*", "steps[].secrets.*")
 		under("steps[].cache_control[].", cacheControlFields)
 		under("steps[].needs[].", needFields)
 	default:

@@ -110,6 +110,7 @@ func registerGenericSteps(cfg config.Runner, id identity, pool *pgxpool.Pool, co
 		Config:  cfg.RunCode,
 		ECS:     runcode.NewECS(id.awsConfig),
 		Logs:    runcode.NewLogs(id.awsConfig),
+		Secrets: runcode.NewSecrets(id.awsConfig),
 		Presign: runcode.NewPresigner(id.awsConfig, cfg.AWS, cfg.RunCode.PresignEndpoint),
 		Store:   runcode.NewStore(id.awsConfig, cfg.AWS),
 		Workspace: runcode.WorkspaceDeps{
@@ -190,6 +191,11 @@ func resolveDeps(cfg config.Runner, pool *pgxpool.Pool, id identity, copies arti
 		AWS:             id.credentials.For,
 		WorkspaceBucket: cfg.Workspace.Bucket,
 		RunCodeMissing:  missing,
+		SecretByName: func(ctx context.Context, name string) (store.Secret, error) {
+			return store.SecretByName(ctx, pool, name)
+		},
+		SecretsAccount: cfg.JobSecretsAccount,
+		SecretsPrefix:  cfg.JobSecretsPrefix,
 		GitHub: func(ctx context.Context, owner string) (resolve.Source, error) {
 			client, err := githubClient(ctx, owner)
 			if err != nil {

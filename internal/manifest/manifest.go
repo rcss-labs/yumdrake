@@ -54,6 +54,14 @@ type Service struct {
 	Steps []StepPlan `json:"steps,omitempty"`
 }
 
+// PlannedSecret is one secret a run-code step uses: the environment variable
+// it is given as, the name job files use and the ARN the plan pinned.
+type PlannedSecret struct {
+	Env  string `json:"env"`
+	Name string `json:"name"`
+	ARN  string `json:"arn"`
+}
+
 // StepPlan is one step of a service's group as the plan resolved it. Only the
 // fields the step's action takes are set. Accounts and regions are the
 // effective ones: a field the job left out is filled with the environment's
@@ -76,9 +84,12 @@ type StepPlan struct {
 	Path       string            `json:"path,omitempty"`
 	Keep       []string          `json:"keep,omitempty"`
 	Env        map[string]string `json:"env,omitempty"`
-	CPU        int               `json:"cpu,omitempty"`
-	Memory     int               `json:"memory,omitempty"`
-	Cache      bool              `json:"cache,omitempty"`
+	// Secrets are the secrets the code gets as environment variables, pinned
+	// to the ARN the plan found. An ARN is a reference, never a value.
+	Secrets []PlannedSecret `json:"secrets,omitempty"`
+	CPU     int             `json:"cpu,omitempty"`
+	Memory  int             `json:"memory,omitempty"`
+	Cache   bool            `json:"cache,omitempty"`
 
 	Delete       *bool         `json:"delete,omitempty"`
 	Last         []string      `json:"last,omitempty"`

@@ -104,6 +104,11 @@ type Deps struct {
 	// RunCodeMissing names the runner settings a run-code step needs that are
 	// not set (config.RunCode.Missing); a job with such a step fails its plan.
 	RunCodeMissing []string
+	// SecretByName reads one secret reference (store.SecretByName); nil means
+	// no secret is known. SecretsAccount (YUMDRAKE_SECRETS_ACCOUNT) and
+	// SecretsPrefix (YUMDRAKE_SECRETS_PREFIX) are what a pinned ARN must match.
+	SecretByName                  func(ctx context.Context, name string) (store.Secret, error)
+	SecretsAccount, SecretsPrefix string
 	// BucketRegion learns the region of a bucket; nil means awsx.BucketRegion.
 	BucketRegion func(ctx context.Context, bucket string) string
 	// RetryBase is the first wait before revalidate repeats a transient AWS

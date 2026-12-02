@@ -455,6 +455,17 @@ variable "run_code_task_role_arn" {
   }
 }
 
+variable "job_secrets_prefix" {
+  description = "Prefix of the AWS Secrets Manager names that job steps may use as secrets (Admin, Secrets). It ends with /. The runner may read, and the run-code execution role (see the run_code_secrets_policy_json output) should be allowed to read, secrets under this prefix in this account and region only."
+  type        = string
+  default     = "yumdrake-jobs/"
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_+=.@-]+(/[A-Za-z0-9_+=.@-]+)*/$", var.job_secrets_prefix))
+    error_message = "Give a name prefix that ends with /, such as yumdrake-jobs/."
+  }
+}
+
 variable "run_code_log_group_name" {
   description = "Name of the CloudWatch Logs group the run-code tasks write to. It must exist (the runner does not create it). Required when run_code_cluster_arn is set."
   type        = string

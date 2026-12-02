@@ -247,6 +247,18 @@ data "aws_iam_policy_document" "runner_task" {
     }
   }
 
+  # Read a job secret's value only to mask it in the run log (ECS reads it for the
+  # task with the execution role). Secrets under the prefix, in this account and
+  # region. Add kms:Decrypt on the key if a customer-managed key encrypts them.
+  dynamic "statement" {
+    for_each = local.run_code_enabled ? [1] : []
+    content {
+      sid       = "ReadJobSecretsToMaskThem"
+      actions   = ["secretsmanager:GetSecretValue"]
+      resources = [local.job_secrets_arn_pattern] # *: the random suffix Secrets Manager adds to a secret's ARN
+    }
+  }
+
   dynamic "statement" {
     for_each = local.run_code_enabled ? [1] : []
     content {

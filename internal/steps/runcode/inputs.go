@@ -221,6 +221,9 @@ func (l *leg) prepare(spot int, inputs []input, vars []Var) (prepared, *queue.Ou
 	var p prepared
 	remember := func(link string) string { p.links = append(p.links, link); return link }
 	in := BootstrapInput{Dir: l.plan.Path, Vars: vars, Code: l.step.Code}
+	for _, secret := range l.plan.Secrets {
+		in.SecretNames = append(in.SecretNames, secret.Env)
+	}
 	for _, input := range inputs {
 		link, err := l.x.d.Presign.GetAt(l.ctx, l.ws.Bucket(), keyOf(l.ws, input.Entry), input.At, lifetime)
 		if err != nil {

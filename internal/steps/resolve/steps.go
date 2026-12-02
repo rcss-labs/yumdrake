@@ -19,12 +19,14 @@ import (
 
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/spec"
+	"github.com/rcss-labs/yumdrake/internal/store"
 )
 
 // Check names of the generic actions; each is followed by " <step name>".
 const (
 	checkWorkspace            = "workspace configured"
 	checkRunCode              = "run-code is configured"
+	checkSecrets              = "secrets defined"
 	checkPlaceholders         = "placeholders"
 	checkSourceReadable       = "source readable"
 	checkDestinationReachable = "destination reachable"
@@ -82,6 +84,9 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 			continue
 		}
 		plan := s.stepPlanOf(expanded)
+		if step.Use == "run-code" && len(step.Secrets) > 0 {
+			s.planSecrets(ctx, expanded, &plan)
+		}
 		switch {
 		case step.Use == "s3-action" && step.Do == "get":
 			s.planGet(ctx, expanded, &plan)
@@ -96,6 +101,58 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 		}
 		s.svc.Steps = append(s.svc.Steps, plan)
 	}
+}
+
+// planSecrets looks up each secret a run-code step names and pins its ARN in
+// the step's plan. It reads references only: the value is never fetched here,
+// and the log line names the variable and the secret, nothing else.
+func (s *serviceRun) planSecrets(ctx context.Context, step spec.Step, plan *manifest.StepPlan) {
+	name := checkSecrets + " " + step.Name
+	d := s.r.x.d
+	if d.SecretsAccount == "" {
+		plan.Unreadable = true
+		s.add(&s.core, name, "failed", "the step uses secrets, but YUMDRAKE_SECRETS_ACCOUNT is not set on the runner")
+		return
+	}
+	var lines, problems []string
+	var pinned []manifest.PlannedSecret
+	for _, env := range sortedKeys(step.Secrets) {
+		secretName := step.Secrets[env]
+		if d.SecretByName == nil {
+			problems = append(problems, fmt.Sprintf("secret %q cannot be looked up on this runner", secretName))
+			continue
+		}
+		secret, err := d.SecretByName(ctx, secretName)
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			problems = append(problems, fmt.Sprintf("secret %q is not defined in Admin, Secrets", secretName))
+		case err != nil:
+			problems = append(problems, fmt.Sprintf("secret %q could not be read", secretName))
+		default:
+			if problem := store.SecretARNProblem(secret.ARN, d.SecretsAccount, d.SecretsPrefix); problem != "" {
+				problems = append(problems, fmt.Sprintf("secret %q is not usable here: %s", secretName, problem))
+				continue
+			}
+			pinned = append(pinned, manifest.PlannedSecret{Env: env, Name: secretName, ARN: secret.ARN})
+			lines = append(lines, env+" ← secret "+secretName)
+		}
+	}
+	if len(problems) > 0 {
+		plan.Unreadable = true
+		s.add(&s.core, name, "failed", strings.Join(problems, "; "))
+		return
+	}
+	plan.Secrets = pinned
+	s.add(&s.core, name, "passed", strings.Join(lines, "; "))
+}
+
+func sortedKeys(m map[string]string) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 // stepPlanOf records the resolved fields of a filled-in step, with the

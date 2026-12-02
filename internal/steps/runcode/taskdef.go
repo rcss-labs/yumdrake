@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -28,6 +29,14 @@ type taskShape struct {
 	LogGroup     string `json:"log_group"`
 	Region       string `json:"region"`
 	Arch         string `json:"arch"`
+	// Secrets are the secrets ECS gives the container, by variable name and
+	// ARN, sorted by name. Never a value.
+	Secrets []secretRef `json:"secrets,omitempty"`
+}
+
+type secretRef struct {
+	Name      string `json:"name"`
+	ValueFrom string `json:"value_from"`
 }
 
 func (l *leg) shape() taskShape {
@@ -36,7 +45,42 @@ func (l *leg) shape() taskShape {
 		Image: l.plan.Image, CPU: l.plan.CPU, Memory: l.plan.Memory,
 		ExecutionARN: cfg.ExecutionRoleARN, TaskARN: cfg.TaskRoleARN, LogGroup: cfg.LogGroup,
 		Region: l.x.d.Region, Arch: cfg.CPUArchitecture,
+		Secrets: l.secretRefs(),
 	}
+}
+
+func (l *leg) secretRefs() []secretRef {
+	var refs []secretRef
+	for _, secret := range l.plan.Secrets {
+		refs = append(refs, secretRef{Name: secret.Env, ValueFrom: secret.ARN})
+	}
+	sort.Slice(refs, func(i, j int) bool { return refs[i].Name < refs[j].Name })
+	return refs
+}
+
+// containerSecrets is the Secrets field of the container definition.
+func containerSecrets(refs []secretRef) []ecstypes.Secret {
+	var out []ecstypes.Secret
+	for _, ref := range refs {
+		out = append(out, ecstypes.Secret{Name: aws.String(ref.Name), ValueFrom: aws.String(ref.ValueFrom)})
+	}
+	return out
+}
+
+func secretsMatch(have []ecstypes.Secret, want []secretRef) bool {
+	if len(have) != len(want) {
+		return false
+	}
+	got := map[string]string{}
+	for _, s := range have {
+		got[aws.ToString(s.Name)] = aws.ToString(s.ValueFrom)
+	}
+	for _, ref := range want {
+		if got[ref.Name] != ref.ValueFrom {
+			return false
+		}
+	}
+	return true
 }
 
 // taskFamily names the task definition of a shape: the same image, size, roles
@@ -69,7 +113,7 @@ func matches(def *ecstypes.TaskDefinition, s taskShape) bool {
 		aws.ToString(def.ExecutionRoleArn) == s.ExecutionARN && aws.ToString(def.TaskRoleArn) == s.TaskARN &&
 		options["awslogs-group"] == s.LogGroup && options["awslogs-stream-prefix"] == logStreamPref &&
 		string(arch) == s.Arch && len(c.EntryPoint) == 2 && c.EntryPoint[0] == entryPoint[0] && c.EntryPoint[1] == entryPoint[1] &&
-		len(c.Environment) == 0 && len(c.Secrets) == 0
+		len(c.Environment) == 0 && secretsMatch(c.Secrets, s.Secrets)
 }
 
 // taskDefinition returns the ARN of an ACTIVE definition with the shape's
@@ -116,6 +160,7 @@ func (l *leg) taskDefinition(spot int) (string, *queue.Outcome) {
 			ContainerDefinitions: []ecstypes.ContainerDefinition{{
 				Name: aws.String(containerName), Image: aws.String(s.Image), Essential: aws.Bool(true),
 				EntryPoint: entryPoint,
+				Secrets:    containerSecrets(s.Secrets),
 				LogConfiguration: &ecstypes.LogConfiguration{
 					LogDriver: ecstypes.LogDriverAwslogs,
 					Options: map[string]string{

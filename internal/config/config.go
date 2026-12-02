@@ -191,6 +191,13 @@ type Runner struct {
 	// (YUMDRAKE_RUN_CODE_*), with the runner's own identity.
 	RunCode RunCode
 
+	// JobSecretsAccount (YUMDRAKE_SECRETS_ACCOUNT) and JobSecretsPrefix
+	// (YUMDRAKE_SECRETS_PREFIX, default yumdrake-jobs/) are what the orchestrator
+	// has: the plan checks that every secret ARN it pins is in that account and
+	// under that prefix. With no account, a step that uses secrets fails its plan.
+	JobSecretsAccount string
+	JobSecretsPrefix  string
+
 	// VerifyURLDeny (YUMDRAKE_VERIFY_URL_DENY) and VerifyURLAllow
 	// (YUMDRAKE_VERIFY_URL_ALLOW) are the operator's limits on the URLs a verify
 	// step may call: comma-separated CIDRs, addresses, host names and *.suffix
@@ -521,6 +528,7 @@ func LoadRunner(getenv func(string) string) (Runner, error) {
 	cfg.RolloutPoll = l.duration("YUMDRAKE_ROLLOUT_POLL", "5s")
 	cfg.RolloutTimeout = l.duration("YUMDRAKE_ROLLOUT_TIMEOUT", "15m")
 	cfg.RunCode = l.runCode()
+	cfg.JobSecretsAccount, cfg.JobSecretsPrefix = l.jobSecrets()
 	cfg.VerifyURLDeny = l.hostRules("YUMDRAKE_VERIFY_URL_DENY")
 	cfg.VerifyURLAllow = l.hostRules("YUMDRAKE_VERIFY_URL_ALLOW")
 	cfg.TempDir = l.getenv("YUMDRAKE_TEMP_DIR")

@@ -45,6 +45,10 @@ locals {
       { name = "AWS_REGION", value = var.region },
       { name = "YUMDRAKE_ENV", value = "prod" }, # read from plan 4 onward
       { name = "YUMDRAKE_LOG_LEVEL", value = var.log_level },
+      # Where job secrets may live: the orchestrator checks an entry when it is saved,
+      # the runner again when it plans a step that uses it.
+      { name = "YUMDRAKE_SECRETS_ACCOUNT", value = local.account_id },
+      { name = "YUMDRAKE_SECRETS_PREFIX", value = var.job_secrets_prefix },
       { name = "YUMDRAKE_VALKEY_ADDR", value = local.valkey_addr },
       { name = "YUMDRAKE_VALKEY_TLS", value = "true" },                  # read by the orchestrator once it supports TLS; the cache has encryption in transit
       { name = "YUMDRAKE_SECRETS_MODE", value = "kms" },                 # read from plan 5 onward

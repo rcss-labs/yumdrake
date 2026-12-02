@@ -162,8 +162,9 @@ type Step struct {
 	Path                  string            `json:"path,omitempty"`
 	Keep                  []string          `json:"keep,omitempty"`
 	Env                   map[string]string `json:"env,omitempty"`
-	CPU                   int               `json:"cpu,omitempty"`    // 0 means not set
-	Memory                int               `json:"memory,omitempty"` // 0 means not set
+	Secrets               map[string]string `json:"secrets,omitempty"` // env var name -> secret name
+	CPU                   int               `json:"cpu,omitempty"`     // 0 means not set
+	Memory                int               `json:"memory,omitempty"`  // 0 means not set
 	RetriesOnInterruption *int              `json:"retries_on_interruption,omitempty"`
 	Cache                 *bool             `json:"cache,omitempty"`
 
