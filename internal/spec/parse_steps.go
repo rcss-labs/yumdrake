@@ -1,10 +1,12 @@
 package spec
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -73,8 +75,74 @@ func (p *parser) step(n *yaml.Node) Step {
 		p.cfInvalidationStep(n, fields, &step)
 	case "verify":
 		p.verifyStep(fields, &step)
+	case "slack-message":
+		p.slackMessageStep(n, fields, &step)
+	}
+	if node := fields["retry"]; node != nil {
+		step.Retry = p.retry(node, &step)
 	}
 	return step
+}
+
+// retryAllowed is "" when the step's action is safe to repeat, else the reason
+// retry is refused. A new action opts in by being added here.
+func retryAllowed(step Step) string {
+	switch step.Use {
+	case "verify", "git-checkout", "run-code", "cf-invalidation":
+		return ""
+	case "s3-action":
+		if step.Do == "get" {
+			return ""
+		}
+		return "retry is only allowed on s3-action steps with do: get"
+	case "":
+		return ""
+	}
+	return fmt.Sprintf("retry is not allowed on %s steps: repeating them is not known to be safe", step.Use)
+}
+
+// retry reads retry: attempts (2 to 5, required) and wait (0s to 10m, 10s when left out).
+func (p *parser) retry(n *yaml.Node, step *Step) *Retry {
+	if reason := retryAllowed(*step); reason != "" {
+		p.add(n.Line, "%s", reason)
+	}
+	fields := p.fields(n, "retry", retryFields...)
+	if fields == nil {
+		return nil
+	}
+	retry := &Retry{Wait: DefaultRetryWait}
+	retry.Attempts = p.integer(p.require(fields, n, "attempts"), "retry attempts", MinRetryAttempts, MaxRetryAttempts)
+	if node := fields["wait"]; node != nil {
+		text := p.text(node, "retry wait")
+		wait, err := time.ParseDuration(text)
+		switch {
+		case text == "":
+		case err != nil:
+			p.add(node.Line, "retry wait %q is not a duration such as 30s or 2m", text)
+		case wait < 0 || wait > MaxRetryWait:
+			p.add(node.Line, "retry wait %q must be between 0s and 10m", text)
+		default:
+			retry.Wait = wait
+		}
+	}
+	return retry
+}
+
+// slackMessageStep reads channel (a Slack channel starting with #) and text
+// (one to 2000 characters; placeholders are filled in for each service).
+func (p *parser) slackMessageStep(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {
+	if node := p.require(fields, n, "channel"); node != nil {
+		step.Channel = p.singleLine(node, "channel")
+		if step.Channel != "" && !strings.HasPrefix(step.Channel, "#") {
+			p.add(node.Line, "channel %q must start with #", step.Channel)
+		}
+	}
+	if node := p.require(fields, n, "text"); node != nil {
+		step.Text = p.template(node, "text")
+		if count := utf8.RuneCountInString(step.Text); count > MaxSlackMessageText {
+			p.add(node.Line, "text is %d characters, at most %d are allowed", count, MaxSlackMessageText)
+		}
+	}
 }
 
 // template reads a field that takes placeholders and checks their syntax.

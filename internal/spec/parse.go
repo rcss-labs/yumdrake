@@ -61,7 +61,9 @@ var (
 		"distribution", "paths",
 		"url", "expect_status", "expect_text",
 		"min", "max", "desired",
+		"channel", "text", "retry",
 	}
+	retryFields        = []string{"attempts", "wait"}
 	cacheControlFields = []string{"match", "value"}
 	needFields         = []string{"step", "scope"}
 )

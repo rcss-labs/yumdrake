@@ -56,6 +56,8 @@ var stepFieldUses = map[string][]string{
 	"url":                     {"verify"},
 	"expect_status":           {"verify"},
 	"expect_text":             {"verify"},
+	"channel":                 {"slack-message"},
+	"text":                    {"slack-message"},
 }
 
 // s3ActionFieldDo maps an s3-action field to the do values that take it.
@@ -304,6 +306,8 @@ func (s *Step) templateFields() []templateField {
 		}
 	case "verify":
 		add("url", &s.URL)
+	case "slack-message":
+		add("text", &s.Text)
 	}
 	return fields
 }

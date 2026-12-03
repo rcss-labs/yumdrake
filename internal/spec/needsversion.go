@@ -4,7 +4,17 @@ package spec
 var Actions = []string{
 	"copy-config", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume",
 	"s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "ec2-action", "asg-action",
+	"slack-message",
 }
+
+// OrchestratorActions are the actions the orchestrator carries out itself while
+// advancing a run, because they need what only it holds (the Slack token). No
+// runner has an executor for them and their legs are never queued.
+var OrchestratorActions = []string{"slack-message"}
+
+// RunsOnOrchestrator says whether the orchestrator, not a runner, carries out
+// the action.
+func RunsOnOrchestrator(use string) bool { return contains(OrchestratorActions, use) }
 
 // InternalActions are step actions a restore run generates. A job file cannot
 // use them (the parser only takes Actions), but each is classified for the
