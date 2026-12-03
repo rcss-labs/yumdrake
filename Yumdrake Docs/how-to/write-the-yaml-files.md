@@ -257,7 +257,7 @@ environments:
 | --- | --- |
 | `ec2:`, `asg:` or `events:` | Which machines or rules this environment has: EC2 instances, Auto Scaling groups, or EventBridge rules. A service may have any of them together, and may also have ECS fields. |
 | `region:` | The AWS region the machines are in. Required. The account is the environment's own. |
-| `bus:` | Only in `events:`. The name of the event bus the rules are on. Left out: the default event bus. Letters, digits, `.`, `-` and `_`, at most 256 characters; an ARN is not accepted. |
+| `bus:` | Only in `events:`. The name of the event bus the rules are on. Left out: the default event bus. Letters, digits, `/`, `.`, `-` and `_` (so a partner bus such as `aws.partner/example.com/1234/my-bus` works), at most 256 characters; an ARN is not accepted. |
 | `tags:` | 1 to 10 tags. A machine or rule is selected only when it has all of them. Keys and values are not empty, a key is at most 128 characters, a value at most 256, and a key does not start with `aws:`. |
 
 An `events` block looks like this:
@@ -952,6 +952,10 @@ steps:
 | `enable` | For each matching rule that has the tag `yumdrake:resume`: enables it, then removes the tag. A disabled rule without the tag is left as it is and the log says `<rule> is disabled but was not disabled by Yumdrake; left as it is`. |
 
 So `enable` only touches what `disable` touched: a rule somebody switched off on purpose stays off. The tag is written before the change on `disable`, and removed after the change on `enable`, so an interruption never loses the record: run the step again (or Check again) and it finishes the work. A step with nothing to do succeeds. The step is done as soon as every call is answered; there is nothing to wait for.
+
+**What the record means.** The tag `yumdrake:resume` says "Yumdrake disabled this rule". A rule that somebody switches back on by hand after Yumdrake disabled it keeps the tag until an `enable` job removes it (that job finds the rule already on and only removes the tag). If a person later disables that rule on purpose, the next `enable` job switches it on, so run `enable` after such a pause, or remove the tag by hand. If a `disable` is refused after the tag was written, Yumdrake takes the tag back; when that fails too, the failure names the rule and the tag to remove by hand.
+
+**Rules in other states.** Only rules that are `ENABLED` or `DISABLED` are acted on. A rule in another state, such as `ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS`, would come back as plain `ENABLED` after an enable and silently stop matching the events it matches now, so it is treated like a rule an AWS service manages: left out, listed in the plan and the log as left alone with the reason `its state cannot be put back by enabling it`, and never called, even when it carries the tag.
 
 Only the services of the group that have an `events` block in the environment of the run get a leg. A group where no service has one is a mistake in the job, and the parser says so.
 

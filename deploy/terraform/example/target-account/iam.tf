@@ -308,12 +308,27 @@ data "aws_iam_policy_document" "deployment" {
   dynamic "statement" {
     for_each = var.enable_events_rules ? [1] : []
     content {
-      sid = "ReadSwitchOffAndOnAndTagEventBridgeRulesOfThisAccount"
+      sid = "ReadAndSwitchOffAndOnEventBridgeRulesOfThisAccount"
       actions = [
         "events:ListTagsForResource", "events:DescribeRule", "events:DisableRule", "events:EnableRule",
-        "events:TagResource", "events:UntagResource",
       ]
       resources = local.events_rule_arns
+    }
+  }
+
+  # The record Yumdrake keeps on a rule is one tag, so tagging and untagging
+  # are limited to that key.
+  dynamic "statement" {
+    for_each = var.enable_events_rules ? [1] : []
+    content {
+      sid       = "TagAndUntagOnlyTheYumdrakeResumeRecordOfEventBridgeRulesOfThisAccount"
+      actions   = ["events:TagResource", "events:UntagResource"]
+      resources = local.events_rule_arns
+      condition {
+        test     = "ForAllValues:StringEquals"
+        variable = "aws:TagKeys"
+        values   = ["yumdrake:resume"]
+      }
     }
   }
 

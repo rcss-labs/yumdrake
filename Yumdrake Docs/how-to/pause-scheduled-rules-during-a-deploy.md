@@ -18,7 +18,9 @@ environments:
       # bus: custom-bus        default: the default event bus
 ```
 
-A rule matches when it is on the bus and has all the tags. Rules that an AWS service manages are never changed.
+A rule matches when it is on the bus and has all the tags. Rules that an AWS service manages, and rules in a state other than `ENABLED` or `DISABLED`, are never changed; the plan lists them as left alone.
+
+The tag `yumdrake:resume` is the record that Yumdrake disabled a rule. A rule somebody switches back on by hand keeps the tag until an `enable` job removes it.
 
 ## 3. Add the steps to the job
 
