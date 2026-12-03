@@ -49,3 +49,25 @@ func EnqueueBreakGlassSignIn(ctx context.Context, db store.DBTX, channels []stri
 	}
 	return nil
 }
+
+// KindScheduleRefused is the kind of the message that tells people a schedule
+// was due but its run could not be started. It is not about a run.
+const KindScheduleRefused = "schedule_refused"
+
+// EnqueueScheduleRefused adds a message to the channel saying the schedule could
+// not start its run and why. An empty channel (a job without notify.slack) does
+// nothing. The name and the reason are escaped for Slack like every other value.
+func EnqueueScheduleRefused(ctx context.Context, db store.DBTX, channel, scheduleName, reason string, at time.Time) error {
+	if channel == "" {
+		return nil
+	}
+	payload, err := json.Marshal(struct {
+		Text string `json:"text"`
+	}{fmt.Sprintf("Scheduled run %s could not start: %s", slackEscape(scheduleName), slackEscape(reason))})
+	if err != nil {
+		return fmt.Errorf("render notification: %w", err)
+	}
+	return store.EnqueueNotification(ctx, db, store.Notification{
+		Kind: KindScheduleRefused, Channel: channel, Payload: payload, NextAttemptAt: at, CreatedAt: at,
+	})
+}

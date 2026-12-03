@@ -166,7 +166,7 @@ func (e *Engine) CreateRestore(ctx context.Context, p auth.Principal, sourceRunI
 	}
 
 	// A restore touches no ECR repository, so only the accounts it writes to must be connected.
-	if err := e.checkAccountsConnected(ctx, current, nil, spec.Inventory{}, connect); err != nil {
+	if err := e.checkAccountsConnected(ctx, e.db, current, nil, spec.Inventory{}, connect); err != nil {
 		return store.Run{}, err
 	}
 

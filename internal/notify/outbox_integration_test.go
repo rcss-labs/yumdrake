@@ -119,3 +119,44 @@ func TestEnqueueStoresRenderedTextForTheChannelOncePerKind(t *testing.T) {
 		t.Errorf("channel %q state %q, want #deploys pending", channel, state)
 	}
 }
+
+func TestEnqueueScheduleRefusedStoresTheSpecsTextWithoutARun(t *testing.T) {
+	ctx := context.Background()
+	pool, _ := runInDatabase(t)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+
+	if err := EnqueueScheduleRefused(ctx, pool, "#deploys", "Nightly <b>&", "the owner is disabled", now); err != nil {
+		t.Fatalf("EnqueueScheduleRefused: %v", err)
+	}
+	var channel, kind, state string
+	var runID *int64
+	var payload []byte
+	if err := pool.QueryRow(ctx, `SELECT channel, kind, state, run_id, payload FROM notifications WHERE kind = $1`, KindScheduleRefused).
+		Scan(&channel, &kind, &state, &runID, &payload); err != nil {
+		t.Fatalf("read notification: %v", err)
+	}
+	var body struct{ Text string }
+	if err := json.Unmarshal(payload, &body); err != nil {
+		t.Fatalf("payload %q is not JSON: %v", payload, err)
+	}
+	if want := "Scheduled run Nightly &lt;b&gt;&amp; could not start: the owner is disabled"; body.Text != want {
+		t.Errorf("text = %q, want %q", body.Text, want)
+	}
+	if channel != "#deploys" || state != "pending" || runID != nil {
+		t.Errorf("channel %q state %q run %v, want #deploys pending and no run", channel, state, runID)
+	}
+	// Two refusals of the same schedule are two messages: there is no run to dedupe on.
+	if err := EnqueueScheduleRefused(ctx, pool, "#deploys", "Nightly", "again", now); err != nil {
+		t.Fatalf("second EnqueueScheduleRefused: %v", err)
+	}
+	if err := EnqueueScheduleRefused(ctx, pool, "#deploys", "Nightly", "again", now); err != nil {
+		t.Fatalf("third EnqueueScheduleRefused: %v", err)
+	}
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM notifications WHERE kind = $1`, KindScheduleRefused).Scan(&n); err != nil || n != 3 {
+		t.Errorf("%d schedule_refused messages, want 3 (%v)", n, err)
+	}
+	if err := EnqueueScheduleRefused(ctx, pool, "", "Nightly", "x", now); err != nil {
+		t.Fatalf("empty channel: %v", err)
+	}
+}
