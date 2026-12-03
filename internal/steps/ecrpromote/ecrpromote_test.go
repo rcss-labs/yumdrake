@@ -2,14 +2,18 @@ package ecrpromote_test
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/ecr"
 	"github.com/aws/smithy-go"
 
 	"github.com/rcss-labs/yumdrake/internal/ecrimage"
@@ -49,8 +53,10 @@ type fixture struct {
 	// startedAt is the leg's recorded first start; nil means a first attempt.
 	startedAt *time.Time
 	attempt   int
-	mu        sync.Mutex
-	sessions  []string
+	// legVersion is the version the leg carries; the default is version.
+	legVersion *string
+	mu         sync.Mutex
+	sessions   []string
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -74,6 +80,7 @@ func newFixture(t *testing.T) *fixture {
 		},
 		ECR:       func(cfg aws.Config) ecrimage.API { return world.Client(cfg.AppID, cfg.Region) },
 		RetryBase: time.Millisecond,
+		HTTP:      world.HTTPClient(),
 	}
 	return f
 }
@@ -103,11 +110,18 @@ func (f *fixture) run() queue.Outcome {
 	}
 	f.env.Attempt = f.attempt
 	task := queue.Claimed{
-		Leg:  store.Leg{ID: 31, RunID: 9, Kind: "step", Service: "api", Version: version, Attempt: f.attempt, StartedAt: f.startedAt},
+		Leg:  store.Leg{ID: 31, RunID: 9, Kind: "step", Service: "api", Version: f.versionOfLeg(), Attempt: f.attempt, StartedAt: f.startedAt},
 		Run:  store.Run{ID: 9, Environment: "prod-1", AWSAccount: runAccount, Manifest: raw},
 		Step: &store.RunStep{Name: "promote", Use: "ecr-promote"},
 	}
 	return ecrpromote.New(f.deps).Execute(context.Background(), f.env, task)
+}
+
+func (f *fixture) versionOfLeg() string {
+	if f.legVersion != nil {
+		return *f.legVersion
+	}
+	return version
 }
 
 func (f *fixture) want(out queue.Outcome, state string) {
@@ -213,7 +227,7 @@ func TestPromoteCopiesAMultiArchitectureImageChildrenFirst(t *testing.T) {
 	}
 	// The shared layer is uploaded once.
 	if got := f.world.Count("CompleteLayerUpload"); got != 5 { // 2 configs, the shared layer, 2 own layers
-		t.Errorf("layers completed = %d, want 5", got)
+		t.Errorf("layers completed = %d, want 4", got)
 	}
 }
 
@@ -522,10 +536,12 @@ func TestPromoteRetriesAWholeLayerThatCameCorruptOnce(t *testing.T) {
 	f.pinSize()
 	var mu sync.Mutex
 	first := true
-	f.world.BlobHook = func(digest string, _ int) ecrfake.BlobFault {
+	f.world.BlobHook = func(digest string, request int) ecrfake.BlobFault {
 		mu.Lock()
 		defer mu.Unlock()
-		if digest == ecrfake.Digest(layerOne) && first {
+		// The second request is the second part (the first request asks for more
+		// than a part and most of it is not used), so the flipped byte is kept.
+		if digest == ecrfake.Digest(layerOne) && request == 2 && first {
 			first = false
 			return ecrfake.BlobFault{Corrupt: true}
 		}
@@ -534,6 +550,12 @@ func TestPromoteRetriesAWholeLayerThatCameCorruptOnce(t *testing.T) {
 	f.want(f.run(), "succeeded")
 	if !f.world.HasLayer(runAccount, destRegion, destRepo, ecrfake.Digest(layerOne)) {
 		t.Error("the layer should be there after the second try")
+	}
+	if first {
+		t.Fatal("the corruption never happened")
+	}
+	if got := f.world.Count("InitiateLayerUpload"); got != 5 { // four layers and layer one again
+		t.Errorf("uploads started = %d, want 5: the corrupt layer starts again from its first byte", got)
 	}
 }
 
@@ -593,12 +615,15 @@ func TestPromoteWithAStepTimeoutUsesIt(t *testing.T) {
 	m := manifest.Manifest{RunID: 9, AWSAccount: runAccount, Services: []manifest.Service{{Name: "api", Steps: []manifest.StepPlan{f.plan}}}}
 	raw, _ := json.Marshal(m)
 	task := queue.Claimed{
-		Leg:  store.Leg{ID: 31, RunID: 9, Kind: "step", Service: "api", StartedAt: f.startedAt, Attempt: 2},
+		Leg:  store.Leg{ID: 31, RunID: 9, Kind: "step", Service: "api", Version: version, StartedAt: f.startedAt, Attempt: 2},
 		Run:  store.Run{ID: 9, AWSAccount: runAccount, Manifest: raw},
 		Step: &store.RunStep{Name: "promote", Use: "ecr-promote", Timeout: time.Minute},
 	}
 	out := ecrpromote.New(f.deps).Execute(context.Background(), f.env, task)
 	f.want(out, "failed")
+	if !strings.Contains(out.FailureShort, "time limit (1m0s)") || f.world.Count("InitiateLayerUpload") != 0 {
+		t.Errorf("short = %q, uploads = %d: the step's own timeout is what ran out", out.FailureShort, f.world.Count("InitiateLayerUpload"))
+	}
 }
 
 func TestPromoteSettlesAnInterruptedPutEvenWhenTheTimeIsUp(t *testing.T) {
@@ -643,4 +668,263 @@ func TestPromoteLogsNeverCarryAWSMessages(t *testing.T) {
 	if strings.Contains(all, "arn:aws:iam") {
 		t.Errorf("an AWS message leaked: %s", all)
 	}
+}
+
+// F1: the write is made with the environment's credentials, so a repository in
+// another account is refused before any call.
+func TestPromoteRefusesARepositoryInAnotherAccountBeforeAnyCall(t *testing.T) {
+	f := newFixture(t)
+	f.pinSize()
+	setup := len(f.world.Calls())
+	f.plan.To = "999900001111.dkr.ecr." + destRegion + ".amazonaws.com/" + destRepo
+	out := f.run()
+	f.want(out, "failed")
+	if !strings.Contains(out.FailureShort, "which is in account 999900001111, not the environment's account "+runAccount) {
+		t.Errorf("short = %q", out.FailureShort)
+	}
+	if len(f.world.Calls()) != setup || len(f.sessions) != 0 {
+		t.Errorf("calls = %v, credentials asked = %v: nothing may be asked first", f.world.Calls()[setup:], f.sessions)
+	}
+}
+
+// F7: without a version the put would leave the image untagged.
+func TestPromoteRefusesALegWithoutAVersionBeforeAnyCall(t *testing.T) {
+	f := newFixture(t)
+	f.pinSize()
+	setup := len(f.world.Calls())
+	empty := ""
+	f.legVersion = &empty
+	out := f.run()
+	f.want(out, "failed")
+	if !strings.Contains(out.FailureShort, "no version") || len(f.world.Calls()) != setup || len(f.sessions) != 0 {
+		t.Errorf("short = %q, calls = %v", out.FailureShort, f.world.Calls()[setup:])
+	}
+}
+
+// F2: a cancel is seen before the next part, not after the layer.
+func TestPromoteCancelDuringALayerStopsWithinOnePart(t *testing.T) {
+	f := newFixture(t)
+	f.pinSize()
+	f.world.BlobHook = func(digest string, request int) ecrfake.BlobFault {
+		if digest == ecrfake.Digest(layerOne) && request == 2 {
+			f.env.SetCancel(true) // asked for while the second part is being read
+		}
+		return ecrfake.BlobFault{}
+	}
+	out := f.run()
+	f.want(out, "cancelled")
+	// The config is 2 parts; layer one gets its second part and then stops.
+	if got := f.world.Count("UploadLayerPart"); got != 4 {
+		t.Errorf("parts uploaded = %d, want 4: the layer must stop at the part after the cancel", got)
+	}
+	if f.world.HasLayer(runAccount, destRegion, destRepo, ecrfake.Digest(layerOne)) || f.world.Count("PutImage") != 0 || f.destTag(version) != "" {
+		t.Error("a cancelled leg completed a layer, put an image or moved a tag")
+	}
+	// A second attempt of a cancelled run does nothing more.
+	f.attempt = 2
+	uploads := f.world.Count("UploadLayerPart")
+	f.want(f.run(), "cancelled")
+	if f.world.Count("UploadLayerPart") != uploads {
+		t.Error("a second attempt of a cancelled run uploaded again")
+	}
+}
+
+// F3: a layer that takes longer than a link lives.
+func TestPromoteAsksForANewLinkWhenTheOldOneExpiresAndKeepsGoing(t *testing.T) {
+	f := newFixture(t)
+	f.pinSize()
+	f.world.LinkLife = 2
+	out := f.run()
+	f.want(out, "succeeded")
+	if f.destTag(version) != f.digest {
+		t.Errorf("version tag = %q", f.destTag(version))
+	}
+	if got := f.world.Count("GetDownloadUrlForLayer"); got <= 4 {
+		t.Errorf("links asked for = %d, want more than one per layer", got)
+	}
+	// The layers were not started again: the hash and the offset were kept.
+	if got := f.world.Count("InitiateLayerUpload"); got != 4 {
+		t.Errorf("uploads started = %d, want 4", got)
+	}
+}
+
+func TestPromoteGivesUpOnALayerWhoseFreshLinksAreRefusedAtOnce(t *testing.T) {
+	f := newFixture(t)
+	f.pinSize()
+	f.world.BlobHook = func(digest string, _ int) ecrfake.BlobFault {
+		if digest == ecrfake.Digest(layerOne) {
+			return ecrfake.BlobFault{Status: 403}
+		}
+		return ecrfake.BlobFault{}
+	}
+	out := f.run()
+	f.want(out, "failed")
+	if got := f.world.Count("GetDownloadUrlForLayer"); got != 1+2 { // the config, then two links for layer one
+		t.Errorf("links asked for = %d, want 3: a fresh link refused twice in a row fails the layer", got)
+	}
+	if f.world.HasLayer(runAccount, destRegion, destRepo, ecrfake.Digest(layerOne)) || f.world.Count("PutImage") != 0 {
+		t.Error("a layer that could not be read was stored or the image put")
+	}
+}
+
+// F4: the read-back after the put is compared with the pin.
+func TestPromoteFailsWhenTheVersionTagNamesAnotherImageAfterThePut(t *testing.T) {
+	f := newFixture(t)
+	f.pinSize()
+	other, _ := f.world.PushImage(runAccount, destRegion, destRepo, []byte("other config"), [][]byte{[]byte("other layer")})
+	f.world.Inject(ecrfake.Fault{Op: "PutImage", Times: 1, AfterApply: true, MoveTag: version, MoveTo: other})
+	out := f.run()
+	f.want(out, "failed")
+	if !strings.Contains(out.FailureShort, other) || !strings.Contains(out.FailureShort, f.digest) {
+		t.Errorf("short = %q, want both digests", out.FailureShort)
+	}
+	// A second attempt reads the tag first and refuses it: a version is never overwritten.
+	f.attempt = 2
+	again := f.run()
+	f.want(again, "failed")
+	if !strings.Contains(again.FailureShort, "already points at a different image") {
+		t.Errorf("second attempt: %q", again.FailureShort)
+	}
+}
+
+// failingTransport fails like a network that drops, with an error that quotes the URL.
+type failingTransport struct{}
+
+func (failingTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	return nil, errors.New("dial failed for " + request.URL.String())
+}
+
+// F4: a failed download never puts the presigned link in a log or a failure.
+func TestPromoteNeverShowsTheDownloadLink(t *testing.T) {
+	cases := map[string]func(f *fixture){
+		"the connection fails": func(f *fixture) { f.deps.HTTP = &http.Client{Transport: failingTransport{}} },
+		"the server is busy": func(f *fixture) {
+			f.world.BlobHook = func(string, int) ecrfake.BlobFault { return ecrfake.BlobFault{Status: 503} }
+		},
+		"the part comes back short": func(f *fixture) {
+			f.world.BlobHook = func(string, int) ecrfake.BlobFault { return ecrfake.BlobFault{Short: 2} }
+		},
+	}
+	for name, setup := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.pinSize()
+			setup(f)
+			out := f.run()
+			f.want(out, "failed")
+			all := f.log() + "\n" + out.FailureShort + "\n" + out.FailureDetail
+			for _, secret := range []string{"X-Amz-Signature", "sig1", "https://", "127.0.0.1"} {
+				if strings.Contains(all, secret) {
+					t.Errorf("%q leaked:\n%s", secret, all)
+				}
+			}
+		})
+	}
+}
+
+// F4: a short answer is asked again for the same part, once.
+func TestPromoteAsksAgainForTheSamePartAfterAShortAnswer(t *testing.T) {
+	f := newFixture(t)
+	f.pinSize()
+	third := ecrfake.Digest(layerThree)
+	f.world.BlobHook = func(digest string, request int) ecrfake.BlobFault {
+		if digest == third && request == 2 {
+			return ecrfake.BlobFault{Short: 3}
+		}
+		return ecrfake.BlobFault{}
+	}
+	f.want(f.run(), "succeeded")
+	// 1 request for the first part (all 42 bytes asked, 16 used), 2 more for the
+	// rest, and 1 to ask again for the part that came short.
+	if got := f.world.BlobRequests(third); got != 4 {
+		t.Errorf("requests for the layer = %d, want 4", got)
+	}
+}
+
+// F4: only a 206 answers a range request; a server that ignores the range is refused.
+func TestPromoteRefusesAnAnswerThatIsNotAPartialContent(t *testing.T) {
+	f := newFixture(t)
+	f.pinSize()
+	f.world.BlobHook = func(digest string, _ int) ecrfake.BlobFault {
+		return ecrfake.BlobFault{IgnoreRange: digest == ecrfake.Digest(layerOne)}
+	}
+	out := f.run()
+	f.want(out, "failed")
+	if !strings.Contains(out.FailureDetail, "status 200") {
+		t.Errorf("detail = %q: the answer was refused as it is, not found wrong by its bytes", out.FailureDetail)
+	}
+	if f.world.HasLayer(runAccount, destRegion, destRepo, ecrfake.Digest(layerOne)) || f.world.Count("PutImage") != 0 {
+		t.Error("a layer read from a server that ignored the range was stored")
+	}
+}
+
+// F6: ECR cannot complete an upload that has no part.
+func TestPromoteFailsOnceOnAnEmptyLayerBeforeCopyingAnything(t *testing.T) {
+	f := newFixture(t)
+	empty := []byte{}
+	digest, _ := f.world.PushImage(srcAccount, srcRegion, srcRepo, configBlob, [][]byte{layerOne, empty}, "2.0.0")
+	f.digest, f.plan.Digest = digest, digest
+	f.pinSize()
+	out := f.run()
+	f.want(out, "failed")
+	want := "layer " + ecrfake.Digest(empty) + " is empty and cannot be copied through the ECR API"
+	if !strings.Contains(out.FailureShort, want) {
+		t.Errorf("short = %q, want %q", out.FailureShort, want)
+	}
+	if f.world.Count("InitiateLayerUpload") != 0 {
+		t.Error("nothing may be copied when a layer cannot be")
+	}
+}
+
+// F8: a link is https, and a redirect is never followed.
+func TestPromoteRefusesALinkThatIsNotHTTPS(t *testing.T) {
+	f := newFixture(t)
+	f.pinSize()
+	f.deps.ECR = func(cfg aws.Config) ecrimage.API {
+		return rewritingLinks{API: f.world.Client(cfg.AppID, cfg.Region), rewrite: func(link string) string { return strings.Replace(link, "https://", "http://", 1) }}
+	}
+	out := f.run()
+	f.want(out, "failed")
+	if !strings.Contains(out.FailureShort+out.FailureDetail, "https") || f.world.Count("InitiateLayerUpload") != 0 {
+		t.Errorf("outcome = %q / %q", out.FailureShort, out.FailureDetail)
+	}
+}
+
+func TestPromoteDoesNotFollowARedirectAndNamesOnlyItsHost(t *testing.T) {
+	f := newFixture(t)
+	f.pinSize()
+	target := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }))
+	defer target.Close()
+	redirector := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+"/layer?X-Amz-Signature=secret", http.StatusFound)
+	}))
+	defer redirector.Close()
+	f.deps.HTTP = &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}} //nolint:gosec // a test server
+	f.deps.ECR = func(cfg aws.Config) ecrimage.API {
+		return rewritingLinks{API: f.world.Client(cfg.AppID, cfg.Region), rewrite: func(string) string { return redirector.URL + "/layer?X-Amz-Signature=secret" }}
+	}
+	out := f.run()
+	f.want(out, "failed")
+	host := strings.TrimPrefix(target.URL, "https://")
+	all := f.log() + out.FailureShort + out.FailureDetail
+	if !strings.Contains(all, "redirect") || !strings.Contains(all, host) || strings.Contains(all, "X-Amz-Signature") {
+		t.Errorf("a redirect must be refused naming only its host (%s):\n%s", host, all)
+	}
+	if f.world.Count("InitiateLayerUpload") != 0 {
+		t.Error("nothing was read, so nothing may be uploaded")
+	}
+}
+
+// rewritingLinks changes the download link the source hands out.
+type rewritingLinks struct {
+	ecrimage.API
+	rewrite func(string) string
+}
+
+func (r rewritingLinks) GetDownloadUrlForLayer(ctx context.Context, in *ecr.GetDownloadUrlForLayerInput, opts ...func(*ecr.Options)) (*ecr.GetDownloadUrlForLayerOutput, error) {
+	out, err := r.API.GetDownloadUrlForLayer(ctx, in, opts...)
+	if err == nil {
+		out.DownloadUrl = aws.String(r.rewrite(aws.ToString(out.DownloadUrl)))
+	}
+	return out, err
 }

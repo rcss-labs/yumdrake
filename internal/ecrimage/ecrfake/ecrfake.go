@@ -40,6 +40,10 @@ const DefaultPartSize = 20 << 20
 type World struct {
 	// PartSize is the part size InitiateLayerUpload answers with.
 	PartSize int64
+	// LinkLife, when above 0, is how many requests a download link answers
+	// before it expires and every request through it gets 403, as a presigned
+	// link does when its time is up. 0 means links never expire.
+	LinkLife int
 
 	mu      sync.Mutex
 	repos   map[string]*repository // by account/region/name
@@ -51,6 +55,8 @@ type World struct {
 	// request number counts requests for the same layer. nil means serve it.
 	BlobHook func(digest string, request int) BlobFault
 	requests map[string]int
+	links    int            // links handed out
+	linkUses map[string]int // requests answered per link
 }
 
 // BlobFault says how a layer download misbehaves.
@@ -74,6 +80,9 @@ type Fault struct {
 	Times      int
 	Err        error
 	AfterApply bool
+	// MoveTag and MoveTo make a PutImage that takes effect leave the tag MoveTag
+	// naming the image MoveTo: someone else moved it right after the put.
+	MoveTag, MoveTo string
 }
 
 type repository struct {
@@ -97,7 +106,7 @@ type upload struct {
 
 // NewWorld returns an empty world.
 func NewWorld() *World {
-	return &World{PartSize: DefaultPartSize, repos: map[string]*repository{}, requests: map[string]int{}}
+	return &World{PartSize: DefaultPartSize, repos: map[string]*repository{}, requests: map[string]int{}, linkUses: map[string]int{}}
 }
 
 // Close stops the download server.
@@ -381,7 +390,9 @@ func (c *Client) GetDownloadUrlForLayer(_ context.Context, in *ecr.GetDownloadUr
 		return nil, &ecrtypes.LayersNotFoundException{Message: aws.String("the layer does not exist")}
 	}
 	c.w.startServerLocked()
-	link := fmt.Sprintf("%s/%s/%s/%s/%s", c.w.server.URL, repo.account, repo.region, repo.name, digest)
+	c.w.links++
+	// The query is a stand-in for the signature of a presigned link: it must never be logged.
+	link := fmt.Sprintf("%s/%s/%s/%s/%s?X-Amz-Signature=sig%d", c.w.server.URL, repo.account, repo.region, repo.name, digest, c.w.links)
 	return &ecr.GetDownloadUrlForLayerOutput{DownloadUrl: aws.String(link), LayerDigest: aws.String(digest)}, finish(fault, nil)
 }
 
@@ -556,6 +567,9 @@ func (c *Client) PutImage(_ context.Context, in *ecr.PutImageInput, _ ...func(*e
 	if tag != "" {
 		repo.tags[tag] = digest
 	}
+	if fault != nil && fault.MoveTag != "" {
+		repo.tags[fault.MoveTag] = fault.MoveTo
+	}
 	return &ecr.PutImageOutput{Image: &ecrtypes.Image{
 		ImageId:       &ecrtypes.ImageIdentifier{ImageDigest: aws.String(digest), ImageTag: in.ImageTag},
 		ImageManifest: in.ImageManifest, RegistryId: aws.String(repo.account), RepositoryName: in.RepositoryName,
@@ -574,7 +588,7 @@ func (w *World) startServerLocked() {
 	if w.server != nil {
 		return
 	}
-	w.server = httptest.NewServer(http.HandlerFunc(w.serveBlob))
+	w.server = httptest.NewTLSServer(http.HandlerFunc(w.serveBlob))
 }
 
 // serveBlob answers /<account>/<region>/<repository>/<digest> with the layer,
@@ -600,10 +614,17 @@ func (w *World) serveBlob(rw http.ResponseWriter, r *http.Request) {
 	}
 	w.requests[digest]++
 	request := w.requests[digest]
+	signature := r.URL.Query().Get("X-Amz-Signature")
+	w.linkUses[signature]++
+	expired := w.LinkLife > 0 && w.linkUses[signature] > w.LinkLife
 	hook := w.BlobHook
 	w.mu.Unlock()
 	if data == nil {
 		http.NotFound(rw, r)
+		return
+	}
+	if expired {
+		rw.WriteHeader(http.StatusForbidden)
 		return
 	}
 	var fault BlobFault
@@ -686,4 +707,20 @@ func (w *World) PushImage(account, region, name string, config []byte, layers []
 func (w *World) PushIndex(account, region, name string, children []ChildImage, tags ...string) (digest string, manifest []byte) {
 	manifest = IndexManifest("application/vnd.docker.distribution.manifest.list.v2+json", children...)
 	return w.PutManifest(account, region, name, "application/vnd.docker.distribution.manifest.list.v2+json", manifest, tags...), manifest
+}
+
+// HTTPClient is a client that trusts the download server of the world, which
+// speaks https as ECR's links do.
+func (w *World) HTTPClient() *http.Client {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.startServerLocked()
+	return w.server.Client()
+}
+
+// BlobRequests is how many download requests the layer has had.
+func (w *World) BlobRequests(digest string) int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.requests[digest]
 }

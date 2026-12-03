@@ -93,13 +93,15 @@ func TestLoadIndexReadsEveryChild(t *testing.T) {
 func TestLoadRefusesWhatItCannotCopyOrTrust(t *testing.T) {
 	good := imageManifest(DockerManifest, "c", "l")
 	foreign := strings.Replace(good, `"mediaType":"application/vnd.docker.image.rootfs.diff.tar.gzip"`, `"mediaType":"application/vnd.docker.image.rootfs.foreign.diff.tar.gzip"`, 1)
+	nondistributable := strings.Replace(good, `"mediaType":"application/vnd.docker.image.rootfs.diff.tar.gzip"`, `"mediaType":"application/vnd.oci.image.layer.nondistributable.v1.tar+gzip"`, 1)
 	cases := map[string]struct {
 		manifest, answered, mediaType, fragment string
 	}{
 		"answer that is not the digest asked for": {good, sum(good), DockerManifest, "does not hash to"},
-		"foreign layer": {foreign, sum(foreign), DockerManifest, "foreign layer"},
-		"old schema":    {`{"schemaVersion":1}`, sum(`{"schemaVersion":1}`), "application/vnd.docker.distribution.manifest.v1+prettyjws", "unsupported"},
-		"not json":      {"nope", sum("nope"), DockerManifest, "not a valid manifest"},
+		"foreign layer":                         {foreign, sum(foreign), DockerManifest, "foreign layer"},
+		"non-distributable layer without a URL": {nondistributable, sum(nondistributable), DockerManifest, "foreign layer"},
+		"old schema":                            {`{"schemaVersion":1}`, sum(`{"schemaVersion":1}`), "application/vnd.docker.distribution.manifest.v1+prettyjws", "unsupported"},
+		"not json":                              {"nope", sum("nope"), DockerManifest, "not a valid manifest"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

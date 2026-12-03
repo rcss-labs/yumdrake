@@ -31,6 +31,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 
@@ -102,6 +103,13 @@ func New(d Deps) runner.Executor {
 	if d.HTTP == nil {
 		d.HTTP = &http.Client{Timeout: 5 * time.Minute}
 	}
+	// A download link is used where it points and nowhere else: a redirect is
+	// refused (the client given is copied, not changed).
+	client := *d.HTTP
+	client.CheckRedirect = func(request *http.Request, _ []*http.Request) error {
+		return redirectError{host: request.URL.Host}
+	}
+	d.HTTP = &client
 	if d.RetryBase <= 0 {
 		d.RetryBase = time.Second
 	}
@@ -125,6 +133,16 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 	if !ok || plan.Digest == "" {
 		env.Log("error", "The plan's destination or image is not usable.")
 		return end("failed", "the plan's destination or image is not usable", plan.To)
+	}
+	// Second guard behind validation and the plan: the write is made with the
+	// environment's credentials, so the repository must be in that account.
+	if problem := spec.PromoteDestinationProblem(task.Run.AWSAccount, plan.To); problem != "" {
+		env.Log("error", problem+".")
+		return end("failed", problem, "")
+	}
+	if task.Leg.Version == "" {
+		env.Log("error", "The leg has no version, so the image would be put without its version tag.")
+		return end("failed", "the leg has no version to tag the image with", "")
 	}
 	session := sessionPrefix + strconv.FormatInt(task.Run.ID, 10)
 	source := spec.RepositoryRef{Account: plan.FromAccount, Region: plan.FromRegion, Name: plan.From}
@@ -224,8 +242,8 @@ func (l *leg) run(ctx context.Context) queue.Outcome {
 	}
 
 	if l.env.CancelRequested(ctx) {
-		l.env.Log("warn", "Cancelled before anything was changed.")
-		return end("cancelled", "cancelled before anything was changed", "")
+		l.env.Log("warn", "Cancelled before the image was put.")
+		return end("cancelled", "cancelled before the image was put", "layers copied earlier stay in the repository")
 	}
 	timeout := l.x.d.DefaultTimeout
 	if l.task.Step != nil && l.task.Step.Timeout > 0 {
@@ -348,6 +366,15 @@ func (l *leg) copyBlobs(image ecrimage.Image, result *Result) *queue.Outcome {
 			}
 		}
 	}
+	// ECR cannot complete an upload that has no part, so an empty layer cannot
+	// be copied; say so once, before anything else is copied.
+	for _, blob := range blobs {
+		if !have[blob.Digest] && blob.Size == 0 {
+			l.env.Log("error", "Layer "+blob.Digest+" is empty and ECR cannot complete an upload without a part.")
+			o := end("failed", "layer "+blob.Digest+" is empty and cannot be copied through the ECR API", "")
+			return &o
+		}
+	}
 	for _, blob := range blobs {
 		if have[blob.Digest] {
 			result.SkippedLayers++
@@ -359,6 +386,11 @@ func (l *leg) copyBlobs(image ecrimage.Image, result *Result) *queue.Outcome {
 			return &o
 		}
 		if err := l.copyLayer(blob); err != nil {
+			if errors.Is(err, errCancelled) {
+				l.env.Log("warn", "Cancelled while copying layer "+shortDigest(blob.Digest)+"; the upload was abandoned and the image is not put.")
+				o := end("cancelled", "cancelled while copying layer "+shortDigest(blob.Digest), "the layers copied so far stay in the repository; the image was not put")
+				return &o
+			}
 			o := l.layerFailure(blob, err)
 			return &o
 		}
@@ -408,6 +440,18 @@ func (l *leg) copyLayer(blob ecrimage.Descriptor) error {
 	return err
 }
 
+// errCancelled says a cancel was asked for while a layer was copied.
+var errCancelled = errors.New("cancelled")
+
+// errLinkRefused says the source's download link answered that it is no longer
+// good (expired or refused), which a fresh link may cure.
+var errLinkRefused = errors.New("the download link was refused")
+
+// permanentError is a download failure asking again cannot cure.
+type permanentError struct{ message string }
+
+func (e permanentError) Error() string { return e.message }
+
 // errUpload marks a failure of the upload itself, which a fresh upload may cure.
 var errUpload = errors.New("the upload failed")
 
@@ -419,12 +463,30 @@ func (l *leg) uploadLayer(blob ecrimage.Descriptor) error {
 	hash := sha256.New()
 	var uploadID string
 	partSize := int64(defaultPartSize)
+	// refused counts, in a row, the fresh links that were refused before they
+	// served a part; a link that served one and then expired is not a strike.
+	refused := 0
 	for offset := int64(0); offset < blob.Size; {
+		if l.env.CancelRequested(l.ctx) {
+			return errCancelled
+		}
 		n := min(partSize, blob.Size-offset)
 		data, err := l.fetchPart(link, offset, n)
+		if errors.Is(err, errLinkRefused) {
+			refused++
+			if refused >= 2 {
+				return fmt.Errorf("the source refused two download links in a row: %w", err)
+			}
+			if link, err = l.downloadURL(blob.Digest); err != nil {
+				return err
+			}
+			l.env.Log("info", fmt.Sprintf("The download link of layer %s was refused; asked for a new one and carrying on from byte %d.", shortDigest(blob.Digest), offset))
+			continue // the same offset again; the bytes read so far are kept
+		}
 		if err != nil {
 			return err
 		}
+		refused = 0
 		if uploadID == "" {
 			var out *ecr.InitiateLayerUploadOutput
 			err := resolve.Retry(l.ctx, 3, l.x.d.RetryBase, func(ctx context.Context) (callErr error) {
@@ -495,7 +557,8 @@ func (l *leg) downloadURL(digest string) (string, error) {
 
 // fetchPart reads exactly n bytes at offset from a layer's download link,
 // trying again after a short answer, a dropped connection or a busy server.
-// The link is never put in a log or an error.
+// A link that is refused or never usable is not asked again: the caller gets a
+// new link, or the layer fails. The link is never put in a log or an error.
 func (l *leg) fetchPart(link string, offset, n int64) ([]byte, error) {
 	var last error
 	for try := 0; try < partTries; try++ {
@@ -510,6 +573,10 @@ func (l *leg) fetchPart(link string, offset, n int64) ([]byte, error) {
 		if err == nil {
 			return data, nil
 		}
+		var permanent permanentError
+		if errors.Is(err, errLinkRefused) || errors.As(err, &permanent) {
+			return nil, err
+		}
 		last = err
 		if l.ctx.Err() != nil {
 			return nil, l.ctx.Err()
@@ -518,18 +585,38 @@ func (l *leg) fetchPart(link string, offset, n int64) ([]byte, error) {
 	return nil, last
 }
 
+// redirectError is a redirect the download client refused; it names the host only.
+type redirectError struct{ host string }
+
+func (e redirectError) Error() string { return "redirect to " + e.host }
+
 func (l *leg) getRange(link string, offset, n int64) ([]byte, error) {
+	parsed, err := url.Parse(link)
+	if err != nil || parsed.Host == "" {
+		return nil, permanentError{"the download link is not usable"}
+	}
+	if parsed.Scheme != "https" {
+		return nil, permanentError{"the download link is not https, so it is not used"}
+	}
 	request, err := http.NewRequestWithContext(l.ctx, http.MethodGet, link, nil)
 	if err != nil {
-		return nil, errors.New("the download link is not usable")
+		return nil, permanentError{"the download link is not usable"}
 	}
 	request.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", offset, offset+n-1))
 	response, err := l.x.d.HTTP.Do(request)
 	if err != nil {
+		var redirected redirectError
+		if errors.As(err, &redirected) {
+			return nil, permanentError{"the download link redirected to " + redirected.host + ", which is refused"}
+		}
 		return nil, errors.New("the download did not complete")
 	}
 	defer func() { _ = response.Body.Close() }()
-	if response.StatusCode != http.StatusPartialContent {
+	switch response.StatusCode {
+	case http.StatusPartialContent:
+	case http.StatusForbidden, http.StatusBadRequest:
+		return nil, errLinkRefused
+	default:
 		return nil, fmt.Errorf("the download answered status %d", response.StatusCode)
 	}
 	data := make([]byte, n)
@@ -574,7 +661,7 @@ func (l *leg) putImages(image ecrimage.Image) *queue.Outcome {
 		return &o
 	} else if got != image.Digest {
 		l.env.Log("error", "The destination's tag does not name the pinned image after the put.")
-		o := end("failed", "tag "+l.version+" in "+l.destination.Name+" does not name the pinned image after the put", "")
+		o := end("failed", fmt.Sprintf("tag %s in %s names %s after the put, not the pinned %s: someone moved it", l.version, l.destination.Name, got, image.Digest), "")
 		return &o
 	}
 	return nil

@@ -170,7 +170,7 @@ func Parse(raw []byte, mediaType, digest string) (Image, error) {
 			if !validDigest(layer.Digest) || layer.Size < 0 {
 				return Image{}, fmt.Errorf("manifest %s names a layer with no usable digest or size", digest)
 			}
-			if len(layer.URLs) > 0 || strings.Contains(layer.MediaType, "foreign") {
+			if len(layer.URLs) > 0 || strings.Contains(layer.MediaType, "foreign") || strings.Contains(layer.MediaType, "nondistributable") {
 				return Image{}, fmt.Errorf("manifest %s has a foreign layer (%s), which lives outside the registry and cannot be copied", digest, layer.Digest)
 			}
 		}
