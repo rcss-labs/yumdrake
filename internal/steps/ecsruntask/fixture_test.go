@@ -126,7 +126,7 @@ func (f *fixture) startedTask(runsFor int) string {
 	arn := fmt.Sprintf("arn:aws:ecs:eu-west-1:111111111111:task/prod/earlier%d", f.aws.taskSeq)
 	f.aws.tasks[arn] = &fakeTask{
 		task: ecstypes.Task{TaskArn: aws.String(arn), StartedBy: aws.String(startedBy(runID, legID)), TaskDefinitionArn: aws.String(taskDef),
-			LastStatus: aws.String("RUNNING"), Containers: []ecstypes.Container{{Name: aws.String("app")}}},
+			LastStatus: aws.String("RUNNING"), DesiredStatus: aws.String("RUNNING"), Containers: []ecstypes.Container{{Name: aws.String("app")}}},
 		tags: stampTags(runID, legID, "migrate"), pollsLeft: runsFor, exit: f.aws.exit,
 	}
 	return arn

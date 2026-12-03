@@ -80,7 +80,9 @@ func (l *leg) wait() queue.Outcome {
 				return l.judge(task, earlyExit, timedOut, cancelled)
 			}
 			now := clock.Now()
-			if code := l.chosenExit(task); code != nil && !stopSent {
+			// Only a task nothing has asked to stop yet: an essential container's exit,
+			// a Spot interruption or someone's stop leaves the verdict to its real stop code.
+			if code := l.chosenExit(task); code != nil && !stopSent && aws.ToString(task.DesiredStatus) == "RUNNING" && task.StopCode == "" {
 				// Read before the stop, and remember the stop is this leg's.
 				earlyExit, stopSent, stopAt = code, true, now
 				l.env.Log("info", fmt.Sprintf("Container %q exited with code %d while the task is still running (it is not essential, so ECS leaves the task running); stopping the task.", l.plan.Container, *code))

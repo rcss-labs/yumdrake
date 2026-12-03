@@ -433,3 +433,27 @@ func TestRunTaskCopiesThePlacementOfTheServiceAndSaysItDoesNotJoinServiceConnect
 		t.Errorf("no Service Connect line:\n%s", f.log())
 	}
 }
+
+// An essential container's exit shows up on a task that ECS is already stopping.
+// The leg must not stop it again or call it "not essential".
+func TestRunTaskEssentialContainerExitOnATaskThatIsAlreadyStoppingIsJudgedAtStopped(t *testing.T) {
+	f := newFixture(t)
+	f.aws.deprovision = 2
+	f.want(f.run(), "succeeded")
+	if f.aws.called("ecs:StopTask") != 0 || strings.Contains(f.log(), "not essential") {
+		t.Errorf("calls %v\n%s", f.aws.calls, f.log())
+	}
+}
+
+// A Spot interruption: the command exited 0 on SIGTERM while the task is still
+// deprovisioning. The stop code decides, never an exit code, and the leg stops nothing.
+func TestRunTaskSpotInterruptedTaskWhoseContainerAlreadyExitedZeroFailsWithoutAStopFromTheLeg(t *testing.T) {
+	f := newFixture(t)
+	f.aws.deprovision = 2
+	f.aws.outsideCode = ecstypes.TaskStopCodeSpotInterruption
+	out := f.run()
+	f.want(out, "failed")
+	if f.aws.called("ecs:StopTask") != 0 || !strings.Contains(out.FailureShort, "SpotInterruption") {
+		t.Errorf("short %q, calls %v", out.FailureShort, f.aws.calls)
+	}
+}
