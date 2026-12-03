@@ -92,10 +92,23 @@ type fakeLambda struct {
 	// onUpdateAlias runs before UpdateAlias acts, to move the alias in between.
 	onUpdateAlias func(f *fakeLambda)
 	aliasInputs   []*lambda.UpdateAliasInput
+	publishInputs []*lambda.PublishVersionInput
 	// singleAttempt records, per operation, whether the leg asked the SDK to make the call once.
 	singleAttempt map[string]bool
 	// settleURI, when set, is the image the function holds once an update settles.
 	settleURI string
+	// settleSHA, when set, is the code the function holds once an update settles:
+	// another deployer's update overtook this one.
+	settleSHA string
+	// onPublish runs before PublishVersion acts, to change the code in between.
+	onPublish func(f *fakeLambda)
+}
+
+// putOtherCode is another deployer updating the function: its code (and image) change.
+func (f *fakeLambda) putOtherCode(sha, imageURI string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.codeSHA, f.imageURI, f.lastUpdate, f.reads = sha, imageURI, lambdatypes.LastUpdateStatusSuccessful, 0
 }
 
 func (f *fakeLambda) called0Unlocked(op string) int {
@@ -184,6 +197,9 @@ func (f *fakeLambda) GetFunction(_ context.Context, in *lambda.GetFunctionInput,
 				if f.settleURI != "" {
 					f.imageURI = f.settleURI
 				}
+				if f.settleSHA != "" {
+					f.codeSHA = f.settleSHA
+				}
 			}
 		}
 	}
@@ -222,19 +238,28 @@ func (f *fakeLambda) UpdateFunctionCode(_ context.Context, in *lambda.UpdateFunc
 	if err := f.inject(f.after, "lambda:UpdateFunctionCode"); err != nil {
 		return nil, err
 	}
-	return &lambda.UpdateFunctionCodeOutput{}, nil
+	// As the real service does, the answer names the hash of the code sent.
+	return &lambda.UpdateFunctionCodeOutput{CodeSha256: aws.String(f.pendingSHA), LastUpdateStatus: lambdatypes.LastUpdateStatusInProgress}, nil
 }
 
 func (f *fakeLambda) PublishVersion(_ context.Context, in *lambda.PublishVersionInput, optFns ...func(*lambda.Options)) (*lambda.PublishVersionOutput, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.calls = append(f.calls, "lambda:PublishVersion")
 	f.noteOptions("lambda:PublishVersion", optFns)
+	f.publishInputs = append(f.publishInputs, in)
+	hook := f.onPublish
+	f.mu.Unlock()
+	if hook != nil {
+		hook(f)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if err := f.inject(f.before, "lambda:PublishVersion"); err != nil {
 		return nil, err
 	}
 	if in.CodeSha256 != nil && aws.ToString(in.CodeSha256) != f.codeSHA {
-		return nil, refusal(412, "PreconditionFailedException")
+		// Lambda refuses a publish whose CodeSha256 is not the code of $LATEST.
+		return nil, refusal(400, "InvalidParameterValueException")
 	}
 	// As the real service does: code and configuration unchanged since the last
 	// published version give that version back, with its own description.

@@ -178,6 +178,10 @@ type checkpoint struct {
 	Package string `json:"package"`
 	// Version is the version this leg published, once it has.
 	Version string `json:"version,omitempty"`
+	// CodeSHA256 is the code this leg put on the function: the hash the answer
+	// to its update named (or, for a zip or an image, what the comparison with
+	// the package confirmed). What is published must be this code.
+	CodeSHA256 string `json:"code_sha256,omitempty"`
 }
 
 // source is the package the leg sends.
@@ -222,6 +226,11 @@ type leg struct {
 	// objectClient and objectETag check an unversioned S3 package right before the update.
 	objectClient workspace.S3
 	objectETag   string
+	// put is the code this leg put on the function (checkpoint.CodeSHA256).
+	put string
+	// confirmed is the code hash of the read in which the function was found to
+	// hold the package already (a zip or an image only).
+	confirmed string
 }
 
 // aliasState is what a read of the alias found.
@@ -266,6 +275,7 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 		}
 	}
 	l.version = l.cp.Version
+	l.put = l.recordedPut()
 	if len(ops) == 0 && env.CancelRequested(ctx) {
 		env.Log("warn", "Cancelled before anything was changed.")
 		return l.end("cancelled", "cancelled before the function was changed", "")
@@ -334,7 +344,7 @@ func (l *leg) prepare(cfg aws.Config) *queue.Outcome {
 		l.env.Log("error", short+".")
 		return l.stopped("failed", short, "")
 	case l.cp.Package == "":
-		l.cp = checkpoint{Started: l.started, Package: l.src.identity, Version: l.cp.Version}
+		l.cp = checkpoint{Started: l.started, Package: l.src.identity, Version: l.cp.Version, CodeSHA256: l.cp.CodeSHA256}
 		if err := l.env.Checkpoint(l.ctx, l.cp); err != nil {
 			l.env.Log("error", "The checkpoint could not be saved; nothing was changed.")
 			return l.stopped("failed", "could not save the checkpoint", resolve.ErrorDetail("saving the checkpoint", err))
@@ -473,8 +483,17 @@ func (l *leg) deploy() queue.Outcome {
 		}
 	}
 
-	// Update the code, unless the function already holds the package.
-	if l.holdsPackage(current) {
+	// Update the code, unless this leg's update was answered already or the
+	// function already holds the package.
+	switch {
+	case l.put != "" && !l.hasOp(OpUpdateCode):
+		res.Unchanged = true
+		l.env.Log("info", "An earlier attempt found the function holding this package; the code was not updated.")
+	case l.put != "":
+		// What is published must be the code that answer named; publish checks it.
+		l.codeUpdated = true
+		l.env.Log("info", "An earlier attempt's update of the code was answered; it is not sent again.")
+	case l.holdsPackage(current):
 		switch {
 		case l.pending[OpUpdateCode]:
 			delete(l.pending, OpUpdateCode)
@@ -484,7 +503,8 @@ func (l *leg) deploy() queue.Outcome {
 			res.Unchanged = true
 			l.env.Log("ok", "The function already holds this package; the code was not updated.")
 		}
-	} else {
+		l.put = aws.ToString(current.config.CodeSha256)
+	default:
 		if out := l.updateCode(); out != nil {
 			return *out
 		}
@@ -502,11 +522,20 @@ func (l *leg) deploy() queue.Outcome {
 			l.env.Log("error", short+".")
 			return l.end("failed", short, "")
 		}
+		if l.put == "" && l.canCompare() {
+			// No answer named the hash; the comparison with the package just made decides.
+			l.put = aws.ToString(current.config.CodeSha256)
+		}
 	}
-	res.CodeSHA256 = aws.ToString(current.config.CodeSha256)
+	if l.put == "" {
+		l.env.Log("error", "The update of the code was answered without the hash of the code it put; the outcome is not known.")
+		return l.end("unknown", "could not tell which code the update put on the function", "")
+	}
+	l.savePut()
+	res.CodeSHA256 = l.put
 
 	if l.version == "" {
-		if out := l.publish(current); out != nil {
+		if out := l.publish(); out != nil {
 			return *out
 		}
 	}
@@ -568,6 +597,59 @@ func (l *leg) holdsPackage(s state) bool {
 	return false // a package in S3 cannot be compared; the update is made
 }
 
+// canCompare says the package can be compared with what the function holds: a
+// zip by its hash, an image by its digest. A package in S3 cannot.
+func (l *leg) canCompare() bool { return l.src.zip != nil || l.src.image != "" }
+
+// recordedPut is the code an earlier attempt's answered update put: from the
+// checkpoint, else from the done update's recorded result (the runner may have
+// stopped between recording the answer and saving the checkpoint).
+func (l *leg) recordedPut() string {
+	if l.cp.CodeSHA256 != "" {
+		return l.cp.CodeSHA256
+	}
+	for _, op := range l.ops {
+		var recorded struct {
+			CodeSHA256 string `json:"code_sha256"`
+		}
+		if op.Name == OpUpdateCode && op.State == "done" && json.Unmarshal(op.Result, &recorded) == nil && recorded.CodeSHA256 != "" {
+			return recorded.CodeSHA256
+		}
+	}
+	return ""
+}
+
+// savePut records the code this leg put in the checkpoint. A failure costs
+// little: the done update's result holds it too.
+func (l *leg) savePut() {
+	if l.put == "" || l.cp.CodeSHA256 == l.put {
+		return
+	}
+	l.cp.CodeSHA256 = l.put
+	if err := l.env.Checkpoint(l.ctx, l.cp); err != nil {
+		l.env.Log("warn", "The checkpoint could not be saved after the update of the code.")
+	}
+}
+
+// nextTry is the try number after the last key an earlier attempt used for name.
+func (l *leg) nextTry(name string) int {
+	base := name + ":" + strconv.FormatInt(l.task.Leg.ID, 10)
+	next := 1
+	for _, op := range l.ops {
+		if op.Name != name {
+			continue
+		}
+		try := 1
+		if rest, found := strings.CutPrefix(op.Key, base+":t"); found {
+			if n, err := strconv.Atoi(rest); err == nil {
+				try = n
+			}
+		}
+		next = max(next, try+1)
+	}
+	return next
+}
+
 func (l *leg) hasOp(name string) bool {
 	for _, op := range l.ops {
 		if op.Name == name {
@@ -584,9 +666,12 @@ func packageTypeOf(config *lambdatypes.FunctionConfiguration) string {
 	return "Zip"
 }
 
-// updateCode sends the package. A repeated call after an unanswered one sends
-// the same package, so it is made again only when the function does not hold it
-// (a package in S3 cannot be compared, and is sent again: the same object).
+// updateCode sends the package and keeps the hash its answer names as the code
+// this leg put. A repeated call after an unanswered one sends the same package,
+// so it is made again only when the function does not hold it (a package in S3
+// cannot be compared, and is sent again: the same object). An S3 update
+// recorded done without that hash is sent again under the next key, so the
+// hash comes from an answer and never from a read of the function.
 func (l *leg) updateCode() *queue.Outcome {
 	function := l.plan.Lambda.Function
 	needed := func() (bool, error) {
@@ -596,6 +681,7 @@ func (l *leg) updateCode() *queue.Outcome {
 			return false, errUnsettled
 		}
 		if l.holdsPackage(s) {
+			l.confirmed = aws.ToString(s.config.CodeSha256)
 			return false, nil
 		}
 		if err := l.checkObjectUnchanged(); err != nil {
@@ -616,16 +702,34 @@ func (l *leg) updateCode() *queue.Outcome {
 				input.S3ObjectVersion = aws.String(l.src.version)
 			}
 		}
-		_, err := l.cl.Lambda.UpdateFunctionCode(ctx, input, singleAttempt)
-		return map[string]string{"package": l.src.identity}, err
+		answer, err := l.cl.Lambda.UpdateFunctionCode(ctx, input, singleAttempt)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{"package": l.src.identity, "code_sha256": aws.ToString(answer.CodeSha256)}, nil
 	}
-	_, out := l.change(OpUpdateCode, "update of the function's code", "lambda:UpdateFunctionCode",
+	first := 1
+	if !l.canCompare() && l.updateDone() {
+		first = l.nextTry(OpUpdateCode)
+	}
+	op, out := l.change(first, OpUpdateCode, "update of the function's code", "lambda:UpdateFunctionCode",
 		map[string]string{"function": function, "package": l.src.identity}, needed, call)
-	if out == nil {
-		delete(l.pending, OpUpdateCode)
-		l.updateSent = true
+	if out != nil {
+		return out
 	}
-	return out
+	delete(l.pending, OpUpdateCode)
+	l.updateSent = true
+	var recorded struct {
+		CodeSHA256 string `json:"code_sha256"`
+	}
+	switch {
+	case op.Key == "":
+		l.put = l.confirmed // the function was found holding the package
+	case json.Unmarshal(op.Result, &recorded) == nil:
+		l.put = recorded.CodeSHA256
+	}
+	l.savePut()
+	return nil
 }
 
 // errSourceChanged is what needed returns when an unversioned S3 package is no
@@ -678,8 +782,14 @@ func (l *leg) isPublishMarker(description string) bool {
 	return description == marker || strings.HasPrefix(description, marker+",")
 }
 
-// publish makes the version the alias will point at, once for this leg.
-func (l *leg) publish(current state) *queue.Outcome {
+// errCodeReplaced is what publish's needed returns when the function no longer
+// holds the code this leg put.
+var errCodeReplaced = errors.New("the function no longer holds the code this leg put")
+
+// publish makes the version the alias will point at, once for this leg, and
+// only of the code this leg put: the function must hold it, and the call is
+// pinned to it so that AWS refuses to publish anything else.
+func (l *leg) publish() *queue.Outcome {
 	function := l.plan.Lambda.Function
 	needed := func() (bool, error) {
 		found, err := l.findPublished()
@@ -688,21 +798,32 @@ func (l *leg) publish(current state) *queue.Outcome {
 		}
 		if found != "" {
 			l.version = found
+			return false, nil
 		}
-		return found == "", nil
+		// No version of this leg's: an earlier publish, pinned to the same code, did not happen.
+		delete(l.pending, OpPublishVersion)
+		s, out := l.settle()
+		if out != nil {
+			l.waitOut = out
+			return false, errUnsettled
+		}
+		if aws.ToString(s.config.CodeSha256) != l.put {
+			return false, errCodeReplaced
+		}
+		return true, nil
 	}
 	call := func(ctx context.Context) (any, error) {
 		out, err := l.cl.Lambda.PublishVersion(ctx, &lambda.PublishVersionInput{
 			FunctionName: aws.String(function), Description: aws.String(l.publishDescription()),
-			CodeSha256: current.config.CodeSha256,
+			CodeSha256: aws.String(l.put),
 		}, singleAttempt)
 		if err != nil {
 			return nil, err
 		}
 		return map[string]string{"version": aws.ToString(out.Version)}, nil
 	}
-	op, out := l.change(OpPublishVersion, "publishing of a version", "lambda:PublishVersion",
-		map[string]string{"function": function, "description": l.publishDescription(), "code_sha256": aws.ToString(current.config.CodeSha256)}, needed, call)
+	op, out := l.change(1, OpPublishVersion, "publishing of a version", "lambda:PublishVersion",
+		map[string]string{"function": function, "description": l.publishDescription(), "code_sha256": l.put}, needed, call)
 	if out != nil {
 		return out
 	}
@@ -730,7 +851,9 @@ func (l *leg) publish(current state) *queue.Outcome {
 	return nil
 }
 
-// findPublished lists the versions and returns the one this leg published.
+// findPublished lists the versions and returns the one this leg published: its
+// description and the code this leg put. A version with the description and
+// other code is not this leg's.
 func (l *leg) findPublished() (string, error) {
 	var marker *string
 	for {
@@ -748,7 +871,7 @@ func (l *leg) findPublished() (string, error) {
 			return "", err
 		}
 		for _, version := range page.Versions {
-			if l.isPublishMarker(aws.ToString(version.Description)) && aws.ToString(version.Version) != "$LATEST" {
+			if l.isPublishMarker(aws.ToString(version.Description)) && aws.ToString(version.Version) != "$LATEST" && aws.ToString(version.CodeSha256) == l.put {
 				return aws.ToString(version.Version), nil
 			}
 		}
@@ -821,7 +944,7 @@ func (l *leg) moveAlias() *queue.Outcome {
 		return map[string]string{"version": l.version}, err
 	}
 	intent := map[string]string{"function": function, "region": l.plan.Lambda.Region, "alias": alias, "from": l.plan.Lambda.AliasVersion, "to": l.version}
-	_, out := l.change(OpUpdateAlias, "move of the alias", "lambda:UpdateAlias", intent, needed, call)
+	_, out := l.change(1, OpUpdateAlias, "move of the alias", "lambda:UpdateAlias", intent, needed, call)
 	if out != nil {
 		return out
 	}
@@ -1021,8 +1144,9 @@ func (l *leg) callContext() (context.Context, context.CancelFunc) {
 // (the change may be in place) and again after an earlier attempt left the
 // change intended and unrecorded. A call AWS turned away is made again under a
 // new key after a pause. The op returned is the one that holds the result; it
-// is empty when the live state already had the change.
-func (l *leg) change(name, label, api string, intent any, needed func() (bool, error), call func(ctx context.Context) (any, error)) (store.Op, *queue.Outcome) {
+// is empty when the live state already had the change. first is the try whose
+// key is asked first (1 for the change's own key).
+func (l *leg) change(first int, name, label, api string, intent any, needed func() (bool, error), call func(ctx context.Context) (any, error)) (store.Op, *queue.Outcome) {
 	base := name + ":" + strconv.FormatInt(l.task.Leg.ID, 10)
 	todo, err := needed()
 	if out := l.readOutcome(label, api, err); out != nil {
@@ -1032,7 +1156,7 @@ func (l *leg) change(name, label, api string, intent any, needed func() (bool, e
 		l.env.Log("info", "The "+label+" is already in place.")
 		return store.Op{}, nil
 	}
-	for try := 1; try <= maxTries; try++ {
+	for try := first; try < first+maxTries; try++ {
 		// No new change is begun after a cancel. What an earlier attempt left
 		// in place was recognised by needed above and is not touched here.
 		if l.env.CancelRequested(l.ctx) {
@@ -1076,6 +1200,9 @@ func (l *leg) change(name, label, api string, intent any, needed func() (bool, e
 			if name == OpUpdateAlias && strings.Contains(string(op.Result), "PreconditionFailedException") {
 				return op, l.aliasMovedFailure()
 			}
+			if name == OpPublishVersion && l.codeReplaced() {
+				return op, l.codeReplacedFailure()
+			}
 			l.env.Log("error", fmt.Sprintf("An earlier attempt's %s was refused and is not repeated.", label))
 			return op, l.stopped("failed", fmt.Sprintf("an earlier attempt's %s was refused", label), "")
 		case errors.Is(err, runner.ErrAmbiguous):
@@ -1084,10 +1211,16 @@ func (l *leg) change(name, label, api string, intent any, needed func() (bool, e
 			if out := l.readOutcome("interrupted "+label, api, nerr); out != nil {
 				return op, out
 			}
-			delete(l.pending, name)
 			if !todo {
+				delete(l.pending, name)
 				l.env.Log("ok", "An earlier attempt's "+label+" is in place.")
 				return store.Op{}, nil
+			}
+			// needed found the earlier call not in place, except for a package in
+			// S3, which cannot be compared: its update stays unresolved until it
+			// is sent again and answered.
+			if name != OpUpdateCode || l.canCompare() {
+				delete(l.pending, name)
 			}
 			continue
 		case a.throttled:
@@ -1102,6 +1235,9 @@ func (l *leg) change(name, label, api string, intent any, needed func() (bool, e
 			continue
 		case a.refuse && name == OpUpdateAlias && resolve.ErrorCode(a.fnErr) == "PreconditionFailedException":
 			return op, l.aliasMovedFailure()
+		case a.refuse && name == OpPublishVersion && l.codeReplaced():
+			// AWS refuses a publish pinned to code the function no longer holds.
+			return op, l.codeReplacedFailure()
 		case a.refuse:
 			code := codeOf(a.fnErr)
 			l.env.Log("error", fmt.Sprintf("%s was refused (%s).", api, code))
@@ -1132,8 +1268,24 @@ func (l *leg) readOutcome(label, api string, err error) *queue.Outcome {
 		return l.stopped("failed", short, "")
 	case errors.Is(err, errUnsettled):
 		return l.waitOut
+	case errors.Is(err, errCodeReplaced):
+		return l.codeReplacedFailure()
 	}
 	return l.readFailed(label, api, err)
+}
+
+// codeReplaced says a read of the function finds other code than this leg put.
+func (l *leg) codeReplaced() bool {
+	s, err := l.read()
+	return err == nil && aws.ToString(s.config.CodeSha256) != l.put
+}
+
+// codeReplacedFailure ends the leg for a function that no longer holds the
+// code this leg put: somebody else's code is never published as this run's.
+func (l *leg) codeReplacedFailure() *queue.Outcome {
+	short := fmt.Sprintf("function %q no longer holds the code this run put on it; nothing was published", l.plan.Lambda.Function)
+	l.env.Log("error", short+".")
+	return l.stopped("failed", short, "")
 }
 
 // aliasMovedFailure ends the leg for an alias somebody else moved: it is left as it is.
@@ -1155,10 +1307,14 @@ func (l *leg) cancelled(name string) *queue.Outcome {
 	switch {
 	case name == OpUpdateCode:
 		short = "cancelled before the function was changed"
-		if l.pending[name] && l.src.zip == nil && l.src.image == "" {
+		switch {
+		case l.pending[name] && !l.canCompare():
 			// An earlier attempt's update of an S3 package cannot be compared with the function.
 			state = "unknown"
 			short = "cancelled while an earlier attempt's update of the code may or may not be in place"
+		case l.updateDone():
+			// An earlier attempt's update was made; it was about to be sent again for its answer.
+			short = code + "; no version was published and the alias was not moved"
 		}
 	case name == OpPublishVersion:
 		short = code + "; no version was published and the alias was not moved"

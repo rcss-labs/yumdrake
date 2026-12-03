@@ -101,7 +101,7 @@ func (r *restoreExecutor) Execute(ctx context.Context, env runner.Env, task queu
 	}
 	// from and to are as for a deploy's move, so that this step can be restored too.
 	intent := map[string]string{"function": pin.Function, "region": pin.Region, "alias": pin.Alias, "from": pin.SetVersion, "to": pin.BackTo}
-	if _, out := l.change(OpUpdateAlias, "move of the alias", "lambda:UpdateAlias", intent, needed, call); out != nil {
+	if _, out := l.change(1, OpUpdateAlias, "move of the alias", "lambda:UpdateAlias", intent, needed, call); out != nil {
 		return *out
 	}
 	env.Log("ok", fmt.Sprintf("Alias %s of %s points at version %s again.", pin.Alias, pin.Function, pin.BackTo))
