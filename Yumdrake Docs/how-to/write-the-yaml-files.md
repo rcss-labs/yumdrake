@@ -1162,6 +1162,22 @@ Use it right after `s3-publish`, so that nobody sees an old copy.
 
 A distribution in another account is a change to that account, with [the same rule](#working-across-aws-accounts) as `put`. A `cf-invalidation` step is not restorable.
 
+### Action: slack-message
+
+`slack-message` posts a message to a Slack channel at a chosen point of the run, for example after a migration and before the deploy. It needs Slack to be connected ([Set up Slack notifications](set-up-slack-notifications.md)).
+
+```yaml
+steps:
+  - name: tell-support
+    use: slack-message
+    group: backends
+    channel: "#support"
+    text: "{service} {version} is going to {env}"
+    needs: [migrate]
+```
+
+Legs with the same channel and the same filled-in text post one message between them: write `{service}` to get one per service, leave it out to get one for the group. Values from vars cannot add mentions or links. The step is done when the message is queued; Slack refusing it later does not fail the run. It cannot be restored, changes nothing in AWS and takes no `retry`. See [Post a message during a run](set-up-slack-notifications.md#post-a-message-during-a-run).
+
 ### Putting steps in order: needs
 
 The order of steps in the file means nothing. Steps that do not need each other may run at the same time. To make one step wait for another, use `needs`:
@@ -1233,6 +1249,22 @@ How many legs of this step may run at the same time. Without it the step sets no
 How long the step waits for one service before it gives up. Without it the wait is 15 minutes, except for `s3-action`, `run-code` and `s3-publish`, which wait 30 minutes. `run-code` accepts at most 6 hours. `timeout` is allowed on every action except `copy-config`, which does not wait for anything.
 
 > **Why change it?** A service with many tasks or a slow start-up can need more than 15 minutes to roll. Raise the timeout for that step, so that a slow but healthy rollout is not reported as a failure.
+
+### Optional block: retry
+
+```yaml
+  - name: smoke
+    use: verify
+    group: backends
+    url: "https://{service}.{env}.example.com/health"
+    retry:
+      attempts: 3
+      wait: 30s
+```
+
+A check that fails once because a service was still warming up, or a download that hit a network blip, would fail the whole run. With `retry` the leg that failed waits `wait` and is tried again, up to `attempts` tries in all, and starts clean each time. The log says `Try 1 of 3 failed: <reason>. Trying again in 30s.`, the run page shows `try 2 of 3`, and a leg that passed later says `succeeded on try 2`. If the last try fails, the run fails with the last reason, starting `after 3 tries: `. `timeout` applies to each try, and steps that `need` this step wait through the tries.
+
+Only for actions that are safe to repeat: `verify`, `git-checkout`, `run-code`, `cf-invalidation` and `s3-action` with `do: get`. An unknown outcome and a cancelled run are never tried again. `run-code` also has `retries_on_interruption` for a Spot reclaim inside one try; `retry` counts whole failed tries on top of it.
 
 ### Optional: stable_for
 
@@ -1829,11 +1861,13 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `approval.slack` | No | A channel starting with `#`, in quotes, or `none`. |
 | `notify.slack` | No | A channel name starting with `#`, in quotes. Also used for approval messages when `approval.slack` is not set. |
 | `steps[].name` | Yes | A name, unique in the job. |
-| `steps[].use` | Yes | An action: `copy-config`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ec2-action`, `asg-action`, `s3-action`, `run-code`, `s3-publish` or `cf-invalidation`. |
+| `steps[].use` | Yes | An action: `copy-config`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ec2-action`, `asg-action`, `s3-action`, `run-code`, `s3-publish`, `cf-invalidation` or `slack-message`. |
 | `steps[].group` | Yes | A group id from `groups`. |
 | `steps[].needs` | No | Step names, or mappings with `step` and `scope` (`step` or `service`). |
 | `steps[].max_parallel` | No | At least 1. Left out: no limit. |
 | `steps[].timeout` | No | A duration. On every action except `copy-config`. Left out: 15 minutes (30 for `s3-action`, `run-code` and `s3-publish`). At most 6 hours on `run-code`. |
+| `steps[].retry` | No | `attempts` (2 to 5) and `wait` (`0s` to `10m`, default `10s`). Only on `verify`, `git-checkout`, `run-code`, `cf-invalidation` and `s3-action` with `do: get`. |
+| `steps[].channel`, `steps[].text` | With `slack-message` | The channel, starting with `#` and in quotes, and the message (1 to 2000 characters; placeholders work). |
 | `steps[].stable_for` | No | A duration from 1 second to 1 hour. Only on `verify` steps. Left out: 30 seconds. |
 | `steps[].count` | No | A whole number from 1 to 10000. Only on `ecs-resume` and `asg-action` steps. Used only when nothing was recorded. |
 | `steps[].do` | With `s3-action`, `ec2-action` and `asg-action` | `s3-action`: `get`, `put` or `delete`. `ec2-action`: `start`, `stop` or `reboot`. `asg-action`: `start`, `stop`, `refresh` or `set`. |
