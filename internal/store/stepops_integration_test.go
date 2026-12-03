@@ -179,32 +179,38 @@ func TestAnIntendedAndADoneAliasMoveOfOneLegGiveOneRestoreSource(t *testing.T) {
 	pool := newPool(t)
 	fx := newRunFixture(t, pool)
 
-	run := fx.run("succeeded")
-	run.Environment = "fn-env3"
-	steps := []RunStep{{Name: "deploy-fn", Use: "lambda-deploy", GroupID: "g", Position: 0, Needs: []byte(`[]`)}}
-	zero := int64(0)
-	created, err := InsertRun(ctx, pool, run, steps, []Leg{{StepID: &zero, Kind: "step", Service: "orders3", State: "succeeded"}})
-	if err != nil {
-		t.Fatalf("InsertRun: %v", err)
-	}
-	legs, err := LegsOfRun(ctx, pool, created.ID)
-	if err != nil || len(legs) != 1 {
-		t.Fatalf("legs = %v (%v)", legs, err)
-	}
-	rows := []struct {
+	type row struct {
 		seq        int
 		key, state string
 		to         string
-	}{{1, "update-alias:1", "intended", "8-intended"}, {2, "update-alias:1:t2", "done", "8"}}
-	for _, row := range rows {
-		if _, err := pool.Exec(ctx, `INSERT INTO operations (leg_id, seq, name, key, intent, state, at) VALUES ($1, $2, 'update-alias', $3, $4::jsonb, $5, now())`,
-			legs[0].ID, row.seq, row.key, `{"function":"orders-fn","region":"eu-west-1","alias":"live","from":"7","to":"`+row.to+`"}`, row.state); err != nil {
-			t.Fatalf("operation: %v", err)
-		}
 	}
-	ops, err := AppliedStepIntents(ctx, pool, created.ID, "update-alias")
-	if err != nil || len(ops) != 1 || !strings.Contains(string(ops[0].Intent), `"to": "8"`) {
-		t.Fatalf("AppliedStepIntents = %+v (%v), want only the done move", ops, err)
+	orders := map[string][]row{
+		"done last":  {{1, "update-alias:1", "intended", "8-intended"}, {2, "update-alias:1:t2", "done", "8"}},
+		"done first": {{1, "update-alias:1", "done", "8"}, {2, "update-alias:1:t2", "intended", "8-intended"}},
+	}
+	for name, rows := range orders {
+		run := fx.run("succeeded")
+		run.Environment = "fn-env3"
+		steps := []RunStep{{Name: "deploy-fn", Use: "lambda-deploy", GroupID: "g", Position: 0, Needs: []byte(`[]`)}}
+		zero := int64(0)
+		created, err := InsertRun(ctx, pool, run, steps, []Leg{{StepID: &zero, Kind: "step", Service: "orders3", State: "succeeded"}})
+		if err != nil {
+			t.Fatalf("InsertRun: %v", err)
+		}
+		legs, err := LegsOfRun(ctx, pool, created.ID)
+		if err != nil || len(legs) != 1 {
+			t.Fatalf("legs = %v (%v)", legs, err)
+		}
+		for _, r := range rows {
+			if _, err := pool.Exec(ctx, `INSERT INTO operations (leg_id, seq, name, key, intent, state, at) VALUES ($1, $2, 'update-alias', $3, $4::jsonb, $5, now())`,
+				legs[0].ID, r.seq, r.key, `{"function":"orders-fn","region":"eu-west-1","alias":"live","from":"7","to":"`+r.to+`"}`, r.state); err != nil {
+				t.Fatalf("operation: %v", err)
+			}
+		}
+		ops, err := AppliedStepIntents(ctx, pool, created.ID, "update-alias")
+		if err != nil || len(ops) != 1 || !strings.Contains(string(ops[0].Intent), `"to": "8"`) {
+			t.Errorf("%s: AppliedStepIntents = %+v (%v), want only the done move", name, ops, err)
+		}
 	}
 }
 
