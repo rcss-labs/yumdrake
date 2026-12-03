@@ -110,6 +110,8 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 			s.planGroups(ctx, expanded, &plan)
 		case step.Use == "ecs-scale":
 			s.planScale(expanded, &plan)
+		case step.Use == "ecs-run-task":
+			s.planRunTask(expanded, &plan)
 		}
 		s.svc.Steps = append(s.svc.Steps, plan)
 	}
@@ -211,6 +213,8 @@ func (s *serviceRun) stepPlanOf(step spec.Step) manifest.StepPlan {
 		if selector := s.t.env.EC2; selector != nil {
 			plan.Region, plan.Tags = selector.Region, selector.Tags
 		}
+	case "ecs-run-task":
+		plan.Command, plan.Container = step.Command, step.Container
 	case "ecs-scale":
 		plan.Set = &manifest.GroupSizes{Min: sizeOf(step.Min), Max: sizeOf(step.Max), Desired: sizeOf(step.Desired)}
 	case "asg-action":

@@ -31,6 +31,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/steps/copyconfig"
 	"github.com/rcss-labs/yumdrake/internal/steps/ec2action"
 	"github.com/rcss-labs/yumdrake/internal/steps/ecsdeploy"
+	"github.com/rcss-labs/yumdrake/internal/steps/ecsruntask"
 	"github.com/rcss-labs/yumdrake/internal/steps/ecsservice"
 	"github.com/rcss-labs/yumdrake/internal/steps/gitcheckout"
 	"github.com/rcss-labs/yumdrake/internal/steps/resolve"
@@ -92,6 +93,12 @@ func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner,
 	r.Register("ecs-shutdown", ecsservice.NewShutdown(serviceDeps))
 	r.Register("ecs-resume", ecsservice.NewResume(serviceDeps))
 	r.Register("ecs-scale", ecsservice.NewScale(serviceDeps))
+	r.Register("ecs-run-task", ecsruntask.New(ecsruntask.Deps{
+		AWS:            id.credentials.For,
+		Options:        cfg.AWS,
+		PollEvery:      cfg.RolloutPoll,
+		DefaultTimeout: cfg.RolloutTimeout,
+	}))
 	r.Register("ec2-action", ec2action.New(ec2action.Deps{
 		AWS:            id.credentials.For,
 		Options:        cfg.AWS,

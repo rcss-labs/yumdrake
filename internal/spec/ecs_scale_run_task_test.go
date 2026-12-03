@@ -152,3 +152,26 @@ func TestEcsScaleAndRunTaskActionRules(t *testing.T) {
 		}
 	}
 }
+
+// Review focus 5: each item is filled on its own and the list stays a list; text
+// that looks like a placeholder through {{ is literal, and values are never rescanned.
+func TestRunTaskCommandItemsAreFilledPerItemAndStayAList(t *testing.T) {
+	step := Step{Use: "ecs-run-task", Command: []string{"./manage", "--env={env}", "{{not_a_placeholder}}", "a  b {version}", "{x}"}}
+	if !step.UsesPlaceholder("version") || step.UsesPlaceholder("not_a_placeholder") {
+		t.Error("UsesPlaceholder must look at every item and ignore {{ }}")
+	}
+	filled, err := step.Expand(map[string]string{"env": "prod", "version": "1.2.3", "x": "{version} {{y}}"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"./manage", "--env=prod", "{not_a_placeholder}", "a  b 1.2.3", "{version} {{y}}"}
+	if strings.Join(filled.Command, "\x00") != strings.Join(want, "\x00") || len(filled.Command) != 5 {
+		t.Errorf("command = %q, want %q", filled.Command, want)
+	}
+	if step.Command[1] != "--env={env}" {
+		t.Error("Expand changed the step it was called on")
+	}
+	if _, err := (Step{Use: "ecs-run-task", Command: []string{"{nope}"}}).Expand(map[string]string{}); err == nil || !strings.Contains(err.Error(), "command[0]") {
+		t.Errorf("an unknown placeholder must name the item: %v", err)
+	}
+}

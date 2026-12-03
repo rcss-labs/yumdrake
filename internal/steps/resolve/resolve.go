@@ -155,7 +155,7 @@ type target struct {
 	// scale is set when an ecs-scale step covers the group: the plan then reads
 	// the tags and scaling to check the sizes against them.
 	scale bool
-	env              spec.ServiceEnv
+	env   spec.ServiceEnv
 	// steps are the steps of the service's group that use the generic actions;
 	// the plan resolves their placeholders and reads and checks their S3 sides.
 	steps []spec.Step
@@ -532,6 +532,10 @@ type serviceRun struct {
 	region string // where the service runs; S3 is read there too
 	// serviceOK is set when the "service exists" check passed.
 	serviceOK bool
+	// ecsService and taskDefinition are what the "service exists" check read,
+	// kept for the steps that plan against them (ecs-run-task); nil until it passed.
+	ecsService     *ecstypes.Service
+	taskDefinition *ecstypes.TaskDefinition
 
 	svc                 manifest.Service
 	core, sources, dest []manifest.Check
@@ -703,6 +707,7 @@ func (s *serviceRun) checkService(ctx context.Context) {
 	s.svc.PreviousTaskDefinition = taskDefinition
 	s.svc.PreviousVersion = previousVersion(td, s.t.env.ECRRepository)
 	s.serviceOK = true
+	s.ecsService, s.taskDefinition = found, td.TaskDefinition
 	s.add(&s.core, checkServiceExists, "passed", "ACTIVE, running "+taskDefinition)
 }
 
