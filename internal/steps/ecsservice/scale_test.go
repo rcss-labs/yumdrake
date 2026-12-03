@@ -167,6 +167,26 @@ func TestScaleTakeoverDoesNotChangeTheCountAgain(t *testing.T) {
 	}
 }
 
+// An earlier attempt only tightened the bounds (nothing needed widening and the
+// count stays) and died before the rollout wait. The live bounds already match,
+// yet the takeover must not say nothing was changed: it finishes with the wait.
+func TestScaleTakeoverAfterABoundsOnlyTightenStillWaitsForTheService(t *testing.T) {
+	f := newFixture(t) // desired 2
+	f.env.Attempt = 2
+	f.aws.withScalableTarget(resumestate.Scaling{Min: 2, Max: 6}) // the tighten went through
+	f.presetOp("set-scaling-tighten", "set-scaling-tighten:5001", "done", t0.Add(-time.Minute))
+	f.set = sizes(2, 6, -1)
+	f.want(f.run("ecs-scale"), "succeeded")
+	for _, line := range f.env.Lines() {
+		if strings.Contains(line.Text, "nothing was changed") {
+			t.Errorf("the takeover said %q", line.Text)
+		}
+	}
+	if f.aws.called("ecs:DescribeServices") < 2 {
+		t.Errorf("the takeover skipped the rollout wait: calls %v", f.aws.calls)
+	}
+}
+
 func TestScaleCancelledBeforeTheFirstChangeChangesNothing(t *testing.T) {
 	f := newFixture(t)
 	f.env.SetCancel(true)
