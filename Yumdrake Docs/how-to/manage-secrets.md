@@ -91,7 +91,7 @@ Limits: a job can still deliberately transform the value (reverse it, split it, 
 
 ## Add, change and delete an entry
 
-You need the `manage_secrets` permission (a global admin has it). Open **Admin, Secrets**. The tab is not shown to anyone else.
+Secrets is a screen of its own, in the menu right below **Inventory**. It needs `view_secrets` or `manage_secrets` (a global admin has both); the menu item is not shown to anyone else, and `/admin/secrets` leads to it. With `view_secrets` you see the list of references and nothing more. With `manage_secrets` you can also add, edit and delete them, as described below.
 
 - **Add**: enter the name, the label and the ARN.
 - **Edit**: change the label or the ARN. The name is read-only. Point the ARN at a new secret when you rotate to another one; to rotate the value itself, change it in AWS Secrets Manager and nothing changes here.
@@ -101,4 +101,4 @@ Every change is written to the audit log as `secret.create`, `secret.update` or 
 
 ## Who can manage secrets
 
-`manage_secrets` is a global action: it cannot be limited to a label, an environment or a folder. A global admin always has it. A holder of `manage_access` who is not an admin cannot grant it; only a global admin can. See [Manage users, groups and permissions](manage-users-groups-and-permissions.md).
+`view_secrets` and `manage_secrets` are global actions: they cannot be limited to a label, an environment or a folder. `manage_secrets` includes `view_secrets`. A global admin always has both. A holder of `manage_access` who is not an admin cannot grant either; only a global admin can. See [Manage users, groups and permissions](manage-users-groups-and-permissions.md).

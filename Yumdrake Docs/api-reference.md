@@ -162,9 +162,9 @@ The two `/api/v1/admin/tokens` routes answer `403` "Sign in with your browser to
 
 | Method and path | Permission | Does |
 | --- | --- | --- |
-| `GET /api/v1/inventory` | `view` | The active inventory and the state of its sync. |
-| `GET /api/v1/inventory/services/{name}` | `view` | One parsed service, with the commit it came from. |
-| `POST /api/v1/inventory/sync` | `manage_connections` | Reads the inventory now. Answers like `GET /api/v1/inventory`. |
+| `GET /api/v1/inventory` | `view` | The active inventory and the state of its sync. With `view_inventory` (or `manage_inventory`) the full answer. Without it a reduced answer, so the pages that offer environments and accounts keep working: only `commit`, `environments` and `accounts` are filled. Dropped, and sent empty so the shape does not change: `services` (`[]`, so no service blocks, variables, file names or YAML), `source` (`""`, the text of `accounts.yaml`), `activated_at`, `checked_at` and `sync_error_at` (`null`), `sync_error` (`""`) and `rejected` (`null`). |
+| `GET /api/v1/inventory/services/{name}` | `view_inventory` | One parsed service, with the commit it came from. |
+| `POST /api/v1/inventory/sync` | `manage_inventory` | Reads the inventory now. Answers like `GET /api/v1/inventory`. |
 | `GET /api/v1/admin/inventory-source` | `manage_connections` | `{"repo", "branch", "path"}`; empty strings when unset. |
 | `PUT /api/v1/admin/inventory-source` | `manage_connections` | Sets the source and reads it once. Body as above; `repo` is `owner/name`, `branch` is required. |
 | `GET /api/v1/folders` | `view` | `{"folders": [{"id", "name", "parent_id", "path", "job_count_total"}]}`. `parent_id` is null for a top-level folder; `path` is the names from the top-level folder down to this one, for example `["Backend", "Payments"]`; `job_count_total` counts the jobs in the folder and in every folder below it (0 for an empty folder). Folders are made from the `folder:` of job files (when a job is registered, or when a move is accepted, see `POST /api/v1/jobs/{id}/sync`), so there is no route to create, move or delete one. |
@@ -173,7 +173,7 @@ The two `/api/v1/admin/tokens` routes answer `403` "Sign in with your browser to
 | `GET /api/v1/jobs/{id}` | `view` | The job detail. `{id}` is the job's own id (the `job:` line of its file); a number is also accepted, see below. |
 | `POST /api/v1/jobs/{id}/sync` | `manage_jobs` | Reads that job now and answers like the job detail. It is also how a folder move is accepted, see below. |
 | `GET /api/v1/jobs/{id}/versions` | `view` | The image versions each service can be deployed at. |
-| `GET /api/v1/services/{name}` | `view` | A service page: what runs where, recent deployments and config changes. |
+| `GET /api/v1/services/{name}` | `view` | A service page: what runs where, recent deployments and config changes. Without `view_inventory` the `service` part keeps its name, file and version rule but has no `environments` blocks and an empty `source`. |
 | `GET /api/v1/versions/running` | `view` | The version of every service in every environment. |
 
 `GET /api/v1/inventory`:
@@ -376,7 +376,7 @@ Query: `days` (7, 14 or 30; default 14) and `label` (a label that exists in the 
 | `POST /api/v1/admin/aws-accounts/{id}/test` | `manage_connections` | Tests the credentials. |
 | `GET /api/v1/settings/general` | any signed-in user | `{"week_start", "default_timezone"}`: `sunday` or `monday`, and an IANA zone name. Defaults to `sunday` and `UTC` until stored. |
 | `PUT /api/v1/settings/general` | `manage_connections` | Body `{"week_start": "sunday"|"monday", "default_timezone": "Asia/Jerusalem"}`. `400` for another week start or a zone name that is empty or unknown. Writes a `settings.general.update` audit entry. Returns the settings. |
-| `GET /api/v1/admin/secrets` | `manage_secrets` | `{"secrets": [{"id", "name", "label", "arn", "created_by", "created_by_name", "created_at", "updated_by", "updated_by_name", "updated_at"}], "account", "prefix"}`, ordered by name. `account` is `""` while `YUMDRAKE_SECRETS_ACCOUNT` is not set. |
+| `GET /api/v1/admin/secrets` | `view_secrets` | `{"secrets": [{"id", "name", "label", "arn", "created_by", "created_by_name", "created_at", "updated_by", "updated_by_name", "updated_at"}], "account", "prefix"}`, ordered by name. `account` is `""` while `YUMDRAKE_SECRETS_ACCOUNT` is not set. |
 | `POST /api/v1/admin/secrets` | `manage_secrets` | Body `{"name", "label", "arn"}`. `201`. `400` for a name, label or ARN that breaks the rules (the ARN must be a Secrets Manager ARN in the orchestrator's account, with a secret name that starts with the prefix); `422` while `YUMDRAKE_SECRETS_ACCOUNT` is not set; `409` when the name exists. |
 | `PATCH /api/v1/admin/secrets/{id}` | `manage_secrets` | Body `{"label"?, "arn"?}`, at least one. The name cannot change: a body with `name` is refused with `400`. Returns the secret. |
 | `DELETE /api/v1/admin/secrets/{id}` | `manage_secrets` | Removes the reference only. `204`. |
@@ -431,9 +431,9 @@ The routes in this section need `manage_access`, except `GET /api/v1/admin/audit
 | `DELETE /api/v1/admin/grants/{id}` | `204`. |
 | `GET /api/v1/admin/audit` | The audit log. |
 
-A grant's `action` is one of `view_logs`, `run`, `cancel`, `approve`, `restore`, `freeze`, `lift_freeze`, `manage_schedules`, `manage_jobs`, `manage_connections`, `manage_access`, `manage_secrets`, `view_audit`. `label` is any valid label (lowercase letters, digits and hyphens, starting with a letter, at most 32 characters), which need not be used by an environment yet; give a label or an environment, not both; `manage_jobs`, `manage_connections`, `manage_access` and `view_audit` cannot be limited at all, and `freeze` and `lift_freeze` cannot be limited to a folder (`400`); `manage_schedules` is limited like `run`. `folder_id` 0 means any folder; a folder grant also covers the folders inside that folder.
+A grant's `action` is one of `view_logs`, `run`, `cancel`, `approve`, `restore`, `freeze`, `lift_freeze`, `manage_schedules`, `manage_jobs`, `manage_connections`, `manage_access`, `view_inventory`, `manage_inventory`, `view_secrets`, `manage_secrets`, `view_audit`. `label` is any valid label (lowercase letters, digits and hyphens, starting with a letter, at most 32 characters), which need not be used by an environment yet; give a label or an environment, not both; `manage_jobs`, `manage_connections`, `manage_access`, `view_inventory`, `manage_inventory`, `view_secrets`, `manage_secrets` and `view_audit` cannot be limited at all, and `freeze` and `lift_freeze` cannot be limited to a folder (`400`); `manage_schedules` is limited like `run`. `folder_id` 0 means any folder; a folder grant also covers the folders inside that folder.
 
-Errors for these routes: `403` when a non-admin touches administrator power, or a grant wider than their own, or a grant of `manage_access`, `manage_connections`, `manage_jobs` or `view_audit`, or creating an account, or disabling or enabling a user who is in a group holding more than the caller does; `409` "at least one enabled user must stay in an admin group", or when the thing already exists; `400` "the request names a group or folder that does not exist".
+Errors for these routes: `403` when a non-admin touches administrator power, or a grant wider than their own, or a grant of `manage_access`, `manage_connections`, `manage_jobs`, `view_secrets`, `manage_secrets` or `view_audit`, or creating an account, or disabling or enabling a user who is in a group holding more than the caller does; `409` "at least one enabled user must stay in an admin group", or when the thing already exists; `400` "the request names a group or folder that does not exist".
 
 `GET /api/v1/admin/audit` (needs `view_audit`) takes `before` (an entry id) and `limit` (default 50, at most 200), newest first:
 

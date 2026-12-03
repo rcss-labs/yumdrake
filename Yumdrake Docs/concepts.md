@@ -180,4 +180,4 @@ See [Restore a previous version](how-to/restore-a-previous-version.md).
 
 ## Permissions in one paragraph
 
-Everyone who signs in can `view`. Everything else is an action granted to a group, optionally limited to a label, an environment or a folder: `view_logs`, `run`, `cancel`, `approve`, `restore`, `freeze`, `lift_freeze`, `manage_schedules`, `manage_jobs`, `manage_connections`, `manage_access`, `manage_secrets`, `view_audit`. A group marked admin has every action. See [Manage users, groups and permissions](how-to/manage-users-groups-and-permissions.md).
+Everyone who signs in can `view`. Everything else is an action granted to a group, optionally limited to a label, an environment or a folder: `view_logs`, `run`, `cancel`, `approve`, `restore`, `freeze`, `lift_freeze`, `manage_schedules`, `manage_jobs`, `manage_connections`, `manage_access`, `view_inventory`, `manage_inventory`, `view_secrets`, `manage_secrets`, `view_audit`. A group marked admin has every action. See [Manage users, groups and permissions](how-to/manage-users-groups-and-permissions.md).
