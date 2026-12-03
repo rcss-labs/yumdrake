@@ -93,8 +93,9 @@ type fakeTask struct {
 
 // otherContainer is a container of the task besides the chosen one.
 type otherContainer struct {
-	name string
-	exit *int32
+	name   string
+	exit   *int32
+	reason string // the container's reason when it is STOPPED
 }
 
 // fakeAWS is an in-memory ECS: one service, task definitions, tasks and logs.
@@ -347,6 +348,9 @@ func (f *fakeAWS) settleTask(t *fakeTask) {
 		for i := range t.task.Containers {
 			if aws.ToString(t.task.Containers[i].Name) == o.name {
 				t.task.Containers[i].ExitCode = o.exit
+				if o.reason != "" {
+					t.task.Containers[i].Reason = aws.String(o.reason)
+				}
 			}
 		}
 	}
@@ -360,6 +364,9 @@ func (f *fakeAWS) settleTask(t *fakeTask) {
 	case t.outsideCode != "":
 		t.task.StopCode = t.outsideCode
 		t.task.StoppedReason = aws.String("Spot interruption: secret detail")
+		if t.stopReason != "" {
+			t.task.StoppedReason = aws.String(t.stopReason)
+		}
 		t.task.Containers[0].ExitCode = t.exit
 	case t.exit == nil:
 		t.task.StopCode = ecstypes.TaskStopCodeTaskFailedToStart

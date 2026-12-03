@@ -608,18 +608,19 @@ func TestRunTaskTakeoverRecognisesTheStopAnEarlierAttemptMade(t *testing.T) {
 
 // withProxy adds a "proxy" container to the task definition and the task;
 // essential nil leaves the flag out, which makes it essential.
-func (f *fixture) withProxy(essential *bool, exit int32) {
+func (f *fixture) withProxy(essential *bool, exit int32, reason string) {
 	defs := f.aws.defs[taskDef]
 	defs.ContainerDefinitions = append(defs.ContainerDefinitions, ecstypes.ContainerDefinition{Name: aws.String("proxy"), Image: aws.String("proxy:1"), Essential: essential})
 	f.aws.defs[taskDef] = defs
-	f.aws.others = []otherContainer{{name: "proxy", exit: i32(exit)}}
+	f.aws.others = []otherContainer{{name: "proxy", exit: i32(exit), reason: reason}}
 }
 
 // F4: a sidecar that crashed stops the task, and the command exits 0 on the
-// SIGTERM ECS sends it. That is not a success.
+// SIGTERM ECS sends it. That is not a success. A container definition without
+// the essential flag is essential.
 func TestRunTaskExitZeroAfterAnotherEssentialContainerFailedFailsNamingThatContainer(t *testing.T) {
 	f := newFixture(t)
-	f.withProxy(nil, 1)
+	f.withProxy(nil, 1, "")
 	out := f.run()
 	f.want(out, "failed")
 	if !strings.Contains(out.FailureShort, `"proxy"`) || !strings.Contains(out.FailureShort, "code 1") {
@@ -627,22 +628,68 @@ func TestRunTaskExitZeroAfterAnotherEssentialContainerFailedFailsNamingThatConta
 	}
 }
 
-// The chosen container was seen to exit 0 first; the other containers' codes
-// after that come from ECS stopping them.
-func TestRunTaskExitCodesOfOtherContainersStoppedAfterTheChosenOneExitedDoNotCount(t *testing.T) {
+// ECS reports the sidecars' codes from its stop in the same read as the chosen
+// container's 0: 143 and 137 are what a stop signal leaves and do not count, and
+// the task definition is not read for them.
+func TestRunTaskCodesAStopSignalExplainsDoNotFailTheStep(t *testing.T) {
+	for _, code := range []int32{143, 137} {
+		t.Run(fmt.Sprint(code), func(t *testing.T) {
+			f := newFixture(t)
+			f.withProxy(aws.Bool(true), code, "")
+			f.want(f.run(), "succeeded")
+			if n := f.aws.called("ecs:DescribeTaskDefinition"); n != 0 {
+				t.Errorf("the task definition was read %d times", n)
+			}
+		})
+	}
+}
+
+// 137 with an out-of-memory reason is a crash, not a stop.
+func TestRunTaskAnEssentialContainerKilledForMemoryFailsTheStep(t *testing.T) {
 	f := newFixture(t)
-	f.withProxy(aws.Bool(true), 137)
-	f.aws.deprovision = 1
+	f.withProxy(aws.Bool(true), 137, "OutOfMemoryError: Container killed due to memory usage")
+	out := f.run()
+	f.want(out, "failed")
+	if !strings.Contains(out.FailureShort, `"proxy"`) || !strings.Contains(out.FailureShort, "code 137") {
+		t.Errorf("short = %q", out.FailureShort)
+	}
+}
+
+// Attempt 1 saw the chosen container exit 0 with the sidecar still running and
+// died; ECS stopped the sidecar with 143. The takeover sees both and succeeds.
+func TestRunTaskTakeoverOfAStoppedTaskWithASidecarStoppedBySignalSucceeds(t *testing.T) {
+	f := newFixture(t)
+	f.withProxy(aws.Bool(true), 143, "")
+	arn := f.startedTask(0)
+	task := f.aws.tasks[arn]
+	task.others = f.aws.others
+	task.task.Containers = append(task.task.Containers, ecstypes.Container{Name: aws.String("proxy")})
+	f.resumeAt(arn, t0.Add(-time.Minute))
 	f.want(f.run(), "succeeded")
+}
+
+// A throttled spell on the task definition read does not end the leg: the task
+// has stopped and nothing is at risk, so the read is tried for up to 2 minutes.
+func TestRunTaskThrottledTaskDefinitionReadForTheSidecarCheckIsRetried(t *testing.T) {
+	f := newFixture(t)
+	f.withProxy(nil, 1, "")
+	for i := 0; i < 9; i++ {
+		f.aws.failNext["ecs:DescribeTaskDefinition"] = append(f.aws.failNext["ecs:DescribeTaskDefinition"], refusal(400, "ThrottlingException"))
+	}
+	out := f.run()
+	f.want(out, "failed")
+	if !strings.Contains(out.FailureShort, `"proxy"`) {
+		t.Errorf("short = %q", out.FailureShort)
+	}
 }
 
 // An earlier attempt stopped the task as done after the chosen container exited
 // 0 with every essential container still running; the sidecars' codes from that
-// stop do not count when a takeover first sees the task stopped.
+// stop are not judged, whatever they are.
 func TestRunTaskTakeoverOfATaskStoppedAsDoneIgnoresTheCodesItsStopCaused(t *testing.T) {
 	f := newFixture(t)
 	f.plan.Container = "migrator"
-	f.withProxy(aws.Bool(true), 143)
+	f.withProxy(aws.Bool(true), 1, "")
 	arn := f.stoppedByEarlierAttempt(reasonDone, i32(0), 0)
 	task := f.aws.tasks[arn]
 	task.task.Containers[0].Name = aws.String("migrator")
@@ -654,6 +701,48 @@ func TestRunTaskTakeoverOfATaskStoppedAsDoneIgnoresTheCodesItsStopCaused(t *test
 
 func TestRunTaskANonEssentialContainerThatFailedDoesNotFailTheStep(t *testing.T) {
 	f := newFixture(t)
-	f.withProxy(aws.Bool(false), 1)
+	f.withProxy(aws.Bool(false), 1, "")
 	f.want(f.run(), "succeeded")
+}
+
+// The grace after a cancel on a task already stopping bounds the wait.
+func TestRunTaskCancelOnATaskThatNeverFinishesStoppingEndsUnknownAfterTheGrace(t *testing.T) {
+	f := newFixture(t)
+	f.aws.deprovision = 1 << 20
+	var cancelledAt time.Time
+	describes := 0
+	f.aws.onCall = func(api string) {
+		if api != "ecs:DescribeTasks" {
+			return
+		}
+		if describes++; describes > 500 {
+			// An unbounded wait: end it through the read-failure limit, which
+			// the timing check below then reports.
+			f.aws.failAlways["ecs:DescribeTasks"] = refusal(400, "WaitDidNotEnd")
+		}
+		for _, task := range f.aws.tasks {
+			if task.stopping && cancelledAt.IsZero() {
+				f.env.SetCancel(true)
+				cancelledAt = f.clock.Now()
+			}
+		}
+	}
+	out := f.run()
+	f.want(out, "unknown")
+	if waited := f.clock.Now().Sub(cancelledAt); waited < stopGrace || waited > stopGrace+time.Minute || f.aws.called("ecs:StopTask") != 0 {
+		t.Errorf("ended %s after the cancel, StopTask called %d times", waited, f.aws.called("ecs:StopTask"))
+	}
+}
+
+// Only a user-initiated stop with the leg's text is the leg's stop: ECS stopping
+// the task for its own reason is not, whatever the reason's text.
+func TestRunTaskAStopByECSWithTheLegsTextIsNotTakenForTheLegsStop(t *testing.T) {
+	f := newFixture(t)
+	f.aws.outsideCode = ecstypes.TaskStopCodeSpotInterruption
+	f.aws.stopReason = reasonCancel
+	out := f.run()
+	f.want(out, "failed")
+	if !strings.Contains(out.FailureShort, "SpotInterruption") {
+		t.Errorf("short = %q", out.FailureShort)
+	}
 }

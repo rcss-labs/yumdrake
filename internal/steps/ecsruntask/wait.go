@@ -35,38 +35,31 @@ func (l *leg) chosenExit(task ecstypes.Task) *int32 {
 	return nil
 }
 
-// noteChosenExit remembers, the first time the chosen container is seen with an
-// exit code, which other containers had already exited by then. Those may have
-// exited first; any that exit later were stopped after the chosen one finished.
-func (l *leg) noteChosenExit(task ecstypes.Task) {
-	if l.exitedWithChosen != nil || l.chosenExit(task) == nil {
-		return
+// stopSignalled reports whether a container's end is what a stop signal leaves:
+// exit 143 (SIGTERM) or 137 (SIGKILL), unless ECS says it ran out of memory.
+func stopSignalled(c ecstypes.Container) bool {
+	switch aws.ToInt32(c.ExitCode) {
+	case 143:
+		return true
+	case 137:
+		return !strings.HasPrefix(aws.ToString(c.Reason), "OutOfMemoryError")
 	}
-	l.exitedWithChosen = map[string]bool{}
-	for _, c := range task.Containers {
-		if name := aws.ToString(c.Name); name != l.plan.Container && c.ExitCode != nil {
-			l.exitedWithChosen[name] = true
-		}
-	}
+	return false
 }
 
 // otherEssentialFailed fails the leg when another essential container of the
-// task exited with a non-zero code no later than the chosen container: ECS
-// then stopped the task and sent the chosen container SIGTERM, so its exit 0
-// is no proof the command finished. When both are first seen in the same read
-// (or only once the task is stopped, after a takeover) the order is unknown and
-// the leg fails. A container the task definition does not list is ECS's own and
-// is not judged. Nil means no such container.
+// task ended in a way a stop signal does not explain: a sidecar that crashed
+// made ECS stop the task and send the chosen container SIGTERM, so its exit 0
+// is no proof the command finished. It needs no memory of earlier reads, so a
+// takeover judges the same way. A container without an exit code, one the task
+// definition does not list (ECS's own) and one that is not essential are not
+// judged; the task definition is read only when there is something to judge.
+// Nil means no such container.
 func (l *leg) otherEssentialFailed(task ecstypes.Task) *queue.Outcome {
-	type failed struct {
-		name string
-		code int32
-	}
-	var suspects []failed
+	var suspects []ecstypes.Container
 	for _, c := range task.Containers {
-		name := aws.ToString(c.Name)
-		if name != l.plan.Container && c.ExitCode != nil && *c.ExitCode != 0 && l.exitedWithChosen[name] {
-			suspects = append(suspects, failed{name, *c.ExitCode})
+		if aws.ToString(c.Name) != l.plan.Container && c.ExitCode != nil && *c.ExitCode != 0 && !stopSignalled(c) {
+			suspects = append(suspects, c)
 		}
 	}
 	if len(suspects) == 0 {
@@ -76,24 +69,32 @@ func (l *leg) otherEssentialFailed(task ecstypes.Task) *queue.Outcome {
 	if def == "" {
 		def = l.res.TaskDefinition
 	}
+	// The task has stopped and nothing is at risk: keep trying as long as the
+	// other reads do before giving up.
 	var described *ecs.DescribeTaskDefinitionOutput
-	err := l.readRetry(func(ctx context.Context) (err error) {
-		described, err = l.cl.ECS.DescribeTaskDefinition(ctx, &ecs.DescribeTaskDefinitionInput{TaskDefinition: aws.String(def)})
-		return err
-	})
-	if err != nil || described.TaskDefinition == nil {
-		l.env.Log("error", fmt.Sprintf("Container %q exited with code 0, but another container exited with an error and the task definition could not be read to tell whether it is essential (%s).", l.plan.Container, codeOf(err)))
-		return l.stopped("unknown", "could not tell whether a failed container of the task is essential", resolve.ErrorDetail("ecs:DescribeTaskDefinition", err))
+	var err error
+	for since := l.x.d.Clock.Now(); ; {
+		err = l.readRetry(func(ctx context.Context) (err error) {
+			described, err = l.cl.ECS.DescribeTaskDefinition(ctx, &ecs.DescribeTaskDefinitionInput{TaskDefinition: aws.String(def)})
+			return err
+		})
+		if err == nil && described.TaskDefinition != nil {
+			break
+		}
+		if l.ctx.Err() != nil || l.x.d.Clock.Now().Sub(since) >= readFailureLimit || l.x.d.Clock.Sleep(l.ctx, l.x.d.PollEvery) != nil {
+			l.env.Log("error", fmt.Sprintf("Container %q exited with code 0, but another container exited with an error and the task definition could not be read to tell whether it is essential (%s).", l.plan.Container, codeOf(err)))
+			return l.stopped("unknown", "could not tell whether a failed container of the task is essential", resolve.ErrorDetail("ecs:DescribeTaskDefinition", err))
+		}
 	}
 	for _, s := range suspects {
+		name, code := aws.ToString(s.Name), *s.ExitCode
 		for _, c := range described.TaskDefinition.ContainerDefinitions {
 			// A container definition without the flag is essential.
-			if aws.ToString(c.Name) != s.name || (c.Essential != nil && !*c.Essential) {
+			if aws.ToString(c.Name) != name || (c.Essential != nil && !*c.Essential) {
 				continue
 			}
-			short := fmt.Sprintf("essential container %q exited with code %d", s.name, s.code)
-			l.env.Log("error", fmt.Sprintf("Container %q exited with code 0, but essential container %q exited with code %d before or with it; ECS then stopped the task, so the exit code does not show the command finished.", l.plan.Container, s.name, s.code))
-			return l.stopped("failed", short, fmt.Sprintf("container %q exited with code 0 after the task was stopped because of it", l.plan.Container))
+			l.env.Log("error", fmt.Sprintf("Container %q exited with code 0, but essential container %q exited with code %d, which a stop signal does not explain; ECS stopped the task because of it, so the exit code does not show the command finished.", l.plan.Container, name, code))
+			return l.stopped("failed", fmt.Sprintf("essential container %q exited with code %d", name, code), fmt.Sprintf("container %q exited with code 0 after the task was stopped because of it", l.plan.Container))
 		}
 	}
 	return nil
@@ -152,7 +153,6 @@ func (l *leg) wait() queue.Outcome {
 					l.startedAt = *task.CreatedAt
 				}
 			}
-			l.noteChosenExit(task)
 			if aws.ToString(task.LastStatus) == "STOPPED" {
 				return l.judge(task, earlyExit)
 			}
@@ -232,9 +232,8 @@ func (l *leg) stopTask(arn, reason string) {
 // Success also needs the task not to have been stopped by anything but its own
 // containers exiting or this leg (a Spot interruption, a termination notice or
 // someone else's stop fails the leg whatever the exit code: a command may exit 0
-// on SIGTERM), and no other essential container to have exited with a non-zero
-// code before the chosen one exited (ECS then stopped the task and sent the
-// chosen container SIGTERM). earlyExit is the code read before this leg stopped
+// on SIGTERM), and no other essential container to have ended in a way a stop
+// signal does not explain (see otherEssentialFailed). earlyExit is the code read before this leg stopped
 // a task whose container is not essential.
 //
 // Which of this leg's stops ended the task is read from the task's stop reason

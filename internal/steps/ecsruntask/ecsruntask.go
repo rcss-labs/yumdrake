@@ -18,7 +18,8 @@
 //
 // The step succeeds when the named container exited with 0, the task was
 // stopped only by its own containers or by this leg, and no other essential
-// container exited with a non-zero code before it. A container that is not
+// container ended in a way a stop signal does not explain (143, or 137 without
+// an out-of-memory reason). A container that is not
 // essential does not stop the task: the leg judges it as soon as it has an exit
 // code, then stops the task. A task stopped by anything else fails the leg. A
 // cancel or the timeout stops only a task nothing has asked to stop yet; a task
@@ -228,11 +229,8 @@ type leg struct {
 	// startedAt is when the task was started, by this attempt or an earlier one;
 	// zero until a task exists (and then the wait takes the task's createdAt).
 	startedAt time.Time
-	// exitedWithChosen are the other containers that already had an exit code
-	// when the chosen container's exit code was first seen; nil until then.
-	exitedWithChosen map[string]bool
-	ops              []store.Op
-	timeout          time.Duration
+	ops       []store.Op
+	timeout   time.Duration
 
 	res Result
 }
