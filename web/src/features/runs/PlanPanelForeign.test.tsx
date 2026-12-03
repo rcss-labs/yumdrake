@@ -56,6 +56,22 @@ describe("PlanPanel for a run that skips steps", () => {
     ).toBeInTheDocument();
   });
 
+  it("says which steps are skipped also while the run has no plan", async () => {
+    const run = {
+      ...planned(),
+      id: 9999,
+      skipped_steps: [
+        { step: "invalidate-cdn", services: ["web"], reason: '{label} == "prod", and {label} is "dev"' },
+      ],
+    };
+    renderApp(<PlanPanel run={run} />);
+    expect(
+      await screen.findByText(
+        'invalidate-cdn is skipped for web: when {label} == "prod", and {label} is "dev"',
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("shows nothing about skipped steps when there are none", async () => {
     renderApp(<PlanPanel run={{ ...planned(), skipped_steps: [] }} />);
     await screen.findByText("Plan");

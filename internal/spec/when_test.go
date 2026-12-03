@@ -1,6 +1,7 @@
 package spec
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -99,5 +100,85 @@ func TestStepWhenValidation(t *testing.T) {
 			}
 			expectProblem(t, problems, tc.fragment)
 		})
+	}
+}
+
+func TestUnquotedWhenHintOnlyForAStepsWhen(t *testing.T) {
+	const header = "apiVersion: yumdrake/v1\nkind: Job\njob: j\ntitle: J\nfolder: F\nenvironment:\n  labels: [dev]\ngroups:\n  g:\n    services: [site]\n"
+	cases := []struct {
+		name, text string
+		want       string // "" means no hint at all
+	}{
+		{"step with its name before", header + "steps:\n  - name: x\n    use: ecs-restart\n    group: g\n    when: {label} == \"prod\"\n",
+			`step "x": when must be a quoted text, for example when: '{label} == "prod"'`},
+		{"step with its name after", header + "steps:\n  - when: {label} == \"prod\"\n    name: \"y\"\n    use: ecs-restart\n    group: g\n",
+			`step "y": when must be a quoted text, for example when: '{label} == "prod"'`},
+		{"step without a readable name", header + "steps:\n  - use: ecs-restart\n    group: g\n    when: {label} == \"prod\"\n",
+			`when must be a quoted text, for example when: '{label} == "prod"'`},
+		{"approval when with an unrelated YAML error", header + "approval:\n  when:\n    labels: [dev]\n  expires: {oops\nsteps:\n  - name: x\n    use: ecs-restart\n    group: g\n", ""},
+		{"a when with a value in approval", header + "approval:\n  when: {labels: [dev]}\n  bad: [\nsteps: []\n", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, problems := ParseJob("jobs/j.yaml", []byte(tc.text))
+			text := problemsText(problems)
+			if tc.want == "" {
+				if strings.Contains(text, "when must be a quoted text") {
+					t.Errorf("unexpected hint:\n%s", text)
+				}
+				return
+			}
+			if !strings.Contains(text, tc.want) {
+				t.Errorf("want %q in:\n%s", tc.want, text)
+			}
+			if tc.name != "step without a readable name" && !strings.Contains(text, "invalid YAML") {
+				t.Errorf("the YAML error itself must stay:\n%s", text)
+			}
+		})
+	}
+}
+
+// Two writers of one path that never run for the same service do not need to
+// wait for each other.
+func TestTwoWorkspaceWritersThatNeverRunTogetherAreAccepted(t *testing.T) {
+	inv := genericInventory(t, apiService, siteService)
+	const writers = "  - {name: checkout-prod, use: git-checkout, group: site, repo: example-org/example-app, ref: main, to: app, when: '{label} == \"prod\"'}\n" +
+		"  - {name: checkout-dev, use: git-checkout, group: site, repo: example-org/example-app, ref: main, to: app, when: '{label} != \"prod\"'}\n"
+	const build = "  - {name: build, use: run-code, group: site, image: n:1, code: x, path: app, keep: [dist], needs: [checkout-prod, checkout-dev]}\n"
+	job, problems := ParseJob("jobs/frontend.yaml", []byte(jobYAML(siteGroup, writers+build)))
+	if len(problems) > 0 {
+		t.Fatalf("parse: %v", problems)
+	}
+	if problems := ValidateJob(job, inv); len(problems) > 0 {
+		t.Errorf("writers that never run together are valid, got: %v", problems)
+	}
+
+	// Writers that do run together in some environment are still refused.
+	const together = "  - {name: checkout-a, use: git-checkout, group: site, repo: example-org/example-app, ref: main, to: app}\n" +
+		"  - {name: checkout-b, use: git-checkout, group: site, repo: example-org/example-app, ref: main, to: app, when: '{label} == \"prod\"'}\n"
+	const reader = "  - {name: build, use: run-code, group: site, image: n:1, code: x, path: app, keep: [dist], needs: [checkout-a, checkout-b]}\n"
+	job, problems = ParseJob("jobs/frontend.yaml", []byte(jobYAML(siteGroup, together+reader)))
+	if len(problems) > 0 {
+		t.Fatalf("parse: %v", problems)
+	}
+	expectProblem(t, ValidateJob(job, inv), `step "build" reads "app" from the workspace, but steps "checkout-a" and "checkout-b" both write it and neither waits for the other`)
+}
+
+// A job stored before when existed decodes with no condition and runs as before.
+func TestStoredStepWithoutWhenDecodesAndRuns(t *testing.T) {
+	var job Job
+	stored := `{"id":"old","steps":[{"name":"x","use":"ecs-restart","group":"g","max_parallel":0,"timeout":0,"needs":[],"line":3}]}`
+	if err := json.Unmarshal([]byte(stored), &job); err != nil {
+		t.Fatal(err)
+	}
+	if job.Steps[0].When != "" {
+		t.Errorf("When = %q", job.Steps[0].When)
+	}
+	if runs, err := job.Steps[0].RunsFor(ServiceEnv{}, map[string]string{}); err != nil || !runs {
+		t.Errorf("RunsFor = %v, %v; want true", runs, err)
+	}
+	encoded, _ := json.Marshal(job.Steps[0])
+	if strings.Contains(string(encoded), `"when"`) {
+		t.Errorf("a step without when must not encode one: %s", encoded)
 	}
 }

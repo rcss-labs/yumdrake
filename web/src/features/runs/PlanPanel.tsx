@@ -10,12 +10,7 @@ import type {
   RunStep,
 } from "../../api/types";
 import { Card, DataTable, Loading, Note, Tag, type DataColumn } from "../../ui";
-import {
-  describeStep,
-  failedChecks,
-  fallbackItems,
-  taskNotes,
-} from "./planModel";
+import { describeStep, failedChecks, fallbackItems, taskNotes } from "./planModel";
 import { useRunPlan } from "./queries";
 import "./plan-panel.css";
 
@@ -170,9 +165,7 @@ function StepList({ steps }: { steps: PlanStep[] }) {
 
 /** A service no step deploys a version to: its plan has no version and puts no task definition back (a site restore). */
 function isVersionless(service: PlanService, restore: boolean) {
-  return (
-    service.version === "" && (!restore || !service.target_task_definition)
-  );
+  return service.version === "" && (!restore || !service.target_task_definition);
 }
 
 function columnsFor(
@@ -208,9 +201,7 @@ function columnsFor(
         isVersionless(service, restore) ? (
           <span className="plan-old">no version change</span>
         ) : !service.previous_version ? (
-          <span className="plan-old">
-            {service.ecs_service === "" ? "–" : "unknown"}
-          </span>
+          <span className="plan-old">{service.ecs_service === "" ? "–" : "unknown"}</span>
         ) : service.previous_version === service.version ? (
           <span className="plan-old">unchanged</span>
         ) : (
@@ -268,6 +259,21 @@ function columnsFor(
   ];
 }
 
+/** The steps the plan leaves out because their when is false. Shown with or without a plan, in an open or a closed card. */
+function SkippedSteps({ run }: { run: RunDetail }) {
+  const skipped = run.skipped_steps ?? [];
+  if (skipped.length === 0) return null;
+  return (
+    <Note tone="info" className="plan-skipped">
+      {skipped.map((entry) => (
+        <p key={`${entry.step}/${entry.reason}`}>
+          {`${entry.step} is skipped for ${entry.services.join(", ")}: when ${entry.reason}`}
+        </p>
+      ))}
+    </Note>
+  );
+}
+
 export function PlanPanel({ run }: { run: RunDetail }) {
   const { data: plan, error, isPending, refetch } = useRunPlan(run.id);
 
@@ -297,6 +303,7 @@ export function PlanPanel({ run }: { run: RunDetail }) {
             Loading plan. It appears once the run has been planned.
           </p>
         )}
+        <SkippedSteps run={run} />
       </Card>
     );
   }
@@ -305,6 +312,7 @@ export function PlanPanel({ run }: { run: RunDetail }) {
       <Card>
         <h2 className="plan-title">Plan</h2>
         <Note tone="error">The plan could not be loaded: {error?.message}</Note>
+        <SkippedSteps run={run} />
       </Card>
     );
   }
@@ -380,15 +388,7 @@ export function PlanPanel({ run }: { run: RunDetail }) {
         </div>
       </details>
       {/* Outside the details, like the failed checks: in a finished run the card is closed and this explains what is missing. */}
-      {(run.skipped_steps ?? []).length > 0 && (
-        <Note tone="info" className="plan-skipped">
-          {(run.skipped_steps ?? []).map((skipped) => (
-            <p key={`${skipped.step}/${skipped.reason}`}>
-              {`${skipped.step} is skipped for ${skipped.services.join(", ")}: when ${skipped.reason}`}
-            </p>
-          ))}
-        </Note>
-      )}
+      <SkippedSteps run={run} />
     </Card>
   );
 }

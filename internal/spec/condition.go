@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 )
 
 // MaxConditionLength is the longest text of a step's when.
@@ -38,7 +39,7 @@ func ParseCondition(text string) (Condition, error) {
 	if strings.ContainsAny(text, "\r\n") {
 		return Condition{}, errors.New("must be on one line")
 	}
-	if len(text) > MaxConditionLength {
+	if utf8.RuneCountInString(text) > MaxConditionLength { // characters, as the schema's maxLength counts
 		return Condition{}, fmt.Errorf("is longer than %d characters", MaxConditionLength)
 	}
 	if strings.TrimSpace(text) == "" {

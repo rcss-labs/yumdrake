@@ -266,13 +266,10 @@ func validateWorkspaceReads(job Job, add addProblem) {
 				continue
 			}
 			writers := writersOf(needed, read)
-			if last := graph.lastWriters(writers); len(last) > 1 {
-				names := make([]string, len(last))
-				for i, writer := range last {
-					names[i] = fmt.Sprintf("%q", writer.Name)
-				}
-				sort.Strings(names)
-				add(step.Line, "step %q reads %q from the workspace, but steps %s both write it and neither waits for the other; make one need the other", step.Name, read, strings.Join(names, " and "))
+			if last := graph.lastWriters(writers); len(last) > 1 && !anyHasWhen(last) {
+				// With a when on a writer, validateWorkspaceWritersRun decides: two
+				// writers that never run for the same service need no order.
+				add(step.Line, "%s", unorderedWritersMessage(step.Name, read, last))
 			}
 		}
 	}
@@ -322,6 +319,18 @@ func validateWorkspaceWritersRun(job Job, inv Inventory, add addProblem) {
 					if len(writers) == 0 {
 						continue // reported by validateWorkspaceReads
 					}
+					var running []Step
+					for _, writer := range writers {
+						if runs, err := writer.RunsFor(block, values); err != nil || runs {
+							running = append(running, writer)
+						}
+					}
+					if last := graph.lastWriters(running); len(last) > 1 && anyHasWhen(last) {
+						if message := unorderedWritersMessage(reader.Name, read, last); !reported[message] {
+							reported[message] = true
+							add(reader.Line, "%s", message)
+						}
+					}
 					var names []string
 					for _, writer := range writers {
 						if runs, err := writer.RunsFor(block, values); err != nil || runs {
@@ -345,6 +354,24 @@ func validateWorkspaceWritersRun(job Job, inv Inventory, add addProblem) {
 			}
 		}
 	}
+}
+
+func anyHasWhen(steps []Step) bool {
+	for _, step := range steps {
+		if step.When != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func unorderedWritersMessage(reader, read string, last []Step) string {
+	names := make([]string, len(last))
+	for i, writer := range last {
+		names[i] = fmt.Sprintf("%q", writer.Name)
+	}
+	sort.Strings(names)
+	return fmt.Sprintf("step %q reads %q from the workspace, but steps %s both write it and neither waits for the other; make one need the other", reader, read, strings.Join(names, " and "))
 }
 
 // writersOf keeps the steps that write exactly path (or a path that covers it).

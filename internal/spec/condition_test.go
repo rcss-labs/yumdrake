@@ -130,3 +130,15 @@ func TestConditionExplain(t *testing.T) {
 		t.Errorf("Explain = %q; want %q", got, want)
 	}
 }
+
+// The limit counts characters, as the schema's maxLength does, not bytes.
+func TestConditionLengthIsCountedInCharacters(t *testing.T) {
+	within := `{a} == "` + strings.Repeat("é", 491) + `"` // 500 characters, 983 bytes
+	if _, err := ParseCondition(within); err != nil {
+		t.Errorf("500 characters must be accepted: %v", err)
+	}
+	over := `{a} == "` + strings.Repeat("é", 492) + `"` // 501 characters
+	if _, err := ParseCondition(over); err == nil || !strings.Contains(err.Error(), "500 characters") {
+		t.Errorf("501 characters must be refused: %v", err)
+	}
+}
