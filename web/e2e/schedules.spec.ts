@@ -51,7 +51,7 @@ test('a person creates a weekly schedule, sees it listed, pauses it and deletes 
 
   // The schedule's own page, then the list.
   await expect(page.getByRole('heading', { name: scheduleName, level: 1 })).toBeVisible()
-  await expect(page.getByText('Not fired yet')).toBeVisible()
+  await expect(page.getByText("Hasn't come due yet.", { exact: false })).toBeVisible()
   await nav.getByRole('link', { name: 'Schedules' }).click()
   const table = page.getByRole('table', { name: 'Schedules' })
   const row = table.getByRole('row', { name: new RegExp(scheduleName) })
