@@ -286,6 +286,15 @@ describe("the job page", () => {
       },
       {
         ...base,
+        name: "promote",
+        use: "ecr-promote",
+        from: "apps/api",
+        from_account: "555566667777",
+        from_region: "eu-central-1",
+        tag: "stable",
+      },
+      {
+        ...base,
         name: "checkout",
         use: "git-checkout",
         repo: "example-org/example-app",
@@ -349,6 +358,9 @@ describe("the job page", () => {
     expect(
       within(item("delete-old")).getByText("At most 10 objects"),
     ).toBeInTheDocument();
+    expect(within(item("promote")).getByText("From: apps/api (account 555566667777)")).toBeInTheDocument();
+    expect(within(item("promote")).getByText("From region: eu-central-1")).toBeInTheDocument();
+    expect(within(item("promote")).getByText("Extra tag: stable")).toBeInTheDocument();
     expect(
       within(item("checkout")).getByText("Repository: example-org/example-app"),
     ).toBeInTheDocument();

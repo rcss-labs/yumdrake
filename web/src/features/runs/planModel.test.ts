@@ -215,6 +215,31 @@ describe("describeStep", () => {
     expect(words.details).toEqual(["Commit 0123456789ab: the run builds exactly this commit, even if the branch moves before it starts."]);
   });
 
+  it("words ecr-promote with the source, the destination, the shortened digest and the size, and says what stays as it is", () => {
+    const base = {
+      use: "ecr-promote",
+      from: "apps/api",
+      from_account: "555566667777",
+      from_region: "eu-central-1",
+      to: "111122223333.dkr.ecr.eu-west-1.amazonaws.com/api",
+      digest: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      bytes: 3 * 1024 * 1024,
+    };
+    const copy = describeStep(step({ ...base, outcome: "copy", tag: "stable" }));
+    expect(copy.headline).toBe(
+      "Copy apps/api (read with account 555566667777, region eu-central-1) into 111122223333.dkr.ecr.eu-west-1.amazonaws.com/api",
+    );
+    expect(copy.emphasis).toBe("Image sha256:0123456789ab, 3.0 MB: will be copied");
+    expect(copy.details).toEqual([
+      "The tag stable is put on it too.",
+      "The images already in the repository are never removed, and the version tag is never overwritten.",
+      "Not covered by Restore.",
+    ]);
+    const there = describeStep(step({ ...base, outcome: "already there" }));
+    expect(there.emphasis).toBe("Image sha256:0123456789ab, 3.0 MB: already there");
+    expect(there.details).not.toContain("The tag stable is put on it too.");
+  });
+
   it("words run-code with the shortened code hash, the env as resolved and where the code is shown", () => {
     const words = describeStep(
       step({ use: "run-code", image: "node:22", path: "web", keep: ["dist", "logs"], env: { MODE: "prod" }, code_sha256: "0123456789abcdef0123" }),

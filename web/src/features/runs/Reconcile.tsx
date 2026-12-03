@@ -42,6 +42,8 @@ export function intendedOperation(leg: RunLeg, use: string): string {
       return `Start, stop or reboot the EC2 instances of ${leg.service} (check their state in the EC2 console)`
     case 'asg-action':
       return `Stop, start, resize or refresh the Auto Scaling groups of ${leg.service} (check the groups' sizes and instance refreshes in the EC2 console)`
+    case 'ecr-promote':
+      return `Copy the image of ${leg.service} into its repository (check the repository in the ECR console)`
     case 'cf-invalidation':
       return `Invalidate the CloudFront cache for ${leg.service}`
     default:

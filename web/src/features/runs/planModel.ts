@@ -229,6 +229,19 @@ export function describeStep(step: PlanStep): StepDescription {
   switch (step.use) {
     case "s3-action":
       return { ...base, ...s3ActionWords(step), unreadable };
+    case "ecr-promote": {
+      const digest = (step.digest ?? "").replace(/^sha256:/, "");
+      const image = `Image sha256:${digest.slice(0, 12)}, ${formatBytes(step.bytes ?? 0)}`;
+      const details = step.tag ? [`The tag ${step.tag} is put on it too.`] : [];
+      details.push("The images already in the repository are never removed, and the version tag is never overwritten.", NOT_RESTORED);
+      return {
+        ...base,
+        headline: `Copy ${step.from ?? ""} (read with account ${step.from_account ?? ""}, region ${step.from_region ?? ""}) into ${step.to ?? ""}`,
+        emphasis: `${image}: ${step.outcome === "already there" ? "already there" : "will be copied"}`,
+        details,
+        unreadable,
+      };
+    }
     case "git-checkout":
       return {
         ...base,
