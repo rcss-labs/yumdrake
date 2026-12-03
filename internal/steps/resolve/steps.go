@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -17,6 +16,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/smithy-go"
 
+	"github.com/rcss-labs/yumdrake/internal/awsx"
 	"github.com/rcss-labs/yumdrake/internal/github"
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/spec"
@@ -69,8 +69,7 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 		}
 		break
 	}
-	environment := spec.Environment{Name: s.r.run.Environment, Label: s.r.run.Label, AWSAccount: s.r.run.AWSAccount}
-	values := spec.PlaceholderValues(environment, s.t.name, s.t.env.Vars, s.t.version, strconv.FormatInt(s.r.run.ID, 10))
+	values := s.placeholderValues()
 	for _, step := range s.t.steps {
 		if !step.AppliesTo(s.t.env) {
 			continue // the service has no block for this step: nothing to plan
@@ -96,6 +95,8 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 			s.planGet(ctx, expanded, &plan)
 		case step.Use == "git-checkout":
 			s.planCheckout(ctx, expanded, &plan)
+		case step.Use == "ecr-promote":
+			s.planPromote(ctx, expanded, &plan)
 		case step.Use == "s3-action" && step.Do == "put":
 			s.planDestination(ctx, expanded, &plan)
 		case step.Use == "s3-publish":
@@ -188,6 +189,12 @@ func (s *serviceRun) stepPlanOf(step spec.Step) manifest.StepPlan {
 		}
 	case "git-checkout":
 		plan.Repo, plan.Ref, plan.To = step.Repo, step.Ref, step.To
+	case "ecr-promote":
+		plan.From, plan.FromAccount, plan.Tag, plan.To = step.From, orOwn(step.FromAccount), step.Tag, s.t.env.ECRRepository
+		plan.FromRegion = step.FromRegion
+		if ref, err := awsx.ParseECRRepository(s.t.env.ECRRepository, s.r.x.d.Options); err == nil && plan.FromRegion == "" {
+			plan.FromRegion = ref.Region
+		}
 	case "run-code":
 		sum := sha256.Sum256([]byte(step.Code))
 		plan.Image, plan.CodeSHA256, plan.Path, plan.Keep, plan.Env = step.Image, hex.EncodeToString(sum[:]), step.Path, step.Keep, step.Env

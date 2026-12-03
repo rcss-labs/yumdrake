@@ -28,6 +28,27 @@ func ActionDeploysImage(use string) bool {
 	return use == "ecs-deploy"
 }
 
+// GroupDeploysImage says whether some step of the group deploys the version's
+// image (see ActionDeploysImage).
+func (j Job) GroupDeploysImage(groupID string) bool {
+	for _, step := range j.Steps {
+		if step.Group == groupID && ActionDeploysImage(step.Use) {
+			return true
+		}
+	}
+	return false
+}
+
+// GroupHasPromote says whether the group has an ecr-promote step.
+func (j Job) GroupHasPromote(groupID string) bool {
+	for _, step := range j.Steps {
+		if step.Group == groupID && step.Use == "ecr-promote" {
+			return true
+		}
+	}
+	return false
+}
+
 // PromotionsFor lists the ecr-promote steps of the group that a step deploying
 // the version's image needs, directly or through other steps: these bring the
 // image the deploy then uses, so the deploy's image check is made against what

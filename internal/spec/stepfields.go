@@ -746,3 +746,22 @@ func (s Step) PromoteProblem(environmentAccount, destinationURI string) string {
 	}
 	return ""
 }
+
+// PromoteLocks lists the lock resources of a filled-in ecr-promote step: the
+// version tag and the extra tag in the destination repository, each in its
+// account and region. Another run that writes the same tag waits for this one.
+func (s Step) PromoteLocks(destinationURI, version string) []string {
+	destination, ok := ParseRepositoryURI(destinationURI)
+	if !ok || s.Use != "ecr-promote" {
+		return nil
+	}
+	tags := []string{version}
+	if s.Tag != "" && s.Tag != version {
+		tags = append(tags, s.Tag)
+	}
+	locks := make([]string, len(tags))
+	for i, tag := range tags {
+		locks[i] = "ecr:" + destination.Account + ":" + destination.Region + ":" + destination.Name + ":" + tag
+	}
+	return locks
+}

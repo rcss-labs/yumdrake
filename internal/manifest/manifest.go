@@ -117,6 +117,19 @@ type StepPlan struct {
 	Ref    string `json:"ref,omitempty"`
 	Commit string `json:"commit,omitempty"`
 
+	// ecr-promote: From, FromAccount and (here) FromRegion say where the image
+	// comes from, To is the service's repository it goes to, Tag the extra tag
+	// and Digest the image the plan pinned: the run copies exactly it. Bytes,
+	// Outcome ("copy" or "already there") and TagWas (the digest the extra tag
+	// points at now, when it is another) are what the plan saw; they are not
+	// part of Identity, so an image that arrived meanwhile voids no approval.
+	FromRegion string `json:"from_region,omitempty"`
+	Tag        string `json:"tag,omitempty"`
+	Digest     string `json:"digest,omitempty"`
+	Bytes      int64  `json:"bytes,omitempty"`
+	Outcome    string `json:"outcome,omitempty"`
+	TagWas     string `json:"tag_was,omitempty"`
+
 	// Restore is set for a restore-publish step: the publish it puts back.
 	Restore *RestorePublish `json:"restore,omitempty"`
 
@@ -199,7 +212,8 @@ type LeftAlone struct {
 // meanwhile does not void an approval; so is what an ec2-action or asg-action
 // step saw of its resources' present state (instance states and names, group
 // sizes, recorded sizes, a refresh under way), while the instance ids and group
-// names stay.
+// names stay; so is what an ecr-promote plan saw of the destination (bytes,
+// outcome, where the extra tag pointed), while the digest it pinned stays.
 func identitySteps(steps []StepPlan) []StepPlan {
 	var out []StepPlan
 	for i, step := range steps {
@@ -208,6 +222,10 @@ func identitySteps(steps []StepPlan) []StepPlan {
 			pinned := *step.Restore
 			pinned.PutBack, pinned.Remove, pinned.AlreadyBack, pinned.LeftAlone, pinned.Left = 0, 0, 0, 0, nil
 			step.Restore = &pinned
+			changed = true
+		}
+		if step.Use == "ecr-promote" && (step.Bytes != 0 || step.Outcome != "" || step.TagWas != "") {
+			step.Bytes, step.Outcome, step.TagWas = 0, "", ""
 			changed = true
 		}
 		if len(step.Instances) > 0 {

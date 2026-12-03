@@ -215,17 +215,24 @@ func (r *revalidation) ok(service, format string, args ...any) {
 // clientsFor returns the clients of the run's account in region, asking for
 // credentials once per region.
 func (r *revalidation) clientsFor(ctx context.Context, region string) (resolve.Clients, error) {
-	if c, ok := r.clients[region]; ok {
+	return r.clientsForAccount(ctx, r.run.Run.AWSAccount, region)
+}
+
+// clientsForAccount is clientsFor for another account: an ecr-promote step
+// reads its image with the source account's credential.
+func (r *revalidation) clientsForAccount(ctx context.Context, account, region string) (resolve.Clients, error) {
+	key := account + "/" + region
+	if c, ok := r.clients[key]; ok {
 		return c, nil
 	}
 	callCtx, cancel := context.WithTimeout(ctx, resolve.CallTimeout)
 	defer cancel()
-	cfg, err := r.x.d.AWS(callCtx, r.run.Run.AWSAccount, region, r.session)
+	cfg, err := r.x.d.AWS(callCtx, account, region, r.session)
 	if err != nil {
 		return resolve.Clients{}, err
 	}
 	c := r.x.d.Clients(cfg)
-	r.clients[region] = c
+	r.clients[key] = c
 	return c, nil
 }
 
@@ -245,6 +252,8 @@ func (r *revalidation) service(ctx context.Context, s manifest.Service) {
 		// A restore puts the service on a task definition that exists already:
 		// that is what must still be usable, not an image found by digest.
 		r.targetTaskDefinition(ctx, s, region)
+	} else if promotion, promoted := promotionOf(s); promoted {
+		r.promotedImage(ctx, s, promotion)
 	} else if s.ImageDigest != "" {
 		r.image(ctx, s, &region)
 	}
@@ -346,6 +355,54 @@ func (r *revalidation) targetTaskDefinition(ctx context.Context, s manifest.Serv
 }
 
 // --- ECR --------------------------------------------------------------------
+
+// promotionOf finds the ecr-promote step of the service that brings its image:
+// the one whose pinned digest is the digest the deploy will use.
+func promotionOf(s manifest.Service) (manifest.StepPlan, bool) {
+	for _, step := range s.Steps {
+		if step.Use == "ecr-promote" && !step.Unreadable && step.Digest != "" && step.Digest == s.ImageDigest {
+			return step, true
+		}
+	}
+	return manifest.StepPlan{}, false
+}
+
+// promotedImage re-checks an image an ecr-promote step will bring: it is not in
+// the service's repository yet, so what must still exist is the pinned digest
+// in the repository the promote reads it from.
+func (r *revalidation) promotedImage(ctx context.Context, s manifest.Service, promotion manifest.StepPlan) {
+	clients, err := r.clientsForAccount(ctx, promotion.FromAccount, promotion.FromRegion)
+	if err != nil {
+		r.unchecked(s.Name, resolve.ErrorDetail("sign-in", err))
+		return
+	}
+	where := fmt.Sprintf("%s (account %s, region %s)", promotion.From, promotion.FromAccount, promotion.FromRegion)
+	var out *ecr.DescribeImagesOutput
+	err = r.call(ctx, func(ctx context.Context) (callErr error) {
+		out, callErr = clients.ECR.DescribeImages(ctx, &ecr.DescribeImagesInput{
+			RegistryId: aws.String(promotion.FromAccount), RepositoryName: aws.String(promotion.From),
+			ImageIds: []ecrtypes.ImageIdentifier{{ImageDigest: aws.String(promotion.Digest)}},
+		})
+		return callErr
+	})
+	if err != nil {
+		var notFound *ecrtypes.ImageNotFoundException
+		var noRepo *ecrtypes.RepositoryNotFoundException
+		if errors.As(err, &notFound) || errors.As(err, &noRepo) {
+			r.changed(s.Name, "image sha256:%s to promote is no longer in repository %s", shortSum(promotion.Digest), where)
+			return
+		}
+		r.unchecked(s.Name, resolve.ErrorDetail("ecr:DescribeImages", err))
+		return
+	}
+	for _, detail := range out.ImageDetails {
+		if aws.ToString(detail.ImageDigest) == promotion.Digest {
+			r.ok(s.Name, "image sha256:%s to promote still exists in %s", shortSum(promotion.Digest), where)
+			return
+		}
+	}
+	r.changed(s.Name, "image sha256:%s to promote is no longer in repository %s", shortSum(promotion.Digest), where)
+}
 
 func (r *revalidation) image(ctx context.Context, s manifest.Service, region *string) {
 	ref, err := awsx.ParseECRRepository(s.ECRRepository, r.x.d.Options)
