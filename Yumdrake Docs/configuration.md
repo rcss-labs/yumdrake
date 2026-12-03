@@ -185,6 +185,7 @@ What the runner's own role needs, in addition to the workspace bucket's read, wr
 | `s3-publish` | The deployment role of the destination account may list, read, write and delete in the site bucket. The runner needs a writable temporary directory with room for the unpacked folder and the archive (`YUMDRAKE_TEMP_DIR`) and an artifact store (`YUMDRAKE_ARTIFACT_BUCKET` or `YUMDRAKE_ARTIFACT_DIR`). |
 | `ec2-action` | The deployment role of the environment's account may describe, start, stop and reboot instances: `enable_ec2_actions = true` in the target-account Terraform. |
 | `asg-action` | The deployment role may describe, update, tag and refresh Auto Scaling groups: `enable_asg_actions = true` in the target-account Terraform. |
+| `events-rule` | The deployment role may list, read, disable, enable, tag and untag EventBridge rules: `enable_events_rules = true` in the target-account Terraform. |
 | `cf-invalidation` | The deployment role of the account in the distribution's ARN may create and read invalidations of it. |
 | `verify` with a `url` | The runner must reach the address. Optionally narrow it with `YUMDRAKE_VERIFY_URL_DENY` and `YUMDRAKE_VERIFY_URL_ALLOW`. |
 | `versions.from` | The discovery role of `versions.account` (or of the environment's account) may list the build bucket and read the heads of its objects. |

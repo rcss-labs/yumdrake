@@ -126,6 +126,12 @@ variable "enable_ec2_actions" {
   default     = false
 }
 
+variable "enable_events_rules" {
+  description = "Let the deployment role list, read, disable, enable, tag and untag EventBridge rules of this account, for events-rule steps. Listing rules cannot be limited to a resource; the calls on one rule are limited to rules of this account. Leave false when no job uses events-rule here."
+  type        = bool
+  default     = false
+}
+
 variable "enable_asg_actions" {
   description = "Let the deployment role read, resize, tag and refresh Auto Scaling groups of this account, for asg-action steps. The describe calls cannot be limited to a resource; the four that change a group are limited to groups of this account. Leave false when no job uses asg-action here."
   type        = bool

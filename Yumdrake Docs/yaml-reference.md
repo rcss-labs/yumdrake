@@ -134,6 +134,7 @@ environments:
 | `environments.<env>.ecs_service` | string | With `ecr_repository` | A full ECS service ARN: `arn:aws:ecs:<region>:<account>:service/<cluster>/<service>`. The account must be the one the environment is listed under in `accounts.yaml`. Write both `ecs_service` and `ecr_repository`, or neither. |
 | `environments.<env>.ecr_repository` | string | With `ecs_service` | A full repository URI: `<account>.dkr.ecr.<region>.amazonaws.com/<repository>`. |
 | `environments.<env>.vars` | mapping | No | Named values for the placeholders of the steps. See [Vars](#vars). |
+| `environments.<env>.ec2`, `.asg`, `.events` | mapping | No | Machines or rules found by tag, for `ec2-action`, `asg-action` and `events-rule`: `region` (an AWS region) and `tags` (1 to 10 entries, keys not starting with `aws:`). `events` also takes `bus`, the name of an event bus (default: the default bus). See [Blocks: ec2, asg and events](how-to/write-the-yaml-files.md#blocks-ec2-asg-and-events). |
 | `environments.<env>.env_files` | list | No | Env files to copy from GitHub. |
 | `environments.<env>.tomls` | list | No | TOML files to copy from S3. |
 
@@ -267,7 +268,7 @@ steps:
 | `notify.slack` | string | No | A channel name starting with `#`. See [Set up Slack notifications](how-to/set-up-slack-notifications.md). |
 | `steps` | list | Yes | At least one step. |
 | `steps[].name` | string | Yes | A name, unique in the job. |
-| `steps[].use` | string | Yes | One of `copy-config`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ec2-action`, `asg-action`, `s3-action`, `git-checkout`, `run-code`, `s3-publish` and `cf-invalidation`. |
+| `steps[].use` | string | Yes | One of `copy-config`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ec2-action`, `asg-action`, `events-rule`, `s3-action`, `git-checkout`, `run-code`, `s3-publish` and `cf-invalidation`. |
 | `steps[].group` | string | Yes | A group id defined in `groups`. |
 | `steps[].max_parallel` | integer | No | At least 1. How many legs of this step run at once. Not set means no limit. |
 | `steps[].timeout` | duration | No | On every action except `copy-config`. Overrides the default wait of the action (the runner's rollout timeout for the ECS actions; 30 minutes for `s3-action`, `git-checkout`, `run-code` and `s3-publish`; 15 minutes for `cf-invalidation`). On `run-code` at most `6h`. |
@@ -275,6 +276,7 @@ steps:
 | `steps[].count` | integer | No | Only on `ecs-resume` and `asg-action` steps. The number of tasks (`ecs-resume`) or instances (`asg-action` `start`) to start when nothing was recorded. From 1 to 10000. |
 | `steps[].do` on `ec2-action` | string | Yes | `start`, `stop` or `reboot`. |
 | `steps[].do` on `asg-action` | string | Yes | `start`, `stop`, `refresh` or `set`. |
+| `steps[].do` on `events-rule` | string | Yes | `disable` or `enable`. |
 | `steps[].min`, `steps[].max`, `steps[].desired` | integer or placeholder | With `do: set`, at least one | Whole numbers from 0 to 10000, or text with placeholders that fills in to one. Only on `asg-action` steps with `do: set`. |
 | `steps[].needs` | list | No | Each item is a step name, or a mapping with `step` and `scope`. |
 | `steps[].needs[].step` | string | Yes | A step of this job, not the step itself. No cycles are allowed. |
@@ -330,6 +332,7 @@ What each action does:
 | `ecs-resume` | Starts the recorded number of tasks. Without a record, a service that already runs is left as it is, a stopped one gets the step's `count`, and with no `count` the step fails with `nothing recorded how many tasks this service had, and the step has no count`. Puts auto scaling back first, then the count, waits until the service is steady, then removes the tag. | No |
 | `ec2-action` | `do: stop`, `start` or `reboot` on the EC2 instances that the service's `ec2` block selects by tag (all tags must match; at most 50 instances; an instance in an Auto Scaling group fails the plan; `reboot` needs running instances). Acts only on the instances the plan listed and fails with `the instances changed since planning: <n> found, <m> planned` otherwise. A reboot whose call got no answer ends unknown and is never repeated. | No |
 | `asg-action` | `do: stop` records min, max and desired in the tag `yumdrake:resume` of the group and sets min and desired to 0; `start` puts them back and removes the tag (nothing recorded: a group with instances is left alone, an empty one takes `count`, otherwise the step fails); `set` applies the given `min`, `max` and `desired`; `refresh` starts an instance refresh and waits for `Successful`. At most 20 groups; acts only on the groups the plan listed. | No |
+| `events-rule` | `do: disable` tags each enabled rule that the service's `events` block selects (on its bus, all tags matching, not managed by an AWS service) with `yumdrake:resume` and switches it off; a rule that is already off is left alone and gets no tag. `enable` switches on only the rules that carry the tag and then removes it; a disabled rule without it stays off. At most 50 rules; acts only on the rules the plan listed and fails with `the rules changed since planning: <n> found, <m> planned` otherwise. Nothing to wait for. | No |
 | `s3-action` | `get` copies S3 objects (or a folder) into the run's workspace; `put` copies a workspace file or folder to S3 and never deletes; `delete` removes the objects of `target`. `get` fails with `the object changed since planning` when an object is not the one the plan saw; `delete` fails with `the objects under <target> changed since planning: <n> found, <m> planned` and deletes nothing. | Only if a field writes `{version}` |
 | `git-checkout` | Puts the files of a GitHub repository, at the commit its `ref` names, in the run's workspace folder `to`. See [git-checkout](#git-checkout). | Only if a field writes `{version}` |
 | `run-code` | Runs `code` in a one-off Fargate task in Yumdrake's own account, with the workspace entries it may read, and keeps the `keep` paths in the workspace. Exit statuses 96 to 99 are Yumdrake's (see [Troubleshooting](troubleshooting.md)). | Only if a field writes `{version}` |
@@ -338,7 +341,7 @@ What each action does:
 
 A group needs a version when any of its steps uses `copy-config` or `ecs-deploy`, or writes `{version}` in a field that takes placeholders. A group whose steps use only the other actions takes no version: the web application shows no version picker for it, the command line needs no `--set`, and giving a version is the error `group "x" takes no version: none of its steps deploys a version`. A group with a `copy-config` step followed by `ecs-restart` needs a version, because `copy-config` reads the config branch of that version. In the API the job definition marks each group with `needs_version`.
 
-Runs of `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ec2-action`, `asg-action`, `s3-action`, `git-checkout`, `run-code` and `cf-invalidation` cannot be restored. The inverse of a shutdown is a job with `ecs-resume`. A run of `s3-publish` can be restored: Restore puts back the files a publish replaced or removed and removes the files it added, leaving alone anything changed since.
+Runs of `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ec2-action`, `asg-action`, `events-rule`, `s3-action`, `git-checkout`, `run-code` and `cf-invalidation` cannot be restored. The inverse of a shutdown is a job with `ecs-resume`, and the inverse of `events-rule` `disable` is a job with `enable`. A run of `s3-publish` can be restored: Restore puts back the files a publish replaced or removed and removes the files it added, leaving alone anything changed since.
 
 ### Placeholders
 
@@ -395,7 +398,7 @@ Two steps of one run may not write the same S3 location, and a folder may not be
 | `timeout is not allowed on copy-config steps, but step "x" uses "copy-config"` | Remove `timeout` from the `copy-config` step. |
 | `stable_for is only allowed on verify steps, but step "x" uses "y"` | Remove `stable_for` or use `verify`. |
 | `count is only allowed on ecs-resume and asg-action steps, but step "x" uses "y"` | Remove `count` or use `ecs-resume` or `asg-action`. |
-| `step "x" uses ec2-action, but no service of group "g" has an ec2 block in an environment the job may run in` | Add an `ec2` block with `region` and `tags` to a service of the group (`asg` for `asg-action`). |
+| `step "x" uses ec2-action, but no service of group "g" has an ec2 block in an environment the job may run in` | Add an `ec2` block with `region` and `tags` to a service of the group (`asg` for `asg-action`, `events` for `events-rule`). |
 | `services "a" and "b" select the same EC2 instances in environment "e"` | Give the two services different tags. |
 | `group "x" takes no version: none of its steps deploys a version` | A version was given for a group that only restarts, checks, stops or starts services. |
 | `needs scope "service" requires the same group` | A service-scoped need links two steps of different groups. |

@@ -221,9 +221,9 @@ A step that acts on an ECS service, such as `ecs-deploy`, cannot run for a servi
 
 > **Why allow a service with no ECS fields?** A job is a list of services and what to do with them. A website is a service too: it has a name, it exists in some environments, it has a version and it has config. Treating it as a service means it gets the same plan, approval, permissions and history as everything else.
 
-### Blocks: ec2 and asg
+### Blocks: ec2, asg and events
 
-A service can also be a set of EC2 instances or Auto Scaling groups that you find by tag. This is how a job stops a jump host at night, or resizes a group, without naming each machine.
+A service can also be a set of EC2 instances, Auto Scaling groups or EventBridge rules that you find by tag. This is how a job stops a jump host at night, or resizes a group, without naming each machine.
 
 ```yaml
 apiVersion: yumdrake/v1
@@ -255,11 +255,25 @@ environments:
 
 | Line | Meaning |
 | --- | --- |
-| `ec2:` or `asg:` | Which machines this environment has: EC2 instances, or Auto Scaling groups. A service may have both, and may also have ECS fields. |
+| `ec2:`, `asg:` or `events:` | Which machines or rules this environment has: EC2 instances, Auto Scaling groups, or EventBridge rules. A service may have any of them together, and may also have ECS fields. |
 | `region:` | The AWS region the machines are in. Required. The account is the environment's own. |
-| `tags:` | 1 to 10 tags. A machine is selected only when it has all of them. Keys and values are not empty, a key is at most 128 characters, a value at most 256, and a key does not start with `aws:`. |
+| `bus:` | Only in `events:`. The name of the event bus the rules are on. Left out: the default event bus. Letters, digits, `.`, `-` and `_`, at most 256 characters; an ARN is not accepted. |
+| `tags:` | 1 to 10 tags. A machine or rule is selected only when it has all of them. Keys and values are not empty, a key is at most 128 characters, a value at most 256, and a key does not start with `aws:`. |
 
-Two services in one environment cannot have the same selector (the same region and the same tags): Yumdrake refuses the inventory, naming both services. Selectors that differ but overlap, such as `Role: web` and `Role: web, Env: dev`, are allowed, and a machine that matches both can be acted on by two jobs; the run locks are per selector, so those runs do not wait for each other. Terminated instances are ignored. The machines are found again every time a job is planned, so a new instance with the right tags is picked up without a change to the file.
+An `events` block looks like this:
+
+```yaml
+environments:
+  dev-01:
+    events:
+      region: eu-central-1
+      tags:
+        Role: nightly-jobs
+        Env: dev-01
+      # bus: custom-bus
+```
+
+Two services in one environment cannot have the same selector (the same region and the same tags; for `events`, also the same bus): Yumdrake refuses the inventory, naming both services. Selectors that differ but overlap, such as `Role: web` and `Role: web, Env: dev`, are allowed, and a machine that matches both can be acted on by two jobs; the run locks are per selector, so those runs do not wait for each other. Terminated instances are ignored. The machines are found again every time a job is planned, so a new instance with the right tags is picked up without a change to the file.
 
 ### Block: vars
 
@@ -915,6 +929,42 @@ The tag is written before any size changes, so if Yumdrake stops halfway the siz
 
 The same rules as for `ec2-action` apply to the limit of changes at plan time, to the locks (per tag selector), to Restore (not covered) and to the permissions (`enable_asg_actions = true`).
 
+### Action: events-rule
+
+`events-rule` switches the EventBridge rules that a service's `events` block selects by tag off and on again, for example so that nothing fires while a deploy or a migration is half done. `do` says which.
+
+```yaml
+steps:
+  - name: stop-cron
+    use: events-rule
+    do: disable
+    group: schedulers
+  - name: start-cron
+    use: events-rule
+    do: enable
+    group: schedulers
+    needs: [deploy]
+```
+
+| `do` | What it does |
+| --- | --- |
+| `disable` | For each matching rule that is enabled: writes the tag `yumdrake:resume` on the rule (its value is the run number), then disables it. A rule that is already disabled is left alone and gets no tag. |
+| `enable` | For each matching rule that has the tag `yumdrake:resume`: enables it, then removes the tag. A disabled rule without the tag is left as it is and the log says `<rule> is disabled but was not disabled by Yumdrake; left as it is`. |
+
+So `enable` only touches what `disable` touched: a rule somebody switched off on purpose stays off. The tag is written before the change on `disable`, and removed after the change on `enable`, so an interruption never loses the record: run the step again (or Check again) and it finishes the work. A step with nothing to do succeeds. The step is done as soon as every call is answered; there is nothing to wait for.
+
+Only the services of the group that have an `events` block in the environment of the run get a leg. A group where no service has one is a mistake in the job, and the parser says so.
+
+The plan lists each rule with its name, its state, its schedule (or `event pattern`) and what will happen to it, and it fails before anything changes when no rule matches or more than 50 match. A rule matches when it is on the block's bus and has all the tags. Rules that an AWS service manages (their `ManagedBy` is set) are never changed; the plan lists them as left alone. The tags are read once per rule.
+
+When the step runs, the rules that match must be the ones the plan listed. If one was added or removed in between, the step fails with `the rules changed since planning: <n> found, <m> planned` and changes nothing. Every call names the block's event bus, so a rule with the same name on another bus is not touched.
+
+**Locks.** A run locks one selector: the tags, the bus, the region and the account.
+
+**Not covered by Restore.** The opposite of a `disable` is a job with `do: enable`; the plan says so.
+
+**Access.** The deployment role needs the EventBridge permissions. In the Terraform example set `enable_events_rules = true` in the target account. See [Connect an AWS account](connect-an-aws-account.md). The rules are not created or changed otherwise; EventBridge Scheduler schedules are a different service and are not covered.
+
 ### Action: s3-action
 
 `s3-action` moves files between S3 and the run's [workspace](#the-workspace), or deletes them from S3. What it does is chosen by `do:`, which has three values: `get`, `put` and `delete`.
@@ -1553,7 +1603,7 @@ steps:
     group: machines
 ```
 
-This job asks for no version. `jumphost` has an `ec2` block and `workers` has an `asg` block (see [Blocks: ec2 and asg](#blocks-ec2-and-asg)), so each step acts on one service and skips the other. Run it from a schedule in the evening. A second job with `do: start` in both steps brings the machines back in the morning, with the group sizes that the stop wrote down.
+This job asks for no version. `jumphost` has an `ec2` block and `workers` has an `asg` block (see [Blocks: ec2, asg and events](#blocks-ec2-asg-and-events)), so each step acts on one service and skips the other. Run it from a schedule in the evening. A second job with `do: start` in both steps brings the machines back in the morning, with the group sizes that the stop wrote down.
 
 ### Restart everything, one at a time
 
@@ -1809,7 +1859,7 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `environments` | Yes | At least one entry. Each key is an environment name from `accounts.yaml`. |
 | `environments.<env>.ecs_service` | With `ecr_repository` | A full ECS service ARN, in the environment's account. Write both or neither. |
 | `environments.<env>.ecr_repository` | With `ecs_service` | A full ECR repository address. |
-| `environments.<env>.ec2`, `environments.<env>.asg` | No | `region` (an AWS region) and `tags` (1 to 10 entries; a key does not start with `aws:`). Used by `ec2-action` and `asg-action`. |
+| `environments.<env>.ec2`, `environments.<env>.asg`, `environments.<env>.events` | No | `region` (an AWS region) and `tags` (1 to 10 entries; a key does not start with `aws:`); `events` also takes `bus` (an event bus name, default `default`). Used by `ec2-action`, `asg-action` and `events-rule`. |
 | `environments.<env>.vars` | No | Names (lower-case letters, digits, underscores, at most 32, not a built-in) to text of at most 256 bytes. At most 64 per environment. |
 | `environments.<env>.env_files[]` | No | `name`, `source_env_path` (`<owner>/<repo>/<path>`) and `destination_env_path` (`s3://<bucket>/<key>`). |
 | `environments.<env>.tomls[]` | No | `name`, `source_toml_path` and `destination_toml_path` (both `s3://<bucket>/<key>`), and optionally `source_account`, a 12-digit account in quotes. |
@@ -1829,14 +1879,14 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `approval.slack` | No | A channel starting with `#`, in quotes, or `none`. |
 | `notify.slack` | No | A channel name starting with `#`, in quotes. Also used for approval messages when `approval.slack` is not set. |
 | `steps[].name` | Yes | A name, unique in the job. |
-| `steps[].use` | Yes | An action: `copy-config`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ec2-action`, `asg-action`, `s3-action`, `run-code`, `s3-publish` or `cf-invalidation`. |
+| `steps[].use` | Yes | An action: `copy-config`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ec2-action`, `asg-action`, `events-rule`, `s3-action`, `run-code`, `s3-publish` or `cf-invalidation`. |
 | `steps[].group` | Yes | A group id from `groups`. |
 | `steps[].needs` | No | Step names, or mappings with `step` and `scope` (`step` or `service`). |
 | `steps[].max_parallel` | No | At least 1. Left out: no limit. |
 | `steps[].timeout` | No | A duration. On every action except `copy-config`. Left out: 15 minutes (30 for `s3-action`, `run-code` and `s3-publish`). At most 6 hours on `run-code`. |
 | `steps[].stable_for` | No | A duration from 1 second to 1 hour. Only on `verify` steps. Left out: 30 seconds. |
 | `steps[].count` | No | A whole number from 1 to 10000. Only on `ecs-resume` and `asg-action` steps. Used only when nothing was recorded. |
-| `steps[].do` | With `s3-action`, `ec2-action` and `asg-action` | `s3-action`: `get`, `put` or `delete`. `ec2-action`: `start`, `stop` or `reboot`. `asg-action`: `start`, `stop`, `refresh` or `set`. |
+| `steps[].do` | With `s3-action`, `ec2-action`, `asg-action` and `events-rule` | `s3-action`: `get`, `put` or `delete`. `ec2-action`: `start`, `stop` or `reboot`. `asg-action`: `start`, `stop`, `refresh` or `set`. `events-rule`: `disable` or `enable`. |
 | `steps[].min`, `steps[].max`, `steps[].desired` | With `asg-action` `set`, at least one | A whole number from 0 to 10000, or a placeholder that fills in to one. |
 | `steps[].from` | With `get`, `put` and `s3-publish` | `get`: an S3 location. `put` and `s3-publish`: a workspace path. Placeholders only in an S3 location. |
 | `steps[].to` | With `get`, `put` and `s3-publish` | `get`: a workspace path. `put`: an S3 location. `s3-publish`: an S3 folder ending in `/`, never a whole bucket. |

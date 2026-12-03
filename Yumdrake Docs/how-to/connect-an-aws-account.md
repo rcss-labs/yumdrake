@@ -16,6 +16,8 @@ You need the `manage_connections` permission.
 
 For jobs that use `ec2-action` or `asg-action`, set `enable_ec2_actions` or `enable_asg_actions` to `true` in the target account's Terraform (both default to false). They add to the deployment role: `ec2:DescribeInstances`, `ec2:DescribeInstanceStatus`, `ec2:StartInstances`, `ec2:StopInstances` and `ec2:RebootInstances`; and `autoscaling:DescribeAutoScalingGroups`, `autoscaling:DescribeInstanceRefreshes`, `autoscaling:UpdateAutoScalingGroup`, `autoscaling:CreateOrUpdateTags`, `autoscaling:DeleteTags` and `autoscaling:StartInstanceRefresh`. `autoscaling:DescribeAutoScalingInstances` is added by either variable, because the `ec2-action` plan check uses it to refuse an instance that belongs to an Auto Scaling group. Starting an instance whose EBS volumes use a customer-managed KMS key also needs `kms:CreateGrant` on that key (the key policy or an IAM statement you add; the Terraform example does not); without it the instance returns to `stopped` and the leg times out. A missing permission fails the plan check with the action's name.
 
+For jobs that use `events-rule`, set `enable_events_rules` to `true` (default false). It adds `events:ListRules`, which cannot be limited to a resource, and `events:ListTagsForResource`, `events:DescribeRule`, `events:DisableRule`, `events:EnableRule`, `events:TagResource` and `events:UntagResource` on the rules of the account (any region, any event bus). Be aware that this lets the deployment role switch off any rule of the account.
+
 ## Connect the account
 
 1. Open **Admin, AWS accounts**.
