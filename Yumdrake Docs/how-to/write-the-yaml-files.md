@@ -632,6 +632,8 @@ Placeholders work in these fields, and only in these:
 | Action | Fields |
 | --- | --- |
 | `s3-action` | `from` and `from_account` with `do: get`; `to` and `to_account` with `do: put`; `target` and `account` with `do: delete`. |
+| `lambda-deploy` | `from`, when it is an `s3://` address. |
+| `lambda-invoke` | `payload`, which is JSON: here `{name}` is a placeholder only when `name` is a var or one of the usual names, and any other brace is JSON. The result must be valid JSON; a var that holds a quote or a brace can break it, and the plan then refuses the step. |
 | `asg-action` | `min`, `max` and `desired` with `do: set`. The text must fill in to a whole number from 0 to 10000. |
 | `run-code` | The values of `env`. |
 | `s3-publish` | `to` and `to_account`. |
@@ -914,6 +916,42 @@ The tag is written before any size changes, so if Yumdrake stops halfway the siz
 `min`, `max` and `desired` are whole numbers from 0 to 10000, or a [placeholder](#placeholders) that fills in to one. `count` is from 1 to 10000.
 
 The same rules as for `ec2-action` apply to the limit of changes at plan time, to the locks (per tag selector), to Restore (not covered) and to the permissions (`enable_asg_actions = true`).
+
+### Action: lambda-deploy
+
+`lambda-deploy` puts a package on the Lambda function that a service's `lambda` block names. The package is one of three things, chosen by `from`:
+
+```yaml
+steps:
+  - name: ship
+    use: lambda-deploy
+    group: fns
+    from: "s3://builds/{service}/{version}.zip"   # a zip in S3
+    alias: live
+```
+
+- `from: s3://bucket/key.zip` a zip in S3, in the function's own region. The plan pins the object by version id or ETag.
+- `from: src/dist` a workspace folder (zipped when the step runs, the same files giving the same bytes) or a `.zip` file, made by an earlier step such as `git-checkout` and `run-code`. At most 50 MB.
+- `from` left out: the container image of the service's `ecr_repository` at the group's version, pinned by digest.
+
+With `alias` the step publishes a version and points the alias at it, and it can be restored. The alias must exist: Yumdrake does not create functions or aliases. Without `alias`, the code of the function is replaced and nothing is published. The plan fails when the package is the wrong kind (`function "x" is deployed from a container image, but the step gives a zip`) and shows the code hash the function holds now, the alias and the version it points at. Only services with a `lambda` block get a leg. The step takes a lock on the function. Its permissions are `enable_lambda = true`.
+
+### Action: lambda-invoke
+
+`lambda-invoke` calls a function and checks its answer.
+
+```yaml
+  - name: warm
+    use: lambda-invoke
+    group: fns
+    needs: [ship]
+    payload: '{"mode": "warm", "env": "{env}"}'
+    qualifier: live
+    expect_text: '"ok":true'
+    timeout: 2m
+```
+
+The call waits for the answer, for `timeout` (default 1 minute, at most 15). A function that fails answers with status 200 and a function error; that fails the step with the function's own error type and message, and the tail of its log. A call that got no answer ends unknown and is never repeated, because the function may have run. Restore does not cover it.
 
 ### Action: s3-action
 
@@ -1809,6 +1847,7 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `environments` | Yes | At least one entry. Each key is an environment name from `accounts.yaml`. |
 | `environments.<env>.ecs_service` | With `ecr_repository` | A full ECS service ARN, in the environment's account. Write both or neither. |
 | `environments.<env>.ecr_repository` | With `ecs_service` | A full ECR repository address. |
+| `environments.<env>.lambda` | With `lambda-deploy` or `lambda-invoke` | `function` (a function name, no ARN, no qualifier) and `region`. Two services of one environment may not name the same function. |
 | `environments.<env>.ec2`, `environments.<env>.asg` | No | `region` (an AWS region) and `tags` (1 to 10 entries; a key does not start with `aws:`). Used by `ec2-action` and `asg-action`. |
 | `environments.<env>.vars` | No | Names (lower-case letters, digits, underscores, at most 32, not a built-in) to text of at most 256 bytes. At most 64 per environment. |
 | `environments.<env>.env_files[]` | No | `name`, `source_env_path` (`<owner>/<repo>/<path>`) and `destination_env_path` (`s3://<bucket>/<key>`). |
@@ -1829,7 +1868,8 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `approval.slack` | No | A channel starting with `#`, in quotes, or `none`. |
 | `notify.slack` | No | A channel name starting with `#`, in quotes. Also used for approval messages when `approval.slack` is not set. |
 | `steps[].name` | Yes | A name, unique in the job. |
-| `steps[].use` | Yes | An action: `copy-config`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ec2-action`, `asg-action`, `s3-action`, `run-code`, `s3-publish` or `cf-invalidation`. |
+| `steps[].use` | Yes | An action: `copy-config`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ec2-action`, `asg-action`, `lambda-deploy`, `lambda-invoke`, `s3-action`, `run-code`, `s3-publish` or `cf-invalidation`. |
+| `steps[].alias`, `steps[].qualifier`, `steps[].payload` | No | `alias` on `lambda-deploy`; `qualifier` and `payload` on `lambda-invoke`. See [Action: lambda-deploy](#action-lambda-deploy). |
 | `steps[].group` | Yes | A group id from `groups`. |
 | `steps[].needs` | No | Step names, or mappings with `step` and `scope` (`step` or `service`). |
 | `steps[].max_parallel` | No | At least 1. Left out: no limit. |

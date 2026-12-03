@@ -28,6 +28,10 @@ locals {
   # ec2-action and asg-action find their targets by tag in any region of this account.
   ec2_instance_arns = ["arn:${local.partition}:ec2:*:${local.account_id}:instance/*"]
   asg_group_arns    = ["arn:${local.partition}:autoscaling:*:${local.account_id}:autoScalingGroup:*:autoScalingGroupName/*"]
+
+  # lambda-deploy and lambda-invoke act on functions of this account in any region;
+  # the trailing * also covers the alias and version forms (function:name:qualifier).
+  lambda_function_arns = ["arn:${local.partition}:lambda:*:${local.account_id}:function:*"]
 }
 
 # ---------------------------------------------------------------- discovery
@@ -287,6 +291,47 @@ data "aws_iam_policy_document" "deployment" {
       sid       = "ResizeTagAndRefreshAutoScalingGroupsOfThisAccount"
       actions   = ["autoscaling:UpdateAutoScalingGroup", "autoscaling:CreateOrUpdateTags", "autoscaling:DeleteTags", "autoscaling:StartInstanceRefresh"]
       resources = local.asg_group_arns
+    }
+  }
+
+  # lambda-deploy, lambda-invoke and restore-lambda. Reading a function, its
+  # versions and its aliases is separate from changing or calling one, so the
+  # plan checks hold no permission to change anything.
+  dynamic "statement" {
+    for_each = var.enable_lambda ? [1] : []
+    content {
+      sid       = "ReadFunctionsVersionsAndAliasesOfThisAccount"
+      actions   = ["lambda:GetFunction", "lambda:GetFunctionConfiguration", "lambda:GetAlias", "lambda:ListVersionsByFunction"]
+      resources = local.lambda_function_arns
+    }
+  }
+
+  dynamic "statement" {
+    for_each = var.enable_lambda ? [1] : []
+    content {
+      sid       = "UpdatePublishPointAndCallFunctionsOfThisAccount"
+      actions   = ["lambda:UpdateFunctionCode", "lambda:PublishVersion", "lambda:UpdateAlias", "lambda:InvokeFunction"]
+      resources = local.lambda_function_arns
+    }
+  }
+
+  # UpdateFunctionCode reads the package with the caller's permissions: a zip in
+  # a named build bucket by a version id, and the layers of an image in a named repository.
+  dynamic "statement" {
+    for_each = var.enable_lambda && local.has_build_buckets ? [1] : []
+    content {
+      sid       = "ReadVersionsOfFilesOfNamedBuildBuckets"
+      actions   = ["s3:GetObjectVersion"]
+      resources = local.build_object_arns
+    }
+  }
+
+  dynamic "statement" {
+    for_each = var.enable_lambda && length(var.ecr_repository_arns) > 0 ? [1] : []
+    content {
+      sid       = "ReadImageLayersOfNamedRepositories"
+      actions   = ["ecr:GetDownloadUrlForLayer"]
+      resources = var.ecr_repository_arns
     }
   }
 

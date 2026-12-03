@@ -28,9 +28,13 @@ Without `--service`, every service run 12 changed is restored. Without `--yes` t
 
 ## What Restore does not undo
 
-Restore puts versions and config files back. It does not undo `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ec2-action` or `asg-action`: they change no version, so a run made only of them has no **Restore** button. To undo a shutdown, run a job with `ecs-resume`; to undo an EC2 stop or an Auto Scaling stop, run a job with `do: start`. See [Stop and start services](stop-and-start-services.md).
+Restore puts versions and config files back. It does not undo `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ec2-action`, `asg-action` or `lambda-invoke`: they change no version, so a run made only of them has no **Restore** button. To undo a shutdown, run a job with `ecs-resume`; to undo an EC2 stop or an Auto Scaling stop, run a job with `do: start`. See [Stop and start services](stop-and-start-services.md).
 
 It does not undo `s3-action`, `run-code` or `cf-invalidation` either: a `put` and a `delete` are not recorded for restore, a build changes nothing outside its workspace, and an invalidation cannot be taken back. A run that publishes a site with `s3-publish` can be restored: Restore puts back the files a publish replaced or removed and removes the files it added, leaving alone anything changed since. See [Deploy a frontend](deploy-a-frontend.md).
+
+## Restore a Lambda function
+
+A run of `lambda-deploy` with an `alias` can be restored: the restore run has a step `restore-lambda-<step>` that points the alias back at the version it held before the run. The plan shows both versions. It moves the alias only while the alias still points at the version the run set; if a later deployment moved it, the plan fails with a check naming both versions and nothing is changed. A deploy without `alias` has nothing to restore to and gets no **Restore** button. See [Deploy a Lambda function](deploy-a-lambda-function.md).
 
 ## Restore a published site
 

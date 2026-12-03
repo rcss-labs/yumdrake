@@ -1,0 +1,100 @@
+# Deploy a Lambda function
+
+This page shows how to deploy a Lambda function with Yumdrake, and how to call it afterwards. The YAML is explained in [Write the YAML files](write-the-yaml-files.md#action-lambda-deploy); here you see the three ways to give a package, what the plan shows and what to do when a step fails.
+
+## Before you start
+
+- The function and the alias (when you use one) exist. Yumdrake does not create functions or aliases.
+- In the target account, `enable_lambda` is `true`. See [Connect an AWS account](connect-an-aws-account.md).
+- The service has a `lambda` block in the environment:
+
+```yaml
+environments:
+  prod-1:
+    lambda:
+      function: orders-handler-prod
+      region: eu-central-1
+```
+
+Only services that have the block get a leg of `lambda-deploy` and `lambda-invoke`.
+
+## 1. A zip in S3
+
+```yaml
+steps:
+  - name: ship
+    use: lambda-deploy
+    group: fns
+    from: "s3://builds-{env}/{service}/{version}.zip"
+    alias: live
+```
+
+The zip is in a bucket in the function's region. The plan pins the object, so a zip uploaded after the plan is not the one deployed.
+
+## 2. From Git, built in the run
+
+```yaml
+steps:
+  - name: checkout
+    use: git-checkout
+    group: fns
+    repo: example-org/orders
+    ref: "{version}"
+    to: src
+  - name: build
+    use: run-code
+    group: fns
+    image: node:20.11-alpine
+    path: src
+    code: npm ci && npm run build && cp -r node_modules dist/
+    keep: [src/dist]
+    needs: [checkout]
+  - name: ship
+    use: lambda-deploy
+    group: fns
+    from: src/dist
+    alias: live
+    needs: [build]
+```
+
+The folder `src/dist` is zipped when the step runs. The same files give the same zip and the same hash, so a function that already holds this code is not updated again. A package sent this way may be at most 50 MB; for a bigger one, put the zip in S3.
+
+## 3. A container image
+
+```yaml
+steps:
+  - name: ship
+    use: lambda-deploy
+    group: fns
+    alias: live
+```
+
+With no `from`, the step deploys the image of the service's `ecr_repository` at the group's version, pinned by digest. The repository must be in the function's region, and the function must be a container image function.
+
+## Call the function
+
+```yaml
+  - name: warm
+    use: lambda-invoke
+    group: fns
+    needs: [ship]
+    payload: '{"mode": "warm"}'
+    qualifier: live
+    expect_text: '"ok":true'
+```
+
+A function error, a status other than 200 or an answer without `expect_text` fails the step. A call that got no answer ends unknown and is not repeated.
+
+## What the plan shows
+
+For `lambda-deploy`: the function, the code hash it holds now, the alias and the version it points at, and the source (S3 object, workspace path or image digest). The checks are `function exists`, `package type matches`, `alias exists`, `source readable` and `restore possible`. A missing permission is named: `the deployment role needs lambda:GetFunction`.
+
+## Restore
+
+A deploy with an `alias` can be restored: the alias is pointed back at the version it held, but only while it still points at the version the run set. See [Restore a previous version](restore-a-previous-version.md#restore-a-lambda-function). A deploy without `alias` cannot be restored.
+
+## When a step fails
+
+- **`function returned an error (Unhandled)`:** the function ran and failed; the log of the step shows the tail of its log.
+- **`the update of function ... failed`:** Lambda could not use the package; the reason code is in the message.
+- **Unknown:** see [Handle a failed or unknown run](handle-a-failed-or-unknown-run.md). The deploy finds its own version again and does not publish a second one; the invoke is never repeated.

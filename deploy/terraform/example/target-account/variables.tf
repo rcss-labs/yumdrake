@@ -131,3 +131,9 @@ variable "enable_asg_actions" {
   type        = bool
   default     = false
 }
+
+variable "enable_lambda" {
+  description = "Let the deployment role read, update, publish, point an alias of and call Lambda functions of this account, for lambda-deploy, lambda-invoke and the restore of a lambda-deploy. The actions are limited to functions of this account (any region); a zip in S3 is read from the build buckets and an image from the ECR repositories already named in this module. Leave false when no job uses a lambda step here."
+  type        = bool
+  default     = false
+}
