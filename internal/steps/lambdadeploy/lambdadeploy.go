@@ -1252,9 +1252,6 @@ func (l *leg) change(first int, name, label, api string, intent any, needed func
 			if name == OpUpdateAlias && strings.Contains(string(op.Result), "PreconditionFailedException") {
 				return op, l.aliasMovedFailure()
 			}
-			if name == OpPublishVersion && l.codeReplaced() {
-				return op, l.codeReplacedFailure()
-			}
 			l.env.Log("error", fmt.Sprintf("An earlier attempt's %s was refused and is not repeated.", label))
 			return op, l.stopped("failed", fmt.Sprintf("an earlier attempt's %s was refused", label), "")
 		case errors.Is(err, runner.ErrAmbiguous):

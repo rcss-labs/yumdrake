@@ -171,3 +171,39 @@ func TestACancelBeforeAnS3UpdateIsSentAgainIsUnknown(t *testing.T) {
 		t.Errorf("%q, updates %d", out.FailureShort, len(f.aws.updates))
 	}
 }
+
+// A cancel before an S3 update recorded done (hash lost) is sent again: the
+// leg's update was made, and the outcome says so.
+func TestACancelBeforeADoneS3UpdateIsSentAgainSaysTheCodeWasUpdated(t *testing.T) {
+	f := newFixture(t)
+	f.useObject("zip bytes")
+	stopWhileWaiting(t, f)
+	forgetRecordedHash(t, f.env)
+	f.env.Cancel = true
+	out := f.run()
+	f.want(out, "cancelled")
+	if out.FailureShort != "the function's code was updated; no version was published and the alias was not moved" || len(f.aws.updates) != 1 {
+		t.Errorf("%q, updates %d", out.FailureShort, len(f.aws.updates))
+	}
+}
+
+// Takeover: a publish went unanswered and was not made, and other code was
+// put on the function meanwhile: the earlier publish is settled by the list of
+// versions, so the leg ends failed (not unknown) and publishes nothing.
+func TestATakeoverAfterAnUnansweredPublishDoesNotPublishOtherCode(t *testing.T) {
+	for _, source := range sources {
+		t.Run(source.name, func(t *testing.T) {
+			f := newFixture(t)
+			source.use(f)
+			f.aws.before["lambda:PublishVersion"] = []error{errDropped}
+			f.want(f.run(), "unknown")
+			f.aws.putOtherCode("theirs=", otherImage)
+			f.env.Attempt = 2
+			out := f.run()
+			f.want(out, "failed")
+			if out.FailureShort != codeReplacedMessage || len(f.published()) != 0 || f.aws.aliases["live"] != "7" {
+				t.Errorf("%q, published %+v, alias %s", out.FailureShort, f.published(), f.aws.aliases["live"])
+			}
+		})
+	}
+}
