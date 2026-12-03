@@ -61,7 +61,7 @@ func (l *leg) scale() queue.Outcome {
 			l.env.Log("error", short+"; nothing was changed.")
 			return l.end("failed", short, "")
 		}
-		if next != *live || l.hasOp(opSetScaling) {
+		if next != *live || l.hasOp(opSetScaling) || l.hasOp(opTightenScaling) {
 			bounds = &next
 		}
 	}
@@ -77,9 +77,14 @@ func (l *leg) scale() queue.Outcome {
 		return l.end("cancelled", "cancelled before the service was changed", "")
 	}
 
-	raising := desired >= svc.DesiredCount
-	if raising && bounds != nil {
-		if out := l.setScaling(*bounds); out != nil {
+	// The count must never sit outside the bounds auto scaling holds at that
+	// moment (it would be refused or pushed back): widen first (a lower min, a
+	// higher max where the new value is wider), then set the count, then tighten
+	// to the wanted bounds.
+	if bounds != nil {
+		widened := *bounds
+		widened.Min, widened.Max = min(live.Min, bounds.Min), max(live.Max, bounds.Max)
+		if out := l.setScaling(opSetScaling, widened); out != nil {
 			return *out
 		}
 	}
@@ -88,8 +93,8 @@ func (l *leg) scale() queue.Outcome {
 			return *out
 		}
 	}
-	if !raising && bounds != nil {
-		if out := l.setScaling(*bounds); out != nil {
+	if bounds != nil {
+		if out := l.setScaling(opTightenScaling, *bounds); out != nil {
 			return *out
 		}
 	}
@@ -110,7 +115,7 @@ func (l *leg) scale() queue.Outcome {
 
 // setScaling puts the bounds on the service's scalable target, keeping its
 // suspended state, when the live bounds differ.
-func (l *leg) setScaling(want resumestate.Scaling) *queue.Outcome {
+func (l *leg) setScaling(name string, want resumestate.Scaling) *queue.Outcome {
 	needed := func() (bool, error) {
 		live, err := l.readScaling()
 		if err != nil {
@@ -121,7 +126,7 @@ func (l *leg) setScaling(want resumestate.Scaling) *queue.Outcome {
 		}
 		return *live != want, nil
 	}
-	return l.ensure(opSetScaling, "change of the auto scaling bounds", "application-autoscaling:RegisterScalableTarget",
+	return l.ensure(name, "change of the auto scaling bounds", "application-autoscaling:RegisterScalableTarget",
 		map[string]any{"resource": resumestate.ScalableTargetID(l.ref), "min": want.Min, "max": want.Max}, needed,
 		func(ctx context.Context) (any, error) {
 			_, err := l.cl.Scaling.RegisterScalableTarget(ctx, &aas.RegisterScalableTargetInput{

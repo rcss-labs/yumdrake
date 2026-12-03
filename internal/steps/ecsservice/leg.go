@@ -60,6 +60,7 @@ const (
 	opRestoreScaling     = "restore-scaling"
 	opClearResumeState   = "clear-resume-state"
 	opSetScaling         = "set-scaling"
+	opTightenScaling     = "set-scaling-tighten"
 )
 
 const (

@@ -31,12 +31,12 @@ func (f *fakeAWS) writes() string {
 	return strings.Join(f.order("ecs:UpdateService", "aas:RegisterScalableTarget"), "|")
 }
 
-func TestScaleRaisingPutsTheBoundsInBeforeTheCountSoItIsNotRefused(t *testing.T) {
+func TestScaleRaisingWidensTheBoundsBeforeTheCountAndTightensThemAfterwards(t *testing.T) {
 	f := newFixture(t) // desired 2
 	f.aws.withScalableTarget(resumestate.Scaling{Min: 1, Max: 4})
 	f.set = sizes(2, 10, 6)
 	f.want(f.run("ecs-scale"), "succeeded")
-	if got, want := f.aws.writes(), "aas:RegisterScalableTarget min=2 max=10|ecs:UpdateService desired=6"; got != want {
+	if got, want := f.aws.writes(), "aas:RegisterScalableTarget min=1 max=10|ecs:UpdateService desired=6|aas:RegisterScalableTarget min=2 max=10"; got != want {
 		t.Errorf("calls = %s, want %s", got, want)
 	}
 	if s := f.aws.scaling(); s == nil || s.Min != 2 || s.Max != 10 {
@@ -47,14 +47,14 @@ func TestScaleRaisingPutsTheBoundsInBeforeTheCountSoItIsNotRefused(t *testing.T)
 	}
 }
 
-func TestScaleLoweringSetsTheCountBeforeTheBounds(t *testing.T) {
+func TestScaleLoweringWidensFirstThenSetsTheCountThenTightens(t *testing.T) {
 	f := newFixture(t)
 	f.aws.svc.DesiredCount, f.aws.svc.RunningCount = 6, 6
 	f.aws.svc.Deployments[0].DesiredCount, f.aws.svc.Deployments[0].RunningCount = 6, 6
 	f.aws.withScalableTarget(resumestate.Scaling{Min: 2, Max: 10})
 	f.set = sizes(1, 4, 3)
 	f.want(f.run("ecs-scale"), "succeeded")
-	if got, want := f.aws.writes(), "ecs:UpdateService desired=3|aas:RegisterScalableTarget min=1 max=4"; got != want {
+	if got, want := f.aws.writes(), "aas:RegisterScalableTarget min=1 max=10|ecs:UpdateService desired=3|aas:RegisterScalableTarget min=1 max=4"; got != want {
 		t.Errorf("calls = %s, want %s", got, want)
 	}
 }
@@ -88,6 +88,9 @@ func TestScaleAlreadyAtTheWantedNumbersCallsNothing(t *testing.T) {
 	f.want(f.run("ecs-scale"), "succeeded")
 	if f.aws.writes() != "" || len(f.env.DoKeys()) != 0 {
 		t.Errorf("changes were made: %v", f.aws.calls)
+	}
+	if got := f.aws.called("ecs:DescribeServices"); got != 1 {
+		t.Errorf("DescribeServices called %d times, want 1 (no rollout wait)", got)
 	}
 }
 
@@ -171,5 +174,37 @@ func TestScaleCancelledBeforeTheFirstChangeChangesNothing(t *testing.T) {
 	f.want(f.run("ecs-scale"), "cancelled")
 	if len(f.aws.calls) != 0 {
 		t.Errorf("calls: %v", f.aws.calls)
+	}
+}
+
+// F8: the count must never sit outside the bounds auto scaling holds. First widen
+// (lower min, raise max where the new value is wider), then the count, then tighten.
+func TestScaleOrdersTheCallsSoTheCountIsNeverOutsideTheLiveBounds(t *testing.T) {
+	cases := []struct {
+		name      string
+		desired   int32 // the service's count now
+		bounds    resumestate.Scaling
+		set       *manifest.GroupSizes
+		wantCalls string
+	}{
+		{"lowering below the current minimum", 8, resumestate.Scaling{Min: 6, Max: 10}, sizes(2, -1, 3),
+			"aas:RegisterScalableTarget min=2 max=10|ecs:UpdateService desired=3"},
+		{"raising above the current maximum", 3, resumestate.Scaling{Min: 1, Max: 5}, sizes(-1, 10, 8),
+			"aas:RegisterScalableTarget min=1 max=10|ecs:UpdateService desired=8"},
+		{"tightening around the new count", 2, resumestate.Scaling{Min: 1, Max: 10}, sizes(3, 6, 4),
+			"ecs:UpdateService desired=4|aas:RegisterScalableTarget min=3 max=6"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.aws.svc.DesiredCount, f.aws.svc.RunningCount = tc.desired, tc.desired
+			f.aws.svc.Deployments[0].DesiredCount, f.aws.svc.Deployments[0].RunningCount = tc.desired, tc.desired
+			f.aws.withScalableTarget(tc.bounds)
+			f.set = tc.set
+			f.want(f.run("ecs-scale"), "succeeded")
+			if got := f.aws.writes(); got != tc.wantCalls {
+				t.Errorf("calls = %s, want %s", got, tc.wantCalls)
+			}
+		})
 	}
 }
