@@ -52,3 +52,100 @@ export function timeZones(browser: string, extra: string[] = []): string[] {
 }
 
 export const browserTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+
+export const dayShort = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+export const dayFull = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+export const dayInitials = ['S', 'M', 'T', 'W', 'T', 'F', 'S']
+
+const sortedDays = (days: number[]) => [...new Set(days)].sort((a, b) => a - b)
+
+/** The weekdays in a few words: "Every day", "Sun–Thu", "Mon–Fri", or the short names, Sunday first. */
+export function daysText(days: number[]): string {
+  const sorted = sortedDays(days)
+  const key = sorted.join(',')
+  if (key === '0,1,2,3,4,5,6') return 'Every day'
+  if (key === '0,1,2,3,4') return 'Sun–Thu'
+  if (key === '1,2,3,4,5') return 'Mon–Fri'
+  return sorted.map((day) => dayShort[day]).join(', ')
+}
+
+/** The weekdays spelled out, for a screen reader. */
+export function daysInWords(days: number[]): string {
+  const sorted = sortedDays(days)
+  return sorted.length === 7 ? 'Every day' : sorted.map((day) => dayFull[day]).join(', ')
+}
+
+/** "Los Angeles" from "America/Los_Angeles"; a zone without a city is shown as it is. */
+export const tzCity = (timeZone: string) => (timeZone.split('/').pop() ?? timeZone).replace(/_/g, ' ')
+
+function partsIn(iso: string, timeZone: string) {
+  return Object.fromEntries(
+    new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+      .formatToParts(new Date(iso))
+      .map((part) => [part.type, part.value]),
+  )
+}
+
+/** "Wed 2 Dec · 20:00": an instant on the wall clock of a time zone. */
+export function absoluteTime(iso: string, timeZone: string): string {
+  if (Number.isNaN(Date.parse(iso))) return ''
+  const p = partsIn(iso, timeZone)
+  return `${p.weekday} ${p.day} ${p.month} · ${p.hour}:${p.minute}`
+}
+
+/** "Thu 3 Dec": the day an instant falls on in a time zone. */
+export function onceDateText(iso: string, timeZone: string): string {
+  if (Number.isNaN(Date.parse(iso))) return ''
+  const p = partsIn(iso, timeZone)
+  return `${p.weekday} ${p.day} ${p.month}`
+}
+
+/** "in 12 min", "in 11h 30m", "tomorrow", "in 3 days"; "now" once the time has come. `now` is in milliseconds. */
+export function relativeIn(iso: string, now: number): string {
+  const target = Date.parse(iso)
+  if (Number.isNaN(target)) return ''
+  const minutes = Math.round((target - now) / 60_000)
+  if (minutes <= 0) return 'now'
+  if (minutes < 60) return `in ${minutes} min`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `in ${hours}h${minutes % 60 ? ` ${minutes % 60}m` : ''}`
+  const days = Math.round(hours / 24)
+  return days === 1 ? 'tomorrow' : `in ${days} days`
+}
+
+/** "DL" for "Dana Levi": the first letter of the first two words. */
+export function initials(name: string): string {
+  const letters = name.trim().split(/\s+/).filter(Boolean).slice(0, 2).map((word) => word.charAt(0).toUpperCase())
+  return letters.length === 0 ? '?' : letters.join('')
+}
+
+export interface Timing {
+  kind: 'once' | 'weekly'
+  weekdays: number[]
+  /** HH:MM on the zone's wall clock; weekly only. */
+  time: string
+  /** The instant of a one-off. */
+  onceAt: string | null
+  timezone: string
+}
+
+/**
+ * The next `count` times a schedule comes due after `now` (milliseconds), as ISO instants. A weekly schedule is read on the
+ * wall clock of its own zone, looking ahead a little over two weeks; a one-off gives its time only while it is ahead.
+ */
+export function upcomingRuns(timing: Timing, now: number, count: number): string[] {
+  if (timing.kind === 'once') {
+    return timing.onceAt !== null && Date.parse(timing.onceAt) > now ? [timing.onceAt] : []
+  }
+  if (timing.weekdays.length === 0) return []
+  const today = /^(\d{4})-(\d{2})-(\d{2})$/.exec(zonedParts(new Date(now).toISOString(), timing.timezone).date)
+  if (!today) return []
+  const runs: string[] = []
+  for (let offset = 0; offset < 15 && runs.length < count; offset++) {
+    const day = new Date(Date.UTC(Number(today[1]), Number(today[2]) - 1, Number(today[3]) + offset))
+    if (!timing.weekdays.includes(day.getUTCDay())) continue
+    const instant = zonedInstant(day.toISOString().slice(0, 10), timing.time, timing.timezone)
+    if (instant !== '' && Date.parse(instant) > now) runs.push(instant)
+  }
+  return runs
+}
