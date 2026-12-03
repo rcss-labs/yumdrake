@@ -22,6 +22,12 @@ const (
 	ManageConnections Action = "manage_connections"
 	ManageAccess      Action = "manage_access"
 	ManageSecrets     Action = "manage_secrets"
+	// ViewInventory shows the Inventory screen and the full inventory;
+	// ManageInventory (sync it) implies it. ViewSecrets shows the Secrets screen;
+	// ManageSecrets implies it. All four are global.
+	ViewInventory   Action = "view_inventory"
+	ManageInventory Action = "manage_inventory"
+	ViewSecrets     Action = "view_secrets"
 	// ManageSchedules is scoped like Run: by label, environment or folder.
 	ManageSchedules Action = "manage_schedules"
 	ViewAudit       Action = "view_audit"
@@ -35,7 +41,21 @@ const (
 var knownActions = map[Action]bool{
 	View: true, ViewLogs: true, Run: true, Cancel: true, Approve: true, Restore: true,
 	ManageJobs: true, ManageConnections: true, ManageAccess: true, ManageSecrets: true, ManageSchedules: true, ViewAudit: true,
+	ViewInventory: true, ManageInventory: true, ViewSecrets: true,
 	Freeze: true, LiftFreeze: true,
+}
+
+// impliedBy maps an action to the stronger action that includes it. It is the
+// only place the implication lives, so every check (Can, CanSomewhere, the
+// grant-delegation rule that uses Can) agrees.
+var impliedBy = map[Action]Action{
+	ViewInventory: ManageInventory,
+	ViewSecrets:   ManageSecrets,
+}
+
+// grantIsFor reports whether the grant gives a, directly or through impliedBy.
+func grantIsFor(g store.Grant, a Action) bool {
+	return g.Action == string(a) || (impliedBy[a] != "" && g.Action == string(impliedBy[a]))
 }
 
 // Target is what an action is aimed at. The zero value is for actions that
@@ -78,7 +98,7 @@ func (p Principal) Can(a Action, t Target) bool {
 	}
 	for _, grants := range [][]store.Grant{p.Grants, p.inherited} {
 		for _, g := range grants {
-			if g.Action == string(a) && grantCovers(g, t) {
+			if grantIsFor(g, a) && grantCovers(g, t) {
 				return true
 			}
 		}
@@ -98,7 +118,7 @@ func (p Principal) CanSomewhere(a Action) bool {
 	}
 	for _, grants := range [][]store.Grant{p.Grants, p.inherited} {
 		for _, g := range grants {
-			if g.Action == string(a) {
+			if grantIsFor(g, a) {
 				return true
 			}
 		}

@@ -23,6 +23,7 @@ type Grant struct {
 var grantActions = map[string]bool{
 	"view_logs": true, "run": true, "cancel": true, "approve": true, "restore": true,
 	"manage_jobs": true, "manage_connections": true, "manage_access": true, "manage_secrets": true, "view_audit": true,
+	"view_inventory": true, "manage_inventory": true, "view_secrets": true,
 	"manage_schedules": true,
 	"freeze":           true, "lift_freeze": true,
 }
@@ -30,6 +31,7 @@ var grantActions = map[string]bool{
 // unscopedActions cannot be limited to a label, environment or folder.
 var unscopedActions = map[string]bool{
 	"manage_jobs": true, "manage_connections": true, "manage_access": true, "manage_secrets": true, "view_audit": true,
+	"view_inventory": true, "manage_inventory": true, "view_secrets": true,
 }
 
 // folderlessActions can be limited to a label or an environment but not to a

@@ -66,6 +66,29 @@ func TestSecretsRequireManageSecrets(t *testing.T) {
 	h.createSecret("api_key", "API key", apiSecretARN)
 }
 
+func TestViewSecretsListsButCannotWrite(t *testing.T) {
+	h := secretsHarness(t)
+	h.createSecret("db_password", "Database", dbSecretARN)
+	viewer := h.newUser("secretsviewer")
+	h.grant(viewer.ID, "view_secrets")
+	viewerToken, _ := h.newToken(viewer.ID)
+
+	rec := h.send(sent{method: "GET", path: "/api/v1/admin/secrets", bearer: viewerToken})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list with view_secrets: %s, want 200", failure(rec))
+	}
+	for _, req := range []sent{
+		{method: "POST", path: "/api/v1/admin/secrets", body: map[string]any{"name": "a", "label": "A", "arn": apiSecretARN}},
+		{method: "PATCH", path: "/api/v1/admin/secrets/1", body: map[string]any{"label": "B"}},
+		{method: "DELETE", path: "/api/v1/admin/secrets/1"},
+	} {
+		req.bearer = viewerToken
+		if rec := h.send(req); rec.Code != http.StatusForbidden {
+			t.Errorf("%s %s with only view_secrets: %s, want 403", req.method, req.path, failure(rec))
+		}
+	}
+}
+
 func TestCreateSecretAndList(t *testing.T) {
 	h := secretsHarness(t)
 	created := h.createSecret("db_password", "  Database password  ", dbSecretARN)

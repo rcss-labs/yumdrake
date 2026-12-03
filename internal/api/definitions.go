@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/rcss-labs/yumdrake/internal/audit"
+	"github.com/rcss-labs/yumdrake/internal/auth"
 	"github.com/rcss-labs/yumdrake/internal/github"
 	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/store"
@@ -139,7 +140,27 @@ func (s *server) getInventory(w http.ResponseWriter, r *http.Request) {
 		}
 		view.Accounts = accountSummaries(inventory, connected)
 	}
+	if principal, ok := PrincipalFrom(r.Context()); !ok || !principal.Can(auth.ViewInventory, auth.Target{}) {
+		view = reducedInventory(view)
+	}
 	writeJSON(w, http.StatusOK, view)
+}
+
+// reducedInventory is what GET /api/v1/inventory answers a caller without
+// view_inventory. The pages that offer environment and account choices (runs,
+// schedules, freezes, groups, overview, git sources) need only the commit, the
+// environments and the accounts, so only those stay. Dropped: services (their
+// blocks, vars, file names and text), source (the text of accounts.yaml),
+// activated_at, checked_at, sync_error, sync_error_at and rejected (what the
+// last sync found, with its problems). Dropped fields keep their empty value,
+// so the JSON shape does not change.
+func reducedInventory(full inventoryResponse) inventoryResponse {
+	return inventoryResponse{
+		Commit:       full.Commit,
+		Environments: full.Environments,
+		Accounts:     full.Accounts,
+		Services:     []serviceSummary{},
+	}
 }
 
 // accountSummaries groups the environments of the inventory by AWS account and
