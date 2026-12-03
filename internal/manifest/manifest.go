@@ -132,6 +132,27 @@ type StepPlan struct {
 	// Count is the instance count of an asg-action start for an empty group
 	// with nothing recorded.
 	Count int `json:"count,omitempty"`
+
+	// events-rule: the event bus (Region and Tags above are the selector), the
+	// rules the plan found and the rules matching the tags that AWS services
+	// manage and that are therefore left alone. The executor acts only on rules
+	// with these names and fails when the live set differs.
+	Bus          string       `json:"bus,omitempty"`
+	Rules        []PinnedRule `json:"rules,omitempty"`
+	ManagedRules []string     `json:"managed_rules,omitempty"`
+}
+
+// PinnedRule is one EventBridge rule an events-rule step found. Only Name is
+// part of Identity; the rest is what the plan saw. Resume says the rule carries
+// the yumdrake:resume tag: an earlier disable switched it off.
+type PinnedRule struct {
+	Name string `json:"name"`
+	// ARN is what the tag calls address the rule by.
+	ARN   string `json:"arn,omitempty"`
+	State string `json:"state"`
+	// Schedule is the rule's schedule expression; "" for a rule with an event pattern.
+	Schedule string `json:"schedule,omitempty"`
+	Resume   bool   `json:"resume,omitempty"`
 }
 
 // PinnedInstance is one EC2 instance an ec2-action step found. Only ID is part
@@ -198,7 +219,8 @@ type LeftAlone struct {
 // step saw of the live prefix is left out, so a prefix another run changed
 // meanwhile does not void an approval; so is what an ec2-action or asg-action
 // step saw of its resources' present state (instance states and names, group
-// sizes, recorded sizes, a refresh under way), while the instance ids and group
+// sizes, recorded sizes, a refresh under way, a rule's state and schedule and
+// the managed rules left out), while the instance ids, group names and rule
 // names stay.
 func identitySteps(steps []StepPlan) []StepPlan {
 	var out []StepPlan
@@ -224,6 +246,14 @@ func identitySteps(steps []StepPlan) []StepPlan {
 				names[j] = PinnedGroup{Name: group.Name}
 			}
 			step.Groups = names
+			changed = true
+		}
+		if len(step.Rules) > 0 || len(step.ManagedRules) > 0 {
+			names := make([]PinnedRule, len(step.Rules))
+			for j, rule := range step.Rules {
+				names[j] = PinnedRule{Name: rule.Name}
+			}
+			step.Rules, step.ManagedRules = names, nil
 			changed = true
 		}
 		if changed {
