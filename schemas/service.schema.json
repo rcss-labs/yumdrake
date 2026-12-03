@@ -64,8 +64,14 @@
           "type": "object",
           "additionalProperties": false,
           "dependentRequired": {
-            "ecs_service": ["ecr_repository"],
-            "ecr_repository": ["ecs_service"]
+            "ecs_service": ["ecr_repository"]
+          },
+          "if": {
+            "required": ["ecr_repository"],
+            "not": { "required": ["lambda"] }
+          },
+          "then": {
+            "required": ["ecs_service"]
           },
           "properties": {
             "vars": {
@@ -133,9 +139,27 @@
                 }
               }
             },
+            "lambda": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["function", "region"],
+              "description": "The Lambda function of this service in this environment, in the environment's own account, for the lambda-deploy and lambda-invoke steps. ecr_repository may stand alone beside it: it is then the repository of the function's container image. A run locks the function; two services of one environment may not name the same function.",
+              "properties": {
+                "function": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_-]{1,64}$",
+                  "description": "The function's name, not its ARN and without a qualifier."
+                },
+                "region": {
+                  "type": "string",
+                  "pattern": "^[a-z]{2}(-[a-z]+)+-\\d$",
+                  "description": "AWS region of the function, such as eu-central-1."
+                }
+              }
+            },
             "ecs_service": {
               "type": "string",
-              "description": "ARN of the ECS service in this environment. Give it together with ecr_repository, or leave both out for a service that has no ECS service.",
+              "description": "ARN of the ECS service in this environment. Give it together with ecr_repository, or leave both out for a service that has no ECS service (ecr_repository may stand alone beside a lambda block).",
               "pattern": "^arn:aws:ecs:[a-z0-9-]+:\\d{12}:service/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+$"
             },
             "ecr_repository": {

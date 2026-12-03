@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -24,6 +25,9 @@ func (p *parser) step(n *yaml.Node) Step {
 		if step.Use == "copy-config" {
 			p.add(node.Line, "timeout is not allowed on copy-config steps, but step %q uses %q", step.Name, step.Use)
 		}
+	}
+	if node := fields["timeout"]; node != nil && step.Use == "lambda-invoke" && step.Timeout > MaxInvokeTimeout {
+		p.add(node.Line, "timeout %s is more than 15m on a lambda-invoke step: that is Lambda's own limit for one call", step.Timeout)
 	}
 	if node := fields["timeout"]; node != nil && step.Use == "run-code" && step.Timeout > maxRunCodeTimeout {
 		p.add(node.Line, "timeout %s is more than 6h on a run-code step: the task's presigned links are signed with the runner's role session, which lasts a few hours at most, and a link cannot live longer than 7 days", step.Timeout)
@@ -59,6 +63,10 @@ func (p *parser) step(n *yaml.Node) Step {
 	switch step.Use {
 	case "ec2-action":
 		step.Do = p.oneOf(p.require(fields, n, "do"), "do", actionDo[step.Use])
+	case "lambda-deploy":
+		p.lambdaDeployStep(fields, &step)
+	case "lambda-invoke":
+		p.lambdaInvokeStep(fields, &step)
 	case "asg-action":
 		p.asgActionStep(n, fields, &step)
 	case "s3-action":
@@ -166,6 +174,54 @@ func (p *parser) refuseFieldsOfOtherDo(fields map[string]*yaml.Node, step *Step)
 		if node := fields[key]; node != nil && step.Do != "" && !contains(allowedDo, step.Do) {
 			p.add(node.Line, "%s is only allowed with do: %s, but step %q has do: %s", key, strings.Join(allowedDo, " or "), step.Name, step.Do)
 			delete(fields, key)
+		}
+	}
+}
+
+// lambdaDeployStep reads from (an s3:// object with placeholders, a workspace
+// path, or nothing for the container image of the group's version) and alias.
+func (p *parser) lambdaDeployStep(fields map[string]*yaml.Node, step *Step) {
+	if node := fields["from"]; node != nil {
+		if strings.HasPrefix(node.Value, "s3://") {
+			step.From = p.s3Template(node, "from", true, false)
+			if key, ok := s3TemplateKey(step.From); ok && strings.HasSuffix(key, "/") {
+				p.add(node.Line, "from %q names a folder: it must name one object, such as s3://<bucket>/<key>.zip", step.From)
+			}
+		} else {
+			step.From = p.workspacePath(node, "from")
+		}
+	}
+	if node := fields["alias"]; node != nil {
+		step.Alias = p.text(node, "alias")
+		if problem := AliasProblem(step.Alias); step.Alias != "" && problem != "" {
+			p.add(node.Line, "%s", problem)
+		}
+	}
+}
+
+// lambdaInvokeStep reads payload, qualifier and expect_text.
+func (p *parser) lambdaInvokeStep(fields map[string]*yaml.Node, step *Step) {
+	if node := fields["payload"]; node != nil {
+		step.Payload = p.text(node, "payload")
+		if len(JSONTemplateNames(step.Payload)) == 0 {
+			// Nothing to fill in: it is what is sent, so it must be JSON now.
+			for _, problem := range step.checkPayload(false) {
+				p.add(node.Line, "%s", problem)
+			}
+		} else if length := utf8.RuneCountInString(step.Payload); length > MaxPayloadChars {
+			p.add(node.Line, "payload is %d characters, at most %d are allowed", length, MaxPayloadChars)
+		}
+	}
+	if node := fields["qualifier"]; node != nil {
+		step.Qualifier = p.text(node, "qualifier")
+		if problem := QualifierProblem(step.Qualifier); step.Qualifier != "" && problem != "" {
+			p.add(node.Line, "%s", problem)
+		}
+	}
+	if node := fields["expect_text"]; node != nil {
+		step.ExpectText = p.text(node, "expect_text")
+		if len(step.ExpectText) > maxExpectTextBytes {
+			p.add(node.Line, "expect_text is %d bytes, at most %d are allowed", len(step.ExpectText), maxExpectTextBytes)
 		}
 	}
 }

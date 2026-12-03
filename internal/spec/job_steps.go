@@ -75,7 +75,7 @@ func validateStepsAgainstInventory(job Job, inv Inventory, add addProblem) {
 			continue // reported by validateSteps
 		}
 		if kind := step.SelectorKind(); kind != "" && !groupHasBlock(group, permitted, inv, step) {
-			report(step.Line, "step %q uses %s, but no service of group %q has an %s block in an environment the job may run in", step.Name, step.Use, group.ID, kind)
+			report(step.Line, "step %q uses %s, but no service of group %q has %s block in an environment the job may run in", step.Name, step.Use, group.ID, withArticle(kind))
 		}
 		memo := newStepMemo(step)
 		for _, environment := range permitted {
@@ -115,6 +115,14 @@ func validateStepsAgainstInventory(job Job, inv Inventory, add addProblem) {
 			}
 		}
 	}
+}
+
+// withArticle puts "a" or "an" before the name of a service block.
+func withArticle(kind string) string {
+	if kind == "lambda" {
+		return "a " + kind
+	}
+	return "an " + kind
 }
 
 // groupHasBlock says whether some service of the group has the block the step's
@@ -187,7 +195,7 @@ func newStepMemo(step Step) *stepMemo {
 	memo := &stepMemo{listable: true, done: map[string]stepEvaluation{}}
 	seen := map[string]bool{}
 	for _, field := range step.templateFields() {
-		names, err := TemplateNames(*field.value)
+		names, err := field.names()
 		if err != nil {
 			memo.listable = false
 			return memo

@@ -38,6 +38,7 @@ func KnownFields(kind string) []string {
 			under("environments.*."+block+".", tagSelectorFields)
 			paths = append(paths, "environments.*."+block+".tags.*")
 		}
+		under("environments.*.lambda.", lambdaFields)
 		under("environments.*.env_files[].", envFileFields)
 		under("environments.*.tomls[].", tomlFields)
 	case "Job":

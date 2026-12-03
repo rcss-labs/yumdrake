@@ -42,8 +42,9 @@ var (
 	environmentFields = []string{"name", "label", "config_fallback"}
 	serviceFile       = []string{"name", "versions", "environments"}
 	versionsFields    = []string{"pattern", "sort", "limit", "from", "account"}
-	serviceEnvFields  = []string{"ecs_service", "ecr_repository", "vars", "ec2", "asg", "env_files", "tomls"}
+	serviceEnvFields  = []string{"ecs_service", "ecr_repository", "vars", "ec2", "asg", "lambda", "env_files", "tomls"}
 	tagSelectorFields = []string{"region", "tags"}
+	lambdaFields      = []string{"function", "region"}
 	envFileFields     = []string{"name", "source_env_path", "destination_env_path"}
 	tomlFields        = []string{"name", "source_toml_path", "destination_toml_path", "source_account"}
 	jobFile           = []string{"job", "title", "folder", "environment", "groups", "approval", "notify", "steps"}
@@ -61,6 +62,7 @@ var (
 		"distribution", "paths",
 		"url", "expect_status", "expect_text",
 		"min", "max", "desired",
+		"alias", "payload", "qualifier",
 	}
 	cacheControlFields = []string{"match", "value"}
 	needFields         = []string{"step", "scope"}
@@ -774,7 +776,14 @@ func (p *parser) serviceEnv(n *yaml.Node) ServiceEnv {
 	fields := p.fields(n, "service environment", serviceEnvFields...)
 	// ecs_service and ecr_repository come as a pair: both, or neither (a service
 	// that only owns files and vars, such as a static site).
-	if fields != nil && (fields["ecs_service"] != nil || fields["ecr_repository"] != nil) {
+	// A lambda block lets ecr_repository stand alone: it is then the repository
+	// of the function's container image, and there is no ECS service.
+	imageOfFunction := fields != nil && fields["lambda"] != nil && fields["ecs_service"] == nil && fields["ecr_repository"] != nil
+	switch {
+	case imageOfFunction:
+		env.ECRRepository = p.matching(fields["ecr_repository"], "ecr_repository", ecrRepositoryRegexp,
+			"a full URI such as <account>.dkr.ecr.<region>.amazonaws.com/<repository>")
+	case fields != nil && (fields["ecs_service"] != nil || fields["ecr_repository"] != nil):
 		env.ECSService = p.matching(p.require(fields, n, "ecs_service"), "ecs_service", ecsServicePattern,
 			"a full ARN such as arn:aws:ecs:<region>:<account>:service/<cluster>/<service>")
 		env.ECRRepository = p.matching(p.require(fields, n, "ecr_repository"), "ecr_repository", ecrRepositoryRegexp,
@@ -783,6 +792,7 @@ func (p *parser) serviceEnv(n *yaml.Node) ServiceEnv {
 	env.Vars = p.vars(fields["vars"])
 	env.EC2 = p.tagSelector(fields["ec2"], "ec2")
 	env.ASG = p.tagSelector(fields["asg"], "asg")
+	env.Lambda = p.lambdaBlock(fields["lambda"])
 	envFiles := p.optionalSequence(fields["env_files"], "env_files")
 	p.limitEntries(fields["env_files"], len(envFiles), "env_files", maxListEntries)
 	for _, item := range envFiles {
@@ -807,6 +817,23 @@ func (p *parser) serviceEnv(n *yaml.Node) ServiceEnv {
 		env.Tomls = append(env.Tomls, toml)
 	}
 	return env
+}
+
+// lambdaBlock reads a lambda block: the function's name and region. It returns
+// nil when the block is absent.
+func (p *parser) lambdaBlock(n *yaml.Node) *LambdaBlock {
+	if n == nil {
+		return nil
+	}
+	block := &LambdaBlock{Line: n.Line}
+	fields := p.fields(n, "lambda", lambdaFields...)
+	if fields == nil {
+		return block
+	}
+	block.Function = p.matching(p.require(fields, n, "function"), "lambda.function", functionNamePattern,
+		"a function name (letters, digits, - and _, at most 64 characters), not an ARN and without a qualifier")
+	block.Region = p.matching(p.require(fields, n, "region"), "lambda.region", awsRegionPattern, "a region such as eu-central-1")
+	return block
 }
 
 // tagSelector reads an ec2 or asg block: a region and the tags every matching

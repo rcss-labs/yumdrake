@@ -107,7 +107,7 @@ func TestRegisterCoversEveryKind(t *testing.T) {
 	}
 }
 
-var versionlessKinds = []string{"ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "run-code", "s3-publish", "restore-publish", "cf-invalidation", "ec2-action", "asg-action"}
+var versionlessKinds = []string{"ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "run-code", "s3-publish", "restore-publish", "cf-invalidation", "ec2-action", "asg-action", "lambda-deploy", "lambda-invoke", "restore-lambda"}
 
 // versionlessClaim is a step leg of a group that deploys no version: the
 // outcome words come from the service name.
