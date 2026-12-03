@@ -115,7 +115,7 @@ func (l *leg) judge(task ecstypes.Task, timedOut, cancelled bool) queue.Outcome 
 	}
 	ours := task.StopCode == ecstypes.TaskStopCodeUserInitiated
 	switch {
-	case exit != nil && *exit == 0 && !(ours && (cancelled || timedOut)):
+	case exit != nil && *exit == 0 && (!ours || (!cancelled && !timedOut)):
 		l.res.ExitCode = exit
 		l.env.Log("ok", fmt.Sprintf("Container %q exited with code 0.", l.plan.Container))
 		return l.end("succeeded", "", "")
