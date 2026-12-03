@@ -309,4 +309,26 @@ describe("describeStep", () => {
     expect(headline({ do: "refresh" })).toBe("Refresh the instances of workers-dev");
     expect(describeStep(step({ use: "asg-action", do: "stop", groups: [group] })).details).toContain("Not covered by Restore.");
   });
+
+  it("words an ecs-scale step with the sizes it gives and says it cannot be restored", () => {
+    const words = describeStep(step({ use: "ecs-scale", set: { min: 2, desired: 6 } }));
+    expect(words.headline).toBe("Set the service to min 2, desired 6");
+    expect(words.details).toContain("Not covered by Restore.");
+  });
+
+  it("words an ecs-run-task step with its command as a list, the container and the revision it runs", () => {
+    const base = {
+      use: "ecs-run-task",
+      command: ["./manage", "migrate", "--name=a b"],
+      container: "app",
+      task_definition: "arn:aws:ecs:eu-west-1:111122223333:task-definition/web:5",
+    };
+    const plain = describeStep(step(base));
+    expect(plain.headline).toBe('Run ["./manage","migrate","--name=a b"] in container "app"');
+    expect(plain.details).toEqual(["Runs task definition web:5 as it is now", "Not covered by Restore."]);
+    const swapped = describeStep(step({ ...base, new_revision: true, image: "111122223333.dkr.ecr.eu-west-1.amazonaws.com/web@sha256:abc" }));
+    expect(swapped.details[0]).toBe(
+      "Runs a new revision of web:5 with image 111122223333.dkr.ecr.eu-west-1.amazonaws.com/web@sha256:abc",
+    );
+  });
 });

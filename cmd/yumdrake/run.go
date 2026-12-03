@@ -392,6 +392,14 @@ func describeStep(step stepmf.StepPlan) string {
 		return describeInstances(step)
 	case "asg-action":
 		return describeGroups(step)
+	case "ecs-scale":
+		given := ""
+		if step.Set != nil {
+			given = sizeList(step.Set.Min, step.Set.Max, step.Set.Desired)
+		}
+		return "set the service to " + given + "\n      " + notRestored
+	case "ecs-run-task":
+		return describeRunTask(step)
 	case "verify":
 		text := fmt.Sprintf("check that %s answers %d", step.URL, step.ExpectStatus)
 		if step.ExpectText != "" {
@@ -402,7 +410,7 @@ func describeStep(step stepmf.StepPlan) string {
 	return step.Use
 }
 
-// notRestored ends the line of every EC2 and Auto Scaling step: a run of these is never offered a Restore.
+// notRestored ends the line of every EC2, Auto Scaling, ecs-scale and ecs-run-task step: a run of these is never offered a Restore.
 const notRestored = "Not covered by Restore."
 
 func plural(n int, one, many string) string {
@@ -439,6 +447,21 @@ func sizeList(min, max, desired *int32) string {
 		}
 	}
 	return strings.Join(parts, ", ")
+}
+
+// describeRunTask words an ecs-run-task step: the command as a list (JSON, so
+// the item boundaries are plain), the container and the revision it runs.
+func describeRunTask(step stepmf.StepPlan) string {
+	command, _ := json.Marshal(step.Command)
+	name := step.TaskDefinition
+	if i := strings.LastIndex(name, "task-definition/"); i >= 0 {
+		name = name[i+len("task-definition/"):]
+	}
+	revision := fmt.Sprintf("task definition %s as it is now", name)
+	if step.NewRevision {
+		revision = fmt.Sprintf("a new revision of %s with image %s", name, step.Image)
+	}
+	return fmt.Sprintf("run %s in container %q\n      Runs %s\n      %s", command, step.Container, revision, notRestored)
 }
 
 func describeGroups(step stepmf.StepPlan) string {

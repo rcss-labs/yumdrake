@@ -214,7 +214,7 @@ func TestRunnerRegistersRealStepsByDefault(t *testing.T) {
 	_, _, runnerURL := testroles.New(t)
 	env := runnerEnv(t, runnerURL, freeAddr(t), "30s")
 	kinds := registeredKinds(t, env)
-	want := []string{"resolve", "revalidate", "copy-config", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "restore-publish", "cf-invalidation", "ec2-action", "asg-action"}
+	want := []string{"resolve", "revalidate", "copy-config", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "restore-publish", "cf-invalidation", "ec2-action", "asg-action", "ecs-scale", "ecs-run-task"}
 	if len(kinds) != len(want) {
 		t.Errorf("registered kinds = %v, want exactly %v", kinds, want)
 	}
@@ -243,7 +243,7 @@ func TestRunnerRegistersRealPublishAndInvalidationExecutors(t *testing.T) {
 		t.Fatalf("registerExecutors: %v", err)
 	}
 	executors := r.Executors()
-	for _, kind := range []string{"s3-publish", "restore-publish", "cf-invalidation", "ec2-action", "asg-action"} {
+	for _, kind := range []string{"s3-publish", "restore-publish", "cf-invalidation", "ec2-action", "asg-action", "ecs-scale", "ecs-run-task"} {
 		if executors[kind] == nil || isFakeExecutor(executors[kind]) {
 			t.Errorf("kind %q is not a real executor: %T", kind, executors[kind])
 		}
@@ -270,7 +270,7 @@ func TestFakeModeKeepsFakeDeploySteps(t *testing.T) {
 		t.Fatalf("registerExecutors: %v", err)
 	}
 	executors := r.Executors()
-	for _, kind := range []string{"copy-config", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "restore-publish", "cf-invalidation", "ec2-action", "asg-action"} {
+	for _, kind := range []string{"copy-config", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "restore-publish", "cf-invalidation", "ec2-action", "asg-action", "ecs-scale", "ecs-run-task"} {
 		if !isFakeExecutor(executors[kind]) {
 			t.Errorf("kind %q should be the fake in dev fake mode", kind)
 		}

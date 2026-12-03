@@ -40,6 +40,9 @@ function actionFacts(step: JobStep): string[] {
     facts.push(
       `Sets: ${[step.min && `min ${step.min}`, step.max && `max ${step.max}`, step.desired && `desired ${step.desired}`].filter(Boolean).join(", ")}`,
     );
+  if (step.command && step.command.length > 0)
+    facts.push(`Command: ${JSON.stringify(step.command)}`);
+  if (step.container) facts.push(`Container: ${step.container}`);
   if (step.target) facts.push(`Target: ${step.target}`);
   if (step.account) facts.push(`Account: ${step.account}`);
   if (step.max_objects) facts.push(`At most ${step.max_objects} objects`);
