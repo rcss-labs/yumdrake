@@ -689,8 +689,9 @@ func TestARunCodeStepPlanWithAnyNamePrefixPinsAnyNameInTheAccount(t *testing.T) 
 		t.Errorf("plan secrets = %+v", plan.Secrets)
 	}
 
+	otherAccount := strings.Replace(arn, "123456789012", "999999999999", 1)
 	h, task = newFrontendHarness(t, []spec.Step{runCodeStepWithSecrets()})
-	withSecrets(h, map[string]string{"npm_token": "arn:aws:secretsmanager:eu-west-1:999999999999:secret:prod/npm_token-AbC123"})
+	withSecrets(h, map[string]string{"npm_token": otherAccount})
 	h.deps.SecretsPrefix = "*"
 	if out, _ := h.run(t, task); out.State != "failed" {
 		t.Errorf("another account with * : State = %q, want failed", out.State)
