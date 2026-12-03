@@ -11,6 +11,7 @@ func TestActionNeedsVersion(t *testing.T) {
 		"ecs-shutdown": false,
 		"ecs-resume":   false,
 		"s3-action":    false,
+		"git-checkout": false,
 		"run-code":     false,
 		"s3-publish":   false,
 

@@ -252,12 +252,17 @@ func (c *Client) get(ctx context.Context, path, etagFamily string) ([]byte, erro
 // never headers or response bodies, so credentials cannot leak.
 // A non-empty etagFamily enables conditional requests against the cache.
 func (c *Client) send(ctx context.Context, method, path, auth, etagFamily string) ([]byte, int, error) {
+	return c.sendAccepting(ctx, method, path, auth, "application/vnd.github+json", etagFamily)
+}
+
+// sendAccepting is send with the Accept header the caller needs.
+func (c *Client) sendAccepting(ctx context.Context, method, path, auth, accept, etagFamily string) ([]byte, int, error) {
 	label := "github: " + method + " " + strings.SplitN(path, "?", 2)[0]
 	req, err := http.NewRequestWithContext(ctx, method, c.base+path, nil)
 	if err != nil {
 		return nil, 0, errors.New(label + ": invalid request")
 	}
-	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("Accept", accept)
 	req.Header.Set("User-Agent", "yumdrake")
 	req.Header.Set("Authorization", auth)
 

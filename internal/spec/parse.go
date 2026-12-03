@@ -55,6 +55,7 @@ var (
 	stepFields        = []string{
 		"name", "use", "group", "max_parallel", "timeout", "stable_for", "count", "needs",
 		"do", "from", "from_account", "to", "to_account", "target", "account", "max_objects",
+		"repo", "ref",
 		"image", "code", "path", "keep", "env", "secrets", "cpu", "memory", "retries_on_interruption", "cache",
 		"delete", "last", "cache_control", "allow_shrink", "replace_all",
 		"distribution", "paths",
@@ -681,13 +682,19 @@ func (p *parser) versions(n *yaml.Node) VersionRule {
 	if node := fields["from"]; node != nil {
 		rule.From = p.versionsFrom(node)
 		if rule.Sort == "pushed" && fields["sort"] != nil {
-			p.add(fields["sort"].Line, "versions.sort: pushed cannot be used with versions.from: an S3 listing has no push time; use semver")
+			what := "an S3 listing"
+			if _, ok := rule.GitHubRepo(); ok {
+				what = "a list of branches"
+			}
+			p.add(fields["sort"].Line, "versions.sort: pushed cannot be used with versions.from: %s has no push time; use semver", what)
 		}
 	}
 	if node := fields["account"]; node != nil {
 		rule.Account = p.quotedAccount(node, "versions.account")
 		if fields["from"] == nil {
 			p.add(node.Line, "versions.account needs versions.from: it names the account whose role lists that location")
+		} else if _, ok := rule.GitHubRepo(); ok {
+			p.add(node.Line, "versions.account cannot be used with a github:// versions.from: the repository's GitHub connection (Admin, GitHub) lists the branches")
 		}
 	}
 	return rule
@@ -700,6 +707,12 @@ func (p *parser) versionsFrom(n *yaml.Node) string {
 	if value == "" {
 		return ""
 	}
+	if strings.HasPrefix(value, GitHubScheme) {
+		if err := ValidRepo(strings.TrimPrefix(value, GitHubScheme)); err != nil {
+			p.add(n.Line, "versions.from %q is invalid: expected github://<owner>/<repo> with both written out (%v)", value, err)
+		}
+		return value
+	}
 	parts, err := ParseTemplate(value)
 	if err != nil {
 		p.add(n.Line, "versions.from %q is invalid: %v", value, err)
@@ -707,7 +720,7 @@ func (p *parser) versionsFrom(n *yaml.Node) string {
 	}
 	key, ok := s3TemplateKey(value)
 	if !ok {
-		p.add(n.Line, "versions.from %q is invalid: expected s3://<bucket>/<key template>", value)
+		p.add(n.Line, "versions.from %q is invalid: expected s3://<bucket>/<key template> or github://<owner>/<repo>", value)
 		return value
 	}
 	bucket := strings.TrimSuffix(strings.TrimPrefix(value, "s3://"), "/"+key)

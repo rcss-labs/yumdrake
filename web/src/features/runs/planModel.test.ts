@@ -207,6 +207,14 @@ describe("describeStep", () => {
     expect(words.emphasis).toBe("4 objects, 40 B (at most 10)");
   });
 
+  it("words a git checkout with the ref, the shortened commit it resolved to and the workspace folder", () => {
+    const words = describeStep(
+      step({ use: "git-checkout", repo: "example-org/example-app", ref: "release/1.2", commit: "0123456789abcdef0123456789abcdef01234567", to: "app" }),
+    );
+    expect(words.headline).toBe('Check out example-org/example-app at release/1.2 into the workspace as "app"');
+    expect(words.details).toEqual(["Commit 0123456789ab: the run builds exactly this commit, even if the branch moves before it starts."]);
+  });
+
   it("words run-code with the shortened code hash, the env as resolved and where the code is shown", () => {
     const words = describeStep(
       step({ use: "run-code", image: "node:22", path: "web", keep: ["dist", "logs"], env: { MODE: "prod" }, code_sha256: "0123456789abcdef0123" }),

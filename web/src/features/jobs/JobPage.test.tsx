@@ -286,6 +286,14 @@ describe("the job page", () => {
       },
       {
         ...base,
+        name: "checkout",
+        use: "git-checkout",
+        repo: "example-org/example-app",
+        ref: "{version}",
+        to: "app",
+      },
+      {
+        ...base,
         name: "build",
         use: "run-code",
         image: "node:22",
@@ -341,6 +349,11 @@ describe("the job page", () => {
     expect(
       within(item("delete-old")).getByText("At most 10 objects"),
     ).toBeInTheDocument();
+    expect(
+      within(item("checkout")).getByText("Repository: example-org/example-app"),
+    ).toBeInTheDocument();
+    expect(within(item("checkout")).getByText("Ref: {version}")).toBeInTheDocument();
+    expect(within(item("checkout")).getByText("To: app")).toBeInTheDocument();
     expect(
       within(item("build")).getByText("code: 3 lines"),
     ).toBeInTheDocument();

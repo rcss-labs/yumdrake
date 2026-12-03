@@ -66,6 +66,13 @@ type Source interface {
 	ReadFile(ctx context.Context, repo, commit, path string) ([]byte, error)
 }
 
+// RefResolver is the part of the GitHub client a git-checkout step's plan
+// uses: the commit a branch or tag name points at. *github.Client satisfies
+// it; a Source that does not makes such a plan fail with a clear message.
+type RefResolver interface {
+	ResolveRef(ctx context.Context, repo, ref string) (string, error)
+}
+
 // ArtifactStore keeps the config copies. *artifacts.S3Store satisfies it.
 type ArtifactStore interface {
 	Put(ctx context.Context, runID int64, service, kind, name string, previous bool, data []byte) (key, sha256hex string, err error)
@@ -384,7 +391,7 @@ func genericSteps(job spec.Job, group string) []spec.Step {
 			continue
 		}
 		switch step.Use {
-		case "s3-action", "run-code", "s3-publish", "cf-invalidation", "ec2-action", "asg-action":
+		case "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "ec2-action", "asg-action":
 			steps = append(steps, step)
 		case "verify":
 			if step.URL != "" {

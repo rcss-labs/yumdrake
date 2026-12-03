@@ -54,7 +54,7 @@ func (s Step) ChangeClass() (ChangeClass, error) {
 	switch s.Use {
 	case "copy-config", "ecs-deploy", "ecs-restart", "ecs-shutdown", "ecs-resume", "ec2-action", "asg-action":
 		return ChangesOwnAccountOnly, nil
-	case "verify", "run-code":
+	case "verify", "run-code", "git-checkout":
 		return ChangesNoAccount, nil
 	case "s3-publish", "restore-publish", "cf-invalidation":
 		return MayChangeNamedAccount, nil

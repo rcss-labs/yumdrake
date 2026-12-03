@@ -730,6 +730,8 @@ func TestDescribeStepSaysWhatEachGenericStepWillDoInPlainWords(t *testing.T) {
 		{"delete shows the count", stepmf.StepPlan{Name: "clean", Use: "s3-action", Do: "delete", Target: "s3://site/old/", Account: "111122223333", MaxObjects: 10,
 			Matched: &stepmf.Matched{Count: 4, TotalSize: 40}},
 			[]string{"delete s3://site/old/", "4 objects, 40 B", "at most 10", "account 111122223333"}},
+		{"check out a branch", stepmf.StepPlan{Name: "checkout", Use: "git-checkout", Repo: "example-org/example-app", Ref: "release/1.2", Commit: "0123456789abcdef0123456789abcdef01234567", To: "app"},
+			[]string{"check out example-org/example-app@release/1.2", "commit 0123456789ab", `workspace as "app"`}},
 		{"run-code", stepmf.StepPlan{Name: "build", Use: "run-code", Image: "node:20.11-alpine", Path: "in", Keep: []string{"in/dist"}, Env: map[string]string{"API_URL": "https://api.prod.example.com"},
 			CPU: 2048, Memory: 4096, Cache: true, CodeSHA256: "0123456789abcdef0123456789abcdef"},
 			[]string{"node:20.11-alpine", `in "in"`, "keep in/dist", "API_URL=https://api.prod.example.com", "2048 cpu units", "4096 MiB", "cache on", "code sha256 0123456789ab"}},

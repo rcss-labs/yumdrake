@@ -63,6 +63,8 @@ func (p *parser) step(n *yaml.Node) Step {
 		p.asgActionStep(n, fields, &step)
 	case "s3-action":
 		p.s3ActionStep(n, fields, &step)
+	case "git-checkout":
+		p.gitCheckoutStep(n, fields, &step)
 	case "run-code":
 		p.runCodeStep(n, fields, &step)
 	case "s3-publish":
@@ -231,6 +233,27 @@ func (p *parser) s3ActionStep(n *yaml.Node, fields map[string]*yaml.Node, step *
 			}
 		}
 	}
+}
+
+// gitCheckoutStep reads repo (owner/name, written out), ref (a branch or tag
+// name that may use placeholders) and to (a workspace path).
+func (p *parser) gitCheckoutStep(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {
+	if node := p.require(fields, n, "repo"); node != nil {
+		step.Repo = p.text(node, "repo")
+		switch {
+		case step.Repo == "":
+		case strings.ContainsAny(step.Repo, "{}"):
+			p.add(node.Line, "repo %q: placeholders are not allowed in a repository; write owner/name out", step.Repo)
+		default:
+			if err := ValidRepo(step.Repo); err != nil {
+				p.add(node.Line, "repo %q is invalid: %v", step.Repo, err)
+			}
+		}
+	}
+	if node := p.require(fields, n, "ref"); node != nil {
+		step.Ref = p.template(node, "ref")
+	}
+	step.To = p.workspacePath(p.require(fields, n, "to"), "to")
 }
 
 func (p *parser) runCodeStep(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {
