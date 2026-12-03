@@ -683,6 +683,39 @@ func TestRunTaskThrottledTaskDefinitionReadForTheSidecarCheckIsRetried(t *testin
 	}
 }
 
+// A task definition that never becomes readable ends the leg unknown after the
+// 2-minute bound, with about one read per poll rather than a spin.
+func TestRunTaskUnreadableTaskDefinitionForTheSidecarCheckGivesUpAfterTwoMinutes(t *testing.T) {
+	f := newFixture(t)
+	f.withProxy(nil, 1, "")
+	f.aws.failAlways["ecs:DescribeTaskDefinition"] = refusal(400, "AccessDeniedException")
+	var firstRead time.Time
+	f.aws.onCall = func(api string) {
+		if api != "ecs:DescribeTaskDefinition" {
+			return
+		}
+		if firstRead.IsZero() {
+			firstRead = f.clock.Now()
+		}
+		if len(f.aws.calls) > 200 {
+			// A spin or an unbounded retry: move time on so the wait ends and
+			// the checks below report it.
+			f.clock.t = f.clock.t.Add(time.Hour)
+		}
+	}
+	out := f.run()
+	f.want(out, "unknown")
+	if out.FailureShort != "could not tell whether a failed container of the task is essential" {
+		t.Errorf("short = %q", out.FailureShort)
+	}
+	if waited := f.clock.Now().Sub(firstRead); waited < 2*time.Minute || waited > 2*time.Minute+30*time.Second {
+		t.Errorf("gave up %s after the first read", waited)
+	}
+	if n := f.aws.called("ecs:DescribeTaskDefinition"); n > 30 {
+		t.Errorf("the task definition was read %d times", n)
+	}
+}
+
 // An earlier attempt stopped the task as done after the chosen container exited
 // 0 with every essential container still running; the sidecars' codes from that
 // stop are not judged, whatever they are.

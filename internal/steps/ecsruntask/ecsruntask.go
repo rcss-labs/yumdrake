@@ -18,10 +18,11 @@
 //
 // The step succeeds when the named container exited with 0, the task was
 // stopped only by its own containers or by this leg, and no other essential
-// container ended in a way a stop signal does not explain (143, or 137 without
-// an out-of-memory reason). A container that is not
-// essential does not stop the task: the leg judges it as soon as it has an exit
-// code, then stops the task. A task stopped by anything else fails the leg. A
+// container ended in a way a stop signal does not explain. A stop signal
+// explains exit code 143, and 137 without an out-of-memory reason; any other
+// non-zero code of another essential container fails the step. A container
+// that is not essential does not stop the task: the leg judges it as soon as
+// it has an exit code, then stops the task. A task stopped by anything else fails the leg. A
 // cancel or the timeout stops only a task nothing has asked to stop yet; a task
 // already stopping is waited for and its own stop code and reason decide (this
 // leg's stops are recognised by their reason, also after a takeover). The
