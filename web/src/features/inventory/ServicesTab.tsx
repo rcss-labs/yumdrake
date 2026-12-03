@@ -121,7 +121,7 @@ function ServiceDetail({ row }: { row: ServiceRow }) {
               <dd className="mono">{block.ecr_repository}</dd>
             </div>
           </>
-        ) : block.ec2 || block.asg ? null : (
+        ) : block.ec2 || block.asg || block.events ? null : (
           <div>
             <dt>ECS service</dt>
             <dd className="inv-muted">None: this service has no ECS service</dd>
@@ -137,6 +137,12 @@ function ServiceDetail({ row }: { row: ServiceRow }) {
           <div>
             <dt>Auto Scaling groups</dt>
             <dd className="mono">{selectorText('Auto Scaling groups', block.asg)}</dd>
+          </div>
+        )}
+        {block.events && (
+          <div>
+            <dt>EventBridge rules</dt>
+            <dd className="mono">{selectorText('EventBridge rules', block.events)}</dd>
           </div>
         )}
         <VarList vars={block.vars} />

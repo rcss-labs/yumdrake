@@ -215,6 +215,28 @@ function asgWords(step: PlanStep): Pick<StepDescription, "headline" | "details">
   return { headline: lines[0] ?? "Act on Auto Scaling groups", details: [...lines.slice(1), NOT_RESTORED] };
 }
 
+function eventsWords(step: PlanStep): Pick<StepDescription, "headline" | "details"> {
+  const rules = step.rules ?? [];
+  const verb = { disable: "Disable", enable: "Enable" }[step.do ?? ""] ?? "Act on";
+  const lines = rules.map((rule) => {
+    let what = "left as it is";
+    if (step.do === "disable" && rule.state !== "DISABLED") what = "will be disabled and tagged yumdrake:resume";
+    else if (step.do === "disable" && rule.resume) what += " (Yumdrake disabled it earlier)";
+    else if (step.do === "enable" && rule.resume) what = "will be enabled and its tag removed";
+    else if (step.do === "enable" && rule.state === "DISABLED") what += " (not disabled by Yumdrake)";
+    return `${rule.name}, ${rule.state.toLowerCase()}, ${rule.schedule || "event pattern"}: ${what}`;
+  });
+  const managed = step.managed_rules ?? [];
+  return {
+    headline: `${verb} ${noun(rules.length, "EventBridge rule", "EventBridge rules")} on bus ${step.bus ?? "default"}`,
+    details: [
+      ...lines,
+      ...(managed.length > 0 ? [`Left alone because an AWS service manages them: ${managed.join(", ")}`] : []),
+      "Not covered by Restore; a job with do: enable switches the rules back on.",
+    ],
+  };
+}
+
 /** The account inside a CloudFront distribution ARN (arn:aws:cloudfront::<account>:distribution/<id>), if it is one. */
 function distributionAccount(distribution: string | undefined): string | undefined {
   return /^arn:[^:]*:cloudfront::(\d{12}):distribution\//.exec(distribution ?? "")?.[1];
@@ -291,6 +313,8 @@ export function describeStep(step: PlanStep): StepDescription {
       return { ...base, ...ec2Words(step), unreadable };
     case "asg-action":
       return { ...base, ...asgWords(step), unreadable };
+    case "events-rule":
+      return { ...base, ...eventsWords(step), unreadable };
     case "cf-invalidation":
       return {
         ...base,
