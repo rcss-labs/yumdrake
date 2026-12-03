@@ -131,3 +131,15 @@ variable "enable_asg_actions" {
   type        = bool
   default     = false
 }
+
+variable "enable_ecs_run_task" {
+  description = "Let the deployment role run and stop one-off tasks of the named task-definition families in the named clusters, and tag them, for ecs-run-task steps (a database migration before a deploy). The role already registers revisions and passes the named roles. Leave false when no job uses ecs-run-task here. ecs-scale needs no variable: it uses the auto scaling permissions the role already has."
+  type        = bool
+  default     = false
+}
+
+variable "log_group_names" {
+  description = "Names of the CloudWatch log groups (for example /ecs/backend-api) whose last lines Yumdrake may show when an ecs-run-task step fails, with logs:GetLogEvents. Only used with enable_ecs_run_task. Leave empty to show no log tail."
+  type        = list(string)
+  default     = []
+}

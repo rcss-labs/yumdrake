@@ -633,6 +633,8 @@ Placeholders work in these fields, and only in these:
 | --- | --- |
 | `s3-action` | `from` and `from_account` with `do: get`; `to` and `to_account` with `do: put`; `target` and `account` with `do: delete`. |
 | `asg-action` | `min`, `max` and `desired` with `do: set`. The text must fill in to a whole number from 0 to 10000. |
+| `ecs-scale` | `min`, `max` and `desired`, as for `asg-action`. |
+| `ecs-run-task` | Every item of `command`. |
 | `run-code` | The values of `env`. |
 | `s3-publish` | `to` and `to_account`. |
 | `cf-invalidation` | `distribution` and every item of `paths`. |
@@ -846,6 +848,58 @@ What happens for each service:
 Use it to start what a shutdown stopped. See [Start it again](#start-it-again).
 
 Two things to know. `count` is only a fallback for a service nothing was recorded for, such as one that was stopped by hand: it never overrides a recorded number. And a group with only this action asks for no version, because the service starts again with the version it already has.
+
+### Action: ecs-scale
+
+`ecs-scale` sets a service's desired count and, when you give them, the bounds of its auto scaling.
+
+```yaml
+steps:
+  - name: scale-up
+    use: ecs-scale
+    group: workers
+    desired: 6
+    min: 2
+    max: 10
+```
+
+Give at least one of `desired`, `min` and `max`. Each is a whole number from 0 to 10000 or a [placeholder](#placeholders) that fills in to one. `min` and `max` are the bounds of the service's Application Auto Scaling target (`ecs:service:DesiredCount`); the suspended state of that target is left as it is.
+
+What happens for each service:
+
+1. The plan reads the service's desired count and its auto scaling. It fails when the numbers do not fit once applied (min <= desired <= max, with the numbers you leave out taken from the service): `desired 12 is outside the auto scaling range 2 to 10`. It fails when you give `min` or `max` for a service that has no auto scaling: `service "x" has no auto scaling, so min and max cannot be set`. It fails for a service that `ecs-shutdown` stopped: `service "x" was stopped by ecs-shutdown; use ecs-resume to start it`.
+2. When raising the count, the bounds are set first, so the new count is allowed; when lowering, the count is set first and the bounds after.
+3. It waits until the service is steady at the count, or until the `timeout` passes (the runner's rollout timeout when you do not set one).
+
+A service that already has the wanted numbers succeeds and nothing is changed. The step asks for no version and is not covered by Restore. It uses the auto scaling permissions the deployment role already has for `ecs-shutdown` and `ecs-resume`.
+
+### Action: ecs-run-task
+
+`ecs-run-task` runs the service's code once with another command and waits for it to exit. The usual use is a database migration before a deploy.
+
+```yaml
+steps:
+  - name: migrate
+    use: ecs-run-task
+    group: backends
+    command: ["./manage", "migrate"]
+    # container: app
+    timeout: 10m
+```
+
+`command` is a list of 1 to 50 items, each at most 1024 characters, and each item may use [placeholders](#placeholders). Every item is one argument: the list reaches the container as it is and is never joined and split at spaces, so `"--name=a b"` stays one argument and `"{{"` is a literal brace. `container` names the container of the service's task definition that runs the command. Without it, the task definition must have exactly one essential container, or the plan fails: `task definition "x" has more than one essential container; name one with container`.
+
+Which code runs:
+
+- The task definition is the service's current revision, pinned by the plan.
+- When the group has a version (because another step deploys, or a field of the step writes `{version}`), a new revision with that version's image is registered first, by the rule `ecs-deploy` uses, so the migration runs the new code before the deploy. The step itself does not make a group need a version.
+- The task gets the service's cluster, network configuration, launch type or capacity provider strategy and platform version. The plan fails for a deployment controller or a setup it cannot copy, and says which.
+
+The step succeeds when the container exits with 0. Otherwise it fails with `container "app" exited with code 3`, or, when the container never ran (an image that cannot be pulled, no capacity), with the stop reason, and the leg log shows the last 50 lines of the container's log when it uses the `awslogs` driver. A log that cannot be read is said and does not change the result.
+
+**A task is never started twice.** If the call that starts the task gets no answer, or the runner dies while it waits, Yumdrake looks for the task tagged with this leg and follows it. A start that may have happened and shows no task ends the leg as unknown, and you decide, as for any unknown outcome (see [Handle a failed or unknown run](handle-a-failed-or-unknown-run.md)). A cancel stops the task, and so does the `timeout` (the runner's rollout timeout when you do not set one). A migration the cancel interrupted is not undone: the step is not covered by Restore.
+
+**Access.** Set `enable_ecs_run_task = true` (and name the log groups in `log_group_names` to see log lines) in the target account's Terraform. See [Connect an AWS account](connect-an-aws-account.md).
 
 ### Action: ec2-action
 
@@ -1534,6 +1588,32 @@ steps:
 
 Every service gets back the number of tasks that was written down when it was stopped. A service nothing was written down for gets 1.
 
+### Run a database migration before a deploy
+
+```yaml
+groups:
+  backends:
+    label: Backends
+    services: [api]
+
+steps:
+  - name: migrate
+    use: ecs-run-task
+    group: backends
+    command: ["./manage", "migrate"]
+    timeout: 10m
+  - name: roll
+    use: ecs-deploy
+    group: backends
+    needs: [migrate]
+  - name: check
+    use: verify
+    group: backends
+    needs: [roll]
+```
+
+The group has a version because `ecs-deploy` deploys one, so `migrate` runs the new image with the command `./manage migrate`; when it exits with 0 the deploy starts, and when it fails the deploy never does. See [ecs-run-task](#action-ecs-run-task).
+
 ### Stop dev machines at night
 
 ```yaml
@@ -1829,7 +1909,7 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `approval.slack` | No | A channel starting with `#`, in quotes, or `none`. |
 | `notify.slack` | No | A channel name starting with `#`, in quotes. Also used for approval messages when `approval.slack` is not set. |
 | `steps[].name` | Yes | A name, unique in the job. |
-| `steps[].use` | Yes | An action: `copy-config`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ec2-action`, `asg-action`, `s3-action`, `run-code`, `s3-publish` or `cf-invalidation`. |
+| `steps[].use` | Yes | An action: `copy-config`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ecs-scale`, `ecs-run-task`, `ec2-action`, `asg-action`, `s3-action`, `run-code`, `s3-publish` or `cf-invalidation`. |
 | `steps[].group` | Yes | A group id from `groups`. |
 | `steps[].needs` | No | Step names, or mappings with `step` and `scope` (`step` or `service`). |
 | `steps[].max_parallel` | No | At least 1. Left out: no limit. |
@@ -1837,7 +1917,9 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `steps[].stable_for` | No | A duration from 1 second to 1 hour. Only on `verify` steps. Left out: 30 seconds. |
 | `steps[].count` | No | A whole number from 1 to 10000. Only on `ecs-resume` and `asg-action` steps. Used only when nothing was recorded. |
 | `steps[].do` | With `s3-action`, `ec2-action` and `asg-action` | `s3-action`: `get`, `put` or `delete`. `ec2-action`: `start`, `stop` or `reboot`. `asg-action`: `start`, `stop`, `refresh` or `set`. |
-| `steps[].min`, `steps[].max`, `steps[].desired` | With `asg-action` `set`, at least one | A whole number from 0 to 10000, or a placeholder that fills in to one. |
+| `steps[].min`, `steps[].max`, `steps[].desired` | With `asg-action` `set` and `ecs-scale`, at least one | A whole number from 0 to 10000, or a placeholder that fills in to one. |
+| `steps[].command` | With `ecs-run-task` | A list of 1 to 50 texts of at most 1024 characters; placeholders in each. One item is one argument. |
+| `steps[].container` | No | `ecs-run-task` only: the container that runs `command`. Left out: the only essential container. |
 | `steps[].from` | With `get`, `put` and `s3-publish` | `get`: an S3 location. `put` and `s3-publish`: a workspace path. Placeholders only in an S3 location. |
 | `steps[].to` | With `get`, `put` and `s3-publish` | `get`: a workspace path. `put`: an S3 location. `s3-publish`: an S3 folder ending in `/`, never a whole bucket. |
 | `steps[].from_account` | No | With `do: get`. A 12-digit account in quotes, or a placeholder. Default: the account of the environment. |
