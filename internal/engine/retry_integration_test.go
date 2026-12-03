@@ -352,6 +352,25 @@ func TestRetriedLegThatFailsWhileTheRunIsBeingCancelledSaysHowManyTriesItHad(t *
 	}
 }
 
+// A first try that fails while the run is being cancelled was never repeated, so
+// its reason is not "after 1 tries".
+func TestFirstTryFailureWhileTheRunIsBeingCancelledHasNoTriesPrefix(t *testing.T) {
+	h := newHarness(t, harnessOptions{steps: retrySteps()})
+	run := retryRun(t, h, "s1")
+	leg := h.stepLeg(run.ID, "check", "s1")
+	h.setLeg(leg.ID, "running")
+	if err := h.eng.Cancel(context.Background(), h.starter, run.ID); err != nil {
+		t.Fatalf("Cancel: %v", err)
+	}
+	h.advance(run.ID)
+	h.failLeg(leg.ID, "status 503")
+	h.advance(run.ID)
+	h.expectState(run.ID, "cancelled")
+	if got := h.legByID(leg.ID); got.Try != 1 || got.FailureShort != "status 503" {
+		t.Fatalf("leg try %d reason %q, want try 1 and the plain reason", got.Try, got.FailureShort)
+	}
+}
+
 func TestRetriedLegThatFailsAfterCheckAgainSaysHowManyTriesItHad(t *testing.T) {
 	h := newHarness(t, harnessOptions{steps: retrySteps()})
 	run, leg := retriedLegOnTry2(t, h)

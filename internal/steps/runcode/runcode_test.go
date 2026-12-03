@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -340,6 +341,49 @@ func TestARetriedLegStartsAFreshTaskAndDoesNotAdoptTheStoppedTaskOfTheEarlierTry
 	if by := startedByValues(h)[0]; by == "yd-rc-5-77-0" {
 		t.Errorf("try 2 started its task with try 1's tag %q", by)
 	}
+}
+
+// The first try keeps the names it always had, so a leg that was in flight when
+// the orchestrator was upgraded still finds its task and its records.
+func TestTheFirstTryKeepsItsOldTagAndAdoptsItsTask(t *testing.T) {
+	h := newHarness(t)
+	h.leg.Try = 1
+	h.ecs.addTask("yd-rc-5-77-0", exited(0))
+	wantState(t, h.execute(), "succeeded")
+	if len(h.ecs.runCalls) != 0 {
+		t.Errorf("a second task was started instead of adopting the one tagged yd-rc-5-77-0")
+	}
+}
+
+func TestTheFirstTryNewTaskIsTaggedWithoutASuffix(t *testing.T) {
+	h := newHarness(t)
+	h.leg.Try = 1
+	h.ecs.scripts = []script{exited(0)}
+	wantState(t, h.execute(), "succeeded")
+	if got := startedByValues(h); len(got) != 1 || got[0] != "yd-rc-5-77-0" {
+		t.Errorf("startedBy = %v, want exactly [yd-rc-5-77-0]", got)
+	}
+}
+
+func TestTheFirstTryOperationAndScriptKeysHaveNoSuffix(t *testing.T) {
+	t.Run("an interrupted start is found under the plain operation key", func(t *testing.T) {
+		h := newHarness(t)
+		h.leg.Try = 1
+		h.pre = []store.Op{{Name: "run-task", Key: "run-task:77:0", State: "intended"}}
+		wantState(t, h.execute(), "unknown") // the record is found, so no second task is started
+		if len(h.ecs.runCalls) != 0 {
+			t.Errorf("a task was started although the plain key recorded an earlier start")
+		}
+	})
+	t.Run("the script is stored under the plain path", func(t *testing.T) {
+		h := newHarness(t)
+		h.leg.Try = 1
+		h.ecs.scripts = []script{exited(0)}
+		wantState(t, h.execute(), "succeeded")
+		if !slices.Contains(h.store.deleted, "yd/runs/5/web/steps/77-1-0/bootstrap.sh") {
+			t.Errorf("deleted keys = %v, want the script at steps/77-1-0/", h.store.deleted)
+		}
+	})
 }
 
 func TestADroppedRunTaskReplyFindsTheTaskOrEndsUnknown(t *testing.T) {
