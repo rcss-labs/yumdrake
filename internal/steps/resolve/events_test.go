@@ -263,7 +263,10 @@ func TestEventsRulePlanChecks(t *testing.T) {
 			"rules found box", "failed", "no rule on bus default in eu-central-1 has the tags Role=nightly-jobs"},
 		{"only managed ones", func(h *eventsHarness) {
 			h.events.add("m", "ENABLED", nightlyTags()).managedBy = "events.amazonaws.com"
-		}, "rules found box", "failed", "no rule on bus default"},
+		}, "rules found box", "failed", "1 rule on bus default in eu-central-1 matched the tags Role=nightly-jobs but every one was left alone: m (managed by an AWS service)"},
+		{"only a rule in another state", func(h *eventsHarness) {
+			h.events.add("t", cloudTrailState, nightlyTags())
+		}, "rules found box", "failed", "t (state " + cloudTrailState + ": its state cannot be put back by enabling it)"},
 		{"51", func(h *eventsHarness) {
 			for i := 0; i < 51; i++ {
 				h.events.add(fmt.Sprintf("rule-%03d", i), "ENABLED", nightlyTags())
@@ -309,6 +312,12 @@ func TestEventsRuleIdentityIgnoresStateButNotTheNames(t *testing.T) {
 		return manifest.Manifest{Services: []manifest.Service{{Name: "cron", Steps: []manifest.StepPlan{{Name: "s", Use: "events-rule", Do: "enable", Bus: "default", Rules: pinned}}}}}
 	}
 	a, b, c := rules("ENABLED", "x", "y"), rules("DISABLED", "x", "y"), rules("ENABLED", "x", "z")
+	d := rules("ENABLED", "x", "y")
+	d.Services[0].Steps[0].UnsupportedRules = []manifest.UnsupportedRule{{Name: "trail", State: "SOMETHING"}}
+	d.Services[0].Steps[0].ManagedRules = []string{"managed"}
+	if manifest.Identity(a) != manifest.Identity(d) {
+		t.Error("the rules left alone are shown, not approved: they must not change the identity")
+	}
 	if manifest.Identity(a) != manifest.Identity(b) {
 		t.Error("a rule that changed state since planning must not void the approval")
 	}

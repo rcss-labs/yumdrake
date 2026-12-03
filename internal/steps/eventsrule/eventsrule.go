@@ -238,9 +238,14 @@ func (l *leg) disable(rule manifest.PinnedRule) *queue.Outcome {
 		}
 		return nil
 	}
-	tagged := false
+	// The tag is this leg's when this attempt writes it, or when an earlier
+	// attempt of the leg recorded writing it (a takeover). A tag another run
+	// wrote is not.
+	tagged := !rule.Resume || l.hasTagOp(rule)
+	if rule.Resume {
+		l.resolveTagOps(rule) // the listing shows the tag: earlier tag writes are settled
+	}
 	if !rule.Resume {
-		tagged = true
 		tag := func(ctx context.Context) error {
 			_, err := l.cl.Events.TagResource(ctx, &eventbridge.TagResourceInput{
 				ResourceARN: aws.String(rule.ARN),
@@ -252,6 +257,7 @@ func (l *leg) disable(rule manifest.PinnedRule) *queue.Outcome {
 		if out := l.ensure(opTag, rule, "tag on rule "+rule.Name, "events:TagResource", needed, tag); out != nil {
 			return out
 		}
+		l.resolveTagOps(rule)
 	}
 	off := func(ctx context.Context) error {
 		_, err := l.cl.Events.DisableRule(ctx, &eventbridge.DisableRuleInput{Name: aws.String(rule.Name), EventBusName: aws.String(l.plan.Bus)})
@@ -264,6 +270,34 @@ func (l *leg) disable(rule manifest.PinnedRule) *queue.Outcome {
 		out = l.takeTagBack(rule, out)
 	}
 	return out
+}
+
+// isTagOpOf says whether an operation key is a tag write of this leg for the rule.
+func (l *leg) isTagOpOf(rule manifest.PinnedRule, key string) bool {
+	base := fmt.Sprintf("%s:%d:%s", opTag, l.task.Leg.ID, rule.Name)
+	return key == base || strings.HasPrefix(key, base+":")
+}
+
+// hasTagOp says whether an earlier attempt recorded a tag write for the rule
+// (done, or intended without an answer).
+func (l *leg) hasTagOp(rule manifest.PinnedRule) bool {
+	for _, op := range l.ops {
+		if op.Name == opTag && l.isTagOpOf(rule, op.Key) {
+			return true
+		}
+	}
+	return false
+}
+
+// resolveTagOps forgets the tag writes an earlier attempt left intended once
+// the rule's tag is known to be in place, so they no longer hold a later
+// failure at "unknown".
+func (l *leg) resolveTagOps(rule manifest.PinnedRule) {
+	for key := range l.pending {
+		if l.isTagOpOf(rule, key) {
+			delete(l.pending, key)
+		}
+	}
 }
 
 // takeTagBack removes the tag this leg wrote on a rule whose switch-off was
@@ -284,7 +318,14 @@ func (l *leg) takeTagBack(rule manifest.PinnedRule, out *queue.Outcome) *queue.O
 		l.env.Log("info", fmt.Sprintf("The tag %s was taken back from rule %s, which was not switched off.", resumestate.ResumeTagKey, rule.Name))
 		return out
 	}
+	// A call that was turned away is known not to have removed the tag; one
+	// that got no answer may have.
+	definite := a.refuse || a.throttled || errors.Is(a.err, runner.ErrPreviouslyFailed)
 	hand := fmt.Sprintf("the tag %s could not be removed from rule %s: remove it by hand", resumestate.ResumeTagKey, rule.Name)
+	if !definite {
+		hand = fmt.Sprintf("the tag %s may not have been removed from rule %s: check the rule and remove the tag if it is there", resumestate.ResumeTagKey, rule.Name)
+		out.State = "unknown"
+	}
 	l.env.Log("error", hand+".")
 	detail := hand
 	if out.FailureDetail != "" {

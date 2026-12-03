@@ -158,6 +158,17 @@ func (s *serviceRun) planRules(ctx context.Context, step spec.Step, plan *manife
 	case err != nil:
 		fail(found, ErrorDetail(APIOf(err, "events:ListRules"), err))
 		return
+	case len(rules.Rules) == 0 && len(rules.Managed)+len(rules.Unsupported) > 0:
+		var left []string
+		for _, name := range rules.Managed {
+			left = append(left, name+" (managed by an AWS service)")
+		}
+		for _, rule := range rules.Unsupported {
+			left = append(left, fmt.Sprintf("%s (state %s: %s)", rule.Name, rule.State, UnsupportedStateReason))
+		}
+		fail(found, fmt.Sprintf("%s on bus %s in %s matched the tags %s but every one was left alone: %s",
+			noun(len(left), "rule", "rules"), selector.BusName(), selector.Region, FormatTags(selector.Tags), strings.Join(left, "; ")))
+		return
 	case len(rules.Rules) == 0:
 		fail(found, fmt.Sprintf("no rule on bus %s in %s has the tags %s", selector.BusName(), selector.Region, FormatTags(selector.Tags)))
 		return
@@ -180,4 +191,12 @@ func (s *serviceRun) planRules(ctx context.Context, step spec.Step, plan *manife
 	}
 	s.add(&s.core, limit, "passed", fmt.Sprintf("%d of at most %d", len(rules.Rules), MaxRulesPerLeg))
 	plan.Rules, plan.ManagedRules, plan.UnsupportedRules = rules.Rules, rules.Managed, rules.Unsupported
+}
+
+// noun writes a count with its noun: "1 rule", "2 rules".
+func noun(n int, one, many string) string {
+	if n == 1 {
+		return fmt.Sprintf("%d %s", n, one)
+	}
+	return fmt.Sprintf("%d %s", n, many)
 }

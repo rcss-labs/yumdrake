@@ -534,3 +534,73 @@ func TestAnAmbiguousSwitchOffIsNotRepeatedWhenTheRuleWasSwitchedOffMeanwhile(t *
 		t.Errorf("DisableRule was called %d times: %v", n, f.aws.calls)
 	}
 }
+
+func (f *fixture) presetTagOp(rule, state string) {
+	f.env.PresetOps = append(f.env.PresetOps, store.Op{ID: 1, Seq: 1, Name: "tag-rule", Key: fmt.Sprintf("tag-rule:%d:%s", legID, rule), State: state})
+}
+
+// Takeover: the tag an earlier attempt of this leg wrote is this leg's.
+func TestATagAnEarlierAttemptOfThisLegWroteIsTakenBackWhenTheSwitchOffIsRefused(t *testing.T) {
+	for _, state := range []string{"done", "intended"} {
+		t.Run("tag op "+state, func(t *testing.T) {
+			f := newFixture(t)
+			f.aws.add("", "nightly-a", "ENABLED", nightly(resumeTag, fmt.Sprint(runID)))
+			f.presetTagOp("nightly-a", state)
+			f.env.Attempt = 2
+			f.aws.failNext["events:DisableRule nightly-a"] = []error{refusal(403, "AccessDeniedException")}
+			f.want(f.run("disable"), "failed")
+			if f.hasResume("nightly-a") || f.aws.count("events:UntagResource") != 1 {
+				t.Errorf("tag %v, calls %v", f.rule("nightly-a").tags, f.aws.calls)
+			}
+		})
+	}
+}
+
+func TestASwitchOffThatGotNoAnswerAndIsRefusedOnTheNextAttemptTakesTheTagBack(t *testing.T) {
+	f := newFixture(t)
+	f.aws.add("", "nightly-a", "ENABLED", nightly())
+	f.aws.failNext["events:DisableRule nightly-a"] = []error{errDropped}
+	f.want(f.run("disable"), "unknown")
+	f.aws.failNext["events:DisableRule nightly-a"] = []error{refusal(403, "AccessDeniedException")}
+	f.want(f.again("disable"), "failed")
+	if f.hasResume("nightly-a") || f.rule("nightly-a").state != "ENABLED" {
+		t.Errorf("rule = %+v", f.rule("nightly-a"))
+	}
+}
+
+func TestATagWhoseWriteGotNoAnswerThatLandedIsTakenBackWhenTheSwitchOffIsRefused(t *testing.T) {
+	f := newFixture(t)
+	f.aws.add("", "nightly-a", "ENABLED", nightly())
+	f.aws.applyThenErr["events:TagResource nightly-a"] = errDropped
+	f.want(f.run("disable"), "unknown")
+	delete(f.aws.applyThenErr, "events:TagResource nightly-a")
+	f.aws.failNext["events:DisableRule nightly-a"] = []error{refusal(403, "AccessDeniedException")}
+	f.want(f.again("disable"), "failed")
+	if f.hasResume("nightly-a") {
+		t.Errorf("the tag stayed: %v", f.aws.calls)
+	}
+}
+
+// A tag another run wrote is not this leg's: a refused switch-off keeps it.
+func TestARefusedSwitchOffKeepsATagAnEarlierRunWrote(t *testing.T) {
+	f := newFixture(t)
+	f.aws.add("", "nightly-a", "ENABLED", nightly(resumeTag, "3"))
+	f.aws.failNext["events:DisableRule nightly-a"] = []error{refusal(403, "AccessDeniedException")}
+	f.want(f.run("disable"), "failed")
+	if f.rule("nightly-a").tags[resumeTag] != "3" || f.aws.count("events:UntagResource") != 0 {
+		t.Errorf("tags %v, calls %v", f.rule("nightly-a").tags, f.aws.calls)
+	}
+}
+
+func TestATakeBackThatGetsNoAnswerSaysTheTagMayStillBeThere(t *testing.T) {
+	f := newFixture(t)
+	f.aws.add("", "nightly-a", "ENABLED", nightly())
+	f.aws.failNext["events:DisableRule nightly-a"] = []error{refusal(403, "AccessDeniedException")}
+	f.aws.failNext["events:UntagResource nightly-a"] = []error{errDropped}
+	out := f.run("disable")
+	f.want(out, "unknown")
+	want := "the tag " + resumeTag + " may not have been removed from rule nightly-a: check the rule and remove the tag if it is there"
+	if !strings.Contains(out.FailureDetail, want) || !strings.Contains(f.log(), want) || strings.Contains(out.FailureDetail, "could not be removed") {
+		t.Errorf("detail %q\n%s", out.FailureDetail, f.log())
+	}
+}
