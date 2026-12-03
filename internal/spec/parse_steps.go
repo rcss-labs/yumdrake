@@ -57,7 +57,7 @@ func (p *parser) step(n *yaml.Node) Step {
 		step.Count = p.integer(node, "count", 1, 10000)
 	}
 	switch step.Use {
-	case "ec2-action":
+	case "ec2-action", "events-rule":
 		step.Do = p.oneOf(p.require(fields, n, "do"), "do", actionDo[step.Use])
 	case "asg-action":
 		p.asgActionStep(n, fields, &step)

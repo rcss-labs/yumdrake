@@ -23,7 +23,7 @@ import (
 var stepFieldUses = map[string][]string{
 	"stable_for":              {"verify"},
 	"count":                   {"ecs-resume", "asg-action"},
-	"do":                      {"s3-action", "ec2-action", "asg-action"},
+	"do":                      {"s3-action", "ec2-action", "asg-action", "events-rule"},
 	"min":                     {"asg-action"},
 	"max":                     {"asg-action"},
 	"desired":                 {"asg-action"},
@@ -74,6 +74,9 @@ var actionDo = map[string][]string{
 	"s3-action":  {"get", "put", "delete"},
 	"ec2-action": {"start", "stop", "reboot"},
 	"asg-action": {"start", "stop", "refresh", "set"},
+	// disable switches the matching rules off and writes the yumdrake:resume
+	// tag on each; enable switches on only the rules that carry the tag.
+	"events-rule": {"disable", "enable"},
 }
 
 // asgActionFieldDo maps an asg-action field to the do values that take it.
@@ -95,19 +98,21 @@ var actionFieldDo = map[string]map[string][]string{
 const MaxGroupSize = 10000
 
 // SelectorKind says which service block the step's action looks resources up
-// in: "ec2", "asg", or "" for an action that uses neither.
+// in: "ec2", "asg", "events", or "" for an action that uses neither.
 func (s Step) SelectorKind() string {
 	switch s.Use {
 	case "ec2-action":
 		return "ec2"
 	case "asg-action":
 		return "asg"
+	case "events-rule":
+		return "events"
 	}
 	return ""
 }
 
 // AppliesTo says whether the step runs for a service with the environment
-// block env. ec2-action and asg-action need the matching block; every other
+// block env. ec2-action, asg-action and events-rule need the matching block; every other
 // action applies to every service.
 func (s Step) AppliesTo(env ServiceEnv) bool {
 	switch s.SelectorKind() {
@@ -115,6 +120,8 @@ func (s Step) AppliesTo(env ServiceEnv) bool {
 		return env.HasEC2()
 	case "asg":
 		return env.HasASG()
+	case "events":
+		return env.HasEvents()
 	}
 	return true
 }

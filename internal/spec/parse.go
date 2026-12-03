@@ -29,6 +29,7 @@ var (
 	awsAccountPattern   = regexp.MustCompile(`^\d{12}$`)
 	ecsServicePattern   = regexp.MustCompile(`^arn:aws:ecs:[a-z0-9-]+:\d{12}:service/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+$`)
 	ecrRepositoryRegexp = regexp.MustCompile(`^\d{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com/[a-z0-9._/-]+$`)
+	eventBusNamePattern = regexp.MustCompile(`^[.A-Za-z0-9_-]{1,256}$`)
 	awsRegionPattern    = regexp.MustCompile(`^[a-z]{2}(-[a-z]+)+-\d$`)
 	yamlLinePattern     = regexp.MustCompile(`line (\d+)`)
 )
@@ -42,17 +43,19 @@ var (
 	environmentFields = []string{"name", "label", "config_fallback"}
 	serviceFile       = []string{"name", "versions", "environments"}
 	versionsFields    = []string{"pattern", "sort", "limit", "from", "account"}
-	serviceEnvFields  = []string{"ecs_service", "ecr_repository", "vars", "ec2", "asg", "env_files", "tomls"}
+	serviceEnvFields  = []string{"ecs_service", "ecr_repository", "vars", "ec2", "asg", "events", "env_files", "tomls"}
 	tagSelectorFields = []string{"region", "tags"}
-	envFileFields     = []string{"name", "source_env_path", "destination_env_path"}
-	tomlFields        = []string{"name", "source_toml_path", "destination_toml_path", "source_account"}
-	jobFile           = []string{"job", "title", "folder", "environment", "groups", "approval", "notify", "steps"}
-	jobEnvironment    = []string{"labels"}
-	groupFields       = []string{"label", "services"}
-	approvalFields    = []string{"when", "expires", "slack"}
-	approvalWhen      = []string{"labels"}
-	notifyFields      = []string{"slack"}
-	stepFields        = []string{
+	// eventsSelectorFields is the events block: a tag selector plus the bus.
+	eventsSelectorFields = []string{"region", "tags", "bus"}
+	envFileFields        = []string{"name", "source_env_path", "destination_env_path"}
+	tomlFields           = []string{"name", "source_toml_path", "destination_toml_path", "source_account"}
+	jobFile              = []string{"job", "title", "folder", "environment", "groups", "approval", "notify", "steps"}
+	jobEnvironment       = []string{"labels"}
+	groupFields          = []string{"label", "services"}
+	approvalFields       = []string{"when", "expires", "slack"}
+	approvalWhen         = []string{"labels"}
+	notifyFields         = []string{"slack"}
+	stepFields           = []string{
 		"name", "use", "group", "max_parallel", "timeout", "stable_for", "count", "needs",
 		"do", "from", "from_account", "to", "to_account", "target", "account", "max_objects",
 		"repo", "ref",
@@ -783,6 +786,7 @@ func (p *parser) serviceEnv(n *yaml.Node) ServiceEnv {
 	env.Vars = p.vars(fields["vars"])
 	env.EC2 = p.tagSelector(fields["ec2"], "ec2")
 	env.ASG = p.tagSelector(fields["asg"], "asg")
+	env.Events = p.tagSelector(fields["events"], "events")
 	envFiles := p.optionalSequence(fields["env_files"], "env_files")
 	p.limitEntries(fields["env_files"], len(envFiles), "env_files", maxListEntries)
 	for _, item := range envFiles {
@@ -809,16 +813,23 @@ func (p *parser) serviceEnv(n *yaml.Node) ServiceEnv {
 	return env
 }
 
-// tagSelector reads an ec2 or asg block: a region and the tags every matching
+// tagSelector reads an ec2, asg or events block: a region and the tags every matching
 // resource carries. It returns nil when the block is absent.
 func (p *parser) tagSelector(n *yaml.Node, context string) *TagSelector {
 	if n == nil {
 		return nil
 	}
 	selector := &TagSelector{Line: n.Line}
-	fields := p.fields(n, context, tagSelectorFields...)
+	allowed := tagSelectorFields
+	if context == "events" {
+		allowed = eventsSelectorFields
+	}
+	fields := p.fields(n, context, allowed...)
 	if fields == nil {
 		return selector
+	}
+	if busNode := fields["bus"]; busNode != nil {
+		selector.Bus = p.matching(busNode, context+".bus", eventBusNamePattern, "an event bus name of letters, digits, . - and _, at most 256 characters")
 	}
 	selector.Region = p.matching(p.require(fields, n, "region"), context+".region", awsRegionPattern, "a region such as eu-central-1")
 	if tagsNode := p.require(fields, n, "tags"); tagsNode != nil {

@@ -133,6 +133,38 @@
                 }
               }
             },
+            "events": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["region", "tags"],
+              "description": "EventBridge rules found by tags, for the events-rule step. A run locks the selector (account, region, tags); two services of one environment may not use the same tags.",
+              "properties": {
+                "bus": {
+                  "type": "string",
+                  "pattern": "^[.A-Za-z0-9_-]{1,256}$",
+                  "description": "Name of the event bus the rules are on. Default: the default event bus."
+                },
+                "region": {
+                  "type": "string",
+                  "pattern": "^[a-z]{2}(-[a-z]+)+-\\d$",
+                  "description": "AWS region of the resources, such as eu-central-1."
+                },
+                "tags": {
+                  "type": "object",
+                  "minProperties": 1,
+                  "maxProperties": 10,
+                  "additionalProperties": false,
+                  "description": "Tags every matching rule carries. Keys 1 to 128 characters and not starting with aws:; values 1 to 256 characters.",
+                  "patternProperties": {
+                    "^(?!aws:).{1,128}$": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256
+                    }
+                  }
+                }
+              }
+            },
             "ecs_service": {
               "type": "string",
               "description": "ARN of the ECS service in this environment. Give it together with ecr_repository, or leave both out for a service that has no ECS service.",
