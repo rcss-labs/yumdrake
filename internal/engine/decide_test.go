@@ -237,6 +237,26 @@ func TestServiceScopeSkipsOnlyThatService(t *testing.T) {
 	wantIDs(t, "QueueLegs", d.QueueLegs, 6, 7, 8)
 }
 
+// A step skipped for one service by its when has no leg there: a service-scoped
+// need on it is met for that service, so the dependent leg starts instead of
+// waiting for a leg that will never exist.
+func TestServiceScopeNeedOnAStepWithoutALegForTheServiceIsMet(t *testing.T) {
+	steps := []store.RunStep{
+		{ID: 10, Name: "publish", Position: 0},
+		{ID: 11, Name: "invalidate", Position: 1, Needs: needs(t, spec.Need{Step: "publish", Scope: "service"})},
+	}
+	// publish has a leg for s1 only; invalidate has legs for both services.
+	v := View{Run: run("running"), LocksHeld: true, Steps: steps, Legs: withRevalidated(
+		stepLeg(1, 10, "s1", "succeeded"), stepLeg(2, 11, "s1", "pending"), stepLeg(3, 11, "s2", "pending"))}
+	wantIDs(t, "QueueLegs", Decide(v).QueueLegs, 2, 3)
+
+	// While publish is still running for s1, only s1 waits.
+	v.Legs = withRevalidated(stepLeg(1, 10, "s1", "running"), stepLeg(2, 11, "s1", "pending"), stepLeg(3, 11, "s2", "pending"))
+	d := Decide(v)
+	wantIDs(t, "QueueLegs while publish runs", d.QueueLegs, 3)
+	wantIDs(t, "SkipLegs while publish runs", d.SkipLegs)
+}
+
 func TestUnknownNeededLegSkipsDependentsInBothScopes(t *testing.T) {
 	for scope, want := range map[string][]int64{"step": {5, 6, 7, 8}, "service": {5}} {
 		v := fourServices(t, scope)

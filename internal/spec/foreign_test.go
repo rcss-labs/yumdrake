@@ -182,3 +182,22 @@ func TestForeignChangesListsEnvironmentsOfTheAccountTheJobMayRunIn(t *testing.T)
 		t.Errorf("an unselected group's step must not count, got %+v, %v", got, err)
 	}
 }
+
+// Review focus 4: a step skipped for a service by its when changes no account.
+func TestForeignChangesLeavesOutAStepSkippedByItsWhen(t *testing.T) {
+	inv := foreignInventory(t)
+	dev2, _ := inv.Environment("dev-2")
+	step := func(when string) string {
+		return "  - {name: wipe, use: s3-action, do: delete, group: g, target: \"s3://{bucket}/y/\", account: \"{target}\", when: '" + when + "'}\n"
+	}
+	chosen := []ChosenService{{Group: "g", Service: "site"}}
+
+	got, err := ForeignChanges(foreignJob(t, "[dev, prod]", siteOnly, step(`{label} == "prod"`)), inv, dev2, chosen)
+	if err != nil || len(got) != 0 {
+		t.Errorf("a skipped step changes no account, got %+v, %v", got, err)
+	}
+	got, err = ForeignChanges(foreignJob(t, "[dev, prod]", siteOnly, step(`{label} == "dev"`)), inv, dev2, chosen)
+	if err != nil || len(got) != 1 || got[0].Account != "222222222222" {
+		t.Errorf("a step that runs still changes its account, got %+v, %v", got, err)
+	}
+}

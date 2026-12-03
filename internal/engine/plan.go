@@ -23,6 +23,14 @@ type GroupSelection struct {
 // Selection maps a group id to the choice made in that group.
 type Selection map[string]GroupSelection
 
+// SkippedStep is a step that does not run for some services because its when
+// is false there. Reason is the text after "when" in the line shown to people.
+type SkippedStep struct {
+	Step     string   `json:"step"`
+	Services []string `json:"services"`
+	Reason   string   `json:"reason"`
+}
+
 // Built is a run's plan, ready for store.InsertRun.
 //
 // Legs refer to steps by index: a step leg's StepID points at the position in
@@ -38,6 +46,9 @@ type Built struct {
 	// Accounts maps every AWS account other than the environment's, whose
 	// deployment role the run needs, to why (for the "not connected" refusal).
 	Accounts map[string]string
+	// Skipped lists the steps whose when is false for some selected services,
+	// in job order, services in group order, one entry per step and reason.
+	Skipped []SkippedStep
 }
 
 // Build turns a selection into the steps, legs and lock resources of a run. It
@@ -127,24 +138,64 @@ func Build(job spec.Job, inv spec.Inventory, envName string, sel Selection) (Bui
 
 	// legServices lists the selected services a step has a leg for: all of its
 	// group's, except that ec2-action and asg-action run only for services
-	// that have their block in this environment.
-	legServices := func(step spec.Step) []string {
-		var services []string
-		for _, c := range selected[step.Group] {
-			if step.AppliesTo(inv.Services[c.service].Environments[envName]) {
-				services = append(services, c.service)
+	// that have their block in this environment, and a step with a when only
+	// for services where it holds. Services skipped because of the when are
+	// recorded, one entry per step and reason.
+	runsFor := func(step spec.Step, c chosen) (bool, error) {
+		serviceEnv := inv.Services[c.service].Environments[envName]
+		return step.RunsFor(serviceEnv, spec.PlaceholderValues(environment, c.service, serviceEnv.Vars, c.version, ""))
+	}
+	legs := map[string][]string{}
+	var skipped []SkippedStep
+	for _, step := range job.Steps {
+		var condition spec.Condition
+		if step.When != "" {
+			var err error
+			if condition, err = spec.ParseCondition(step.When); err != nil {
+				add("step %q: when: %v", step.Name, err)
+				continue
 			}
 		}
-		return services
+		var skips []SkippedStep // this step's, one per reason
+		for _, c := range selected[step.Group] {
+			runs, err := runsFor(step, c)
+			if err != nil {
+				add("step %q for service %q: %v", step.Name, c.service, err)
+				continue
+			}
+			if runs {
+				legs[step.Name] = append(legs[step.Name], c.service)
+				continue
+			}
+			if step.When == "" || !step.AppliesTo(inv.Services[c.service].Environments[envName]) {
+				continue // no leg for the block rule, as before: not a skipped step
+			}
+			serviceEnv := inv.Services[c.service].Environments[envName]
+			reason := condition.Explain(spec.PlaceholderValues(environment, c.service, serviceEnv.Vars, c.version, ""))
+			index := slices.IndexFunc(skips, func(s SkippedStep) bool { return s.Reason == reason })
+			if index < 0 {
+				skips = append(skips, SkippedStep{Step: step.Name, Reason: reason})
+				index = len(skips) - 1
+			}
+			skips[index].Services = append(skips[index].Services, c.service)
+		}
+		skipped = append(skipped, skips...)
 	}
 	// Keep the steps that have a leg, in job order.
 	kept := map[string]bool{}
 	for _, step := range job.Steps {
-		if len(legServices(step)) > 0 {
+		if len(legs[step.Name]) > 0 {
 			kept[step.Name] = true
 		}
 	}
+	if len(problems) == 0 && len(kept) == 0 && len(skipped) > 0 {
+		add("nothing would run: every step is skipped by its when for the selected services in environment %q", envName)
+	}
+	if len(problems) > 0 {
+		return Built{}, problems.Sorted()
+	}
 	var built Built
+	built.Skipped = skipped
 	built.Legs = append(built.Legs, store.Leg{Kind: "resolve", State: "queued"})
 	for _, step := range job.Steps {
 		if !kept[step.Name] {
@@ -165,7 +216,7 @@ func Build(job spec.Job, inv spec.Inventory, envName string, sel Selection) (Bui
 			Name: step.Name, Use: step.Use, GroupID: step.Group, Position: int(index),
 			MaxParallel: step.MaxParallel, Timeout: step.Timeout, Needs: encoded,
 		})
-		withLeg := legServices(step)
+		withLeg := legs[step.Name]
 		for _, c := range selected[step.Group] {
 			if !slices.Contains(withLeg, c.service) {
 				continue
@@ -205,6 +256,10 @@ func Build(job spec.Job, inv spec.Inventory, envName string, sel Selection) (Bui
 			for _, step := range job.Steps {
 				if step.Group != groupID {
 					continue
+				}
+				// A step skipped for this service does nothing for it.
+				if runs, err := step.RunsFor(serviceEnv, values); err != nil || !runs {
+					continue // an error was reported above
 				}
 				// A step of the tagged actions locks what it selects; the
 				// selector, not the instances, because the locks are taken

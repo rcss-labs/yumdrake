@@ -328,6 +328,10 @@ func targetsOf(rawSelection []byte, job spec.Job, inv spec.Inventory, environmen
 	if err := json.Unmarshal(rawSelection, &selection); err != nil {
 		return nil, fmt.Errorf("decode the selection: %w", err)
 	}
+	environmentOf, found := inv.Environment(environment)
+	if !found {
+		environmentOf = spec.Environment{Name: environment}
+	}
 	groups := make([]string, 0, len(selection))
 	for group := range selection {
 		groups = append(groups, group)
@@ -351,7 +355,18 @@ func targetsOf(rawSelection []byte, job spec.Job, inv spec.Inventory, environmen
 					return nil, err
 				}
 			}
-			shutdown, resume, resumeCount := coverage(job, group)
+			entry, ok := inv.Services[name].Environments[environment]
+			if !ok {
+				return nil, fmt.Errorf("service %q has no entry for environment %q in the inventory snapshot", name, environment)
+			}
+			// A step skipped for this service by its when covers nothing; one whose
+			// when cannot be evaluated stays, so that the plan reports why.
+			values := spec.PlaceholderValues(environmentOf, name, entry.Vars, version, "")
+			runs := func(step spec.Step) bool {
+				applies, err := step.RunsFor(entry, values)
+				return err != nil || applies
+			}
+			shutdown, resume, resumeCount := coverage(job, group, runs)
 			if prior, dup := chosen[name]; dup {
 				if prior.version != version {
 					return nil, fmt.Errorf("service %q is selected in groups %q and %q with different versions", name, prior.group, group)
@@ -361,13 +376,9 @@ func targetsOf(rawSelection []byte, job spec.Job, inv spec.Inventory, environmen
 				chosen[name] = prior
 				continue
 			}
-			entry, ok := inv.Services[name].Environments[environment]
-			if !ok {
-				return nil, fmt.Errorf("service %q has no entry for environment %q in the inventory snapshot", name, environment)
-			}
 			chosen[name] = target{
 				name: name, group: group, version: version, versionless: versionless, env: entry, versions: inv.Services[name].Versions,
-				shutdown: shutdown, resume: resume, resumeCount: resumeCount, steps: genericSteps(job, group),
+				shutdown: shutdown, resume: resume, resumeCount: resumeCount, steps: genericSteps(job, group, runs),
 			}
 		}
 	}
@@ -384,10 +395,10 @@ func targetsOf(rawSelection []byte, job spec.Job, inv spec.Inventory, environmen
 
 // genericSteps lists the steps of the group that use the actions whose
 // placeholders and S3 sides the plan resolves.
-func genericSteps(job spec.Job, group string) []spec.Step {
+func genericSteps(job spec.Job, group string, runs func(spec.Step) bool) []spec.Step {
 	var steps []spec.Step
 	for _, step := range job.Steps {
-		if step.Group != group {
+		if step.Group != group || !runs(step) {
 			continue
 		}
 		switch step.Use {
@@ -404,9 +415,9 @@ func genericSteps(job spec.Job, group string) []spec.Step {
 
 // coverage says whether the job has an ecs-shutdown or an ecs-resume step for
 // the group, and the largest count of its ecs-resume steps.
-func coverage(job spec.Job, group string) (shutdown, resume bool, resumeCount int) {
+func coverage(job spec.Job, group string, runs func(spec.Step) bool) (shutdown, resume bool, resumeCount int) {
 	for _, step := range job.Steps {
-		if step.Group != group {
+		if step.Group != group || !runs(step) {
 			continue
 		}
 		switch step.Use {
