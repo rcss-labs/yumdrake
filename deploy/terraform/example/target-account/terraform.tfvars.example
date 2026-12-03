@@ -30,4 +30,5 @@ passable_role_arns = [
 # enable_asg_actions = true  # describe, resize, tag and refresh Auto Scaling groups of this account
 
 # Jobs that deploy or call Lambda functions (lambda-deploy, lambda-invoke); leave out when no job uses them.
-# enable_lambda = true  # read, update, publish, point an alias of and call Lambda functions of this account
+# enable_lambda         = true  # read, update, publish, point an alias of and call the named Lambda functions
+# lambda_function_names = ["REPLACE-ME-function"]  # names, not ARNs; the role may act on these functions and on no other

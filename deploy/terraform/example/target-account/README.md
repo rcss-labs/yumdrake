@@ -35,9 +35,9 @@ account Yumdrake itself runs in).
   describes Auto Scaling groups and their refreshes, and resizes, tags and
   refreshes those of this account (`asg-action`). Both variables default to false.
   The describe calls take no resource, so they are open to `*`.
-  With `enable_lambda` (default false) it reads the functions, versions and aliases of this
-  account, and updates the code of, publishes a version of, points an alias of and calls
-  those functions (`lambda-deploy`, `lambda-invoke`), in any region. It also reads object
+  With `enable_lambda` (default false) and the function names in `lambda_function_names` it reads the
+  named functions, their versions and aliases, and updates the code of, publishes a version of, points an alias of and calls
+  those functions (`lambda-deploy`, `lambda-invoke`), in any region of this account, and no other function. It also reads object
   versions in `build_bucket_names` and the layers of images in the named ECR repositories,
   which Lambda reads with the caller's permissions when it takes a package.
   The discovery role may also list `build_bucket_names` and read the head of

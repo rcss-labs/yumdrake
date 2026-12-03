@@ -5,7 +5,7 @@ This page shows how to deploy a Lambda function with Yumdrake, and how to call i
 ## Before you start
 
 - The function and the alias (when you use one) exist. Yumdrake does not create functions or aliases.
-- In the target account, `enable_lambda` is `true`. See [Connect an AWS account](connect-an-aws-account.md).
+- In the target account, `enable_lambda` is `true` and the function is in `lambda_function_names`. See [Connect an AWS account](connect-an-aws-account.md).
 - The service has a `lambda` block in the environment:
 
 ```yaml
@@ -29,7 +29,7 @@ steps:
     alias: live
 ```
 
-The zip is in a bucket in the function's region. The plan pins the object, so a zip uploaded after the plan is not the one deployed.
+The zip is in a bucket in the function's region. The plan pins the object by version id, so a zip uploaded after the plan is not the one deployed. In a bucket without versioning the plan says so, and the ETag is checked again right before the update.
 
 ## 2. From Git, built in the run
 
@@ -57,7 +57,7 @@ steps:
     needs: [build]
 ```
 
-The folder `src/dist` is zipped when the step runs. The same files give the same zip and the same hash, so a function that already holds this code is not updated again. A package sent this way may be at most 50 MB; for a bigger one, put the zip in S3.
+The folder `src/dist` is zipped when the step runs. The same files give the same zip and the same hash, so a function that already holds this code is not updated again. A package sent this way may be at most 50 MB; for a bigger one, put the zip in S3. The workspace does not keep file modes: only a top-level `bootstrap` is made executable; when other files must be executable, build a .zip in `run-code` and deploy that. A single file in the workspace is used only when its name ends in `.zip`.
 
 ## 3. A container image
 
@@ -69,7 +69,7 @@ steps:
     alias: live
 ```
 
-With no `from`, the step deploys the image of the service's `ecr_repository` at the group's version, pinned by digest. The repository must be in the function's region, and the function must be a container image function.
+With no `from`, the step deploys the image of the service's `ecr_repository` at the group's version, pinned by digest. The repository must be in the function's region, the function must be a container image function, and Lambda must be allowed to pull from the repository (see [Connect an AWS account](connect-an-aws-account.md)).
 
 ## Call the function
 
@@ -91,7 +91,7 @@ For `lambda-deploy`: the function, the code hash it holds now, the alias and the
 
 ## Restore
 
-A deploy with an `alias` can be restored: the alias is pointed back at the version it held, but only while it still points at the version the run set. See [Restore a previous version](restore-a-previous-version.md#restore-a-lambda-function). A deploy without `alias` cannot be restored.
+Without `alias` the step still publishes a version, but moves no alias. A deploy with an `alias` can be restored: the alias is pointed back at the version it held, but only while it still points at the version the run set. See [Restore a previous version](restore-a-previous-version.md#restore-a-lambda-function). A deploy without `alias` cannot be restored.
 
 ## When a step fails
 
