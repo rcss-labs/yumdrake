@@ -13,6 +13,26 @@
 .ui-btn:hover {
   background: var(--raised);
 }
+/* A router Link styled as a button: undo the base link colour and underline, and centre the label like a <button>. */
+a.ui-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  text-decoration: none;
+}
+a.ui-btn,
+a.ui-btn:hover {
+  color: var(--ink);
+}
+a.ui-btn-primary,
+a.ui-btn-primary:hover {
+  color: Canvas;
+}
+a.ui-btn-danger,
+a.ui-btn-danger:hover {
+  color: var(--bad-t);
+}
 .ui-btn-primary {
   background: var(--ink);
   border-color: var(--ink);
