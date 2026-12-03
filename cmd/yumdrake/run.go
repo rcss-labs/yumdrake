@@ -438,7 +438,7 @@ func describeLambdaDeploy(step stepmf.StepPlan) string {
 	}
 	text := fmt.Sprintf("Deploy %s to function %s in %s (%s, code hash %s now)", source, fn.Function, fn.Region, strings.ToLower(fn.PackageType), orDash(fn.CodeSHA256))
 	if fn.Alias == "" {
-		return text + ". The new code replaces the function's current code and no version is published. Not covered by Restore."
+		return text + ". The new code replaces the function's current code and a version is published, but no alias is moved. Not covered by Restore."
 	}
 	return text + fmt.Sprintf(". A version is published and alias %s is moved from version %s to it; Restore points the alias back.", fn.Alias, orDash(fn.AliasVersion))
 }
@@ -452,7 +452,11 @@ func describeLambdaInvoke(step stepmf.StepPlan) string {
 	if step.Qualifier != "" {
 		target += ":" + step.Qualifier
 	}
-	text := fmt.Sprintf("Call function %s in %s with %s", target, step.Lambda.Region, step.Payload)
+	payload := step.Payload
+	if payload == "" {
+		payload = "{}" // what the step sends when it has no payload
+	}
+	text := fmt.Sprintf("Call function %s in %s with %s", target, step.Lambda.Region, payload)
 	if step.ExpectText != "" {
 		text += fmt.Sprintf("; the answer must contain %q", step.ExpectText)
 	}

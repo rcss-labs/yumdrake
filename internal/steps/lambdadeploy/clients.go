@@ -22,3 +22,10 @@ func NewClients(cfg aws.Config, o awsx.Options) Clients {
 		}
 	})}
 }
+
+// singleAttempt asks the SDK to make a call once. A change is never sent again
+// by the SDK: the leg decides after an unanswered call by reading the function.
+func singleAttempt(o *lambda.Options) {
+	o.Retryer = aws.NopRetryer{}
+	o.RetryMaxAttempts = 1
+}

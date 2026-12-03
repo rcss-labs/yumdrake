@@ -339,7 +339,7 @@ describe("describeStep for the lambda steps", () => {
 
   it("says a deploy with no alias cannot be restored", () => {
     const words = describeStep(step({ from: "src/dist", lambda: { ...lambda, alias: undefined, alias_version: undefined, restorable: false } }));
-    expect(words.details).toContain("No alias: no version is published and the step cannot be restored.");
+    expect(words.details).toContain("No alias: a version is published but no alias is moved, and the step cannot be restored.");
     expect(words.details.join(" ")).not.toMatch(/Restore points/);
   });
 

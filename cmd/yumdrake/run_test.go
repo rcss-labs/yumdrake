@@ -803,9 +803,11 @@ func TestDescribeStepSaysWhatTheLambdaStepsWillDo(t *testing.T) {
 		{"workspace folder", stepmf.StepPlan{Name: "d", Use: "lambda-deploy", From: "src/dist", Lambda: deployed},
 			[]string{`workspace "src/dist" (zipped when the step runs, at most 50 MB)`}},
 		{"image without alias", stepmf.StepPlan{Name: "d", Use: "lambda-deploy", Lambda: &stepmf.PlannedLambda{Function: "orders-fn", Region: "eu-west-1", PackageType: "Image", Image: "1.dkr.ecr.eu-west-1.amazonaws.com/orders@sha256:abc"}},
-			[]string{"container image 1.dkr.ecr.eu-west-1.amazonaws.com/orders@sha256:abc", "no version is published", "Not covered by Restore."}},
+			[]string{"container image 1.dkr.ecr.eu-west-1.amazonaws.com/orders@sha256:abc", "a version is published, but no alias is moved", "Not covered by Restore."}},
 		{"invoke", stepmf.StepPlan{Name: "i", Use: "lambda-invoke", Payload: `{"a":1}`, Qualifier: "live", ExpectText: "ok", Lambda: &stepmf.PlannedLambda{Function: "orders-fn", Region: "eu-west-1"}},
 			[]string{"Call function orders-fn:live in eu-west-1 with {\"a\":1}", `must contain "ok"`, "never repeated", "Not covered by Restore."}},
+		{"invoke without payload", stepmf.StepPlan{Name: "i", Use: "lambda-invoke", Lambda: &stepmf.PlannedLambda{Function: "orders-fn", Region: "eu-west-1"}},
+			[]string{"Call function orders-fn in eu-west-1 with {};"}},
 		{"restore", stepmf.StepPlan{Name: "restore-lambda-d", Use: "restore-lambda", RestoreLambda: &stepmf.RestoreLambda{SourceRun: 7, Function: "orders-fn", Region: "eu-west-1", Alias: "live", BackTo: "7", SetVersion: "8"}},
 			[]string{"point alias live of function orders-fn in eu-west-1 back at version 7 (run #7 moved it to version 8)", "left as it is"}},
 	}

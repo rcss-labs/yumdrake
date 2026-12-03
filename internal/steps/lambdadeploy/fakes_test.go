@@ -81,6 +81,52 @@ type fakeLambda struct {
 	before map[string][]error // the call fails and nothing is applied
 	after  map[string][]error // the call is applied and then fails
 	onRead func(f *fakeLambda)
+
+	// aliasRevision is what GetAlias reports as the alias's RevisionId; every
+	// move of the alias changes it, and UpdateAlias refuses a stale one.
+	aliasRevision map[string]int
+	// routing is the additional version weights of an alias (a split of traffic).
+	routing map[string]map[string]float64
+	// onGetAlias runs before GetAlias answers; n counts the calls so far.
+	onGetAlias func(f *fakeLambda, n int)
+	// onUpdateAlias runs before UpdateAlias acts, to move the alias in between.
+	onUpdateAlias func(f *fakeLambda)
+	aliasInputs   []*lambda.UpdateAliasInput
+	// singleAttempt records, per operation, whether the leg asked the SDK to make the call once.
+	singleAttempt map[string]bool
+	// settleURI, when set, is the image the function holds once an update settles.
+	settleURI string
+}
+
+func (f *fakeLambda) called0Unlocked(op string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.called0(op)
+}
+
+// setAlias moves an alias as somebody else would: its revision changes.
+func (f *fakeLambda) setAlias(name, version string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.aliases[name] = version
+	f.aliasRevision[name]++
+}
+
+// singleAttemptOf says whether the call options make the SDK try once.
+func singleAttemptOf(optFns []func(*lambda.Options)) bool {
+	var o lambda.Options
+	for _, fn := range optFns {
+		fn(&o)
+	}
+	_, nop := o.Retryer.(aws.NopRetryer)
+	return nop
+}
+
+func (f *fakeLambda) noteOptions(op string, optFns []func(*lambda.Options)) {
+	if f.singleAttempt == nil {
+		f.singleAttempt = map[string]bool{}
+	}
+	f.singleAttempt[op] = singleAttemptOf(optFns)
 }
 
 func newFakeLambda() *fakeLambda {
@@ -88,6 +134,7 @@ func newFakeLambda() *fakeLambda {
 		packageType: lambdatypes.PackageTypeZip, codeSHA: "oldsha=", state: lambdatypes.StateActive, lastUpdate: lambdatypes.LastUpdateStatusSuccessful,
 		aliases: map[string]string{"live": "7"}, versions: []fakeVersion{{"$LATEST", "", "oldsha="}, {"6", "", "olderSha="}, {"7", "", "oldsha="}},
 		before: map[string][]error{}, after: map[string][]error{},
+		aliasRevision: map[string]int{}, routing: map[string]map[string]float64{},
 	}
 }
 
@@ -134,6 +181,9 @@ func (f *fakeLambda) GetFunction(_ context.Context, in *lambda.GetFunctionInput,
 				f.lastUpdate = lambdatypes.LastUpdateStatusFailed
 			} else {
 				f.lastUpdate, f.codeSHA, f.imageURI = lambdatypes.LastUpdateStatusSuccessful, f.pendingSHA, f.pendingURI
+				if f.settleURI != "" {
+					f.imageURI = f.settleURI
+				}
 			}
 		}
 	}
@@ -148,12 +198,16 @@ func (f *fakeLambda) GetFunction(_ context.Context, in *lambda.GetFunctionInput,
 	return &lambda.GetFunctionOutput{Configuration: config, Code: &lambdatypes.FunctionCodeLocation{ResolvedImageUri: aws.String(f.imageURI)}}, nil
 }
 
-func (f *fakeLambda) UpdateFunctionCode(_ context.Context, in *lambda.UpdateFunctionCodeInput, _ ...func(*lambda.Options)) (*lambda.UpdateFunctionCodeOutput, error) {
+func (f *fakeLambda) UpdateFunctionCode(_ context.Context, in *lambda.UpdateFunctionCodeInput, optFns ...func(*lambda.Options)) (*lambda.UpdateFunctionCodeOutput, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, "lambda:UpdateFunctionCode")
+	f.noteOptions("lambda:UpdateFunctionCode", optFns)
 	if err := f.inject(f.before, "lambda:UpdateFunctionCode"); err != nil {
 		return nil, err
+	}
+	if f.lastUpdate == lambdatypes.LastUpdateStatusInProgress {
+		return nil, refusal(409, "ResourceConflictException") // an update is under way
 	}
 	f.updates = append(f.updates, in)
 	f.lastUpdate, f.reads = lambdatypes.LastUpdateStatusInProgress, 0
@@ -171,15 +225,24 @@ func (f *fakeLambda) UpdateFunctionCode(_ context.Context, in *lambda.UpdateFunc
 	return &lambda.UpdateFunctionCodeOutput{}, nil
 }
 
-func (f *fakeLambda) PublishVersion(_ context.Context, in *lambda.PublishVersionInput, _ ...func(*lambda.Options)) (*lambda.PublishVersionOutput, error) {
+func (f *fakeLambda) PublishVersion(_ context.Context, in *lambda.PublishVersionInput, optFns ...func(*lambda.Options)) (*lambda.PublishVersionOutput, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, "lambda:PublishVersion")
+	f.noteOptions("lambda:PublishVersion", optFns)
 	if err := f.inject(f.before, "lambda:PublishVersion"); err != nil {
 		return nil, err
 	}
 	if in.CodeSha256 != nil && aws.ToString(in.CodeSha256) != f.codeSHA {
 		return nil, refusal(412, "PreconditionFailedException")
+	}
+	// As the real service does: code and configuration unchanged since the last
+	// published version give that version back, with its own description.
+	if last := f.versions[len(f.versions)-1]; len(f.versions) > 1 && last.number != "$LATEST" && last.sha == f.codeSHA {
+		if err := f.inject(f.after, "lambda:PublishVersion"); err != nil {
+			return nil, err
+		}
+		return &lambda.PublishVersionOutput{Version: aws.String(last.number)}, nil
 	}
 	number := fmt.Sprint(len(f.versions) - 1 + 6)
 	f.versions = append(f.versions, fakeVersion{number, aws.ToString(in.Description), f.codeSHA})
@@ -202,22 +265,57 @@ func (f *fakeLambda) ListVersionsByFunction(_ context.Context, _ *lambda.ListVer
 
 func (f *fakeLambda) GetAlias(_ context.Context, in *lambda.GetAliasInput, _ ...func(*lambda.Options)) (*lambda.GetAliasOutput, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.calls = append(f.calls, "lambda:GetAlias")
+	n := f.called0("lambda:GetAlias")
+	hook := f.onGetAlias
+	f.mu.Unlock()
+	if hook != nil {
+		hook(f, n)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	version, ok := f.aliases[aws.ToString(in.Name)]
 	if !ok {
 		return nil, &lambdatypes.ResourceNotFoundException{Message: aws.String("secret detail")}
 	}
-	return &lambda.GetAliasOutput{Name: in.Name, FunctionVersion: aws.String(version)}, nil
+	out := &lambda.GetAliasOutput{Name: in.Name, FunctionVersion: aws.String(version), RevisionId: aws.String(fmt.Sprint("rev-", f.aliasRevision[aws.ToString(in.Name)]))}
+	if weights := f.routing[aws.ToString(in.Name)]; len(weights) > 0 {
+		out.RoutingConfig = &lambdatypes.AliasRoutingConfiguration{AdditionalVersionWeights: weights}
+	}
+	return out, nil
 }
 
-func (f *fakeLambda) UpdateAlias(_ context.Context, in *lambda.UpdateAliasInput, _ ...func(*lambda.Options)) (*lambda.UpdateAliasOutput, error) {
+// called0 counts calls of op without taking the lock.
+func (f *fakeLambda) called0(op string) int {
+	n := 0
+	for _, c := range f.calls {
+		if c == op {
+			n++
+		}
+	}
+	return n
+}
+
+func (f *fakeLambda) UpdateAlias(_ context.Context, in *lambda.UpdateAliasInput, optFns ...func(*lambda.Options)) (*lambda.UpdateAliasOutput, error) {
+	f.mu.Lock()
+	f.calls = append(f.calls, "lambda:UpdateAlias")
+	f.noteOptions("lambda:UpdateAlias", optFns)
+	f.aliasInputs = append(f.aliasInputs, in)
+	hook := f.onUpdateAlias
+	f.mu.Unlock()
+	if hook != nil {
+		hook(f)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.calls = append(f.calls, "lambda:UpdateAlias")
 	if err := f.inject(f.before, "lambda:UpdateAlias"); err != nil {
 		return nil, err
 	}
+	name := aws.ToString(in.Name)
+	if in.RevisionId != nil && aws.ToString(in.RevisionId) != fmt.Sprint("rev-", f.aliasRevision[name]) {
+		return nil, refusal(412, "PreconditionFailedException") // the alias changed since it was read
+	}
+	f.aliasRevision[name]++
 	f.aliases[aws.ToString(in.Name)] = aws.ToString(in.FunctionVersion)
 	if err := f.inject(f.after, "lambda:UpdateAlias"); err != nil {
 		return nil, err

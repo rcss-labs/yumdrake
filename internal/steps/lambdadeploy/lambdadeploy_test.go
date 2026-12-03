@@ -42,6 +42,7 @@ type fixture struct {
 	maxBytes int64
 	ctx      context.Context
 	path     string // the workspace path the step reads
+	version  string // the group's version the plan was made for
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -116,7 +117,7 @@ func (f *fixture) job() []byte {
 func (f *fixture) run() queue.Outcome {
 	f.t.Helper()
 	raw, err := json.Marshal(manifest.Manifest{ID: "m1", RunID: runID, AWSAccount: account,
-		Services: []manifest.Service{{Name: "orders", Steps: []manifest.StepPlan{f.plan}}}})
+		Services: []manifest.Service{{Name: "orders", Version: f.version, Steps: []manifest.StepPlan{f.plan}}}})
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -213,7 +214,7 @@ func TestAWorkspaceFolderIsZippedUpdatedPublishedAndTheAliasMoved(t *testing.T) 
 	if len(f.aws.updates) != 1 || f.aws.updates[0].ZipFile == nil || codeSHA256(f.aws.updates[0].ZipFile) != zipHash(t, folderFiles) {
 		t.Fatalf("updates = %+v", f.aws.updates)
 	}
-	if got := f.published(); len(got) != 1 || got[0].description != "yumdrake run 77 leg 901" {
+	if got := f.published(); len(got) != 1 || got[0].description != "yumdrake run 77 leg 901, no version" {
 		t.Fatalf("published = %+v", got)
 	}
 	version := f.published()[0].number
@@ -315,13 +316,19 @@ func TestSameCodeAgainSkipsTheUpdateButStillPublishesAndMovesTheAlias(t *testing
 	}
 }
 
-func TestWithoutAnAliasTheCodeIsUpdatedAndNothingIsPublished(t *testing.T) {
+func TestWithoutAnAliasTheCodeIsUpdatedAndAVersionIsPublishedButNoAliasMoves(t *testing.T) {
 	f := newFixture(t)
 	f.plan.Lambda.Alias, f.plan.Lambda.AliasVersion, f.plan.Lambda.Restorable = "", "", false
 	out := f.run()
 	f.want(out, "succeeded")
-	if f.aws.called("lambda:PublishVersion") != 0 || f.aws.called("lambda:UpdateAlias") != 0 || len(f.aws.updates) != 1 {
+	if f.aws.called("lambda:UpdateAlias") != 0 || f.aws.called("lambda:PublishVersion") != 1 || len(f.aws.updates) != 1 || len(f.published()) != 1 {
 		t.Errorf("calls = %v", f.aws.calls)
+	}
+	if res := f.result(out); res.Version != f.published()[0].number || res.Alias != "" {
+		t.Errorf("result = %+v", res)
+	}
+	if got := strings.Join(f.opNames(), " "); got != "update-code:done publish-version:done" {
+		t.Errorf("ops = %s", got)
 	}
 }
 

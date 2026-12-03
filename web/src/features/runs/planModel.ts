@@ -235,7 +235,7 @@ function lambdaDeployWords(step: PlanStep): Pick<StepDescription, "headline" | "
   details.push(
     fn?.alias
       ? `A version is published and alias ${fn.alias} is moved from version ${fn.alias_version ?? ""} to it. Restore points the alias back.`
-      : "No alias: no version is published and the step cannot be restored.",
+      : "No alias: a version is published but no alias is moved, and the step cannot be restored.",
   );
   return { headline, details };
 }

@@ -210,6 +210,26 @@ type leg struct {
 	cancelLogged bool
 	version      string // the version this leg published
 	waitOut      *queue.Outcome
+	// serviceVersion is the version the plan was made for ("" when the group takes none).
+	serviceVersion string
+	// updateSent says this leg's update of the code is recorded as done: only
+	// then does a Failed update status mean this leg's update failed.
+	updateSent bool
+	// codeUpdated says this leg's update of the code is in place (for the cancel text).
+	codeUpdated bool
+	// alias is what the last read of the alias found.
+	alias aliasState
+	// objectClient and objectETag check an unversioned S3 package right before the update.
+	objectClient workspace.S3
+	objectETag   string
+}
+
+// aliasState is what a read of the alias found.
+type aliasState struct {
+	version  string
+	revision string
+	// split says the alias sends part of its traffic to a second version.
+	split bool
 }
 
 // Execute runs the step for one service.
@@ -279,6 +299,7 @@ func (l *leg) readPlan() bool {
 		for _, step := range service.Steps {
 			if step.Name == l.task.Step.Name {
 				l.plan = step
+				l.serviceVersion = service.Version
 				return true
 			}
 		}
@@ -351,6 +372,7 @@ func (l *leg) prepareObject(cfg aws.Config) *queue.Outcome {
 		identity = "s3://" + location.Bucket + "/" + pinned.Key + "@version:" + pinned.VersionID
 	}
 	l.src = source{identity: identity, bucket: location.Bucket, key: pinned.Key, version: pinned.VersionID}
+	l.objectClient, l.objectETag = client, pinned.ETag
 	return nil
 }
 
@@ -366,10 +388,16 @@ func (l *leg) prepareWorkspace() *queue.Outcome {
 	var data []byte
 	switch entry.Kind {
 	case workspace.Folder:
+		l.env.Log("info", "The workspace does not keep file modes: only a top-level bootstrap is made executable; when other files must be executable, build a .zip in run-code and deploy that.")
 		data, err = zipFolder(func(visit func(string, int64, io.Reader) error) error {
 			return ws.ReadFolderAt(l.ctx, l.plan.From, at, visit)
 		})
 	default:
+		if !strings.HasSuffix(strings.ToLower(l.plan.From), ".zip") {
+			short := fmt.Sprintf("from %q is a file, not a folder or a .zip", l.plan.From)
+			l.env.Log("error", short+".")
+			return l.stopped("failed", short, "")
+		}
 		if entry.Size > l.x.d.MaxPackageBytes {
 			return l.stopped("failed", tooLarge(entry.Size, l.x.d.MaxPackageBytes), "")
 		}
@@ -420,7 +448,7 @@ func (l *leg) deploy() queue.Outcome {
 	alias := l.plan.Lambda.Alias
 	res := Result{Function: function, Region: l.plan.Lambda.Region, Alias: alias, PreviousVersion: l.plan.Lambda.AliasVersion, Package: l.src.identity}
 
-	current, out := l.settle(false)
+	current, out := l.settle()
 	if out != nil {
 		return *out
 	}
@@ -432,12 +460,14 @@ func (l *leg) deploy() queue.Outcome {
 	if len(l.ops) == 0 && alias != "" {
 		// Another deployment moved the alias since planning: the version a
 		// restore would go back to is no longer the one this run found.
-		live, err := l.aliasVersion()
+		live, err := l.readAlias()
 		switch {
 		case err != nil:
 			return *l.readFailed("alias "+alias, "lambda:GetAlias", err)
-		case live != l.plan.Lambda.AliasVersion:
-			short := fmt.Sprintf("alias %q points at version %s, not at version %s as planned: nothing was changed", alias, live, l.plan.Lambda.AliasVersion)
+		case live.split:
+			return *l.splitFailure()
+		case live.version != l.plan.Lambda.AliasVersion:
+			short := fmt.Sprintf("alias %q points at version %s, not at version %s as planned: nothing was changed", alias, live.version, l.plan.Lambda.AliasVersion)
 			l.env.Log("error", short+".")
 			return l.end("failed", short, "")
 		}
@@ -445,10 +475,12 @@ func (l *leg) deploy() queue.Outcome {
 
 	// Update the code, unless the function already holds the package.
 	if l.holdsPackage(current) {
-		if l.pending[OpUpdateCode] {
+		switch {
+		case l.pending[OpUpdateCode]:
 			delete(l.pending, OpUpdateCode)
+			l.codeUpdated = true
 			l.env.Log("ok", "An earlier attempt's update of the code is in place.")
-		} else if !l.hasOp(OpUpdateCode) {
+		case !l.hasOp(OpUpdateCode):
 			res.Unchanged = true
 			l.env.Log("ok", "The function already holds this package; the code was not updated.")
 		}
@@ -456,7 +488,8 @@ func (l *leg) deploy() queue.Outcome {
 		if out := l.updateCode(); out != nil {
 			return *out
 		}
-		if current, out = l.settle(true); out != nil {
+		l.codeUpdated = true
+		if current, out = l.settle(); out != nil {
 			return *out
 		}
 		if l.src.sha != "" && aws.ToString(current.config.CodeSha256) != l.src.sha {
@@ -464,24 +497,58 @@ func (l *leg) deploy() queue.Outcome {
 			l.env.Log("error", short+".")
 			return l.end("failed", short, "")
 		}
+		if l.src.image != "" && !sameImage(current.imageURI, l.src.image) {
+			short := "the function holds another image than the plan pinned after the update: someone else changed it"
+			l.env.Log("error", short+".")
+			return l.end("failed", short, "")
+		}
 	}
 	res.CodeSHA256 = aws.ToString(current.config.CodeSha256)
 
-	if alias == "" {
-		l.env.Log("ok", "The code of "+function+" is updated. The step has no alias, so no version was published and nothing can be restored.")
-		return l.finish(res)
-	}
 	if l.version == "" {
 		if out := l.publish(current); out != nil {
 			return *out
 		}
 	}
 	res.Version = l.version
+	if alias == "" {
+		l.env.Log("ok", fmt.Sprintf("The code of %s is updated and version %s is published. The step has no alias, so no alias was moved and nothing can be restored.", function, l.version))
+		return l.finish(res)
+	}
 	if out := l.moveAlias(); out != nil {
 		return *out
 	}
 	l.env.Log("ok", fmt.Sprintf("Alias %s of %s now points at version %s.", alias, function, l.version))
 	return l.finish(res)
+}
+
+// sameImage says two image references are the same image: the same digest when
+// both have one, else the same text.
+func sameImage(a, b string) bool {
+	digest := func(ref string) string {
+		if _, after, found := strings.Cut(ref, "@"); found {
+			return after
+		}
+		return ""
+	}
+	if da, db := digest(a), digest(b); da != "" && db != "" {
+		return da == db
+	}
+	return a == b
+}
+
+// updateDone says this leg's update of the code is recorded as done, by this
+// attempt or an earlier one. Only then is a Failed update status this leg's own.
+func (l *leg) updateDone() bool {
+	if l.updateSent {
+		return true
+	}
+	for _, op := range l.ops {
+		if op.Name == OpUpdateCode && op.State == "done" {
+			return true
+		}
+	}
+	return false
 }
 
 func (l *leg) finish(res Result) queue.Outcome {
@@ -496,7 +563,7 @@ func (l *leg) holdsPackage(s state) bool {
 	case l.src.sha != "":
 		return aws.ToString(s.config.CodeSha256) == l.src.sha
 	case l.src.image != "":
-		return s.imageURI == l.src.image
+		return sameImage(s.imageURI, l.src.image)
 	}
 	return false // a package in S3 cannot be compared; the update is made
 }
@@ -523,12 +590,18 @@ func packageTypeOf(config *lambdatypes.FunctionConfiguration) string {
 func (l *leg) updateCode() *queue.Outcome {
 	function := l.plan.Lambda.Function
 	needed := func() (bool, error) {
-		s, out := l.settle(true)
+		s, out := l.settle()
 		if out != nil {
 			l.waitOut = out
 			return false, errUnsettled
 		}
-		return !l.holdsPackage(s), nil
+		if l.holdsPackage(s) {
+			return false, nil
+		}
+		if err := l.checkObjectUnchanged(); err != nil {
+			return false, err
+		}
+		return true, nil
 	}
 	call := func(ctx context.Context) (any, error) {
 		input := &lambda.UpdateFunctionCodeInput{FunctionName: aws.String(function)}
@@ -543,21 +616,66 @@ func (l *leg) updateCode() *queue.Outcome {
 				input.S3ObjectVersion = aws.String(l.src.version)
 			}
 		}
-		_, err := l.cl.Lambda.UpdateFunctionCode(ctx, input)
+		_, err := l.cl.Lambda.UpdateFunctionCode(ctx, input, singleAttempt)
 		return map[string]string{"package": l.src.identity}, err
 	}
 	_, out := l.change(OpUpdateCode, "update of the function's code", "lambda:UpdateFunctionCode",
 		map[string]string{"function": function, "package": l.src.identity}, needed, call)
 	if out == nil {
 		delete(l.pending, OpUpdateCode)
+		l.updateSent = true
 	}
 	return out
 }
 
-// publishMarker is in the description of the version this leg publishes, which
+// errSourceChanged is what needed returns when an unversioned S3 package is no
+// longer the object the plan saw.
+var errSourceChanged = errors.New("the package in S3 changed since planning")
+
+// checkObjectUnchanged holds an S3 package that the plan could not pin by
+// version id to its ETag, right before the update.
+func (l *leg) checkObjectUnchanged() error {
+	if l.objectClient == nil || l.src.bucket == "" || l.src.version != "" {
+		return nil
+	}
+	callCtx, cancel := l.callContext()
+	defer cancel()
+	head, err := l.objectClient.HeadObject(callCtx, &s3.HeadObjectInput{Bucket: aws.String(l.src.bucket), Key: aws.String(l.src.key)})
+	if err != nil {
+		return fmt.Errorf("s3:HeadObject: %w", err)
+	}
+	if aws.ToString(head.ETag) != l.objectETag {
+		return errSourceChanged
+	}
+	return nil
+}
+
+// publishMarker starts the description of the version this leg publishes, which
 // is how an unanswered publish is found again.
 func (l *leg) publishMarker() string {
 	return fmt.Sprintf("yumdrake run %d leg %d", l.task.Run.ID, l.task.Leg.ID)
+}
+
+// maxDescribedVersion bounds the version text of a description (Lambda allows 256 characters).
+const maxDescribedVersion = 120
+
+// publishDescription is "<marker>, <version or "no version">".
+func (l *leg) publishDescription() string {
+	version := "no version"
+	if l.serviceVersion != "" {
+		version = l.serviceVersion
+		if runes := []rune(version); len(runes) > maxDescribedVersion {
+			version = string(runes[:maxDescribedVersion])
+		}
+	}
+	return l.publishMarker() + ", " + version
+}
+
+// isPublishMarker says a version's description is this leg's: the marker, then
+// the end or the comma (leg 90 is not leg 901).
+func (l *leg) isPublishMarker(description string) bool {
+	marker := l.publishMarker()
+	return description == marker || strings.HasPrefix(description, marker+",")
 }
 
 // publish makes the version the alias will point at, once for this leg.
@@ -575,16 +693,16 @@ func (l *leg) publish(current state) *queue.Outcome {
 	}
 	call := func(ctx context.Context) (any, error) {
 		out, err := l.cl.Lambda.PublishVersion(ctx, &lambda.PublishVersionInput{
-			FunctionName: aws.String(function), Description: aws.String(l.publishMarker()),
+			FunctionName: aws.String(function), Description: aws.String(l.publishDescription()),
 			CodeSha256: current.config.CodeSha256,
-		})
+		}, singleAttempt)
 		if err != nil {
 			return nil, err
 		}
 		return map[string]string{"version": aws.ToString(out.Version)}, nil
 	}
 	op, out := l.change(OpPublishVersion, "publishing of a version", "lambda:PublishVersion",
-		map[string]string{"function": function, "description": l.publishMarker(), "code_sha256": aws.ToString(current.config.CodeSha256)}, needed, call)
+		map[string]string{"function": function, "description": l.publishDescription(), "code_sha256": aws.ToString(current.config.CodeSha256)}, needed, call)
 	if out != nil {
 		return out
 	}
@@ -630,7 +748,7 @@ func (l *leg) findPublished() (string, error) {
 			return "", err
 		}
 		for _, version := range page.Versions {
-			if aws.ToString(version.Description) == l.publishMarker() && aws.ToString(version.Version) != "$LATEST" {
+			if l.isPublishMarker(aws.ToString(version.Description)) && aws.ToString(version.Version) != "$LATEST" {
 				return aws.ToString(version.Version), nil
 			}
 		}
@@ -641,9 +759,10 @@ func (l *leg) findPublished() (string, error) {
 	}
 }
 
-// aliasVersion is the version the alias points at now.
-func (l *leg) aliasVersion() (string, error) {
-	var version string
+// readAlias reads the alias and keeps what it found: its version, its revision
+// and whether it splits traffic.
+func (l *leg) readAlias() (aliasState, error) {
+	var state aliasState
 	err := resolve.Retry(l.ctx, 4, time.Second, func(ctx context.Context) error {
 		callCtx, cancel := context.WithTimeout(ctx, resolve.CallTimeout)
 		defer cancel()
@@ -651,11 +770,26 @@ func (l *leg) aliasVersion() (string, error) {
 			FunctionName: aws.String(l.plan.Lambda.Function), Name: aws.String(l.plan.Lambda.Alias),
 		})
 		if err == nil {
-			version = aws.ToString(out.FunctionVersion)
+			state = aliasState{version: aws.ToString(out.FunctionVersion), revision: aws.ToString(out.RevisionId)}
+			state.split = out.RoutingConfig != nil && len(out.RoutingConfig.AdditionalVersionWeights) > 0
 		}
 		return err
 	})
-	return version, err
+	if err == nil {
+		l.alias = state
+	}
+	return state, err
+}
+
+// errAliasSplit is what a needed returns for an alias that splits traffic.
+var errAliasSplit = errors.New("the alias splits traffic between versions")
+
+// splitFailure ends the leg for an alias that splits traffic: moving it would
+// drop the split.
+func (l *leg) splitFailure() *queue.Outcome {
+	short := fmt.Sprintf("alias %q of function %q splits traffic between versions; lambda-deploy cannot move it", l.plan.Lambda.Alias, l.plan.Lambda.Function)
+	l.env.Log("error", short+".")
+	return l.stopped("failed", short, "")
 }
 
 // errAliasMoved is what moveAlias's needed returns when the alias points
@@ -667,22 +801,23 @@ var errAliasMoved = errors.New("the alias points at another version")
 func (l *leg) moveAlias() *queue.Outcome {
 	function, alias := l.plan.Lambda.Function, l.plan.Lambda.Alias
 	needed := func() (bool, error) {
-		live, err := l.aliasVersion()
+		live, err := l.readAlias()
 		if err != nil {
 			return false, err
 		}
-		switch live {
+		switch live.version {
 		case l.version:
 			return false, nil
 		case l.plan.Lambda.AliasVersion:
+			if live.split {
+				return false, errAliasSplit
+			}
 			return true, nil
 		}
 		return false, errAliasMoved
 	}
 	call := func(ctx context.Context) (any, error) {
-		_, err := l.cl.Lambda.UpdateAlias(ctx, &lambda.UpdateAliasInput{
-			FunctionName: aws.String(function), Name: aws.String(alias), FunctionVersion: aws.String(l.version),
-		})
+		_, err := l.cl.Lambda.UpdateAlias(ctx, l.aliasInput(function, alias, l.version), singleAttempt)
 		return map[string]string{"version": l.version}, err
 	}
 	intent := map[string]string{"function": function, "region": l.plan.Lambda.Region, "alias": alias, "from": l.plan.Lambda.AliasVersion, "to": l.version}
@@ -694,6 +829,16 @@ func (l *leg) moveAlias() *queue.Outcome {
 	return nil
 }
 
+// aliasInput moves the alias to version, only if its revision is still the one
+// the last read found: AWS refuses the call when somebody changed the alias since.
+func (l *leg) aliasInput(function, alias, version string) *lambda.UpdateAliasInput {
+	input := &lambda.UpdateAliasInput{FunctionName: aws.String(function), Name: aws.String(alias), FunctionVersion: aws.String(version)}
+	if l.alias.revision != "" {
+		input.RevisionId = aws.String(l.alias.revision)
+	}
+	return input
+}
+
 // --- waiting --------------------------------------------------------------------------
 
 // errUnsettled is returned by a needed() whose wait ended the leg; the outcome
@@ -703,10 +848,11 @@ var errUnsettled = errors.New("the function did not settle")
 // settle reads the function until neither an update nor a creation is under way.
 // Every state has an exit: State Active and Inactive and LastUpdateStatus
 // Successful (or none) are settled; Pending and InProgress are waited for;
-// State Failed and, after this leg's own update, LastUpdateStatus Failed end
-// the leg. A function reported missing is read again for a short grace period.
+// State Failed and, once this leg's own update is recorded as done,
+// LastUpdateStatus Failed end the leg; before that a Failed status is an earlier
+// update's, and deploying a good package is how the function is recovered. A function reported missing is read again for a short grace period.
 // The timeout counts from the leg's first start.
-func (l *leg) settle(afterUpdate bool) (state, *queue.Outcome) {
+func (l *leg) settle() (state, *queue.Outcome) {
 	clock := l.x.d.Clock
 	var failingSince time.Time
 	failing, notFound := false, false
@@ -746,12 +892,12 @@ func (l *leg) settle(afterUpdate bool) (state, *queue.Outcome) {
 				short := "function " + strconv.Quote(l.plan.Lambda.Function) + " is in the Failed state: " + reasonOf(aws.ToString(config.StateReason), string(config.StateReasonCode))
 				l.env.Log("error", short+".")
 				return state{}, l.stopped("failed", short, "")
-			case afterUpdate && config.LastUpdateStatus == lambdatypes.LastUpdateStatusFailed:
+			case config.LastUpdateStatus == lambdatypes.LastUpdateStatusFailed && l.updateDone():
 				short := "the update of function " + strconv.Quote(l.plan.Lambda.Function) + " failed: " + reasonOf(aws.ToString(config.LastUpdateStatusReason), string(config.LastUpdateStatusReasonCode))
 				l.env.Log("error", short+".")
 				return state{}, l.stopped("failed", short, "")
 			case config.State != lambdatypes.StatePending && config.LastUpdateStatus != lambdatypes.LastUpdateStatusInProgress:
-				return s, nil // Active or Inactive, and the last update Successful or Failed before ours
+				return s, nil // Active or Inactive, and the last update Successful or Failed before ours (or ours, not yet recorded)
 			}
 			if clock.Now().Sub(l.started) > l.timeout {
 				short := fmt.Sprintf("function %q is still updating after %s", l.plan.Lambda.Function, l.timeout)
@@ -832,10 +978,31 @@ func isBusy(err error) bool {
 	return code == "TooManyRequestsException" || code == "ResourceConflictException"
 }
 
-// isRefusal reports whether err is an HTTP 4xx answer that is not busy.
+// rejectionCodes are the error codes of a package or request Lambda definitely
+// rejects, whatever the HTTP status says (InvalidZipFileException comes with a
+// 5xx-class status): nothing was applied, so the leg fails instead of ending unknown.
+var rejectionCodes = map[string]bool{
+	"InvalidZipFileException":            true,
+	"InvalidParameterValueException":     true,
+	"InvalidRequestContentException":     true,
+	"CodeStorageExceededException":       true,
+	"RequestTooLargeException":           true,
+	"RequestEntityTooLarge":              true,
+	"CodeSigningConfigNotFoundException": true,
+	"CodeVerificationFailedException":    true,
+	"InvalidCodeSignatureException":      true,
+	"ResourceNotFoundException":          true,
+	"PreconditionFailedException":        true,
+}
+
+// isRefusal reports whether err is an answer that rejected the call: a code
+// Lambda gives for a request it will not carry out, or an HTTP 4xx that is not busy.
 func isRefusal(err error) bool {
 	if isBusy(err) {
 		return false
+	}
+	if rejectionCodes[resolve.ErrorCode(err)] {
+		return true
 	}
 	var response *awshttp.ResponseError
 	if !errors.As(err, &response) {
@@ -865,11 +1032,12 @@ func (l *leg) change(name, label, api string, intent any, needed func() (bool, e
 		l.env.Log("info", "The "+label+" is already in place.")
 		return store.Op{}, nil
 	}
-	if len(l.ops) == 0 && name == OpUpdateCode && l.env.CancelRequested(l.ctx) {
-		l.env.Log("warn", "Cancelled before anything was changed.")
-		return store.Op{}, l.stopped("cancelled", "cancelled before the function was changed", "")
-	}
 	for try := 1; try <= maxTries; try++ {
+		// No new change is begun after a cancel. What an earlier attempt left
+		// in place was recognised by needed above and is not touched here.
+		if l.env.CancelRequested(l.ctx) {
+			return store.Op{}, l.cancelled(name)
+		}
 		key := base
 		if try > 1 {
 			key = fmt.Sprintf("%s:t%d", base, try)
@@ -905,6 +1073,9 @@ func (l *leg) change(name, label, api string, intent any, needed func() (bool, e
 			if throttledBefore(op) {
 				continue // an earlier try was turned away: ask under the next key
 			}
+			if name == OpUpdateAlias && strings.Contains(string(op.Result), "PreconditionFailedException") {
+				return op, l.aliasMovedFailure()
+			}
 			l.env.Log("error", fmt.Sprintf("An earlier attempt's %s was refused and is not repeated.", label))
 			return op, l.stopped("failed", fmt.Sprintf("an earlier attempt's %s was refused", label), "")
 		case errors.Is(err, runner.ErrAmbiguous):
@@ -929,6 +1100,8 @@ func (l *leg) change(name, label, api string, intent any, needed func() (bool, e
 				return op, l.stopped("unknown", "stopped while waiting to repeat the "+label, "")
 			}
 			continue
+		case a.refuse && name == OpUpdateAlias && resolve.ErrorCode(a.fnErr) == "PreconditionFailedException":
+			return op, l.aliasMovedFailure()
 		case a.refuse:
 			code := codeOf(a.fnErr)
 			l.env.Log("error", fmt.Sprintf("%s was refused (%s).", api, code))
@@ -950,13 +1123,56 @@ func (l *leg) readOutcome(label, api string, err error) *queue.Outcome {
 	case err == nil:
 		return nil
 	case errors.Is(err, errAliasMoved):
-		short := fmt.Sprintf("alias %q points at another version than planned: it was changed since planning, so it was left as it is", l.plan.Lambda.Alias)
+		return l.aliasMovedFailure()
+	case errors.Is(err, errAliasSplit):
+		return l.splitFailure()
+	case errors.Is(err, errSourceChanged):
+		short := l.src.bucket + "/" + l.src.key + " changed since planning: nothing was uploaded"
 		l.env.Log("error", short+".")
 		return l.stopped("failed", short, "")
 	case errors.Is(err, errUnsettled):
 		return l.waitOut
 	}
 	return l.readFailed(label, api, err)
+}
+
+// aliasMovedFailure ends the leg for an alias somebody else moved: it is left as it is.
+func (l *leg) aliasMovedFailure() *queue.Outcome {
+	short := fmt.Sprintf("alias %q points at another version than planned: it was changed since planning, so it was left as it is", l.plan.Lambda.Alias)
+	l.env.Log("error", short+".")
+	return l.stopped("failed", short, "")
+}
+
+// cancelled ends the leg for a cancel found before the change called name, and
+// says what was already done.
+func (l *leg) cancelled(name string) *queue.Outcome {
+	code := "the function already held the package"
+	if l.codeUpdated || l.updateDone() {
+		code = "the function's code was updated"
+	}
+	var short string
+	state := "cancelled"
+	switch {
+	case name == OpUpdateCode:
+		short = "cancelled before the function was changed"
+		if l.pending[name] && l.src.zip == nil && l.src.image == "" {
+			// An earlier attempt's update of an S3 package cannot be compared with the function.
+			state = "unknown"
+			short = "cancelled while an earlier attempt's update of the code may or may not be in place"
+		}
+	case name == OpPublishVersion:
+		short = code + "; no version was published and the alias was not moved"
+	case l.plan.RestoreLambda != nil:
+		short = "cancelled before the alias was moved"
+	default:
+		short = fmt.Sprintf("%s and version %s was published; the alias was not moved", code, l.version)
+	}
+	level := "warn"
+	if state == "unknown" {
+		level = "error"
+	}
+	l.env.Log(level, "Cancelled: "+short+".")
+	return l.stopped(state, short, "")
 }
 
 func (l *leg) readFailed(what, api string, err error) *queue.Outcome {

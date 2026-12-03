@@ -34,7 +34,8 @@ type fakeFunction struct {
 	codeSHA     string
 	state       lambdatypes.State
 	lastUpdate  lambdatypes.LastUpdateStatus
-	aliases     map[string]string // alias -> version
+	aliases     map[string]string             // alias -> version
+	routing     map[string]map[string]float64 // alias -> additional version weights
 	versions    []string
 }
 
@@ -116,7 +117,11 @@ func (f *fakeLambda) GetAlias(_ context.Context, in *lambda.GetAliasInput, _ ...
 	if !ok {
 		return nil, &lambdatypes.ResourceNotFoundException{Message: aws.String("secret detail")}
 	}
-	return &lambda.GetAliasOutput{Name: in.Name, FunctionVersion: aws.String(version)}, nil
+	out := &lambda.GetAliasOutput{Name: in.Name, FunctionVersion: aws.String(version)}
+	if weights := fn.routing[aws.ToString(in.Name)]; len(weights) > 0 {
+		out.RoutingConfig = &lambdatypes.AliasRoutingConfiguration{AdditionalVersionWeights: weights}
+	}
+	return out, nil
 }
 
 func (f *fakeLambda) GetFunctionConfiguration(context.Context, *lambda.GetFunctionConfigurationInput, ...func(*lambda.Options)) (*lambda.GetFunctionConfigurationOutput, error) {
@@ -595,5 +600,50 @@ func TestARestoreFailsThePlanWhenThePreviousVersionIsGone(t *testing.T) {
 	c, ok := check(m, "orders", "previous version exists deploy-fn")
 	if out.State != "failed" || !ok || c.Status != "failed" || c.Detail != `version 7 of function "orders-handler-prod" no longer exists` {
 		t.Fatalf("state %q, check %+v (%v)", out.State, c, ok)
+	}
+}
+
+const splitDetail = `alias "live" of function "orders-handler-prod" splits traffic between versions; lambda-deploy cannot move it`
+
+func TestLambdaDeployPlanRefusesAnAliasThatSplitsTraffic(t *testing.T) {
+	h, task := newLambdaHarness(t, []spec.Step{deployStep(fnBuildS3URL, "live")})
+	h.world.objects[account]["builds/orders/1.2.3.zip"] = memObject{data: []byte("zip bytes"), versionID: "ver-1"}
+	h.fn.fns[fnName].routing = map[string]map[string]float64{"live": {"6": 0.1}}
+	out, m := h.run(t, task)
+	c, ok := check(m, "orders", "alias exists deploy-fn")
+	if out.State != "failed" || !ok || c.Status != "failed" || c.Detail != splitDetail {
+		t.Fatalf("state %q, check %+v (%v)", out.State, c, ok)
+	}
+	if plan := lambdaPlanOf(t, m); !plan.Unreadable {
+		t.Errorf("a failed plan must be marked unreadable: %+v", plan)
+	}
+}
+
+func TestARestoreFailsThePlanWhenTheAliasSplitsTraffic(t *testing.T) {
+	h, task := lambdaRestoreHarness(t)
+	h.fn.fns[fnName].routing = map[string]map[string]float64{"live": {"7": 0.1}}
+	out, m := h.run(t, task)
+	c, ok := check(m, "orders", "alias unchanged deploy-fn")
+	if out.State != "failed" || !ok || c.Status != "failed" || c.Detail != splitDetail {
+		t.Fatalf("state %q, check %+v (%v)", out.State, c, ok)
+	}
+}
+
+func TestLambdaDeployPlanSaysAnObjectWithoutAVersionIsNotPinnedByVersion(t *testing.T) {
+	h, task := newLambdaHarness(t, []spec.Step{deployStep(fnBuildS3URL, "live")})
+	h.world.objects[account]["builds/orders/1.2.3.zip"] = memObject{data: []byte("zip bytes")} // a bucket without versioning
+	out, m := h.run(t, task)
+	if out.State != "succeeded" {
+		t.Fatalf("State = %q (%s)", out.State, out.FailureShort)
+	}
+	c, _ := check(m, "orders", "source readable deploy-fn")
+	if !strings.Contains(c.Detail, "not pinned by version") || !strings.Contains(c.Detail, "ETag") {
+		t.Errorf("detail = %q", c.Detail)
+	}
+	h2, task2 := newLambdaHarness(t, []spec.Step{deployStep(fnBuildS3URL, "live")})
+	h2.world.objects[account]["builds/orders/1.2.3.zip"] = memObject{data: []byte("zip bytes"), versionID: "ver-1"}
+	_, m2 := h2.run(t, task2)
+	if c2, _ := check(m2, "orders", "source readable deploy-fn"); strings.Contains(c2.Detail, "not pinned") {
+		t.Errorf("a versioned object was called unpinned: %q", c2.Detail)
 	}
 }

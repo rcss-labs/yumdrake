@@ -5,9 +5,6 @@ import (
 	"fmt"
 	"strconv"
 
-	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/service/lambda"
-
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/runner"
@@ -65,9 +62,13 @@ func (r *restoreExecutor) Execute(ctx context.Context, env runner.Env, task queu
 	l.cl = x.d.Clients(cfg)
 
 	res := Result{Function: pin.Function, Region: pin.Region, Alias: pin.Alias, Version: pin.BackTo, PreviousVersion: pin.SetVersion, Package: fmt.Sprintf("restore of run #%d", pin.SourceRun)}
-	live, err := l.aliasVersion()
+	aliasNow, err := l.readAlias()
 	if err != nil {
 		return *l.readFailed("alias "+pin.Alias, "lambda:GetAlias", err)
+	}
+	live := aliasNow.version
+	if aliasNow.split {
+		return *l.splitFailure()
 	}
 	switch live {
 	case pin.BackTo:
@@ -81,21 +82,21 @@ func (r *restoreExecutor) Execute(ctx context.Context, env runner.Env, task queu
 	}
 
 	needed := func() (bool, error) {
-		now, err := l.aliasVersion()
+		now, err := l.readAlias()
 		switch {
 		case err != nil:
 			return false, err
-		case now == pin.SetVersion:
+		case now.version == pin.SetVersion && now.split:
+			return false, errAliasSplit
+		case now.version == pin.SetVersion:
 			return true, nil
-		case now == pin.BackTo:
+		case now.version == pin.BackTo:
 			return false, nil
 		}
 		return false, errAliasMoved
 	}
 	call := func(ctx context.Context) (any, error) {
-		_, err := l.cl.Lambda.UpdateAlias(ctx, &lambda.UpdateAliasInput{
-			FunctionName: aws.String(pin.Function), Name: aws.String(pin.Alias), FunctionVersion: aws.String(pin.BackTo),
-		})
+		_, err := l.cl.Lambda.UpdateAlias(ctx, l.aliasInput(pin.Function, pin.Alias, pin.BackTo), singleAttempt)
 		return map[string]string{"version": pin.BackTo}, err
 	}
 	// from and to are as for a deploy's move, so that this step can be restored too.

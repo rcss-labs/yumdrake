@@ -211,10 +211,25 @@ func (s *serviceRun) planAlias(ctx context.Context, api LambdaAPI, step spec.Ste
 		s.add(&s.core, name, "failed", LambdaErrorDetail("lambda:GetAlias", err))
 		return
 	}
+	if splitsTraffic(out) {
+		plan.Unreadable = true
+		s.add(&s.core, name, "failed", splitDetail(block.Function, step.Alias))
+		return
+	}
 	plan.Lambda.AliasVersion = aws.ToString(out.FunctionVersion)
 	plan.Lambda.Restorable = true
 	s.add(&s.core, name, "passed", fmt.Sprintf("alias %s points at version %s", step.Alias, plan.Lambda.AliasVersion))
 	s.add(&s.core, restorable, "passed", fmt.Sprintf("Restore points alias %s back at version %s", step.Alias, plan.Lambda.AliasVersion))
+}
+
+// splitsTraffic says the alias sends part of its traffic to a second version: a
+// move to one version would drop the split, so Yumdrake does not move it.
+func splitsTraffic(alias *lambda.GetAliasOutput) bool {
+	return alias.RoutingConfig != nil && len(alias.RoutingConfig.AdditionalVersionWeights) > 0
+}
+
+func splitDetail(function, alias string) string {
+	return fmt.Sprintf("alias %q of function %q splits traffic between versions; lambda-deploy cannot move it", alias, function)
 }
 
 // planFunctionObject checks that the S3 object of a zip is there, in the
@@ -244,7 +259,7 @@ func (s *serviceRun) planFunctionObject(ctx context.Context, step spec.Step, pla
 		fail(step.From + " does not exist")
 	default:
 		plan.Source = &manifest.PinnedSource{Count: 1, TotalSize: object.Size, Objects: []manifest.PinnedObject{object}}
-		pin := "ETag " + object.ETag
+		pin := "ETag " + object.ETag + "; the bucket gives no version id, so the object is not pinned by version: its ETag is checked again right before the update"
 		if object.VersionID != "" {
 			pin = "version " + object.VersionID
 		}
@@ -379,6 +394,10 @@ func (s *serviceRun) restoreLambda(ctx context.Context, fn engine.LambdaSource) 
 	pin.AliasNow = aws.ToString(out.FunctionVersion)
 	if pin.AliasNow != fn.To {
 		s.add(&s.core, alias, "failed", fmt.Sprintf("alias %q points at version %s now, not at version %s that run #%d set: it was changed since, so it is left as it is", fn.Alias, pin.AliasNow, fn.To, run))
+		return
+	}
+	if splitsTraffic(out) {
+		s.add(&s.core, alias, "failed", splitDetail(fn.Function, fn.Alias))
 		return
 	}
 	s.add(&s.core, alias, "passed", fmt.Sprintf("alias %s still points at version %s, which run #%d set", fn.Alias, fn.To, run))
