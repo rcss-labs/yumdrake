@@ -6,6 +6,7 @@ import { Route, Routes } from 'react-router-dom'
 import { adminMe, delayNext, failNext, mockState, qaMe, requests, server, viewerMe } from '../../test/server'
 import { renderApp } from '../../test/render'
 import { JobPage } from './JobPage'
+import { chooseOption, optionLabels, selectedValue } from '../../test/select'
 
 const jobAddressOf: Record<number, string> = { 1: 'deploy-backend', 2: 'deploy-billing', 3: 'deploy-portal', 4: 'release-platform' }
 
@@ -51,7 +52,7 @@ describe('the Run tab', () => {
     mockState().jobs.find((job) => job.id === 1)!.definition!.labels = ['dev', 'prod']
     renderRunTab(1)
     const select = await environmentSelect()
-    const options = within(select).getAllByRole('option').map((option) => option.textContent)
+    const options = await optionLabels(userEvent, select)
     expect(options).toEqual(['hetzner-01 (dev)', 'hetzner-02 (dev)', 'hetzner-03 (dev)', 'prod-01 (prod)'])
   })
 
@@ -81,7 +82,7 @@ describe('the Run tab', () => {
 
   it('keeps the environment choice in the URL beside the tab', async () => {
     const view = renderRunTab(3)
-    await userEvent.selectOptions(await environmentSelect(), 'hetzner-02')
+    await chooseOption(userEvent, await environmentSelect(), 'hetzner-02')
     expect(new URLSearchParams(view.location().search).get('env')).toBe('hetzner-02')
     expect(new URLSearchParams(view.location().search).get('tab')).toBe('run')
   })
@@ -91,17 +92,17 @@ describe('the Run tab', () => {
     portalVersions(new Promise<void>((resolve) => (release = resolve)))
     renderRunTab(3)
     await portalGroup()
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Portal services version' }), '1.9.3')
+    await chooseOption(userEvent, screen.getByRole('combobox', { name: 'Portal services version' }), '1.9.3')
     await userEvent.click(screen.getByRole('button', { name: 'Change version of billing' }))
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Version for billing' }), '2.4.0')
-    await userEvent.selectOptions(await environmentSelect(), 'hetzner-02')
+    await chooseOption(userEvent, screen.getByRole('combobox', { name: 'Version for billing' }), '2.4.0')
+    await chooseOption(userEvent, await environmentSelect(), 'hetzner-02')
     // No blank loading page in between: the group stays on screen and running waits for the new versions.
     expect(screen.getByRole('checkbox', { name: /Portal services/ })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Run' })).toBeDisabled()
     expect(screen.getByText('Reading the versions in hetzner-02…')).toBeInTheDocument()
     release()
     await waitFor(() => expect(screen.getByRole('button', { name: 'Run' })).toBeEnabled())
-    expect(screen.getByRole('combobox', { name: 'Portal services version' })).toHaveValue('1.9.3')
+    expect(selectedValue(screen.getByRole('combobox', { name: 'Portal services version' }))).toBe('1.9.3')
     await userEvent.click(screen.getByRole('button', { name: 'Run' }))
     await waitFor(() => expect(created()).toHaveLength(1))
     expect(created()[0]!.body).toEqual({
@@ -115,9 +116,9 @@ describe('the Run tab', () => {
     portalVersions()
     renderRunTab(3, '&env=hetzner-03')
     await portalGroup()
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Portal services version' }), '1.9.2')
-    await userEvent.selectOptions(await environmentSelect(), 'hetzner-01')
-    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Portal services version' })).toHaveValue('1.9.4'))
+    await chooseOption(userEvent, screen.getByRole('combobox', { name: 'Portal services version' }), '1.9.2')
+    await chooseOption(userEvent, await environmentSelect(), 'hetzner-01')
+    await waitFor(() => expect(selectedValue(screen.getByRole('combobox', { name: 'Portal services version' }))).toBe('1.9.4'))
   })
 
   it('starts with every service selected and the newest common version chosen', async () => {
@@ -126,8 +127,8 @@ describe('the Run tab', () => {
     expect(await portalGroup()).toBeChecked()
     expect(screen.getByText('2 of 2 selected')).toBeInTheDocument()
     const version = screen.getByRole('combobox', { name: 'Portal services version' })
-    expect(version).toHaveValue('1.9.4')
-    const options = within(version).getAllByRole('option').map((option) => option.textContent)
+    expect(selectedValue(version)).toBe('1.9.4')
+    const options = await optionLabels(userEvent, version)
     expect(options).toEqual(['1.9.4 (newest)', '1.9.3'])
   })
 
@@ -152,7 +153,7 @@ describe('the Run tab', () => {
     renderRunTab(3)
     await portalGroup()
     await userEvent.click(screen.getByRole('button', { name: 'Change version of billing' }))
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Version for billing' }), '2.4.0')
+    await chooseOption(userEvent, screen.getByRole('combobox', { name: 'Version for billing' }), '2.4.0')
     expect(screen.getByText('2.4.0', { selector: '.run-pill-override' })).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Run' }))
     await waitFor(() => expect(created()).toHaveLength(1))
@@ -165,7 +166,7 @@ describe('the Run tab', () => {
 
   it('names every selected service even when nothing is overridden or unticked (the engine selects only named services), and goes to the new run', async () => {
     const view = renderRunTab(1)
-    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Backend services version' }), '1.9.2')
+    await chooseOption(userEvent, await screen.findByRole('combobox', { name: 'Backend services version' }), '1.9.2')
     await userEvent.click(await planButton())
     expect(await screen.findByText('Run page')).toBeInTheDocument()
     expect(created()[0]!.body).toEqual({ environment: 'hetzner-01', selection: { backends: { version: '1.9.2', services: { 'backend-api': '1.9.2' } } }, start: true })
@@ -216,7 +217,7 @@ describe('the Run tab', () => {
     renderRunTab(3)
     await portalGroup()
     await userEvent.click(screen.getByRole('button', { name: 'Change version of billing' }))
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Version for billing' }), '2.4.0')
+    await chooseOption(userEvent, screen.getByRole('combobox', { name: 'Version for billing' }), '2.4.0')
     await userEvent.click(screen.getByRole('button', { name: 'Reset version of billing' }))
     await userEvent.click(screen.getByRole('button', { name: 'Run' }))
     await waitFor(() => expect(created()).toHaveLength(1))
@@ -239,11 +240,11 @@ describe('the Run tab', () => {
       taggedVersions(['alexd___HY-1103', 'dev', 'v2.9.4', 'v2.213.0', 'v2.212.1', 'v3.0.0-rc.1'])
       renderRunTab(3)
       const version = await screen.findByRole('combobox', { name: 'Portal services version' })
-      expect(version).toHaveValue('alexd___HY-1103')
+      expect(selectedValue(version)).toBe('alexd___HY-1103')
       await userEvent.click(screen.getByRole('button', { name: 'Set to v2.213.0' }))
-      expect(version).toHaveValue('v2.213.0')
+      expect(selectedValue(version)).toBe('v2.213.0')
       await userEvent.click(screen.getByRole('button', { name: 'Set to dev' }))
-      expect(version).toHaveValue('dev')
+      expect(selectedValue(version)).toBe('dev')
     })
 
     it('keeps the version chosen for one service and sets the rest of the group', async () => {
@@ -251,7 +252,7 @@ describe('the Run tab', () => {
       renderRunTab(3)
       await portalGroup()
       await userEvent.click(screen.getByRole('button', { name: 'Change version of billing' }))
-      await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Version for billing' }), 'v1.1.0')
+      await chooseOption(userEvent, screen.getByRole('combobox', { name: 'Version for billing' }), 'v1.1.0')
       await userEvent.click(screen.getByRole('button', { name: 'Set to dev' }))
       expect(screen.getByText('v1.1.0', { selector: '.run-pill-override' })).toBeInTheDocument()
       await userEvent.click(screen.getByRole('button', { name: 'Run' }))
@@ -411,7 +412,7 @@ describe('the Run tab', () => {
   it('allows a label the person has a grant for and not another', async () => {
     renderRunTab(1, '&env=prod-01', qaMe)
     expect(await screen.findByText('Your role may not run jobs in prod')).toBeInTheDocument()
-    await userEvent.selectOptions(await environmentSelect(), 'hetzner-01')
+    await chooseOption(userEvent, await environmentSelect(), 'hetzner-01')
     await waitFor(() => expect(screen.queryByText(/Your role may not run jobs/)).not.toBeInTheDocument())
     expect(screen.getByRole('button', { name: 'Run' })).toBeEnabled()
   })
@@ -485,7 +486,7 @@ describe('the Run tab', () => {
         ),
       )
       renderRunTab(3)
-      expect(await screen.findByRole('combobox', { name: 'Portal services version' })).toHaveValue('2.0.0')
+      expect(selectedValue(await screen.findByRole('combobox', { name: 'Portal services version' }))).toBe('2.0.0')
       await userEvent.click(await planButton())
       await waitFor(() => expect(created()).toHaveLength(1))
       expect(created()[0]!.body).toMatchObject({ selection: { portal: { version: '2.0.0', services: { site: '2.0.0' } } } })

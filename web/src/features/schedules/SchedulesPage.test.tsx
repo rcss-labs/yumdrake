@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { App } from '../../App'
 import { renderApp } from '../../test/render'
 import { adminMe, devSchedulerMe, mockState, requests, scheduleManagerMe, viewerMe } from '../../test/server'
+import { chooseOption } from '../../test/select'
 
 async function open(me = adminMe, route = '/schedules') {
   const view = renderApp(<App />, { route, me })
@@ -61,7 +62,7 @@ describe('the Schedules list', () => {
 
   it('filters by state through the server', async () => {
     await open()
-    await userEvent.selectOptions(screen.getByLabelText('State'), 'paused')
+    await chooseOption(userEvent, screen.getByLabelText('State'), 'paused')
     await screen.findByText('Stop dev at night')
     expect(screen.queryByText('Weekday evening backend')).not.toBeInTheDocument()
     expect(requests.some((request) => request.path === '/api/v1/schedules' && request.search.includes('state=paused'))).toBe(true)
@@ -69,15 +70,15 @@ describe('the Schedules list', () => {
 
   it('filters by job, environment and owner too', async () => {
     await open()
-    await userEvent.selectOptions(screen.getByLabelText('Environment'), 'preprod-01')
+    await chooseOption(userEvent, screen.getByLabelText('Environment'), 'preprod-01')
     await screen.findByText('Thursday release')
     expect(screen.queryByText('Weekday evening backend')).not.toBeInTheDocument()
-    await userEvent.selectOptions(screen.getByLabelText('Environment'), '')
-    await userEvent.selectOptions(screen.getByLabelText('Job'), 'deploy-backend')
+    await chooseOption(userEvent, screen.getByLabelText('Environment'), '')
+    await chooseOption(userEvent, screen.getByLabelText('Job'), 'deploy-backend')
     await screen.findByText('Weekday evening backend')
     expect(screen.queryByText('Thursday release')).not.toBeInTheDocument()
-    await userEvent.selectOptions(screen.getByLabelText('Job'), '')
-    await userEvent.selectOptions(screen.getByLabelText('Owner'), '7')
+    await chooseOption(userEvent, screen.getByLabelText('Job'), '')
+    await chooseOption(userEvent, screen.getByLabelText('Owner'), '7')
     await screen.findByText('Thursday release')
     expect(screen.queryByText('Stop dev at night')).not.toBeInTheDocument()
   })

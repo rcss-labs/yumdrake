@@ -1,9 +1,10 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { App } from '../../App'
 import { renderApp } from '../../test/render'
 import { adminMe, mockState, qaMe, requests, scheduleManagerMe } from '../../test/server'
+import { chooseOption, optionLabels, optionNamed, selectedValue } from '../../test/select'
 
 const saved = () => requests.filter((request) => request.path === '/api/v1/schedules' && request.method === 'POST')
 
@@ -14,8 +15,8 @@ async function openNew(me = adminMe) {
 }
 
 async function chooseJob(job = 'deploy-backend') {
-  await screen.findByRole('option', { name: 'Backend and microservices' })
-  await userEvent.selectOptions(screen.getByLabelText('Job'), job)
+  await waitFor(async () => expect(await optionLabels(userEvent, screen.getByLabelText('Job'))).toContain('Backend and microservices'))
+  await chooseOption(userEvent, screen.getByLabelText('Job'), job)
   await screen.findAllByText(/Backend services|Portal services|billing/)
 }
 
@@ -29,7 +30,7 @@ describe('the schedule form', () => {
     await userEvent.click(screen.getByRole('checkbox', { name: 'Wed' }))
     await userEvent.clear(screen.getByLabelText('Time'))
     await userEvent.type(screen.getByLabelText('Time'), '20:30')
-    expect(screen.getByLabelText('Time zone')).toHaveValue(Intl.DateTimeFormat().resolvedOptions().timeZone)
+    expect(selectedValue(screen.getByLabelText('Time zone'))).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone)
     await userEvent.click(screen.getByRole('button', { name: 'Save schedule' }))
     await waitFor(() => expect(saved()).toHaveLength(1))
     expect(saved()[0]!.body).toEqual({
@@ -52,7 +53,7 @@ describe('the schedule form', () => {
     await userEvent.type(screen.getByLabelText('Date'), '2026-12-03')
     await userEvent.clear(screen.getByLabelText('Time'))
     await userEvent.type(screen.getByLabelText('Time'), '22:00')
-    await userEvent.selectOptions(screen.getByLabelText('Time zone'), 'UTC')
+    await chooseOption(userEvent, screen.getByLabelText('Time zone'), 'UTC')
     await userEvent.click(screen.getByRole('button', { name: 'Save schedule' }))
     await waitFor(() => expect(saved()).toHaveLength(1))
     expect(saved()[0]!.body).toMatchObject({ kind: 'once', once_at: '2026-12-03T22:00:00.000Z', timezone: 'UTC' })
@@ -61,9 +62,9 @@ describe('the schedule form', () => {
   it('shows an environment where the job needs approval disabled, with the reason', async () => {
     await openNew()
     await chooseJob()
-    const option = await within(await screen.findByLabelText('Environment')).findByRole('option', { name: /^prod-01 / })
-    expect(option).toBeDisabled()
-    expect(option).toHaveTextContent('Needs approval, so it cannot be scheduled')
+    const option = await optionNamed(userEvent, await screen.findByLabelText('Environment'), /^prod-01 /)
+    expect(option.disabled).toBe(true)
+    expect(option.text).toContain('Needs approval, so it cannot be scheduled')
   })
 
   it('shows the reason of a 422 and keeps the form', async () => {
@@ -92,8 +93,8 @@ describe('the schedule form', () => {
     renderApp(<App />, { route: '/jobs/deploy-backend?tab=run&env=hetzner-02', me: adminMe })
     await userEvent.click(await screen.findByRole('button', { name: 'Schedule…' }))
     await screen.findByRole('button', { name: 'Save schedule' })
-    expect(screen.getByLabelText('Job')).toHaveValue('deploy-backend')
-    expect(screen.getByLabelText('Environment')).toHaveValue('hetzner-02')
+    expect(selectedValue(screen.getByLabelText('Job'))).toBe('deploy-backend')
+    expect(selectedValue(screen.getByLabelText('Environment'))).toBe('hetzner-02')
   })
 
   it('hides Schedule… on the Run tab from a person who may run but not schedule', async () => {

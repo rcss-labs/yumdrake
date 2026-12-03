@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { App } from '../../App'
 import { renderApp } from '../../test/render'
 import { connectionsManagerMe, delayNext, failNext, mockState, requests, viewerMe } from '../../test/server'
+import { chooseOption, selectedValue } from '../../test/select'
 
 const route = '/admin/github'
 const path = '/api/v1/admin/github-connections'
@@ -54,7 +55,7 @@ describe('the GitHub section', () => {
     delayNext('POST', path, 30)
     const { queryClient } = await openForm()
     await userEvent.type(screen.getByLabelText('Organisation or owner'), 'new-org')
-    await userEvent.selectOptions(screen.getByLabelText('Access method'), 'token')
+    await chooseOption(userEvent, screen.getByLabelText('Access method'), 'token')
     const token = screen.getByLabelText('Access token')
     expect(token).toHaveAttribute('type', 'password')
     await userEvent.type(token, 'ghp_secretvalue')
@@ -73,7 +74,7 @@ describe('the GitHub section', () => {
   it('connects by GitHub App with the private key as a secret field', async () => {
     await openForm()
     await userEvent.type(screen.getByLabelText('Organisation or owner'), 'app-org')
-    expect(screen.getByLabelText('Access method')).toHaveValue('app')
+    expect(selectedValue(screen.getByLabelText('Access method'))).toBe('app')
     await userEvent.type(screen.getByLabelText('App ID'), '42')
     await userEvent.type(screen.getByLabelText('Installation ID'), '99')
     await userEvent.type(screen.getByLabelText('Private key'), pem)
@@ -114,7 +115,7 @@ describe('the GitHub section', () => {
   it('shows a duplicate owner in plain words', async () => {
     await openForm()
     await userEvent.type(screen.getByLabelText('Organisation or owner'), 'example-labs')
-    await userEvent.selectOptions(screen.getByLabelText('Access method'), 'token')
+    await chooseOption(userEvent, screen.getByLabelText('Access method'), 'token')
     await userEvent.type(screen.getByLabelText('Access token'), 'ghp_x')
     await userEvent.click(screen.getByRole('button', { name: 'Save connection' }))
     expect(await screen.findByText(/already has a connection/)).toBeInTheDocument()
@@ -124,7 +125,7 @@ describe('the GitHub section', () => {
     await openForm()
     failNext('POST', path, 403, 'forbidden', 'You do not have permission to do this')
     await userEvent.type(screen.getByLabelText('Organisation or owner'), 'new-org')
-    await userEvent.selectOptions(screen.getByLabelText('Access method'), 'token')
+    await chooseOption(userEvent, screen.getByLabelText('Access method'), 'token')
     await userEvent.type(screen.getByLabelText('Access token'), 'ghp_x')
     await userEvent.click(screen.getByRole('button', { name: 'Save connection' }))
     expect(await screen.findByText('You do not have permission to do this')).toBeInTheDocument()

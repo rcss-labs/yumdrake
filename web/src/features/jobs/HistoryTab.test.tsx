@@ -5,6 +5,7 @@ import type { JobDetail } from '../../api/types'
 import { mockState, requests } from '../../test/server'
 import { renderApp } from '../../test/render'
 import { HistoryTab } from './HistoryTab'
+import { chooseOption } from '../../test/select'
 
 const jobNumber = (id: number): JobDetail => {
   const job = mockState().jobs.find((candidate) => candidate.id === id)
@@ -30,7 +31,7 @@ describe('the History tab', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Failed' }))
     await waitFor(() => expect(runLinks()).toEqual(['#106', '#105']))
     expect(lastSearch().getAll('state')).toEqual(['failed', 'partially_succeeded', 'needs_reconciliation'])
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Filter by environment' }), 'hetzner-02')
+    await chooseOption(userEvent, screen.getByRole('combobox', { name: 'Filter by environment' }), 'hetzner-02')
     await waitFor(() => expect(runLinks()).toEqual(['#105']))
     expect(lastSearch().get('environment')).toBe('hetzner-02')
     const params = new URLSearchParams(view.location().search)

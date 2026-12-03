@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { failNext, mockState, requests } from '../../test/server'
 import { renderApp } from '../../test/render'
 import { RunsPage } from './RunsPage'
+import { chooseOption, selectedValue } from '../../test/select'
 
 const runLinks = () => screen.queryAllByRole('link', { name: /^#\d+$/ }).map((link) => link.textContent)
 const listRequests = () => requests.filter((request) => request.method === 'GET' && request.path === '/api/v1/runs')
@@ -49,7 +50,7 @@ describe('the Runs page', () => {
   it('filters by environment and keeps it in the URL', async () => {
     const view = renderApp(<RunsPage />, { route: '/runs' })
     await screen.findByRole('link', { name: '#109' })
-    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Filter by environment' }), 'preprod-01')
+    await chooseOption(userEvent, await screen.findByRole('combobox', { name: 'Filter by environment' }), 'preprod-01')
     await waitFor(() => expect(runLinks()).toEqual(['#106', '#101']))
     expect(lastSearch().get('environment')).toBe('preprod-01')
     expect(view.location().search).toBe('?environment=preprod-01')
@@ -69,7 +70,7 @@ describe('the Runs page', () => {
     await screen.findByRole('link', { name: '#109' })
     expect(runLinks()).toEqual(['#109', '#108'])
     expect(screen.getByRole('button', { name: 'Succeeded' })).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByRole('combobox', { name: 'Filter by environment' })).toHaveValue('hetzner-01')
+    expect(selectedValue(screen.getByRole('combobox', { name: 'Filter by environment' }))).toBe('hetzner-01')
     expect(screen.getByRole('searchbox', { name: 'Job, label, environment, manifest or run id' })).toHaveValue('deploy')
   })
 

@@ -8,6 +8,7 @@ import { renderApp } from '../../test/render'
 import { delayNext, failNext, requests, server } from '../../test/server'
 import { OverviewPage } from './OverviewPage'
 import { Route, Routes } from 'react-router-dom'
+import { chooseOption, selectedValue } from '../../test/select'
 
 const path = '/api/v1/analytics/overview'
 
@@ -149,7 +150,7 @@ describe('the filters', () => {
   it('sends the period in the request and the URL', async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     const { location } = renderApp(<OverviewPage />)
-    await user.selectOptions(await screen.findByLabelText('Period'), '30')
+    await chooseOption(user, await screen.findByLabelText('Period'), '30')
     await waitFor(() => expect(requests.some((r) => r.path === path && r.search.includes('days=30'))).toBe(true))
     expect(location().search).toContain('days=30')
   })
@@ -160,7 +161,7 @@ describe('the filters', () => {
     const seen = requests.find((r) => r.path === path)!
     expect(seen.search).toContain('label=preprod')
     expect(seen.search).toContain('days=7')
-    expect(screen.getByLabelText('Period')).toHaveValue('7')
+    expect(selectedValue(screen.getByLabelText('Period'))).toBe('7')
   })
 })
 
@@ -170,7 +171,7 @@ describe('changing the filters while the answer is on its way', () => {
     const { container } = renderApp(<OverviewPage />)
     await screen.findByText(/vs the previous 14 days/)
     delayNext('GET', path, 300)
-    await user.selectOptions(screen.getByLabelText('Period'), '30')
+    await chooseOption(user, screen.getByLabelText('Period'), '30')
     // The 14-day numbers are still on screen: they must not claim to be compared with 30 days.
     expect(screen.queryByText(/previous 30 days/)).not.toBeInTheDocument()
     expect(screen.getByText(/vs the previous 14 days/)).toBeInTheDocument()

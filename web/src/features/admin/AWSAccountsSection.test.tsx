@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { App } from '../../App'
 import { renderApp } from '../../test/render'
 import { connectionsManagerMe, delayNext, failNext, mockState, requests, viewerMe } from '../../test/server'
+import { chooseOption } from '../../test/select'
 
 const route = '/admin/aws'
 const accountsPath = '/api/v1/admin/aws-accounts'
@@ -108,7 +109,7 @@ describe('the AWS accounts section', () => {
     await fillBasics('Staging', '444444444444')
     await userEvent.type(screen.getByLabelText('Discovery role ARN'), 'arn:aws:iam::444444444444:role/yumdrake-discovery')
     await userEvent.type(screen.getByLabelText('Discovery external ID'), 'staging-ext')
-    await userEvent.selectOptions(screen.getByLabelText('Deployment access method'), 'key')
+    await chooseOption(userEvent, screen.getByLabelText('Deployment access method'), 'key')
     await userEvent.type(screen.getByLabelText('Deployment access key ID'), 'AKIAEXAMPLE0001')
     const secret = screen.getByLabelText('Deployment secret access key')
     expect(secret).toHaveAttribute('type', 'password')
@@ -132,7 +133,7 @@ describe('the AWS accounts section', () => {
   it('clears the secrets after a failed save and shows the server error on its field', async () => {
     const { queryClient } = await openForm()
     await fillBasics('Staging', '4444')
-    await userEvent.selectOptions(screen.getByLabelText('Discovery access method'), 'key')
+    await chooseOption(userEvent, screen.getByLabelText('Discovery access method'), 'key')
     await userEvent.type(screen.getByLabelText('Discovery access key ID'), 'AKIAEXAMPLE0002')
     await userEvent.type(screen.getByLabelText('Discovery secret access key'), 'another-secret')
     await userEvent.type(screen.getByLabelText('Deployment role ARN'), 'arn:aws:iam::444444444444:role/deploy')
