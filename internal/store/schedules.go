@@ -134,6 +134,18 @@ func GetSchedule(ctx context.Context, db DBTX, id int64) (Schedule, error) {
 	return s, nil
 }
 
+// LockScheduleForUpdate returns the schedule as Get would, holding its row
+// locked until the transaction ends, so that what the caller decides from it
+// (its state, its owner) cannot be changed by another request before it
+// writes. ErrNotFound for an unknown id.
+func LockScheduleForUpdate(ctx context.Context, tx DBTX, id int64) (Schedule, error) {
+	s, err := scanScheduleView(tx.QueryRow(ctx, "SELECT "+scheduleViewColumns+scheduleViewFrom+" WHERE s.id = $1 FOR UPDATE OF s", id))
+	if err != nil {
+		return Schedule{}, fmt.Errorf("lock schedule: %w", mapError(err))
+	}
+	return s, nil
+}
+
 // ListSchedules returns the schedules that match the filter, by id. The slice
 // is never nil.
 func ListSchedules(ctx context.Context, db DBTX, f ScheduleFilter) ([]Schedule, error) {
@@ -214,6 +226,22 @@ func CountSchedulesOwnedBy(ctx context.Context, db DBTX, userID int64) (int, err
 		return 0, fmt.Errorf("count schedules: %w", mapError(err))
 	}
 	return n, nil
+}
+
+// schedulesOfOwnerLockClass is the advisory-lock class that serialises the
+// creation of schedules for one owner; like the open-run classes it takes two
+// int4 values, so it cannot collide with the single-bigint keys.
+const schedulesOfOwnerLockClass int32 = 0x79755343 // "yuSC"
+
+// LockAndCountSchedulesOwnedBy takes a transaction-scoped advisory lock for the
+// owner and then counts the schedules they own, so that the count and the
+// insert that follows cannot interleave with another save for the same owner.
+// Call it in the transaction that writes the schedule.
+func LockAndCountSchedulesOwnedBy(ctx context.Context, tx DBTX, userID int64) (int, error) {
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1, $2)", schedulesOfOwnerLockClass, int32(userID)); err != nil { //nolint:gosec // only a hash key
+		return 0, fmt.Errorf("lock schedules of owner: %w", err)
+	}
+	return CountSchedulesOwnedBy(ctx, tx, userID)
 }
 
 // PauseSchedulesOwnedBy pauses the user's active schedules with the reason and

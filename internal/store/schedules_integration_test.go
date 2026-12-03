@@ -391,3 +391,28 @@ func secondFixture(t *testing.T, pool *pgxpool.Pool, fx runFixture) runFixture {
 	}
 	return runFixture{userID: user.ID, folderID: fx.folderID, sourceID: source.ID, snapshotID: fx.snapshotID}
 }
+
+func TestLockAndCountSchedulesOwnedByCountsEveryState(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := newPool(t)
+	fx := newRunFixture(t, pool)
+	next := time.Date(2026, 12, 7, 19, 0, 0, 0, time.UTC)
+	for _, name := range []string{"a", "b"} {
+		if _, err := CreateSchedule(ctx, pool, newSchedule(fx, name, next)); err != nil {
+			t.Fatalf("CreateSchedule: %v", err)
+		}
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	got, err := LockAndCountSchedulesOwnedBy(ctx, tx, fx.userID)
+	if err != nil || got != 2 {
+		t.Errorf("LockAndCountSchedulesOwnedBy = %d, %v, want 2", got, err)
+	}
+	if _, err := LockScheduleForUpdate(ctx, tx, 0); !errors.Is(err, ErrNotFound) {
+		t.Errorf("LockScheduleForUpdate of an unknown id = %v, want ErrNotFound", err)
+	}
+}

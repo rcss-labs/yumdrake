@@ -379,17 +379,6 @@ func (s *server) saveSchedule(w http.ResponseWriter, r *http.Request, existing *
 		s.scheduleSaveError(w, r, err)
 		return
 	}
-	if existing == nil || existing.OwnerID != principal.UserID {
-		owned, err := store.CountSchedulesOwnedBy(r.Context(), s.Pool, principal.UserID)
-		if err != nil {
-			s.internalError(w, r, err)
-			return
-		}
-		if owned >= schedule.MaxPerOwner {
-			unprocessable(w, fmt.Sprintf("you already own %d schedules", schedule.MaxPerOwner))
-			return
-		}
-	}
 	selectionJSON, err := json.Marshal(stored)
 	if err != nil {
 		s.internalError(w, r, err)
@@ -412,39 +401,71 @@ func (s *server) saveSchedule(w http.ResponseWriter, r *http.Request, existing *
 		at := timing.OnceAt
 		sched.OnceAt = &at
 	}
-	if existing != nil {
-		sched.ID = existing.ID
-		sched.State, sched.PauseReason = existing.State, existing.PauseReason
+	var saved store.Schedule
+	status := http.StatusCreated
+	err = s.auditedWrite(r, func(ctx context.Context, tx pgx.Tx) (audit.Event, error) {
+		detail := map[string]any{"name": name, "job": job.JobID, "environment": req.Environment, "when": schedule.Describe(timing)}
+		if existing == nil {
+			owned, err := store.LockAndCountSchedulesOwnedBy(ctx, tx, principal.UserID)
+			if err != nil {
+				return audit.Event{}, err
+			}
+			if owned >= schedule.MaxPerOwner {
+				return audit.Event{}, errTooManySchedules
+			}
+			saved, err = store.CreateSchedule(ctx, tx, sched)
+			return audit.Event{Action: "schedule.create", TargetType: "schedule", TargetID: idString(saved.ID), Detail: detail}, err
+		}
+		// What follows is decided from the row as it is now, held until this commits: a pause or an
+		// edit made since the request was first read is neither undone nor overwritten blindly.
+		current, err := store.LockScheduleForUpdate(ctx, tx, existing.ID)
+		if err != nil {
+			return audit.Event{}, err
+		}
+		if !principal.Can(auth.ManageSchedules, world.target(current)) {
+			return audit.Event{}, errNotYours
+		}
+		if current.OwnerID != principal.UserID {
+			owned, err := store.LockAndCountSchedulesOwnedBy(ctx, tx, principal.UserID)
+			if err != nil {
+				return audit.Event{}, err
+			}
+			if owned >= schedule.MaxPerOwner {
+				return audit.Event{}, errTooManySchedules
+			}
+		}
+		sched.ID = current.ID
+		sched.State, sched.PauseReason = current.State, current.PauseReason
 		if sched.PauseReason == pauseReasonOwnerDisabled {
 			sched.PauseReason = "" // taking it over is what that reason waited for
 		}
 		if sched.State == "done" {
 			sched.State = "active" // a time in the future: it has something to fire
 		}
-	}
-
-	var saved store.Schedule
-	status := http.StatusCreated
-	err = s.auditedWrite(r, func(ctx context.Context, tx pgx.Tx) (audit.Event, error) {
-		detail := map[string]any{"name": name, "job": job.JobID, "environment": req.Environment, "when": schedule.Describe(timing)}
-		if existing == nil {
-			var err error
-			saved, err = store.CreateSchedule(ctx, tx, sched)
-			return audit.Event{Action: "schedule.create", TargetType: "schedule", TargetID: idString(saved.ID), Detail: detail}, err
-		}
 		status = http.StatusOK
-		var err error
 		saved, err = store.UpdateSchedule(ctx, tx, sched)
-		detail["old_owner"], detail["new_owner"] = existing.OwnerName, displayNameOf(principal)
-		detail["old_owner_id"], detail["new_owner_id"] = existing.OwnerID, principal.UserID
-		return audit.Event{Action: "schedule.update", TargetType: "schedule", TargetID: idString(existing.ID), Detail: detail}, err
+		detail["old_owner"], detail["new_owner"] = current.OwnerName, displayNameOf(principal)
+		detail["old_owner_id"], detail["new_owner_id"] = current.OwnerID, principal.UserID
+		return audit.Event{Action: "schedule.update", TargetType: "schedule", TargetID: idString(current.ID), Detail: detail}, err
 	})
-	if err != nil {
+	switch {
+	case errors.Is(err, errTooManySchedules):
+		unprocessable(w, fmt.Sprintf("you already own %d schedules", schedule.MaxPerOwner))
+		return
+	case errors.Is(err, errNotYours):
+		forbidden(w)
+		return
+	case err != nil:
 		s.writeAccessError(w, r, err, "schedule")
 		return
 	}
 	s.respondSchedule(w, r, principal, saved.ID, status)
 }
+
+var (
+	errTooManySchedules = errors.New("too many schedules")
+	errNotYours         = errors.New("not allowed to manage this schedule")
+)
 
 func displayNameOf(p auth.Principal) string {
 	if p.Name != "" {

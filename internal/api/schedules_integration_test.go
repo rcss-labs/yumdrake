@@ -202,12 +202,14 @@ func TestScheduleRoutesCheckThePermissionAgainstTheTarget(t *testing.T) {
 		{"manage_schedules without run may not create", managerOnly, "POST", "/api/v1/schedules", weeklyBody("x"), http.StatusForbidden},
 		{"run without manage_schedules may not create", runnerOnly, "POST", "/api/v1/schedules", weeklyBody("x"), http.StatusForbidden},
 		{"dev manager may not edit a prod schedule", devManager, "PUT", schedulePath(prod, ""), func() any { b := weeklyBody("x"); b["environment"] = prodEnvironment; return b }(), http.StatusForbidden},
+		{"dev manager may not take a prod schedule over by pointing it at dev", devManager, "PUT", schedulePath(prod, ""), weeklyBody("hijacked"), http.StatusForbidden},
 		{"prod manager may not pause a dev schedule", prodManager, "POST", schedulePath(existing, "/pause"), nil, http.StatusForbidden},
 		{"prod manager may not resume a dev schedule", prodManager, "POST", schedulePath(existing, "/resume"), nil, http.StatusForbidden},
 		{"prod manager may not delete a dev schedule", prodManager, "DELETE", schedulePath(existing, ""), nil, http.StatusForbidden},
 		{"run alone may not pause", runnerOnly, "POST", schedulePath(existing, "/pause"), nil, http.StatusForbidden},
 		{"dev manager pauses a dev schedule", devManager, "POST", schedulePath(existing, "/pause"), nil, http.StatusOK},
-		{"manage_schedules alone may pause (no run needed)", managerOnly, "POST", schedulePath(existing, "/resume"), nil, http.StatusOK},
+		{"manage_schedules alone may resume (no run needed)", managerOnly, "POST", schedulePath(existing, "/resume"), nil, http.StatusOK},
+		{"manage_schedules alone may pause (no run needed)", managerOnly, "POST", schedulePath(existing, "/pause"), nil, http.StatusOK},
 		{"manage_schedules alone may delete", managerOnly, "DELETE", schedulePath(existing, ""), nil, http.StatusNoContent},
 		{"unknown schedule", devManager, "POST", "/api/v1/schedules/999999/pause", nil, http.StatusNotFound},
 	}
@@ -498,5 +500,50 @@ func TestScheduleDetailShowsTheLastFiringsNewestFirst(t *testing.T) {
 		if _, ok := last[key]; !ok {
 			t.Errorf("last_firing lacks %q: %v", key, last)
 		}
+	}
+}
+
+// An edit decides the new state from the schedule as it is when the edit
+// commits, so a pause made after the handler first read it is not undone.
+func TestAnEditDoesNotUndoAPauseMadeWhileItWaited(t *testing.T) {
+	f := newRunFixture(t)
+	token, _ := f.schedulers("noa")
+	created := f.saved(token, "Nightly")
+	id := idOf(created)
+	ctx := context.Background()
+
+	// Another request holds the schedule's row, as a pause does while it writes.
+	tx, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := store.LockScheduleForUpdate(ctx, tx, id); err != nil {
+		t.Fatalf("LockScheduleForUpdate: %v", err)
+	}
+
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() { done <- f.as(token, "PUT", schedulePath(created, ""), weeklyBody("Nightly, edited")) }()
+
+	waiting := false
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline) && !waiting; time.Sleep(20 * time.Millisecond) {
+		if err := f.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%FROM schedules s%FOR UPDATE%')`).Scan(&waiting); err != nil {
+			t.Fatalf("pg_locks: %v", err)
+		}
+	}
+	if !waiting {
+		t.Fatalf("the edit did not wait for the schedule's row, so it decides its state from a stale read")
+	}
+	if err := store.SetScheduleState(ctx, tx, id, "paused", ""); err != nil {
+		t.Fatalf("pause: %v", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+
+	rec := <-done
+	f.expect(rec, http.StatusOK, "")
+	if got := decodeObject(t, rec); got["state"] != "paused" {
+		t.Errorf("state after an edit that raced a pause = %v, want paused", got["state"])
 	}
 }
