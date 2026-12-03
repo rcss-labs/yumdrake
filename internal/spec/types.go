@@ -189,6 +189,9 @@ type Step struct {
 	Count int    `json:"count,omitempty"`
 	Needs []Need `json:"needs"`
 	Line  int    `json:"line"`
+	// When is the text of a condition, as written: the step runs for a service
+	// only when it holds in the run's environment. "" means always.
+	When string `json:"when,omitempty"`
 
 	// s3-action. From and To are an S3 location or a workspace path depending
 	// on Do; see StepFields.

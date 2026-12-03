@@ -53,7 +53,7 @@ var (
 	approvalWhen      = []string{"labels"}
 	notifyFields      = []string{"slack"}
 	stepFields        = []string{
-		"name", "use", "group", "max_parallel", "timeout", "stable_for", "count", "needs",
+		"name", "use", "group", "max_parallel", "timeout", "stable_for", "count", "needs", "when",
 		"do", "from", "from_account", "to", "to_account", "target", "account", "max_objects",
 		"repo", "ref",
 		"image", "code", "path", "keep", "env", "secrets", "cpu", "memory", "retries_on_interruption", "cache",
@@ -236,6 +236,7 @@ func (p *parser) load(data []byte, wantKind string) *yaml.Node {
 			p.add(1, "file is empty")
 		} else {
 			p.yamlError(err)
+			p.hintUnquotedWhen(data)
 		}
 		return nil
 	}
@@ -309,6 +310,18 @@ func (p *parser) checkTree(n *yaml.Node, depth int) bool {
 		}
 	}
 	return true
+}
+
+// hintUnquotedWhen adds the likely cause of a YAML error: a when that starts
+// with { and is not quoted, which YAML reads as the start of a mapping.
+func (p *parser) hintUnquotedWhen(data []byte) {
+	for i, line := range strings.Split(string(data), "\n") {
+		trimmed := strings.TrimPrefix(strings.TrimSpace(line), "- ")
+		if value, ok := strings.CutPrefix(trimmed, "when:"); ok && strings.HasPrefix(strings.TrimSpace(value), "{") {
+			p.add(i+1, "when must be a quoted text, for example %s", whenExample)
+			return
+		}
+	}
 }
 
 func (p *parser) yamlError(err error) {

@@ -34,6 +34,10 @@ func (p *parser) step(n *yaml.Node) Step {
 		step.Needs = append(step.Needs, p.need(item))
 	}
 
+	if node := fields["when"]; node != nil {
+		step.When = p.when(node, step.Name)
+	}
+
 	// Fields of one action only: refuse them on any other.
 	for _, key := range stepFields {
 		node := fields[key]
@@ -75,6 +79,30 @@ func (p *parser) step(n *yaml.Node) Step {
 		p.verifyStep(fields, &step)
 	}
 	return step
+}
+
+// whenExample is the form the quoting problems point to.
+const whenExample = `when: '{label} == "prod"'`
+
+// when reads the condition of a step. It refuses {version} and {run}: whether a
+// step runs must be known from the environment and the service alone.
+func (p *parser) when(n *yaml.Node, step string) string {
+	if n.Kind != yaml.ScalarNode || n.ShortTag() != "!!str" {
+		p.add(n.Line, "step %q: when must be a quoted text, for example %s", step, whenExample)
+		return ""
+	}
+	condition, err := ParseCondition(n.Value)
+	if err != nil {
+		p.add(n.Line, "step %q: when: %v", step, err)
+		return n.Value
+	}
+	reasons := map[string]string{"version": "a version is chosen", "run": "a run exists"}
+	for _, reserved := range []string{"version", "run"} {
+		if contains(condition.Names(), reserved) {
+			p.add(n.Line, "step %q: when cannot use {%s}: it is decided for an environment and a service, before %s", step, reserved, reasons[reserved])
+		}
+	}
+	return n.Value
 }
 
 // template reads a field that takes placeholders and checks their syntax.
