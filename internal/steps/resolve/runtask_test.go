@@ -10,6 +10,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/engine"
 	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/spec"
+	"github.com/rcss-labs/yumdrake/internal/steps/resolve"
 )
 
 // withRunTask gives the run a job with an ecs-run-task step on group "migrate"
@@ -126,5 +127,34 @@ func TestRunTaskPlanReadsNothingForAJobWithoutIt(t *testing.T) {
 	h.run(t, withSteps(t, claimed(t, "prod", selectionOf("ops")), 0))
 	if h.aws.callCount("ecs:DescribeTaskDefinition") != 1 { // only the service check's own read
 		t.Errorf("calls: %v", h.aws.calls)
+	}
+}
+
+// A service whose volumes are configured at launch cannot be copied; one that
+// uses Service Connect can, with a warning in the plan.
+func TestRunTaskPlanRefusesServiceVolumesAndWarnsAboutServiceConnect(t *testing.T) {
+	volumes := ecstypes.Deployment{Status: aws.String("PRIMARY"), VolumeConfigurations: []ecstypes.ServiceVolumeConfiguration{{Name: aws.String("data")}}}
+	connect := ecstypes.Deployment{Status: aws.String("PRIMARY"), ServiceConnectConfiguration: &ecstypes.ServiceConnectConfiguration{Enabled: true}}
+
+	h := newHarness()
+	svc := h.aws.services["web"]
+	svc.Deployments = []ecstypes.Deployment{volumes}
+	h.aws.services["web"] = svc
+	out, m := h.run(t, withRunTask(t, claimed(t, "prod", selectionOf("migrate")), []string{"./manage"}, ""))
+	c, ok := check(m, "web", "run-task ready migrate")
+	if !ok || c.Status != "failed" || c.Detail != `service "web" configures volumes at launch, which ecs-run-task cannot copy` || out.State != "failed" {
+		t.Errorf("check = %+v (%v), state %q", c, ok, out.State)
+	}
+
+	h = newHarness()
+	svc = h.aws.services["web"]
+	svc.Deployments = []ecstypes.Deployment{connect}
+	h.aws.services["web"] = svc
+	out, m = h.run(t, withRunTask(t, claimed(t, "prod", selectionOf("migrate")), []string{"./manage"}, ""))
+	if out.State != "succeeded" {
+		t.Fatalf("state %q (%s)", out.State, out.FailureShort)
+	}
+	if c, ok := check(m, "web", "run-task service connect migrate"); !ok || c.Status != "not_verified" || c.Detail != resolve.ServiceConnectNote {
+		t.Errorf("check = %+v (%v)", c, ok)
 	}
 }

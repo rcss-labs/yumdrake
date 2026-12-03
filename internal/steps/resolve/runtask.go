@@ -17,6 +17,9 @@ import (
 // followed by " <step name>".
 const checkRunTaskReady = "run-task ready"
 
+// checkRunTaskConnect is the name of the warning for a service that uses Service Connect.
+const checkRunTaskConnect = "run-task service connect"
+
 // planRunTask pins what an ecs-run-task step runs: the service's current task
 // definition revision (what the "service exists" check read), the container and
 // the command. A service with a version gets a new revision with the version's
@@ -38,6 +41,12 @@ func (s *serviceRun) planRunTask(step spec.Step, plan *manifest.StepPlan) {
 	if controller := s.ecsService.DeploymentController; controller != nil && controller.Type != "" && controller.Type != ecstypes.DeploymentControllerTypeEcs {
 		fail(fmt.Sprintf("the service uses the %s deployment controller, which ecs-run-task cannot copy (only ECS)", controller.Type))
 		return
+	}
+	for _, d := range s.ecsService.Deployments {
+		if len(d.VolumeConfigurations) > 0 {
+			fail(fmt.Sprintf("service %q configures volumes at launch, which ecs-run-task cannot copy", s.t.name))
+			return
+		}
 	}
 	definition := taskDefinitionName(s.svc.PreviousTaskDefinition)
 	containers := s.taskDefinition.ContainerDefinitions
@@ -96,6 +105,24 @@ func (s *serviceRun) planRunTask(step spec.Step, plan *manifest.StepPlan) {
 		detail += fmt.Sprintf(", from a new revision with image %s", plan.Image)
 	}
 	s.add(&s.core, name, "passed", detail)
+	if UsesServiceConnect(s.ecsService) {
+		s.add(&s.core, checkRunTaskConnect+" "+step.Name, "not_verified", ServiceConnectNote)
+	}
+}
+
+// ServiceConnectNote is said in the plan and in the leg log for a service that
+// uses Service Connect: RunTask does not make the task a member of it.
+const ServiceConnectNote = "the task does not join Service Connect; it cannot reach other services by their Service Connect names"
+
+// UsesServiceConnect reports whether any deployment of the service has Service
+// Connect enabled.
+func UsesServiceConnect(svc *ecstypes.Service) bool {
+	for _, d := range svc.Deployments {
+		if d.ServiceConnectConfiguration != nil && d.ServiceConnectConfiguration.Enabled {
+			return true
+		}
+	}
+	return false
 }
 
 // taskDefinitionName is family:revision of a task definition ARN.
