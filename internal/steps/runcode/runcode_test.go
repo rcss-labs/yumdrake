@@ -326,6 +326,22 @@ func TestATakeoverFindsTheTaskByStartedByAndStartsNoSecondOne(t *testing.T) {
 	})
 }
 
+// A step's retry clears the leg's records but the leg keeps its id, so try 2 must
+// not find the stopped task of try 1 under the same startedBy tag.
+func TestARetriedLegStartsAFreshTaskAndDoesNotAdoptTheStoppedTaskOfTheEarlierTry(t *testing.T) {
+	h := newHarness(t)
+	h.leg.Try = 2
+	h.ecs.addTask("yd-rc-5-77-0", exited(3)) // the task try 1 started, stopped with an error
+	h.ecs.scripts = []script{exited(0)}
+	wantState(t, h.execute(), "succeeded")
+	if len(h.ecs.runCalls) != 1 {
+		t.Fatalf("run calls = %d, want a new task for try 2", len(h.ecs.runCalls))
+	}
+	if by := startedByValues(h)[0]; by == "yd-rc-5-77-0" {
+		t.Errorf("try 2 started its task with try 1's tag %q", by)
+	}
+}
+
 func TestADroppedRunTaskReplyFindsTheTaskOrEndsUnknown(t *testing.T) {
 	t.Run("the task was started", func(t *testing.T) {
 		h := newHarness(t)

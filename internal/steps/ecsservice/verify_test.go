@@ -9,6 +9,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	ecstypes "github.com/aws/aws-sdk-go-v2/service/ecs/types"
 	elbtypes "github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2/types"
+
+	"github.com/rcss-labs/yumdrake/internal/runner/runnertest"
 )
 
 func TestVerifySucceedsAfterTheServiceStaysHealthyForTheWholeWindowAndNeverCallsDo(t *testing.T) {
@@ -60,6 +62,20 @@ func TestVerifyABlipRestartsTheWindow(t *testing.T) {
 	}
 	if !strings.Contains(f.log(), "1 of 2 tasks are running") {
 		t.Errorf("the log does not say why health broke:\n%s", f.log())
+	}
+}
+
+func TestARetriedVerifyChecksTheServiceAgainWithAFreshWindow(t *testing.T) {
+	f := newFixture(t)
+	f.aws.svc.DesiredCount, f.aws.svc.RunningCount = 0, 0
+	f.want(f.run("verify"), "failed")
+	f.aws.svc.DesiredCount, f.aws.svc.RunningCount = 1, 1
+	f.env, f.try = &runnertest.Env{Attempt: 1}, 2
+	begin := f.clock.Now()
+	f.step.StableFor = time.Minute
+	f.want(f.run("verify"), "succeeded")
+	if f.clock.Now().Sub(begin) < time.Minute {
+		t.Errorf("the second try was healthy for only %v, want the whole 1m window", f.clock.Now().Sub(begin))
 	}
 }
 
