@@ -62,6 +62,15 @@ data "aws_iam_policy_document" "run_code_secrets" {
     sid       = "ReadJobSecretsForRunCodeTasks"
     actions   = ["secretsmanager:GetSecretValue"]
     resources = [local.job_secrets_arn_pattern]
+
+    dynamic "condition" {
+      for_each = var.job_secrets_tag
+      content {
+        test     = "StringEquals"
+        variable = "secretsmanager:ResourceTag/${condition.key}"
+        values   = [condition.value]
+      }
+    }
   }
 }
 

@@ -456,14 +456,20 @@ variable "run_code_task_role_arn" {
 }
 
 variable "job_secrets_prefix" {
-  description = "Prefix of the AWS Secrets Manager names that job steps may use as secrets (Admin, Secrets). It ends with /. The runner may read, and the run-code execution role (see the run_code_secrets_policy_json output) should be allowed to read, secrets under this prefix in this account and region only."
+  description = "Prefix of the AWS Secrets Manager names that job steps may use as secrets (Admin, Secrets). It ends with /, or it is * for any secret name in the account (then limit access with job_secrets_tag). The runner may read, and the run-code execution role (see the run_code_secrets_policy_json output) should be allowed to read, secrets under this prefix in this account and region only."
   type        = string
   default     = "yumdrake-jobs/"
 
   validation {
-    condition     = can(regex("^[A-Za-z0-9_+=.@-]+(/[A-Za-z0-9_+=.@-]+)*/$", var.job_secrets_prefix))
-    error_message = "Give a name prefix that ends with /, such as yumdrake-jobs/."
+    condition     = var.job_secrets_prefix == "*" || can(regex("^[A-Za-z0-9_+=.@-]+(/[A-Za-z0-9_+=.@-]+)*/$", var.job_secrets_prefix))
+    error_message = "Give * or a name prefix that ends with /, such as yumdrake-jobs/."
   }
+}
+
+variable "job_secrets_tag" {
+  description = "Tags a secret must have for the runner and the run-code execution role to read it, as a map such as { yumdrake_job = \"yes\" }. Use it with job_secrets_prefix = \"*\", where IAM is the only limit on which secrets a job can name. Empty means no tag condition."
+  type        = map(string)
+  default     = {}
 }
 
 variable "run_code_log_group_name" {
