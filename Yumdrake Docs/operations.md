@@ -96,6 +96,8 @@ The Terraform example creates five CloudWatch alarms on the `Yumdrake` namespace
 | `notification-failures` | `NotificationFailures` is above 0 | Slack messages are not arriving. |
 | `aws-throttles` | `AWSThrottles` is above `aws_throttles_alarm_threshold` (10 by default) in 3 of 5 minutes | AWS is throttling Yumdrake's calls: too many parallel runs, or too small a quota. Lower `YUMDRAKE_LIMIT_PER_ACCOUNT` or ask for a higher quota. |
 
+Yumdrake waits out AWS throttling itself before a call fails: every AWS call is tried up to 10 times, waiting a random time (growing exponentially, at most 20 seconds) between tries, and one call may take up to 3 minutes in all. There is no client-side retry quota, so a burst of parallel deployments is not failed early. Each throttled answer still counts towards `AWSThrottles`, even when a retry then succeeds, so the alarm shows pressure on your quota, not failed calls. A step fails with the AWS error code (for example `ThrottlingException`) only after all tries were throttled.
+
 Consider adding alarms on `ExpiredLeases` (runners dying mid-step) and `SyncAge` (GitHub unreachable or credentials expired).
 
 ## Logs and retention

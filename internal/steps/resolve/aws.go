@@ -114,8 +114,8 @@ type Clients struct {
 }
 
 // NewClients builds the SDK clients over cfg. S3 uses path-style addressing
-// when o points the SDK at an emulator. Throttling is retried by the SDK's
-// standard retryer; nothing here adds to it.
+// when o points the SDK at an emulator. Throttling is retried by the retryer
+// awsx configures (10 attempts, jittered backoff); nothing here adds to it.
 func NewClients(cfg aws.Config, o awsx.Options) Clients {
 	return Clients{
 		ECS: ecs.NewFromConfig(cfg),
@@ -133,8 +133,11 @@ func NewClients(cfg aws.Config, o awsx.Options) Clients {
 }
 
 // CallTimeout bounds one AWS call, so a stalled connection cannot hold a leg
-// until TCP gives up. It is a variable only so tests can shorten it.
-var CallTimeout = 30 * time.Second
+// until TCP gives up. The call includes the SDK's retries (up to 10 attempts,
+// waiting up to 20s between them, see awsx), so it must leave room for a
+// throttled call to be waited out: a 30s bound cut those retries off after the
+// first few. It is a variable only so tests can shorten it.
+var CallTimeout = 3 * time.Minute
 
 // AccountMismatchError says a credential signs in to another account than the
 // environment's. Both ids are public, so the text is safe to show.
