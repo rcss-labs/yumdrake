@@ -152,6 +152,9 @@ type target struct {
 	// resumeCount is the largest count of a covering ecs-resume step (0: none).
 	shutdown, resume bool
 	resumeCount      int
+	// scale is set when an ecs-scale step covers the group: the plan then reads
+	// the tags and scaling to check the sizes against them.
+	scale bool
 	env              spec.ServiceEnv
 	// steps are the steps of the service's group that use the generic actions;
 	// the plan resolves their placeholders and reads and checks their S3 sides.
@@ -352,12 +355,14 @@ func targetsOf(rawSelection []byte, job spec.Job, inv spec.Inventory, environmen
 				}
 			}
 			shutdown, resume, resumeCount := coverage(job, group)
+			scale := groupHasStep(job, group, "ecs-scale")
 			if prior, dup := chosen[name]; dup {
 				if prior.version != version {
 					return nil, fmt.Errorf("service %q is selected in groups %q and %q with different versions", name, prior.group, group)
 				}
 				prior.shutdown, prior.resume = prior.shutdown || shutdown, prior.resume || resume
 				prior.resumeCount = max(prior.resumeCount, resumeCount)
+				prior.scale = prior.scale || scale
 				chosen[name] = prior
 				continue
 			}
@@ -367,7 +372,7 @@ func targetsOf(rawSelection []byte, job spec.Job, inv spec.Inventory, environmen
 			}
 			chosen[name] = target{
 				name: name, group: group, version: version, versionless: versionless, env: entry, versions: inv.Services[name].Versions,
-				shutdown: shutdown, resume: resume, resumeCount: resumeCount, steps: genericSteps(job, group),
+				shutdown: shutdown, resume: resume, resumeCount: resumeCount, scale: scale, steps: genericSteps(job, group),
 			}
 		}
 	}
@@ -391,7 +396,7 @@ func genericSteps(job spec.Job, group string) []spec.Step {
 			continue
 		}
 		switch step.Use {
-		case "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "ec2-action", "asg-action":
+		case "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "ec2-action", "asg-action", "ecs-scale", "ecs-run-task":
 			steps = append(steps, step)
 		case "verify":
 			if step.URL != "" {
@@ -400,6 +405,16 @@ func genericSteps(job spec.Job, group string) []spec.Step {
 		}
 	}
 	return steps
+}
+
+// groupHasStep says whether the job has a step of the action for the group.
+func groupHasStep(job spec.Job, group, use string) bool {
+	for _, step := range job.Steps {
+		if step.Group == group && step.Use == use {
+			return true
+		}
+	}
+	return false
 }
 
 // coverage says whether the job has an ecs-shutdown or an ecs-resume step for
@@ -545,7 +560,7 @@ func (r *resolution) resolveService(ctx context.Context, t target) (result servi
 	if t.env.HasECS() {
 		s.checkService(ctx)
 	}
-	if (t.shutdown || t.resume) && t.env.HasECS() {
+	if (t.shutdown || t.resume || t.scale) && t.env.HasECS() {
 		s.inspectScaling(ctx)
 	}
 	if t.versionless {
