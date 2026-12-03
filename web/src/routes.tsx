@@ -2,6 +2,9 @@ import { Navigate, Route, Routes } from 'react-router-dom'
 import { AdminPage } from './features/admin/AdminPage'
 import { ApprovalsPage } from './features/approvals/ApprovalsPage'
 import { FreezesPage } from './features/freezes/FreezesPage'
+import { SchedulePage } from './features/schedules/SchedulePage'
+import { ScheduleFormPage } from './features/schedules/ScheduleForm'
+import { SchedulesPage } from './features/schedules/SchedulesPage'
 import { HowToPage } from './features/howto/HowToPage'
 import { InventoryPage } from './features/inventory/InventoryPage'
 import { OverviewPage } from './features/overview/OverviewPage'
@@ -27,6 +30,10 @@ export function AppRoutes() {
       <Route path="/runs/:id" element={<RunPage />} />
       <Route path="/queue" element={<QueuePage />} />
       <Route path="/approvals" element={<ApprovalsPage />} />
+      <Route path="/schedules" element={<SchedulesPage />} />
+      <Route path="/schedules/new" element={<ScheduleFormPage />} />
+      <Route path="/schedules/:id" element={<SchedulePage />} />
+      <Route path="/schedules/:id/edit" element={<ScheduleFormPage />} />
       <Route path="/freezes" element={<FreezesPage />} />
       <Route path="/versions" element={<Navigate to="/" replace />} />
       <Route path="/services/:name" element={<ServicePage />} />

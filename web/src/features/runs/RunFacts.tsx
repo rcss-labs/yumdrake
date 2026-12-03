@@ -1,4 +1,5 @@
 // The facts row of the run page: where, who, when, how long, which versions, and the strip of services.
+import { Link } from 'react-router-dom'
 import type { RunDetail } from '../../api/types'
 import { Facts, ServiceStrip, Tag, Time, formatDuration, type Fact } from '../../ui'
 import { plural, serviceProgress, updatedCount } from './runModel'
@@ -27,7 +28,13 @@ export function RunFacts({ run }: { run: RunDetail }) {
       value: (
         <>
           <div>{run.requested_by_name}</div>
-          {run.via && <div className="run-fact-sub">{`via ${run.via}`}</div>}
+          {run.via === 'schedule' && run.schedule_id ? (
+            <div className="run-fact-sub">
+              Started by schedule <Link to={`/schedules/${run.schedule_id}`}>{run.schedule_name}</Link>, owned by {run.schedule_owner_name}
+            </div>
+          ) : (
+            run.via && <div className="run-fact-sub">{`via ${run.via}`}</div>
+          )}
         </>
       ),
     },

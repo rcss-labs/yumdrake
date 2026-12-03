@@ -4,8 +4,8 @@ import { useApiGet, useApiMutation } from '../../api/hooks'
 import type { JobDetail } from '../../api/types'
 
 /** One job with its last good definition and the problems of the newest commit. */
-export function useJob(id: string) {
-  return useApiGet<JobDetail>(['jobs', id], `/api/v1/jobs/${encodeURIComponent(id)}`)
+export function useJob(id: string, enabled = true) {
+  return useApiGet<JobDetail>(['jobs', id], `/api/v1/jobs/${encodeURIComponent(id)}`, { enabled })
 }
 
 /** Reads the job file from GitHub again; on success the job is shown from the answer and refetched. */

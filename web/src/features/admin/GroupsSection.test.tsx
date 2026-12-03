@@ -366,6 +366,21 @@ describe('the groups and permissions section', () => {
     expect(post?.body).toEqual({ group_id: 2, action, label: 'dev' })
   })
 
+  it('offers Manage schedules with the same scopes as Run jobs, folder included', async () => {
+    const user = userEvent.setup()
+    await openGroups()
+    const form = await startGrant(user, 'QA', 'Manage schedules')
+    expect(within(form).getByRole('radio', { name: 'Specific labels' })).toBeInTheDocument()
+    expect(within(form).getByLabelText('Folder')).toBeInTheDocument()
+    await chooseScope(user, form, 'Specific labels')
+    await tick(user, form, 'Labels', 'dev')
+    await user.click(within(form).getByRole('button', { name: 'Add grant' }))
+    const row = await within(group('QA')).findByRole('row', { name: /Manage schedules/ })
+    expect(row).toHaveTextContent('Label dev')
+    const post = requests.filter((r) => r.method === 'POST' && r.path === '/api/v1/admin/grants').at(-1)
+    expect(post?.body).toMatchObject({ group_id: 2, action: 'manage_schedules', label: 'dev' })
+  })
+
   it('shows a grant error next to the add form', async () => {
     const user = userEvent.setup()
     await openGroups()

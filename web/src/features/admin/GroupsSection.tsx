@@ -34,6 +34,7 @@ const GRANTABLE_ACTIONS: readonly Action[] = [
   'cancel',
   'approve',
   'restore',
+  'manage_schedules',
   ...FOLDERLESS_ACTIONS,
   ...GLOBAL_ACTIONS,
 ]
@@ -45,6 +46,7 @@ const ACTION_WORDS: Record<Action, string> = {
   cancel: 'Cancel runs',
   approve: 'Approve runs',
   restore: 'Restore versions',
+  manage_schedules: 'Manage schedules',
   manage_jobs: 'Manage jobs',
   manage_connections: 'Manage connections',
   manage_access: 'Manage access',

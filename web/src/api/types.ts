@@ -18,6 +18,7 @@ export type Action =
   | "manage_connections"
   | "manage_access"
   | "manage_secrets"
+  | "manage_schedules"
   | "view_audit"
   | "freeze"
   | "lift_freeze";
@@ -33,6 +34,7 @@ export const ALL_ACTIONS: readonly Action[] = [
   "manage_connections",
   "manage_access",
   "manage_secrets",
+  "manage_schedules",
   "view_audit",
   "freeze",
   "lift_freeze",
@@ -850,6 +852,11 @@ export interface RunBase {
   requested_by_name: string;
   /** For a restore run, the run it undoes. */
   restore_of?: number | null;
+  /** The schedule that started the run (via "schedule"); null or absent otherwise, or when it was deleted. */
+  schedule_id?: number | null;
+  schedule_name?: string;
+  /** The name of the schedule's owner. */
+  schedule_owner_name?: string;
 }
 
 /** GET /api/v1/runs rows. */
@@ -1312,6 +1319,74 @@ export interface CreateFreezeRequest {
   reason: string;
   /** ISO 8601, at most 30 days ahead. */
   expires_at: string;
+}
+
+// ---- Schedules ---------------------------------------------------------------------------
+
+export type ScheduleKind = "once" | "weekly";
+export type ScheduleState = "active" | "paused" | "done";
+export type FiringOutcome = "created" | "refused" | "missed" | "skipped";
+
+/** What one due time of a schedule did. */
+export interface ScheduleFiring {
+  outcome: FiringOutcome;
+  reason: string;
+  fired_at: string;
+  run_id: number | null;
+}
+
+/** A saved "run this job in this environment with this selection, once or weekly". */
+export interface Schedule {
+  id: number;
+  name: string;
+  job_id: string;
+  job_title: string;
+  environment: string;
+  label: string;
+  /** The same shape the Run form sends. */
+  selection: Selection;
+  kind: ScheduleKind;
+  /** 0 = Sunday .. 6 = Saturday; empty for a one-off. */
+  weekdays: number[];
+  /** HH:MM in the schedule's time zone; "" for a one-off. */
+  time: string;
+  once_at: string | null;
+  timezone: string;
+  /** The timing in words, for example "Mon-Fri 20:00 Europe/Berlin". */
+  when: string;
+  state: ScheduleState;
+  /** Why it is paused, when the system paused it; "" otherwise. */
+  pause_reason: string;
+  owner_id: number;
+  owner_name: string;
+  next_fire_at: string | null;
+  last_firing: ScheduleFiring | null;
+  /** True when the signed-in person may pause, resume, edit and delete it. */
+  can_manage: boolean;
+}
+
+export interface SchedulesResponse {
+  schedules: Schedule[];
+}
+
+/** GET /api/v1/schedules/{id}: the schedule and its last 50 firings, newest first. */
+export interface ScheduleDetail extends Schedule {
+  firings: ScheduleFiring[];
+}
+
+/** POST /api/v1/schedules and PUT /api/v1/schedules/{id}. */
+export interface SaveScheduleRequest {
+  name: string;
+  /** The job's id, as the job page's address has it. */
+  job: string;
+  environment: string;
+  selection: Selection;
+  kind: ScheduleKind;
+  weekdays?: number[];
+  time?: string;
+  /** ISO 8601, for a one-off. */
+  once_at?: string;
+  timezone: string;
 }
 
 // ---- Slack (Plan 7 Task 5) ------------------------------------------------------------

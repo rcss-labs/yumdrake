@@ -8,6 +8,7 @@ export type IconName =
   | 'runs'
   | 'approvals'
   | 'freeze'
+  | 'schedule'
   | 'queue'
   | 'inventory'
   | 'cli'
@@ -39,6 +40,12 @@ const drawings: Record<IconName, ReactNode> = {
     </>
   ),
   freeze: <path d="M12 2v20M4.9 7l14.2 10M19.1 7 4.9 17M9.5 3.5 12 6l2.5-2.5M9.5 20.5 12 18l2.5 2.5" />,
+  schedule: (
+    <>
+      <rect x="3" y="5" width="18" height="16" rx="2" />
+      <path d="M3 10h18M8 3v4M16 3v4M12 14v3l2 1" />
+    </>
+  ),
   queue: <path d="M4 6h16M4 12h10M4 18h6" />,
   inventory: (
     <>

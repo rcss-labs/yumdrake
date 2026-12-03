@@ -1,0 +1,209 @@
+import { useState } from 'react'
+import type { FormEvent } from 'react'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
+import { errorMessage } from '../../api/client'
+import { ApiError } from '../../api/error'
+import type { SaveScheduleRequest, ScheduleDetail } from '../../api/types'
+import { useCan } from '../../api/hooks'
+import { Button, Card, Checkbox, ErrorState, Field, Loading, Note, PageHeader, Segmented, Select, TextInput } from '../../ui'
+import { useInventory } from '../inventory/queries'
+import { useJob } from '../jobs/jobQueries'
+import { useJobs } from '../jobs/queries'
+import { SelectionEditor } from '../jobs/SelectionEditor'
+import { buildSelection, choicesFromSelection, emptyChoices, type Choices, type ScheduleDraft } from '../jobs/runSelection'
+import { useJobVersions } from '../runs/queries'
+import { useSaveSchedule, useSchedule } from './queries'
+import { browserTimeZone, timeZones, zonedInstant, zonedParts } from './scheduleTime'
+import './schedules.css'
+
+const NEEDS_APPROVAL = 'Needs approval, so it cannot be scheduled'
+// Monday first, as people read a week; the numbers are the server's (0 = Sunday).
+const weekdays: [number, string][] = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [0, 'Sun']]
+
+interface FormProps {
+  existing?: ScheduleDetail
+  draft?: ScheduleDraft
+}
+
+function ScheduleForm({ existing, draft }: FormProps) {
+  const navigate = useNavigate()
+  const canDo = useCan()
+  const jobs = useJobs()
+  const inventory = useInventory()
+  const save = useSaveSchedule(existing?.id)
+
+  const [name, setName] = useState(existing?.name ?? '')
+  const [jobId, setJobId] = useState(existing?.job_id ?? draft?.job ?? '')
+  const [environmentName, setEnvironmentName] = useState(existing?.environment ?? draft?.environment ?? '')
+  const [choices, setChoices] = useState<Choices | null>(draft?.choices ?? null)
+  const [kind, setKind] = useState<'once' | 'weekly'>(existing?.kind ?? 'weekly')
+  const [days, setDays] = useState<number[]>(existing?.weekdays ?? [])
+  const zone = existing?.timezone ?? browserTimeZone()
+  const [timezone, setTimezone] = useState(zone)
+  const onceParts = existing?.once_at ? zonedParts(existing.once_at, existing.timezone) : { date: '', time: '09:00' }
+  const [date, setDate] = useState(onceParts.date)
+  const [time, setTime] = useState(existing?.kind === 'weekly' ? existing.time : onceParts.time)
+  const [problem, setProblem] = useState('')
+
+  const job = useJob(jobId, jobId !== '')
+  const labels = job.data?.definition?.labels ?? []
+  const groups = job.data?.definition?.groups ?? []
+  const approvalLabels = job.data?.definition?.approval?.labels ?? []
+  const environments = (inventory.data?.environments ?? []).filter((candidate) => labels.includes(candidate.label))
+  const disabledEnvironments = Object.fromEntries(
+    environments.filter((candidate) => approvalLabels.includes(candidate.label)).map((candidate) => [candidate.name, NEEDS_APPROVAL]),
+  )
+  const environment = environments.find((candidate) => candidate.name === environmentName) ?? environments.find((candidate) => !(candidate.name in disabledEnvironments)) ?? environments[0]
+  const versions = useJobVersions(jobId, environment?.name ?? '', { keepPrevious: true })
+  // Choices of a saved schedule are read once the job's groups are known; until the person changes any, they follow it.
+  const effectiveChoices = choices ?? (existing && groups.length > 0 ? choicesFromSelection(groups, existing.selection) : emptyChoices)
+
+  const target = job.data && environment ? { label: environment.label, environment: environment.name, folderId: job.data.folder_id } : undefined
+  const allowed = target === undefined ? true : canDo('manage_schedules', target) && canDo('run', target)
+
+  const toggleDay = (day: number, on: boolean) => setDays((current) => (on ? [...current, day] : current.filter((candidate) => candidate !== day)))
+
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    setProblem('')
+    if (name.trim() === '') return setProblem('Give the schedule a name')
+    if (!job.data || !environment) return setProblem('Choose a job')
+    if (!versions.isSuccess) return setProblem('Wait for the versions to load')
+    const { selection, missingVersion } = buildSelection(groups, versions.data, effectiveChoices)
+    if (Object.keys(selection).length === 0 || missingVersion) return setProblem('Choose at least one service, with a version')
+    const request: SaveScheduleRequest = { name: name.trim(), job: job.data.job_id, environment: environment.name, selection, kind, timezone }
+    if (kind === 'weekly') {
+      if (days.length === 0) return setProblem('Choose at least one weekday')
+      request.weekdays = [...days].sort((a, b) => a - b)
+      request.time = time
+    } else {
+      const instant = zonedInstant(date, time, timezone)
+      if (instant === '') return setProblem('Choose a date and a time')
+      request.once_at = instant
+    }
+    try {
+      const saved = await save.mutateAsync(request)
+      navigate(`/schedules/${saved.id}`)
+    } catch (error) {
+      setProblem(errorMessage(error))
+    }
+  }
+
+  const eligibleJobs = (jobs.data?.jobs ?? []).filter((candidate) => candidate.runnable && candidate.job_id !== '')
+
+  return (
+    <>
+      <PageHeader title={existing ? `Edit ${existing.name}` : 'New schedule'} lead="Choose what to run and when. The run starts as you, with everything a run started by hand gets checked." />
+      <form className="schedules-form" onSubmit={(event) => void submit(event)} noValidate>
+        {existing && <Note>Saving makes you the owner of this schedule.</Note>}
+        <Card>
+          <Field label="Name">
+            <TextInput autoComplete="off" value={name} onChange={(event) => setName(event.target.value)} />
+          </Field>
+          <Field label="Job">
+            <Select
+              value={jobId}
+              disabled={existing !== undefined}
+              onChange={(event) => {
+                setJobId(event.target.value)
+                setEnvironmentName('')
+                setChoices(null)
+              }}
+            >
+              <option value="">Choose a job</option>
+              {eligibleJobs.map((candidate) => (
+                <option key={candidate.job_id} value={candidate.job_id}>
+                  {candidate.title || candidate.job_id}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        </Card>
+        {jobId !== '' && job.isPending && <Loading />}
+        {jobId !== '' && job.isError && <ErrorState error={job.error} onRetry={() => void job.refetch()} />}
+        {job.data && environment && (
+          <SelectionEditor
+            groups={groups}
+            environment={environment}
+            environments={environments}
+            disabledEnvironments={disabledEnvironments}
+            onEnvironment={(next) => {
+              setEnvironmentName(next)
+            }}
+            versionsQuery={versions}
+            choices={effectiveChoices}
+            onChange={(update) => setChoices((current) => update(current ?? effectiveChoices))}
+            allowed={allowed}
+            notAllowedNote={<Note>You may not schedule runs in {environment.label}.</Note>}
+          />
+        )}
+        <Card>
+          <h2>When</h2>
+          <Segmented
+            label="How often"
+            value={kind}
+            onChange={(value) => setKind(value as 'once' | 'weekly')}
+            options={[
+              { value: 'once', label: 'Once' },
+              { value: 'weekly', label: 'Weekly' },
+            ]}
+          />
+          {kind === 'weekly' && (
+            <div className="schedules-weekdays" role="group" aria-label="Weekdays">
+              {weekdays.map(([day, label]) => (
+                <Checkbox key={day} label={label} checked={days.includes(day)} onChange={(event) => toggleDay(day, event.target.checked)} />
+              ))}
+            </div>
+          )}
+          <div className="schedules-when">
+            {kind === 'once' && (
+              <Field label="Date">
+                <TextInput type="date" value={date} onChange={(event) => setDate(event.target.value)} />
+              </Field>
+            )}
+            <Field label="Time">
+              <TextInput type="time" value={time} onChange={(event) => setTime(event.target.value)} />
+            </Field>
+            <Field label="Time zone">
+              <Select value={timezone} onChange={(event) => setTimezone(event.target.value)}>
+                {timeZones(browserTimeZone(), [timezone]).map((candidate) => (
+                  <option key={candidate} value={candidate}>
+                    {candidate}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          </div>
+        </Card>
+        {problem && <Note tone="error">{problem}</Note>}
+        <div className="schedules-form-actions">
+          <Button type="submit" variant="primary" loading={save.isPending} disabled={!allowed}>
+            Save schedule
+          </Button>
+          <Link className="ui-btn" to={existing ? `/schedules/${existing.id}` : '/schedules'}>
+            Cancel
+          </Link>
+        </div>
+      </form>
+    </>
+  )
+}
+
+/** The New schedule and Edit pages: loads the schedule to edit, or takes the Run tab's choices from the router state. */
+export function ScheduleFormPage() {
+  const { id } = useParams()
+  const location = useLocation()
+  const draft = (location.state ?? undefined) as ScheduleDraft | undefined
+  if (id === undefined) return <ScheduleForm draft={draft} />
+  return <EditSchedule id={id} />
+}
+
+function EditSchedule({ id }: { id: string }) {
+  const query = useSchedule(id)
+  if (query.isPending) return <Loading />
+  if (query.isError) {
+    if (query.error instanceof ApiError && query.error.status === 404) return <Note tone="error">Schedule not found</Note>
+    return <ErrorState error={query.error} onRetry={() => void query.refetch()} />
+  }
+  return <ScheduleForm existing={query.data} />
+}

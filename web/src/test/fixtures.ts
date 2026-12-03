@@ -19,6 +19,8 @@ import type {
   Me,
   Plan,
   RunDetail,
+  Schedule,
+  ScheduleFiring,
   Service,
   ServiceSummary,
   SecretRef,
@@ -130,8 +132,34 @@ export const devFreezerMe: Me = {
   source: 'local',
 }
 
+/** May create and manage schedules, and run jobs, in every environment (manage_schedules, run; unscoped). */
+export const scheduleManagerMe: Me = {
+  id: 12,
+  email: 'maya@example.com',
+  name: 'Maya Segal',
+  admin: false,
+  grants: [
+    { action: 'manage_schedules', label: '', environment: '', folder_id: 0 },
+    { action: 'run', label: '', environment: '', folder_id: 0 },
+  ],
+  source: 'local',
+}
+
+/** May manage schedules and run jobs only in dev-labelled environments. */
+export const devSchedulerMe: Me = {
+  id: 13,
+  email: 'uri@example.com',
+  name: 'Uri Tal',
+  admin: false,
+  grants: [
+    { action: 'manage_schedules', label: 'dev', environment: '', folder_id: 0 },
+    { action: 'run', label: 'dev', environment: '', folder_id: 0 },
+  ],
+  source: 'local',
+}
+
 /** Every preset, so the mock server can sign any of them in by email. */
-export const mePresets: Me[] = [adminMe, viewerMe, jobManagerMe, accessManagerMe, connectionsManagerMe, auditorMe, qaMe, freezeManagerMe, devFreezerMe]
+export const mePresets: Me[] = [adminMe, viewerMe, jobManagerMe, accessManagerMe, connectionsManagerMe, auditorMe, qaMe, freezeManagerMe, devFreezerMe, scheduleManagerMe, devSchedulerMe]
 
 // ---- Inventory -----------------------------------------------------------------
 
@@ -635,6 +663,89 @@ export const freezesFixture: Freeze[] = [
   },
 ]
 
+const firing = (outcome: ScheduleFiring['outcome'], reason: string, firedAt: string, runId: number | null): ScheduleFiring => ({
+  outcome,
+  reason,
+  fired_at: firedAt,
+  run_id: runId,
+})
+
+export const scheduleFiringsFixture: Record<number, ScheduleFiring[]> = {
+  1: [
+    firing('created', '', t('2026-11-26T19:00:02Z'), 104),
+    firing('skipped', 'previous run still open', t('2026-11-25T19:00:01Z'), null),
+  ],
+  2: [],
+  3: [firing('refused', 'the owner is disabled', t('2026-11-26T21:00:03Z'), null)],
+}
+
+/** Three schedules: an active weekly one with a run, an upcoming one-off, and a paused one whose owner was disabled. */
+export const schedulesFixture: Omit<Schedule, 'can_manage'>[] = [
+  {
+    id: 1,
+    name: 'Weekday evening backend',
+    job_id: 'deploy-backend',
+    job_title: 'Backend and microservices',
+    environment: 'hetzner-01',
+    label: 'dev',
+    selection: { backends: { version: '1.9.4', services: { 'backend-api': '' } } },
+    kind: 'weekly',
+    weekdays: [1, 2, 3, 4, 5],
+    time: '20:00',
+    once_at: null,
+    timezone: 'Europe/Berlin',
+    when: 'Mon-Fri 20:00 Europe/Berlin',
+    state: 'active',
+    pause_reason: '',
+    owner_id: 1,
+    owner_name: 'Dana Levi',
+    next_fire_at: t('2026-11-27T19:00:00Z'),
+    last_firing: scheduleFiringsFixture[1]![0]!,
+  },
+  {
+    id: 2,
+    name: 'Thursday release',
+    job_id: 'deploy-billing',
+    job_title: 'Billing service only',
+    environment: 'preprod-01',
+    label: 'preprod',
+    selection: { billing: { version: '1.9.3', services: { billing: '' } } },
+    kind: 'once',
+    weekdays: [],
+    time: '',
+    once_at: t('2026-12-03T21:00:00Z'),
+    timezone: 'Europe/Berlin',
+    when: 'Once, Thu 3 Dec 22:00 Europe/Berlin',
+    state: 'active',
+    pause_reason: '',
+    owner_id: 7,
+    owner_name: 'Ron Shapira',
+    next_fire_at: t('2026-12-03T21:00:00Z'),
+    last_firing: null,
+  },
+  {
+    id: 3,
+    name: 'Stop dev at night',
+    job_id: 'deploy-portal',
+    job_title: 'Portal services',
+    environment: 'hetzner-02',
+    label: 'dev',
+    selection: { portal: { version: '1.9.4', services: { 'backend-api': '', billing: '' } } },
+    kind: 'weekly',
+    weekdays: [1, 2, 3, 4, 5],
+    time: '22:00',
+    once_at: null,
+    timezone: 'UTC',
+    when: 'Mon-Fri 22:00 UTC',
+    state: 'paused',
+    pause_reason: 'owner disabled',
+    owner_id: 9,
+    owner_name: 'Eli Navon',
+    next_fire_at: t('2026-11-27T22:00:00Z'),
+    last_firing: scheduleFiringsFixture[3]![0]!,
+  },
+]
+
 export const slackFixture: SlackSettings = { token_set: true, set_at: t('2026-11-20T10:00:00Z'), set_by_name: 'Dana Levi' }
 
 /** The AWS account the mock orchestrator runs in, and where secret values must live. */
@@ -706,6 +817,10 @@ export interface MockState {
   /** Holes the mock reports in a run's log, by run id. */
   logGaps: Record<number, ApiLogGap[]>
   freezes: Freeze[]
+  /** Schedules without can_manage, which the server works out for whoever asks. */
+  schedules: Omit<Schedule, 'can_manage'>[]
+  /** The firings of each schedule, newest first. */
+  scheduleFirings: Record<number, ScheduleFiring[]>
   slack: SlackSettings
   secrets: SecretRef[]
   /** The account and name prefix the server reports for secret references; "" account means not configured. */
@@ -736,10 +851,12 @@ export function createMockState(): MockState {
     logs: logsFixture,
     logGaps: {},
     freezes: freezesFixture,
+    schedules: schedulesFixture,
+    scheduleFirings: scheduleFiringsFixture,
     slack: slackFixture,
     secrets: secretsFixture,
     secretsSettings: { account: secretsAccountFixture, prefix: 'yumdrake-jobs/' },
     devices: {},
-    nextId: { folder: 6, job: 5, user: 10, group: 3, grant: 4, audit: 6, connection: 3, aws: 3, token: 5, run: 110, freeze: 3, secret: 3 },
+    nextId: { folder: 6, job: 5, user: 10, group: 3, grant: 4, audit: 6, connection: 3, aws: 3, token: 5, run: 110, freeze: 3, secret: 3, schedule: 4 },
   })
 }

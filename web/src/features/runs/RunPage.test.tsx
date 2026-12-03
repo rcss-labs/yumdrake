@@ -20,6 +20,16 @@ describe('the run page header', () => {
     expect(within(facts).getByRole('img', { name: /services/ })).toBeInTheDocument()
   })
 
+  it('says a scheduled run was started by its schedule and owner, with a link', async () => {
+    const run = storedRun(runIds.partiallySucceeded)
+    Object.assign(run, { via: 'schedule', schedule_id: 1, schedule_name: 'Weekday evening backend', schedule_owner_name: 'Dana Levi' })
+    renderRun(runIds.partiallySucceeded)
+    await screen.findByRole('heading', { level: 1, name: /Run #105/ })
+    const facts = screen.getByText('Environment').closest('dl') as HTMLElement
+    expect(within(facts).getByRole('link', { name: 'Weekday evening backend' })).toHaveAttribute('href', '/schedules/1')
+    expect(facts).toHaveTextContent('Started by schedule Weekday evening backend, owned by Dana Levi')
+  })
+
   it('says "service" in the singular for a run of one service', async () => {
     const run = storedRun(runIds.partiallySucceeded)
     const failedService = run.legs.find((leg) => leg.state === 'failed')?.service

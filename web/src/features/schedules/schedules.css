@@ -1,0 +1,49 @@
+/* Schedules screen: filters above the list, the form as a column of cards, the detail page as facts and a table. */
+.schedules-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 16px 0;
+}
+.schedules-sub {
+  display: block;
+  color: var(--text-muted, #6b7280);
+  font-size: 0.85em;
+}
+.schedules-actions {
+  display: inline-flex;
+  gap: 6px;
+  white-space: nowrap;
+}
+.schedules-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+.schedules-form {
+  display: grid;
+  gap: 16px;
+  margin-top: 16px;
+  max-width: 900px;
+}
+.schedules-weekdays {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.schedules-when {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+  align-items: end;
+}
+.schedules-selection {
+  margin: 0;
+  padding-left: 18px;
+}
+.schedules-form-actions {
+  display: flex;
+  gap: 8px;
+}

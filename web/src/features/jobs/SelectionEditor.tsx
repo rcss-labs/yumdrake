@@ -1,0 +1,293 @@
+import { useState, type ReactNode } from 'react'
+import type { UseQueryResult } from '@tanstack/react-query'
+import type { ApiError } from '../../api/error'
+import type { EnvironmentSummary, JobGroup, JobVersions } from '../../api/types'
+import { Button, Card, Checkbox, ErrorState, Field, Loading, Note, Select } from '../../ui'
+import {
+  availableServices,
+  groupVersion,
+  latestReleaseTag,
+  overrideOf,
+  serviceKey,
+  unavailableReason,
+  type Choices,
+} from './runSelection'
+import './run-tab.css'
+
+export interface SelectionEditorProps {
+  groups: JobGroup[]
+  environment: EnvironmentSummary
+  environments: EnvironmentSummary[]
+  /** Environments that are listed but cannot be chosen, each with the reason shown beside it. */
+  disabledEnvironments?: Record<string, string>
+  onEnvironment(name: string): void
+  /** The versions of the job in `environment`. Keep the previous answer while the next one loads. */
+  versionsQuery: UseQueryResult<JobVersions, ApiError>
+  choices: Choices
+  onChange(update: (current: Choices) => Choices): void
+  /** Whether the person may use the controls at all. */
+  allowed: boolean
+  /** Shown under the environment when `allowed` is false. */
+  notAllowedNote?: ReactNode
+}
+
+/**
+ * The environment, "set all versions" and group cards of the Run form. The Run tab and the schedule form
+ * share it, so a schedule is chosen with exactly the controls a run is.
+ */
+export function SelectionEditor({
+  groups,
+  environment,
+  environments,
+  disabledEnvironments = {},
+  onEnvironment,
+  versionsQuery,
+  choices,
+  onChange: change,
+  allowed,
+  notAllowedNote,
+}: SelectionEditorProps) {
+  // The `group/service` row whose own version picker is open.
+  const [editing, setEditing] = useState<string | null>(null)
+
+  const environmentCard = (quickSet?: ReactNode) => (
+    <Card className={quickSet ? 'run-card run-env-card' : 'run-card'}>
+      {quickSet}
+      <div className="run-env-pick">
+      <h2>Environment</h2>
+      <Field label="Environment">
+        <Select
+          className="run-env"
+          value={environment.name}
+          onChange={(event) => {
+            setEditing(null)
+            onEnvironment(event.target.value)
+          }}
+        >
+          {environments.map((candidate) => {
+            const reason = disabledEnvironments[candidate.name]
+            return (
+              <option key={candidate.name} value={candidate.name} disabled={reason !== undefined && candidate.name !== environment.name}>
+                {reason === undefined ? `${candidate.name} (${candidate.label})` : `${candidate.name} (${candidate.label}) - ${reason}`}
+              </option>
+            )
+          })}
+        </Select>
+      </Field>
+      <p className="job-sub">
+        One environment for the whole run. {environment.name} is labelled {environment.label} and lives in AWS account{' '}
+        <span className="mono">{environment.aws_account}</span>.
+      </p>
+      {!allowed && (notAllowedNote ?? <Note>Your role may not run jobs in {environment.label}</Note>)}
+      {versionsQuery.isPlaceholderData && <p className="job-sub" role="status">Reading the versions in {environment.name}…</p>}
+      </div>
+    </Card>
+  )
+
+  if (versionsQuery.isPending) {
+    return (
+      <>
+        {environmentCard()}
+        <Loading />
+      </>
+    )
+  }
+  if (versionsQuery.isError) {
+    return (
+      <>
+        {environmentCard()}
+        <ErrorState error={versionsQuery.error} onRetry={() => void versionsQuery.refetch()} />
+      </>
+    )
+  }
+
+  const data = versionsQuery.data
+
+  // "Set to dev" and "Set to <latest vX.Y.Z>" put every group that deploys a version on one tag; a tag is offered
+  // only when every such group has it, since a group's list holds the tags all its services share.
+  const versionGroups = groups.filter((group) => group.needs_version)
+  const commons = versionGroups.map((group) => data.groups[group.id]?.common ?? [])
+  const everyGroupHas = (tag: string) => tag !== '' && commons.every((common) => common.includes(tag))
+  const latest = latestReleaseTag((commons[0] ?? []).filter(everyGroupHas))
+  const devShared = everyGroupHas('dev')
+  const setAll = (tag: string) => {
+    setEditing(null)
+    change((current) => ({ ...current, versions: Object.fromEntries(versionGroups.map((group) => [group.id, tag])) }))
+  }
+  const quickNote = !devShared && latest === ''
+    ? 'Not every group has a dev or vX.Y.Z version.'
+    : !devShared
+      ? 'Not every group has a dev version.'
+      : latest === ''
+        ? 'No vX.Y.Z version is shared by every group.'
+        : 'Sets every group to that version. A service given its own version keeps it.'
+  const quickSet = versionGroups.length > 0 && (
+    <div className="run-quick" role="group" aria-label="Set every version">
+      <span className="run-quick-title">Set all versions</span>
+      <Button size="sm" disabled={!allowed || !devShared} onClick={() => setAll('dev')}>
+        Set to dev
+      </Button>
+      <Button size="sm" disabled={!allowed || latest === ''} onClick={() => setAll(latest)}>
+        {latest === '' ? 'Set to latest v tag' : `Set to ${latest}`}
+      </Button>
+      <p className="job-sub">{quickNote}</p>
+    </div>
+  )
+
+  return (
+    <>
+      {environmentCard(quickSet || undefined)}
+      {groups.map((group) => {
+          const versions = data.groups[group.id]
+          const members = group.services ?? []
+          const available = availableServices(group, versions)
+          const selected = available.filter((service) => !choices.unticked[serviceKey(group, service)])
+          const version = groupVersion(group, versions, choices)
+          const common = versions?.common ?? []
+          // Services the environment has come first, in the job's order; the ones it lacks follow, greyed, with the reason.
+          const ordered = [...available, ...members.filter((service) => !available.includes(service))]
+          const toggle = (key: string) =>
+            change((current) => {
+              const unticked = { ...current.unticked }
+              if (unticked[key]) delete unticked[key]
+              else unticked[key] = true
+              return { ...current, unticked }
+            })
+          const setOverride = (key: string, tag: string) =>
+            change((current) => {
+              const overrides = { ...current.overrides }
+              if (tag === '') delete overrides[key]
+              else overrides[key] = tag
+              return { ...current, overrides }
+            })
+          return (
+            <Card key={group.id} className="run-card run-group">
+              <div className="run-group-head">
+                <Checkbox
+                  label={
+                    <span className="run-group-label">
+                      <span className="run-group-name">{group.label}</span>
+                      <span className="job-sub">{`${selected.length} of ${members.length} selected`}</span>
+                    </span>
+                  }
+                  checked={available.length > 0 && selected.length === available.length}
+                  disabled={!allowed || available.length === 0}
+                  onChange={() =>
+                    change((current) => {
+                      const unticked = { ...current.unticked }
+                      for (const service of available) {
+                        if (selected.length === available.length) unticked[serviceKey(group, service)] = true
+                        else delete unticked[serviceKey(group, service)]
+                      }
+                      return { ...current, unticked }
+                    })
+                  }
+                />
+              </div>
+              {group.needs_version && (
+                <div className="run-group-version">
+                  <span className="run-group-version-label" aria-hidden="true">Version</span>
+                  <Select
+                    className="mono"
+                    aria-label={`${group.label} version`}
+                    value={version}
+                    disabled={!allowed || common.length === 0}
+                    onChange={(event) => change((current) => ({ ...current, versions: { ...current.versions, [group.id]: event.target.value } }))}
+                  >
+                    {common.length === 0 && <option value="">No common version</option>}
+                    {common.map((tag, index) => (
+                      <option key={tag} value={tag}>{index === 0 ? `${tag} (newest)` : tag}</option>
+                    ))}
+                  </Select>
+                </div>
+              )}
+              <div className="run-services-wrap">
+                <table className="run-services" aria-label={`${group.label} services`}>
+                  <thead>
+                    <tr>
+                      <th scope="col" className="run-col-check"><span className="ui-visually-hidden">Deploy</span></th>
+                      <th scope="col">Service</th>
+                      <th scope="col">{group.needs_version ? 'Version' : ''}</th>
+                      <th scope="col"><span className="ui-visually-hidden">Change</span></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {ordered.map((service) => {
+                      const key = serviceKey(group, service)
+                      const isAvailable = available.includes(service)
+                      const reasonId = `run-reason-${group.id}-${service}`
+                      const tags = (versions?.services[service] ?? []).map((item) => item.tag)
+                      const override = overrideOf(group, service, versions, choices) || undefined
+                      const ticked = isAvailable && !choices.unticked[key]
+                      const isEditing = editing === key
+                      return (
+                        <tr key={service} className={!isAvailable ? 'run-row-absent' : ticked ? undefined : 'run-row-off'}>
+                          <td className="run-col-check">
+                            {members.length > 1 && (
+                              <input
+                                type="checkbox"
+                                aria-label={service}
+                                checked={ticked}
+                                disabled={!allowed || !isAvailable}
+                                aria-describedby={isAvailable ? undefined : reasonId}
+                                onChange={() => toggle(key)}
+                              />
+                            )}
+                          </td>
+                          <td className="run-col-name mono">{service}</td>
+                          {!isAvailable ? (
+                            <td colSpan={2} id={reasonId} className="job-sub">{`Not available: ${unavailableReason(service, versions)}`}</td>
+                          ) : (
+                            <>
+                              <td className="run-col-version">
+                                {!group.needs_version ? null : isEditing ? (
+                                  <Select
+                                    size="sm"
+                                    className="mono"
+                                    aria-label={`Version for ${service}`}
+                                    value={override ?? ''}
+                                    disabled={!allowed}
+                                    onChange={(event) => {
+                                      setOverride(key, event.target.value)
+                                      setEditing(null)
+                                    }}
+                                  >
+                                    <option value="">Same as the group</option>
+                                    {tags.map((tag) => (
+                                      <option key={tag} value={tag}>{tag}</option>
+                                    ))}
+                                  </Select>
+                                ) : override ? (
+                                  <span className="run-pill run-pill-override mono" title={override}>{override}</span>
+                                ) : (
+                                  <span className="run-pill">group version</span>
+                                )}
+                              </td>
+                              <td className="run-col-action">
+                                {group.needs_version && allowed && (
+                                  isEditing ? (
+                                    <Button size="sm" className="run-row-btn" aria-label={`Done changing ${service}`} onClick={() => setEditing(null)}>Done</Button>
+                                  ) : override ? (
+                                    <Button size="sm" className="run-row-btn" aria-label={`Reset version of ${service}`} onClick={() => setOverride(key, '')}>Reset</Button>
+                                  ) : (
+                                    <Button size="sm" className="run-row-btn" aria-label={`Change version of ${service}`} onClick={() => setEditing(key)}>Change</Button>
+                                  )
+                                )}
+                              </td>
+                            </>
+                          )}
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </Card>
+          )
+        })}
+        {groups.some((group) => group.needs_version) && (
+          <p className="job-sub">A group's version list shows the tags every service of the group has.</p>
+        )}
+    </>
+  )
+}
