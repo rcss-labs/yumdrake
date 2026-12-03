@@ -563,3 +563,27 @@ func TestIncludeCycleThroughIncludesNeedsNamesTheInclude(t *testing.T) {
 	inv, _ := BuildInventory(testAccountsFile, envs, services)
 	requireProblem(t, ValidateJob(job, inv), 0, `include "one.yaml": steps form a dependency cycle`)
 }
+
+func TestIncludeParamInRunCodeCodeIsPlainTextNextToShellBraces(t *testing.T) {
+	const code = "echo ${HOME} MSG\nawk '{print $1}' file\n"
+	step := func(text string) string {
+		return "  - name: build\n    use: run-code\n    group: backends\n    image: node:22\n    code: |\n" +
+			"      " + strings.ReplaceAll(strings.TrimSuffix(text, "\n"), "\n", "\n      ") + "\n"
+	}
+	byHand, problems, _ := includeRun(t, step(strings.Replace(code, "MSG", "hello", 1)), nil)
+	if len(problems) > 0 {
+		t.Fatalf("the same step written by hand is refused: %v", problems)
+	}
+
+	file := includeStepsHeader + "params: [msg]\nsteps:\n" + step(strings.Replace(code, "MSG", "{param.msg}", 1))
+	included, problems, _ := includeRun(t, "  - include: s.yaml\n    as: s\n    with: { msg: hello }\n", map[string]string{"jobs/s.yaml": file})
+	if len(problems) > 0 {
+		t.Fatalf("the steps file is refused: %v", problems)
+	}
+	if got, want := included.Steps[0].Code, byHand.Steps[0].Code; got != want {
+		t.Fatalf("code = %q, want the text of the step written by hand, %q", got, want)
+	}
+	if _, problems := ParseSteps("s.yaml", []byte(file)); len(problems) > 0 {
+		t.Fatalf("ParseSteps: %v", problems)
+	}
+}

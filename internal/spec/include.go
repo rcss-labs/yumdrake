@@ -70,17 +70,25 @@ func ParseSteps(file string, data []byte) (steps StepsFile, problems Problems) {
 	}
 	declared := func(name string) (string, bool) { return "-", slices.Contains(steps.Params, name) }
 	for _, node := range steps.nodes {
-		walkScalars(node, func(scalar *yaml.Node) {
+		// Which scalars are text with placeholders is for the step parser to say:
+		// it notes each field it reads as one. Reading a clone with the params
+		// still in it is fine for that; its problems are dropped.
+		clone := cloneNode(node)
+		reader := &parser{file: file, templates: map[*yaml.Node]bool{}}
+		reader.step(clone)
+		walkScalars(clone, func(scalar *yaml.Node) {
 			replaced, unknown := replaceParams(scalar.Value, declared)
 			if len(unknown) > 0 {
 				p.add(scalar.Line, "{param.%s} is used, but the params of the file do not list %q", cutRunes(unknown[0], maxExcerptRunes), cutRunes(unknown[0], maxExcerptRunes))
 				return
 			}
-			// With a hyphen, which no placeholder name has, in place of each param the text must still be
-			// well-formed. Text that is a template only once a value is put in
-			// (for example {env{param.x}} with the value }}) is a problem of
-			// the file, not something a value may decide.
-			if replaced != scalar.Value {
+			// In a field that is a template, with a hyphen (which no placeholder
+			// name has) in place of each param the text must still be well-formed.
+			// Text that is a template only once a value is put in, such as
+			// {env{param.x}} with the value }}, is a problem of the file, not
+			// something a value may decide. Other fields, such as the code of
+			// run-code, are plain text: the param is just replaced.
+			if reader.templates[scalar] && replaced != scalar.Value {
 				if _, err := ParseTemplate(replaced); err != nil {
 					p.add(scalar.Line, "the text %q is not valid once a param is filled in: %v", cutRunes(scalar.Value, maxExcerptRunes), err)
 				}

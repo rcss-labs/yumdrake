@@ -212,6 +212,10 @@ func ParseJobWith(file string, data []byte, resolve IncludeResolver) (job Job, p
 type parser struct {
 	file     string
 	problems Problems
+	// templates, when set, collects the nodes the parser reads as text with
+	// placeholders (see template and plainTemplate), so a caller can ask which
+	// fields of a step are templates without keeping a list of its own.
+	templates map[*yaml.Node]bool
 }
 
 func (p *parser) add(line int, format string, args ...any) {

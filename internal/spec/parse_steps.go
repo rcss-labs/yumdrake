@@ -77,8 +77,15 @@ func (p *parser) step(n *yaml.Node) Step {
 	return step
 }
 
+func (p *parser) noteTemplate(n *yaml.Node) {
+	if p.templates != nil {
+		p.templates[n] = true
+	}
+}
+
 // template reads a field that takes placeholders and checks their syntax.
 func (p *parser) template(n *yaml.Node, context string) string {
+	p.noteTemplate(n)
 	value := p.text(n, context)
 	if value == "" {
 		return ""
@@ -378,6 +385,7 @@ func (p *parser) runCodeSecrets(n *yaml.Node, env map[string]string) map[string]
 
 // plainTemplate is template for a value that may be empty.
 func (p *parser) plainTemplate(n *yaml.Node, context string) string {
+	p.noteTemplate(n)
 	value := p.plainString(n, context)
 	if _, err := ParseTemplate(value); err != nil {
 		p.add(n.Line, "%s %q is invalid: %v", context, value, err)
