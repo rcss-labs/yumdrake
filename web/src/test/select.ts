@@ -4,7 +4,7 @@ import type userEvent from '@testing-library/user-event'
 type User = ReturnType<typeof userEvent.setup> | typeof userEvent
 
 // The searchable Select shows its options only while open. This opens it, picks the option whose text or value
-// equals `choice` (what userEvent.selectOptions used to accept on a native select), and leaves it closed.
+// equals `choice` (what a native select accepted when picking an option), and leaves it closed.
 export async function chooseOption(user: User, combobox: HTMLElement, choice: string) {
   await user.click(combobox)
   const listbox = await screen.findByRole('listbox')

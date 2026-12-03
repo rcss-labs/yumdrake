@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../../App'
 import { renderApp } from '../../test/render'
 import { adminMe, mockState, qaMe, requests, scheduleManagerMe } from '../../test/server'
-import { chooseOption, selectedValue } from '../../test/select'
+import { chooseOption, optionLabels, optionNamed, selectedValue } from '../../test/select'
 
 const saved = () => requests.filter((request) => request.path === '/api/v1/schedules' && request.method === 'POST')
 
@@ -15,7 +15,7 @@ async function openNew(me = adminMe) {
 }
 
 async function chooseJob(job = 'deploy-backend') {
-  await screen.findByRole('option', { name: 'Backend and microservices' })
+  await waitFor(async () => expect(await optionLabels(userEvent, screen.getByLabelText('Job'))).toContain('Backend and microservices'))
   await chooseOption(userEvent, screen.getByLabelText('Job'), job)
   await screen.findAllByText(/Backend services|Portal services|billing/)
 }
@@ -63,9 +63,9 @@ describe('the schedule form', () => {
   it('shows an environment where the job needs approval disabled, with the reason', async () => {
     await openNew()
     await chooseJob()
-    const option = await within(await screen.findByLabelText('Environment')).findByRole('option', { name: /^prod-01 / })
-    expect(option).toBeDisabled()
-    expect(option).toHaveTextContent('Needs approval, so it cannot be scheduled')
+    const option = await optionNamed(userEvent, await screen.findByLabelText('Environment'), /^prod-01 /)
+    expect(option.disabled).toBe(true)
+    expect(option.text).toContain('Needs approval, so it cannot be scheduled')
   })
 
   it('shows the reason of a 422 and keeps the form', async () => {

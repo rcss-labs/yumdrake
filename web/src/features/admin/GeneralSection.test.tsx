@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { App } from '../../App'
 import { renderApp } from '../../test/render'
+import { chooseOption, selectedValue } from '../../test/select'
 import { connectionsManagerMe, failNext, mockState, requests, viewerMe } from '../../test/server'
 
 async function openSection(me = connectionsManagerMe) {
@@ -17,7 +18,7 @@ describe('the General section', () => {
   it('shows the stored settings', async () => {
     mockState().general = { week_start: 'monday', default_timezone: 'Asia/Jerusalem' }
     await openSection()
-    await waitFor(() => expect(screen.getByLabelText('Default time zone')).toHaveValue('Asia/Jerusalem'))
+    await waitFor(() => expect(selectedValue(screen.getByLabelText('Default time zone'))).toBe('Asia/Jerusalem'))
     expect(screen.getByRole('button', { name: 'Monday' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByRole('button', { name: 'Sunday' })).toHaveAttribute('aria-pressed', 'false')
   })
@@ -25,7 +26,7 @@ describe('the General section', () => {
   it('saves a new first day and zone', async () => {
     await openSection()
     await userEvent.click(screen.getByRole('button', { name: 'Monday' }))
-    await userEvent.selectOptions(screen.getByLabelText('Default time zone'), 'Asia/Jerusalem')
+    await chooseOption(userEvent, screen.getByLabelText('Default time zone'), 'Asia/Jerusalem')
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     expect(await screen.findByText('Settings saved')).toBeInTheDocument()
     expect(puts()[0]!.body).toEqual({ week_start: 'monday', default_timezone: 'Asia/Jerusalem' })
