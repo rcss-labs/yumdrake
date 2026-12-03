@@ -1194,6 +1194,8 @@ export interface PlanStep {
   bus?: string;
   rules?: PlanRule[];
   managed_rules?: string[];
+  /** Matching rules in a state other than ENABLED and DISABLED, which are never touched. */
+  unsupported_rules?: { name: string; state: string }[];
 }
 
 /** One EventBridge rule an events-rule step found (manifest.PinnedRule). */

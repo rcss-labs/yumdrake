@@ -140,6 +140,16 @@ type StepPlan struct {
 	Bus          string       `json:"bus,omitempty"`
 	Rules        []PinnedRule `json:"rules,omitempty"`
 	ManagedRules []string     `json:"managed_rules,omitempty"`
+	// UnsupportedRules are matching rules in a state other than ENABLED and
+	// DISABLED (for example ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS):
+	// enabling would not put that state back, so they are never touched.
+	UnsupportedRules []UnsupportedRule `json:"unsupported_rules,omitempty"`
+}
+
+// UnsupportedRule is a rule an events-rule step leaves alone for its state.
+type UnsupportedRule struct {
+	Name  string `json:"name"`
+	State string `json:"state"`
 }
 
 // PinnedRule is one EventBridge rule an events-rule step found. Only Name is
@@ -248,12 +258,12 @@ func identitySteps(steps []StepPlan) []StepPlan {
 			step.Groups = names
 			changed = true
 		}
-		if len(step.Rules) > 0 || len(step.ManagedRules) > 0 {
+		if len(step.Rules) > 0 || len(step.ManagedRules) > 0 || len(step.UnsupportedRules) > 0 {
 			names := make([]PinnedRule, len(step.Rules))
 			for j, rule := range step.Rules {
 				names[j] = PinnedRule{Name: rule.Name}
 			}
-			step.Rules, step.ManagedRules = names, nil
+			step.Rules, step.ManagedRules, step.UnsupportedRules = names, nil, nil
 			changed = true
 		}
 		if changed {

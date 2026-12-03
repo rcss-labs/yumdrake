@@ -74,6 +74,21 @@ func TestServiceRefusesBadEventsBlock(t *testing.T) {
 	}
 }
 
+func TestEventsBlockAcceptsAPartnerBusName(t *testing.T) {
+	const bus = "aws.partner/example.com/1234/my-bus"
+	service, problems := ParseService("services/cron.yaml", serviceWithBlock("    events:\n      region: eu-central-1\n      tags: { A: b }\n      bus: "+bus+"\n"))
+	if len(problems) > 0 {
+		t.Fatalf("problems: %v", problems)
+	}
+	selector := service.Environments["dev-02"].Events
+	if selector.BusName() != bus {
+		t.Errorf("bus = %q", selector.BusName())
+	}
+	if got := selector.LockResource("events", "1"); got != "events:1:eu-central-1:"+bus+":A=b" {
+		t.Errorf("lock = %q", got)
+	}
+}
+
 func TestEventsLockResourceNamesTheBus(t *testing.T) {
 	onDefault := TagSelector{Region: "eu-west-1", Tags: map[string]string{"a": "1"}}
 	explicitDefault := TagSelector{Region: "eu-west-1", Tags: map[string]string{"a": "1"}, Bus: "default"}

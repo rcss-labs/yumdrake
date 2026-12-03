@@ -116,6 +116,8 @@ type leg struct {
 	// attempt has not yet reconciled against AWS.
 	pending map[string]bool
 	changed int
+	// refusedCall is set when the last change was definitely refused (HTTP 4xx).
+	refusedCall bool
 }
 
 // Execute runs the step for one service.
@@ -181,6 +183,9 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 		return l.end("failed", short, "nothing was changed")
 	}
 
+	for _, rule := range live.Unsupported {
+		env.Log("info", fmt.Sprintf("%s is in state %s: left alone, %s.", rule.Name, rule.State, resolve.UnsupportedStateReason))
+	}
 	for _, rule := range live.Rules {
 		var out *queue.Outcome
 		if l.plan.Do == "disable" {
@@ -233,7 +238,9 @@ func (l *leg) disable(rule manifest.PinnedRule) *queue.Outcome {
 		}
 		return nil
 	}
+	tagged := false
 	if !rule.Resume {
+		tagged = true
 		tag := func(ctx context.Context) error {
 			_, err := l.cl.Events.TagResource(ctx, &eventbridge.TagResourceInput{
 				ResourceARN: aws.String(rule.ARN),
@@ -251,7 +258,40 @@ func (l *leg) disable(rule manifest.PinnedRule) *queue.Outcome {
 		return err
 	}
 	needed := func() (bool, error) { state, _, err := l.read(rule); return state != stateDisabled, err }
-	return l.ensure(opDisable, rule, "disabling of rule "+rule.Name, "events:DisableRule", needed, off)
+	l.refusedCall = false
+	out := l.ensure(opDisable, rule, "disabling of rule "+rule.Name, "events:DisableRule", needed, off)
+	if out != nil && l.refusedCall && tagged {
+		out = l.takeTagBack(rule, out)
+	}
+	return out
+}
+
+// takeTagBack removes the tag this leg wrote on a rule whose switch-off was
+// definitely refused, so a rule that is still on does not carry a record that
+// would make a later enable switch it on after somebody disabled it on
+// purpose. It is best effort: when it fails too, the log and the failure
+// detail name the rule and the tag to remove by hand.
+func (l *leg) takeTagBack(rule manifest.PinnedRule, out *queue.Outcome) *queue.Outcome {
+	untag := func(ctx context.Context) error {
+		_, err := l.cl.Events.UntagResource(ctx, &eventbridge.UntagResourceInput{
+			ResourceARN: aws.String(rule.ARN), TagKeys: []string{resumestate.ResumeTagKey},
+		})
+		return err
+	}
+	intent := map[string]string{"bus": l.plan.Bus, "rule": rule.Name}
+	a := l.once(opUntag, fmt.Sprintf("%s:%d:%s:after-refusal", opUntag, l.task.Leg.ID, rule.Name), intent, untag)
+	if a.err == nil {
+		l.env.Log("info", fmt.Sprintf("The tag %s was taken back from rule %s, which was not switched off.", resumestate.ResumeTagKey, rule.Name))
+		return out
+	}
+	hand := fmt.Sprintf("the tag %s could not be removed from rule %s: remove it by hand", resumestate.ResumeTagKey, rule.Name)
+	l.env.Log("error", hand+".")
+	detail := hand
+	if out.FailureDetail != "" {
+		detail = out.FailureDetail + "; " + hand
+	}
+	out.FailureDetail = detail
+	return out
 }
 
 // enable switches on a rule that carries the record, then removes the record.
@@ -425,7 +465,9 @@ func (l *leg) ensure(name string, rule manifest.PinnedRule, label, api string, n
 	}
 	delete(l.pending, key)
 	if a.fnRan {
-		l.changed++
+		if name == opDisable || name == opEnable {
+			l.changed++
+		}
 		l.env.Log("info", "Done: "+label+".")
 	} else {
 		l.env.Log("info", "An earlier attempt did the "+label+".")
@@ -442,6 +484,7 @@ func (l *leg) refused(a attempt, label, api string) *queue.Outcome {
 		l.env.Log("error", fmt.Sprintf("An earlier attempt's %s was refused and is not repeated.", label))
 		return l.stopped("failed", fmt.Sprintf("an earlier attempt's %s was refused", label), "")
 	case a.refuse:
+		l.refusedCall = true
 		code := codeOf(a.fnErr)
 		l.env.Log("error", fmt.Sprintf("%s was refused (%s).", api, code))
 		return l.stopped("failed", code+" on "+api, resolve.ErrorDetail(api, a.fnErr))

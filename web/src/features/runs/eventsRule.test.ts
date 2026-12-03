@@ -13,7 +13,7 @@ describe("events-rule in the plan", () => {
   const step = (over: Partial<PlanStep>): PlanStep => ({ name: "s", use: "events-rule", bus: "default", rules, ...over });
 
   it("words a disable with what happens to each rule, the managed rules and that Restore does not cover it", () => {
-    const words = describeStep(step({ do: "disable", managed_rules: ["aws-managed"] }));
+    const words = describeStep(step({ do: "disable", managed_rules: ["aws-managed"], unsupported_rules: [{ name: "trail", state: "ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS" }] }));
     expect(words.headline).toBe("Disable 4 EventBridge rules on bus default");
     expect(words.details).toEqual([
       "nightly-report, enabled, cron(0 2 * * ? *): will be disabled and tagged yumdrake:resume",
@@ -21,6 +21,7 @@ describe("events-rule in the plan", () => {
       "paused-by-hand, disabled, rate(1 day): left as it is",
       "paused-by-us, disabled, rate(1 day): left as it is (Yumdrake disabled it earlier)",
       "Left alone because an AWS service manages them: aws-managed",
+      "trail is in state ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS: left alone, its state cannot be put back by enabling it",
       "Not covered by Restore; a job with do: enable switches the rules back on.",
     ]);
   });

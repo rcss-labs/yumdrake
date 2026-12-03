@@ -316,3 +316,35 @@ func TestEventsRuleIdentityIgnoresStateButNotTheNames(t *testing.T) {
 		t.Error("another set of rule names must change the identity")
 	}
 }
+
+const cloudTrailState = "ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS"
+
+func TestEventsRulePlanLeavesRulesInOtherStatesAlone(t *testing.T) {
+	h, task := newEventsHarness(t, "", []spec.Step{eventsStep("disable")})
+	h.events.add("plain", "ENABLED", nightlyTags())
+	h.events.add("trail", cloudTrailState, nightlyTags("yumdrake:resume", "7"))
+	h.events.add("future", "SOMETHING_NEW", nightlyTags())
+	_, m := h.run(t, task)
+	plan := serviceOf(t, m, "cron").Steps[0]
+	if len(plan.Rules) != 1 || plan.Rules[0].Name != "plain" {
+		t.Fatalf("rules = %+v", plan.Rules)
+	}
+	if fmt.Sprint(plan.UnsupportedRules) != "[{future SOMETHING_NEW} {trail "+cloudTrailState+"}]" {
+		t.Errorf("unsupported = %v", plan.UnsupportedRules)
+	}
+	c, _ := check(m, "cron", "rules found box")
+	if !strings.Contains(c.Detail, "its state cannot be put back by enabling it: future, trail") {
+		t.Errorf("check = %+v", c)
+	}
+}
+
+func TestEventsRulePlanOnAPartnerBus(t *testing.T) {
+	const bus = "aws.partner/example.com/1234/my-bus"
+	h, task := newEventsHarness(t, bus, []spec.Step{eventsStep("disable")})
+	h.events.rules = append(h.events.rules, fakeRule{bus: bus, name: "on-partner", state: "ENABLED", tags: nightlyTags()})
+	_, m := h.run(t, task)
+	plan := serviceOf(t, m, "cron").Steps[0]
+	if plan.Bus != bus || len(plan.Rules) != 1 || plan.Rules[0].ARN != "arn:aws:events:eu-central-1:111111111111:rule/"+bus+"/on-partner" {
+		t.Errorf("plan = %+v", plan)
+	}
+}

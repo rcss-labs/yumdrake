@@ -48,6 +48,9 @@ type fakeEvents struct {
 	// and then returns the error, as a dropped reply does.
 	failNext     map[string][]error
 	applyThenErr map[string]error
+	// afterList runs once after a listing has been answered, to change the
+	// world between the listing and what follows.
+	afterList func()
 }
 
 func newFakeEvents() *fakeEvents {
@@ -131,6 +134,9 @@ func (f *fakeEvents) ListRules(_ context.Context, in *eventbridge.ListRulesInput
 		return nil, err
 	}
 	out := &eventbridge.ListRulesOutput{}
+	if f.afterList != nil {
+		defer func() { f.afterList(); f.afterList = nil }()
+	}
 	for _, rule := range f.rules {
 		if busOf(&rule.bus) != bus {
 			continue

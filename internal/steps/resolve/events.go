@@ -23,6 +23,10 @@ const (
 	checkRuleLimit  = "rule limit"
 )
 
+// UnsupportedStateReason says why a rule in a state other than ENABLED and
+// DISABLED is left alone.
+const UnsupportedStateReason = "its state cannot be put back by enabling it"
+
 // MaxRulesPerLeg is the most rules one leg of an events-rule step acts on.
 const MaxRulesPerLeg = 50
 
@@ -31,6 +35,9 @@ const MaxRulesPerLeg = 50
 type FoundRules struct {
 	Rules   []manifest.PinnedRule // sorted by name
 	Managed []string              // sorted
+	// Unsupported are matching rules in a state other than ENABLED and
+	// DISABLED, sorted by name: enabling cannot put that state back.
+	Unsupported []manifest.UnsupportedRule
 }
 
 // FindRules lists the rules of the selector's event bus that carry every tag
@@ -68,6 +75,10 @@ func FindRules(ctx context.Context, api EventsAPI, selector spec.TagSelector) (F
 				found.Managed = append(found.Managed, name)
 				continue
 			}
+			if state := string(rule.State); state != string(ebtypes.RuleStateEnabled) && state != string(ebtypes.RuleStateDisabled) {
+				found.Unsupported = append(found.Unsupported, manifest.UnsupportedRule{Name: name, State: state})
+				continue
+			}
 			_, resume := tags[resumestate.ResumeTagKey]
 			found.Rules = append(found.Rules, manifest.PinnedRule{
 				Name: name, ARN: aws.ToString(rule.Arn), State: string(rule.State),
@@ -84,6 +95,7 @@ func FindRules(ctx context.Context, api EventsAPI, selector spec.TagSelector) (F
 	}
 	sort.Slice(found.Rules, func(i, j int) bool { return found.Rules[i].Name < found.Rules[j].Name })
 	sort.Strings(found.Managed)
+	sort.Slice(found.Unsupported, func(i, j int) bool { return found.Unsupported[i].Name < found.Unsupported[j].Name })
 	return found, nil
 }
 
@@ -154,11 +166,18 @@ func (s *serviceRun) planRules(ctx context.Context, step spec.Step, plan *manife
 	if len(rules.Managed) > 0 {
 		detail += "; left alone because an AWS service manages them: " + strings.Join(rules.Managed, ", ")
 	}
+	if len(rules.Unsupported) > 0 {
+		names := make([]string, len(rules.Unsupported))
+		for i, rule := range rules.Unsupported {
+			names[i] = rule.Name
+		}
+		detail += "; left alone because " + UnsupportedStateReason + ": " + strings.Join(names, ", ")
+	}
 	s.add(&s.core, found, "passed", detail)
 	if len(rules.Rules) > MaxRulesPerLeg {
 		fail(limit, fmt.Sprintf("%d rules match, at most %d are allowed", len(rules.Rules), MaxRulesPerLeg))
 		return
 	}
 	s.add(&s.core, limit, "passed", fmt.Sprintf("%d of at most %d", len(rules.Rules), MaxRulesPerLeg))
-	plan.Rules, plan.ManagedRules = rules.Rules, rules.Managed
+	plan.Rules, plan.ManagedRules, plan.UnsupportedRules = rules.Rules, rules.Managed, rules.Unsupported
 }

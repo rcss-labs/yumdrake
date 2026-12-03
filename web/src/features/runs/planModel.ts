@@ -232,6 +232,9 @@ function eventsWords(step: PlanStep): Pick<StepDescription, "headline" | "detail
     details: [
       ...lines,
       ...(managed.length > 0 ? [`Left alone because an AWS service manages them: ${managed.join(", ")}`] : []),
+      ...(step.unsupported_rules ?? []).map(
+        (rule) => `${rule.name} is in state ${rule.state}: left alone, its state cannot be put back by enabling it`,
+      ),
       "Not covered by Restore; a job with do: enable switches the rules back on.",
     ],
   };

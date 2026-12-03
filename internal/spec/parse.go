@@ -29,7 +29,7 @@ var (
 	awsAccountPattern   = regexp.MustCompile(`^\d{12}$`)
 	ecsServicePattern   = regexp.MustCompile(`^arn:aws:ecs:[a-z0-9-]+:\d{12}:service/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+$`)
 	ecrRepositoryRegexp = regexp.MustCompile(`^\d{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com/[a-z0-9._/-]+$`)
-	eventBusNamePattern = regexp.MustCompile(`^[.A-Za-z0-9_-]{1,256}$`)
+	eventBusNamePattern = regexp.MustCompile(`^[/.A-Za-z0-9_-]{1,256}$`)
 	awsRegionPattern    = regexp.MustCompile(`^[a-z]{2}(-[a-z]+)+-\d$`)
 	yamlLinePattern     = regexp.MustCompile(`line (\d+)`)
 )
@@ -829,7 +829,7 @@ func (p *parser) tagSelector(n *yaml.Node, context string) *TagSelector {
 		return selector
 	}
 	if busNode := fields["bus"]; busNode != nil {
-		selector.Bus = p.matching(busNode, context+".bus", eventBusNamePattern, "an event bus name of letters, digits, . - and _, at most 256 characters")
+		selector.Bus = p.matching(busNode, context+".bus", eventBusNamePattern, "an event bus name of letters, digits, / . - and _, at most 256 characters")
 	}
 	selector.Region = p.matching(p.require(fields, n, "region"), context+".region", awsRegionPattern, "a region such as eu-central-1")
 	if tagsNode := p.require(fields, n, "tags"); tagsNode != nil {

@@ -39,6 +39,8 @@ type fixture struct {
 	planned    []string
 	unreadable bool
 	awsAsked   int
+	// unsupported are what the plan listed as left alone for their state.
+	unsupported []manifest.UnsupportedRule
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -51,12 +53,12 @@ func (f *fixture) run(do string) queue.Outcome {
 	planned := f.planned
 	if planned == nil {
 		for _, rule := range f.aws.rules {
-			if busOf(&rule.bus) == busOf(&f.bus) && rule.managedBy == "" && rule.tags["Role"] == "nightly-jobs" {
+			if busOf(&rule.bus) == busOf(&f.bus) && rule.managedBy == "" && (rule.state == "ENABLED" || rule.state == "DISABLED") && rule.tags["Role"] == "nightly-jobs" {
 				planned = append(planned, rule.name)
 			}
 		}
 	}
-	plan := manifest.StepPlan{Name: "the-step", Use: "events-rule", Do: do, Region: region, Tags: map[string]string{"Role": "nightly-jobs"}, Bus: busOf(&f.bus), Unreadable: f.unreadable}
+	plan := manifest.StepPlan{Name: "the-step", Use: "events-rule", Do: do, Region: region, Tags: map[string]string{"Role": "nightly-jobs"}, Bus: busOf(&f.bus), Unreadable: f.unreadable, UnsupportedRules: f.unsupported}
 	for _, name := range planned {
 		plan.Rules = append(plan.Rules, manifest.PinnedRule{Name: name, State: "ENABLED"})
 	}
@@ -397,5 +399,138 @@ func TestACancelBeforeAnythingIsChangedEndsCancelled(t *testing.T) {
 	f.want(f.run("disable"), "cancelled")
 	if f.aws.changeCalls() != 0 {
 		t.Errorf("changes were made: %v", f.aws.calls)
+	}
+}
+
+// F1: a state that enabling cannot put back is never touched.
+func TestARuleInAStateEnableCannotPutBackIsNeverCalled(t *testing.T) {
+	const trail = "ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS"
+	for _, do := range []string{"disable", "enable"} {
+		t.Run(do, func(t *testing.T) {
+			f := newFixture(t)
+			f.aws.add("", "plain", "ENABLED", nightly(resumeTag, "7"))
+			f.aws.add("", "trail", trail, nightly(resumeTag, "7")).tags["Env"] = "x"
+			f.aws.add("", "future", "SOMETHING_NEW", nightly())
+			f.unsupported = []manifest.UnsupportedRule{{Name: "future", State: "SOMETHING_NEW"}, {Name: "trail", State: trail}}
+			f.want(f.run(do), "succeeded")
+			for _, call := range f.aws.calls {
+				if (strings.Contains(call, " trail") || strings.Contains(call, " future")) && !strings.HasPrefix(call, "events:ListTagsForResource") {
+					t.Errorf("a rule in another state was called: %q", call)
+				}
+			}
+			if f.rule("trail").state != trail || f.rule("future").state != "SOMETHING_NEW" {
+				t.Error("a rule in another state changed")
+			}
+			if !strings.Contains(f.log(), "trail is in state "+trail+": left alone, its state cannot be put back by enabling it") {
+				t.Errorf("the log does not say why:\n%s", f.log())
+			}
+		})
+	}
+}
+
+// F2.
+func TestTheResultAndTheLogCountOnlyTheRulesSwitched(t *testing.T) {
+	f := newFixture(t)
+	f.aws.add("", "a", "ENABLED", nightly())
+	f.aws.add("", "b", "ENABLED", nightly())
+	out := f.run("disable")
+	f.want(out, "succeeded")
+	var res Result
+	if err := json.Unmarshal(out.Result, &res); err != nil || res.Rules != 2 || res.Changed != 2 {
+		t.Errorf("result = %s (%v)", out.Result, err)
+	}
+	if !strings.Contains(f.log(), "2 of 2 rules switched off.") {
+		t.Errorf("log:\n%s", f.log())
+	}
+	g := newFixture(t)
+	g.aws.add("", "a", "DISABLED", nightly(resumeTag, "7"))
+	g.aws.add("", "b", "ENABLED", nightly(resumeTag, "7"))
+	out = g.run("enable")
+	_ = json.Unmarshal(out.Result, &res)
+	if res.Changed != 1 {
+		t.Errorf("enable result = %s", out.Result)
+	}
+}
+
+// F3.
+func TestARefusedSwitchOffTakesTheJustWrittenTagBack(t *testing.T) {
+	f := newFixture(t)
+	f.aws.add("", "nightly-a", "ENABLED", nightly())
+	f.aws.failNext["events:DisableRule nightly-a"] = []error{refusal(403, "AccessDeniedException")}
+	f.want(f.run("disable"), "failed")
+	if f.hasResume("nightly-a") || f.rule("nightly-a").state != "ENABLED" || f.aws.count("events:UntagResource") != 1 {
+		t.Errorf("rule = %+v, calls %v", f.rule("nightly-a"), f.aws.calls)
+	}
+}
+
+func TestARefusedSwitchOffThatCannotTakeTheTagBackSaysWhichTagToRemove(t *testing.T) {
+	f := newFixture(t)
+	f.aws.add("", "nightly-a", "ENABLED", nightly())
+	f.aws.failNext["events:DisableRule nightly-a"] = []error{refusal(403, "AccessDeniedException")}
+	f.aws.failNext["events:UntagResource nightly-a"] = []error{refusal(403, "AccessDeniedException")}
+	out := f.run("disable")
+	f.want(out, "failed")
+	want := "the tag " + resumeTag + " could not be removed from rule nightly-a: remove it by hand"
+	if !f.hasResume("nightly-a") || !strings.Contains(out.FailureDetail, want) || !strings.Contains(f.log(), want) {
+		t.Errorf("detail %q\n%s", out.FailureDetail, f.log())
+	}
+}
+
+func TestAnUnknownSwitchOffKeepsTheTag(t *testing.T) {
+	f := newFixture(t)
+	f.aws.add("", "nightly-a", "ENABLED", nightly())
+	f.aws.failNext["events:DisableRule nightly-a"] = []error{errDropped}
+	f.want(f.run("disable"), "unknown")
+	if !f.hasResume("nightly-a") || f.aws.count("events:UntagResource") != 0 {
+		t.Errorf("the record was removed: %v", f.aws.calls)
+	}
+}
+
+// F4.
+func TestTheStateReadNamesTheBusOfAPartnerOrCustomBus(t *testing.T) {
+	for _, bus := range []string{"custom-bus", "aws.partner/example.com/1234/my-bus"} {
+		t.Run(bus, func(t *testing.T) {
+			f := newFixture(t)
+			f.bus = bus
+			f.aws.add(bus, "nightly-a", "ENABLED", nightly())
+			f.aws.failNext["events:DisableRule nightly-a"] = []error{errDropped}
+			f.want(f.run("disable"), "unknown")
+			f.want(f.again("disable"), "succeeded") // reads the rule through the ambiguous path
+			reads := 0
+			for _, call := range f.aws.calls {
+				if strings.HasPrefix(call, "events:DescribeRule") {
+					reads++
+					if !strings.Contains(call, "bus="+bus+" ") {
+						t.Errorf("the read did not name the bus: %q", call)
+					}
+				}
+			}
+			if reads == 0 {
+				t.Error("the ambiguous path did not read the rule")
+			}
+		})
+	}
+}
+
+func TestEnableOnATaggedRuleThatIsAlreadyOnOnlyRemovesTheTag(t *testing.T) {
+	f := newFixture(t)
+	f.aws.add("", "nightly-a", "ENABLED", nightly(resumeTag, "7"))
+	f.want(f.run("enable"), "succeeded")
+	if f.aws.count("events:EnableRule") != 0 || f.aws.count("events:UntagResource") != 1 || f.hasResume("nightly-a") {
+		t.Errorf("calls %v, tags %v", f.aws.calls, f.rule("nightly-a").tags)
+	}
+}
+
+// The re-check before repeating an ambiguous change matters when the rule
+// changes between the listing and the check: here somebody switches it off.
+func TestAnAmbiguousSwitchOffIsNotRepeatedWhenTheRuleWasSwitchedOffMeanwhile(t *testing.T) {
+	f := newFixture(t)
+	f.aws.add("", "nightly-a", "ENABLED", nightly())
+	f.aws.failNext["events:DisableRule nightly-a"] = []error{errDropped}
+	f.want(f.run("disable"), "unknown")
+	f.aws.afterList = func() { f.rule("nightly-a").state = "DISABLED" }
+	f.want(f.again("disable"), "succeeded")
+	if n := f.aws.count("events:DisableRule"); n != 1 {
+		t.Errorf("DisableRule was called %d times: %v", n, f.aws.calls)
 	}
 }

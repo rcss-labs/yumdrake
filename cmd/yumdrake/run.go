@@ -465,6 +465,9 @@ func describeRules(step stepmf.StepPlan) string {
 	if len(step.ManagedRules) > 0 {
 		text += "\n      left alone because an AWS service manages them: " + strings.Join(step.ManagedRules, ", ")
 	}
+	for _, rule := range step.UnsupportedRules {
+		text += fmt.Sprintf("\n      %s is in state %s: left alone, its state cannot be put back by enabling it", rule.Name, rule.State)
+	}
 	return text + "\n      Not covered by Restore; a job with do: enable switches the rules back on."
 }
 

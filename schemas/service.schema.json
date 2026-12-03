@@ -141,7 +141,7 @@
               "properties": {
                 "bus": {
                   "type": "string",
-                  "pattern": "^[.A-Za-z0-9_-]{1,256}$",
+                  "pattern": "^[/.A-Za-z0-9_-]{1,256}$",
                   "description": "Name of the event bus the rules are on. Default: the default event bus."
                 },
                 "region": {

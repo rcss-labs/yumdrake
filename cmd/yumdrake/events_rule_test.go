@@ -14,7 +14,8 @@ func TestDescribeEventsRuleStepsNameEachRuleAndWhatHappensToIt(t *testing.T) {
 		{Name: "paused-by-hand", State: "DISABLED", Schedule: "rate(1 day)"},
 		{Name: "paused-by-us", State: "DISABLED", Schedule: "rate(1 day)", Resume: true},
 	}
-	disable := describeStep(stepmf.StepPlan{Name: "stop-cron", Use: "events-rule", Do: "disable", Bus: "default", Rules: rules, ManagedRules: []string{"aws-managed"}})
+	disable := describeStep(stepmf.StepPlan{Name: "stop-cron", Use: "events-rule", Do: "disable", Bus: "default", Rules: rules, ManagedRules: []string{"aws-managed"},
+		UnsupportedRules: []stepmf.UnsupportedRule{{Name: "trail", State: "ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS"}}})
 	for _, fragment := range []string{
 		"Disable 4 EventBridge rules on bus default",
 		"nightly-report, enabled, cron(0 2 * * ? *): will be disabled and tagged yumdrake:resume",
@@ -22,6 +23,7 @@ func TestDescribeEventsRuleStepsNameEachRuleAndWhatHappensToIt(t *testing.T) {
 		"paused-by-hand, disabled, rate(1 day): left as it is",
 		"paused-by-us, disabled, rate(1 day): left as it is (Yumdrake disabled it earlier)",
 		"left alone because an AWS service manages them: aws-managed",
+		"trail is in state ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS: left alone, its state cannot be put back by enabling it",
 		"Not covered by Restore; a job with do: enable switches the rules back on.",
 	} {
 		if !strings.Contains(disable, fragment) {
