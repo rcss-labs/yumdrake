@@ -493,9 +493,9 @@ func (l *leg) deploy() queue.Outcome {
 
 	// Update the code, unless this leg's update was answered already or the
 	// function already holds the package.
-	if !l.hasOp(OpUpdateCode) {
-		// A hash recorded without an update of this leg's was only found in
-		// place: this run put nothing, so the comparison decides again.
+	if !l.updateDone() {
+		// A hash recorded without a done update of this leg's was only found
+		// in place: this run put nothing, so the comparison decides again.
 		l.put = ""
 	}
 	switch {
@@ -630,6 +630,22 @@ func (l *leg) recordedPut() string {
 	return ""
 }
 
+// forgetPut clears the saved hash and settled flag before an update may be
+// sent: once it is, they no longer describe what the function holds. Saved
+// before the call, so a later attempt never trusts them.
+func (l *leg) forgetPut() *queue.Outcome {
+	l.put = ""
+	if l.cp.CodeSHA256 == "" && !l.cp.Settled {
+		return nil
+	}
+	l.cp.CodeSHA256, l.cp.Settled = "", false
+	if err := l.env.Checkpoint(l.ctx, l.cp); err != nil {
+		l.env.Log("error", "The checkpoint could not be saved; the code was not updated.")
+		return l.stopped("failed", "could not save the checkpoint", resolve.ErrorDetail("saving the checkpoint", err))
+	}
+	return nil
+}
+
 // savePut records the code this leg put in the checkpoint. A failure costs
 // little: the done update's result holds it too.
 func (l *leg) savePut() {
@@ -736,6 +752,9 @@ func (l *leg) updateCode() *queue.Outcome {
 			result["code_sha256"] = aws.ToString(answer.CodeSha256)
 		}
 		return result, nil
+	}
+	if out := l.forgetPut(); out != nil {
+		return out
 	}
 	first := 1
 	if !l.canCompare() && l.updateDone() {

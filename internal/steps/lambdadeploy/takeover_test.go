@@ -302,3 +302,84 @@ func TestAnS3UpdateAnsweredWithoutAHashIsNotPublished(t *testing.T) {
 		t.Errorf("%q, publish %d", out.FailureShort, f.aws.called("lambda:PublishVersion"))
 	}
 }
+
+// foundInPlace are the sources a function can be found holding already, each
+// set up so that it does.
+var foundInPlace = map[string]func(t *testing.T, f *fixture){
+	"workspace zip": func(t *testing.T, f *fixture) { f.aws.codeSHA = zipHash(t, folderFiles) },
+	"image": func(_ *testing.T, f *fixture) {
+		f.useImage()
+		f.aws.codeSHA, f.aws.imageURI = "imagesha=", f.plan.Lambda.Image
+	},
+}
+
+// firstAttemptFindsThePackageInPlace runs an attempt that finds the package on
+// the function, saves its hash and that it settled, and stops at the publish;
+// then somebody else changes the code.
+func firstAttemptFindsThePackageInPlace(t *testing.T, f *fixture) {
+	t.Helper()
+	f.aws.before["lambda:PublishVersion"] = []error{errDropped}
+	f.want(f.run(), "unknown")
+	if len(f.aws.updates) != 0 {
+		t.Fatalf("the first attempt sent %d updates", len(f.aws.updates))
+	}
+	f.aws.putOtherCode("theirs=", otherImage)
+	f.env.Attempt++
+}
+
+// J2: found in place, code replaced, the second attempt's update unanswered
+// and not applied: the third attempt does not trust the hash saved by the
+// first, compares again and sends the package.
+func TestAHashSavedFromAPackageFoundInPlaceDoesNotOutliveAnUpdateSentAfterIt(t *testing.T) {
+	for name, setUp := range foundInPlace {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			setUp(t, f)
+			firstAttemptFindsThePackageInPlace(t, f)
+			f.aws.before["lambda:UpdateFunctionCode"] = []error{errDropped}
+			f.want(f.run(), "unknown")
+			f.env.Attempt++
+			out := f.run()
+			f.want(out, "succeeded")
+			if got := f.published(); len(f.aws.updates) != 1 || len(got) != 1 || got[0].sha == "theirs=" {
+				t.Errorf("updates %d, published %+v", len(f.aws.updates), got)
+			}
+		})
+	}
+}
+
+// J1: found in place (settled saved), code replaced, the second attempt sends
+// the package and its own update fails: the leg says its own update failed.
+func TestSettledSavedFromAPackageFoundInPlaceDoesNotHideTheLegsOwnFailedUpdate(t *testing.T) {
+	for name, setUp := range foundInPlace {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			setUp(t, f)
+			firstAttemptFindsThePackageInPlace(t, f)
+			f.aws.updateFails = true
+			out := f.run()
+			f.want(out, "unknown") // the first attempt's unanswered publish is still unresolved
+			if !strings.HasPrefix(out.FailureShort, `the update of function "orders-handler-prod" failed`) || len(f.aws.updates) != 1 {
+				t.Errorf("%q, updates %d", out.FailureShort, len(f.aws.updates))
+			}
+		})
+	}
+}
+
+// J1, S3: the update was answered and settled, its hash was lost to the
+// records, so the takeover sends it again; that update fails, and the leg says
+// its own update failed.
+func TestSettledSavedBeforeAnS3UpdateIsSentAgainDoesNotHideItsFailure(t *testing.T) {
+	f := newFixture(t)
+	f.useObject("zip bytes")
+	f.aws.before["lambda:PublishVersion"] = []error{errDropped}
+	f.want(f.run(), "unknown")
+	forgetRecordedHash(t, f.env)
+	f.aws.updateFails = true
+	f.env.Attempt = 2
+	out := f.run()
+	f.want(out, "unknown") // the first attempt's unanswered publish is still unresolved
+	if !strings.HasPrefix(out.FailureShort, `the update of function "orders-handler-prod" failed`) || len(f.aws.updates) != 2 {
+		t.Errorf("%q, updates %d", out.FailureShort, len(f.aws.updates))
+	}
+}
