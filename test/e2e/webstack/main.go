@@ -28,6 +28,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -164,6 +165,45 @@ func (c *cleaner) run() {
 	c.steps = nil
 }
 
+// whenStep is added to the backend job for the browser test: it runs only in prod, so a run in any other
+// environment leaves it out and the run page says so. It is added to a copy of the fixture because the fixture is
+// shared with tests that count the steps of the job.
+const whenStep = `  - name: warm-cache
+    use: ecs-restart
+    group: backends
+    when: '{label} == "prod"'
+    needs: [roll-backends]
+`
+
+// fixtureWithWhenStep copies the fixture to a temporary directory, removed with the stack, and appends whenStep to
+// the backend job. A fixture without that job is returned as it is.
+func fixtureWithWhenStep(cleanup *cleaner, fixture string) (string, error) {
+	job := filepath.Join(fixture, jobPath)
+	if _, err := os.Stat(job); err != nil {
+		return fixture, nil //nolint:nilerr // a fixture without the backend job needs no extra step
+	}
+	dir, err := os.MkdirTemp("", "webstack-fixture-")
+	if err != nil {
+		return "", fmt.Errorf("copy the fixture: %w", err)
+	}
+	cleanup.add(func() { _ = os.RemoveAll(dir) })
+	if err := os.CopyFS(dir, os.DirFS(fixture)); err != nil {
+		return "", fmt.Errorf("copy the fixture: %w", err)
+	}
+	copied := filepath.Join(dir, jobPath)
+	text, err := os.ReadFile(copied) //nolint:gosec // inside the directory made above
+	if err != nil {
+		return "", fmt.Errorf("read the copied job: %w", err)
+	}
+	if !bytes.HasSuffix(text, []byte("\n")) {
+		text = append(text, '\n')
+	}
+	if err := os.WriteFile(copied, append(text, whenStep...), 0o600); err != nil { //nolint:gosec // inside the directory made above
+		return "", fmt.Errorf("write the copied job: %w", err)
+	}
+	return dir, nil
+}
+
 func withoutYumdrakeVariables(environ []string) []string {
 	kept := make([]string, 0, len(environ))
 	for _, entry := range environ {
@@ -265,6 +305,9 @@ func bringUp(ctx context.Context, cleanup *cleaner, binary string, mode stackMod
 			return ready{}, err
 		}
 	} else {
+		if fixture, err = fixtureWithWhenStep(cleanup, fixture); err != nil {
+			return ready{}, err
+		}
 		if err := gh.LoadDir(repo, commit, fixture); err != nil {
 			return ready{}, fmt.Errorf("load fixture %s: %w", fixture, err)
 		}

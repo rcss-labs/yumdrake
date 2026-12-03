@@ -10,7 +10,12 @@ import type {
   RunStep,
 } from "../../api/types";
 import { Card, DataTable, Loading, Note, Tag, type DataColumn } from "../../ui";
-import { describeStep, failedChecks, fallbackItems, taskNotes } from "./planModel";
+import {
+  describeStep,
+  failedChecks,
+  fallbackItems,
+  taskNotes,
+} from "./planModel";
 import { useRunPlan } from "./queries";
 import "./plan-panel.css";
 
@@ -165,7 +170,9 @@ function StepList({ steps }: { steps: PlanStep[] }) {
 
 /** A service no step deploys a version to: its plan has no version and puts no task definition back (a site restore). */
 function isVersionless(service: PlanService, restore: boolean) {
-  return service.version === "" && (!restore || !service.target_task_definition);
+  return (
+    service.version === "" && (!restore || !service.target_task_definition)
+  );
 }
 
 function columnsFor(
@@ -201,7 +208,9 @@ function columnsFor(
         isVersionless(service, restore) ? (
           <span className="plan-old">no version change</span>
         ) : !service.previous_version ? (
-          <span className="plan-old">{service.ecs_service === "" ? "–" : "unknown"}</span>
+          <span className="plan-old">
+            {service.ecs_service === "" ? "–" : "unknown"}
+          </span>
         ) : service.previous_version === service.version ? (
           <span className="plan-old">unchanged</span>
         ) : (
@@ -370,6 +379,16 @@ export function PlanPanel({ run }: { run: RunDetail }) {
           />
         </div>
       </details>
+      {/* Outside the details, like the failed checks: in a finished run the card is closed and this explains what is missing. */}
+      {(run.skipped_steps ?? []).length > 0 && (
+        <Note tone="info" className="plan-skipped">
+          {(run.skipped_steps ?? []).map((skipped) => (
+            <p key={`${skipped.step}/${skipped.reason}`}>
+              {`${skipped.step} is skipped for ${skipped.services.join(", ")}: when ${skipped.reason}`}
+            </p>
+          ))}
+        </Note>
+      )}
     </Card>
   );
 }
