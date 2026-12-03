@@ -533,3 +533,75 @@ func TestBuildDropsATaggedStepWhenNoSelectedServiceHasTheBlock(t *testing.T) {
 		}
 	}
 }
+
+func lambdaFixture() (spec.Job, spec.Inventory) {
+	inv := spec.Inventory{
+		Environments: []spec.Environment{{Name: "dev", Label: "nonprod", AWSAccount: testAccount}},
+		Services:     map[string]spec.Service{},
+	}
+	inv.Services["orders"] = spec.Service{Name: "orders", Environments: map[string]spec.ServiceEnv{"dev": {
+		Lambda: &spec.LambdaBlock{Function: "orders-handler-dev", Region: "eu-central-1"},
+	}}}
+	inv.Services["api"] = spec.Service{Name: "api", Environments: map[string]spec.ServiceEnv{"dev": {ECSService: ecsARN("api-dev")}}}
+	job := spec.Job{
+		ID: "fns", Labels: []string{"nonprod"},
+		Groups: []spec.Group{{ID: "stack", Services: []string{"orders", "api"}}},
+		Steps: []spec.Step{
+			{Name: "deploy-fn", Use: "lambda-deploy", Group: "stack", From: "s3://builds/orders.zip"},
+			{Name: "warm", Use: "lambda-invoke", Group: "stack", Needs: []spec.Need{{Step: "deploy-fn", Scope: "service"}}},
+			{Name: "restart", Use: "ecs-restart", Group: "stack"},
+		},
+	}
+	return job, inv
+}
+
+func TestBuildLambdaStepsGetLegsOnlyForServicesWithTheBlockAndADeployLocksTheFunction(t *testing.T) {
+	job, inv := lambdaFixture()
+	built, problems := Build(job, inv, "dev", Selection{"stack": {Services: map[string]string{"orders": "", "api": ""}}})
+	if len(problems) != 0 {
+		t.Fatalf("problems: %v", problems)
+	}
+	legs := map[string][]string{}
+	for _, leg := range built.Legs[1:] {
+		step := built.Steps[*leg.StepID]
+		legs[step.Name] = append(legs[step.Name], leg.Service)
+	}
+	if !slices.Equal(legs["deploy-fn"], []string{"orders"}) || !slices.Equal(legs["warm"], []string{"orders"}) {
+		t.Errorf("legs of the lambda steps = %v", legs)
+	}
+	lock := "lambda:" + testAccount + ":eu-central-1:orders-handler-dev"
+	if !slices.Contains(built.Resources, lock) {
+		t.Errorf("resources %v lack %q", built.Resources, lock)
+	}
+	if len(built.Resources) != 2 { // the function and the ECS service
+		t.Errorf("resources = %v", built.Resources)
+	}
+}
+
+func TestBuildAnInvokeAloneLocksNothing(t *testing.T) {
+	job, inv := lambdaFixture()
+	job.Steps = []spec.Step{{Name: "warm", Use: "lambda-invoke", Group: "stack"}}
+	built, problems := Build(job, inv, "dev", Selection{"stack": {Services: map[string]string{"orders": ""}}})
+	if len(problems) != 0 {
+		t.Fatalf("problems: %v", problems)
+	}
+	for _, lock := range built.Resources {
+		if strings.HasPrefix(lock, "lambda:") {
+			t.Errorf("an invoke changes nothing Yumdrake knows of, but locked %q", lock)
+		}
+	}
+}
+
+// A step that runs only for services with its block is not worked out for the
+// others: a var only the service with the block has must not fail the build.
+func TestBuildDoesNotFillInAStepForAServiceItDoesNotRunFor(t *testing.T) {
+	job, inv := lambdaFixture()
+	orders := inv.Services["orders"].Environments["dev"]
+	orders.Vars = map[string]string{"mode": "warm"}
+	inv.Services["orders"] = spec.Service{Name: "orders", Environments: map[string]spec.ServiceEnv{"dev": orders}}
+	job.Steps = []spec.Step{{Name: "warm", Use: "lambda-invoke", Group: "stack", Payload: `{"mode": "{mode}"}`}}
+	_, problems := Build(job, inv, "dev", Selection{"stack": {Services: map[string]string{"orders": "", "api": ""}}})
+	if len(problems) != 0 {
+		t.Fatalf("problems: %v", problems)
+	}
+}

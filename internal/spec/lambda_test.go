@@ -256,3 +256,19 @@ func TestEmptyPayloadMeansAnEmptyObject(t *testing.T) {
 		t.Errorf("invoke default timeout = %v", got)
 	}
 }
+
+// A step that runs only for services with its block is not worked out for the
+// others: a var only the service with the block has must not fail the rest.
+func TestForeignChangesSkipStepsOfServicesWithoutTheBlock(t *testing.T) {
+	inv := lambdaInventory(t, map[string]string{"orders": fnService, "plain": plainService})
+	job, problems := ParseJob("jobs/fns.yaml", []byte(jobYAML("  fns:\n    services: [orders, plain]\n",
+		"  - {name: a, use: lambda-invoke, group: fns, payload: '{\"say\": \"{quoted}\"}'}\n")))
+	if len(problems) > 0 {
+		t.Fatalf("parse: %v", problems)
+	}
+	environment, _ := inv.Environment("dev-1")
+	chosen := []ChosenService{{Group: "fns", Service: "orders"}, {Group: "fns", Service: "plain"}}
+	if _, err := ForeignChanges(job, inv, environment, chosen); err != nil {
+		t.Fatalf("ForeignChanges: %v", err)
+	}
+}

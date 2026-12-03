@@ -132,6 +132,53 @@ type StepPlan struct {
 	// Count is the instance count of an asg-action start for an empty group
 	// with nothing recorded.
 	Count int `json:"count,omitempty"`
+
+	// lambda-deploy and lambda-invoke: the function and what the plan saw of it.
+	Lambda *PlannedLambda `json:"lambda,omitempty"`
+	// lambda-invoke: the JSON sent, placeholders filled in, and the alias or
+	// version called ("" is the unpublished code).
+	Payload   string `json:"payload,omitempty"`
+	Qualifier string `json:"qualifier,omitempty"`
+	// RestoreLambda is set for a restore-lambda step: the alias it points back.
+	RestoreLambda *RestoreLambda `json:"restore_lambda,omitempty"`
+}
+
+// PlannedLambda is what a lambda-deploy or lambda-invoke plan pinned about the
+// function. The source of a deploy is in the step's From and Source (an S3
+// object, pinned by version id or ETag) or in Image (the digest of the group's
+// version); a workspace source is read when the step runs.
+type PlannedLambda struct {
+	Function string `json:"function"`
+	Region   string `json:"region"`
+	// PackageType is "Zip" or "Image".
+	PackageType string `json:"package_type,omitempty"`
+	// CodeSHA256 is the hash of the code the function holds now: informational,
+	// not part of Identity.
+	CodeSHA256 string `json:"code_sha256,omitempty"`
+	// Alias is the alias a deploy points at the new version ("" for none), and
+	// AliasVersion the version it points at now: what a restore points it back to.
+	Alias        string `json:"alias,omitempty"`
+	AliasVersion string `json:"alias_version,omitempty"`
+	// Image is repository@digest for the image form.
+	Image string `json:"image,omitempty"`
+	// Restorable says a restore can undo the step: it has an alias.
+	Restorable bool `json:"restorable"`
+}
+
+// RestoreLambda is what a restore-lambda step pins: the alias of the function
+// that the source run moved, the version to point it back at and the version
+// the source run set it to. The step moves the alias only while it still
+// points at SetVersion. AliasNow is what the plan saw and is not part of
+// Identity.
+type RestoreLambda struct {
+	SourceRun  int64  `json:"source_run"`
+	SourceStep string `json:"source_step"`
+	Function   string `json:"function"`
+	Region     string `json:"region"`
+	Alias      string `json:"alias"`
+	BackTo     string `json:"back_to"`
+	SetVersion string `json:"set_version"`
+	AliasNow   string `json:"alias_now,omitempty"`
 }
 
 // PinnedInstance is one EC2 instance an ec2-action step found. Only ID is part
@@ -208,6 +255,18 @@ func identitySteps(steps []StepPlan) []StepPlan {
 			pinned := *step.Restore
 			pinned.PutBack, pinned.Remove, pinned.AlreadyBack, pinned.LeftAlone, pinned.Left = 0, 0, 0, 0, nil
 			step.Restore = &pinned
+			changed = true
+		}
+		if step.Lambda != nil && step.Lambda.CodeSHA256 != "" {
+			pinned := *step.Lambda
+			pinned.CodeSHA256 = ""
+			step.Lambda = &pinned
+			changed = true
+		}
+		if step.RestoreLambda != nil && step.RestoreLambda.AliasNow != "" {
+			pinned := *step.RestoreLambda
+			pinned.AliasNow = ""
+			step.RestoreLambda = &pinned
 			changed = true
 		}
 		if len(step.Instances) > 0 {

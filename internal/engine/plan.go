@@ -218,6 +218,15 @@ func Build(job spec.Job, inv spec.Inventory, envName string, sel Selection) (Bui
 					if serviceEnv.HasASG() {
 						resources[serviceEnv.ASG.LockResource("asg", environment.AWSAccount)] = true
 					}
+				case "lambda":
+					// A deploy changes the function; an invoke changes nothing
+					// Yumdrake knows of, so it takes no lock.
+					if step.Use == "lambda-deploy" && serviceEnv.HasLambda() {
+						resources[serviceEnv.Lambda.LockResource(environment.AWSAccount)] = true
+					}
+				}
+				if !step.AppliesTo(serviceEnv) {
+					continue // the step has no leg for this service
 				}
 				expanded, err := step.Expand(values)
 				if err != nil {

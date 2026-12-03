@@ -391,7 +391,7 @@ func genericSteps(job spec.Job, group string) []spec.Step {
 			continue
 		}
 		switch step.Use {
-		case "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "ec2-action", "asg-action":
+		case "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "ec2-action", "asg-action", "lambda-deploy", "lambda-invoke":
 			steps = append(steps, step)
 		case "verify":
 			if step.URL != "" {
@@ -764,24 +764,34 @@ func (s *serviceRun) checkImage(ctx context.Context) {
 		s.add(&s.core, checkImageExists, "failed", fmt.Sprintf("tag %s in %s: %s", s.t.version, ref.Name, ErrorDetail("ecr:DescribeImages", err)))
 		return
 	}
-	// One digest can come back as several entries (one per tag); group them.
+	digest, problem := imageDigestOf(out, ref.Name, s.t.version)
+	if problem != "" {
+		s.add(&s.core, checkImageExists, "failed", problem)
+		return
+	}
+	s.svc.ImageDigest = digest
+	s.add(&s.core, checkImageExists, "passed", fmt.Sprintf("tag %s is %s", s.t.version, digest))
+}
+
+// imageDigestOf is the digest an ECR DescribeImages answer names for a tag. One
+// digest can come back as several entries (one per tag), so they are grouped;
+// none, or more than one digest, is a problem in words.
+func imageDigestOf(out *ecr.DescribeImagesOutput, repository, tag string) (digest, problem string) {
 	digests := map[string]bool{}
 	for _, detail := range out.ImageDetails {
-		if digest := aws.ToString(detail.ImageDigest); digest != "" {
-			digests[digest] = true
+		if found := aws.ToString(detail.ImageDigest); found != "" {
+			digests[found] = true
 		}
 	}
 	switch len(digests) {
 	case 0:
-		s.add(&s.core, checkImageExists, "failed", fmt.Sprintf("no image with tag %s in repository %s", s.t.version, ref.Name))
+		return "", fmt.Sprintf("no image with tag %s in repository %s", tag, repository)
 	case 1:
-		for digest := range digests {
-			s.svc.ImageDigest = digest
-			s.add(&s.core, checkImageExists, "passed", fmt.Sprintf("tag %s is %s", s.t.version, digest))
+		for found := range digests {
+			return found, ""
 		}
-	default:
-		s.add(&s.core, checkImageExists, "failed", fmt.Sprintf("tag %s in repository %s names %d different images", s.t.version, ref.Name, len(digests)))
 	}
+	return "", fmt.Sprintf("tag %s in repository %s names %d different images", tag, repository, len(digests))
 }
 
 // --- config -----------------------------------------------------------------
