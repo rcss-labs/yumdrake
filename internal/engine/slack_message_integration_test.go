@@ -274,3 +274,53 @@ func TestSlackMessageWithoutAPlanForTheServiceFailsItsLeg(t *testing.T) {
 		t.Fatalf("%d messages queued", n)
 	}
 }
+
+// The design's own example: the message step needs an earlier step, and must
+// post only after that step has succeeded, never while it is still working or
+// after it failed.
+func TestSlackMessageThatNeedsAStepPostsOnlyAfterItSucceeds(t *testing.T) {
+	steps := []spec.Step{
+		{Name: "migrate", Use: "ecs-deploy", Group: "g"},
+		{Name: "tell", Use: "slack-message", Group: "g", Channel: messageChannel, Text: "Migration done, deploying", Needs: []spec.Need{{Step: "migrate", Scope: "service"}}},
+	}
+	t.Run("not while the step it needs works, then once it succeeded", func(t *testing.T) {
+		h := newHarness(t, harnessOptions{steps: steps})
+		h.connectSlack()
+		run := messageRun(t, h, sameText, "s1")
+		migrate := h.stepLeg(run.ID, "migrate", "s1")
+		h.setLeg(migrate.ID, "running")
+		h.advance(run.ID)
+		h.advance(run.ID)
+		if got := h.stepLeg(run.ID, "tell", "s1"); got.State != "pending" {
+			t.Fatalf("tell leg is %s while migrate runs, want pending", got.State)
+		}
+		if n := len(messagesOf(h, run.ID)); n != 0 {
+			t.Fatalf("%d messages posted before migrate succeeded", n)
+		}
+		h.setLeg(migrate.ID, "succeeded")
+		h.advance(run.ID)
+		h.advance(run.ID)
+		if got := h.stepLeg(run.ID, "tell", "s1"); got.State != "succeeded" {
+			t.Fatalf("tell leg is %s after migrate succeeded, want succeeded", got.State)
+		}
+		if n := len(messagesOf(h, run.ID)); n != 1 {
+			t.Fatalf("%d messages posted, want 1", n)
+		}
+	})
+	t.Run("never after the step it needs failed", func(t *testing.T) {
+		h := newHarness(t, harnessOptions{steps: steps})
+		h.connectSlack()
+		run := messageRun(t, h, sameText, "s1")
+		migrate := h.stepLeg(run.ID, "migrate", "s1")
+		h.setLeg(migrate.ID, "running")
+		h.failLeg(migrate.ID, "boom")
+		h.advance(run.ID)
+		h.advance(run.ID)
+		if got := h.stepLeg(run.ID, "tell", "s1"); got.State != "skipped" {
+			t.Fatalf("tell leg is %s after migrate failed, want skipped", got.State)
+		}
+		if n := len(messagesOf(h, run.ID)); n != 0 {
+			t.Fatalf("%d messages posted after migrate failed", n)
+		}
+	})
+}
