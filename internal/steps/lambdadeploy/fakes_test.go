@@ -102,6 +102,12 @@ type fakeLambda struct {
 	settleSHA string
 	// onPublish runs before PublishVersion acts, to change the code in between.
 	onPublish func(f *fakeLambda)
+	// onList runs before ListVersionsByFunction answers.
+	onList func(f *fakeLambda)
+	// answerSHA, when set, is the CodeSha256 the update's answer names instead
+	// of the hash later reads report; answerWithoutSHA leaves it out.
+	answerSHA        string
+	answerWithoutSHA bool
 }
 
 // putOtherCode is another deployer updating the function: its code (and image) change.
@@ -238,8 +244,15 @@ func (f *fakeLambda) UpdateFunctionCode(_ context.Context, in *lambda.UpdateFunc
 	if err := f.inject(f.after, "lambda:UpdateFunctionCode"); err != nil {
 		return nil, err
 	}
-	// As the real service does, the answer names the hash of the code sent.
-	return &lambda.UpdateFunctionCodeOutput{CodeSha256: aws.String(f.pendingSHA), LastUpdateStatus: lambdatypes.LastUpdateStatusInProgress}, nil
+	// The answer names the hash of the code sent, unless a test says otherwise.
+	answer := &lambda.UpdateFunctionCodeOutput{CodeSha256: aws.String(f.pendingSHA), LastUpdateStatus: lambdatypes.LastUpdateStatusInProgress}
+	switch {
+	case f.answerWithoutSHA:
+		answer.CodeSha256 = nil
+	case f.answerSHA != "":
+		answer.CodeSha256 = aws.String(f.answerSHA)
+	}
+	return answer, nil
 }
 
 func (f *fakeLambda) PublishVersion(_ context.Context, in *lambda.PublishVersionInput, optFns ...func(*lambda.Options)) (*lambda.PublishVersionOutput, error) {
@@ -278,6 +291,12 @@ func (f *fakeLambda) PublishVersion(_ context.Context, in *lambda.PublishVersion
 }
 
 func (f *fakeLambda) ListVersionsByFunction(_ context.Context, _ *lambda.ListVersionsByFunctionInput, _ ...func(*lambda.Options)) (*lambda.ListVersionsByFunctionOutput, error) {
+	f.mu.Lock()
+	hook := f.onList
+	f.mu.Unlock()
+	if hook != nil {
+		hook(f)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, "lambda:ListVersionsByFunction")

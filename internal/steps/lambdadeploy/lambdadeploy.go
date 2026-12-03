@@ -187,6 +187,9 @@ type checkpoint struct {
 	// to its update named (or, for a zip or an image, what the comparison with
 	// the package confirmed). What is published must be this code.
 	CodeSHA256 string `json:"code_sha256,omitempty"`
+	// Settled says the function was seen settled with that code after this
+	// leg's update: a Failed update status seen later is somebody else's.
+	Settled bool `json:"settled,omitempty"`
 }
 
 // source is the package the leg sends.
@@ -349,7 +352,7 @@ func (l *leg) prepare(cfg aws.Config) *queue.Outcome {
 		l.env.Log("error", short+".")
 		return l.stopped("failed", short, "")
 	case l.cp.Package == "":
-		l.cp = checkpoint{Started: l.started, Package: l.src.identity, Version: l.cp.Version, CodeSHA256: l.cp.CodeSHA256}
+		l.cp = checkpoint{Started: l.started, Package: l.src.identity, Version: l.cp.Version, CodeSHA256: l.cp.CodeSHA256, Settled: l.cp.Settled}
 		if err := l.env.Checkpoint(l.ctx, l.cp); err != nil {
 			l.env.Log("error", "The checkpoint could not be saved; nothing was changed.")
 			return l.stopped("failed", "could not save the checkpoint", resolve.ErrorDetail("saving the checkpoint", err))
@@ -490,10 +493,12 @@ func (l *leg) deploy() queue.Outcome {
 
 	// Update the code, unless this leg's update was answered already or the
 	// function already holds the package.
+	if !l.hasOp(OpUpdateCode) {
+		// A hash recorded without an update of this leg's was only found in
+		// place: this run put nothing, so the comparison decides again.
+		l.put = ""
+	}
 	switch {
-	case l.put != "" && !l.hasOp(OpUpdateCode):
-		res.Unchanged = true
-		l.env.Log("info", "An earlier attempt found the function holding this package; the code was not updated.")
 	case l.put != "":
 		// What is published must be the code that answer named; publish checks it.
 		l.codeUpdated = true
@@ -528,7 +533,8 @@ func (l *leg) deploy() queue.Outcome {
 			return l.end("failed", short, "")
 		}
 		if l.put == "" && l.canCompare() {
-			// No answer named the hash; the comparison with the package just made decides.
+			// An image, or no answer named the hash: the read that just
+			// matched the package decides.
 			l.put = aws.ToString(current.config.CodeSha256)
 		}
 	}
@@ -536,7 +542,7 @@ func (l *leg) deploy() queue.Outcome {
 		l.env.Log("error", "The update of the code was answered without the hash of the code it put; the outcome is not known.")
 		return l.end("unknown", "could not tell which code the update put on the function", "")
 	}
-	l.savePut()
+	l.saveSettled()
 	res.CodeSHA256 = l.put
 
 	if l.version == "" {
@@ -636,6 +642,18 @@ func (l *leg) savePut() {
 	}
 }
 
+// saveSettled records the code this leg put and that the function was seen
+// settled with it.
+func (l *leg) saveSettled() {
+	if l.cp.Settled && l.cp.CodeSHA256 == l.put {
+		return
+	}
+	l.cp.CodeSHA256, l.cp.Settled = l.put, true
+	if err := l.env.Checkpoint(l.ctx, l.cp); err != nil {
+		l.env.Log("warn", "The checkpoint could not be saved after the update of the code settled.")
+	}
+}
+
 // nextTry is the try number after the last key an earlier attempt used for name.
 func (l *leg) nextTry(name string) int {
 	base := name + ":" + strconv.FormatInt(l.task.Leg.ID, 10)
@@ -711,7 +729,13 @@ func (l *leg) updateCode() *queue.Outcome {
 		if err != nil {
 			return nil, err
 		}
-		return map[string]string{"package": l.src.identity, "code_sha256": aws.ToString(answer.CodeSha256)}, nil
+		result := map[string]string{"package": l.src.identity}
+		if l.src.image == "" {
+			// For an image nothing says the answer's hash is the one later reads
+			// report: the read that matches the image's digest decides instead.
+			result["code_sha256"] = aws.ToString(answer.CodeSha256)
+		}
+		return result, nil
 	}
 	first := 1
 	if !l.canCompare() && l.updateDone() {
@@ -1018,6 +1042,13 @@ func (l *leg) settle() (state, *queue.Outcome) {
 			switch {
 			case config.State == lambdatypes.StateFailed:
 				short := "function " + strconv.Quote(l.plan.Lambda.Function) + " is in the Failed state: " + reasonOf(aws.ToString(config.StateReason), string(config.StateReasonCode))
+				l.env.Log("error", short+".")
+				return state{}, l.stopped("failed", short, "")
+			case config.LastUpdateStatus == lambdatypes.LastUpdateStatusFailed && l.updateDone() && l.cp.Settled:
+				short := fmt.Sprintf("function %q was updated by someone else after this run's update, and that update failed; nothing was published", l.plan.Lambda.Function)
+				if l.version != "" {
+					short = fmt.Sprintf("function %q was updated by someone else after this run's update, and that update failed; version %s was published and the alias was not moved", l.plan.Lambda.Function, l.version)
+				}
 				l.env.Log("error", short+".")
 				return state{}, l.stopped("failed", short, "")
 			case config.LastUpdateStatus == lambdatypes.LastUpdateStatusFailed && l.updateDone():

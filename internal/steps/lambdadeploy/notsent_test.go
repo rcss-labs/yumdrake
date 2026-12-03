@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/http/httptrace"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/lambda"
@@ -25,11 +27,15 @@ type overTheWire struct {
 	real resolve.LambdaAPI
 	op   string
 	used bool
+	// every sends every call of op over the wire, not only the first; wire counts them.
+	every bool
+	wire  int
 }
 
 func (c *overTheWire) first(op string) bool {
-	if c.op == op && !c.used {
+	if c.op == op && (!c.used || c.every) {
 		c.used = true
+		c.wire++
 		return true
 	}
 	return false
@@ -185,5 +191,19 @@ func TestATakeoverAsksAgainAfterAnUpdateThatWasNeverSent(t *testing.T) {
 	f.want(f.run(), "succeeded")
 	if len(f.aws.updates) != 1 || !contains(f.env.DoKeys(), "update-code:901:t2") {
 		t.Errorf("updates %d, keys %v", len(f.aws.updates), f.env.DoKeys())
+	}
+}
+
+// H4: a call that keeps failing before it is sent is asked again only until
+// the step's timeout, and then the leg ends failed.
+func TestAChangeThatCanNeverBeSentEndsFailedAtTheTimeout(t *testing.T) {
+	f := newFixture(t)
+	f.timeout = 20 * time.Second
+	wire := &overTheWire{fakeLambda: f.aws, real: realClient(t, "http://"+closedPort(t), nil), op: "lambda:UpdateFunctionCode", every: true}
+	f.client = wire
+	out := f.run()
+	f.want(out, "failed")
+	if !strings.Contains(out.FailureShort, "could not be sent for 20s") || wire.wire < 2 || wire.wire > 10 || len(f.aws.updates) != 0 {
+		t.Errorf("%q, calls over the wire %d, updates %d", out.FailureShort, wire.wire, len(f.aws.updates))
 	}
 }

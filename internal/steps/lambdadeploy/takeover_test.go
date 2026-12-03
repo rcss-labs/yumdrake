@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	lambdatypes "github.com/aws/aws-sdk-go-v2/service/lambda/types"
 
 	"github.com/rcss-labs/yumdrake/internal/runner/runnertest"
 )
@@ -58,7 +59,13 @@ func TestATakeoverDoesNotPublishCodeSomeoneElsePutOnTheFunction(t *testing.T) {
 			f.aws.putOtherCode("theirs=", otherImage)
 			out := f.run()
 			f.want(out, "failed")
-			if out.FailureShort != codeReplacedMessage || f.aws.called("lambda:PublishVersion") != 0 || len(f.aws.updates) != 1 || f.aws.aliases["live"] != "7" {
+			want := codeReplacedMessage
+			if source.name == "image" {
+				// No hash is recorded for an image before its settling read: the
+				// takeover's own comparison of the image decides.
+				want = "the function holds another image than the plan pinned after the update: someone else changed it"
+			}
+			if out.FailureShort != want || f.aws.called("lambda:PublishVersion") != 0 || len(f.aws.updates) != 1 || f.aws.aliases["live"] != "7" {
 				t.Errorf("%q, publish %d, updates %d, alias %s", out.FailureShort, f.aws.called("lambda:PublishVersion"), len(f.aws.updates), f.aws.aliases["live"])
 			}
 		})
@@ -205,5 +212,93 @@ func TestATakeoverAfterAnUnansweredPublishDoesNotPublishOtherCode(t *testing.T) 
 				t.Errorf("%q, published %+v, alias %s", out.FailureShort, f.published(), f.aws.aliases["live"])
 			}
 		})
+	}
+}
+
+// H1: for an image the update's answer may name another hash than the function
+// reports once the image is in place; the read that confirmed the image decides.
+func TestAnImageDeploySucceedsWhenTheUpdateAnswerNamesAnotherHash(t *testing.T) {
+	f := newFixture(t)
+	f.useImage()
+	f.aws.answerSHA = "answer-hash="
+	out := f.run()
+	f.want(out, "succeeded")
+	if got := f.published(); len(got) != 1 || got[0].sha != "imagesha=" || f.result(out).CodeSHA256 != "imagesha=" {
+		t.Errorf("published %+v, result %+v", got, f.result(out))
+	}
+}
+
+// H1, takeover: the image update is done and the runner stopped before the
+// settling read; the takeover's own comparison decides.
+func TestAnImageTakeoverAfterTheUpdateUsesItsOwnComparison(t *testing.T) {
+	f := newFixture(t)
+	f.useImage()
+	f.aws.answerSHA = "answer-hash="
+	stopWhileWaiting(t, f)
+	out := f.run()
+	f.want(out, "succeeded")
+	if got := f.published(); len(got) != 1 || got[0].sha != "imagesha=" || len(f.aws.updates) != 1 {
+		t.Errorf("published %+v, updates %d", got, len(f.aws.updates))
+	}
+}
+
+// H2: an earlier attempt found the function holding the package and sent
+// nothing; when the code is changed meanwhile, the takeover sends the package
+// as a fresh attempt would.
+func TestATakeoverSendsThePackageWhenTheCodeItFoundInPlaceWasReplaced(t *testing.T) {
+	cases := map[string]func(f *fixture){
+		"workspace zip": func(f *fixture) { f.aws.codeSHA = zipHash(t, folderFiles) },
+		"image": func(f *fixture) {
+			f.useImage()
+			f.aws.codeSHA, f.aws.imageURI = "imagesha=", f.plan.Lambda.Image
+		},
+	}
+	for name, setUp := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			setUp(f)
+			f.aws.before["lambda:PublishVersion"] = []error{errDropped}
+			f.want(f.run(), "unknown")
+			if len(f.aws.updates) != 0 {
+				t.Fatalf("the first attempt sent %d updates", len(f.aws.updates))
+			}
+			f.aws.putOtherCode("theirs=", otherImage)
+			f.env.Attempt = 2
+			out := f.run()
+			f.want(out, "succeeded")
+			if got := f.published(); len(f.aws.updates) != 1 || len(got) != 1 || got[0].sha == "theirs=" {
+				t.Errorf("updates %d, published %+v", len(f.aws.updates), got)
+			}
+		})
+	}
+}
+
+// H3: this leg's update settled; somebody else's later update failed. The leg
+// does not blame its own update.
+func TestAnotherDeployersFailedUpdateAfterThisOneIsNotBlamedOnThisRun(t *testing.T) {
+	f := newFixture(t)
+	f.aws.onList = func(l *fakeLambda) {
+		l.mu.Lock()
+		l.lastUpdate = lambdatypes.LastUpdateStatusFailed
+		l.mu.Unlock()
+	}
+	out := f.run()
+	f.want(out, "failed")
+	const want = `function "orders-handler-prod" was updated by someone else after this run's update, and that update failed; nothing was published`
+	if out.FailureShort != want || f.aws.called("lambda:PublishVersion") != 0 {
+		t.Errorf("%q, publish %d", out.FailureShort, f.aws.called("lambda:PublishVersion"))
+	}
+}
+
+// H4: an S3 update whose answer names no hash leaves the leg unknown: a hash
+// read from the function is never taken as the one this leg put.
+func TestAnS3UpdateAnsweredWithoutAHashIsNotPublished(t *testing.T) {
+	f := newFixture(t)
+	f.useObject("zip bytes")
+	f.aws.answerWithoutSHA = true
+	out := f.run()
+	f.want(out, "unknown")
+	if f.aws.called("lambda:PublishVersion") != 0 || out.FailureShort != "could not tell which code the update put on the function" {
+		t.Errorf("%q, publish %d", out.FailureShort, f.aws.called("lambda:PublishVersion"))
 	}
 }
