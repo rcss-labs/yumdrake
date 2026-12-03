@@ -1,87 +1,108 @@
 import { useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import type { MouseEvent } from 'react'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { errorMessage } from '../../api/client'
 import type { Schedule } from '../../api/types'
 import { canSomewhere } from '../../auth/permissions'
 import { useMe } from '../../auth/session'
-import { Button, Card, ConfirmDialog, DataTable, EmptyState, ErrorState, Field, Loading, Note, PageHeader, Select, type DataColumn } from '../../ui'
-import { FiringText, NextText } from './scheduleText'
-import { useDeleteSchedule, usePauseSchedule, useResumeSchedule, useSchedules } from './queries'
+import { Card, EmptyState, ErrorState, Field, Loading, Note, PageHeader, SearchBox, Segmented, Select } from '../../ui'
+import { Avatar, DayDots, EnvChip, OutcomePill, StatePill, repeatsLine } from './scheduleText'
+import { absoluteTime, onceDateText, relativeIn } from './scheduleTime'
+import { usePauseSchedule, useResumeSchedule, useSchedules } from './queries'
+import { useNow } from './useNow'
 import './schedules.css'
 
 const filterNames = ['job', 'environment', 'owner', 'state'] as const
+const states = [
+  { value: '', label: 'All' },
+  { value: 'active', label: 'Active' },
+  { value: 'paused', label: 'Paused' },
+  { value: 'done', label: 'Done' },
+]
+
+const matches = (schedule: Schedule, search: string) =>
+  `${schedule.name} ${schedule.job_title || schedule.job_id} ${schedule.environment}`.toLowerCase().includes(search.trim().toLowerCase())
+
+/** The soonest next run among the active schedules. */
+function nextToStart(all: Schedule[]): Schedule | undefined {
+  return all
+    .filter((schedule) => schedule.state === 'active' && schedule.next_fire_at !== null)
+    .sort((a, b) => Date.parse(a.next_fire_at!) - Date.parse(b.next_fire_at!))[0]
+}
+
+function NextRun({ schedule, now }: { schedule: Schedule; now: number }) {
+  if (schedule.state === 'paused') {
+    return (
+      <>
+        <div className="schedules-next schedules-warn">Paused</div>
+        <div className="schedules-sub">Resume to schedule again</div>
+      </>
+    )
+  }
+  if (schedule.state === 'done' || schedule.next_fire_at === null) {
+    return (
+      <>
+        <div className="schedules-next schedules-quiet">No more runs</div>
+        <div className="schedules-sub">Finished</div>
+      </>
+    )
+  }
+  return (
+    <>
+      <div className="schedules-next">{relativeIn(schedule.next_fire_at, now, schedule.timezone)}</div>
+      <div className="schedules-sub">{absoluteTime(schedule.next_fire_at, schedule.timezone)}</div>
+    </>
+  )
+}
 
 export function SchedulesPage() {
   const me = useMe()
+  const navigate = useNavigate()
+  const now = useNow()
   const [params, setParams] = useSearchParams()
   const filter = Object.fromEntries(filterNames.map((name) => [name, params.get(name) ?? '']))
   const everything = useSchedules()
   const shown = useSchedules(filter)
   const pause = usePauseSchedule()
   const resume = useResumeSchedule()
-  const remove = useDeleteSchedule()
-  const [deleting, setDeleting] = useState<Schedule | null>(null)
+  const [search, setSearch] = useState('')
   const [failure, setFailure] = useState('')
 
-  const act = async (run: () => Promise<unknown>) => {
+  const toggle = async (schedule: Schedule) => {
     setFailure('')
     try {
-      await run()
+      await (schedule.state === 'active' ? pause : resume).mutateAsync(schedule)
     } catch (error) {
       setFailure(errorMessage(error))
     }
   }
 
   const all = everything.data?.schedules ?? []
+  const count = (state: string) => (state === '' ? all.length : all.filter((schedule) => schedule.state === state).length)
+  const pausedBySystem = all.filter((schedule) => schedule.state === 'paused' && schedule.pause_reason !== '').length
+  const next = nextToStart(all)
   const jobs = [...new Map(all.map((schedule) => [schedule.job_id, schedule.job_title || schedule.job_id])).entries()]
   const environments = [...new Set(all.map((schedule) => schedule.environment))].sort()
   const owners = [...new Map(all.map((schedule) => [schedule.owner_id, schedule.owner_name])).entries()]
+  const rows = (shown.data?.schedules ?? []).filter((schedule) => matches(schedule, search))
   const choose = (name: string, value: string) => {
-    const next = new URLSearchParams(params)
-    if (value === '') next.delete(name)
-    else next.set(name, value)
-    setParams(next)
+    const nextParams = new URLSearchParams(params)
+    if (value === '') nextParams.delete(name)
+    else nextParams.set(name, value)
+    setParams(nextParams)
   }
 
-  const columns: DataColumn<Schedule>[] = [
-    { key: 'name', header: 'Name', render: (schedule) => <Link to={`/schedules/${schedule.id}`}>{schedule.name}</Link> },
-    { key: 'job', header: 'Job', render: (schedule) => schedule.job_title || schedule.job_id },
-    { key: 'environment', header: 'Environment', render: (schedule) => <span className="mono">{schedule.environment}</span> },
-    { key: 'when', header: 'When', render: (schedule) => schedule.when },
-    { key: 'next', header: 'Next', render: (schedule) => <NextText schedule={schedule} /> },
-    { key: 'last', header: 'Last', render: (schedule) => (schedule.last_firing ? <FiringText firing={schedule.last_firing} /> : '-') },
-    { key: 'owner', header: 'Owner', render: (schedule) => schedule.owner_name },
-    {
-      key: 'actions',
-      header: <span className="schedules-visually-hidden">Actions</span>,
-      render: (schedule) =>
-        schedule.can_manage ? (
-          <span className="schedules-actions">
-            {schedule.state === 'paused' ? (
-              <Button size="sm" aria-label={`Resume ${schedule.name}`} onClick={() => void act(() => resume.mutateAsync(schedule))}>
-                Resume
-              </Button>
-            ) : schedule.state === 'active' ? (
-              <Button size="sm" aria-label={`Pause ${schedule.name}`} onClick={() => void act(() => pause.mutateAsync(schedule))}>
-                Pause
-              </Button>
-            ) : null}
-            <Link className="ui-btn ui-btn-sm" to={`/schedules/${schedule.id}/edit`} aria-label={`Edit ${schedule.name}`}>
-              Edit
-            </Link>
-            <Button size="sm" variant="danger" aria-label={`Delete ${schedule.name}`} onClick={() => setDeleting(schedule)}>
-              Delete
-            </Button>
-          </span>
-        ) : null,
-    },
-  ]
+  // A click anywhere on a row opens the schedule, except on the name link, the run link and the switch, which do their own thing.
+  const openFromRow = (event: MouseEvent, schedule: Schedule) => {
+    if ((event.target as HTMLElement).closest('a, button')) return
+    navigate(`/schedules/${schedule.id}`)
+  }
 
   return (
     <>
       <PageHeader
         title="Schedules"
-        lead="A schedule starts a run later, once or every week, with the authority of the person who saved it."
+        lead="Runs that start on their own, once or every week. Each one runs as the person who saved it, with the same checks as a run started by hand."
         actions={
           canSomewhere(me, 'manage_schedules') ? (
             <Link className="ui-btn ui-btn-primary" to="/schedules/new">
@@ -90,9 +111,38 @@ export function SchedulesPage() {
           ) : undefined
         }
       />
-      <div className="schedules-filters">
-        <Field label="Job">
-          <Select value={filter.job} onChange={(event) => choose('job', event.target.value)}>
+      <div className="schedules-tiles">
+        <div className="schedules-tile" role="group" aria-label="Active">
+          <div className="schedules-tile-label">Active</div>
+          <div className="schedules-tile-number">{count('active')}</div>
+        </div>
+        <div className="schedules-tile" role="group" aria-label="Paused">
+          <div className="schedules-tile-label">Paused</div>
+          <div className="schedules-tile-count">
+            <span className="schedules-tile-number">{count('paused')}</span>
+            {pausedBySystem > 0 && <span className="schedules-warn schedules-small">{pausedBySystem} paused by the system</span>}
+          </div>
+        </div>
+        <div className="schedules-tile" role="group" aria-label="Next to start">
+          <div className="schedules-tile-label">Next to start</div>
+          <div className="schedules-tile-name">{next ? next.name : 'Nothing scheduled'}</div>
+          {next?.next_fire_at && (
+            <div className="schedules-tile-when">
+              {absoluteTime(next.next_fire_at, next.timezone)} · {relativeIn(next.next_fire_at, now, next.timezone)}
+            </div>
+          )}
+        </div>
+      </div>
+      <div className="schedules-toolbar">
+        <SearchBox label="Search by name, job or environment" value={search} onChange={setSearch} className="schedules-search" />
+        <Segmented
+          label="State"
+          value={filter.state ?? ''}
+          onChange={(value) => choose('state', value)}
+          options={states.map((state) => ({ ...state, count: count(state.value) }))}
+        />
+        <Field label="Job" className="schedules-inline-field">
+          <Select size="sm" value={filter.job} onChange={(event) => choose('job', event.target.value)}>
             <option value="">All jobs</option>
             {jobs.map(([id, title]) => (
               <option key={id} value={id}>
@@ -101,8 +151,8 @@ export function SchedulesPage() {
             ))}
           </Select>
         </Field>
-        <Field label="Environment">
-          <Select value={filter.environment} onChange={(event) => choose('environment', event.target.value)}>
+        <Field label="Environment" className="schedules-inline-field">
+          <Select size="sm" value={filter.environment} onChange={(event) => choose('environment', event.target.value)}>
             <option value="">All environments</option>
             {environments.map((name) => (
               <option key={name} value={name}>
@@ -111,8 +161,8 @@ export function SchedulesPage() {
             ))}
           </Select>
         </Field>
-        <Field label="Owner">
-          <Select value={filter.owner} onChange={(event) => choose('owner', event.target.value)}>
+        <Field label="Owner" className="schedules-inline-field">
+          <Select size="sm" value={filter.owner} onChange={(event) => choose('owner', event.target.value)}>
             <option value="">Everyone</option>
             {owners.map(([id, name]) => (
               <option key={id} value={String(id)}>
@@ -121,47 +171,94 @@ export function SchedulesPage() {
             ))}
           </Select>
         </Field>
-        <Field label="State">
-          <Select value={filter.state} onChange={(event) => choose('state', event.target.value)}>
-            <option value="">Any state</option>
-            <option value="active">Active</option>
-            <option value="paused">Paused</option>
-            <option value="done">Done</option>
-          </Select>
-        </Field>
       </div>
       {failure && <Note tone="error">{failure}</Note>}
       {shown.isPending && <Loading />}
       {shown.isError && <ErrorState error={shown.error} onRetry={() => void shown.refetch()} />}
       {shown.data && (
         <Card flush>
-          <DataTable
-            label="Schedules"
-            columns={columns}
-            rows={shown.data.schedules}
-            rowKey={(schedule) => schedule.id}
-            minWidth={880}
-            empty={
-              <EmptyState title="No schedules">
-                {all.length === 0 ? 'Nothing is scheduled yet.' : 'No schedule matches these filters.'}
-              </EmptyState>
-            }
-          />
+          {rows.length === 0 ? (
+            all.length === 0 ? (
+              <EmptyState title="No schedules yet">Nothing is scheduled yet.</EmptyState>
+            ) : (
+              <EmptyState title="No schedules match">Try another state or clear the search.</EmptyState>
+            )
+          ) : (
+            <div className="ui-table-scroll">
+              <table className="ui-table schedules-table" aria-label="Schedules">
+                <thead>
+                  <tr>
+                    <th scope="col">Schedule</th>
+                    <th scope="col">Repeats</th>
+                    <th scope="col">Next run</th>
+                    <th scope="col">Last run</th>
+                    <th scope="col">Owner</th>
+                    <th scope="col" className="schedules-end">
+                      On
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((schedule) => (
+                    <tr key={schedule.id} className="schedules-row" onClick={(event) => openFromRow(event, schedule)}>
+                      <td>
+                        <div className="schedules-name">
+                          <Link to={`/schedules/${schedule.id}`}>{schedule.name}</Link>
+                          <StatePill state={schedule.state} />
+                        </div>
+                        <div className="schedules-sub">
+                          {schedule.job_title || schedule.job_id} <span aria-hidden="true">·</span> <EnvChip name={schedule.environment} />
+                        </div>
+                      </td>
+                      <td>
+                        {schedule.kind === 'weekly' ? (
+                          <DayDots days={schedule.weekdays} />
+                        ) : (
+                          <div className="schedules-once">Once · {schedule.once_at ? onceDateText(schedule.once_at, schedule.timezone) : ''}</div>
+                        )}
+                        <div className="schedules-sub">{repeatsLine(schedule)}</div>
+                      </td>
+                      <td>
+                        <NextRun schedule={schedule} now={now} />
+                      </td>
+                      <td>
+                        {schedule.last_firing ? (
+                          <>
+                            <OutcomePill firing={schedule.last_firing} />
+                            <div className="schedules-sub">{absoluteTime(schedule.last_firing.fired_at, schedule.timezone)}</div>
+                          </>
+                        ) : (
+                          <span className="schedules-quiet">Not yet</span>
+                        )}
+                      </td>
+                      <td>
+                        <div className="schedules-owner">
+                          <Avatar name={schedule.owner_name} />
+                          <span>{schedule.owner_name}</span>
+                        </div>
+                      </td>
+                      <td className="schedules-end">
+                        {schedule.state === 'done' ? (
+                          <span className="schedules-sub">Finished</span>
+                        ) : schedule.can_manage ? (
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={schedule.state === 'active'}
+                            aria-label={`${schedule.state === 'active' ? 'Pause' : 'Resume'} ${schedule.name}`}
+                            className="schedules-switch"
+                            onClick={() => void toggle(schedule)}
+                          />
+                        ) : null}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </Card>
       )}
-      <ConfirmDialog
-        open={deleting !== null}
-        title={`Delete ${deleting?.name ?? 'the schedule'}?`}
-        body="It will not run again. Runs it already started are kept."
-        confirmLabel="Delete schedule"
-        danger
-        onConfirm={() => {
-          const schedule = deleting
-          setDeleting(null)
-          if (schedule) void act(() => remove.mutateAsync(schedule))
-        }}
-        onCancel={() => setDeleting(null)}
-      />
     </>
   )
 }
