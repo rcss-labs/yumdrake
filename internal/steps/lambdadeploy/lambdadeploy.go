@@ -29,13 +29,18 @@ package lambdadeploy
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httptrace"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -1078,17 +1083,60 @@ type attempt struct {
 	fnErr     error // what fn returned, nil on success
 	refuse    bool  // fnErr is a definite refusal
 	throttled bool  // AWS turned the call away before acting on it
+	unsent    bool  // the request provably never left
 }
 
-// throttleMarker starts the text of an operation recorded as failed because
-// AWS turned the call away, so a later attempt can tell it from a refusal.
-const throttleMarker = "yumdrake-throttled: "
+// throttleMarker and unsentMarker start the text of an operation recorded as
+// failed because AWS turned the call away or the request never left, so a
+// later attempt can tell it from a refusal and ask again under the next key.
+const (
+	throttleMarker = "yumdrake-throttled: "
+	unsentMarker   = "yumdrake-not-sent: "
+)
 
 func throttledBefore(op store.Op) bool {
 	var recorded struct {
 		Error string `json:"error"`
 	}
-	return json.Unmarshal(op.Result, &recorded) == nil && strings.HasPrefix(recorded.Error, throttleMarker)
+	return json.Unmarshal(op.Result, &recorded) == nil &&
+		(strings.HasPrefix(recorded.Error, throttleMarker) || strings.HasPrefix(recorded.Error, unsentMarker))
+}
+
+// sendTrace notes whether a request reached a connection. Request bytes can be
+// written only once the transport has handed over a connection.
+type sendTrace struct{ connected atomic.Bool }
+
+func (s *sendTrace) watch(ctx context.Context) context.Context {
+	mark := func() { s.connected.Store(true) }
+	return httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GotConn:          func(httptrace.GotConnInfo) { mark() },
+		WroteHeaderField: func(string, []string) { mark() },
+		WroteHeaders:     mark,
+		WroteRequest:     func(httptrace.WroteRequestInfo) { mark() },
+	})
+}
+
+// neverSent says err proves the request never left: no connection was handed
+// over for it, and the error is a failure to dial (DNS included) or a TLS
+// handshake that failed. Anything else, a cut context included, may have been
+// sent and is not known.
+func neverSent(err error, trace *sendTrace) bool {
+	if err == nil || trace.connected.Load() || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	var (
+		dns          *net.DNSError
+		opErr        *net.OpError
+		verification *tls.CertificateVerificationError
+		unknownCA    x509.UnknownAuthorityError
+		hostname     x509.HostnameError
+		invalid      x509.CertificateInvalidError
+		record       tls.RecordHeaderError
+		alert        tls.AlertError
+	)
+	return errors.As(err, &dns) || (errors.As(err, &opErr) && opErr.Op == "dial") ||
+		errors.As(err, &verification) || errors.As(err, &unknownCA) || errors.As(err, &hostname) ||
+		errors.As(err, &invalid) || errors.As(err, &record) || errors.As(err, &alert)
 }
 
 // isBusy says AWS turned the call away without acting on it: a throttle, or a
@@ -1171,11 +1219,15 @@ func (l *leg) change(first int, name, label, api string, intent any, needed func
 			a.fnRan = true
 			callCtx, cancel := l.callContext()
 			defer cancel()
-			result, err := call(callCtx)
+			var trace sendTrace
+			result, err := call(trace.watch(callCtx))
 			if err == nil {
 				return result, nil
 			}
 			switch {
+			case neverSent(err, &trace) && l.ctx.Err() == nil:
+				a.unsent = true
+				a.fnErr = fmt.Errorf("%s%w", unsentMarker, err)
 			case isBusy(err):
 				a.throttled = true
 				a.fnErr = fmt.Errorf("%s%w", throttleMarker, err)
@@ -1229,6 +1281,17 @@ func (l *leg) change(first int, name, label, api string, intent any, needed func
 				return op, l.stopped("failed", fmt.Sprintf("%s was turned away for %s, so the %s was not made", codeOf(a.fnErr), l.timeout, label), resolve.ErrorDetail(api, a.fnErr))
 			}
 			l.env.Log("warn", fmt.Sprintf("%s was turned away (%s); trying again.", api, codeOf(a.fnErr)))
+			if err := l.x.d.Clock.Sleep(l.ctx, l.x.d.PollEvery); err != nil {
+				return op, l.stopped("unknown", "stopped while waiting to repeat the "+label, "")
+			}
+			continue
+		case a.unsent && op.State == "failed":
+			// Recorded as not applied: the request never left, so it is asked again.
+			if l.x.d.Clock.Now().Sub(l.started) > l.timeout {
+				l.env.Log("error", fmt.Sprintf("%s could not be sent for %s.", api, l.timeout))
+				return op, l.stopped("failed", fmt.Sprintf("%s could not be sent for %s, so the %s was not made", api, l.timeout, label), resolve.ErrorDetail(api, a.fnErr))
+			}
+			l.env.Log("warn", fmt.Sprintf("%s could not be sent; trying again.", api))
 			if err := l.x.d.Clock.Sleep(l.ctx, l.x.d.PollEvery); err != nil {
 				return op, l.stopped("unknown", "stopped while waiting to repeat the "+label, "")
 			}

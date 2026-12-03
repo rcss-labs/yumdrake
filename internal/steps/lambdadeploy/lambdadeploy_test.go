@@ -15,6 +15,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/runner/runnertest"
 	"github.com/rcss-labs/yumdrake/internal/spec"
+	"github.com/rcss-labs/yumdrake/internal/steps/resolve"
 	"github.com/rcss-labs/yumdrake/internal/store"
 	"github.com/rcss-labs/yumdrake/internal/workspace"
 )
@@ -43,6 +44,8 @@ type fixture struct {
 	ctx      context.Context
 	path     string // the workspace path the step reads
 	version  string // the group's version the plan was made for
+	// client, when set, is the Lambda client the leg uses instead of aws.
+	client resolve.LambdaAPI
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -133,7 +136,12 @@ func (f *fixture) run() queue.Outcome {
 			}
 			return aws.Config{}, nil
 		},
-		Clients:         func(aws.Config) Clients { return Clients{Lambda: f.aws} },
+		Clients: func(aws.Config) Clients {
+			if f.client != nil {
+				return Clients{Lambda: f.client}
+			}
+			return Clients{Lambda: f.aws}
+		},
 		S3:              func(aws.Config) workspace.S3 { return f.s3 },
 		Workspace:       WorkspaceDeps{Client: f.s3, Bucket: "ws-bucket", Prefix: "pfx/", Limits: workspace.Limits{MaxUnpackedBytes: 8 << 20, MaxEntries: 100}},
 		MaxPackageBytes: f.maxBytes,
