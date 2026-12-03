@@ -2,7 +2,7 @@ package spec
 
 // Actions lists every step action a job may use, in documentation order.
 var Actions = []string{
-	"copy-config", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume",
+	"copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume",
 	"s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "ec2-action", "asg-action",
 }
 
@@ -16,7 +16,40 @@ var InternalActions = []string{"restore-publish"}
 // single place that rule lives; every other layer asks it. A step of another
 // action can still need a version by writing {version}; see Step.NeedsVersion.
 func ActionNeedsVersion(use string) bool {
-	return use == "copy-config" || use == "ecs-deploy"
+	return use == "copy-config" || use == "ecs-deploy" || use == "ecr-promote"
+}
+
+// ActionDeploysImage says whether a step action deploys the version's image
+// from the service's own repository. The plan of such a step checks that the
+// image exists there, unless an ecr-promote step it needs brings it (see
+// Job.PromotionsFor). A new action that deploys the image joins this list, and
+// its plan check asks Job.PromotionsFor as ecs-deploy's does.
+func ActionDeploysImage(use string) bool {
+	return use == "ecs-deploy"
+}
+
+// PromotionsFor lists the ecr-promote steps of the group that a step deploying
+// the version's image needs, directly or through other steps: these bring the
+// image the deploy then uses, so the deploy's image check is made against what
+// they promote and not against the service's repository, where the image is
+// not yet. A promote that no such step waits for does not count: it may run
+// next to the deploy, which then deploys what the repository holds now.
+func (j Job) PromotionsFor(groupID string) []Step {
+	graph := newStepGraph(j.Steps)
+	var found []Step
+	seen := map[string]bool{}
+	for _, step := range j.Steps {
+		if step.Group != groupID || !ActionDeploysImage(step.Use) {
+			continue
+		}
+		for _, needed := range graph.neededSameGroup(step) {
+			if needed.Use == "ecr-promote" && !seen[needed.Name] {
+				seen[needed.Name] = true
+				found = append(found, needed)
+			}
+		}
+	}
+	return found
 }
 
 // ActionNeedsECS says whether a step action acts on an ECS service, so every

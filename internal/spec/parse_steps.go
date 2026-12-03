@@ -65,6 +65,8 @@ func (p *parser) step(n *yaml.Node) Step {
 		p.s3ActionStep(n, fields, &step)
 	case "git-checkout":
 		p.gitCheckoutStep(n, fields, &step)
+	case "ecr-promote":
+		p.ecrPromoteStep(n, fields, &step)
 	case "run-code":
 		p.runCodeStep(n, fields, &step)
 	case "s3-publish":
@@ -254,6 +256,33 @@ func (p *parser) gitCheckoutStep(n *yaml.Node, fields map[string]*yaml.Node, ste
 		step.Ref = p.template(node, "ref")
 	}
 	step.To = p.workspacePath(p.require(fields, n, "to"), "to")
+}
+
+// ecrPromoteStep reads from (the source repository name), from_account,
+// from_region and tag. Each may use placeholders; a field written out is
+// checked now, the rest once the placeholders are filled in.
+func (p *parser) ecrPromoteStep(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {
+	if node := p.require(fields, n, "from"); node != nil {
+		step.From = p.template(node, "from")
+		if step.From != "" && !strings.ContainsAny(step.From, "{}") && (!repositoryNamePattern.MatchString(step.From) || len(step.From) < 2 || len(step.From) > 256) {
+			p.add(node.Line, "from %q is invalid: expected an ECR repository name such as apps/api, not a URI", step.From)
+		}
+	}
+	if node := fields["from_account"]; node != nil {
+		step.FromAccount = p.accountField(node, "from_account")
+	}
+	if node := fields["from_region"]; node != nil {
+		step.FromRegion = p.template(node, "from_region")
+		if step.FromRegion != "" && !strings.ContainsAny(step.FromRegion, "{}") && !awsRegionPattern.MatchString(step.FromRegion) {
+			p.add(node.Line, "from_region %q is invalid: expected a region such as eu-central-1", step.FromRegion)
+		}
+	}
+	if node := fields["tag"]; node != nil {
+		step.Tag = p.template(node, "tag")
+		if step.Tag != "" && !strings.ContainsAny(step.Tag, "{}") && !imageTagPattern.MatchString(step.Tag) {
+			p.add(node.Line, "tag %q is invalid: use letters, digits, '_', '.' and '-' (at most 128 characters, not starting with '.' or '-')", step.Tag)
+		}
+	}
 }
 
 func (p *parser) runCodeStep(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {
