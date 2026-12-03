@@ -102,7 +102,7 @@ func scanScheduleView(r rowScanner) (Schedule, error) {
 func weekdaysForDB(days []int) []int16 {
 	out := make([]int16, len(days))
 	for i, d := range days {
-		out[i] = int16(d)
+		out[i] = int16(d) //nolint:gosec // a weekday is 0 to 6; the CHECK refuses anything else
 	}
 	return out
 }

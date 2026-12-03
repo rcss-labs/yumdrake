@@ -33,8 +33,8 @@ const (
 var environmentPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
 // errUserHasHistory is returned when a user to delete is named by runs, approvals,
-// freezes or audit entries.
-var errUserHasHistory = errors.New("this user has history (runs, approvals, freezes or audit entries) and can only be disabled")
+// freezes, schedules or audit entries.
+var errUserHasHistory = errors.New("this user has history (runs, approvals, freezes, schedules or audit entries) and can only be disabled")
 
 // errDeleteSelf is returned when an administrator tries to delete their own account.
 var errDeleteSelf = errors.New("you cannot delete your own account")
@@ -397,6 +397,17 @@ func (s *server) updateUser(w http.ResponseWriter, r *http.Request) {
 						return err
 					}
 					after["cli_logins_revoked"] = revoked
+					// Their schedules would run with an authority nobody can vouch for now.
+					paused, err := store.PauseSchedulesOwnedBy(ctx, tx, id, pauseReasonOwnerDisabled)
+					if err != nil {
+						return err
+					}
+					for _, scheduleID := range paused {
+						if err := audit.Record(ctx, tx, nil, s.Now(), audit.Event{Action: "schedule.pause", TargetType: "schedule",
+							TargetID: idString(scheduleID), Detail: map[string]any{"reason": pauseReasonOwnerDisabled, "owner_id": id}}); err != nil {
+							return err
+						}
+					}
 				}
 			}
 			if req.ManualGroupIDs != nil {

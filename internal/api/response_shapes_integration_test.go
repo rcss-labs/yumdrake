@@ -126,6 +126,9 @@ var notAListResponse = map[string]bool{
 	// checks its lists with nullSlices.
 	"GET /api/v1/runs/{id}/plan":   true,
 	"GET /api/v1/runs/{id}/events": true,
+	// A schedule's page needs a schedule; TestScheduleListsAreNeverNullAndEveryoneCanSee
+	// checks its lists with nullSlices.
+	"GET /api/v1/schedules/{id}": true,
 }
 
 // Every list a route returns is [] when empty, never null, on an empty
@@ -169,6 +172,7 @@ func TestNoRouteReturnsNullForAList(t *testing.T) {
 			Tokens []tokenResponse `json:"tokens"`
 		}]()),
 		list("GET /api/v1/freezes", "/api/v1/freezes", reflect.TypeFor[freezeListResponse]()),
+		list("GET /api/v1/schedules", "/api/v1/schedules", reflect.TypeFor[scheduleListResponse]()),
 		list("GET /api/v1/approvals", "/api/v1/approvals", reflect.TypeFor[approvalListResponse]()),
 		list("GET /api/v1/queue", "/api/v1/queue", reflect.TypeFor[queueResponse]()),
 		list("GET /api/v1/system/health", "/api/v1/system/health", reflect.TypeFor[healthResponse]()),

@@ -93,6 +93,10 @@ func TestDeleteUserWithHistoryIsRefused(t *testing.T) {
 		"lifted a freeze": func(id int64) {
 			f.exec(`INSERT INTO freezes (environment, reason, created_by, created_at, expires_at, lifted_by, lifted_at) VALUES ('dev-02', 'r', $1, now(), now() + interval '1 hour', $2, now())`, f.admin.ID, id)
 		},
+		"owns a schedule": func(id int64) {
+			f.exec(`INSERT INTO schedules (name, job_source_id, environment, selection, kind, weekdays, local_time, timezone, state, owner_id, next_fire_at)
+				VALUES ('s', $1, 'staging', '{}', 'weekly', '{1}', '10:00', 'UTC', 'active', $2, now() + interval '1 day')`, f.jobID, id)
+		},
 		"is the actor of an audit entry": func(id int64) {
 			p := auth.Principal{UserID: id, Email: "actor@example.test"}
 			if err := audit.Record(ctx, f.pool, &p, time.Now(), audit.Event{Action: "test.action"}); err != nil {
@@ -107,7 +111,7 @@ func TestDeleteUserWithHistoryIsRefused(t *testing.T) {
 			makeHistory(user.ID)
 			rec := f.asAdmin("DELETE", "/api/v1/admin/users/"+itoa(user.ID), nil)
 			f.expect(rec, http.StatusConflict, "conflict")
-			if !strings.Contains(rec.Body.String(), "can only be disabled") {
+			if !strings.Contains(rec.Body.String(), "freezes, schedules or audit entries) and can only be disabled") {
 				t.Errorf("body = %s, want the reason", rec.Body.String())
 			}
 			if !f.userExists(user.ID) {

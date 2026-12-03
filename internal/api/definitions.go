@@ -458,13 +458,7 @@ func (s *server) listJobs(w http.ResponseWriter, r *http.Request) {
 // segment is all digits, the row number older clients and the CLI send. It
 // writes the 404 or 500 itself and reports whether it found the job.
 func (s *server) jobFromPath(w http.ResponseWriter, r *http.Request) (store.JobSource, bool) {
-	segment := r.PathValue("id")
-	job, err := store.GetJobSourceByJobID(r.Context(), s.Pool, segment)
-	if errors.Is(err, store.ErrNotFound) {
-		if number, convErr := strconv.ParseInt(segment, 10, 64); convErr == nil && number > 0 && isDigits(segment) {
-			job, err = store.GetJobSource(r.Context(), s.Pool, number)
-		}
-	}
+	job, err := s.jobByRef(r.Context(), r.PathValue("id"))
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		notFound(w, "job")

@@ -399,8 +399,8 @@ func (s *server) routes() []routeDef {
 		{"GET /api/v1/jobs/{id}", auth.View, s.getJob},
 		{"POST /api/v1/jobs/{id}/sync", auth.ManageJobs, s.syncJob},
 		{"GET /api/v1/jobs/{id}/versions", auth.View, s.getJobVersions},
-	}, append(s.runRoutes(), append(s.accessRoutes(), append(s.freezeRoutes(), append(s.slackRoutes(), append(s.overviewRoutes(), append(s.versionRoutes(),
-		append(s.queueRoutes(), append(s.serviceRoutes(), append(s.secretRoutes(), s.healthRoutes()...)...)...)...)...)...)...)...)...)...)
+	}, append(s.runRoutes(), append(s.accessRoutes(), append(s.freezeRoutes(), append(s.scheduleRoutes(), append(s.slackRoutes(), append(s.overviewRoutes(), append(s.versionRoutes(),
+		append(s.queueRoutes(), append(s.serviceRoutes(), append(s.secretRoutes(), s.healthRoutes()...)...)...)...)...)...)...)...)...)...)...)
 }
 
 type errorBody struct {
