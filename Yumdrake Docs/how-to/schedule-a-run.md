@@ -36,7 +36,7 @@ A schedule is refused, with the reason, when:
 
 - the job has problems or was never read, or the environment is unknown or not allowed by the job's labels;
 - the selection is not valid for the job and the inventory;
-- the job needs approval in that environment (by its own label, or because the selection changes an account whose environments need approval). The environment is shown disabled in the form: `This job needs approval in <environment>, so it cannot be scheduled.`;
+- the job needs approval in that environment, by its own label or because the selection changes an account whose environments need approval: `This job needs approval in <environment>, so it cannot be scheduled.` The form shows an environment disabled when the job's own approval labels cover it; an approval needed only because of a foreign account is refused when you save, with that message;
 - a one-off time is in the past or more than 365 days ahead, or a weekly schedule has no weekday;
 - you already own 50 schedules.
 
@@ -53,7 +53,7 @@ The orchestrator looks for due schedules every sweep, a couple of seconds, so a 
 | **created** | A run was created and started. The firing links to it. |
 | **missed** | The due time was more than 10 minutes in the past, for example because the orchestrator was down. Nothing is created and there is no catch-up. |
 | **skipped** | The previous run this schedule created has not reached a final state. Nothing is created. |
-| **refused** | The run could not be created: the owner lacks `run`, is disabled or is over the quota, the job now needs approval, the job has problems, the selection is no longer valid, or an account is not connected. The reason is recorded. |
+| **refused** | The run could not be created: the owner lacks `run`, is disabled or is over the quota, the job now needs approval, the job has problems, the selection is no longer valid, or an account is not connected. The reason is recorded. When the system itself fails while creating the run, the reason is `internal error; see the orchestrator log`, and the cause is in that log. |
 
 A **refused** firing is also posted to the job's `notify.slack` channel when it has one: `Scheduled run <name> could not start: <reason>`.
 
@@ -67,11 +67,11 @@ Times are kept in the schedule's time zone. A local time that does not exist on 
 
 - **Pause** stops it firing; **Resume** starts it again at its next time. A schedule whose owner is disabled cannot be resumed: edit it first.
 - **Edit** changes any setting and makes you the owner. It does not pause or resume by itself, except that it clears the pause reason `owner disabled`. Editing a done one-off and giving it a future time makes it active again.
-- **Delete** removes the schedule and its firing history. Runs it already started stay, and their page says the schedule no longer exists.
+- **Delete** removes the schedule and its firing history. Runs it already started stay; they keep `via` `schedule`, but with no link, because the schedule is gone.
 
 ## Where to see a scheduled run
 
-A run started by a schedule shows `Started by schedule <name>, owned by <person>` on its page, with a link to the schedule, and `via` is `schedule` in the API. The audit log records `schedule.create`, `schedule.update` (with the old and new owner), `schedule.pause`, `schedule.resume`, `schedule.delete`, and the `run.create` entry names the schedule.
+A run started by a schedule shows `Started by schedule <name>, owned by <person>` on its page, with a link to the schedule, and `via` is `schedule` in the API. The person is the one the run ran as, who may no longer own the schedule if someone has edited it since. The audit log records `schedule.create`, `schedule.update` (with the old and new owner), `schedule.pause`, `schedule.resume`, `schedule.delete`, and the `run.create` entry names the schedule.
 
 ## What schedules do not do
 
