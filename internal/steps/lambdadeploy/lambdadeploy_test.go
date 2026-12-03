@@ -2,8 +2,8 @@ package lambdadeploy
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
-	"math/rand"
 	"strings"
 	"testing"
 	"time"
@@ -281,9 +281,10 @@ func TestAWorkspaceZipFileIsSentAsItIs(t *testing.T) {
 func TestAPackageAboveTheLimitIsRefusedBeforeAnyCall(t *testing.T) {
 	f := newFixture(t)
 	f.maxBytes = 2 << 20
-	random := rand.New(rand.NewSource(1))
 	big := make([]byte, 3<<20) // incompressible, so the zip is as large
-	random.Read(big)
+	if _, err := rand.Read(big); err != nil {
+		t.Fatal(err)
+	}
 	f.writeFolder(map[string]string{"index.js": string(big)})
 	out := f.run()
 	f.want(out, "failed")
@@ -536,7 +537,7 @@ func TestTheTimeoutIsMeasuredFromTheFirstStartAfterATakeover(t *testing.T) {
 	f.timeout = time.Minute
 	f.aws.after["lambda:UpdateFunctionCode"] = []error{errDropped}
 	f.want(f.run(), "unknown")
-	f.clock.Sleep(context.Background(), 5*time.Minute) // the runner was down for five minutes
+	_ = f.clock.Sleep(context.Background(), 5*time.Minute) // the runner was down for five minutes
 	f.env.Attempt = 2
 	start := f.clock.Now()
 	out := f.run()

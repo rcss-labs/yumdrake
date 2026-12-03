@@ -40,10 +40,11 @@ func TestWhereAliasPointsNowIsNotPartOfTheIdentityOfARestore(t *testing.T) {
 			RestoreLambda: &RestoreLambda{SourceRun: 1, SourceStep: "deploy-fn", Function: "orders-fn", Region: "eu-west-1", Alias: "live", BackTo: "7", SetVersion: "8", AliasNow: now},
 		}}}}}
 	}
-	if Identity(restore("8")) != Identity(restore("8")) {
+	first, again := restore("8"), restore("8")
+	if Identity(first) != Identity(again) {
 		t.Fatal("the identity is not stable")
 	}
-	if Identity(restore("8")) != Identity(restore("9")) {
+	if Identity(first) != Identity(restore("9")) {
 		t.Error("where the alias points now changed the identity")
 	}
 	other := restore("8")

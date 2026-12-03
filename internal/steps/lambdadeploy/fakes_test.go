@@ -3,7 +3,7 @@ package lambdadeploy
 import (
 	"bytes"
 	"context"
-	"crypto/md5"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -244,8 +244,8 @@ type fakeS3 struct {
 func newFakeS3() *fakeS3 { return &fakeS3{objects: map[string][]byte{}, versions: map[string]string{}} }
 
 func etagOf(data []byte) string {
-	sum := md5.Sum(data)
-	return `"` + hex.EncodeToString(sum[:]) + `"`
+	sum := sha256.Sum256(data)
+	return `"` + hex.EncodeToString(sum[:16]) + `"`
 }
 
 func (s *fakeS3) put(bucket, key string, data []byte) {
