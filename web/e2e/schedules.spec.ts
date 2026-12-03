@@ -40,11 +40,11 @@ test('a person creates a weekly schedule, sees it listed, pauses it and deletes 
   await page.getByLabel('Name').fill(scheduleName)
   await chooseOption(page, page.getByLabel('Job'), { label: jobTitle })
   await expectValue(page.getByLabel('Environment'), 'hetzner-01')
-  await page.getByRole('button', { name: 'Weekly' }).click()
-  await page.getByRole('checkbox', { name: 'Mon' }).check()
-  await page.getByRole('checkbox', { name: 'Fri' }).check()
+  await page.getByRole('button', { name: 'Every week' }).click()
+  await page.getByRole('button', { name: 'Monday' }).click()
+  await page.getByRole('button', { name: 'Friday' }).click()
   await page.getByLabel('Time', { exact: true }).fill('20:00')
-  await page.getByRole('button', { name: 'Save schedule' }).click()
+  await page.getByRole('button', { name: 'Create schedule' }).click()
 
   // The schedule's own page, then the list.
   await expect(page.getByRole('heading', { name: scheduleName, level: 1 })).toBeVisible()
@@ -55,10 +55,13 @@ test('a person creates a weekly schedule, sees it listed, pauses it and deletes 
   await expect(row).toBeVisible()
   await expect(row).toContainText('hetzner-01')
 
-  // Pause it, then delete it after the confirmation.
-  await row.getByRole('button', { name: `Pause ${scheduleName}` }).click()
-  await expect(row.getByText('paused')).toBeVisible()
-  await row.getByRole('button', { name: `Delete ${scheduleName}` }).click()
+  // Pause it with the switch on its row, then delete it from its own page after the confirmation.
+  await row.getByRole('switch', { name: `Pause ${scheduleName}` }).click()
+  await expect(row.getByRole('switch', { name: `Resume ${scheduleName}` })).toHaveAttribute('aria-checked', 'false')
+  await row.getByRole('link', { name: scheduleName }).click()
+  await expect(page.getByRole('heading', { name: new RegExp(scheduleName), level: 1 })).toBeVisible()
+  await page.getByRole('button', { name: 'Delete', exact: true }).click()
   await page.getByRole('button', { name: 'Delete schedule' }).click()
+  await expect(page).toHaveURL(/\/schedules$/)
   await expect(page.getByText('Nothing is scheduled yet.')).toBeVisible()
 })

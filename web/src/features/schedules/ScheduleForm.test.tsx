@@ -1,21 +1,21 @@
-import { screen, waitFor } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../../App'
 import { renderApp } from '../../test/render'
 import { adminMe, mockState, qaMe, requests, scheduleManagerMe } from '../../test/server'
-import { chooseOption, optionLabels, optionNamed, selectedValue } from '../../test/select'
+import { chooseOption, selectedValue } from '../../test/select'
 
 const saved = () => requests.filter((request) => request.path === '/api/v1/schedules' && request.method === 'POST')
 
 async function openNew(me = adminMe) {
   const view = renderApp(<App />, { route: '/schedules/new', me })
-  await screen.findByRole('button', { name: 'Save schedule' })
+  await screen.findByRole('button', { name: 'Create schedule' })
   return view
 }
 
 async function chooseJob(job = 'deploy-backend') {
-  await waitFor(async () => expect(await optionLabels(userEvent, screen.getByLabelText('Job'))).toContain('Backend and microservices'))
+  await screen.findByRole('option', { name: 'Backend and microservices' })
   await chooseOption(userEvent, screen.getByLabelText('Job'), job)
   await screen.findAllByText(/Backend services|Portal services|billing/)
 }
@@ -25,13 +25,13 @@ describe('the schedule form', () => {
     await openNew()
     await chooseJob()
     await userEvent.type(screen.getByLabelText('Name'), 'Nightly backend')
-    await userEvent.click(screen.getByRole('button', { name: 'Weekly' }))
-    await userEvent.click(screen.getByRole('checkbox', { name: 'Mon' }))
-    await userEvent.click(screen.getByRole('checkbox', { name: 'Wed' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Every week' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Monday' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Wednesday' }))
     await userEvent.clear(screen.getByLabelText('Time'))
     await userEvent.type(screen.getByLabelText('Time'), '20:30')
     expect(selectedValue(screen.getByLabelText('Time zone'))).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone)
-    await userEvent.click(screen.getByRole('button', { name: 'Save schedule' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Create schedule' }))
     await waitFor(() => expect(saved()).toHaveLength(1))
     expect(saved()[0]!.body).toEqual({
       name: 'Nightly backend',
@@ -54,7 +54,7 @@ describe('the schedule form', () => {
     await userEvent.clear(screen.getByLabelText('Time'))
     await userEvent.type(screen.getByLabelText('Time'), '22:00')
     await chooseOption(userEvent, screen.getByLabelText('Time zone'), 'UTC')
-    await userEvent.click(screen.getByRole('button', { name: 'Save schedule' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Create schedule' }))
     await waitFor(() => expect(saved()).toHaveLength(1))
     expect(saved()[0]!.body).toMatchObject({ kind: 'once', once_at: '2026-12-03T22:00:00.000Z', timezone: 'UTC' })
   })
@@ -62,9 +62,9 @@ describe('the schedule form', () => {
   it('shows an environment where the job needs approval disabled, with the reason', async () => {
     await openNew()
     await chooseJob()
-    const option = await optionNamed(userEvent, await screen.findByLabelText('Environment'), /^prod-01 /)
-    expect(option.disabled).toBe(true)
-    expect(option.text).toContain('Needs approval, so it cannot be scheduled')
+    const option = await within(await screen.findByLabelText('Environment')).findByRole('option', { name: /^prod-01 / })
+    expect(option).toBeDisabled()
+    expect(option).toHaveTextContent('Needs approval, so it cannot be scheduled')
   })
 
   it('shows the reason of a 422 and keeps the form', async () => {
@@ -73,26 +73,26 @@ describe('the schedule form', () => {
     await userEvent.type(screen.getByLabelText('Name'), 'Past')
     await userEvent.click(screen.getByRole('button', { name: 'Once' }))
     await userEvent.type(screen.getByLabelText('Date'), '2020-01-01')
-    await userEvent.click(screen.getByRole('button', { name: 'Save schedule' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Create schedule' }))
     expect(await screen.findByText('the time must be in the future')).toBeInTheDocument()
     expect(screen.getByLabelText('Name')).toHaveValue('Past')
   })
 
   it('on edit, says the editor becomes the owner, loads the schedule, and saves with PUT', async () => {
     renderApp(<App />, { route: '/schedules/1/edit', me: scheduleManagerMe })
-    await screen.findByRole('button', { name: 'Save schedule' })
+    await screen.findByRole('button', { name: 'Save changes' })
     expect(screen.getByText('Saving makes you the owner of this schedule.')).toBeInTheDocument()
     expect(screen.getByLabelText('Name')).toHaveValue('Weekday evening backend')
     expect(screen.getByLabelText('Time')).toHaveValue('20:00')
     expect(screen.getByLabelText('Job')).toBeDisabled()
-    await userEvent.click(screen.getByRole('button', { name: 'Save schedule' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
     await waitFor(() => expect(mockState().schedules.find((s) => s.id === 1)?.owner_name).toBe('Maya Segal'))
   })
 
   it('opens from the Run tab with the job, environment and choices already filled in', async () => {
     renderApp(<App />, { route: '/jobs/deploy-backend?tab=run&env=hetzner-02', me: adminMe })
     await userEvent.click(await screen.findByRole('button', { name: 'Schedule…' }))
-    await screen.findByRole('button', { name: 'Save schedule' })
+    await screen.findByRole('button', { name: 'Create schedule' })
     expect(selectedValue(screen.getByLabelText('Job'))).toBe('deploy-backend')
     expect(selectedValue(screen.getByLabelText('Environment'))).toBe('hetzner-02')
   })
@@ -101,5 +101,109 @@ describe('the schedule form', () => {
     renderApp(<App />, { route: '/jobs/deploy-backend?tab=run', me: qaMe })
     await screen.findByRole('button', { name: 'Run' })
     expect(screen.queryByRole('button', { name: 'Schedule…' })).not.toBeInTheDocument()
+  })
+
+  it('has a breadcrumb back to Schedules and names the page', async () => {
+    await openNew()
+    const crumbs = within(screen.getByRole('navigation', { name: 'Breadcrumb' }))
+    expect(crumbs.getByRole('link', { name: 'Schedules' })).toHaveAttribute('href', '/schedules')
+    expect(screen.getByRole('heading', { name: 'New schedule', level: 1 })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Cancel' })).toHaveAttribute('href', '/schedules')
+  })
+
+  it('picks weekdays with toggle buttons, Sunday first, and sets them with the presets', async () => {
+    await openNew()
+    const days = within(screen.getByRole('group', { name: 'Days' }))
+    expect(days.getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual([
+      'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday',
+    ])
+    const pressed = () => days.getAllByRole('button').filter((button) => button.getAttribute('aria-pressed') === 'true').map((button) => button.getAttribute('aria-label'))
+    expect(pressed()).toEqual([])
+    await userEvent.click(days.getByRole('button', { name: 'Tuesday' }))
+    expect(pressed()).toEqual(['Tuesday'])
+    await userEvent.click(days.getByRole('button', { name: 'Tuesday' }))
+    expect(pressed()).toEqual([])
+    await userEvent.click(screen.getByRole('button', { name: 'Sun–Thu' }))
+    expect(pressed()).toEqual(['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday'])
+    await userEvent.click(screen.getByRole('button', { name: 'Every day' }))
+    expect(pressed()).toHaveLength(7)
+    await userEvent.click(screen.getByRole('button', { name: 'Clear' }))
+    expect(pressed()).toEqual([])
+  })
+
+  it('asks for at least one day while none is picked, and only for a weekly schedule', async () => {
+    await openNew()
+    expect(screen.getByText('Pick at least one day.')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Monday' }))
+    expect(screen.queryByText('Pick at least one day.')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Clear' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Once' }))
+    expect(screen.queryByText('Pick at least one day.')).not.toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Days' })).not.toBeInTheDocument()
+  })
+
+  it('still refuses to save a weekly schedule without a day and says why', async () => {
+    await openNew()
+    await chooseJob()
+    await userEvent.type(screen.getByLabelText('Name'), 'No days')
+    await userEvent.click(screen.getByRole('button', { name: 'Create schedule' }))
+    expect(await screen.findByText('Choose at least one weekday')).toBeInTheDocument()
+    expect(saved()).toHaveLength(0)
+  })
+
+  it('shows the Runs as you note and, when editing, that saving makes you the owner', async () => {
+    await openNew()
+    expect(screen.getByText('Runs as you. If you lose permission to run this job, it pauses itself.')).toBeInTheDocument()
+    expect(screen.queryByText('Saving makes you the owner of this schedule.')).not.toBeInTheDocument()
+  })
+})
+
+describe('the schedule form summary', () => {
+  // Fri 27 Nov 2026 08:00 UTC. Only the clock's date is faked, so timers and the network behave.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-11-27T08:00:00Z'))
+  })
+  afterEach(() => vi.useRealTimers())
+
+  const summary = () => within(screen.getByRole('complementary', { name: 'Summary' }))
+
+  it('says in a sentence what will run and when, and lists the first three runs on the chosen clock', async () => {
+    await openNew()
+    await chooseJob()
+    await chooseOption(userEvent, screen.getByLabelText('Time zone'), 'UTC')
+    await userEvent.click(screen.getByRole('button', { name: 'Monday' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Wednesday' }))
+    await userEvent.clear(screen.getByLabelText('Time'))
+    await userEvent.type(screen.getByLabelText('Time'), '20:30')
+    expect(summary().getByText('Deploy Backend services from Backend and microservices to hetzner-01, Mon, Wed at 20:30 (UTC).')).toBeInTheDocument()
+    const first = within(summary().getByRole('list', { name: 'First runs' })).getAllByRole('listitem')
+    expect(first.map((item) => item.textContent)).toEqual(['Mon 30 Nov · 20:30in 3 days', 'Wed 2 Dec · 20:30in 5 days', 'Mon 7 Dec · 20:30in 10 days'])
+  })
+
+  it('asks for a day when none is picked', async () => {
+    await openNew()
+    await chooseJob()
+    expect(summary().getByText('Pick a day to see when it runs.')).toBeInTheDocument()
+    expect(summary().getByText(/on no days yet/)).toBeInTheDocument()
+  })
+
+  it('describes a one-off with its date and the one time it will run', async () => {
+    await openNew()
+    await chooseJob()
+    await userEvent.click(screen.getByRole('button', { name: 'Once' }))
+    await chooseOption(userEvent, screen.getByLabelText('Time zone'), 'UTC')
+    await userEvent.type(screen.getByLabelText('Date'), '2026-12-03')
+    await userEvent.clear(screen.getByLabelText('Time'))
+    await userEvent.type(screen.getByLabelText('Time'), '22:00')
+    expect(summary().getByText('Deploy Backend services from Backend and microservices to hetzner-01, once on Thu 3 Dec at 22:00 (UTC).')).toBeInTheDocument()
+    expect(within(summary().getByRole('list', { name: 'First runs' })).getByText('Thu 3 Dec · 22:00')).toBeInTheDocument()
+  })
+
+  it('shows the problem next to the Save button', async () => {
+    await openNew()
+    await chooseJob()
+    await userEvent.click(screen.getByRole('button', { name: 'Create schedule' }))
+    expect(await summary().findByText('Give the schedule a name')).toBeInTheDocument()
   })
 })
