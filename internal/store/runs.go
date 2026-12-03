@@ -371,21 +371,21 @@ func StepsOfRun(ctx context.Context, db DBTX, runID int64) ([]RunStep, error) {
 // (their email when they have no name).
 type RunNames struct {
 	JobName, RequestedByName string
-	// ScheduleName and ScheduleOwnerName name the schedule that started the run
-	// and its owner; empty for a run no schedule started.
-	ScheduleName, ScheduleOwnerName string
+	// ScheduleName names the schedule that started the run; empty for a run no
+	// schedule started. The run ran as RequestedByName, not as the schedule's
+	// current owner, who may be someone who edited it since.
+	ScheduleName string
 }
 
 // NamesOfRuns reads the names of the given runs in one query. A run id that does not exist is absent from the map.
 func NamesOfRuns(ctx context.Context, db DBTX, runIDs []int64) (map[int64]RunNames, error) {
 	rows, err := db.Query(ctx,
 		`SELECT r.id, js.title, COALESCE(NULLIF(u.name, ''), u.email),
-			COALESCE(sc.name, ''), COALESCE(NULLIF(so.name, ''), so.email, '')
+			COALESCE(sc.name, '')
 		 FROM runs r
 		 JOIN job_sources js ON js.id = r.job_source_id
 		 JOIN users u ON u.id = r.requested_by
 		 LEFT JOIN schedules sc ON sc.id = r.schedule_id
-		 LEFT JOIN users so ON so.id = sc.owner_id
 		 WHERE r.id = ANY($1)`, runIDs)
 	if err != nil {
 		return nil, fmt.Errorf("names of runs: %w", mapError(err))
@@ -395,7 +395,7 @@ func NamesOfRuns(ctx context.Context, db DBTX, runIDs []int64) (map[int64]RunNam
 	for rows.Next() {
 		var id int64
 		var n RunNames
-		if err := rows.Scan(&id, &n.JobName, &n.RequestedByName, &n.ScheduleName, &n.ScheduleOwnerName); err != nil {
+		if err := rows.Scan(&id, &n.JobName, &n.RequestedByName, &n.ScheduleName); err != nil {
 			return nil, fmt.Errorf("names of runs: %w", mapError(err))
 		}
 		names[id] = n

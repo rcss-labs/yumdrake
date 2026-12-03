@@ -442,21 +442,31 @@ func TestDisablingAUserPausesOnlyTheirSchedulesAndEnablingDoesNotResume(t *testi
 	}
 }
 
-func TestARunStartedBySchedulePointsAtIt(t *testing.T) {
+func TestARunStartedBySchedulePointsAtItAndNamesWhoItRanAs(t *testing.T) {
 	f := newRunFixture(t)
-	token, _ := f.schedulers("noa")
-	created := f.saved(token, "Nightly")
-	runID := f.insertRun(seededRun{state: "queued"})
+	noa, noaID := f.schedulers("noa")
+	dana, _ := f.schedulers("dana")
+	created := f.saved(noa, "Nightly")
+	runID := f.insertRun(seededRun{state: "queued", requestedBy: noaID})
 	f.exec(`UPDATE runs SET via = 'schedule', schedule_id = $2 WHERE id = $1`, runID, idOf(created))
 
-	run := decodeObject(t, f.as(token, "GET", fmt.Sprintf("/api/v1/runs/%d", runID), nil))
-	if run["via"] != "schedule" || run["schedule_name"] != "Nightly" || run["schedule_owner_name"] != "noa" || run["schedule_id"] != created["id"] {
-		t.Errorf("run = via %v schedule %v/%v/%v", run["via"], run["schedule_id"], run["schedule_name"], run["schedule_owner_name"])
+	// Dana edits the schedule and so owns it now; the old run still ran as noa.
+	f.expect(f.as(dana, "PUT", schedulePath(created, ""), weeklyBody("Nightly")), http.StatusOK, "")
+
+	run := decodeObject(t, f.as(noa, "GET", fmt.Sprintf("/api/v1/runs/%d", runID), nil))
+	if run["via"] != "schedule" || run["schedule_name"] != "Nightly" || run["schedule_id"] != created["id"] {
+		t.Errorf("run = via %v schedule %v/%v", run["via"], run["schedule_id"], run["schedule_name"])
+	}
+	if run["requested_by_name"] != "noa" {
+		t.Errorf("requested_by_name = %v, want noa, who the run ran as, not the schedule's current owner", run["requested_by_name"])
+	}
+	if _, present := run["schedule_owner_name"]; present {
+		t.Errorf("the run still carries schedule_owner_name, which names whoever owns the schedule now")
 	}
 	other := f.insertRun(seededRun{state: "queued"})
-	plain := decodeObject(t, f.as(token, "GET", fmt.Sprintf("/api/v1/runs/%d", other), nil))
-	if plain["schedule_id"] != nil || plain["schedule_name"] != "" || plain["schedule_owner_name"] != "" {
-		t.Errorf("an ordinary run carries schedule fields: %v %v %v", plain["schedule_id"], plain["schedule_name"], plain["schedule_owner_name"])
+	plain := decodeObject(t, f.as(noa, "GET", fmt.Sprintf("/api/v1/runs/%d", other), nil))
+	if plain["schedule_id"] != nil || plain["schedule_name"] != "" {
+		t.Errorf("an ordinary run carries schedule fields: %v %v", plain["schedule_id"], plain["schedule_name"])
 	}
 }
 

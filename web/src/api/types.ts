@@ -855,8 +855,6 @@ export interface RunBase {
   /** The schedule that started the run (via "schedule"); null or absent otherwise, or when it was deleted. */
   schedule_id?: number | null;
   schedule_name?: string;
-  /** The name of the schedule's owner. */
-  schedule_owner_name?: string;
 }
 
 /** GET /api/v1/runs rows. */

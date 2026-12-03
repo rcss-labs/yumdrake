@@ -30,7 +30,7 @@ export function RunFacts({ run }: { run: RunDetail }) {
           <div>{run.requested_by_name}</div>
           {run.via === 'schedule' && run.schedule_id ? (
             <div className="run-fact-sub">
-              Started by schedule <Link to={`/schedules/${run.schedule_id}`}>{run.schedule_name}</Link>, owned by {run.schedule_owner_name}
+              Started by schedule <Link to={`/schedules/${run.schedule_id}`}>{run.schedule_name}</Link>, owned by {run.requested_by_name}
             </div>
           ) : (
             run.via && <div className="run-fact-sub">{`via ${run.via}`}</div>
