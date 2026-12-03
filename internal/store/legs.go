@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // ErrLegMoved is returned by SetLegState when the leg is not in a state from
@@ -21,7 +23,13 @@ type Leg struct {
 	Service, Version string
 	State            string
 	Attempt          int
-	Generation       int64
+	// Try is which whole try of a retried step this is (1 for a step without
+	// retry); RetryAt is when a leg waiting for its next try may be queued. Try
+	// counts failed tries that were given up and begun again, Attempt counts
+	// claims within one try.
+	Try        int
+	RetryAt    *time.Time
+	Generation int64
 	// LeaseExpiries counts how often the leg's lease ran out (queue.Sweep); a
 	// graceful Release does not count. Attempt counts claims.
 	LeaseExpiries   int
@@ -53,13 +61,13 @@ type Op struct {
 
 const legColumns = `id, run_id, step_id, kind, service, version, state, attempt, generation, lease_expiries, runner_id,
 	lease_until, cancel_requested, resume, result, failure_short, failure_detail,
-	queued_at, started_at, finished_at, input`
+	queued_at, started_at, finished_at, input, try, retry_at`
 
 func scanLeg(r rowScanner) (Leg, error) {
 	var l Leg
 	err := r.Scan(&l.ID, &l.RunID, &l.StepID, &l.Kind, &l.Service, &l.Version, &l.State, &l.Attempt,
 		&l.Generation, &l.LeaseExpiries, &l.RunnerID, &l.LeaseUntil, &l.CancelRequested, &l.Resume, &l.Result,
-		&l.FailureShort, &l.FailureDetail, &l.QueuedAt, &l.StartedAt, &l.FinishedAt, &l.Input)
+		&l.FailureShort, &l.FailureDetail, &l.QueuedAt, &l.StartedAt, &l.FinishedAt, &l.Input, &l.Try, &l.RetryAt)
 	return l, err
 }
 
@@ -69,15 +77,18 @@ func InsertLeg(ctx context.Context, tx DBTX, l Leg) (Leg, error) {
 	if l.State == "" {
 		l.State = "pending"
 	}
+	if l.Try == 0 {
+		l.Try = 1
+	}
 	got, err := scanLeg(tx.QueryRow(ctx,
 		`INSERT INTO legs (run_id, step_id, kind, service, version, state, attempt, generation, runner_id,
 			lease_until, cancel_requested, resume, result, failure_short, failure_detail,
-			queued_at, started_at, finished_at, input)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+			queued_at, started_at, finished_at, input, try, retry_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
 		 RETURNING `+legColumns,
 		l.RunID, l.StepID, l.Kind, l.Service, l.Version, l.State, l.Attempt, l.Generation, l.RunnerID,
 		dbTimePtr(l.LeaseUntil), l.CancelRequested, l.Resume, l.Result, l.FailureShort, l.FailureDetail,
-		dbTimePtr(l.QueuedAt), dbTimePtr(l.StartedAt), dbTimePtr(l.FinishedAt), l.Input))
+		dbTimePtr(l.QueuedAt), dbTimePtr(l.StartedAt), dbTimePtr(l.FinishedAt), l.Input, l.Try, dbTimePtr(l.RetryAt)))
 	if err != nil {
 		return Leg{}, fmt.Errorf("insert leg: %w", mapError(err))
 	}
@@ -295,4 +306,53 @@ func ServicesWithDoneOperation(ctx context.Context, db DBTX, runID int64, names 
 		return nil, fmt.Errorf("services with done operations: %w", mapError(err))
 	}
 	return services, nil
+}
+
+// RetryLeg gives a failed leg its next try: the leg goes back to pending on
+// try fromTry+1, to be queued once wait has passed, and starts clean. Its
+// operations, checkpoint, result and failure of the failed try are dropped, so
+// nothing the executor recorded for try fromTry makes the new try think its
+// work is done; generation and log stay (the generation only grows, it fences
+// stale runners). line, when not empty, is added to the leg's log as the leg
+// is reset.
+//
+// The move is conditional on the leg still being failed on fromTry, so two
+// orchestrators advancing one run cannot both begin the next try or skip one:
+// the loser gets ErrLegMoved and changes nothing.
+func RetryLeg(ctx context.Context, tx DBTX, legID int64, fromTry int, wait time.Duration, now time.Time, line string) error {
+	var runID int64
+	err := tx.QueryRow(ctx,
+		`UPDATE legs SET state = 'pending', try = try + 1,
+			retry_at = $3::timestamptz + make_interval(secs => $4::float8),
+			attempt = 0, lease_expiries = 0, runner_id = '', lease_until = NULL, cancel_requested = false,
+			resume = NULL, result = NULL, failure_short = '', failure_detail = '',
+			queued_at = NULL, started_at = NULL, finished_at = NULL
+		 WHERE id = $1 AND state = 'failed' AND try = $2
+		 RETURNING run_id`, legID, fromTry, dbTime(now), wait.Seconds()).Scan(&runID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("retry leg: %w", ErrLegMoved)
+	}
+	if err != nil {
+		return fmt.Errorf("retry leg: %w", mapError(err))
+	}
+	if _, err := tx.Exec(ctx, "DELETE FROM operations WHERE leg_id = $1", legID); err != nil {
+		return fmt.Errorf("retry leg: drop operations: %w", mapError(err))
+	}
+	if line == "" {
+		return nil
+	}
+	return AppendLegLine(ctx, tx, runID, legID, "warn", line, now)
+}
+
+// GiveUpLeg puts prefix in front of the failure reason of a leg that failed its
+// last try, once: a reason that already starts with it is left alone. It does
+// nothing for a leg that is not failed on try.
+func GiveUpLeg(ctx context.Context, tx DBTX, legID int64, try int, prefix string) error {
+	_, err := tx.Exec(ctx,
+		`UPDATE legs SET failure_short = $3 || failure_short
+		 WHERE id = $1 AND state = 'failed' AND try = $2 AND left(failure_short, length($3)) <> $3`, legID, try, prefix)
+	if err != nil {
+		return fmt.Errorf("give up leg: %w", mapError(err))
+	}
+	return nil
 }

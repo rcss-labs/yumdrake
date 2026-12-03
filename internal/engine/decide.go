@@ -2,8 +2,10 @@ package engine
 
 import (
 	"encoding/json"
+	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/store"
@@ -35,6 +37,8 @@ type View struct {
 	// queued, claimed or running.
 	RunningInEnv, RunningInAccount int
 	Limits                         Limits
+	// Now is the time a leg waiting for its next try is compared against.
+	Now time.Time
 }
 
 // Limits caps the legs in flight. A value of 0 or less means no limit.
@@ -72,7 +76,30 @@ type Decision struct {
 	ReleaseLocks bool
 	// FailUnauthorized asks Advance to audit the failure as run.fail_unauthorized.
 	FailUnauthorized bool
+	// RetryLegs are failed legs of steps with tries left: each is reset to a
+	// clean pending leg that waits for its next try. GiveUpLegs are legs that
+	// failed their last try.
+	RetryLegs  []LegRetry
+	GiveUpLegs []LegGiveUp
 }
+
+// LegRetry says a failed leg gets another try.
+type LegRetry struct {
+	LegID int64
+	// Try is the try that failed; the leg moves to Try+1 of Of.
+	Try, Of int
+	Wait    time.Duration
+	Reason  string
+}
+
+// LegGiveUp says a leg failed its last of Of tries.
+type LegGiveUp struct {
+	LegID   int64
+	Try, Of int
+}
+
+// GiveUpPrefix starts the failure reason of a leg that used all its tries.
+func GiveUpPrefix(tries int) string { return fmt.Sprintf("after %d tries: ", tries) }
 
 const (
 	legPending   = "pending"
@@ -312,10 +339,56 @@ func decideRunning(v View) Decision {
 		d.NewState = "invalidated"
 		return d
 	}
+	// A failed leg whose step has tries left is not settled: it waits for its
+	// next try, so dependents neither start nor are skipped and the run does
+	// not end. The view Decide goes on with shows it as the pending leg it is
+	// about to become.
+	retries, giveUps, legs := planRetries(v)
+	v.Legs = legs
+	var d Decision
 	if allSettled(v.Legs) {
-		return finish(v, false)
+		d = finish(v, false)
+	} else {
+		d = scheduleStepLegs(v)
 	}
-	return scheduleStepLegs(v)
+	d.RetryLegs, d.GiveUpLegs = retries, giveUps
+	return d
+}
+
+// planRetries finds the failed step legs that have tries left and those that
+// failed their last try without it being recorded in their reason yet. The
+// returned legs are v.Legs with each retried leg replaced by its next state:
+// pending, on the next try, ready at the end of its wait.
+func planRetries(v View) (retries []LegRetry, giveUps []LegGiveUp, legs []store.Leg) {
+	attempts := map[int64]store.RunStep{}
+	for _, s := range v.Steps {
+		if s.RetryAttempts > 0 {
+			attempts[s.ID] = s
+		}
+	}
+	if len(attempts) == 0 {
+		return nil, nil, v.Legs
+	}
+	legs = make([]store.Leg, len(v.Legs))
+	copy(legs, v.Legs)
+	for i, l := range legs {
+		if l.Kind != "step" || l.State != legFailed || l.StepID == nil {
+			continue
+		}
+		step, ok := attempts[*l.StepID]
+		if !ok {
+			continue
+		}
+		switch {
+		case l.Try < step.RetryAttempts:
+			retries = append(retries, LegRetry{LegID: l.ID, Try: l.Try, Of: step.RetryAttempts, Wait: step.RetryWait, Reason: l.FailureShort})
+			next := v.Now.Add(step.RetryWait)
+			legs[i].State, legs[i].Try, legs[i].RetryAt = legPending, l.Try+1, &next
+		case !strings.HasPrefix(l.FailureShort, GiveUpPrefix(step.RetryAttempts)):
+			giveUps = append(giveUps, LegGiveUp{LegID: l.ID, Try: l.Try, Of: step.RetryAttempts})
+		}
+	}
+	return retries, giveUps, legs
 }
 
 // finish applies the result precedence to a run whose legs are all settled.
@@ -391,6 +464,9 @@ func scheduleStepLegs(v View) Decision {
 	for _, l := range v.Legs {
 		if l.Kind != "step" || l.State != legPending || l.StepID == nil {
 			continue
+		}
+		if l.RetryAt != nil && l.RetryAt.After(v.Now) {
+			continue // waiting for its next try
 		}
 		step, ok := stepsByID[*l.StepID]
 		if !ok {

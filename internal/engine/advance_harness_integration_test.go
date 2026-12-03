@@ -80,6 +80,7 @@ type harnessOptions struct {
 	slackChannel   string // job.notify.slack; empty means no notifications
 	approvalSlack  string // job.approval.slack
 	onRunFinal     func(ctx context.Context, runID int64)
+	steps          []spec.Step // replaces the job's default steps
 }
 
 // harness is a migrated database with a job, an inventory and some people.
@@ -171,6 +172,9 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 			{Name: "config", Use: "copy-config", Group: "g"},
 			{Name: "deploy", Use: "ecs-deploy", Group: "g", Needs: []spec.Need{{Step: "config", Scope: "service"}}},
 		},
+	}
+	if opts.steps != nil {
+		h.job.Steps = opts.steps
 	}
 	h.job.SlackChannel = opts.slackChannel
 	if len(opts.approvalFor) > 0 {
