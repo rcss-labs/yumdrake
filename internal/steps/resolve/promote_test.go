@@ -333,3 +333,46 @@ func TestPromoteIdentityFollowsTheImageNotTheObservedState(t *testing.T) {
 		t.Error("another digest must change the identity")
 	}
 }
+
+// A mutable repository can have its version tag moved between the last read and
+// the put, so the plan says so and recommends immutable tags.
+func TestPromotePlanSaysWhenTheDestinationTagsAreMutable(t *testing.T) {
+	h, task := newPromoteHarness(t, promoteSteps())
+	out, m := h.run(t, task)
+	note, ok := check(m, "api", "destination tags promote")
+	if out.State != "succeeded" || !ok || note.Status != "passed" || !strings.Contains(note.Detail, "mutable") || !strings.Contains(note.Detail, "immutable tags") {
+		t.Fatalf("State = %q, note = %+v (%v)", out.State, note, ok)
+	}
+}
+
+func TestPromotePlanSaysNothingWhenTheDestinationTagsAreImmutable(t *testing.T) {
+	h, task := newPromoteHarness(t, promoteSteps())
+	h.world.RemoveRepository(account, region, apiRepoName)
+	h.world.AddRepository(account, region, apiRepoName, true)
+	out, m := h.run(t, task)
+	if _, ok := check(m, "api", "destination tags promote"); out.State != "succeeded" || ok {
+		t.Fatalf("State = %q, a note was made: %v", out.State, ok)
+	}
+}
+
+func TestPromotePlanStillPlansWhenTheMutabilityCannotBeRead(t *testing.T) {
+	h, task := newPromoteHarness(t, promoteSteps())
+	h.world.Inject(ecrfake.Fault{Op: "DescribeRepositories", Times: 1, Err: &smithy.GenericAPIError{Code: "AccessDeniedException"}})
+	out, m := h.run(t, task)
+	note, ok := check(m, "api", "destination tags promote")
+	if out.State != "succeeded" || !ok || !strings.Contains(note.Detail, "ecr:DescribeRepositories failed: AccessDeniedException") {
+		t.Fatalf("State = %q, note = %+v (%v)", out.State, note, ok)
+	}
+}
+
+// The extra tag moves; it must never be the version of the run.
+func TestPromotePlanRefusesAnExtraTagThatIsTheVersion(t *testing.T) {
+	steps := promoteSteps()
+	steps[0].Tag = "1.4.3"
+	h, task := newPromoteHarness(t, steps)
+	out, m := h.run(t, task)
+	dest, ok := check(m, "api", "destination ready promote")
+	if out.State != "failed" || !ok || dest.Status != "failed" || !strings.Contains(dest.Detail, "the extra tag cannot be the version") {
+		t.Fatalf("State = %q, check = %+v (%v)", out.State, dest, ok)
+	}
+}

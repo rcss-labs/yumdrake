@@ -247,6 +247,26 @@ func fetchManifest(ctx context.Context, reader Reader, repository Repository, di
 	return Parse([]byte(aws.ToString(image.ImageManifest)), aws.ToString(image.ImageManifestMediaType), digest)
 }
 
+// RepositoryReader is the part of the ECR client that reads a repository's settings.
+type RepositoryReader interface {
+	DescribeRepositories(ctx context.Context, in *ecr.DescribeRepositoriesInput, opts ...func(*ecr.Options)) (*ecr.DescribeRepositoriesOutput, error)
+}
+
+// TagsImmutable says whether the repository refuses to move a tag.
+func TagsImmutable(ctx context.Context, reader RepositoryReader, repository Repository) (bool, error) {
+	out, err := reader.DescribeRepositories(ctx, &ecr.DescribeRepositoriesInput{
+		RegistryId: aws.String(repository.Account), RepositoryNames: []string{repository.Name},
+	})
+	if err != nil {
+		return false, err
+	}
+	if len(out.Repositories) != 1 {
+		return false, fmt.Errorf("ecr:DescribeRepositories answered %d repositories for one name", len(out.Repositories))
+	}
+	return out.Repositories[0].ImageTagMutability == ecrtypes.ImageTagMutabilityImmutable ||
+		out.Repositories[0].ImageTagMutability == ecrtypes.ImageTagMutabilityImmutableWithExclusion, nil
+}
+
 // TagDigest returns the digest a tag names in the repository, "" when the tag
 // is not there. A repository that does not exist is an error, not an absent tag.
 func TagDigest(ctx context.Context, reader Reader, repository Repository, tag string) (string, error) {

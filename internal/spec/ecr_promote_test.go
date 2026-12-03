@@ -87,6 +87,8 @@ func TestECRPromoteParseRejections(t *testing.T) {
 		{"bad repository name", "  - {name: p, use: ecr-promote, group: backends, from: \"Apps/API\"}", "from"},
 		{"to is not a field of ecr-promote", "  - {name: p, use: ecr-promote, group: backends, from: apps/api, to: x}", "to is only allowed on"},
 		{"from_region on s3-action", "  - {name: g, use: s3-action, do: get, group: backends, from: \"s3://b-x/k\", to: d, from_region: eu-west-1}", "from_region is only allowed on ecr-promote"},
+		{"tag that is the version", "  - {name: p, use: ecr-promote, group: backends, from: apps/api, tag: \"{version}\"}", "tag cannot use {version}"},
+		{"tag that contains the version", "  - {name: p, use: ecr-promote, group: backends, from: apps/api, tag: \"rc-{version}\"}", "tag cannot use {version}"},
 		{"tag on ecs-deploy", "  - {name: d, use: ecs-deploy, group: backends, tag: stable}", "tag is only allowed on ecr-promote"},
 	}
 	for _, tc := range cases {
@@ -177,4 +179,28 @@ func TestECRPromotionsFor(t *testing.T) {
 	if !ActionDeploysImage("ecs-deploy") || ActionDeploysImage("ecs-restart") {
 		t.Error("ecs-deploy deploys the version's image, ecs-restart does not")
 	}
+}
+
+// The destination is written with the environment's credentials, so a
+// repository in another account is refused: the foreign-account rules would
+// never see that write.
+func TestECRPromoteRefusesARepositoryInAnotherAccount(t *testing.T) {
+	list, problems := ParseAccountList("accounts.yaml", []byte(genericAccounts))
+	if len(problems) > 0 {
+		t.Fatalf("accounts: %v", problems)
+	}
+	other := strings.Replace(promoteService, "111111111111.dkr.ecr", "222222222222.dkr.ecr", 1)
+	service, problems := ParseService("services/api.yaml", []byte(other))
+	if len(problems) > 0 {
+		t.Fatalf("service: %v", problems)
+	}
+	inv, problems := BuildInventory("accounts.yaml", list.Environments, []Service{service}, list.ReadOnly...)
+	if len(problems) > 0 {
+		t.Fatalf("inventory: %v", problems)
+	}
+	job, problems := ParseJob("jobs/promote.yaml", []byte(jobYAML(promoteGroup, "  - {name: p, use: ecr-promote, group: backends, from: apps/api, from_account: \"333333333333\"}\n")))
+	if len(problems) > 0 {
+		t.Fatalf("parse: %v", problems)
+	}
+	expectProblem(t, ValidateJob(job, inv), "ecr-promote writes to the service's repository, which is in account 222222222222, not the environment's account 111111111111")
 }

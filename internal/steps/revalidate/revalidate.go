@@ -43,6 +43,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/runner"
+	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/steps/resolve"
 )
 
@@ -252,7 +253,7 @@ func (r *revalidation) service(ctx context.Context, s manifest.Service) {
 		// A restore puts the service on a task definition that exists already:
 		// that is what must still be usable, not an image found by digest.
 		r.targetTaskDefinition(ctx, s, region)
-	} else if promotion, promoted := promotionOf(s); promoted {
+	} else if promotion, promoted := r.promotionOf(s); promoted {
 		r.promotedImage(ctx, s, promotion)
 	} else if s.ImageDigest != "" {
 		r.image(ctx, s, &region)
@@ -357,10 +358,20 @@ func (r *revalidation) targetTaskDefinition(ctx context.Context, s manifest.Serv
 // --- ECR --------------------------------------------------------------------
 
 // promotionOf finds the ecr-promote step of the service that brings its image:
-// the one whose pinned digest is the digest the deploy will use.
-func promotionOf(s manifest.Service) (manifest.StepPlan, bool) {
+// one the deploy waits for (the rule the plan used, Job.PromotionsFor) whose
+// pinned digest is the digest the deploy will use. A promote the deploy does
+// not need brings it nothing, so the repository is checked as for any deploy.
+func (r *revalidation) promotionOf(s manifest.Service) (manifest.StepPlan, bool) {
+	var job spec.Job
+	if err := json.Unmarshal(r.run.Run.JobSnapshot, &job); err != nil {
+		return manifest.StepPlan{}, false
+	}
+	needed := map[string]bool{}
+	for _, step := range job.PromotionsFor(s.Group) {
+		needed[step.Name] = true
+	}
 	for _, step := range s.Steps {
-		if step.Use == "ecr-promote" && !step.Unreadable && step.Digest != "" && step.Digest == s.ImageDigest {
+		if step.Use == "ecr-promote" && needed[step.Name] && !step.Unreadable && step.Digest != "" && step.Digest == s.ImageDigest {
 			return step, true
 		}
 	}

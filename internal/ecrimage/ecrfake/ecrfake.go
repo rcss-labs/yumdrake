@@ -347,6 +347,27 @@ func (c *Client) BatchGetImage(_ context.Context, in *ecr.BatchGetImageInput, _ 
 	return out, finish(fault, nil)
 }
 
+// DescribeRepositories answers with the repository's tag mutability.
+func (c *Client) DescribeRepositories(_ context.Context, in *ecr.DescribeRepositoriesInput, _ ...func(*ecr.Options)) (*ecr.DescribeRepositoriesOutput, error) {
+	var name *string
+	if len(in.RepositoryNames) == 1 {
+		name = aws.String(in.RepositoryNames[0])
+	}
+	repo, fault, err := c.begin("DescribeRepositories", in.RegistryId, name)
+	if err != nil {
+		return nil, err
+	}
+	c.w.mu.Lock()
+	defer c.w.mu.Unlock()
+	mutability := ecrtypes.ImageTagMutabilityMutable
+	if repo.immutable {
+		mutability = ecrtypes.ImageTagMutabilityImmutable
+	}
+	return &ecr.DescribeRepositoriesOutput{Repositories: []ecrtypes.Repository{{
+		RepositoryName: aws.String(repo.name), RegistryId: aws.String(repo.account), ImageTagMutability: mutability,
+	}}}, finish(fault, nil)
+}
+
 // GetDownloadUrlForLayer answers with a link to the fake's own server.
 func (c *Client) GetDownloadUrlForLayer(_ context.Context, in *ecr.GetDownloadUrlForLayerInput, _ ...func(*ecr.Options)) (*ecr.GetDownloadUrlForLayerOutput, error) {
 	repo, fault, err := c.begin("GetDownloadUrlForLayer", in.RegistryId, in.RepositoryName)

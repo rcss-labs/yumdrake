@@ -12,6 +12,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/ecrimage/ecrfake"
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/queue"
+	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/steps/resolve"
 	"github.com/rcss-labs/yumdrake/internal/steps/revalidate"
 	"github.com/rcss-labs/yumdrake/internal/store"
@@ -32,6 +33,12 @@ func (s accountSTS) GetCallerIdentity(context.Context, *sts.GetCallerIdentityInp
 // repository does not hold until the promote has run, so the re-check before
 // the run must look for it where the promote will read it.
 func promotedRun(t *testing.T, sourceHasImage bool) (queue.Outcome, *ecrfake.World, string) {
+	t.Helper()
+	return promotedRunWith(t, sourceHasImage, true)
+}
+
+// promotedRunWith says whether the deploy of the job waits for the promote.
+func promotedRunWith(t *testing.T, sourceHasImage, deployNeedsPromote bool) (queue.Outcome, *ecrfake.World, string) {
 	t.Helper()
 	world := ecrfake.NewWorld()
 	t.Cleanup(world.Close)
@@ -63,9 +70,20 @@ func promotedRun(t *testing.T, sourceHasImage bool) (queue.Outcome, *ecrfake.Wor
 		},
 		Artifacts: h.artifacts,
 	}
+	steps := []spec.Step{
+		{Name: "promote", Use: "ecr-promote", Group: "all", From: "apps/web"},
+		{Name: "deploy", Use: "ecs-deploy", Group: "all"},
+	}
+	if deployNeedsPromote {
+		steps[1].Needs = []spec.Need{{Step: "promote", Scope: "step"}}
+	}
+	snapshot, err := json.Marshal(spec.Job{ID: "promote-and-deploy", Groups: []spec.Group{{ID: "all", Services: []string{"web"}}}, Steps: steps})
+	if err != nil {
+		t.Fatal(err)
+	}
 	task := queue.Claimed{
 		Leg: store.Leg{ID: 2, RunID: runID, Kind: "revalidate"},
-		Run: store.Run{ID: runID, Environment: "prod-1", Label: "prod", AWSAccount: account, Manifest: raw, ManifestID: h.manifest.ID},
+		Run: store.Run{ID: runID, Environment: "prod-1", Label: "prod", AWSAccount: account, Manifest: raw, ManifestID: h.manifest.ID, JobSnapshot: snapshot},
 	}
 	return revalidate.New(deps).Execute(context.Background(), h.env, task), world, h.env.text()
 }
@@ -89,5 +107,21 @@ func TestRevalidateFailsWhenThePromotedImageIsGoneFromItsSource(t *testing.T) {
 	out, _, _ := promotedRun(t, false)
 	if out.State != "failed" || out.FailureShort != "changed since planning" || !strings.Contains(out.FailureDetail, "apps/web") {
 		t.Fatalf("outcome = %q %q (%s)", out.State, out.FailureShort, out.FailureDetail)
+	}
+}
+
+// A promote the deploy does not wait for brings nothing the deploy can use: the
+// deploy takes what the service's repository holds, so that is what is checked.
+func TestRevalidateChecksTheServiceRepositoryWhenTheDeployDoesNotNeedThePromote(t *testing.T) {
+	out, world, log := promotedRunWith(t, true, false)
+	asked := false
+	for _, call := range world.Calls() {
+		asked = asked || strings.HasPrefix(call, "DescribeImages "+account+"/")
+	}
+	if !asked {
+		t.Errorf("the service's own repository was not asked\nlog:\n%s", log)
+	}
+	if out.State != "failed" || out.FailureShort != "changed since planning" {
+		t.Errorf("outcome = %q %q: the image is not in the service's repository", out.State, out.FailureShort)
 	}
 }

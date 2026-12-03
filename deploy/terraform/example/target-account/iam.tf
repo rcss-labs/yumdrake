@@ -247,7 +247,7 @@ data "aws_iam_policy_document" "deployment" {
       sid = "PutImagesIntoNamedRepositories"
       actions = [
         "ecr:BatchCheckLayerAvailability", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart", "ecr:CompleteLayerUpload", "ecr:PutImage",
-        "ecr:BatchGetImage", "ecr:DescribeImages",
+        "ecr:BatchGetImage", "ecr:DescribeImages", "ecr:DescribeRepositories",
       ]
       resources = var.ecr_promote_destination_repository_arns
     }

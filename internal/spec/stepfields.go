@@ -732,11 +732,26 @@ func (s Step) PromoteSource(environmentAccount string, destination RepositoryRef
 	return source
 }
 
+// PromoteDestinationProblem is "" when the service's repository is in the
+// environment's own account. ecr-promote writes with that account's
+// credentials, so a repository elsewhere would be a write the foreign-account
+// rules never see.
+func PromoteDestinationProblem(environmentAccount, destinationURI string) string {
+	destination, ok := ParseRepositoryURI(destinationURI)
+	if ok && destination.Account != environmentAccount {
+		return fmt.Sprintf("ecr-promote writes to the service's repository, which is in account %s, not the environment's account %s", destination.Account, environmentAccount)
+	}
+	return ""
+}
+
 // PromoteProblem is "" when the filled-in ecr-promote step has something to
 // do for a service whose repository in the environment is destinationURI.
 // The same repository is a tag operation when tag is given, and nothing to do
 // otherwise.
 func (s Step) PromoteProblem(environmentAccount, destinationURI string) string {
+	if problem := PromoteDestinationProblem(environmentAccount, destinationURI); problem != "" {
+		return problem
+	}
 	destination, ok := ParseRepositoryURI(destinationURI)
 	if !ok {
 		return ""

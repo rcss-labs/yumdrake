@@ -121,6 +121,11 @@ func (s *serviceRun) planPromote(ctx context.Context, step spec.Step, plan *mani
 		return
 	}
 
+	if step.Tag != "" && step.Tag == version {
+		failDest(fmt.Sprintf("the extra tag cannot be the version (%s): the version tag is never moved", version))
+		return
+	}
+
 	// The source: which image the version tag names, and how much it is.
 	sourceClients, err := s.r.clientsForAccount(ctx, plan.FromAccount, plan.FromRegion)
 	if err != nil {
@@ -200,6 +205,7 @@ func (s *serviceRun) planPromote(ctx context.Context, step spec.Step, plan *mani
 		failDest(fmt.Sprintf("tag %s in %s already points at a different image; a version is never overwritten", version, dest.Name))
 		return
 	}
+	s.noteTagMutability(ctx, destReader, target, step.Name)
 	extraThere := step.Tag == ""
 	var extraNote string
 	if step.Tag != "" {
@@ -231,6 +237,30 @@ func (s *serviceRun) planPromote(ctx context.Context, step spec.Step, plan *mani
 		what = fmt.Sprintf("copy: the image is in %s (%s) under tag %s already", dest.Name, destWhere, version)
 	}
 	s.add(&s.dest, destCheck, "passed", what+extraNote+"; nothing is removed, and a copy is not restored")
+}
+
+// noteTagMutability tells, as a check of its own, that the destination's tags
+// can be moved: ECR has no conditional put, so only immutable tags make it
+// impossible for another writer to take the version tag between the last read
+// and the put. A repository whose settings cannot be read is said so, and the
+// plan goes on.
+func (s *serviceRun) noteTagMutability(ctx context.Context, reader ecrimage.Reader, repository ecrimage.Repository, stepName string) {
+	describer, ok := reader.(ecrimage.RepositoryReader)
+	if !ok {
+		return
+	}
+	name := "destination tags " + stepName
+	var immutable bool
+	err := s.call(ctx, "ecr:DescribeRepositories", repository.Name, func(ctx context.Context) (callErr error) {
+		immutable, callErr = ecrimage.TagsImmutable(ctx, describer, repository)
+		return callErr
+	})
+	switch {
+	case err != nil:
+		s.add(&s.dest, name, "passed", "could not read whether the tags of "+repository.Name+" are immutable ("+ErrorDetail("ecr:DescribeRepositories", err)+"); with mutable tags another writer could move the version tag between the last read and the put")
+	case !immutable:
+		s.add(&s.dest, name, "passed", "the tags of "+repository.Name+" are mutable: Yumdrake never overwrites the version tag knowingly and locks it against its own runs, but ECR has no conditional put, so another writer could move it just before the put. Use immutable tags for this repository to make that impossible")
+	}
 }
 
 // tagDigest returns the digest a tag names in the repository, "" when the tag

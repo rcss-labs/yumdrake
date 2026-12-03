@@ -279,6 +279,9 @@ func (p *parser) ecrPromoteStep(n *yaml.Node, fields map[string]*yaml.Node, step
 	}
 	if node := fields["tag"]; node != nil {
 		step.Tag = p.template(node, "tag")
+		if strings.Contains(step.Tag, "{version}") {
+			p.add(node.Line, "tag cannot use {version}: the extra tag is for a name that moves, such as stable, and must never be a version")
+		}
 		if step.Tag != "" && !strings.ContainsAny(step.Tag, "{}") && !imageTagPattern.MatchString(step.Tag) {
 			p.add(node.Line, "tag %q is invalid: use letters, digits, '_', '.' and '-' (at most 128 characters, not starting with '.' or '-')", step.Tag)
 		}
