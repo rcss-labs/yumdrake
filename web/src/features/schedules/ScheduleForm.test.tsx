@@ -16,7 +16,7 @@ async function openNew(me = adminMe) {
 async function chooseJob(job = 'deploy-backend') {
   await screen.findByRole('option', { name: 'Backend and microservices' })
   await userEvent.selectOptions(screen.getByLabelText('Job'), job)
-  await screen.findByText(/Backend services|Portal services|billing/)
+  await screen.findAllByText(/Backend services|Portal services|billing/)
 }
 
 describe('the schedule form', () => {
