@@ -291,7 +291,7 @@ func (e *Engine) apply(ctx context.Context, tx pgx.Tx, run store.Run, legs []sto
 	retries := slices.Clone(d.RetryLegs)
 	slices.SortFunc(retries, func(a, b LegRetry) int { return int(a.LegID - b.LegID) })
 	for _, r := range retries {
-		line := fmt.Sprintf("Try %d of %d failed: %s. Trying again %s.", r.Try, r.Of, r.Reason, retryWaitWords(r.Wait))
+		line := fmt.Sprintf("Try %d of %d failed: %s. Trying again %s.", r.Try, r.Of, strings.TrimRight(r.Reason, "."), retryWaitWords(r.Wait))
 		if err := store.RetryLeg(ctx, tx, r.LegID, r.Try, r.Wait, now, line); err != nil {
 			if errors.Is(err, store.ErrLegMoved) {
 				continue

@@ -3,6 +3,7 @@ package engine
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -139,6 +140,39 @@ func isFinalRunState(state string) bool {
 
 // Decide computes a run's next transitions. It is pure and never changes v.
 func Decide(v View) Decision {
+	d := decide(v)
+	if v.Run.State == "running" && v.Run.CancelRequestedAt == nil && v.Run.CancelRequestedBy == nil {
+		return d // decideRunning tells the tries itself, as it is the only state that retries
+	}
+	// In every other state a failed leg is never tried again, so a retried leg
+	// that failed is final: its reason says how many tries it had.
+	d.GiveUpLegs = append(d.GiveUpLegs, finalFailures(v)...)
+	return d
+}
+
+// finalFailures are the failed legs of a retried step that have used more than
+// one try and are not going to get another, whose reason does not yet say so.
+func finalFailures(v View) []LegGiveUp {
+	retried := map[int64]bool{}
+	for _, s := range v.Steps {
+		if s.RetryAttempts > 0 {
+			retried[s.ID] = true
+		}
+	}
+	var out []LegGiveUp
+	for _, l := range v.Legs {
+		if l.Kind == "step" && l.State == legFailed && l.StepID != nil && retried[*l.StepID] && l.Try > 1 && !hasGiveUpPrefix(l.FailureShort) {
+			out = append(out, LegGiveUp{LegID: l.ID, Try: l.Try, Of: l.Try})
+		}
+	}
+	return out
+}
+
+var giveUpPrefixPattern = regexp.MustCompile(`^after \d+ tries: `)
+
+func hasGiveUpPrefix(reason string) bool { return giveUpPrefixPattern.MatchString(reason) }
+
+func decide(v View) Decision {
 	cancelRequested := v.Run.CancelRequestedAt != nil || v.Run.CancelRequestedBy != nil
 
 	switch state := v.Run.State; {
@@ -388,7 +422,7 @@ func planRetries(v View) (retries []LegRetry, giveUps []LegGiveUp, legs []store.
 			retries = append(retries, LegRetry{LegID: l.ID, Try: l.Try, Of: step.RetryAttempts, Wait: step.RetryWait, Reason: l.FailureShort})
 			next := v.Now.Add(step.RetryWait)
 			legs[i].State, legs[i].Try, legs[i].RetryAt = legPending, l.Try+1, &next
-		case !strings.HasPrefix(l.FailureShort, GiveUpPrefix(step.RetryAttempts)):
+		case !hasGiveUpPrefix(l.FailureShort):
 			giveUps = append(giveUps, LegGiveUp{LegID: l.ID, Try: l.Try, Of: step.RetryAttempts})
 		}
 	}

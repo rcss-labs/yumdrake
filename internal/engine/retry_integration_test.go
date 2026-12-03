@@ -5,6 +5,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -146,6 +147,19 @@ func TestRetriedLegStartsCleanAndRepeatsTheWork(t *testing.T) {
 	}
 	if again.State != "intended" {
 		t.Fatalf("operation on try 2 is %q: the work of try 1 was taken as done", again.State)
+	}
+}
+
+func TestRetryLogLineHasNoDoublePeriodWhenTheReasonEndsInOne(t *testing.T) {
+	h := newHarness(t, harnessOptions{steps: retrySteps()})
+	run := retryRun(t, h, "s1")
+	leg := h.stepLeg(run.ID, "check", "s1")
+	h.setLeg(leg.ID, "running")
+	h.failLeg(leg.ID, "the code exited with status 3.")
+	h.advance(run.ID)
+	want := "Try 1 of 3 failed: the code exited with status 3. Trying again in 30s."
+	if lines := h.legLines(run.ID, leg.ID); !slices.Contains(lines, want) {
+		t.Fatalf("log lines = %q, want %q", lines, want)
 	}
 }
 
@@ -300,6 +314,58 @@ func TestRetryDoesNotRetryALegOfARunBeingCancelled(t *testing.T) {
 		t.Fatalf("leg = %s try %d, want failed on try 1", got.State, got.Try)
 	}
 	h.expectState(run.ID, "cancelled")
+}
+
+// a retriedLegOnTry2 takes the check leg of s1 through one failed try and into
+// the running state of its second.
+func retriedLegOnTry2(t *testing.T, h *harness) (store.Run, store.Leg) {
+	t.Helper()
+	run := retryRun(t, h, "s1")
+	leg := h.stepLeg(run.ID, "check", "s1")
+	h.setLeg(leg.ID, "running")
+	h.failLeg(leg.ID, "status 503")
+	h.advance(run.ID)
+	h.clock.Advance(retryWait)
+	h.advance(run.ID)
+	h.setLeg(leg.ID, "running")
+	if got := h.legByID(leg.ID); got.Try != 2 || got.State != "running" {
+		t.Fatalf("leg = %s try %d, want running on try 2", got.State, got.Try)
+	}
+	return run, leg
+}
+
+// The count in the reason is told wherever a retried leg ends failed for good,
+// not only when the run is still running.
+func TestRetriedLegThatFailsWhileTheRunIsBeingCancelledSaysHowManyTriesItHad(t *testing.T) {
+	h := newHarness(t, harnessOptions{steps: retrySteps()})
+	run, leg := retriedLegOnTry2(t, h)
+	if err := h.eng.Cancel(context.Background(), h.starter, run.ID); err != nil {
+		t.Fatalf("Cancel: %v", err)
+	}
+	h.advance(run.ID)
+	h.expectState(run.ID, "cancelling")
+	h.failLeg(leg.ID, "status 503")
+	h.advance(run.ID)
+	h.expectState(run.ID, "cancelled")
+	if got := h.legByID(leg.ID).FailureShort; got != "after 2 tries: status 503" {
+		t.Fatalf("reason = %q, want it to say after 2 tries", got)
+	}
+}
+
+func TestRetriedLegThatFailsAfterCheckAgainSaysHowManyTriesItHad(t *testing.T) {
+	h := newHarness(t, harnessOptions{steps: retrySteps()})
+	run, leg := retriedLegOnTry2(t, h)
+	h.setLeg(leg.ID, "unknown")
+	h.advance(run.ID)
+	h.advance(run.ID) // the dependent is skipped first
+	h.expectState(run.ID, "needs_reconciliation")
+	// Check again found that the work had failed.
+	h.failLeg(leg.ID, "status 503")
+	h.advance(run.ID)
+	h.expectState(run.ID, "failed")
+	if got := h.legByID(leg.ID).FailureShort; got != "after 2 tries: status 503" {
+		t.Fatalf("reason = %q, want it to say after 2 tries", got)
+	}
 }
 
 // Review focus 3: two orchestrators, or a restart, during the wait: the try is queued once and the count never skips or repeats.
