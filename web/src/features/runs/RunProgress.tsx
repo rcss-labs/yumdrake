@@ -122,9 +122,13 @@ function buildRows(run: RunDetail): StepRow[] {
 }
 
 /** Which try a leg of a step that may be tried again is on: "try 2 of 3" while it waits or runs, "succeeded on try 2" once it passed after a retry. */
-function tryNote(leg: RunLeg, attempts: number): string {
+function tryNote(leg: RunLeg, attempts: number, now: number): string {
   if (attempts <= 0 || leg.try <= 1) return ''
-  return leg.state === 'succeeded' ? `succeeded on try ${leg.try}` : `try ${leg.try} of ${attempts}`
+  if (leg.state === 'succeeded') return `succeeded on try ${leg.try}`
+  const note = `try ${leg.try} of ${attempts}`
+  const wait = leg.state === 'pending' && leg.retry_at ? Math.ceil((ms(leg.retry_at) - now) / 1000) : 0
+  if (!(wait > 0)) return note
+  return `${note}, starts in ${wait < 60 ? `${wait}s` : `${Math.ceil(wait / 60)}m`}`
 }
 
 /** Trouble first, then legs at work, then finished legs slowest first, then the ones that never ran. */
@@ -319,7 +323,7 @@ function StepLegs({
                     {needsAttention(leg.state) ? <span className="rp-tag rp-tag-bad">{statusLabel(leg.state)}</span> : <span className="rp-sr">{statusLabel(leg.state)}</span>}
                     {leg.id === slowest && <span className="rp-tag rp-tag-slow">slowest</span>}
                     {leg.attempt > 1 && <span className="rp-sub">attempt {leg.attempt}</span>}
-                    {tryNote(leg, row.retryAttempts) !== '' && <span className="rp-sub">{tryNote(leg, row.retryAttempts)}</span>}
+                    {tryNote(leg, row.retryAttempts, now) !== '' && <span className="rp-sub">{tryNote(leg, row.retryAttempts, now)}</span>}
                     <Link className="rp-page" to={servicePath(leg.service)} aria-label={`${leg.service} service page`}>
                       Page
                     </Link>

@@ -244,7 +244,7 @@ func (s *session) printRun(d runDetail) {
 		if l.Kind == "resolve" {
 			step, service = "(plan)", "-"
 		}
-		tries := strconv.Itoa(l.Attempt)
+		tries := "-" // claim attempts are not tries; only a step with retry has them
 		if of := retryTries[l.Step]; l.Kind == "step" && of > 0 {
 			tries = fmt.Sprintf("try %d of %d", l.Try, of)
 		}

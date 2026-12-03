@@ -143,6 +143,8 @@ export interface LegSpec {
   attempt?: number
   /** Which whole try of a retried step the leg is on (default 1). */
   try?: number
+  /** When a leg waiting for its next try may start. */
+  retryAt?: string
 }
 
 export interface RunSpec {
@@ -213,7 +215,7 @@ export function buildRun(spec: RunSpec): RunDetail {
       state: leg.state,
       attempt: leg.attempt ?? (started ? 1 : 0),
       try: leg.try ?? 1,
-      retry_at: null,
+      retry_at: leg.retryAt ?? null,
       cancel_requested: false,
       failure_short: leg.short ?? '',
       failure_detail: leg.detail ?? '',

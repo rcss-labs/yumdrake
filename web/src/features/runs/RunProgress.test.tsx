@@ -108,8 +108,8 @@ describe('a step that is tried again', () => {
   // check may have 3 tries. billing waits for try 2, web is running its third, orders passed on its second, api on its first.
   const retried = (): RunDetail => {
     const legs = standardLegs(['billing', 'web', 'orders', 'api'], { revalidate: 'succeeded' }, ['check'])
-    const stateOf: Record<string, { state: 'pending' | 'running' | 'succeeded'; try: number }> = {
-      billing: { state: 'pending', try: 2 },
+    const stateOf: Record<string, { state: 'pending' | 'running' | 'succeeded'; try: number; retryAt?: string }> = {
+      billing: { state: 'pending', try: 2, retryAt: new Date(Date.now() + 270_000).toISOString() },
       web: { state: 'running', try: 3 },
       orders: { state: 'succeeded', try: 2 },
       api: { state: 'succeeded', try: 1 },
@@ -131,7 +131,8 @@ describe('a step that is tried again', () => {
 
   it('says which try a leg is on while it waits or runs, and on which try it succeeded', () => {
     render(<RunProgress run={retried()} scope={{ kind: 'step', step: 'check' }} onSelect={() => {}} />)
-    expect(rowOf('billing')).toHaveTextContent('try 2 of 3')
+    expect(rowOf('billing')).toHaveTextContent('try 2 of 3, starts in 5m')
+    expect(rowOf('web')).not.toHaveTextContent('starts in')
     expect(rowOf('web')).toHaveTextContent('try 3 of 3')
     expect(rowOf('orders')).toHaveTextContent('succeeded on try 2')
     expect(rowOf('orders')).not.toHaveTextContent('try 2 of 3')

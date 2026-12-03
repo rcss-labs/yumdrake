@@ -92,6 +92,18 @@ func TestRunsShowSaysWhichTryARetriedLegIsOn(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
 	contains(t, "runs show", stdout, "try 2 of 3", "try 1 of 3")
+	// A step without retry has no tries to count: the claim attempts are not shown as tries.
+	plain := runDetailFixture(13, "failed") // its legs have attempt 1 and no retry
+	api.reply("GET /api/v1/runs/{id}", 200, plain)
+	_, stdout, _ = h.run("runs", "show", "13")
+	if strings.Contains(stdout, "try ") {
+		t.Errorf("a run without retry shows tries:\n%s", stdout)
+	}
+	for _, line := range strings.Split(stdout, "\n") {
+		if strings.Contains(line, "1.4.2") && !strings.HasSuffix(strings.TrimSpace(line), "-") {
+			t.Errorf("the TRY column of a step without retry should be -, got %q", line)
+		}
+	}
 }
 
 func TestRunsShowJSONAndMissingRun(t *testing.T) {
