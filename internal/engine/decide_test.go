@@ -646,3 +646,18 @@ func TestRunHeldBackByCapacityShowsAWaitReasonAndClearsIt(t *testing.T) {
 		t.Fatalf("cleared a reason it did not set: %+v", d)
 	}
 }
+
+// A service-scoped need on a step that has no leg for the service (the service
+// lacks the block of an ec2-action or asg-action) does not hold the leg back.
+func TestServiceScopeNeedOnAServiceWithoutALegDoesNotBlock(t *testing.T) {
+	steps := []store.RunStep{
+		{ID: 10, Name: "stop-box", Position: 0},
+		{ID: 11, Name: "deploy", Position: 1, Needs: needs(t, spec.Need{Step: "stop-box", Scope: "service"})},
+	}
+	legs := withRevalidated(
+		stepLeg(1, 10, "jump", "succeeded"),
+		stepLeg(5, 11, "jump", "pending"), stepLeg(6, 11, "api", "pending"))
+	d := Decide(View{Run: run("running"), LocksHeld: true, Steps: steps, Legs: legs})
+	wantIDs(t, "SkipLegs", d.SkipLegs)
+	wantIDs(t, "QueueLegs", d.QueueLegs, 5, 6)
+}

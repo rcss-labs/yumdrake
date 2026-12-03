@@ -32,6 +32,10 @@ A job with `ecs-restart` starts the containers of a service again with the same 
 
 A job with `verify` changes nothing. It succeeds when the service has stayed healthy for `stable_for` and fails when it does not become healthy before the `timeout`. A service that is shut down fails at once.
 
+## Machines found by tag
+
+Machines that are not ECS services are stopped and started the same way, with `ec2-action` (`do: stop`, `start` or `reboot`) and `asg-action` (`do: stop`, `start`, `refresh` or `set`). Add an `ec2` or `asg` block with a `region` and `tags` to the service's environment, see [Blocks: ec2 and asg](write-the-yaml-files.md#blocks-ec2-and-asg). An `asg-action` stop writes the group's sizes in its `yumdrake:resume` tag and the matching start puts them back. Pair a stop job and a start job with scheduled runs for "stop dev at night, start it in the morning", see [Stop dev machines at night](write-the-yaml-files.md#stop-dev-machines-at-night). Restore does not cover these steps: the opposite of a stop is a start.
+
 ## What these runs do not do
 
 - **Restore does not apply.** A restore puts a version back. These runs change no version, so the run page has no **Restore** button for them. The opposite of a shutdown is a job with `ecs-resume`.

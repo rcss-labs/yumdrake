@@ -1,6 +1,6 @@
 // Package runnerapp wires the runner's real step executors (resolve,
 // revalidate, copy-config, ecs-deploy, ecs-restart, verify, ecs-shutdown and
-// ecs-resume). cmd/runner and the
+// ecs-resume, ec2-action and asg-action). cmd/runner and the
 // end-to-end tests both call RegisterExecutors, so the tests cover the same
 // wiring production uses. Only the runner may import it: it builds deployment
 // credentials (internal/awsx/deploy), which the orchestrator must never reach.
@@ -25,8 +25,10 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/runner"
 	"github.com/rcss-labs/yumdrake/internal/secrets"
 	"github.com/rcss-labs/yumdrake/internal/spec"
+	"github.com/rcss-labs/yumdrake/internal/steps/asgaction"
 	"github.com/rcss-labs/yumdrake/internal/steps/cfinvalidation"
 	"github.com/rcss-labs/yumdrake/internal/steps/copyconfig"
+	"github.com/rcss-labs/yumdrake/internal/steps/ec2action"
 	"github.com/rcss-labs/yumdrake/internal/steps/ecsdeploy"
 	"github.com/rcss-labs/yumdrake/internal/steps/ecsservice"
 	"github.com/rcss-labs/yumdrake/internal/steps/resolve"
@@ -46,7 +48,8 @@ type Registrar interface {
 // RegisterExecutors registers the real executors on r, replacing any fakes
 // registered earlier under those names: "resolve", "revalidate",
 // "copy-config", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown",
-// "ecs-resume", "s3-action", "run-code", "s3-publish" and "cf-invalidation". The artifact store is built once and shared
+// "ecs-resume", "ec2-action", "asg-action", "s3-action", "run-code",
+// "s3-publish" and "cf-invalidation". The artifact store is built once and shared
 // by the steps that read or write config copies.
 func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner, pool *pgxpool.Pool, r Registrar) error {
 	id, err := newIdentity(ctx, log, cfg, pool)
@@ -83,6 +86,18 @@ func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner,
 	r.Register("verify", ecsservice.NewVerify(serviceDeps))
 	r.Register("ecs-shutdown", ecsservice.NewShutdown(serviceDeps))
 	r.Register("ecs-resume", ecsservice.NewResume(serviceDeps))
+	r.Register("ec2-action", ec2action.New(ec2action.Deps{
+		AWS:            id.credentials.For,
+		Options:        cfg.AWS,
+		PollEvery:      cfg.RolloutPoll,
+		DefaultTimeout: cfg.RolloutTimeout,
+	}))
+	r.Register("asg-action", asgaction.New(asgaction.Deps{
+		AWS:            id.credentials.For,
+		Options:        cfg.AWS,
+		PollEvery:      cfg.RolloutPoll,
+		DefaultTimeout: cfg.RolloutTimeout,
+	}))
 	files, ok := copies.(artifacts.FileStore)
 	if !ok {
 		return fmt.Errorf("the artifact store cannot keep files, which s3-publish needs")

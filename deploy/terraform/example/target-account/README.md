@@ -29,6 +29,12 @@ account Yumdrake itself runs in).
   removes), and creates and reads invalidations of the distributions in
   `cloudfront_distribution_arns` and reads those distributions (`cf-invalidation`;
   these three CloudFront actions accept a distribution as the resource).
+  With `enable_ec2_actions` it describes EC2 instances, asks which Auto Scaling group they belong to
+  (`autoscaling:DescribeAutoScalingInstances`, which the `ec2-action` plan check
+  needs) and starts, stops and reboots those of this account (`ec2-action`); with `enable_asg_actions` it
+  describes Auto Scaling groups and their refreshes, and resizes, tags and
+  refreshes those of this account (`asg-action`). Both variables default to false.
+  The describe calls take no resource, so they are open to `*`.
   The discovery role may also list `build_bucket_names` and read the head of
   their objects, to offer the folders of a build bucket as versions.
 

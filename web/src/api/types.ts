@@ -164,12 +164,22 @@ export interface Toml {
   source_account?: string;
 }
 
+/** EC2 instances or Auto Scaling groups an environment selects by tags. */
+export interface TagSelector {
+  region: string;
+  tags: Record<string, string>;
+  line?: number;
+}
+
 export interface ServiceEnvironment {
   /** "" for a service without ECS fields; ecr_repository is then "" too. */
   ecs_service: string;
   ecr_repository: string;
   /** Names and values a step or a file may use as placeholders. */
   vars?: Record<string, string>;
+  /** The EC2 instances and Auto Scaling groups the environment selects, for ec2-action and asg-action. */
+  ec2?: TagSelector;
+  asg?: TagSelector;
   env_files: EnvFile[];
   tomls: Toml[];
   line: number;
@@ -224,10 +234,14 @@ export interface JobStep {
   timeout: number;
   /** Nanoseconds; how long a verify step needs the service healthy. Absent when not set. */
   stable_for?: number;
-  /** ecs-resume only: the task count to fall back on. Absent when not set. */
+  /** ecs-resume: the task count to fall back on; asg-action start: the instances for an empty group with nothing recorded. Absent when not set. */
   count?: number;
   /** s3-action. */
-  do?: "get" | "put" | "delete";
+  do?: "get" | "put" | "delete" | "start" | "stop" | "reboot" | "refresh" | "set";
+  /** asg-action set: whole numbers written out, or text with placeholders. */
+  min?: string;
+  max?: string;
+  desired?: string;
   from?: string;
   from_account?: string;
   /** The workspace path a get puts its files in, the destination of a put. */
@@ -1143,6 +1157,36 @@ export interface PlanStep {
   unreadable?: boolean;
   /** Only for a restore-publish step: the site it puts back. */
   restore?: PlanRestore;
+  /** ec2-action: the instances the plan found. asg-action: the groups. */
+  instances?: PlanInstance[];
+  groups?: PlanGroup[];
+  /** asg-action set: the sizes it gives. */
+  set?: PlanGroupSizes;
+  /** asg-action start: the instances an empty group with nothing recorded gets. */
+  count?: number;
+}
+
+export interface PlanInstance {
+  id: string;
+  name?: string;
+  state: string;
+}
+
+/** Sizes any of which may be absent (manifest.GroupSizes). */
+export interface PlanGroupSizes {
+  min?: number;
+  max?: number;
+  desired?: number;
+}
+
+export interface PlanGroup {
+  name: string;
+  min: number;
+  max: number;
+  desired: number;
+  /** The sizes the yumdrake:resume tag holds. */
+  recorded?: PlanGroupSizes;
+  refreshing?: boolean;
 }
 
 /** What a restore of a published site does (manifest.RestorePublish, without the stored copies). */

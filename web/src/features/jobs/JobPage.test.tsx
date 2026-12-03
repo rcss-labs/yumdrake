@@ -242,6 +242,30 @@ describe("the job page", () => {
     ).toBeInTheDocument();
   });
 
+  it("words the fields of an asg-action step, not the ECS sentence for its count", async () => {
+    makeTwoGroupJob();
+    mockState().jobs.find((job) => job.id === 1)!.definition!.steps.push({
+      name: "scale",
+      use: "asg-action",
+      group: "backends",
+      max_parallel: 0,
+      timeout: 0,
+      do: "set",
+      min: "1",
+      max: "{workers}",
+      desired: "2",
+      count: 3,
+      needs: [],
+      line: 40,
+    });
+    renderJob("/jobs/deploy-backend?tab=definition");
+    const item = within(await definitionPanel()).getByRole("listitem", { name: "scale" });
+    expect(within(item).getByText("Starts 3 instances when nothing was recorded")).toBeInTheDocument();
+    expect(within(item).getByText("Does: set")).toBeInTheDocument();
+    expect(within(item).getByText("Sets: min 1, max {workers}, desired 2")).toBeInTheDocument();
+    expect(within(item).queryByText(/Resumes to/)).not.toBeInTheDocument();
+  });
+
   it("lists the fields of the generic steps, and the length of code instead of the code", async () => {
     const base = {
       group: "backends",

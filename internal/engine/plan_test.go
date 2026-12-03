@@ -459,3 +459,77 @@ func TestBuildVersionlessNonECSServiceNeedsNoVersion(t *testing.T) {
 		t.Errorf("legs = %d", len(built.Legs))
 	}
 }
+
+func taggedFixture() (spec.Job, spec.Inventory) {
+	inv := spec.Inventory{
+		Environments: []spec.Environment{{Name: "dev", Label: "nonprod", AWSAccount: testAccount}},
+		Services:     map[string]spec.Service{},
+	}
+	inv.Services["jump"] = spec.Service{Name: "jump", Environments: map[string]spec.ServiceEnv{"dev": {
+		EC2: &spec.TagSelector{Region: "eu-central-1", Tags: map[string]string{"Role": "jump"}},
+		ASG: &spec.TagSelector{Region: "eu-central-1", Tags: map[string]string{"Role": "workers"}},
+	}}}
+	inv.Services["api"] = spec.Service{Name: "api", Environments: map[string]spec.ServiceEnv{"dev": {ECSService: ecsARN("api-dev")}}}
+	job := spec.Job{
+		ID: "nightly", Labels: []string{"nonprod"},
+		Groups: []spec.Group{{ID: "stack", Services: []string{"jump", "api"}}},
+		Steps: []spec.Step{
+			{Name: "stop-box", Use: "ec2-action", Do: "stop", Group: "stack"},
+			{Name: "sleep", Use: "asg-action", Do: "stop", Group: "stack"},
+			{Name: "restart", Use: "ecs-restart", Group: "stack", Needs: []spec.Need{{Step: "stop-box", Scope: "service"}}},
+		},
+	}
+	return job, inv
+}
+
+func TestBuildTaggedActionsGetLegsOnlyForServicesWithTheBlockAndLockTheSelectors(t *testing.T) {
+	job, inv := taggedFixture()
+	built, problems := Build(job, inv, "dev", Selection{"stack": {Services: map[string]string{"jump": "", "api": ""}}})
+	if len(problems) != 0 {
+		t.Fatalf("problems: %v", problems)
+	}
+	legs := map[string][]string{}
+	for _, leg := range built.Legs[1:] {
+		step := built.Steps[*leg.StepID]
+		legs[step.Name] = append(legs[step.Name], leg.Service)
+	}
+	if !slices.Equal(legs["stop-box"], []string{"jump"}) || !slices.Equal(legs["sleep"], []string{"jump"}) {
+		t.Errorf("legs of the tagged steps = %v", legs)
+	}
+	// Review focus 5: the dependent step still has a leg for the service that has no stop-box leg.
+	if !slices.Equal(legs["restart"], []string{"jump", "api"}) {
+		t.Errorf("legs of restart = %v, want both services", legs["restart"])
+	}
+	wantLocks := []string{
+		"asg:" + testAccount + ":eu-central-1:Role=workers",
+		"ec2:" + testAccount + ":eu-central-1:Role=jump",
+		ecsARN("api-dev"),
+	}
+	for _, lock := range wantLocks {
+		if !slices.Contains(built.Resources, lock) {
+			t.Errorf("resources %v lack %q", built.Resources, lock)
+		}
+	}
+	if len(built.Resources) != 3 {
+		t.Errorf("resources = %v", built.Resources)
+	}
+}
+
+func TestBuildDropsATaggedStepWhenNoSelectedServiceHasTheBlock(t *testing.T) {
+	job, inv := taggedFixture()
+	built, problems := Build(job, inv, "dev", Selection{"stack": {Services: map[string]string{"api": ""}}})
+	if len(problems) != 0 {
+		t.Fatalf("problems: %v", problems)
+	}
+	if len(built.Steps) != 1 || built.Steps[0].Name != "restart" {
+		t.Fatalf("steps = %+v, want only restart", built.Steps)
+	}
+	if string(built.Steps[0].Needs) != "[]" {
+		t.Errorf("needs on the dropped step were kept: %s", built.Steps[0].Needs)
+	}
+	for _, lock := range built.Resources {
+		if strings.HasPrefix(lock, "ec2:") || strings.HasPrefix(lock, "asg:") {
+			t.Errorf("unexpected lock %q", lock)
+		}
+	}
+}

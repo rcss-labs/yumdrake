@@ -1,6 +1,7 @@
 package spec
 
 import (
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -52,10 +53,14 @@ func (p *parser) step(n *yaml.Node) Step {
 			p.add(node.Line, "stable_for %q must be between 1s and 1h", node.Value)
 		}
 	}
-	if node := fields["count"]; node != nil {
+	if node := fields["count"]; node != nil && step.Use != "asg-action" {
 		step.Count = p.integer(node, "count", 1, 10000)
 	}
 	switch step.Use {
+	case "ec2-action":
+		step.Do = p.oneOf(p.require(fields, n, "do"), "do", actionDo[step.Use])
+	case "asg-action":
+		p.asgActionStep(n, fields, &step)
 	case "s3-action":
 		p.s3ActionStep(n, fields, &step)
 	case "run-code":
@@ -152,15 +157,55 @@ func hasWrittenOutKey(key string) bool {
 	return false
 }
 
-func (p *parser) s3ActionStep(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {
-	doNode := p.require(fields, n, "do")
-	step.Do = p.oneOf(doNode, "do", []string{"get", "put", "delete"})
-	for key, allowedDo := range s3ActionFieldDo {
+// refuseFieldsOfOtherDo reports each field of the action that the step's do
+// value does not take, and drops it from fields.
+func (p *parser) refuseFieldsOfOtherDo(fields map[string]*yaml.Node, step *Step) {
+	for key, allowedDo := range actionFieldDo[step.Use] {
 		if node := fields[key]; node != nil && step.Do != "" && !contains(allowedDo, step.Do) {
 			p.add(node.Line, "%s is only allowed with do: %s, but step %q has do: %s", key, strings.Join(allowedDo, " or "), step.Name, step.Do)
 			delete(fields, key)
 		}
 	}
+}
+
+func (p *parser) asgActionStep(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {
+	step.Do = p.oneOf(p.require(fields, n, "do"), "do", actionDo[step.Use])
+	p.refuseFieldsOfOtherDo(fields, step)
+	if node := fields["count"]; node != nil {
+		step.Count = p.integer(node, "count", 1, 10000)
+	}
+	if step.Do != "set" {
+		return
+	}
+	step.Min = p.groupSize(fields["min"], "min")
+	step.Max = p.groupSize(fields["max"], "max")
+	step.Desired = p.groupSize(fields["desired"], "desired")
+	if fields["min"] == nil && fields["max"] == nil && fields["desired"] == nil {
+		p.add(n.Line, "step %q has do: set but none of min, max, desired", step.Name)
+	}
+}
+
+// groupSize reads min, max or desired of an asg-action set: a whole number
+// from 0 to 10000, or text with placeholders that must fill in to one
+// (checked once they are filled in). The result is the value as text.
+func (p *parser) groupSize(n *yaml.Node, context string) string {
+	if n == nil {
+		return ""
+	}
+	if n.Kind == yaml.ScalarNode && n.ShortTag() == "!!int" {
+		return strconv.Itoa(p.integer(n, context, 0, MaxGroupSize))
+	}
+	if n.Kind != yaml.ScalarNode || n.ShortTag() != "!!str" || !strings.Contains(n.Value, "{") {
+		p.add(n.Line, "%s must be a whole number or a placeholder such as \"{workers_min}\", found %s", context, describe(n))
+		return ""
+	}
+	return p.template(n, context)
+}
+
+func (p *parser) s3ActionStep(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {
+	doNode := p.require(fields, n, "do")
+	step.Do = p.oneOf(doNode, "do", actionDo[step.Use])
+	p.refuseFieldsOfOtherDo(fields, step)
 	switch step.Do {
 	case "get":
 		step.From = p.s3Template(p.require(fields, n, "from"), "from", false, false)

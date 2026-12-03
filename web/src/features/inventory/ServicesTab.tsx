@@ -5,6 +5,7 @@ import { Card, CodeBlock, SearchBox } from '../../ui'
 import { cx } from '../../ui/classnames'
 import { servicePath } from '../service/servicePath'
 import { AccountGroup, SEPARATOR } from './AccountGroup'
+import { selectorText } from './ServiceInventoryBlock'
 import { environmentBlock } from './serviceYaml'
 import '../../ui/DataTable.css'
 
@@ -120,10 +121,22 @@ function ServiceDetail({ row }: { row: ServiceRow }) {
               <dd className="mono">{block.ecr_repository}</dd>
             </div>
           </>
-        ) : (
+        ) : block.ec2 || block.asg ? null : (
           <div>
             <dt>ECS service</dt>
             <dd className="inv-muted">None: this service has no ECS service</dd>
+          </div>
+        )}
+        {block.ec2 && (
+          <div>
+            <dt>EC2 instances</dt>
+            <dd className="mono">{selectorText('EC2 instances', block.ec2)}</dd>
+          </div>
+        )}
+        {block.asg && (
+          <div>
+            <dt>Auto Scaling groups</dt>
+            <dd className="mono">{selectorText('Auto Scaling groups', block.asg)}</dd>
           </div>
         )}
         <VarList vars={block.vars} />

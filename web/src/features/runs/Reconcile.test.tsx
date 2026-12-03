@@ -37,6 +37,8 @@ describe('intendedOperation', () => {
     ['run-code', 'Run the build code for billing in a one-off task'],
     ['s3-publish', 'Publish the built site for billing to its bucket'],
     ['cf-invalidation', 'Invalidate the CloudFront cache for billing'],
+    ['ec2-action', "Start, stop or reboot the EC2 instances of billing (check their state in the EC2 console)"],
+    ['asg-action', "Stop, start, resize or refresh the Auto Scaling groups of billing (check the groups' sizes and instance refreshes in the EC2 console)"],
   ])('words %s without a version', (use, sentence) => {
     expect(intendedOperation(leg, use)).toBe(sentence)
   })

@@ -384,7 +384,7 @@ func genericSteps(job spec.Job, group string) []spec.Step {
 			continue
 		}
 		switch step.Use {
-		case "s3-action", "run-code", "s3-publish", "cf-invalidation":
+		case "s3-action", "run-code", "s3-publish", "cf-invalidation", "ec2-action", "asg-action":
 			steps = append(steps, step)
 		case "verify":
 			if step.URL != "" {
@@ -585,7 +585,7 @@ func (s *serviceRun) call(ctx context.Context, operation, subject string, fn fun
 	defer cancel()
 	err := fn(callCtx)
 	if err != nil {
-		s.logf("error", "%s %s: %s", operation, subject, ErrorDetail(operation, err))
+		s.logf("error", "%s %s: %s", operation, subject, ErrorDetail(APIOf(err, operation), err))
 		return err
 	}
 	s.logf("info", "%s %s: ok", operation, subject)

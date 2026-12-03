@@ -29,6 +29,7 @@ var (
 	awsAccountPattern   = regexp.MustCompile(`^\d{12}$`)
 	ecsServicePattern   = regexp.MustCompile(`^arn:aws:ecs:[a-z0-9-]+:\d{12}:service/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+$`)
 	ecrRepositoryRegexp = regexp.MustCompile(`^\d{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com/[a-z0-9._/-]+$`)
+	awsRegionPattern    = regexp.MustCompile(`^[a-z]{2}(-[a-z]+)+-\d$`)
 	yamlLinePattern     = regexp.MustCompile(`line (\d+)`)
 )
 
@@ -41,7 +42,8 @@ var (
 	environmentFields = []string{"name", "label", "config_fallback"}
 	serviceFile       = []string{"name", "versions", "environments"}
 	versionsFields    = []string{"pattern", "sort", "limit", "from", "account"}
-	serviceEnvFields  = []string{"ecs_service", "ecr_repository", "vars", "env_files", "tomls"}
+	serviceEnvFields  = []string{"ecs_service", "ecr_repository", "vars", "ec2", "asg", "env_files", "tomls"}
+	tagSelectorFields = []string{"region", "tags"}
 	envFileFields     = []string{"name", "source_env_path", "destination_env_path"}
 	tomlFields        = []string{"name", "source_toml_path", "destination_toml_path", "source_account"}
 	jobFile           = []string{"job", "title", "folder", "environment", "groups", "approval", "notify", "steps"}
@@ -57,6 +59,7 @@ var (
 		"delete", "last", "cache_control", "allow_shrink", "replace_all",
 		"distribution", "paths",
 		"url", "expect_status", "expect_text",
+		"min", "max", "desired",
 	}
 	cacheControlFields = []string{"match", "value"}
 	needFields         = []string{"step", "scope"}
@@ -765,6 +768,8 @@ func (p *parser) serviceEnv(n *yaml.Node) ServiceEnv {
 			"a full URI such as <account>.dkr.ecr.<region>.amazonaws.com/<repository>")
 	}
 	env.Vars = p.vars(fields["vars"])
+	env.EC2 = p.tagSelector(fields["ec2"], "ec2")
+	env.ASG = p.tagSelector(fields["asg"], "asg")
 	envFiles := p.optionalSequence(fields["env_files"], "env_files")
 	p.limitEntries(fields["env_files"], len(envFiles), "env_files", maxListEntries)
 	for _, item := range envFiles {
@@ -789,6 +794,65 @@ func (p *parser) serviceEnv(n *yaml.Node) ServiceEnv {
 		env.Tomls = append(env.Tomls, toml)
 	}
 	return env
+}
+
+// tagSelector reads an ec2 or asg block: a region and the tags every matching
+// resource carries. It returns nil when the block is absent.
+func (p *parser) tagSelector(n *yaml.Node, context string) *TagSelector {
+	if n == nil {
+		return nil
+	}
+	selector := &TagSelector{Line: n.Line}
+	fields := p.fields(n, context, tagSelectorFields...)
+	if fields == nil {
+		return selector
+	}
+	selector.Region = p.matching(p.require(fields, n, "region"), context+".region", awsRegionPattern, "a region such as eu-central-1")
+	if tagsNode := p.require(fields, n, "tags"); tagsNode != nil {
+		selector.Tags = p.selectorTags(tagsNode, context)
+	}
+	return selector
+}
+
+// selectorTags reads the tags of a selector, held to the AWS tag limits.
+func (p *parser) selectorTags(n *yaml.Node, context string) map[string]string {
+	fields := p.fields(n, context+".tags")
+	if fields == nil {
+		return nil
+	}
+	switch {
+	case len(fields) < minSelectorTags:
+		p.add(n.Line, "%s.tags has %d entries, at least %d is required", context, len(fields), minSelectorTags)
+	case len(fields) > maxSelectorTags:
+		p.add(n.Line, "%s.tags has %d entries, at most %d are allowed", context, len(fields), maxSelectorTags)
+	}
+	tags := make(map[string]string, len(fields))
+	for _, key := range p.orderedKeys(n) {
+		name := key.Value
+		switch {
+		case name == "":
+			p.add(key.Line, "%s tag key must not be empty", context)
+		case utf8.RuneCountInString(name) > maxTagKeyLength:
+			p.add(key.Line, "%s tag key %q is %d characters, at most %d are allowed", context, excerpt(name), utf8.RuneCountInString(name), maxTagKeyLength)
+		case strings.HasPrefix(name, "aws:"):
+			p.add(key.Line, "%s tag key %q must not start with aws:", context, name)
+		case strings.IndexFunc(name, unicode.IsControl) >= 0:
+			p.add(key.Line, "%s tag key must not contain a control character", context)
+		}
+		node := fields[name]
+		if node == nil {
+			continue
+		}
+		value := p.text(node, context+" tag "+excerpt(name))
+		if length := utf8.RuneCountInString(value); length > maxTagValueLength {
+			p.add(node.Line, "%s tag %s is %d characters, at most %d are allowed", context, excerpt(name), length, maxTagValueLength)
+		}
+		if strings.IndexFunc(value, unicode.IsControl) >= 0 {
+			p.add(node.Line, "%s tag %s must not contain a control character", context, excerpt(name))
+		}
+		tags[name] = value
+	}
+	return tags
 }
 
 // vars reads a service environment's vars: names to short strings.

@@ -1,8 +1,23 @@
 import { Link, useSearchParams } from 'react-router-dom'
-import type { Service, ServiceEnvironment } from '../../api/types'
+import type { Service, ServiceEnvironment, TagSelector } from '../../api/types'
 import { CodeBlock, Segmented } from '../../ui'
 import { servicePath } from '../service/servicePath'
 import './inventory.css'
+
+/** One line saying what a tag selector finds, e.g. "EC2 instances with tags Role=jumphost in eu-central-1". */
+export function selectorText(kind: string, selector: TagSelector): string {
+  const tags = Object.entries(selector.tags ?? {}).map(([key, value]) => `${key}=${value}`)
+  return `${kind} with tags ${tags.join(', ')} in ${selector.region}`
+}
+
+function SelectorLines({ block }: { block: ServiceEnvironment }) {
+  return (
+    <>
+      {block.ec2 && <p className="mono">{selectorText('EC2 instances', block.ec2)}</p>}
+      {block.asg && <p className="mono">{selectorText('Auto Scaling groups', block.asg)}</p>}
+    </>
+  )
+}
 
 function EnvironmentBlock({ name, block }: { name: string; block: ServiceEnvironment }) {
   const envFiles = block.env_files ?? []
@@ -22,9 +37,10 @@ function EnvironmentBlock({ name, block }: { name: string; block: ServiceEnviron
             <dd className="mono">{block.ecr_repository}</dd>
           </div>
         </dl>
-      ) : (
+      ) : block.ec2 || block.asg ? null : (
         <p className="inv-empty-line">No ECS service: this service is not deployed to ECS.</p>
       )}
+      <SelectorLines block={block} />
       {vars.length > 0 && (
         <div className="inv-files">
           <h4>Vars</h4>

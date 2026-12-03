@@ -119,3 +119,15 @@ variable "cloudfront_distribution_arns" {
     error_message = "Give full distribution ARNs (arn:aws:cloudfront::ACCOUNT:distribution/ID), with no wildcard."
   }
 }
+
+variable "enable_ec2_actions" {
+  description = "Let the deployment role find, start, stop and reboot EC2 instances of this account, for ec2-action steps (it also lets the role ask which Auto Scaling group an instance belongs to, which the plan check needs). The describe calls cannot be limited to a resource; the three that change an instance are limited to instances of this account. Leave false when no job uses ec2-action here."
+  type        = bool
+  default     = false
+}
+
+variable "enable_asg_actions" {
+  description = "Let the deployment role read, resize, tag and refresh Auto Scaling groups of this account, for asg-action steps. The describe calls cannot be limited to a resource; the four that change a group are limited to groups of this account. Leave false when no job uses asg-action here."
+  type        = bool
+  default     = false
+}

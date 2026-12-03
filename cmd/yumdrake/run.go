@@ -382,6 +382,10 @@ func describeStep(step stepmf.StepPlan) string {
 		return text + fmt.Sprintf(": %d files put back, %d removed, %d left alone because they changed since; the files it replaces or removes are saved first", step.Restore.PutBack, step.Restore.Remove, step.Restore.LeftAlone)
 	case "cf-invalidation":
 		return fmt.Sprintf("invalidate %s on %s", strings.Join(step.Paths, ", "), step.Distribution)
+	case "ec2-action":
+		return describeInstances(step)
+	case "asg-action":
+		return describeGroups(step)
 	case "verify":
 		text := fmt.Sprintf("check that %s answers %d", step.URL, step.ExpectStatus)
 		if step.ExpectText != "" {
@@ -390,6 +394,81 @@ func describeStep(step stepmf.StepPlan) string {
 		return text
 	}
 	return step.Use
+}
+
+// notRestored ends the line of every EC2 and Auto Scaling step: a run of these is never offered a Restore.
+const notRestored = "Not covered by Restore."
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return fmt.Sprintf("%d %s", n, one)
+	}
+	return fmt.Sprintf("%d %s", n, many)
+}
+
+func describeInstances(step stepmf.StepPlan) string {
+	verb := map[string]string{"stop": "Stop", "start": "Start", "reboot": "Reboot"}[step.Do]
+	if verb == "" {
+		return step.Use
+	}
+	text := verb + " " + plural(len(step.Instances), "EC2 instance", "EC2 instances")
+	for _, instance := range step.Instances {
+		name := instance.ID
+		if instance.Name != "" {
+			name += " " + instance.Name
+		}
+		text += fmt.Sprintf("\n      %s, %s", name, instance.State)
+	}
+	return text + "\n      " + notRestored
+}
+
+func sizeList(min, max, desired *int32) string {
+	var parts []string
+	for _, p := range []struct {
+		name  string
+		value *int32
+	}{{"min", min}, {"max", max}, {"desired", desired}} {
+		if p.value != nil {
+			parts = append(parts, fmt.Sprintf("%s %d", p.name, *p.value))
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+func describeGroups(step stepmf.StepPlan) string {
+	var lines []string
+	for _, group := range step.Groups {
+		now := sizeList(&group.Min, &group.Max, &group.Desired)
+		switch step.Do {
+		case "stop":
+			lines = append(lines, fmt.Sprintf("Stop Auto Scaling group %s (now %s)", group.Name, now))
+		case "start":
+			switch {
+			case group.Recorded != nil:
+				lines = append(lines, fmt.Sprintf("Start %s at the recorded sizes (%s)", group.Name, sizeList(group.Recorded.Min, group.Recorded.Max, group.Recorded.Desired)))
+			case group.Desired > 0:
+				lines = append(lines, fmt.Sprintf("Leave %s alone: nothing was recorded and it already wants %s", group.Name, plural(int(group.Desired), "instance", "instances")))
+			case step.Count > 0:
+				lines = append(lines, fmt.Sprintf("Start %s with %s (nothing was recorded; now %s)", group.Name, plural(step.Count, "instance", "instances"), now))
+			default:
+				lines = append(lines, fmt.Sprintf("Start %s (nothing was recorded; now %s)", group.Name, now))
+			}
+		case "set":
+			given := ""
+			if step.Set != nil {
+				given = sizeList(step.Set.Min, step.Set.Max, step.Set.Desired)
+			}
+			lines = append(lines, fmt.Sprintf("Set %s to %s (now %s)", group.Name, given, now))
+		case "refresh":
+			lines = append(lines, "Refresh the instances of "+group.Name)
+		default:
+			return step.Use
+		}
+	}
+	if len(lines) == 0 {
+		return step.Use
+	}
+	return strings.Join(lines, "\n      ") + "\n      " + notRestored
 }
 
 func describePinned(step stepmf.StepPlan) string {

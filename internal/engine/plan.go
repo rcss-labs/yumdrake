@@ -125,10 +125,22 @@ func Build(job spec.Job, inv spec.Inventory, envName string, sel Selection) (Bui
 		return Built{}, problems.Sorted()
 	}
 
-	// Keep the steps whose group has a selected service, in job order.
+	// legServices lists the selected services a step has a leg for: all of its
+	// group's, except that ec2-action and asg-action run only for services
+	// that have their block in this environment.
+	legServices := func(step spec.Step) []string {
+		var services []string
+		for _, c := range selected[step.Group] {
+			if step.AppliesTo(inv.Services[c.service].Environments[envName]) {
+				services = append(services, c.service)
+			}
+		}
+		return services
+	}
+	// Keep the steps that have a leg, in job order.
 	kept := map[string]bool{}
 	for _, step := range job.Steps {
-		if len(selected[step.Group]) > 0 {
+		if len(legServices(step)) > 0 {
 			kept[step.Name] = true
 		}
 	}
@@ -153,7 +165,11 @@ func Build(job spec.Job, inv spec.Inventory, envName string, sel Selection) (Bui
 			Name: step.Name, Use: step.Use, GroupID: step.Group, Position: int(index),
 			MaxParallel: step.MaxParallel, Timeout: step.Timeout, Needs: encoded,
 		})
+		withLeg := legServices(step)
 		for _, c := range selected[step.Group] {
+			if !slices.Contains(withLeg, c.service) {
+				continue
+			}
 			stepIndex := index
 			built.Legs = append(built.Legs, store.Leg{
 				StepID: &stepIndex, Kind: "step", Service: c.service, Version: c.version, State: "pending",
@@ -189,6 +205,19 @@ func Build(job spec.Job, inv spec.Inventory, envName string, sel Selection) (Bui
 			for _, step := range job.Steps {
 				if step.Group != groupID {
 					continue
+				}
+				// A step of the tagged actions locks what it selects; the
+				// selector, not the instances, because the locks are taken
+				// before anything reads AWS.
+				switch step.SelectorKind() {
+				case "ec2":
+					if serviceEnv.HasEC2() {
+						resources[serviceEnv.EC2.LockResource("ec2", environment.AWSAccount)] = true
+					}
+				case "asg":
+					if serviceEnv.HasASG() {
+						resources[serviceEnv.ASG.LockResource("asg", environment.AWSAccount)] = true
+					}
 				}
 				expanded, err := step.Expand(values)
 				if err != nil {

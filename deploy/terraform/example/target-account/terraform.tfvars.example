@@ -24,3 +24,7 @@ passable_role_arns = [
 # build_bucket_names           = ["REPLACE-ME-build-bucket"]  # builds listed for versions and read with s3-action get
 # site_bucket_names            = ["REPLACE-ME-site-bucket"]   # where s3-publish and s3-action put and delete write
 # cloudfront_distribution_arns = ["arn:aws:cloudfront::TARGET-ACCOUNT-ID:distribution/REPLACE-ME"]
+
+# Jobs that stop, start, resize or refresh machines found by tag (ec2-action, asg-action); leave out what no job uses.
+# enable_ec2_actions = true  # describe, start, stop and reboot EC2 instances of this account
+# enable_asg_actions = true  # describe, resize, tag and refresh Auto Scaling groups of this account
