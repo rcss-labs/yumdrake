@@ -283,15 +283,32 @@ func (l *leg) run(ctx context.Context) queue.Outcome {
 	if out := l.copyBlobs(image, &result); out != nil {
 		return *out
 	}
+	if out := l.cancelled("before the image was put"); out != nil {
+		return *out
+	}
 	if out := l.putImages(image); out != nil {
 		return *out
 	}
 	result.Copied = true
+	if out := l.cancelled("after the version tag was put; the extra tag was left alone"); out != nil {
+		return *out
+	}
 	if out := l.putExtraTag(); out != nil {
 		return *out
 	}
 	l.env.Log("ok", fmt.Sprintf("Image %s is in %s as %s.", shortDigest(digest), l.where(), l.version))
 	return succeeded(result)
+}
+
+// cancelled ends the leg when a cancel was asked for; the layers and tags put so
+// far stay.
+func (l *leg) cancelled(when string) *queue.Outcome {
+	if !l.env.CancelRequested(l.ctx) {
+		return nil
+	}
+	l.env.Log("warn", "Cancelled "+when+".")
+	out := end("cancelled", "cancelled "+when, "")
+	return &out
 }
 
 func succeeded(result Result) queue.Outcome {

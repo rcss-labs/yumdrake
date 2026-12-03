@@ -376,3 +376,21 @@ func TestPromotePlanRefusesAnExtraTagThatIsTheVersion(t *testing.T) {
 		t.Fatalf("State = %q, check = %+v (%v)", out.State, dest, ok)
 	}
 }
+
+// The write goes out with the environment's credentials: a service repository
+// in another account is refused by the plan, not written to.
+func TestPromotePlanRefusesAServiceRepositoryInAnotherAccount(t *testing.T) {
+	h, task := newPromoteHarness(t, promoteSteps())
+	task.Run.AWSAccount = "999900001111"
+	out, m := h.run(t, task)
+	c, ok := check(m, "api", "source image readable promote")
+	want := "ecr-promote writes to the service's repository, which is in account " + account + ", not the environment's account 999900001111"
+	if out.State != "failed" || !ok || c.Status != "failed" || !strings.Contains(c.Detail, want) {
+		t.Fatalf("State = %q, check = %+v (%v), want detail containing %q", out.State, c, ok, want)
+	}
+	for _, call := range h.world.Calls() {
+		if strings.HasPrefix(call, "PutImage") || strings.HasPrefix(call, "InitiateLayerUpload") {
+			t.Errorf("the plan wrote: %s", call)
+		}
+	}
+}

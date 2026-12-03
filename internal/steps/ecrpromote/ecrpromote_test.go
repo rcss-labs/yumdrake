@@ -928,3 +928,60 @@ func (r rewritingLinks) GetDownloadUrlForLayer(ctx context.Context, in *ecr.GetD
 	}
 	return out, err
 }
+
+// A cancel that arrives during the last part, or while the last layer is being
+// completed, is seen before the manifest is put.
+func TestPromoteCancelDuringTheLastPartPutsNothing(t *testing.T) {
+	f := newFixture(t)
+	f.pinSize()
+	f.world.BlobHook = func(digest string, request int) ecrfake.BlobFault {
+		if digest == ecrfake.Digest(layerThree) && request == 3 { // its last part
+			f.env.SetCancel(true)
+		}
+		return ecrfake.BlobFault{}
+	}
+	f.want(f.run(), "cancelled")
+	if f.world.Count("PutImage") != 0 || f.destTag(version) != "" {
+		t.Error("a cancelled leg put an image or a tag")
+	}
+}
+
+// A cancel after the version tag is put leaves the extra tag where it is.
+func TestPromoteCancelAfterTheVersionTagLeavesTheExtraTagAlone(t *testing.T) {
+	f := newFixture(t)
+	f.plan.Tag = "stable"
+	f.pinSize()
+	f.env.AfterDo = func(e *runnertest.Env) { e.SetCancel(true) } // the version put is the first Do
+	f.want(f.run(), "cancelled")
+	if f.destTag(version) != f.digest || f.destTag("stable") != "" {
+		t.Errorf("version = %q, stable = %q: only the extra tag must be left alone", f.destTag(version), f.destTag("stable"))
+	}
+}
+
+// A link that serves one part and then expires, again and again, is never two
+// refusals in a row: the layer completes.
+func TestPromoteFinishesALayerWhoseLinksEachServeOnePart(t *testing.T) {
+	f := newFixture(t)
+	f.pinSize()
+	f.world.LinkLife = 1
+	f.want(f.run(), "succeeded")
+	if f.destTag(version) != f.digest {
+		t.Errorf("version tag = %q", f.destTag(version))
+	}
+}
+
+// A 400 from the download is the other answer of a link that is no longer good.
+func TestPromoteAsksForANewLinkAfterA400(t *testing.T) {
+	f := newFixture(t)
+	f.pinSize()
+	f.world.BlobHook = func(digest string, request int) ecrfake.BlobFault {
+		if digest == ecrfake.Digest(layerOne) && request == 2 {
+			return ecrfake.BlobFault{Status: 400}
+		}
+		return ecrfake.BlobFault{}
+	}
+	f.want(f.run(), "succeeded")
+	if got := f.world.Count("GetDownloadUrlForLayer"); got != 5 { // four layers, and layer one again
+		t.Errorf("links asked for = %d, want 5", got)
+	}
+}

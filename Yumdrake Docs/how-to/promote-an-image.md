@@ -59,4 +59,5 @@ If the step ends **unknown**, use **Check again**: the step reads the destinatio
 - Signatures, attestations and other referrers are not copied, and layers that live outside the registry are refused.
 - A repository with immutable tags refuses an extra tag that would move.
 - A layer that is lost mid-upload (an answer that never came for a part or for completing the layer) is copied again from its first byte, and the first range asked from the source is larger than a part and partly unused. Both are only wasteful, not wrong.
+- Download links must be https and redirects are refused, so the step does not work against a local AWS emulator that hands out http links.
 - A layer with no bytes cannot be copied through the ECR API (ECR cannot complete an upload with no part); the step fails once, up front, naming it. Layers that are non-distributable or live outside the registry are refused.
