@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // This file is the single home of the per-action rules of step fields: which
@@ -24,9 +25,11 @@ var stepFieldUses = map[string][]string{
 	"stable_for":              {"verify"},
 	"count":                   {"ecs-resume", "asg-action"},
 	"do":                      {"s3-action", "ec2-action", "asg-action"},
-	"min":                     {"asg-action"},
-	"max":                     {"asg-action"},
-	"desired":                 {"asg-action"},
+	"min":                     {"asg-action", "ecs-scale"},
+	"max":                     {"asg-action", "ecs-scale"},
+	"desired":                 {"asg-action", "ecs-scale"},
+	"command":                 {"ecs-run-task"},
+	"container":               {"ecs-run-task"},
 	"from":                    {"s3-action", "s3-publish"},
 	"to":                      {"s3-action", "s3-publish", "git-checkout"},
 	"repo":                    {"git-checkout"},
@@ -91,8 +94,15 @@ var actionFieldDo = map[string]map[string][]string{
 	"asg-action": asgActionFieldDo,
 }
 
-// MaxGroupSize is the largest min, max and desired of an asg-action set.
+// MaxGroupSize is the largest min, max and desired of an asg-action set or an
+// ecs-scale step.
 const MaxGroupSize = 10000
+
+// Limits of the command of an ecs-run-task step.
+const (
+	MaxCommandItems      = 50
+	MaxCommandItemLength = 1024 // characters
+)
 
 // SelectorKind says which service block the step's action looks resources up
 // in: "ec2", "asg", or "" for an action that uses neither.
@@ -287,6 +297,14 @@ func (s *Step) templateFields() []templateField {
 			add("max", &s.Max)
 			add("desired", &s.Desired)
 		}
+	case "ecs-scale":
+		add("min", &s.Min)
+		add("max", &s.Max)
+		add("desired", &s.Desired)
+	case "ecs-run-task":
+		for i := range s.Command {
+			add(fmt.Sprintf("command[%d]", i), &s.Command[i])
+		}
 	case "git-checkout":
 		add("ref", &s.Ref)
 	case "run-code":
@@ -330,6 +348,7 @@ func (s Step) Expand(values map[string]string) (Step, error) {
 		}
 	}
 	out.Paths = append([]string(nil), s.Paths...)
+	out.Command = append([]string(nil), s.Command...)
 	var problems []string
 	switch out.Use {
 	case "run-code":
@@ -414,6 +433,14 @@ func (s Step) CheckExpanded() []string {
 		if s.Do == "set" {
 			problems = append(problems, s.checkGroupSizes()...)
 		}
+	case "ecs-scale":
+		problems = append(problems, s.checkGroupSizes()...)
+	case "ecs-run-task":
+		for i, item := range s.Command {
+			if n := utf8.RuneCountInString(item); n > MaxCommandItemLength {
+				problems = append(problems, fmt.Sprintf("command item %d is %d characters once the placeholders are filled in, at most %d are allowed", i, n, MaxCommandItemLength))
+			}
+		}
 	case "git-checkout":
 		if problem := RefProblem(s.Ref); problem != "" {
 			problems = append(problems, fmt.Sprintf("ref %q %s once the placeholders are filled in", s.Ref, problem))
@@ -429,7 +456,7 @@ func (s Step) CheckExpanded() []string {
 }
 
 // checkGroupSizes checks the filled-in min, max and desired of an asg-action
-// set: each a whole number from 0 to MaxGroupSize and, among those given,
+// set or an ecs-scale step: each a whole number from 0 to MaxGroupSize and, among those given,
 // min <= desired <= max.
 func (s Step) checkGroupSizes() []string {
 	var problems []string

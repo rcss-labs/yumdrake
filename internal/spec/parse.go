@@ -61,6 +61,7 @@ var (
 		"distribution", "paths",
 		"url", "expect_status", "expect_text",
 		"min", "max", "desired",
+		"command", "container",
 	}
 	cacheControlFields = []string{"match", "value"}
 	needFields         = []string{"step", "scope"}
