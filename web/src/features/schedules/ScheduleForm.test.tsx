@@ -21,7 +21,7 @@ async function chooseJob(job = 'deploy-backend') {
 }
 
 describe('the schedule form', () => {
-  it('defaults the time zone to the browser, and posts a weekly schedule in the API shape the Run form uses', async () => {
+  it('defaults the time zone to the instance default, and posts a weekly schedule in the API shape the Run form uses', async () => {
     await openNew()
     await chooseJob()
     await userEvent.type(screen.getByLabelText('Name'), 'Nightly backend')
@@ -30,7 +30,7 @@ describe('the schedule form', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Wednesday' }))
     await userEvent.clear(screen.getByLabelText('Time'))
     await userEvent.type(screen.getByLabelText('Time'), '20:30')
-    expect(selectedValue(screen.getByLabelText('Time zone'))).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone)
+    expect(selectedValue(screen.getByLabelText('Time zone'))).toBe('UTC')
     await userEvent.click(screen.getByRole('button', { name: 'Create schedule' }))
     await waitFor(() => expect(saved()).toHaveLength(1))
     expect(saved()[0]!.body).toEqual({
@@ -41,7 +41,7 @@ describe('the schedule form', () => {
       kind: 'weekly',
       weekdays: [1, 3],
       time: '20:30',
-      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      timezone: 'UTC',
     })
   })
 
@@ -129,6 +129,34 @@ describe('the schedule form', () => {
     expect(pressed()).toHaveLength(7)
     await userEvent.click(screen.getByRole('button', { name: 'Clear' }))
     expect(pressed()).toEqual([])
+  })
+
+  it('follows the instance setting: Monday first with a Mon–Fri preset, Sunday first with a Sun–Thu preset', async () => {
+    mockState().general = { week_start: 'monday', default_timezone: 'UTC' }
+    await openNew()
+    const days = within(screen.getByRole('group', { name: 'Days' }))
+    await waitFor(() =>
+      expect(days.getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual([
+        'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday',
+      ]),
+    )
+    expect(screen.queryByRole('button', { name: 'Sun–Thu' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Mon–Fri' }))
+    const pressed = days.getAllByRole('button').filter((button) => button.getAttribute('aria-pressed') === 'true').map((button) => button.getAttribute('aria-label'))
+    expect(pressed).toEqual(['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'])
+    expect(screen.getByRole('button', { name: 'Every day' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Clear' })).toBeInTheDocument()
+  })
+
+  it('starts a new schedule in the instance default zone, but leaves an edited one in its own', async () => {
+    mockState().general = { week_start: 'sunday', default_timezone: 'Asia/Jerusalem' }
+    const fresh = await openNew()
+    await waitFor(() => expect(selectedValue(screen.getByLabelText('Time zone'))).toBe('Asia/Jerusalem'))
+    fresh.unmount()
+    renderApp(<App />, { route: '/schedules/1/edit', me: scheduleManagerMe })
+    await screen.findByRole('button', { name: 'Save changes' })
+    await waitFor(() => expect(requests.some((request) => request.path === '/api/v1/settings/general')).toBe(true))
+    expect(selectedValue(screen.getByLabelText('Time zone'))).toBe('Europe/Berlin')
   })
 
   it('asks for at least one day while none is picked, and only for a weekly schedule', async () => {

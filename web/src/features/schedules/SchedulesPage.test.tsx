@@ -62,6 +62,15 @@ describe('the Schedules list', () => {
     expect(row.getByText('DL')).toBeInTheDocument()
   })
 
+  it('lists the days from the instance first day of the week', async () => {
+    mockState().general = { week_start: 'monday', default_timezone: 'UTC' }
+    mockState().schedules[0]!.weekdays = [0, 1, 3]
+    await open()
+    const row = within(rowOf('Weekday evening backend'))
+    expect(await row.findByRole('img', { name: 'Monday, Wednesday, Sunday' })).toBeInTheDocument()
+    expect(row.getByText('Mon, Wed, Sun at 20:00 · Berlin')).toBeInTheDocument()
+  })
+
   it('writes a one-off as Once with its date, and a day away as a count of days', async () => {
     await open()
     const row = within(rowOf('Thursday release'))

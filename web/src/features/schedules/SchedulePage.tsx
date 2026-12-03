@@ -2,21 +2,22 @@ import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { errorMessage } from '../../api/client'
 import { ApiError } from '../../api/error'
-import type { ScheduleDetail } from '../../api/types'
+import type { ScheduleDetail, WeekStart } from '../../api/types'
 import { Button, Card, ConfirmDialog, ErrorState, Loading, Note, PageHeader } from '../../ui'
 import { Avatar, DayDots, EnvChip, OutcomePill, StatePill, whenText } from './scheduleText'
 import { absoluteTime, onceDateText, relativeIn, upcomingRuns } from './scheduleTime'
 import { useDeleteSchedule, usePauseSchedule, useResumeSchedule, useSchedule } from './queries'
+import { useWeekStart } from '../settings/queries'
 import { useNow } from './useNow'
 import './schedules.css'
 
 const PAUSED_BY_PERSON = 'Paused by you. It starts no runs until you resume it.'
 
 /** "Backend and microservices in hetzner-01, Mon–Fri at 20:00 (Europe/Berlin)". */
-function sentence(schedule: ScheduleDetail): string {
+function sentence(schedule: ScheduleDetail, weekStart: WeekStart): string {
   const when =
     schedule.kind === 'weekly' || schedule.once_at === null
-      ? whenText(schedule)
+      ? whenText(schedule, weekStart)
       : `once on ${onceDateText(schedule.once_at, schedule.timezone)} at ${absoluteTime(schedule.once_at, schedule.timezone).split(' · ')[1]}`
   return `${schedule.job_title || schedule.job_id} in ${schedule.environment}, ${when} (${schedule.timezone})`
 }
@@ -55,6 +56,7 @@ function WhatItRuns({ schedule }: { schedule: ScheduleDetail }) {
 }
 
 function When({ schedule, now }: { schedule: ScheduleDetail; now: number }) {
+  const weekStart = useWeekStart()
   const coming =
     schedule.state === 'active'
       ? upcomingRuns({ kind: schedule.kind, weekdays: schedule.weekdays, time: schedule.time, onceAt: schedule.once_at, timezone: schedule.timezone }, now, 3)
@@ -62,7 +64,7 @@ function When({ schedule, now }: { schedule: ScheduleDetail; now: number }) {
   return (
     <Card role="region" aria-label="When" className="schedules-when-card">
       <h2>When</h2>
-      <div className="schedules-when-big">{whenText(schedule)}</div>
+      <div className="schedules-when-big">{whenText(schedule, weekStart)}</div>
       <div className="schedules-zone">{schedule.timezone}</div>
       {schedule.kind === 'weekly' && (
         <div className="schedules-when">
@@ -118,6 +120,7 @@ function History({ schedule }: { schedule: ScheduleDetail }) {
 }
 
 export function SchedulePage() {
+  const weekStart = useWeekStart()
   const { id = '' } = useParams()
   const navigate = useNavigate()
   const now = useNow()
@@ -183,7 +186,7 @@ export function SchedulePage() {
             {schedule.name} <StatePill state={schedule.state} />
           </>
         }
-        lead={sentence(schedule)}
+        lead={sentence(schedule, weekStart)}
         actions={
           schedule.can_manage ? (
             <>

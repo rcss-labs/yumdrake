@@ -1404,6 +1404,17 @@ export interface SlackTestResult {
   code: string;
 }
 
+// ---- General settings ----------------------------------------------------------------
+
+export type WeekStart = "sunday" | "monday";
+
+/** Instance-wide defaults an administrator sets: GET /api/v1/settings/general (any signed-in user), PUT with manage_connections. */
+export interface GeneralSettings {
+  week_start: WeekStart;
+  /** An IANA time zone name, such as "Asia/Jerusalem". */
+  default_timezone: string;
+}
+
 // ---- Secret references ---------------------------------------------------------------
 
 /** A reference to a secret in AWS Secrets Manager. Yumdrake never holds the value. */

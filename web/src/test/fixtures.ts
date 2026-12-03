@@ -2,6 +2,7 @@
 // before every test. The Me presets and `knownPassword` are what tests sign in with.
 import type {
   AdminGrant,
+  GeneralSettings,
   AdminGroup,
   AdminUser,
   ApiToken,
@@ -748,6 +749,8 @@ export const schedulesFixture: Omit<Schedule, 'can_manage'>[] = [
 
 export const slackFixture: SlackSettings = { token_set: true, set_at: t('2026-11-20T10:00:00Z'), set_by_name: 'Dana Levi' }
 
+export const generalFixture: GeneralSettings = { week_start: 'sunday', default_timezone: 'UTC' }
+
 /** The AWS account the mock orchestrator runs in, and where secret values must live. */
 export const secretsAccountFixture = '111122223333'
 
@@ -822,6 +825,7 @@ export interface MockState {
   /** The firings of each schedule, newest first. */
   scheduleFirings: Record<number, ScheduleFiring[]>
   slack: SlackSettings
+  general: GeneralSettings
   secrets: SecretRef[]
   /** The account and name prefix the server reports for secret references; "" account means not configured. */
   secretsSettings: Pick<SecretsResponse, 'account' | 'prefix'>
@@ -854,6 +858,7 @@ export function createMockState(): MockState {
     schedules: schedulesFixture,
     scheduleFirings: scheduleFiringsFixture,
     slack: slackFixture,
+    general: generalFixture,
     secrets: secretsFixture,
     secretsSettings: { account: secretsAccountFixture, prefix: 'yumdrake-jobs/' },
     devices: {},

@@ -2237,6 +2237,28 @@ export const handlers: HttpHandler[] = [
     return json(channel.includes('missing') ? { ok: false, code: 'channel_not_found' } : { ok: true, code: '' })
   }),
 
+  // ---- General settings ----
+
+  route('GET', '/api/v1/settings/general', view, () => json(state.general)),
+
+  route('PUT', '/api/v1/settings/general', manageConnections, ({ body }) => {
+    const { week_start: weekStart, default_timezone: zone } = fields(body)
+    if (weekStart !== 'sunday' && weekStart !== 'monday') {
+      return invalid('week_start must be sunday or monday')
+    }
+    if (text(zone).trim() === '') {
+      return invalid('default_timezone is required')
+    }
+    try {
+      new Intl.DateTimeFormat('en', { timeZone: text(zone) })
+    } catch {
+      return invalid('default_timezone is not a known time zone')
+    }
+    state.general = { week_start: weekStart, default_timezone: text(zone) }
+    recordAudit('settings.general.update', 'settings', 'general', { ...state.general })
+    return json(state.general)
+  }),
+
   // ---- Secret references ----
 
   route('GET', '/api/v1/admin/secrets', manageSecrets, () =>

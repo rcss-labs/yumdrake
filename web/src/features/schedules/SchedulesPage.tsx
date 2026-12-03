@@ -9,6 +9,7 @@ import { Card, EmptyState, ErrorState, Field, Loading, Note, PageHeader, SearchB
 import { Avatar, DayDots, EnvChip, OutcomePill, StatePill, repeatsLine } from './scheduleText'
 import { absoluteTime, onceDateText, relativeIn } from './scheduleTime'
 import { usePauseSchedule, useResumeSchedule, useSchedules } from './queries'
+import { useWeekStart } from '../settings/queries'
 import { useNow } from './useNow'
 import './schedules.css'
 
@@ -56,6 +57,7 @@ function NextRun({ schedule, now }: { schedule: Schedule; now: number }) {
 }
 
 export function SchedulesPage() {
+  const weekStart = useWeekStart()
   const me = useMe()
   const navigate = useNavigate()
   const now = useNow()
@@ -216,7 +218,7 @@ export function SchedulesPage() {
                         ) : (
                           <div className="schedules-once">Once · {schedule.once_at ? onceDateText(schedule.once_at, schedule.timezone) : ''}</div>
                         )}
-                        <div className="schedules-sub">{repeatsLine(schedule)}</div>
+                        <div className="schedules-sub">{repeatsLine(schedule, weekStart)}</div>
                       </td>
                       <td>
                         <NextRun schedule={schedule} now={now} />

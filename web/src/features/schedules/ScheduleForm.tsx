@@ -3,7 +3,7 @@ import type { FormEvent } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { errorMessage } from '../../api/client'
 import { ApiError } from '../../api/error'
-import type { SaveScheduleRequest, ScheduleDetail } from '../../api/types'
+import type { SaveScheduleRequest, ScheduleDetail, WeekStart } from '../../api/types'
 import { useCan } from '../../api/hooks'
 import { Button, Card, ErrorState, Field, Loading, Note, PageHeader, Segmented, Select, TextInput } from '../../ui'
 import { useInventory } from '../inventory/queries'
@@ -13,16 +13,17 @@ import { SelectionEditor } from '../jobs/SelectionEditor'
 import { buildSelection, choicesFromSelection, emptyChoices, type Choices, type ScheduleDraft } from '../jobs/runSelection'
 import { useJobVersions } from '../runs/queries'
 import { useSaveSchedule, useSchedule } from './queries'
-import { absoluteTime, browserTimeZone, dayFull, dayShort, daysText, onceDateText, relativeIn, timeZones, upcomingRuns, zonedInstant, zonedParts } from './scheduleTime'
+import { absoluteTime, browserTimeZone, dayFull, dayShort, daysText, onceDateText, relativeIn, timeZones, upcomingRuns, weekOrder, zonedInstant, zonedParts } from './scheduleTime'
+import { useGeneralSettings } from '../settings/queries'
 import { useNow } from './useNow'
 import './schedules.css'
 
 const NEEDS_APPROVAL = 'Needs approval, so it cannot be scheduled'
-// Sunday first, as the week starts in the mockup; the numbers are the server's (0 = Sunday).
-const weekdays = [0, 1, 2, 3, 4, 5, 6]
-const presets: [string, number[]][] = [
-  ['Sun–Thu', [0, 1, 2, 3, 4]],
-  ['Every day', [0, 1, 2, 3, 4, 5, 6]],
+const everyDay = [0, 1, 2, 3, 4, 5, 6]
+/** The quick picks: the working week for the instance's first day of the week (the numbers are the server's, 0 = Sunday), every day, and none. */
+const presetsFor = (weekStart: WeekStart): [string, number[]][] => [
+  weekStart === 'monday' ? ['Mon–Fri', [1, 2, 3, 4, 5]] : ['Sun–Thu', [0, 1, 2, 3, 4]],
+  ['Every day', everyDay],
   ['Clear', []],
 ]
 
@@ -45,8 +46,11 @@ function ScheduleForm({ existing, draft }: FormProps) {
   const [choices, setChoices] = useState<Choices | null>(draft?.choices ?? null)
   const [kind, setKind] = useState<'once' | 'weekly'>(existing?.kind ?? 'weekly')
   const [days, setDays] = useState<number[]>(existing?.weekdays ?? [])
-  const zone = existing?.timezone ?? browserTimeZone()
-  const [timezone, setTimezone] = useState(zone)
+  const general = useGeneralSettings()
+  const weekStart = general.data?.week_start ?? 'sunday'
+  // A new schedule follows the instance's default zone until the person picks one; the browser's only stands in while it loads or fails.
+  const [pickedZone, setPickedZone] = useState<string | null>(null)
+  const timezone = pickedZone ?? existing?.timezone ?? general.data?.default_timezone ?? browserTimeZone()
   const onceParts = existing?.once_at ? zonedParts(existing.once_at, existing.timezone) : { date: '', time: '09:00' }
   const [date, setDate] = useState(onceParts.date)
   const [time, setTime] = useState(existing?.kind === 'weekly' ? existing.time : onceParts.time)
@@ -78,7 +82,7 @@ function ScheduleForm({ existing, draft }: FormProps) {
   const timingText =
     kind === 'weekly'
       ? days.length > 0
-        ? `${daysText(days).replace('Every day', 'every day')} at ${time}`
+        ? `${daysText(days, weekStart).replace('Every day', 'every day')} at ${time}`
         : 'on no days yet'
       : onceInstant === ''
         ? 'once, on a day not chosen yet'
@@ -201,7 +205,7 @@ function ScheduleForm({ existing, draft }: FormProps) {
                   <div className="schedules-days-head">
                     <span>On these days</span>
                     <span className="schedules-presets">
-                      {presets.map(([label, chosen]) => (
+                      {presetsFor(weekStart).map(([label, chosen]) => (
                         <button key={label} type="button" className="schedules-preset" onClick={() => setDays(chosen)}>
                           {label}
                         </button>
@@ -209,7 +213,7 @@ function ScheduleForm({ existing, draft }: FormProps) {
                     </span>
                   </div>
                   <div className="schedules-days" role="group" aria-label="Days">
-                    {weekdays.map((day) => (
+                    {weekOrder(weekStart).map((day) => (
                       <button key={day} type="button" className="schedules-day" aria-pressed={days.includes(day)} aria-label={dayFull[day]} onClick={() => toggleDay(day)}>
                         {dayShort[day]}
                       </button>
@@ -228,7 +232,7 @@ function ScheduleForm({ existing, draft }: FormProps) {
                   <TextInput type="time" value={time} onChange={(event) => setTime(event.target.value)} />
                 </Field>
                 <Field label="Time zone">
-                  <Select value={timezone} onChange={(event) => setTimezone(event.target.value)}>
+                  <Select value={timezone} onChange={(event) => setPickedZone(event.target.value)}>
                     {timeZones(browserTimeZone(), [timezone]).map((candidate) => (
                       <option key={candidate} value={candidate}>
                         {candidate}

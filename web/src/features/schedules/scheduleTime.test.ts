@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { absoluteTime, daysInWords, daysText, initials, onceDateText, relativeIn, tzCity, upcomingRuns, zonedInstant, zonedParts } from './scheduleTime'
+import { weekOrder, absoluteTime, daysInWords, daysText, initials, onceDateText, relativeIn, tzCity, upcomingRuns, zonedInstant, zonedParts } from './scheduleTime'
 
 describe('zonedInstant', () => {
   it('reads a wall-clock time in the zone, winter and summer', () => {
@@ -36,6 +36,20 @@ describe('daysText and daysInWords', () => {
     expect(daysText([4, 3, 2, 1, 0])).toBe('Sun–Thu')
     expect(daysText([1, 2, 3, 4, 5])).toBe('Mon–Fri')
     expect(daysText([3, 0])).toBe('Sun, Wed')
+  })
+
+  it('lists the days from the first day of the week, and names Sun–Thu and Mon–Fri on either', () => {
+    expect(daysText([3, 0, 1], 'monday')).toBe('Mon, Wed, Sun')
+    expect(daysText([3, 0, 1], 'sunday')).toBe('Sun, Mon, Wed')
+    expect(daysText([0, 1, 2, 3, 4], 'monday')).toBe('Sun–Thu')
+    expect(daysText([5, 4, 3, 2, 1], 'monday')).toBe('Mon–Fri')
+    expect(daysText([0, 1, 2, 3, 4, 5, 6], 'monday')).toBe('Every day')
+    expect(daysInWords([0, 3], 'monday')).toBe('Wednesday, Sunday')
+  })
+
+  it('orders the seven weekdays from the first day of the week', () => {
+    expect(weekOrder('sunday')).toEqual([0, 1, 2, 3, 4, 5, 6])
+    expect(weekOrder('monday')).toEqual([1, 2, 3, 4, 5, 6, 0])
   })
 
   it('spells the days out for screen readers', () => {

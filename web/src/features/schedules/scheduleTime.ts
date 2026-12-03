@@ -1,3 +1,5 @@
+import type { WeekStart } from '../../api/types'
+
 /** How far a zone is ahead of UTC at an instant, in milliseconds. */
 function offsetAt(instant: number, timeZone: string): number {
   const parts = Object.fromEntries(
@@ -57,12 +59,18 @@ export const dayShort = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 export const dayFull = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 export const dayInitials = ['S', 'M', 'T', 'W', 'T', 'F', 'S']
 
-const sortedDays = (days: number[]) => [...new Set(days)].sort((a, b) => a - b)
+/** The seven weekdays (0 = Sunday, as the server numbers them) from the first day of the week. */
+export const weekOrder = (weekStart: WeekStart): number[] => (weekStart === 'monday' ? [1, 2, 3, 4, 5, 6, 0] : [0, 1, 2, 3, 4, 5, 6])
 
-/** The weekdays in a few words: "Every day", "Sun–Thu", "Mon–Fri", or the short names, Sunday first. */
-export function daysText(days: number[]): string {
-  const sorted = sortedDays(days)
-  const key = sorted.join(',')
+const sortedDays = (days: number[], weekStart: WeekStart) => {
+  const order = weekOrder(weekStart)
+  return [...new Set(days)].sort((a, b) => order.indexOf(a) - order.indexOf(b))
+}
+
+/** The weekdays in a few words: "Every day", "Sun–Thu", "Mon–Fri", or the short names from the first day of the week. */
+export function daysText(days: number[], weekStart: WeekStart = 'sunday'): string {
+  const sorted = sortedDays(days, weekStart)
+  const key = [...sorted].sort((a, b) => a - b).join(',')
   if (key === '0,1,2,3,4,5,6') return 'Every day'
   if (key === '0,1,2,3,4') return 'Sun–Thu'
   if (key === '1,2,3,4,5') return 'Mon–Fri'
@@ -70,8 +78,8 @@ export function daysText(days: number[]): string {
 }
 
 /** The weekdays spelled out, for a screen reader. */
-export function daysInWords(days: number[]): string {
-  const sorted = sortedDays(days)
+export function daysInWords(days: number[], weekStart: WeekStart = 'sunday'): string {
+  const sorted = sortedDays(days, weekStart)
   return sorted.length === 7 ? 'Every day' : sorted.map((day) => dayFull[day]).join(', ')
 }
 
