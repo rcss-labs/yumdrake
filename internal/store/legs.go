@@ -356,3 +356,23 @@ func GiveUpLeg(ctx context.Context, tx DBTX, legID int64, try int, prefix string
 	}
 	return nil
 }
+
+// SettleLeg ends a pending leg the orchestrator carries out itself (a
+// slack-message leg) as succeeded or failed, without a runner ever having held
+// it. It is conditional on the leg still being pending, so two orchestrators
+// cannot both settle it: the loser gets ErrLegMoved and changes nothing.
+func SettleLeg(ctx context.Context, tx DBTX, legID int64, state, failureShort string, at time.Time) error {
+	if state != "succeeded" && state != "failed" {
+		return fmt.Errorf("settle leg: %w: %q is not an outcome", ErrInvalid, state)
+	}
+	tag, err := tx.Exec(ctx,
+		`UPDATE legs SET state = $2, failure_short = $3, started_at = $4, finished_at = $4
+		 WHERE id = $1 AND state = 'pending'`, legID, state, failureShort, dbTime(at))
+	if err != nil {
+		return fmt.Errorf("settle leg: %w", mapError(err))
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("settle leg: %w", ErrLegMoved)
+	}
+	return nil
+}

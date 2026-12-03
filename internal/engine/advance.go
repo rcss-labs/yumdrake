@@ -319,6 +319,22 @@ func (e *Engine) apply(ctx context.Context, tx pgx.Tx, run store.Run, legs []sto
 		}
 		o.legsQueued = true
 	}
+	if len(d.PostLegs) > 0 {
+		steps, err := store.StepsOfRun(ctx, tx, run.ID)
+		if err != nil {
+			return err
+		}
+		byID := make(map[int64]store.Leg, len(legs))
+		for _, l := range legs {
+			byID[l.ID] = l
+		}
+		for _, id := range sortedIDs(d.PostLegs) {
+			if err := e.postMessageLeg(ctx, tx, run, steps, byID[id], now); err != nil {
+				return err
+			}
+			o.runChanged = true
+		}
+	}
 	for _, id := range sortedIDs(d.SkipLegs) {
 		if err := store.SetLegState(ctx, tx, id, legSkipped, now); err != nil && !errors.Is(err, store.ErrLegMoved) {
 			return err

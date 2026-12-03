@@ -418,6 +418,10 @@ func (s Step) CheckExpanded() []string {
 		if s.Do == "set" {
 			problems = append(problems, s.checkGroupSizes()...)
 		}
+	case "slack-message":
+		if strings.TrimSpace(s.Text) == "" {
+			problems = append(problems, "text is empty once the placeholders are filled in")
+		}
 	case "git-checkout":
 		if problem := RefProblem(s.Ref); problem != "" {
 			problems = append(problems, fmt.Sprintf("ref %q %s once the placeholders are filled in", s.Ref, problem))

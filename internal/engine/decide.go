@@ -58,9 +58,13 @@ type RunQuotas struct{ PerUser, PerEnvironment int }
 // Decision is what Advance should apply to a run in one transaction.
 type Decision struct {
 	QueueLegs, SkipLegs, CancelLegs []int64
-	MarkCancelRequested             []int64 // in-flight legs to flag
-	CreateRevalidateLeg             bool
-	TryAcquireLocks                 bool
+	// PostLegs are ready legs of actions the orchestrator carries out itself
+	// (slack-message): they are settled in the decision's transaction instead of
+	// being queued for a runner, and take no runner capacity.
+	PostLegs            []int64
+	MarkCancelRequested []int64 // in-flight legs to flag
+	CreateRevalidateLeg bool
+	TryAcquireLocks     bool
 	// NewState and WaitReason: "" means unchanged. For a queued run, Advance
 	// applies NewState and CreateRevalidateLeg only if the locks were acquired.
 	// Advance clears the run's WaitReason whenever NewState is set (unless
@@ -487,6 +491,18 @@ func scheduleStepLegs(v View) Decision {
 		}
 		return ready[i].ID < ready[j].ID
 	})
+
+	// Legs of orchestrator actions go first and out of the capacity count: no
+	// runner will ever run them.
+	runnable := ready[:0:0]
+	for _, l := range ready {
+		if spec.RunsOnOrchestrator(stepsByID[*l.StepID].Use) {
+			d.PostLegs = append(d.PostLegs, l.ID)
+			continue
+		}
+		runnable = append(runnable, l)
+	}
+	ready = runnable
 
 	envRoom := room(v.Limits.PerEnvironment, v.RunningInEnv+activeOwn)
 	accountRoom := room(v.Limits.PerAccount, v.RunningInAccount+activeOwn)

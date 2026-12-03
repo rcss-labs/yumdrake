@@ -112,6 +112,9 @@ func (e *Engine) prepare(ctx context.Context, db store.DBTX, p auth.Principal, j
 	if err := checkForeignRun(p, auth.Run, source.FolderID, foreign); err != nil {
 		return prepared{}, fmt.Errorf("create run: %w", err)
 	}
+	if err := checkSlackConnected(ctx, db, job, built); err != nil {
+		return prepared{}, err
+	}
 	if err := e.checkAccountsConnected(ctx, db, environment, built.Legs, inventory, built.Accounts); err != nil {
 		return prepared{}, err
 	}

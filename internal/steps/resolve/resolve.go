@@ -391,7 +391,7 @@ func genericSteps(job spec.Job, group string) []spec.Step {
 			continue
 		}
 		switch step.Use {
-		case "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "ec2-action", "asg-action":
+		case "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "ec2-action", "asg-action", "slack-message":
 			steps = append(steps, step)
 		case "verify":
 			if step.URL != "" {

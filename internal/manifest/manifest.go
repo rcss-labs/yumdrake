@@ -117,6 +117,12 @@ type StepPlan struct {
 	Ref    string `json:"ref,omitempty"`
 	Commit string `json:"commit,omitempty"`
 
+	// slack-message: the channel and the message with the placeholders filled
+	// in. Values from vars and the like are already escaped for Slack, so the
+	// orchestrator posts Text as it stands; an approver approves exactly it.
+	Channel string `json:"channel,omitempty"`
+	Text    string `json:"text,omitempty"`
+
 	// Restore is set for a restore-publish step: the publish it puts back.
 	Restore *RestorePublish `json:"restore,omitempty"`
 
