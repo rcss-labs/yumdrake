@@ -36,6 +36,9 @@ function actionFacts(step: JobStep): string[] {
   if (step.ref) facts.push(`Ref: ${step.ref}`);
   if (step.from) facts.push(`From: ${step.from}${account(step.from_account)}`);
   if (step.to) facts.push(`To: ${step.to}${account(step.to_account)}`);
+  if (step.alias) facts.push(`Alias: ${step.alias}`);
+  if (step.payload) facts.push(`Payload: ${step.payload}`);
+  if (step.qualifier) facts.push(`Qualifier: ${step.qualifier}`);
   if (step.min || step.max || step.desired)
     facts.push(
       `Sets: ${[step.min && `min ${step.min}`, step.max && `max ${step.max}`, step.desired && `desired ${step.desired}`].filter(Boolean).join(", ")}`,

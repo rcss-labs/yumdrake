@@ -266,6 +266,24 @@ describe("the job page", () => {
     expect(within(item).queryByText(/Resumes to/)).not.toBeInTheDocument();
   });
 
+  it("lists the fields of the lambda steps", async () => {
+    makeTwoGroupJob();
+    const base = { group: "backends", max_parallel: 0, timeout: 0, needs: [], line: 40 };
+    mockState().jobs.find((job) => job.id === 1)!.definition!.steps.push(
+      { ...base, name: "ship", use: "lambda-deploy", from: "src/dist", alias: "live" },
+      { ...base, name: "warm", use: "lambda-invoke", payload: '{"mode":"warm"}', qualifier: "live", expect_text: "ok" },
+    );
+    renderJob("/jobs/deploy-backend?tab=definition");
+    const panel = await definitionPanel();
+    const ship = within(panel).getByRole("listitem", { name: "ship" });
+    expect(within(ship).getByText("From: src/dist")).toBeInTheDocument();
+    expect(within(ship).getByText("Alias: live")).toBeInTheDocument();
+    const warm = within(panel).getByRole("listitem", { name: "warm" });
+    expect(within(warm).getByText('Payload: {"mode":"warm"}')).toBeInTheDocument();
+    expect(within(warm).getByText("Qualifier: live")).toBeInTheDocument();
+    expect(within(warm).getByText("Expects text: ok")).toBeInTheDocument();
+  });
+
   it("lists the fields of the generic steps, and the length of code instead of the code", async () => {
     const base = {
       group: "backends",

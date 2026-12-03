@@ -42,6 +42,12 @@ export function intendedOperation(leg: RunLeg, use: string): string {
       return `Start, stop or reboot the EC2 instances of ${leg.service} (check their state in the EC2 console)`
     case 'asg-action':
       return `Stop, start, resize or refresh the Auto Scaling groups of ${leg.service} (check the groups' sizes and instance refreshes in the EC2 console)`
+    case 'lambda-deploy':
+      return `Update the code of ${leg.service}'s Lambda function, publish a version and move its alias (check the function's code and alias in the Lambda console)`
+    case 'lambda-invoke':
+      return `Call ${leg.service}'s Lambda function (check its log in CloudWatch to see whether it ran: the call is never repeated)`
+    case 'restore-lambda':
+      return `Point the alias of ${leg.service}'s Lambda function back (check where the alias points in the Lambda console)`
     case 'cf-invalidation':
       return `Invalidate the CloudFront cache for ${leg.service}`
     default:

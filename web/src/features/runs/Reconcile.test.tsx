@@ -39,6 +39,9 @@ describe('intendedOperation', () => {
     ['cf-invalidation', 'Invalidate the CloudFront cache for billing'],
     ['ec2-action', "Start, stop or reboot the EC2 instances of billing (check their state in the EC2 console)"],
     ['asg-action', "Stop, start, resize or refresh the Auto Scaling groups of billing (check the groups' sizes and instance refreshes in the EC2 console)"],
+    ['lambda-deploy', "Update the code of billing's Lambda function, publish a version and move its alias (check the function's code and alias in the Lambda console)"],
+    ['lambda-invoke', "Call billing's Lambda function (check its log in CloudWatch to see whether it ran: the call is never repeated)"],
+    ['restore-lambda', "Point the alias of billing's Lambda function back (check where the alias points in the Lambda console)"],
   ])('words %s without a version', (use, sentence) => {
     expect(intendedOperation(leg, use)).toBe(sentence)
   })

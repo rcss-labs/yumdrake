@@ -191,6 +191,8 @@ export interface ServiceEnvironment {
   /** The EC2 instances and Auto Scaling groups the environment selects, for ec2-action and asg-action. */
   ec2?: TagSelector;
   asg?: TagSelector;
+  /** The Lambda function, for lambda-deploy and lambda-invoke. */
+  lambda?: { function: string; region: string; line?: number };
   env_files: EnvFile[];
   tomls: Toml[];
   line: number;
@@ -291,6 +293,11 @@ export interface JobStep {
   url?: string;
   expect_status?: number;
   expect_text?: string;
+  /** lambda-deploy: the alias to point at the new version (from is the s3:// object or workspace path). */
+  alias?: string;
+  /** lambda-invoke: the JSON sent and the alias or version called. */
+  payload?: string;
+  qualifier?: string;
   /** [] when the step needs nothing. */
   needs: JobNeed[];
   line: number;
@@ -1186,6 +1193,38 @@ export interface PlanStep {
   set?: PlanGroupSizes;
   /** asg-action start: the instances an empty group with nothing recorded gets. */
   count?: number;
+  /** lambda-deploy and lambda-invoke: the function and what the plan saw of it. */
+  lambda?: PlanLambda;
+  /** lambda-invoke: the JSON sent, placeholders filled in, and the alias or version called. */
+  payload?: string;
+  qualifier?: string;
+  /** Only for a restore-lambda step: the alias it points back. */
+  restore_lambda?: PlanRestoreLambda;
+}
+
+/** The function of a lambda step as the plan found it (manifest.PlannedLambda). */
+export interface PlanLambda {
+  function: string;
+  region: string;
+  package_type?: string;
+  /** The code hash the function holds now; shown, not approved. */
+  code_sha256?: string;
+  alias?: string;
+  alias_version?: string;
+  image?: string;
+  restorable: boolean;
+}
+
+/** What a restore of a function's alias does (manifest.RestoreLambda). */
+export interface PlanRestoreLambda {
+  source_run: number;
+  source_step: string;
+  function: string;
+  region: string;
+  alias: string;
+  back_to: string;
+  set_version: string;
+  alias_now?: string;
 }
 
 export interface PlanInstance {
