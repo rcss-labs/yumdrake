@@ -29,14 +29,19 @@ func TestResolveRefAsksForTheCommitSHA(t *testing.T) {
 	}
 }
 
-func TestResolveRefUnknownRefIsNotFound(t *testing.T) {
-	// GitHub answers 422 for a ref that names no commit, 404 for a missing repository.
-	for _, status := range []int{http.StatusNotFound, http.StatusUnprocessableEntity} {
+func TestResolveRefTellsAMissingRefFromAMissingRepository(t *testing.T) {
+	// GitHub answers 422 for a ref that names no commit, 404 for a repository
+	// that does not exist or that the connection cannot see.
+	for status, wantRef := range map[int]bool{http.StatusNotFound: false, http.StatusUnprocessableEntity: true} {
 		c := newTokenClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "no", status)
 		}))
-		if _, err := c.ResolveRef(context.Background(), "o/r", "nope"); !errors.Is(err, ErrNotFound) {
+		_, err := c.ResolveRef(context.Background(), "o/r", "nope")
+		if !errors.Is(err, ErrNotFound) {
 			t.Errorf("status %d: err = %v, want ErrNotFound", status, err)
+		}
+		if errors.Is(err, ErrRefNotFound) != wantRef {
+			t.Errorf("status %d: errors.Is(ErrRefNotFound) = %v, want %v", status, !wantRef, wantRef)
 		}
 	}
 }

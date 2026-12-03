@@ -251,6 +251,11 @@ type stubGitHub struct {
 	branches map[string]string // branch -> head commit
 	files    map[string][]byte // commit + ":" + path
 	heads    []string          // branches HeadCommit was asked for
+	// refs maps "repo@ref" to the commit ResolveRef answers; refErrs maps a
+	// repository to the error it answers instead; resolved records the asks.
+	refs     map[string]string
+	refErrs  map[string]error
+	resolved []string
 }
 
 func newStubGitHub() *stubGitHub {
@@ -258,6 +263,20 @@ func newStubGitHub() *stubGitHub {
 		branches: map[string]string{"1.4.2": branchHead, "dev": devHead},
 		files:    map[string][]byte{branchHead + ":" + envPath: envContent, devHead + ":" + envPath: envContent},
 	}
+}
+
+func (g *stubGitHub) ResolveRef(_ context.Context, repo, ref string) (string, error) {
+	g.mu.Lock()
+	g.resolved = append(g.resolved, repo+"@"+ref)
+	g.mu.Unlock()
+	if err := g.refErrs[repo]; err != nil {
+		return "", err
+	}
+	commit, ok := g.refs[repo+"@"+ref]
+	if !ok {
+		return "", fmt.Errorf("github: GET commits: %w: %w", github.ErrRefNotFound, github.ErrNotFound)
+	}
+	return commit, nil
 }
 
 func (g *stubGitHub) BranchExists(_ context.Context, repo, branch string) (bool, error) {

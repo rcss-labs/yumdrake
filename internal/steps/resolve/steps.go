@@ -17,6 +17,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/smithy-go"
 
+	"github.com/rcss-labs/yumdrake/internal/github"
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/store"
@@ -93,6 +94,8 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 		switch {
 		case step.Use == "s3-action" && step.Do == "get":
 			s.planGet(ctx, expanded, &plan)
+		case step.Use == "git-checkout":
+			s.planCheckout(ctx, expanded, &plan)
 		case step.Use == "s3-action" && step.Do == "put":
 			s.planDestination(ctx, expanded, &plan)
 		case step.Use == "s3-publish":
@@ -183,6 +186,8 @@ func (s *serviceRun) stepPlanOf(step spec.Step) manifest.StepPlan {
 		case "delete":
 			plan.Target, plan.Account, plan.MaxObjects = step.Target, orOwn(step.Account), step.EffectiveMaxObjects()
 		}
+	case "git-checkout":
+		plan.Repo, plan.Ref, plan.To = step.Repo, step.Ref, step.To
 	case "run-code":
 		sum := sha256.Sum256([]byte(step.Code))
 		plan.Image, plan.CodeSHA256, plan.Path, plan.Keep, plan.Env = step.Image, hex.EncodeToString(sum[:]), step.Path, step.Keep, step.Env
@@ -266,6 +271,52 @@ func (s *serviceRun) planGet(ctx context.Context, step spec.Step, plan *manifest
 	}
 	plan.Source = PinPrefix(objects)
 	s.add(&s.sources, name, "passed", fmt.Sprintf("%d objects, %d bytes under %s, read with account %s", plan.Source.Count, plan.Source.TotalSize, step.From, plan.FromAccount))
+}
+
+// planCheckout resolves the ref of a git-checkout step to a commit, through the
+// GitHub connection of the repository's owner, and pins repo, ref and commit:
+// the run checks out exactly that commit, so a branch that moves after the plan
+// cannot change what is built.
+func (s *serviceRun) planCheckout(ctx context.Context, step spec.Step, plan *manifest.StepPlan) {
+	name := checkSourceReadable + " " + step.Name
+	fail := func(detail string) {
+		plan.Unreadable = true
+		s.add(&s.sources, name, "failed", detail)
+	}
+	owner, _, _ := strings.Cut(step.Repo, "/")
+	source, err := s.r.sourceFor(ctx, owner)
+	if err != nil {
+		fail(fmt.Sprintf("no GitHub connection for owner %q: add one in Admin, GitHub", strings.ToLower(owner)))
+		return
+	}
+	resolver, ok := source.(RefResolver)
+	if !ok {
+		fail("this runner's GitHub access cannot resolve a branch or tag")
+		return
+	}
+	var commit string
+	err = s.call(ctx, "github:ResolveRef", step.Repo+"@"+step.Ref, func(ctx context.Context) (callErr error) {
+		commit, callErr = resolver.ResolveRef(ctx, step.Repo, step.Ref)
+		return callErr
+	})
+	var limited *github.RateLimitError
+	switch {
+	case errors.Is(err, github.ErrRefNotFound):
+		fail(fmt.Sprintf("branch or tag %q not found in %s", step.Ref, step.Repo))
+	case errors.Is(err, github.ErrNotFound):
+		fail(fmt.Sprintf("repository %s not found, or the GitHub connection of %s cannot read it", step.Repo, strings.ToLower(owner)))
+	case errors.As(err, &limited):
+		fail("GitHub rate limit reached; plan again later")
+	case err != nil:
+		fail(fmt.Sprintf("could not resolve %s in %s: %s", step.Ref, step.Repo, githubDetail(err)))
+	default:
+		plan.Commit = commit
+		short := commit
+		if len(short) > 12 {
+			short = short[:12]
+		}
+		s.add(&s.sources, name, "passed", fmt.Sprintf("%s@%s → %s", step.Repo, step.Ref, short))
+	}
 }
 
 // PinPrefix pins a listing: the count, the total size, a hash of the sorted
@@ -525,10 +576,39 @@ func (s *serviceRun) planDelete(ctx context.Context, step spec.Step, plan *manif
 	s.add(&s.core, name, "passed", fmt.Sprintf("%d objects, %d bytes would be deleted from %s with account %s", len(matched), total, step.Target, plan.Account))
 }
 
+// checkBranchVersionExists checks, through the GitHub connection of the
+// owner, that the chosen version is a branch of the repository named by a
+// github:// versions.from.
+func (s *serviceRun) checkBranchVersionExists(ctx context.Context, repo string) {
+	owner, _, _ := strings.Cut(repo, "/")
+	source, err := s.r.sourceFor(ctx, owner)
+	if err != nil {
+		s.add(&s.core, checkVersionExists, "failed", fmt.Sprintf("no GitHub connection for owner %q: add one in Admin, GitHub", strings.ToLower(owner)))
+		return
+	}
+	var exists bool
+	if err := s.call(ctx, "github:BranchExists", repo+"@"+s.t.version, func(ctx context.Context) (callErr error) {
+		exists, callErr = source.BranchExists(ctx, repo, s.t.version)
+		return callErr
+	}); err != nil {
+		s.add(&s.core, checkVersionExists, "failed", "could not look up branch "+s.t.version+": "+githubDetail(err))
+		return
+	}
+	if !exists {
+		s.add(&s.core, checkVersionExists, "failed", fmt.Sprintf("branch %s does not exist in %s", s.t.version, repo))
+		return
+	}
+	s.add(&s.core, checkVersionExists, "passed", fmt.Sprintf("branch %s exists in %s", s.t.version, repo))
+}
+
 // checkVersionExists looks, with the account of versions.from, for the object
 // (or, when the template ends at the version folder, for any object under it)
 // that makes the chosen version one the service's list would offer.
 func (s *serviceRun) checkVersionExists(ctx context.Context) {
+	if repo, ok := s.t.versions.GitHubRepo(); ok {
+		s.checkBranchVersionExists(ctx, repo)
+		return
+	}
 	filled, err := spec.Substitute(s.t.versions.From, map[string]string{"service": s.t.name, "version": s.t.version})
 	location, parseErr := spec.ParseS3Location(filled)
 	if err != nil || parseErr != nil {

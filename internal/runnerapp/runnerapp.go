@@ -22,6 +22,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/awsx/deploy"
 	"github.com/rcss-labs/yumdrake/internal/config"
 	"github.com/rcss-labs/yumdrake/internal/engine"
+	"github.com/rcss-labs/yumdrake/internal/github"
 	"github.com/rcss-labs/yumdrake/internal/runner"
 	"github.com/rcss-labs/yumdrake/internal/secrets"
 	"github.com/rcss-labs/yumdrake/internal/spec"
@@ -31,6 +32,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/steps/ec2action"
 	"github.com/rcss-labs/yumdrake/internal/steps/ecsdeploy"
 	"github.com/rcss-labs/yumdrake/internal/steps/ecsservice"
+	"github.com/rcss-labs/yumdrake/internal/steps/gitcheckout"
 	"github.com/rcss-labs/yumdrake/internal/steps/resolve"
 	"github.com/rcss-labs/yumdrake/internal/steps/revalidate"
 	"github.com/rcss-labs/yumdrake/internal/steps/runcode"
@@ -48,7 +50,7 @@ type Registrar interface {
 // RegisterExecutors registers the real executors on r, replacing any fakes
 // registered earlier under those names: "resolve", "revalidate",
 // "copy-config", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown",
-// "ecs-resume", "ec2-action", "asg-action", "s3-action", "run-code",
+// "ecs-resume", "ec2-action", "asg-action", "s3-action", "git-checkout", "run-code",
 // "s3-publish" and "cf-invalidation". The artifact store is built once and shared
 // by the steps that read or write config copies.
 func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner, pool *pgxpool.Pool, r Registrar) error {
@@ -60,7 +62,10 @@ func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner,
 	if err != nil {
 		return err
 	}
-	deps := resolveDeps(cfg, pool, id, copies, log)
+	// One client cache for every step that reads GitHub, so an edited connection
+	// is noticed by all of them at once.
+	githubClient := app.GitHubClients(pool, id.cipher, cfg.GitHubAPIURL, log)
+	deps := resolveDeps(cfg, pool, id, copies, githubClient)
 	r.Register("resolve", resolve.New(deps))
 	r.Register("revalidate", revalidate.New(deps))
 	r.Register("copy-config", copyconfig.New(copyconfig.Deps{
@@ -102,13 +107,14 @@ func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner,
 	if !ok {
 		return fmt.Errorf("the artifact store cannot keep files, which s3-publish needs")
 	}
-	registerGenericSteps(cfg, id, pool, files, r)
+	registerGenericSteps(cfg, id, pool, files, githubClient, r)
 	return nil
 }
 
 // registerGenericSteps registers the actions of frontend jobs: s3-action,
+// git-checkout,
 // run-code, s3-publish and cf-invalidation.
-func registerGenericSteps(cfg config.Runner, id identity, pool *pgxpool.Pool, copies artifacts.FileStore, r Registrar) {
+func registerGenericSteps(cfg config.Runner, id identity, pool *pgxpool.Pool, copies artifacts.FileStore, githubClient func(ctx context.Context, owner string) (*github.Client, error), r Registrar) {
 	clientOf := func(c aws.Config) workspace.S3 {
 		return s3.NewFromConfig(c, func(o *s3.Options) { o.UsePathStyle = cfg.AWS.UsePathStyleS3() })
 	}
@@ -117,6 +123,23 @@ func registerGenericSteps(cfg config.Runner, id identity, pool *pgxpool.Pool, co
 		S3:      clientOf,
 		Options: cfg.AWS,
 		Workspace: s3action.WorkspaceDeps{
+			Client: clientOf(id.awsConfig), Bucket: cfg.Workspace.Bucket, Prefix: cfg.Workspace.Prefix,
+			Limits: workspace.Limits{MaxUnpackedBytes: cfg.Workspace.MaxUnpackedBytes, MaxEntries: cfg.Workspace.MaxEntries},
+		},
+	}))
+	// git-checkout reads repository archives with the runner's own copy of the
+	// GitHub connection of the owner (purpose github-connection is shared with
+	// the runner, and the runner's database role may read github_connections);
+	// it is read-only and the workspace is the only thing it writes.
+	r.Register("git-checkout", gitcheckout.New(gitcheckout.Deps{
+		GitHub: func(ctx context.Context, owner string) (gitcheckout.Source, error) {
+			client, err := githubClient(ctx, owner)
+			if err != nil {
+				return nil, err // a fixed message that names the owner and never a credential
+			}
+			return client, nil
+		},
+		Workspace: gitcheckout.WorkspaceDeps{
 			Client: clientOf(id.awsConfig), Bucket: cfg.Workspace.Bucket, Prefix: cfg.Workspace.Prefix,
 			Limits: workspace.Limits{MaxUnpackedBytes: cfg.Workspace.MaxUnpackedBytes, MaxEntries: cfg.Workspace.MaxEntries},
 		},
@@ -196,8 +219,7 @@ func newIdentity(ctx context.Context, log *slog.Logger, cfg config.Runner, pool 
 // inventory snapshot (not the active one), uses the deployment credentials of
 // the run's account for ECS, ECR and S3, GitHub through the stored connections,
 // and writes config copies to the shared artifact store.
-func resolveDeps(cfg config.Runner, pool *pgxpool.Pool, id identity, copies artifacts.Store, log *slog.Logger) resolve.Deps {
-	githubClient := app.GitHubClients(pool, id.cipher, cfg.GitHubAPIURL, log)
+func resolveDeps(cfg config.Runner, pool *pgxpool.Pool, id identity, copies artifacts.Store, githubClient func(ctx context.Context, owner string) (*github.Client, error)) resolve.Deps {
 	missing := cfg.RunCode.Missing()
 	if id.awsConfig.Region == "" {
 		missing = append(missing, "AWS_REGION")

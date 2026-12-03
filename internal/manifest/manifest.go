@@ -110,6 +110,13 @@ type StepPlan struct {
 	// Unreadable says the plan could not read the location (the check says why).
 	Unreadable bool `json:"unreadable,omitempty"`
 
+	// git-checkout: the repository, the ref the job named (placeholders filled
+	// in) and the commit the plan resolved it to. The run checks out exactly
+	// Commit, so a branch that moves after the plan changes nothing.
+	Repo   string `json:"repo,omitempty"`
+	Ref    string `json:"ref,omitempty"`
+	Commit string `json:"commit,omitempty"`
+
 	// Restore is set for a restore-publish step: the publish it puts back.
 	Restore *RestorePublish `json:"restore,omitempty"`
 

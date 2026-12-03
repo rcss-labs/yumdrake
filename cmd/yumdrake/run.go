@@ -339,6 +339,12 @@ func describeStep(step stepmf.StepPlan) string {
 			}
 			return fmt.Sprintf("delete %s with account %s: %s", step.Target, orDash(step.Account), count)
 		}
+	case "git-checkout":
+		commit := step.Commit
+		if len(commit) > 12 {
+			commit = commit[:12]
+		}
+		return fmt.Sprintf("check out %s@%s (commit %s) into the workspace as %q", step.Repo, step.Ref, commit, step.To)
 	case "run-code":
 		path := "the workspace root"
 		if step.Path != "" {

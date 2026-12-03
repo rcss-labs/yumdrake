@@ -15,6 +15,10 @@ import (
 // commitSHAPattern is a full commit id: 40 hex digits (SHA-1) or 64 (SHA-256).
 var commitSHAPattern = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
 
+// ErrRefNotFound is returned (together with ErrNotFound) when the repository
+// answered but has no branch or tag of that name.
+var ErrRefNotFound = errors.New("github: no branch or tag of that name")
+
 // maxBranchPages bounds ListBranches: 100 branches a page, so 5000 branches.
 const maxBranchPages = 50
 
@@ -39,7 +43,7 @@ func (c *Client) ResolveRef(ctx context.Context, repo, ref string) (string, erro
 	body, status, err := c.sendAccepting(ctx, http.MethodGet, path, auth, "application/vnd.github.sha", "")
 	if status == http.StatusUnprocessableEntity {
 		// GitHub answers 422 "No commit found for SHA" for a ref that names nothing.
-		return "", fmt.Errorf("github: GET %s: %w", rp+"/commits", ErrNotFound)
+		return "", fmt.Errorf("github: GET %s: %w: %w", rp+"/commits", ErrRefNotFound, ErrNotFound)
 	}
 	if err != nil {
 		return "", err
