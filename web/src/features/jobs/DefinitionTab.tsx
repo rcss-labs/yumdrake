@@ -80,6 +80,11 @@ function actionFacts(step: JobStep): string[] {
 
 function stepFacts(step: JobStep): string[] {
   return [
+    ...(step.include
+      ? [
+          `From include ${step.include.file}, as ${step.include.as} (its step ${step.include.step})`,
+        ]
+      : []),
     ...actionFacts(step),
     ...(step.needs ?? []).map(needText),
     ...(step.max_parallel > 0 ? [`Up to ${step.max_parallel} at a time`] : []),

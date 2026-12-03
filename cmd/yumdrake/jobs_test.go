@@ -77,6 +77,19 @@ func TestJobsShowDescribesGroupsStepsAndProblems(t *testing.T) {
 	contains(t, "problems", stdout, "jobs/roll.yaml:4: unknown group")
 }
 
+func TestJobsShowSaysWhichIncludeAStepCameFrom(t *testing.T) {
+	h, api := apiHarness(t)
+	detail := jobDetailFixture()
+	steps := detail["definition"].(map[string]any)["steps"].([]map[string]any)
+	steps[1]["include"] = map[string]any{"file": "shared/roll.yaml", "as": "roll", "step": "backends"}
+	api.reply("GET /api/v1/jobs/{id}", 200, detail)
+	_, stdout, _ := h.run("jobs", "show", "roll-backends")
+	contains(t, "include", stdout, "from include shared/roll.yaml, as roll (its step backends)")
+	if strings.Count(stdout, "from include") != 1 {
+		t.Errorf("only the included step says where it came from:\n%s", stdout)
+	}
+}
+
 func TestJobsShowSaysWhenTheFileNamesAnotherFolder(t *testing.T) {
 	h, api := apiHarness(t)
 	detail := jobDetailFixture()
