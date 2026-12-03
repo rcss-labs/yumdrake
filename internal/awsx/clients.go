@@ -33,7 +33,7 @@ func Config(ctx context.Context, region string, creds aws.CredentialsProvider, o
 	if err != nil {
 		return aws.Config{}, fmt.Errorf("awsx: load AWS configuration for %s: %w", region, err)
 	}
-	return ObserveThrottles(cfg), nil
+	return ObserveThrottles(withRetries(cfg)), nil
 }
 
 // BaseConfig builds the configuration of the service's own AWS identity: the
@@ -51,5 +51,5 @@ func BaseConfig(ctx context.Context, o Options) (aws.Config, error) {
 	}
 	// Every configuration the services use derives from this one (the
 	// credential sources copy it), so throttling is counted for all of them.
-	return ObserveThrottles(cfg), nil
+	return ObserveThrottles(withRetries(cfg)), nil
 }
