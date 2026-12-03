@@ -229,6 +229,15 @@ export function describeStep(step: PlanStep): StepDescription {
   switch (step.use) {
     case "s3-action":
       return { ...base, ...s3ActionWords(step), unreadable };
+    case "git-checkout":
+      return {
+        ...base,
+        headline: `Check out ${step.repo ?? ""} at ${step.ref ?? ""} into the workspace as "${step.to ?? ""}"`,
+        details: step.commit
+          ? [`Commit ${step.commit.slice(0, 12)}: the run builds exactly this commit, even if the branch moves before it starts.`]
+          : [],
+        unreadable,
+      };
     case "run-code": {
       const where = step.path ? `"${step.path}"` : "the workspace root";
       const keep = step.keep && step.keep.length > 0 ? `, keep ${step.keep.join(", ")}` : "";

@@ -32,6 +32,8 @@ function actionFacts(step: JobStep): string[] {
     value ? ` (account ${value})` : "";
   const facts: string[] = [];
   if (step.do) facts.push(`Does: ${step.do}`);
+  if (step.repo) facts.push(`Repository: ${step.repo}`);
+  if (step.ref) facts.push(`Ref: ${step.ref}`);
   if (step.from) facts.push(`From: ${step.from}${account(step.from_account)}`);
   if (step.to) facts.push(`To: ${step.to}${account(step.to_account)}`);
   if (step.min || step.max || step.desired)

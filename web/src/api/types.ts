@@ -225,6 +225,7 @@ export interface JobNeed {
 
 export type JobStepUse =
   | "s3-action"
+  | "git-checkout"
   | "run-code"
   | "s3-publish"
   | "cf-invalidation";
@@ -262,6 +263,9 @@ export interface JobStep {
   target?: string;
   account?: string;
   max_objects?: number;
+  /** git-checkout: owner/name, the branch or tag (placeholders allowed) and, in `to`, the workspace folder. */
+  repo?: string;
+  ref?: string;
   /** run-code. */
   image?: string;
   code?: string;
@@ -1146,6 +1150,10 @@ export interface PlanStep {
   target?: string;
   account?: string;
   max_objects?: number;
+  /** git-checkout: the repository, the ref the job named and the commit the plan resolved it to. */
+  repo?: string;
+  ref?: string;
+  commit?: string;
   image?: string;
   code_sha256?: string;
   path?: string;
