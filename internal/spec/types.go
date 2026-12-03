@@ -188,7 +188,10 @@ type Step struct {
 	// 0 means not set.
 	Count int    `json:"count,omitempty"`
 	Needs []Need `json:"needs"`
-	Line  int    `json:"line"`
+	Line  int    `json:"line"` // for a step that came from an include: the include's line in the job file
+	// Include says which include the step came from; nil for a step written in
+	// the job file. It is kept for display only: nothing downstream reads it.
+	Include *StepInclude `json:"include,omitempty"`
 
 	// s3-action. From and To are an S3 location or a workspace path depending
 	// on Do; see StepFields.
@@ -287,4 +290,14 @@ type Job struct {
 	Approval     *Approval `json:"approval"`
 	SlackChannel string    `json:"slack_channel"`
 	Steps        []Step    `json:"steps"`
+	// Includes lists the steps files the job included, as paths relative to the
+	// repository root, cleaned, in order of first use.
+	Includes []string `json:"includes,omitempty"`
+}
+
+// StepInclude records where a step of an expanded job came from.
+type StepInclude struct {
+	File string `json:"file"` // the include's path as written in the job file
+	As   string `json:"as"`   // the include's `as`
+	Step string `json:"step"` // the step's name inside the steps file
 }

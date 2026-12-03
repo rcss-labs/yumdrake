@@ -1,0 +1,522 @@
+package spec
+
+import (
+	"errors"
+	"fmt"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+const includeJobFile = "jobs/deploy.yaml"
+
+const includeJobHeader = `apiVersion: yumdrake/v1
+kind: Job
+job: deploy-backend
+title: Deploy backend
+folder: Backend
+environment:
+  labels: [dev]
+groups:
+  backends:
+    label: Backend
+    services: [backend-api]
+steps:
+`
+
+const deployAndVerifyFile = `apiVersion: yumdrake/v1
+kind: Steps
+params: [group, health_path]
+steps:
+  - name: deploy
+    use: ecs-deploy
+    group: "{param.group}"
+  - name: verify
+    use: verify
+    group: "{param.group}"
+    url: "https://{service}.{env}.example.com{param.health_path}"
+    needs: [deploy]
+`
+
+const deployAndVerifyPath = "jobs/shared/deploy-and-verify.yaml"
+
+const includeStepsHeader = "apiVersion: yumdrake/v1\nkind: Steps\n"
+
+// includeRun parses a job made of the given steps text with steps files served
+// from files (keys are repository paths), and records every path asked for.
+func includeRun(t *testing.T, stepsText string, files map[string]string) (Job, Problems, []string) {
+	t.Helper()
+	var asked []string
+	resolve := func(path string) ([]byte, error) {
+		asked = append(asked, path)
+		text, ok := files[path]
+		if !ok {
+			return nil, ErrIncludeNotFound
+		}
+		return []byte(text), nil
+	}
+	job, problems := ParseJobWith(includeJobFile, []byte(includeJobHeader+stepsText), resolve)
+	return job, problems, asked
+}
+
+func stepNames(job Job) []string {
+	var names []string
+	for _, step := range job.Steps {
+		names = append(names, step.Name)
+	}
+	return names
+}
+
+func needNames(step Step) []string {
+	var names []string
+	for _, need := range step.Needs {
+		names = append(names, need.Step)
+	}
+	return names
+}
+
+func stepNamed(t *testing.T, job Job, name string) Step {
+	t.Helper()
+	step, ok := job.Step(name)
+	if !ok {
+		t.Fatalf("no step %q in %v", name, stepNames(job))
+	}
+	return step
+}
+
+func lineOf(text, fragment string) int {
+	index := strings.Index(text, fragment)
+	if index < 0 {
+		return 0
+	}
+	return strings.Count(text[:index], "\n") + 1
+}
+
+func requireProblem(t *testing.T, problems Problems, line int, want string) {
+	t.Helper()
+	for _, problem := range problems {
+		if strings.Contains(problem.Message, want) && (line == 0 || problem.Line == line) {
+			return
+		}
+	}
+	t.Fatalf("want a problem containing %q at line %d, got %v", want, line, problems)
+}
+
+const exampleJobSteps = `  - name: config
+    use: copy-config
+    group: backends
+  - include: shared/deploy-and-verify.yaml
+    as: backend
+    with: { group: backends, health_path: /health }
+    needs: [config]
+  - name: announce
+    use: copy-config
+    group: backends
+    needs: [backend]
+`
+
+func TestIncludeExpandsTheDesignExample(t *testing.T) {
+	job, problems, asked := includeRun(t, exampleJobSteps, map[string]string{deployAndVerifyPath: deployAndVerifyFile})
+	if len(problems) > 0 {
+		t.Fatalf("problems: %v", problems)
+	}
+	if want := []string{"config", "backend-deploy", "backend-verify", "announce"}; !reflect.DeepEqual(stepNames(job), want) {
+		t.Fatalf("steps = %v, want %v", stepNames(job), want)
+	}
+	deploy := stepNamed(t, job, "backend-deploy")
+	if deploy.Group != "backends" || deploy.Use != "ecs-deploy" {
+		t.Errorf("backend-deploy = %+v", deploy)
+	}
+	if got, want := needNames(deploy), []string{"config"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("backend-deploy needs %v, want %v (the include's needs)", got, want)
+	}
+	verify := stepNamed(t, job, "backend-verify")
+	if verify.URL != "https://{service}.{env}.example.com/health" {
+		t.Errorf("url = %q: params are filled in and ordinary placeholders stay", verify.URL)
+	}
+	if got, want := needNames(verify), []string{"backend-deploy"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("backend-verify needs %v, want %v (its own needs, renamed, without the include's)", got, want)
+	}
+	if got, want := needNames(stepNamed(t, job, "announce")), []string{"backend-verify"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("announce needs %v, want %v (the include's last step)", got, want)
+	}
+	if verify.Include == nil || *verify.Include != (StepInclude{File: "shared/deploy-and-verify.yaml", As: "backend", Step: "verify"}) {
+		t.Errorf("Include = %+v", verify.Include)
+	}
+	if stepNamed(t, job, "config").Include != nil {
+		t.Error("an ordinary step must not carry an include")
+	}
+	if want := []string{deployAndVerifyPath}; !reflect.DeepEqual(job.Includes, want) {
+		t.Errorf("Includes = %v, want %v", job.Includes, want)
+	}
+	if want := []string{deployAndVerifyPath}; !reflect.DeepEqual(asked, want) {
+		t.Errorf("resolver asked for %v, want %v", asked, want)
+	}
+	line := lineOf(includeJobHeader+exampleJobSteps, "- include:")
+	if deploy.Line != line || verify.Line != line {
+		t.Errorf("included steps are at lines %d and %d, want the include's line %d", deploy.Line, verify.Line, line)
+	}
+}
+
+func TestIncludeRefusesPathsOutsideTheJobsFolderWithoutCallingTheResolver(t *testing.T) {
+	for _, path := range []string{
+		"../x.yaml", "/etc/x.yaml", "a/../../x.yaml", "a/../b.yaml", `a\b.yaml`, `..\x.yaml`,
+		"https://example.com/x.yaml", "file:///etc/x.yaml", "x.yml", "x.txt", "x", "shared/",
+		"deploy.yaml", "./deploy.yaml", "shared/../deploy.yaml", "a\x00b.yaml", strings.Repeat("a/", 300) + "x.yaml",
+	} {
+		t.Run(path, func(t *testing.T) {
+			steps := fmt.Sprintf("  - include: %q\n    as: shared\n", path)
+			_, problems, asked := includeRun(t, steps, map[string]string{})
+			if len(problems) == 0 {
+				t.Fatal("want a problem")
+			}
+			if len(asked) > 0 {
+				t.Fatalf("the resolver was asked for %v", asked)
+			}
+			requireProblem(t, problems, lineOf(includeJobHeader+steps, "- include:"), `include "`)
+			if strings.Contains(problems.Error(), "unknown field") {
+				t.Fatalf("the include was not even recognised: %v", problems)
+			}
+		})
+	}
+}
+
+func TestIncludePathIsRelativeToTheJobsFolder(t *testing.T) {
+	steps := "  - include: ./shared//deploy-and-verify.yaml\n    as: backend\n    with: { group: backends, health_path: /h }\n"
+	_, problems, asked := includeRun(t, steps, map[string]string{deployAndVerifyPath: deployAndVerifyFile})
+	if len(problems) > 0 {
+		t.Fatalf("problems: %v", problems)
+	}
+	if want := []string{deployAndVerifyPath}; !reflect.DeepEqual(asked, want) {
+		t.Fatalf("resolver asked for %v, want the cleaned %v", asked, want)
+	}
+}
+
+func TestIncludeProblemInAnIncludedStepIsReportedAtTheIncludeLine(t *testing.T) {
+	steps := "  - include: shared/deploy-and-verify.yaml\n    as: backend\n    with: { group: Bad Group, health_path: /h }\n"
+	_, problems, _ := includeRun(t, steps, map[string]string{deployAndVerifyPath: deployAndVerifyFile})
+	line := lineOf(includeJobHeader+steps, "- include:")
+	requireProblem(t, problems, line, `include "shared/deploy-and-verify.yaml", step "deploy": step group "Bad Group" is invalid`)
+	requireProblem(t, problems, line, `include "shared/deploy-and-verify.yaml", step "verify": `)
+	for _, problem := range problems {
+		if problem.File != includeJobFile || problem.Line != line {
+			t.Errorf("problem %+v is not at the job file's include line %d", problem, line)
+		}
+	}
+}
+
+func TestIncludeProblemFoundOnlyByValidationNamesTheFileAndStep(t *testing.T) {
+	envs, services := validModel(t)
+	inv, inventoryProblems := BuildInventory(testAccountsFile, envs, services)
+	if len(inventoryProblems) > 0 {
+		t.Fatalf("inventory: %v", inventoryProblems)
+	}
+	steps := "  - include: shared/deploy-and-verify.yaml\n    as: backend\n    with: { group: missing, health_path: /h }\n"
+	job, problems, _ := includeRun(t, steps, map[string]string{deployAndVerifyPath: deployAndVerifyFile})
+	if len(problems) > 0 {
+		t.Fatalf("problems: %v", problems)
+	}
+	line := lineOf(includeJobHeader+steps, "- include:")
+	requireProblem(t, ValidateJob(job, inv), line, `include "shared/deploy-and-verify.yaml", step "deploy": step "backend-deploy" uses group "missing"`)
+}
+
+func TestIncludeSteppingFileProblemsAreProblemsOfTheJob(t *testing.T) {
+	steps := "  - include: shared/s.yaml\n    as: s\n"
+	line := lineOf(includeJobHeader+steps, "- include:")
+	cases := map[string]struct {
+		files map[string]string
+		want  string
+	}{
+		"missing":        {map[string]string{}, `include "shared/s.yaml": the file does not exist`},
+		"not yaml":       {map[string]string{"jobs/shared/s.yaml": "a: [b"}, `include "shared/s.yaml"`},
+		"wrong kind":     {map[string]string{"jobs/shared/s.yaml": strings.Replace(deployAndVerifyFile, "kind: Steps", "kind: Job", 1)}, `wrong kind "Job", expected "Steps"`},
+		"nested include": {map[string]string{"jobs/shared/s.yaml": includeStepsHeader + "steps:\n  - include: other.yaml\n    as: o\n"}, `an include cannot contain include`},
+		"unknown field":  {map[string]string{"jobs/shared/s.yaml": includeStepsHeader + "steps:\n  - name: a\n    use: ecs-deploy\n    group: g\n    bogus: 1\n"}, `unknown field "bogus"`},
+		"no steps":       {map[string]string{"jobs/shared/s.yaml": includeStepsHeader + "steps: []\n"}, `steps must not be empty`},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, problems, _ := includeRun(t, steps, tc.files)
+			requireProblem(t, problems, line, tc.want)
+		})
+	}
+}
+
+func TestIncludeReadErrorOtherThanNotFoundIsAProblemWithItsText(t *testing.T) {
+	resolve := func(string) ([]byte, error) { return nil, errors.New("disk on fire") }
+	_, problems := ParseJobWith(includeJobFile, []byte(includeJobHeader+"  - include: s.yaml\n    as: s\n"), resolve)
+	requireProblem(t, problems, 0, `include "s.yaml": cannot read the file: disk on fire`)
+}
+
+func TestParseJobCannotFollowAnInclude(t *testing.T) {
+	_, problems := ParseJob(includeJobFile, []byte(includeJobHeader+"  - include: s.yaml\n    as: s\n"))
+	requireProblem(t, problems, 0, `include "s.yaml": this reader cannot follow include`)
+}
+
+func TestIncludeParams(t *testing.T) {
+	stepsFile := func(params, body string) string {
+		return includeStepsHeader + "params: " + params + "\nsteps:\n  - name: a\n    use: verify\n    group: backends\n    url: " + body + "\n"
+	}
+	run := func(params, body, with string) (Job, Problems) {
+		steps := "  - include: s.yaml\n    as: s\n" + with
+		job, problems, _ := includeRun(t, steps, map[string]string{"jobs/s.yaml": stepsFile(params, body)})
+		return job, problems
+	}
+
+	t.Run("a value with an ordinary placeholder is filled in later", func(t *testing.T) {
+		job, problems := run("[host]", `"https://{param.host}/x"`, "    with: { host: '{env}.example.com' }\n")
+		if len(problems) > 0 {
+			t.Fatalf("problems: %v", problems)
+		}
+		if got := job.Steps[0].URL; got != "https://{env}.example.com/x" {
+			t.Errorf("url = %q", got)
+		}
+	})
+	t.Run("a value naming a param is refused, never expanded twice", func(t *testing.T) {
+		_, problems := run("[host, other]", `"https://{param.host}/x"`, "    with: { host: '{param.other}', other: y }\n")
+		requireProblem(t, problems, 0, `with value for "host"`)
+	})
+	t.Run("braces that would join into a placeholder are refused", func(t *testing.T) {
+		_, problems := run("[host]", `"https://{param.host}env}/x"`, "    with: { host: '{' }\n")
+		requireProblem(t, problems, 0, `with value for "host"`)
+	})
+	t.Run("an escaped brace pair stays text", func(t *testing.T) {
+		job, problems := run("[host]", `"https://{param.host}/x"`, "    with: { host: '{{param.other}}' }\n")
+		if len(problems) > 0 {
+			t.Fatalf("problems: %v", problems)
+		}
+		if got := job.Steps[0].URL; got != "https://{{param.other}}/x" {
+			t.Errorf("url = %q", got)
+		}
+	})
+	t.Run("a param is replaced wherever it stands, also several times", func(t *testing.T) {
+		job, problems := run("[a]", `"https://{param.a}.{param.a}"`, "    with: { a: h }\n")
+		if len(problems) > 0 || job.Steps[0].URL != "https://h.h" {
+			t.Fatalf("url = %q, problems %v", job.Steps[0].URL, problems)
+		}
+	})
+	t.Run("a missing param", func(t *testing.T) {
+		_, problems := run("[a, b]", `"https://{param.a}.{param.b}"`, "    with: { a: h }\n")
+		requireProblem(t, problems, 0, `with has no value for param "b"`)
+	})
+	t.Run("a param the file does not declare", func(t *testing.T) {
+		_, problems := run("[a]", `"https://{param.a}"`, "    with: { a: h, c: x }\n")
+		requireProblem(t, problems, 0, `with names "c", which is not a param of the file`)
+	})
+	t.Run("with missing altogether", func(t *testing.T) {
+		_, problems := run("[a]", `"https://{param.a}"`, "")
+		requireProblem(t, problems, 0, `with has no value for param "a"`)
+	})
+	t.Run("a value that is a list", func(t *testing.T) {
+		_, problems := run("[a]", `"https://{param.a}"`, "    with: { a: [x] }\n")
+		requireProblem(t, problems, 0, `with value for "a" must be text`)
+	})
+	t.Run("a param used in the file but not declared", func(t *testing.T) {
+		_, problems := run("[a]", `"https://{param.zzz}"`, "    with: { a: h }\n")
+		requireProblem(t, problems, 0, `{param.zzz}`)
+	})
+	t.Run("a param outside a steps file", func(t *testing.T) {
+		steps := "  - name: a\n    use: verify\n    group: backends\n    url: \"https://{param.a}\"\n"
+		_, problems, _ := includeRun(t, steps, nil)
+		requireProblem(t, problems, lineOf(includeJobHeader+steps, "url:"), "{param.a} can only be used in a steps file")
+	})
+	t.Run("a param name must follow the placeholder name rule, at most 20", func(t *testing.T) {
+		_, problems := ParseSteps("s.yaml", []byte(includeStepsHeader+"params: [Bad-Name]\nsteps:\n  - name: a\n    use: ecs-deploy\n    group: g\n"))
+		requireProblem(t, problems, 0, "Bad-Name")
+		var names []string
+		for i := range 21 {
+			names = append(names, fmt.Sprintf("p%d", i))
+		}
+		_, problems = ParseSteps("s.yaml", []byte(includeStepsHeader+"params: ["+strings.Join(names, ", ")+"]\nsteps:\n  - name: a\n    use: ecs-deploy\n    group: g\n"))
+		requireProblem(t, problems, 0, "at most 20")
+	})
+}
+
+func TestIncludeNeedsOnTheIncludeAndFromOutside(t *testing.T) {
+	// a -> b, a -> c: the last steps are b and c; d needs a.
+	file := includeStepsHeader + `steps:
+  - name: a
+    use: ecs-deploy
+    group: backends
+  - name: b
+    use: ecs-deploy
+    group: backends
+    needs: [a]
+  - name: c
+    use: ecs-deploy
+    group: backends
+    needs: [a]
+`
+	files := map[string]string{"jobs/s.yaml": file}
+
+	t.Run("only steps with no inner needs get the include's needs", func(t *testing.T) {
+		steps := "  - name: first\n    use: copy-config\n    group: backends\n  - include: s.yaml\n    as: s\n    needs: [first]\n"
+		job, problems, _ := includeRun(t, steps, files)
+		if len(problems) > 0 {
+			t.Fatalf("problems: %v", problems)
+		}
+		if got := needNames(stepNamed(t, job, "s-a")); !reflect.DeepEqual(got, []string{"first"}) {
+			t.Errorf("s-a needs %v", got)
+		}
+		if got := needNames(stepNamed(t, job, "s-b")); !reflect.DeepEqual(got, []string{"s-a"}) {
+			t.Errorf("s-b needs %v, want only its own", got)
+		}
+	})
+	t.Run("a step needing the include needs its last steps, keeping the scope", func(t *testing.T) {
+		steps := "  - include: s.yaml\n    as: s\n  - name: after\n    use: copy-config\n    group: backends\n    needs:\n      - step: s\n        scope: service\n"
+		job, problems, _ := includeRun(t, steps, files)
+		if len(problems) > 0 {
+			t.Fatalf("problems: %v", problems)
+		}
+		after := stepNamed(t, job, "after")
+		if got := needNames(after); !reflect.DeepEqual(got, []string{"s-b", "s-c"}) {
+			t.Errorf("after needs %v", got)
+		}
+		for _, need := range after.Needs {
+			if need.Scope != "service" {
+				t.Errorf("need %+v lost its scope", need)
+			}
+		}
+	})
+	t.Run("a step may name one step of the include", func(t *testing.T) {
+		steps := "  - include: s.yaml\n    as: s\n  - name: after\n    use: copy-config\n    group: backends\n    needs: [s-a]\n"
+		job, problems, _ := includeRun(t, steps, files)
+		if len(problems) > 0 {
+			t.Fatalf("problems: %v", problems)
+		}
+		if got := needNames(stepNamed(t, job, "after")); !reflect.DeepEqual(got, []string{"s-a"}) {
+			t.Errorf("after needs %v", got)
+		}
+	})
+	t.Run("an include may need another include, listed later too", func(t *testing.T) {
+		steps := "  - include: s.yaml\n    as: second\n    needs: [first]\n  - include: s.yaml\n    as: first\n"
+		job, problems, _ := includeRun(t, steps, files)
+		if len(problems) > 0 {
+			t.Fatalf("problems: %v", problems)
+		}
+		if got := needNames(stepNamed(t, job, "second-a")); !reflect.DeepEqual(got, []string{"first-b", "first-c"}) {
+			t.Errorf("second-a needs %v", got)
+		}
+	})
+	t.Run("the same file twice is read once", func(t *testing.T) {
+		steps := "  - include: s.yaml\n    as: one\n  - include: s.yaml\n    as: two\n"
+		_, problems, asked := includeRun(t, steps, files)
+		if len(problems) > 0 || len(asked) != 1 {
+			t.Fatalf("problems %v, resolver asked %v", problems, asked)
+		}
+	})
+	t.Run("an inner need of a step the file does not have", func(t *testing.T) {
+		bad := includeStepsHeader + "steps:\n  - name: a\n    use: ecs-deploy\n    group: backends\n    needs: [zzz]\n"
+		_, problems, _ := includeRun(t, "  - include: s.yaml\n    as: s\n", map[string]string{"jobs/s.yaml": bad})
+		requireProblem(t, problems, 0, `include "s.yaml", step "a": needs "zzz", which is not a step of the file`)
+	})
+}
+
+func TestIncludeNameClashesAreProblems(t *testing.T) {
+	file := includeStepsHeader + "steps:\n  - name: b\n    use: ecs-deploy\n    group: backends\n"
+	files := map[string]string{"jobs/s.yaml": file}
+	ordinary := func(name string) string {
+		return "  - name: " + name + "\n    use: copy-config\n    group: backends\n"
+	}
+	cases := map[string]string{
+		"an ordinary step first":   ordinary("a-b") + "  - include: s.yaml\n    as: a\n",
+		"an ordinary step after":   "  - include: s.yaml\n    as: a\n" + ordinary("a-b"),
+		"two includes, one as":     "  - include: s.yaml\n    as: a\n  - include: s.yaml\n    as: a\n",
+		"as equal to a step name":  ordinary("a") + "  - include: s.yaml\n    as: a\n",
+		"as equal to a final name": "  - include: s.yaml\n    as: a\n  - include: s.yaml\n    as: a-b\n",
+	}
+	for name, steps := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, problems, _ := includeRun(t, steps, files)
+			if len(problems) == 0 {
+				t.Fatal("want a problem")
+			}
+			if !strings.Contains(problems.Error(), "already used") || !strings.Contains(problems.Error(), `"a`) {
+				t.Errorf("problems do not name the clash: %v", problems)
+			}
+		})
+	}
+	t.Run("a prefixed name too long for a step name", func(t *testing.T) {
+		long := strings.Repeat("x", 62)
+		_, problems, _ := includeRun(t, "  - include: s.yaml\n    as: "+long+"\n", files)
+		requireProblem(t, problems, 0, `step "b"`)
+	})
+}
+
+func TestIncludeWhenIsNotSupportedYet(t *testing.T) {
+	steps := "  - include: s.yaml\n    as: s\n    when: \"{env} == prod\"\n"
+	_, problems, _ := includeRun(t, steps, map[string]string{"jobs/s.yaml": includeStepsHeader + "steps:\n  - name: a\n    use: ecs-deploy\n    group: backends\n"})
+	requireProblem(t, problems, lineOf(includeJobHeader+steps, "when:"), "when on an include is not supported yet")
+}
+
+func TestIncludeItemFields(t *testing.T) {
+	files := map[string]string{"jobs/s.yaml": includeStepsHeader + "steps:\n  - name: a\n    use: ecs-deploy\n    group: backends\n"}
+	t.Run("as is required", func(t *testing.T) {
+		_, problems, _ := includeRun(t, "  - include: s.yaml\n", files)
+		requireProblem(t, problems, 0, `missing required field "as"`)
+	})
+	t.Run("as is a step name", func(t *testing.T) {
+		_, problems, _ := includeRun(t, "  - include: s.yaml\n    as: Bad_Name\n", files)
+		requireProblem(t, problems, 0, `Bad_Name`)
+	})
+	t.Run("another step field next to include is unknown", func(t *testing.T) {
+		_, problems, _ := includeRun(t, "  - include: s.yaml\n    as: s\n    group: backends\n", files)
+		requireProblem(t, problems, 0, `unknown field "group"`)
+	})
+	t.Run("include must be text", func(t *testing.T) {
+		_, problems, _ := includeRun(t, "  - include: [s.yaml]\n    as: s\n", files)
+		requireProblem(t, problems, 0, "include")
+	})
+}
+
+func TestIncludeLimits(t *testing.T) {
+	one := includeStepsHeader + "steps:\n  - name: a\n    use: ecs-deploy\n    group: backends\n"
+	t.Run("at most 20 includes", func(t *testing.T) {
+		var steps strings.Builder
+		for i := range 21 {
+			fmt.Fprintf(&steps, "  - include: s.yaml\n    as: s%d\n", i)
+		}
+		_, problems, _ := includeRun(t, steps.String(), map[string]string{"jobs/s.yaml": one})
+		requireProblem(t, problems, 0, "21 includes, at most 20 are allowed")
+	})
+	t.Run("20 includes are fine", func(t *testing.T) {
+		var steps strings.Builder
+		for i := range 20 {
+			fmt.Fprintf(&steps, "  - include: s.yaml\n    as: s%d\n", i)
+		}
+		if _, problems, _ := includeRun(t, steps.String(), map[string]string{"jobs/s.yaml": one}); len(problems) > 0 {
+			t.Fatalf("problems: %v", problems)
+		}
+	})
+	t.Run("the expanded job keeps the limit of 200 steps", func(t *testing.T) {
+		var file strings.Builder
+		file.WriteString(includeStepsHeader + "steps:\n")
+		for i := range 101 {
+			fmt.Fprintf(&file, "  - name: a%d\n    use: ecs-deploy\n    group: backends\n", i)
+		}
+		steps := "  - include: s.yaml\n    as: one\n  - include: s.yaml\n    as: two\n"
+		_, problems, _ := includeRun(t, steps, map[string]string{"jobs/s.yaml": file.String()})
+		requireProblem(t, problems, 0, "202 entries, at most 200 are allowed")
+	})
+}
+
+func TestIncludeStepsFileIsPartOfTheKnownFieldsAndSchema(t *testing.T) {
+	known := map[string]bool{}
+	for _, path := range KnownFields("Steps") {
+		known[path] = true
+	}
+	for _, want := range []string{"params", "steps", "steps[].name", "steps[].needs[].step"} {
+		if !known[want] {
+			t.Errorf("KnownFields(Steps) lacks %q", want)
+		}
+	}
+	for _, want := range []string{"steps[].include", "steps[].as", "steps[].with", "steps[].with.*"} {
+		found := false
+		for _, path := range KnownFields("Job") {
+			found = found || path == want
+		}
+		if !found {
+			t.Errorf("KnownFields(Job) lacks %q", want)
+		}
+	}
+}

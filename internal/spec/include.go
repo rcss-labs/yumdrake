@@ -1,0 +1,524 @@
+package spec
+
+import (
+	"errors"
+	"fmt"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"unicode"
+
+	"go.yaml.in/yaml/v3"
+)
+
+// Limits of includes.
+const (
+	maxIncludesPerJob     = 20
+	maxParamsPerStepsFile = 20
+	maxIncludePathBytes   = 512
+)
+
+// ErrIncludeNotFound is what a resolver returns for a file that does not exist.
+var ErrIncludeNotFound = errors.New("steps file not found")
+
+// IncludeResolver returns the text of a steps file. path is cleaned and
+// relative to the repository root.
+type IncludeResolver func(path string) (data []byte, err error)
+
+var (
+	// includeKeys are the keys of an include item that the schema lists.
+	includeKeys = []string{"include", "as", "with"}
+	// includeFields are the keys the parser accepts on an include item; `when`
+	// is accepted only to be refused with a message that says why.
+	includeFields = []string{"include", "as", "with", "needs", "when"}
+	stepsFileKeys = []string{"params", "steps"}
+)
+
+// StepsFile is a parsed file of kind Steps: its param names and, kept as YAML
+// until the including job gives the params their values, its steps.
+type StepsFile struct {
+	File   string
+	Params []string
+	nodes  []*yaml.Node
+}
+
+// ParseSteps parses a file of kind Steps. Its steps are read in full only when
+// a job includes the file, because `{param.x}` has no value before that.
+func ParseSteps(file string, data []byte) (steps StepsFile, problems Problems) {
+	p := &parser{file: file}
+	defer p.recoverPanic(&problems)
+	steps.File = file
+	root := p.load(data, "Steps")
+	if root == nil {
+		return steps, p.problems.Sorted()
+	}
+	fields := p.fields(root, "steps file", withHeader(stepsFileKeys)...)
+	steps.Params = p.params(fields["params"])
+	items := p.sequence(p.require(fields, root, "steps"), "steps")
+	p.limitEntries(fields["steps"], len(items), "steps", maxStepsPerJob)
+	for _, item := range items {
+		if isIncludeItem(item) {
+			p.add(item.Line, "an include cannot contain include: steps files do not nest")
+			continue
+		}
+		steps.nodes = append(steps.nodes, item)
+	}
+	declared := func(name string) (string, bool) { return "", slices.Contains(steps.Params, name) }
+	for _, node := range steps.nodes {
+		walkScalars(node, func(scalar *yaml.Node) {
+			if _, unknown := replaceParams(scalar.Value, declared); len(unknown) > 0 {
+				p.add(scalar.Line, "{param.%s} is used, but the params of the file do not list %q", cutRunes(unknown[0], maxExcerptRunes), cutRunes(unknown[0], maxExcerptRunes))
+			}
+		})
+	}
+	return steps, p.problems.Sorted()
+}
+
+// params reads the optional list of param names.
+func (p *parser) params(n *yaml.Node) []string {
+	if n == nil {
+		return nil
+	}
+	if n.Kind != yaml.SequenceNode {
+		p.add(n.Line, "params must be a list, found %s", describe(n))
+		return nil
+	}
+	p.limitEntries(n, len(n.Content), "params", maxParamsPerStepsFile)
+	var names []string
+	for _, item := range n.Content {
+		name := p.text(item, "param name")
+		switch {
+		case name == "":
+		case !validPlaceholderName(name):
+			p.add(item.Line, "param name %q is invalid: use lower-case letters, digits and underscores, starting with a letter", cutRunes(name, maxExcerptRunes))
+		case slices.Contains(names, name):
+			p.add(item.Line, "param %q is listed more than once", name)
+		default:
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+func isIncludeItem(n *yaml.Node) bool {
+	if n.Kind != yaml.MappingNode {
+		return false
+	}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if n.Content[i].Kind == yaml.ScalarNode && n.Content[i].Value == "include" {
+			return true
+		}
+	}
+	return false
+}
+
+// walkScalars calls visit for every scalar value (never a key) under n.
+func walkScalars(n *yaml.Node, visit func(*yaml.Node)) {
+	switch n.Kind {
+	case yaml.ScalarNode:
+		visit(n)
+	case yaml.MappingNode:
+		for i := 1; i < len(n.Content); i += 2 {
+			walkScalars(n.Content[i], visit)
+		}
+	default:
+		for _, child := range n.Content {
+			walkScalars(child, visit)
+		}
+	}
+}
+
+func cloneNode(n *yaml.Node) *yaml.Node {
+	clone := *n
+	clone.Content = make([]*yaml.Node, len(n.Content))
+	for i, child := range n.Content {
+		clone.Content[i] = cloneNode(child)
+	}
+	return &clone
+}
+
+// replaceParams replaces every {param.name} of s with lookup(name) in one
+// pass: what it inserts is never scanned again. "{{" is a literal brace and is
+// left as it is. Names lookup does not know stay in the text and are returned.
+func replaceParams(s string, lookup func(name string) (string, bool)) (string, []string) {
+	if !strings.Contains(s, "{") {
+		return s, nil
+	}
+	var out strings.Builder
+	var unknown []string
+	for i := 0; i < len(s); {
+		if s[i] == '{' && i+1 < len(s) && s[i+1] == '{' {
+			out.WriteString("{{")
+			i += 2
+			continue
+		}
+		if s[i] == '{' && strings.HasPrefix(s[i+1:], "param.") {
+			if end := strings.IndexByte(s[i:], '}'); end > 0 {
+				name := s[i+len("{param.") : i+end]
+				if value, ok := lookup(name); ok {
+					out.WriteString(value)
+				} else {
+					unknown = append(unknown, name)
+					out.WriteString(s[i : i+end+1])
+				}
+				i += end + 1
+				continue
+			}
+		}
+		out.WriteByte(s[i])
+		i++
+	}
+	return out.String(), unknown
+}
+
+// resolveIncludePath checks an include path as written in the job file and
+// returns it cleaned and relative to the repository root. The reason is
+// non-empty when the path is refused; the resolver is then never called.
+func resolveIncludePath(jobFile, include string) (resolved, reason string) {
+	switch {
+	case len(include) > maxIncludePathBytes:
+		return "", fmt.Sprintf("is longer than %d bytes", maxIncludePathBytes)
+	case strings.ContainsFunc(include, unicode.IsControl):
+		return "", "must not contain control characters"
+	case strings.Contains(include, `\`):
+		return "", `must use / between folders, not \`
+	case strings.Contains(include, ":"):
+		return "", "must be a path inside the repository, not an address"
+	case strings.HasPrefix(include, "/"):
+		return "", "must be relative to the job file's folder and not start with /"
+	case slices.Contains(strings.Split(include, "/"), ".."):
+		return "", "must not contain a .. part: only files in the job file's folder and below it can be included"
+	case !strings.HasSuffix(include, ".yaml"):
+		return "", "must end in .yaml"
+	}
+	job := path.Clean(filepath.ToSlash(jobFile))
+	dir := path.Dir(job)
+	if dir == "." {
+		dir = ""
+	}
+	resolved = path.Join(dir, include)
+	if resolved == job {
+		return "", "is the job file itself"
+	}
+	return resolved, ""
+}
+
+// loadedSteps is a steps file read once for the whole job.
+type loadedSteps struct {
+	steps    StepsFile
+	problems Problems // problems of the file, at the lines of the file
+	failure  string   // why the file could not be read at all
+}
+
+// expansion is one include after it was expanded.
+type expansion struct {
+	as    string
+	line  int
+	steps []Step
+	last  []string // final names of the steps no other step of the include needs
+}
+
+// expander turns the include items of a job's steps into plain steps.
+type expander struct {
+	p       *parser
+	resolve IncludeResolver
+	files   map[string]*loadedSteps
+	// includes lists the cleaned paths read, in order of first use.
+	includes []string
+}
+
+func (x *expander) load(resolved string) *loadedSteps {
+	if loaded, ok := x.files[resolved]; ok {
+		return loaded
+	}
+	loaded := &loadedSteps{}
+	x.files[resolved] = loaded
+	x.includes = append(x.includes, resolved)
+	if x.resolve == nil {
+		loaded.failure = "this reader cannot follow include"
+		return loaded
+	}
+	data, err := x.resolve(resolved)
+	switch {
+	case errors.Is(err, ErrIncludeNotFound):
+		loaded.failure = "the file does not exist"
+	case err != nil:
+		loaded.failure = "cannot read the file: " + err.Error()
+	default:
+		loaded.steps, loaded.problems = ParseSteps(resolved, data)
+	}
+	return loaded
+}
+
+// stepsWithIncludes reads the items of a job's steps list: ordinary steps as
+// they are, include items expanded into ordinary steps. It returns the steps
+// and the steps files read.
+func (p *parser) stepsWithIncludes(list *yaml.Node, items []*yaml.Node, resolve IncludeResolver) ([]Step, []string) {
+	x := &expander{p: p, resolve: resolve, files: map[string]*loadedSteps{}}
+	var steps []Step
+	var expansions []expansion
+	includeCount := 0
+	for _, item := range items {
+		if !isIncludeItem(item) {
+			steps = append(steps, p.step(item))
+			continue
+		}
+		includeCount++
+		if includeCount > maxIncludesPerJob {
+			continue
+		}
+		if expanded, ok := x.expand(item); ok {
+			expansions = append(expansions, expanded)
+			steps = append(steps, expanded.steps...)
+		}
+	}
+	if includeCount > maxIncludesPerJob {
+		p.add(list.Line, "steps has %d includes, at most %d are allowed", includeCount, maxIncludesPerJob)
+	}
+	x.checkNames(steps, expansions)
+	resolveNeedsOnIncludes(steps, expansions)
+	return steps, x.includes
+}
+
+// expand reads one include item. ok is false when it had problems; they are
+// already reported.
+func (x *expander) expand(item *yaml.Node) (expansion, bool) {
+	p := x.p
+	fields := p.fields(item, "include", includeFields...)
+	if fields == nil {
+		return expansion{}, false
+	}
+	problemsBefore := len(p.problems)
+	text := p.text(fields["include"], "include")
+	asNode := p.require(fields, item, "as")
+	as := p.name(asNode, "as")
+	if node := fields["when"]; node != nil {
+		p.add(node.Line, "when on an include is not supported yet")
+	}
+	var includeNeeds []Need
+	needItems := p.optionalSequence(fields["needs"], "needs")
+	p.limitEntries(fields["needs"], len(needItems), "needs", maxNeedsPerStep)
+	for _, needItem := range needItems {
+		includeNeeds = append(includeNeeds, p.need(needItem))
+	}
+	if text == "" || len(p.problems) > problemsBefore {
+		return expansion{}, false
+	}
+	shown := cutRunes(text, maxExcerptRunes)
+	resolved, reason := resolveIncludePath(p.file, text)
+	if reason != "" {
+		p.add(item.Line, "include %q %s", shown, reason)
+		return expansion{}, false
+	}
+	loaded := x.load(resolved)
+	if loaded.failure != "" {
+		p.add(item.Line, "include %q: %s", shown, loaded.failure)
+		return expansion{}, false
+	}
+	if len(loaded.problems) > 0 {
+		for _, problem := range loaded.problems {
+			if problem.Line > 0 {
+				p.add(item.Line, "include %q: %s (line %d of the steps file)", shown, problem.Message, problem.Line)
+			} else {
+				p.add(item.Line, "include %q: %s", shown, problem.Message)
+			}
+		}
+		return expansion{}, false
+	}
+	values, ok := x.paramValues(item, fields["with"], loaded.steps.Params, shown)
+	if !ok {
+		return expansion{}, false
+	}
+	return x.expandSteps(item, text, shown, as, includeNeeds, loaded.steps, values)
+}
+
+// paramValues checks the `with` mapping against the params of the file.
+func (x *expander) paramValues(item, with *yaml.Node, params []string, shown string) (map[string]string, bool) {
+	p := x.p
+	problemsBefore := len(p.problems)
+	values := map[string]string{}
+	if with != nil {
+		given := p.fields(with, "with")
+		for _, key := range p.orderedKeys(with) {
+			node := given[key.Value]
+			switch {
+			case node == nil:
+			case !slices.Contains(params, key.Value):
+				p.add(key.Line, "include %q: with names %q, which is not a param of the file", shown, cutRunes(key.Value, maxExcerptRunes))
+			case node.Kind != yaml.ScalarNode || node.ShortTag() == "!!null":
+				p.add(node.Line, "include %q: with value for %q must be text, found %s", shown, key.Value, describe(node))
+			default:
+				// The value must be well-formed text on its own: that is what stops
+				// braces in it from joining the text around it into a new
+				// placeholder, and {param.x} in it from being expanded again.
+				if _, err := ParseTemplate(node.Value); err != nil {
+					p.add(node.Line, "include %q: with value for %q is not valid text: %v", shown, key.Value, err)
+					continue
+				}
+				values[key.Value] = node.Value
+			}
+		}
+	}
+	for _, name := range params {
+		if _, ok := values[name]; !ok && !hasKey(with, name) {
+			p.add(item.Line, "include %q: with has no value for param %q", shown, name)
+		}
+	}
+	return values, len(p.problems) == problemsBefore
+}
+
+func hasKey(mapping *yaml.Node, key string) bool {
+	if mapping == nil || mapping.Kind != yaml.MappingNode {
+		return false
+	}
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		if mapping.Content[i].Value == key {
+			return true
+		}
+	}
+	return false
+}
+
+// expandSteps gives the params their values, reads each step of the file as an
+// ordinary step and renames it. Problems of a step are reported at the
+// include's line, naming the file and the step.
+func (x *expander) expandSteps(item *yaml.Node, text, shown, as string, includeNeeds []Need, file StepsFile, values map[string]string) (expansion, bool) {
+	p := x.p
+	lookup := func(name string) (string, bool) { value, ok := values[name]; return value, ok }
+	result := expansion{as: as, line: item.Line}
+	var inner []Step
+	for _, original := range file.nodes {
+		node := cloneNode(original)
+		walkScalars(node, func(scalar *yaml.Node) { scalar.Value, _ = replaceParams(scalar.Value, lookup) })
+		sub := &parser{file: p.file}
+		step := sub.step(node)
+		name := step.Name
+		if name == "" {
+			name = "(unnamed)"
+		}
+		for _, problem := range sub.problems {
+			p.add(item.Line, "include %q, step %q: %s", shown, name, problem.Message)
+		}
+		inner = append(inner, step)
+	}
+	innerNames := make([]string, len(inner))
+	needed := map[string]bool{}
+	for i, step := range inner {
+		innerNames[i] = step.Name
+		for _, need := range step.Needs {
+			needed[need.Step] = true
+		}
+	}
+	problemsBefore := len(p.problems)
+	for _, step := range inner {
+		original := step.Name
+		for i := range step.Needs {
+			if !slices.Contains(innerNames, step.Needs[i].Step) {
+				p.add(item.Line, "include %q, step %q: needs %q, which is not a step of the file", shown, original, step.Needs[i].Step)
+			}
+			step.Needs[i].Step = as + "-" + step.Needs[i].Step
+			step.Needs[i].Line = item.Line
+		}
+		if len(step.Needs) == 0 {
+			step.Needs = append([]Need(nil), includeNeeds...)
+		}
+		step.Name = as + "-" + original
+		if !namePattern.MatchString(step.Name) {
+			p.add(item.Line, "include %q, step %q: the name %q is longer than 63 characters", shown, original, step.Name)
+		}
+		step.Line = item.Line
+		step.Include = &StepInclude{File: text, As: as, Step: original}
+		result.steps = append(result.steps, step)
+		if !needed[original] {
+			result.last = append(result.last, step.Name)
+		}
+	}
+	return result, len(p.problems) == problemsBefore
+}
+
+// checkNames reports names that two steps of the job would share once the
+// includes are expanded, and an `as` that is also a step's name or another
+// include's `as`. A clash between two steps written in the job file is left to
+// ValidateJob, as before.
+func (x *expander) checkNames(steps []Step, expansions []expansion) {
+	p := x.p
+	seen := map[string]bool{}
+	for _, step := range steps {
+		if seen[step.Name] && step.Name != "" && step.Include != nil {
+			p.add(step.Line, "include %q, step %q: the name %q is already used by another step of the job", step.Include.File, step.Include.Step, step.Name)
+		} else if seen[step.Name] && step.Name != "" && hasIncludedStepNamed(steps, step.Name) {
+			p.add(step.Line, "step %q: the name %q is already used by a step an include adds", step.Name, step.Name)
+		}
+		seen[step.Name] = true
+	}
+	aliases := map[string]bool{}
+	for _, expanded := range expansions {
+		switch {
+		case expanded.as == "":
+		case aliases[expanded.as]:
+			p.add(expanded.line, "as %q is already used by another include of the job", expanded.as)
+		case seen[expanded.as]:
+			p.add(expanded.line, "as %q is already used by a step of the job", expanded.as)
+		}
+		aliases[expanded.as] = true
+	}
+}
+
+func hasIncludedStepNamed(steps []Step, name string) bool {
+	for _, step := range steps {
+		if step.Name == name && step.Include != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// resolveNeedsOnIncludes replaces a need on an include's `as` by a need on
+// each of the include's last steps, keeping the scope.
+func resolveNeedsOnIncludes(steps []Step, expansions []expansion) {
+	last := map[string][]string{}
+	for _, expanded := range expansions {
+		last[expanded.as] = expanded.last
+	}
+	for i := range steps {
+		var needs []Need
+		for _, need := range steps[i].Needs {
+			targets, isInclude := last[need.Step]
+			if !isInclude {
+				needs = appendNeed(needs, need)
+				continue
+			}
+			for _, target := range targets {
+				resolved := need
+				resolved.Step = target
+				needs = appendNeed(needs, resolved)
+			}
+		}
+		steps[i].Needs = needs
+	}
+}
+
+func appendNeed(needs []Need, need Need) []Need {
+	for _, existing := range needs {
+		if existing.Step == need.Step && existing.Scope == need.Scope {
+			return needs
+		}
+	}
+	return append(needs, need)
+}
+
+// wrapIncludedProblems words a problem found in an expanded job about a step
+// that came from an include the same way the parser words its own: at the
+// include's line, naming the file and the step as the steps file calls it.
+func wrapIncludedProblems(job Job, problems Problems) Problems {
+	for i, problem := range problems {
+		for _, step := range job.Steps {
+			if step.Include != nil && step.Line == problem.Line && strings.HasPrefix(problem.Message, fmt.Sprintf("step %q", step.Name)) {
+				problems[i].Message = boundMessage(fmt.Sprintf("include %q, step %q: %s", step.Include.File, step.Include.Step, problem.Message))
+				break
+			}
+		}
+	}
+	return problems
+}
