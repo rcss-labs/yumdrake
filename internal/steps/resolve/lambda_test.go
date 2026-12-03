@@ -17,6 +17,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/steps/resolve"
+	"github.com/rcss-labs/yumdrake/internal/store"
 )
 
 const (
@@ -518,5 +519,81 @@ func TestLambdaStepsNeedTheRunnerToHaveALambdaClient(t *testing.T) {
 	c, _ := check(m, "orders", "function exists warm")
 	if out.State != "failed" || c.Status != "failed" || c.Detail != "this runner has no Lambda client" {
 		t.Errorf("state %q, check %+v", out.State, c)
+	}
+}
+
+// lambdaRestoreHarness is the lambda harness plus a finished source run #40
+// that deployed the function and moved its alias from version 7 to version 8,
+// and a restore task for it. The alias is at version 8 now.
+func lambdaRestoreHarness(t *testing.T) (*lambdaHarness, queue.Claimed) {
+	t.Helper()
+	h, task := newLambdaHarness(t, []spec.Step{deployStep(fnBuildS3URL, "live")})
+	h.fn.fns[fnName].aliases["live"] = "8"
+	h.fn.fns[fnName].versions = []string{"6", "7", "8"}
+	source := manifest.Manifest{RunID: sourceRunID, Environment: "prod-1", Label: "prod", AWSAccount: account,
+		Services: []manifest.Service{{Name: "orders", Group: "fns", Steps: []manifest.StepPlan{{Name: "deploy-fn", Use: "lambda-deploy",
+			Lambda: &manifest.PlannedLambda{Function: fnName, Region: region, Alias: "live", AliasVersion: "7", Restorable: true}}}}}}
+	source.ID = manifest.Identity(source)
+	h.deps.SourceRun = func(context.Context, int64) (store.Run, error) {
+		return store.Run{ID: sourceRunID, Kind: "deploy", Manifest: mustJSON(t, source)}, nil
+	}
+	h.deps.RestoreScopes = func(context.Context, int64) (engine.RestoreScopes, error) {
+		return engine.RestoreScopes{"orders": &engine.RestoreScope{Lambdas: []engine.LambdaSource{{
+			Step: "deploy-fn", Use: "lambda-deploy", Function: fnName, Region: region, Alias: "live", From: "7", To: "8",
+		}}}}, nil
+	}
+	restore := claimed(t, "prod", engine.Selection{"restore": {Services: map[string]string{"orders": ""}}})
+	parent := int64(sourceRunID)
+	restore.Run.Kind, restore.Run.ParentRunID = "restore", &parent
+	restore.Run.JobSnapshot = task.Run.JobSnapshot
+	return h, restore
+}
+
+func TestARestoreOfAFunctionPinsTheVersionToPointBackToAndTheOneItMustStillHold(t *testing.T) {
+	h, task := lambdaRestoreHarness(t)
+	out, m := h.run(t, task)
+	if out.State != "succeeded" {
+		t.Fatalf("State = %q (%s: %s)", out.State, out.FailureShort, out.FailureDetail)
+	}
+	orders := serviceOf(t, m, "orders")
+	if len(orders.Steps) != 1 || orders.Steps[0].Name != "restore-lambda-deploy-fn" || orders.Steps[0].Use != "restore-lambda" || orders.Steps[0].Unreadable {
+		t.Fatalf("steps = %+v", orders.Steps)
+	}
+	want := manifest.RestoreLambda{SourceRun: sourceRunID, SourceStep: "deploy-fn", Function: fnName, Region: region, Alias: "live", BackTo: "7", SetVersion: "8", AliasNow: "8"}
+	if got := orders.Steps[0].RestoreLambda; got == nil || *got != want {
+		t.Errorf("restore pin = %+v, want %+v", got, want)
+	}
+	for _, name := range []string{"alias unchanged deploy-fn", "previous version exists deploy-fn"} {
+		if c, ok := check(m, "orders", name); !ok || c.Status != "passed" {
+			t.Errorf("check %q = %+v (%v)", name, c, ok)
+		}
+	}
+	if orders.TargetTaskDefinition != "" || orders.ECSService != "" {
+		t.Errorf("a function has no ECS side: %+v", orders)
+	}
+}
+
+// Review focus 3, at plan time: an alias somebody moved since is left alone.
+func TestARestoreFailsThePlanWhenTheAliasWasMovedSinceTheRun(t *testing.T) {
+	h, task := lambdaRestoreHarness(t)
+	h.fn.fns[fnName].aliases["live"] = "9"
+	out, m := h.run(t, task)
+	c, ok := check(m, "orders", "alias unchanged deploy-fn")
+	if out.State != "failed" || !ok || c.Status != "failed" ||
+		c.Detail != `alias "live" points at version 9 now, not at version 8 that run #40 set: it was changed since, so it is left as it is` {
+		t.Fatalf("state %q, check %+v (%v)", out.State, c, ok)
+	}
+	if plan := serviceOf(t, m, "orders").Steps[0]; !plan.Unreadable {
+		t.Errorf("a failed plan must be marked unreadable: %+v", plan)
+	}
+}
+
+func TestARestoreFailsThePlanWhenThePreviousVersionIsGone(t *testing.T) {
+	h, task := lambdaRestoreHarness(t)
+	h.fn.fns[fnName].versions = []string{"6", "8"}
+	out, m := h.run(t, task)
+	c, ok := check(m, "orders", "previous version exists deploy-fn")
+	if out.State != "failed" || !ok || c.Status != "failed" || c.Detail != `version 7 of function "orders-handler-prod" no longer exists` {
+		t.Fatalf("state %q, check %+v (%v)", out.State, c, ok)
 	}
 }

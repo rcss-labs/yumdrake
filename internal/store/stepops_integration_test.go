@@ -4,6 +4,7 @@ package store
 
 import (
 	"context"
+	"strings"
 	"testing"
 )
 
@@ -115,5 +116,57 @@ func TestAnIntendedPublishWithASavedArchiveIsMaybeDoneAndOffered(t *testing.T) {
 	}
 	if _, ok := sources["env-reconciling"]; ok {
 		t.Error("a run waiting for reconciliation is not final and must not be offered")
+	}
+}
+
+// A deployed function whose alias was moved is restorable and offered for a
+// restore; one that updated its code with no alias (no update-alias operation)
+// is not.
+func TestAnAliasMoveIsTheRestoreSourceOfAFunctionAndItsIntentIsRead(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := newPool(t)
+	fx := newRunFixture(t, pool)
+
+	insert := func(withAlias bool) int64 {
+		run := fx.run("succeeded")
+		run.Environment = "fn-env"
+		steps := []RunStep{{Name: "deploy-fn", Use: "lambda-deploy", GroupID: "g", Position: 0, Needs: []byte(`[]`)}}
+		zero := int64(0)
+		created, err := InsertRun(ctx, pool, run, steps, []Leg{{StepID: &zero, Kind: "step", Service: "orders", State: "succeeded"}})
+		if err != nil {
+			t.Fatalf("InsertRun: %v", err)
+		}
+		legs, err := LegsOfRun(ctx, pool, created.ID)
+		if err != nil || len(legs) != 1 {
+			t.Fatalf("legs = %v (%v)", legs, err)
+		}
+		names := []string{"update-code"}
+		if withAlias {
+			names = append(names, "publish-version", "update-alias")
+		}
+		for i, name := range names {
+			if _, err := pool.Exec(ctx, `INSERT INTO operations (leg_id, seq, name, key, intent, state, at) VALUES ($1, $2, $3, $3 || '-1', $4::jsonb, 'done', now())`,
+				legs[0].ID, i+1, name, `{"function":"orders-fn","region":"eu-west-1","alias":"live","from":"7","to":"8"}`); err != nil {
+				t.Fatalf("operation: %v", err)
+			}
+		}
+		return created.ID
+	}
+	withAlias, withoutAlias := insert(true), insert(false)
+
+	ops, err := DoneStepIntents(ctx, pool, withAlias, "update-alias")
+	if err != nil || len(ops) != 1 || ops[0].Service != "orders" || ops[0].Step != "deploy-fn" || ops[0].Use != "lambda-deploy" || ops[0].Operation != "update-alias" || !strings.Contains(string(ops[0].Intent), `"orders-fn"`) {
+		t.Fatalf("DoneStepIntents = %+v (%v)", ops, err)
+	}
+	if ops, err := DoneStepIntents(ctx, pool, withoutAlias, "update-alias"); err != nil || len(ops) != 0 {
+		t.Errorf("without alias: %+v (%v), want none", ops, err)
+	}
+	sources, err := RestoreSources(ctx, pool, "orders")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := sources["fn-env"]; got.RunID != withAlias {
+		t.Errorf("restore source = %+v, want run %d (run %d moved no alias)", got, withAlias, withoutAlias)
 	}
 }

@@ -13,6 +13,7 @@ import (
 	lambdatypes "github.com/aws/aws-sdk-go-v2/service/lambda/types"
 
 	"github.com/rcss-labs/yumdrake/internal/awsx"
+	"github.com/rcss-labs/yumdrake/internal/engine"
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/spec"
 )
@@ -80,19 +81,25 @@ func (s *serviceRun) getFunction(ctx context.Context, api LambdaAPI, function, q
 // lambdaClient finds the Lambda client of the service's function region; ok is
 // false after a failed check has been added.
 func (s *serviceRun) lambdaClient(ctx context.Context, plan *manifest.StepPlan, checkName string) (LambdaAPI, bool) {
-	block := s.t.env.Lambda
-	clients, err := s.r.clientsForAccount(ctx, s.r.run.AWSAccount, block.Region)
+	api, problem := s.lambdaClientIn(ctx, s.t.env.Lambda.Region)
+	if api == nil {
+		plan.Unreadable = true
+		s.add(&s.core, checkName, "failed", problem)
+	}
+	return api, api != nil
+}
+
+// lambdaClientIn is the Lambda client of the run's account in region; the
+// problem says why there is none.
+func (s *serviceRun) lambdaClientIn(ctx context.Context, region string) (api LambdaAPI, problem string) {
+	clients, err := s.r.clientsForAccount(ctx, s.r.run.AWSAccount, region)
 	switch {
 	case err != nil:
-		plan.Unreadable = true
-		s.add(&s.core, checkName, "failed", ErrorDetail("sign-in", err))
+		return nil, ErrorDetail("sign-in", err)
 	case clients.Lambda == nil:
-		plan.Unreadable = true
-		s.add(&s.core, checkName, "failed", "this runner has no Lambda client")
-	default:
-		return clients.Lambda, true
+		return nil, "this runner has no Lambda client"
 	}
-	return nil, false
+	return clients.Lambda, ""
 }
 
 // checkFunction reads the function and says whether the plan may go on: it must
@@ -330,4 +337,60 @@ func (s *serviceRun) planLambdaInvoke(ctx context.Context, step spec.Step, plan 
 		return
 	}
 	s.add(&s.core, name, "passed", fmt.Sprintf("%s:%s exists", block.Function, step.Qualifier))
+}
+
+// Check names of restore-lambda; each is followed by " <source step name>".
+const (
+	checkAliasUnchanged  = "alias unchanged"
+	checkPreviousVersion = "previous version exists"
+)
+
+// restoreLambda plans the restore of one alias move of the run being restored:
+// the alias must still point at the version that run set, and the version it
+// pointed at before must still exist. The alias is read again when the step
+// runs; nothing here is final.
+func (s *serviceRun) restoreLambda(ctx context.Context, fn engine.LambdaSource) {
+	run := s.t.restore.run
+	alias := checkAliasUnchanged + " " + fn.Step
+	previous := checkPreviousVersion + " " + fn.Step
+	plan := manifest.StepPlan{Name: engine.RestoreLambdaStepName(fn.Step), Use: engine.RestoreLambdaUse, Unreadable: true}
+	defer func() { s.svc.Steps = append(s.svc.Steps, plan) }()
+
+	api, problem := s.lambdaClientIn(ctx, fn.Region)
+	if api == nil {
+		s.add(&s.core, alias, "failed", problem)
+		return
+	}
+	pin := &manifest.RestoreLambda{SourceRun: run, SourceStep: fn.Step, Function: fn.Function, Region: fn.Region, Alias: fn.Alias, BackTo: fn.From, SetVersion: fn.To}
+	plan.RestoreLambda = pin
+	var out *lambda.GetAliasOutput
+	err := s.call(ctx, "lambda:GetAlias", fn.Function+":"+fn.Alias, func(ctx context.Context) (callErr error) {
+		out, callErr = api.GetAlias(ctx, &lambda.GetAliasInput{FunctionName: aws.String(fn.Function), Name: aws.String(fn.Alias)})
+		return callErr
+	})
+	switch {
+	case IsLambdaNotFound(err):
+		s.add(&s.core, alias, "failed", fmt.Sprintf("alias %q of function %q no longer exists", fn.Alias, fn.Function))
+		return
+	case err != nil:
+		s.add(&s.core, alias, "failed", LambdaErrorDetail("lambda:GetAlias", err))
+		return
+	}
+	pin.AliasNow = aws.ToString(out.FunctionVersion)
+	if pin.AliasNow != fn.To {
+		s.add(&s.core, alias, "failed", fmt.Sprintf("alias %q points at version %s now, not at version %s that run #%d set: it was changed since, so it is left as it is", fn.Alias, pin.AliasNow, fn.To, run))
+		return
+	}
+	s.add(&s.core, alias, "passed", fmt.Sprintf("alias %s still points at version %s, which run #%d set", fn.Alias, fn.To, run))
+
+	if _, err := s.getFunction(ctx, api, fn.Function, fn.From); err != nil {
+		detail := LambdaErrorDetail("lambda:GetFunction", err)
+		if IsLambdaNotFound(err) {
+			detail = fmt.Sprintf("version %s of function %q no longer exists", fn.From, fn.Function)
+		}
+		s.add(&s.core, previous, "failed", detail)
+		return
+	}
+	s.add(&s.core, previous, "passed", fmt.Sprintf("version %s of %s exists; Restore points alias %s back at it", fn.From, fn.Function, fn.Alias))
+	plan.Unreadable = false
 }

@@ -42,6 +42,32 @@ func SourceStepName(restoreStep string) (string, bool) {
 	return strings.CutPrefix(restoreStep, RestorePublishPrefix)
 }
 
+// LambdaOperations are the operation names that point a function's alias at a
+// version (a lambda-deploy, or a restore-lambda). A service with one done has an
+// alias to point back. A lambda-deploy without an alias records none.
+var LambdaOperations = []string{"update-alias"}
+
+// RestoreLambdaUse is the internal action of a step that points an alias back.
+const RestoreLambdaUse = "restore-lambda"
+
+// RestoreLambdaPrefix starts the name of each such step; the rest is the name
+// of the step of the source run it points back.
+const RestoreLambdaPrefix = "restore-lambda-"
+
+// RestoreLambdaStepName is the name of the restore step for a source step.
+func RestoreLambdaStepName(sourceStep string) string { return RestoreLambdaPrefix + sourceStep }
+
+// LambdaSource is a lambda-deploy (or restore-lambda) step of the run being
+// restored that moved an alias, as its operation recorded it.
+type LambdaSource struct {
+	Step, Use string
+	Function  string
+	Region    string
+	Alias     string
+	// From is the version the alias pointed at before; To the one it was moved to.
+	From, To string
+}
+
 // PublishSource is a publish (or restore) step of the run being restored,
 // with the saved copy of the site it replaced.
 type PublishSource struct {
@@ -62,6 +88,8 @@ type RestoreScope struct {
 	ECS bool
 	// Publishes are the publish steps that changed the site, by step name.
 	Publishes []PublishSource
+	// Lambdas are the steps that moved a function's alias, by step name.
+	Lambdas []LambdaSource
 }
 
 // RestoreScopes is the scope of every service a run changed.
@@ -132,6 +160,27 @@ func LoadRestoreScopes(ctx context.Context, db store.DBTX, runID int64) (Restore
 			scopes[op.Service] = &RestoreScope{}
 		}
 		scopes[op.Service].Publishes = append(scopes[op.Service].Publishes, source)
+	}
+	intents, err := store.DoneStepIntents(ctx, db, runID, LambdaOperations...)
+	if err != nil {
+		return nil, err
+	}
+	for _, op := range intents {
+		if op.Use != "lambda-deploy" && op.Use != RestoreLambdaUse {
+			continue
+		}
+		var moved struct {
+			Function, Region, Alias, From, To string
+		}
+		if json.Unmarshal(op.Intent, &moved) != nil || moved.Function == "" || moved.Alias == "" || moved.To == "" || moved.From == "" {
+			continue // an operation that does not say what it moved cannot be undone
+		}
+		if scopes[op.Service] == nil {
+			scopes[op.Service] = &RestoreScope{}
+		}
+		scopes[op.Service].Lambdas = append(scopes[op.Service].Lambdas, LambdaSource{
+			Step: op.Step, Use: op.Use, Function: moved.Function, Region: moved.Region, Alias: moved.Alias, From: moved.From, To: moved.To,
+		})
 	}
 	return scopes, nil
 }

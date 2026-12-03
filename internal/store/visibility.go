@@ -180,7 +180,8 @@ type RestoreSource struct {
 // service that changed the site (a done publish-objects or prune-objects
 // operation, or an intended one whose leg saved an archive: a publish that
 // stopped part-way, offered once its run has ended in any final state a publish
-// can leave). These are the same runs engine.CreateRestore accepts for the service.
+// can leave), or a lambda-deploy (or restore-lambda) leg of it that moved an
+// alias (a done update-alias operation). These are the same runs engine.CreateRestore accepts for the service.
 func RestoreSources(ctx context.Context, db DBTX, service string) (map[string]RestoreSource, error) {
 	rows, err := db.Query(ctx, `
 		SELECT DISTINCT ON (r.environment) r.environment, r.id, r.folder_id
@@ -195,6 +196,10 @@ func RestoreSources(ctx context.Context, db DBTX, service string) (map[string]Re
 			SELECT 1 FROM legs l JOIN run_steps st ON st.id = l.step_id AND st.use IN ('s3-publish', 'restore-publish')
 			JOIN operations o ON o.leg_id = l.id AND o.name IN ('publish-objects', 'prune-objects')
 			  AND (o.state = 'done' OR (o.state = 'intended' AND `+LegSavedArchiveSQL+`))
+			WHERE l.run_id = r.id AND l.kind = 'step' AND l.service = $1))
+		   OR (r.state IN ('succeeded', 'partially_succeeded', 'failed', 'cancelled') AND EXISTS (
+			SELECT 1 FROM legs l JOIN run_steps st ON st.id = l.step_id AND st.use IN ('lambda-deploy', 'restore-lambda')
+			JOIN operations o ON o.leg_id = l.id AND o.name = 'update-alias' AND o.state = 'done'
 			WHERE l.run_id = r.id AND l.kind = 'step' AND l.service = $1)))
 		ORDER BY r.environment, r.id DESC`, service)
 	if err != nil {
