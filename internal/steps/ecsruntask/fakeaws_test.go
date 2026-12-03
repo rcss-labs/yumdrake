@@ -83,6 +83,18 @@ type fakeTask struct {
 	// before it is STOPPED, as ECS does.
 	deprovision int
 	stopping    bool
+	// stoppingPolls: a task this leg already asked to stop shows that many reads
+	// as stopping (desired STOPPED, DEPROVISIONING) before it is STOPPED.
+	stoppingPolls int
+	// others are the task's other containers; their exit codes appear when the
+	// task is STOPPED.
+	others []otherContainer
+}
+
+// otherContainer is a container of the task besides the chosen one.
+type otherContainer struct {
+	name string
+	exit *int32
 }
 
 // fakeAWS is an in-memory ECS: one service, task definitions, tasks and logs.
@@ -107,6 +119,7 @@ type fakeAWS struct {
 	// ECS does for a task it has only just started.
 	missingPolls int
 	deprovision  int
+	others       []otherContainer
 	runsFor      int  // polls before the task stops
 	neverStops   bool // runs until StopTask
 	runFailures  []ecstypes.Failure
@@ -266,7 +279,10 @@ func (f *fakeAWS) RunTask(_ context.Context, in *ecs.RunTaskInput, _ ...func(*ec
 		TaskArn: aws.String(arn), TaskDefinitionArn: in.TaskDefinition, StartedBy: in.StartedBy, LastStatus: aws.String("PROVISIONING"), DesiredStatus: aws.String("RUNNING"),
 		Containers: []ecstypes.Container{{Name: aws.String(name)}}, CreatedAt: aws.Time(f.clock.Now()),
 	}
-	f.tasks[arn] = &fakeTask{task: task, tags: in.Tags, pollsLeft: f.runsFor, exit: f.exit, stopReason: f.stopReason, neverStops: f.neverStops || f.sideExit != nil, sideExit: f.sideExit, outsideCode: f.outsideCode, deprovision: f.deprovision}
+	for _, o := range f.others {
+		task.Containers = append(task.Containers, ecstypes.Container{Name: aws.String(o.name)})
+	}
+	f.tasks[arn] = &fakeTask{task: task, tags: in.Tags, pollsLeft: f.runsFor, exit: f.exit, stopReason: f.stopReason, neverStops: f.neverStops || f.sideExit != nil, sideExit: f.sideExit, outsideCode: f.outsideCode, deprovision: f.deprovision, others: f.others}
 	if err := f.applyThenErr["ecs:RunTask"]; err != nil {
 		delete(f.applyThenErr, "ecs:RunTask")
 		return nil, err
@@ -309,6 +325,12 @@ func (f *fakeAWS) settleTask(t *fakeTask) {
 		t.task.LastStatus = aws.String("RUNNING")
 		return
 	}
+	if t.stoppedByUs && t.stoppingPolls > 0 {
+		t.stoppingPolls--
+		t.task.LastStatus, t.task.DesiredStatus = aws.String("DEPROVISIONING"), aws.String("STOPPED")
+		t.task.StopCode, t.task.StoppedReason = ecstypes.TaskStopCodeUserInitiated, aws.String(t.stopText)
+		return
+	}
 	if t.deprovision > 0 && !t.stoppedByUs {
 		t.deprovision--
 		t.stopping = true
@@ -321,6 +343,13 @@ func (f *fakeAWS) settleTask(t *fakeTask) {
 		return
 	}
 	t.task.LastStatus, t.task.DesiredStatus = aws.String("STOPPED"), aws.String("STOPPED")
+	for _, o := range t.others {
+		for i := range t.task.Containers {
+			if aws.ToString(t.task.Containers[i].Name) == o.name {
+				t.task.Containers[i].ExitCode = o.exit
+			}
+		}
+	}
 	switch {
 	case t.stoppedByUs:
 		t.task.StopCode = ecstypes.TaskStopCodeUserInitiated

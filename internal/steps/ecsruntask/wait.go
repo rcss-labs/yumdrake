@@ -35,17 +35,86 @@ func (l *leg) chosenExit(task ecstypes.Task) *int32 {
 	return nil
 }
 
+// noteChosenExit remembers, the first time the chosen container is seen with an
+// exit code, which other containers had already exited by then. Those may have
+// exited first; any that exit later were stopped after the chosen one finished.
+func (l *leg) noteChosenExit(task ecstypes.Task) {
+	if l.exitedWithChosen != nil || l.chosenExit(task) == nil {
+		return
+	}
+	l.exitedWithChosen = map[string]bool{}
+	for _, c := range task.Containers {
+		if name := aws.ToString(c.Name); name != l.plan.Container && c.ExitCode != nil {
+			l.exitedWithChosen[name] = true
+		}
+	}
+}
+
+// otherEssentialFailed fails the leg when another essential container of the
+// task exited with a non-zero code no later than the chosen container: ECS
+// then stopped the task and sent the chosen container SIGTERM, so its exit 0
+// is no proof the command finished. When both are first seen in the same read
+// (or only once the task is stopped, after a takeover) the order is unknown and
+// the leg fails. A container the task definition does not list is ECS's own and
+// is not judged. Nil means no such container.
+func (l *leg) otherEssentialFailed(task ecstypes.Task) *queue.Outcome {
+	type failed struct {
+		name string
+		code int32
+	}
+	var suspects []failed
+	for _, c := range task.Containers {
+		name := aws.ToString(c.Name)
+		if name != l.plan.Container && c.ExitCode != nil && *c.ExitCode != 0 && l.exitedWithChosen[name] {
+			suspects = append(suspects, failed{name, *c.ExitCode})
+		}
+	}
+	if len(suspects) == 0 {
+		return nil
+	}
+	def := aws.ToString(task.TaskDefinitionArn)
+	if def == "" {
+		def = l.res.TaskDefinition
+	}
+	var described *ecs.DescribeTaskDefinitionOutput
+	err := l.readRetry(func(ctx context.Context) (err error) {
+		described, err = l.cl.ECS.DescribeTaskDefinition(ctx, &ecs.DescribeTaskDefinitionInput{TaskDefinition: aws.String(def)})
+		return err
+	})
+	if err != nil || described.TaskDefinition == nil {
+		l.env.Log("error", fmt.Sprintf("Container %q exited with code 0, but another container exited with an error and the task definition could not be read to tell whether it is essential (%s).", l.plan.Container, codeOf(err)))
+		return l.stopped("unknown", "could not tell whether a failed container of the task is essential", resolve.ErrorDetail("ecs:DescribeTaskDefinition", err))
+	}
+	for _, s := range suspects {
+		for _, c := range described.TaskDefinition.ContainerDefinitions {
+			// A container definition without the flag is essential.
+			if aws.ToString(c.Name) != s.name || (c.Essential != nil && !*c.Essential) {
+				continue
+			}
+			short := fmt.Sprintf("essential container %q exited with code %d", s.name, s.code)
+			l.env.Log("error", fmt.Sprintf("Container %q exited with code 0, but essential container %q exited with code %d before or with it; ECS then stopped the task, so the exit code does not show the command finished.", l.plan.Container, s.name, s.code))
+			return l.stopped("failed", short, fmt.Sprintf("container %q exited with code 0 after the task was stopped because of it", l.plan.Container))
+		}
+	}
+	return nil
+}
+
 // wait polls the task until it stops, honours the step's timeout (counted from
-// the first start) and a cancel (both stop the task), and judges how it ended.
-// A container that is not essential does not stop the task when it exits, so
-// the leg judges as soon as the container has an exit code and stops the task.
+// the start) and a cancel, and judges how it ended. A container that is not
+// essential does not stop the task when it exits, so the leg judges as soon as
+// the container has an exit code and stops the task.
+//
+// The leg sends a stop only to a task whose desired status is still RUNNING. A
+// task something has already asked to stop (its own containers, ECS, someone
+// else, or an earlier attempt of this leg) is waited for, and its real stop code
+// and reason decide the verdict.
 func (l *leg) wait() queue.Outcome {
 	clock := l.x.d.Clock
 	arn := l.res.TaskARN
-	deadline := l.startedAt.Add(l.timeout)
+	// stopAt is when this leg sent a stop, or found the stop it wanted to send
+	// already under way; the task must be STOPPED within stopGrace of it.
 	var failingSince, stopAt time.Time
 	var earlyExit *int32
-	stopSent, timedOut, cancelled := false, false, false
 	for {
 		if l.ctx.Err() != nil {
 			l.env.Log("warn", "Stopped while waiting; the outcome is not known.")
@@ -76,28 +145,46 @@ func (l *leg) wait() queue.Outcome {
 			}
 		default:
 			failingSince = time.Time{}
+			if l.startedAt.IsZero() {
+				// No start time was recorded with the task: ECS's own is the start.
+				l.startedAt = clock.Now()
+				if task.CreatedAt != nil {
+					l.startedAt = *task.CreatedAt
+				}
+			}
+			l.noteChosenExit(task)
 			if aws.ToString(task.LastStatus) == "STOPPED" {
-				return l.judge(task, earlyExit, timedOut, cancelled)
+				return l.judge(task, earlyExit)
 			}
 			now := clock.Now()
-			// Only a task nothing has asked to stop yet: an essential container's exit,
-			// a Spot interruption or someone's stop leaves the verdict to its real stop code.
-			if code := l.chosenExit(task); code != nil && !stopSent && aws.ToString(task.DesiredStatus) == "RUNNING" && task.StopCode == "" {
+			// Nothing has asked the task to stop yet; otherwise (an essential
+			// container's exit, a Spot interruption, someone's stop, an earlier
+			// attempt's stop) the leg waits and the real stop decides.
+			running := aws.ToString(task.DesiredStatus) == "RUNNING" && task.StopCode == ""
+			if code := l.chosenExit(task); code != nil && stopAt.IsZero() && running {
 				// Read before the stop, and remember the stop is this leg's.
-				earlyExit, stopSent, stopAt = code, true, now
+				earlyExit, stopAt = code, now
 				l.env.Log("info", fmt.Sprintf("Container %q exited with code %d while the task is still running (it is not essential, so ECS leaves the task running); stopping the task.", l.plan.Container, *code))
 				l.stopTask(arn, reasonDone)
 			}
 			switch {
-			case stopSent && now.Sub(stopAt) > stopGrace:
+			case !stopAt.IsZero() && now.Sub(stopAt) > stopGrace:
 				l.env.Log("error", "The task did not stop when asked to.")
 				return l.end("unknown", "could not confirm the task stopped", "it was asked to stop and still runs")
-			case !stopSent && l.env.CancelRequested(l.ctx):
-				cancelled, stopSent, stopAt = true, true, now
+			case stopAt.IsZero() && l.env.CancelRequested(l.ctx):
+				stopAt = now
+				if !running {
+					l.env.Log("warn", "A cancel was requested; the task is already stopping, so the step waits for it to stop.")
+					break
+				}
 				l.env.Log("warn", "A cancel was requested; stopping the task.")
 				l.stopTask(arn, reasonCancel)
-			case !stopSent && now.After(deadline):
-				timedOut, stopSent, stopAt = true, true, now
+			case stopAt.IsZero() && now.After(l.startedAt.Add(l.timeout)):
+				stopAt = now
+				if !running {
+					l.env.Log("warn", "The step's timeout of "+l.timeout.String()+" passed; the task is already stopping, so the step waits for it to stop.")
+					break
+				}
 				l.env.Log("error", "The task did not finish within "+l.timeout.String()+"; stopping the task.")
 				l.stopTask(arn, reasonTimeout)
 			}
@@ -145,9 +232,15 @@ func (l *leg) stopTask(arn, reason string) {
 // Success also needs the task not to have been stopped by anything but its own
 // containers exiting or this leg (a Spot interruption, a termination notice or
 // someone else's stop fails the leg whatever the exit code: a command may exit 0
-// on SIGTERM). earlyExit is the code read before this leg stopped a task whose
-// container is not essential.
-func (l *leg) judge(task ecstypes.Task, earlyExit *int32, timedOut, cancelled bool) queue.Outcome {
+// on SIGTERM), and no other essential container to have exited with a non-zero
+// code before the chosen one exited (ECS then stopped the task and sent the
+// chosen container SIGTERM). earlyExit is the code read before this leg stopped
+// a task whose container is not essential.
+//
+// Which of this leg's stops ended the task is read from the task's stop reason
+// alone, so a takeover judges an earlier attempt's stop the same way, and a
+// later attempt's cancel or timeout does not change it.
+func (l *leg) judge(task ecstypes.Task, earlyExit *int32) queue.Outcome {
 	exit := l.chosenExit(task)
 	var containerReason string
 	for _, c := range task.Containers {
@@ -155,27 +248,33 @@ func (l *leg) judge(task ecstypes.Task, earlyExit *int32, timedOut, cancelled bo
 			containerReason = safeReason(aws.ToString(c.Reason), 80)
 		}
 	}
-	reason := aws.ToString(task.StoppedReason)
-	earlyStop := earlyExit != nil || reason == reasonDone
 	if earlyExit != nil {
 		exit = earlyExit
 	}
-	// A takeover finds the stop an earlier attempt of this leg made by its reason.
-	cancelled = cancelled || reason == reasonCancel
-	timedOut = timedOut || reason == reasonTimeout
-	userInitiated := task.StopCode == ecstypes.TaskStopCodeUserInitiated
-	ours := userInitiated && (cancelled || timedOut || earlyStop)
-	fromOutside := task.StopCode != "" && task.StopCode != ecstypes.TaskStopCodeEssentialContainerExited && !ours
+	reason := aws.ToString(task.StoppedReason)
+	ours := "" // the reason of this leg's stop that ended the task, if one did
+	if task.StopCode == ecstypes.TaskStopCodeUserInitiated && (reason == reasonCancel || reason == reasonTimeout || reason == reasonDone) {
+		ours = reason
+	}
+	fromOutside := task.StopCode != "" && task.StopCode != ecstypes.TaskStopCodeEssentialContainerExited && ours == ""
 	switch {
-	case cancelled && ours:
+	case ours == reasonCancel:
 		l.env.Log("warn", "The task was stopped because the step was cancelled.")
 		return l.end("cancelled", "cancelled while the task was running", "the task was stopped; what it had done is not undone")
-	case timedOut && ours:
+	case ours == reasonTimeout:
 		l.env.Log("error", "The task did not finish within "+l.timeout.String()+"; it was stopped.")
 		l.showLogTail(task)
 		return l.end("failed", "the task did not finish within "+l.timeout.String(), "the task was stopped")
 	case exit != nil && *exit == 0 && !fromOutside:
 		l.res.ExitCode = exit
+		// This leg's "done" stop is only sent while every essential container
+		// still runs, so the other codes of such a task come from that stop.
+		if ours != reasonDone {
+			if out := l.otherEssentialFailed(task); out != nil {
+				l.showLogTail(task)
+				return *out
+			}
+		}
 		l.env.Log("ok", fmt.Sprintf("Container %q exited with code 0.", l.plan.Container))
 		return l.end("succeeded", "", "")
 	case exit != nil && fromOutside:

@@ -131,3 +131,28 @@ func (f *fixture) startedTask(runsFor int) string {
 	}
 	return arn
 }
+
+// stoppedByEarlierAttempt puts a task of this leg in the fake that an earlier
+// attempt asked to stop with reason: the chosen container's exit code is exit
+// (nil: the stop's 137), and the task reads as stopping for stoppingPolls reads
+// before it is STOPPED. It returns the task's ARN.
+func (f *fixture) stoppedByEarlierAttempt(reason string, exit *int32, stoppingPolls int) string {
+	arn := f.startedTask(0)
+	f.aws.mu.Lock()
+	defer f.aws.mu.Unlock()
+	t := f.aws.tasks[arn]
+	t.stoppedByUs, t.stopping, t.stopText, t.stoppingPolls, t.sideExit = true, true, reason, stoppingPolls, exit
+	t.task.Containers[0].ExitCode = exit
+	return arn
+}
+
+// resumeAt makes the leg a takeover of an attempt that checkpointed the task
+// as started at startedAt.
+func (f *fixture) resumeAt(arn string, startedAt time.Time) {
+	f.env.Attempt = 2
+	raw, err := json.Marshal(progress{TaskDefinition: taskDef, TaskARN: arn, StartedAt: startedAt})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.env.Resumed = raw
+}

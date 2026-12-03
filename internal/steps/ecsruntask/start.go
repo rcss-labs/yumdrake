@@ -168,7 +168,7 @@ func (l *leg) start() *queue.Outcome {
 		}
 		if task != nil {
 			l.env.Log("info", "Found the task an earlier attempt started; waiting for it.")
-			l.res.TaskARN = aws.ToString(task.TaskArn)
+			l.res.TaskARN = aws.ToString(task.TaskArn) // the wait takes its createdAt as the start
 			return nil
 		}
 		if op, ok := l.opFor(key); ok {
@@ -178,7 +178,8 @@ func (l *leg) start() *queue.Outcome {
 				_ = json.Unmarshal(op.Result, &done)
 				if done.TaskARN != "" {
 					l.env.Log("info", "An earlier attempt started the task; waiting for it.")
-					l.res.TaskARN = done.TaskARN
+					// op.At is when the answer was recorded; zero leaves it to the task's createdAt.
+					l.res.TaskARN, l.startedAt = done.TaskARN, op.At
 					return nil
 				}
 				return l.notStarted(done.Failure)
@@ -231,6 +232,9 @@ func (l *leg) start() *queue.Outcome {
 			return l.notStarted(started.Failure)
 		}
 		l.res.TaskARN = started.TaskARN
+		if a.fnRan {
+			l.startedAt = l.x.d.Clock.Now() // the answer has just come
+		}
 		l.env.Log("info", "Started the task "+taskID(started.TaskARN)+".")
 		return nil
 	case errors.Is(a.err, runnerPreviouslyFailed) || a.refuse:
@@ -302,7 +306,7 @@ func (l *leg) settle(by string) *queue.Outcome {
 		}
 		if task != nil {
 			l.env.Log("info", "Found the task; waiting for it.")
-			l.res.TaskARN = aws.ToString(task.TaskArn)
+			l.res.TaskARN = aws.ToString(task.TaskArn) // the wait takes its createdAt as the start
 			return nil
 		}
 		if err := l.x.d.Clock.Sleep(l.ctx, l.x.d.PollEvery); err != nil {

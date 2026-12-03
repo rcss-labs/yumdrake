@@ -2,6 +2,7 @@ package ecsruntask
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -456,4 +457,203 @@ func TestRunTaskSpotInterruptedTaskWhoseContainerAlreadyExitedZeroFailsWithoutAS
 	if f.aws.called("ecs:StopTask") != 0 || !strings.Contains(out.FailureShort, "SpotInterruption") {
 		t.Errorf("short %q, calls %v", out.FailureShort, f.aws.calls)
 	}
+}
+
+// --- takeovers: the start time ------------------------------------------------------
+
+// A runner that died after settling the task definition and before asking for
+// the task left no start: the timeout of the task the takeover starts counts
+// from that start, however late the takeover comes.
+func TestRunTaskTakeoverLongAfterTheTaskDefinitionWasSettledGivesTheNewTaskItsWholeTimeout(t *testing.T) {
+	f := newFixture(t)
+	f.timeout = 10 * time.Minute
+	f.aws.failAlways["ecs:DescribeServices"] = refusal(400, "AccessDeniedException")
+	f.want(f.run(), "failed") // ends after the first checkpoint, before the run-task intent
+	if f.aws.called("ecs:RunTask") != 0 || len(f.env.DoKeys()) != 0 {
+		t.Fatalf("the first attempt went further than meant: %v", f.aws.calls)
+	}
+	delete(f.aws.failAlways, "ecs:DescribeServices")
+	f.clock.t = f.clock.t.Add(20 * time.Minute)
+	f.env.Attempt = 2
+	f.aws.runsFor = 6
+	f.want(f.run(), "succeeded")
+	if f.aws.called("ecs:RunTask") != 1 || f.aws.called("ecs:StopTask") != 0 {
+		t.Errorf("calls: %v\n%s", f.aws.calls, f.log())
+	}
+}
+
+// The answer to RunTask was recorded and the runner died before the checkpoint;
+// ListTasks does not show the task yet: the timeout counts from when that answer
+// came.
+func TestRunTaskTimeoutAfterATakeoverOfAnAnsweredStartCountsFromTheAnswer(t *testing.T) {
+	f := newFixture(t)
+	f.timeout = 10 * time.Minute
+	f.env.Attempt = 2
+	f.aws.hideFromList = true
+	arn := f.startedTask(0)
+	f.aws.tasks[arn].neverStops = true
+	f.presetOp("run-task", "run-task:5001", "done", `{"task_arn":"`+arn+`"}`)
+	f.env.PresetOps[0].At = t0.Add(-9*time.Minute - 50*time.Second)
+	out := f.run()
+	f.want(out, "failed")
+	if !strings.Contains(out.FailureShort, "did not finish within 10m0s") || f.clock.Now().Sub(t0) > time.Minute {
+		t.Errorf("short %q after %s", out.FailureShort, f.clock.Now().Sub(t0))
+	}
+}
+
+// A start whose answer never came, adopted by a takeover: the timeout counts
+// from when ECS created the task, not from when the intent was recorded.
+func TestRunTaskTimeoutOfAnAdoptedTaskCountsFromItsCreation(t *testing.T) {
+	f := newFixture(t)
+	f.timeout = 10 * time.Minute
+	f.env.Attempt = 2
+	f.presetOp("run-task", "run-task:5001", "intended", "")
+	arn := f.startedTask(0)
+	f.aws.tasks[arn].neverStops = true
+	f.aws.tasks[arn].task.CreatedAt = aws.Time(t0.Add(-9*time.Minute - 50*time.Second))
+	out := f.run()
+	f.want(out, "failed")
+	if !strings.Contains(out.FailureShort, "did not finish within 10m0s") || f.clock.Now().Sub(t0) > time.Minute {
+		t.Errorf("short %q after %s", out.FailureShort, f.clock.Now().Sub(t0))
+	}
+	if f.aws.called("ecs:RunTask") != 0 {
+		t.Errorf("a second task was started: %v", f.aws.calls)
+	}
+}
+
+// --- a task that is already stopping ----------------------------------------------
+
+// A cancel or the timeout on a task something else is already stopping sends no
+// stop of its own; the task's real stop decides.
+func TestRunTaskCancelOnATaskAlreadyStoppingSendsNoStopAndJudgesItsRealStop(t *testing.T) {
+	f := newFixture(t)
+	f.aws.deprovision = 3
+	f.aws.onCall = func(api string) {
+		for _, task := range f.aws.tasks {
+			if api == "ecs:DescribeTasks" && task.stopping {
+				f.env.SetCancel(true)
+			}
+		}
+	}
+	f.want(f.run(), "succeeded")
+	if f.aws.called("ecs:StopTask") != 0 {
+		t.Errorf("calls: %v\n%s", f.aws.calls, f.log())
+	}
+}
+
+func TestRunTaskTimeoutOnATaskAlreadyStoppingSendsNoStopAndJudgesItsRealStop(t *testing.T) {
+	f := newFixture(t)
+	f.timeout = time.Minute
+	f.aws.runsFor = 11
+	f.aws.deprovision = 6
+	f.want(f.run(), "succeeded")
+	if f.aws.called("ecs:StopTask") != 0 {
+		t.Errorf("calls: %v\n%s", f.aws.calls, f.log())
+	}
+}
+
+// An earlier attempt read a non-essential container's exit 0, asked ECS to stop
+// the task and died. A takeover past the timeout, or with a cancel, must neither
+// stop it again nor turn the success into a timeout or a cancel.
+func TestRunTaskTakeoverOfATaskThisLegIsStoppingAsDoneIsASuccessDespiteTimeoutOrCancel(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		cancel bool
+	}{{"timeout passed", false}, {"cancel requested", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.plan.Container = "migrator"
+			f.timeout = 10 * time.Minute
+			arn := f.stoppedByEarlierAttempt(reasonDone, i32(0), 4)
+			f.aws.tasks[arn].task.Containers[0].Name = aws.String("migrator")
+			f.resumeAt(arn, t0.Add(-20*time.Minute))
+			f.env.SetCancel(tc.cancel)
+			f.want(f.run(), "succeeded")
+			if f.aws.called("ecs:StopTask") != 0 {
+				t.Errorf("calls: %v\n%s", f.aws.calls, f.log())
+			}
+		})
+	}
+}
+
+// F3: a takeover recognises this leg's own stop by its reason, on a task that is
+// stopped and on one still stopping.
+func TestRunTaskTakeoverRecognisesTheStopAnEarlierAttemptMade(t *testing.T) {
+	for _, tc := range []struct {
+		name, reason string
+		exit         *int32
+		state, short string
+	}{
+		{"done", reasonDone, i32(0), "succeeded", ""},
+		{"cancel", reasonCancel, nil, "cancelled", "cancelled while the task was running"},
+		{"timeout", reasonTimeout, nil, "failed", "the task did not finish within 10m0s"},
+	} {
+		for _, stopping := range []int{0, 3} {
+			t.Run(fmt.Sprintf("%s/stopping-%d", tc.name, stopping), func(t *testing.T) {
+				f := newFixture(t)
+				f.timeout = 10 * time.Minute
+				arn := f.stoppedByEarlierAttempt(tc.reason, tc.exit, stopping)
+				f.resumeAt(arn, t0.Add(-time.Minute))
+				out := f.run()
+				f.want(out, tc.state)
+				if out.FailureShort != tc.short || f.aws.called("ecs:StopTask") != 0 {
+					t.Errorf("short %q, calls %v\n%s", out.FailureShort, f.aws.calls, f.log())
+				}
+			})
+		}
+	}
+}
+
+// --- other essential containers ----------------------------------------------------
+
+// withProxy adds a "proxy" container to the task definition and the task;
+// essential nil leaves the flag out, which makes it essential.
+func (f *fixture) withProxy(essential *bool, exit int32) {
+	defs := f.aws.defs[taskDef]
+	defs.ContainerDefinitions = append(defs.ContainerDefinitions, ecstypes.ContainerDefinition{Name: aws.String("proxy"), Image: aws.String("proxy:1"), Essential: essential})
+	f.aws.defs[taskDef] = defs
+	f.aws.others = []otherContainer{{name: "proxy", exit: i32(exit)}}
+}
+
+// F4: a sidecar that crashed stops the task, and the command exits 0 on the
+// SIGTERM ECS sends it. That is not a success.
+func TestRunTaskExitZeroAfterAnotherEssentialContainerFailedFailsNamingThatContainer(t *testing.T) {
+	f := newFixture(t)
+	f.withProxy(nil, 1)
+	out := f.run()
+	f.want(out, "failed")
+	if !strings.Contains(out.FailureShort, `"proxy"`) || !strings.Contains(out.FailureShort, "code 1") {
+		t.Errorf("short = %q", out.FailureShort)
+	}
+}
+
+// The chosen container was seen to exit 0 first; the other containers' codes
+// after that come from ECS stopping them.
+func TestRunTaskExitCodesOfOtherContainersStoppedAfterTheChosenOneExitedDoNotCount(t *testing.T) {
+	f := newFixture(t)
+	f.withProxy(aws.Bool(true), 137)
+	f.aws.deprovision = 1
+	f.want(f.run(), "succeeded")
+}
+
+// An earlier attempt stopped the task as done after the chosen container exited
+// 0 with every essential container still running; the sidecars' codes from that
+// stop do not count when a takeover first sees the task stopped.
+func TestRunTaskTakeoverOfATaskStoppedAsDoneIgnoresTheCodesItsStopCaused(t *testing.T) {
+	f := newFixture(t)
+	f.plan.Container = "migrator"
+	f.withProxy(aws.Bool(true), 143)
+	arn := f.stoppedByEarlierAttempt(reasonDone, i32(0), 0)
+	task := f.aws.tasks[arn]
+	task.task.Containers[0].Name = aws.String("migrator")
+	task.others = f.aws.others
+	task.task.Containers = append(task.task.Containers, ecstypes.Container{Name: aws.String("proxy")})
+	f.resumeAt(arn, t0.Add(-time.Minute))
+	f.want(f.run(), "succeeded")
+}
+
+func TestRunTaskANonEssentialContainerThatFailedDoesNotFailTheStep(t *testing.T) {
+	f := newFixture(t)
+	f.withProxy(aws.Bool(false), 1)
+	f.want(f.run(), "succeeded")
 }

@@ -16,14 +16,18 @@
 // waited for; a start that may have happened and shows no task ends the leg
 // unknown. A new task is started only when no earlier attempt ever intended to.
 //
-// The step succeeds when the named container exited with 0 and the task was
-// stopped only by its own containers or by this leg. A container that is not
+// The step succeeds when the named container exited with 0, the task was
+// stopped only by its own containers or by this leg, and no other essential
+// container exited with a non-zero code before it. A container that is not
 // essential does not stop the task: the leg judges it as soon as it has an exit
-// code, then stops the task. A task stopped by anything else fails the leg.
-// A task that stops
-// without the container ever running has no exit code and fails with the stop
-// reason. On failure the last 50 lines of the container's log are copied into
-// the leg log when it uses the awslogs driver.
+// code, then stops the task. A task stopped by anything else fails the leg. A
+// cancel or the timeout stops only a task nothing has asked to stop yet; a task
+// already stopping is waited for and its own stop code and reason decide (this
+// leg's stops are recognised by their reason, also after a takeover). The
+// timeout counts from the task's start: the run-task answer, or an adopted
+// task's createdAt. A task that stops without the container ever running has no
+// exit code and fails with the stop reason. On failure the last 50 lines of the
+// container's log are copied into the leg log when it uses the awslogs driver.
 //
 // IAM actions called: ecs:DescribeServices, ecs:DescribeTaskDefinition,
 // ecs:ListTaskDefinitions, ecs:RegisterTaskDefinition (with ecs:TagResource),
@@ -155,8 +159,9 @@ type Result struct {
 type progress struct {
 	TaskDefinition string `json:"task_definition,omitempty"`
 	TaskARN        string `json:"task_arn,omitempty"`
-	// StartedAt is when the task was first started: the timeout counts from it,
-	// also after a takeover.
+	// StartedAt is when the task was started (the run-task answer, or an adopted
+	// task's createdAt): the timeout counts from it, also after a takeover. It is
+	// only ever saved together with TaskARN.
 	StartedAt time.Time `json:"started_at,omitzero"`
 }
 
@@ -220,10 +225,14 @@ type leg struct {
 	ref     awsx.ECSServiceRef
 	cl      Clients
 	cfg     aws.Config
-	// startedAt is when the task was first started, by this attempt or an earlier one.
+	// startedAt is when the task was started, by this attempt or an earlier one;
+	// zero until a task exists (and then the wait takes the task's createdAt).
 	startedAt time.Time
-	ops       []store.Op
-	timeout   time.Duration
+	// exitedWithChosen are the other containers that already had an exit code
+	// when the chosen container's exit code was first seen; nil until then.
+	exitedWithChosen map[string]bool
+	ops              []store.Op
+	timeout          time.Duration
 
 	res Result
 }
@@ -303,7 +312,9 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 	}
 	l.cfg = cfg
 	l.cl = x.d.Clients(cfg)
-	l.startedAt = saved.StartedAt
+	if saved.TaskARN != "" {
+		l.startedAt = saved.StartedAt
+	}
 
 	l.res.TaskDefinition, l.res.TaskARN = saved.TaskDefinition, saved.TaskARN
 	if l.res.TaskDefinition == "" {
@@ -324,25 +335,10 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 	} else {
 		l.env.Log("info", "Following the task an earlier attempt started: "+taskID(l.res.TaskARN)+".")
 	}
-	l.settleStartedAt()
 	return l.wait()
 }
 
-// settleStartedAt fills in when the task was first started when no checkpoint
-// said: the time an earlier attempt recorded the start, or now.
-func (l *leg) settleStartedAt() {
-	if !l.startedAt.IsZero() {
-		return
-	}
-	if op, ok := l.opFor(opRunTask + ":" + strconv.FormatInt(l.task.Leg.ID, 10)); ok && !op.At.IsZero() {
-		l.startedAt = op.At
-		return
-	}
-	l.startedAt = l.x.d.Clock.Now()
-}
-
 func (l *leg) checkpoint() *queue.Outcome {
-	l.settleStartedAt()
 	if err := l.env.Checkpoint(l.ctx, progress{TaskDefinition: l.res.TaskDefinition, TaskARN: l.res.TaskARN, StartedAt: l.startedAt}); err != nil {
 		l.env.Log("error", "Progress could not be saved.")
 		return l.stopped("unknown", "could not save progress", resolve.ErrorDetail("saving progress", err))
