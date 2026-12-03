@@ -148,6 +148,12 @@ func (l *leg) fetchSecret(secret manifest.PlannedSecret) (string, *queue.Outcome
 		if l.ctx.Err() != nil {
 			state = "unknown"
 		}
+		if code := codeOf(err); code == "AccessDeniedException" || code == "AccessDenied" {
+			l.env.Log("error", fmt.Sprintf("The runner's AWS identity may not read the secret %q; check its IAM policy (for example a tag the policy requires on the secret).", secret.Name))
+			out := end(state, fmt.Sprintf("the runner's AWS identity may not read the secret %q to mask it in the log: %s; check its IAM policy (for example a tag the policy requires on the secret)", secret.Name, code),
+				resolve.ErrorDetail("secretsmanager:GetSecretValue", err)+"; the runner's role needs secretsmanager:GetSecretValue on it")
+			return "", &out
+		}
 		out := end(state, fmt.Sprintf("could not read the secret %q to mask it in the log: %s", secret.Name, codeOf(err)),
 			resolve.ErrorDetail("secretsmanager:GetSecretValue", err)+"; the runner's role needs secretsmanager:GetSecretValue on it")
 		return "", &out

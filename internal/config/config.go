@@ -968,15 +968,16 @@ var (
 	secretsPrefixPattern  = regexp.MustCompile(`^[A-Za-z0-9_+=.@-]+(?:/[A-Za-z0-9_+=.@-]+)*/$`)
 )
 
-// jobSecrets reads the account and the name prefix of secret references.
+// jobSecrets reads the account and the name prefix of secret references. The
+// prefix * allows any secret name in the account.
 func (l *loader) jobSecrets() (account, prefix string) {
 	account = l.getenv("YUMDRAKE_SECRETS_ACCOUNT")
 	if account != "" && !secretsAccountPattern.MatchString(account) {
 		l.fail("YUMDRAKE_SECRETS_ACCOUNT", "must be a 12 digit AWS account id")
 	}
 	prefix = l.valueOr("YUMDRAKE_SECRETS_PREFIX", "yumdrake-jobs/")
-	if !secretsPrefixPattern.MatchString(prefix) {
-		l.fail("YUMDRAKE_SECRETS_PREFIX", "must be a Secrets Manager name prefix that ends with /, such as yumdrake-jobs/")
+	if prefix != "*" && !secretsPrefixPattern.MatchString(prefix) {
+		l.fail("YUMDRAKE_SECRETS_PREFIX", "must be * (any secret name) or a Secrets Manager name prefix that ends with /, such as yumdrake-jobs/")
 	}
 	return account, prefix
 }

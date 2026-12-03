@@ -28,12 +28,16 @@ export function labelProblem(label: string): string {
   return ''
 }
 
+// ANY_SECRET_NAME as the prefix means any secret name in the account is allowed.
+const ANY_SECRET_NAME = '*'
+
 export function arnProblem(arn: string, account: string, prefix: string): string {
   const match = ARN_PATTERN.exec(arn.trim())
   if (arn.trim().length > MAX_ARN || !match) {
-    return `ARN must be a Secrets Manager ARN, like arn:aws:secretsmanager:eu-west-1:${account}:secret:${prefix}name-AbC123`
+    return `ARN must be a Secrets Manager ARN, like arn:aws:secretsmanager:eu-west-1:${account}:secret:${prefix === ANY_SECRET_NAME ? '' : prefix}name-AbC123`
   }
   if (match[1] !== account) return `ARN must be in AWS account ${account}`
+  if (prefix === ANY_SECRET_NAME) return ''
   const secretName = match[2] ?? ''
   if (!secretName.startsWith(prefix) || secretName.length === prefix.length) {
     return `The secret name in the ARN must start with ${prefix}`
@@ -184,7 +188,7 @@ export function SecretsSection() {
           <p>Secrets cannot be added yet: set YUMDRAKE_SECRETS_ACCOUNT on the orchestrator to the AWS account Yumdrake runs in.</p>
         ) : (
           <p>
-            Yumdrake stores only the reference. Put the value in AWS Secrets Manager under {prefix} in account {account}.
+            Yumdrake stores only the reference. Put the value in AWS Secrets Manager under {prefix === ANY_SECRET_NAME ? 'any secret name' : prefix} in account {account}.
           </p>
         )}
       </div>

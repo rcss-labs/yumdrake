@@ -50,6 +50,30 @@ func TestSecretLabelProblem(t *testing.T) {
 	}
 }
 
+func TestSecretARNProblemWithAnyName(t *testing.T) {
+	t.Parallel()
+	const account = "123456789012"
+	for _, tc := range []struct {
+		name, arn string
+		wantText  string // "" means the ARN is accepted
+	}{
+		{"a name outside the default prefix", "arn:aws:secretsmanager:eu-west-1:123456789012:secret:prod/db-AbC123", ""},
+		{"a plain name", "arn:aws:secretsmanager:us-east-1:123456789012:secret:db_password-AbC123", ""},
+		{"another account", "arn:aws:secretsmanager:eu-west-1:999999999999:secret:prod/db-AbC123", "account 123456789012"},
+		{"not an arn", "my-secret", "Secrets Manager"},
+		{"not secrets manager", "arn:aws:ssm:eu-west-1:123456789012:parameter/x", "Secrets Manager"},
+		{"other partition", "arn:aws-cn:secretsmanager:cn-north-1:123456789012:secret:x-AbC123", "Secrets Manager"},
+	} {
+		got := SecretARNProblem(tc.arn, account, "*")
+		switch {
+		case tc.wantText == "" && got != "":
+			t.Errorf("%s: refused: %s", tc.name, got)
+		case tc.wantText != "" && !strings.Contains(got, tc.wantText):
+			t.Errorf("%s: problem %q, want it to mention %q", tc.name, got, tc.wantText)
+		}
+	}
+}
+
 func TestSecretARNProblem(t *testing.T) {
 	t.Parallel()
 	const account, prefix = "123456789012", "yumdrake-jobs/"

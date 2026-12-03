@@ -20,6 +20,16 @@ func TestRunnerJobSecretsSettings(t *testing.T) {
 	if err != nil || cfg.JobSecretsAccount != "123456789012" || cfg.JobSecretsPrefix != "team-jobs/" {
 		t.Errorf("set: account %q, prefix %q, err %v", cfg.JobSecretsAccount, cfg.JobSecretsPrefix, err)
 	}
+	env["YUMDRAKE_SECRETS_PREFIX"] = "*"
+	cfg, err = LoadRunner(runnerEnvFrom(env))
+	if err != nil || cfg.JobSecretsPrefix != "*" {
+		t.Errorf("any name: prefix %q, err %v", cfg.JobSecretsPrefix, err)
+	}
+	env["YUMDRAKE_SECRETS_PREFIX"] = "team-*/"
+	if _, err := LoadRunner(runnerEnvFrom(env)); err == nil || !strings.Contains(err.Error(), "YUMDRAKE_SECRETS_PREFIX") {
+		t.Errorf("garbage prefix err = %v", err)
+	}
+	env["YUMDRAKE_SECRETS_PREFIX"] = "team-jobs/"
 	env["YUMDRAKE_SECRETS_ACCOUNT"] = "12"
 	if _, err := LoadRunner(runnerEnvFrom(env)); err == nil || !strings.Contains(err.Error(), "YUMDRAKE_SECRETS_ACCOUNT") {
 		t.Errorf("bad account err = %v", err)

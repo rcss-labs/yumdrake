@@ -29,7 +29,22 @@ func TestJobSecretsSettings(t *testing.T) {
 		}
 	})
 
+	t.Run("a * prefix means any secret name and is carried over", func(t *testing.T) {
+		env := requiredEnv()
+		env["YUMDRAKE_SECRETS_ACCOUNT"] = "123456789012"
+		env["YUMDRAKE_SECRETS_PREFIX"] = "*"
+		cfg, err := LoadOrchestrator(envFrom(env))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.JobSecretsPrefix != "*" {
+			t.Errorf("prefix %q, want *", cfg.JobSecretsPrefix)
+		}
+	})
+
 	for name, tc := range map[string]struct{ variable, value string }{
+		"a prefix that only contains a *": {"YUMDRAKE_SECRETS_PREFIX", "team-*/"},
+		"two stars":                       {"YUMDRAKE_SECRETS_PREFIX", "**"},
 		"an account that is not 12 digits": {"YUMDRAKE_SECRETS_ACCOUNT", "1234"},
 		"an account with letters":          {"YUMDRAKE_SECRETS_ACCOUNT", "12345678901a"},
 		"a prefix without a trailing /":    {"YUMDRAKE_SECRETS_PREFIX", "yumdrake-jobs"},

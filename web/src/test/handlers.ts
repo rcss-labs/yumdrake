@@ -175,7 +175,7 @@ function secretArnProblem(arn: string): string {
   if (match[1] !== account) {
     return `arn must be in AWS account ${account}, the account Yumdrake runs in`
   }
-  if (!secretName.startsWith(prefix) || secretName.length === prefix.length) {
+  if (prefix !== '*' && (!secretName.startsWith(prefix) || secretName.length === prefix.length)) {
     return `the secret's name must start with ${prefix}`
   }
   return ''

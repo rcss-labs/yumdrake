@@ -97,6 +97,21 @@ func TestCreateSecretAndList(t *testing.T) {
 	}
 }
 
+func TestAnyNamePrefixAcceptsAnySecretNameInTheAccount(t *testing.T) {
+	h := newHarness(t)
+	h.rebuild(func(d *Deps) { d.SecretsAccount, d.SecretsPrefix = secretsAccount, "*" })
+	h.createSecret("db_password", "Database", "arn:aws:secretsmanager:eu-west-1:123456789012:secret:prod/db-AbC123")
+	list := h.mustDo("GET", "/api/v1/admin/secrets", nil, http.StatusOK)
+	if list["prefix"] != "*" {
+		t.Errorf("prefix = %v, want *", list["prefix"])
+	}
+	code, got := h.do("POST", "/api/v1/admin/secrets", map[string]any{"name": "other", "label": "L",
+		"arn": "arn:aws:secretsmanager:eu-west-1:999999999999:secret:prod/db-AbC123"})
+	if code != http.StatusBadRequest || errorCode(t, got) != "invalid" {
+		t.Errorf("another account: %d %v, want 400 invalid", code, got)
+	}
+}
+
 func TestEmptySecretsListIsAnArray(t *testing.T) {
 	h := secretsHarness(t)
 	list := h.mustDo("GET", "/api/v1/admin/secrets", nil, http.StatusOK)
