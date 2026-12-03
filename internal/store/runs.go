@@ -35,10 +35,13 @@ type Run struct {
 	AutoStart         bool
 	State, WaitReason string
 	// EndReason says in plain words why the run ended; empty until it is final.
-	EndReason         string
-	RequestedBy       int64
-	Via               string // "web" | "cli"
-	ParentRunID       *int64
+	EndReason   string
+	RequestedBy int64
+	Via         string // "web" | "cli" | "schedule"
+	ParentRunID *int64
+	// ScheduleID is the schedule that started the run (via "schedule"); nil when
+	// there is none or the schedule was deleted.
+	ScheduleID        *int64
 	CancelRequestedBy *int64
 	CreatedAt         time.Time
 	// StateChangedAt is when the run last went through UpdateRunState (or was
@@ -81,14 +84,14 @@ const finalRunStatesSQL = `('succeeded', 'partially_succeeded', 'failed', 'cance
 
 const runColumns = `id, kind, job_source_id, job_id, job_snapshot, inventory_commit, job_commit,
 	inventory_snapshot_id, environment, label, aws_account, folder_id, selection, lock_resources, manifest, manifest_id,
-	approval_required, auto_start, state, wait_reason, end_reason, requested_by, via, parent_run_id,
+	approval_required, auto_start, state, wait_reason, end_reason, requested_by, via, parent_run_id, schedule_id,
 	cancel_requested_by, cancel_requested_at, created_at, state_changed_at, started_at, finished_at`
 
 func scanRun(r rowScanner) (Run, error) {
 	var x Run
 	err := r.Scan(&x.ID, &x.Kind, &x.JobSourceID, &x.JobID, &x.JobSnapshot, &x.InventoryCommit, &x.JobCommit,
 		&x.InventorySnapshotID, &x.Environment, &x.Label, &x.AWSAccount, &x.FolderID, &x.Selection, &x.LockResources, &x.Manifest, &x.ManifestID,
-		&x.ApprovalRequired, &x.AutoStart, &x.State, &x.WaitReason, &x.EndReason, &x.RequestedBy, &x.Via, &x.ParentRunID,
+		&x.ApprovalRequired, &x.AutoStart, &x.State, &x.WaitReason, &x.EndReason, &x.RequestedBy, &x.Via, &x.ParentRunID, &x.ScheduleID,
 		&x.CancelRequestedBy, &x.CancelRequestedAt, &x.CreatedAt, &x.StateChangedAt, &x.StartedAt, &x.FinishedAt)
 	return x, err
 }
@@ -120,14 +123,14 @@ func InsertRun(ctx context.Context, db DBTX, r Run, steps []RunStep, legs []Leg)
 		`INSERT INTO runs (kind, job_source_id, job_id, job_snapshot, inventory_commit, job_commit,
 			inventory_snapshot_id, environment, label, aws_account, folder_id, selection, lock_resources,
 			manifest, manifest_id, approval_required, auto_start, state, wait_reason, requested_by, via,
-			parent_run_id, created_at, state_changed_at)
+			parent_run_id, schedule_id, created_at, state_changed_at)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20,
-			$21, $22, coalesce($23::timestamptz, now()), coalesce($23::timestamptz, now()))
+			$21, $22, $23, coalesce($24::timestamptz, now()), coalesce($24::timestamptz, now()))
 		 RETURNING `+runColumns,
 		r.Kind, r.JobSourceID, r.JobID, r.JobSnapshot, r.InventoryCommit, r.JobCommit,
 		r.InventorySnapshotID, r.Environment, r.Label, r.AWSAccount, r.FolderID, r.Selection, lockResources,
 		r.Manifest, r.ManifestID, r.ApprovalRequired, r.AutoStart, r.State, r.WaitReason, r.RequestedBy, r.Via,
-		r.ParentRunID, created)
+		r.ParentRunID, r.ScheduleID, created)
 	run, err := scanRun(row)
 	if err != nil {
 		return Run{}, fmt.Errorf("insert run: %w", mapError(err))

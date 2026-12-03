@@ -141,8 +141,8 @@ func SetDisabled(ctx context.Context, db DBTX, userID int64, disabled bool) erro
 
 // DeleteUser removes a user together with the rows that are only that user's
 // own state (group memberships, API and CLI tokens, a password reset). It
-// returns ErrUserHasHistory, changing nothing, when any run, approval, freeze or
-// audit entry names the user, and ErrNotFound for an unknown id. Call it in a
+// returns ErrUserHasHistory, changing nothing, when any run, approval, freeze,
+// schedule or audit entry names the user, and ErrNotFound for an unknown id. Call it in a
 // transaction: the history check and the delete must see the same rows.
 func DeleteUser(ctx context.Context, db DBTX, userID int64) error {
 	var hasHistory bool
@@ -150,6 +150,7 @@ func DeleteUser(ctx context.Context, db DBTX, userID int64) error {
 		EXISTS (SELECT 1 FROM runs WHERE requested_by = $1 OR cancel_requested_by = $1)
 		OR EXISTS (SELECT 1 FROM approvals WHERE requested_by = $1 OR decided_by = $1)
 		OR EXISTS (SELECT 1 FROM freezes WHERE created_by = $1 OR lifted_by = $1)
+		OR EXISTS (SELECT 1 FROM schedules WHERE owner_id = $1)
 		OR EXISTS (SELECT 1 FROM audit_log WHERE actor_id = $1)`, userID).Scan(&hasHistory)
 	if err != nil {
 		return fmt.Errorf("check user history: %w", mapError(err))
