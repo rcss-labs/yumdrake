@@ -339,6 +339,17 @@ func describeStep(step stepmf.StepPlan) string {
 			}
 			return fmt.Sprintf("delete %s with account %s: %s", step.Target, orDash(step.Account), count)
 		}
+	case "ecr-promote":
+		digest := strings.TrimPrefix(step.Digest, "sha256:")
+		digest = "sha256:" + digest[:min(len(digest), 12)]
+		text := fmt.Sprintf("copy %s (read with account %s, region %s) into %s: image %s, %s", step.From, orDash(step.FromAccount), orDash(step.FromRegion), step.To, digest, humanBytes(step.Bytes))
+		if step.Outcome == "already there" {
+			text += "; already there"
+		}
+		if step.Tag != "" {
+			text += "; then tag " + step.Tag
+		}
+		return text
 	case "git-checkout":
 		commit := step.Commit
 		if len(commit) > 12 {

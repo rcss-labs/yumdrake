@@ -93,7 +93,6 @@ type storedImage struct {
 
 type upload struct {
 	data []byte
-	size int64
 }
 
 // NewWorld returns an empty world.

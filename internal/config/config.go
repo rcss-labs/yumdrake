@@ -186,6 +186,9 @@ type Runner struct {
 	// checks a service's rollout. RolloutTimeout (YUMDRAKE_ROLLOUT_TIMEOUT,
 	// default 15m) is how long it waits before it reports the rollout unconfirmed.
 	RolloutPoll, RolloutTimeout time.Duration
+	// PromoteMaxBytes (YUMDRAKE_PROMOTE_MAX_BYTES, default 10 GiB) is the largest
+	// image an ecr-promote step plans to copy.
+	PromoteMaxBytes int64
 
 	// RunCode is where run-code steps start their one-off tasks
 	// (YUMDRAKE_RUN_CODE_*), with the runner's own identity.
@@ -527,6 +530,7 @@ func LoadRunner(getenv func(string) string) (Runner, error) {
 	cfg.Poll = l.duration("YUMDRAKE_RUNNER_POLL", "2s")
 	cfg.RolloutPoll = l.duration("YUMDRAKE_ROLLOUT_POLL", "5s")
 	cfg.RolloutTimeout = l.duration("YUMDRAKE_ROLLOUT_TIMEOUT", "15m")
+	cfg.PromoteMaxBytes = l.positiveInt64("YUMDRAKE_PROMOTE_MAX_BYTES", "10737418240")
 	cfg.RunCode = l.runCode()
 	cfg.JobSecretsAccount, cfg.JobSecretsPrefix = l.jobSecrets()
 	cfg.VerifyURLDeny = l.hostRules("YUMDRAKE_VERIFY_URL_DENY")

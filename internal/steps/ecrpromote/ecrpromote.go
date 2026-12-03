@@ -1,0 +1,685 @@
+// Package ecrpromote is the "ecr-promote" step: it copies the version's image,
+// by digest, from a source ECR repository (possibly in another account) into
+// the service's repository in the run's environment, so that an ecs-deploy
+// later in the run deploys exactly that image.
+//
+// The copy uses the ECR API only. For every layer the destination lacks, the
+// layer is read from the source in ranges through its download link and sent
+// to the destination in parts; the bytes are hashed on the way and the upload
+// is completed only when the hash is the layer's digest. Nothing larger than
+// one part is held in memory and nothing is written to disk. Images of a
+// multi-architecture list are put first, then the list, then the version tag.
+//
+// Doing it again is harmless: layers the destination holds are skipped, an
+// image already there is accepted, and an unanswered PutImage is settled by
+// reading the destination before anything is put again. The version tag is
+// read right before it is put, and never moved.
+//
+// IAM actions: ecr:BatchGetImage, ecr:GetDownloadUrlForLayer and
+// ecr:DescribeImages on the source; ecr:BatchCheckLayerAvailability,
+// ecr:InitiateLayerUpload, ecr:UploadLayerPart, ecr:CompleteLayerUpload,
+// ecr:PutImage, ecr:BatchGetImage and ecr:DescribeImages on the destination.
+// Failure text carries the AWS error code and request id only.
+package ecrpromote
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/ecr"
+	ecrtypes "github.com/aws/aws-sdk-go-v2/service/ecr/types"
+	"github.com/aws/smithy-go"
+
+	"github.com/rcss-labs/yumdrake/internal/awsx"
+	"github.com/rcss-labs/yumdrake/internal/ecrimage"
+	"github.com/rcss-labs/yumdrake/internal/manifest"
+	"github.com/rcss-labs/yumdrake/internal/queue"
+	"github.com/rcss-labs/yumdrake/internal/runner"
+	"github.com/rcss-labs/yumdrake/internal/spec"
+	"github.com/rcss-labs/yumdrake/internal/steps/resolve"
+)
+
+const (
+	sessionPrefix = "yumdrake-runner-run-"
+	opPutImage    = "put-image"
+	opPutTag      = "put-tag"
+
+	defaultPartSize = 10 << 20
+	maxPartSize     = 32 << 20
+	partTries       = 5
+	layerTries      = 3
+)
+
+// Deps are what the executor needs from the outside.
+type Deps struct {
+	// AWS returns an SDK configuration with the deployment credentials of an account.
+	AWS func(ctx context.Context, accountID, region, session string) (aws.Config, error)
+	// ECR builds the ECR client; nil means the SDK client, pointed at Options'
+	// endpoint when it names one.
+	ECR     func(cfg aws.Config) ecrimage.API
+	Options awsx.Options
+	// HTTP reads layer download links; nil means a client with a request timeout.
+	HTTP *http.Client
+	// RetryBase is the first wait between tries of a part; default 1s.
+	RetryBase time.Duration
+	// MaxBytes (YUMDRAKE_PROMOTE_MAX_BYTES) is the largest image the leg copies; 0 means no limit.
+	MaxBytes int64
+	// DefaultTimeout bounds a leg whose step has no timeout; default 15m.
+	DefaultTimeout time.Duration
+}
+
+// Result is the leg's result.
+type Result struct {
+	Digest        string `json:"digest"`
+	Layers        int    `json:"layers"`
+	SkippedLayers int    `json:"skipped_layers"`
+	Copied        bool   `json:"copied"`
+}
+
+type executor struct{ d Deps }
+
+// New returns the "ecr-promote" executor.
+func New(d Deps) runner.Executor {
+	if d.ECR == nil {
+		options := d.Options
+		d.ECR = func(cfg aws.Config) ecrimage.API {
+			return ecr.NewFromConfig(cfg, func(o *ecr.Options) {
+				if options.EndpointURL != "" {
+					o.BaseEndpoint = aws.String(options.EndpointURL)
+				}
+			})
+		}
+	}
+	if d.HTTP == nil {
+		d.HTTP = &http.Client{Timeout: 5 * time.Minute}
+	}
+	if d.RetryBase <= 0 {
+		d.RetryBase = time.Second
+	}
+	if d.DefaultTimeout <= 0 {
+		d.DefaultTimeout = 15 * time.Minute
+	}
+	return &executor{d: d}
+}
+
+func end(state, short, detail string) queue.Outcome {
+	return queue.Outcome{State: state, FailureShort: short, FailureDetail: detail}
+}
+
+// Execute runs the step for one service.
+func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claimed) queue.Outcome {
+	plan, out := planOf(env, task)
+	if out != nil {
+		return *out
+	}
+	destination, ok := spec.ParseRepositoryURI(plan.To)
+	if !ok || plan.Digest == "" {
+		env.Log("error", "The plan's destination or image is not usable.")
+		return end("failed", "the plan's destination or image is not usable", plan.To)
+	}
+	session := sessionPrefix + strconv.FormatInt(task.Run.ID, 10)
+	source := spec.RepositoryRef{Account: plan.FromAccount, Region: plan.FromRegion, Name: plan.From}
+	if source.Account == "" {
+		source.Account = task.Run.AWSAccount
+	}
+	if source.Region == "" {
+		source.Region = destination.Region
+	}
+	sourceConfig, err := x.d.AWS(ctx, source.Account, source.Region, session)
+	if err != nil {
+		env.Log("error", "Could not get credentials for account "+source.Account+".")
+		return end("failed", "could not get credentials for account "+source.Account, resolve.ErrorDetail("sign-in", err))
+	}
+	destinationConfig, err := x.d.AWS(ctx, task.Run.AWSAccount, destination.Region, session)
+	if err != nil {
+		env.Log("error", "Could not get credentials for account "+task.Run.AWSAccount+".")
+		return end("failed", "could not get credentials for account "+task.Run.AWSAccount, resolve.ErrorDetail("sign-in", err))
+	}
+	l := &leg{
+		x: x, env: env, task: task, plan: plan, version: task.Leg.Version,
+		from: x.d.ECR(sourceConfig), to: x.d.ECR(destinationConfig),
+		source:      ecrimage.Repository{Account: source.Account, Name: source.Name},
+		destination: ecrimage.Repository{Account: destination.Account, Name: destination.Name},
+	}
+	return l.run(ctx)
+}
+
+// planOf finds this leg's step plan in the run's manifest.
+func planOf(env runner.Env, task queue.Claimed) (manifest.StepPlan, *queue.Outcome) {
+	fail := func(short, detail string) (manifest.StepPlan, *queue.Outcome) {
+		out := end("failed", short, detail)
+		return manifest.StepPlan{}, &out
+	}
+	var m manifest.Manifest
+	if json.Unmarshal(task.Run.Manifest, &m) != nil {
+		env.Log("error", "The run's manifest could not be read.")
+		return fail("the run's manifest could not be read", "")
+	}
+	for _, service := range m.Services {
+		if service.Name != task.Leg.Service {
+			continue
+		}
+		for _, plan := range service.Steps {
+			if task.Step == nil || plan.Name != task.Step.Name {
+				continue
+			}
+			if plan.Unreadable {
+				env.Log("error", "The plan could not read what this step works on.")
+				return fail("the plan could not read what this step works on", "see the plan's failed checks")
+			}
+			return plan, nil
+		}
+	}
+	env.Log("error", "The run's plan has nothing for this step and service.")
+	return fail("the run's plan has no plan for this step and service", "")
+}
+
+type leg struct {
+	x           *executor
+	env         runner.Env
+	task        queue.Claimed
+	plan        manifest.StepPlan
+	version     string
+	from, to    ecrimage.API
+	source      ecrimage.Repository
+	destination ecrimage.Repository
+	ctx         context.Context
+}
+
+func (l *leg) where() string {
+	return fmt.Sprintf("%s in account %s", l.destination.Name, l.destination.Account)
+}
+
+func (l *leg) run(ctx context.Context) queue.Outcome {
+	l.ctx = ctx
+	digest := l.plan.Digest
+
+	// What the destination holds comes first: an image that is already there
+	// (copied by an earlier attempt, or by another run) needs no time and no
+	// source, and a version tag on another image must stop everything.
+	tagged, err := ecrimage.TagDigest(ctx, l.to, l.destination, l.version)
+	if err != nil {
+		return l.awsFailure("ecr:DescribeImages", "could not read tag "+l.version+" in "+l.where(), err)
+	}
+	if tagged != "" && tagged != digest {
+		return l.refuseOverwrite()
+	}
+	if tagged == digest {
+		present, err := ecrimage.HasImage(ctx, l.to, l.destination, digest)
+		if err != nil {
+			return l.awsFailure("ecr:DescribeImages", "could not read image in "+l.where(), err)
+		}
+		if present {
+			return l.alreadyThere(ctx)
+		}
+	}
+
+	if l.env.CancelRequested(ctx) {
+		l.env.Log("warn", "Cancelled before anything was changed.")
+		return end("cancelled", "cancelled before anything was changed", "")
+	}
+	timeout := l.x.d.DefaultTimeout
+	if l.task.Step != nil && l.task.Step.Timeout > 0 {
+		timeout = l.task.Step.Timeout
+	}
+	// The limit counts from the leg's first start, which a takeover keeps.
+	started := time.Now()
+	if l.task.Leg.StartedAt != nil && !l.task.Leg.StartedAt.IsZero() {
+		started = *l.task.Leg.StartedAt
+	}
+	deadline := started.Add(timeout)
+	if !time.Now().Before(deadline) {
+		l.env.Log("error", fmt.Sprintf("The step's time limit (%s) ran out before the image was copied.", timeout))
+		return end("failed", fmt.Sprintf("the step's time limit (%s) ran out before the image was copied", timeout), "")
+	}
+	ctx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	l.ctx = ctx
+
+	image, err := ecrimage.Load(ctx, l.from, l.source, digest)
+	if err != nil {
+		if errors.Is(err, ecrimage.ErrImageNotFound) {
+			l.env.Log("error", "The image is no longer in the source repository.")
+			return end("failed", "image "+shortDigest(digest)+" changed since planning: it is no longer in repository "+l.source.Name, "")
+		}
+		return l.awsFailure("ecr:BatchGetImage", "could not read the image from "+l.source.Name, err)
+	}
+	if size := image.Size(); l.plan.Bytes > 0 && size != l.plan.Bytes {
+		l.env.Log("error", "The image is not the size the plan saw.")
+		return end("failed", fmt.Sprintf("the image changed since planning: it is %d bytes, the plan saw %d", size, l.plan.Bytes), "")
+	}
+	if limit := l.x.d.MaxBytes; limit > 0 && image.Size() > limit {
+		return end("failed", fmt.Sprintf("the image is %d bytes, more than the %d bytes YUMDRAKE_PROMOTE_MAX_BYTES allows", image.Size(), limit), "")
+	}
+
+	result := Result{Digest: digest}
+	if out := l.copyBlobs(image, &result); out != nil {
+		return *out
+	}
+	if out := l.putImages(image); out != nil {
+		return *out
+	}
+	result.Copied = true
+	if out := l.putExtraTag(); out != nil {
+		return *out
+	}
+	l.env.Log("ok", fmt.Sprintf("Image %s is in %s as %s.", shortDigest(digest), l.where(), l.version))
+	return succeeded(result)
+}
+
+func succeeded(result Result) queue.Outcome {
+	raw, _ := json.Marshal(result) // plain fields cannot fail to encode
+	return queue.Outcome{State: "succeeded", Result: raw}
+}
+
+func shortDigest(digest string) string {
+	if len(digest) > 19 {
+		return digest[:19]
+	}
+	return digest
+}
+
+func (l *leg) refuseOverwrite() queue.Outcome {
+	l.env.Log("error", "Tag "+l.version+" in "+l.where()+" points at a different image; a version is never overwritten.")
+	return end("failed", "tag "+l.version+" in "+l.destination.Name+" already points at a different image; a version is never overwritten", "")
+}
+
+// alreadyThere finishes a leg whose image is in the destination under the
+// version tag, and only the extra tag may still be missing.
+func (l *leg) alreadyThere(ctx context.Context) queue.Outcome {
+	if ops, err := l.env.Ops(ctx); err == nil {
+		for _, op := range ops {
+			if op.Name == opPutImage {
+				l.env.Log("info", "An earlier attempt put the image; it is there, so nothing is put again.")
+				break
+			}
+		}
+	}
+	l.env.Log("info", "Image "+shortDigest(l.plan.Digest)+" is already in "+l.where()+" as "+l.version+".")
+	if out := l.putExtraTag(); out != nil {
+		return *out
+	}
+	return succeeded(Result{Digest: l.plan.Digest})
+}
+
+// awsFailure is a failed call whose reason is the AWS error code.
+func (l *leg) awsFailure(operation, short string, err error) queue.Outcome {
+	l.env.Log("error", short+" ("+resolve.ErrorCode(err)+").")
+	state := "failed"
+	if l.ctx.Err() != nil {
+		state = "unknown"
+	}
+	return end(state, short, resolve.ErrorDetail(operation, err))
+}
+
+// copyBlobs copies every blob of the image that the destination lacks.
+func (l *leg) copyBlobs(image ecrimage.Image, result *Result) *queue.Outcome {
+	blobs := image.Blobs()
+	have := map[string]bool{}
+	for start := 0; start < len(blobs); start += 100 {
+		batch := blobs[start:min(start+100, len(blobs))]
+		digests := make([]string, 0, len(batch))
+		for _, blob := range batch {
+			digests = append(digests, blob.Digest)
+		}
+		var out *ecr.BatchCheckLayerAvailabilityOutput
+		err := resolve.Retry(l.ctx, 3, l.x.d.RetryBase, func(ctx context.Context) (callErr error) {
+			out, callErr = l.to.BatchCheckLayerAvailability(ctx, &ecr.BatchCheckLayerAvailabilityInput{
+				RegistryId: aws.String(l.destination.Account), RepositoryName: aws.String(l.destination.Name), LayerDigests: digests,
+			})
+			return callErr
+		})
+		if err != nil {
+			o := l.awsFailure("ecr:BatchCheckLayerAvailability", "could not check which layers "+l.destination.Name+" holds", err)
+			return &o
+		}
+		for _, layer := range out.Layers {
+			if layer.LayerAvailability == ecrtypes.LayerAvailabilityAvailable {
+				have[aws.ToString(layer.LayerDigest)] = true
+			}
+		}
+	}
+	for _, blob := range blobs {
+		if have[blob.Digest] {
+			result.SkippedLayers++
+			continue
+		}
+		if l.env.CancelRequested(l.ctx) {
+			l.env.Log("warn", "Cancelled between layers; the image is not put.")
+			o := end("cancelled", "cancelled while copying layers", "the layers copied so far stay in the repository; the image was not put")
+			return &o
+		}
+		if err := l.copyLayer(blob); err != nil {
+			o := l.layerFailure(blob, err)
+			return &o
+		}
+		result.Layers++
+		l.env.Log("info", fmt.Sprintf("Copied layer %s (%d bytes).", shortDigest(blob.Digest), blob.Size))
+	}
+	return nil
+}
+
+// errDigest means the bytes read from the source are not the layer.
+var errDigest = errors.New("the bytes read do not have the layer's digest")
+
+func (l *leg) layerFailure(blob ecrimage.Descriptor, err error) queue.Outcome {
+	name := shortDigest(blob.Digest)
+	switch {
+	case l.ctx.Err() != nil:
+		l.env.Log("error", "Layer "+name+" was not finished in time.")
+		return end("failed", "the step's time limit ran out while copying layer "+name, "")
+	case errors.Is(err, errDigest):
+		l.env.Log("error", "Layer "+name+" came from the source with the wrong digest; it was not completed.")
+		return end("failed", "layer "+name+" read from the source does not have its digest; the upload was abandoned", "")
+	case resolve.ErrorCode(err) != "":
+		return l.awsFailure("ecr layer upload", "could not copy layer "+name, err)
+	}
+	l.env.Log("error", "Layer "+name+" could not be read from the source: "+err.Error())
+	return end("failed", "could not read layer "+name+" from the source", err.Error())
+}
+
+// copyLayer streams one layer from the source to the destination. A layer that
+// comes back with the wrong digest, or whose upload breaks, is started again
+// from its first byte; the upload is completed only for the right digest.
+func (l *leg) copyLayer(blob ecrimage.Descriptor) error {
+	var err error
+	for attempt := 0; attempt < layerTries; attempt++ {
+		if l.ctx.Err() != nil {
+			return l.ctx.Err()
+		}
+		err = l.uploadLayer(blob)
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, errDigest) && !errors.Is(err, errUpload) {
+			return err
+		}
+		l.env.Log("warn", fmt.Sprintf("Layer %s will be copied again from its start.", shortDigest(blob.Digest)))
+	}
+	return err
+}
+
+// errUpload marks a failure of the upload itself, which a fresh upload may cure.
+var errUpload = errors.New("the upload failed")
+
+func (l *leg) uploadLayer(blob ecrimage.Descriptor) error {
+	link, err := l.downloadURL(blob.Digest)
+	if err != nil {
+		return err
+	}
+	hash := sha256.New()
+	var uploadID string
+	partSize := int64(defaultPartSize)
+	for offset := int64(0); offset < blob.Size; {
+		n := min(partSize, blob.Size-offset)
+		data, err := l.fetchPart(link, offset, n)
+		if err != nil {
+			return err
+		}
+		if uploadID == "" {
+			var out *ecr.InitiateLayerUploadOutput
+			err := resolve.Retry(l.ctx, 3, l.x.d.RetryBase, func(ctx context.Context) (callErr error) {
+				out, callErr = l.to.InitiateLayerUpload(ctx, &ecr.InitiateLayerUploadInput{
+					RegistryId: aws.String(l.destination.Account), RepositoryName: aws.String(l.destination.Name),
+				})
+				return callErr
+			})
+			if err != nil {
+				return err
+			}
+			uploadID = aws.ToString(out.UploadId)
+			if size := aws.ToInt64(out.PartSize); size > 0 {
+				partSize = min(size, maxPartSize)
+			}
+			if int64(len(data)) > partSize {
+				// The server's parts are smaller than the first range asked for.
+				data = data[:partSize]
+				n = partSize
+			}
+		}
+		hash.Write(data)
+		err = resolve.Retry(l.ctx, 3, l.x.d.RetryBase, func(ctx context.Context) error {
+			_, callErr := l.to.UploadLayerPart(ctx, &ecr.UploadLayerPartInput{
+				RegistryId: aws.String(l.destination.Account), RepositoryName: aws.String(l.destination.Name), UploadId: aws.String(uploadID),
+				PartFirstByte: aws.Int64(offset), PartLastByte: aws.Int64(offset + n - 1), LayerPartBlob: data,
+			})
+			return callErr
+		})
+		if err != nil {
+			return fmt.Errorf("%w: %w", errUpload, err)
+		}
+		offset += n
+	}
+	if got := "sha256:" + hex.EncodeToString(hash.Sum(nil)); got != blob.Digest || uploadID == "" {
+		return errDigest
+	}
+	err = resolve.Retry(l.ctx, 3, l.x.d.RetryBase, func(ctx context.Context) error {
+		_, callErr := l.to.CompleteLayerUpload(ctx, &ecr.CompleteLayerUploadInput{
+			RegistryId: aws.String(l.destination.Account), RepositoryName: aws.String(l.destination.Name),
+			UploadId: aws.String(uploadID), LayerDigests: []string{blob.Digest},
+		})
+		return callErr
+	})
+	var exists *ecrtypes.LayerAlreadyExistsException
+	if errors.As(err, &exists) {
+		return nil // another run finished the same layer first
+	}
+	if err != nil {
+		return fmt.Errorf("%w: %w", errUpload, err)
+	}
+	return nil
+}
+
+func (l *leg) downloadURL(digest string) (string, error) {
+	var out *ecr.GetDownloadUrlForLayerOutput
+	err := resolve.Retry(l.ctx, 3, l.x.d.RetryBase, func(ctx context.Context) (callErr error) {
+		out, callErr = l.from.GetDownloadUrlForLayer(ctx, &ecr.GetDownloadUrlForLayerInput{
+			RegistryId: aws.String(l.source.Account), RepositoryName: aws.String(l.source.Name), LayerDigest: aws.String(digest),
+		})
+		return callErr
+	})
+	if err != nil {
+		return "", err
+	}
+	return aws.ToString(out.DownloadUrl), nil
+}
+
+// fetchPart reads exactly n bytes at offset from a layer's download link,
+// trying again after a short answer, a dropped connection or a busy server.
+// The link is never put in a log or an error.
+func (l *leg) fetchPart(link string, offset, n int64) ([]byte, error) {
+	var last error
+	for try := 0; try < partTries; try++ {
+		if try > 0 {
+			select {
+			case <-l.ctx.Done():
+				return nil, l.ctx.Err()
+			case <-time.After(l.x.d.RetryBase << (try - 1)):
+			}
+		}
+		data, err := l.getRange(link, offset, n)
+		if err == nil {
+			return data, nil
+		}
+		last = err
+		if l.ctx.Err() != nil {
+			return nil, l.ctx.Err()
+		}
+	}
+	return nil, last
+}
+
+func (l *leg) getRange(link string, offset, n int64) ([]byte, error) {
+	request, err := http.NewRequestWithContext(l.ctx, http.MethodGet, link, nil)
+	if err != nil {
+		return nil, errors.New("the download link is not usable")
+	}
+	request.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", offset, offset+n-1))
+	response, err := l.x.d.HTTP.Do(request)
+	if err != nil {
+		return nil, errors.New("the download did not complete")
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode != http.StatusPartialContent {
+		return nil, fmt.Errorf("the download answered status %d", response.StatusCode)
+	}
+	data := make([]byte, n)
+	if _, err := io.ReadFull(response.Body, data); err != nil {
+		return nil, errors.New("the download came back short")
+	}
+	return data, nil
+}
+
+// putImages puts the images of a list, then the image or list under the
+// version tag. The tag is read once more just before it is put.
+func (l *leg) putImages(image ecrimage.Image) *queue.Outcome {
+	for _, child := range image.Children {
+		present, err := ecrimage.HasImage(l.ctx, l.to, l.destination, child.Digest)
+		if err != nil {
+			o := l.awsFailure("ecr:DescribeImages", "could not read image in "+l.where(), err)
+			return &o
+		}
+		if present {
+			continue
+		}
+		if err := l.put(child, ""); err != nil && !isCode(err, "ImageAlreadyExistsException") {
+			o := l.awsFailure("ecr:PutImage", "could not put image "+shortDigest(child.Digest)+" in "+l.destination.Name, err)
+			return &o
+		}
+	}
+	tagged, err := ecrimage.TagDigest(l.ctx, l.to, l.destination, l.version)
+	if err != nil {
+		o := l.awsFailure("ecr:DescribeImages", "could not read tag "+l.version+" in "+l.where(), err)
+		return &o
+	}
+	if tagged != "" && tagged != image.Digest {
+		o := l.refuseOverwrite()
+		return &o
+	}
+	if out := l.putTagged(image, l.version, opPutImage); out != nil {
+		return out
+	}
+	// The destination must now hold what was pinned.
+	if got, err := ecrimage.TagDigest(l.ctx, l.to, l.destination, l.version); err != nil {
+		o := l.awsFailure("ecr:DescribeImages", "could not read back tag "+l.version+" in "+l.where(), err)
+		return &o
+	} else if got != image.Digest {
+		l.env.Log("error", "The destination's tag does not name the pinned image after the put.")
+		o := end("failed", "tag "+l.version+" in "+l.destination.Name+" does not name the pinned image after the put", "")
+		return &o
+	}
+	return nil
+}
+
+// putExtraTag puts the plan's extra tag on the image, saying where it moved from.
+func (l *leg) putExtraTag() *queue.Outcome {
+	tag := l.plan.Tag
+	if tag == "" {
+		return nil
+	}
+	current, err := ecrimage.TagDigest(l.ctx, l.to, l.destination, tag)
+	if err != nil {
+		o := l.awsFailure("ecr:DescribeImages", "could not read tag "+tag+" in "+l.where(), err)
+		return &o
+	}
+	if current == l.plan.Digest {
+		l.env.Log("info", "Tag "+tag+" already names the image.")
+		return nil
+	}
+	loaded, err := ecrimage.Load(l.ctx, l.to, l.destination, l.plan.Digest)
+	if err != nil {
+		o := l.awsFailure("ecr:BatchGetImage", "could not read the image back from "+l.where(), err)
+		return &o
+	}
+	if out := l.putTagged(loaded, tag, opPutTag); out != nil {
+		return out
+	}
+	if current != "" {
+		l.env.Log("info", fmt.Sprintf("Tag %s moved from %s to %s.", tag, current, l.plan.Digest))
+	} else {
+		l.env.Log("info", "Tag "+tag+" put on the image.")
+	}
+	return nil
+}
+
+// putTagged puts the manifest under a tag through the ledger. An earlier
+// attempt's unanswered put was settled by reading the destination before this
+// point, so asking again under a new key is safe.
+func (l *leg) putTagged(image ecrimage.Image, tag, name string) *queue.Outcome {
+	key := name + ":" + tag + ":" + image.Digest
+	var fnErr error
+	fnRan := false
+	run := func(key string) error {
+		fnRan, fnErr = false, nil
+		_, err := l.env.Do(l.ctx, name, key, map[string]string{"repository": l.destination.Name, "tag": tag, "digest": image.Digest}, func() (any, error) {
+			fnRan = true
+			err := l.put(image, tag)
+			switch {
+			case err == nil || isCode(err, "ImageAlreadyExistsException"):
+				return map[string]string{"digest": image.Digest}, nil
+			case l.ctx.Err() != nil || errors.Is(err, runner.ErrMaybeApplied):
+				fnErr = err
+				return nil, fmt.Errorf("%w: %w", runner.ErrMaybeApplied, err)
+			case isRefusal(err):
+				fnErr = err
+				return nil, err
+			}
+			fnErr = err
+			return nil, fmt.Errorf("%w: no answer: %w", runner.ErrMaybeApplied, err)
+		})
+		return err
+	}
+	err := run(key)
+	if errors.Is(err, runner.ErrAmbiguous) || errors.Is(err, runner.ErrPreviouslyFailed) {
+		l.env.Log("warn", "An earlier attempt's put of tag "+tag+" is not settled; the destination was read and it is not there, so it is put again.")
+		err = run(fmt.Sprintf("%s:retry-%d", key, l.task.Leg.Attempt))
+	}
+	switch {
+	case err == nil:
+		return nil
+	case fnRan && fnErr != nil && isRefusal(fnErr):
+		code := resolve.ErrorCode(fnErr)
+		l.env.Log("error", "ECR refused tag "+tag+" ("+code+"); nothing was changed.")
+		o := end("failed", "could not put tag "+tag+" in "+l.destination.Name+" ("+code+")", resolve.ErrorDetail("ecr:PutImage", fnErr))
+		return &o
+	case !fnRan:
+		l.env.Log("error", "The put could not be recorded.")
+		o := end("unknown", "could not record the put of tag "+tag, resolve.ErrorDetail("recording the put", err))
+		return &o
+	}
+	l.env.Log("error", "It is not known whether ECR put tag "+tag+".")
+	o := end("unknown", "could not confirm the put of tag "+tag, resolve.ErrorDetail("ecr:PutImage", fnErr))
+	return &o
+}
+
+// put is one PutImage call.
+func (l *leg) put(image ecrimage.Image, tag string) error {
+	input := &ecr.PutImageInput{
+		RegistryId: aws.String(l.destination.Account), RepositoryName: aws.String(l.destination.Name),
+		ImageManifest: aws.String(string(image.Raw)), ImageManifestMediaType: aws.String(image.MediaType), ImageDigest: aws.String(image.Digest),
+	}
+	if tag != "" {
+		input.ImageTag = aws.String(tag)
+	}
+	callCtx, cancel := context.WithTimeout(l.ctx, resolve.CallTimeout)
+	defer cancel()
+	_, err := l.to.PutImage(callCtx, input)
+	return err
+}
+
+func isCode(err error, code string) bool { return resolve.ErrorCode(err) == code }
+
+// isRefusal says the service answered and said no: nothing was applied.
+func isRefusal(err error) bool {
+	var api smithy.APIError
+	return errors.As(err, &api) && api.ErrorFault() == smithy.FaultClient
+}

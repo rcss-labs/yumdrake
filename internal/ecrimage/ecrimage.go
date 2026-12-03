@@ -43,6 +43,19 @@ type Reader interface {
 	BatchGetImage(ctx context.Context, in *ecr.BatchGetImageInput, opts ...func(*ecr.Options)) (*ecr.BatchGetImageOutput, error)
 }
 
+// API is the whole ECR client an ecr-promote leg needs: it reads manifests and
+// layers from the source and writes layers and images to the destination.
+// *ecr.Client satisfies it.
+type API interface {
+	Reader
+	GetDownloadUrlForLayer(ctx context.Context, in *ecr.GetDownloadUrlForLayerInput, opts ...func(*ecr.Options)) (*ecr.GetDownloadUrlForLayerOutput, error)
+	BatchCheckLayerAvailability(ctx context.Context, in *ecr.BatchCheckLayerAvailabilityInput, opts ...func(*ecr.Options)) (*ecr.BatchCheckLayerAvailabilityOutput, error)
+	InitiateLayerUpload(ctx context.Context, in *ecr.InitiateLayerUploadInput, opts ...func(*ecr.Options)) (*ecr.InitiateLayerUploadOutput, error)
+	UploadLayerPart(ctx context.Context, in *ecr.UploadLayerPartInput, opts ...func(*ecr.Options)) (*ecr.UploadLayerPartOutput, error)
+	CompleteLayerUpload(ctx context.Context, in *ecr.CompleteLayerUploadInput, opts ...func(*ecr.Options)) (*ecr.CompleteLayerUploadOutput, error)
+	PutImage(ctx context.Context, in *ecr.PutImageInput, opts ...func(*ecr.Options)) (*ecr.PutImageOutput, error)
+}
+
 // Repository names an ECR repository: the account that owns it (the registry
 // id) and its name. The region is the client's.
 type Repository struct{ Account, Name string }
@@ -232,4 +245,45 @@ func fetchManifest(ctx context.Context, reader Reader, repository Repository, di
 	}
 	image := out.Images[0]
 	return Parse([]byte(aws.ToString(image.ImageManifest)), aws.ToString(image.ImageManifestMediaType), digest)
+}
+
+// TagDigest returns the digest a tag names in the repository, "" when the tag
+// is not there. A repository that does not exist is an error, not an absent tag.
+func TagDigest(ctx context.Context, reader Reader, repository Repository, tag string) (string, error) {
+	out, err := reader.DescribeImages(ctx, &ecr.DescribeImagesInput{
+		RegistryId: aws.String(repository.Account), RepositoryName: aws.String(repository.Name),
+		ImageIds: []ecrtypes.ImageIdentifier{{ImageTag: aws.String(tag)}},
+	})
+	var noImage *ecrtypes.ImageNotFoundException
+	if errors.As(err, &noImage) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	digests := map[string]bool{}
+	digest := ""
+	for _, detail := range out.ImageDetails {
+		if value := aws.ToString(detail.ImageDigest); value != "" {
+			digests[value] = true
+			digest = value
+		}
+	}
+	if len(digests) > 1 {
+		return "", fmt.Errorf("tag %s names %d different images", tag, len(digests))
+	}
+	return digest, nil
+}
+
+// HasImage says whether the repository holds the image with the digest.
+func HasImage(ctx context.Context, reader Reader, repository Repository, digest string) (bool, error) {
+	_, err := reader.DescribeImages(ctx, &ecr.DescribeImagesInput{
+		RegistryId: aws.String(repository.Account), RepositoryName: aws.String(repository.Name),
+		ImageIds: []ecrtypes.ImageIdentifier{{ImageDigest: aws.String(digest)}},
+	})
+	var noImage *ecrtypes.ImageNotFoundException
+	if errors.As(err, &noImage) {
+		return false, nil
+	}
+	return err == nil, err
 }

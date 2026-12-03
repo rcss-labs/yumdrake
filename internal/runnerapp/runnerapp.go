@@ -30,6 +30,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/steps/cfinvalidation"
 	"github.com/rcss-labs/yumdrake/internal/steps/copyconfig"
 	"github.com/rcss-labs/yumdrake/internal/steps/ec2action"
+	"github.com/rcss-labs/yumdrake/internal/steps/ecrpromote"
 	"github.com/rcss-labs/yumdrake/internal/steps/ecsdeploy"
 	"github.com/rcss-labs/yumdrake/internal/steps/ecsservice"
 	"github.com/rcss-labs/yumdrake/internal/steps/gitcheckout"
@@ -49,7 +50,7 @@ type Registrar interface {
 
 // RegisterExecutors registers the real executors on r, replacing any fakes
 // registered earlier under those names: "resolve", "revalidate",
-// "copy-config", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown",
+// "copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown",
 // "ecs-resume", "ec2-action", "asg-action", "s3-action", "git-checkout", "run-code",
 // "s3-publish" and "cf-invalidation". The artifact store is built once and shared
 // by the steps that read or write config copies.
@@ -101,6 +102,12 @@ func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner,
 		AWS:            id.credentials.For,
 		Options:        cfg.AWS,
 		PollEvery:      cfg.RolloutPoll,
+		DefaultTimeout: cfg.RolloutTimeout,
+	}))
+	r.Register("ecr-promote", ecrpromote.New(ecrpromote.Deps{
+		AWS:            id.credentials.For,
+		Options:        cfg.AWS,
+		MaxBytes:       cfg.PromoteMaxBytes,
 		DefaultTimeout: cfg.RolloutTimeout,
 	}))
 	files, ok := copies.(artifacts.FileStore)
@@ -246,7 +253,8 @@ func resolveDeps(cfg config.Runner, pool *pgxpool.Pool, id identity, copies arti
 		RestoreScopes: func(ctx context.Context, runID int64) (engine.RestoreScopes, error) {
 			return engine.LoadRestoreScopes(ctx, pool, runID)
 		},
-		Options: cfg.AWS,
+		Options:         cfg.AWS,
+		PromoteMaxBytes: cfg.PromoteMaxBytes,
 	}
 }
 
