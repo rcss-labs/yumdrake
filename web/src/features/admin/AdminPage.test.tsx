@@ -32,7 +32,6 @@ describe('the admin page', () => {
       'AWS accounts',
       'GitHub',
       'Git sources',
-      'Secrets',
       'Slack',
       'System health',
       'Audit log',
@@ -49,9 +48,9 @@ describe('the admin page', () => {
     expect(names).toEqual(['General', 'AWS accounts', 'GitHub', 'Git sources', 'Slack', 'System health'])
   })
 
-  it('shows only Secrets to a person who may manage secrets', async () => {
-    const { names } = await tabNames(secretsManagerMe, '/admin/secrets')
-    expect(names).toEqual(['Secrets'])
+  it('has no Admin page for a person who only manages secrets: Secrets is its own screen', async () => {
+    renderApp(<App />, { route: '/admin', me: secretsManagerMe })
+    expect(await screen.findByText('You do not have access')).toBeInTheDocument()
   })
 
   it('shows only the audit log to an auditor', async () => {

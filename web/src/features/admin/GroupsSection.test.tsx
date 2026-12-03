@@ -11,6 +11,9 @@ const GLOBAL_ACTIONS = [
   ['Manage connections', 'manage_connections'],
   ['Manage access', 'manage_access'],
   ['Manage secrets', 'manage_secrets'],
+  ['View inventory', 'view_inventory'],
+  ['Manage inventory', 'manage_inventory'],
+  ['View secrets', 'view_secrets'],
   ['View audit log', 'view_audit'],
 ] as const
 

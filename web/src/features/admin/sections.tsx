@@ -6,7 +6,6 @@ import { GeneralSection } from './GeneralSection'
 import { GitHubSection } from './GitHubSection'
 import { GroupsSection } from './GroupsSection'
 import { HealthPage } from '../health/HealthPage'
-import { SecretsSection } from './SecretsSection'
 import { SlackSection } from './SlackSection'
 import { SourcesSection } from './SourcesSection'
 import { SSOSection } from './SSOSection'
@@ -32,7 +31,6 @@ export const adminSections: readonly AdminSection[] = [
   { slug: 'aws', label: 'AWS accounts', action: 'manage_connections', component: AWSAccountsSection },
   { slug: 'github', label: 'GitHub', action: 'manage_connections', component: GitHubSection },
   { slug: 'sources', label: 'Git sources', action: 'manage_connections', component: SourcesSection },
-  { slug: 'secrets', label: 'Secrets', action: 'manage_secrets', component: SecretsSection },
   { slug: 'slack', label: 'Slack', action: 'manage_connections', component: SlackSection },
   { slug: 'health', label: 'System health', action: 'manage_connections', component: HealthPage },
   { slug: 'audit', label: 'Audit log', action: 'view_audit', component: AuditSection },

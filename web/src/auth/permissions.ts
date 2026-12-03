@@ -7,6 +7,14 @@ export interface Target {
   folderId?: number
 }
 
+/** An action and the stronger one that includes it: the same table as `impliedBy` in internal/auth. */
+const IMPLIED_BY: Partial<Record<Action, Action>> = {
+  view_inventory: 'manage_inventory',
+  view_secrets: 'manage_secrets',
+}
+
+const grantIsFor = (granted: Action, wanted: Action) => granted === wanted || granted === IMPLIED_BY[wanted]
+
 /**
  * The same rule as the server (Plan 3, Task 2): an admin may do everything, everyone may view,
  * and anything else needs a grant with that action whose set scopes all equal the target's.
@@ -17,7 +25,7 @@ export function can(me: Me, action: Action, target: Target = {}): boolean {
   }
   return me.grants.some(
     (grant) =>
-      grant.action === action &&
+      grantIsFor(grant.action, action) &&
       (grant.label === '' || grant.label === target.label) &&
       (grant.environment === '' || grant.environment === target.environment) &&
       (grant.folder_id === 0 || grant.folder_id === target.folderId),
@@ -26,5 +34,5 @@ export function can(me: Me, action: Action, target: Target = {}): boolean {
 
 /** True if the person has the action anywhere; used to decide whether to show navigation. */
 export function canSomewhere(me: Me, action: Action): boolean {
-  return me.admin || action === 'view' || me.grants.some((grant) => grant.action === action)
+  return me.admin || action === 'view' || me.grants.some((grant) => grantIsFor(grant.action, action))
 }

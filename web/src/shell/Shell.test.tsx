@@ -3,7 +3,21 @@ import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it, vi } from 'vitest'
 import { App } from '../App'
-import { accessManagerMe, adminMe, auditorMe, connectionsManagerMe, failNext, jobManagerMe, requests, secretsManagerMe, server, viewerMe } from '../test/server'
+import {
+  accessManagerMe,
+  adminMe,
+  auditorMe,
+  connectionsManagerMe,
+  failNext,
+  inventoryManagerMe,
+  inventoryViewerMe,
+  jobManagerMe,
+  requests,
+  secretsManagerMe,
+  secretsViewerMe,
+  server,
+  viewerMe,
+} from '../test/server'
 import { ErrorBoundary } from './ErrorBoundary'
 import { renderApp } from '../test/render'
 
@@ -12,7 +26,7 @@ async function mainNav() {
 }
 
 describe('the application shell', () => {
-  it('lists eleven sections for an administrator', async () => {
+  it('lists twelve sections for an administrator', async () => {
     renderApp(<App />, { me: adminMe })
     const nav = await mainNav()
     // The label is the first span; Approvals may also carry a count badge once its request answers.
@@ -25,16 +39,19 @@ describe('the application shell', () => {
       'Schedules',
       'Freezes',
       'Inventory',
+      'Secrets',
       'CLI',
       'Docs / How-To',
       'Admin',
     ])
   })
 
-  it('lists ten sections, without Admin, for a person with no grants', async () => {
+  it('lists nine sections, without Inventory, Secrets or Admin, for a person with no grants', async () => {
     renderApp(<App />, { me: viewerMe })
     const nav = await mainNav()
-    expect(nav.getAllByRole('link')).toHaveLength(10)
+    expect(nav.getAllByRole('link')).toHaveLength(9)
+    expect(nav.queryByRole('link', { name: 'Inventory' })).not.toBeInTheDocument()
+    expect(nav.queryByRole('link', { name: 'Secrets' })).not.toBeInTheDocument()
     expect(nav.queryByRole('link', { name: 'Admin' })).not.toBeInTheDocument()
   })
 
@@ -43,13 +60,50 @@ describe('the application shell', () => {
     expect((await mainNav()).queryByRole('link', { name: 'Admin' })).not.toBeInTheDocument()
   })
 
-  it.each([accessManagerMe, connectionsManagerMe, auditorMe, secretsManagerMe])('shows Admin to $name', async (person) => {
+  it.each([accessManagerMe, connectionsManagerMe, auditorMe])('shows Admin to $name', async (person) => {
     renderApp(<App />, { me: person })
     expect((await mainNav()).getByRole('link', { name: 'Admin' })).toBeInTheDocument()
   })
 
+  it.each([secretsManagerMe, secretsViewerMe, inventoryViewerMe, inventoryManagerMe])('does not show Admin to $name: their grant opens no Admin tab', async (person) => {
+    renderApp(<App />, { me: person })
+    expect((await mainNav()).queryByRole('link', { name: 'Admin' })).not.toBeInTheDocument()
+  })
+
+  it.each(['/inventory', '/secrets'])('shows the no-access page on %s to a person with no grants', async (route) => {
+    renderApp(<App />, { route, me: viewerMe })
+    expect(await screen.findByText('You do not have access')).toBeInTheDocument()
+  })
+
+  it('opens /inventory for view_inventory and /secrets for view_secrets', async () => {
+    const first = renderApp(<App />, { route: '/inventory', me: inventoryViewerMe })
+    expect(await screen.findByRole('heading', { level: 1, name: 'Inventory' })).toBeInTheDocument()
+    first.unmount()
+    renderApp(<App />, { route: '/secrets', me: secretsViewerMe })
+    expect(await screen.findByRole('heading', { level: 1, name: 'Secrets' })).toBeInTheDocument()
+  })
+
+  it('shows Inventory, then Secrets right below it, only with the grants', async () => {
+    renderApp(<App />, { me: { ...inventoryViewerMe, grants: [...inventoryViewerMe.grants, ...secretsViewerMe.grants] } })
+    const nav = await mainNav()
+    const labels = nav.getAllByRole('link').map((link) => link.querySelector('span')?.textContent)
+    expect(labels.slice(labels.indexOf('Inventory'), labels.indexOf('Inventory') + 2)).toEqual(['Inventory', 'Secrets'])
+  })
+
+  it('shows Inventory alone for view_inventory and Secrets alone for view_secrets', async () => {
+    const first = renderApp(<App />, { me: inventoryManagerMe })
+    let nav = await mainNav()
+    expect(nav.getByRole('link', { name: 'Inventory' })).toBeInTheDocument()
+    expect(nav.queryByRole('link', { name: 'Secrets' })).not.toBeInTheDocument()
+    first.unmount()
+    renderApp(<App />, { me: secretsManagerMe })
+    nav = await mainNav()
+    expect(nav.getByRole('link', { name: 'Secrets' })).toBeInTheDocument()
+    expect(nav.queryByRole('link', { name: 'Inventory' })).not.toBeInTheDocument()
+  })
+
   it('marks the current section and follows the route', async () => {
-    renderApp(<App />, { route: '/jobs/3' })
+    renderApp(<App />, { route: '/jobs/3', me: inventoryViewerMe })
     const nav = await mainNav()
     expect(nav.getByRole('link', { name: 'Jobs' })).toHaveAttribute('aria-current', 'page')
     expect(nav.getByRole('link', { name: 'Overview' })).not.toHaveAttribute('aria-current')
@@ -132,7 +186,7 @@ describe('lists the server sends as null', () => {
     server.use(http.get('/api/v1/me', () => HttpResponse.json({ ...viewerMe, grants: null })))
     renderApp(<App />)
     const nav = await mainNav()
-    expect(nav.getAllByRole('link')).toHaveLength(10)
+    expect(nav.getAllByRole('link')).toHaveLength(9)
   })
 })
 

@@ -59,6 +59,14 @@ describe('the service page', () => {
     expect(screen.queryByRole('link', { name: 'Versions' })).not.toBeInTheDocument()
   })
 
+  it('leaves out the inventory link and the definition for a person without view_inventory', async () => {
+    show(viewerMe)
+    expect(await screen.findByRole('heading', { level: 1, name: 'backend-api' })).toBeInTheDocument()
+    await screen.findByRole('region', { name: 'Running in hetzner-01' })
+    expect(screen.queryByRole('link', { name: 'Inventory' })).not.toBeInTheDocument()
+    expect(screen.queryByText('ECS service')).not.toBeInTheDocument()
+  })
+
   it('shows one card per environment with its version, markers, task definition and read time', async () => {
     show()
     const dev = within(await screen.findByRole('region', { name: 'Running in hetzner-01' }))

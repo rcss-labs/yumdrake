@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link, NavLink } from 'react-router-dom'
 import { errorMessage } from '../api/client'
-import type { Me } from '../api/types'
+import type { Action, Me } from '../api/types'
 import { canSomewhere } from '../auth/permissions'
 import { useMe, useSignOut } from '../auth/session'
 import { useApprovals } from '../features/runs/queries'
@@ -12,6 +12,8 @@ interface NavItem {
   to: string
   label: string
   icon: IconName
+  /** Shown only to a person who holds this action (an administrator holds all). */
+  action?: Action
 }
 
 // Groups are separated by a gap, as in the mockup.
@@ -26,7 +28,8 @@ const navGroups: NavItem[][] = [
     { to: '/freezes', label: 'Freezes', icon: 'freeze' },
   ],
   [
-    { to: '/inventory', label: 'Inventory', icon: 'inventory' },
+    { to: '/inventory', label: 'Inventory', icon: 'inventory', action: 'view_inventory' },
+    { to: '/secrets', label: 'Secrets', icon: 'secrets', action: 'view_secrets' },
   ],
   [
     { to: '/cli', label: 'CLI', icon: 'cli' },
@@ -41,7 +44,6 @@ function seesAdmin(me: Me): boolean {
     me.admin ||
     canSomewhere(me, 'manage_connections') ||
     canSomewhere(me, 'manage_access') ||
-    canSomewhere(me, 'manage_secrets') ||
     canSomewhere(me, 'view_audit')
   )
 }
@@ -91,7 +93,8 @@ export function Sidebar() {
     }
   }
 
-  const groups = navGroups.map((group) => [...group])
+  const groups = navGroups.map((group) => group.filter((item) => item.action === undefined || canSomewhere(me, item.action)))
+    .filter((group) => group.length > 0)
   if (seesAdmin(me)) {
     groups[groups.length - 1]?.push(adminItem)
   }

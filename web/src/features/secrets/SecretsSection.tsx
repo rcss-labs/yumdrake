@@ -4,7 +4,7 @@ import { errorMessage } from '../../api/client'
 import type { SecretRef } from '../../api/types'
 import { Button, Card, ConfirmDialog, DataTable, EmptyState, ErrorState, Field, Loading, Note, TextInput, Time, type DataColumn } from '../../ui'
 import { useCreateSecret, useDeleteSecret, useSecrets, useUpdateSecret } from './secretsQueries'
-import './connections.css'
+import '../admin/connections.css'
 import './secrets.css'
 
 // The same rules as the server (internal/store/secretrules.go), so a mistake is caught before a request is made.
@@ -133,7 +133,8 @@ function SecretForm({ secret, account, prefix, onDone }: FormProps) {
   )
 }
 
-export function SecretsSection() {
+/** `readOnly` (view_secrets without manage_secrets) lists the references and offers no way to change them. */
+export function SecretsSection({ readOnly = false }: { readOnly?: boolean }) {
   const secrets = useSecrets()
   const remove = useDeleteSecret()
   const [editing, setEditing] = useState<SecretRef | null>(null)
@@ -157,7 +158,9 @@ export function SecretsSection() {
         </span>
       ),
     },
-    {
+  ]
+  if (!readOnly) {
+    columns.push({
       key: 'actions',
       header: <span className="ui-visually-hidden">Actions</span>,
       render: (secret) => (
@@ -170,8 +173,8 @@ export function SecretsSection() {
           </Button>
         </span>
       ),
-    },
-  ]
+    })
+  }
 
   const confirmDelete = () => {
     if (deleting === null) return
@@ -184,7 +187,9 @@ export function SecretsSection() {
   return (
     <div>
       <div className="conn-intro">
-        {account === '' ? (
+        {readOnly ? (
+          <p>Yumdrake stores only the reference. The value stays in AWS Secrets Manager.</p>
+        ) : account === '' ? (
           <p>Secrets cannot be added yet: set YUMDRAKE_SECRETS_ACCOUNT on the orchestrator to the AWS account Yumdrake runs in.</p>
         ) : (
           <p>
@@ -193,13 +198,15 @@ export function SecretsSection() {
         )}
       </div>
       {remove.error && <Note tone="error">{errorMessage(remove.error)}</Note>}
-      <Card>
-        {editing ? (
-          <SecretForm key={editing.id} secret={editing} account={account} prefix={prefix} onDone={() => setEditing(null)} />
-        ) : (
-          <SecretForm account={account} prefix={prefix} />
-        )}
-      </Card>
+      {!readOnly && (
+        <Card>
+          {editing ? (
+            <SecretForm key={editing.id} secret={editing} account={account} prefix={prefix} onDone={() => setEditing(null)} />
+          ) : (
+            <SecretForm account={account} prefix={prefix} />
+          )}
+        </Card>
+      )}
       <Card>
         <DataTable
           label="Secrets"

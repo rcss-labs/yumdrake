@@ -18,6 +18,9 @@ export type Action =
   | "manage_connections"
   | "manage_access"
   | "manage_secrets"
+  | "view_inventory"
+  | "manage_inventory"
+  | "view_secrets"
   | "manage_schedules"
   | "view_audit"
   | "freeze"
@@ -34,6 +37,9 @@ export const ALL_ACTIONS: readonly Action[] = [
   "manage_connections",
   "manage_access",
   "manage_secrets",
+  "view_inventory",
+  "manage_inventory",
+  "view_secrets",
   "manage_schedules",
   "view_audit",
   "freeze",
@@ -134,7 +140,10 @@ export interface AccountSummary {
   environments: string[];
 }
 
-/** GET /api/v1/inventory, POST /api/v1/inventory/sync and PUT /api/v1/admin/inventory-source. */
+/**
+ * GET /api/v1/inventory, POST /api/v1/inventory/sync and PUT /api/v1/admin/inventory-source. Without view_inventory
+ * the server sends only commit, environments and accounts; the other fields are empty (services is []).
+ */
 export interface Inventory {
   /** Empty before the first activation. */
   commit: string;
@@ -1432,7 +1441,7 @@ export interface SecretRef {
   updated_at: string;
 }
 
-/** GET /api/v1/admin/secrets (manage_secrets). `account` is "" until YUMDRAKE_SECRETS_ACCOUNT is set. */
+/** GET /api/v1/admin/secrets (view_secrets, or manage_secrets which includes it). `account` is "" until YUMDRAKE_SECRETS_ACCOUNT is set. */
 export interface SecretsResponse {
   secrets: SecretRef[];
   account: string;

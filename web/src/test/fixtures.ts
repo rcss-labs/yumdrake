@@ -84,6 +84,36 @@ export const secretsManagerMe: Me = {
   source: 'local',
 }
 
+/** May see the Secrets screen but not change it (view_secrets). */
+export const secretsViewerMe: Me = {
+  id: 12,
+  email: 'noa@example.com',
+  name: 'Noa Peretz',
+  admin: false,
+  grants: [{ action: 'view_secrets', label: '', environment: '', folder_id: 0 }],
+  source: 'local',
+}
+
+/** May see the Inventory screen (view_inventory). */
+export const inventoryViewerMe: Me = {
+  id: 13,
+  email: 'yael@example.com',
+  name: 'Yael Barak',
+  admin: false,
+  grants: [{ action: 'view_inventory', label: '', environment: '', folder_id: 0 }],
+  source: 'local',
+}
+
+/** May see the Inventory screen and sync it (manage_inventory, which includes view_inventory). */
+export const inventoryManagerMe: Me = {
+  id: 14,
+  email: 'omer@example.com',
+  name: 'Omer Katz',
+  admin: false,
+  grants: [{ action: 'manage_inventory', label: '', environment: '', folder_id: 0 }],
+  source: 'local',
+}
+
 /** May read the audit log (view_audit). */
 export const auditorMe: Me = {
   id: 9,
@@ -160,7 +190,7 @@ export const devSchedulerMe: Me = {
 }
 
 /** Every preset, so the mock server can sign any of them in by email. */
-export const mePresets: Me[] = [adminMe, viewerMe, jobManagerMe, accessManagerMe, connectionsManagerMe, auditorMe, qaMe, freezeManagerMe, devFreezerMe, scheduleManagerMe, devSchedulerMe]
+export const mePresets: Me[] = [adminMe, viewerMe, jobManagerMe, accessManagerMe, connectionsManagerMe, secretsViewerMe, inventoryViewerMe, inventoryManagerMe, auditorMe, qaMe, freezeManagerMe, devFreezerMe, scheduleManagerMe, devSchedulerMe]
 
 // ---- Inventory -----------------------------------------------------------------
 
