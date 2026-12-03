@@ -58,6 +58,8 @@ const (
 	// shownErrorChars bounds the function's own error text in an outcome.
 	shownErrorChars = 300
 	maxTries        = 50
+	// searchedAnswerBytes is how much of the answer expect_text is looked for in.
+	searchedAnswerBytes = 1 << 20
 )
 
 // Clock lets tests run the waits without real time.
@@ -113,6 +115,8 @@ type record struct {
 	Log             string `json:"log,omitempty"`
 	// Matched says the answer held the step's expect_text when it came.
 	Matched bool `json:"matched"`
+	// Searched says the answer was longer than the part expect_text is looked for in.
+	Searched bool `json:"searched_part,omitempty"`
 }
 
 type executor struct{ d Deps }
@@ -305,7 +309,12 @@ func (l *leg) call(payload string) (record, *queue.Outcome) {
 func (l *leg) recordOf(out *lambda.InvokeOutput) record {
 	rec := record{StatusCode: out.StatusCode, FunctionError: aws.ToString(out.FunctionError), ExecutedVersion: aws.ToString(out.ExecutedVersion)}
 	answer := string(out.Payload)
-	rec.Matched = l.plan.ExpectText == "" || strings.Contains(answer, l.plan.ExpectText)
+	searched := answer
+	if len(searched) > searchedAnswerBytes {
+		searched = searched[:searchedAnswerBytes]
+	}
+	rec.Matched = l.plan.ExpectText == "" || strings.Contains(searched, l.plan.ExpectText)
+	rec.Searched = searched != answer
 	if len(answer) > storedAnswerBytes {
 		rec.AnswerCut = len(answer) - storedAnswerBytes
 		answer = strings.ToValidUTF8(answer[:storedAnswerBytes], "")
@@ -343,6 +352,9 @@ func (l *leg) judge(rec record) queue.Outcome {
 		return fail(short, excerpt(rec.Answer, shownErrorChars))
 	case !rec.Matched:
 		short := fmt.Sprintf("the answer does not contain %q", l.plan.ExpectText)
+		if rec.Searched {
+			short = fmt.Sprintf("the answer does not contain %q in its first 1 MiB (the part that is searched)", l.plan.ExpectText)
+		}
 		l.env.Log("error", short+".")
 		return fail(short, "the answer begins: "+excerpt(rec.Answer, shownErrorChars))
 	}

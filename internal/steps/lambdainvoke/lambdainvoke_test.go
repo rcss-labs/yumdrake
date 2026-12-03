@@ -342,3 +342,16 @@ func TestAnUnreadablePlanIsNotRun(t *testing.T) {
 		t.Errorf("calls = %d", len(f.aws.calls))
 	}
 }
+
+func TestTheExpectedTextIsLookedForInTheFirstMebibyteOfTheAnswerOnly(t *testing.T) {
+	late := `{"pad":"` + strings.Repeat("x", 1<<20) + `","ok":true}`
+	f := newFixture(t, answer(200, late))
+	out := f.run()
+	f.want(out, "failed")
+	if !strings.Contains(out.FailureShort, "first 1 MiB") {
+		t.Errorf("FailureShort = %q", out.FailureShort)
+	}
+	early := `{"ok":true,"pad":"` + strings.Repeat("x", 1<<20) + `"}`
+	g := newFixture(t, answer(200, early))
+	g.want(g.run(), "succeeded")
+}
