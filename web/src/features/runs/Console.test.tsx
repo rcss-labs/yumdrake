@@ -8,6 +8,7 @@ import { ApiError } from '../../api/error'
 import type { ApiLogLine, LogGap, LogLevel, LogLine, RunDetail, RunLive } from '../../api/types'
 import { failNext, mockState, requests, runIds } from '../../test/server'
 import { Console } from './Console'
+import { fetchLogText } from './downloadLog'
 import { RunProgress } from './RunProgress'
 import { wholeRun, type ConsoleScope } from './scope'
 import { useRunLive } from './useRunLive'
@@ -281,6 +282,68 @@ describe('Console download', () => {
     expect(logRequests().map((request) => request.search)).toEqual(['?limit=1000'])
     expect(await readBlob(saved[0]?.blob as Blob)).toBe('2026-11-27T10:03:00Z info resolved\n')
     expect(saved[0]?.name).toBe('run-105-resolve.log')
+  })
+})
+
+describe('Console copy', () => {
+  const run = runOf(runIds.partiallySucceeded)
+  const apiLine = (legId: number, seq: number, text: string): ApiLogLine => ({ leg_id: legId, seq, at: '2026-11-27T10:03:00Z', level: 'info', text })
+  let written: string[]
+
+  beforeEach(() => {
+    written = []
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: vi.fn((text: string) => {
+          written.push(text)
+          return Promise.resolve()
+        }),
+      },
+    })
+  })
+  afterEach(() => vi.restoreAllMocks())
+
+  it('copies exactly the text Download would save and says so', async () => {
+    mockState().logs[105] = [apiLine(10504, 1, 'first'), apiLine(10503, 1, 'second')]
+    render(<Console run={run} live={liveOf(run, [])} scope={wholeRun} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Copy log' }))
+    expect(await screen.findByText('Copied')).toBeInTheDocument()
+    expect(written).toEqual([await fetchLogText(run, wholeRun)])
+    expect(written[0]).toContain('first')
+  })
+
+  it('copies the text of the scope it is shown for', async () => {
+    mockState().logs[105] = [apiLine(10503, 1, 'backend line'), apiLine(10504, 1, 'billing line')]
+    const scope: ConsoleScope = { kind: 'service', service: 'billing' }
+    render(<Console run={run} live={liveOf(run, [])} scope={scope} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Copy log' }))
+    await screen.findByText('Copied')
+    expect(written).toEqual([await fetchLogText(run, scope)])
+    expect(written[0]).not.toContain('backend line')
+  })
+
+  it('says it could not copy when the clipboard refuses, without an alert dialog', async () => {
+    mockState().logs[105] = [apiLine(10504, 1, 'x')]
+    vi.mocked(navigator.clipboard.writeText).mockRejectedValueOnce(new Error('denied'))
+    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {})
+    render(<Console run={run} live={liveOf(run, [])} scope={wholeRun} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Copy log' }))
+    expect(await screen.findByText("Couldn't copy")).toBeInTheDocument()
+    expect(alertSpy).not.toHaveBeenCalled()
+  })
+
+  it('says it could not copy when the log cannot be read', async () => {
+    failNext('GET', '/api/v1/runs/105/log', 500, 'internal')
+    render(<Console run={run} live={liveOf(run, [])} scope={wholeRun} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Copy log' }))
+    expect(await screen.findByText("Couldn't copy")).toBeInTheDocument()
+    expect(written).toEqual([])
+  })
+
+  it('is not offered without access to the logs', () => {
+    render(<Console run={run} live={liveOf(run, [], { connection: 'no-access' })} scope={wholeRun} />)
+    expect(screen.queryByRole('button', { name: 'Copy log' })).toBeNull()
   })
 })
 
