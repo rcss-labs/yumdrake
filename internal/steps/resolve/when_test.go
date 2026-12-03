@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rcss-labs/yumdrake/internal/engine"
 	"github.com/rcss-labs/yumdrake/internal/spec"
 )
 
@@ -66,5 +67,46 @@ func TestASkippedShutdownReadsNoScalingOrTags(t *testing.T) {
 	}
 	if h.aws.callCount("aas:DescribeScalableTargets") != 0 || h.aws.callCount("ecs:DescribeServices+tags") != 0 {
 		t.Errorf("the plan of a skipped shutdown read tags or scaling: %v", h.aws.calls)
+	}
+}
+
+// With every step that deploys a version or copies config skipped for the
+// service, the plan looks for no image and no version and reads no config; a
+// step that runs still gets its checks.
+func TestAPlanMakesNoImageVersionOrConfigCheckWhenTheStepsThatUseThemAreSkipped(t *testing.T) {
+	job := spec.Job{
+		ID:     testJobID,
+		Groups: []spec.Group{{ID: "all", Services: []string{"web", "api"}}},
+		Steps: []spec.Step{
+			{Name: "restart", Use: "ecs-restart", Group: "all"},
+			{Name: "config", Use: "copy-config", Group: "all", When: `{label} == "dev"`},
+			{Name: "roll", Use: "ecs-deploy", Group: "all", When: `{label} == "dev"`},
+		},
+	}
+	h := newHarness()
+	task := claimed(t, "prod", engine.Selection{"all": {Version: "1.4.2", Services: map[string]string{"web": ""}}})
+	task.Run.JobSnapshot = mustJSON(t, job)
+	out, m := h.run(t, task)
+	if out.State != "succeeded" {
+		t.Fatalf("State = %q (%s)", out.State, out.FailureDetail)
+	}
+	for _, name := range []string{"image exists", "config source web.env", "config source web.toml", "destination readable web.env"} {
+		if c, found := check(m, "web", name); found {
+			t.Errorf("check %q was made for a service whose deploy and config steps are skipped: %+v", name, c)
+		}
+	}
+	if h.aws.callCount("ecr:DescribeImages") != 0 {
+		t.Errorf("the image was looked up: %v", h.aws.calls)
+	}
+	if web := serviceOf(t, m, "web"); len(web.Config) != 0 {
+		t.Errorf("config = %+v, want none", web.Config)
+	}
+
+	// The same job in dev runs those steps and plans them.
+	h2 := newHarness()
+	task = claimed(t, "dev", engine.Selection{"all": {Version: "1.4.2", Services: map[string]string{"web": ""}}})
+	task.Run.JobSnapshot = mustJSON(t, job)
+	if out, m := h2.run(t, task); out.State != "succeeded" || len(serviceOf(t, m, "web").Config) != 2 {
+		t.Errorf("dev: state %q, config %+v", out.State, serviceOf(t, m, "web").Config)
 	}
 }

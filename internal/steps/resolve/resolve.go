@@ -147,6 +147,10 @@ type target struct {
 	// versionless is set for a service that only version-less steps cover (restart,
 	// verify, shutdown, resume): there is no image to find and no config to read.
 	versionless bool
+	// skipConfig and skipVersion are set when every step that uses the service's
+	// config files or the version is skipped for it by a when: the plan then does
+	// not read the config or look up the image and the version (Job.ServiceWorkFor).
+	skipConfig, skipVersion bool
 	// shutdown and resume are set when an ecs-shutdown or ecs-resume step covers
 	// the service's group; only then does the plan read its tags and scaling.
 	// resumeCount is the largest count of a covering ecs-resume step (0: none).
@@ -198,7 +202,7 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 			}
 		}
 		planJob, planInv = job, inv
-		targets, err = targetsOf(run.Selection, job, inv, run.Environment)
+		targets, err = targetsOf(run.Selection, job, inv, spec.Environment{Name: run.Environment, Label: run.Label, AWSAccount: run.AWSAccount})
 		if err != nil {
 			env.Log("error", "Could not work out the services of the run: "+err.Error())
 			return failed("the run's selection does not match its inventory snapshot", err.Error())
@@ -323,14 +327,11 @@ func failed(short, detail string) queue.Outcome {
 // each gets (the service's override, else its group's) and its entry for the
 // environment in the inventory snapshot. A service of a group that needs no
 // version (see spec.Job.GroupNeedsVersion) may have none.
-func targetsOf(rawSelection []byte, job spec.Job, inv spec.Inventory, environment string) ([]target, error) {
+func targetsOf(rawSelection []byte, job spec.Job, inv spec.Inventory, environmentOf spec.Environment) ([]target, error) {
+	environment := environmentOf.Name
 	var selection engine.Selection
 	if err := json.Unmarshal(rawSelection, &selection); err != nil {
 		return nil, fmt.Errorf("decode the selection: %w", err)
-	}
-	environmentOf, found := inv.Environment(environment)
-	if !found {
-		environmentOf = spec.Environment{Name: environment}
 	}
 	groups := make([]string, 0, len(selection))
 	for group := range selection {
@@ -367,17 +368,19 @@ func targetsOf(rawSelection []byte, job spec.Job, inv spec.Inventory, environmen
 				return err != nil || applies
 			}
 			shutdown, resume, resumeCount := coverage(job, group, runs)
+			work := job.ServiceWorkFor(group, runs)
 			if prior, dup := chosen[name]; dup {
 				if prior.version != version {
 					return nil, fmt.Errorf("service %q is selected in groups %q and %q with different versions", name, prior.group, group)
 				}
 				prior.shutdown, prior.resume = prior.shutdown || shutdown, prior.resume || resume
 				prior.resumeCount = max(prior.resumeCount, resumeCount)
+				prior.skipConfig, prior.skipVersion = prior.skipConfig && !work.Config, prior.skipVersion && !work.Version
 				chosen[name] = prior
 				continue
 			}
 			chosen[name] = target{
-				name: name, group: group, version: version, versionless: versionless, env: entry, versions: inv.Services[name].Versions,
+				name: name, group: group, version: version, versionless: versionless, skipConfig: !work.Config, skipVersion: !work.Version, env: entry, versions: inv.Services[name].Versions,
 				shutdown: shutdown, resume: resume, resumeCount: resumeCount, steps: genericSteps(job, group, runs),
 			}
 		}
@@ -564,17 +567,23 @@ func (r *resolution) resolveService(ctx context.Context, t target) (result servi
 		s.planSteps(ctx)
 		return s.result()
 	}
-	if t.env.HasECS() {
-		s.checkImage(ctx)
+	if t.skipVersion {
+		s.svc.ECRRepository = "" // no step that runs deploys an image
+	} else {
+		if t.env.HasECS() {
+			s.checkImage(ctx)
+		}
+		if t.versions.From != "" {
+			s.checkVersionExists(ctx)
+		}
 	}
-	if t.versions.From != "" {
-		s.checkVersionExists(ctx)
-	}
-	for _, f := range t.env.EnvFiles {
-		s.envFile(ctx, f)
-	}
-	for _, f := range t.env.Tomls {
-		s.toml(ctx, f)
+	if !t.skipConfig {
+		for _, f := range t.env.EnvFiles {
+			s.envFile(ctx, f)
+		}
+		for _, f := range t.env.Tomls {
+			s.toml(ctx, f)
+		}
 	}
 	s.add(&s.dest, checkWrite, "not_verified", "cannot be proven without writing; the first write is the proof")
 	s.planSteps(ctx)

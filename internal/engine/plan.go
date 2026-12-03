@@ -201,12 +201,7 @@ func Build(job spec.Job, inv spec.Inventory, envName string, sel Selection) (Bui
 		if !kept[step.Name] {
 			continue
 		}
-		needs := []spec.Need{}
-		for _, need := range step.Needs {
-			if kept[need.Step] {
-				needs = append(needs, need)
-			}
-		}
+		needs := keptNeeds(job, step, kept)
 		encoded, err := json.Marshal(needs)
 		if err != nil { // a slice of plain structs cannot fail to encode
 			panic(fmt.Sprintf("encode needs: %v", err))
@@ -240,15 +235,25 @@ func Build(job spec.Job, inv spec.Inventory, envName string, sel Selection) (Bui
 	for groupID, chosenServices := range selected {
 		for _, c := range chosenServices {
 			serviceEnv := inv.Services[c.service].Environments[envName]
-			if serviceEnv.ECSService != "" {
+			// A step that is skipped for this service uses nothing of it: the
+			// ECS service and the config files are taken only for steps that run.
+			work := job.ServiceWorkFor(groupID, func(step spec.Step) bool {
+				runs, err := runsFor(step, c)
+				return err != nil || runs // an error is reported below
+			})
+			if serviceEnv.ECSService != "" && work.ECS {
 				resources[serviceEnv.ECSService] = true
 			}
 			for _, file := range serviceEnv.EnvFiles {
-				resources[file.Destination] = true
+				if work.Config {
+					resources[file.Destination] = true
+				}
 			}
 			for _, toml := range serviceEnv.Tomls {
-				resources[toml.Destination] = true
-				needAccount(toml.SourceAccount, fmt.Sprintf("the source account of %s of %s", toml.Name, c.service))
+				if work.Config {
+					resources[toml.Destination] = true
+					needAccount(toml.SourceAccount, fmt.Sprintf("the source account of %s of %s", toml.Name, c.service))
+				}
 			}
 			// Steps that write to S3 lock what they write, and name the
 			// accounts whose roles they use.
@@ -326,6 +331,58 @@ func Build(job spec.Job, inv spec.Inventory, envName string, sel Selection) (Bui
 	}
 	built.Resources = sortedKeys(resources)
 	return built, nil
+}
+
+// keptNeeds lists the needs of a kept step among the kept steps. A need on a
+// step the run leaves out is replaced by what that step needed, transitively,
+// so the ordering that went through it is not lost. An inherited need is per
+// service only when every edge on the way is; otherwise it is for the whole
+// step. A step reached more than one way is listed once, with the strongest
+// scope, and a step is never its own need.
+func keptNeeds(job spec.Job, step spec.Step, kept map[string]bool) []spec.Need {
+	byName := make(map[string]spec.Step, len(job.Steps))
+	for _, s := range job.Steps {
+		byName[s.Name] = s
+	}
+	out := []spec.Need{}
+	index := map[string]int{}
+	visited := map[string]bool{}
+	// perService says that every edge from the step down to needs is per service.
+	var walk func(needs []spec.Need, perService, direct bool)
+	walk = func(needs []spec.Need, perService, direct bool) {
+		for _, need := range needs {
+			if need.Step == step.Name {
+				continue
+			}
+			edgeService := perService && need.Scope == "service"
+			if kept[need.Step] {
+				inherited := need
+				if !direct {
+					inherited.Scope = "step"
+					if edgeService {
+						inherited.Scope = "service"
+					}
+				}
+				if i, seen := index[need.Step]; seen {
+					if inherited.Scope != "service" {
+						out[i].Scope = inherited.Scope
+					}
+					continue
+				}
+				index[need.Step] = len(out)
+				out = append(out, inherited)
+				continue
+			}
+			key := fmt.Sprintf("%s/%t", need.Step, edgeService)
+			if visited[key] {
+				continue
+			}
+			visited[key] = true
+			walk(byName[need.Step].Needs, edgeService, false)
+		}
+	}
+	walk(step.Needs, true, true)
+	return out
 }
 
 func sortedKeys[V any](m map[string]V) []string {
