@@ -12,6 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"github.com/rcss-labs/yumdrake/internal/auth"
 	"github.com/rcss-labs/yumdrake/internal/schedule"
 	"github.com/rcss-labs/yumdrake/internal/store"
@@ -621,5 +624,48 @@ func TestAHardErrorIsRefusedOnceAndDoesNotStopTheNextSchedule(t *testing.T) {
 	h.fire()
 	if f := h.firings(broken.ID); len(f) != 1 {
 		t.Errorf("the broken schedule fired %d times after two sweeps, want once", len(f))
+	}
+}
+
+// failingRecordDB lets everything through except the insert of a firing record, which it refuses, counting the tries.
+type failingRecordDB struct {
+	store.DBTX
+	attempts int
+}
+
+func (d *failingRecordDB) Begin(ctx context.Context) (pgx.Tx, error) {
+	tx, err := d.DBTX.Begin(ctx)
+	return &failingRecordTx{Tx: tx, db: d}, err
+}
+
+type failingRecordTx struct {
+	pgx.Tx
+	db *failingRecordDB
+}
+
+func (t *failingRecordTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	if strings.Contains(sql, "INSERT INTO schedule_firings") {
+		t.db.attempts++
+		return pgconn.CommandTag{}, errors.New("cannot record the firing")
+	}
+	return t.Tx.Exec(ctx, sql, args...)
+}
+
+// A schedule whose firing could not be recorded stays due, but one sweep tries it once, not up to 50 times, and
+// does not hold up the schedule behind it.
+func TestAScheduleThatCannotBeFinishedIsTriedOncePerSweep(t *testing.T) {
+	h := newHarness(t, harnessOptions{})
+	stuck := h.saveSchedule(h.starter, "Stuck", 5*time.Minute)
+	db := &failingRecordDB{DBTX: h.pool}
+	e := New(Deps{DB: db, Now: h.clock.Now, Publisher: h.pub, PublicURL: "https://yum.example"})
+
+	if err := e.FireDueSchedules(context.Background()); err != nil {
+		t.Fatalf("FireDueSchedules: %v", err)
+	}
+	if db.attempts != 1 {
+		t.Errorf("the firing was recorded %d times in one sweep, want 1 attempt", db.attempts)
+	}
+	if got := h.schedule(stuck.ID); got.NextFireAt == nil || got.NextFireAt.After(h.clock.Now()) || len(h.firings(stuck.ID)) != 0 {
+		t.Errorf("the stuck schedule is not left due: next %v firings %v", got.NextFireAt, h.firings(stuck.ID))
 	}
 }

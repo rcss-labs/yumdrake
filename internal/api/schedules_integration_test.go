@@ -547,3 +547,49 @@ func TestAnEditDoesNotUndoAPauseMadeWhileItWaited(t *testing.T) {
 		t.Errorf("state after an edit that raced a pause = %v, want paused", got["state"])
 	}
 }
+
+// A resume decides from the schedule and its owner as they are when it
+// commits: an owner disabled while it waited still keeps the schedule paused.
+func TestAResumeDoesNotActivateAScheduleWhoseOwnerWasDisabledWhileItWaited(t *testing.T) {
+	f := newRunFixture(t)
+	owner, ownerID := f.schedulers("noa")
+	manager, _ := f.schedulers("dana")
+	created := f.saved(owner, "Nightly")
+	id := idOf(created)
+	f.expect(f.as(owner, "POST", schedulePath(created, "/pause"), nil), http.StatusOK, "")
+	ctx := context.Background()
+
+	tx, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := store.LockScheduleForUpdate(ctx, tx, id); err != nil {
+		t.Fatalf("LockScheduleForUpdate: %v", err)
+	}
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() { done <- f.as(manager, "POST", schedulePath(created, "/resume"), nil) }()
+
+	waiting := false
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline) && !waiting; time.Sleep(20 * time.Millisecond) {
+		if err := f.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%FROM schedules s%FOR UPDATE%')`).Scan(&waiting); err != nil {
+			t.Fatalf("pg_stat_activity: %v", err)
+		}
+	}
+	if !waiting {
+		t.Fatalf("the resume did not wait for the schedule's row, so it decides from a stale read")
+	}
+	if err := store.SetDisabled(ctx, tx, ownerID, true); err != nil {
+		t.Fatalf("SetDisabled: %v", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+
+	rec := <-done
+	f.expect(rec, http.StatusConflict, "")
+	var state string
+	if err := f.pool.QueryRow(ctx, "SELECT state FROM schedules WHERE id = $1", id).Scan(&state); err != nil || state != "paused" {
+		t.Errorf("state = %q (%v), want paused", state, err)
+	}
+}

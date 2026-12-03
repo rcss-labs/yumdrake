@@ -529,66 +529,92 @@ func (s *server) scheduleToManage(w http.ResponseWriter, r *http.Request) (store
 	return sched, principal, true
 }
 
+var (
+	errScheduleDone  = errors.New("this schedule is done; edit it to run it again")
+	errOwnerDisabled = errors.New("the owner is disabled; edit the schedule to take it over")
+	errTimePassed    = errors.New("its time has passed; edit the schedule to choose a new one")
+)
+
+// writeScheduleStateError answers the conflicts a pause or a resume can meet.
+func (s *server) writeScheduleStateError(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, errScheduleDone), errors.Is(err, errOwnerDisabled), errors.Is(err, errTimePassed):
+		writeError(w, http.StatusConflict, codeConflict, err.Error())
+	default:
+		s.writeAccessError(w, r, err, "schedule")
+	}
+}
+
+// pauseSchedule and resumeSchedule decide from the schedule and its owner as
+// they are while the row is locked, not from what the request first read.
 func (s *server) pauseSchedule(w http.ResponseWriter, r *http.Request) {
 	sched, principal, ok := s.scheduleToManage(w, r)
 	if !ok {
 		return
 	}
-	switch sched.State {
-	case "done":
-		writeError(w, http.StatusConflict, codeConflict, "this schedule is done; edit it to run it again")
-		return
-	case "active":
-		err := s.auditedWrite(r, func(ctx context.Context, tx pgx.Tx) (audit.Event, error) {
-			err := store.SetScheduleState(ctx, tx, sched.ID, "paused", "")
-			return audit.Event{Action: "schedule.pause", TargetType: "schedule", TargetID: idString(sched.ID),
-				Detail: map[string]any{"name": sched.Name, "reason": ""}}, err
-		})
+	err := s.auditedWrite(r, func(ctx context.Context, tx pgx.Tx) (audit.Event, error) {
+		current, err := store.LockScheduleForUpdate(ctx, tx, sched.ID)
 		if err != nil {
-			s.writeAccessError(w, r, err, "schedule")
-			return
+			return audit.Event{}, err
 		}
+		switch current.State {
+		case "done":
+			return audit.Event{}, errScheduleDone
+		case "paused":
+			return audit.Event{}, errAlreadyInState
+		}
+		err = store.SetScheduleState(ctx, tx, current.ID, "paused", "")
+		return audit.Event{Action: "schedule.pause", TargetType: "schedule", TargetID: idString(current.ID),
+			Detail: map[string]any{"name": current.Name, "reason": ""}}, err
+	})
+	if err != nil && !errors.Is(err, errAlreadyInState) {
+		s.writeScheduleStateError(w, r, err)
+		return
 	}
 	s.respondSchedule(w, r, principal, sched.ID, http.StatusOK)
 }
+
+// errAlreadyInState means the schedule is already what the request asked for: nothing to write, nothing to audit.
+var errAlreadyInState = errors.New("already in that state")
 
 func (s *server) resumeSchedule(w http.ResponseWriter, r *http.Request) {
 	sched, principal, ok := s.scheduleToManage(w, r)
 	if !ok {
 		return
 	}
-	switch sched.State {
-	case "done":
-		writeError(w, http.StatusConflict, codeConflict, "this schedule is done; edit it to run it again")
-		return
-	case "paused":
-		owner, err := store.UserByID(r.Context(), s.Pool, sched.OwnerID)
+	err := s.auditedWrite(r, func(ctx context.Context, tx pgx.Tx) (audit.Event, error) {
+		current, err := store.LockScheduleForUpdate(ctx, tx, sched.ID)
 		if err != nil {
-			s.internalError(w, r, err)
-			return
+			return audit.Event{}, err
+		}
+		switch current.State {
+		case "done":
+			return audit.Event{}, errScheduleDone
+		case "active":
+			return audit.Event{}, errAlreadyInState
+		}
+		owner, err := store.UserByID(ctx, tx, current.OwnerID)
+		if err != nil {
+			return audit.Event{}, err
 		}
 		if owner.Disabled {
-			writeError(w, http.StatusConflict, codeConflict, "the owner is disabled; edit the schedule to take it over")
-			return
+			return audit.Event{}, errOwnerDisabled
 		}
 		// The time it was waiting for may be long past: count from now.
-		next, hasNext := timingOf(sched).Next(s.Now())
+		next, hasNext := timingOf(current).Next(s.Now())
 		if !hasNext {
-			writeError(w, http.StatusConflict, codeConflict, "its time has passed; edit the schedule to choose a new one")
-			return
+			return audit.Event{}, errTimePassed
 		}
-		err = s.auditedWrite(r, func(ctx context.Context, tx pgx.Tx) (audit.Event, error) {
-			if err := store.SetScheduleState(ctx, tx, sched.ID, "active", ""); err != nil {
-				return audit.Event{}, err
-			}
-			err := store.SetNextFire(ctx, tx, sched.ID, &next, "active", nil)
-			return audit.Event{Action: "schedule.resume", TargetType: "schedule", TargetID: idString(sched.ID),
-				Detail: map[string]any{"name": sched.Name}}, err
-		})
-		if err != nil {
-			s.writeAccessError(w, r, err, "schedule")
-			return
+		if err := store.SetScheduleState(ctx, tx, current.ID, "active", ""); err != nil {
+			return audit.Event{}, err
 		}
+		err = store.SetNextFire(ctx, tx, current.ID, &next, "active", nil)
+		return audit.Event{Action: "schedule.resume", TargetType: "schedule", TargetID: idString(current.ID),
+			Detail: map[string]any{"name": current.Name}}, err
+	})
+	if err != nil && !errors.Is(err, errAlreadyInState) {
+		s.writeScheduleStateError(w, r, err)
+		return
 	}
 	s.respondSchedule(w, r, principal, sched.ID, http.StatusOK)
 }

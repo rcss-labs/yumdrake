@@ -96,6 +96,9 @@ func (e *Engine) FireDueSchedules(ctx context.Context) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
+			if id == 0 { // nothing was claimed, so there is nothing to skip: the database refuses us
+				return err
+			}
 			e.log.Error("could not fire schedule", "schedule_id", id, "error", err.Error())
 			failed = append(failed, id)
 			continue
@@ -143,12 +146,13 @@ func (e *Engine) fireNextDue(ctx context.Context, except []int64) (id int64, mor
 const internalErrorReason = "internal error; see the orchestrator log"
 
 // isTransient says whether err is the database or the connection failing for a
-// moment (a deadlock, a serialization failure, a lost connection, a shutdown):
+// moment (a deadlock, a serialization failure, a lost connection, a shutdown, a lock that could not be had):
 // the schedule should be tried again, not refused.
 func isTransient(err error) bool {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
-		return strings.HasPrefix(pgErr.Code, "40") || strings.HasPrefix(pgErr.Code, "08") || strings.HasPrefix(pgErr.Code, "57")
+		return strings.HasPrefix(pgErr.Code, "40") || strings.HasPrefix(pgErr.Code, "08") || strings.HasPrefix(pgErr.Code, "57") ||
+			pgErr.Code == "55P03" // lock_not_available
 	}
 	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
