@@ -34,6 +34,8 @@ type fixture struct {
 	// version is the service's version in the manifest ("" for a version-less group).
 	version string
 	timeout time.Duration
+	// logRegion is the region the leg built a Logs client for, if any.
+	logRegion string
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -78,8 +80,9 @@ func (f *fixture) run() queue.Outcome {
 			}
 			return aws.Config{}, nil
 		},
-		Clients:   func(aws.Config) Clients { return Clients{ECS: f.aws, Logs: f.aws} },
-		PollEvery: 5 * time.Second, DefaultTimeout: 10 * time.Minute, Clock: f.clock,
+		Clients:    func(aws.Config) Clients { return Clients{ECS: f.aws, Logs: f.aws} },
+		LogsClient: func(_ aws.Config, region string) LogsAPI { f.logRegion = region; return f.aws },
+		PollEvery:  5 * time.Second, DefaultTimeout: 10 * time.Minute, Clock: f.clock,
 	}
 	return New(d).Execute(context.Background(), f.env, task)
 }

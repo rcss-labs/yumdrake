@@ -270,6 +270,8 @@ func (l *leg) runTaskInput(by string) (*ecs.RunTaskInput, *queue.Outcome) {
 		StartedBy:            aws.String(by),
 		NetworkConfiguration: svc.NetworkConfiguration,
 		PlatformVersion:      svc.PlatformVersion,
+		PlacementConstraints: svc.PlacementConstraints,
+		PlacementStrategy:    svc.PlacementStrategy,
 		Overrides: &ecstypes.TaskOverride{ContainerOverrides: []ecstypes.ContainerOverride{
 			{Name: aws.String(l.plan.Container), Command: slices.Clone(l.plan.Command)},
 		}},
@@ -281,6 +283,9 @@ func (l *leg) runTaskInput(by string) (*ecs.RunTaskInput, *queue.Outcome) {
 		input.CapacityProviderStrategy = svc.CapacityProviderStrategy
 	} else if svc.LaunchType != "" {
 		input.LaunchType = svc.LaunchType
+	}
+	if resolve.UsesServiceConnect(svc) {
+		l.env.Log("warn", resolve.ServiceConnectNote)
 	}
 	return input, nil
 }

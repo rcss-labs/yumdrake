@@ -16,7 +16,11 @@
 // waited for; a start that may have happened and shows no task ends the leg
 // unknown. A new task is started only when no earlier attempt ever intended to.
 //
-// The step succeeds when the named container exited with 0. A task that stops
+// The step succeeds when the named container exited with 0 and the task was
+// stopped only by its own containers or by this leg. A container that is not
+// essential does not stop the task: the leg judges it as soon as it has an exit
+// code, then stops the task. A task stopped by anything else fails the leg.
+// A task that stops
 // without the container ever running has no exit code and fails with the stop
 // reason. On failure the last 50 lines of the container's log are copied into
 // the leg log when it uses the awslogs driver.
@@ -128,7 +132,10 @@ type Deps struct {
 	// account. session names the assumed role session.
 	AWS func(ctx context.Context, accountID, region, session string) (aws.Config, error)
 	// Clients builds the AWS clients; nil means NewClients(cfg, Options).
-	Clients        func(cfg aws.Config) Clients
+	Clients func(cfg aws.Config) Clients
+	// LogsClient builds the Logs client for the region a container's awslogs
+	// options name when it is not the service's; nil means a real client.
+	LogsClient     func(cfg aws.Config, region string) LogsAPI
 	Options        awsx.Options
 	PollEvery      time.Duration // default 5s
 	DefaultTimeout time.Duration // default 15m
@@ -148,6 +155,9 @@ type Result struct {
 type progress struct {
 	TaskDefinition string `json:"task_definition,omitempty"`
 	TaskARN        string `json:"task_arn,omitempty"`
+	// StartedAt is when the task was first started: the timeout counts from it,
+	// also after a takeover.
+	StartedAt time.Time `json:"started_at,omitzero"`
 }
 
 const (
@@ -175,6 +185,17 @@ func New(d Deps) runner.Executor {
 		options := d.Options
 		d.Clients = func(cfg aws.Config) Clients { return NewClients(cfg, options) }
 	}
+	if d.LogsClient == nil {
+		options := d.Options
+		d.LogsClient = func(cfg aws.Config, region string) LogsAPI {
+			return cloudwatchlogs.NewFromConfig(cfg, func(o *cloudwatchlogs.Options) {
+				o.Region = region
+				if options.EndpointURL != "" {
+					o.BaseEndpoint = aws.String(options.EndpointURL)
+				}
+			})
+		}
+	}
 	if d.PollEvery <= 0 {
 		d.PollEvery = 5 * time.Second
 	}
@@ -198,8 +219,11 @@ type leg struct {
 	plan    manifest.StepPlan
 	ref     awsx.ECSServiceRef
 	cl      Clients
-	ops     []store.Op
-	timeout time.Duration
+	cfg     aws.Config
+	// startedAt is when the task was first started, by this attempt or an earlier one.
+	startedAt time.Time
+	ops       []store.Op
+	timeout   time.Duration
 
 	res Result
 }
@@ -277,7 +301,9 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 		env.Log("error", fmt.Sprintf("Could not get credentials for account %s.", task.Run.AWSAccount))
 		return l.end("failed", "could not get credentials for account "+task.Run.AWSAccount, resolve.ErrorDetail("sign-in", err))
 	}
+	l.cfg = cfg
 	l.cl = x.d.Clients(cfg)
+	l.startedAt = saved.StartedAt
 
 	l.res.TaskDefinition, l.res.TaskARN = saved.TaskDefinition, saved.TaskARN
 	if l.res.TaskDefinition == "" {
@@ -298,11 +324,26 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 	} else {
 		l.env.Log("info", "Following the task an earlier attempt started: "+taskID(l.res.TaskARN)+".")
 	}
+	l.settleStartedAt()
 	return l.wait()
 }
 
+// settleStartedAt fills in when the task was first started when no checkpoint
+// said: the time an earlier attempt recorded the start, or now.
+func (l *leg) settleStartedAt() {
+	if !l.startedAt.IsZero() {
+		return
+	}
+	if op, ok := l.opFor(opRunTask + ":" + strconv.FormatInt(l.task.Leg.ID, 10)); ok && !op.At.IsZero() {
+		l.startedAt = op.At
+		return
+	}
+	l.startedAt = l.x.d.Clock.Now()
+}
+
 func (l *leg) checkpoint() *queue.Outcome {
-	if err := l.env.Checkpoint(l.ctx, progress{TaskDefinition: l.res.TaskDefinition, TaskARN: l.res.TaskARN}); err != nil {
+	l.settleStartedAt()
+	if err := l.env.Checkpoint(l.ctx, progress{TaskDefinition: l.res.TaskDefinition, TaskARN: l.res.TaskARN, StartedAt: l.startedAt}); err != nil {
 		l.env.Log("error", "Progress could not be saved.")
 		return l.stopped("unknown", "could not save progress", resolve.ErrorDetail("saving progress", err))
 	}

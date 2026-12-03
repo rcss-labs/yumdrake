@@ -326,3 +326,110 @@ func TestRunTaskLeavesNoRawAWSTextInTheOutcome(t *testing.T) {
 	f.want(out, "failed")
 	f.noRawAWSText(out)
 }
+
+// F2: ECS stops a task only when an essential container exits. A named container
+// that is not essential and finished must end the leg at once, and the task, which
+// the other containers keep running, is stopped by the leg.
+func TestRunTaskJudgesANonEssentialContainerAsSoonAsItExitsAndStopsTheTask(t *testing.T) {
+	f := newFixture(t)
+	f.plan.Container = "migrator"
+	f.timeout = 10 * time.Minute
+	f.aws.sideExit = i32(0)
+	f.want(f.run(), "succeeded")
+	if f.aws.called("ecs:StopTask") != 1 || !strings.Contains(f.log(), "stopping the task") {
+		t.Errorf("calls: %v\n%s", f.aws.calls, f.log())
+	}
+	if waited := f.clock.Now().Sub(t0); waited > time.Minute {
+		t.Errorf("the leg waited %s, it should not wait for the timeout", waited)
+	}
+}
+
+func TestRunTaskANonEssentialContainerThatFailedFailsWithItsCodeAndStopsTheTask(t *testing.T) {
+	f := newFixture(t)
+	f.plan.Container = "migrator"
+	f.aws.sideExit = i32(2)
+	out := f.run()
+	f.want(out, "failed")
+	if out.FailureShort != `container "migrator" exited with code 2` || f.aws.called("ecs:StopTask") != 1 {
+		t.Errorf("short %q, calls %v", out.FailureShort, f.aws.calls)
+	}
+}
+
+// F5: a task stopped by anything but its own containers or this leg is not a
+// success, whatever the container's exit code was (a command may exit 0 on SIGTERM).
+func TestRunTaskStoppedFromOutsideFailsWithTheStopReasonEvenAfterExitZero(t *testing.T) {
+	for _, code := range []ecstypes.TaskStopCode{ecstypes.TaskStopCodeSpotInterruption, ecstypes.TaskStopCodeTerminationNotice, ecstypes.TaskStopCodeUserInitiated} {
+		t.Run(string(code), func(t *testing.T) {
+			f := newFixture(t)
+			f.aws.outsideCode = code
+			out := f.run()
+			f.want(out, "failed")
+			if !strings.Contains(out.FailureShort, string(code)) {
+				t.Errorf("short = %q, want the stop code", out.FailureShort)
+			}
+			f.noRawAWSText(out)
+		})
+	}
+}
+
+// F1: ECS can briefly not know a task it has just started.
+func TestRunTaskAMissingAnswerRightAfterTheStartIsRetriedBeforeItEndsUnknown(t *testing.T) {
+	f := newFixture(t)
+	f.aws.missingPolls = 3
+	f.want(f.run(), "succeeded")
+}
+
+// The timeout counts from the first start, not from a takeover.
+func TestRunTaskTimeoutIsMeasuredFromTheRecordedStartAfterATakeover(t *testing.T) {
+	f := newFixture(t)
+	f.timeout = 10 * time.Minute
+	f.env.Attempt = 2
+	f.aws.neverStops = true
+	arn := f.startedTask(0)
+	f.aws.tasks[arn].neverStops = true
+	raw, _ := json.Marshal(progress{TaskDefinition: taskDef, TaskARN: arn, StartedAt: t0.Add(-9*time.Minute - 50*time.Second)})
+	f.env.Resumed = raw
+	out := f.run()
+	f.want(out, "failed")
+	if waited := f.clock.Now().Sub(t0); waited > time.Minute {
+		t.Errorf("the leg waited %s after a takeover, the timeout was nearly spent", waited)
+	}
+}
+
+// The log stream name needs the prefix; the region is the container's own.
+func TestRunTaskLogTailNeedsAStreamPrefixAndSaysWhyItIsNotShown(t *testing.T) {
+	f := newFixture(t)
+	f.aws.exit = i32(1)
+	f.aws.defs[taskDef].ContainerDefinitions[0].LogConfiguration.Options = map[string]string{"awslogs-group": logGroup}
+	f.want(f.run(), "failed")
+	if f.aws.called("logs:GetLogEvents") != 0 || !strings.Contains(f.log(), "awslogs-stream-prefix") {
+		t.Errorf("calls %v\n%s", f.aws.calls, f.log())
+	}
+}
+
+func TestRunTaskReadsTheLogFromTheRegionTheContainerNames(t *testing.T) {
+	f := newFixture(t)
+	f.aws.exit = i32(1)
+	f.aws.defs[taskDef].ContainerDefinitions[0].LogConfiguration.Options["awslogs-region"] = "us-east-1"
+	f.want(f.run(), "failed")
+	if f.logRegion != "us-east-1" || f.aws.called("logs:GetLogEvents") != 1 {
+		t.Errorf("region %q, calls %v", f.logRegion, f.aws.calls)
+	}
+}
+
+// F4: placement is copied; Service Connect is not joined, and the log says so.
+func TestRunTaskCopiesThePlacementOfTheServiceAndSaysItDoesNotJoinServiceConnect(t *testing.T) {
+	f := newFixture(t)
+	f.aws.svc.PlacementConstraints = []ecstypes.PlacementConstraint{{Type: ecstypes.PlacementConstraintTypeMemberOf, Expression: aws.String("attribute:ecs.instance-type =~ m5.*")}}
+	f.aws.svc.PlacementStrategy = []ecstypes.PlacementStrategy{{Type: ecstypes.PlacementStrategyTypeSpread, Field: aws.String("instanceId")}}
+	f.aws.svc.Deployments = []ecstypes.Deployment{{Status: aws.String("PRIMARY"), ServiceConnectConfiguration: &ecstypes.ServiceConnectConfiguration{Enabled: true}}}
+	f.want(f.run(), "succeeded")
+	in := f.aws.runInputs[0]
+	if len(in.PlacementConstraints) != 1 || aws.ToString(in.PlacementConstraints[0].Expression) != "attribute:ecs.instance-type =~ m5.*" ||
+		len(in.PlacementStrategy) != 1 || aws.ToString(in.PlacementStrategy[0].Field) != "instanceId" {
+		t.Errorf("placement = %+v %+v", in.PlacementConstraints, in.PlacementStrategy)
+	}
+	if !strings.Contains(f.log(), "the task does not join Service Connect; it cannot reach other services by their Service Connect names") {
+		t.Errorf("no Service Connect line:\n%s", f.log())
+	}
+}

@@ -16,13 +16,35 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/steps/resolve"
 )
 
-// wait polls the task until it stops, honours the step's timeout and a cancel
-// (both stop the task), and judges how it ended.
+// The reasons this leg gives when it stops the task. A takeover reads them back
+// from the stopped task to know the stop was its own.
+const (
+	reasonCancel  = "yumdrake: the step was cancelled"
+	reasonTimeout = "yumdrake: the step's timeout passed"
+	reasonDone    = "yumdrake: the container finished and is not essential"
+)
+
+// chosenExit is the exit code of the container the step runs, nil while it has
+// not stopped (or never ran).
+func (l *leg) chosenExit(task ecstypes.Task) *int32 {
+	for _, c := range task.Containers {
+		if aws.ToString(c.Name) == l.plan.Container {
+			return c.ExitCode
+		}
+	}
+	return nil
+}
+
+// wait polls the task until it stops, honours the step's timeout (counted from
+// the first start) and a cancel (both stop the task), and judges how it ended.
+// A container that is not essential does not stop the task when it exits, so
+// the leg judges as soon as the container has an exit code and stops the task.
 func (l *leg) wait() queue.Outcome {
 	clock := l.x.d.Clock
 	arn := l.res.TaskARN
-	deadline := clock.Now().Add(l.timeout)
+	deadline := l.startedAt.Add(l.timeout)
 	var failingSince, stopAt time.Time
+	var earlyExit *int32
 	stopSent, timedOut, cancelled := false, false, false
 	for {
 		if l.ctx.Err() != nil {
@@ -33,24 +55,37 @@ func (l *leg) wait() queue.Outcome {
 		switch {
 		case err != nil && l.ctx.Err() != nil:
 			continue
-		case err != nil:
+		case err != nil || !found:
+			// A task this leg started or adopted is there; ECS can briefly not
+			// know one it has just started, so MISSING is a failed read first.
 			if failingSince.IsZero() {
 				failingSince = clock.Now()
-				l.env.Log("warn", fmt.Sprintf("The task could not be read (%s); trying again.", codeOf(err)))
+				if err != nil {
+					l.env.Log("warn", fmt.Sprintf("The task could not be read (%s); trying again.", codeOf(err)))
+				} else {
+					l.env.Log("warn", "ECS does not know the task yet; trying again.")
+				}
 			}
 			if clock.Now().Sub(failingSince) >= readFailureLimit {
+				if err == nil {
+					l.env.Log("error", "ECS no longer knows the task.")
+					return l.end("unknown", "ECS no longer knows the task", "it may have run to the end without its result being seen")
+				}
 				l.env.Log("error", "The task could not be read for "+readFailureLimit.String()+"; the outcome is not known.")
 				return l.end("unknown", "could not read the task for "+readFailureLimit.String(), resolve.ErrorDetail("ecs:DescribeTasks", err))
 			}
-		case !found:
-			l.env.Log("error", "ECS no longer knows the task.")
-			return l.end("unknown", "ECS no longer knows the task", "it may have run to the end without its result being seen")
 		default:
 			failingSince = time.Time{}
 			if aws.ToString(task.LastStatus) == "STOPPED" {
-				return l.judge(task, timedOut, cancelled)
+				return l.judge(task, earlyExit, timedOut, cancelled)
 			}
 			now := clock.Now()
+			if code := l.chosenExit(task); code != nil && !stopSent {
+				// Read before the stop, and remember the stop is this leg's.
+				earlyExit, stopSent, stopAt = code, true, now
+				l.env.Log("info", fmt.Sprintf("Container %q exited with code %d while the task is still running (it is not essential, so ECS leaves the task running); stopping the task.", l.plan.Container, *code))
+				l.stopTask(arn, reasonDone)
+			}
 			switch {
 			case stopSent && now.Sub(stopAt) > stopGrace:
 				l.env.Log("error", "The task did not stop when asked to.")
@@ -58,11 +93,11 @@ func (l *leg) wait() queue.Outcome {
 			case !stopSent && l.env.CancelRequested(l.ctx):
 				cancelled, stopSent, stopAt = true, true, now
 				l.env.Log("warn", "A cancel was requested; stopping the task.")
-				l.stopTask(arn, "yumdrake: the step was cancelled")
+				l.stopTask(arn, reasonCancel)
 			case !stopSent && now.After(deadline):
 				timedOut, stopSent, stopAt = true, true, now
 				l.env.Log("error", "The task did not finish within "+l.timeout.String()+"; stopping the task.")
-				l.stopTask(arn, "yumdrake: the step's timeout passed")
+				l.stopTask(arn, reasonTimeout)
 			}
 		}
 		if err := clock.Sleep(l.ctx, l.x.d.PollEvery); err != nil {
@@ -104,21 +139,32 @@ func (l *leg) stopTask(arn, reason string) {
 // judge says how a stopped task ended. Only an exit code of 0 from the named
 // container is success: a container that never ran has no exit code, and a
 // missing code is never read as 0.
-func (l *leg) judge(task ecstypes.Task, timedOut, cancelled bool) queue.Outcome {
-	var exit *int32
+//
+// Success also needs the task not to have been stopped by anything but its own
+// containers exiting or this leg (a Spot interruption, a termination notice or
+// someone else's stop fails the leg whatever the exit code: a command may exit 0
+// on SIGTERM). earlyExit is the code read before this leg stopped a task whose
+// container is not essential.
+func (l *leg) judge(task ecstypes.Task, earlyExit *int32, timedOut, cancelled bool) queue.Outcome {
+	exit := l.chosenExit(task)
 	var containerReason string
 	for _, c := range task.Containers {
 		if aws.ToString(c.Name) == l.plan.Container {
-			exit = c.ExitCode
 			containerReason = safeReason(aws.ToString(c.Reason), 80)
 		}
 	}
-	ours := task.StopCode == ecstypes.TaskStopCodeUserInitiated
+	reason := aws.ToString(task.StoppedReason)
+	earlyStop := earlyExit != nil || reason == reasonDone
+	if earlyExit != nil {
+		exit = earlyExit
+	}
+	// A takeover finds the stop an earlier attempt of this leg made by its reason.
+	cancelled = cancelled || reason == reasonCancel
+	timedOut = timedOut || reason == reasonTimeout
+	userInitiated := task.StopCode == ecstypes.TaskStopCodeUserInitiated
+	ours := userInitiated && (cancelled || timedOut || earlyStop)
+	fromOutside := task.StopCode != "" && task.StopCode != ecstypes.TaskStopCodeEssentialContainerExited && !ours
 	switch {
-	case exit != nil && *exit == 0 && (!ours || (!cancelled && !timedOut)):
-		l.res.ExitCode = exit
-		l.env.Log("ok", fmt.Sprintf("Container %q exited with code 0.", l.plan.Container))
-		return l.end("succeeded", "", "")
 	case cancelled && ours:
 		l.env.Log("warn", "The task was stopped because the step was cancelled.")
 		return l.end("cancelled", "cancelled while the task was running", "the task was stopped; what it had done is not undone")
@@ -126,6 +172,19 @@ func (l *leg) judge(task ecstypes.Task, timedOut, cancelled bool) queue.Outcome 
 		l.env.Log("error", "The task did not finish within "+l.timeout.String()+"; it was stopped.")
 		l.showLogTail(task)
 		return l.end("failed", "the task did not finish within "+l.timeout.String(), "the task was stopped")
+	case exit != nil && *exit == 0 && !fromOutside:
+		l.res.ExitCode = exit
+		l.env.Log("ok", fmt.Sprintf("Container %q exited with code 0.", l.plan.Container))
+		return l.end("succeeded", "", "")
+	case exit != nil && fromOutside:
+		l.res.ExitCode = exit
+		text := fmt.Sprintf("the task was stopped by %s", task.StopCode)
+		if why := safeReason(reason, 120); why != "" {
+			text += " (" + why + ")"
+		}
+		l.env.Log("error", fmt.Sprintf("%s; container %q had exit code %d, which does not count for a task stopped from outside.", text, l.plan.Container, *exit))
+		l.showLogTail(task)
+		return l.end("failed", text, fmt.Sprintf("container %q had exit code %d, which does not count for a task stopped from outside", l.plan.Container, *exit))
 	case exit != nil:
 		l.res.ExitCode = exit
 		l.env.Log("error", fmt.Sprintf("Container %q exited with code %d.", l.plan.Container, *exit))
@@ -167,10 +226,19 @@ func (l *leg) showLogTail(task ecstypes.Task) {
 			l.env.Log("info", "The container does not use the awslogs log driver, so its log is not shown here.")
 			return
 		}
-		stream := fmt.Sprintf("%s/%s/%s", cfg.Options["awslogs-stream-prefix"], l.plan.Container, taskID(aws.ToString(task.TaskArn)))
+		prefix := cfg.Options["awslogs-stream-prefix"]
+		if prefix == "" {
+			l.env.Log("info", "The container's log options have no awslogs-stream-prefix, so its log stream cannot be named and its log is not shown here.")
+			return
+		}
+		logs := l.cl.Logs
+		if region := cfg.Options["awslogs-region"]; region != "" && region != l.ref.Region {
+			logs = l.x.d.LogsClient(l.cfg, region)
+		}
+		stream := fmt.Sprintf("%s/%s/%s", prefix, l.plan.Container, taskID(aws.ToString(task.TaskArn)))
 		var out *cloudwatchlogs.GetLogEventsOutput
 		err := l.readRetry(func(ctx context.Context) (err error) {
-			out, err = l.cl.Logs.GetLogEvents(ctx, &cloudwatchlogs.GetLogEventsInput{
+			out, err = logs.GetLogEvents(ctx, &cloudwatchlogs.GetLogEventsInput{
 				LogGroupName: aws.String(cfg.Options["awslogs-group"]), LogStreamName: aws.String(stream),
 				StartFromHead: aws.Bool(false), Limit: aws.Int32(LogTailLines),
 			})

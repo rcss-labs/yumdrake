@@ -71,6 +71,13 @@ type fakeTask struct {
 	stopReason  string
 	neverStops  bool // runs until StopTask
 	stoppedByUs bool
+	stopText    string // the reason the StopTask call gave
+	// sideExit: the chosen container exits with this code while the task goes on
+	// running (a container that is not essential).
+	sideExit *int32
+	// outsideCode: the task is stopped by something other than its containers
+	// (a Spot interruption, someone else) with the container's exit code kept.
+	outsideCode ecstypes.TaskStopCode
 }
 
 // fakeAWS is an in-memory ECS: one service, task definitions, tasks and logs.
@@ -89,11 +96,16 @@ type fakeAWS struct {
 	// What a started task does.
 	exit        *int32
 	stopReason  string
-	runsFor     int  // polls before the task stops
-	neverStops  bool // runs until StopTask
-	runFailures []ecstypes.Failure
-	logLines    []string
-	logErr      error
+	sideExit    *int32
+	outsideCode ecstypes.TaskStopCode
+	// missingPolls: that many reads of a task by its ARN say MISSING first, as
+	// ECS does for a task it has only just started.
+	missingPolls int
+	runsFor      int  // polls before the task stops
+	neverStops   bool // runs until StopTask
+	runFailures  []ecstypes.Failure
+	logLines     []string
+	logErr       error
 
 	failNext     map[string][]error
 	failAlways   map[string]error
@@ -248,7 +260,7 @@ func (f *fakeAWS) RunTask(_ context.Context, in *ecs.RunTaskInput, _ ...func(*ec
 		TaskArn: aws.String(arn), TaskDefinitionArn: in.TaskDefinition, StartedBy: in.StartedBy, LastStatus: aws.String("PROVISIONING"),
 		Containers: []ecstypes.Container{{Name: aws.String(name)}}, CreatedAt: aws.Time(f.clock.Now()),
 	}
-	f.tasks[arn] = &fakeTask{task: task, tags: in.Tags, pollsLeft: f.runsFor, exit: f.exit, stopReason: f.stopReason, neverStops: f.neverStops}
+	f.tasks[arn] = &fakeTask{task: task, tags: in.Tags, pollsLeft: f.runsFor, exit: f.exit, stopReason: f.stopReason, neverStops: f.neverStops || f.sideExit != nil, sideExit: f.sideExit, outsideCode: f.outsideCode}
 	if err := f.applyThenErr["ecs:RunTask"]; err != nil {
 		delete(f.applyThenErr, "ecs:RunTask")
 		return nil, err
@@ -264,6 +276,7 @@ func (f *fakeAWS) StopTask(_ context.Context, in *ecs.StopTaskInput, _ ...func(*
 	}
 	if t := f.tasks[aws.ToString(in.Task)]; t != nil {
 		t.stoppedByUs, t.neverStops, t.pollsLeft = true, false, 0
+		t.stopText = aws.ToString(in.Reason)
 	}
 	return &ecs.StopTaskOutput{}, nil
 }
@@ -272,6 +285,13 @@ func (f *fakeAWS) StopTask(_ context.Context, in *ecs.StopTaskInput, _ ...func(*
 func (f *fakeAWS) settleTask(t *fakeTask) {
 	if t.neverStops {
 		t.task.LastStatus = aws.String("RUNNING")
+		if t.sideExit != nil {
+			if t.pollsLeft > 0 {
+				t.pollsLeft--
+			} else {
+				t.task.Containers[0].ExitCode = t.sideExit
+			}
+		}
 		return
 	}
 	if t.pollsLeft > 0 {
@@ -283,8 +303,14 @@ func (f *fakeAWS) settleTask(t *fakeTask) {
 	switch {
 	case t.stoppedByUs:
 		t.task.StopCode = ecstypes.TaskStopCodeUserInitiated
-		t.task.StoppedReason = aws.String("yumdrake: stopped")
-		t.task.Containers[0].ExitCode = i32(137)
+		t.task.StoppedReason = aws.String(t.stopText)
+		if t.sideExit == nil {
+			t.task.Containers[0].ExitCode = i32(137)
+		}
+	case t.outsideCode != "":
+		t.task.StopCode = t.outsideCode
+		t.task.StoppedReason = aws.String("Spot interruption: secret detail")
+		t.task.Containers[0].ExitCode = t.exit
 	case t.exit == nil:
 		t.task.StopCode = ecstypes.TaskStopCodeTaskFailedToStart
 		t.task.StoppedReason = aws.String(t.stopReason)
@@ -306,6 +332,10 @@ func (f *fakeAWS) DescribeTasks(_ context.Context, in *ecs.DescribeTasksInput, _
 	out := &ecs.DescribeTasksOutput{}
 	for _, arn := range in.Tasks {
 		t := f.tasks[arn]
+		if t != nil && len(in.Include) == 0 && f.missingPolls > 0 {
+			f.missingPolls--
+			t = nil
+		}
 		if t == nil {
 			out.Failures = append(out.Failures, ecstypes.Failure{Arn: aws.String(arn), Reason: aws.String("MISSING")})
 			continue
