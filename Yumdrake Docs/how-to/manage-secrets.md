@@ -25,7 +25,24 @@ The check reads the text of the ARN only. Yumdrake does not call AWS when you sa
 The account and the prefix are set on the orchestrator (see [Configuration](../configuration.md)):
 
 - `YUMDRAKE_SECRETS_ACCOUNT`, the 12-digit account id. While it is not set, the page says so and no entry can be created.
-- `YUMDRAKE_SECRETS_PREFIX`, default `yumdrake-jobs/`. It must end with `/`.
+- `YUMDRAKE_SECRETS_PREFIX`, default `yumdrake-jobs/`. It must end with `/`, or be `*` (see below).
+
+### Allow any secret name
+
+Set `YUMDRAKE_SECRETS_PREFIX=*` (on the orchestrator and on the runner) to let an entry point at a secret with any name in `YUMDRAKE_SECRETS_ACCOUNT`. The account check stays; only the name check is dropped, and Admin, Secrets says "any secret name".
+
+With `*`, Yumdrake no longer limits which secrets a job can use. A person with `manage_secrets` can reference any secret in the account that the runner and the execution role may read, including the deployment's own secrets, and every job can then name it. IAM is the only limit, so give the roles access by a tag on the secret. For example, tag each job secret `yumdrake_job` = `yes` and allow `secretsmanager:GetSecretValue` on `arn:aws:secretsmanager:<region>:<account>:secret:*` with this condition:
+
+```json
+{
+  "Effect": "Allow",
+  "Action": "secretsmanager:GetSecretValue",
+  "Resource": "arn:aws:secretsmanager:<region>:<account>:secret:*",
+  "Condition": { "StringEquals": { "secretsmanager:ResourceTag/yumdrake_job": "yes" } }
+}
+```
+
+Also add an explicit `Deny` for `secretsmanager:GetSecretValue` on Yumdrake's own secrets (the database password and the like), so a wrong tag on one of them cannot expose it. A job whose secret is refused by IAM fails with a message that the runner's AWS identity may not read it.
 
 ## Use a secret in a run-code step
 
@@ -52,7 +69,7 @@ What happens:
 
 ### What you need in AWS
 
-Allow `secretsmanager:GetSecretValue` on `arn:aws:secretsmanager:<region>:<account>:secret:yumdrake-jobs/*` to both:
+Allow `secretsmanager:GetSecretValue` on `arn:aws:secretsmanager:<region>:<account>:secret:yumdrake-jobs/*` (with `YUMDRAKE_SECRETS_PREFIX=*`, use the tag condition above) to both:
 
 - the **run-code execution role** (`YUMDRAKE_RUN_CODE_EXECUTION_ROLE_ARN`), so ECS can inject the value; and
 - the **runner's role**, so it can read the value to mask it.

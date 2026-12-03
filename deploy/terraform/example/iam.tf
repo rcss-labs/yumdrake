@@ -256,6 +256,15 @@ data "aws_iam_policy_document" "runner_task" {
       sid       = "ReadJobSecretsToMaskThem"
       actions   = ["secretsmanager:GetSecretValue"]
       resources = [local.job_secrets_arn_pattern] # *: the random suffix Secrets Manager adds to a secret's ARN
+
+      dynamic "condition" {
+        for_each = var.job_secrets_tag
+        content {
+          test     = "StringEquals"
+          variable = "secretsmanager:ResourceTag/${condition.key}"
+          values   = [condition.value]
+        }
+      }
     }
   }
 

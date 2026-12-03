@@ -43,6 +43,19 @@ describe('the Secrets section', () => {
     ).toBeInTheDocument()
   })
 
+  it('says any secret name is allowed when the prefix is *, and does not check the name', async () => {
+    mockState().secretsSettings = { account: '111122223333', prefix: '*' }
+    await openSection()
+    expect(
+      screen.getByText('Yumdrake stores only the reference. Put the value in AWS Secrets Manager under any secret name in account 111122223333.'),
+    ).toBeInTheDocument()
+    const arn = 'arn:aws:secretsmanager:eu-west-1:111122223333:secret:prod/api-AbC123'
+    const form = await fillAddForm({ name: 'api_key', label: 'Partner API key', arn })
+    await userEvent.click(within(form).getByRole('button', { name: 'Add secret' }))
+    expect(await screen.findByRole('row', { name: /api_key/ })).toBeInTheDocument()
+    expect(writes()).toHaveLength(1)
+  })
+
   it('shows an administrator the section too', async () => {
     await openSection(adminMe)
     expect(screen.getByRole('tab', { name: 'Secrets' })).toBeInTheDocument()

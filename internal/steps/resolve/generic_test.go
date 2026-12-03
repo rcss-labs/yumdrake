@@ -676,6 +676,28 @@ func TestARunCodeStepPlanRefusesAnARNOutsideTheAccountOrPrefix(t *testing.T) {
 	}
 }
 
+func TestARunCodeStepPlanWithAnyNamePrefixPinsAnyNameInTheAccount(t *testing.T) {
+	const arn = "arn:aws:secretsmanager:eu-west-1:123456789012:secret:prod/npm_token-AbC123"
+	h, task := newFrontendHarness(t, []spec.Step{runCodeStepWithSecrets()})
+	withSecrets(h, map[string]string{"npm_token": arn})
+	h.deps.SecretsPrefix = "*"
+	out, m := h.run(t, task)
+	if out.State != "succeeded" {
+		t.Fatalf("State = %q (%s %s)", out.State, out.FailureShort, out.FailureDetail)
+	}
+	if plan := serviceOf(t, m, "site").Steps[0]; len(plan.Secrets) != 1 || plan.Secrets[0].ARN != arn {
+		t.Errorf("plan secrets = %+v", plan.Secrets)
+	}
+
+	otherAccount := strings.Replace(arn, "123456789012", "999999999999", 1)
+	h, task = newFrontendHarness(t, []spec.Step{runCodeStepWithSecrets()})
+	withSecrets(h, map[string]string{"npm_token": otherAccount})
+	h.deps.SecretsPrefix = "*"
+	if out, _ := h.run(t, task); out.State != "failed" {
+		t.Errorf("another account with * : State = %q, want failed", out.State)
+	}
+}
+
 func TestARunCodeStepWithSecretsFailsWhenTheRunnerHasNoSecretsAccount(t *testing.T) {
 	h, task := newFrontendHarness(t, []spec.Step{runCodeStepWithSecrets()})
 	withSecrets(h, map[string]string{"npm_token": npmRefARN})

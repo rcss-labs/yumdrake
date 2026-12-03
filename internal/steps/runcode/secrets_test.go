@@ -195,6 +195,21 @@ func TestAMaskingValueThatCannotBeFetchedFailsTheLegBeforeTheTask(t *testing.T) 
 	}
 }
 
+func TestAnAccessDeniedSecretSaysTheRunnersIdentityMayNotReadIt(t *testing.T) {
+	h := newHarness(t, withSecret("NPM_TOKEN", "npm_token", npmARN, "value-one-1234"))
+	h.sm.errs = map[string]error{npmARN: refusal(403, "AccessDeniedException")}
+	out := h.execute()
+	wantState(t, out, "failed")
+	for _, want := range []string{"npm_token", "may not read", "IAM policy", "tag"} {
+		if !strings.Contains(out.FailureShort+" "+out.FailureDetail, want) {
+			t.Errorf("the failure does not say %q: %q / %q", want, out.FailureShort, out.FailureDetail)
+		}
+	}
+	if strings.Contains(out.FailureShort+out.FailureDetail+h.lines(), npmARN) {
+		t.Error("the ARN reached the outcome or the log")
+	}
+}
+
 func TestTheCacheKeyIgnoresValuesButNotTheARNs(t *testing.T) {
 	key := func(mods ...func(*harness)) string {
 		h := newHarness(t, append([]func(*harness){cacheOn()}, mods...)...)

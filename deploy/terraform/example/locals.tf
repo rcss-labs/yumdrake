@@ -40,7 +40,7 @@ locals {
   run_code_cluster_name   = local.run_code_enabled ? element(split("/", var.run_code_cluster_arn), 1) : ""
   run_code_passable_roles = compact([var.run_code_execution_role_arn, var.run_code_task_role_arn])
   # The secrets a job step may use: this account and region, this prefix only.
-  job_secrets_arn_pattern = "arn:${local.partition}:secretsmanager:${var.region}:${local.account_id}:secret:${var.job_secrets_prefix}*"
+  job_secrets_arn_pattern = "arn:${local.partition}:secretsmanager:${var.region}:${local.account_id}:secret:${var.job_secrets_prefix == "*" ? "*" : "${var.job_secrets_prefix}*"}"
   log_archive_bucket_name = "${local.name}-log-archive-${local.account_id}"
 
   # One database URL per login, none with a password (PGPASSWORD carries it).

@@ -93,6 +93,8 @@ What it does not protect against:
 
 The execution role and the runner's role need `secretsmanager:GetSecretValue` only on `yumdrake-jobs/*` (and `kms:Decrypt` for a customer-managed key); see [Manage secrets](how-to/manage-secrets.md#what-you-need-in-aws).
 
+With `YUMDRAKE_SECRETS_PREFIX=*` any secret name in the account is allowed, so IAM is the only limit on what a job can read, and anyone with `manage_secrets` can make any readable secret usable by every job. Limit the two roles by a tag on the secret (for example `secretsmanager:ResourceTag/yumdrake_job` equal to `yes`) and deny the deployment's own secrets explicitly; see [Allow any secret name](how-to/manage-secrets.md#allow-any-secret-name).
+
 ## The URL check of verify
 
 A `verify` step with a `url` makes the runner call an address chosen by whoever writes the job. The runner refuses loopback, link-local (including the cloud metadata service), unspecified and multicast addresses, and resolves a name once, then connects to the address it checked. Private ranges are allowed on purpose. Everything the runner's network can reach in them can be called by a job author, and a status or a text match can tell the author whether it answered. Deny what must stay out of reach with `YUMDRAKE_VERIFY_URL_DENY`: **at least the addresses of Yumdrake's own PostgreSQL, Valkey and API**, and any internal service whose answer should not be probed. With `YUMDRAKE_VERIFY_URL_ALLOW` you can instead list the only hosts and ranges a job may ask. A refused address fails the step with `the URL resolves to an address verify may not call` or `the URL is not allowed by the runner's settings`. The answer is never logged.

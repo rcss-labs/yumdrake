@@ -101,7 +101,7 @@ An administrator with `manage_connections` sets two instance-wide defaults in th
 | `YUMDRAKE_MAX_EVENT_STREAMS` | `200` | No | Whole number from 1 to 10000. The most live event streams (`GET /api/v1/runs/{id}/events`) one orchestrator process serves at once. Over it, the answer is `429`. |
 | `YUMDRAKE_MAX_EVENT_STREAMS_PER_USER` | `8` | No | Whole number from 1 to 100. The most event streams one user may hold at once. |
 | `YUMDRAKE_SECRETS_ACCOUNT` | empty | No | The 12-digit AWS account id the orchestrator runs in. Secret references ([Manage secrets](how-to/manage-secrets.md)) must point into it. While it is unset, no secret reference can be created. |
-| `YUMDRAKE_SECRETS_PREFIX` | `yumdrake-jobs/` | No | The prefix a referenced secret's name must start with in AWS Secrets Manager. Must end with `/`. |
+| `YUMDRAKE_SECRETS_PREFIX` | `yumdrake-jobs/` | No | The prefix a referenced secret's name must start with in AWS Secrets Manager. Must end with `/`, or be `*` to allow any secret name in `YUMDRAKE_SECRETS_ACCOUNT`; IAM is then the only limit (see [Manage secrets](how-to/manage-secrets.md#allow-any-secret-name)). |
 | `YUMDRAKE_LOG_ARCHIVE_DIR` | empty | No | Absolute path. When set, logs of settled legs are moved there from PostgreSQL, encrypted, and are still served by the API. Cannot be combined with `YUMDRAKE_LOG_BUCKET`. |
 | `YUMDRAKE_LOG_BUCKET` | empty | No | S3 bucket (3 to 63 lowercase letters, digits, `-` or `.`) that settled legs' logs are archived to, as `runs/<run>/legs/<leg>.ndjson.gz`, with S3-managed encryption. Uses the orchestrator's own AWS identity. Cannot be combined with `YUMDRAKE_LOG_ARCHIVE_DIR`. |
 | `YUMDRAKE_LOG_ARCHIVE_INTERVAL` | `1m` | No | How often settled legs are archived. Used only when an archive is set. |
@@ -149,7 +149,7 @@ A `run-code` step runs the job's own shell code in a one-off Fargate task. The r
 | `YUMDRAKE_RUN_CODE_CAPACITY_PROVIDER` | `FARGATE_SPOT` | No | Capacity provider of the task. `FARGATE` runs it on on-demand capacity. The cluster must have the provider attached. |
 | `YUMDRAKE_RUN_CODE_CPU_ARCHITECTURE` | `X86_64` | No | `X86_64` or `ARM64`. The images the jobs name must be built for it. |
 | `YUMDRAKE_SECRETS_ACCOUNT` | empty | For steps with `secrets` | The 12-digit account id the secrets live in; the same value as on the orchestrator. At plan time the runner refuses a secret whose ARN is in another account, and a step that uses secrets fails its plan while this is unset. |
-| `YUMDRAKE_SECRETS_PREFIX` | `yumdrake-jobs/` | No | The prefix a secret's name must start with; the same value as on the orchestrator. Must end with `/`. |
+| `YUMDRAKE_SECRETS_PREFIX` | `yumdrake-jobs/` | No | The prefix a secret's name must start with; the same value as on the orchestrator. Must end with `/`, or be `*` for any secret name in the account. |
 | `YUMDRAKE_RUN_CODE_S3_ENDPOINT` | empty | No | The S3 address put in the links the task uses, when it differs from the runner's own (an emulator reached by another host name from inside a container). Leave it empty on AWS. |
 
 How a step runs:
