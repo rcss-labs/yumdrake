@@ -118,7 +118,7 @@ func TestValidateFollowsAnIncludeInTheJobsFolder(t *testing.T) {
 	if err := os.CopyFS(dir, os.DirFS(validTree)); err != nil {
 		t.Fatal(err)
 	}
-	original, err := os.ReadFile(filepath.Join(dir, "jobs", "deploy-backend.yaml"))
+	original, err := os.ReadFile(filepath.Join(validTree, "jobs", "deploy-backend.yaml")) //nolint:gosec // fixed fixture path
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func TestValidateFollowsAnIncludeInTheJobsFolder(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, "jobs", "steps"), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(jobFile, []byte(job), 0o600); err != nil {
+	if err := os.WriteFile(jobFile, []byte(job), 0o600); err != nil { //nolint:gosec // a file in the test's temporary folder
 		t.Fatal(err)
 	}
 	stepsFile := filepath.Join(dir, "jobs", "steps", "roll.yaml")
