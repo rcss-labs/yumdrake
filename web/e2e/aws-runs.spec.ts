@@ -2,6 +2,7 @@ import { expect, test, type Browser, type Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { chooseOption } from './select'
 
 // The whole deployment flow in a real browser, against real steps on Floci: the real orchestrator, the production
 // runner (copy-config and ecs-deploy, no fake step), PostgreSQL, Valkey, a fake GitHub and two seeded AWS accounts
@@ -71,12 +72,12 @@ async function startRun(page: Page, environment: string, version: string, overri
   await openJob(page)
   await page.getByRole('tab', { name: 'Run' }).click()
   await expect(page.getByRole('heading', { name: 'Environment', level: 2 })).toBeVisible()
-  await page.getByLabel('Environment', { exact: true }).selectOption({ label: `${environment} (${environment.startsWith('prod') ? 'prod' : 'dev'})` })
-  await page.getByLabel('Everything version').selectOption(version)
+  await chooseOption(page, page.getByLabel('Environment', { exact: true }), { label: `${environment} (${environment.startsWith('prod') ? 'prod' : 'dev'})` })
+  await chooseOption(page, page.getByLabel('Everything version'), version)
   if (Object.keys(overrides).length > 0) {
     for (const [service, tag] of Object.entries(overrides)) {
       await page.getByRole('button', { name: `Change version of ${service}` }).click()
-      await page.getByLabel(`Version for ${service}`).selectOption(tag)
+      await chooseOption(page, page.getByLabel(`Version for ${service}`), tag)
     }
   }
   await expect(page.getByText('3 services selected')).toBeVisible()

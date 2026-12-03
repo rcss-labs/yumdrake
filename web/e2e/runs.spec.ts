@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { planned, stubApprovals, stubFreezes, stubPlanRoutes } from './stubs'
 import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { chooseOption } from './select'
 
 // A run flow in a real browser: the real orchestrator, the real runner and the run engine's fake steps.
 // The fake steps take 2 s each and a "slow" version 30 s (fixed in cmd/runner), so the timeouts here are long.
@@ -37,7 +38,7 @@ test.afterEach(async ({ browserName }, testInfo) => {
 async function chooseRun(page: Page, backendsVersion: string) {
   await page.getByRole('tab', { name: 'Run' }).click()
   await expect(page.getByRole('heading', { name: 'Environment', level: 2 })).toBeVisible()
-  await page.getByLabel('Backend services version').selectOption(backendsVersion)
+  await chooseOption(page, page.getByLabel('Backend services version'), backendsVersion)
   planned.backends = backendsVersion
   await expect(page.getByText('1 service selected')).toBeVisible()
   return page.getByRole('button', { name: 'Run', exact: true })

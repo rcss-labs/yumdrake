@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { stubApprovals, stubFreezes, stubPlanRoutes } from './stubs'
+import { chooseOption, expectValue } from './select'
 
 const baseURL = process.env.YUMDRAKE_E2E_BASE_URL ?? ''
 const email = process.env.YUMDRAKE_E2E_EMAIL ?? ''
@@ -37,8 +38,8 @@ test('a person creates a weekly schedule, sees it listed, pauses it and deletes 
   // Create a weekly schedule: Monday and Friday at 20:00.
   await page.getByRole('link', { name: 'New schedule' }).click()
   await page.getByLabel('Name').fill(scheduleName)
-  await page.getByLabel('Job').selectOption({ label: jobTitle })
-  await expect(page.getByLabel('Environment')).toHaveValue('hetzner-01')
+  await chooseOption(page, page.getByLabel('Job'), { label: jobTitle })
+  await expectValue(page.getByLabel('Environment'), 'hetzner-01')
   await page.getByRole('button', { name: 'Weekly' }).click()
   await page.getByRole('checkbox', { name: 'Mon' }).check()
   await page.getByRole('checkbox', { name: 'Fri' }).check()

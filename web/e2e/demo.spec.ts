@@ -1,4 +1,5 @@
 import { type APIRequestContext, expect, request, test } from '@playwright/test'
+import { chooseOption, expectOptions } from './select'
 
 // The demo in a real browser (scripts/demo-check.sh runs this against the demo it started, through
 // playwright.demo.config.ts): the deployer signs in with the demo's public sign-in, picks a version in the version
@@ -72,12 +73,12 @@ test('the deployer picks a version, runs it, reads the plan and it succeeds', as
   await expect(page).toHaveURL(/\/jobs\/deploy-web$/)
   await page.getByRole('tab', { name: 'Run' }).click()
   await expect(page.getByRole('heading', { name: 'Environment', level: 2 })).toBeVisible()
-  await page.getByLabel('Environment', { exact: true }).selectOption({ label: 'qa (preprod)' })
+  await chooseOption(page, page.getByLabel('Environment', { exact: true }), { label: 'qa (preprod)' })
 
   // The version picker offers the versions the local AWS really holds, the newest first.
   const picker = page.getByLabel('Web frontend version')
-  await expect(picker.locator('option')).toHaveText(['1.4.2 (newest)', '1.4.1'])
-  await picker.selectOption('1.4.2')
+  await expectOptions(page, picker, ['1.4.2 (newest)', '1.4.1'])
+  await chooseOption(page, picker, '1.4.2')
   await expect(page.getByText('Web frontend: 1 service at 1.4.2')).toBeVisible()
   await page.getByRole('button', { name: 'Run', exact: true }).click()
 
@@ -119,12 +120,12 @@ test('the deployer deploys the site at a version listed from S3 and the page is 
   await expect(page).toHaveURL(/\/jobs\/deploy-site$/)
   await page.getByRole('tab', { name: 'Run' }).click()
   await expect(page.getByRole('heading', { name: 'Environment', level: 2 })).toBeVisible()
-  await page.getByLabel('Environment', { exact: true }).selectOption({ label: 'qa (preprod)' })
+  await chooseOption(page, page.getByLabel('Environment', { exact: true }), { label: 'qa (preprod)' })
 
   // The picker lists the folders of the build bucket, which the demo helper put there, the newest first.
   const picker = page.getByLabel('Demo site version')
-  await expect(picker.locator('option')).toHaveText(['2.2.0 (newest)', '2.1.0', '2.0.0'])
-  await picker.selectOption(version)
+  await expectOptions(page, picker, ['2.2.0 (newest)', '2.1.0', '2.0.0'])
+  await chooseOption(page, picker, version)
   await expect(page.getByText(`Demo site: 1 service at ${version}`)).toBeVisible()
   await page.getByRole('button', { name: 'Run', exact: true }).click()
 
@@ -157,7 +158,7 @@ test('the deployer stops the worker in qa with no version picker, then starts it
     await page.getByRole('table', { name: 'Jobs' }).getByRole('link', { name: jobTitle, exact: true }).click()
     await page.getByRole('tab', { name: 'Run' }).click()
     await expect(page.getByRole('heading', { name: 'Environment', level: 2 })).toBeVisible()
-    await page.getByLabel('Environment', { exact: true }).selectOption({ label: 'qa (preprod)' })
+    await chooseOption(page, page.getByLabel('Environment', { exact: true }), { label: 'qa (preprod)' })
     await expect(page.getByLabel('Everything version')).toHaveCount(0)
     await page.getByRole('checkbox', { name: 'web', exact: true }).uncheck()
     await page.getByRole('checkbox', { name: 'api', exact: true }).uncheck()
