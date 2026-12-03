@@ -270,6 +270,7 @@ steps:
 | `steps[].use` | string | Yes | One of `copy-config`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ec2-action`, `asg-action`, `s3-action`, `git-checkout`, `run-code`, `s3-publish` and `cf-invalidation`. |
 | `steps[].group` | string | Yes | A group id defined in `groups`. |
 | `steps[].max_parallel` | integer | No | At least 1. How many legs of this step run at once. Not set means no limit. |
+| `steps[].when` | string | No | A one-line condition, in quotes. The step runs for a service only when it holds in the run's environment. See [When](#when). |
 | `steps[].timeout` | duration | No | On every action except `copy-config`. Overrides the default wait of the action (the runner's rollout timeout for the ECS actions; 30 minutes for `s3-action`, `git-checkout`, `run-code` and `s3-publish`; 15 minutes for `cf-invalidation`). On `run-code` at most `6h`. |
 | `steps[].stable_for` | duration | No | Only on `verify` steps. How long the service must stay healthy without a break. From `1s` to `1h`. Default `30s`. |
 | `steps[].count` | integer | No | Only on `ecs-resume` and `asg-action` steps. The number of tasks (`ecs-resume`) or instances (`asg-action` `start`) to start when nothing was recorded. From 1 to 10000. |
@@ -355,6 +356,41 @@ A name in braces in a field that takes placeholders is filled in once for every 
 
 Placeholders work in: `ref` (`git-checkout`), `from` and `from_account` (`s3-action` `get`), `to` and `to_account` (`put`), `target` and `account` (`delete`), the values of `env`, `to` and `to_account` of `s3-publish`, `distribution` and `paths` of `cf-invalidation`, and `url` of `verify`. They never work in a workspace path, in `image` or in `code`. `{{` and `}}` write a literal brace. An unknown name is an error (`unknown placeholder {x}`), found in every environment the job may run in when the file is read. Once filled in, an account must be 12 digits, an S3 location well formed, a distribution an ARN and a URL an `http` or `https` address.
 
+### When
+
+A step with `when` runs for a service only when the condition holds in the environment of the run. It is decided when the run is planned, from what is known for an environment and a service: `{env}`, `{label}`, `{service}`, `{account}` and the service's vars. `{version}` and `{run}` are refused, and a condition never looks at what another step did.
+
+```yaml
+- name: invalidate-cdn
+  use: cf-invalidation
+  group: frontends
+  when: '{label} == "prod"'
+  needs: [publish]
+```
+
+A condition compares two operands with `==` or `!=`. An operand is a `{name}` or a quoted text, and the text may hold placeholders (`"{env}-blue"`). The comparison is exact and case-sensitive, made on the filled-in operands. Comparisons are joined with `and` or with `or`; the two cannot be mixed, and there are no parentheses and no `not`. A condition is one line of at most 500 characters. In YAML it must be quoted, because it starts with `{`.
+
+```yaml
+when: '{label} == "prod"'
+when: '{cdn} == "yes" and {label} != "dev"'
+when: '{label} == "prod" or {env} == "dev-02"'
+```
+
+A step that is skipped for a service does nothing for it: no leg, no lock, no check of its accounts and no foreign-account change, so it does not make the run need approval or `run` in another account. A step skipped for every selected service is left out of the run, and a `needs` that points at it is dropped. A `needs` with `scope: service` on a step that has no leg for a service counts as met for that service. The run records what it skipped and shows it under the plan: `invalidate-cdn is skipped for web: when {label} == "prod", and {label} is "dev"`. The job's Definition tab shows each step's `when`. A run that every `when` skips is refused when it is created: `nothing would run: every step is skipped by its when for the selected services in environment "dev-02"`.
+
+These are refused when the files are read:
+
+| Message | Cause |
+| --- | --- |
+| `step "x": when: expected == or != after {label}` | The condition is not well formed; the message says what was expected and where. |
+| `step "x": when must be a quoted text, for example when: '{label} == "prod"'` | The value is not a single quoted text. An unquoted `when: {label} == "prod"` is read by YAML as a mapping or fails to parse. |
+| `step "x": when cannot use {version}: it is decided for an environment and a service, before a version is chosen` | The same for `{run}`. |
+| `step "x", service "s" in environment "e": when: unknown placeholder {x}` | The name is neither built in nor a var of every service of the group in every environment the job may run in. |
+| `step "x" never runs: its when is false for every service of group "g" in every environment the job may run in` | For example `"Prod"` for `"prod"`. |
+| `step "build" reads "app" from the workspace, but step "checkout", which writes it, is skipped by its when for service "web" in environment "dev-02"` | A step cannot read what the only step that writes it skips. Give both the same `when`. |
+
+The checks of a step (ECS fields, placeholders, accounts, foreign changes) are not made for a service and environment where its `when` is false. A restore of an earlier run does not read `when`: it puts back what that run changed.
+
 ### git-checkout
 
 ```yaml
@@ -418,5 +454,7 @@ Two steps of one run may not write the same S3 location, and a folder may not be
 | `no GitHub connection for owner "x": add one in Admin, GitHub` | Add a connection for the owner of the repository. |
 | `branch or tag "x" not found in o/r` | The ref names no branch or tag; check the version chosen for the run. |
 | `expect_status needs url: ...` | `expect_status` and `expect_text` need `url`. |
+| `step "x": when must be a quoted text, for example when: '{label} == "prod"'` | Write the condition in quotes. YAML reads an unquoted `{label} == "prod"` as a mapping. |
+| `step "x" never runs: its when is false for every service of group "g" ...` | The condition is false everywhere. Check the case of the text (`"Prod"` is not `"prod"`) and the label. |
 | `step "x" changes AWS account N, but the job may not run in any environment of that account` | See [Changing another account](#changing-another-account). |
 | `<field> "N" is not an account in accounts.yaml` | List the account or fix the number. |
