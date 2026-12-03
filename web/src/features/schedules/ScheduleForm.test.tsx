@@ -26,6 +26,7 @@ describe('the schedule form', () => {
     await chooseJob()
     await userEvent.type(screen.getByLabelText('Name'), 'Nightly backend')
     await userEvent.click(screen.getByRole('button', { name: 'Every week' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Clear' }))
     await userEvent.click(screen.getByRole('button', { name: 'Monday' }))
     await userEvent.click(screen.getByRole('button', { name: 'Wednesday' }))
     await userEvent.clear(screen.getByLabelText('Time'))
@@ -118,6 +119,8 @@ describe('the schedule form', () => {
       'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday',
     ])
     const pressed = () => days.getAllByRole('button').filter((button) => button.getAttribute('aria-pressed') === 'true').map((button) => button.getAttribute('aria-label'))
+    expect(pressed()).toEqual(['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday'])
+    await userEvent.click(screen.getByRole('button', { name: 'Clear' }))
     expect(pressed()).toEqual([])
     await userEvent.click(days.getByRole('button', { name: 'Tuesday' }))
     expect(pressed()).toEqual(['Tuesday'])
@@ -148,6 +151,25 @@ describe('the schedule form', () => {
     expect(screen.getByRole('button', { name: 'Clear' })).toBeInTheDocument()
   })
 
+  it('pre-selects the work week that matches the first day of the week on a new schedule, and keeps saved days on an edit', async () => {
+    const pressed = () =>
+      within(screen.getByRole('group', { name: 'Days' })).getAllByRole('button').filter((button) => button.getAttribute('aria-pressed') === 'true').map((button) => button.getAttribute('aria-label'))
+    const sundayView = await openNew()
+    expect(pressed()).toEqual(['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday'])
+    sundayView.unmount()
+
+    mockState().general = { week_start: 'monday', default_timezone: 'UTC' }
+    const mondayView = await openNew()
+    await waitFor(() => expect(pressed()).toEqual(['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday']))
+    mondayView.unmount()
+
+    mockState().schedules[0]!.weekdays = [0, 6]
+    renderApp(<App />, { route: '/schedules/1/edit', me: scheduleManagerMe })
+    await screen.findByRole('button', { name: 'Save changes' })
+    await waitFor(() => expect(requests.some((request) => request.path === '/api/v1/settings/general')).toBe(true))
+    expect(pressed()).toEqual(['Saturday', 'Sunday'])
+  })
+
   it('starts a new schedule in the instance default zone, but leaves an edited one in its own', async () => {
     mockState().general = { week_start: 'sunday', default_timezone: 'Asia/Jerusalem' }
     const fresh = await openNew()
@@ -161,6 +183,7 @@ describe('the schedule form', () => {
 
   it('asks for at least one day while none is picked, and only for a weekly schedule', async () => {
     await openNew()
+    await userEvent.click(screen.getByRole('button', { name: 'Clear' }))
     expect(screen.getByText('Pick at least one day.')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Monday' }))
     expect(screen.queryByText('Pick at least one day.')).not.toBeInTheDocument()
@@ -173,6 +196,7 @@ describe('the schedule form', () => {
   it('still refuses to save a weekly schedule without a day and says why', async () => {
     await openNew()
     await chooseJob()
+    await userEvent.click(screen.getByRole('button', { name: 'Clear' }))
     await userEvent.type(screen.getByLabelText('Name'), 'No days')
     await userEvent.click(screen.getByRole('button', { name: 'Create schedule' }))
     expect(await screen.findByText('Choose at least one weekday')).toBeInTheDocument()
@@ -200,6 +224,7 @@ describe('the schedule form summary', () => {
     await openNew()
     await chooseJob()
     await chooseOption(userEvent, screen.getByLabelText('Time zone'), 'UTC')
+    await userEvent.click(screen.getByRole('button', { name: 'Clear' }))
     await userEvent.click(screen.getByRole('button', { name: 'Monday' }))
     await userEvent.click(screen.getByRole('button', { name: 'Wednesday' }))
     await userEvent.clear(screen.getByLabelText('Time'))
@@ -212,6 +237,7 @@ describe('the schedule form summary', () => {
   it('asks for a day when none is picked', async () => {
     await openNew()
     await chooseJob()
+    await userEvent.click(screen.getByRole('button', { name: 'Clear' }))
     expect(summary().getByText('Pick a day to see when it runs.')).toBeInTheDocument()
     expect(summary().getByText(/on no days yet/)).toBeInTheDocument()
   })

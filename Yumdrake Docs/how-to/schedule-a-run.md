@@ -29,7 +29,7 @@ A schedule does not depend on the owner being signed in. It keeps firing however
 2. Give the schedule a **name**.
 3. Choose the **job**, then the **environment** and the services and versions, with the same controls as the Run tab.
 4. Choose **Once** or **Weekly**. Once takes a date and a time. Weekly takes one or more weekdays and a time of day.
-5. Check the **time zone**. A new schedule starts with the instance default time zone (**Admin > General**, `UTC` until an administrator changes it), and the time is read in the zone you choose. Weekday pickers start on the first day of the week set there, Sunday or Monday. An existing schedule keeps its own zone.
+5. Check the **time zone**. A new schedule starts with the instance default time zone (**Admin > General**, `UTC` until an administrator changes it), and the time is read in the zone you choose. Weekday pickers start on the first day of the week set there, Sunday or Monday. A new schedule starts with the matching work week selected (Sun–Thu or Mon–Fri). An existing schedule keeps its own zone.
 6. Save.
 
 A schedule is refused, with the reason, when:

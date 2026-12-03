@@ -45,11 +45,13 @@ function ScheduleForm({ existing, draft }: FormProps) {
   const [environmentName, setEnvironmentName] = useState(existing?.environment ?? draft?.environment ?? '')
   const [choices, setChoices] = useState<Choices | null>(draft?.choices ?? null)
   const [kind, setKind] = useState<'once' | 'weekly'>(existing?.kind ?? 'weekly')
-  const [days, setDays] = useState<number[]>(existing?.weekdays ?? [])
   const general = useGeneralSettings()
   const weekStart = general.data?.week_start ?? 'sunday'
   // A new schedule follows the instance's default zone until the person picks one; the browser's only stands in while it loads or fails.
   const [pickedZone, setPickedZone] = useState<string | null>(null)
+  // A new schedule starts on the work week that matches the first day of the week, until the person picks days; an edit keeps its own.
+  const [pickedDays, setDays] = useState<number[] | null>(null)
+  const days = pickedDays ?? existing?.weekdays ?? presetsFor(weekStart)[0]![1]
   const timezone = pickedZone ?? existing?.timezone ?? general.data?.default_timezone ?? browserTimeZone()
   const onceParts = existing?.once_at ? zonedParts(existing.once_at, existing.timezone) : { date: '', time: '09:00' }
   const [date, setDate] = useState(onceParts.date)
@@ -72,7 +74,7 @@ function ScheduleForm({ existing, draft }: FormProps) {
   const target = job.data && environment ? { label: environment.label, environment: environment.name, folderId: job.data.folder_id } : undefined
   const allowed = target === undefined ? true : canDo('manage_schedules', target) && canDo('run', target)
 
-  const toggleDay = (day: number) => setDays((current) => (current.includes(day) ? current.filter((candidate) => candidate !== day) : [...current, day]))
+  const toggleDay = (day: number) => setDays(days.includes(day) ? days.filter((candidate) => candidate !== day) : [...days, day])
 
   // What the summary says: the groups chosen (once their versions are known), the timing and the first runs.
   const chosenGroups = versions.isSuccess ? Object.keys(buildSelection(groups, versions.data, effectiveChoices).selection).map((id) => groups.find((group) => group.id === id)?.label ?? id) : []
