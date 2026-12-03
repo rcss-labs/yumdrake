@@ -229,6 +229,23 @@ func TestGrantValidation(t *testing.T) {
 		t.Fatalf("remove the raw manage_secrets grant: %v", err)
 	}
 
+	for name, grant := range map[string]Grant{
+		"unscoped manage_schedules":     {GroupID: g.ID, Action: "manage_schedules"},
+		"label manage_schedules":        {GroupID: g.ID, Action: "manage_schedules", Label: "dev"},
+		"environment manage_schedules":  {GroupID: g.ID, Action: "manage_schedules", Environment: "eu"},
+		"foldered manage_schedules":     {GroupID: g.ID, Action: "manage_schedules", FolderID: f.ID},
+		"label+folder manage_schedules": {GroupID: g.ID, Action: "manage_schedules", Label: "dev", FolderID: f.ID},
+	} {
+		created, err := CreateGrant(ctx, pool, grant)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if err := DeleteGrant(ctx, pool, created.ID); err != nil {
+			t.Fatalf("remove %s: %v", name, err)
+		}
+	}
+
 	valid, err := CreateGrant(ctx, pool, Grant{GroupID: g.ID, Action: "run", Label: "dev", FolderID: f.ID})
 	if err != nil {
 		t.Fatalf("valid grant: %v", err)

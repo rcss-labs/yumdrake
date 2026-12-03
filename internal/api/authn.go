@@ -153,7 +153,7 @@ func (s *server) deleteSession(r *http.Request, id string) {
 
 // somewhereActions are scoped actions whose routes are gated on holding the
 // action for any target; the handler then checks the exact target.
-var somewhereActions = map[auth.Action]bool{auth.Freeze: true, auth.LiftFreeze: true}
+var somewhereActions = map[auth.Action]bool{auth.Freeze: true, auth.LiftFreeze: true, auth.ManageSchedules: true}
 
 // require lets a request through only when its principal may perform action on
 // the target. target may be nil for actions that have no scope; an error from

@@ -61,6 +61,25 @@ func (f runFixture) insert(t *testing.T, pool *pgxpool.Pool, state string) Run {
 	return r
 }
 
+func TestInsertRunAcceptsTheScheduleVia(t *testing.T) {
+	t.Parallel()
+	pool := newPool(t)
+	fx := newRunFixture(t, pool)
+	r := fx.run("resolving")
+	r.Via = "schedule"
+	got, err := InsertRun(context.Background(), pool, r, nil, nil)
+	if err != nil {
+		t.Fatalf("InsertRun with via schedule: %v", err)
+	}
+	if got.Via != "schedule" {
+		t.Errorf("Via = %q, want schedule", got.Via)
+	}
+	r.Via = "carrier-pigeon"
+	if _, err := InsertRun(context.Background(), pool, r, nil, nil); !errors.Is(err, ErrInvalid) {
+		t.Errorf("InsertRun with an unknown via = %v, want ErrInvalid", err)
+	}
+}
+
 func TestInsertRunCreatesStepsAndLegsAtomically(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

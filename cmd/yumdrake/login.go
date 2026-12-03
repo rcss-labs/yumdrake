@@ -338,6 +338,7 @@ var actionWords = map[string]string{
 	"manage_connections": "manage connections",
 	"manage_access":      "manage users, groups and grants",
 	"manage_secrets":     "manage secret references",
+	"manage_schedules":   "manage scheduled runs",
 	"view_audit":         "read the audit log",
 }
 
