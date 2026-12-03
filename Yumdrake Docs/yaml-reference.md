@@ -365,7 +365,7 @@ An include item in a job's `steps`:
 
 | Field | Type | Required | Rules |
 | --- | --- | --- | --- |
-| `steps[].include` | string | Yes | A path relative to the folder of the job file, ending in `.yaml`, in the same repository, read at the same commit as the job. No leading `/`, no `..` part, no `\`, no `:`; not the job file itself. At most 20 includes in a job. |
+| `steps[].include` | string | Yes | A path relative to the folder of the job file, ending in `.yaml`, in the same repository, read at the same commit as the job. No leading `/`, no `..` part, no `\`, no `:`, no `%`, no control or format characters; not the job file itself. At most 20 includes in a job. |
 | `steps[].as` | string | Yes | A step name. Each step of the file is added as `<as>-<name>`; the result must be a valid step name (at most 63 characters) that no other step has, and `as` may not be the name of a step or the `as` of another include. |
 | `steps[].with` | mapping | When the file has `params` | A text value for every param, no more. The value must be well-formed text (`{{` and `}}` for literal braces): it is put in once and never read for `{param.x}` again. It may use ordinary placeholders such as `{env}`. |
 | `steps[].needs` | list | No | As on a step. Given to every step of the file that needs nothing inside the file. |

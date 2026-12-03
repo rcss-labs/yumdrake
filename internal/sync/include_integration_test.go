@@ -6,11 +6,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	gosync "sync"
 	"testing"
 
+	"github.com/rcss-labs/yumdrake/internal/github"
 	"github.com/rcss-labs/yumdrake/internal/spec"
 )
 
@@ -233,6 +235,53 @@ func TestReadJobIDFollowsIncludes(t *testing.T) {
 		t.Fatalf("ReadJobID: %v", err)
 	}
 	if id != "with-include" || len(problems) > 0 {
+		t.Fatalf("id %q, problems %v", id, problems)
+	}
+}
+
+func TestStepsFilePathThatIsNotAReadableFileIsAProblemNotASourceError(t *testing.T) {
+	t.Parallel()
+	h, id, _ := includeHarness(t)
+	h.src.readErrs = map[string]error{
+		"jobs/shared/folder.yaml": fmt.Errorf(`github: "jobs/shared/folder.yaml" is not a regular file: %w`, github.ErrNotRegularFile),
+	}
+	h.pushCommit("j2", nil, "shared/folder.yaml")
+	h.tick()
+	if err := h.syncAll(); err != nil {
+		t.Fatalf("SyncAll: a path that is not a readable file is a problem of the job, not a source error: %v", err)
+	}
+	js := h.job(id)
+	if js.ProblemsCommit != "j2" || !strings.Contains(problemsText(t, js.Problems), `include "shared/folder.yaml": not a file that can be read (a folder, a submodule, or larger than 1 MiB)`) {
+		t.Fatalf("problems = %q at %s", problemsText(t, js.Problems), js.ProblemsCommit)
+	}
+	if js.SyncError != "" || js.LastGoodCommit != "j1" || !js.Runnable {
+		t.Fatalf("job %+v", js)
+	}
+	if c := h.connectionCheck("github", "acme"); c.LastErrorAt != nil {
+		t.Fatalf("the GitHub connection was recorded as failing: %+v", c)
+	}
+
+	// Read again only when the head moves: the problem is stored against j2.
+	before := h.job(id).CheckedAt
+	h.tick()
+	if err := h.syncAll(); err != nil {
+		t.Fatalf("SyncAll: %v", err)
+	}
+	if after := h.job(id).CheckedAt; after == nil || before == nil || !after.After(*before) {
+		t.Fatalf("an unchanged head must only be touched")
+	}
+}
+
+func TestReadJobIDReportsAStepsFileThatIsNotAReadableFileAsAProblem(t *testing.T) {
+	t.Parallel()
+	h, _, _ := includeHarness(t)
+	h.src.readErrs = map[string]error{"jobs/shared/folder.yaml": github.ErrNotRegularFile}
+	h.pushCommit("j2", nil, "shared/folder.yaml")
+	id, _, problems, err := h.engine.ReadJobID(context.Background(), jobsRepo, "main", includeJobPath)
+	if err != nil {
+		t.Fatalf("ReadJobID: %v", err)
+	}
+	if id != "with-include" || !strings.Contains(problems.Error(), "not a file that can be read") {
 		t.Fatalf("id %q, problems %v", id, problems)
 	}
 }

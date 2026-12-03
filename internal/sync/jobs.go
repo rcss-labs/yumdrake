@@ -468,6 +468,10 @@ func (r *includeReader) resolve(path string) ([]byte, error) {
 	switch {
 	case errors.Is(err, github.ErrNotFound):
 		return nil, spec.ErrIncludeNotFound
+	case errors.Is(err, github.ErrNotRegularFile):
+		// A folder, a submodule or a file too large: GitHub works, the path is
+		// what is wrong, so it is a problem of the job and not a source error.
+		return nil, spec.ErrIncludeNotReadable
 	case err != nil:
 		if r.err == nil {
 			r.err = err

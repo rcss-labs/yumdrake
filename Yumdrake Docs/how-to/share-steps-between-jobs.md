@@ -77,7 +77,7 @@ Yumdrake reads every job again whenever the branch moves, and a job reads its st
 
 ## Limits
 
-- Only files of the same repository, in the job file's folder or below. No `..`, no leading `/`, no addresses.
+- Only files of the same repository, in the job file's folder or below. No `..`, no leading `/`, no addresses, no `%`. Paths are case-sensitive as on GitHub, so `yumdrake validate` on a case-insensitive disk can accept a path that the server will not find.
 - A steps file cannot include another file.
 - At most 20 includes in a job, 20 params in a file, and the usual 200 steps in the expanded job.
 - `with` values are text; a param cannot be a list or a mapping. `{param.x}` works only in a steps file.

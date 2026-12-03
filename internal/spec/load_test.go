@@ -215,3 +215,15 @@ func TestLoadDirDoesNotFollowASymlinkOutOfTheJobsFolder(t *testing.T) {
 		t.Fatalf("problems = %v, want the include refused", problems)
 	}
 }
+
+func TestLoadDirReportsAFolderAtTheIncludePathAsAProblemOfTheJob(t *testing.T) {
+	dir := copyValidInventory(t)
+	jobFile := writeJobIncluding(t, dir, "shared.yaml")
+	if err := os.MkdirAll(filepath.Join(dir, "jobs", "shared.yaml"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	_, _, problems := LoadDir(dir, []string{jobFile})
+	if len(problems) != 1 || !strings.Contains(problems[0].Message, `include "shared.yaml": not a file that can be read`) {
+		t.Fatalf("problems = %v", problems)
+	}
+}

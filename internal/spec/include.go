@@ -22,6 +22,10 @@ const (
 // ErrIncludeNotFound is what a resolver returns for a file that does not exist.
 var ErrIncludeNotFound = errors.New("steps file not found")
 
+// ErrIncludeNotReadable is what a resolver returns for a path that exists but
+// is not a file that can be read: a folder, a submodule, a file too large.
+var ErrIncludeNotReadable = errors.New("steps file is not a readable file")
+
 // IncludeResolver returns the text of a steps file. path is cleaned and
 // relative to the repository root.
 type IncludeResolver func(path string) (data []byte, err error)
@@ -64,11 +68,22 @@ func ParseSteps(file string, data []byte) (steps StepsFile, problems Problems) {
 		}
 		steps.nodes = append(steps.nodes, item)
 	}
-	declared := func(name string) (string, bool) { return "", slices.Contains(steps.Params, name) }
+	declared := func(name string) (string, bool) { return "-", slices.Contains(steps.Params, name) }
 	for _, node := range steps.nodes {
 		walkScalars(node, func(scalar *yaml.Node) {
-			if _, unknown := replaceParams(scalar.Value, declared); len(unknown) > 0 {
+			replaced, unknown := replaceParams(scalar.Value, declared)
+			if len(unknown) > 0 {
 				p.add(scalar.Line, "{param.%s} is used, but the params of the file do not list %q", cutRunes(unknown[0], maxExcerptRunes), cutRunes(unknown[0], maxExcerptRunes))
+				return
+			}
+			// With a hyphen, which no placeholder name has, in place of each param the text must still be
+			// well-formed. Text that is a template only once a value is put in
+			// (for example {env{param.x}} with the value }}) is a problem of
+			// the file, not something a value may decide.
+			if replaced != scalar.Value {
+				if _, err := ParseTemplate(replaced); err != nil {
+					p.add(scalar.Line, "the text %q is not valid once a param is filled in: %v", cutRunes(scalar.Value, maxExcerptRunes), err)
+				}
 			}
 		})
 	}
@@ -179,8 +194,11 @@ func resolveIncludePath(jobFile, include string) (resolved, reason string) {
 	switch {
 	case len(include) > maxIncludePathBytes:
 		return "", fmt.Sprintf("is longer than %d bytes", maxIncludePathBytes)
-	case strings.ContainsFunc(include, unicode.IsControl):
-		return "", "must not contain control characters"
+	case strings.ContainsFunc(include, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }):
+		return "", "must not contain control or format characters"
+	case strings.Contains(include, "%"):
+		// The readers refuse it: a path is never decoded.
+		return "", "must not contain %"
 	case strings.Contains(include, `\`):
 		return "", `must use / between folders, not \`
 	case strings.Contains(include, ":"):
@@ -243,6 +261,8 @@ func (x *expander) load(resolved string) *loadedSteps {
 	switch {
 	case errors.Is(err, ErrIncludeNotFound):
 		loaded.failure = "the file does not exist"
+	case errors.Is(err, ErrIncludeNotReadable):
+		loaded.failure = "not a file that can be read (a folder, a submodule, or larger than 1 MiB)"
 	case err != nil:
 		loaded.failure = "cannot read the file: " + err.Error()
 	default:
@@ -348,10 +368,15 @@ func (x *expander) paramValues(item, with *yaml.Node, params []string, shown str
 				p.add(key.Line, "include %q: with names %q, which is not a param of the file", shown, cutRunes(key.Value, maxExcerptRunes))
 			case node.Kind != yaml.ScalarNode || node.ShortTag() == "!!null":
 				p.add(node.Line, "include %q: with value for %q must be text, found %s", shown, key.Value, describe(node))
+			case node.ShortTag() != "!!str":
+				p.add(node.Line, "include %q: with %q must be text; write it in quotes", shown, key.Value)
 			default:
-				// The value must be well-formed text on its own: that is what stops
-				// braces in it from joining the text around it into a new
-				// placeholder, and {param.x} in it from being expanded again.
+				// The value must be well-formed text on its own, so that {param.x}
+				// in it is refused rather than expanded again and a stray brace
+				// cannot unbalance the text around it. A value that completes a
+				// placeholder from the text around it is caught in ParseSteps,
+				// which checks the file's text with a hyphen in place of each
+				// param.
 				if _, err := ParseTemplate(node.Value); err != nil {
 					p.add(node.Line, "include %q: with value for %q is not valid text: %v", shown, key.Value, err)
 					continue
@@ -513,6 +538,15 @@ func appendNeed(needs []Need, need Need) []Need {
 // include's line, naming the file and the step as the steps file calls it.
 func wrapIncludedProblems(job Job, problems Problems) Problems {
 	for i, problem := range problems {
+		if strings.HasPrefix(problem.Message, "steps form a dependency cycle") {
+			for _, step := range job.Steps {
+				if step.Include != nil && step.Line == problem.Line {
+					problems[i].Message = boundMessage(fmt.Sprintf("include %q: %s", step.Include.File, problem.Message))
+					break
+				}
+			}
+			continue
+		}
 		for _, step := range job.Steps {
 			if step.Include != nil && step.Line == problem.Line && strings.HasPrefix(problem.Message, fmt.Sprintf("step %q", step.Name)) {
 				problems[i].Message = boundMessage(fmt.Sprintf("include %q, step %q: %s", step.Include.File, step.Include.Step, problem.Message))

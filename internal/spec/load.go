@@ -101,6 +101,9 @@ func localIncludes(jobFile string) IncludeResolver {
 			return nil, err
 		}
 		defer func() { _ = root.Close() }()
+		if info, statErr := root.Stat(relative); statErr == nil && !info.Mode().IsRegular() {
+			return nil, ErrIncludeNotReadable
+		}
 		data, err := root.ReadFile(relative)
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, ErrIncludeNotFound

@@ -162,6 +162,7 @@ func TestIncludeRefusesPathsOutsideTheJobsFolderWithoutCallingTheResolver(t *tes
 	for _, path := range []string{
 		"../x.yaml", "/etc/x.yaml", "a/../../x.yaml", "a/../b.yaml", `a\b.yaml`, `..\x.yaml`,
 		"https://example.com/x.yaml", "file:///etc/x.yaml", "x.yml", "x.txt", "x", "shared/",
+		"a%2e.yaml", "a/%2e%2e/x.yaml", "a\u202eb.yaml", "a\u200bb.yaml",
 		"deploy.yaml", "./deploy.yaml", "shared/../deploy.yaml", "a\x00b.yaml", strings.Repeat("a/", 300) + "x.yaml",
 	} {
 		t.Run(path, func(t *testing.T) {
@@ -278,7 +279,7 @@ func TestIncludeParams(t *testing.T) {
 	})
 	t.Run("braces that would join into a placeholder are refused", func(t *testing.T) {
 		_, problems := run("[host]", `"https://{param.host}env}/x"`, "    with: { host: '{' }\n")
-		requireProblem(t, problems, 0, `with value for "host"`)
+		requireProblem(t, problems, 0, "is not valid once a param is filled in")
 	})
 	t.Run("an escaped brace pair stays text", func(t *testing.T) {
 		job, problems := run("[host]", `"https://{param.host}/x"`, "    with: { host: '{{param.other}}' }\n")
@@ -519,4 +520,46 @@ func TestIncludeStepsFileIsPartOfTheKnownFieldsAndSchema(t *testing.T) {
 			t.Errorf("KnownFields(Job) lacks %q", want)
 		}
 	}
+}
+
+func TestIncludeOfAPathThatIsNotAReadableFileIsAProblemOfTheJob(t *testing.T) {
+	resolve := func(string) ([]byte, error) { return nil, ErrIncludeNotReadable }
+	_, problems := ParseJobWith(includeJobFile, []byte(includeJobHeader+"  - include: s.yaml\n    as: s\n"), resolve)
+	requireProblem(t, problems, 0, `include "s.yaml": not a file that can be read (a folder, a submodule, or larger than 1 MiB)`)
+}
+
+func TestIncludeValueThatWouldCompleteAPlaceholderIsAProblemOfTheFile(t *testing.T) {
+	file := includeStepsHeader + "params: [x]\nsteps:\n  - name: a\n    use: verify\n    group: backends\n    url: \"https://{env{param.x}}\"\n"
+	_, problems, _ := includeRun(t, "  - include: s.yaml\n    as: s\n    with: { x: '}}' }\n", map[string]string{"jobs/s.yaml": file})
+	requireProblem(t, problems, 0, `include "s.yaml"`)
+	if _, problems := ParseSteps("s.yaml", []byte(file)); len(problems) == 0 {
+		t.Fatal("ParseSteps accepted text that is a template only through a param value")
+	}
+}
+
+func TestIncludeWithValueMustBeAYAMLString(t *testing.T) {
+	file := includeStepsHeader + "params: [x, y]\nsteps:\n  - name: a\n    use: verify\n    group: backends\n    url: \"https://h/{param.x}{param.y}\"\n"
+	_, problems, _ := includeRun(t, "  - include: s.yaml\n    as: s\n    with: { x: 5, y: true }\n", map[string]string{"jobs/s.yaml": file})
+	requireProblem(t, problems, 0, `with "x" must be text; write it in quotes`)
+	requireProblem(t, problems, 0, `with "y" must be text; write it in quotes`)
+}
+
+func TestIncludeTwoDifferentFilesUnderOneAsIsAProblem(t *testing.T) {
+	one := includeStepsHeader + "steps:\n  - name: a\n    use: ecs-deploy\n    group: backends\n"
+	two := includeStepsHeader + "steps:\n  - name: b\n    use: ecs-deploy\n    group: backends\n"
+	steps := "  - include: one.yaml\n    as: same\n  - include: two.yaml\n    as: same\n"
+	_, problems, _ := includeRun(t, steps, map[string]string{"jobs/one.yaml": one, "jobs/two.yaml": two})
+	requireProblem(t, problems, lineOf(includeJobHeader+steps, "- include: two.yaml"), `as "same" is already used by another include of the job`)
+}
+
+func TestIncludeCycleThroughIncludesNeedsNamesTheInclude(t *testing.T) {
+	one := includeStepsHeader + "steps:\n  - name: a\n    use: ecs-deploy\n    group: backends\n"
+	steps := "  - include: one.yaml\n    as: first\n    needs: [second]\n  - include: one.yaml\n    as: second\n    needs: [first]\n"
+	job, problems, _ := includeRun(t, steps, map[string]string{"jobs/one.yaml": one})
+	if len(problems) > 0 {
+		t.Fatalf("problems: %v", problems)
+	}
+	envs, services := validModel(t)
+	inv, _ := BuildInventory(testAccountsFile, envs, services)
+	requireProblem(t, ValidateJob(job, inv), 0, `include "one.yaml": steps form a dependency cycle`)
 }
