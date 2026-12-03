@@ -102,6 +102,13 @@ type VersionRule struct {
 	Account string `json:"account,omitempty"`
 }
 
+// GitHubRepo returns "owner/name" when From is github://owner/name: the
+// versions are then the branches of that repository.
+func (v VersionRule) GitHubRepo() (string, bool) {
+	repo, ok := strings.CutPrefix(v.From, GitHubScheme)
+	return repo, ok
+}
+
 // ServiceEnv is one environment block of a service file. ECSService and
 // ECRRepository come as a pair: both set (an ECS service) or both empty (a
 // service that only owns files, workspaces and vars).
@@ -199,6 +206,12 @@ type Step struct {
 	Min     string `json:"min,omitempty"`
 	Max     string `json:"max,omitempty"`
 	Desired string `json:"desired,omitempty"`
+
+	// git-checkout: Repo is a literal owner/name, Ref a branch or tag name that
+	// may use placeholders, and To (shared with s3-action) the workspace folder
+	// the repository's files land in.
+	Repo string `json:"repo,omitempty"`
+	Ref  string `json:"ref,omitempty"`
 
 	// run-code
 	Image                 string            `json:"image,omitempty"`

@@ -138,7 +138,7 @@
           },
           "use": {
             "description": "Step type.",
-            "enum": ["copy-config", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "run-code", "s3-publish", "cf-invalidation", "ec2-action", "asg-action"]
+            "enum": ["copy-config", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "ec2-action", "asg-action"]
           },
           "group": {
             "type": "string",
@@ -194,6 +194,15 @@
             "type": "string",
             "description": "s3-action get: an s3:// location (a trailing / is a prefix). s3-action put and s3-publish: a workspace path. Placeholders {name} are allowed in an s3:// location."
           },
+          "repo": {
+            "type": "string",
+            "description": "git-checkout only: the GitHub repository as owner/name, written out (no placeholders). The GitHub connection of the owner (Admin, GitHub) reads it.",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9._-]+$"
+          },
+          "ref": {
+            "type": "string",
+            "description": "git-checkout only: the branch or tag to check out, usually {version}. Placeholders {name} are allowed. The plan resolves it to a commit and the run builds exactly that commit."
+          },
           "from_account": {
             "type": "string",
             "description": "s3-action get only: the AWS account whose role reads the source, quoted 12 digits or a placeholder. Default: the environment's account.",
@@ -201,7 +210,7 @@
           },
           "to": {
             "type": "string",
-            "description": "s3-action get: a workspace path. s3-action put and s3-publish: an s3:// location (s3-publish: a key prefix ending in /, never the bucket root). Placeholders {name} are allowed in an s3:// location."
+            "description": "s3-action get and git-checkout: a workspace path (git-checkout: the folder the repository's files land in). s3-action put and s3-publish: an s3:// location (s3-publish: a key prefix ending in /, never the bucket root). Placeholders {name} are allowed in an s3:// location."
           },
           "to_account": {
             "type": "string",

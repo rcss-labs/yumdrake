@@ -28,7 +28,9 @@ var stepFieldUses = map[string][]string{
 	"max":                     {"asg-action"},
 	"desired":                 {"asg-action"},
 	"from":                    {"s3-action", "s3-publish"},
-	"to":                      {"s3-action", "s3-publish"},
+	"to":                      {"s3-action", "s3-publish", "git-checkout"},
+	"repo":                    {"git-checkout"},
+	"ref":                     {"git-checkout"},
 	"from_account":            {"s3-action"},
 	"to_account":              {"s3-action", "s3-publish"},
 	"target":                  {"s3-action"},
@@ -285,6 +287,8 @@ func (s *Step) templateFields() []templateField {
 			add("max", &s.Max)
 			add("desired", &s.Desired)
 		}
+	case "git-checkout":
+		add("ref", &s.Ref)
 	case "run-code":
 		for name := range s.Env {
 			value := s.Env[name]
@@ -410,6 +414,10 @@ func (s Step) CheckExpanded() []string {
 		if s.Do == "set" {
 			problems = append(problems, s.checkGroupSizes()...)
 		}
+	case "git-checkout":
+		if problem := RefProblem(s.Ref); problem != "" {
+			problems = append(problems, fmt.Sprintf("ref %q %s once the placeholders are filled in", s.Ref, problem))
+		}
 	case "run-code":
 		for name, value := range s.Env {
 			if len(value) > maxEnvValueBytes {
@@ -509,7 +517,7 @@ func (s Step) WrittenS3Locations() []string {
 // UsesWorkspace says whether the step reads or writes the run's workspace.
 func (s Step) UsesWorkspace() bool {
 	switch s.Use {
-	case "run-code", "s3-publish":
+	case "run-code", "s3-publish", "git-checkout":
 		return true
 	case "s3-action":
 		return s.Do == "get" || s.Do == "put"
@@ -520,7 +528,7 @@ func (s Step) UsesWorkspace() bool {
 // ActionUsesWorkspace says whether some step of the action uses the workspace;
 // an s3-action only does with do: get or put.
 func ActionUsesWorkspace(use string) bool {
-	return use == "run-code" || use == "s3-publish" || use == "s3-action"
+	return use == "run-code" || use == "s3-publish" || use == "s3-action" || use == "git-checkout"
 }
 
 // WorkspaceReads lists the workspace paths the step reads.
@@ -547,6 +555,8 @@ func (s Step) WorkspaceWrites() []string {
 		if s.Do == "get" {
 			return []string{s.To}
 		}
+	case "git-checkout":
+		return []string{s.To}
 	case "run-code":
 		return append([]string(nil), s.Keep...)
 	}
@@ -634,4 +644,37 @@ func (s Step) PublishLast() []string {
 func ValidGlob(pattern string) bool {
 	_, err := path.Match(pattern, "")
 	return err == nil
+}
+
+// GitHubScheme starts a versions.from that lists the branches of a repository.
+const GitHubScheme = "github://"
+
+var repoPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9._-]+$`)
+
+// ValidRepo checks a GitHub repository written as owner/name.
+func ValidRepo(repo string) error {
+	_, name, _ := strings.Cut(repo, "/")
+	if !repoPattern.MatchString(repo) || name == "." || name == ".." {
+		return errors.New("must be owner/name, using letters, digits, '.', '_' and '-'")
+	}
+	return nil
+}
+
+// RefProblem is "" when ref is a branch or tag name GitHub can resolve: not
+// empty, at most 255 characters, no space, control character, ~ ^ : ? * [ \ or
+// "..", and not starting with "-" or "/" or ending with "/" or ".lock".
+func RefProblem(ref string) string {
+	switch {
+	case ref == "":
+		return "is empty"
+	case len(ref) > 255:
+		return "is longer than 255 characters"
+	case strings.HasPrefix(ref, "-") || strings.HasPrefix(ref, "/") || strings.HasSuffix(ref, "/") || strings.HasSuffix(ref, ".lock"):
+		return "is not a valid branch or tag name"
+	case strings.Contains(ref, ".."), strings.Contains(ref, "//"), strings.Contains(ref, "@{"):
+		return "is not a valid branch or tag name"
+	case strings.ContainsAny(ref, " ~^:?*[\\{}") || strings.IndexFunc(ref, unicode.IsControl) >= 0:
+		return "has a character a branch or tag name cannot have"
+	}
+	return ""
 }

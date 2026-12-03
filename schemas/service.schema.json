@@ -34,8 +34,11 @@
         },
         "from": {
           "type": "string",
-          "description": "List versions from S3 instead of ECR: s3://<bucket>/<key template> with {version} exactly once, as a whole path segment, and optionally {service}. A version is offered when the folder named by {version} holds the templated object.",
-          "pattern": "^s3://[^/{}]+/.*\\{version\\}.*$"
+          "description": "List versions from S3 or from a GitHub repository instead of ECR. s3://<bucket>/<key template> with {version} exactly once, as a whole path segment, and optionally {service}: a version is offered when the folder named by {version} holds the templated object. github://<owner>/<repo>: the versions are the repository's branch names that match pattern; the GitHub connection of the owner (Admin, GitHub) lists them. sort: pushed and account cannot be used with github://.",
+          "anyOf": [
+            {"pattern": "^s3://[^/{}]+/.*\\{version\\}.*$"},
+            {"pattern": "^github://[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9._-]+$"}
+          ]
         },
         "account": {
           "type": "string",
