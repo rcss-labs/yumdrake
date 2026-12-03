@@ -37,28 +37,34 @@ test('a person creates a weekly schedule, sees it listed, pauses it and deletes 
 
   // Create a weekly schedule: Monday and Friday at 20:00.
   await page.getByRole('link', { name: 'New schedule' }).click()
-  await page.getByLabel('Name').fill(scheduleName)
-  await chooseOption(page, page.getByLabel('Job'), { label: jobTitle })
-  await expectValue(page.getByLabel('Environment'), 'hetzner-01')
-  await page.getByRole('button', { name: 'Weekly' }).click()
-  await page.getByRole('checkbox', { name: 'Mon' }).check()
-  await page.getByRole('checkbox', { name: 'Fri' }).check()
+  await expect(page.getByRole('heading', { name: 'New schedule', level: 1 })).toBeVisible()
+  await page.getByLabel('Name', { exact: true }).fill(scheduleName)
+  await chooseOption(page, page.getByLabel('Job', { exact: true }), { label: jobTitle })
+  await expectValue(page.getByLabel('Environment', { exact: true }), 'hetzner-01')
+  await page.getByRole('button', { name: 'Every week' }).click()
+  // A new schedule starts with the work week picked; start from none.
+  await page.getByRole('button', { name: 'Clear' }).click()
+  await page.getByRole('button', { name: 'Monday' }).click()
+  await page.getByRole('button', { name: 'Friday' }).click()
   await page.getByLabel('Time', { exact: true }).fill('20:00')
-  await page.getByRole('button', { name: 'Save schedule' }).click()
+  await page.getByRole('button', { name: 'Create schedule' }).click()
 
   // The schedule's own page, then the list.
   await expect(page.getByRole('heading', { name: scheduleName, level: 1 })).toBeVisible()
-  await expect(page.getByText('Not fired yet')).toBeVisible()
+  await expect(page.getByText("Hasn't come due yet.", { exact: false })).toBeVisible()
   await nav.getByRole('link', { name: 'Schedules' }).click()
   const table = page.getByRole('table', { name: 'Schedules' })
   const row = table.getByRole('row', { name: new RegExp(scheduleName) })
   await expect(row).toBeVisible()
   await expect(row).toContainText('hetzner-01')
 
-  // Pause it, then delete it after the confirmation.
-  await row.getByRole('button', { name: `Pause ${scheduleName}` }).click()
-  await expect(row.getByText('paused')).toBeVisible()
-  await row.getByRole('button', { name: `Delete ${scheduleName}` }).click()
+  // Pause it with the switch on its row, then delete it from its own page after the confirmation.
+  await row.getByRole('switch', { name: `Pause ${scheduleName}` }).click()
+  await expect(row.getByRole('switch', { name: `Resume ${scheduleName}` })).toHaveAttribute('aria-checked', 'false')
+  await row.getByRole('link', { name: scheduleName }).click()
+  await expect(page.getByRole('heading', { name: new RegExp(scheduleName), level: 1 })).toBeVisible()
+  await page.getByRole('button', { name: 'Delete', exact: true }).click()
   await page.getByRole('button', { name: 'Delete schedule' }).click()
+  await expect(page).toHaveURL(/\/schedules$/)
   await expect(page.getByText('Nothing is scheduled yet.')).toBeVisible()
 })

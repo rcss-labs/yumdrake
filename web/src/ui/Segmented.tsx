@@ -5,6 +5,8 @@ import './Segmented.css'
 export interface SegmentedOption {
   value: string
   label: string
+  /** Shown after the label, muted. */
+  count?: number
 }
 
 export interface SegmentedProps extends Omit<ComponentPropsWithoutRef<'div'>, 'onChange'> {
@@ -26,6 +28,12 @@ export function Segmented({ options, value, onChange, label, className, ...rest 
           onClick={() => onChange(option.value)}
         >
           {option.label}
+          {option.count !== undefined && (
+            <>
+              {' '}
+              <span className="ui-seg-count">{option.count}</span>
+            </>
+          )}
         </button>
       ))}
     </div>

@@ -24,6 +24,7 @@ describe('the admin page', () => {
   it('shows every section to an administrator, in order', async () => {
     const { names } = await tabNames(adminMe)
     expect(names).toEqual([
+      'General',
       'Users',
       'CLI tokens',
       'Groups and permissions',
@@ -45,7 +46,7 @@ describe('the admin page', () => {
 
   it('shows only the connection sections to a connections manager', async () => {
     const { names } = await tabNames(connectionsManagerMe, '/admin/aws')
-    expect(names).toEqual(['AWS accounts', 'GitHub', 'Git sources', 'Slack', 'System health'])
+    expect(names).toEqual(['General', 'AWS accounts', 'GitHub', 'Git sources', 'Slack', 'System health'])
   })
 
   it('shows only Secrets to a person who may manage secrets', async () => {
@@ -61,8 +62,8 @@ describe('the admin page', () => {
   it('sends /admin to the first section the person may see', async () => {
     const { location } = renderApp(<App />, { route: '/admin', me: connectionsManagerMe })
     await screen.findByRole('tablist', { name: 'Admin sections' })
-    expect(location().pathname).toBe('/admin/aws')
-    expect(screen.getByRole('tab', { name: 'AWS accounts', selected: true })).toBeInTheDocument()
+    expect(location().pathname).toBe('/admin/general')
+    expect(screen.getByRole('tab', { name: 'General', selected: true })).toBeInTheDocument()
   })
 
   it('shows the selected section in a tab panel and follows a tab click', async () => {
