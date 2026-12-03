@@ -31,7 +31,7 @@ yumdrake validate <inventory-dir> [--job <file>]...
 
 `<inventory-dir>` holds `accounts.yaml` and `services/`. Each `--job` file is parsed and checked against the inventory. Job files are cross-checked only when the inventory itself is valid. Exit code `0` means valid, `1` means problems were found, `2` is a usage error. See the [CLI reference](cli-reference.md#yumdrake-validate).
 
-The JSON Schemas in `schemas/` (`accounts.schema.json`, `service.schema.json`, `job.schema.json`) exist for editor completion only. The Go validator is the authority: a file the schema accepts can still fail `validate`. To get completion in an editor with the YAML language server, put a modeline at the top of a file:
+The JSON Schemas in `schemas/` (`accounts.schema.json`, `service.schema.json`, `job.schema.json`, `steps.schema.json`) exist for editor completion only. The Go validator is the authority: a file the schema accepts can still fail `validate`. To get completion in an editor with the YAML language server, put a modeline at the top of a file:
 
 ```yaml
 # yaml-language-server: $schema=<path or URL of service.schema.json>
@@ -339,6 +339,39 @@ What each action does:
 A group needs a version when any of its steps uses `copy-config` or `ecs-deploy`, or writes `{version}` in a field that takes placeholders. A group whose steps use only the other actions takes no version: the web application shows no version picker for it, the command line needs no `--set`, and giving a version is the error `group "x" takes no version: none of its steps deploys a version`. A group with a `copy-config` step followed by `ecs-restart` needs a version, because `copy-config` reads the config branch of that version. In the API the job definition marks each group with `needs_version`.
 
 Runs of `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ec2-action`, `asg-action`, `s3-action`, `git-checkout`, `run-code` and `cf-invalidation` cannot be restored. The inverse of a shutdown is a job with `ecs-resume`. A run of `s3-publish` can be restored: Restore puts back the files a publish replaced or removed and removes the files it added, leaving alone anything changed since.
+
+### Steps files and include
+
+A job's `steps` list may hold include items next to ordinary steps. An include item adds the steps of a file of kind `Steps`. After the file is read, the job holds plain steps and everything else treats it as an ordinary job. See [Sharing steps between jobs](how-to/write-the-yaml-files.md#sharing-steps-between-jobs-include) for the walk-through.
+
+```yaml
+# jobs/shared/deploy-and-verify.yaml
+apiVersion: yumdrake/v1
+kind: Steps
+params: [group, health_path]
+steps:
+  - name: deploy
+    use: ecs-deploy
+    group: "{param.group}"
+```
+
+| Field | Type | Required | Rules |
+| --- | --- | --- | --- |
+| `kind` | string | Yes | `Steps`. |
+| `params` | list | No | At most 20 names, each lower-case letters, digits and underscores, starting with a letter, each once. |
+| `steps` | list | Yes | Ordinary steps, as in a job (at most 200). A step may not be an include: steps files do not nest. `{param.<name>}` in any text value of a step is replaced by the value the job gives; a name not in `params` is a problem. |
+
+An include item in a job's `steps`:
+
+| Field | Type | Required | Rules |
+| --- | --- | --- | --- |
+| `steps[].include` | string | Yes | A path relative to the folder of the job file, ending in `.yaml`, in the same repository, read at the same commit as the job. No leading `/`, no `..` part, no `\`, no `:`; not the job file itself. At most 20 includes in a job. |
+| `steps[].as` | string | Yes | A step name. Each step of the file is added as `<as>-<name>`; the result must be a valid step name (at most 63 characters) that no other step has, and `as` may not be the name of a step or the `as` of another include. |
+| `steps[].with` | mapping | When the file has `params` | A text value for every param, no more. The value must be well-formed text (`{{` and `}}` for literal braces): it is put in once and never read for `{param.x}` again. It may use ordinary placeholders such as `{env}`. |
+| `steps[].needs` | list | No | As on a step. Given to every step of the file that needs nothing inside the file. |
+| `steps[].when` | | | Not supported yet: refused with `when on an include is not supported yet`. |
+
+A step that needs the include's `as` needs the steps of the file that no other step of the file needs; naming one step, as in `backend-verify`, works too. A problem inside an included step is reported at the include's line as `include "<path>", step "<name>": <problem>`. The steps file's own problems are reported at the include's line as `include "<path>": <problem> (line N of the steps file)`. A steps file that does not exist is `the file does not exist`. When a steps file changes, every job that includes it is read again, and a job whose include became invalid keeps its last good version.
 
 ### Placeholders
 

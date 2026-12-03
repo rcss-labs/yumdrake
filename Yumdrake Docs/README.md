@@ -36,6 +36,7 @@ Yumdrake is a YAML-driven deployment tool for Amazon ECS. This folder is the ful
 | [Deploy from the web](how-to/deploy-from-the-web.md) | Plan, review and start a run in the browser. |
 | [Deploy from the CLI or a pipeline](how-to/deploy-from-the-cli-or-a-pipeline.md) | Tokens, exit codes and `-o json`. |
 | [Deploy a frontend](how-to/deploy-a-frontend.md) | Build a website from a zip in S3, publish it, clear the CDN and check the address. |
+| [Share steps between jobs](how-to/share-steps-between-jobs.md) | Write steps once in a steps file and include it in many jobs. |
 | [Stop and start services](how-to/stop-and-start-services.md) | Shut services down, start them again, restart them and check their health; stop and start EC2 instances and Auto Scaling groups found by tag. |
 | [Handle a failed or unknown run](how-to/handle-a-failed-or-unknown-run.md) | Check again, reconcile, re-run, release locks. |
 | [Restore a previous version](how-to/restore-a-previous-version.md) | Put a run's services back as they were. |
