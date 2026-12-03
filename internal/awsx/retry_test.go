@@ -92,11 +92,27 @@ func TestClientsGiveUpAfterTheMaximumAttempts(t *testing.T) {
 // Many goroutines share one process; the SDK's default client-side retry
 // bucket would run dry and fail calls with "retry quota exceeded".
 func TestABurstOfThrottledCallsDoesNotExhaustARetryQuota(t *testing.T) {
-	const callers = 64
-	var calls atomic.Int64
-	// The first callers*4 answers are all throttles, costing 5 quota each
-	// under the SDK default (500): far more than the default bucket holds.
-	cfg := testConfig(t, configBuilders()["Config"], throttleThenSucceed(callers*4, &calls))
+	const callers, throttlesPerCall = 64, 4
+	// Every call is throttled exactly throttlesPerCall times (tracked by the
+	// SDK's invocation id, which stays the same across a call's retries), so
+	// no call can draw more throttles than its attempts allow. In all that is
+	// 256 throttles costing 5 quota each under the SDK default (500): far more
+	// than the default bucket holds.
+	var mu sync.Mutex
+	attempts := map[string]int{}
+	cfg := testConfig(t, configBuilders()["Config"], roundTripper(func(r *http.Request) (*http.Response, error) {
+		mu.Lock()
+		id := r.Header.Get("Amz-Sdk-Invocation-Id")
+		attempts[id]++
+		n := attempts[id]
+		mu.Unlock()
+		h := http.Header{"Content-Type": {"application/x-amz-json-1.1"}}
+		if n <= throttlesPerCall {
+			h.Set("X-Amzn-Errortype", "ThrottlingException")
+			return &http.Response{StatusCode: 400, Header: h, Body: io.NopCloser(strings.NewReader(`{"__type":"ThrottlingException","message":"Rate exceeded"}`))}, nil
+		}
+		return &http.Response{StatusCode: 200, Header: h, Body: io.NopCloser(strings.NewReader(`{"clusterArns":[]}`))}, nil
+	}))
 	client := ecs.NewFromConfig(cfg)
 
 	var wg sync.WaitGroup
