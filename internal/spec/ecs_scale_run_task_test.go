@@ -57,6 +57,7 @@ func TestEcsScaleAndRunTaskParseRejections(t *testing.T) {
 		{"command not a list", "{name: a, use: ecs-run-task, group: backends, command: ./manage}", "command must be a list"},
 		{"too many items", "{name: a, use: ecs-run-task, group: backends, command: [" + strings.Join(items, ",") + "]}", "command has 51 entries, at most 50 are allowed"},
 		{"item too long", "{name: a, use: ecs-run-task, group: backends, command: [" + strings.Repeat("x", 1025) + "]}", "command item is 1025 characters, at most 1024 are allowed"},
+		{"empty item", "{name: a, use: ecs-run-task, group: backends, command: [./manage, \"\"]}", "command item must not be empty"},
 		{"bad placeholder in item", "{name: a, use: ecs-run-task, group: backends, command: [\"{x\"]}", "unclosed"},
 		{"empty container", "{name: a, use: ecs-run-task, group: backends, command: [x], container: \"\"}", "container must not be empty"},
 	}
