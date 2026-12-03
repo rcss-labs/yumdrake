@@ -114,6 +114,8 @@ var notAListResponse = map[string]bool{
 	"GET /api/v1/admin/inventory-source": true,
 	// slackResponse holds a bool and two nullable scalars: no slice fields.
 	"GET /api/v1/admin/slack": true,
+	// GeneralSettings holds two strings: no slice fields.
+	"GET /api/v1/settings/general": true,
 	// overviewResponse is checked for [] with no runs by TestOverviewWithNoRunsHasEmptyListsAndNullFigures.
 	"GET /api/v1/analytics/overview": true,
 	// The run routes need runs, so TestGetRunIncludesFailureSummary,
