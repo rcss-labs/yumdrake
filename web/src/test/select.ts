@@ -20,13 +20,37 @@ export function selectedValue(combobox: HTMLElement) {
   return combobox.getAttribute('data-value')
 }
 
-// The options of a Select as [value, text], read by opening it and closing it again.
-export async function optionsOf(user: User, combobox: HTMLElement) {
+// Opens a Select, reads what is in its list, and closes it again.
+async function readList<T>(user: User, combobox: HTMLElement, read: (listbox: HTMLElement) => T) {
   await user.click(combobox)
-  const listbox = await screen.findByRole('listbox')
-  const options = within(listbox)
-    .getAllByRole('option')
-    .map((option) => [option.getAttribute('data-value') ?? '', option.textContent?.trim() ?? ''] as const)
+  const result = read(await screen.findByRole('listbox'))
   await user.keyboard('{Escape}')
-  return options
+  return result
+}
+
+// The text of every option, in order.
+export function optionLabels(user: User, combobox: HTMLElement) {
+  return readList(user, combobox, (listbox) =>
+    within(listbox)
+      .getAllByRole('option')
+      .map((option) => option.textContent),
+  )
+}
+
+// The option with this accessible name (a string or pattern), with its disabled state and text.
+export function optionNamed(user: User, combobox: HTMLElement, name: string | RegExp) {
+  return readList(user, combobox, (listbox) => {
+    const option = within(listbox).getByRole('option', { name })
+    return { disabled: option.getAttribute('aria-disabled') === 'true', text: option.textContent }
+  })
+}
+
+// The headings of the option groups, in order.
+export function groupHeadings(user: User, combobox: HTMLElement) {
+  return readList(user, combobox, (listbox) =>
+    within(listbox)
+      .getAllByRole('group')
+      .map((group) => group.getAttribute('aria-labelledby'))
+      .map((id) => document.getElementById(id ?? '')?.textContent),
+  )
 }

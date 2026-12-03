@@ -16,6 +16,7 @@ import {
   server,
   viewerMe,
 } from '../../test/server'
+import { chooseOption } from '../../test/select'
 
 let queryClient: ReturnType<typeof renderApp>['queryClient']
 
@@ -46,7 +47,7 @@ async function fillCreateForm(
   await user.type(screen.getByLabelText('Email'), values.email)
   await user.type(screen.getByLabelText('Password'), values.password)
   if (values.kind) {
-    await user.selectOptions(screen.getByLabelText('Sign-in kind'), values.kind)
+    await chooseOption(user, screen.getByLabelText('Sign-in kind'), values.kind)
   }
 }
 

@@ -108,8 +108,9 @@ export function Select({
   onChange,
   name,
   disabled,
-  required: _required,
-  multiple: _multiple,
+  required,
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- a multiple select has no combobox form
+  multiple,
   ...rest
 }: SelectProps) {
   const groups = useMemo(() => readGroups(children), [children])
@@ -125,6 +126,8 @@ export function Select({
   const [query, setQuery] = useState('')
   const [activeValue, setActiveValue] = useState<string | null>(null)
   const [placement, setPlacement] = useState<Placement | null>(null)
+  // Inside a modal <dialog> the popup must stay in the dialog's top layer; elsewhere it goes to the body.
+  const [portalTarget, setPortalTarget] = useState<Element | null>(null)
 
   const triggerRef = useRef<HTMLButtonElement>(null)
   const popupRef = useRef<HTMLDivElement>(null)
@@ -144,6 +147,7 @@ export function Select({
     [groups, needle],
   )
   const flat = useMemo(() => visible.flatMap((group) => group.choices), [visible])
+  const indexOfValue = useMemo(() => new Map(flat.map((choice, index) => [choice.value, index])), [flat])
   const activeIndex = flat.findIndex((choice) => choice.value === activeValue)
 
   const firstEnabled = (list: Choice[]) => list.find((choice) => !choice.disabled)?.value ?? null
@@ -155,6 +159,7 @@ export function Select({
     setActiveValue(
       seed === '' && selected && !selected.disabled ? selected.value : firstEnabled(seededMatches),
     )
+    setPortalTarget(triggerRef.current?.closest('dialog') ?? document.body)
     setOpen(true)
   }
 
@@ -175,7 +180,7 @@ export function Select({
     if (enabled.length === 0) return
     const from = enabled.findIndex((choice) => choice.value === activeValue)
     const next = from < 0 ? (step === 1 ? 0 : enabled.length - 1) : (from + step + enabled.length) % enabled.length
-    setActiveValue(enabled[next].value)
+    setActiveValue(enabled[next]?.value ?? null)
   }
 
   // Place the popup under the trigger (fixed, in a portal, so cards and tables cannot clip it) and keep it there.
@@ -266,19 +271,17 @@ export function Select({
     }
   }
 
-  let running = -1
-  const portalTarget = triggerRef.current?.closest('dialog') ?? document.body
-
   return (
     <>
       <button
         type="button"
-        {...rest}
+        {...(rest as ComponentPropsWithoutRef<'button'>)}
         ref={triggerRef}
         role="combobox"
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={listboxId}
+        aria-required={required || undefined}
         data-value={current}
         disabled={disabled}
         className={cx('ui-select', size === 'sm' && 'ui-select-sm', className)}
@@ -293,7 +296,9 @@ export function Select({
       {name !== undefined && <input type="hidden" name={name} value={current} disabled={disabled} />}
       {open &&
         placement &&
+        portalTarget &&
         createPortal(
+          // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- only keeps focus in the search box
           <div
             ref={popupRef}
             className="ui-select-popup"
@@ -327,9 +332,11 @@ export function Select({
               {visible.map((group, groupIndex) => {
                 const headingId = `${listboxId}-group-${groupIndex}`
                 const rows = group.choices.map((choice) => {
-                  running += 1
-                  const index = running
+                  const index = indexOfValue.get(choice.value) ?? -1
                   return (
+                    // A listbox option is not focusable by design: the search box keeps focus and names the
+                    // active option with aria-activedescendant, and the keyboard works from there.
+                    // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/interactive-supports-focus
                     <div
                       key={choice.value}
                       id={optionId(index)}

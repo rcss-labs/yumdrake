@@ -14,6 +14,12 @@ import {
 } from "../../test/server";
 import { mockNow } from "../../test/fixtures";
 import type { Freeze } from "../../api/types";
+import {
+  chooseOption,
+  groupHeadings,
+  optionLabels,
+  selectedValue,
+} from '../../test/select'
 
 const route = "/freezes";
 const createPath = "/api/v1/admin/freezes";
@@ -43,9 +49,7 @@ async function openAt(route: string, me = freezeManagerMe) {
 }
 
 const environmentOptions = () =>
-  within(screen.getByLabelText("Environment"))
-    .getAllByRole("option")
-    .map((option) => option.textContent);
+  optionLabels(userEvent, screen.getByLabelText("Environment"));
 
 function freezeIn(
   environment: string,
@@ -148,7 +152,7 @@ describe("the freezes page", () => {
 
   it("limits the environment choices to where the person may freeze", async () => {
     await openAt(route, devFreezerMe);
-    expect(environmentOptions()).toEqual([
+    expect(await environmentOptions()).toEqual([
       "Choose an environment",
       "hetzner-01",
       "hetzner-02",
@@ -204,10 +208,7 @@ describe("the freezes page", () => {
 
   it("narrows both lists and the environment choices to the chosen account, and keeps it in the address", async () => {
     const view = await openSection();
-    await userEvent.selectOptions(
-      screen.getByLabelText("Account"),
-      "333333333333",
-    );
+    await chooseOption(userEvent, screen.getByLabelText("Account"), "333333333333");
     expect(new URLSearchParams(view.location().search).get("account")).toBe(
       "333333333333",
     );
@@ -218,8 +219,8 @@ describe("the freezes page", () => {
       screen.queryByRole("row", { name: /Database migration/ }),
     ).not.toBeInTheDocument();
     expect(screen.getByText("No ended freezes")).toBeInTheDocument();
-    expect(environmentOptions()).toEqual(["Choose an environment", "prod-01"]);
-    await userEvent.selectOptions(screen.getByLabelText("Account"), "");
+    expect(await environmentOptions()).toEqual(["Choose an environment", "prod-01"]);
+    await chooseOption(userEvent, screen.getByLabelText("Account"), "");
     expect(new URLSearchParams(view.location().search).has("account")).toBe(
       false,
     );
@@ -230,9 +231,10 @@ describe("the freezes page", () => {
 
   it("offers the accounts by id and name", async () => {
     await openSection();
-    const options = within(screen.getByLabelText("Account"))
-      .getAllByRole("option")
-      .map((option) => option.textContent);
+    const options = await optionLabels(
+      userEvent,
+      screen.getByLabelText("Account"),
+    );
     expect(options).toEqual([
       "All accounts",
       "111111111111 · demo-dev",
@@ -243,7 +245,7 @@ describe("the freezes page", () => {
 
   it("starts on the account in the address", async () => {
     await openAt("/freezes?account=222222222222");
-    expect(screen.getByLabelText("Account")).toHaveValue("222222222222");
+    expect(selectedValue(screen.getByLabelText("Account"))).toBe("222222222222");
     expect(
       screen.getByRole("row", { name: /Database migration/ }),
     ).toBeInTheDocument();
@@ -256,7 +258,7 @@ describe("the freezes page", () => {
     await openAt("/freezes?account=111111111111");
     expect(screen.getByText("No active freezes")).toBeInTheDocument();
     expect(screen.getByText("No ended freezes")).toBeInTheDocument();
-    expect(environmentOptions()).toEqual([
+    expect(await environmentOptions()).toEqual([
       "Choose an environment",
       "hetzner-01",
       "hetzner-02",
@@ -273,7 +275,7 @@ describe("the freezes page", () => {
     expect(
       screen.queryByText("Deployments are open everywhere."),
     ).not.toBeInTheDocument();
-    await userEvent.selectOptions(screen.getByLabelText("Account"), "");
+    await chooseOption(userEvent, screen.getByLabelText("Account"), "");
     expect(
       screen.getByText("Deployments are open everywhere."),
     ).toBeInTheDocument();
@@ -290,10 +292,7 @@ describe("the freezes page", () => {
         "Unknown",
       ),
     ).toBeInTheDocument();
-    await userEvent.selectOptions(
-      screen.getByLabelText("Account"),
-      "333333333333",
-    );
+    await chooseOption(userEvent, screen.getByLabelText("Account"), "333333333333");
     expect(
       screen.queryByRole("row", { name: /Old freeze/ }),
     ).not.toBeInTheDocument();
@@ -301,9 +300,10 @@ describe("the freezes page", () => {
 
   it("groups the environment choices by account", async () => {
     await openSection();
-    const groups = within(screen.getByLabelText("Environment"))
-      .getAllByRole("group")
-      .map((group) => group.getAttribute("label"));
+    const groups = await groupHeadings(
+      userEvent,
+      screen.getByLabelText("Environment"),
+    );
     expect(groups).toEqual([
       "111111111111 · demo-dev",
       "222222222222 · Not connected",
@@ -325,10 +325,7 @@ describe("the freezes page", () => {
 
   it("needs a reason before it posts anything", async () => {
     await openSection();
-    await userEvent.selectOptions(
-      screen.getByLabelText("Environment"),
-      "hetzner-01",
-    );
+    await chooseOption(userEvent, screen.getByLabelText("Environment"), "hetzner-01");
     await userEvent.click(
       screen.getByRole("button", { name: "Freeze deployments" }),
     );
@@ -340,12 +337,9 @@ describe("the freezes page", () => {
 
   it("refuses a custom length of more than 30 days", async () => {
     await openSection();
-    await userEvent.selectOptions(
-      screen.getByLabelText("Environment"),
-      "hetzner-01",
-    );
+    await chooseOption(userEvent, screen.getByLabelText("Environment"), "hetzner-01");
     await userEvent.type(screen.getByLabelText("Reason"), "Holiday");
-    await userEvent.selectOptions(screen.getByLabelText("Length"), "custom");
+    await chooseOption(userEvent, screen.getByLabelText("Length"), "custom");
     await userEvent.type(screen.getByLabelText("Days"), "31");
     await userEvent.click(
       screen.getByRole("button", { name: "Freeze deployments" }),
@@ -358,16 +352,13 @@ describe("the freezes page", () => {
 
   it("freezes all jobs of an environment for a preset length and clears the form", async () => {
     await openSection();
-    await userEvent.selectOptions(
-      screen.getByLabelText("Environment"),
-      "hetzner-01",
-    );
+    await chooseOption(userEvent, screen.getByLabelText("Environment"), "hetzner-01");
     expect(screen.getByRole("button", { name: "All jobs" })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
     await userEvent.type(screen.getByLabelText("Reason"), "Disk swap");
-    await userEvent.selectOptions(screen.getByLabelText("Length"), "4h");
+    await chooseOption(userEvent, screen.getByLabelText("Length"), "4h");
     await userEvent.click(
       screen.getByRole("button", { name: "Freeze deployments" }),
     );
@@ -385,10 +376,7 @@ describe("the freezes page", () => {
 
   it("freezes specific jobs for a custom number of days", async () => {
     await openSection();
-    await userEvent.selectOptions(
-      screen.getByLabelText("Environment"),
-      "hetzner-01",
-    );
+    await chooseOption(userEvent, screen.getByLabelText("Environment"), "hetzner-01");
     await userEvent.click(
       screen.getByRole("button", { name: "Specific jobs" }),
     );
@@ -399,7 +387,7 @@ describe("the freezes page", () => {
       screen.getByRole("checkbox", { name: /Portal services/ }),
     );
     await userEvent.type(screen.getByLabelText("Reason"), "Holiday");
-    await userEvent.selectOptions(screen.getByLabelText("Length"), "custom");
+    await chooseOption(userEvent, screen.getByLabelText("Length"), "custom");
     await userEvent.type(screen.getByLabelText("Days"), "30");
     await userEvent.click(
       screen.getByRole("button", { name: "Freeze deployments" }),
@@ -415,10 +403,7 @@ describe("the freezes page", () => {
 
   it("lists only jobs that have an id, by title with the id", async () => {
     await openSection();
-    await userEvent.selectOptions(
-      screen.getByLabelText("Environment"),
-      "hetzner-01",
-    );
+    await chooseOption(userEvent, screen.getByLabelText("Environment"), "hetzner-01");
     await userEvent.click(
       screen.getByRole("button", { name: "Specific jobs" }),
     );
@@ -451,10 +436,7 @@ describe("the freezes page", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "Specific jobs" }),
     );
-    await userEvent.selectOptions(
-      screen.getByLabelText("Environment"),
-      "prod-01",
-    );
+    await chooseOption(userEvent, screen.getByLabelText("Environment"), "prod-01");
     expect(
       await screen.findByRole("checkbox", {
         name: /Backend and microservices/,
@@ -466,10 +448,7 @@ describe("the freezes page", () => {
     expect(
       screen.queryByRole("checkbox", { name: /Portal services/ }),
     ).not.toBeInTheDocument();
-    await userEvent.selectOptions(
-      screen.getByLabelText("Environment"),
-      "hetzner-01",
-    );
+    await chooseOption(userEvent, screen.getByLabelText("Environment"), "hetzner-01");
     expect(
       await screen.findByRole("checkbox", { name: /Portal services/ }),
     ).toBeInTheDocument();
@@ -480,10 +459,7 @@ describe("the freezes page", () => {
       if (job.definition) job.definition.labels = ["dev"];
     });
     await openSection();
-    await userEvent.selectOptions(
-      screen.getByLabelText("Environment"),
-      "prod-01",
-    );
+    await chooseOption(userEvent, screen.getByLabelText("Environment"), "prod-01");
     await userEvent.click(
       screen.getByRole("button", { name: "Specific jobs" }),
     );
@@ -503,10 +479,7 @@ describe("the freezes page", () => {
 
   it("drops checked jobs that the newly chosen environment does not allow", async () => {
     await openSection();
-    await userEvent.selectOptions(
-      screen.getByLabelText("Environment"),
-      "hetzner-01",
-    );
+    await chooseOption(userEvent, screen.getByLabelText("Environment"), "hetzner-01");
     await userEvent.click(
       screen.getByRole("button", { name: "Specific jobs" }),
     );
@@ -516,10 +489,7 @@ describe("the freezes page", () => {
     await userEvent.click(
       screen.getByRole("checkbox", { name: /Portal services/ }),
     );
-    await userEvent.selectOptions(
-      screen.getByLabelText("Environment"),
-      "prod-01",
-    );
+    await chooseOption(userEvent, screen.getByLabelText("Environment"), "prod-01");
     expect(
       screen.getByRole("checkbox", { name: /Billing service only/ }),
     ).toBeChecked();
@@ -536,10 +506,7 @@ describe("the freezes page", () => {
 
   it("needs at least one job when specific jobs are chosen", async () => {
     await openSection();
-    await userEvent.selectOptions(
-      screen.getByLabelText("Environment"),
-      "hetzner-01",
-    );
+    await chooseOption(userEvent, screen.getByLabelText("Environment"), "hetzner-01");
     await userEvent.click(
       screen.getByRole("button", { name: "Specific jobs" }),
     );
@@ -555,10 +522,7 @@ describe("the freezes page", () => {
 
   it("shows the server message when it refuses the freeze", async () => {
     await openSection();
-    await userEvent.selectOptions(
-      screen.getByLabelText("Environment"),
-      "hetzner-01",
-    );
+    await chooseOption(userEvent, screen.getByLabelText("Environment"), "hetzner-01");
     await userEvent.type(screen.getByLabelText("Reason"), "Holiday");
     mockState().inventory.environments =
       mockState().inventory.environments.filter(

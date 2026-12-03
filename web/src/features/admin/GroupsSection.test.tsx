@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { App } from '../../App'
 import { renderApp } from '../../test/render'
 import { accessManagerMe, delayNext, failNext, mockState, requests, viewerMe } from '../../test/server'
+import { chooseOption, optionLabels, selectedValue } from '../../test/select'
 
 const GLOBAL_ACTIONS = [
   ['Manage jobs', 'manage_jobs'],
@@ -38,7 +39,7 @@ async function tick(user: User, form: HTMLElement, list: string, ...values: stri
 
 async function startGrant(user: ReturnType<typeof userEvent.setup>, groupName: string, actionLabel: string) {
   const form = within(group(groupName)).getByRole('form', { name: `Add grant to ${groupName}` })
-  await user.selectOptions(within(form).getByLabelText('Action'), actionLabel)
+  await chooseOption(user, within(form).getByLabelText('Action'), actionLabel)
   return form
 }
 
@@ -157,10 +158,10 @@ describe('the groups and permissions section', () => {
     const form = await startGrant(user, 'QA', 'Restore versions')
     await chooseScope(user, form, 'Specific environments')
     expect(within(within(form).getByRole('group', { name: 'Environments' })).getByRole('checkbox', { name: 'hetzner-01' })).toBeInTheDocument()
-    expect(within(within(form).getByLabelText('Folder')).getByRole('option', { name: 'Releases' })).toBeInTheDocument()
+    expect(await optionLabels(user, within(form).getByLabelText('Folder'))).toContain('Releases')
     await chooseScope(user, form, 'Specific labels')
     await tick(user, form, 'Labels', 'prod')
-    await user.selectOptions(within(form).getByLabelText('Folder'), 'Releases')
+    await chooseOption(user, within(form).getByLabelText('Folder'), 'Releases')
     await user.click(within(form).getByRole('button', { name: 'Add grant' }))
     const row = await within(group('QA')).findByRole('row', { name: /Restore versions/ })
     expect(row).toHaveTextContent('Label prod')
@@ -173,8 +174,8 @@ describe('the groups and permissions section', () => {
     const user = userEvent.setup()
     await openGroups()
     const form = await startGrant(user, 'QA', 'Restore versions')
-    expect(within(within(form).getByLabelText('Folder')).getByRole('option', { name: 'Backend / Payments' })).toBeInTheDocument()
-    await user.selectOptions(within(form).getByLabelText('Folder'), 'Backend / Payments')
+    expect(await optionLabels(user, within(form).getByLabelText('Folder'))).toContain('Backend / Payments')
+    await chooseOption(user, within(form).getByLabelText('Folder'), 'Backend / Payments')
     await user.click(within(form).getByRole('button', { name: 'Add grant' }))
     const row = await within(group('QA')).findByRole('row', { name: /Restore versions/ })
     expect(row).toHaveTextContent('Backend / Payments')
@@ -243,7 +244,7 @@ describe('the groups and permissions section', () => {
     const form = await startGrant(user, 'QA', 'Restore versions')
     await chooseScope(user, form, 'Specific labels')
     await tick(user, form, 'Labels', 'dev', 'preprod')
-    await user.selectOptions(within(form).getByLabelText('Folder'), 'Releases')
+    await chooseOption(user, within(form).getByLabelText('Folder'), 'Releases')
     const listReads = () => requests.filter((r) => r.method === 'GET' && r.path === '/api/v1/admin/grants').length
     const before = listReads()
     await user.click(within(form).getByRole('button', { name: 'Add grant' }))
@@ -335,7 +336,7 @@ describe('the groups and permissions section', () => {
     const form = await startGrant(user, 'QA', 'Run jobs')
     await chooseScope(user, form, 'Specific labels')
     await tick(user, form, 'Labels', 'dev')
-    await user.selectOptions(within(form).getByLabelText('Action'), label)
+    await chooseOption(user, within(form).getByLabelText('Action'), label)
     expect(within(form).queryByRole('radio')).not.toBeInTheDocument()
     expect(within(form).queryByRole('group', { name: 'Labels' })).not.toBeInTheDocument()
     expect(within(form).queryByRole('group', { name: 'Environments' })).not.toBeInTheDocument()
@@ -408,21 +409,21 @@ describe('the groups and permissions section', () => {
     await openGroups()
     const table = screen.getByRole('table', { name: 'Identity provider group mappings' })
     expect(within(table).getByText('eng-devops')).toBeInTheDocument()
-    expect(within(within(table).getByRole('row', { name: /eng-qa/ })).getByLabelText('Yumdrake group for eng-qa')).toHaveValue('2')
+    expect(selectedValue(within(within(table).getByRole('row', { name: /eng-qa/ })).getByLabelText('Yumdrake group for eng-qa'))).toBe('2')
   })
 
   it('adds, changes and removes a mapping', async () => {
     const user = userEvent.setup()
     await openGroups()
     await user.type(screen.getByLabelText('Identity provider group'), 'eng/ops team')
-    await user.selectOptions(screen.getByLabelText('Yumdrake group'), 'QA')
+    await chooseOption(user, screen.getByLabelText('Yumdrake group'), 'QA')
     await user.click(screen.getByRole('button', { name: 'Add mapping' }))
     const row = await screen.findByRole('row', { name: /eng\/ops team/ })
     expect(requests.find((r) => r.method === 'PUT' && r.path === '/api/v1/admin/idp-mappings/eng%2Fops%20team')?.body).toEqual({
       group_id: 2,
     })
 
-    await user.selectOptions(within(row).getByLabelText('Yumdrake group for eng/ops team'), 'Administrators')
+    await chooseOption(user, within(row).getByLabelText('Yumdrake group for eng/ops team'), 'Administrators')
     await waitFor(() => expect(mockState().mappings.find((m) => m.idp_group === 'eng/ops team')?.group_id).toBe(1))
 
     await user.click(within(row).getByRole('button', { name: 'Remove mapping' }))
@@ -469,7 +470,7 @@ describe('editing a grant', () => {
     seedCancel()
     const user = userEvent.setup()
     const form = await openEditor(user)
-    expect(within(form).getByLabelText('Action')).toHaveValue('cancel')
+    expect(selectedValue(within(form).getByLabelText('Action'))).toBe('cancel')
     expect(within(form).getByRole('radio', { name: 'Specific labels' })).toBeChecked()
     expect(within(form).getByRole('checkbox', { name: 'dev' })).toBeChecked()
     expect(within(form).getByRole('checkbox', { name: 'staging' })).toBeChecked()
@@ -505,7 +506,7 @@ describe('editing a grant', () => {
     seedCancel()
     const user = userEvent.setup()
     const form = await openEditor(user)
-    await user.selectOptions(within(form).getByLabelText('Action'), 'Run jobs')
+    await chooseOption(user, within(form).getByLabelText('Action'), 'Run jobs')
     await user.click(within(form).getByRole('button', { name: 'Save changes' }))
     await waitFor(() => expect(grantDeletes()).toHaveLength(2))
     const writes = requests.filter((r) => r.method !== 'GET' && r.path.startsWith('/api/v1/admin/grants'))
@@ -525,7 +526,7 @@ describe('editing a grant', () => {
     seedCancel()
     const user = userEvent.setup()
     const form = await openEditor(user)
-    await user.selectOptions(within(form).getByLabelText('Action'), 'Run jobs')
+    await chooseOption(user, within(form).getByLabelText('Action'), 'Run jobs')
     failNext('POST', '/api/v1/admin/grants', 403, 'forbidden', 'You may not grant this scope')
     await user.click(within(form).getByRole('button', { name: 'Save changes' }))
     const alert = await within(form).findByRole('alert')
@@ -539,7 +540,7 @@ describe('editing a grant', () => {
     seedCancel()
     const user = userEvent.setup()
     const form = await openEditor(user)
-    await user.selectOptions(within(form).getByLabelText('Action'), 'Run jobs')
+    await chooseOption(user, within(form).getByLabelText('Action'), 'Run jobs')
     failNext('DELETE', '/api/v1/admin/grants/90', 500, 'internal', 'Could not delete')
     await user.click(within(form).getByRole('button', { name: 'Save changes' }))
     const alert = await within(form).findByRole('alert')
@@ -592,7 +593,7 @@ describe('editing a grant', () => {
     const form = await openEditor(user, /Edit grant View audit log/)
     expect(within(form).queryByRole('radio')).not.toBeInTheDocument()
     expect(within(form).queryByLabelText('Folder')).not.toBeInTheDocument()
-    await user.selectOptions(within(form).getByLabelText('Action'), 'Manage jobs')
+    await chooseOption(user, within(form).getByLabelText('Action'), 'Manage jobs')
     await user.click(within(form).getByRole('button', { name: 'Save changes' }))
     await waitFor(() => expect(grantDeletes().map((r) => r.path)).toEqual(['/api/v1/admin/grants/95']))
     expect(grantPosts().map((r) => r.body)).toEqual([{ group_id: 2, action: 'manage_jobs' }])

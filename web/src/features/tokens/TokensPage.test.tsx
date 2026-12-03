@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../../App'
 import { renderApp } from '../../test/render'
 import { delayNext, failNext, mockState, requests, viewerMe } from '../../test/server'
+import { chooseOption } from '../../test/select'
 
 const tokenRequests = (method: string) => requests.filter((request) => request.method === method && request.path.startsWith('/api/v1/tokens'))
 
@@ -77,7 +78,7 @@ describe('the CLI tokens page', () => {
 
   it('creates a token, shows the value once and lists the new token', async () => {
     renderApp(<App />, { route: '/cli' })
-    await userEvent.selectOptions(await screen.findByLabelText('Expires after'), '30')
+    await chooseOption(userEvent, await screen.findByLabelText('Expires after'), '30')
     await createToken('build box')
 
     const post = tokenRequests('POST')[0]
