@@ -242,7 +242,7 @@ function describeAction(step: PlanStep): StepDescription {
     case "s3-action":
       return { ...base, ...s3ActionWords(step), unreadable };
     case "slack-message":
-      return { ...base, headline: `Post to ${step.channel ?? ""}: "${step.text ?? ""}"`, details: [], unreadable };
+      return { ...base, headline: `Post to ${step.channel ?? ""}: "${step.text_shown ?? step.text ?? ""}"`, details: [], unreadable };
     case "git-checkout":
       return {
         ...base,

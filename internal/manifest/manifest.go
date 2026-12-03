@@ -130,6 +130,9 @@ type StepPlan struct {
 	// orchestrator posts Text as it stands; an approver approves exactly it.
 	Channel string `json:"channel,omitempty"`
 	Text    string `json:"text,omitempty"`
+	// TextShown is the same message with the filled-in values as they are, for
+	// people to read (the plan panel and the command line). It is never sent.
+	TextShown string `json:"text_shown,omitempty"`
 
 	// Retry is set when the step may be tried again after a failed leg. Part of
 	// Identity, so an approver sees it.

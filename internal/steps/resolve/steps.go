@@ -94,6 +94,12 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 			continue
 		}
 		plan := s.stepPlanOf(expanded)
+		if step.Use == "slack-message" {
+			// What an approver reads has the values as they are; what is sent has them escaped.
+			if shown, err := step.Expand(values); err == nil && shown.Text != plan.Text {
+				plan.TextShown = shown.Text
+			}
+		}
 		if step.Use == "run-code" && len(step.Secrets) > 0 {
 			s.planSecrets(ctx, expanded, &plan)
 		}

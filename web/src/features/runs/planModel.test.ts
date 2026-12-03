@@ -214,6 +214,13 @@ describe("describeStep", () => {
     expect(words.details).toEqual([]);
   });
 
+  it("shows the readable text of a slack message, not the escaped one that is sent", () => {
+    const words = describeStep(
+      step({ use: "slack-message", channel: "#support", text: "hi &lt;!channel&gt;", text_shown: "hi <!channel>" }),
+    );
+    expect(words.headline).toBe('Post to #support: "hi <!channel>"');
+  });
+
   it("adds how a step may be tried again to what it says", () => {
     const words = describeStep(step({ use: "verify", url: "https://x.example.com", retry: { attempts: 3, wait: 30e9 } }));
     expect(words.details).toEqual(["If it fails it is tried up to 3 times in all, waiting 30 seconds before each new try."]);

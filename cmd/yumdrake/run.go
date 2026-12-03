@@ -409,7 +409,11 @@ func describeAction(step stepmf.StepPlan) string {
 	case "asg-action":
 		return describeGroups(step)
 	case "slack-message":
-		return fmt.Sprintf("post to %s: %q", step.Channel, step.Text)
+		text := step.Text
+		if step.TextShown != "" {
+			text = step.TextShown // the readable text; Text is the escaped one that is sent
+		}
+		return fmt.Sprintf("post to %s: %q", step.Channel, text)
 	case "verify":
 		text := fmt.Sprintf("check that %s answers %d", step.URL, step.ExpectStatus)
 		if step.ExpectText != "" {

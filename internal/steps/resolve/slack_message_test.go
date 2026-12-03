@@ -44,6 +44,12 @@ func TestSlackMessagePlanEscapesFilledInValuesOnly(t *testing.T) {
 	if got != want {
 		t.Errorf("text = %q, want %q", got, want)
 	}
+	// An approver reads the values as they are, not as Slack will have them escaped.
+	shown := serviceOf(t, m, "site").Steps[0].TextShown
+	wantShown := "*<!channel> <@U123> <https://evil.example|click> &* <!here> & more"
+	if shown != wantShown {
+		t.Errorf("text shown = %q, want %q", shown, wantShown)
+	}
 }
 
 func TestSlackMessagePlanFailsWhenTheTextFillsInEmpty(t *testing.T) {

@@ -1196,6 +1196,8 @@ export interface PlanStep {
   /** slack-message: the channel and the message with the placeholders filled in. */
   channel?: string;
   text?: string;
+  /** slack-message: the same text with the filled-in values as they are, for people to read. */
+  text_shown?: string;
   /** Present when the step may be tried again after a failed leg. */
   retry?: JobRetry;
   source?: PlanSource;
