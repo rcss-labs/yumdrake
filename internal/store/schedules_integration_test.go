@@ -203,6 +203,10 @@ func TestClaimDueSchedulesReturnsOnlyDueActiveRowsOldestFirst(t *testing.T) {
 	if len(limited) != 1 || limited[0].ID != first.ID {
 		t.Errorf("limit 1 claimed %+v", limited)
 	}
+	skipping, err := ClaimDueSchedulesExcept(ctx, tx, now, 1, []int64{first.ID})
+	if err != nil || len(skipping) != 1 || skipping[0].ID != second.ID {
+		t.Errorf("claiming but %d gave %+v (%v), want %d", first.ID, skipping, err, second.ID)
+	}
 }
 
 func TestClaimDueSchedulesSkipsARowAnotherTransactionHolds(t *testing.T) {

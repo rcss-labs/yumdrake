@@ -270,11 +270,21 @@ func PauseSchedulesOwnedBy(ctx context.Context, db DBTX, userID int64, reason st
 // locked is skipped, so two orchestrators never take the same one. The locks
 // last until the transaction ends; call it in one.
 func ClaimDueSchedules(ctx context.Context, tx DBTX, now time.Time, limit int) ([]Schedule, error) {
+	return ClaimDueSchedulesExcept(ctx, tx, now, limit, nil)
+}
+
+// ClaimDueSchedulesExcept is ClaimDueSchedules leaving out the given ids, for a
+// sweep that fires one schedule per transaction and must not come back to one
+// it could not finish.
+func ClaimDueSchedulesExcept(ctx context.Context, tx DBTX, now time.Time, limit int, except []int64) ([]Schedule, error) {
+	if except == nil {
+		except = []int64{}
+	}
 	rows, err := tx.Query(ctx,
 		`SELECT `+scheduleColumns+` FROM schedules s
-		 WHERE s.state = 'active' AND s.next_fire_at <= $1
+		 WHERE s.state = 'active' AND s.next_fire_at <= $1 AND NOT (s.id = ANY($3))
 		 ORDER BY s.next_fire_at, s.id LIMIT $2
-		 FOR UPDATE OF s SKIP LOCKED`, dbTime(now), limit)
+		 FOR UPDATE OF s SKIP LOCKED`, dbTime(now), limit, except)
 	if err != nil {
 		return nil, fmt.Errorf("claim due schedules: %w", mapError(err))
 	}

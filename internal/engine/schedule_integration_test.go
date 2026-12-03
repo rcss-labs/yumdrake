@@ -558,3 +558,68 @@ func detailOf(t *testing.T, e store.AuditEntry) map[string]any {
 	}
 	return d
 }
+
+// brokenJobSource registers a job whose stored definition cannot be decoded, as
+// a database fault or a bad migration could leave it: a failure of the system,
+// not a refusal the owner could fix.
+func (h *harness) brokenJobSource() int64 {
+	h.t.Helper()
+	ctx := context.Background()
+	source, err := store.CreateJobSource(ctx, h.pool, store.JobSource{FolderID: h.folderID, Repo: "acme/jobs", Branch: "main", Path: "broken.yaml"})
+	if err != nil {
+		h.t.Fatalf("CreateJobSource: %v", err)
+	}
+	if err := store.SaveJobGood(ctx, h.pool, source.ID, []byte(`{"groups":"not a list"}`), "", "broken", "Broken", "jobcommit1", h.clock.Now()); err != nil {
+		h.t.Fatalf("SaveJobGood: %v", err)
+	}
+	if err := store.SaveJobProblems(ctx, h.pool, source.ID, nil, "jobcommit1", true, h.clock.Now()); err != nil {
+		h.t.Fatalf("SaveJobProblems: %v", err)
+	}
+	return source.ID
+}
+
+func TestThreeDueSchedulesAllFireInOneSweep(t *testing.T) {
+	h := newHarness(t, harnessOptions{})
+	var ids []int64
+	for _, name := range []string{"one", "two", "three"} {
+		ids = append(ids, h.saveSchedule(h.starter, name, time.Minute).ID)
+	}
+
+	h.fire()
+
+	for _, id := range ids {
+		if f := h.firings(id); len(f) != 1 || f[0].Outcome != "created" || f[0].RunID == nil {
+			t.Errorf("schedule %d firings = %+v, want one created with a run", id, f)
+		}
+	}
+	if h.runCount() != 3 {
+		t.Errorf("%d runs, want 3", h.runCount())
+	}
+}
+
+// A failure of the system while firing one schedule is recorded once as a
+// refusal that points at the log, and does not hold up the schedules behind it
+// or come back every two seconds.
+func TestAHardErrorIsRefusedOnceAndDoesNotStopTheNextSchedule(t *testing.T) {
+	h := newHarness(t, harnessOptions{})
+	broken := h.saveSchedule(h.starter, "Broken", 5*time.Minute, func(s *store.Schedule) { s.JobSourceID = h.brokenJobSource() })
+	good := h.saveSchedule(h.starter, "Good", time.Minute)
+
+	h.fire()
+
+	f := h.firings(broken.ID)
+	if len(f) != 1 || f[0].Outcome != "refused" || f[0].Reason != "internal error; see the orchestrator log" || f[0].RunID != nil {
+		t.Fatalf("broken schedule firings = %+v, want one refused 'internal error; see the orchestrator log'", f)
+	}
+	if got := h.schedule(broken.ID); got.NextFireAt == nil || !got.NextFireAt.After(h.clock.Now()) {
+		t.Errorf("broken schedule next_fire_at = %v, want a future time", got.NextFireAt)
+	}
+	if f := h.firings(good.ID); len(f) != 1 || f[0].Outcome != "created" {
+		t.Errorf("the schedule behind the broken one: %+v, want created", f)
+	}
+
+	h.fire()
+	if f := h.firings(broken.ID); len(f) != 1 {
+		t.Errorf("the broken schedule fired %d times after two sweeps, want once", len(f))
+	}
+}

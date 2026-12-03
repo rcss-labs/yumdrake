@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/rcss-labs/yumdrake/internal/audit"
 	"github.com/rcss-labs/yumdrake/internal/auth"
@@ -19,7 +20,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/store"
 )
 
-// dueBatch is how many due schedules one sweep takes. The rest wait for the
+// dueBatch is how many due schedules one sweep fires. The rest wait for the
 // next sweep, two seconds later.
 const dueBatch = 50
 
@@ -79,62 +80,77 @@ func (e *Engine) checkSchedulable(ctx context.Context, db store.DBTX, p auth.Pri
 	return pr, nil
 }
 
-// FireDueSchedules starts the runs of the schedules that are due. In one
-// transaction it locks the due rows (a row another orchestrator holds is
-// skipped, so a due time fires once however many orchestrators sweep) and, for
-// each, records what happened and stores the next time. A schedule whose
-// firing fails for a reason that is not a refusal is logged and left due; the
-// others still fire.
+// FireDueSchedules starts the runs of the schedules that are due, at most
+// dueBatch per call. Each one is fired in a short transaction of its own, so
+// no owner or environment lock is held while other schedules are worked on: it
+// claims one due row (a row another orchestrator holds is skipped, so a due
+// time fires once however many orchestrators sweep), fires it, records what
+// happened, stores the next time and commits. A firing that fails inside the
+// system is recorded as a refusal that points at the log; only a failure to
+// write that record leaves the schedule due, and the sweep goes on without it.
 func (e *Engine) FireDueSchedules(ctx context.Context) error {
-	tx, err := e.db.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("fire due schedules: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	now := e.now()
-	due, err := store.ClaimDueSchedules(ctx, tx, now, dueBatch)
-	if err != nil {
-		return err
-	}
-	var started []int64
-	for _, s := range due {
-		runID, err := e.fireInSavepoint(ctx, tx, s, now)
+	var failed []int64
+	for fired := 0; fired < dueBatch; fired++ {
+		id, more, err := e.fireNextDue(ctx, failed)
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			e.log.Error("could not fire schedule", "schedule_id", s.ID, "error", err.Error())
+			e.log.Error("could not fire schedule", "schedule_id", id, "error", err.Error())
+			failed = append(failed, id)
 			continue
 		}
-		if runID != 0 {
-			started = append(started, runID)
+		if !more {
+			return nil
 		}
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("fire due schedules: commit: %w", err)
-	}
-	for _, id := range started { // only now: nobody may see a run that was rolled back
-		e.publish(ctx, id, outcome{runChanged: true, legsQueued: true})
 	}
 	return nil
 }
 
-// fireInSavepoint fires one schedule so that a failure undoes only that
-// schedule's work.
-func (e *Engine) fireInSavepoint(ctx context.Context, tx pgx.Tx, s store.Schedule, now time.Time) (int64, error) {
-	sp, err := tx.Begin(ctx)
+// fireNextDue claims, fires and commits one due schedule other than those in
+// except. more is false when none was due. On an error id is the schedule that
+// could not be finished (0 when none was claimed).
+func (e *Engine) fireNextDue(ctx context.Context, except []int64) (id int64, more bool, err error) {
+	tx, err := e.db.Begin(ctx)
 	if err != nil {
-		return 0, err
+		return 0, false, fmt.Errorf("fire due schedules: begin: %w", err)
 	}
-	defer func() { _ = sp.Rollback(ctx) }()
-	runID, err := e.fire(ctx, sp, s, now)
+	defer func() { _ = tx.Rollback(ctx) }()
+	now := e.now()
+	due, err := store.ClaimDueSchedulesExcept(ctx, tx, now, 1, except)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
-	if err := sp.Commit(ctx); err != nil {
-		return 0, err
+	if len(due) == 0 {
+		return 0, false, nil
 	}
-	return runID, nil
+	s := due[0]
+	runID, err := e.fire(ctx, tx, s, now)
+	if err != nil {
+		return s.ID, true, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return s.ID, true, fmt.Errorf("fire due schedules: commit: %w", err)
+	}
+	if runID != 0 { // only now: nobody may see a run that was rolled back
+		e.publish(ctx, runID, outcome{runChanged: true, legsQueued: true})
+	}
+	return s.ID, true, nil
+}
+
+// internalErrorReason is what a firing says when the system failed while
+// creating the run; the cause is in the orchestrator log.
+const internalErrorReason = "internal error; see the orchestrator log"
+
+// isTransient says whether err is the database or the connection failing for a
+// moment (a deadlock, a serialization failure, a lost connection, a shutdown):
+// the schedule should be tried again, not refused.
+func isTransient(err error) bool {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return strings.HasPrefix(pgErr.Code, "40") || strings.HasPrefix(pgErr.Code, "08") || strings.HasPrefix(pgErr.Code, "57")
+	}
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
 // fire decides what a due time does, records it and stores the next time. It
@@ -160,7 +176,12 @@ func (e *Engine) fire(ctx context.Context, tx pgx.Tx, s store.Schedule, now time
 		}
 		id, refusal, err := e.startScheduledRun(ctx, tx, s)
 		if err != nil {
-			return 0, err
+			if isTransient(err) || ctx.Err() != nil {
+				return 0, err
+			}
+			// The cause goes to the log once; the schedule's page says only that the system failed.
+			e.log.Error("could not create the run of a schedule", "schedule_id", s.ID, "error", err.Error())
+			refusal = internalErrorReason
 		}
 		if refusal != "" {
 			outcomeName, reason = "refused", refusal
