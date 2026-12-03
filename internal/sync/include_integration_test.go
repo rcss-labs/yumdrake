@@ -251,7 +251,7 @@ func TestStepsFilePathThatIsNotAReadableFileIsAProblemNotASourceError(t *testing
 		t.Fatalf("SyncAll: a path that is not a readable file is a problem of the job, not a source error: %v", err)
 	}
 	js := h.job(id)
-	if js.ProblemsCommit != "j2" || !strings.Contains(problemsText(t, js.Problems), `include "shared/folder.yaml": not a file that can be read (a folder, a submodule, or larger than 1 MiB)`) {
+	if js.ProblemsCommit != "j2" || !strings.Contains(problemsText(t, js.Problems), `include "shared/folder.yaml": not a file that can be read (a folder, a submodule, or larger than 1 MB)`) {
 		t.Fatalf("problems = %q at %s", problemsText(t, js.Problems), js.ProblemsCommit)
 	}
 	if js.SyncError != "" || js.LastGoodCommit != "j1" || !js.Runnable {

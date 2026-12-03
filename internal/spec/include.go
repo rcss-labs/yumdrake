@@ -73,6 +73,11 @@ func ParseSteps(file string, data []byte) (steps StepsFile, problems Problems) {
 		// Which scalars are text with placeholders is for the step parser to say:
 		// it notes each field it reads as one. Reading a clone with the params
 		// still in it is fine for that; its problems are dropped.
+		for _, key := range []string{"use", "do"} {
+			if value := mappingValue(node, key); value != nil && strings.Contains(value.Value, "{param.") {
+				p.add(value.Line, "{param.%s} cannot be used in %s: the action of a step cannot come from a param", paramNameIn(value.Value), key)
+			}
+		}
 		clone := cloneNode(node)
 		reader := &parser{file: file, templates: map[*yaml.Node]bool{}}
 		reader.step(clone)
@@ -122,6 +127,26 @@ func (p *parser) params(n *yaml.Node) []string {
 		}
 	}
 	return names
+}
+
+// mappingValue is the scalar value of key in a mapping node, or nil.
+func mappingValue(n *yaml.Node, key string) *yaml.Node {
+	if n.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if n.Content[i].Value == key && n.Content[i+1].Kind == yaml.ScalarNode {
+			return n.Content[i+1]
+		}
+	}
+	return nil
+}
+
+// paramNameIn is the name in the first {param.name} of s, cut for display.
+func paramNameIn(s string) string {
+	_, rest, _ := strings.Cut(s, "{param.")
+	name, _, _ := strings.Cut(rest, "}")
+	return cutRunes(name, maxExcerptRunes)
 }
 
 func isIncludeItem(n *yaml.Node) bool {
@@ -270,7 +295,7 @@ func (x *expander) load(resolved string) *loadedSteps {
 	case errors.Is(err, ErrIncludeNotFound):
 		loaded.failure = "the file does not exist"
 	case errors.Is(err, ErrIncludeNotReadable):
-		loaded.failure = "not a file that can be read (a folder, a submodule, or larger than 1 MiB)"
+		loaded.failure = "not a file that can be read (a folder, a submodule, or larger than 1 MB)"
 	case err != nil:
 		loaded.failure = "cannot read the file: " + err.Error()
 	default:

@@ -25,7 +25,7 @@ var ErrNotFound = errors.New("github: not found")
 
 // ErrNotRegularFile is returned by ReadFile for a path that exists but is not
 // a file the contents API returns whole: a folder, a submodule, or a file
-// larger than 1 MiB.
+// larger than 1 MB.
 var ErrNotRegularFile = errors.New("github: not a regular file")
 
 // RateLimitError is returned when GitHub throttles the client.

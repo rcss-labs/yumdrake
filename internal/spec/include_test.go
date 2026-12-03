@@ -525,7 +525,7 @@ func TestIncludeStepsFileIsPartOfTheKnownFieldsAndSchema(t *testing.T) {
 func TestIncludeOfAPathThatIsNotAReadableFileIsAProblemOfTheJob(t *testing.T) {
 	resolve := func(string) ([]byte, error) { return nil, ErrIncludeNotReadable }
 	_, problems := ParseJobWith(includeJobFile, []byte(includeJobHeader+"  - include: s.yaml\n    as: s\n"), resolve)
-	requireProblem(t, problems, 0, `include "s.yaml": not a file that can be read (a folder, a submodule, or larger than 1 MiB)`)
+	requireProblem(t, problems, 0, `include "s.yaml": not a file that can be read (a folder, a submodule, or larger than 1 MB)`)
 }
 
 func TestIncludeValueThatWouldCompleteAPlaceholderIsAProblemOfTheFile(t *testing.T) {
@@ -586,4 +586,26 @@ func TestIncludeParamInRunCodeCodeIsPlainTextNextToShellBraces(t *testing.T) {
 	if _, problems := ParseSteps("s.yaml", []byte(file)); len(problems) > 0 {
 		t.Fatalf("ParseSteps: %v", problems)
 	}
+}
+
+func TestIncludeActionCannotComeFromAParam(t *testing.T) {
+	cases := map[string]struct{ step, want string }{
+		"use": {"  - name: a\n    use: \"{param.x}\"\n    group: backends\n    url: \"https://{env{param.x}}\"\n", "{param.x} cannot be used in use: the action of a step cannot come from a param"},
+		"do":  {"  - name: a\n    use: s3-action\n    do: \"{param.x}\"\n    group: backends\n", "{param.x} cannot be used in do: the action of a step cannot come from a param"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			file := includeStepsHeader + "params: [x]\nsteps:\n" + tc.step
+			_, problems := ParseSteps("s.yaml", []byte(file))
+			requireProblem(t, problems, 0, tc.want)
+			_, problems, _ = includeRun(t, "  - include: s.yaml\n    as: s\n    with: { x: '}}' }\n", map[string]string{"jobs/s.yaml": file})
+			requireProblem(t, problems, 0, tc.want)
+		})
+	}
+}
+
+func TestIncludeEnvValueOfRunCodeIsCheckedAsATemplate(t *testing.T) {
+	file := includeStepsHeader + "params: [x]\nsteps:\n  - name: a\n    use: run-code\n    group: backends\n    image: node:22\n    code: echo\n    env:\n      MODE: \"{env{param.x}}\"\n"
+	_, problems := ParseSteps("s.yaml", []byte(file))
+	requireProblem(t, problems, 0, "is not valid once a param is filled in")
 }
