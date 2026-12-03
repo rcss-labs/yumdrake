@@ -114,9 +114,77 @@ steps:
 
 The job asks for approval in `prod`, like a deployment of any other service. The code in `build` is the part to change for your site: it unpacks, builds, collects the files in `public` and stops if there are too few.
 
+## Build from a git branch
+
+Some sites are not built into a bucket by a pipeline: their source is in a GitHub repository, and the branch is the version, such as `release/2.1` or `dev`. Use a `git-checkout` step instead of `s3-action get`, and list the branches as the versions.
+
+The service lists the repository's branches that match the pattern:
+
+```yaml
+apiVersion: yumdrake/v1
+kind: Service
+name: site
+versions:
+  from: github://example-org/example-app
+  pattern: '^(dev|release/.+)$'
+environments:
+  dev-01:
+    vars:
+      site_bucket: example-site-dev
+      distribution_id: E1DEV0EXAMPLE
+      site_url: https://dev.example.com/
+```
+
+The job checks the branch out, builds it, publishes the result and clears the cache. Only the first two steps differ from the job above:
+
+```yaml
+steps:
+  - name: checkout-app
+    use: git-checkout
+    group: site
+    repo: example-org/example-app
+    ref: "{version}"
+    to: app
+  - name: build
+    use: run-code
+    group: site
+    image: node:22.12-alpine
+    path: app
+    keep: [app/dist]
+    timeout: 20m
+    needs:
+      - step: checkout-app
+        scope: service
+    code: |
+      npm ci
+      npm run build
+  - name: publish
+    use: s3-publish
+    group: site
+    from: app/dist
+    to: "s3://{site_bucket}/site/"
+    needs:
+      - step: build
+        scope: service
+  - name: clear-cache
+    use: cf-invalidation
+    group: site
+    distribution: "arn:aws:cloudfront::{account}:distribution/{distribution_id}"
+    needs:
+      - step: publish
+        scope: service
+```
+
+What to know:
+
+- The GitHub connection of the owner (`example-org`, in **Admin, GitHub**) reads the repository. It needs read access to its contents: a token with read access to the repository, or, for a GitHub App, the **Contents: read** permission with the repository selected. See [Connect GitHub](connect-github.md).
+- The plan turns the chosen branch into a commit and shows `example-org/example-app@release/2.1 → <commit>`. The run builds exactly that commit, so a push to the branch after the plan does not change what is built; plan again to pick it up.
+- The whole repository is checked out into the workspace folder `app`, without its git history. `run-code` runs inside it because of `path: app`. The workspace limits apply (`YUMDRAKE_WORKSPACE_MAX_UNPACKED_BYTES` and `YUMDRAKE_WORKSPACE_MAX_ENTRIES`), and a repository that contains a symbolic link fails the step and names the link.
+- A `git-checkout` step reads GitHub and changes nothing, so a failed or cancelled build leaves nothing to clean up. A tag works as the `ref` too, but the version list shows branches only.
+
 ## Run it
 
-In the web application, open the job, choose the environment and pick a version. The version picker lists the folders of the build bucket, newest first. Select **Run**. From the command line:
+In the web application, open the job, choose the environment and pick a version. The version picker lists the folders of the build bucket (or, with `versions.from: github://`, the branches), newest first. Select **Run**. From the command line:
 
 ```sh
 yumdrake run deploy-site --env dev-01 --set site=2.1.0 --watch
@@ -126,7 +194,7 @@ yumdrake run deploy-site --env dev-01 --set site=2.1.0 --watch
 
 Before anything changes, the plan lists each step for the service in plain words, with the placeholders filled in:
 
-- the object it will copy, with its size, and the account that reads it;
+- the object it will copy, with its size, and the account that reads it, or the repository and commit a `git-checkout` will build;
 - the image the build runs in, the files it keeps and a short fingerprint of the code (the code itself is in the job file);
 - where the site will be published, with which account, and that the files it replaces or removes are saved first. The files to change are known only after the build, so the plan cannot list them;
 - the paths of the distribution that will be invalidated, and the address that will be checked;
@@ -139,6 +207,8 @@ The checks tell you early that the version exists, that the files can be read, t
 | The step | What it says | What to do |
 | --- | --- | --- |
 | `get-build` | `the object changed since planning` | The build was replaced after the plan. Nothing was changed. Plan and run again. |
+| `checkout-app` | `branch or tag "x" not found in o/r` or `no GitHub connection for owner "o"` | The plan could not read the branch. Pick an existing branch, or add or fix the connection in **Admin, GitHub**. |
+| `checkout-app` | `unsafe archive entry: "..." is a link` | The repository holds a symbolic link, which the workspace never keeps. Remove the link from the repository. |
 | `build` | The log shows your code's output. Status 98 means a path in `keep` was not produced. | Read the log. Fix the code or the build. Nothing was published. |
 | `build` | Status 96 or 97 | Yumdrake could not start the container or load its files. See [Troubleshooting](../troubleshooting.md#frontend-steps). |
 | `publish` | `refusing to publish N files over M ...` | The build is much smaller than the live site. Look at the build. Nothing was changed. |

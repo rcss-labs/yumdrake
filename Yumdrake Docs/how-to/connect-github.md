@@ -1,6 +1,6 @@
 # Connect GitHub
 
-Yumdrake reads three kinds of things from GitHub: the inventory (`accounts.yaml` and `services/`), the job files, and the env files that `copy-config` deploys. Each GitHub **owner** (a user or an organisation) needs one connection.
+Yumdrake reads four kinds of things from GitHub: the inventory (`accounts.yaml` and `services/`), the job files, the env files that `copy-config` deploys, and, for a `git-checkout` step, the files of a repository (its archive at one commit) and, for a service with `versions.from: github://`, the list of its branches. Each GitHub **owner** (a user or an organisation) needs one connection.
 
 You need the `manage_connections` permission.
 
@@ -13,7 +13,7 @@ You need the `manage_connections` permission.
    - **GitHub App**: enter the **App ID** and the **Installation ID**, and paste the app's private key (the PEM file). The key is checked at once, and a key that is not a valid RSA private key is refused.
 4. Save. The secret is stored encrypted and is never shown again.
 
-Yumdrake only reads from GitHub. It never pushes.
+Yumdrake only reads from GitHub. It never pushes. Reading repository archives for `git-checkout` is done by the runner with the same connection, still read-only: the token needs read access to the contents of the repositories a job checks out, and a GitHub App needs **Contents: read** (and **Metadata: read**, which every app has) on them. See [Deploy a frontend](deploy-a-frontend.md#build-from-a-git-branch).
 
 ## Set the inventory source
 
@@ -57,4 +57,6 @@ If someone else saved a change to this connection after you opened the form, the
 | --- | --- |
 | A sync error is shown next to the source | The owner has no connection, the token expired, or it cannot see that repository. Fix the connection; the last good data stays in use meanwhile. |
 | The inventory is "rejected" | A problem in your YAML; the page lists it. |
+| The plan check "source readable" of a `git-checkout` step fails with `no GitHub connection for owner` or `cannot read it` | The owner has no connection, or the connection cannot read that repository. Add the connection, or give the token or the App read access to the repository. |
+| A service with `versions.from: github://` shows no versions | The same: the version list says `no GitHub connection is configured for owner ...` or `repository not found, or the GitHub connection cannot read it`. |
 | The plan check "config source" fails | The runner could not read the env file: wrong path, the branch for the version does not exist (only environments with `config_fallback` on fall back), or the token cannot read it. |
