@@ -129,3 +129,89 @@ func TestLoadDirKeepsReadOnlyAccounts(t *testing.T) {
 		t.Errorf("ReadOnlyAccounts = %v", inv.ReadOnlyAccounts)
 	}
 }
+
+// writeJobIncluding writes a copy of the valid fixture job, with its steps
+// replaced by one include of include (a path as the job file writes it), into
+// <dir>/jobs/deploy.yaml and returns that path.
+func writeJobIncluding(t *testing.T, dir, include string) string {
+	t.Helper()
+	head, _, _ := strings.Cut(string(readFixture(t, "valid/jobs/deploy-backend.yaml")), "\nsteps:\n")
+	jobFile := filepath.Join(dir, "jobs", "deploy.yaml")
+	if err := os.MkdirAll(filepath.Dir(jobFile), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	text := head + "\nsteps:\n  - include: " + include + "\n    as: backend\n    with: { group: backends }\n"
+	if err := os.WriteFile(jobFile, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return jobFile
+}
+
+const localStepsFile = `apiVersion: yumdrake/v1
+kind: Steps
+params: [group]
+steps:
+  - name: config
+    use: copy-config
+    group: "{param.group}"
+  - name: deploy
+    use: ecs-deploy
+    group: "{param.group}"
+    needs: [config]
+`
+
+func TestLoadDirFollowsIncludesInTheJobsFolder(t *testing.T) {
+	dir := copyValidInventory(t)
+	jobFile := writeJobIncluding(t, dir, "shared/steps.yaml")
+	if err := os.MkdirAll(filepath.Join(dir, "jobs", "shared"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "jobs", "shared", "steps.yaml"), []byte(localStepsFile), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, jobs, problems := LoadDir(dir, []string{jobFile})
+	if len(problems) > 0 {
+		t.Fatalf("problems: %v", problems)
+	}
+	if len(jobs) != 1 || len(jobs[0].Steps) != 2 || jobs[0].Steps[1].Name != "backend-deploy" {
+		t.Fatalf("job not expanded: %+v", jobs)
+	}
+}
+
+func TestLoadDirReportsAMissingStepsFileAsAProblemOfTheJob(t *testing.T) {
+	dir := copyValidInventory(t)
+	jobFile := writeJobIncluding(t, dir, "shared/missing.yaml")
+	_, _, problems := LoadDir(dir, []string{jobFile})
+	if len(problems) != 1 || problems[0].File != jobFile || !strings.Contains(problems[0].Message, `include "shared/missing.yaml": the file does not exist`) {
+		t.Fatalf("problems = %v", problems)
+	}
+}
+
+func TestLoadDirRefusesAnIncludeOutsideTheJobsFolder(t *testing.T) {
+	dir := copyValidInventory(t)
+	// A real steps file one folder above the job's: reachable with .. but not allowed.
+	if err := os.WriteFile(filepath.Join(dir, "steps.yaml"), []byte(localStepsFile), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	jobFile := writeJobIncluding(t, dir, "../steps.yaml")
+	_, _, problems := LoadDir(dir, []string{jobFile})
+	if len(problems) != 1 || !strings.Contains(problems[0].Message, "must not contain a .. part") {
+		t.Fatalf("problems = %v", problems)
+	}
+}
+
+func TestLoadDirDoesNotFollowASymlinkOutOfTheJobsFolder(t *testing.T) {
+	dir := copyValidInventory(t)
+	outside := filepath.Join(dir, "outside.yaml")
+	if err := os.WriteFile(outside, []byte(localStepsFile), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	jobFile := writeJobIncluding(t, dir, "shared.yaml")
+	if err := os.Symlink(outside, filepath.Join(dir, "jobs", "shared.yaml")); err != nil {
+		t.Skipf("symlinks are not available here: %v", err)
+	}
+	_, _, problems := LoadDir(dir, []string{jobFile})
+	if len(problems) != 1 || !strings.Contains(problems[0].Message, `include "shared.yaml"`) {
+		t.Fatalf("problems = %v, want the include refused", problems)
+	}
+}

@@ -198,7 +198,13 @@ func (e *Engine) syncJob(ctx context.Context, jobSourceID int64, accept *MoveAcc
 		return fail("read job file", err, "commit", head)
 	}
 	at := e.now() // taken after the reads, just before the write
-	parsed, problems := spec.ParseJob(job.Path, data)
+	includes := &includeReader{ctx: ctx, source: source, repo: job.Repo, commit: head}
+	parsed, problems := spec.ParseJobWith(job.Path, data, includes.resolve)
+	if includes.err != nil {
+		// Unlike a steps file that is missing, a failed read says nothing about
+		// the YAML: nothing is stored and the head is read again next round.
+		return fail("read included steps file", includes.err, "commit", head)
+	}
 	if len(problems) == 0 {
 		problems = spec.ValidateJob(parsed, inventory)
 	}
@@ -431,7 +437,11 @@ func (e *Engine) ReadJobID(ctx context.Context, repo, branch, path string) (id, 
 	if !spec.IsJobFile(data) {
 		return "", "", spec.Problems{{File: path, Message: "the file is not a Yumdrake job file: it must be a YAML mapping with apiVersion: yumdrake/v1 and kind: Job"}}, nil
 	}
-	parsed, problems := spec.ParseJob(path, data)
+	includes := &includeReader{ctx: ctx, source: source, repo: repo, commit: head}
+	parsed, problems := spec.ParseJobWith(path, data, includes.resolve)
+	if includes.err != nil {
+		return "", "", nil, e.sourceError("read included steps file", includes.err, "repo", repo, "branch", branch, "commit", head)
+	}
 	if !spec.ValidJobID(parsed.ID) {
 		if len(problems) == 0 {
 			problems = spec.Problems{{File: path, Message: "the file does not declare a valid job id"}}
@@ -439,6 +449,32 @@ func (e *Engine) ReadJobID(ctx context.Context, repo, branch, path string) (id, 
 		return "", "", problems, nil
 	}
 	return parsed.ID, parsed.Folder, problems, nil
+}
+
+// includeReader supplies the steps files a job includes, read at the commit
+// the job file was read at. A file that does not exist is the parser's problem
+// to report (spec.ErrIncludeNotFound); any other failure is kept in err so the
+// caller can treat it as a source error.
+type includeReader struct {
+	ctx    context.Context
+	source Source
+	repo   string
+	commit string
+	err    error
+}
+
+func (r *includeReader) resolve(path string) ([]byte, error) {
+	data, err := r.source.ReadFile(r.ctx, r.repo, r.commit, path)
+	switch {
+	case errors.Is(err, github.ErrNotFound):
+		return nil, spec.ErrIncludeNotFound
+	case err != nil:
+		if r.err == nil {
+			r.err = err
+		}
+		return nil, err
+	}
+	return data, nil
 }
 
 // BranchProtected asks GitHub whether branch of repo is protected. A failure
