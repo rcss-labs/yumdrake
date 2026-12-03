@@ -37,6 +37,7 @@ func TestNextWeekly(t *testing.T) {
 		{"a zone behind UTC rolls into the next UTC day", weekly("America/New_York", "22:00", time.Thursday), "2026-12-03T10:00:00Z", "2026-12-04T03:00:00Z"},
 		// 2027-03-28: Berlin skips 02:00 to 03:00; 02:30 does not exist.
 		{"spring forward: the missing time fires at the first instant after the gap", weekly("Europe/Berlin", "02:30", time.Sunday), "2027-03-27T12:00:00Z", "2027-03-28T01:00:00Z"},
+		{"spring forward: a missing time that is not on the half hour still gets the exact transition second", weekly("Europe/Berlin", "02:17", time.Sunday), "2027-03-27T12:00:00Z", "2027-03-28T01:00:00Z"},
 		{"spring forward: the week after is the normal time", weekly("Europe/Berlin", "02:30", time.Sunday), "2027-03-28T01:00:00Z", "2027-04-04T00:30:00Z"},
 		// 2027-10-31: Berlin repeats 02:00-03:00; 02:30 happens twice.
 		{"fall back: the doubled time fires at the first occurrence", weekly("Europe/Berlin", "02:30", time.Sunday), "2027-10-30T12:00:00Z", "2027-10-31T00:30:00Z"},

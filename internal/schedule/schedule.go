@@ -155,16 +155,17 @@ func resolveLocal(loc *time.Location, y int, mo time.Month, d, hour, minute int)
 		return best
 	}
 	// In a gap: find the instant the offset changes.
-	lo, hi := wall.Add(-24*time.Hour), wall.Add(24*time.Hour)
-	for hi.Sub(lo) > time.Second {
-		mid := lo.Add(hi.Sub(lo) / 2)
-		if _, off := mid.In(loc).Zone(); off == offBefore {
+	// Whole seconds, so the answer is the exact transition instant.
+	lo, hi := wall.Unix()-86400, wall.Unix()+86400
+	for hi-lo > 1 {
+		mid := lo + (hi-lo)/2
+		if _, off := time.Unix(mid, 0).In(loc).Zone(); off == offBefore {
 			lo = mid
 		} else {
 			hi = mid
 		}
 	}
-	return hi
+	return time.Unix(hi, 0).UTC()
 }
 
 // Describe says a timing in words, for example "Mon-Fri 20:00 Europe/Berlin".
