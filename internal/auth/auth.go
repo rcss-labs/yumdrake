@@ -22,7 +22,9 @@ const (
 	ManageConnections Action = "manage_connections"
 	ManageAccess      Action = "manage_access"
 	ManageSecrets     Action = "manage_secrets"
-	ViewAudit         Action = "view_audit"
+	// ManageSchedules is scoped like Run: by label, environment or folder.
+	ManageSchedules Action = "manage_schedules"
+	ViewAudit       Action = "view_audit"
 	// Freeze and LiftFreeze are scoped by label or environment (never folder).
 	Freeze     Action = "freeze"
 	LiftFreeze Action = "lift_freeze"
@@ -32,7 +34,7 @@ const (
 // everyone, admins included, so a typo can never be granted by accident.
 var knownActions = map[Action]bool{
 	View: true, ViewLogs: true, Run: true, Cancel: true, Approve: true, Restore: true,
-	ManageJobs: true, ManageConnections: true, ManageAccess: true, ManageSecrets: true, ViewAudit: true,
+	ManageJobs: true, ManageConnections: true, ManageAccess: true, ManageSecrets: true, ManageSchedules: true, ViewAudit: true,
 	Freeze: true, LiftFreeze: true,
 }
 

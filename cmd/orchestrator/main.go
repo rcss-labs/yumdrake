@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	// The image has no zone files; schedules name IANA time zones.
+	_ "time/tzdata"
 
 	"github.com/rcss-labs/yumdrake/internal/app"
 	"github.com/rcss-labs/yumdrake/internal/config"

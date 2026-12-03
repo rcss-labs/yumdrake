@@ -144,6 +144,11 @@ type runSummaryView struct {
 	// RequestedByName is the requester's name, else their email.
 	RequestedByName string `json:"requested_by_name"`
 	Via             string `json:"via"`
+	// ScheduleID and ScheduleName say which schedule started the run (via
+	// "schedule"); null and "" for any other run, or when the schedule has been
+	// deleted. The person it ran as is RequestedByName.
+	ScheduleID   *int64 `json:"schedule_id"`
+	ScheduleName string `json:"schedule_name"`
 	// RestoreOf is the run a restore restores; null for any other run.
 	RestoreOf      *int64     `json:"restore_of"`
 	CreatedAt      time.Time  `json:"created_at"`
@@ -204,7 +209,7 @@ func summarizeRun(r store.Run, names store.RunNames) runSummaryView {
 	return runSummaryView{
 		ID: r.ID, Kind: r.Kind, JobSourceID: r.JobSourceID, JobID: r.JobID, JobName: names.JobName, Environment: r.Environment, Label: r.Label,
 		State: r.State, WaitReason: r.WaitReason, EndReason: r.EndReason, ManifestID: r.ManifestID,
-		RequestedBy: r.RequestedBy, RequestedByName: names.RequestedByName, Via: r.Via, RestoreOf: restoreOf, CreatedAt: r.CreatedAt, StateChangedAt: r.StateChangedAt,
+		RequestedBy: r.RequestedBy, RequestedByName: names.RequestedByName, Via: r.Via, ScheduleID: r.ScheduleID, ScheduleName: names.ScheduleName, RestoreOf: restoreOf, CreatedAt: r.CreatedAt, StateChangedAt: r.StateChangedAt,
 		StartedAt: r.StartedAt, FinishedAt: r.FinishedAt,
 	}
 }

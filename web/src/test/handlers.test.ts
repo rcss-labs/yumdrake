@@ -12,6 +12,8 @@ import {
   fakeHash,
   jobManagerMe,
   runIds,
+  scheduleManagerMe,
+  devSchedulerMe,
   secretsManagerMe,
   viewerMe,
 } from './fixtures'
@@ -35,6 +37,17 @@ const grantee = (action: Action): Me => ({
   grants: [{ action, label: '', environment: '', folder_id: 0 }],
   source: 'local',
 })
+
+const weeklyBody = {
+  name: 'Nightly',
+  job: 'deploy-backend',
+  environment: 'hetzner-01',
+  selection: { backends: { version: '1.9.4', services: { 'backend-api': '' } } },
+  kind: 'weekly',
+  weekdays: [1, 2],
+  time: '20:00',
+  timezone: 'Europe/Berlin',
+}
 
 // Every route of the contract once, so a screen's test can rely on the mock server answering it.
 const routes: Route[] = [
@@ -121,6 +134,13 @@ const routes: Route[] = [
   { method: 'GET', path: '/api/v1/freezes', allowed: 'anyone', success: 200 },
   { method: 'POST', path: '/api/v1/admin/freezes', body: { environment: 'hetzner-01', jobs: [], reason: 'Demo day', expires_at: '2026-11-29T00:00:00Z' }, allowed: freezeManagerMe, success: 201 },
   { method: 'DELETE', path: '/api/v1/admin/freezes/1', allowed: freezeManagerMe, success: 204 },
+  { method: 'GET', path: '/api/v1/schedules', allowed: 'anyone', success: 200 },
+  { method: 'GET', path: '/api/v1/schedules/1', allowed: 'anyone', success: 200 },
+  { method: 'POST', path: '/api/v1/schedules', body: weeklyBody, allowed: scheduleManagerMe, success: 201 },
+  { method: 'PUT', path: '/api/v1/schedules/1', body: weeklyBody, allowed: scheduleManagerMe, success: 200 },
+  { method: 'POST', path: '/api/v1/schedules/1/pause', allowed: scheduleManagerMe, success: 200 },
+  { method: 'POST', path: '/api/v1/schedules/3/resume', allowed: scheduleManagerMe, success: 200 },
+  { method: 'DELETE', path: '/api/v1/schedules/1', allowed: scheduleManagerMe, success: 204 },
   { method: 'GET', path: '/api/v1/admin/secrets', allowed: secretsManagerMe, success: 200 },
   {
     method: 'POST',
@@ -455,6 +475,28 @@ describe('the mock run routes keep state and answer like the server', () => {
     await api('DELETE', '/api/v1/admin/freezes/1')
     expect(await lists()).toMatchObject({ active: [{ id: 3 }], ended: [{ id: 1 }, { id: 2 }] })
     await expect(api('DELETE', '/api/v1/admin/freezes/1')).rejects.toMatchObject({ status: 409 })
+  })
+
+  it('lists schedules with can_manage for the person asking, and filters them', async () => {
+    signInAs(devSchedulerMe)
+    const { schedules } = await api<{ schedules: { id: number; can_manage: boolean }[] }>('GET', '/api/v1/schedules')
+    expect(schedules.map((s) => [s.id, s.can_manage])).toEqual([[1, true], [2, false], [3, true]])
+    const paused = await api<{ schedules: { id: number }[] }>('GET', '/api/v1/schedules?state=paused')
+    expect(paused.schedules.map((s) => s.id)).toEqual([3])
+  })
+
+  it('saves a schedule as its owner, refuses an approval environment with a 422, and keeps scope', async () => {
+    signInAs(devSchedulerMe)
+    const created = await api<{ id: number; owner_name: string; when: string }>('POST', '/api/v1/schedules', weeklyBody)
+    expect(created).toMatchObject({ owner_name: 'Uri Tal', when: 'Mon, Tue 20:00 Europe/Berlin' })
+    await expect(api('POST', '/api/v1/schedules', { ...weeklyBody, environment: 'prod-01' })).rejects.toMatchObject({ status: 403 })
+    signInAs(scheduleManagerMe)
+    await expect(api('POST', '/api/v1/schedules', { ...weeklyBody, environment: 'prod-01' })).rejects.toMatchObject({
+      status: 422,
+      message: 'This job needs approval in prod-01, so it cannot be scheduled.',
+    })
+    await api('PUT', `/api/v1/schedules/${created.id}`, weeklyBody)
+    expect((await api<{ owner_name: string }>('GET', `/api/v1/schedules/${created.id}`)).owner_name).toBe('Maya Segal')
   })
 
   it('keeps the Slack settings without ever returning the token, and reports a missing channel by code', async () => {

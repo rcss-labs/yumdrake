@@ -18,6 +18,8 @@ A group whose steps only restart, check, stop or start services deploys no versi
 
 Select **Run**. The run opens in the state `resolving` while a runner reads ECS, ECR, GitHub and S3, which takes a few seconds, and then starts by itself: there is no separate plan stage to confirm. If the job requires approval for the environment's label, the web application first asks you to confirm that the run will wait for approval.
 
+To start the same run later, once or every week, select **Schedule…** next to **Run** (shown to people with `manage_schedules` for the environment). The New schedule form opens with the environment, services and versions you chose. See [Schedule a run](schedule-a-run.md).
+
 The run page shows the plan the run is working from:
 
 - For each service, the version it moves **from** and **to**, and the previous task definition.

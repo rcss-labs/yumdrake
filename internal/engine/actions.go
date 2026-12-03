@@ -31,54 +31,106 @@ func (e *Engine) Create(ctx context.Context, p auth.Principal, jobSourceID int64
 // create is Create for a run that may follow another (a re-run of failed
 // services): a non-nil parentRunID is stored on the run and named in its audit entry.
 func (e *Engine) create(ctx context.Context, p auth.Principal, jobSourceID int64, envName string, sel Selection, via string, autoStart bool, parentRunID *int64) (store.Run, error) {
-	source, err := store.GetJobSource(ctx, e.db, jobSourceID)
+	prepared, err := e.prepare(ctx, e.db, p, jobSourceID, envName, sel)
 	if err != nil {
-		return store.Run{}, fmt.Errorf("create run: %w", err)
+		return store.Run{}, err
+	}
+	var created store.Run
+	err = e.inTx(ctx, 0, func(tx pgx.Tx, o *outcome) error {
+		created, err = e.createIn(ctx, tx, prepared, p, via, autoStart, parentRunID, nil, "")
+		return err
+	})
+	if err != nil {
+		return store.Run{}, err
+	}
+	e.publish(ctx, created.ID, outcome{runChanged: true, legsQueued: true})
+	return created, nil
+}
+
+// prepared is a run that has passed every check that needs no lock: the job
+// and inventory it was planned against, the plan itself and what the person may
+// do. createIn stores it.
+type prepared struct {
+	source        store.JobSource
+	snapshot      store.Snapshot
+	job           spec.Job
+	inventory     spec.Inventory
+	environment   spec.Environment
+	envName       string
+	selection     Selection
+	built         Built
+	foreign       []spec.ForeignChange
+	selectionJSON []byte
+}
+
+// needsApproval says whether the run needs approval: by its own label or
+// because it changes a foreign account whose environments need approval.
+func (pr prepared) needsApproval() bool {
+	return needsApproval(pr.job, pr.environment.Label) || len(ForeignApprovalEnvironments(pr.job, pr.foreign)) > 0
+}
+
+// prepare reads the job and the active inventory with db (a pool or a
+// transaction), checks the person may run the job against the target, builds
+// the legs and locks from the selection and checks the accounts are connected.
+// It writes nothing.
+func (e *Engine) prepare(ctx context.Context, db store.DBTX, p auth.Principal, jobSourceID int64, envName string, sel Selection) (prepared, error) {
+	source, err := store.GetJobSource(ctx, db, jobSourceID)
+	if err != nil {
+		return prepared{}, fmt.Errorf("create run: %w", err)
 	}
 	if !source.Runnable || len(source.LastGood) == 0 {
-		return store.Run{}, fmt.Errorf("create run: %w: the job has problems or was never read", ErrNotRunnable)
+		return prepared{}, fmt.Errorf("create run: %w: the job has problems or was never read", ErrNotRunnable)
 	}
-	snapshot, ok, err := store.ActiveSnapshot(ctx, e.db)
+	snapshot, ok, err := store.ActiveSnapshot(ctx, db)
 	if err != nil {
-		return store.Run{}, fmt.Errorf("create run: %w", err)
+		return prepared{}, fmt.Errorf("create run: %w", err)
 	}
 	if !ok {
-		return store.Run{}, fmt.Errorf("create run: %w: no inventory is active", ErrNotRunnable)
+		return prepared{}, fmt.Errorf("create run: %w: no inventory is active", ErrNotRunnable)
 	}
 	var job spec.Job
 	if err := json.Unmarshal(source.LastGood, &job); err != nil {
-		return store.Run{}, fmt.Errorf("create run: decode job: %w", err)
+		return prepared{}, fmt.Errorf("create run: decode job: %w", err)
 	}
 	var inventory spec.Inventory
 	if err := json.Unmarshal(snapshot.Inventory, &inventory); err != nil {
-		return store.Run{}, fmt.Errorf("create run: decode inventory: %w", err)
+		return prepared{}, fmt.Errorf("create run: decode inventory: %w", err)
 	}
 
 	environment, known := inventory.Environment(envName)
 	if known && !p.Can(auth.Run, auth.Target{Label: environment.Label, Environment: envName, FolderID: source.FolderID}) {
-		return store.Run{}, fmt.Errorf("create run: %w", ErrForbidden)
+		return prepared{}, fmt.Errorf("create run: %w", ErrForbidden)
 	}
 	built, problems := Build(job, inventory, envName, sel)
 	if len(problems) > 0 { // includes an unknown environment, which has no label to check
-		return store.Run{}, &SelectionError{Problems: problems}
+		return prepared{}, &SelectionError{Problems: problems}
 	}
 	foreign, err := ForeignChangesOf(job, inventory, envName, sel)
 	if err != nil {
-		return store.Run{}, fmt.Errorf("create run: %w: %w", ErrNotRunnable, err)
+		return prepared{}, fmt.Errorf("create run: %w: %w", ErrNotRunnable, err)
 	}
 	if err := checkForeignRun(p, auth.Run, source.FolderID, foreign); err != nil {
-		return store.Run{}, fmt.Errorf("create run: %w", err)
+		return prepared{}, fmt.Errorf("create run: %w", err)
 	}
-	if err := e.checkAccountsConnected(ctx, environment, built.Legs, inventory, built.Accounts); err != nil {
-		return store.Run{}, err
+	if err := e.checkAccountsConnected(ctx, db, environment, built.Legs, inventory, built.Accounts); err != nil {
+		return prepared{}, err
 	}
 	selectionJSON, err := json.Marshal(sel)
 	if err != nil {
-		return store.Run{}, fmt.Errorf("create run: encode selection: %w", err)
+		return prepared{}, fmt.Errorf("create run: encode selection: %w", err)
 	}
+	return prepared{source: source, snapshot: snapshot, job: job, inventory: inventory, environment: environment,
+		envName: envName, selection: sel, built: built, foreign: foreign, selectionJSON: selectionJSON}, nil
+}
 
+// createIn stores a prepared run in the caller's transaction: it enforces the
+// open-run caps, attaches the freezes, inserts the run and its first line and
+// audits it as run.create. A non-nil scheduleID marks the run as started by
+// that schedule (named scheduleName in the audit entry). The caller publishes
+// the wake-ups (outcome{runChanged, legsQueued}) once its transaction commits.
+func (e *Engine) createIn(ctx context.Context, tx pgx.Tx, pr prepared, p auth.Principal, via string, autoStart bool, parentRunID, scheduleID *int64, scheduleName string) (store.Run, error) {
 	now := e.now()
-	legs := built.Legs
+	legs := pr.built.Legs
 	for i := range legs {
 		if legs[i].State == legQueued {
 			queuedAt := now
@@ -86,42 +138,43 @@ func (e *Engine) create(ctx context.Context, p auth.Principal, jobSourceID int64
 		}
 	}
 	run := store.Run{
-		Kind: "deploy", JobSourceID: source.ID, JobID: job.ID, JobSnapshot: source.LastGood,
-		InventoryCommit: snapshot.Commit, JobCommit: source.LastGoodCommit, InventorySnapshotID: snapshot.ID,
-		Environment: envName, Label: environment.Label, AWSAccount: environment.AWSAccount, FolderID: source.FolderID,
-		Selection: selectionJSON, LockResources: built.Resources,
-		ApprovalRequired: needsApproval(job, environment.Label) || len(ForeignApprovalEnvironments(job, foreign)) > 0, AutoStart: autoStart,
-		State: "resolving", RequestedBy: p.UserID, Via: via, CreatedAt: now, ParentRunID: parentRunID,
+		Kind: "deploy", JobSourceID: pr.source.ID, JobID: pr.job.ID, JobSnapshot: pr.source.LastGood,
+		InventoryCommit: pr.snapshot.Commit, JobCommit: pr.source.LastGoodCommit, InventorySnapshotID: pr.snapshot.ID,
+		Environment: pr.envName, Label: pr.environment.Label, AWSAccount: pr.environment.AWSAccount, FolderID: pr.source.FolderID,
+		Selection: pr.selectionJSON, LockResources: pr.built.Resources,
+		ApprovalRequired: pr.needsApproval(), AutoStart: autoStart,
+		State: "resolving", RequestedBy: p.UserID, Via: via, CreatedAt: now, ParentRunID: parentRunID, ScheduleID: scheduleID,
 	}
-
-	var created store.Run
-	err = e.inTx(ctx, 0, func(tx pgx.Tx, o *outcome) error {
-		if err := e.checkOpenRunCaps(ctx, tx, p.UserID, envName); err != nil {
-			return fmt.Errorf("create run: %w", err)
-		}
-		if err = e.attachFreezes(ctx, tx, legs, now); err != nil {
-			return fmt.Errorf("create run: %w", err)
-		}
-		created, err = store.InsertRun(ctx, tx, run, built.Steps, legs)
-		if err != nil {
-			return fmt.Errorf("create run: %w", err)
-		}
-		if err := store.AppendRunLine(ctx, tx, created.ID, "info",
-			fmt.Sprintf("Run created by %s for %s in %s; working out the plan.", displayName(p), job.ID, envName), now); err != nil {
-			return err
-		}
-		detail := map[string]any{"job_id": job.ID, "environment": envName, "via": via, "auto_start": autoStart, "approval_required": created.ApprovalRequired}
-		if parentRunID != nil {
-			detail["rerun_of"] = *parentRunID
-		}
-		return audit.Record(ctx, tx, &p, now, audit.Event{
-			Action: "run.create", TargetType: "run", TargetID: fmt.Sprint(created.ID), Detail: detail,
-		})
-	})
+	if err := e.checkOpenRunCaps(ctx, tx, p.UserID, pr.envName); err != nil {
+		return store.Run{}, fmt.Errorf("create run: %w", err)
+	}
+	if err := e.attachFreezes(ctx, tx, legs, now); err != nil {
+		return store.Run{}, fmt.Errorf("create run: %w", err)
+	}
+	created, err := store.InsertRun(ctx, tx, run, pr.built.Steps, legs)
 	if err != nil {
+		return store.Run{}, fmt.Errorf("create run: %w", err)
+	}
+	line := fmt.Sprintf("Run created by %s for %s in %s; working out the plan.", displayName(p), pr.job.ID, pr.envName)
+	if scheduleID != nil {
+		line = fmt.Sprintf("Run started by the schedule %s, owned by %s, for %s in %s; working out the plan.", scheduleName, displayName(p), pr.job.ID, pr.envName)
+	}
+	if err := store.AppendRunLine(ctx, tx, created.ID, "info", line, now); err != nil {
 		return store.Run{}, err
 	}
-	e.publish(ctx, created.ID, outcome{runChanged: true, legsQueued: true})
+	detail := map[string]any{"job_id": pr.job.ID, "environment": pr.envName, "via": via, "auto_start": autoStart, "approval_required": created.ApprovalRequired}
+	if parentRunID != nil {
+		detail["rerun_of"] = *parentRunID
+	}
+	if scheduleID != nil {
+		detail["schedule"] = scheduleName
+		detail["schedule_id"] = *scheduleID
+	}
+	if err := audit.Record(ctx, tx, &p, now, audit.Event{
+		Action: "run.create", TargetType: "run", TargetID: fmt.Sprint(created.ID), Detail: detail,
+	}); err != nil {
+		return store.Run{}, err
+	}
 	return created, nil
 }
 
@@ -151,7 +204,7 @@ func (e *Engine) checkOpenRunCaps(ctx context.Context, tx pgx.Tx, userID int64, 
 // checkAccountsConnected refuses, with ErrNotRunnable, a run whose
 // environment account, or the account of a selected service's ECR repository,
 // is not connected: its legs could never get credentials.
-func (e *Engine) checkAccountsConnected(ctx context.Context, environment spec.Environment, legs []store.Leg, inventory spec.Inventory, others map[string]string) error {
+func (e *Engine) checkAccountsConnected(ctx context.Context, db store.DBTX, environment spec.Environment, legs []store.Leg, inventory spec.Inventory, others map[string]string) error {
 	needed := map[string]string{environment.AWSAccount: "the environment's account"}
 	for account, why := range others {
 		if _, seen := needed[account]; !seen {
@@ -181,7 +234,7 @@ func (e *Engine) checkAccountsConnected(ctx context.Context, environment spec.En
 	sort.Strings(accounts)
 	var missing []string
 	for _, account := range accounts {
-		_, err := store.AWSAccountByAccountID(ctx, e.db, account)
+		_, err := store.AWSAccountByAccountID(ctx, db, account)
 		if errors.Is(err, store.ErrNotFound) {
 			missing = append(missing, fmt.Sprintf("%s (%s)", account, needed[account]))
 		} else if err != nil {

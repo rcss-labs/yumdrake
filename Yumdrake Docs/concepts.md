@@ -129,6 +129,10 @@ See [Require approvals](how-to/require-approvals.md).
 
 A freeze blocks deployments to one environment, either every job in it or only the jobs you list, until a time you choose, at most 30 days away. It does not stop planning, approving or starting a run, but the plan shows a failed `Frozen` check while the freeze lasts. A freeze stops a started run from taking its locks. The run waits in `queued` with the wait reason `frozen: <reason>, until <time>` (`frozen: <reason> (<jobs>), until <time>` when the freeze lists jobs), and goes on when the freeze ends or is lifted. Runs that already hold locks are not interrupted. A freeze that lists jobs follows a job whose `job:` line is changed in its file: the sync rewrites the id in the active freezes and audits the change as `job.id_change`. See [Freeze an environment](how-to/freeze-an-environment.md).
 
+## Schedules
+
+A schedule saves a job, an environment and a selection of services and versions, and starts a run from it later, once or every week, in a time zone. It is a record of its own with an owner: the person who last saved it. When it comes due, an ordinary run is created and started as the owner, with their permissions read at that moment, so a schedule is never a way around a rule. A job that needs approval in the environment cannot be scheduled, and a scheduled run counts against the owner's quota. The versions are fixed when the schedule is saved. A firing more than 10 minutes late is missed, with no catch-up, and a firing is skipped while the previous run it created is still open; each firing is recorded. See [Schedule a run](how-to/schedule-a-run.md).
+
 ## Locks, the queue and capacity
 
 When a started run reaches the front, it takes a lock on every resource it touches: each ECS service, each config destination and each S3 location a step writes (the `to` of a `put` or a publish, the `target` of a delete). Two runs that touch the same resource cannot run at the same time; the later one waits in `queued`. A lock on an S3 folder (a location ending in `/`) conflicts with a lock on the same folder or on any location inside it, in another run. One run may not write the same location twice, or a folder and a location inside it: the plan refuses it. The Queue page shows which run blocks which.
@@ -176,4 +180,4 @@ See [Restore a previous version](how-to/restore-a-previous-version.md).
 
 ## Permissions in one paragraph
 
-Everyone who signs in can `view`. Everything else is an action granted to a group, optionally limited to a label, an environment or a folder: `view_logs`, `run`, `cancel`, `approve`, `restore`, `freeze`, `lift_freeze`, `manage_jobs`, `manage_connections`, `manage_access`, `manage_secrets`, `view_audit`. A group marked admin has every action. See [Manage users, groups and permissions](how-to/manage-users-groups-and-permissions.md).
+Everyone who signs in can `view`. Everything else is an action granted to a group, optionally limited to a label, an environment or a folder: `view_logs`, `run`, `cancel`, `approve`, `restore`, `freeze`, `lift_freeze`, `manage_schedules`, `manage_jobs`, `manage_connections`, `manage_access`, `manage_secrets`, `view_audit`. A group marked admin has every action. See [Manage users, groups and permissions](how-to/manage-users-groups-and-permissions.md).

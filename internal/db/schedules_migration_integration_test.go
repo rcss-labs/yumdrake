@@ -1,0 +1,71 @@
+//go:build integration
+
+package db
+
+import (
+	"context"
+	"io/fs"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
+
+	"github.com/rcss-labs/yumdrake/internal/testutil/testdb"
+)
+
+func TestSchedulesMigrationGoesDownAndUpAgain(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dbURL := testdb.New(t)
+	if err := Migrate(ctx, dbURL); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+	pool, err := Open(ctx, dbURL)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer pool.Close()
+	var groupID int64
+	if err := pool.QueryRow(ctx, "INSERT INTO groups (name) VALUES ('g') RETURNING id").Scan(&groupID); err != nil {
+		t.Fatalf("insert group: %v", err)
+	}
+	if _, err := pool.Exec(ctx, "INSERT INTO grants (group_id, action, label) VALUES ($1, 'manage_schedules', 'dev')", groupID); err != nil {
+		t.Fatalf("a manage_schedules grant scoped by label: %v", err)
+	}
+	if _, err := pool.Exec(ctx, "INSERT INTO grants (group_id, action) VALUES ($1, 'manage_schedules')", groupID); err != nil {
+		t.Fatalf("an unscoped manage_schedules grant: %v", err)
+	}
+
+	connConfig, err := pgx.ParseConfig(dbURL)
+	if err != nil {
+		t.Fatalf("parse url: %v", err)
+	}
+	sqlDB := stdlib.OpenDB(*connConfig)
+	defer func() { _ = sqlDB.Close() }()
+	migrations, err := fs.Sub(migrationFiles, "migrations")
+	if err != nil {
+		t.Fatalf("sub: %v", err)
+	}
+	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations)
+	if err != nil {
+		t.Fatalf("provider: %v", err)
+	}
+	if _, err := provider.Down(ctx); err != nil { // the latest migration is the schedules one
+		t.Fatalf("down: %v", err)
+	}
+	var tableLeft bool
+	if err := pool.QueryRow(ctx, "SELECT to_regclass('public.schedules') IS NOT NULL").Scan(&tableLeft); err != nil || tableLeft {
+		t.Fatalf("schedules table after down: exists=%v err=%v", tableLeft, err)
+	}
+	var grantsLeft int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM grants WHERE action = 'manage_schedules'").Scan(&grantsLeft); err != nil || grantsLeft != 0 {
+		t.Fatalf("manage_schedules grants after down = %d, %v", grantsLeft, err)
+	}
+	if _, err := provider.Up(ctx); err != nil {
+		t.Fatalf("up again: %v", err)
+	}
+	if _, err := pool.Exec(ctx, "INSERT INTO grants (group_id, action) VALUES ($1, 'manage_schedules')", groupID); err != nil {
+		t.Fatalf("grant after up again: %v", err)
+	}
+}

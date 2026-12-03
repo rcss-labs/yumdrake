@@ -91,7 +91,7 @@ var demoPeople = []demoUser{
 
 type demoGrant struct{ group, action, environment string }
 
-// The deployer may run, cancel, restore and freeze (and lift freezes) in dev and qa, approve in prod (so the admin's prod runs have a second
+// The deployer may run, cancel, restore, schedule and freeze (and lift freezes) in dev and qa, approve in prod (so the admin's prod runs have a second
 // person), and read logs everywhere; the viewer only reads.
 var demoGrants = []demoGrant{
 	{deployersGroup, "run", "dev"},
@@ -104,6 +104,8 @@ var demoGrants = []demoGrant{
 	{deployersGroup, "freeze", "qa"},
 	{deployersGroup, "lift_freeze", "dev"},
 	{deployersGroup, "lift_freeze", "qa"},
+	{deployersGroup, "manage_schedules", "dev"},
+	{deployersGroup, "manage_schedules", "qa"},
 	{deployersGroup, "approve", "prod"},
 	{deployersGroup, "view_logs", ""},
 	{viewersGroup, "view_logs", ""},

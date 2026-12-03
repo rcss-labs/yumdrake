@@ -280,7 +280,7 @@ Each entry of `summary.failures` (legs that are `failed` or `unknown`) is `{"leg
 
 `foreign_changes` lists the AWS accounts other than the run's own that the selected steps change, each as `{"account", "steps", "environments", "approval_environments", "approval_reason"}`: `steps` are the step names, `environments` (`{name, label}`) are the environments of that account the job's labels allow (the person who starts the run needs `run` in each), `approval_environments` are those whose labels need an approval, and `approval_reason` says why the run needs one (empty when it does not). It is `[]` for most runs. `locks` also lists the S3 locations the run writes.
 
-`kind` is `deploy` or `restore`. `via` is `web` for a session and `cli` for a token. `state` and `wait_reason` are described in [Concepts](concepts.md#runs-and-their-states). A final run has `end_reason`, a waiting run has `wait_reason`, never both. `approval` is the open or latest approval, or null.
+`kind` is `deploy` or `restore`. `via` is `web` for a session, `cli` for a token and `schedule` for a run a [schedule](#schedules) started; such a run also has `schedule_id` and `schedule_name` (null or empty when it has none, or the schedule was deleted); the person it ran as is `requested_by_name`, who may differ from the schedule's current owner. `state` and `wait_reason` are described in [Concepts](concepts.md#runs-and-their-states). A final run has `end_reason`, a waiting run has `wait_reason`, never both. `approval` is the open or latest approval, or null.
 
 The actions answer `409` when the run is in the wrong state ("it is planned"), `403` when you lack the permission, and `404` for an unknown run or leg.
 
@@ -429,7 +429,7 @@ The routes in this section need `manage_access`, except `GET /api/v1/admin/audit
 | `DELETE /api/v1/admin/grants/{id}` | `204`. |
 | `GET /api/v1/admin/audit` | The audit log. |
 
-A grant's `action` is one of `view_logs`, `run`, `cancel`, `approve`, `restore`, `freeze`, `lift_freeze`, `manage_jobs`, `manage_connections`, `manage_access`, `manage_secrets`, `view_audit`. `label` is any valid label (lowercase letters, digits and hyphens, starting with a letter, at most 32 characters), which need not be used by an environment yet; give a label or an environment, not both; `manage_jobs`, `manage_connections`, `manage_access` and `view_audit` cannot be limited at all, and `freeze` and `lift_freeze` cannot be limited to a folder (`400`). `folder_id` 0 means any folder; a folder grant also covers the folders inside that folder.
+A grant's `action` is one of `view_logs`, `run`, `cancel`, `approve`, `restore`, `freeze`, `lift_freeze`, `manage_schedules`, `manage_jobs`, `manage_connections`, `manage_access`, `manage_secrets`, `view_audit`. `label` is any valid label (lowercase letters, digits and hyphens, starting with a letter, at most 32 characters), which need not be used by an environment yet; give a label or an environment, not both; `manage_jobs`, `manage_connections`, `manage_access` and `view_audit` cannot be limited at all, and `freeze` and `lift_freeze` cannot be limited to a folder (`400`); `manage_schedules` is limited like `run`. `folder_id` 0 means any folder; a folder grant also covers the folders inside that folder.
 
 Errors for these routes: `403` when a non-admin touches administrator power, or a grant wider than their own, or a grant of `manage_access`, `manage_connections`, `manage_jobs` or `view_audit`, or creating an account, or disabling or enabling a user who is in a group holding more than the caller does; `409` "at least one enabled user must stay in an admin group", or when the thing already exists; `400` "the request names a group or folder that does not exist".
 
@@ -450,6 +450,22 @@ Errors for these routes: `403` when a non-admin touches administrator power, or 
 | `DELETE /api/v1/admin/freezes/{id}` | `lift_freeze` | Lifts it. `204`. Checked against the freeze's environment; for an environment that left the inventory only a grant with no label (unscoped, or naming that environment) counts. |
 
 Create takes `{"environment": "prod-01", "jobs": ["deploy-backend"], "reason": "Release week", "expires_at": "2026-12-05T09:00:00Z"}`. `environment` must be in the active inventory. `jobs` lists job ids that must be registered jobs; leave it out or empty to freeze every job in the environment. An unknown environment or job id is a `400` and nothing is stored, and so is a job whose last good definition does not allow the environment's label (or that has none): `job "<id>" cannot run in environment "<env>" (label "<label>")`. `reason` is required and at most 300 characters; `expires_at` must be in the future and at most 30 days away. A freeze is `{"id", "environment", "jobs", "reason", "created_by", "created_by_name", "created_at", "expires_at", "ended_at", "ended_by_name", "active"}`.
+
+## Schedules
+
+| Method and path | Permission | Does |
+| --- | --- | --- |
+| `GET /api/v1/schedules` | `view` | `{"schedules": [...]}`. Optional filters: `job` (a job id), `environment`, `owner` (a user id), `state` (`active`, `paused` or `done`). |
+| `GET /api/v1/schedules/{id}` | `view` | One schedule with `firings`: its last 50, newest first. |
+| `POST /api/v1/schedules` | `manage_schedules` and `run` | Creates one, owned by the caller. `201`. |
+| `PUT /api/v1/schedules/{id}` | `manage_schedules` and `run` | Replaces its settings and makes the caller the owner. |
+| `POST /api/v1/schedules/{id}/pause` | `manage_schedules` | Pauses it. |
+| `POST /api/v1/schedules/{id}/resume` | `manage_schedules` | Resumes it; `409` for a done schedule, and for one whose owner is disabled. |
+| `DELETE /api/v1/schedules/{id}` | `manage_schedules` | Deletes it. `204`. |
+
+Permissions are checked against the schedule's environment, its label and the job's folder; the route needs the action somewhere, and a failure for the actual target is `403`. Create and update take `{"name", "job", "environment", "selection", "kind", "weekdays", "time", "once_at", "timezone"}`: `job` is the job id; `selection` has the same shape as in `POST /api/v1/jobs/{id}/runs`; `kind` is `once` or `weekly`; a weekly schedule takes `weekdays` (0 is Sunday to 6 is Saturday) and `time` (`HH:MM`), a one-off takes `once_at` (an instant in the future, at most 365 days ahead); `timezone` is an IANA name such as `Europe/Berlin`. An empty or over-long name (at most 100 characters) is a `400`. A schedule that is refused for any other reason answers `422` with the reason: a job that needs approval in the environment (`This job needs approval in <environment>, so it cannot be scheduled.`), an invalid selection, a time in the past, no weekday, an unknown time zone, or 50 schedules already owned.
+
+A schedule is `{"id", "name", "job_id", "job_title", "environment", "label", "selection", "kind", "weekdays", "time", "once_at", "timezone", "when", "state", "pause_reason", "owner_id", "owner_name", "next_fire_at", "last_firing", "can_manage"}`. `when` is the timing in words, `state` is `active`, `paused` or `done`, and `can_manage` says whether the caller may pause, resume, edit and delete it. A firing is `{"outcome", "reason", "fired_at", "run_id"}` with `outcome` one of `created`, `missed`, `skipped` and `refused`. See [Schedule a run](how-to/schedule-a-run.md).
 
 ## Health and system endpoints
 

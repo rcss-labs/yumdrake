@@ -45,6 +45,7 @@ Each event is one card in the channel. Its edge is coloured by outcome (amber wa
 | An approver rejects | `approval.slack`, else `notify.slack` | "Rejected by ...". |
 | The approval window expires | `approval.slack`, else `notify.slack` | "The approval request ... expired." |
 | A run starts running | `notify.slack` | "Started: ... by ...". |
+| A scheduled run could not start (refused firing) | `notify.slack` | "Scheduled run <name> could not start: <reason>". There is no run to link to. See [Schedule a run](schedule-a-run.md). |
 | A run ends as succeeded, partially succeeded, failed or cancelled, or goes to needs reconciliation | `notify.slack` | The outcome, how many services were updated, up to ten failures with a short reason, and a link. |
 
 Every sign-in with a local account (the break-glass admin, for example) also sends "Break-glass sign-in: <email> signed in with a local account at <time>" to the `notify.slack` channel of every job that can run in a `prod` environment. A job that sets only `approval.slack` gets none.

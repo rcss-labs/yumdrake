@@ -68,6 +68,11 @@ func (e *Engine) advanceOrLog(ctx context.Context, runID int64) {
 func (e *Engine) sweepTick(ctx context.Context, q *queue.Queue) {
 	e.guard("sweeping leases", 0, func() { e.sweepLeases(ctx, q) })
 	e.guard("expiring approvals", 0, func() { e.expireDueApprovals(ctx) })
+	e.guard("firing schedules", 0, func() {
+		if err := e.FireDueSchedules(ctx); err != nil && ctx.Err() == nil {
+			e.log.Error("could not fire due schedules", "error", err.Error())
+		}
+	})
 	e.guard("pruning runners and events", 0, func() { e.pruneSystemRecords(ctx) })
 	var ids []int64
 	e.guard("listing active runs", 0, func() { ids = e.activeRunIDs(ctx) })

@@ -48,6 +48,9 @@ import type {
   JobGroup,
   RunLeg,
   RunState,
+  Schedule,
+  ScheduleDetail,
+  ScheduleFiring,
   Selection,
 } from '../api/types'
 import { buildJobDefinition, createMockState, knownPassword, mePresets } from './fixtures'
@@ -281,6 +284,23 @@ const freezeGuard: Guard = {
   target: ({ body }) => {
     const environment = text(fields(body).environment).trim()
     return { label: labelOfEnvironment(environment), environment }
+  },
+}
+/** What manage_schedules is judged against for a schedule on this job in this environment. */
+const scheduleTargetOf = (environment: string, jobId: string): Target => ({
+  label: labelOfEnvironment(environment),
+  environment,
+  folderId: findJob(jobId)?.folder_id,
+})
+const saveScheduleGuard: Guard = {
+  action: 'manage_schedules',
+  target: ({ body }) => scheduleTargetOf(text(fields(body).environment).trim(), text(fields(body).job).trim()),
+}
+const existingScheduleGuard: Guard = {
+  action: 'manage_schedules',
+  target: ({ params }) => {
+    const stored = state.schedules.find((candidate) => String(candidate.id) === params.id)
+    return stored ? scheduleTargetOf(stored.environment, stored.job_id) : {}
   },
 }
 const liftFreezeGuard: Guard = {
@@ -691,6 +711,124 @@ function versionsOfJob(job: StoredJob, environment: string): JobVersions {
     }
   }
   return { groups }
+}
+
+const weekdayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+
+/** The words the server puts in `when`: "Mon-Fri 20:00 Europe/Berlin", "Every day 02:00 UTC", "Once, Thu 3 Dec 22:00 Europe/Berlin". */
+function describeTiming(kind: string, weekdays: number[], time: string, onceAt: string | null, timezone: string): string {
+  if (kind === 'once') {
+    const parts = Object.fromEntries(
+      new Intl.DateTimeFormat('en-GB', { timeZone: timezone, weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+        .formatToParts(new Date(onceAt ?? 0))
+        .map((part) => [part.type, part.value]),
+    )
+    return `Once, ${parts.weekday} ${parts.day} ${parts.month} ${parts.hour}:${parts.minute} ${timezone}`
+  }
+  const order = [...weekdays].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7))
+  const first = order[0] ?? 0
+  const last = order[order.length - 1] ?? 0
+  const days =
+    order.length === 7
+      ? 'Every day'
+      : order.length >= 3 && ((last + 6) % 7) - ((first + 6) % 7) === order.length - 1
+        ? `${weekdayNames[first]}-${weekdayNames[last]}`
+        : order.map((day) => weekdayNames[day]).join(', ')
+  return `${days} ${time} ${timezone}`
+}
+
+/** The stored schedule as the server answers it to this person. */
+function scheduleView(stored: Omit<Schedule, 'can_manage'>, me: Me | null): Schedule {
+  const canManage = me !== null && can(me, 'manage_schedules', scheduleTargetOf(stored.environment, stored.job_id))
+  return { ...stored, last_firing: state.scheduleFirings[stored.id]?.[0] ?? null, can_manage: canManage }
+}
+
+const unprocessable = (message: string) => errorResponse(422, 'invalid', message)
+
+/** Saves a schedule the way the server's rules read: who may, what is refused with a reason, who owns it after. */
+function saveSchedule(me: Me | null, body: unknown, existing?: Omit<Schedule, 'can_manage'>): Response {
+  const request = fields(body)
+  const name = text(request.name).trim()
+  if (name === '' || name.length > 100) {
+    return invalid('name is required and at most 100 characters')
+  }
+  const job = findJob(text(request.job).trim())
+  if (!job) {
+    return unprocessable(`job "${text(request.job)}" is not a known job`)
+  }
+  const environmentName = text(request.environment).trim()
+  const environment = state.inventory.environments.find((candidate) => candidate.name === environmentName)
+  if (!environment) {
+    return unprocessable(`environment "${environmentName}" is not in the inventory`)
+  }
+  if (!can(me as Me, 'run', scheduleTargetOf(environmentName, job.job_id))) {
+    return forbiddenResponse()
+  }
+  const kind = text(request.kind)
+  if (kind !== 'once' && kind !== 'weekly') {
+    return unprocessable('a schedule runs once or weekly')
+  }
+  const timezone = text(request.timezone)
+  try {
+    new Intl.DateTimeFormat('en-GB', { timeZone: timezone })
+  } catch {
+    return unprocessable(`"${timezone}" is not a known time zone; use a name such as Europe/Berlin`)
+  }
+  const weekdays = Array.isArray(request.weekdays) ? request.weekdays.map(whole) : []
+  const time = text(request.time)
+  const onceAt = text(request.once_at)
+  if (kind === 'weekly') {
+    if (weekdays.length === 0) {
+      return unprocessable('choose at least one weekday')
+    }
+    if (!/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(time)) {
+      return unprocessable('the time must be written HH:MM, for example 20:00')
+    }
+  } else if (Number.isNaN(Date.parse(onceAt)) || Date.parse(onceAt) <= Date.parse(now())) {
+    return unprocessable('the time must be in the future')
+  } else if (Date.parse(onceAt) > Date.parse(now()) + 365 * 86_400_000) {
+    return unprocessable('the time must be within 365 days from now')
+  }
+  if ((job.definition?.approval?.labels ?? []).includes(environment.label)) {
+    return unprocessable(`This job needs approval in ${environmentName}, so it cannot be scheduled.`)
+  }
+  const selection = (typeof request.selection === 'object' && request.selection !== null ? request.selection : {}) as Selection
+  const next = kind === 'once' ? new Date(onceAt).toISOString() : '2026-11-28T' + time + ':00Z'
+  const saved: Omit<Schedule, 'can_manage'> = {
+    id: existing?.id ?? takeId('schedule'),
+    name,
+    job_id: job.job_id,
+    job_title: job.title,
+    environment: environmentName,
+    label: environment.label,
+    selection,
+    kind,
+    weekdays: kind === 'weekly' ? weekdays : [],
+    time: kind === 'weekly' ? time : '',
+    once_at: kind === 'once' ? new Date(onceAt).toISOString() : null,
+    timezone,
+    when: describeTiming(kind, weekdays, time, onceAt, timezone),
+    state: existing ? (existing.state === 'done' ? 'active' : existing.state) : 'active',
+    pause_reason: existing?.pause_reason === 'owner disabled' ? '' : (existing?.pause_reason ?? ''),
+    owner_id: me?.id ?? 0,
+    owner_name: me?.name ?? '',
+    next_fire_at: next,
+    last_firing: null,
+  }
+  if (existing) {
+    state.schedules[state.schedules.indexOf(existing)] = saved
+    recordAudit('schedule.update', 'schedule', saved.id, { old_owner: existing.owner_name, new_owner: saved.owner_name })
+  } else {
+    state.schedules.push(saved)
+    state.scheduleFirings[saved.id] = []
+    recordAudit('schedule.create', 'schedule', saved.id, { name })
+  }
+  return json(scheduleDetailOf(saved, me), existing ? 200 : 201)
+}
+
+function scheduleDetailOf(stored: Omit<Schedule, 'can_manage'>, me: Me | null): ScheduleDetail {
+  const firings: ScheduleFiring[] = (state.scheduleFirings[stored.id] ?? []).slice(0, 50)
+  return { ...scheduleView(stored, me), firings }
 }
 
 function isActiveFreeze(freeze: Freeze): boolean {
@@ -1995,6 +2133,82 @@ export const handlers: HttpHandler[] = [
     freeze.ended_at = now()
     freeze.ended_by_name = me?.name ?? ''
     recordAudit('freeze.delete', 'freeze', freeze.id)
+    return noContent()
+  }),
+
+  // ---- Schedules ----
+
+  route('GET', '/api/v1/schedules', view, ({ me, url }) => {
+    const job = url.searchParams.get('job') ?? ''
+    const environment = url.searchParams.get('environment') ?? ''
+    const owner = url.searchParams.get('owner') ?? ''
+    const scheduleState = url.searchParams.get('state') ?? ''
+    const jobId = job === '' ? '' : (findJob(job)?.job_id ?? '\u0000')
+    const schedules = state.schedules
+      .filter((stored) => jobId === '' || stored.job_id === jobId)
+      .filter((stored) => environment === '' || stored.environment === environment)
+      .filter((stored) => owner === '' || String(stored.owner_id) === owner)
+      .filter((stored) => scheduleState === '' || stored.state === scheduleState)
+      .map((stored) => scheduleView(stored, me))
+    return json({ schedules })
+  }),
+
+  route('GET', '/api/v1/schedules/:id', view, ({ me, params }) => {
+    const stored = state.schedules.find((candidate) => String(candidate.id) === params.id)
+    return stored ? json(scheduleDetailOf(stored, me)) : notFound('schedule')
+  }),
+
+  route('POST', '/api/v1/schedules', saveScheduleGuard, ({ me, body }) => saveSchedule(me, body)),
+
+  route('PUT', '/api/v1/schedules/:id', saveScheduleGuard, ({ me, params, body }) => {
+    const stored = state.schedules.find((candidate) => String(candidate.id) === params.id)
+    if (!stored) {
+      return notFound('schedule')
+    }
+    if (!can(me as Me, 'manage_schedules', scheduleTargetOf(stored.environment, stored.job_id))) {
+      return forbiddenResponse()
+    }
+    return saveSchedule(me, body, stored)
+  }),
+
+  route('POST', '/api/v1/schedules/:id/pause', existingScheduleGuard, ({ me, params }) => {
+    const stored = state.schedules.find((candidate) => String(candidate.id) === params.id)
+    if (!stored) {
+      return notFound('schedule')
+    }
+    if (stored.state === 'done') {
+      return conflict('this schedule is done; edit it to run it again')
+    }
+    stored.state = 'paused'
+    recordAudit('schedule.pause', 'schedule', stored.id, { name: stored.name })
+    return json(scheduleDetailOf(stored, me))
+  }),
+
+  route('POST', '/api/v1/schedules/:id/resume', existingScheduleGuard, ({ me, params }) => {
+    const stored = state.schedules.find((candidate) => String(candidate.id) === params.id)
+    if (!stored) {
+      return notFound('schedule')
+    }
+    if (stored.state === 'done') {
+      return conflict('this schedule is done; edit it to run it again')
+    }
+    if (state.users.find((user) => user.id === stored.owner_id)?.disabled) {
+      return conflict('the owner is disabled; edit the schedule to take it over')
+    }
+    stored.state = 'active'
+    stored.pause_reason = ''
+    recordAudit('schedule.resume', 'schedule', stored.id, { name: stored.name })
+    return json(scheduleDetailOf(stored, me))
+  }),
+
+  route('DELETE', '/api/v1/schedules/:id', existingScheduleGuard, ({ params }) => {
+    const index = state.schedules.findIndex((candidate) => String(candidate.id) === params.id)
+    if (index < 0) {
+      return notFound('schedule')
+    }
+    const [removed] = state.schedules.splice(index, 1)
+    delete state.scheduleFirings[removed!.id]
+    recordAudit('schedule.delete', 'schedule', removed!.id, { name: removed!.name })
     return noContent()
   }),
 

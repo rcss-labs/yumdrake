@@ -382,7 +382,7 @@ describe('the users section', () => {
     })
 
     it("shows the server's message when the user has history, and keeps the row", async () => {
-      const reason = 'this user has history (runs, approvals, freezes or audit entries) and can only be disabled'
+      const reason = 'this user has history (runs, approvals, freezes, schedules or audit entries) and can only be disabled'
       server.use(http.delete('/api/v1/admin/users/3', () => HttpResponse.json({ error: { code: 'conflict', message: reason } }, { status: 409 })))
       const user = await openUsers()
       await user.click(within(rowOf('Omer Katz')).getByRole('button', { name: 'Delete Omer Katz' }))

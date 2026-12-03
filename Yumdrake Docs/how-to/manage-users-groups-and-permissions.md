@@ -16,13 +16,14 @@ You need `manage_access`. Some changes need a global admin, as explained below.
 | `restore` | Restore a finished run, and check again or reconcile an unknown leg. |
 | `freeze` | Create a freeze on an environment. |
 | `lift_freeze` | Lift a freeze early. |
+| `manage_schedules` | Create, edit, pause, resume and delete schedules. Creating or editing also needs `run` for the same target. |
 | `manage_jobs` | Register and sync jobs. Registering an unprotected branch is for administrators only. |
 | `manage_connections` | AWS accounts, GitHub, inventory source, Slack, System health. |
 | `manage_access` | Users, groups, grants, mappings, releasing locks. |
 | `manage_secrets` | Secret references (Admin, Secrets). See [Manage secrets](manage-secrets.md). |
 | `view_audit` | Read the audit log. |
 
-`run`, `cancel`, `approve`, `restore` and `view_logs` can be limited by label, environment and folder. `freeze` and `lift_freeze` can be limited by label or environment but not by folder, because a freeze belongs to an environment; a freeze grant scoped to a folder is refused. A grant can name **one label** (any valid label, such as `dev`, `preprod` or `prod`; a label no environment uses yet is allowed) or **one environment**, not both, and optionally one **folder**. A scope that is left empty matches everything. A folder scope covers the folder and every folder inside it, not the folder above it or a sibling: a `run` grant on `Backend` lets a person run jobs in `Backend/Payments`, a grant on `Backend/Payments` does not cover jobs in `Backend`. `manage_jobs`, `manage_connections`, `manage_access`, `manage_secrets` and `view_audit` cannot be limited.
+`run`, `cancel`, `approve`, `restore`, `manage_schedules` and `view_logs` can be limited by label, environment and folder. `freeze` and `lift_freeze` can be limited by label or environment but not by folder, because a freeze belongs to an environment; a freeze grant scoped to a folder is refused. A grant can name **one label** (any valid label, such as `dev`, `preprod` or `prod`; a label no environment uses yet is allowed) or **one environment**, not both, and optionally one **folder**. A scope that is left empty matches everything. A folder scope covers the folder and every folder inside it, not the folder above it or a sibling: a `run` grant on `Backend` lets a person run jobs in `Backend/Payments`, a grant on `Backend/Payments` does not cover jobs in `Backend`. `manage_jobs`, `manage_connections`, `manage_access`, `manage_secrets` and `view_audit` cannot be limited.
 
 A group marked **admin** has every action.
 
@@ -34,7 +35,7 @@ Open **Admin, Users**.
   - `local`: a person who signs in with an email and a password.
   - `service`: a machine account for pipelines. It has no browser, so an admin mints its token (see below).
 - **Disable** a user: all of their sessions end and all of their CLI tokens are revoked. Enabling the user again does not bring the tokens back.
-- **Delete** a user: removes the account for good, together with its sessions, tokens, group memberships and any pending reset link. Only a user with no history can be deleted. If the user ever requested or cancelled a run, requested or decided an approval, created or lifted a freeze, or appears as the actor in the audit log, Yumdrake refuses (409) and says the user can only be disabled. Those records name the person who did something, so the user row has to stay. You cannot delete your own account. The delete is recorded in the audit log as `user.delete` with the email. A deleted user's email can be used again: a person signing in with SSO is created fresh, and an admin can add a local user with the same address.
+- **Delete** a user: removes the account for good, together with its sessions, tokens, group memberships and any pending reset link. Only a user with no history can be deleted. If the user ever requested or cancelled a run, requested or decided an approval, created or lifted a freeze, owns a schedule, or appears as the actor in the audit log, Yumdrake refuses (409) and says the user can only be disabled. Those records name the person who did something, so the user row has to stay. You cannot delete your own account. The delete is recorded in the audit log as `user.delete` with the email. A deleted user's email can be used again: a person signing in with SSO is created fresh, and an admin can add a local user with the same address.
 - **Disable vs delete**: disable when someone leaves or a user has history (it keeps the record and can be undone with Enable). Delete only to clean up an account that was never used, such as one created by mistake.
 - The users list hides disabled users by default. Tick **Show disabled users** to see them and to enable them again. The choice is not remembered between visits.
 - **Groups** of a user: add or remove manual memberships. Memberships that come from SSO are shown separately and are replaced at every SSO sign-in.
