@@ -61,7 +61,7 @@ describe('the schedule form', () => {
   it('shows an environment where the job needs approval disabled, with the reason', async () => {
     await openNew()
     await chooseJob()
-    const option = within(screen.getByLabelText('Environment')).getByRole('option', { name: /^prod-01 / })
+    const option = await within(await screen.findByLabelText('Environment')).findByRole('option', { name: /^prod-01 / })
     expect(option).toBeDisabled()
     expect(option).toHaveTextContent('Needs approval, so it cannot be scheduled')
   })
