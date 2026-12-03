@@ -43,8 +43,8 @@ func TestJobSecretsSettings(t *testing.T) {
 	})
 
 	for name, tc := range map[string]struct{ variable, value string }{
-		"a prefix that only contains a *": {"YUMDRAKE_SECRETS_PREFIX", "team-*/"},
-		"two stars":                       {"YUMDRAKE_SECRETS_PREFIX", "**"},
+		"a prefix that only contains a *":  {"YUMDRAKE_SECRETS_PREFIX", "team-*/"},
+		"two stars":                        {"YUMDRAKE_SECRETS_PREFIX", "**"},
 		"an account that is not 12 digits": {"YUMDRAKE_SECRETS_ACCOUNT", "1234"},
 		"an account with letters":          {"YUMDRAKE_SECRETS_ACCOUNT", "12345678901a"},
 		"a prefix without a trailing /":    {"YUMDRAKE_SECRETS_PREFIX", "yumdrake-jobs"},
