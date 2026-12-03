@@ -54,6 +54,14 @@ describe('relativeIn', () => {
     expect(relativeIn('2026-12-06T09:00:00Z', now)).toBe('in 3 days')
   })
 
+  it('counts days on the calendar of the given zone, not in blocks of 24 hours', () => {
+    // 6 days and 13 hours ahead, but the sixth calendar day after today.
+    expect(relativeIn('2026-12-09T21:00:00Z', now)).toBe('in 6 days')
+    // 38 hours ahead is tomorrow's date in UTC, but two dates ahead in Jerusalem.
+    expect(relativeIn('2026-12-04T23:30:00Z', at('2026-12-03T09:00:00Z'))).toBe('tomorrow')
+    expect(relativeIn('2026-12-04T23:30:00Z', at('2026-12-03T09:00:00Z'), 'Asia/Jerusalem')).toBe('in 2 days')
+  })
+
   it('says now for a time that has already come', () => {
     expect(relativeIn('2026-12-03T08:59:00Z', now)).toBe('now')
   })

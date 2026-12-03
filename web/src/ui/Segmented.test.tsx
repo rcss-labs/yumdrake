@@ -36,4 +36,9 @@ describe('Segmented', () => {
     render(<Segmented label="Status" options={options} value="all" onChange={() => {}} />)
     expect(screen.getByRole('group', { name: 'Status' })).toBeInTheDocument()
   })
+
+  it('shows a count beside the label when an option has one', () => {
+    render(<Segmented label="Status" options={[{ value: 'all', label: 'All', count: 5 }]} value="all" onChange={() => {}} />)
+    expect(screen.getByRole('button', { name: 'All 5' })).toBeInTheDocument()
+  })
 })

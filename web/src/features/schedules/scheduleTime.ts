@@ -100,8 +100,11 @@ export function onceDateText(iso: string, timeZone: string): string {
   return `${p.weekday} ${p.day} ${p.month}`
 }
 
-/** "in 12 min", "in 11h 30m", "tomorrow", "in 3 days"; "now" once the time has come. `now` is in milliseconds. */
-export function relativeIn(iso: string, now: number): string {
+/**
+ * "in 12 min", "in 11h 30m", "tomorrow", "in 3 days"; "now" once the time has come. `now` is in milliseconds.
+ * Days past the first are counted on the calendar of `timeZone`, so a Thursday evening is "tomorrow" on Wednesday.
+ */
+export function relativeIn(iso: string, now: number, timeZone = 'UTC'): string {
   const target = Date.parse(iso)
   if (Number.isNaN(target)) return ''
   const minutes = Math.round((target - now) / 60_000)
@@ -109,8 +112,9 @@ export function relativeIn(iso: string, now: number): string {
   if (minutes < 60) return `in ${minutes} min`
   const hours = Math.floor(minutes / 60)
   if (hours < 24) return `in ${hours}h${minutes % 60 ? ` ${minutes % 60}m` : ''}`
-  const days = Math.round(hours / 24)
-  return days === 1 ? 'tomorrow' : `in ${days} days`
+  const midnight = (instant: string) => Date.parse(`${zonedParts(instant, timeZone).date}T00:00:00Z`)
+  const days = Math.round((midnight(iso) - midnight(new Date(now).toISOString())) / 86_400_000)
+  return days <= 1 ? 'tomorrow' : `in ${days} days`
 }
 
 /** "DL" for "Dana Levi": the first letter of the first two words. */
