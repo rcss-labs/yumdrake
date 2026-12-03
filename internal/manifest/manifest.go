@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"sort"
+	"time"
 )
 
 // Manifest is everything a plan resolved and pinned for one deployment.
@@ -52,6 +53,13 @@ type Service struct {
 	// It is part of Identity, because an approver approves these values; it is
 	// empty, and so absent, for a service no such step covers.
 	Steps []StepPlan `json:"steps,omitempty"`
+}
+
+// PlannedRetry is a step's retry rule: the total number of tries and the wait
+// before each new one (nanoseconds, like every duration in the plan).
+type PlannedRetry struct {
+	Attempts int           `json:"attempts"`
+	Wait     time.Duration `json:"wait"`
 }
 
 // PlannedSecret is one secret a run-code step uses: the environment variable
@@ -122,6 +130,10 @@ type StepPlan struct {
 	// orchestrator posts Text as it stands; an approver approves exactly it.
 	Channel string `json:"channel,omitempty"`
 	Text    string `json:"text,omitempty"`
+
+	// Retry is set when the step may be tried again after a failed leg. Part of
+	// Identity, so an approver sees it.
+	Retry *PlannedRetry `json:"retry,omitempty"`
 
 	// Restore is set for a restore-publish step: the publish it puts back.
 	Restore *RestorePublish `json:"restore,omitempty"`

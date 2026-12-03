@@ -93,6 +93,8 @@ interface StepRow {
   use: string
   group: string
   maxParallel: number
+  /** How many tries the step may have in all; 0 without retry. */
+  retryAttempts: number
   legs: RunLeg[]
   planning: boolean
 }
@@ -101,7 +103,7 @@ function buildRows(run: RunDetail): StepRow[] {
   const rows: StepRow[] = []
   for (const kind of ['resolve', 'revalidate'] as const) {
     const legs = run.legs.filter((leg) => leg.kind === kind)
-    if (legs.length > 0) rows.push({ key: planningStep(kind), label: kind === 'resolve' ? 'Resolve' : 'Revalidate', use: 'plan', group: '', maxParallel: 0, legs, planning: true })
+    if (legs.length > 0) rows.push({ key: planningStep(kind), label: kind === 'resolve' ? 'Resolve' : 'Revalidate', use: 'plan', group: '', maxParallel: 0, retryAttempts: 0, legs, planning: true })
   }
   const steps: RunStep[] = [...run.steps].sort((a, b) => a.position - b.position)
   for (const step of steps) {
@@ -111,11 +113,18 @@ function buildRows(run: RunDetail): StepRow[] {
       use: step.use,
       group: step.group,
       maxParallel: step.max_parallel,
+      retryAttempts: step.retry_attempts,
       legs: run.legs.filter((leg) => leg.kind === 'step' && leg.step === step.name && leg.service !== ''),
       planning: false,
     })
   }
   return rows
+}
+
+/** Which try a leg of a step that may be tried again is on: "try 2 of 3" while it waits or runs, "succeeded on try 2" once it passed after a retry. */
+function tryNote(leg: RunLeg, attempts: number): string {
+  if (attempts <= 0 || leg.try <= 1) return ''
+  return leg.state === 'succeeded' ? `succeeded on try ${leg.try}` : `try ${leg.try} of ${attempts}`
 }
 
 /** Trouble first, then legs at work, then finished legs slowest first, then the ones that never ran. */
@@ -310,6 +319,7 @@ function StepLegs({
                     {needsAttention(leg.state) ? <span className="rp-tag rp-tag-bad">{statusLabel(leg.state)}</span> : <span className="rp-sr">{statusLabel(leg.state)}</span>}
                     {leg.id === slowest && <span className="rp-tag rp-tag-slow">slowest</span>}
                     {leg.attempt > 1 && <span className="rp-sub">attempt {leg.attempt}</span>}
+                    {tryNote(leg, row.retryAttempts) !== '' && <span className="rp-sub">{tryNote(leg, row.retryAttempts)}</span>}
                     <Link className="rp-page" to={servicePath(leg.service)} aria-label={`${leg.service} service page`}>
                       Page
                     </Link>

@@ -318,10 +318,26 @@ func (s *session) printPlan(p *planned) int {
 	return failed
 }
 
+// describeRetry is what follows a step's sentence when the step may be tried again.
+func describeRetry(step stepmf.StepPlan) string {
+	if step.Retry == nil {
+		return ""
+	}
+	wait := "without waiting"
+	if step.Retry.Wait > 0 {
+		wait = "waiting " + step.Retry.Wait.String() + " before each new try"
+	}
+	return fmt.Sprintf("; if it fails it is tried up to %d times in all, %s", step.Retry.Attempts, wait)
+}
+
 // describeStep says in a sentence what a generic-action step will do for a
 // service, with the placeholders filled in, the accounts it uses and what the
-// plan pinned or found.
+// plan pinned or found, and when it may be tried again.
 func describeStep(step stepmf.StepPlan) string {
+	return describeAction(step) + describeRetry(step)
+}
+
+func describeAction(step stepmf.StepPlan) string {
 	if step.Unreadable {
 		return "the plan could not read what this step works on; see the failed checks"
 	}
@@ -392,6 +408,8 @@ func describeStep(step stepmf.StepPlan) string {
 		return describeInstances(step)
 	case "asg-action":
 		return describeGroups(step)
+	case "slack-message":
+		return fmt.Sprintf("post to %s: %q", step.Channel, step.Text)
 	case "verify":
 		text := fmt.Sprintf("check that %s answers %d", step.URL, step.ExpectStatus)
 		if step.ExpectText != "" {

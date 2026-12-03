@@ -141,6 +141,8 @@ export interface LegSpec {
   short?: string
   detail?: string
   attempt?: number
+  /** Which whole try of a retried step the leg is on (default 1). */
+  try?: number
 }
 
 export interface RunSpec {
@@ -164,12 +166,12 @@ export interface RunSpec {
   restoreOf?: number | null
   autoStart?: boolean
   cancelRequested?: boolean
-  steps?: { name: string; use: string }[]
+  steps?: { name: string; use: string; retryAttempts?: number }[]
   selection?: Selection
   approval?: Approval | null
 }
 
-const defaultSteps = [
+const defaultSteps: { name: string; use: string; retryAttempts?: number }[] = [
   { name: 'copy-config', use: 'copy-config' },
   { name: 'deploy', use: 'ecs-deploy' },
 ]
@@ -192,6 +194,7 @@ export function buildRun(spec: RunSpec): RunDetail {
     group: groupId,
     position: index + 1,
     max_parallel: 0,
+    retry_attempts: step.retryAttempts ?? 0,
   }))
   const begin = spec.startedAt ?? spec.createdAt
   const legs: RunLeg[] = spec.legs.map((leg, index) => {
@@ -209,6 +212,8 @@ export function buildRun(spec: RunSpec): RunDetail {
       version: spec.services[service] ?? '',
       state: leg.state,
       attempt: leg.attempt ?? (started ? 1 : 0),
+      try: leg.try ?? 1,
+      retry_at: null,
       cancel_requested: false,
       failure_short: leg.short ?? '',
       failure_detail: leg.detail ?? '',

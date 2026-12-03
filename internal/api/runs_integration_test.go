@@ -815,3 +815,33 @@ func TestCreateRunPastTheOpenRunCapIs429(t *testing.T) {
 		t.Errorf("another person's run = %d, want 201", code)
 	}
 }
+
+func TestRunDetailShowsWhichTryALegIsOnAndHowManyTheStepAllows(t *testing.T) {
+	f := newRunFixture(t)
+	id := f.newRun(f.jobID, devEnvironment, "s1")
+	f.exec(`UPDATE run_steps SET retry_attempts = 3, retry_wait_ns = 30000000000 WHERE run_id = $1 AND name = 'config'`, id)
+	f.exec(`UPDATE legs SET try = 2, retry_at = now() + interval '30 seconds'
+	        WHERE run_id = $1 AND step_id = (SELECT id FROM run_steps WHERE run_id = $1 AND name = 'config')`, id)
+
+	got := f.mustDo("GET", runPath(id, ""), nil, http.StatusOK)
+	for _, raw := range got["steps"].([]any) {
+		step := raw.(map[string]any)
+		want := float64(0)
+		if step["name"] == "config" {
+			want = 3
+		}
+		if step["retry_attempts"] != want {
+			t.Errorf("step %v retry_attempts = %v, want %v", step["name"], step["retry_attempts"], want)
+		}
+	}
+	for _, raw := range got["legs"].([]any) {
+		leg := raw.(map[string]any)
+		if leg["step"] == "config" {
+			if leg["try"] != float64(2) || leg["retry_at"] == nil {
+				t.Errorf("config leg = %v, want try 2 and a retry_at", leg)
+			}
+		} else if leg["try"] != float64(1) || leg["retry_at"] != nil {
+			t.Errorf("leg %v = try %v retry_at %v, want try 1 and no retry_at", leg["step"], leg["try"], leg["retry_at"])
+		}
+	}
+}

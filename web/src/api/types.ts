@@ -228,7 +228,15 @@ export type JobStepUse =
   | "git-checkout"
   | "run-code"
   | "s3-publish"
-  | "cf-invalidation";
+  | "cf-invalidation"
+  | "slack-message";
+
+/** A step's retry rule: the total number of tries and the pause before each new one. */
+export interface JobRetry {
+  attempts: number;
+  /** Nanoseconds (Go time.Duration). */
+  wait: number;
+}
 
 export interface CacheControlRule {
   match: string;
@@ -291,6 +299,11 @@ export interface JobStep {
   url?: string;
   expect_status?: number;
   expect_text?: string;
+  /** slack-message: the channel (starting with #) and the message, placeholders not filled in. */
+  channel?: string;
+  text?: string;
+  /** Present when the step is tried again after a failed leg. */
+  retry?: JobRetry;
   /** [] when the step needs nothing. */
   needs: JobNeed[];
   line: number;
@@ -796,6 +809,8 @@ export interface RunStep {
   group: string;
   position: number;
   max_parallel: number;
+  /** How many tries the step may have in all; 0 for a step without retry. */
+  retry_attempts: number;
 }
 
 export interface RunLeg {
@@ -809,6 +824,10 @@ export interface RunLeg {
   version: string;
   state: LegState;
   attempt: number;
+  /** Which whole try of a retried step the leg is on; 1 for a step without retry. */
+  try: number;
+  /** When a leg waiting for its next try may be queued. */
+  retry_at: string | null;
   cancel_requested: boolean;
   failure_short: string;
   failure_detail: string;
@@ -1174,6 +1193,11 @@ export interface PlanStep {
   url?: string;
   expect_status?: number;
   expect_text?: string;
+  /** slack-message: the channel and the message with the placeholders filled in. */
+  channel?: string;
+  text?: string;
+  /** Present when the step may be tried again after a failed leg. */
+  retry?: JobRetry;
   source?: PlanSource;
   matched?: { count: number; total_size: number };
   unreadable?: boolean;

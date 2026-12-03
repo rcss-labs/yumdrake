@@ -7,6 +7,7 @@ import type {
   PlanStep,
   RunStep,
 } from "../../api/types";
+import { formatDuration } from "../jobs/jobFormat";
 
 /** The checks that failed; the run cannot be started while there is one. A plan not loaded yet has none. */
 export function failedChecks(plan: Plan | undefined): Check[] {
@@ -220,8 +221,19 @@ function distributionAccount(distribution: string | undefined): string | undefin
   return /^arn:[^:]*:cloudfront::(\d{12}):distribution\//.exec(distribution ?? "")?.[1];
 }
 
-/** Plain words for each kind of generic step in a plan; the exact sentences are what the plan panel shows. */
+/** Plain words for each kind of generic step in a plan, with how it may be tried again; the exact sentences are what the plan panel shows. */
 export function describeStep(step: PlanStep): StepDescription {
+  const words = describeAction(step);
+  if (!step.retry) return words;
+  const wait =
+    step.retry.wait > 0 ? `waiting ${formatDuration(step.retry.wait)} before each new try` : "without waiting";
+  return {
+    ...words,
+    details: [...words.details, `If it fails it is tried up to ${step.retry.attempts} times in all, ${wait}.`],
+  };
+}
+
+function describeAction(step: PlanStep): StepDescription {
   const base = { name: step.name, use: step.use };
   const unreadable = step.unreadable
     ? "The plan could not read what this step works on; see the failed checks."
@@ -229,6 +241,8 @@ export function describeStep(step: PlanStep): StepDescription {
   switch (step.use) {
     case "s3-action":
       return { ...base, ...s3ActionWords(step), unreadable };
+    case "slack-message":
+      return { ...base, headline: `Post to ${step.channel ?? ""}: "${step.text ?? ""}"`, details: [], unreadable };
     case "git-checkout":
       return {
         ...base,

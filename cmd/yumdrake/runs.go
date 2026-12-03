@@ -235,12 +235,20 @@ func (s *session) printRun(d runDetail) {
 	s.printf("\nSteps and services:\n")
 	table := cli.NewTable(s.stdout)
 	table.Row("  STEP", "SERVICE", "VERSION", "STATE", "TRY")
+	retryTries := map[string]int{}
+	for _, step := range d.Steps {
+		retryTries[step.Name] = step.RetryAttempts
+	}
 	for _, l := range d.Legs {
 		step, service := l.Step, l.Service
 		if l.Kind == "resolve" {
 			step, service = "(plan)", "-"
 		}
-		table.Row("  "+orDash(step), orDash(service), orDash(l.Version), l.State, strconv.Itoa(l.Attempt))
+		tries := strconv.Itoa(l.Attempt)
+		if of := retryTries[l.Step]; l.Kind == "step" && of > 0 {
+			tries = fmt.Sprintf("try %d of %d", l.Try, of)
+		}
+		table.Row("  "+orDash(step), orDash(service), orDash(l.Version), l.State, tries)
 	}
 	_ = table.Flush()
 	if len(d.Summary.Failures) > 0 {

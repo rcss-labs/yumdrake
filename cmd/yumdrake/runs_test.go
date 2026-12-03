@@ -74,6 +74,26 @@ func TestRunsShowTextHasFailuresInFull(t *testing.T) {
 	contains(t, "waiting", stdout, "waiting for approval")
 }
 
+func TestRunsShowSaysWhichTryARetriedLegIsOn(t *testing.T) {
+	h, api := apiHarness(t)
+	detail := runDetailFixture(12, "running")
+	detail["steps"] = []map[string]any{
+		{"id": 1, "name": "copy-backends", "use": "copy-config", "group": "backends", "position": 0, "max_parallel": 0, "retry_attempts": 0},
+		{"id": 2, "name": "roll-backends", "use": "verify", "group": "backends", "position": 1, "max_parallel": 0, "retry_attempts": 3},
+	}
+	detail["legs"] = []map[string]any{
+		{"id": 101, "step_id": 2, "step": "roll-backends", "kind": "step", "service": "billing", "version": "1.4.2", "state": "pending", "attempt": 0, "try": 2},
+		{"id": 102, "step_id": 2, "step": "roll-backends", "kind": "step", "service": "orders", "version": "1.4.2", "state": "succeeded", "attempt": 1, "try": 1},
+	}
+	detail["summary"] = map[string]any{"counts": map[string]int{}, "failures": []any{}}
+	api.reply("GET /api/v1/runs/{id}", 200, detail)
+	code, stdout, stderr := h.run("runs", "show", "12")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	contains(t, "runs show", stdout, "try 2 of 3", "try 1 of 3")
+}
+
 func TestRunsShowJSONAndMissingRun(t *testing.T) {
 	h, api := apiHarness(t)
 	api.reply("GET /api/v1/runs/{id}", 200, runDetailFixture(12, "failed"))

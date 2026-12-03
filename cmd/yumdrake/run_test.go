@@ -744,6 +744,12 @@ func TestDescribeStepSaysWhatEachGenericStepWillDoInPlainWords(t *testing.T) {
 			[]string{"invalidate /*", "arn:aws:cloudfront::666677778888:distribution/E1"}},
 		{"url check", stepmf.StepPlan{Name: "check", Use: "verify", URL: "https://x.example.com/", ExpectStatus: 200, ExpectText: "Welcome"},
 			[]string{"https://x.example.com/", "200", `"Welcome"`}},
+		{"slack message", stepmf.StepPlan{Name: "tell", Use: "slack-message", Channel: "#support", Text: "site 1.2.3 is going to prod"},
+			[]string{`post to #support: "site 1.2.3 is going to prod"`}},
+		{"retry", stepmf.StepPlan{Name: "check", Use: "verify", URL: "https://x.example.com/", ExpectStatus: 200, Retry: &stepmf.PlannedRetry{Attempts: 3, Wait: 30 * time.Second}},
+			[]string{"https://x.example.com/", "tried up to 3 times in all", "waiting 30s before each new try"}},
+		{"retry without a wait", stepmf.StepPlan{Name: "check", Use: "verify", URL: "https://x.example.com/", ExpectStatus: 200, Retry: &stepmf.PlannedRetry{Attempts: 2}},
+			[]string{"tried up to 2 times in all", "without waiting"}},
 		{"unreadable", stepmf.StepPlan{Name: "pull", Use: "s3-action", Do: "get", Unreadable: true}, []string{"could not read"}},
 		{"stop instances", stepmf.StepPlan{Name: "night", Use: "ec2-action", Do: "stop", Instances: []stepmf.PinnedInstance{
 			{ID: "i-0abc", Name: "jumphost-1", State: "running"}, {ID: "i-0abd", Name: "jumphost-2", State: "running"}, {ID: "i-0abe", State: "stopped"}}},

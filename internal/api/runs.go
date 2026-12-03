@@ -71,17 +71,23 @@ type stepView struct {
 	Group       string `json:"group"`
 	Position    int    `json:"position"`
 	MaxParallel int    `json:"max_parallel"`
+	// RetryAttempts is how many tries the step may have in all; 0 for a step without retry.
+	RetryAttempts int `json:"retry_attempts"`
 }
 
 type legView struct {
-	ID              int64      `json:"id"`
-	StepID          *int64     `json:"step_id"`
-	Step            string     `json:"step"`
-	Kind            string     `json:"kind"`
-	Service         string     `json:"service"`
-	Version         string     `json:"version"`
-	State           string     `json:"state"`
-	Attempt         int        `json:"attempt"`
+	ID      int64  `json:"id"`
+	StepID  *int64 `json:"step_id"`
+	Step    string `json:"step"`
+	Kind    string `json:"kind"`
+	Service string `json:"service"`
+	Version string `json:"version"`
+	State   string `json:"state"`
+	Attempt int    `json:"attempt"`
+	// Try is which whole try of a retried step the leg is on (1 without retry);
+	// RetryAt is when a leg waiting for its next try may be queued.
+	Try             int        `json:"try"`
+	RetryAt         *time.Time `json:"retry_at"`
 	CancelRequested bool       `json:"cancel_requested"`
 	FailureShort    string     `json:"failure_short"`
 	FailureDetail   string     `json:"failure_detail"`
@@ -281,7 +287,7 @@ func (s *server) buildProgress(ctx context.Context, run store.Run, steps []store
 		}
 		view.Legs = append(view.Legs, legView{
 			ID: l.ID, StepID: l.StepID, Step: name, Kind: l.Kind, Service: l.Service, Version: l.Version, State: l.State,
-			Attempt: l.Attempt, CancelRequested: l.CancelRequested, FailureShort: l.FailureShort, FailureDetail: l.FailureDetail,
+			Attempt: l.Attempt, Try: l.Try, RetryAt: l.RetryAt, CancelRequested: l.CancelRequested, FailureShort: l.FailureShort, FailureDetail: l.FailureDetail,
 			QueuedAt: l.QueuedAt, StartedAt: l.StartedAt, FinishedAt: l.FinishedAt,
 		})
 	}
@@ -403,7 +409,7 @@ func (s *server) buildDetail(ctx context.Context, run store.Run) (runDetailView,
 		out.ApprovalRequired = needed
 	}
 	for _, st := range steps {
-		out.Steps = append(out.Steps, stepView{ID: st.ID, Name: st.Name, Use: st.Use, Group: st.GroupID, Position: st.Position, MaxParallel: st.MaxParallel})
+		out.Steps = append(out.Steps, stepView{ID: st.ID, Name: st.Name, Use: st.Use, Group: st.GroupID, Position: st.Position, MaxParallel: st.MaxParallel, RetryAttempts: st.RetryAttempts})
 	}
 	approval, asked, err := store.LatestApproval(ctx, s.Pool, run.ID)
 	if err != nil {

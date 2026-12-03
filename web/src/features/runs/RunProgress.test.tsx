@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
 import type { RunDetail } from '../../api/types'
 import { mockState, runIds } from '../../test/server'
+import { buildRun, standardLegs } from '../../test/runFixtures'
 import { RunProgress } from './RunProgress'
 import { scopeFromSearch, wholeRun, type ConsoleScope } from './scope'
 
@@ -100,6 +101,48 @@ describe('RunProgress', () => {
     expect(onSelect).toHaveBeenLastCalledWith({ kind: 'step', step: 'copy-config' })
     await userEvent.click(within(view()).getByRole('button', { name: 'Full log' }))
     expect(onSelect).toHaveBeenLastCalledWith(wholeRun)
+  })
+})
+
+describe('a step that is tried again', () => {
+  // check may have 3 tries. billing waits for try 2, web is running its third, orders passed on its second, api on its first.
+  const retried = (): RunDetail => {
+    const legs = standardLegs(['billing', 'web', 'orders', 'api'], { revalidate: 'succeeded' }, ['check'])
+    const stateOf: Record<string, { state: 'pending' | 'running' | 'succeeded'; try: number }> = {
+      billing: { state: 'pending', try: 2 },
+      web: { state: 'running', try: 3 },
+      orders: { state: 'succeeded', try: 2 },
+      api: { state: 'succeeded', try: 1 },
+    }
+    return buildRun({
+      id: 900,
+      job: 3,
+      environment: 'hetzner-01',
+      state: 'running',
+      services: {},
+      steps: [{ name: 'check', use: 'verify', retryAttempts: 3 }],
+      legs: legs.map((leg) => (stateOf[leg.service ?? ''] ? { ...leg, ...stateOf[leg.service ?? ''] } : leg)),
+      requestedBy: { id: 3, name: 'Omer Katz' },
+      createdAt: '2026-11-27T11:48:00Z',
+      startedAt: '2026-11-27T11:50:00Z',
+    })
+  }
+  const rowOf = (service: string) => within(screen.getByRole('table', { name: 'check legs' })).getByText(service).closest('tr') as HTMLElement
+
+  it('says which try a leg is on while it waits or runs, and on which try it succeeded', () => {
+    render(<RunProgress run={retried()} scope={{ kind: 'step', step: 'check' }} onSelect={() => {}} />)
+    expect(rowOf('billing')).toHaveTextContent('try 2 of 3')
+    expect(rowOf('web')).toHaveTextContent('try 3 of 3')
+    expect(rowOf('orders')).toHaveTextContent('succeeded on try 2')
+    expect(rowOf('orders')).not.toHaveTextContent('try 2 of 3')
+  })
+
+  it('says nothing about tries for a leg that succeeded at once or a step without retry', () => {
+    render(<RunProgress run={retried()} scope={{ kind: 'step', step: 'check' }} onSelect={() => {}} />)
+    expect(rowOf('api')).not.toHaveTextContent(/try/i)
+    const { unmount } = show({ kind: 'step', step: 'copy-config' })
+    expect(screen.getByRole('table', { name: 'copy-config legs' })).not.toHaveTextContent(/try \d/i)
+    unmount()
   })
 })
 

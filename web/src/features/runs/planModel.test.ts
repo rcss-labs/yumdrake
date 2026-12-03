@@ -54,6 +54,7 @@ describe("taskNotes", () => {
     group,
     position: 0,
     max_parallel: 0,
+    retry_attempts: 0,
   });
 
   it("says nothing for a service no shutdown or resume step covers", () => {
@@ -205,6 +206,19 @@ describe("describeStep", () => {
     );
     expect(words.headline).toBe("Delete s3://site-bucket/old/ with account 111122223333");
     expect(words.emphasis).toBe("4 objects, 40 B (at most 10)");
+  });
+
+  it("words a slack message with its channel and the filled-in text", () => {
+    const words = describeStep(step({ use: "slack-message", channel: "#support", text: "site 1.2.3 is going to prod" }));
+    expect(words.headline).toBe('Post to #support: "site 1.2.3 is going to prod"');
+    expect(words.details).toEqual([]);
+  });
+
+  it("adds how a step may be tried again to what it says", () => {
+    const words = describeStep(step({ use: "verify", url: "https://x.example.com", retry: { attempts: 3, wait: 30e9 } }));
+    expect(words.details).toEqual(["If it fails it is tried up to 3 times in all, waiting 30 seconds before each new try."]);
+    const noWait = describeStep(step({ use: "verify", url: "https://x.example.com", retry: { attempts: 2, wait: 0 } }));
+    expect(noWait.details).toEqual(["If it fails it is tried up to 2 times in all, without waiting."]);
   });
 
   it("words a git checkout with the ref, the shortened commit it resolved to and the workspace folder", () => {
