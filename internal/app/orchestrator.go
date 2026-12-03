@@ -32,6 +32,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/session"
 	"github.com/rcss-labs/yumdrake/internal/store"
 	yumsync "github.com/rcss-labs/yumdrake/internal/sync"
+	"github.com/rcss-labs/yumdrake/internal/versions"
 	"github.com/rcss-labs/yumdrake/internal/wake"
 	"github.com/rcss-labs/yumdrake/internal/webui"
 	"github.com/rcss-labs/yumdrake/internal/workspace"
@@ -169,6 +170,13 @@ func OrchestratorExtension(cfg config.Orchestrator) func(context.Context, *slog.
 			SecretsAccount:         cfg.JobSecretsAccount,
 			SecretsPrefix:          cfg.JobSecretsPrefix,
 			Discovery:              discovery.New(pool, cipher, awsConfig, cfg.AWS).WithLogger(log),
+			GitHubBranches: func(ctx context.Context, owner string) (versions.Branches, error) {
+				client, err := sources.client(ctx, owner)
+				if err != nil {
+					return nil, err // a fixed message that names the owner and never a credential
+				}
+				return client, nil
+			},
 		})
 		// The queue is used only for Sweep, which compares against the database
 		// clock (nil) and does not need a lease length.

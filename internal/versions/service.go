@@ -58,6 +58,10 @@ type Config struct {
 	NewS3Client func(aws.Config) S3
 	// BucketRegion learns the region of a bucket; the default asks S3.
 	BucketRegion func(ctx context.Context, bucket string) string
+	// GitHub returns the branch lister for a repository owner, through that
+	// owner's GitHub connection (Admin, GitHub), for services whose
+	// versions.from is github://owner/repo. Nil means GitHub is not set up.
+	GitHub func(ctx context.Context, owner string) (Branches, error)
 	// Valkey caches each repository's list for 60 seconds. Optional: without
 	// it, or while it is down, every call lists from ECR.
 	Valkey valkey.Client
@@ -189,6 +193,9 @@ func (s *Service) listService(ctx context.Context, inv spec.Inventory, name, env
 	if !ok {
 		return listing{reason: reasonNotInEnvironment}
 	}
+	if repo, ok := service.Versions.GitHubRepo(); ok {
+		return s.listFromBranches(ctx, service, repo)
+	}
 	if service.Versions.From != "" {
 		return s.listFromS3(ctx, inv, service, envName)
 	}
@@ -240,8 +247,13 @@ func errorCode(err error) string {
 // cacheKey is <prefix>versions:<account>:<region>:<repo>:<hash of rule>; the
 // rule is part of it so a changed rule is not served a stale list.
 func cacheKey(prefix string, repo awsx.ECRRepoRef, rule spec.VersionRule) string {
+	return fmt.Sprintf("%sversions:%s:%s:%s:%s", prefix, repo.Account, repo.Region, repo.Name, ruleHash(rule))
+}
+
+// ruleHash is a short hash of the parts of a version rule that decide a list.
+func ruleHash(rule spec.VersionRule) string {
 	sum := sha256.Sum256([]byte(fmt.Sprintf("%q\x00%q\x00%d", rule.Pattern, rule.Sort, rule.Limit)))
-	return fmt.Sprintf("%sversions:%s:%s:%s:%s", prefix, repo.Account, repo.Region, repo.Name, hex.EncodeToString(sum[:8]))
+	return hex.EncodeToString(sum[:8])
 }
 
 // cacheGet and cacheSet ignore every Valkey failure: the cache only saves

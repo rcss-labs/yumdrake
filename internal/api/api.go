@@ -106,6 +106,10 @@ type Deps struct {
 	LockoutWindow time.Duration
 	// Now is the clock (default time.Now).
 	Now func() time.Time
+	// GitHubBranches returns the branch lister of a repository owner, through
+	// the owner's GitHub connection, for services whose versions.from is
+	// github://owner/repo. Nil means such a service has no version list.
+	GitHubBranches func(ctx context.Context, owner string) (versions.Branches, error)
 	// DevicePollInterval is how often a CLI may poll a device sign-in (default
 	// 5 seconds). Tests shorten it.
 	DevicePollInterval time.Duration
@@ -246,7 +250,8 @@ func New(deps Deps) http.Handler {
 		// a Discovery that cannot (a test double) leaves the route unavailable.
 		if provider, ok := deps.Discovery.(versions.Discovery); ok {
 			deps.Versions = versions.New(versions.Config{
-				Discovery: provider, Valkey: deps.Valkey, KeyPrefix: deps.KeyPrefix, AWS: deps.AWSOptions})
+				Discovery: provider, Valkey: deps.Valkey, KeyPrefix: deps.KeyPrefix, AWS: deps.AWSOptions,
+				GitHub: deps.GitHubBranches})
 		}
 	}
 	if deps.Running == nil {
