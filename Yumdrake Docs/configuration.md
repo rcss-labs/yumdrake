@@ -68,6 +68,15 @@ Losing a key makes what it encrypts unreadable, and changing it has the same eff
 
 In `kms` mode the same data is encrypted by `YUMDRAKE_KMS_KEY_ID` using the default AWS credential chain. Each secret is bound to a purpose through the KMS encryption context `{"purpose": <name>}`, so IAM and the key policy can decide who may decrypt what. The purposes are in [Security](security.md#encryption-and-kms-purposes).
 
+## Instance defaults (Admin > General)
+
+An administrator with `manage_connections` sets two instance-wide defaults in the web application, under **Admin > General**. They are stored in the database, not in the environment.
+
+| Setting | Default | Effect |
+|---|---|---|
+| First day of the week | Sunday | Weekday pickers, day squares and day lists on the Schedules screens start on this day. |
+| Default time zone | `UTC` | The time zone a new schedule starts with. Existing schedules keep their own. |
+
 ## Orchestrator
 
 | Variable | Default | Required | Meaning |
