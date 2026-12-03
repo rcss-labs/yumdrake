@@ -165,9 +165,15 @@ func LoadRestoreScopes(ctx context.Context, db store.DBTX, runID int64) (Restore
 	if err != nil {
 		return nil, err
 	}
-	for _, op := range intents {
+	seen = map[string]bool{}
+	for _, op := range intents { // one source per service and step, as for publishes
 		if op.Use != "lambda-deploy" && op.Use != RestoreLambdaUse {
 			continue
+		}
+		if key := op.Service + "\x00" + op.Step; seen[key] {
+			continue
+		} else {
+			seen[key] = true
 		}
 		var moved struct {
 			Function, Region, Alias, From, To string

@@ -171,6 +171,43 @@ func TestAnAliasMoveIsTheRestoreSourceOfAFunctionAndItsIntentIsRead(t *testing.T
 	}
 }
 
+// A first move left intended (unanswered, not applied) and a takeover's move
+// done under the next key are one change: the restore gets one source, the done one.
+func TestAnIntendedAndADoneAliasMoveOfOneLegGiveOneRestoreSource(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := newPool(t)
+	fx := newRunFixture(t, pool)
+
+	run := fx.run("succeeded")
+	run.Environment = "fn-env3"
+	steps := []RunStep{{Name: "deploy-fn", Use: "lambda-deploy", GroupID: "g", Position: 0, Needs: []byte(`[]`)}}
+	zero := int64(0)
+	created, err := InsertRun(ctx, pool, run, steps, []Leg{{StepID: &zero, Kind: "step", Service: "orders3", State: "succeeded"}})
+	if err != nil {
+		t.Fatalf("InsertRun: %v", err)
+	}
+	legs, err := LegsOfRun(ctx, pool, created.ID)
+	if err != nil || len(legs) != 1 {
+		t.Fatalf("legs = %v (%v)", legs, err)
+	}
+	rows := []struct {
+		seq        int
+		key, state string
+		to         string
+	}{{1, "update-alias:1", "intended", "8-intended"}, {2, "update-alias:1:t2", "done", "8"}}
+	for _, row := range rows {
+		if _, err := pool.Exec(ctx, `INSERT INTO operations (leg_id, seq, name, key, intent, state, at) VALUES ($1, $2, 'update-alias', $3, $4::jsonb, $5, now())`,
+			legs[0].ID, row.seq, row.key, `{"function":"orders-fn","region":"eu-west-1","alias":"live","from":"7","to":"`+row.to+`"}`, row.state); err != nil {
+			t.Fatalf("operation: %v", err)
+		}
+	}
+	ops, err := AppliedStepIntents(ctx, pool, created.ID, "update-alias")
+	if err != nil || len(ops) != 1 || !strings.Contains(string(ops[0].Intent), `"to": "8"`) {
+		t.Fatalf("AppliedStepIntents = %+v (%v), want only the done move", ops, err)
+	}
+}
+
 // A takeover that found the alias already moved leaves the operation intended
 // and the leg succeeded: the run moved the alias, so it is restorable. A leg
 // that did not succeed with an intended move is not: nobody confirmed it.

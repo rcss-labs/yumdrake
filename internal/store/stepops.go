@@ -88,13 +88,18 @@ type StepIntent struct {
 // changed something, per step leg of the run, with their intents, ordered by
 // service, step and name: those in state done, and those still intended on a
 // leg that succeeded (a takeover confirmed the change by reading it and could
-// not record it as done).
+// not record it as done). One row per leg and name: a change tried under
+// several keys (an unanswered try, then the takeover's) is one change, and a
+// done row wins over an intended one.
 func AppliedStepIntents(ctx context.Context, db DBTX, runID int64, names ...string) ([]StepIntent, error) {
 	rows, err := db.Query(ctx,
-		`SELECT l.service, st.name, st.use, o.name, o.intent
-		 FROM operations o JOIN legs l ON l.id = o.leg_id JOIN run_steps st ON st.id = l.step_id
-		 WHERE l.run_id = $1 AND l.kind = 'step' AND (o.state = 'done' OR (o.state = 'intended' AND l.state = 'succeeded')) AND o.name = ANY($2)
-		 ORDER BY l.service, st.name, o.name, o.seq`, runID, names)
+		`SELECT service, step, use, name, intent FROM (
+		   SELECT DISTINCT ON (l.id, o.name) l.service, st.name AS step, st.use, o.name, o.intent
+		   FROM operations o JOIN legs l ON l.id = o.leg_id JOIN run_steps st ON st.id = l.step_id
+		   WHERE l.run_id = $1 AND l.kind = 'step' AND (o.state = 'done' OR (o.state = 'intended' AND l.state = 'succeeded')) AND o.name = ANY($2)
+		   ORDER BY l.id, o.name, (o.state = 'done') DESC, o.seq DESC
+		 ) applied
+		 ORDER BY service, step, name`, runID, names)
 	if err != nil {
 		return nil, fmt.Errorf("applied step intents: %w", mapError(err))
 	}
