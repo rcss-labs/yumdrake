@@ -11,6 +11,7 @@ export type IconName =
   | 'schedule'
   | 'queue'
   | 'inventory'
+  | 'secrets'
   | 'cli'
   | 'howto'
   | 'admin'
@@ -52,6 +53,12 @@ const drawings: Record<IconName, ReactNode> = {
       <rect x="2" y="3" width="20" height="7" rx="2" />
       <rect x="2" y="14" width="20" height="7" rx="2" />
       <path d="M6 6.5h.01M6 17.5h.01" />
+    </>
+  ),
+  secrets: (
+    <>
+      <circle cx="8" cy="15" r="4" />
+      <path d="m11 12 9-9M16 7l3 3M14 9l2 2" />
     </>
   ),
   cli: <path d="m4 17 6-6-6-6M12 19h8" />,

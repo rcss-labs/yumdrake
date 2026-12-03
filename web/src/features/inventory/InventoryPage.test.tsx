@@ -2,16 +2,17 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
-import type { Inventory } from '../../api/types'
+import type { Inventory, Me } from '../../api/types'
 import { renderApp } from '../../test/render'
 import {
   connectionsManagerMe,
   delayNext,
   failNext,
   inventoryFixture,
+  inventoryManagerMe,
+  inventoryViewerMe,
   requests,
   server,
-  viewerMe,
 } from '../../test/server'
 import { InventoryPage } from './InventoryPage'
 
@@ -28,7 +29,13 @@ const noSourceInventory: Inventory = {
   source: '',
 }
 
-function showInventory(route = '/inventory', me = viewerMe) {
+// Connects the source (manage_connections) and sees the screen (view_inventory).
+const sourceEditorMe: Me = {
+  ...connectionsManagerMe,
+  grants: [...connectionsManagerMe.grants, ...inventoryViewerMe.grants],
+}
+
+function showInventory(route = '/inventory', me: Me = inventoryViewerMe) {
   return renderApp(<InventoryPage />, { route, me })
 }
 
@@ -172,7 +179,7 @@ describe('no inventory source', () => {
 
   it('says so and links a connections manager to the Git sources screen', async () => {
     withoutSource()
-    showInventory('/inventory', connectionsManagerMe)
+    showInventory('/inventory', sourceEditorMe)
     expect(await screen.findByRole('heading', { name: 'No inventory source is set' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Set the inventory source' })).toHaveAttribute('href', '/admin/sources')
   })
@@ -183,7 +190,7 @@ describe('no inventory source', () => {
         HttpResponse.json({ ...noSourceInventory, rejected: inventoryFixture.rejected }),
       ),
     )
-    showInventory('/inventory', connectionsManagerMe)
+    showInventory('/inventory', sourceEditorMe)
     expect(await screen.findByText('ecs_service is required')).toBeInTheDocument()
     expect(screen.getByText('ffee001')).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'No inventory source is set' })).not.toBeInTheDocument()
@@ -212,8 +219,23 @@ describe('no inventory source', () => {
   })
 })
 
+describe('who may open the inventory', () => {
+  it('shows no access, and requests nothing, to a person without view_inventory', async () => {
+    showInventory('/inventory', connectionsManagerMe)
+    expect(await screen.findByText('You do not have access')).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Inventory' })).not.toBeInTheDocument()
+    expect(requests.filter((request) => request.path.startsWith('/api/v1/inventory'))).toEqual([])
+  })
+
+  it('shows manage_inventory, which includes view_inventory, the screen and the Sync button', async () => {
+    showInventory('/inventory', inventoryManagerMe)
+    await environmentsTable()
+    expect(screen.getByRole('button', { name: 'Sync from git' })).toBeInTheDocument()
+  })
+})
+
 describe('Sync from git', () => {
-  it('is hidden from people who cannot manage connections, and nothing is posted', async () => {
+  it('is hidden from people who only view the inventory, and nothing is posted', async () => {
     showInventory()
     await environmentsTable()
     expect(screen.queryByRole('button', { name: 'Sync from git' })).not.toBeInTheDocument()
@@ -221,7 +243,7 @@ describe('Sync from git', () => {
   })
 
   it('posts the sync and refreshes the last checked time', async () => {
-    showInventory('/inventory', connectionsManagerMe)
+    showInventory('/inventory', inventoryManagerMe)
     await environmentsTable()
     await userEvent.click(screen.getByRole('button', { name: 'Sync from git' }))
     await waitFor(() => expect(requests.some((r) => r.method === 'POST' && r.path === '/api/v1/inventory/sync')).toBe(true))
@@ -229,7 +251,7 @@ describe('Sync from git', () => {
   })
 
   it('shows a loading button while the sync runs', async () => {
-    showInventory('/inventory', connectionsManagerMe)
+    showInventory('/inventory', inventoryManagerMe)
     await environmentsTable()
     delayNext('POST', '/api/v1/inventory/sync', 150)
     await userEvent.click(screen.getByRole('button', { name: 'Sync from git' }))
@@ -238,7 +260,7 @@ describe('Sync from git', () => {
   })
 
   it('shows the error next to the button when the sync fails', async () => {
-    showInventory('/inventory', connectionsManagerMe)
+    showInventory('/inventory', inventoryManagerMe)
     await environmentsTable()
     failNext('POST', '/api/v1/inventory/sync', 502, 'bad_gateway', 'GitHub could not be reached')
     await userEvent.click(screen.getByRole('button', { name: 'Sync from git' }))

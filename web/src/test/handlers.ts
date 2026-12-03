@@ -276,6 +276,9 @@ const manageJobs = (target?: (ctx: Context) => Target): Guard => ({ action: 'man
 const manageConnections: Guard = { action: 'manage_connections' }
 const manageAccess: Guard = { action: 'manage_access' }
 const manageSecrets: Guard = { action: 'manage_secrets' }
+const viewSecrets: Guard = { action: 'view_secrets' }
+const viewInventory: Guard = { action: 'view_inventory' }
+const manageInventory: Guard = { action: 'manage_inventory' }
 /** The label of an inventory environment; '' for one that is not in the inventory. */
 const labelOfEnvironment = (environment: string): string =>
   state.inventory.environments.find((candidate) => candidate.name === environment)?.label ?? ''
@@ -1052,14 +1055,30 @@ export const handlers: HttpHandler[] = [
   }),
 
   // Inventory
-  route('GET', '/api/v1/inventory', view, () => json(state.inventory)),
+  // Like the server: without view_inventory only the commit, environments and accounts are sent.
+  route('GET', '/api/v1/inventory', view, ({ me }) =>
+    json(
+      me !== null && can(me, 'view_inventory')
+        ? state.inventory
+        : {
+            ...state.inventory,
+            activated_at: null,
+            checked_at: null,
+            sync_error: '',
+            sync_error_at: null,
+            rejected: null,
+            source: '',
+            services: [],
+          },
+    ),
+  ),
 
-  route('GET', '/api/v1/inventory/services/:name', view, ({ params }) => {
+  route('GET', '/api/v1/inventory/services/:name', viewInventory, ({ params }) => {
     const service = state.services.find((candidate) => candidate.name === params.name)
     return service ? json(service) : notFound('service')
   }),
 
-  route('POST', '/api/v1/inventory/sync', manageConnections, () => json(syncInventoryNow())),
+  route('POST', '/api/v1/inventory/sync', manageInventory, () => json(syncInventoryNow())),
 
   route('GET', '/api/v1/admin/inventory-source', manageConnections, () => json(state.inventorySource)),
 
@@ -2261,7 +2280,7 @@ export const handlers: HttpHandler[] = [
 
   // ---- Secret references ----
 
-  route('GET', '/api/v1/admin/secrets', manageSecrets, () =>
+  route('GET', '/api/v1/admin/secrets', viewSecrets, () =>
     json({ secrets: [...state.secrets].sort((a, b) => a.name.localeCompare(b.name)), ...state.secretsSettings }),
   ),
 
@@ -2345,9 +2364,12 @@ export const handlers: HttpHandler[] = [
   }),
 
   // ---- The service page (Plan 9) ----
-  route('GET', '/api/v1/services/:name', view, ({ params }) => {
+  route('GET', '/api/v1/services/:name', view, ({ me, params }) => {
     const service = state.services.find((candidate) => candidate.name === params.name)
-    return service ? json(servicePageFixture(service)) : notFound('service')
+    if (!service) return notFound('service')
+    // Like the server: without view_inventory the definition (blocks and file text) is left out.
+    const page = servicePageFixture(service)
+    return json(me !== null && can(me, 'view_inventory') ? page : { ...page, service: { ...page.service, environments: {}, source: '' } })
   }),
 
   // ---- Queue and system health (Plan 9) ----

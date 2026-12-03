@@ -57,10 +57,14 @@ func isAdmin(r *http.Request) bool {
 // pull someone into a group that holds) more than they hold themselves.
 var errGrantTooWide = errors.New("you may only manage grants for an action and scope you hold yourself")
 
-// adminOnlyGrantActions can be granted or revoked only by a global admin.
+// adminOnlyGrantActions can be granted or revoked only by a global admin. The
+// inventory actions are not listed: like the other ordinary global actions they
+// can be handed out by a manage_access holder who holds them (manage_inventory
+// covers view_inventory).
 var adminOnlyGrantActions = map[string]bool{
 	string(auth.ManageAccess): true, string(auth.ManageConnections): true, string(auth.ViewAudit): true,
 	string(auth.ManageJobs): true, string(auth.ManageSecrets): true,
+	string(auth.ViewSecrets): true,
 }
 
 // checkGrantAllowed is the rule for a caller without Admin: not an admin-only

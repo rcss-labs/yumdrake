@@ -3,9 +3,9 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { App } from '../../App'
 import { renderApp } from '../../test/render'
-import { adminMe, connectionsManagerMe, failNext, mockState, requests, secretsManagerMe, viewerMe } from '../../test/server'
+import { adminMe, connectionsManagerMe, failNext, mockState, requests, secretsManagerMe, secretsViewerMe, viewerMe } from '../../test/server'
 
-const route = '/admin/secrets'
+const route = '/secrets'
 const goodArn = 'arn:aws:secretsmanager:eu-west-1:111122223333:secret:yumdrake-jobs/api-AbC123'
 
 async function openSection(me = secretsManagerMe) {
@@ -56,17 +56,36 @@ describe('the Secrets section', () => {
     expect(writes()).toHaveLength(1)
   })
 
-  it('shows an administrator the section too', async () => {
+  it('shows an administrator the screen with its controls', async () => {
     await openSection(adminMe)
-    expect(screen.getByRole('tab', { name: 'Secrets' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Secrets', level: 1 })).toBeInTheDocument()
+    expect(screen.getByRole('form', { name: 'Add a secret' })).toBeInTheDocument()
   })
 
-  it('has no tab and makes no admin request for a person without manage_secrets', async () => {
+  it('shows no access and makes no secrets request for a person without view_secrets', async () => {
     renderApp(<App />, { route, me: connectionsManagerMe })
     expect(await screen.findByText('You do not have access')).toBeInTheDocument()
     await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(screen.queryByRole('tab', { name: 'Secrets' })).not.toBeInTheDocument()
     expect(requests.filter((request) => request.path === '/api/v1/admin/secrets')).toEqual([])
+  })
+
+  it('is no longer a tab of Admin: the old address leads to the screen', async () => {
+    const { location } = renderApp(<App />, { route: '/admin/secrets', me: secretsManagerMe })
+    await screen.findByRole('table', { name: 'Secrets' })
+    expect(location().pathname).toBe('/secrets')
+    expect(screen.queryByRole('tab', { name: 'Secrets' })).not.toBeInTheDocument()
+  })
+
+  describe('with view_secrets only', () => {
+    it('lists the secrets without any control to add, edit or delete', async () => {
+      await openSection(secretsViewerMe)
+      expect(rowOf('db_password')).toBeInTheDocument()
+      expect(screen.queryByRole('form', { name: 'Add a secret' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /^Edit / })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /^Delete / })).not.toBeInTheDocument()
+      expect(screen.queryByRole('columnheader', { name: 'Actions' })).not.toBeInTheDocument()
+      expect(writes()).toEqual([])
+    })
   })
 
   it('shows the section to nobody else on the route either', async () => {

@@ -191,17 +191,20 @@ func TestGrantValidation(t *testing.T) {
 	}
 
 	invalid := map[string]Grant{
-		"unknown action":          {GroupID: g.ID, Action: "destroy"},
-		"malformed label":         {GroupID: g.ID, Action: "run", Label: "Bad Label"},
-		"label and environment":   {GroupID: g.ID, Action: "run", Label: "dev", Environment: "eu"},
-		"scoped manage_access":    {GroupID: g.ID, Action: "manage_access", Label: "dev"},
-		"foldered manage_jobs":    {GroupID: g.ID, Action: "manage_jobs", FolderID: f.ID},
-		"environment view_audit":  {GroupID: g.ID, Action: "view_audit", Environment: "eu"},
-		"scoped manage_secrets":   {GroupID: g.ID, Action: "manage_secrets", Label: "dev"},
-		"foldered manage_secrets": {GroupID: g.ID, Action: "manage_secrets", FolderID: f.ID},
-		"view is never a grant":   {GroupID: g.ID, Action: "view"},
-		"empty action":            {GroupID: g.ID},
-		"negative folder":         {GroupID: g.ID, Action: "run", FolderID: -1},
+		"unknown action":            {GroupID: g.ID, Action: "destroy"},
+		"malformed label":           {GroupID: g.ID, Action: "run", Label: "Bad Label"},
+		"label and environment":     {GroupID: g.ID, Action: "run", Label: "dev", Environment: "eu"},
+		"scoped manage_access":      {GroupID: g.ID, Action: "manage_access", Label: "dev"},
+		"foldered manage_jobs":      {GroupID: g.ID, Action: "manage_jobs", FolderID: f.ID},
+		"environment view_audit":    {GroupID: g.ID, Action: "view_audit", Environment: "eu"},
+		"scoped manage_secrets":     {GroupID: g.ID, Action: "manage_secrets", Label: "dev"},
+		"foldered manage_secrets":   {GroupID: g.ID, Action: "manage_secrets", FolderID: f.ID},
+		"scoped view_inventory":     {GroupID: g.ID, Action: "view_inventory", Label: "dev"},
+		"foldered manage_inventory": {GroupID: g.ID, Action: "manage_inventory", FolderID: f.ID},
+		"scoped view_secrets":       {GroupID: g.ID, Action: "view_secrets", Environment: "eu"},
+		"view is never a grant":     {GroupID: g.ID, Action: "view"},
+		"empty action":              {GroupID: g.ID},
+		"negative folder":           {GroupID: g.ID, Action: "run", FolderID: -1},
 	}
 	for name, grant := range invalid {
 		if _, err := CreateGrant(ctx, pool, grant); !errors.Is(err, ErrInvalid) {
@@ -227,6 +230,17 @@ func TestGrantValidation(t *testing.T) {
 	}
 	if _, err := pool.Exec(ctx, "DELETE FROM grants WHERE group_id = $1 AND action = 'manage_secrets'", g.ID); err != nil {
 		t.Fatalf("remove the raw manage_secrets grant: %v", err)
+	}
+	for _, action := range []string{"view_inventory", "manage_inventory", "view_secrets"} {
+		if _, err := pool.Exec(ctx, "INSERT INTO grants (group_id, action) VALUES ($1, $2)", g.ID, action); err != nil {
+			t.Errorf("raw %s grant insert: %v", action, err)
+		}
+		if _, err := pool.Exec(ctx, "INSERT INTO grants (group_id, action, label) VALUES ($1, $2, 'dev')", g.ID, action); err == nil {
+			t.Errorf("raw scoped %s insert succeeded", action)
+		}
+	}
+	if _, err := pool.Exec(ctx, "DELETE FROM grants WHERE group_id = $1 AND action IN ('view_inventory', 'manage_inventory', 'view_secrets')", g.ID); err != nil {
+		t.Fatalf("remove the raw grants: %v", err)
 	}
 
 	for name, grant := range map[string]Grant{

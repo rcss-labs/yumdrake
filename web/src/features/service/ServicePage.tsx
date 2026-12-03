@@ -119,6 +119,7 @@ function EnvironmentCard({ serviceName, item }: { serviceName: string; item: Ser
 
 export function ServicePage() {
   const { name = '' } = useParams()
+  const mayViewInventory = useCan()('view_inventory')
   const query = useApiGet<ServicePageBody>(['services', name], `/api/v1/services/${encodeURIComponent(name)}`, { enabled: name !== '' })
 
   if (query.isPending) return <Loading />
@@ -135,7 +136,7 @@ export function ServicePage() {
 
   return (
     <>
-      <PageHeader title={service.name} crumbs={<Link to="/inventory?tab=services">Inventory</Link>} />
+      <PageHeader title={service.name} crumbs={mayViewInventory ? <Link to="/inventory?tab=services">Inventory</Link> : undefined} />
       <Facts
         className="svc-facts"
         items={[
@@ -185,12 +186,14 @@ export function ServicePage() {
           empty={<p className="svc-empty">No config changes recorded</p>}
         />
       </Card>
-      <section className="svc-section" aria-labelledby="svc-inventory">
-        <h2 id="svc-inventory" className="svc-title svc-title-bare">
-          Inventory
-        </h2>
-        <ServiceInventoryBlock service={service} environmentOrder={page.environments.map((item) => item.environment)} withHeading={false} />
-      </section>
+      {mayViewInventory && (
+        <section className="svc-section" aria-labelledby="svc-inventory">
+          <h2 id="svc-inventory" className="svc-title svc-title-bare">
+            Inventory
+          </h2>
+          <ServiceInventoryBlock service={service} environmentOrder={page.environments.map((item) => item.environment)} withHeading={false} />
+        </section>
+      )}
     </>
   )
 }

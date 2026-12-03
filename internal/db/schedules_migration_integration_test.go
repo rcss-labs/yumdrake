@@ -51,7 +51,17 @@ func TestSchedulesMigrationGoesDownAndUpAgain(t *testing.T) {
 	if err != nil {
 		t.Fatalf("provider: %v", err)
 	}
-	if _, err := provider.Down(ctx); err != nil { // the latest migration is the schedules one
+	if _, err := pool.Exec(ctx, "INSERT INTO grants (group_id, action) VALUES ($1, 'view_inventory')", groupID); err != nil {
+		t.Fatalf("a view_inventory grant: %v", err)
+	}
+	if _, err := provider.Down(ctx); err != nil { // the inventory and secrets grants migration
+		t.Fatalf("down (inventory and secrets grants): %v", err)
+	}
+	var viewGrantsLeft int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM grants WHERE action = 'view_inventory'").Scan(&viewGrantsLeft); err != nil || viewGrantsLeft != 0 {
+		t.Fatalf("view_inventory grants after down = %d, %v", viewGrantsLeft, err)
+	}
+	if _, err := provider.Down(ctx); err != nil { // the schedules one
 		t.Fatalf("down: %v", err)
 	}
 	var tableLeft bool

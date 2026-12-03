@@ -6,7 +6,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/store"
 )
 
-var allActions = []Action{View, ViewLogs, Run, Cancel, Approve, Restore, ManageJobs, ManageConnections, ManageAccess, ViewAudit, Freeze, LiftFreeze}
+var allActions = []Action{View, ViewLogs, Run, Cancel, Approve, Restore, ManageJobs, ManageConnections, ManageAccess, ViewAudit, Freeze, LiftFreeze, ViewInventory, ManageInventory, ViewSecrets, ManageSecrets}
 
 func TestCan(t *testing.T) {
 	t.Parallel()
@@ -58,6 +58,15 @@ func TestCan(t *testing.T) {
 		{"run does not imply manage_schedules", Principal{Grants: []store.Grant{grant("run", "", "", 0)}}, ManageSchedules, dev, false},
 		{"manage_schedules does not imply run", Principal{Grants: []store.Grant{grant("manage_schedules", "", "", 0)}}, Run, dev, false},
 		{"manage_access does not imply freeze", Principal{Grants: []store.Grant{grant("manage_access", "", "", 0)}}, Freeze, dev, false},
+		{"view_inventory grant allows view_inventory", Principal{Grants: []store.Grant{grant("view_inventory", "", "", 0)}}, ViewInventory, Target{}, true},
+		{"manage_inventory implies view_inventory", Principal{Grants: []store.Grant{grant("manage_inventory", "", "", 0)}}, ViewInventory, Target{}, true},
+		{"view_inventory does not imply manage_inventory", Principal{Grants: []store.Grant{grant("view_inventory", "", "", 0)}}, ManageInventory, Target{}, false},
+		{"manage_connections does not imply manage_inventory", Principal{Grants: []store.Grant{grant("manage_connections", "", "", 0)}}, ManageInventory, Target{}, false},
+		{"manage_connections does not imply view_inventory", Principal{Grants: []store.Grant{grant("manage_connections", "", "", 0)}}, ViewInventory, Target{}, false},
+		{"manage_secrets implies view_secrets", Principal{Grants: []store.Grant{grant("manage_secrets", "", "", 0)}}, ViewSecrets, Target{}, true},
+		{"view_secrets does not imply manage_secrets", Principal{Grants: []store.Grant{grant("view_secrets", "", "", 0)}}, ManageSecrets, Target{}, false},
+		{"view_secrets does not open the inventory", Principal{Grants: []store.Grant{grant("view_secrets", "", "", 0)}}, ViewInventory, Target{}, false},
+		{"manage_inventory does not open secrets", Principal{Grants: []store.Grant{grant("manage_inventory", "", "", 0)}}, ViewSecrets, Target{}, false},
 		{"unknown action refused with a grant of that name", Principal{Grants: []store.Grant{grant("teleport", "", "", 0)}}, Action("teleport"), dev, false},
 		{"unknown action refused for admin", Principal{Admin: true}, Action("teleport"), dev, false},
 	}
@@ -128,6 +137,15 @@ func TestCanSomewhere(t *testing.T) {
 	}
 	if !(Principal{Admin: true}).CanSomewhere(LiftFreeze) {
 		t.Error("admin lacks CanSomewhere")
+	}
+	if !(Principal{Grants: []store.Grant{{Action: "manage_inventory"}}}).CanSomewhere(ViewInventory) {
+		t.Error("manage_inventory does not imply view_inventory for CanSomewhere")
+	}
+	if !(Principal{Grants: []store.Grant{{Action: "manage_secrets"}}}).CanSomewhere(ViewSecrets) {
+		t.Error("manage_secrets does not imply view_secrets for CanSomewhere")
+	}
+	if (Principal{Grants: []store.Grant{{Action: "view_secrets"}}}).CanSomewhere(ManageSecrets) {
+		t.Error("view_secrets counted as manage_secrets")
 	}
 	if (Principal{}).CanSomewhere(Freeze) {
 		t.Error("no grants counted as somewhere")

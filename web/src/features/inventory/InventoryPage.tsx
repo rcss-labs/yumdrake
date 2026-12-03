@@ -2,6 +2,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { errorMessage } from '../../api/client'
 import { useCan } from '../../api/hooks'
 import type { Inventory } from '../../api/types'
+import { NoAccess } from '../../shell/NoAccess'
 import { Button, EmptyState, ErrorState, Facts, Loading, Note, PageHeader, ProblemList, Tabs } from '../../ui'
 import { AccountsTab } from './AccountsTab'
 import { ServicesTab } from './ServicesTab'
@@ -45,9 +46,16 @@ function RejectedNote({ rejected }: { rejected: NonNullable<Inventory['rejected'
   )
 }
 
+/** The Inventory screen needs view_inventory; a person without it gets the no-access page and no request is made. */
 export function InventoryPage() {
   const can = useCan()
-  const canManage = can('manage_connections')
+  return can('view_inventory') ? <InventoryScreen /> : <NoAccess />
+}
+
+function InventoryScreen() {
+  const can = useCan()
+  const canSync = can('manage_inventory')
+  const canSetSource = can('manage_connections')
   const [params, setParams] = useSearchParams()
   const inventory = useInventory()
   const sync = useSyncInventory()
@@ -59,7 +67,7 @@ export function InventoryPage() {
     setParams(next)
   }
 
-  const syncControl = canManage ? (
+  const syncControl = canSync ? (
     <div className="inv-sync">
       {sync.isError && <span className="inv-sync-error">{errorMessage(sync.error)}</span>}
       <Button loading={sync.isPending} onClick={() => sync.mutate()}>
@@ -124,7 +132,7 @@ export function InventoryPage() {
   if (data.commit === '') {
     // Without an active commit there is either no source, or a source whose first sync failed or was rejected.
     const sourceProblem = data.sync_error !== '' || data.rejected !== null
-    const link = canManage ? (
+    const link = canSetSource ? (
       <Link className="inv-link" to="/admin/sources">
         Set the inventory source
       </Link>
@@ -139,7 +147,7 @@ export function InventoryPage() {
         >
           {sourceProblem
             ? 'Fix the problems above in git, then sync again.'
-            : canManage
+            : canSetSource
               ? 'Point Yumdrake at the git repository that holds the environments and services, then sync.'
               : 'Ask someone who manages connections to set the git repository the inventory is read from.'}
         </EmptyState>

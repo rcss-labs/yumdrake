@@ -16,7 +16,7 @@ import (
 
 func (s *server) secretRoutes() []routeDef {
 	return []routeDef{
-		{"GET /api/v1/admin/secrets", auth.ManageSecrets, s.listSecrets},
+		{"GET /api/v1/admin/secrets", auth.ViewSecrets, s.listSecrets},
 		{"POST /api/v1/admin/secrets", auth.ManageSecrets, s.createSecret},
 		{"PATCH /api/v1/admin/secrets/{id}", auth.ManageSecrets, s.updateSecret},
 		{"DELETE /api/v1/admin/secrets/{id}", auth.ManageSecrets, s.deleteSecret},

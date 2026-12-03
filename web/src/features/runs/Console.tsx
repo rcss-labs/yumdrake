@@ -1,6 +1,6 @@
 // The dark log panel. Scope, text filter and errors only are applied here, in the browser, over the lines
 // useRunLive holds; nothing is copied into state. Log text is only ever a React text node.
-import { memo, useDeferredValue, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { LogLine, RunDetail, RunLive } from '../../api/types'
 import { isFinalRunState } from '../../api/types'
 import { buildConsoleView, countDropped, scopeTitle, type ConsoleRow } from './consoleModel'
@@ -55,6 +55,31 @@ function useLogDownload(run: RunDetail, scope: ConsoleScope) {
   return { busy: state === 'busy', failed: state === 'failed', start }
 }
 
+/** How long "Copied" stays on the button before it says "Copy" again. */
+const COPIED_MS = 2000
+
+/** Reads the same text Download saves and puts it on the clipboard. */
+function useLogCopy(run: RunDetail, scope: ConsoleScope) {
+  const [state, setState] = useState<'idle' | 'busy' | 'copied' | 'failed'>('idle')
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useEffect(() => () => clearTimeout(timer.current), [])
+  const start = () => {
+    clearTimeout(timer.current)
+    setState('busy')
+    fetchLogText(run, scope)
+      .then((text) => navigator.clipboard.writeText(text))
+      .then(
+        () => setState('copied'),
+        () => setState('failed'),
+      )
+      .then(() => {
+        timer.current = setTimeout(() => setState('idle'), COPIED_MS)
+      })
+  }
+  const label = { idle: 'Copy', busy: 'Copying', copied: 'Copied', failed: "Couldn't copy" }[state]
+  return { busy: state === 'busy', label, start }
+}
+
 export function Console({ run, live, scope }: { run: RunDetail; live: RunLive; scope: ConsoleScope }) {
   const [query, setQuery] = useState('')
   const [errorsOnly, setErrorsOnly] = useState(false)
@@ -79,6 +104,7 @@ export function Console({ run, live, scope }: { run: RunDetail; live: RunLive; s
   )
 
   const download = useLogDownload(run, scope)
+  const copy = useLogCopy(run, scope)
 
   // Follow the tail: stay at the bottom while the person is there, leave the view alone once they scrolled up.
   const bodyRef = useRef<HTMLDivElement>(null)
@@ -135,6 +161,9 @@ export function Console({ run, live, scope }: { run: RunDetail; live: RunLive; s
             </button>
             <button type="button" className="con-dl" disabled={download.busy} onClick={download.start}>
               {download.busy ? 'Preparing download' : 'Download'}
+            </button>
+            <button type="button" className="con-dl" aria-label="Copy log" disabled={copy.busy} onClick={copy.start}>
+              {copy.label}
             </button>
           </div>
         )}

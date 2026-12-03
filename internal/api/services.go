@@ -9,6 +9,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/auth"
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/running"
+	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/store"
 )
 
@@ -108,7 +109,13 @@ func (s *server) getServicePage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	out := servicePageResponse{Service: newServiceDetail(entry, snapshot), Environments: make([]serviceEnvironmentView, 0, len(inventory.Environments)),
+	detail := newServiceDetail(entry, snapshot)
+	if principal, ok := PrincipalFrom(ctx); !ok || !principal.Can(auth.ViewInventory, auth.Target{}) {
+		// Without view_inventory the page keeps its history and versions but not
+		// the definition: the per-environment blocks (vars, files) and the YAML text.
+		detail.Environments, detail.Source = map[string]spec.ServiceEnv{}, ""
+	}
+	out := servicePageResponse{Service: detail, Environments: make([]serviceEnvironmentView, 0, len(inventory.Environments)),
 		Deployments: make([]serviceDeploymentView, 0, len(deployments)), Config: make([]serviceConfigView, 0, len(configRuns))}
 	for i, env := range inventory.Environments {
 		view := serviceEnvironmentView{Environment: env.Name, Label: env.Label}

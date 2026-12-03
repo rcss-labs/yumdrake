@@ -91,3 +91,23 @@ describe('canSomewhere', () => {
     }
   })
 })
+
+describe('the inventory and secrets grants', () => {
+  it('lets manage_inventory and manage_secrets stand in for their view action', () => {
+    const inventoryManager = person({ grants: [grant('manage_inventory')] })
+    expect(can(inventoryManager, 'view_inventory')).toBe(true)
+    expect(canSomewhere(inventoryManager, 'view_inventory')).toBe(true)
+    const secretsManager = person({ grants: [grant('manage_secrets')] })
+    expect(can(secretsManager, 'view_secrets')).toBe(true)
+    expect(canSomewhere(secretsManager, 'view_secrets')).toBe(true)
+  })
+
+  it('does not let a view action stand in for its manage action, or for the other pair', () => {
+    const viewer = person({ grants: [grant('view_inventory'), grant('view_secrets')] })
+    expect(can(viewer, 'manage_inventory')).toBe(false)
+    expect(can(viewer, 'manage_secrets')).toBe(false)
+    expect(canSomewhere(viewer, 'manage_secrets')).toBe(false)
+    expect(can(person({ grants: [grant('view_secrets')] }), 'view_inventory')).toBe(false)
+    expect(can(person({ grants: [grant('manage_connections')] }), 'manage_inventory')).toBe(false)
+  })
+})
