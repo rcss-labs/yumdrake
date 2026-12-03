@@ -37,10 +37,13 @@ test('a person creates a weekly schedule, sees it listed, pauses it and deletes 
 
   // Create a weekly schedule: Monday and Friday at 20:00.
   await page.getByRole('link', { name: 'New schedule' }).click()
-  await page.getByLabel('Name').fill(scheduleName)
-  await chooseOption(page, page.getByLabel('Job'), { label: jobTitle })
-  await expectValue(page.getByLabel('Environment'), 'hetzner-01')
+  await expect(page.getByRole('heading', { name: 'New schedule', level: 1 })).toBeVisible()
+  await page.getByLabel('Name', { exact: true }).fill(scheduleName)
+  await chooseOption(page, page.getByLabel('Job', { exact: true }), { label: jobTitle })
+  await expectValue(page.getByLabel('Environment', { exact: true }), 'hetzner-01')
   await page.getByRole('button', { name: 'Every week' }).click()
+  // A new schedule starts with the work week picked; start from none.
+  await page.getByRole('button', { name: 'Clear' }).click()
   await page.getByRole('button', { name: 'Monday' }).click()
   await page.getByRole('button', { name: 'Friday' }).click()
   await page.getByLabel('Time', { exact: true }).fill('20:00')

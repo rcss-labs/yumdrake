@@ -156,6 +156,9 @@ test('a person signs in, reads jobs and inventory, manages access and signs out'
   // Admin users: the administrator made by create-admin is listed.
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Admin' }).click()
   await expect(page.getByRole('heading', { name: 'Admin', level: 1 })).toBeVisible()
+  // Admin opens on General; the users are one tab along.
+  await expect(page.getByRole('tab', { name: 'General', selected: true })).toBeVisible()
+  await page.getByRole('tab', { name: 'Users' }).click()
   await expect(page.getByRole('tab', { name: 'Users', selected: true })).toBeVisible()
   await expect(page.getByRole('table', { name: 'Users' }).getByText(email)).toBeVisible()
   await shot(page, testInfo.outputDir, '06-admin-users')
