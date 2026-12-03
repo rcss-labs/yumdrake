@@ -161,7 +161,7 @@ func LoadRestoreScopes(ctx context.Context, db store.DBTX, runID int64) (Restore
 		}
 		scopes[op.Service].Publishes = append(scopes[op.Service].Publishes, source)
 	}
-	intents, err := store.DoneStepIntents(ctx, db, runID, LambdaOperations...)
+	intents, err := store.AppliedStepIntents(ctx, db, runID, LambdaOperations...)
 	if err != nil {
 		return nil, err
 	}

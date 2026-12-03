@@ -67,3 +67,22 @@ func TestAFunctionDeployedWithoutAnAliasIsNotRestorable(t *testing.T) {
 		t.Fatalf("CreateRestore = %v, want ErrWrongState", err)
 	}
 }
+
+// A takeover that confirmed the alias move by reading it leaves the operation
+// intended on a leg that succeeded: the run is still restorable.
+func TestAFunctionWhoseAliasMoveWasConfirmedByReadingIsRestorable(t *testing.T) {
+	h := newSiteHarness(t, harnessOptions{})
+	source := h.finishedLambdaRun()
+	leg := h.stepLeg(source.ID, "copy", "misc")
+	if _, err := h.pool.Exec(context.Background(), `UPDATE legs SET state = 'succeeded' WHERE id = $1`, leg.ID); err != nil {
+		t.Fatal(err)
+	}
+	h.recordOpWithIntent(leg.ID, "update-alias", "intended", `{"function":"orders-fn","region":"eu-west-1","alias":"live","from":"7","to":"8"}`)
+	restore, err := h.eng.CreateRestore(context.Background(), h.starter, source.ID, nil, "cli", false)
+	if err != nil {
+		t.Fatalf("CreateRestore: %v", err)
+	}
+	if got := stepNames(h.stepsOf(restore.ID)); !slices.Equal(got, []string{"restore-lambda-copy"}) {
+		t.Fatalf("steps = %v", got)
+	}
+}

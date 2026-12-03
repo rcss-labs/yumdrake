@@ -155,11 +155,11 @@ func TestAnAliasMoveIsTheRestoreSourceOfAFunctionAndItsIntentIsRead(t *testing.T
 	}
 	withAlias, withoutAlias := insert(true), insert(false)
 
-	ops, err := DoneStepIntents(ctx, pool, withAlias, "update-alias")
+	ops, err := AppliedStepIntents(ctx, pool, withAlias, "update-alias")
 	if err != nil || len(ops) != 1 || ops[0].Service != "orders" || ops[0].Step != "deploy-fn" || ops[0].Use != "lambda-deploy" || ops[0].Operation != "update-alias" || !strings.Contains(string(ops[0].Intent), `"orders-fn"`) {
-		t.Fatalf("DoneStepIntents = %+v (%v)", ops, err)
+		t.Fatalf("AppliedStepIntents = %+v (%v)", ops, err)
 	}
-	if ops, err := DoneStepIntents(ctx, pool, withoutAlias, "update-alias"); err != nil || len(ops) != 0 {
+	if ops, err := AppliedStepIntents(ctx, pool, withoutAlias, "update-alias"); err != nil || len(ops) != 0 {
 		t.Errorf("without alias: %+v (%v), want none", ops, err)
 	}
 	sources, err := RestoreSources(ctx, pool, "orders")
@@ -168,5 +168,51 @@ func TestAnAliasMoveIsTheRestoreSourceOfAFunctionAndItsIntentIsRead(t *testing.T
 	}
 	if got := sources["fn-env"]; got.RunID != withAlias {
 		t.Errorf("restore source = %+v, want run %d (run %d moved no alias)", got, withAlias, withoutAlias)
+	}
+}
+
+// A takeover that found the alias already moved leaves the operation intended
+// and the leg succeeded: the run moved the alias, so it is restorable. A leg
+// that did not succeed with an intended move is not: nobody confirmed it.
+func TestAnAliasMoveConfirmedByReadingIsTheRestoreSourceOfAFunction(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := newPool(t)
+	fx := newRunFixture(t, pool)
+
+	insert := func(legState string) int64 {
+		run := fx.run("succeeded")
+		run.Environment = "fn-env2"
+		steps := []RunStep{{Name: "deploy-fn", Use: "lambda-deploy", GroupID: "g", Position: 0, Needs: []byte(`[]`)}}
+		zero := int64(0)
+		created, err := InsertRun(ctx, pool, run, steps, []Leg{{StepID: &zero, Kind: "step", Service: "orders2", State: legState}})
+		if err != nil {
+			t.Fatalf("InsertRun: %v", err)
+		}
+		legs, err := LegsOfRun(ctx, pool, created.ID)
+		if err != nil || len(legs) != 1 {
+			t.Fatalf("legs = %v (%v)", legs, err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO operations (leg_id, seq, name, key, intent, state, at) VALUES ($1, 1, 'update-alias', 'update-alias-1', $2::jsonb, 'intended', now())`,
+			legs[0].ID, `{"function":"orders-fn","region":"eu-west-1","alias":"live","from":"7","to":"8"}`); err != nil {
+			t.Fatalf("operation: %v", err)
+		}
+		return created.ID
+	}
+	confirmed, unconfirmed := insert("succeeded"), insert("unknown")
+
+	ops, err := AppliedStepIntents(ctx, pool, confirmed, "update-alias")
+	if err != nil || len(ops) != 1 || ops[0].Use != "lambda-deploy" || !strings.Contains(string(ops[0].Intent), `"orders-fn"`) {
+		t.Fatalf("AppliedStepIntents = %+v (%v)", ops, err)
+	}
+	if ops, err := AppliedStepIntents(ctx, pool, unconfirmed, "update-alias"); err != nil || len(ops) != 0 {
+		t.Errorf("a leg that did not succeed: %+v (%v), want none", ops, err)
+	}
+	sources, err := RestoreSources(ctx, pool, "orders2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := sources["fn-env2"]; got.RunID != confirmed {
+		t.Errorf("restore source = %+v, want run %d", got, confirmed)
 	}
 }

@@ -84,29 +84,31 @@ type StepIntent struct {
 	Intent                        []byte
 }
 
-// DoneStepIntents returns the operations in state done with one of the given
-// names, per step leg of the run, with their intents, ordered by service, step
-// and name.
-func DoneStepIntents(ctx context.Context, db DBTX, runID int64, names ...string) ([]StepIntent, error) {
+// AppliedStepIntents returns the operations with one of the given names that
+// changed something, per step leg of the run, with their intents, ordered by
+// service, step and name: those in state done, and those still intended on a
+// leg that succeeded (a takeover confirmed the change by reading it and could
+// not record it as done).
+func AppliedStepIntents(ctx context.Context, db DBTX, runID int64, names ...string) ([]StepIntent, error) {
 	rows, err := db.Query(ctx,
 		`SELECT l.service, st.name, st.use, o.name, o.intent
 		 FROM operations o JOIN legs l ON l.id = o.leg_id JOIN run_steps st ON st.id = l.step_id
-		 WHERE l.run_id = $1 AND l.kind = 'step' AND o.state = 'done' AND o.name = ANY($2)
+		 WHERE l.run_id = $1 AND l.kind = 'step' AND (o.state = 'done' OR (o.state = 'intended' AND l.state = 'succeeded')) AND o.name = ANY($2)
 		 ORDER BY l.service, st.name, o.name, o.seq`, runID, names)
 	if err != nil {
-		return nil, fmt.Errorf("done step intents: %w", mapError(err))
+		return nil, fmt.Errorf("applied step intents: %w", mapError(err))
 	}
 	defer rows.Close()
 	out := []StepIntent{}
 	for rows.Next() {
 		var op StepIntent
 		if err := rows.Scan(&op.Service, &op.Step, &op.Use, &op.Operation, &op.Intent); err != nil {
-			return nil, fmt.Errorf("done step intents: %w", mapError(err))
+			return nil, fmt.Errorf("applied step intents: %w", mapError(err))
 		}
 		out = append(out, op)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("done step intents: %w", mapError(err))
+		return nil, fmt.Errorf("applied step intents: %w", mapError(err))
 	}
 	return out, nil
 }
