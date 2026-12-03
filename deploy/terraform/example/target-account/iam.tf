@@ -239,6 +239,30 @@ data "aws_iam_policy_document" "deployment" {
     }
   }
 
+  # ecr-promote, destination side: put layers and images into the named
+  # repositories. The calls are made with the API, so no authorization token is needed.
+  dynamic "statement" {
+    for_each = var.enable_ecr_promote && length(var.ecr_promote_destination_repository_arns) > 0 ? [1] : []
+    content {
+      sid = "PutImagesIntoNamedRepositories"
+      actions = [
+        "ecr:BatchCheckLayerAvailability", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart", "ecr:CompleteLayerUpload", "ecr:PutImage",
+        "ecr:BatchGetImage", "ecr:DescribeImages",
+      ]
+      resources = var.ecr_promote_destination_repository_arns
+    }
+  }
+
+  # ecr-promote, source side: read manifests and layers of the named repositories.
+  dynamic "statement" {
+    for_each = var.enable_ecr_promote && length(var.ecr_promote_source_repository_arns) > 0 ? [1] : []
+    content {
+      sid       = "ReadImagesOfNamedSourceRepositories"
+      actions   = ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:DescribeImages", "ecr:BatchCheckLayerAvailability"]
+      resources = var.ecr_promote_source_repository_arns
+    }
+  }
+
   # ec2-action. The Describe calls take no resource, so they are open to *; the
   # three that change an instance are limited to instances of this account.
   dynamic "statement" {

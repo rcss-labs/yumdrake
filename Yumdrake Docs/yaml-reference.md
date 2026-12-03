@@ -267,7 +267,7 @@ steps:
 | `notify.slack` | string | No | A channel name starting with `#`. See [Set up Slack notifications](how-to/set-up-slack-notifications.md). |
 | `steps` | list | Yes | At least one step. |
 | `steps[].name` | string | Yes | A name, unique in the job. |
-| `steps[].use` | string | Yes | One of `copy-config`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ec2-action`, `asg-action`, `s3-action`, `git-checkout`, `run-code`, `s3-publish` and `cf-invalidation`. |
+| `steps[].use` | string | Yes | One of `copy-config`, `ecr-promote`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ec2-action`, `asg-action`, `s3-action`, `git-checkout`, `run-code`, `s3-publish` and `cf-invalidation`. |
 | `steps[].group` | string | Yes | A group id defined in `groups`. |
 | `steps[].max_parallel` | integer | No | At least 1. How many legs of this step run at once. Not set means no limit. |
 | `steps[].timeout` | duration | No | On every action except `copy-config`. Overrides the default wait of the action (the runner's rollout timeout for the ECS actions; 30 minutes for `s3-action`, `git-checkout`, `run-code` and `s3-publish`; 15 minutes for `cf-invalidation`). On `run-code` at most `6h`. |
@@ -289,7 +289,10 @@ The fields of the actions for files, builds and websites. Each is allowed only o
 | `steps[].repo` | string | `git-checkout` | Required. The GitHub repository as `owner/name`, written out: no placeholders, because the owner decides which GitHub connection reads it. |
 | `steps[].ref` | string | `git-checkout` | Required. The branch or tag to check out, usually `"{version}"`. Placeholders work. Once filled in it must be a valid branch or tag name. |
 | `steps[].to` | string | `s3-action` (`get`, `put`), `s3-publish`, `git-checkout` | `get`: a workspace path. `git-checkout`: the workspace folder the repository's files land in. `put`: an S3 location (a folder needs a key ending in `/`). `s3-publish`: an S3 folder whose key ends with `/`; the whole bucket is refused. |
-| `steps[].from_account` | string | `s3-action` (`get`) | The account that reads. 12 digits in quotes, or a placeholder. Default: the environment's account. |
+| `steps[].from` | string | `ecr-promote` | Required. The source repository name, such as `apps/{service}`. Placeholders work. Once filled in it must be a valid ECR repository name. |
+| `steps[].from_region` | string | `ecr-promote` | The source repository's region. Default: the region of the service's `ecr_repository`. |
+| `steps[].tag` | string | `ecr-promote` | An extra tag to put on the copied image, such as `stable`. It may move from another image (the log says from which digest); a repository with immutable tags refuses that. The version tag is never moved. |
+| `steps[].from_account` | string | `s3-action` (`get`), `ecr-promote` | The account that reads. 12 digits in quotes, or a placeholder. Default: the environment's account. |
 | `steps[].to_account` | string | `s3-action` (`put`), `s3-publish` | The account that writes. As above. Changing another account has [a rule](#changing-another-account). |
 | `steps[].target` | string | `s3-action` (`delete`) | Required. An S3 location whose key is not empty and has a written-out part. A key ending in `/` is a folder; any other key is exactly that object. |
 | `steps[].account` | string | `s3-action` (`delete`) | The account that deletes. As above. |
@@ -331,6 +334,7 @@ What each action does:
 | `ec2-action` | `do: stop`, `start` or `reboot` on the EC2 instances that the service's `ec2` block selects by tag (all tags must match; at most 50 instances; an instance in an Auto Scaling group fails the plan; `reboot` needs running instances). Acts only on the instances the plan listed and fails with `the instances changed since planning: <n> found, <m> planned` otherwise. A reboot whose call got no answer ends unknown and is never repeated. | No |
 | `asg-action` | `do: stop` records min, max and desired in the tag `yumdrake:resume` of the group and sets min and desired to 0; `start` puts them back and removes the tag (nothing recorded: a group with instances is left alone, an empty one takes `count`, otherwise the step fails); `set` applies the given `min`, `max` and `desired`; `refresh` starts an instance refresh and waits for `Successful`. At most 20 groups; acts only on the groups the plan listed. | No |
 | `s3-action` | `get` copies S3 objects (or a folder) into the run's workspace; `put` copies a workspace file or folder to S3 and never deletes; `delete` removes the objects of `target`. `get` fails with `the object changed since planning` when an object is not the one the plan saw; `delete` fails with `the objects under <target> changed since planning: <n> found, <m> planned` and deletes nothing. | Only if a field writes `{version}` |
+| `ecr-promote` | Copies the version's image, by digest, from the source repository `from` into the service's `ecr_repository` in the run's environment, so a later `ecs-deploy` deploys exactly that image. See [ecr-promote](#ecr-promote). | Yes |
 | `git-checkout` | Puts the files of a GitHub repository, at the commit its `ref` names, in the run's workspace folder `to`. See [git-checkout](#git-checkout). | Only if a field writes `{version}` |
 | `run-code` | Runs `code` in a one-off Fargate task in Yumdrake's own account, with the workspace entries it may read, and keeps the `keep` paths in the workspace. Exit statuses 96 to 99 are Yumdrake's (see [Troubleshooting](troubleshooting.md)). | Only if a field writes `{version}` |
 | `s3-publish` | Makes the S3 folder `to` hold exactly the files of the workspace folder `from`. Saves what it will overwrite or delete first, uploads new and changed files, or every file with `replace_all: true` (those matching `last` after the others), removes the live files the folder lacks when `delete` is true. Refuses an empty folder, a folder with fewer than half the live files unless `allow_shrink` is true, more than 100000 live objects, and a whole bucket. | Only if a field writes `{version}` |
@@ -338,7 +342,7 @@ What each action does:
 
 A group needs a version when any of its steps uses `copy-config` or `ecs-deploy`, or writes `{version}` in a field that takes placeholders. A group whose steps use only the other actions takes no version: the web application shows no version picker for it, the command line needs no `--set`, and giving a version is the error `group "x" takes no version: none of its steps deploys a version`. A group with a `copy-config` step followed by `ecs-restart` needs a version, because `copy-config` reads the config branch of that version. In the API the job definition marks each group with `needs_version`.
 
-Runs of `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ec2-action`, `asg-action`, `s3-action`, `git-checkout`, `run-code` and `cf-invalidation` cannot be restored. The inverse of a shutdown is a job with `ecs-resume`. A run of `s3-publish` can be restored: Restore puts back the files a publish replaced or removed and removes the files it added, leaving alone anything changed since.
+Runs of `ecr-promote`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ec2-action`, `asg-action`, `s3-action`, `git-checkout`, `run-code` and `cf-invalidation` cannot be restored. The inverse of a shutdown is a job with `ecs-resume`. A run of `s3-publish` can be restored: Restore puts back the files a publish replaced or removed and removes the files it added, leaving alone anything changed since.
 
 ### Placeholders
 
@@ -354,6 +358,31 @@ A name in braces in a field that takes placeholders is filled in once for every 
 | any var | The var of the service in that environment. |
 
 Placeholders work in: `ref` (`git-checkout`), `from` and `from_account` (`s3-action` `get`), `to` and `to_account` (`put`), `target` and `account` (`delete`), the values of `env`, `to` and `to_account` of `s3-publish`, `distribution` and `paths` of `cf-invalidation`, and `url` of `verify`. They never work in a workspace path, in `image` or in `code`. `{{` and `}}` write a literal brace. An unknown name is an error (`unknown placeholder {x}`), found in every environment the job may run in when the file is read. Once filled in, an account must be 12 digits, an S3 location well formed, a distribution an ARN and a URL an `http` or `https` address.
+
+### ecr-promote
+
+```yaml
+- name: promote
+  use: ecr-promote
+  group: backends
+  from: "apps/{service}"
+  from_account: "{build_account}"
+  from_region: eu-central-1
+  tag: stable
+- name: deploy
+  use: ecs-deploy
+  group: backends
+  needs: [promote]
+```
+
+Runs the image that was tested, not a rebuild: the step copies the image tagged with the group's version in the source repository into the service's `ecr_repository` in the run's environment.
+
+- **Validation.** The service needs an `ecr_repository` in the environment. A source that is the destination (same account, region and repository) is refused with `nothing to promote: the source is the destination`, unless `tag` is given, which makes the step only a tag operation. `from_account` must be an account in `accounts.yaml`; a read-only one is fine, because the source is only read.
+- **Plan.** Resolves the version tag in the source to a digest and pins it, then shows the source, the destination, the digest, the size and `copy` or `already there`. The plan fails when the source tag does not exist, when the destination already has the version tag on a different image (`a version is never overwritten`), when the image is larger than `YUMDRAKE_PROMOTE_MAX_BYTES` (default 10 GiB), or when a permission is missing. A multi-architecture image is copied whole.
+- **Deploying what is promoted.** When an `ecs-deploy` of the same service needs the promote (directly or through other steps) and the promote runs in this run, the plan checks the image in the promote's source instead of the destination, and the deploy uses the pinned digest. A promote the deploy does not wait for, or one that `when` skips, leaves the deploy's check as it is. Only `ecs-deploy` deploys the version's image today.
+- **Run.** The runner copies each layer the destination lacks in parts (nothing larger than one part is held in memory, nothing is written to disk), puts the images of a list and then the list under the version tag, reads the tag back and compares it with the pinned digest. The version tag is read again right before it is put; if it names another image by then the step fails and puts nothing. Doing it again is harmless: layers already there are skipped, and an unanswered put is settled by reading the destination.
+- **Not covered.** Restore does not cover the step, nothing is removed from either repository, and signatures, attestations and other referrers are not copied. Layers that live outside the registry (foreign layers) are refused.
+- **Access.** The deployment role of the environment's account writes to the service's repository, and the deployment role of the source account reads the source repository: see [Connect an AWS account](how-to/connect-an-aws-account.md#access-for-ecr-promote).
 
 ### git-checkout
 

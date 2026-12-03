@@ -131,3 +131,31 @@ variable "enable_asg_actions" {
   type        = bool
   default     = false
 }
+
+variable "enable_ecr_promote" {
+  description = "Let the deployment role take part in ecr-promote steps in this account: write images into ecr_promote_destination_repository_arns (this account is the environment's) and read images from ecr_promote_source_repository_arns (this account is where the image is built or tested). Leave false when no job uses ecr-promote here."
+  type        = bool
+  default     = false
+}
+
+variable "ecr_promote_destination_repository_arns" {
+  description = "ARNs of the ECR repositories an ecr-promote step may put images into: the service repositories of the environments in this account. Needs enable_ecr_promote. Name only the repositories a job may write to."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for arn in var.ecr_promote_destination_repository_arns : can(regex("^arn:aws[a-z-]*:ecr:[a-z0-9-]+:[0-9]{12}:repository/[a-z0-9._/-]+$", arn))])
+    error_message = "Give full repository ARNs (arn:aws:ecr:REGION:ACCOUNT:repository/NAME), with no wildcard."
+  }
+}
+
+variable "ecr_promote_source_repository_arns" {
+  description = "ARNs of the ECR repositories an ecr-promote step may read images from (their manifests and layers), in this account. Needs enable_ecr_promote. Nothing is written to them."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for arn in var.ecr_promote_source_repository_arns : can(regex("^arn:aws[a-z-]*:ecr:[a-z0-9-]+:[0-9]{12}:repository/[a-z0-9._/-]+$", arn))])
+    error_message = "Give full repository ARNs (arn:aws:ecr:REGION:ACCOUNT:repository/NAME), with no wildcard."
+  }
+}

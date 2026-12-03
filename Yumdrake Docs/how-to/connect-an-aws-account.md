@@ -16,6 +16,15 @@ You need the `manage_connections` permission.
 
 For jobs that use `ec2-action` or `asg-action`, set `enable_ec2_actions` or `enable_asg_actions` to `true` in the target account's Terraform (both default to false). They add to the deployment role: `ec2:DescribeInstances`, `ec2:DescribeInstanceStatus`, `ec2:StartInstances`, `ec2:StopInstances` and `ec2:RebootInstances`; and `autoscaling:DescribeAutoScalingGroups`, `autoscaling:DescribeInstanceRefreshes`, `autoscaling:UpdateAutoScalingGroup`, `autoscaling:CreateOrUpdateTags`, `autoscaling:DeleteTags` and `autoscaling:StartInstanceRefresh`. `autoscaling:DescribeAutoScalingInstances` is added by either variable, because the `ec2-action` plan check uses it to refuse an instance that belongs to an Auto Scaling group. Starting an instance whose EBS volumes use a customer-managed KMS key also needs `kms:CreateGrant` on that key (the key policy or an IAM statement you add; the Terraform example does not); without it the instance returns to `stopped` and the leg times out. A missing permission fails the plan check with the action's name.
 
+### Access for ecr-promote
+
+An `ecr-promote` step uses the deployment role of two accounts: the environment's, which receives the image, and the account named in `from_account` (the environment's own when it is left out), which holds the image. Both accounts must be connected, and the source one may be a read-only account in `accounts.yaml`. In the target-account Terraform of each, set `enable_ecr_promote = true` and fill in the repositories that account plays a part in (it is off by default):
+
+- **The account that receives the image:** `ecr_promote_destination_repository_arns`, the service repositories. The deployment role may then call `ecr:BatchCheckLayerAvailability`, `InitiateLayerUpload`, `UploadLayerPart`, `CompleteLayerUpload`, `PutImage`, `BatchGetImage` and `DescribeImages` on them.
+- **The account that holds the image:** `ecr_promote_source_repository_arns`, the repositories the images are read from. The deployment role may then call `ecr:BatchGetImage`, `GetDownloadUrlForLayer`, `DescribeImages` and `BatchCheckLayerAvailability` on them, and nothing is written.
+
+Both lists name full repository ARNs, with no wildcard. No `ecr:GetAuthorizationToken` is needed: Yumdrake uses the ECR API, not a Docker client.
+
 ## Connect the account
 
 1. Open **Admin, AWS accounts**.

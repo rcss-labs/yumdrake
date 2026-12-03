@@ -35,6 +35,11 @@ account Yumdrake itself runs in).
   describes Auto Scaling groups and their refreshes, and resizes, tags and
   refreshes those of this account (`asg-action`). Both variables default to false.
   The describe calls take no resource, so they are open to `*`.
+  With `enable_ecr_promote` (default false) it takes part in `ecr-promote`: it uploads layers and puts
+  images into `ecr_promote_destination_repository_arns` (the account that receives the image), and reads
+  manifests and layers of `ecr_promote_source_repository_arns` (the account the image comes from; the
+  source account needs this same module with its own source list, and nothing is written there).
+  No authorization token is needed, because the calls go through the ECR API and not a Docker client.
   The discovery role may also list `build_bucket_names` and read the head of
   their objects, to offer the folders of a build bucket as versions.
 

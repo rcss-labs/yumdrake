@@ -179,6 +179,7 @@ What the runner's own role needs, in addition to the workspace bucket's read, wr
 
 | Action | What the operator sets up |
 | --- | --- |
+| `ecr-promote` | The deployment role of the environment's account may upload layers and put images in the service repository, and the deployment role of the source account may read the source repository: `enable_ecr_promote = true` and the two repository lists in the target-account Terraform. `YUMDRAKE_PROMOTE_MAX_BYTES` limits the size. |
 | `git-checkout` | The workspace (below), and a GitHub connection for the repository's owner (Admin, GitHub) that can read the repository. The runner reads the connection itself; it only reads from GitHub. |
 | `s3-action` `get` and `put`, `git-checkout`, `run-code`, `s3-publish` | The workspace: `YUMDRAKE_WORKSPACE_BUCKET` (and optionally `YUMDRAKE_WORKSPACE_PREFIX`) on the orchestrator and every runner, a bucket in Yumdrake's own account, and the runner's and the orchestrator's own AWS identity allowed to read, write and delete in it. A lifecycle rule for `<prefix>runs/` (and `<prefix>cache/`). |
 | `s3-action` (all three) | The deployment role of each account a step names may read (`get`), write (`put`) or delete (`delete`) in the buckets used. |
