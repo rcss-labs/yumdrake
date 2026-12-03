@@ -14,7 +14,7 @@ No. The ECS cluster, service, task roles and buckets must exist. A deployment re
 
 ## Can it deploy automatically when I push a tag?
 
-Not on its own: there are no triggers. A pipeline can start a run with `yumdrake run ... --yes --watch` and a service account token. See [Deploy from the CLI or a pipeline](how-to/deploy-from-the-cli-or-a-pipeline.md).
+Not on its own: there are no triggers. You can [schedule a run](how-to/schedule-a-run.md) for a time, once or weekly, but nothing starts a run because of a push or a tag. A pipeline can start a run with `yumdrake run ... --yes --watch` and a service account token. See [Deploy from the CLI or a pipeline](how-to/deploy-from-the-cli-or-a-pipeline.md).
 
 ## Which labels exist? Can I add `staging`?
 

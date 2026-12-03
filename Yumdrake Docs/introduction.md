@@ -46,7 +46,7 @@ See [Concepts](concepts.md) for the details.
 
 - It does **not build images**. It deploys images that already exist in ECR.
 - It does **not create infrastructure**. ECS clusters, services, task roles and buckets must exist. A deployment registers a new revision of the service's existing task definition with the new image and updates the service.
-- It does **not start by itself**. There are no triggers, schedules or webhooks. A person or a pipeline starts every run, through the web application or the API.
+- It does **not start because something happened**. There are no triggers or webhooks. A person or a pipeline starts a run, or a person [schedules](how-to/schedule-a-run.md) one for a time, once or weekly; either way it starts through the web application or the API.
 - It does **not deploy to several environments in one run**. A run targets one environment.
 - It does **not store application secrets**. Plans show the names of changed keys in env files, never their values.
 - It is **not a general workflow engine**. Jobs use a fixed set of step actions for ECS services: they write config, deploy, restart, verify, shut down and resume.
