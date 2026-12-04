@@ -232,6 +232,9 @@ func TestAnOutputIsRefusedInEveryFieldOfEveryActionNotOnTheList(t *testing.T) {
 		`  - {name: tell, use: ecs-run-task, group: site, command: [x], container: "{steps.build.bundle}", needs: [build]}`,
 		`  - {name: tell, use: ecs-restart, group: site, needs: [build], when: '{steps.build.bundle} == "a"'}`,
 		`  - {name: tell, use: ecs-restart, group: site, needs: [build], timeout: "{steps.build.bundle}"}`,
+		`  - {name: tell, use: github-workflow, group: site, repo: example-org/e2e, workflow: smoke.yaml, ref: "{steps.build.bundle}", needs: [build]}`,
+		`  - {name: tell, use: github-workflow, group: site, repo: example-org/e2e, workflow: smoke.yaml, inputs: {a: "{steps.build.bundle}"}, needs: [build]}`,
+		`  - {name: tell, use: github-workflow, group: site, repo: example-org/e2e, workflow: "{steps.build.bundle}", needs: [build]}`,
 	} {
 		_, problems := ParseJob("jobs/frontend.yaml", []byte(jobYAML(siteGroup, buildStep+step+"\n")))
 		expectProblem(t, problems, "{steps.build.bundle} cannot be used in")

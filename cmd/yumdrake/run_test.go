@@ -830,6 +830,10 @@ func TestDescribeStepSaysWhatTheLambdaStepsWillDo(t *testing.T) {
 			[]string{"Call function orders-fn:live in eu-west-1 with {\"a\":1}", `must contain "ok"`, "never repeated", "Not covered by Restore."}},
 		{"invoke without payload", stepmf.StepPlan{Name: "i", Use: "lambda-invoke", Lambda: &stepmf.PlannedLambda{Function: "orders-fn", Region: "eu-west-1"}},
 			[]string{"Call function orders-fn in eu-west-1 with {};"}},
+		{"workflow", stepmf.StepPlan{Name: "e2e", Use: "github-workflow", Repo: "example-org/e2e", Workflow: "smoke.yml", Ref: "release/1.2", Inputs: map[string]string{"version": "1.2.3", "env": "prod"}},
+			[]string{"Start workflow smoke.yml of example-org/e2e at release/1.2", "env=prod, version=1.2.3", "never started twice", "Not covered by Restore."}},
+		{"workflow without inputs", stepmf.StepPlan{Name: "e2e", Use: "github-workflow", Repo: "example-org/e2e", Workflow: "smoke.yml", Ref: "main"},
+			[]string{"at main with no inputs"}},
 		{"restore", stepmf.StepPlan{Name: "restore-lambda-d", Use: "restore-lambda", RestoreLambda: &stepmf.RestoreLambda{SourceRun: 7, Function: "orders-fn", Region: "eu-west-1", Alias: "live", BackTo: "7", SetVersion: "8"}},
 			[]string{"point alias live of function orders-fn in eu-west-1 back at version 7 (run #7 moved it to version 8)", "left as it is"}},
 	}
