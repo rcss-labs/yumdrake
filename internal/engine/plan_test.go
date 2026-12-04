@@ -633,3 +633,33 @@ func TestBuildLambdaStepsWhoseWhenIsFalseGetNoLegAndNoLock(t *testing.T) {
 		t.Errorf("skipped = %+v, want the two Lambda steps", built.Skipped)
 	}
 }
+
+// A cf-origin step locks the distribution it changes, once however many steps
+// and services name it, and a step a when skips locks nothing.
+func TestBuildACFOriginStepLocksItsDistributionOnce(t *testing.T) {
+	inv := spec.Inventory{
+		Environments: []spec.Environment{{Name: "dev", Label: "nonprod", AWSAccount: testAccount}},
+		Services: map[string]spec.Service{
+			"site": {Name: "site", Environments: map[string]spec.ServiceEnv{"dev": {Vars: map[string]string{"dist": "E1"}}}},
+			"docs": {Name: "docs", Environments: map[string]spec.ServiceEnv{"dev": {Vars: map[string]string{"dist": "E1"}}}},
+		},
+	}
+	distribution := "arn:aws:cloudfront::" + testAccount + ":distribution/{dist}"
+	job := spec.Job{
+		ID: "cut", Labels: []string{"nonprod"},
+		Groups: []spec.Group{{ID: "fe", Services: []string{"site", "docs"}}},
+		Steps: []spec.Step{
+			{Name: "app", Use: "cf-origin", Group: "fe", Distribution: distribution, Behaviour: "/app/*", Origin: "green"},
+			{Name: "default", Use: "cf-origin", Group: "fe", Distribution: distribution, Behaviour: "default", Origin: "green",
+				Needs: []spec.Need{{Step: "app", Scope: "step"}}},
+			{Name: "skipped", Use: "cf-origin", Group: "fe", Distribution: "arn:aws:cloudfront::" + testAccount + ":distribution/E9", Behaviour: "default", Origin: "x", When: `{label} == "prod"`},
+		},
+	}
+	built, problems := Build(job, inv, "dev", Selection{"fe": {Services: map[string]string{"site": "", "docs": ""}}})
+	if len(problems) != 0 {
+		t.Fatalf("problems: %v", problems)
+	}
+	if want := []string{"cloudfront:" + testAccount + ":E1"}; !slices.Equal(built.Resources, want) {
+		t.Errorf("resources = %v, want %v", built.Resources, want)
+	}
+}
