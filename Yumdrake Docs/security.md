@@ -91,9 +91,23 @@ What it does not protect against:
 - **The container environment.** Anyone who can read the task's environment on the host (the code can) sees the value; ECS API access does not show it.
 - **Fields of a JSON secret** printed on their own, and **binary output**, which the filter alters.
 
+**The orchestrator reads the secret that signs a webhook** (`notify.webhook.secret`), with its own role, only when a call is sent. The value is kept in memory for the call and never stored, logged or shown. Give the orchestrator role `secretsmanager:GetSecretValue` on the same prefix (the Terraform example does it with `enable_webhook_secrets`).
+
 The execution role and the runner's role need `secretsmanager:GetSecretValue` only on `yumdrake-jobs/*` (and `kms:Decrypt` for a customer-managed key); see [Manage secrets](how-to/manage-secrets.md#what-you-need-in-aws).
 
 With `YUMDRAKE_SECRETS_PREFIX=*` any secret name in the account is allowed, so IAM is the only limit on what a job can read, and anyone with `manage_secrets` can make any readable secret usable by every job. Limit the two roles by a tag on the secret (for example `secretsmanager:ResourceTag/yumdrake_job` equal to `yes`) and deny the deployment's own secrets explicitly; see [Allow any secret name](how-to/manage-secrets.md#allow-any-secret-name).
+
+## Webhooks of jobs
+
+`notify.webhook` makes the **orchestrator** call an address chosen by whoever writes the job, and the orchestrator sits next to the database, the cache and the internal API. What stops it:
+
+- Only `https` addresses, with no user name or password and no placeholders; at most 500 characters.
+- Loopback, link-local (including the cloud metadata service), unspecified and multicast addresses are refused, and so are **private** ranges (`10/8`, `172.16/12`, `192.168/16`, `100.64/10`, `fc00::/7`) unless the operator lists the host or network in `YUMDRAKE_WEBHOOK_ALLOW`. A private address written as an IP in the file is refused when the file is read. The name is resolved once, every resolved address is checked, the connection goes to the checked address, and the address is checked again at connect time.
+- No redirects, no proxy from the environment, a 10 second timeout, at most four calls at once, and at most 1 KiB of the answer is read and none is kept.
+- A job author sees only `HTTP <status>`, or `could not reach the address`, or `could not sign the request`. The cause (which address was refused, which name did not resolve) goes to the orchestrator's log only, so the author cannot map the network by trying addresses.
+- The body holds no secret and no log line; the signature uses a secret the job names, which an administrator must have defined (Admin, Secrets).
+
+Allow only what you mean in `YUMDRAKE_WEBHOOK_ALLOW`. Prefer a network (CIDR) that holds only the receivers: an allowed host name may resolve to any private address, including that of Yumdrake's own PostgreSQL, Valkey or API (the job author controls the name's DNS answer), and never list a range that holds them.
 
 ## The URL check of verify
 
@@ -146,6 +160,10 @@ In `kms` mode, the orchestrator's `kms:Decrypt` grant must carry a condition on 
 Env file **values** are never stored in a plan, a log or the audit log. Plans show key names only. The copy of a config file kept for restore is encrypted and deleted after 30 days.
 
 Two public encryption keys exist in the repository, for the demo and for the development stack. Both services refuse them unless `YUMDRAKE_ENV=dev`, and the orchestrator refuses `dev` unless the public URL is on `localhost` or `127.0.0.1`. Never use their values.
+
+## Webhook triggers
+
+`POST /api/v1/triggers/{id}/fire` is the only unauthenticated write. The signature is the credential: HMAC-SHA256 over `<timestamp>.<raw body>` with the key kept in AWS Secrets Manager (named by a secret entry; Yumdrake stores only the reference), compared with `hmac.Equal`. Before anything expensive the server reads at most 16 KiB, checks that the timestamp is within 5 minutes, and checks the signature; only signed requests count against the limit of 10 a minute per trigger and are remembered to refuse a replay, so unsigned traffic cannot use up a trigger's allowance. An unknown trigger, a trigger of another kind, a missing secret and a wrong signature get the same `401` and do the same work (the unknown case with a stand-in key); the AWS read of a real key may be cached for a minute, so timing is not guaranteed equal to the microsecond. The key, the signature and the body are never logged. A request can never set the environment, the services or the job; the run is requested by the trigger's owner and passes every check theirs would, so a webhook cannot do more than its owner. A trigger is switched off when its own block or its group's services change, not when the job's steps change (as with schedules): whoever holds the webhook key can start runs of whatever the job file says now, as the person who switched the trigger on, so treat the key like that person's ability to run the job in that environment. The orchestrator reads the key with its own role, the one that signs a `notify.webhook` (the secret must be in the secrets account under the secrets prefix; `enable_webhook_secrets` in the Terraform example). The two webhooks are different things: `notify.webhook` is Yumdrake calling out, a `webhook` trigger is a caller starting a run, and a request to it never reaches the address rules of the first.
 
 ## The audit log
 

@@ -270,3 +270,18 @@ func TestForLegFailsWithAMessageThatNamesTheStepAndOutput(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+// An output that was refused (a function's answer that held a secret) has no key
+// in what the leg stored, so a reader fails instead of running with "".
+func TestAReaderOfAnOutputThatWasNotStoredFailsAndNamesIt(t *testing.T) {
+	step := spec.Step{Name: "tell", Use: "slack-message", Text: "answer {steps.call.result}, status {steps.call.status}"}
+	plan := planOf(t, step, nil)
+	_, _, err := Fill(context.Background(), plan, values{"call": {"status": "200"}}.source, nil)
+	if err == nil || !strings.Contains(err.Error(), `step "call"`) || !strings.Contains(err.Error(), `"result"`) {
+		t.Fatalf("err = %v", err)
+	}
+	got, _, err := Fill(context.Background(), plan, values{"call": {"status": "200", "result": ""}}.source, nil)
+	if err != nil || got.Text != "answer , status 200" {
+		t.Errorf("an empty answer is a value: %q, %v", got.Text, err)
+	}
+}

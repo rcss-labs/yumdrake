@@ -77,8 +77,10 @@ type harnessOptions struct {
 	noInventory    bool
 	limits         Limits
 	quotas         RunQuotas
-	slackChannel   string // job.notify.slack; empty means no notifications
-	approvalSlack  string // job.approval.slack
+	slackChannel   string        // job.notify.slack; empty means no notifications
+	approvalSlack  string        // job.approval.slack
+	notifyOn       []string      // job.notify.on
+	webhook        *spec.Webhook // job.notify.webhook
 	onRunFinal     func(ctx context.Context, runID int64)
 	steps          []spec.Step // replaces the job's default steps when given
 	onFailure      *spec.OnFailure
@@ -182,6 +184,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	}
 	h.job.Inputs = opts.inputs
 	h.job.SlackChannel = opts.slackChannel
+	h.job.NotifyOn, h.job.Webhook = opts.notifyOn, opts.webhook
 	h.job.OnFailure = opts.onFailure
 	h.job.OnSuccess = opts.onSuccess
 	h.job.Always = opts.always

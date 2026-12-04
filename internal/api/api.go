@@ -182,6 +182,12 @@ type Deps struct {
 	// created yet. SecretsPrefix is where the secrets' names must start
 	// (default store.DefaultJobValuePrefix).
 	SecretsAccount, SecretsPrefix string
+	// WebhookKeys reads the value of the secret a webhook trigger names, to check
+	// the signature of its requests. When nil and WebhookSecrets is set, it reads
+	// AWS Secrets Manager with it.
+	WebhookKeys WebhookKeyReader
+	// WebhookSecrets is Yumdrake's own Secrets Manager client.
+	WebhookSecrets SecretsAPI
 }
 
 // valkeyTimeout bounds every Valkey call made for a request: against a dead
@@ -254,6 +260,9 @@ func New(deps Deps) http.Handler {
 				GitHub: deps.GitHubBranches})
 		}
 	}
+	if deps.WebhookKeys == nil && deps.WebhookSecrets != nil {
+		deps.WebhookKeys = newSecretsManagerKeys(deps.WebhookSecrets, deps.SecretsAccount, deps.SecretsPrefix, deps.Now)
+	}
 	if deps.Running == nil {
 		if provider, ok := deps.Discovery.(running.Discovery); ok {
 			deps.Running = running.New(running.Config{
@@ -302,6 +311,10 @@ func New(deps Deps) http.Handler {
 	// to sign in with. The link is the credential; the handler has its own
 	// origin check and its own per-source limit.
 	root.HandleFunc("POST /api/v1/auth/password-reset", s.redeemPasswordReset)
+	// A webhook trigger takes signed requests from a pipeline: no session, no
+	// token. The signature over the timestamp and the body is the credential;
+	// see fireTrigger for what is checked in which order.
+	root.HandleFunc("POST /api/v1/triggers/{id}/fire", s.fireTrigger)
 	// Single sign-on. These are open to everyone by nature: the identity
 	// provider's browser post carries no session of ours, so /saml/acs is exempt
 	// from the same-origin check (and only from that); it is protected by the
@@ -404,8 +417,8 @@ func (s *server) routes() []routeDef {
 		{"GET /api/v1/jobs/{id}", auth.View, s.getJob},
 		{"POST /api/v1/jobs/{id}/sync", auth.ManageJobs, s.syncJob},
 		{"GET /api/v1/jobs/{id}/versions", auth.View, s.getJobVersions},
-	}, append(s.runRoutes(), append(s.accessRoutes(), append(s.freezeRoutes(), append(s.scheduleRoutes(), append(s.slackRoutes(), append(s.overviewRoutes(), append(s.versionRoutes(),
-		append(s.queueRoutes(), append(s.serviceRoutes(), append(s.secretRoutes(), append(s.generalRoutes(), s.healthRoutes()...)...)...)...)...)...)...)...)...)...)...)...)
+	}, append(s.runRoutes(), append(s.accessRoutes(), append(s.freezeRoutes(), append(s.scheduleRoutes(), append(s.triggerRoutes(), append(s.slackRoutes(), append(s.overviewRoutes(), append(s.versionRoutes(),
+		append(s.queueRoutes(), append(s.serviceRoutes(), append(s.secretRoutes(), append(s.generalRoutes(), s.healthRoutes()...)...)...)...)...)...)...)...)...)...)...)...)...)
 }
 
 type errorBody struct {

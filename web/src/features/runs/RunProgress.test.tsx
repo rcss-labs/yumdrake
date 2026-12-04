@@ -126,6 +126,28 @@ describe('the outputs of a step', () => {
   })
 })
 
+describe('the outputs of an action that is not run-code', () => {
+  it('lists what a lambda-deploy leg gave, in the order of the leg', () => {
+    const legs = standardLegs(['billing', 'web'], { revalidate: 'succeeded' }, ['deploy-fn'])
+    const run = buildRun({
+      id: 902,
+      job: 3,
+      environment: 'hetzner-01',
+      state: 'running',
+      services: {},
+      steps: [{ name: 'deploy-fn', use: 'lambda-deploy' }],
+      legs: legs.map((leg) => (leg.service === 'billing' ? { ...leg, state: 'succeeded' as const, outputs: { version: '7', code_sha256: 'abc=' } } : leg)),
+      requestedBy: { id: 3, name: 'Omer Katz' },
+      createdAt: '2026-11-27T11:48:00Z',
+      startedAt: '2026-11-27T11:50:00Z',
+    })
+    render(<RunProgress run={run} scope={{ kind: 'step', step: 'deploy-fn' }} onSelect={() => {}} />)
+    const rows = within(screen.getByRole('table', { name: 'deploy-fn legs' }))
+    expect(rows.getByText('billing').closest('tr')).toHaveTextContent('Outputs: version=7, code_sha256=abc=')
+    expect(rows.getByText('web').closest('tr')).not.toHaveTextContent('Outputs')
+  })
+})
+
 describe('a step that is tried again', () => {
   // check may have 3 tries. billing waits for try 2, web is running its third, orders passed on its second, api on its first.
   const retried = (): RunDetail => {

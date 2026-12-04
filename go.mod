@@ -51,7 +51,7 @@ require (
 	github.com/mfridman/interpolate v0.2.0 // indirect
 	github.com/russellhaering/goxmldsig v1.6.1 // indirect
 	go.uber.org/multierr v1.11.0 // indirect
-	golang.org/x/sync v0.25.0 // indirect
+	golang.org/x/sync v0.25.0
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 )

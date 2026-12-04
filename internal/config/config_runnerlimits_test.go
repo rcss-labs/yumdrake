@@ -60,3 +60,26 @@ func TestTempDir(t *testing.T) {
 		t.Errorf("a relative path: err = %v", err)
 	}
 }
+
+// The orchestrator sends the webhooks of jobs. Private networks are refused
+// for them unless this setting lets some in; the verify lists are the runner's.
+func TestOrchestratorReadsWebhookAllow(t *testing.T) {
+	cfg, err := LoadOrchestrator(envFrom(requiredEnv()))
+	if err != nil || !cfg.WebhookAllow.Empty() {
+		t.Fatalf("unset: %v, %+v", err, cfg.WebhookAllow)
+	}
+	env := requiredEnv()
+	env["YUMDRAKE_WEBHOOK_ALLOW"] = "10.20.0.0/16, *.corp.example.com"
+	env["YUMDRAKE_VERIFY_URL_DENY"] = "10.0.0.0/8"
+	cfg, err = LoadOrchestrator(envFrom(env))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.WebhookAllow.MatchAddr(netip.MustParseAddr("10.20.1.1")) || !cfg.WebhookAllow.MatchHost("hooks.corp.example.com") {
+		t.Error("the allow list was not read")
+	}
+	env["YUMDRAKE_WEBHOOK_ALLOW"] = "http://nope"
+	if _, err := LoadOrchestrator(envFrom(env)); err == nil || !strings.Contains(err.Error(), "YUMDRAKE_WEBHOOK_ALLOW") {
+		t.Errorf("a bad entry: err = %v", err)
+	}
+}

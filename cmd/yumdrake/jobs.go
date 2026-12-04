@@ -323,6 +323,7 @@ func jobsShow(args []string, stdout, stderr io.Writer, e env) int {
 		if def.Approval != nil && len(def.Approval.Labels) > 0 {
 			s.printf("Approval needed for: %s (expires after %s)\n", strings.Join(def.Approval.Labels, ", "), def.Approval.Expires)
 		}
+		printNotify(s, def)
 		if len(def.Inputs) > 0 {
 			s.printf("\nInputs:\n")
 			for _, input := range def.Inputs {
@@ -395,6 +396,30 @@ func jobsShow(args []string, stdout, stderr io.Writer, e env) int {
 		}
 	}
 	return exitOK
+}
+
+// printNotify says which events the job sends and, for a webhook, its host:
+// the path and query can hold a token, so they are never printed.
+func printNotify(s *session, def *spec.Job) {
+	if def.SlackChannel == "" && def.Webhook == nil {
+		return
+	}
+	if len(def.NotifyOn) > 0 {
+		s.printf("Notify on: %s\n", strings.Join(def.NotifyOn, ", "))
+	} else {
+		s.printf("Notify on: every event\n")
+	}
+	if def.Webhook != nil {
+		host := "an address that cannot be read"
+		if u, err := url.Parse(def.Webhook.URL); err == nil && u.Host != "" {
+			host = u.Host
+		}
+		if def.Webhook.Secret != "" {
+			s.printf("Webhook: %s, signed with %s\n", host, def.Webhook.Secret)
+		} else {
+			s.printf("Webhook: %s\n", host)
+		}
+	}
 }
 
 func versionsCmd(args []string, stdout, stderr io.Writer, e env) int {

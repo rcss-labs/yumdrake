@@ -227,6 +227,9 @@ func (e *Engine) syncJob(ctx context.Context, jobSourceID int64, accept *MoveAcc
 		err = e.recordIDChange(ctx, tx, job, parsed.ID, at)
 	}
 	if err == nil {
+		err = reconcileTriggers(ctx, tx, job.ID, parsed, at)
+	}
+	if err == nil {
 		err = store.SaveJobProblems(ctx, tx, job.ID, nil, head, true, at)
 	}
 	if err == nil {
@@ -576,4 +579,30 @@ func (f *sourceFailure) Is(target error) bool { return target == ErrSource }
 func (e *Engine) sourceError(what string, err error, attrs ...any) error {
 	e.log.Warn("sync source error", append(attrs, "step", what, "error", err.Error())...)
 	return &sourceFailure{what: what, err: err}
+}
+
+// reconcileTriggers keeps the switched-on triggers of a job in step with the
+// definition just saved: a trigger whose definition changed is switched off
+// (a person must read the change and switch it on again) and one that is gone
+// is removed. Each is audited as the system's doing.
+func reconcileTriggers(ctx context.Context, tx store.DBTX, jobSourceID int64, job spec.Job, at time.Time) error {
+	declared := make([]store.TriggerDefinition, 0, len(job.Triggers))
+	for _, trigger := range job.Triggers {
+		declared = append(declared, store.TriggerDefinition{Name: trigger.Name, Kind: trigger.On, Environment: trigger.Environment, Fingerprint: trigger.Definition(job)})
+	}
+	changed, err := store.ReconcileTriggers(ctx, tx, jobSourceID, declared)
+	if err != nil {
+		return err
+	}
+	for _, c := range changed {
+		action := "trigger.switch_off"
+		if c.Removed {
+			action = "trigger.remove"
+		}
+		if err := audit.Record(ctx, tx, nil, at, audit.Event{Action: action, TargetType: "trigger", TargetID: strconv.FormatInt(c.ID, 10),
+			Detail: map[string]any{"job": job.ID, "trigger": c.Name, "reason": c.Reason}}); err != nil {
+			return err
+		}
+	}
+	return nil
 }

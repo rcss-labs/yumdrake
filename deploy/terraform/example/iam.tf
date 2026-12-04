@@ -80,6 +80,28 @@ data "aws_iam_policy_document" "orchestrator_task" {
     resources = [aws_s3_bucket.log_archive.arn]
   }
 
+  # The orchestrator signs the webhooks of jobs with a secret a job names, and
+  # checks the signature of a webhook trigger with the secret that trigger
+  # names: the same secrets, in this account and region, as the runner's grant
+  # above.
+  dynamic "statement" {
+    for_each = var.enable_webhook_secrets ? [1] : []
+    content {
+      sid       = "ReadJobSecretsToSignWebhooks"
+      actions   = ["secretsmanager:GetSecretValue"]
+      resources = [local.job_secrets_arn_pattern] # *: the random suffix Secrets Manager adds to a secret's ARN
+
+      dynamic "condition" {
+        for_each = var.job_secrets_tag
+        content {
+          test     = "StringEquals"
+          variable = "secretsmanager:ResourceTag/${condition.key}"
+          values   = [condition.value]
+        }
+      }
+    }
+  }
+
   # The orchestrator deletes a run's files from the workspace when the run ends.
   dynamic "statement" {
     for_each = var.workspace_enabled ? [1] : []

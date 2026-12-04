@@ -7,6 +7,7 @@ import { DefinitionTab } from './DefinitionTab'
 import { HistoryTab } from './HistoryTab'
 import { JobFacts } from './JobFacts'
 import { RunTab } from './RunTab'
+import { TriggersTab } from './TriggersTab'
 import { jobFolderText } from './folderPaths'
 import { useJob } from './jobQueries'
 import './job-page.css'
@@ -16,6 +17,7 @@ const tabs: TabItem[] = [
   { id: 'run', label: 'Run' },
   { id: 'definition', label: 'Definition' },
 ]
+const triggersTab: TabItem = { id: 'triggers', label: 'Triggers' }
 const defaultTab = 'history'
 const panelId = (tabId: string) => `job-panel-${tabId}`
 
@@ -59,10 +61,11 @@ export function JobPage() {
   }
 
   const job = query.data
-  const requested = searchParams.get('tab')
-  const active = tabs.some((tab) => tab.id === requested) ? (requested as string) : defaultTab
-  const activeLabel = tabs.find((tab) => tab.id === active)?.label ?? ''
   const definition = job.definition
+  const jobTabs = (definition?.triggers?.length ?? 0) > 0 ? [...tabs, triggersTab] : tabs
+  const requested = searchParams.get('tab')
+  const active = jobTabs.some((tab) => tab.id === requested) ? (requested as string) : defaultTab
+  const activeLabel = jobTabs.find((tab) => tab.id === active)?.label ?? ''
   const count = serviceCount(job)
   const jobId = job.job_id || definition?.id || ''
 
@@ -99,7 +102,7 @@ export function JobPage() {
       <JobFacts job={job} />
       <Tabs
         label="Job sections"
-        tabs={tabs}
+        tabs={jobTabs}
         active={active}
         panelId={panelId}
         onChange={(tab) => setSearchParams({ tab }, { replace: true })}
@@ -107,6 +110,7 @@ export function JobPage() {
       <div role="tabpanel" id={panelId(active)} aria-label={activeLabel} className="job-panel">
         {active === 'history' && <HistoryTab job={job} />}
         {active === 'run' && <RunTab job={job} />}
+        {active === 'triggers' && <TriggersTab job={job} />}
         {active === 'definition' && (
           <DefinitionTab job={job} routeId={id} canSync={canDo('manage_jobs', { folderId: job.folder_id })} />
         )}

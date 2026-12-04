@@ -970,5 +970,20 @@ func (r *leg) end(state, short, detail string) queue.Outcome {
 	if r.res.TaskDefinition != "" {
 		out.Result, _ = json.Marshal(r.res)
 	}
+	if state == "succeeded" {
+		// The revision this leg registered or adopted is the one on the service.
+		// A revision is tagged with this run and leg and is built from the digest
+		// the plan pinned, so that digest is what it holds.
+		out.Outputs = map[string]string{"task_definition": familyAndRevision(r.res.TaskDefinition), "image_digest": r.service.ImageDigest}
+	}
 	return out
+}
+
+// familyAndRevision is "family:revision" of a task definition ARN
+// (...:task-definition/<family>:<revision>).
+func familyAndRevision(arn string) string {
+	if _, name, found := strings.Cut(arn, "task-definition/"); found {
+		return name
+	}
+	return arn
 }

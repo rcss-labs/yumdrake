@@ -702,8 +702,8 @@ func endAfterSteps(v View, after map[int64]string, end string, cancelRequested b
 	if end == "succeeded" && phaseReleased(v, store.PhaseOnFailure) {
 		end, d.NewState = "failed", "failed" // cannot happen: failure steps are released only for a run with a leg that did not succeed
 	}
-	switch {
-	case end == "succeeded":
+	switch end {
+	case "succeeded":
 		if len(names) > 0 {
 			d.NewState = "failed"
 			d.Reason = FailedAfterwardsPrefix + strings.Join(names, ", ")

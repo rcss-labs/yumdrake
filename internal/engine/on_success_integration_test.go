@@ -5,6 +5,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -467,6 +468,41 @@ func TestAnUnknownOnSuccessLegHoldsTheRunAndTheFinalOutcomeIsAnnouncedOnce(t *te
 	h.expectKinds(run.ID, "started", "finished", notify.KindFinishedFinal)
 	if n := len(h.restoresOf(run.ID)); n != 0 {
 		t.Errorf("%d restore runs", n)
+	}
+}
+
+// notify.on maps the final message of a failed-afterwards run to its outcome: with
+// on: [failed] the first word (needs_reconciliation) is filtered out and the
+// outcome goes out once, as a failed event whose reason names the step; with the
+// webhook's final and restore_run left to the same code as the on_failure ones.
+func TestNotifyOnMapsAFailedAfterwardsRunToTheFailedEvent(t *testing.T) {
+	hook := &spec.Webhook{URL: "https://hooks.example.com/y"}
+	h := phasedHarness(t, true, harnessOptions{slackChannel: testSlackChannel, notifyOn: []string{"failed"}, webhook: hook})
+	run := h.runningWithPlan("s1")
+	h.succeedDeploy(run.ID, "s1")
+	tell := h.stepLeg(run.ID, "tell-team", "s1")
+	h.setLeg(tell.ID, "unknown")
+	h.advance(run.ID)
+	h.advance(run.ID)
+	h.expectState(run.ID, "needs_reconciliation")
+	if err := h.eng.Reconcile(context.Background(), h.starter, run.ID, tell.ID, "failed"); err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+	h.finishSteps(run.ID, "succeeded", []string{"s1"}, "cron-on", "cron-check")
+	h.expectState(run.ID, "failed")
+	for range 3 {
+		h.advance(run.ID)
+	}
+	h.expectKinds(run.ID, "finished")
+	kinds, bodies := h.webhookBodies(run.ID)
+	if !reflect.DeepEqual(kinds, []string{"webhook:finished"}) {
+		t.Fatalf("webhook kinds = %v", kinds)
+	}
+	if bodies[0]["event"] != "failed" || bodies[0]["reason"] != "Failed afterwards: tell-team" {
+		t.Errorf("webhook body = %v, want event failed with the reason", bodies[0])
+	}
+	if _, final := bodies[0]["final"]; final {
+		t.Errorf("body has final: %v", bodies[0])
 	}
 }
 

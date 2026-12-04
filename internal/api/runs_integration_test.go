@@ -870,6 +870,19 @@ func TestRunDetailListsTheStepsTheRunSkipped(t *testing.T) {
 	}
 }
 
+func TestRunDetailSaysWhenAWebhookWasGivenUp(t *testing.T) {
+	f := newRunFixture(t)
+	id := f.newRun(f.jobID, devEnvironment, "s1")
+	if got := f.mustDo("GET", runPath(id, ""), nil, http.StatusOK); got["webhook_failure"] != "" {
+		t.Fatalf("webhook_failure = %v, want empty before any webhook call", got["webhook_failure"])
+	}
+	f.exec(`INSERT INTO notifications (run_id, kind, channel, payload, state, last_error, failed_at, next_attempt_at)
+	        VALUES ($1, 'webhook:finished', 'https://hooks.example.com/y', '{}', 'failed', 'HTTP 502', now(), now())`, id)
+	if got := f.mustDo("GET", runPath(id, ""), nil, http.StatusOK); got["webhook_failure"] != "HTTP 502" {
+		t.Errorf("webhook_failure = %v, want HTTP 502", got["webhook_failure"])
+	}
+}
+
 func TestRunDetailShowsTheOutputsALegWrote(t *testing.T) {
 	f := newRunFixture(t)
 	id := f.newRun(f.jobID, devEnvironment, "s1")

@@ -166,6 +166,10 @@ type runSummaryView struct {
 	// deleted. The person it ran as is RequestedByName.
 	ScheduleID   *int64 `json:"schedule_id"`
 	ScheduleName string `json:"schedule_name"`
+	// TriggerID and TriggerName say which trigger started the run (via
+	// "trigger"); null and "" for any other run, or when the trigger is gone.
+	TriggerID   *int64 `json:"trigger_id"`
+	TriggerName string `json:"trigger_name"`
 	// RestoreOf is the run a restore restores; null for any other run.
 	RestoreOf      *int64     `json:"restore_of"`
 	CreatedAt      time.Time  `json:"created_at"`
@@ -182,6 +186,9 @@ type runDetailView struct {
 	JobCommit        string `json:"job_commit"`
 	ApprovalRequired bool   `json:"approval_required"`
 	AutoStart        bool   `json:"auto_start"`
+	// WebhookFailure is why the job's webhook call was given up on (a short
+	// code such as "HTTP 502"); "" when none was.
+	WebhookFailure string `json:"webhook_failure"`
 	// Approval is the run's open approval, else the latest one; null when it never asked.
 	Approval *approvalView `json:"approval"`
 	Steps    []stepView    `json:"steps"`
@@ -270,7 +277,7 @@ func summarizeRun(r store.Run, names store.RunNames) runSummaryView {
 	return runSummaryView{
 		ID: r.ID, Kind: r.Kind, JobSourceID: r.JobSourceID, JobID: r.JobID, JobName: names.JobName, Environment: r.Environment, Label: r.Label,
 		State: r.State, WaitReason: r.WaitReason, EndReason: r.EndReason, ManifestID: r.ManifestID,
-		RequestedBy: r.RequestedBy, RequestedByName: names.RequestedByName, Via: r.Via, ScheduleID: r.ScheduleID, ScheduleName: names.ScheduleName, RestoreOf: restoreOf, CreatedAt: r.CreatedAt, StateChangedAt: r.StateChangedAt,
+		RequestedBy: r.RequestedBy, RequestedByName: names.RequestedByName, Via: r.Via, ScheduleID: r.ScheduleID, ScheduleName: names.ScheduleName, TriggerID: r.TriggerID, TriggerName: names.TriggerName, RestoreOf: restoreOf, CreatedAt: r.CreatedAt, StateChangedAt: r.StateChangedAt,
 		StartedAt: r.StartedAt, FinishedAt: r.FinishedAt,
 	}
 }
@@ -493,6 +500,11 @@ func (s *server) buildDetail(ctx context.Context, run store.Run) (runDetailView,
 	}
 	for _, st := range steps {
 		out.Steps = append(out.Steps, stepView{ID: st.ID, Name: st.Name, Use: st.Use, Group: st.GroupID, Position: st.Position, MaxParallel: st.MaxParallel, RetryAttempts: st.RetryAttempts, OnFailure: st.Phase == store.PhaseOnFailure, Phase: phaseOrRun(st.Phase)})
+	}
+	if reason, found, err := store.WebhookFailure(ctx, s.Pool, run.ID); err != nil {
+		return runDetailView{}, err
+	} else if found {
+		out.WebhookFailure = reason
 	}
 	approval, asked, err := store.LatestApproval(ctx, s.Pool, run.ID)
 	if err != nil {

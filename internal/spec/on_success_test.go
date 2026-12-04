@@ -253,7 +253,79 @@ func TestOutputsAreReadOnlyWithinOnePhase(t *testing.T) {
 		})
 		t.Run(block+"/an ordinary step's output without a need", func(t *testing.T) {
 			text := jobYAML(siteGroup, run) + block + ":\n  steps:\n" + strings.Replace(read, ", needs: [build]", "", 1)
-			expectProblem(t, validate(t, text), `step "tell" uses {steps.build.bundle}, but step "build" is in steps and step "tell" in `+block+`.steps`)
+			expectProblem(t, validate(t, text), `step "tell" uses {steps.build.bundle}, but step "build" is not a step of `+block+`.steps and may not have run when the run `+map[string]string{"on_failure": "fails", "on_success": "reaches it", "always": "reaches it"}[block])
 		})
+	}
+}
+
+// Every pair of blocks: a step reads only outputs of its own block, with a
+// wording that names the blocks, and the block is checked before the outputs the
+// producer declares (so a producer without the output gets the block message).
+func TestOutputReadsAcrossEveryPairOfBlocksAreRefused(t *testing.T) {
+	blocks := []string{"steps", "on_failure", "on_success", "always"}
+	step := func(name, code string, needs bool) string {
+		line := `{name: ` + name + `, use: run-code, group: site, image: "node:22.11-slim", code: "` + code + `", outputs: [bundle]`
+		if needs {
+			line += `, needs: [build]`
+		}
+		return "    - " + line + "}\n"
+	}
+	producer := step("build", "echo bundle=1 >> $YUMDRAKE_OUTPUTS", false)
+	for _, from := range blocks {
+		for _, to := range blocks {
+			if from == to {
+				continue
+			}
+			t.Run(from+" to "+to, func(t *testing.T) {
+				reader := `    - {name: tell, use: slack-message, group: site, channel: "#x", text: "built {steps.build.bundle}"}` + "\n"
+				ordinary := func(block, body string) string {
+					if block == "steps" {
+						return strings.ReplaceAll(body, "    - {", "  - {")
+					}
+					return ""
+				}
+				blockText := func(block, body string) string {
+					if block == "steps" {
+						return ""
+					}
+					return block + ":\n  steps:\n" + body
+				}
+				ordinaryBody := "  - {name: a, use: verify, group: site, url: \"https://x\"}\n" + ordinary(from, producer) + ordinary(to, reader)
+				text := jobYAML(siteGroup, ordinaryBody) + blockText(from, producer) + blockText(to, reader)
+				job, problems := ParseJob("jobs/frontend.yaml", []byte(text))
+				if len(problems) > 0 {
+					t.Fatalf("parse: %v", problems)
+				}
+				var want string
+				switch {
+				case to == "on_failure":
+					want = `but step "build" is not a step of on_failure.steps and may not have run when the run fails`
+				case from == "on_failure":
+					want = `but step "build" is a step of on_failure.steps, which runs only after the run failed`
+				case to != "steps":
+					want = `but step "build" is not a step of ` + to + `.steps and may not have run when the run reaches it`
+				default:
+					want = `but step "build" is a step of ` + from + `.steps, which runs only after the ordinary steps`
+				}
+				expectProblem(t, ValidateJob(job, genericInventory(t, apiService, siteService)), want)
+			})
+		}
+	}
+}
+
+// The block of the producer is reported before whether it declares the output.
+func TestTheBlockIsCheckedBeforeTheOutputTheProducerDeclares(t *testing.T) {
+	text := jobYAML(siteGroup, `  - {name: build, use: run-code, group: site, image: "node:22.11-slim", code: "true"}`+"\n") +
+		"on_success:\n  steps:\n" + `    - {name: tell, use: slack-message, group: site, channel: "#x", text: "built {steps.build.bundle}"}` + "\n"
+	job, problems := ParseJob("jobs/frontend.yaml", []byte(text))
+	if len(problems) > 0 {
+		t.Fatalf("parse: %v", problems)
+	}
+	got := ValidateJob(job, genericInventory(t, apiService, siteService))
+	expectProblem(t, got, `but step "build" is not a step of on_success.steps and may not have run when the run reaches it`)
+	for _, p := range got {
+		if strings.Contains(p.Message, "declares no output") {
+			t.Errorf("unexpected: %v", p)
+		}
 	}
 }
