@@ -415,6 +415,15 @@ func describeAction(step stepmf.StepPlan) string {
 		return text + fmt.Sprintf(": %d files put back, %d removed, %d left alone because they changed since; the files it replaces or removes are saved first", step.Restore.PutBack, step.Restore.Remove, step.Restore.LeftAlone)
 	case "cf-invalidation":
 		return fmt.Sprintf("invalidate %s on %s", strings.Join(step.Paths, ", "), step.Distribution)
+	case "cf-origin":
+		return describeOrigin(step)
+	case "restore-cf-origin":
+		if step.RestoreCFOrigin == nil {
+			return "point the behaviour of the distribution back at its previous origin"
+		}
+		pin := step.RestoreCFOrigin
+		return fmt.Sprintf("point behaviour %s of %s back at origin %s (run #%d switched it to origin %s); if somebody switched it since, it is left as it is",
+			pin.Behaviour, step.Distribution, pin.BackTo, pin.SourceRun, pin.SetOrigin)
 	case "ec2-action":
 		return describeInstances(step)
 	case "asg-action":
@@ -1000,4 +1009,18 @@ func runsCancel(args []string, stdout, stderr io.Writer, e env) int {
 	}
 	s.printf("Run %d: cancel requested (%s). Follow it: yumdrake runs watch %d\n", id, run.State, id)
 	return exitOK
+}
+
+// describeOrigin is the plan line of a cf-origin step: the behaviour, the
+// origin it uses now and the one it is switched to.
+func describeOrigin(step stepmf.StepPlan) string {
+	pin := step.CFOrigin
+	if pin == nil {
+		return fmt.Sprintf("switch a behaviour of %s to another origin", step.Distribution)
+	}
+	if pin.Unchanged {
+		return fmt.Sprintf("the behaviour already uses origin %q (behaviour %s of %s); the step changes nothing\n      %s", pin.Target, pin.Behaviour, step.Distribution, notRestored)
+	}
+	return fmt.Sprintf("switch behaviour %s of %s from origin %s to origin %s, then wait until the distribution is deployed; the rest of the configuration is sent back as it is\n      Restore points it back, unless somebody switched it since.",
+		pin.Behaviour, step.Distribution, pin.Now, pin.Target)
 }

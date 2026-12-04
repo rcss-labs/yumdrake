@@ -828,6 +828,12 @@ func TestDescribeStepSaysWhatTheLambdaStepsWillDo(t *testing.T) {
 			[]string{"Call function orders-fn:live in eu-west-1 with {\"a\":1}", `must contain "ok"`, "never repeated", "Not covered by Restore."}},
 		{"invoke without payload", stepmf.StepPlan{Name: "i", Use: "lambda-invoke", Lambda: &stepmf.PlannedLambda{Function: "orders-fn", Region: "eu-west-1"}},
 			[]string{"Call function orders-fn in eu-west-1 with {};"}},
+		{"origin switch", stepmf.StepPlan{Name: "switch", Use: "cf-origin", Distribution: "arn:aws:cloudfront::666677778888:distribution/E1", CFOrigin: &stepmf.PlannedOrigin{Behaviour: "/app/*", Now: "blue", Target: "green", ETag: "E2"}},
+			[]string{"switch behaviour /app/* of arn:aws:cloudfront::666677778888:distribution/E1 from origin blue to origin green", "wait until the distribution is deployed", "Restore points it back"}},
+		{"origin already used", stepmf.StepPlan{Name: "switch", Use: "cf-origin", Distribution: "arn:aws:cloudfront::666677778888:distribution/E1", CFOrigin: &stepmf.PlannedOrigin{Behaviour: "default", Now: "green", Target: "green", Unchanged: true}},
+			[]string{`the behaviour already uses origin "green"`, "the step changes nothing", "Not covered by Restore."}},
+		{"origin restore", stepmf.StepPlan{Name: "restore-cf-origin-switch", Use: "restore-cf-origin", Distribution: "arn:aws:cloudfront::666677778888:distribution/E1", RestoreCFOrigin: &stepmf.RestoreCFOrigin{SourceRun: 7, SourceStep: "switch", Behaviour: "/app/*", BackTo: "blue", SetOrigin: "green"}},
+			[]string{"point behaviour /app/* of arn:aws:cloudfront::666677778888:distribution/E1 back at origin blue (run #7 switched it to origin green)", "left as it is"}},
 		{"restore", stepmf.StepPlan{Name: "restore-lambda-d", Use: "restore-lambda", RestoreLambda: &stepmf.RestoreLambda{SourceRun: 7, Function: "orders-fn", Region: "eu-west-1", Alias: "live", BackTo: "7", SetVersion: "8"}},
 			[]string{"point alias live of function orders-fn in eu-west-1 back at version 7 (run #7 moved it to version 8)", "left as it is"}},
 	}

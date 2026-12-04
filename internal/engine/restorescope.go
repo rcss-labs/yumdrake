@@ -218,12 +218,47 @@ func LoadRestoreScopes(ctx context.Context, db store.DBTX, runID int64) (Restore
 			Step: op.Step, Use: op.Use, Function: moved.Function, Region: moved.Region, Alias: moved.Alias, From: moved.From, To: moved.To,
 		})
 	}
+	origins, err := store.AppliedStepIntents(ctx, db, runID, OriginOperations...)
+	if err != nil {
+		return nil, err
+	}
+	seen = map[string]bool{}
+	for _, op := range origins { // one source per service and step
+		if op.Use != "cf-origin" && op.Use != RestoreCFOriginUse {
+			continue
+		}
+		if key := op.Service + "\x00" + op.Step; seen[key] {
+			continue
+		} else {
+			seen[key] = true
+		}
+		var switched struct {
+			Distribution, Behaviour, From, To string
+		}
+		if json.Unmarshal(op.Intent, &switched) != nil || switched.Distribution == "" || switched.Behaviour == "" || switched.From == "" || switched.To == "" {
+			continue // an operation that does not say what it switched cannot be undone
+		}
+		if scopes[op.Service] == nil {
+			scopes[op.Service] = &RestoreScope{}
+		}
+		scopes[op.Service].Origins = append(scopes[op.Service].Origins, OriginSource{
+			Step: op.Step, Use: op.Use, Distribution: switched.Distribution, Behaviour: switched.Behaviour, From: switched.From, To: switched.To,
+		})
+	}
 	return scopes, nil
 }
 
-// RestorePublishRef is one site a restore puts back: the service, the step of
-// the run being restored and the AWS account it lives in.
-type RestorePublishRef struct{ Service, SourceStep, Account string }
+// RestorePublishRef is one step a restore changes an account for: the service,
+// the step of the run being restored and the AWS account it lives in. Name is
+// the name of the generated restore step; empty means the restore-publish one.
+type RestorePublishRef struct{ Service, SourceStep, Account, Name string }
+
+func (r RestorePublishRef) stepName() string {
+	if r.Name != "" {
+		return r.Name
+	}
+	return RestorePublishStepName(r.SourceStep)
+}
 
 // RestoreForeignChanges works out the foreign change accounts of a restore:
 // the accounts other than the environment's own that its publish restores
@@ -237,7 +272,7 @@ func RestoreForeignChanges(job spec.Job, inv spec.Inventory, environment spec.En
 		if found[ref.Account] == nil {
 			found[ref.Account] = map[string]bool{}
 		}
-		found[ref.Account][RestorePublishStepName(ref.SourceStep)] = true
+		found[ref.Account][ref.stepName()] = true
 	}
 	accounts := make([]string, 0, len(found))
 	for account := range found {
@@ -313,6 +348,15 @@ func restoreForeignOf(ctx context.Context, db store.DBTX, run store.Run, job spe
 			continue
 		}
 		step := stepByID[*leg.StepID]
+		if sourceStep, isRestore := strings.CutPrefix(step.Name, RestoreCFOriginPrefix); isRestore && step.Use == RestoreCFOriginUse {
+			plan, found := sourcePlanOf(sourcePlan, leg.Service, sourceStep)
+			if !found {
+				return nil, &pinnedDataError{fmt.Errorf("run #%d has no plan for step %q of service %q", source.ID, sourceStep, leg.Service)}
+			}
+			account, _ := spec.DistributionAccount(plan.Distribution)
+			refs = append(refs, RestorePublishRef{Service: leg.Service, SourceStep: sourceStep, Account: account, Name: step.Name})
+			continue
+		}
 		sourceStep, isRestore := SourceStepName(step.Name)
 		if step.Use != RestorePublishUse || !isRestore {
 			continue
