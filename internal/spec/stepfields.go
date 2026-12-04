@@ -70,6 +70,7 @@ var stepFieldUses = map[string][]string{
 	"behaviour":               {"cf-origin"},
 	"origin":                  {"cf-origin"},
 	"paths":                   {"cf-invalidation"},
+	"health":                  {"verify"},
 	"url":                     {"verify"},
 	"expect_status":           {"verify"},
 	"expect_text":             {"verify", "lambda-invoke"},
@@ -132,8 +133,8 @@ const (
 )
 
 // SelectorKind says which service block the step's action looks resources up
-// in: "ec2", "asg", "lambda", "events", "logs" (a logs block or an ECS
-// service), or "" for an action that uses none.
+// in: "ec2", "asg", "lambda", "events", "health" (a verify step with health),
+// "logs" (a logs block or an ECS service), or "" for an action that uses none.
 func (s Step) SelectorKind() string {
 	switch s.Use {
 	case "ec2-action":
@@ -144,6 +145,10 @@ func (s Step) SelectorKind() string {
 		return "lambda"
 	case "events-rule":
 		return "events"
+	case "verify":
+		if s.Health {
+			return "health"
+		}
 	case "log-check":
 		return "logs"
 	}
@@ -163,10 +168,30 @@ func (s Step) AppliesTo(env ServiceEnv) bool {
 		return env.HasLambda()
 	case "events":
 		return env.HasEvents()
+	case "health":
+		return env.HasHealth()
 	case "logs":
 		return env.HasLogs() || env.HasECS()
 	}
 	return true
+}
+
+// WithHealth returns the step with the address and answer of the health block
+// where a verify step with health: true names none of its own: the step's
+// expect_status and expect_text win over the block's. Any other step comes back
+// as it is. The result still has its placeholders; Expand fills them in.
+func (s Step) WithHealth(block *HealthBlock) Step {
+	if s.Use != "verify" || !s.Health || block == nil {
+		return s
+	}
+	s.URL = block.URL
+	if s.ExpectStatus == 0 {
+		s.ExpectStatus = block.ExpectStatus
+	}
+	if s.ExpectText == "" {
+		s.ExpectText = block.ExpectText
+	}
+	return s
 }
 
 // RunsFor says whether the step runs for a service with the environment block

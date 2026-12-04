@@ -249,6 +249,21 @@ describe("PlanPanel", () => {
     );
   });
 
+  it("lists the steps that run only after a failure in their own section, \"If the run fails\"", async () => {
+    const plan = mockState().plans[runIds.planned]!;
+    plan.services[0]!.steps = [
+      { name: "restart", use: "ecs-restart" },
+      { name: "tell-oncall", use: "slack-message", on_failure: true },
+    ];
+    await renderPlan(runIds.planned);
+    const row = rowOf(plan.services[0]!.name);
+    const ordinary = within(row).getByRole("region", { name: "Steps" });
+    expect(within(ordinary).getByText("restart")).toBeInTheDocument();
+    expect(within(ordinary).queryByText("tell-oncall")).not.toBeInTheDocument();
+    const afterwards = within(row).getByRole("region", { name: "If the run fails" });
+    expect(within(afterwards).getByText("tell-oncall")).toBeInTheDocument();
+  });
+
   it("shows a restored site in plain words: what goes back, what is removed, what is left alone and why", async () => {
     const plan = mockState().plans[runIds.restoreSucceeded]!;
     plan.services = [

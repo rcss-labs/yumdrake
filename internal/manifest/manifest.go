@@ -78,6 +78,9 @@ type StepPlan struct {
 	Name string `json:"name"`
 	Use  string `json:"use"`
 	Do   string `json:"do,omitempty"`
+	// OnFailure marks a step of the job's on_failure block: it runs only after
+	// the run has failed. It is part of the plan an approver reads.
+	OnFailure bool `json:"on_failure,omitempty"`
 
 	From        string `json:"from,omitempty"`
 	FromAccount string `json:"from_account,omitempty"`
@@ -108,7 +111,11 @@ type StepPlan struct {
 	Distribution string   `json:"distribution,omitempty"`
 	Paths        []string `json:"paths,omitempty"`
 
+	// URL, ExpectStatus and ExpectText of a verify step. Health says the URL
+	// came from the service's health block: the step then checks only that
+	// address and reads nothing of the ECS service.
 	URL          string `json:"url,omitempty"`
+	Health       bool   `json:"health,omitempty"`
 	ExpectStatus int    `json:"expect_status,omitempty"`
 	ExpectText   string `json:"expect_text,omitempty"`
 

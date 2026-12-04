@@ -256,6 +256,23 @@ describe('a service without an ECS service', () => {
   })
 })
 
+describe('a service with a health block', () => {
+  it('shows the address and what its answer must be', async () => {
+    answer((page) => {
+      page.service.environments['hetzner-01'] = {
+        ecs_service: '',
+        ecr_repository: '',
+        health: { url: 'https://api.dev-01.example.com/health', expect_status: 204, expect_text: 'ok', line: 8 },
+        env_files: [],
+        tomls: [],
+        line: 5,
+      }
+    })
+    show()
+    expect(await screen.findByText('Health address https://api.dev-01.example.com/health must answer 204 and contain "ok"')).toBeInTheDocument()
+  })
+})
+
 describe('a service with only Auto Scaling groups', () => {
   it('names the groups the environment selects instead of saying it is not deployed to ECS', async () => {
     answer((page) => {

@@ -196,6 +196,25 @@
           { "$ref": "#/$defs/include" }
         ]
       }
+    },
+    "on_failure": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "description": "What happens after a run of this job fails: steps to run (planned and approved with the run, held back until it has failed) and whether Yumdrake then restores what the run changed. A run that succeeded, was cancelled or still has an unknown outcome runs none of it.",
+      "properties": {
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "description": "Ordinary steps, with names unique across the job and needs only among themselves. copy-config, ecs-deploy, lambda-deploy, s3-publish and ecr-promote are not allowed here, and neither is include.",
+          "items": { "$ref": "#/$defs/step" }
+        },
+        "restore": {
+          "type": "boolean",
+          "description": "After the steps (or at once when there are none), create the restore run the Restore button would, as the person who asked for the run. Every rule of a manual restore applies."
+        }
+      }
     }
   },
   "$defs": {
@@ -497,6 +516,10 @@
           "type": "string",
           "description": "ecs-run-task only: the container to run the command in. Default: the task definition's only essential container."
         },
+        "health": {
+          "type": "boolean",
+          "description": "verify only: true checks the health address of the service's environment block (its health block) instead of the ECS service. Not together with url. The step runs only for services that have the block. false is the same as leaving it out."
+        },
         "pattern": {
           "type": "string",
           "minLength": 1,
@@ -513,7 +536,7 @@
         },
         "expect_status": {
           "type": "integer",
-          "description": "verify only, with url: the expected HTTP status. Default 200.",
+          "description": "verify only, with url or health: the expected HTTP status. Default 200; with health, the health block's.",
           "minimum": 100,
           "maximum": 599
         },
@@ -521,7 +544,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 1024,
-          "description": "verify with url, and lambda-invoke: text the first 1 MiB of the answer must contain."
+          "description": "verify with url or health, and lambda-invoke: text the first 1 MiB of the answer must contain."
         },
         "alias": {
           "type": "string",

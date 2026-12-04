@@ -295,7 +295,7 @@ func sortedStringKeys(m map[string]string) []string {
 // validateInputUses reports every {input.x} a step uses (in a field or in when)
 // that the job does not declare.
 func validateInputUses(job Job, add addProblem) {
-	for _, step := range job.Steps {
+	for _, step := range job.AllSteps() {
 		var names []string
 		for _, field := range step.templateFields() {
 			found, err := field.names()

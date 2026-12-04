@@ -61,7 +61,7 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 		runs, err := step.RunsFor(s.t.env, values)
 		if err != nil {
 			s.add(&s.core, checkPlaceholders+" "+step.Name, "failed", err.Error())
-			s.svc.Steps = append(s.svc.Steps, manifest.StepPlan{Name: step.Name, Use: step.Use, Do: step.Do, Unreadable: true})
+			s.svc.Steps = append(s.svc.Steps, manifest.StepPlan{Name: step.Name, Use: step.Use, Do: step.Do, OnFailure: step.OnFailure, Unreadable: true})
 			continue
 		}
 		if runs {
@@ -92,15 +92,17 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 		if step.Use == "slack-message" {
 			stepValues = slackValues // a var must not be able to mention or link
 		}
-		expanded, err := step.Expand(stepValues)
+		// A health step takes its address from the service's block, so the block's
+		// text gets the same filling in and checks as a url written on the step.
+		expanded, err := step.WithHealth(s.t.env.Health).Expand(stepValues)
 		if err != nil {
 			s.add(&s.core, name, "failed", err.Error())
-			s.svc.Steps = append(s.svc.Steps, manifest.StepPlan{Name: step.Name, Use: step.Use, Do: step.Do, Unreadable: true})
+			s.svc.Steps = append(s.svc.Steps, manifest.StepPlan{Name: step.Name, Use: step.Use, Do: step.Do, OnFailure: step.OnFailure, Unreadable: true})
 			continue
 		}
 		if problems := expanded.CheckExpanded(); len(problems) > 0 {
 			s.add(&s.core, name, "failed", strings.Join(problems, "; "))
-			s.svc.Steps = append(s.svc.Steps, manifest.StepPlan{Name: step.Name, Use: step.Use, Do: step.Do, Unreadable: true})
+			s.svc.Steps = append(s.svc.Steps, manifest.StepPlan{Name: step.Name, Use: step.Use, Do: step.Do, OnFailure: step.OnFailure, Unreadable: true})
 			continue
 		}
 		plan := s.stepPlanOf(expanded)
@@ -224,7 +226,7 @@ func (s *serviceRun) stepPlanOf(step spec.Step) manifest.StepPlan {
 		}
 		return account
 	}
-	plan := manifest.StepPlan{Name: step.Name, Use: step.Use, Do: step.Do, FillIn: step.OutputFields()}
+	plan := manifest.StepPlan{Name: step.Name, Use: step.Use, Do: step.Do, FillIn: step.OutputFields(), OnFailure: step.OnFailure}
 	if step.Retry != nil {
 		plan.Retry = &manifest.PlannedRetry{Attempts: step.Retry.Attempts, Wait: step.Retry.Wait}
 	}
@@ -268,7 +270,7 @@ func (s *serviceRun) stepPlanOf(step spec.Step) manifest.StepPlan {
 	case "cf-origin":
 		plan.Distribution = step.Distribution
 	case "verify":
-		plan.URL, plan.ExpectStatus, plan.ExpectText = step.URL, step.EffectiveExpectStatus(), step.ExpectText
+		plan.URL, plan.ExpectStatus, plan.ExpectText, plan.Health = step.URL, step.EffectiveExpectStatus(), step.ExpectText, step.Health
 	case "ec2-action":
 		if selector := s.t.env.EC2; selector != nil {
 			plan.Region, plan.Tags = selector.Region, selector.Tags

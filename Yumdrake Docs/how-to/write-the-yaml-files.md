@@ -217,7 +217,7 @@ environments:
 
 `ecs_service` and `ecr_repository` come as a pair: write both or neither. With only one of them Yumdrake says that the other is missing.
 
-A step that acts on an ECS service, such as `ecs-deploy`, cannot run for a service without one. The parser says so when you write the job: `step "roll" uses ecs-deploy, but service "landing" has no ecs_service in environment "dev-01"`. The actions for this kind of service are `s3-action`, `run-code`, `s3-publish`, `cf-invalidation`, `copy-config` and `verify` with a `url`.
+A step that acts on an ECS service, such as `ecs-deploy`, cannot run for a service without one. The parser says so when you write the job: `step "roll" uses ecs-deploy, but service "landing" has no ecs_service in environment "dev-01"`. The actions for this kind of service are `s3-action`, `run-code`, `s3-publish`, `cf-invalidation`, `copy-config` and `verify` with a `url` or with `health: true`.
 
 > **Why allow a service with no ECS fields?** A job is a list of services and what to do with them. A website is a service too: it has a name, it exists in some environments, it has a version and it has config. Treating it as a service means it gets the same plan, approval, permissions and history as everything else.
 
@@ -676,7 +676,7 @@ Placeholders work in these fields, and only in these:
 | `s3-publish` | `to` and `to_account`. |
 | `cf-invalidation` | `distribution` and every item of `paths`. |
 | `cf-origin` | `distribution`, `behaviour` and `origin`. |
-| `verify` | `url`. |
+| `verify` | `url`. The `url` of a service's `health` block takes only `{env}`, `{label}`, `{service}`, `{account}` and the service's vars (not `{input.x}`, `{version}`, `{run}`, `{steps.x}` or `{param.x}`). The plan still checks that the service's ECS service exists when it has one, also for a job with only health steps. |
 
 The output of an earlier `run-code` step, `{steps.<step>.<name>}`, works only in the values of `env` of `run-code`, `text` of `slack-message`, the items of `command` of `ecs-run-task` and `payload` of `lambda-invoke`, and is filled in when the leg starts, not when the run is planned. See [Pass a value from one step to the next](pass-a-value-from-one-step-to-the-next.md).
 
@@ -810,7 +810,7 @@ Two things to know. `verify` never changes anything, so it is safe to run at any
 
 #### Checking an address
 
-`verify` can also ask a web address instead of ECS, or as well. Use it for a website: the question is not whether a service is running, but whether the page is there.
+`verify` can also ask a web address instead of ECS, or as well. If every job asks the same address of a service, write it once on the service, as a `health` block, and let the steps point at it (see "One address for every job" below). Use it for a website: the question is not whether a service is running, but whether the page is there.
 
 ```yaml
 steps:
@@ -835,6 +835,37 @@ What happens for each service: Yumdrake asks the address from the runner on ever
 The address is asked from the runner, so it must be one the runner can reach. Yumdrake refuses addresses that would turn the check against the runner itself or the cloud: loopback (`127.0.0.1`), link-local (including the metadata service at `169.254.169.254`), unspecified, multicast and the IPv6 metadata range. The step fails at once with `the URL resolves to an address verify may not call`. Private addresses (`10.x`, `172.16.x`, `192.168.x`) are allowed, so you can check an internal site. Your administrator can narrow this further; then a refused address fails with `the URL is not allowed by the runner's settings`.
 
 The check sends no credentials, follows redirects only within the same host name, and never writes the answer to a log. A connection that fails says `could not reach <url>`, whatever the reason.
+
+**One address for every job.**
+
+Put the address on the service, in the environment it belongs to:
+
+```yaml
+# services/api.yaml
+environments:
+  dev-02:
+    ecs_service: arn:aws:ecs:eu-central-1:111111111111:service/cluster/api
+    ecr_repository: 111111111111.dkr.ecr.eu-central-1.amazonaws.com/api
+    health:
+      url: "https://api.dev-02.example.com/health"
+      expect_status: 200
+      expect_text: '"ok"'
+```
+
+```yaml
+# a job
+  - name: check
+    use: verify
+    group: backends
+    health: true
+```
+
+| Line | Meaning |
+| --- | --- |
+| `health:` (service) | The address of this service in this environment. `url` is required and an `http://` or `https://` address like a step's `url`, but only `{env}`, `{label}`, `{service}`, `{account}` and the service's vars work in it; any other placeholder (`{input.x}`, `{version}`, `{run}`, `{steps.x.y}`, `{param.x}`) is refused when the service file is read. `expect_status` and `expect_text` are optional and mean what they mean on the step. |
+| `health: true` (step) | Check the service's `health` block instead of the ECS service. Not together with `url`. `false` is the same as leaving it out. |
+
+The step takes the block's address, status and text. A value on the step wins over the block's: with `expect_status: 204` on the step and `expect_status: 200` in the block, 204 is expected. `stable_for`, `timeout`, `retry` and `when` work as on a step with a `url`. The step checks only the address: it reads nothing of the ECS service. It runs only for services that have a `health` block in the run's environment, and a service without one gets no leg for it, so one job can cover services with and without the block. A group in which no service has the block in any environment the job may run in is refused when the files are read. The plan shows the filled-in address for each service, and the service's page in the inventory shows the block.
 
 > **Why does the step ask again on every look and not once?** A site can be up for a second and then break. A page that was cached before the invalidation, or a deployment that is still spreading, can answer wrongly for a short time. Asking again until the answer has been right for `stable_for` is how a person would check it too.
 
@@ -1590,6 +1621,22 @@ How long the step waits for one service before it gives up. Without it the wait 
 A check that fails once because a service was still warming up, or a download that hit a network blip, would fail the whole run. With `retry` the leg that failed waits `wait` and is tried again, up to `attempts` tries in all, and starts clean each time. The log says `Try 1 of 3 failed: <reason>. Trying again in 30s.`, the run page shows `try 2 of 3`, and a leg that passed later says `succeeded on try 2`. If the last try fails, the run fails with the last reason, starting `after 3 tries: `. `timeout` applies to each try, and steps that `need` this step wait through the tries.
 
 Only for actions that are safe to repeat: `verify`, `git-checkout`, `run-code`, `cf-invalidation`, `ecs-scale`, `ecr-promote` and `s3-action` with `do: get`. An unknown outcome and a cancelled run are never tried again. `run-code` also has `retries_on_interruption` for a Spot reclaim inside one try; `retry` counts whole failed tries on top of it.
+
+### Optional block: on_failure
+
+`on_failure` sits next to `steps` and holds steps that run only after a run has failed, and whether Yumdrake then restores what the run changed:
+
+```yaml
+on_failure:
+  steps:
+    - name: start-cron-again
+      use: events-rule
+      group: schedulers
+      do: enable
+  restore: true
+```
+
+Up to 10 steps, any action except `copy-config`, `ecs-deploy`, `lambda-deploy`, `s3-publish` and `ecr-promote`. They may `need` each other but not the ordinary steps, and ordinary steps may not need them. They run when every ordinary step is over and the run failed or partly failed, never for a succeeded or cancelled run or one with an unknown outcome. See [Clean up after a failed run](clean-up-after-a-failed-run.md) and the [YAML reference](../yaml-reference.md#on_failure).
 
 ### Optional: when
 

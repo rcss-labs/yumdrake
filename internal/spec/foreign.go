@@ -129,7 +129,7 @@ func ForeignChangesWithInputs(job Job, inv Inventory, environment Environment, c
 	for _, c := range chosen {
 		block := inv.Services[c.Service].Environments[environment.Name]
 		values := PlaceholderValuesWithInputs(environment, c.Service, block.Vars, c.Version, "", inputs)
-		for _, step := range job.Steps {
+		for _, step := range job.AllSteps() {
 			if step.Group != c.Group {
 				continue
 			}

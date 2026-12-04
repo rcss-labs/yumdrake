@@ -197,6 +197,8 @@ export interface ServiceEnvironment {
   events?: TagSelector;
   /** The Lambda function, for lambda-deploy and lambda-invoke. */
   lambda?: { function: string; region: string; line?: number };
+  /** The address a verify step with health: true asks. */
+  health?: { url: string; expect_status?: number; expect_text?: string; line?: number };
   env_files: EnvFile[];
   tomls: Toml[];
   line: number;
@@ -316,6 +318,8 @@ export interface JobStep {
   /** cf-invalidation and cf-origin (the distribution). */
   distribution?: string;
   paths?: string[];
+  /** verify: true checks the service's health block instead of the ECS service. */
+  health?: boolean;
   /** cf-origin: the behaviour ("default" or a path pattern) and the origin id it is switched to. */
   behaviour?: string;
   origin?: string;
@@ -397,6 +401,8 @@ export interface JobDefinition {
   approval: JobApproval | null;
   slack_channel: string;
   steps: JobStep[];
+  /** What happens after a run of the job fails; absent for a job without an on_failure block. */
+  on_failure?: { steps: JobStep[]; restore: boolean } | null;
   /** The steps files the job included, as paths in the repository. Absent when none. */
   includes?: string[];
 }
@@ -872,6 +878,8 @@ export interface RunStep {
   max_parallel: number;
   /** How many tries the step may have in all; 0 for a step without retry. */
   retry_attempts: number;
+  /** True for a step of the job's on_failure block: it runs only after the run has failed. Absent in older fixtures. */
+  on_failure?: boolean;
 }
 
 export interface RunLeg {
@@ -1020,6 +1028,12 @@ export interface SkippedStep {
 
 /** GET /api/v1/runs/{id}, and the answer of every run action. */
 export interface RunDetail extends RunBase {
+  /** When the run released the steps of its on_failure block; null or absent when it did not. */
+  failure_steps_started_at?: string | null;
+  /** Why the automatic restore of a failed run was not made; "" or absent when there is nothing to say. */
+  restore_note?: string;
+  /** The restore run this run started automatically (on_failure.restore); null or absent when none. */
+  automatic_restore_run?: number | null;
   foreign_changes?: ForeignChange[];
   /** Steps the plan leaves out for some services because their when is false there. Always sent; optional for older fixtures. */
   skipped_steps?: SkippedStep[];
@@ -1248,6 +1262,8 @@ export interface PlanSource {
 export interface PlanStep {
   name: string;
   use: string;
+  /** True for a step of the job's on_failure block: it runs only after the run has failed. */
+  on_failure?: boolean;
   do?: string;
   from?: string;
   from_account?: string;
@@ -1286,7 +1302,9 @@ export interface PlanStep {
   replace_all?: boolean;
   distribution?: string;
   paths?: string[];
+  /** verify: the address asked, with the placeholders filled in; health says it came from the service's health block. */
   url?: string;
+  health?: boolean;
   expect_status?: number;
   expect_text?: string;
   /** slack-message: the channel and the message with the placeholders filled in. */

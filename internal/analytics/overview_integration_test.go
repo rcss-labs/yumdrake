@@ -88,7 +88,10 @@ type seed struct {
 	legs                                    []seedLeg
 }
 
-type seedLeg struct{ use, service, reason, state string }
+type seedLeg struct {
+	use, service, reason, state string
+	afterwards                  bool // a leg of a step of the job's on_failure block
+}
 
 func at(t time.Time) *time.Time { return &t }
 
@@ -117,7 +120,11 @@ func (f *fixture) add(s seed) int64 {
 	var steps []store.RunStep
 	var legs []store.Leg
 	for i, l := range s.legs {
-		steps = append(steps, store.RunStep{Name: fmt.Sprintf("s%d", i), Use: l.use, Position: i, Needs: []byte(`[]`)})
+		phase := store.PhaseRun
+		if l.afterwards {
+			phase = store.PhaseOnFailure
+		}
+		steps = append(steps, store.RunStep{Name: fmt.Sprintf("s%d", i), Use: l.use, Position: i, Needs: []byte(`[]`), Phase: phase})
 		idx := int64(i)
 		legs = append(legs, store.Leg{Kind: "step", StepID: &idx, Service: l.service, State: l.state, FailureShort: l.reason})
 	}
@@ -292,12 +299,14 @@ func TestTopFailingWithCommonReason(t *testing.T) {
 	run := func(hour int, legs ...seedLeg) {
 		f.finished("failed", day(15, hour, 0), time.Minute, func(s *seed) { s.legs = legs })
 	}
-	failed := func(use, service, reason string) seedLeg { return seedLeg{use, service, reason, "failed"} }
+	failed := func(use, service, reason string) seedLeg {
+		return seedLeg{use: use, service: service, reason: reason, state: "failed"}
+	}
 	run(1, failed("ecs-deploy", "api", "timeout"), failed("copy-config", "api", "timeout"), failed("ecs-deploy", "web", "rollback"))
 	run(2, failed("ecs-deploy", "api", "denied"), failed("ecs-deploy", "api", "timeout"))
 	run(3, failed("ecs-deploy", "web", "denied"), failed("ecs-deploy", "worker", ""))
 	// Ignored: a leg of another step kind, a leg that did not fail, a run outside the period.
-	run(4, failed("run-task", "api", "oom"), seedLeg{"ecs-deploy", "api", "", "succeeded"})
+	run(4, failed("run-task", "api", "oom"), seedLeg{use: "ecs-deploy", service: "api", state: "succeeded"})
 	f.finished("failed", day(10, 1, 0), time.Minute, func(s *seed) { s.legs = []seedLeg{failed("ecs-deploy", "api", "old")} })
 	// Tie-break: "alpha" and "beta" each once; and more services to reach the limit of 5.
 	run(5, failed("ecs-deploy", "tie", "beta"), failed("ecs-deploy", "tie", "alpha"))
@@ -322,12 +331,26 @@ func TestTopFailingCountsEveryStepAction(t *testing.T) {
 	f := newFixture(t, prodAndStaging...)
 	f.finished("failed", day(15, 1, 0), time.Minute, func(s *seed) {
 		for _, use := range []string{"ecs-restart", "verify", "ecs-shutdown", "ecs-resume"} {
-			s.legs = append(s.legs, seedLeg{use, "ops", "not stable", "failed"})
+			s.legs = append(s.legs, seedLeg{use: use, service: "ops", reason: "not stable", state: "failed"})
 		}
 	})
 	got := f.load("", 7).TopFailing
 	if want := []ServiceFailures{{"ops", 4, "not stable"}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("TopFailing = %+v, want %+v", got, want)
+	}
+}
+
+func TestTopFailingIgnoresLegsOfFailureSteps(t *testing.T) {
+	f := newFixture(t, prodAndStaging...)
+	f.finished("failed", day(15, 1, 0), time.Minute, func(s *seed) {
+		s.legs = []seedLeg{
+			{use: "ecs-deploy", service: "api", reason: "timeout", state: "failed"},
+			{use: "ecs-restart", service: "api", reason: "cleanup broke", state: "failed", afterwards: true},
+		}
+	})
+	got := f.load("", 7).TopFailing
+	if want := []ServiceFailures{{"api", 1, "timeout"}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("TopFailing = %+v, want %+v: a failed clean-up step is not a failed service", got, want)
 	}
 }
 
@@ -341,7 +364,7 @@ func TestAttentionExcludesFailuresFixedByALaterRun(t *testing.T) {
 	// deploy-web in prod-us: partially succeeded, reason from the first failed leg.
 	f.finished("partially_succeeded", day(17, 10, 0), time.Minute, func(s *seed) {
 		s.job, s.env = "deploy-web", "prod-us"
-		s.legs = []seedLeg{{"ecs-deploy", "web", "second", "failed"}, {"ecs-deploy", "api", "first", "succeeded"}}
+		s.legs = []seedLeg{{use: "ecs-deploy", service: "web", reason: "second", state: "failed"}, {use: "ecs-deploy", service: "api", reason: "first", state: "succeeded"}}
 	})
 	// deploy-web in stg: failed before the period; not in the period, not shown.
 	f.finished("failed", day(10, 10, 0), time.Minute, func(s *seed) { s.job, s.env, s.label = "deploy-web", "stg", "staging" })
