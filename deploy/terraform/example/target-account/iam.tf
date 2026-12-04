@@ -30,6 +30,17 @@ locals {
   ec2_instance_arns = ["arn:${local.partition}:ec2:*:${local.account_id}:instance/*"]
   asg_group_arns    = ["arn:${local.partition}:autoscaling:*:${local.account_id}:autoScalingGroup:*:autoScalingGroupName/*"]
 
+  # lambda-deploy, lambda-invoke and restore-lambda act only on the functions the
+  # operator names, in any region: the function itself and its alias and version
+  # forms (function:name:qualifier).
+  lambda_function_arns = flatten([
+    for name in var.lambda_function_names : [
+      "arn:${local.partition}:lambda:*:${local.account_id}:function:${name}",
+      "arn:${local.partition}:lambda:*:${local.account_id}:function:${name}:*",
+    ]
+  ])
+  has_lambda_functions = var.enable_lambda && length(var.lambda_function_names) > 0
+
   # events-rule finds rules by tag on any event bus of this account, in any region.
   events_rule_arns = ["arn:${local.partition}:events:*:${local.account_id}:rule/*"]
 }
@@ -369,6 +380,47 @@ data "aws_iam_policy_document" "deployment" {
       sid       = "ReadNamedLogGroupsToShowAFailedTask"
       actions   = ["logs:GetLogEvents"]
       resources = local.log_group_arns
+    }
+  }
+
+  # lambda-deploy, lambda-invoke and restore-lambda. Reading a function, its
+  # versions and its aliases is separate from changing or calling one, so the
+  # plan checks hold no permission to change anything.
+  dynamic "statement" {
+    for_each = local.has_lambda_functions ? [1] : []
+    content {
+      sid       = "ReadNamedFunctionsVersionsAndAliases"
+      actions   = ["lambda:GetFunction", "lambda:GetFunctionConfiguration", "lambda:GetAlias", "lambda:ListVersionsByFunction"]
+      resources = local.lambda_function_arns
+    }
+  }
+
+  dynamic "statement" {
+    for_each = local.has_lambda_functions ? [1] : []
+    content {
+      sid       = "UpdatePublishPointAndCallNamedFunctions"
+      actions   = ["lambda:UpdateFunctionCode", "lambda:PublishVersion", "lambda:UpdateAlias", "lambda:InvokeFunction"]
+      resources = local.lambda_function_arns
+    }
+  }
+
+  # UpdateFunctionCode reads the package with the caller's permissions: a zip in
+  # a named build bucket by a version id, and the layers of an image in a named repository.
+  dynamic "statement" {
+    for_each = local.has_lambda_functions && local.has_build_buckets ? [1] : []
+    content {
+      sid       = "ReadVersionsOfFilesOfNamedBuildBuckets"
+      actions   = ["s3:GetObjectVersion"]
+      resources = local.build_object_arns
+    }
+  }
+
+  dynamic "statement" {
+    for_each = local.has_lambda_functions && length(var.ecr_repository_arns) > 0 ? [1] : []
+    content {
+      sid       = "ReadImageLayersOfNamedRepositories"
+      actions   = ["ecr:GetDownloadUrlForLayer"]
+      resources = var.ecr_repository_arns
     }
   }
 

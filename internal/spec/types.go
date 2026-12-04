@@ -120,6 +120,9 @@ type ServiceEnv struct {
 	// ec2-action and asg-action steps; nil when the environment has none.
 	EC2 *TagSelector `json:"ec2,omitempty"`
 	ASG *TagSelector `json:"asg,omitempty"`
+	// Lambda names the function the lambda-deploy and lambda-invoke steps act
+	// on; nil when the environment has none.
+	Lambda *LambdaBlock `json:"lambda,omitempty"`
 	// Events names EventBridge rules by tags (and optionally a bus), for the
 	// events-rule step; nil when the environment has none.
 	Events   *TagSelector `json:"events,omitempty"`
@@ -171,6 +174,23 @@ func (s TagSelector) LockResource(kind, account string) string {
 	}
 	return kind + ":" + account + ":" + s.Region + ":" + strings.Join(pairs, ",")
 }
+
+// LambdaBlock names the one Lambda function of a service in an environment, in
+// the environment's own account.
+type LambdaBlock struct {
+	Function string `json:"function"`
+	Region   string `json:"region"`
+	Line     int    `json:"line,omitempty"`
+}
+
+// LockResource is the name a run locks for the function: account, region and
+// function name.
+func (b LambdaBlock) LockResource(account string) string {
+	return "lambda:" + account + ":" + b.Region + ":" + b.Function
+}
+
+// HasLambda says whether the environment names a Lambda function.
+func (e ServiceEnv) HasLambda() bool { return e.Lambda != nil }
 
 // HasEC2 says whether the environment names EC2 instances.
 func (e ServiceEnv) HasEC2() bool { return e.EC2 != nil }
@@ -227,6 +247,14 @@ type Step struct {
 	Target      string `json:"target,omitempty"`
 	Account     string `json:"account,omitempty"`
 	MaxObjects  int    `json:"max_objects,omitempty"` // 0 means not set
+
+	// lambda-deploy: the alias to point at the new version ("" means none);
+	// From is the s3:// object or workspace path (shared with s3-action).
+	Alias string `json:"alias,omitempty"`
+	// lambda-invoke: the JSON text sent ("" means {}), and the alias or
+	// version number called ("" means the unpublished code).
+	Payload   string `json:"payload,omitempty"`
+	Qualifier string `json:"qualifier,omitempty"`
 
 	// asg-action with do: set: a whole number written out, or text with
 	// placeholders that must fill in to one; "" means not set.

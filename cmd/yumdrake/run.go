@@ -428,6 +428,17 @@ func describeAction(step stepmf.StepPlan) string {
 		return describeInstances(step)
 	case "asg-action":
 		return describeGroups(step)
+	case "lambda-deploy":
+		return describeLambdaDeploy(step)
+	case "lambda-invoke":
+		return describeLambdaInvoke(step)
+	case "restore-lambda":
+		if step.RestoreLambda == nil {
+			return "point the alias of the function back"
+		}
+		pin := step.RestoreLambda
+		return fmt.Sprintf("point alias %s of function %s in %s back at version %s (run #%d moved it to version %s); if somebody moved the alias since, it is left as it is",
+			pin.Alias, pin.Function, pin.Region, pin.BackTo, pin.SourceRun, pin.SetVersion)
 	case "events-rule":
 		return describeRules(step)
 	case "ecs-scale":
@@ -452,6 +463,56 @@ func describeAction(step stepmf.StepPlan) string {
 		return text
 	}
 	return step.Use
+}
+
+// describeLambdaDeploy says where the package comes from, which function it
+// goes to and what Restore can do about it.
+func describeLambdaDeploy(step stepmf.StepPlan) string {
+	if step.Lambda == nil {
+		return "deploy a Lambda function"
+	}
+	fn := step.Lambda
+	var source string
+	switch {
+	case step.From == "":
+		source = "container image " + fn.Image
+	case step.Source != nil && len(step.Source.Objects) == 1:
+		object := step.Source.Objects[0]
+		pin := "ETag " + object.ETag
+		if object.VersionID != "" {
+			pin = "version " + object.VersionID
+		}
+		source = fmt.Sprintf("%s (%s)", step.From, pin)
+	case strings.HasPrefix(step.From, "s3://"):
+		source = step.From
+	default:
+		source = fmt.Sprintf("workspace %q (zipped when the step runs, at most 50 MB)", step.From)
+	}
+	text := fmt.Sprintf("Deploy %s to function %s in %s (%s, code hash %s now)", source, fn.Function, fn.Region, strings.ToLower(fn.PackageType), orDash(fn.CodeSHA256))
+	if fn.Alias == "" {
+		return text + ". The new code replaces the function's current code and a version is published, but no alias is moved. Not covered by Restore."
+	}
+	return text + fmt.Sprintf(". A version is published and alias %s is moved from version %s to it; Restore points the alias back.", fn.Alias, orDash(fn.AliasVersion))
+}
+
+// describeLambdaInvoke says which function is called, with what, and what counts as an answer.
+func describeLambdaInvoke(step stepmf.StepPlan) string {
+	if step.Lambda == nil {
+		return "call a Lambda function"
+	}
+	target := step.Lambda.Function
+	if step.Qualifier != "" {
+		target += ":" + step.Qualifier
+	}
+	payload := step.Payload
+	if payload == "" {
+		payload = "{}" // what the step sends when it has no payload
+	}
+	text := fmt.Sprintf("Call function %s in %s with %s", target, step.Lambda.Region, payload)
+	if step.ExpectText != "" {
+		text += fmt.Sprintf("; the answer must contain %q", step.ExpectText)
+	}
+	return text + "; a function error fails the step, and a call is never repeated. Not covered by Restore."
 }
 
 // notRestored ends the line of every EC2, Auto Scaling, ecs-scale and ecs-run-task step: a run of these is never offered a Restore.

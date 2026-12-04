@@ -131,6 +131,10 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 			s.planInstances(ctx, expanded, &plan)
 		case step.Use == "asg-action":
 			s.planGroups(ctx, expanded, &plan)
+		case step.Use == "lambda-deploy":
+			s.planLambdaDeploy(ctx, expanded, &plan)
+		case step.Use == "lambda-invoke":
+			s.planLambdaInvoke(ctx, expanded, &plan)
 		case step.Use == "events-rule":
 			s.planRules(ctx, expanded, &plan)
 		case step.Use == "ecs-scale":
@@ -260,6 +264,12 @@ func (s *serviceRun) stepPlanOf(step spec.Step) manifest.StepPlan {
 		plan.Command, plan.Container = step.Command, step.Container
 	case "ecs-scale":
 		plan.Set = &manifest.GroupSizes{Min: sizeOf(step.Min), Max: sizeOf(step.Max), Desired: sizeOf(step.Desired)}
+	case "lambda-deploy":
+		plan.From = step.From
+		plan.Lambda = s.plannedLambda(step.Alias)
+	case "lambda-invoke":
+		plan.Payload, plan.Qualifier, plan.ExpectText = step.EffectivePayload(), step.Qualifier, step.ExpectText
+		plan.Lambda = s.plannedLambda("")
 	case "asg-action":
 		if selector := s.t.env.ASG; selector != nil {
 			plan.Region, plan.Tags = selector.Region, selector.Tags
@@ -274,19 +284,25 @@ func (s *serviceRun) stepPlanOf(step spec.Step) manifest.StepPlan {
 
 // s3Reader returns the plan-side S3 client of account for bucket.
 func (s *serviceRun) s3Reader(ctx context.Context, account, bucket string) (S3PlanAPI, string) {
-	region := s.r.x.d.BucketRegion(ctx, bucket)
+	api, _, problem := s.s3ReaderIn(ctx, account, bucket)
+	return api, problem
+}
+
+// s3ReaderIn is s3Reader that also says the bucket's region.
+func (s *serviceRun) s3ReaderIn(ctx context.Context, account, bucket string) (api S3PlanAPI, region, problem string) {
+	region = s.r.x.d.BucketRegion(ctx, bucket)
 	if region == "" {
-		return nil, "could not find the region of bucket " + bucket
+		return nil, "", "could not find the region of bucket " + bucket
 	}
 	clients, err := s.r.clientsForAccount(ctx, account, region)
 	if err != nil {
-		return nil, ErrorDetail("sign-in", err)
+		return nil, region, ErrorDetail("sign-in", err)
 	}
 	api, ok := clients.PlanS3()
 	if !ok {
-		return nil, "the S3 client cannot list or head objects"
+		return nil, region, "the S3 client cannot list or head objects"
 	}
-	return api, ""
+	return api, region, ""
 }
 
 func (s *serviceRun) planGet(ctx context.Context, step spec.Step, plan *manifest.StepPlan) {

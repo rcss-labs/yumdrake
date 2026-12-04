@@ -42,6 +42,8 @@ github.com/aws/aws-sdk-go-v2/service/internal/s3shared v1.20.14 h1:CWUq3u37DMC2z
 github.com/aws/aws-sdk-go-v2/service/internal/s3shared v1.20.14/go.mod h1:LVGrFyfnwjZAySQFrjb+RcFomBHFgzwR+b5FVrPpcnI=
 github.com/aws/aws-sdk-go-v2/service/kms v1.63.2 h1:HHELwS3O11vS8uYc1mWeFzm9cGWv8t/3sLtiaWT780M=
 github.com/aws/aws-sdk-go-v2/service/kms v1.63.2/go.mod h1:t1ygeldBOIRjC3bhLa8/iaBb80fNM2lquPDT/9HGPIU=
+github.com/aws/aws-sdk-go-v2/service/lambda v1.118.3 h1:fM3LkWj64odqajWXgUhusQwr/g3yQRYMMwmo0PZ4r48=
+github.com/aws/aws-sdk-go-v2/service/lambda v1.118.3/go.mod h1:xSb89mhkz1Rm9ryvDfjiAwHE1xZENyiGLWY1wJLXxaY=
 github.com/aws/aws-sdk-go-v2/service/s3 v1.117.0 h1:NFkhhMGBWcXIG/WbJh9rH/aEf0fr6F4ZvG3kfKQiQ5I=
 github.com/aws/aws-sdk-go-v2/service/s3 v1.117.0/go.mod h1:AJxrBhiUkirKaX6X4SwyQQYcYy66zrcpAKrhvevekWY=
 github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.44.0 h1:pFFG4fjjuxCrCnAQJg/O33h947MBR8dvQb+FX93Ed+k=

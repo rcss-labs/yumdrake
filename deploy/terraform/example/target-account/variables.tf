@@ -138,6 +138,12 @@ variable "enable_asg_actions" {
   default     = false
 }
 
+variable "enable_lambda" {
+  description = "Let the deployment role read, update, publish, point an alias of and call the Lambda functions named in lambda_function_names, for lambda-deploy, lambda-invoke and the restore of a lambda-deploy. A zip in S3 is read from the build buckets and an image from the ECR repositories already named in this module. Leave false when no job uses a lambda step here."
+  type        = bool
+  default     = false
+}
+
 variable "enable_ecs_run_task" {
   description = "Let the deployment role run and stop one-off tasks of the named task-definition families in the named clusters, and tag them, for ecs-run-task steps (a database migration before a deploy). The role already registers revisions and passes the named roles. Leave false when no job uses ecs-run-task here. ecs-scale needs no variable: it uses the auto scaling permissions the role already has."
   type        = bool
@@ -148,4 +154,22 @@ variable "log_group_names" {
   description = "Names of the CloudWatch log groups (for example /ecs/backend-api) whose last lines Yumdrake may show when an ecs-run-task step fails, with logs:GetLogEvents. Only used with enable_ecs_run_task. Leave empty to show no log tail."
   type        = list(string)
   default     = []
+}
+
+variable "lambda_function_names" {
+  description = "Names (not ARNs) of the Lambda functions, in any region of this account, that lambda-deploy, lambda-invoke and restore-lambda may act on when enable_lambda is true. The role may act on each function, its versions and its aliases, and on no other function. With enable_lambda true and no names, no Lambda permission is granted."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for name in var.lambda_function_names : can(regex("^[A-Za-z0-9_-]{1,64}$", name))])
+    error_message = "Give function names only (letters, digits, - and _, at most 64 characters): no ARN, no qualifier, no wildcard."
+  }
+}
+
+check "lambda_functions_are_named" {
+  assert {
+    condition     = !var.enable_lambda || length(var.lambda_function_names) > 0
+    error_message = "enable_lambda is true but lambda_function_names is empty, so the deployment role gets no Lambda permission: name the functions."
+  }
 }

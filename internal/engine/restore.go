@@ -128,6 +128,10 @@ func (e *Engine) CreateRestore(ctx context.Context, p auth.Principal, sourceRunI
 				resources[item.Destination] = true
 			}
 		}
+		for _, fn := range scopes[name].Lambdas {
+			// The restore changes the same function the deploy did, in the run's own account.
+			resources[spec.LambdaBlock{Function: fn.Function, Region: fn.Region}.LockResource(source.AWSAccount)] = true
+		}
 		for _, site := range scopes[name].Publishes {
 			plan, found := sourcePlanOf(sourceManifest, name, site.Step)
 			if !found || plan.To == "" || plan.ToAccount == "" {
@@ -271,6 +275,18 @@ func restorePlan(services []string, versions map[string]string, scopes RestoreSc
 			return slices.ContainsFunc(scopes[name].Publishes, func(site PublishSource) bool { return site.Step == sourceStep })
 		}
 		addStep(store.RunStep{Name: RestorePublishStepName(sourceStep), Use: RestorePublishUse, Needs: needs([]spec.Need{})}, ran)
+	}
+	functions := map[string]bool{}
+	for _, name := range services {
+		for _, fn := range scopes[name].Lambdas {
+			functions[fn.Step] = true
+		}
+	}
+	for _, sourceStep := range sortedKeys(functions) {
+		ran := func(name string) bool {
+			return slices.ContainsFunc(scopes[name].Lambdas, func(fn LambdaSource) bool { return fn.Step == sourceStep })
+		}
+		addStep(store.RunStep{Name: RestoreLambdaStepName(sourceStep), Use: RestoreLambdaUse, Needs: needs([]spec.Need{})}, ran)
 	}
 	return steps, legs
 }

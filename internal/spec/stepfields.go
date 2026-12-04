@@ -1,6 +1,7 @@
 package spec
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -9,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -30,7 +32,10 @@ var stepFieldUses = map[string][]string{
 	"desired":                 {"asg-action", "ecs-scale"},
 	"command":                 {"ecs-run-task"},
 	"container":               {"ecs-run-task"},
-	"from":                    {"s3-action", "s3-publish"},
+	"from":                    {"s3-action", "s3-publish", "lambda-deploy"},
+	"alias":                   {"lambda-deploy"},
+	"payload":                 {"lambda-invoke"},
+	"qualifier":               {"lambda-invoke"},
 	"to":                      {"s3-action", "s3-publish", "git-checkout"},
 	"repo":                    {"git-checkout"},
 	"ref":                     {"git-checkout"},
@@ -58,7 +63,7 @@ var stepFieldUses = map[string][]string{
 	"paths":                   {"cf-invalidation"},
 	"url":                     {"verify"},
 	"expect_status":           {"verify"},
-	"expect_text":             {"verify"},
+	"expect_text":             {"verify", "lambda-invoke"},
 	"channel":                 {"slack-message"},
 	"text":                    {"slack-message"},
 }
@@ -110,13 +115,15 @@ const (
 )
 
 // SelectorKind says which service block the step's action looks resources up
-// in: "ec2", "asg", "events", or "" for an action that uses neither.
+// in: "ec2", "asg", "lambda", "events", or "" for an action that uses none.
 func (s Step) SelectorKind() string {
 	switch s.Use {
 	case "ec2-action":
 		return "ec2"
 	case "asg-action":
 		return "asg"
+	case "lambda-deploy", "lambda-invoke":
+		return "lambda"
 	case "events-rule":
 		return "events"
 	}
@@ -124,14 +131,16 @@ func (s Step) SelectorKind() string {
 }
 
 // AppliesTo says whether the step runs for a service with the environment
-// block env. ec2-action, asg-action and events-rule need the matching block; every other
-// action applies to every service.
+// block env. ec2-action, asg-action, events-rule and the two Lambda actions need the
+// matching block; every other action applies to every service.
 func (s Step) AppliesTo(env ServiceEnv) bool {
 	switch s.SelectorKind() {
 	case "ec2":
 		return env.HasEC2()
 	case "asg":
 		return env.HasASG()
+	case "lambda":
+		return env.HasLambda()
 	case "events":
 		return env.HasEvents()
 	}
@@ -204,7 +213,15 @@ const (
 	maxTagKeyLength        = 128
 	maxTagValueLength      = 256
 	maxExpectTextBytes     = 1024
+	MaxPayloadChars        = 6000
+	maxAliasLength         = 128
+	maxFunctionNameLength  = 64
 	defaultInvalidateAllOf = "/*"
+
+	// DefaultInvokeTimeout and MaxInvokeTimeout bound a lambda-invoke step; the
+	// longest is Lambda's own limit.
+	DefaultInvokeTimeout = time.Minute
+	MaxInvokeTimeout     = 15 * time.Minute
 )
 
 var (
@@ -215,7 +232,29 @@ var (
 	imagePattern        = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,254}$`)
 	bucketNamePattern   = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
 	distributionPattern = regexp.MustCompile(`^arn:aws:cloudfront::(\d{12}):distribution/[A-Z0-9]+$`)
+	// functionNamePattern is Lambda's rule for a function name (not an ARN, no qualifier).
+	functionNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+	aliasPattern        = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+	versionNumberRegexp = regexp.MustCompile(`^[0-9]+$`)
 )
+
+// AliasProblem is "" when name is a Lambda alias name: letters, digits, "-"
+// and "_", at most 128 characters, and not only digits (that would be a
+// version number).
+func AliasProblem(name string) string {
+	if !aliasPattern.MatchString(name) || versionNumberRegexp.MatchString(name) {
+		return fmt.Sprintf("alias %q is invalid: use letters, digits, - and _ (at most %d characters), not only digits", name, maxAliasLength)
+	}
+	return ""
+}
+
+// QualifierProblem is "" when qualifier is an alias name or a version number.
+func QualifierProblem(qualifier string) string {
+	if aliasPattern.MatchString(qualifier) {
+		return ""
+	}
+	return fmt.Sprintf("qualifier %q is invalid: use an alias name or a version number", qualifier)
+}
 
 // DefaultInvalidationPaths is what cf-invalidation invalidates when it names no paths.
 func DefaultInvalidationPaths() []string { return []string{defaultInvalidateAllOf} }
@@ -308,17 +347,36 @@ func s3TemplateKey(value string) (key string, ok bool) {
 	return key, hasScheme && hasKey && bucket != ""
 }
 
-// templateField is one string of a step that takes placeholders.
+// templateField is one string of a step that takes placeholders. A jsonText
+// field is JSON written with braces of its own, so only {name} with a valid
+// placeholder name is a placeholder in it and every other brace is literal.
 type templateField struct {
-	name  string
-	value *string
+	name     string
+	value    *string
+	jsonText bool
+}
+
+// names lists the placeholder names the field uses.
+func (f templateField) names() ([]string, error) {
+	if f.jsonText {
+		return JSONTemplateNames(*f.value), nil
+	}
+	return TemplateNames(*f.value)
+}
+
+// fill replaces the placeholders of the field.
+func (f templateField) fill(values map[string]string) (string, error) {
+	if f.jsonText {
+		return SubstituteJSONText(*f.value, values)
+	}
+	return Substitute(*f.value, values)
 }
 
 // templateFields lists the fields of s that take placeholders. It points into
 // s, so substitution through it changes s.
 func (s *Step) templateFields() []templateField {
 	var fields []templateField
-	add := func(name string, value *string) { fields = append(fields, templateField{name, value}) }
+	add := func(name string, value *string) { fields = append(fields, templateField{name: name, value: value}) }
 	switch s.Use {
 	case "s3-action":
 		switch s.Do {
@@ -348,6 +406,12 @@ func (s *Step) templateFields() []templateField {
 		}
 	case "git-checkout":
 		add("ref", &s.Ref)
+	case "lambda-deploy":
+		if strings.HasPrefix(s.From, "s3://") {
+			add("from", &s.From)
+		}
+	case "lambda-invoke":
+		fields = append(fields, templateField{name: "payload", value: &s.Payload, jsonText: true})
 	case "run-code":
 		for name := range s.Env {
 			value := s.Env[name]
@@ -384,7 +448,7 @@ func (s Step) Placeholders() []string {
 // UsesPlaceholder says whether a field of the step writes {name}.
 func (s Step) UsesPlaceholder(name string) bool {
 	for _, field := range s.templateFields() {
-		names, err := TemplateNames(*field.value)
+		names, err := field.names()
 		if err == nil && contains(names, name) {
 			return true
 		}
@@ -417,7 +481,7 @@ func (s Step) Expand(values map[string]string) (Step, error) {
 		}
 	default:
 		for _, field := range out.templateFields() {
-			filled, err := Substitute(*field.value, values)
+			filled, err := field.fill(values)
 			if err != nil {
 				problems = append(problems, fmt.Sprintf("%s: %v", field.name, err))
 				continue
@@ -488,6 +552,15 @@ func (s Step) CheckExpanded() []string {
 		if s.Do == "set" {
 			problems = append(problems, s.checkGroupSizes()...)
 		}
+	case "lambda-deploy":
+		if strings.HasPrefix(s.From, "s3://") {
+			location("from", s.From, true, false)
+			if strings.HasSuffix(s.From, "/") {
+				problems = append(problems, fmt.Sprintf("from %q names a folder once the placeholders are filled in: it must name one object", s.From))
+			}
+		}
+	case "lambda-invoke":
+		problems = append(problems, s.checkPayload(true)...)
 	case "ecs-scale":
 		problems = append(problems, s.checkGroupSizes()...)
 	case "ecs-run-task":
@@ -512,6 +585,44 @@ func (s Step) CheckExpanded() []string {
 		}
 	}
 	return problems
+}
+
+// checkPayload checks the payload of a lambda-invoke step: valid JSON of at
+// most MaxPayloadChars characters. when says at which stage it is checked.
+func (s Step) checkPayload(filledIn bool) []string {
+	payload := s.EffectivePayload()
+	var problems []string
+	if length := utf8.RuneCountInString(payload); length > MaxPayloadChars {
+		if filledIn {
+			problems = append(problems, fmt.Sprintf("payload is %d characters once the placeholders are filled in, at most %d are allowed", length, MaxPayloadChars))
+		} else {
+			problems = append(problems, fmt.Sprintf("payload is %d characters, at most %d are allowed", length, MaxPayloadChars))
+		}
+	}
+	switch {
+	case json.Valid([]byte(payload)):
+	case filledIn:
+		problems = append(problems, "payload is not valid JSON once the placeholders are filled in: a value that holds a quote or a brace can break it")
+	default:
+		problems = append(problems, "payload is not valid JSON")
+	}
+	return problems
+}
+
+// EffectivePayload is payload or {}.
+func (s Step) EffectivePayload() string {
+	if s.Payload == "" {
+		return "{}"
+	}
+	return s.Payload
+}
+
+// EffectiveInvokeTimeout is timeout or the default of a lambda-invoke step.
+func (s Step) EffectiveInvokeTimeout() time.Duration {
+	if s.Timeout == 0 {
+		return DefaultInvokeTimeout
+	}
+	return s.Timeout
 }
 
 // checkGroupSizes checks the filled-in min, max and desired of an asg-action
@@ -607,6 +718,8 @@ func (s Step) UsesWorkspace() bool {
 		return true
 	case "s3-action":
 		return s.Do == "get" || s.Do == "put"
+	case "lambda-deploy":
+		return s.From != "" && !strings.HasPrefix(s.From, "s3://")
 	}
 	return false
 }
@@ -614,7 +727,7 @@ func (s Step) UsesWorkspace() bool {
 // ActionUsesWorkspace says whether some step of the action uses the workspace;
 // an s3-action only does with do: get or put.
 func ActionUsesWorkspace(use string) bool {
-	return use == "run-code" || use == "s3-publish" || use == "s3-action" || use == "git-checkout"
+	return use == "run-code" || use == "s3-publish" || use == "s3-action" || use == "git-checkout" || use == "lambda-deploy"
 }
 
 // WorkspaceReads lists the workspace paths the step reads.
@@ -626,6 +739,10 @@ func (s Step) WorkspaceReads() []string {
 		}
 	case "s3-publish":
 		return []string{s.From}
+	case "lambda-deploy":
+		if s.UsesWorkspace() {
+			return []string{s.From}
+		}
 	case "run-code":
 		if s.Path != "" {
 			return []string{s.Path}

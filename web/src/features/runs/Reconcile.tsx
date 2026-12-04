@@ -48,6 +48,12 @@ export function intendedOperation(leg: RunLeg, use: string): string {
       return `Set the desired count and auto scaling bounds of ${leg.service} (the run's plan lists the numbers; check the service's present size)`
     case 'ecs-run-task':
       return `Start a one-off task of ${leg.service} (look in its cluster for a task tagged yumdrake:run and yumdrake:leg with this run and leg, and stop it if it still runs)`
+    case 'lambda-deploy':
+      return `Update the code of ${leg.service}'s Lambda function, publish a version and move its alias (check the function's code and alias in the Lambda console)`
+    case 'lambda-invoke':
+      return `Call ${leg.service}'s Lambda function (check its log in CloudWatch to see whether it ran: the call is never repeated)`
+    case 'restore-lambda':
+      return `Point the alias of ${leg.service}'s Lambda function back (check where the alias points in the Lambda console)`
     case 'cf-invalidation':
       return `Invalidate the CloudFront cache for ${leg.service}`
     default:

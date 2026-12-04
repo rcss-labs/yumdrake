@@ -132,3 +132,65 @@ func Substitute(s string, values map[string]string) (string, error) {
 	}
 	return out.String(), nil
 }
+
+// splitJSONText splits text that is JSON with placeholders into literals and
+// placeholders. JSON has braces of its own, so only "{" + a valid placeholder
+// name + "}" is a placeholder; every other brace is literal and there is no
+// escape. It never fails.
+func splitJSONText(s string) []TemplatePart {
+	var parts []TemplatePart
+	literalFrom := 0
+	for i := 0; i < len(s); i++ {
+		if s[i] != '{' {
+			continue
+		}
+		end := strings.IndexByte(s[i+1:], '}')
+		if end < 0 {
+			break
+		}
+		name := s[i+1 : i+1+end]
+		if !validPlaceholderName(name) {
+			continue
+		}
+		if i > literalFrom {
+			parts = append(parts, TemplatePart{Literal: s[literalFrom:i]})
+		}
+		parts = append(parts, TemplatePart{Name: name})
+		i += end + 1
+		literalFrom = i + 1
+	}
+	if literalFrom < len(s) {
+		parts = append(parts, TemplatePart{Literal: s[literalFrom:]})
+	}
+	return parts
+}
+
+// JSONTemplateNames lists the placeholder names JSON text uses, in order.
+func JSONTemplateNames(s string) []string {
+	var names []string
+	for _, part := range splitJSONText(s) {
+		if part.Name != "" {
+			names = append(names, part.Name)
+		}
+	}
+	return names
+}
+
+// SubstituteJSONText fills in the placeholders of JSON text (see
+// splitJSONText). A value is inserted as it is, so one that holds a quote or a
+// brace can make the text invalid JSON; the caller checks the result.
+func SubstituteJSONText(s string, values map[string]string) (string, error) {
+	var out strings.Builder
+	for _, part := range splitJSONText(s) {
+		if part.Name == "" {
+			out.WriteString(part.Literal)
+			continue
+		}
+		value, ok := values[part.Name]
+		if !ok {
+			return "", fmt.Errorf("unknown placeholder {%s}", part.Name)
+		}
+		out.WriteString(value)
+	}
+	return out.String(), nil
+}
