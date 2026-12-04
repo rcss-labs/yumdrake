@@ -157,8 +157,16 @@ func ParseService(file string, data []byte) (service Service, problems Problems)
 	return service, p.problems.Sorted()
 }
 
-// ParseJob parses one job file.
+// ParseJob parses one job file. It cannot follow includes: a job that has one
+// gets a problem. Readers that can read the repository use ParseJobWith.
 func ParseJob(file string, data []byte) (job Job, problems Problems) {
+	return ParseJobWith(file, data, nil)
+}
+
+// ParseJobWith parses one job file, reading the steps files its includes name
+// through resolve (nil: the reader cannot follow includes). After it returns,
+// the job holds plain steps only; see Step.Include and Job.Includes.
+func ParseJobWith(file string, data []byte, resolve IncludeResolver) (job Job, problems Problems) {
 	p := &parser{file: file}
 	defer p.recoverPanic(&problems)
 	root := p.load(data, "Job")
@@ -203,10 +211,8 @@ func ParseJob(file string, data []byte) (job Job, problems Problems) {
 	}
 
 	stepItems := p.sequence(p.require(fields, root, "steps"), "steps")
-	p.limitEntries(fields["steps"], len(stepItems), "steps", maxStepsPerJob)
-	for _, item := range stepItems {
-		job.Steps = append(job.Steps, p.step(item))
-	}
+	job.Steps, job.Includes = p.stepsWithIncludes(fields["steps"], stepItems, resolve)
+	p.limitEntries(fields["steps"], len(job.Steps), "steps", maxStepsPerJob)
 	return job, p.problems.Sorted()
 }
 
@@ -214,6 +220,10 @@ func ParseJob(file string, data []byte) (job Job, problems Problems) {
 type parser struct {
 	file     string
 	problems Problems
+	// templates, when set, collects the nodes the parser reads as text with
+	// placeholders (see template and plainTemplate), so a caller can ask which
+	// fields of a step are templates without keeping a list of its own.
+	templates map[*yaml.Node]bool
 }
 
 func (p *parser) add(line int, format string, args ...any) {

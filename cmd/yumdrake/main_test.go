@@ -112,3 +112,41 @@ func TestVersion(t *testing.T) {
 		t.Errorf("stdout = %q, want %q", got, version.String())
 	}
 }
+
+func TestValidateFollowsAnIncludeInTheJobsFolder(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "inventory")
+	if err := os.CopyFS(dir, os.DirFS(validTree)); err != nil {
+		t.Fatal(err)
+	}
+	original, err := os.ReadFile(filepath.Join(validTree, "jobs", "deploy-backend.yaml")) //nolint:gosec // fixed fixture path
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, _, _ := strings.Cut(string(original), "\nsteps:\n")
+	job := head + "\nsteps:\n  - include: steps/roll.yaml\n    as: roll\n"
+	steps := "apiVersion: yumdrake/v1\nkind: Steps\nsteps:\n  - name: config\n    use: copy-config\n    group: backends\n"
+	jobFile := filepath.Join(dir, "jobs", "with-include.yaml")
+	if err := os.MkdirAll(filepath.Join(dir, "jobs", "steps"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(jobFile, []byte(job), 0o600); err != nil { //nolint:gosec // a file in the test's temporary folder
+		t.Fatal(err)
+	}
+	stepsFile := filepath.Join(dir, "jobs", "steps", "roll.yaml")
+	if err := os.WriteFile(stepsFile, []byte(steps), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if code, _, stderr := runCLI(t, "validate", dir, "--job", jobFile); code != 0 {
+		t.Fatalf("exit code = %d, want 0; stderr: %s", code, stderr)
+	}
+
+	// A problem in the steps file is reported against the job that includes it.
+	if err := os.WriteFile(stepsFile, []byte(strings.Replace(steps, "backends", "nowhere", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, _, stderr := runCLI(t, "validate", dir, "--job", jobFile)
+	if code != 1 || !strings.Contains(stderr, `include "steps/roll.yaml", step "config": step "roll-config" uses group "nowhere"`) {
+		t.Fatalf("exit code = %d, stderr: %s", code, stderr)
+	}
+}

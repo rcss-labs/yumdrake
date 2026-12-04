@@ -129,6 +129,15 @@ func TestReadFileAtCommit(t *testing.T) {
 	}
 }
 
+func TestReadFileOfAFolderIsErrNotRegularFile(t *testing.T) {
+	for _, body := range []string{`[{"type":"file"}]`, `{"type":"submodule"}`, `{"type":"file","encoding":"none","content":""}`} {
+		c := newTokenClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(w, body) }))
+		if _, err := c.ReadFile(context.Background(), "o/r", "sha", "x.yaml"); !errors.Is(err, ErrNotRegularFile) || errors.Is(err, ErrNotFound) {
+			t.Errorf("body %s: err = %v, want ErrNotRegularFile", body, err)
+		}
+	}
+}
+
 func TestBranchExists(t *testing.T) {
 	c := newTokenClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/branches/main") {

@@ -3,6 +3,7 @@
 package github
 
 import (
+	"bytes"
 	"context"
 	"crypto/rsa"
 	"encoding/base64"
@@ -21,6 +22,11 @@ import (
 
 // ErrNotFound is returned when GitHub answers 404.
 var ErrNotFound = errors.New("github: not found")
+
+// ErrNotRegularFile is returned by ReadFile for a path that exists but is not
+// a file the contents API returns whole: a folder, a submodule, or a file
+// larger than 1 MB.
+var ErrNotRegularFile = errors.New("github: not a regular file")
 
 // RateLimitError is returned when GitHub throttles the client.
 type RateLimitError struct{ RetryAfter time.Duration }
@@ -216,6 +222,10 @@ func (c *Client) ReadFile(ctx context.Context, repo, commit, path string) ([]byt
 	if err != nil {
 		return nil, err
 	}
+	// A folder is answered with a list of its entries.
+	if trimmed := bytes.TrimLeft(body, " \t\r\n"); len(trimmed) > 0 && trimmed[0] == '[' {
+		return nil, fmt.Errorf("github: %q is a folder: %w", path, ErrNotRegularFile)
+	}
 	var resp struct {
 		Type     string `json:"type"`
 		Encoding string `json:"encoding"`
@@ -225,7 +235,7 @@ func (c *Client) ReadFile(ctx context.Context, repo, commit, path string) ([]byt
 		return nil, errors.New("github: contents response could not be decoded")
 	}
 	if resp.Type != "file" || resp.Encoding != "base64" {
-		return nil, fmt.Errorf("github: %q is not a regular file", path)
+		return nil, fmt.Errorf("github: %q is not a regular file: %w", path, ErrNotRegularFile)
 	}
 	// The API wraps base64 across lines.
 	data, err := base64.StdEncoding.DecodeString(strings.NewReplacer("\n", "", "\r", "").Replace(resp.Content))

@@ -1371,6 +1371,60 @@ By default a step waits for the **whole** other step: every service must finish 
 
 > **Why choose one or the other?** `scope: service` is faster, and one service's failed config stops only that service. `scope: step` is safer when the services depend on each other and must all be ready before any of them changes.
 
+### Sharing steps between jobs: include
+
+When the same few steps appear in job after job, write them once in a **steps file** and let each job include it. A steps file is a YAML file of its own, in the same repository as the jobs:
+
+```yaml
+# jobs/shared/deploy-and-verify.yaml
+apiVersion: yumdrake/v1
+kind: Steps
+params: [group, health_path]
+steps:
+  - name: deploy
+    use: ecs-deploy
+    group: "{param.group}"
+  - name: verify
+    use: verify
+    group: "{param.group}"
+    url: "https://{service}.{env}.example.com{param.health_path}"
+    needs: [deploy]
+```
+
+`params` lists the blanks the file leaves for the job to fill. A step writes `{param.group}` where a value goes: in a group, in part of an address, anywhere a step takes text. A job includes the file in its `steps` list:
+
+```yaml
+groups:
+  backends:
+    services: [api]
+
+steps:
+  - name: config
+    use: copy-config
+    group: backends
+  - include: shared/deploy-and-verify.yaml
+    as: backend
+    with: { group: backends, health_path: /health }
+    needs: [config]
+  - name: announce
+    use: ecs-restart
+    group: backends
+    needs: [backend]
+```
+
+When Yumdrake reads the job, the include is replaced by the steps of the file, so the job has the steps `config`, `backend-deploy`, `backend-verify` and `announce`, exactly as if you had written them out. Everything else, the plan, the run and the definition in the web application, works on those plain steps. The Definition tab says which include a step came from.
+
+- `include` is the path of the steps file, relative to the folder of the job file, in the same repository and at the same commit as the job. It must end in `.yaml`, and it may not start with `/` or have a `..` part: a job can include only files in its own folder and below it.
+- `as` is required. Every step of the file is added as `<as>-<name>`, and the `needs` inside the file are renamed the same way, so the same file can be included twice under two names.
+- `with` gives every param a text value. A missing or unknown param is a problem. A value may contain the usual placeholders, such as `{env}`; they are filled in as for any step. `{param.x}` works only inside a steps file.
+- `needs` on the include goes to every step of the file that needs nothing inside the file.
+- Another step may write `needs: [backend]`, the `as` of the include: it then needs the include's last steps, the ones no other step of the file needs. It may also name one step, `backend-verify`.
+- A steps file cannot include another file, and at most 20 includes are allowed in a job. The expanded job keeps the limit of 200 steps.
+- `when` on the include goes onto every step of the file that has no `when`; a step that has its own gets both, joined with `and`. It is refused, naming the step, when that would mix `and` with `or`. A param can give a whole `when` or part of one in the steps file.
+- A problem in an included step is reported at the include's line in the job, naming the file and the step: `include "shared/deploy-and-verify.yaml", step "verify": ...`.
+
+When someone changes a steps file, every job that includes it is read again. If the file is broken, each of those jobs shows the problem and keeps its last good version, as for a job file with a mistake. `yumdrake validate --job` reads the steps files from the folder of the job file. For a step-by-step example see [Share steps between jobs](share-steps-between-jobs.md).
+
 ### Optional: max_parallel
 
 ```yaml

@@ -19,6 +19,9 @@ type Problem struct {
 	File    string `json:"file"`
 	Line    int    `json:"line"`
 	Message string `json:"message"`
+	// step names the step of a steps file the problem is about, when it is
+	// known; an include reports it as part of the message.
+	step string
 }
 
 // Problems is a list of problems; it also implements error.
@@ -232,7 +235,10 @@ type Step struct {
 	// 0 means not set.
 	Count int    `json:"count,omitempty"`
 	Needs []Need `json:"needs"`
-	Line  int    `json:"line"`
+	Line  int    `json:"line"` // for a step that came from an include: the include's line in the job file
+	// Include says which include the step came from; nil for a step written in
+	// the job file. It is kept for display only: nothing downstream reads it.
+	Include *StepInclude `json:"include,omitempty"`
 	// When is the text of a condition, as written: the step runs for a service
 	// only when it holds in the run's environment. "" means always.
 	When string `json:"when,omitempty"`
@@ -378,4 +384,14 @@ type Job struct {
 	Approval     *Approval `json:"approval"`
 	SlackChannel string    `json:"slack_channel"`
 	Steps        []Step    `json:"steps"`
+	// Includes lists the steps files the job included, as paths relative to the
+	// repository root, cleaned, in order of first use.
+	Includes []string `json:"includes,omitempty"`
+}
+
+// StepInclude records where a step of an expanded job came from.
+type StepInclude struct {
+	File string `json:"file"` // the include's path as written in the job file
+	As   string `json:"as"`   // the include's `as`
+	Step string `json:"step"` // the step's name inside the steps file
 }
