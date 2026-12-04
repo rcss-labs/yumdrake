@@ -345,3 +345,14 @@ func TestWorkflowStepIdentityFollowsWhatIsSent(t *testing.T) {
 		}
 	}
 }
+
+func TestIdentityChangesWithAllowFailureOfAStep(t *testing.T) {
+	step := StepPlan{Name: "warm", Use: "verify", URL: "https://x.example.com/"}
+	plain := Manifest{Environment: "dev", AWSAccount: "1", Services: []Service{{Name: "site", Steps: []StepPlan{step}}}}
+	allowed := step
+	allowed.AllowFailure = true
+	changed := Manifest{Environment: "dev", AWSAccount: "1", Services: []Service{{Name: "site", Steps: []StepPlan{allowed}}}}
+	if Identity(plain) == Identity(changed) {
+		t.Fatal("whether a failure of a step fails the run is what an approver approves: it must change the identity")
+	}
+}

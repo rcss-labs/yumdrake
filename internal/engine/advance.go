@@ -566,6 +566,10 @@ func transitionLine(from, to, reason string) (level, text string) {
 	case "succeeded":
 		text += "every step succeeded. Locks released."
 		level = "ok"
+		if strings.HasPrefix(reason, SucceededWithWarningsPrefix) {
+			text = fmt.Sprintf("Run moved from %s to %s: no step failed except those allowed to. Locks released.", from, to)
+			level = "warn"
+		}
 	case "partially_succeeded":
 		text += "some steps succeeded and some did not. Locks released."
 		level = "warn"

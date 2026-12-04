@@ -174,6 +174,10 @@ type StepPlan struct {
 	// Identity, so an approver sees it.
 	Retry *PlannedRetry `json:"retry,omitempty"`
 
+	// AllowFailure is set when a leg of the step that fails does not fail the
+	// run. Part of Identity, so an approver sees it.
+	AllowFailure bool `json:"allow_failure,omitempty"`
+
 	// Restore is set for a restore-publish step: the publish it puts back.
 	Restore *RestorePublish `json:"restore,omitempty"`
 

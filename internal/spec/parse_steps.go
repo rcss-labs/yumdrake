@@ -118,7 +118,29 @@ func (p *parser) step(n *yaml.Node) Step {
 	if node := fields["retry"]; node != nil {
 		step.Retry = p.retry(node, &step)
 	}
+	if node := fields["allow_failure"]; node != nil {
+		step.AllowFailure = p.allowFailure(node, step.Use)
+	}
 	return step
+}
+
+// allowFailureRefused lists the actions that change what runs in production: a
+// failed one must fail the run, so it cannot be allowed to.
+var allowFailureRefused = []string{"copy-config", "ecs-deploy", "lambda-deploy", "s3-publish", "ecr-promote", "cf-origin"}
+
+// allowFailure reads allow_failure: a literal true or false (a quoted or
+// templated value is not a boolean, so a param can never give it), refused
+// as true on the actions that deploy a version.
+func (p *parser) allowFailure(n *yaml.Node, use string) bool {
+	value := p.boolean(n, "allow_failure")
+	if value == nil || !*value {
+		return false
+	}
+	if contains(allowFailureRefused, use) {
+		p.add(n.Line, "allow_failure is not allowed on %s steps: a failed deploy must fail the run", use)
+		return false
+	}
+	return true
 }
 
 func (p *parser) noteTemplate(n *yaml.Node) {

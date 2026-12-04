@@ -73,7 +73,7 @@ var (
 		"alias", "payload", "qualifier",
 		"command", "container",
 		"pattern", "watch",
-		"channel", "text", "retry",
+		"channel", "text", "retry", "allow_failure",
 	}
 	inputFields        = []string{"type", "title", "help", "default", "required", "min", "max", "max_length", "pattern", "options"}
 	retryFields        = []string{"attempts", "wait"}

@@ -340,6 +340,9 @@ func validateOutputUses(job Job, inv Inventory, add addProblem) {
 					report(reader.Line, "step %q (%s) has no output %q; it has: %s", ref.Step, producer.Use, ref.Name, strings.Join(names, ", "))
 				}
 			}
+			if producer.AllowFailure && producer.Name != reader.Name {
+				report(reader.Line, "%s", readsAllowedMessage(reader.Name, producer.Name))
+			}
 			switch {
 			case slicesIndexName(graph.neededSameGroup(reader), ref.Step) >= 0:
 			case graph.reachSetHas(reader, ref.Step):

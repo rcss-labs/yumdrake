@@ -283,6 +283,7 @@ steps:
 | `steps[].retry` | mapping | No | Only on `verify`, `git-checkout`, `run-code`, `cf-invalidation`, `ecs-scale`, `ecr-promote` and `s3-action` with `do: get`. Tries a failed leg again. See [retry](#retry). |
 | `steps[].retry.attempts` | integer | With `retry` | The total number of tries, 2 to 5. |
 | `steps[].retry.wait` | duration | No | The pause before each new try, `0s` to `10m`. Default `10s`. |
+| `steps[].allow_failure` | boolean | No | `true` or `false` (default `false`), written out: never from a `{param.x}` or an input. A leg of the step that fails (after its `retry` tries) does not fail the run. Not on `copy-config`, `ecs-deploy`, `lambda-deploy`, `s3-publish`, `ecr-promote` or `cf-origin`. See [allow_failure](#allow_failure). |
 | `steps[].channel` | string | `slack-message` | Required. A channel starting with `#`, in quotes. |
 | `steps[].text` | string | `slack-message` | Required. The message, 1 to 2000 characters, line breaks allowed. Placeholders work, `{run}` included. |
 | `steps[].stable_for` | duration | No | Only on `verify` steps. How long the service must stay healthy without a break. From `1s` to `1h`. Default `30s`. |
@@ -792,6 +793,26 @@ always:
 - **Shown.** The log says `Try 1 of 3 failed: <reason>. Trying again in 30s.` The run page shows `try 2 of 3` on the leg, and `succeeded on try 2` once it passed after a retry. After the last try the run fails with the last reason prefixed `after 3 tries: `.
 - Steps that `need` the step wait through its retries and see only the final result. `run-code` keeps its own `retries_on_interruption` for a Spot reclaim inside one try; `retry` counts whole failed tries on top of it. Restore and "run the failed services again" are not affected.
 - A bad `retry` is refused with `retry attempts ...` (not 2 to 5), `retry wait "x" is not a duration such as 30s or 2m` or `retry wait "x" must be between 0s and 10m`.
+
+### allow_failure
+
+```yaml
+- name: warm-cache
+  use: lambda-invoke
+  group: functions
+  allow_failure: true
+```
+
+For a step that is worth trying but not worth failing a deploy over (warming a cache, posting a marker).
+
+- **What it means.** A leg of the step that ends `failed`, after its `retry` tries, is shown as `failed (allowed)`. It does not fail the run, does not release `on_failure`, never starts the automatic `restore`, and the steps that `need` the step run even though it failed (a step that needs `warm-cache` runs after `warm-cache` failed, with no output from it), for that service and for a whole-step need (`scope: step`). The leg stays a failed leg in the numbers: the analytics "top failing" list counts it, and the leg's own reason is kept.
+- **The end.** A run whose only failures are allowed ends `succeeded`, with the end reason `Succeeded with warnings: warm-cache failed for api, web` (up to 5 services per step, then `and N more`). The API's state stays `succeeded`; `summary.allowed_failures` lists the legs, and each leg has `allowed: true`. The run page, the run lists and the command line say `with warnings` beside the status, and the finished Slack message says `Succeeded with warnings` and lists `Allowed to fail: <step> failed for <service> (<reason>)`. A run that also had a real failure ends `failed` or `partially_succeeded` as usual and the message lists the allowed failures after its own. Schedules' last result, analytics and the running-versions record read the run as succeeded.
+- **Never allowed.** An `unknown` outcome still waits for a person (`needs_reconciliation`, locks held) and still skips the steps that need it; a cancelled leg is not a failure, and a cancel still cancels. A leg a timeout ended is a failure (or unknown, when the change may have been made) like any other and is allowed only when it is `failed`. A leg skipped because a step it needs failed (without `allow_failure`) is not allowed.
+- **Run the failed services again.** A service that failed only legs of steps with `allow_failure` is not run again: the button counts it as updated. A service with a real failure is run again with all its steps, as always.
+- **Refused with `on_success`.** When `on_success.steps` holds a step that changes what runs (`cf-origin`), no ordinary step may have `allow_failure`: `allow_failure is not allowed on step "migrate": step "switch" of on_success.steps changes what runs, and it would run after a failure`. `always` and `on_failure` are not affected.
+- **Refused.** A step a deploy step needs, directly or through other steps in the same job: `allow_failure is not allowed on step "migrate": step "deploy" needs it and changes what runs, so it must not run after a failure`; the deploy steps are `copy-config`, `ecs-deploy`, `lambda-deploy`, `s3-publish`, `ecr-promote` and `cf-origin`. On the actions that change what runs in production: `allow_failure is not allowed on <action> steps: a failed deploy must fail the run` for `copy-config`, `ecs-deploy`, `lambda-deploy`, `s3-publish`, `ecr-promote` and `cf-origin`. A step that reads the workspace files or an output of a step with `allow_failure` (it needs the step) is refused: `step "x" reads what step "y" writes, and "y" may fail (allow_failure: true), so what it writes may not be there`. In a steps file the value must be `true` or `false` written out: `{param.x}` is refused (`{param.x} cannot be used in allow_failure`).
+- **In on_failure.steps.** It works there: a failure step that failed with `allow_failure` is not named in ` Also failed afterwards: ` and does not change how the run ended.
+- **The plan.** The approver sees `allow_failure` on the step in the plan (it is part of what the approval is for), in the plan panel and in `yumdrake run` and `runs show`.
 
 ### slack-message
 

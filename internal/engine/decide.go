@@ -567,7 +567,8 @@ func finish(v View, cancelRequested bool) Decision {
 	case !v.Run.AnyPhaseStarted() && cancelRequested:
 		return Decision{NewState: "cancelled", ReleaseLocks: true, SkipLegs: heldLegs(v)}
 	}
-	end := ordinaryOutcome(legs, after)
+	allowed := allowedStepIDs(v.Steps)
+	end := ordinaryOutcome(legs, after, allowed)
 	if !cancelRequested {
 		if phase := nextPhase(v, end); phase != "" {
 			return startPhase(v, phase, end)
@@ -579,7 +580,12 @@ func finish(v View, cancelRequested bool) Decision {
 		return endAfterSteps(v, after, end, cancelRequested)
 	}
 	if end == "succeeded" { // also a run with no step legs
-		return Decision{NewState: "succeeded", ReleaseLocks: true, SkipLegs: heldLegs(v)}
+		d := Decision{NewState: "succeeded", ReleaseLocks: true, SkipLegs: heldLegs(v)}
+		// A run whose only failures were allowed says so: it is not a plain success.
+		if warnings := AllowedFailures(v.Steps, legs); len(warnings) > 0 {
+			d.Reason = AllowedWarningsReason(warnings)
+		}
+		return d
 	}
 	return Decision{NewState: end, ReleaseLocks: true, SkipLegs: heldLegs(v), RestoreAutomatically: restoresOnFailure(v.Run)}
 }
@@ -606,20 +612,23 @@ func nextPhase(v View, end string) string {
 
 // ordinaryOutcome is the state a run ends in from the legs of its ordinary
 // steps (not those of the steps after the run): succeeded when all of them
-// succeeded, failed when none did, partially_succeeded otherwise.
-func ordinaryOutcome(legs []store.Leg, after map[int64]string) string {
-	succeeded, total := 0, 0
+// succeeded, failed when none did, partially_succeeded otherwise. A failed leg
+// of a step with allow_failure is neither: it does not make the run fail, and
+// it is not a success that keeps a failed run from being "failed".
+func ordinaryOutcome(legs []store.Leg, after map[int64]string, allowed map[int64]bool) string {
+	succeeded, problems := 0, 0
 	for _, l := range legs {
-		if l.Kind != "step" || isAfterLeg(l, after) {
+		if l.Kind != "step" || isAfterLeg(l, after) || isAllowedFailure(l, allowed) {
 			continue
 		}
-		total++
 		if l.State == legSucceeded {
 			succeeded++
+		} else {
+			problems++
 		}
 	}
 	switch {
-	case succeeded == total:
+	case problems == 0:
 		return "succeeded"
 	case succeeded > 0:
 		return "partially_succeeded"
@@ -679,40 +688,67 @@ func otherOutcomePhase(end string) string {
 // is not reported as a plain success when a step that ought to follow it did
 // not. That is not a failed deploy, so it neither starts on_failure steps (they
 // are skipped for good) nor a restore.
+//
+// A failed leg of an after-step with allow_failure is no failure: it does not
+// turn a succeeded run into "Failed afterwards" (the run says "Succeeded with
+// warnings" instead) and it is named apart, as "Allowed to fail afterwards",
+// when the run failed.
 func endAfterSteps(v View, after map[int64]string, end string, cancelRequested bool) Decision {
-	var failedSteps []store.RunStep
+	var failedSteps, allowedSteps []store.RunStep
 	seen := map[int64]bool{}
+	allowed := allowedStepIDs(v.Steps)
 	for _, l := range v.Legs {
 		if !isAfterLeg(l, after) || l.State != legFailed || seen[*l.StepID] {
 			continue
 		}
 		seen[*l.StepID] = true
 		for _, s := range v.Steps {
-			if s.ID == *l.StepID {
+			if s.ID != *l.StepID {
+				continue
+			}
+			// A failure step that is allowed to fail is not a failure: it is named apart.
+			if allowed[s.ID] {
+				allowedSteps = append(allowedSteps, s)
+			} else {
 				failedSteps = append(failedSteps, s)
 			}
 		}
 	}
-	sort.Slice(failedSteps, func(i, j int) bool { return failedSteps[i].Position < failedSteps[j].Position })
-	names := make([]string, len(failedSteps))
-	for i, s := range failedSteps {
-		names[i] = s.Name
+	byPosition := func(steps []store.RunStep) []string {
+		sort.Slice(steps, func(i, j int) bool { return steps[i].Position < steps[j].Position })
+		names := make([]string, len(steps))
+		for i, s := range steps {
+			names[i] = s.Name
+		}
+		return names
 	}
+	failedNames, allowedNames := byPosition(failedSteps), byPosition(allowedSteps)
 	d := Decision{NewState: end, ReleaseLocks: true, SkipLegs: heldLegs(v)}
 	if end == "succeeded" && phaseReleased(v, store.PhaseOnFailure) {
 		end, d.NewState = "failed", "failed" // cannot happen: failure steps are released only for a run with a leg that did not succeed
 	}
 	switch end {
 	case "succeeded":
-		if len(names) > 0 {
+		switch {
+		case len(failedNames) > 0:
 			d.NewState = "failed"
-			d.Reason = FailedAfterwardsPrefix + strings.Join(names, ", ")
+			d.Reason = FailedAfterwardsPrefix + strings.Join(failedNames, ", ")
+		default:
+			if warnings := AllowedFailures(v.Steps, v.Legs); len(warnings) > 0 {
+				d.Reason = AllowedWarningsReason(warnings)
+			}
 		}
 	default:
 		d.RestoreAutomatically = restoresOnFailure(v.Run)
-		if len(names) > 0 {
-			d.Reason = defaultEndReason(end) + AlsoFailedAfterwards + strings.Join(names, ", ")
+		if len(failedNames) > 0 || len(allowedNames) > 0 {
+			d.Reason = defaultEndReason(end)
 		}
+		if len(failedNames) > 0 {
+			d.Reason += AlsoFailedAfterwards + strings.Join(failedNames, ", ")
+		}
+	}
+	if len(allowedNames) > 0 && d.NewState != "succeeded" {
+		d.Reason = strings.TrimSpace(firstNonEmpty(d.Reason, defaultEndReason(d.NewState))) + AllowedToFailAfterwards + strings.Join(allowedNames, ", ")
 	}
 	if cancelRequested && alwaysCutShort(v, after) {
 		d.Reason = strings.TrimSpace(firstNonEmpty(d.Reason, defaultEndReason(d.NewState)) + " " + AlwaysDidNotRunNote)
@@ -744,6 +780,11 @@ func firstNonEmpty(a, b string) string {
 // AlsoFailedAfterwards is added to the end reason of a failed run when a step
 // of its on_failure block failed too; the names of the steps follow.
 const AlsoFailedAfterwards = " Also failed afterwards: "
+
+// AllowedToFailAfterwards is added to the end reason of a failed run when a
+// step of its on_failure block with allow_failure failed: it did not fail the
+// run, but the run's reader should not lose it. The names follow.
+const AllowedToFailAfterwards = " Allowed to fail afterwards: "
 
 // decideReconciling leaves needs_reconciliation only for a final state. While
 // any leg is unknown or unsettled (a check-again leg was requeued) the run
@@ -937,7 +978,13 @@ func judgeNeeds(service string, needs []spec.Need, perService bool, stepsByName 
 		}
 		for _, nl := range considered {
 			switch nl.State {
-			case legFailed, legSkipped, legCancelled, legUnknown:
+			case legFailed:
+				if needed.AllowFailure {
+					// Allowed to fail: whatever needs it runs as after a success.
+					continue
+				}
+				return needsSkip
+			case legSkipped, legCancelled, legUnknown:
 				// An unknown needed leg skips its dependents like a failed
 				// one, so the run settles into needs_reconciliation.
 				return needsSkip

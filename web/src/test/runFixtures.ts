@@ -51,10 +51,12 @@ const legStates: LegState[] = ['pending', 'queued', 'claimed', 'running', 'succe
 export function summarizeLegs(legs: RunLeg[]): RunSummaryCounts {
   const counts = Object.fromEntries(legStates.map((state) => [state, 0])) as RunSummaryCounts['counts']
   const failures: RunSummaryCounts['failures'] = []
+  const allowed_failures: RunSummaryCounts['failures'] = []
   for (const leg of legs) {
     counts[leg.state] += 1
     if (leg.state === 'failed' || leg.state === 'unknown') {
-      failures.push({
+      // A failed leg of a step with allow_failure is listed apart, as the server does.
+      ;(leg.allowed ? allowed_failures : failures).push({
         leg_id: leg.id,
         service: leg.service,
         step: leg.step,
@@ -65,7 +67,7 @@ export function summarizeLegs(legs: RunLeg[]): RunSummaryCounts {
       })
     }
   }
-  return { counts, failures }
+  return allowed_failures.length > 0 ? { counts, failures, allowed_failures } : { counts, failures }
 }
 
 // The list row's services are the run page's service progress, as the server computes them with the same rule.

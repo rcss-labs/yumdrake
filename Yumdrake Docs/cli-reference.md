@@ -224,7 +224,7 @@ Lists runs, newest first. `--state` may be repeated and takes the states listed 
 yumdrake runs show RUN [-o json]
 ```
 
-Shows a run: its state and why, its steps and services, and every failure with its full reason. The text output does not print leg ids; `-o json` does. To get the ids of the legs that need attention:
+Shows a run: its state and why, its steps and services, and every failure with its full reason. A succeeded run that had failures allowed by `allow_failure` reads `succeeded (with warnings)`, shows those legs as `failed (allowed)` and lists them under `Allowed to fail:` (`runs list` says `with warnings` too). The text output does not print leg ids; `-o json` does. To get the ids of the legs that need attention:
 
 ```sh
 yumdrake runs show 14 -o json | jq '.summary.failures[] | {leg_id, service, state}'
