@@ -62,16 +62,16 @@ func logCheckInventory(t *testing.T) Inventory {
 }
 
 func TestLogCheckParses(t *testing.T) {
-	steps := `  - {name: watch, use: log-check, group: backends, pattern: '?ERROR ?panic', max: 5, watch: 5m, retry: {attempts: 2}, when: '{label} == "dev"'}
+	steps := `  - {name: watch, use: log-check, group: backends, pattern: '?ERROR ?panic', max: 5, watch: 5m, when: '{label} == "dev"'}
   - {name: bare, use: log-check, group: backends, pattern: ERROR, watch: 1m}
-  - {name: filled, use: log-check, group: backends, pattern: '{{ $.level = "{level}" }}', max: 100000, watch: 1h}
+  - {name: filled, use: log-check, group: backends, pattern: '{{ $.level = "{level}" }}', max: 10000, watch: 1h}
 `
 	job, problems := ParseJob("jobs/api.yaml", []byte(jobYAML(logsGroup, steps)))
 	if len(problems) > 0 {
 		t.Fatalf("parse: %v", problems)
 	}
 	watch, _ := job.Step("watch")
-	if watch.Pattern != "?ERROR ?panic" || watch.Max != "5" || watch.Watch != 5*time.Minute || watch.Retry == nil || watch.When == "" {
+	if watch.Pattern != "?ERROR ?panic" || watch.Max != "5" || watch.Watch != 5*time.Minute || watch.Retry != nil || watch.When == "" {
 		t.Errorf("watch = %+v", watch)
 	}
 	if bare, _ := job.Step("bare"); bare.Max != "" || bare.MaxMatches() != 0 || bare.Watch != time.Minute {
@@ -81,7 +81,7 @@ func TestLogCheckParses(t *testing.T) {
 		t.Errorf("MaxMatches = %d", watch.MaxMatches())
 	}
 	filled, _ := job.Step("filled")
-	if filled.MaxMatches() != 100000 || !filled.UsesPlaceholder("level") {
+	if filled.MaxMatches() != 10000 || !filled.UsesPlaceholder("level") {
 		t.Errorf("filled = %+v", filled)
 	}
 	expanded, err := filled.Expand(map[string]string{"level": "ERROR"})
@@ -104,8 +104,8 @@ func TestLogCheckParseRejections(t *testing.T) {
 		{"watch too short", "{name: a, use: log-check, group: backends, pattern: ERROR, watch: 30s}", "watch 30s must be between 1m and 1h"},
 		{"watch too long", "{name: a, use: log-check, group: backends, pattern: ERROR, watch: 61m}", "watch 1h1m0s must be between 1m and 1h"},
 		{"watch junk", "{name: a, use: log-check, group: backends, pattern: ERROR, watch: soon}", `watch "soon" is not a duration`},
-		{"max negative", "{name: a, use: log-check, group: backends, pattern: ERROR, watch: 5m, max: -1}", "max is -1, must be between 0 and 100000"},
-		{"max too big", "{name: a, use: log-check, group: backends, pattern: ERROR, watch: 5m, max: 100001}", "max is 100001, must be between 0 and 100000"},
+		{"max negative", "{name: a, use: log-check, group: backends, pattern: ERROR, watch: 5m, max: -1}", "max is -1, must be between 0 and 10000"},
+		{"max too big", "{name: a, use: log-check, group: backends, pattern: ERROR, watch: 5m, max: 10001}", "max is 10001, must be between 0 and 10000"},
 		{"max placeholder", "{name: a, use: log-check, group: backends, pattern: ERROR, watch: 5m, max: \"{n}\"}", "max must be a whole number"},
 		{"timeout", "{name: a, use: log-check, group: backends, pattern: ERROR, watch: 5m, timeout: 10m}", `timeout is not allowed on log-check steps, because watch is its length`},
 		{"pattern on verify", "{name: a, use: verify, group: backends, pattern: ERROR}", `pattern is only allowed on log-check steps, but step "a" uses "verify"`},
@@ -213,7 +213,41 @@ func TestLogCheckActionRules(t *testing.T) {
 	if class, err := step.ChangeClass(); err != nil || class != ChangesNoAccount {
 		t.Errorf("class = %q, %v", class, err)
 	}
-	if reason := retryAllowed(step); reason != "" {
-		t.Errorf("retry refused: %s", reason)
+	if reason := retryAllowed(step); reason == "" {
+		t.Error("log-check must refuse retry")
 	}
+}
+
+// Whoever starts a run could type a pattern that matches nothing and switch the
+// check off, so an input is refused in pattern; vars, built-ins and params stay.
+func TestLogCheckPatternRefusesAnInputButTakesOtherPlaceholders(t *testing.T) {
+	inputs := "  needle: {type: text}\n"
+	step := func(pattern string) string {
+		return "  - {name: a, use: log-check, group: backends, pattern: '" + pattern + "', watch: 5m}\n"
+	}
+	_, problems := ParseJob("jobs/api.yaml", []byte(withInputs(inputs, logsGroup, step("{input.needle}"))))
+	expectProblem(t, problems, "pattern cannot use an input: whoever starts the run could switch the check off")
+	_, problems = ParseJob("jobs/api.yaml", []byte(withInputs(inputs, logsGroup, step("ERROR {input.needle}"))))
+	expectProblem(t, problems, "pattern cannot use an input")
+	for _, allowed := range []string{"{level}", "{env}", "{service} {label}", "ERROR"} {
+		if _, problems := ParseJob("jobs/api.yaml", []byte(withInputs(inputs, logsGroup, step(allowed)))); len(problems) > 0 {
+			t.Errorf("%s refused: %v", allowed, problems)
+		}
+	}
+
+	// A steps file: a param is allowed, an input is refused at the include.
+	file := stepsFileWith("params: [word]\n", "  - {name: w, use: log-check, group: backends, pattern: \"{param.word}\", watch: 1m}\n")
+	job, problems, _ := includeInputsRun(t, "  - include: shared/s.yaml\n    as: s\n    with: {word: ERROR}\n", map[string]string{sharedPath: file})
+	if len(problems) > 0 || len(job.Steps) != 1 || job.Steps[0].Pattern != "ERROR" {
+		t.Errorf("a param: %v %+v", problems, job.Steps)
+	}
+	file = stepsFileWith("", "  - {name: w, use: log-check, group: backends, pattern: \"{input.reason}\", watch: 1m}\n")
+	_, problems, _ = includeInputsRun(t, "  - include: shared/s.yaml\n    as: s\n", map[string]string{sharedPath: file})
+	expectProblem(t, problems, "pattern cannot use an input")
+}
+
+// retry would give a leg that failed on the count a second window and let it pass.
+func TestLogCheckRefusesRetry(t *testing.T) {
+	_, problems := ParseJob("jobs/api.yaml", []byte(jobYAML(logsGroup, "  - {name: a, use: log-check, group: backends, pattern: ERROR, watch: 5m, retry: {attempts: 2}}\n")))
+	expectProblem(t, problems, "retry is not allowed on log-check steps: repeating them is not known to be safe")
 }

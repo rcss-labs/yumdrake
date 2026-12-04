@@ -115,7 +115,7 @@ const MaxGroupSize = 10000
 // Limits of a log-check step.
 const (
 	MaxLogPatternLength = 500 // characters
-	MaxLogMatches       = 100000
+	MaxLogMatches       = 10000
 	MinLogWatch         = time.Minute
 	MaxLogWatch         = time.Hour
 )

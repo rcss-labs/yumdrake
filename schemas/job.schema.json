@@ -284,9 +284,9 @@
           ]
         },
         "max": {
-          "description": "asg-action with do: set, and ecs-scale (the auto scaling maximum): the maximum size, 0 to 10000, or a placeholder that fills in to one. log-check: how many matching log lines are allowed, a whole number from 0 to 100000 (default 0), no placeholder; the Go validator enforces the ranges.",
+          "description": "asg-action with do: set, and ecs-scale (the auto scaling maximum): the maximum size, 0 to 10000, or a placeholder that fills in to one. log-check: how many matching log lines are allowed, a whole number from 0 to 10000 (default 0), no placeholder; the Go validator enforces the ranges.",
           "oneOf": [
-            {"type": "integer", "minimum": 0, "maximum": 100000},
+            {"type": "integer", "minimum": 0, "maximum": 10000},
             {"type": "string", "pattern": "\\{[a-z][a-z0-9_]*\\}"}
           ]
         },
@@ -519,7 +519,7 @@
           "type": "object",
           "additionalProperties": false,
           "required": ["attempts"],
-          "description": "Try the step again when it fails. Only on verify, git-checkout, run-code, cf-invalidation, ecs-scale, log-check, ecr-promote and s3-action with do: get; the Go validator enforces that.",
+          "description": "Try the step again when it fails. Only on verify, git-checkout, run-code, cf-invalidation, ecs-scale, ecr-promote and s3-action with do: get; the Go validator enforces that.",
           "properties": {
             "attempts": {
               "type": "integer",

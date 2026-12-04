@@ -94,7 +94,10 @@ type fakeAWS struct {
 	// failReads maps the number of the read call (1-based, counted over all calls) to the error it fails with.
 	failReads func(n int, now time.Time) error
 	reads     []readCall
-	nextID    int
+	// calls counts every FilterLogEvents call, pages included; onCall runs at the start of each.
+	calls  int
+	onCall func(n int)
+	nextID int
 
 	// ECS
 	serviceTaskDef string
@@ -144,6 +147,10 @@ func (f *fakeAWS) FilterLogEvents(_ context.Context, in *cloudwatchlogs.FilterLo
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	now := f.clock.Now()
+	f.calls++
+	if f.onCall != nil {
+		f.onCall(f.calls)
+	}
 	token := aws.ToString(in.NextToken)
 	if token == "" {
 		f.reads = append(f.reads, readCall{group: aws.ToString(in.LogGroupName), start: aws.ToInt64(in.StartTime), end: aws.ToInt64(in.EndTime), pattern: aws.ToString(in.FilterPattern), at: now})

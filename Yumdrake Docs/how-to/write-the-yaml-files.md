@@ -957,8 +957,8 @@ steps:
 
 | Field | Meaning |
 | --- | --- |
-| `pattern` | A CloudWatch Logs **filter pattern**: the syntax of the filter box in the console. 1 to 500 characters, placeholders allowed. Required. |
-| `max` | How many matching lines are allowed: a whole number from 0 to 100000. Left out: 0, so one match fails the step. |
+| `pattern` | A CloudWatch Logs **filter pattern**: the syntax of the filter box in the console. 1 to 500 characters, placeholders allowed (vars, built-in ones and `{param.x}`, but not `{input.x}`: `pattern cannot use an input: whoever starts the run could switch the check off`). Required. |
+| `max` | How many matching lines are allowed: a whole number from 0 to 10000. Left out: 0, so one match fails the step. |
 | `watch` | How long the log is watched: from `1m` to `1h`. Required. |
 
 Three patterns to start from (the match is on the text of each log event):
@@ -970,15 +970,15 @@ Three patterns to start from (the match is on the text of each log event):
 How it counts:
 
 - The leg counts the events that match from the moment it starts until `watch` has passed, reading about every 15 seconds. It fails as soon as the count is above `max`, with `<n> log lines matched "<pattern>" in <group>, more than the <max> allowed`, and succeeds when `watch` has passed otherwise. With several log groups the count is the total.
-- An event is counted once, however the reads overlap or the pages split it, and an event that CloudWatch shows a little late is still counted. The last read begins after `watch` has ended.
+- An event is counted once, however the reads overlap or the pages split it, and an event that CloudWatch shows a little late is still counted. The last read begins a minute after `watch` has ended, so the step ends about a minute after `watch`; an event stamped inside the watch that CloudWatch shows later than that is not seen.
 - The start time is the leg's start. It is kept when a runner dies and another takes the leg over, so the watch does not begin again.
-- Cancelling stops the watch. `retry` is allowed (reading is safe to repeat; a new try counts from its own start) and `when` works. `timeout` is not taken: `watch` is the length.
+- Cancelling stops the watch. `when` works. `timeout` is not taken (`watch` is the length) and neither is `retry`: a leg that failed on the count would get a second window and could pass. Failed reads are already repeated inside the leg.
 
-Which log groups: the service's `logs` block, or, without one, the `awslogs` groups of the containers of the service's current task definition, read when the leg starts so that a deploy earlier in the run is seen. A service with neither gets no leg. A leg that finds no log group fails (`no log group to watch`), and a leg whose reads fail for more than 2 minutes in a row fails with that reason: the step never reports success without having read.
+Which log groups: the service's `logs` block, or, without one, the `awslogs` groups of the containers of the service's current task definition, read when the leg starts so that a deploy earlier in the run is seen. A service with neither gets no leg. A leg that finds no log group fails (`no log group to watch`), and a leg whose reads fail for more than 2 minutes in a row fails with that reason: the step never reports success without having read. Throttling, server trouble and connection errors are repeated; an error that waiting cannot cure (an invalid pattern, access denied, a log group that does not exist) fails the leg at once with the error code.
 
 **What is shown.** The run log shows the first 5 matching lines, each cut to 300 characters, and the count. These lines are shown to everyone who can see the run, so do not use a pattern that matches lines with secrets or personal data. Nothing else from the log is stored.
 
-**Access.** Set `enable_log_check = true` and name the log groups in `log_group_names` in the target account's Terraform. See [Connect an AWS account](connect-an-aws-account.md).
+**Access.** Set `enable_log_check = true` and name the log groups in `log_group_names` in the target account's Terraform. The permission covers log groups of the account in its configured region only: a container whose `awslogs-region` names another region cannot be read. See [Connect an AWS account](connect-an-aws-account.md).
 
 Not covered: regular expressions beyond what filter patterns give, metric alarms, logs outside CloudWatch, and watching before the step starts.
 
@@ -1529,7 +1529,7 @@ How long the step waits for one service before it gives up. Without it the wait 
 
 A check that fails once because a service was still warming up, or a download that hit a network blip, would fail the whole run. With `retry` the leg that failed waits `wait` and is tried again, up to `attempts` tries in all, and starts clean each time. The log says `Try 1 of 3 failed: <reason>. Trying again in 30s.`, the run page shows `try 2 of 3`, and a leg that passed later says `succeeded on try 2`. If the last try fails, the run fails with the last reason, starting `after 3 tries: `. `timeout` applies to each try, and steps that `need` this step wait through the tries.
 
-Only for actions that are safe to repeat: `verify`, `git-checkout`, `run-code`, `cf-invalidation`, `ecs-scale`, `log-check`, `ecr-promote` and `s3-action` with `do: get`. An unknown outcome and a cancelled run are never tried again. `run-code` also has `retries_on_interruption` for a Spot reclaim inside one try; `retry` counts whole failed tries on top of it.
+Only for actions that are safe to repeat: `verify`, `git-checkout`, `run-code`, `cf-invalidation`, `ecs-scale`, `ecr-promote` and `s3-action` with `do: get`. An unknown outcome and a cancelled run are never tried again. `run-code` also has `retries_on_interruption` for a Spot reclaim inside one try; `retry` counts whole failed tries on top of it.
 
 ### Optional: when
 
@@ -2197,7 +2197,7 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `steps[].max_parallel` | No | At least 1. Left out: no limit. |
 | `steps[].when` | No | A one-line condition in quotes, for example `'{label} == "prod"'`. The step runs for a service only when it is true. |
 | `steps[].timeout` | No | A duration. On every action except `copy-config` and `log-check`. Left out: 15 minutes (30 for `s3-action`, `run-code` and `s3-publish`). At most 6 hours on `run-code`. |
-| `steps[].retry` | No | `attempts` (2 to 5) and `wait` (`0s` to `10m`, default `10s`). Only on `verify`, `git-checkout`, `run-code`, `cf-invalidation`, `ecs-scale`, `log-check`, `ecr-promote` and `s3-action` with `do: get`. |
+| `steps[].retry` | No | `attempts` (2 to 5) and `wait` (`0s` to `10m`, default `10s`). Only on `verify`, `git-checkout`, `run-code`, `cf-invalidation`, `ecs-scale`, `ecr-promote` and `s3-action` with `do: get`. |
 | `steps[].channel`, `steps[].text` | With `slack-message` | The channel, starting with `#` and in quotes, and the message (1 to 2000 characters; placeholders work). |
 | `steps[].stable_for` | No | A duration from 1 second to 1 hour. Only on `verify` steps. Left out: 30 seconds. |
 | `steps[].count` | No | A whole number from 1 to 10000. Only on `ecs-resume` and `asg-action` steps. Used only when nothing was recorded. |
@@ -2205,7 +2205,7 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `steps[].min`, `steps[].max`, `steps[].desired` | With `asg-action` `set` and `ecs-scale`, at least one | A whole number from 0 to 10000, or a placeholder that fills in to one. |
 | `steps[].pattern` | With `log-check` | A CloudWatch Logs filter pattern, 1 to 500 characters; placeholders work. |
 | `steps[].watch` | With `log-check` | A duration from `1m` to `1h`. |
-| `steps[].max` | No | On `log-check`: how many matching lines are allowed, 0 to 100000, default 0. (On `asg-action` `set` and `ecs-scale` it is a size: see above.) |
+| `steps[].max` | No | On `log-check`: how many matching lines are allowed, 0 to 10000, default 0. (On `asg-action` `set` and `ecs-scale` it is a size: see above.) |
 | `steps[].command` | With `ecs-run-task` | A list of 1 to 50 texts of at most 1024 characters; placeholders in each. One item is one argument. |
 | `steps[].container` | No | `ecs-run-task` only: the container that runs `command`. Left out: the only essential container. |
 | `steps[].from` | With `get`, `put` and `s3-publish` | `get`: an S3 location. `put` and `s3-publish`: a workspace path. Placeholders only in an S3 location. |

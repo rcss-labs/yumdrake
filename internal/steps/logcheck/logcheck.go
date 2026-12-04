@@ -31,6 +31,8 @@
 //
 // A read that is not answered or is throttled is repeated until reads have
 // failed for readFailureLimit in a row; then the leg fails with the error code.
+// An error that waiting cannot cure (an invalid pattern, access denied, a log
+// group that does not exist) fails the leg at once.
 //
 // IAM actions called: logs:FilterLogEvents on the log groups, and, for a
 // service without a logs block, ecs:DescribeServices and
@@ -46,11 +48,14 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs"
 	"github.com/aws/aws-sdk-go-v2/service/ecs"
+	"github.com/aws/smithy-go"
 
 	"github.com/rcss-labs/yumdrake/internal/awsx"
 	"github.com/rcss-labs/yumdrake/internal/manifest"
@@ -142,8 +147,10 @@ const (
 	readOverlap = 2 * time.Minute
 	// readFailureLimit is how long reads may fail in a row before the leg fails.
 	readFailureLimit = 2 * time.Minute
-	// settle is how long after the end of the watch the last read begins.
-	settle = 10 * time.Second
+	// settle is how long after the end of the watch the last read begins:
+	// events stamped inside the watch that CloudWatch shows up to this much
+	// later are counted, and later ones are not seen.
+	settle = time.Minute
 	// maxShown and maxLineChars cap what of the log reaches the leg log.
 	maxShown     = 5
 	maxLineChars = 300
@@ -332,6 +339,10 @@ func (l *leg) findGroups() *queue.Outcome {
 			l.env.Log("warn", "Stopped while looking for the log groups; the outcome is not known.")
 			return l.stopped("unknown", "stopped while looking for the log groups", "")
 		}
+		if l.env.CancelRequested(l.ctx) {
+			l.env.Log("warn", "Cancelled while looking for the log groups.")
+			return l.stopped("cancelled", "cancelled while looking for the log groups", "")
+		}
 		if clock.Now().Sub(since) >= readFailureLimit {
 			l.env.Log("error", "The service's task definition could not be read for "+readFailureLimit.String()+" ("+resolve.ErrorCode(err)+").")
 			return l.stopped("failed", "could not read the service's task definition for "+readFailureLimit.String(), resolve.ErrorDetail("ecs:DescribeTaskDefinition", err))
@@ -425,6 +436,9 @@ func (l *leg) watch() queue.Outcome {
 			return l.notSaved
 		case l.ctx.Err() != nil:
 			continue // reported at the top of the loop
+		case !retryable(err):
+			l.env.Log("error", "The log could not be read ("+resolve.ErrorCode(err)+"); waiting would not help.")
+			return l.end("failed", "could not read the log: "+resolve.ErrorCode(err), resolve.ErrorDetail("logs:FilterLogEvents", err))
 		default:
 			if failingSince.IsZero() {
 				failingSince = now
@@ -447,6 +461,37 @@ func (l *leg) tooMany() queue.Outcome {
 	short := fmt.Sprintf("%d log lines matched \"%s\" in %s, more than the %d allowed", l.state.Count, l.plan.Pattern, groupNames(l.state.Groups), l.max)
 	l.env.Log("error", short+".")
 	return l.end("failed", short, "")
+}
+
+// permanentError marks a failure of the step's own reading that repeating
+// cannot cure.
+type permanentError struct{ msg string }
+
+func (e permanentError) Error() string { return e.msg }
+
+// retryable says whether a failed read is worth repeating: throttling, server
+// trouble and transport errors are; any other error code of the service
+// (an invalid pattern, access denied, a missing log group) is not.
+func retryable(err error) bool {
+	var permanent permanentError
+	if errors.As(err, &permanent) {
+		return false
+	}
+	var api smithy.APIError
+	if errors.As(err, &api) {
+		code := api.ErrorCode()
+		for _, part := range []string{"Throttl", "RequestLimitExceeded", "ServiceUnavailable", "InternalFailure", "InternalServer", "RequestTimeout", "SlowDown", "TooManyRequests"} {
+			if strings.Contains(code, part) {
+				return true
+			}
+		}
+		return false
+	}
+	var response *awshttp.ResponseError
+	if errors.As(err, &response) {
+		return response.HTTPStatusCode() >= 500
+	}
+	return true
 }
 
 // readAll reads every log group, for the window from a little before the
@@ -475,7 +520,7 @@ func (l *leg) readGroup(group manifest.LogGroup, from, to int64) error {
 	var token *string
 	for page := 0; ; page++ {
 		if page >= maxPages {
-			return fmt.Errorf("the log has more pages than the step reads")
+			return permanentError{"the log has more pages than the step reads"}
 		}
 		callCtx, cancel := l.callContext()
 		out, err := clients.Logs.FilterLogEvents(callCtx, &cloudwatchlogs.FilterLogEventsInput{
@@ -489,7 +534,7 @@ func (l *leg) readGroup(group manifest.LogGroup, from, to int64) error {
 		counted := false
 		for _, event := range out.Events {
 			if event.EventId == nil {
-				return fmt.Errorf("a log event came without an id")
+				return permanentError{"a log event came without an id"}
 			}
 			key := group.Region + "|" + group.Group + "|" + aws.ToString(event.EventId)
 			if _, dup := l.state.Seen[key]; dup {
@@ -537,7 +582,7 @@ func (l *leg) prune() {
 }
 
 // plainLine makes one line of the log safe to show: line breaks become spaces,
-// other control characters and bytes that are not valid UTF-8 are dropped, and
+// other control characters, format characters (bidi controls, zero-width marks) and bytes that are not valid UTF-8 are dropped, and
 // a line over maxLineChars characters is cut there and ends with an ellipsis.
 func plainLine(message string) string {
 	var b strings.Builder
@@ -551,7 +596,7 @@ func plainLine(message string) string {
 		if r == '\n' || r == '\r' {
 			r = ' '
 		}
-		if (r < 0x20 && r != '\t') || (r >= 0x7f && r <= 0x9f) {
+		if (r < 0x20 && r != '\t') || (r >= 0x7f && r <= 0x9f) || unicode.Is(unicode.Cf, r) {
 			continue
 		}
 		if chars == maxLineChars {

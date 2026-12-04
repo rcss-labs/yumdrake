@@ -118,9 +118,6 @@ func retryAllowed(step Step) string {
 	switch step.Use {
 	case "verify", "git-checkout", "run-code", "cf-invalidation", "ecs-scale":
 		return ""
-	case "log-check":
-		// Reading the log is safe to repeat, and a new try counts from its own start.
-		return ""
 	case "events-rule":
 		// A new try starts with no recorded operations, and the tag, the
 		// switch and the untag each leave the same result when repeated: a
@@ -408,11 +405,14 @@ func (p *parser) ecsRunTaskStep(n *yaml.Node, fields map[string]*yaml.Node, step
 }
 
 // logCheckStep reads pattern (a CloudWatch Logs filter pattern of 1 to 500
-// characters, placeholders allowed), max (a whole number from 0 to 100000, 0
+// characters, placeholders allowed), max (a whole number from 0 to 10000, 0
 // when left out) and watch (1m to 1h, required).
 func (p *parser) logCheckStep(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {
 	if node := p.require(fields, n, "pattern"); node != nil {
 		step.Pattern = p.template(node, "pattern")
+		if names, err := TemplateNames(step.Pattern); err == nil && usesInputName(names) {
+			p.add(node.Line, "pattern cannot use an input: whoever starts the run could switch the check off")
+		}
 		if strings.IndexFunc(step.Pattern, unicode.IsControl) >= 0 {
 			p.add(node.Line, "pattern must not contain control characters")
 		}

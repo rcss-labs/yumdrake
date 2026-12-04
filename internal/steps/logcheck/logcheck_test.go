@@ -3,6 +3,7 @@ package logcheck
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -16,8 +17,8 @@ import (
 
 func at(seconds int) time.Time { return t0.Add(time.Duration(seconds) * time.Second) }
 
-// The watch is 5m; the last read starts after it and a short settle for late ingestion.
-var lastReadAt = at(5*60 + 10)
+// The watch is 5m; the last read starts after it and a minute's settle for late ingestion.
+var lastReadAt = at(5*60 + 60)
 
 func TestWatchSucceedsWhenTheCountStaysWithinMaxAndReadsAfterTheWatchEnds(t *testing.T) {
 	f := newFixture(t)
@@ -114,6 +115,18 @@ func TestAnEventShownAfterTheWatchEndedButBeforeTheLastReadIsCounted(t *testing.
 	g.want(g.run(), "succeeded")
 }
 
+// An event stamped inside the watch can become visible a good while after it
+// ends: the settle is a minute, not seconds.
+func TestAnEventShownFortySecondsAfterTheWatchEndedIsStillCounted(t *testing.T) {
+	f := newFixture(t)
+	f.aws.add(groupWeb, "ERROR late arrival", at(299), at(340))
+	out := f.run()
+	f.want(out, "failed")
+	if f.count(out) != 1 {
+		t.Errorf("matches = %d", f.count(out))
+	}
+}
+
 // Review focus 3: the start time is the leg's start, kept when a runner dies.
 func TestAReplacementRunnerKeepsTheStartAndTheCountAndDoesNotCountTwice(t *testing.T) {
 	f := newFixture(t)
@@ -169,17 +182,27 @@ func TestReadFailuresAreRetriedAndASuccessNeverRestsOnAMissedRead(t *testing.T) 
 			t.Errorf("matches = %d", f.count(out))
 		}
 	})
+	t.Run("a connection error is retried", func(t *testing.T) {
+		f := newFixture(t)
+		f.aws.failReads = func(_ int, now time.Time) error {
+			if now.After(at(30)) && now.Before(at(90)) {
+				return errors.New("connection reset by peer")
+			}
+			return nil
+		}
+		f.want(f.run(), "succeeded")
+	})
 	t.Run("reads that fail for more than 2 minutes in a row fail the leg", func(t *testing.T) {
 		f := newFixture(t)
 		f.aws.failReads = func(_ int, now time.Time) error {
 			if now.After(at(30)) {
-				return apiError{"AccessDeniedException"}
+				return apiError{"ThrottlingException"}
 			}
 			return nil
 		}
 		out := f.run()
 		f.want(out, "failed")
-		if !strings.Contains(out.FailureShort+out.FailureDetail, "AccessDeniedException") {
+		if !strings.Contains(out.FailureShort+out.FailureDetail, "ThrottlingException") {
 			t.Errorf("the reason is missing: %q %q", out.FailureShort, out.FailureDetail)
 		}
 		if strings.Contains(out.FailureShort+out.FailureDetail+f.log(), "secret detail") {
@@ -211,6 +234,82 @@ func TestReadFailuresAreRetriedAndASuccessNeverRestsOnAMissedRead(t *testing.T) 
 		}
 		f.want(f.run(), "succeeded")
 	})
+}
+
+// A read error that waiting cannot cure fails the leg at the first read, naming
+// the service's error code.
+func TestPermanentReadErrorsFailTheLegAtOnce(t *testing.T) {
+	for _, code := range []string{"InvalidParameterException", "AccessDeniedException", "ResourceNotFoundException"} {
+		t.Run(code, func(t *testing.T) {
+			f := newFixture(t)
+			f.aws.failReads = func(int, time.Time) error { return apiError{code} }
+			out := f.run()
+			f.want(out, "failed")
+			if !strings.Contains(out.FailureShort+out.FailureDetail, code) || strings.Contains(out.FailureShort+out.FailureDetail+f.log(), "secret detail") {
+				t.Errorf("reason %q %q", out.FailureShort, out.FailureDetail)
+			}
+			if f.aws.calls != 1 || f.clock.sleeps != 0 {
+				t.Errorf("calls %d, sleeps %d: the leg went on after a permanent error", f.aws.calls, f.clock.sleeps)
+			}
+		})
+	}
+}
+
+// A runner that loses its lease in the middle of the last read must not report
+// a result, whatever the read returned.
+func TestALeaseLostInsideTheLastReadIsUnknown(t *testing.T) {
+	f := newFixture(t)
+	ctx, stop := context.WithCancel(context.Background())
+	f.ctx = ctx
+	f.aws.failReads = func(_ int, now time.Time) error {
+		if !now.Before(lastReadAt) {
+			stop()
+			return ctx.Err()
+		}
+		return nil
+	}
+	f.want(f.run(), "unknown")
+}
+
+// The step stops on the page where the count passes max, and each page that
+// counted something is saved before the next is asked for.
+func TestTheStepStopsOnThePageWherePassesMaxAndSavesEveryPage(t *testing.T) {
+	f := newFixture(t)
+	f.aws.pageSize = 2
+	f.plan.MaxMatches = 3
+	for i := range 10 {
+		f.aws.add(groupWeb, "ERROR n", at(10+i), t0)
+	}
+	var savedAtCall []int
+	f.aws.onCall = func(n int) {
+		var saved struct{ Count int }
+		_ = json.Unmarshal(f.env.Resumed, &saved)
+		savedAtCall = append(savedAtCall, saved.Count)
+	}
+	out := f.run()
+	f.want(out, "failed")
+	if f.aws.calls != 2 || f.count(out) != 4 {
+		t.Errorf("calls %d, matches %d: want to stop on page 2 with 4 counted", f.aws.calls, f.count(out))
+	}
+	if len(savedAtCall) != 2 || savedAtCall[1] != 2 {
+		t.Errorf("progress saved when each page was asked for: %v, want page 1's 2 counted to be saved before page 2", savedAtCall)
+	}
+}
+
+// Looking for the log groups is no reason to ignore a cancel.
+func TestCancelStopsTheSearchForLogGroups(t *testing.T) {
+	f := newFixture(t)
+	f.aws.ecsErr = apiError{"ThrottlingException"}
+	f.clock.onSleep = func(_ *fakeClock, n int) error {
+		if n == 2 {
+			f.env.SetCancel(true)
+		}
+		return nil
+	}
+	f.want(f.run(), "cancelled")
+	if f.clock.Now().After(at(60)) {
+		t.Errorf("kept looking until %v after the cancel", f.clock.Now())
+	}
 }
 
 // Review focus 2: no log group is a failure, never a success.
@@ -321,13 +420,24 @@ func TestALeaseLostMidWatchIsUnknownNotAResult(t *testing.T) {
 	f.want(f.run(), "unknown")
 }
 
+// Characters that reorder or hide text (bidi controls, zero-width marks: category Cf) are not shown.
+func TestFormatCharactersAreNotShown(t *testing.T) {
+	f := newFixture(t)
+	f.plan.MaxMatches = 5
+	f.aws.add(groupWeb, "ERROR a\u202eevil\u2066b\u200bc\ufeffd", at(10), at(10))
+	f.want(f.run(), "succeeded")
+	if !strings.Contains(f.log(), "Match 1: ERROR aevilbcd") {
+		t.Errorf("the line was not plain:\n%q", f.log())
+	}
+}
+
 // Review focus 4: at most 5 matching lines are shown, each cut to 300
 // characters, and nothing else from the log is kept.
 func TestOnlyTheFirstFiveMatchingLinesAreShownCutAndNothingElseIsStored(t *testing.T) {
 	f := newFixture(t)
 	f.plan.MaxMatches = 100
 	for i := range 8 {
-		f.aws.add(groupWeb, "ERROR "+strings.Repeat("x", 400)+"\x1b[31m tail\n", at(10+i), at(10+i))
+		f.aws.add(groupWeb, "ERROR \x1b[31m "+strings.Repeat("x", 400)+" tail\n", at(10+i), at(10+i))
 	}
 	f.aws.add(groupWeb, "INFO secret-looking-line password=hunter2", at(30), at(30))
 	f.aws.add(groupWeb, "ERROR short line", at(50), at(50))
