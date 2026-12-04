@@ -62,3 +62,21 @@ func TestAllowFailureNeededByADeployThroughAStepsFileIsRefused(t *testing.T) {
 		t.Fatalf("problems = %v", got)
 	}
 }
+
+func TestAllowFailureIsRefusedWhenOnSuccessHoldsAStepThatChangesWhatRuns(t *testing.T) {
+	ordinary := []Step{{Name: "migrate", Use: "verify", Group: "a", AllowFailure: true}, {Name: "build", Use: "verify", Group: "a"}}
+	block := func(use string) *StepBlock {
+		return &StepBlock{Steps: []Step{{Name: "switch", Use: use, Group: "a", OnSuccess: true}}}
+	}
+	const want = `allow_failure is not allowed on step "migrate": step "switch" of on_success.steps changes what runs, and it would run after a failure`
+	got := allowNeedsProblems(Job{Steps: ordinary, OnSuccess: block("cf-origin")})
+	if len(got) != 1 || got[0].Message != want {
+		t.Fatalf("problems = %v, want %q", got, want)
+	}
+	if got := allowNeedsProblems(Job{Steps: ordinary, OnSuccess: block("slack-message")}); len(got) != 0 {
+		t.Fatalf("slack-message in on_success: %v", got)
+	}
+	if got := allowNeedsProblems(Job{Steps: ordinary, Always: &StepBlock{Steps: []Step{{Name: "switch", Use: "cf-origin", Group: "a", Always: true}}}}); len(got) != 0 {
+		t.Fatalf("cf-origin in always: %v", got)
+	}
+}

@@ -581,6 +581,19 @@ func (j Job) workspaceWriters(reader, path string) ([]Step, *stepGraph) {
 // step needs, directly or through other steps: the deploy would go out after
 // the step failed.
 func validateAllowFailureNeeds(job Job, add addProblem) {
+	// on_success runs after every ordinary step has succeeded or been allowed to
+	// fail, so a step there that changes what runs would run after a failure.
+	for _, after := range job.StepsOfPhase(PhaseOnSuccess) {
+		if !contains(allowFailureRefused, after.Use) {
+			continue
+		}
+		for _, ordinary := range job.Steps {
+			if ordinary.AllowFailure {
+				add(ordinary.Line, "allow_failure is not allowed on step %q: step %q of on_success.steps changes what runs, and it would run after a failure", ordinary.Name, after.Name)
+			}
+		}
+		break
+	}
 	graph := newStepGraph(job.AllSteps())
 	for _, allowed := range job.AllSteps() {
 		if !allowed.AllowFailure {
