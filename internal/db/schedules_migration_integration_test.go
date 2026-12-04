@@ -54,6 +54,13 @@ func TestSchedulesMigrationGoesDownAndUpAgain(t *testing.T) {
 	if _, err := pool.Exec(ctx, "INSERT INTO grants (group_id, action) VALUES ($1, 'view_inventory')", groupID); err != nil {
 		t.Fatalf("a view_inventory grant: %v", err)
 	}
+	if _, err := provider.Down(ctx); err != nil { // the skipped steps of a run
+		t.Fatalf("down (skipped steps): %v", err)
+	}
+	var columnLeft bool
+	if err := pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'runs' AND column_name = 'skipped_steps')").Scan(&columnLeft); err != nil || columnLeft {
+		t.Fatalf("runs.skipped_steps after down: exists=%v err=%v", columnLeft, err)
+	}
 	if _, err := provider.Down(ctx); err != nil { // the inventory and secrets grants migration
 		t.Fatalf("down (inventory and secrets grants): %v", err)
 	}

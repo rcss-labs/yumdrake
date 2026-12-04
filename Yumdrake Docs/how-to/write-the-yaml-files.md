@@ -1234,6 +1234,20 @@ How long the step waits for one service before it gives up. Without it the wait 
 
 > **Why change it?** A service with many tasks or a slow start-up can need more than 15 minutes to roll. Raise the timeout for that step, so that a slow but healthy rollout is not reported as a failure.
 
+### Optional: when
+
+```yaml
+  - name: invalidate-cdn
+    use: cf-invalidation
+    group: frontends
+    when: '{label} == "prod"'
+    needs: [publish]
+```
+
+Run a step only in some environments, or only for some services. The step runs for a service when the condition is true in the environment of the run. Here the CDN is cleared in prod and left alone everywhere else. Write the condition in quotes. It compares `{label}`, `{env}`, `{service}`, `{account}` or a var of the service with a quoted text, using `==` or `!=`, and you may join comparisons with `and` or with `or` (not both in one condition).
+
+> **Why not two job files?** One file keeps the steps in one order. A run shows under its plan which steps it left out and why, so the person who approves sees what will not run. The full rules are in the [YAML reference](../yaml-reference.md#when).
+
 ### Optional: stable_for
 
 ```yaml
@@ -1833,6 +1847,7 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `steps[].group` | Yes | A group id from `groups`. |
 | `steps[].needs` | No | Step names, or mappings with `step` and `scope` (`step` or `service`). |
 | `steps[].max_parallel` | No | At least 1. Left out: no limit. |
+| `steps[].when` | No | A one-line condition in quotes, for example `'{label} == "prod"'`. The step runs for a service only when it is true. |
 | `steps[].timeout` | No | A duration. On every action except `copy-config`. Left out: 15 minutes (30 for `s3-action`, `run-code` and `s3-publish`). At most 6 hours on `run-code`. |
 | `steps[].stable_for` | No | A duration from 1 second to 1 hour. Only on `verify` steps. Left out: 30 seconds. |
 | `steps[].count` | No | A whole number from 1 to 10000. Only on `ecs-resume` and `asg-action` steps. Used only when nothing was recorded. |

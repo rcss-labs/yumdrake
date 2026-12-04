@@ -242,6 +242,31 @@ describe("the job page", () => {
     ).toBeInTheDocument();
   });
 
+  it("shows the when of a step", async () => {
+    makeTwoGroupJob();
+    const steps = mockState().jobs.find((job) => job.id === 1)!.definition!
+      .steps;
+    steps.push({
+      name: "invalidate-cdn",
+      use: "cf-invalidation",
+      group: "backends",
+      max_parallel: 0,
+      timeout: 0,
+      when: '{label} == "prod"',
+      needs: [],
+      line: 40,
+    });
+    renderJob("/jobs/deploy-backend?tab=definition");
+    const panel = await definitionPanel();
+    const step = within(panel).getByRole("listitem", { name: "invalidate-cdn" });
+    expect(
+      within(step).getByText('When {label} == "prod"'),
+    ).toBeInTheDocument();
+    // A step without a when says nothing about it.
+    const roll = within(panel).getByRole("listitem", { name: "roll-backends" });
+    expect(within(roll).queryByText(/^When /)).not.toBeInTheDocument();
+  });
+
   it("words the fields of an asg-action step, not the ECS sentence for its count", async () => {
     makeTwoGroupJob();
     mockState().jobs.find((job) => job.id === 1)!.definition!.steps.push({

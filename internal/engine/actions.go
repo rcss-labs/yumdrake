@@ -137,8 +137,15 @@ func (e *Engine) createIn(ctx context.Context, tx pgx.Tx, pr prepared, p auth.Pr
 			legs[i].QueuedAt = &queuedAt
 		}
 	}
+	skipped, err := json.Marshal(pr.built.Skipped) // nil encodes as null: the store keeps [] for none
+	if err != nil {
+		return store.Run{}, fmt.Errorf("create run: encode skipped steps: %w", err)
+	}
+	if pr.built.Skipped == nil {
+		skipped = []byte("[]")
+	}
 	run := store.Run{
-		Kind: "deploy", JobSourceID: pr.source.ID, JobID: pr.job.ID, JobSnapshot: pr.source.LastGood,
+		Kind: "deploy", SkippedSteps: skipped, JobSourceID: pr.source.ID, JobID: pr.job.ID, JobSnapshot: pr.source.LastGood,
 		InventoryCommit: pr.snapshot.Commit, JobCommit: pr.source.LastGoodCommit, InventorySnapshotID: pr.snapshot.ID,
 		Environment: pr.envName, Label: pr.environment.Label, AWSAccount: pr.environment.AWSAccount, FolderID: pr.source.FolderID,
 		Selection: pr.selectionJSON, LockResources: pr.built.Resources,

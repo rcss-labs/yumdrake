@@ -149,6 +149,11 @@
             "type": "integer",
             "minimum": 1
           },
+          "when": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "One-line condition: the step runs for a service only when it holds in the run's environment. Comparisons of {placeholder} or \"quoted text\" operands with == or !=, joined by and, or joined by or (not both). Uses {env}, {label}, {service}, {account} and the service's vars; {version} and {run} are not allowed. Must be quoted in YAML, for example when: '{label} == \"prod\"'."
+          },
           "timeout": {
             "type": "string",
             "description": "Go duration such as 15m. Valid for every action except copy-config; the Go validator enforces that.",
