@@ -2,9 +2,13 @@ package lambdainvoke
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/lambda"
 
 	"github.com/rcss-labs/yumdrake/internal/runner/runnertest"
 )
@@ -101,5 +105,42 @@ func TestARunWithoutSecretsLogsTheAnswerAsBefore(t *testing.T) {
 	f.want(f.run(), "succeeded")
 	if !strings.Contains(f.log(), `Answer: {"ok":true}`) {
 		t.Errorf("the log:\n%s", f.log())
+	}
+}
+
+// withLog is an answer whose log tail holds text.
+func withLog(status int32, body, logText string) func() (*lambda.InvokeOutput, error) {
+	return func() (*lambda.InvokeOutput, error) {
+		return &lambda.InvokeOutput{StatusCode: status, Payload: []byte(body),
+			LogResult: aws.String(base64.StdEncoding.EncodeToString([]byte(logText)))}, nil
+	}
+}
+
+func TestTheLogTailOfTheFunctionIsMasked(t *testing.T) {
+	f := newFixture(t, withLog(200, `{"ok":true}`, "connecting with hunter2-value\n"))
+	f.masker = maskingSecret
+	f.want(f.run(), "succeeded")
+	if strings.Contains(f.log(), "hunter2-value") || !strings.Contains(f.log(), "connecting with ***") {
+		t.Errorf("the log:\n%s", f.log())
+	}
+}
+
+func TestTheDetailOfANon200AnswerIsMasked(t *testing.T) {
+	f := newFixture(t, withLog(500, `{"error":"bad hunter2-value"}`, "x"))
+	f.masker = maskingSecret
+	out := f.run()
+	f.want(out, "failed")
+	if strings.Contains(out.FailureShort+out.FailureDetail+f.log(), "hunter2-value") || !strings.Contains(out.FailureDetail, "bad ***") {
+		t.Errorf("short %q detail %q\n%s", out.FailureShort, out.FailureDetail, f.log())
+	}
+}
+
+func TestTheDetailOfAFunctionErrorIsMasked(t *testing.T) {
+	f := newFixture(t, functionError("Unhandled", `{"errorType":"Boom","errorMessage":"password hunter2-value rejected"}`))
+	f.masker = maskingSecret
+	out := f.run()
+	f.want(out, "failed")
+	if strings.Contains(out.FailureShort+out.FailureDetail+f.log(), "hunter2-value") || !strings.Contains(out.FailureDetail, "password *** rejected") {
+		t.Errorf("short %q detail %q\n%s", out.FailureShort, out.FailureDetail, f.log())
 	}
 }

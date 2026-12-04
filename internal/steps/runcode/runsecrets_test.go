@@ -83,3 +83,24 @@ func TestRunSecretMaskerMasksTheValuesAndReadsNothingForARunWithoutSecrets(t *te
 		t.Errorf("mask = %v, err = %v, reads = %d", mask != nil, err, len(none.calls))
 	}
 }
+
+func TestWithASharedReadTheSecretsOfALegAreReadOnce(t *testing.T) {
+	sm := &fakeSecrets{values: map[string]string{npmARN: "npm-token-1234", dbARN: "db-password-5678"}}
+	data := manifestWithSecrets(t, []manifest.PlannedSecret{{Env: "A", Name: "npm_token", ARN: npmARN}, {Env: "B", Name: "db_password", ARN: dbARN}})
+	ctx := WithSharedSecretRead(context.Background())
+	holds, err := RunSecretCheck(sm)(ctx, data)
+	mask, err2 := RunSecretMasker(sm)(ctx, data)
+	if err != nil || err2 != nil || !holds("npm-token-1234") || mask("db-password-5678") != "***" {
+		t.Fatalf("holds %v %v, mask %v %v", holds != nil, err, mask != nil, err2)
+	}
+	if len(sm.calls) != 2 {
+		t.Errorf("reads = %d, want one per secret (2): %v", len(sm.calls), sm.calls)
+	}
+	// Without the shared read each asker reads on its own: the cache is per leg, never global.
+	sm.calls = nil
+	_, _ = RunSecretCheck(sm)(context.Background(), data)
+	_, _ = RunSecretMasker(sm)(context.Background(), data)
+	if len(sm.calls) != 4 {
+		t.Errorf("reads without sharing = %d, want 4", len(sm.calls))
+	}
+}

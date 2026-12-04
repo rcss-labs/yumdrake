@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sync"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
@@ -42,9 +43,34 @@ func RunSecretMasker(client SecretsAPI) func(ctx context.Context, manifestJSON [
 	}
 }
 
+type sharedKey struct{}
+
+// sharedRead is one read of the run's secrets that every asker of a leg shares.
+type sharedRead struct {
+	once sync.Once
+	m    *masker
+	err  error
+}
+
+// WithSharedSecretRead returns a context in which RunSecretCheck and
+// RunSecretMasker read the run's secrets once, for the first of them to ask,
+// and give the same answer to the others. Make one per leg: the values are
+// held for that leg only and never kept beyond it.
+func WithSharedSecretRead(ctx context.Context) context.Context {
+	return context.WithValue(ctx, sharedKey{}, &sharedRead{})
+}
+
 // runMasker reads the secrets the manifest's steps use and builds the masker of
 // their values; nil for none.
 func runMasker(ctx context.Context, client SecretsAPI, manifestJSON []byte) (*masker, error) {
+	if shared, ok := ctx.Value(sharedKey{}).(*sharedRead); ok {
+		shared.once.Do(func() { shared.m, shared.err = readMasker(ctx, client, manifestJSON) })
+		return shared.m, shared.err
+	}
+	return readMasker(ctx, client, manifestJSON)
+}
+
+func readMasker(ctx context.Context, client SecretsAPI, manifestJSON []byte) (*masker, error) {
 	var m manifest.Manifest
 	if err := json.Unmarshal(manifestJSON, &m); err != nil {
 		return nil, fmt.Errorf("the run's plan cannot be read")

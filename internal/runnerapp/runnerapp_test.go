@@ -1,8 +1,22 @@
 package runnerapp
 
 import (
+	"encoding/json"
+	"sync"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/lambda"
+	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
+
 	"context"
 	"fmt"
+	"github.com/rcss-labs/yumdrake/internal/manifest"
+	"github.com/rcss-labs/yumdrake/internal/runner/runnertest"
+	"github.com/rcss-labs/yumdrake/internal/steps/lambdainvoke"
+	"github.com/rcss-labs/yumdrake/internal/steps/outputguard"
+	"github.com/rcss-labs/yumdrake/internal/steps/resolve"
+	"github.com/rcss-labs/yumdrake/internal/steps/runcode"
+	"github.com/rcss-labs/yumdrake/internal/store"
 	"strings"
 	"testing"
 
@@ -29,7 +43,8 @@ func TestEveryActionWithFixedOutputsIsGuardedAndNoOtherIs(t *testing.T) {
 		g.Register(kind, plainExecutor{})
 	}
 	for _, kind := range withOutputs {
-		if !strings.Contains(fmt.Sprintf("%T", registered[kind]), "outputguard.") {
+		shared, ok := registered[kind].(sharedSecretRead)
+		if !ok || !strings.Contains(fmt.Sprintf("%T", shared.inner), "outputguard.") {
 			t.Errorf("%s is registered as %T, not behind the output guard", kind, registered[kind])
 		}
 	}
@@ -37,5 +52,72 @@ func TestEveryActionWithFixedOutputsIsGuardedAndNoOtherIs(t *testing.T) {
 		if _, plain := registered[kind].(plainExecutor); !plain {
 			t.Errorf("%s is wrapped although it has no fixed outputs: %T", kind, registered[kind])
 		}
+	}
+}
+
+// secretsManager counts the reads of each secret.
+type secretsManager struct {
+	mu    sync.Mutex
+	reads int
+}
+
+func (s *secretsManager) GetSecretValue(context.Context, *secretsmanager.GetSecretValueInput, ...func(*secretsmanager.Options)) (*secretsmanager.GetSecretValueOutput, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.reads++
+	return &secretsmanager.GetSecretValueOutput{SecretString: aws.String("hunter2-value")}, nil
+}
+
+type answeringLambda struct {
+	resolve.LambdaAPI
+	body string
+}
+
+func (a answeringLambda) Invoke(context.Context, *lambda.InvokeInput, ...func(*lambda.Options)) (*lambda.InvokeOutput, error) {
+	return &lambda.InvokeOutput{StatusCode: 200, Payload: []byte(a.body)}, nil
+}
+
+// A registered lambda-invoke executor masks the function's answer in the log
+// with the secrets of the run, keeps the answer out of the outputs, and reads
+// each secret once for the whole leg.
+func TestTheRegisteredLambdaInvokeMasksTheAnswerAndReadsEachSecretOnce(t *testing.T) {
+	sm := &secretsManager{}
+	registered := recordingRegistrar{}
+	g := guardingRegistrar{Registrar: registered, secrets: outputguard.SecretCheck(runcode.RunSecretCheck(sm))}
+	deps := lambdaInvokeDeps(lambdainvoke.Deps{
+		AWS: func(context.Context, string, string, string) (aws.Config, error) { return aws.Config{}, nil },
+		Clients: func(aws.Config) lambdainvoke.Clients {
+			return lambdainvoke.Clients{Lambda: answeringLambda{body: `{"ok":true,"pw":"hunter2-value"}`}}
+		},
+	}, sm)
+	g.Register("lambda-invoke", lambdainvoke.New(deps))
+
+	m := manifest.Manifest{Services: []manifest.Service{{Name: "orders", Steps: []manifest.StepPlan{
+		{Name: "build", Use: "run-code", Secrets: []manifest.PlannedSecret{{Env: "PW", Name: "pw", ARN: "arn:aws:secretsmanager:eu-west-1:123456789012:secret:yumdrake-jobs/pw-AbC123"}}},
+		{Name: "call", Use: "lambda-invoke", Payload: "{}", Lambda: &manifest.PlannedLambda{Function: "fn", Region: "eu-west-1"}},
+	}}}}
+	raw, _ := json.Marshal(m)
+	task := queue.Claimed{
+		Leg:  store.Leg{ID: 1, Kind: "step", Service: "orders"},
+		Run:  store.Run{ID: 1, AWSAccount: "123456789012", Manifest: raw},
+		Step: &store.RunStep{Name: "call", Use: "lambda-invoke"},
+	}
+	env := &runnertest.Env{Attempt: 1}
+	out := registered["lambda-invoke"].Execute(context.Background(), env, task)
+	if out.State != "succeeded" {
+		t.Fatalf("outcome = %+v", out)
+	}
+	var log []string
+	for _, line := range env.Lines() {
+		log = append(log, line.Text)
+	}
+	if text := strings.Join(log, "\n"); strings.Contains(text, "hunter2-value") || !strings.Contains(text, `"pw":"***"`) {
+		t.Errorf("the answer is not masked in the log:\n%s", text)
+	}
+	if _, kept := out.Outputs["result"]; kept || out.Outputs["status"] != "200" {
+		t.Errorf("outputs = %v: the answer held a secret", out.Outputs)
+	}
+	if sm.reads != 1 {
+		t.Errorf("the secret was read %d times, want once for the leg", sm.reads)
 	}
 }
