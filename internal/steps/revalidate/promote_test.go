@@ -40,6 +40,20 @@ func promotedRun(t *testing.T, sourceHasImage bool) (queue.Outcome, *ecrfake.Wor
 // promotedRunWith says whether the deploy of the job waits for the promote.
 func promotedRunWith(t *testing.T, sourceHasImage, deployNeedsPromote bool) (queue.Outcome, *ecrfake.World, string) {
 	t.Helper()
+	steps := []spec.Step{
+		{Name: "promote", Use: "ecr-promote", Group: "all", From: "apps/web"},
+		{Name: "deploy", Use: "ecs-deploy", Group: "all"},
+	}
+	if deployNeedsPromote {
+		steps[1].Needs = []spec.Need{{Step: "promote", Scope: "step"}}
+	}
+	return promotedRunOf(t, sourceHasImage, steps)
+}
+
+// promotedRunOf re-checks a service whose manifest holds the promote's plan and
+// the promoted digest, for a job with the steps given.
+func promotedRunOf(t *testing.T, sourceHasImage bool, steps []spec.Step) (queue.Outcome, *ecrfake.World, string) {
+	t.Helper()
 	world := ecrfake.NewWorld()
 	t.Cleanup(world.Close)
 	world.AddRepository(account, "eu-west-1", "web", false)
@@ -69,13 +83,6 @@ func promotedRunWith(t *testing.T, sourceHasImage, deployNeedsPromote bool) (que
 			return resolve.Clients{ECS: h.aws, ECR: world.Client(cfg.AppID, cfg.Region), STS: accountSTS{cfg.AppID}}
 		},
 		Artifacts: h.artifacts,
-	}
-	steps := []spec.Step{
-		{Name: "promote", Use: "ecr-promote", Group: "all", From: "apps/web"},
-		{Name: "deploy", Use: "ecs-deploy", Group: "all"},
-	}
-	if deployNeedsPromote {
-		steps[1].Needs = []spec.Need{{Step: "promote", Scope: "step"}}
 	}
 	snapshot, err := json.Marshal(spec.Job{ID: "promote-and-deploy", Groups: []spec.Group{{ID: "all", Services: []string{"web"}}}, Steps: steps})
 	if err != nil {
@@ -123,5 +130,23 @@ func TestRevalidateChecksTheServiceRepositoryWhenTheDeployDoesNotNeedThePromote(
 	}
 	if out.State != "failed" || out.FailureShort != "changed since planning" {
 		t.Errorf("outcome = %q %q: the image is not in the service's repository", out.State, out.FailureShort)
+	}
+}
+
+// The manifest lists the steps that run for the service. A run-task that
+// waits for the promote but is skipped is not in it, so the plan did not pin
+// the promoted image for it, and the re-check judges the image as planned.
+func TestRevalidateIgnoresAPromoteWhoseImageStepIsNotInTheManifest(t *testing.T) {
+	steps := []spec.Step{
+		{Name: "promote", Use: "ecr-promote", Group: "all", From: "apps/web"},
+		{Name: "migrate", Use: "ecs-run-task", Group: "all", Command: []string{"./manage"}, When: `{label} == "dev"`, Needs: []spec.Need{{Step: "promote", Scope: "step"}}},
+	}
+	out, world, log := promotedRunOf(t, true, steps)
+	asked := false
+	for _, call := range world.Calls() {
+		asked = asked || strings.HasPrefix(call, "DescribeImages "+account+"/")
+	}
+	if !asked || out.State != "failed" {
+		t.Errorf("outcome %q, destination asked %v: the image is checked where the plan checked it\nlog:\n%s", out.State, asked, log)
 	}
 }

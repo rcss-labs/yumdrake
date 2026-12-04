@@ -76,7 +76,9 @@ func (j Job) GroupHasPromote(groupID string, runs func(Step) bool) bool {
 // image the deploy then uses, so the deploy's image check is made against what
 // they promote and not against the service's repository, where the image is
 // not yet. A promote that no such step waits for does not count: it may run
-// next to the deploy, which then deploys what the repository holds now. runs
+// next to the deploy, which then deploys what the repository holds now. The
+// plan keeps one image per service, so the steps of a group must agree about
+// waiting for it (reportMixedPromoteNeeds refuses a group that does not). runs
 // says whether a step runs for the service: a promote that its when skips
 // brings nothing, and a deploy that is skipped needs nothing.
 func (j Job) PromotionsFor(groupID string, runs func(Step) bool) []Step {

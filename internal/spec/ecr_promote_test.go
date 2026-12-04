@@ -262,3 +262,43 @@ func TestECRPromoteAcceptsWhen(t *testing.T) {
 		t.Errorf("when = %q", step.When)
 	}
 }
+
+// The plan records one image digest per service, which an ecs-deploy uses, so
+// a group cannot have an image-deploying step that waits for a promote beside
+// one that does not: the second would be pinned to an image it does not wait for.
+func TestECRPromoteRefusesImageStepsThatDisagreeAboutIt(t *testing.T) {
+	const head = "  - {name: promote, use: ecr-promote, group: backends, from: apps/api, from_account: \"222222222222\"}\n" +
+		"  - {name: deploy, use: ecs-deploy, group: backends, needs: [promote]}\n"
+	cases := []struct {
+		name, steps, fragment string
+	}{
+		{"a run-task that does not wait", head + "  - {name: cleanup, use: ecs-run-task, group: backends, command: [./manage]}\n",
+			`step "cleanup" deploys the group's image but does not wait for ecr-promote step "promote", which step "deploy" waits for`},
+		{"an image lambda-deploy that does not wait", head + "  - {name: fn, use: lambda-deploy, group: backends}\n",
+			`step "fn" deploys the group's image but does not wait for ecr-promote step "promote", which step "deploy" waits for`},
+		{"a second ecs-deploy that does not wait", head + "  - {name: deploy-2, use: ecs-deploy, group: backends}\n",
+			`step "deploy-2" deploys the group's image but does not wait for ecr-promote step "promote", which step "deploy" waits for`},
+		{"all of them wait", head + "  - {name: cleanup, use: ecs-run-task, group: backends, command: [./manage], needs: [deploy]}\n", ""},
+		{"a deploy of a zip is not an image deploy", head + "  - {name: fn, use: lambda-deploy, group: backends, from: dist}\n", ""},
+		{"none waits", "  - {name: promote, use: ecr-promote, group: backends, from: apps/api, from_account: \"222222222222\"}\n" +
+			"  - {name: deploy, use: ecs-deploy, group: backends}\n", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			job, problems := ParseJob("jobs/promote.yaml", []byte(jobYAML(promoteGroup, tc.steps)))
+			if len(problems) > 0 {
+				t.Fatalf("parse: %v", problems)
+			}
+			problems = ValidateJob(job, promoteInventory(t, ""))
+			if tc.fragment == "" {
+				for _, p := range problems {
+					if strings.Contains(p.Message, "deploys the group's image") {
+						t.Fatalf("unexpected: %v", p)
+					}
+				}
+				return
+			}
+			expectProblem(t, problems, tc.fragment)
+		})
+	}
+}

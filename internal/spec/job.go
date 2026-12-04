@@ -225,6 +225,44 @@ func validateSteps(job Job, add addProblem) {
 	}
 
 	reportCycles(first, add)
+	reportMixedPromoteNeeds(job, add)
+}
+
+// reportMixedPromoteNeeds refuses a group in which a step that deploys the
+// version's image waits for an ecr-promote step and another does not. The plan
+// records one image digest for a service, which an ecs-deploy uses, so the
+// steps must agree: a step that waits for no promote would be pinned to an
+// image that may not be in the repository when it runs.
+func reportMixedPromoteNeeds(job Job, add addProblem) {
+	graph := newStepGraph(job.Steps)
+	waits := map[string]Step{} // group -> the first image step that waits for a promote
+	promoteOf := map[string]Step{}
+	for _, step := range job.Steps {
+		if !step.DeploysImage() {
+			continue
+		}
+		for _, needed := range graph.neededSameGroup(step) {
+			if needed.Use == "ecr-promote" {
+				if _, found := waits[step.Group]; !found {
+					waits[step.Group], promoteOf[step.Group] = step, needed
+				}
+				break
+			}
+		}
+	}
+	for _, step := range job.Steps {
+		first, found := waits[step.Group]
+		if !found || !step.DeploysImage() || step.Name == first.Name {
+			continue
+		}
+		hasPromote := false
+		for _, needed := range graph.neededSameGroup(step) {
+			hasPromote = hasPromote || needed.Use == "ecr-promote"
+		}
+		if !hasPromote {
+			add(step.Line, "step %q deploys the group's image but does not wait for ecr-promote step %q, which step %q waits for: the plan keeps one image per service, so make every step that deploys the image wait for the promote, or none", step.Name, promoteOf[step.Group].Name, first.Name)
+		}
+	}
 }
 
 // reportCycles finds strongly connected components of the needs graph (Tarjan)

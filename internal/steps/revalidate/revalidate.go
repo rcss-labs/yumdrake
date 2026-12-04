@@ -367,9 +367,22 @@ func (r *revalidation) promotionOf(s manifest.Service) (manifest.StepPlan, bool)
 		return manifest.StepPlan{}, false
 	}
 	needed := map[string]bool{}
-	// The manifest lists only the steps that run for the service, and the match
-	// below is made against it, so every step counts here.
-	for _, step := range job.PromotionsFor(s.Group, func(spec.Step) bool { return true }) {
+	// The plan left out the steps that when skipped for this service. The
+	// manifest records the ones whose plan it keeps (promote, run-task and
+	// lambda-deploy among them); an action it keeps no step for (ecs-deploy)
+	// counts as running.
+	planned := map[string]bool{}
+	for _, step := range s.Steps {
+		planned[step.Name] = true
+	}
+	runs := func(step spec.Step) bool {
+		switch step.Use {
+		case "ecr-promote", "ecs-run-task", "lambda-deploy":
+			return planned[step.Name]
+		}
+		return true
+	}
+	for _, step := range job.PromotionsFor(s.Group, runs) {
 		needed[step.Name] = true
 	}
 	for _, step := range s.Steps {

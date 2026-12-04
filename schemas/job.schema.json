@@ -407,7 +407,7 @@
             "type": "object",
             "additionalProperties": false,
             "required": ["attempts"],
-            "description": "Try the step again when it fails. Only on verify, git-checkout, run-code, cf-invalidation and s3-action with do: get; the Go validator enforces that.",
+            "description": "Try the step again when it fails. Only on verify, git-checkout, run-code, cf-invalidation, ecs-scale, ecr-promote and s3-action with do: get; the Go validator enforces that.",
             "properties": {
               "attempts": {
                 "type": "integer",
