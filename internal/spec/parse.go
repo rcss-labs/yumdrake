@@ -50,7 +50,7 @@ var (
 	eventsSelectorFields = []string{"region", "tags", "bus"}
 	envFileFields        = []string{"name", "source_env_path", "destination_env_path"}
 	tomlFields           = []string{"name", "source_toml_path", "destination_toml_path", "source_account"}
-	jobFile              = []string{"job", "title", "folder", "environment", "inputs", "groups", "approval", "notify", "steps"}
+	jobFile              = []string{"job", "title", "folder", "environment", "inputs", "triggers", "groups", "approval", "notify", "steps"}
 	jobEnvironment       = []string{"labels"}
 	groupFields          = []string{"label", "services"}
 	approvalFields       = []string{"when", "expires", "slack"}
@@ -203,6 +203,11 @@ func ParseJobWith(file string, data []byte, resolve IncludeResolver) (job Job, p
 	}
 
 	job.Groups = p.groups(p.require(fields, root, "groups"))
+
+	job.Triggers = []Trigger{}
+	if node := fields["triggers"]; node != nil {
+		job.Triggers = p.triggers(node)
+	}
 
 	if node := fields["approval"]; node != nil {
 		job.Approval = p.approval(node)

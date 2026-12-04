@@ -385,7 +385,9 @@ type Job struct {
 	SlackChannel string    `json:"slack_channel"`
 	// Inputs are the questions the person starting a run answers, in file order.
 	Inputs []Input `json:"inputs"`
-	Steps  []Step  `json:"steps"`
+	// Triggers start runs without a person pressing Run; see Trigger.
+	Triggers []Trigger `json:"triggers"`
+	Steps    []Step    `json:"steps"`
 	// Includes lists the steps files the job included, as paths relative to the
 	// repository root, cleaned, in order of first use.
 	Includes []string `json:"includes,omitempty"`

@@ -50,6 +50,8 @@ func KnownFields(kind string) []string {
 		under("environment.", jobEnvironment)
 		paths = append(paths, "inputs.*")
 		under("inputs.*.", inputFields)
+		under("triggers[].", triggerFields)
+		paths = append(paths, "triggers[].inputs.*")
 		paths = append(paths, "groups.*")
 		under("groups.*.", groupFields)
 		under("approval.", approvalFields)
