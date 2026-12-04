@@ -149,14 +149,16 @@ type ServiceWork struct{ ECS, Config, Version bool }
 // that uses it runs, and also when no step of the group uses it (as it always
 // was); it is left out only when steps use it and every one of them is skipped.
 // ECS is used by the ECS actions, verify without a url and copy-config; Config
-// by copy-config; Version by every step that needs a version.
+// by copy-config; Version by every step that needs a version and by every step
+// that deploys the version's image (ecs-run-task runs it, though a group of
+// run-task steps alone needs no version).
 func (j Job) ServiceWorkFor(groupID string, runs func(Step) bool) ServiceWork {
 	var users, running [3]int
 	for _, step := range j.Steps {
 		if step.Group != groupID {
 			continue
 		}
-		uses := [3]bool{step.NeedsECS() || step.Use == "copy-config", step.Use == "copy-config", step.NeedsVersion()}
+		uses := [3]bool{step.NeedsECS() || step.Use == "copy-config", step.Use == "copy-config", step.NeedsVersion() || step.DeploysImage()}
 		for kind := range uses {
 			if !uses[kind] {
 				continue

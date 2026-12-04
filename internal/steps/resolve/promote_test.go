@@ -456,19 +456,7 @@ func TestLambdaImageDeployThatNeedsAPromoteUsesThePinnedDigest(t *testing.T) {
 		{Name: "deploy-fn", Use: "lambda-deploy", Group: "all", Alias: "live", Needs: []spec.Need{{Step: "promote", Scope: "step"}}},
 	}
 	h, task := newPromoteHarness(t, steps)
-	fn := newFakeLambda()
-	fn.fns[fnName].packageType = lambdatypes.PackageTypeImage
-	previous := h.deps.Clients
-	h.deps.Clients = func(cfg aws.Config) resolve.Clients {
-		clients := previous(cfg)
-		clients.Lambda = fn
-		return clients
-	}
-	inv := inventory()
-	inv.Services["api"] = spec.Service{Name: "api", Environments: map[string]spec.ServiceEnv{"prod-1": {
-		ECRRepository: apiRepoURI, Lambda: &spec.LambdaBlock{Function: fnName, Region: region},
-	}}}
-	h.deps.Inventory = func(context.Context, int64) (spec.Inventory, error) { return inv, nil }
+	useLambdaInventory(h)
 	out, m := h.run(t, task)
 	if out.State != "succeeded" {
 		t.Fatalf("State = %q (%s: %s)", out.State, out.FailureShort, out.FailureDetail)
@@ -482,4 +470,113 @@ func TestLambdaImageDeployThatNeedsAPromoteUsesThePinnedDigest(t *testing.T) {
 	if deploy.Lambda == nil || deploy.Lambda.Image != apiRepoURI+"@"+h.digest {
 		t.Errorf("lambda plan = %+v, want the image %s@%s", deploy.Lambda, apiRepoURI, h.digest)
 	}
+}
+
+// An ecs-run-task runs the group's image, so it counts as version work: with the
+// only promote skipped for the service, the plan still looks for the image in
+// the destination as it does when the job has no promote.
+func TestRunTaskKeepsTheImageCheckWhenItsOnlyPromoteIsSkipped(t *testing.T) {
+	steps := []spec.Step{
+		{Name: "promote", Use: "ecr-promote", Group: "all", From: "apps/{service}", FromAccount: buildAccount, FromRegion: promoteSourceRegion, When: `{label} == "dev"`},
+		{Name: "migrate", Use: "ecs-run-task", Group: "all", Command: []string{"./manage"}, Needs: []spec.Need{{Step: "promote", Scope: "step"}}},
+	}
+	h, task := newPromoteHarness(t, steps)
+	out, m := h.run(t, task)
+	image, ok := check(m, "api", "image exists")
+	if out.State != "failed" || !ok || image.Status != "failed" || strings.Contains(image.Detail, "promote") {
+		t.Fatalf("State = %q, image check = %+v (%v): the image is not in the destination", out.State, image, ok)
+	}
+	destDigest, _ := h.world.PushImage(account, region, apiRepoName, []byte("dest config"), [][]byte{[]byte("dest layer")}, "1.4.3")
+	out, m = h.run(t, task)
+	api := serviceOf(t, m, "api")
+	if out.State != "succeeded" || api.ImageDigest != destDigest || api.ECRRepository != apiRepoURI {
+		t.Errorf("State = %q, digest %q, repository %q, want the destination's %q", out.State, api.ImageDigest, api.ECRRepository, destDigest)
+	}
+}
+
+// The same for the image form of lambda-deploy.
+func TestLambdaImageDeployKeepsTheImageCheckWhenItsOnlyPromoteIsSkipped(t *testing.T) {
+	steps := []spec.Step{
+		{Name: "promote", Use: "ecr-promote", Group: "all", From: "apps/{service}", FromAccount: buildAccount, FromRegion: promoteSourceRegion, When: `{label} == "dev"`},
+		{Name: "deploy-fn", Use: "lambda-deploy", Group: "all", Alias: "live", Needs: []spec.Need{{Step: "promote", Scope: "step"}}},
+	}
+	h, task := newPromoteHarness(t, steps)
+	useLambdaInventory(h)
+	out, m := h.run(t, task)
+	c, ok := check(m, "api", "source readable deploy-fn")
+	if out.State != "failed" || !ok || c.Status != "failed" || strings.Contains(c.Detail, "promote") {
+		t.Fatalf("State = %q, check = %+v (%v): the image is not in the destination", out.State, c, ok)
+	}
+}
+
+// With the deploy skipped for the service and a promote that runs, nothing
+// deploys the image, so the plan does not expect the destination to hold it.
+func TestAPromoteWhoseDeployIsSkippedIsPlannedAsPromoteOnly(t *testing.T) {
+	steps := promoteSteps()
+	steps[1].When = `{label} == "dev"`
+	h, task := newPromoteHarness(t, steps)
+	out, m := h.run(t, task)
+	if out.State != "succeeded" {
+		t.Fatalf("State = %q (%s: %s)", out.State, out.FailureShort, out.FailureDetail)
+	}
+	if c, ok := check(m, "api", "image exists"); ok {
+		t.Errorf("an image check was made with no deploy to run: %+v", c)
+	}
+	if got := h.planStep(t, m); got.Digest != h.digest {
+		t.Errorf("promote plan = %+v", got)
+	}
+}
+
+// More than one promote brings the image: the deploy could not tell which to
+// use, for an ecs-deploy and for an image lambda-deploy alike.
+func TestMoreThanOnePromoteForTheImageFailsThePlan(t *testing.T) {
+	second := promoteSteps()[0]
+	second.Name = "promote-again"
+	need := func(names ...string) []spec.Need {
+		var needs []spec.Need
+		for _, name := range names {
+			needs = append(needs, spec.Need{Step: name, Scope: "step"})
+		}
+		return needs
+	}
+	cases := []struct {
+		name   string
+		deploy spec.Step
+		lambda bool
+		check  string
+	}{
+		{"ecs-deploy", spec.Step{Name: "deploy", Use: "ecs-deploy", Group: "all", Needs: need("promote", "promote-again")}, false, "image exists"},
+		{"lambda-deploy", spec.Step{Name: "deploy", Use: "lambda-deploy", Group: "all", Alias: "live", Needs: need("promote", "promote-again")}, true, "source readable deploy"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h, task := newPromoteHarness(t, []spec.Step{promoteSteps()[0], second, tc.deploy})
+			if tc.lambda {
+				useLambdaInventory(h)
+			}
+			out, m := h.run(t, task)
+			c, ok := check(m, "api", tc.check)
+			if out.State != "failed" || !ok || c.Status != "failed" || !strings.Contains(c.Detail, "more than one ecr-promote step brings the image of this service (promote, promote-again)") {
+				t.Errorf("State = %q, check = %+v (%v)", out.State, c, ok)
+			}
+		})
+	}
+}
+
+// useLambdaInventory gives the service "api" a Lambda function that is deployed
+// from an image, beside its repository.
+func useLambdaInventory(h *promoteHarness) {
+	fn := newFakeLambda()
+	fn.fns[fnName].packageType = lambdatypes.PackageTypeImage
+	previous := h.deps.Clients
+	h.deps.Clients = func(cfg aws.Config) resolve.Clients {
+		clients := previous(cfg)
+		clients.Lambda = fn
+		return clients
+	}
+	inv := inventory()
+	inv.Services["api"] = spec.Service{Name: "api", Environments: map[string]spec.ServiceEnv{"prod-1": {
+		ECRRepository: apiRepoURI, Lambda: &spec.LambdaBlock{Function: fnName, Region: region},
+	}}}
+	h.deps.Inventory = func(context.Context, int64) (spec.Inventory, error) { return inv, nil }
 }
