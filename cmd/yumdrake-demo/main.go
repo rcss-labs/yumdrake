@@ -42,6 +42,7 @@ Environment:
   YUMDRAKE_DEMO_DATA              directory with the sample inventory and jobs (default /demo/platform)
   YUMDRAKE_DEMO_ORCHESTRATOR_URL  where the orchestrator answers, for example http://orchestrator:8080 (required)
   YUMDRAKE_DEMO_AWS_ENDPOINT      where the local AWS answers, for example http://floci:4566 (required)
+  YUMDRAKE_DEMO_RUN_CODE_FILE     where to write the subnet and security group the runner's run-code steps use (optional)
   YUMDRAKE_PUBLIC_URL             the address people open (required)
   YUMDRAKE_DATABASE_URL, PGPASSWORD  the orchestrator's database (required)
 
@@ -151,6 +152,7 @@ func serve(getenv func(string) string, listen string, stdout, stderr io.Writer) 
 		return exitUsage
 	}
 	dataDir := filepath.Clean(valueOr(getenv, "YUMDRAKE_DEMO_DATA", "/demo/platform"))
+	runCodeFile := getenv("YUMDRAKE_DEMO_RUN_CODE_FILE")
 	gh, err := newDemoGitHub()
 	if err != nil {
 		log.Error("fake GitHub", "error", err.Error())
@@ -185,7 +187,15 @@ func serve(getenv func(string) string, listen string, stdout, stderr io.Writer) 
 		seedDone <- seed(ctx, seedConfig{
 			OrchestratorURL: orchestratorURL, PublicURL: publicURL, DatabaseURL: databaseURL, Log: log,
 			AWSEndpoint: awsEndpoint, AWS: demoAWS, BinaryImages: true,
-			OnAWS: func(frontend *frontendStack) error { return publishPlatform(gh, dataDir, frontend) },
+			OnAWS: func(frontend *frontendStack) error {
+				if err := publishPlatform(gh, dataDir, frontend); err != nil {
+					return err
+				}
+				if runCodeFile != "" {
+					return writeRunCodeSettings(runCodeFile, frontend)
+				}
+				return nil
+			},
 		})
 	}()
 

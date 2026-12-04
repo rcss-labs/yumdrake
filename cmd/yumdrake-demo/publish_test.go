@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -71,5 +73,25 @@ func TestThePlatformFilesAreServedOnlyOnceTheStandInsAreReplaced(t *testing.T) {
 		if strings.Contains(body, distributionStandIn(env)) {
 			t.Errorf("site.yaml still holds the stand-in id %s:\n%s", distributionStandIn(env), body)
 		}
+	}
+}
+
+// The emulator generates the ids of its default subnet and security group, and the runner is told them through a
+// file the seeder writes once they are known.
+func TestTheRunCodeSettingsFileNamesTheGeneratedIDs(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "run-code.env")
+	if err := writeRunCodeSettings(path, &frontendStack{Subnet: "subnet-0abc", SecurityGroup: "sg-0def"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(path) //nolint:gosec // a file of this test's own temporary directory
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "YUMDRAKE_RUN_CODE_SUBNETS=subnet-0abc\nYUMDRAKE_RUN_CODE_SECURITY_GROUPS=sg-0def\n"
+	if string(got) != want {
+		t.Errorf("file = %q, want %q", got, want)
+	}
+	if leftover, _ := filepath.Glob(path + ".tmp"); len(leftover) > 0 {
+		t.Errorf("a temporary file is left: %v", leftover)
 	}
 }
