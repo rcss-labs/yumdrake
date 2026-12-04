@@ -501,6 +501,42 @@ Takes a repository from GitHub instead of a build from S3: the whole repository,
 - **Run.** The runner downloads the archive of the pinned commit with the connection (read-only), removes the top folder GitHub puts around it and stores the tree as the workspace folder `to`. The log says `Checked out example-org/example-app at 1.2.3 (<commit>) into app: N files, M bytes.` The workspace rules apply: a repository with a symbolic link fails the step and names the link (`unsafe archive entry: "..." is a link; links are never unpacked`), and one that unpacks to more than `YUMDRAKE_WORKSPACE_MAX_UNPACKED_BYTES` or holds more than `YUMDRAKE_WORKSPACE_MAX_ENTRIES` entries fails the step. File modes are not kept, and neither are empty folders. Git history, submodules and LFS files are not part of the archive.
 - A later step reads the folder like any other workspace path: `run-code` with `path: app` and `needs: [checkout-app]`.
 
+### on_failure
+
+```yaml
+steps:
+  - name: stop-cron
+    use: events-rule
+    group: schedulers
+    do: disable
+  - name: deploy
+    use: ecs-deploy
+    group: backends
+    needs: [stop-cron]
+
+on_failure:
+  steps:
+    - name: start-cron-again
+      use: events-rule
+      group: schedulers
+      do: enable
+    - name: tell-oncall
+      use: slack-message
+      group: backends
+      channel: "#oncall"
+      text: "Deploy of {service} to {env} failed (run {run})"
+      needs: [start-cron-again]
+  restore: true
+```
+
+Steps that run only after a run has failed, and whether Yumdrake then restores what the run changed. Both keys are optional, but the block must set at least one.
+
+- **Steps.** At most 10, written like the steps above (`needs`, `when`, `retry`, `timeout` and the fields of their action work). A failure step may need only another failure step, and an ordinary step may not need a failure step. Step names are unique across the whole job. `include` is not allowed here. Not allowed: `copy-config`, `ecs-deploy`, `lambda-deploy`, `s3-publish` and `ecr-promote`, which change what runs rather than clean up: `step "x" uses ecs-deploy, which on_failure.steps does not allow`.
+- **Planned and approved with the run.** The failure steps are in the plan under "If the run fails", their locks are taken with the run's, and a failure step that changes another account triggers the same approval rule as an ordinary step. A failure step whose `when` is false for a service has no leg for it.
+- **When they run.** Once every ordinary leg is final and the run would end `failed` (no service was updated), the steps are released: the run page says `Running the steps for a failed run` and the run keeps its locks until they are done. They run once, even across restarts of the orchestrator. They never run for a run that succeeded or partly succeeded, was cancelled, or has an `unknown` leg; once a person settles the unknown leg as failed they run. A person can cancel them, and the run still ends `failed`.
+- **The end reason is kept.** If a failure step fails, the run's reason is the original one plus ` Also failed afterwards: <step>`, and the finished Slack message lists the failed step and service. The failure steps do not count towards "services updated".
+- **restore: true.** After the failure steps, Yumdrake creates the restore run that the Restore button would, as the person who asked for the run, for the services the run changed. It goes through every check of a manual restore: that person's permission at that moment, approval, open-run quotas and freezes. A restore that cannot be made leaves the run `failed` and says why on the run page, in the audit log and in the finished message: `Could not restore automatically: <reason>`. A run that changed nothing gets no restore. The restore run has no failure steps and never restores itself, and "Run the failed services again" builds a fresh run with its own failure steps.
+
 ### retry
 
 ```yaml

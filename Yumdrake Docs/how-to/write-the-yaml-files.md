@@ -1467,6 +1467,22 @@ A check that fails once because a service was still warming up, or a download th
 
 Only for actions that are safe to repeat: `verify`, `git-checkout`, `run-code`, `cf-invalidation`, `ecs-scale`, `ecr-promote` and `s3-action` with `do: get`. An unknown outcome and a cancelled run are never tried again. `run-code` also has `retries_on_interruption` for a Spot reclaim inside one try; `retry` counts whole failed tries on top of it.
 
+### Optional block: on_failure
+
+`on_failure` sits next to `steps` and holds steps that run only after a run has failed, and whether Yumdrake then restores what the run changed:
+
+```yaml
+on_failure:
+  steps:
+    - name: start-cron-again
+      use: events-rule
+      group: schedulers
+      do: enable
+  restore: true
+```
+
+Up to 10 steps, any action except `copy-config`, `ecs-deploy`, `lambda-deploy`, `s3-publish` and `ecr-promote`. They may `need` each other but not the ordinary steps, and ordinary steps may not need them. They run when every ordinary step is over and no service was updated, never for a succeeded, partly succeeded or cancelled run or one with an unknown outcome. See [Clean up after a failed run](clean-up-after-a-failed-run.md) and the [YAML reference](../yaml-reference.md#on_failure).
+
 ### Optional: when
 
 ```yaml
