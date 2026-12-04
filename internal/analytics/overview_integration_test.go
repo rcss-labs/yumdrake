@@ -90,7 +90,7 @@ type seed struct {
 
 type seedLeg struct {
 	use, service, reason, state string
-	afterwards                   bool // a leg of a step of the job's on_failure block
+	afterwards                  bool // a leg of a step of the job's on_failure block
 }
 
 func at(t time.Time) *time.Time { return &t }
@@ -299,7 +299,9 @@ func TestTopFailingWithCommonReason(t *testing.T) {
 	run := func(hour int, legs ...seedLeg) {
 		f.finished("failed", day(15, hour, 0), time.Minute, func(s *seed) { s.legs = legs })
 	}
-	failed := func(use, service, reason string) seedLeg { return seedLeg{use: use, service: service, reason: reason, state: "failed"} }
+	failed := func(use, service, reason string) seedLeg {
+		return seedLeg{use: use, service: service, reason: reason, state: "failed"}
+	}
 	run(1, failed("ecs-deploy", "api", "timeout"), failed("copy-config", "api", "timeout"), failed("ecs-deploy", "web", "rollback"))
 	run(2, failed("ecs-deploy", "api", "denied"), failed("ecs-deploy", "api", "timeout"))
 	run(3, failed("ecs-deploy", "web", "denied"), failed("ecs-deploy", "worker", ""))
