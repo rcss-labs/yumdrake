@@ -118,8 +118,11 @@ type ServiceEnv struct {
 	Vars          map[string]string `json:"vars,omitempty"`
 	// EC2 and ASG name EC2 instances and Auto Scaling groups by tags, for the
 	// ec2-action and asg-action steps; nil when the environment has none.
-	EC2      *TagSelector `json:"ec2,omitempty"`
-	ASG      *TagSelector `json:"asg,omitempty"`
+	EC2 *TagSelector `json:"ec2,omitempty"`
+	ASG *TagSelector `json:"asg,omitempty"`
+	// Events names EventBridge rules by tags (and optionally a bus), for the
+	// events-rule step; nil when the environment has none.
+	Events   *TagSelector `json:"events,omitempty"`
 	EnvFiles []EnvFile    `json:"env_files"`
 	Tomls    []Toml       `json:"tomls"`
 	Line     int          `json:"line"`
@@ -130,7 +133,21 @@ type ServiceEnv struct {
 type TagSelector struct {
 	Region string            `json:"region"`
 	Tags   map[string]string `json:"tags"`
-	Line   int               `json:"line,omitempty"`
+	// Bus is the EventBridge event bus of an events block; "" means the default
+	// bus. The ec2 and asg blocks have none.
+	Bus  string `json:"bus,omitempty"`
+	Line int    `json:"line,omitempty"`
+}
+
+// DefaultEventBus is the bus an events block without a bus field uses.
+const DefaultEventBus = "default"
+
+// BusName is the event bus the selector looks rules up on.
+func (s TagSelector) BusName() string {
+	if s.Bus == "" {
+		return DefaultEventBus
+	}
+	return s.Bus
 }
 
 // LockResource is the name a run locks for this selector: kind ("ec2" or
@@ -148,11 +165,18 @@ func (s TagSelector) LockResource(kind, account string) string {
 	for i, key := range keys {
 		pairs[i] = escape.Replace(key) + "=" + escape.Replace(s.Tags[key])
 	}
+	if kind == "events" {
+		// The same tags on another bus select other rules.
+		return kind + ":" + account + ":" + s.Region + ":" + escape.Replace(s.BusName()) + ":" + strings.Join(pairs, ",")
+	}
 	return kind + ":" + account + ":" + s.Region + ":" + strings.Join(pairs, ",")
 }
 
 // HasEC2 says whether the environment names EC2 instances.
 func (e ServiceEnv) HasEC2() bool { return e.EC2 != nil }
+
+// HasEvents says whether the environment names EventBridge rules.
+func (e ServiceEnv) HasEvents() bool { return e.Events != nil }
 
 // HasASG says whether the environment names Auto Scaling groups.
 func (e ServiceEnv) HasASG() bool { return e.ASG != nil }

@@ -408,6 +408,8 @@ func describeAction(step stepmf.StepPlan) string {
 		return describeInstances(step)
 	case "asg-action":
 		return describeGroups(step)
+	case "events-rule":
+		return describeRules(step)
 	case "ecs-scale":
 		given := ""
 		if step.Set != nil {
@@ -456,6 +458,47 @@ func describeInstances(step stepmf.StepPlan) string {
 		text += fmt.Sprintf("\n      %s, %s", name, instance.State)
 	}
 	return text + "\n      " + notRestored
+}
+
+// ruleKind is how a rule says when it fires.
+func ruleKind(rule stepmf.PinnedRule) string {
+	if rule.Schedule != "" {
+		return rule.Schedule
+	}
+	return "event pattern"
+}
+
+// describeRules lists the rules of an events-rule step with what happens to
+// each. The words follow the executor: disable acts on enabled rules, enable
+// only on rules that carry the yumdrake:resume tag.
+func describeRules(step stepmf.StepPlan) string {
+	verb := map[string]string{"disable": "Disable", "enable": "Enable"}[step.Do]
+	if verb == "" {
+		return step.Use
+	}
+	text := verb + " " + plural(len(step.Rules), "EventBridge rule", "EventBridge rules") + " on bus " + step.Bus
+	for _, rule := range step.Rules {
+		state := strings.ToLower(rule.State)
+		what := "left as it is"
+		switch {
+		case step.Do == "disable" && rule.State != "DISABLED":
+			what = "will be disabled and tagged yumdrake:resume"
+		case step.Do == "disable" && rule.Resume:
+			what += " (Yumdrake disabled it earlier)"
+		case step.Do == "enable" && rule.Resume:
+			what = "will be enabled and its tag removed"
+		case step.Do == "enable" && rule.State == "DISABLED":
+			what += " (not disabled by Yumdrake)"
+		}
+		text += fmt.Sprintf("\n      %s, %s, %s: %s", rule.Name, state, ruleKind(rule), what)
+	}
+	if len(step.ManagedRules) > 0 {
+		text += "\n      left alone because an AWS service manages them: " + strings.Join(step.ManagedRules, ", ")
+	}
+	for _, rule := range step.UnsupportedRules {
+		text += fmt.Sprintf("\n      %s is in state %s: left alone, its state cannot be put back by enabling it", rule.Name, rule.State)
+	}
+	return text + "\n      Not covered by Restore; a job with do: enable switches the rules back on."
 }
 
 func sizeList(min, max, desired *int32) string {

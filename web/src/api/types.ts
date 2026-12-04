@@ -175,10 +175,12 @@ export interface Toml {
   source_account?: string;
 }
 
-/** EC2 instances or Auto Scaling groups an environment selects by tags. */
+/** EC2 instances, Auto Scaling groups or EventBridge rules an environment selects by tags. */
 export interface TagSelector {
   region: string;
   tags: Record<string, string>;
+  /** events block only: the event bus; absent means the default bus. */
+  bus?: string;
   line?: number;
 }
 
@@ -191,6 +193,8 @@ export interface ServiceEnvironment {
   /** The EC2 instances and Auto Scaling groups the environment selects, for ec2-action and asg-action. */
   ec2?: TagSelector;
   asg?: TagSelector;
+  /** The EventBridge rules the environment selects, for events-rule. */
+  events?: TagSelector;
   env_files: EnvFile[];
   tomls: Toml[];
   line: number;
@@ -260,7 +264,7 @@ export interface JobStep {
   command?: string[];
   container?: string;
   /** s3-action. */
-  do?: "get" | "put" | "delete" | "start" | "stop" | "reboot" | "refresh" | "set";
+  do?: "get" | "put" | "delete" | "start" | "stop" | "reboot" | "refresh" | "set" | "disable" | "enable";
   /** asg-action set: whole numbers written out, or text with placeholders. */
   min?: string;
   max?: string;
@@ -1231,6 +1235,22 @@ export interface PlanStep {
   container?: string;
   task_definition?: string;
   new_revision?: boolean;
+  /** events-rule: the bus, the rules the plan found and the rules left alone because an AWS service manages them. */
+  bus?: string;
+  rules?: PlanRule[];
+  managed_rules?: string[];
+  /** Matching rules in a state other than ENABLED and DISABLED, which are never touched. */
+  unsupported_rules?: { name: string; state: string }[];
+}
+
+/** One EventBridge rule an events-rule step found (manifest.PinnedRule). */
+export interface PlanRule {
+  name: string;
+  state: string;
+  /** The schedule expression; absent for a rule with an event pattern. */
+  schedule?: string;
+  /** The rule carries yumdrake:resume: an earlier disable switched it off. */
+  resume?: boolean;
 }
 
 export interface PlanInstance {

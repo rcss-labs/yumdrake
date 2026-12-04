@@ -187,6 +187,7 @@ What the runner's own role needs, in addition to the workspace bucket's read, wr
 | `ecs-run-task` | The deployment role may run, stop and tag tasks of the named clusters, and read the named log groups: `enable_ecs_run_task = true` and `log_group_names` in the target-account Terraform. |
 | `ecs-scale` | Nothing beyond what `ecs-shutdown` and `ecs-resume` need (Application Auto Scaling on the service's scalable target). |
 | `asg-action` | The deployment role may describe, update, tag and refresh Auto Scaling groups: `enable_asg_actions = true` in the target-account Terraform. |
+| `events-rule` | The deployment role may list, read, disable, enable, tag and untag EventBridge rules: `enable_events_rules = true` in the target-account Terraform. |
 | `cf-invalidation` | The deployment role of the account in the distribution's ARN may create and read invalidations of it. |
 | `verify` with a `url` | The runner must reach the address. Optionally narrow it with `YUMDRAKE_VERIFY_URL_DENY` and `YUMDRAKE_VERIFY_URL_ALLOW`. |
 | `versions.from` | The discovery role of `versions.account` (or of the environment's account) may list the build bucket and read the heads of its objects. |

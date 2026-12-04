@@ -63,7 +63,7 @@ func (p *parser) step(n *yaml.Node) Step {
 		step.Count = p.integer(node, "count", 1, 10000)
 	}
 	switch step.Use {
-	case "ec2-action":
+	case "ec2-action", "events-rule":
 		step.Do = p.oneOf(p.require(fields, n, "do"), "do", actionDo[step.Use])
 	case "asg-action":
 		p.asgActionStep(n, fields, &step)
@@ -97,6 +97,11 @@ func (p *parser) step(n *yaml.Node) Step {
 func retryAllowed(step Step) string {
 	switch step.Use {
 	case "verify", "git-checkout", "run-code", "cf-invalidation", "ecs-scale":
+		return ""
+	case "events-rule":
+		// A new try starts with no recorded operations, and the tag, the
+		// switch and the untag each leave the same result when repeated: a
+		// tag taken back after a refused switch-off is written again.
 		return ""
 	case "s3-action":
 		if step.Do == "get" {

@@ -29,6 +29,9 @@ locals {
   # ec2-action and asg-action find their targets by tag in any region of this account.
   ec2_instance_arns = ["arn:${local.partition}:ec2:*:${local.account_id}:instance/*"]
   asg_group_arns    = ["arn:${local.partition}:autoscaling:*:${local.account_id}:autoScalingGroup:*:autoScalingGroupName/*"]
+
+  # events-rule finds rules by tag on any event bus of this account, in any region.
+  events_rule_arns = ["arn:${local.partition}:events:*:${local.account_id}:rule/*"]
 }
 
 # ---------------------------------------------------------------- discovery
@@ -289,6 +292,45 @@ data "aws_iam_policy_document" "deployment" {
       sid       = "ResizeTagAndRefreshAutoScalingGroupsOfThisAccount"
       actions   = ["autoscaling:UpdateAutoScalingGroup", "autoscaling:CreateOrUpdateTags", "autoscaling:DeleteTags", "autoscaling:StartInstanceRefresh"]
       resources = local.asg_group_arns
+    }
+  }
+
+  # events-rule. ListRules takes no resource, so it is open to *; everything
+  # else works on one rule and is limited to rules of this account (a rule on a
+  # custom bus has the ARN rule/<bus>/<name>, which rule/* also covers).
+  dynamic "statement" {
+    for_each = var.enable_events_rules ? [1] : []
+    content {
+      sid       = "ListEventBridgeRules"
+      actions   = ["events:ListRules"]
+      resources = ["*"]
+    }
+  }
+
+  dynamic "statement" {
+    for_each = var.enable_events_rules ? [1] : []
+    content {
+      sid = "ReadAndSwitchOffAndOnEventBridgeRulesOfThisAccount"
+      actions = [
+        "events:ListTagsForResource", "events:DescribeRule", "events:DisableRule", "events:EnableRule",
+      ]
+      resources = local.events_rule_arns
+    }
+  }
+
+  # The record Yumdrake keeps on a rule is one tag, so tagging and untagging
+  # are limited to that key.
+  dynamic "statement" {
+    for_each = var.enable_events_rules ? [1] : []
+    content {
+      sid       = "TagAndUntagOnlyTheYumdrakeResumeRecordOfEventBridgeRulesOfThisAccount"
+      actions   = ["events:TagResource", "events:UntagResource"]
+      resources = local.events_rule_arns
+      condition {
+        test     = "ForAllValues:StringEquals"
+        variable = "aws:TagKeys"
+        values   = ["yumdrake:resume"]
+      }
     }
   }
 

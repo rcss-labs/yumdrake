@@ -16,6 +16,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	"github.com/aws/aws-sdk-go-v2/service/ecr"
 	"github.com/aws/aws-sdk-go-v2/service/ecs"
+	"github.com/aws/aws-sdk-go-v2/service/eventbridge"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 	"github.com/aws/smithy-go"
@@ -92,6 +93,18 @@ type AutoScalingAPI interface {
 	DescribeInstanceRefreshes(ctx context.Context, in *autoscaling.DescribeInstanceRefreshesInput, opts ...func(*autoscaling.Options)) (*autoscaling.DescribeInstanceRefreshesOutput, error)
 }
 
+// EventsAPI is the part of the EventBridge client the events-rule plan and
+// executor use. *eventbridge.Client satisfies it.
+type EventsAPI interface {
+	ListRules(ctx context.Context, in *eventbridge.ListRulesInput, opts ...func(*eventbridge.Options)) (*eventbridge.ListRulesOutput, error)
+	ListTagsForResource(ctx context.Context, in *eventbridge.ListTagsForResourceInput, opts ...func(*eventbridge.Options)) (*eventbridge.ListTagsForResourceOutput, error)
+	DescribeRule(ctx context.Context, in *eventbridge.DescribeRuleInput, opts ...func(*eventbridge.Options)) (*eventbridge.DescribeRuleOutput, error)
+	DisableRule(ctx context.Context, in *eventbridge.DisableRuleInput, opts ...func(*eventbridge.Options)) (*eventbridge.DisableRuleOutput, error)
+	EnableRule(ctx context.Context, in *eventbridge.EnableRuleInput, opts ...func(*eventbridge.Options)) (*eventbridge.EnableRuleOutput, error)
+	TagResource(ctx context.Context, in *eventbridge.TagResourceInput, opts ...func(*eventbridge.Options)) (*eventbridge.TagResourceOutput, error)
+	UntagResource(ctx context.Context, in *eventbridge.UntagResourceInput, opts ...func(*eventbridge.Options)) (*eventbridge.UntagResourceOutput, error)
+}
+
 // STSAPI is the part of the STS client the steps use: asking which account a
 // credential signs in to. *sts.Client satisfies it.
 type STSAPI interface {
@@ -111,6 +124,8 @@ type Clients struct {
 	// EC2 and AutoScaling are only used for ec2-action and asg-action steps.
 	EC2         EC2API
 	AutoScaling AutoScalingAPI
+	// Events is only used for events-rule steps.
+	Events EventsAPI
 }
 
 // NewClients builds the SDK clients over cfg. S3 uses path-style addressing
@@ -129,6 +144,7 @@ func NewClients(cfg aws.Config, o awsx.Options) Clients {
 
 		EC2:         ec2.NewFromConfig(cfg),
 		AutoScaling: autoscaling.NewFromConfig(cfg),
+		Events:      eventbridge.NewFromConfig(cfg),
 	}
 }
 

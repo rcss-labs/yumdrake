@@ -137,8 +137,8 @@ func Build(job spec.Job, inv spec.Inventory, envName string, sel Selection) (Bui
 	}
 
 	// legServices lists the selected services a step has a leg for: all of its
-	// group's, except that ec2-action and asg-action run only for services
-	// that have their block in this environment, and a step with a when only
+	// group's, except that ec2-action, asg-action and events-rule run only for
+	// services that have their block in this environment, and a step with a when only
 	// for services where it holds. Services skipped because of the when are
 	// recorded, one entry per step and reason.
 	runsFor := func(step spec.Step, c chosen) (bool, error) {
@@ -281,6 +281,10 @@ func Build(job spec.Job, inv spec.Inventory, envName string, sel Selection) (Bui
 				case "asg":
 					if serviceEnv.HasASG() {
 						resources[serviceEnv.ASG.LockResource("asg", environment.AWSAccount)] = true
+					}
+				case "events":
+					if serviceEnv.HasEvents() {
+						resources[serviceEnv.Events.LockResource("events", environment.AWSAccount)] = true
 					}
 				}
 				expanded, err := step.Expand(values)
