@@ -29,7 +29,7 @@ If the owner loses the right to run the job, is disabled or hits a freeze, a fir
 
 ## Webhook requests
 
-Put a long random value in Secrets Manager, add it as a [secret entry](manage-secrets.md) and give the entry's name as `secret`. Yumdrake holds only the reference: the orchestrator reads the value with its own role, as it does for the secret of a `notify.webhook`. The secret must be in the secrets account under the secrets prefix, and the role needs `secretsmanager:GetSecretValue` there (`enable_webhook_secrets` in the Terraform example). The value is read to check each signature and kept in memory for a minute.
+Put a long random value in Secrets Manager, add it as a [secret entry](manage-secrets.md) and give the entry's name as `secret`. Yumdrake holds only the reference: the orchestrator reads the value with its own role, as it does for the secret of a `notify.webhook`. The secret must be in the secrets account under the secrets prefix, and the role needs `secretsmanager:GetSecretValue` there (`enable_webhook_secrets` in the Terraform example). The value is read to check each signature and kept in memory for a minute. Use a secret made only for this trigger: anyone can send requests to the address, so a short or guessable value, or one that a `run-code` step also uses, could be guessed by trying signatures.
 
 The request is `POST <fire_url>` (shown on the trigger once it is on) with two headers:
 
