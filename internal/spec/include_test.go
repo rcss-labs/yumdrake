@@ -493,7 +493,7 @@ func TestIncludeWhen(t *testing.T) {
 		steps := "  - include: s.yaml\n    as: s\n" + with + "    when: '{env} != \"dev\"'\n"
 		_, problems, _ := includeRun(t, steps, files)
 		requireProblem(t, problems, lineOf(includeJobHeader+steps, "- include:"), `include "s.yaml", step "ownor": when`)
-		requireProblem(t, problems, lineOf(includeJobHeader+steps, "- include:"), "cannot be mixed")
+		requireProblem(t, problems, lineOf(includeJobHeader+steps, "- include:"), `include "s.yaml", step "ownor": when "{label} == \"a\" or {label} == \"b\"" cannot be joined with the when of the include, "{env} != \"dev\"": and and or cannot be mixed in one condition, so use only and in both`)
 		orInclude := "  - include: s.yaml\n    as: s\n" + with + "    when: '{env} == \"a\" or {env} == \"b\"'\n"
 		_, problems, _ = includeRun(t, orInclude, files)
 		requireProblem(t, problems, lineOf(includeJobHeader+orInclude, "- include:"), `step "own"`)
@@ -501,10 +501,44 @@ func TestIncludeWhen(t *testing.T) {
 	t.Run("a bad when on the include is a problem at its line", func(t *testing.T) {
 		steps := "  - include: s.yaml\n    as: s\n" + with + "    when: '{version} == \"1\"'\n"
 		_, problems, _ := includeRun(t, steps, files)
-		requireProblem(t, problems, lineOf(includeJobHeader+steps, "when:"), "when cannot use {version}")
+		requireProblem(t, problems, lineOf(includeJobHeader+steps, "when:"), `include "s.yaml": when cannot use {version}`)
 		unquoted := "  - include: s.yaml\n    as: s\n" + with + "    when: true\n"
 		_, problems, _ = includeRun(t, unquoted, files)
-		requireProblem(t, problems, lineOf(includeJobHeader+unquoted, "when:"), "when must be a quoted text")
+		requireProblem(t, problems, lineOf(includeJobHeader+unquoted, "when:"), `include "s.yaml": when must be a quoted text`)
+	})
+	t.Run("a bad when in an included step names the step once", func(t *testing.T) {
+		bad := includeStepsHeader + "steps:\n  - name: a\n    use: ecs-deploy\n    group: backends\n    when: '{version} == \"1\"'\n"
+		steps := "  - include: s.yaml\n    as: s\n"
+		_, problems, _ := includeRun(t, steps, map[string]string{"jobs/s.yaml": bad})
+		requireProblem(t, problems, 0, `include "s.yaml", step "a": when cannot use {version}`)
+		if strings.Contains(problems.Error(), `step "a": step "a"`) {
+			t.Errorf("the step is named twice: %v", problems)
+		}
+	})
+	t.Run("the two conditions together may not be too long", func(t *testing.T) {
+		long := "{env} == \"" + strings.Repeat("x", 300) + "\""
+		steps := "  - include: s.yaml\n    as: s\n    when: '" + long + "'\n"
+		files := map[string]string{"jobs/s.yaml": includeStepsHeader + "steps:\n  - name: a\n    use: ecs-deploy\n    group: backends\n    when: '" + long + "'\n"}
+		_, problems, _ := includeRun(t, steps, files)
+		requireProblem(t, problems, lineOf(includeJobHeader+steps, "- include:"), `include "s.yaml", step "a": the when of the step and of the include together are longer than 500 characters`)
+	})
+	t.Run("a param inside a quoted text cannot hold a quote", func(t *testing.T) {
+		file := includeStepsHeader + "params: [v, w]\nsteps:\n  - name: a\n    use: ecs-deploy\n    group: backends\n    when: '{env} == \"{param.v}\"'\n" +
+			"  - name: b\n    use: ecs-deploy\n    group: backends\n    when: \"{param.w}\"\n"
+		bad := "  - include: s.yaml\n    as: s\n    with: { v: 'x\" or {label} == \"y', w: '{label} == \"y\"' }\n"
+		_, problems, _ := includeRun(t, bad, map[string]string{"jobs/s.yaml": file})
+		requireProblem(t, problems, lineOf(includeJobHeader+bad, "- include:"), `include "s.yaml", step "a": {param.v} stands inside a quoted text of when, so its value cannot contain a double quote`)
+		good := "  - include: s.yaml\n    as: s\n    with: { v: eu, w: '{label} == \"y\" or {env} == \"z\"' }\n"
+		job, problems, _ := includeRun(t, good, map[string]string{"jobs/s.yaml": file})
+		if len(problems) > 0 {
+			t.Fatalf("problems: %v", problems)
+		}
+		if got := stepNamed(t, job, "s-a").When; got != `{env} == "eu"` {
+			t.Errorf("a: when = %q", got)
+		}
+		if got := stepNamed(t, job, "s-b").When; got != `{label} == "y" or {env} == "z"` {
+			t.Errorf("b: when = %q", got)
+		}
 	})
 }
 
@@ -708,16 +742,46 @@ func TestIncludeLambdaDeployFromCannotStartWithAParam(t *testing.T) {
 	}
 	const want = `{param.x} cannot start from: whether it starts with s3:// decides which checks run on it`
 	for _, from := range []string{"{param.x}", "{param.x}/build", "s{param.x}"} {
-		_, problems := ParseSteps("s.yaml", []byte(step(from)))
-		requireProblem(t, problems, 0, want)
+		file := step(from)
+		_, problems := ParseSteps("s.yaml", []byte(file))
+		requireProblem(t, problems, lineOf(file, "from:"), want)
 	}
 	steps := "  - include: s.yaml\n    as: s\n    with: { x: 's3://bucket/code.zip' }\n"
 	_, problems, _ := includeRun(t, steps, map[string]string{"jobs/s.yaml": step("{param.x}")})
-	requireProblem(t, problems, lineOf(includeJobHeader+steps, "- include:"), `include "s.yaml", step "ship": `+want)
+	requireProblem(t, problems, lineOf(includeJobHeader+steps, "- include:"), `include "s.yaml", step "ship": `+want+fmt.Sprintf(" (line %d of the steps file)", lineOf(step("{param.x}"), "from:")))
+
+	// Only lambda-deploy is held to this: s3-action get has from too, but its do decides.
+	other := includeStepsHeader + "params: [x]\nsteps:\n  - name: get\n    use: s3-action\n    do: get\n    group: backends\n    from: \"{param.x}\"\n    to: out\n"
+	if _, problems := ParseSteps("s.yaml", []byte(other)); len(problems) > 0 {
+		t.Errorf("a from that starts with a param on s3-action is refused: %v", problems)
+	}
 
 	for _, from := range []string{"s3://{param.x}/code.zip", "build/{param.x}", "./{param.x}"} {
 		if _, problems := ParseSteps("s.yaml", []byte(step(from))); len(problems) > 0 {
 			t.Errorf("from %q is refused: %v", from, problems)
 		}
 	}
+}
+
+func TestIncludeParamCannotCompleteAPlaceholderInWhenOrPayload(t *testing.T) {
+	cases := map[string]string{
+		"when":    "  - name: a\n    use: ecs-deploy\n    group: backends\n    when: '{lab{param.x}} == \"a\"'\n",
+		"payload": "  - name: a\n    use: lambda-invoke\n    group: backends\n    payload: '{\"k\": \"{pre_{param.x}}\"}'\n",
+	}
+	for name, step := range cases {
+		t.Run(name, func(t *testing.T) {
+			file := includeStepsHeader + "params: [x]\nsteps:\n" + step
+			_, problems := ParseSteps("s.yaml", []byte(file))
+			requireProblem(t, problems, lineOf(file, name+":"), "is not valid once a param is filled in")
+			steps := "  - include: s.yaml\n    as: s\n    with: { x: el }\n"
+			_, problems, _ = includeRun(t, steps, map[string]string{"jobs/s.yaml": file})
+			requireProblem(t, problems, lineOf(includeJobHeader+steps, "- include:"), `include "s.yaml", step "a": the text`)
+		})
+	}
+	t.Run("a param that only gives a value is fine", func(t *testing.T) {
+		file := includeStepsHeader + "params: [x]\nsteps:\n  - name: a\n    use: lambda-invoke\n    group: backends\n    payload: '{\"k\": \"{param.x}-{service}\"}'\n"
+		if _, problems := ParseSteps("s.yaml", []byte(file)); len(problems) > 0 {
+			t.Fatalf("problems: %v", problems)
+		}
+	})
 }

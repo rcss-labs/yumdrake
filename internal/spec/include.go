@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -87,6 +88,7 @@ func ParseSteps(file string, data []byte) (steps StepsFile, problems Problems) {
 			}
 		}
 		clone := cloneNode(node)
+		whenNode, payloadNode := mappingValue(clone, "when"), mappingValue(clone, "payload")
 		reader := &parser{file: file, templates: map[*yaml.Node]bool{}}
 		reader.step(clone)
 		walkScalars(clone, func(scalar *yaml.Node) {
@@ -104,7 +106,24 @@ func ParseSteps(file string, data []byte) (steps StepsFile, problems Problems) {
 			if reader.templates[scalar] && replaced != scalar.Value {
 				if _, err := ParseTemplate(replaced); err != nil {
 					p.add(scalar.Line, "the text %q is not valid once a param is filled in: %v", cutRunes(scalar.Value, maxExcerptRunes), err)
+					p.problems[len(p.problems)-1].step = stepNameOf(node)
 				}
+			}
+			// when and the payload of lambda-invoke hold placeholders too, but are
+			// read in their own way, so they are checked here: a param may give a
+			// whole condition or a value, never finish a placeholder's name.
+			var err error
+			switch scalar {
+			case whenNode:
+				_, err = ParseTemplate(replaced)
+			case payloadNode:
+				if !slices.Equal(JSONTemplateNames(replaced), JSONTemplateNames(withParamsAs(scalar.Value, "a"))) {
+					err = errors.New("a param cannot complete the name of a placeholder")
+				}
+			}
+			if err != nil && replaced != scalar.Value {
+				p.add(scalar.Line, "the text %q is not valid once a param is filled in: %v", cutRunes(scalar.Value, maxExcerptRunes), err)
+				p.problems[len(p.problems)-1].step = stepNameOf(node)
 			}
 		})
 	}
@@ -155,6 +174,40 @@ func mappingValue(n *yaml.Node, key string) *yaml.Node {
 func paramCouldDecideS3Prefix(text string) bool {
 	before, _, found := strings.Cut(text, "{param.")
 	return found && len(before) < len("s3://") && strings.HasPrefix("s3://", before)
+}
+
+// withParamsAs puts text in place of every {param.x}.
+func withParamsAs(s, text string) string {
+	replaced, _ := replaceParams(s, func(string) (string, bool) { return text, true })
+	return replaced
+}
+
+// quotedParamNames lists the params written between the double quotes of a
+// condition, where a value holding a quote would end the text early.
+func quotedParamNames(text string) []string {
+	var names []string
+	inQuote := false
+	for i := 0; i < len(text); {
+		switch {
+		case text[i] == '"':
+			inQuote = !inQuote
+			i++
+		case strings.HasPrefix(text[i:], "{{"):
+			i += 2
+		case strings.HasPrefix(text[i:], "{param."):
+			end := strings.IndexByte(text[i:], '}')
+			if end < 0 {
+				return names
+			}
+			if inQuote {
+				names = append(names, text[i+len("{param."):i+end])
+			}
+			i += end + 1
+		default:
+			i++
+		}
+	}
+	return names
 }
 
 // stepNameOf is the name of a step node as written, or "" when it has none or
@@ -373,7 +426,7 @@ func (x *expander) expand(item *yaml.Node) (expansion, bool) {
 	as := p.name(asNode, "as")
 	includeWhen := ""
 	if node := fields["when"]; node != nil {
-		includeWhen = p.when(node, fmt.Sprintf("include %q", as))
+		includeWhen = p.when(node, fmt.Sprintf("include %q", cutRunes(text, maxExcerptRunes)))
 	}
 	var includeNeeds []Need
 	needItems := p.optionalSequence(fields["needs"], "needs")
@@ -476,6 +529,17 @@ func (x *expander) expandSteps(item *yaml.Node, text, shown, as string, includeN
 	var inner []Step
 	for _, original := range file.nodes {
 		node := cloneNode(original)
+		if when := mappingValue(node, "when"); when != nil {
+			for _, name := range quotedParamNames(when.Value) {
+				if strings.Contains(values[name], `"`) {
+					stepName := stepNameOf(original)
+					if stepName == "" {
+						stepName = "(unnamed)"
+					}
+					p.add(item.Line, "include %q, step %q: {param.%s} stands inside a quoted text of when, so its value cannot contain a double quote", shown, stepName, name)
+				}
+			}
+		}
 		walkScalars(node, func(scalar *yaml.Node) { scalar.Value, _ = replaceParams(scalar.Value, lookup) })
 		sub := &parser{file: p.file}
 		step := sub.step(node)
@@ -484,7 +548,7 @@ func (x *expander) expandSteps(item *yaml.Node, text, shown, as string, includeN
 			name = "(unnamed)"
 		}
 		for _, problem := range sub.problems {
-			p.add(item.Line, "include %q, step %q: %s", shown, name, problem.Message)
+			p.add(item.Line, "include %q, step %q: %s", shown, name, strings.TrimPrefix(problem.Message, fmt.Sprintf("step %q: ", step.Name)))
 		}
 		inner = append(inner, step)
 	}
@@ -544,8 +608,8 @@ func joinWhen(own, included string) (string, error) {
 		}
 	}
 	joined := own + " and " + included
-	if _, err := ParseCondition(joined); err != nil {
-		return own, fmt.Errorf("when of the step and when of the include together: %v", err)
+	if utf8.RuneCountInString(joined) > MaxConditionLength {
+		return own, fmt.Errorf("the when of the step and of the include together are longer than %d characters", MaxConditionLength)
 	}
 	return joined, nil
 }
