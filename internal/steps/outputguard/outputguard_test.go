@@ -125,3 +125,18 @@ func TestALegOfAFailureStepGivesItsOutputs(t *testing.T) {
 		t.Errorf("outputs = %v", got.Outputs)
 	}
 }
+
+// A leg of a step of on_failure, on_success or always is a step leg like any
+// other: the guard keeps its outputs, so a step of those blocks can pass a value
+// to the steps that wait for it in the same block.
+func TestTheLegsOfTheBlocksAfterTheRunKeepTheirOutputsToo(t *testing.T) {
+	for _, phase := range []string{store.PhaseRun, store.PhaseOnFailure, store.PhaseOnSuccess, store.PhaseAlways} {
+		task := claimed()
+		task.Step = &store.RunStep{Name: "notify", Use: "lambda-invoke", Phase: phase}
+		got := Guard("lambda-invoke", fixed(queue.Outcome{State: "succeeded", Outputs: map[string]string{"status": "200"}}), nil).
+			Execute(context.Background(), &runnertest.Env{}, task)
+		if got.Outputs["status"] != "200" {
+			t.Errorf("%s: outputs = %v, want status kept", phase, got.Outputs)
+		}
+	}
+}

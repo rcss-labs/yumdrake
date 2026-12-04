@@ -321,14 +321,13 @@ func validateOutputUses(job Job, inv Inventory, add addProblem) {
 				report(reader.Line, "step %q uses {steps.%s.%s}, but there is no step %q", reader.Name, ref.Step, ref.Name, ref.Step)
 				continue
 			}
-			switch {
-			case reader.OnFailure && !producer.OnFailure:
-				// A failure step runs only once ordinary legs failed, so the
-				// ordinary producer may never have run (and it cannot be needed).
-				report(reader.Line, "step %q uses {steps.%s.%s}, but step %q is not a step of on_failure.steps and may not have run when the run fails", reader.Name, ref.Step, ref.Name, ref.Step)
-				continue
-			case !reader.OnFailure && producer.OnFailure:
-				report(reader.Line, "step %q uses {steps.%s.%s}, but step %q is a step of on_failure.steps, which runs only after the run failed", reader.Name, ref.Step, ref.Name, ref.Step)
+			if producer.Phase() != reader.Phase() {
+				// Steps wait only for steps of their own block, and a step of
+				// another block may not have run (a failed or skipped step
+				// writes nothing, a block runs only for some outcomes): the
+				// plan cannot prove it did. This is checked before the
+				// outputs of the producer are.
+				report(reader.Line, "%s", outputAcrossBlocks(reader, producer, ref))
 				continue
 			}
 			if !producer.HasOutput(ref.Name) {
@@ -375,6 +374,32 @@ func validateOutputUses(job Job, inv Inventory, add addProblem) {
 			}
 		}
 	}
+}
+
+// outputAcrossBlocks words the refusal of an output read between two blocks.
+func outputAcrossBlocks(reader, producer Step, ref OutputRef) string {
+	use := fmt.Sprintf("step %q uses {steps.%s.%s}, but step %q ", reader.Name, ref.Step, ref.Name, ref.Step)
+	switch {
+	case reader.Phase() == PhaseOnFailure:
+		// A failure step runs only once ordinary legs failed, so the other
+		// producer may never have run.
+		return use + "is not a step of on_failure.steps and may not have run when the run fails"
+	case producer.Phase() == PhaseOnFailure:
+		return use + "is a step of on_failure.steps, which runs only after the run failed"
+	case reader.Phase() != PhaseRun:
+		return use + fmt.Sprintf("is not a step of %s and may not have run when the run reaches it", blockName(reader.Phase()))
+	default:
+		return use + fmt.Sprintf("is a step of %s, which runs only after the ordinary steps", blockName(producer.Phase()))
+	}
+}
+
+// blockName is how a phase is written in a job file: the ordinary steps are
+// "steps", the others are the blocks of that name.
+func blockName(phase string) string {
+	if phase == PhaseRun {
+		return "steps"
+	}
+	return phase + ".steps"
 }
 
 func slicesIndexName(steps []Step, name string) int {

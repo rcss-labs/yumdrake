@@ -1638,6 +1638,28 @@ on_failure:
 
 Up to 10 steps, any action except `copy-config`, `ecs-deploy`, `lambda-deploy`, `s3-publish` and `ecr-promote`. They may `need` each other but not the ordinary steps, and ordinary steps may not need them. They run when every ordinary step is over and the run failed or partly failed, never for a succeeded or cancelled run or one with an unknown outcome. See [Clean up after a failed run](clean-up-after-a-failed-run.md) and the [YAML reference](../yaml-reference.md#on_failure).
 
+### Optional blocks: on_success and always
+
+`on_success` holds steps that run only after every ordinary step succeeded, and `always` holds steps that run whatever the outcome:
+
+```yaml
+on_success:
+  steps:
+    - name: tell-team
+      use: slack-message
+      group: backends
+      channel: "#deploys"
+      text: "{service} {version} is live in {env}"
+always:
+  steps:
+    - name: start-cron-again
+      use: events-rule
+      group: schedulers
+      do: enable
+```
+
+Both follow the rules of `on_failure` steps: up to 10, the same refused actions, `needs` only inside the block. After the ordinary steps come the `on_success` steps (or the `on_failure` ones when the run failed), then the `always` steps. A run whose steps succeeded but whose `on_success` or `always` step failed ends `failed` with `Failed afterwards: <step>`, without starting `on_failure` or a restore. See [Run steps after a run](clean-up-after-a-failed-run.md#steps-that-run-after-a-successful-run-or-in-every-case) and the [YAML reference](../yaml-reference.md#on_success-and-always).
+
 ### Optional: when
 
 ```yaml

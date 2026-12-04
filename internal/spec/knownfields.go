@@ -68,11 +68,15 @@ func KnownFields(kind string) []string {
 		under("steps[].cache_control[].", cacheControlFields)
 		under("steps[].needs[].", needFields)
 		under("on_failure.", onFailureFields)
-		under("on_failure.steps[].", stepFields)
-		paths = append(paths, "on_failure.steps[].env.*", "on_failure.steps[].secrets.*", "on_failure.steps[].inputs.*")
-		under("on_failure.steps[].retry.", retryFields)
-		under("on_failure.steps[].cache_control[].", cacheControlFields)
-		under("on_failure.steps[].needs[].", needFields)
+		under("on_success.", stepBlockFields)
+		under("always.", stepBlockFields)
+		for _, block := range []string{"on_failure", "on_success", "always"} {
+			under(block+".steps[].", stepFields)
+			paths = append(paths, block+".steps[].env.*", block+".steps[].secrets.*", block+".steps[].inputs.*")
+			under(block+".steps[].retry.", retryFields)
+			under(block+".steps[].cache_control[].", cacheControlFields)
+			under(block+".steps[].needs[].", needFields)
+		}
 	case "Steps":
 		under("", stepsFileKeys)
 		under("steps[].", stepFields)

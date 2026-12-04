@@ -219,3 +219,26 @@ func TestApprovalsListShowsWhatCanBeApproved(t *testing.T) {
 	_, stdout, _ = h.run("approvals", "list")
 	contains(t, "empty", stdout, "No runs are waiting for approval")
 }
+
+func TestRunsShowMarksTheStepsThatRunAfterTheRun(t *testing.T) {
+	h, api := apiHarness(t)
+	detail := runDetailFixture(12, "running")
+	step := func(id int, name, phase string) map[string]any {
+		return map[string]any{"id": id, "name": name, "use": "ecs-restart", "group": "backends", "position": id, "max_parallel": 0, "retry_attempts": 0, "phase": phase, "on_failure": phase == "on_failure"}
+	}
+	detail["steps"] = []map[string]any{step(1, "deploy", "run"), step(2, "undo", "on_failure"), step(3, "tell-team", "on_success"), step(4, "cron-on", "always")}
+	leg := func(id, stepID int, name string) map[string]any {
+		return map[string]any{"id": id, "step_id": stepID, "step": name, "kind": "step", "service": "billing", "version": "1.4.2", "state": "pending", "attempt": 0, "try": 1}
+	}
+	detail["legs"] = []map[string]any{leg(101, 1, "deploy"), leg(102, 2, "undo"), leg(103, 3, "tell-team"), leg(104, 4, "cron-on")}
+	detail["summary"] = map[string]any{"counts": map[string]int{}, "failures": []any{}}
+	api.reply("GET /api/v1/runs/{id}", 200, detail)
+	code, stdout, stderr := h.run("runs", "show", "12")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	contains(t, "runs show", stdout, "undo (if the run fails)", "tell-team (when the run succeeds)", "cron-on (in every case)")
+	if strings.Contains(stdout, "deploy (") {
+		t.Errorf("an ordinary step is marked:\n%s", stdout)
+	}
+}

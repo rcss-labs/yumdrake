@@ -77,6 +77,28 @@ func TestJobsShowDescribesGroupsStepsAndProblems(t *testing.T) {
 	contains(t, "problems", stdout, "jobs/roll.yaml:4: unknown group")
 }
 
+func TestJobsShowListsTheStepsThatRunAfterTheRun(t *testing.T) {
+	h, api := apiHarness(t)
+	detail := jobDetailFixture()
+	step := func(name, use string) map[string]any {
+		return map[string]any{"name": name, "use": use, "group": "backends", "max_parallel": 0, "timeout": 0, "needs": []any{}, "line": 20}
+	}
+	definition := detail["definition"].(map[string]any)
+	definition["on_failure"] = map[string]any{"steps": []map[string]any{step("undo", "ecs-restart")}, "restore": true}
+	definition["on_success"] = map[string]any{"steps": []map[string]any{step("tell-team", "slack-message")}}
+	definition["always"] = map[string]any{"steps": []map[string]any{step("start-cron-again", "events-rule")}}
+	api.reply("GET /api/v1/jobs/{id}", 200, detail)
+	code, stdout, stderr := h.run("jobs", "show", "roll-backends")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	contains(t, "jobs show", stdout, "If the run fails:", "undo  (ecs-restart, group backends)", "restore what the run changed",
+		"When the run succeeds:", "tell-team  (slack-message, group backends)", "In every case:", "start-cron-again  (events-rule, group backends)")
+	if strings.Index(stdout, "When the run succeeds:") > strings.Index(stdout, "In every case:") {
+		t.Errorf("the blocks are listed in the order they run:\n%s", stdout)
+	}
+}
+
 func TestJobsShowSaysWhichIncludeAStepCameFrom(t *testing.T) {
 	h, api := apiHarness(t)
 	detail := jobDetailFixture()

@@ -84,6 +84,8 @@ type harnessOptions struct {
 	onRunFinal     func(ctx context.Context, runID int64)
 	steps          []spec.Step // replaces the job's default steps when given
 	onFailure      *spec.OnFailure
+	onSuccess      *spec.StepBlock
+	always         *spec.StepBlock
 	inputs         []spec.Input
 }
 
@@ -184,6 +186,8 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	h.job.SlackChannel = opts.slackChannel
 	h.job.NotifyOn, h.job.Webhook = opts.notifyOn, opts.webhook
 	h.job.OnFailure = opts.onFailure
+	h.job.OnSuccess = opts.onSuccess
+	h.job.Always = opts.always
 	if len(opts.approvalFor) > 0 {
 		h.job.Approval = &spec.Approval{Labels: opts.approvalFor, Expires: opts.approvalExpiry, Slack: opts.approvalSlack}
 	}

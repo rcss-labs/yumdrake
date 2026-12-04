@@ -45,6 +45,29 @@ describe('the run page header', () => {
     expect(await lead()).toHaveTextContent('Running the steps for a run that failed or partly failed')
   })
 
+  it('says the steps for a finished run are running while the on_success or always steps run', async () => {
+    moveStoredRun(runIds.running, 'running', { success_steps_started_at: '2026-01-01T10:00:00Z', wait_reason: '' })
+    renderRun(runIds.running)
+    expect(await lead()).toHaveTextContent('Running the steps for a finished run')
+  })
+
+  it('keeps the finished-run wording for the always steps that follow the failure steps', async () => {
+    moveStoredRun(runIds.running, 'running', {
+      failure_steps_started_at: '2026-01-01T10:00:00Z',
+      always_steps_started_at: '2026-01-01T10:05:00Z',
+      wait_reason: '',
+    })
+    renderRun(runIds.running)
+    expect(await lead()).toHaveTextContent('Running the steps for a finished run')
+  })
+
+  it('says which step failed afterwards, and that the always steps did not run after a cancel', async () => {
+    const run = storedRun(runIds.partiallySucceeded)
+    Object.assign(run, { end_reason: 'some steps did not succeed Also failed afterwards: cron-on The always steps did not run: the run was cancelled.' })
+    renderRun(runIds.partiallySucceeded)
+    expect(await lead()).toHaveTextContent('Also failed afterwards: cron-on The always steps did not run: the run was cancelled.')
+  })
+
   it('says "service" in the singular for a run of one service', async () => {
     const run = storedRun(runIds.partiallySucceeded)
     const failedService = run.legs.find((leg) => leg.state === 'failed')?.service

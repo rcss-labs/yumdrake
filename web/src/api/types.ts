@@ -428,6 +428,10 @@ export interface JobDefinition {
   steps: JobStep[];
   /** What happens after a run of the job fails; absent for a job without an on_failure block. */
   on_failure?: { steps: JobStep[]; restore: boolean } | null;
+  /** Steps that run only after a run whose steps all succeeded; absent for a job without the block. */
+  on_success?: { steps: JobStep[] } | null;
+  /** Steps that run after every run that was not cancelled, once the others have finished; absent for a job without the block. */
+  always?: { steps: JobStep[] } | null;
   /** The steps files the job included, as paths in the repository. Absent when none. */
   includes?: string[];
 }
@@ -894,6 +898,9 @@ export type LegState =
 
 export type LegKind = "resolve" | "revalidate" | "step";
 
+/** The block of a job a step belongs to: the ordinary steps, or one of the three that run after them. */
+export type StepPhase = "run" | "on_failure" | "on_success" | "always";
+
 export interface RunStep {
   id: number;
   name: string;
@@ -905,6 +912,8 @@ export interface RunStep {
   retry_attempts: number;
   /** True for a step of the job's on_failure block: it runs only after the run has failed. Absent in older fixtures. */
   on_failure?: boolean;
+  /** The block the step belongs to: "run" for an ordinary step. Absent in older fixtures (read on_failure then). */
+  phase?: StepPhase;
 }
 
 export interface RunLeg {
@@ -1058,6 +1067,9 @@ export interface SkippedStep {
 export interface RunDetail extends RunBase {
   /** When the run released the steps of its on_failure block; null or absent when it did not. */
   failure_steps_started_at?: string | null;
+  /** The same for the on_success and always blocks. */
+  success_steps_started_at?: string | null;
+  always_steps_started_at?: string | null;
   /** Why the automatic restore of a failed run was not made; "" or absent when there is nothing to say. */
   restore_note?: string;
   /** The restore run this run started automatically (on_failure.restore); null or absent when none. */
@@ -1294,6 +1306,8 @@ export interface PlanStep {
   use: string;
   /** True for a step of the job's on_failure block: it runs only after the run has failed. */
   on_failure?: boolean;
+  /** The block the step belongs to when it runs after the run's ordinary steps; absent for an ordinary step. */
+  phase?: StepPhase;
   do?: string;
   from?: string;
   from_account?: string;

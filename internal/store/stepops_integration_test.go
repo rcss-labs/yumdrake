@@ -309,3 +309,39 @@ func TestAnOriginSwitchIsTheRestoreSourceOfAServiceAndItsIntentIsRead(t *testing
 		t.Errorf("restore source of the restore = %+v, want run %d", got, restoreRun)
 	}
 }
+
+// A run whose deploy succeeded and that ended failed because a step after it
+// failed ("Failed afterwards") is still the newest run that changed the service:
+// the service page restores from it, not from the run before.
+func TestAFailedAfterwardsRunIsTheRestoreSourceOfAnEcsService(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := newPool(t)
+	fx := newRunFixture(t, pool)
+
+	insert := func(state string, deployState string) int64 {
+		run := fx.run(state)
+		run.Environment = "ecs-env"
+		steps := []RunStep{{Name: "deploy", Use: "ecs-deploy", GroupID: "g", Position: 0, Needs: []byte(`[]`)}}
+		zero := int64(0)
+		created, err := InsertRun(ctx, pool, run, steps, []Leg{{StepID: &zero, Kind: "step", Service: "api", State: deployState}})
+		if err != nil {
+			t.Fatalf("InsertRun: %v", err)
+		}
+		if _, err := pool.Exec(ctx, `UPDATE runs SET manifest = '{"services":[{"name":"api","previous_task_definition":"api:7"}]}'::jsonb WHERE id = $1`, created.ID); err != nil {
+			t.Fatal(err)
+		}
+		return created.ID
+	}
+	older := insert("succeeded", "succeeded")
+	afterwards := insert("failed", "succeeded") // the deploy went out, a step after it failed
+	insert("failed", "failed")                  // a deploy that failed changed nothing
+
+	sources, err := RestoreSources(ctx, pool, "api")
+	if err != nil {
+		t.Fatalf("RestoreSources: %v", err)
+	}
+	if got := sources["ecs-env"].RunID; got != afterwards {
+		t.Errorf("restore source = run %d, want run %d (the failed-afterwards run), not the older run %d", got, afterwards, older)
+	}
+}

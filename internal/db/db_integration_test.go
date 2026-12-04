@@ -423,3 +423,27 @@ func TestOnFailureMigrationKeepsTheOtherViaValues(t *testing.T) {
 		}
 	}
 }
+
+// A run step may be in any of the four phases, and in no other.
+func TestRunStepPhaseAcceptsTheOnSuccessAndAlwaysPhases(t *testing.T) {
+	ctx := context.Background()
+	url := testdb.New(t)
+	if err := Migrate(ctx, url); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+	pool, err := Open(ctx, url)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer pool.Close()
+	for phase, ok := range map[string]bool{"run": true, "on_failure": true, "on_success": true, "always": true, "sometimes": false} {
+		var accepted bool
+		err := pool.QueryRow(ctx, `SELECT pg_get_constraintdef(oid) LIKE '%'''||$1||'''%' FROM pg_constraint WHERE conname = 'run_steps_phase_check'`, phase).Scan(&accepted)
+		if err != nil {
+			t.Fatalf("read constraint: %v", err)
+		}
+		if accepted != ok {
+			t.Errorf("phase %q: listed by run_steps_phase_check = %v, want %v", phase, accepted, ok)
+		}
+	}
+}

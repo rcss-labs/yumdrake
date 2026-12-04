@@ -5,6 +5,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -533,5 +534,44 @@ func TestARunStartedByATriggerIsAnnouncedThroughNotify(t *testing.T) {
 	want := h.starter.Name
 	if want == "" || bodies[0]["requester"] != want || bodies[0]["event"] != "failed" {
 		t.Errorf("body requester %v, event %v; want the owner %q and failed", bodies[0]["requester"], bodies[0]["event"], want)
+	}
+}
+
+// A run in the on_success or always steps is still open: the trigger's next run
+// waits for it, and once it ends failed afterwards (the deploy went out, a step
+// after it failed) its version does not start again.
+func TestARunInTheStepsAfterItsOutcomeIsOpenAndAFailedAfterwardsRunDoesNotComeBack(t *testing.T) {
+	ctx := context.Background()
+	h := newTriggerHarness(t, harnessOptions{})
+	trig := h.switchOn(h.starter, "new-backend")
+	h.poll()
+	h.lister.set("1.0.2", "1.0.1")
+	h.pollLater()
+	first := *h.firings(trig.ID)[0].RunID
+	for i, marker := range []string{"success_steps_started_at", "always_steps_started_at"} {
+		newest := fmt.Sprintf("1.0.%d", 3+i)
+		if _, err := h.pool.Exec(ctx, "UPDATE runs SET state = 'running', "+marker+" = now() WHERE id = $1", first); err != nil {
+			t.Fatal(err)
+		}
+		h.lister.set(newest, "1.0.2", "1.0.1")
+		h.pollLater()
+		if h.runs() != 1 || h.trigger(trig.ID).Pending != newest {
+			t.Fatalf("%s: while the run is in its after steps the newest version waits: runs=%d pending=%q", marker, h.runs(), h.trigger(trig.ID).Pending)
+		}
+		if _, err := h.pool.Exec(ctx, "UPDATE runs SET "+marker+" = NULL WHERE id = $1", first); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.pool.Exec(ctx, "UPDATE triggers SET pending = '' WHERE id = $1", trig.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := h.pool.Exec(ctx, "UPDATE runs SET state = 'failed', end_reason = 'Failed afterwards: tell-team' WHERE id = $1", first); err != nil {
+		t.Fatal(err)
+	}
+	h.lister.set("1.0.2", "1.0.1")
+	h.pollLater()
+	h.pollLater()
+	if h.runs() != 1 {
+		t.Errorf("a failed-afterwards run's version started again: %d runs", h.runs())
 	}
 }

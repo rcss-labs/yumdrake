@@ -52,8 +52,9 @@ var (
 	eventsSelectorFields = []string{"region", "tags", "bus"}
 	envFileFields        = []string{"name", "source_env_path", "destination_env_path"}
 	tomlFields           = []string{"name", "source_toml_path", "destination_toml_path", "source_account"}
-	jobFile              = []string{"job", "title", "folder", "environment", "inputs", "triggers", "groups", "approval", "notify", "steps", "on_failure"}
+	jobFile              = []string{"job", "title", "folder", "environment", "inputs", "triggers", "groups", "approval", "notify", "steps", "on_failure", "on_success", "always"}
 	onFailureFields      = []string{"steps", "restore"}
+	stepBlockFields      = []string{"steps"}
 	jobEnvironment       = []string{"labels"}
 	groupFields          = []string{"label", "services"}
 	approvalFields       = []string{"when", "expires", "slack"}
@@ -227,6 +228,12 @@ func ParseJobWith(file string, data []byte, resolve IncludeResolver) (job Job, p
 	if node := fields["on_failure"]; node != nil {
 		job.OnFailure = p.onFailure(node)
 	}
+	if node := fields["on_success"]; node != nil {
+		job.OnSuccess = p.stepBlock(node, PhaseOnSuccess)
+	}
+	if node := fields["always"]; node != nil {
+		job.Always = p.stepBlock(node, PhaseAlways)
+	}
 	return job, p.problems.Sorted()
 }
 
@@ -292,8 +299,7 @@ func (p *parser) webhook(node *yaml.Node) *Webhook {
 	return hook
 }
 
-// onFailure reads the on_failure block: steps (at most MaxOnFailureSteps, none
-// of the actions that deploy a version, no include) and restore.
+// onFailure reads the on_failure block: steps (see phaseSteps) and restore.
 func (p *parser) onFailure(n *yaml.Node) *OnFailure {
 	fields := p.fields(n, "on_failure", onFailureFields...)
 	if fields == nil {
@@ -309,23 +315,58 @@ func (p *parser) onFailure(n *yaml.Node) *OnFailure {
 			block.Restore = *restore
 		}
 	}
-	if node := fields["steps"]; node != nil {
-		items := p.sequence(node, "on_failure.steps")
-		p.limitEntries(node, len(items), "on_failure.steps", MaxOnFailureSteps)
-		for _, item := range items {
-			if isIncludeItem(item) {
-				p.add(item.Line, "include is not allowed in on_failure.steps in this version: write the steps out")
-				continue
-			}
-			step := p.step(item)
-			step.OnFailure = true
-			if contains(OnFailureForbiddenActions, step.Use) {
-				p.add(item.Line, "step %q uses %s, which on_failure.steps does not allow: undoing a deploy is what restore is for", step.Name, step.Use)
-			}
-			block.Steps = append(block.Steps, step)
-		}
-	}
+	block.Steps = p.phaseSteps(fields["steps"], PhaseOnFailure)
 	return block
+}
+
+// stepBlock reads the on_success or always block: steps and nothing else.
+func (p *parser) stepBlock(n *yaml.Node, phase string) *StepBlock {
+	fields := p.fields(n, phase, stepBlockFields...)
+	if fields == nil {
+		return nil
+	}
+	if len(fields) == 0 {
+		p.add(n.Line, "%s must set steps", phase)
+		return nil
+	}
+	return &StepBlock{Line: n.Line, Steps: p.phaseSteps(fields["steps"], phase)}
+}
+
+// phaseSteps reads the steps of a block that runs after the run (on_failure,
+// on_success or always): at most MaxStepsPerBlock, none of the actions that
+// deploy a version, no include. Each step is marked with its phase.
+func (p *parser) phaseSteps(node *yaml.Node, phase string) []Step {
+	if node == nil {
+		return nil
+	}
+	where := phase + ".steps"
+	items := p.sequence(node, where)
+	p.limitEntries(node, len(items), where, MaxStepsPerBlock)
+	var steps []Step
+	for _, item := range items {
+		if isIncludeItem(item) {
+			p.add(item.Line, "include is not allowed in %s in this version: write the steps out", where)
+			continue
+		}
+		step := p.step(item)
+		switch phase {
+		case PhaseOnFailure:
+			step.OnFailure = true
+		case PhaseOnSuccess:
+			step.OnSuccess = true
+		case PhaseAlways:
+			step.Always = true
+		}
+		if contains(OnFailureForbiddenActions, step.Use) {
+			why := "they cannot deploy a version"
+			if phase == PhaseOnFailure {
+				why = "undoing a deploy is what restore is for"
+			}
+			p.add(item.Line, "step %q uses %s, which %s does not allow: %s", step.Name, step.Use, where, why)
+		}
+		steps = append(steps, step)
+	}
+	return steps
 }
 
 // parser accumulates problems for one file.
