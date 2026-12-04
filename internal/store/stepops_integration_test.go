@@ -259,3 +259,53 @@ func TestAnAliasMoveConfirmedByReadingIsTheRestoreSourceOfAFunction(t *testing.T
 		t.Errorf("restore source = %+v, want run %d", got, confirmed)
 	}
 }
+
+// A switched origin is the restore source of a service for both the cf-origin
+// step and its restore; a cf-origin that changed nothing (no update-origin) is not.
+func TestAnOriginSwitchIsTheRestoreSourceOfAServiceAndItsIntentIsRead(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := newPool(t)
+	fx := newRunFixture(t, pool)
+
+	insert := func(use string, switched bool) int64 {
+		run := fx.run("succeeded")
+		run.Environment = "origin-env-" + use
+		steps := []RunStep{{Name: "switch", Use: use, GroupID: "g", Position: 0, Needs: []byte(`[]`)}}
+		zero := int64(0)
+		created, err := InsertRun(ctx, pool, run, steps, []Leg{{StepID: &zero, Kind: "step", Service: "web-origin", State: "succeeded"}})
+		if err != nil {
+			t.Fatalf("InsertRun: %v", err)
+		}
+		legs, err := LegsOfRun(ctx, pool, created.ID)
+		if err != nil || len(legs) != 1 {
+			t.Fatalf("legs = %v (%v)", legs, err)
+		}
+		if switched {
+			if _, err := pool.Exec(ctx, `INSERT INTO operations (leg_id, seq, name, key, intent, state, at) VALUES ($1, 1, 'update-origin', 'update-origin:1', $2::jsonb, 'done', now())`,
+				legs[0].ID, `{"distribution":"arn:aws:cloudfront::111122223333:distribution/E1","behaviour":"/app/*","from":"blue","to":"green","if_match":"E2"}`); err != nil {
+				t.Fatalf("operation: %v", err)
+			}
+		}
+		return created.ID
+	}
+	switchedRun, restoreRun, unchangedRun := insert("cf-origin", true), insert("restore-cf-origin", true), insert("cf-origin", false)
+
+	ops, err := AppliedStepIntents(ctx, pool, switchedRun, "update-origin")
+	if err != nil || len(ops) != 1 || ops[0].Use != "cf-origin" || !strings.Contains(string(ops[0].Intent), `"/app/*"`) {
+		t.Fatalf("AppliedStepIntents = %+v (%v)", ops, err)
+	}
+	if ops, err := AppliedStepIntents(ctx, pool, unchangedRun, "update-origin"); err != nil || len(ops) != 0 {
+		t.Errorf("unchanged: %+v (%v), want none", ops, err)
+	}
+	sources, err := RestoreSources(ctx, pool, "web-origin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := sources["origin-env-cf-origin"]; got.RunID != switchedRun {
+		t.Errorf("restore source of the cf-origin = %+v, want run %d (run %d changed nothing)", got, switchedRun, unchangedRun)
+	}
+	if got := sources["origin-env-restore-cf-origin"]; got.RunID != restoreRun {
+		t.Errorf("restore source of the restore = %+v, want run %d", got, restoreRun)
+	}
+}

@@ -28,7 +28,9 @@ account Yumdrake itself runs in).
   `delete`; reading is for the copy a publish keeps of every file it replaces or
   removes), and creates and reads invalidations of the distributions in
   `cloudfront_distribution_arns` and reads those distributions (`cf-invalidation`;
-  these three CloudFront actions accept a distribution as the resource).
+  these three CloudFront actions accept a distribution as the resource); with
+  `enable_cf_origin` it also reads and replaces the configuration of those distributions (`cf-origin`,
+  and its restore), so name only distributions a job may switch.
   With `enable_ec2_actions` it describes EC2 instances, asks which Auto Scaling group they belong to
   (`autoscaling:DescribeAutoScalingInstances`, which the `ec2-action` plan check
   needs) and starts, stops and reboots those of this account (`ec2-action`); with `enable_asg_actions` it

@@ -35,6 +35,9 @@ func (p *parser) step(n *yaml.Node) Step {
 	if node := fields["timeout"]; node != nil && step.Use == "lambda-invoke" && step.Timeout > MaxInvokeTimeout {
 		p.add(node.Line, "timeout %s is more than 15m on a lambda-invoke step: that is Lambda's own limit for one call", step.Timeout)
 	}
+	if node := fields["timeout"]; node != nil && step.Use == "cf-origin" && step.Timeout > MaxOriginTimeout {
+		p.add(node.Line, "timeout %s is more than 1h on a cf-origin step", step.Timeout)
+	}
 	if node := fields["timeout"]; node != nil && step.Use == "github-workflow" && step.Timeout > MaxWorkflowTimeout {
 		p.add(node.Line, "timeout %s is more than 6h on a github-workflow step", step.Timeout)
 	}
@@ -100,6 +103,8 @@ func (p *parser) step(n *yaml.Node) Step {
 		p.s3PublishStep(n, fields, &step)
 	case "cf-invalidation":
 		p.cfInvalidationStep(n, fields, &step)
+	case "cf-origin":
+		p.cfOriginStep(n, fields, &step)
 	case "verify":
 		p.verifyStep(fields, &step)
 	case "slack-message":
@@ -767,7 +772,8 @@ func (p *parser) glob(n *yaml.Node, context string) string {
 	return value
 }
 
-func (p *parser) cfInvalidationStep(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {
+// distribution reads the required distribution ARN of cf-invalidation and cf-origin.
+func (p *parser) distribution(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {
 	if node := p.require(fields, n, "distribution"); node != nil {
 		step.Distribution = p.template(node, "distribution")
 		parts := strings.SplitN(step.Distribution, ":", 6)
@@ -786,6 +792,31 @@ func (p *parser) cfInvalidationStep(n *yaml.Node, fields map[string]*yaml.Node, 
 			p.add(node.Line, "distribution %q is invalid: expected arn:aws:cloudfront::<account>:distribution/<id>", step.Distribution)
 		}
 	}
+}
+
+// cfOriginStep reads distribution, behaviour and origin.
+func (p *parser) cfOriginStep(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {
+	p.distribution(n, fields, step)
+	if node := p.require(fields, n, "behaviour"); node != nil {
+		step.Behaviour = p.template(node, "behaviour")
+		if step.Behaviour != "" && !strings.ContainsAny(step.Behaviour, "{}") {
+			if problem := BehaviourProblem(step.Behaviour); problem != "" {
+				p.add(node.Line, "%s", problem)
+			}
+		}
+	}
+	if node := p.require(fields, n, "origin"); node != nil {
+		step.Origin = p.template(node, "origin")
+		if step.Origin != "" && !strings.ContainsAny(step.Origin, "{}") {
+			if problem := OriginIDProblem(step.Origin); problem != "" {
+				p.add(node.Line, "%s", problem)
+			}
+		}
+	}
+}
+
+func (p *parser) cfInvalidationStep(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {
+	p.distribution(n, fields, step)
 	if node := fields["paths"]; node != nil {
 		items := p.sequence(node, "paths")
 		if len(items) > maxListEntries {
