@@ -238,6 +238,32 @@ func TestAWorkspaceFolderIsZippedUpdatedPublishedAndTheAliasMoved(t *testing.T) 
 	}
 }
 
+// A job started after a step that moved the alias holds a plan whose alias
+// version is the one that step left: the deploy goes on, and its operation (what
+// a restore of it reads) says it moved the alias away from that version.
+func TestAPlanRebasedOnTheTreesAliasVersionDeploysAndRecordsItAsThePreviousVersion(t *testing.T) {
+	f := newFixture(t)
+	f.aws.aliases["live"] = "9"
+	f.plan.Lambda.AliasVersion = "9"
+	out := f.run()
+	f.want(out, "succeeded")
+	if res := f.result(out); res.PreviousVersion != "9" {
+		t.Errorf("result = %+v", res)
+	}
+	for _, op := range f.env.OpsSnapshot() {
+		if op.Name != OpUpdateAlias {
+			continue
+		}
+		var intent map[string]string
+		if err := json.Unmarshal(op.Intent, &intent); err != nil || intent["from"] != "9" || intent["to"] == "" {
+			t.Errorf("intent = %v (%v)", intent, err)
+		}
+	}
+	other := newFixture(t)
+	other.aws.aliases["live"] = "9" // moved by someone, the plan saw 7
+	other.want(other.run(), "failed")
+}
+
 func TestAPackageInS3IsSentByReference(t *testing.T) {
 	f := newFixture(t)
 	f.useObject("zip bytes")

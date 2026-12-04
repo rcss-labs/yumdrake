@@ -25,10 +25,22 @@ import (
 // target that holds anything but it. It is called only for a run a run-job leg
 // starts, so no other run can reach it. What the child deploys (the image digest
 // and the version) is not touched.
+//
+// ecs-deploy builds the next task definition from the previous one the plan names
+// (it copies that revision and puts the pinned image digest in it), so with the
+// rebased previous state the child builds on the revision the tree left, keeping
+// whatever the step before it changed in the definition, and not on a revision
+// that is no longer the service's. What is deployed is the same: the image digest
+// and the version stay those pinned at planning, only the base they are put on is
+// the revision the service actually runs.
+//
+// The targets of runjob_targets.go (a Lambda alias, a CloudFront distribution) follow the same rule; ecs-run-task keeps the task definition pinned at
+// planning on purpose, since it runs its own command on an image of its own version.
 
 // treeOperationNames are the operations that change what the check compares: the
-// task definition of an ECS service and a config file.
-var treeOperationNames = []string{"update-service", "put-config"}
+// task definition of an ECS service and a config file (here), and the targets of
+// runjob_targets.go.
+var treeOperationNames = append([]string{"update-service", "put-config"}, treeTargetOperations...)
 
 // rebaseOnTree returns plan with the previous state of each target replaced by
 // what the tree left there. parent is the run whose leg starts the child.
@@ -85,9 +97,11 @@ func rebaseOnTree(ctx context.Context, db store.DBTX, parent store.Run, plan man
 		plans[runID] = m
 		return m, true
 	}
+	targets := newTargetState(ops)
 	services := make([]manifest.Service, len(plan.Services))
 	copy(services, plan.Services)
 	for i, service := range services {
+		services[i].Steps = targets.rebase(service.Steps)
 		if left, ok := lastDeploy[service.Name]; ok {
 			services[i].PreviousTaskDefinition = left.taskDefinition
 			// The version the service runs is the one the deploy that wrote the

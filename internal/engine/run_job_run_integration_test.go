@@ -25,7 +25,17 @@ func (h *harness) resolvedWithTree(runID int64, shape ...func(*manifest.Manifest
 	for _, change := range shape {
 		change(&m)
 	}
-	for _, child := range h.treeOf(runID) {
+	m.Children = h.childPlans(h.treeOf(runID))
+	m.ID = manifest.Identity(m)
+	h.settleResolve(runID, "succeeded", m)
+}
+
+// childPlans is the plan of each job of a tree, with the plans of the jobs they
+// start inside them. h.childShape, when set, changes each plan before it is
+// pinned.
+func (h *harness) childPlans(tree []PlannedChild) []manifest.ChildPlan {
+	var plans []manifest.ChildPlan
+	for _, child := range tree {
 		cm := manifest.Manifest{
 			Environment: testEnvironment, Label: testLabel, AWSAccount: testAWSAccount, InventoryCommit: "inv-commit", JobCommit: "job-commit-child",
 			Checks: []manifest.Check{},
@@ -38,11 +48,14 @@ func (h *harness) resolvedWithTree(runID int64, shape ...func(*manifest.Manifest
 						PreviousExists: true, PreviousSHA256: "planned-" + name, PreviousArtifactKey: "planned-" + name + "-copy", Change: "changed"}}})
 			}
 		}
+		cm.Children = h.childPlans(child.Children)
+		if h.childShape != nil {
+			h.childShape(child.Job, &cm)
+		}
 		cm.ID = manifest.Identity(cm)
-		m.Children = append(m.Children, manifest.ChildPlan{Step: child.Step, Job: child.Job, Manifest: cm})
+		plans = append(plans, manifest.ChildPlan{Step: child.Step, Job: child.Job, Manifest: cm})
 	}
-	m.ID = manifest.Identity(m)
-	h.settleResolve(runID, "succeeded", m)
+	return plans
 }
 
 // parentWithChild registers the child job, creates the parent for s1 and moves
