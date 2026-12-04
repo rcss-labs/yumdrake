@@ -195,6 +195,8 @@ export interface ServiceEnvironment {
   asg?: TagSelector;
   /** The EventBridge rules the environment selects, for events-rule. */
   events?: TagSelector;
+  /** The Lambda function, for lambda-deploy and lambda-invoke. */
+  lambda?: { function: string; region: string; line?: number };
   env_files: EnvFile[];
   tomls: Toml[];
   line: number;
@@ -306,6 +308,11 @@ export interface JobStep {
   url?: string;
   expect_status?: number;
   expect_text?: string;
+  /** lambda-deploy: the alias to point at the new version (from is the s3:// object or workspace path). */
+  alias?: string;
+  /** lambda-invoke: the JSON sent and the alias or version called. */
+  payload?: string;
+  qualifier?: string;
   /** slack-message: the channel (starting with #) and the message, placeholders not filled in. */
   channel?: string;
   text?: string;
@@ -1230,6 +1237,13 @@ export interface PlanStep {
   set?: PlanGroupSizes;
   /** asg-action start: the instances an empty group with nothing recorded gets. */
   count?: number;
+  /** lambda-deploy and lambda-invoke: the function and what the plan saw of it. */
+  lambda?: PlanLambda;
+  /** lambda-invoke: the JSON sent, placeholders filled in, and the alias or version called. */
+  payload?: string;
+  qualifier?: string;
+  /** Only for a restore-lambda step: the alias it points back. */
+  restore_lambda?: PlanRestoreLambda;
   /** ecs-run-task: the command (one item per argument, placeholders filled in), the container, the pinned task definition and whether a revision with the version's image (`image`) is registered first. */
   command?: string[];
   container?: string;
@@ -1241,6 +1255,31 @@ export interface PlanStep {
   managed_rules?: string[];
   /** Matching rules in a state other than ENABLED and DISABLED, which are never touched. */
   unsupported_rules?: { name: string; state: string }[];
+}
+
+/** The function of a lambda step as the plan found it (manifest.PlannedLambda). */
+export interface PlanLambda {
+  function: string;
+  region: string;
+  package_type?: string;
+  /** The code hash the function holds now; shown, not approved. */
+  code_sha256?: string;
+  alias?: string;
+  alias_version?: string;
+  image?: string;
+  restorable: boolean;
+}
+
+/** What a restore of a function's alias does (manifest.RestoreLambda). */
+export interface PlanRestoreLambda {
+  source_run: number;
+  source_step: string;
+  function: string;
+  region: string;
+  alias: string;
+  back_to: string;
+  set_version: string;
+  alias_now?: string;
 }
 
 /** One EventBridge rule an events-rule step found (manifest.PinnedRule). */

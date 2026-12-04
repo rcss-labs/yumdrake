@@ -186,6 +186,7 @@ What the runner's own role needs, in addition to the workspace bucket's read, wr
 | `ec2-action` | The deployment role of the environment's account may describe, start, stop and reboot instances: `enable_ec2_actions = true` in the target-account Terraform. |
 | `ecs-run-task` | The deployment role may run, stop and tag tasks of the named clusters, and read the named log groups: `enable_ecs_run_task = true` and `log_group_names` in the target-account Terraform. |
 | `ecs-scale` | Nothing beyond what `ecs-shutdown` and `ecs-resume` need (Application Auto Scaling on the service's scalable target). |
+| `lambda-deploy`, `lambda-invoke` | The deployment role may read, update, publish, point an alias of and call the Lambda functions named in `lambda_function_names`: `enable_lambda = true` and the names in the target account module (default false and empty). |
 | `asg-action` | The deployment role may describe, update, tag and refresh Auto Scaling groups: `enable_asg_actions = true` in the target-account Terraform. |
 | `events-rule` | The deployment role may list, read, disable, enable, tag and untag EventBridge rules: `enable_events_rules = true` in the target-account Terraform. |
 | `cf-invalidation` | The deployment role of the account in the distribution's ARN may create and read invalidations of it. |

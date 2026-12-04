@@ -76,3 +76,44 @@ func MaybeDoneStepOperations(ctx context.Context, db DBTX, runID int64, names ..
 // LegSavedArchiveSQL is true for a leg (alias l) whose result or checkpoint
 // names a saved archive of the previous state.
 const LegSavedArchiveSQL = `(coalesce(l.result -> 'archive' ->> 'key', '') <> '' OR coalesce(l.resume -> 'archive' ->> 'key', '') <> '')`
+
+// StepIntent is one done operation of a step leg with the intent it was
+// recorded with: a restore reads from it what the operation changed.
+type StepIntent struct {
+	Service, Step, Use, Operation string
+	Intent                        []byte
+}
+
+// AppliedStepIntents returns the operations with one of the given names that
+// changed something, per step leg of the run, with their intents, ordered by
+// service, step and name: those in state done, and those still intended on a
+// leg that succeeded (a takeover confirmed the change by reading it and could
+// not record it as done). One row per leg and name: a change tried under
+// several keys (an unanswered try, then the takeover's) is one change, and a
+// done row wins over an intended one.
+func AppliedStepIntents(ctx context.Context, db DBTX, runID int64, names ...string) ([]StepIntent, error) {
+	rows, err := db.Query(ctx,
+		`SELECT service, step, use, name, intent FROM (
+		   SELECT DISTINCT ON (l.id, o.name) l.service, st.name AS step, st.use, o.name, o.intent
+		   FROM operations o JOIN legs l ON l.id = o.leg_id JOIN run_steps st ON st.id = l.step_id
+		   WHERE l.run_id = $1 AND l.kind = 'step' AND (o.state = 'done' OR (o.state = 'intended' AND l.state = 'succeeded')) AND o.name = ANY($2)
+		   ORDER BY l.id, o.name, (o.state = 'done') DESC, o.seq DESC
+		 ) applied
+		 ORDER BY service, step, name`, runID, names)
+	if err != nil {
+		return nil, fmt.Errorf("applied step intents: %w", mapError(err))
+	}
+	defer rows.Close()
+	out := []StepIntent{}
+	for rows.Next() {
+		var op StepIntent
+		if err := rows.Scan(&op.Service, &op.Step, &op.Use, &op.Operation, &op.Intent); err != nil {
+			return nil, fmt.Errorf("applied step intents: %w", mapError(err))
+		}
+		out = append(out, op)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("applied step intents: %w", mapError(err))
+	}
+	return out, nil
+}

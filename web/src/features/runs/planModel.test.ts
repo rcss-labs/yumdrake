@@ -353,3 +353,56 @@ describe("describeStep", () => {
     );
   });
 });
+
+describe("describeStep for the lambda steps", () => {
+  const step = (over: Partial<PlanStep>): PlanStep => ({ name: "s", use: "lambda-deploy", ...over });
+  const lambda = { function: "orders-fn", region: "eu-west-1", package_type: "Zip", code_sha256: "abc=", alias: "live", alias_version: "7", restorable: true };
+
+  it("words a deploy from S3 with the pin, the alias and what Restore does", () => {
+    const words = describeStep(
+      step({
+        from: "s3://builds/orders/1.zip",
+        lambda,
+        source: { prefix: false, count: 1, total_size: 10, objects: [{ key: "orders/1.zip", etag: '"e"', version_id: "v9", size: 10 }] },
+      }),
+    );
+    expect(words.headline).toBe("Deploy s3://builds/orders/1.zip to function orders-fn in eu-west-1");
+    expect(words.details).toEqual([
+      "Source pinned to version v9.",
+      "The function holds code hash abc= now.",
+      "A version is published and alias live is moved from version 7 to it. Restore points the alias back.",
+    ]);
+  });
+
+  it("words a deploy of a workspace folder and of an image", () => {
+    expect(describeStep(step({ from: "src/dist", lambda })).details[0]).toBe("The folder is zipped when the step runs; a package sent directly may be at most 50 MB.");
+    const image = describeStep(step({ lambda: { ...lambda, package_type: "Image", image: "repo@sha256:abc" } }));
+    expect(image.headline).toBe("Deploy container image repo@sha256:abc to function orders-fn in eu-west-1");
+  });
+
+  it("says a deploy with no alias cannot be restored", () => {
+    const words = describeStep(step({ from: "src/dist", lambda: { ...lambda, alias: undefined, alias_version: undefined, restorable: false } }));
+    expect(words.details).toContain("No alias: a version is published but no alias is moved, and the step cannot be restored.");
+    expect(words.details.join(" ")).not.toMatch(/Restore points/);
+  });
+
+  it("words an invoke with its payload, qualifier and expected text, and says it is never repeated", () => {
+    const words = describeStep(
+      step({ use: "lambda-invoke", payload: '{"a":1}', qualifier: "live", expect_text: "ok", lambda: { function: "orders-fn", region: "eu-west-1", restorable: false } }),
+    );
+    expect(words.headline).toBe("Call function orders-fn:live in eu-west-1");
+    expect(words.details).toEqual([
+      'Payload: {"a":1}',
+      'The answer must contain "ok".',
+      "A function error fails the step. The call is never repeated, and Restore does not cover it.",
+    ]);
+  });
+
+  it("words a restore of an alias and says it leaves a moved alias alone", () => {
+    const words = describeStep(
+      step({ use: "restore-lambda", restore_lambda: { source_run: 7, source_step: "deploy", function: "orders-fn", region: "eu-west-1", alias: "live", back_to: "7", set_version: "8" } }),
+    );
+    expect(words.headline).toBe("Point alias live of orders-fn back at version 7");
+    expect(words.details).toEqual(["Run #7 moved it to version 8.", "If somebody moved the alias since, it is left as it is."]);
+  });
+});

@@ -4,6 +4,7 @@ package spec
 var Actions = []string{
 	"copy-config", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume",
 	"s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "ec2-action", "asg-action", "events-rule",
+	"lambda-deploy", "lambda-invoke",
 	"ecs-scale", "ecs-run-task",
 	"slack-message",
 }
@@ -20,7 +21,7 @@ func RunsOnOrchestrator(use string) bool { return contains(OrchestratorActions, 
 // InternalActions are step actions a restore run generates. A job file cannot
 // use them (the parser only takes Actions), but each is classified for the
 // cross-account rule like any other.
-var InternalActions = []string{"restore-publish"}
+var InternalActions = []string{"restore-publish", "restore-lambda"}
 
 // ActionNeedsVersion says whether a step action works on a version: it copies
 // that version's configuration or deploys that version's image. This is the
@@ -53,6 +54,9 @@ func (s Step) NeedsECS() bool {
 // NeedsVersion says whether the step needs a version: its action works on one,
 // or a field of the step writes {version}.
 func (s Step) NeedsVersion() bool {
+	if s.Use == "lambda-deploy" && s.From == "" {
+		return true // the image of the group's version
+	}
 	return ActionNeedsVersion(s.Use) || s.UsesPlaceholder("version")
 }
 

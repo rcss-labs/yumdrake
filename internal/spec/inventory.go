@@ -132,6 +132,15 @@ func BuildInventory(accountsFile string, envs []Environment, services []Service,
 				}
 			}
 
+			if block := serviceEnv.Lambda; block != nil {
+				key := block.LockResource(envName)
+				if first, dup := selectors[key]; dup && first != service.Name {
+					add(service.File, block.Line, "services %q and %q name the same Lambda function in environment %q", first, service.Name, envName)
+				} else if !dup {
+					selectors[key] = service.Name
+				}
+			}
+
 			claimTarget(ecsServices, add, "ecs_service", service.File, serviceEnv.Line, envName, serviceEnv.ECSService, "")
 
 			seenEnvFiles := map[string]bool{}

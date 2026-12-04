@@ -216,6 +216,41 @@ function asgWords(step: PlanStep): Pick<StepDescription, "headline" | "details">
   return { headline: lines[0] ?? "Act on Auto Scaling groups", details: [...lines.slice(1), NOT_RESTORED] };
 }
 
+/** Plain words for a lambda-deploy: where the package comes from and what Restore can do. */
+function lambdaDeployWords(step: PlanStep): Pick<StepDescription, "headline" | "details"> {
+  const fn = step.lambda;
+  const target = `function ${fn?.function ?? ""} in ${fn?.region ?? ""}`;
+  const details: string[] = [];
+  let headline: string;
+  if (!step.from) {
+    headline = `Deploy container image ${fn?.image ?? ""} to ${target}`;
+  } else if (step.from.startsWith("s3://")) {
+    headline = `Deploy ${step.from} to ${target}`;
+    const object = step.source?.objects?.[0];
+    if (object) details.push(`Source pinned to ${object.version_id ? `version ${object.version_id}` : `ETag ${object.etag}`}.`);
+  } else {
+    headline = `Deploy workspace "${step.from}" to ${target}`;
+    details.push("The folder is zipped when the step runs; a package sent directly may be at most 50 MB.");
+  }
+  if (fn?.code_sha256) details.push(`The function holds code hash ${fn.code_sha256} now.`);
+  details.push(
+    fn?.alias
+      ? `A version is published and alias ${fn.alias} is moved from version ${fn.alias_version ?? ""} to it. Restore points the alias back.`
+      : "No alias: a version is published but no alias is moved, and the step cannot be restored.",
+  );
+  return { headline, details };
+}
+
+/** Plain words for a lambda-invoke: what is sent, what must come back and that it is never repeated. */
+function lambdaInvokeWords(step: PlanStep): Pick<StepDescription, "headline" | "details"> {
+  const fn = step.lambda;
+  const target = `${fn?.function ?? ""}${step.qualifier ? `:${step.qualifier}` : ""}`;
+  const details = [`Payload: ${step.payload || "{}"}`];
+  if (step.expect_text) details.push(`The answer must contain "${step.expect_text}".`);
+  details.push("A function error fails the step. The call is never repeated, and Restore does not cover it.");
+  return { headline: `Call function ${target} in ${fn?.region ?? ""}`, details };
+}
+
 function eventsWords(step: PlanStep): Pick<StepDescription, "headline" | "details"> {
   const rules = step.rules ?? [];
   const verb = { disable: "Disable", enable: "Enable" }[step.do ?? ""] ?? "Act on";
@@ -347,6 +382,22 @@ function describeAction(step: PlanStep): StepDescription {
       return { ...base, ...ec2Words(step), unreadable };
     case "asg-action":
       return { ...base, ...asgWords(step), unreadable };
+    case "lambda-deploy":
+      return { ...base, ...lambdaDeployWords(step), unreadable };
+    case "lambda-invoke":
+      return { ...base, ...lambdaInvokeWords(step), unreadable };
+    case "restore-lambda": {
+      const restore = step.restore_lambda;
+      return {
+        ...base,
+        headline: `Point alias ${restore?.alias ?? ""} of ${restore?.function ?? ""} back at version ${restore?.back_to ?? ""}`,
+        details: [
+          `Run #${restore?.source_run ?? ""} moved it to version ${restore?.set_version ?? ""}.`,
+          "If somebody moved the alias since, it is left as it is.",
+        ],
+        unreadable,
+      };
+    }
     case "events-rule":
       return { ...base, ...eventsWords(step), unreadable };
     case "ecs-scale":

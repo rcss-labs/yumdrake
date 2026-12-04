@@ -806,3 +806,36 @@ func TestDescribeChangeOfAServiceWithoutECSNamesTheVersionAlone(t *testing.T) {
 }
 
 func i32(n int32) *int32 { return &n }
+
+func TestDescribeStepSaysWhatTheLambdaStepsWillDo(t *testing.T) {
+	deployed := &stepmf.PlannedLambda{Function: "orders-fn", Region: "eu-west-1", PackageType: "Zip", CodeSHA256: "abc=", Alias: "live", AliasVersion: "7", Restorable: true}
+	cases := []struct {
+		name string
+		step stepmf.StepPlan
+		want []string
+	}{
+		{"zip in S3", stepmf.StepPlan{Name: "d", Use: "lambda-deploy", From: "s3://builds/orders/1.zip", Lambda: deployed,
+			Source: &stepmf.PinnedSource{Count: 1, Objects: []stepmf.PinnedObject{{Key: "orders/1.zip", ETag: `"e"`, VersionID: "v9"}}}},
+			[]string{"Deploy s3://builds/orders/1.zip (version v9) to function orders-fn in eu-west-1", "alias live is moved from version 7", "Restore points the alias back"}},
+		{"workspace folder", stepmf.StepPlan{Name: "d", Use: "lambda-deploy", From: "src/dist", Lambda: deployed},
+			[]string{`workspace "src/dist" (zipped when the step runs, at most 50 MB)`}},
+		{"image without alias", stepmf.StepPlan{Name: "d", Use: "lambda-deploy", Lambda: &stepmf.PlannedLambda{Function: "orders-fn", Region: "eu-west-1", PackageType: "Image", Image: "1.dkr.ecr.eu-west-1.amazonaws.com/orders@sha256:abc"}},
+			[]string{"container image 1.dkr.ecr.eu-west-1.amazonaws.com/orders@sha256:abc", "a version is published, but no alias is moved", "Not covered by Restore."}},
+		{"invoke", stepmf.StepPlan{Name: "i", Use: "lambda-invoke", Payload: `{"a":1}`, Qualifier: "live", ExpectText: "ok", Lambda: &stepmf.PlannedLambda{Function: "orders-fn", Region: "eu-west-1"}},
+			[]string{"Call function orders-fn:live in eu-west-1 with {\"a\":1}", `must contain "ok"`, "never repeated", "Not covered by Restore."}},
+		{"invoke without payload", stepmf.StepPlan{Name: "i", Use: "lambda-invoke", Lambda: &stepmf.PlannedLambda{Function: "orders-fn", Region: "eu-west-1"}},
+			[]string{"Call function orders-fn in eu-west-1 with {};"}},
+		{"restore", stepmf.StepPlan{Name: "restore-lambda-d", Use: "restore-lambda", RestoreLambda: &stepmf.RestoreLambda{SourceRun: 7, Function: "orders-fn", Region: "eu-west-1", Alias: "live", BackTo: "7", SetVersion: "8"}},
+			[]string{"point alias live of function orders-fn in eu-west-1 back at version 7 (run #7 moved it to version 8)", "left as it is"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := describeStep(tc.step)
+			for _, fragment := range tc.want {
+				if !strings.Contains(got, fragment) {
+					t.Errorf("describeStep = %q, want it to contain %q", got, fragment)
+				}
+			}
+		})
+	}
+}

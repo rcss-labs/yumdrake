@@ -138,7 +138,7 @@
           },
           "use": {
             "description": "Step type.",
-            "enum": ["copy-config", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "ec2-action", "asg-action", "events-rule", "ecs-scale", "ecs-run-task", "slack-message"]
+            "enum": ["copy-config", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "ec2-action", "asg-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "slack-message"]
           },
           "group": {
             "type": "string",
@@ -197,7 +197,7 @@
           },
           "from": {
             "type": "string",
-            "description": "s3-action get: an s3:// location (a trailing / is a prefix). s3-action put and s3-publish: a workspace path. Placeholders {name} are allowed in an s3:// location."
+            "description": "s3-action get: an s3:// location (a trailing / is a prefix). s3-action put and s3-publish: a workspace path. lambda-deploy: an s3:// object holding the zip, or a workspace folder (zipped) or .zip file; leave it out to deploy the image of the group's version. Placeholders {name} are allowed in an s3:// location."
           },
           "repo": {
             "type": "string",
@@ -365,7 +365,22 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 1024,
-            "description": "verify only, with url: text the first 1 MiB of the answer must contain."
+            "description": "verify with url, and lambda-invoke: text the first 1 MiB of the answer must contain."
+          },
+          "alias": {
+            "type": "string",
+            "pattern": "^(?![0-9]+$)[A-Za-z0-9_-]{1,128}$",
+            "description": "lambda-deploy only: the alias of the function to point at the new version. It must exist. With an alias the run can be restored; without one it cannot. No placeholders."
+          },
+          "payload": {
+            "type": "string",
+            "maxLength": 6000,
+            "description": "lambda-invoke only: the JSON text sent to the function, at most 6000 characters, default {}. {name} is a placeholder when name is a valid placeholder name; every other brace is JSON. It must be valid JSON once the placeholders are filled in, so a value that holds a quote is refused."
+          },
+          "qualifier": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$",
+            "description": "lambda-invoke only: the alias or version number to call. Default: the unpublished code."
           },
           "channel": {
             "type": "string",
