@@ -214,7 +214,7 @@ func TestRunnerRegistersRealStepsByDefault(t *testing.T) {
 	_, _, runnerURL := testroles.New(t)
 	env := runnerEnv(t, runnerURL, freeAddr(t), "30s")
 	kinds := registeredKinds(t, env)
-	want := []string{"resolve", "revalidate", "copy-config", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "restore-publish", "cf-invalidation", "ec2-action", "asg-action", "events-rule", "ecs-scale", "ecs-run-task"}
+	want := []string{"resolve", "revalidate", "copy-config", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "restore-publish", "cf-invalidation", "ec2-action", "asg-action", "lambda-deploy", "restore-lambda", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task"}
 	if len(kinds) != len(want) {
 		t.Errorf("registered kinds = %v, want exactly %v", kinds, want)
 	}
