@@ -54,6 +54,7 @@ func TestAnAnswerThatFailsTheLegGivesNoOutputs(t *testing.T) {
 	}
 }
 
+//nolint:gosec // a made-up value for the test
 const answerWithSecret = `{"ok":true,"password":"hunter2-value"}`
 
 func maskingSecret(context.Context, []byte) (func(string) string, error) {

@@ -110,7 +110,7 @@ variable "site_bucket_names" {
 }
 
 variable "cloudfront_distribution_arns" {
-  description = "ARNs of the CloudFront distributions a cf-invalidation step may invalidate in this account (arn:aws:cloudfront::ACCOUNT:distribution/ID). The deployment role may create and read invalidations of these distributions and read the distributions themselves. Leave empty when no job invalidates a distribution here."
+  description = "ARNs of the CloudFront distributions a cf-invalidation step may invalidate, and a cf-origin step may switch an origin of, in this account (arn:aws:cloudfront::ACCOUNT:distribution/ID). The deployment role may create and read invalidations of these distributions and read the distributions themselves; with enable_cf_origin it may also read and replace their configuration. Leave empty when no job uses a distribution here."
   type        = list(string)
   default     = []
 
@@ -118,6 +118,12 @@ variable "cloudfront_distribution_arns" {
     condition     = alltrue([for arn in var.cloudfront_distribution_arns : can(regex("^arn:aws[a-z-]*:cloudfront::[0-9]{12}:distribution/[A-Z0-9]+$", arn))])
     error_message = "Give full distribution ARNs (arn:aws:cloudfront::ACCOUNT:distribution/ID), with no wildcard."
   }
+}
+
+variable "enable_cf_origin" {
+  description = "Let the deployment role read and update the configuration of the distributions named in cloudfront_distribution_arns, for cf-origin steps (and the restore of one). CloudFront replaces the whole configuration on an update, so this statement can change anything in a named distribution: name only distributions a job may switch. Leave false when no job uses cf-origin here."
+  type        = bool
+  default     = false
 }
 
 variable "enable_ec2_actions" {
@@ -178,8 +184,14 @@ variable "enable_ecs_run_task" {
   default     = false
 }
 
+variable "enable_log_check" {
+  description = "Let the deployment role read the named log groups (log_group_names) with logs:FilterLogEvents, for log-check steps (watch the log after a deploy and fail when a pattern matches too often). Leave false when no job uses log-check here. Without it the steps fail with an access error."
+  type        = bool
+  default     = false
+}
+
 variable "log_group_names" {
-  description = "Names of the CloudWatch log groups (for example /ecs/backend-api) whose last lines Yumdrake may show when an ecs-run-task step fails, with logs:GetLogEvents. Only used with enable_ecs_run_task. Leave empty to show no log tail."
+  description = "Names of the CloudWatch log groups (for example /ecs/backend-api) Yumdrake may read: with logs:GetLogEvents, the last lines of a failed ecs-run-task task (needs enable_ecs_run_task), and with logs:FilterLogEvents, the lines a log-check step counts (needs enable_log_check). Leave empty to read none."
   type        = list(string)
   default     = []
 }

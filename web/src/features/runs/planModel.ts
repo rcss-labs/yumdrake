@@ -3,6 +3,7 @@ import type {
   Check,
   ConfigItem,
   Plan,
+  PlanLogGroup,
   PlanService,
   PlanStep,
   RunStep,
@@ -305,6 +306,32 @@ function runTaskWords(step: PlanStep): Pick<StepDescription, "headline" | "detai
   };
 }
 
+const lineCount = (count: number) => `${count} ${count === 1 ? "line" : "lines"}`;
+
+const logGroupList = (groups: PlanLogGroup[]) =>
+  groups.map((g) => `${g.group} (${g.region})`).join(", ");
+
+function logCheckWords(step: PlanStep): Pick<StepDescription, "headline" | "details"> {
+  const allowed = step.max_matches ?? 0;
+  const limit = allowed > 0 ? `more than ${lineCount(allowed)} match` : "any line matches";
+  const groups = step.log_groups ?? [];
+  const where = step.logs_from_task_definition
+    ? [
+        "Log groups: those of the service's task definition, read when the step starts",
+        groups.length > 0
+          ? `Found there now: ${logGroupList(groups)}`
+          : "None found there now; the step fails if there is still none when it starts",
+      ]
+    : [`${groups.length === 1 ? "Log group" : "Log groups"}: ${logGroupList(groups)}`];
+  return {
+    headline: `Watch the log for ${formatDuration(step.watch ?? 0)} and fail if ${limit} "${step.pattern ?? ""}"`,
+    details: [
+      ...where,
+      "Up to 5 matching lines are copied into the run log, which everyone who can see the run can read.",
+    ],
+  };
+}
+
 /** The account inside a CloudFront distribution ARN (arn:aws:cloudfront::<account>:distribution/<id>), if it is one. */
 function distributionAccount(distribution: string | undefined): string | undefined {
   return /^arn:[^:]*:cloudfront::(\d{12}):distribution\//.exec(distribution ?? "")?.[1];
@@ -445,6 +472,8 @@ function describeAction(step: PlanStep): StepDescription {
       };
     case "ecs-run-task":
       return { ...base, ...runTaskWords(step), unreadable };
+    case "log-check":
+      return { ...base, ...logCheckWords(step), unreadable };
     case "cf-invalidation":
       return {
         ...base,
@@ -452,6 +481,41 @@ function describeAction(step: PlanStep): StepDescription {
         details: [],
         unreadable,
       };
+    case "cf-origin": {
+      const pin = step.cf_origin;
+      const group = (isGroup?: boolean) => (isGroup ? " (origin group)" : "");
+      const where = `behaviour ${pin?.behaviour ?? ""} of distribution ${step.distribution ?? ""}${withAccount(distributionAccount(step.distribution), "changed")}`;
+      if (pin?.unchanged)
+        return {
+          ...base,
+          headline: `The behaviour already uses origin "${pin.target}"; the step changes nothing`,
+          details: [`Behaviour ${pin.behaviour} of distribution ${step.distribution ?? ""}.`, NOT_RESTORED],
+          unreadable,
+        };
+      return {
+        ...base,
+        headline: `Switch ${where} from origin ${pin?.now ?? ""}${group(pin?.now_group)} to origin ${pin?.target ?? ""}${group(pin?.target_group)}`,
+        details: [
+          "Only that behaviour's origin changes; the rest of the configuration is sent back as it was read, with the version the plan read.",
+          "If somebody changed the distribution since the plan, the step is refused. It then waits until the distribution is deployed.",
+          "Restore points it back, unless somebody switched it since.",
+        ],
+        unreadable,
+      };
+    }
+    case "restore-cf-origin": {
+      const restore = step.restore_cf_origin;
+      const group = (isGroup?: boolean) => (isGroup ? " (origin group)" : "");
+      return {
+        ...base,
+        headline: `Point behaviour ${restore?.behaviour ?? ""} of distribution ${step.distribution ?? ""} back at origin ${restore?.back_to ?? ""}${group(restore?.back_to_group)}`,
+        details: [
+          `Run #${restore?.source_run ?? ""} switched it to origin ${restore?.set_origin ?? ""}${group(restore?.set_group)}.`,
+          "If somebody switched it since, it is left as it is.",
+        ],
+        unreadable,
+      };
+    }
     case "verify":
       return {
         ...base,

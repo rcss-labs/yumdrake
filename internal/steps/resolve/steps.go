@@ -128,6 +128,8 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 			s.planPublish(ctx, expanded, &plan)
 		case step.Use == "cf-invalidation":
 			s.planInvalidation(ctx, expanded, &plan)
+		case step.Use == "cf-origin":
+			s.planOrigin(ctx, expanded, &plan)
 		case step.Use == "s3-action" && step.Do == "delete":
 			s.planDelete(ctx, expanded, &plan)
 		case step.Use == "ec2-action":
@@ -144,6 +146,8 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 			s.planScale(expanded, &plan)
 		case step.Use == "ecs-run-task":
 			s.planRunTask(expanded, &plan)
+		case step.Use == "log-check":
+			s.planLogCheck(&plan)
 		}
 		s.svc.Steps = append(s.svc.Steps, plan)
 	}
@@ -261,6 +265,8 @@ func (s *serviceRun) stepPlanOf(step spec.Step) manifest.StepPlan {
 		}
 	case "cf-invalidation":
 		plan.Distribution, plan.Paths = step.Distribution, step.EffectiveInvalidationPaths()
+	case "cf-origin":
+		plan.Distribution = step.Distribution
 	case "verify":
 		plan.URL, plan.ExpectStatus, plan.ExpectText = step.URL, step.EffectiveExpectStatus(), step.ExpectText
 	case "ec2-action":
@@ -273,6 +279,8 @@ func (s *serviceRun) stepPlanOf(step spec.Step) manifest.StepPlan {
 		}
 	case "ecs-run-task":
 		plan.Command, plan.Container = step.Command, step.Container
+	case "log-check":
+		plan.Pattern, plan.MaxMatches, plan.Watch = step.Pattern, step.MaxMatches(), step.Watch
 	case "ecs-scale":
 		plan.Set = &manifest.GroupSizes{Min: sizeOf(step.Min), Max: sizeOf(step.Max), Desired: sizeOf(step.Desired)}
 	case "lambda-deploy":

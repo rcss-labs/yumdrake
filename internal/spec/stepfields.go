@@ -28,10 +28,12 @@ var stepFieldUses = map[string][]string{
 	"count":                   {"ecs-resume", "asg-action"},
 	"do":                      {"s3-action", "ec2-action", "asg-action", "events-rule"},
 	"min":                     {"asg-action", "ecs-scale"},
-	"max":                     {"asg-action", "ecs-scale"},
+	"max":                     {"asg-action", "ecs-scale", "log-check"},
 	"desired":                 {"asg-action", "ecs-scale"},
 	"command":                 {"ecs-run-task"},
 	"container":               {"ecs-run-task"},
+	"pattern":                 {"log-check"},
+	"watch":                   {"log-check"},
 	"from":                    {"s3-action", "s3-publish", "ecr-promote", "lambda-deploy"},
 	"alias":                   {"lambda-deploy"},
 	"payload":                 {"lambda-invoke"},
@@ -64,7 +66,9 @@ var stepFieldUses = map[string][]string{
 	"cache_control":           {"s3-publish"},
 	"allow_shrink":            {"s3-publish"},
 	"replace_all":             {"s3-publish"},
-	"distribution":            {"cf-invalidation"},
+	"distribution":            {"cf-invalidation", "cf-origin"},
+	"behaviour":               {"cf-origin"},
+	"origin":                  {"cf-origin"},
 	"paths":                   {"cf-invalidation"},
 	"url":                     {"verify"},
 	"expect_status":           {"verify"},
@@ -113,6 +117,14 @@ var actionFieldDo = map[string]map[string][]string{
 // ecs-scale step.
 const MaxGroupSize = 10000
 
+// Limits of a log-check step.
+const (
+	MaxLogPatternLength = 500 // characters
+	MaxLogMatches       = 10000
+	MinLogWatch         = time.Minute
+	MaxLogWatch         = time.Hour
+)
+
 // Limits of the command of an ecs-run-task step.
 const (
 	MaxCommandItems      = 50
@@ -120,7 +132,8 @@ const (
 )
 
 // SelectorKind says which service block the step's action looks resources up
-// in: "ec2", "asg", "lambda", "events", or "" for an action that uses none.
+// in: "ec2", "asg", "lambda", "events", "logs" (a logs block or an ECS
+// service), or "" for an action that uses none.
 func (s Step) SelectorKind() string {
 	switch s.Use {
 	case "ec2-action":
@@ -131,6 +144,8 @@ func (s Step) SelectorKind() string {
 		return "lambda"
 	case "events-rule":
 		return "events"
+	case "log-check":
+		return "logs"
 	}
 	return ""
 }
@@ -148,6 +163,8 @@ func (s Step) AppliesTo(env ServiceEnv) bool {
 		return env.HasLambda()
 	case "events":
 		return env.HasEvents()
+	case "logs":
+		return env.HasLogs() || env.HasECS()
 	}
 	return true
 }
@@ -251,6 +268,8 @@ var (
 	distributionPattern = regexp.MustCompile(`^arn:aws:cloudfront::(\d{12}):distribution/[A-Z0-9]+$`)
 	// functionNamePattern is Lambda's rule for a function name (not an ARN, no qualifier).
 	functionNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+	// logGroupNamePattern is what CloudWatch allows in a log group name.
+	logGroupNamePattern = regexp.MustCompile(`^[.\-_/#A-Za-z0-9]{1,512}$`)
 	aliasPattern        = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 	versionNumberRegexp = regexp.MustCompile(`^[0-9]+$`)
 )
@@ -452,8 +471,14 @@ func (s *Step) templateFields() []templateField {
 		for i := range s.Paths {
 			add(fmt.Sprintf("paths[%d]", i), &s.Paths[i])
 		}
+	case "cf-origin":
+		add("distribution", &s.Distribution)
+		add("behaviour", &s.Behaviour)
+		add("origin", &s.Origin)
 	case "verify":
 		add("url", &s.URL)
+	case "log-check":
+		add("pattern", &s.Pattern)
 	case "slack-message":
 		add("text", &s.Text)
 	}
@@ -590,6 +615,16 @@ func (s Step) CheckExpanded() []string {
 				problems = append(problems, fmt.Sprintf("paths item %q must start with / once the placeholders are filled in", p))
 			}
 		}
+	case "cf-origin":
+		if !distributionPattern.MatchString(s.Distribution) {
+			problems = append(problems, fmt.Sprintf("distribution %q is not a CloudFront distribution ARN (arn:aws:cloudfront::<account>:distribution/<id>) once the placeholders are filled in", s.Distribution))
+		}
+		if problem := BehaviourProblem(s.Behaviour); problem != "" {
+			problems = append(problems, problem+" once the placeholders are filled in")
+		}
+		if problem := OriginIDProblem(s.Origin); problem != "" {
+			problems = append(problems, problem+" once the placeholders are filled in")
+		}
 	case "verify":
 		if s.URL != "" {
 			if u, err := url.Parse(s.URL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
@@ -627,6 +662,14 @@ func (s Step) CheckExpanded() []string {
 			if n := utf8.RuneCountInString(item); n > MaxCommandItemLength {
 				problems = append(problems, fmt.Sprintf("command item %d is %d characters once the placeholders are filled in, at most %d are allowed", i, n, MaxCommandItemLength))
 			}
+		}
+	case "log-check":
+		if length := utf8.RuneCountInString(s.Pattern); length == 0 {
+			problems = append(problems, "pattern is empty once the placeholders are filled in")
+		} else if length > MaxLogPatternLength {
+			problems = append(problems, fmt.Sprintf("pattern is %d characters once the placeholders are filled in, at most %d are allowed", length, MaxLogPatternLength))
+		} else if strings.IndexFunc(s.Pattern, unicode.IsControl) >= 0 {
+			problems = append(problems, "pattern has a control character once the placeholders are filled in")
 		}
 	case "slack-message":
 		if strings.TrimSpace(s.Text) == "" {
@@ -773,7 +816,7 @@ func (s Step) AccountFields() map[string]string {
 		add("from_account", s.FromAccount)
 	case "s3-publish":
 		add("to_account", s.ToAccount)
-	case "cf-invalidation":
+	case "cf-invalidation", "cf-origin", "restore-cf-origin":
 		if account, ok := DistributionAccount(s.Distribution); ok {
 			add("distribution", account)
 		}
@@ -1076,4 +1119,67 @@ func (s Step) PromoteLocks(destinationURI, version string) []string {
 		locks[i] = "ecr:" + destination.Account + ":" + destination.Region + ":" + destination.Name + ":" + tag
 	}
 	return locks
+}
+
+// MaxMatches is the number of matching log lines a log-check step allows: max, or 0.
+func (s Step) MaxMatches() int {
+	number, _ := strconv.Atoi(s.Max)
+	return number
+}
+
+// DefaultOriginTimeout and MaxOriginTimeout bound a cf-origin step: the wait
+// until CloudFront has deployed the change.
+const (
+	DefaultOriginTimeout = 20 * time.Minute
+	MaxOriginTimeout     = time.Hour
+)
+
+// EffectiveOriginTimeout is timeout or the default of a cf-origin step.
+func (s Step) EffectiveOriginTimeout() time.Duration {
+	if s.Timeout == 0 {
+		return DefaultOriginTimeout
+	}
+	return s.Timeout
+}
+
+// DefaultBehaviour is the value of behaviour that names the default cache
+// behaviour of a distribution.
+const DefaultBehaviour = "default"
+
+const (
+	maxBehaviourLength = 255 // CloudFront's limit for a path pattern
+	maxOriginIDLength  = 128 // CloudFront's limit for an origin id
+)
+
+// BehaviourProblem is "" when value is "default" or can be the path pattern of
+// a cache behaviour: at most 255 characters, no spaces or control characters.
+func BehaviourProblem(value string) string {
+	if value == "" || len(value) > maxBehaviourLength || strings.IndexFunc(value, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+		return fmt.Sprintf("behaviour %q is invalid: use default or the path pattern of a behaviour (at most %d characters, no spaces)", value, maxBehaviourLength)
+	}
+	return ""
+}
+
+// OriginIDProblem is "" when value can be the id of an origin: 1 to 128
+// characters, no spaces or control characters.
+func OriginIDProblem(value string) string {
+	if value == "" || len(value) > maxOriginIDLength || strings.IndexFunc(value, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+		return fmt.Sprintf("origin %q is invalid: use the id of an origin of the distribution (at most %d characters, no spaces)", value, maxOriginIDLength)
+	}
+	return ""
+}
+
+// DistributionLock is the lock resource of the distribution a cf-origin step
+// (or its restore) changes; "" for any other step. Another run that switches an
+// origin of the same distribution waits for this one.
+func (s Step) DistributionLock() string {
+	if s.Use != "cf-origin" && s.Use != "restore-cf-origin" {
+		return ""
+	}
+	account, ok := DistributionAccount(s.Distribution)
+	id, _ := DistributionID(s.Distribution)
+	if !ok {
+		return ""
+	}
+	return "cloudfront:" + account + ":" + id
 }
