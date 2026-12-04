@@ -74,9 +74,20 @@ func (e *Engine) CheckSchedulableWithInputs(ctx context.Context, p auth.Principa
 }
 
 func (e *Engine) checkSchedulable(ctx context.Context, db store.DBTX, p auth.Principal, jobSourceID int64, envName string, sel Selection, inputs map[string]string) (prepared, error) {
+	return e.checkAutomatic(ctx, db, p, jobSourceID, envName, sel, inputs, false)
+}
+
+// checkAutomatic is what a run that starts without its owner at the screen
+// (a schedule's, a trigger's) must pass: everything a person's run passes, and
+// approval only where the caller allows the run to wait for one (a trigger with
+// allow_approval): otherwise a job that needs approval is refused.
+func (e *Engine) checkAutomatic(ctx context.Context, db store.DBTX, p auth.Principal, jobSourceID int64, envName string, sel Selection, inputs map[string]string, allowApproval bool) (prepared, error) {
 	pr, err := e.prepare(ctx, db, p, jobSourceID, envName, sel, inputs)
 	if err != nil {
 		return prepared{}, err
+	}
+	if allowApproval {
+		return pr, nil
 	}
 	if needsApproval(pr.job, pr.environment.Label) {
 		return prepared{}, &NotSchedulableError{Environment: envName}
@@ -277,11 +288,36 @@ func (e *Engine) previousRunOpen(ctx context.Context, tx pgx.Tx, s store.Schedul
 	return !isFinalRunState(run.State), nil
 }
 
-// startScheduledRun creates the run as the owner. A refusal (the owner may not
+// startScheduledRun creates the run of a schedule as its owner; see startAsOwner.
+func (e *Engine) startScheduledRun(ctx context.Context, tx pgx.Tx, s store.Schedule) (int64, string, error) {
+	return e.startAsOwner(ctx, tx, ownerRun{
+		OwnerID: s.OwnerID, JobSourceID: s.JobSourceID, Environment: s.Environment, Selection: s.Selection, Inputs: s.Inputs,
+		Via: "schedule", ScheduleID: &s.ID, Name: s.Name,
+	})
+}
+
+// ownerRun is a run to create as a person who is not at the screen: the owner
+// of a schedule or a trigger.
+type ownerRun struct {
+	OwnerID     int64
+	JobSourceID int64
+	Environment string
+	Selection   []byte // the API's shape, see SelectionFromJSON
+	Inputs      []byte // JSON object of input values
+	// AllowApproval lets the run wait for approval instead of being refused.
+	AllowApproval bool
+	Via           string
+	ScheduleID    *int64
+	TriggerID     *int64
+	// Name is the schedule's or the trigger's name, for the run's first line and audit entry.
+	Name string
+}
+
+// startAsOwner creates the run as the owner. A refusal (the owner may not
 // run it, a quota, the job changed) comes back as a reason and leaves nothing
 // behind; any other error is returned. Everything is done in a savepoint so a
 // refusal discards only the run.
-func (e *Engine) startScheduledRun(ctx context.Context, tx pgx.Tx, s store.Schedule) (int64, string, error) {
+func (e *Engine) startAsOwner(ctx context.Context, tx pgx.Tx, w ownerRun) (int64, string, error) {
 	sp, err := tx.Begin(ctx)
 	if err != nil {
 		return 0, "", err
@@ -290,7 +326,7 @@ func (e *Engine) startScheduledRun(ctx context.Context, tx pgx.Tx, s store.Sched
 
 	// The owner is resolved now: their grants as stored and whether they are
 	// disabled. How long ago they last signed in does not matter.
-	owner, err := auth.Resolve(ctx, sp, s.OwnerID, "")
+	owner, err := auth.Resolve(ctx, sp, w.OwnerID, "")
 	switch {
 	case errors.Is(err, auth.ErrDisabled):
 		return 0, "the owner is disabled", nil
@@ -299,22 +335,22 @@ func (e *Engine) startScheduledRun(ctx context.Context, tx pgx.Tx, s store.Sched
 	case err != nil:
 		return 0, "", err
 	}
-	sel, err := SelectionFromJSON(s.Selection)
+	sel, err := SelectionFromJSON(w.Selection)
 	if err != nil {
 		return 0, "the saved selection cannot be read", nil //nolint:nilerr // a refusal, not a failure
 	}
-	inputs, err := DecodeInputs(s.Inputs)
+	inputs, err := DecodeInputs(w.Inputs)
 	if err != nil {
 		return 0, "the saved inputs cannot be read", nil //nolint:nilerr // a refusal, not a failure
 	}
-	pr, err := e.checkSchedulable(ctx, sp, owner, s.JobSourceID, s.Environment, sel, inputs)
+	pr, err := e.checkAutomatic(ctx, sp, owner, w.JobSourceID, w.Environment, sel, inputs, w.AllowApproval)
 	if err != nil {
 		if isRefusal(err) {
 			return 0, refusalReason(err), nil
 		}
 		return 0, "", err
 	}
-	created, err := e.createIn(ctx, sp, pr, owner, "schedule", true, nil, &s.ID, s.Name)
+	created, err := e.createIn(ctx, sp, pr, owner, w.Via, true, nil, w.ScheduleID, w.TriggerID, w.Name)
 	if err != nil {
 		if isRefusal(err) {
 			return 0, refusalReason(err), nil

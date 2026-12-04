@@ -1,0 +1,396 @@
+//go:build integration
+
+package engine
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/rcss-labs/yumdrake/internal/auth"
+	"github.com/rcss-labs/yumdrake/internal/spec"
+	"github.com/rcss-labs/yumdrake/internal/store"
+	"github.com/rcss-labs/yumdrake/internal/versions"
+)
+
+// fakeLister answers with the versions it holds for the job's one group, and
+// counts the listings.
+type fakeLister struct {
+	mu       sync.Mutex
+	versions []string // newest first
+	err      error
+	calls    int
+}
+
+func (f *fakeLister) ForJob(_ context.Context, job spec.Job, _ spec.Inventory, _ string) (versions.JobVersions, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls++
+	if f.err != nil {
+		return versions.JobVersions{}, f.err
+	}
+	out := versions.JobVersions{Groups: map[string]versions.GroupVersions{}}
+	for _, group := range job.Groups {
+		out.Groups[group.ID] = versions.GroupVersions{Common: append([]string{}, f.versions...), Services: map[string][]versions.Version{}, Unavailable: map[string]string{}}
+	}
+	return out, nil
+}
+
+func (f *fakeLister) set(v ...string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.versions = v
+}
+
+// triggerHarness is a harness whose job declares triggers and whose engine lists versions with a fake.
+type triggerHarness struct {
+	*harness
+	lister *fakeLister
+}
+
+func newTriggerHarness(t *testing.T, opts harnessOptions) *triggerHarness {
+	t.Helper()
+	h := newHarness(t, opts)
+	lister := &fakeLister{versions: []string{"1.0.1"}}
+	h.eng.versions = lister
+	h.job.Triggers = []spec.Trigger{
+		{Name: "new-backend", On: spec.TriggerNewVersion, Group: "g", Environment: testEnvironment},
+		{Name: "from-pipeline", On: spec.TriggerWebhook, Environment: testEnvironment, Secret: "k"},
+	}
+	th := &triggerHarness{harness: h, lister: lister}
+	th.saveJob()
+	return th
+}
+
+func (h *triggerHarness) saveJob() {
+	h.t.Helper()
+	if err := store.SaveJobGood(context.Background(), h.pool, h.sourceID, mustJSON(h.t, h.job), "", h.job.ID, h.job.Title, "jobcommit2", h.clock.Now()); err != nil {
+		h.t.Fatalf("SaveJobGood: %v", err)
+	}
+}
+
+func (h *triggerHarness) switchOn(owner auth.Principal, name string) store.Trigger {
+	h.t.Helper()
+	declared, ok := h.job.Trigger(name)
+	if !ok {
+		h.t.Fatalf("no trigger %s", name)
+	}
+	on, err := store.SwitchOnTrigger(context.Background(), h.pool, store.Trigger{
+		JobSourceID: h.sourceID, Name: name, Kind: declared.On, Definition: declared.Definition(h.job), Environment: declared.Environment, OwnerID: owner.UserID,
+	}, h.clock.Now())
+	if err != nil {
+		h.t.Fatalf("SwitchOnTrigger: %v", err)
+	}
+	return on
+}
+
+func (h *triggerHarness) poll() {
+	h.t.Helper()
+	if err := h.eng.PollTriggers(context.Background()); err != nil {
+		h.t.Fatalf("PollTriggers: %v", err)
+	}
+}
+
+// pollLater moves the clock past the poll interval and polls.
+func (h *triggerHarness) pollLater() {
+	h.clock.Advance(TriggerPollEvery + time.Second)
+	h.poll()
+}
+
+func (h *triggerHarness) trigger(id int64) store.Trigger {
+	h.t.Helper()
+	got, err := store.GetTrigger(context.Background(), h.pool, id)
+	if err != nil {
+		h.t.Fatalf("GetTrigger: %v", err)
+	}
+	return got
+}
+
+func (h *triggerHarness) firings(id int64) []store.TriggerFiring {
+	h.t.Helper()
+	f, err := store.ListTriggerFirings(context.Background(), h.pool, id, 50)
+	if err != nil {
+		h.t.Fatalf("ListTriggerFirings: %v", err)
+	}
+	return f
+}
+
+func (h *triggerHarness) runs() int {
+	h.t.Helper()
+	var n int
+	if err := h.pool.QueryRow(context.Background(), "SELECT count(*) FROM runs").Scan(&n); err != nil {
+		h.t.Fatal(err)
+	}
+	return n
+}
+
+func TestSwitchingOnStartsNothingAndANewVersionStartsOneRunAsTheOwner(t *testing.T) {
+	h := newTriggerHarness(t, harnessOptions{})
+	trig := h.switchOn(h.starter, "new-backend")
+
+	h.poll() // the first look records what exists
+	if h.runs() != 0 || h.trigger(trig.ID).Baseline == nil {
+		t.Fatalf("switching on must record the baseline and start nothing: runs=%d", h.runs())
+	}
+	h.pollLater()
+	if h.runs() != 0 {
+		t.Fatal("a look that finds nothing new starts nothing")
+	}
+
+	h.lister.set("1.0.2", "1.0.1")
+	h.pollLater()
+	f := h.firings(trig.ID)
+	if len(f) != 1 || f[0].Outcome != "created" || f[0].RunID == nil || f[0].Detail != "version 1.0.2" {
+		t.Fatalf("firings = %+v", f)
+	}
+	run := h.run(*f[0].RunID)
+	if run.Via != "trigger" || run.RequestedBy != h.starter.UserID || run.TriggerID == nil || *run.TriggerID != trig.ID || !run.AutoStart {
+		t.Errorf("run = via %q requested_by %d trigger %v", run.Via, run.RequestedBy, run.TriggerID)
+	}
+	if !strings.Contains(string(run.Selection), `"1.0.2"`) {
+		t.Errorf("selection = %s, want version 1.0.2", run.Selection)
+	}
+	if h.trigger(trig.ID).LastRunID == nil {
+		t.Error("the trigger keeps the run it started")
+	}
+}
+
+func TestAFloodOfVersionsMakesOneRunAndSkipsTheRest(t *testing.T) {
+	h := newTriggerHarness(t, harnessOptions{})
+	trig := h.switchOn(h.starter, "new-backend")
+	h.poll()
+	h.lister.set("1.0.4", "1.0.3", "1.0.2", "1.0.1")
+	h.pollLater()
+
+	if h.runs() != 1 {
+		t.Fatalf("runs = %d, want 1", h.runs())
+	}
+	created, skipped := 0, 0
+	for _, f := range h.firings(trig.ID) {
+		switch f.Outcome {
+		case "created":
+			created++
+		case "skipped":
+			skipped++
+		}
+	}
+	if created != 1 || skipped != 2 {
+		t.Errorf("created %d skipped %d, want 1 and 2", created, skipped)
+	}
+	h.pollLater()
+	if h.runs() != 1 {
+		t.Error("a version that was started or skipped is never started again")
+	}
+}
+
+func TestNewVersionWaitsForTheUnfinishedRunAndNewerOnesReplaceIt(t *testing.T) {
+	h := newTriggerHarness(t, harnessOptions{})
+	trig := h.switchOn(h.starter, "new-backend")
+	h.poll()
+	h.lister.set("1.0.2", "1.0.1")
+	h.pollLater()
+	first := *h.firings(trig.ID)[0].RunID
+
+	h.lister.set("1.0.4", "1.0.3", "1.0.2", "1.0.1")
+	h.pollLater()
+	if h.runs() != 1 || h.trigger(trig.ID).Pending != "1.0.4" {
+		t.Fatalf("while the run is open the newest version waits: runs=%d pending=%q", h.runs(), h.trigger(trig.ID).Pending)
+	}
+	h.lister.set("1.0.5", "1.0.4", "1.0.3", "1.0.2", "1.0.1")
+	h.pollLater()
+	if got := h.trigger(trig.ID).Pending; got != "1.0.5" {
+		t.Fatalf("a newer version replaces the waiting one, pending = %q", got)
+	}
+
+	if _, err := h.pool.Exec(context.Background(), "UPDATE runs SET state = 'failed' WHERE id = $1", first); err != nil {
+		t.Fatal(err)
+	}
+	h.pollLater()
+	if h.runs() != 2 || h.trigger(trig.ID).Pending != "" {
+		t.Fatalf("once the run is final the waiting version starts: runs=%d pending=%q", h.runs(), h.trigger(trig.ID).Pending)
+	}
+	if run := h.run(*h.trigger(trig.ID).LastRunID); !strings.Contains(string(run.Selection), `"1.0.5"`) {
+		t.Errorf("selection = %s", run.Selection)
+	}
+	// The failed first run does not bring its version back.
+	h.pollLater()
+	if h.runs() != 2 {
+		t.Error("a failed run's version must not start again")
+	}
+}
+
+func TestAFiringIsRefusedWhenTheOwnerMayNoLongerRunTheJob(t *testing.T) {
+	h := newTriggerHarness(t, harnessOptions{})
+	trig := h.switchOn(h.stranger, "new-backend") // holds no run permission
+	h.poll()
+	h.lister.set("1.0.2", "1.0.1")
+	h.pollLater()
+
+	f := h.firings(trig.ID)
+	if h.runs() != 0 || len(f) != 1 || f[0].Outcome != "refused" || !strings.Contains(f[0].Reason, "no longer allowed") {
+		t.Fatalf("runs=%d firings=%+v", h.runs(), f)
+	}
+	if got := h.trigger(trig.ID); got.Pending != "" {
+		t.Errorf("a refused version is dropped, pending = %q", got.Pending)
+	}
+}
+
+func TestApprovalIsNeverSkipped(t *testing.T) {
+	h := newTriggerHarness(t, harnessOptions{approvalFor: []string{testLabel}})
+	trig := h.switchOn(h.starter, "new-backend")
+	h.poll()
+	h.lister.set("1.0.2", "1.0.1")
+	h.pollLater()
+	if f := h.firings(trig.ID); h.runs() != 0 || len(f) != 1 || f[0].Outcome != "refused" || !strings.Contains(f[0].Reason, "needs approval") {
+		t.Fatalf("without allow_approval a needs-approval job is refused: runs=%d %+v", h.runs(), f)
+	}
+
+	h.job.Triggers[0].AllowApproval = true
+	h.saveJob()
+	allowed := h.switchOn(h.starter, "new-backend")
+	h.poll()
+	h.lister.set("1.0.3", "1.0.2", "1.0.1")
+	h.pollLater()
+	f := h.firings(allowed.ID)
+	if len(f) == 0 || f[0].Outcome != "created" {
+		t.Fatalf("firings = %+v", f)
+	}
+	if run := h.run(*f[0].RunID); !run.ApprovalRequired {
+		t.Error("the run created by a trigger that allows approval still waits for approval")
+	}
+}
+
+func TestAChangedDefinitionStopsFiringUntilSwitchedOnAgain(t *testing.T) {
+	h := newTriggerHarness(t, harnessOptions{})
+	trig := h.switchOn(h.starter, "new-backend")
+	h.poll()
+	h.job.Triggers[0].Match = `^1\..*`
+	h.saveJob()
+	h.lister.set("1.0.2", "1.0.1")
+	h.pollLater()
+	got := h.trigger(trig.ID)
+	if h.runs() != 0 || got.State != "off" || got.OffReason == "" {
+		t.Fatalf("a changed trigger is switched off without firing: runs=%d %+v", h.runs(), got)
+	}
+}
+
+func TestAGroupRenamedThroughAnIncludeSwitchesTheTriggerOffAtSync(t *testing.T) {
+	h := newTriggerHarness(t, harnessOptions{})
+	trig := h.switchOn(h.starter, "new-backend")
+	before := h.job.Triggers[0].Definition(h.job)
+	h.job.Groups[0].Services = h.job.Groups[0].Services[:3] // the group's services changed under the trigger
+	if after := h.job.Triggers[0].Definition(h.job); after == before {
+		t.Fatal("the definition must follow the group's services")
+	}
+	changed, err := store.ReconcileTriggers(context.Background(), h.pool, h.sourceID, []store.TriggerDefinition{{
+		Name: "new-backend", Kind: spec.TriggerNewVersion, Fingerprint: h.job.Triggers[0].Definition(h.job)}})
+	if err != nil || len(changed) != 1 || h.trigger(trig.ID).State != "off" {
+		t.Fatalf("changed = %+v, %v, state %s", changed, err, h.trigger(trig.ID).State)
+	}
+}
+
+func TestABrokenSourceBacksOffAndShowsItsError(t *testing.T) {
+	h := newTriggerHarness(t, harnessOptions{})
+	trig := h.switchOn(h.starter, "new-backend")
+	h.lister.err = errors.New("AccessDenied")
+	h.poll()
+	first := h.trigger(trig.ID)
+	if first.PollError == "" || first.PollFailures != 1 || h.runs() != 0 {
+		t.Fatalf("trigger = %+v", first)
+	}
+	h.clock.Advance(first.NextPollAt.Sub(h.clock.Now()) + time.Second)
+	h.poll()
+	second := h.trigger(trig.ID)
+	if second.PollFailures != 2 || !second.NextPollAt.After(first.NextPollAt.Add(TriggerPollEvery)) {
+		t.Errorf("the wait must grow: %v then %v", first.NextPollAt, second.NextPollAt)
+	}
+	h.lister.err = nil
+	h.clock.Advance(time.Hour)
+	h.poll()
+	if got := h.trigger(trig.ID); got.PollError != "" || got.PollFailures != 0 {
+		t.Errorf("a good look clears the error: %+v", got)
+	}
+}
+
+func TestListingsAreSharedAndTwoOrchestratorsDoNotBothFire(t *testing.T) {
+	h := newTriggerHarness(t, harnessOptions{})
+	h.job.Triggers = append(h.job.Triggers, spec.Trigger{Name: "second", On: spec.TriggerNewVersion, Group: "g", Environment: testEnvironment})
+	h.saveJob()
+	a := h.switchOn(h.starter, "new-backend")
+	b := h.switchOn(h.starter, "second")
+	h.poll()
+	if h.lister.calls != 1 {
+		t.Errorf("two triggers on one job and environment list once, listed %d times", h.lister.calls)
+	}
+	h.lister.set("1.0.2", "1.0.1")
+	h.clock.Advance(TriggerPollEvery + time.Second)
+	var wg sync.WaitGroup
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = h.eng.PollTriggers(context.Background())
+		}()
+	}
+	wg.Wait()
+	if len(h.firings(a.ID)) != 1 || len(h.firings(b.ID)) != 1 {
+		t.Errorf("each trigger fires once however many orchestrators look: %d and %d firings", len(h.firings(a.ID)), len(h.firings(b.ID)))
+	}
+}
+
+func TestWebhookFireCreatesARunAsTheOwnerAndCannotChangeWhatItRuns(t *testing.T) {
+	h := newTriggerHarness(t, harnessOptions{})
+	hook := h.switchOn(h.starter, "from-pipeline")
+
+	run, err := h.eng.FireWebhook(context.Background(), hook.ID, WebhookFire{Versions: map[string]string{"g": "1.0.9"}})
+	if err != nil {
+		t.Fatalf("FireWebhook: %v", err)
+	}
+	if run.Via != "trigger" || run.RequestedBy != h.starter.UserID || run.Environment != testEnvironment || run.JobSourceID != h.sourceID {
+		t.Errorf("run = %+v", run)
+	}
+
+	// A group the job lacks, a version that breaks the pattern, and an input the job lacks are all refused and recorded.
+	for name, fire := range map[string]WebhookFire{
+		"unknown group":   {Versions: map[string]string{"nope": "1.0.9"}},
+		"bad version":     {Versions: map[string]string{"g": "latest"}},
+		"unknown input":   {Versions: map[string]string{"g": "1.0.9"}, Inputs: map[string]string{"environment": "prod"}},
+		"missing version": {},
+	} {
+		_, err := h.eng.FireWebhook(context.Background(), hook.ID, fire)
+		var refused *TriggerRefusedError
+		if !errors.As(err, &refused) {
+			t.Errorf("%s: err = %v, want a refusal", name, err)
+		}
+	}
+	if h.runs() != 1 {
+		t.Errorf("only the first request may create a run, runs = %d", h.runs())
+	}
+	if f := h.firings(hook.ID); len(f) != 5 || f[0].Outcome != "refused" {
+		t.Errorf("every refusal is recorded: %+v", f)
+	}
+}
+
+func TestWebhookFireIsRefusedForAnOffTriggerAndAChangedDefinition(t *testing.T) {
+	h := newTriggerHarness(t, harnessOptions{})
+	hook := h.switchOn(h.starter, "from-pipeline")
+	if err := store.SetTriggerState(context.Background(), h.pool, hook.ID, "paused", "owner disabled", ""); err != nil {
+		t.Fatal(err)
+	}
+	_, err := h.eng.FireWebhook(context.Background(), hook.ID, WebhookFire{Versions: map[string]string{"g": "1.0.9"}})
+	var refused *TriggerRefusedError
+	if !errors.As(err, &refused) || !refused.Inactive {
+		t.Fatalf("a paused trigger refuses: %v", err)
+	}
+	if err := store.ResumeTrigger(context.Background(), h.pool, hook.ID, h.clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	h.job.Triggers[1].Secret = "other"
+	h.saveJob()
+	if _, err := h.eng.FireWebhook(context.Background(), hook.ID, WebhookFire{Versions: map[string]string{"g": "1.0.9"}}); !errors.As(err, &refused) || h.runs() != 0 {
+		t.Fatalf("a changed definition refuses: %v, runs %d", err, h.runs())
+	}
+}

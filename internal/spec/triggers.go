@@ -63,9 +63,9 @@ func (j Job) Trigger(name string) (Trigger, bool) {
 func (t Trigger) Definition(job Job) string {
 	shape := struct {
 		On, Group, Match, Environment, KeyName string
-		AllowApproval                         bool
-		Inputs                                map[string]string
-		Services                              []string
+		AllowApproval                          bool
+		Inputs                                 map[string]string
+		Services                               []string
 	}{On: t.On, Group: t.Group, Match: t.Match, Environment: t.Environment, KeyName: t.Secret, AllowApproval: t.AllowApproval, Inputs: t.Inputs}
 	if t.On == TriggerNewVersion {
 		if group, ok := job.Group(t.Group); ok {

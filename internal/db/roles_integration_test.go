@@ -110,7 +110,7 @@ func TestServiceRolesCannotDisableAuditTrigger(t *testing.T) {
 var neverRunner = []string{
 	"users", "groups", "group_members", "idp_group_mappings", "grants", "api_tokens", "approvals",
 	"audit_log", "instance_settings", "freezes", "notifications", "job_sources", "folders",
-	"password_resets", "schedules", "schedule_firings",
+	"password_resets", "schedules", "schedule_firings", "triggers", "trigger_firings", "trigger_webhook_seen",
 }
 
 var tablePrivileges = []string{"SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"}
@@ -156,38 +156,41 @@ func TestRunnerRoleNeverListIsClosed(t *testing.T) {
 // each service role may do. A table that is not listed here fails the test, so a
 // new table needs a deliberate decision about both roles.
 var expectedPrivileges = map[string]struct{ orchestrator, runner string }{
-	"api_tokens":          {"SELECT INSERT UPDATE DELETE", ""},
-	"approvals":           {"SELECT INSERT UPDATE DELETE", ""},
-	"audit_log":           {"SELECT INSERT", ""},
-	"aws_accounts":        {"SELECT INSERT UPDATE DELETE", ""}, // runner: columns only, checked below
-	"connection_checks":   {"SELECT INSERT UPDATE DELETE", ""},
-	"folders":             {"SELECT INSERT UPDATE DELETE", ""},
-	"freezes":             {"SELECT INSERT UPDATE DELETE", ""},
-	"github_connections":  {"SELECT INSERT UPDATE DELETE", "SELECT"},
-	"goose_db_version":    {"SELECT", "SELECT"},
-	"grants":              {"SELECT INSERT UPDATE DELETE", ""},
-	"group_members":       {"SELECT INSERT UPDATE DELETE", ""},
-	"groups":              {"SELECT INSERT UPDATE DELETE", ""},
-	"idp_group_mappings":  {"SELECT INSERT UPDATE DELETE", ""},
-	"instance_settings":   {"SELECT INSERT UPDATE DELETE", ""},
-	"inventory_snapshots": {"SELECT INSERT UPDATE DELETE", "SELECT"},
-	"inventory_status":    {"SELECT INSERT UPDATE DELETE", ""},
-	"job_sources":         {"SELECT INSERT UPDATE DELETE", ""},
-	"legs":                {"SELECT INSERT UPDATE DELETE", "SELECT UPDATE"},
-	"log_archives":        {"SELECT INSERT UPDATE DELETE", "SELECT"},
-	"log_lines":           {"SELECT INSERT UPDATE DELETE", "SELECT INSERT"},
-	"notifications":       {"SELECT INSERT UPDATE DELETE", ""},
-	"operations":          {"SELECT INSERT UPDATE DELETE", "SELECT INSERT UPDATE"},
-	"password_resets":     {"SELECT INSERT UPDATE DELETE", ""},
-	"run_locks":           {"SELECT INSERT UPDATE DELETE", ""},
-	"run_steps":           {"SELECT INSERT UPDATE DELETE", "SELECT"},
-	"runners":             {"SELECT INSERT UPDATE DELETE", "SELECT INSERT UPDATE"},
-	"runs":                {"SELECT INSERT UPDATE DELETE", "SELECT"},
-	"schedule_firings":    {"SELECT INSERT UPDATE DELETE", ""},
-	"schedules":           {"SELECT INSERT UPDATE DELETE", ""},
-	"secrets":             {"SELECT INSERT UPDATE DELETE", "SELECT"}, // the plan pins a secret's ARN
-	"system_events":       {"SELECT INSERT UPDATE DELETE", "INSERT"},
-	"users":               {"SELECT INSERT UPDATE DELETE", ""},
+	"api_tokens":           {"SELECT INSERT UPDATE DELETE", ""},
+	"approvals":            {"SELECT INSERT UPDATE DELETE", ""},
+	"audit_log":            {"SELECT INSERT", ""},
+	"aws_accounts":         {"SELECT INSERT UPDATE DELETE", ""}, // runner: columns only, checked below
+	"connection_checks":    {"SELECT INSERT UPDATE DELETE", ""},
+	"folders":              {"SELECT INSERT UPDATE DELETE", ""},
+	"freezes":              {"SELECT INSERT UPDATE DELETE", ""},
+	"github_connections":   {"SELECT INSERT UPDATE DELETE", "SELECT"},
+	"goose_db_version":     {"SELECT", "SELECT"},
+	"grants":               {"SELECT INSERT UPDATE DELETE", ""},
+	"group_members":        {"SELECT INSERT UPDATE DELETE", ""},
+	"groups":               {"SELECT INSERT UPDATE DELETE", ""},
+	"idp_group_mappings":   {"SELECT INSERT UPDATE DELETE", ""},
+	"instance_settings":    {"SELECT INSERT UPDATE DELETE", ""},
+	"inventory_snapshots":  {"SELECT INSERT UPDATE DELETE", "SELECT"},
+	"inventory_status":     {"SELECT INSERT UPDATE DELETE", ""},
+	"job_sources":          {"SELECT INSERT UPDATE DELETE", ""},
+	"legs":                 {"SELECT INSERT UPDATE DELETE", "SELECT UPDATE"},
+	"log_archives":         {"SELECT INSERT UPDATE DELETE", "SELECT"},
+	"log_lines":            {"SELECT INSERT UPDATE DELETE", "SELECT INSERT"},
+	"notifications":        {"SELECT INSERT UPDATE DELETE", ""},
+	"operations":           {"SELECT INSERT UPDATE DELETE", "SELECT INSERT UPDATE"},
+	"password_resets":      {"SELECT INSERT UPDATE DELETE", ""},
+	"run_locks":            {"SELECT INSERT UPDATE DELETE", ""},
+	"run_steps":            {"SELECT INSERT UPDATE DELETE", "SELECT"},
+	"runners":              {"SELECT INSERT UPDATE DELETE", "SELECT INSERT UPDATE"},
+	"runs":                 {"SELECT INSERT UPDATE DELETE", "SELECT"},
+	"schedule_firings":     {"SELECT INSERT UPDATE DELETE", ""},
+	"schedules":            {"SELECT INSERT UPDATE DELETE", ""},
+	"secrets":              {"SELECT INSERT UPDATE DELETE", "SELECT"}, // the plan pins a secret's ARN
+	"system_events":        {"SELECT INSERT UPDATE DELETE", "INSERT"},
+	"trigger_firings":      {"SELECT INSERT UPDATE DELETE", ""},
+	"trigger_webhook_seen": {"SELECT INSERT UPDATE DELETE", ""},
+	"triggers":             {"SELECT INSERT UPDATE DELETE", ""},
+	"users":                {"SELECT INSERT UPDATE DELETE", ""},
 }
 
 func grantedPrivileges(t *testing.T, conn *pgx.Conn, role, table string) string {
