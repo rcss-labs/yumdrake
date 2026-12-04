@@ -32,7 +32,7 @@ func stepsFileWith(params, step string) string {
 func TestAStepsFileMayUseAnInputOfTheIncludingJob(t *testing.T) {
 	file := stepsFileWith("", "  - {name: say, use: slack-message, group: backends, channel: \"#ops\", text: \"why: {input.reason}\"}\n")
 	steps := "  - include: shared/s.yaml\n    as: s\n"
-	job, problems, text := includeInputsRun(t, steps, map[string]string{sharedPath: file})
+	job, problems, _ := includeInputsRun(t, steps, map[string]string{sharedPath: file})
 	if len(problems) > 0 {
 		t.Fatalf("parse: %v", problems)
 	}
