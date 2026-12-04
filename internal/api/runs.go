@@ -181,6 +181,9 @@ type runDetailView struct {
 	// SkippedSteps are the steps the plan leaves out for some services because
 	// their when is false there; always a list.
 	SkippedSteps []skippedStepView `json:"skipped_steps"`
+	// Inputs are the answers the run was planned with, in the order the job
+	// declares them; always a list.
+	Inputs []inputView `json:"inputs"`
 	runProgress
 }
 
@@ -430,7 +433,7 @@ func (s *server) buildDetail(ctx context.Context, run store.Run) (runDetailView,
 		InventoryCommit: run.InventoryCommit, JobCommit: run.JobCommit,
 		ApprovalRequired: run.ApprovalRequired, AutoStart: run.AutoStart,
 		Steps: make([]stepView, 0, len(steps)), runProgress: progress, ForeignChanges: []foreignChangeView{},
-		SkippedSteps: shapeSkippedSteps(run.SkippedSteps),
+		SkippedSteps: shapeSkippedSteps(run.SkippedSteps), Inputs: shapeInputs(run.JobSnapshot, run.Inputs),
 	}
 	if changes, job, err := engine.RunForeignChanges(ctx, s.Pool, run); err == nil {
 		out.ForeignChanges = shapeForeignChanges(job, changes)
@@ -505,6 +508,7 @@ type problemsBody struct {
 // engine has already audited what it did, so nothing is recorded here.
 func (s *server) engineError(w http.ResponseWriter, r *http.Request, err error) {
 	var selection *engine.SelectionError
+	var inputs *engine.InputsError
 	var notRequester *engine.NotRequesterError
 	var foreignChange *engine.ForeignChangeError
 	var tooMany *engine.TooManyRunsError
@@ -516,6 +520,11 @@ func (s *server) engineError(w http.ResponseWriter, r *http.Request, err error) 
 		if body.Error.Problems == nil {
 			body.Error.Problems = spec.Problems{}
 		}
+		writeJSON(w, http.StatusUnprocessableEntity, body)
+	case errors.As(err, &inputs):
+		var body problemsBody
+		body.Error.Code, body.Error.Message = codeInvalid, "the inputs cannot be used"
+		body.Error.Problems = inputs.Problems
 		writeJSON(w, http.StatusUnprocessableEntity, body)
 	case errors.As(err, &notRequester):
 		writeError(w, http.StatusForbidden, codeForbidden, notRequester.Error())
@@ -569,7 +578,9 @@ type selectionGroup struct {
 type createRunRequest struct {
 	Environment string                    `json:"environment"`
 	Selection   map[string]selectionGroup `json:"selection"`
-	Start       bool                      `json:"start"`
+	// Inputs answers the job's inputs by name: text, number or true or false.
+	Inputs map[string]any `json:"inputs"`
+	Start  bool           `json:"start"`
 }
 
 func (s *server) createRun(w http.ResponseWriter, r *http.Request) {
@@ -590,7 +601,12 @@ func (s *server) createRun(w http.ResponseWriter, r *http.Request) {
 	for group, choice := range req.Selection {
 		selection[group] = engine.GroupSelection{Version: choice.Version, Services: choice.Services}
 	}
-	run, err := s.Runs.Create(r.Context(), principal, jobID, req.Environment, selection, viaOf(principal), req.Start)
+	inputs, inputsErr := inputTexts(req.Inputs)
+	if inputsErr != nil {
+		s.engineError(w, r, inputsErr)
+		return
+	}
+	run, err := s.Runs.CreateWithInputs(r.Context(), principal, jobID, req.Environment, selection, inputs, viaOf(principal), req.Start)
 	if err != nil {
 		s.engineError(w, r, err)
 		return

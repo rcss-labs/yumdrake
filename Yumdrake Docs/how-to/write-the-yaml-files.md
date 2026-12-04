@@ -2165,3 +2165,11 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `steps[].expect_text` | No | On `verify`, with `url`. Text of at most 1024 bytes. |
 
 The [YAML reference](../yaml-reference.md), in the same documentation folder as this guide, lists every rule in full.
+
+## Ask a question when a run starts
+
+Declare `inputs` in the job and write `{input.name}` where the answer goes, or in a step's `when`. The person starting the run answers in the web form (shown after the selection) or with `--input name=value` on the command line. The answers are kept with the run, shown to approvers and are not secret. See [Inputs](../yaml-reference.md#inputs) for every field and rule.
+
+```sh
+yumdrake run resize-workers --env dev-02 --input workers=8 --input reason="peak load"
+```

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/rcss-labs/yumdrake/internal/spec"
 )
 
 const testSlackChannel = "#deployments"
@@ -65,13 +67,17 @@ func (h *harness) expectKinds(runID int64, want ...string) []queuedMessage {
 
 func TestEachTransitionEnqueuesItsNotificationOnce(t *testing.T) {
 	ctx := context.Background()
-	h := newHarness(t, harnessOptions{approvalFor: []string{testLabel}, slackChannel: testSlackChannel})
+	peak := "peak"
+	h := newHarness(t, harnessOptions{
+		approvalFor: []string{testLabel}, slackChannel: testSlackChannel,
+		inputs: []spec.Input{{Name: "reason", Type: spec.InputText, Title: "Why", Default: &peak, MaxLength: 50}},
+	})
 	run := h.waitingRun(h.starter, "s1")
 	requested := h.expectKinds(run.ID, "approval_requested")
 	if requested[0].Channel != testSlackChannel {
 		t.Errorf("channel = %q, want %q", requested[0].Channel, testSlackChannel)
 	}
-	for _, want := range []string{`starter wants to run "Release" in staging`, "Review and approve:", "https://yum.example/runs/"} {
+	for _, want := range []string{`starter wants to run "Release" in staging`, "Review and approve:", "Inputs: Why: peak", "https://yum.example/runs/"} {
 		if !strings.Contains(requested[0].Text, want) {
 			t.Errorf("approval_requested text %q lacks %q", requested[0].Text, want)
 		}

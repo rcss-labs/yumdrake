@@ -83,6 +83,9 @@ func approvalsList(args []string, stdout, stderr io.Writer, e env) int {
 		for _, why := range a.ForeignReasons {
 			s.printf("Run %d %s\n", a.RunID, why)
 		}
+		for _, input := range a.Inputs {
+			s.printf("Run %d input %s: %s\n", a.RunID, input.Title, input.Value)
+		}
 	}
 	return exitOK
 }

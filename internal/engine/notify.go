@@ -42,6 +42,15 @@ func (e *Engine) enqueueNotification(ctx context.Context, tx pgx.Tx, runID int64
 	if kind == notify.KindApprovalRequested && job.Approval != nil {
 		event.ApprovalExpires = job.Approval.Expires
 	}
+	if kind == notify.KindApprovalRequested {
+		if values, err := DecodeInputs(run.Inputs); err == nil {
+			for _, input := range job.Inputs {
+				if value, ok := values[input.Name]; ok {
+					event.Inputs = append(event.Inputs, notify.InputValue{Name: input.Title, Value: value})
+				}
+			}
+		}
+	}
 	if user, err := store.UserByID(ctx, tx, run.RequestedBy); err == nil {
 		event.Requester = user.Name
 		if event.Requester == "" {
