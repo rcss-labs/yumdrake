@@ -192,6 +192,10 @@ type runDetailView struct {
 	// block; null when it did not. RestoreNote says why the automatic restore of
 	// a failed run was not made; "" otherwise.
 	FailureStepsStartedAt *time.Time `json:"failure_steps_started_at"`
+	// SuccessStepsStartedAt and AlwaysStepsStartedAt are the same for the on_success
+	// and always blocks.
+	SuccessStepsStartedAt *time.Time `json:"success_steps_started_at"`
+	AlwaysStepsStartedAt  *time.Time `json:"always_steps_started_at"`
 	RestoreNote           string     `json:"restore_note"`
 	// AutomaticRestoreRun is the restore run this run started by itself
 	// (on_failure.restore); null when none.
@@ -334,10 +338,7 @@ func (s *server) buildProgress(ctx context.Context, run store.Run, steps []store
 	for _, st := range steps {
 		stepName[st.ID] = st.Name
 	}
-	afterwards := map[int64]bool{}
-	for _, st := range steps {
-		afterwards[st.ID] = st.Phase != store.PhaseRun
-	}
+	afterwards := afterStepIDs(steps)
 	view := runProgress{
 		CancelRequested: run.CancelRequestedAt != nil || run.CancelRequestedBy != nil,
 		Legs:            make([]legView, 0, len(legs)), Locks: locks,
@@ -475,7 +476,8 @@ func (s *server) buildDetail(ctx context.Context, run store.Run) (runDetailView,
 		ApprovalRequired: run.ApprovalRequired, AutoStart: run.AutoStart,
 		Steps: make([]stepView, 0, len(steps)), runProgress: progress, ForeignChanges: []foreignChangeView{},
 		SkippedSteps: shapeSkippedSteps(run.SkippedSteps), Inputs: shapeInputs(run.JobSnapshot, run.Inputs),
-		FailureStepsStartedAt: run.FailureStepsStartedAt, RestoreNote: run.RestoreNote,
+		FailureStepsStartedAt: run.FailureStepsStartedAt, SuccessStepsStartedAt: run.SuccessStepsStartedAt, AlwaysStepsStartedAt: run.AlwaysStepsStartedAt,
+		RestoreNote: run.RestoreNote,
 	}
 	if id, found, err := store.AutomaticRestoreOf(ctx, s.Pool, run.ID); err != nil {
 		return runDetailView{}, err
@@ -885,6 +887,16 @@ func (s *server) getRunLog(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeJSON(w, http.StatusOK, shapeLogPage(page))
 	}
+}
+
+// afterStepIDs are the ids of the steps that run after the run's ordinary steps
+// (on_failure, on_success, always): they stay out of how far the run has come.
+func afterStepIDs(steps []store.RunStep) map[int64]bool {
+	ids := map[int64]bool{}
+	for _, st := range steps {
+		ids[st.ID] = phaseOrRun(st.Phase) != store.PhaseRun
+	}
+	return ids
 }
 
 // phaseOrRun is a step's phase with the empty value of a step stored before

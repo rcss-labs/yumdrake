@@ -264,6 +264,26 @@ describe("PlanPanel", () => {
     expect(within(afterwards).getByText("tell-oncall")).toBeInTheDocument();
   });
 
+  it("lists the steps of the on_success and always blocks in sections of their own", async () => {
+    const plan = mockState().plans[runIds.planned]!;
+    plan.services[0]!.steps = [
+      { name: "restart", use: "ecs-restart" },
+      { name: "tell-oncall", use: "slack-message", on_failure: true, phase: "on_failure" },
+      { name: "tell-team", use: "slack-message", phase: "on_success" },
+      { name: "cron-on", use: "events-rule", phase: "always" },
+    ];
+    await renderPlan(runIds.planned);
+    const row = rowOf(plan.services[0]!.name);
+    const succeeds = within(row).getByRole("region", { name: "When the run succeeds" });
+    expect(within(succeeds).getByText("tell-team")).toBeInTheDocument();
+    expect(within(succeeds).queryByText("cron-on")).not.toBeInTheDocument();
+    const always = within(row).getByRole("region", { name: "In every case" });
+    expect(within(always).getByText("cron-on")).toBeInTheDocument();
+    const ordinary = within(row).getByRole("region", { name: "Steps" });
+    expect(within(ordinary).queryByText("tell-team")).not.toBeInTheDocument();
+    expect(within(row).getByRole("region", { name: "If the run fails" })).toBeInTheDocument();
+  });
+
   it("shows a restored site in plain words: what goes back, what is removed, what is left alone and why", async () => {
     const plan = mockState().plans[runIds.restoreSucceeded]!;
     plan.services = [

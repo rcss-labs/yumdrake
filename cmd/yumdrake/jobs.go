@@ -357,19 +357,35 @@ func jobsShow(args []string, stdout, stderr io.Writer, e env) int {
 			}
 		}
 	}
-	if def != nil && def.OnFailure != nil {
-		s.printf("\nIf the run fails:\n")
-		for _, st := range def.OnFailure.Steps {
-			s.printf("  %s  (%s, group %s)\n", st.Name, st.Use, st.Group)
-			if st.When != "" {
-				s.printf("    when %s\n", st.When)
-			}
-			for _, n := range st.Needs {
-				s.printf("    needs %s\n", n.Step)
-			}
+	if def != nil {
+		// The blocks that run after the run, in the order they run: what the outcome
+		// asks for, then what runs whatever the outcome.
+		blocks := []struct {
+			title string
+			steps []spec.Step
+		}{
+			{"If the run fails", def.FailureSteps()},
+			{"When the run succeeds", def.StepsOfPhase(spec.PhaseOnSuccess)},
+			{"In every case", def.StepsOfPhase(spec.PhaseAlways)},
 		}
-		if def.OnFailure.Restore {
-			s.printf("  restore what the run changed, as the person who asked for it\n")
+		for _, block := range blocks {
+			restores := block.title == "If the run fails" && def.RestoresOnFailure()
+			if len(block.steps) == 0 && !restores {
+				continue
+			}
+			s.printf("\n%s:\n", block.title)
+			for _, st := range block.steps {
+				s.printf("  %s  (%s, group %s)\n", st.Name, st.Use, st.Group)
+				if st.When != "" {
+					s.printf("    when %s\n", st.When)
+				}
+				for _, n := range st.Needs {
+					s.printf("    needs %s\n", n.Step)
+				}
+			}
+			if restores {
+				s.printf("  restore what the run changed, as the person who asked for it\n")
+			}
 		}
 	}
 	if len(detail.Problems) > 0 {

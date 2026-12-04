@@ -240,10 +240,10 @@ func (s *session) printRun(d runDetail) {
 	table := cli.NewTable(s.stdout)
 	table.Row("  STEP", "SERVICE", "VERSION", "STATE", "TRY")
 	retryTries := map[string]int{}
-	afterwards := map[string]bool{}
+	afterwards := map[string]string{} // the mark of a step that runs after the run
 	for _, step := range d.Steps {
 		retryTries[step.Name] = step.RetryAttempts
-		afterwards[step.Name] = step.OnFailure
+		afterwards[step.Name] = phaseMark(step)
 	}
 	for _, l := range d.Legs {
 		step, service := l.Step, l.Service
@@ -254,8 +254,8 @@ func (s *session) printRun(d runDetail) {
 		if of := retryTries[l.Step]; l.Kind == "step" && of > 0 {
 			tries = fmt.Sprintf("try %d of %d", l.Try, of)
 		}
-		if afterwards[step] {
-			step += " (if the run fails)"
+		if mark := afterwards[step]; mark != "" {
+			step += " (" + mark + ")"
 		}
 		table.Row("  "+orDash(step), orDash(service), orDash(l.Version), l.State, tries)
 	}
@@ -378,4 +378,22 @@ func (s *session) printOutputs(legs []runLeg) {
 		}
 		s.printf("  %s / %s: %s\n", orDash(l.Step), orDash(l.Service), strings.Join(parts, ", "))
 	}
+}
+
+// phaseMark is how a step that runs after the run's ordinary steps is marked in
+// the table: "" for an ordinary step.
+func phaseMark(step runStep) string {
+	phase := step.Phase
+	if phase == "" && step.OnFailure {
+		phase = "on_failure"
+	}
+	switch phase {
+	case "on_failure":
+		return "if the run fails"
+	case "on_success":
+		return "when the run succeeds"
+	case "always":
+		return "in every case"
+	}
+	return ""
 }

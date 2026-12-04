@@ -70,7 +70,8 @@ function stateSentence(run: RunDetail): ReactNode {
     case 'queued':
       return run.wait_reason ? <WaitReason text={run.wait_reason} /> : 'Waiting for its turn'
     case 'running':
-      if (run.failure_steps_started_at) return run.wait_reason || 'Running the steps for a run that failed or partly failed'
+      if (run.failure_steps_started_at && !run.always_steps_started_at) return run.wait_reason || 'Running the steps for a run that failed or partly failed'
+      if (run.success_steps_started_at || run.always_steps_started_at) return run.wait_reason || 'Running the steps for a finished run'
       return `${updated} of ${plural(total, 'service')} updated so far`
     case 'cancelling':
       return 'Cancelling: waiting for services already rolling to finish'
