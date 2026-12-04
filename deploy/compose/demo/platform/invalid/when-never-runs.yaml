@@ -1,0 +1,18 @@
+# expect: never runs
+# A job file that must be refused (scripts/demo-new-features.sh checks the message with `yumdrake validate`). It is not registered in the demo.
+apiVersion: yumdrake/v1
+kind: Job
+job: inv-when-never-runs
+title: "when never runs"
+folder: Feature tests
+environment:
+  labels: [dev]
+groups:
+  batch:
+    services: [batch]
+steps:
+  - name: check
+    use: verify
+    group: batch
+    health: true
+    when: '{label} == "Dev"'

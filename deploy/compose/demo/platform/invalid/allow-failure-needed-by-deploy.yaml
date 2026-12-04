@@ -1,0 +1,22 @@
+# expect: step "deploy" needs it and changes what runs
+# A job file that must be refused (scripts/demo-new-features.sh checks the message with `yumdrake validate`). It is not registered in the demo.
+apiVersion: yumdrake/v1
+kind: Job
+job: inv-allow-failure-needed-by-deploy
+title: "allow failure needed by deploy"
+folder: Feature tests
+environment:
+  labels: [dev]
+groups:
+  batch:
+    services: [batch]
+steps:
+  - name: migrate
+    use: ecs-run-task
+    group: batch
+    command: ["true"]
+    allow_failure: true
+  - name: deploy
+    use: ecs-deploy
+    group: batch
+    needs: [migrate]

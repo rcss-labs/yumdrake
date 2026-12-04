@@ -1,0 +1,36 @@
+apiVersion: yumdrake/v1
+kind: Job
+job: ft-checkout
+title: "Feature test: git-checkout"
+folder: Feature tests
+environment:
+  labels: [dev]
+groups:
+  tools:
+    services: [toolbox]
+inputs:
+  ref:
+    type: choice
+    options: [main, missing]
+    default: main
+steps:
+  - name: checkout
+    use: git-checkout
+    group: tools
+    repo: demo-org/app
+    ref: "{input.ref}"
+    to: app
+    retry:
+      attempts: 2
+      wait: 3s
+  - name: read
+    use: run-code
+    group: tools
+    image: curlimages/curl:8.23.0
+    path: app
+    needs: [checkout]
+    env:
+      COMMIT: "{steps.checkout.commit}"
+    code: |
+      cat src/hello.txt
+      echo "checked out $COMMIT"

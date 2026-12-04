@@ -1,0 +1,25 @@
+apiVersion: yumdrake/v1
+kind: Job
+job: ft-allow-failure
+title: "Feature test: allow_failure"
+folder: Feature tests
+environment:
+  labels: [dev]
+groups:
+  batch:
+    services: [batch]
+steps:
+  - name: warm
+    use: verify
+    group: batch
+    url: http://demo:9000/healthz
+    expect_status: 404
+    stable_for: 1s
+    timeout: 8s
+    allow_failure: true
+  - name: after
+    use: verify
+    group: batch
+    health: true
+    stable_for: 1s
+    needs: [warm]

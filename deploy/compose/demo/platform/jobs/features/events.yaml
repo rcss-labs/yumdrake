@@ -1,0 +1,34 @@
+apiVersion: yumdrake/v1
+kind: Job
+job: ft-events
+title: "Feature test: events-rule with always"
+folder: Feature tests
+environment:
+  labels: [dev]
+groups:
+  tools:
+    services: [toolbox]
+inputs:
+  fail:
+    type: boolean
+    default: false
+steps:
+  - name: pause-ticks
+    use: events-rule
+    group: tools
+    do: disable
+  - name: work
+    use: verify
+    group: tools
+    url: "http://demo:9000/healthz"
+    expect_status: 404
+    timeout: 5s
+    stable_for: 1s
+    when: '{input.fail} == "true"'
+    needs: [pause-ticks]
+always:
+  steps:
+    - name: resume-ticks
+      use: events-rule
+      group: tools
+      do: enable

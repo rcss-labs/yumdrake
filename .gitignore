@@ -26,3 +26,7 @@ terraform.tfvars
 
 # Tool caches written at the repository root
 /node_modules/
+
+# The feature-test overlay of the demo: a throwaway certificate authority and key, made by scripts/demo-new-features-up.sh.
+/deploy/compose/features-certs/
+/.demo-features/

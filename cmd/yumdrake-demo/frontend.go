@@ -49,6 +49,8 @@ func distributionComment(suffix, env string) string { return "yd-site-" + suffix
 type frontendStack struct {
 	// DistributionIDs maps an environment's name to the id the emulator gave its distribution.
 	DistributionIDs map[string]string
+	// EdgeDistributionID is the id of the feature tests' distribution with two origins (see features.go).
+	EdgeDistributionID string
 }
 
 // seedFrontend seeds the frontend's resources and returns the distribution ids. It is idempotent.

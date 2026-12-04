@@ -1,0 +1,18 @@
+# expect: a verify step takes health or url, not both
+# A job file that must be refused (scripts/demo-new-features.sh checks the message with `yumdrake validate`). It is not registered in the demo.
+apiVersion: yumdrake/v1
+kind: Job
+job: inv-verify-health-and-url
+title: "verify health and url"
+folder: Feature tests
+environment:
+  labels: [dev]
+groups:
+  batch:
+    services: [batch]
+steps:
+  - name: check
+    use: verify
+    group: batch
+    health: true
+    url: http://demo:9000/healthz

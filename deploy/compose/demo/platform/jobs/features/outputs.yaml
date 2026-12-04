@@ -1,0 +1,50 @@
+apiVersion: yumdrake/v1
+kind: Job
+job: ft-outputs
+title: "Feature test: outputs read by later steps"
+folder: Feature tests
+environment:
+  labels: [dev]
+# run-code outputs, a fixed output of lambda-deploy and lambda-invoke, read in env, payload and Slack text.
+groups:
+  tools:
+    label: Toolbox
+    services: [toolbox]
+steps:
+  - name: build
+    use: run-code
+    group: tools
+    image: curlimages/curl:8.23.0
+    outputs: [bundle, migration]
+    code: |
+      echo "bundle=3fa9c1" >> "$YUMDRAKE_OUTPUTS"
+      echo "migration=0042" >> "$YUMDRAKE_OUTPUTS"
+  - name: use-it
+    use: run-code
+    group: tools
+    image: curlimages/curl:8.23.0
+    needs: [build]
+    env:
+      BUNDLE: "{steps.build.bundle}"
+    code: |
+      echo "got bundle $BUNDLE"
+      test "$BUNDLE" = "3fa9c1"
+  - name: deploy-fn
+    use: lambda-deploy
+    group: tools
+    from: s3://yd-build-demo/toolbox/fn-v2.zip
+    alias: live
+    needs: [build]
+  - name: call-fn
+    use: lambda-invoke
+    group: tools
+    qualifier: live
+    payload: '{"bundle": "{steps.build.bundle}", "published": "{steps.deploy-fn.version}"}'
+    expect_text: '"code": "v2"'
+    needs: [deploy-fn]
+  - name: tell
+    use: slack-message
+    group: tools
+    channel: "#ft"
+    text: "bundle {steps.build.bundle} migration {steps.build.migration}: published version {steps.deploy-fn.version}, status {steps.call-fn.status}, answer {steps.call-fn.result}"
+    needs: [call-fn]

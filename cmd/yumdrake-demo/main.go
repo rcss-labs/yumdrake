@@ -163,6 +163,7 @@ func serve(getenv func(string) string, listen string, stdout, stderr io.Writer) 
 				for env, id := range frontend.DistributionIDs {
 					replace[distributionStandIn(env)] = id
 				}
+				replace[edgeStandIn] = frontend.EdgeDistributionID
 				files, err := platformFiles(dataDir, replace)
 				if err != nil {
 					return fmt.Errorf("read the sample platform files: %w", err)

@@ -1,0 +1,25 @@
+apiVersion: yumdrake/v1
+kind: Job
+job: ft-scale
+title: "Feature test: ecs-scale"
+folder: Feature tests
+environment:
+  labels: [dev]
+groups:
+  batch:
+    services: [batch]
+inputs:
+  desired:
+    type: integer
+    min: 1
+    max: 20
+    default: 1
+steps:
+  - name: scale
+    use: ecs-scale
+    group: batch
+    desired: "{input.desired}"
+    timeout: 3m
+    retry:
+      attempts: 2
+      wait: 5s

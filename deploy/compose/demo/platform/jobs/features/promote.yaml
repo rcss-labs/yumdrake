@@ -1,0 +1,30 @@
+apiVersion: yumdrake/v1
+kind: Job
+job: ft-promote
+title: "Feature test: ecr-promote and the outputs of ecr-promote and ecs-deploy"
+folder: Feature tests
+environment:
+  labels: [dev]
+groups:
+  batch:
+    services: [batch]
+steps:
+  - name: promote
+    use: ecr-promote
+    group: batch
+    from: yd-promote-src-demo
+    tag: stable
+    retry:
+      attempts: 2
+      wait: 3s
+  - name: deploy
+    use: ecs-deploy
+    group: batch
+    needs: [promote]
+    timeout: 3m
+  - name: tell
+    use: slack-message
+    group: batch
+    channel: "#ft"
+    text: "promoted {steps.promote.image_digest} and deployed {steps.deploy.task_definition} running {steps.deploy.image_digest}"
+    needs: [deploy]

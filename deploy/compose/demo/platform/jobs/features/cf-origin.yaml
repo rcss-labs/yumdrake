@@ -1,0 +1,38 @@
+apiVersion: yumdrake/v1
+kind: Job
+job: ft-cf-origin
+title: "Feature test: cf-origin with on_failure"
+folder: Feature tests
+environment:
+  labels: [dev]
+groups:
+  tools:
+    services: [toolbox]
+inputs:
+  fail:
+    type: boolean
+    default: false
+steps:
+  - name: to-green
+    use: cf-origin
+    group: tools
+    distribution: "arn:aws:cloudfront::{account}:distribution/{edge_distribution}"
+    behaviour: default
+    origin: green
+  - name: smoke
+    use: verify
+    group: tools
+    url: "http://demo:9000/healthz"
+    expect_status: 404
+    timeout: 5s
+    stable_for: 1s
+    when: '{input.fail} == "true"'
+    needs: [to-green]
+on_failure:
+  steps:
+    - name: back-to-blue
+      use: cf-origin
+      group: tools
+      distribution: "arn:aws:cloudfront::{account}:distribution/{edge_distribution}"
+      behaviour: default
+      origin: blue

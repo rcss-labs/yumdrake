@@ -1,0 +1,18 @@
+# A service without ECS fields for the feature-test jobs: one Lambda function (lambda-deploy, lambda-invoke), two
+# EventBridge rules found by tag (events-rule) and a CloudFront distribution with two origins, blue and green
+# (cf-origin). cmd/yumdrake-demo/features.go seeds them; the demo helper swaps the stand-in distribution id.
+apiVersion: yumdrake/v1
+kind: Service
+name: toolbox
+environments:
+  dev:
+    lambda:
+      function: yd-fn-demo-dev
+      region: us-east-1
+    events:
+      region: us-east-1
+      tags:
+        yd-demo: tick
+    vars:
+      edge_distribution: EDEMODEVEDGE
+      helper: http://helper:8081

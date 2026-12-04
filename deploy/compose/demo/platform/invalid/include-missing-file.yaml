@@ -1,0 +1,15 @@
+# expect: the file does not exist
+# A job file that must be refused (scripts/demo-new-features.sh checks the message with `yumdrake validate`). It is not registered in the demo.
+apiVersion: yumdrake/v1
+kind: Job
+job: inv-include-missing-file
+title: "include missing file"
+folder: Feature tests
+environment:
+  labels: [dev]
+groups:
+  batch:
+    services: [batch]
+steps:
+  - include: nowhere.yaml
+    as: x

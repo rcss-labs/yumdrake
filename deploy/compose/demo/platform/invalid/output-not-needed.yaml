@@ -1,0 +1,26 @@
+# expect: does not need step "build"
+# A job file that must be refused (scripts/demo-new-features.sh checks the message with `yumdrake validate`). It is not registered in the demo.
+apiVersion: yumdrake/v1
+kind: Job
+job: inv-output-not-needed
+title: "output not needed"
+folder: Feature tests
+environment:
+  labels: [dev]
+groups:
+  batch:
+    services: [batch]
+steps:
+  - name: build
+    use: run-code
+    group: batch
+    image: curlimages/curl:8.23.0
+    outputs: [bundle]
+    code: echo "bundle=1" >> "$YUMDRAKE_OUTPUTS"
+  - name: use
+    use: run-code
+    group: batch
+    image: curlimages/curl:8.23.0
+    env:
+      B: "{steps.build.bundle}"
+    code: echo hi

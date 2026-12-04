@@ -82,6 +82,7 @@ var demoFolders = []struct {
 	{"Backend", []string{"jobs/deploy-api.yaml", "jobs/deploy-all.yaml"}},
 	{"Frontend", []string{"jobs/deploy-web.yaml", "jobs/deploy-site.yaml", "jobs/clear-site-cache.yaml"}},
 	{"Operations", []string{"jobs/restart-services.yaml", "jobs/stop-services.yaml", "jobs/start-services.yaml"}},
+	{"Feature tests", featureJobs},
 }
 
 var demoPeople = []demoUser{
@@ -201,6 +202,7 @@ func (s *seeder) ensureLocalAWS(_ context.Context) error {
 		}
 		awstest.SeedStack(world, s.cfg.AWS)
 		frontend = seedFrontend(world, s.cfg.AWS)
+		frontend.EdgeDistributionID = seedFeatures(world).EdgeDistributionID
 	})
 	if err != nil {
 		return err

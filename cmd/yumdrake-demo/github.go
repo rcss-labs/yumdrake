@@ -14,11 +14,13 @@ const (
 	// demoRepo holds the inventory and the jobs; demoConfigRepo the env files of every environment.
 	demoRepo       = demoOwner + "/platform"
 	demoConfigRepo = demoOwner + "/config"
-	demoBranch     = "main"
+	// demoAppRepo has a workflow and a few files for the feature tests.
+	demoAppRepo = demoOwner + "/app"
+	demoBranch  = "main"
 	// demoMainCommit is the head of main; the inventory is active when it is the active commit. Change it whenever
 	// the sample files change: Yumdrake reads a commit once, so a demo that has already run picks up new files only
 	// under a new commit id.
-	demoMainCommit = "1111111111111111111111111111111111111112"
+	demoMainCommit = "1111111111111111111111111111111111111114"
 )
 
 // The env files of the config repository. The running version (the one the seeded services run and the
@@ -57,5 +59,12 @@ func newDemoGitHub(dataDir string) (*fakegithub.Server, error) {
 		gh.AddCommit(demoConfigRepo, sha, files(configNewWebEnv, configNewAPIEnv))
 		gh.SetHead(demoConfigRepo, "v"+version, sha)
 	}
+	// The repository the feature tests' git-checkout and github-workflow steps read (see platform/jobs/features).
+	gh.AddCommit(demoAppRepo, "a99c0ffee000000000000000000000000000a001", map[string][]byte{
+		"README.md":                   []byte("The demo app.\n"),
+		"src/hello.txt":               []byte("hello from the demo app, commit one\n"),
+		".github/workflows/smoke.yml": []byte("name: smoke\non:\n  workflow_dispatch:\n    inputs:\n      outcome:\n        description: success or failure\n        required: false\njobs:\n  smoke:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo smoke\n"),
+	})
+	gh.SetHead(demoAppRepo, "main", "a99c0ffee000000000000000000000000000a001")
 	return gh, nil
 }

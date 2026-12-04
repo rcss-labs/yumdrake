@@ -1,0 +1,23 @@
+apiVersion: yumdrake/v1
+kind: Job
+job: ft-include
+title: "Feature test: include of a steps file with params"
+folder: Feature tests
+environment:
+  labels: [dev]
+groups:
+  batch:
+    services: [batch]
+steps:
+  - include: shared/note-and-check.yaml
+    as: ok
+    with:
+      group: batch
+      path: /healthz
+    when: '{label} == "dev"'
+  - include: shared/note-and-check.yaml
+    as: second
+    with:
+      group: batch
+      path: /healthz
+    needs: [ok]
