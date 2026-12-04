@@ -985,3 +985,24 @@ func TestPromoteAsksForANewLinkAfterA400(t *testing.T) {
 		t.Errorf("links asked for = %d, want 5", got)
 	}
 }
+
+// A new engine try has no recorded operations. A try that put the image and was
+// cut off before the extra tag leaves the image under the version tag; the next
+// try finishes the extra tag without putting the image again.
+func TestPromoteNewTryWithNoRecordedOperationsFinishesTheExtraTag(t *testing.T) {
+	f := newFixture(t)
+	f.pinSize()
+	f.want(f.run(), "succeeded") // the version tag, as the cut-off try left it
+	f.plan.Tag = "stable"
+	f.env = &runnertest.Env{}
+	f.attempt = 2
+	puts := f.world.Count("PutImage")
+	out := f.run()
+	f.want(out, "succeeded")
+	if f.destTag("stable") != f.digest || f.destTag(version) != f.digest {
+		t.Errorf("tags: stable=%q version=%q", f.destTag("stable"), f.destTag(version))
+	}
+	if got := f.world.Count("PutImage") - puts; got != 1 {
+		t.Errorf("the new try made %d puts, want 1 (the extra tag only)", got)
+	}
+}

@@ -112,6 +112,12 @@ func retryAllowed(step Step) string {
 		// switch and the untag each leave the same result when repeated: a
 		// tag taken back after a refused switch-off is written again.
 		return ""
+	case "ecr-promote":
+		// A new try starts with no recorded operations and reads the
+		// destination first: layers it holds are skipped, an image already
+		// there is accepted, a version tag on another image is refused and
+		// never moved, and the extra tag is put again to the same digest.
+		return ""
 	case "s3-action":
 		if step.Do == "get" {
 			return ""
