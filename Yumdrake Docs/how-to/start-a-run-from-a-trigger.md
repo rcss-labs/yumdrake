@@ -1,0 +1,52 @@
+# Start a run from a trigger
+
+A trigger starts a run for you: when a new version appears, or when your pipeline sends a signed request. The run is an ordinary run, requested by the person who switched the trigger on, and passes every check a run they pressed themselves would.
+
+## Declare it
+
+```yaml
+triggers:
+  - name: new-backend
+    on: new-version
+    group: backends
+    match: '^1\.\d+\.\d+$'
+    environment: dev-02
+  - name: from-pipeline
+    on: webhook
+    environment: dev-02
+    secret: pipeline_hook_key
+```
+
+All fields are in the [YAML reference](../yaml-reference.md#triggers).
+
+## Switch it on
+
+Nothing happens until a person who may run the job in that environment switches the trigger on: the **Triggers** tab of the job, or `yumdrake triggers enable JOB NAME`. That person becomes its owner and the action is in the audit log. Switching on never starts a run: a `new-version` trigger records the versions that exist now and reacts only to later ones. If the file changes the trigger, it is switched off again.
+
+If the owner loses the right to run the job, is disabled or hits a freeze, a firing is refused and the reason is shown with the trigger's last 20 firings.
+
+## Webhook requests
+
+Put a long random value in Secrets Manager, add it as a [secret entry](manage-secrets.md) and give the entry's name as `secret`. Yumdrake holds only the reference: the orchestrator reads the value with its read-only discovery role of the secret's account, which needs `secretsmanager:GetSecretValue` on it (`webhook_secret_arns` in the Terraform example). The value is read to check each signature and kept in memory for a minute.
+
+The request is `POST <fire_url>` (shown on the trigger once it is on) with two headers:
+
+- `X-Yumdrake-Timestamp`: Unix seconds, within 5 minutes of the server's clock.
+- `X-Yumdrake-Signature`: `sha256=` followed by the hex HMAC-SHA256 of the bytes `<timestamp>.<raw body>`, keyed with the secret's value. The body must be signed exactly as sent.
+
+The body is at most 16 KiB: `{"versions": {"backends": "1.4.2"}, "inputs": {"reason": "hotfix"}}`. Both are optional; a group that needs a version and is not named gets its newest matching version. The body cannot set the environment, services or job.
+
+```sh
+URL='https://yumdrake.example.com/api/v1/triggers/9/fire'
+KEY="$(aws secretsmanager get-secret-value --secret-id "$SECRET_ARN" --query SecretString --output text)"  # the entry's ARN
+BODY='{"versions":{"backends":"1.4.2"}}'
+TS="$(date +%s)"
+SIG="$(printf '%s.%s' "$TS" "$BODY" | openssl dgst -sha256 -hmac "$KEY" -hex | sed 's/^.* //')"
+curl -sS -X POST "$URL" \
+  -H "X-Yumdrake-Timestamp: $TS" \
+  -H "X-Yumdrake-Signature: sha256=$SIG" \
+  -H 'Content-Type: application/json' \
+  --data-binary "$BODY"
+```
+
+`202` means a run was created (`{"run": {"id": ..., "url": ...}}`). `401` is any problem with the signature, the timestamp or the trigger id, with no hint which. `413` is a body over 16 KiB, `429` more than 10 signed requests a minute, and `409` a replay, or a firing the owner's rights, a freeze or a plan problem refuses (the message says which): the same timestamp and body is accepted once, so send a fresh timestamp for every request.

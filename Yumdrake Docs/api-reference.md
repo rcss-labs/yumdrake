@@ -283,7 +283,7 @@ Each entry of `summary.failures` (legs that are `failed` or `unknown`) is `{"leg
 
 `foreign_changes` lists the AWS accounts other than the run's own that the selected steps change, each as `{"account", "steps", "environments", "approval_environments", "approval_reason"}`: `steps` are the step names, `environments` (`{name, label}`) are the environments of that account the job's labels allow (the person who starts the run needs `run` in each), `approval_environments` are those whose labels need an approval, and `approval_reason` says why the run needs one (empty when it does not). It is `[]` for most runs. `skipped_steps` lists the steps the plan leaves out for some services because their `when` is false there, each as `{"step", "services", "reason"}`; `reason` is the text after "when" in the line the run page shows. It is `[]` for a run that skipped nothing and for runs made before `when` existed. `locks` also lists the S3 locations the run writes.
 
-`kind` is `deploy` or `restore`. `via` is `web` for a session, `cli` for a token and `schedule` for a run a [schedule](#schedules) started; such a run also has `schedule_id` and `schedule_name` (null or empty when it has none, or the schedule was deleted); the person it ran as is `requested_by_name`, who may differ from the schedule's current owner. `state` and `wait_reason` are described in [Concepts](concepts.md#runs-and-their-states). A final run has `end_reason`, a waiting run has `wait_reason`, never both. `approval` is the open or latest approval, or null.
+`kind` is `deploy` or `restore`. `via` is `web` for a session, `cli` for a token and `schedule` for a run a [schedule](#schedules) started and `trigger` for a run a [trigger](#triggers) started; such runs also have `schedule_id` and `schedule_name`, or `trigger_id` and `trigger_name` (null or empty when it has none, or it was deleted); the person it ran as is `requested_by_name`, who may differ from the schedule's current owner. `state` and `wait_reason` are described in [Concepts](concepts.md#runs-and-their-states). A final run has `end_reason`, a waiting run has `wait_reason`, never both. `approval` is the open or latest approval, or null.
 
 The actions answer `409` when the run is in the wrong state ("it is planned"), `403` when you lack the permission, and `404` for an unknown run or leg.
 
@@ -471,6 +471,28 @@ Create takes `{"environment": "prod-01", "jobs": ["deploy-backend"], "reason": "
 Permissions are checked against the schedule's environment, its label and the job's folder; the route needs the action somewhere, and a failure for the actual target is `403`. Create and update take `{"name", "job", "environment", "selection", "inputs", "kind", "weekdays", "time", "once_at", "timezone"}`: `job` is the job id; `selection` and `inputs` have the same shape as in `POST /api/v1/jobs/{id}/runs` (a schedule returns `inputs` as an object of texts, `{}` when none): the inputs are checked on saving and the schedule keeps the final values, defaults filled in, and a refusal lists its `problems` as the run does; `kind` is `once` or `weekly`; a weekly schedule takes `weekdays` (0 is Sunday to 6 is Saturday) and `time` (`HH:MM`), a one-off takes `once_at` (an instant in the future, at most 365 days ahead); `timezone` is an IANA name such as `Europe/Berlin`. An empty or over-long name (at most 100 characters) is a `400`. A schedule that is refused for any other reason answers `422` with the reason: a job that needs approval in the environment (`This job needs approval in <environment>, so it cannot be scheduled.`), an invalid selection, a time in the past, no weekday, an unknown time zone, or 50 schedules already owned.
 
 A schedule is `{"id", "name", "job_id", "job_title", "environment", "label", "selection", "inputs", "kind", "weekdays", "time", "once_at", "timezone", "when", "state", "pause_reason", "owner_id", "owner_name", "next_fire_at", "last_firing", "can_manage"}`. `when` is the timing in words, `state` is `active`, `paused` or `done`, and `can_manage` says whether the caller may pause, resume, edit and delete it. A firing is `{"outcome", "reason", "fired_at", "run_id"}` with `outcome` one of `created`, `missed`, `skipped` and `refused`. See [Schedule a run](how-to/schedule-a-run.md).
+
+## Triggers
+
+A job file's `triggers` block is shown with whether a person has switched each trigger on. `{id}` is the job's id.
+
+| Method and path | Permission | Does |
+| --- | --- | --- |
+| `GET /api/v1/jobs/{id}/triggers` | `view` | `{"triggers": [...]}`: each declared trigger with `state` (`off`, `active`, `paused`), `off_reason`, `owner_name`, `fire_url` (a webhook, once on), `poll_error`, `last_firing`, `can_enable` and `can_manage`. |
+| `GET /api/v1/jobs/{id}/triggers/{name}` | `view` | One trigger with `firings`: its last 20, newest first. |
+| `POST /api/v1/jobs/{id}/triggers/{name}/enable` | `run` for the trigger's environment | Switches it on and makes the caller its owner. Audited as `trigger.enable`. A `new-version` trigger records the versions that exist and starts nothing. |
+| `POST /api/v1/jobs/{id}/triggers/{name}/disable` | owner, or `manage_schedules` | Switches it off (`trigger.disable`). |
+| `POST /api/v1/jobs/{id}/triggers/{name}/pause` and `/resume` | owner, or `manage_schedules` | Pauses or resumes it. |
+
+### Webhook requests
+
+`POST /api/v1/triggers/{id}/fire` is the only write in the API that needs no session and no token: the signature is the credential.
+
+- `X-Yumdrake-Timestamp`: the time of the request in Unix seconds, at most 5 minutes from the server's clock.
+- `X-Yumdrake-Signature`: `sha256=` and the lowercase hex of the HMAC-SHA256, with the secret's value as key, of the bytes `<timestamp>.<raw body>` (the timestamp as written in the header, a dot, then the body exactly as sent). The timestamp is therefore signed.
+- Body: at most 16 KiB of JSON, `{"versions": {"<group>": "<version>"}, "inputs": {"<name>": "<value>"}}`, both optional. Any other field is refused. The versions must exist and the inputs follow the job's declarations; the body cannot choose the environment, the services or the job.
+
+Answers: `202` with `{"run": {"id", "url"}}` when a run was created; `401` for anything wrong with the signature, the timestamp, an unknown or not-webhook trigger id, or a secret that cannot be read (the answer is identical, with no hint which); `413` for a body over 16 KiB; `429` over 10 signed requests a minute per trigger; `409` for a replay (the same signed timestamp and body is accepted once) and when the owner may no longer run the job, a freeze applies or the values are refused, with the reason in the message.
 
 ## Health and system endpoints
 

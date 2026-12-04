@@ -32,6 +32,7 @@ Yumdrake is a YAML-driven deployment tool for Amazon ECS. This folder is the ful
 | [Set up Slack notifications](how-to/set-up-slack-notifications.md) | A bot token and a channel per job. |
 | [Require approvals](how-to/require-approvals.md) | Make a label need a second person. |
 | [Freeze an environment](how-to/freeze-an-environment.md) | Stop deployments of all jobs, or of chosen jobs, to an environment for a while. |
+| [Start a run from a trigger](how-to/start-a-run-from-a-trigger.md) | Start a run when a new version appears or a signed request arrives, as the person who switched the trigger on. |
 | [Schedule a run](how-to/schedule-a-run.md) | Start a run later, once or every week, with the authority of the person who saved the schedule. |
 | [Deploy from the web](how-to/deploy-from-the-web.md) | Plan, review and start a run in the browser. |
 | [Deploy from the CLI or a pipeline](how-to/deploy-from-the-cli-or-a-pipeline.md) | Tokens, exit codes and `-o json`. |

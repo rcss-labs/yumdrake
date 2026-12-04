@@ -286,6 +286,32 @@ yumdrake runs check-again RUN --leg ID [-o json]
 
 Asks the server to look again at a service whose outcome was not known. Needs `restore`.
 
+## Triggers
+
+### yumdrake triggers list
+
+```
+yumdrake triggers list JOB [-o json]
+```
+
+Lists the triggers the job's file declares: kind, environment, whether each is on, its owner and its last result.
+
+### yumdrake triggers enable
+
+```
+yumdrake triggers enable JOB TRIGGER [-o json]
+```
+
+Switches a trigger on. You must be allowed to run the job in its environment and you become its owner: its runs are started as you. For a webhook trigger the address that takes requests is printed.
+
+### yumdrake triggers disable
+
+```
+yumdrake triggers disable JOB TRIGGER [-o json]
+```
+
+Switches a trigger off. You must own it or have `manage_schedules` for it.
+
 ## Approvals
 
 ### yumdrake approvals list

@@ -147,6 +147,10 @@ Env file **values** are never stored in a plan, a log or the audit log. Plans sh
 
 Two public encryption keys exist in the repository, for the demo and for the development stack. Both services refuse them unless `YUMDRAKE_ENV=dev`, and the orchestrator refuses `dev` unless the public URL is on `localhost` or `127.0.0.1`. Never use their values.
 
+## Webhook triggers
+
+`POST /api/v1/triggers/{id}/fire` is the only unauthenticated write. The signature is the credential: HMAC-SHA256 over `<timestamp>.<raw body>` with the key kept in AWS Secrets Manager (named by a secret entry; Yumdrake stores only the reference), compared with `hmac.Equal`. Before anything expensive the server reads at most 16 KiB, checks that the timestamp is within 5 minutes, and checks the signature; only signed requests count against the limit of 10 a minute per trigger and are remembered to refuse a replay, so unsigned traffic cannot use up a trigger's allowance. An unknown trigger, a trigger of another kind, a missing secret and a wrong signature get the same `401` and do the same work (the unknown case with a stand-in key); the AWS read of a real key may be cached for a minute, so timing is not guaranteed equal to the microsecond. The key, the signature and the body are never logged. A request can never set the environment, the services or the job; the run is requested by the trigger's owner and passes every check theirs would, so a webhook cannot do more than its owner. The orchestrator reads the key with its read-only discovery role, which needs `secretsmanager:GetSecretValue` on the named secrets (`webhook_secret_arns` in the Terraform example).
+
 ## The audit log
 
 Every change is written to an append-only log: sign-ins and failures, token creation and revocation, user, group, grant and mapping changes, connections, freezes, Slack and SSO changes, inventory and job changes, and every run action (create, start, cancel, approve, reject, restore, reconcile, check again, release locks). It never contains passwords, tokens, keys or secret values. Read it under **Admin, Audit log** with `view_audit`, or with `GET /api/v1/admin/audit`. The log is never pruned.
