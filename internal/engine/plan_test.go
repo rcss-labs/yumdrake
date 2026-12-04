@@ -696,3 +696,30 @@ func TestBuildRefusesTwoServicesSwitchingOneBehaviourOfOneDistribution(t *testin
 		t.Errorf("problems = %v, want %q", problems, want)
 	}
 }
+
+// A github-workflow step gets one leg for each service of its group, takes no
+// lock, and a version is asked for only when a field writes {version}.
+func TestBuildGitHubWorkflowStepGetsALegForEachServiceAndNoLock(t *testing.T) {
+	job, inv := lambdaFixture()
+	job.Steps = []spec.Step{
+		{Name: "e2e", Use: "github-workflow", Group: "stack", Repo: "example-org/e2e", Workflow: "smoke.yml", Ref: "main"},
+	}
+	built, problems := Build(job, inv, "dev", Selection{"stack": {Services: map[string]string{"orders": "", "api": ""}}})
+	if len(problems) != 0 {
+		t.Fatalf("problems: %v", problems)
+	}
+	services := map[string]bool{}
+	for _, leg := range built.Legs[1:] {
+		if built.Steps[*leg.StepID].Name == "e2e" {
+			services[leg.Service] = true
+		}
+	}
+	if len(services) != 2 || !services["orders"] || !services["api"] {
+		t.Errorf("legs of the step = %v, want one for each service", services)
+	}
+	for _, lock := range built.Resources {
+		if !strings.HasPrefix(lock, "arn:aws:ecs:") { // the api service is locked as a service of the run
+			t.Errorf("the step took the lock %q", lock)
+		}
+	}
+}

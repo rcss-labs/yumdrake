@@ -33,6 +33,9 @@ func (p *parser) step(n *yaml.Node) Step {
 	if node := fields["timeout"]; node != nil && step.Use == "cf-origin" && step.Timeout > MaxOriginTimeout {
 		p.add(node.Line, "timeout %s is more than 1h on a cf-origin step", step.Timeout)
 	}
+	if node := fields["timeout"]; node != nil && step.Use == "github-workflow" && step.Timeout > MaxWorkflowTimeout {
+		p.add(node.Line, "timeout %s is more than 6h on a github-workflow step", step.Timeout)
+	}
 	if node := fields["timeout"]; node != nil && step.Use == "run-code" && step.Timeout > maxRunCodeTimeout {
 		p.add(node.Line, "timeout %s is more than 6h on a run-code step: the task's presigned links are signed with the runner's role session, which lasts a few hours at most, and a link cannot live longer than 7 days", step.Timeout)
 	}
@@ -85,6 +88,8 @@ func (p *parser) step(n *yaml.Node) Step {
 		p.s3ActionStep(n, fields, &step)
 	case "git-checkout":
 		p.gitCheckoutStep(n, fields, &step)
+	case "github-workflow":
+		p.githubWorkflowStep(n, fields, &step)
 	case "ecr-promote":
 		p.ecrPromoteStep(n, fields, &step)
 	case "run-code":
@@ -455,22 +460,82 @@ func (p *parser) s3ActionStep(n *yaml.Node, fields map[string]*yaml.Node, step *
 // gitCheckoutStep reads repo (owner/name, written out), ref (a branch or tag
 // name that may use placeholders) and to (a workspace path).
 func (p *parser) gitCheckoutStep(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {
-	if node := p.require(fields, n, "repo"); node != nil {
-		step.Repo = p.text(node, "repo")
-		switch {
-		case step.Repo == "":
-		case strings.ContainsAny(step.Repo, "{}"):
-			p.add(node.Line, "repo %q: placeholders are not allowed in a repository; write owner/name out", step.Repo)
-		default:
-			if err := ValidRepo(step.Repo); err != nil {
-				p.add(node.Line, "repo %q is invalid: %v", step.Repo, err)
-			}
-		}
-	}
+	step.Repo = p.repoField(p.require(fields, n, "repo"))
 	if node := p.require(fields, n, "ref"); node != nil {
 		step.Ref = p.template(node, "ref")
 	}
 	step.To = p.workspacePath(p.require(fields, n, "to"), "to")
+}
+
+// repoField reads a GitHub repository written out as owner/name.
+func (p *parser) repoField(node *yaml.Node) string {
+	if node == nil {
+		return ""
+	}
+	repo := p.text(node, "repo")
+	switch {
+	case repo == "":
+	case strings.ContainsAny(repo, "{}"):
+		p.add(node.Line, "repo %q: placeholders are not allowed in a repository; write owner/name out", repo)
+	default:
+		if err := ValidRepo(repo); err != nil {
+			p.add(node.Line, "repo %q is invalid: %v", repo, err)
+		}
+	}
+	return repo
+}
+
+// githubWorkflowStep reads repo (owner/name, written out), workflow (a file
+// name), the optional ref (placeholders allowed) and the optional inputs.
+func (p *parser) githubWorkflowStep(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {
+	step.Repo = p.repoField(p.require(fields, n, "repo"))
+	if node := p.require(fields, n, "workflow"); node != nil {
+		step.Workflow = p.text(node, "workflow")
+		if problem := WorkflowFileProblem(step.Workflow); step.Workflow != "" && problem != "" {
+			p.add(node.Line, "workflow %q %s", step.Workflow, problem)
+		}
+	}
+	if node := fields["ref"]; node != nil {
+		step.Ref = p.template(node, "ref")
+		if problem := commitIDProblem(step.Ref); problem != "" {
+			p.add(node.Line, "ref %q %s", step.Ref, problem)
+		}
+	}
+	if node := fields["inputs"]; node != nil {
+		step.Inputs = p.workflowInputs(node)
+	}
+}
+
+// workflowInputs reads inputs: at most MaxWorkflowInputs names, each value
+// text of at most MaxWorkflowInputChars characters (checked again once the
+// placeholders are filled in) with placeholders allowed.
+func (p *parser) workflowInputs(n *yaml.Node) map[string]string {
+	fields := p.fields(n, "inputs")
+	if fields == nil {
+		return nil
+	}
+	p.limitEntries(n, len(fields), "inputs", MaxWorkflowInputs)
+	inputs := make(map[string]string, len(fields))
+	for _, key := range p.orderedKeys(n) {
+		name := key.Value
+		if !workflowInputNamePattern.MatchString(name) {
+			p.add(key.Line, "input name %q is invalid: use letters, digits, '_' and '-', starting with a letter or '_' (at most 100 characters)", cutRunes(name, maxExcerptRunes))
+		}
+		node := fields[name]
+		if node == nil {
+			continue
+		}
+		p.noteTemplate(node)
+		value := p.plainString(node, "input "+name)
+		names, err := TemplateNames(value)
+		if err != nil {
+			p.add(node.Line, "input %s %q is invalid: %v", name, value, err)
+		} else if length := utf8.RuneCountInString(value); len(names) == 0 && length > MaxWorkflowInputChars {
+			p.add(node.Line, "input %s is %d characters, at most %d are allowed", name, length, MaxWorkflowInputChars)
+		}
+		inputs[name] = value
+	}
+	return inputs
 }
 
 // ecrPromoteStep reads from (the source repository name), from_account,

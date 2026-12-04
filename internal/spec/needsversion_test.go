@@ -25,6 +25,7 @@ func TestActionNeedsVersion(t *testing.T) {
 		"events-rule":     false,
 		"ecs-scale":       false,
 		"ecs-run-task":    false,
+		"github-workflow": false, // only a field that writes {version}, by Step.NeedsVersion
 		"slack-message":   false,
 	}
 	for use, needs := range want {

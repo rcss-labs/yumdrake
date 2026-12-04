@@ -834,6 +834,10 @@ func TestDescribeStepSaysWhatTheLambdaStepsWillDo(t *testing.T) {
 			[]string{`the behaviour already uses origin "green"`, "the step changes nothing", "Not covered by Restore."}},
 		{"origin restore", stepmf.StepPlan{Name: "restore-cf-origin-switch", Use: "restore-cf-origin", Distribution: "arn:aws:cloudfront::666677778888:distribution/E1", RestoreCFOrigin: &stepmf.RestoreCFOrigin{SourceRun: 7, SourceStep: "switch", Behaviour: "/app/*", BackTo: "blue", SetOrigin: "green"}},
 			[]string{"point behaviour /app/* of arn:aws:cloudfront::666677778888:distribution/E1 back at origin blue (run #7 switched it to origin green)", "left as it is"}},
+		{"workflow", stepmf.StepPlan{Name: "e2e", Use: "github-workflow", Repo: "example-org/e2e", Workflow: "smoke.yml", Ref: "release/1.2", Inputs: map[string]string{"version": "1.2.3", "env": "prod"}},
+			[]string{"Start workflow smoke.yml of example-org/e2e at release/1.2", "env=prod, version=1.2.3", "never started twice", "Not covered by Restore."}},
+		{"workflow without inputs", stepmf.StepPlan{Name: "e2e", Use: "github-workflow", Repo: "example-org/e2e", Workflow: "smoke.yml", Ref: "main"},
+			[]string{"at main with no inputs"}},
 		{"restore", stepmf.StepPlan{Name: "restore-lambda-d", Use: "restore-lambda", RestoreLambda: &stepmf.RestoreLambda{SourceRun: 7, Function: "orders-fn", Region: "eu-west-1", Alias: "live", BackTo: "7", SetVersion: "8"}},
 			[]string{"point alias live of function orders-fn in eu-west-1 back at version 7 (run #7 moved it to version 8)", "left as it is"}},
 	}

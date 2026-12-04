@@ -37,6 +37,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/steps/ecsservice"
 	"github.com/rcss-labs/yumdrake/internal/steps/eventsrule"
 	"github.com/rcss-labs/yumdrake/internal/steps/gitcheckout"
+	"github.com/rcss-labs/yumdrake/internal/steps/githubworkflow"
 	"github.com/rcss-labs/yumdrake/internal/steps/lambdadeploy"
 	"github.com/rcss-labs/yumdrake/internal/steps/lambdainvoke"
 	"github.com/rcss-labs/yumdrake/internal/steps/resolve"
@@ -57,7 +58,7 @@ type Registrar interface {
 // registered earlier under those names: "resolve", "revalidate",
 // "copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown",
 // "ecs-resume", "ecs-scale", "ecs-run-task", "ec2-action", "asg-action", "events-rule", "s3-action", "git-checkout", "run-code",
-// "s3-publish", "cf-invalidation" and "cf-origin" (with its generated restore). The artifact store is built once and shared
+// "s3-publish", "cf-invalidation", "cf-origin" (with its generated restore) and "github-workflow". The artifact store is built once and shared
 // by the steps that read or write config copies.
 func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner, pool *pgxpool.Pool, r Registrar) error {
 	id, err := newIdentity(ctx, log, cfg, pool)
@@ -166,6 +167,18 @@ func registerGenericSteps(cfg config.Runner, id identity, pool *pgxpool.Pool, co
 			Client: clientOf(id.awsConfig), Bucket: cfg.Workspace.Bucket, Prefix: cfg.Workspace.Prefix,
 			Limits: workspace.Limits{MaxUnpackedBytes: cfg.Workspace.MaxUnpackedBytes, MaxEntries: cfg.Workspace.MaxEntries},
 		},
+	}))
+	// github-workflow starts and follows a workflow run through the same
+	// connection. Its start request is sent once and never repeated.
+	r.Register("github-workflow", githubworkflow.New(githubworkflow.Deps{
+		GitHub: func(ctx context.Context, owner string) (githubworkflow.Client, error) {
+			client, err := githubClient(ctx, owner)
+			if err != nil {
+				return nil, err // a fixed message that names the owner and never a credential
+			}
+			return client, nil
+		},
+		PollEvery: cfg.RolloutPoll,
 	}))
 	r.Register("run-code", runcode.New(runcode.Deps{
 		Config:  cfg.RunCode,

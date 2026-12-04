@@ -5,7 +5,7 @@ var Actions = []string{
 	"copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume",
 	"s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "cf-origin", "ec2-action", "asg-action", "events-rule",
 	"lambda-deploy", "lambda-invoke",
-	"ecs-scale", "ecs-run-task",
+	"ecs-scale", "ecs-run-task", "github-workflow",
 	"slack-message",
 }
 
