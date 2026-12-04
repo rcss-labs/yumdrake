@@ -108,7 +108,7 @@ func ValidateJob(job Job, inv Inventory) Problems {
 	validateWorkspaceReads(job, add)
 	validateStepsAgainstInventory(job, inv, add)
 	validateWorkspaceWritersRun(job, inv, add)
-	return problems.Sorted()
+	return wrapIncludedProblems(job, problems).Sorted()
 }
 
 type addProblem func(line int, format string, args ...any)

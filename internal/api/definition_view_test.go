@@ -107,3 +107,35 @@ func TestJobDefinitionViewCarriesTheFieldsOfTheGenericActions(t *testing.T) {
 		t.Errorf("steps = %v", view.Steps)
 	}
 }
+
+func TestJobDefinitionViewKeepsWhereAnIncludedStepCameFrom(t *testing.T) {
+	job := spec.Job{
+		ID:       "operate",
+		Groups:   []spec.Group{{ID: "deploy", Services: []string{"api"}}},
+		Includes: []string{"jobs/shared/roll.yaml"},
+		Steps: []spec.Step{
+			{Name: "roll-roll", Use: "ecs-deploy", Group: "deploy", Include: &spec.StepInclude{File: "shared/roll.yaml", As: "roll", Step: "roll"}},
+			{Name: "check", Use: "verify", Group: "deploy"},
+		},
+	}
+	stored, err := json.Marshal(job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := jobDefinitionView(stored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var view struct {
+		Includes []string `json:"includes"`
+		Steps    []struct {
+			Include *spec.StepInclude `json:"include"`
+		} `json:"steps"`
+	}
+	if err := json.Unmarshal(raw, &view); err != nil {
+		t.Fatal(err)
+	}
+	if len(view.Includes) != 1 || view.Steps[0].Include == nil || view.Steps[0].Include.As != "roll" || view.Steps[1].Include != nil {
+		t.Fatalf("view = %+v", view)
+	}
+}

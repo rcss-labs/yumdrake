@@ -64,6 +64,7 @@ Checks `accounts.yaml`, every `.yaml` file under `services/` (in folders at any 
 - Standard output shows `OK: 5 environments, 2 services, 1 jobs` or `FAILED: N problems`.
 - Exit `0` if valid, `1` if problems were found or the directory is missing, `2` on a usage error.
 - The directory may come before or after `--job`. `--job` may be repeated.
+- A job that includes a steps file is read with it: the file is looked for from the folder of the job file, and a path that leaves that folder is a problem. See [Share steps between jobs](how-to/share-steps-between-jobs.md).
 
 ```sh
 yumdrake validate internal/spec/testdata/valid --job internal/spec/testdata/valid/jobs/deploy-backend.yaml
@@ -122,7 +123,7 @@ Lists the jobs: id, title, folder, number of services, which environment labels 
 yumdrake jobs show JOB [-o json]
 ```
 
-Shows a job's groups and services, its steps with what they wait for, and any problems in its YAML. `JOB` is the job id from the YAML (`job:`).
+Shows a job's groups and services, its steps with what they wait for (and, for a step that came from an include, the steps file it came from), and any problems in its YAML. `JOB` is the job id from the YAML (`job:`).
 
 ### yumdrake versions
 

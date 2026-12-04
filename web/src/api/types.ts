@@ -323,6 +323,14 @@ export interface JobStep {
   /** [] when the step needs nothing. */
   needs: JobNeed[];
   line: number;
+  /** Set on a step that came from an include: the steps file as the job wrote it, the include's `as` and the step's name in that file. */
+  include?: JobStepInclude;
+}
+
+export interface JobStepInclude {
+  file: string;
+  as: string;
+  step: string;
 }
 
 export interface JobGroup {
@@ -374,6 +382,8 @@ export interface JobDefinition {
   approval: JobApproval | null;
   slack_channel: string;
   steps: JobStep[];
+  /** The steps files the job included, as paths in the repository. Absent when none. */
+  includes?: string[];
 }
 
 // ---- Folders and jobs -------------------------------------------------------

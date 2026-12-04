@@ -46,6 +46,8 @@ type fakeSource struct {
 	// onRead, when set, runs at the start of every ReadFile without the lock
 	// held, so a test can park a read until it chooses to release it.
 	onRead func(repo, path string)
+	// readErrs makes ReadFile fail for one path with the given error.
+	readErrs map[string]error
 }
 
 func newFakeSource() *fakeSource {
@@ -120,9 +122,12 @@ func (f *fakeSource) ReadFile(_ context.Context, repo, commit, path string) ([]b
 	if f.err != nil {
 		return nil, f.err
 	}
+	if err := f.readErrs[path]; err != nil {
+		return nil, err
+	}
 	data, ok := f.files[repo+"@"+commit+"/"+path]
 	if !ok {
-		return nil, fmt.Errorf("fake: %s@%s/%s: not found", repo, commit, path)
+		return nil, fmt.Errorf("fake: %s@%s/%s: not found: %w", repo, commit, path, github.ErrNotFound)
 	}
 	return data, nil
 }

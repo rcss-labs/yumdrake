@@ -75,6 +75,8 @@ func ParseTemplate(s string) ([]TemplatePart, error) {
 			switch {
 			case name == "":
 				return nil, errors.New("empty placeholder {}")
+			case strings.HasPrefix(name, "param."):
+				return nil, fmt.Errorf("{%s} can only be used in a steps file that a job includes, where `with` gives it a value", cutRunes(name, maxExcerptRunes))
 			case !validPlaceholderRef(name):
 				return nil, fmt.Errorf("invalid placeholder name {%s}: use lower-case letters, digits and underscores, starting with a letter", cutRunes(name, maxExcerptRunes))
 			}

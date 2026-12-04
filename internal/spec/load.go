@@ -75,7 +75,7 @@ func LoadDir(inventoryDir string, jobFiles []string) (Inventory, []Job, Problems
 			readFailure(path, err)
 			continue
 		}
-		job, parseProblems := ParseJob(path, data)
+		job, parseProblems := ParseJobWith(path, data, localIncludes(path))
 		problems = append(problems, parseProblems...)
 		if len(parseProblems) == 0 && inventoryValid {
 			problems = append(problems, ValidateJob(job, inv)...)
@@ -83,6 +83,33 @@ func LoadDir(inventoryDir string, jobFiles []string) (Inventory, []Job, Problems
 		jobs = append(jobs, job)
 	}
 	return inv, jobs, problems.Sorted()
+}
+
+// localIncludes reads the steps files of the job at jobFile from the local
+// folder. The parser hands it paths already checked to lie in the job file's
+// folder or below it; reading through a root there also keeps a symbolic link
+// from leading out of that folder.
+func localIncludes(jobFile string) IncludeResolver {
+	return func(resolved string) ([]byte, error) {
+		jobDir := filepath.Dir(jobFile)
+		relative, err := filepath.Rel(jobDir, filepath.FromSlash(resolved))
+		if err != nil {
+			return nil, err
+		}
+		root, err := os.OpenRoot(jobDir)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = root.Close() }()
+		if info, statErr := root.Stat(relative); statErr == nil && !info.Mode().IsRegular() {
+			return nil, ErrIncludeNotReadable
+		}
+		data, err := root.ReadFile(relative)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, ErrIncludeNotFound
+		}
+		return data, err
+	}
 }
 
 // ReplacedEnvironmentsProblem is the problem for a leftover environments.yaml,

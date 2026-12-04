@@ -40,7 +40,7 @@ func (p *parser) step(n *yaml.Node) Step {
 	}
 
 	if node := fields["when"]; node != nil {
-		step.When = p.when(node, step.Name)
+		step.When = p.when(node, fmt.Sprintf("step %q", step.Name))
 	}
 
 	// Fields of one action only: refuse them on any other.
@@ -97,6 +97,12 @@ func (p *parser) step(n *yaml.Node) Step {
 		step.Retry = p.retry(node, &step)
 	}
 	return step
+}
+
+func (p *parser) noteTemplate(n *yaml.Node) {
+	if p.templates != nil {
+		p.templates[n] = true
+	}
 }
 
 // retryAllowed is "" when the step's action is safe to repeat, else the reason
@@ -168,22 +174,23 @@ func (p *parser) slackMessageStep(n *yaml.Node, fields map[string]*yaml.Node, st
 // whenExample is the form the quoting problems point to.
 const whenExample = `when: '{label} == "prod"'`
 
-// when reads the condition of a step. It refuses {version} and {run}: whether a
-// step runs must be known from the environment and the service alone.
-func (p *parser) when(n *yaml.Node, step string) string {
+// when reads the condition of a step or an include; subject says which, such as
+// `step "deploy"`. It refuses {version} and {run}: whether a step runs must be
+// known from the environment and the service alone.
+func (p *parser) when(n *yaml.Node, subject string) string {
 	if n.Kind != yaml.ScalarNode || n.ShortTag() != "!!str" {
-		p.add(n.Line, "step %q: when must be a quoted text, for example %s", step, whenExample)
+		p.add(n.Line, "%s: when must be a quoted text, for example %s", subject, whenExample)
 		return ""
 	}
 	condition, err := ParseCondition(n.Value)
 	if err != nil {
-		p.add(n.Line, "step %q: when: %v", step, err)
+		p.add(n.Line, "%s: when: %v", subject, err)
 		return n.Value
 	}
 	reasons := map[string]string{"version": "a version is chosen", "run": "a run exists"}
 	for _, reserved := range []string{"version", "run"} {
 		if contains(condition.Names(), reserved) {
-			p.add(n.Line, "step %q: when cannot use {%s}: it is decided for an environment and a service, before %s", step, reserved, reasons[reserved])
+			p.add(n.Line, "%s: when cannot use {%s}: it is decided for an environment and a service, before %s", subject, reserved, reasons[reserved])
 		}
 	}
 	return n.Value
@@ -191,6 +198,7 @@ func (p *parser) when(n *yaml.Node, step string) string {
 
 // template reads a field that takes placeholders and checks their syntax.
 func (p *parser) template(n *yaml.Node, context string) string {
+	p.noteTemplate(n)
 	value := p.text(n, context)
 	if value == "" {
 		return ""
@@ -574,6 +582,7 @@ func (p *parser) runCodeSecrets(n *yaml.Node, env map[string]string) map[string]
 
 // plainTemplate is template for a value that may be empty.
 func (p *parser) plainTemplate(n *yaml.Node, context string) string {
+	p.noteTemplate(n)
 	value := p.plainString(n, context)
 	if _, err := ParseTemplate(value); err != nil {
 		p.add(n.Line, "%s %q is invalid: %v", context, value, err)
