@@ -231,6 +231,7 @@ var featureJobs = []string{
 	"jobs/features/afterwards.yaml",
 	"jobs/features/all-skipped.yaml",
 	"jobs/features/allow-failure.yaml",
+	"jobs/features/approval.yaml",
 	"jobs/features/cf-origin.yaml",
 	"jobs/features/checkout.yaml",
 	"jobs/features/events.yaml",

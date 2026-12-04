@@ -11,7 +11,7 @@ check: PASS or FAIL, the feature, what was expected and what was observed. Print
 It can be run again at any time: every job leaves the demo in a state the next run starts from.
 
   BASE_URL   the web application and API (default http://localhost:18480)
-  --only     run only these sections: files, inputs, health, allow-failure, when, afterwards, retry, include, outputs, scale, run-task,
+  --only     run only these sections: files, inputs, health, allow-failure, when, afterwards, approval, retry, include, outputs, scale, run-task,
              lambda, events, lifecycle, promote, cf-origin, checkout, workflow, notify, log-check, triggers, cli
   --floci    the demo's local AWS (default http://localhost:18766)
   --helper   the helper's control port (default http://localhost:18481)

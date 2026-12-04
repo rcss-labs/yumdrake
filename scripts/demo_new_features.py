@@ -377,6 +377,34 @@ def t_afterwards():
           run["state"] == "failed" and (run.get("end_reason") or "").startswith("Failed afterwards: bad-always") and not any("ON_FAILURE" in t for t in texts) and not restores)
 
 
+def t_approval():
+    f = "approval (slack)"
+    reset_helper()
+    deployer = Session("deployer@demo.yumdrake.test", "demo-deployer-password")
+    body = {"environment": "dev", "selection": batch(), "start": True}
+    status, made = deployer.call("POST", "/api/v1/jobs/ft-approval/runs", body)
+    rid = made.get("id") if status == 201 else None
+    run = wait_for(lambda: (lambda r: r if r.get("state") == "waiting_approval" else None)(api("GET", f"/api/v1/runs/{rid}")[1]) if rid else None, 60, 2) or {}
+    check(f"{f}: a run in a job with an approval block waits for approval", "201; state waiting_approval", f"{status}; run #{rid} {run.get('state')}", status == 201 and run.get("state") == "waiting_approval")
+    texts = slack_texts(1)
+    check(f"{f}: the approval request is posted to the approval channel", "message in #ft-approvals naming the run", short(texts[:1] or "none", 300),
+          any(m["channel"] == "#ft-approvals" for m in received()["slack"]))
+    if not rid:
+        return
+    status, resp = deployer.call("POST", f"/api/v1/runs/{rid}/approve", {"manifest_id": run.get("manifest_id", "")})
+    check(f"{f}: the person who started the run cannot approve it", "403 or 409", f"{status} {short(resp, 160)}", status in (403, 409))
+    status, resp = api("POST", f"/api/v1/runs/{rid}/approve", {"manifest_id": run.get("manifest_id", "")})
+    done = wait_run(rid, 300)
+    check(f"{f}: an approver approves and the run succeeds", "approve 2xx; run succeeded", f"{status}; {describe(done)}", status // 100 == 2 and done.get("state") == "succeeded")
+    status, made = deployer.call("POST", "/api/v1/jobs/ft-approval/runs", body)
+    rid = made.get("id") if status == 201 else None
+    wait_for(lambda: api("GET", f"/api/v1/runs/{rid}")[1].get("state") == "waiting_approval" if rid else True, 60, 2)
+    status, resp = api("POST", f"/api/v1/runs/{rid}/reject", {"comment": "demo rejection"}) if rid else (0, "")
+    done = wait_run(rid, 120) if rid else {}
+    check(f"{f}: a rejected run ends rejected and nothing runs", "reject 2xx; state rejected; no step ran", f"{status}; {describe(done)}",
+          status // 100 == 2 and done.get("state") == "rejected" and all(l.get("state") in ("pending", "skipped") for l in done.get("legs", []) if l.get("step")))
+
+
 def t_retry():
     f = "retry"
     run = run_job("ft-retry", batch(), {"mode": "flaky"})
@@ -522,7 +550,7 @@ def triggers_checks(wait_new_version=300):
             return [x for x in t.get("firings", []) if older in json.dumps(x)] if s == 200 else []
         rec = wait_for(older_rec, 270, 10)
         check(f"{f}: an older version that appears later starts nothing", f"'not started: {older} is older than {newer}'", short(rec[:1] or "no record", 300),
-              bool(rec) and "older" in json.dumps(rec[0]))
+              bool(rec) and f"{older} is older than {newer}" in json.dumps(rec[0]))
     api("POST", "/api/v1/jobs/ft-triggers/triggers/new-batch/disable")
     api("POST", "/api/v1/jobs/ft-triggers/triggers/from-pipeline/disable")
 
@@ -544,9 +572,9 @@ def t_run_task():
     skip(f"{f}: good path (exit 0)", "NOT TESTABLE: the demo images append the command to their entrypoint; any command exits 2")
     run = run_job("ft-run-task", batch(), {"mode": "crash"})
     text = log_text(run["id"]) if "id" in run else ""
-    check(f"{f}: the task is started, a command item comes from a run-code output, and the container's exit code fails the step", "failed or partially_succeeded; 'Filled in command[2]: 3'; 'Container \"app\" exited with code N'",
+    check(f"{f}: the task is started, a command item comes from a run-code output, and the container's exit code fails the step", "failed or partially_succeeded; 'Filled in command[1]: 3'; 'Container \"app\" exited with code N'",
           describe(run) + "; " + short(text[-200:]),
-          run["state"] in ("failed", "partially_succeeded") and "Filled in command[2]: 3" in text and 'Container "app" exited with code' in text)
+          run["state"] in ("failed", "partially_succeeded") and "Filled in command[1]: 3" in text and 'Container "app" exited with code' in text)
 
 
 def t_lambda():
@@ -604,9 +632,10 @@ def t_promote():
     text = log_text(run["id"]) if "id" in run else ""
     check(f"{f}: copies the version into the service's repository, then ecs-deploy deploys it; outputs read in Slack text", "succeeded; tags 1.5.0 and stable in the repository; batch runs 1.5.0",
           describe(run) + f"; tags {sorted(tags)}; running {running_batch()}", run["state"] == "succeeded" and {"1.5.0", "stable"} <= tags and running_batch() == "1.5.0")
-    texts = slack_texts(1)
+    wait_for(lambda: any(m["text"].startswith("promoted sha256:") for m in received()["slack"]), 90, 3)
+    texts = [m["text"] for m in received()["slack"]]
     check(f"{f}: image_digest of ecr-promote and task_definition and image_digest of ecs-deploy are read by a later step", "Slack text 'promoted sha256:... and deployed batch:N running sha256:...'",
-          short(texts[-1:] or "no message", 300), any(t.startswith("promoted sha256:") and " and deployed batch:" in t and " running sha256:" in t for t in texts))
+          short(texts or "no message", 300), any(t.startswith("promoted sha256:") and " and deployed batch:" in t and " running sha256:" in t for t in texts))
     run = run_job("ft-promote", batch("1.4.2"), timeout=600)
     text = log_text(run["id"]) if "id" in run else ""
     check(f"{f}: an image that is already there is accepted", "succeeded; the log says already there", describe(run) + "; " + ("already" if "already" in text.lower() else "no 'already' in the log"),
@@ -712,7 +741,7 @@ def t_cli():
 
 
 SECTIONS = [
-    ("files", t_files), ("inputs", t_inputs), ("health", t_health), ("allow-failure", t_allow_failure), ("when", t_when_all_skipped), ("afterwards", t_afterwards), ("retry", t_retry),
+    ("files", t_files), ("inputs", t_inputs), ("health", t_health), ("allow-failure", t_allow_failure), ("when", t_when_all_skipped), ("afterwards", t_afterwards), ("approval", t_approval), ("retry", t_retry),
     ("include", t_include), ("outputs", t_outputs), ("scale", t_scale), ("run-task", t_run_task), ("lambda", t_lambda),
     ("events", t_events), ("lifecycle", t_lifecycle), ("promote", t_promote), ("cf-origin", t_cf_origin), ("checkout", t_checkout), ("workflow", t_workflow), ("notify", t_notify),
     ("log-check", t_log_check), ("triggers", t_triggers), ("cli", t_cli),
