@@ -212,7 +212,7 @@ func TestNoRouteReturnsNullForAList(t *testing.T) {
 	listed["GET /api/v1/jobs/{id}"] = true // checked below with the id of the registered job
 	listed["GET /api/v1/jobs/{id}/versions"] = true
 	listed["GET /api/v1/jobs/{id}/triggers"] = true // checked below with the id of the registered job
-	listed["GET /api/v1/versions/running"] = true // 409 on an empty database; checked populated below
+	listed["GET /api/v1/versions/running"] = true   // 409 on an empty database; checked populated below
 	for _, route := range (&server{}).routes() {
 		if strings.HasPrefix(route.pattern, "GET ") && !listed[route.pattern] && !notAListResponse[route.pattern] && !sessionOnlyListRoutes[route.pattern] {
 			t.Errorf("%s is in none of the list-shape table, notAListResponse and sessionOnlyListRoutes", route.pattern)
