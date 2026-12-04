@@ -880,6 +880,8 @@ func TestRunDetailSaysWhenAWebhookWasGivenUp(t *testing.T) {
 	        VALUES ($1, 'webhook:finished', 'https://hooks.example.com/y', '{}', 'failed', 'HTTP 502', now(), now())`, id)
 	if got := f.mustDo("GET", runPath(id, ""), nil, http.StatusOK); got["webhook_failure"] != "HTTP 502" {
 		t.Errorf("webhook_failure = %v, want HTTP 502", got["webhook_failure"])
+	}
+}
 
 func TestRunDetailShowsTheOutputsALegWrote(t *testing.T) {
 	f := newRunFixture(t)
