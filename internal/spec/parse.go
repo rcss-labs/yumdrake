@@ -946,7 +946,9 @@ func (p *parser) healthBlock(n *yaml.Node) *HealthBlock {
 		return block
 	}
 	if node := p.require(fields, n, "url"); node != nil {
-		block.URL = p.verifyURL(node, "health.url")
+		if !p.healthURLHasNoRunPlaceholder(node) {
+			block.URL = p.verifyURL(node, "health.url")
+		}
 	}
 	if node := fields["expect_status"]; node != nil {
 		block.ExpectStatus = p.integer(node, "health.expect_status", 100, 599)
@@ -956,6 +958,23 @@ func (p *parser) healthBlock(n *yaml.Node) *HealthBlock {
 	}
 	return block
 }
+
+// healthURLHasNoRunPlaceholder reports (and adds a problem for) a placeholder in
+// the address of a health block that only a run or a job can fill in. The
+// block belongs to the inventory, so it may use what the service and its
+// environment know ({env}, {label}, {service}, {account} and vars) and nothing
+// that one run, or the person starting it, supplies.
+func (p *parser) healthURLHasNoRunPlaceholder(node *yaml.Node) bool {
+	text := strings.NewReplacer("{{", "", "}}", "").Replace(node.Value)
+	found := false
+	for _, m := range runPlaceholderPattern.FindAllStringSubmatch(text, -1) {
+		p.add(node.Line, "health.url uses {%s}, but the health block cannot use it: it belongs to the service, so only {env}, {label}, {service}, {account} and the service's vars work there", m[1])
+		found = true
+	}
+	return found
+}
+
+var runPlaceholderPattern = regexp.MustCompile(`\{(input\.[^{}]*|steps\.[^{}]*|param\.[^{}]*|version|run)\}`)
 
 // tagSelector reads an ec2, asg or events block: a region and the tags every matching
 // resource carries. It returns nil when the block is absent.

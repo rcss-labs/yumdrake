@@ -249,3 +249,58 @@ func TestHealthIsAKnownField(t *testing.T) {
 		}
 	}
 }
+
+// The block is inventory, written once for every run: only what the service
+// and its environment know may be in its address, never what one run or the
+// person starting it supplies.
+func TestHealthBlockURLRefusesPlaceholdersOfARun(t *testing.T) {
+	for _, name := range []string{"input.x", "version", "run", "steps.build.out", "param.x"} {
+		t.Run(name, func(t *testing.T) {
+			block := "    health:\n      url: \"https://{env}.example.com/{" + name + "}/health\"\n"
+			_, problems := ParseService("services/site.yaml", serviceWithBlockFor("site", block))
+			if len(problems) != 1 || !strings.Contains(problems[0].Message, "{"+name+"}") || !strings.Contains(problems[0].Message, "health block cannot use") {
+				t.Fatalf("problems = %v, want one naming {%s} and saying the block cannot use it", problems, name)
+			}
+		})
+	}
+}
+
+func TestHealthBlockURLAllowsTheInventoryPlaceholdersAndLiteralBraces(t *testing.T) {
+	block := "    vars:\n      host: x\n    health:\n      url: \"https://{host}.{env}.{label}.{service}.{account}.example.com/{{version}}\"\n"
+	if _, problems := ParseService("services/site.yaml", serviceWithBlockFor("site", block)); len(problems) > 0 {
+		t.Fatalf("problems = %v", problems)
+	}
+}
+
+// Each service has its own block, so each is checked: a bad address on the
+// second service is found although the first one's is fine, and the problem
+// names the second.
+func TestValidateJobChecksTheBlockOfEveryServiceNotOnlyTheFirst(t *testing.T) {
+	second := strings.NewReplacer("name: site", "name: extra", "{host}", "{nope}").Replace(healthService)
+	inv := healthInventory(t, apiService, healthService, second)
+	groups := "  site:\n    services: [site, extra]\n"
+	job, problems := ParseJob("jobs/frontend.yaml", []byte(jobYAML(groups, "  - {name: v, use: verify, group: site, health: true}\n")))
+	if len(problems) > 0 {
+		t.Fatalf("parse: %v", problems)
+	}
+	problems = ValidateJob(job, inv)
+	expectProblem(t, problems, `service "extra"`)
+	for _, p := range problems {
+		if strings.Contains(p.Message, `service "site"`) {
+			t.Errorf("the first service's block is fine but got: %v", p)
+		}
+	}
+}
+
+// Inputs elsewhere in the job do not change how a health step is read or checked.
+func TestHealthStepWorksInAJobThatDeclaresInputs(t *testing.T) {
+	inputs := "  reason:\n    title: Why\n    type: text\n    required: true\n    max_length: 50\n"
+	steps := "  - {name: v, use: verify, group: site, health: true}\n  - {name: u, use: verify, group: site, url: \"https://x.example.com/{input.reason}\"}\n"
+	job, problems := ParseJob("jobs/frontend.yaml", []byte(withInputs(inputs, healthGroup, steps)))
+	if len(problems) > 0 {
+		t.Fatalf("parse: %v", problems)
+	}
+	if problems := ValidateJob(job, healthInventory(t, apiService, healthService)); len(problems) > 0 {
+		t.Fatalf("problems: %v", problems)
+	}
+}

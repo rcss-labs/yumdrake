@@ -655,7 +655,7 @@ Placeholders work in these fields, and only in these:
 | `run-code` | The values of `env`. |
 | `s3-publish` | `to` and `to_account`. |
 | `cf-invalidation` | `distribution` and every item of `paths`. |
-| `verify` | `url`. The `url` and `expect_text` of a service's `health` block take only `{env}`, `{label}`, `{service}`, `{account}` and the service's vars (not `{input.x}`, `{version}`, `{run}`, `{steps.x}` or `{param.x}`). The plan still checks that the service's ECS service exists when it has one, also for a job with only health steps. |
+| `verify` | `url`. The `url` of a service's `health` block takes only `{env}`, `{label}`, `{service}`, `{account}` and the service's vars (not `{input.x}`, `{version}`, `{run}`, `{steps.x}` or `{param.x}`). The plan still checks that the service's ECS service exists when it has one, also for a job with only health steps. |
 
 A path in the workspace (`to` of a get, `from` of a put or a publish, `path`, `keep`) is never filled in. It must be plain text, so that the files a step reads can be matched with the files another step wrote.
 
