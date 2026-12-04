@@ -120,6 +120,7 @@ func deploySteps(r Registrar, f *fakes) {
 		{"ecs-run-task", "running the pretend service's code once", "the pretend task exited with 0"},
 		{"lambda-deploy", "updating the code of the pretend function", "the pretend function runs the new code"},
 		{"lambda-invoke", "calling the pretend function", "the pretend function answered"},
+		{"github-workflow", "starting the pretend workflow and waiting for its run", "the pretend workflow run succeeded"},
 		{"restore-lambda", "pointing the pretend function's alias back", "the pretend alias is back"},
 	} {
 		r.Register(action.use, runner.Executor(executorFunc(f.versionless(action.use, action.doing, action.done))))
