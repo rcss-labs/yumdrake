@@ -124,3 +124,42 @@ func TestTheRunViewShowsApprovalAsNeededWhenAnotherAccountRequiresIt(t *testing.
 		t.Errorf("approval_required = %v, want true: the run changes a prod account that needs approval", body["approval_required"])
 	}
 }
+
+// A job the waiting run starts that changes another account makes the approvals
+// list ask for approval there too, and name the job that does.
+func TestApprovalsListChecksTheForeignAccountOfAJobTheRunStarts(t *testing.T) {
+	f := newRunFixture(t)
+	starter := f.newUser("starter")
+	id := f.newRun(f.jobID, devEnvironment, "s1")
+	child := spec.Job{
+		ID: "wipe-prod", Title: "wipe-prod", Labels: []string{"dev", "prod"},
+		Groups:   []spec.Group{{ID: "g", Services: []string{"s2"}}},
+		Steps:    []spec.Step{{Name: "deploy", Use: "ecs-deploy", Group: "g"}, {Name: "wipe", Use: "s3-action", Do: "delete", Group: "g", Target: "s3://bucket/old/", Account: "444455556666", MaxObjects: 5}},
+		Approval: &spec.Approval{Labels: []string{"prod"}},
+	}
+	tree := []map[string]any{{"step": "go", "job": "wipe-prod", "folder_id": f.folderID, "job_snapshot": child,
+		"selection": map[string]any{"g": map[string]any{"version": "1.0", "services": map[string]string{"s2": ""}}}}}
+	f.exec(`UPDATE runs SET tree = $2, state = 'waiting_approval', manifest_id = 'm1', requested_by = $3 WHERE id = $1`, id, mustMarshal(f.t, tree), starter.ID)
+	now := time.Now()
+	if _, err := store.RequestApproval(context.Background(), f.pool, store.Approval{RunID: id, ManifestID: "m1", RequestedBy: starter.ID, RequestedAt: now, ExpiresAt: now.Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	devApprover := f.userWith("devapprover", store.Grant{Action: "approve", Label: "dev"})
+	bothApprover := f.userWith("bothapprover", store.Grant{Action: "approve", Label: "dev"}, store.Grant{Action: "approve", Label: "prod"})
+	item := func(token string) map[string]any {
+		t.Helper()
+		_, body := f.get(token, "/api/v1/approvals")
+		items, _ := body["approvals"].([]any)
+		if len(items) != 1 {
+			t.Fatalf("approvals = %v, want the one waiting run", body)
+		}
+		return items[0].(map[string]any)
+	}
+	got := item(devApprover)
+	if got["can_approve"] != false || !strings.Contains(fmt.Sprint(got["reason"]), "wipe-prod") || !strings.Contains(fmt.Sprint(got["reason"]), prodEnvironment) {
+		t.Errorf("an approver for dev only: can_approve %v reason %q, want a refusal naming job wipe-prod and %s", got["can_approve"], got["reason"], prodEnvironment)
+	}
+	if got := item(bothApprover); got["can_approve"] != true {
+		t.Errorf("approver for both: can_approve = %v (%v)", got["can_approve"], got["reason"])
+	}
+}

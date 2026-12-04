@@ -35,6 +35,7 @@ func TestStartedRunIsOnlyAnnouncedToSomeoneWhoMayNotLookIntoItsJob(t *testing.T)
 		Children: []manifest.ChildPlan{{Step: "deploy", Job: "child", Manifest: manifest.Manifest{
 			Environment: devEnvironment, Label: "dev", Services: []manifest.Service{{Name: "s2", Version: "9.9"}}}}}})
 
+	f.exec(`UPDATE legs SET state = 'failed', failure_short = 'job child failed', failure_detail = 'run #4242 of job child failed', outputs = '{"run":"4242","result":"failed"}' WHERE id = $1`, legID)
 	outsider := f.userWith("outsider", store.Grant{Action: "view_logs", Label: "dev", FolderID: f.folderID})
 	insider := f.userWith("insider", store.Grant{Action: "view_logs", Label: "dev", FolderID: otherFolder})
 
@@ -63,6 +64,40 @@ func TestStartedRunIsOnlyAnnouncedToSomeoneWhoMayNotLookIntoItsJob(t *testing.T)
 	}
 	if got := read(insider); len(got) != 1 || !got[0].Visible || got[0].Run != child || got[0].JobID == "" {
 		t.Errorf("the insider sees the run: %+v", got)
+	}
+
+	legOf := func(token string) (detail string, outputs map[string]string) {
+		code, raw := f.doRaw("GET", runPath(parent, ""), token, nil)
+		if code != http.StatusOK {
+			t.Fatalf("GET run = %d %s", code, raw)
+		}
+		var body struct {
+			Legs []struct {
+				ID            int64             `json:"id"`
+				FailureShort  string            `json:"failure_short"`
+				FailureDetail string            `json:"failure_detail"`
+				Outputs       map[string]string `json:"outputs"`
+			} `json:"legs"`
+		}
+		if err := json.Unmarshal(raw, &body); err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range body.Legs {
+			if l.ID == legID {
+				if l.FailureShort != "job child failed" {
+					t.Errorf("the short reason is not about the number: %q", l.FailureShort)
+				}
+				return l.FailureDetail, l.Outputs
+			}
+		}
+		t.Fatalf("leg %d not in %s", legID, raw)
+		return "", nil
+	}
+	if detail, outputs := legOf(outsider); detail != "" || len(outputs) != 0 {
+		t.Errorf("the outsider does not see the number of the run: %q %v", detail, outputs)
+	}
+	if detail, outputs := legOf(insider); detail == "" || outputs["run"] != "4242" {
+		t.Errorf("the insider sees the detail and the number: %q %v", detail, outputs)
 	}
 
 	plan := func(token string) []planChildView {

@@ -156,6 +156,9 @@ func (e *Engine) decide(ctx context.Context, p auth.Principal, runID int64, acti
 			if err := checkTreeAuthority(p, auth.Approve, run); err != nil {
 				return fmt.Errorf("%s %d: %w", action, runID, err)
 			}
+			if err := checkTreeApprover(ctx, tx, p, run); err != nil {
+				return fmt.Errorf("%s %d: %w", action, runID, err)
+			}
 		}
 		if run.State != "waiting_approval" {
 			latest, found, err := store.LatestApproval(ctx, tx, runID)

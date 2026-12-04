@@ -675,8 +675,10 @@ func (s *server) respondRun(w http.ResponseWriter, r *http.Request, id int64, st
 		if detail, err = s.buildDetail(r.Context(), run); err == nil {
 			p, _ := PrincipalFrom(r.Context())
 			if detail.StartedRuns, err = s.startedRuns(r.Context(), p, run); err == nil {
-				writeJSON(w, status, detail)
-				return
+				if err = s.hideStartedRuns(r.Context(), p, run, &detail); err == nil {
+					writeJSON(w, status, detail)
+					return
+				}
 			}
 		}
 	}
@@ -855,6 +857,19 @@ func (s *server) listRuns(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.internalError(w, r, err)
 		return
+	}
+	viewer, _ := PrincipalFrom(r.Context())
+	for i, run := range runs {
+		hidden, err := s.hiddenStartedLegs(r.Context(), viewer, run)
+		if err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		for j := range rows[i].Summary.Failures {
+			if hidden[rows[i].Summary.Failures[j].LegID] {
+				rows[i].Summary.Failures[j].Detail = ""
+			}
+		}
 	}
 	out := struct {
 		Runs       []runRowView `json:"runs"`

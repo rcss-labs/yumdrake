@@ -87,7 +87,7 @@ func sortedKeys[V any](m map[string]V) []string {
 func CheckRunJobs(job Job, jobs map[string]Job) Problems {
 	var problems Problems
 	add := func(line int, format string, args ...any) {
-		problems = append(problems, Problem{File: job.File, Line: line, Message: fmt.Sprintf(format, args...)})
+		problems = append(problems, Problem{File: job.File, Line: line, Message: fmt.Sprintf(format, args...), OtherJob: true})
 	}
 	for _, step := range job.RunJobSteps() {
 		if step.Job == job.ID {
@@ -107,6 +107,7 @@ func CheckRunJobs(job Job, jobs map[string]Job) Problems {
 			add(step.Line, "step %q: %s", step.Name, problem)
 		}
 	}
+	problems = append(problems, checkRunJobOrder(job, jobs)...)
 	if len(job.RunJobSteps()) > 0 {
 		if depth := runJobDepth(job.ID, jobs, map[string]bool{}); depth > MaxRunJobDepth {
 			add(0, "job %q starts jobs %d levels deep, at most %d are allowed", job.ID, depth, MaxRunJobDepth)
@@ -200,6 +201,92 @@ func checkRunJobStep(parent Job, step Step, child Job) []string {
 	}
 	if _, inputProblems := child.CheckInputs(given); len(inputProblems) > 0 {
 		problems = append(problems, fmt.Sprintf("inputs do not fit job %q: %s", child.ID, strings.Join(inputProblems, "; ")))
+	}
+	return problems
+}
+
+// StepsOrdered says whether one of the two steps needs the other, directly or
+// through other steps (any scope: the file cannot know which services have
+// legs; the plan checks that again with the legs of the run).
+func (j Job) StepsOrdered(a, b string) bool {
+	graph := newStepGraph(j.AllSteps())
+	graph.reach(a)
+	graph.reach(b)
+	return graph.reachSet[a][b] || graph.reachSet[b][a]
+}
+
+// readOnlyActions change nothing a lock protects: a run-job step may run next
+// to them.
+var readOnlyActions = []string{"verify", "log-check"}
+
+// jobsBelow lists the ids of the jobs a job starts, at any depth (not the job).
+func jobsBelow(id string, jobs map[string]Job, seen map[string]bool) []string {
+	var out []string
+	for _, step := range jobs[id].RunJobSteps() {
+		if seen[step.Job] {
+			continue
+		}
+		seen[step.Job] = true
+		out = append(out, step.Job)
+		out = append(out, jobsBelow(step.Job, jobs, seen)...)
+	}
+	return out
+}
+
+// checkRunJobOrder refuses, when the files are read, what can already be seen
+// to run two runs of one tree at once on the same thing without an order: the
+// same job started twice, and a group of this job whose services a started job
+// also lists, each with no step needing the other. The plan checks the rest
+// (the locks the runs really take) when a run is created.
+func checkRunJobOrder(job Job, jobs map[string]Job) Problems {
+	var problems Problems
+	add := func(line int, format string, args ...any) {
+		problems = append(problems, Problem{File: job.File, Line: line, Message: fmt.Sprintf(format, args...), OtherJob: true})
+	}
+	starts := job.RunJobSteps()
+	for i, first := range starts {
+		for _, second := range starts[i+1:] {
+			if first.Job == second.Job && !job.StepsOrdered(first.Name, second.Name) {
+				add(second.Line, "steps %q and %q both start job %q and neither needs the other: they would run it twice at once", first.Name, second.Name, first.Job)
+			}
+		}
+	}
+	for _, start := range starts {
+		below := append([]string{start.Job}, jobsBelow(start.Job, jobs, map[string]bool{job.ID: true})...)
+		listed := map[string]bool{}
+		mutating := map[string]bool{}
+		for _, id := range below {
+			other := jobs[id]
+			for _, group := range other.Groups {
+				for _, name := range group.Services {
+					listed[name] = true
+				}
+			}
+			for _, step := range other.AllSteps() {
+				if step.Group != "" && !contains(readOnlyActions, step.Use) {
+					if group, ok := other.Group(step.Group); ok {
+						for _, name := range group.Services {
+							mutating[name] = true
+						}
+					}
+				}
+			}
+		}
+		for _, step := range job.AllSteps() {
+			if step.Group == "" || step.Phase() != PhaseRun || contains(readOnlyActions, step.Use) || job.StepsOrdered(step.Name, start.Name) {
+				continue
+			}
+			group, ok := job.Group(step.Group)
+			if !ok {
+				continue
+			}
+			for _, name := range group.Services {
+				if listed[name] && mutating[name] {
+					add(start.Line, "steps %q and %q both change service %q and neither needs the other: %s starts job %q, which changes it too", step.Name, start.Name, name, start.Name, start.Job)
+					break
+				}
+			}
+		}
 	}
 	return problems
 }

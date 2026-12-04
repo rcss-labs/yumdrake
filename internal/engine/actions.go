@@ -136,6 +136,9 @@ func (e *Engine) prepare(ctx context.Context, db store.DBTX, p auth.Principal, j
 	if err != nil {
 		return prepared{}, err
 	}
+	if problems := orderingProblems(job, built, tree.children); len(problems) > 0 {
+		return prepared{}, &SelectionError{Problems: problems}
+	}
 	if len(tree.resources) > 0 {
 		built.Resources = mergeResources(built.Resources, tree.resources)
 		for account, why := range tree.accounts {
@@ -397,6 +400,17 @@ func (e *Engine) Start(ctx context.Context, p auth.Principal, runID int64) error
 		if err := checkTreeAuthority(p, needed, run); err != nil {
 			return fmt.Errorf("start run %d: %w", runID, err)
 		}
+		treeJobs, err := TreeJobs(ctx, tx, run)
+		if err != nil {
+			var unreadable *pinnedDataError
+			if errors.As(err, &unreadable) {
+				return fmt.Errorf("start run %d: %w", runID, &ForeignChangeError{Message: "could not work out which AWS accounts the jobs the run starts change: " + err.Error()})
+			}
+			return fmt.Errorf("start run %d: %w", runID, err)
+		}
+		if err := treeForeignRun(treeJobs, p, needed); err != nil {
+			return fmt.Errorf("start run %d: %w", runID, err)
+		}
 		// Approval rules compare the approver with whoever started the run, so the starter must be the
 		// requester: otherwise a second person could start and then approve someone else's run alone.
 		if p.UserID != run.RequestedBy {
@@ -407,7 +421,11 @@ func (e *Engine) Start(ctx context.Context, p auth.Principal, runID int64) error
 		}
 		next := "queued"
 		// The stored flag is only what the code at creation knew; the pinned data decides too.
-		if run.ApprovalRequired || len(ForeignApprovalEnvironments(pinnedJob, foreign)) > 0 {
+		treeNeeds := false
+		for _, job := range treeJobs {
+			treeNeeds = treeNeeds || job.needsApproval(run.Label)
+		}
+		if run.ApprovalRequired || len(ForeignApprovalEnvironments(pinnedJob, foreign)) > 0 || treeNeeds {
 			next = "waiting_approval"
 		}
 		if err := e.moveTo(ctx, tx, run, next, "", "Started by "+displayName(p), o); err != nil {

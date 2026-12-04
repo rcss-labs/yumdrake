@@ -1,10 +1,12 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -88,10 +90,18 @@ func (e *Engine) startChildLeg(ctx context.Context, tx pgx.Tx, run store.Run, st
 	if err != nil {
 		return fmt.Errorf("start run of job %s for leg %d: %w", child.run.JobID, leg.ID, err)
 	}
-	child.plan.RunID = created.ID
-	child.plan.ID = manifest.Identity(child.plan)
 	raw, err := json.Marshal(child.plan)
 	if err != nil {
+		return fmt.Errorf("encode the plan of run %d: %w", created.ID, err)
+	}
+	// The run's own number takes the place of {run}, which the pinned plan kept as a token.
+	raw = bytes.ReplaceAll(raw, []byte(ChildRunToken), []byte(strconv.FormatInt(created.ID, 10)))
+	if err := json.Unmarshal(raw, &child.plan); err != nil {
+		return fmt.Errorf("decode the plan of run %d: %w", created.ID, err)
+	}
+	child.plan.RunID = created.ID
+	child.plan.ID = manifest.Identity(child.plan)
+	if raw, err = json.Marshal(child.plan); err != nil {
 		return fmt.Errorf("encode the plan of run %d: %w", created.ID, err)
 	}
 	if err := store.SetManifest(ctx, tx, created.ID, raw, child.plan.ID); err != nil {
@@ -110,7 +120,7 @@ func (e *Engine) startChildLeg(ctx context.Context, tx pgx.Tx, run store.Run, st
 		Detail: map[string]any{"job_id": created.JobID, "environment": created.Environment, "via": ViaRunJob, "started_by_run": run.ID, "step": step.Name, "requested_by": run.RequestedBy}}); err != nil {
 		return err
 	}
-	if err := store.AppendLegLine(ctx, tx, run.ID, leg.ID, "info", fmt.Sprintf("Started run #%d of job %s; waiting for it.", created.ID, created.JobID), now); err != nil {
+	if err := store.AppendLegLine(ctx, tx, run.ID, leg.ID, "info", fmt.Sprintf("Started a run of job %s; waiting for it.", created.JobID), now); err != nil {
 		return err
 	}
 	o.runChanged = true
@@ -205,7 +215,7 @@ func (e *Engine) settleChildLeg(ctx context.Context, tx pgx.Tx, run store.Run, s
 		return ignoreLegMoved(err)
 	}
 	o.runChanged = true
-	level, text := "ok", fmt.Sprintf("Run #%s ended %s.", s.Outputs["run"], strings.ReplaceAll(s.Outputs["result"], "_", " "))
+	level, text := "ok", fmt.Sprintf("The run it started ended %s.", strings.ReplaceAll(s.Outputs["result"], "_", " "))
 	if s.State != legSucceeded {
 		level, text = "error", s.Reason+"."
 	}

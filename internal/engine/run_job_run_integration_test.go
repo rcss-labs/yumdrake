@@ -41,9 +41,11 @@ func (h *harness) resolvedWithTree(runID int64) {
 
 // parentWithChild registers the child job, creates the parent for s1 and moves
 // it to running, past its revalidation, with the deploy leg still to run.
-func (h *harness) parentWithChild(child spec.Job) store.Run {
+func (h *harness) parentWithChild(child spec.Job, registered ...bool) store.Run {
 	h.t.Helper()
-	h.addJob(child, h.folderID)
+	if len(registered) == 0 {
+		h.addJob(child, h.folderID)
+	}
 	run := h.create(h.starter, false, "s1")
 	h.advance(run.ID)
 	h.resolvedWithTree(run.ID)
@@ -190,7 +192,7 @@ func TestRunJobEndsTheLegWithTheChildsResult(t *testing.T) {
 			if leg.State != c.want {
 				t.Fatalf("leg is %s, want %s", leg.State, c.want)
 			}
-			if c.reason != "" && (!strings.Contains(leg.FailureShort, "run #") || !strings.Contains(leg.FailureShort, c.reason)) {
+			if c.reason != "" && (!strings.Contains(leg.FailureDetail, "run #") || !strings.Contains(leg.FailureShort, c.reason)) {
 				t.Errorf("the reason names the child run and how it ended: %q", leg.FailureShort)
 			}
 			h.expectState(parent.ID, map[string]string{"succeeded": "succeeded", "failed": "partially_succeeded"}[c.want]) // the deploy step before it succeeded
@@ -212,7 +214,7 @@ func TestRunJobCancelledChildFailsTheLegAndAPartialResultToo(t *testing.T) {
 	h.expectState(child.ID, "cancelled")
 	h.advance(parent.ID)
 	leg := h.runJobLeg(parent.ID)
-	if leg.State != "failed" || !strings.Contains(leg.FailureShort, "cancelled") || !strings.Contains(leg.FailureShort, "#") {
+	if leg.State != "failed" || !strings.Contains(leg.FailureShort, "cancelled") || !strings.Contains(leg.FailureDetail, "#") {
 		t.Errorf("cancelling the child fails the parent's leg: %+v", leg)
 	}
 	h.expectState(parent.ID, "partially_succeeded")

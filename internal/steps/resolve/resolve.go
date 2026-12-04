@@ -504,6 +504,8 @@ type resolution struct {
 	// artifactPrefix keeps the copies a child job's plan stores apart from the
 	// run's own ("" for the run itself).
 	artifactPrefix string
+	// childRunToken is {run} for a job that another job starts (see engine.ChildRunToken).
+	childRunToken string
 
 	mu      sync.Mutex
 	clients map[string]*clientsEntry // by account and region

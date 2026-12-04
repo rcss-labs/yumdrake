@@ -19,6 +19,10 @@ type Problem struct {
 	File    string `json:"file"`
 	Line    int    `json:"line"`
 	Message string `json:"message"`
+	// OtherJob is set on a problem that depends on another job of the repository
+	// (a job that is missing, a cycle, versions or inputs that do not fit): it
+	// can go away when that job changes, without this file changing.
+	OtherJob bool `json:"other_job,omitempty"`
 	// step names the step of a steps file the problem is about, when it is
 	// known; an include reports it as part of the message.
 	step string

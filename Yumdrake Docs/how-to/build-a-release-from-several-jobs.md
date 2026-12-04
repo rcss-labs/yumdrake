@@ -40,4 +40,4 @@ Cancelling the release cancels the run it started. Cancelling the started run fa
 
 ## Limits
 
-A job cannot start itself, directly or through others, and the chain may be 3 jobs deep. `run-job` is refused in `on_failure`, `on_success` and `always` and in steps files. Restoring a release is not built yet: restore the started runs from their own pages, last started first.
+A job cannot start itself, directly or through others, and the chain may be 3 jobs deep. `run-job` is refused in `on_failure`, `on_success` and `always` and in steps files, and `on_failure.restore: true` is refused in a job that has one. A step of the release that changes a service a started job changes must be ordered against the `run-job` step with `needs`; otherwise the run is refused and names both steps and the service. Restoring a release is not built yet: restore the started runs from their own pages, last started first.

@@ -49,6 +49,17 @@ type Built struct {
 	// Skipped lists the steps whose when is false for some selected services,
 	// in job order, services in group order, one entry per step and reason.
 	Skipped []SkippedStep
+	// StepResources are the lock resources each step takes, by step name.
+	StepResources map[string][]string
+	// ResourceServices names, for each lock, a service that needs it.
+	ResourceServices map[string]string
+}
+
+func stepResourcesAdd(set map[string]map[string]bool, step, resource string) {
+	if set[step] == nil {
+		set[step] = map[string]bool{}
+	}
+	set[step][resource] = true
 }
 
 // Build turns a selection into the steps, legs and lock resources of a run. It
@@ -267,6 +278,27 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 	}
 
 	resources := map[string]bool{}
+	// stepResources says which steps take each lock: what a run-job step's job
+	// takes must be ordered against them (see orderingProblems).
+	stepResources := map[string]map[string]bool{}
+	resourceService := map[string]string{} // the first service that needs a lock, to name it in a problem
+	currentService := ""
+	take := func(step, resource string) {
+		resources[resource] = true
+		if resourceService[resource] == "" {
+			resourceService[resource] = currentService
+		}
+		if stepResources[step] == nil {
+			stepResources[step] = map[string]bool{}
+		}
+		stepResources[step][resource] = true
+	}
+	takeOwn := func(step, resource string) {
+		stepResourcesAdd(stepResources, step, resource)
+		if resourceService[resource] == "" {
+			resourceService[resource] = currentService
+		}
+	}
 	type writer struct{ step, service string }
 	writers := map[string][]writer{} // S3 location -> who writes it
 	// The services of each cf-origin step by distribution: legs of one step that
@@ -288,6 +320,7 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 	for groupID, chosenServices := range selected {
 		for _, c := range chosenServices {
 			serviceEnv := inv.Services[c.service].Environments[envName]
+			currentService = c.service
 			// A step that is skipped for this service uses nothing of it: the
 			// ECS service and the config files are taken only for steps that run.
 			work := job.ServiceWorkFor(groupID, func(step spec.Step) bool {
@@ -319,27 +352,41 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 				if runs, err := step.RunsFor(serviceEnv, values); err != nil || !runs {
 					continue // an error was reported above
 				}
+				own := job.ServiceWorkFor(groupID, func(other spec.Step) bool { return other.Name == step.Name })
+				if serviceEnv.ECSService != "" && own.ECS {
+					takeOwn(step.Name, serviceEnv.ECSService)
+				}
+				for _, file := range serviceEnv.EnvFiles {
+					if own.Config {
+						takeOwn(step.Name, file.Destination)
+					}
+				}
+				for _, toml := range serviceEnv.Tomls {
+					if own.Config {
+						takeOwn(step.Name, toml.Destination)
+					}
+				}
 				// A step of the tagged actions locks what it selects; the
 				// selector, not the instances, because the locks are taken
 				// before anything reads AWS.
 				switch step.SelectorKind() {
 				case "ec2":
 					if serviceEnv.HasEC2() {
-						resources[serviceEnv.EC2.LockResource("ec2", environment.AWSAccount)] = true
+						take(step.Name, serviceEnv.EC2.LockResource("ec2", environment.AWSAccount))
 					}
 				case "asg":
 					if serviceEnv.HasASG() {
-						resources[serviceEnv.ASG.LockResource("asg", environment.AWSAccount)] = true
+						take(step.Name, serviceEnv.ASG.LockResource("asg", environment.AWSAccount))
 					}
 				case "lambda":
 					// A deploy changes the function; an invoke changes nothing
 					// Yumdrake knows of, so it takes no lock.
 					if step.Use == "lambda-deploy" && serviceEnv.HasLambda() {
-						resources[serviceEnv.Lambda.LockResource(environment.AWSAccount)] = true
+						take(step.Name, serviceEnv.Lambda.LockResource(environment.AWSAccount))
 					}
 				case "events":
 					if serviceEnv.HasEvents() {
-						resources[serviceEnv.Events.LockResource("events", environment.AWSAccount)] = true
+						take(step.Name, serviceEnv.Events.LockResource("events", environment.AWSAccount))
 					}
 				}
 				expanded, err := step.Expand(values)
@@ -356,14 +403,14 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 					}
 				}
 				for _, location := range expanded.WrittenS3Locations() {
-					resources[location] = true
+					take(step.Name, location)
 					writers[location] = append(writers[location], writer{step.Name, c.service})
 				}
 				for _, lock := range expanded.PromoteLocks(serviceEnv.ECRRepository, c.version) {
-					resources[lock] = true
+					take(step.Name, lock)
 				}
 				if lock := expanded.DistributionLock(); lock != "" {
-					resources[lock] = true
+					take(step.Name, lock)
 					use := distributionUse{step.Name, lock}
 					distributionServices[use] = append(distributionServices[use], c.service)
 					distributionStep[step.Name] = step
@@ -439,6 +486,11 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 		return Built{}, problems.Sorted()
 	}
 	built.Resources = sortedKeys(resources)
+	built.ResourceServices = resourceService
+	built.StepResources = map[string][]string{}
+	for name, set := range stepResources {
+		built.StepResources[name] = sortedKeys(set)
+	}
 	return built, nil
 }
 

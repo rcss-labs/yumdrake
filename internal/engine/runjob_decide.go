@@ -49,11 +49,7 @@ func settleChildren(v View) (View, childOutcomes) {
 		}
 		step := stepsByID[*l.StepID]
 		if isFinalRunState(child.State) {
-			state, reason := childResult(child, l, cancelRequested)
-			detail := ""
-			if state == legSucceeded {
-				detail = child.EndReason // the warnings of a child that had failures allowed
-			}
+			state, reason, detail := childResult(child, l, cancelRequested)
 			out.settled = append(out.settled, ChildSettlement{LegID: l.ID, State: state, Reason: reason, Detail: detail,
 				Outputs: map[string]string{"run": strconv.FormatInt(child.RunID, 10), "result": child.State}})
 			legs[i].State, legs[i].FailureShort = state, reason
@@ -64,7 +60,7 @@ func settleChildren(v View) (View, childOutcomes) {
 			timeout = spec.DefaultRunJobTimeout
 		}
 		if l.StartedAt != nil && !l.CancelRequested && !cancelRequested && v.Now.Sub(*l.StartedAt) > timeout {
-			reason := fmt.Sprintf("%s%s: run #%d was cancelled", timedOutPrefix, timeout, child.RunID)
+			reason := fmt.Sprintf("%s%s: the run it started was cancelled", timedOutPrefix, timeout)
 			out.cancel = append(out.cancel, ChildCancel{LegID: l.ID, ChildID: child.RunID, Reason: reason})
 			legs[i].CancelRequested, legs[i].FailureShort = true, reason
 		}
@@ -82,22 +78,30 @@ func settleChildren(v View) (View, childOutcomes) {
 // ended. The child's own automatic restore is the child's business: the leg
 // ends as soon as the child is final. A parent that was cancelled ends the leg
 // cancelled instead, unless the child had succeeded.
-func childResult(child ChildState, leg store.Leg, parentCancelled bool) (state, reason string) {
+func childResult(child ChildState, leg store.Leg, parentCancelled bool) (state, reason, detail string) {
+	// The short reason does not name the started run: anyone who sees the run sees
+	// it, and the number follows the visibility rule of the started run. The
+	// detail has it, and the API hides the detail from whoever may not look into
+	// the job.
+	named := fmt.Sprintf("run #%d of job %s", child.RunID, child.Job)
 	switch {
 	case child.State == "succeeded":
-		return legSucceeded, ""
+		return legSucceeded, "", child.EndReason // the warnings of a child that had failures allowed
 	case strings.HasPrefix(leg.FailureShort, timedOutPrefix):
-		return legFailed, leg.FailureShort
+		return legFailed, leg.FailureShort, fmt.Sprintf("%s was cancelled because the step timed out", named)
 	}
 	how := strings.ReplaceAll(child.State, "_", " ")
-	reason = fmt.Sprintf("run #%d of job %s %s", child.RunID, child.Job, how)
+	reason = fmt.Sprintf("job %s %s", child.Job, how)
+	detail = fmt.Sprintf("%s %s", named, how)
 	if child.EndReason != "" {
-		reason += ": " + strings.TrimRight(child.EndReason, ".")
+		why := strings.TrimRight(child.EndReason, ".")
+		reason += ": " + why
+		detail += ": " + why
 	}
 	if parentCancelled {
-		return legCancelled, reason
+		return legCancelled, reason, detail
 	}
-	return legFailed, reason
+	return legFailed, reason, detail
 }
 
 // explain says in the run's wait reason why a run-job leg is not moving: its

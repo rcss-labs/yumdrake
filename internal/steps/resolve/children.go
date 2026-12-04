@@ -21,8 +21,8 @@ import (
 // of files are stored under a prefix of their own, so a service that two jobs
 // both deploy does not overwrite the other's copy.
 //
-// A child's "{run}" is the number of the run that holds the tree: the child's
-// own number does not exist yet.
+// A child's "{run}" is filled in with engine.ChildRunToken: the child's own
+// number does not exist yet, and takes the token's place when it is created.
 func (x *executor) resolveChildren(ctx context.Context, env runner.Env, run store.Run, active []store.Freeze, tree []engine.PlannedChild, prefix string) ([]manifest.ChildPlan, error) {
 	plans := make([]manifest.ChildPlan, 0, len(tree))
 	for i, child := range tree {
@@ -54,11 +54,17 @@ func (x *executor) resolveChild(ctx context.Context, env runner.Env, run store.R
 	if err != nil {
 		return manifest.Manifest{}, fmt.Errorf("the pinned selection does not match the inventory snapshot: %w", err)
 	}
-	env.Log("info", fmt.Sprintf("Resolving %d services of job %s, started by step %s.", len(targets), child.Job, child.Step))
+	// The log of this leg is read by whoever may see the run, who may not be allowed
+	// to look into the job it starts: it gets one line, and the problems, not the
+	// services, accounts and roles the plan of that job found. (The detail is in
+	// the plan, which follows the visibility rule; the child's own log starts when
+	// it is created.)
+	env.Log("info", fmt.Sprintf("Planned job %s for step %s.", child.Job, child.Step))
+	env = quietEnv{Env: env, prefix: fmt.Sprintf("job %s: ", child.Job)}
 	childRun := run
 	childRun.JobID, childRun.JobCommit, childRun.JobSnapshot, childRun.FolderID = job.ID, child.JobCommit, child.JobSnapshot, child.FolderID
 	r := &resolution{
-		x: x, env: env, run: childRun, inputs: child.Inputs, artifactPrefix: scope,
+		x: x, env: env, run: childRun, inputs: child.Inputs, artifactPrefix: scope, childRunToken: engine.ChildRunToken,
 		session: fmt.Sprintf("yumdrake-runner-run-%d", run.ID),
 		clients: map[string]*clientsEntry{}, sources: map[string]*sourceEntry{},
 	}
@@ -95,9 +101,38 @@ func (x *executor) resolveChild(ctx context.Context, env runner.Env, run store.R
 		env.Log("error", "Frozen: "+reason)
 		m.Checks = append(m.Checks, manifest.Check{Name: "Frozen", Status: "failed", Detail: reason})
 	}
+	// So is a freeze on an environment of an account the job changes besides the run's.
+	changes, err := engine.ForeignChangesOfWithInputs(job, inv, run.Environment, child.Selection, child.Inputs)
+	if err != nil {
+		return manifest.Manifest{}, fmt.Errorf("could not work out the accounts the job changes: %w", err)
+	}
+	for _, change := range changes {
+		for _, foreign := range change.Environments {
+			frozenRun := childRun
+			frozenRun.Environment = foreign.Name
+			if reason := store.FrozenReason(frozenRun, active); reason != "" {
+				detail := fmt.Sprintf("%s (environment %s, account %s)", reason, foreign.Name, change.Account)
+				env.Log("error", "Frozen: "+detail)
+				m.Checks = append(m.Checks, manifest.Check{Name: "Frozen", Status: "failed", Detail: detail})
+			}
+		}
+	}
 	if m.Children, err = x.resolveChildren(ctx, env, run, active, child.Children, scope); err != nil {
 		return manifest.Manifest{}, err
 	}
 	m.ID = manifest.Identity(m)
 	return m, nil
+}
+
+// quietEnv keeps the log of a job's plan out of the log of the run that starts
+// the job: only problems (warn and error lines) pass, named by the job.
+type quietEnv struct {
+	runner.Env
+	prefix string
+}
+
+func (q quietEnv) Log(level, text string) {
+	if level == "warn" || level == "error" {
+		q.Env.Log(level, q.prefix+text)
+	}
 }

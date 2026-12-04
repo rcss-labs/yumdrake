@@ -103,7 +103,7 @@ func runJobJob(id string, steps ...Step) Job {
 }
 
 func runStep(name, child string) Step {
-	return Step{Name: name, Use: "run-job", Job: child, Versions: "same"}
+	return Step{Name: name, Use: "run-job", Job: child, Versions: "same", Needs: []Need{{Step: "deploy", Scope: "step"}}}
 }
 
 func TestCheckRunJobsCyclesAndDepth(t *testing.T) {
@@ -177,4 +177,51 @@ func TestAllowFailureIsRefusedOnWhatARunJobStepNeeds(t *testing.T) {
 	if len(got) != 1 || !strings.Contains(got[0].Message, `step "x" needs it and changes what runs`) {
 		t.Errorf("problems = %v", got)
 	}
+}
+
+func TestCheckRunJobsRefusesTheSameJobStartedTwiceWithoutAnOrder(t *testing.T) {
+	child := runJobJob("child")
+	parent := runJobJob("p", runStep("one", "child"), runStep("two", "child"))
+	jobs := map[string]Job{"p": parent, "child": child}
+	expectProblem(t, CheckRunJobs(parent, jobs), `steps "one" and "two" both start job "child" and neither needs the other`)
+
+	parent.Steps[2].Needs = append(parent.Steps[2].Needs, Need{Step: "one", Scope: "step"})
+	if problems := CheckRunJobs(parent, map[string]Job{"p": parent, "child": child}); len(problems) > 0 {
+		t.Errorf("ordered: %v", problems)
+	}
+}
+
+func TestCheckRunJobsRefusesAGroupServiceBothListWithoutAnOrder(t *testing.T) {
+	child := runJobJob("child")
+	parent := runJobJob("p")
+	parent.Steps = append(parent.Steps, Step{Name: "go", Use: "run-job", Job: "child", Versions: "same"})
+	problems := CheckRunJobs(parent, map[string]Job{"p": parent, "child": child})
+	expectProblem(t, problems, `steps "deploy" and "go" both change service "site" and neither needs the other`)
+	for _, problem := range problems {
+		if !problem.OtherJob {
+			t.Errorf("a problem that depends on another job says so: %+v", problem)
+		}
+	}
+}
+
+func TestStepsOrderedFollowsNeedsInEitherDirection(t *testing.T) {
+	job := Job{Steps: []Step{
+		{Name: "a", Use: "ecs-deploy", Group: "g"},
+		{Name: "b", Use: "ecs-deploy", Group: "g", Needs: []Need{{Step: "a", Scope: "step"}}},
+		{Name: "c", Use: "ecs-deploy", Group: "g", Needs: []Need{{Step: "b", Scope: "step"}}},
+		{Name: "d", Use: "ecs-deploy", Group: "g"},
+	}}
+	if !job.StepsOrdered("a", "c") || !job.StepsOrdered("c", "a") {
+		t.Error("c needs a through b: ordered either way")
+	}
+	if job.StepsOrdered("a", "d") {
+		t.Error("d needs nothing and nothing needs it")
+	}
+}
+
+func TestOnFailureRestoreIsRefusedInAJobWithRunJobSteps(t *testing.T) {
+	job := runJobJob("p", runStep("go", "child"))
+	job.OnFailure = &OnFailure{Restore: true}
+	got := ValidateJob(job, Inventory{})
+	expectProblem(t, got, "on_failure.restore cannot be used in a job with run-job steps")
 }

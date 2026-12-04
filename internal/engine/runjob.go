@@ -38,10 +38,19 @@ type PlannedChild struct {
 	Inputs      map[string]string `json:"inputs,omitempty"`
 	// LockResources are the locks the child alone needs; the root run holds the
 	// union of the whole tree, so the child run itself takes none.
-	LockResources []string       `json:"lock_resources,omitempty"`
-	ApprovalNeeds bool           `json:"approval_needs,omitempty"`
-	Children      []PlannedChild `json:"children,omitempty"`
+	LockResources []string `json:"lock_resources,omitempty"`
+	// ResourceServices names a service of this job for each lock, for the plan problems.
+	ResourceServices map[string]string `json:"resource_services,omitempty"`
+	ApprovalNeeds    bool              `json:"approval_needs,omitempty"`
+	Children         []PlannedChild    `json:"children,omitempty"`
 }
+
+// ChildRunToken stands for the number of a started run in the plan of a job a
+// run-job step starts: the number does not exist while the tree is pinned, so
+// {run} is filled in with this text (valid wherever a number is) and the run's
+// own number takes its place when the run is created. The parent's plan shows it
+// as {run}.
+const ChildRunToken = "YUMDRAKE-STARTED-RUN-NUMBER"
 
 // DecodeTree reads the stored tree of a run.
 func DecodeTree(raw []byte) ([]PlannedChild, error) {
@@ -140,8 +149,8 @@ func (e *Engine) planTree(ctx context.Context, db store.DBTX, p auth.Principal, 
 		for account, why := range sub.accounts {
 			plan.accounts[account] = why
 		}
-		plan.approval = plan.approval || child.ApprovalNeeds || sub.approval
 	}
+	plan.approval = treeApprovalOf(plan.children)
 	slices.Sort(plan.resources)
 	plan.resources = slices.Compact(plan.resources)
 	return plan, nil
@@ -239,9 +248,15 @@ func (e *Engine) planChild(ctx context.Context, db store.DBTX, p auth.Principal,
 	if err != nil {
 		return PlannedChild{}, treePlan{}, err
 	}
+	if problems := orderingProblems(childJob, built, below.children); len(problems) > 0 {
+		for i := range problems {
+			problems[i].Message = fmt.Sprintf("job %q, started by step %q: %s", step.Job, step.Name, problems[i].Message)
+		}
+		return PlannedChild{}, treePlan{}, &SelectionError{Problems: problems}
+	}
 	child := PlannedChild{
 		Step: step.Name, Job: step.Job, JobSourceID: source.ID, FolderID: source.FolderID, JobCommit: source.LastGoodCommit,
-		JobSnapshot: source.LastGood, Selection: childSel, Inputs: childInputs, LockResources: built.Resources,
+		JobSnapshot: source.LastGood, Selection: childSel, Inputs: childInputs, LockResources: built.Resources, ResourceServices: built.ResourceServices,
 		ApprovalNeeds: needsApproval(childJob, env.Label) || len(ForeignApprovalEnvironments(childJob, foreign)) > 0,
 		Children:      below.children,
 	}
@@ -307,12 +322,7 @@ func dropSucceededRunJobs(pr prepared, succeeded map[string]int64) prepared {
 		}
 	}
 	pr.tree = kept
-	pr.treeApproval = false
-	for _, child := range kept {
-		if child.ApprovalNeeds {
-			pr.treeApproval = true
-		}
-	}
+	pr.treeApproval = treeApprovalOf(kept)
 	for i, step := range pr.built.Steps {
 		if step.Use != "run-job" || succeeded[step.Name] == 0 {
 			continue
