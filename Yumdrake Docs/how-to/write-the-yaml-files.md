@@ -217,7 +217,7 @@ environments:
 
 `ecs_service` and `ecr_repository` come as a pair: write both or neither. With only one of them Yumdrake says that the other is missing.
 
-A step that acts on an ECS service, such as `ecs-deploy`, cannot run for a service without one. The parser says so when you write the job: `step "roll" uses ecs-deploy, but service "landing" has no ecs_service in environment "dev-01"`. The actions for this kind of service are `s3-action`, `run-code`, `s3-publish`, `cf-invalidation`, `copy-config` and `verify` with a `url`.
+A step that acts on an ECS service, such as `ecs-deploy`, cannot run for a service without one. The parser says so when you write the job: `step "roll" uses ecs-deploy, but service "landing" has no ecs_service in environment "dev-01"`. The actions for this kind of service are `s3-action`, `run-code`, `s3-publish`, `cf-invalidation`, `copy-config` and `verify` with a `url` or with `health: true`.
 
 > **Why allow a service with no ECS fields?** A job is a list of services and what to do with them. A website is a service too: it has a name, it exists in some environments, it has a version and it has config. Treating it as a service means it gets the same plan, approval, permissions and history as everything else.
 
@@ -654,7 +654,7 @@ Placeholders work in these fields, and only in these:
 | `run-code` | The values of `env`. |
 | `s3-publish` | `to` and `to_account`. |
 | `cf-invalidation` | `distribution` and every item of `paths`. |
-| `verify` | `url`. |
+| `verify` | `url`. A health address of a service (the `url` of its `health` block) takes the same placeholders. |
 
 A path in the workspace (`to` of a get, `from` of a put or a publish, `path`, `keep`) is never filled in. It must be plain text, so that the files a step reads can be matched with the files another step wrote.
 
@@ -786,7 +786,7 @@ Two things to know. `verify` never changes anything, so it is safe to run at any
 
 #### Checking an address
 
-`verify` can also ask a web address instead of ECS, or as well. Use it for a website: the question is not whether a service is running, but whether the page is there.
+`verify` can also ask a web address instead of ECS, or as well. If every job asks the same address of a service, write it once on the service, as a `health` block, and let the steps point at it (see [One address for every job](#one-address-for-every-job) below). Use it for a website: the question is not whether a service is running, but whether the page is there.
 
 ```yaml
 steps:
@@ -811,6 +811,37 @@ What happens for each service: Yumdrake asks the address from the runner on ever
 The address is asked from the runner, so it must be one the runner can reach. Yumdrake refuses addresses that would turn the check against the runner itself or the cloud: loopback (`127.0.0.1`), link-local (including the metadata service at `169.254.169.254`), unspecified, multicast and the IPv6 metadata range. The step fails at once with `the URL resolves to an address verify may not call`. Private addresses (`10.x`, `172.16.x`, `192.168.x`) are allowed, so you can check an internal site. Your administrator can narrow this further; then a refused address fails with `the URL is not allowed by the runner's settings`.
 
 The check sends no credentials, follows redirects only within the same host name, and never writes the answer to a log. A connection that fails says `could not reach <url>`, whatever the reason.
+
+##### One address for every job
+
+Put the address on the service, in the environment it belongs to:
+
+```yaml
+# services/api.yaml
+environments:
+  dev-02:
+    ecs_service: arn:aws:ecs:eu-central-1:111111111111:service/cluster/api
+    ecr_repository: 111111111111.dkr.ecr.eu-central-1.amazonaws.com/api
+    health:
+      url: "https://api.dev-02.example.com/health"
+      expect_status: 200
+      expect_text: '"ok"'
+```
+
+```yaml
+# a job
+  - name: check
+    use: verify
+    group: backends
+    health: true
+```
+
+| Line | Meaning |
+| --- | --- |
+| `health:` (service) | The address of this service in this environment. `url` is required and follows the rules of a step's `url`, placeholders included. `expect_status` and `expect_text` are optional and mean what they mean on the step. |
+| `health: true` (step) | Check the service's `health` block instead of the ECS service. Not together with `url`. `false` is the same as leaving it out. |
+
+The step takes the block's address, status and text. A value on the step wins over the block's: with `expect_status: 204` on the step and `expect_status: 200` in the block, 204 is expected. `stable_for`, `timeout`, `retry` and `when` work as on a step with a `url`. The step checks only the address: it reads nothing of the ECS service. It runs only for services that have a `health` block in the run's environment, and a service without one gets no leg for it, so one job can cover services with and without the block. A group in which no service has the block in any environment the job may run in is refused when the files are read. The plan shows the filled-in address for each service, and the service's page in the inventory shows the block.
 
 > **Why does the step ask again on every look and not once?** A site can be up for a second and then break. A page that was cached before the invalidation, or a deployment that is still spreading, can answer wrongly for a short time. Asking again until the answer has been right for `stable_for` is how a person would check it too.
 
