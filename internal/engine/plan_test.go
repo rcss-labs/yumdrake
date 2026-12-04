@@ -640,8 +640,8 @@ func TestBuildACFOriginStepLocksItsDistributionOnce(t *testing.T) {
 	inv := spec.Inventory{
 		Environments: []spec.Environment{{Name: "dev", Label: "nonprod", AWSAccount: testAccount}},
 		Services: map[string]spec.Service{
-			"site": {Name: "site", Environments: map[string]spec.ServiceEnv{"dev": {Vars: map[string]string{"dist": "E1"}}}},
-			"docs": {Name: "docs", Environments: map[string]spec.ServiceEnv{"dev": {Vars: map[string]string{"dist": "E1"}}}},
+			"site": {Name: "site", Environments: map[string]spec.ServiceEnv{"dev": {Vars: map[string]string{"dist": "E1", "beh": "/app/*", "beh2": "default"}}}},
+			"docs": {Name: "docs", Environments: map[string]spec.ServiceEnv{"dev": {Vars: map[string]string{"dist": "E1", "beh": "/docs/*", "beh2": "/other/*"}}}},
 		},
 	}
 	distribution := "arn:aws:cloudfront::" + testAccount + ":distribution/{dist}"
@@ -649,8 +649,8 @@ func TestBuildACFOriginStepLocksItsDistributionOnce(t *testing.T) {
 		ID: "cut", Labels: []string{"nonprod"},
 		Groups: []spec.Group{{ID: "fe", Services: []string{"site", "docs"}}},
 		Steps: []spec.Step{
-			{Name: "app", Use: "cf-origin", Group: "fe", Distribution: distribution, Behaviour: "/app/*", Origin: "green"},
-			{Name: "default", Use: "cf-origin", Group: "fe", Distribution: distribution, Behaviour: "default", Origin: "green",
+			{Name: "app", Use: "cf-origin", Group: "fe", Distribution: distribution, Behaviour: "{beh}", Origin: "green"},
+			{Name: "default", Use: "cf-origin", Group: "fe", Distribution: distribution, Behaviour: "{beh2}", Origin: "green",
 				Needs: []spec.Need{{Step: "app", Scope: "step"}}},
 			{Name: "skipped", Use: "cf-origin", Group: "fe", Distribution: "arn:aws:cloudfront::" + testAccount + ":distribution/E9", Behaviour: "default", Origin: "x", When: `{label} == "prod"`},
 		},
@@ -671,5 +671,28 @@ func TestBuildACFOriginStepLocksItsDistributionOnce(t *testing.T) {
 	}
 	if want := []string{"cloudfront:" + testAccount + ":E1"}; !slices.Equal(built.Resources, want) {
 		t.Errorf("resources = %v, want %v", built.Resources, want)
+	}
+}
+
+// Two services of one step that name the same distribution and the same
+// behaviour would switch it twice; refused whatever max_parallel says.
+func TestBuildRefusesTwoServicesSwitchingOneBehaviourOfOneDistribution(t *testing.T) {
+	inv := spec.Inventory{
+		Environments: []spec.Environment{{Name: "dev", Label: "nonprod", AWSAccount: testAccount}},
+		Services: map[string]spec.Service{
+			"site": {Name: "site", Environments: map[string]spec.ServiceEnv{"dev": {Vars: map[string]string{"dist": "E1"}}}},
+			"docs": {Name: "docs", Environments: map[string]spec.ServiceEnv{"dev": {Vars: map[string]string{"dist": "E1"}}}},
+		},
+	}
+	job := spec.Job{
+		ID: "cut", Labels: []string{"nonprod"},
+		Groups: []spec.Group{{ID: "fe", Services: []string{"site", "docs"}}},
+		Steps: []spec.Step{{Name: "switch", Use: "cf-origin", Group: "fe", MaxParallel: 1,
+			Distribution: "arn:aws:cloudfront::" + testAccount + ":distribution/{dist}", Behaviour: "/app/*", Origin: "green"}},
+	}
+	_, problems := Build(job, inv, "dev", Selection{"fe": {Services: map[string]string{"site": "", "docs": ""}}})
+	want := `services "docs" and "site" both switch behaviour "/app/*" of distribution arn:aws:cloudfront::` + testAccount + `:distribution/E1 in step "switch": one behaviour can be switched by one service only`
+	if !strings.Contains(problems.Error(), want) {
+		t.Errorf("problems = %v, want %q", problems, want)
 	}
 }

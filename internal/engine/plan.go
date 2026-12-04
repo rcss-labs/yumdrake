@@ -248,6 +248,10 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 	type distributionUse struct{ step, lock string }
 	distributionServices := map[distributionUse][]string{}
 	distributionStep := map[string]spec.Step{}
+	// The services of each cf-origin step by distribution and behaviour: one
+	// behaviour is switched by one service only, whatever max_parallel says.
+	type behaviourUse struct{ step, distribution, behaviour string }
+	behaviourServices := map[behaviourUse][]string{}
 	built.Accounts = map[string]string{}
 	needAccount := func(account, why string) {
 		if account != "" && account != environment.AWSAccount && built.Accounts[account] == "" {
@@ -336,12 +340,26 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 					use := distributionUse{step.Name, lock}
 					distributionServices[use] = append(distributionServices[use], c.service)
 					distributionStep[step.Name] = step
+					same := behaviourUse{step.Name, expanded.Distribution, expanded.Behaviour}
+					behaviourServices[same] = append(behaviourServices[same], c.service)
 				}
 				for field, account := range expanded.AccountFields() {
 					needAccount(account, fmt.Sprintf("%s of step %s", field, step.Name))
 				}
 			}
 		}
+	}
+	for use, services := range behaviourServices {
+		if len(services) < 2 {
+			continue
+		}
+		sort.Strings(services)
+		quoted := make([]string, len(services))
+		for i, name := range services {
+			quoted[i] = fmt.Sprintf("%q", name)
+		}
+		add("services %s both switch behaviour %q of distribution %s in step %q: one behaviour can be switched by one service only",
+			strings.Join(quoted[:len(quoted)-1], ", ")+" and "+quoted[len(quoted)-1], use.behaviour, use.distribution, use.step)
 	}
 	for use, services := range distributionServices {
 		if len(services) < 2 || distributionStep[use.step].MaxParallel == 1 {
