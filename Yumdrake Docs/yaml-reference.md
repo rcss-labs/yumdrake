@@ -456,7 +456,22 @@ In the plan. The placeholder stays written as it is and the plan marks the field
 
 In a steps file, a step can read the outputs of the file's own steps (`{steps.build.bundle}`); the `as` prefix of the include is applied to both sides. A `with` value cannot hold a reference.
 
-Not in this version: outputs of other actions, outputs in `when`, in S3 locations or accounts, outputs across groups or runs, and secret outputs.
+#### Outputs of other actions
+
+These actions give outputs without declaring any (`outputs` stays a `run-code` field). They are read in the same way, `{steps.<step>.<name>}`, under the same rules.
+
+| Action | Outputs |
+|---|---|
+| `lambda-deploy` | `version`, `code_sha256` |
+| `lambda-invoke` | `status`, `result` |
+| `ecs-run-task` | `task_id`, `exit_code` |
+| `ecs-deploy` | `task_definition`, `image_digest` |
+| `s3-publish` | `location` |
+| `ecr-promote` | `image_digest` |
+| `git-checkout` | `commit` |
+| `github-workflow` | `run_url`, `conclusion` |
+
+Not in this version: outputs in `when`, in S3 locations or accounts, outputs across groups or runs, and secret outputs.
 
 ### Inputs
 
