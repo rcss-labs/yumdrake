@@ -330,7 +330,13 @@ function StepLegs({
                     <button type="button" className="rp-link" aria-label={`Show the log of ${leg.service} in ${row.key}`} onClick={() => onLeg(row.key, leg.service)}>
                       {leg.service}
                     </button>
-                    {needsAttention(leg.state) ? <span className="rp-tag rp-tag-bad">{statusLabel(leg.state)}</span> : <span className="rp-sr">{statusLabel(leg.state)}</span>}
+                    {leg.allowed ? (
+                      <span className="rp-tag rp-tag-warn">failed (allowed)</span>
+                    ) : needsAttention(leg.state) ? (
+                      <span className="rp-tag rp-tag-bad">{statusLabel(leg.state)}</span>
+                    ) : (
+                      <span className="rp-sr">{statusLabel(leg.state)}</span>
+                    )}
                     {leg.id === slowest && <span className="rp-tag rp-tag-slow">slowest</span>}
                     {leg.attempt > 1 && <span className="rp-sub">attempt {leg.attempt}</span>}
                     {outputsNote(leg) !== '' && <span className="rp-sub">{outputsNote(leg)}</span>}
@@ -421,7 +427,7 @@ function ByService({
                           data-tone={statusTone(leg.state)}
                           aria-current={isChosen ? 'true' : undefined}
                           style={{ flexGrow: Math.max(4, seconds ?? 4) }}
-                          aria-label={`${service} in ${row.key}: ${statusLabel(leg.state)}${seconds === null ? '' : `, ${duration(seconds)}`}`}
+                          aria-label={`${service} in ${row.key}: ${leg.allowed ? 'failed (allowed)' : statusLabel(leg.state)}${seconds === null ? '' : `, ${duration(seconds)}`}`}
                           title={`${row.key}: ${statusLabel(leg.state)}${seconds === null ? '' : `, ${duration(seconds)}`}`}
                           onClick={() => onLeg(row.key, service)}
                         />

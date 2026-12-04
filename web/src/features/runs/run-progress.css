@@ -264,6 +264,10 @@
   color: var(--bad-t);
   background: var(--bad-b);
 }
+.rp-tag-warn {
+  color: var(--wait-t);
+  background: var(--wait-b);
+}
 .rp-tag-slow {
   color: var(--wait-t);
   background: var(--wait-b);

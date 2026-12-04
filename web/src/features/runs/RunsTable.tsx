@@ -1,8 +1,9 @@
 import { Link } from 'react-router-dom'
 import type { RunSummary } from '../../api/types'
-import { DataTable, legStatusLabels, ServiceStrip, StatusPill, Tag, Time, formatDuration } from '../../ui'
+import { DataTable, legStatusLabels, ServiceStrip, Tag, Time, formatDuration } from '../../ui'
 import type { DataColumn } from '../../ui'
 import { jobAddress } from '../jobs/folderPaths'
+import { RunStatusPill } from './RunStatusPill'
 import './runs.css'
 
 const shownFailures = 2
@@ -67,7 +68,7 @@ export function RunsTable({ runs, showJob }: { runs: RunSummary[]; showJob: bool
         </>
       ),
     },
-    { key: 'status', header: 'Status', render: (run) => <StatusPill status={run.state} /> },
+    { key: 'status', header: 'Status', render: (run) => <RunStatusPill run={run} /> },
   ]
   if (showJob) {
     columns.push({

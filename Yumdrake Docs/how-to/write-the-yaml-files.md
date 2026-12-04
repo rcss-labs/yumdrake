@@ -1622,6 +1622,19 @@ A check that fails once because a service was still warming up, or a download th
 
 Only for actions that are safe to repeat: `verify`, `git-checkout`, `run-code`, `cf-invalidation`, `ecs-scale`, `ecr-promote` and `s3-action` with `do: get`. An unknown outcome and a cancelled run are never tried again. `run-code` also has `retries_on_interruption` for a Spot reclaim inside one try; `retry` counts whole failed tries on top of it.
 
+### Optional field: allow_failure
+
+A step with `allow_failure: true` may fail without failing the run: warming a cache, posting a marker.
+
+```yaml
+- name: warm-cache
+  use: lambda-invoke
+  group: functions
+  allow_failure: true
+```
+
+A leg that fails (after its `retry` tries) is shown as `failed (allowed)`. The steps that need the step still run, `on_failure` and `restore` do not start, and a run whose only failures are allowed ends `succeeded` with `with warnings` beside it, naming the steps in its reason and in the finished Slack message. An unknown outcome and a cancel are never allowed. It is refused on `copy-config`, `ecs-deploy`, `lambda-deploy`, `s3-publish`, `ecr-promote` and `cf-origin`, and a step that reads a file or an output the step writes is refused. See the [YAML reference](../yaml-reference.md#allow_failure).
+
 ### Optional block: on_failure
 
 `on_failure` sits next to `steps` and holds steps that run only after a run has failed, and whether Yumdrake then restores what the run changed:

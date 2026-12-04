@@ -31,13 +31,15 @@ export function WhatFailed({ run, onShowLog }: WhatFailedProps) {
     if (leg.state !== 'skipped' || leg.kind !== 'step') continue
     skippedByService.set(leg.service, [...(skippedByService.get(leg.service) ?? []), leg.step])
   }
-  if (failures.length === 0 && skippedByService.size === 0) return null
+  const allowed = run.summary.allowed_failures ?? []
+  if (failures.length === 0 && skippedByService.size === 0 && allowed.length === 0) return null
 
   return (
     <section className="run-fail" aria-labelledby="run-fail-title">
       <h2 id="run-fail-title" className="run-fail-title">
-        What failed
+        {failures.length === 0 && skippedByService.size === 0 ? 'Allowed to fail' : 'What failed'}
       </h2>
+      {failures.length > 0 && (
       <div className="run-fail-scroll">
         <table>
           <thead>
@@ -73,6 +75,13 @@ export function WhatFailed({ run, onShowLog }: WhatFailedProps) {
           </tbody>
         </table>
       </div>
+      )}
+      {allowed.map((failure) => (
+        <p key={failure.leg_id} className="run-fail-skipped">
+          {failure.service ? <Link to={servicePath(failure.service)}>{failure.service}</Link> : failure.step}: {failure.step} failed and was allowed to
+          ({failure.detail || failure.short || 'no reason given'}); the run went on
+        </p>
+      ))}
       {Array.from(skippedByService, ([service, steps]) => (
         <p key={service} className="run-fail-skipped">
           <Link to={servicePath(service)}>{service}</Link>: {joined(steps)} {steps.length === 1 ? 'was' : 'were'} skipped

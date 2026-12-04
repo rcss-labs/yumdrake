@@ -42,7 +42,8 @@ export function serviceProgress(run: RunDetail): ServiceProgress[] {
   const byService = new Map<string, RunLeg[]>()
   for (const leg of stepLegs(run)) byService.set(leg.service, [...(byService.get(leg.service) ?? []), leg])
   return Array.from(byService, ([service, legs]) => {
-    const states = legs.map((leg) => leg.state)
+    // A leg that failed on a step that may fail did not fail its service.
+    const states = legs.map((leg) => (leg.allowed ? 'succeeded' : leg.state))
     return {
       service,
       version: legs[0]?.version ?? '',
@@ -51,6 +52,11 @@ export function serviceProgress(run: RunDetail): ServiceProgress[] {
       changed: legs.some((leg) => leg.state === 'succeeded' && restorableSteps.has(leg.step)),
     }
   })
+}
+
+/** A run that succeeded although legs of steps with allow_failure failed: shown as "with warnings" beside its status. */
+export function withWarnings(run: { state: string; summary?: { allowed_failures?: unknown[] } }): boolean {
+  return run.state === 'succeeded' && (run.summary?.allowed_failures?.length ?? 0) > 0
 }
 
 export const statusOfService = (progress: ServiceProgress): StatusKey => progress.status

@@ -126,6 +126,9 @@ function stepFacts(step: JobStep): string[] {
             : `Retry: up to ${step.retry.attempts} tries, without waiting`,
         ]
       : []),
+    ...(step.allow_failure
+      ? ["May fail: a failed leg does not fail the run (allow_failure)"]
+      : []),
     ...(step.stable_for
       ? [`Healthy for ${formatDuration(step.stable_for)}`]
       : []),

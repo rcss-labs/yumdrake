@@ -889,3 +889,47 @@ func TestRunDetailShowsTheOutputsALegWrote(t *testing.T) {
 		}
 	}
 }
+
+func TestRunWithAnAllowedFailureListsItApartFromFailures(t *testing.T) {
+	f := newRunFixture(t)
+	id := f.newRun(f.jobID, devEnvironment, "s1", "s2")
+	f.exec(`UPDATE run_steps SET allow_failure = true WHERE run_id = $1 AND name = 'config'`, id)
+	f.exec(`UPDATE legs SET state = 'succeeded' WHERE run_id = $1`, id)
+	f.exec(`UPDATE legs SET state = 'failed', failure_short = 'no such alias'
+	        WHERE run_id = $1 AND service = 's2' AND step_id = (SELECT id FROM run_steps WHERE run_id = $1 AND name = 'config')`, id)
+	f.exec(`UPDATE runs SET state = 'succeeded', end_reason = 'Succeeded with warnings: config failed for s2' WHERE id = $1`, id)
+
+	got := f.mustDo("GET", runPath(id, ""), nil, http.StatusOK)
+	summary := got["summary"].(map[string]any)
+	if failures := summary["failures"].([]any); len(failures) != 0 {
+		t.Errorf("failures = %v, want none: the leg was allowed", failures)
+	}
+	allowed := summary["allowed_failures"].([]any)
+	if len(allowed) != 1 || allowed[0].(map[string]any)["service"] != "s2" || allowed[0].(map[string]any)["short"] != "no such alias" {
+		t.Errorf("allowed_failures = %v", allowed)
+	}
+	steps := got["steps"].([]any)
+	if steps[0].(map[string]any)["allow_failure"] != true {
+		t.Errorf("steps[0] = %v, want allow_failure true", steps[0])
+	}
+	var flagged int
+	for _, l := range got["legs"].([]any) {
+		if l.(map[string]any)["allowed"] == true {
+			flagged++
+		}
+	}
+	if flagged != 1 {
+		t.Errorf("%d legs are marked allowed, want 1", flagged)
+	}
+
+	list := f.mustDo("GET", "/api/v1/runs", nil, http.StatusOK)
+	row := list["runs"].([]any)[0].(map[string]any)
+	if got := row["summary"].(map[string]any)["allowed_failures"].([]any); len(got) != 1 {
+		t.Errorf("the list row's allowed_failures = %v, want one", got)
+	}
+	for _, strip := range row["services"].([]any) {
+		if s := strip.(map[string]any); s["service"] == "s2" && s["state"] != "succeeded" {
+			t.Errorf("s2 shows as %v although only an allowed step failed", s["state"])
+		}
+	}
+}

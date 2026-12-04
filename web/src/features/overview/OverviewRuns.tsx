@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { RunState, RunSummary } from '../../api/types'
-import { Card, DataTable, ErrorState, Loading, StatusPill, Tag, Time, formatDuration } from '../../ui'
+import { Card, DataTable, ErrorState, Loading, Tag, Time, formatDuration } from '../../ui'
 import type { DataColumn } from '../../ui'
 import { jobAddress } from '../jobs/folderPaths'
+import { RunStatusPill } from '../runs/RunStatusPill'
 import { attentionWindowMs, endedAt, startedOrCreated, useFinishedRuns, useRecentRuns, useRunningRuns } from './queries'
 
 const badStates: RunState[] = ['failed', 'partially_succeeded', 'cancelled', 'needs_reconciliation']
@@ -71,7 +72,7 @@ const attentionColumns: DataColumn<RunSummary>[] = [
     className: 'ov-nowrap',
     render: (run) => (
       <span className="ov-state">
-        <StatusPill status={run.state} />
+        <RunStatusPill run={run} />
         <Link to={`/runs/${run.id}`} className="ov-runlink">
           #{run.id}
         </Link>

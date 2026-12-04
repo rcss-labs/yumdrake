@@ -228,6 +228,12 @@ describe("describeStep", () => {
     expect(noWait.details).toEqual(["If it fails it is tried up to 2 times in all, without waiting."]);
   });
 
+  it("says a step that may fail does not fail the run", () => {
+    const words = describeStep(step({ use: "verify", url: "https://x.example.com", allow_failure: true }));
+    expect(words.details).toEqual(["If it fails the run goes on: its failure does not fail the run (allow_failure)."]);
+    expect(describeStep(step({ use: "verify", url: "https://x.example.com" })).details).toEqual([]);
+  });
+
   it("says which fields are filled in during the run, and shows the value of an output as the placeholder it is", () => {
     const words = describeStep(
       step({ use: "slack-message", channel: "#d", text: "built {steps.build.bundle} {{kept}}", fill_in: ["text"] }),

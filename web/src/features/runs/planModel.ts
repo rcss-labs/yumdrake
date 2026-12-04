@@ -347,13 +347,16 @@ export function describeStep(step: PlanStep): StepDescription {
   const described = describeAction(step);
   const filled = (step.fill_in ?? []).map((field) => `${field}: filled in during the run`);
   const words = filled.length > 0 ? { ...described, details: [...described.details, ...filled] } : described;
-  if (!step.retry) return words;
-  const wait =
-    step.retry.wait > 0 ? `waiting ${formatDuration(step.retry.wait)} before each new try` : "without waiting";
-  return {
-    ...words,
-    details: [...words.details, `If it fails it is tried up to ${step.retry.attempts} times in all, ${wait}.`],
-  };
+  const details = [...words.details];
+  if (step.retry) {
+    const wait =
+      step.retry.wait > 0 ? `waiting ${formatDuration(step.retry.wait)} before each new try` : "without waiting";
+    details.push(`If it fails it is tried up to ${step.retry.attempts} times in all, ${wait}.`);
+  }
+  if (step.allow_failure) {
+    details.push("If it fails the run goes on: its failure does not fail the run (allow_failure).");
+  }
+  return details.length === words.details.length ? words : { ...words, details };
 }
 
 function describeAction(step: PlanStep): StepDescription {
