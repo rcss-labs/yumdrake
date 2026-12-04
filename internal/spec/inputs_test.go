@@ -2,6 +2,7 @@ package spec
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -343,5 +344,73 @@ func TestInputsAreAnEmptyListNotNullForAJobWithoutInputs(t *testing.T) {
 	raw, err := json.Marshal(job)
 	if err != nil || !strings.Contains(string(raw), `"inputs":[]`) {
 		t.Fatalf("json = %s, %v", raw, err)
+	}
+}
+
+// ---- {input.x} in a lambda-invoke payload (JSON text) ----
+
+func payloadStep(payload string) Step {
+	return Step{Name: "call", Use: "lambda-invoke", Group: "fns", Payload: payload}
+}
+
+func filledPayload(t *testing.T, payload string, values map[string]string) map[string]any {
+	t.Helper()
+	filled, err := payloadStep(payload).Expand(values)
+	if err != nil {
+		t.Fatalf("Expand: %v", err)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal([]byte(filled.Payload), &parsed); err != nil {
+		t.Fatalf("filled payload %q is not JSON: %v", filled.Payload, err)
+	}
+	return parsed
+}
+
+func TestAnInputInAPayloadIsFilledIn(t *testing.T) {
+	got := filledPayload(t, `{"who": "{input.n}", "env": "{env}"}`, map[string]string{"input.n": "bob", "env": "dev"})
+	if got["who"] != "bob" || got["env"] != "dev" {
+		t.Errorf("payload = %v, want the literal {input.n} filled in", got)
+	}
+}
+
+func TestATextInputInAPayloadStaysOneStringValue(t *testing.T) {
+	hostile := `a","admin":true,"x":"` + "\\\n"
+	got := filledPayload(t, `{"who": "{input.n}"}`, map[string]string{"input.n": hostile})
+	if len(got) != 1 || got["who"] != hostile {
+		t.Errorf("payload = %v, want the single key who holding the text as it was", got)
+	}
+}
+
+func TestAnIntegerInputOutsideQuotesIsAJSONNumber(t *testing.T) {
+	got := filledPayload(t, `{"count": {input.n}, "on": {input.flag}}`, map[string]string{"input.n": "7", "input.flag": "true"})
+	if got["count"] != float64(7) || got["on"] != true {
+		t.Errorf("payload = %#v, want a number and a boolean", got)
+	}
+}
+
+func TestAPayloadInputIsCheckedWhenTheFilesAreRead(t *testing.T) {
+	job := Job{Inputs: []Input{
+		{Name: "text", Type: InputText}, {Name: "pick", Type: InputChoice, Options: []string{"a", "b"}},
+		{Name: "n", Type: InputInteger}, {Name: "flag", Type: InputBoolean},
+	}}
+	problemsOf := func(payload string) string {
+		job.Steps = []Step{payloadStep(payload)}
+		var got []string
+		validateInputUses(job, func(_ int, format string, args ...any) { got = append(got, fmt.Sprintf(format, args...)) })
+		return strings.Join(got, "; ")
+	}
+	for _, ok := range []string{`{"a": "{input.text}"}`, `{"a": {input.n}, "b": {input.flag}}`, `{"a": "x{input.pick}y"}`} {
+		if got := problemsOf(ok); got != "" {
+			t.Errorf("%s: unexpected problem %q", ok, got)
+		}
+	}
+	for payload, want := range map[string]string{
+		`{"a": {input.text}}`:   `input "text" is a text input and must be inside quotes in the payload`,
+		`{"a": {input.pick}}`:   `input "pick" is a choice input and must be inside quotes in the payload`,
+		`{"a": "{input.nope}"}`: `{input.nope} is not an input of this job`,
+	} {
+		if got := problemsOf(payload); !strings.Contains(got, want) {
+			t.Errorf("%s: problems %q lack %q", payload, got, want)
+		}
 	}
 }

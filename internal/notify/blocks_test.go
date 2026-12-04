@@ -3,6 +3,7 @@ package notify
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -273,7 +274,7 @@ func TestTheInputsFieldIsCappedSoSlackKeepsTheMessage(t *testing.T) {
 	if !strings.HasSuffix(inputs, "…") {
 		t.Errorf("a capped field should end with an ellipsis, ends %q", inputs[len(inputs)-10:])
 	}
-	if strings.Contains(inputs[:len(inputs)-len("…")], "&&") || strings.HasSuffix(strings.TrimSuffix(inputs, "…"), "&am") {
-		t.Errorf("the cap cut an escape in half: ...%q", inputs[len(inputs)-12:])
+	if tail := regexp.MustCompile(`&[a-z]*$`).FindString(strings.TrimSuffix(inputs, "…")); tail != "" {
+		t.Errorf("the cap cut an escape in half: the text ends with %q before the ellipsis", tail)
 	}
 }

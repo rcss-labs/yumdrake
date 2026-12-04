@@ -263,7 +263,7 @@ func (s Step) EmptiedByInputs(values map[string]string) []string {
 		if !contains(emptyMeansNotGiven, field.name) {
 			continue
 		}
-		names, err := TemplateNames(*field.value)
+		names, err := field.names()
 		if err != nil {
 			continue
 		}
@@ -298,9 +298,20 @@ func validateInputUses(job Job, add addProblem) {
 	for _, step := range job.Steps {
 		var names []string
 		for _, field := range step.templateFields() {
-			found, err := TemplateNames(*field.value)
+			found, err := field.names()
 			if err == nil {
 				names = append(names, found...)
+			}
+		}
+		if step.Use == "lambda-invoke" {
+			for _, placeholder := range JSONPlaceholders(step.Payload) {
+				name, isInput := InputNameOf(placeholder.Name)
+				if !isInput || placeholder.InString {
+					continue
+				}
+				if input, declared := job.Input(name); declared && input.Type != InputInteger && input.Type != InputBoolean {
+					add(step.Line, "step %q: input %q is %s input and must be inside quotes in the payload", step.Name, name, article(input.Type))
+				}
 			}
 		}
 		if step.When != "" {

@@ -438,7 +438,7 @@ func (s *Step) templateFields() []templateField {
 func (s Step) Placeholders() []string {
 	var names []string
 	for _, field := range s.templateFields() {
-		if found, err := TemplateNames(*field.value); err == nil {
+		if found, err := field.names(); err == nil {
 			names = append(names, found...)
 		}
 	}
