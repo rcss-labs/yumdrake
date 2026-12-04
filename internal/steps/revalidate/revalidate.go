@@ -367,7 +367,9 @@ func (r *revalidation) promotionOf(s manifest.Service) (manifest.StepPlan, bool)
 		return manifest.StepPlan{}, false
 	}
 	needed := map[string]bool{}
-	for _, step := range job.PromotionsFor(s.Group) {
+	// The manifest lists only the steps that run for the service, and the match
+	// below is made against it, so every step counts here.
+	for _, step := range job.PromotionsFor(s.Group, func(spec.Step) bool { return true }) {
 		needed[step.Name] = true
 	}
 	for _, step := range s.Steps {

@@ -169,15 +169,60 @@ func TestECRPromotionsFor(t *testing.T) {
 	if len(problems) > 0 {
 		t.Fatalf("parse: %v", problems)
 	}
-	got := job.PromotionsFor("backends")
+	got := job.PromotionsFor("backends", always)
 	if len(got) != 1 || got[0].Name != "promote" {
 		t.Fatalf("promotions = %+v: only a promote that an image-deploying step needs, directly or through others, counts", got)
 	}
-	if none := job.PromotionsFor("nope"); len(none) != 0 {
+	if none := job.PromotionsFor("nope", always); len(none) != 0 {
 		t.Errorf("an unknown group has none: %v", none)
 	}
-	if !ActionDeploysImage("ecs-deploy") || ActionDeploysImage("ecs-restart") {
-		t.Error("ecs-deploy deploys the version's image, ecs-restart does not")
+}
+
+func always(Step) bool { return true }
+
+// The actions that run the group's version from the service's repository are
+// the ones a promote must be ordered before; the others never read it.
+func TestStepDeploysImage(t *testing.T) {
+	cases := []struct {
+		step Step
+		want bool
+	}{
+		{Step{Use: "ecs-deploy"}, true},
+		{Step{Use: "ecs-run-task"}, true},
+		{Step{Use: "lambda-deploy"}, true},
+		{Step{Use: "lambda-deploy", From: "s3://builds/{version}.zip"}, false},
+		{Step{Use: "lambda-deploy", From: "dist"}, false},
+		{Step{Use: "ecs-restart"}, false},
+		{Step{Use: "ecr-promote"}, false},
+	}
+	for _, tc := range cases {
+		if got := tc.step.DeploysImage(); got != tc.want {
+			t.Errorf("%s from %q: DeploysImage = %v, want %v", tc.step.Use, tc.step.From, got, tc.want)
+		}
+	}
+}
+
+// A promote or a deploy that its when skips for the service does not count.
+func TestECRPromotionsForLeavesOutWhatWhenSkips(t *testing.T) {
+	job := Job{Groups: []Group{{ID: "g"}}, Steps: []Step{
+		{Name: "promote", Use: "ecr-promote", Group: "g"},
+		{Name: "deploy", Use: "ecs-deploy", Group: "g", Needs: []Need{{Step: "promote", Scope: "step"}}},
+	}}
+	skip := func(name string) func(Step) bool { return func(s Step) bool { return s.Name != name } }
+	if got := job.PromotionsFor("g", always); len(got) != 1 {
+		t.Fatalf("promotions = %+v, want the promote", got)
+	}
+	if got := job.PromotionsFor("g", skip("promote")); len(got) != 0 {
+		t.Errorf("a skipped promote brings nothing: %+v", got)
+	}
+	if got := job.PromotionsFor("g", skip("deploy")); len(got) != 0 {
+		t.Errorf("a skipped deploy needs nothing: %+v", got)
+	}
+	if job.GroupHasPromote("g", skip("promote")) || !job.GroupHasPromote("g", always) {
+		t.Error("GroupHasPromote must not count a skipped promote")
+	}
+	if job.GroupDeploysImage("g", skip("deploy")) || !job.GroupDeploysImage("g", always) {
+		t.Error("GroupDeploysImage must not count a skipped deploy")
 	}
 }
 
@@ -203,4 +248,17 @@ func TestECRPromoteRefusesARepositoryInAnotherAccount(t *testing.T) {
 		t.Fatalf("parse: %v", problems)
 	}
 	expectProblem(t, ValidateJob(job, inv), "ecr-promote writes to the service's repository, which is in account 222222222222, not the environment's account 111111111111")
+}
+
+// when picks the services and environments a promote runs for; the schema and
+// the parser take it as they take it on any step.
+func TestECRPromoteAcceptsWhen(t *testing.T) {
+	job, problems := ParseJob("jobs/promote.yaml", []byte(jobYAML(promoteGroup,
+		"  - {name: promote, use: ecr-promote, group: backends, from: apps/api, when: '{label} == \"prod\"'}\n")))
+	if len(problems) > 0 {
+		t.Fatalf("parse: %v", problems)
+	}
+	if step, _ := job.Step("promote"); step.When != `{label} == "prod"` {
+		t.Errorf("when = %q", step.When)
+	}
 }

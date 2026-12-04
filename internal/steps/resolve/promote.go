@@ -46,23 +46,21 @@ func (s *serviceRun) placeholderValues() map[string]string {
 	return spec.PlaceholderValues(environment, s.t.name, s.t.env.Vars, s.t.version, strconv.FormatInt(s.r.run.ID, 10))
 }
 
-// checkPromotedImage is the image check of a service whose deploy needs an
-// ecr-promote step: the image is not in the service's repository yet, so what
-// is checked is what the promote will bring, and its pinned digest is the one
-// the deploy uses.
-func (s *serviceRun) checkPromotedImage(ctx context.Context) {
+// promotedImage plans the ecr-promote step that brings the image of this
+// service (see spec.Job.PromotionsFor) and returns its plan, whose Digest is
+// the image the deploy uses. problem says why it cannot be used.
+func (s *serviceRun) promotedImage(ctx context.Context) (step spec.Step, plan manifest.StepPlan, problem string) {
 	if ref, err := awsx.ParseECRRepository(s.t.env.ECRRepository, s.r.x.d.Options); err == nil && s.region == "" {
 		s.region = ref.Region
 	}
 	if len(s.t.promotions) > 1 {
 		names := make([]string, len(s.t.promotions))
-		for i, step := range s.t.promotions {
-			names[i] = step.Name
+		for i, promotion := range s.t.promotions {
+			names[i] = promotion.Name
 		}
-		s.add(&s.core, checkImageExists, "failed", "more than one ecr-promote step brings the image of this service ("+strings.Join(names, ", ")+"): the deploy would not know which to use")
-		return
+		return step, plan, "more than one ecr-promote step brings the image of this service (" + strings.Join(names, ", ") + "): the deploy would not know which to use"
 	}
-	step := s.t.promotions[0]
+	step = s.t.promotions[0]
 	expanded, err := step.Expand(s.placeholderValues())
 	if err == nil {
 		if problems := expanded.CheckExpanded(); len(problems) > 0 {
@@ -70,13 +68,24 @@ func (s *serviceRun) checkPromotedImage(ctx context.Context) {
 		}
 	}
 	if err != nil {
-		s.add(&s.core, checkImageExists, "failed", fmt.Sprintf("the image comes from ecr-promote step %s, whose fields do not fill in: %v", step.Name, err))
-		return
+		return step, plan, fmt.Sprintf("the image comes from ecr-promote step %s, whose fields do not fill in: %v", step.Name, err)
 	}
-	plan := s.stepPlanOf(expanded)
+	plan = s.stepPlanOf(expanded)
 	s.planPromote(ctx, expanded, &plan)
 	if plan.Unreadable || plan.Digest == "" {
-		s.add(&s.core, checkImageExists, "failed", fmt.Sprintf("the image comes from ecr-promote step %s, whose plan failed (see its checks)", step.Name))
+		return step, plan, fmt.Sprintf("the image comes from ecr-promote step %s, whose plan failed (see its checks)", step.Name)
+	}
+	return step, plan, ""
+}
+
+// checkPromotedImage is the image check of a service whose deploy needs an
+// ecr-promote step: the image is not in the service's repository yet, so what
+// is checked is what the promote will bring, and its pinned digest is the one
+// the deploy uses.
+func (s *serviceRun) checkPromotedImage(ctx context.Context) {
+	step, plan, problem := s.promotedImage(ctx)
+	if problem != "" {
+		s.add(&s.core, checkImageExists, "failed", problem)
 		return
 	}
 	s.svc.ImageDigest = plan.Digest

@@ -398,7 +398,7 @@ func targetsOf(rawSelection []byte, job spec.Job, inv spec.Inventory, environmen
 			chosen[name] = target{
 				name: name, group: group, version: version, versionless: versionless, skipConfig: !work.Config, skipVersion: !work.Version, env: entry, versions: inv.Services[name].Versions,
 				shutdown: shutdown, resume: resume, resumeCount: resumeCount, scale: scale, steps: genericSteps(job, group, runs),
-				promotions: job.PromotionsFor(group), promoteOnly: job.GroupHasPromote(group) && !job.GroupDeploysImage(group),
+				promotions: job.PromotionsFor(group, runs), promoteOnly: job.GroupHasPromote(group, runs) && !job.GroupDeploysImage(group, runs),
 			}
 		}
 	}

@@ -31,30 +31,40 @@ func ActionNeedsVersion(use string) bool {
 	return use == "copy-config" || use == "ecs-deploy" || use == "ecr-promote"
 }
 
-// ActionDeploysImage says whether a step action deploys the version's image
-// from the service's own repository. The plan of such a step checks that the
+// DeploysImage says whether the step deploys the group's version from the
+// service's own ecr_repository: ecs-deploy, ecs-run-task (it runs the service's
+// code from a task definition revision with that image) and lambda-deploy
+// without a from (the image form). The plan of such a step checks that the
 // image exists there, unless an ecr-promote step it needs brings it (see
 // Job.PromotionsFor). A new action that deploys the image joins this list, and
-// its plan check asks Job.PromotionsFor as ecs-deploy's does.
-func ActionDeploysImage(use string) bool {
-	return use == "ecs-deploy"
+// its plan check asks for the promoted image as ecs-deploy's does.
+func (s Step) DeploysImage() bool {
+	switch s.Use {
+	case "ecs-deploy", "ecs-run-task":
+		return true
+	case "lambda-deploy":
+		return s.From == ""
+	}
+	return false
 }
 
-// GroupDeploysImage says whether some step of the group deploys the version's
-// image (see ActionDeploysImage).
-func (j Job) GroupDeploysImage(groupID string) bool {
+// GroupDeploysImage says whether some step of the group that runs for the
+// service deploys the version's image (see Step.DeploysImage). runs says
+// whether a step runs for that service.
+func (j Job) GroupDeploysImage(groupID string, runs func(Step) bool) bool {
 	for _, step := range j.Steps {
-		if step.Group == groupID && ActionDeploysImage(step.Use) {
+		if step.Group == groupID && step.DeploysImage() && runs(step) {
 			return true
 		}
 	}
 	return false
 }
 
-// GroupHasPromote says whether the group has an ecr-promote step.
-func (j Job) GroupHasPromote(groupID string) bool {
+// GroupHasPromote says whether the group has an ecr-promote step that runs for
+// the service.
+func (j Job) GroupHasPromote(groupID string, runs func(Step) bool) bool {
 	for _, step := range j.Steps {
-		if step.Group == groupID && step.Use == "ecr-promote" {
+		if step.Group == groupID && step.Use == "ecr-promote" && runs(step) {
 			return true
 		}
 	}
@@ -66,17 +76,19 @@ func (j Job) GroupHasPromote(groupID string) bool {
 // image the deploy then uses, so the deploy's image check is made against what
 // they promote and not against the service's repository, where the image is
 // not yet. A promote that no such step waits for does not count: it may run
-// next to the deploy, which then deploys what the repository holds now.
-func (j Job) PromotionsFor(groupID string) []Step {
+// next to the deploy, which then deploys what the repository holds now. runs
+// says whether a step runs for the service: a promote that its when skips
+// brings nothing, and a deploy that is skipped needs nothing.
+func (j Job) PromotionsFor(groupID string, runs func(Step) bool) []Step {
 	graph := newStepGraph(j.Steps)
 	var found []Step
 	seen := map[string]bool{}
 	for _, step := range j.Steps {
-		if step.Group != groupID || !ActionDeploysImage(step.Use) {
+		if step.Group != groupID || !step.DeploysImage() || !runs(step) {
 			continue
 		}
 		for _, needed := range graph.neededSameGroup(step) {
-			if needed.Use == "ecr-promote" && !seen[needed.Name] {
+			if needed.Use == "ecr-promote" && runs(needed) && !seen[needed.Name] {
 				seen[needed.Name] = true
 				found = append(found, needed)
 			}

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	lambdatypes "github.com/aws/aws-sdk-go-v2/service/lambda/types"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 	"github.com/aws/smithy-go"
 
@@ -392,5 +393,93 @@ func TestPromotePlanRefusesAServiceRepositoryInAnotherAccount(t *testing.T) {
 		if strings.HasPrefix(call, "PutImage") || strings.HasPrefix(call, "InitiateLayerUpload") {
 			t.Errorf("the plan wrote: %s", call)
 		}
+	}
+}
+
+// A promote that when skips for this service and environment brings nothing: no
+// plan, no read of either repository for it, and the deploy that needs it is
+// checked as a deploy that needs no promote is.
+func TestASkippedPromoteIsNotPlannedAndTheDeployKeepsTodaysCheck(t *testing.T) {
+	steps := promoteSteps()
+	steps[0].When = `{label} == "dev"`
+	h, task := newPromoteHarness(t, steps)
+	out, m := h.run(t, task)
+	for _, name := range []string{"source image readable promote", "destination ready promote"} {
+		if c, ok := check(m, "api", name); ok {
+			t.Errorf("a check of the skipped promote was made: %+v", c)
+		}
+	}
+	for _, step := range serviceOf(t, m, "api").Steps {
+		if step.Use == "ecr-promote" {
+			t.Errorf("the skipped promote is in the plan: %+v", step)
+		}
+	}
+	if reads := h.world.Count("BatchGetImage"); reads != 0 {
+		t.Errorf("a repository was read for the skipped promote: %v", h.world.Calls())
+	}
+	image, ok := check(m, "api", "image exists")
+	if out.State != "failed" || !ok || image.Status != "failed" || strings.Contains(image.Detail, "promote") {
+		t.Fatalf("State = %q, image check = %+v (%v): the deploy needs the image in the destination", out.State, image, ok)
+	}
+}
+
+// The step that runs a service's code once with the version's image deploys
+// that image as ecs-deploy does, so when a promote precedes it, the image is
+// the promoted one.
+func TestRunTaskThatNeedsAPromoteUsesThePinnedDigest(t *testing.T) {
+	steps := []spec.Step{
+		promoteSteps()[0],
+		{Name: "migrate", Use: "ecs-run-task", Group: "all", Command: []string{"./manage", "migrate"}, Needs: []spec.Need{{Step: "promote", Scope: "step"}}},
+	}
+	h, task := newPromoteHarness(t, steps)
+	out, m := h.run(t, task)
+	if out.State != "succeeded" {
+		t.Fatalf("State = %q (%s: %s)", out.State, out.FailureShort, out.FailureDetail)
+	}
+	api := serviceOf(t, m, "api")
+	var run manifest.StepPlan
+	for _, step := range api.Steps {
+		if step.Use == "ecs-run-task" {
+			run = step
+		}
+	}
+	if api.ImageDigest != h.digest || run.Image != apiRepoURI+"@"+h.digest || !run.NewRevision {
+		t.Errorf("image digest %q, run-task plan %+v, want the promoted %q", api.ImageDigest, run, h.digest)
+	}
+}
+
+// A function deployed from an image gets the group's version from the service's
+// repository, so it too waits for a promote and deploys the promoted digest.
+func TestLambdaImageDeployThatNeedsAPromoteUsesThePinnedDigest(t *testing.T) {
+	steps := []spec.Step{
+		promoteSteps()[0],
+		{Name: "deploy-fn", Use: "lambda-deploy", Group: "all", Alias: "live", Needs: []spec.Need{{Step: "promote", Scope: "step"}}},
+	}
+	h, task := newPromoteHarness(t, steps)
+	fn := newFakeLambda()
+	fn.fns[fnName].packageType = lambdatypes.PackageTypeImage
+	previous := h.deps.Clients
+	h.deps.Clients = func(cfg aws.Config) resolve.Clients {
+		clients := previous(cfg)
+		clients.Lambda = fn
+		return clients
+	}
+	inv := inventory()
+	inv.Services["api"] = spec.Service{Name: "api", Environments: map[string]spec.ServiceEnv{"prod-1": {
+		ECRRepository: apiRepoURI, Lambda: &spec.LambdaBlock{Function: fnName, Region: region},
+	}}}
+	h.deps.Inventory = func(context.Context, int64) (spec.Inventory, error) { return inv, nil }
+	out, m := h.run(t, task)
+	if out.State != "succeeded" {
+		t.Fatalf("State = %q (%s: %s)", out.State, out.FailureShort, out.FailureDetail)
+	}
+	var deploy manifest.StepPlan
+	for _, step := range serviceOf(t, m, "api").Steps {
+		if step.Use == "lambda-deploy" {
+			deploy = step
+		}
+	}
+	if deploy.Lambda == nil || deploy.Lambda.Image != apiRepoURI+"@"+h.digest {
+		t.Errorf("lambda plan = %+v, want the image %s@%s", deploy.Lambda, apiRepoURI, h.digest)
 	}
 }
