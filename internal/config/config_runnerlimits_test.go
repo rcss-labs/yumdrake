@@ -60,3 +60,26 @@ func TestTempDir(t *testing.T) {
 		t.Errorf("a relative path: err = %v", err)
 	}
 }
+
+// The orchestrator sends the webhooks of jobs, so it holds them to the limits
+// the operator set for the URLs of verify: the same two variables.
+func TestOrchestratorReadsTheVerifyURLLimitsForWebhooks(t *testing.T) {
+	cfg, err := LoadOrchestrator(envFrom(requiredEnv()))
+	if err != nil || !cfg.VerifyURLDeny.Empty() || !cfg.VerifyURLAllow.Empty() {
+		t.Fatalf("unset: %v, %+v", err, cfg.VerifyURLDeny)
+	}
+	env := requiredEnv()
+	env["YUMDRAKE_VERIFY_URL_DENY"] = "10.20.0.0/16, *.corp.example.com"
+	env["YUMDRAKE_VERIFY_URL_ALLOW"] = "*.example.com"
+	cfg, err = LoadOrchestrator(envFrom(env))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.VerifyURLDeny.MatchAddr(netip.MustParseAddr("10.20.1.1")) || !cfg.VerifyURLAllow.MatchHost("hooks.example.com") {
+		t.Error("the limits were not read")
+	}
+	env["YUMDRAKE_VERIFY_URL_ALLOW"] = "http://nope"
+	if _, err := LoadOrchestrator(envFrom(env)); err == nil || !strings.Contains(err.Error(), "YUMDRAKE_VERIFY_URL_ALLOW") {
+		t.Errorf("a bad entry: err = %v", err)
+	}
+}

@@ -53,6 +53,8 @@ type Sender struct {
 
 	mu          sync.Mutex
 	pausedUntil time.Time // set by a 429: no round starts before it
+
+	hooks *Webhooks // nil: webhook calls are not delivered
 }
 
 // NewSender builds a sender over pool. A nil now means time.Now; a nil log discards.
@@ -66,12 +68,21 @@ func NewSender(pool *pgxpool.Pool, slack *Slack, tokens TokenSource, now func() 
 	return &Sender{pool: pool, slack: slack, tokens: tokens, now: now, log: log}
 }
 
+// WithWebhooks makes the sender deliver the webhook calls of the outbox too,
+// with hooks. It returns s.
+func (s *Sender) WithWebhooks(hooks *Webhooks) *Sender {
+	s.hooks = hooks
+	return s
+}
+
 // Run delivers due notifications every interval until ctx ends. A failed
-// round is logged and the next one tries again.
+// round is logged and the next one tries again. Slack messages and webhook
+// calls are delivered in separate rounds, so neither waits for the other.
 func (s *Sender) Run(ctx context.Context, every time.Duration) {
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
 	for {
+		s.deliverWebhookRound(ctx)
 		sent, retried, failed, err := s.DeliverDue(ctx)
 		switch {
 		case err != nil && ctx.Err() == nil:

@@ -1,0 +1,249 @@
+package notify
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"crypto/tls"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/rcss-labs/yumdrake/internal/safenet"
+	"github.com/rcss-labs/yumdrake/internal/spec"
+	"github.com/rcss-labs/yumdrake/internal/store"
+)
+
+const (
+	// KindWebhookPrefix starts the kind of an outbox row that is a webhook
+	// call. The rest is the kind of the event, so a run has one webhook row per
+	// event as it has one Slack row.
+	KindWebhookPrefix = "webhook:"
+
+	// WebhookBodyVersion is the version field of the body; it changes only when
+	// a field is removed or changes meaning.
+	WebhookBodyVersion = 1
+
+	// SignatureHeader carries sha256=<hex HMAC-SHA256 of the body> when the job
+	// names a secret.
+	SignatureHeader = "X-Yumdrake-Signature"
+
+	webhookTimeout    = 10 * time.Second
+	webhookAnswerRead = 1024 // bytes of the answer that are read, and none are kept
+)
+
+// WebhookBody is the JSON a webhook receives for one event. It holds no
+// secret and no log line.
+type webhookBody struct {
+	Version     int            `json:"version"`
+	Event       string         `json:"event"`
+	Job         webhookJob     `json:"job"`
+	Run         webhookRun     `json:"run"`
+	Environment string         `json:"environment"`
+	Status      string         `json:"status"`
+	Requester   string         `json:"requester"`
+	Groups      []webhookGroup `json:"groups"`
+	At          string         `json:"at"`
+	Reason      string         `json:"reason,omitempty"`
+}
+
+type webhookJob struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+}
+
+type webhookRun struct {
+	Number int64  `json:"number"`
+	URL    string `json:"url"`
+}
+
+type webhookGroup struct {
+	Label    string `json:"label"`
+	Version  string `json:"version"`
+	Services int    `json:"services"`
+}
+
+// EventName is the name notify.on uses for a message of kind about a run in
+// state: the kind itself, except that a finished run is named by how it ended.
+func EventName(kind, state string) string {
+	if kind == KindFinished {
+		return state
+	}
+	return kind
+}
+
+// WebhookBody renders the body of a webhook for e, named event (see EventName),
+// at time at. reason is given when the run failed: the reason the run ended
+// with, else the services that failed.
+func WebhookBody(e Event, event, publicURL string, at time.Time) []byte {
+	body := webhookBody{
+		Version: WebhookBodyVersion, Event: event,
+		Job:         webhookJob{ID: e.Run.JobID, Title: e.JobTitle},
+		Run:         webhookRun{Number: e.Run.ID, URL: fmt.Sprintf("%s/runs/%d", strings.TrimRight(publicURL, "/"), e.Run.ID)},
+		Environment: e.Run.Environment, Status: e.Run.State, Requester: e.Requester,
+		Groups: []webhookGroup{}, At: at.UTC().Format(time.RFC3339),
+	}
+	for _, g := range e.Groups {
+		body.Groups = append(body.Groups, webhookGroup{Label: g.Label, Version: g.Version, Services: g.Count})
+	}
+	if event == "failed" {
+		body.Reason = e.Run.EndReason
+		if body.Reason == "" {
+			parts := make([]string, 0, len(e.Failures))
+			for _, f := range e.Failures {
+				if f.Short == "" {
+					parts = append(parts, f.Service)
+				} else {
+					parts = append(parts, fmt.Sprintf("%s (%s)", f.Service, truncateRunes(f.Short, maxShortRunes)))
+				}
+			}
+			body.Reason = strings.Join(parts, ", ")
+		}
+	}
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return []byte(`{}`) // a struct of strings and numbers cannot fail to marshal
+	}
+	return raw
+}
+
+// webhookRow is what the outbox row of a webhook holds in its payload: the
+// body exactly as it is sent, and the name of the secret that signs it.
+type webhookRow struct {
+	SecretName string          `json:"secret_name,omitempty"`
+	Body       json.RawMessage `json:"body"`
+}
+
+// EnqueueWebhook adds the webhook call for an event of the run to the outbox in
+// tx. The row's channel is the address; the secret's value is never stored,
+// only its name. A run has at most one webhook row per kind.
+func EnqueueWebhook(ctx context.Context, tx store.DBTX, hook spec.Webhook, e Event, event, publicURL string, now time.Time) error {
+	payload, err := json.Marshal(webhookRow{SecretName: hook.Secret, Body: WebhookBody(e, event, publicURL, now)})
+	if err != nil {
+		return fmt.Errorf("render webhook: %w", err)
+	}
+	return store.EnqueueNotification(ctx, tx, store.Notification{
+		RunID: e.Run.ID, Kind: KindWebhookPrefix + e.Kind, Channel: hook.URL, Payload: payload, NextAttemptAt: now, CreatedAt: now,
+	})
+}
+
+// IsWebhookKind says whether an outbox kind is a webhook call.
+func IsWebhookKind(kind string) bool { return strings.HasPrefix(kind, KindWebhookPrefix) }
+
+// WebhookError is a call that did not succeed. Code is short and safe to store
+// and show: "HTTP 500", "timeout", "could not connect", "address not allowed"
+// and the like; never a body, an address or a secret.
+type WebhookError struct {
+	Code      string
+	Permanent bool // retrying cannot help
+}
+
+func (e *WebhookError) Error() string { return "webhook: " + e.Code }
+
+// Webhooks sends webhook calls.
+type Webhooks struct {
+	// Network holds the address rules; the zero value is the production rules.
+	Network safenet.Network
+	// Secret reads the value of a stored secret by its name; nil means none can be read.
+	Secret func(ctx context.Context, name string) (string, error)
+	// Timeout bounds one call; 0 means 10 seconds.
+	Timeout time.Duration
+
+	tlsConfig *tls.Config // tests only: the certificates they trust
+}
+
+// Send posts body to address. With a secret name the request carries the
+// signature of body. It returns nil on a 2xx answer and a *WebhookError
+// otherwise. The address is checked again here, and the name it holds is
+// resolved when the connection is made, by the same rules as the URL of a
+// verify step; redirects are not followed; at most 1 KiB of the answer is read
+// and none of it is kept.
+func (w *Webhooks) Send(ctx context.Context, address, secretName string, body []byte) error {
+	if spec.WebhookURLProblem(address) != "" {
+		return &WebhookError{Code: "address not allowed", Permanent: true}
+	}
+	timeout := w.Timeout
+	if timeout <= 0 {
+		timeout = webhookTimeout
+	}
+	var signature string
+	if secretName != "" {
+		if w.Secret == nil {
+			return &WebhookError{Code: "secret unavailable"}
+		}
+		value, err := w.Secret(ctx, secretName)
+		if err != nil || value == "" {
+			return &WebhookError{Code: "secret unavailable"}
+		}
+		mac := hmac.New(sha256.New, []byte(value))
+		mac.Write(body)
+		signature = "sha256=" + hex.EncodeToString(mac.Sum(nil))
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, address, bytes.NewReader(body))
+	if err != nil {
+		return &WebhookError{Code: "address not allowed", Permanent: true}
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", "yumdrake-webhook")
+	if signature != "" {
+		req.Header.Set(SignatureHeader, signature)
+	}
+	client := &http.Client{
+		Timeout: timeout,
+		Transport: &http.Transport{
+			Proxy:                  nil, // never the environment's proxy
+			DialContext:            w.Network.DialContext,
+			TLSClientConfig:        w.tlsConfig,
+			DisableKeepAlives:      true,
+			TLSHandshakeTimeout:    timeout,
+			ResponseHeaderTimeout:  timeout,
+			MaxResponseHeaderBytes: 64 << 10,
+		},
+		// A redirect is the answer: it is not followed.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return classifyWebhookError(ctx, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	_, _ = io.CopyN(io.Discard, resp.Body, webhookAnswerRead)
+	switch {
+	case resp.StatusCode >= 200 && resp.StatusCode < 300:
+		return nil
+	case resp.StatusCode >= 300 && resp.StatusCode < 400:
+		return &WebhookError{Code: fmt.Sprintf("HTTP %d", resp.StatusCode), Permanent: true} // asking again gets the same redirect
+	}
+	return &WebhookError{Code: fmt.Sprintf("HTTP %d", resp.StatusCode)}
+}
+
+func classifyWebhookError(ctx context.Context, err error) error {
+	var forbidden *safenet.ForbiddenError
+	var policy *safenet.PolicyError
+	var dns *net.DNSError
+	switch {
+	case errors.As(err, &forbidden), errors.As(err, &policy):
+		return &WebhookError{Code: "address not allowed", Permanent: true}
+	case errors.Is(err, context.DeadlineExceeded), ctx.Err() != nil, isTimeout(err):
+		return &WebhookError{Code: "timeout"}
+	case errors.As(err, &dns):
+		return &WebhookError{Code: "no such host"}
+	case strings.Contains(err.Error(), "tls:") || strings.Contains(err.Error(), "x509:"):
+		return &WebhookError{Code: "TLS error"}
+	}
+	return &WebhookError{Code: "could not connect"}
+}
+
+func isTimeout(err error) bool {
+	var t interface{ Timeout() bool }
+	return errors.As(err, &t) && t.Timeout()
+}

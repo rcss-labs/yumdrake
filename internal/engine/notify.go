@@ -31,8 +31,10 @@ func (e *Engine) enqueueNotification(ctx context.Context, tx pgx.Tx, runID int64
 	if err := json.Unmarshal(run.JobSnapshot, &job); err != nil {
 		return nil
 	}
-	channel := notifyChannel(job, kind)
-	if channel == "" {
+	name := notify.EventName(kind, run.State)
+	channel := slackChannelFor(job, kind, name)
+	toWebhook := webhookWanted(job, kind, name)
+	if channel == "" && !toWebhook {
 		return nil
 	}
 	event := notify.Event{
@@ -55,7 +57,41 @@ func (e *Engine) enqueueNotification(ctx context.Context, tx pgx.Tx, runID int64
 			return err
 		}
 	}
-	return notify.Enqueue(ctx, tx, channel, event, e.publicURL, now)
+	if err := notify.Enqueue(ctx, tx, channel, event, e.publicURL, now); err != nil {
+		return err
+	}
+	if toWebhook {
+		return notify.EnqueueWebhook(ctx, tx, *job.Webhook, event, name, e.publicURL, now)
+	}
+	return nil
+}
+
+// slackChannelFor is notifyChannel with the job's notify.on applied: "" when
+// the event is not one the job sends. A channel that approval.slack names is
+// that setting's own routing, so on does not touch it.
+func slackChannelFor(job spec.Job, kind, event string) string {
+	channel := notifyChannel(job, kind)
+	if channel == "" || approvalHasItsOwnChannel(job, kind) || job.NotifyAllows(event) {
+		return channel
+	}
+	return ""
+}
+
+// approvalHasItsOwnChannel says whether the approval message of kind goes to a
+// channel approval.slack names.
+func approvalHasItsOwnChannel(job spec.Job, kind string) bool {
+	switch kind {
+	case notify.KindApprovalRequested, notify.KindApproved, notify.KindRejected, notify.KindApprovalExpired:
+		return job.Approval != nil && job.Approval.Slack != "" && job.Approval.Slack != spec.ApprovalSlackNone
+	}
+	return false
+}
+
+// webhookWanted says whether the job's webhook gets the event: it has a
+// webhook, the event is one it sends (on) and there is a run to tell about.
+// approval.slack does not matter: it is a Slack setting.
+func webhookWanted(job spec.Job, kind, event string) bool {
+	return job.Webhook != nil && kind != notify.KindScheduleRefused && job.NotifyAllows(event)
 }
 
 // notifyChannel is the Slack channel a message of kind goes to, or "" when it
@@ -155,6 +191,21 @@ func checkSlackConnected(ctx context.Context, db store.DBTX, job spec.Job, built
 		return nil
 	}
 	return &SelectionError{Problems: problems}
+}
+
+// checkWebhookSecret refuses a run whose job signs its webhook with a secret
+// that is not defined (Admin, Secrets): the call could never be signed.
+func checkWebhookSecret(ctx context.Context, db store.DBTX, job spec.Job) error {
+	if job.Webhook == nil || job.Webhook.Secret == "" {
+		return nil
+	}
+	if _, err := store.SecretByName(ctx, db, job.Webhook.Secret); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return &SelectionError{Problems: spec.Problems{{File: job.File, Message: fmt.Sprintf("notify.webhook.secret %q is not defined (Admin, Secrets)", job.Webhook.Secret)}}}
+		}
+		return fmt.Errorf("create run: %w", err)
+	}
+	return nil
 }
 
 // postMessageLeg carries out a ready slack-message leg: it puts the message

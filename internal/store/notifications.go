@@ -2,9 +2,12 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // notificationLease is how long a claimed notification belongs to its sender.
@@ -85,6 +88,18 @@ func EnqueueNotification(ctx context.Context, tx DBTX, n Notification) error {
 //
 // Delivery is therefore at least once, never concurrent while a lease holds.
 func ClaimDueNotifications(ctx context.Context, db DBTX, now time.Time, limit int) ([]Notification, error) {
+	return claimDue(ctx, db, now, limit, false)
+}
+
+// ClaimDueWebhooks is ClaimDueNotifications for the webhook calls (rows whose
+// kind starts with "webhook:"). Webhook calls and Slack messages are two
+// queues: neither holds back the other, and a call that keeps failing delays
+// nothing but the later calls of its own run.
+func ClaimDueWebhooks(ctx context.Context, db DBTX, now time.Time, limit int) ([]Notification, error) {
+	return claimDue(ctx, db, now, limit, true)
+}
+
+func claimDue(ctx context.Context, db DBTX, now time.Time, limit int, webhooks bool) ([]Notification, error) {
 	if limit < 1 {
 		return []Notification{}, nil
 	}
@@ -94,13 +109,15 @@ func ClaimDueNotifications(ctx context.Context, db DBTX, now time.Time, limit in
 		 WHERE id IN (
 		     SELECT n.id FROM notifications n
 		     WHERE n.state = 'pending' AND n.next_attempt_at <= $1
+		       AND (n.kind LIKE 'webhook:%') = $4
 		       AND (n.claimed_until IS NULL OR n.claimed_until <= $1)
 		       AND NOT EXISTS (SELECT 1 FROM notifications earlier
-		                       WHERE earlier.run_id = n.run_id AND earlier.id < n.id AND earlier.state = 'pending')
+		                       WHERE earlier.run_id = n.run_id AND earlier.id < n.id AND earlier.state = 'pending'
+		                         AND (earlier.kind LIKE 'webhook:%') = $4)
 		     ORDER BY n.id LIMIT $2
 		     FOR UPDATE SKIP LOCKED)
 		   AND state = 'pending' AND (claimed_until IS NULL OR claimed_until <= $1)
-		 RETURNING `+notificationColumns, now, limit, now.Add(notificationLease))
+		 RETURNING `+notificationColumns, now, limit, now.Add(notificationLease), webhooks)
 	if err != nil {
 		return nil, fmt.Errorf("claim notifications: %w", mapError(err))
 	}
@@ -189,14 +206,41 @@ func DeferNotification(ctx context.Context, db DBTX, id int64, next time.Time) e
 // their error, and returns how many it ended. Without it a long Slack outage
 // would leave a backlog that grows without bound.
 func ExpireStaleNotifications(ctx context.Context, db DBTX, createdBefore, now time.Time, reason string) (int, error) {
+	return expireStale(ctx, db, createdBefore, now, reason, false)
+}
+
+// ExpireStaleWebhooks is ExpireStaleNotifications for the webhook calls.
+func ExpireStaleWebhooks(ctx context.Context, db DBTX, createdBefore, now time.Time, reason string) (int, error) {
+	return expireStale(ctx, db, createdBefore, now, reason, true)
+}
+
+func expireStale(ctx context.Context, db DBTX, createdBefore, now time.Time, reason string, webhooks bool) (int, error) {
 	tag, err := db.Exec(ctx,
 		`UPDATE notifications SET state = 'failed', last_error = $3, claimed_until = NULL, failed_at = $2
-		 WHERE state = 'pending' AND created_at < $1 AND (claimed_until IS NULL OR claimed_until <= $2)`,
-		dbTime(createdBefore), dbTime(now), reason)
+		 WHERE state = 'pending' AND created_at < $1 AND (claimed_until IS NULL OR claimed_until <= $2)
+		   AND (kind LIKE 'webhook:%') = $4`,
+		dbTime(createdBefore), dbTime(now), reason, webhooks)
 	if err != nil {
 		return 0, fmt.Errorf("expire notifications: %w", mapError(err))
 	}
 	return int(tag.RowsAffected()), nil
+}
+
+// WebhookFailure is why the run's latest webhook call that was given up on did
+// not arrive (its last error: a short safe code such as "HTTP 500"), and
+// whether there is one. A call that will be tried again is not a failure yet.
+func WebhookFailure(ctx context.Context, db DBTX, runID int64) (reason string, found bool, err error) {
+	err = db.QueryRow(ctx,
+		`SELECT last_error FROM notifications
+		 WHERE run_id = $1 AND kind LIKE 'webhook:%' AND state = 'failed'
+		 ORDER BY id DESC LIMIT 1`, runID).Scan(&reason)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("webhook failure: %w", mapError(err))
+	}
+	return reason, true, nil
 }
 
 // NotificationStats is for system health: how many messages are pending and

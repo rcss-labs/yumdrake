@@ -5,10 +5,14 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/rcss-labs/yumdrake/internal/spec"
+	"github.com/rcss-labs/yumdrake/internal/store"
 )
 
 const testSlackChannel = "#deployments"
@@ -17,11 +21,11 @@ type queuedMessage struct {
 	Kind, Channel, Text string
 }
 
-// notifications lists the run's queued messages in the order they were queued.
+// notifications lists the run's queued Slack messages in the order they were queued.
 func (h *harness) notifications(runID int64) []queuedMessage {
 	h.t.Helper()
 	rows, err := h.pool.Query(context.Background(),
-		`SELECT kind, channel, payload FROM notifications WHERE run_id = $1 ORDER BY id`, runID)
+		`SELECT kind, channel, payload FROM notifications WHERE run_id = $1 AND kind NOT LIKE 'webhook:%' ORDER BY id`, runID)
 	if err != nil {
 		h.t.Fatalf("query notifications: %v", err)
 	}
@@ -247,4 +251,88 @@ func TestSettledReconciliationDoesNotAnnounceFinishTwice(t *testing.T) {
 	}
 	h.expectState(run.ID, "partially_succeeded")
 	h.expectKinds(run.ID, "started", "finished")
+}
+
+func (h *harness) webhookRows(runID int64) []string {
+	h.t.Helper()
+	rows, err := h.pool.Query(context.Background(), `SELECT kind || ' ' || channel FROM notifications WHERE run_id = $1 AND kind LIKE 'webhook:%' ORDER BY id`, runID)
+	if err != nil {
+		h.t.Fatalf("query: %v", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			h.t.Fatal(err)
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// With on: [failed] a run that fails sends only the failure, to Slack and to
+// the webhook, whatever else happened on the way; the approval messages that
+// follow notify.slack are held back too.
+func TestNotifyOnSendsOnlyTheListedEventsToSlackAndTheWebhook(t *testing.T) {
+	ctx := context.Background()
+	hook := &spec.Webhook{URL: "https://hooks.example.com/y"}
+	h := newHarness(t, harnessOptions{approvalFor: []string{testLabel}, slackChannel: testSlackChannel, notifyOn: []string{"failed"}, webhook: hook})
+	run := h.waitingRun(h.starter, "s1")
+	if err := h.eng.Approve(ctx, h.approver, run.ID, run.ManifestID, ""); err != nil {
+		t.Fatalf("Approve: %v", err)
+	}
+	h.advance(run.ID)
+	h.expectState(run.ID, "running")
+	h.pastRevalidation(run.ID)
+	leg := h.stepLeg(run.ID, "config", "s1")
+	h.setLeg(leg.ID, "failed")
+	h.advance(run.ID)
+	h.advance(run.ID)
+	h.expectState(run.ID, "failed")
+	h.expectKinds(run.ID, "finished")
+	h.advance(run.ID)
+	h.advance(run.ID)
+	h.expectKinds(run.ID, "finished")
+	if got := h.webhookRows(run.ID); !reflect.DeepEqual(got, []string{"webhook:finished https://hooks.example.com/y"}) {
+		t.Errorf("webhook rows = %v", got)
+	}
+}
+
+// A job with only a webhook queues no Slack message and a job without on sends every event to it.
+func TestWebhookOnlyJobQueuesWebhookCallsAndNoSlackMessage(t *testing.T) {
+	h := newHarness(t, harnessOptions{approvalFor: []string{testLabel}, webhook: &spec.Webhook{URL: "https://hooks.example.com/y"}})
+	run := h.waitingRun(h.starter, "s1")
+	h.expectKinds(run.ID) // no Slack row
+	if got := h.webhookRows(run.ID); !reflect.DeepEqual(got, []string{"webhook:approval_requested https://hooks.example.com/y"}) {
+		t.Errorf("webhook rows = %v", got)
+	}
+}
+
+// approval.slack keeps its own routing: on does not hold its messages back.
+func TestNotifyOnLeavesTheApprovalChannelAlone(t *testing.T) {
+	h := newHarness(t, harnessOptions{approvalFor: []string{testLabel}, slackChannel: "#deploys", approvalSlack: "#approvers", notifyOn: []string{"failed"}})
+	run := h.waitingRun(h.starter, "s1")
+	got := h.expectKinds(run.ID, "approval_requested")
+	if got[0].Channel != "#approvers" {
+		t.Errorf("channel = %q", got[0].Channel)
+	}
+}
+
+// A webhook that names a secret nobody defined could never be signed: the run
+// is refused at creation, as a slack-message step without Slack is.
+func TestCreateRunRefusedWhenTheWebhookSecretIsNotDefined(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t, harnessOptions{webhook: &spec.Webhook{URL: "https://hooks.example.com/y", Secret: "hook_key"}})
+	_, err := h.eng.Create(ctx, h.starter, h.sourceID, testEnvironment, selection("s1"), "web", false)
+	var refused *SelectionError
+	if !errors.As(err, &refused) || !strings.Contains(err.Error(), "hook_key") {
+		t.Fatalf("Create = %v, want a refusal naming the secret", err)
+	}
+	if _, err := store.CreateSecret(ctx, h.pool, store.Secret{Name: "hook_key", Label: "hook", ARN: "arn:aws:secretsmanager:eu-west-1:111122223333:secret:yumdrake-jobs/hook-AbCdEf"}, 0, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.eng.Create(ctx, h.starter, h.sourceID, testEnvironment, selection("s1"), "web", false); err != nil {
+		t.Fatalf("after defining the secret: Create = %v", err)
+	}
 }
