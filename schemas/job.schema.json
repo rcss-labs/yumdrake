@@ -202,7 +202,7 @@
           },
           "use": {
             "description": "Step type.",
-            "enum": ["copy-config", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "ec2-action", "asg-action", "ecs-scale", "ecs-run-task", "slack-message"]
+            "enum": ["copy-config", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "ec2-action", "asg-action", "events-rule", "ecs-scale", "ecs-run-task", "slack-message"]
           },
           "group": {
             "type": "string",
@@ -235,8 +235,8 @@
             "maximum": 10000
           },
           "do": {
-            "description": "s3-action: get copies from S3 into the workspace, put copies from the workspace to S3, delete removes objects. ec2-action: start, stop or reboot the instances found by the service's ec2 tags. asg-action: start restores the recorded sizes, stop records them and scales to 0, refresh replaces the instances, set gives min, max and desired.",
-            "enum": ["get", "put", "delete", "start", "stop", "reboot", "refresh", "set"]
+            "description": "s3-action: get copies from S3 into the workspace, put copies from the workspace to S3, delete removes objects. ec2-action: start, stop or reboot the instances found by the service's ec2 tags. asg-action: start restores the recorded sizes, stop records them and scales to 0, refresh replaces the instances, set gives min, max and desired. events-rule: disable switches off the enabled EventBridge rules found by the service's events tags and tags each with yumdrake:resume, enable switches on only the rules carrying that tag.",
+            "enum": ["get", "put", "delete", "start", "stop", "reboot", "refresh", "set", "disable", "enable"]
           },
           "min": {
             "description": "asg-action with do: set, and ecs-scale (the auto scaling minimum): the minimum size, 0 to 10000, or a placeholder that fills in to one.",

@@ -382,3 +382,33 @@ func TestBuildWhenWithRetryAndSlackMessage(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildGivesAnEventsRuleLegOnlyToServicesWithTheBlockWhereWhenHolds(t *testing.T) {
+	job, inv := whenFixture(
+		spec.Step{Name: "stop-cron", Use: "events-rule", Do: "disable", Group: "g", When: `{cdn} == "yes"`},
+	)
+	// "one" and "two" both have the block, but "two" fails the when; a third
+	// service without the block never gets a leg, with or without the when.
+	for name, service := range inv.Services {
+		for env, block := range service.Environments {
+			block.Events = &spec.TagSelector{Region: "eu-west-1", Tags: map[string]string{"Role": "nightly"}}
+			service.Environments[env] = block
+		}
+		inv.Services[name] = service
+	}
+	inv.Services["three"] = spec.Service{Name: "three", Environments: map[string]spec.ServiceEnv{
+		"staging": {Vars: map[string]string{"cdn": "yes"}}, "prod": {Vars: map[string]string{"cdn": "yes"}},
+	}}
+	job.Groups[0].Services = []string{"one", "two", "three"}
+	selection := Selection{"g": {Services: map[string]string{"one": "", "two": "", "three": ""}}}
+	built, problems := Build(job, inv, "staging", selection)
+	if len(problems) > 0 {
+		t.Fatalf("problems: %v", problems)
+	}
+	if got := legServices(built)["stop-cron"]; !slices.Equal(got, []string{"one"}) {
+		t.Errorf("legs = %v, want only one", got)
+	}
+	if len(built.Skipped) != 1 || !slices.Equal(built.Skipped[0].Services, []string{"two"}) {
+		t.Errorf("skipped = %+v, want two only: three has no block, so it is not a skipped step", built.Skipped)
+	}
+}

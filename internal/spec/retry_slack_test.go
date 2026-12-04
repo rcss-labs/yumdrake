@@ -18,6 +18,8 @@ func TestRetryParsesOnEveryAllowedAction(t *testing.T) {
 		"use: run-code, image: n:1, code: x",
 		"use: cf-invalidation, distribution: \"arn:aws:cloudfront::111111111111:distribution/E1\"",
 		"use: s3-action, do: get, from: \"s3://bucket/key\", to: app",
+		"use: ecs-scale, desired: 3",
+		"use: events-rule, do: disable",
 	}
 	for _, body := range allowed {
 		t.Run(body, func(t *testing.T) {

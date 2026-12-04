@@ -119,7 +119,7 @@ func BuildInventory(accountsFile string, envs []Environment, services []Service,
 			for _, block := range []struct {
 				kind, noun string
 				selector   *TagSelector
-			}{{"ec2", "EC2 instances", serviceEnv.EC2}, {"asg", "Auto Scaling groups", serviceEnv.ASG}} {
+			}{{"ec2", "EC2 instances", serviceEnv.EC2}, {"asg", "Auto Scaling groups", serviceEnv.ASG}, {"events", "EventBridge rules", serviceEnv.Events}} {
 				if block.selector == nil {
 					continue
 				}

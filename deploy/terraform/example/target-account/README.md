@@ -33,8 +33,10 @@ account Yumdrake itself runs in).
   (`autoscaling:DescribeAutoScalingInstances`, which the `ec2-action` plan check
   needs) and starts, stops and reboots those of this account (`ec2-action`); with `enable_asg_actions` it
   describes Auto Scaling groups and their refreshes, and resizes, tags and
-  refreshes those of this account (`asg-action`). Both variables default to false.
-  The describe calls take no resource, so they are open to `*`.
+  refreshes those of this account (`asg-action`); with `enable_events_rules` it lists
+  EventBridge rules, reads, disables, enables, tags and untags those of this account
+  (`events-rule`). Those three variables default to false.
+  The describe and list calls take no resource, so they are open to `*`.
   With `enable_ecs_run_task` it runs one-off tasks of the named task-definition
   families in the named clusters, stops them and tags them (`ecs-run-task`), and
   reads the log groups in `log_group_names` to show the last lines of a failed task.
