@@ -530,13 +530,8 @@ func finish(v View, cancelRequested bool) Decision {
 	case end == "succeeded": // also a run with no step legs
 		d := Decision{NewState: "succeeded", ReleaseLocks: true, SkipLegs: held}
 		// A run whose only failures were allowed says so: it is not a plain success.
-		ordinary := make([]store.Leg, 0, len(legs))
-		for _, l := range legs {
-			if !isFailureLeg(l, failure) {
-				ordinary = append(ordinary, l)
-			}
-		}
-		if warnings := AllowedFailures(v.Steps, ordinary); len(warnings) > 0 {
+		// (legs holds no failure-step legs here: they were never released.)
+		if warnings := AllowedFailures(v.Steps, legs); len(warnings) > 0 {
 			d.Reason = AllowedWarningsReason(warnings)
 		}
 		return d
@@ -597,33 +592,48 @@ func startFailureSteps(v View) Decision {
 // reason and the names of the failure steps that failed added. The run
 // restores itself when its job says so.
 func endAfterFailureSteps(v View, failure map[int64]bool) Decision {
-	var failedSteps []store.RunStep
+	var failedSteps, allowedSteps []store.RunStep
 	seen := map[int64]bool{}
 	allowed := allowedStepIDs(v.Steps)
 	for _, l := range v.Legs {
-		// A failure step that is allowed to fail is not named: its failure is not one.
-		if !isFailureLeg(l, failure) || l.State != legFailed || allowed[*l.StepID] || seen[*l.StepID] {
+		if !isFailureLeg(l, failure) || l.State != legFailed || seen[*l.StepID] {
 			continue
 		}
 		seen[*l.StepID] = true
 		for _, s := range v.Steps {
-			if s.ID == *l.StepID {
+			if s.ID != *l.StepID {
+				continue
+			}
+			// A failure step that is allowed to fail is not a failure: it is named apart.
+			if allowed[s.ID] {
+				allowedSteps = append(allowedSteps, s)
+			} else {
 				failedSteps = append(failedSteps, s)
 			}
 		}
 	}
-	sort.Slice(failedSteps, func(i, j int) bool { return failedSteps[i].Position < failedSteps[j].Position })
+	byPosition := func(steps []store.RunStep) []string {
+		sort.Slice(steps, func(i, j int) bool { return steps[i].Position < steps[j].Position })
+		names := make([]string, len(steps))
+		for i, s := range steps {
+			names[i] = s.Name
+		}
+		return names
+	}
+	failedNames, allowedNames := byPosition(failedSteps), byPosition(allowedSteps)
 	end := ordinaryOutcome(v.Legs, failure, allowed)
 	if end == "succeeded" {
 		end = "failed" // cannot happen: the steps are released only for a run with a leg that did not succeed
 	}
 	d := Decision{NewState: end, ReleaseLocks: true, RestoreAutomatically: restoresOnFailure(v.Run)}
-	if len(failedSteps) > 0 {
-		names := make([]string, len(failedSteps))
-		for i, s := range failedSteps {
-			names[i] = s.Name
+	if len(failedNames) > 0 || len(allowedNames) > 0 {
+		d.Reason = defaultEndReason(end)
+		if len(failedNames) > 0 {
+			d.Reason += AlsoFailedAfterwards + strings.Join(failedNames, ", ")
 		}
-		d.Reason = defaultEndReason(end) + AlsoFailedAfterwards + strings.Join(names, ", ")
+		if len(allowedNames) > 0 {
+			d.Reason += AllowedToFailAfterwards + strings.Join(allowedNames, ", ")
+		}
 	}
 	return d
 }
@@ -631,6 +641,11 @@ func endAfterFailureSteps(v View, failure map[int64]bool) Decision {
 // AlsoFailedAfterwards is added to the end reason of a failed run when a step
 // of its on_failure block failed too; the names of the steps follow.
 const AlsoFailedAfterwards = " Also failed afterwards: "
+
+// AllowedToFailAfterwards is added to the end reason of a failed run when a
+// step of its on_failure block with allow_failure failed: it did not fail the
+// run, but the run's reader should not lose it. The names follow.
+const AllowedToFailAfterwards = " Allowed to fail afterwards: "
 
 // decideReconciling leaves needs_reconciliation only for a final state. While
 // any leg is unknown or unsettled (a check-again leg was requeued) the run

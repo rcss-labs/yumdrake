@@ -160,12 +160,15 @@ func TestDecideAFailedAllowedFailureStepOfOnFailureIsNotNamedAfterwards(t *testi
 	v.Run.FailureStepsStartedAt = &at
 	v.Legs = withRevalidated(stepLeg(10, 1, "s1", "failed"), stepLeg(11, 2, "s1", "failed"), stepLeg(12, 3, "s1", "succeeded"))
 	d := Decide(v)
-	if d.NewState != "failed" || strings.Contains(d.Reason, "tell") || strings.Contains(d.Reason, AlsoFailedAfterwards) {
-		t.Fatalf("decision = %+v, want failed without naming the allowed failure step", d)
+	if d.NewState != "failed" || strings.Contains(d.Reason, AlsoFailedAfterwards) {
+		t.Fatalf("decision = %+v, want failed without calling the allowed failure a failure", d)
+	}
+	if want := "no step succeeded" + AllowedToFailAfterwards + "tell"; d.Reason != want {
+		t.Fatalf("reason = %q, want %q", d.Reason, want)
 	}
 	v.Legs = withRevalidated(stepLeg(10, 1, "s1", "failed"), stepLeg(11, 2, "s1", "failed"), stepLeg(12, 3, "s1", "failed"))
 	d = Decide(v)
-	if want := "no step succeeded" + AlsoFailedAfterwards + "page"; d.Reason != want {
+	if want := "no step succeeded" + AlsoFailedAfterwards + "page" + AllowedToFailAfterwards + "tell"; d.Reason != want {
 		t.Fatalf("reason = %q, want %q", d.Reason, want)
 	}
 }
@@ -186,5 +189,30 @@ func TestAllowedFailuresAreListedByStepThenService(t *testing.T) {
 	}
 	if text := AllowedWarningsReason(many); text != "Succeeded with warnings: warm failed for a, b, c, d, e and 3 more" {
 		t.Errorf("reason = %q", text)
+	}
+}
+
+func TestDecideAnAllowedLegSettledAsFailedWithSkippedDependentsStillFailsTheRun(t *testing.T) {
+	// The person settled the unknown leg of "warm" as failed; its dependents were
+	// skipped while it was unknown. Skipped legs are no successes: the run failed.
+	v := allowView("needs_reconciliation", stepLeg(10, 1, "api", "failed"),
+		stepLeg(20, 2, "api", "skipped"), stepLeg(30, 3, "api", "skipped"), stepLeg(40, 4, "api", "pending"))
+	d := Decide(v)
+	if !d.StartFailureSteps || d.NewState != "running" {
+		t.Fatalf("decision = %+v, want the failure steps released", d)
+	}
+	v = allowView("running", stepLeg(10, 1, "api", "failed"),
+		stepLeg(20, 2, "api", "skipped"), stepLeg(30, 3, "api", "skipped"), stepLeg(40, 4, "api", "succeeded"))
+	at := v.Now
+	v.Run.FailureStepsStartedAt = &at
+	if d := Decide(v); d.NewState != "failed" || !d.ReleaseLocks {
+		t.Fatalf("decision = %+v, want failed", d)
+	}
+}
+
+func TestAllowedFailuresLeaveAnUnknownLegOut(t *testing.T) {
+	v := allowView("running", stepLeg(10, 1, "api", "unknown"))
+	if got := AllowedFailures(v.Steps, v.Legs); len(got) != 0 {
+		t.Fatalf("allowed failures = %+v", got)
 	}
 }
