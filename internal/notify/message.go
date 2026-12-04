@@ -35,6 +35,11 @@ type Event struct {
 	// Updated and Total count services, for finished.
 	Updated, Total int
 	Failures       []Failure // for finished
+	// AlsoFailed are the steps of the job's on_failure block that failed after
+	// the run did (one per step and service); RestoreNote says why the automatic
+	// restore was not made, "" when there is nothing to say. Both are for finished.
+	AlsoFailed  []Failure
+	RestoreNote string
 	// Groups are what the run deploys, group by group, for the card's fields.
 	Groups []GroupVersion
 	// ApprovalExpires is how long an approver has, for approval_requested.
@@ -68,6 +73,12 @@ func Text(e Event, publicURL string) string {
 		body = fmt.Sprintf("%s: \"%s\" in %s. %d of %d services updated.", outcome(r.State), e.JobTitle, r.Environment, e.Updated, e.Total)
 		if len(e.Failures) > 0 {
 			body += "\n" + failureLine(e.Failures)
+		}
+		if len(e.AlsoFailed) > 0 {
+			body += "\n" + alsoFailedLine(e.AlsoFailed)
+		}
+		if e.RestoreNote != "" {
+			body += "\n" + slackEscape(e.RestoreNote)
 		}
 	default:
 		body = fmt.Sprintf("Run %d: %s", r.ID, e.Kind)
@@ -105,6 +116,28 @@ func failureLine(failures []Failure) string {
 		parts = append(parts, fmt.Sprintf("%s (%s)", slackEscape(f.Service), slackEscape(truncateRunes(f.Short, maxShortRunes))))
 	}
 	line := "Failed: " + strings.Join(parts, ", ")
+	if more := len(failures) - len(listed); more > 0 {
+		line += fmt.Sprintf(", and %d more", more)
+	}
+	return line
+}
+
+// alsoFailedLine lists the failure steps that failed, with the service each
+// failed for.
+func alsoFailedLine(failures []Failure) string {
+	listed := failures
+	if len(listed) > maxListedFailures {
+		listed = listed[:maxListedFailures]
+	}
+	parts := make([]string, 0, len(listed))
+	for _, f := range listed {
+		part := slackEscape(f.Step) + " for " + slackEscape(f.Service)
+		if f.Short != "" {
+			part += " (" + slackEscape(truncateRunes(f.Short, maxShortRunes)) + ")"
+		}
+		parts = append(parts, part)
+	}
+	line := "Also failed afterwards: " + strings.Join(parts, ", ")
 	if more := len(failures) - len(listed); more > 0 {
 		line += fmt.Sprintf(", and %d more", more)
 	}

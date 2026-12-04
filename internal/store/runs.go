@@ -332,6 +332,33 @@ func UpdateRunState(ctx context.Context, tx DBTX, id int64, state, waitReason st
 	return fmt.Errorf("update run state: %w", ErrRunFinal)
 }
 
+// MarkFailureStepsStarted records, once, when the run released the steps of its
+// on_failure block. The caller holds the run lock.
+func MarkFailureStepsStarted(ctx context.Context, tx DBTX, id int64, at time.Time) error {
+	tag, err := tx.Exec(ctx,
+		"UPDATE runs SET failure_steps_started_at = coalesce(failure_steps_started_at, $2) WHERE id = $1", id, dbTime(at))
+	if err != nil {
+		return fmt.Errorf("mark failure steps started: %w", mapError(err))
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("mark failure steps started: %w", ErrNotFound)
+	}
+	return nil
+}
+
+// SetRestoreNote records why the automatic restore of a failed run was not
+// made. The caller holds the run lock.
+func SetRestoreNote(ctx context.Context, tx DBTX, id int64, note string) error {
+	tag, err := tx.Exec(ctx, "UPDATE runs SET restore_note = $2 WHERE id = $1", id, note)
+	if err != nil {
+		return fmt.Errorf("set restore note: %w", mapError(err))
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("set restore note: %w", ErrNotFound)
+	}
+	return nil
+}
+
 // SetEndReason records why a run ended. The caller holds the run lock and sets
 // it together with the move to a final state.
 func SetEndReason(ctx context.Context, tx DBTX, id int64, reason string) error {

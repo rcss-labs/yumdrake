@@ -103,6 +103,12 @@ func Compose(e Event, publicURL string) Message {
 			extra = append(extra, Block{"type": "section", "text": mrkdwn(failureList(e.Failures))})
 			buttonText, buttonPrimary = "See what failed", true
 		}
+		if len(e.AlsoFailed) > 0 {
+			extra = append(extra, Block{"type": "section", "text": mrkdwn(alsoFailedLine(e.AlsoFailed))})
+		}
+		if e.RestoreNote != "" {
+			extra = append(extra, Block{"type": "section", "text": mrkdwn(slackEscape(e.RestoreNote))})
+		}
 	default:
 		headline = slackEscape(e.Kind)
 	}

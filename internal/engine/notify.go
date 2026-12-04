@@ -92,9 +92,12 @@ func (e *Engine) describeOutcome(ctx context.Context, tx pgx.Tx, event *notify.E
 	}
 	stepName := map[int64]string{}
 	stepPosition := map[int64]int{}
+	afterwards := failureStepIDs(steps)
+	stepOrder := map[string]int{}
 	for _, s := range steps {
 		stepName[s.ID] = s.Name
 		stepPosition[s.ID] = s.Position
+		stepOrder[s.Name] = s.Position
 	}
 
 	allSucceeded := map[string]bool{}
@@ -102,6 +105,14 @@ func (e *Engine) describeOutcome(ctx context.Context, tx pgx.Tx, event *notify.E
 	failurePosition := map[string]int{}
 	for _, l := range legs {
 		if l.Kind != "step" || l.StepID == nil {
+			continue
+		}
+		if afterwards[*l.StepID] {
+			// A step that runs after a failure does not count towards the services
+			// updated; when it failed, the message lists it on its own.
+			if l.State == legFailed || l.State == legUnknown {
+				event.AlsoFailed = append(event.AlsoFailed, notify.Failure{Service: l.Service, Step: stepName[*l.StepID], Short: l.FailureShort})
+			}
 			continue
 		}
 		if _, seen := allSucceeded[l.Service]; !seen {
@@ -131,6 +142,14 @@ func (e *Engine) describeOutcome(ctx context.Context, tx pgx.Tx, event *notify.E
 		event.Failures = append(event.Failures, f)
 	}
 	sort.Slice(event.Failures, func(i, j int) bool { return event.Failures[i].Service < event.Failures[j].Service })
+	sort.SliceStable(event.AlsoFailed, func(i, j int) bool {
+		a, b := event.AlsoFailed[i], event.AlsoFailed[j]
+		if stepOrder[a.Step] != stepOrder[b.Step] {
+			return stepOrder[a.Step] < stepOrder[b.Step]
+		}
+		return a.Service < b.Service
+	})
+	event.RestoreNote = event.Run.RestoreNote
 	return nil
 }
 
