@@ -51,7 +51,7 @@ var (
 	eventsSelectorFields = []string{"region", "tags", "bus"}
 	envFileFields        = []string{"name", "source_env_path", "destination_env_path"}
 	tomlFields           = []string{"name", "source_toml_path", "destination_toml_path", "source_account"}
-	jobFile              = []string{"job", "title", "folder", "environment", "groups", "approval", "notify", "steps"}
+	jobFile              = []string{"job", "title", "folder", "environment", "inputs", "groups", "approval", "notify", "steps"}
 	jobEnvironment       = []string{"labels"}
 	groupFields          = []string{"label", "services"}
 	approvalFields       = []string{"when", "expires", "slack"}
@@ -60,7 +60,7 @@ var (
 	stepFields           = []string{
 		"name", "use", "group", "max_parallel", "timeout", "stable_for", "count", "needs", "when",
 		"do", "from", "from_account", "to", "to_account", "target", "account", "max_objects",
-		"repo", "ref", "from_region", "tag",
+		"repo", "ref", "from_region", "tag", "workflow", "inputs",
 		"image", "code", "path", "keep", "env", "secrets", "cpu", "memory", "retries_on_interruption", "cache",
 		"delete", "last", "cache_control", "allow_shrink", "replace_all",
 		"distribution", "paths",
@@ -70,6 +70,7 @@ var (
 		"command", "container",
 		"channel", "text", "retry",
 	}
+	inputFields        = []string{"type", "title", "help", "default", "required", "min", "max", "max_length", "pattern", "options"}
 	retryFields        = []string{"attempts", "wait"}
 	cacheControlFields = []string{"match", "value"}
 	needFields         = []string{"step", "scope"}
@@ -195,6 +196,11 @@ func ParseJobWith(file string, data []byte, resolve IncludeResolver) (job Job, p
 	job.Labels = p.labels(labelsNode, "environment.labels")
 	if labelsNode != nil {
 		job.LabelsLine = labelsNode.Line
+	}
+
+	job.Inputs = []Input{}
+	if node := fields["inputs"]; node != nil {
+		job.Inputs = p.inputs(node)
 	}
 
 	job.Groups = p.groups(p.require(fields, root, "groups"))

@@ -251,6 +251,18 @@ function lambdaInvokeWords(step: PlanStep): Pick<StepDescription, "headline" | "
   return { headline: `Call function ${target} in ${fn?.region ?? ""}`, details };
 }
 
+/** Plain words for a github-workflow: what is started where, with which inputs, and that a start is never repeated. */
+function githubWorkflowWords(step: PlanStep): Pick<StepDescription, "headline" | "details"> {
+  const inputs = Object.entries(step.inputs ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return {
+    headline: `Start workflow ${step.workflow ?? ""} of ${step.repo ?? ""} at ${step.ref ?? ""} and wait for its run`,
+    details: [
+      inputs.length > 0 ? `Inputs: ${inputs.map(([name, value]) => `${name}=${value}`).join(", ")}` : "No inputs.",
+      "Only a run that ends in success passes. A start that got no answer is never sent again, and Restore does not cover it.",
+    ],
+  };
+}
+
 function eventsWords(step: PlanStep): Pick<StepDescription, "headline" | "details"> {
   const rules = step.rules ?? [];
   const verb = { disable: "Disable", enable: "Enable" }[step.do ?? ""] ?? "Act on";
@@ -399,6 +411,8 @@ function describeAction(step: PlanStep): StepDescription {
       return { ...base, ...lambdaDeployWords(step), unreadable };
     case "lambda-invoke":
       return { ...base, ...lambdaInvokeWords(step), unreadable };
+    case "github-workflow":
+      return { ...base, ...githubWorkflowWords(step), unreadable };
     case "restore-lambda": {
       const restore = step.restore_lambda;
       return {

@@ -647,6 +647,7 @@ Placeholders work in these fields, and only in these:
 | --- | --- |
 | `s3-action` | `from` and `from_account` with `do: get`; `to` and `to_account` with `do: put`; `target` and `account` with `do: delete`. |
 | `lambda-deploy` | `from`, when it is an `s3://` address. |
+| `github-workflow` | `ref` and the values of `inputs`. `repo` and `workflow` are written out. |
 | `lambda-invoke` | `payload`, which is JSON: here `{name}` is a placeholder only when `name` is a var or one of the usual names, and any other brace is JSON. The result must be valid JSON; a var that holds a quote or a brace can break it, and the plan then refuses the step. |
 | `asg-action` | `min`, `max` and `desired` with `do: set`. The text must fill in to a whole number from 0 to 10000. |
 | `ecs-scale` | `min`, `max` and `desired`, as for `asg-action`. |
@@ -654,7 +655,7 @@ Placeholders work in these fields, and only in these:
 | `run-code` | The values of `env`. |
 | `s3-publish` | `to` and `to_account`. |
 | `cf-invalidation` | `distribution` and every item of `paths`. |
-| `verify` | `url`. A health address of a service (the `url` of its `health` block) takes the same placeholders. |
+| `verify` | `url`. The `url` and `expect_text` of a service's `health` block take only `{env}`, `{label}`, `{service}`, `{account}` and the service's vars (not `{input.x}`, `{version}`, `{run}`, `{steps.x}` or `{param.x}`). The plan still checks that the service's ECS service exists when it has one, also for a job with only health steps. |
 
 A path in the workspace (`to` of a get, `from` of a put or a publish, `path`, `keep`) is never filled in. It must be plain text, so that the files a step reads can be matched with the files another step wrote.
 
@@ -1092,6 +1093,25 @@ With `alias` the step publishes a version and points the alias at it, and it can
 ```
 
 The call waits for the answer, for `timeout` (default 1 minute, at most 15). A function that fails answers with status 200 and a function error; that fails the step with the function's own error type and message, and the tail of its log. A call that got no answer ends unknown and is never repeated, because the function may have run. Restore does not cover it.
+
+### Action: github-workflow
+
+`github-workflow` starts a GitHub Actions workflow and waits for its run, so a test suite or a build that already lives in GitHub is one step of a run.
+
+```yaml
+  - name: e2e-tests
+    use: github-workflow
+    group: backends
+    repo: example-org/e2e
+    workflow: smoke.yml
+    ref: main
+    inputs: { env: "{env}", version: "{version}" }
+    timeout: 30m
+```
+
+`repo` is `owner/name`, written out, and the GitHub connection of the owner reaches it ([Connect GitHub](connect-github.md#let-a-step-start-workflows)). `workflow` is the file name in `.github/workflows`, and the workflow needs the `workflow_dispatch` trigger. `ref` is optional (default: the repository's default branch). `inputs` are at most 10 names with values of at most 1000 characters, placeholders allowed.
+
+The plan checks the workflow, the trigger and the connection's permission, so a missing permission or trigger is a plan problem and not a failure in the middle of a run. The run passes only when the workflow run's conclusion is `success`; its link is in the log, and a failed run lists the failed jobs. A start that got no answer is never sent again, and the leg follows only the run whose id GitHub gave it: without one it lists the runs that could be its own and ends unknown for a person to decide. `retry` is not allowed. Every service of the group gets its own leg and so its own start: use a group with one service for a workflow that should start once. See the [YAML reference](../yaml-reference.md#github-workflow).
 
 ### Action: s3-action
 
@@ -2134,7 +2154,7 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `approval.slack` | No | A channel starting with `#`, in quotes, or `none`. |
 | `notify.slack` | No | A channel name starting with `#`, in quotes. Also used for approval messages when `approval.slack` is not set. |
 | `steps[].name` | Yes | A name, unique in the job. |
-| `steps[].use` | Yes | An action: `copy-config`, `ecr-promote`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ecs-scale`, `ecs-run-task`, `ec2-action`, `asg-action`, `events-rule`, `lambda-deploy`, `lambda-invoke`, `s3-action`, `run-code`, `s3-publish`, `cf-invalidation` or `slack-message`. |
+| `steps[].use` | Yes | An action: `copy-config`, `ecr-promote`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ecs-scale`, `ecs-run-task`, `ec2-action`, `asg-action`, `events-rule`, `lambda-deploy`, `lambda-invoke`, `github-workflow`, `s3-action`, `run-code`, `s3-publish`, `cf-invalidation` or `slack-message`. |
 | `steps[].alias`, `steps[].qualifier`, `steps[].payload` | No | `alias` on `lambda-deploy`; `qualifier` and `payload` on `lambda-invoke`. See [Action: lambda-deploy](#action-lambda-deploy). |
 | `steps[].group` | Yes | A group id from `groups`. |
 | `steps[].needs` | No | Step names, or mappings with `step` and `scope` (`step` or `service`). |
@@ -2176,3 +2196,11 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `steps[].expect_text` | No | On `verify`, with `url`. Text of at most 1024 bytes. |
 
 The [YAML reference](../yaml-reference.md), in the same documentation folder as this guide, lists every rule in full.
+
+## Ask a question when a run starts
+
+Declare `inputs` in the job and write `{input.name}` where the answer goes, or in a step's `when`. The person starting the run answers in the web form (shown after the selection) or with `--input name=value` on the command line. The answers are kept with the run, shown to approvers and are not secret. See [Inputs](../yaml-reference.md#inputs) for every field and rule.
+
+```sh
+yumdrake run resize-workers --env dev-02 --input workers=8 --input reason="peak load"
+```

@@ -805,6 +805,7 @@ function saveSchedule(me: Me | null, body: unknown, existing?: Omit<Schedule, 'c
     environment: environmentName,
     label: environment.label,
     selection,
+    inputs: Object.fromEntries(Object.entries(fields(request.inputs)).map(([name, value]) => [name, String(value)])),
     kind,
     weekdays: kind === 'weekly' ? weekdays : [],
     time: kind === 'weekly' ? time : '',

@@ -134,7 +134,7 @@ environments:
 | `environments.<env>.ecs_service` | string | With `ecr_repository` | A full ECS service ARN: `arn:aws:ecs:<region>:<account>:service/<cluster>/<service>`. The account must be the one the environment is listed under in `accounts.yaml`. Write both `ecs_service` and `ecr_repository`, or neither. |
 | `environments.<env>.ecr_repository` | string | With `ecs_service` | A full repository URI: `<account>.dkr.ecr.<region>.amazonaws.com/<repository>`. |
 | `environments.<env>.lambda` | mapping | For `lambda-deploy` and `lambda-invoke` | The one Lambda function of the service in this environment: `function` (the name, letters, digits, `-` and `_`, at most 64 characters, no ARN and no qualifier) and `region`. Steps that act on a function run only for services that have the block. Two services of one environment may not name the same function. `ecr_repository` may stand alone beside `lambda` (the image form of `lambda-deploy`). |
-| `environments.<env>.health` | mapping | For `verify` with `health: true` | The health address of the service in this environment, kept once instead of in every job: `url` (required; the rules of the `url` of a `verify` step: `http://` or `https://`, placeholders work, the runner's address rules apply when it is asked), `expect_status` (optional, 100 to 599, default 200) and `expect_text` (optional, at most 1024 bytes). A `verify` step with `health: true` asks it; it runs only for services that have the block in the run's environment. See [Checking an address](how-to/write-the-yaml-files.md#checking-an-address). |
+| `environments.<env>.health` | mapping | For `verify` with `health: true` | The health address of the service in this environment, kept once instead of in every job: `url` (required; `http://` or `https://`, the runner's address rules apply when it is asked; only `{env}`, `{label}`, `{service}`, `{account}` and the service's vars work in it and in `expect_text`: `{input.x}`, `{version}`, `{run}`, `{steps.x}` and `{param.x}` are refused when the service file is read, because the block belongs to the inventory and not to one run), `expect_status` (optional, 100 to 599, default 200) and `expect_text` (optional, at most 1024 bytes). A `verify` step with `health: true` asks it; it runs only for services that have the block in the run's environment. The plan still checks that the ECS service exists when the service has one, also for a job whose only steps are `health` steps; the step itself reads nothing of ECS. See [Checking an address](how-to/write-the-yaml-files.md#checking-an-address). |
 | `environments.<env>.vars` | mapping | No | Named values for the placeholders of the steps. See [Vars](#vars). |
 | `environments.<env>.ec2`, `.asg`, `.events` | mapping | No | Machines or rules found by tag, for `ec2-action`, `asg-action` and `events-rule`: `region` (an AWS region) and `tags` (1 to 10 entries, keys not starting with `aws:`). `events` also takes `bus`, the name of an event bus (default: the default bus). See [Blocks: ec2, asg and events](how-to/write-the-yaml-files.md#blocks-ec2-asg-and-events). |
 | `environments.<env>.env_files` | list | No | Env files to copy from GitHub. |
@@ -263,6 +263,7 @@ steps:
 | `groups` | mapping | Yes | At least one group. The key is the group id (a name). |
 | `groups.<id>.label` | string | No | A display name. |
 | `groups.<id>.services` | list | Yes | At least one service name. Each service must exist in the inventory, appear in only one group of the job and only once, and the group needs at least one service in an environment the job's labels allow. |
+| `inputs` | mapping | No | Questions the person starting a run answers. See [Inputs](#inputs). |
 | `approval` | mapping | No | When present, `when` is required. |
 | `approval.when.labels` | list | Yes, with `approval` | Labels, each also listed in `environment.labels`. A run in an environment with one of these labels needs approval. |
 | `approval.expires` | duration | No | How long an approver has. Default `24h`. |
@@ -270,11 +271,11 @@ steps:
 | `notify.slack` | string | No | A channel name starting with `#`. See [Set up Slack notifications](how-to/set-up-slack-notifications.md). |
 | `steps` | list | Yes | At least one step. |
 | `steps[].name` | string | Yes | A name, unique in the job. |
-| `steps[].use` | string | Yes | One of `copy-config`, `ecr-promote`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ecs-scale`, `ecs-run-task`, `ec2-action`, `asg-action`, `events-rule`, `lambda-deploy`, `lambda-invoke`, `s3-action`, `git-checkout`, `run-code`, `s3-publish`, `cf-invalidation` and `slack-message`. |
+| `steps[].use` | string | Yes | One of `copy-config`, `ecr-promote`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ecs-scale`, `ecs-run-task`, `ec2-action`, `asg-action`, `events-rule`, `lambda-deploy`, `lambda-invoke`, `github-workflow`, `s3-action`, `git-checkout`, `run-code`, `s3-publish`, `cf-invalidation` and `slack-message`. |
 | `steps[].group` | string | Yes | A group id defined in `groups`. |
 | `steps[].max_parallel` | integer | No | At least 1. How many legs of this step run at once. Not set means no limit. |
 | `steps[].when` | string | No | A one-line condition, in quotes. The step runs for a service only when it holds in the run's environment. See [When](#when). |
-| `steps[].timeout` | duration | No | On every action except `copy-config`. Overrides the default wait of the action (the runner's rollout timeout for the ECS actions; 30 minutes for `s3-action`, `git-checkout`, `run-code` and `s3-publish`; 15 minutes for `cf-invalidation`). On `run-code` at most `6h`. |
+| `steps[].timeout` | duration | No | On every action except `copy-config`. Overrides the default wait of the action (the runner's rollout timeout for the ECS actions; 30 minutes for `s3-action`, `git-checkout`, `run-code`, `s3-publish` and `github-workflow`; 15 minutes for `cf-invalidation`). On `run-code` and `github-workflow` at most `6h`. |
 | `steps[].retry` | mapping | No | Only on `verify`, `git-checkout`, `run-code`, `cf-invalidation`, `ecs-scale`, `ecr-promote` and `s3-action` with `do: get`. Tries a failed leg again. See [retry](#retry). |
 | `steps[].retry.attempts` | integer | With `retry` | The total number of tries, 2 to 5. |
 | `steps[].retry.wait` | duration | No | The pause before each new try, `0s` to `10m`. Default `10s`. |
@@ -290,7 +291,7 @@ steps:
 | `steps[].container` | text | No | The container of the service's task definition that runs `command`. Without it, the task definition's only essential container. Only on `ecs-run-task` steps. |
 | `steps[].from` on `lambda-deploy` | string | No | The package: an `s3://bucket/key.zip` object, a workspace path (a folder, which is zipped, or a `.zip` file) or, left out, the container image of the service's `ecr_repository` at the group's version. Must match how the function is deployed (zip or image). |
 | `steps[].alias` | string | No | Only on `lambda-deploy`. An alias of the function that must exist. The step publishes a version and points the alias at it. Without it the code is updated and a version is published, but no alias is moved, and the step cannot be restored. |
-| `steps[].payload` | string (JSON) | No | Only on `lambda-invoke`. The JSON sent to the function, at most 6000 characters once filled in; default `{}`. In it `{name}` is a placeholder only when `name` is a var or one of the usual names; other braces are JSON. It must be valid JSON once filled in: a var that holds a quote or a brace can break it, and the plan refuses that. |
+| `steps[].payload` | string (JSON) | No | Only on `lambda-invoke`. The JSON sent to the function, at most 6000 characters once filled in; default `{}`. In it `{name}` is a placeholder only when `name` is a var or one of the usual names; other braces are JSON. It must be valid JSON once filled in: a var that holds a quote or a brace can break it, and the plan refuses that. `{input.name}` works too (see [Inputs](#inputs)): inside a JSON string the answer is inserted escaped, so whatever is typed stays one string value; outside a string only an `integer` or `boolean` input is allowed (it becomes a JSON number or `true`/`false`), and a `text` or `choice` input there is refused when the files are read (`input "x" is a text input and must be inside quotes in the payload`). The built-in placeholders and vars are not escaped. |
 | `steps[].qualifier` | string | No | Only on `lambda-invoke`. An alias or a version number to call. Left out: the unpublished code. |
 | `steps[].expect_text` on `lambda-invoke` | string | No | The answer must contain this text. |
 | `steps[].needs` | list | No | Each item is a step name, or a mapping with `step` and `scope`. |
@@ -303,8 +304,10 @@ The fields of the actions for files, builds and websites. Each is allowed only o
 | --- | --- | --- | --- |
 | `steps[].do` | string | `s3-action` | Required. `get`, `put` or `delete`. |
 | `steps[].from` | string | `s3-action` (`get`, `put`), `s3-publish` | `get`: an S3 location `s3://<bucket>/<key>`; a key that ends with `/`, or none, is a folder. `put` and `s3-publish`: a workspace path. |
-| `steps[].repo` | string | `git-checkout` | Required. The GitHub repository as `owner/name`, written out: no placeholders, because the owner decides which GitHub connection reads it. |
-| `steps[].ref` | string | `git-checkout` | Required. The branch or tag to check out, usually `"{version}"`. Placeholders work. Once filled in it must be a valid branch or tag name. |
+| `steps[].repo` | string | `git-checkout`, `github-workflow` | Required. The GitHub repository as `owner/name`, written out: no placeholders, because the owner decides which GitHub connection reads it. |
+| `steps[].ref` | string | `git-checkout`, `github-workflow` | `git-checkout`: required, the branch or tag to check out, usually `"{version}"`. `github-workflow`: optional, the branch or tag the workflow runs at; left out, the repository's default branch. Placeholders work. Once filled in it must be a valid branch or tag name. |
+| `steps[].workflow` | string | `github-workflow` | Required. The file name of the workflow in `.github/workflows` of the repository, such as `smoke.yml`: no path, ending in `.yml` or `.yaml`, no placeholders. The workflow must have the `workflow_dispatch` trigger. |
+| `steps[].inputs` | mapping | `github-workflow` | Optional. The inputs of the workflow: at most 10 names (letters, digits, `_` and `-`), each value text of at most 1000 characters, once filled in. Placeholders work in the values. A value is data: it can never change the repository, the workflow or the ref. |
 | `steps[].to` | string | `s3-action` (`get`, `put`), `s3-publish`, `git-checkout` | `get`: a workspace path. `git-checkout`: the workspace folder the repository's files land in. `put`: an S3 location (a folder needs a key ending in `/`). `s3-publish`: an S3 folder whose key ends with `/`; the whole bucket is refused. |
 | `steps[].from` | string | `ecr-promote` | Required. The source repository name, such as `apps/{service}`. Placeholders work. Once filled in it must be a valid ECR repository name. |
 | `steps[].from_region` | string | `ecr-promote` | The source repository's region. Default: the region of the service's `ecr_repository`. |
@@ -355,6 +358,7 @@ What each action does:
 | `asg-action` | `do: stop` records min, max and desired in the tag `yumdrake:resume` of the group and sets min and desired to 0; `start` puts them back and removes the tag (nothing recorded: a group with instances is left alone, an empty one takes `count`, otherwise the step fails); `set` applies the given `min`, `max` and `desired`; `refresh` starts an instance refresh and waits for `Successful`. At most 20 groups; acts only on the groups the plan listed. | No |
 | `events-rule` | `do: disable` tags each enabled rule that the service's `events` block selects (on its bus, all tags matching, not managed by an AWS service) with `yumdrake:resume` and switches it off; a rule that is already off is left alone and gets no tag. `enable` switches on only the rules that carry the tag and then removes it; a disabled rule without it stays off. At most 50 rules; acts only on the rules the plan listed and fails with `the rules changed since planning: <n> found, <m> planned` otherwise. Nothing to wait for. | No |
 | `lambda-deploy` | Puts a package on the function of the service's `lambda` block: an S3 zip, a workspace folder or `.zip` file, or an ECR image by digest. Then it publishes a version whose description is `yumdrake run <run> leg <leg>, <version or "no version">`, and with `alias` it points the alias at that version, only if the alias still points at the version the plan saw and has not changed since it was read (AWS refuses the move otherwise and the step says the alias was changed). An alias that splits traffic between two versions is refused in the plan, when the step runs and in restore: `alias "x" of function "y" splits traffic between versions; lambda-deploy cannot move it`. Without `alias` a version is published, no alias is moved and the step cannot be restored. The plan fails for the wrong kind of package: `function "x" is deployed from a container image, but the step gives a zip` and `function "x" is deployed from a zip, but the step gives a container image`. A workspace entry that is a file must end in `.zip`: `from "src/handler.js" is a file, not a folder or a .zip`. A package sent directly may be at most 50 MB: `the package is <n> MB; a package sent directly may be at most 50 MB. Put it in S3 and use an s3:// from`. A folder is zipped with sorted names, a fixed time and fixed modes; the workspace does not keep file modes, so only a top-level `bootstrap` is made executable (when other files must be executable, build a `.zip` in `run-code` and deploy that). A function that already holds the package is not updated again. After the update the function must hold the planned package (the same image digest); an S3 object in a bucket without versioning is checked by its ETag again right before the update. A function whose earlier update ended Failed can be deployed to: a good package recovers it. Every change is one call to AWS that the SDK never repeats; after an unanswered call the leg reads the function and goes on, it never sends a different package and never publishes two versions. A package AWS rejects (for example `InvalidZipFileException`) fails the step. A cancel stops the step before the next change and says what was done (`the function's code was updated; no version was published and the alias was not moved`). | Only if a field writes `{version}`, or for the image form |
+| `github-workflow` | Starts a GitHub Actions workflow with `inputs` and waits for its run to finish, at most `timeout` (default 30 minutes, at most 6 hours). Passes only when the run's conclusion is `success`: `failure`, `cancelled`, `skipped`, `timed_out`, `neutral` and every other conclusion fail the step. See [github-workflow](#github-workflow). | Only if a field writes `{version}` |
 | `lambda-invoke` | Calls the function (`qualifier` if given) with `payload` and waits for the answer, at most `timeout` (default 1 minute, at most 15). Fails on a function error (status 200 with a `FunctionError`), on a status other than 200 and when `expect_text` is missing from the first 1 MiB of the answer. The SDK never sends the call again, so a function runs at most once per step. A call that got no answer ends unknown and is never repeated. The log shows the first 2000 characters of the answer and the tail of the function's log. | No |
 | `s3-action` | `get` copies S3 objects (or a folder) into the run's workspace; `put` copies a workspace file or folder to S3 and never deletes; `delete` removes the objects of `target`. `get` fails with `the object changed since planning` when an object is not the one the plan saw; `delete` fails with `the objects under <target> changed since planning: <n> found, <m> planned` and deletes nothing. | Only if a field writes `{version}` |
 | `ecr-promote` | Copies the version's image, by digest, from the source repository `from` into the service's `ecr_repository` in the run's environment, so a later `ecs-deploy` deploys exactly that image. See [ecr-promote](#ecr-promote). | Yes |
@@ -366,7 +370,7 @@ What each action does:
 
 A group needs a version when any of its steps uses `copy-config` or `ecs-deploy`, or writes `{version}` in a field that takes placeholders. A group whose steps use only the other actions takes no version: the web application shows no version picker for it, the command line needs no `--set`, and giving a version is the error `group "x" takes no version: none of its steps deploys a version`. A group with a `copy-config` step followed by `ecs-restart` needs a version, because `copy-config` reads the config branch of that version. In the API the job definition marks each group with `needs_version`.
 
-Runs of `ecr-promote`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ecs-scale`, `ecs-run-task`, `ec2-action`, `asg-action`, `events-rule`, `s3-action`, `git-checkout`, `run-code`, `cf-invalidation`, `slack-message` and `lambda-invoke` cannot be restored. The inverse of a shutdown is a job with `ecs-resume`, and the inverse of `events-rule` `disable` is a job with `enable`. A run of `s3-publish` can be restored: Restore puts back the files a publish replaced or removed and removes the files it added, leaving alone anything changed since. A run of `lambda-deploy` with an `alias` can be restored: Restore points the alias back at the version it held before, but only while it still points at the version that run set; if somebody moved it since, it is left as it is and the restore says so. A `lambda-deploy` without `alias` cannot be restored. Restoring does not undo the update of the function's unpublished code. A restore of a restore points the alias forward again.
+Runs of `ecr-promote`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ecs-scale`, `ecs-run-task`, `ec2-action`, `asg-action`, `events-rule`, `s3-action`, `git-checkout`, `run-code`, `cf-invalidation`, `slack-message`, `github-workflow` and `lambda-invoke` cannot be restored. The inverse of a shutdown is a job with `ecs-resume`, and the inverse of `events-rule` `disable` is a job with `enable`. A run of `s3-publish` can be restored: Restore puts back the files a publish replaced or removed and removes the files it added, leaving alone anything changed since. A run of `lambda-deploy` with an `alias` can be restored: Restore points the alias back at the version it held before, but only while it still points at the version that run set; if somebody moved it since, it is left as it is and the restore says so. A `lambda-deploy` without `alias` cannot be restored. Restoring does not undo the update of the function's unpublished code. A restore of a restore points the alias forward again.
 
 ### Steps files and include
 
@@ -415,8 +419,74 @@ A name in braces in a field that takes placeholders is filled in once for every 
 | `{account}` | The environment's AWS account. |
 | `{run}` | The run's number. Refused in an account field (`an account cannot depend on {run}`). |
 | any var | The var of the service in that environment. |
+| `{input.name}` | The answer to the job's input `name`. See [Inputs](#inputs). Refused in an account field (`an account cannot depend on an input`). |
 
-Placeholders work in: `ref` (`git-checkout`), `from` and `from_account` (`s3-action` `get`), `to` and `to_account` (`put`), `target` and `account` (`delete`), the values of `env`, `to` and `to_account` of `s3-publish`, `distribution` and `paths` of `cf-invalidation`, and `url` of `verify` (and the `url` of a service's `health` block). They never work in a workspace path, in `image` or in `code`. `{{` and `}}` write a literal brace. An unknown name is an error (`unknown placeholder {x}`), found in every environment the job may run in when the file is read. Once filled in, an account must be 12 digits, an S3 location well formed, a distribution an ARN and a URL an `http` or `https` address.
+Placeholders work in: `ref` (`git-checkout`, `github-workflow`), the values of `inputs` (`github-workflow`), `from` and `from_account` (`s3-action` `get`), `to` and `to_account` (`put`), `target` and `account` (`delete`), the values of `env`, `to` and `to_account` of `s3-publish`, `distribution` and `paths` of `cf-invalidation`, and `url` of `verify`. The `url` and `expect_text` of a service's `health` block take only `{env}`, `{label}`, `{service}`, `{account}` and the service's vars; the block belongs to the inventory, so `{input.x}`, `{version}`, `{run}`, `{steps.x}` and `{param.x}` are refused when the service file is read. They never work in a workspace path, in `image` or in `code`. `{{` and `}}` write a literal brace. An unknown name is an error (`unknown placeholder {x}`), found in every environment the job may run in when the file is read. Once filled in, an account must be 12 digits, an S3 location well formed, a distribution an ARN and a URL an `http` or `https` address.
+
+### Inputs
+
+A job can ask questions when a run starts, so "resize to 4" and "resize to 8" are not two jobs. The answers fill `{input.name}` in the fields that take placeholders, and in `when`.
+
+```yaml
+inputs:
+  workers:
+    title: Number of workers
+    type: integer
+    min: 0
+    max: 20
+    default: 4
+  clear_cdn:
+    title: Also clear the CDN
+    type: boolean
+    default: false
+  reason:
+    title: Why
+    type: text
+    required: true
+    max_length: 200
+  tier:
+    type: choice
+    options: [small, large]
+    default: small
+
+steps:
+  - name: resize
+    use: asg-action
+    group: workers
+    do: set
+    desired: "{input.workers}"
+  - name: invalidate
+    use: cf-invalidation
+    group: frontends
+    when: '{input.clear_cdn} == "true"'
+```
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `type` | string | Required: `text`, `integer`, `boolean` or `choice`. |
+| `title` | string | The label of the question. Default: the input's name. |
+| `help` | string | A line of explanation under the question. |
+| `default` | | The answer when none is given. For `choice` it must be one of `options`. |
+| `required` | boolean | Default false. A person must give an answer. An `integer` or `choice` input needs a `default` or `required`. A `text` input without either is the empty text, a `boolean` without a default is `false`. |
+| `min`, `max` | integer | `integer` only. Inclusive limits, within plus or minus 1000000000. |
+| `max_length` | integer | `text` only. Default and ceiling 500. |
+| `pattern` | string | `text` only. A regular expression the whole value must match. |
+| `options` | list | `choice` only. 2 to 50 texts. |
+
+Rules:
+
+- At most 20 inputs. A name follows the placeholder name rule (lowercase letters, digits and underscores, starting with a letter).
+- Values are plain text when used: an integer as digits, a boolean as `true` or `false`. In `when`, compare with a quoted text: `{input.clear_cdn} == "true"`.
+- A text value may not contain braces or control characters. Fields that have a shape (an S3 location, a URL, a number) are checked after filling in, when the run is created, and a bad result refuses the run and names the step and field.
+- `{input.x}` is refused in every account field (`an account cannot depend on an input`), so the accounts a run changes are fixed by the files. A `when` on an input is decided with the real answer when the run is planned, before the approval rules and the other-account check are worked out. So an answer can switch off a step, and with it the approval that step's account would have needed.
+- A text input put into a shell line, `ecs-run-task` `command`, or `run-code` `env` may contain shell characters such as `;`, `$`, `|` or quotes, because only braces and control characters are refused. Give such an input a `pattern` that allows only what the step needs, for example `pattern: '[a-z0-9-]+'`.
+- In a `lambda-invoke` `payload`, an input inside a JSON string is escaped once, for that JSON. When the string itself holds JSON (a `body` that the function parses again), a value with quotes or backslashes can change that inner JSON: give such an input a `pattern` without quotes and backslashes.
+- A size field (`min`, `max` or `desired` of `ecs-scale` and of `asg-action` `do: set`) that comes out empty once an input is filled in is refused, naming the step, the field and the input (`desired is empty because input "n" is empty`), because an empty size reads as not given. Everywhere else an empty value is a value: an optional text input left blank is the empty text, for example in a `run-code` `env` value or an `ecs-run-task` `command` item, and the shape checks of the field decide (a `slack-message` `text` or a location may not be empty).
+- `retry` and `timeout` take no input.
+- When the files are read, each step is checked with every input at a sample value (its default, else its minimum, its first option, `false` or one letter). An unknown input name is a problem: `step "x": {input.nope} is not an input of this job`. A `when` that uses an input counts as possibly true, so the "never runs" problem is not raised for it.
+- The answers are fixed when the run is created, kept with the run and shown on the run page and in the approval request. They are not secret and there is no secret type.
+- A schedule keeps the final answers, with the defaults filled in when it is saved, as a run does. It checks them again against the job as it is then each time it fires; a job that has since gained a required input, or lost one, makes the firing refused. "Run the failed services again" reuses the run's answers. A restore takes none.
+- Not supported: secret inputs, inputs per service or group, lists, inputs that depend on other inputs, and defaults that are placeholders.
 
 ### ecr-promote
 
@@ -502,6 +572,28 @@ Takes a repository from GitHub instead of a build from S3: the whole repository,
 - **Plan.** The ref is filled in and resolved to a commit through the GitHub connection of the repository's owner (Admin, GitHub). A branch or a tag name works. The plan pins the repository, the ref and the commit and shows `example-org/example-app@1.2.3 → 0123456789ab`; the run checks out exactly that commit, even if the branch moves before it starts, and an approval covers that commit. The plan fails with `no GitHub connection for owner "example-org": add one in Admin, GitHub`, `repository example-org/example-app not found, or the GitHub connection of example-org cannot read it` or `branch or tag "x" not found in example-org/example-app`.
 - **Run.** The runner downloads the archive of the pinned commit with the connection (read-only), removes the top folder GitHub puts around it and stores the tree as the workspace folder `to`. The log says `Checked out example-org/example-app at 1.2.3 (<commit>) into app: N files, M bytes.` The workspace rules apply: a repository with a symbolic link fails the step and names the link (`unsafe archive entry: "..." is a link; links are never unpacked`), and one that unpacks to more than `YUMDRAKE_WORKSPACE_MAX_UNPACKED_BYTES` or holds more than `YUMDRAKE_WORKSPACE_MAX_ENTRIES` entries fails the step. File modes are not kept, and neither are empty folders. Git history, submodules and LFS files are not part of the archive.
 - A later step reads the folder like any other workspace path: `run-code` with `path: app` and `needs: [checkout-app]`.
+
+### github-workflow
+
+```yaml
+- name: e2e-tests
+  use: github-workflow
+  group: backends
+  repo: example-org/e2e
+  workflow: smoke.yml
+  ref: main
+  inputs: { env: "{env}", version: "{version}" }
+  timeout: 30m
+```
+
+Runs a test suite or a build that already lives in GitHub Actions as one step of a run.
+
+- **Plan.** Through the GitHub connection of the repository's owner (Admin, GitHub) the plan checks that the workflow exists in the repository at `ref` (the default branch when you leave `ref` out; the plan then pins the branch it saw; a commit id is refused, because GitHub starts a workflow on a branch or tag), that the workflow has the `workflow_dispatch` trigger, and that the connection may start workflows there. The plan shows the repository, the workflow, the ref and the filled-in inputs, and an approval covers exactly those. A connection without the permission fails the plan with `the GitHub connection cannot start workflows in example-org/e2e: give it Actions read and write`; a workflow without the trigger fails it with `workflow smoke.yml in example-org/e2e cannot be started by hand: add the workflow_dispatch trigger`.
+- **Run.** The step starts the workflow, finds the run it made and waits for it to finish. The log shows the run's link; a failed run names its failed jobs. Only a conclusion of `success` passes.
+- **Never twice.** Each leg sends the start request once. The leg follows only the run whose id GitHub gave in its answer to that start, and never a run it found by searching, because a search cannot tell its run from another leg's, another job's or a person's. When the start got no answer, the answer named no run, or the record of the start was lost, the leg looks for 60 seconds only to tell you which runs exist, then ends **unknown**, naming at most five of them by link (or saying none appeared), and a person decides. The same holds after a restart or a takeover. `retry` is not allowed on the step. The timeout is counted from the first attempt's wait, so a restart does not begin it again.
+- **Cancel.** Cancelling the leg asks GitHub to cancel the workflow run; the leg then ends cancelled. When the `timeout` passes first, the run is cancelled the same way and the step fails.
+- **One start for each service.** A group's step has one leg for each service, so a group of three services starts the workflow three times. Use a group with one service for a workflow that should start once.
+- **Counted as a change.** Like `lambda-invoke`, the step counts as a change for approval and the cross-account rules, because a workflow can do anything. It takes no lock and cannot be restored. It needs a version only when a field writes `{version}`.
 
 ### retry
 
@@ -595,7 +687,8 @@ Two steps of one run may not write the same S3 location, and a folder may not be
 | `versions.sort: pushed cannot be used with versions.from` | Use `semver`. |
 | `versions.from "..." is invalid: expected github://<owner>/<repo> ...` | Write the owner and the repository out, with nothing after them. |
 | `versions.account cannot be used with a github:// versions.from` | Remove `versions.account`: the owner's GitHub connection lists the branches. |
-| `repo "..." is invalid: must be owner/name ...` | `git-checkout` takes `owner/name`, written out. |
+| `repo "..." is invalid: must be owner/name ...` | `git-checkout` and `github-workflow` take `owner/name`, written out. |
+| `workflow "..." must end with .yml or .yaml` | `workflow` is the file name of the workflow, without a path. |
 | `repo "..." : placeholders are not allowed in a repository` | Write the repository out; only `ref` takes placeholders. |
 | `no GitHub connection for owner "x": add one in Admin, GitHub` | Add a connection for the owner of the repository. |
 | `branch or tag "x" not found in o/r` | The ref names no branch or tag; check the version chosen for the run. |

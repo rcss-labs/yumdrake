@@ -52,7 +52,7 @@ const (
 // error, so the rule fails closed when an action is added.
 func (s Step) ChangeClass() (ChangeClass, error) {
 	switch s.Use {
-	case "copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "ecs-shutdown", "ecs-resume", "ec2-action", "asg-action", "lambda-deploy", "lambda-invoke", "restore-lambda", "events-rule", "ecs-scale", "ecs-run-task":
+	case "copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "ecs-shutdown", "ecs-resume", "ec2-action", "asg-action", "lambda-deploy", "lambda-invoke", "restore-lambda", "events-rule", "ecs-scale", "ecs-run-task", "github-workflow":
 		return ChangesOwnAccountOnly, nil
 	case "verify", "run-code", "git-checkout", "slack-message":
 		return ChangesNoAccount, nil
@@ -119,10 +119,16 @@ func EnvironmentsOfAccount(job Job, inv Inventory, account string) []ForeignEnvi
 // The result is sorted by account; an account with no environment the job may
 // run in is still listed, with no environments.
 func ForeignChanges(job Job, inv Inventory, environment Environment, chosen []ChosenService) ([]ForeignChange, error) {
+	return ForeignChangesWithInputs(job, inv, environment, chosen, nil)
+}
+
+// ForeignChangesWithInputs is ForeignChanges for a run whose job has inputs:
+// steps are filled in with the run's input values.
+func ForeignChangesWithInputs(job Job, inv Inventory, environment Environment, chosen []ChosenService, inputs map[string]string) ([]ForeignChange, error) {
 	found := map[string]map[string]bool{}
 	for _, c := range chosen {
 		block := inv.Services[c.Service].Environments[environment.Name]
-		values := PlaceholderValues(environment, c.Service, block.Vars, c.Version, "")
+		values := PlaceholderValuesWithInputs(environment, c.Service, block.Vars, c.Version, "", inputs)
 		for _, step := range job.Steps {
 			if step.Group != c.Group {
 				continue

@@ -353,5 +353,15 @@ func (e *Engine) CreateRerun(ctx context.Context, p auth.Principal, sourceRunID 
 	if err != nil {
 		return store.Run{}, err
 	}
-	return e.create(ctx, p, jobSourceID, envName, sel, via, autoStart, &sourceRunID)
+	// The inputs the source run was planned with are used again, and checked
+	// against the job the new run is planned from (it may have changed).
+	source, err := store.GetRun(ctx, e.db, sourceRunID)
+	if err != nil {
+		return store.Run{}, fmt.Errorf("re-run failed services of run %d: %w", sourceRunID, err)
+	}
+	inputs, err := DecodeInputs(source.Inputs)
+	if err != nil {
+		return store.Run{}, fmt.Errorf("re-run failed services of run %d: %w", sourceRunID, err)
+	}
+	return e.create(ctx, p, jobSourceID, envName, sel, inputs, via, autoStart, &sourceRunID)
 }

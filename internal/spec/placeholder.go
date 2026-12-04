@@ -1,6 +1,7 @@
 package spec
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -28,6 +29,15 @@ func validPlaceholderName(name string) bool {
 		return false
 	}
 	return name != ""
+}
+
+// validPlaceholderRef is a placeholder name as written in braces: a plain name,
+// or input.<name> for a job input. The input namespace is the only one with a dot.
+func validPlaceholderRef(name string) bool {
+	if rest, ok := InputNameOf(name); ok {
+		return validPlaceholderName(rest)
+	}
+	return validPlaceholderName(name)
 }
 
 // TemplatePart is a run of literal text or one placeholder. Name is empty for
@@ -67,7 +77,7 @@ func ParseTemplate(s string) ([]TemplatePart, error) {
 				return nil, errors.New("empty placeholder {}")
 			case strings.HasPrefix(name, "param."):
 				return nil, fmt.Errorf("{%s} can only be used in a steps file that a job includes, where `with` gives it a value", cutRunes(name, maxExcerptRunes))
-			case !validPlaceholderName(name):
+			case !validPlaceholderRef(name):
 				return nil, fmt.Errorf("invalid placeholder name {%s}: use lower-case letters, digits and underscores, starting with a letter", cutRunes(name, maxExcerptRunes))
 			}
 			flush()
@@ -142,7 +152,7 @@ func splitJSONText(s string) []TemplatePart {
 			break
 		}
 		name := s[i+1 : i+1+end]
-		if !validPlaceholderName(name) {
+		if !validPlaceholderRef(name) {
 			continue
 		}
 		if i > literalFrom {
@@ -169,19 +179,75 @@ func JSONTemplateNames(s string) []string {
 	return names
 }
 
+// JSONPlaceholder is a placeholder of JSON text and whether it sits inside a
+// JSON string.
+type JSONPlaceholder struct {
+	Name     string
+	InString bool
+}
+
+// JSONPlaceholders lists the placeholders of JSON text in order, each with
+// whether a JSON string is open at that point.
+func JSONPlaceholders(s string) []JSONPlaceholder {
+	var out []JSONPlaceholder
+	inString := false
+	for _, part := range splitJSONText(s) {
+		if part.Name != "" {
+			out = append(out, JSONPlaceholder{Name: part.Name, InString: inString})
+			continue
+		}
+		inString = endsInString(part.Literal, inString)
+	}
+	return out
+}
+
+// endsInString says whether a JSON string is open after literal, given whether
+// one was open before it.
+func endsInString(literal string, inString bool) bool {
+	for i := 0; i < len(literal); i++ {
+		switch {
+		case inString && literal[i] == '\\':
+			i++
+		case literal[i] == '"':
+			inString = !inString
+		}
+	}
+	return inString
+}
+
+// jsonEscaped is text as it is written inside a JSON string, without the quotes.
+func jsonEscaped(text string) string {
+	var out strings.Builder
+	encoder := json.NewEncoder(&out)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(text); err != nil {
+		return text
+	}
+	return strings.TrimSuffix(strings.TrimSuffix(out.String(), "\n"), `"`)[1:]
+}
+
 // SubstituteJSONText fills in the placeholders of JSON text (see
-// splitJSONText). A value is inserted as it is, so one that holds a quote or a
-// brace can make the text invalid JSON; the caller checks the result.
+// splitJSONText). The value of an {input.x} inside a JSON string is escaped, so
+// whatever a person typed stays one string value; outside a string it is
+// inserted as it is (the files only allow that for integer and boolean inputs).
+// The other placeholders are inserted as they are: their values (an
+// environment, a service, a version) hold no quote, so a value that did hold
+// one could still make the text invalid JSON; the caller checks the result.
 func SubstituteJSONText(s string, values map[string]string) (string, error) {
 	var out strings.Builder
+	inString := false
 	for _, part := range splitJSONText(s) {
 		if part.Name == "" {
 			out.WriteString(part.Literal)
+			inString = endsInString(part.Literal, inString)
 			continue
 		}
 		value, ok := values[part.Name]
 		if !ok {
 			return "", fmt.Errorf("unknown placeholder {%s}", part.Name)
+		}
+		if _, isInput := InputNameOf(part.Name); isInput && inString {
+			value = jsonEscaped(value)
 		}
 		out.WriteString(value)
 	}

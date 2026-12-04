@@ -430,6 +430,22 @@ describe("describeStep for the lambda steps", () => {
     ]);
   });
 
+  it("words a workflow start with the repository, ref and filled-in inputs, and says it is never started twice", () => {
+    const words = describeStep(
+      step({ use: "github-workflow", repo: "example-org/e2e", workflow: "smoke.yml", ref: "release/1.2", inputs: { version: "1.2.3", env: "prod" } }),
+    );
+    expect(words.headline).toBe("Start workflow smoke.yml of example-org/e2e at release/1.2 and wait for its run");
+    expect(words.details).toEqual([
+      "Inputs: env=prod, version=1.2.3",
+      "Only a run that ends in success passes. A start that got no answer is never sent again, and Restore does not cover it.",
+    ]);
+  });
+
+  it("words a workflow start without inputs", () => {
+    const words = describeStep(step({ use: "github-workflow", repo: "example-org/e2e", workflow: "smoke.yml", ref: "main" }));
+    expect(words.details[0]).toBe("No inputs.");
+  });
+
   it("words a restore of an alias and says it leaves a moved alias alone", () => {
     const words = describeStep(
       step({ use: "restore-lambda", restore_lambda: { source_run: 7, source_step: "deploy", function: "orders-fn", region: "eu-west-1", alias: "live", back_to: "7", set_version: "8" } }),

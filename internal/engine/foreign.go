@@ -62,11 +62,16 @@ func chosenServices(job spec.Job, sel Selection) []spec.ChosenService {
 // ForeignChangesOf works out the foreign change accounts of a run of the job in
 // the environment, for the selected services only.
 func ForeignChangesOf(job spec.Job, inv spec.Inventory, envName string, sel Selection) ([]spec.ForeignChange, error) {
+	return ForeignChangesOfWithInputs(job, inv, envName, sel, nil)
+}
+
+// ForeignChangesOfWithInputs is ForeignChangesOf for a run whose job has inputs.
+func ForeignChangesOfWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selection, inputs map[string]string) ([]spec.ForeignChange, error) {
 	environment, ok := inv.Environment(envName)
 	if !ok {
 		return nil, fmt.Errorf("environment %q is not in the inventory", envName)
 	}
-	return spec.ForeignChanges(job, inv, environment, chosenServices(job, sel))
+	return spec.ForeignChangesWithInputs(job, inv, environment, chosenServices(job, sel), inputs)
 }
 
 // RunForeignChanges works out the foreign change accounts of a run from its
@@ -97,7 +102,11 @@ func RunForeignChanges(ctx context.Context, db store.DBTX, run store.Run) ([]spe
 		changes, err := restoreForeignOf(ctx, db, run, job, inv)
 		return changes, job, err
 	}
-	changes, err := ForeignChangesOf(job, inv, run.Environment, sel)
+	inputs, err := DecodeInputs(run.Inputs)
+	if err != nil {
+		return nil, job, &pinnedDataError{err}
+	}
+	changes, err := ForeignChangesOfWithInputs(job, inv, run.Environment, sel, inputs)
 	if err != nil {
 		return nil, job, &pinnedDataError{err}
 	}

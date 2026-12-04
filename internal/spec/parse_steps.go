@@ -30,6 +30,9 @@ func (p *parser) step(n *yaml.Node) Step {
 	if node := fields["timeout"]; node != nil && step.Use == "lambda-invoke" && step.Timeout > MaxInvokeTimeout {
 		p.add(node.Line, "timeout %s is more than 15m on a lambda-invoke step: that is Lambda's own limit for one call", step.Timeout)
 	}
+	if node := fields["timeout"]; node != nil && step.Use == "github-workflow" && step.Timeout > MaxWorkflowTimeout {
+		p.add(node.Line, "timeout %s is more than 6h on a github-workflow step", step.Timeout)
+	}
 	if node := fields["timeout"]; node != nil && step.Use == "run-code" && step.Timeout > maxRunCodeTimeout {
 		p.add(node.Line, "timeout %s is more than 6h on a run-code step: the task's presigned links are signed with the runner's role session, which lasts a few hours at most, and a link cannot live longer than 7 days", step.Timeout)
 	}
@@ -82,6 +85,8 @@ func (p *parser) step(n *yaml.Node) Step {
 		p.s3ActionStep(n, fields, &step)
 	case "git-checkout":
 		p.gitCheckoutStep(n, fields, &step)
+	case "github-workflow":
+		p.githubWorkflowStep(n, fields, &step)
 	case "ecr-promote":
 		p.ecrPromoteStep(n, fields, &step)
 	case "run-code":
@@ -247,8 +252,15 @@ func (p *parser) accountField(n *yaml.Node, context string) string {
 // refuseRunInAccount refuses {run} in an account: the cross-account rule works
 // the account out before any run exists, so it cannot depend on the run id.
 func (p *parser) refuseRunInAccount(n *yaml.Node, context, value string) {
-	if names, err := TemplateNames(value); err == nil && contains(names, "run") {
+	names, err := TemplateNames(value)
+	if err != nil {
+		return
+	}
+	if contains(names, "run") {
 		p.add(n.Line, "%s %q: an account cannot depend on {run}", context, value)
+	}
+	if usesInputName(names) {
+		p.add(n.Line, "%s %q: an account cannot depend on an input", context, value)
 	}
 }
 
@@ -443,22 +455,82 @@ func (p *parser) s3ActionStep(n *yaml.Node, fields map[string]*yaml.Node, step *
 // gitCheckoutStep reads repo (owner/name, written out), ref (a branch or tag
 // name that may use placeholders) and to (a workspace path).
 func (p *parser) gitCheckoutStep(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {
-	if node := p.require(fields, n, "repo"); node != nil {
-		step.Repo = p.text(node, "repo")
-		switch {
-		case step.Repo == "":
-		case strings.ContainsAny(step.Repo, "{}"):
-			p.add(node.Line, "repo %q: placeholders are not allowed in a repository; write owner/name out", step.Repo)
-		default:
-			if err := ValidRepo(step.Repo); err != nil {
-				p.add(node.Line, "repo %q is invalid: %v", step.Repo, err)
-			}
-		}
-	}
+	step.Repo = p.repoField(p.require(fields, n, "repo"))
 	if node := p.require(fields, n, "ref"); node != nil {
 		step.Ref = p.template(node, "ref")
 	}
 	step.To = p.workspacePath(p.require(fields, n, "to"), "to")
+}
+
+// repoField reads a GitHub repository written out as owner/name.
+func (p *parser) repoField(node *yaml.Node) string {
+	if node == nil {
+		return ""
+	}
+	repo := p.text(node, "repo")
+	switch {
+	case repo == "":
+	case strings.ContainsAny(repo, "{}"):
+		p.add(node.Line, "repo %q: placeholders are not allowed in a repository; write owner/name out", repo)
+	default:
+		if err := ValidRepo(repo); err != nil {
+			p.add(node.Line, "repo %q is invalid: %v", repo, err)
+		}
+	}
+	return repo
+}
+
+// githubWorkflowStep reads repo (owner/name, written out), workflow (a file
+// name), the optional ref (placeholders allowed) and the optional inputs.
+func (p *parser) githubWorkflowStep(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {
+	step.Repo = p.repoField(p.require(fields, n, "repo"))
+	if node := p.require(fields, n, "workflow"); node != nil {
+		step.Workflow = p.text(node, "workflow")
+		if problem := WorkflowFileProblem(step.Workflow); step.Workflow != "" && problem != "" {
+			p.add(node.Line, "workflow %q %s", step.Workflow, problem)
+		}
+	}
+	if node := fields["ref"]; node != nil {
+		step.Ref = p.template(node, "ref")
+		if problem := commitIDProblem(step.Ref); problem != "" {
+			p.add(node.Line, "ref %q %s", step.Ref, problem)
+		}
+	}
+	if node := fields["inputs"]; node != nil {
+		step.Inputs = p.workflowInputs(node)
+	}
+}
+
+// workflowInputs reads inputs: at most MaxWorkflowInputs names, each value
+// text of at most MaxWorkflowInputChars characters (checked again once the
+// placeholders are filled in) with placeholders allowed.
+func (p *parser) workflowInputs(n *yaml.Node) map[string]string {
+	fields := p.fields(n, "inputs")
+	if fields == nil {
+		return nil
+	}
+	p.limitEntries(n, len(fields), "inputs", MaxWorkflowInputs)
+	inputs := make(map[string]string, len(fields))
+	for _, key := range p.orderedKeys(n) {
+		name := key.Value
+		if !workflowInputNamePattern.MatchString(name) {
+			p.add(key.Line, "input name %q is invalid: use letters, digits, '_' and '-', starting with a letter or '_' (at most 100 characters)", cutRunes(name, maxExcerptRunes))
+		}
+		node := fields[name]
+		if node == nil {
+			continue
+		}
+		p.noteTemplate(node)
+		value := p.plainString(node, "input "+name)
+		names, err := TemplateNames(value)
+		if err != nil {
+			p.add(node.Line, "input %s %q is invalid: %v", name, value, err)
+		} else if length := utf8.RuneCountInString(value); len(names) == 0 && length > MaxWorkflowInputChars {
+			p.add(node.Line, "input %s is %d characters, at most %d are allowed", name, length, MaxWorkflowInputChars)
+		}
+		inputs[name] = value
+	}
+	return inputs
 }
 
 // ecrPromoteStep reads from (the source repository name), from_account,
@@ -687,8 +759,17 @@ func (p *parser) glob(n *yaml.Node, context string) string {
 func (p *parser) cfInvalidationStep(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {
 	if node := p.require(fields, n, "distribution"); node != nil {
 		step.Distribution = p.template(node, "distribution")
-		if parts := strings.SplitN(step.Distribution, ":", 6); len(parts) > 4 {
+		parts := strings.SplitN(step.Distribution, ":", 6)
+		if len(parts) > 4 {
 			p.refuseRunInAccount(node, "distribution account", parts[4])
+		}
+		// Only the id after the account may take an input: an input before it
+		// could write the account, or the colons that place it.
+		for _, part := range parts[:min(len(parts), 4)] {
+			if names, err := TemplateNames(part); err == nil && usesInputName(names) {
+				p.add(node.Line, "distribution %q: an account cannot depend on an input", step.Distribution)
+				break
+			}
 		}
 		if step.Distribution != "" && !strings.ContainsAny(step.Distribution, "{}") && !distributionPattern.MatchString(step.Distribution) {
 			p.add(node.Line, "distribution %q is invalid: expected arn:aws:cloudfront::<account>:distribution/<id>", step.Distribution)

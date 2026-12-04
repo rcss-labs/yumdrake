@@ -297,6 +297,13 @@ type Step struct {
 	Repo string `json:"repo,omitempty"`
 	Ref  string `json:"ref,omitempty"`
 
+	// github-workflow: Repo (shared with git-checkout) is a literal owner/name,
+	// Workflow the file name of the workflow, Ref (shared) the optional branch
+	// or tag it runs at, and Inputs the workflow's inputs, each value with
+	// placeholders.
+	Workflow string            `json:"workflow,omitempty"`
+	Inputs   map[string]string `json:"inputs,omitempty"`
+
 	// ecs-run-task: Command is the list of arguments the task runs, each item
 	// with placeholders; Container names the container to override ("" means
 	// the only essential container).
@@ -402,7 +409,9 @@ type Job struct {
 	Groups       []Group   `json:"groups"`
 	Approval     *Approval `json:"approval"`
 	SlackChannel string    `json:"slack_channel"`
-	Steps        []Step    `json:"steps"`
+	// Inputs are the questions the person starting a run answers, in file order.
+	Inputs []Input `json:"inputs"`
+	Steps  []Step  `json:"steps"`
 	// Includes lists the steps files the job included, as paths relative to the
 	// repository root, cleaned, in order of first use.
 	Includes []string `json:"includes,omitempty"`

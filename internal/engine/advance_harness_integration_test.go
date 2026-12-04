@@ -81,6 +81,7 @@ type harnessOptions struct {
 	approvalSlack  string // job.approval.slack
 	onRunFinal     func(ctx context.Context, runID int64)
 	steps          []spec.Step // replaces the job's default steps when given
+	inputs         []spec.Input
 }
 
 // harness is a migrated database with a job, an inventory and some people.
@@ -176,6 +177,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	if len(opts.steps) > 0 {
 		h.job.Steps = opts.steps
 	}
+	h.job.Inputs = opts.inputs
 	h.job.SlackChannel = opts.slackChannel
 	if len(opts.approvalFor) > 0 {
 		h.job.Approval = &spec.Approval{Labels: opts.approvalFor, Expires: opts.approvalExpiry, Slack: opts.approvalSlack}

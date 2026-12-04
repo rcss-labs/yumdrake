@@ -11,7 +11,16 @@ import (
 // environment. version is "" for a version-less group; a step that writes
 // {version} then fails to fill in, but a group with such a step needs a version.
 func PlaceholderValues(environment Environment, service string, vars map[string]string, version, run string) map[string]string {
-	values := make(map[string]string, len(vars)+len(builtinPlaceholders))
+	return PlaceholderValuesWithInputs(environment, service, vars, version, run, nil)
+}
+
+// PlaceholderValuesWithInputs is PlaceholderValues plus the values of the job's
+// inputs, which fill {input.<name>}.
+func PlaceholderValuesWithInputs(environment Environment, service string, vars map[string]string, version, run string, inputs map[string]string) map[string]string {
+	values := make(map[string]string, len(vars)+len(builtinPlaceholders)+len(inputs))
+	for name, value := range inputs {
+		values[InputPlaceholder(name)] = value
+	}
 	for name, value := range vars {
 		values[name] = value
 	}
@@ -50,6 +59,7 @@ func validateStepsAgainstInventory(job Job, inv Inventory, add addProblem) {
 		}
 	}
 	accounts := inv.accountIDs()
+	samples := job.SampleInputs()
 	check := newForeignCheck(job, inv, accounts)
 	reported := map[string]bool{}
 	report := func(line int, format string, args ...any) {
@@ -93,8 +103,8 @@ func validateStepsAgainstInventory(job Job, inv Inventory, add addProblem) {
 				if !inEnvironment {
 					continue
 				}
-				values := PlaceholderValues(environment, name, block.Vars, "1.0.0", "1")
-				runsHere, err := step.RunsFor(block, values)
+				values := PlaceholderValuesWithInputs(environment, name, block.Vars, "1.0.0", "1", samples)
+				runsHere, err := step.maybeRunsFor(block, values)
 				if err != nil {
 					if step.AppliesTo(block) {
 						failed = true
@@ -311,6 +321,7 @@ func validateWorkspaceReads(job Job, add addProblem) {
 // that writes the path is skipped by its when. validateWorkspaceReads has
 // already refused a path nothing writes at all.
 func validateWorkspaceWritersRun(job Job, inv Inventory, add addProblem) {
+	samples := job.SampleInputs()
 	hasWhen := false
 	for _, step := range job.Steps {
 		hasWhen = hasWhen || step.When != ""
@@ -333,8 +344,8 @@ func validateWorkspaceWritersRun(job Job, inv Inventory, add addProblem) {
 			}
 			for _, name := range group.Services {
 				block, inEnvironment := inv.Services[name].Environments[environment.Name]
-				values := PlaceholderValues(environment, name, block.Vars, "1.0.0", "1")
-				if runs, err := reader.RunsFor(block, values); !inEnvironment || err != nil || !runs {
+				values := PlaceholderValuesWithInputs(environment, name, block.Vars, "1.0.0", "1", samples)
+				if runs, err := reader.maybeRunsFor(block, values); !inEnvironment || err != nil || !runs {
 					continue
 				}
 				for _, read := range reads {
@@ -352,7 +363,7 @@ func validateWorkspaceWritersRun(job Job, inv Inventory, add addProblem) {
 					}
 					var running []Step
 					for _, writer := range writers {
-						if runs, err := writer.RunsFor(block, values); err != nil || runs {
+						if runs, err := writer.maybeRunsFor(block, values); err != nil || runs {
 							running = append(running, writer)
 						}
 					}
@@ -364,7 +375,7 @@ func validateWorkspaceWritersRun(job Job, inv Inventory, add addProblem) {
 					}
 					var names []string
 					for _, writer := range writers {
-						if runs, err := writer.RunsFor(block, values); err != nil || runs {
+						if runs, err := writer.maybeRunsFor(block, values); err != nil || runs {
 							names = nil
 							break
 						}
