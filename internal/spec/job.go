@@ -260,7 +260,7 @@ func reportMixedPromoteNeeds(job Job, add addProblem) {
 			hasPromote = hasPromote || needed.Use == "ecr-promote"
 		}
 		if !hasPromote {
-			add(step.Line, "step %q deploys the group's image but does not wait for ecr-promote step %q, which step %q waits for: the plan keeps one image per service, so make every step that deploys the image wait for the promote, or none", step.Name, promoteOf[step.Group].Name, first.Name)
+			add(step.Line, "step %q deploys the group's image but does not wait for ecr-promote step %q, which step %q waits for: the plan keeps one image per service, so make every step that deploys the image wait for the promote, or none (waiting for a promote that when skips is harmless)", step.Name, promoteOf[step.Group].Name, first.Name)
 		}
 	}
 }
