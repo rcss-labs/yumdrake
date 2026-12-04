@@ -41,6 +41,7 @@ describe('intendedOperation', () => {
     ['ec2-action', "Start, stop or reboot the EC2 instances of billing (check their state in the EC2 console)"],
     ['asg-action', "Stop, start, resize or refresh the Auto Scaling groups of billing (check the groups' sizes and instance refreshes in the EC2 console)"],
     ['ecs-scale', "Set the desired count and auto scaling bounds of billing (the run's plan lists the numbers; check the service's present size)"],
+    ['github-workflow', 'Start a GitHub workflow for billing (open the workflow\'s runs in GitHub: if a run of it started by Yumdrake exists, the start went through and it must not be started again)'],
     ['ecs-run-task', 'Start a one-off task of billing (look in its cluster for a task tagged yumdrake:run and yumdrake:leg with this run and leg, and stop it if it still runs)'],
     ['log-check', "Watch billing's log for matching lines (nothing is changed, so there is nothing to undo)"],
     ['lambda-deploy', "Update the code of billing's Lambda function, publish a version and move its alias (check the function's code and alias in the Lambda console)"],

@@ -39,8 +39,10 @@ var stepFieldUses = map[string][]string{
 	"payload":                 {"lambda-invoke"},
 	"qualifier":               {"lambda-invoke"},
 	"to":                      {"s3-action", "s3-publish", "git-checkout"},
-	"repo":                    {"git-checkout"},
-	"ref":                     {"git-checkout"},
+	"repo":                    {"git-checkout", "github-workflow"},
+	"ref":                     {"git-checkout", "github-workflow"},
+	"workflow":                {"github-workflow"},
+	"inputs":                  {"github-workflow"},
 	"from_account":            {"s3-action", "ecr-promote"},
 	"from_region":             {"ecr-promote"},
 	"tag":                     {"ecr-promote"},
@@ -239,6 +241,14 @@ const (
 	// longest is Lambda's own limit.
 	DefaultInvokeTimeout = time.Minute
 	MaxInvokeTimeout     = 15 * time.Minute
+
+	// DefaultWorkflowTimeout and MaxWorkflowTimeout bound a github-workflow step.
+	DefaultWorkflowTimeout = 30 * time.Minute
+	MaxWorkflowTimeout     = 6 * time.Hour
+
+	// Limits of the inputs of a github-workflow step.
+	MaxWorkflowInputs     = 10
+	MaxWorkflowInputChars = 1000
 )
 
 var (
@@ -427,8 +437,12 @@ func (s *Step) templateFields() []templateField {
 		for i := range s.Command {
 			add(fmt.Sprintf("command[%d]", i), &s.Command[i])
 		}
-	case "git-checkout":
+	case "git-checkout", "github-workflow":
 		add("ref", &s.Ref)
+		for name := range s.Inputs {
+			value := s.Inputs[name]
+			add("inputs "+name, &value) // a copy: Expand fills the inputs itself
+		}
 	case "ecr-promote":
 		add("from", &s.From)
 		add("from_account", &s.FromAccount)
@@ -496,6 +510,13 @@ func (s Step) Expand(values map[string]string) (Step, error) {
 			out.Env[name] = value
 		}
 	}
+	out.Inputs = nil
+	if s.Inputs != nil {
+		out.Inputs = make(map[string]string, len(s.Inputs))
+		for name, value := range s.Inputs {
+			out.Inputs[name] = value
+		}
+	}
 	out.Paths = append([]string(nil), s.Paths...)
 	out.Command = append([]string(nil), s.Command...)
 	var problems []string
@@ -508,6 +529,20 @@ func (s Step) Expand(values map[string]string) (Step, error) {
 				continue
 			}
 			out.Env[name] = filled
+		}
+	case "github-workflow":
+		if filled, err := Substitute(out.Ref, values); err != nil {
+			problems = append(problems, fmt.Sprintf("ref: %v", err))
+		} else {
+			out.Ref = filled
+		}
+		for name, value := range out.Inputs {
+			filled, err := Substitute(value, values)
+			if err != nil {
+				problems = append(problems, fmt.Sprintf("inputs %s: %v", name, err))
+				continue
+			}
+			out.Inputs[name] = filled
 		}
 	default:
 		for _, field := range out.templateFields() {
@@ -626,6 +661,24 @@ func (s Step) CheckExpanded() []string {
 		if problem := RefProblem(s.Ref); problem != "" {
 			problems = append(problems, fmt.Sprintf("ref %q %s once the placeholders are filled in", s.Ref, problem))
 		}
+	case "github-workflow":
+		if s.Ref != "" {
+			if problem := RefProblem(s.Ref); problem != "" {
+				problems = append(problems, fmt.Sprintf("ref %q %s once the placeholders are filled in", s.Ref, problem))
+			} else if problem := commitIDProblem(s.Ref); problem != "" {
+				problems = append(problems, fmt.Sprintf("ref %q %s once the placeholders are filled in", s.Ref, problem))
+			}
+		}
+		names := make([]string, 0, len(s.Inputs))
+		for name := range s.Inputs {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			if length := utf8.RuneCountInString(s.Inputs[name]); length > MaxWorkflowInputChars {
+				problems = append(problems, fmt.Sprintf("input %s is %d characters once the placeholders are filled in, at most %d are allowed", name, length, MaxWorkflowInputChars))
+			}
+		}
 	case "run-code":
 		for name, value := range s.Env {
 			if len(value) > maxEnvValueBytes {
@@ -670,6 +723,14 @@ func (s Step) EffectivePayload() string {
 func (s Step) EffectiveInvokeTimeout() time.Duration {
 	if s.Timeout == 0 {
 		return DefaultInvokeTimeout
+	}
+	return s.Timeout
+}
+
+// EffectiveWorkflowTimeout is timeout or the default of a github-workflow step.
+func (s Step) EffectiveWorkflowTimeout() time.Duration {
+	if s.Timeout == 0 {
+		return DefaultWorkflowTimeout
 	}
 	return s.Timeout
 }
@@ -913,6 +974,37 @@ func ValidRepo(repo string) error {
 	}
 	return nil
 }
+
+var commitIDPattern = regexp.MustCompile(`^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$`)
+
+// commitIDProblem is "" unless ref is a commit id, which GitHub refuses as the
+// ref a workflow is started on.
+func commitIDProblem(ref string) string {
+	if commitIDPattern.MatchString(ref) {
+		return "is a commit id: GitHub starts a workflow on a branch or tag, so a branch or tag is needed"
+	}
+	return ""
+}
+
+var workflowInputNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]{0,99}$`)
+
+// WorkflowFileProblem is "" when name is the file name of a workflow, such as
+// smoke.yml: no path, ending in .yml or .yaml. Otherwise it says what is wrong.
+func WorkflowFileProblem(name string) string {
+	switch {
+	case strings.ContainsAny(name, "{}"):
+		return "must be written out: placeholders are not allowed in a workflow file name"
+	case strings.ContainsAny(name, "/\\"):
+		return "must be a file name such as smoke.yml, without a path"
+	case !strings.HasSuffix(name, ".yml") && !strings.HasSuffix(name, ".yaml"):
+		return "must end with .yml or .yaml"
+	case !workflowFilePattern.MatchString(name):
+		return "must be a file name using letters, digits, '.', '_' and '-'"
+	}
+	return ""
+}
+
+var workflowFilePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$`)
 
 // RefProblem is "" when ref is a branch or tag name GitHub can resolve: not
 // empty, at most 255 characters, no space, control character, ~ ^ : ? * [ \ or

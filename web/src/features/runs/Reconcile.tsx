@@ -56,6 +56,8 @@ export function intendedOperation(leg: RunLeg, use: string): string {
       return `Update the code of ${leg.service}'s Lambda function, publish a version and move its alias (check the function's code and alias in the Lambda console)`
     case 'lambda-invoke':
       return `Call ${leg.service}'s Lambda function (check its log in CloudWatch to see whether it ran: the call is never repeated)`
+    case 'github-workflow':
+      return `Start a GitHub workflow for ${leg.service} (open the workflow's runs in GitHub: if a run of it started by Yumdrake exists, the start went through and it must not be started again)`
     case 'restore-lambda':
       return `Point the alias of ${leg.service}'s Lambda function back (check where the alias points in the Lambda console)`
     case 'cf-invalidation':

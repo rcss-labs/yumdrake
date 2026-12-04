@@ -287,9 +287,11 @@ export interface JobStep {
   target?: string;
   account?: string;
   max_objects?: number;
-  /** git-checkout: owner/name, the branch or tag (placeholders allowed) and, in `to`, the workspace folder. */
+  /** git-checkout: owner/name, the branch or tag (placeholders allowed) and, in `to`, the workspace folder. github-workflow: owner/name, the optional ref, the workflow file name and its inputs (placeholders allowed). */
   repo?: string;
   ref?: string;
+  workflow?: string;
+  inputs?: Record<string, string>;
   /** run-code. */
   image?: string;
   code?: string;
@@ -1250,6 +1252,9 @@ export interface PlanStep {
   repo?: string;
   ref?: string;
   commit?: string;
+  /** github-workflow: the workflow file name and its inputs with the placeholders filled in (repo and ref above; the ref is the default branch the plan saw when the job named none). */
+  workflow?: string;
+  inputs?: Record<string, string>;
   /** ecr-promote: the source region and extra tag, the image the plan pinned, its size, and what will happen ("copy" or "already there"). */
   from_region?: string;
   tag?: string;
