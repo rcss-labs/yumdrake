@@ -168,6 +168,20 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 				continue
 			}
 		}
+		if step.Use == "run-job" {
+			// One leg for the run, whatever is selected: the step has no service.
+			runs, err := runJobRuns(step, environment, inputs)
+			switch {
+			case err != nil:
+				add("step %q: %v", step.Name, err)
+			case runs:
+				legs[step.Name] = []string{""}
+			case step.When != "":
+				reason := condition.Explain(spec.PlaceholderValuesWithInputs(environment, "", nil, "", "", inputs))
+				skipped = append(skipped, SkippedStep{Step: step.Name, Reason: reason})
+			}
+			continue
+		}
 		var skips []SkippedStep // this step's, one per reason
 		for _, c := range selected[step.Group] {
 			runs, err := runsFor(step, c)
@@ -235,6 +249,11 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 		}
 		built.Steps = append(built.Steps, runStep)
 		withLeg := legs[step.Name]
+		if step.Use == "run-job" {
+			stepIndex := index
+			built.Legs = append(built.Legs, store.Leg{StepID: &stepIndex, Kind: "step", State: "pending"})
+			continue
+		}
 		for _, c := range selected[step.Group] {
 			if !slices.Contains(withLeg, c.service) {
 				continue
@@ -502,4 +521,15 @@ func whenNames(step spec.Step) []string {
 		return nil
 	}
 	return condition.Names()
+}
+
+// mergeResources is the sorted union of two lock lists.
+func mergeResources(a, b []string) []string {
+	set := map[string]bool{}
+	for _, list := range [][]string{a, b} {
+		for _, resource := range list {
+			set[resource] = true
+		}
+	}
+	return sortedKeys(set)
 }
