@@ -311,3 +311,35 @@ func TestWebhookSendGivesUpOnASecretReadThatHangs(t *testing.T) {
 		t.Errorf("took %v, %d requests", time.Since(start), srv.hits.Load())
 	}
 }
+
+func TestEventNameOfTheFinalFinishedMessageIsTheRunsOutcomeToo(t *testing.T) {
+	for kind, want := range map[string]string{KindFinished: "failed", KindFinishedFinal: "failed", KindStarted: "started", KindApproved: "approved"} {
+		if got := EventName(kind, "failed"); got != want {
+			t.Errorf("EventName(%s) = %q, want %q", kind, got, want)
+		}
+	}
+}
+
+// The final word after a reconciliation says so, and names the restore run.
+func TestWebhookBodyOfTheFinalMessageMarksItAndNamesTheRestoreRun(t *testing.T) {
+	at := time.Date(2026, 12, 4, 9, 30, 0, 0, time.UTC)
+	e := Event{Kind: KindFinishedFinal, Run: store.Run{ID: 12, State: "failed", EndReason: "x"}, RestoreRunID: 77}
+	var got map[string]any
+	if err := json.Unmarshal(WebhookBody(e, "failed", "https://yum.example", at), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["final"] != true || got["restore_run"] != float64(77) || got["version"] != float64(1) || got["event"] != "failed" {
+		t.Errorf("body = %v", got)
+	}
+	var first map[string]any
+	e.Kind, e.RestoreRunID = KindFinished, 0
+	if err := json.Unmarshal(WebhookBody(e, "failed", "https://yum.example", at), &first); err != nil {
+		t.Fatal(err)
+	}
+	if _, has := first["final"]; has {
+		t.Errorf("the first finished message is not final: %v", first)
+	}
+	if _, has := first["restore_run"]; has {
+		t.Errorf("no restore run was started: %v", first)
+	}
+}

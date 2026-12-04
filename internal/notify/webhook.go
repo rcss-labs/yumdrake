@@ -52,6 +52,11 @@ type webhookBody struct {
 	Groups      []webhookGroup `json:"groups"`
 	At          string         `json:"at"`
 	Reason      string         `json:"reason,omitempty"`
+	// Final marks the second finished message of a run that announced
+	// needs_reconciliation first: the last word on how it ended.
+	Final bool `json:"final,omitempty"`
+	// RestoreRun is the restore run Yumdrake started automatically for a failed run.
+	RestoreRun int64 `json:"restore_run,omitempty"`
 }
 
 type webhookJob struct {
@@ -73,7 +78,7 @@ type webhookGroup struct {
 // EventName is the name notify.on uses for a message of kind about a run in
 // state: the kind itself, except that a finished run is named by how it ended.
 func EventName(kind, state string) string {
-	if kind == KindFinished {
+	if kind == KindFinished || kind == KindFinishedFinal {
 		return state
 	}
 	return kind
@@ -89,6 +94,7 @@ func WebhookBody(e Event, event, publicURL string, at time.Time) []byte {
 		Run:         webhookRun{Number: e.Run.ID, URL: fmt.Sprintf("%s/runs/%d", strings.TrimRight(publicURL, "/"), e.Run.ID)},
 		Environment: e.Run.Environment, Status: e.Run.State, Requester: e.Requester,
 		Groups: []webhookGroup{}, At: at.UTC().Format(time.RFC3339),
+		Final: e.Kind == KindFinishedFinal, RestoreRun: e.RestoreRunID,
 	}
 	for _, g := range e.Groups {
 		body.Groups = append(body.Groups, webhookGroup{Label: g.Label, Version: g.Version, Services: g.Count})

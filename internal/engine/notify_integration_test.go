@@ -340,3 +340,133 @@ func TestCreateRunRefusedWhenTheWebhookSecretIsNotDefined(t *testing.T) {
 		t.Fatalf("after defining the secret: Create = %v", err)
 	}
 }
+
+// webhookBodies lists the outbox rows of the run's webhook as kind and decoded body.
+func (h *harness) webhookBodies(runID int64) (kinds []string, bodies []map[string]any) {
+	h.t.Helper()
+	rows, err := h.pool.Query(context.Background(), `SELECT kind, payload FROM notifications WHERE run_id = $1 AND kind LIKE 'webhook:%' ORDER BY id`, runID)
+	if err != nil {
+		h.t.Fatalf("query: %v", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var kind string
+		var payload []byte
+		if err := rows.Scan(&kind, &payload); err != nil {
+			h.t.Fatal(err)
+		}
+		var row struct {
+			Body map[string]any `json:"body"`
+		}
+		if err := json.Unmarshal(payload, &row); err != nil {
+			h.t.Fatalf("payload: %v", err)
+		}
+		kinds, bodies = append(kinds, kind), append(bodies, row.Body)
+	}
+	return kinds, bodies
+}
+
+// reconciledAndFailedWithRestore takes a run to needs_reconciliation, settles the
+// unknown leg as failed and lets the failure steps and the automatic restore run:
+// the run announced "finished" once at needs_reconciliation and is final now.
+func reconciledAndFailedWithRestore(t *testing.T, h *harness) store.Run {
+	t.Helper()
+	run := h.runningWithPlan("s1")
+	deploy := h.stepLeg(run.ID, "deploy", "s1")
+	h.recordOp(deploy.ID, "update-service", "done")
+	h.setLeg(deploy.ID, "unknown")
+	h.advance(run.ID)
+	if err := h.eng.Reconcile(context.Background(), h.starter, run.ID, deploy.ID, "failed"); err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+	h.setLeg(h.failureLeg(run.ID, "cleanup-a", "s1").ID, "failed")
+	h.advance(run.ID)
+	h.advance(run.ID)
+	return h.expectState(run.ID, "failed")
+}
+
+// The second finished message is the final word on a run that announced
+// needs_reconciliation first. notify.on filters it by the run's outcome, as the
+// first one; the webhook sends it as that outcome with final: true and the
+// restore run, under its own outbox kind, and each is sent once.
+func TestNotifyOnAppliesToTheFinalFinishedMessageByTheRunsOutcome(t *testing.T) {
+	hook := &spec.Webhook{URL: "https://hooks.example.com/y"}
+	tests := []struct {
+		name         string
+		on           []string
+		wantSlack    []string
+		wantWebhooks []string
+		wantEvents   []string
+	}{
+		{"every event", nil, []string{"started", "finished", "finished_final"}, []string{"webhook:started", "webhook:finished", "webhook:finished_final"}, []string{"started", "needs_reconciliation", "failed"}},
+		// The first word (needs_reconciliation) was filtered out, so the outcome goes out
+		// once, as the ordinary finished message: it is the first the receiver hears.
+		{"only the outcome", []string{"failed"}, []string{"finished"}, []string{"webhook:finished"}, []string{"failed"}},
+		{"only the first word", []string{"needs_reconciliation"}, []string{"finished"}, []string{"webhook:finished"}, []string{"needs_reconciliation"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := onFailureHarness(t, true, harnessOptions{slackChannel: testSlackChannel, notifyOn: tt.on, webhook: hook})
+			run := reconciledAndFailedWithRestore(t, h)
+			for range 3 { // nothing is announced twice
+				h.advance(run.ID)
+			}
+			h.expectKinds(run.ID, tt.wantSlack...)
+			kinds, bodies := h.webhookBodies(run.ID)
+			if !reflect.DeepEqual(kinds, tt.wantWebhooks) {
+				t.Fatalf("webhook kinds = %v, want %v", kinds, tt.wantWebhooks)
+			}
+			var events []string
+			for _, b := range bodies {
+				events = append(events, b["event"].(string))
+			}
+			if !reflect.DeepEqual(events, tt.wantEvents) {
+				t.Errorf("webhook events = %v, want %v", events, tt.wantEvents)
+			}
+			for i, kind := range kinds {
+				_, final := bodies[i]["final"]
+				restores := h.restoresOf(run.ID)
+				switch {
+				case kind == "webhook:finished_final":
+					if bodies[i]["final"] != true || bodies[i]["restore_run"] != float64(restores[0].ID) || bodies[i]["version"] != float64(1) {
+						t.Errorf("final body = %v, want final true and restore_run %d", bodies[i], restores[0].ID)
+					}
+				case final:
+					t.Errorf("%s body has final: %v", kind, bodies[i])
+				case bodies[i]["event"] == "failed" && bodies[i]["restore_run"] != float64(restores[0].ID):
+					t.Errorf("%s body = %v, want restore_run %d", kind, bodies[i], restores[0].ID)
+				}
+			}
+		})
+	}
+}
+
+// Runs that Yumdrake makes itself (the automatic restore of on_failure) are
+// announced like any restore run, through the same job: notify.on filters them.
+// Here the restore needs approval, so it announces approval_requested.
+func TestNotifyOnFiltersTheAutomaticRestoreRunToo(t *testing.T) {
+	hook := &spec.Webhook{URL: "https://hooks.example.com/y"}
+	restoreOf := func(on []string) (*harness, store.Run) {
+		h := onFailureHarness(t, true, harnessOptions{approvalFor: []string{testLabel}, slackChannel: testSlackChannel, webhook: hook, notifyOn: on})
+		parent := failedWithRestore(t, h)
+		restores := h.restoresOf(parent.ID)
+		if len(restores) != 1 {
+			t.Fatalf("%d restore runs", len(restores))
+		}
+		h.resolved(restores[0].ID)
+		h.advance(restores[0].ID)
+		h.expectState(restores[0].ID, "waiting_approval")
+		return h, restores[0]
+	}
+	h, restore := restoreOf(nil)
+	h.expectKinds(restore.ID, "approval_requested")
+	if kinds, _ := h.webhookBodies(restore.ID); !reflect.DeepEqual(kinds, []string{"webhook:approval_requested"}) {
+		t.Fatalf("without notify.on the restore run reaches the webhook: %v", kinds)
+	}
+
+	h, restore = restoreOf([]string{"cancelled"})
+	h.expectKinds(restore.ID)
+	if kinds, _ := h.webhookBodies(restore.ID); len(kinds) != 0 {
+		t.Errorf("the restore run's webhook calls = %v, want none: only cancelled is sent", kinds)
+	}
+}

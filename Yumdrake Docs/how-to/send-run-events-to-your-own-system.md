@@ -46,7 +46,7 @@ Yumdrake sends a `POST` with `Content-Type: application/json`. The body, version
 }
 ```
 
-`reason` is present only for `failed`. The body holds no secret and no log line. New fields may be added to version 1; a field is removed or changed only with a new `version`.
+`reason` is present only for `failed`. `restore_run` (the number of the restore run) is present when Yumdrake started a restore for the failed run by itself (`on_failure`). `final: true` is present on the second message of a run that was announced as `needs_reconciliation` first and then reached its final state after failure steps or an automatic restore: it carries the final outcome as the same event names as always (for example `failed`), so check `final` to tell it from the earlier message. It is filtered by `notify.on` by that outcome, exactly like the first one. The body holds no secret and no log line. New fields may be added to version 1; a field is removed or changed only with a new `version`.
 
 With a secret, the header `X-Yumdrake-Signature: sha256=<hex>` carries the HMAC-SHA256 of the exact bytes of the body, keyed with the secret's value. Compute it over the raw body before parsing it, and compare in constant time:
 
