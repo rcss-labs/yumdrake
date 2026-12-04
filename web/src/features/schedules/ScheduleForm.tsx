@@ -3,13 +3,15 @@ import type { FormEvent } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { errorMessage } from '../../api/client'
 import { ApiError } from '../../api/error'
-import type { SaveScheduleRequest, ScheduleDetail, WeekStart } from '../../api/types'
+import type { Problem, SaveScheduleRequest, ScheduleDetail, WeekStart } from '../../api/types'
 import { useCan } from '../../api/hooks'
 import { Button, Card, ErrorState, Field, Loading, Note, PageHeader, Segmented, Select, TextInput } from '../../ui'
 import { useInventory } from '../inventory/queries'
 import { useJob } from '../jobs/jobQueries'
 import { useJobs } from '../jobs/queries'
 import { SelectionEditor } from '../jobs/SelectionEditor'
+import { InputsEditor } from '../jobs/InputsEditor'
+import { answersOf, defaultValues, inputProblems, missingRequired, valuesFromStored, type InputValues } from '../jobs/inputsModel'
 import { buildSelection, choicesFromSelection, emptyChoices, type Choices, type ScheduleDraft } from '../jobs/runSelection'
 import { useJobVersions } from '../runs/queries'
 import { useSaveSchedule, useSchedule } from './queries'
@@ -44,6 +46,7 @@ function ScheduleForm({ existing, draft }: FormProps) {
   const [jobId, setJobId] = useState(existing?.job_id ?? draft?.job ?? '')
   const [environmentName, setEnvironmentName] = useState(existing?.environment ?? draft?.environment ?? '')
   const [choices, setChoices] = useState<Choices | null>(draft?.choices ?? null)
+  const [pickedValues, setPickedValues] = useState<InputValues | null>(draft?.inputs ?? null)
   const [kind, setKind] = useState<'once' | 'weekly'>(existing?.kind ?? 'weekly')
   const general = useGeneralSettings()
   const weekStart = general.data?.week_start ?? 'sunday'
@@ -57,10 +60,13 @@ function ScheduleForm({ existing, draft }: FormProps) {
   const [date, setDate] = useState(onceParts.date)
   const [time, setTime] = useState(existing?.kind === 'weekly' ? existing.time : onceParts.time)
   const [problem, setProblem] = useState('')
+  const [saveProblems, setSaveProblems] = useState<Problem[]>([])
 
   const job = useJob(jobId, jobId !== '')
   const labels = job.data?.definition?.labels ?? []
   const groups = job.data?.definition?.groups ?? []
+  const jobInputs = job.data?.definition?.inputs ?? []
+  const inputValues = pickedValues ?? (existing ? valuesFromStored(jobInputs, existing.inputs ?? {}) : defaultValues(jobInputs))
   const approvalLabels = job.data?.definition?.approval?.labels ?? []
   const environments = (inventory.data?.environments ?? []).filter((candidate) => labels.includes(candidate.label))
   const disabledEnvironments = Object.fromEntries(
@@ -99,8 +105,11 @@ function ScheduleForm({ existing, draft }: FormProps) {
     if (!job.data || !environment) return setProblem('Choose a job')
     if (!versions.isSuccess) return setProblem('Wait for the versions to load')
     const { selection, missingVersion } = buildSelection(groups, versions.data, effectiveChoices)
+    const missing = missingRequired(jobInputs, inputValues)
+    if (missing.length > 0) return setProblem(`Answer ${missing.join(', ')}`)
     if (Object.keys(selection).length === 0 || missingVersion) return setProblem('Choose at least one service, with a version')
     const request: SaveScheduleRequest = { name: name.trim(), job: job.data.job_id, environment: environment.name, selection, kind, timezone }
+    if (jobInputs.length > 0) request.inputs = answersOf(jobInputs, inputValues)
     if (kind === 'weekly') {
       if (days.length === 0) return setProblem('Choose at least one weekday')
       request.weekdays = [...days].sort((a, b) => a - b)
@@ -114,6 +123,7 @@ function ScheduleForm({ existing, draft }: FormProps) {
       const saved = await save.mutateAsync(request)
       navigate(`/schedules/${saved.id}`)
     } catch (error) {
+      setSaveProblems(error instanceof ApiError ? error.problems : [])
       setProblem(errorMessage(error))
     }
   }
@@ -156,6 +166,7 @@ function ScheduleForm({ existing, draft }: FormProps) {
                       setJobId(event.target.value)
                       setEnvironmentName('')
                       setChoices(null)
+                      setPickedValues(null)
                     }}
                   >
                     <option value="">Choose a job</option>
@@ -184,6 +195,14 @@ function ScheduleForm({ existing, draft }: FormProps) {
                 onChange={(update) => setChoices((current) => update(current ?? effectiveChoices))}
                 allowed={allowed}
                 notAllowedNote={<Note>You may not schedule runs in {environment.label}.</Note>}
+              />
+            )}
+            {job.data && environment && (
+              <InputsEditor
+                inputs={jobInputs}
+                values={inputValues}
+                problems={inputProblems(jobInputs, saveProblems).byInput}
+                onChange={(next) => setPickedValues(next)}
               />
             )}
             <Card>

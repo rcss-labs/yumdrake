@@ -39,6 +39,21 @@ type Event struct {
 	Groups []GroupVersion
 	// ApprovalExpires is how long an approver has, for approval_requested.
 	ApprovalExpires time.Duration
+	// Inputs are the answers the run was planned with, for approval_requested.
+	Inputs []InputValue
+}
+
+// InputValue is one answer to a job's input, as the approval request shows it:
+// the input's title and the text that was filled in.
+type InputValue struct{ Name, Value string }
+
+// inputLines words each answer, escaped and cut short.
+func inputLines(inputs []InputValue) []string {
+	lines := make([]string, len(inputs))
+	for i, input := range inputs {
+		lines[i] = slackEscape(input.Name) + ": " + slackEscape(truncateRunes(input.Value, maxShortRunes))
+	}
+	return lines
 }
 
 // Failure is one failed service with a short reason (never a raw error body).
@@ -56,6 +71,9 @@ func Text(e Event, publicURL string) string {
 	switch e.Kind {
 	case KindApprovalRequested:
 		body = fmt.Sprintf("%s wants to run \"%s\" in %s (%s): %s. Review and approve:", e.Requester, e.JobTitle, r.Environment, r.Label, e.Versions)
+		if len(e.Inputs) > 0 {
+			body += "\nInputs: " + strings.Join(inputLines(e.Inputs), "; ")
+		}
 	case KindApproved:
 		body = fmt.Sprintf("Approved by %s: \"%s\" in %s.", e.Actor, e.JobTitle, r.Environment)
 	case KindRejected:

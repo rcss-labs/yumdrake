@@ -387,7 +387,9 @@ type Job struct {
 	NotifyOn []string `json:"notify_on,omitempty"`
 	// Webhook is where the events are also sent as JSON; nil when there is none.
 	Webhook *Webhook `json:"webhook,omitempty"`
-	Steps   []Step   `json:"steps"`
+	// Inputs are the questions the person starting a run answers, in file order.
+	Inputs []Input `json:"inputs"`
+	Steps  []Step  `json:"steps"`
 	// Includes lists the steps files the job included, as paths relative to the
 	// repository root, cleaned, in order of first use.
 	Includes []string `json:"includes,omitempty"`
