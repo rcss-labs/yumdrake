@@ -31,6 +31,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/steps/copyconfig"
 	"github.com/rcss-labs/yumdrake/internal/steps/ec2action"
 	"github.com/rcss-labs/yumdrake/internal/steps/ecsdeploy"
+	"github.com/rcss-labs/yumdrake/internal/steps/ecsruntask"
 	"github.com/rcss-labs/yumdrake/internal/steps/ecsservice"
 	"github.com/rcss-labs/yumdrake/internal/steps/gitcheckout"
 	"github.com/rcss-labs/yumdrake/internal/steps/resolve"
@@ -50,7 +51,7 @@ type Registrar interface {
 // RegisterExecutors registers the real executors on r, replacing any fakes
 // registered earlier under those names: "resolve", "revalidate",
 // "copy-config", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown",
-// "ecs-resume", "ec2-action", "asg-action", "s3-action", "git-checkout", "run-code",
+// "ecs-resume", "ecs-scale", "ecs-run-task", "ec2-action", "asg-action", "s3-action", "git-checkout", "run-code",
 // "s3-publish" and "cf-invalidation". The artifact store is built once and shared
 // by the steps that read or write config copies.
 func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner, pool *pgxpool.Pool, r Registrar) error {
@@ -91,6 +92,13 @@ func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner,
 	r.Register("verify", ecsservice.NewVerify(serviceDeps))
 	r.Register("ecs-shutdown", ecsservice.NewShutdown(serviceDeps))
 	r.Register("ecs-resume", ecsservice.NewResume(serviceDeps))
+	r.Register("ecs-scale", ecsservice.NewScale(serviceDeps))
+	r.Register("ecs-run-task", ecsruntask.New(ecsruntask.Deps{
+		AWS:            id.credentials.For,
+		Options:        cfg.AWS,
+		PollEvery:      cfg.RolloutPoll,
+		DefaultTimeout: cfg.RolloutTimeout,
+	}))
 	r.Register("ec2-action", ec2action.New(ec2action.Deps{
 		AWS:            id.credentials.For,
 		Options:        cfg.AWS,

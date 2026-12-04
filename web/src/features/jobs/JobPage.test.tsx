@@ -291,6 +291,42 @@ describe("the job page", () => {
     expect(within(item).queryByText(/Resumes to/)).not.toBeInTheDocument();
   });
 
+  it("words the fields of an ecs-run-task and an ecs-scale step", async () => {
+    makeTwoGroupJob();
+    const steps = mockState().jobs.find((job) => job.id === 1)!.definition!.steps;
+    steps.push(
+      {
+        name: "migrate",
+        use: "ecs-run-task",
+        group: "backends",
+        max_parallel: 0,
+        timeout: 600_000_000_000,
+        command: ["./manage", "migrate", "--env={env}"],
+        container: "app",
+        needs: [],
+        line: 41,
+      },
+      {
+        name: "size",
+        use: "ecs-scale",
+        group: "backends",
+        max_parallel: 0,
+        timeout: 0,
+        min: "2",
+        desired: "{workers}",
+        needs: [],
+        line: 45,
+      },
+    );
+    renderJob("/jobs/deploy-backend?tab=definition");
+    const panel = await definitionPanel();
+    const migrate = within(panel).getByRole("listitem", { name: "migrate" });
+    expect(within(migrate).getByText('Command: ["./manage","migrate","--env={env}"]')).toBeInTheDocument();
+    expect(within(migrate).getByText("Container: app")).toBeInTheDocument();
+    const size = within(panel).getByRole("listitem", { name: "size" });
+    expect(within(size).getByText("Sets: min 2, desired {workers}")).toBeInTheDocument();
+  });
+
   it("shows retry and the channel and text of a slack-message step", async () => {
     const base = { group: "backends", max_parallel: 0, timeout: 0, needs: [], line: 40 };
     mockState().jobs[0]!.definition!.steps.push(

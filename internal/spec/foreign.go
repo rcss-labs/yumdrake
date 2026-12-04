@@ -52,7 +52,7 @@ const (
 // error, so the rule fails closed when an action is added.
 func (s Step) ChangeClass() (ChangeClass, error) {
 	switch s.Use {
-	case "copy-config", "ecs-deploy", "ecs-restart", "ecs-shutdown", "ecs-resume", "ec2-action", "asg-action":
+	case "copy-config", "ecs-deploy", "ecs-restart", "ecs-shutdown", "ecs-resume", "ec2-action", "asg-action", "ecs-scale", "ecs-run-task":
 		return ChangesOwnAccountOnly, nil
 	case "verify", "run-code", "git-checkout", "slack-message":
 		return ChangesNoAccount, nil

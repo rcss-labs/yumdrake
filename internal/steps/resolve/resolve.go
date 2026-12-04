@@ -156,7 +156,10 @@ type target struct {
 	// resumeCount is the largest count of a covering ecs-resume step (0: none).
 	shutdown, resume bool
 	resumeCount      int
-	env              spec.ServiceEnv
+	// scale is set when an ecs-scale step covers the group: the plan then reads
+	// the tags and scaling to check the sizes against them.
+	scale bool
+	env   spec.ServiceEnv
 	// steps are the steps of the service's group that use the generic actions;
 	// the plan resolves their placeholders and reads and checks their S3 sides.
 	steps []spec.Step
@@ -369,19 +372,21 @@ func targetsOf(rawSelection []byte, job spec.Job, inv spec.Inventory, environmen
 			}
 			shutdown, resume, resumeCount := coverage(job, group, runs)
 			work := job.ServiceWorkFor(group, runs)
+			scale := groupHasStep(job, group, "ecs-scale", runs)
 			if prior, dup := chosen[name]; dup {
 				if prior.version != version {
 					return nil, fmt.Errorf("service %q is selected in groups %q and %q with different versions", name, prior.group, group)
 				}
 				prior.shutdown, prior.resume = prior.shutdown || shutdown, prior.resume || resume
 				prior.resumeCount = max(prior.resumeCount, resumeCount)
+				prior.scale = prior.scale || scale
 				prior.skipConfig, prior.skipVersion = prior.skipConfig && !work.Config, prior.skipVersion && !work.Version
 				chosen[name] = prior
 				continue
 			}
 			chosen[name] = target{
 				name: name, group: group, version: version, versionless: versionless, skipConfig: !work.Config, skipVersion: !work.Version, env: entry, versions: inv.Services[name].Versions,
-				shutdown: shutdown, resume: resume, resumeCount: resumeCount, steps: genericSteps(job, group, runs),
+				shutdown: shutdown, resume: resume, resumeCount: resumeCount, scale: scale, steps: genericSteps(job, group, runs),
 			}
 		}
 	}
@@ -405,7 +410,7 @@ func genericSteps(job spec.Job, group string, runs func(spec.Step) bool) []spec.
 			continue
 		}
 		switch step.Use {
-		case "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "ec2-action", "asg-action", "slack-message":
+		case "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "ec2-action", "asg-action", "ecs-scale", "ecs-run-task", "slack-message":
 			steps = append(steps, step)
 		case "verify":
 			if step.URL != "" {
@@ -414,6 +419,17 @@ func genericSteps(job spec.Job, group string, runs func(spec.Step) bool) []spec.
 		}
 	}
 	return steps
+}
+
+// groupHasStep says whether the job has a step of the action for the group
+// that runs for the service.
+func groupHasStep(job spec.Job, group, use string, runs func(spec.Step) bool) bool {
+	for _, step := range job.Steps {
+		if step.Group == group && step.Use == use && runs(step) {
+			return true
+		}
+	}
+	return false
 }
 
 // coverage says whether the job has an ecs-shutdown or an ecs-resume step for
@@ -531,6 +547,10 @@ type serviceRun struct {
 	region string // where the service runs; S3 is read there too
 	// serviceOK is set when the "service exists" check passed.
 	serviceOK bool
+	// ecsService and taskDefinition are what the "service exists" check read,
+	// kept for the steps that plan against them (ecs-run-task); nil until it passed.
+	ecsService     *ecstypes.Service
+	taskDefinition *ecstypes.TaskDefinition
 
 	svc                 manifest.Service
 	core, sources, dest []manifest.Check
@@ -559,7 +579,7 @@ func (r *resolution) resolveService(ctx context.Context, t target) (result servi
 	if t.env.HasECS() {
 		s.checkService(ctx)
 	}
-	if (t.shutdown || t.resume) && t.env.HasECS() {
+	if (t.shutdown || t.resume || t.scale) && t.env.HasECS() {
 		s.inspectScaling(ctx)
 	}
 	if t.versionless {
@@ -708,6 +728,7 @@ func (s *serviceRun) checkService(ctx context.Context) {
 	s.svc.PreviousTaskDefinition = taskDefinition
 	s.svc.PreviousVersion = previousVersion(td, s.t.env.ECRRepository)
 	s.serviceOK = true
+	s.ecsService, s.taskDefinition = found, td.TaskDefinition
 	s.add(&s.core, checkServiceExists, "passed", "ACTIVE, running "+taskDefinition)
 }
 

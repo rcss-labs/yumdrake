@@ -4,6 +4,7 @@ package spec
 var Actions = []string{
 	"copy-config", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume",
 	"s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "ec2-action", "asg-action",
+	"ecs-scale", "ecs-run-task",
 	"slack-message",
 }
 
@@ -34,7 +35,7 @@ func ActionNeedsVersion(use string) bool {
 // only when it has no url; see Step.NeedsECS.
 func ActionNeedsECS(use string) bool {
 	switch use {
-	case "ecs-deploy", "ecs-restart", "ecs-shutdown", "ecs-resume":
+	case "ecs-deploy", "ecs-restart", "ecs-shutdown", "ecs-resume", "ecs-scale", "ecs-run-task":
 		return true
 	}
 	return false

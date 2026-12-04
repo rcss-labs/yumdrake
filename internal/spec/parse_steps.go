@@ -67,6 +67,10 @@ func (p *parser) step(n *yaml.Node) Step {
 		step.Do = p.oneOf(p.require(fields, n, "do"), "do", actionDo[step.Use])
 	case "asg-action":
 		p.asgActionStep(n, fields, &step)
+	case "ecs-scale":
+		p.ecsScaleStep(n, fields, &step)
+	case "ecs-run-task":
+		p.ecsRunTaskStep(n, fields, &step)
 	case "s3-action":
 		p.s3ActionStep(n, fields, &step)
 	case "git-checkout":
@@ -92,7 +96,7 @@ func (p *parser) step(n *yaml.Node) Step {
 // retry is refused. A new action opts in by being added here.
 func retryAllowed(step Step) string {
 	switch step.Use {
-	case "verify", "git-checkout", "run-code", "cf-invalidation":
+	case "verify", "git-checkout", "run-code", "cf-invalidation", "ecs-scale":
 		return ""
 	case "s3-action":
 		if step.Do == "get" {
@@ -280,6 +284,35 @@ func (p *parser) asgActionStep(n *yaml.Node, fields map[string]*yaml.Node, step 
 	step.Desired = p.groupSize(fields["desired"], "desired")
 	if fields["min"] == nil && fields["max"] == nil && fields["desired"] == nil {
 		p.add(n.Line, "step %q has do: set but none of min, max, desired", step.Name)
+	}
+}
+
+// ecsScaleStep reads min, max and desired of an ecs-scale step, at least one.
+func (p *parser) ecsScaleStep(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {
+	step.Min = p.groupSize(fields["min"], "min")
+	step.Max = p.groupSize(fields["max"], "max")
+	step.Desired = p.groupSize(fields["desired"], "desired")
+	if fields["min"] == nil && fields["max"] == nil && fields["desired"] == nil {
+		p.add(n.Line, "step %q has none of min, max, desired", step.Name)
+	}
+}
+
+// ecsRunTaskStep reads command (1 to 50 texts of at most 1024 characters,
+// placeholders allowed in each) and the optional container name.
+func (p *parser) ecsRunTaskStep(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {
+	if node := p.require(fields, n, "command"); node != nil {
+		items := p.sequence(node, "command")
+		p.limitEntries(node, len(items), "command", MaxCommandItems)
+		for _, item := range items {
+			value := p.template(item, "command item")
+			if length := utf8.RuneCountInString(value); length > MaxCommandItemLength {
+				p.add(item.Line, "command item is %d characters, at most %d are allowed", length, MaxCommandItemLength)
+			}
+			step.Command = append(step.Command, value)
+		}
+	}
+	if node := fields["container"]; node != nil {
+		step.Container = p.text(node, "container")
 	}
 }
 
