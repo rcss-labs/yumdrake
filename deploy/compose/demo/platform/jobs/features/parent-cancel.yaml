@@ -1,0 +1,15 @@
+apiVersion: yumdrake/v1
+kind: Job
+job: ft-parent-cancel
+title: "Feature test: run-job, cancelling the parent"
+folder: Feature tests
+environment:
+  labels: [dev]
+groups:
+  batch:
+    services: [batch]
+steps:
+  - name: start-child
+    use: run-job
+    job: ft-child-slow
+    versions: same

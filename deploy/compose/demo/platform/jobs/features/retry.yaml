@@ -1,0 +1,26 @@
+apiVersion: yumdrake/v1
+kind: Job
+job: ft-retry
+title: "Feature test: retry"
+folder: Feature tests
+environment:
+  labels: [dev]
+# flaky answers 500 for the first 10 seconds after it was first asked about this run, then 200; broken never answers 200.
+groups:
+  batch:
+    services: [batch]
+inputs:
+  mode:
+    type: choice
+    options: [flaky, broken]
+    default: flaky
+steps:
+  - name: ask
+    use: verify
+    group: batch
+    url: "{helper}/{input.mode}/{run}"
+    stable_for: 1s
+    timeout: 5s
+    retry:
+      attempts: 3
+      wait: 3s

@@ -1,0 +1,24 @@
+# expect: restore
+apiVersion: yumdrake/v1
+kind: Job
+folder: Feature tests
+environment:
+  labels: [dev]
+job: inv-run-job-restore
+title: "inv-run-job-restore"
+groups:
+  batch:
+    services: [batch]
+steps:
+  - name: start
+    use: run-job
+    job: ft-child
+    versions: same
+on_failure:
+  steps:
+    - name: tell
+      use: slack-message
+      group: batch
+      channel: "#ft"
+      text: failed
+  restore: true

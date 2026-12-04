@@ -1,0 +1,31 @@
+apiVersion: yumdrake/v1
+kind: Job
+job: ft-parent-pre
+title: "Feature test: run-job, a parent step before the child on the same service"
+folder: Feature tests
+environment:
+  labels: [dev]
+groups:
+  batch:
+    services: [batch]
+steps:
+  - name: prep
+    use: ecs-deploy
+    group: batch
+    timeout: 3m
+  - name: start-child
+    use: run-job
+    job: ft-child
+    versions: same
+    inputs: { tag: "from-parent" }
+    needs: [prep]
+    timeout: 10m
+  - name: tell
+    use: slack-message
+    group: batch
+    channel: "#ft"
+    text: "PARENT finished (run {run})"
+    needs: [start-child]
+notify:
+  slack: "#ft-notify"
+  on: [succeeded, failed]

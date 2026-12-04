@@ -1,0 +1,43 @@
+apiVersion: yumdrake/v1
+kind: Job
+job: ft-lifecycle
+title: "Feature test: on_failure with restore, on_success and always"
+folder: Feature tests
+environment:
+  labels: [dev]
+groups:
+  batch:
+    services: [batch]
+steps:
+  - name: deploy
+    use: ecs-deploy
+    group: batch
+    timeout: 3m
+  - name: check
+    use: verify
+    group: batch
+    health: true
+    stable_for: 1s
+    needs: [deploy]
+on_failure:
+  steps:
+    - name: tell-failure
+      use: slack-message
+      group: batch
+      channel: "#ft"
+      text: "FAILED {service} {version} (run {run})"
+  restore: true
+on_success:
+  steps:
+    - name: tell-success
+      use: slack-message
+      group: batch
+      channel: "#ft"
+      text: "SUCCEEDED {service} {version} (run {run})"
+always:
+  steps:
+    - name: tell-always
+      use: slack-message
+      group: batch
+      channel: "#ft"
+      text: "ALWAYS {service} (run {run})"

@@ -1,0 +1,79 @@
+apiVersion: yumdrake/v1
+kind: Job
+job: ft-inputs
+title: "Feature test: inputs and when"
+folder: Feature tests
+environment:
+  labels: [dev]
+# inputs (text, integer, boolean, choice), {input.x} in a field and in a when, and a when on the label.
+groups:
+  batch:
+    label: Batch
+    services: [batch]
+inputs:
+  note:
+    title: A note
+    type: text
+    max_length: 40
+    pattern: '[a-z0-9 -]*'
+    default: hello
+  count:
+    type: integer
+    min: 1
+    max: 5
+    default: 2
+  loud:
+    type: boolean
+    default: false
+  tier:
+    type: choice
+    options: [small, large]
+    default: small
+  health:
+    type: choice
+    options: [ok, wrong]
+    default: ok
+steps:
+  - name: show
+    use: run-code
+    group: batch
+    image: curlimages/curl:8.23.0
+    env:
+      NOTE: "{input.note}"
+      COUNT: "{input.count}"
+      TIER: "{input.tier}"
+    code: |
+      echo "note=$NOTE count=$COUNT tier=$TIER"
+  - name: loud-only
+    use: run-code
+    group: batch
+    image: curlimages/curl:8.23.0
+    when: '{input.loud} == "true"'
+    code: |
+      echo "LOUD MODE"
+  - name: large-only
+    use: verify
+    group: batch
+    health: true
+    stable_for: 1s
+    when: '{input.tier} == "large" and {label} == "dev"'
+  - name: never-in-dev
+    use: verify
+    group: batch
+    health: true
+    stable_for: 1s
+    when: '{label} != "dev" or {input.tier} == "large"'
+  - name: health-ok
+    use: verify
+    group: batch
+    health: true
+    stable_for: 1s
+    when: '{input.health} == "ok"'
+  - name: health-wrong
+    use: verify
+    group: batch
+    health: true
+    expect_text: "text that is not there"
+    stable_for: 1s
+    timeout: 6s
+    when: '{input.health} == "wrong"'

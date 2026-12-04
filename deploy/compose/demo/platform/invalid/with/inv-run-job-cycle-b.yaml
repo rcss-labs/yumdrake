@@ -1,0 +1,15 @@
+apiVersion: yumdrake/v1
+kind: Job
+folder: Feature tests
+environment:
+  labels: [dev]
+job: inv-run-job-cycle-b
+title: b
+groups:
+  batch:
+    services: [batch]
+steps:
+  - name: back
+    use: run-job
+    job: inv-run-job-cycle-a
+    versions: same

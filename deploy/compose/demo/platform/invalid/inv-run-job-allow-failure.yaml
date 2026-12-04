@@ -1,0 +1,17 @@
+# expect: allow_failure
+apiVersion: yumdrake/v1
+kind: Job
+folder: Feature tests
+environment:
+  labels: [dev]
+job: inv-run-job-allow-failure
+title: "inv-run-job-allow-failure"
+groups:
+  batch:
+    services: [batch]
+steps:
+  - name: start
+    use: run-job
+    job: ft-child
+    versions: same
+    allow_failure: true

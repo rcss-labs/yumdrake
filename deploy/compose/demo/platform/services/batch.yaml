@@ -1,0 +1,26 @@
+# The ECS service the feature-test jobs (jobs/features) run against: its versions are the folders of the build bucket
+# (so a new version can appear without a push to ECR, which new-version triggers and ecr-promote need), it has an
+# auto scaling target (ecs-scale), a log group (log-check) and a health address (verify with health: true).
+# The cluster, the service, the images and the folders are seeded by cmd/yumdrake-demo/features.go.
+apiVersion: yumdrake/v1
+kind: Service
+name: batch
+versions:
+  pattern: '^\d+\.\d+\.\d+$'
+  sort: semver
+  limit: 20
+  from: s3://yd-build-demo/batch/{version}/image.txt
+  account: "111111111111"
+environments:
+  dev:
+    ecs_service: arn:aws:ecs:us-east-1:111111111111:service/yd-c-batch-demo-dev/batch
+    ecr_repository: 111111111111.dkr.ecr.us-east-1.amazonaws.com/yd-batch-demo-dev
+    logs:
+      group: /yd/demo/batch-dev
+      region: us-east-1
+    health:
+      url: http://demo:9000/healthz
+      expect_text: ok
+    vars:
+      build_account: "111111111111"
+      helper: http://helper:8081

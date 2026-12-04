@@ -1,0 +1,22 @@
+apiVersion: yumdrake/v1
+kind: Job
+job: ft-parent-fail
+title: "Feature test: run-job, the parent of a failing child"
+folder: Feature tests
+environment:
+  labels: [dev]
+groups:
+  batch:
+    services: [batch]
+steps:
+  - name: start-child
+    use: run-job
+    job: ft-child-fail
+    versions: same
+on_failure:
+  steps:
+    - name: tell-failure
+      use: slack-message
+      group: batch
+      channel: "#ft"
+      text: "PARENT FAILED (run {run})"

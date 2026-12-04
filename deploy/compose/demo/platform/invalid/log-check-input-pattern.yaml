@@ -1,0 +1,22 @@
+# expect: pattern cannot use an input
+# A job file that must be refused (scripts/demo-new-features.sh checks the message with `yumdrake validate`). It is not registered in the demo.
+apiVersion: yumdrake/v1
+kind: Job
+job: inv-log-check-input-pattern
+title: "log check input pattern"
+folder: Feature tests
+environment:
+  labels: [dev]
+groups:
+  batch:
+    services: [batch]
+inputs:
+  word:
+    type: text
+    default: ERROR
+steps:
+  - name: watch
+    use: log-check
+    group: batch
+    pattern: "{input.word}"
+    watch: 1m

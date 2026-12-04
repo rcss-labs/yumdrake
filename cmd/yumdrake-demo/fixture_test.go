@@ -19,6 +19,11 @@ func TestDemoFixtureIsValid(t *testing.T) {
 	if err != nil || len(jobs) == 0 {
 		t.Fatalf("job files = %v, %v; want at least one", jobs, err)
 	}
+	featureFiles, err := filepath.Glob(filepath.Join(demoDir, "jobs", "features", "*.yaml"))
+	if err != nil || len(featureFiles) != len(featureJobs) {
+		t.Fatalf("feature job files = %v, %v; want the %d of featureJobs", featureFiles, err, len(featureJobs))
+	}
+	jobs = append(jobs, featureFiles...)
 	inventory, loaded, problems := spec.LoadDir(demoDir, jobs)
 	for _, problem := range problems {
 		t.Errorf("problem: %v", spec.Problems{problem}.Error())
@@ -47,11 +52,12 @@ func TestDemoFixtureIsValid(t *testing.T) {
 	}
 	slices.Sort(ecsServices)
 	slices.Sort(frontends)
-	if !slices.Equal(ecsServices, slices.Sorted(slices.Values(awstest.Services))) {
-		t.Errorf("ECS services = %v, want the %v the local AWS is seeded with", ecsServices, awstest.Services)
+	wantECS := slices.Sorted(slices.Values(append([]string{"batch"}, awstest.Services...))) // batch: see features.go
+	if !slices.Equal(ecsServices, wantECS) {
+		t.Errorf("ECS services = %v, want the %v the local AWS is seeded with", ecsServices, wantECS)
 	}
-	if !slices.Equal(frontends, []string{"site"}) {
-		t.Errorf("services without ECS = %v, want [site] (see frontend.go)", frontends)
+	if !slices.Equal(frontends, []string{"site", "toolbox"}) {
+		t.Errorf("services without ECS = %v, want [site toolbox] (see frontend.go and features.go)", frontends)
 	}
 	if len(loaded) != len(jobs) {
 		t.Errorf("loaded jobs = %d, want %d", len(loaded), len(jobs))

@@ -1,0 +1,38 @@
+apiVersion: yumdrake/v1
+kind: Job
+job: ft-run-task
+title: "Feature test: ecs-run-task"
+folder: Feature tests
+environment:
+  labels: [dev]
+# The task runs the demo image's own program: the image runs "idle <command>": "ok" exits 0, "crash 3" exits 3 (the exit code comes from a run-code output).
+groups:
+  batch:
+    services: [batch]
+inputs:
+  mode:
+    type: choice
+    options: [ok, crash]
+    default: ok
+steps:
+  - name: pick
+    use: run-code
+    group: batch
+    image: curlimages/curl:8.23.0
+    outputs: [code]
+    code: |
+      echo "code=3" >> "$YUMDRAKE_OUTPUTS"
+  - name: migrate
+    use: ecs-run-task
+    group: batch
+    command: ["ok"]
+    when: '{input.mode} == "ok"'
+    needs: [pick]
+    timeout: 3m
+  - name: migrate-crash
+    use: ecs-run-task
+    group: batch
+    command: ["crash", "{steps.pick.code}"]
+    when: '{input.mode} == "crash"'
+    needs: [pick]
+    timeout: 3m

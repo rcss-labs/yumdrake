@@ -1,0 +1,32 @@
+apiVersion: yumdrake/v1
+kind: Job
+job: ft-workflow
+title: "Feature test: github-workflow"
+folder: Feature tests
+environment:
+  labels: [dev]
+groups:
+  tools:
+    services: [toolbox]
+inputs:
+  outcome:
+    type: choice
+    options: [success, failure]
+    default: success
+steps:
+  - name: smoke
+    use: github-workflow
+    group: tools
+    repo: demo-org/app
+    workflow: smoke.yml
+    ref: main
+    inputs:
+      env: "{env}"
+      outcome: "{input.outcome}"
+    timeout: 5m
+  - name: tell
+    use: slack-message
+    group: tools
+    channel: "#ft"
+    text: "workflow {steps.smoke.conclusion}: {steps.smoke.run_url}"
+    needs: [smoke]

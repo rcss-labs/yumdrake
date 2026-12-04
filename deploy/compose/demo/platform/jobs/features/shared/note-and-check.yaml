@@ -1,0 +1,18 @@
+apiVersion: yumdrake/v1
+kind: Steps
+params: [group, path]
+steps:
+  - name: check
+    use: verify
+    group: "{param.group}"
+    url: "http://demo:9000{param.path}"
+    expect_text: ok
+    stable_for: 1s
+    timeout: 1m
+  - name: again
+    use: verify
+    group: "{param.group}"
+    health: true
+    stable_for: 1s
+    timeout: 1m
+    needs: [check]

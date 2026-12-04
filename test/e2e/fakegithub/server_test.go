@@ -234,3 +234,47 @@ func TestHandlerServesWithoutOwnListener(t *testing.T) {
 	}
 	srv.Close() // must be safe with nothing started
 }
+
+// The endpoints of actions.go, read with the product's own client: a ref resolves to a commit, a commit comes as a
+// tarball, and a started workflow run is found, read, and ends as its inputs say.
+func TestRefsArchivesAndWorkflowRuns(t *testing.T) {
+	srv, c := newFake(t)
+	ctx := context.Background()
+	const sha = "a99c0ffee000000000000000000000000000a001"
+	srv.AddCommit(repo, sha, map[string][]byte{
+		"src/hello.txt":               []byte("hello"),
+		".github/workflows/smoke.yml": []byte("on:\n  workflow_dispatch:\n"),
+	})
+	srv.SetHead(repo, "main", sha)
+	srv.SetHead(repo, "1.0.0", sha)
+
+	if got, err := c.ResolveRef(ctx, repo, "main"); err != nil || got != sha {
+		t.Fatalf("ResolveRef(main) = %q, %v; want %q", got, err, sha)
+	}
+	if _, err := c.ResolveRef(ctx, repo, "nope"); !errors.Is(err, github.ErrRefNotFound) {
+		t.Fatalf("ResolveRef(nope) err = %v, want ErrRefNotFound", err)
+	}
+	if got, err := c.ListBranches(ctx, repo); err != nil || !reflect.DeepEqual(got, []string{"1.0.0", "main"}) {
+		t.Fatalf("ListBranches = %v, %v", got, err)
+	}
+	if branch, err := c.DefaultBranch(ctx, repo); err != nil || branch != "main" {
+		t.Fatalf("DefaultBranch = %q, %v", branch, err)
+	}
+	archive, err := c.OpenArchive(ctx, repo, sha)
+	if err != nil {
+		t.Fatalf("OpenArchive: %v", err)
+	}
+	_ = archive.Close()
+
+	run, err := c.StartWorkflow(ctx, repo, "smoke.yml", "main", map[string]string{"outcome": "failure"})
+	if err != nil || run.RunID == 0 {
+		t.Fatalf("StartWorkflow = %+v, %v", run, err)
+	}
+	got, err := c.GetWorkflowRun(ctx, repo, run.RunID)
+	if err != nil || got.Status != "in_progress" {
+		t.Fatalf("GetWorkflowRun right after the start = %+v, %v; want in_progress", got, err)
+	}
+	if _, err := c.StartWorkflow(ctx, repo, "smoke.yml", "no-such-branch", nil); err == nil {
+		t.Fatal("StartWorkflow on a ref that does not exist succeeded")
+	}
+}

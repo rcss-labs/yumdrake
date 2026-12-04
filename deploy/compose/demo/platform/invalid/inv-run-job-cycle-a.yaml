@@ -1,0 +1,17 @@
+# expect: leads back to this job
+# via: sync
+apiVersion: yumdrake/v1
+kind: Job
+folder: Feature tests
+environment:
+  labels: [dev]
+job: inv-run-job-cycle-a
+title: "inv-run-job-cycle-a"
+groups:
+  batch:
+    services: [batch]
+steps:
+  - name: other
+    use: run-job
+    job: inv-run-job-cycle-b
+    versions: same

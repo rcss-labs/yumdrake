@@ -1,0 +1,30 @@
+apiVersion: yumdrake/v1
+kind: Job
+job: ft-lambda
+title: "Feature test: lambda-deploy and lambda-invoke"
+folder: Feature tests
+environment:
+  labels: [dev]
+groups:
+  tools:
+    services: [toolbox]
+inputs:
+  package:
+    type: choice
+    options: [v1, v2, broken]
+    default: v2
+  fail:
+    type: boolean
+    default: false
+steps:
+  - name: deploy-fn
+    use: lambda-deploy
+    group: tools
+    from: "s3://yd-build-demo/toolbox/fn-{input.package}.zip"
+    alias: live
+  - name: call-fn
+    use: lambda-invoke
+    group: tools
+    qualifier: live
+    payload: '{"fail": {input.fail}, "published": "{steps.deploy-fn.version}"}'
+    needs: [deploy-fn]

@@ -1,0 +1,21 @@
+apiVersion: yumdrake/v1
+kind: Job
+job: ft-approval
+title: "Feature test: approval with Slack"
+folder: Feature tests
+environment:
+  labels: [dev]
+groups:
+  batch:
+    services: [batch]
+approval:
+  when:
+    labels: [dev]
+  expires: 1h
+  slack: "#ft-approvals"
+steps:
+  - name: check
+    use: verify
+    group: batch
+    health: true
+    stable_for: 1s

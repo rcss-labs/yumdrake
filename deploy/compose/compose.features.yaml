@@ -1,0 +1,60 @@
+# The feature-test overlay of the demo: what scripts/demo-new-features.sh needs on top of compose.demo.yaml. A helper
+# container stands in for Slack (plain HTTP), for a webhook receiver (HTTPS, with a certificate of the demo's own CA)
+# and for a flaky address; the orchestrator is pointed at them and the secrets of the demo are switched on.
+#
+# Use it through scripts/demo-new-features-up.sh, which makes the certificate and picks a Compose project and ports
+# of its own (so a demo you already run is not touched). Local only, like the demo: everything here is public.
+services:
+  helper:
+    image: python:3.13.1-alpine3.21
+    command: ["python3", "-u", "/features/helper.py"]
+    restart: unless-stopped
+    networks:
+      default:
+        aliases: [receiver]
+    ports:
+      # The control port, on loopback only: the script reads what the helper received.
+      - "127.0.0.1:${YUMDRAKE_DEMO_HELPER_PORT:-18481}:8081"
+    environment:
+      HOOK_SECRET: demo-hook-key-not-a-secret-0123456789
+    volumes:
+      - ./demo/features:/features:ro
+      - ${YUMDRAKE_DEMO_CERTS_DIR:-./features-certs}:/certs:ro
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8081/healthz', timeout=2).status == 200 else 1)"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 128m
+
+  orchestrator:
+    environment:
+      YUMDRAKE_SLACK_API_URL: http://helper:8080
+      # The receiver is a private address by name: the operator lists it.
+      YUMDRAKE_WEBHOOK_ALLOW: receiver
+      # The demo CA, so the HTTPS receiver is trusted (the only HTTPS the demo orchestrator calls).
+      SSL_CERT_FILE: /certs/ca.pem
+      YUMDRAKE_SECRETS_ACCOUNT: "333333333333"
+    volumes:
+      - ${YUMDRAKE_DEMO_CERTS_DIR:-./features-certs}:/certs:ro
+    depends_on:
+      helper:
+        condition: service_healthy
+
+  runner:
+    environment:
+      YUMDRAKE_SECRETS_ACCOUNT: "333333333333"
+
+  demo:
+    environment:
+      # The one switch of the feature-test material: without it the demo seeds, publishes and registers none of it.
+      YUMDRAKE_DEMO_FEATURES: "1"

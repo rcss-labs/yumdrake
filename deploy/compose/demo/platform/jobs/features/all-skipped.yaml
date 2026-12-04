@@ -1,0 +1,21 @@
+apiVersion: yumdrake/v1
+kind: Job
+job: ft-all-skipped
+title: "Feature test: a run that every when skips is refused"
+folder: Feature tests
+environment:
+  labels: [dev]
+groups:
+  batch:
+    services: [batch]
+inputs:
+  go:
+    type: boolean
+    default: false
+steps:
+  - name: only-when-asked
+    use: verify
+    group: batch
+    health: true
+    stable_for: 1s
+    when: '{input.go} == "true"'

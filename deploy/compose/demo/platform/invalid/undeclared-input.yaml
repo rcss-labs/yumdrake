@@ -1,0 +1,20 @@
+# expect: is not an input of this job
+# A job file that must be refused (scripts/demo-new-features.sh checks the message with `yumdrake validate`). It is not registered in the demo.
+apiVersion: yumdrake/v1
+kind: Job
+job: inv-undeclared-input
+title: "undeclared input"
+folder: Feature tests
+environment:
+  labels: [dev]
+groups:
+  batch:
+    services: [batch]
+steps:
+  - name: show
+    use: run-code
+    group: batch
+    image: curlimages/curl:8.23.0
+    env:
+      X: "{input.nope}"
+    code: echo hi

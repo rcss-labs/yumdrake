@@ -1,0 +1,20 @@
+# expect: https
+# A job file that must be refused (scripts/demo-new-features.sh checks the message with `yumdrake validate`). It is not registered in the demo.
+apiVersion: yumdrake/v1
+kind: Job
+job: inv-webhook-over-http
+title: "webhook over http"
+folder: Feature tests
+environment:
+  labels: [dev]
+groups:
+  batch:
+    services: [batch]
+notify:
+  webhook:
+    url: http://example.com/hook
+steps:
+  - name: check
+    use: verify
+    group: batch
+    health: true

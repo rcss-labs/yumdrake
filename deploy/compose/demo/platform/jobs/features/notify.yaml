@@ -1,0 +1,35 @@
+apiVersion: yumdrake/v1
+kind: Job
+job: ft-notify
+title: "Feature test: notify.on and notify.webhook"
+folder: Feature tests
+environment:
+  labels: [dev]
+groups:
+  batch:
+    services: [batch]
+inputs:
+  fail:
+    type: boolean
+    default: false
+notify:
+  slack: "#ft-notify"
+  on: [started, succeeded, partially_succeeded, failed]
+  webhook:
+    url: https://receiver:8443/hook
+    secret: hook_key
+steps:
+  - name: check
+    use: verify
+    group: batch
+    health: true
+    stable_for: 1s
+  - name: break
+    use: verify
+    group: batch
+    url: http://demo:9000/healthz
+    expect_status: 404
+    stable_for: 1s
+    timeout: 5s
+    when: '{input.fail} == "true"'
+    needs: [check]

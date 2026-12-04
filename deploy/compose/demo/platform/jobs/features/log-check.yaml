@@ -1,0 +1,17 @@
+apiVersion: yumdrake/v1
+kind: Job
+job: ft-log-check
+title: "Feature test: log-check"
+folder: Feature tests
+environment:
+  labels: [dev]
+groups:
+  batch:
+    services: [batch]
+steps:
+  - name: watch-errors
+    use: log-check
+    group: batch
+    pattern: ERROR
+    watch: 1m
+    max: 0

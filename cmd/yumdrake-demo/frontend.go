@@ -50,6 +50,8 @@ func distributionComment(suffix, env string) string { return "yd-site-" + suffix
 type frontendStack struct {
 	// DistributionIDs maps an environment's name to the id the emulator gave its distribution.
 	DistributionIDs map[string]string
+	// EdgeDistributionID is the id of the feature tests' distribution with two origins (see features.go).
+	EdgeDistributionID string
 	// Subnet and SecurityGroup are the ones of the platform account's default VPC, which the runner's run-code
 	// steps start their one-off task in. The emulator generates their ids, so the runner is told them after seeding.
 	Subnet, SecurityGroup string

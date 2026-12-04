@@ -1,0 +1,42 @@
+apiVersion: yumdrake/v1
+kind: Job
+job: ft-triggers
+title: "Feature test: triggers"
+folder: Feature tests
+environment:
+  labels: [dev]
+groups:
+  batch:
+    services: [batch]
+inputs:
+  reason:
+    type: text
+    default: none
+    max_length: 40
+triggers:
+  - name: new-batch
+    on: new-version
+    group: batch
+    match: '^9\.\d+\.\d+$'
+    environment: dev
+  - name: from-pipeline
+    on: webhook
+    environment: dev
+    secret: trigger_key
+steps:
+  - name: check
+    use: verify
+    group: batch
+    url: "http://demo:9000/healthz?v={version}"
+    expect_text: ok
+    stable_for: 1s
+  - name: note
+    use: run-code
+    group: batch
+    image: curlimages/curl:8.23.0
+    env:
+      REASON: "{input.reason}"
+      VERSION: "{version}"
+    needs: [check]
+    code: |
+      echo "version=$VERSION reason=$REASON"
