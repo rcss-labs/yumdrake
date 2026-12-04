@@ -76,7 +76,7 @@ overlay=(-f "$compose_dir/compose.features.yaml")
 
 compose() {
 	docker compose -p "$project" --project-directory "$compose_dir" --env-file "$env_file" \
-		-f "$compose_dir/compose.yaml" -f "$compose_dir/compose.demo.yaml" "${overlay[@]}" "$@"
+		-f "$compose_dir/compose.yaml" -f "$compose_dir/compose.demo.yaml" ${overlay[@]+"${overlay[@]}"} "$@"
 }
 
 if [ "$action" = "down" ]; then
