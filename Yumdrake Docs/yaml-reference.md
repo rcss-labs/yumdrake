@@ -272,7 +272,7 @@ steps:
 | `steps[].max_parallel` | integer | No | At least 1. How many legs of this step run at once. Not set means no limit. |
 | `steps[].when` | string | No | A one-line condition, in quotes. The step runs for a service only when it holds in the run's environment. See [When](#when). |
 | `steps[].timeout` | duration | No | On every action except `copy-config`. Overrides the default wait of the action (the runner's rollout timeout for the ECS actions; 30 minutes for `s3-action`, `git-checkout`, `run-code` and `s3-publish`; 15 minutes for `cf-invalidation`). On `run-code` at most `6h`. |
-| `steps[].retry` | mapping | No | Only on `verify`, `git-checkout`, `run-code`, `cf-invalidation` and `s3-action` with `do: get`. Tries a failed leg again. See [retry](#retry). |
+| `steps[].retry` | mapping | No | Only on `verify`, `git-checkout`, `run-code`, `cf-invalidation`, `ecs-scale` and `s3-action` with `do: get`. Tries a failed leg again. See [retry](#retry). |
 | `steps[].retry.attempts` | integer | With `retry` | The total number of tries, 2 to 5. |
 | `steps[].retry.wait` | duration | No | The pause before each new try, `0s` to `10m`. Default `10s`. |
 | `steps[].channel` | string | `slack-message` | Required. A channel starting with `#`, in quotes. |
@@ -437,7 +437,7 @@ Takes a repository from GitHub instead of a build from S3: the whole repository,
     wait: 30s
 ```
 
-- **Where.** Only on actions that are safe to repeat: `verify`, `git-checkout`, `run-code`, `cf-invalidation` and `s3-action` with `do: get`. Elsewhere: `retry is not allowed on <action> steps: repeating them is not known to be safe`, and on the other `s3-action` steps `retry is only allowed on s3-action steps with do: get`.
+- **Where.** Only on actions that are safe to repeat: `verify`, `git-checkout`, `run-code`, `cf-invalidation`, `ecs-scale` and `s3-action` with `do: get`. Elsewhere: `retry is not allowed on <action> steps: repeating them is not known to be safe`, and on the other `s3-action` steps `retry is only allowed on s3-action steps with do: get`.
 - **What is retried.** A leg that ended `failed`, for that service alone. Not retried: an `unknown` outcome (use "check again"), a cancelled leg, a leg of a run being cancelled, and a failure of the plan stage. A leg that fails with tries left does not fail the run: it waits `wait` and is queued again as a new try that starts clean, with nothing remembered from the failed one. `timeout` applies to each try.
 - **Shown.** The log says `Try 1 of 3 failed: <reason>. Trying again in 30s.` The run page shows `try 2 of 3` on the leg, and `succeeded on try 2` once it passed after a retry. After the last try the run fails with the last reason prefixed `after 3 tries: `.
 - Steps that `need` the step wait through its retries and see only the final result. `run-code` keeps its own `retries_on_interruption` for a Spot reclaim inside one try; `retry` counts whole failed tries on top of it. Restore and "run the failed services again" are not affected.
@@ -513,7 +513,7 @@ Two steps of one run may not write the same S3 location, and a folder may not be
 | `repo "..." : placeholders are not allowed in a repository` | Write the repository out; only `ref` takes placeholders. |
 | `no GitHub connection for owner "x": add one in Admin, GitHub` | Add a connection for the owner of the repository. |
 | `branch or tag "x" not found in o/r` | The ref names no branch or tag; check the version chosen for the run. |
-| `retry is not allowed on ecs-deploy steps: ...` | Only `verify`, `git-checkout`, `run-code`, `cf-invalidation` and `s3-action` with `do: get` may be tried again. |
+| `retry is not allowed on ecs-deploy steps: ...` | Only `verify`, `git-checkout`, `run-code`, `cf-invalidation`, `ecs-scale` and `s3-action` with `do: get` may be tried again. |
 | `channel "x" must start with #` | Write the channel in quotes, such as `"#support"`. |
 | `step "x" posts to Slack, but Slack is not connected (Admin, Slack)` | Connect Slack, or remove the step. |
 | `expect_status needs url: ...` | `expect_status` and `expect_text` need `url`. |

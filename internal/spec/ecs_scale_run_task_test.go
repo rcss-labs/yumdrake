@@ -176,3 +176,33 @@ func TestRunTaskCommandItemsAreFilledPerItemAndStayAList(t *testing.T) {
 		t.Errorf("an unknown placeholder must name the item: %v", err)
 	}
 }
+
+func TestWhenIsAcceptedOnEcsScaleAndEcsRunTask(t *testing.T) {
+	steps := `  - {name: up, use: ecs-scale, group: backends, desired: 6, when: '{env} == "prod"'}
+  - {name: migrate, use: ecs-run-task, group: backends, command: [./manage], when: '{env} == "prod"'}
+`
+	job, problems := ParseJob("jobs/api.yaml", []byte(jobYAML(ecsGroup, steps)))
+	if len(problems) > 0 {
+		t.Fatalf("parse: %v", problems)
+	}
+	for _, name := range []string{"up", "migrate"} {
+		if step, _ := job.Step(name); step.When == "" {
+			t.Errorf("%s lost its when", name)
+		}
+	}
+}
+
+func TestRetryOnEcsScaleAndEcsRunTask(t *testing.T) {
+	job, problems := ParseJob("jobs/api.yaml", []byte(jobYAML(ecsGroup, "  - {name: up, use: ecs-scale, group: backends, desired: 6, retry: {attempts: 3}}\n")))
+	if len(problems) > 0 {
+		t.Fatalf("ecs-scale sets a desired count and is safe to repeat: %v", problems)
+	}
+	if step, _ := job.Step("up"); step.Retry == nil || step.Retry.Attempts != 3 {
+		t.Errorf("up = %+v", step)
+	}
+	_, problems = ParseJob("jobs/api.yaml", []byte(jobYAML(ecsGroup, "  - {name: migrate, use: ecs-run-task, group: backends, command: [./manage], retry: {attempts: 3}}\n")))
+	want := "retry is not allowed on ecs-run-task steps: repeating them is not known to be safe"
+	if len(problems) != 1 || !strings.Contains(problems[0].Message, want) {
+		t.Fatalf("problems = %v, want %q", problems, want)
+	}
+}

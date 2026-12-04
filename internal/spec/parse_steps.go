@@ -96,7 +96,7 @@ func (p *parser) step(n *yaml.Node) Step {
 // retry is refused. A new action opts in by being added here.
 func retryAllowed(step Step) string {
 	switch step.Use {
-	case "verify", "git-checkout", "run-code", "cf-invalidation":
+	case "verify", "git-checkout", "run-code", "cf-invalidation", "ecs-scale":
 		return ""
 	case "s3-action":
 		if step.Do == "get" {
