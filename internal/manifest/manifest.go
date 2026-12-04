@@ -78,6 +78,9 @@ type StepPlan struct {
 	Name string `json:"name"`
 	Use  string `json:"use"`
 	Do   string `json:"do,omitempty"`
+	// OnFailure marks a step of the job's on_failure block: it runs only after
+	// the run has failed. It is part of the plan an approver reads.
+	OnFailure bool `json:"on_failure,omitempty"`
 
 	From        string `json:"from,omitempty"`
 	FromAccount string `json:"from_account,omitempty"`
@@ -108,7 +111,11 @@ type StepPlan struct {
 	Distribution string   `json:"distribution,omitempty"`
 	Paths        []string `json:"paths,omitempty"`
 
+	// URL, ExpectStatus and ExpectText of a verify step. Health says the URL
+	// came from the service's health block: the step then checks only that
+	// address and reads nothing of the ECS service.
 	URL          string `json:"url,omitempty"`
+	Health       bool   `json:"health,omitempty"`
 	ExpectStatus int    `json:"expect_status,omitempty"`
 	ExpectText   string `json:"expect_text,omitempty"`
 
@@ -175,6 +182,18 @@ type StepPlan struct {
 	TaskDefinition string   `json:"task_definition,omitempty"`
 	NewRevision    bool     `json:"new_revision,omitempty"`
 
+	// log-check: the pattern with placeholders filled in, how many matching
+	// lines are allowed (MaxMatches, 0 when max was left out), how long the log
+	// is watched and the log groups read. LogGroups are pinned when the service
+	// has a logs block; otherwise LogsFromTaskDefinition is set, the leg reads the
+	// groups from the service's task definition when it starts, and LogGroups is
+	// what the plan saw there (informational, not part of Identity).
+	Pattern                string        `json:"pattern,omitempty"`
+	MaxMatches             int           `json:"max_matches,omitempty"`
+	Watch                  time.Duration `json:"watch,omitempty"`
+	LogGroups              []LogGroup    `json:"log_groups,omitempty"`
+	LogsFromTaskDefinition bool          `json:"logs_from_task_definition,omitempty"`
+
 	// ec2-action and asg-action: the selector the step looks resources up by
 	// and what the plan found. The executor acts only on this pinned set and
 	// fails when the live set differs.
@@ -196,6 +215,12 @@ type StepPlan struct {
 	Qualifier string `json:"qualifier,omitempty"`
 	// RestoreLambda is set for a restore-lambda step: the alias it points back.
 	RestoreLambda *RestoreLambda `json:"restore_lambda,omitempty"`
+	// cf-origin (Distribution above is the ARN): the behaviour, the origin it
+	// uses now and the one it is switched to, pinned with the version of the
+	// distribution's configuration the plan read.
+	CFOrigin *PlannedOrigin `json:"cf_origin,omitempty"`
+	// RestoreCFOrigin is set for a restore-cf-origin step: the behaviour it points back.
+	RestoreCFOrigin *RestoreCFOrigin `json:"restore_cf_origin,omitempty"`
 	// events-rule: the event bus (Region and Tags above are the selector), the
 	// rules the plan found and the rules matching the tags that AWS services
 	// manage and that are therefore left alone. The executor acts only on rules
@@ -207,6 +232,12 @@ type StepPlan struct {
 	// DISABLED (for example ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS):
 	// enabling would not put that state back, so they are never touched.
 	UnsupportedRules []UnsupportedRule `json:"unsupported_rules,omitempty"`
+}
+
+// LogGroup is a CloudWatch log group and its region.
+type LogGroup struct {
+	Group  string `json:"group"`
+	Region string `json:"region"`
 }
 
 // PlannedLambda is what a lambda-deploy or lambda-invoke plan pinned about the
@@ -245,6 +276,43 @@ type RestoreLambda struct {
 	BackTo     string `json:"back_to"`
 	SetVersion string `json:"set_version"`
 	AliasNow   string `json:"alias_now,omitempty"`
+}
+
+// PlannedOrigin is what a cf-origin plan pinned: Behaviour is "default" or the
+// path pattern as the job wrote it, Now the id of the origin that behaviour
+// uses, Target the id it is switched to and ETag the version of the
+// distribution's configuration the plan read. The run sends that version with
+// its update, so a configuration changed since is refused. Unchanged says the
+// behaviour already uses Target (the step then changes nothing). Origins lists
+// the origin ids the distribution has: informational, not part of Identity.
+type PlannedOrigin struct {
+	Behaviour string   `json:"behaviour"`
+	Now       string   `json:"now"`
+	Target    string   `json:"target"`
+	ETag      string   `json:"etag"`
+	Unchanged bool     `json:"unchanged,omitempty"`
+	Origins   []string `json:"origins,omitempty"`
+	// NowGroup and TargetGroup say that Now or Target is an origin group, not an origin.
+	NowGroup    bool `json:"now_group,omitempty"`
+	TargetGroup bool `json:"target_group,omitempty"`
+}
+
+// RestoreCFOrigin is what a restore-cf-origin step pins: the behaviour the
+// source run switched, the origin to point it back at and the origin the source
+// run set it to. The step switches it only while it still uses SetOrigin, and
+// sends ETag, the version of the configuration the plan read. Now is the origin
+// the plan saw and is not part of Identity.
+type RestoreCFOrigin struct {
+	SourceRun  int64  `json:"source_run"`
+	SourceStep string `json:"source_step"`
+	Behaviour  string `json:"behaviour"`
+	BackTo     string `json:"back_to"`
+	SetOrigin  string `json:"set_origin"`
+	ETag       string `json:"etag"`
+	Now        string `json:"now,omitempty"`
+	// BackToGroup and SetGroup say that BackTo or SetOrigin is an origin group.
+	BackToGroup bool `json:"back_to_group,omitempty"`
+	SetGroup    bool `json:"set_group,omitempty"`
 }
 
 // UnsupportedRule is a rule an events-rule step leaves alone for its state.
@@ -333,7 +401,9 @@ type LeftAlone struct {
 // sizes, recorded sizes, a refresh under way, a rule's state and schedule and
 // the managed rules left out), while the instance ids, group names and rule
 // names stay; so is what an ecr-promote plan saw of the destination (bytes,
-// outcome, where the extra tag pointed), while the digest it pinned stays.
+// outcome, where the extra tag pointed), while the digest it pinned stays; so
+// are the log groups a log-check plan saw in the task definition, which the leg
+// reads again when it starts.
 func identitySteps(steps []StepPlan) []StepPlan {
 	var out []StepPlan
 	for i, step := range steps {
@@ -348,6 +418,10 @@ func identitySteps(steps []StepPlan) []StepPlan {
 			step.Bytes, step.Outcome, step.TagWas = 0, "", ""
 			changed = true
 		}
+		if step.Use == "log-check" && step.LogsFromTaskDefinition && len(step.LogGroups) > 0 {
+			step.LogGroups = nil
+			changed = true
+		}
 		if step.Lambda != nil && step.Lambda.CodeSHA256 != "" {
 			pinned := *step.Lambda
 			pinned.CodeSHA256 = ""
@@ -358,6 +432,18 @@ func identitySteps(steps []StepPlan) []StepPlan {
 			pinned := *step.RestoreLambda
 			pinned.AliasNow = ""
 			step.RestoreLambda = &pinned
+			changed = true
+		}
+		if step.CFOrigin != nil && len(step.CFOrigin.Origins) > 0 {
+			pinned := *step.CFOrigin
+			pinned.Origins = nil
+			step.CFOrigin = &pinned
+			changed = true
+		}
+		if step.RestoreCFOrigin != nil && step.RestoreCFOrigin.Now != "" {
+			pinned := *step.RestoreCFOrigin
+			pinned.Now = ""
+			step.RestoreCFOrigin = &pinned
 			changed = true
 		}
 		if len(step.Instances) > 0 {

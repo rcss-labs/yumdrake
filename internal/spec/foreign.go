@@ -54,9 +54,9 @@ func (s Step) ChangeClass() (ChangeClass, error) {
 	switch s.Use {
 	case "copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "ecs-shutdown", "ecs-resume", "ec2-action", "asg-action", "lambda-deploy", "lambda-invoke", "restore-lambda", "events-rule", "ecs-scale", "ecs-run-task", "github-workflow":
 		return ChangesOwnAccountOnly, nil
-	case "verify", "run-code", "git-checkout", "slack-message":
+	case "verify", "run-code", "git-checkout", "slack-message", "log-check":
 		return ChangesNoAccount, nil
-	case "s3-publish", "restore-publish", "cf-invalidation":
+	case "s3-publish", "restore-publish", "cf-invalidation", "cf-origin", "restore-cf-origin":
 		return MayChangeNamedAccount, nil
 	case "s3-action":
 		switch s.Do {
@@ -88,7 +88,7 @@ func (s Step) ChangedAccounts() []string {
 		}
 	case "s3-publish", "restore-publish":
 		account = s.ToAccount
-	case "cf-invalidation":
+	case "cf-invalidation", "cf-origin", "restore-cf-origin":
 		account, _ = DistributionAccount(s.Distribution)
 	}
 	if account == "" {
@@ -129,7 +129,7 @@ func ForeignChangesWithInputs(job Job, inv Inventory, environment Environment, c
 	for _, c := range chosen {
 		block := inv.Services[c.Service].Environments[environment.Name]
 		values := PlaceholderValuesWithInputs(environment, c.Service, block.Vars, c.Version, "", inputs)
-		for _, step := range job.Steps {
+		for _, step := range job.AllSteps() {
 			if step.Group != c.Group {
 				continue
 			}

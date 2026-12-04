@@ -159,7 +159,7 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 	}
 	legs := map[string][]string{}
 	var skipped []SkippedStep
-	for _, step := range job.Steps {
+	for _, step := range job.AllSteps() {
 		var condition spec.Condition
 		if step.When != "" {
 			var err error
@@ -193,14 +193,20 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 		}
 		skipped = append(skipped, skips...)
 	}
-	// Keep the steps that have a leg, in job order.
+	// Keep the steps that have a leg, in job order (the steps of the on_failure
+	// block come last). Whether anything would run is judged by the ordinary
+	// steps: a failure step runs only after one of them failed.
 	kept := map[string]bool{}
-	for _, step := range job.Steps {
+	ordinaryKept := 0
+	for _, step := range job.AllSteps() {
 		if len(legs[step.Name]) > 0 {
 			kept[step.Name] = true
+			if !step.OnFailure {
+				ordinaryKept++
+			}
 		}
 	}
-	if len(problems) == 0 && len(kept) == 0 && len(skipped) > 0 {
+	if len(problems) == 0 && ordinaryKept == 0 && len(skipped) > 0 {
 		add("nothing would run: every step is skipped by its when for the selected services in environment %q", envName)
 	}
 	if len(problems) > 0 {
@@ -209,7 +215,7 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 	var built Built
 	built.Skipped = skipped
 	built.Legs = append(built.Legs, store.Leg{Kind: "resolve", State: "queued"})
-	for _, step := range job.Steps {
+	for _, step := range job.AllSteps() {
 		if !kept[step.Name] {
 			continue
 		}
@@ -221,7 +227,10 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 		index := int64(len(built.Steps))
 		runStep := store.RunStep{
 			Name: step.Name, Use: step.Use, GroupID: step.Group, Position: int(index),
-			MaxParallel: step.MaxParallel, Timeout: step.Timeout, Needs: encoded,
+			MaxParallel: step.MaxParallel, Timeout: step.Timeout, Needs: encoded, Phase: store.PhaseRun,
+		}
+		if step.OnFailure {
+			runStep.Phase = store.PhaseOnFailure
 		}
 		if step.Retry != nil {
 			runStep.RetryAttempts, runStep.RetryWait = step.Retry.Attempts, step.Retry.Wait
@@ -242,6 +251,16 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 	resources := map[string]bool{}
 	type writer struct{ step, service string }
 	writers := map[string][]writer{} // S3 location -> who writes it
+	// The services of each cf-origin step by distribution: legs of one step that
+	// share a distribution run side by side unless max_parallel is 1, and each
+	// update is guarded by the one version of that configuration.
+	type distributionUse struct{ step, lock string }
+	distributionServices := map[distributionUse][]string{}
+	distributionStep := map[string]spec.Step{}
+	// The services of each cf-origin step by distribution and behaviour: one
+	// behaviour is switched by one service only, whatever max_parallel says.
+	type behaviourUse struct{ step, distribution, behaviour string }
+	behaviourServices := map[behaviourUse][]string{}
 	built.Accounts = map[string]string{}
 	needAccount := func(account, why string) {
 		if account != "" && account != environment.AWSAccount && built.Accounts[account] == "" {
@@ -274,7 +293,7 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 			// Steps that write to S3 lock what they write, and name the
 			// accounts whose roles they use.
 			values := valuesOf(environment, c.service, serviceEnv.Vars, c.version)
-			for _, step := range job.Steps {
+			for _, step := range job.AllSteps() {
 				if step.Group != groupID {
 					continue
 				}
@@ -325,11 +344,46 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 				for _, lock := range expanded.PromoteLocks(serviceEnv.ECRRepository, c.version) {
 					resources[lock] = true
 				}
+				if lock := expanded.DistributionLock(); lock != "" {
+					resources[lock] = true
+					use := distributionUse{step.Name, lock}
+					distributionServices[use] = append(distributionServices[use], c.service)
+					distributionStep[step.Name] = step
+					same := behaviourUse{step.Name, expanded.Distribution, expanded.Behaviour}
+					behaviourServices[same] = append(behaviourServices[same], c.service)
+				}
 				for field, account := range expanded.AccountFields() {
 					needAccount(account, fmt.Sprintf("%s of step %s", field, step.Name))
 				}
 			}
 		}
+	}
+	for use, services := range behaviourServices {
+		if len(services) < 2 {
+			continue
+		}
+		sort.Strings(services)
+		quoted := make([]string, len(services))
+		for i, name := range services {
+			quoted[i] = fmt.Sprintf("%q", name)
+		}
+		add("services %s both switch behaviour %q of distribution %s in step %q: one behaviour can be switched by one service only",
+			strings.Join(quoted[:len(quoted)-1], ", ")+" and "+quoted[len(quoted)-1], use.behaviour, use.distribution, use.step)
+	}
+	for use, services := range distributionServices {
+		if len(services) < 2 || distributionStep[use.step].MaxParallel == 1 {
+			continue
+		}
+		sort.Strings(services)
+		quoted := make([]string, len(services))
+		for i, name := range services {
+			quoted[i] = fmt.Sprintf("%q", name)
+		}
+		list := quoted[0]
+		if len(quoted) > 1 {
+			list = strings.Join(quoted[:len(quoted)-1], ", ") + " and " + quoted[len(quoted)-1]
+		}
+		add("services %s use the same distribution in step %q: set max_parallel: 1 so they switch one after the other", list, use.step)
 	}
 	// One location is written once: two writers of it would undo each other
 	// (the locks of the run are a set, so this is where they are counted).
@@ -378,7 +432,7 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 // scope, and a step is never its own need.
 func keptNeeds(job spec.Job, step spec.Step, kept map[string]bool) []spec.Need {
 	byName := make(map[string]spec.Step, len(job.Steps))
-	for _, s := range job.Steps {
+	for _, s := range job.AllSteps() {
 		byName[s.Name] = s
 	}
 	out := []spec.Need{}

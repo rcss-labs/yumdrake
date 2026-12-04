@@ -266,6 +266,17 @@ data "aws_iam_policy_document" "deployment" {
     }
   }
 
+  # cf-origin and its restore: read the configuration and send it back with one
+  # origin changed. UpdateDistribution replaces the whole configuration.
+  dynamic "statement" {
+    for_each = var.enable_cf_origin && local.has_distributions ? [1] : []
+    content {
+      sid       = "SwitchOriginsOfNamedDistributions"
+      actions   = ["cloudfront:GetDistributionConfig", "cloudfront:GetDistribution", "cloudfront:UpdateDistribution"]
+      resources = var.cloudfront_distribution_arns
+    }
+  }
+
   # ecr-promote, destination side: put layers and images into the named
   # repositories. The calls are made with the API, so no authorization token is needed.
   dynamic "statement" {
@@ -414,6 +425,19 @@ data "aws_iam_policy_document" "deployment" {
     content {
       sid       = "ReadNamedLogGroupsToShowAFailedTask"
       actions   = ["logs:GetLogEvents"]
+      resources = local.log_group_arns
+    }
+  }
+
+  # log-check watches the log of a service for a pattern. FilterLogEvents only
+  # reads, and only the named log groups. Finding the groups of a service's task
+  # definition needs ecs:DescribeServices and ecs:DescribeTaskDefinition, which
+  # the role already has.
+  dynamic "statement" {
+    for_each = var.enable_log_check && length(var.log_group_names) > 0 ? [1] : []
+    content {
+      sid       = "FilterEventsOfNamedLogGroupsForLogCheck"
+      actions   = ["logs:FilterLogEvents"]
       resources = local.log_group_arns
     }
   }

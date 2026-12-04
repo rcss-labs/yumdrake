@@ -31,9 +31,15 @@ func (p *parser) step(n *yaml.Node) Step {
 		if step.Use == "copy-config" {
 			p.add(node.Line, "timeout is not allowed on copy-config steps, but step %q uses %q", step.Name, step.Use)
 		}
+		if step.Use == "log-check" {
+			p.add(node.Line, "timeout is not allowed on log-check steps, because watch is its length")
+		}
 	}
 	if node := fields["timeout"]; node != nil && step.Use == "lambda-invoke" && step.Timeout > MaxInvokeTimeout {
 		p.add(node.Line, "timeout %s is more than 15m on a lambda-invoke step: that is Lambda's own limit for one call", step.Timeout)
+	}
+	if node := fields["timeout"]; node != nil && step.Use == "cf-origin" && step.Timeout > MaxOriginTimeout {
+		p.add(node.Line, "timeout %s is more than 1h on a cf-origin step", step.Timeout)
 	}
 	if node := fields["timeout"]; node != nil && step.Use == "github-workflow" && step.Timeout > MaxWorkflowTimeout {
 		p.add(node.Line, "timeout %s is more than 6h on a github-workflow step", step.Timeout)
@@ -86,6 +92,8 @@ func (p *parser) step(n *yaml.Node) Step {
 		p.ecsScaleStep(n, fields, &step)
 	case "ecs-run-task":
 		p.ecsRunTaskStep(n, fields, &step)
+	case "log-check":
+		p.logCheckStep(n, fields, &step)
 	case "s3-action":
 		p.s3ActionStep(n, fields, &step)
 	case "git-checkout":
@@ -100,6 +108,8 @@ func (p *parser) step(n *yaml.Node) Step {
 		p.s3PublishStep(n, fields, &step)
 	case "cf-invalidation":
 		p.cfInvalidationStep(n, fields, &step)
+	case "cf-origin":
+		p.cfOriginStep(n, fields, &step)
 	case "verify":
 		p.verifyStep(fields, &step)
 	case "slack-message":
@@ -406,6 +416,33 @@ func (p *parser) ecsRunTaskStep(n *yaml.Node, fields map[string]*yaml.Node, step
 	}
 	if node := fields["container"]; node != nil {
 		step.Container = p.text(node, "container")
+	}
+}
+
+// logCheckStep reads pattern (a CloudWatch Logs filter pattern of 1 to 500
+// characters, placeholders allowed), max (a whole number from 0 to 10000, 0
+// when left out) and watch (1m to 1h, required).
+func (p *parser) logCheckStep(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {
+	if node := p.require(fields, n, "pattern"); node != nil {
+		step.Pattern = p.template(node, "pattern")
+		if names, err := TemplateNames(step.Pattern); err == nil && usesInputName(names) {
+			p.add(node.Line, "pattern cannot use an input: whoever starts the run could switch the check off")
+		}
+		if strings.IndexFunc(step.Pattern, unicode.IsControl) >= 0 {
+			p.add(node.Line, "pattern must not contain control characters")
+		}
+		if length := utf8.RuneCountInString(step.Pattern); length > MaxLogPatternLength {
+			p.add(node.Line, "pattern is %d characters, at most %d are allowed", length, MaxLogPatternLength)
+		}
+	}
+	if node := fields["max"]; node != nil {
+		step.Max = strconv.Itoa(p.integer(node, "max", 0, MaxLogMatches))
+	}
+	if node := p.require(fields, n, "watch"); node != nil {
+		step.Watch = p.duration(node, "watch")
+		if step.Watch != 0 && (step.Watch < MinLogWatch || step.Watch > MaxLogWatch) {
+			p.add(node.Line, "watch %s must be between 1m and 1h", step.Watch)
+		}
 	}
 }
 
@@ -767,7 +804,8 @@ func (p *parser) glob(n *yaml.Node, context string) string {
 	return value
 }
 
-func (p *parser) cfInvalidationStep(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {
+// distribution reads the required distribution ARN of cf-invalidation and cf-origin.
+func (p *parser) distribution(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {
 	if node := p.require(fields, n, "distribution"); node != nil {
 		step.Distribution = p.template(node, "distribution")
 		parts := strings.SplitN(step.Distribution, ":", 6)
@@ -786,6 +824,31 @@ func (p *parser) cfInvalidationStep(n *yaml.Node, fields map[string]*yaml.Node, 
 			p.add(node.Line, "distribution %q is invalid: expected arn:aws:cloudfront::<account>:distribution/<id>", step.Distribution)
 		}
 	}
+}
+
+// cfOriginStep reads distribution, behaviour and origin.
+func (p *parser) cfOriginStep(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {
+	p.distribution(n, fields, step)
+	if node := p.require(fields, n, "behaviour"); node != nil {
+		step.Behaviour = p.template(node, "behaviour")
+		if step.Behaviour != "" && !strings.ContainsAny(step.Behaviour, "{}") {
+			if problem := BehaviourProblem(step.Behaviour); problem != "" {
+				p.add(node.Line, "%s", problem)
+			}
+		}
+	}
+	if node := p.require(fields, n, "origin"); node != nil {
+		step.Origin = p.template(node, "origin")
+		if step.Origin != "" && !strings.ContainsAny(step.Origin, "{}") {
+			if problem := OriginIDProblem(step.Origin); problem != "" {
+				p.add(node.Line, "%s", problem)
+			}
+		}
+	}
+}
+
+func (p *parser) cfInvalidationStep(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {
+	p.distribution(n, fields, step)
 	if node := fields["paths"]; node != nil {
 		items := p.sequence(node, "paths")
 		if len(items) > maxListEntries {
@@ -801,25 +864,48 @@ func (p *parser) cfInvalidationStep(n *yaml.Node, fields map[string]*yaml.Node, 
 	}
 }
 
+// verifyURL reads the address of a verify step or of a health block: text with
+// placeholders that starts as an http:// or https:// address.
+func (p *parser) verifyURL(node *yaml.Node, context string) string {
+	value := p.template(node, context)
+	if value != "" && !strings.HasPrefix(value, "http://") && !strings.HasPrefix(value, "https://") && !strings.HasPrefix(value, "{") {
+		p.add(node.Line, "%s %q is invalid: expected an http:// or https:// address", context, value)
+	}
+	return value
+}
+
+// expectText reads the text a verify answer must hold.
+func (p *parser) expectText(node *yaml.Node, context string) string {
+	value := p.text(node, context)
+	if len(value) > maxExpectTextBytes {
+		p.add(node.Line, "%s is %d bytes, at most %d are allowed", context, len(value), maxExpectTextBytes)
+	}
+	return value
+}
+
 func (p *parser) verifyStep(fields map[string]*yaml.Node, step *Step) {
-	if node := fields["url"]; node != nil {
-		step.URL = p.template(node, "url")
-		if step.URL != "" && !strings.HasPrefix(step.URL, "http://") && !strings.HasPrefix(step.URL, "https://") && !strings.HasPrefix(step.URL, "{") {
-			p.add(node.Line, "url %q is invalid: expected an http:// or https:// address", step.URL)
+	if node := fields["health"]; node != nil {
+		if on := p.boolean(node, "health"); on != nil {
+			step.Health = *on
 		}
 	}
+	if node := fields["url"]; node != nil {
+		step.URL = p.verifyURL(node, "url")
+		if step.Health {
+			p.add(node.Line, "a verify step takes health or url, not both")
+		}
+	}
+	// What the answer must be applies to the address the step asks: its own url
+	// or the service's health address.
 	if node := fields["expect_status"]; node != nil {
 		step.ExpectStatus = p.integer(node, "expect_status", 100, 599)
-		if step.URL == "" {
+		if step.URL == "" && !step.Health {
 			p.add(node.Line, "expect_status needs url: it is the answer expected from that address")
 		}
 	}
 	if node := fields["expect_text"]; node != nil {
-		step.ExpectText = p.text(node, "expect_text")
-		if len(step.ExpectText) > maxExpectTextBytes {
-			p.add(node.Line, "expect_text is %d bytes, at most %d are allowed", len(step.ExpectText), maxExpectTextBytes)
-		}
-		if step.URL == "" {
+		step.ExpectText = p.expectText(node, "expect_text")
+		if step.URL == "" && !step.Health {
 			p.add(node.Line, "expect_text needs url: it is the text expected in the answer from that address")
 		}
 	}

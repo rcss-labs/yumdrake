@@ -28,7 +28,9 @@ account Yumdrake itself runs in).
   `delete`; reading is for the copy a publish keeps of every file it replaces or
   removes), and creates and reads invalidations of the distributions in
   `cloudfront_distribution_arns` and reads those distributions (`cf-invalidation`;
-  these three CloudFront actions accept a distribution as the resource).
+  these three CloudFront actions accept a distribution as the resource); with
+  `enable_cf_origin` it also reads and replaces the configuration of those distributions (`cf-origin`,
+  and its restore), so name only distributions a job may switch.
   With `enable_ec2_actions` it describes EC2 instances, asks which Auto Scaling group they belong to
   (`autoscaling:DescribeAutoScalingInstances`, which the `ec2-action` plan check
   needs) and starts, stops and reboots those of this account (`ec2-action`); with `enable_asg_actions` it
@@ -47,6 +49,9 @@ account Yumdrake itself runs in).
   reads the log groups in `log_group_names` to show the last lines of a failed task.
   It defaults to false. `ecs-scale` needs no variable: it uses the auto scaling
   permissions the role already has for `ecs-shutdown` and `ecs-resume`.
+  With `enable_log_check` (default false) it reads the log groups in `log_group_names`
+  with `logs:FilterLogEvents` (`log-check`). Finding the log groups of a service's
+  task definition uses `ecs:DescribeServices` and `ecs:DescribeTaskDefinition`, which it has.
   With `enable_lambda` (default false) and the function names in `lambda_function_names` it reads the
   named functions, their versions and aliases, and updates the code of, publishes a version of, points an alias of and calls
   those functions (`lambda-deploy`, `lambda-invoke`), in any region of this account, and no other function. It also reads object

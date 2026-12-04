@@ -337,6 +337,13 @@ describe("describeStep", () => {
     );
   });
 
+  it("words a verify step that took its address from the service's health block", () => {
+    expect(describeStep(step({ use: "verify", health: true, url: "https://api.dev-02.example.com/health", expect_status: 200, expect_text: "ok" })).headline).toBe(
+      "Check the health address https://api.dev-02.example.com/health answers 200 and contains \"ok\"",
+    );
+    expect(describeStep(step({ use: "verify", health: true, url: "https://x.example.com/h" })).headline).toBe("Check the health address https://x.example.com/h answers");
+  });
+
   it("says when the plan could not read what the step works on", () => {
     expect(describeStep(step({ do: "get", from: "s3://b/k", unreadable: true })).unreadable).toBe(
       "The plan could not read what this step works on; see the failed checks.",
@@ -399,6 +406,45 @@ describe("describeStep", () => {
   });
 });
 
+describe("describeStep for log-check", () => {
+  const step = (over: Partial<PlanStep>): PlanStep => ({ name: "watch", use: "log-check", pattern: "?ERROR ?panic", watch: 300e9, ...over });
+  const lines = "Up to 5 matching lines are copied into the run log, which everyone who can see the run can read.";
+
+  it("words the limit, the watch and the pinned log group of a logs block", () => {
+    const words = describeStep(
+      step({ max_matches: 5, log_groups: [{ group: "/yumdrake/web", region: "eu-central-1" }] }),
+    );
+    expect(words.headline).toBe('Watch the log for 5 minutes and fail if more than 5 lines match "?ERROR ?panic"');
+    expect(words.details).toEqual(["Log group: /yumdrake/web (eu-central-1)", lines]);
+  });
+
+  it("says any line fails the step when max is left out, and reads one line as one", () => {
+    expect(describeStep(step({ pattern: "ERROR" })).headline).toBe(
+      'Watch the log for 5 minutes and fail if any line matches "ERROR"',
+    );
+    expect(describeStep(step({ max_matches: 1 })).headline).toContain("more than 1 line match");
+  });
+
+  it("says the log groups are read from the task definition when the step starts, and what the plan saw", () => {
+    const seen = describeStep(
+      step({
+        logs_from_task_definition: true,
+        log_groups: [
+          { group: "/ecs/web", region: "eu-west-1" },
+          { group: "/ecs/proxy", region: "eu-central-1" },
+        ],
+      }),
+    );
+    expect(seen.details).toEqual([
+      "Log groups: those of the service's task definition, read when the step starts",
+      "Found there now: /ecs/web (eu-west-1), /ecs/proxy (eu-central-1)",
+      lines,
+    ]);
+    const none = describeStep(step({ logs_from_task_definition: true }));
+    expect(none.details[1]).toBe("None found there now; the step fails if there is still none when it starts");
+  });
+});
+
 describe("describeStep for the lambda steps", () => {
   const step = (over: Partial<PlanStep>): PlanStep => ({ name: "s", use: "lambda-deploy", ...over });
   const lambda = { function: "orders-fn", region: "eu-west-1", package_type: "Zip", code_sha256: "abc=", alias: "live", alias_version: "7", restorable: true };
@@ -441,6 +487,36 @@ describe("describeStep for the lambda steps", () => {
       'The answer must contain "ok".',
       "A function error fails the step. The call is never repeated, and Restore does not cover it.",
     ]);
+  });
+
+  it("words a switch of an origin, one that changes nothing and its restore", () => {
+    const arn = "arn:aws:cloudfront::999999999999:distribution/E1";
+    const words = describeStep(
+      step({ use: "cf-origin", distribution: arn, cf_origin: { behaviour: "/app/*", now: "blue", target: "green", etag: "E2" } }),
+    );
+    expect(words.headline).toBe(`Switch behaviour /app/* of distribution ${arn} (changed with account 999999999999) from origin blue to origin green`);
+    expect(words.details.join(" ")).toContain("Restore points it back");
+    const same = describeStep(
+      step({ use: "cf-origin", distribution: arn, cf_origin: { behaviour: "default", now: "green", target: "green", etag: "E2", unchanged: true } }),
+    );
+    expect(same.headline).toBe('The behaviour already uses origin "green"; the step changes nothing');
+    const restore = describeStep(
+      step({ use: "restore-cf-origin", distribution: arn, restore_cf_origin: { source_run: 7, source_step: "switch", behaviour: "/app/*", back_to: "blue", set_origin: "green", etag: "E3" } }),
+    );
+    expect(restore.headline).toBe(`Point behaviour /app/* of distribution ${arn} back at origin blue`);
+    expect(restore.details).toEqual(["Run #7 switched it to origin green.", "If somebody switched it since, it is left as it is."]);
+  });
+
+  it("says origin group beside an id that is one", () => {
+    const arn = "arn:aws:cloudfront::999999999999:distribution/E1";
+    const words = describeStep(
+      step({ use: "cf-origin", distribution: arn, cf_origin: { behaviour: "default", now: "og-blue", target: "green", etag: "E2", now_group: true } }),
+    );
+    expect(words.headline).toContain("from origin og-blue (origin group) to origin green");
+    const back = describeStep(
+      step({ use: "restore-cf-origin", distribution: arn, restore_cf_origin: { source_run: 7, source_step: "s", behaviour: "default", back_to: "og-blue", set_origin: "green", etag: "E3", back_to_group: true } }),
+    );
+    expect(back.headline).toContain("back at origin og-blue (origin group)");
   });
 
   it("words a workflow start with the repository, ref and filled-in inputs, and says it is never started twice", () => {

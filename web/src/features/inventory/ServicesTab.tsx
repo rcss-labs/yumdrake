@@ -5,7 +5,7 @@ import { Card, CodeBlock, SearchBox } from '../../ui'
 import { cx } from '../../ui/classnames'
 import { servicePath } from '../service/servicePath'
 import { AccountGroup, SEPARATOR } from './AccountGroup'
-import { lambdaText, selectorText } from './ServiceInventoryBlock'
+import { healthText, lambdaText, selectorText } from './ServiceInventoryBlock'
 import { environmentBlock } from './serviceYaml'
 import '../../ui/DataTable.css'
 
@@ -149,6 +149,12 @@ function ServiceDetail({ row }: { row: ServiceRow }) {
           <div>
             <dt>EventBridge rules</dt>
             <dd className="mono">{selectorText('EventBridge rules', block.events)}</dd>
+          </div>
+        )}
+        {block.health && (
+          <div>
+            <dt>Health address</dt>
+            <dd className="mono">{healthText(block.health)}</dd>
           </div>
         )}
         <VarList vars={block.vars} />

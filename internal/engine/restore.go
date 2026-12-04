@@ -32,37 +32,80 @@ const restoreGroup = "restore"
 // It needs the restore permission on the environment's current label and the
 // job's current folder, and the job and environment must still exist.
 func (e *Engine) CreateRestore(ctx context.Context, p auth.Principal, sourceRunID int64, services []string, via string, autoStart bool) (store.Run, error) {
-	source, err := store.GetRun(ctx, e.db, sourceRunID)
+	prepared, err := e.planRestore(ctx, e.db, p, sourceRunID, services, via, autoStart)
 	if err != nil {
-		return store.Run{}, fmt.Errorf("restore run %d: %w", sourceRunID, err)
+		return store.Run{}, err
+	}
+	var created store.Run
+	err = e.inTx(ctx, 0, func(tx pgx.Tx, o *outcome) error {
+		var err error
+		created, err = e.insertRestore(ctx, tx, &p, prepared)
+		return err
+	})
+	if err != nil {
+		return store.Run{}, err
+	}
+	e.publish(ctx, created.ID, outcome{runChanged: true, legsQueued: true})
+	return created, nil
+}
+
+// errNothingToRestore is wrapped by the refusal of a restore that has nothing to
+// put back (or no plan to read): not a failure of the restore, just nothing to do.
+var errNothingToRestore = errors.New("nothing to restore")
+
+// nothingToRestoreError is ErrWrongState that also matches errNothingToRestore.
+type nothingToRestoreError struct{ err error }
+
+func (e nothingToRestoreError) Error() string        { return e.err.Error() }
+func (e nothingToRestoreError) Unwrap() error        { return e.err }
+func (e nothingToRestoreError) Is(target error) bool { return target == errNothingToRestore }
+
+// restorePrepared is a restore that has passed every check that needs no write.
+type restorePrepared struct {
+	sourceRunID int64
+	chosen      []string
+	run         store.Run
+	steps       []store.RunStep
+	legs        []store.Leg
+	via         string
+	autoStart   bool
+}
+
+// planRestore works out the restore run CreateRestore stores and checks
+// everything about it that reading can check. db is a pool, or the caller's
+// transaction when the restore is made inside one.
+func (e *Engine) planRestore(ctx context.Context, db store.DBTX, p auth.Principal, sourceRunID int64, services []string, via string, autoStart bool) (restorePrepared, error) {
+	source, err := store.GetRun(ctx, db, sourceRunID)
+	if err != nil {
+		return restorePrepared{}, fmt.Errorf("restore run %d: %w", sourceRunID, err)
 	}
 	// A restore is authorized against the present, not the source run's old label and folder: the job may
 	// have moved to another team and the environment may have been relabelled or pointed at another account.
 	// Whatever is wrong with the present is only told to someone who may restore on the run's own stored
 	// target; everyone else gets ErrForbidden and learns nothing about the environment.
-	notRunnable := func(format string, args ...any) (store.Run, error) {
+	notRunnable := func(format string, args ...any) (restorePrepared, error) {
 		if !p.Can(auth.Restore, targetOf(source)) {
-			return store.Run{}, fmt.Errorf("restore run %d: %w", sourceRunID, ErrForbidden)
+			return restorePrepared{}, fmt.Errorf("restore run %d: %w", sourceRunID, ErrForbidden)
 		}
-		return store.Run{}, fmt.Errorf("restore run %d: %w: "+format, append([]any{sourceRunID, ErrNotRunnable}, args...)...)
+		return restorePrepared{}, fmt.Errorf("restore run %d: %w: "+format, append([]any{sourceRunID, ErrNotRunnable}, args...)...)
 	}
-	jobSource, err := store.GetJobSource(ctx, e.db, source.JobSourceID)
+	jobSource, err := store.GetJobSource(ctx, db, source.JobSourceID)
 	if errors.Is(err, store.ErrNotFound) {
 		return notRunnable("the job is no longer registered")
 	}
 	if err != nil {
-		return store.Run{}, fmt.Errorf("restore run %d: %w", sourceRunID, err)
+		return restorePrepared{}, fmt.Errorf("restore run %d: %w", sourceRunID, err)
 	}
-	snapshot, ok, err := store.ActiveSnapshot(ctx, e.db)
+	snapshot, ok, err := store.ActiveSnapshot(ctx, db)
 	if err != nil {
-		return store.Run{}, fmt.Errorf("restore run %d: %w", sourceRunID, err)
+		return restorePrepared{}, fmt.Errorf("restore run %d: %w", sourceRunID, err)
 	}
 	if !ok {
 		return notRunnable("no inventory is active")
 	}
 	var inventory spec.Inventory
 	if err := json.Unmarshal(snapshot.Inventory, &inventory); err != nil {
-		return store.Run{}, fmt.Errorf("restore run %d: decode inventory: %w", sourceRunID, err)
+		return restorePrepared{}, fmt.Errorf("restore run %d: decode inventory: %w", sourceRunID, err)
 	}
 	current, known := inventory.Environment(source.Environment)
 	if !known {
@@ -73,25 +116,25 @@ func (e *Engine) CreateRestore(ctx context.Context, p auth.Principal, sourceRunI
 	}
 	target := auth.Target{Label: current.Label, Environment: source.Environment, FolderID: jobSource.FolderID}
 	if !p.Can(auth.Restore, target) {
-		return store.Run{}, fmt.Errorf("restore run %d: %w", sourceRunID, ErrForbidden)
+		return restorePrepared{}, fmt.Errorf("restore run %d: %w", sourceRunID, ErrForbidden)
 	}
 	if !isFinalRunState(source.State) {
-		return store.Run{}, fmt.Errorf("restore run %d: %w: it is %s; restore it when it has finished", sourceRunID, ErrWrongState, source.State)
+		return restorePrepared{}, fmt.Errorf("restore run %d: %w: it is %s; restore it when it has finished", sourceRunID, ErrWrongState, source.State)
 	}
 	if len(source.Manifest) == 0 {
-		return store.Run{}, fmt.Errorf("restore run %d: %w: it has no plan, so there is nothing to restore", sourceRunID, ErrWrongState)
+		return restorePrepared{}, nothingToRestoreError{fmt.Errorf("restore run %d: %w: it has no plan, so there is nothing to restore", sourceRunID, ErrWrongState)}
 	}
 	var sourceManifest manifest.Manifest
 	if err := json.Unmarshal(source.Manifest, &sourceManifest); err != nil {
-		return store.Run{}, fmt.Errorf("restore run %d: decode its plan: %w", sourceRunID, err)
+		return restorePrepared{}, fmt.Errorf("restore run %d: decode its plan: %w", sourceRunID, err)
 	}
-	scopes, err := LoadRestoreScopes(ctx, e.db, sourceRunID)
+	scopes, err := LoadRestoreScopes(ctx, db, sourceRunID)
 	if err != nil {
-		return store.Run{}, fmt.Errorf("restore run %d: %w", sourceRunID, err)
+		return restorePrepared{}, fmt.Errorf("restore run %d: %w", sourceRunID, err)
 	}
 	changed := scopes.Services()
 	if len(changed) == 0 {
-		return store.Run{}, fmt.Errorf("restore run %d: %w: nothing in run #%d can be restored", sourceRunID, ErrWrongState, sourceRunID)
+		return restorePrepared{}, nothingToRestoreError{fmt.Errorf("restore run %d: %w: nothing in run #%d can be restored", sourceRunID, ErrWrongState, sourceRunID)}
 	}
 	chosen := changed
 	if len(services) > 0 {
@@ -100,7 +143,7 @@ func (e *Engine) CreateRestore(ctx context.Context, p auth.Principal, sourceRunI
 		chosen = slices.Compact(chosen)
 		for _, name := range chosen {
 			if !slices.Contains(changed, name) {
-				return store.Run{}, fmt.Errorf("restore run %d: %w: the run did not change service %q", sourceRunID, store.ErrInvalid, name)
+				return restorePrepared{}, fmt.Errorf("restore run %d: %w: the run did not change service %q", sourceRunID, store.ErrInvalid, name)
 			}
 		}
 	}
@@ -116,7 +159,7 @@ func (e *Engine) CreateRestore(ctx context.Context, p auth.Principal, sourceRunI
 	for _, name := range chosen {
 		service, ok := byName[name]
 		if !ok {
-			return store.Run{}, fmt.Errorf("restore run %d: %w: the plan of run #%d has no service %q", sourceRunID, store.ErrInvalid, sourceRunID, name)
+			return restorePrepared{}, fmt.Errorf("restore run %d: %w: the plan of run #%d has no service %q", sourceRunID, store.ErrInvalid, sourceRunID, name)
 		}
 		versions[name] = "" // a service that only published has no previous version
 		if scopes[name].ECS {
@@ -132,10 +175,23 @@ func (e *Engine) CreateRestore(ctx context.Context, p auth.Principal, sourceRunI
 			// The restore changes the same function the deploy did, in the run's own account.
 			resources[spec.LambdaBlock{Function: fn.Function, Region: fn.Region}.LockResource(source.AWSAccount)] = true
 		}
+		for _, sw := range scopes[name].Origins {
+			// The restore changes the same distribution the switch did, under the lock the switch took.
+			account, ok := spec.DistributionAccount(sw.Distribution)
+			lock := spec.Step{Use: RestoreCFOriginUse, Distribution: sw.Distribution}.DistributionLock()
+			if !ok || lock == "" {
+				return restorePrepared{}, fmt.Errorf("restore run %d: %w: step %q of %q switched a distribution that is not an ARN", sourceRunID, store.ErrInvalid, sw.Step, name)
+			}
+			resources[lock] = true
+			sites = append(sites, RestorePublishRef{Service: name, SourceStep: sw.Step, Account: account, Name: RestoreCFOriginStepName(sw.Step)})
+			if account != source.AWSAccount {
+				connect[account] = fmt.Sprintf("the account of the distribution of %s of %s", RestoreCFOriginStepName(sw.Step), name)
+			}
+		}
 		for _, site := range scopes[name].Publishes {
 			plan, found := sourcePlanOf(sourceManifest, name, site.Step)
 			if !found || plan.To == "" || plan.ToAccount == "" {
-				return store.Run{}, fmt.Errorf("restore run %d: %w: the plan of run #%d has no destination for step %q of %q", sourceRunID, store.ErrInvalid, sourceRunID, site.Step, name)
+				return restorePrepared{}, fmt.Errorf("restore run %d: %w: the plan of run #%d has no destination for step %q of %q", sourceRunID, store.ErrInvalid, sourceRunID, site.Step, name)
 			}
 			resources[plan.To] = true // the lock on the destination prefix, as the publish took it
 			sites = append(sites, RestorePublishRef{Service: name, SourceStep: site.Step, Account: plan.ToAccount})
@@ -150,28 +206,28 @@ func (e *Engine) CreateRestore(ctx context.Context, p auth.Principal, sourceRunI
 	if len(sites) > 0 {
 		var pinnedJob spec.Job
 		if err := json.Unmarshal(source.JobSnapshot, &pinnedJob); err != nil {
-			return store.Run{}, fmt.Errorf("restore run %d: decode the job snapshot: %w", sourceRunID, err)
+			return restorePrepared{}, fmt.Errorf("restore run %d: decode the job snapshot: %w", sourceRunID, err)
 		}
-		pinnedSnapshot, err := store.SnapshotByID(ctx, e.db, source.InventorySnapshotID)
+		pinnedSnapshot, err := store.SnapshotByID(ctx, db, source.InventorySnapshotID)
 		if err != nil {
-			return store.Run{}, fmt.Errorf("restore run %d: %w: the inventory the run was planned against: %w", sourceRunID, ErrNotRunnable, err)
+			return restorePrepared{}, fmt.Errorf("restore run %d: %w: the inventory the run was planned against: %w", sourceRunID, ErrNotRunnable, err)
 		}
 		var pinnedInventory spec.Inventory
 		if err := json.Unmarshal(pinnedSnapshot.Inventory, &pinnedInventory); err != nil {
-			return store.Run{}, fmt.Errorf("restore run %d: decode the inventory snapshot: %w", sourceRunID, err)
+			return restorePrepared{}, fmt.Errorf("restore run %d: decode the inventory snapshot: %w", sourceRunID, err)
 		}
 		pinnedEnvironment, ok := pinnedInventory.Environment(source.Environment)
 		if !ok {
-			return store.Run{}, fmt.Errorf("restore run %d: %w: environment %s is not in the inventory the run was planned against", sourceRunID, ErrNotRunnable, source.Environment)
+			return restorePrepared{}, fmt.Errorf("restore run %d: %w: environment %s is not in the inventory the run was planned against", sourceRunID, ErrNotRunnable, source.Environment)
 		}
 		if err := checkForeignRun(p, auth.Restore, jobSource.FolderID, RestoreForeignChanges(pinnedJob, pinnedInventory, pinnedEnvironment, sites)); err != nil {
-			return store.Run{}, fmt.Errorf("restore run %d: %w", sourceRunID, err)
+			return restorePrepared{}, fmt.Errorf("restore run %d: %w", sourceRunID, err)
 		}
 	}
 
 	// A restore touches no ECR repository, so only the accounts it writes to must be connected.
-	if err := e.checkAccountsConnected(ctx, e.db, current, nil, spec.Inventory{}, connect); err != nil {
-		return store.Run{}, err
+	if err := e.checkAccountsConnected(ctx, db, current, nil, spec.Inventory{}, connect); err != nil {
+		return restorePrepared{}, err
 	}
 
 	// Approval follows what the job requires now (its last good version, even while its YAML has problems,
@@ -180,13 +236,13 @@ func (e *Engine) CreateRestore(ctx context.Context, p auth.Principal, sourceRunI
 	if len(jobSource.LastGood) > 0 {
 		var job spec.Job
 		if err := json.Unmarshal(jobSource.LastGood, &job); err != nil {
-			return store.Run{}, fmt.Errorf("restore run %d: decode the job's current version: %w", sourceRunID, err)
+			return restorePrepared{}, fmt.Errorf("restore run %d: decode the job's current version: %w", sourceRunID, err)
 		}
 		approvalRequired = needsApproval(job, current.Label)
 	}
 	selectionJSON, err := json.Marshal(Selection{restoreGroup: {Services: versions}})
 	if err != nil {
-		return store.Run{}, fmt.Errorf("restore run %d: encode selection: %w", sourceRunID, err)
+		return restorePrepared{}, fmt.Errorf("restore run %d: encode selection: %w", sourceRunID, err)
 	}
 
 	now := e.now()
@@ -201,32 +257,44 @@ func (e *Engine) CreateRestore(ctx context.Context, p auth.Principal, sourceRunI
 		ApprovalRequired: approvalRequired, AutoStart: autoStart,
 		State: "resolving", RequestedBy: p.UserID, Via: via, CreatedAt: now,
 	}
+	return restorePrepared{sourceRunID: sourceRunID, chosen: chosen, run: run, steps: steps, legs: legs, via: via, autoStart: autoStart}, nil
+}
 
-	var created store.Run
-	err = e.inTx(ctx, 0, func(tx pgx.Tx, o *outcome) error {
-		if err := e.checkOpenRunCaps(ctx, tx, p.UserID, source.Environment); err != nil {
-			return fmt.Errorf("restore run %d: %w", sourceRunID, err)
-		}
-		if err = e.attachFreezes(ctx, tx, legs, now); err != nil {
-			return fmt.Errorf("restore run %d: %w", sourceRunID, err)
-		}
-		created, err = store.InsertRun(ctx, tx, run, steps, legs)
-		if err != nil {
-			return fmt.Errorf("restore run %d: %w", sourceRunID, err)
-		}
-		if err := store.AppendRunLine(ctx, tx, created.ID, "info",
-			fmt.Sprintf("Restore of run #%d created by %s for %s; working out the plan.", sourceRunID, displayName(p), strings.Join(chosen, ", ")), now); err != nil {
-			return err
-		}
-		return audit.Record(ctx, tx, &p, now, audit.Event{
-			Action: "run.restore", TargetType: "run", TargetID: fmt.Sprint(created.ID),
-			Detail: map[string]any{"source_run_id": sourceRunID, "services": chosen, "via": via, "auto_start": autoStart},
-		})
-	})
+// insertRestore stores a prepared restore in the caller's transaction: it
+// enforces the open-run caps, attaches the freezes, inserts the run and its
+// first line and audits it as run.restore. p is the person who asked for the
+// restore; nil means Yumdrake did, on behalf of the run's requester (the
+// automatic restore of a failed run), and the audit entry says so.
+func (e *Engine) insertRestore(ctx context.Context, tx pgx.Tx, p *auth.Principal, prepared restorePrepared) (store.Run, error) {
+	now := e.now()
+	sourceRunID, chosen, run, legs := prepared.sourceRunID, prepared.chosen, prepared.run, prepared.legs
+	if err := e.checkOpenRunCaps(ctx, tx, run.RequestedBy, run.Environment); err != nil {
+		return store.Run{}, fmt.Errorf("restore run %d: %w", sourceRunID, err)
+	}
+	if err := e.attachFreezes(ctx, tx, legs, now); err != nil {
+		return store.Run{}, fmt.Errorf("restore run %d: %w", sourceRunID, err)
+	}
+	created, err := store.InsertRun(ctx, tx, run, prepared.steps, legs)
 	if err != nil {
+		return store.Run{}, fmt.Errorf("restore run %d: %w", sourceRunID, err)
+	}
+	var line string
+	detail := map[string]any{"source_run_id": sourceRunID, "services": chosen, "via": prepared.via, "auto_start": prepared.autoStart}
+	if p != nil {
+		line = fmt.Sprintf("Restore of run #%d created by %s for %s; working out the plan.", sourceRunID, displayName(*p), strings.Join(chosen, ", "))
+	} else {
+		line = fmt.Sprintf("Restore of run #%d started automatically because the run failed (on_failure.restore), for %s; working out the plan.", sourceRunID, strings.Join(chosen, ", "))
+		detail["automatic"] = true
+		detail["requested_by"] = run.RequestedBy
+	}
+	if err := store.AppendRunLine(ctx, tx, created.ID, "info", line, now); err != nil {
 		return store.Run{}, err
 	}
-	e.publish(ctx, created.ID, outcome{runChanged: true, legsQueued: true})
+	if err := audit.Record(ctx, tx, p, now, audit.Event{
+		Action: "run.restore", TargetType: "run", TargetID: fmt.Sprint(created.ID), Detail: detail,
+	}); err != nil {
+		return store.Run{}, err
+	}
 	return created, nil
 }
 
@@ -288,6 +356,27 @@ func restorePlan(services []string, versions map[string]string, scopes RestoreSc
 		}
 		addStep(store.RunStep{Name: RestoreLambdaStepName(sourceStep), Use: RestoreLambdaUse, Needs: needs([]spec.Need{})}, ran)
 	}
+	// Steps on one distribution take turns: each update is guarded by the one
+	// version of the distribution's configuration, and the one before it moved it.
+	switched := map[string]string{} // source step -> distribution
+	for _, name := range services {
+		for _, sw := range scopes[name].Origins {
+			switched[sw.Step] = sw.Distribution
+		}
+	}
+	lastOn := map[string]string{} // distribution -> the restore step before
+	for _, sourceStep := range sortedKeys(switched) {
+		ran := func(name string) bool {
+			return slices.ContainsFunc(scopes[name].Origins, func(sw OriginSource) bool { return sw.Step == sourceStep })
+		}
+		after := []spec.Need{}
+		if prev := lastOn[switched[sourceStep]]; prev != "" {
+			after = append(after, spec.Need{Step: prev, Scope: "step"})
+		}
+		step := RestoreCFOriginStepName(sourceStep)
+		addStep(store.RunStep{Name: step, Use: RestoreCFOriginUse, Needs: needs(after)}, ran)
+		lastOn[switched[sourceStep]] = step
+	}
 	return steps, legs
 }
 
@@ -317,8 +406,16 @@ func (e *Engine) RerunSelection(ctx context.Context, p auth.Principal, sourceRun
 	if err != nil {
 		return 0, "", nil, fmt.Errorf("re-run failed services of run %d: %w", sourceRunID, err)
 	}
-	versions := map[string]string{} // the version of each service with a leg that did not succeed
+	steps, err := store.StepsOfRun(ctx, e.db, sourceRunID)
+	if err != nil {
+		return 0, "", nil, fmt.Errorf("re-run failed services of run %d: %w", sourceRunID, err)
+	}
+	afterwards := failureStepIDs(steps) // the new run has failure steps of its own; these say nothing about the services
+	versions := map[string]string{}     // the version of each service with a leg that did not succeed
 	for _, leg := range legs {
+		if isFailureLeg(leg, afterwards) {
+			continue
+		}
 		if leg.Kind == "step" && (leg.State == legFailed || leg.State == legSkipped || leg.State == legCancelled) {
 			versions[leg.Service] = leg.Version
 		}

@@ -68,13 +68,13 @@ GRANT USAGE, SELECT ON SEQUENCE triggers_id_seq, trigger_firings_id_seq TO yumdr
 ALTER TABLE runs ADD COLUMN trigger_id bigint REFERENCES triggers (id) ON DELETE SET NULL;
 CREATE INDEX runs_trigger_idx ON runs (trigger_id) WHERE trigger_id IS NOT NULL;
 ALTER TABLE runs DROP CONSTRAINT runs_via_check;
-ALTER TABLE runs ADD CONSTRAINT runs_via_check CHECK (via IN ('web', 'cli', 'schedule', 'trigger'));
+ALTER TABLE runs ADD CONSTRAINT runs_via_check CHECK (via IN ('web', 'cli', 'schedule', 'on_failure', 'trigger'));
 
 -- +goose Down
 -- The old check does not know the value; the run itself stays.
 UPDATE runs SET via = 'web' WHERE via = 'trigger';
 ALTER TABLE runs DROP CONSTRAINT runs_via_check;
-ALTER TABLE runs ADD CONSTRAINT runs_via_check CHECK (via IN ('web', 'cli', 'schedule'));
+ALTER TABLE runs ADD CONSTRAINT runs_via_check CHECK (via IN ('web', 'cli', 'schedule', 'on_failure'));
 DROP INDEX runs_trigger_idx;
 ALTER TABLE runs DROP COLUMN trigger_id;
 DROP TABLE trigger_webhook_seen;

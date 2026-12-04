@@ -17,6 +17,7 @@ func TestActionNeedsVersion(t *testing.T) {
 		"s3-publish":   false,
 
 		"cf-invalidation": false,
+		"cf-origin":       false,
 		"ec2-action":      false,
 		"asg-action":      false,
 		"lambda-deploy":   false, // only the image form does, by Step.NeedsVersion
@@ -24,6 +25,7 @@ func TestActionNeedsVersion(t *testing.T) {
 		"events-rule":     false,
 		"ecs-scale":       false,
 		"ecs-run-task":    false,
+		"log-check":       false,
 		"github-workflow": false, // only a field that writes {version}, by Step.NeedsVersion
 		"slack-message":   false,
 	}

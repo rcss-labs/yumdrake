@@ -457,3 +457,44 @@ func TestATriggerBeingLookedAtIsLeftAloneByAnotherOrchestratorUntilTheLeaseRunsO
 		t.Errorf("after the lease the trigger must be looked at again, listings %d", h.lister.calls-before)
 	}
 }
+
+// A run that failed and asked for an automatic restore (on_failure) is final, but
+// the restore is still changing the same services: the trigger's next run waits
+// for it too, and the restore is never the trigger's own run.
+func TestAnAutomaticRestoreOfTheTriggersRunKeepsTheNextRunWaiting(t *testing.T) {
+	h := newTriggerHarness(t, harnessOptions{})
+	trig := h.switchOn(h.starter, "new-backend")
+	h.poll()
+	h.lister.set("1.0.2", "1.0.1")
+	h.pollLater()
+	first := *h.firings(trig.ID)[0].RunID
+	ctx := context.Background()
+	if _, err := h.pool.Exec(ctx, "UPDATE runs SET state = 'failed' WHERE id = $1", first); err != nil {
+		t.Fatal(err)
+	}
+	var restoreID int64
+	if err := h.pool.QueryRow(ctx, `INSERT INTO runs (kind, job_source_id, job_id, job_snapshot, inventory_commit, job_commit, inventory_snapshot_id,
+		environment, label, aws_account, folder_id, selection, lock_resources, state, requested_by, via, parent_run_id)
+		SELECT 'restore', job_source_id, job_id, job_snapshot, inventory_commit, job_commit, inventory_snapshot_id,
+		environment, label, aws_account, folder_id, selection, lock_resources, 'running', requested_by, 'on_failure', id
+		FROM runs WHERE id = $1 RETURNING id`, first).Scan(&restoreID); err != nil {
+		t.Fatalf("insert the automatic restore: %v", err)
+	}
+	h.lister.set("1.0.3", "1.0.2", "1.0.1")
+	h.pollLater()
+	if h.runs() != 2 || h.trigger(trig.ID).Pending != "1.0.3" {
+		t.Fatalf("while the restore runs the new version waits: runs=%d pending=%q", h.runs(), h.trigger(trig.ID).Pending)
+	}
+	if _, err := h.pool.Exec(ctx, "UPDATE runs SET state = 'succeeded' WHERE id = $1", restoreID); err != nil {
+		t.Fatal(err)
+	}
+	h.pollLater()
+	if h.runs() != 3 || h.trigger(trig.ID).Pending != "" {
+		t.Fatalf("once the restore is final the waiting version starts: runs=%d pending=%q", h.runs(), h.trigger(trig.ID).Pending)
+	}
+	for _, f := range h.firings(trig.ID) {
+		if f.RunID != nil && *f.RunID == restoreID {
+			t.Errorf("the restore must not appear as a firing of the trigger: %+v", f)
+		}
+	}
+}

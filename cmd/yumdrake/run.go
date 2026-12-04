@@ -450,6 +450,15 @@ func describeAction(step stepmf.StepPlan) string {
 		return text + fmt.Sprintf(": %d files put back, %d removed, %d left alone because they changed since; the files it replaces or removes are saved first", step.Restore.PutBack, step.Restore.Remove, step.Restore.LeftAlone)
 	case "cf-invalidation":
 		return fmt.Sprintf("invalidate %s on %s", strings.Join(step.Paths, ", "), step.Distribution)
+	case "cf-origin":
+		return describeOrigin(step)
+	case "restore-cf-origin":
+		if step.RestoreCFOrigin == nil {
+			return "point the behaviour of the distribution back at its previous origin"
+		}
+		pin := step.RestoreCFOrigin
+		return fmt.Sprintf("point behaviour %s of %s back at origin %s (run #%d switched it to origin %s); if somebody switched it since, it is left as it is",
+			pin.Behaviour, step.Distribution, pin.BackTo, pin.SourceRun, pin.SetOrigin)
 	case "ec2-action":
 		return describeInstances(step)
 	case "asg-action":
@@ -475,6 +484,8 @@ func describeAction(step stepmf.StepPlan) string {
 		return "set the service to " + given + "\n      " + notRestored
 	case "ecs-run-task":
 		return describeRunTask(step)
+	case "log-check":
+		return describeLogCheck(step)
 	case "github-workflow":
 		return describeWorkflow(step)
 	case "slack-message":
@@ -488,6 +499,9 @@ func describeAction(step stepmf.StepPlan) string {
 		return fmt.Sprintf("post to %s: %q", step.Channel, text)
 	case "verify":
 		text := fmt.Sprintf("check that %s answers %d", step.URL, step.ExpectStatus)
+		if step.Health {
+			text = fmt.Sprintf("check the health address %s answers %d", step.URL, step.ExpectStatus)
+		}
 		if step.ExpectText != "" {
 			text += fmt.Sprintf(" and contains %q", step.ExpectText)
 		}
@@ -657,6 +671,32 @@ func describeRunTask(step stepmf.StepPlan) string {
 		revision = fmt.Sprintf("a new revision of %s with image %s", name, step.Image)
 	}
 	return fmt.Sprintf("run %s in container %q\n      Runs %s\n      %s", command, step.Container, revision, notRestored)
+}
+
+// describeLogCheck words a log-check step: the limit, the watch, where the log
+// groups come from and what reaches the run log.
+func describeLogCheck(step stepmf.StepPlan) string {
+	limit := "any line matches"
+	if step.MaxMatches > 0 {
+		limit = "more than " + plural(step.MaxMatches, "line", "lines") + " match"
+	}
+	var groups []string
+	for _, g := range step.LogGroups {
+		groups = append(groups, fmt.Sprintf("%s (%s)", g.Group, g.Region))
+	}
+	where := "Log group: " + strings.Join(groups, ", ")
+	if len(groups) > 1 {
+		where = "Log groups: " + strings.Join(groups, ", ")
+	}
+	if step.LogsFromTaskDefinition {
+		where = "Log groups: read from the service's task definition when the step starts; "
+		if len(groups) > 0 {
+			where += "found there now: " + strings.Join(groups, ", ")
+		} else {
+			where += "none found there now; the step fails if there is still none when it starts"
+		}
+	}
+	return fmt.Sprintf("watch the log for %s and fail if %s %q\n      %s\n      The first 5 matching lines are copied into the run log, which everyone who can see the run can read.", step.Watch, limit, step.Pattern, where)
 }
 
 func describeGroups(step stepmf.StepPlan) string {
@@ -1058,6 +1098,26 @@ func runsCancel(args []string, stdout, stderr io.Writer, e env) int {
 	}
 	s.printf("Run %d: cancel requested (%s). Follow it: yumdrake runs watch %d\n", id, run.State, id)
 	return exitOK
+}
+
+// describeOrigin is the plan line of a cf-origin step: the behaviour, the
+// origin it uses now and the one it is switched to.
+func describeOrigin(step stepmf.StepPlan) string {
+	pin := step.CFOrigin
+	if pin == nil {
+		return fmt.Sprintf("switch a behaviour of %s to another origin", step.Distribution)
+	}
+	if pin.Unchanged {
+		return fmt.Sprintf("the behaviour already uses origin %q (behaviour %s of %s); the step changes nothing\n      %s", pin.Target, pin.Behaviour, step.Distribution, notRestored)
+	}
+	group := func(is bool) string {
+		if is {
+			return " (origin group)"
+		}
+		return ""
+	}
+	return fmt.Sprintf("switch behaviour %s of %s from origin %s%s to origin %s%s, then wait until the distribution is deployed; the rest of the configuration is sent back as it is\n      Restore points it back, unless somebody switched it since.",
+		pin.Behaviour, step.Distribution, pin.Now, group(pin.NowGroup), pin.Target, group(pin.TargetGroup))
 }
 
 // parseInputFlags reads the --input NAME=VALUE flags. The first = splits the

@@ -3,9 +3,9 @@ package spec
 // Actions lists every step action a job may use, in documentation order.
 var Actions = []string{
 	"copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume",
-	"s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "ec2-action", "asg-action", "events-rule",
+	"s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "cf-origin", "ec2-action", "asg-action", "events-rule",
 	"lambda-deploy", "lambda-invoke",
-	"ecs-scale", "ecs-run-task", "github-workflow",
+	"ecs-scale", "ecs-run-task", "log-check", "github-workflow",
 	"slack-message",
 }
 
@@ -21,7 +21,7 @@ func RunsOnOrchestrator(use string) bool { return contains(OrchestratorActions, 
 // InternalActions are step actions a restore run generates. A job file cannot
 // use them (the parser only takes Actions), but each is classified for the
 // cross-account rule like any other.
-var InternalActions = []string{"restore-publish", "restore-lambda"}
+var InternalActions = []string{"restore-publish", "restore-lambda", "restore-cf-origin"}
 
 // ActionNeedsVersion says whether a step action works on a version: it copies
 // that version's configuration or deploys that version's image. This is the
@@ -52,7 +52,7 @@ func (s Step) DeploysImage() bool {
 // service deploys the version's image (see Step.DeploysImage). runs says
 // whether a step runs for that service.
 func (j Job) GroupDeploysImage(groupID string, runs func(Step) bool) bool {
-	for _, step := range j.Steps {
+	for _, step := range j.AllSteps() {
 		if step.Group == groupID && step.DeploysImage() && runs(step) {
 			return true
 		}
@@ -63,7 +63,7 @@ func (j Job) GroupDeploysImage(groupID string, runs func(Step) bool) bool {
 // GroupHasPromote says whether the group has an ecr-promote step that runs for
 // the service.
 func (j Job) GroupHasPromote(groupID string, runs func(Step) bool) bool {
-	for _, step := range j.Steps {
+	for _, step := range j.AllSteps() {
 		if step.Group == groupID && step.Use == "ecr-promote" && runs(step) {
 			return true
 		}
@@ -82,10 +82,10 @@ func (j Job) GroupHasPromote(groupID string, runs func(Step) bool) bool {
 // says whether a step runs for the service: a promote that its when skips
 // brings nothing, and a deploy that is skipped needs nothing.
 func (j Job) PromotionsFor(groupID string, runs func(Step) bool) []Step {
-	graph := newStepGraph(j.Steps)
+	graph := newStepGraph(j.AllSteps())
 	var found []Step
 	seen := map[string]bool{}
-	for _, step := range j.Steps {
+	for _, step := range j.AllSteps() {
 		if step.Group != groupID || !step.DeploysImage() || !runs(step) {
 			continue
 		}
@@ -111,10 +111,10 @@ func ActionNeedsECS(use string) bool {
 }
 
 // NeedsECS says whether the step acts on an ECS service. A verify step with a
-// url checks that address instead and needs none.
+// url or with health checks that address instead and needs none.
 func (s Step) NeedsECS() bool {
 	if s.Use == "verify" {
-		return s.URL == ""
+		return s.URL == "" && !s.Health
 	}
 	return ActionNeedsECS(s.Use)
 }
@@ -132,7 +132,7 @@ func (s Step) NeedsVersion() bool {
 // when any step of the group needs one. A group that no step covers needs none,
 // because nothing in it deploys a version.
 func (j Job) GroupNeedsVersion(groupID string) bool {
-	for _, step := range j.Steps {
+	for _, step := range j.AllSteps() {
 		if step.Group == groupID && step.NeedsVersion() {
 			return true
 		}
@@ -156,7 +156,7 @@ type ServiceWork struct{ ECS, Config, Version bool }
 // run-task steps alone needs no version).
 func (j Job) ServiceWorkFor(groupID string, runs func(Step) bool) ServiceWork {
 	var users, running [3]int
-	for _, step := range j.Steps {
+	for _, step := range j.AllSteps() {
 		if step.Group != groupID {
 			continue
 		}

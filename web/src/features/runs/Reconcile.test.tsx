@@ -43,8 +43,11 @@ describe('intendedOperation', () => {
     ['ecs-scale', "Set the desired count and auto scaling bounds of billing (the run's plan lists the numbers; check the service's present size)"],
     ['github-workflow', 'Start a GitHub workflow for billing (open the workflow\'s runs in GitHub: if a run of it started by Yumdrake exists, the start went through and it must not be started again)'],
     ['ecs-run-task', 'Start a one-off task of billing (look in its cluster for a task tagged yumdrake:run and yumdrake:leg with this run and leg, and stop it if it still runs)'],
+    ['log-check', "Watch billing's log for matching lines (nothing is changed, so there is nothing to undo)"],
     ['lambda-deploy', "Update the code of billing's Lambda function, publish a version and move its alias (check the function's code and alias in the Lambda console)"],
     ['lambda-invoke', "Call billing's Lambda function (check its log in CloudWatch to see whether it ran: the call is never repeated)"],
+    ['cf-origin', "Switch the origin of a behaviour of billing's CloudFront distribution (check the behaviour's origin and the distribution's status in the CloudFront console)"],
+    ['restore-cf-origin', "Point the behaviour of billing's CloudFront distribution back at its previous origin (check the behaviour's origin in the CloudFront console)"],
     ['restore-lambda', "Point the alias of billing's Lambda function back (check where the alias points in the Lambda console)"],
   ])('words %s without a version', (use, sentence) => {
     expect(intendedOperation(leg, use)).toBe(sentence)

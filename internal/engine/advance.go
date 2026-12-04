@@ -158,6 +158,9 @@ type outcome struct {
 	runChanged, legsQueued bool
 	// finished is set when the run reached a final state.
 	finished bool
+	// extraRuns are other runs the transaction created (the automatic restore of
+	// a failed run); they are announced like the run itself.
+	extraRuns []int64
 }
 
 func (e *Engine) publish(ctx context.Context, runID int64, o outcome) {
@@ -173,6 +176,10 @@ func (e *Engine) publish(ctx context.Context, runID int64, o outcome) {
 	}
 	if o.runChanged {
 		e.pub.Publish(ctx, wake.TopicRuns, runID)
+	}
+	for _, id := range o.extraRuns {
+		e.pub.Publish(ctx, wake.TopicLegs, id)
+		e.pub.Publish(ctx, wake.TopicRuns, id)
 	}
 }
 
@@ -242,7 +249,9 @@ func (e *Engine) advanceLocked(ctx context.Context, tx pgx.Tx, run store.Run, o 
 		return err
 	}
 	view := View{Run: run, Steps: steps, Legs: legs, LocksHeld: len(locks) > 0, IntendedLegs: intended, Limits: e.limits, Now: e.now()}
-	if run.State == "running" {
+	if run.State == "running" || run.State == "needs_reconciliation" {
+		// A run leaving needs_reconciliation may queue its failure legs: they count
+		// against the same capacity.
 		view.RunningInEnv, view.RunningInAccount, err = store.ActiveLegsOfOtherRuns(ctx, tx, run.ID, run.Environment, run.AWSAccount)
 		if err != nil {
 			return err
@@ -366,6 +375,13 @@ func (e *Engine) apply(ctx context.Context, tx pgx.Tx, run store.Run, legs []sto
 		o.legsQueued = true
 	}
 
+	if d.StartFailureSteps {
+		if err := e.recordFailureStepsStarted(ctx, tx, run, now); err != nil {
+			return err
+		}
+		o.runChanged = true
+	}
+
 	if d.NewState != "" || d.WaitReason != "" || d.ClearWaitReason {
 		// A run leaves resolving only with its plan stored. A result that cannot
 		// be used ends the run instead of leaving it stuck.
@@ -399,12 +415,25 @@ func (e *Engine) apply(ctx context.Context, tx pgx.Tx, run store.Run, legs []sto
 				return err
 			}
 		}
-		o.runChanged = true
-		if newState != run.State {
-			if err := e.onEnterState(ctx, tx, run, newState, now); err != nil {
+		if entersFinal && (newState == "failed" || newState == "partially_succeeded") && d.RestoreAutomatically {
+			// After the new state and the end reason are stored: a restore asks for a
+			// finished run, and the notification below says what happened to it.
+			if err := e.restoreAutomatically(ctx, tx, run, o, now); err != nil {
 				return err
 			}
+		}
+		o.runChanged = true
+		if newState != run.State {
+			// Running again to run the failure steps is not a start of the run.
+			if !d.StartFailureSteps {
+				if err := e.onEnterState(ctx, tx, run, newState, now); err != nil {
+					return err
+				}
+			}
 			level, text := transitionLine(run.State, newState, d.Reason)
+			if d.StartFailureSteps {
+				level, text = "warn", fmt.Sprintf("Run moved from %s to %s: the unknown outcome was settled and the run failed or partly failed, so its failure steps run. Locks stay held.", run.State, newState)
+			}
 			if err := store.AppendRunLine(ctx, tx, run.ID, level, text, now); err != nil {
 				return err
 			}

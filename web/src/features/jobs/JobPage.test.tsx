@@ -202,6 +202,30 @@ describe("the job page", () => {
     expect(within(first).getByText("Up to 4 at a time")).toBeInTheDocument();
   });
 
+  it("says a verify step with health checks the service's health address, and shows what it expects", async () => {
+    makeTwoGroupJob();
+    const steps = mockState().jobs.find((job) => job.id === 1)!.definition!
+      .steps;
+    steps.push({
+      name: "probe",
+      use: "verify",
+      group: "backends",
+      max_parallel: 0,
+      timeout: 0,
+      health: true,
+      expect_status: 204,
+      needs: [],
+      line: 30,
+    });
+    renderJob("/jobs/deploy-backend?tab=definition");
+    const panel = await definitionPanel();
+    const probe = within(panel).getByRole("listitem", { name: "probe" });
+    expect(
+      within(probe).getByText("Checks the health address of each service"),
+    ).toBeInTheDocument();
+    expect(within(probe).getByText("Expects status 204")).toBeInTheDocument();
+  });
+
   it("shows how long a verify step needs a healthy service and the fallback count of a resume step", async () => {
     makeTwoGroupJob();
     const steps = mockState().jobs.find((job) => job.id === 1)!.definition!
@@ -350,6 +374,24 @@ describe("the job page", () => {
     expect(within(migrate).getByText("Container: app")).toBeInTheDocument();
     const size = within(panel).getByRole("listitem", { name: "size" });
     expect(within(size).getByText("Sets: min 2, desired {workers}")).toBeInTheDocument();
+  });
+
+  it("words the pattern, the watch and the limit of a log-check step, and not as sizes", async () => {
+    const base = { group: "backends", max_parallel: 0, timeout: 0, needs: [], line: 40 };
+    mockState().jobs[0]!.definition!.steps.push(
+      { ...base, name: "watch-errors", use: "log-check", pattern: "?ERROR ?panic", max: "5", watch: 300e9 },
+      { ...base, name: "watch-any", use: "log-check", pattern: "FATAL", watch: 60e9 },
+    );
+    renderJob("/jobs/deploy-backend?tab=definition");
+    const panel = await definitionPanel();
+    const errors = within(panel).getByRole("listitem", { name: "watch-errors" });
+    expect(within(errors).getByText("Pattern: ?ERROR ?panic")).toBeInTheDocument();
+    expect(within(errors).getByText("Watches the log for 5 minutes")).toBeInTheDocument();
+    expect(within(errors).getByText("At most 5 matching lines allowed")).toBeInTheDocument();
+    expect(within(errors).queryByText(/^Sets:/)).not.toBeInTheDocument();
+    const any = within(panel).getByRole("listitem", { name: "watch-any" });
+    expect(within(any).getByText("Watches the log for 1 minute")).toBeInTheDocument();
+    expect(within(any).getByText("No matching line allowed")).toBeInTheDocument();
   });
 
   it("shows retry and the channel and text of a slack-message step", async () => {

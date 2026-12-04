@@ -73,19 +73,27 @@ func validateStepsAgainstInventory(job Job, inv Inventory, add addProblem) {
 	foreign := map[string]*foreignChangeProblem{}
 	defer reportForeignChanges(foreign, job, add)
 
-	for _, step := range job.Steps {
+	for _, step := range job.AllSteps() {
 		if _, err := step.ChangeClass(); err != nil && step.Use != "" { // a step with no action was reported by the parser
 			report(step.Line, "step %q: %v", step.Name, err)
 		}
 	}
 
-	for _, step := range job.Steps {
+	for _, step := range job.AllSteps() {
 		group, ok := job.Group(step.Group)
 		if !ok {
 			continue // reported by validateSteps
 		}
 		if kind := step.SelectorKind(); kind != "" && !groupHasBlock(group, permitted, inv, step) {
-			report(step.Line, "step %q uses %s, but no service of group %q has %s block in an environment the job may run in", step.Name, step.Use, group.ID, withArticle(kind))
+			if kind == "logs" {
+				report(step.Line, "step %q uses log-check, but no service of group %q has a logs block or an ECS service in an environment the job may run in", step.Name, group.ID)
+			} else {
+				uses := step.Use
+				if kind == "health" {
+					uses = "verify with health"
+				}
+				report(step.Line, "step %q uses %s, but no service of group %q has %s block in an environment the job may run in", step.Name, uses, group.ID, withArticle(kind))
+			}
 		}
 		memo := newStepMemo(step)
 		skipped, runs, failed := 0, 0, false // service and environment pairs where when is false, where the step runs, and whether when could not be evaluated
@@ -133,9 +141,17 @@ func validateStepsAgainstInventory(job Job, inv Inventory, add addProblem) {
 						}
 					}
 				}
-				result := memo.get(environment, values, func() stepEvaluation {
-					return evaluateStep(step, values, foreign, check, environment, accounts)
-				})
+				var result stepEvaluation
+				if step.Health {
+					// The address comes from this service's block, so the result is
+					// not shared with other services; the block's address gets the
+					// checks of a url written on the step.
+					result = evaluateStep(step.WithHealth(block.Health), values, foreign, check, environment, accounts)
+				} else {
+					result = memo.get(environment, values, func() stepEvaluation {
+						return evaluateStep(step, values, foreign, check, environment, accounts)
+					})
+				}
 				if result.expandErr != "" {
 					report(step.Line, "step %q, service %q in environment %q: %s", step.Name, name, environment.Name, result.expandErr)
 					continue
@@ -156,7 +172,7 @@ func validateStepsAgainstInventory(job Job, inv Inventory, add addProblem) {
 
 // withArticle puts "a" or "an" before the name of a service block.
 func withArticle(kind string) string {
-	if kind == "lambda" {
+	if kind == "lambda" || kind == "health" {
 		return "a " + kind
 	}
 	return "an " + kind
@@ -271,8 +287,8 @@ func (m *stepMemo) get(environment Environment, values map[string]string, comput
 // per service, and a service belongs to one group, so only steps of the same
 // group count as writers.
 func validateWorkspaceReads(job Job, add addProblem) {
-	graph := newStepGraph(job.Steps)
-	for _, step := range job.Steps {
+	graph := newStepGraph(job.AllSteps())
+	for _, step := range job.AllSteps() {
 		reads := step.WorkspaceReads()
 		if len(reads) == 0 {
 			continue
@@ -311,15 +327,15 @@ func validateWorkspaceReads(job Job, add addProblem) {
 func validateWorkspaceWritersRun(job Job, inv Inventory, add addProblem) {
 	samples := job.SampleInputs()
 	hasWhen := false
-	for _, step := range job.Steps {
+	for _, step := range job.AllSteps() {
 		hasWhen = hasWhen || step.When != ""
 	}
 	if !hasWhen {
 		return
 	}
-	graph := newStepGraph(job.Steps)
+	graph := newStepGraph(job.AllSteps())
 	reported := map[string]bool{}
-	for _, reader := range job.Steps {
+	for _, reader := range job.AllSteps() {
 		reads := reader.WorkspaceReads()
 		group, ok := job.Group(reader.Group)
 		if len(reads) == 0 || !ok {
@@ -536,7 +552,7 @@ func (j Job) WorkspaceWriters(reader, path string) []Step {
 }
 
 func (j Job) workspaceWriters(reader, path string) ([]Step, *stepGraph) {
-	graph := newStepGraph(j.Steps)
+	graph := newStepGraph(j.AllSteps())
 	start, exists := graph.steps[reader]
 	if !exists {
 		return nil, graph

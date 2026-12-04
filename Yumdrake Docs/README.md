@@ -43,6 +43,7 @@ Yumdrake is a YAML-driven deployment tool for Amazon ECS. This folder is the ful
 | [Pass a value from one step to the next](how-to/pass-a-value-from-one-step-to-the-next.md) | Let a `run-code` step write a value, such as a bundle hash, that a later step uses in a message, a command, an environment variable or a payload. |
 | [Stop and start services](how-to/stop-and-start-services.md) | Shut services down, start them again, restart them and check their health; stop and start EC2 instances and Auto Scaling groups found by tag. |
 | [Pause scheduled rules during a deploy](how-to/pause-scheduled-rules-during-a-deploy.md) | Switch EventBridge rules found by tag off before a deploy and on again afterwards. |
+| [Clean up after a failed run](how-to/clean-up-after-a-failed-run.md) | Run steps and restore automatically when a run fails. |
 | [Handle a failed or unknown run](how-to/handle-a-failed-or-unknown-run.md) | Check again, reconcile, re-run, release locks. |
 | [Restore a previous version](how-to/restore-a-previous-version.md) | Put a run's services back as they were. |
 | [Read logs and the System health page](how-to/read-logs-and-system-health.md) | Where to look when something is wrong. |

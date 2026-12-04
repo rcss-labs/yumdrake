@@ -74,6 +74,9 @@ type stepView struct {
 	MaxParallel int    `json:"max_parallel"`
 	// RetryAttempts is how many tries the step may have in all; 0 for a step without retry.
 	RetryAttempts int `json:"retry_attempts"`
+	// OnFailure is true for a step of the job's on_failure block: it runs only
+	// after the run has failed.
+	OnFailure bool `json:"on_failure"`
 }
 
 type legView struct {
@@ -185,6 +188,14 @@ type runDetailView struct {
 	// ForeignChanges are the AWS accounts other than the run's own that its
 	// selected steps change; empty for most runs.
 	ForeignChanges []foreignChangeView `json:"foreign_changes"`
+	// FailureStepsStartedAt is when the run released the steps of its on_failure
+	// block; null when it did not. RestoreNote says why the automatic restore of
+	// a failed run was not made; "" otherwise.
+	FailureStepsStartedAt *time.Time `json:"failure_steps_started_at"`
+	RestoreNote           string     `json:"restore_note"`
+	// AutomaticRestoreRun is the restore run this run started by itself
+	// (on_failure.restore); null when none.
+	AutomaticRestoreRun *int64 `json:"automatic_restore_run"`
 	// SkippedSteps are the steps the plan leaves out for some services because
 	// their when is false there; always a list.
 	SkippedSteps []skippedStepView `json:"skipped_steps"`
@@ -285,6 +296,10 @@ func (s *server) buildRows(ctx context.Context, runs []store.Run) ([]runRowView,
 	if err != nil {
 		return nil, err
 	}
+	afterwards, err := store.FailureStepIDsOfRuns(ctx, s.Pool, ids)
+	if err != nil {
+		return nil, err
+	}
 	legsOf := make(map[int64][]store.Leg, len(runs))
 	for _, l := range legs {
 		legsOf[l.RunID] = append(legsOf[l.RunID], l)
@@ -293,8 +308,8 @@ func (s *server) buildRows(ctx context.Context, runs []store.Run) ([]runRowView,
 	for _, run := range runs {
 		rows = append(rows, runRowView{
 			runSummaryView: summarizeRun(run, names[run.ID]),
-			Services:       serviceStrips(legsOf[run.ID]),
-			Summary:        summarizeLegs(legsOf[run.ID], stepNames),
+			Services:       serviceStrips(legsOf[run.ID], afterwards),
+			Summary:        summarizeLegs(legsOf[run.ID], stepNames, afterwards),
 		})
 	}
 	return rows, nil
@@ -315,10 +330,14 @@ func (s *server) buildProgress(ctx context.Context, run store.Run, steps []store
 	for _, st := range steps {
 		stepName[st.ID] = st.Name
 	}
+	afterwards := map[int64]bool{}
+	for _, st := range steps {
+		afterwards[st.ID] = st.Phase == store.PhaseOnFailure
+	}
 	view := runProgress{
 		CancelRequested: run.CancelRequestedAt != nil || run.CancelRequestedBy != nil,
 		Legs:            make([]legView, 0, len(legs)), Locks: locks,
-		Summary: summarizeLegs(legs, stepName),
+		Summary: summarizeLegs(legs, stepName, afterwards),
 	}
 	for _, l := range legs {
 		name := ""
@@ -335,12 +354,23 @@ func (s *server) buildProgress(ctx context.Context, run store.Run, steps []store
 }
 
 // summarizeLegs counts a run's legs by state (every state is present, zero included) and lists the failed and unknown ones.
-func summarizeLegs(legs []store.Leg, stepName map[int64]string) summaryView {
+//
+// Legs of failure steps (afterwards) are never counted: the counts describe the
+// work the person asked for. One that failed or is unknown is still listed in
+// Failures, so it can be seen.
+func summarizeLegs(legs []store.Leg, stepName map[int64]string, afterwards map[int64]bool) summaryView {
 	summary := summaryView{Counts: make(map[string]int, len(legStates)), Failures: []failureView{}}
 	for _, state := range legStates {
 		summary.Counts[state] = 0
 	}
 	for _, l := range legs {
+		if l.StepID != nil && afterwards[*l.StepID] {
+			if l.State == "failed" || l.State == "unknown" {
+				summary.Failures = append(summary.Failures, failureView{
+					LegID: l.ID, Service: l.Service, Step: stepName[*l.StepID], Kind: l.Kind, State: l.State, Short: l.FailureShort, Detail: l.FailureDetail})
+			}
+			continue
+		}
 		summary.Counts[l.State]++
 		if l.State == "failed" || l.State == "unknown" {
 			name := ""
@@ -363,12 +393,12 @@ type serviceStrip struct {
 
 // serviceStrips lists the services of a run's step legs (resolve and revalidate legs have none), in the order the
 // run first mentions them. It is the Go side of serviceProgress in web/src/features/runs/runModel.ts.
-func serviceStrips(legs []store.Leg) []serviceStrip {
+func serviceStrips(legs []store.Leg, afterwards map[int64]bool) []serviceStrip {
 	strips := []serviceStrip{}
 	index := map[string]int{}
 	states := map[string][]string{}
 	for _, l := range legs {
-		if l.Kind != "step" || l.Service == "" {
+		if l.Kind != "step" || l.Service == "" || (l.StepID != nil && afterwards[*l.StepID]) {
 			continue
 		}
 		i, seen := index[l.Service]
@@ -441,6 +471,12 @@ func (s *server) buildDetail(ctx context.Context, run store.Run) (runDetailView,
 		ApprovalRequired: run.ApprovalRequired, AutoStart: run.AutoStart,
 		Steps: make([]stepView, 0, len(steps)), runProgress: progress, ForeignChanges: []foreignChangeView{},
 		SkippedSteps: shapeSkippedSteps(run.SkippedSteps), Inputs: shapeInputs(run.JobSnapshot, run.Inputs),
+		FailureStepsStartedAt: run.FailureStepsStartedAt, RestoreNote: run.RestoreNote,
+	}
+	if id, found, err := store.AutomaticRestoreOf(ctx, s.Pool, run.ID); err != nil {
+		return runDetailView{}, err
+	} else if found {
+		out.AutomaticRestoreRun = &id
 	}
 	if changes, job, err := engine.RunForeignChanges(ctx, s.Pool, run); err == nil {
 		out.ForeignChanges = shapeForeignChanges(job, changes)
@@ -450,7 +486,7 @@ func (s *server) buildDetail(ctx context.Context, run store.Run) (runDetailView,
 		out.ApprovalRequired = needed
 	}
 	for _, st := range steps {
-		out.Steps = append(out.Steps, stepView{ID: st.ID, Name: st.Name, Use: st.Use, Group: st.GroupID, Position: st.Position, MaxParallel: st.MaxParallel, RetryAttempts: st.RetryAttempts})
+		out.Steps = append(out.Steps, stepView{ID: st.ID, Name: st.Name, Use: st.Use, Group: st.GroupID, Position: st.Position, MaxParallel: st.MaxParallel, RetryAttempts: st.RetryAttempts, OnFailure: st.Phase == store.PhaseOnFailure})
 	}
 	approval, asked, err := store.LatestApproval(ctx, s.Pool, run.ID)
 	if err != nil {

@@ -126,12 +126,29 @@ type ServiceEnv struct {
 	// Lambda names the function the lambda-deploy and lambda-invoke steps act
 	// on; nil when the environment has none.
 	Lambda *LambdaBlock `json:"lambda,omitempty"`
+	// Logs names the log group the log-check step reads; nil means the log
+	// groups of the ECS service's task definition.
+	Logs *LogsBlock `json:"logs,omitempty"`
 	// Events names EventBridge rules by tags (and optionally a bus), for the
 	// events-rule step; nil when the environment has none.
-	Events   *TagSelector `json:"events,omitempty"`
+	Events *TagSelector `json:"events,omitempty"`
+	// Health is the address a verify step with health: true checks; nil when
+	// the environment has none.
+	Health   *HealthBlock `json:"health,omitempty"`
 	EnvFiles []EnvFile    `json:"env_files"`
 	Tomls    []Toml       `json:"tomls"`
 	Line     int          `json:"line"`
+}
+
+// HealthBlock is the health address of a service in one environment: what a
+// verify step with health: true asks. URL may use placeholders, as the url of a
+// verify step does; ExpectStatus 0 means 200 and ExpectText "" means no text is
+// looked for.
+type HealthBlock struct {
+	URL          string `json:"url"`
+	ExpectStatus int    `json:"expect_status,omitempty"`
+	ExpectText   string `json:"expect_text,omitempty"`
+	Line         int    `json:"line,omitempty"`
 }
 
 // TagSelector finds AWS resources by tags in one region of the environment's
@@ -192,6 +209,14 @@ func (b LambdaBlock) LockResource(account string) string {
 	return "lambda:" + account + ":" + b.Region + ":" + b.Function
 }
 
+// LogsBlock names a CloudWatch log group and its region, in the environment's
+// own account.
+type LogsBlock struct {
+	Group  string `json:"group"`
+	Region string `json:"region"`
+	Line   int    `json:"line,omitempty"`
+}
+
 // HasLambda says whether the environment names a Lambda function.
 func (e ServiceEnv) HasLambda() bool { return e.Lambda != nil }
 
@@ -201,8 +226,14 @@ func (e ServiceEnv) HasEC2() bool { return e.EC2 != nil }
 // HasEvents says whether the environment names EventBridge rules.
 func (e ServiceEnv) HasEvents() bool { return e.Events != nil }
 
+// HasHealth says whether the environment has a health address.
+func (e ServiceEnv) HasHealth() bool { return e.Health != nil }
+
 // HasASG says whether the environment names Auto Scaling groups.
 func (e ServiceEnv) HasASG() bool { return e.ASG != nil }
+
+// HasLogs says whether the environment names a CloudWatch log group.
+func (e ServiceEnv) HasLogs() bool { return e.Logs != nil }
 
 // HasECS says whether the environment has an ECS service to deploy to.
 func (e ServiceEnv) HasECS() bool { return e.ECSService != "" }
@@ -242,6 +273,9 @@ type Step struct {
 	// When is the text of a condition, as written: the step runs for a service
 	// only when it holds in the run's environment. "" means always.
 	When string `json:"when,omitempty"`
+	// OnFailure marks a step of the job's on_failure block: it is planned with
+	// the run but runs only after the run has failed.
+	OnFailure bool `json:"on_failure,omitempty"`
 
 	// s3-action. From and To are an S3 location or a workspace path depending
 	// on Do; see StepFields.
@@ -319,14 +353,28 @@ type Step struct {
 	Distribution string   `json:"distribution,omitempty"`
 	Paths        []string `json:"paths,omitempty"`
 
+	// cf-origin (Distribution is shared with cf-invalidation): the behaviour
+	// whose target origin is switched, "default" or an exact path pattern, and
+	// the id of the origin it is switched to.
+	Behaviour string `json:"behaviour,omitempty"`
+	Origin    string `json:"origin,omitempty"`
+
 	// slack-message: Channel starts with #; Text may use placeholders.
 	Channel string `json:"channel,omitempty"`
 	Text    string `json:"text,omitempty"`
 
+	// log-check: Pattern is a CloudWatch Logs filter pattern (placeholders
+	// allowed), Watch how long the log is watched. The number of matching lines
+	// allowed is Max (a whole number written out; "" means 0).
+	Pattern string        `json:"pattern,omitempty"`
+	Watch   time.Duration `json:"watch,omitempty"`
+
 	// Retry says the step may be tried again after a leg fails; nil means once.
 	Retry *Retry `json:"retry,omitempty"`
 
-	// verify with a URL
+	// verify with a URL, or with Health: the URL, status and text come from
+	// the service's health block (see WithHealth).
+	Health       bool   `json:"health,omitempty"`
 	URL          string `json:"url,omitempty"`
 	ExpectStatus int    `json:"expect_status,omitempty"` // 0 means 200
 	ExpectText   string `json:"expect_text,omitempty"`
@@ -398,10 +446,51 @@ type Job struct {
 	// Triggers start runs without a person pressing Run; see Trigger.
 	Triggers []Trigger `json:"triggers"`
 	Steps    []Step    `json:"steps"`
+	// OnFailure says what happens after a run of the job fails; nil for a job
+	// without the block (and for a job stored before it existed).
+	OnFailure *OnFailure `json:"on_failure,omitempty"`
 	// Includes lists the steps files the job included, as paths relative to the
 	// repository root, cleaned, in order of first use.
 	Includes []string `json:"includes,omitempty"`
 }
+
+// OnFailure is the job's on_failure block: ordinary steps that run once a run
+// has failed, and whether Yumdrake then restores what the run changed.
+type OnFailure struct {
+	Steps   []Step `json:"steps"`
+	Restore bool   `json:"restore"`
+	Line    int    `json:"line,omitempty"`
+}
+
+// MaxOnFailureSteps is how many steps on_failure may hold.
+const MaxOnFailureSteps = 10
+
+// OnFailureForbiddenActions are the actions on_failure.steps refuses: the ones
+// that deploy a version. Undoing a deploy is what restore is for.
+var OnFailureForbiddenActions = []string{"copy-config", "ecs-deploy", "lambda-deploy", "s3-publish", "ecr-promote"}
+
+// AllSteps lists the steps of the job followed by the steps of its on_failure
+// block: every step a run may have a leg for. Names are unique across both.
+func (j Job) AllSteps() []Step {
+	if j.OnFailure == nil || len(j.OnFailure.Steps) == 0 {
+		return j.Steps
+	}
+	all := make([]Step, 0, len(j.Steps)+len(j.OnFailure.Steps))
+	all = append(all, j.Steps...)
+	return append(all, j.OnFailure.Steps...)
+}
+
+// FailureSteps lists the steps of the on_failure block.
+func (j Job) FailureSteps() []Step {
+	if j.OnFailure == nil {
+		return nil
+	}
+	return j.OnFailure.Steps
+}
+
+// RestoresOnFailure says whether the job asks for an automatic restore after a
+// failed run.
+func (j Job) RestoresOnFailure() bool { return j.OnFailure != nil && j.OnFailure.Restore }
 
 // StepInclude records where a step of an expanded job came from.
 type StepInclude struct {

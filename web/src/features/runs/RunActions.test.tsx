@@ -521,3 +521,21 @@ describe('Restore', () => {
     expect(await screen.findByTestId('run-lead')).toBeInTheDocument()
   })
 })
+
+describe('Re-run failed after an automatic restore', () => {
+  const hint = /updates only the services that failed/
+
+  it('warns that the environment would be left mixed, and says to start a full run', async () => {
+    const run = storedRun(runIds.partiallySucceeded)
+    Object.assign(run, { automatic_restore_run: 301 })
+    renderRun(runIds.partiallySucceeded, adminMe)
+    await screen.findByRole('button', { name: 'Re-run failed' })
+    expect(await screen.findByText(hint)).toHaveTextContent('start a full run of the job instead')
+  })
+
+  it('says nothing for a run without an automatic restore', async () => {
+    renderRun(runIds.partiallySucceeded, adminMe)
+    await screen.findByRole('button', { name: 'Re-run failed' })
+    expect(screen.queryByText(hint)).not.toBeInTheDocument()
+  })
+})

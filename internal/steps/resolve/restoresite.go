@@ -34,6 +34,10 @@ func (x *executor) restoreForeignChanges(ctx context.Context, run store.Run, res
 			if step.Restore != nil {
 				refs = append(refs, engine.RestorePublishRef{Service: result.service.Name, SourceStep: step.Restore.SourceStep, Account: step.ToAccount})
 			}
+			if step.RestoreCFOrigin != nil {
+				account, _ := spec.DistributionAccount(step.Distribution)
+				refs = append(refs, engine.RestorePublishRef{Service: result.service.Name, SourceStep: step.RestoreCFOrigin.SourceStep, Account: account, Name: step.Name})
+			}
 		}
 	}
 	if len(refs) == 0 || x.d.Inventory == nil {

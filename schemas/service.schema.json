@@ -157,6 +157,49 @@
                 }
               }
             },
+            "health": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["url"],
+              "description": "The health address of this service in this environment, which a verify step with health: true asks instead of writing its own url. It follows the rules of the url of a verify step.",
+              "properties": {
+                "url": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "An http or https address that must answer as expected. Placeholders are allowed."
+                },
+                "expect_status": {
+                  "type": "integer",
+                  "description": "The expected HTTP status. Default 200. A verify step's own expect_status wins.",
+                  "minimum": 100,
+                  "maximum": 599
+                },
+                "expect_text": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1024,
+                  "description": "Text the first 1 MiB of the answer must contain. A verify step's own expect_text wins."
+                }
+              }
+            },
+            "logs": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["group", "region"],
+              "description": "The CloudWatch log group the log-check step reads for this service in this environment, in the environment's own account. Without it, a service with an ECS service uses the awslogs log groups of its current task definition.",
+              "properties": {
+                "group": {
+                  "type": "string",
+                  "pattern": "^[.\\-_/#A-Za-z0-9]{1,512}$",
+                  "description": "The log group's name."
+                },
+                "region": {
+                  "type": "string",
+                  "pattern": "^[a-z]{2}(-[a-z]+)+-\\d$",
+                  "description": "AWS region of the log group, such as eu-central-1."
+                }
+              }
+            },
             "events": {
               "type": "object",
               "additionalProperties": false,

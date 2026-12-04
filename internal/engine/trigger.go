@@ -411,7 +411,8 @@ func (e *Engine) recordTriggerFiring(ctx context.Context, tx pgx.Tx, t store.Tri
 	return store.PruneTriggerFirings(ctx, tx, keepTriggerFirings)
 }
 
-// triggerRunOpen reports whether the run the trigger started last is unfinished.
+// triggerRunOpen reports whether the run the trigger started last is unfinished,
+// or is being restored automatically after it failed.
 func (e *Engine) triggerRunOpen(ctx context.Context, tx pgx.Tx, t store.Trigger) (bool, error) {
 	if t.LastRunID == nil {
 		return false, nil
@@ -423,7 +424,16 @@ func (e *Engine) triggerRunOpen(ctx context.Context, tx pgx.Tx, t store.Trigger)
 	if err != nil {
 		return false, err
 	}
-	return !isFinalRunState(run.State), nil
+	if !isFinalRunState(run.State) {
+		return true, nil
+	}
+	// A failed run may have asked for an automatic restore (on_failure): it is a
+	// run of its own, not the trigger's, but it still changes the same services,
+	// so the trigger's next run waits for it as well.
+	var restoring bool
+	err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM runs WHERE parent_run_id = $1 AND via = $2 AND state NOT IN ('succeeded', 'partially_succeeded', 'failed', 'cancelled', 'rejected', 'expired', 'invalidated'))`,
+		run.ID, ViaOnFailure).Scan(&restoring)
+	return restoring, err
 }
 
 // saveLookFailure keeps the error on the trigger and waits longer before the
