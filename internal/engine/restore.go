@@ -132,6 +132,19 @@ func (e *Engine) CreateRestore(ctx context.Context, p auth.Principal, sourceRunI
 			// The restore changes the same function the deploy did, in the run's own account.
 			resources[spec.LambdaBlock{Function: fn.Function, Region: fn.Region}.LockResource(source.AWSAccount)] = true
 		}
+		for _, sw := range scopes[name].Origins {
+			// The restore changes the same distribution the switch did, under the lock the switch took.
+			account, ok := spec.DistributionAccount(sw.Distribution)
+			lock := spec.Step{Use: RestoreCFOriginUse, Distribution: sw.Distribution}.DistributionLock()
+			if !ok || lock == "" {
+				return store.Run{}, fmt.Errorf("restore run %d: %w: step %q of %q switched a distribution that is not an ARN", sourceRunID, store.ErrInvalid, sw.Step, name)
+			}
+			resources[lock] = true
+			sites = append(sites, RestorePublishRef{Service: name, SourceStep: sw.Step, Account: account, Name: RestoreCFOriginStepName(sw.Step)})
+			if account != source.AWSAccount {
+				connect[account] = fmt.Sprintf("the account of the distribution of %s of %s", RestoreCFOriginStepName(sw.Step), name)
+			}
+		}
 		for _, site := range scopes[name].Publishes {
 			plan, found := sourcePlanOf(sourceManifest, name, site.Step)
 			if !found || plan.To == "" || plan.ToAccount == "" {
@@ -287,6 +300,27 @@ func restorePlan(services []string, versions map[string]string, scopes RestoreSc
 			return slices.ContainsFunc(scopes[name].Lambdas, func(fn LambdaSource) bool { return fn.Step == sourceStep })
 		}
 		addStep(store.RunStep{Name: RestoreLambdaStepName(sourceStep), Use: RestoreLambdaUse, Needs: needs([]spec.Need{})}, ran)
+	}
+	// Steps on one distribution take turns: each update is guarded by the one
+	// version of the distribution's configuration, and the one before it moved it.
+	switched := map[string]string{} // source step -> distribution
+	for _, name := range services {
+		for _, sw := range scopes[name].Origins {
+			switched[sw.Step] = sw.Distribution
+		}
+	}
+	lastOn := map[string]string{} // distribution -> the restore step before
+	for _, sourceStep := range sortedKeys(switched) {
+		ran := func(name string) bool {
+			return slices.ContainsFunc(scopes[name].Origins, func(sw OriginSource) bool { return sw.Step == sourceStep })
+		}
+		after := []spec.Need{}
+		if prev := lastOn[switched[sourceStep]]; prev != "" {
+			after = append(after, spec.Need{Step: prev, Scope: "step"})
+		}
+		step := RestoreCFOriginStepName(sourceStep)
+		addStep(store.RunStep{Name: step, Use: RestoreCFOriginUse, Needs: needs(after)}, ran)
+		lastOn[switched[sourceStep]] = step
 	}
 	return steps, legs
 }

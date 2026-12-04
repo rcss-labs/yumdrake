@@ -61,9 +61,9 @@ var (
 		"name", "use", "group", "max_parallel", "timeout", "stable_for", "count", "needs", "when",
 		"do", "from", "from_account", "to", "to_account", "target", "account", "max_objects",
 		"repo", "ref", "from_region", "tag", "workflow", "inputs",
-		"image", "code", "path", "keep", "env", "secrets", "cpu", "memory", "retries_on_interruption", "cache",
+		"image", "code", "path", "keep", "env", "secrets", "cpu", "memory", "retries_on_interruption", "cache", "outputs",
 		"delete", "last", "cache_control", "allow_shrink", "replace_all",
-		"distribution", "paths",
+		"distribution", "paths", "behaviour", "origin",
 		"url", "expect_status", "expect_text", "health",
 		"min", "max", "desired",
 		"alias", "payload", "qualifier",
@@ -960,21 +960,25 @@ func (p *parser) healthBlock(n *yaml.Node) *HealthBlock {
 }
 
 // healthURLHasNoRunPlaceholder reports (and adds a problem for) a placeholder in
-// the address of a health block that only a run or a job can fill in. The
-// block belongs to the inventory, so it may use what the service and its
-// environment know ({env}, {label}, {service}, {account} and vars) and nothing
-// that one run, or the person starting it, supplies.
+// the address of a health block that the service itself cannot fill in. The
+// block belongs to the inventory, so only {env}, {label}, {service}, {account}
+// and plain names (the service's vars, checked when a job uses the block) are
+// allowed; anything else, of any present or future kind ({input.x}, {version},
+// {run}, {steps.x.y}, {param.x}, ...), is refused.
 func (p *parser) healthURLHasNoRunPlaceholder(node *yaml.Node) bool {
 	text := strings.NewReplacer("{{", "", "}}", "").Replace(node.Value)
 	found := false
-	for _, m := range runPlaceholderPattern.FindAllStringSubmatch(text, -1) {
-		p.add(node.Line, "health.url uses {%s}, but the health block cannot use it: it belongs to the service, so only {env}, {label}, {service}, {account} and the service's vars work there", m[1])
-		found = true
+	for _, m := range anyPlaceholderPattern.FindAllStringSubmatch(text, -1) {
+		name := m[1]
+		if name == "version" || name == "run" || !validPlaceholderName(name) {
+			p.add(node.Line, "health.url uses {%s}, but the health block cannot use it: it belongs to the service, so only {env}, {label}, {service}, {account} and the service's vars work there", name)
+			found = true
+		}
 	}
 	return found
 }
 
-var runPlaceholderPattern = regexp.MustCompile(`\{(input\.[^{}]*|steps\.[^{}]*|param\.[^{}]*|version|run)\}`)
+var anyPlaceholderPattern = regexp.MustCompile(`\{([^{}]*)\}`)
 
 // tagSelector reads an ec2, asg or events block: a region and the tags every matching
 // resource carries. It returns nil when the block is absent.

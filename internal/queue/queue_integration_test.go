@@ -1153,3 +1153,84 @@ func TestLegResultNeverReturnsAnotherRunsLeg(t *testing.T) {
 		t.Errorf("run %d got the result of run %d's leg: %s", e.runID, created.ID, got)
 	}
 }
+
+func TestOutputsAreStoredWithASucceededLegAndReadBackForItsStepAndService(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	e := newEnv(t)
+	e.addLeg("web", e.clock.Now())
+	c := e.claim("r")
+	if _, found, err := e.q.LegOutputs(ctx, e.runID, "deploy", "web"); err != nil || found {
+		t.Fatalf("LegOutputs of a leg that has not finished = %v, %v; want not found", found, err)
+	}
+	hostile := map[string]string{"bundle": `3fa9c1`, "quote": `a"b\c{steps.x.y}`, "unicode": "é😀", "empty": ""}
+	if err := e.q.Complete(ctx, c.Leg.ID, c.Leg.Generation, Outcome{State: "succeeded", Outputs: hostile}); err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	got, found, err := e.q.LegOutputs(ctx, e.runID, "deploy", "web")
+	if err != nil || !found || len(got) != len(hostile) {
+		t.Fatalf("LegOutputs = %v, %v, %v", got, found, err)
+	}
+	for name, want := range hostile {
+		if got[name] != want {
+			t.Errorf("%s = %q, want %q", name, got[name], want)
+		}
+	}
+	if stored := e.get(c.Leg.ID).Outputs; stored["quote"] != hostile["quote"] {
+		t.Errorf("the stored leg has %v", stored)
+	}
+	if _, found, _ := e.q.LegOutputs(ctx, e.runID, "deploy", "other"); found {
+		t.Error("the outputs of another service's leg were returned")
+	}
+	if _, found, _ := e.q.LegOutputs(ctx, e.runID, "other-step", "web"); found {
+		t.Error("the outputs of another step's leg were returned")
+	}
+}
+
+func TestALegThatWroteNoOutputsHasNoneAndOnlyASucceededLegKeepsThem(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	e := newEnv(t)
+	e.addLeg("web", e.clock.Now())
+	e.addLeg("api", e.clock.Now())
+	for _, state := range []string{"succeeded", "failed"} {
+		c := e.claim("r")
+		outputs := map[string]string{"bundle": "x"}
+		if state == "succeeded" {
+			outputs = nil
+		}
+		if err := e.q.Complete(ctx, c.Leg.ID, c.Leg.Generation, Outcome{State: state, FailureShort: "no", Outputs: outputs}); err != nil {
+			t.Fatalf("Complete: %v", err)
+		}
+		if stored := e.get(c.Leg.ID).Outputs; stored != nil {
+			t.Errorf("a %s leg stored outputs %v (a leg that wrote none, or did not succeed, keeps none)", state, stored)
+		}
+	}
+	if got, found, err := e.q.LegOutputs(ctx, e.runID, "deploy", "web"); err != nil || (found && len(got) != 0) {
+		t.Errorf("LegOutputs of a leg with none = %v, %v, %v", got, found, err)
+	}
+	if _, found, _ := e.q.LegOutputs(ctx, e.runID, "deploy", "api"); found {
+		t.Error("a failed leg has outputs")
+	}
+}
+
+// A retried step's outputs are those of the try that succeeded: a new try starts with none.
+func TestAnotherTryOfAStepStartsWithNoOutputs(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	e := newEnv(t)
+	e.addLeg("web", e.clock.Now())
+	c := e.claim("r")
+	if err := e.q.Complete(ctx, c.Leg.ID, c.Leg.Generation, Outcome{State: "failed", FailureShort: "no"}); err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	if _, err := e.pool.Exec(ctx, `UPDATE legs SET outputs = '{"bundle":"old"}' WHERE id = $1`, c.Leg.ID); err != nil {
+		t.Fatalf("seed outputs: %v", err)
+	}
+	if err := store.RetryLeg(ctx, e.pool, c.Leg.ID, 1, time.Second, e.clock.Now(), ""); err != nil {
+		t.Fatalf("RetryLeg: %v", err)
+	}
+	if got := e.get(c.Leg.ID).Outputs; got != nil {
+		t.Errorf("the new try kept outputs %v of the earlier one", got)
+	}
+}

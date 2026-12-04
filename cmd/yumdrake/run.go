@@ -354,7 +354,22 @@ func describeRetry(step stepmf.StepPlan) string {
 // service, with the placeholders filled in, the accounts it uses and what the
 // plan pinned or found, and when it may be tried again.
 func describeStep(step stepmf.StepPlan) string {
-	return describeAction(step) + describeRetry(step)
+	return describeAction(step) + describeFillIn(step) + describeRetry(step)
+}
+
+// describeFillIn says which fields of a step read an output of an earlier step:
+// their values are not known until the run gets there.
+func describeFillIn(step stepmf.StepPlan) string {
+	if len(step.FillIn) == 0 {
+		return ""
+	}
+	return "; " + strings.Join(step.FillIn, ", ") + " is filled in during the run"
+}
+
+// shownOutputs reads a text the plan kept for the run to fill in: a doubled
+// brace stands for one, and {steps.x.y} stays as written.
+func shownOutputs(text string) string {
+	return strings.NewReplacer("{{", "{", "}}", "}").Replace(text)
 }
 
 func describeAction(step stepmf.StepPlan) string {
@@ -435,6 +450,15 @@ func describeAction(step stepmf.StepPlan) string {
 		return text + fmt.Sprintf(": %d files put back, %d removed, %d left alone because they changed since; the files it replaces or removes are saved first", step.Restore.PutBack, step.Restore.Remove, step.Restore.LeftAlone)
 	case "cf-invalidation":
 		return fmt.Sprintf("invalidate %s on %s", strings.Join(step.Paths, ", "), step.Distribution)
+	case "cf-origin":
+		return describeOrigin(step)
+	case "restore-cf-origin":
+		if step.RestoreCFOrigin == nil {
+			return "point the behaviour of the distribution back at its previous origin"
+		}
+		pin := step.RestoreCFOrigin
+		return fmt.Sprintf("point behaviour %s of %s back at origin %s (run #%d switched it to origin %s); if somebody switched it since, it is left as it is",
+			pin.Behaviour, step.Distribution, pin.BackTo, pin.SourceRun, pin.SetOrigin)
 	case "ec2-action":
 		return describeInstances(step)
 	case "asg-action":
@@ -466,6 +490,9 @@ func describeAction(step stepmf.StepPlan) string {
 		text := step.Text
 		if step.TextShown != "" {
 			text = step.TextShown // the readable text; Text is the escaped one that is sent
+		}
+		if len(step.FillIn) > 0 {
+			text = shownOutputs(text)
 		}
 		return fmt.Sprintf("post to %s: %q", step.Channel, text)
 	case "verify":
@@ -1043,6 +1070,26 @@ func runsCancel(args []string, stdout, stderr io.Writer, e env) int {
 	}
 	s.printf("Run %d: cancel requested (%s). Follow it: yumdrake runs watch %d\n", id, run.State, id)
 	return exitOK
+}
+
+// describeOrigin is the plan line of a cf-origin step: the behaviour, the
+// origin it uses now and the one it is switched to.
+func describeOrigin(step stepmf.StepPlan) string {
+	pin := step.CFOrigin
+	if pin == nil {
+		return fmt.Sprintf("switch a behaviour of %s to another origin", step.Distribution)
+	}
+	if pin.Unchanged {
+		return fmt.Sprintf("the behaviour already uses origin %q (behaviour %s of %s); the step changes nothing\n      %s", pin.Target, pin.Behaviour, step.Distribution, notRestored)
+	}
+	group := func(is bool) string {
+		if is {
+			return " (origin group)"
+		}
+		return ""
+	}
+	return fmt.Sprintf("switch behaviour %s of %s from origin %s%s to origin %s%s, then wait until the distribution is deployed; the rest of the configuration is sent back as it is\n      Restore points it back, unless somebody switched it since.",
+		pin.Behaviour, step.Distribution, pin.Now, group(pin.NowGroup), pin.Target, group(pin.TargetGroup))
 }
 
 // parseInputFlags reads the --input NAME=VALUE flags. The first = splits the

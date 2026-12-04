@@ -36,6 +36,9 @@ type Env struct {
 	// LegResults are the results of other legs LegResult returns, keyed
 	// "<step>/<service>".
 	LegResults map[string][]byte
+	// Outputs are the outputs of other legs LegOutputs returns, keyed
+	// "<step>/<service>".
+	Outputs map[string]map[string]string
 	// OpsErr, when set, is what Ops returns instead of the operations.
 	OpsErr error
 
@@ -116,6 +119,14 @@ func (e *Env) LegResult(_ context.Context, stepName, service string) ([]byte, bo
 	defer e.mu.Unlock()
 	result, ok := e.LegResults[stepName+"/"+service]
 	return result, ok, nil
+}
+
+// LegOutputs returns the entry of Outputs for the step and service.
+func (e *Env) LegOutputs(_ context.Context, stepName, service string) (map[string]string, bool, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out, ok := e.Outputs[stepName+"/"+service]
+	return out, ok, nil
 }
 
 // CancelRequested reports Cancel.

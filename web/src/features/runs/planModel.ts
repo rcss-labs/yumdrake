@@ -295,7 +295,7 @@ const taskDefinitionName = (arn: string | undefined) =>
 function runTaskWords(step: PlanStep): Pick<StepDescription, "headline" | "details"> {
   const name = taskDefinitionName(step.task_definition);
   return {
-    headline: `Run ${JSON.stringify(step.command ?? [])} in container "${step.container ?? ""}"`,
+    headline: `Run ${JSON.stringify((step.command ?? []).map((item, index) => (step.fill_in?.includes(`command[${index}]`) ? shownOutputs(item) : item)))} in container "${step.container ?? ""}"`,
     details: [
       step.new_revision
         ? `Runs a new revision of ${name} with image ${step.image ?? ""}`
@@ -310,9 +310,16 @@ function distributionAccount(distribution: string | undefined): string | undefin
   return /^arn:[^:]*:cloudfront::(\d{12}):distribution\//.exec(distribution ?? "")?.[1];
 }
 
+/** A text the plan kept for the run to fill in: its doubled braces stand for single ones, and {steps.x.y} stays as written. */
+function shownOutputs(text: string): string {
+  return text.replace(/\{\{|\}\}/g, (pair) => pair[0] ?? "");
+}
+
 /** Plain words for each kind of generic step in a plan, with how it may be tried again; the exact sentences are what the plan panel shows. */
 export function describeStep(step: PlanStep): StepDescription {
-  const words = describeAction(step);
+  const described = describeAction(step);
+  const filled = (step.fill_in ?? []).map((field) => `${field}: filled in during the run`);
+  const words = filled.length > 0 ? { ...described, details: [...described.details, ...filled] } : described;
   if (!step.retry) return words;
   const wait =
     step.retry.wait > 0 ? `waiting ${formatDuration(step.retry.wait)} before each new try` : "without waiting";
@@ -344,7 +351,7 @@ function describeAction(step: PlanStep): StepDescription {
       };
     }
     case "slack-message":
-      return { ...base, headline: `Post to ${step.channel ?? ""}: "${step.text_shown ?? step.text ?? ""}"`, details: [], unreadable };
+      return { ...base, headline: `Post to ${step.channel ?? ""}: "${shownOutputs(step.text_shown ?? step.text ?? "")}"`, details: [], unreadable };
     case "git-checkout":
       return {
         ...base,
@@ -357,7 +364,9 @@ function describeAction(step: PlanStep): StepDescription {
     case "run-code": {
       const where = step.path ? `"${step.path}"` : "the workspace root";
       const keep = step.keep && step.keep.length > 0 ? `, keep ${step.keep.join(", ")}` : "";
-      const details = Object.entries(step.env ?? {}).map(([name, value]) => `${name}=${value}`);
+      const details = Object.entries(step.env ?? {}).map(
+        ([name, value]) => `${name}=${step.fill_in?.includes(`env ${name}`) ? shownOutputs(value) : value}`,
+      );
       if (step.cpu || step.memory) {
         details.push(
           [step.cpu ? `cpu ${step.cpu}` : "", step.memory ? `memory ${step.memory}` : ""]
@@ -443,6 +452,41 @@ function describeAction(step: PlanStep): StepDescription {
         details: [],
         unreadable,
       };
+    case "cf-origin": {
+      const pin = step.cf_origin;
+      const group = (isGroup?: boolean) => (isGroup ? " (origin group)" : "");
+      const where = `behaviour ${pin?.behaviour ?? ""} of distribution ${step.distribution ?? ""}${withAccount(distributionAccount(step.distribution), "changed")}`;
+      if (pin?.unchanged)
+        return {
+          ...base,
+          headline: `The behaviour already uses origin "${pin.target}"; the step changes nothing`,
+          details: [`Behaviour ${pin.behaviour} of distribution ${step.distribution ?? ""}.`, NOT_RESTORED],
+          unreadable,
+        };
+      return {
+        ...base,
+        headline: `Switch ${where} from origin ${pin?.now ?? ""}${group(pin?.now_group)} to origin ${pin?.target ?? ""}${group(pin?.target_group)}`,
+        details: [
+          "Only that behaviour's origin changes; the rest of the configuration is sent back as it was read, with the version the plan read.",
+          "If somebody changed the distribution since the plan, the step is refused. It then waits until the distribution is deployed.",
+          "Restore points it back, unless somebody switched it since.",
+        ],
+        unreadable,
+      };
+    }
+    case "restore-cf-origin": {
+      const restore = step.restore_cf_origin;
+      const group = (isGroup?: boolean) => (isGroup ? " (origin group)" : "");
+      return {
+        ...base,
+        headline: `Point behaviour ${restore?.behaviour ?? ""} of distribution ${step.distribution ?? ""} back at origin ${restore?.back_to ?? ""}${group(restore?.back_to_group)}`,
+        details: [
+          `Run #${restore?.source_run ?? ""} switched it to origin ${restore?.set_origin ?? ""}${group(restore?.set_group)}.`,
+          "If somebody switched it since, it is left as it is.",
+        ],
+        unreadable,
+      };
+    }
     case "verify":
       return {
         ...base,

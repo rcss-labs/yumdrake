@@ -254,7 +254,7 @@ func TestHealthIsAKnownField(t *testing.T) {
 // and its environment know may be in its address, never what one run or the
 // person starting it supplies.
 func TestHealthBlockURLRefusesPlaceholdersOfARun(t *testing.T) {
-	for _, name := range []string{"input.x", "version", "run", "steps.build.out", "param.x"} {
+	for _, name := range []string{"input.x", "version", "run", "steps.build.out", "param.x", "trigger.x"} {
 		t.Run(name, func(t *testing.T) {
 			block := "    health:\n      url: \"https://{env}.example.com/{" + name + "}/health\"\n"
 			_, problems := ParseService("services/site.yaml", serviceWithBlockFor("site", block))
@@ -302,5 +302,29 @@ func TestHealthStepWorksInAJobThatDeclaresInputs(t *testing.T) {
 	}
 	if problems := ValidateJob(job, healthInventory(t, apiService, healthService)); len(problems) > 0 {
 		t.Fatalf("problems: %v", problems)
+	}
+}
+
+// An output of an earlier step ({steps.x.y}) is a placeholder kind of its own
+// (see outputs.go): it is refused in the health block of a service by the block's
+// allow-list, and in the fields of a verify step that carry the health address
+// (health, url, expect_text) by the outputs refusals.
+func TestAnOutputIsRefusedInTheHealthBlockAndInVerifyHealthFields(t *testing.T) {
+	_, problems := ParseService("services/site.yaml", serviceWithBlockFor("site", "    health:\n      url: \"https://x.example.com/{steps.build.bundle}\"\n"))
+	expectProblem(t, problems, "{steps.build.bundle}")
+	expectProblem(t, problems, "the health block cannot use it")
+
+	for _, step := range []string{
+		`  - {name: v, use: verify, group: site, health: true, expect_text: "{steps.build.bundle}", needs: [build]}`,
+		`  - {name: v, use: verify, group: site, url: "http://x/{steps.build.bundle}", needs: [build]}`,
+		`  - {name: v, use: verify, group: site, url: "http://x", expect_text: "{steps.build.bundle}", needs: [build]}`,
+		`  - {name: v, use: verify, group: site, health: "{steps.build.bundle}", needs: [build]}`,
+	} {
+		_, problems := ParseJob("jobs/frontend.yaml", []byte(jobYAML(healthGroup, buildStep+step+"\n")))
+		if len(problems) == 0 {
+			t.Errorf("%s: accepted", step)
+			continue
+		}
+		expectProblem(t, problems, "{steps.build.bundle}")
 	}
 }

@@ -321,6 +321,9 @@ type Step struct {
 	Memory                int               `json:"memory,omitempty"`  // 0 means not set
 	RetriesOnInterruption *int              `json:"retries_on_interruption,omitempty"`
 	Cache                 *bool             `json:"cache,omitempty"`
+	// Outputs names the values the code writes to the file YUMDRAKE_OUTPUTS;
+	// later steps read them as {steps.<step>.<name>}.
+	Outputs []string `json:"outputs,omitempty"`
 
 	// s3-publish (From, To and ToAccount are shared with s3-action)
 	Delete       *bool              `json:"delete,omitempty"`
@@ -332,6 +335,12 @@ type Step struct {
 	// cf-invalidation
 	Distribution string   `json:"distribution,omitempty"`
 	Paths        []string `json:"paths,omitempty"`
+
+	// cf-origin (Distribution is shared with cf-invalidation): the behaviour
+	// whose target origin is switched, "default" or an exact path pattern, and
+	// the id of the origin it is switched to.
+	Behaviour string `json:"behaviour,omitempty"`
+	Origin    string `json:"origin,omitempty"`
 
 	// slack-message: Channel starts with #; Text may use placeholders.
 	Channel string `json:"channel,omitempty"`

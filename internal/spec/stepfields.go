@@ -58,12 +58,15 @@ var stepFieldUses = map[string][]string{
 	"memory":                  {"run-code"},
 	"retries_on_interruption": {"run-code"},
 	"cache":                   {"run-code"},
+	"outputs":                 {"run-code"},
 	"delete":                  {"s3-publish"},
 	"last":                    {"s3-publish"},
 	"cache_control":           {"s3-publish"},
 	"allow_shrink":            {"s3-publish"},
 	"replace_all":             {"s3-publish"},
-	"distribution":            {"cf-invalidation"},
+	"distribution":            {"cf-invalidation", "cf-origin"},
+	"behaviour":               {"cf-origin"},
+	"origin":                  {"cf-origin"},
 	"paths":                   {"cf-invalidation"},
 	"health":                  {"verify"},
 	"url":                     {"verify"},
@@ -406,12 +409,13 @@ func (f templateField) names() ([]string, error) {
 	return TemplateNames(*f.value)
 }
 
-// fill replaces the placeholders of the field.
+// fill replaces the placeholders of the field, except the outputs of steps
+// (see SubstituteKeepingOutputs).
 func (f templateField) fill(values map[string]string) (string, error) {
 	if f.jsonText {
 		return SubstituteJSONText(*f.value, values)
 	}
-	return Substitute(*f.value, values)
+	return SubstituteKeepingOutputs(*f.value, values)
 }
 
 // templateFields lists the fields of s that take placeholders. It points into
@@ -464,7 +468,7 @@ func (s *Step) templateFields() []templateField {
 	case "lambda-invoke":
 		fields = append(fields, templateField{name: "payload", value: &s.Payload, jsonText: true})
 	case "run-code":
-		for name := range s.Env {
+		for _, name := range sortedStringKeys(s.Env) {
 			value := s.Env[name]
 			add("env "+name, &value)
 		}
@@ -476,6 +480,10 @@ func (s *Step) templateFields() []templateField {
 		for i := range s.Paths {
 			add(fmt.Sprintf("paths[%d]", i), &s.Paths[i])
 		}
+	case "cf-origin":
+		add("distribution", &s.Distribution)
+		add("behaviour", &s.Behaviour)
+		add("origin", &s.Origin)
 	case "verify":
 		add("url", &s.URL)
 	case "slack-message":
@@ -530,7 +538,7 @@ func (s Step) Expand(values map[string]string) (Step, error) {
 	switch out.Use {
 	case "run-code":
 		for name, value := range out.Env {
-			filled, err := Substitute(value, values)
+			filled, err := SubstituteKeepingOutputs(value, values)
 			if err != nil {
 				problems = append(problems, fmt.Sprintf("env %s: %v", name, err))
 				continue
@@ -613,6 +621,16 @@ func (s Step) CheckExpanded() []string {
 			if !strings.HasPrefix(p, "/") {
 				problems = append(problems, fmt.Sprintf("paths item %q must start with / once the placeholders are filled in", p))
 			}
+		}
+	case "cf-origin":
+		if !distributionPattern.MatchString(s.Distribution) {
+			problems = append(problems, fmt.Sprintf("distribution %q is not a CloudFront distribution ARN (arn:aws:cloudfront::<account>:distribution/<id>) once the placeholders are filled in", s.Distribution))
+		}
+		if problem := BehaviourProblem(s.Behaviour); problem != "" {
+			problems = append(problems, problem+" once the placeholders are filled in")
+		}
+		if problem := OriginIDProblem(s.Origin); problem != "" {
+			problems = append(problems, problem+" once the placeholders are filled in")
 		}
 	case "verify":
 		if s.URL != "" {
@@ -797,7 +815,7 @@ func (s Step) AccountFields() map[string]string {
 		add("from_account", s.FromAccount)
 	case "s3-publish":
 		add("to_account", s.ToAccount)
-	case "cf-invalidation":
+	case "cf-invalidation", "cf-origin", "restore-cf-origin":
 		if account, ok := DistributionAccount(s.Distribution); ok {
 			add("distribution", account)
 		}
@@ -1100,4 +1118,61 @@ func (s Step) PromoteLocks(destinationURI, version string) []string {
 		locks[i] = "ecr:" + destination.Account + ":" + destination.Region + ":" + destination.Name + ":" + tag
 	}
 	return locks
+}
+
+// DefaultOriginTimeout and MaxOriginTimeout bound a cf-origin step: the wait
+// until CloudFront has deployed the change.
+const (
+	DefaultOriginTimeout = 20 * time.Minute
+	MaxOriginTimeout     = time.Hour
+)
+
+// EffectiveOriginTimeout is timeout or the default of a cf-origin step.
+func (s Step) EffectiveOriginTimeout() time.Duration {
+	if s.Timeout == 0 {
+		return DefaultOriginTimeout
+	}
+	return s.Timeout
+}
+
+// DefaultBehaviour is the value of behaviour that names the default cache
+// behaviour of a distribution.
+const DefaultBehaviour = "default"
+
+const (
+	maxBehaviourLength = 255 // CloudFront's limit for a path pattern
+	maxOriginIDLength  = 128 // CloudFront's limit for an origin id
+)
+
+// BehaviourProblem is "" when value is "default" or can be the path pattern of
+// a cache behaviour: at most 255 characters, no spaces or control characters.
+func BehaviourProblem(value string) string {
+	if value == "" || len(value) > maxBehaviourLength || strings.IndexFunc(value, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+		return fmt.Sprintf("behaviour %q is invalid: use default or the path pattern of a behaviour (at most %d characters, no spaces)", value, maxBehaviourLength)
+	}
+	return ""
+}
+
+// OriginIDProblem is "" when value can be the id of an origin: 1 to 128
+// characters, no spaces or control characters.
+func OriginIDProblem(value string) string {
+	if value == "" || len(value) > maxOriginIDLength || strings.IndexFunc(value, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+		return fmt.Sprintf("origin %q is invalid: use the id of an origin of the distribution (at most %d characters, no spaces)", value, maxOriginIDLength)
+	}
+	return ""
+}
+
+// DistributionLock is the lock resource of the distribution a cf-origin step
+// (or its restore) changes; "" for any other step. Another run that switches an
+// origin of the same distribution waits for this one.
+func (s Step) DistributionLock() string {
+	if s.Use != "cf-origin" && s.Use != "restore-cf-origin" {
+		return ""
+	}
+	account, ok := DistributionAccount(s.Distribution)
+	id, _ := DistributionID(s.Distribution)
+	if !ok {
+		return ""
+	}
+	return "cloudfront:" + account + ":" + id
 }

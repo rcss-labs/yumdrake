@@ -195,6 +195,12 @@ func (c accountS3) GetDistribution(_ context.Context, in *cloudfront.GetDistribu
 	}}, nil
 }
 
+// GetDistributionConfig is not used by the generic steps.
+func (c accountS3) GetDistributionConfig(_ context.Context, in *cloudfront.GetDistributionConfigInput, _ ...func(*cloudfront.Options)) (*cloudfront.GetDistributionConfigOutput, error) {
+	c.w.record(c.account, "GetDistributionConfig", aws.ToString(in.Id))
+	return nil, &cftypes.NoSuchDistribution{Message: aws.String("secret detail")}
+}
+
 // frontendHarness is the harness with a multi-account S3, a non-ECS service
 // "site" with vars, and the job steps given.
 type frontendHarness struct {
