@@ -216,6 +216,12 @@ type Step struct {
 	Repo string `json:"repo,omitempty"`
 	Ref  string `json:"ref,omitempty"`
 
+	// ecs-run-task: Command is the list of arguments the task runs, each item
+	// with placeholders; Container names the container to override ("" means
+	// the only essential container).
+	Command   []string `json:"command,omitempty"`
+	Container string   `json:"container,omitempty"`
+
 	// run-code
 	Image                 string            `json:"image,omitempty"`
 	Code                  string            `json:"code,omitempty"`

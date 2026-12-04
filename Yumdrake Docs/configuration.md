@@ -184,6 +184,8 @@ What the runner's own role needs, in addition to the workspace bucket's read, wr
 | `run-code` | `YUMDRAKE_RUN_CODE_CLUSTER`, `_SUBNETS`, `_SECURITY_GROUPS`, `_EXECUTION_ROLE_ARN` and `_LOG_GROUP` on every runner, a cluster with the capacity provider (`FARGATE_SPOT` by default), subnets that reach S3, the image registry and CloudWatch Logs, and the runner's role allowed to start tasks. Without them the plan fails with `run-code is configured`. |
 | `s3-publish` | The deployment role of the destination account may list, read, write and delete in the site bucket. The runner needs a writable temporary directory with room for the unpacked folder and the archive (`YUMDRAKE_TEMP_DIR`) and an artifact store (`YUMDRAKE_ARTIFACT_BUCKET` or `YUMDRAKE_ARTIFACT_DIR`). |
 | `ec2-action` | The deployment role of the environment's account may describe, start, stop and reboot instances: `enable_ec2_actions = true` in the target-account Terraform. |
+| `ecs-run-task` | The deployment role may run, stop and tag tasks of the named clusters, and read the named log groups: `enable_ecs_run_task = true` and `log_group_names` in the target-account Terraform. |
+| `ecs-scale` | Nothing beyond what `ecs-shutdown` and `ecs-resume` need (Application Auto Scaling on the service's scalable target). |
 | `asg-action` | The deployment role may describe, update, tag and refresh Auto Scaling groups: `enable_asg_actions = true` in the target-account Terraform. |
 | `cf-invalidation` | The deployment role of the account in the distribution's ARN may create and read invalidations of it. |
 | `verify` with a `url` | The runner must reach the address. Optionally narrow it with `YUMDRAKE_VERIFY_URL_DENY` and `YUMDRAKE_VERIFY_URL_ALLOW`. |

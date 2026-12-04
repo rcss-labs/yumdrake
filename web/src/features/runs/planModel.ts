@@ -216,6 +216,23 @@ function asgWords(step: PlanStep): Pick<StepDescription, "headline" | "details">
   return { headline: lines[0] ?? "Act on Auto Scaling groups", details: [...lines.slice(1), NOT_RESTORED] };
 }
 
+/** family:revision of a task definition ARN. */
+const taskDefinitionName = (arn: string | undefined) =>
+  (arn ?? "").replace(/^.*task-definition\//, "");
+
+function runTaskWords(step: PlanStep): Pick<StepDescription, "headline" | "details"> {
+  const name = taskDefinitionName(step.task_definition);
+  return {
+    headline: `Run ${JSON.stringify(step.command ?? [])} in container "${step.container ?? ""}"`,
+    details: [
+      step.new_revision
+        ? `Runs a new revision of ${name} with image ${step.image ?? ""}`
+        : `Runs task definition ${name} as it is now`,
+      NOT_RESTORED,
+    ],
+  };
+}
+
 /** The account inside a CloudFront distribution ARN (arn:aws:cloudfront::<account>:distribution/<id>), if it is one. */
 function distributionAccount(distribution: string | undefined): string | undefined {
   return /^arn:[^:]*:cloudfront::(\d{12}):distribution\//.exec(distribution ?? "")?.[1];
@@ -305,6 +322,15 @@ function describeAction(step: PlanStep): StepDescription {
       return { ...base, ...ec2Words(step), unreadable };
     case "asg-action":
       return { ...base, ...asgWords(step), unreadable };
+    case "ecs-scale":
+      return {
+        ...base,
+        headline: `Set the service to ${sizes(step.set?.min, step.set?.max, step.set?.desired)}`,
+        details: [NOT_RESTORED],
+        unreadable,
+      };
+    case "ecs-run-task":
+      return { ...base, ...runTaskWords(step), unreadable };
     case "cf-invalidation":
       return {
         ...base,

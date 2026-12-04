@@ -42,6 +42,10 @@ export function intendedOperation(leg: RunLeg, use: string): string {
       return `Start, stop or reboot the EC2 instances of ${leg.service} (check their state in the EC2 console)`
     case 'asg-action':
       return `Stop, start, resize or refresh the Auto Scaling groups of ${leg.service} (check the groups' sizes and instance refreshes in the EC2 console)`
+    case 'ecs-scale':
+      return `Set the desired count and auto scaling bounds of ${leg.service} (the run's plan lists the numbers; check the service's present size)`
+    case 'ecs-run-task':
+      return `Start a one-off task of ${leg.service} (look in its cluster for a task tagged yumdrake:run and yumdrake:leg with this run and leg, and stop it if it still runs)`
     case 'cf-invalidation':
       return `Invalidate the CloudFront cache for ${leg.service}`
     default:

@@ -141,6 +141,15 @@ type StepPlan struct {
 	// Restore is set for a restore-publish step: the publish it puts back.
 	Restore *RestorePublish `json:"restore,omitempty"`
 
+	// ecs-run-task: the command and container with placeholders filled in, the
+	// task definition revision the plan pinned (the service's current one), and
+	// whether a new revision with the version's image (Image) is registered from
+	// it before the task runs. Container is always the one the plan chose.
+	Command        []string `json:"command,omitempty"`
+	Container      string   `json:"container,omitempty"`
+	TaskDefinition string   `json:"task_definition,omitempty"`
+	NewRevision    bool     `json:"new_revision,omitempty"`
+
 	// ec2-action and asg-action: the selector the step looks resources up by
 	// and what the plan found. The executor acts only on this pinned set and
 	// fails when the live set differs.

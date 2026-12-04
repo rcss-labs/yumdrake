@@ -11,6 +11,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ecs"
 	ecstypes "github.com/aws/aws-sdk-go-v2/service/ecs/types"
+
+	"github.com/rcss-labs/yumdrake/internal/awsx"
 )
 
 // Tag keys that identify which deployment registered a task definition.
@@ -33,15 +35,7 @@ type Stamp struct {
 }
 
 // ImageRepository returns the image reference without its tag or digest.
-func ImageRepository(image string) string {
-	if i := strings.IndexByte(image, '@'); i >= 0 {
-		image = image[:i]
-	}
-	if i := strings.LastIndexByte(image, ':'); i > strings.LastIndexByte(image, '/') {
-		image = image[:i]
-	}
-	return image
-}
+func ImageRepository(image string) string { return awsx.ImageRepository(image) }
 
 // NextTaskDefinition copies prev, points the containers that use repositoryURI at
 // repositoryURI@digest, and merges the stamp tags into prevTags. Other containers and

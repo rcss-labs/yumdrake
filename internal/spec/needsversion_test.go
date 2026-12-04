@@ -18,6 +18,8 @@ func TestActionNeedsVersion(t *testing.T) {
 		"cf-invalidation": false,
 		"ec2-action":      false,
 		"asg-action":      false,
+		"ecs-scale":       false,
+		"ecs-run-task":    false,
 		"slack-message":   false,
 	}
 	for use, needs := range want {

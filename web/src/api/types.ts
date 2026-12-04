@@ -256,6 +256,9 @@ export interface JobStep {
   stable_for?: number;
   /** ecs-resume: the task count to fall back on; asg-action start: the instances for an empty group with nothing recorded. Absent when not set. */
   count?: number;
+  /** ecs-run-task: the command, one item per argument (placeholders allowed), and the container to run it in. */
+  command?: string[];
+  container?: string;
   /** s3-action. */
   do?: "get" | "put" | "delete" | "start" | "stop" | "reboot" | "refresh" | "set";
   /** asg-action set: whole numbers written out, or text with placeholders. */
@@ -1258,6 +1261,11 @@ export interface PlanStep {
   set?: PlanGroupSizes;
   /** asg-action start: the instances an empty group with nothing recorded gets. */
   count?: number;
+  /** ecs-run-task: the command (one item per argument, placeholders filled in), the container, the pinned task definition and whether a revision with the version's image (`image`) is registered first. */
+  command?: string[];
+  container?: string;
+  task_definition?: string;
+  new_revision?: boolean;
 }
 
 export interface PlanInstance {

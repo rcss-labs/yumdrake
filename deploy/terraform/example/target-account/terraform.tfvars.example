@@ -28,3 +28,7 @@ passable_role_arns = [
 # Jobs that stop, start, resize or refresh machines found by tag (ec2-action, asg-action); leave out what no job uses.
 # enable_ec2_actions = true  # describe, start, stop and reboot EC2 instances of this account
 # enable_asg_actions = true  # describe, resize, tag and refresh Auto Scaling groups of this account
+
+# Jobs that run a service's code once, such as a migration before a deploy (ecs-run-task); ecs-scale needs nothing here.
+# enable_ecs_run_task = true             # run, stop and tag one-off tasks of the named families in the named clusters
+# log_group_names     = ["/ecs/REPLACE-ME"]  # log groups whose last lines are shown when such a task fails
