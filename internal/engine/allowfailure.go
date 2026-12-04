@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/rcss-labs/yumdrake/internal/notify"
 	"github.com/rcss-labs/yumdrake/internal/store"
 )
 
@@ -16,7 +17,7 @@ type AllowedFailure struct {
 
 // SucceededWithWarningsPrefix starts the end reason of a run that succeeded
 // although legs of steps with allow_failure failed.
-const SucceededWithWarningsPrefix = "Succeeded with warnings: "
+const SucceededWithWarningsPrefix = notify.SucceededWithWarningsPrefix
 
 // maxListedAllowedServices is how many services of one step an end reason names.
 const maxListedAllowedServices = 5
