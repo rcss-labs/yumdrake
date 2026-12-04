@@ -53,9 +53,3 @@ services:
   runner:
     environment:
       YUMDRAKE_SECRETS_ACCOUNT: "333333333333"
-      # compose.demo.yaml names the subnet and the security group of Floci's default VPC as subnet-default-us-east-1-a
-      # and sg-default-us-east-1. Floci 2.6.0 gives them other ids (the same on every start), so run-code cannot start a
-      # task with the demo's own settings (ecs:RunTask: "The subnet ID 'subnet-default-us-east-1-a' does not exist").
-      # These are the ids Floci 2.6.0 gives the platform account; see the report of the feature tests.
-      YUMDRAKE_RUN_CODE_SUBNETS: subnet-e2faac7f18ba3f1b9
-      YUMDRAKE_RUN_CODE_SECURITY_GROUPS: sg-a8896e676a3e3a288

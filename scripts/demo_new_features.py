@@ -30,10 +30,18 @@ SECRET_VALUES = {  # public demo values, see cmd/yumdrake-demo/features.go
 
 # --- output ------------------------------------------------------------------------------------------------------
 
+# Failures already reported as bugs whose fix is in a pull request not yet merged: still counted as FAIL, only named.
+KNOWN_FAILURES = {
+    "file accepted (yumdrake validate): run-job-output-read": "known bug: run-job's fixed outputs `run` and `result` cannot be read by any step (internal/spec/outputs.go: a run-job step has no group); fix in another pull request",
+    "run-job: a parent step ordered by needs before the child": "known bug: the child's pinned plan is invalidated when an earlier parent step changed the same service; fix in another pull request",
+}
+
+
 def check(feature, expected, observed, ok):
     verdict = "PASS" if ok else "FAIL"
     RESULTS.append(verdict)
-    print(f"{verdict} | {feature} | expected: {expected} | observed: {observed}", flush=True)
+    known = next((why for key, why in KNOWN_FAILURES.items() if feature.startswith(key)), "") if not ok else ""
+    print(f"{verdict}{' (KNOWN: ' + known + ')' if known else ''} | {feature} | expected: {expected} | observed: {observed}", flush=True)
     return ok
 
 
@@ -520,12 +528,6 @@ def triggers_checks(wait_new_version=300):
     # new-version
     status, body = api("POST", "/api/v1/jobs/ft-triggers/triggers/new-batch/enable")
     check(f"{f}: new-version trigger switched on records what exists and starts nothing", "2xx", f"{status}", status // 100 == 2)
-    # The first look after switching on records what exists; a version put before it ends is part of the baseline.
-    def first_look_done():
-        st, t = api("GET", "/api/v1/jobs/ft-triggers/triggers/new-batch")
-        nxt = t.get("next_look_at", "") if st == 200 else ""
-        return bool(nxt) and datetime.datetime.fromisoformat(nxt.replace("Z", "+00:00")) > datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=30)
-    wait_for(first_look_done, 150, 3)
     stamp = int(time.time()) % 900000 + 1
     newer = f"9.{stamp}.0"
     older = f"9.{stamp - 1}.5"
@@ -551,6 +553,21 @@ def triggers_checks(wait_new_version=300):
         rec = wait_for(older_rec, 270, 10)
         check(f"{f}: an older version that appears later starts nothing", f"'not started: {older} is older than {newer}'", short(rec[:1] or "no record", 300),
               bool(rec) and f"{older} is older than {newer}" in json.dumps(rec[0]))
+        paused = f"9.{stamp + 1}.0"
+        after = f"9.{stamp + 2}.0"
+        ps, _ = api("POST", "/api/v1/jobs/ft-triggers/triggers/new-batch/pause")
+        put_version_folder(paused)
+        rs, _ = api("POST", "/api/v1/jobs/ft-triggers/triggers/new-batch/resume")
+        put_version_folder(after)
+
+        def after_rec():
+            s, t = api("GET", "/api/v1/jobs/ft-triggers/triggers/new-batch")
+            return [x for x in t.get("firings", []) if after in json.dumps(x) and x.get("outcome") == "created"] if s == 200 else []
+        rec = wait_for(after_rec, 270, 10)
+        s, t = api("GET", "/api/v1/jobs/ft-triggers/triggers/new-batch")
+        started_paused = [x for x in t.get("firings", []) if paused in json.dumps(x) and x.get("outcome") == "created"]
+        check(f"{f}: resume: a version published during the pause starts nothing, one published after resuming starts a run", f"pause/resume 2xx; a created firing for {after}; none for {paused}",
+              f"{ps}/{rs}; {short(rec[:1] or 'no firing for ' + after, 200)}; created for the paused one: {len(started_paused)}", ps // 100 == 2 and rs // 100 == 2 and bool(rec) and not started_paused)
     api("POST", "/api/v1/jobs/ft-triggers/triggers/new-batch/disable")
     api("POST", "/api/v1/jobs/ft-triggers/triggers/from-pipeline/disable")
 
@@ -567,14 +584,16 @@ def t_scale():
 
 def t_run_task():
     f = "ecs-run-task"
-    # Floci runs the demo images with their fixed entrypoint and appends the task's command to it, so no command
-    # makes the container exit 0 (the demo binary refuses extra arguments with exit 2): the good path cannot be shown.
-    skip(f"{f}: good path (exit 0)", "NOT TESTABLE: the demo images append the command to their entrypoint; any command exits 2")
+    # The demo image's entrypoint is "idle"; the task's command is appended, so ["ok"] runs "idle ok" (exit 0).
+    run = run_job("ft-run-task", batch(), {"mode": "ok"})
+    text = log_text(run["id"]) if "id" in run else ""
+    check(f"{f}: good path, the task exits 0 and the step succeeds (idle ok)", "succeeded; the migrate leg succeeded; the container exited 0", describe(run) + "; " + short(text[-160:]),
+          run["state"] == "succeeded" and (leg(run, "migrate") or {}).get("state") == "succeeded")
     run = run_job("ft-run-task", batch(), {"mode": "crash"})
     text = log_text(run["id"]) if "id" in run else ""
-    check(f"{f}: the task is started, a command item comes from a run-code output, and the container's exit code fails the step", "failed or partially_succeeded; 'Filled in command[1]: 3'; 'Container \"app\" exited with code N'",
+    check(f"{f}: the task is started, a command item comes from a run-code output, and the container's exit code fails the step", "failed or partially_succeeded; 'Filled in command[1]: 3'; 'Container \"app\" exited with code 3'",
           describe(run) + "; " + short(text[-200:]),
-          run["state"] in ("failed", "partially_succeeded") and "Filled in command[1]: 3" in text and 'Container "app" exited with code' in text)
+          run["state"] in ("failed", "partially_succeeded") and "Filled in command[1]: 3" in text and 'Container "app" exited with code 3' in text)
 
 
 def t_lambda():

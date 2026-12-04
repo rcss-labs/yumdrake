@@ -5,7 +5,7 @@ title: "Feature test: ecs-run-task"
 folder: Feature tests
 environment:
   labels: [dev]
-# The task runs the demo image's own program: "help" exits 0, "crash 3" exits 3 (the exit code comes from a run-code output).
+# The task runs the demo image's own program: the image runs "idle <command>": "ok" exits 0, "crash 3" exits 3 (the exit code comes from a run-code output).
 groups:
   batch:
     services: [batch]
@@ -25,7 +25,7 @@ steps:
   - name: migrate
     use: ecs-run-task
     group: batch
-    command: ["help"]
+    command: ["ok"]
     when: '{input.mode} == "ok"'
     needs: [pick]
     timeout: 3m
