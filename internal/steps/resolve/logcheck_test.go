@@ -45,14 +45,14 @@ func TestLogCheckPlanPinsTheLogsBlockThePatternTheLimitAndTheWatch(t *testing.T)
 	web.Environments["prod-1"] = env
 	h.deps.Inventory = func(context.Context, int64) (spec.Inventory, error) { return inv, nil }
 
-	step := spec.Step{Pattern: "?ERROR {service}", Max: "5", Watch: 5 * time.Minute, Retry: &spec.Retry{Attempts: 2, Wait: time.Second}}
+	step := spec.Step{Pattern: "?ERROR {service}", Max: "5", Watch: 5 * time.Minute, Retry: &spec.Retry{Attempts: 2, Wait: time.Second}, AllowFailure: true}
 	out, m := h.run(t, withLogCheck(t, claimed(t, "prod", selectionOf("ops")), step))
 	if out.State != "succeeded" {
 		t.Fatalf("State = %q (%s %s)", out.State, out.FailureShort, out.FailureDetail)
 	}
 	plan := serviceOf(t, m, "web").Steps[0]
 	want := []manifest.LogGroup{{Group: "/yumdrake/web", Region: "eu-central-1"}}
-	if plan.Use != "log-check" || plan.Pattern != "?ERROR web" || plan.MaxMatches != 5 || plan.Watch != 5*time.Minute || plan.LogsFromTaskDefinition || plan.Retry == nil {
+	if plan.Use != "log-check" || plan.Pattern != "?ERROR web" || plan.MaxMatches != 5 || plan.Watch != 5*time.Minute || plan.LogsFromTaskDefinition || plan.Retry == nil || !plan.AllowFailure {
 		t.Fatalf("plan = %+v", plan)
 	}
 	if len(plan.LogGroups) != 1 || plan.LogGroups[0] != want[0] {

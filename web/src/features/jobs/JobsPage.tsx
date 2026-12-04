@@ -3,8 +3,9 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import type { Folder, JobSummary, RunSummary } from '../../api/types'
 import { canSomewhere } from '../../auth/permissions'
 import { useMe } from '../../auth/session'
-import { Button, Card, Checkbox, DataTable, EmptyState, ErrorState, Icon, Loading, Note, PageHeader, SearchBox, StatusPill, Tag, Time } from '../../ui'
+import { Button, Card, Checkbox, DataTable, EmptyState, ErrorState, Icon, Loading, Note, PageHeader, SearchBox, Tag, Time } from '../../ui'
 import type { DataColumn } from '../../ui'
+import { RunStatusPill } from '../runs/RunStatusPill'
 import { AddJobForm } from './AddJobForm'
 import { findFolderByPath, folderAddress, jobAddress, jobFolderText, subtreeIds, trailTo } from './folderPaths'
 import { useRuns } from '../runs/queries'
@@ -58,7 +59,7 @@ function LastRun({ run, runsQuery }: { run: RunSummary | undefined; runsQuery: R
   if (run) {
     return (
       <>
-        <StatusPill status={run.state} />
+        <RunStatusPill run={run} />
         <div className="jobs-quiet">
           <Time iso={run.started_at ?? run.created_at} />
         </div>

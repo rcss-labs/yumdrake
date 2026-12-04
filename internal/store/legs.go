@@ -415,13 +415,13 @@ func StartChildLeg(ctx context.Context, tx DBTX, legID int64, at time.Time) erro
 // SettleChildLeg ends a run-job leg that waits for its child: succeeded, failed
 // or cancelled, with the fixed outputs of the step. It is conditional on the leg
 // still running and never held by a runner, so a leg is settled once.
-func SettleChildLeg(ctx context.Context, tx DBTX, legID int64, state, failureShort string, outputs map[string]string, at time.Time) error {
+func SettleChildLeg(ctx context.Context, tx DBTX, legID int64, state, failureShort, failureDetail string, outputs map[string]string, at time.Time) error {
 	if state != "succeeded" && state != "failed" && state != "cancelled" {
 		return fmt.Errorf("settle child leg: %w: %q is not an outcome", ErrInvalid, state)
 	}
 	tag, err := tx.Exec(ctx,
-		`UPDATE legs SET state = $2, failure_short = $3, outputs = $4, finished_at = $5
-		 WHERE id = $1 AND state = 'running' AND runner_id = ''`, legID, state, failureShort, outputs, dbTime(at))
+		`UPDATE legs SET state = $2, failure_short = $3, failure_detail = $4, outputs = $5, finished_at = $6
+		 WHERE id = $1 AND state = 'running' AND runner_id = ''`, legID, state, failureShort, failureDetail, outputs, dbTime(at))
 	if err != nil {
 		return fmt.Errorf("settle child leg: %w", mapError(err))
 	}

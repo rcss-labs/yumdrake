@@ -425,6 +425,7 @@ func (e *Engine) RerunSelection(ctx context.Context, p auth.Principal, sourceRun
 		return 0, "", nil, fmt.Errorf("re-run failed services of run %d: %w", sourceRunID, err)
 	}
 	afterwards := afterStepPhases(steps) // the new run has the after-steps of its own; these say nothing about the services
+	allowed := allowedStepIDs(steps)     // a leg allowed to fail did not fail its service: it is not run again
 	versions := map[string]string{}      // the version of each service with a leg that did not succeed
 	runJobSteps := map[int64]bool{}
 	for _, s := range steps {
@@ -432,7 +433,7 @@ func (e *Engine) RerunSelection(ctx context.Context, p auth.Principal, sourceRun
 	}
 	unfinishedChild := ""
 	for _, leg := range legs {
-		if isAfterLeg(leg, afterwards) {
+		if isAfterLeg(leg, afterwards) || isAllowedFailure(leg, allowed) {
 			continue
 		}
 		if leg.StepID != nil && runJobSteps[*leg.StepID] {

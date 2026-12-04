@@ -97,6 +97,9 @@ func Compose(e Event, publicURL string) Message {
 		buttonText = "Watch the run"
 	case KindFinished, KindFinishedFinal:
 		color, headline = finishedLook(r.State)
+		if r.State == "succeeded" && len(e.Allowed) > 0 {
+			color, headline = colorWait, "⚠️ Succeeded with warnings"
+		}
 		fields = append(fields, field("Services updated", fmt.Sprintf("%d of %d", e.Updated, e.Total)))
 		if r.StartedAt != nil && r.FinishedAt != nil {
 			fields = append(fields, field("Took", durationWords(r.FinishedAt.Sub(*r.StartedAt))))
@@ -112,6 +115,9 @@ func Compose(e Event, publicURL string) Message {
 		}
 		if strings.Contains(r.EndReason, AlwaysDidNotRunNote) {
 			extra = append(extra, Block{"type": "section", "text": mrkdwn(AlwaysDidNotRunNote)})
+		}
+		if len(e.Allowed) > 0 {
+			extra = append(extra, Block{"type": "section", "text": mrkdwn(allowedLine(e.Allowed))})
 		}
 		if e.RestoreNote != "" {
 			extra = append(extra, Block{"type": "section", "text": mrkdwn(slackEscape(e.RestoreNote))})

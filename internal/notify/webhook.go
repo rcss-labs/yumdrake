@@ -20,6 +20,10 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/store"
 )
 
+// SucceededWithWarningsPrefix starts the end reason of a run that succeeded
+// although legs of steps with allow_failure failed.
+const SucceededWithWarningsPrefix = "Succeeded with warnings: "
+
 const (
 	// KindWebhookPrefix starts the kind of an outbox row that is a webhook
 	// call. The rest is the kind of the event, so a run has one webhook row per
@@ -52,6 +56,9 @@ type webhookBody struct {
 	Groups      []webhookGroup `json:"groups"`
 	At          string         `json:"at"`
 	Reason      string         `json:"reason,omitempty"`
+	// AllowedFailures are the legs of steps with allow_failure that failed
+	// without failing the run.
+	AllowedFailures []webhookAllowed `json:"allowed_failures,omitempty"`
 	// Final marks the second finished message of a run that announced
 	// needs_reconciliation first: the last word on how it ended.
 	Final bool `json:"final,omitempty"`
@@ -67,6 +74,11 @@ type webhookJob struct {
 type webhookRun struct {
 	Number int64  `json:"number"`
 	URL    string `json:"url"`
+}
+
+type webhookAllowed struct {
+	Step    string `json:"step"`
+	Service string `json:"service"`
 }
 
 type webhookGroup struct {
@@ -85,8 +97,9 @@ func EventName(kind, state string) string {
 }
 
 // WebhookBody renders the body of a webhook for e, named event (see EventName),
-// at time at. reason is given when the run failed: the reason the run ended
-// with, else the services that failed.
+// at time at. reason is given when the run failed (the reason it ended with,
+// else the services that failed) and when it succeeded with warnings.
+// allowed_failures lists the legs of steps with allow_failure that failed.
 func WebhookBody(e Event, event, publicURL string, at time.Time) []byte {
 	body := webhookBody{
 		Version: WebhookBodyVersion, Event: event,
@@ -112,6 +125,12 @@ func WebhookBody(e Event, event, publicURL string, at time.Time) []byte {
 			}
 			body.Reason = strings.Join(parts, ", ")
 		}
+	}
+	if event == "succeeded" && strings.HasPrefix(e.Run.EndReason, SucceededWithWarningsPrefix) {
+		body.Reason = e.Run.EndReason
+	}
+	for _, a := range e.Allowed {
+		body.AllowedFailures = append(body.AllowedFailures, webhookAllowed{Step: a.Step, Service: a.Service})
 	}
 	raw, err := json.Marshal(body)
 	if err != nil {

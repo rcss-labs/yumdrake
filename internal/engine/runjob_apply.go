@@ -201,7 +201,7 @@ func (e *Engine) pinnedChildRun(ctx context.Context, tx pgx.Tx, parent store.Run
 
 // settleChildLeg ends a run-job leg because its child ended.
 func (e *Engine) settleChildLeg(ctx context.Context, tx pgx.Tx, run store.Run, s ChildSettlement, o *outcome, now time.Time) error {
-	if err := store.SettleChildLeg(ctx, tx, s.LegID, s.State, s.Reason, s.Outputs, now); err != nil {
+	if err := store.SettleChildLeg(ctx, tx, s.LegID, s.State, s.Reason, s.Detail, s.Outputs, now); err != nil {
 		return ignoreLegMoved(err)
 	}
 	o.runChanged = true

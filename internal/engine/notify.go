@@ -139,6 +139,7 @@ func (e *Engine) describeOutcome(ctx context.Context, tx pgx.Tx, event *notify.E
 	stepName := map[int64]string{}
 	stepPosition := map[int64]int{}
 	afterwards := afterStepPhases(steps)
+	allowed := allowedStepIDs(steps)
 	stepOrder := map[string]int{}
 	runJobStep := map[int64]bool{}
 	for _, s := range steps {
@@ -169,6 +170,18 @@ func (e *Engine) describeOutcome(ctx context.Context, tx pgx.Tx, event *notify.E
 				} else {
 					event.Failures = append(event.Failures, failure)
 				}
+			}
+			continue
+		}
+		if isAllowedFailure(l, allowed) {
+			// Allowed to fail: not a failure of the service; the message lists it
+			// on its own line.
+			event.Allowed = append(event.Allowed, notify.Failure{Service: l.Service, Step: stepName[*l.StepID], Short: l.FailureShort})
+			if _, after := afterwards[*l.StepID]; after {
+				continue
+			}
+			if _, seen := allSucceeded[l.Service]; !seen {
+				allSucceeded[l.Service] = true
 			}
 			continue
 		}
@@ -206,14 +219,16 @@ func (e *Engine) describeOutcome(ctx context.Context, tx pgx.Tx, event *notify.E
 	for _, f := range firstFailure {
 		event.Failures = append(event.Failures, f)
 	}
-	sort.SliceStable(event.Failures, func(i, j int) bool { return event.Failures[i].Service < event.Failures[j].Service })
-	sort.SliceStable(event.AlsoFailed, func(i, j int) bool {
-		a, b := event.AlsoFailed[i], event.AlsoFailed[j]
-		if stepOrder[a.Step] != stepOrder[b.Step] {
-			return stepOrder[a.Step] < stepOrder[b.Step]
-		}
-		return a.Service < b.Service
-	})
+	sort.Slice(event.Failures, func(i, j int) bool { return event.Failures[i].Service < event.Failures[j].Service })
+	for _, list := range [][]notify.Failure{event.AlsoFailed, event.Allowed} {
+		sort.SliceStable(list, func(i, j int) bool {
+			a, b := list[i], list[j]
+			if stepOrder[a.Step] != stepOrder[b.Step] {
+				return stepOrder[a.Step] < stepOrder[b.Step]
+			}
+			return a.Service < b.Service
+		})
+	}
 	// No service failed, yet the run is not a success: its steps after it are why.
 	event.FailedAfterwards = len(event.Failures) == 0 && len(event.AlsoFailed) > 0
 	event.RestoreNote = event.Run.RestoreNote

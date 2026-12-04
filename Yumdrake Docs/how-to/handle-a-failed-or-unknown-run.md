@@ -2,6 +2,10 @@
 
 Find the run under **Runs**, or with `yumdrake runs list --state failed --state needs_reconciliation`. Open it and read **What failed**: it names the service, the step, and the reason.
 
+## The run is `succeeded` with warnings
+
+A step with `allow_failure: true` failed for some services and the run went on. The run page says `with warnings` beside `succeeded`, the end reason names the steps (`Succeeded with warnings: warm-cache failed for api`) and the leg is shown as `failed (allowed)`. Nothing needs doing; look at the leg's log if the step matters to you. **Re-run failed** is not offered for such a leg: the service counts as updated. See [allow_failure](../yaml-reference.md#allow_failure).
+
 ## The run is `failed` or `partially_succeeded`
 
 Some or all services did not update. The reasons are on the run page, and `yumdrake runs show RUN` prints each failure in full. The log of the failing service is in the console; filter by service and level `error`.

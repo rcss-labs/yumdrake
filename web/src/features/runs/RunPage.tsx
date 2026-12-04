@@ -6,16 +6,17 @@ import type { Target } from '../../auth/permissions'
 import { ApiError } from '../../api/error'
 import type { RunDetail } from '../../api/types'
 import { isFinalRunState } from '../../api/types'
-import { Button, Card, ErrorState, Loading, Note, PageHeader, StatusPill, Time } from '../../ui'
+import { Button, Card, ErrorState, Loading, Note, PageHeader, Time } from '../../ui'
 import { FreezeBanner } from '../freezes/FreezeBanner'
 import { Console } from './Console'
 import { PlanPanel } from './PlanPanel'
 import { Reconcile } from './Reconcile'
 import { RunActions } from './RunActions'
 import { RunFacts } from './RunFacts'
+import { RunStatusPill } from './RunStatusPill'
 import { defaultStep, RunProgress } from './RunProgress'
 import { WhatFailed } from './WhatFailed'
-import { plural, serviceProgress, updatedCount } from './runModel'
+import { plural, serviceProgress, updatedCount, withWarnings } from './runModel'
 import { useConsoleScope, type ConsoleScope } from './scope'
 import { useRunLive } from './useRunLive'
 import { jobAddress } from '../jobs/folderPaths'
@@ -173,7 +174,7 @@ function RunView({ id }: { id: number }) {
         }
         title={
           <>
-            Run #{run.id} <StatusPill status={run.state} />
+            Run #{run.id} <RunStatusPill run={run} />
           </>
         }
         lead={<span data-testid="run-lead">{stateSentence(run)}</span>}
@@ -195,7 +196,7 @@ function RunView({ id }: { id: number }) {
       <RunFacts run={run} />
       {planningStates.includes(run.state) && <FreezeBanner environment={run.environment} job={run.job_id} />}
       {run.state === 'needs_reconciliation' && <Reconcile run={run} onShowLog={setScope} />}
-      {(failedStates.includes(run.state) || run.state === 'cancelled') && <WhatFailed run={run} onShowLog={setScope} />}
+      {(failedStates.includes(run.state) || run.state === 'cancelled' || withWarnings(run)) && <WhatFailed run={run} onShowLog={setScope} />}
       <PlanPanel run={run} />
       <RunProgress run={run} scope={scope} onSelect={setScope} />
       <Console run={run} live={live} scope={scope} />

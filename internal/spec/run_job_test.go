@@ -57,16 +57,17 @@ func TestRunJobStepMappingVersions(t *testing.T) {
 
 func TestRunJobStepRefusals(t *testing.T) {
 	cases := map[string]struct{ steps, want string }{
-		"group":        {"  - {name: x, use: run-job, job: other, group: site}\n", "group is not allowed on run-job steps"},
-		"max_parallel": {"  - {name: x, use: run-job, job: other, max_parallel: 2}\n", "max_parallel is not allowed on run-job steps"},
-		"no job":       {"  - {name: x, use: run-job}\n", `missing required field "job"`},
-		"placeholder":  {"  - {name: x, use: run-job, job: \"{env}\"}\n", "must be written out"},
-		"retry":        {"  - {name: x, use: run-job, job: other, retry: {attempts: 2}}\n", "retry is not allowed on run-job"},
-		"long timeout": {"  - {name: x, use: run-job, job: other, timeout: 13h}\n", "more than 12h"},
-		"service":      {"  - {name: x, use: run-job, job: other, inputs: {a: \"{service}\"}}\n", "can use only {env}, {label}, {account} and {input"},
-		"when service": {"  - {name: x, use: run-job, job: other, when: '{service} == \"a\"'}\n", "its when can use only"},
-		"versions":     {"  - {name: x, use: run-job, job: other, versions: latest}\n", "is not valid: write same"},
-		"foreign":      {"  - {name: x, use: verify, group: site, url: \"https://e.org\", job: other}\n", "job is only allowed on run-job"},
+		"group":         {"  - {name: x, use: run-job, job: other, group: site}\n", "group is not allowed on run-job steps"},
+		"max_parallel":  {"  - {name: x, use: run-job, job: other, max_parallel: 2}\n", "max_parallel is not allowed on run-job steps"},
+		"no job":        {"  - {name: x, use: run-job}\n", `missing required field "job"`},
+		"placeholder":   {"  - {name: x, use: run-job, job: \"{env}\"}\n", "must be written out"},
+		"retry":         {"  - {name: x, use: run-job, job: other, retry: {attempts: 2}}\n", "retry is not allowed on run-job"},
+		"long timeout":  {"  - {name: x, use: run-job, job: other, timeout: 13h}\n", "more than 12h"},
+		"service":       {"  - {name: x, use: run-job, job: other, inputs: {a: \"{service}\"}}\n", "can use only {env}, {label}, {account} and {input"},
+		"when service":  {"  - {name: x, use: run-job, job: other, when: '{service} == \"a\"'}\n", "its when can use only"},
+		"versions":      {"  - {name: x, use: run-job, job: other, versions: latest}\n", "is not valid: write same"},
+		"allow_failure": {"  - {name: x, use: run-job, job: other, allow_failure: true}\n", "allow_failure is not allowed on run-job steps"},
+		"foreign":       {"  - {name: x, use: verify, group: site, url: \"https://e.org\", job: other}\n", "job is only allowed on run-job"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -162,4 +163,18 @@ func TestCheckRunJobsMissingChildVersionsAndInputs(t *testing.T) {
 
 	left := runJobJob("parent5", Step{Name: "go", Use: "run-job", Job: "child"})
 	expectProblem(t, CheckRunJobs(left, map[string]Job{"parent5": left, "child": child}), "needs a version: write versions: same or map it")
+}
+
+// A step that a run-job step needs cannot be allowed to fail: the child would
+// start after it failed.
+func TestAllowFailureIsRefusedOnWhatARunJobStepNeeds(t *testing.T) {
+	steps := "  - {name: check, use: verify, group: site, url: \"https://e.org\", allow_failure: true}\n  - {name: x, use: run-job, job: other, needs: [check]}\n"
+	job, problems := ParseJob("jobs/release.yaml", []byte(jobYAML(siteGroup, steps)))
+	if len(problems) > 0 {
+		t.Fatalf("parse: %v", problems)
+	}
+	got := allowNeedsProblems(job)
+	if len(got) != 1 || !strings.Contains(got[0].Message, `step "x" needs it and changes what runs`) {
+		t.Errorf("problems = %v", got)
+	}
 }

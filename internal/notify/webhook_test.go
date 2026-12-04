@@ -343,3 +343,38 @@ func TestWebhookBodyOfTheFinalMessageMarksItAndNamesTheRestoreRun(t *testing.T) 
 		t.Errorf("no restore run was started: %v", first)
 	}
 }
+
+func TestWebhookBodyOfARunWithAllowedFailuresStaysSucceededAndNamesThem(t *testing.T) {
+	e := Event{
+		Kind: KindFinished,
+		Run:  store.Run{ID: 7, State: "succeeded", EndReason: SucceededWithWarningsPrefix + "warm-cache failed for api"},
+		Allowed: []Failure{
+			{Service: "api", Step: "warm-cache", Short: "timeout"},
+			{Service: "web", Step: "warm-cache"},
+		},
+	}
+	var got struct {
+		Status         string `json:"status"`
+		Reason         string `json:"reason"`
+		AllowedFailure []struct {
+			Step    string `json:"step"`
+			Service string `json:"service"`
+		} `json:"allowed_failures"`
+	}
+	if err := json.Unmarshal(WebhookBody(e, "succeeded", "https://yum.example", time.Now()), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "succeeded" || got.Reason != e.Run.EndReason {
+		t.Errorf("status %q reason %q", got.Status, got.Reason)
+	}
+	if len(got.AllowedFailure) != 2 || got.AllowedFailure[0].Step != "warm-cache" || got.AllowedFailure[0].Service != "api" || got.AllowedFailure[1].Service != "web" {
+		t.Errorf("allowed_failures = %+v", got.AllowedFailure)
+	}
+}
+
+func TestWebhookBodyOfACleanSucceededRunHasNeitherReasonNorAllowedFailures(t *testing.T) {
+	e := Event{Kind: KindFinished, Run: store.Run{ID: 8, State: "succeeded", EndReason: "something else"}}
+	if got := string(WebhookBody(e, "succeeded", "https://yum.example", time.Now())); strings.Contains(got, `"reason"`) || strings.Contains(got, "allowed_failures") {
+		t.Errorf("body = %s", got)
+	}
+}

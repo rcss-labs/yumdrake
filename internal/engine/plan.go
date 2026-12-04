@@ -244,6 +244,7 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 			MaxParallel: step.MaxParallel, Timeout: step.Timeout, Needs: encoded, Phase: store.PhaseRun,
 		}
 		runStep.Phase = step.Phase() // the store's phase names are the spec's
+		runStep.AllowFailure = step.AllowFailure
 		if step.Retry != nil {
 			runStep.RetryAttempts, runStep.RetryWait = step.Retry.Attempts, step.Retry.Wait
 		}

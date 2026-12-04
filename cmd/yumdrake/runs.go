@@ -156,7 +156,7 @@ func runsList(args []string, stdout, stderr io.Writer, e env) int {
 	table := cli.NewTable(stdout)
 	table.Row("RUN", "JOB", "ENV", "STATE", "KIND", "VIA", "CREATED")
 	for _, r := range typed {
-		table.Row(strconv.FormatInt(r.ID, 10), r.JobID, r.Environment, r.State, r.Kind, r.Via, formatTime(r.CreatedAt))
+		table.Row(strconv.FormatInt(r.ID, 10), r.JobID, r.Environment, r.stateWords(), r.Kind, r.Via, formatTime(r.CreatedAt))
 	}
 	_ = table.Flush()
 	return exitOK
@@ -206,7 +206,7 @@ func runsShow(args []string, stdout, stderr io.Writer, e env) int {
 
 // printRun describes a run for a person.
 func (s *session) printRun(d runDetail) {
-	s.printf("Run %d  %s\n", d.ID, d.State)
+	s.printf("Run %d  %s\n", d.ID, stateWordsOf(d.State, len(d.Summary.AllowedFailures)))
 	if d.WaitReason != "" {
 		s.printf("Waiting: %s\n", d.WaitReason)
 	}
@@ -267,10 +267,20 @@ func (s *session) printRun(d runDetail) {
 		if mark := afterwards[step]; mark != "" {
 			step += " (" + mark + ")"
 		}
-		table.Row("  "+orDash(step), orDash(service), orDash(l.Version), l.State, tries)
+		state := l.State
+		if l.Allowed {
+			state += " (allowed)"
+		}
+		table.Row("  "+orDash(step), orDash(service), orDash(l.Version), state, tries)
 	}
 	_ = table.Flush()
 	s.printOutputs(d.Legs)
+	if len(d.Summary.AllowedFailures) > 0 {
+		s.printf("\nAllowed to fail:\n")
+		for _, f := range d.Summary.AllowedFailures {
+			s.printf("  %s / %s: %s\n", orDash(f.Step), orDash(f.Service), orDash(f.Short))
+		}
+	}
 	if len(d.Summary.Failures) > 0 {
 		s.printf("\nFailures:\n")
 		for _, f := range d.Summary.Failures {

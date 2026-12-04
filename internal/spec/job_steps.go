@@ -310,6 +310,17 @@ func validateWorkspaceReads(job Job, add addProblem) {
 				add(step.Line, "step %q reads %q from the workspace, but no step it needs writes that path (a step writes with s3-action get or run-code keep, and must be listed in needs, directly or through other steps)", step.Name, read)
 				continue
 			}
+			for _, target := range needed {
+				if !target.AllowFailure {
+					continue
+				}
+				for _, written := range target.WorkspaceWrites() {
+					if WorkspaceCovers(written, read) || (step.Use == "run-code" && WorkspaceUnder(written, read)) {
+						add(step.Line, "%s", readsAllowedMessage(step.Name, target.Name))
+						break
+					}
+				}
+			}
 			writers := writersOf(needed, read)
 			if last := graph.lastWriters(writers); len(last) > 1 && !anyHasWhen(last) {
 				// With a when on a writer, validateWorkspaceWritersRun decides: two
@@ -400,6 +411,12 @@ func validateWorkspaceWritersRun(job Job, inv Inventory, add addProblem) {
 			}
 		}
 	}
+}
+
+// readsAllowedMessage refuses a step that reads what a step allowed to fail
+// writes: a failed writer leaves nothing to read.
+func readsAllowedMessage(reader, writer string) string {
+	return fmt.Sprintf("step %q reads what step %q writes, and %q may fail (allow_failure: true), so what it writes may not be there", reader, writer, writer)
 }
 
 func anyHasWhen(steps []Step) bool {
@@ -558,4 +575,39 @@ func (j Job) workspaceWriters(reader, path string) ([]Step, *stepGraph) {
 		return nil, graph
 	}
 	return writersOf(graph.neededSameGroup(start), path), graph
+}
+
+// validateAllowFailureNeeds refuses allow_failure on a step that a deploy
+// step needs, directly or through other steps: the deploy would go out after
+// the step failed.
+func validateAllowFailureNeeds(job Job, add addProblem) {
+	// on_success runs after every ordinary step has succeeded or been allowed to
+	// fail, so a step there that changes what runs would run after a failure.
+	for _, after := range job.StepsOfPhase(PhaseOnSuccess) {
+		if !contains(allowFailureRefused, after.Use) {
+			continue
+		}
+		for _, ordinary := range job.Steps {
+			if ordinary.AllowFailure {
+				add(ordinary.Line, "allow_failure is not allowed on step %q: step %q of on_success.steps changes what runs, and it would run after a failure", ordinary.Name, after.Name)
+			}
+		}
+		break
+	}
+	graph := newStepGraph(job.AllSteps())
+	for _, allowed := range job.AllSteps() {
+		if !allowed.AllowFailure {
+			continue
+		}
+		for _, deploy := range job.AllSteps() {
+			if !contains(allowFailureRefused, deploy.Use) {
+				continue
+			}
+			graph.reach(deploy.Name)
+			if graph.reachSet[deploy.Name][allowed.Name] {
+				add(allowed.Line, "allow_failure is not allowed on step %q: step %q needs it and changes what runs, so it must not run after a failure", allowed.Name, deploy.Name)
+				break
+			}
+		}
+	}
 }

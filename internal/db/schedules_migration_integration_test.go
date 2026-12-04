@@ -59,6 +59,9 @@ func TestSchedulesMigrationGoesDownAndUpAgain(t *testing.T) {
 	if _, err := provider.Down(ctx); err != nil { // the run-job migration
 		t.Fatalf("down (run-job): %v", err)
 	}
+	if _, err := provider.Down(ctx); err != nil { // the step allow_failure migration
+		t.Fatalf("down (step allow_failure): %v", err)
+	}
 	if _, err := provider.Down(ctx); err != nil { // the on_success migration
 		t.Fatalf("down (on_success): %v", err)
 	}
@@ -157,6 +160,9 @@ func TestTriggersMigrationKeepsOnFailureInTheViaConstraint(t *testing.T) {
 	}
 	if _, err := provider.Down(ctx); err != nil { // the run-job migration
 		t.Fatalf("down (run-job): %v", err)
+	}
+	if _, err := provider.Down(ctx); err != nil { // the step allow_failure migration
+		t.Fatalf("down (step allow_failure): %v", err)
 	}
 	if _, err := provider.Down(ctx); err != nil { // the on_success migration
 		t.Fatalf("down (on_success): %v", err)

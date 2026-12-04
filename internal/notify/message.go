@@ -48,6 +48,9 @@ type Event struct {
 	// the run did (one per step and service); RestoreNote says why the automatic
 	// restore was not made, "" when there is nothing to say. Both are for finished.
 	AlsoFailed []Failure
+	// Allowed are the legs of steps with allow_failure that failed without
+	// failing the run (one per step and service), for finished.
+	Allowed []Failure
 	// FailedAfterwards is set when no service failed and the steps in AlsoFailed
 	// (of on_success or always) are why the run ended failed: they are then
 	// listed as "Failed afterwards", not as "Also failed afterwards".
@@ -105,7 +108,7 @@ func Text(e Event, publicURL string) string {
 	case KindStarted:
 		body = fmt.Sprintf("Started: \"%s\" in %s by %s.", e.JobTitle, r.Environment, e.Requester)
 	case KindFinished, KindFinishedFinal:
-		body = fmt.Sprintf("%s: \"%s\" in %s. %d of %d services updated.", outcome(r.State), e.JobTitle, r.Environment, e.Updated, e.Total)
+		body = fmt.Sprintf("%s: \"%s\" in %s. %d of %d services updated.", outcomeOf(e), e.JobTitle, r.Environment, e.Updated, e.Total)
 		if len(e.Failures) > 0 {
 			body += "\n" + failureLine(e.Failures)
 		}
@@ -114,6 +117,9 @@ func Text(e Event, publicURL string) string {
 		}
 		if strings.Contains(r.EndReason, AlwaysDidNotRunNote) {
 			body += "\n" + AlwaysDidNotRunNote
+		}
+		if len(e.Allowed) > 0 {
+			body += "\n" + allowedLine(e.Allowed)
 		}
 		if e.RestoreNote != "" {
 			body += "\n" + slackEscape(e.RestoreNote)
@@ -132,6 +138,37 @@ func Text(e Event, publicURL string) string {
 
 func restoreStartedLine(id int64) string {
 	return fmt.Sprintf("Restore run #%d started automatically", id)
+}
+
+// outcomeOf is the word for the run's end: a success that had allowed failures
+// says so.
+func outcomeOf(e Event) string {
+	if e.Run.State == "succeeded" && len(e.Allowed) > 0 {
+		return "Succeeded with warnings"
+	}
+	return outcome(e.Run.State)
+}
+
+// allowedLine lists the legs that failed with allow_failure, and the step each
+// belongs to.
+func allowedLine(failures []Failure) string {
+	listed := failures
+	if len(listed) > maxListedFailures {
+		listed = listed[:maxListedFailures]
+	}
+	parts := make([]string, 0, len(listed))
+	for _, f := range listed {
+		part := slackEscape(f.Step) + " failed for " + slackEscape(f.Service)
+		if f.Short != "" {
+			part += " (" + slackEscape(truncateRunes(f.Short, maxShortRunes)) + ")"
+		}
+		parts = append(parts, part)
+	}
+	line := "Allowed to fail: " + strings.Join(parts, ", ")
+	if more := len(failures) - len(listed); more > 0 {
+		line += fmt.Sprintf(", and %d more", more)
+	}
+	return line
 }
 
 func outcome(state string) string {

@@ -50,7 +50,11 @@ func settleChildren(v View) (View, childOutcomes) {
 		step := stepsByID[*l.StepID]
 		if isFinalRunState(child.State) {
 			state, reason := childResult(child, l, cancelRequested)
-			out.settled = append(out.settled, ChildSettlement{LegID: l.ID, State: state, Reason: reason,
+			detail := ""
+			if state == legSucceeded {
+				detail = child.EndReason // the warnings of a child that had failures allowed
+			}
+			out.settled = append(out.settled, ChildSettlement{LegID: l.ID, State: state, Reason: reason, Detail: detail,
 				Outputs: map[string]string{"run": strconv.FormatInt(child.RunID, 10), "result": child.State}})
 			legs[i].State, legs[i].FailureShort = state, reason
 			continue

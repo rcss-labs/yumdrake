@@ -448,3 +448,17 @@ func TestRunJobStepFailsWhenWhatWasPinnedCannotBeCarriedOut(t *testing.T) {
 		t.Errorf("no child is made: %d", len(children))
 	}
 }
+
+func TestRunJobChildThatSucceededWithWarningsGivesASucceededLegCarryingThem(t *testing.T) {
+	h := newHarness(t, harnessOptions{steps: runJobParentSteps()})
+	parent, child := h.childStarted()
+	h.finishChild(child.ID, "succeeded")
+	if _, err := h.pool.Exec(context.Background(), `UPDATE runs SET end_reason = 'Succeeded with warnings: 1 step was allowed to fail' WHERE id = $1`, child.ID); err != nil {
+		t.Fatal(err)
+	}
+	h.advance(parent.ID)
+	leg := h.runJobLeg(parent.ID)
+	if leg.State != "succeeded" || !strings.Contains(leg.FailureDetail, "warnings") {
+		t.Errorf("the leg succeeded and carries the child's warnings: %+v", leg)
+	}
+}

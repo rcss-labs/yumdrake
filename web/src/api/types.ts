@@ -337,6 +337,8 @@ export interface JobStep {
   text?: string;
   /** Present when the step is tried again after a failed leg. */
   retry?: JobRetry;
+  /** True when a leg of the step that fails does not fail the run. Absent when not set. */
+  allow_failure?: boolean;
   /** The step runs for a service only when this condition holds. Absent when not set. */
   when?: string;
   /** [] when the step needs nothing. */
@@ -910,6 +912,8 @@ export interface RunStep {
   max_parallel: number;
   /** How many tries the step may have in all; 0 for a step without retry. */
   retry_attempts: number;
+  /** True when a failed leg of the step does not fail the run. Absent in older fixtures. */
+  allow_failure?: boolean;
   /** True for a step of the job's on_failure block: it runs only after the run has failed. Absent in older fixtures. */
   on_failure?: boolean;
   /** The block the step belongs to: "run" for an ordinary step. Absent in older fixtures (read on_failure then). */
@@ -934,6 +938,8 @@ export interface RunLeg {
   cancel_requested: boolean;
   failure_short: string;
   failure_detail: string;
+  /** True for a failed leg of a step with allow_failure: it failed and the run went on. Absent in older fixtures. */
+  allowed?: boolean;
   queued_at: string | null;
   started_at: string | null;
   finished_at: string | null;
@@ -956,6 +962,8 @@ export interface RunSummaryCounts {
   /** Has an entry for every leg state, zero included. */
   counts: Record<LegState, number>;
   failures: RunFailure[];
+  /** The legs that failed on a step with allow_failure (not in failures): why a succeeded run reads "with warnings". Absent in older fixtures. */
+  allowed_failures?: RunFailure[];
 }
 
 /** One service of a run row (list rows only). */
@@ -1372,6 +1380,8 @@ export interface PlanStep {
   text_shown?: string;
   /** Present when the step may be tried again after a failed leg. */
   retry?: JobRetry;
+  /** True when a leg of the step that fails does not fail the run; part of what an approver approves. */
+  allow_failure?: boolean;
   /** The fields that read an output of an earlier step ("text", "payload", "command[1]", "env NAME"): filled in during the run. */
   fill_in?: string[];
   source?: PlanSource;
