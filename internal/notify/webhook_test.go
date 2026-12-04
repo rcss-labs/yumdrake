@@ -84,11 +84,14 @@ func TestWebhookBodyHasTheDocumentedFieldsAndNoSecrets(t *testing.T) {
 	if len(groups) != 1 || groups[0].(map[string]any)["label"] != "Backend" || groups[0].(map[string]any)["version"] != "1.2.3" || groups[0].(map[string]any)["services"] != float64(4) {
 		t.Errorf("groups = %v", groups)
 	}
-	if strings.Contains(string(raw), "access denied") && !strings.Contains(string(raw), `"reason":"a service failed"`) {
+	// The failures' text is only a fallback when the run has an end reason.
+	if strings.Contains(string(raw), "access denied") {
 		t.Errorf("body = %s", raw)
 	}
 
-	started := WebhookBody(Event{Kind: KindStarted, Run: store.Run{ID: 3, State: "running"}}, "started", "https://yum.example", at)
+	// A run that did not fail carries no reason, even when the event holds one.
+	started := WebhookBody(Event{Kind: KindStarted, Run: store.Run{ID: 3, State: "running", EndReason: "a service failed"},
+		Failures: []Failure{{Service: "billing", Short: "access denied"}}}, "started", "https://yum.example", at)
 	if strings.Contains(string(started), `"reason"`) {
 		t.Errorf("a run that did not fail has no reason: %s", started)
 	}
@@ -187,7 +190,7 @@ func TestWebhookSendTimesOut(t *testing.T) {
 	w.Timeout = 50 * time.Millisecond
 	err := w.Send(context.Background(), srv.url("/"), "", []byte(`{}`))
 	var failure *WebhookError
-	if !errors.As(err, &failure) || failure.Code != "timeout" {
+	if !errors.As(err, &failure) || failure.Code != "could not reach the address" || !strings.Contains(failure.Detail, "timeout") {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -222,8 +225,8 @@ func TestWebhookSendRefusesAddressesTheRulesForbidAtSendTime(t *testing.T) {
 			}}}
 			err := w.Send(context.Background(), "https://hooks.example.com/y", "", []byte(`{}`))
 			var failure *WebhookError
-			if !errors.As(err, &failure) || !failure.Permanent || failure.Code != "address not allowed" {
-				t.Fatalf("err = %v, want a permanent refusal", err)
+			if !errors.As(err, &failure) || !failure.Permanent || failure.Code != "could not reach the address" || !strings.Contains(failure.Detail, "refused") {
+				t.Fatalf("err = %v, want a permanent refusal that a job author sees only as unreachable", err)
 			}
 			if asked.Load() != 1 {
 				t.Errorf("the name was looked up %d times, want once, at send time", asked.Load())
@@ -236,7 +239,7 @@ func TestWebhookSendChecksTheAddressAgainWhenSending(t *testing.T) {
 	for _, bad := range []string{"http://hooks.example.com/y", "https://user:pw@hooks.example.com/y", "https://hooks.example.com/{env}", "https://127.0.0.1/y"} {
 		err := (&Webhooks{}).Send(context.Background(), bad, "", []byte(`{}`))
 		var failure *WebhookError
-		if !errors.As(err, &failure) || failure.Code != "address not allowed" || !failure.Permanent {
+		if !errors.As(err, &failure) || failure.Code != "could not reach the address" || !failure.Permanent {
 			t.Errorf("Send(%q) = %v", bad, err)
 		}
 	}
@@ -247,13 +250,49 @@ func TestWebhookSendNeverSendsWhenTheSecretCannotBeRead(t *testing.T) {
 	w := srv.webhooks(func(context.Context, string) (string, error) { return "", errors.New("boom: " + hookSecret) })
 	err := w.Send(context.Background(), srv.url("/"), "deploy_hook_key", []byte(`{}`))
 	var failure *WebhookError
-	if !errors.As(err, &failure) || failure.Code != "secret unavailable" || failure.Permanent {
+	if !errors.As(err, &failure) || failure.Code != "could not sign the request" || failure.Permanent {
 		t.Fatalf("err = %v", err)
+	}
+	if !strings.Contains(failure.Detail, "boom") {
+		t.Errorf("detail %q: the secret source's own error is kept for the log", failure.Detail)
 	}
 	if srv.hits.Load() != 0 {
 		t.Error("a request was sent without its signature")
 	}
 	if strings.Contains(err.Error(), hookSecret) {
 		t.Errorf("the error carries the secret: %v", err)
+	}
+}
+
+// A private address is refused by default, whatever the name looks like, so a
+// job author cannot reach the orchestrator's own network.
+func TestWebhookSendRefusesPrivateAddressesByDefault(t *testing.T) {
+	for _, addr := range []string{"10.0.0.5", "172.16.3.4", "192.168.1.1", "100.64.0.9", "fd12::7"} {
+		w := &Webhooks{Network: safenet.Network{Lookup: func(context.Context, string) ([]netip.Addr, error) {
+			return []netip.Addr{netip.MustParseAddr(addr)}, nil
+		}}}
+		err := w.Send(context.Background(), "https://hooks.corp.example.com/y", "", []byte(`{}`))
+		var failure *WebhookError
+		if !errors.As(err, &failure) || !failure.Permanent || !strings.Contains(failure.Detail, "private") {
+			t.Errorf("%s: err = %v", addr, err)
+		}
+	}
+}
+
+// The environment's proxy is never used: a proxy would reach what the address
+// rules refuse.
+func TestWebhookSendIgnoresTheEnvironmentProxy(t *testing.T) {
+	var viaProxy atomic.Int64
+	proxy := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { viaProxy.Add(1) }))
+	t.Cleanup(proxy.Close)
+	t.Setenv("HTTPS_PROXY", proxy.URL)
+	t.Setenv("https_proxy", proxy.URL)
+	t.Setenv("NO_PROXY", "")
+	srv := newHookServer(t, func(w http.ResponseWriter, r *http.Request) {})
+	if err := srv.webhooks(nil).Send(context.Background(), srv.url("/"), "", []byte(`{}`)); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	if viaProxy.Load() != 0 || srv.hits.Load() != 1 {
+		t.Errorf("proxy saw %d requests, the receiver %d: the call must go direct", viaProxy.Load(), srv.hits.Load())
 	}
 }

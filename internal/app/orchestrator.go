@@ -148,8 +148,8 @@ func OrchestratorExtension(cfg config.Orchestrator) func(context.Context, *slog.
 		}
 		slack := notify.NewSlack(cfg.SlackAPIURL, nil)
 		sender := notify.NewSender(pool, slack, notify.SlackTokenSource(pool, cipher), time.Now, log).WithWebhooks(&notify.Webhooks{
-			// The same address rules as the URL of verify, and the operator's limits for it.
-			Network: safenet.Network{Deny: cfg.VerifyURLDeny, Allow: cfg.VerifyURLAllow},
+			// The address rules of verify, and private networks refused unless the operator lets them in.
+			Network: safenet.Network{RefusePrivate: true, PrivateAllow: cfg.WebhookAllow},
 			// Yumdrake's own identity reads the secret that signs a webhook.
 			Secret: notify.NewSecretSource(func(ctx context.Context, name string) (store.Secret, error) {
 				return store.SecretByName(ctx, pool, name)

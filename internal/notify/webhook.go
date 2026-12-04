@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -137,17 +136,27 @@ func EnqueueWebhook(ctx context.Context, tx store.DBTX, hook spec.Webhook, e Eve
 // IsWebhookKind says whether an outbox kind is a webhook call.
 func IsWebhookKind(kind string) bool { return strings.HasPrefix(kind, KindWebhookPrefix) }
 
+// What a person who wrote the job may learn of a call that did not arrive:
+// the status of an answer, or one of these two sentences. Which address was
+// refused, which name did not resolve or where a connection broke would let a
+// job author probe the orchestrator's network, so those go to the log only.
+const (
+	codeUnreachable = "could not reach the address"
+	codeUnsigned    = "could not sign the request"
+)
+
 // WebhookError is a call that did not succeed. Code is short and safe to store
-// and show: "HTTP 500", "timeout", "could not connect", "address not allowed"
-// and the like; never a body, an address or a secret.
+// and show (see codeUnreachable); Detail is the cause, for the log only.
 type WebhookError struct {
 	Code      string
+	Detail    string
 	Permanent bool // retrying cannot help
 }
 
 func (e *WebhookError) Error() string { return "webhook: " + e.Code }
 
-// Webhooks sends webhook calls.
+// Webhooks sends webhook calls. Private networks are refused unless
+// Network.PrivateAllow lets them in; the environment's proxy is never used.
 type Webhooks struct {
 	// Network holds the address rules; the zero value is the production rules.
 	Network safenet.Network
@@ -166,8 +175,8 @@ type Webhooks struct {
 // verify step; redirects are not followed; at most 1 KiB of the answer is read
 // and none of it is kept.
 func (w *Webhooks) Send(ctx context.Context, address, secretName string, body []byte) error {
-	if spec.WebhookURLProblem(address) != "" {
-		return &WebhookError{Code: "address not allowed", Permanent: true}
+	if problem := spec.WebhookURLProblem(address); problem != "" {
+		return &WebhookError{Code: codeUnreachable, Detail: "address refused: " + problem, Permanent: true}
 	}
 	timeout := w.Timeout
 	if timeout <= 0 {
@@ -176,11 +185,14 @@ func (w *Webhooks) Send(ctx context.Context, address, secretName string, body []
 	var signature string
 	if secretName != "" {
 		if w.Secret == nil {
-			return &WebhookError{Code: "secret unavailable"}
+			return &WebhookError{Code: codeUnsigned, Detail: "no secret source is configured"}
 		}
 		value, err := w.Secret(ctx, secretName)
-		if err != nil || value == "" {
-			return &WebhookError{Code: "secret unavailable"}
+		if err != nil {
+			return &WebhookError{Code: codeUnsigned, Detail: err.Error()} // the source's errors never carry the value
+		}
+		if value == "" {
+			return &WebhookError{Code: codeUnsigned, Detail: "the secret is empty"}
 		}
 		mac := hmac.New(sha256.New, []byte(value))
 		mac.Write(body)
@@ -190,18 +202,20 @@ func (w *Webhooks) Send(ctx context.Context, address, secretName string, body []
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, address, bytes.NewReader(body))
 	if err != nil {
-		return &WebhookError{Code: "address not allowed", Permanent: true}
+		return &WebhookError{Code: codeUnreachable, Detail: "bad request: " + err.Error(), Permanent: true}
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "yumdrake-webhook")
 	if signature != "" {
 		req.Header.Set(SignatureHeader, signature)
 	}
+	network := w.Network
+	network.RefusePrivate = true // private networks only by the operator's PrivateAllow
 	client := &http.Client{
 		Timeout: timeout,
 		Transport: &http.Transport{
 			Proxy:                  nil, // never the environment's proxy
-			DialContext:            w.Network.DialContext,
+			DialContext:            network.DialContext,
 			TLSClientConfig:        w.tlsConfig,
 			DisableKeepAlives:      true,
 			TLSHandshakeTimeout:    timeout,
@@ -229,18 +243,14 @@ func (w *Webhooks) Send(ctx context.Context, address, secretName string, body []
 func classifyWebhookError(ctx context.Context, err error) error {
 	var forbidden *safenet.ForbiddenError
 	var policy *safenet.PolicyError
-	var dns *net.DNSError
+	failure := &WebhookError{Code: codeUnreachable, Detail: "could not connect: " + err.Error()}
 	switch {
 	case errors.As(err, &forbidden), errors.As(err, &policy):
-		return &WebhookError{Code: "address not allowed", Permanent: true}
+		failure.Detail, failure.Permanent = "address refused: "+err.Error(), true
 	case errors.Is(err, context.DeadlineExceeded), ctx.Err() != nil, isTimeout(err):
-		return &WebhookError{Code: "timeout"}
-	case errors.As(err, &dns):
-		return &WebhookError{Code: "no such host"}
-	case strings.Contains(err.Error(), "tls:") || strings.Contains(err.Error(), "x509:"):
-		return &WebhookError{Code: "TLS error"}
+		failure.Detail = "timeout: " + err.Error()
 	}
-	return &WebhookError{Code: "could not connect"}
+	return failure
 }
 
 func isTimeout(err error) bool {

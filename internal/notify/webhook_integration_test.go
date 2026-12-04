@@ -149,7 +149,75 @@ func TestAWebhookToAForbiddenAddressIsGivenUpAtOnceWithoutAConnection(t *testing
 	if _, _, failed := f.deliverHooks(t); failed != 1 {
 		t.Fatalf("failed = %d, want 1", failed)
 	}
-	if reason, _, _ := store.WebhookFailure(context.Background(), f.pool, runID); reason != "address not allowed" {
+	if reason, _, _ := store.WebhookFailure(context.Background(), f.pool, runID); reason != "could not reach the address" {
 		t.Errorf("reason = %q", reason)
+	}
+}
+
+// The loop itself: webhooks that hang must not hold back a Slack message, and
+// each hung call holds back only itself.
+func TestRunDeliversSlackWhileNineWebhooksHang(t *testing.T) {
+	t.Parallel()
+	f := newSenderFixture(t)
+	release := make(chan struct{})
+	srv := newHookServer(t, func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	})
+	hooks := srv.webhooks(nil)
+	hooks.Timeout = 5 * time.Second
+	f.send.WithWebhooks(hooks)
+	for range 9 {
+		enqueueHook(t, f, f.runs.newRun(t), srv.url("/hook"), "", KindStarted)
+	}
+	runID := f.runs.newRun(t)
+	enqueue(t, f.pool, runID, "approval_requested", f.clock.now())
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { f.send.Run(ctx, 100*time.Millisecond); close(done) }()
+	t.Cleanup(func() { close(release); cancel(); <-done })
+
+	deadline := time.Now().Add(2 * time.Second) // far below the 5 s a hung call takes
+	for f.slack.count() == 0 {
+		if time.Now().After(deadline) {
+			t.Fatalf("the Slack message was not delivered within 2s while webhook calls hang (webhook requests so far: %d)", srv.hits.Load())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	for srv.hits.Load() == 0 { // the webhook loop runs too, and its calls hang
+		if time.Now().After(deadline.Add(2 * time.Second)) {
+			t.Fatal("the webhook loop did not run at all")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestWebhookCallsAreDeliveredAFewAtATime(t *testing.T) {
+	t.Parallel()
+	f := newSenderFixture(t)
+	var current, peak atomic.Int64
+	srv := newHookServer(t, func(w http.ResponseWriter, r *http.Request) {
+		n := current.Add(1)
+		for {
+			p := peak.Load()
+			if n <= p || peak.CompareAndSwap(p, n) {
+				break
+			}
+		}
+		time.Sleep(150 * time.Millisecond)
+		current.Add(-1)
+	})
+	f.withHooks(srv, nil)
+	for range 8 {
+		enqueueHook(t, f, f.runs.newRun(t), srv.url("/hook"), "", KindStarted)
+	}
+	if sent, _, _ := f.deliverHooks(t); sent != 8 {
+		t.Fatalf("sent %d, want 8", sent)
+	}
+	if p := peak.Load(); p < 2 || p > 4 {
+		t.Errorf("peak of simultaneous calls = %d, want 2 to 4", p)
 	}
 }

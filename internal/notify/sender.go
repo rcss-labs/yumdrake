@@ -77,12 +77,30 @@ func (s *Sender) WithWebhooks(hooks *Webhooks) *Sender {
 
 // Run delivers due notifications every interval until ctx ends. A failed
 // round is logged and the next one tries again. Slack messages and webhook
-// calls are delivered in separate rounds, so neither waits for the other.
+// calls are delivered by two loops, so neither waits for the other.
 func (s *Sender) Run(ctx context.Context, every time.Duration) {
+	if s.hooks != nil {
+		// Webhooks have their own loop: a receiver that hangs or fails must not
+		// delay a Slack message.
+		done := make(chan struct{})
+		defer func() { <-done }()
+		go func() {
+			defer close(done)
+			ticker := time.NewTicker(every)
+			defer ticker.Stop()
+			for {
+				s.deliverWebhookRound(ctx)
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+				}
+			}
+		}()
+	}
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
 	for {
-		s.deliverWebhookRound(ctx)
 		sent, retried, failed, err := s.DeliverDue(ctx)
 		switch {
 		case err != nil && ctx.Err() == nil:

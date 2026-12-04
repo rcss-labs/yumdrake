@@ -68,6 +68,9 @@ func WebhookURLProblem(raw string) string {
 		if why := safenet.ForbiddenAddress(addr, false); why != "" {
 			return "points at " + why
 		}
+		if safenet.PrivateAddress(addr) {
+			return "points at a private address (reach a private network by a host name the operator allows)"
+		}
 	}
 	return ""
 }

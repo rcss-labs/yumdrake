@@ -51,6 +51,38 @@ type Network struct {
 	AllowLoopback bool
 	// Deny and Allow are the operator's limits.
 	Deny, Allow hostrules.Rules
+	// RefusePrivate refuses private addresses too (see PrivateAddress), except
+	// those the operator lets in with PrivateAllow: a host name or an address
+	// range. PrivateAllow never lets in what ForbiddenAddress refuses.
+	RefusePrivate bool
+	PrivateAllow  hostrules.Rules
+}
+
+// privateAllowed says whether the address may be used under RefusePrivate;
+// hostOK is whether the host name itself was let in.
+func (n Network) privateAllowed(addr netip.Addr, hostOK bool) bool {
+	if !n.RefusePrivate || !PrivateAddress(addr) {
+		return true
+	}
+	return hostOK || n.PrivateAllow.MatchAddr(addr)
+}
+
+// PrivateAddress says whether addr is in a private range: 10/8, 172.16/12,
+// 192.168/16, the shared range 100.64/10 or fc00::/7, also when written as an
+// IPv4-mapped, IPv4-compatible, IPv4-translated or NAT64 IPv6 address.
+func PrivateAddress(addr netip.Addr) bool {
+	addr = addr.WithZone("").Unmap()
+	if addr.Is6() {
+		b := addr.As16()
+		if allZero(b[:12]) && !addr.IsUnspecified() && addr != netip.IPv6Loopback() ||
+			b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xff && b[3] == 0x9b && allZero(b[4:12]) ||
+			allZero(b[:8]) && b[8] == 0xff && b[9] == 0xff && b[10] == 0 && b[11] == 0 {
+			return PrivateAddress(netip.AddrFrom4([4]byte(b[12:16])))
+		}
+		return b[0]&0xfe == 0xfc
+	}
+	b := addr.As4()
+	return b[0] == 10 || b[0] == 172 && b[1]&0xf0 == 16 || b[0] == 192 && b[1] == 168 || b[0] == 100 && b[1]&0xc0 == 64
 }
 
 // hostAllowed says whether the operator's allow list names the host itself; it
@@ -113,6 +145,31 @@ func allZero(b []byte) bool {
 	return true
 }
 
+// control is the dialer's last line of defence: whatever address is about to
+// be connected is checked again, whatever was checked before.
+func (n Network) control(hostOK, privateHostOK bool) func(network, address string, c syscall.RawConn) error {
+	return func(_, address string, _ syscall.RawConn) error {
+		host, _, err := net.SplitHostPort(address)
+		if err != nil {
+			return err
+		}
+		addr, err := netip.ParseAddr(host)
+		if err != nil {
+			return err
+		}
+		if why := ForbiddenAddress(addr, n.AllowLoopback); why != "" {
+			return &ForbiddenError{why}
+		}
+		if !n.addrAllowed(addr, hostOK) {
+			return &PolicyError{}
+		}
+		if !n.privateAllowed(addr, privateHostOK) {
+			return &ForbiddenError{"a private address"}
+		}
+		return nil
+	}
+}
+
 // Resolve returns the addresses of host: itself when it is one, else the
 // lookup's answer.
 func (n Network) Resolve(ctx context.Context, host string) ([]netip.Addr, error) {
@@ -137,6 +194,7 @@ func (n Network) DialContext(ctx context.Context, _, address string) (net.Conn, 
 		return nil, &PolicyError{} // refused before the name is even looked up
 	}
 	hostOK := n.hostAllowed(host)
+	privateHostOK := n.PrivateAllow.MatchHost(host)
 	addrs, err := n.Resolve(ctx, host)
 	if err != nil {
 		return nil, err
@@ -151,27 +209,13 @@ func (n Network) DialContext(ctx context.Context, _, address string) (net.Conn, 
 		if !n.addrAllowed(addr, hostOK) {
 			return nil, &PolicyError{}
 		}
+		if !n.privateAllowed(addr, privateHostOK) {
+			return nil, &ForbiddenError{"a private address"}
+		}
 	}
 	dialer := net.Dialer{
 		Timeout: 5 * time.Second,
-		// The last line of defence: whatever address is about to be connected is checked again.
-		Control: func(_, address string, _ syscall.RawConn) error {
-			host, _, err := net.SplitHostPort(address)
-			if err != nil {
-				return err
-			}
-			addr, err := netip.ParseAddr(host)
-			if err != nil {
-				return err
-			}
-			if why := ForbiddenAddress(addr, n.AllowLoopback); why != "" {
-				return &ForbiddenError{why}
-			}
-			if !n.addrAllowed(addr, hostOK) {
-				return &PolicyError{}
-			}
-			return nil
-		},
+		Control: n.control(hostOK, privateHostOK),
 	}
 	var last error
 	for _, addr := range addrs {

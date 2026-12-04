@@ -4,8 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync"
 
 	"github.com/rcss-labs/yumdrake/internal/store"
+)
+
+const (
+	// webhookBatch is how many calls one claim takes: the claim lasts two
+	// minutes and a call may take its 10 second timeout, so a batch is worked
+	// off in a few waves of webhookConcurrency.
+	webhookBatch       = 8
+	webhookConcurrency = 4
 )
 
 // expiredWebhookReason is the error recorded on a webhook call that waited too long.
@@ -39,31 +48,46 @@ func (s *Sender) DeliverDueWebhooks(ctx context.Context) (sent, retried, failed 
 		failed += expired
 	}
 	for range maxRoundsPerDelivery {
-		claimedAt := s.now()
-		due, err := store.ClaimDueWebhooks(ctx, s.pool, claimedAt, claimBatch)
+		due, err := store.ClaimDueWebhooks(ctx, s.pool, s.now(), webhookBatch)
 		if err != nil {
 			return sent, retried, failed, err
 		}
 		if len(due) == 0 {
 			return sent, retried, failed, nil
 		}
-		for i, n := range due {
-			if s.now().Sub(claimedAt) >= claimPostingBudget {
-				return sent, retried, failed, nil // the rest of the batch is left to its lease
-			}
-			result, err := s.deliverWebhook(ctx, n)
-			if err != nil {
-				s.release(due[i+1:])
-				return sent, retried, failed, err
-			}
-			switch result {
-			case deliveryResultSent:
-				sent++
-			case deliveryResultRetry:
-				retried++
-			case deliveryResultFailed:
-				failed++
-			}
+		// A few calls at once, so one host that hangs holds back only its own call.
+		// A batch never holds two rows of one run, so the order per run is kept.
+		var (
+			wg       sync.WaitGroup
+			mu       sync.Mutex
+			firstErr error
+		)
+		gate := make(chan struct{}, webhookConcurrency)
+		for _, n := range due {
+			gate <- struct{}{}
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				defer func() { <-gate }()
+				result, err := s.deliverWebhook(ctx, n)
+				mu.Lock()
+				defer mu.Unlock()
+				if err != nil && firstErr == nil {
+					firstErr = err
+				}
+				switch result {
+				case deliveryResultSent:
+					sent++
+				case deliveryResultRetry:
+					retried++
+				case deliveryResultFailed:
+					failed++
+				}
+			}()
+		}
+		wg.Wait()
+		if firstErr != nil {
+			return sent, retried, failed, firstErr
 		}
 	}
 	return sent, retried, failed, nil
@@ -74,7 +98,8 @@ func (s *Sender) DeliverDueWebhooks(ctx context.Context) (sent, retried, failed 
 func (s *Sender) deliverWebhook(ctx context.Context, n store.Notification) (deliveryResult, error) {
 	var row webhookRow
 	if err := json.Unmarshal(n.Payload, &row); err != nil || len(row.Body) == 0 {
-		return s.record(ctx, n, store.MarkNotificationRetry(ctx, s.pool, n.ID, "bad_payload", s.now(), true), deliveryResultFailed)
+		s.log.Warn("webhook given up: its stored payload cannot be read", "id", n.ID, "run_id", n.RunID)
+		return s.record(ctx, n, store.MarkNotificationRetry(ctx, s.pool, n.ID, codeUnreachable, s.now(), true), deliveryResultFailed)
 	}
 	sendErr := s.hooks.Send(ctx, n.Channel, row.SecretName, row.Body)
 	if sendErr == nil {
@@ -87,14 +112,15 @@ func (s *Sender) deliverWebhook(ctx context.Context, n store.Notification) (deli
 		s.release([]store.Notification{n}) // shutdown: the result is unknown; give the call back as it was
 		return deliveryResultStale, ctx.Err()
 	}
-	code, permanent := "could not connect", false
+	code, detail, permanent := codeUnreachable, sendErr.Error(), false
 	var failure *WebhookError
 	if errors.As(sendErr, &failure) {
-		code, permanent = failure.Code, failure.Permanent
+		code, detail, permanent = failure.Code, failure.Detail, failure.Permanent
 	}
 	attempt := n.Attempts + 1
+	// The cause goes to the log only; the outbox keeps the short code that people see.
+	s.log.Warn("webhook call failed", "id", n.ID, "run_id", n.RunID, "kind", n.Kind, "attempt", attempt, "code", code, "cause", detail)
 	if permanent || attempt >= maxAttempts {
-		s.log.Warn("webhook given up", "id", n.ID, "run_id", n.RunID, "kind", n.Kind, "attempts", attempt, "error", code)
 		return s.record(ctx, n, store.MarkNotificationRetry(ctx, s.pool, n.ID, code, s.now(), true), deliveryResultFailed)
 	}
 	return s.record(ctx, n, store.MarkNotificationRetry(ctx, s.pool, n.ID, code, s.now().Add(backoff(attempt)), false), deliveryResultRetry)

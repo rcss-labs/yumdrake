@@ -80,10 +80,12 @@ type Orchestrator struct {
 	// names must start.
 	JobSecretsAccount string
 	JobSecretsPrefix  string
-	// VerifyURLDeny and VerifyURLAllow (YUMDRAKE_VERIFY_URL_DENY and _ALLOW, the
-	// variables the runner reads for the URLs of verify steps) limit the
-	// webhooks of jobs too, which the orchestrator sends.
-	VerifyURLDeny, VerifyURLAllow hostrules.Rules
+	// WebhookAllow (YUMDRAKE_WEBHOOK_ALLOW, comma-separated CIDRs, addresses,
+	// host names and *.suffix patterns) lets the webhooks of jobs reach private
+	// networks: they are refused for them by default (10/8, 172.16/12,
+	// 192.168/16, 100.64/10, fc00::/7). It never lets in loopback, link-local or
+	// metadata addresses.
+	WebhookAllow hostrules.Rules
 	// PublicURL is the address users reach the service at (scheme, host and
 	// optional port, no trailing slash). Cookie requests must come from it.
 	PublicURL string
@@ -415,8 +417,7 @@ func loadOrchestrator(l *loader) (Orchestrator, error) {
 	cfg.MaxEventStreams = l.intInRange("YUMDRAKE_MAX_EVENT_STREAMS", "200", 1, 10000)
 	cfg.MaxEventStreamsPerUser = l.intInRange("YUMDRAKE_MAX_EVENT_STREAMS_PER_USER", "8", 1, 100)
 	cfg.JobSecretsAccount, cfg.JobSecretsPrefix = l.jobSecrets()
-	cfg.VerifyURLDeny = l.hostRules("YUMDRAKE_VERIFY_URL_DENY")
-	cfg.VerifyURLAllow = l.hostRules("YUMDRAKE_VERIFY_URL_ALLOW")
+	cfg.WebhookAllow = l.hostRules("YUMDRAKE_WEBHOOK_ALLOW")
 
 	cfg.PublicURL = l.publicURL("YUMDRAKE_PUBLIC_URL")
 	if cfg.Env == "dev" && cfg.PublicURL != "" {
