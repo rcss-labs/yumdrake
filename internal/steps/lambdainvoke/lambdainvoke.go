@@ -93,6 +93,11 @@ type Deps struct {
 	Options   awsx.Options
 	PollEvery time.Duration // the pause before a turned-away call is asked again; default 3s
 	Clock     Clock         // nil means real time
+	// Masker returns, for the manifest of the run, the function that masks the
+	// values of the secrets the run's steps read; nil when the run has none (and
+	// then nothing was read). nil Masker means no masking. An error means the
+	// secrets could not be read, so the answer is not shown.
+	Masker func(ctx context.Context, manifestJSON []byte) (func(string) string, error)
 }
 
 // Result is the leg's result.
@@ -328,9 +333,24 @@ func (l *leg) recordOf(out *lambda.InvokeOutput) record {
 
 // judge logs the answer and decides the outcome.
 func (l *leg) judge(rec record) queue.Outcome {
-	l.env.Log("info", "Answer: "+excerpt(rec.Answer, shownAnswerChars))
-	if rec.Log != "" {
-		l.env.Log("info", "Log of the call (its tail):\n"+strings.TrimRight(rec.Log, "\n"))
+	// What the function said and logged may hold a secret of the run: it is
+	// shown masked, or not at all when the run's secrets cannot be read.
+	shown, shownLog := rec.Answer, rec.Log
+	if l.x.d.Masker != nil {
+		mask, err := l.x.d.Masker(l.ctx, l.task.Run.Manifest)
+		switch {
+		case err != nil:
+			l.env.Log("warn", "answer not shown: the run's secrets could not be read to mask it")
+			shown, shownLog = "", ""
+		case mask != nil:
+			shown, shownLog = mask(rec.Answer), mask(rec.Log)
+		}
+	}
+	if shown != "" || l.x.d.Masker == nil || rec.Answer == "" {
+		l.env.Log("info", "Answer: "+excerpt(shown, shownAnswerChars))
+	}
+	if shownLog != "" {
+		l.env.Log("info", "Log of the call (its tail):\n"+strings.TrimRight(shownLog, "\n"))
 	}
 	function := l.plan.Lambda.Function
 	switch {
@@ -340,7 +360,7 @@ func (l *leg) judge(rec record) queue.Outcome {
 			ErrorMessage string `json:"errorMessage"`
 		}
 		detail := ""
-		if json.Unmarshal([]byte(rec.Answer), &body) == nil && (body.ErrorType != "" || body.ErrorMessage != "") {
+		if json.Unmarshal([]byte(shown), &body) == nil && (body.ErrorType != "" || body.ErrorMessage != "") {
 			detail = excerpt(strings.TrimPrefix(body.ErrorType+": "+body.ErrorMessage, ": "), shownErrorChars)
 		}
 		short := fmt.Sprintf("function returned an error (%s)", rec.FunctionError)
@@ -349,14 +369,14 @@ func (l *leg) judge(rec record) queue.Outcome {
 	case rec.StatusCode != 200:
 		short := fmt.Sprintf("the call answered with status %d, not 200", rec.StatusCode)
 		l.env.Log("error", short+".")
-		return fail(short, excerpt(rec.Answer, shownErrorChars))
+		return fail(short, excerpt(shown, shownErrorChars))
 	case !rec.Matched:
 		short := fmt.Sprintf("the answer does not contain %q", l.plan.ExpectText)
 		if rec.Searched {
 			short = fmt.Sprintf("the answer does not contain %q in its first 1 MiB (the part that is searched)", l.plan.ExpectText)
 		}
 		l.env.Log("error", short+".")
-		return fail(short, "the answer begins: "+excerpt(rec.Answer, shownErrorChars))
+		return fail(short, "the answer begins: "+excerpt(shown, shownErrorChars))
 	}
 	l.env.Log("ok", fmt.Sprintf("%s answered with status 200.", function))
 	// The answer is what the function chose to say: the guard around the executor

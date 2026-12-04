@@ -1,6 +1,9 @@
 package lambdainvoke
 
 import (
+	"context"
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/rcss-labs/yumdrake/internal/runner/runnertest"
@@ -48,5 +51,54 @@ func TestAnAnswerThatFailsTheLegGivesNoOutputs(t *testing.T) {
 	f.want(out, "failed")
 	if len(out.Outputs) != 0 {
 		t.Errorf("outputs = %v", out.Outputs)
+	}
+}
+
+const answerWithSecret = `{"ok":true,"password":"hunter2-value"}`
+
+func maskingSecret(context.Context, []byte) (func(string) string, error) {
+	return func(text string) string { return strings.ReplaceAll(text, "hunter2-value", "***") }, nil
+}
+
+func TestTheAnswerInTheLogIsMaskedWhenTheRunHasSecrets(t *testing.T) {
+	f := newFixture(t, answer(200, answerWithSecret))
+	f.masker = maskingSecret
+	f.want(f.run(), "succeeded")
+	if strings.Contains(f.log(), "hunter2-value") || !strings.Contains(f.log(), `"password":"***"`) {
+		t.Errorf("the log:\n%s", f.log())
+	}
+}
+
+func TestAFailureDetailMasksTheAnswerToo(t *testing.T) {
+	f := newFixture(t, answer(200, `{"ok":false,"password":"hunter2-value"}`))
+	f.masker = maskingSecret
+	out := f.run()
+	f.want(out, "failed")
+	if strings.Contains(out.FailureDetail+out.FailureShort+f.log(), "hunter2-value") {
+		t.Errorf("detail %q\nlog:\n%s", out.FailureDetail, f.log())
+	}
+}
+
+func TestWhenTheSecretsCannotBeReadTheAnswerIsNotShown(t *testing.T) {
+	f := newFixture(t, answer(200, answerWithSecret))
+	f.masker = func(context.Context, []byte) (func(string) string, error) {
+		return nil, errors.New(`secret "db" could not be read (ThrottlingException)`)
+	}
+	out := f.run()
+	f.want(out, "succeeded")
+	if !strings.Contains(f.log(), "answer not shown: the run's secrets could not be read to mask it") {
+		t.Errorf("the log:\n%s", f.log())
+	}
+	if strings.Contains(f.log(), "ok") && strings.Contains(f.log(), "password") {
+		t.Errorf("the answer is in the log:\n%s", f.log())
+	}
+}
+
+func TestARunWithoutSecretsLogsTheAnswerAsBefore(t *testing.T) {
+	f := newFixture(t, answer(200, `{"ok":true}`))
+	f.masker = func(context.Context, []byte) (func(string) string, error) { return nil, nil }
+	f.want(f.run(), "succeeded")
+	if !strings.Contains(f.log(), `Answer: {"ok":true}`) {
+		t.Errorf("the log:\n%s", f.log())
 	}
 }

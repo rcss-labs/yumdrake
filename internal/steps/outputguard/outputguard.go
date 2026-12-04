@@ -42,16 +42,13 @@ func (g *guarded) Execute(ctx context.Context, env runner.Env, task queue.Claime
 		out.Outputs = nil
 		return out
 	}
-	values := out.Outputs
-	var holds func(string) bool
-	if g.secrets != nil && anyValue(values) {
-		var err error
-		if holds, err = g.secrets(ctx, task.Run.Manifest); err != nil {
-			env.Log("warn", "The outputs could not be checked against the secrets of the run ("+err.Error()+"), so they were stored empty.")
-			values, holds = nil, nil
-		}
+	// The secrets of the run are read only if a value from outside is there to
+	// compare (see outputs.Settle).
+	var secrets func() (func(string) bool, error)
+	if g.secrets != nil {
+		secrets = func() (func(string) bool, error) { return g.secrets(ctx, task.Run.Manifest) }
 	}
-	settled, lines := outputs.Settle(g.use, values, holds)
+	settled, lines := outputs.Settle(g.use, out.Outputs, secrets)
 	for _, line := range lines {
 		env.Log("warn", line)
 	}
@@ -59,18 +56,11 @@ func (g *guarded) Execute(ctx context.Context, env runner.Env, task queue.Claime
 	if names := spec.FixedOutputs(g.use); len(names) > 0 {
 		parts := make([]string, 0, len(names))
 		for _, name := range names {
-			parts = append(parts, fmt.Sprintf("%s=%s", name, settled[name]))
+			if value, stored := settled[name]; stored {
+				parts = append(parts, fmt.Sprintf("%s=%s", name, value))
+			}
 		}
 		env.Log("ok", "Outputs: "+strings.Join(parts, ", "))
 	}
 	return out
-}
-
-func anyValue(values map[string]string) bool {
-	for _, value := range values {
-		if value != "" {
-			return true
-		}
-	}
-	return false
 }

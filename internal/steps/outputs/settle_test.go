@@ -1,10 +1,27 @@
 package outputs
 
 import (
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
 )
+
+// secretsOf is the lazy check Settle takes, and counts how often it is asked.
+type secretsOf struct {
+	holds func(string) bool
+	err   error
+	asked int
+}
+
+func (c *secretsOf) get() (func(string) bool, error) {
+	c.asked++
+	return c.holds, c.err
+}
+
+func lazy(holds func(string) bool) func() (func(string) bool, error) {
+	return (&secretsOf{holds: holds}).get
+}
 
 func TestSettleKeepsExactlyTheOutputsOfTheAction(t *testing.T) {
 	got, lines := Settle("lambda-deploy", map[string]string{"version": "7", "code_sha256": "abc=", "invented": "x"}, nil)
@@ -12,7 +29,7 @@ func TestSettleKeepsExactlyTheOutputsOfTheAction(t *testing.T) {
 	if !reflect.DeepEqual(got, want) || len(lines) != 0 {
 		t.Fatalf("got %v %v, want %v", got, lines, want)
 	}
-	// What the action did not find is stored empty, so a reader never fails on a leg that did its work.
+	// What the action did not find is not stored, so a reader never fails on a leg that did its work.
 	got, _ = Settle("lambda-deploy", map[string]string{"version": "7"}, nil)
 	if !reflect.DeepEqual(got, map[string]string{"version": "7", "code_sha256": ""}) {
 		t.Errorf("got %v", got)
@@ -59,9 +76,9 @@ func TestSettleEmptiesAValueThatHoldsASecretWithoutNamingIt(t *testing.T) {
 		"past a cut": strings.Repeat("a", 1020) + secret, // the cut would leave part of it
 	} {
 		t.Run(name, func(t *testing.T) {
-			got, lines := Settle("lambda-invoke", map[string]string{"status": "200", "result": value}, holds)
-			if got["result"] != "" || got["status"] != "200" {
-				t.Fatalf("got %v", got)
+			got, lines := Settle("lambda-invoke", map[string]string{"status": "200", "result": value}, lazy(holds))
+			if _, kept := got["result"]; kept || got["status"] != "200" {
+				t.Fatalf("got %v: the refused value must have no key", got)
 			}
 			if len(lines) != 1 || !strings.Contains(lines[0], `"result"`) || strings.Contains(lines[0], secret) {
 				t.Errorf("lines = %q", lines)
@@ -76,7 +93,7 @@ func TestSettleEmptiesAValueThatHoldsASignedLink(t *testing.T) {
 		"see x-amz-credential=AKIA%2Fx",
 	} {
 		got, lines := Settle("lambda-invoke", map[string]string{"result": value}, nil)
-		if got["result"] != "" || len(lines) != 1 || !strings.Contains(lines[0], "signed link") || strings.Contains(lines[0], "Signature") {
+		if _, kept := got["result"]; kept || len(lines) != 1 || !strings.Contains(lines[0], "signed link") || strings.Contains(lines[0], "Signature") {
 			t.Errorf("%q: got %v %q", value, got, lines)
 		}
 	}
@@ -91,4 +108,38 @@ func head(text string) string {
 		return string(runes[:30])
 	}
 	return text
+}
+
+func TestSettleLooksAtOnlyTheValuesFromOutside(t *testing.T) {
+	// A short secret such as "prod" is in the task definition's name: a value
+	// Yumdrake knows is never compared and never blanked.
+	check := &secretsOf{holds: func(text string) bool { return strings.Contains(text, "prod") }}
+	got, lines := Settle("ecs-deploy", map[string]string{"task_definition": "myapp-prod:12", "image_digest": "sha256:abc"}, check.get)
+	if got["task_definition"] != "myapp-prod:12" || got["image_digest"] != "sha256:abc" || len(lines) != 0 {
+		t.Errorf("got %v %v", got, lines)
+	}
+	if check.asked != 0 {
+		t.Errorf("the secrets were asked for %d times for values Yumdrake knows", check.asked)
+	}
+	// An empty value from outside needs no check either; a value is asked once.
+	check = &secretsOf{holds: func(string) bool { return false }}
+	got, _ = Settle("lambda-invoke", map[string]string{"status": "200", "result": ""}, check.get)
+	if v, ok := got["result"]; !ok || v != "" || check.asked != 0 {
+		t.Errorf("an empty answer is stored empty without a check: %v asked %d", got, check.asked)
+	}
+	got, _ = Settle("lambda-invoke", map[string]string{"status": "200", "result": "fine"}, check.get)
+	if got["result"] != "fine" || check.asked != 1 {
+		t.Errorf("got %v asked %d", got, check.asked)
+	}
+}
+
+func TestSettleKeepsKnownValuesWhenTheCheckCannotBeMade(t *testing.T) {
+	check := &secretsOf{err: errors.New(`secret "db" could not be read (ThrottlingException)`)}
+	got, lines := Settle("lambda-invoke", map[string]string{"status": "200", "result": "answer"}, check.get)
+	if _, kept := got["result"]; kept || got["status"] != "200" {
+		t.Fatalf("got %v", got)
+	}
+	if len(lines) != 1 || !strings.Contains(lines[0], `"result"`) || !strings.Contains(lines[0], "could not be checked") || strings.Contains(lines[0], "answer") {
+		t.Errorf("lines = %q", lines)
+	}
 }

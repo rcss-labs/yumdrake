@@ -21,40 +21,63 @@ import (
 // secret and the AWS error code, never a value.
 func RunSecretCheck(client SecretsAPI) func(ctx context.Context, manifestJSON []byte) (func(string) bool, error) {
 	return func(ctx context.Context, manifestJSON []byte) (func(string) bool, error) {
-		var m manifest.Manifest
-		if err := json.Unmarshal(manifestJSON, &m); err != nil {
-			return nil, fmt.Errorf("the run's plan cannot be read")
+		masker, err := runMasker(ctx, client, manifestJSON)
+		if err != nil || masker == nil {
+			return nil, err
 		}
-		var planned []manifest.PlannedSecret
-		seen := map[string]bool{}
-		for _, service := range m.Services {
-			for _, step := range service.Steps {
-				for _, secret := range step.Secrets {
-					if !seen[secret.ARN] {
-						seen[secret.ARN] = true
-						planned = append(planned, secret)
-					}
+		return masker.holds, nil
+	}
+}
+
+// RunSecretMasker is RunSecretCheck for log text: the function it returns
+// replaces every secret value of the run in a text with ***, and is nil for a
+// run without secrets (nothing is read then).
+func RunSecretMasker(client SecretsAPI) func(ctx context.Context, manifestJSON []byte) (func(string) string, error) {
+	return func(ctx context.Context, manifestJSON []byte) (func(string) string, error) {
+		masker, err := runMasker(ctx, client, manifestJSON)
+		if err != nil || masker == nil {
+			return nil, err
+		}
+		return masker.apply, nil
+	}
+}
+
+// runMasker reads the secrets the manifest's steps use and builds the masker of
+// their values; nil for none.
+func runMasker(ctx context.Context, client SecretsAPI, manifestJSON []byte) (*masker, error) {
+	var m manifest.Manifest
+	if err := json.Unmarshal(manifestJSON, &m); err != nil {
+		return nil, fmt.Errorf("the run's plan cannot be read")
+	}
+	var planned []manifest.PlannedSecret
+	seen := map[string]bool{}
+	for _, service := range m.Services {
+		for _, step := range service.Steps {
+			for _, secret := range step.Secrets {
+				if !seen[secret.ARN] {
+					seen[secret.ARN] = true
+					planned = append(planned, secret)
 				}
 			}
 		}
-		if len(planned) == 0 {
-			return nil, nil
-		}
-		values := make([]string, 0, len(planned))
-		for _, secret := range planned {
-			region := regionOf(secret.ARN)
-			if client == nil || region == "" {
-				return nil, fmt.Errorf("secret %q cannot be read here", secret.Name)
-			}
-			got, err := client.GetSecretValue(ctx, &secretsmanager.GetSecretValueInput{SecretId: aws.String(secret.ARN)},
-				func(o *secretsmanager.Options) { o.Region = region })
-			if err != nil {
-				return nil, fmt.Errorf("secret %q could not be read (%s)", secret.Name, codeOf(err))
-			}
-			if got.SecretString != nil {
-				values = append(values, *got.SecretString)
-			}
-		}
-		return newMasker(values).holds, nil
 	}
+	if len(planned) == 0 {
+		return nil, nil
+	}
+	values := make([]string, 0, len(planned))
+	for _, secret := range planned {
+		region := regionOf(secret.ARN)
+		if client == nil || region == "" {
+			return nil, fmt.Errorf("secret %q cannot be read here", secret.Name)
+		}
+		got, err := client.GetSecretValue(ctx, &secretsmanager.GetSecretValueInput{SecretId: aws.String(secret.ARN)},
+			func(o *secretsmanager.Options) { o.Region = region })
+		if err != nil {
+			return nil, fmt.Errorf("secret %q could not be read (%s)", secret.Name, codeOf(err))
+		}
+		if got.SecretString != nil {
+			values = append(values, *got.SecretString)
+		}
+	}
+	return newMasker(values), nil
 }

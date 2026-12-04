@@ -59,44 +59,58 @@ func TestAnOutcomeThatIsNotSucceededIsLeftAlone(t *testing.T) {
 	}
 }
 
+func asked(calls *int, holds func(string) bool, err error) SecretCheck {
+	return func(context.Context, []byte) (func(string) bool, error) { *calls++; return holds, err }
+}
+
 func TestASecretOfTheRunIsNeverStoredAsAnOutput(t *testing.T) {
 	const secret = "s3cr3t-value"
-	check := func(_ context.Context, manifest []byte) (func(string) bool, error) {
-		if !strings.Contains(string(manifest), "services") {
-			t.Errorf("the check is given the run's plan, got %s", manifest)
-		}
-		return func(text string) bool { return strings.Contains(text, secret) }, nil
-	}
+	calls := 0
+	check := asked(&calls, func(text string) bool { return strings.Contains(text, secret) }, nil)
 	got, env := run(t, queue.Outcome{State: "succeeded", Outputs: map[string]string{"status": "200", "result": `{"pw":"` + secret + `"}`}}, check)
-	if got.State != "succeeded" || got.Outputs["result"] != "" || got.Outputs["status"] != "200" {
-		t.Fatalf("outcome = %+v", got)
+	if _, kept := got.Outputs["result"]; kept || got.State != "succeeded" || got.Outputs["status"] != "200" {
+		t.Fatalf("outcome = %+v: the value must have no key, the status stays", got)
 	}
 	if text := logged(env); !strings.Contains(text, `Output "result" holds the value of a secret`) || strings.Contains(text, secret) {
 		t.Errorf("log = %q", text)
 	}
 }
 
-func TestWhenTheSecretsCannotBeReadNoValueIsStoredButTheLegStillSucceeds(t *testing.T) {
-	check := func(context.Context, []byte) (func(string) bool, error) {
-		return nil, errors.New(`secret "db" could not be read (AccessDenied)`)
-	}
+func TestWhenTheSecretsCannotBeReadTheOutsideValueIsNotStoredButTheLegStillSucceeds(t *testing.T) {
+	calls := 0
+	check := asked(&calls, nil, errors.New(`secret "db" could not be read (ThrottlingException)`))
 	got, env := run(t, queue.Outcome{State: "succeeded", Outputs: map[string]string{"status": "200", "result": "ok"}}, check)
-	if got.State != "succeeded" || got.Outputs["result"] != "" || got.Outputs["status"] != "" {
+	if _, kept := got.Outputs["result"]; kept || got.State != "succeeded" || got.Outputs["status"] != "200" {
 		t.Fatalf("outcome = %+v", got)
 	}
-	if text := logged(env); !strings.Contains(text, "could not be checked") || !strings.Contains(text, `secret "db"`) {
+	if text := logged(env); !strings.Contains(text, "could not be checked") || !strings.Contains(text, `"result"`) || strings.Contains(text, "=ok") {
 		t.Errorf("log = %q", text)
 	}
 }
 
-func TestTheSecretsAreNotReadForAnActionThatReportsNothingFromOutside(t *testing.T) {
-	called := false
-	check := func(context.Context, []byte) (func(string) bool, error) { called = true; return nil, nil }
-	got, _ := run(t, queue.Outcome{State: "succeeded"}, check)
-	if called {
-		t.Error("nothing to check: every value is empty")
+func TestAnActionWithNothingFromOutsideReadsNoSecretAndAShortSecretBlanksNothing(t *testing.T) {
+	calls := 0
+	check := asked(&calls, func(text string) bool { return strings.Contains(text, "prod") }, nil)
+	env := &runnertest.Env{}
+	g := Guard("ecs-deploy", fixed(queue.Outcome{State: "succeeded", Outputs: map[string]string{"task_definition": "myapp-prod:12", "image_digest": "sha256:aa"}}), check)
+	got := g.Execute(context.Background(), env, claimed())
+	if calls != 0 || got.Outputs["task_definition"] != "myapp-prod:12" || got.Outputs["image_digest"] != "sha256:aa" {
+		t.Errorf("secret reads = %d, outputs = %v", calls, got.Outputs)
 	}
-	if got.State != "succeeded" || got.Outputs["status"] != "" || len(got.Outputs) != 2 {
-		t.Errorf("a succeeded leg always has all its outputs, got %+v", got)
+	// An empty answer from outside has nothing to compare either.
+	got, _ = run(t, queue.Outcome{State: "succeeded", Outputs: map[string]string{"status": "200"}}, check)
+	if calls != 0 || got.Outputs["result"] != "" || len(got.Outputs) != 2 {
+		t.Errorf("secret reads = %d, outputs = %v", calls, got.Outputs)
+	}
+}
+
+// Only a leg of a step has outputs: a restore leg that ends up behind the
+// guard (a restore run's ecs-deploy leg is one) must not store any.
+func TestALegThatIsNotAStepLegStoresNoOutputs(t *testing.T) {
+	task := claimed()
+	task.Leg.Kind = "restore"
+	got := Guard("lambda-deploy", fixed(queue.Outcome{State: "succeeded", Outputs: map[string]string{"version": "7"}}), nil).Execute(context.Background(), &runnertest.Env{}, task)
+	if got.State != "succeeded" || len(got.Outputs) != 0 {
+		t.Errorf("outcome = %+v", got)
 	}
 }

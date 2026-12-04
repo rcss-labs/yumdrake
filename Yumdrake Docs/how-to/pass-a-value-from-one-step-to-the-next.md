@@ -68,7 +68,7 @@ Some actions give outputs without declaring them: the version `lambda-deploy` pu
   needs: [deploy-fn]
 ```
 
-A misspelt name says what the action has: `step "deploy-fn" (lambda-deploy) has no output "versoin"; it has: version, code_sha256`. `outputs:` is only for `run-code`. The `result` of `lambda-invoke` is whatever the function returned (cut to 1024 characters, control characters removed): keep it free of anything private, because it is shown on the run page and in the log. If it holds a secret of the run or a signed link it is stored empty, and the log says so by the name of the output.
+A misspelt name says what the action has: `step "deploy-fn" (lambda-deploy) has no output "versoin"; it has: version, code_sha256`. `outputs:` is only for `run-code`. The `result` of `lambda-invoke` is whatever the function returned (cut to 1024 characters, control characters removed): keep it free of anything private, because it is shown on the run page and in the log. If it holds a secret of the run (the whole value, its lines or its base64 form, not one field of a JSON secret), a signed link, or the secrets cannot be read to check, it is not stored at all: a step that reads it fails with `wrote no value for output "result"`, and the log says why by the name of the output. An empty answer is stored empty and reads as an empty string. In a `payload` a JSON answer goes in as an escaped string, not as an object.
 
 ## Not covered
 

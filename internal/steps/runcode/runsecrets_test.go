@@ -70,3 +70,16 @@ func TestRunSecretsErrorNamesTheSecretNeverItsValue(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+func TestRunSecretMaskerMasksTheValuesAndReadsNothingForARunWithoutSecrets(t *testing.T) {
+	sm := &fakeSecrets{values: map[string]string{npmARN: "npm-token-1234"}}
+	mask, err := RunSecretMasker(sm)(context.Background(), manifestWithSecrets(t, []manifest.PlannedSecret{{Env: "NPM_TOKEN", Name: "npm_token", ARN: npmARN}}))
+	if err != nil || mask == nil || mask(`{"t":"npm-token-1234"}`) != `{"t":"***"}` {
+		t.Fatalf("mask = %v, err = %v", mask != nil, err)
+	}
+	none := &fakeSecrets{}
+	mask, err = RunSecretMasker(none)(context.Background(), manifestWithSecrets(t, nil))
+	if err != nil || mask != nil || len(none.calls) != 0 {
+		t.Errorf("mask = %v, err = %v, reads = %d", mask != nil, err, len(none.calls))
+	}
+}

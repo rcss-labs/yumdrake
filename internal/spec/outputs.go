@@ -60,6 +60,19 @@ var fixedOutputs = map[string][]string{
 	"github-workflow": {"run_url", "conclusion"},
 }
 
+// outsideOutputs are the fixed outputs whose value comes from outside
+// Yumdrake: what a function chose to answer. Every other fixed output is a
+// value Yumdrake itself found or built (a version number, an ARN part, a commit
+// id, a status code), which is cleaned and cut but never compared with secrets
+// and never refused. Only an output listed here is checked for the secrets of
+// the run and for signed links. (github-workflow's run_url and conclusion are
+// GitHub's, but they are fixed in shape and carry nothing a function chose.)
+var outsideOutputs = map[string][]string{"lambda-invoke": {"result"}}
+
+// OutsideOutput says whether the named fixed output of the action is a value
+// from outside Yumdrake (see outsideOutputs).
+func OutsideOutput(use, name string) bool { return contains(outsideOutputs[use], name) }
+
 // FixedOutputs lists the outputs an action always gives, nil for an action with
 // none (run-code declares its own).
 func FixedOutputs(use string) []string { return slices.Clone(fixedOutputs[use]) }
