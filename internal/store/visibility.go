@@ -174,7 +174,8 @@ type RestoreSource struct {
 }
 
 // RestoreSources returns, per environment, the newest deploy or restore run
-// that ended succeeded or partially_succeeded and either has a succeeded
+// that ended succeeded, partially_succeeded or failed (a run whose deploy went
+// out and that failed afterwards, see "Failed afterwards") and either has a succeeded
 // ecs-deploy leg for the service and a manifest that records a previous task
 // definition for it, or has a publish (or restore of a publish) leg of the
 // service that changed the site (a done publish-objects or prune-objects
@@ -187,7 +188,7 @@ func RestoreSources(ctx context.Context, db DBTX, service string) (map[string]Re
 		SELECT DISTINCT ON (r.environment) r.environment, r.id, r.folder_id
 		FROM runs r
 		WHERE r.kind IN ('deploy', 'restore')
-		  AND ((r.state IN ('succeeded', 'partially_succeeded') AND (
+		  AND ((r.state IN ('succeeded', 'partially_succeeded', 'failed') AND (
 			EXISTS (
 			SELECT 1 FROM legs l JOIN run_steps st ON st.id = l.step_id AND st.use = 'ecs-deploy'
 			WHERE l.run_id = r.id AND l.kind = 'step' AND l.service = $1 AND l.state = 'succeeded')

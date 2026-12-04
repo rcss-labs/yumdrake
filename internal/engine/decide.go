@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rcss-labs/yumdrake/internal/notify"
 	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/store"
 )
@@ -107,6 +108,10 @@ const FailureStepsText = "Running the steps for a run that failed or partly fail
 // FinishedRunStepsText is the wait reason of a run while it runs the steps of
 // the job's on_success or always block.
 const FinishedRunStepsText = "Running the steps for a finished run"
+
+// AlwaysDidNotRunNote ends the end reason of a run that a person cancelled while
+// the steps of its outcome ran, when its always steps were left unrun.
+const AlwaysDidNotRunNote = notify.AlwaysDidNotRunNote
 
 // FailedAfterwardsPrefix starts the end reason of a run whose steps all
 // succeeded and that ends failed because a step of on_success or always failed;
@@ -571,7 +576,7 @@ func finish(v View, cancelRequested bool) Decision {
 	if v.Run.AnyPhaseStarted() {
 		// The run's after-steps have run (or were cancelled): it ends in the state
 		// its ordinary legs give it, whatever happened since, a cancel included.
-		return endAfterSteps(v, after, end)
+		return endAfterSteps(v, after, end, cancelRequested)
 	}
 	if end == "succeeded" { // also a run with no step legs
 		return Decision{NewState: "succeeded", ReleaseLocks: true, SkipLegs: heldLegs(v)}
@@ -674,7 +679,7 @@ func otherOutcomePhase(end string) string {
 // is not reported as a plain success when a step that ought to follow it did
 // not. That is not a failed deploy, so it neither starts on_failure steps (they
 // are skipped for good) nor a restore.
-func endAfterSteps(v View, after map[int64]string, end string) Decision {
+func endAfterSteps(v View, after map[int64]string, end string, cancelRequested bool) Decision {
 	var failedSteps []store.RunStep
 	seen := map[int64]bool{}
 	for _, l := range v.Legs {
@@ -697,18 +702,43 @@ func endAfterSteps(v View, after map[int64]string, end string) Decision {
 	if end == "succeeded" && phaseReleased(v, store.PhaseOnFailure) {
 		end, d.NewState = "failed", "failed" // cannot happen: failure steps are released only for a run with a leg that did not succeed
 	}
-	if end == "succeeded" {
+	switch {
+	case end == "succeeded":
 		if len(names) > 0 {
 			d.NewState = "failed"
 			d.Reason = FailedAfterwardsPrefix + strings.Join(names, ", ")
 		}
-		return d
+	default:
+		d.RestoreAutomatically = restoresOnFailure(v.Run)
+		if len(names) > 0 {
+			d.Reason = defaultEndReason(end) + AlsoFailedAfterwards + strings.Join(names, ", ")
+		}
 	}
-	d.RestoreAutomatically = restoresOnFailure(v.Run)
-	if len(names) > 0 {
-		d.Reason = defaultEndReason(end) + AlsoFailedAfterwards + strings.Join(names, ", ")
+	if cancelRequested && alwaysCutShort(v, after) {
+		d.Reason = strings.TrimSpace(firstNonEmpty(d.Reason, defaultEndReason(d.NewState)) + " " + AlwaysDidNotRunNote)
 	}
 	return d
+}
+
+// alwaysCutShort says a cancel left always steps unrun: one of their legs was
+// cancelled, or is still held and about to be skipped.
+func alwaysCutShort(v View, after map[int64]string) bool {
+	for _, l := range v.Legs {
+		if !isAfterLeg(l, after) || after[*l.StepID] != store.PhaseAlways {
+			continue
+		}
+		if l.State == legCancelled || (l.State == legPending && isHeld(v, l, after)) {
+			return true
+		}
+	}
+	return false
+}
+
+func firstNonEmpty(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }
 
 // AlsoFailedAfterwards is added to the end reason of a failed run when a step

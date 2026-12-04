@@ -397,7 +397,7 @@ func TestCancellingBeforeTheOrdinaryStepsEndSkipsNoStepAndRunsNone(t *testing.T)
 }
 
 func TestCancellingWhileOnSuccessStepsRunCancelsTheRestAndKeepsTheOutcome(t *testing.T) {
-	h := phasedHarness(t, false, harnessOptions{})
+	h := phasedHarness(t, false, harnessOptions{slackChannel: testSlackChannel})
 	run := h.runningWithPlan("s1")
 	h.succeedDeploy(run.ID, "s1")
 	if err := h.eng.Cancel(context.Background(), h.starter, run.ID); err != nil {
@@ -406,7 +406,14 @@ func TestCancellingWhileOnSuccessStepsRunCancelsTheRestAndKeepsTheOutcome(t *tes
 	h.advance(run.ID)
 	h.setLeg(h.stepLeg(run.ID, "tell-team", "s1").ID, "cancelled")
 	h.advance(run.ID)
-	h.expectState(run.ID, "succeeded")
+	final := h.expectState(run.ID, "succeeded")
+	if final.EndReason != AlwaysDidNotRunNote {
+		t.Errorf("end reason = %q, want the note that the always steps did not run", final.EndReason)
+	}
+	messages := h.expectKinds(run.ID, "started", "finished")
+	if !strings.Contains(messages[1].Text, AlwaysDidNotRunNote) {
+		t.Errorf("finished message %q lacks the note", messages[1].Text)
+	}
 	for _, phase := range []string{store.PhaseOnFailure, store.PhaseOnSuccess, store.PhaseAlways} {
 		for _, l := range h.phaseLegs(run.ID, phase) {
 			if l.State == "pending" || l.State == "queued" || l.State == "running" {

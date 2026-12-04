@@ -23,6 +23,11 @@ const (
 	KindFinishedFinal = "finished_final"
 )
 
+// AlwaysDidNotRunNote ends the end reason of a run that a person cancelled while
+// the steps of its outcome ran, when its always steps were left unrun; the
+// finished message repeats it.
+const AlwaysDidNotRunNote = "The always steps did not run: the run was cancelled."
+
 const (
 	maxListedFailures = 10
 	maxShortRunes     = 200
@@ -104,6 +109,9 @@ func Text(e Event, publicURL string) string {
 		}
 		if len(e.AlsoFailed) > 0 {
 			body += "\n" + alsoFailedLine(e.AlsoFailed, e.FailedAfterwards)
+		}
+		if strings.Contains(r.EndReason, AlwaysDidNotRunNote) {
+			body += "\n" + AlwaysDidNotRunNote
 		}
 		if e.RestoreNote != "" {
 			body += "\n" + slackEscape(e.RestoreNote)

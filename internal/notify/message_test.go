@@ -147,3 +147,19 @@ func TestFinishedNamesTheStepThatFailedAfterwards(t *testing.T) {
 		t.Errorf("text = %q", text)
 	}
 }
+
+func TestFinishedRepeatsThatTheAlwaysStepsDidNotRun(t *testing.T) {
+	e := baseEvent("finished", "succeeded")
+	e.Updated, e.Total = 1, 1
+	e.Run.EndReason = AlwaysDidNotRunNote
+	if text := Text(e, "https://yum.example.com"); !strings.Contains(text, "\n"+AlwaysDidNotRunNote+"\n") {
+		t.Errorf("text = %q", text)
+	}
+	if card := fmt.Sprint(Compose(e, "https://yum.example.com")); !strings.Contains(card, AlwaysDidNotRunNote) {
+		t.Errorf("card = %s", card)
+	}
+	e.Run.EndReason = ""
+	if text := Text(e, "https://yum.example.com"); strings.Contains(text, "always steps") {
+		t.Errorf("text = %q", text)
+	}
+}

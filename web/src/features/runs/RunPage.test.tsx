@@ -61,6 +61,13 @@ describe('the run page header', () => {
     expect(await lead()).toHaveTextContent('Running the steps for a finished run')
   })
 
+  it('says which step failed afterwards, and that the always steps did not run after a cancel', async () => {
+    const run = storedRun(runIds.partiallySucceeded)
+    Object.assign(run, { end_reason: 'some steps did not succeed Also failed afterwards: cron-on The always steps did not run: the run was cancelled.' })
+    renderRun(runIds.partiallySucceeded)
+    expect(await lead()).toHaveTextContent('Also failed afterwards: cron-on The always steps did not run: the run was cancelled.')
+  })
+
   it('says "service" in the singular for a run of one service', async () => {
     const run = storedRun(runIds.partiallySucceeded)
     const failedService = run.legs.find((leg) => leg.state === 'failed')?.service

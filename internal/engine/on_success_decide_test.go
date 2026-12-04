@@ -262,3 +262,54 @@ func TestDecideDoesNotScheduleHeldLegsOfAnyPhase(t *testing.T) {
 		t.Fatalf("decision = %+v", d)
 	}
 }
+
+// A cancel while the steps of the outcome run leaves the always steps unrun:
+// the end reason says so, and only then.
+func TestDecideSaysTheAlwaysStepsDidNotRunAfterACancel(t *testing.T) {
+	cancelledView := func(state string, started []string, legs ...store.Leg) View {
+		v := startedAt(phasedView(state, legs...), started...)
+		v.Run = cancelled(v.Run)
+		return v
+	}
+	t.Run("always legs cancelled while on_success ran", func(t *testing.T) {
+		d := Decide(cancelledView("cancelling", []string{store.PhaseOnSuccess},
+			stepLeg(10, 1, "s1", "succeeded"), stepLeg(11, 2, "s1", "skipped"), stepLeg(12, 3, "s1", "cancelled"),
+			stepLeg(13, 4, "s1", "cancelled"), stepLeg(14, 5, "s1", "cancelled")))
+		if d.NewState != "succeeded" || d.Reason != AlwaysDidNotRunNote {
+			t.Fatalf("decision = %+v", d)
+		}
+	})
+	t.Run("a failed run keeps its reason and adds the note", func(t *testing.T) {
+		d := Decide(cancelledView("cancelling", []string{store.PhaseOnFailure},
+			stepLeg(10, 1, "s1", "failed"), stepLeg(11, 2, "s1", "cancelled"), stepLeg(12, 3, "s1", "skipped"),
+			stepLeg(13, 4, "s1", "cancelled"), stepLeg(14, 5, "s1", "cancelled")))
+		if d.NewState != "failed" || d.Reason != "no step succeeded "+AlwaysDidNotRunNote {
+			t.Fatalf("decision = %+v", d)
+		}
+	})
+	t.Run("always legs still held when a reconciling run is cancelled", func(t *testing.T) {
+		d := Decide(cancelledView("needs_reconciliation", []string{store.PhaseOnSuccess},
+			stepLeg(10, 1, "s1", "succeeded"), stepLeg(11, 2, "s1", "skipped"), stepLeg(12, 3, "s1", "succeeded"),
+			stepLeg(13, 4, "s1", "pending"), stepLeg(14, 5, "s1", "pending")))
+		if d.NewState != "succeeded" || d.Reason != AlwaysDidNotRunNote {
+			t.Fatalf("decision = %+v", d)
+		}
+		wantIDs(t, "skipped legs", d.SkipLegs, 13, 14)
+	})
+	t.Run("always steps that ran before the cancel", func(t *testing.T) {
+		d := Decide(cancelledView("cancelling", []string{store.PhaseOnSuccess, store.PhaseAlways},
+			stepLeg(10, 1, "s1", "succeeded"), stepLeg(11, 2, "s1", "skipped"), stepLeg(12, 3, "s1", "succeeded"),
+			stepLeg(13, 4, "s1", "succeeded"), stepLeg(14, 5, "s1", "succeeded")))
+		if d.Reason != "" {
+			t.Fatalf("reason = %q: the always steps ran", d.Reason)
+		}
+	})
+	t.Run("a job without always steps", func(t *testing.T) {
+		v := cancelledView("cancelling", []string{store.PhaseOnSuccess},
+			stepLeg(10, 1, "s1", "succeeded"), stepLeg(11, 2, "s1", "skipped"), stepLeg(12, 3, "s1", "cancelled"))
+		v.Steps = v.Steps[:3]
+		if d := Decide(v); d.Reason != "" {
+			t.Fatalf("reason = %q", d.Reason)
+		}
+	})
+}
