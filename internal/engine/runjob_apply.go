@@ -106,6 +106,9 @@ func (e *Engine) startChildLeg(ctx context.Context, tx pgx.Tx, run store.Run, st
 	}
 	child.plan.Children = below
 	child.plan.RunID = created.ID
+	if child.plan, err = rebaseOnTree(ctx, tx, run, child.plan); err != nil {
+		return err
+	}
 	child.plan.ID = manifest.Identity(child.plan)
 	if raw, err = json.Marshal(child.plan); err != nil {
 		return fmt.Errorf("encode the plan of run %d: %w", created.ID, err)
