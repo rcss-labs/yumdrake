@@ -247,13 +247,22 @@ func (j Job) SampleInputs() map[string]string {
 	return samples
 }
 
-// EmptiedByInputs lists the fields of the step that write an {input.x} and come
-// out empty once filled in from values, each as a sentence naming the field and
-// the inputs. An empty field reads as "not given", so it would change what the
-// step does instead of failing.
+// emptyMeansNotGiven are the fields where an empty filled-in value is read as
+// "not given" and so changes what the step does: the sizes of ecs-scale and of
+// asg-action set. (An empty account would also mean "not given", but accounts
+// refuse inputs.) Everywhere else an empty value is a value, such as the empty
+// text of an optional input, and the shape checks decide.
+var emptyMeansNotGiven = []string{"min", "max", "desired"}
+
+// EmptiedByInputs lists the fields of the step, among emptyMeansNotGiven, that
+// write an {input.x} and come out empty once filled in from values, each as a
+// sentence naming the field and the inputs.
 func (s Step) EmptiedByInputs(values map[string]string) []string {
 	var problems []string
 	for _, field := range s.templateFields() {
+		if !contains(emptyMeansNotGiven, field.name) {
+			continue
+		}
 		names, err := TemplateNames(*field.value)
 		if err != nil {
 			continue
@@ -317,7 +326,7 @@ func validateInputUses(job Job, add addProblem) {
 func (p *parser) inputs(n *yaml.Node) []Input {
 	fields := p.fields(n, "inputs")
 	p.limitEntries(n, len(fields), "inputs", MaxInputsPerJob)
-	inputs := []Input{}
+	inputs := []Input{} // `inputs: {}` is an empty list too, never null
 	for _, key := range p.orderedKeys(n) {
 		node := fields[key.Value]
 		if node == nil {

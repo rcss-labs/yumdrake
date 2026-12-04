@@ -56,3 +56,18 @@ func TestAnEcsScaleWhoseWhenOnAnInputIsFalseMakesNoScalingRead(t *testing.T) {
 		t.Errorf("a skipped ecs-scale read scaling: %v", h.aws.calls)
 	}
 }
+
+// An optional input left empty is the empty text: a command item filled from it
+// reaches the plan as an empty argument.
+func TestAnEmptyOptionalInputFillsACommandItemWithEmptyText(t *testing.T) {
+	h := newHarness()
+	task := withRunTask(t, claimed(t, "prod", selectionOf("migrate")), []string{"migrate", "{input.note}"}, "")
+	task.Run.Inputs = []byte(`{"note":""}`)
+	out, m := h.run(t, task)
+	if out.State != "succeeded" {
+		t.Fatalf("State = %q (%s %s)", out.State, out.FailureShort, out.FailureDetail)
+	}
+	if got := serviceOf(t, m, "web").Steps[0].Command; len(got) != 2 || got[0] != "migrate" || got[1] != "" {
+		t.Errorf("command = %q, want [migrate \"\"]", got)
+	}
+}

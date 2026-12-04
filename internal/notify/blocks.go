@@ -2,6 +2,7 @@ package notify
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -73,7 +74,7 @@ func Compose(e Event, publicURL string) Message {
 		fields = append(fields, field("Requested by", requester), field("Environment", fmt.Sprintf("%s (%s)", env, label)))
 		fields = append(fields, groupFields(e.Groups)...)
 		if len(e.Inputs) > 0 {
-			fields = append(fields, field("Inputs", strings.Join(inputLines(e.Inputs), "\n")))
+			fields = append(fields, field("Inputs", capLines(inputLines(e.Inputs), maxInputsFieldRunes)))
 		}
 		buttonText, buttonPrimary = "Review and approve", true
 		if e.ApprovalExpires > 0 {
@@ -206,4 +207,45 @@ func durationWords(d time.Duration) string {
 	default:
 		return fmt.Sprintf("%dh %dm", s/3600, (s%3600)/60)
 	}
+}
+
+// maxInputsFieldRunes keeps the Inputs field well inside what Slack accepts for
+// one field (3000 characters), whatever the job asks.
+const maxInputsFieldRunes = 1900
+
+var partialEntity = regexp.MustCompile(`&[a-z]*$`)
+
+// capLines joins already escaped lines with newlines, at most limit characters,
+// ending with "…" when lines had to be left out. It never cuts an escape such as
+// &amp; in half.
+func capLines(lines []string, limit int) string {
+	var out strings.Builder
+	used := 0
+	for _, line := range lines {
+		n := len([]rune(line))
+		if used > 0 {
+			n++
+		}
+		if used+n > limit-1 { // one character is kept for the ellipsis
+			room := limit - 1 - used
+			if used > 0 {
+				room--
+			}
+			if used == 0 || room > 20 {
+				if used > 0 {
+					out.WriteString("\n")
+				}
+				cut := string([]rune(line)[:max(room, 0)])
+				out.WriteString(partialEntity.ReplaceAllString(cut, ""))
+			}
+			out.WriteString("…")
+			return out.String()
+		}
+		if used > 0 {
+			out.WriteString("\n")
+		}
+		out.WriteString(line)
+		used += n
+	}
+	return out.String()
 }

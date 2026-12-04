@@ -2,6 +2,7 @@ package notify
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -248,5 +249,31 @@ func TestApprovalRequestListsTheRunsInputs(t *testing.T) {
 	m, _ = render(t, e)
 	if strings.Contains(strings.Join(texts(m.Attachments[0].Blocks), "\n"), "*Inputs*") {
 		t.Error("a run without inputs shows an Inputs field")
+	}
+}
+
+func TestTheInputsFieldIsCappedSoSlackKeepsTheMessage(t *testing.T) {
+	e := richEvent(KindApprovalRequested, "waiting_approval")
+	for i := 0; i < 20; i++ {
+		e.Inputs = append(e.Inputs, InputValue{Name: fmt.Sprintf("Input %d", i), Value: strings.Repeat("&<", 100)})
+	}
+	m, _ := render(t, e)
+	var inputs string
+	for _, text := range texts(m.Attachments[0].Blocks) {
+		if strings.HasPrefix(text, "*Inputs*\n") {
+			inputs = text
+		}
+	}
+	if inputs == "" {
+		t.Fatal("no Inputs field")
+	}
+	if n := len([]rune(inputs)); n > 1950 {
+		t.Errorf("Inputs field is %d characters, want at most about 1900 (plus its heading)", n)
+	}
+	if !strings.HasSuffix(inputs, "…") {
+		t.Errorf("a capped field should end with an ellipsis, ends %q", inputs[len(inputs)-10:])
+	}
+	if strings.Contains(inputs[:len(inputs)-len("…")], "&&") || strings.HasSuffix(strings.TrimSuffix(inputs, "…"), "&am") {
+		t.Errorf("the cap cut an escape in half: ...%q", inputs[len(inputs)-12:])
 	}
 }

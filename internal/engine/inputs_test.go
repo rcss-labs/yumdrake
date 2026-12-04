@@ -77,22 +77,43 @@ func TestBuildRefusesAFieldThatAnInputFillsWithNothing(t *testing.T) {
 		name  string
 		step  spec.Step
 		field string
+		named bool // the problem names the input (a size); a message text is refused by its own shape check
 	}{
-		{"ecs-scale size", spec.Step{Name: "scale", Use: "ecs-scale", Group: "g", Desired: "{input.n}"}, "desired"},
-		{"slack-message text", spec.Step{Name: "say", Use: "slack-message", Group: "g", Channel: "#ops", Text: "{input.n}"}, "text"},
+		{"ecs-scale size", spec.Step{Name: "scale", Use: "ecs-scale", Group: "g", Desired: "{input.n}"}, "desired", true},
+		{"slack-message text", spec.Step{Name: "say", Use: "slack-message", Group: "g", Channel: "#ops", Text: "{input.n}"}, "text", false},
 	}
 	for _, c := range cases {
 		job, inv := whenFixture(c.step)
 		job.Inputs = []spec.Input{{Name: "n", Type: spec.InputText, Title: "n", MaxLength: 20}}
 		_, problems := BuildWithInputs(job, inv, "staging", bothServices(), map[string]string{"n": ""})
 		text := problems.Error()
-		for _, fragment := range []string{`step "` + c.step.Name + `"`, c.field, `input "n"`, "empty"} {
+		for _, fragment := range []string{`step "` + c.step.Name + `"`, c.field, "empty"} {
 			if !strings.Contains(text, fragment) {
 				t.Errorf("%s: problems %q lack %q", c.name, text, fragment)
 			}
 		}
+		if c.named && !strings.Contains(text, `input "n"`) {
+			t.Errorf("%s: problems %q do not name the input", c.name, text)
+		}
 		if _, problems = BuildWithInputs(job, inv, "staging", bothServices(), map[string]string{"n": "3"}); len(problems) > 0 {
 			t.Errorf("%s: a given value: %v", c.name, problems)
+		}
+	}
+}
+
+// An optional text input is the empty text by design: only a size field reads
+// empty as "not given", so elsewhere an empty value is accepted and planned as
+// empty text.
+func TestBuildAcceptsAnEmptyOptionalInputWhereEmptyIsAValue(t *testing.T) {
+	steps := []spec.Step{
+		{Name: "code", Use: "run-code", Group: "g", Image: "img:1", Env: map[string]string{"NOTE": "{input.n}"}},
+		{Name: "migrate", Use: "ecs-run-task", Group: "g", Command: []string{"migrate", "{input.n}"}},
+	}
+	for _, step := range steps {
+		job, inv := whenFixture(step)
+		job.Inputs = []spec.Input{{Name: "n", Type: spec.InputText, Title: "n", MaxLength: 20}}
+		if _, problems := BuildWithInputs(job, inv, "staging", bothServices(), map[string]string{"n": ""}); len(problems) > 0 {
+			t.Errorf("%s: an empty optional input is refused: %v", step.Name, problems)
 		}
 	}
 }

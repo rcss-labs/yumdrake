@@ -44,7 +44,7 @@ func shapeInputs(snapshot, stored []byte) []inputView {
 // inputTexts turns the answers of a request (JSON text, numbers and booleans)
 // into the text each fills in. A value of another shape is a problem named by
 // its input; every other rule is the job's, checked by the engine.
-func inputTexts(given map[string]any) (map[string]string, *engine.InputsError) {
+func inputTexts(given map[string]any) (map[string]string, error) {
 	texts := make(map[string]string, len(given))
 	var problems spec.Problems
 	for name, value := range given {
