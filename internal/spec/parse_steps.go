@@ -864,25 +864,48 @@ func (p *parser) cfInvalidationStep(n *yaml.Node, fields map[string]*yaml.Node, 
 	}
 }
 
+// verifyURL reads the address of a verify step or of a health block: text with
+// placeholders that starts as an http:// or https:// address.
+func (p *parser) verifyURL(node *yaml.Node, context string) string {
+	value := p.template(node, context)
+	if value != "" && !strings.HasPrefix(value, "http://") && !strings.HasPrefix(value, "https://") && !strings.HasPrefix(value, "{") {
+		p.add(node.Line, "%s %q is invalid: expected an http:// or https:// address", context, value)
+	}
+	return value
+}
+
+// expectText reads the text a verify answer must hold.
+func (p *parser) expectText(node *yaml.Node, context string) string {
+	value := p.text(node, context)
+	if len(value) > maxExpectTextBytes {
+		p.add(node.Line, "%s is %d bytes, at most %d are allowed", context, len(value), maxExpectTextBytes)
+	}
+	return value
+}
+
 func (p *parser) verifyStep(fields map[string]*yaml.Node, step *Step) {
-	if node := fields["url"]; node != nil {
-		step.URL = p.template(node, "url")
-		if step.URL != "" && !strings.HasPrefix(step.URL, "http://") && !strings.HasPrefix(step.URL, "https://") && !strings.HasPrefix(step.URL, "{") {
-			p.add(node.Line, "url %q is invalid: expected an http:// or https:// address", step.URL)
+	if node := fields["health"]; node != nil {
+		if on := p.boolean(node, "health"); on != nil {
+			step.Health = *on
 		}
 	}
+	if node := fields["url"]; node != nil {
+		step.URL = p.verifyURL(node, "url")
+		if step.Health {
+			p.add(node.Line, "a verify step takes health or url, not both")
+		}
+	}
+	// What the answer must be applies to the address the step asks: its own url
+	// or the service's health address.
 	if node := fields["expect_status"]; node != nil {
 		step.ExpectStatus = p.integer(node, "expect_status", 100, 599)
-		if step.URL == "" {
+		if step.URL == "" && !step.Health {
 			p.add(node.Line, "expect_status needs url: it is the answer expected from that address")
 		}
 	}
 	if node := fields["expect_text"]; node != nil {
-		step.ExpectText = p.text(node, "expect_text")
-		if len(step.ExpectText) > maxExpectTextBytes {
-			p.add(node.Line, "expect_text is %d bytes, at most %d are allowed", len(step.ExpectText), maxExpectTextBytes)
-		}
-		if step.URL == "" {
+		step.ExpectText = p.expectText(node, "expect_text")
+		if step.URL == "" && !step.Health {
 			p.add(node.Line, "expect_text needs url: it is the text expected in the answer from that address")
 		}
 	}

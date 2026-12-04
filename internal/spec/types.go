@@ -131,10 +131,24 @@ type ServiceEnv struct {
 	Logs *LogsBlock `json:"logs,omitempty"`
 	// Events names EventBridge rules by tags (and optionally a bus), for the
 	// events-rule step; nil when the environment has none.
-	Events   *TagSelector `json:"events,omitempty"`
+	Events *TagSelector `json:"events,omitempty"`
+	// Health is the address a verify step with health: true checks; nil when
+	// the environment has none.
+	Health   *HealthBlock `json:"health,omitempty"`
 	EnvFiles []EnvFile    `json:"env_files"`
 	Tomls    []Toml       `json:"tomls"`
 	Line     int          `json:"line"`
+}
+
+// HealthBlock is the health address of a service in one environment: what a
+// verify step with health: true asks. URL may use placeholders, as the url of a
+// verify step does; ExpectStatus 0 means 200 and ExpectText "" means no text is
+// looked for.
+type HealthBlock struct {
+	URL          string `json:"url"`
+	ExpectStatus int    `json:"expect_status,omitempty"`
+	ExpectText   string `json:"expect_text,omitempty"`
+	Line         int    `json:"line,omitempty"`
 }
 
 // TagSelector finds AWS resources by tags in one region of the environment's
@@ -211,6 +225,9 @@ func (e ServiceEnv) HasEC2() bool { return e.EC2 != nil }
 
 // HasEvents says whether the environment names EventBridge rules.
 func (e ServiceEnv) HasEvents() bool { return e.Events != nil }
+
+// HasHealth says whether the environment has a health address.
+func (e ServiceEnv) HasHealth() bool { return e.Health != nil }
 
 // HasASG says whether the environment names Auto Scaling groups.
 func (e ServiceEnv) HasASG() bool { return e.ASG != nil }
@@ -352,7 +369,9 @@ type Step struct {
 	// Retry says the step may be tried again after a leg fails; nil means once.
 	Retry *Retry `json:"retry,omitempty"`
 
-	// verify with a URL
+	// verify with a URL, or with Health: the URL, status and text come from
+	// the service's health block (see WithHealth).
+	Health       bool   `json:"health,omitempty"`
 	URL          string `json:"url,omitempty"`
 	ExpectStatus int    `json:"expect_status,omitempty"` // 0 means 200
 	ExpectText   string `json:"expect_text,omitempty"`

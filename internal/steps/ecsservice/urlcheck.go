@@ -110,6 +110,11 @@ func (l *leg) prepareURL() *queue.Outcome {
 		}
 		l.probe = &urlProbe{url: plan.URL, expectStatus: status, expectText: plan.ExpectText, net: network}
 	}
+	// A step with health checks the service's health address and nothing in ECS,
+	// whether the service has ECS fields or not.
+	if l.probe != nil && plan.Health {
+		l.urlOnly = true
+	}
 	if l.service.ECSService == "" {
 		if l.probe == nil {
 			l.env.Log("error", "The service has no ECS fields and the step has no url: there is nothing to check.")

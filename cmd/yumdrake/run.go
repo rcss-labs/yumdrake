@@ -499,6 +499,9 @@ func describeAction(step stepmf.StepPlan) string {
 		return fmt.Sprintf("post to %s: %q", step.Channel, text)
 	case "verify":
 		text := fmt.Sprintf("check that %s answers %d", step.URL, step.ExpectStatus)
+		if step.Health {
+			text = fmt.Sprintf("check the health address %s answers %d", step.URL, step.ExpectStatus)
+		}
 		if step.ExpectText != "" {
 			text += fmt.Sprintf(" and contains %q", step.ExpectText)
 		}

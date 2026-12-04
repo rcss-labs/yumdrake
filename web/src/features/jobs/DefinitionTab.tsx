@@ -98,6 +98,7 @@ function actionFacts(step: JobStep): string[] {
   if (step.origin) facts.push(`Switches to origin: ${step.origin}`);
   if (step.paths && step.paths.length > 0)
     facts.push(`Invalidates: ${list(step.paths)}`);
+  if (step.health) facts.push("Checks the health address of each service");
   if (step.url) facts.push(`URL: ${step.url}`);
   if (step.expect_status) facts.push(`Expects status ${step.expect_status}`);
   if (step.expect_text) facts.push(`Expects text: ${step.expect_text}`);

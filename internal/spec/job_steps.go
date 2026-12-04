@@ -88,7 +88,11 @@ func validateStepsAgainstInventory(job Job, inv Inventory, add addProblem) {
 			if kind == "logs" {
 				report(step.Line, "step %q uses log-check, but no service of group %q has a logs block or an ECS service in an environment the job may run in", step.Name, group.ID)
 			} else {
-				report(step.Line, "step %q uses %s, but no service of group %q has %s block in an environment the job may run in", step.Name, step.Use, group.ID, withArticle(kind))
+				uses := step.Use
+				if kind == "health" {
+					uses = "verify with health"
+				}
+				report(step.Line, "step %q uses %s, but no service of group %q has %s block in an environment the job may run in", step.Name, uses, group.ID, withArticle(kind))
 			}
 		}
 		memo := newStepMemo(step)
@@ -137,9 +141,17 @@ func validateStepsAgainstInventory(job Job, inv Inventory, add addProblem) {
 						}
 					}
 				}
-				result := memo.get(environment, values, func() stepEvaluation {
-					return evaluateStep(step, values, foreign, check, environment, accounts)
-				})
+				var result stepEvaluation
+				if step.Health {
+					// The address comes from this service's block, so the result is
+					// not shared with other services; the block's address gets the
+					// checks of a url written on the step.
+					result = evaluateStep(step.WithHealth(block.Health), values, foreign, check, environment, accounts)
+				} else {
+					result = memo.get(environment, values, func() stepEvaluation {
+						return evaluateStep(step, values, foreign, check, environment, accounts)
+					})
+				}
 				if result.expandErr != "" {
 					report(step.Line, "step %q, service %q in environment %q: %s", step.Name, name, environment.Name, result.expandErr)
 					continue
@@ -160,7 +172,7 @@ func validateStepsAgainstInventory(job Job, inv Inventory, add addProblem) {
 
 // withArticle puts "a" or "an" before the name of a service block.
 func withArticle(kind string) string {
-	if kind == "lambda" {
+	if kind == "lambda" || kind == "health" {
 		return "a " + kind
 	}
 	return "an " + kind
