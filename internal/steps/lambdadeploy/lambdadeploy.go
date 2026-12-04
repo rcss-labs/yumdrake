@@ -594,6 +594,7 @@ func (l *leg) updateDone() bool {
 func (l *leg) finish(res Result) queue.Outcome {
 	out := l.end("succeeded", "", "")
 	out.Result, _ = json.Marshal(res)
+	out.Outputs = map[string]string{"version": res.Version, "code_sha256": res.CodeSHA256}
 	return out
 }
 

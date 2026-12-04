@@ -39,6 +39,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/steps/githubworkflow"
 	"github.com/rcss-labs/yumdrake/internal/steps/lambdadeploy"
 	"github.com/rcss-labs/yumdrake/internal/steps/lambdainvoke"
+	"github.com/rcss-labs/yumdrake/internal/steps/outputguard"
 	"github.com/rcss-labs/yumdrake/internal/steps/resolve"
 	"github.com/rcss-labs/yumdrake/internal/steps/revalidate"
 	"github.com/rcss-labs/yumdrake/internal/steps/runcode"
@@ -53,6 +54,21 @@ type Registrar interface {
 	Register(kind string, e runner.Executor)
 }
 
+// guardingRegistrar puts the output guard around every action that has fixed
+// outputs (spec.FixedOutputs), so no registration of one can skip it. The
+// table decides which: an action added to it is guarded without a change here.
+type guardingRegistrar struct {
+	Registrar
+	secrets outputguard.SecretCheck
+}
+
+func (g guardingRegistrar) Register(kind string, e runner.Executor) {
+	if len(spec.FixedOutputs(kind)) > 0 {
+		e = outputguard.Guard(kind, e, g.secrets)
+	}
+	g.Registrar.Register(kind, e)
+}
+
 // RegisterExecutors registers the real executors on r, replacing any fakes
 // registered earlier under those names: "resolve", "revalidate",
 // "copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown",
@@ -64,6 +80,11 @@ func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner,
 	if err != nil {
 		return err
 	}
+	// The actions with fixed outputs are registered through guarded: whatever
+	// they report is settled like the outputs of a run-code step, and checked
+	// against the secrets of the run with the runner's own identity.
+	secretCheck := outputguard.SecretCheck(runcode.RunSecretCheck(runcode.NewSecrets(id.awsConfig)))
+	r = guardingRegistrar{Registrar: r, secrets: secretCheck}
 	copies, err := artifactStore(cfg, id)
 	if err != nil {
 		return err

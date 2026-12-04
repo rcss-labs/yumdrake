@@ -134,6 +134,26 @@ func outputControl(r rune) bool {
 	return unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp)
 }
 
+// CleanOutputValue makes the text an action reports into a value that meets the
+// limits of an output: invalid UTF-8 and the characters an output may not hold
+// are removed, then it is cut to MaxOutputValueLength characters. cut says it
+// was cut. A value an action reports is stored like this and never fails the
+// step that did its work (the file of a run-code step, which the code writes,
+// is refused instead: see ParseOutputsFile).
+func CleanOutputValue(text string) (value string, cut bool) {
+	text = strings.ToValidUTF8(text, "")
+	text = strings.Map(func(r rune) rune {
+		if outputControl(r) {
+			return -1
+		}
+		return r
+	}, text)
+	if utf8.RuneCountInString(text) <= MaxOutputValueLength {
+		return text, false
+	}
+	return string([]rune(text)[:MaxOutputValueLength]), true
+}
+
 // OutputRefs lists the outputs a step reads, in the order of its fields.
 func (j Job) OutputRefs(step Step) []OutputRef {
 	var refs []OutputRef

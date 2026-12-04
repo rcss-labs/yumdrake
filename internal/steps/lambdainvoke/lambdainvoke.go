@@ -359,7 +359,9 @@ func (l *leg) judge(rec record) queue.Outcome {
 		return fail(short, "the answer begins: "+excerpt(rec.Answer, shownErrorChars))
 	}
 	l.env.Log("ok", fmt.Sprintf("%s answered with status 200.", function))
-	out := queue.Outcome{State: "succeeded"}
+	// The answer is what the function chose to say: the guard around the executor
+	// cuts it, takes control characters out and refuses it when it holds a secret.
+	out := queue.Outcome{State: "succeeded", Outputs: map[string]string{"status": strconv.Itoa(int(rec.StatusCode)), "result": rec.Answer}}
 	out.Result, _ = json.Marshal(Result{Function: function, Region: l.plan.Lambda.Region, Qualifier: l.plan.Qualifier, StatusCode: rec.StatusCode, ExecutedVersion: rec.ExecutedVersion})
 	return out
 }

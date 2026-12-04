@@ -209,7 +209,7 @@ func (l *leg) checkout() queue.Outcome {
 		Files: files, Bytes: total, Commit: plan.Commit,
 		KeptOutputs: []pin.Output{{Path: plan.To, Kind: string(workspace.Folder), ETag: entry.ETag, VersionID: entry.VersionID, Size: entry.Size}},
 	})
-	return queue.Outcome{State: "succeeded", Result: raw}
+	return queue.Outcome{State: "succeeded", Result: raw, Outputs: map[string]string{"commit": plan.Commit}}
 }
 
 // errLayout says the archive is not shaped like GitHub's: one top folder.
