@@ -46,6 +46,9 @@ type Leg struct {
 	// FreezesInput), so the runner needs no access to the tables it comes from.
 	// Nil means nothing.
 	Input []byte
+	// Outputs are the values a succeeded run-code step wrote for later steps
+	// (name to text); nil when it wrote none.
+	Outputs map[string]string
 }
 
 // Op is one external change a leg makes, recorded before and after it is made.
@@ -61,13 +64,13 @@ type Op struct {
 
 const legColumns = `id, run_id, step_id, kind, service, version, state, attempt, generation, lease_expiries, runner_id,
 	lease_until, cancel_requested, resume, result, failure_short, failure_detail,
-	queued_at, started_at, finished_at, input, try, retry_at`
+	queued_at, started_at, finished_at, input, try, retry_at, outputs`
 
 func scanLeg(r rowScanner) (Leg, error) {
 	var l Leg
 	err := r.Scan(&l.ID, &l.RunID, &l.StepID, &l.Kind, &l.Service, &l.Version, &l.State, &l.Attempt,
 		&l.Generation, &l.LeaseExpiries, &l.RunnerID, &l.LeaseUntil, &l.CancelRequested, &l.Resume, &l.Result,
-		&l.FailureShort, &l.FailureDetail, &l.QueuedAt, &l.StartedAt, &l.FinishedAt, &l.Input, &l.Try, &l.RetryAt)
+		&l.FailureShort, &l.FailureDetail, &l.QueuedAt, &l.StartedAt, &l.FinishedAt, &l.Input, &l.Try, &l.RetryAt, &l.Outputs)
 	return l, err
 }
 
@@ -325,7 +328,7 @@ func RetryLeg(ctx context.Context, tx DBTX, legID int64, fromTry int, wait time.
 		`UPDATE legs SET state = 'pending', try = try + 1,
 			retry_at = $3::timestamptz + make_interval(secs => $4::float8),
 			attempt = 0, lease_expiries = 0, runner_id = '', lease_until = NULL, cancel_requested = false,
-			resume = NULL, result = NULL, failure_short = '', failure_detail = '',
+			resume = NULL, result = NULL, outputs = NULL, failure_short = '', failure_detail = '',
 			queued_at = NULL, started_at = NULL, finished_at = NULL
 		 WHERE id = $1 AND state = 'failed' AND try = $2
 		 RETURNING run_id`, legID, fromTry, dbTime(now), wait.Seconds()).Scan(&runID)

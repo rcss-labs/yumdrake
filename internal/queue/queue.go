@@ -14,6 +14,7 @@ package queue
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -56,6 +57,9 @@ type Claimed struct {
 type Outcome struct {
 	State, FailureShort, FailureDetail string
 	Result                             []byte
+	// Outputs are the values a succeeded run-code step wrote for later steps
+	// (name to text); nil for a leg that wrote none.
+	Outputs map[string]string
 }
 
 // Queue hands legs to runners under a lease.
@@ -201,9 +205,37 @@ func (q *Queue) Complete(ctx context.Context, legID, generation int64, o Outcome
 	}
 	return q.guarded(ctx, "complete",
 		`UPDATE legs SET state = $3, result = $4, failure_short = $5, failure_detail = $6,
-			finished_at = coalesce($7::timestamptz, now()), lease_until = NULL
+			finished_at = coalesce($7::timestamptz, now()), lease_until = NULL, outputs = $8
 		 WHERE id = $1 AND `+heldBy,
-		legID, generation, o.State, jsonOrNull(o.Result), o.FailureShort, o.FailureDetail, q.at())
+		legID, generation, o.State, jsonOrNull(o.Result), o.FailureShort, o.FailureDetail, q.at(), outputsJSON(o))
+}
+
+// outputsJSON is what the outputs column keeps: the values of a succeeded leg
+// that wrote some, else NULL.
+func outputsJSON(o Outcome) any {
+	if o.State != "succeeded" || len(o.Outputs) == 0 {
+		return nil
+	}
+	data, err := json.Marshal(o.Outputs)
+	if err != nil {
+		return nil
+	}
+	return data
+}
+
+// LegOutputs returns the outputs of the succeeded leg of the step and service in
+// the run; found is false when there is no such leg or it wrote none.
+func (q *Queue) LegOutputs(ctx context.Context, runID int64, stepName, service string) (map[string]string, bool, error) {
+	var outputs map[string]string
+	err := q.pool.QueryRow(ctx, `SELECT l.outputs FROM legs l JOIN run_steps st ON st.id = l.step_id
+		WHERE l.run_id = $1 AND st.name = $2 AND l.service = $3 AND l.state = 'succeeded'`, runID, stepName, service).Scan(&outputs)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("leg outputs: %w", store.MapError(err))
+	}
+	return outputs, outputs != nil, nil
 }
 
 // Release gives the leg back to the queue: state queued, no lease. runner_id

@@ -144,6 +144,7 @@ func TestOutputUseRefusals(t *testing.T) {
 // outputShapes says how to write {steps.build.bundle} into each step field for
 // the table below. A field of stepFields missing here fails the test, so a
 // field added later has to be classified.
+//
 //nolint:gosec // field shapes, not credentials
 var outputShapes = map[string]string{
 	"needs": `["{steps.build.bundle}"]`, "keep": `["{steps.build.bundle}"]`, "last": `["{steps.build.bundle}"]`,

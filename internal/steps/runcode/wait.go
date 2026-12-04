@@ -204,6 +204,10 @@ func (l *leg) exitFailure(status int) verdict {
 		l.env.Log("error", "The task could not set up the workspace files.")
 		return ended("failed", "the task could not download the workspace files the code needs", "the image needs sh, tar and curl (and awk and mkfifo for a step that uses secrets), and the subnets need a route to S3; the log says which")
 	case StatusKeep:
+		if l.declaresOutputs() {
+			l.env.Log("error", "The code finished, but a path to keep or the outputs file was not usable.")
+			return ended("failed", "the code finished but a path to keep or the outputs file was missing, held a link, was too large or could not be uploaded", "the log says which")
+		}
 		l.env.Log("error", "The code finished, but a path to keep was not usable.")
 		return ended("failed", "the code finished but a path to keep was missing, held a link, or could not be uploaded", "the log says which")
 	case StatusCodeCollides:
