@@ -43,9 +43,10 @@ var (
 	environmentFields = []string{"name", "label", "config_fallback"}
 	serviceFile       = []string{"name", "versions", "environments"}
 	versionsFields    = []string{"pattern", "sort", "limit", "from", "account"}
-	serviceEnvFields  = []string{"ecs_service", "ecr_repository", "vars", "ec2", "asg", "events", "lambda", "env_files", "tomls"}
+	serviceEnvFields  = []string{"ecs_service", "ecr_repository", "vars", "ec2", "asg", "events", "lambda", "health", "env_files", "tomls"}
 	tagSelectorFields = []string{"region", "tags"}
 	lambdaFields      = []string{"function", "region"}
+	healthFields      = []string{"url", "expect_status", "expect_text"}
 	// eventsSelectorFields is the events block: a tag selector plus the bus.
 	eventsSelectorFields = []string{"region", "tags", "bus"}
 	envFileFields        = []string{"name", "source_env_path", "destination_env_path"}
@@ -63,7 +64,7 @@ var (
 		"image", "code", "path", "keep", "env", "secrets", "cpu", "memory", "retries_on_interruption", "cache",
 		"delete", "last", "cache_control", "allow_shrink", "replace_all",
 		"distribution", "paths",
-		"url", "expect_status", "expect_text",
+		"url", "expect_status", "expect_text", "health",
 		"min", "max", "desired",
 		"alias", "payload", "qualifier",
 		"command", "container",
@@ -882,6 +883,7 @@ func (p *parser) serviceEnv(n *yaml.Node) ServiceEnv {
 	env.ASG = p.tagSelector(fields["asg"], "asg")
 	env.Events = p.tagSelector(fields["events"], "events")
 	env.Lambda = p.lambdaBlock(fields["lambda"])
+	env.Health = p.healthBlock(fields["health"])
 	envFiles := p.optionalSequence(fields["env_files"], "env_files")
 	p.limitEntries(fields["env_files"], len(envFiles), "env_files", maxListEntries)
 	for _, item := range envFiles {
@@ -922,6 +924,30 @@ func (p *parser) lambdaBlock(n *yaml.Node) *LambdaBlock {
 	block.Function = p.matching(p.require(fields, n, "function"), "lambda.function", functionNamePattern,
 		"a function name (letters, digits, - and _, at most 64 characters), not an ARN and without a qualifier")
 	block.Region = p.matching(p.require(fields, n, "region"), "lambda.region", awsRegionPattern, "a region such as eu-central-1")
+	return block
+}
+
+// healthBlock reads a health block: the address of the service and what its
+// answer must be. The address follows the rules of the url of a verify step. It
+// returns nil when the block is absent.
+func (p *parser) healthBlock(n *yaml.Node) *HealthBlock {
+	if n == nil {
+		return nil
+	}
+	block := &HealthBlock{Line: n.Line}
+	fields := p.fields(n, "health", healthFields...)
+	if fields == nil {
+		return block
+	}
+	if node := p.require(fields, n, "url"); node != nil {
+		block.URL = p.verifyURL(node, "health.url")
+	}
+	if node := fields["expect_status"]; node != nil {
+		block.ExpectStatus = p.integer(node, "health.expect_status", 100, 599)
+	}
+	if node := fields["expect_text"]; node != nil {
+		block.ExpectText = p.expectText(node, "health.expect_text")
+	}
 	return block
 }
 
