@@ -216,6 +216,7 @@ func TestInputPlaceholdersInFieldsAndWhen(t *testing.T) {
 		{"text input that can never be an S3 location", reasonText, "  - {name: put, use: s3-action, group: site, do: put, from: workspace/a, to: \"s3://b/{input.reason}\"}\n", "once the placeholders are filled in"},
 		{"account field", reasonText, "  - {name: del, use: s3-action, group: site, do: delete, target: \"s3://b/p/\", account: \"{input.reason}\"}\n", `account "{input.reason}": an account cannot depend on an input`},
 		{"from_account", reasonText, "  - {name: get, use: s3-action, group: site, do: get, from: \"s3://b/p\", from_account: \"11111111{input.reason}\", to: out}\n", `from_account "11111111{input.reason}": an account cannot depend on an input`},
+		{"from_account of ecr-promote", reasonText, "  - {name: promote, use: ecr-promote, group: site, from: apps/x, from_account: \"11111111{input.reason}\"}\n", `from_account "11111111{input.reason}": an account cannot depend on an input`},
 		{"promote destination", reasonText, "  - {name: pub, use: s3-publish, group: site, from: out, to: \"s3://b/p/\", to_account: \"{input.reason}\"}\n", `to_account "{input.reason}": an account cannot depend on an input`},
 		{"distribution account", reasonText, "  - {name: inv, use: cf-invalidation, group: site, distribution: \"arn:aws:cloudfront::{input.reason}:distribution/E1\"}\n", `an account cannot depend on an input`},
 		{"whole distribution", reasonText, "  - {name: inv, use: cf-invalidation, group: site, distribution: \"{input.reason}\"}\n", `an account cannot depend on an input`},
@@ -378,6 +379,14 @@ func TestATextInputInAPayloadStaysOneStringValue(t *testing.T) {
 	got := filledPayload(t, `{"who": "{input.n}"}`, map[string]string{"input.n": hostile})
 	if len(got) != 1 || got["who"] != hostile {
 		t.Errorf("payload = %v, want the single key who holding the text as it was", got)
+	}
+}
+
+func TestAnInputAfterAnEscapedQuoteIsStillInsideTheString(t *testing.T) {
+	hostile := `x","admin":true,"y":"`
+	got := filledPayload(t, `{"who": "\"{input.n}"}`, map[string]string{"input.n": hostile})
+	if len(got) != 1 || got["who"] != `"`+hostile {
+		t.Errorf("payload = %v, want the single key who holding a quote and the text as it was", got)
 	}
 }
 
