@@ -154,6 +154,7 @@ The options that choose what a run deploys are the same for `plan` and `run`:
 | `--set GROUP=VERSION` | Deploy the whole group at `VERSION`. Repeatable. Not allowed for a group that takes no version (the error is `group "x" takes no version: none of its steps deploys a version`). |
 | `--set GROUP.SERVICE=VERSION` | Give one service of the group its own version. |
 | `--only NAME[,NAME]...` | Narrow the selection to these groups or services. |
+| `--input NAME=VALUE` | Answer one of the job's [inputs](yaml-reference.md#inputs). Repeatable. The first `=` splits the name from the value. A missing `=` or an input given twice is a usage error (exit `2`); an unknown name or a bad value is refused by the server, naming the input. |
 | `--latest` | A group with no `--set` takes its newest common version. A group that takes no version is skipped. |
 
 A group needs a version when one of its steps uses `copy-config` or `ecs-deploy`, or writes `{version}` in one of its fields (as the file actions of a frontend job do). A group whose steps only use `ecs-restart`, `verify`, `ecs-shutdown` or `ecs-resume`, or file actions that do not write `{version}`, is selected without `--set`, and its services show in the plan with no version change. For a service listed from S3 the version is the name of a folder of the build bucket, such as `--set site=2.1.0`.

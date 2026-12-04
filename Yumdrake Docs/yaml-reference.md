@@ -260,6 +260,7 @@ steps:
 | `groups` | mapping | Yes | At least one group. The key is the group id (a name). |
 | `groups.<id>.label` | string | No | A display name. |
 | `groups.<id>.services` | list | Yes | At least one service name. Each service must exist in the inventory, appear in only one group of the job and only once, and the group needs at least one service in an environment the job's labels allow. |
+| `inputs` | mapping | No | Questions the person starting a run answers. See [Inputs](#inputs). |
 | `approval` | mapping | No | When present, `when` is required. |
 | `approval.when.labels` | list | Yes, with `approval` | Labels, each also listed in `environment.labels`. A run in an environment with one of these labels needs approval. |
 | `approval.expires` | duration | No | How long an approver has. Default `24h`. |
@@ -359,8 +360,71 @@ A name in braces in a field that takes placeholders is filled in once for every 
 | `{account}` | The environment's AWS account. |
 | `{run}` | The run's number. Refused in an account field (`an account cannot depend on {run}`). |
 | any var | The var of the service in that environment. |
+| `{input.name}` | The answer to the job's input `name`. See [Inputs](#inputs). Refused in an account field (`an account cannot depend on an input`). |
 
 Placeholders work in: `ref` (`git-checkout`), `from` and `from_account` (`s3-action` `get`), `to` and `to_account` (`put`), `target` and `account` (`delete`), the values of `env`, `to` and `to_account` of `s3-publish`, `distribution` and `paths` of `cf-invalidation`, and `url` of `verify`. They never work in a workspace path, in `image` or in `code`. `{{` and `}}` write a literal brace. An unknown name is an error (`unknown placeholder {x}`), found in every environment the job may run in when the file is read. Once filled in, an account must be 12 digits, an S3 location well formed, a distribution an ARN and a URL an `http` or `https` address.
+
+### Inputs
+
+A job can ask questions when a run starts, so "resize to 4" and "resize to 8" are not two jobs. The answers fill `{input.name}` in the fields that take placeholders, and in `when`.
+
+```yaml
+inputs:
+  workers:
+    title: Number of workers
+    type: integer
+    min: 0
+    max: 20
+    default: 4
+  clear_cdn:
+    title: Also clear the CDN
+    type: boolean
+    default: false
+  reason:
+    title: Why
+    type: text
+    required: true
+    max_length: 200
+  tier:
+    type: choice
+    options: [small, large]
+    default: small
+
+steps:
+  - name: resize
+    use: asg-action
+    group: workers
+    do: set
+    desired: "{input.workers}"
+  - name: invalidate
+    use: cf-invalidation
+    group: frontends
+    when: '{input.clear_cdn} == "true"'
+```
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `type` | string | Required: `text`, `integer`, `boolean` or `choice`. |
+| `title` | string | The label of the question. Default: the input's name. |
+| `help` | string | A line of explanation under the question. |
+| `default` | | The answer when none is given. For `choice` it must be one of `options`. |
+| `required` | boolean | Default false. A person must give an answer. An `integer` or `choice` input needs a `default` or `required`. A `text` input without either is the empty text, a `boolean` without a default is `false`. |
+| `min`, `max` | integer | `integer` only. Inclusive limits, within plus or minus 1000000000. |
+| `max_length` | integer | `text` only. Default and ceiling 500. |
+| `pattern` | string | `text` only. A regular expression the whole value must match. |
+| `options` | list | `choice` only. 2 to 50 texts. |
+
+Rules:
+
+- At most 20 inputs. A name follows the placeholder name rule (lowercase letters, digits and underscores, starting with a letter).
+- Values are plain text when used: an integer as digits, a boolean as `true` or `false`. In `when`, compare with a quoted text: `{input.clear_cdn} == "true"`.
+- A text value may not contain braces or control characters. Fields that have a shape (an S3 location, a URL, a number) are checked after filling in, when the run is created, and a bad result refuses the run and names the step and field.
+- `{input.x}` is refused in every account field (`an account cannot depend on an input`): which accounts a run touches, and so whether it needs approval, must not depend on what someone types.
+- `retry` and `timeout` take no input.
+- When the files are read, each step is checked with every input at a sample value (its default, else its minimum, its first option, `false` or one letter). An unknown input name is a problem (`unknown placeholder {input.x}`). A `when` that uses an input counts as possibly true, so the "never runs" problem is not raised for it.
+- The answers are fixed when the run is created, kept with the run and shown on the run page and in the approval request. They are not secret and there is no secret type.
+- A schedule keeps its answers and checks them again each time it fires; a job that has since gained a required input makes the firing refused. "Run the failed services again" reuses the run's answers. A restore takes none.
+- Not supported: secret inputs, inputs per service or group, lists, inputs that depend on other inputs, and defaults that are placeholders.
 
 ### When
 
