@@ -78,6 +78,9 @@ type StepPlan struct {
 	Name string `json:"name"`
 	Use  string `json:"use"`
 	Do   string `json:"do,omitempty"`
+	// OnFailure marks a step of the job's on_failure block: it runs only after
+	// the run has failed. It is part of the plan an approver reads.
+	OnFailure bool `json:"on_failure,omitempty"`
 
 	From        string `json:"from,omitempty"`
 	FromAccount string `json:"from_account,omitempty"`

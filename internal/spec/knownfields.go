@@ -64,6 +64,12 @@ func KnownFields(kind string) []string {
 		under("steps[].retry.", retryFields)
 		under("steps[].cache_control[].", cacheControlFields)
 		under("steps[].needs[].", needFields)
+		under("on_failure.", onFailureFields)
+		under("on_failure.steps[].", stepFields)
+		paths = append(paths, "on_failure.steps[].env.*", "on_failure.steps[].secrets.*", "on_failure.steps[].inputs.*")
+		under("on_failure.steps[].retry.", retryFields)
+		under("on_failure.steps[].cache_control[].", cacheControlFields)
+		under("on_failure.steps[].needs[].", needFields)
 	case "Steps":
 		under("", stepsFileKeys)
 		under("steps[].", stepFields)

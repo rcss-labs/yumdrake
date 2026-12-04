@@ -196,6 +196,25 @@
           { "$ref": "#/$defs/include" }
         ]
       }
+    },
+    "on_failure": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "description": "What happens after a run of this job fails: steps to run (planned and approved with the run, held back until it has failed) and whether Yumdrake then restores what the run changed. A run that succeeded, was cancelled or still has an unknown outcome runs none of it.",
+      "properties": {
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "description": "Ordinary steps, with names unique across the job and needs only among themselves. copy-config, ecs-deploy, lambda-deploy, s3-publish and ecr-promote are not allowed here, and neither is include.",
+          "items": { "$ref": "#/$defs/step" }
+        },
+        "restore": {
+          "type": "boolean",
+          "description": "After the steps (or at once when there are none), create the restore run the Restore button would, as the person who asked for the run. Every rule of a manual restore applies."
+        }
+      }
     }
   },
   "$defs": {

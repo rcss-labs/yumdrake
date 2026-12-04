@@ -86,7 +86,18 @@ type Decision struct {
 	// failed their last try.
 	RetryLegs  []LegRetry
 	GiveUpLegs []LegGiveUp
+	// StartFailureSteps says the run would end failed and has steps to run
+	// first: Advance records that they were released (once), and the legs this
+	// decision queues are the first of them.
+	StartFailureSteps bool
+	// RestoreAutomatically asks Advance to create the restore run of the job's
+	// on_failure.restore in the transaction that ends the run as failed.
+	RestoreAutomatically bool
 }
+
+// FailureStepsText is the wait reason of a run while it runs the steps of the
+// job's on_failure block.
+const FailureStepsText = "Running the steps for a run that failed or partly failed"
 
 // LegRetry says a failed leg gets another try.
 type LegRetry struct {
@@ -384,7 +395,7 @@ func decideRunning(v View) Decision {
 	retries, giveUps, legs := planRetries(v)
 	v.Legs = legs
 	var d Decision
-	if allSettled(v.Legs) {
+	if allSettled(decidingLegs(v)) {
 		d = finish(v, false)
 	} else {
 		d = scheduleStepLegs(v)
@@ -429,17 +440,108 @@ func planRetries(v View) (retries []LegRetry, giveUps []LegGiveUp, legs []store.
 	return retries, giveUps, legs
 }
 
-// finish applies the result precedence to a run whose legs are all settled.
-func finish(v View, cancelRequested bool) Decision {
-	switch {
-	case anyUnknown(v.Legs):
-		return Decision{NewState: "needs_reconciliation"} // keeps its locks
-	case cancelRequested:
-		return Decision{NewState: "cancelled", ReleaseLocks: true}
+// failureStepIDs are the ids of the run's steps of the on_failure phase.
+func failureStepIDs(steps []store.RunStep) map[int64]bool {
+	var ids map[int64]bool
+	for _, s := range steps {
+		if s.Phase == store.PhaseOnFailure {
+			if ids == nil {
+				ids = map[int64]bool{}
+			}
+			ids[s.ID] = true
+		}
 	}
-	succeeded, total := 0, 0
+	return ids
+}
+
+func isFailureLeg(l store.Leg, failure map[int64]bool) bool {
+	return l.Kind == "step" && l.StepID != nil && failure[*l.StepID]
+}
+
+// failureStepsReleased says the run has started the steps of its on_failure block.
+func failureStepsReleased(v View) bool { return v.Run.FailureStepsStartedAt != nil }
+
+// decidingLegs are the legs whose states decide whether the run is finished:
+// every leg, except that the legs of the failure steps count only once they
+// have been released (before that they wait, held back, and never block the end
+// of the run).
+func decidingLegs(v View) []store.Leg {
+	failure := failureStepIDs(v.Steps)
+	if len(failure) == 0 || failureStepsReleased(v) {
+		return v.Legs
+	}
+	legs := make([]store.Leg, 0, len(v.Legs))
 	for _, l := range v.Legs {
-		if l.Kind != "step" {
+		if !isFailureLeg(l, failure) {
+			legs = append(legs, l)
+		}
+	}
+	return legs
+}
+
+// heldLegs are the legs of failure steps that were never released and so will
+// never run once the run ends some other way: they are skipped.
+func heldLegs(v View) []int64 {
+	failure := failureStepIDs(v.Steps)
+	if len(failure) == 0 || failureStepsReleased(v) {
+		return nil
+	}
+	var ids []int64
+	for _, l := range v.Legs {
+		if isFailureLeg(l, failure) && l.State == legPending {
+			ids = append(ids, l.ID)
+		}
+	}
+	return ids
+}
+
+// restoresOnFailure says whether a failed deploy run restores itself: its job
+// asks for it. A restore run never does, whatever the job it belongs to says.
+func restoresOnFailure(run store.Run) bool {
+	if run.Kind != "deploy" {
+		return false
+	}
+	var job spec.Job
+	if err := json.Unmarshal(run.JobSnapshot, &job); err != nil {
+		return false
+	}
+	return job.RestoresOnFailure()
+}
+
+// finish applies the result precedence to a run whose legs are all settled
+// (the legs that decide, see decidingLegs).
+func finish(v View, cancelRequested bool) Decision {
+	legs := decidingLegs(v)
+	failure := failureStepIDs(v.Steps)
+	held := heldLegs(v)
+	switch {
+	case anyUnknown(legs):
+		return Decision{NewState: "needs_reconciliation"} // keeps its locks
+	case failureStepsReleased(v):
+		// The run already failed and its failure steps have run: it ends failed
+		// whatever happened since, a cancel included.
+		return endAfterFailureSteps(v, failure)
+	case cancelRequested:
+		return Decision{NewState: "cancelled", ReleaseLocks: true, SkipLegs: held}
+	}
+	end := ordinaryOutcome(legs, failure)
+	switch {
+	case end == "succeeded": // also a run with no step legs
+		return Decision{NewState: "succeeded", ReleaseLocks: true, SkipLegs: held}
+	case len(held) > 0:
+		// Some service did not get through: this is what the failure steps are for.
+		return startFailureSteps(v)
+	}
+	return Decision{NewState: end, ReleaseLocks: true, RestoreAutomatically: restoresOnFailure(v.Run)}
+}
+
+// ordinaryOutcome is the state a run ends in from the legs of its ordinary
+// steps (not those of the failure steps): succeeded when all of them
+// succeeded, failed when none did, partially_succeeded otherwise.
+func ordinaryOutcome(legs []store.Leg, failure map[int64]bool) string {
+	succeeded, total := 0, 0
+	for _, l := range legs {
+		if l.Kind != "step" || isFailureLeg(l, failure) {
 			continue
 		}
 		total++
@@ -448,19 +550,77 @@ func finish(v View, cancelRequested bool) Decision {
 		}
 	}
 	switch {
-	case succeeded == total: // also a run with no step legs
-		return Decision{NewState: "succeeded", ReleaseLocks: true}
+	case succeeded == total:
+		return "succeeded"
 	case succeeded > 0:
-		return Decision{NewState: "partially_succeeded", ReleaseLocks: true}
+		return "partially_succeeded"
 	}
-	return Decision{NewState: "failed", ReleaseLocks: true}
+	return "failed"
 }
+
+// startFailureSteps releases the failure steps of a run that would end failed
+// or partially_succeeded:
+// the run stays open (running, holding its locks) with the failure steps'
+// first legs queued. A run that was waiting for a person to settle an unknown
+// leg is running again for this.
+func startFailureSteps(v View) Decision {
+	released := v
+	at := v.Now
+	released.Run.FailureStepsStartedAt = &at
+	d := scheduleStepLegs(released)
+	d.StartFailureSteps = true
+	d.WaitReason = FailureStepsText
+	d.ClearWaitReason = false
+	if v.Run.State == "needs_reconciliation" {
+		d.NewState = "running"
+	}
+	return d
+}
+
+// endAfterFailureSteps ends a run whose failure steps are settled: in the state
+// its ordinary legs say (failed or partially_succeeded), with that state's
+// reason and the names of the failure steps that failed added. The run
+// restores itself when its job says so.
+func endAfterFailureSteps(v View, failure map[int64]bool) Decision {
+	var failedSteps []store.RunStep
+	seen := map[int64]bool{}
+	for _, l := range v.Legs {
+		if !isFailureLeg(l, failure) || l.State != legFailed || seen[*l.StepID] {
+			continue
+		}
+		seen[*l.StepID] = true
+		for _, s := range v.Steps {
+			if s.ID == *l.StepID {
+				failedSteps = append(failedSteps, s)
+			}
+		}
+	}
+	sort.Slice(failedSteps, func(i, j int) bool { return failedSteps[i].Position < failedSteps[j].Position })
+	end := ordinaryOutcome(v.Legs, failure)
+	if end == "succeeded" {
+		end = "failed" // cannot happen: the steps are released only for a run with a leg that did not succeed
+	}
+	d := Decision{NewState: end, ReleaseLocks: true, RestoreAutomatically: restoresOnFailure(v.Run)}
+	if len(failedSteps) > 0 {
+		names := make([]string, len(failedSteps))
+		for i, s := range failedSteps {
+			names[i] = s.Name
+		}
+		d.Reason = defaultEndReason(end) + AlsoFailedAfterwards + strings.Join(names, ", ")
+	}
+	return d
+}
+
+// AlsoFailedAfterwards is added to the end reason of a failed run when a step
+// of its on_failure block failed too; the names of the steps follow.
+const AlsoFailedAfterwards = " Also failed afterwards: "
 
 // decideReconciling leaves needs_reconciliation only for a final state. While
 // any leg is unknown or unsettled (a check-again leg was requeued) the run
 // stays put: it never resumes running and never re-acquires locks.
 func decideReconciling(v View, cancelRequested bool) Decision {
-	if !allSettled(v.Legs) || anyUnknown(v.Legs) {
+	legs := decidingLegs(v)
+	if !allSettled(legs) || anyUnknown(legs) {
 		return Decision{}
 	}
 	return finish(v, cancelRequested)
@@ -499,9 +659,14 @@ func scheduleStepLegs(v View) Decision {
 
 	var d Decision
 	var ready []store.Leg
+	failure := failureStepIDs(v.Steps)
+	released := failureStepsReleased(v)
 	for _, l := range v.Legs {
 		if l.Kind != "step" || l.State != legPending || l.StepID == nil {
 			continue
+		}
+		if !released && failure[*l.StepID] {
+			continue // held back until the run has failed
 		}
 		if l.RetryAt != nil && l.RetryAt.After(v.Now) {
 			continue // waiting for its next try
@@ -560,6 +725,9 @@ func scheduleStepLegs(v View) Decision {
 		}
 	}
 
+	if released {
+		return d // the run's wait reason says it runs its failure steps
+	}
 	// Say why the run is idle when a limit alone holds its ready legs back, and
 	// take the reason away as soon as a leg is queued or none is held back.
 	capacityReason := "waiting for capacity in " + v.Run.Environment

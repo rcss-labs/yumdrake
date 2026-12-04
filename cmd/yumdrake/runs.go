@@ -213,6 +213,9 @@ func (s *session) printRun(d runDetail) {
 	if d.EndReason != "" {
 		s.printf("Reason: %s\n", d.EndReason)
 	}
+	if d.RestoreNote != "" {
+		s.printf("%s\n", d.RestoreNote)
+	}
 	s.printf("Job: %s (%s run)\n", d.JobID, d.Kind)
 	s.printf("Environment: %s (%s)\n", d.Environment, d.Label)
 	s.printf("Started by: user %d via %s\n", d.RequestedBy, orDash(d.Via))
@@ -237,8 +240,10 @@ func (s *session) printRun(d runDetail) {
 	table := cli.NewTable(s.stdout)
 	table.Row("  STEP", "SERVICE", "VERSION", "STATE", "TRY")
 	retryTries := map[string]int{}
+	afterwards := map[string]bool{}
 	for _, step := range d.Steps {
 		retryTries[step.Name] = step.RetryAttempts
+		afterwards[step.Name] = step.OnFailure
 	}
 	for _, l := range d.Legs {
 		step, service := l.Step, l.Service
@@ -248,6 +253,9 @@ func (s *session) printRun(d runDetail) {
 		tries := "-" // claim attempts are not tries; only a step with retry has them
 		if of := retryTries[l.Step]; l.Kind == "step" && of > 0 {
 			tries = fmt.Sprintf("try %d of %d", l.Try, of)
+		}
+		if afterwards[step] {
+			step += " (if the run fails)"
 		}
 		table.Row("  "+orDash(step), orDash(service), orDash(l.Version), l.State, tries)
 	}

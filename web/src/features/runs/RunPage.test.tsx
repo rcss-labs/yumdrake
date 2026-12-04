@@ -32,6 +32,19 @@ describe('the run page header', () => {
     expect(facts).not.toHaveTextContent('Dana Levi, owned')
   })
 
+  it('says why the automatic restore was not made, for a run that partly failed too', async () => {
+    const run = storedRun(runIds.partiallySucceeded)
+    Object.assign(run, { restore_note: 'Could not restore automatically: the person who asked for the run is disabled' })
+    renderRun(runIds.partiallySucceeded)
+    expect(await lead()).toHaveTextContent('Could not restore automatically: the person who asked for the run is disabled')
+  })
+
+  it('says the failure steps are running while a failed run keeps its locks', async () => {
+    moveStoredRun(runIds.running, 'running', { failure_steps_started_at: '2026-01-01T10:00:00Z', wait_reason: '' })
+    renderRun(runIds.running)
+    expect(await lead()).toHaveTextContent('Running the steps for a run that failed or partly failed')
+  })
+
   it('says "service" in the singular for a run of one service', async () => {
     const run = storedRun(runIds.partiallySucceeded)
     const failedService = run.legs.find((leg) => leg.state === 'failed')?.service

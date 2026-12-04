@@ -575,6 +575,9 @@ func (e *Engine) ReleaseLocks(ctx context.Context, p auth.Principal, runID int64
 		if err != nil {
 			return err
 		}
+		if err := e.skipHeldFailureLegs(ctx, tx, run, legs, e.now()); err != nil {
+			return err
+		}
 		if err := e.moveTo(ctx, tx, run, "failed", reason, "", o); err != nil {
 			return err
 		}

@@ -273,6 +273,9 @@ type Step struct {
 	// When is the text of a condition, as written: the step runs for a service
 	// only when it holds in the run's environment. "" means always.
 	When string `json:"when,omitempty"`
+	// OnFailure marks a step of the job's on_failure block: it is planned with
+	// the run but runs only after the run has failed.
+	OnFailure bool `json:"on_failure,omitempty"`
 
 	// s3-action. From and To are an S3 location or a workspace path depending
 	// on Do; see StepFields.
@@ -441,10 +444,51 @@ type Job struct {
 	// Inputs are the questions the person starting a run answers, in file order.
 	Inputs []Input `json:"inputs"`
 	Steps  []Step  `json:"steps"`
+	// OnFailure says what happens after a run of the job fails; nil for a job
+	// without the block (and for a job stored before it existed).
+	OnFailure *OnFailure `json:"on_failure,omitempty"`
 	// Includes lists the steps files the job included, as paths relative to the
 	// repository root, cleaned, in order of first use.
 	Includes []string `json:"includes,omitempty"`
 }
+
+// OnFailure is the job's on_failure block: ordinary steps that run once a run
+// has failed, and whether Yumdrake then restores what the run changed.
+type OnFailure struct {
+	Steps   []Step `json:"steps"`
+	Restore bool   `json:"restore"`
+	Line    int    `json:"line,omitempty"`
+}
+
+// MaxOnFailureSteps is how many steps on_failure may hold.
+const MaxOnFailureSteps = 10
+
+// OnFailureForbiddenActions are the actions on_failure.steps refuses: the ones
+// that deploy a version. Undoing a deploy is what restore is for.
+var OnFailureForbiddenActions = []string{"copy-config", "ecs-deploy", "lambda-deploy", "s3-publish", "ecr-promote"}
+
+// AllSteps lists the steps of the job followed by the steps of its on_failure
+// block: every step a run may have a leg for. Names are unique across both.
+func (j Job) AllSteps() []Step {
+	if j.OnFailure == nil || len(j.OnFailure.Steps) == 0 {
+		return j.Steps
+	}
+	all := make([]Step, 0, len(j.Steps)+len(j.OnFailure.Steps))
+	all = append(all, j.Steps...)
+	return append(all, j.OnFailure.Steps...)
+}
+
+// FailureSteps lists the steps of the on_failure block.
+func (j Job) FailureSteps() []Step {
+	if j.OnFailure == nil {
+		return nil
+	}
+	return j.OnFailure.Steps
+}
+
+// RestoresOnFailure says whether the job asks for an automatic restore after a
+// failed run.
+func (j Job) RestoresOnFailure() bool { return j.OnFailure != nil && j.OnFailure.Restore }
 
 // StepInclude records where a step of an expanded job came from.
 type StepInclude struct {

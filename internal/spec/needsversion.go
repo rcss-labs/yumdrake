@@ -52,7 +52,7 @@ func (s Step) DeploysImage() bool {
 // service deploys the version's image (see Step.DeploysImage). runs says
 // whether a step runs for that service.
 func (j Job) GroupDeploysImage(groupID string, runs func(Step) bool) bool {
-	for _, step := range j.Steps {
+	for _, step := range j.AllSteps() {
 		if step.Group == groupID && step.DeploysImage() && runs(step) {
 			return true
 		}
@@ -63,7 +63,7 @@ func (j Job) GroupDeploysImage(groupID string, runs func(Step) bool) bool {
 // GroupHasPromote says whether the group has an ecr-promote step that runs for
 // the service.
 func (j Job) GroupHasPromote(groupID string, runs func(Step) bool) bool {
-	for _, step := range j.Steps {
+	for _, step := range j.AllSteps() {
 		if step.Group == groupID && step.Use == "ecr-promote" && runs(step) {
 			return true
 		}
@@ -82,10 +82,10 @@ func (j Job) GroupHasPromote(groupID string, runs func(Step) bool) bool {
 // says whether a step runs for the service: a promote that its when skips
 // brings nothing, and a deploy that is skipped needs nothing.
 func (j Job) PromotionsFor(groupID string, runs func(Step) bool) []Step {
-	graph := newStepGraph(j.Steps)
+	graph := newStepGraph(j.AllSteps())
 	var found []Step
 	seen := map[string]bool{}
-	for _, step := range j.Steps {
+	for _, step := range j.AllSteps() {
 		if step.Group != groupID || !step.DeploysImage() || !runs(step) {
 			continue
 		}
@@ -132,7 +132,7 @@ func (s Step) NeedsVersion() bool {
 // when any step of the group needs one. A group that no step covers needs none,
 // because nothing in it deploys a version.
 func (j Job) GroupNeedsVersion(groupID string) bool {
-	for _, step := range j.Steps {
+	for _, step := range j.AllSteps() {
 		if step.Group == groupID && step.NeedsVersion() {
 			return true
 		}
@@ -156,7 +156,7 @@ type ServiceWork struct{ ECS, Config, Version bool }
 // run-task steps alone needs no version).
 func (j Job) ServiceWorkFor(groupID string, runs func(Step) bool) ServiceWork {
 	var users, running [3]int
-	for _, step := range j.Steps {
+	for _, step := range j.AllSteps() {
 		if step.Group != groupID {
 			continue
 		}

@@ -640,6 +640,42 @@ Runs a test suite or a build that already lives in GitHub Actions as one step of
 - **One start for each service.** A group's step has one leg for each service, so a group of three services starts the workflow three times. Use a group with one service for a workflow that should start once.
 - **Counted as a change.** Like `lambda-invoke`, the step counts as a change for approval and the cross-account rules, because a workflow can do anything. It takes no lock and cannot be restored. It needs a version only when a field writes `{version}`.
 
+### on_failure
+
+```yaml
+steps:
+  - name: stop-cron
+    use: events-rule
+    group: schedulers
+    do: disable
+  - name: deploy
+    use: ecs-deploy
+    group: backends
+    needs: [stop-cron]
+
+on_failure:
+  steps:
+    - name: start-cron-again
+      use: events-rule
+      group: schedulers
+      do: enable
+    - name: tell-oncall
+      use: slack-message
+      group: backends
+      channel: "#oncall"
+      text: "Deploy of {service} to {env} failed (run {run})"
+      needs: [start-cron-again]
+  restore: true
+```
+
+Steps that run only after a run has failed, and whether Yumdrake then restores what the run changed. Both keys are optional, but the block must set at least one.
+
+- **Steps.** At most 10, written like the steps above (`needs`, `when`, `retry`, `timeout` and the fields of their action work). A failure step may need only another failure step, and an ordinary step may not need a failure step. Step names are unique across the whole job. `include` is not allowed here. Not allowed: `copy-config`, `ecs-deploy`, `lambda-deploy`, `s3-publish` and `ecr-promote`, which change what runs rather than clean up: `step "x" uses ecs-deploy, which on_failure.steps does not allow`.
+- **Planned and approved with the run.** The failure steps are in the plan under "If the run fails", their locks are taken with the run's, and a failure step that changes another account triggers the same approval rule as an ordinary step. A failure step whose `when` is false for a service has no leg for it.
+- **When they run.** Once every ordinary leg is final and the run would end `failed` or `partially_succeeded` (some service did not get through), the steps are released: the run page says `Running the steps for a run that failed or partly failed` and the run keeps its locks until they are done. They run once, even across restarts of the orchestrator. They never run for a run that succeeded or was cancelled, or while a leg is `unknown`; once a person settles the unknown leg as failed they run. A person can cancel them, and the run still ends in the state its ordinary steps give it (`failed` or `partially_succeeded`). If a person releases the locks of a run by hand, its failure steps and automatic restore are skipped and the run says so.
+- **The end reason is kept.** If a failure step fails, the run's reason is the usual one for its end state (`no step succeeded` or `some steps did not succeed`) plus ` Also failed afterwards: <step>`, and the finished Slack message lists the failed step and service. The failure steps do not count towards "services updated" or "top failing services". A run that had to be reconciled by hand gets a second finished message with its final outcome.
+- **restore: true.** After the failure steps, Yumdrake creates the restore run that the Restore button would for that run, as the person who asked for it: every service the run changed, for a `failed` and a `partially_succeeded` run alike. The automatic restore also runs after a person cancelled the failure steps. It goes through every check of a manual restore: that person's permission at that moment, approval, open-run quotas and freezes. A restore that cannot be made leaves the run as it is and says why on the run page, in the audit log and in the finished message: `Could not restore automatically: <reason>` (`internal error` when something unexpected broke; the run log has the details). A run that changed nothing gets no restore. The finished message says `Restore run #N started automatically` when one was made. The restore run has no failure steps and never restores itself, and "Run the failed services again" builds a fresh run with its own failure steps. After an automatic restore of a partly failed run, start a full run instead: re-running only the failed services would leave the environment mixed (the failed services on the new version, the others restored to the old one).
+
 ### retry
 
 ```yaml

@@ -51,12 +51,39 @@ func (e *Engine) onEnterState(ctx context.Context, tx pgx.Tx, run store.Run, new
 			}
 		}
 		if announcesFinish(newState) {
-			return e.enqueueNotification(ctx, tx, run.ID, notify.KindFinished, "", now)
+			return e.announceFinish(ctx, tx, run.ID, now)
 		}
 	case newState == "needs_reconciliation":
 		return e.enqueueNotification(ctx, tx, run.ID, notify.KindFinished, "", now)
 	}
 	return nil
+}
+
+// announceFinish queues the finished message. A run that was announced as
+// finished before (it needed reconciliation) has that one already, and the
+// queue keeps one message per kind: when failure steps ran or an automatic
+// restore was made or refused since, the same message goes out once more under
+// its own kind, so its outcome is not lost.
+func (e *Engine) announceFinish(ctx context.Context, tx pgx.Tx, runID int64, now time.Time) error {
+	before, err := store.HasNotification(ctx, tx, runID, notify.KindFinished)
+	if err != nil {
+		return err
+	}
+	if err := e.enqueueNotification(ctx, tx, runID, notify.KindFinished, "", now); err != nil || !before {
+		return err
+	}
+	run, err := store.GetRun(ctx, tx, runID)
+	if err != nil {
+		return err
+	}
+	_, restored, err := store.AutomaticRestoreOf(ctx, tx, runID)
+	if err != nil {
+		return err
+	}
+	if run.FailureStepsStartedAt == nil && run.RestoreNote == "" && !restored {
+		return nil
+	}
+	return e.enqueueNotification(ctx, tx, runID, notify.KindFinishedFinal, "", now)
 }
 
 // announcesFinish reports whether a run ending in state is announced as

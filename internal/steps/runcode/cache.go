@@ -124,7 +124,7 @@ func (l *leg) soleGet(path string) *manifest.StepPlan {
 		return nil
 	}
 	var writer *manifest.StepPlan
-	for _, step := range job.Steps {
+	for _, step := range job.AllSteps() {
 		for _, written := range step.WorkspaceWrites() {
 			if !spec.WorkspaceCovers(written, path) {
 				continue
