@@ -25,6 +25,11 @@ passable_role_arns = [
 # site_bucket_names            = ["REPLACE-ME-site-bucket"]   # where s3-publish and s3-action put and delete write
 # cloudfront_distribution_arns = ["arn:aws:cloudfront::TARGET-ACCOUNT-ID:distribution/REPLACE-ME"]
 
+# Jobs that copy an image into this account's repositories, or out of them (ecr-promote); leave out what no job uses.
+# enable_ecr_promote                      = true
+# ecr_promote_destination_repository_arns = ["arn:aws:ecr:REGION:TARGET-ACCOUNT-ID:repository/REPLACE-ME"] # where this account's environments receive images
+# ecr_promote_source_repository_arns      = ["arn:aws:ecr:REGION:TARGET-ACCOUNT-ID:repository/REPLACE-ME"] # where images built here are read from
+
 # Jobs that stop, start, resize or refresh machines found by tag (ec2-action, asg-action); leave out what no job uses.
 # enable_ec2_actions = true  # describe, start, stop and reboot EC2 instances of this account
 # enable_asg_actions = true  # describe, resize, tag and refresh Auto Scaling groups of this account

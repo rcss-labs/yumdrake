@@ -122,6 +122,17 @@ func validateStepsAgainstInventory(job Job, inv Inventory, add addProblem) {
 						report(step.Line, "step %q uses %s, but service %q has no ecs_service in environment %q", step.Name, step.Use, name, environment.Name)
 					}
 				}
+				if step.Use == "ecr-promote" {
+					if block.ECRRepository == "" {
+						report(step.Line, "step %q uses ecr-promote, but service %q has no ecr_repository in environment %q", step.Name, name, environment.Name)
+						continue
+					}
+					if expanded, err := step.Expand(values); err == nil {
+						if problem := expanded.PromoteProblem(environment.AWSAccount, block.ECRRepository); problem != "" {
+							report(step.Line, "step %q, service %q in environment %q: %s", step.Name, name, environment.Name, problem)
+						}
+					}
+				}
 				result := memo.get(environment, values, func() stepEvaluation {
 					return evaluateStep(step, values, foreign, check, environment, accounts)
 				})

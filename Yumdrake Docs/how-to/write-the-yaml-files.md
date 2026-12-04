@@ -1465,7 +1465,7 @@ How long the step waits for one service before it gives up. Without it the wait 
 
 A check that fails once because a service was still warming up, or a download that hit a network blip, would fail the whole run. With `retry` the leg that failed waits `wait` and is tried again, up to `attempts` tries in all, and starts clean each time. The log says `Try 1 of 3 failed: <reason>. Trying again in 30s.`, the run page shows `try 2 of 3`, and a leg that passed later says `succeeded on try 2`. If the last try fails, the run fails with the last reason, starting `after 3 tries: `. `timeout` applies to each try, and steps that `need` this step wait through the tries.
 
-Only for actions that are safe to repeat: `verify`, `git-checkout`, `run-code`, `cf-invalidation`, `ecs-scale` and `s3-action` with `do: get`. An unknown outcome and a cancelled run are never tried again. `run-code` also has `retries_on_interruption` for a Spot reclaim inside one try; `retry` counts whole failed tries on top of it.
+Only for actions that are safe to repeat: `verify`, `git-checkout`, `run-code`, `cf-invalidation`, `ecs-scale`, `ecr-promote` and `s3-action` with `do: get`. An unknown outcome and a cancelled run are never tried again. `run-code` also has `retries_on_interruption` for a Spot reclaim inside one try; `retry` counts whole failed tries on top of it.
 
 ### Optional: when
 
@@ -2103,14 +2103,14 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `approval.slack` | No | A channel starting with `#`, in quotes, or `none`. |
 | `notify.slack` | No | A channel name starting with `#`, in quotes. Also used for approval messages when `approval.slack` is not set. |
 | `steps[].name` | Yes | A name, unique in the job. |
-| `steps[].use` | Yes | An action: `copy-config`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ecs-scale`, `ecs-run-task`, `ec2-action`, `asg-action`, `events-rule`, `lambda-deploy`, `lambda-invoke`, `s3-action`, `run-code`, `s3-publish`, `cf-invalidation` or `slack-message`. |
+| `steps[].use` | Yes | An action: `copy-config`, `ecr-promote`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ecs-scale`, `ecs-run-task`, `ec2-action`, `asg-action`, `events-rule`, `lambda-deploy`, `lambda-invoke`, `s3-action`, `run-code`, `s3-publish`, `cf-invalidation` or `slack-message`. |
 | `steps[].alias`, `steps[].qualifier`, `steps[].payload` | No | `alias` on `lambda-deploy`; `qualifier` and `payload` on `lambda-invoke`. See [Action: lambda-deploy](#action-lambda-deploy). |
 | `steps[].group` | Yes | A group id from `groups`. |
 | `steps[].needs` | No | Step names, or mappings with `step` and `scope` (`step` or `service`). |
 | `steps[].max_parallel` | No | At least 1. Left out: no limit. |
 | `steps[].when` | No | A one-line condition in quotes, for example `'{label} == "prod"'`. The step runs for a service only when it is true. |
 | `steps[].timeout` | No | A duration. On every action except `copy-config`. Left out: 15 minutes (30 for `s3-action`, `run-code` and `s3-publish`). At most 6 hours on `run-code`. |
-| `steps[].retry` | No | `attempts` (2 to 5) and `wait` (`0s` to `10m`, default `10s`). Only on `verify`, `git-checkout`, `run-code`, `cf-invalidation`, `ecs-scale` and `s3-action` with `do: get`. |
+| `steps[].retry` | No | `attempts` (2 to 5) and `wait` (`0s` to `10m`, default `10s`). Only on `verify`, `git-checkout`, `run-code`, `cf-invalidation`, `ecs-scale`, `ecr-promote` and `s3-action` with `do: get`. |
 | `steps[].channel`, `steps[].text` | With `slack-message` | The channel, starting with `#` and in quotes, and the message (1 to 2000 characters; placeholders work). |
 | `steps[].stable_for` | No | A duration from 1 second to 1 hour. Only on `verify` steps. Left out: 30 seconds. |
 | `steps[].count` | No | A whole number from 1 to 10000. Only on `ecs-resume` and `asg-action` steps. Used only when nothing was recorded. |

@@ -289,6 +289,18 @@ func (s *serviceRun) planFunctionImage(ctx context.Context, step spec.Step, plan
 		fail(fmt.Sprintf("the image repository is in %s, but function %q is in %s: Lambda needs the image in its own region", ref.Region, block.Function, block.Region))
 		return
 	}
+	if len(s.t.promotions) > 0 {
+		// The image is not in the repository yet: an ecr-promote step this one
+		// needs brings it, and its pinned digest is the one to deploy.
+		promote, promoted, problem := s.promotedImage(ctx)
+		if problem != "" {
+			fail(problem)
+			return
+		}
+		plan.Lambda.Image = s.t.env.ECRRepository + "@" + promoted.Digest
+		s.add(&s.sources, name, "passed", fmt.Sprintf("tag %s will be promoted by step %s: %s", s.t.version, promote.Name, promoted.Digest))
+		return
+	}
 	clients, err := s.r.clientsFor(ctx, ref.Region)
 	if err != nil {
 		fail(ErrorDetail("sign-in", err))

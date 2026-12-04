@@ -37,6 +37,11 @@ account Yumdrake itself runs in).
   EventBridge rules, reads, disables, enables, tags and untags those of this account
   (`events-rule`). Those three variables default to false.
   The describe and list calls take no resource, so they are open to `*`.
+  With `enable_ecr_promote` (default false) it takes part in `ecr-promote`: it uploads layers and puts
+  images into `ecr_promote_destination_repository_arns` (the account that receives the image), and reads
+  manifests and layers of `ecr_promote_source_repository_arns` (the account the image comes from; the
+  source account needs this same module with its own source list, and nothing is written there).
+  No authorization token is needed, because the calls go through the ECR API and not a Docker client.
   With `enable_ecs_run_task` it runs one-off tasks of the named task-definition
   families in the named clusters, stops them and tags them (`ecs-run-task`), and
   reads the log groups in `log_group_names` to show the last lines of a failed task.
