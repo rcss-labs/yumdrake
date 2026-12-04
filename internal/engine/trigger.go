@@ -431,7 +431,7 @@ func (e *Engine) triggerRunOpen(ctx context.Context, tx pgx.Tx, t store.Trigger)
 	// run of its own, not the trigger's, but it still changes the same services,
 	// so the trigger's next run waits for it as well.
 	var restoring bool
-	err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM runs WHERE parent_run_id = $1 AND via = $2 AND state NOT IN ('succeeded', 'partially_succeeded', 'failed', 'cancelled', 'rejected', 'expired', 'invalidated'))`,
+	err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM runs WHERE parent_run_id = $1 AND via = $2 AND state NOT IN `+store.FinalRunStatesSQL+`)`,
 		run.ID, ViaOnFailure).Scan(&restoring)
 	return restoring, err
 }

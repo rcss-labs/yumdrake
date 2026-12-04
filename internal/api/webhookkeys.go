@@ -10,6 +10,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
+	"golang.org/x/sync/singleflight"
 )
 
 // secretsManagerARN captures the region and the account of a secret's ARN.
@@ -43,6 +44,7 @@ type secretsManagerKeys struct {
 	now    func() time.Time
 	mu     sync.Mutex
 	cached map[string]cachedKey
+	flight singleflight.Group
 }
 
 type cachedKey struct {
@@ -64,26 +66,39 @@ func (k *secretsManagerKeys) Key(ctx context.Context, arn string) ([]byte, error
 		return hit.value, hit.err
 	}
 	k.mu.Unlock()
-	// The read does not follow the request: whoever posts without a key could
-	// otherwise hang up during it and leave a cancelled read for everyone.
-	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), webhookKeyReadTimeout)
-	defer cancel()
-	value, err := k.read(readCtx, arn)
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return nil, err // says nothing about the secret: never remembered
+	// One read per secret at a time, whoever asks: until the first answer is
+	// cached, a flood of unsigned requests would otherwise start a read each. The
+	// read does not follow any request (whoever posts without a key could hang up
+	// during it) and has its own timeout that covers getting the credentials too.
+	// A caller that gives up only stops waiting.
+	result := k.flight.DoChan(arn, func() (any, error) {
+		readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), webhookKeyReadTimeout)
+		defer cancel()
+		value, err := k.read(readCtx, arn)
+		if errors.Is(err, context.Canceled) {
+			return nil, err // a shutdown says nothing about the secret: never remembered
+		}
+		// A failure is kept too (a deadline in the credential step included), for
+		// less time than a success: the key is read before the signature is checked,
+		// so anyone could otherwise make one call to AWS per request by posting to a
+		// trigger whose secret cannot be read. The cache holds one entry per defined
+		// secret, so it stays small.
+		ttl := webhookKeyTTL
+		if err != nil {
+			ttl = webhookFailureTTL
+		}
+		k.mu.Lock()
+		k.cached[arn] = cachedKey{value: value, err: err, expires: k.now().Add(ttl)}
+		k.mu.Unlock()
+		return value, err
+	})
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case r := <-result:
+		value, _ := r.Val.([]byte)
+		return value, r.Err
 	}
-	// A failure is kept too, for less time than a success: the key is read before
-	// the signature is checked, so without this anyone could make one call to AWS
-	// per request by posting to a trigger whose secret cannot be read. The cache
-	// holds one entry per defined secret, so it stays small.
-	ttl := webhookKeyTTL
-	if err != nil {
-		ttl = webhookFailureTTL
-	}
-	k.mu.Lock()
-	k.cached[arn] = cachedKey{value: value, err: err, expires: k.now().Add(ttl)}
-	k.mu.Unlock()
-	return value, err
 }
 
 // readFromAWS fetches the secret's value with the discovery credential of its account.

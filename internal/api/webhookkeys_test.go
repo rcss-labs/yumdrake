@@ -3,6 +3,8 @@ package api
 import (
 	"context"
 	"errors"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -59,25 +61,80 @@ func TestAHungUpRequestCannotPoisonTheKey(t *testing.T) {
 	const arn = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:yumdrake-jobs/x-AbCdEf"
 	gone, cancel := context.WithCancel(context.Background())
 	cancel()
-	if key, err := keys.Key(gone, arn); err != nil || string(key) != "key" {
-		t.Fatalf("a request that hung up still reads the key with its own context: %q %v", key, err)
+	_, _ = keys.Key(gone, arn) // the caller that hung up gets nothing, and that is all it costs
+	if key, err := keys.Key(context.Background(), arn); err != nil || string(key) != "key" {
+		t.Fatalf("the next request after a hang-up: %q %v", key, err)
 	}
-	// A read that does end in a cancellation or a deadline is not remembered either.
-	for _, cause := range []error{context.Canceled, context.DeadlineExceeded} {
-		fresh := newSecretsManagerKeys(nil, func() time.Time { return now })
-		reads := 0
-		fresh.read = func(context.Context, string) ([]byte, error) {
-			reads++
-			if reads == 1 {
-				return nil, cause
+	// A deadline inside the read (a stalled credential step) is an ordinary failure:
+	// remembered for the short period, so a stall costs one read per period.
+	stalled := newSecretsManagerKeys(nil, func() time.Time { return now })
+	reads := 0
+	stalled.read = func(context.Context, string) ([]byte, error) { reads++; return nil, context.DeadlineExceeded }
+	for i := 0; i < 5; i++ {
+		_, _ = stalled.Key(context.Background(), arn)
+	}
+	if reads != 1 {
+		t.Errorf("a stalled read made %d reads for 5 requests; want 1", reads)
+	}
+
+}
+
+// Until the first answer is cached, concurrent unsigned requests must share one read.
+func TestConcurrentRequestsDuringOneSlowReadMakeOneRead(t *testing.T) {
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	keys := newSecretsManagerKeys(nil, func() time.Time { return now })
+	release := make(chan struct{})
+	var reads atomic.Int32
+	keys.read = func(context.Context, string) ([]byte, error) {
+		reads.Add(1)
+		<-release
+		return []byte("key"), nil
+	}
+	const arn = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:yumdrake-jobs/x-AbCdEf"
+	var wg sync.WaitGroup
+	for i := 0; i < 50; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if key, err := keys.Key(context.Background(), arn); err != nil || string(key) != "key" {
+				t.Errorf("key = %q, %v", key, err)
 			}
-			return []byte("key"), nil
-		}
-		if _, err := fresh.Key(context.Background(), arn); err == nil {
-			t.Fatalf("%v: the first read failed", cause)
-		}
-		if key, err := fresh.Key(context.Background(), arn); err != nil || string(key) != "key" {
-			t.Errorf("%v was remembered: %q %v", cause, key, err)
-		}
+		}()
+	}
+	time.Sleep(200 * time.Millisecond) // let them all reach the read
+	close(release)
+	wg.Wait()
+	if n := reads.Load(); n != 1 {
+		t.Errorf("50 concurrent requests made %d reads; want 1", n)
+	}
+}
+
+// A caller that gives up stops waiting; the read goes on for the others and nothing is cached from the give-up.
+func TestACallerThatGivesUpWaitingCachesNothing(t *testing.T) {
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	keys := newSecretsManagerKeys(nil, func() time.Time { return now })
+	release := make(chan struct{})
+	reads := 0
+	var mu sync.Mutex
+	keys.read = func(context.Context, string) ([]byte, error) {
+		mu.Lock()
+		reads++
+		mu.Unlock()
+		<-release
+		return []byte("key"), nil
+	}
+	const arn = "arn:aws:secretsmanager:eu-west-1:111122223333:secret:yumdrake-jobs/x-AbCdEf"
+	gone, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { _, err := keys.Key(gone, arn); done <- err }()
+	time.Sleep(100 * time.Millisecond)
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("the caller that gave up got %v", err)
+	}
+	close(release)
+	time.Sleep(100 * time.Millisecond)
+	if key, err := keys.Key(context.Background(), arn); err != nil || string(key) != "key" {
+		t.Errorf("the next request: %q %v", key, err)
 	}
 }

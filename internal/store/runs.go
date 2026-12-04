@@ -112,7 +112,8 @@ const (
 )
 
 // finalRunStates are the states a run never leaves.
-const finalRunStatesSQL = `('succeeded', 'partially_succeeded', 'failed', 'cancelled', 'rejected', 'expired', 'invalidated')`
+// FinalRunStatesSQL is the SQL list of the states a run cannot leave.
+const FinalRunStatesSQL = `('succeeded', 'partially_succeeded', 'failed', 'cancelled', 'rejected', 'expired', 'invalidated')`
 
 const runColumns = `id, kind, job_source_id, job_id, job_snapshot, inventory_commit, job_commit,
 	inventory_snapshot_id, environment, label, aws_account, folder_id, selection, lock_resources, manifest, manifest_id,
@@ -296,7 +297,7 @@ func escapeLike(s string) string {
 
 // ActiveRunIDs returns, in ascending order, every run not in a final state.
 func ActiveRunIDs(ctx context.Context, db DBTX) ([]int64, error) {
-	rows, err := db.Query(ctx, "SELECT id FROM runs WHERE state NOT IN "+finalRunStatesSQL+" ORDER BY id")
+	rows, err := db.Query(ctx, "SELECT id FROM runs WHERE state NOT IN "+FinalRunStatesSQL+" ORDER BY id")
 	if err != nil {
 		return nil, fmt.Errorf("active run ids: %w", mapError(err))
 	}
@@ -326,8 +327,8 @@ func UpdateRunState(ctx context.Context, tx DBTX, id int64, state, waitReason st
 	tag, err := tx.Exec(ctx,
 		`UPDATE runs SET state = $2, wait_reason = $3, state_changed_at = CASE WHEN state IS DISTINCT FROM $2 THEN $4 ELSE state_changed_at END,
 			started_at = CASE WHEN $2 = 'running' THEN coalesce(started_at, $4) ELSE started_at END,
-			finished_at = CASE WHEN $2 IN `+finalRunStatesSQL+` THEN $4 ELSE finished_at END
-		 WHERE id = $1 AND state NOT IN `+finalRunStatesSQL, id, state, waitReason, dbTime(at))
+			finished_at = CASE WHEN $2 IN `+FinalRunStatesSQL+` THEN $4 ELSE finished_at END
+		 WHERE id = $1 AND state NOT IN `+FinalRunStatesSQL, id, state, waitReason, dbTime(at))
 	if err != nil {
 		return fmt.Errorf("update run state: %w", mapError(err))
 	}
