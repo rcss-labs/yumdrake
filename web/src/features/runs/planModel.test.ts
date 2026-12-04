@@ -423,6 +423,24 @@ describe("describeStep for the lambda steps", () => {
     ]);
   });
 
+  it("words a switch of an origin, one that changes nothing and its restore", () => {
+    const arn = "arn:aws:cloudfront::999999999999:distribution/E1";
+    const words = describeStep(
+      step({ use: "cf-origin", distribution: arn, cf_origin: { behaviour: "/app/*", now: "blue", target: "green", etag: "E2" } }),
+    );
+    expect(words.headline).toBe(`Switch behaviour /app/* of distribution ${arn} (changed with account 999999999999) from origin blue to origin green`);
+    expect(words.details.join(" ")).toContain("Restore points it back");
+    const same = describeStep(
+      step({ use: "cf-origin", distribution: arn, cf_origin: { behaviour: "default", now: "green", target: "green", etag: "E2", unchanged: true } }),
+    );
+    expect(same.headline).toBe('The behaviour already uses origin "green"; the step changes nothing');
+    const restore = describeStep(
+      step({ use: "restore-cf-origin", distribution: arn, restore_cf_origin: { source_run: 7, source_step: "switch", behaviour: "/app/*", back_to: "blue", set_origin: "green", etag: "E3" } }),
+    );
+    expect(restore.headline).toBe(`Point behaviour /app/* of distribution ${arn} back at origin blue`);
+    expect(restore.details).toEqual(["Run #7 switched it to origin green.", "If somebody switched it since, it is left as it is."]);
+  });
+
   it("words a restore of an alias and says it leaves a moved alias alone", () => {
     const words = describeStep(
       step({ use: "restore-lambda", restore_lambda: { source_run: 7, source_step: "deploy", function: "orders-fn", region: "eu-west-1", alias: "live", back_to: "7", set_version: "8" } }),

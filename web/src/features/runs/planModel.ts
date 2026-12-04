@@ -429,6 +429,39 @@ function describeAction(step: PlanStep): StepDescription {
         details: [],
         unreadable,
       };
+    case "cf-origin": {
+      const pin = step.cf_origin;
+      const where = `behaviour ${pin?.behaviour ?? ""} of distribution ${step.distribution ?? ""}${withAccount(distributionAccount(step.distribution), "changed")}`;
+      if (pin?.unchanged)
+        return {
+          ...base,
+          headline: `The behaviour already uses origin "${pin.target}"; the step changes nothing`,
+          details: [`Behaviour ${pin.behaviour} of distribution ${step.distribution ?? ""}.`, NOT_RESTORED],
+          unreadable,
+        };
+      return {
+        ...base,
+        headline: `Switch ${where} from origin ${pin?.now ?? ""} to origin ${pin?.target ?? ""}`,
+        details: [
+          "Only that behaviour's origin changes; the rest of the configuration is sent back as it was read, with the version the plan read.",
+          "If somebody changed the distribution since the plan, the step is refused. It then waits until the distribution is deployed.",
+          "Restore points it back, unless somebody switched it since.",
+        ],
+        unreadable,
+      };
+    }
+    case "restore-cf-origin": {
+      const restore = step.restore_cf_origin;
+      return {
+        ...base,
+        headline: `Point behaviour ${restore?.behaviour ?? ""} of distribution ${step.distribution ?? ""} back at origin ${restore?.back_to ?? ""}`,
+        details: [
+          `Run #${restore?.source_run ?? ""} switched it to origin ${restore?.set_origin ?? ""}.`,
+          "If somebody switched it since, it is left as it is.",
+        ],
+        unreadable,
+      };
+    }
     case "verify":
       return {
         ...base,

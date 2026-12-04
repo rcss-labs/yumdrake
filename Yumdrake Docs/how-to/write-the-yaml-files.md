@@ -654,6 +654,7 @@ Placeholders work in these fields, and only in these:
 | `run-code` | The values of `env`. |
 | `s3-publish` | `to` and `to_account`. |
 | `cf-invalidation` | `distribution` and every item of `paths`. |
+| `cf-origin` | `distribution`, `behaviour` and `origin`. |
 | `verify` | `url`. |
 
 A path in the workspace (`to` of a get, `from` of a put or a publish, `path`, `keep`) is never filled in. It must be plain text, so that the files a step reads can be matched with the files another step wrote.
@@ -1309,6 +1310,39 @@ Use it right after `s3-publish`, so that nobody sees an old copy.
 
 A distribution in another account is a change to that account, with [the same rule](#working-across-aws-accounts) as `put`. A `cf-invalidation` step is not restorable.
 
+### Action: cf-origin
+
+`cf-origin` switches one cache behaviour of a CloudFront distribution from one origin to another, for example from a blue bucket to a green one, and waits until the distribution is deployed.
+
+```yaml
+steps:
+  - name: switch
+    use: cf-origin
+    group: site
+    distribution: "arn:aws:cloudfront::{account}:distribution/{distribution_id}"
+    behaviour: "/app/*"      # or: default
+    origin: green
+    timeout: 30m             # optional; default 20m, at most 1h
+```
+
+| Line | Meaning |
+| --- | --- |
+| `distribution:` | The ARN of the distribution. The account in it decides which connection is used. Placeholders work. |
+| `behaviour:` | `default` for the default behaviour, otherwise the exact path pattern of an existing behaviour. Placeholders work. |
+| `origin:` | The id of an origin the distribution already has. Placeholders work. |
+
+What happens for each service:
+
+1. When the run is planned, Yumdrake reads the distribution's configuration and refuses a behaviour or an origin that does not exist, naming the ones that do. The plan shows the origin the behaviour uses now and the new one, and pins that origin and the version of the configuration. When the behaviour already uses the origin, the plan says `the behaviour already uses origin "green"` and the step changes nothing.
+2. The step sends the configuration back exactly as it read it, with only that behaviour's origin changed, and the version the plan pinned. If somebody changed the distribution since the plan, CloudFront refuses and the step fails with `the distribution changed since the run was planned`. Nothing is changed then: plan again.
+3. It waits until the distribution is deployed, or until the `timeout` passes. A timeout does not undo the switch.
+
+If the answer to the update is lost, the step reads the configuration: when the behaviour uses the new origin it goes on to waiting; when it still uses the old one at the same version it sends the update once more; anything else ends the leg unknown, for a person to settle.
+
+Two `cf-origin` steps on one distribution (two behaviours) must not run at the same time: give the second one `needs` on the first. It then accepts the version the first one left. `retry` is not allowed. A distribution in another account is a change to that account, with [the same rule](#working-across-aws-accounts) as `put`. The run locks the distribution, so two runs never switch it together.
+
+A run with a `cf-origin` step can be restored: Restore points the behaviour back at the origin it used before, and only while it still uses the origin the run set. If somebody switched it since, it is left as it is and the restore says so. See [Restore a previous version](restore-a-previous-version.md).
+
 ### Action: slack-message
 
 `slack-message` posts a message to a Slack channel at a chosen point of the run, for example after a migration and before the deploy. It needs Slack to be connected ([Set up Slack notifications](set-up-slack-notifications.md)).
@@ -1601,7 +1635,7 @@ Everything so far happens in the account of the environment the run is in. Some 
 | `from_account` | `s3-action` with `do: get` | The account that reads the objects. |
 | `to_account` | `s3-action` with `do: put`, and `s3-publish` | The account that writes. |
 | `account` | `s3-action` with `do: delete` | The account that deletes. |
-| The account in `distribution` | `cf-invalidation` | The account that asks CloudFront. |
+| The account in `distribution` | `cf-invalidation`, `cf-origin` | The account that asks CloudFront. |
 
 Write an account as 12 digits in quotes, or as a placeholder that gives them, such as `"{account}"`. Leave it out, and it is the account of the environment. Each account must be listed in `accounts.yaml`: Yumdrake says `from_account "333333333333" is not an account in accounts.yaml` when it is not.
 
