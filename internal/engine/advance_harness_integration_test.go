@@ -13,6 +13,7 @@ import (
 
 	"github.com/rcss-labs/yumdrake/internal/auth"
 	"github.com/rcss-labs/yumdrake/internal/db"
+	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/store"
 	"github.com/rcss-labs/yumdrake/internal/testutil/awsseed"
@@ -100,6 +101,8 @@ type harness struct {
 	sourceID int64
 	snapshot store.Snapshot
 	job      spec.Job
+	// childShape changes the plan of a job a run-job step starts, by job id, before it is pinned.
+	childShape func(job string, m *manifest.Manifest)
 
 	admin, starter, approver, starterApprover, stranger auth.Principal
 }

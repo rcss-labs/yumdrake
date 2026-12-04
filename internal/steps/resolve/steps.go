@@ -492,20 +492,10 @@ func (s *serviceRun) planWorkflow(ctx context.Context, step spec.Step, plan *man
 	}
 }
 
-// PinPrefix pins a listing: the count, the total size, a hash of the sorted
-// key and ETag list and, for a short listing, the objects themselves.
+// PinPrefix pins a listing; it is manifest.PinPrefix, which the engine uses as
+// well when it rebases a plan.
 func PinPrefix(objects []manifest.PinnedObject) *manifest.PinnedSource {
-	pinned := &manifest.PinnedSource{Prefix: true, Count: len(objects)}
-	hash := sha256.New()
-	for _, object := range objects {
-		pinned.TotalSize += object.Size
-		_, _ = fmt.Fprintf(hash, "%s\t%s\t%s\n", object.Key, object.ETag, object.VersionID)
-	}
-	pinned.ListHash = hex.EncodeToString(hash.Sum(nil))
-	if len(objects) <= manifest.MaxPinnedObjects {
-		pinned.Objects = objects
-	}
-	return pinned
+	return manifest.PinPrefix(objects)
 }
 
 // PinMatched pins the objects a delete would remove: count, total size, a hash
@@ -527,13 +517,7 @@ func PinMatched(objects []manifest.PinnedObject) *manifest.Matched {
 }
 
 // HashKeys is the hash of a sorted key list that Matched.KeysHash holds.
-func HashKeys(sortedKeys []string) string {
-	hash := sha256.New()
-	for _, key := range sortedKeys {
-		_, _ = fmt.Fprintf(hash, "%s\n", key)
-	}
-	return hex.EncodeToString(hash.Sum(nil))
-}
+func HashKeys(sortedKeys []string) string { return manifest.HashKeys(sortedKeys) }
 
 func (s *serviceRun) headObject(ctx context.Context, api S3PlanAPI, location spec.S3Location) (object manifest.PinnedObject, found bool, err error) {
 	found = true

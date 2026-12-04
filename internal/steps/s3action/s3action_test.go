@@ -226,7 +226,7 @@ func (a acct) PutObject(_ context.Context, in *s3.PutObjectInput, _ ...func(*s3.
 	}
 	a.w.put(a.account, target, data)
 	a.w.recordType(target, in.ContentType)
-	return &s3.PutObjectOutput{}, nil
+	return &s3.PutObjectOutput{ETag: aws.String(`"etag-` + string(data) + `"`)}, nil
 }
 
 func (a acct) HeadObject(_ context.Context, in *s3.HeadObjectInput, _ ...func(*s3.Options)) (*s3.HeadObjectOutput, error) {
@@ -585,6 +585,42 @@ func TestPutWritesAFileWithTheDestinationAccount(t *testing.T) {
 	}
 	for _, call := range f.world.callsBy(srcAccount) {
 		t.Errorf("the source account made a call: %s", call)
+	}
+}
+
+// The operation records the objects a put stored, as S3 answered, so a job the
+// run starts later can hold its own plan to them.
+func TestPutRecordsTheObjectsItStoredInItsOperation(t *testing.T) {
+	plan := putPlan("s3://site-bucket/live/")
+	plan.From = "out"
+	f := newFixture(t, plan)
+	err := f.workspace().WriteFolder(context.Background(), "out", func(w *workspace.FolderWriter) error {
+		if err := w.Add("index.html", 3, strings.NewReader("<h>")); err != nil {
+			return err
+		}
+		return w.Add("a/b.js", 2, strings.NewReader("js"))
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.want(f.run(), "succeeded")
+	ops := f.env.OpsSnapshot()
+	if len(ops) != 1 || ops[0].State != "done" {
+		t.Fatalf("ops = %+v", ops)
+	}
+	var recorded Result
+	if err := json.Unmarshal(ops[0].Result, &recorded); err != nil || !recorded.WrittenComplete || len(recorded.Written) != 2 {
+		t.Fatalf("operation result = %s (%v)", ops[0].Result, err)
+	}
+	got := map[string]manifest.WrittenObject{}
+	for _, object := range recorded.Written {
+		got[object.Key] = object
+	}
+	if o := got["live/index.html"]; o.Bucket != "site-bucket" || o.ETag != `"etag-<h>"` || o.Size != 3 {
+		t.Errorf("index.html = %+v", o)
+	}
+	if o := got["live/a/b.js"]; o.ETag != `"etag-js"` || o.Size != 2 {
+		t.Errorf("a/b.js = %+v", o)
 	}
 }
 

@@ -89,6 +89,14 @@ type Result struct {
 	// KeptOutputs is, for a get, the workspace entry it wrote as it is stored:
 	// the step that reads it later reads only that object (see package pin).
 	KeptOutputs []pin.Output `json:"kept_outputs,omitempty"`
+	// Written is, for a put, each object it stored as S3 answered (ETag, version
+	// id, size), and WrittenComplete says the list is all of them: it is left out,
+	// and the flag with it, when more than manifest.MaxPinnedObjects were put. A
+	// job the run starts later rebases what it pinned of these objects on it (see
+	// the engine's tree state), so it reads what this step wrote and not the object
+	// the plan saw.
+	Written         []manifest.WrittenObject `json:"written,omitempty"`
+	WrittenComplete bool                     `json:"written_complete,omitempty"`
 }
 
 type executor struct{ d Deps }
@@ -422,8 +430,12 @@ func (l *leg) putFile(ctx context.Context, api workspace.S3, ws *workspace.Works
 		return err
 	}
 	defer func() { _ = body.Close() }()
-	n, err := workspace.UploadWithType(ctx, api, destination.Bucket, key, mimetype.ForFile(key), body, l.partSize())
+	stored, err := workspace.UploadObject(ctx, api, destination.Bucket, key, workspace.Headers{ContentType: mimetype.ForFile(key)}, body, l.partSize())
+	n := stored.Size
 	res.Objects, res.Bytes = res.Objects+1, res.Bytes+n
+	if err == nil {
+		res.record(destination.Bucket, key, stored)
+	}
 	if err == nil && n != expected {
 		// Whatever was written is an object of the wrong size: it may be at the destination.
 		return fmt.Errorf("%w: %d bytes were read from the workspace, it holds %d", runner.ErrMaybeApplied, n, expected)
@@ -434,9 +446,10 @@ func (l *leg) putFile(ctx context.Context, api workspace.S3, ws *workspace.Works
 func (l *leg) putFolder(ctx context.Context, api workspace.S3, ws *workspace.Workspace, destination spec.S3Location, res *Result) error {
 	err := ws.ReadFolderAt(ctx, l.plan.From, l.at, func(name string, _ int64, r io.Reader) error {
 		key := destination.Key + name
-		n, err := workspace.UploadWithType(ctx, api, destination.Bucket, key, mimetype.ForFile(key), r, l.partSize())
+		stored, err := workspace.UploadObject(ctx, api, destination.Bucket, key, workspace.Headers{ContentType: mimetype.ForFile(key)}, r, l.partSize())
 		if err == nil {
-			res.Objects, res.Bytes = res.Objects+1, res.Bytes+n
+			res.Objects, res.Bytes = res.Objects+1, res.Bytes+stored.Size
+			res.record(destination.Bucket, key, stored)
 		}
 		return err
 	})
@@ -445,6 +458,16 @@ func (l *leg) putFolder(ctx context.Context, api workspace.S3, ws *workspace.Wor
 		return fmt.Errorf("%w: %w", runner.ErrMaybeApplied, err)
 	}
 	return err
+}
+
+// record notes an object a put stored, while the list can still be all of them.
+func (r *Result) record(bucket, key string, stored workspace.Uploaded) {
+	if r.Objects > manifest.MaxPinnedObjects {
+		r.Written, r.WrittenComplete = nil, false
+		return
+	}
+	r.Written = append(r.Written, manifest.WrittenObject{Bucket: bucket, Key: key, ETag: stored.ETag, VersionID: stored.VersionID, Size: stored.Size})
+	r.WrittenComplete = true
 }
 
 func (l *leg) partSize() int64 {

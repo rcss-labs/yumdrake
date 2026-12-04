@@ -329,7 +329,7 @@ func (r *leg) put(item manifest.ConfigItem, data []byte, key string) attempt {
 		if err != nil {
 			return nil, err
 		}
-		_, err = client.PutObject(callCtx, &s3.PutObjectInput{
+		put, err := client.PutObject(callCtx, &s3.PutObjectInput{
 			Bucket: aws.String(ref.Bucket), Key: aws.String(ref.Key), Body: bytes.NewReader(data),
 		})
 		if err != nil {
@@ -347,7 +347,13 @@ func (r *leg) put(item manifest.ConfigItem, data []byte, key string) attempt {
 			a.fnErr = fmt.Errorf("%w: the read-back did not confirm the write", runner.ErrMaybeApplied)
 			return nil, a.fnErr
 		}
-		return map[string]string{"sha256": sumOf(back)}, nil
+		// What S3 answered is recorded with the hash, so a job the run starts later
+		// that reads this object holds it to the object this step wrote.
+		written := manifest.WrittenObject{Bucket: ref.Bucket, Key: ref.Key, Size: int64(len(data))}
+		if put != nil {
+			written.ETag, written.VersionID = aws.ToString(put.ETag), aws.ToString(put.VersionId)
+		}
+		return map[string]any{"sha256": sumOf(back), "written_complete": written.ETag != "", "written": []manifest.WrittenObject{written}}, nil
 	})
 	if a.refuse && r.ctx.Err() != nil {
 		a.refuse = false

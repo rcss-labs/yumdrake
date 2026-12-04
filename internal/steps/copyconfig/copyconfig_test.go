@@ -124,7 +124,7 @@ func (f *fakeS3) PutObject(ctx context.Context, in *s3.PutObjectInput, _ ...func
 			return nil, err
 		}
 	}
-	return &s3.PutObjectOutput{}, nil
+	return &s3.PutObjectOutput{ETag: aws.String(`"etag-` + sum(data)[:8] + `"`)}, nil
 }
 
 type fakeArtifacts struct {
@@ -346,6 +346,31 @@ func TestCopiesEveryItemAndVerifies(t *testing.T) {
 	}
 	if !strings.Contains(logText(f.env), "Wrote 2, already in place 0, not written 0, not restored 0.") {
 		t.Errorf("no summary line:\n%s", logText(f.env))
+	}
+}
+
+// The operation records the object S3 stored, so a job the run starts later that
+// reads the file holds its own plan to that object.
+func TestPutConfigRecordsTheObjectItStoredInItsOperation(t *testing.T) {
+	f := newFixture(t, file{"web.env", "web.env", "A=1\n"})
+	if out := f.run(); out.State != "succeeded" {
+		t.Fatalf("outcome = %q %q", out.State, out.FailureShort)
+	}
+	ops := f.env.OpsSnapshot()
+	if len(ops) != 1 {
+		t.Fatalf("ops = %+v", ops)
+	}
+	var recorded struct {
+		Complete bool                     `json:"written_complete"`
+		Written  []manifest.WrittenObject `json:"written"`
+	}
+	if err := json.Unmarshal(ops[0].Result, &recorded); err != nil || !recorded.Complete || len(recorded.Written) != 1 {
+		t.Fatalf("operation result = %s (%v)", ops[0].Result, err)
+	}
+	object := recorded.Written[0]
+	wantKey := strings.SplitN(strings.TrimPrefix(f.items[0].Destination, "s3://"), "/", 2)
+	if object.Bucket != wantKey[0] || object.Key != wantKey[1] || object.ETag != `"etag-`+sum([]byte("A=1\n"))[:8]+`"` || object.Size != 4 {
+		t.Errorf("recorded object = %+v", object)
 	}
 }
 
