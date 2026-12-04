@@ -1,0 +1,62 @@
+# Send run events to your own system
+
+A job can post a JSON message to an address of yours when a run asks for approval, starts, finishes or is refused, and can choose which of these events are sent at all. You need a way to change the job file (a pull request), and a receiver that answers `2xx` over `https`.
+
+## 1. Choose the events
+
+`notify.on` lists the events. It applies to Slack and to the webhook. Leave it out to send every event.
+
+```yaml
+notify:
+  slack: "#deployments"
+  on: [failed, needs_reconciliation]
+  webhook:
+    url: https://hooks.example.com/yumdrake
+    secret: deploy_hook_key
+```
+
+The events are `approval_requested`, `approved`, `rejected`, `approval_expired`, `started`, `succeeded`, `partially_succeeded`, `failed`, `cancelled` and `needs_reconciliation`, and `schedule_refused` for a schedule that was refused (Slack only: there is no run to tell about). Approval messages that `approval.slack` sends to a channel of its own are not filtered by `on`.
+
+## 2. Sign the calls (recommended)
+
+1. Store a random value in AWS Secrets Manager under the prefix Yumdrake may read (see [Manage secrets](manage-secrets.md)).
+2. Add it in **Admin, Secrets** with a name, for example `deploy_hook_key`.
+3. Name it in `notify.webhook.secret`.
+
+The orchestrator needs `secretsmanager:GetSecretValue` on that secret, as the runner does for the secrets of steps. A run is refused when the named secret is not defined.
+
+## 3. What the receiver gets
+
+Yumdrake sends a `POST` with `Content-Type: application/json`. The body, version 1:
+
+```json
+{
+  "version": 1,
+  "event": "failed",
+  "job": { "id": "deploy-api", "title": "Deploy the API" },
+  "run": { "number": 12, "url": "https://yumdrake.example.com/runs/12" },
+  "environment": "prod-01",
+  "status": "failed",
+  "requester": "Ada",
+  "groups": [{ "label": "Backend", "version": "1.2.3", "services": 4 }],
+  "at": "2026-12-04T09:30:00Z",
+  "reason": "a service failed"
+}
+```
+
+`reason` is present only for `failed`. The body holds no secret and no log line. New fields may be added to version 1; a field is removed or changed only with a new `version`.
+
+With a secret, the header `X-Yumdrake-Signature: sha256=<hex>` carries the HMAC-SHA256 of the exact bytes of the body, keyed with the secret's value. Compute it over the raw body before parsing it, and compare in constant time:
+
+```python
+expected = "sha256=" + hmac.new(secret, raw_body, hashlib.sha256).hexdigest()
+ok = hmac.compare_digest(expected, request.headers["X-Yumdrake-Signature"])
+```
+
+## 4. Delivery
+
+- A call that does not answer `2xx` within 10 seconds is tried again, with waits growing from 1 to 15 minutes, up to 12 tries, and given up after 24 hours at most. Make the receiver safe to call twice with the same `event` and `run.number`.
+- A redirect is not followed and counts as a failure. The answer is not stored.
+- Webhook calls and Slack messages are delivered separately: a receiver that is down does not hold back Slack, and the other way round.
+- When a call is given up, the run page says `Webhook not delivered` with a short reason such as `HTTP 502` or `timeout`.
+- The address is checked again when the call is made. Loopback, link-local, metadata and unspecified addresses are refused, and the operator's `YUMDRAKE_VERIFY_URL_DENY` and `YUMDRAKE_VERIFY_URL_ALLOW` apply (set them on the orchestrator too).

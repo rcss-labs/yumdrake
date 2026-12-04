@@ -30,6 +30,7 @@ Yumdrake is a YAML-driven deployment tool for Amazon ECS. This folder is the ful
 | [Change or reset a password](how-to/change-or-reset-a-password.md) | Change your own password, send a reset link, and break-glass reset from the command line. |
 | [Manage secrets](how-to/manage-secrets.md) | Reference secrets in AWS Secrets Manager by name; Yumdrake never stores a value. |
 | [Set up Slack notifications](how-to/set-up-slack-notifications.md) | A bot token and a channel per job. |
+| [Send run events to your own system](how-to/send-run-events-to-your-own-system.md) | A signed JSON webhook per job, and which events are sent. |
 | [Require approvals](how-to/require-approvals.md) | Make a label need a second person. |
 | [Freeze an environment](how-to/freeze-an-environment.md) | Stop deployments of all jobs, or of chosen jobs, to an environment for a while. |
 | [Schedule a run](how-to/schedule-a-run.md) | Start a run later, once or every week, with the authority of the person who saved the schedule. |
