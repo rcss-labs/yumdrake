@@ -273,7 +273,7 @@ The sign-in limits count each client by the address of its connection. A proxy o
 - **ECS:** the variable comes from `load_balancer_subnet_cidrs`, the CIDRs of the subnets the load balancer sits in.
 - **Your own proxy:** set `YUMDRAKE_TRUSTED_PROXIES` to its address or range, and have it set `X-Forwarded-For`. Left empty, every client looks like the proxy and shares one set of limits.
 
-When people see `429` "too many failed sign-ins" for everyone at once, the variable is probably missing. To clear the failed-sign-in counters of one email, run `unlock` (see [Orchestrator and runner commands](#orchestrator-and-runner-commands)); the limits themselves are in [Security](security.md).
+When people see `429` "too many sign-ins from this address" for everyone at once, the variable is probably missing. To clear the failed-sign-in counters of one email, run `unlock` (see [Orchestrator and runner commands](#orchestrator-and-runner-commands)); the limits themselves are in [Security](security.md).
 
 ## Secrets in process arguments
 

@@ -18,8 +18,10 @@ import (
 	"testing"
 	"time"
 
+	runengine "github.com/rcss-labs/yumdrake/internal/engine"
 	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/store"
+	"github.com/rcss-labs/yumdrake/internal/versions"
 )
 
 const (
@@ -50,8 +52,36 @@ func (k *fakeKeys) Key(_ context.Context, arn string) ([]byte, error) {
 	return key, nil
 }
 
+// fakeVersions lists the versions it holds (newest first) for every group of a job.
+type fakeVersions struct {
+	mu       sync.Mutex
+	versions []string
+	err      error
+}
+
+func (v *fakeVersions) ForJob(_ context.Context, job spec.Job, _ spec.Inventory, _ string) (versions.JobVersions, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.err != nil {
+		return versions.JobVersions{}, v.err
+	}
+	out := versions.JobVersions{Groups: map[string]versions.GroupVersions{}}
+	for _, group := range job.Groups {
+		out.Groups[group.ID] = versions.GroupVersions{Common: append([]string{}, v.versions...), Services: map[string][]versions.Version{}, Unavailable: map[string]string{}}
+	}
+	return out, nil
+}
+
+func (v *fakeVersions) set(err error, list ...string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.err, v.versions = err, list
+}
+
 type webhookFixture struct {
 	*runFixture
+	lister  *fakeVersions
+	engine  *runengine.Engine
 	keys    *fakeKeys
 	handler http.Handler
 	now     time.Time
@@ -95,10 +125,15 @@ func newWebhookFixture(t *testing.T) *webhookFixture {
 		return on.ID
 	}
 	f.hookID, f.newVersionID = switchOn("from-pipeline"), switchOn("new-backend")
+	f.lister = &fakeVersions{versions: []string{"1.0.1"}}
 	deps := f.deps
+	deps.Versions = f.lister
+	f.engine = runengine.New(runengine.Deps{DB: f.pool, Log: f.deps.Log, Versions: f.lister})
+	deps.Runs = f.engine
 	deps.WebhookKeys = f.keys
 	deps.Now = func() time.Time { return f.now }
 	f.handler = New(deps)
+	f.runFixture.handler = f.handler // requests made with as() reach the same server
 	return f
 }
 

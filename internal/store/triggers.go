@@ -94,7 +94,10 @@ func scanTriggerView(r rowScanner) (Trigger, error) {
 // holding the definition the owner saw. A trigger switched on before is
 // replaced, whatever its state: the baseline and the waiting version are
 // forgotten, so switching on starts nothing. A new-version trigger is looked at
-// at once to record what exists. It returns the trigger as Get would.
+// at once to record what exists: the caller that has already listed the
+// versions passes them as t.Baseline, so what existed at the switch-on is
+// recorded in the same statement; with a nil baseline the first sweep takes
+// that look instead. It returns the trigger as Get would.
 func SwitchOnTrigger(ctx context.Context, db DBTX, t Trigger, now time.Time) (Trigger, error) {
 	var next *time.Time
 	if t.Kind == "new-version" {
@@ -103,15 +106,15 @@ func SwitchOnTrigger(ctx context.Context, db DBTX, t Trigger, now time.Time) (Tr
 	}
 	var id int64
 	err := db.QueryRow(ctx,
-		`INSERT INTO triggers (job_source_id, name, kind, state, definition, environment, inputs, owner_id, next_poll_at, switched_on_at)
-		 VALUES ($1, $2, $3, 'active', $4, $5, $6::jsonb, $7, $8, $9)
+		`INSERT INTO triggers (job_source_id, name, kind, state, definition, environment, inputs, owner_id, next_poll_at, switched_on_at, baseline)
+		 VALUES ($1, $2, $3, 'active', $4, $5, $6::jsonb, $7, $8, $9, $10::jsonb)
 		 ON CONFLICT (job_source_id, name) DO UPDATE SET
 			kind = EXCLUDED.kind, state = 'active', pause_reason = '', off_reason = '', definition = EXCLUDED.definition,
 			environment = EXCLUDED.environment, inputs = EXCLUDED.inputs, owner_id = EXCLUDED.owner_id,
-			baseline = NULL, pending = '', next_poll_at = EXCLUDED.next_poll_at, poll_error = '', poll_failures = 0,
+			baseline = EXCLUDED.baseline, pending = '', next_poll_at = EXCLUDED.next_poll_at, poll_error = '', poll_failures = 0,
 			switched_on_at = EXCLUDED.switched_on_at, updated_at = now()
 		 RETURNING id`,
-		t.JobSourceID, t.Name, t.Kind, t.Definition, t.Environment, inputsForDB(t.Inputs), t.OwnerID, next, dbTime(now)).Scan(&id)
+		t.JobSourceID, t.Name, t.Kind, t.Definition, t.Environment, inputsForDB(t.Inputs), t.OwnerID, next, dbTime(now), t.Baseline).Scan(&id)
 	if err != nil {
 		return Trigger{}, fmt.Errorf("switch on trigger: %w", mapError(err))
 	}
@@ -170,11 +173,13 @@ func SetTriggerState(ctx context.Context, db DBTX, id int64, state, pauseReason,
 // ResumeTrigger makes a paused trigger active again. A new-version trigger
 // forgets what it had seen while paused (the next look records it and starts
 // nothing), so resuming never starts a run for what appeared in the meantime.
-func ResumeTrigger(ctx context.Context, db DBTX, id int64, now time.Time) error {
+// The caller that has already listed the versions passes them as baseline, so
+// the first look is made inside the call; with a nil baseline the next sweep takes it.
+func ResumeTrigger(ctx context.Context, db DBTX, id int64, now time.Time, baseline []byte) error {
 	tag, err := db.Exec(ctx,
-		`UPDATE triggers SET state = 'active', pause_reason = '', baseline = NULL, pending = '',
+		`UPDATE triggers SET state = 'active', pause_reason = '', baseline = $3::jsonb, pending = '',
 			next_poll_at = CASE WHEN kind = 'new-version' THEN $2::timestamptz END, poll_error = '', poll_failures = 0, updated_at = now()
-		 WHERE id = $1`, id, dbTime(now))
+		 WHERE id = $1`, id, dbTime(now), baseline)
 	if err != nil {
 		return fmt.Errorf("resume trigger: %w", mapError(err))
 	}

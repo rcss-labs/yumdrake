@@ -392,7 +392,7 @@ func TestWebhookFireIsRefusedForAnOffTriggerAndAChangedDefinition(t *testing.T) 
 	if !errors.As(err, &refused) || !refused.Inactive {
 		t.Fatalf("a paused trigger refuses: %v", err)
 	}
-	if err := store.ResumeTrigger(context.Background(), h.pool, hook.ID, h.clock.Now()); err != nil {
+	if err := store.ResumeTrigger(context.Background(), h.pool, hook.ID, h.clock.Now(), nil); err != nil {
 		t.Fatal(err)
 	}
 	h.job.Triggers[1].Secret = "other"

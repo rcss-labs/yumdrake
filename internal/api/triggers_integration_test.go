@@ -4,6 +4,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"reflect"
@@ -77,6 +78,106 @@ func TestSwitchingOnNeedsThePermissionToRunAndMakesTheCallerTheOwner(t *testing.
 	prodOnly, _ := f.userWithID("prodonly", store.Grant{Action: "run", Label: "prod"})
 	if rec := f.as(prodOnly, "POST", triggerPath(f, "new-backend", "/enable"), nil); rec.Code != http.StatusForbidden {
 		t.Errorf("a prod-only runner switching on a dev trigger = %d", rec.Code)
+	}
+}
+
+// The first look happens inside the switch-on, so a version published after
+// the call returned is new even when it appears before the first sweep.
+func TestAVersionPublishedRightAfterSwitchingOnStartsARun(t *testing.T) {
+	f := newWebhookFixture(t)
+	f.unswitched()
+	runner := f.userWith("runner", store.Grant{Action: "run"})
+	f.expect(f.as(runner, "POST", triggerPath(f, "new-backend", "/enable"), nil), http.StatusOK, "")
+	f.lister.set(nil, "1.0.2", "1.0.1") // published after the call returned, before any sweep
+	if err := f.engine.PollTriggers(context.Background()); err != nil {
+		t.Fatalf("PollTriggers: %v", err)
+	}
+	if got := f.runs(); got != 1 {
+		t.Errorf("runs = %d, want 1 for the version published after switching on", got)
+	}
+}
+
+// Switching on again replaces an existing row (the ON CONFLICT path), which must take the first look too.
+func TestAVersionPublishedRightAfterSwitchingOnAgainStartsARun(t *testing.T) {
+	for name, switchOff := range map[string]func(f *webhookFixture, owner string){
+		"switched off by its owner": func(f *webhookFixture, owner string) {
+			f.expect(f.as(owner, "POST", triggerPath(f, "new-backend", "/disable"), nil), http.StatusOK, "")
+		},
+		"switched off by a change of the file": func(f *webhookFixture, _ string) {
+			f.exec("UPDATE triggers SET state = 'off', off_reason = 'the trigger''s definition changed' WHERE id = $1", f.newVersionID)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newWebhookFixture(t)
+			runner, _ := f.userWithID("runner", store.Grant{Action: "run"})
+			f.expect(f.as(runner, "POST", triggerPath(f, "new-backend", "/enable"), nil), http.StatusOK, "")
+			switchOff(f, runner)
+			f.expect(f.as(runner, "POST", triggerPath(f, "new-backend", "/enable"), nil), http.StatusOK, "")
+			f.lister.set(nil, "1.0.2", "1.0.1")
+			if err := f.engine.PollTriggers(context.Background()); err != nil {
+				t.Fatalf("PollTriggers: %v", err)
+			}
+			if got := f.runs(); got != 1 {
+				t.Errorf("runs = %d, want 1 for the version published after switching on again", got)
+			}
+		})
+	}
+}
+
+// Resuming takes the first look inside the call: what was published during the pause starts nothing, what is
+// published after the call returned does.
+func TestResumingTakesTheFirstLookInsideTheCall(t *testing.T) {
+	f := newWebhookFixture(t)
+	f.unswitched()
+	runner := f.userWith("runner", store.Grant{Action: "run"})
+	f.expect(f.as(runner, "POST", triggerPath(f, "new-backend", "/enable"), nil), http.StatusOK, "")
+	f.expect(f.as(runner, "POST", triggerPath(f, "new-backend", "/pause"), nil), http.StatusOK, "")
+	f.lister.set(nil, "1.0.2", "1.0.1") // published during the pause
+	f.expect(f.as(runner, "POST", triggerPath(f, "new-backend", "/resume"), nil), http.StatusOK, "")
+	f.lister.set(nil, "1.0.3", "1.0.2", "1.0.1") // published after the call returned, before any sweep
+	if err := f.engine.PollTriggers(context.Background()); err != nil {
+		t.Fatalf("PollTriggers: %v", err)
+	}
+	if got := f.runs(); got != 1 {
+		t.Fatalf("runs = %d, want 1 (1.0.3 only)", got)
+	}
+	var selection string
+	if err := f.pool.QueryRow(context.Background(), "SELECT selection::text FROM runs").Scan(&selection); err != nil || !strings.Contains(selection, "1.0.3") {
+		t.Errorf("the run's selection = %s (%v), want version 1.0.3: the one published during the pause starts nothing", selection, err)
+	}
+}
+
+func TestResumingIsRefusedWhenTheVersionsCannotBeListed(t *testing.T) {
+	f := newWebhookFixture(t)
+	f.unswitched()
+	runner := f.userWith("runner", store.Grant{Action: "run"})
+	f.expect(f.as(runner, "POST", triggerPath(f, "new-backend", "/enable"), nil), http.StatusOK, "")
+	f.expect(f.as(runner, "POST", triggerPath(f, "new-backend", "/pause"), nil), http.StatusOK, "")
+	f.lister.set(errors.New("registry unreachable"))
+	rec := f.as(runner, "POST", triggerPath(f, "new-backend", "/resume"), nil)
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(messageOf(rec), "registry unreachable") {
+		t.Fatalf("status %d, %s", rec.Code, rec.Body)
+	}
+	if got := decodeObject(t, f.as(runner, "GET", triggerPath(f, "new-backend", ""), nil)); got["state"] != "paused" {
+		t.Errorf("state after a refused resume = %v, want paused", got["state"])
+	}
+}
+
+func TestSwitchingOnIsRefusedWhenTheVersionsCannotBeListed(t *testing.T) {
+	f := newWebhookFixture(t)
+	f.unswitched()
+	f.lister.set(errors.New("registry unreachable"))
+	runner := f.userWith("runner", store.Grant{Action: "run"})
+	rec := f.as(runner, "POST", triggerPath(f, "new-backend", "/enable"), nil)
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(messageOf(rec), "registry unreachable") {
+		t.Fatalf("status %d, %s", rec.Code, rec.Body)
+	}
+	got := decodeObject(t, f.as(runner, "GET", triggerPath(f, "new-backend", ""), nil))
+	if got["state"] != "off" {
+		t.Errorf("trigger after a refused switch on = %v, want off", got["state"])
+	}
+	if slices.Contains(f.auditActions(), "trigger.enable") {
+		t.Errorf("a refused switch on was audited: %v", f.auditActions())
 	}
 }
 
