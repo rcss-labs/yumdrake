@@ -490,7 +490,7 @@ A job file's `triggers` block is shown with whether a person has switched each t
 
 - `X-Yumdrake-Timestamp`: the time of the request in Unix seconds, at most 5 minutes from the server's clock.
 - `X-Yumdrake-Signature`: `sha256=` and the lowercase hex of the HMAC-SHA256, with the secret's value as key, of the bytes `<timestamp>.<raw body>` (the timestamp as written in the header, a dot, then the body exactly as sent). The timestamp is therefore signed.
-- Body: at most 16 KiB of JSON, `{"versions": {"<group>": "<version>"}, "inputs": {"<name>": "<value>"}}`, both optional. Any other field is refused. The versions must exist and the inputs follow the job's declarations; the body cannot choose the environment, the services or the job.
+- Body: at most 16 KiB of JSON, `{"versions": {"<group>": "<version>"}, "inputs": {"<name>": "<value>"}}`, both optional. Any other field is refused. The versions must exist and the inputs follow the job's declarations; the body cannot choose the environment, the services or the job. Given `inputs` replace, name by name, the ones stored with the trigger, and are checked against the job's declarations like a person's.
 
 Answers: `202` with `{"run": {"id", "url"}}` when a run was created; `401` for anything wrong with the signature, the timestamp, an unknown or not-webhook trigger id, or a secret that cannot be read (the answer is identical, with no hint which); `413` for a body over 16 KiB; `429` over 10 signed requests a minute per trigger; `409` for a replay (the same signed timestamp and body is accepted once) and when the owner may no longer run the job, a freeze applies or the values are refused, with the reason in the message.
 

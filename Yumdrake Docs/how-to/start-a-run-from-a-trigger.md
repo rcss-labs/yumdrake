@@ -21,7 +21,7 @@ All fields are in the [YAML reference](../yaml-reference.md#triggers).
 
 ## Switch it on
 
-Nothing happens until a person who may run the job in that environment switches the trigger on: the **Triggers** tab of the job, or `yumdrake triggers enable JOB NAME`. That person becomes its owner and the action is in the audit log. Switching on never starts a run: a `new-version` trigger records the versions that exist now and reacts only to later ones. If the file changes the trigger, it is switched off again.
+Nothing happens until a person who may run the job in that environment switches the trigger on: the **Triggers** tab of the job, or `yumdrake triggers enable JOB NAME`. That person becomes its owner and the action is in the audit log. Switching on never starts a run: a `new-version` trigger records the versions that exist now and reacts only to later ones that are the newest by the source's order. A later version that sorts older than one already seen (a `1.2.1` hotfix after `1.3.0`) is recorded as known and starts nothing; the firing history says `not started: 1.2.1 is older than 1.3.0`. If the file changes the trigger, it is switched off again.
 
 If the owner loses the right to run the job, is disabled or hits a freeze, a firing is refused and the reason is shown with the trigger's last 20 firings.
 
@@ -34,7 +34,7 @@ The request is `POST <fire_url>` (shown on the trigger once it is on) with two h
 - `X-Yumdrake-Timestamp`: Unix seconds, within 5 minutes of the server's clock.
 - `X-Yumdrake-Signature`: `sha256=` followed by the hex HMAC-SHA256 of the bytes `<timestamp>.<raw body>`, keyed with the secret's value. The body must be signed exactly as sent.
 
-The body is at most 16 KiB: `{"versions": {"backends": "1.4.2"}, "inputs": {"reason": "hotfix"}}`. Both are optional; a group that needs a version and is not named gets its newest matching version. The body cannot set the environment, services or job.
+The body is at most 16 KiB: `{"versions": {"backends": "1.4.2"}, "inputs": {"reason": "hotfix"}}`. Both are optional. Given `inputs` replace, name by name, the values stored with the trigger, and are checked like a person's; a group that needs a version and is not named gets its newest matching version. The body cannot set the environment, services or job.
 
 ```sh
 URL='https://yumdrake.example.com/api/v1/triggers/9/fire'

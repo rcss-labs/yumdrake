@@ -109,8 +109,8 @@ variable "webhook_secret_arns" {
   default     = []
 
   validation {
-    condition     = alltrue([for arn in var.webhook_secret_arns : can(regex("^arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+$", arn))])
-    error_message = "Give full Secrets Manager secret ARNs, with no wildcard."
+    condition     = alltrue([for arn in var.webhook_secret_arns : can(regex("^arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+-[A-Za-z0-9]{6}$", arn))])
+    error_message = "Give full Secrets Manager secret ARNs, with the six-character suffix AWS adds and no wildcard."
   }
 }
 

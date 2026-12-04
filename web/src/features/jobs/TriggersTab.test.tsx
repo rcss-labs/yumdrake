@@ -21,6 +21,14 @@ function serve(triggers: Trigger[], firings: TriggerDetail['firings'] = []) {
     http.get('/api/v1/jobs/:id/triggers/:name', ({ params }) =>
       HttpResponse.json({ ...current.find((trigger) => trigger.name === params.name), firings }),
     ),
+    ...(['pause', 'resume', 'disable'] as const).map((action) =>
+      http.post(`/api/v1/jobs/:id/triggers/:name/${action}`, ({ params }) => {
+        const trigger = current.find((candidate) => candidate.name === params.name)!
+        trigger.state = { pause: 'paused', resume: 'active', disable: 'off' }[action] as Trigger['state']
+        if (action === 'pause') trigger.pause_reason = 'paused by a person'
+        return HttpResponse.json({ ...trigger, firings: [] })
+      }),
+    ),
     http.post('/api/v1/jobs/:id/triggers/:name/enable', ({ params }) => {
       const trigger = current.find((candidate) => candidate.name === params.name)!
       Object.assign(trigger, { id: 7, state: 'active', owner_name: 'Dana Levi', can_manage: true })
@@ -89,5 +97,27 @@ describe('the Triggers tab', () => {
     expect(within(hook).getByText(/AccessDenied/)).toBeInTheDocument()
     await userEvent.click(within(hook).getByRole('button', { name: 'Last 20 firings' }))
     expect(await within(hook).findByText(/Refused version 1.0.2: the owner is no longer allowed/)).toBeInTheDocument()
+  })
+
+  it('pauses, resumes and switches off a trigger its manager owns', async () => {
+    serve([{ ...base, id: 7, state: 'active', owner_name: 'Dana Levi', can_manage: true }])
+    open()
+    const card = await screen.findByLabelText('new-backend')
+    await userEvent.click(within(card).getByRole('button', { name: 'Pause' }))
+    expect(await within(card).findByText('Paused (paused by a person)')).toBeInTheDocument()
+    await userEvent.click(within(card).getByRole('button', { name: 'Resume' }))
+    expect(await within(card).findByText('On')).toBeInTheDocument()
+    await userEvent.click(within(card).getByRole('button', { name: 'Switch off' }))
+    expect(await within(card).findByText('Off')).toBeInTheDocument()
+    expect(within(card).getByRole('button', { name: 'Switch on' })).toBeEnabled()
+  })
+
+  it('offers no pause or switch off to someone who may not manage the trigger', async () => {
+    serve([{ ...base, id: 7, state: 'active', owner_name: 'Dana Levi', can_manage: false, can_enable: false }])
+    open(viewerMe)
+    const card = await screen.findByLabelText('new-backend')
+    for (const name of ['Pause', 'Resume', 'Switch off']) {
+      expect(within(card).queryByRole('button', { name })).not.toBeInTheDocument()
+    }
   })
 })
