@@ -297,6 +297,7 @@ describe("the job page", () => {
     mockState().jobs.find((job) => job.id === 1)!.definition!.steps.push(
       { ...base, name: "ship", use: "lambda-deploy", from: "src/dist", alias: "live" },
       { ...base, name: "warm", use: "lambda-invoke", payload: '{"mode":"warm"}', qualifier: "live", expect_text: "ok" },
+      { ...base, name: "e2e", use: "github-workflow", repo: "example-org/e2e", workflow: "smoke.yml", ref: "main", inputs: { env: "{env}", version: "{version}" } },
     );
     renderJob("/jobs/deploy-backend?tab=definition");
     const panel = await definitionPanel();
@@ -307,6 +308,12 @@ describe("the job page", () => {
     expect(within(warm).getByText('Payload: {"mode":"warm"}')).toBeInTheDocument();
     expect(within(warm).getByText("Qualifier: live")).toBeInTheDocument();
     expect(within(warm).getByText("Expects text: ok")).toBeInTheDocument();
+    const e2e = within(panel).getByRole("listitem", { name: "e2e" });
+    expect(within(e2e).getByText("Repository: example-org/e2e")).toBeInTheDocument();
+    expect(within(e2e).getByText("Workflow: smoke.yml")).toBeInTheDocument();
+    expect(within(e2e).getByText("Ref: main")).toBeInTheDocument();
+    expect(within(e2e).getByText("Input: env={env}")).toBeInTheDocument();
+    expect(within(e2e).getByText("Input: version={version}")).toBeInTheDocument();
   });
 
   it("words the fields of an ecs-run-task and an ecs-scale step", async () => {
@@ -357,6 +364,16 @@ describe("the job page", () => {
     expect(within(item("flaky")).getByText("Retry: up to 3 tries, waiting 30 seconds before each new one")).toBeInTheDocument();
     expect(within(item("tell")).getByText("Channel: #support")).toBeInTheDocument();
     expect(within(item("tell")).getByText("Message: {service} {version} is going to {env}")).toBeInTheDocument();
+  });
+
+  it("lists the outputs a run-code step declares", async () => {
+    const base = { group: "backends", max_parallel: 0, timeout: 0, needs: [], line: 40 };
+    mockState().jobs[0]!.definition!.steps.push(
+      { ...base, name: "build", use: "run-code", image: "node:22-slim", code: "true", outputs: ["bundle", "number"] },
+    );
+    renderJob("/jobs/deploy-backend?tab=definition");
+    const panel = await definitionPanel();
+    expect(within(within(panel).getByRole("listitem", { name: "build" })).getByText("Outputs: bundle, number")).toBeInTheDocument();
   });
 
   it("lists the fields of the generic steps, and the length of code instead of the code", async () => {

@@ -52,6 +52,9 @@ func (e *recordingEnv) Ops(context.Context) ([]store.Op, error) { return nil, ni
 func (e *recordingEnv) LegResult(context.Context, string, string) ([]byte, bool, error) {
 	return nil, false, nil
 }
+func (e *recordingEnv) LegOutputs(context.Context, string, string) (map[string]string, bool, error) {
+	return nil, false, nil
+}
 func (e *recordingEnv) CancelRequested(context.Context) bool { return false }
 func (e *recordingEnv) Do(_ context.Context, name, key string, _ any, fn func() (any, error)) (store.Op, error) {
 	e.mu.Lock()
@@ -113,7 +116,7 @@ func TestRegisterCoversEveryKind(t *testing.T) {
 	}
 }
 
-var versionlessKinds = []string{"ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "run-code", "s3-publish", "restore-publish", "cf-invalidation", "ec2-action", "asg-action", "lambda-deploy", "lambda-invoke", "restore-lambda", "events-rule", "ecs-scale", "ecs-run-task"}
+var versionlessKinds = []string{"ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "run-code", "s3-publish", "restore-publish", "cf-invalidation", "ec2-action", "asg-action", "lambda-deploy", "lambda-invoke", "restore-lambda", "events-rule", "ecs-scale", "ecs-run-task", "github-workflow"}
 
 // versionlessClaim is a step leg of a group that deploys no version: the
 // outcome words come from the service name.

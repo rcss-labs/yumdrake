@@ -354,7 +354,22 @@ func describeRetry(step stepmf.StepPlan) string {
 // service, with the placeholders filled in, the accounts it uses and what the
 // plan pinned or found, and when it may be tried again.
 func describeStep(step stepmf.StepPlan) string {
-	return describeAction(step) + describeRetry(step)
+	return describeAction(step) + describeFillIn(step) + describeRetry(step)
+}
+
+// describeFillIn says which fields of a step read an output of an earlier step:
+// their values are not known until the run gets there.
+func describeFillIn(step stepmf.StepPlan) string {
+	if len(step.FillIn) == 0 {
+		return ""
+	}
+	return "; " + strings.Join(step.FillIn, ", ") + " is filled in during the run"
+}
+
+// shownOutputs reads a text the plan kept for the run to fill in: a doubled
+// brace stands for one, and {steps.x.y} stays as written.
+func shownOutputs(text string) string {
+	return strings.NewReplacer("{{", "{", "}}", "}").Replace(text)
 }
 
 func describeAction(step stepmf.StepPlan) string {
@@ -460,10 +475,15 @@ func describeAction(step stepmf.StepPlan) string {
 		return "set the service to " + given + "\n      " + notRestored
 	case "ecs-run-task":
 		return describeRunTask(step)
+	case "github-workflow":
+		return describeWorkflow(step)
 	case "slack-message":
 		text := step.Text
 		if step.TextShown != "" {
 			text = step.TextShown // the readable text; Text is the escaped one that is sent
+		}
+		if len(step.FillIn) > 0 {
+			text = shownOutputs(text)
 		}
 		return fmt.Sprintf("post to %s: %q", step.Channel, text)
 	case "verify":
@@ -524,6 +544,24 @@ func describeLambdaInvoke(step stepmf.StepPlan) string {
 		text += fmt.Sprintf("; the answer must contain %q", step.ExpectText)
 	}
 	return text + "; a function error fails the step, and a call is never repeated. Not covered by Restore."
+}
+
+// describeWorkflow says which workflow is started where, with which inputs.
+func describeWorkflow(step stepmf.StepPlan) string {
+	names := make([]string, 0, len(step.Inputs))
+	for name := range step.Inputs {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	inputs := "with no inputs"
+	if len(names) > 0 {
+		pairs := make([]string, len(names))
+		for i, name := range names {
+			pairs[i] = name + "=" + step.Inputs[name]
+		}
+		inputs = "with inputs " + strings.Join(pairs, ", ")
+	}
+	return fmt.Sprintf("Start workflow %s of %s at %s %s, and wait for its run; only a run that ends in success passes. A start that got no answer is never started twice. %s", step.Workflow, step.Repo, step.Ref, inputs, notRestored)
 }
 
 // notRestored ends the line of every EC2, Auto Scaling, ecs-scale and ecs-run-task step: a run of these is never offered a Restore.

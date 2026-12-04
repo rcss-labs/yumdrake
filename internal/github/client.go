@@ -61,6 +61,8 @@ type Client struct {
 	appTokenMu     sync.Mutex
 	appToken       string
 	appTokenExpiry time.Time
+	// appPermissions are the permissions the installation token was issued with.
+	appPermissions map[string]string
 
 	etagMu sync.Mutex
 	etags  map[string]etagEntry // one entry per family, so size is bounded

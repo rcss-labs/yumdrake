@@ -284,9 +284,11 @@ export interface JobStep {
   target?: string;
   account?: string;
   max_objects?: number;
-  /** git-checkout: owner/name, the branch or tag (placeholders allowed) and, in `to`, the workspace folder. */
+  /** git-checkout: owner/name, the branch or tag (placeholders allowed) and, in `to`, the workspace folder. github-workflow: owner/name, the optional ref, the workflow file name and its inputs (placeholders allowed). */
   repo?: string;
   ref?: string;
+  workflow?: string;
+  inputs?: Record<string, string>;
   /** run-code. */
   image?: string;
   code?: string;
@@ -299,6 +301,8 @@ export interface JobStep {
   memory?: number;
   retries_on_interruption?: number;
   cache?: string;
+  /** run-code: the names of the values the code writes to $YUMDRAKE_OUTPUTS for later steps. */
+  outputs?: string[];
   /** s3-publish (from, to and to_account are shared with s3-action). */
   delete?: boolean;
   last?: string[];
@@ -898,6 +902,8 @@ export interface RunLeg {
   queued_at: string | null;
   started_at: string | null;
   finished_at: string | null;
+  /** What a succeeded run-code step wrote for later steps (name to text); absent when it wrote none. */
+  outputs?: Record<string, string>;
 }
 
 export interface RunFailure {
@@ -1264,6 +1270,9 @@ export interface PlanStep {
   repo?: string;
   ref?: string;
   commit?: string;
+  /** github-workflow: the workflow file name and its inputs with the placeholders filled in (repo and ref above; the ref is the default branch the plan saw when the job named none). */
+  workflow?: string;
+  inputs?: Record<string, string>;
   /** ecr-promote: the source region and extra tag, the image the plan pinned, its size, and what will happen ("copy" or "already there"). */
   from_region?: string;
   tag?: string;
@@ -1297,6 +1306,8 @@ export interface PlanStep {
   text_shown?: string;
   /** Present when the step may be tried again after a failed leg. */
   retry?: JobRetry;
+  /** The fields that read an output of an earlier step ("text", "payload", "command[1]", "env NAME"): filled in during the run. */
+  fill_in?: string[];
   source?: PlanSource;
   matched?: { count: number; total_size: number };
   unreadable?: boolean;

@@ -39,6 +39,7 @@ import (
 	"time"
 
 	"github.com/rcss-labs/yumdrake/internal/queue"
+	"github.com/rcss-labs/yumdrake/internal/steps/outputs"
 	"github.com/rcss-labs/yumdrake/internal/store"
 )
 
@@ -429,6 +430,19 @@ func (r *Runner) execute(ctx context.Context, env Env, claimed queue.Claimed, lo
 			return queue.Outcome{State: "failed", FailureShort: "step leg has no step", FailureDetail: "the leg refers to no step of the run"}
 		}
 		kind = claimed.Step.Use
+	}
+	if claimed.Leg.Kind == "step" {
+		// The outputs of earlier steps exist only now: put them into the plan this
+		// step runs, never into the plan the run was approved with.
+		filled, lines, err := outputs.ForLeg(ctx, env, claimed, nil)
+		if err != nil {
+			env.Log("error", "The outputs of earlier steps could not be filled in: "+err.Error()+".")
+			return queue.Outcome{State: "failed", FailureShort: "could not fill in the outputs of earlier steps", FailureDetail: err.Error()}
+		}
+		for _, line := range lines {
+			env.Log("info", line)
+		}
+		claimed = filled
 	}
 	executor := r.executorFor(kind)
 	if executor == nil {

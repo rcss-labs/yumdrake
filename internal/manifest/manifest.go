@@ -125,6 +125,12 @@ type StepPlan struct {
 	Ref    string `json:"ref,omitempty"`
 	Commit string `json:"commit,omitempty"`
 
+	// github-workflow: Repo and Ref (the branch or tag the workflow runs at; the
+	// repository's default branch when the job names none, as the plan saw it)
+	// above, the workflow's file name and its inputs with placeholders filled in.
+	Workflow string            `json:"workflow,omitempty"`
+	Inputs   map[string]string `json:"inputs,omitempty"`
+
 	// ecr-promote: From, FromAccount and (here) FromRegion say where the image
 	// comes from, To is the service's repository it goes to, Tag the extra tag
 	// and Digest the image the plan pinned: the run copies exactly it. Bytes,
@@ -146,6 +152,12 @@ type StepPlan struct {
 	// TextShown is the same message with the filled-in values as they are, for
 	// people to read (the plan panel and the command line). It is never sent.
 	TextShown string `json:"text_shown,omitempty"`
+
+	// FillIn names the fields that read an output of an earlier step ("env NAME",
+	// "command[1]", "text", "payload"). Their placeholders {steps.<step>.<name>}
+	// stay as written in the plan, with the literal braces doubled, and are filled
+	// in when the leg starts (see internal/steps/outputs). Part of Identity.
+	FillIn []string `json:"fill_in,omitempty"`
 
 	// Retry is set when the step may be tried again after a failed leg. Part of
 	// Identity, so an approver sees it.

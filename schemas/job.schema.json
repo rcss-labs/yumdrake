@@ -295,7 +295,7 @@
         },
         "use": {
           "description": "Step type.",
-          "enum": ["copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "ec2-action", "asg-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "slack-message"]
+          "enum": ["copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "ec2-action", "asg-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "github-workflow", "slack-message"]
         },
         "group": {
           "type": "string",
@@ -358,12 +358,26 @@
         },
         "repo": {
           "type": "string",
-          "description": "git-checkout only: the GitHub repository as owner/name, written out (no placeholders). The GitHub connection of the owner (Admin, GitHub) reads it.",
+          "description": "git-checkout and github-workflow: the GitHub repository as owner/name, written out (no placeholders). The GitHub connection of the owner (Admin, GitHub) reaches it; github-workflow needs it to have Actions read and write on the repository.",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9._-]+$"
         },
         "ref": {
           "type": "string",
-          "description": "git-checkout only: the branch or tag to check out, usually {version}. Placeholders {name} are allowed. The plan resolves it to a commit and the run builds exactly that commit."
+          "description": "git-checkout: the branch or tag to check out, usually {version}. github-workflow: the optional branch or tag the workflow runs at, default the repository's default branch. Placeholders {name} are allowed. git-checkout resolves it to a commit in the plan and builds exactly that commit."
+        },
+        "workflow": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*\\.ya?ml$",
+          "description": "github-workflow only: the file name of the workflow in .github/workflows of the repository, such as smoke.yml, without a path. The workflow must have the workflow_dispatch trigger. No placeholders."
+        },
+        "inputs": {
+          "type": "object",
+          "description": "github-workflow only: the inputs of the workflow, at most 10, each value text of at most 1000 characters with placeholders allowed. A value is data and never changes the repository, workflow or ref.",
+          "additionalProperties": false,
+          "maxProperties": 10,
+          "patternProperties": {
+            "^[A-Za-z_][A-Za-z0-9_-]{0,99}$": { "type": "string", "maxLength": 1000 }
+          }
         },
         "from_account": {
           "type": "string",
@@ -463,6 +477,14 @@
         "cache": {
           "type": "boolean",
           "description": "run-code only: reuse the kept result when nothing it depends on changed. Default false."
+        },
+        "outputs": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "uniqueItems": true,
+          "description": "run-code only: names of values the code appends as name=value lines to the file in $YUMDRAKE_OUTPUTS. A later step that needs this one reads them as {steps.<step>.<name>}, only in env of run-code, text of slack-message, command of ecs-run-task and payload of lambda-invoke (inside a JSON string). A value is at most 1024 characters without control characters. Values are not secret. Cannot be used with cache: true.",
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$" }
         },
         "delete": {
           "type": "boolean",

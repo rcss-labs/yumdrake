@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/rcss-labs/yumdrake/internal/spec"
 )
 
 // Exit statuses the script itself uses. A status of the user's code that would
@@ -38,6 +40,11 @@ type Upload struct {
 	FolderURL string // a presigned PUT link for the folder entry's key
 }
 
+// OutputsUpload is where the file the code writes its outputs to is put.
+type OutputsUpload struct {
+	URL string // a presigned PUT link
+}
+
 // Var is one environment variable the code receives.
 type Var struct{ Name, Value string }
 
@@ -53,6 +60,9 @@ type BootstrapInput struct {
 	// code's stdout and stderr go through a filter that replaces the values with
 	// ***, and the task fails before the code runs if it cannot do that.
 	SecretNames []string
+	// Outputs, when set, gives the code the file YUMDRAKE_OUTPUTS and uploads it
+	// once the code has succeeded.
+	Outputs *OutputsUpload
 	// Delimiter is the here-document delimiter; tests set it, otherwise a random
 	// one is chosen. One that occurs in the code is never used.
 	Delimiter string
@@ -97,6 +107,9 @@ func Bootstrap(in BootstrapInput) (string, error) {
 		if strings.ContainsAny(u.FileURL+u.FolderURL, "\n\r") {
 			return "", errors.New("a link holds a line break")
 		}
+	}
+	if in.Outputs != nil && strings.ContainsAny(in.Outputs.URL, "\n\r") {
+		return "", errors.New("a link holds a line break")
 	}
 
 	var b strings.Builder
@@ -144,6 +157,15 @@ func Bootstrap(in BootstrapInput) (string, error) {
 	if len(in.SecretNames) > 0 {
 		writeMaskSetup(&b, in.SecretNames)
 	}
+	if in.Outputs != nil {
+		// The file lies outside the workspace folder, so it is never an input or
+		// a kept path. Where it is stays in a variable of this script, which the
+		// code, a child process, cannot change.
+		line("yd_outputs=\"$yd_root/outputs\"")
+		line(": > \"$yd_outputs\" || yd_fail %d 'could not create the outputs file'", StatusDownload)
+		line("YUMDRAKE_OUTPUTS=\"$yd_outputs\"")
+		line("export YUMDRAKE_OUTPUTS")
+	}
 	line("cat > \"$yd_root/code.sh\" <<'%s'", delimiter)
 	b.WriteString(in.Code)
 	if !strings.HasSuffix(in.Code, "\n") {
@@ -165,6 +187,9 @@ func Bootstrap(in BootstrapInput) (string, error) {
 	line("case $yd_code in (%d|%d|%d|%d) yd_code=%d;; esac", StatusFetch, StatusDownload, StatusKeep, StatusCodeCollides, StatusCodeCollides)
 	line("exit \"$yd_code\"")
 	line("fi")
+	if in.Outputs != nil {
+		writeOutputsUpload(&b, in.Outputs)
+	}
 	if len(in.Uploads) > 0 {
 		line("cd \"$yd_root/ws\"")
 	}
@@ -201,6 +226,23 @@ func downloadCommand(i int, d Download, target string) (string, error) {
 	changed := quote("the workspace entry " + d.Path + " changed after the step that made it finished")
 	return fmt.Sprintf(`%[1]s=$(curl -sS --retry 3%[2]s -o %[3]s -w '%%{http_code}' %[4]s) && { [ "$%[1]s" = 200 ] || { [ "$%[1]s" = 412 ] && yd_fail %[5]d %[6]s; false; }; }`,
 		status, flags.String(), target, quote(d.URL), StatusDownload, changed), nil
+}
+
+// MaxOutputsFileBytes is the most the outputs file may hold (spec.MaxOutputsFileBytes).
+const maxOutputsFileBytes = spec.MaxOutputsFileBytes
+
+// writeOutputsUpload checks the file the code wrote its outputs to and uploads
+// it: it must still be the plain file the script made (a link would send
+// another file of the task), and no larger than the limit.
+func writeOutputsUpload(b *strings.Builder, o *OutputsUpload) {
+	fail := func(message string) string {
+		return fmt.Sprintf("yd_fail %d %s", StatusKeep, quote(message))
+	}
+	fmt.Fprintf(b, "if [ -L \"$yd_outputs\" ] || [ ! -f \"$yd_outputs\" ]; then %s; fi\n", fail("the outputs file was removed or replaced by something that is not a plain file"))
+	fmt.Fprintf(b, "yd_size=$(wc -c < \"$yd_outputs\") || %s\n", fail("could not read the outputs file"))
+	fmt.Fprintf(b, "yd_size=$((yd_size + 0))\n")
+	fmt.Fprintf(b, "[ \"$yd_size\" -le %d ] || %s\n", maxOutputsFileBytes, fail(fmt.Sprintf("the outputs file is larger than %d KiB", maxOutputsFileBytes/1024)))
+	fmt.Fprintf(b, "curl -fsS --retry 3 -T \"$yd_outputs\" %s || %s\n", quote(o.URL), fail("could not upload the outputs file"))
 }
 
 func writeKeep(b *strings.Builder, i int, u Upload) {

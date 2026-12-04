@@ -228,6 +228,26 @@ describe("describeStep", () => {
     expect(noWait.details).toEqual(["If it fails it is tried up to 2 times in all, without waiting."]);
   });
 
+  it("says which fields are filled in during the run, and shows the value of an output as the placeholder it is", () => {
+    const words = describeStep(
+      step({ use: "slack-message", channel: "#d", text: "built {steps.build.bundle} {{kept}}", fill_in: ["text"] }),
+    );
+    expect(words.details).toContain("text: filled in during the run");
+    expect(words.headline).toBe('Post to #d: "built {steps.build.bundle} {kept}"');
+    const run = describeStep(
+      step({ use: "run-code", image: "x", env: { HASH: "{steps.build.bundle}", PLAIN: "a" }, fill_in: ["env HASH"] }),
+    );
+    expect(run.details).toContain("env HASH: filled in during the run");
+    expect(run.details).toContain("HASH={steps.build.bundle}");
+    const task = describeStep(
+      step({ use: "ecs-run-task", container: "app", command: ["a", "{steps.build.bundle}", "{{x}}"], fill_in: ["command[1]", "command[2]"] }),
+    );
+    expect(task.headline).toContain('["a","{steps.build.bundle}","{x}"]');
+    expect(run.details.filter((line) => line.includes("filled in"))).toHaveLength(1);
+    const none = describeStep(step({ use: "slack-message", channel: "#d", text: "hi" }));
+    expect(none.details.join()).not.toContain("filled in during the run");
+  });
+
   it("words a git checkout with the ref, the shortened commit it resolved to and the workspace folder", () => {
     const words = describeStep(
       step({ use: "git-checkout", repo: "example-org/example-app", ref: "release/1.2", commit: "0123456789abcdef0123456789abcdef01234567", to: "app" }),
@@ -421,6 +441,22 @@ describe("describeStep for the lambda steps", () => {
       'The answer must contain "ok".',
       "A function error fails the step. The call is never repeated, and Restore does not cover it.",
     ]);
+  });
+
+  it("words a workflow start with the repository, ref and filled-in inputs, and says it is never started twice", () => {
+    const words = describeStep(
+      step({ use: "github-workflow", repo: "example-org/e2e", workflow: "smoke.yml", ref: "release/1.2", inputs: { version: "1.2.3", env: "prod" } }),
+    );
+    expect(words.headline).toBe("Start workflow smoke.yml of example-org/e2e at release/1.2 and wait for its run");
+    expect(words.details).toEqual([
+      "Inputs: env=prod, version=1.2.3",
+      "Only a run that ends in success passes. A start that got no answer is never sent again, and Restore does not cover it.",
+    ]);
+  });
+
+  it("words a workflow start without inputs", () => {
+    const words = describeStep(step({ use: "github-workflow", repo: "example-org/e2e", workflow: "smoke.yml", ref: "main" }));
+    expect(words.details[0]).toBe("No inputs.");
   });
 
   it("words a restore of an alias and says it leaves a moved alias alone", () => {

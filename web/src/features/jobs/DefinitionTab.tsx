@@ -33,7 +33,10 @@ function actionFacts(step: JobStep): string[] {
   const facts: string[] = [];
   if (step.do) facts.push(`Does: ${step.do}`);
   if (step.repo) facts.push(`Repository: ${step.repo}`);
+  if (step.workflow) facts.push(`Workflow: ${step.workflow}`);
   if (step.ref) facts.push(`Ref: ${step.ref}`);
+  for (const [name, value] of Object.entries(step.inputs ?? {}))
+    facts.push(`Input: ${name}=${value}`);
   if (step.from) facts.push(`From: ${step.from}${account(step.from_account)}`);
   if (step.from_region) facts.push(`From region: ${step.from_region}`);
   if (step.tag) facts.push(`Extra tag: ${step.tag}`);
@@ -67,6 +70,8 @@ function actionFacts(step: JobStep): string[] {
       `Retries after an interruption: ${step.retries_on_interruption}`,
     );
   if (step.cache) facts.push(`Cache: ${step.cache}`);
+  if (step.outputs && step.outputs.length > 0)
+    facts.push(`Outputs: ${list(step.outputs)}`);
   if (step.delete !== undefined)
     facts.push(
       `Removes files not in the new tree: ${step.delete ? "yes" : "no"}`,
