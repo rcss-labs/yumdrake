@@ -43,9 +43,10 @@ var (
 	environmentFields = []string{"name", "label", "config_fallback"}
 	serviceFile       = []string{"name", "versions", "environments"}
 	versionsFields    = []string{"pattern", "sort", "limit", "from", "account"}
-	serviceEnvFields  = []string{"ecs_service", "ecr_repository", "vars", "ec2", "asg", "events", "lambda", "logs", "env_files", "tomls"}
+	serviceEnvFields  = []string{"ecs_service", "ecr_repository", "vars", "ec2", "asg", "events", "lambda", "health", "logs", "env_files", "tomls"}
 	tagSelectorFields = []string{"region", "tags"}
 	lambdaFields      = []string{"function", "region"}
+	healthFields      = []string{"url", "expect_status", "expect_text"}
 	logsFields        = []string{"group", "region"}
 	// eventsSelectorFields is the events block: a tag selector plus the bus.
 	eventsSelectorFields = []string{"region", "tags", "bus"}
@@ -65,7 +66,7 @@ var (
 		"image", "code", "path", "keep", "env", "secrets", "cpu", "memory", "retries_on_interruption", "cache", "outputs",
 		"delete", "last", "cache_control", "allow_shrink", "replace_all",
 		"distribution", "paths", "behaviour", "origin",
-		"url", "expect_status", "expect_text",
+		"url", "expect_status", "expect_text", "health",
 		"min", "max", "desired",
 		"alias", "payload", "qualifier",
 		"command", "container",
@@ -930,6 +931,7 @@ func (p *parser) serviceEnv(n *yaml.Node) ServiceEnv {
 	env.ASG = p.tagSelector(fields["asg"], "asg")
 	env.Events = p.tagSelector(fields["events"], "events")
 	env.Lambda = p.lambdaBlock(fields["lambda"])
+	env.Health = p.healthBlock(fields["health"])
 	env.Logs = p.logsBlock(fields["logs"])
 	envFiles := p.optionalSequence(fields["env_files"], "env_files")
 	p.limitEntries(fields["env_files"], len(envFiles), "env_files", maxListEntries)
@@ -973,6 +975,53 @@ func (p *parser) lambdaBlock(n *yaml.Node) *LambdaBlock {
 	block.Region = p.matching(p.require(fields, n, "region"), "lambda.region", awsRegionPattern, "a region such as eu-central-1")
 	return block
 }
+
+// healthBlock reads a health block: the address of the service and what its
+// answer must be. The address follows the rules of the url of a verify step. It
+// returns nil when the block is absent.
+func (p *parser) healthBlock(n *yaml.Node) *HealthBlock {
+	if n == nil {
+		return nil
+	}
+	block := &HealthBlock{Line: n.Line}
+	fields := p.fields(n, "health", healthFields...)
+	if fields == nil {
+		return block
+	}
+	if node := p.require(fields, n, "url"); node != nil {
+		if !p.healthURLHasNoRunPlaceholder(node) {
+			block.URL = p.verifyURL(node, "health.url")
+		}
+	}
+	if node := fields["expect_status"]; node != nil {
+		block.ExpectStatus = p.integer(node, "health.expect_status", 100, 599)
+	}
+	if node := fields["expect_text"]; node != nil {
+		block.ExpectText = p.expectText(node, "health.expect_text")
+	}
+	return block
+}
+
+// healthURLHasNoRunPlaceholder reports (and adds a problem for) a placeholder in
+// the address of a health block that the service itself cannot fill in. The
+// block belongs to the inventory, so only {env}, {label}, {service}, {account}
+// and plain names (the service's vars, checked when a job uses the block) are
+// allowed; anything else, of any present or future kind ({input.x}, {version},
+// {run}, {steps.x.y}, {param.x}, ...), is refused.
+func (p *parser) healthURLHasNoRunPlaceholder(node *yaml.Node) bool {
+	text := strings.NewReplacer("{{", "", "}}", "").Replace(node.Value)
+	found := false
+	for _, m := range anyPlaceholderPattern.FindAllStringSubmatch(text, -1) {
+		name := m[1]
+		if name == "version" || name == "run" || !validPlaceholderName(name) {
+			p.add(node.Line, "health.url uses {%s}, but the health block cannot use it: it belongs to the service, so only {env}, {label}, {service}, {account} and the service's vars work there", name)
+			found = true
+		}
+	}
+	return found
+}
+
+var anyPlaceholderPattern = regexp.MustCompile(`\{([^{}]*)\}`)
 
 // logsBlock reads a logs block: the name and region of the CloudWatch log group
 // the log-check step reads. It returns nil when the block is absent.

@@ -516,6 +516,10 @@
           "type": "string",
           "description": "ecs-run-task only: the container to run the command in. Default: the task definition's only essential container."
         },
+        "health": {
+          "type": "boolean",
+          "description": "verify only: true checks the health address of the service's environment block (its health block) instead of the ECS service. Not together with url. The step runs only for services that have the block. false is the same as leaving it out."
+        },
         "pattern": {
           "type": "string",
           "minLength": 1,
@@ -532,7 +536,7 @@
         },
         "expect_status": {
           "type": "integer",
-          "description": "verify only, with url: the expected HTTP status. Default 200.",
+          "description": "verify only, with url or health: the expected HTTP status. Default 200; with health, the health block's.",
           "minimum": 100,
           "maximum": 599
         },
@@ -540,7 +544,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 1024,
-          "description": "verify with url, and lambda-invoke: text the first 1 MiB of the answer must contain."
+          "description": "verify with url or health, and lambda-invoke: text the first 1 MiB of the answer must contain."
         },
         "alias": {
           "type": "string",

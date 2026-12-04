@@ -197,6 +197,8 @@ export interface ServiceEnvironment {
   events?: TagSelector;
   /** The Lambda function, for lambda-deploy and lambda-invoke. */
   lambda?: { function: string; region: string; line?: number };
+  /** The address a verify step with health: true asks. */
+  health?: { url: string; expect_status?: number; expect_text?: string; line?: number };
   env_files: EnvFile[];
   tomls: Toml[];
   line: number;
@@ -316,6 +318,8 @@ export interface JobStep {
   /** cf-invalidation and cf-origin (the distribution). */
   distribution?: string;
   paths?: string[];
+  /** verify: true checks the service's health block instead of the ECS service. */
+  health?: boolean;
   /** cf-origin: the behaviour ("default" or a path pattern) and the origin id it is switched to. */
   behaviour?: string;
   origin?: string;
@@ -1298,7 +1302,9 @@ export interface PlanStep {
   replace_all?: boolean;
   distribution?: string;
   paths?: string[];
+  /** verify: the address asked, with the placeholders filled in; health says it came from the service's health block. */
   url?: string;
+  health?: boolean;
   expect_status?: number;
   expect_text?: string;
   /** slack-message: the channel and the message with the placeholders filled in. */

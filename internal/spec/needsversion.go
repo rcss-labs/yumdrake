@@ -111,10 +111,10 @@ func ActionNeedsECS(use string) bool {
 }
 
 // NeedsECS says whether the step acts on an ECS service. A verify step with a
-// url checks that address instead and needs none.
+// url or with health checks that address instead and needs none.
 func (s Step) NeedsECS() bool {
 	if s.Use == "verify" {
-		return s.URL == ""
+		return s.URL == "" && !s.Health
 	}
 	return ActionNeedsECS(s.Use)
 }

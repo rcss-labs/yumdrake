@@ -10,6 +10,12 @@ export function lambdaText(lambda: { function: string; region: string }): string
   return `Lambda function ${lambda.function} in ${lambda.region}`
 }
 
+/** One line saying what a service's health block asks, e.g. 'Health address https://x/health must answer 200 and contain "ok"'. */
+export function healthText(health: { url: string; expect_status?: number; expect_text?: string }): string {
+  const text = health.expect_text ? ` and contain "${health.expect_text}"` : ''
+  return `Health address ${health.url} must answer ${health.expect_status || 200}${text}`
+}
+
 export function selectorText(kind: string, selector: TagSelector): string {
   const tags = Object.entries(selector.tags ?? {}).map(([key, value]) => `${key}=${value}`)
   return `${kind} with tags ${tags.join(', ')} in ${selector.region}${selector.bus ? ` on bus ${selector.bus}` : ''}`
@@ -22,6 +28,7 @@ function SelectorLines({ block }: { block: ServiceEnvironment }) {
       {block.asg && <p className="mono">{selectorText('Auto Scaling groups', block.asg)}</p>}
       {block.lambda && <p className="mono">{lambdaText(block.lambda)}</p>}
       {block.events && <p className="mono">{selectorText('EventBridge rules', block.events)}</p>}
+      {block.health && <p className="mono">{healthText(block.health)}</p>}
     </>
   )
 }
