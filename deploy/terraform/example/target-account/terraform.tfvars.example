@@ -21,7 +21,6 @@ passable_role_arns = [
 ]
 
 # Frontend jobs (s3-action, s3-publish, cf-invalidation, cf-origin); leave out what no job uses.
-# webhook_secret_arns          = ["arn:aws:secretsmanager:eu-west-1:111111111111:secret:REPLACE-ME-webhook-key-AbCdEf"]  # keys that sign webhook triggers
 # build_bucket_names           = ["REPLACE-ME-build-bucket"]  # builds listed for versions and read with s3-action get
 # site_bucket_names            = ["REPLACE-ME-site-bucket"]   # where s3-publish and s3-action put and delete write
 # cloudfront_distribution_arns = ["arn:aws:cloudfront::TARGET-ACCOUNT-ID:distribution/REPLACE-ME"]

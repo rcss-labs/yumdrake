@@ -7,6 +7,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
 )
 
 // Anyone may post to a webhook trigger's id without a signature, and the key is
@@ -17,7 +20,7 @@ func TestAFailedKeyReadIsRememberedBrieflyAndReadAgainAfterwards(t *testing.T) {
 	reads := 0
 	var fail error
 	fail = errors.New("AccessDeniedException")
-	keys := newSecretsManagerKeys(nil, func() time.Time { return now })
+	keys := newSecretsManagerKeys(nil, "", "", func() time.Time { return now })
 	keys.read = func(context.Context, string) ([]byte, error) {
 		reads++
 		if fail != nil {
@@ -51,7 +54,7 @@ func TestAFailedKeyReadIsRememberedBrieflyAndReadAgainAfterwards(t *testing.T) {
 // That must neither fail the read for everyone nor be remembered as a failure.
 func TestAHungUpRequestCannotPoisonTheKey(t *testing.T) {
 	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
-	keys := newSecretsManagerKeys(nil, func() time.Time { return now })
+	keys := newSecretsManagerKeys(nil, "", "", func() time.Time { return now })
 	keys.read = func(ctx context.Context, _ string) ([]byte, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -67,7 +70,7 @@ func TestAHungUpRequestCannotPoisonTheKey(t *testing.T) {
 	}
 	// A deadline inside the read (a stalled credential step) is an ordinary failure:
 	// remembered for the short period, so a stall costs one read per period.
-	stalled := newSecretsManagerKeys(nil, func() time.Time { return now })
+	stalled := newSecretsManagerKeys(nil, "", "", func() time.Time { return now })
 	reads := 0
 	stalled.read = func(context.Context, string) ([]byte, error) { reads++; return nil, context.DeadlineExceeded }
 	for i := 0; i < 5; i++ {
@@ -82,7 +85,7 @@ func TestAHungUpRequestCannotPoisonTheKey(t *testing.T) {
 // Until the first answer is cached, concurrent unsigned requests must share one read.
 func TestConcurrentRequestsDuringOneSlowReadMakeOneRead(t *testing.T) {
 	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
-	keys := newSecretsManagerKeys(nil, func() time.Time { return now })
+	keys := newSecretsManagerKeys(nil, "", "", func() time.Time { return now })
 	release := make(chan struct{})
 	var reads atomic.Int32
 	keys.read = func(context.Context, string) ([]byte, error) {
@@ -112,7 +115,7 @@ func TestConcurrentRequestsDuringOneSlowReadMakeOneRead(t *testing.T) {
 // A caller that gives up stops waiting; the read goes on for the others and nothing is cached from the give-up.
 func TestACallerThatGivesUpWaitingCachesNothing(t *testing.T) {
 	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
-	keys := newSecretsManagerKeys(nil, func() time.Time { return now })
+	keys := newSecretsManagerKeys(nil, "", "", func() time.Time { return now })
 	release := make(chan struct{})
 	reads := 0
 	var mu sync.Mutex
@@ -136,5 +139,42 @@ func TestACallerThatGivesUpWaitingCachesNothing(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	if key, err := keys.Key(context.Background(), arn); err != nil || string(key) != "key" {
 		t.Errorf("the next request: %q %v", key, err)
+	}
+}
+
+type fakeSecretsAPI struct {
+	region string
+	calls  int
+}
+
+func (f *fakeSecretsAPI) GetSecretValue(_ context.Context, _ *secretsmanager.GetSecretValueInput, opts ...func(*secretsmanager.Options)) (*secretsmanager.GetSecretValueOutput, error) {
+	f.calls++
+	var o secretsmanager.Options
+	for _, opt := range opts {
+		opt(&o)
+	}
+	f.region = o.Region
+	return &secretsmanager.GetSecretValueOutput{SecretString: aws.String("the-key")}, nil
+}
+
+// The key is read with Yumdrake's own identity, and only for a secret of the
+// secrets account under the prefix, in the region its ARN names.
+func TestAWebhookKeyIsReadOnlyFromTheSecretsAccountUnderThePrefix(t *testing.T) {
+	client := &fakeSecretsAPI{}
+	keys := newSecretsManagerKeys(client, "111122223333", "yumdrake-jobs/", time.Now)
+	good := "arn:aws:secretsmanager:eu-west-1:111122223333:secret:yumdrake-jobs/hook-AbCdEf"
+	if key, err := keys.Key(context.Background(), good); err != nil || string(key) != "the-key" || client.region != "eu-west-1" {
+		t.Fatalf("key %q, err %v, region %q", key, err, client.region)
+	}
+	for _, bad := range []string{
+		"arn:aws:secretsmanager:eu-west-1:999999999999:secret:yumdrake-jobs/hook-AbCdEf",
+		"arn:aws:secretsmanager:eu-west-1:111122223333:secret:other/hook-AbCdEf",
+	} {
+		if _, err := keys.Key(context.Background(), bad); err == nil {
+			t.Errorf("%s was read", bad)
+		}
+	}
+	if client.calls != 1 {
+		t.Errorf("AWS was called %d times; a secret outside the account or prefix is refused before any call", client.calls)
 	}
 }

@@ -377,7 +377,7 @@ func (e *Engine) tellScheduleRefused(ctx context.Context, tx pgx.Tx, s store.Sch
 	if len(source.LastGood) == 0 || json.Unmarshal(source.LastGood, &job) != nil {
 		return nil
 	}
-	return notify.EnqueueScheduleRefused(ctx, tx, notifyChannel(job, notify.KindScheduleRefused), s.Name, reason, now)
+	return notify.EnqueueScheduleRefused(ctx, tx, slackChannelFor(job, notify.KindScheduleRefused, notify.KindScheduleRefused), s.Name, reason, now)
 }
 
 // isRefusal says whether err is a reason the run may not be created, as

@@ -472,6 +472,12 @@ variable "job_secrets_tag" {
   default     = {}
 }
 
+variable "enable_webhook_secrets" {
+  description = "Lets the orchestrator read the secrets under job_secrets_prefix (and with job_secrets_tag, only those with the tags) so it can sign the webhooks of jobs (notify.webhook.secret) and check the signature of requests to a webhook trigger (a trigger's secret). Off by default: a job's webhook is then sent unsigned or its run is refused. The orchestrator reads a secret only when a webhook names it."
+  type        = bool
+  default     = false
+}
+
 variable "run_code_log_group_name" {
   description = "Name of the CloudWatch Logs group the run-code tasks write to. It must exist (the runner does not create it). Required when run_code_cluster_arn is set."
   type        = string

@@ -3,18 +3,16 @@ package api
 import (
 	"context"
 	"errors"
-	"fmt"
-	"regexp"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
 	"golang.org/x/sync/singleflight"
-)
 
-// secretsManagerARN captures the region and the account of a secret's ARN.
-var secretsManagerARN = regexp.MustCompile(`^arn:aws:secretsmanager:([a-z]{2}(?:-[a-z]+)+-[0-9]+):([0-9]{12}):secret:`)
+	"github.com/rcss-labs/yumdrake/internal/store"
+)
 
 // webhookKeyTTL is how long a signing key is kept in memory, so a flood of
 // requests does not become a flood of calls to AWS.
@@ -29,16 +27,19 @@ const webhookFailureTTL = 10 * time.Second
 // request's context, which a caller without a key can cancel at will.
 const webhookKeyReadTimeout = 5 * time.Second
 
-type keyConfigs interface {
-	For(ctx context.Context, accountID, region, sessionName string) (aws.Config, error)
+// SecretsAPI is the part of Secrets Manager the keys use.
+type SecretsAPI interface {
+	GetSecretValue(ctx context.Context, in *secretsmanager.GetSecretValueInput, opts ...func(*secretsmanager.Options)) (*secretsmanager.GetSecretValueOutput, error)
 }
 
 // secretsManagerKeys reads signing keys from AWS Secrets Manager with the
-// discovery credential of the secret's account (the orchestrator's read-only
-// identity), and keeps them for a minute. It needs secretsmanager:GetSecretValue
-// on the webhook secrets and nothing else.
+// orchestrator's own identity (the secrets account, under the secrets prefix:
+// the same permission, enable_webhook_secrets, that signs notify webhooks), and
+// keeps them for a minute.
 type secretsManagerKeys struct {
-	configs keyConfigs
+	client  SecretsAPI
+	account string
+	prefix  string
 	// read fetches a value; the AWS read in production, a fake in tests.
 	read   func(ctx context.Context, arn string) ([]byte, error)
 	now    func() time.Time
@@ -53,8 +54,8 @@ type cachedKey struct {
 	expires time.Time
 }
 
-func newSecretsManagerKeys(configs keyConfigs, now func() time.Time) *secretsManagerKeys {
-	k := &secretsManagerKeys{configs: configs, now: now, cached: map[string]cachedKey{}}
+func newSecretsManagerKeys(client SecretsAPI, account, prefix string, now func() time.Time) *secretsManagerKeys {
+	k := &secretsManagerKeys{client: client, account: account, prefix: prefix, now: now, cached: map[string]cachedKey{}}
 	k.read = k.readFromAWS
 	return k
 }
@@ -101,17 +102,19 @@ func (k *secretsManagerKeys) Key(ctx context.Context, arn string) ([]byte, error
 	}
 }
 
-// readFromAWS fetches the secret's value with the discovery credential of its account.
+// readFromAWS fetches the secret's value with Yumdrake's own identity, as the
+// webhooks of notify do: the secret must be one the instance knows (its ARN was
+// checked when it was added) in the secrets account and under the prefix.
 func (k *secretsManagerKeys) readFromAWS(ctx context.Context, arn string) ([]byte, error) {
-	parts := secretsManagerARN.FindStringSubmatch(arn)
-	if parts == nil {
-		return nil, errors.New("the secret's ARN is not a Secrets Manager ARN")
+	if k.client == nil || k.account == "" {
+		return nil, errors.New("no secrets account is set")
 	}
-	cfg, err := k.configs.For(ctx, parts[2], parts[1], "yumdrake-orchestrator-webhook")
-	if err != nil {
-		return nil, fmt.Errorf("credentials for the secret's account: %w", err)
+	if problem := store.SecretARNProblem(arn, k.account, k.prefix); problem != "" {
+		return nil, errors.New("the secret is not usable here: " + problem)
 	}
-	out, err := secretsmanager.NewFromConfig(cfg).GetSecretValue(ctx, &secretsmanager.GetSecretValueInput{SecretId: aws.String(arn)})
+	parts := strings.SplitN(arn, ":", 6)
+	out, err := k.client.GetSecretValue(ctx, &secretsmanager.GetSecretValueInput{SecretId: aws.String(arn)},
+		func(o *secretsmanager.Options) { o.Region = parts[3] })
 	if err != nil {
 		return nil, errors.New("the secret could not be read") // AWS's message may name the secret; the cause is not kept
 	}

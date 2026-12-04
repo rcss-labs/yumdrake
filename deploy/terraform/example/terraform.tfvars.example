@@ -35,3 +35,7 @@ deployment_role_arns = []
 # run_code_security_group_ids = ["sg-REPLACE-ME"]
 # run_code_execution_role_arn = "arn:aws:iam::ACCOUNT-ID:role/REPLACE-ME-execution"
 # run_code_log_group_name     = "REPLACE-ME-log-group"
+
+# Jobs whose webhook (notify.webhook) is signed with a secret: the orchestrator
+# then reads that secret from the prefix job_secrets_prefix. Leave it out otherwise.
+# enable_webhook_secrets = true

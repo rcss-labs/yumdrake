@@ -103,17 +103,6 @@ variable "build_bucket_names" {
   default     = []
 }
 
-variable "webhook_secret_arns" {
-  description = "ARNs of the Secrets Manager secrets that sign the webhook triggers of jobs (a trigger's `secret:`) in this account. The discovery role may read their values, only to check the signature of a request. Name only secrets that hold a webhook key. Leave empty when no job has a webhook trigger here."
-  type        = list(string)
-  default     = []
-
-  validation {
-    condition     = alltrue([for arn in var.webhook_secret_arns : can(regex("^arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+-[A-Za-z0-9]{6}$", arn))])
-    error_message = "Give full Secrets Manager secret ARNs, with the six-character suffix AWS adds and no wildcard."
-  }
-}
-
 variable "site_bucket_names" {
   description = "Names of the S3 buckets that hold a published site (s3-publish, and s3-action put and delete). The deployment role may list them and write, replace and delete their objects, and read them (a publish saves the previous files before it changes anything). Name only the buckets a job may change. Leave empty when no job writes a site into this account."
   type        = list(string)

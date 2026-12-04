@@ -129,6 +129,9 @@ func (e *Engine) prepare(ctx context.Context, db store.DBTX, p auth.Principal, j
 	if err := checkSlackConnected(ctx, db, job, built); err != nil {
 		return prepared{}, err
 	}
+	if err := checkWebhookSecret(ctx, db, job); err != nil {
+		return prepared{}, err
+	}
 	if err := e.checkAccountsConnected(ctx, db, environment, built.Legs, inventory, built.Accounts); err != nil {
 		return prepared{}, err
 	}

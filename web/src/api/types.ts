@@ -361,6 +361,13 @@ export interface JobGroup {
   line: number;
 }
 
+export interface JobWebhook {
+  url: string;
+  /** The name of the stored secret that signs the calls; "" when unsigned. */
+  secret?: string;
+  line: number;
+}
+
 export interface JobApproval {
   labels: string[];
   /** Nanoseconds (Go time.Duration). */
@@ -414,6 +421,10 @@ export interface JobDefinition {
   triggers?: JobTriggerDeclaration[];
   approval: JobApproval | null;
   slack_channel: string;
+  /** notify.on: the events the job sends. Absent when every event is sent. */
+  notify_on?: string[];
+  /** notify.webhook: where run events are posted. Absent when the job has none. */
+  webhook?: JobWebhook;
   steps: JobStep[];
   /** What happens after a run of the job fails; absent for a job without an on_failure block. */
   on_failure?: { steps: JobStep[]; restore: boolean } | null;
@@ -1062,6 +1073,8 @@ export interface RunDetail extends RunBase {
   job_commit: string;
   approval_required: boolean;
   auto_start: boolean;
+  /** Why the job's webhook call was given up on, such as "HTTP 502"; "" when it was not. */
+  webhook_failure?: string;
   steps: RunStep[];
   cancel_requested: boolean;
   legs: RunLeg[];

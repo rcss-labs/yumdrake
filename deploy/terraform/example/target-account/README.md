@@ -58,8 +58,7 @@ account Yumdrake itself runs in).
   versions in `build_bucket_names` and the layers of images in the named ECR repositories,
   which Lambda reads with the caller's permissions when it takes a package.
   The discovery role may also list `build_bucket_names` and read the head of
-  their objects, to offer the folders of a build bucket as versions. With `webhook_secret_arns` it may also read
-  the value of those secrets, to check the signature of a webhook trigger's requests.
+  their objects, to offer the folders of a build bucket as versions.
 
 ## What it assumes already exists
 

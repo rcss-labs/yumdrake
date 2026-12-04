@@ -1,5 +1,7 @@
 # Start a run from a trigger
 
+A `webhook` trigger is a request **to** Yumdrake that starts a run. It is not the `notify.webhook` of a job, which is Yumdrake calling **out** to your system about a run: see [Send run events to your own system](send-run-events-to-your-own-system.md). A run a trigger started announces itself through `notify` like any run, and its `requester` is the person who switched the trigger on.
+
 A trigger starts a run for you: when a new version appears, or when your pipeline sends a signed request. The run is an ordinary run, requested by the person who switched the trigger on, and passes every check a run they pressed themselves would.
 
 ## Declare it
@@ -27,7 +29,7 @@ If the owner loses the right to run the job, is disabled or hits a freeze, a fir
 
 ## Webhook requests
 
-Put a long random value in Secrets Manager, add it as a [secret entry](manage-secrets.md) and give the entry's name as `secret`. Yumdrake holds only the reference: the orchestrator reads the value with its read-only discovery role of the secret's account, which needs `secretsmanager:GetSecretValue` on it (`webhook_secret_arns` in the Terraform example). The value is read to check each signature and kept in memory for a minute.
+Put a long random value in Secrets Manager, add it as a [secret entry](manage-secrets.md) and give the entry's name as `secret`. Yumdrake holds only the reference: the orchestrator reads the value with its own role, as it does for the secret of a `notify.webhook`. The secret must be in the secrets account under the secrets prefix, and the role needs `secretsmanager:GetSecretValue` there (`enable_webhook_secrets` in the Terraform example). The value is read to check each signature and kept in memory for a minute.
 
 The request is `POST <fire_url>` (shown on the trigger once it is on) with two headers:
 

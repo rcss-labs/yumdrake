@@ -183,9 +183,11 @@ type Deps struct {
 	// (default store.DefaultJobValuePrefix).
 	SecretsAccount, SecretsPrefix string
 	// WebhookKeys reads the value of the secret a webhook trigger names, to check
-	// the signature of its requests. When nil and Discovery can build credentials,
-	// it reads AWS Secrets Manager with them.
+	// the signature of its requests. When nil and WebhookSecrets is set, it reads
+	// AWS Secrets Manager with it.
 	WebhookKeys WebhookKeyReader
+	// WebhookSecrets is Yumdrake's own Secrets Manager client.
+	WebhookSecrets SecretsAPI
 }
 
 // valkeyTimeout bounds every Valkey call made for a request: against a dead
@@ -258,10 +260,8 @@ func New(deps Deps) http.Handler {
 				GitHub: deps.GitHubBranches})
 		}
 	}
-	if deps.WebhookKeys == nil {
-		if provider, ok := deps.Discovery.(keyConfigs); ok {
-			deps.WebhookKeys = newSecretsManagerKeys(provider, deps.Now)
-		}
+	if deps.WebhookKeys == nil && deps.WebhookSecrets != nil {
+		deps.WebhookKeys = newSecretsManagerKeys(deps.WebhookSecrets, deps.SecretsAccount, deps.SecretsPrefix, deps.Now)
 	}
 	if deps.Running == nil {
 		if provider, ok := deps.Discovery.(running.Discovery); ok {

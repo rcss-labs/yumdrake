@@ -441,6 +441,10 @@ type Job struct {
 	Groups       []Group   `json:"groups"`
 	Approval     *Approval `json:"approval"`
 	SlackChannel string    `json:"slack_channel"`
+	// NotifyOn lists the events notify sends (see NotifyEvents); nil means all.
+	NotifyOn []string `json:"notify_on,omitempty"`
+	// Webhook is where the events are also sent as JSON; nil when there is none.
+	Webhook *Webhook `json:"webhook,omitempty"`
 	// Inputs are the questions the person starting a run answers, in file order.
 	Inputs []Input `json:"inputs"`
 	// Triggers start runs without a person pressing Run; see Trigger.

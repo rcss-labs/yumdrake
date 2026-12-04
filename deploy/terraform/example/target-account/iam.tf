@@ -109,17 +109,6 @@ data "aws_iam_policy_document" "discovery" {
       resources = local.build_object_arns
     }
   }
-
-  # A webhook trigger is signed with a key kept in Secrets Manager. The
-  # orchestrator reads it only to check a request's signature.
-  dynamic "statement" {
-    for_each = length(var.webhook_secret_arns) > 0 ? [1] : []
-    content {
-      sid       = "ReadNamedWebhookSecrets"
-      actions   = ["secretsmanager:GetSecretValue"]
-      resources = var.webhook_secret_arns
-    }
-  }
 }
 
 resource "aws_iam_role_policy" "discovery" {

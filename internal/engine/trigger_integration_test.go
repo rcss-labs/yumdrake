@@ -498,3 +498,40 @@ func TestAnAutomaticRestoreOfTheTriggersRunKeepsTheNextRunWaiting(t *testing.T) 
 		}
 	}
 }
+
+// A run a trigger started announces itself like any run: notify.on filters its
+// events and the webhook body names the trigger's owner as the requester, the
+// person the run is made as (as with a schedule's run), never an empty name.
+func TestARunStartedByATriggerIsAnnouncedThroughNotify(t *testing.T) {
+	h := newTriggerHarness(t, harnessOptions{slackChannel: testSlackChannel, notifyOn: []string{"failed"}, webhook: &spec.Webhook{URL: "https://hooks.example.com/y"}})
+	hook := h.switchOn(h.starter, "from-pipeline")
+	run, err := h.eng.FireWebhook(context.Background(), hook.ID, WebhookFire{Versions: map[string]string{"g": "1.0.9"}})
+	if err != nil {
+		t.Fatalf("FireWebhook: %v", err)
+	}
+	if run.Via != "trigger" {
+		t.Fatalf("via = %q", run.Via)
+	}
+	h.advance(run.ID)
+	h.resolved(run.ID)
+	h.advance(run.ID)
+	h.expectState(run.ID, "queued") // a trigger's run starts by itself once planned
+	h.advance(run.ID)
+	h.expectState(run.ID, "running")
+	h.pastRevalidation(run.ID)
+	for _, service := range []string{"s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8"} {
+		h.setLeg(h.stepLeg(run.ID, "config", service).ID, "failed")
+	}
+	for i := 0; i < 8 && h.run(run.ID).State == "running"; i++ {
+		h.advance(run.ID)
+	}
+	h.expectState(run.ID, "failed")
+	kinds, bodies := h.webhookBodies(run.ID)
+	if len(kinds) != 1 || kinds[0] != "webhook:finished" {
+		t.Fatalf("notify.on [failed] must leave exactly the failed event, got %v", kinds)
+	}
+	want := h.starter.Name
+	if want == "" || bodies[0]["requester"] != want || bodies[0]["event"] != "failed" {
+		t.Errorf("body requester %v, event %v; want the owner %q and failed", bodies[0]["requester"], bodies[0]["event"], want)
+	}
+}
