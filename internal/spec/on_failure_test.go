@@ -114,6 +114,7 @@ func TestOnFailureAllowsRunTaskAndTheRest(t *testing.T) {
     - {name: d, use: ec2-action, group: site, do: start}
     - {name: e, use: asg-action, group: site, do: start}
     - {name: f, use: lambda-invoke, group: site}
+    - {name: i, use: cf-origin, group: site, distribution: "arn:aws:cloudfront::111111111111:distribution/E1", behaviour: "/app/*", origin: green}
     - {name: h, use: github-workflow, group: site, repo: example-org/e2e, workflow: smoke.yml}
     - {name: g, use: cf-invalidation, group: site, distribution: "arn:aws:cloudfront::111111111111:distribution/E1", paths: ["/*"]}
 `)))

@@ -180,7 +180,7 @@ func (e *Engine) planRestore(ctx context.Context, db store.DBTX, p auth.Principa
 			account, ok := spec.DistributionAccount(sw.Distribution)
 			lock := spec.Step{Use: RestoreCFOriginUse, Distribution: sw.Distribution}.DistributionLock()
 			if !ok || lock == "" {
-				return store.Run{}, fmt.Errorf("restore run %d: %w: step %q of %q switched a distribution that is not an ARN", sourceRunID, store.ErrInvalid, sw.Step, name)
+				return restorePrepared{}, fmt.Errorf("restore run %d: %w: step %q of %q switched a distribution that is not an ARN", sourceRunID, store.ErrInvalid, sw.Step, name)
 			}
 			resources[lock] = true
 			sites = append(sites, RestorePublishRef{Service: name, SourceStep: sw.Step, Account: account, Name: RestoreCFOriginStepName(sw.Step)})
