@@ -65,3 +65,18 @@ func MaxLogSeq(ctx context.Context, db DBTX, runID, legID int64) (int64, error) 
 	}
 	return max, nil
 }
+
+// AppendLegLine adds a line to a leg's log, numbered after the highest one. The
+// caller holds the leg's row (it has just updated it in the same transaction),
+// which keeps a runner's log writer, whose inserts lock the leg row FOR SHARE,
+// from numbering the same line at the same time.
+func AppendLegLine(ctx context.Context, tx DBTX, runID, legID int64, level, text string, at time.Time) error {
+	_, err := tx.Exec(ctx,
+		`INSERT INTO log_lines (run_id, leg_id, seq, at, level, text)
+		 SELECT $1, $2, coalesce(max(seq), 0) + 1, $3, $4, $5 FROM log_lines WHERE run_id = $1 AND leg_id = $2`,
+		runID, legID, dbTime(at), level, text)
+	if err != nil {
+		return fmt.Errorf("append leg line: %w", mapError(err))
+	}
+	return nil
+}

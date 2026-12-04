@@ -20,6 +20,7 @@ func TestActionNeedsVersion(t *testing.T) {
 		"asg-action":      false,
 		"ecs-scale":       false,
 		"ecs-run-task":    false,
+		"slack-message":   false,
 	}
 	for use, needs := range want {
 		if got := ActionNeedsVersion(use); got != needs {

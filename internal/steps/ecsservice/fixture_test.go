@@ -45,6 +45,8 @@ type fixture struct {
 	set *manifest.GroupSizes
 	// awsAsked counts the requests for credentials.
 	awsAsked int
+	// try is which try of a retried step the leg is on; 0 is the first.
+	try int
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -70,7 +72,7 @@ func (f *fixture) run(use string) queue.Outcome {
 		f.t.Fatal(err)
 	}
 	task := queue.Claimed{
-		Leg:  store.Leg{ID: legID, RunID: runID, Kind: "step", Service: "web", Attempt: f.env.Attempt},
+		Leg:  store.Leg{ID: legID, RunID: runID, Kind: "step", Service: "web", Attempt: f.env.Attempt, Try: f.try},
 		Run:  store.Run{ID: runID, AWSAccount: account, Manifest: raw, JobSnapshot: snapshot},
 		Step: &store.RunStep{Name: f.step.Name, Use: use, Timeout: f.timeout},
 	}

@@ -19,6 +19,7 @@ import (
 
 	"github.com/rcss-labs/yumdrake/internal/github"
 	"github.com/rcss-labs/yumdrake/internal/manifest"
+	"github.com/rcss-labs/yumdrake/internal/notify"
 	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/store"
 )
@@ -52,13 +53,29 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 	if len(s.t.steps) == 0 {
 		return
 	}
+	environment := spec.Environment{Name: s.r.run.Environment, Label: s.r.run.Label, AWSAccount: s.r.run.AWSAccount}
+	values := spec.PlaceholderValues(environment, s.t.name, s.t.env.Vars, s.t.version, strconv.FormatInt(s.r.run.ID, 10))
+	// A step the service has no block for, or whose when is false for it, is
+	// not planned: it needs no workspace, runner, account or source.
+	var steps []spec.Step
 	for _, step := range s.t.steps {
+		runs, err := step.RunsFor(s.t.env, values)
+		if err != nil {
+			s.add(&s.core, checkPlaceholders+" "+step.Name, "failed", err.Error())
+			s.svc.Steps = append(s.svc.Steps, manifest.StepPlan{Name: step.Name, Use: step.Use, Do: step.Do, Unreadable: true})
+			continue
+		}
+		if runs {
+			steps = append(steps, step)
+		}
+	}
+	for _, step := range steps {
 		if step.UsesWorkspace() && s.r.x.d.WorkspaceBucket == "" {
 			s.add(&s.core, checkWorkspace, "failed", "step "+step.Name+" uses the run workspace, but YUMDRAKE_WORKSPACE_BUCKET is not set on the runner")
 			break
 		}
 	}
-	for _, step := range s.t.steps {
+	for _, step := range steps {
 		if step.Use != "run-code" {
 			continue
 		}
@@ -69,14 +86,14 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 		}
 		break
 	}
-	environment := spec.Environment{Name: s.r.run.Environment, Label: s.r.run.Label, AWSAccount: s.r.run.AWSAccount}
-	values := spec.PlaceholderValues(environment, s.t.name, s.t.env.Vars, s.t.version, strconv.FormatInt(s.r.run.ID, 10))
-	for _, step := range s.t.steps {
-		if !step.AppliesTo(s.t.env) {
-			continue // the service has no block for this step: nothing to plan
-		}
+	slackValues := escapedValues(values)
+	for _, step := range steps {
 		name := checkPlaceholders + " " + step.Name
-		expanded, err := step.Expand(values)
+		stepValues := values
+		if step.Use == "slack-message" {
+			stepValues = slackValues // a var must not be able to mention or link
+		}
+		expanded, err := step.Expand(stepValues)
 		if err != nil {
 			s.add(&s.core, name, "failed", err.Error())
 			s.svc.Steps = append(s.svc.Steps, manifest.StepPlan{Name: step.Name, Use: step.Use, Do: step.Do, Unreadable: true})
@@ -88,6 +105,12 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 			continue
 		}
 		plan := s.stepPlanOf(expanded)
+		if step.Use == "slack-message" {
+			// What an approver reads has the values as they are; what is sent has them escaped.
+			if shown, err := step.Expand(values); err == nil && shown.Text != plan.Text {
+				plan.TextShown = shown.Text
+			}
+		}
 		if step.Use == "run-code" && len(step.Secrets) > 0 {
 			s.planSecrets(ctx, expanded, &plan)
 		}
@@ -160,6 +183,15 @@ func (s *serviceRun) planSecrets(ctx context.Context, step spec.Step, plan *mani
 	s.add(&s.core, name, "passed", strings.Join(lines, "; "))
 }
 
+// escapedValues is values with every one escaped for Slack.
+func escapedValues(values map[string]string) map[string]string {
+	escaped := make(map[string]string, len(values))
+	for name, value := range values {
+		escaped[name] = notify.EscapeSlack(value)
+	}
+	return escaped
+}
+
 func sortedKeys(m map[string]string) []string {
 	keys := make([]string, 0, len(m))
 	for k := range m {
@@ -180,6 +212,9 @@ func (s *serviceRun) stepPlanOf(step spec.Step) manifest.StepPlan {
 		return account
 	}
 	plan := manifest.StepPlan{Name: step.Name, Use: step.Use, Do: step.Do}
+	if step.Retry != nil {
+		plan.Retry = &manifest.PlannedRetry{Attempts: step.Retry.Attempts, Wait: step.Retry.Wait}
+	}
 	switch step.Use {
 	case "s3-action":
 		switch step.Do {
@@ -192,6 +227,8 @@ func (s *serviceRun) stepPlanOf(step spec.Step) manifest.StepPlan {
 		}
 	case "git-checkout":
 		plan.Repo, plan.Ref, plan.To = step.Repo, step.Ref, step.To
+	case "slack-message":
+		plan.Channel, plan.Text = step.Channel, step.Text
 	case "run-code":
 		sum := sha256.Sum256([]byte(step.Code))
 		plan.Image, plan.CodeSHA256, plan.Path, plan.Keep, plan.Env = step.Image, hex.EncodeToString(sum[:]), step.Path, step.Keep, step.Env

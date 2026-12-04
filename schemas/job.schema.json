@@ -138,7 +138,7 @@
           },
           "use": {
             "description": "Step type.",
-            "enum": ["copy-config", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "ec2-action", "asg-action", "ecs-scale", "ecs-run-task"]
+            "enum": ["copy-config", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "ec2-action", "asg-action", "ecs-scale", "ecs-run-task", "slack-message"]
           },
           "group": {
             "type": "string",
@@ -148,6 +148,11 @@
           "max_parallel": {
             "type": "integer",
             "minimum": 1
+          },
+          "when": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "One-line condition: the step runs for a service only when it holds in the run's environment. Comparisons of {placeholder} or \"quoted text\" operands with == or !=, joined by and, or joined by or (not both). Uses {env}, {label}, {service}, {account} and the service's vars; {version} and {run} are not allowed. Must be quoted in YAML, for example when: '{label} == \"prod\"'."
           },
           "timeout": {
             "type": "string",
@@ -361,6 +366,36 @@
             "minLength": 1,
             "maxLength": 1024,
             "description": "verify only, with url: text the first 1 MiB of the answer must contain."
+          },
+          "channel": {
+            "type": "string",
+            "pattern": "^#.+$",
+            "description": "slack-message only: the Slack channel the message is posted to, starting with #."
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "description": "slack-message only: the message, one to 2000 characters, line breaks allowed. Placeholders such as {service}, {version}, {env} and {run} are filled in."
+          },
+          "retry": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["attempts"],
+            "description": "Try the step again when it fails. Only on verify, git-checkout, run-code, cf-invalidation and s3-action with do: get; the Go validator enforces that.",
+            "properties": {
+              "attempts": {
+                "type": "integer",
+                "minimum": 2,
+                "maximum": 5,
+                "description": "The total number of tries."
+              },
+              "wait": {
+                "type": "string",
+                "description": "Go duration from 0s to 10m: the pause before each new try. Default 10s.",
+                "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$"
+              }
+            }
           },
           "needs": {
             "type": "array",

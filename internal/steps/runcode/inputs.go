@@ -248,7 +248,7 @@ func (l *leg) prepare(spot int, inputs []input, vars []Var) (prepared, *queue.Ou
 		out := end("failed", "the task's script could not be made: "+err.Error(), "")
 		return prepared{}, &out
 	}
-	scriptKey := fmt.Sprintf("%ssteps/%d-%d-%d/bootstrap.sh", l.ws.Prefix(), l.task.Leg.ID, l.task.Leg.Attempt, spot)
+	scriptKey := fmt.Sprintf("%ssteps/%d-%d-%d%s/bootstrap.sh", l.ws.Prefix(), l.task.Leg.ID, l.task.Leg.Attempt, spot, strings.ReplaceAll(l.tryTag(), ":", "-"))
 	if _, err := workspace.Upload(l.ctx, l.x.d.Store, l.ws.Bucket(), scriptKey, strings.NewReader(script), 16<<20); err != nil {
 		return fail("failed", "could not store the task's script in the workspace", err)
 	}

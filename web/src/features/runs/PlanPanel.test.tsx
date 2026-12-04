@@ -71,6 +71,7 @@ describe("PlanPanel", () => {
         group: service.group,
         position: 9,
         max_parallel: 0,
+        retry_attempts: 0,
       },
     ];
     await renderPlan(run.id);

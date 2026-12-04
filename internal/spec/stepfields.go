@@ -59,6 +59,8 @@ var stepFieldUses = map[string][]string{
 	"url":                     {"verify"},
 	"expect_status":           {"verify"},
 	"expect_text":             {"verify"},
+	"channel":                 {"slack-message"},
+	"text":                    {"slack-message"},
 }
 
 // s3ActionFieldDo maps an s3-action field to the do values that take it.
@@ -127,6 +129,28 @@ func (s Step) AppliesTo(env ServiceEnv) bool {
 		return env.HasASG()
 	}
 	return true
+}
+
+// RunsFor says whether the step runs for a service with the environment block
+// env and the placeholder values of that service in the run's environment: the
+// block rule of AppliesTo and, when the step has a when, that it holds. The
+// error is for a when that does not parse or uses a placeholder without a value.
+func (s Step) RunsFor(env ServiceEnv, values map[string]string) (bool, error) {
+	if !s.AppliesTo(env) {
+		return false, nil
+	}
+	if s.When == "" {
+		return true, nil
+	}
+	condition, err := ParseCondition(s.When)
+	if err != nil {
+		return false, fmt.Errorf("when: %w", err)
+	}
+	holds, err := condition.Holds(values)
+	if err != nil {
+		return false, fmt.Errorf("when: %w", err)
+	}
+	return holds, nil
 }
 
 // StepFieldUses lists the actions that take a field, nil for a field every
@@ -322,6 +346,8 @@ func (s *Step) templateFields() []templateField {
 		}
 	case "verify":
 		add("url", &s.URL)
+	case "slack-message":
+		add("text", &s.Text)
 	}
 	return fields
 }
@@ -440,6 +466,10 @@ func (s Step) CheckExpanded() []string {
 			if n := utf8.RuneCountInString(item); n > MaxCommandItemLength {
 				problems = append(problems, fmt.Sprintf("command item %d is %d characters once the placeholders are filled in, at most %d are allowed", i, n, MaxCommandItemLength))
 			}
+		}
+	case "slack-message":
+		if strings.TrimSpace(s.Text) == "" {
+			problems = append(problems, "text is empty once the placeholders are filled in")
 		}
 	case "git-checkout":
 		if problem := RefProblem(s.Ref); problem != "" {

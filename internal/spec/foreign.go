@@ -54,7 +54,7 @@ func (s Step) ChangeClass() (ChangeClass, error) {
 	switch s.Use {
 	case "copy-config", "ecs-deploy", "ecs-restart", "ecs-shutdown", "ecs-resume", "ec2-action", "asg-action", "ecs-scale", "ecs-run-task":
 		return ChangesOwnAccountOnly, nil
-	case "verify", "run-code", "git-checkout":
+	case "verify", "run-code", "git-checkout", "slack-message":
 		return ChangesNoAccount, nil
 	case "s3-publish", "restore-publish", "cf-invalidation":
 		return MayChangeNamedAccount, nil
@@ -129,6 +129,13 @@ func ForeignChanges(job Job, inv Inventory, environment Environment, chosen []Ch
 			}
 			if _, err := step.ChangeClass(); err != nil {
 				return nil, fmt.Errorf("step %q: %w", step.Name, err)
+			}
+			runs, err := step.RunsFor(block, values)
+			if err != nil {
+				return nil, fmt.Errorf("step %q for service %q: %w", step.Name, c.Service, err)
+			}
+			if !runs {
+				continue // skipped for this service: it changes nothing there
 			}
 			expanded, err := step.Expand(values)
 			if err != nil {
