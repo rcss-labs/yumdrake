@@ -118,9 +118,6 @@ func retryAllowed(step Step) string {
 	switch step.Use {
 	case "verify", "git-checkout", "run-code", "cf-invalidation", "ecs-scale":
 		return ""
-	case "github-workflow":
-		// Starting a workflow cannot be undone and a second start would run it twice.
-		return "retry is not allowed on github-workflow steps: a started workflow must never be started twice"
 	case "events-rule":
 		// A new try starts with no recorded operations, and the tag, the
 		// switch and the untag each leave the same result when repeated: a

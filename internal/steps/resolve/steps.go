@@ -118,6 +118,8 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 			s.planGet(ctx, expanded, &plan)
 		case step.Use == "git-checkout":
 			s.planCheckout(ctx, expanded, &plan)
+		case step.Use == "github-workflow":
+			s.planWorkflow(ctx, expanded, &plan)
 		case step.Use == "ecr-promote":
 			s.planPromote(ctx, expanded, &plan)
 		case step.Use == "s3-action" && step.Do == "put":
@@ -234,6 +236,8 @@ func (s *serviceRun) stepPlanOf(step spec.Step) manifest.StepPlan {
 		}
 	case "git-checkout":
 		plan.Repo, plan.Ref, plan.To = step.Repo, step.Ref, step.To
+	case "github-workflow":
+		plan.Repo, plan.Workflow, plan.Ref, plan.Inputs = step.Repo, step.Workflow, step.Ref, step.Inputs
 	case "ecr-promote":
 		plan.From, plan.FromAccount, plan.Tag, plan.To = step.From, orOwn(step.FromAccount), step.Tag, s.t.env.ECRRepository
 		plan.FromRegion = step.FromRegion
@@ -390,6 +394,89 @@ func (s *serviceRun) planCheckout(ctx context.Context, step spec.Step, plan *man
 			short = short[:12]
 		}
 		s.add(&s.sources, name, "passed", fmt.Sprintf("%s@%s → %s", step.Repo, step.Ref, short))
+	}
+}
+
+// planWorkflow checks, through the GitHub connection of the repository's
+// owner, that the workflow exists in the repository at the ref (the default
+// branch when the step names none, which the plan then pins), that it has the
+// workflow_dispatch trigger, and that the connection may start workflows
+// there. All three are plan problems: none is left to fail at run time.
+func (s *serviceRun) planWorkflow(ctx context.Context, step spec.Step, plan *manifest.StepPlan) {
+	name := checkSourceReadable + " " + step.Name
+	fail := func(detail string) {
+		plan.Unreadable = true
+		s.add(&s.sources, name, "failed", detail)
+	}
+	owner, _, _ := strings.Cut(step.Repo, "/")
+	source, err := s.r.sourceFor(ctx, owner)
+	if err != nil {
+		fail(fmt.Sprintf("no GitHub connection for owner %q: add one in Admin, GitHub", strings.ToLower(owner)))
+		return
+	}
+	planner, ok := source.(WorkflowPlanner)
+	if !ok {
+		fail("this runner's GitHub access cannot check a workflow")
+		return
+	}
+	failure := func(err error, what string) {
+		var limited *github.RateLimitError
+		if errors.As(err, &limited) {
+			fail("GitHub rate limit reached; plan again later")
+		} else {
+			fail(fmt.Sprintf("could not %s: %s", what, githubDetail(err)))
+		}
+	}
+	ref := step.Ref
+	if ref == "" {
+		err = s.call(ctx, "github:DefaultBranch", step.Repo, func(ctx context.Context) (callErr error) {
+			ref, callErr = planner.DefaultBranch(ctx, step.Repo)
+			return callErr
+		})
+		switch {
+		case errors.Is(err, github.ErrNotFound):
+			fail(fmt.Sprintf("repository %s not found, or the GitHub connection of %s cannot read it", step.Repo, strings.ToLower(owner)))
+			return
+		case err != nil:
+			failure(err, "read the default branch of "+step.Repo)
+			return
+		}
+		plan.Ref = ref
+	}
+	var content []byte
+	err = s.call(ctx, "github:ReadWorkflowFile", step.Repo+"@"+ref+":"+step.Workflow, func(ctx context.Context) (callErr error) {
+		content, callErr = planner.ReadWorkflowFile(ctx, step.Repo, ref, step.Workflow)
+		return callErr
+	})
+	switch {
+	case errors.Is(err, github.ErrNotFound):
+		fail(fmt.Sprintf("workflow %s was not found in %s at %s, or the GitHub connection of %s cannot read the repository", step.Workflow, step.Repo, ref, strings.ToLower(owner)))
+		return
+	case err != nil:
+		failure(err, fmt.Sprintf("read %s in %s", step.Workflow, step.Repo))
+		return
+	}
+	dispatchable, err := github.WorkflowCanBeStartedByHand(content)
+	switch {
+	case err != nil:
+		fail(fmt.Sprintf("workflow %s in %s could not be read as YAML", step.Workflow, step.Repo))
+		return
+	case !dispatchable:
+		fail(fmt.Sprintf("workflow %s in %s cannot be started by hand: add the workflow_dispatch trigger", step.Workflow, step.Repo))
+		return
+	}
+	var allowed bool
+	err = s.call(ctx, "github:CanStartWorkflows", step.Repo+":"+step.Workflow, func(ctx context.Context) (callErr error) {
+		allowed, callErr = planner.CanStartWorkflows(ctx, step.Repo, step.Workflow)
+		return callErr
+	})
+	switch {
+	case err != nil:
+		failure(err, "check that the GitHub connection can start workflows in "+step.Repo)
+	case !allowed:
+		fail(fmt.Sprintf("the GitHub connection cannot start workflows in %s: give it Actions read and write", step.Repo))
+	default:
+		s.add(&s.sources, name, "passed", fmt.Sprintf("%s %s at %s can be started by hand", step.Repo, step.Workflow, ref))
 	}
 }
 
