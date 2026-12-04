@@ -173,11 +173,13 @@ func SetTriggerState(ctx context.Context, db DBTX, id int64, state, pauseReason,
 // ResumeTrigger makes a paused trigger active again. A new-version trigger
 // forgets what it had seen while paused (the next look records it and starts
 // nothing), so resuming never starts a run for what appeared in the meantime.
-func ResumeTrigger(ctx context.Context, db DBTX, id int64, now time.Time) error {
+// The caller that has already listed the versions passes them as baseline, so
+// the first look is made inside the call; with a nil baseline the next sweep takes it.
+func ResumeTrigger(ctx context.Context, db DBTX, id int64, now time.Time, baseline []byte) error {
 	tag, err := db.Exec(ctx,
-		`UPDATE triggers SET state = 'active', pause_reason = '', baseline = NULL, pending = '',
+		`UPDATE triggers SET state = 'active', pause_reason = '', baseline = $3::jsonb, pending = '',
 			next_poll_at = CASE WHEN kind = 'new-version' THEN $2::timestamptz END, poll_error = '', poll_failures = 0, updated_at = now()
-		 WHERE id = $1`, id, dbTime(now))
+		 WHERE id = $1`, id, dbTime(now), baseline)
 	if err != nil {
 		return fmt.Errorf("resume trigger: %w", mapError(err))
 	}

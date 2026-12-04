@@ -237,6 +237,11 @@ func (s *server) getTrigger(w http.ResponseWriter, r *http.Request) {
 
 var errTriggerConflict = errors.New("trigger conflict")
 
+// errFirstLookRefused means the versions could not be listed, so the trigger was left as it was.
+type errFirstLookRefused struct{ reason string }
+
+func (e *errFirstLookRefused) Error() string { return "the trigger was not resumed: " + e.reason }
+
 // enableTrigger switches the trigger on as the caller, who becomes its owner.
 // What they switch on is what the job's file says now; a webhook trigger's
 // secret must exist.
@@ -282,7 +287,11 @@ func (s *server) enableTrigger(w http.ResponseWriter, r *http.Request) {
 	var baseline []byte
 	if declared.On == spec.TriggerNewVersion {
 		var reason string
-		if baseline, reason = s.firstLook(r.Context(), world.job, declared); reason != "" {
+		var err error
+		if baseline, reason, err = s.firstLook(r.Context(), world.job, declared); err != nil {
+			s.internalError(w, r, err)
+			return
+		} else if reason != "" {
 			writeError(w, http.StatusServiceUnavailable, codeUnavailable, "the trigger was not switched on: "+reason)
 			return
 		}
@@ -308,26 +317,26 @@ func (s *server) enableTrigger(w http.ResponseWriter, r *http.Request) {
 
 // firstLook lists the versions a new-version trigger watches and returns what
 // exists now as its baseline. reason is why that could not be done, "" when it was.
-func (s *server) firstLook(ctx context.Context, job spec.Job, declared spec.Trigger) (baseline []byte, reason string) {
+func (s *server) firstLook(ctx context.Context, job spec.Job, declared spec.Trigger) (baseline []byte, reason string, err error) {
 	if s.Versions == nil {
-		return nil, "version lists are not available"
+		return nil, "version lists are not available", nil
 	}
 	_, inventory, _, active, err := s.inventoryView(ctx)
 	if err != nil {
-		return nil, "the inventory could not be read: " + err.Error()
+		return nil, "", err
 	}
 	if !active {
-		return nil, "no inventory is active"
+		return nil, "no inventory is active", nil
 	}
 	listed, err := s.Versions.ForJob(ctx, job, inventory, declared.Environment)
 	if err != nil {
-		return nil, "the versions could not be listed: " + err.Error()
+		return nil, "the versions could not be listed: " + err.Error(), nil
 	}
 	baseline, err = engine.FirstLookBaseline(declared, listed)
 	if err != nil {
-		return nil, err.Error()
+		return nil, err.Error(), nil
 	}
-	return baseline, ""
+	return baseline, "", nil
 }
 
 // triggerToManage finds the switched-on trigger and checks the caller owns it
@@ -371,6 +380,8 @@ func (s *server) changeTrigger(w http.ResponseWriter, r *http.Request, action st
 		s.respondTrigger(w, r, world.source, principal, row.Name, http.StatusOK)
 	case errors.Is(err, errTriggerConflict) || errors.Is(err, errOwnerDisabled):
 		writeError(w, http.StatusConflict, codeConflict, err.Error())
+	case errors.As(err, new(*errFirstLookRefused)):
+		writeError(w, http.StatusServiceUnavailable, codeUnavailable, err.Error())
 	case err != nil:
 		s.writeAccessError(w, r, err, "trigger")
 	default:
@@ -414,7 +425,28 @@ func (s *server) resumeTrigger(w http.ResponseWriter, r *http.Request) {
 		if owner.Disabled {
 			return errOwnerDisabled
 		}
-		return store.ResumeTrigger(ctx, tx, current.ID, s.Now())
+		var baseline []byte
+		if current.Kind == spec.TriggerNewVersion {
+			source, err := store.GetJobSource(ctx, tx, current.JobSourceID)
+			if err != nil {
+				return err
+			}
+			var job spec.Job
+			if err := json.Unmarshal(source.LastGood, &job); err != nil {
+				return fmt.Errorf("decode job: %w", err)
+			}
+			declared, found := job.Trigger(current.Name)
+			if !found {
+				return fmt.Errorf("%w: the trigger is no longer in the job's file; switch it on again after the file is fixed", errTriggerConflict)
+			}
+			var reason string
+			if baseline, reason, err = s.firstLook(ctx, job, declared); err != nil {
+				return err
+			} else if reason != "" {
+				return &errFirstLookRefused{reason}
+			}
+		}
+		return store.ResumeTrigger(ctx, tx, current.ID, s.Now(), baseline)
 	})
 }
 
