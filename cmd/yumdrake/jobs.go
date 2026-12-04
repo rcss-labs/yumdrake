@@ -323,6 +323,18 @@ func jobsShow(args []string, stdout, stderr io.Writer, e env) int {
 		if def.Approval != nil && len(def.Approval.Labels) > 0 {
 			s.printf("Approval needed for: %s (expires after %s)\n", strings.Join(def.Approval.Labels, ", "), def.Approval.Expires)
 		}
+		if len(def.Inputs) > 0 {
+			s.printf("\nInputs:\n")
+			for _, input := range def.Inputs {
+				s.printf("  %s  %s  %s\n", input.Name, input.Type, input.Title)
+				if rule := describeInput(input); rule != "" {
+					s.printf("    %s\n", rule)
+				}
+				if input.Help != "" {
+					s.printf("    %s\n", input.Help)
+				}
+			}
+		}
 		s.printf("\nGroups:\n")
 		for _, g := range def.Groups {
 			s.printf("  %s  %s\n    services: %s\n", g.ID, g.Label, strings.Join(g.Services, ", "))
@@ -606,4 +618,37 @@ func describeCell(c runningCell) string {
 		version += " (" + strings.Join(notes, ", ") + ")"
 	}
 	return version
+}
+
+// describeInput says in one line what an input takes: its default, whether it
+// is required and what it is limited to.
+func describeInput(input spec.Input) string {
+	var parts []string
+	if input.Default != nil {
+		parts = append(parts, "default "+*input.Default)
+	}
+	if input.Required {
+		parts = append(parts, "required")
+	}
+	switch input.Type {
+	case spec.InputInteger:
+		switch {
+		case input.Min != nil && input.Max != nil:
+			parts = append(parts, fmt.Sprintf("%d to %d", *input.Min, *input.Max))
+		case input.Min != nil:
+			parts = append(parts, fmt.Sprintf("at least %d", *input.Min))
+		case input.Max != nil:
+			parts = append(parts, fmt.Sprintf("at most %d", *input.Max))
+		}
+	case spec.InputText:
+		if input.MaxLength > 0 {
+			parts = append(parts, fmt.Sprintf("up to %d characters", input.MaxLength))
+		}
+		if input.Pattern != "" {
+			parts = append(parts, "matching "+input.Pattern)
+		}
+	case spec.InputChoice:
+		parts = append(parts, "one of "+strings.Join(input.Options, ", "))
+	}
+	return strings.Join(parts, ", ")
 }
