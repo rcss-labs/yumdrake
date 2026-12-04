@@ -31,6 +31,9 @@ func (p *parser) step(n *yaml.Node) Step {
 		if step.Use == "copy-config" {
 			p.add(node.Line, "timeout is not allowed on copy-config steps, but step %q uses %q", step.Name, step.Use)
 		}
+		if step.Use == "log-check" {
+			p.add(node.Line, "timeout is not allowed on log-check steps, because watch is its length")
+		}
 	}
 	if node := fields["timeout"]; node != nil && step.Use == "lambda-invoke" && step.Timeout > MaxInvokeTimeout {
 		p.add(node.Line, "timeout %s is more than 15m on a lambda-invoke step: that is Lambda's own limit for one call", step.Timeout)
@@ -89,6 +92,8 @@ func (p *parser) step(n *yaml.Node) Step {
 		p.ecsScaleStep(n, fields, &step)
 	case "ecs-run-task":
 		p.ecsRunTaskStep(n, fields, &step)
+	case "log-check":
+		p.logCheckStep(n, fields, &step)
 	case "s3-action":
 		p.s3ActionStep(n, fields, &step)
 	case "git-checkout":
@@ -411,6 +416,33 @@ func (p *parser) ecsRunTaskStep(n *yaml.Node, fields map[string]*yaml.Node, step
 	}
 	if node := fields["container"]; node != nil {
 		step.Container = p.text(node, "container")
+	}
+}
+
+// logCheckStep reads pattern (a CloudWatch Logs filter pattern of 1 to 500
+// characters, placeholders allowed), max (a whole number from 0 to 10000, 0
+// when left out) and watch (1m to 1h, required).
+func (p *parser) logCheckStep(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {
+	if node := p.require(fields, n, "pattern"); node != nil {
+		step.Pattern = p.template(node, "pattern")
+		if names, err := TemplateNames(step.Pattern); err == nil && usesInputName(names) {
+			p.add(node.Line, "pattern cannot use an input: whoever starts the run could switch the check off")
+		}
+		if strings.IndexFunc(step.Pattern, unicode.IsControl) >= 0 {
+			p.add(node.Line, "pattern must not contain control characters")
+		}
+		if length := utf8.RuneCountInString(step.Pattern); length > MaxLogPatternLength {
+			p.add(node.Line, "pattern is %d characters, at most %d are allowed", length, MaxLogPatternLength)
+		}
+	}
+	if node := fields["max"]; node != nil {
+		step.Max = strconv.Itoa(p.integer(node, "max", 0, MaxLogMatches))
+	}
+	if node := p.require(fields, n, "watch"); node != nil {
+		step.Watch = p.duration(node, "watch")
+		if step.Watch != 0 && (step.Watch < MinLogWatch || step.Watch > MaxLogWatch) {
+			p.add(node.Line, "watch %s must be between 1m and 1h", step.Watch)
+		}
 	}
 }
 

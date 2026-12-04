@@ -43,10 +43,11 @@ var (
 	environmentFields = []string{"name", "label", "config_fallback"}
 	serviceFile       = []string{"name", "versions", "environments"}
 	versionsFields    = []string{"pattern", "sort", "limit", "from", "account"}
-	serviceEnvFields  = []string{"ecs_service", "ecr_repository", "vars", "ec2", "asg", "events", "lambda", "health", "env_files", "tomls"}
+	serviceEnvFields  = []string{"ecs_service", "ecr_repository", "vars", "ec2", "asg", "events", "lambda", "health", "logs", "env_files", "tomls"}
 	tagSelectorFields = []string{"region", "tags"}
 	lambdaFields      = []string{"function", "region"}
 	healthFields      = []string{"url", "expect_status", "expect_text"}
+	logsFields        = []string{"group", "region"}
 	// eventsSelectorFields is the events block: a tag selector plus the bus.
 	eventsSelectorFields = []string{"region", "tags", "bus"}
 	envFileFields        = []string{"name", "source_env_path", "destination_env_path"}
@@ -68,6 +69,7 @@ var (
 		"min", "max", "desired",
 		"alias", "payload", "qualifier",
 		"command", "container",
+		"pattern", "watch",
 		"channel", "text", "retry",
 	}
 	inputFields        = []string{"type", "title", "help", "default", "required", "min", "max", "max_length", "pattern", "options"}
@@ -890,6 +892,7 @@ func (p *parser) serviceEnv(n *yaml.Node) ServiceEnv {
 	env.Events = p.tagSelector(fields["events"], "events")
 	env.Lambda = p.lambdaBlock(fields["lambda"])
 	env.Health = p.healthBlock(fields["health"])
+	env.Logs = p.logsBlock(fields["logs"])
 	envFiles := p.optionalSequence(fields["env_files"], "env_files")
 	p.limitEntries(fields["env_files"], len(envFiles), "env_files", maxListEntries)
 	for _, item := range envFiles {
@@ -979,6 +982,23 @@ func (p *parser) healthURLHasNoRunPlaceholder(node *yaml.Node) bool {
 }
 
 var anyPlaceholderPattern = regexp.MustCompile(`\{([^{}]*)\}`)
+
+// logsBlock reads a logs block: the name and region of the CloudWatch log group
+// the log-check step reads. It returns nil when the block is absent.
+func (p *parser) logsBlock(n *yaml.Node) *LogsBlock {
+	if n == nil {
+		return nil
+	}
+	block := &LogsBlock{Line: n.Line}
+	fields := p.fields(n, "logs", logsFields...)
+	if fields == nil {
+		return block
+	}
+	block.Group = p.matching(p.require(fields, n, "group"), "logs.group", logGroupNamePattern,
+		"a log group name (letters, digits and . - _ / #, at most 512 characters)")
+	block.Region = p.matching(p.require(fields, n, "region"), "logs.region", awsRegionPattern, "a region such as eu-central-1")
+	return block
+}
 
 // tagSelector reads an ec2, asg or events block: a region and the tags every matching
 // resource carries. It returns nil when the block is absent.

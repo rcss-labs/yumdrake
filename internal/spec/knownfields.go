@@ -44,6 +44,7 @@ func KnownFields(kind string) []string {
 		}
 		under("environments.*.lambda.", lambdaFields)
 		under("environments.*.health.", healthFields)
+		under("environments.*.logs.", logsFields)
 		under("environments.*.env_files[].", envFileFields)
 		under("environments.*.tomls[].", tomlFields)
 	case "Job":

@@ -44,13 +44,24 @@ function actionFacts(step: JobStep): string[] {
   if (step.alias) facts.push(`Alias: ${step.alias}`);
   if (step.payload) facts.push(`Payload: ${step.payload}`);
   if (step.qualifier) facts.push(`Qualifier: ${step.qualifier}`);
-  if (step.min || step.max || step.desired)
+  if (step.use !== "log-check" && (step.min || step.max || step.desired))
     facts.push(
       `Sets: ${[step.min && `min ${step.min}`, step.max && `max ${step.max}`, step.desired && `desired ${step.desired}`].filter(Boolean).join(", ")}`,
     );
   if (step.command && step.command.length > 0)
     facts.push(`Command: ${JSON.stringify(step.command)}`);
   if (step.container) facts.push(`Container: ${step.container}`);
+  if (step.pattern) facts.push(`Pattern: ${step.pattern}`);
+  if (step.use === "log-check") {
+    if (step.watch)
+      facts.push(`Watches the log for ${formatDuration(step.watch)}`);
+    const allowed = Number(step.max ?? 0);
+    facts.push(
+      allowed > 0
+        ? `At most ${allowed} matching ${allowed === 1 ? "line" : "lines"} allowed`
+        : "No matching line allowed",
+    );
+  }
   if (step.target) facts.push(`Target: ${step.target}`);
   if (step.account) facts.push(`Account: ${step.account}`);
   if (step.max_objects) facts.push(`At most ${step.max_objects} objects`);

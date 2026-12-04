@@ -184,8 +184,14 @@ variable "enable_ecs_run_task" {
   default     = false
 }
 
+variable "enable_log_check" {
+  description = "Let the deployment role read the named log groups (log_group_names) with logs:FilterLogEvents, for log-check steps (watch the log after a deploy and fail when a pattern matches too often). Leave false when no job uses log-check here. Without it the steps fail with an access error."
+  type        = bool
+  default     = false
+}
+
 variable "log_group_names" {
-  description = "Names of the CloudWatch log groups (for example /ecs/backend-api) whose last lines Yumdrake may show when an ecs-run-task step fails, with logs:GetLogEvents. Only used with enable_ecs_run_task. Leave empty to show no log tail."
+  description = "Names of the CloudWatch log groups (for example /ecs/backend-api) Yumdrake may read: with logs:GetLogEvents, the last lines of a failed ecs-run-task task (needs enable_ecs_run_task), and with logs:FilterLogEvents, the lines a log-check step counts (needs enable_log_check). Leave empty to read none."
   type        = list(string)
   default     = []
 }

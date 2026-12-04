@@ -376,6 +376,24 @@ describe("the job page", () => {
     expect(within(size).getByText("Sets: min 2, desired {workers}")).toBeInTheDocument();
   });
 
+  it("words the pattern, the watch and the limit of a log-check step, and not as sizes", async () => {
+    const base = { group: "backends", max_parallel: 0, timeout: 0, needs: [], line: 40 };
+    mockState().jobs[0]!.definition!.steps.push(
+      { ...base, name: "watch-errors", use: "log-check", pattern: "?ERROR ?panic", max: "5", watch: 300e9 },
+      { ...base, name: "watch-any", use: "log-check", pattern: "FATAL", watch: 60e9 },
+    );
+    renderJob("/jobs/deploy-backend?tab=definition");
+    const panel = await definitionPanel();
+    const errors = within(panel).getByRole("listitem", { name: "watch-errors" });
+    expect(within(errors).getByText("Pattern: ?ERROR ?panic")).toBeInTheDocument();
+    expect(within(errors).getByText("Watches the log for 5 minutes")).toBeInTheDocument();
+    expect(within(errors).getByText("At most 5 matching lines allowed")).toBeInTheDocument();
+    expect(within(errors).queryByText(/^Sets:/)).not.toBeInTheDocument();
+    const any = within(panel).getByRole("listitem", { name: "watch-any" });
+    expect(within(any).getByText("Watches the log for 1 minute")).toBeInTheDocument();
+    expect(within(any).getByText("No matching line allowed")).toBeInTheDocument();
+  });
+
   it("shows retry and the channel and text of a slack-message step", async () => {
     const base = { group: "backends", max_parallel: 0, timeout: 0, needs: [], line: 40 };
     mockState().jobs[0]!.definition!.steps.push(
