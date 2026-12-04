@@ -62,6 +62,8 @@ type Server struct {
 	protectAll  bool
 	requests    map[string]int
 	notModified int
+	runs        map[int64]*workflowRun
+	nextRun     int64
 }
 
 // New starts a fake that accepts only "Authorization: Bearer <token>".
@@ -86,6 +88,7 @@ func NewUnstarted(token string) *Server {
 	mux.HandleFunc("GET /repos/{owner}/{name}/branches/{branch...}", s.endpoint(EndpointBranches, s.handleBranch))
 	mux.HandleFunc("GET /repos/{owner}/{name}/git/trees/{sha}", s.endpoint(EndpointTrees, s.handleTree))
 	mux.HandleFunc("GET /repos/{owner}/{name}/contents/{path...}", s.endpoint(EndpointContents, s.handleContents))
+	s.registerExtra(mux)
 	s.handler = mux
 	return s
 }
@@ -210,7 +213,13 @@ func (s *Server) endpoint(name string, h func(r *http.Request) (int, any)) http.
 			http.Error(w, `{"message":"Not Found"}`, status)
 			return
 		}
-		body, err := json.Marshal(payload)
+		var body []byte
+		var err error
+		if text, ok := payload.(rawText); ok {
+			body = []byte(text)
+		} else {
+			body, err = json.Marshal(payload)
+		}
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -225,7 +234,9 @@ func (s *Server) endpoint(name string, h func(r *http.Request) (int, any)) http.
 			w.WriteHeader(http.StatusNotModified)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
+		if _, ok := payload.(rawText); !ok {
+			w.Header().Set("Content-Type", "application/json")
+		}
 		_, _ = w.Write(body)
 	}
 }
@@ -247,12 +258,21 @@ func (s *Server) files(repo, sha string) (map[string][]byte, bool) {
 }
 
 func (s *Server) handleCommit(r *http.Request) (int, any) {
-	sha, ok := s.head(repoOf(r), r.PathValue("branch"))
+	sha, ok := s.resolve(repoOf(r), r.PathValue("branch"))
 	if !ok {
+		if r.Header.Get("Accept") == "application/vnd.github.sha" && s.knowsRepo(repoOf(r)) {
+			return http.StatusUnprocessableEntity, nil // GitHub's answer to a ref that names nothing
+		}
 		return http.StatusNotFound, nil
+	}
+	if r.Header.Get("Accept") == "application/vnd.github.sha" {
+		return http.StatusOK, rawText(sha)
 	}
 	return http.StatusOK, map[string]string{"sha": sha}
 }
+
+// rawText is a body the endpoint wrapper writes as it is (GitHub answers the sha media type with the bare id).
+type rawText string
 
 func (s *Server) handleBranch(r *http.Request) (int, any) {
 	branch := r.PathValue("branch")
@@ -317,7 +337,8 @@ func parentDir(p string) string {
 }
 
 func (s *Server) handleContents(r *http.Request) (int, any) {
-	files, ok := s.files(repoOf(r), r.URL.Query().Get("ref"))
+	sha, _ := s.resolve(repoOf(r), r.URL.Query().Get("ref"))
+	files, ok := s.files(repoOf(r), sha)
 	if !ok {
 		return http.StatusNotFound, nil
 	}
