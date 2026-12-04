@@ -38,10 +38,10 @@ The plan lists the failure steps under "If the run fails", with their locks, and
 
 ## 3. When a run fails
 
-When every ordinary step is over and no service was updated, the run page says `Running the steps for a failed run`. The run keeps its locks until they finish and then ends `failed` with its original reason. If one of them fails too, the reason ends with ` Also failed afterwards: <step>`.
+When every ordinary step is over and some service did not get through, the run page says `Running the steps for a run that failed or partly failed`. That is a run that ends `failed` (no service was updated) or `partially_succeeded` (some were, some were not). The run keeps its locks until they finish and then ends in the state its ordinary steps give it, with its original reason. If one of them fails too, the reason ends with ` Also failed afterwards: <step>`.
 
-The steps do not run when the run succeeded or partly succeeded, when it was cancelled, or while a leg is `unknown` (settle it first, see [Handle a failed or unknown run](handle-a-failed-or-unknown-run.md)). You can cancel them; the run still ends `failed`.
+The steps do not run when the run succeeded or was cancelled, or while a leg is `unknown` (settle it first, see [Handle a failed or unknown run](handle-a-failed-or-unknown-run.md)). You can cancel them; the run still ends `failed` or `partially_succeeded`. If an administrator releases the run's locks by hand, the failure steps and the automatic restore are skipped.
 
 ## 4. The automatic restore
 
-With `restore: true`, Yumdrake then creates a restore run as the person who asked for the run, for the services the run changed. It follows the same rules as pressing Restore yourself, so it may wait for approval or a freeze lift, and it is refused if that person may no longer restore or has too many open runs. A refusal shows on the run page and in the finished Slack message as `Could not restore automatically: <reason>`; the run stays `failed`. See [Restore a previous version](restore-a-previous-version.md).
+With `restore: true`, Yumdrake then creates a restore run as the person who asked for the run, for every service the run changed, what the Restore button does for that run. This also happens after you cancelled the failure steps. It follows the same rules as pressing Restore yourself, so it may wait for approval or a freeze lift, and it is refused if that person may no longer restore or has too many open runs. A refusal shows on the run page and in the finished Slack message as `Could not restore automatically: <reason>`; the run keeps its end state. The message names the restore run when one was started. See [Restore a previous version](restore-a-previous-version.md).

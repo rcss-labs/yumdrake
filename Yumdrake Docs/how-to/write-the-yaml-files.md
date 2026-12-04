@@ -1481,7 +1481,7 @@ on_failure:
   restore: true
 ```
 
-Up to 10 steps, any action except `copy-config`, `ecs-deploy`, `lambda-deploy`, `s3-publish` and `ecr-promote`. They may `need` each other but not the ordinary steps, and ordinary steps may not need them. They run when every ordinary step is over and no service was updated, never for a succeeded, partly succeeded or cancelled run or one with an unknown outcome. See [Clean up after a failed run](clean-up-after-a-failed-run.md) and the [YAML reference](../yaml-reference.md#on_failure).
+Up to 10 steps, any action except `copy-config`, `ecs-deploy`, `lambda-deploy`, `s3-publish` and `ecr-promote`. They may `need` each other but not the ordinary steps, and ordinary steps may not need them. They run when every ordinary step is over and the run failed or partly failed, never for a succeeded or cancelled run or one with an unknown outcome. See [Clean up after a failed run](clean-up-after-a-failed-run.md) and the [YAML reference](../yaml-reference.md#on_failure).
 
 ### Optional: when
 

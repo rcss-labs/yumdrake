@@ -43,7 +43,7 @@ func onFailureHarness(t *testing.T, restore bool, opts harnessOptions) *harness 
 	return newHarness(t, opts)
 }
 
-const failureStepsText = "Running the steps for a failed run"
+const failureStepsText = "Running the steps for a run that failed or partly failed"
 
 // startedLegs lists the legs, by step name, of the steps in the phase.
 func (h *harness) phaseLegs(runID int64, phase string) []store.Leg {
@@ -231,7 +231,7 @@ func TestOnFailureStartsOnceAcrossAdvanceCallsRestartsAndTakeovers(t *testing.T)
 	if got := h.run(run.ID).FailureStepsStartedAt; got == nil || !got.Equal(*startedAt) {
 		t.Errorf("failure steps started at %v, then %v", startedAt, got)
 	}
-	if n := h.countRunLines(run.ID, "failed run"); n != 1 {
+	if n := h.countRunLines(run.ID, "partly failed"); n != 1 {
 		t.Errorf("%d run lines announce the failure steps, want 1: %v", n, h.runLines(run.ID))
 	}
 	now := h.legs(run.ID)
@@ -273,7 +273,7 @@ func TestOnFailureStartsOnceUnderConcurrentAdvance(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	if n := h.countRunLines(run.ID, "failed run"); n != 1 {
+	if n := h.countRunLines(run.ID, "partly failed"); n != 1 {
 		t.Errorf("%d run lines announce the failure steps, want 1", n)
 	}
 	queued := 0
@@ -367,25 +367,6 @@ func TestOnFailureNeverRunsForASucceededRun(t *testing.T) {
 	}
 	if n := len(h.restoresOf(run.ID)); n != 0 {
 		t.Errorf("%d restore runs for a succeeded run", n)
-	}
-}
-
-// A run where some service was updated ends partially_succeeded, not failed:
-// the failure steps run when the run would end failed.
-func TestOnFailureDoesNotRunWhenSomeServiceWasUpdated(t *testing.T) {
-	h := onFailureHarness(t, true, harnessOptions{})
-	run := h.runningWithPlan("s1", "s2")
-	h.setLeg(h.stepLeg(run.ID, "deploy", "s1").ID, "succeeded")
-	h.failLeg(h.stepLeg(run.ID, "deploy", "s2").ID, "boom")
-	h.advance(run.ID)
-	got := h.expectState(run.ID, "partially_succeeded")
-	if got.FailureStepsStartedAt != nil {
-		t.Error("failure steps were released for a run that did not end failed")
-	}
-	for _, l := range h.phaseLegs(run.ID, store.PhaseOnFailure) {
-		if l.State != "skipped" {
-			t.Errorf("failure leg %d is %s, want skipped", l.ID, l.State)
-		}
 	}
 }
 

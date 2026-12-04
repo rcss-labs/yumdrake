@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // ErrRunFinal is returned by UpdateRunState when the run is already in a final
@@ -513,4 +515,18 @@ func FailureStepIDsOfRuns(ctx context.Context, db DBTX, runIDs []int64) (map[int
 		return nil, fmt.Errorf("failure steps of runs: %w", mapError(err))
 	}
 	return ids, nil
+}
+
+// AutomaticRestoreOf is the restore run a failed run asked for itself (its
+// job's on_failure.restore); false when there is none.
+func AutomaticRestoreOf(ctx context.Context, db DBTX, runID int64) (int64, bool, error) {
+	var id int64
+	err := db.QueryRow(ctx, `SELECT id FROM runs WHERE parent_run_id = $1 AND kind = 'restore' AND via = 'on_failure' ORDER BY id LIMIT 1`, runID).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("automatic restore of run %d: %w", runID, mapError(err))
+	}
+	return id, true, nil
 }

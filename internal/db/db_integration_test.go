@@ -396,3 +396,30 @@ func TestGrantsTableAcceptsFreezeActionsOnlyWithoutAFolder(t *testing.T) {
 		}
 	}
 }
+
+// The on_failure migration adds its value to whatever the via constraint lists
+// (other migrations may have added values), and takes only its own away again.
+func TestOnFailureMigrationKeepsTheOtherViaValues(t *testing.T) {
+	ctx := context.Background()
+	url := testdb.New(t)
+	if err := Migrate(ctx, url); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+	pool, err := Open(ctx, url)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer pool.Close()
+	definition := func() string {
+		var def string
+		if err := pool.QueryRow(ctx, `SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'runs_via_check' AND conrelid = 'runs'::regclass`).Scan(&def); err != nil {
+			t.Fatalf("read constraint: %v", err)
+		}
+		return def
+	}
+	for _, want := range []string{"'web'", "'cli'", "'schedule'", "'on_failure'"} {
+		if !strings.Contains(definition(), want) {
+			t.Errorf("runs_via_check = %s, lacks %s", definition(), want)
+		}
+	}
+}

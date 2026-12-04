@@ -190,3 +190,40 @@ func TestOnFailureStepsCountForTheGroupsVersionAndForeignAccounts(t *testing.T) 
 		t.Error("a failure step that writes {version} makes its group need a version")
 	}
 }
+
+// failureStepWithInputs is a job with inputs whose failure steps use {input.x}.
+func failureStepWithInputs(block string) string {
+	return withInputs("  reason: {type: text, required: true}\n", siteGroup, "  - {name: verify-site, use: verify, group: site, url: \"https://x\"}\n") +
+		"on_failure:\n  steps:\n" + block
+}
+
+func TestUndeclaredInputInAFailureStepIsAFileProblem(t *testing.T) {
+	job, problems := ParseJob("jobs/frontend.yaml", []byte(failureStepWithInputs(
+		`    - {name: tell, use: slack-message, group: site, channel: "#x", text: "failed: {input.nope}"}`+"\n")))
+	if len(problems) > 0 {
+		t.Fatalf("parse: %v", problems)
+	}
+	expectProblem(t, ValidateJob(job, genericInventory(t, apiService, siteService)), `step "tell": {input.nope} is not an input of this job`)
+}
+
+func TestDeclaredInputInAFailureStepIsFine(t *testing.T) {
+	job, problems := ParseJob("jobs/frontend.yaml", []byte(failureStepWithInputs(
+		`    - {name: tell, use: slack-message, group: site, channel: "#x", text: "failed: {input.reason}"}`+"\n")))
+	if len(problems) > 0 {
+		t.Fatalf("parse: %v", problems)
+	}
+	if problems := ValidateJob(job, genericInventory(t, apiService, siteService)); len(problems) > 0 {
+		t.Fatalf("problems: %v", problems)
+	}
+}
+
+// The sample values of the inputs are used to check a failure step too: a text
+// input can never be an S3 location.
+func TestFailureStepIsCheckedWithTheSampleInputs(t *testing.T) {
+	job, problems := ParseJob("jobs/frontend.yaml", []byte(failureStepWithInputs(
+		`    - {name: put, use: s3-action, group: site, do: put, from: workspace/a, to: "s3://b/{input.reason}"}`+"\n")))
+	if len(problems) > 0 {
+		t.Fatalf("parse: %v", problems)
+	}
+	expectProblem(t, ValidateJob(job, genericInventory(t, apiService, siteService)), "once the placeholders are filled in")
+}

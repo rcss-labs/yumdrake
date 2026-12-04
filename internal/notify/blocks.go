@@ -95,7 +95,7 @@ func Compose(e Event, publicURL string) Message {
 		fields = append(fields, field("Started by", requester), field("Services", servicesWords(e.Groups)))
 		fields = append(fields, groupFields(e.Groups)...)
 		buttonText = "Watch the run"
-	case KindFinished:
+	case KindFinished, KindFinishedFinal:
 		color, headline = finishedLook(r.State)
 		fields = append(fields, field("Services updated", fmt.Sprintf("%d of %d", e.Updated, e.Total)))
 		if r.StartedAt != nil && r.FinishedAt != nil {
@@ -112,6 +112,9 @@ func Compose(e Event, publicURL string) Message {
 		}
 		if e.RestoreNote != "" {
 			extra = append(extra, Block{"type": "section", "text": mrkdwn(slackEscape(e.RestoreNote))})
+		}
+		if e.RestoreRunID != 0 {
+			extra = append(extra, Block{"type": "section", "text": mrkdwn(restoreStartedLine(e.RestoreRunID))})
 		}
 	default:
 		headline = slackEscape(e.Kind)

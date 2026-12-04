@@ -245,7 +245,9 @@ func (e *Engine) advanceLocked(ctx context.Context, tx pgx.Tx, run store.Run, o 
 		return err
 	}
 	view := View{Run: run, Steps: steps, Legs: legs, LocksHeld: len(locks) > 0, IntendedLegs: intended, Limits: e.limits, Now: e.now()}
-	if run.State == "running" {
+	if run.State == "running" || run.State == "needs_reconciliation" {
+		// A run leaving needs_reconciliation may queue its failure legs: they count
+		// against the same capacity.
 		view.RunningInEnv, view.RunningInAccount, err = store.ActiveLegsOfOtherRuns(ctx, tx, run.ID, run.Environment, run.AWSAccount)
 		if err != nil {
 			return err
@@ -409,7 +411,7 @@ func (e *Engine) apply(ctx context.Context, tx pgx.Tx, run store.Run, legs []sto
 				return err
 			}
 		}
-		if entersFinal && newState == "failed" && d.RestoreAutomatically {
+		if entersFinal && (newState == "failed" || newState == "partially_succeeded") && d.RestoreAutomatically {
 			// After the new state and the end reason are stored: a restore asks for a
 			// finished run, and the notification below says what happened to it.
 			if err := e.restoreAutomatically(ctx, tx, run, o, now); err != nil {
@@ -426,7 +428,7 @@ func (e *Engine) apply(ctx context.Context, tx pgx.Tx, run store.Run, legs []sto
 			}
 			level, text := transitionLine(run.State, newState, d.Reason)
 			if d.StartFailureSteps {
-				level, text = "warn", fmt.Sprintf("Run moved from %s to %s: the unknown outcome was settled and the run failed, so its failure steps run. Locks stay held.", run.State, newState)
+				level, text = "warn", fmt.Sprintf("Run moved from %s to %s: the unknown outcome was settled and the run failed or partly failed, so its failure steps run. Locks stay held.", run.State, newState)
 			}
 			if err := store.AppendRunLine(ctx, tx, run.ID, level, text, now); err != nil {
 				return err

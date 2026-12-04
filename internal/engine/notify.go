@@ -59,7 +59,7 @@ func (e *Engine) enqueueNotification(ctx context.Context, tx pgx.Tx, runID int64
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return err
 	}
-	if kind == notify.KindFinished {
+	if kind == notify.KindFinished || kind == notify.KindFinishedFinal {
 		if err := e.describeOutcome(ctx, tx, &event); err != nil {
 			return err
 		}
@@ -159,6 +159,11 @@ func (e *Engine) describeOutcome(ctx context.Context, tx pgx.Tx, event *notify.E
 		return a.Service < b.Service
 	})
 	event.RestoreNote = event.Run.RestoreNote
+	if id, found, err := store.AutomaticRestoreOf(ctx, tx, event.Run.ID); err != nil {
+		return err
+	} else if found {
+		event.RestoreRunID = id
+	}
 	return nil
 }
 
