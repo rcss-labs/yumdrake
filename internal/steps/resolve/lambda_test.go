@@ -647,3 +647,23 @@ func TestLambdaDeployPlanSaysAnObjectWithoutAVersionIsNotPinnedByVersion(t *test
 		t.Errorf("a versioned object was called unpinned: %q", c2.Detail)
 	}
 }
+
+// A Lambda step whose when is false for the service is not planned: the
+// function is not read, no check is made and no step is recorded.
+func TestSkippedLambdaStepsReadNothingAndLeaveNoStep(t *testing.T) {
+	deploy := deployStep(fnBuildS3URL, "live")
+	deploy.When = `{label} == "dev"`
+	invoke := invokeStep("", "")
+	invoke.When = `{label} == "dev"`
+	h, task := newLambdaHarness(t, []spec.Step{deploy, invoke})
+	out, m := h.run(t, task)
+	if out.State != "succeeded" {
+		t.Fatalf("State = %q (%s: %s)", out.State, out.FailureShort, out.FailureDetail)
+	}
+	if steps := serviceOf(t, m, "orders").Steps; len(steps) != 0 {
+		t.Errorf("steps = %+v, want none", steps)
+	}
+	if n := len(h.fn.calls); n != 0 {
+		t.Errorf("the plan of skipped Lambda steps called Lambda: %v", h.fn.calls)
+	}
+}

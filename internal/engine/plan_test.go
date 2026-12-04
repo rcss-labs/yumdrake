@@ -605,3 +605,31 @@ func TestBuildDoesNotFillInAStepForAServiceItDoesNotRunFor(t *testing.T) {
 		t.Fatalf("problems: %v", problems)
 	}
 }
+
+// A when that is false for every service leaves the Lambda steps without legs
+// and the function unlocked: a skipped deploy changes nothing.
+func TestBuildLambdaStepsWhoseWhenIsFalseGetNoLegAndNoLock(t *testing.T) {
+	job, inv := lambdaFixture()
+	job.Steps = []spec.Step{
+		{Name: "deploy-fn", Use: "lambda-deploy", Group: "stack", From: "s3://builds/orders.zip", When: `{label} == "prod"`},
+		{Name: "warm", Use: "lambda-invoke", Group: "stack", When: `{label} == "prod"`},
+		{Name: "restart", Use: "ecs-restart", Group: "stack"},
+	}
+	built, problems := Build(job, inv, "dev", Selection{"stack": {Services: map[string]string{"orders": "", "api": ""}}})
+	if len(problems) != 0 {
+		t.Fatalf("problems: %v", problems)
+	}
+	for _, leg := range built.Legs[1:] {
+		if name := built.Steps[*leg.StepID].Name; name != "restart" {
+			t.Errorf("a skipped Lambda step %q has a leg for %s", name, leg.Service)
+		}
+	}
+	for _, lock := range built.Resources {
+		if strings.HasPrefix(lock, "lambda:") {
+			t.Errorf("a skipped deploy locked %q", lock)
+		}
+	}
+	if len(built.Skipped) != 2 {
+		t.Errorf("skipped = %+v, want the two Lambda steps", built.Skipped)
+	}
+}

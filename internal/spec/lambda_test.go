@@ -272,3 +272,30 @@ func TestForeignChangesSkipStepsOfServicesWithoutTheBlock(t *testing.T) {
 		t.Fatalf("ForeignChanges: %v", err)
 	}
 }
+
+// when applies to the Lambda actions like to any other; retry does not: a call
+// must never happen twice, and lambda-deploy takes over an unknown outcome by
+// its own rules, so neither is on the retry list.
+func TestWhenIsAcceptedOnLambdaStepsAndRetryIsNot(t *testing.T) {
+	steps := "  - {name: ship, use: lambda-deploy, group: fns, from: \"s3://builds/{service}.zip\", alias: live, when: '{label} == \"prod\"'}\n" +
+		"  - {name: warm, use: lambda-invoke, group: fns, when: '{label} == \"prod\"'}\n"
+	job, problems := ParseJob("jobs/fns.yaml", []byte(jobYAML(fnGroup, steps)))
+	if len(problems) > 0 {
+		t.Fatalf("parse: %v", problems)
+	}
+	for _, name := range []string{"ship", "warm"} {
+		if step, _ := job.Step(name); step.When == "" {
+			t.Errorf("step %s lost its when: %+v", name, step)
+		}
+	}
+	for use, line := range map[string]string{
+		"lambda-deploy": "  - {name: a, use: lambda-deploy, group: fns, retry: {attempts: 3}}\n",
+		"lambda-invoke": "  - {name: a, use: lambda-invoke, group: fns, retry: {attempts: 3}}\n",
+	} {
+		_, problems := ParseJob("jobs/fns.yaml", []byte(jobYAML(fnGroup, line)))
+		want := "retry is not allowed on " + use + " steps: repeating them is not known to be safe"
+		if len(problems) != 1 || !strings.Contains(problems[0].Message, want) {
+			t.Errorf("%s: problems = %v, want %q", use, problems, want)
+		}
+	}
+}
