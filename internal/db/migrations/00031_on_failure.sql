@@ -25,6 +25,9 @@ BEGIN
     SELECT array_agg(m[1] ORDER BY m[1]) INTO listed
     FROM pg_constraint c, regexp_matches(pg_get_constraintdef(c.oid), '''([^'']+)''', 'g') AS m
     WHERE c.conname = 'runs_via_check' AND c.conrelid = 'runs'::regclass;
+    IF listed IS NULL THEN
+        RAISE EXCEPTION 'runs_via_check not found';
+    END IF;
     IF NOT ('on_failure' = ANY (listed)) THEN
         listed := array_append(listed, 'on_failure'::text);
     END IF;
@@ -45,6 +48,9 @@ BEGIN
     SELECT array_agg(m[1] ORDER BY m[1]) INTO listed
     FROM pg_constraint c, regexp_matches(pg_get_constraintdef(c.oid), '''([^'']+)''', 'g') AS m
     WHERE c.conname = 'runs_via_check' AND c.conrelid = 'runs'::regclass;
+    IF listed IS NULL THEN
+        RAISE EXCEPTION 'runs_via_check not found';
+    END IF;
     listed := array_remove(listed, 'on_failure');
     ALTER TABLE runs DROP CONSTRAINT runs_via_check;
     EXECUTE format('ALTER TABLE runs ADD CONSTRAINT runs_via_check CHECK (via IN (%s))',

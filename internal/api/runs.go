@@ -189,6 +189,9 @@ type runDetailView struct {
 	// a failed run was not made; "" otherwise.
 	FailureStepsStartedAt *time.Time `json:"failure_steps_started_at"`
 	RestoreNote           string     `json:"restore_note"`
+	// AutomaticRestoreRun is the restore run this run started by itself
+	// (on_failure.restore); null when none.
+	AutomaticRestoreRun *int64 `json:"automatic_restore_run"`
 	// SkippedSteps are the steps the plan leaves out for some services because
 	// their when is false there; always a list.
 	SkippedSteps []skippedStepView `json:"skipped_steps"`
@@ -465,6 +468,11 @@ func (s *server) buildDetail(ctx context.Context, run store.Run) (runDetailView,
 		Steps: make([]stepView, 0, len(steps)), runProgress: progress, ForeignChanges: []foreignChangeView{},
 		SkippedSteps: shapeSkippedSteps(run.SkippedSteps), Inputs: shapeInputs(run.JobSnapshot, run.Inputs),
 		FailureStepsStartedAt: run.FailureStepsStartedAt, RestoreNote: run.RestoreNote,
+	}
+	if id, found, err := store.AutomaticRestoreOf(ctx, s.Pool, run.ID); err != nil {
+		return runDetailView{}, err
+	} else if found {
+		out.AutomaticRestoreRun = &id
 	}
 	if changes, job, err := engine.RunForeignChanges(ctx, s.Pool, run); err == nil {
 		out.ForeignChanges = shapeForeignChanges(job, changes)

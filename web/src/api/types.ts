@@ -1021,6 +1021,8 @@ export interface RunDetail extends RunBase {
   failure_steps_started_at?: string | null;
   /** Why the automatic restore of a failed run was not made; "" or absent when there is nothing to say. */
   restore_note?: string;
+  /** The restore run this run started automatically (on_failure.restore); null or absent when none. */
+  automatic_restore_run?: number | null;
   foreign_changes?: ForeignChange[];
   /** Steps the plan leaves out for some services because their when is false there. Always sent; optional for older fixtures. */
   skipped_steps?: SkippedStep[];

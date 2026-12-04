@@ -142,6 +142,10 @@ func restoreRefusal(err error) (reason string, ok bool) {
 // by hand: its failure steps and its automatic restore were not run.
 const LocksReleasedNote = "Failure steps and automatic restore were skipped: the run's locks were released by hand"
 
+// LocksReleasedAfterStepsNote is the same for a run whose failure steps had
+// already been released: only the restore was skipped.
+const LocksReleasedAfterStepsNote = "Automatic restore was skipped: the run's locks were released by hand"
+
 // skipHeldFailureLegs skips the failure legs that have not run, for a run that
 // ends without them (its locks released by hand), and says so in the restore
 // note when the job had failure steps or a restore to skip.
@@ -162,6 +166,9 @@ func (e *Engine) skipHeldFailureLegs(ctx context.Context, tx pgx.Tx, run store.R
 	}
 	if !skipped && !restoresOnFailure(run) {
 		return nil
+	}
+	if run.FailureStepsStartedAt != nil {
+		return store.SetRestoreNote(ctx, tx, run.ID, LocksReleasedAfterStepsNote)
 	}
 	return store.SetRestoreNote(ctx, tx, run.ID, LocksReleasedNote)
 }

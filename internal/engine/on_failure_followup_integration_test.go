@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/rcss-labs/yumdrake/internal/notify"
+	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/store"
 )
 
@@ -324,5 +325,29 @@ func TestOnFailureLegsReleasedFromReconciliationRespectEnvironmentCapacity(t *te
 	h.expectState(x.ID, "running")
 	if state := h.failureLeg(x.ID, "cleanup-a", "s1").State; state != "pending" {
 		t.Errorf("cleanup-a is %s: it must wait for room in the environment", state)
+	}
+}
+
+// When the failure steps had already been released, the note must not claim
+// they were skipped: only the automatic restore is.
+func TestOnFailureReleaseLocksAfterTheFailureStepsRanOnlySaysTheRestoreWasSkipped(t *testing.T) {
+	h := newHarness(t, harnessOptions{steps: onFailureOrdinarySteps(),
+		onFailure: onFailureBlock(true, spec.Step{Name: "cleanup", Use: "ecs-restart", Group: "g"})})
+	run := h.runningWithPlan("s1")
+	h.failDeploy(run.ID, "s1")
+	h.expectState(run.ID, "running")
+	h.setLeg(h.failureLeg(run.ID, "cleanup", "s1").ID, "unknown")
+	h.advance(run.ID)
+	h.expectState(run.ID, "needs_reconciliation")
+
+	if err := h.eng.ReleaseLocks(context.Background(), h.admin, run.ID); err != nil {
+		t.Fatalf("ReleaseLocks: %v", err)
+	}
+	got := h.expectState(run.ID, "failed")
+	if want := "Automatic restore was skipped: the run's locks were released by hand"; got.RestoreNote != want {
+		t.Errorf("restore note = %q, want %q", got.RestoreNote, want)
+	}
+	if n := len(h.restoresOf(run.ID)); n != 0 {
+		t.Errorf("%d restore runs", n)
 	}
 }

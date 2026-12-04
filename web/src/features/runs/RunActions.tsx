@@ -157,6 +157,11 @@ export function RunActions({ run, reload }: RunActionsProps) {
         </div>
       )}
       {approvalReason && <Note>{approvalReason}</Note>}
+      {!isRestore && run.automatic_restore_run != null && mayRerun.includes(state) && progress.some((service) => !service.updated) && (
+        <Note>
+          {`Run #${run.automatic_restore_run} restored this run's services automatically. Re-run failed updates only the services that failed, which would leave the environment mixed (those on the new version, the others back on the old one): start a full run of the job instead.`}
+        </Note>
+      )}
       {run.state === 'planned' && hasStartPermission && !isRequester && (
         <Note>{`Only ${run.requested_by_name} can start this run. Plan your own to start it yourself.`}</Note>
       )}
