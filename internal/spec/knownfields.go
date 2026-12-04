@@ -43,6 +43,8 @@ func KnownFields(kind string) []string {
 	case "Job":
 		under("", jobFile)
 		under("environment.", jobEnvironment)
+		paths = append(paths, "inputs.*")
+		under("inputs.*.", inputFields)
 		paths = append(paths, "groups.*")
 		under("groups.*.", groupFields)
 		under("approval.", approvalFields)

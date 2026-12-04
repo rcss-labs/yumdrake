@@ -30,6 +30,15 @@ func validPlaceholderName(name string) bool {
 	return name != ""
 }
 
+// validPlaceholderRef is a placeholder name as written in braces: a plain name,
+// or input.<name> for a job input. The input namespace is the only one with a dot.
+func validPlaceholderRef(name string) bool {
+	if rest, ok := InputNameOf(name); ok {
+		return validPlaceholderName(rest)
+	}
+	return validPlaceholderName(name)
+}
+
 // TemplatePart is a run of literal text or one placeholder. Name is empty for
 // a literal.
 type TemplatePart struct {
@@ -65,7 +74,7 @@ func ParseTemplate(s string) ([]TemplatePart, error) {
 			switch {
 			case name == "":
 				return nil, errors.New("empty placeholder {}")
-			case !validPlaceholderName(name):
+			case !validPlaceholderRef(name):
 				return nil, fmt.Errorf("invalid placeholder name {%s}: use lower-case letters, digits and underscores, starting with a letter", cutRunes(name, maxExcerptRunes))
 			}
 			flush()

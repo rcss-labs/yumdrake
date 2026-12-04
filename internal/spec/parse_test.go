@@ -265,7 +265,7 @@ func TestParseRejections(t *testing.T) {
 		{"missing apiVersion", "job-missing-apiversion", parseJobProblems, `missing required field "apiVersion"`},
 		{"apiVersion v2", "job-apiversion-v2", parseJobProblems, "yumdrake/v2"},
 		{"wrong kind", "job-wrong-kind", parseJobProblems, `wrong kind "Service"`},
-		{"unknown top-level field", "job-unknown-top-field", parseJobProblems, `unknown field "inputs"`},
+		{"unknown top-level field", "job-unknown-top-field", parseJobProblems, `unknown field "outputs"`},
 		{"unknown step field", "job-unknown-step-field", parseJobProblems, `unknown field "colour"`},
 		{"job id of digits only", "job-id-digits-only", parseJobProblems, `job "7" is invalid: a job id needs at least one letter, so it cannot be confused with a job's number`},
 		{"use run", "job-use-run", parseJobProblems, `step use "run"`},

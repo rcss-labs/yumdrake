@@ -46,7 +46,7 @@ var (
 	tagSelectorFields = []string{"region", "tags"}
 	envFileFields     = []string{"name", "source_env_path", "destination_env_path"}
 	tomlFields        = []string{"name", "source_toml_path", "destination_toml_path", "source_account"}
-	jobFile           = []string{"job", "title", "folder", "environment", "groups", "approval", "notify", "steps"}
+	jobFile           = []string{"job", "title", "folder", "environment", "inputs", "groups", "approval", "notify", "steps"}
 	jobEnvironment    = []string{"labels"}
 	groupFields       = []string{"label", "services"}
 	approvalFields    = []string{"when", "expires", "slack"}
@@ -63,6 +63,7 @@ var (
 		"min", "max", "desired",
 		"channel", "text", "retry",
 	}
+	inputFields        = []string{"type", "title", "help", "default", "required", "min", "max", "max_length", "pattern", "options"}
 	retryFields        = []string{"attempts", "wait"}
 	cacheControlFields = []string{"match", "value"}
 	needFields         = []string{"step", "scope"}
@@ -180,6 +181,10 @@ func ParseJob(file string, data []byte) (job Job, problems Problems) {
 	job.Labels = p.labels(labelsNode, "environment.labels")
 	if labelsNode != nil {
 		job.LabelsLine = labelsNode.Line
+	}
+
+	if node := fields["inputs"]; node != nil {
+		job.Inputs = p.inputs(node)
 	}
 
 	job.Groups = p.groups(p.require(fields, root, "groups"))

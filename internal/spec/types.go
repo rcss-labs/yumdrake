@@ -313,5 +313,7 @@ type Job struct {
 	Groups       []Group   `json:"groups"`
 	Approval     *Approval `json:"approval"`
 	SlackChannel string    `json:"slack_channel"`
-	Steps        []Step    `json:"steps"`
+	// Inputs are the questions the person starting a run answers, in file order.
+	Inputs []Input `json:"inputs,omitempty"`
+	Steps  []Step  `json:"steps"`
 }

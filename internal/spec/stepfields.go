@@ -143,6 +143,16 @@ func (s Step) RunsFor(env ServiceEnv, values map[string]string) (bool, error) {
 	return holds, nil
 }
 
+// maybeRunsFor is RunsFor for the checks made when the files are read: a when
+// that reads an input is taken as maybe true, because the person decides it
+// when starting a run, so its other checks are made and it never "never runs".
+func (s Step) maybeRunsFor(env ServiceEnv, values map[string]string) (bool, error) {
+	if s.WhenUsesInput() {
+		return s.AppliesTo(env), nil
+	}
+	return s.RunsFor(env, values)
+}
+
 // StepFieldUses lists the actions that take a field, nil for a field every
 // action takes.
 func StepFieldUses(field string) []string { return append([]string(nil), stepFieldUses[field]...) }
