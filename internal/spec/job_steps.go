@@ -576,3 +576,25 @@ func (j Job) workspaceWriters(reader, path string) ([]Step, *stepGraph) {
 	}
 	return writersOf(graph.neededSameGroup(start), path), graph
 }
+
+// validateAllowFailureNeeds refuses allow_failure on a step that a deploy
+// step needs, directly or through other steps: the deploy would go out after
+// the step failed.
+func validateAllowFailureNeeds(job Job, add addProblem) {
+	graph := newStepGraph(job.AllSteps())
+	for _, allowed := range job.AllSteps() {
+		if !allowed.AllowFailure {
+			continue
+		}
+		for _, deploy := range job.AllSteps() {
+			if !contains(allowFailureRefused, deploy.Use) {
+				continue
+			}
+			graph.reach(deploy.Name)
+			if graph.reachSet[deploy.Name][allowed.Name] {
+				add(allowed.Line, "allow_failure is not allowed on step %q: step %q needs it and changes what runs, so it must not run after a failure", allowed.Name, deploy.Name)
+				break
+			}
+		}
+	}
+}

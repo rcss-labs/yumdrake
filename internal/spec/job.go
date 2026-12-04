@@ -107,6 +107,7 @@ func ValidateJob(job Job, inv Inventory) Problems {
 	validateSteps(job, add)
 	validateInputUses(job, add)
 	validateWorkspaceReads(job, add)
+	validateAllowFailureNeeds(job, add)
 	validateStepsAgainstInventory(job, inv, add)
 	validateWorkspaceWritersRun(job, inv, add)
 	validateOutputUses(job, inv, add)
