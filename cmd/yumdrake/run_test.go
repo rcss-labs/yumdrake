@@ -761,7 +761,7 @@ func TestDescribeStepSaysWhatEachGenericStepWillDoInPlainWords(t *testing.T) {
 		{"retry without a wait", stepmf.StepPlan{Name: "check", Use: "verify", URL: "https://x.example.com/", ExpectStatus: 200, Retry: &stepmf.PlannedRetry{Attempts: 2}},
 			[]string{"tried up to 2 times in all", "without waiting"}},
 		{"allowed to fail", stepmf.StepPlan{Name: "warm", Use: "verify", URL: "https://x.example.com/", ExpectStatus: 200, AllowFailure: true},
-			[]string{"https://x.example.com/", "if it fails the run goes on: its failure does not fail the run (allow_failure)"}},
+			[]string{"https://x.example.com/", "if it fails the run goes on, and the steps that need it run anyway"}},
 		{"unreadable", stepmf.StepPlan{Name: "pull", Use: "s3-action", Do: "get", Unreadable: true}, []string{"could not read"}},
 		{"stop instances", stepmf.StepPlan{Name: "night", Use: "ec2-action", Do: "stop", Instances: []stepmf.PinnedInstance{
 			{ID: "i-0abc", Name: "jumphost-1", State: "running"}, {ID: "i-0abd", Name: "jumphost-2", State: "running"}, {ID: "i-0abe", State: "stopped"}}},

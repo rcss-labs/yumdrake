@@ -362,7 +362,7 @@ func describeAllowFailure(step stepmf.StepPlan) string {
 	if !step.AllowFailure {
 		return ""
 	}
-	return "; if it fails the run goes on: its failure does not fail the run (allow_failure)"
+	return "; if it fails the run goes on, and the steps that need it run anyway"
 }
 
 // describeFillIn says which fields of a step read an output of an earlier step:

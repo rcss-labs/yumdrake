@@ -230,7 +230,7 @@ describe("describeStep", () => {
 
   it("says a step that may fail does not fail the run", () => {
     const words = describeStep(step({ use: "verify", url: "https://x.example.com", allow_failure: true }));
-    expect(words.details).toEqual(["If it fails the run goes on: its failure does not fail the run (allow_failure)."]);
+    expect(words.details).toEqual(["If it fails the run goes on, and the steps that need it run anyway."]);
     expect(describeStep(step({ use: "verify", url: "https://x.example.com" })).details).toEqual([]);
   });
 

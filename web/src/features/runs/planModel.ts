@@ -354,7 +354,7 @@ export function describeStep(step: PlanStep): StepDescription {
     details.push(`If it fails it is tried up to ${step.retry.attempts} times in all, ${wait}.`);
   }
   if (step.allow_failure) {
-    details.push("If it fails the run goes on: its failure does not fail the run (allow_failure).");
+    details.push("If it fails the run goes on, and the steps that need it run anyway.");
   }
   return details.length === words.details.length ? words : { ...words, details };
 }
