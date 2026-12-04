@@ -52,6 +52,8 @@ func TestAnActionOutputIsReadLikeARunCodeOutput(t *testing.T) {
 		{"a misspelled name lists the action's outputs", checkoutProducer + strings.Replace(reader, "co.commit", "co.comit", 1), `step "co" (git-checkout) has no output "comit"; it has: commit`},
 		{"a name of another action", checkoutProducer + strings.Replace(reader, "co.commit", "co.version", 1), `step "co" (git-checkout) has no output "version"; it has: commit`},
 		{"an action with several outputs", `  - {name: co, use: github-workflow, group: site, repo: example-org/e2e, workflow: smoke.yaml, ref: main}` + "\n" + strings.Replace(reader, "co.commit", "co.nope", 1), `step "co" (github-workflow) has no output "nope"; it has: run_url, conclusion`},
+		{"cf-origin has none", originStep("") + "\n" + strings.Replace(reader, "steps.co.commit", "steps.switch.x", 1), `step "switch" (cf-origin) has no outputs`},
+		{"log-check has none", `  - {name: co, use: log-check, group: site, pattern: ERROR, watch: 1m}` + "\n" + reader, `step "co" (log-check) has no outputs`},
 		{"an action with none", `  - {name: co, use: verify, group: site, url: "http://example.com"}` + "\n" + reader, `step "co" (verify) has no outputs`},
 		{"the producer must still be needed", checkoutProducer + strings.Replace(reader, ", needs: [co]", "", 1), `step "tell" uses {steps.co.commit}, but does not need step "co"`},
 		{"run-code keeps its wording", `  - {name: co, use: run-code, group: site, image: "node:22.11-slim", code: x}` + "\n" + reader, `step "co" declares no output "commit"`},
