@@ -109,6 +109,9 @@ func ValidateJob(job Job, inv Inventory) Problems {
 	validateTriggers(job, inv, add)
 	validateWorkspaceReads(job, add)
 	validateAllowFailureNeeds(job, add)
+	if starts := job.RunJobSteps(); len(starts) > 0 && job.RestoresOnFailure() {
+		add(job.OnFailure.Line, "on_failure.restore cannot be used in a job with run-job steps (%q): a run that started other runs cannot be restored, so the promise could not be kept; restore each run from its own page", starts[0].Name)
+	}
 	validateStepsAgainstInventory(job, inv, add)
 	validateWorkspaceWritersRun(job, inv, add)
 	validateOutputUses(job, inv, add)
@@ -212,12 +215,14 @@ func validateSteps(job Job, add addProblem) {
 	}
 
 	for _, step := range job.AllSteps() {
-		if _, ok := job.Group(step.Group); !ok {
+		if _, ok := job.Group(step.Group); !ok && step.Use != "run-job" {
 			add(step.Line, "step %q uses group %q, which is not defined", step.Name, step.Group)
 		}
 		for _, need := range step.Needs {
 			target, exists := first[need.Step]
 			switch {
+			case need.Scope == "service" && (step.Use == "run-job" || (exists && target.Use == "run-job")):
+				add(need.Line, "needs scope %q cannot be used with a run-job step: it belongs to no service, so it waits for whole steps", need.Scope)
 			case need.Step == step.Name:
 				add(need.Line, "step %q needs itself", step.Name)
 			case step.Phase() != PhaseRun && (!exists || target.Phase() != step.Phase()):

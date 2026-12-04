@@ -23,6 +23,14 @@ function renderTable(runs: RunSummary[], showJob = true) {
 const rowOf = (id: number) => screen.getByRole('link', { name: `#${id}` }).closest('tr') as HTMLElement
 
 describe('RunsTable', () => {
+  it('names the run that started a run, with a link to it', () => {
+    renderTable([{ ...rowFor(runIds.partiallySucceeded), started_by_run: 77 }])
+    const row = rowOf(runIds.partiallySucceeded)
+    expect(within(row).getByText(/Started by run/)).toBeInTheDocument()
+    expect(within(row).getByRole('link', { name: '#77' })).toHaveAttribute('href', '/runs/77')
+  })
+
+
   it('links each run and shows its status, job and environment with its label', () => {
     renderTable([rowFor(runIds.partiallySucceeded)])
     const row = rowOf(runIds.partiallySucceeded)

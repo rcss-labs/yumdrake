@@ -28,6 +28,7 @@ func TestActionNeedsVersion(t *testing.T) {
 		"log-check":       false,
 		"github-workflow": false, // only a field that writes {version}, by Step.NeedsVersion
 		"slack-message":   false,
+		"run-job":         false,
 	}
 	for use, needs := range want {
 		if got := ActionNeedsVersion(use); got != needs {

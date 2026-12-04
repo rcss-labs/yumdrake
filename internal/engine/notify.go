@@ -141,7 +141,9 @@ func (e *Engine) describeOutcome(ctx context.Context, tx pgx.Tx, event *notify.E
 	afterwards := afterStepPhases(steps)
 	allowed := allowedStepIDs(steps)
 	stepOrder := map[string]int{}
+	runJobStep := map[int64]bool{}
 	for _, s := range steps {
+		runJobStep[s.ID] = s.Use == "run-job"
 		stepName[s.ID] = s.Name
 		stepPosition[s.ID] = s.Position
 		stepOrder[s.Name] = s.Position
@@ -152,6 +154,23 @@ func (e *Engine) describeOutcome(ctx context.Context, tx pgx.Tx, event *notify.E
 	failurePosition := map[string]int{}
 	for _, l := range legs {
 		if l.Kind != "step" || l.StepID == nil {
+			continue
+		}
+		if runJobStep[*l.StepID] {
+			// Not a service: the message names the run it started instead.
+			if child, found, err := store.ChildOfLeg(ctx, tx, l.ID); err != nil {
+				return err
+			} else if found {
+				event.ChildRuns = append(event.ChildRuns, notify.ChildRun{Run: child.ID, Job: child.JobID, Result: child.State})
+			}
+			if l.State == legFailed || l.State == legUnknown {
+				failure := notify.Failure{Service: stepName[*l.StepID], Step: stepName[*l.StepID], Short: l.FailureShort}
+				if _, after := afterwards[*l.StepID]; after {
+					event.AlsoFailed = append(event.AlsoFailed, failure)
+				} else {
+					event.Failures = append(event.Failures, failure)
+				}
+			}
 			continue
 		}
 		if isAllowedFailure(l, allowed) {

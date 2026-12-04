@@ -24,7 +24,17 @@ func (p *parser) step(n *yaml.Node) Step {
 	p.refuseOutputsOutsideReadableFields(fields, use)
 	step.Name = p.name(p.require(fields, n, "name"), "step name")
 	step.Use = p.oneOf(p.require(fields, n, "use"), "step use", Actions)
-	step.Group = p.name(p.require(fields, n, "group"), "step group")
+	if step.Use == "run-job" {
+		// One leg for the whole run: no service, so no group and no fan-out.
+		for _, refused := range []string{"group", "max_parallel"} {
+			if node := fields[refused]; node != nil {
+				p.add(node.Line, "%s is not allowed on run-job steps: the step makes a single leg for the run", refused)
+				delete(fields, refused)
+			}
+		}
+	} else {
+		step.Group = p.name(p.require(fields, n, "group"), "step group")
+	}
 	step.MaxParallel = p.integer(fields["max_parallel"], "max_parallel", 1, int(^uint(0)>>1))
 	if node := fields["timeout"]; node != nil {
 		step.Timeout = p.duration(node, "timeout")
@@ -43,6 +53,9 @@ func (p *parser) step(n *yaml.Node) Step {
 	}
 	if node := fields["timeout"]; node != nil && step.Use == "github-workflow" && step.Timeout > MaxWorkflowTimeout {
 		p.add(node.Line, "timeout %s is more than 6h on a github-workflow step", step.Timeout)
+	}
+	if node := fields["timeout"]; node != nil && step.Use == "run-job" && step.Timeout > MaxRunJobTimeout {
+		p.add(node.Line, "timeout %s is more than 12h on a run-job step", step.Timeout)
 	}
 	if node := fields["timeout"]; node != nil && step.Use == "run-code" && step.Timeout > maxRunCodeTimeout {
 		p.add(node.Line, "timeout %s is more than 6h on a run-code step: the task's presigned links are signed with the runner's role session, which lasts a few hours at most, and a link cannot live longer than 7 days", step.Timeout)
@@ -114,6 +127,8 @@ func (p *parser) step(n *yaml.Node) Step {
 		p.verifyStep(fields, &step)
 	case "slack-message":
 		p.slackMessageStep(n, fields, &step)
+	case "run-job":
+		p.runJobStep(n, fields, &step)
 	}
 	if node := fields["retry"]; node != nil {
 		step.Retry = p.retry(node, &step)
@@ -126,7 +141,7 @@ func (p *parser) step(n *yaml.Node) Step {
 
 // allowFailureRefused lists the actions that change what runs in production: a
 // failed one must fail the run, so it cannot be allowed to.
-var allowFailureRefused = []string{"copy-config", "ecs-deploy", "lambda-deploy", "s3-publish", "ecr-promote", "cf-origin"}
+var allowFailureRefused = []string{"copy-config", "ecs-deploy", "lambda-deploy", "s3-publish", "ecr-promote", "cf-origin", "run-job"}
 
 // allowFailure reads allow_failure: a literal true or false (a quoted or
 // templated value is not a boolean, so a param can never give it), refused
@@ -217,6 +232,74 @@ func (p *parser) slackMessageStep(n *yaml.Node, fields map[string]*yaml.Node, st
 		step.Text = p.template(node, "text")
 		if count := utf8.RuneCountInString(step.Text); count > MaxSlackMessageText {
 			p.add(node.Line, "text is %d characters, at most %d are allowed", count, MaxSlackMessageText)
+		}
+	}
+}
+
+// runJobPlaceholder says whether a run-job step may write the placeholder: the
+// step belongs to no service, so only what the environment and the person's
+// answers decide is known.
+func runJobPlaceholder(name string) bool {
+	if _, isInput := InputNameOf(name); isInput {
+		return true
+	}
+	return name == "env" || name == "label" || name == "account"
+}
+
+// runJobStep reads job (the id of another job, written out), versions ("same",
+// or a mapping from the child's groups to version text) and inputs.
+func (p *parser) runJobStep(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {
+	if node := p.require(fields, n, "job"); node != nil {
+		step.Job = p.text(node, "job")
+		if strings.ContainsAny(step.Job, "{}") {
+			p.add(node.Line, "job %q must be written out: a placeholder is not allowed", step.Job)
+		} else if step.Job != "" && !namePattern.MatchString(step.Job) {
+			p.add(node.Line, "job %q is not a job id: use lower-case letters, digits and hyphens", step.Job)
+		}
+	}
+	if node := fields["versions"]; node != nil {
+		switch node.Kind {
+		case yaml.ScalarNode:
+			if node.Value == "same" {
+				step.Versions = "same"
+			} else {
+				p.add(node.Line, "versions %q is not valid: write same, or map each group of the job to a version", node.Value)
+			}
+		case yaml.MappingNode:
+			step.GroupVersions = map[string]string{}
+			values := p.fields(node, "versions")
+			for _, key := range p.orderedKeys(node) {
+				value := values[key.Value]
+				if value == nil {
+					continue
+				}
+				step.GroupVersions[p.name(key, "versions group")] = p.template(value, "versions "+key.Value)
+			}
+		default:
+			p.add(node.Line, "versions must be same or a mapping from the groups of the job to versions")
+		}
+	}
+	if node := fields["inputs"]; node != nil {
+		step.Inputs = p.workflowInputs(node)
+	}
+	for _, field := range step.templateFields() {
+		names, err := field.names()
+		if err != nil {
+			continue
+		}
+		for _, name := range names {
+			if !runJobPlaceholder(name) {
+				p.add(n.Line, "%s of step %q writes {%s}: a run-job step belongs to no service, so it can use only {env}, {label}, {account} and {input.…}", field.name, step.Name, name)
+			}
+		}
+	}
+	if step.When != "" {
+		if condition, err := ParseCondition(step.When); err == nil {
+			for _, name := range condition.Names() {
+				if !runJobPlaceholder(name) {
+					p.add(n.Line, "when of step %q writes {%s}: a run-job step belongs to no service, so its when can use only {env}, {label}, {account} and {input.…}", step.Name, name)
+				}
+			}
 		}
 	}
 }

@@ -156,6 +156,9 @@ func (s *server) listApprovals(w http.ResponseWriter, r *http.Request) {
 		// refuses to decide it, so it is not offered as approvable either.
 		changes, changesJob, changesErr := engine.RunForeignChanges(r.Context(), s.Pool, run)
 		reason := approvalApproverReason(principal, run, changesJob, changes)
+		if reason == "" {
+			reason = engine.ApproverTreeReason(r.Context(), s.Pool, principal, run)
+		}
 		if reason == "" && changesErr != nil {
 			reason = "could not work out which AWS accounts this run changes"
 		}
@@ -164,7 +167,7 @@ func (s *server) listApprovals(w http.ResponseWriter, r *http.Request) {
 			Environment: run.Environment, Label: run.Label,
 			Versions: engine.VersionEntries(run), ManifestID: a.ManifestID, RequestedBy: a.RequestedBy, RequestedByName: name,
 			RequestedAt: a.RequestedAt, ExpiresAt: a.ExpiresAt, CanApprove: reason == "", Reason: reason,
-			ForeignReasons: foreignReasons(changesJob, changes), Inputs: shapeInputs(run.JobSnapshot, run.Inputs),
+			ForeignReasons: append(foreignReasons(changesJob, changes), engine.TreeApprovalReasons(r.Context(), s.Pool, run)...), Inputs: shapeInputs(run.JobSnapshot, run.Inputs),
 		})
 	}
 	writeJSON(w, http.StatusOK, approvalListResponse{Approvals: items})

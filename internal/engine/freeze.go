@@ -42,11 +42,29 @@ func (e *Engine) checkQueuedRun(ctx context.Context, tx pgx.Tx, view *View) erro
 		view.RequesterProblem = reasonRequesterLostPermission
 		return nil
 	}
+	if run.StartedByRunID != nil {
+		// The run its parent started: the tree passed freeze and quota when the
+		// parent was created and the parent holds the locks. Only the requester
+		// is looked at again.
+		return nil
+	}
+	if action == auth.Run {
+		if err := checkTreeAuthority(requester, auth.Run, run); err != nil {
+			view.RequesterProblem = reasonRequesterLostPermission + ": " + err.Error()
+			return nil
+		}
+	}
 	active, err := store.ActiveFreezes(ctx, tx, e.now())
 	if err != nil {
 		return err
 	}
 	view.Frozen = store.FrozenReason(run, active)
+	if view.Frozen == "" {
+		// A freeze that begins before the run has started covers the jobs it
+		// starts too, as it would cover a run of each; once running, nothing is
+		// looked at again.
+		view.Frozen = treeFreeze(run, active)
+	}
 	return e.foreignChecks(ctx, tx, view, requester, active)
 }
 
@@ -74,4 +92,21 @@ func (e *Engine) recordUnauthorizedEnd(ctx context.Context, tx pgx.Tx, run store
 		Action: "run.fail_unauthorized", TargetType: "run", TargetID: fmt.Sprint(run.ID),
 		Detail: map[string]any{"requested_by": run.RequestedBy, "reason": reason},
 	})
+}
+
+// treeFreeze is the reason of the first freeze that covers a job the run's
+// run-job steps start, "" when none does.
+func treeFreeze(run store.Run, active []store.Freeze) string {
+	members, err := treeMembers(run)
+	if err != nil {
+		return ""
+	}
+	for _, member := range members {
+		covered := run
+		covered.JobID, covered.JobSourceID, covered.FolderID = member.Job, member.JobSourceID, member.FolderID
+		if reason := store.FrozenReason(covered, active); reason != "" {
+			return fmt.Sprintf("%s (job %s, started by step %s)", reason, member.Job, member.Step)
+		}
+	}
+	return ""
 }

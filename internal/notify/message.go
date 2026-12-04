@@ -58,6 +58,8 @@ type Event struct {
 	RestoreNote      string
 	// RestoreRunID is the restore run the failed run started automatically; 0 for none.
 	RestoreRunID int64
+	// ChildRuns are the runs the job's run-job steps started, for finished.
+	ChildRuns []ChildRun
 	// Groups are what the run deploys, group by group, for the card's fields.
 	Groups []GroupVersion
 	// ApprovalExpires is how long an approver has, for approval_requested.
@@ -121,6 +123,9 @@ func Text(e Event, publicURL string) string {
 		}
 		if e.RestoreNote != "" {
 			body += "\n" + slackEscape(e.RestoreNote)
+		}
+		if len(e.ChildRuns) > 0 {
+			body += "\n" + slackEscape(childRunsLine(e.ChildRuns))
 		}
 		if e.RestoreRunID != 0 {
 			body += "\n" + restoreStartedLine(e.RestoreRunID)
@@ -244,4 +249,21 @@ func truncateRunes(s string, n int) string {
 		return s
 	}
 	return string(r[:n]) + "…"
+}
+
+// ChildRun is a run a run-job step of the run started.
+type ChildRun struct {
+	Run    int64
+	Job    string
+	Result string // how it ended, as its state
+}
+
+// childRunsLine names the runs the run started, so a reader of the message can
+// follow them: "Started runs: #12 deploy-frontends (succeeded), #13 ...".
+func childRunsLine(runs []ChildRun) string {
+	parts := make([]string, len(runs))
+	for i, r := range runs {
+		parts[i] = fmt.Sprintf("#%d %s (%s)", r.Run, r.Job, strings.ReplaceAll(r.Result, "_", " "))
+	}
+	return "Started runs: " + strings.Join(parts, ", ")
 }

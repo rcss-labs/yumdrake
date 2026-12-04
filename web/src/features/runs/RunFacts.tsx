@@ -28,7 +28,11 @@ export function RunFacts({ run }: { run: RunDetail }) {
       value: (
         <>
           <div>{run.requested_by_name}</div>
-          {run.via === 'schedule' && run.schedule_id ? (
+          {run.via === 'run-job' && run.started_by_run ? (
+            <div className="run-fact-sub">
+              Started by run <Link to={`/runs/${run.started_by_run}`}>{`#${run.started_by_run}`}</Link>
+            </div>
+          ) : run.via === 'schedule' && run.schedule_id ? (
             <div className="run-fact-sub">
               Started by schedule <Link to={`/schedules/${run.schedule_id}`}>{run.schedule_name}</Link>, owned by {run.requested_by_name}
             </div>
@@ -48,6 +52,29 @@ export function RunFacts({ run }: { run: RunDetail }) {
   ]
   for (const input of run.inputs ?? []) {
     items.push({ label: input.title, value: <span className="mono">{input.value === '' ? 'empty' : input.value}</span> })
+  }
+  const started = run.started_runs ?? []
+  if (started.length > 0) {
+    items.push({
+      label: 'Runs started',
+      value: (
+        <>
+          {started.map((child) => (
+            <div key={`${child.step}-${child.run ?? 'hidden'}`}>
+              {child.visible && child.run != null ? (
+                <>
+                  {`${child.step}: `}
+                  <Link to={`/runs/${child.run}`}>{`#${child.run}`}</Link>
+                  {` ${child.job_name || child.job_id} (${child.state})`}
+                </>
+              ) : (
+                `${child.step}: a run was started; you may not look into its job`
+              )}
+            </div>
+          ))}
+        </>
+      ),
+    })
   }
   if (services.length > 0) {
     const updated = updatedCount(run)

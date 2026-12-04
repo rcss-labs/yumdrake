@@ -249,6 +249,9 @@ func (e *Engine) advanceLocked(ctx context.Context, tx pgx.Tx, run store.Run, o 
 		return err
 	}
 	view := View{Run: run, Steps: steps, Legs: legs, LocksHeld: len(locks) > 0, IntendedLegs: intended, Limits: e.limits, Now: e.now()}
+	if view.Children, err = e.childStates(ctx, tx, steps, legs); err != nil {
+		return err
+	}
 	if run.State == "running" || run.State == "needs_reconciliation" {
 		// A run leaving needs_reconciliation may queue its failure legs: they count
 		// against the same capacity.
@@ -348,6 +351,39 @@ func (e *Engine) apply(ctx context.Context, tx pgx.Tx, run store.Run, legs []sto
 			o.runChanged = true
 		}
 	}
+	if len(d.StartChildLegs) > 0 {
+		steps, err := store.StepsOfRun(ctx, tx, run.ID)
+		if err != nil {
+			return err
+		}
+		byID := make(map[int64]store.Leg, len(legs))
+		for _, l := range legs {
+			byID[l.ID] = l
+		}
+		for _, id := range sortedIDs(d.StartChildLegs) {
+			if err := e.startChildLeg(ctx, tx, run, steps, byID[id], o, now); err != nil {
+				return err
+			}
+		}
+	}
+	for _, c := range d.CancelChildLegs {
+		if err := e.cancelChildOfLeg(ctx, tx, run, c.LegID, "run-job step timed out", o, now); err != nil {
+			return err
+		}
+		if err := store.SetLegFailureShort(ctx, tx, c.LegID, c.Reason); err != nil {
+			return err
+		}
+	}
+	for _, id := range sortedIDs(d.MarkCancelRequested) {
+		if err := e.cancelChildOfLeg(ctx, tx, run, id, "the run was cancelled", o, now); err != nil {
+			return err
+		}
+	}
+	for _, s := range d.SettleChildLegs {
+		if err := e.settleChildLeg(ctx, tx, run, s, o, now); err != nil {
+			return err
+		}
+	}
 	for _, id := range sortedIDs(d.SkipLegs) {
 		if err := store.SetLegState(ctx, tx, id, legSkipped, now); err != nil && !errors.Is(err, store.ErrLegMoved) {
 			return err
@@ -397,6 +433,10 @@ func (e *Engine) apply(ctx context.Context, tx pgx.Tx, run store.Run, legs []sto
 		newState, wait := run.State, d.WaitReason
 		entersFinal := d.NewState != "" && isFinalRunState(d.NewState)
 		o.finished = o.finished || entersFinal
+		if entersFinal && run.StartedByRunID != nil {
+			// The run that started this one waits for its end.
+			o.extraRuns = append(o.extraRuns, *run.StartedByRunID)
+		}
 		if d.NewState != "" {
 			newState = d.NewState
 		}

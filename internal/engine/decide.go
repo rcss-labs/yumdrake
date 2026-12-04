@@ -42,6 +42,17 @@ type View struct {
 	Limits                         Limits
 	// Now is the time a leg waiting for its next try is compared against.
 	Now time.Time
+	// Children says how the run each running run-job leg started stands, by the
+	// id of the leg. Only filled for a run that has such a leg.
+	Children map[int64]ChildState
+}
+
+// ChildState is how the run a run-job leg started stands: what Decide needs to
+// end the leg when the child ends.
+type ChildState struct {
+	RunID            int64
+	Job              string
+	State, EndReason string
 }
 
 // Limits caps the legs in flight. A value of 0 or less means no limit.
@@ -66,6 +77,13 @@ type Decision struct {
 	// being queued for a runner, and take no runner capacity.
 	PostLegs            []int64
 	MarkCancelRequested []int64 // in-flight legs to flag
+	// StartChildLegs are ready run-job legs: Advance creates the run each starts,
+	// in the decision's transaction. SettleChildLegs end the run-job legs whose
+	// child has ended. CancelChildLegs are run-job legs whose child is to be
+	// cancelled because the leg timed out, with the reason the leg ends with.
+	StartChildLegs      []int64
+	SettleChildLegs     []ChildSettlement
+	CancelChildLegs     []ChildCancel
 	CreateRevalidateLeg bool
 	TryAcquireLocks     bool
 	// NewState and WaitReason: "" means unchanged. For a queued run, Advance
@@ -100,6 +118,33 @@ type Decision struct {
 	// on_failure.restore in the transaction that ends the run as failed.
 	RestoreAutomatically bool
 }
+
+// ChildSettlement says a run-job leg ends because its child ended: the leg's new
+// state (succeeded, failed or cancelled), the reason, and the fixed outputs.
+type ChildSettlement struct {
+	LegID   int64
+	State   string
+	Reason  string
+	Outputs map[string]string
+	// Detail is, for a child that succeeded with warnings, the reason it gave.
+	Detail string
+}
+
+// ChildCancel says the child of a run-job leg is to be cancelled and why the leg
+// then ends failed.
+type ChildCancel struct {
+	LegID   int64
+	ChildID int64
+	Reason  string
+}
+
+// ChildReconcileText is the wait reason of a run whose run-job leg waits for a
+// child that needs reconciliation.
+func ChildReconcileText(childID int64) string {
+	return fmt.Sprintf("a run it started needs reconciliation: #%d", childID)
+}
+
+const childReconcilePrefix = "a run it started needs reconciliation: #"
 
 // FailureStepsText is the wait reason of a run while it runs the steps of the
 // job's on_failure block.
@@ -170,7 +215,10 @@ func isFinalRunState(state string) bool {
 
 // Decide computes a run's next transitions. It is pure and never changes v.
 func Decide(v View) Decision {
+	v, children := settleChildren(v)
 	d := decide(v)
+	d.SettleChildLegs, d.CancelChildLegs = children.settled, children.cancel
+	children.explain(v, &d)
 	if v.Run.State == "running" && v.Run.CancelRequestedAt == nil && v.Run.CancelRequestedBy == nil {
 		return d // decideRunning tells the tries itself, as it is the only state that retries
 	}
@@ -817,13 +865,16 @@ func scheduleStepLegs(v View) Decision {
 	activeByStep := map[int64]int{}
 	activeOwn := 0
 	for _, l := range v.Legs {
+		waitingForChild := l.StepID != nil && stepsByID[*l.StepID].Use == "run-job"
 		if l.StepID != nil {
 			legsByStep[*l.StepID] = append(legsByStep[*l.StepID], l)
-			if legActive(l.State) {
+			if legActive(l.State) && !waitingForChild {
 				activeByStep[*l.StepID]++
 			}
 		}
-		if legActive(l.State) {
+		// A run-job leg that waits for its child holds no runner: the child's own
+		// legs count, so the wait must not take the room the child needs.
+		if legActive(l.State) && !waitingForChild {
 			activeOwn++
 		}
 	}
@@ -866,6 +917,10 @@ func scheduleStepLegs(v View) Decision {
 	// runner will ever run them.
 	runnable := ready[:0:0]
 	for _, l := range ready {
+		if stepsByID[*l.StepID].Use == "run-job" {
+			d.StartChildLegs = append(d.StartChildLegs, l.ID)
+			continue
+		}
 		if spec.RunsOnOrchestrator(stepsByID[*l.StepID].Use) {
 			d.PostLegs = append(d.PostLegs, l.ID)
 			continue

@@ -19,6 +19,10 @@ type Problem struct {
 	File    string `json:"file"`
 	Line    int    `json:"line"`
 	Message string `json:"message"`
+	// OtherJob is set on a problem that depends on another job of the repository
+	// (a job that is missing, a cycle, versions or inputs that do not fit): it
+	// can go away when that job changes, without this file changing.
+	OtherJob bool `json:"other_job,omitempty"`
 	// step names the step of a steps file the problem is about, when it is
 	// known; an include reports it as part of the message.
 	step string
@@ -326,6 +330,15 @@ type Step struct {
 	// placeholders.
 	Workflow string            `json:"workflow,omitempty"`
 	Inputs   map[string]string `json:"inputs,omitempty"`
+
+	// run-job: Job is the id of the job whose run it starts. Versions is "same"
+	// (each group of that job gets the version of the group of this job with
+	// the same id) or "" with GroupVersions, which maps each group of that job
+	// to the text of its version. Inputs (shared with github-workflow) are the
+	// values of that job's inputs. The step has no Group: it makes one leg.
+	Job           string            `json:"job,omitempty"`
+	Versions      string            `json:"versions,omitempty"`
+	GroupVersions map[string]string `json:"group_versions,omitempty"`
 
 	// ecs-run-task: Command is the list of arguments the task runs, each item
 	// with placeholders; Container names the container to override ("" means

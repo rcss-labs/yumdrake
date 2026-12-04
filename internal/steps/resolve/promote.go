@@ -40,10 +40,20 @@ func (c Clients) PlanECR() (ecrimage.Reader, bool) {
 	return api, ok
 }
 
+// runValue is what {run} stands for in this resolution: the run's number, or for
+// a job another job starts the token that its own number replaces when it is
+// created (it has none yet).
+func (r *resolution) runValue() string {
+	if r.childRunToken != "" {
+		return r.childRunToken
+	}
+	return strconv.FormatInt(r.run.ID, 10)
+}
+
 // placeholderValues are the values of the placeholders of this service's steps.
 func (s *serviceRun) placeholderValues() map[string]string {
 	environment := spec.Environment{Name: s.r.run.Environment, Label: s.r.run.Label, AWSAccount: s.r.run.AWSAccount}
-	return spec.PlaceholderValuesWithInputs(environment, s.t.name, s.t.env.Vars, s.t.version, strconv.FormatInt(s.r.run.ID, 10), s.r.inputs)
+	return spec.PlaceholderValuesWithInputs(environment, s.t.name, s.t.env.Vars, s.t.version, s.r.runValue(), s.r.inputs)
 }
 
 // promotedImage plans the ecr-promote step that brings the image of this
