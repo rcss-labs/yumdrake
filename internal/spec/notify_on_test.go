@@ -60,6 +60,10 @@ func TestNotifyRefusals(t *testing.T) {
 		{"event twice", "  slack: \"#d\"\n  on: [failed, failed]\n", `on lists "failed" more than once`},
 		{"on is not a list", "  slack: \"#d\"\n  on: failed\n", "on"},
 		{"http url", "  webhook:\n    url: \"http://hooks.example.com/y\"\n", "webhook.url must be an https address"},
+		// {steps.<step>.<name>} is a placeholder of step fields only: notify is not a template.
+		{"output in on", "  slack: \"#d\"\n  on: [\"{steps.build.bundle}\"]\n", `on has the unknown event`},
+		{"output in the url", "  webhook:\n    url: \"https://hooks.example.com/{steps.build.bundle}\"\n", "webhook.url cannot use placeholders"},
+		{"output in the secret", "  webhook:\n    url: \"https://hooks.example.com/y\"\n    secret: \"{steps.build.bundle}\"\n", "secret"},
 		{"placeholder", "  webhook:\n    url: \"https://{env}.example.com/y\"\n", "webhook.url cannot use placeholders"},
 		{"user info", "  webhook:\n    url: \"https://user:pw@hooks.example.com/y\"\n", "webhook.url cannot carry a user name or password"},
 		{"too long", "  webhook:\n    url: \"" + long + "\"\n", "webhook.url is 506 characters, at most 500 are allowed"},

@@ -279,20 +279,35 @@ func TestWebhookSendRefusesPrivateAddressesByDefault(t *testing.T) {
 	}
 }
 
-// The environment's proxy is never used: a proxy would reach what the address
-// rules refuse.
-func TestWebhookSendIgnoresTheEnvironmentProxy(t *testing.T) {
-	var viaProxy atomic.Int64
-	proxy := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { viaProxy.Add(1) }))
-	t.Cleanup(proxy.Close)
-	t.Setenv("HTTPS_PROXY", proxy.URL)
-	t.Setenv("https_proxy", proxy.URL)
-	t.Setenv("NO_PROXY", "")
-	srv := newHookServer(t, func(w http.ResponseWriter, r *http.Request) {})
-	if err := srv.webhooks(nil).Send(context.Background(), srv.url("/"), "", []byte(`{}`)); err != nil {
-		t.Fatalf("Send: %v", err)
+// The transport never takes a proxy from the environment. http.ProxyFromEnvironment
+// reads the variables once per process, so a request-level test cannot tell: the
+// transport itself is checked.
+func TestWebhookTransportHasNoProxy(t *testing.T) {
+	transport := (&Webhooks{}).transport(time.Second)
+	if transport.Proxy != nil {
+		t.Error("the webhook transport has a Proxy: it would reach what the address rules refuse")
 	}
-	if viaProxy.Load() != 0 || srv.hits.Load() != 1 {
-		t.Errorf("proxy saw %d requests, the receiver %d: the call must go direct", viaProxy.Load(), srv.hits.Load())
+	if !transport.DisableKeepAlives || transport.DialContext == nil {
+		t.Error("the transport must dial through the checked dialer and not reuse connections")
+	}
+}
+
+// A secret read that hangs must not outlive the claim: it has its own short
+// timeout, and counts as a failure to sign that is tried again.
+func TestWebhookSendGivesUpOnASecretReadThatHangs(t *testing.T) {
+	srv := newHookServer(t, func(http.ResponseWriter, *http.Request) {})
+	w := srv.webhooks(func(ctx context.Context, _ string) (string, error) {
+		<-ctx.Done()
+		return "", ctx.Err()
+	})
+	w.SecretTimeout = 50 * time.Millisecond
+	start := time.Now()
+	err := w.Send(context.Background(), srv.url("/"), "deploy_hook_key", []byte(`{}`))
+	var failure *WebhookError
+	if !errors.As(err, &failure) || failure.Code != "could not sign the request" || failure.Permanent {
+		t.Fatalf("err = %v, want a retryable could not sign the request", err)
+	}
+	if time.Since(start) > 2*time.Second || srv.hits.Load() != 0 {
+		t.Errorf("took %v, %d requests", time.Since(start), srv.hits.Load())
 	}
 }

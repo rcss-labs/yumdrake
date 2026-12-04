@@ -34,8 +34,9 @@ const (
 	// names a secret.
 	SignatureHeader = "X-Yumdrake-Signature"
 
-	webhookTimeout    = 10 * time.Second
-	webhookAnswerRead = 1024 // bytes of the answer that are read, and none are kept
+	webhookTimeout       = 10 * time.Second
+	webhookSecretTimeout = 10 * time.Second
+	webhookAnswerRead    = 1024 // bytes of the answer that are read, and none are kept
 )
 
 // WebhookBody is the JSON a webhook receives for one event. It holds no
@@ -164,6 +165,8 @@ type Webhooks struct {
 	Secret func(ctx context.Context, name string) (string, error)
 	// Timeout bounds one call; 0 means 10 seconds.
 	Timeout time.Duration
+	// SecretTimeout bounds the read of the signing secret; 0 means 10 seconds.
+	SecretTimeout time.Duration
 
 	tlsConfig *tls.Config // tests only: the certificates they trust
 }
@@ -187,7 +190,15 @@ func (w *Webhooks) Send(ctx context.Context, address, secretName string, body []
 		if w.Secret == nil {
 			return &WebhookError{Code: codeUnsigned, Detail: "no secret source is configured"}
 		}
-		value, err := w.Secret(ctx, secretName)
+		// The read has its own short timeout: a Secrets Manager call that hangs must
+		// not outlive the claim, or another orchestrator could send the call too.
+		secretTimeout := w.SecretTimeout
+		if secretTimeout <= 0 {
+			secretTimeout = webhookSecretTimeout
+		}
+		secretCtx, cancelSecret := context.WithTimeout(ctx, secretTimeout)
+		value, err := w.Secret(secretCtx, secretName)
+		cancelSecret()
 		if err != nil {
 			return &WebhookError{Code: codeUnsigned, Detail: err.Error()} // the source's errors never carry the value
 		}
@@ -209,19 +220,9 @@ func (w *Webhooks) Send(ctx context.Context, address, secretName string, body []
 	if signature != "" {
 		req.Header.Set(SignatureHeader, signature)
 	}
-	network := w.Network
-	network.RefusePrivate = true // private networks only by the operator's PrivateAllow
 	client := &http.Client{
-		Timeout: timeout,
-		Transport: &http.Transport{
-			Proxy:                  nil, // never the environment's proxy
-			DialContext:            network.DialContext,
-			TLSClientConfig:        w.tlsConfig,
-			DisableKeepAlives:      true,
-			TLSHandshakeTimeout:    timeout,
-			ResponseHeaderTimeout:  timeout,
-			MaxResponseHeaderBytes: 64 << 10,
-		},
+		Timeout:   timeout,
+		Transport: w.transport(timeout),
 		// A redirect is the answer: it is not followed.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
@@ -238,6 +239,22 @@ func (w *Webhooks) Send(ctx context.Context, address, secretName string, body []
 		return &WebhookError{Code: fmt.Sprintf("HTTP %d", resp.StatusCode), Permanent: true} // asking again gets the same redirect
 	}
 	return &WebhookError{Code: fmt.Sprintf("HTTP %d", resp.StatusCode)}
+}
+
+// transport is how a call connects: through the checked dialer only, never
+// through a proxy from the environment, and without reusing connections.
+func (w *Webhooks) transport(timeout time.Duration) *http.Transport {
+	network := w.Network
+	network.RefusePrivate = true // private networks only by the operator's PrivateAllow
+	return &http.Transport{
+		Proxy:                  nil, // never the environment's proxy
+		DialContext:            network.DialContext,
+		TLSClientConfig:        w.tlsConfig,
+		DisableKeepAlives:      true,
+		TLSHandshakeTimeout:    timeout,
+		ResponseHeaderTimeout:  timeout,
+		MaxResponseHeaderBytes: 64 << 10,
+	}
 }
 
 func classifyWebhookError(ctx context.Context, err error) error {

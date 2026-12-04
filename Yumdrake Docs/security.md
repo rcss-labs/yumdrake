@@ -107,7 +107,7 @@ With `YUMDRAKE_SECRETS_PREFIX=*` any secret name in the account is allowed, so I
 - A job author sees only `HTTP <status>`, or `could not reach the address`, or `could not sign the request`. The cause (which address was refused, which name did not resolve) goes to the orchestrator's log only, so the author cannot map the network by trying addresses.
 - The body holds no secret and no log line; the signature uses a secret the job names, which an administrator must have defined (Admin, Secrets).
 
-Allow only the hosts you mean in `YUMDRAKE_WEBHOOK_ALLOW`, never a whole private range that holds Yumdrake's own PostgreSQL, Valkey or API.
+Allow only what you mean in `YUMDRAKE_WEBHOOK_ALLOW`. Prefer a network (CIDR) that holds only the receivers: an allowed host name may resolve to any private address, including that of Yumdrake's own PostgreSQL, Valkey or API (the job author controls the name's DNS answer), and never list a range that holds them.
 
 ## The URL check of verify
 
