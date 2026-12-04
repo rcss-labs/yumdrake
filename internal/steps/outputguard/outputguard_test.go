@@ -114,3 +114,14 @@ func TestALegThatIsNotAStepLegStoresNoOutputs(t *testing.T) {
 		t.Errorf("outcome = %+v", got)
 	}
 }
+
+// A step of the on_failure phase is a step like any other: its leg is a step
+// leg run by the same executor, so its outputs are settled the same way.
+func TestALegOfAFailureStepGivesItsOutputs(t *testing.T) {
+	task := claimed()
+	task.Step = &store.RunStep{Name: "tell-oncall", Use: "lambda-invoke", Phase: store.PhaseOnFailure}
+	got := Guard("lambda-invoke", fixed(queue.Outcome{State: "succeeded", Outputs: map[string]string{"status": "200", "result": "ok"}}), nil).Execute(context.Background(), &runnertest.Env{}, task)
+	if got.Outputs["status"] != "200" || got.Outputs["result"] != "ok" {
+		t.Errorf("outputs = %v", got.Outputs)
+	}
+}

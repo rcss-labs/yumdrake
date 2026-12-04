@@ -298,7 +298,7 @@ func (p *parser) refuseOutputsOutsideReadableFields(fields map[string]*yaml.Node
 // is in the same group, declares it and is waited for, and runs for every
 // service and environment where the reader runs.
 func validateOutputUses(job Job, inv Inventory, add addProblem) {
-	graph := newStepGraph(job.Steps)
+	graph := newStepGraph(job.AllSteps())
 	samples := job.SampleInputs()
 	reported := map[string]bool{}
 	report := func(line int, format string, args ...any) {
@@ -308,7 +308,7 @@ func validateOutputUses(job Job, inv Inventory, add addProblem) {
 			add(line, "%s", message)
 		}
 	}
-	for _, reader := range job.Steps {
+	for _, reader := range job.AllSteps() {
 		seen := map[string]bool{}
 		for _, ref := range job.OutputRefs(reader) {
 			if key := ref.Step + "." + ref.Name; seen[key] {
@@ -319,6 +319,16 @@ func validateOutputUses(job Job, inv Inventory, add addProblem) {
 			producer, exists := graph.steps[ref.Step]
 			if !exists {
 				report(reader.Line, "step %q uses {steps.%s.%s}, but there is no step %q", reader.Name, ref.Step, ref.Name, ref.Step)
+				continue
+			}
+			switch {
+			case reader.OnFailure && !producer.OnFailure:
+				// A failure step runs only once ordinary legs failed, so the
+				// ordinary producer may never have run (and it cannot be needed).
+				report(reader.Line, "step %q uses {steps.%s.%s}, but step %q is not a step of on_failure.steps and may not have run when the run fails", reader.Name, ref.Step, ref.Name, ref.Step)
+				continue
+			case !reader.OnFailure && producer.OnFailure:
+				report(reader.Line, "step %q uses {steps.%s.%s}, but step %q is a step of on_failure.steps, which runs only after the run failed", reader.Name, ref.Step, ref.Name, ref.Step)
 				continue
 			}
 			if !producer.HasOutput(ref.Name) {

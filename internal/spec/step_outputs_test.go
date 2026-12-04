@@ -145,3 +145,47 @@ func TestOnlyWhatComesFromOutsideIsCheckedForSecrets(t *testing.T) {
 		t.Error("a name the action does not have is not an output")
 	}
 }
+
+// A failure step is a step like any other, with the same reading rules, but it
+// can only read what runs when it does: another failure step it needs.
+func TestOutputsAndTheOnFailureBlock(t *testing.T) {
+	inv := genericInventory(t, apiService, siteService)
+	const (
+		ordinary = `  - {name: co, use: git-checkout, group: site, repo: example-org/example-app, ref: main, to: app}` + "\n"
+		failCo   = `    - {name: fco, use: git-checkout, group: site, repo: example-org/example-app, ref: main, to: app}` + "\n"
+	)
+	tell := func(from, needs string) string {
+		return `    - {name: tell-oncall, use: slack-message, group: site, channel: "#oncall", text: "at {steps.` + from + `.commit}"` + needs + `}` + "\n"
+	}
+	cases := []struct {
+		name, steps, block, fragment string // fragment "" means valid
+	}{
+		{"a failure step reads a failure step it needs", ordinary, "  steps:\n" + failCo + tell("fco", ", needs: [fco]"), ""},
+		{"a failure step cannot read an ordinary step", ordinary, "  steps:\n" + tell("co", ""),
+			`step "tell-oncall" uses {steps.co.commit}, but step "co" is not a step of on_failure.steps and may not have run when the run fails`},
+		{"a failure step cannot need an ordinary step to read it either", ordinary, "  steps:\n" + tell("co", ", needs: [co]"),
+			`may not have run when the run fails`},
+		{"an ordinary step cannot read a failure step", `  - {name: tell, use: slack-message, group: site, channel: "#deploys", text: "{steps.fco.commit}", needs: [fco]}` + "\n",
+			"  steps:\n" + failCo, `step "fco" is a step of on_failure.steps, which runs only after the run failed`},
+		{"a failure step still needs the producer", ordinary, "  steps:\n" + failCo + tell("fco", ""), `step "tell-oncall" uses {steps.fco.commit}, but does not need step "fco"`},
+		{"a misspelt name of a failure producer lists the names", ordinary, "  steps:\n" + failCo + tell("fco", ", needs: [fco]")[:0] + strings.Replace(tell("fco", ", needs: [fco]"), "fco.commit", "fco.comit", 1),
+			`step "fco" (git-checkout) has no output "comit"; it has: commit`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			text := jobYAML(siteGroup, tc.steps) + "on_failure:\n" + tc.block
+			job, problems := ParseJob("jobs/frontend.yaml", []byte(text))
+			if len(problems) > 0 {
+				t.Fatalf("parse: %v", problems)
+			}
+			problems = ValidateJob(job, inv)
+			if tc.fragment == "" {
+				if len(problems) > 0 {
+					t.Fatalf("want no problem, got %v", problems)
+				}
+				return
+			}
+			expectProblem(t, problems, tc.fragment)
+		})
+	}
+}
