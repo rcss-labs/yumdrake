@@ -8,6 +8,12 @@ environment:
 groups:
   batch:
     services: [batch]
+notify:
+  slack: "#ft-notify"
+  on: [succeeded, failed, partially_succeeded]
+  webhook:
+    url: https://receiver:8443/hook
+    secret: hook_key
 steps:
   - name: warm
     use: verify

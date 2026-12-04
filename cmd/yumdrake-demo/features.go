@@ -228,6 +228,8 @@ func ensureEdgeDistribution(ctx context.Context, account *awstest.Account, endpo
 // featureJobs are the job files of the "Feature tests" folder (platform/jobs/features): one small job for each
 // step, field and block merged since the demo was written. scripts/demo-new-features.sh runs them all.
 var featureJobs = []string{
+	"jobs/features/afterwards.yaml",
+	"jobs/features/all-skipped.yaml",
 	"jobs/features/allow-failure.yaml",
 	"jobs/features/cf-origin.yaml",
 	"jobs/features/checkout.yaml",

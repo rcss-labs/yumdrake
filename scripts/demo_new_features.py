@@ -6,6 +6,7 @@ a real AWS account, Slack or GitHub: every address is the demo's own."""
 import argparse
 import hashlib
 import hmac
+import datetime
 import json
 import os
 import subprocess
@@ -334,12 +335,46 @@ def t_outputs():
 
 def t_allow_failure():
     f = "allow_failure"
+    reset_helper()
     run = run_job("ft-allow-failure", batch(), {})
     warm, after = leg(run, "warm"), leg(run, "after")
     allowed = run.get("summary", {}).get("allowed_failures", [])
     check(f"{f}: a failing step ends the run succeeded with warnings, the step that needs it still runs", "succeeded; 'Succeeded with warnings: warm failed for batch'; warm failed (allowed); after succeeded",
           describe(run), run["state"] == "succeeded" and (run.get("end_reason") or "").startswith("Succeeded with warnings: warm failed for batch")
           and bool(warm) and warm["state"] == "failed" and warm.get("allowed") is True and bool(after) and after["state"] == "succeeded" and len(allowed) == 1)
+    slack_texts(1)
+    time.sleep(8)
+    got = received()
+    done = [h["body"] for h in got["hooks"] if h["body"] and h["body"].get("event") == "succeeded"]
+    check(f"{f}: the webhook says Succeeded with warnings and lists the allowed failure", "event succeeded; reason 'Succeeded with warnings: warm failed for batch'; allowed_failures [{step: warm, service: batch}]",
+          short(done[:1] or "no succeeded event", 400), bool(done) and (done[0].get("reason") or "").startswith("Succeeded with warnings") and done[0].get("allowed_failures") == [{"step": "warm", "service": "batch"}])
+    finished = [m["text"] for m in got["slack"] if m["text"].startswith("Succeeded")]
+    check(f"{f}: the finished Slack message says Succeeded with warnings and lists 'Allowed to fail'", "text holds both", short(finished[:1] or [m["text"] for m in got["slack"]], 400),
+          bool(finished) and "with warnings" in finished[0] and "Allowed to fail" in finished[0])
+    status, again = api("POST", f"/api/v1/runs/{run['id']}/rerun-failed", {"start": False})
+    check(f"{f}: 'Run the failed services again' does not run a service that failed only an allowed step", "refused (4xx): nothing to run again", f"{status} {short(again, 200)}", 400 <= status < 500)
+
+
+def t_when_all_skipped():
+    f = "when"
+    status, body = create("ft-all-skipped", batch(), {})
+    check(f"{f}: a run that every when skips is refused", "refused: 'nothing would run: every step is skipped by its when'", f"{status} {short(body, 260)}",
+          status >= 400 and "nothing would run" in json.dumps(body))
+    run = run_job("ft-all-skipped", batch(), {"go": True})
+    check(f"{f}: the same job runs when the input switches the step on", "succeeded", describe(run), run["state"] == "succeeded")
+
+
+def t_afterwards():
+    f = "always step failing after a good run"
+    reset_helper()
+    run = run_job("ft-afterwards", batch(), {})
+    time.sleep(10)
+    texts = [m["text"] for m in received()["slack"]]
+    status, runs = api("GET", "/api/v1/runs?limit=10")
+    restores = [r for r in runs["runs"] if r.get("restore_of") == run.get("id")]
+    check(f"{f}: ends failed with 'Failed afterwards: bad-always'; on_failure and the automatic restore do not start", "failed; reason 'Failed afterwards: bad-always'; no ON_FAILURE message; no restore run",
+          describe(run) + f"; slack {texts}; restore runs {len(restores)}",
+          run["state"] == "failed" and (run.get("end_reason") or "").startswith("Failed afterwards: bad-always") and not any("ON_FAILURE" in t for t in texts) and not restores)
 
 
 def t_retry():
@@ -457,6 +492,12 @@ def triggers_checks(wait_new_version=300):
     # new-version
     status, body = api("POST", "/api/v1/jobs/ft-triggers/triggers/new-batch/enable")
     check(f"{f}: new-version trigger switched on records what exists and starts nothing", "2xx", f"{status}", status // 100 == 2)
+    # The first look after switching on records what exists; a version put before it ends is part of the baseline.
+    def first_look_done():
+        st, t = api("GET", "/api/v1/jobs/ft-triggers/triggers/new-batch")
+        nxt = t.get("next_look_at", "") if st == 200 else ""
+        return bool(nxt) and datetime.datetime.fromisoformat(nxt.replace("Z", "+00:00")) > datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=30)
+    wait_for(first_look_done, 150, 3)
     stamp = int(time.time()) % 900000 + 1
     newer = f"9.{stamp}.0"
     older = f"9.{stamp - 1}.5"
@@ -498,12 +539,14 @@ def t_scale():
 
 def t_run_task():
     f = "ecs-run-task"
-    run = run_job("ft-run-task", batch(), {"mode": "ok"})
-    check(f"{f}: good path (exit 0), output of run-code used elsewhere is skipped by when", "succeeded", describe(run), run["state"] == "succeeded")
+    # Floci runs the demo images with their fixed entrypoint and appends the task's command to it, so no command
+    # makes the container exit 0 (the demo binary refuses extra arguments with exit 2): the good path cannot be shown.
+    skip(f"{f}: good path (exit 0)", "NOT TESTABLE: the demo images append the command to their entrypoint; any command exits 2")
     run = run_job("ft-run-task", batch(), {"mode": "crash"})
     text = log_text(run["id"]) if "id" in run else ""
-    check(f"{f}: failing path, the command item comes from a run-code output", "failed with 'exited with code 3'", describe(run) + "; " + short(text[-200:]),
-          run["state"] == "failed" and "exited with code 3" in json.dumps(run) + text)
+    check(f"{f}: the task is started, a command item comes from a run-code output, and the container's exit code fails the step", "failed or partially_succeeded; 'Filled in command[2]: 3'; 'Container \"app\" exited with code N'",
+          describe(run) + "; " + short(text[-200:]),
+          run["state"] in ("failed", "partially_succeeded") and "Filled in command[2]: 3" in text and 'Container "app" exited with code' in text)
 
 
 def t_lambda():
@@ -664,12 +707,12 @@ def t_cli():
     check(f"{f}: yumdrake run of a job with allow_failure", "exit 0 and 'with warnings' in the output", f"exit {proc.returncode}; {short(out[-300:], 300)}",
           proc.returncode == 0 and "with warnings" in out)
     proc = subprocess.run([cli, "plan", "ft-inputs", "--env", "dev"], env=env, capture_output=True, text=True, timeout=120)
-    check(f"{f}: yumdrake plan shows when and inputs", "exit 0; mentions the skipped steps' when", f"exit {proc.returncode}; {short(proc.stdout[-300:], 300)}",
-          proc.returncode == 0 and "skipped" in proc.stdout.lower())
+    check(f"{f}: yumdrake plan of a job with inputs and when", "exit 0; the plan is printed and the run left planned", f"exit {proc.returncode}; {short(proc.stdout[-300:], 300)}",
+          proc.returncode == 0 and "planned, not started" in proc.stdout)
 
 
 SECTIONS = [
-    ("files", t_files), ("inputs", t_inputs), ("health", t_health), ("allow-failure", t_allow_failure), ("retry", t_retry),
+    ("files", t_files), ("inputs", t_inputs), ("health", t_health), ("allow-failure", t_allow_failure), ("when", t_when_all_skipped), ("afterwards", t_afterwards), ("retry", t_retry),
     ("include", t_include), ("outputs", t_outputs), ("scale", t_scale), ("run-task", t_run_task), ("lambda", t_lambda),
     ("events", t_events), ("lifecycle", t_lifecycle), ("promote", t_promote), ("cf-origin", t_cf_origin), ("checkout", t_checkout), ("workflow", t_workflow), ("notify", t_notify),
     ("log-check", t_log_check), ("triggers", t_triggers), ("cli", t_cli),

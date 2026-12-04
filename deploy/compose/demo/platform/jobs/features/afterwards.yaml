@@ -1,0 +1,35 @@
+apiVersion: yumdrake/v1
+kind: Job
+job: ft-afterwards
+title: "Feature test: an always step that fails after a good run"
+folder: Feature tests
+environment:
+  labels: [dev]
+groups:
+  batch:
+    services: [batch]
+steps:
+  - name: check
+    use: verify
+    group: batch
+    health: true
+    stable_for: 1s
+# The deploy itself did not fail: the always step's failure ends the run failed ("Failed afterwards: ..."), but must not
+# release on_failure (its Slack message must never appear) and must not start the automatic restore.
+always:
+  steps:
+    - name: bad-always
+      use: run-code
+      group: batch
+      image: curlimages/curl:8.23.0
+      code: |
+        echo "this always step fails" >&2
+        exit 1
+on_failure:
+  steps:
+    - name: must-not-run
+      use: slack-message
+      group: batch
+      channel: "#ft"
+      text: "ON_FAILURE RAN (it must not)"
+  restore: true
