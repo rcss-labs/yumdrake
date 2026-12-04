@@ -80,8 +80,10 @@ data "aws_iam_policy_document" "orchestrator_task" {
     resources = [aws_s3_bucket.log_archive.arn]
   }
 
-  # The orchestrator signs the webhooks of jobs with a secret a job names: the
-  # same secrets, in this account and region, as the runner's grant above.
+  # The orchestrator signs the webhooks of jobs with a secret a job names, and
+  # checks the signature of a webhook trigger with the secret that trigger
+  # names: the same secrets, in this account and region, as the runner's grant
+  # above.
   dynamic "statement" {
     for_each = var.enable_webhook_secrets ? [1] : []
     content {

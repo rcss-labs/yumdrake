@@ -11,6 +11,7 @@ import type {
 } from "../../api/types";
 import { Card, DataTable, Loading, Note, Tag, type DataColumn } from "../../ui";
 import { describeStep, failedChecks, fallbackItems, taskNotes } from "./planModel";
+import { afterPhases, phaseOf, phaseTitle } from "./phases";
 import { useRunPlan } from "./queries";
 import "./plan-panel.css";
 
@@ -169,16 +170,18 @@ function StepList({
   );
 }
 
-/** The steps of a service's plan, those of the job's on_failure block in their own section. */
+/** The steps of a service's plan, those of the blocks that run after the run each in a section of their own. */
 function ServiceSteps({ steps }: { steps: PlanStep[] }) {
-  const ordinary = steps.filter((step) => !step.on_failure);
-  const afterwards = steps.filter((step) => step.on_failure);
+  const ordinary = steps.filter((step) => phaseOf(step) === "run");
   return (
     <>
       {ordinary.length > 0 && <StepList steps={ordinary} />}
-      {afterwards.length > 0 && (
-        <StepList steps={afterwards} title="If the run fails" />
-      )}
+      {afterPhases.map((phase) => {
+        const inPhase = steps.filter((step) => phaseOf(step) === phase);
+        return inPhase.length > 0 ? (
+          <StepList key={phase} steps={inPhase} title={phaseTitle[phase]} />
+        ) : null;
+      })}
     </>
   );
 }

@@ -106,6 +106,7 @@ func ValidateJob(job Job, inv Inventory) Problems {
 	validateGroups(job, inv, add)
 	validateSteps(job, add)
 	validateInputUses(job, add)
+	validateTriggers(job, inv, add)
 	validateWorkspaceReads(job, add)
 	validateAllowFailureNeeds(job, add)
 	validateStepsAgainstInventory(job, inv, add)
@@ -219,12 +220,13 @@ func validateSteps(job Job, add addProblem) {
 			switch {
 			case need.Step == step.Name:
 				add(need.Line, "step %q needs itself", step.Name)
-			case step.OnFailure && (!exists || !target.OnFailure):
-				add(need.Line, "step %q needs %q, which is not a step of on_failure.steps", step.Name, need.Step)
+			case step.Phase() != PhaseRun && (!exists || target.Phase() != step.Phase()):
+				// A step after the run waits only for the steps of its own block.
+				add(need.Line, "step %q needs %q, which is not a step of %s.steps", step.Name, need.Step, step.Phase())
 			case !exists:
 				add(need.Line, "step %q needs %q, which is not a step of this job", step.Name, need.Step)
-			case !step.OnFailure && target.OnFailure:
-				add(need.Line, "step %q needs %q, which is a step of on_failure.steps: ordinary steps cannot wait for them", step.Name, need.Step)
+			case step.Phase() == PhaseRun && target.Phase() != PhaseRun:
+				add(need.Line, "step %q needs %q, which is a step of %s.steps: ordinary steps cannot wait for them", step.Name, need.Step, target.Phase())
 			case need.Scope == "service" && target.Group != step.Group:
 				add(need.Line, "needs scope %q requires the same group, but step %q uses group %q and %q uses group %q",
 					need.Scope, step.Name, step.Group, target.Name, target.Group)

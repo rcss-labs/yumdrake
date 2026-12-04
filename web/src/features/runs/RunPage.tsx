@@ -54,6 +54,12 @@ function extraReason(reason: string, fixed: string): string {
   return reason && reason !== fixed ? upperFirst(reason) : ''
 }
 
+/** What the end reason says about the steps that ran after the run: which failed, and that the always steps did not run. */
+function afterwardsNote(run: RunDetail): string {
+  const reason = run.end_reason ?? ''
+  return /afterwards|The always steps did not run/i.test(reason) ? `. ${reason}` : ''
+}
+
 function stateSentence(run: RunDetail): ReactNode {
   const total = serviceProgress(run).length
   const updated = updatedCount(run)
@@ -71,7 +77,8 @@ function stateSentence(run: RunDetail): ReactNode {
     case 'queued':
       return run.wait_reason ? <WaitReason text={run.wait_reason} /> : 'Waiting for its turn'
     case 'running':
-      if (run.failure_steps_started_at) return run.wait_reason || 'Running the steps for a run that failed or partly failed'
+      if (run.failure_steps_started_at && !run.always_steps_started_at) return run.wait_reason || 'Running the steps for a run that failed or partly failed'
+      if (run.success_steps_started_at || run.always_steps_started_at) return run.wait_reason || 'Running the steps for a finished run'
       return `${updated} of ${plural(total, 'service')} updated so far`
     case 'cancelling':
       return 'Cancelling: waiting for services already rolling to finish'
@@ -80,18 +87,18 @@ function stateSentence(run: RunDetail): ReactNode {
       return `${plural(unconfirmed, 'outcome')} could not be confirmed. Its services stay locked until they are resolved`
     }
     case 'succeeded':
-      return `All ${plural(total, 'service')} updated`
+      return `All ${plural(total, 'service')} updated${afterwardsNote(run)}`
     case 'partially_succeeded':
       return (
         <>
-          {`Failed, ${updated} of ${plural(total, 'service')} updated`}
+          {`Failed, ${updated} of ${plural(total, 'service')} updated${afterwardsNote(run)}`}
           {run.restore_note ? `. ${run.restore_note}` : ''}
         </>
       )
     case 'failed':
       return (
         <>
-          {`${updated} of ${plural(total, 'service')} updated`}
+          {`${updated} of ${plural(total, 'service')} updated${afterwardsNote(run)}`}
           {run.restore_note ? `. ${run.restore_note}` : ''}
         </>
       )

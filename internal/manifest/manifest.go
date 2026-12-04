@@ -81,6 +81,10 @@ type StepPlan struct {
 	// OnFailure marks a step of the job's on_failure block: it runs only after
 	// the run has failed. It is part of the plan an approver reads.
 	OnFailure bool `json:"on_failure,omitempty"`
+	// Phase is the block of the job the step belongs to when it runs after the
+	// run's ordinary steps: "on_failure", "on_success" or "always"; empty for an
+	// ordinary step. Like OnFailure it is part of the plan an approver reads.
+	Phase string `json:"phase,omitempty"`
 
 	From        string `json:"from,omitempty"`
 	FromAccount string `json:"from_account,omitempty"`

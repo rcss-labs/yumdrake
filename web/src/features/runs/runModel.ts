@@ -2,10 +2,11 @@
 // Run again, Restore and the strip need.
 import type { LegState, RunDetail, RunLeg, Selection } from '../../api/types'
 import type { StatusKey } from '../../ui'
+import { phaseOf } from './phases'
 
-// The legs of the steps the person asked for. The steps of the job's on_failure block are not part of how far the run has come.
+// The legs of the steps the person asked for. The steps of the job's on_failure, on_success and always blocks are not part of how far the run has come.
 const stepLegs = (run: RunDetail): RunLeg[] => {
-  const afterwards = new Set(run.steps.filter((step) => step.on_failure).map((step) => step.name))
+  const afterwards = new Set(run.steps.filter((step) => phaseOf(step) !== 'run').map((step) => step.name))
   return run.legs.filter((leg) => leg.kind === 'step' && leg.service !== '' && !afterwards.has(leg.step))
 }
 

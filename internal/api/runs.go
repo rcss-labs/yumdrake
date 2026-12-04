@@ -79,6 +79,10 @@ type stepView struct {
 	// OnFailure is true for a step of the job's on_failure block: it runs only
 	// after the run has failed.
 	OnFailure bool `json:"on_failure"`
+	// Phase is "run" for an ordinary step, else the block the step belongs to:
+	// "on_failure", "on_success" or "always". The steps of a block run only after
+	// the ordinary steps have finished.
+	Phase string `json:"phase"`
 }
 
 type legView struct {
@@ -173,6 +177,10 @@ type runSummaryView struct {
 	// deleted. The person it ran as is RequestedByName.
 	ScheduleID   *int64 `json:"schedule_id"`
 	ScheduleName string `json:"schedule_name"`
+	// TriggerID and TriggerName say which trigger started the run (via
+	// "trigger"); null and "" for any other run, or when the trigger is gone.
+	TriggerID   *int64 `json:"trigger_id"`
+	TriggerName string `json:"trigger_name"`
 	// RestoreOf is the run a restore restores; null for any other run.
 	RestoreOf      *int64     `json:"restore_of"`
 	CreatedAt      time.Time  `json:"created_at"`
@@ -202,6 +210,10 @@ type runDetailView struct {
 	// block; null when it did not. RestoreNote says why the automatic restore of
 	// a failed run was not made; "" otherwise.
 	FailureStepsStartedAt *time.Time `json:"failure_steps_started_at"`
+	// SuccessStepsStartedAt and AlwaysStepsStartedAt are the same for the on_success
+	// and always blocks.
+	SuccessStepsStartedAt *time.Time `json:"success_steps_started_at"`
+	AlwaysStepsStartedAt  *time.Time `json:"always_steps_started_at"`
 	RestoreNote           string     `json:"restore_note"`
 	// AutomaticRestoreRun is the restore run this run started by itself
 	// (on_failure.restore); null when none.
@@ -276,7 +288,7 @@ func summarizeRun(r store.Run, names store.RunNames) runSummaryView {
 	return runSummaryView{
 		ID: r.ID, Kind: r.Kind, JobSourceID: r.JobSourceID, JobID: r.JobID, JobName: names.JobName, Environment: r.Environment, Label: r.Label,
 		State: r.State, WaitReason: r.WaitReason, EndReason: r.EndReason, ManifestID: r.ManifestID,
-		RequestedBy: r.RequestedBy, RequestedByName: names.RequestedByName, Via: r.Via, ScheduleID: r.ScheduleID, ScheduleName: names.ScheduleName, RestoreOf: restoreOf, CreatedAt: r.CreatedAt, StateChangedAt: r.StateChangedAt,
+		RequestedBy: r.RequestedBy, RequestedByName: names.RequestedByName, Via: r.Via, ScheduleID: r.ScheduleID, ScheduleName: names.ScheduleName, TriggerID: r.TriggerID, TriggerName: names.TriggerName, RestoreOf: restoreOf, CreatedAt: r.CreatedAt, StateChangedAt: r.StateChangedAt,
 		StartedAt: r.StartedAt, FinishedAt: r.FinishedAt,
 	}
 }
@@ -306,13 +318,17 @@ func (s *server) buildRows(ctx context.Context, runs []store.Run) ([]runRowView,
 	if err != nil {
 		return nil, err
 	}
-	afterwards, err := store.FailureStepIDsOfRuns(ctx, s.Pool, ids)
+	afterPhases, err := store.AfterStepIDsOfRuns(ctx, s.Pool, ids)
 	if err != nil {
 		return nil, err
 	}
 	allowed, err := store.AllowFailureStepIDsOfRuns(ctx, s.Pool, ids)
 	if err != nil {
 		return nil, err
+	}
+	afterwards := make(map[int64]bool, len(afterPhases))
+	for id := range afterPhases {
+		afterwards[id] = true
 	}
 	legsOf := make(map[int64][]store.Leg, len(runs))
 	for _, l := range legs {
@@ -344,9 +360,9 @@ func (s *server) buildProgress(ctx context.Context, run store.Run, steps []store
 	for _, st := range steps {
 		stepName[st.ID] = st.Name
 	}
-	afterwards, allowed := map[int64]bool{}, map[int64]bool{}
+	afterwards := afterStepIDs(steps)
+	allowed := make(map[int64]bool, len(steps))
 	for _, st := range steps {
-		afterwards[st.ID] = st.Phase == store.PhaseOnFailure
 		allowed[st.ID] = st.AllowFailure
 	}
 	view := runProgress{
@@ -512,7 +528,8 @@ func (s *server) buildDetail(ctx context.Context, run store.Run) (runDetailView,
 		ApprovalRequired: run.ApprovalRequired, AutoStart: run.AutoStart,
 		Steps: make([]stepView, 0, len(steps)), runProgress: progress, ForeignChanges: []foreignChangeView{},
 		SkippedSteps: shapeSkippedSteps(run.SkippedSteps), Inputs: shapeInputs(run.JobSnapshot, run.Inputs),
-		FailureStepsStartedAt: run.FailureStepsStartedAt, RestoreNote: run.RestoreNote,
+		FailureStepsStartedAt: run.FailureStepsStartedAt, SuccessStepsStartedAt: run.SuccessStepsStartedAt, AlwaysStepsStartedAt: run.AlwaysStepsStartedAt,
+		RestoreNote: run.RestoreNote,
 	}
 	if id, found, err := store.AutomaticRestoreOf(ctx, s.Pool, run.ID); err != nil {
 		return runDetailView{}, err
@@ -527,7 +544,7 @@ func (s *server) buildDetail(ctx context.Context, run store.Run) (runDetailView,
 		out.ApprovalRequired = needed
 	}
 	for _, st := range steps {
-		out.Steps = append(out.Steps, stepView{ID: st.ID, Name: st.Name, Use: st.Use, Group: st.GroupID, Position: st.Position, MaxParallel: st.MaxParallel, RetryAttempts: st.RetryAttempts, AllowFailure: st.AllowFailure, OnFailure: st.Phase == store.PhaseOnFailure})
+		out.Steps = append(out.Steps, stepView{ID: st.ID, Name: st.Name, Use: st.Use, Group: st.GroupID, Position: st.Position, MaxParallel: st.MaxParallel, RetryAttempts: st.RetryAttempts, AllowFailure: st.AllowFailure, OnFailure: st.Phase == store.PhaseOnFailure, Phase: phaseOrRun(st.Phase)})
 	}
 	if reason, found, err := store.WebhookFailure(ctx, s.Pool, run.ID); err != nil {
 		return runDetailView{}, err
@@ -927,4 +944,23 @@ func (s *server) getRunLog(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeJSON(w, http.StatusOK, shapeLogPage(page))
 	}
+}
+
+// afterStepIDs are the ids of the steps that run after the run's ordinary steps
+// (on_failure, on_success, always): they stay out of how far the run has come.
+func afterStepIDs(steps []store.RunStep) map[int64]bool {
+	ids := map[int64]bool{}
+	for _, st := range steps {
+		ids[st.ID] = phaseOrRun(st.Phase) != store.PhaseRun
+	}
+	return ids
+}
+
+// phaseOrRun is a step's phase with the empty value of a step stored before
+// phases existed read as an ordinary step.
+func phaseOrRun(phase string) string {
+	if phase == "" {
+		return store.PhaseRun
+	}
+	return phase
 }

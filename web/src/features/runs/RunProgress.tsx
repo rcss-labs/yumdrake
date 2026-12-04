@@ -12,6 +12,7 @@ import { isFinalRunState } from '../../api/types'
 import { Segmented, statusLabel, statusShape, statusTone } from '../../ui'
 import { servicePath } from '../service/servicePath'
 import { needsAttention, planningStep } from './consoleModel'
+import { phaseMark, phaseOf, type AfterPhase } from './phases'
 import { wholeRun, type ConsoleScope } from './scope'
 import './run-progress.css'
 
@@ -88,8 +89,8 @@ function Mark({ state }: { state: LegState }) {
 }
 
 interface StepRow {
-  /** A step of the job's on_failure block. */
-  afterwards?: boolean
+  /** The block of the job the step belongs to when it runs after the run's ordinary steps. */
+  afterwards?: AfterPhase
   key: string // the step name, or ":resolve" / ":revalidate"
   label: string
   use: string
@@ -112,7 +113,7 @@ function buildRows(run: RunDetail): StepRow[] {
     rows.push({
       key: step.name,
       label: step.name,
-      afterwards: step.on_failure === true,
+      afterwards: phaseOf(step) === 'run' ? undefined : (phaseOf(step) as AfterPhase),
       use: step.use,
       group: step.group,
       maxParallel: step.max_parallel,
@@ -225,7 +226,7 @@ export function RunProgress({ run, scope, onSelect }: { run: RunDetail; scope: C
                     <span className="rp-step-name">
                       <b>{row.label}</b>
                       {!row.planning && <span className="rp-use">{row.use}</span>}
-                      {row.afterwards && <span className="rp-use">if the run fails</span>}
+                      {row.afterwards && <span className="rp-use">{phaseMark[row.afterwards]}</span>}
                       {!row.planning && (
                         <span className="rp-sub">
                           {row.group}

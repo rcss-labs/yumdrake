@@ -45,7 +45,7 @@ func (e *Engine) create(ctx context.Context, p auth.Principal, jobSourceID int64
 	}
 	var created store.Run
 	err = e.inTx(ctx, 0, func(tx pgx.Tx, o *outcome) error {
-		created, err = e.createIn(ctx, tx, prepared, p, via, autoStart, parentRunID, nil, "")
+		created, err = e.createIn(ctx, tx, prepared, p, via, autoStart, parentRunID, nil, nil, "")
 		return err
 	})
 	if err != nil {
@@ -145,10 +145,10 @@ func (e *Engine) prepare(ctx context.Context, db store.DBTX, p auth.Principal, j
 
 // createIn stores a prepared run in the caller's transaction: it enforces the
 // open-run caps, attaches the freezes, inserts the run and its first line and
-// audits it as run.create. A non-nil scheduleID marks the run as started by
-// that schedule (named scheduleName in the audit entry). The caller publishes
+// audits it as run.create. A non-nil scheduleID or triggerID marks the run as started by
+// that schedule or trigger (named originName in the audit entry). The caller publishes
 // the wake-ups (outcome{runChanged, legsQueued}) once its transaction commits.
-func (e *Engine) createIn(ctx context.Context, tx pgx.Tx, pr prepared, p auth.Principal, via string, autoStart bool, parentRunID, scheduleID *int64, scheduleName string) (store.Run, error) {
+func (e *Engine) createIn(ctx context.Context, tx pgx.Tx, pr prepared, p auth.Principal, via string, autoStart bool, parentRunID, scheduleID, triggerID *int64, originName string) (store.Run, error) {
 	now := e.now()
 	legs := pr.built.Legs
 	for i := range legs {
@@ -170,7 +170,7 @@ func (e *Engine) createIn(ctx context.Context, tx pgx.Tx, pr prepared, p auth.Pr
 		Environment: pr.envName, Label: pr.environment.Label, AWSAccount: pr.environment.AWSAccount, FolderID: pr.source.FolderID,
 		Selection: pr.selectionJSON, Inputs: encodeInputs(pr.inputs), LockResources: pr.built.Resources,
 		ApprovalRequired: pr.needsApproval(), AutoStart: autoStart,
-		State: "resolving", RequestedBy: p.UserID, Via: via, CreatedAt: now, ParentRunID: parentRunID, ScheduleID: scheduleID,
+		State: "resolving", RequestedBy: p.UserID, Via: via, CreatedAt: now, ParentRunID: parentRunID, ScheduleID: scheduleID, TriggerID: triggerID,
 	}
 	if err := e.checkOpenRunCaps(ctx, tx, p.UserID, pr.envName); err != nil {
 		return store.Run{}, fmt.Errorf("create run: %w", err)
@@ -184,7 +184,10 @@ func (e *Engine) createIn(ctx context.Context, tx pgx.Tx, pr prepared, p auth.Pr
 	}
 	line := fmt.Sprintf("Run created by %s for %s in %s; working out the plan.", displayName(p), pr.job.ID, pr.envName)
 	if scheduleID != nil {
-		line = fmt.Sprintf("Run started by the schedule %s, owned by %s, for %s in %s; working out the plan.", scheduleName, displayName(p), pr.job.ID, pr.envName)
+		line = fmt.Sprintf("Run started by the schedule %s, owned by %s, for %s in %s; working out the plan.", originName, displayName(p), pr.job.ID, pr.envName)
+	}
+	if triggerID != nil {
+		line = fmt.Sprintf("Run started by the trigger %s, owned by %s, for %s in %s; working out the plan.", originName, displayName(p), pr.job.ID, pr.envName)
 	}
 	if err := store.AppendRunLine(ctx, tx, created.ID, "info", line, now); err != nil {
 		return store.Run{}, err
@@ -197,8 +200,12 @@ func (e *Engine) createIn(ctx context.Context, tx pgx.Tx, pr prepared, p auth.Pr
 		detail["rerun_of"] = *parentRunID
 	}
 	if scheduleID != nil {
-		detail["schedule"] = scheduleName
+		detail["schedule"] = originName
 		detail["schedule_id"] = *scheduleID
+	}
+	if triggerID != nil {
+		detail["trigger"] = originName
+		detail["trigger_id"] = *triggerID
 	}
 	if err := audit.Record(ctx, tx, &p, now, audit.Event{
 		Action: "run.create", TargetType: "run", TargetID: fmt.Sprint(created.ID), Detail: detail,
@@ -578,7 +585,7 @@ func (e *Engine) ReleaseLocks(ctx context.Context, p auth.Principal, runID int64
 		if err != nil {
 			return err
 		}
-		if err := e.skipHeldFailureLegs(ctx, tx, run, legs, e.now()); err != nil {
+		if err := e.skipHeldLegs(ctx, tx, run, legs, e.now()); err != nil {
 			return err
 		}
 		if err := e.moveTo(ctx, tx, run, "failed", reason, "", o); err != nil {

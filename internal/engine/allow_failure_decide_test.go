@@ -216,3 +216,66 @@ func TestAllowedFailuresLeaveAnUnknownLegOut(t *testing.T) {
 		t.Fatalf("allowed failures = %+v", got)
 	}
 }
+
+// allowedIn marks the steps with the given ids of a phased job as allow_failure.
+func allowedIn(v View, ids ...int64) View {
+	steps := append([]store.RunStep(nil), v.Steps...)
+	for i := range steps {
+		for _, id := range ids {
+			if steps[i].ID == id {
+				steps[i].AllowFailure = true
+			}
+		}
+	}
+	v.Steps = steps
+	return v
+}
+
+func TestDecideAnAllowedFailureInAnAfterBlockDoesNotFailTheRun(t *testing.T) {
+	cases := []struct {
+		name       string
+		allowed    int64
+		legs       []store.Leg
+		wantState  string
+		wantReason string
+	}{
+		{"on_success", 3, []store.Leg{stepLeg(10, 1, "s1", "succeeded"), stepLeg(11, 2, "s1", "skipped"), stepLeg(12, 3, "s1", "failed"),
+			stepLeg(13, 4, "s1", "succeeded"), stepLeg(14, 5, "s1", "succeeded")}, "succeeded", "Succeeded with warnings: tell-team failed for s1"},
+		{"always", 4, []store.Leg{stepLeg(10, 1, "s1", "succeeded"), stepLeg(11, 2, "s1", "skipped"), stepLeg(12, 3, "s1", "succeeded"),
+			stepLeg(13, 4, "s1", "failed"), stepLeg(14, 5, "s1", "skipped")}, "succeeded", "Succeeded with warnings: cron-on failed for s1"},
+		{"on_failure", 2, []store.Leg{stepLeg(10, 1, "s1", "failed"), stepLeg(11, 2, "s1", "failed"), stepLeg(12, 3, "s1", "skipped"),
+			stepLeg(13, 4, "s1", "succeeded"), stepLeg(14, 5, "s1", "succeeded")}, "failed", defaultEndReason("failed") + AllowedToFailAfterwards + "undo"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			phases := []string{store.PhaseOnSuccess, store.PhaseAlways}
+			if tc.wantState == "failed" {
+				phases = []string{store.PhaseOnFailure, store.PhaseAlways}
+			}
+			d := Decide(allowedIn(startedAt(phasedView("running", tc.legs...), phases...), tc.allowed))
+			if d.NewState != tc.wantState || d.Reason != tc.wantReason || !d.ReleaseLocks {
+				t.Fatalf("decision = %+v, want %s %q", d, tc.wantState, tc.wantReason)
+			}
+		})
+	}
+}
+
+func TestDecideOnlyAllowedFailuresReleaseOnSuccessAndSkipOnFailure(t *testing.T) {
+	legs := append([]store.Leg{stepLeg(10, 1, "s1", "failed")}, pendingAfterLegs("s1", 11)...)
+	d := Decide(allowedIn(phasedView("running", legs...), 1))
+	if d.StartPhase != store.PhaseOnSuccess || d.StartFailureSteps {
+		t.Fatalf("decision = %+v, want the on_success steps released", d)
+	}
+	wantIDs(t, "skipped legs: the failure step", d.SkipLegs, 11)
+}
+
+func TestDecideARealFailureBesideAnAllowedOneReleasesOnFailure(t *testing.T) {
+	v := allowedIn(phasedView("running"), 1)
+	v.Steps = append(v.Steps, store.RunStep{ID: 6, Name: "build", Position: 5, Phase: store.PhaseRun})
+	v.Legs = withRevalidated(append([]store.Leg{stepLeg(10, 1, "s1", "failed"), stepLeg(20, 6, "s1", "failed")}, pendingAfterLegs("s1", 11)...)...)
+	d := Decide(v)
+	if d.StartPhase != store.PhaseOnFailure || !d.StartFailureSteps {
+		t.Fatalf("decision = %+v, want the on_failure steps released", d)
+	}
+	wantIDs(t, "skipped legs: the success step", d.SkipLegs, 12)
+}

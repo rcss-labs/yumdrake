@@ -61,7 +61,7 @@ func (e *Engine) onEnterState(ctx context.Context, tx pgx.Tx, run store.Run, new
 
 // announceFinish queues the finished message. A run that was announced as
 // finished before (it needed reconciliation) has that one already, and the
-// queue keeps one message per kind: when failure steps ran or an automatic
+// queue keeps one message per kind: when steps after the run ran or an automatic
 // restore was made or refused since, the same message goes out once more under
 // its own kind, so its outcome is not lost.
 func (e *Engine) announceFinish(ctx context.Context, tx pgx.Tx, runID int64, now time.Time) error {
@@ -80,7 +80,7 @@ func (e *Engine) announceFinish(ctx context.Context, tx pgx.Tx, runID int64, now
 	if err != nil {
 		return err
 	}
-	if run.FailureStepsStartedAt == nil && run.RestoreNote == "" && !restored {
+	if !run.AnyPhaseStarted() && run.RestoreNote == "" && !restored {
 		return nil
 	}
 	return e.enqueueNotification(ctx, tx, runID, notify.KindFinishedFinal, "", now)

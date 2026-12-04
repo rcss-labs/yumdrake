@@ -212,7 +212,7 @@ func TestAllowFailureTakeoverBetweenTheFailureAndTheNextStepQueuesItOnce(t *test
 	}
 }
 
-func TestAllowFailureOnAFailureStepKeepsTheRunFailedAndDoesNotNameIt(t *testing.T) {
+func TestAllowFailureOnAFailureStepKeepsTheRunFailedAndNamesItApart(t *testing.T) {
 	h := newHarness(t, harnessOptions{
 		steps: onFailureOrdinarySteps(),
 		onFailure: onFailureBlock(false,
@@ -225,7 +225,7 @@ func TestAllowFailureOnAFailureStepKeepsTheRunFailedAndDoesNotNameIt(t *testing.
 	h.setLeg(h.failureLeg(run.ID, "tidy", "s1").ID, "succeeded")
 	h.advance(run.ID)
 	final := h.expectState(run.ID, "failed")
-	if final.EndReason != "no step succeeded" {
-		t.Errorf("end reason = %q, want the original reason: the allowed failure step is not named", final.EndReason)
+	if want := "no step succeeded" + AllowedToFailAfterwards + "tell"; final.EndReason != want {
+		t.Errorf("end reason = %q, want %q: the allowed failure is named apart, not as a failure", final.EndReason, want)
 	}
 }

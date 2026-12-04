@@ -138,7 +138,7 @@ func (e *Engine) describeOutcome(ctx context.Context, tx pgx.Tx, event *notify.E
 	}
 	stepName := map[int64]string{}
 	stepPosition := map[int64]int{}
-	afterwards := failureStepIDs(steps)
+	afterwards := afterStepPhases(steps)
 	allowed := allowedStepIDs(steps)
 	stepOrder := map[string]int{}
 	for _, s := range steps {
@@ -158,7 +158,7 @@ func (e *Engine) describeOutcome(ctx context.Context, tx pgx.Tx, event *notify.E
 			// Allowed to fail: not a failure of the service; the message lists it
 			// on its own line.
 			event.Allowed = append(event.Allowed, notify.Failure{Service: l.Service, Step: stepName[*l.StepID], Short: l.FailureShort})
-			if afterwards[*l.StepID] {
+			if _, after := afterwards[*l.StepID]; after {
 				continue
 			}
 			if _, seen := allSucceeded[l.Service]; !seen {
@@ -166,7 +166,7 @@ func (e *Engine) describeOutcome(ctx context.Context, tx pgx.Tx, event *notify.E
 			}
 			continue
 		}
-		if afterwards[*l.StepID] {
+		if _, after := afterwards[*l.StepID]; after {
 			// A step that runs after a failure does not count towards the services
 			// updated; when it failed, the message lists it on its own.
 			if l.State == legFailed || l.State == legUnknown {
@@ -210,6 +210,8 @@ func (e *Engine) describeOutcome(ctx context.Context, tx pgx.Tx, event *notify.E
 			return a.Service < b.Service
 		})
 	}
+	// No service failed, yet the run is not a success: its steps after it are why.
+	event.FailedAfterwards = len(event.Failures) == 0 && len(event.AlsoFailed) > 0
 	event.RestoreNote = event.Run.RestoreNote
 	if id, found, err := store.AutomaticRestoreOf(ctx, tx, event.Run.ID); err != nil {
 		return err

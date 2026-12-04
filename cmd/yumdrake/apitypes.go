@@ -100,6 +100,9 @@ type runStep struct {
 	AllowFailure bool `json:"allow_failure"`
 	// OnFailure marks a step of the job's on_failure block.
 	OnFailure bool `json:"on_failure"`
+	// Phase is "run" for an ordinary step, else its block: on_failure, on_success
+	// or always. Empty from a server that does not send it (read OnFailure then).
+	Phase string `json:"phase"`
 }
 
 type runLeg struct {

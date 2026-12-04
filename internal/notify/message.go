@@ -23,6 +23,11 @@ const (
 	KindFinishedFinal = "finished_final"
 )
 
+// AlwaysDidNotRunNote ends the end reason of a run that a person cancelled while
+// the steps of its outcome ran, when its always steps were left unrun; the
+// finished message repeats it.
+const AlwaysDidNotRunNote = "The always steps did not run: the run was cancelled."
+
 const (
 	maxListedFailures = 10
 	maxShortRunes     = 200
@@ -39,14 +44,18 @@ type Event struct {
 	// Updated and Total count services, for finished.
 	Updated, Total int
 	Failures       []Failure // for finished
-	// AlsoFailed are the steps of the job's on_failure block that failed after
+	// AlsoFailed are the steps of the job's on_failure, on_success and always blocks that failed after
 	// the run did (one per step and service); RestoreNote says why the automatic
 	// restore was not made, "" when there is nothing to say. Both are for finished.
 	AlsoFailed []Failure
 	// Allowed are the legs of steps with allow_failure that failed without
 	// failing the run (one per step and service), for finished.
-	Allowed     []Failure
-	RestoreNote string
+	Allowed []Failure
+	// FailedAfterwards is set when no service failed and the steps in AlsoFailed
+	// (of on_success or always) are why the run ended failed: they are then
+	// listed as "Failed afterwards", not as "Also failed afterwards".
+	FailedAfterwards bool
+	RestoreNote      string
 	// RestoreRunID is the restore run the failed run started automatically; 0 for none.
 	RestoreRunID int64
 	// Groups are what the run deploys, group by group, for the card's fields.
@@ -102,7 +111,10 @@ func Text(e Event, publicURL string) string {
 			body += "\n" + failureLine(e.Failures)
 		}
 		if len(e.AlsoFailed) > 0 {
-			body += "\n" + alsoFailedLine(e.AlsoFailed)
+			body += "\n" + alsoFailedLine(e.AlsoFailed, e.FailedAfterwards)
+		}
+		if strings.Contains(r.EndReason, AlwaysDidNotRunNote) {
+			body += "\n" + AlwaysDidNotRunNote
 		}
 		if len(e.Allowed) > 0 {
 			body += "\n" + allowedLine(e.Allowed)
@@ -190,9 +202,10 @@ func failureLine(failures []Failure) string {
 	return line
 }
 
-// alsoFailedLine lists the failure steps that failed, with the service each
-// failed for.
-func alsoFailedLine(failures []Failure) string {
+// alsoFailedLine lists the steps after the run that failed, with the service each
+// failed for. alone says nothing else failed: the run ended failed because of
+// them.
+func alsoFailedLine(failures []Failure, alone bool) string {
 	listed := failures
 	if len(listed) > maxListedFailures {
 		listed = listed[:maxListedFailures]
@@ -205,7 +218,11 @@ func alsoFailedLine(failures []Failure) string {
 		}
 		parts = append(parts, part)
 	}
-	line := "Also failed afterwards: " + strings.Join(parts, ", ")
+	prefix := "Also failed afterwards: "
+	if alone {
+		prefix = "Failed afterwards: "
+	}
+	line := prefix + strings.Join(parts, ", ")
 	if more := len(failures) - len(listed); more > 0 {
 		line += fmt.Sprintf(", and %d more", more)
 	}

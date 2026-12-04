@@ -313,7 +313,7 @@ func (l *leg) cancelled(when string) *queue.Outcome {
 
 func succeeded(result Result) queue.Outcome {
 	raw, _ := json.Marshal(result) // plain fields cannot fail to encode
-	return queue.Outcome{State: "succeeded", Result: raw}
+	return queue.Outcome{State: "succeeded", Result: raw, Outputs: map[string]string{"image_digest": result.Digest}}
 }
 
 func shortDigest(digest string) string {

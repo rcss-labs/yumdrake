@@ -433,13 +433,13 @@ A name in braces in a field that takes placeholders is filled in once for every 
 | `{run}` | The run's number. Refused in an account field (`an account cannot depend on {run}`). |
 | any var | The var of the service in that environment. |
 | `{input.name}` | The answer to the job's input `name`. See [Inputs](#inputs). Refused in an account field (`an account cannot depend on an input`). |
-| `{steps.step.name}` | The output `name` that the `run-code` step `step` wrote for the same service. Only in a few fields, and filled in during the run, not when it is planned. See [Outputs](#outputs). |
+| `{steps.step.name}` | The output `name` that the step `step` (a `run-code` step that declares it, or an action with [fixed outputs](#outputs-of-other-actions)) gave for the same service. Only in a few fields, and filled in during the run, not when it is planned. See [Outputs](#outputs). |
 
 Placeholders work in: `ref` (`git-checkout`, `github-workflow`), the values of `inputs` (`github-workflow`), `from` and `from_account` (`s3-action` `get`), `to` and `to_account` (`put`), `target` and `account` (`delete`), the values of `env`, `to` and `to_account` of `s3-publish`, `distribution` and `paths` of `cf-invalidation`, `url` of `verify` and `pattern` of `log-check`. The `url` of a service's `health` block takes only `{env}`, `{label}`, `{service}`, `{account}` and the service's vars; the block belongs to the inventory, so `{input.x}`, `{version}`, `{run}`, `{steps.x.y}` and `{param.x}` are refused when the service file is read. They never work in a workspace path, in `image` or in `code`. `{{` and `}}` write a literal brace. An unknown name is an error (`unknown placeholder {x}`), found in every environment the job may run in when the file is read. Once filled in, an account must be 12 digits, an S3 location well formed, a distribution an ARN and a URL an `http` or `https` address.
 
 ### Outputs
 
-A `run-code` step can hand a value to a later step: a bundle hash, a migration number, a URL.
+A `run-code` step can hand a value to a later step: a bundle hash, a migration number, a URL. Some other actions give outputs too, see [Outputs of other actions](#outputs-of-other-actions).
 
 ```yaml
 - name: build
@@ -470,7 +470,39 @@ In the plan. The placeholder stays written as it is and the plan marks the field
 
 In a steps file, a step can read the outputs of the file's own steps (`{steps.build.bundle}`); the `as` prefix of the include is applied to both sides. A `with` value cannot hold a reference.
 
-Not in this version: outputs of other actions, outputs in `when`, in S3 locations or accounts, outputs across groups or runs, and secret outputs.
+#### Outputs of other actions
+
+These actions give outputs without declaring any: they are always there, `outputs` stays a `run-code` field (writing it on another action is refused), and they are read in the same way, `{steps.<step>.<name>}`, under the same rules as above (same group, the reader needs the producer, only in the fields listed, the value of the same service, the try that succeeded).
+
+| Action | Outputs |
+|---|---|
+| `lambda-deploy` | `version`, `code_sha256` |
+| `lambda-invoke` | `status`, `result` |
+| `ecs-run-task` | `task_id`, `exit_code` |
+| `ecs-deploy` | `task_definition`, `image_digest` |
+| `s3-publish` | `location` |
+| `ecr-promote` | `image_digest` |
+| `git-checkout` | `commit` |
+| `github-workflow` | `run_url`, `conclusion` |
+
+- `lambda-deploy`: `version` is the version number the leg published, `code_sha256` the hash of the code it put (or found on the function, when the function already held the package: the step still publishes a version).
+- `lambda-invoke`: `status` is the status code of the call, `result` the answer of the function, with control characters removed and cut to its first 1024 characters.
+- `ecs-run-task`: `task_id` is the last part of the task's ARN, `exit_code` the exit code of the chosen `container` (0, since the step fails otherwise). After a takeover it is the task the leg followed.
+- `ecs-deploy`: `task_definition` is `family:revision` of the revision put on the service, `image_digest` the digest it runs.
+- `s3-publish`: `location` is the `s3://bucket/prefix/` published to, also when nothing needed uploading.
+- `ecr-promote`: `image_digest` is the digest of the image in the destination, also when it was there already.
+- `git-checkout`: `commit` is the full commit id checked out.
+- `github-workflow`: `run_url` is the address of the workflow run, `conclusion` its conclusion (`success`, as no other passes).
+
+A name the action does not have is a problem of the file that lists the names it has: `step "deploy-fn" (lambda-deploy) has no output "versoin"; it has: version, code_sha256`, and for an action with none `step "check" (verify) has no outputs`. Outputs of `verify`, `slack-message` and the EC2, ASG and events actions are not offered. A leg that did nothing because there was nothing to do (the same code is on the function, the image is there) gives its outputs, read from what is there. A leg that did not succeed gives none; a step tried again starts with none.
+
+Not secret, and not trusted. Like the outputs of `run-code` they are stored with the leg and shown on the run page and in the log. A value an action reports never fails the leg: a value past 1024 characters is cut, control and invisible formatting characters are removed.
+
+Empty and missing are different. An output the action genuinely had nothing for is stored empty, and a step that reads it gets an empty string: `exit_code` when the container reported no code, `result` for an empty answer, and any output the action did not find. A value from outside Yumdrake (`result` of `lambda-invoke` only; the others are values Yumdrake found or built, and are never compared with secrets) that was refused or could not be checked is missing: it is not stored at all, and a step that reads it fails when its leg starts with `step "x" wrote no value for output "result" for this service`, without running. The producing leg still succeeds, and its other outputs are kept. A `result` is refused when it holds the value of a secret that any step of the run reads (the whole value, a line of it or its base64 form, anywhere in the answer, also beyond the first 1024 characters), or a signed link or an `X-Amz-` parameter. It is also missing when the secrets of the run cannot be read to make the check; the secrets are only read when a leg has a non-empty `result`. The log says `Output "result" holds the value of a secret; it was not stored.` or `Output "result" could not be checked against the secrets of the run (...); it was not stored.`, naming the output and never the value. Not recognised: a single field of a JSON secret, and other encodings of a secret such as hex or URL encoding.
+
+`result` is whatever the function returns, so it is data in every field that reads it: one item of a `command`, escaped in Slack text, and in a `payload` it goes in as an escaped string, never as an object, and is escaped once (a JSON answer put inside a JSON string is the text of the answer). The function's answer in the log of a `lambda-invoke` leg is masked with the secrets of the run when it has any; when they cannot be read the log says `answer not shown: the run's secrets could not be read to mask it`.
+
+Not in this version: outputs in `when`, in S3 locations or accounts, outputs across groups or runs, structured (not text) outputs, and secret outputs.
 
 ### Inputs
 
@@ -622,6 +654,42 @@ Takes a repository from GitHub instead of a build from S3: the whole repository,
 - **Run.** The runner downloads the archive of the pinned commit with the connection (read-only), removes the top folder GitHub puts around it and stores the tree as the workspace folder `to`. The log says `Checked out example-org/example-app at 1.2.3 (<commit>) into app: N files, M bytes.` The workspace rules apply: a repository with a symbolic link fails the step and names the link (`unsafe archive entry: "..." is a link; links are never unpacked`), and one that unpacks to more than `YUMDRAKE_WORKSPACE_MAX_UNPACKED_BYTES` or holds more than `YUMDRAKE_WORKSPACE_MAX_ENTRIES` entries fails the step. File modes are not kept, and neither are empty folders. Git history, submodules and LFS files are not part of the archive.
 - A later step reads the folder like any other workspace path: `run-code` with `path: app` and `needs: [checkout-app]`.
 
+### triggers
+
+```yaml
+triggers:
+  - name: new-backend
+    on: new-version
+    group: backends
+    match: '^1\.\d+\.\d+$'
+    environment: dev-02
+  - name: from-pipeline
+    on: webhook
+    environment: dev-02
+    secret: pipeline_hook_key
+```
+
+A trigger starts a run without a person pressing Run. At most 5 per job; each has a `name` that is unique in the job.
+
+| Field | Meaning |
+| --- | --- |
+| `name` | Required. Lowercase letters, digits and hyphens. |
+| `on` | Required. `new-version` or `webhook`. |
+| `environment` | Required, written out: one environment the job offers. |
+| `group` | `new-version` only, required: a group of the job that needs a version. |
+| `match` | `new-version` only, optional: a regular expression the whole version must match. Default: the service's own `versions.pattern`. |
+| `secret` | `webhook` only, required: the name of a secret entry (Admin, Secrets) whose Secrets Manager value is the signing key. |
+| `allow_approval` | Optional. A trigger in an environment whose label needs approval is refused unless this is `true`; the run then waits for approval like any other. |
+| `inputs` | Optional values for the job's inputs, as a schedule keeps them; checked again at each firing. |
+
+Rules:
+
+- A trigger does nothing until a person who may run the job in that environment switches it on (Triggers tab of the job, or `yumdrake triggers enable`). That person is its **owner**; switching on is audited. Its runs are ordinary runs requested by the owner and pass every check theirs would: permission at that moment, freezes, quotas, approval. A refused firing is recorded with its reason.
+- Changing a trigger in the file (anything but `name`), including through an `include` or a renamed group or a changed list of the group's services, switches it off again until someone switches it on.
+- **new-version** lists the versions of the group's services every 2 minutes. Switching on records what exists and starts nothing. A version that appears afterwards, matches, exists for every service of the group and is the newest the source lists, by its own order starts one run with it. A version that appears later but sorts older than the newest version the source lists now (a `1.2.1` hotfix while `1.3.0` is listed) starts nothing: it is recorded as known and the firing history says `not started: 1.2.1 is older than 1.3.0`. Re-publishing an older version never starts a run; other groups that need a version get their newest matching version. Several new versions at once make one run for the newest; the others are recorded as skipped. No second run starts while the previous one is unfinished, or while the automatic restore it asked for with `on_failure.restore` is still running; the newest version waits in one slot. A failing run does not fire again for the same version. A source that cannot be listed backs off and its error shows on the trigger.
+- **webhook** takes `POST /api/v1/triggers/<id>/fire`; see [the how-to](how-to/start-a-run-from-a-trigger.md). Values in the body cannot set the environment, the services or the job. A body's `inputs` replace, name by name, the ones given when the trigger was switched on (`inputs:` in the file), and are checked like a person's.
+- The last 20 firings are shown on the trigger. A run it started says `Started by trigger <name>`.
+
 ### github-workflow
 
 ```yaml
@@ -678,7 +746,35 @@ Steps that run only after a run has failed, and whether Yumdrake then restores w
 - **Planned and approved with the run.** The failure steps are in the plan under "If the run fails", their locks are taken with the run's, and a failure step that changes another account triggers the same approval rule as an ordinary step. A failure step whose `when` is false for a service has no leg for it.
 - **When they run.** Once every ordinary leg is final and the run would end `failed` or `partially_succeeded` (some service did not get through), the steps are released: the run page says `Running the steps for a run that failed or partly failed` and the run keeps its locks until they are done. They run once, even across restarts of the orchestrator. They never run for a run that succeeded or was cancelled, or while a leg is `unknown`; once a person settles the unknown leg as failed they run. A person can cancel them, and the run still ends in the state its ordinary steps give it (`failed` or `partially_succeeded`). If a person releases the locks of a run by hand, its failure steps and automatic restore are skipped and the run says so.
 - **The end reason is kept.** If a failure step fails, the run's reason is the usual one for its end state (`no step succeeded` or `some steps did not succeed`) plus ` Also failed afterwards: <step>`, and the finished Slack message lists the failed step and service. The failure steps do not count towards "services updated" or "top failing services". A run that had to be reconciled by hand gets a second finished message with its final outcome.
-- **restore: true.** After the failure steps, Yumdrake creates the restore run that the Restore button would for that run, as the person who asked for it: every service the run changed, for a `failed` and a `partially_succeeded` run alike. The automatic restore also runs after a person cancelled the failure steps. It goes through every check of a manual restore: that person's permission at that moment, approval, open-run quotas and freezes. A restore that cannot be made leaves the run as it is and says why on the run page, in the audit log and in the finished message: `Could not restore automatically: <reason>` (`internal error` when something unexpected broke; the run log has the details). A run that changed nothing gets no restore. The finished message says `Restore run #N started automatically` when one was made. The restore run has no failure steps and never restores itself, and "Run the failed services again" builds a fresh run with its own failure steps. After an automatic restore of a partly failed run, start a full run instead: re-running only the failed services would leave the environment mixed (the failed services on the new version, the others restored to the old one).
+- **restore: true.** After the failure steps and then the `always` steps, Yumdrake creates the restore run that the Restore button would for that run, as the person who asked for it: every service the run changed, for a `failed` and a `partially_succeeded` run alike. The automatic restore also runs after a person cancelled the failure steps. It goes through every check of a manual restore: that person's permission at that moment, approval, open-run quotas and freezes. A restore that cannot be made leaves the run as it is and says why on the run page, in the audit log and in the finished message: `Could not restore automatically: <reason>` (`internal error` when something unexpected broke; the run log has the details). A run that changed nothing gets no restore. The finished message says `Restore run #N started automatically` when one was made. The restore run has no failure steps and never restores itself, and "Run the failed services again" builds a fresh run with its own failure steps. After an automatic restore of a partly failed run, start a full run instead: re-running only the failed services would leave the environment mixed (the failed services on the new version, the others restored to the old one).
+
+### on_success and always
+
+```yaml
+on_success:
+  steps:
+    - name: tell-team
+      use: slack-message
+      group: backends
+      channel: "#deploys"
+      text: "{service} {version} is live in {env}"
+
+always:
+  steps:
+    - name: start-cron-again
+      use: events-rule
+      group: schedulers
+      do: enable
+```
+
+`on_success` holds steps that run only after a run whose ordinary steps all succeeded (tell the team, tag the release). `always` holds steps that run whatever the outcome (switch a scheduler back on, lift a maintenance page). Each block has only the key `steps`, which is required. There is no `restore` here.
+
+- **Steps.** The rules of `on_failure.steps`: at most 10 each, written like ordinary steps (`needs`, `when`, `retry`, `timeout` and the fields of their action work), the same refused actions (`copy-config`, `ecs-deploy`, `lambda-deploy`, `s3-publish`, `ecr-promote`: `step "x" uses ecs-deploy, which on_success.steps does not allow: they cannot deploy a version`), no `include`, names unique across the whole job. A step may `need` only steps of its own block, so no step waits across blocks, and a step reads `{steps.<name>.<output>}` only from a step of its own block (an ordinary step may have failed or been skipped, and the plan cannot tell). `{input.<name>}` is checked in every block.
+- **Switching traffic.** `on_failure` and `always` steps may use `cf-origin` and `github-workflow`, and every other action except the five above, so a job can switch traffic or start a workflow after a failed deploy if its author writes that. Nothing else in Yumdrake does it for you. The approver sees these steps in the plan, under "If the run fails" and "In every case", marked by block, and approves them with the run.
+- **Planned and approved with the run.** Both blocks are in the plan, under "When the run succeeds" and "In every case", with their locks, accounts and capacity taken like any step's, and approved with the run. A step whose `when` is false for a service, or whose group has no selected service, has no leg.
+- **When they run.** Once every ordinary leg is final, in this order: the `on_success` steps if every ordinary leg succeeded, or the `on_failure` steps if the run would end `failed` or `partially_succeeded`; then the `always` steps; then the automatic restore of `on_failure.restore`, if it applies. A block runs once, even across restarts of the orchestrator, and starts when the one before it is over, whether or not that one succeeded. While they run the run page says `Running the steps for a finished run` (the `on_failure` text stays for its own steps) and the run keeps its locks. A person can cancel them: the `always` steps then do not run, and the end reason ends with `The always steps did not run: the run was cancelled.` (the finished message repeats it). Neither block runs after a cancel before the ordinary steps ended, or while a leg is `unknown`: once a person settles the unknown leg the run goes on where it was. The `on_success` steps of a failed run and the `on_failure` steps of a succeeded run are skipped, and so is a block that was never released when a person releases the run's locks by hand (the run says so in its note).
+- **How the run ends.** A run whose ordinary steps all succeeded and whose `on_success` or `always` step then failed ends `failed` with the reason `Failed afterwards: <step>` (several steps are listed with commas). The deploy itself did not fail, so this does not start the `on_failure` steps (no loop) and does not start an automatic restore; the finished Slack message says `Failed afterwards: <step> for <service>`. A run that failed or partly failed keeps its state and reason, with ` Also failed afterwards: <step>` added when an `always` step failed too, and its automatic restore still runs. The steps of these blocks do not count towards "services updated" or "top failing services". A leg of these blocks with an unknown outcome sends the run to `needs_reconciliation`; its final outcome is announced once more (a second finished message) after a person settles it.
+- **Run the failed services again.** It builds a fresh run of the job with its own blocks, for the services whose ordinary steps failed, were skipped or were cancelled. A step of these blocks that failed never selects a service: a run whose only failure is one of them is refused, because a run of the ordinary steps would change nothing.
 
 ### retry
 

@@ -148,3 +148,40 @@ func TestFinishedSucceededWithAllowedFailuresSaysSoAndNamesThem(t *testing.T) {
 		t.Errorf("headline = %s", headline)
 	}
 }
+
+// A run whose services all succeeded and whose step after it failed has no
+// failed service: the message says the run failed afterwards, in text and card.
+// A run that failed too keeps the "Also failed afterwards" wording.
+func TestFinishedNamesTheStepThatFailedAfterwards(t *testing.T) {
+	after := []Failure{{Service: "api", Step: "tell-team", Short: "channel not found"}}
+	e := baseEvent("finished", "failed")
+	e.Updated, e.Total, e.AlsoFailed, e.FailedAfterwards = 1, 1, after, true
+	text := Text(e, "https://yum.example.com")
+	if !strings.Contains(text, "\nFailed afterwards: tell-team for api (channel not found)\n") || strings.Contains(text, "Also failed") {
+		t.Errorf("text = %q", text)
+	}
+	if card := fmt.Sprint(Compose(e, "https://yum.example.com")); !strings.Contains(card, "Failed afterwards: tell-team for api") || strings.Contains(card, "Also failed") {
+		t.Errorf("card = %s", card)
+	}
+
+	e.FailedAfterwards, e.Failures = false, []Failure{{Service: "api", Step: "deploy", Short: "boom"}}
+	if text := Text(e, "https://yum.example.com"); !strings.Contains(text, "Also failed afterwards: tell-team for api") {
+		t.Errorf("text = %q", text)
+	}
+}
+
+func TestFinishedRepeatsThatTheAlwaysStepsDidNotRun(t *testing.T) {
+	e := baseEvent("finished", "succeeded")
+	e.Updated, e.Total = 1, 1
+	e.Run.EndReason = AlwaysDidNotRunNote
+	if text := Text(e, "https://yum.example.com"); !strings.Contains(text, "\n"+AlwaysDidNotRunNote+"\n") {
+		t.Errorf("text = %q", text)
+	}
+	if card := fmt.Sprint(Compose(e, "https://yum.example.com")); !strings.Contains(card, AlwaysDidNotRunNote) {
+		t.Errorf("card = %s", card)
+	}
+	e.Run.EndReason = ""
+	if text := Text(e, "https://yum.example.com"); strings.Contains(text, "always steps") {
+		t.Errorf("text = %q", text)
+	}
+}

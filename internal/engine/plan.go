@@ -193,15 +193,15 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 		}
 		skipped = append(skipped, skips...)
 	}
-	// Keep the steps that have a leg, in job order (the steps of the on_failure
-	// block come last). Whether anything would run is judged by the ordinary
-	// steps: a failure step runs only after one of them failed.
+	// Keep the steps that have a leg, in job order (the steps of the on_failure,
+	// on_success and always blocks come last). Whether anything would run is
+	// judged by the ordinary steps: the others run only after them.
 	kept := map[string]bool{}
 	ordinaryKept := 0
 	for _, step := range job.AllSteps() {
 		if len(legs[step.Name]) > 0 {
 			kept[step.Name] = true
-			if !step.OnFailure {
+			if step.Phase() == spec.PhaseRun {
 				ordinaryKept++
 			}
 		}
@@ -229,9 +229,7 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 			Name: step.Name, Use: step.Use, GroupID: step.Group, Position: int(index),
 			MaxParallel: step.MaxParallel, Timeout: step.Timeout, Needs: encoded, Phase: store.PhaseRun,
 		}
-		if step.OnFailure {
-			runStep.Phase = store.PhaseOnFailure
-		}
+		runStep.Phase = step.Phase() // the store's phase names are the spec's
 		runStep.AllowFailure = step.AllowFailure
 		if step.Retry != nil {
 			runStep.RetryAttempts, runStep.RetryWait = step.Retry.Attempts, step.Retry.Wait

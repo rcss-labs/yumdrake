@@ -410,11 +410,11 @@ func (e *Engine) RerunSelection(ctx context.Context, p auth.Principal, sourceRun
 	if err != nil {
 		return 0, "", nil, fmt.Errorf("re-run failed services of run %d: %w", sourceRunID, err)
 	}
-	afterwards := failureStepIDs(steps) // the new run has failure steps of its own; these say nothing about the services
-	allowed := allowedStepIDs(steps)    // a leg allowed to fail did not fail its service: it is not run again
-	versions := map[string]string{}     // the version of each service with a leg that did not succeed
+	afterwards := afterStepPhases(steps) // the new run has the after-steps of its own; these say nothing about the services
+	allowed := allowedStepIDs(steps)     // a leg allowed to fail did not fail its service: it is not run again
+	versions := map[string]string{}      // the version of each service with a leg that did not succeed
 	for _, leg := range legs {
-		if isFailureLeg(leg, afterwards) || isAllowedFailure(leg, allowed) {
+		if isAfterLeg(leg, afterwards) || isAllowedFailure(leg, allowed) {
 			continue
 		}
 		if leg.Kind == "step" && (leg.State == legFailed || leg.State == legSkipped || leg.State == legCancelled) {
@@ -422,7 +422,16 @@ func (e *Engine) RerunSelection(ctx context.Context, p auth.Principal, sourceRun
 		}
 	}
 	if len(versions) == 0 {
-		return 0, "", nil, fmt.Errorf("re-run failed services of run %d: %w: no service of run #%d failed, was skipped or was cancelled", sourceRunID, ErrWrongState, sourceRunID)
+		why := ""
+		for _, leg := range legs {
+			if isAfterLeg(leg, afterwards) && leg.State == legFailed {
+				// The steps that run after the run are planned again with the new run,
+				// whatever it re-runs: a run of the ordinary steps would change nothing.
+				why = "; only steps that run after the run (on_failure, on_success, always) failed, and they are not re-run on their own"
+				break
+			}
+		}
+		return 0, "", nil, fmt.Errorf("re-run failed services of run %d: %w: no service of run #%d failed, was skipped or was cancelled%s", sourceRunID, ErrWrongState, sourceRunID, why)
 	}
 	var original Selection
 	if err := json.Unmarshal(source.Selection, &original); err != nil {

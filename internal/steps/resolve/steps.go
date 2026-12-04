@@ -61,7 +61,7 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 		runs, err := step.RunsFor(s.t.env, values)
 		if err != nil {
 			s.add(&s.core, checkPlaceholders+" "+step.Name, "failed", err.Error())
-			s.svc.Steps = append(s.svc.Steps, manifest.StepPlan{Name: step.Name, Use: step.Use, Do: step.Do, OnFailure: step.OnFailure, Unreadable: true})
+			s.svc.Steps = append(s.svc.Steps, manifest.StepPlan{Name: step.Name, Use: step.Use, Do: step.Do, OnFailure: step.OnFailure, Phase: planPhase(step), Unreadable: true})
 			continue
 		}
 		if runs {
@@ -97,12 +97,12 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 		expanded, err := step.WithHealth(s.t.env.Health).Expand(stepValues)
 		if err != nil {
 			s.add(&s.core, name, "failed", err.Error())
-			s.svc.Steps = append(s.svc.Steps, manifest.StepPlan{Name: step.Name, Use: step.Use, Do: step.Do, OnFailure: step.OnFailure, Unreadable: true})
+			s.svc.Steps = append(s.svc.Steps, manifest.StepPlan{Name: step.Name, Use: step.Use, Do: step.Do, OnFailure: step.OnFailure, Phase: planPhase(step), Unreadable: true})
 			continue
 		}
 		if problems := expanded.CheckExpanded(); len(problems) > 0 {
 			s.add(&s.core, name, "failed", strings.Join(problems, "; "))
-			s.svc.Steps = append(s.svc.Steps, manifest.StepPlan{Name: step.Name, Use: step.Use, Do: step.Do, OnFailure: step.OnFailure, Unreadable: true})
+			s.svc.Steps = append(s.svc.Steps, manifest.StepPlan{Name: step.Name, Use: step.Use, Do: step.Do, OnFailure: step.OnFailure, Phase: planPhase(step), Unreadable: true})
 			continue
 		}
 		plan := s.stepPlanOf(expanded)
@@ -226,7 +226,7 @@ func (s *serviceRun) stepPlanOf(step spec.Step) manifest.StepPlan {
 		}
 		return account
 	}
-	plan := manifest.StepPlan{Name: step.Name, Use: step.Use, Do: step.Do, FillIn: step.OutputFields(), OnFailure: step.OnFailure, AllowFailure: step.AllowFailure}
+	plan := manifest.StepPlan{Name: step.Name, Use: step.Use, Do: step.Do, FillIn: step.OutputFields(), OnFailure: step.OnFailure, Phase: planPhase(step), AllowFailure: step.AllowFailure}
 	if step.Retry != nil {
 		plan.Retry = &manifest.PlannedRetry{Attempts: step.Retry.Attempts, Wait: step.Retry.Wait}
 	}
@@ -820,4 +820,13 @@ func (s *serviceRun) checkVersionExists(ctx context.Context) {
 	default:
 		s.add(&s.core, checkVersionExists, "passed", target+" exists, read with account "+account)
 	}
+}
+
+// planPhase is the phase a step's plan entry records: "" for an ordinary step,
+// else the block the step belongs to (on_failure, on_success or always).
+func planPhase(step spec.Step) string {
+	if phase := step.Phase(); phase != spec.PhaseRun {
+		return phase
+	}
+	return ""
 }

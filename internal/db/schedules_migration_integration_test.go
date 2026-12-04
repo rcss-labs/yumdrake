@@ -5,6 +5,7 @@ package db
 import (
 	"context"
 	"io/fs"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -58,6 +59,12 @@ func TestSchedulesMigrationGoesDownAndUpAgain(t *testing.T) {
 	if _, err := provider.Down(ctx); err != nil { // the step allow_failure migration
 		t.Fatalf("down (step allow_failure): %v", err)
 	}
+	if _, err := provider.Down(ctx); err != nil { // the on_success migration
+		t.Fatalf("down (on_success): %v", err)
+	}
+	if _, err := provider.Down(ctx); err != nil { // the triggers migration
+		t.Fatalf("down (triggers): %v", err)
+	}
 	if _, err := provider.Down(ctx); err != nil { // the on_failure migration
 		t.Fatalf("down (on_failure): %v", err)
 	}
@@ -105,5 +112,59 @@ func TestSchedulesMigrationGoesDownAndUpAgain(t *testing.T) {
 	}
 	if _, err := pool.Exec(ctx, "INSERT INTO grants (group_id, action) VALUES ($1, 'manage_schedules')", groupID); err != nil {
 		t.Fatalf("grant after up again: %v", err)
+	}
+}
+
+// The triggers migration adds its value next to on_failure's and, going down,
+// takes only its own away: runs started by on_failure stay valid.
+func TestTriggersMigrationKeepsOnFailureInTheViaConstraint(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dbURL := testdb.New(t)
+	if err := Migrate(ctx, dbURL); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+	pool, err := Open(ctx, dbURL)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer pool.Close()
+	via := func() string {
+		var def string
+		if err := pool.QueryRow(ctx, `SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'runs_via_check' AND conrelid = 'runs'::regclass`).Scan(&def); err != nil {
+			t.Fatalf("read constraint: %v", err)
+		}
+		return def
+	}
+	for _, want := range []string{"'web'", "'cli'", "'schedule'", "'on_failure'", "'trigger'"} {
+		if !strings.Contains(via(), want) {
+			t.Errorf("runs_via_check = %s, lacks %s", via(), want)
+		}
+	}
+	connConfig, err := pgx.ParseConfig(dbURL)
+	if err != nil {
+		t.Fatalf("parse url: %v", err)
+	}
+	sqlDB := stdlib.OpenDB(*connConfig)
+	defer func() { _ = sqlDB.Close() }()
+	migrations, err := fs.Sub(migrationFiles, "migrations")
+	if err != nil {
+		t.Fatalf("sub: %v", err)
+	}
+	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations)
+	if err != nil {
+		t.Fatalf("provider: %v", err)
+	}
+	if _, err := provider.Down(ctx); err != nil { // the step allow_failure migration
+		t.Fatalf("down (step allow_failure): %v", err)
+	}
+	if _, err := provider.Down(ctx); err != nil { // the on_success migration
+		t.Fatalf("down (on_success): %v", err)
+	}
+	if _, err := provider.Down(ctx); err != nil { // the triggers migration
+		t.Fatalf("down: %v", err)
+	}
+	if got := via(); !strings.Contains(got, "'on_failure'") || strings.Contains(got, "'trigger'") {
+		t.Errorf("after the triggers migration went down, runs_via_check = %s; want on_failure kept and trigger gone", got)
 	}
 }

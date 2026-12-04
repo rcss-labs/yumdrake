@@ -45,11 +45,14 @@ type Run struct {
 	// EndReason says in plain words why the run ended; empty until it is final.
 	EndReason   string
 	RequestedBy int64
-	Via         string // "web" | "cli" | "schedule"
+	Via         string // "web" | "cli" | "schedule" | "trigger"
 	ParentRunID *int64
 	// ScheduleID is the schedule that started the run (via "schedule"); nil when
 	// there is none or the schedule was deleted.
-	ScheduleID        *int64
+	ScheduleID *int64
+	// TriggerID is the trigger that started the run (via "trigger"); nil when
+	// there is none or the trigger was deleted.
+	TriggerID         *int64
 	CancelRequestedBy *int64
 	CreatedAt         time.Time
 	// StateChangedAt is when the run last went through UpdateRunState (or was
@@ -59,6 +62,9 @@ type Run struct {
 	// FailureStepsStartedAt is when the run released the steps of the job's
 	// on_failure block; nil until then, and for a run of a job without one.
 	FailureStepsStartedAt *time.Time
+	// SuccessStepsStartedAt and AlwaysStepsStartedAt are the same for the job's
+	// on_success and always blocks.
+	SuccessStepsStartedAt, AlwaysStepsStartedAt *time.Time
 	// RestoreNote says why the automatic restore of a failed run could not be
 	// created ("Could not restore automatically: ..."); empty when there is
 	// nothing to say.
@@ -70,7 +76,29 @@ type Run struct {
 const (
 	PhaseRun       = "run"
 	PhaseOnFailure = "on_failure"
+	PhaseOnSuccess = "on_success"
+	PhaseAlways    = "always"
 )
+
+// PhaseStartedAt is when the run released the steps of the phase, nil until it
+// did (and always nil for PhaseRun, which is never held back).
+func (r Run) PhaseStartedAt(phase string) *time.Time {
+	switch phase {
+	case PhaseOnFailure:
+		return r.FailureStepsStartedAt
+	case PhaseOnSuccess:
+		return r.SuccessStepsStartedAt
+	case PhaseAlways:
+		return r.AlwaysStepsStartedAt
+	}
+	return nil
+}
+
+// AnyPhaseStarted says the run released the steps of at least one phase that
+// runs after its ordinary steps.
+func (r Run) AnyPhaseStarted() bool {
+	return r.FailureStepsStartedAt != nil || r.SuccessStepsStartedAt != nil || r.AlwaysStepsStartedAt != nil
+}
 
 // RunStep is one step of a run's plan, copied from the job when the run is
 // created.
@@ -86,7 +114,7 @@ type RunStep struct {
 	// step without retry); RetryWait is the pause before each new try.
 	RetryAttempts int
 	RetryWait     time.Duration
-	// Phase is PhaseRun or PhaseOnFailure; "" on a step about to be inserted
+	// Phase is one of the Phase constants; "" on a step about to be inserted
 	// means PhaseRun.
 	Phase string
 	// AllowFailure says a leg of the step that failed its last try does not
@@ -112,21 +140,22 @@ const (
 )
 
 // finalRunStates are the states a run never leaves.
-const finalRunStatesSQL = `('succeeded', 'partially_succeeded', 'failed', 'cancelled', 'rejected', 'expired', 'invalidated')`
+// FinalRunStatesSQL is the SQL list of the states a run cannot leave.
+const FinalRunStatesSQL = `('succeeded', 'partially_succeeded', 'failed', 'cancelled', 'rejected', 'expired', 'invalidated')`
 
 const runColumns = `id, kind, job_source_id, job_id, job_snapshot, inventory_commit, job_commit,
 	inventory_snapshot_id, environment, label, aws_account, folder_id, selection, lock_resources, manifest, manifest_id,
-	approval_required, auto_start, state, wait_reason, end_reason, requested_by, via, parent_run_id, schedule_id,
+	approval_required, auto_start, state, wait_reason, end_reason, requested_by, via, parent_run_id, schedule_id, trigger_id,
 	cancel_requested_by, cancel_requested_at, created_at, state_changed_at, started_at, finished_at, skipped_steps, inputs,
-	failure_steps_started_at, restore_note`
+	failure_steps_started_at, restore_note, success_steps_started_at, always_steps_started_at`
 
 func scanRun(r rowScanner) (Run, error) {
 	var x Run
 	err := r.Scan(&x.ID, &x.Kind, &x.JobSourceID, &x.JobID, &x.JobSnapshot, &x.InventoryCommit, &x.JobCommit,
 		&x.InventorySnapshotID, &x.Environment, &x.Label, &x.AWSAccount, &x.FolderID, &x.Selection, &x.LockResources, &x.Manifest, &x.ManifestID,
-		&x.ApprovalRequired, &x.AutoStart, &x.State, &x.WaitReason, &x.EndReason, &x.RequestedBy, &x.Via, &x.ParentRunID, &x.ScheduleID,
+		&x.ApprovalRequired, &x.AutoStart, &x.State, &x.WaitReason, &x.EndReason, &x.RequestedBy, &x.Via, &x.ParentRunID, &x.ScheduleID, &x.TriggerID,
 		&x.CancelRequestedBy, &x.CancelRequestedAt, &x.CreatedAt, &x.StateChangedAt, &x.StartedAt, &x.FinishedAt, &x.SkippedSteps, &x.Inputs,
-		&x.FailureStepsStartedAt, &x.RestoreNote)
+		&x.FailureStepsStartedAt, &x.RestoreNote, &x.SuccessStepsStartedAt, &x.AlwaysStepsStartedAt)
 	return x, err
 }
 
@@ -165,14 +194,14 @@ func InsertRun(ctx context.Context, db DBTX, r Run, steps []RunStep, legs []Leg)
 		`INSERT INTO runs (kind, job_source_id, job_id, job_snapshot, inventory_commit, job_commit,
 			inventory_snapshot_id, environment, label, aws_account, folder_id, selection, lock_resources,
 			manifest, manifest_id, approval_required, auto_start, state, wait_reason, requested_by, via,
-			parent_run_id, schedule_id, created_at, state_changed_at, skipped_steps, inputs)
+			parent_run_id, schedule_id, trigger_id, created_at, state_changed_at, skipped_steps, inputs)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20,
-			$21, $22, $23, coalesce($24::timestamptz, now()), coalesce($24::timestamptz, now()), $25::jsonb, $26::jsonb)
+			$21, $22, $23, $24, coalesce($25::timestamptz, now()), coalesce($25::timestamptz, now()), $26::jsonb, $27::jsonb)
 		 RETURNING `+runColumns,
 		r.Kind, r.JobSourceID, r.JobID, r.JobSnapshot, r.InventoryCommit, r.JobCommit,
 		r.InventorySnapshotID, r.Environment, r.Label, r.AWSAccount, r.FolderID, r.Selection, lockResources,
 		r.Manifest, r.ManifestID, r.ApprovalRequired, r.AutoStart, r.State, r.WaitReason, r.RequestedBy, r.Via,
-		r.ParentRunID, r.ScheduleID, created, skippedSteps, inputs)
+		r.ParentRunID, r.ScheduleID, r.TriggerID, created, skippedSteps, inputs)
 	run, err := scanRun(row)
 	if err != nil {
 		return Run{}, fmt.Errorf("insert run: %w", mapError(err))
@@ -296,7 +325,7 @@ func escapeLike(s string) string {
 
 // ActiveRunIDs returns, in ascending order, every run not in a final state.
 func ActiveRunIDs(ctx context.Context, db DBTX) ([]int64, error) {
-	rows, err := db.Query(ctx, "SELECT id FROM runs WHERE state NOT IN "+finalRunStatesSQL+" ORDER BY id")
+	rows, err := db.Query(ctx, "SELECT id FROM runs WHERE state NOT IN "+FinalRunStatesSQL+" ORDER BY id")
 	if err != nil {
 		return nil, fmt.Errorf("active run ids: %w", mapError(err))
 	}
@@ -326,8 +355,8 @@ func UpdateRunState(ctx context.Context, tx DBTX, id int64, state, waitReason st
 	tag, err := tx.Exec(ctx,
 		`UPDATE runs SET state = $2, wait_reason = $3, state_changed_at = CASE WHEN state IS DISTINCT FROM $2 THEN $4 ELSE state_changed_at END,
 			started_at = CASE WHEN $2 = 'running' THEN coalesce(started_at, $4) ELSE started_at END,
-			finished_at = CASE WHEN $2 IN `+finalRunStatesSQL+` THEN $4 ELSE finished_at END
-		 WHERE id = $1 AND state NOT IN `+finalRunStatesSQL, id, state, waitReason, dbTime(at))
+			finished_at = CASE WHEN $2 IN `+FinalRunStatesSQL+` THEN $4 ELSE finished_at END
+		 WHERE id = $1 AND state NOT IN `+FinalRunStatesSQL, id, state, waitReason, dbTime(at))
 	if err != nil {
 		return fmt.Errorf("update run state: %w", mapError(err))
 	}
@@ -344,16 +373,28 @@ func UpdateRunState(ctx context.Context, tx DBTX, id int64, state, waitReason st
 	return fmt.Errorf("update run state: %w", ErrRunFinal)
 }
 
-// MarkFailureStepsStarted records, once, when the run released the steps of its
-// on_failure block. The caller holds the run lock.
-func MarkFailureStepsStarted(ctx context.Context, tx DBTX, id int64, at time.Time) error {
+// MarkPhaseStarted records, once, when the run released the steps of a phase
+// (PhaseOnFailure, PhaseOnSuccess or PhaseAlways). A second call keeps the first
+// time. The caller holds the run lock.
+func MarkPhaseStarted(ctx context.Context, tx DBTX, id int64, phase string, at time.Time) error {
+	var column string
+	switch phase {
+	case PhaseOnFailure:
+		column = "failure_steps_started_at"
+	case PhaseOnSuccess:
+		column = "success_steps_started_at"
+	case PhaseAlways:
+		column = "always_steps_started_at"
+	default:
+		return fmt.Errorf("mark %s steps started: %w: not a phase that is held back", phase, ErrInvalid)
+	}
 	tag, err := tx.Exec(ctx,
-		"UPDATE runs SET failure_steps_started_at = coalesce(failure_steps_started_at, $2) WHERE id = $1", id, dbTime(at))
+		"UPDATE runs SET "+column+" = coalesce("+column+", $2) WHERE id = $1", id, dbTime(at))
 	if err != nil {
-		return fmt.Errorf("mark failure steps started: %w", mapError(err))
+		return fmt.Errorf("mark %s steps started: %w", phase, mapError(err))
 	}
 	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("mark failure steps started: %w", ErrNotFound)
+		return fmt.Errorf("mark %s steps started: %w", phase, ErrNotFound)
 	}
 	return nil
 }
@@ -445,17 +486,20 @@ type RunNames struct {
 	// schedule started. The run ran as RequestedByName, not as the schedule's
 	// current owner, who may be someone who edited it since.
 	ScheduleName string
+	// TriggerName names the trigger that started the run, as ScheduleName does.
+	TriggerName string
 }
 
 // NamesOfRuns reads the names of the given runs in one query. A run id that does not exist is absent from the map.
 func NamesOfRuns(ctx context.Context, db DBTX, runIDs []int64) (map[int64]RunNames, error) {
 	rows, err := db.Query(ctx,
 		`SELECT r.id, js.title, COALESCE(NULLIF(u.name, ''), u.email),
-			COALESCE(sc.name, '')
+			COALESCE(sc.name, ''), COALESCE(tr.name, '')
 		 FROM runs r
 		 JOIN job_sources js ON js.id = r.job_source_id
 		 JOIN users u ON u.id = r.requested_by
 		 LEFT JOIN schedules sc ON sc.id = r.schedule_id
+		 LEFT JOIN triggers tr ON tr.id = r.trigger_id
 		 WHERE r.id = ANY($1)`, runIDs)
 	if err != nil {
 		return nil, fmt.Errorf("names of runs: %w", mapError(err))
@@ -465,7 +509,7 @@ func NamesOfRuns(ctx context.Context, db DBTX, runIDs []int64) (map[int64]RunNam
 	for rows.Next() {
 		var id int64
 		var n RunNames
-		if err := rows.Scan(&id, &n.JobName, &n.RequestedByName, &n.ScheduleName); err != nil {
+		if err := rows.Scan(&id, &n.JobName, &n.RequestedByName, &n.ScheduleName, &n.TriggerName); err != nil {
 			return nil, fmt.Errorf("names of runs: %w", mapError(err))
 		}
 		names[id] = n
@@ -520,26 +564,28 @@ func AllowFailureStepIDsOfRuns(ctx context.Context, db DBTX, runIDs []int64) (ma
 	return ids, nil
 }
 
-// FailureStepIDsOfRuns lists the ids of the steps that belong to the on_failure
-// block of the given runs, in one query.
-func FailureStepIDsOfRuns(ctx context.Context, db DBTX, runIDs []int64) (map[int64]bool, error) {
-	rows, err := db.Query(ctx, `SELECT id FROM run_steps WHERE run_id = ANY($1) AND phase = $2`, runIDs, PhaseOnFailure)
+// AfterStepIDsOfRuns lists the ids of the steps of the given runs that belong to
+// a block that runs after the run's ordinary steps (on_failure, on_success or
+// always), with the phase of each, in one query.
+func AfterStepIDsOfRuns(ctx context.Context, db DBTX, runIDs []int64) (map[int64]string, error) {
+	rows, err := db.Query(ctx, `SELECT id, phase FROM run_steps WHERE run_id = ANY($1) AND phase <> $2`, runIDs, PhaseRun)
 	if err != nil {
-		return nil, fmt.Errorf("failure steps of runs: %w", mapError(err))
+		return nil, fmt.Errorf("steps after the run: %w", mapError(err))
 	}
 	defer rows.Close()
-	ids := map[int64]bool{}
+	phases := map[int64]string{}
 	for rows.Next() {
 		var id int64
-		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("failure steps of runs: %w", mapError(err))
+		var phase string
+		if err := rows.Scan(&id, &phase); err != nil {
+			return nil, fmt.Errorf("steps after the run: %w", mapError(err))
 		}
-		ids[id] = true
+		phases[id] = phase
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("failure steps of runs: %w", mapError(err))
+		return nil, fmt.Errorf("steps after the run: %w", mapError(err))
 	}
-	return ids, nil
+	return phases, nil
 }
 
 // AutomaticRestoreOf is the restore run a failed run asked for itself (its

@@ -109,6 +109,61 @@
         }
       }
     },
+    "triggers": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 5,
+      "description": "Start a run without a person pressing Run. A trigger does nothing until a person who may run the job in its environment switches it on; changing it switches it off again.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "on", "environment"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+            "description": "Unique in the job."
+          },
+          "on": {
+            "enum": ["new-version", "webhook"],
+            "description": "new-version starts a run when a version appears; webhook starts one when a request signed with the secret arrives."
+          },
+          "group": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+            "description": "new-version only: a group of the job that needs a version."
+          },
+          "match": {
+            "type": "string",
+            "description": "new-version only: a regular expression the whole version must match (default: the service's versions.pattern)."
+          },
+          "environment": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+            "description": "The one environment the trigger starts runs in."
+          },
+          "secret": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "description": "webhook only: the name of the stored secret whose value signs requests."
+          },
+          "allow_approval": {
+            "type": "boolean",
+            "description": "Allow the trigger in an environment that needs approval; its runs then wait for approval."
+          },
+          "inputs": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Values for the job's inputs.",
+            "patternProperties": {
+              "^[a-z][a-z0-9_]{0,31}$": {
+                "type": ["string", "integer", "boolean"]
+              }
+            }
+          }
+        }
+      }
+    },
     "groups": {
       "type": "object",
       "minProperties": 1,
@@ -241,6 +296,36 @@
         "restore": {
           "type": "boolean",
           "description": "After the steps (or at once when there are none), create the restore run the Restore button would, as the person who asked for the run. Every rule of a manual restore applies."
+        }
+      }
+    },
+    "on_success": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["steps"],
+      "description": "Steps that run only after a run whose steps all succeeded (planned and approved with the run, held back until then). A run that failed, partly succeeded, was cancelled or still has an unknown outcome runs none of them. A failing step makes the run end failed (\"Failed afterwards\") without starting on_failure or a restore.",
+      "properties": {
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "description": "Ordinary steps, with names unique across the job and needs only among themselves. copy-config, ecs-deploy, lambda-deploy, s3-publish and ecr-promote are not allowed here, and neither is include.",
+          "items": { "$ref": "#/$defs/step" }
+        }
+      }
+    },
+    "always": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["steps"],
+      "description": "Steps that run after every run that was not cancelled, whatever its outcome, once the on_failure or on_success steps have finished. A run that was cancelled or still has an unknown outcome runs none of them.",
+      "properties": {
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "description": "Ordinary steps, with names unique across the job and needs only among themselves. copy-config, ecs-deploy, lambda-deploy, s3-publish and ecr-promote are not allowed here, and neither is include.",
+          "items": { "$ref": "#/$defs/step" }
         }
       }
     }

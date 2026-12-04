@@ -142,6 +142,42 @@ function stepFacts(step: JobStep): string[] {
   ];
 }
 
+/** The steps of one of the blocks that run after the run, as the Definition tab lists them. */
+function AfterStepsCard({
+  title,
+  note,
+  steps,
+  groupLabel,
+}: {
+  title: string;
+  note?: string;
+  steps: JobStep[];
+  groupLabel: (id: string) => string;
+}) {
+  return (
+    <Card className="job-section">
+      <h2>{title}</h2>
+      {note && <p className="job-sub">{note}</p>}
+      <ul className="job-list">
+        {steps.map((step) => (
+          <li key={step.name} aria-label={step.name}>
+            <div className="job-step-head">
+              <span className="mono job-name">{step.name}</span>
+              <Tag className="mono">{step.use}</Tag>
+            </div>
+            <div className="job-sub">Group: {groupLabel(step.group)}</div>
+            {stepFacts(step).map((text) => (
+              <div key={text} className="job-sub">
+                {text}
+              </div>
+            ))}
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
 /** The webhook's host only: its path or query can hold a token. */
 function webhookHost(url: string) {
   try {
@@ -171,6 +207,8 @@ export function DefinitionTab({ job, routeId, canSync }: DefinitionTabProps) {
   const steps = definition?.steps ?? [];
   const failureSteps = definition?.on_failure?.steps ?? [];
   const restoresOnFailure = definition?.on_failure?.restore === true;
+  const successSteps = definition?.on_success?.steps ?? [];
+  const alwaysSteps = definition?.always?.steps ?? [];
   const groupLabel = (id: string) =>
     groups.find((group) => group.id === id)?.label ?? id;
 
@@ -353,6 +391,21 @@ export function DefinitionTab({ job, routeId, canSync }: DefinitionTabProps) {
                 ))}
               </ul>
             </Card>
+          )}
+          {successSteps.length > 0 && (
+            <AfterStepsCard
+              title="When the run succeeds"
+              steps={successSteps}
+              groupLabel={groupLabel}
+            />
+          )}
+          {alwaysSteps.length > 0 && (
+            <AfterStepsCard
+              title="In every case"
+              note="Runs after the steps above, whatever the outcome (not after a cancel)."
+              steps={alwaysSteps}
+              groupLabel={groupLabel}
+            />
           )}
         </div>
       )}

@@ -117,3 +117,20 @@ func TestKnownFieldsListAllowFailureOnEveryStep(t *testing.T) {
 		t.Error("on_failure.steps[].allow_failure is not a known field")
 	}
 }
+
+// A reader of an allowed step is refused in every block, not only in steps.
+func TestAReaderOfAnAllowedStepIsRefusedInEveryBlock(t *testing.T) {
+	const writer = `    - {name: w, use: run-code, group: site, image: "node:20.13.1", code: "true", outputs: [bundle], allow_failure: true}` + "\n"
+	const reader = `    - {name: p, use: run-code, group: site, image: "node:20.13.1", code: "true", env: {B: "{steps.w.bundle}"}, needs: [w]}` + "\n"
+	for _, block := range []string{"on_failure", "on_success", "always"} {
+		t.Run(block, func(t *testing.T) {
+			text := jobYAML(siteGroup, `  - {name: first, use: run-code, group: site, image: "node:20.13.1", code: "true"}`+"\n") +
+				block + ":\n  steps:\n" + writer + reader
+			job, problems := ParseJob("jobs/frontend.yaml", []byte(text))
+			if len(problems) > 0 {
+				t.Fatalf("parse: %v", problems)
+			}
+			expectProblem(t, ValidateJob(job, genericInventory(t, apiService, siteService)), `step "p" reads what step "w" writes, and "w" may fail`)
+		})
+	}
+}

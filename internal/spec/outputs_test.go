@@ -118,7 +118,7 @@ func TestOutputUseRefusals(t *testing.T) {
 		{"unknown step", siteGroup, strings.Replace(tellStep, "{steps.build.bundle}", "{steps.nope.bundle}", 1), `step "tell" uses {steps.nope.bundle}, but there is no step "nope"`},
 		{"undeclared name", siteGroup, buildStep + strings.Replace(tellStep, "{steps.build.bundle}", "{steps.build.other}", 1), `step "build" declares no output "other"`},
 		{"producer declares none", siteGroup, strings.Replace(buildStep, ", outputs: [bundle]", "", 1) + tellStep, `step "build" declares no output "bundle"`},
-		{"producer is not run-code", siteGroup, `  - {name: build, use: verify, group: site, url: "http://example.com"}` + "\n" + tellStep, `step "build" declares no output "bundle"`},
+		{"producer is not run-code", siteGroup, `  - {name: build, use: verify, group: site, url: "http://example.com"}` + "\n" + tellStep, `step "build" (verify) has no outputs`},
 		{"producer in another group", bothGroup, buildStep + strings.Replace(tellStep, "group: site", "group: both", 1), `but step "build" is in group "site", not in group "both"`},
 		{"producer skipped by its when where the reader runs", siteGroup, strings.Replace(buildStep, "outputs: [bundle]}", `outputs: [bundle], when: '{label} == "prod"'}`, 1) + tellStep, `step "tell" uses {steps.build.bundle}, but step "build", which writes it, is skipped by its when for service "site" in environment "dev-1"`},
 		{"reader and producer with the same when", siteGroup, strings.Replace(buildStep, "outputs: [bundle]}", `outputs: [bundle], when: '{label} == "prod"'}`, 1) + strings.Replace(tellStep, "needs: [build]}", `needs: [build], when: '{label} == "prod"'}`, 1), ""},
@@ -159,42 +159,51 @@ var readableOutputFields = map[string]string{"run-code": "env", "slack-message":
 
 func TestAnOutputCannotShapeThePlan(t *testing.T) {
 	exempt := map[string]bool{"code": true, "outputs": true} // code is shell text that is never filled in
-	tested := 0
-	for _, field := range stepFields {
-		if exempt[field] {
-			continue
-		}
-		use := "verify"
-		if uses := StepFieldUses(field); len(uses) > 0 {
-			use = uses[0]
-		}
-		if readableOutputFields[use] == field {
-			continue
-		}
-		t.Run(field, func(t *testing.T) {
-			value := outputShapes[field]
-			if value == "" {
-				value = `"{steps.build.bundle}"`
-			}
-			if field == "name" || field == "use" || field == "group" {
-				value = `"{steps.build.bundle}"`
-			}
-			base := map[string]string{"name": "tell", "use": use, "group": "site"}
-			if _, own := base[field]; own {
-				base[field] = value
-			}
-			step := fmt.Sprintf("  - {name: %s, use: %s, group: %s", base["name"], base["use"], base["group"])
-			for _, key := range []string{field} {
-				if key != "name" && key != "use" && key != "group" {
-					step += fmt.Sprintf(", %s: %s", key, value)
-				}
-			}
-			step += "}\n"
-			_, problems := ParseJob("jobs/frontend.yaml", []byte(jobYAML(siteGroup, buildStep+step)))
-			expectProblem(t, problems, fmt.Sprintf("{steps.build.bundle} cannot be used in %s: the value is not known when the run is planned", field))
-		})
-		tested++
+	// The refusal is by field, whoever produces the value: the table runs for a
+	// run-code producer and for an action with a fixed output.
+	producers := []struct{ name, step, ref string }{
+		{"run-code", buildStep, "{steps.build.bundle}"},
+		{"git-checkout", `  - {name: build, use: git-checkout, group: site, repo: example-org/example-app, ref: main, to: app}` + "\n", "{steps.build.commit}"},
 	}
+	tested := 0
+	for _, producer := range producers {
+		for _, field := range stepFields {
+			if exempt[field] {
+				continue
+			}
+			use := "verify"
+			if uses := StepFieldUses(field); len(uses) > 0 {
+				use = uses[0]
+			}
+			if readableOutputFields[use] == field {
+				continue
+			}
+			t.Run(producer.name+"/"+field, func(t *testing.T) {
+				value := strings.ReplaceAll(outputShapes[field], "{steps.build.bundle}", producer.ref)
+				if value == "" {
+					value = `"` + producer.ref + `"`
+				}
+				if field == "name" || field == "use" || field == "group" {
+					value = `"` + producer.ref + `"`
+				}
+				base := map[string]string{"name": "tell", "use": use, "group": "site"}
+				if _, own := base[field]; own {
+					base[field] = value
+				}
+				step := fmt.Sprintf("  - {name: %s, use: %s, group: %s", base["name"], base["use"], base["group"])
+				for _, key := range []string{field} {
+					if key != "name" && key != "use" && key != "group" {
+						step += fmt.Sprintf(", %s: %s", key, value)
+					}
+				}
+				step += "}\n"
+				_, problems := ParseJob("jobs/frontend.yaml", []byte(jobYAML(siteGroup, producer.step+step)))
+				expectProblem(t, problems, fmt.Sprintf("%s cannot be used in %s: the value is not known when the run is planned", producer.ref, field))
+			})
+			tested++
+		}
+	}
+	tested /= len(producers)
 	if tested < 40 {
 		t.Errorf("only %d fields were tested; stepFields lost entries?", tested)
 	}

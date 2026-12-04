@@ -252,6 +252,23 @@ describe("the job page", () => {
     expect(within(probe).getByText("Expects status 204")).toBeInTheDocument();
   });
 
+  it("lists the steps that run when the run succeeds and in every case, each in a section of its own", async () => {
+    makeTwoGroupJob();
+    const definition = mockState().jobs.find((job) => job.id === 1)!.definition!;
+    const step = (name: string, use: string) => ({
+      name, use, group: "backends", max_parallel: 0, timeout: 0, needs: [], line: 40,
+    });
+    definition.on_success = { steps: [step("tell-team", "slack-message")] };
+    definition.always = { steps: [step("start-cron-again", "events-rule")] };
+    renderJob("/jobs/deploy-backend?tab=definition");
+    const panel = await definitionPanel();
+    const success = within(panel).getByRole("heading", { name: "When the run succeeds" }).closest("section, div")!;
+    expect(within(success as HTMLElement).getByRole("listitem", { name: "tell-team" })).toBeInTheDocument();
+    const always = within(panel).getByRole("heading", { name: "In every case" }).closest("section, div")!;
+    expect(within(always as HTMLElement).getByRole("listitem", { name: "start-cron-again" })).toBeInTheDocument();
+    expect(within(always as HTMLElement).queryByRole("listitem", { name: "tell-team" })).not.toBeInTheDocument();
+  });
+
   it("shows how long a verify step needs a healthy service and the fallback count of a resume step", async () => {
     makeTwoGroupJob();
     const steps = mockState().jobs.find((job) => job.id === 1)!.definition!
