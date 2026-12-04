@@ -327,3 +327,17 @@ describe('RunPage progress view', () => {
     expect(within(view()).getByRole('button', { name: 'Full log' })).toHaveAttribute('aria-pressed', 'true')
   })
 })
+
+describe('a webhook that was not delivered', () => {
+  it('says so with the reason, and says nothing for a run whose webhook arrived', async () => {
+    moveStoredRun(runIds.partiallySucceeded, 'failed', { webhook_failure: 'HTTP 502' })
+    renderRun(runIds.partiallySucceeded)
+    expect(await screen.findByText('Webhook not delivered: HTTP 502')).toBeInTheDocument()
+  })
+
+  it('shows no note without a failure', async () => {
+    renderRun(runIds.partiallySucceeded)
+    await screen.findByRole('heading', { level: 1, name: /Run #105/ })
+    expect(screen.queryByText(/Webhook not delivered/)).not.toBeInTheDocument()
+  })
+})

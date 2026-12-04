@@ -178,6 +178,9 @@ type runDetailView struct {
 	JobCommit        string `json:"job_commit"`
 	ApprovalRequired bool   `json:"approval_required"`
 	AutoStart        bool   `json:"auto_start"`
+	// WebhookFailure is why the job's webhook call was given up on (a short
+	// code such as "HTTP 502"); "" when none was.
+	WebhookFailure string `json:"webhook_failure"`
 	// Approval is the run's open approval, else the latest one; null when it never asked.
 	Approval *approvalView `json:"approval"`
 	Steps    []stepView    `json:"steps"`
@@ -483,6 +486,11 @@ func (s *server) buildDetail(ctx context.Context, run store.Run) (runDetailView,
 	}
 	for _, st := range steps {
 		out.Steps = append(out.Steps, stepView{ID: st.ID, Name: st.Name, Use: st.Use, Group: st.GroupID, Position: st.Position, MaxParallel: st.MaxParallel, RetryAttempts: st.RetryAttempts, OnFailure: st.Phase == store.PhaseOnFailure})
+	}
+	if reason, found, err := store.WebhookFailure(ctx, s.Pool, run.ID); err != nil {
+		return runDetailView{}, err
+	} else if found {
+		out.WebhookFailure = reason
 	}
 	approval, asked, err := store.LatestApproval(ctx, s.Pool, run.ID)
 	if err != nil {
