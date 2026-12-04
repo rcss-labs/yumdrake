@@ -78,6 +78,12 @@ if [ "$action" = "down" ]; then
 	"$repo_root/scripts/floci-clean.sh" --network "$network"
 	docker rm -f "$registry_name" >/dev/null 2>&1 || true
 	compose down -v --remove-orphans
+	# Floci runs a task from the image the Docker daemon already has under the same name: a stale copy from an earlier
+	# copy of this project (same port, repository and tag) would run old code. Only the names under this project's own
+	# Floci port are removed.
+	for image in $(docker images --format '{{.Repository}}:{{.Tag}}' | grep -F ".localhost:${floci_port}/" || true); do
+		docker rmi "$image" >/dev/null 2>&1 || true
+	done
 	exit 0
 fi
 
