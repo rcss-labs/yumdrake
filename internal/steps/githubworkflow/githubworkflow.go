@@ -500,7 +500,7 @@ func (l *leg) judge(runID int64, run github.WorkflowRun, link string) queue.Outc
 	}
 	if run.Conclusion == "success" {
 		l.env.Log("ok", fmt.Sprintf("The workflow run succeeded: %s", link))
-		out := queue.Outcome{State: "succeeded"}
+		out := queue.Outcome{State: "succeeded", Outputs: map[string]string{"run_url": link, "conclusion": run.Conclusion}}
 		out.Result, _ = json.Marshal(Result{Repo: l.plan.Repo, Workflow: l.plan.Workflow, Ref: l.plan.Ref, RunID: runID, URL: link, Conclusion: run.Conclusion})
 		return out
 	}

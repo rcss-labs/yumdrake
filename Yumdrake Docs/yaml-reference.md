@@ -432,13 +432,13 @@ A name in braces in a field that takes placeholders is filled in once for every 
 | `{run}` | The run's number. Refused in an account field (`an account cannot depend on {run}`). |
 | any var | The var of the service in that environment. |
 | `{input.name}` | The answer to the job's input `name`. See [Inputs](#inputs). Refused in an account field (`an account cannot depend on an input`). |
-| `{steps.step.name}` | The output `name` that the `run-code` step `step` wrote for the same service. Only in a few fields, and filled in during the run, not when it is planned. See [Outputs](#outputs). |
+| `{steps.step.name}` | The output `name` that the step `step` (a `run-code` step that declares it, or an action with [fixed outputs](#outputs-of-other-actions)) gave for the same service. Only in a few fields, and filled in during the run, not when it is planned. See [Outputs](#outputs). |
 
 Placeholders work in: `ref` (`git-checkout`, `github-workflow`), the values of `inputs` (`github-workflow`), `from` and `from_account` (`s3-action` `get`), `to` and `to_account` (`put`), `target` and `account` (`delete`), the values of `env`, `to` and `to_account` of `s3-publish`, `distribution` and `paths` of `cf-invalidation`, `url` of `verify` and `pattern` of `log-check`. The `url` of a service's `health` block takes only `{env}`, `{label}`, `{service}`, `{account}` and the service's vars; the block belongs to the inventory, so `{input.x}`, `{version}`, `{run}`, `{steps.x.y}` and `{param.x}` are refused when the service file is read. They never work in a workspace path, in `image` or in `code`. `{{` and `}}` write a literal brace. An unknown name is an error (`unknown placeholder {x}`), found in every environment the job may run in when the file is read. Once filled in, an account must be 12 digits, an S3 location well formed, a distribution an ARN and a URL an `http` or `https` address.
 
 ### Outputs
 
-A `run-code` step can hand a value to a later step: a bundle hash, a migration number, a URL.
+A `run-code` step can hand a value to a later step: a bundle hash, a migration number, a URL. Some other actions give outputs too, see [Outputs of other actions](#outputs-of-other-actions).
 
 ```yaml
 - name: build
@@ -469,7 +469,39 @@ In the plan. The placeholder stays written as it is and the plan marks the field
 
 In a steps file, a step can read the outputs of the file's own steps (`{steps.build.bundle}`); the `as` prefix of the include is applied to both sides. A `with` value cannot hold a reference.
 
-Not in this version: outputs of other actions, outputs in `when`, in S3 locations or accounts, outputs across groups or runs, and secret outputs.
+#### Outputs of other actions
+
+These actions give outputs without declaring any: they are always there, `outputs` stays a `run-code` field (writing it on another action is refused), and they are read in the same way, `{steps.<step>.<name>}`, under the same rules as above (same group, the reader needs the producer, only in the fields listed, the value of the same service, the try that succeeded).
+
+| Action | Outputs |
+|---|---|
+| `lambda-deploy` | `version`, `code_sha256` |
+| `lambda-invoke` | `status`, `result` |
+| `ecs-run-task` | `task_id`, `exit_code` |
+| `ecs-deploy` | `task_definition`, `image_digest` |
+| `s3-publish` | `location` |
+| `ecr-promote` | `image_digest` |
+| `git-checkout` | `commit` |
+| `github-workflow` | `run_url`, `conclusion` |
+
+- `lambda-deploy`: `version` is the version number the leg published, `code_sha256` the hash of the code it put (or found on the function, when the function already held the package: the step still publishes a version).
+- `lambda-invoke`: `status` is the status code of the call, `result` the answer of the function, with control characters removed and cut to its first 1024 characters.
+- `ecs-run-task`: `task_id` is the last part of the task's ARN, `exit_code` the exit code of the chosen `container` (0, since the step fails otherwise). After a takeover it is the task the leg followed.
+- `ecs-deploy`: `task_definition` is `family:revision` of the revision put on the service, `image_digest` the digest it runs.
+- `s3-publish`: `location` is the `s3://bucket/prefix/` published to, also when nothing needed uploading.
+- `ecr-promote`: `image_digest` is the digest of the image in the destination, also when it was there already.
+- `git-checkout`: `commit` is the full commit id checked out.
+- `github-workflow`: `run_url` is the address of the workflow run, `conclusion` its conclusion (`success`, as no other passes).
+
+A name the action does not have is a problem of the file that lists the names it has: `step "deploy-fn" (lambda-deploy) has no output "versoin"; it has: version, code_sha256`, and for an action with none `step "check" (verify) has no outputs`. Outputs of `verify`, `slack-message` and the EC2, ASG and events actions are not offered. A leg that did nothing because there was nothing to do (the same code is on the function, the image is there) gives its outputs, read from what is there. A leg that did not succeed gives none; a step tried again starts with none.
+
+Not secret, and not trusted. Like the outputs of `run-code` they are stored with the leg and shown on the run page and in the log. A value an action reports never fails the leg: a value past 1024 characters is cut, control and invisible formatting characters are removed.
+
+Empty and missing are different. An output the action genuinely had nothing for is stored empty, and a step that reads it gets an empty string: `exit_code` when the container reported no code, `result` for an empty answer, and any output the action did not find. A value from outside Yumdrake (`result` of `lambda-invoke` only; the others are values Yumdrake found or built, and are never compared with secrets) that was refused or could not be checked is missing: it is not stored at all, and a step that reads it fails when its leg starts with `step "x" wrote no value for output "result" for this service`, without running. The producing leg still succeeds, and its other outputs are kept. A `result` is refused when it holds the value of a secret that any step of the run reads (the whole value, a line of it or its base64 form, anywhere in the answer, also beyond the first 1024 characters), or a signed link or an `X-Amz-` parameter. It is also missing when the secrets of the run cannot be read to make the check; the secrets are only read when a leg has a non-empty `result`. The log says `Output "result" holds the value of a secret; it was not stored.` or `Output "result" could not be checked against the secrets of the run (...); it was not stored.`, naming the output and never the value. Not recognised: a single field of a JSON secret, and other encodings of a secret such as hex or URL encoding.
+
+`result` is whatever the function returns, so it is data in every field that reads it: one item of a `command`, escaped in Slack text, and in a `payload` it goes in as an escaped string, never as an object, and is escaped once (a JSON answer put inside a JSON string is the text of the answer). The function's answer in the log of a `lambda-invoke` leg is masked with the secrets of the run when it has any; when they cannot be read the log says `answer not shown: the run's secrets could not be read to mask it`.
+
+Not in this version: outputs in `when`, in S3 locations or accounts, outputs across groups or runs, structured (not text) outputs, and secret outputs.
 
 ### Inputs
 

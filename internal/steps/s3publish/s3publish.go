@@ -467,7 +467,7 @@ func (l *leg) publish(dir string) queue.Outcome {
 			l.plan.From, l.dest.Bucket, l.dest.Key, res.Uploaded, res.Bytes, res.Unchanged, res.Deleted))
 	}
 	raw, _ := json.Marshal(res) // plain numbers and strings cannot fail to encode
-	return queue.Outcome{State: "succeeded", Result: raw}
+	return queue.Outcome{State: "succeeded", Result: raw, Outputs: map[string]string{"location": "s3://" + res.Bucket + "/" + res.Prefix}}
 }
 
 // noteCancel says once that a cancel does not stop a publish that has begun.

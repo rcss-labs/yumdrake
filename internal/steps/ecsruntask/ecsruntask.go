@@ -459,6 +459,14 @@ func (l *leg) end(state, short, detail string) queue.Outcome {
 	if l.res != (Result{}) {
 		out.Result, _ = json.Marshal(l.res)
 	}
+	if state == "succeeded" {
+		// The task this leg followed to its end, and how the chosen container
+		// ended: what was found, also when an earlier attempt started the task.
+		out.Outputs = map[string]string{"task_id": taskID(l.res.TaskARN), "exit_code": ""}
+		if l.res.ExitCode != nil {
+			out.Outputs["exit_code"] = strconv.Itoa(int(*l.res.ExitCode))
+		}
+	}
 	return out
 }
 

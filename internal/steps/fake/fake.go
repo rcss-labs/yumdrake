@@ -22,6 +22,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/runner"
+	"github.com/rcss-labs/yumdrake/internal/spec"
 )
 
 // Options tune the fakes.
@@ -100,7 +101,7 @@ func newFakes(opts Options) *fakes {
 
 func deploySteps(r Registrar, f *fakes) {
 	r.Register("copy-config", runner.Executor(executorFunc(f.copyConfig)))
-	r.Register("ecs-deploy", runner.Executor(executorFunc(f.ecsDeploy)))
+	r.Register("ecs-deploy", withFakeOutputs("ecs-deploy", executorFunc(f.ecsDeploy)))
 	for _, action := range []struct{ use, doing, done string }{
 		{"ecs-restart", "forcing a new deployment of the same task definition", "service is stable after the restart"},
 		{"verify", "checking the health of the service", "service has been healthy for the whole window"},
@@ -126,8 +127,32 @@ func deploySteps(r Registrar, f *fakes) {
 		{"github-workflow", "starting the pretend workflow and waiting for its run", "the pretend workflow run succeeded"},
 		{"restore-lambda", "pointing the pretend function's alias back", "the pretend alias is back"},
 	} {
-		r.Register(action.use, runner.Executor(executorFunc(f.versionless(action.use, action.doing, action.done))))
+		r.Register(action.use, withFakeOutputs(action.use, executorFunc(f.versionless(action.use, action.doing, action.done))))
 	}
+}
+
+// fakeOutputs are the values a pretend step gives for each fixed output of its
+// action, so that a job reading {steps.x.y} runs with the fake runner.
+var fakeOutputs = map[string]string{
+	"version": "1", "code_sha256": "ZmFrZS1jb2RlLXNoYTI1Ng==", "status": "200", "result": `{"ok":true}`,
+	"task_id": "0f4ke7a5k1d", "exit_code": "0", "task_definition": "pretend:1",
+	"image_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+	"location":     "s3://pretend-bucket/site/", "commit": "0123456789abcdef0123456789abcdef01234567",
+	"run_url": "https://example.invalid/pretend/actions/runs/1", "conclusion": "success",
+}
+
+// withFakeOutputs gives a succeeded pretend step the outputs of its action.
+func withFakeOutputs(use string, inner runner.Executor) runner.Executor {
+	return executorFunc(func(ctx context.Context, env runner.Env, task queue.Claimed) queue.Outcome {
+		out := inner.Execute(ctx, env, task)
+		if names := spec.FixedOutputs(use); out.State == "succeeded" && len(names) > 0 {
+			out.Outputs = make(map[string]string, len(names))
+			for _, name := range names {
+				out.Outputs[name] = fakeOutputs[name]
+			}
+		}
+		return out
+	})
 }
 
 // selector is the word that picks a fake step's outcome (fail, unknown, slow):
