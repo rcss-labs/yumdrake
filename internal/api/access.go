@@ -412,6 +412,17 @@ func (s *server) updateUser(w http.ResponseWriter, r *http.Request) {
 							return err
 						}
 					}
+					// Their triggers start runs as them, so they stop too.
+					pausedTriggers, err := store.PauseTriggersOwnedBy(ctx, tx, id, pauseReasonOwnerDisabled)
+					if err != nil {
+						return err
+					}
+					for _, triggerID := range pausedTriggers {
+						if err := audit.Record(ctx, tx, nil, s.Now(), audit.Event{Action: "trigger.pause", TargetType: "trigger",
+							TargetID: idString(triggerID), Detail: map[string]any{"reason": pauseReasonOwnerDisabled, "owner_id": id}}); err != nil {
+							return err
+						}
+					}
 				}
 			}
 			if req.ManualGroupIDs != nil {

@@ -1,0 +1,76 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"regexp"
+	"sync"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
+)
+
+// secretsManagerARN captures the region and the account of a secret's ARN.
+var secretsManagerARN = regexp.MustCompile(`^arn:aws:secretsmanager:([a-z]{2}(?:-[a-z]+)+-[0-9]+):([0-9]{12}):secret:`)
+
+// webhookKeyTTL is how long a signing key is kept in memory, so a flood of
+// requests does not become a flood of calls to AWS.
+const webhookKeyTTL = time.Minute
+
+type keyConfigs interface {
+	For(ctx context.Context, accountID, region, sessionName string) (aws.Config, error)
+}
+
+// secretsManagerKeys reads signing keys from AWS Secrets Manager with the
+// discovery credential of the secret's account (the orchestrator's read-only
+// identity), and keeps them for a minute. It needs secretsmanager:GetSecretValue
+// on the webhook secrets and nothing else.
+type secretsManagerKeys struct {
+	configs keyConfigs
+	now     func() time.Time
+	mu      sync.Mutex
+	cached  map[string]cachedKey
+}
+
+type cachedKey struct {
+	value   []byte
+	expires time.Time
+}
+
+func newSecretsManagerKeys(configs keyConfigs, now func() time.Time) *secretsManagerKeys {
+	return &secretsManagerKeys{configs: configs, now: now, cached: map[string]cachedKey{}}
+}
+
+func (k *secretsManagerKeys) Key(ctx context.Context, arn string) ([]byte, error) {
+	k.mu.Lock()
+	if hit, ok := k.cached[arn]; ok && k.now().Before(hit.expires) {
+		k.mu.Unlock()
+		return hit.value, nil
+	}
+	k.mu.Unlock()
+	parts := secretsManagerARN.FindStringSubmatch(arn)
+	if parts == nil {
+		return nil, errors.New("the secret's ARN is not a Secrets Manager ARN")
+	}
+	cfg, err := k.configs.For(ctx, parts[2], parts[1], "yumdrake-orchestrator-webhook")
+	if err != nil {
+		return nil, fmt.Errorf("credentials for the secret's account: %w", err)
+	}
+	out, err := secretsmanager.NewFromConfig(cfg).GetSecretValue(ctx, &secretsmanager.GetSecretValueInput{SecretId: aws.String(arn)})
+	if err != nil {
+		return nil, errors.New("the secret could not be read") // AWS's message may name the secret; the cause is not kept
+	}
+	value := []byte(aws.ToString(out.SecretString))
+	if len(value) == 0 {
+		value = out.SecretBinary
+	}
+	if len(value) == 0 {
+		return nil, errors.New("the secret has no value")
+	}
+	k.mu.Lock()
+	k.cached[arn] = cachedKey{value: value, expires: k.now().Add(webhookKeyTTL)}
+	k.mu.Unlock()
+	return value, nil
+}
