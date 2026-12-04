@@ -327,6 +327,15 @@ type Step struct {
 	Workflow string            `json:"workflow,omitempty"`
 	Inputs   map[string]string `json:"inputs,omitempty"`
 
+	// run-job: Job is the id of the job whose run it starts. Versions is "same"
+	// (each group of that job gets the version of the group of this job with
+	// the same id) or "" with GroupVersions, which maps each group of that job
+	// to the text of its version. Inputs (shared with github-workflow) are the
+	// values of that job's inputs. The step has no Group: it makes one leg.
+	Job           string            `json:"job,omitempty"`
+	Versions      string            `json:"versions,omitempty"`
+	GroupVersions map[string]string `json:"group_versions,omitempty"`
+
 	// ecs-run-task: Command is the list of arguments the task runs, each item
 	// with placeholders; Container names the container to override ("" means
 	// the only essential container).

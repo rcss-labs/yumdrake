@@ -6,13 +6,16 @@ var Actions = []string{
 	"s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "cf-origin", "ec2-action", "asg-action", "events-rule",
 	"lambda-deploy", "lambda-invoke",
 	"ecs-scale", "ecs-run-task", "log-check", "github-workflow",
-	"slack-message",
+	"slack-message", "run-job",
 }
 
 // OrchestratorActions are the actions the orchestrator carries out itself while
 // advancing a run, because they need what only it holds (the Slack token). No
 // runner has an executor for them and their legs are never queued.
-var OrchestratorActions = []string{"slack-message"}
+//
+// run-job is one of them: the orchestrator creates the child run itself, in the
+// transaction that records the child's id on the leg.
+var OrchestratorActions = []string{"slack-message", "run-job"}
 
 // RunsOnOrchestrator says whether the orchestrator, not a runner, carries out
 // the action.

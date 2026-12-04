@@ -42,7 +42,9 @@ var stepFieldUses = map[string][]string{
 	"repo":                    {"git-checkout", "github-workflow"},
 	"ref":                     {"git-checkout", "github-workflow"},
 	"workflow":                {"github-workflow"},
-	"inputs":                  {"github-workflow"},
+	"inputs":                  {"github-workflow", "run-job"},
+	"job":                     {"run-job"},
+	"versions":                {"run-job"},
 	"from_account":            {"s3-action", "ecr-promote"},
 	"from_region":             {"ecr-promote"},
 	"tag":                     {"ecr-promote"},
@@ -274,6 +276,13 @@ const (
 	DefaultWorkflowTimeout = 30 * time.Minute
 	MaxWorkflowTimeout     = 6 * time.Hour
 
+	// DefaultRunJobTimeout and MaxRunJobTimeout bound a run-job step: how long
+	// the leg waits for the child run.
+	DefaultRunJobTimeout = 2 * time.Hour
+	MaxRunJobTimeout     = 12 * time.Hour
+	// MaxRunJobDepth is how many levels of run-job one job may start below it.
+	MaxRunJobDepth = 3
+
 	// Limits of the inputs of a github-workflow step.
 	MaxWorkflowInputs     = 10
 	MaxWorkflowInputChars = 1000
@@ -472,6 +481,15 @@ func (s *Step) templateFields() []templateField {
 			value := s.Inputs[name]
 			add("inputs "+name, &value) // a copy: Expand fills the inputs itself
 		}
+	case "run-job":
+		for name := range s.Inputs {
+			value := s.Inputs[name]
+			add("inputs "+name, &value) // a copy: Expand fills the inputs itself
+		}
+		for name := range s.GroupVersions {
+			value := s.GroupVersions[name]
+			add("versions "+name, &value) // a copy, as above
+		}
 	case "ecr-promote":
 		add("from", &s.From)
 		add("from_account", &s.FromAccount)
@@ -550,6 +568,13 @@ func (s Step) Expand(values map[string]string) (Step, error) {
 			out.Inputs[name] = value
 		}
 	}
+	out.GroupVersions = nil
+	if s.GroupVersions != nil {
+		out.GroupVersions = make(map[string]string, len(s.GroupVersions))
+		for name, value := range s.GroupVersions {
+			out.GroupVersions[name] = value
+		}
+	}
 	out.Paths = append([]string(nil), s.Paths...)
 	out.Command = append([]string(nil), s.Command...)
 	var problems []string
@@ -576,6 +601,23 @@ func (s Step) Expand(values map[string]string) (Step, error) {
 				continue
 			}
 			out.Inputs[name] = filled
+		}
+	case "run-job":
+		for name, value := range out.Inputs {
+			filled, err := Substitute(value, values)
+			if err != nil {
+				problems = append(problems, fmt.Sprintf("inputs %s: %v", name, err))
+				continue
+			}
+			out.Inputs[name] = filled
+		}
+		for name, value := range out.GroupVersions {
+			filled, err := Substitute(value, values)
+			if err != nil {
+				problems = append(problems, fmt.Sprintf("versions %s: %v", name, err))
+				continue
+			}
+			out.GroupVersions[name] = filled
 		}
 	default:
 		for _, field := range out.templateFields() {
@@ -766,6 +808,14 @@ func (s Step) EffectivePayload() string {
 func (s Step) EffectiveInvokeTimeout() time.Duration {
 	if s.Timeout == 0 {
 		return DefaultInvokeTimeout
+	}
+	return s.Timeout
+}
+
+// EffectiveRunJobTimeout is timeout or the default of a run-job step.
+func (s Step) EffectiveRunJobTimeout() time.Duration {
+	if s.Timeout == 0 {
+		return DefaultRunJobTimeout
 	}
 	return s.Timeout
 }

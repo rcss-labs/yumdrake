@@ -63,7 +63,8 @@
     "step": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "use", "group"],
+      "required": ["name", "use"],
+      "description": "group is required for every action except run-job, which takes none; the Go validator enforces it.",
       "properties": {
         "name": {
           "type": "string",
@@ -72,7 +73,7 @@
         },
         "use": {
           "description": "Step type.",
-          "enum": ["copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "cf-origin", "ec2-action", "asg-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "log-check", "github-workflow", "slack-message"]
+          "enum": ["copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "cf-origin", "ec2-action", "asg-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "log-check", "github-workflow", "slack-message", "run-job"]
         },
         "group": {
           "type": "string",
@@ -147,9 +148,27 @@
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*\\.ya?ml$",
           "description": "github-workflow only: the file name of the workflow in .github/workflows of the repository, such as smoke.yml, without a path. The workflow must have the workflow_dispatch trigger. No placeholders."
         },
+        "job": {
+          "type": "string",
+          "description": "run-job only: the id of another job of the repository, written out. The step makes one leg that starts a run of that job in the same environment and waits for it. A job cannot start itself, directly or through others; at most 3 levels.",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        },
+        "versions": {
+          "description": "run-job only: same gives each group of the job the version of the group of this job with the same id; a mapping gives the text of the version of each group, with {env}, {label}, {account} and {input.x} allowed. Left out when no group of the job needs a version.",
+          "oneOf": [
+            { "const": "same" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "patternProperties": {
+                "^[a-z0-9][a-z0-9-]{0,62}$": { "type": "string" }
+              }
+            }
+          ]
+        },
         "inputs": {
           "type": "object",
-          "description": "github-workflow only: the inputs of the workflow, at most 10, each value text of at most 1000 characters with placeholders allowed. A value is data and never changes the repository, workflow or ref.",
+          "description": "github-workflow: the inputs of the workflow, at most 10, each value text of at most 1000 characters with placeholders allowed. A value is data and never changes the repository, workflow or ref. run-job: the values of the inputs of the job it starts, with {env}, {label}, {account} and {input.x} allowed.",
           "additionalProperties": false,
           "maxProperties": 10,
           "patternProperties": {
