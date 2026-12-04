@@ -117,3 +117,49 @@ func AppliedStepIntents(ctx context.Context, db DBTX, runID int64, names ...stri
 	}
 	return out, nil
 }
+
+// TreeOperation is one done operation of a step leg of a run in a run-job tree,
+// with the intent and result the executor recorded.
+type TreeOperation struct {
+	RunID          int64
+	Service, Name  string
+	Intent, Result []byte
+}
+
+// TreeDoneOperations returns, oldest first, the operations in state done with one
+// of the given names, written by step legs of every run in the tree that runID
+// belongs to: the run at the top of the started_by_run_id chain and every run
+// started below it, runID itself included. A run that no run started is its own
+// tree, so it sees only its own operations.
+func TreeDoneOperations(ctx context.Context, db DBTX, runID int64, names ...string) ([]TreeOperation, error) {
+	rows, err := db.Query(ctx,
+		`WITH RECURSIVE up AS (
+		     SELECT id, started_by_run_id FROM runs WHERE id = $1
+		     UNION ALL
+		     SELECT r.id, r.started_by_run_id FROM runs r JOIN up ON r.id = up.started_by_run_id
+		 ), down AS (
+		     SELECT id FROM up WHERE started_by_run_id IS NULL
+		     UNION ALL
+		     SELECT r.id FROM runs r JOIN down ON r.started_by_run_id = down.id
+		 )
+		 SELECT l.run_id, l.service, o.name, o.intent, o.result
+		 FROM operations o JOIN legs l ON l.id = o.leg_id
+		 WHERE l.run_id IN (SELECT id FROM down) AND l.kind = 'step' AND o.state = 'done' AND o.name = ANY($2)
+		 ORDER BY o.id`, runID, names)
+	if err != nil {
+		return nil, fmt.Errorf("tree operations: %w", mapError(err))
+	}
+	defer rows.Close()
+	out := []TreeOperation{}
+	for rows.Next() {
+		var op TreeOperation
+		if err := rows.Scan(&op.RunID, &op.Service, &op.Name, &op.Intent, &op.Result); err != nil {
+			return nil, fmt.Errorf("tree operations: %w", mapError(err))
+		}
+		out = append(out, op)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("tree operations: %w", mapError(err))
+	}
+	return out, nil
+}

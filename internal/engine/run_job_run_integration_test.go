@@ -32,7 +32,10 @@ func (h *harness) resolvedWithTree(runID int64, shape ...func(*manifest.Manifest
 		}
 		for _, group := range child.Selection {
 			for name := range group.Services {
-				cm.Services = append(cm.Services, manifest.Service{Name: name, Group: "g", Version: group.Version, ImageDigest: "sha256:cccc", ECSService: "arn:aws:ecs:eu-west-1:1:service/c/" + name})
+				cm.Services = append(cm.Services, manifest.Service{Name: name, Group: "g", Version: group.Version, ImageDigest: "sha256:cccc", ECSService: "arn:aws:ecs:eu-west-1:1:service/c/" + name,
+					PreviousTaskDefinition: taskDefinitionOf(name, 1), PreviousVersion: "0.9",
+					Config: []manifest.ConfigItem{{Kind: "toml", Name: "app", Destination: "s3://cfg/staging/" + name + ".toml", SHA256: "child-new", ArtifactKey: "child-" + name + "-new",
+						PreviousExists: true, PreviousSHA256: "planned-" + name, PreviousArtifactKey: "planned-" + name + "-copy", Change: "changed"}}})
 			}
 		}
 		cm.ID = manifest.Identity(cm)
