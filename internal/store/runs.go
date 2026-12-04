@@ -59,6 +59,9 @@ type Run struct {
 	// FailureStepsStartedAt is when the run released the steps of the job's
 	// on_failure block; nil until then, and for a run of a job without one.
 	FailureStepsStartedAt *time.Time
+	// SuccessStepsStartedAt and AlwaysStepsStartedAt are the same for the job's
+	// on_success and always blocks.
+	SuccessStepsStartedAt, AlwaysStepsStartedAt *time.Time
 	// RestoreNote says why the automatic restore of a failed run could not be
 	// created ("Could not restore automatically: ..."); empty when there is
 	// nothing to say.
@@ -70,7 +73,29 @@ type Run struct {
 const (
 	PhaseRun       = "run"
 	PhaseOnFailure = "on_failure"
+	PhaseOnSuccess = "on_success"
+	PhaseAlways    = "always"
 )
+
+// PhaseStartedAt is when the run released the steps of the phase, nil until it
+// did (and always nil for PhaseRun, which is never held back).
+func (r Run) PhaseStartedAt(phase string) *time.Time {
+	switch phase {
+	case PhaseOnFailure:
+		return r.FailureStepsStartedAt
+	case PhaseOnSuccess:
+		return r.SuccessStepsStartedAt
+	case PhaseAlways:
+		return r.AlwaysStepsStartedAt
+	}
+	return nil
+}
+
+// AnyPhaseStarted says the run released the steps of at least one phase that
+// runs after its ordinary steps.
+func (r Run) AnyPhaseStarted() bool {
+	return r.FailureStepsStartedAt != nil || r.SuccessStepsStartedAt != nil || r.AlwaysStepsStartedAt != nil
+}
 
 // RunStep is one step of a run's plan, copied from the job when the run is
 // created.
@@ -86,7 +111,7 @@ type RunStep struct {
 	// step without retry); RetryWait is the pause before each new try.
 	RetryAttempts int
 	RetryWait     time.Duration
-	// Phase is PhaseRun or PhaseOnFailure; "" on a step about to be inserted
+	// Phase is one of the Phase constants; "" on a step about to be inserted
 	// means PhaseRun.
 	Phase string
 }
@@ -115,7 +140,7 @@ const runColumns = `id, kind, job_source_id, job_id, job_snapshot, inventory_com
 	inventory_snapshot_id, environment, label, aws_account, folder_id, selection, lock_resources, manifest, manifest_id,
 	approval_required, auto_start, state, wait_reason, end_reason, requested_by, via, parent_run_id, schedule_id,
 	cancel_requested_by, cancel_requested_at, created_at, state_changed_at, started_at, finished_at, skipped_steps, inputs,
-	failure_steps_started_at, restore_note`
+	failure_steps_started_at, restore_note, success_steps_started_at, always_steps_started_at`
 
 func scanRun(r rowScanner) (Run, error) {
 	var x Run
@@ -123,7 +148,7 @@ func scanRun(r rowScanner) (Run, error) {
 		&x.InventorySnapshotID, &x.Environment, &x.Label, &x.AWSAccount, &x.FolderID, &x.Selection, &x.LockResources, &x.Manifest, &x.ManifestID,
 		&x.ApprovalRequired, &x.AutoStart, &x.State, &x.WaitReason, &x.EndReason, &x.RequestedBy, &x.Via, &x.ParentRunID, &x.ScheduleID,
 		&x.CancelRequestedBy, &x.CancelRequestedAt, &x.CreatedAt, &x.StateChangedAt, &x.StartedAt, &x.FinishedAt, &x.SkippedSteps, &x.Inputs,
-		&x.FailureStepsStartedAt, &x.RestoreNote)
+		&x.FailureStepsStartedAt, &x.RestoreNote, &x.SuccessStepsStartedAt, &x.AlwaysStepsStartedAt)
 	return x, err
 }
 
@@ -341,16 +366,28 @@ func UpdateRunState(ctx context.Context, tx DBTX, id int64, state, waitReason st
 	return fmt.Errorf("update run state: %w", ErrRunFinal)
 }
 
-// MarkFailureStepsStarted records, once, when the run released the steps of its
-// on_failure block. The caller holds the run lock.
-func MarkFailureStepsStarted(ctx context.Context, tx DBTX, id int64, at time.Time) error {
+// MarkPhaseStarted records, once, when the run released the steps of a phase
+// (PhaseOnFailure, PhaseOnSuccess or PhaseAlways). A second call keeps the first
+// time. The caller holds the run lock.
+func MarkPhaseStarted(ctx context.Context, tx DBTX, id int64, phase string, at time.Time) error {
+	var column string
+	switch phase {
+	case PhaseOnFailure:
+		column = "failure_steps_started_at"
+	case PhaseOnSuccess:
+		column = "success_steps_started_at"
+	case PhaseAlways:
+		column = "always_steps_started_at"
+	default:
+		return fmt.Errorf("mark %s steps started: %w: not a phase that is held back", phase, ErrInvalid)
+	}
 	tag, err := tx.Exec(ctx,
-		"UPDATE runs SET failure_steps_started_at = coalesce(failure_steps_started_at, $2) WHERE id = $1", id, dbTime(at))
+		"UPDATE runs SET "+column+" = coalesce("+column+", $2) WHERE id = $1", id, dbTime(at))
 	if err != nil {
-		return fmt.Errorf("mark failure steps started: %w", mapError(err))
+		return fmt.Errorf("mark %s steps started: %w", phase, mapError(err))
 	}
 	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("mark failure steps started: %w", ErrNotFound)
+		return fmt.Errorf("mark %s steps started: %w", phase, ErrNotFound)
 	}
 	return nil
 }
@@ -495,26 +532,28 @@ func StepNamesOfRuns(ctx context.Context, db DBTX, runIDs []int64) (map[int64]st
 	return names, nil
 }
 
-// FailureStepIDsOfRuns lists the ids of the steps that belong to the on_failure
-// block of the given runs, in one query.
-func FailureStepIDsOfRuns(ctx context.Context, db DBTX, runIDs []int64) (map[int64]bool, error) {
-	rows, err := db.Query(ctx, `SELECT id FROM run_steps WHERE run_id = ANY($1) AND phase = $2`, runIDs, PhaseOnFailure)
+// AfterStepIDsOfRuns lists the ids of the steps of the given runs that belong to
+// a block that runs after the run's ordinary steps (on_failure, on_success or
+// always), with the phase of each, in one query.
+func AfterStepIDsOfRuns(ctx context.Context, db DBTX, runIDs []int64) (map[int64]string, error) {
+	rows, err := db.Query(ctx, `SELECT id, phase FROM run_steps WHERE run_id = ANY($1) AND phase <> $2`, runIDs, PhaseRun)
 	if err != nil {
-		return nil, fmt.Errorf("failure steps of runs: %w", mapError(err))
+		return nil, fmt.Errorf("steps after the run: %w", mapError(err))
 	}
 	defer rows.Close()
-	ids := map[int64]bool{}
+	phases := map[int64]string{}
 	for rows.Next() {
 		var id int64
-		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("failure steps of runs: %w", mapError(err))
+		var phase string
+		if err := rows.Scan(&id, &phase); err != nil {
+			return nil, fmt.Errorf("steps after the run: %w", mapError(err))
 		}
-		ids[id] = true
+		phases[id] = phase
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("failure steps of runs: %w", mapError(err))
+		return nil, fmt.Errorf("steps after the run: %w", mapError(err))
 	}
-	return ids, nil
+	return phases, nil
 }
 
 // AutomaticRestoreOf is the restore run a failed run asked for itself (its

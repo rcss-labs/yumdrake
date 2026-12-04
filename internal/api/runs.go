@@ -77,6 +77,10 @@ type stepView struct {
 	// OnFailure is true for a step of the job's on_failure block: it runs only
 	// after the run has failed.
 	OnFailure bool `json:"on_failure"`
+	// Phase is "run" for an ordinary step, else the block the step belongs to:
+	// "on_failure", "on_success" or "always". The steps of a block run only after
+	// the ordinary steps have finished.
+	Phase string `json:"phase"`
 }
 
 type legView struct {
@@ -292,9 +296,13 @@ func (s *server) buildRows(ctx context.Context, runs []store.Run) ([]runRowView,
 	if err != nil {
 		return nil, err
 	}
-	afterwards, err := store.FailureStepIDsOfRuns(ctx, s.Pool, ids)
+	afterPhases, err := store.AfterStepIDsOfRuns(ctx, s.Pool, ids)
 	if err != nil {
 		return nil, err
+	}
+	afterwards := make(map[int64]bool, len(afterPhases))
+	for id := range afterPhases {
+		afterwards[id] = true
 	}
 	legsOf := make(map[int64][]store.Leg, len(runs))
 	for _, l := range legs {
@@ -328,7 +336,7 @@ func (s *server) buildProgress(ctx context.Context, run store.Run, steps []store
 	}
 	afterwards := map[int64]bool{}
 	for _, st := range steps {
-		afterwards[st.ID] = st.Phase == store.PhaseOnFailure
+		afterwards[st.ID] = st.Phase != store.PhaseRun
 	}
 	view := runProgress{
 		CancelRequested: run.CancelRequestedAt != nil || run.CancelRequestedBy != nil,
@@ -482,7 +490,7 @@ func (s *server) buildDetail(ctx context.Context, run store.Run) (runDetailView,
 		out.ApprovalRequired = needed
 	}
 	for _, st := range steps {
-		out.Steps = append(out.Steps, stepView{ID: st.ID, Name: st.Name, Use: st.Use, Group: st.GroupID, Position: st.Position, MaxParallel: st.MaxParallel, RetryAttempts: st.RetryAttempts, OnFailure: st.Phase == store.PhaseOnFailure})
+		out.Steps = append(out.Steps, stepView{ID: st.ID, Name: st.Name, Use: st.Use, Group: st.GroupID, Position: st.Position, MaxParallel: st.MaxParallel, RetryAttempts: st.RetryAttempts, OnFailure: st.Phase == store.PhaseOnFailure, Phase: phaseOrRun(st.Phase)})
 	}
 	approval, asked, err := store.LatestApproval(ctx, s.Pool, run.ID)
 	if err != nil {
@@ -877,4 +885,13 @@ func (s *server) getRunLog(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeJSON(w, http.StatusOK, shapeLogPage(page))
 	}
+}
+
+// phaseOrRun is a step's phase with the empty value of a step stored before
+// phases existed read as an ordinary step.
+func phaseOrRun(phase string) string {
+	if phase == "" {
+		return store.PhaseRun
+	}
+	return phase
 }

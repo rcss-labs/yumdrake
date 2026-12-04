@@ -90,7 +90,8 @@ type seed struct {
 
 type seedLeg struct {
 	use, service, reason, state string
-	afterwards                  bool // a leg of a step of the job's on_failure block
+	afterwards                  bool   // a leg of a step of the job's on_failure block
+	phase                       string // the phase of the step when it is not an ordinary one: overrides afterwards
 }
 
 func at(t time.Time) *time.Time { return &t }
@@ -123,6 +124,9 @@ func (f *fixture) add(s seed) int64 {
 		phase := store.PhaseRun
 		if l.afterwards {
 			phase = store.PhaseOnFailure
+		}
+		if l.phase != "" {
+			phase = l.phase
 		}
 		steps = append(steps, store.RunStep{Name: fmt.Sprintf("s%d", i), Use: l.use, Position: i, Needs: []byte(`[]`), Phase: phase})
 		idx := int64(i)
@@ -351,6 +355,28 @@ func TestTopFailingIgnoresLegsOfFailureSteps(t *testing.T) {
 	got := f.load("", 7).TopFailing
 	if want := []ServiceFailures{{"api", 1, "timeout"}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("TopFailing = %+v, want %+v: a failed clean-up step is not a failed service", got, want)
+	}
+}
+
+// A run that ended failed because its on_success or always step failed shows
+// that step's reason under attention, and none of those legs counts as a failing
+// service.
+func TestTopFailingIgnoresLegsOfOnSuccessAndAlwaysSteps(t *testing.T) {
+	f := newFixture(t, prodAndStaging...)
+	f.finished("failed", day(15, 1, 0), time.Minute, func(s *seed) {
+		s.endReason = "Failed afterwards: tell-team, cron-on"
+		s.legs = []seedLeg{
+			{use: "ecs-deploy", service: "api", state: "succeeded"},
+			{use: "ecs-restart", service: "api", reason: "channel not found", state: "failed", phase: store.PhaseOnSuccess},
+			{use: "ecs-restart", service: "api", reason: "rule not found", state: "failed", phase: store.PhaseAlways},
+		}
+	})
+	overview := f.load("", 7)
+	if len(overview.TopFailing) != 0 {
+		t.Errorf("TopFailing = %+v: a failed step after the run is not a failed service", overview.TopFailing)
+	}
+	if len(overview.Attention) != 1 || overview.Attention[0].Reason != "Failed afterwards: tell-team, cron-on" {
+		t.Errorf("Attention = %+v", overview.Attention)
 	}
 }
 

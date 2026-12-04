@@ -108,7 +108,7 @@ func Compose(e Event, publicURL string) Message {
 			buttonText, buttonPrimary = "See what failed", true
 		}
 		if len(e.AlsoFailed) > 0 {
-			extra = append(extra, Block{"type": "section", "text": mrkdwn(alsoFailedLine(e.AlsoFailed))})
+			extra = append(extra, Block{"type": "section", "text": mrkdwn(alsoFailedLine(e.AlsoFailed, e.FailedAfterwards))})
 		}
 		if e.RestoreNote != "" {
 			extra = append(extra, Block{"type": "section", "text": mrkdwn(slackEscape(e.RestoreNote))})

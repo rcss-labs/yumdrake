@@ -39,11 +39,15 @@ type Event struct {
 	// Updated and Total count services, for finished.
 	Updated, Total int
 	Failures       []Failure // for finished
-	// AlsoFailed are the steps of the job's on_failure block that failed after
+	// AlsoFailed are the steps of the job's on_failure, on_success and always blocks that failed after
 	// the run did (one per step and service); RestoreNote says why the automatic
 	// restore was not made, "" when there is nothing to say. Both are for finished.
-	AlsoFailed  []Failure
-	RestoreNote string
+	AlsoFailed []Failure
+	// FailedAfterwards is set when no service failed and the steps in AlsoFailed
+	// (of on_success or always) are why the run ended failed: they are then
+	// listed as "Failed afterwards", not as "Also failed afterwards".
+	FailedAfterwards bool
+	RestoreNote      string
 	// RestoreRunID is the restore run the failed run started automatically; 0 for none.
 	RestoreRunID int64
 	// Groups are what the run deploys, group by group, for the card's fields.
@@ -99,7 +103,7 @@ func Text(e Event, publicURL string) string {
 			body += "\n" + failureLine(e.Failures)
 		}
 		if len(e.AlsoFailed) > 0 {
-			body += "\n" + alsoFailedLine(e.AlsoFailed)
+			body += "\n" + alsoFailedLine(e.AlsoFailed, e.FailedAfterwards)
 		}
 		if e.RestoreNote != "" {
 			body += "\n" + slackEscape(e.RestoreNote)
@@ -153,9 +157,10 @@ func failureLine(failures []Failure) string {
 	return line
 }
 
-// alsoFailedLine lists the failure steps that failed, with the service each
-// failed for.
-func alsoFailedLine(failures []Failure) string {
+// alsoFailedLine lists the steps after the run that failed, with the service each
+// failed for. alone says nothing else failed: the run ended failed because of
+// them.
+func alsoFailedLine(failures []Failure, alone bool) string {
 	listed := failures
 	if len(listed) > maxListedFailures {
 		listed = listed[:maxListedFailures]
@@ -168,7 +173,11 @@ func alsoFailedLine(failures []Failure) string {
 		}
 		parts = append(parts, part)
 	}
-	line := "Also failed afterwards: " + strings.Join(parts, ", ")
+	prefix := "Also failed afterwards: "
+	if alone {
+		prefix = "Failed afterwards: "
+	}
+	line := prefix + strings.Join(parts, ", ")
 	if more := len(failures) - len(listed); more > 0 {
 		line += fmt.Sprintf(", and %d more", more)
 	}

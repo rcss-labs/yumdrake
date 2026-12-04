@@ -156,3 +156,35 @@ func TestFailureStepIsPlannedAndMarkedOnFailure(t *testing.T) {
 		}
 	}
 }
+
+// A message of the on_success or always block is planned with the run and marked
+// with its phase, so an approver sees what runs after the run and when.
+func TestOnSuccessAndAlwaysStepsArePlannedAndMarkedWithTheirPhase(t *testing.T) {
+	h, task := newFrontendHarness(t, []spec.Step{{Name: "check", Use: "verify", Group: "site", URL: "https://x.example.com"}})
+	var job spec.Job
+	if err := json.Unmarshal(task.Run.JobSnapshot, &job); err != nil {
+		t.Fatal(err)
+	}
+	success := slackStep("{service} is live in {env}")
+	success.Name, success.OnSuccess = "tell-team", true
+	always := slackStep("{service} done")
+	always.Name, always.Always = "tell-always", true
+	job.OnSuccess = &spec.StepBlock{Steps: []spec.Step{success}}
+	job.Always = &spec.StepBlock{Steps: []spec.Step{always}}
+	task.Run.JobSnapshot = mustJSON(t, job)
+	out, m := h.run(t, task)
+	if out.State != "succeeded" {
+		t.Fatalf("State = %q (%s: %s)", out.State, out.FailureShort, out.FailureDetail)
+	}
+	phases := map[string]string{}
+	texts := map[string]string{}
+	for _, step := range serviceOf(t, m, "site").Steps {
+		phases[step.Name], texts[step.Name] = step.Phase, step.Text
+	}
+	if phases["check"] != "" || phases["tell-team"] != spec.PhaseOnSuccess || phases["tell-always"] != spec.PhaseAlways {
+		t.Errorf("phases = %v", phases)
+	}
+	if texts["tell-team"] != "site is live in prod-1" || texts["tell-always"] != "site done" {
+		t.Errorf("texts = %v", texts)
+	}
+}

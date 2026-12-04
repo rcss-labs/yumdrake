@@ -371,8 +371,8 @@ func (e *Engine) apply(ctx context.Context, tx pgx.Tx, run store.Run, legs []sto
 		o.legsQueued = true
 	}
 
-	if d.StartFailureSteps {
-		if err := e.recordFailureStepsStarted(ctx, tx, run, now); err != nil {
+	if d.StartPhase != "" {
+		if err := e.recordPhaseStarted(ctx, tx, run, d.StartPhase, now); err != nil {
 			return err
 		}
 		o.runChanged = true
@@ -420,8 +420,8 @@ func (e *Engine) apply(ctx context.Context, tx pgx.Tx, run store.Run, legs []sto
 		}
 		o.runChanged = true
 		if newState != run.State {
-			// Running again to run the failure steps is not a start of the run.
-			if !d.StartFailureSteps {
+			// Running again to run the steps after the run is not a start of the run.
+			if d.StartPhase == "" {
 				if err := e.onEnterState(ctx, tx, run, newState, now); err != nil {
 					return err
 				}
@@ -429,6 +429,8 @@ func (e *Engine) apply(ctx context.Context, tx pgx.Tx, run store.Run, legs []sto
 			level, text := transitionLine(run.State, newState, d.Reason)
 			if d.StartFailureSteps {
 				level, text = "warn", fmt.Sprintf("Run moved from %s to %s: the unknown outcome was settled and the run failed or partly failed, so its failure steps run. Locks stay held.", run.State, newState)
+			} else if d.StartPhase != "" {
+				level, text = "info", fmt.Sprintf("Run moved from %s to %s: the unknown outcome was settled, so the steps that run after the run go on. Locks stay held.", run.State, newState)
 			}
 			if err := store.AppendRunLine(ctx, tx, run.ID, level, text, now); err != nil {
 				return err

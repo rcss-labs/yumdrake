@@ -21,10 +21,11 @@ const RestoreNotePrefix = "Could not restore automatically: "
 // ViaOnFailure is the via value of a restore run that a failed run asked for.
 const ViaOnFailure = "on_failure"
 
-// recordFailureStepsStarted stores, once, that the run released the steps of its
-// on_failure block, and says so on the run's page.
-func (e *Engine) recordFailureStepsStarted(ctx context.Context, tx pgx.Tx, run store.Run, now time.Time) error {
-	if err := store.MarkFailureStepsStarted(ctx, tx, run.ID, now); err != nil {
+// recordPhaseStarted stores, once, that the run released the steps of a phase
+// after its ordinary steps (its on_failure, on_success or always block), and says
+// so on the run's page.
+func (e *Engine) recordPhaseStarted(ctx context.Context, tx pgx.Tx, run store.Run, phase string, now time.Time) error {
+	if err := store.MarkPhaseStarted(ctx, tx, run.ID, phase, now); err != nil {
 		return err
 	}
 	steps, err := store.StepsOfRun(ctx, tx, run.ID)
@@ -33,11 +34,15 @@ func (e *Engine) recordFailureStepsStarted(ctx context.Context, tx pgx.Tx, run s
 	}
 	var names []string
 	for _, s := range steps {
-		if s.Phase == store.PhaseOnFailure {
+		if s.Phase == phase {
 			names = append(names, s.Name)
 		}
 	}
-	return store.AppendRunLine(ctx, tx, run.ID, "warn", fmt.Sprintf("%s: %s.", FailureStepsText, strings.Join(names, ", ")), now)
+	text, level := FinishedRunStepsText, "info"
+	if phase == store.PhaseOnFailure {
+		text, level = FailureStepsText, "warn"
+	}
+	return store.AppendRunLine(ctx, tx, run.ID, level, fmt.Sprintf("%s: %s.", text, strings.Join(names, ", ")), now)
 }
 
 // restoreAutomatically creates the restore run that the Restore button would,
@@ -146,28 +151,42 @@ const LocksReleasedNote = "Failure steps and automatic restore were skipped: the
 // already been released: only the restore was skipped.
 const LocksReleasedAfterStepsNote = "Automatic restore was skipped: the run's locks were released by hand"
 
-// skipHeldFailureLegs skips the failure legs that have not run, for a run that
-// ends without them (its locks released by hand), and says so in the restore
-// note when the job had failure steps or a restore to skip.
-func (e *Engine) skipHeldFailureLegs(ctx context.Context, tx pgx.Tx, run store.Run, legs []store.Leg, now time.Time) error {
+// LocksReleasedOtherStepsNote is the same for a run whose on_success or always
+// steps were not run (whatever else was skipped with them); the restore is
+// named too when the job asks for one.
+const (
+	LocksReleasedOtherStepsNote        = "Steps that run after the run were skipped: the run's locks were released by hand"
+	LocksReleasedOtherStepsRestoreNote = "Steps that run after the run and the automatic restore were skipped: the run's locks were released by hand"
+)
+
+// skipHeldLegs skips the legs of the phases after the run that were not
+// released, for a run that ends without them (its locks released by hand), and
+// says so in the restore note when the job had steps or a restore to skip.
+func (e *Engine) skipHeldLegs(ctx context.Context, tx pgx.Tx, run store.Run, legs []store.Leg, now time.Time) error {
 	steps, err := store.StepsOfRun(ctx, tx, run.ID)
 	if err != nil {
 		return err
 	}
-	failure := failureStepIDs(steps)
-	skipped := false
+	after := afterStepPhases(steps)
+	skippedPhases := map[string]bool{}
 	for _, l := range legs {
-		if isFailureLeg(l, failure) && l.State == legPending {
-			if err := store.SetLegState(ctx, tx, l.ID, legSkipped, now); err != nil && !errors.Is(err, store.ErrLegMoved) {
-				return err
-			}
-			skipped = true
+		if !isAfterLeg(l, after) || l.State != legPending || run.PhaseStartedAt(after[*l.StepID]) != nil {
+			continue
 		}
+		if err := store.SetLegState(ctx, tx, l.ID, legSkipped, now); err != nil && !errors.Is(err, store.ErrLegMoved) {
+			return err
+		}
+		skippedPhases[after[*l.StepID]] = true
 	}
-	if !skipped && !restoresOnFailure(run) {
+	skippedOther := skippedPhases[store.PhaseOnSuccess] || skippedPhases[store.PhaseAlways]
+	switch {
+	case skippedOther && restoresOnFailure(run):
+		return store.SetRestoreNote(ctx, tx, run.ID, LocksReleasedOtherStepsRestoreNote)
+	case skippedOther:
+		return store.SetRestoreNote(ctx, tx, run.ID, LocksReleasedOtherStepsNote)
+	case len(skippedPhases) == 0 && !restoresOnFailure(run):
 		return nil
-	}
-	if run.FailureStepsStartedAt != nil {
+	case run.FailureStepsStartedAt != nil:
 		return store.SetRestoreNote(ctx, tx, run.ID, LocksReleasedAfterStepsNote)
 	}
 	return store.SetRestoreNote(ctx, tx, run.ID, LocksReleasedNote)
