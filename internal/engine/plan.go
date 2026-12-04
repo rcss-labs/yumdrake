@@ -147,7 +147,7 @@ func Build(job spec.Job, inv spec.Inventory, envName string, sel Selection) (Bui
 	}
 	legs := map[string][]string{}
 	var skipped []SkippedStep
-	for _, step := range job.Steps {
+	for _, step := range job.AllSteps() {
 		var condition spec.Condition
 		if step.When != "" {
 			var err error
@@ -181,14 +181,20 @@ func Build(job spec.Job, inv spec.Inventory, envName string, sel Selection) (Bui
 		}
 		skipped = append(skipped, skips...)
 	}
-	// Keep the steps that have a leg, in job order.
+	// Keep the steps that have a leg, in job order (the steps of the on_failure
+	// block come last). Whether anything would run is judged by the ordinary
+	// steps: a failure step runs only after one of them failed.
 	kept := map[string]bool{}
-	for _, step := range job.Steps {
+	ordinaryKept := 0
+	for _, step := range job.AllSteps() {
 		if len(legs[step.Name]) > 0 {
 			kept[step.Name] = true
+			if !step.OnFailure {
+				ordinaryKept++
+			}
 		}
 	}
-	if len(problems) == 0 && len(kept) == 0 && len(skipped) > 0 {
+	if len(problems) == 0 && ordinaryKept == 0 && len(skipped) > 0 {
 		add("nothing would run: every step is skipped by its when for the selected services in environment %q", envName)
 	}
 	if len(problems) > 0 {
@@ -197,7 +203,7 @@ func Build(job spec.Job, inv spec.Inventory, envName string, sel Selection) (Bui
 	var built Built
 	built.Skipped = skipped
 	built.Legs = append(built.Legs, store.Leg{Kind: "resolve", State: "queued"})
-	for _, step := range job.Steps {
+	for _, step := range job.AllSteps() {
 		if !kept[step.Name] {
 			continue
 		}
@@ -209,7 +215,10 @@ func Build(job spec.Job, inv spec.Inventory, envName string, sel Selection) (Bui
 		index := int64(len(built.Steps))
 		runStep := store.RunStep{
 			Name: step.Name, Use: step.Use, GroupID: step.Group, Position: int(index),
-			MaxParallel: step.MaxParallel, Timeout: step.Timeout, Needs: encoded,
+			MaxParallel: step.MaxParallel, Timeout: step.Timeout, Needs: encoded, Phase: store.PhaseRun,
+		}
+		if step.OnFailure {
+			runStep.Phase = store.PhaseOnFailure
 		}
 		if step.Retry != nil {
 			runStep.RetryAttempts, runStep.RetryWait = step.Retry.Attempts, step.Retry.Wait
@@ -262,7 +271,7 @@ func Build(job spec.Job, inv spec.Inventory, envName string, sel Selection) (Bui
 			// Steps that write to S3 lock what they write, and name the
 			// accounts whose roles they use.
 			values := spec.PlaceholderValues(environment, c.service, serviceEnv.Vars, c.version, "")
-			for _, step := range job.Steps {
+			for _, step := range job.AllSteps() {
 				if step.Group != groupID {
 					continue
 				}
@@ -358,7 +367,7 @@ func Build(job spec.Job, inv spec.Inventory, envName string, sel Selection) (Bui
 // scope, and a step is never its own need.
 func keptNeeds(job spec.Job, step spec.Step, kept map[string]bool) []spec.Need {
 	byName := make(map[string]spec.Step, len(job.Steps))
-	for _, s := range job.Steps {
+	for _, s := range job.AllSteps() {
 		byName[s.Name] = s
 	}
 	out := []spec.Need{}

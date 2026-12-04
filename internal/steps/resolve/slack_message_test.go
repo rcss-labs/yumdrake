@@ -2,8 +2,10 @@ package resolve_test
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
+	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/spec"
 )
 
@@ -62,5 +64,41 @@ func TestSlackMessagePlanFailsWhenTheTextFillsInEmpty(t *testing.T) {
 	out, _ := h.run(t, task)
 	if out.State != "failed" {
 		t.Fatalf("State = %q, want failed for a message that is empty once filled in", out.State)
+	}
+}
+
+// A message of the job's on_failure block is planned with the run, like any
+// step, and marked as held back so an approver sees what runs only on failure.
+func TestFailureStepIsPlannedAndMarkedOnFailure(t *testing.T) {
+	h, task := newFrontendHarness(t, []spec.Step{{Name: "check", Use: "verify", Group: "site", URL: "https://x.example.com"}})
+	var job spec.Job
+	if err := json.Unmarshal(task.Run.JobSnapshot, &job); err != nil {
+		t.Fatal(err)
+	}
+	failureMessage := slackStep("{service} failed in {env}")
+	failureMessage.Name, failureMessage.OnFailure = "tell-oncall", true
+	job.OnFailure = &spec.OnFailure{Steps: []spec.Step{failureMessage}}
+	task.Run.JobSnapshot = mustJSON(t, job)
+	out, m := h.run(t, task)
+	if out.State != "succeeded" {
+		t.Fatalf("State = %q (%s: %s)", out.State, out.FailureShort, out.FailureDetail)
+	}
+	steps := serviceOf(t, m, "site").Steps
+	var tell *manifest.StepPlan
+	for i := range steps {
+		if steps[i].Name == "tell-oncall" {
+			tell = &steps[i]
+		}
+	}
+	if tell == nil {
+		t.Fatalf("the plan has no entry for the failure step: %+v", steps)
+	}
+	if !tell.OnFailure || tell.Text != "site failed in prod-1" {
+		t.Errorf("failure step plan = %+v", *tell)
+	}
+	for _, step := range steps {
+		if step.Name != "tell-oncall" && step.OnFailure {
+			t.Errorf("ordinary step %s is marked as a failure step", step.Name)
+		}
 	}
 }

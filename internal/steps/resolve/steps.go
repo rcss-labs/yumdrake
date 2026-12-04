@@ -61,7 +61,7 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 		runs, err := step.RunsFor(s.t.env, values)
 		if err != nil {
 			s.add(&s.core, checkPlaceholders+" "+step.Name, "failed", err.Error())
-			s.svc.Steps = append(s.svc.Steps, manifest.StepPlan{Name: step.Name, Use: step.Use, Do: step.Do, Unreadable: true})
+			s.svc.Steps = append(s.svc.Steps, manifest.StepPlan{Name: step.Name, Use: step.Use, Do: step.Do, OnFailure: step.OnFailure, Unreadable: true})
 			continue
 		}
 		if runs {
@@ -95,12 +95,12 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 		expanded, err := step.Expand(stepValues)
 		if err != nil {
 			s.add(&s.core, name, "failed", err.Error())
-			s.svc.Steps = append(s.svc.Steps, manifest.StepPlan{Name: step.Name, Use: step.Use, Do: step.Do, Unreadable: true})
+			s.svc.Steps = append(s.svc.Steps, manifest.StepPlan{Name: step.Name, Use: step.Use, Do: step.Do, OnFailure: step.OnFailure, Unreadable: true})
 			continue
 		}
 		if problems := expanded.CheckExpanded(); len(problems) > 0 {
 			s.add(&s.core, name, "failed", strings.Join(problems, "; "))
-			s.svc.Steps = append(s.svc.Steps, manifest.StepPlan{Name: step.Name, Use: step.Use, Do: step.Do, Unreadable: true})
+			s.svc.Steps = append(s.svc.Steps, manifest.StepPlan{Name: step.Name, Use: step.Use, Do: step.Do, OnFailure: step.OnFailure, Unreadable: true})
 			continue
 		}
 		plan := s.stepPlanOf(expanded)
@@ -218,7 +218,7 @@ func (s *serviceRun) stepPlanOf(step spec.Step) manifest.StepPlan {
 		}
 		return account
 	}
-	plan := manifest.StepPlan{Name: step.Name, Use: step.Use, Do: step.Do}
+	plan := manifest.StepPlan{Name: step.Name, Use: step.Use, Do: step.Do, OnFailure: step.OnFailure}
 	if step.Retry != nil {
 		plan.Retry = &manifest.PlannedRetry{Attempts: step.Retry.Attempts, Wait: step.Retry.Wait}
 	}

@@ -328,7 +328,7 @@ func stepParameters(snapshot []byte, name string) spec.Step {
 	if json.Unmarshal(snapshot, &job) != nil {
 		return spec.Step{}
 	}
-	for _, s := range job.Steps {
+	for _, s := range job.AllSteps() {
 		if s.Name == name {
 			return s
 		}

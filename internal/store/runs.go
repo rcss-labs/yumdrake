@@ -51,7 +51,21 @@ type Run struct {
 	// inserted). Planned and approval expiry measure from it.
 	StateChangedAt                           time.Time
 	StartedAt, FinishedAt, CancelRequestedAt *time.Time
+	// FailureStepsStartedAt is when the run released the steps of the job's
+	// on_failure block; nil until then, and for a run of a job without one.
+	FailureStepsStartedAt *time.Time
+	// RestoreNote says why the automatic restore of a failed run could not be
+	// created ("Could not restore automatically: ..."); empty when there is
+	// nothing to say.
+	RestoreNote string
 }
+
+// The phases of a run's steps. A step of the on_failure phase is planned with
+// the run and its legs are held back until the run has failed.
+const (
+	PhaseRun       = "run"
+	PhaseOnFailure = "on_failure"
+)
 
 // RunStep is one step of a run's plan, copied from the job when the run is
 // created.
@@ -67,6 +81,9 @@ type RunStep struct {
 	// step without retry); RetryWait is the pause before each new try.
 	RetryAttempts int
 	RetryWait     time.Duration
+	// Phase is PhaseRun or PhaseOnFailure; "" on a step about to be inserted
+	// means PhaseRun.
+	Phase string
 }
 
 // RunFilter selects runs for ListRuns. Zero fields mean "any".
@@ -92,14 +109,16 @@ const finalRunStatesSQL = `('succeeded', 'partially_succeeded', 'failed', 'cance
 const runColumns = `id, kind, job_source_id, job_id, job_snapshot, inventory_commit, job_commit,
 	inventory_snapshot_id, environment, label, aws_account, folder_id, selection, lock_resources, manifest, manifest_id,
 	approval_required, auto_start, state, wait_reason, end_reason, requested_by, via, parent_run_id, schedule_id,
-	cancel_requested_by, cancel_requested_at, created_at, state_changed_at, started_at, finished_at, skipped_steps`
+	cancel_requested_by, cancel_requested_at, created_at, state_changed_at, started_at, finished_at, skipped_steps,
+	failure_steps_started_at, restore_note`
 
 func scanRun(r rowScanner) (Run, error) {
 	var x Run
 	err := r.Scan(&x.ID, &x.Kind, &x.JobSourceID, &x.JobID, &x.JobSnapshot, &x.InventoryCommit, &x.JobCommit,
 		&x.InventorySnapshotID, &x.Environment, &x.Label, &x.AWSAccount, &x.FolderID, &x.Selection, &x.LockResources, &x.Manifest, &x.ManifestID,
 		&x.ApprovalRequired, &x.AutoStart, &x.State, &x.WaitReason, &x.EndReason, &x.RequestedBy, &x.Via, &x.ParentRunID, &x.ScheduleID,
-		&x.CancelRequestedBy, &x.CancelRequestedAt, &x.CreatedAt, &x.StateChangedAt, &x.StartedAt, &x.FinishedAt, &x.SkippedSteps)
+		&x.CancelRequestedBy, &x.CancelRequestedAt, &x.CreatedAt, &x.StateChangedAt, &x.StartedAt, &x.FinishedAt, &x.SkippedSteps,
+		&x.FailureStepsStartedAt, &x.RestoreNote)
 	return x, err
 }
 
@@ -150,9 +169,9 @@ func InsertRun(ctx context.Context, db DBTX, r Run, steps []RunStep, legs []Leg)
 	stepIDs := make([]int64, len(steps))
 	for i, s := range steps {
 		err := tx.QueryRow(ctx,
-			`INSERT INTO run_steps (run_id, name, use, group_id, position, max_parallel, timeout_ns, needs, retry_attempts, retry_wait_ns)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, coalesce($8::jsonb, '[]'::jsonb), $9, $10) RETURNING id`,
-			run.ID, s.Name, s.Use, s.GroupID, s.Position, s.MaxParallel, int64(s.Timeout), s.Needs, s.RetryAttempts, int64(s.RetryWait)).Scan(&stepIDs[i])
+			`INSERT INTO run_steps (run_id, name, use, group_id, position, max_parallel, timeout_ns, needs, retry_attempts, retry_wait_ns, phase)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, coalesce($8::jsonb, '[]'::jsonb), $9, $10, coalesce(nullif($11, ''), 'run')) RETURNING id`,
+			run.ID, s.Name, s.Use, s.GroupID, s.Position, s.MaxParallel, int64(s.Timeout), s.Needs, s.RetryAttempts, int64(s.RetryWait), s.Phase).Scan(&stepIDs[i])
 		if err != nil {
 			return Run{}, fmt.Errorf("insert run step %q: %w", s.Name, mapError(err))
 		}
@@ -356,7 +375,7 @@ func RequestCancel(ctx context.Context, tx DBTX, id, by int64, at time.Time) err
 // StepsOfRun returns the run's steps in position order.
 func StepsOfRun(ctx context.Context, db DBTX, runID int64) ([]RunStep, error) {
 	rows, err := db.Query(ctx,
-		`SELECT id, run_id, name, use, group_id, position, max_parallel, timeout_ns, needs, retry_attempts, retry_wait_ns
+		`SELECT id, run_id, name, use, group_id, position, max_parallel, timeout_ns, needs, retry_attempts, retry_wait_ns, phase
 		 FROM run_steps WHERE run_id = $1 ORDER BY position`, runID)
 	if err != nil {
 		return nil, fmt.Errorf("steps of run: %w", mapError(err))
@@ -366,7 +385,7 @@ func StepsOfRun(ctx context.Context, db DBTX, runID int64) ([]RunStep, error) {
 	for rows.Next() {
 		var s RunStep
 		var timeout, retryWait int64
-		if err := rows.Scan(&s.ID, &s.RunID, &s.Name, &s.Use, &s.GroupID, &s.Position, &s.MaxParallel, &timeout, &s.Needs, &s.RetryAttempts, &retryWait); err != nil {
+		if err := rows.Scan(&s.ID, &s.RunID, &s.Name, &s.Use, &s.GroupID, &s.Position, &s.MaxParallel, &timeout, &s.Needs, &s.RetryAttempts, &retryWait, &s.Phase); err != nil {
 			return nil, fmt.Errorf("steps of run: %w", mapError(err))
 		}
 		s.Timeout = time.Duration(timeout)

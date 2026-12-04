@@ -417,7 +417,7 @@ func targetsOf(rawSelection []byte, job spec.Job, inv spec.Inventory, environmen
 // placeholders and S3 sides the plan resolves.
 func genericSteps(job spec.Job, group string, runs func(spec.Step) bool) []spec.Step {
 	var steps []spec.Step
-	for _, step := range job.Steps {
+	for _, step := range job.AllSteps() {
 		if step.Group != group || !runs(step) {
 			continue
 		}
@@ -436,7 +436,7 @@ func genericSteps(job spec.Job, group string, runs func(spec.Step) bool) []spec.
 // groupHasStep says whether the job has a step of the action for the group
 // that runs for the service.
 func groupHasStep(job spec.Job, group, use string, runs func(spec.Step) bool) bool {
-	for _, step := range job.Steps {
+	for _, step := range job.AllSteps() {
 		if step.Group == group && step.Use == use && runs(step) {
 			return true
 		}
@@ -447,7 +447,7 @@ func groupHasStep(job spec.Job, group, use string, runs func(spec.Step) bool) bo
 // coverage says whether the job has an ecs-shutdown or an ecs-resume step for
 // the group, and the largest count of its ecs-resume steps.
 func coverage(job spec.Job, group string, runs func(spec.Step) bool) (shutdown, resume bool, resumeCount int) {
-	for _, step := range job.Steps {
+	for _, step := range job.AllSteps() {
 		if step.Group != group || !runs(step) {
 			continue
 		}
