@@ -29,12 +29,13 @@ const (
 	exitFailure = 1
 	exitUsage   = 2
 
-	usage = `usage: yumdrake-demo [healthcheck | idle | crash CODE]
+	usage = `usage: yumdrake-demo [healthcheck | idle [ok | crash CODE] | crash CODE]
 
 Serves a fake GitHub with the sample data, seeds the demo's local AWS (Floci) and prepares Yumdrake for the demo.
 With "healthcheck" it asks the running helper whether it has finished (for the image HEALTHCHECK).
 "idle" and "crash CODE" are what the demo's container images run inside the local AWS: sleep forever, or exit
-with CODE at once (the demo's crashing version).
+with CODE at once (the demo's crashing version). A task started in those images (ecs-run-task) gets its command
+appended: "idle ok" prints a line and exits 0, "idle crash CODE" exits with CODE.
 
 Environment:
   YUMDRAKE_DEMO_LISTEN            address to listen on (default :9000)
@@ -80,8 +81,13 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 			// "all goroutines are asleep" crash, which the local AWS reads as a crashed service.
 			time.Sleep(time.Duration(1<<63 - 1))
 		}
+		// The local AWS appends a task's command to the image's entrypoint, so an ecs-run-task step arrives
+		// as "idle <word>": the words below say how that task ends.
+		if code, ok := taskCommand(flags.Args()[1:], stdout); ok {
+			return code
+		}
 	case "crash":
-		if code, err := strconv.Atoi(flags.Arg(1)); err == nil && flags.NArg() == 2 && code > 0 && code < 256 {
+		if code, ok := crashCode(flags.Args()[1:]); ok {
 			return code
 		}
 	case "help":
@@ -90,6 +96,28 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 	}
 	_, _ = io.WriteString(stderr, "yumdrake-demo: unknown arguments\n\n"+usage)
 	return exitUsage
+}
+
+// taskCommand carries out the command of a one-off task: "ok" prints a line and succeeds, "crash CODE" fails with CODE.
+// ok is false for anything else.
+func taskCommand(args []string, stdout io.Writer) (code int, ok bool) {
+	switch {
+	case len(args) == 1 && args[0] == "ok":
+		_, _ = io.WriteString(stdout, "yumdrake-demo: the task ran and finished\n")
+		return exitOK, true
+	case len(args) > 0 && args[0] == "crash":
+		return crashCode(args[1:])
+	}
+	return 0, false
+}
+
+// crashCode reads the one argument of "crash": an exit code from 1 to 255.
+func crashCode(args []string) (code int, ok bool) {
+	if len(args) != 1 {
+		return 0, false
+	}
+	code, err := strconv.Atoi(args[0])
+	return code, err == nil && code > 0 && code < 256
 }
 
 func valueOr(getenv func(string) string, name, fallback string) string {
