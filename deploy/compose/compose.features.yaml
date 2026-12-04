@@ -53,3 +53,8 @@ services:
   runner:
     environment:
       YUMDRAKE_SECRETS_ACCOUNT: "333333333333"
+
+  demo:
+    environment:
+      # The one switch of the feature-test material: without it the demo seeds, publishes and registers none of it.
+      YUMDRAKE_DEMO_FEATURES: "1"

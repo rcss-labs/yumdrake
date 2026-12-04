@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/applicationautoscaling"
@@ -258,4 +260,39 @@ var featureJobs = []string{
 	"jobs/features/scale.yaml",
 	"jobs/features/triggers.yaml",
 	"jobs/features/workflow.yaml",
+}
+
+// featuresEnv switches the feature-test material on. Only deploy/compose/compose.features.yaml sets it: without it the
+// demo is the ordinary one (no feature jobs, services, resources or repository).
+const featuresEnv = "YUMDRAKE_DEMO_FEATURES"
+
+func featuresRequested(getenv func(string) string) bool { return getenv(featuresEnv) != "" }
+
+// featureOnly says whether a file of the sample platform directory belongs to the feature tests.
+func featureOnly(path string) bool {
+	return strings.HasPrefix(path, "jobs/features/") || strings.HasPrefix(path, "invalid/") || strings.HasPrefix(path, "expected-valid/") ||
+		path == "services/batch.yaml" || path == "services/toolbox.yaml"
+}
+
+// demoCommit is the head of the platform repository's main; it differs with the feature material because Yumdrake
+// reads a commit once.
+func demoCommit(features bool) string {
+	if features {
+		return demoFeaturesCommit
+	}
+	return demoMainCommit
+}
+
+type demoFolder struct {
+	name string
+	jobs []string
+}
+
+// foldersFor lists the folders of the jobs the demo registers.
+func foldersFor(features bool) []demoFolder {
+	folders := slices.Clone(demoFolders)
+	if features {
+		folders = append(folders, demoFolder{"Feature tests", featureJobs})
+	}
+	return folders
 }

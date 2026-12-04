@@ -54,6 +54,9 @@ type seedConfig struct {
 	AWSEndpoint  string
 	AWS          awstest.StackOptions
 	BinaryImages bool
+	// Features adds the feature-test material (jobs, services, AWS resources, the sample app repository). It is off in
+	// the ordinary demo.
+	Features bool
 	// OnAWS, when set, is called once the local AWS is seeded, with what the platform files need to name (the
 	// distribution ids the emulator chose). It runs before the inventory source is registered.
 	OnAWS func(*frontendStack) error
@@ -75,14 +78,10 @@ type demoUser struct {
 
 // demoFolders maps a folder to the job files in it. The files name their own folder (folder: in the YAML);
 // this list says which files to register.
-var demoFolders = []struct {
-	name string
-	jobs []string
-}{
+var demoFolders = []demoFolder{
 	{"Backend", []string{"jobs/deploy-api.yaml", "jobs/deploy-all.yaml"}},
 	{"Frontend", []string{"jobs/deploy-web.yaml", "jobs/deploy-site.yaml", "jobs/clear-site-cache.yaml"}},
 	{"Operations", []string{"jobs/restart-services.yaml", "jobs/stop-services.yaml", "jobs/start-services.yaml"}},
-	{"Feature tests", featureJobs},
 }
 
 var demoPeople = []demoUser{
@@ -202,7 +201,9 @@ func (s *seeder) ensureLocalAWS(_ context.Context) error {
 		}
 		awstest.SeedStack(world, s.cfg.AWS)
 		frontend = seedFrontend(world, s.cfg.AWS)
-		frontend.EdgeDistributionID = seedFeatures(world).EdgeDistributionID
+		if s.cfg.Features {
+			frontend.EdgeDistributionID = seedFeatures(world).EdgeDistributionID
+		}
 	})
 	if err != nil {
 		return err
@@ -260,7 +261,7 @@ func (s *seeder) ensureJobs(ctx context.Context) error {
 	for _, j := range jobs {
 		registered[j.Repo+"@"+j.Branch+":"+j.Path] = true
 	}
-	for _, folder := range demoFolders {
+	for _, folder := range foldersFor(s.cfg.Features) {
 		for _, path := range folder.jobs {
 			if registered[demoRepo+"@"+demoBranch+":"+path] {
 				continue
@@ -364,12 +365,12 @@ func (s *seeder) ensureGrants(ctx context.Context) error {
 // has a good definition.
 func (s *seeder) waitRunnable(ctx context.Context) error {
 	want := 0
-	for _, folder := range demoFolders {
+	for _, folder := range foldersFor(s.cfg.Features) {
 		want += len(folder.jobs)
 	}
 	return waitFor(ctx, "the jobs to be runnable and the inventory active", func() (bool, error) {
 		snapshot, active, err := store.ActiveSnapshot(ctx, s.pool)
-		if err != nil || !active || snapshot.Commit != demoMainCommit {
+		if err != nil || !active || snapshot.Commit != demoCommit(s.cfg.Features) {
 			return false, err
 		}
 		jobs, err := store.ListJobSources(ctx, s.pool)

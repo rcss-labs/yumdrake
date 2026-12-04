@@ -20,7 +20,9 @@ const (
 	// demoMainCommit is the head of main; the inventory is active when it is the active commit. Change it whenever
 	// the sample files change: Yumdrake reads a commit once, so a demo that has already run picks up new files only
 	// under a new commit id.
-	demoMainCommit = "1111111111111111111111111111111111111121"
+	demoMainCommit = "1111111111111111111111111111111111111113"
+	// demoFeaturesCommit is the head of main when the features overlay adds the feature-test material (the same rule).
+	demoFeaturesCommit = "1111111111111111111111111111111111111122"
 )
 
 // The env files of the config repository. The running version (the one the seeded services run and the
@@ -36,7 +38,7 @@ var (
 // every version and one for dev. The platform repository is not served yet: its files name the distributions by
 // stand-in ids until the emulator's real ones are known, and an orchestrator that is already polling would read
 // (once, for that commit) the files with the stand-ins. publishPlatform adds it.
-func newDemoGitHub() (*fakegithub.Server, error) {
+func newDemoGitHub(features bool) (*fakegithub.Server, error) {
 	gh := fakegithub.NewUnstarted(demoGitHubToken)
 	gh.ProtectAllBranches(true) // so a non-admin can register the demo's jobs
 
@@ -57,6 +59,9 @@ func newDemoGitHub() (*fakegithub.Server, error) {
 		gh.AddCommit(demoConfigRepo, sha, files(configNewWebEnv, configNewAPIEnv))
 		gh.SetHead(demoConfigRepo, "v"+version, sha)
 	}
+	if !features {
+		return gh, nil
+	}
 	// The repository the feature tests' git-checkout and github-workflow steps read (see platform/jobs/features).
 	gh.AddCommit(demoAppRepo, "a99c0ffee000000000000000000000000000a001", map[string][]byte{
 		"README.md":                   []byte("The demo app.\n"),
@@ -69,17 +74,26 @@ func newDemoGitHub() (*fakegithub.Server, error) {
 
 // publishPlatform serves the sample data in dataDir as the platform repository's main branch, with the stand-in ids
 // of the distributions replaced by the ones the emulator gave.
-func publishPlatform(gh *fakegithub.Server, dataDir string, frontend *frontendStack) error {
+func publishPlatform(gh *fakegithub.Server, dataDir string, frontend *frontendStack, features bool) error {
 	replace := map[string]string{}
 	for env, id := range frontend.DistributionIDs {
 		replace[distributionStandIn(env)] = id
 	}
-	replace[edgeStandIn] = frontend.EdgeDistributionID
+	if features {
+		replace[edgeStandIn] = frontend.EdgeDistributionID
+	}
 	files, err := platformFiles(dataDir, replace)
 	if err != nil {
 		return fmt.Errorf("read the sample platform files: %w", err)
 	}
-	gh.AddCommit(demoRepo, demoMainCommit, files)
-	gh.SetHead(demoRepo, demoBranch, demoMainCommit)
+	if !features {
+		for path := range files {
+			if featureOnly(path) {
+				delete(files, path)
+			}
+		}
+	}
+	gh.AddCommit(demoRepo, demoCommit(features), files)
+	gh.SetHead(demoRepo, demoBranch, demoCommit(features))
 	return nil
 }

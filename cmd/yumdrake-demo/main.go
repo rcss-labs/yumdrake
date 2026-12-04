@@ -153,7 +153,8 @@ func serve(getenv func(string) string, listen string, stdout, stderr io.Writer) 
 	}
 	dataDir := filepath.Clean(valueOr(getenv, "YUMDRAKE_DEMO_DATA", "/demo/platform"))
 	runCodeFile := getenv("YUMDRAKE_DEMO_RUN_CODE_FILE")
-	gh, err := newDemoGitHub()
+	features := featuresRequested(getenv)
+	gh, err := newDemoGitHub(features)
 	if err != nil {
 		log.Error("fake GitHub", "error", err.Error())
 		return exitFailure
@@ -186,9 +187,9 @@ func serve(getenv func(string) string, listen string, stdout, stderr io.Writer) 
 	go func() {
 		seedDone <- seed(ctx, seedConfig{
 			OrchestratorURL: orchestratorURL, PublicURL: publicURL, DatabaseURL: databaseURL, Log: log,
-			AWSEndpoint: awsEndpoint, AWS: demoAWS, BinaryImages: true,
+			AWSEndpoint: awsEndpoint, AWS: demoAWS, BinaryImages: true, Features: features,
 			OnAWS: func(frontend *frontendStack) error {
-				if err := publishPlatform(gh, dataDir, frontend); err != nil {
+				if err := publishPlatform(gh, dataDir, frontend, features); err != nil {
 					return err
 				}
 				if runCodeFile != "" {
