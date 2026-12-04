@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func sampleManifest() Manifest {
@@ -301,5 +302,26 @@ func TestIdentityDoesNotChangeTheManifestItWasGiven(t *testing.T) {
 	Identity(m)
 	if m.Services[0].Steps[0].Instances[0].State != "running" || m.Services[0].Steps[0].Groups[0].Desired != 2 || !m.Services[0].Steps[0].Groups[0].Refreshing {
 		t.Error("Identity changed the plan it hashed")
+	}
+}
+
+func logCheckManifest(fromTaskDefinition bool, groups ...LogGroup) Manifest {
+	step := StepPlan{Name: "watch", Use: "log-check", Pattern: "ERROR", MaxMatches: 5, Watch: 5 * time.Minute, LogGroups: groups, LogsFromTaskDefinition: fromTaskDefinition}
+	return Manifest{Environment: "dev", AWSAccount: "1", Services: []Service{{Name: "api", Steps: []StepPlan{step}}}}
+}
+
+// The log groups of a logs block are approved as they are; the ones a plan saw
+// in a task definition are read again when the leg starts, so a task definition
+// that changes meanwhile voids no approval.
+func TestLogGroupsSeenInATaskDefinitionAreNotPartOfTheIdentity(t *testing.T) {
+	a, b := LogGroup{Group: "/ecs/api", Region: "eu-west-1"}, LogGroup{Group: "/ecs/other", Region: "eu-west-1"}
+	if Identity(logCheckManifest(true, a)) != Identity(logCheckManifest(true, b)) {
+		t.Error("what the plan saw in the task definition changed the identity")
+	}
+	if Identity(logCheckManifest(false, a)) == Identity(logCheckManifest(false, b)) {
+		t.Error("the pinned log group of a logs block did not change the identity")
+	}
+	if Identity(logCheckManifest(true, a)) == Identity(logCheckManifest(false, a)) {
+		t.Error("where the groups come from did not change the identity")
 	}
 }

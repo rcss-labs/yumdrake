@@ -163,6 +163,18 @@ type StepPlan struct {
 	TaskDefinition string   `json:"task_definition,omitempty"`
 	NewRevision    bool     `json:"new_revision,omitempty"`
 
+	// log-check: the pattern with placeholders filled in, how many matching
+	// lines are allowed (MaxMatches, 0 when max was left out), how long the log
+	// is watched and the log groups read. LogGroups are pinned when the service
+	// has a logs block; otherwise LogsFromTaskDefinition is set, the leg reads the
+	// groups from the service's task definition when it starts, and LogGroups is
+	// what the plan saw there (informational, not part of Identity).
+	Pattern                string        `json:"pattern,omitempty"`
+	MaxMatches             int           `json:"max_matches,omitempty"`
+	Watch                  time.Duration `json:"watch,omitempty"`
+	LogGroups              []LogGroup    `json:"log_groups,omitempty"`
+	LogsFromTaskDefinition bool          `json:"logs_from_task_definition,omitempty"`
+
 	// ec2-action and asg-action: the selector the step looks resources up by
 	// and what the plan found. The executor acts only on this pinned set and
 	// fails when the live set differs.
@@ -195,6 +207,12 @@ type StepPlan struct {
 	// DISABLED (for example ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS):
 	// enabling would not put that state back, so they are never touched.
 	UnsupportedRules []UnsupportedRule `json:"unsupported_rules,omitempty"`
+}
+
+// LogGroup is a CloudWatch log group and its region.
+type LogGroup struct {
+	Group  string `json:"group"`
+	Region string `json:"region"`
 }
 
 // PlannedLambda is what a lambda-deploy or lambda-invoke plan pinned about the
@@ -321,7 +339,9 @@ type LeftAlone struct {
 // sizes, recorded sizes, a refresh under way, a rule's state and schedule and
 // the managed rules left out), while the instance ids, group names and rule
 // names stay; so is what an ecr-promote plan saw of the destination (bytes,
-// outcome, where the extra tag pointed), while the digest it pinned stays.
+// outcome, where the extra tag pointed), while the digest it pinned stays; so
+// are the log groups a log-check plan saw in the task definition, which the leg
+// reads again when it starts.
 func identitySteps(steps []StepPlan) []StepPlan {
 	var out []StepPlan
 	for i, step := range steps {
@@ -334,6 +354,10 @@ func identitySteps(steps []StepPlan) []StepPlan {
 		}
 		if step.Use == "ecr-promote" && (step.Bytes != 0 || step.Outcome != "" || step.TagWas != "") {
 			step.Bytes, step.Outcome, step.TagWas = 0, "", ""
+			changed = true
+		}
+		if step.Use == "log-check" && step.LogsFromTaskDefinition && len(step.LogGroups) > 0 {
+			step.LogGroups = nil
 			changed = true
 		}
 		if step.Lambda != nil && step.Lambda.CodeSHA256 != "" {

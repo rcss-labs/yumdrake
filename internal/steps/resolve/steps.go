@@ -142,6 +142,8 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 			s.planScale(expanded, &plan)
 		case step.Use == "ecs-run-task":
 			s.planRunTask(expanded, &plan)
+		case step.Use == "log-check":
+			s.planLogCheck(&plan)
 		}
 		s.svc.Steps = append(s.svc.Steps, plan)
 	}
@@ -269,6 +271,8 @@ func (s *serviceRun) stepPlanOf(step spec.Step) manifest.StepPlan {
 		}
 	case "ecs-run-task":
 		plan.Command, plan.Container = step.Command, step.Container
+	case "log-check":
+		plan.Pattern, plan.MaxMatches, plan.Watch = step.Pattern, step.MaxMatches(), step.Watch
 	case "ecs-scale":
 		plan.Set = &manifest.GroupSizes{Min: sizeOf(step.Min), Max: sizeOf(step.Max), Desired: sizeOf(step.Desired)}
 	case "lambda-deploy":
