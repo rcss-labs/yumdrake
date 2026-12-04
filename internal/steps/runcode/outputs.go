@@ -39,9 +39,9 @@ func (l *leg) declaresOutputs() bool { return len(l.step.Outputs) > 0 }
 func (l *leg) collectOutputs(spot int) *queue.Outcome {
 	key := l.outputsKey(spot)
 	data, found, err := l.readOutputsFile(key)
-	if found {
-		l.dropOutputsFile(key) // read once; the values are kept with the leg
-	}
+	// The object stays: a runner that takes over a finished attempt reads it
+	// again. The run's workspace is deleted when the run ends, with the bucket's
+	// lifecycle rule behind it (an interrupted attempt's object goes at once).
 	switch {
 	case err != nil:
 		l.env.Log("error", "The outputs file could not be read from the workspace ("+codeOf(err)+").")
@@ -57,15 +57,25 @@ func (l *leg) collectOutputs(spot int) *queue.Outcome {
 	}
 	values, err := spec.ParseOutputsFile(l.step.Outputs, data)
 	if err != nil {
-		l.env.Log("error", "The outputs file is not valid: "+err.Error()+".")
+		l.env.Log("error", redact(l.masks.apply("The outputs file is not valid: "+err.Error()+"."), l.links))
 		out := end("failed", "the outputs file is not valid: "+err.Error(), "")
 		return &out
 	}
 	for _, name := range l.step.Outputs {
 		if l.masks.holds(values[name]) {
+			l.dropOutputsFile(key) // a refused value must not stay around
 			message := fmt.Sprintf("output %q holds the value of a secret", name)
 			l.env.Log("error", message+"; no output of this step was kept.")
 			out := end("failed", message, "a value that holds a secret of the step is refused, and no output of the step is kept")
+			return &out
+		}
+	}
+	for _, name := range l.step.Outputs {
+		if l.holdsSignedLink(values[name]) {
+			l.dropOutputsFile(key)
+			message := fmt.Sprintf("output %q holds a signed link", name)
+			l.env.Log("error", message+"; no output of this step was kept.")
+			out := end("failed", message, "a value that holds one of the links made for this task, or a signature parameter, is refused, and no output of the step is kept")
 			return &out
 		}
 	}
@@ -99,9 +109,7 @@ func (l *leg) readOutputsFile(key string) (data []byte, found bool, err error) {
 	return data, true, nil
 }
 
-// dropOutputsFile deletes the object of an outputs file once it has been read,
-// best effort: what it holds is kept with the leg, and a value that was refused
-// must not stay around.
+// dropOutputsFile deletes the object of an outputs file, best effort.
 func (l *leg) dropOutputsFile(key string) {
 	callCtx, cancel := l.callContext()
 	defer cancel()
@@ -125,4 +133,15 @@ func (m *masker) holds(text string) bool {
 		}
 	}
 	return false
+}
+
+// holdsSignedLink says whether a value has a link this leg signed or a signature
+// parameter, which the log never shows. Other addresses are fine as outputs.
+func (l *leg) holdsSignedLink(text string) bool {
+	for _, link := range l.links {
+		if strings.Contains(text, link) {
+			return true
+		}
+	}
+	return paramPattern.MatchString(text)
 }

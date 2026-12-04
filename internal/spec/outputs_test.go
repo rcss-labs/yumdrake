@@ -284,6 +284,12 @@ func TestExpandKeepsAnOutputForTheRunAndTreatsEveryOtherValueAsData(t *testing.T
 		t.Errorf("an env value with no output is filled in as before, got %q", run.Env["B"])
 	}
 
+	// An item that has no output of its own is not doubled, so a value that reads
+	// as an output there is refused (it would be marked and filled in).
+	if _, err := (Step{Use: "ecs-run-task", Command: []string{"./m", "--a={steps.build.bundle}", "{service}", "{{x}}"}}).Expand(values); err == nil {
+		t.Fatal("an item whose value reads as an output was planned")
+	}
+	values["service"] = "svc"
 	command, err := Step{Use: "ecs-run-task", Command: []string{"./m", "--a={steps.build.bundle}", "{service}", "{{x}}"}}.Expand(values)
 	if err != nil {
 		t.Fatal(err)
@@ -298,7 +304,7 @@ func TestExpandKeepsAnOutputForTheRunAndTreatsEveryOtherValueAsData(t *testing.T
 		t.Fatal(err)
 	}
 	filled[1] = item
-	if !slices.Equal(filled, []string{"./m", "--a=BUNDLE", "{steps.build.bundle}", "{x}"}) {
+	if !slices.Equal(filled, []string{"./m", "--a=BUNDLE", "svc", "{x}"}) {
 		t.Errorf("command = %q", filled)
 	}
 
@@ -318,7 +324,7 @@ func TestExpandKeepsAnOutputForTheRunAndTreatsEveryOtherValueAsData(t *testing.T
 	if err != nil || text != `{"a": "{note}", "b": "BUNDLE"}` {
 		t.Errorf("payload = %q, %v", text, err)
 	}
-	if _, err := (Step{Use: "lambda-invoke", Payload: payload}).Expand(values); err == nil || !strings.Contains(err.Error(), "service") {
+	if _, err := (Step{Use: "lambda-invoke", Payload: payload}).Expand(map[string]string{"service": "{steps.build.bundle}"}); err == nil || !strings.Contains(err.Error(), "service") {
 		t.Errorf("a var that reads as an output in a payload must be refused, got %v", err)
 	}
 }
@@ -578,6 +584,53 @@ func TestIncludedStepsOutputRules(t *testing.T) {
 				return
 			}
 			expectProblem(t, problems, tc.fragment)
+		})
+	}
+}
+
+// A value filled in at plan time must never join the text around it into an
+// output placeholder: the fill would read it as one.
+func TestAPlanTimeValueNeverCompletesAnOutputPlaceholderWithTheTextAroundIt(t *testing.T) {
+	vars := map[string]string{"v": "{steps.other"}
+	t.Run("payload", func(t *testing.T) {
+		if _, err := (Step{Use: "lambda-invoke", Payload: `{"a":"{steps.build.bundle}","b":"{v}.secret}"}`}).Expand(vars); err == nil {
+			t.Fatal("the payload was planned with a value that completes {steps.other.secret}")
+		}
+	})
+	// A field that holds an output placeholder keeps its braces doubled, so the
+	// joined text stays literal; a field that holds none is refused when the
+	// value completes one, since it would be marked and filled in.
+	withRef := map[string]Step{
+		"slack text": {Use: "slack-message", Text: "{steps.build.bundle} {v}.secret}}"},
+		"env":        {Use: "run-code", Env: map[string]string{"A": "{steps.build.bundle}{v}.secret}}"}},
+		"command":    {Use: "ecs-run-task", Command: []string{"{steps.build.bundle}{v}.secret}}"}},
+	}
+	for name, step := range withRef {
+		t.Run(name+" with an output in the field", func(t *testing.T) {
+			expanded, err := step.Expand(vars)
+			if err != nil {
+				t.Fatal(err)
+			}
+			text := expanded.Text + expanded.Env["A"]
+			if len(expanded.Command) > 0 {
+				text = expanded.Command[0]
+			}
+			filled, err := FillOutputs(text, map[string]map[string]string{"build": {"bundle": "B"}}, FillPlain)
+			if err != nil || filled != "B{steps.other.secret}" && filled != "B {steps.other.secret}" {
+				t.Errorf("filled = %q, %v: the plan-time text must stay literal", filled, err)
+			}
+		})
+	}
+	withoutRef := map[string]Step{
+		"env":     {Use: "run-code", Env: map[string]string{"A": "{v}.secret}}"}},
+		"command": {Use: "ecs-run-task", Command: []string{"{v}.secret}}"}},
+	}
+	for name, step := range withoutRef {
+		t.Run(name+" without an output in the field", func(t *testing.T) {
+			expanded, err := step.Expand(vars)
+			if err == nil {
+				t.Fatalf("planned %+v with a value that completes {steps.other.secret}", expanded)
+			}
 		})
 	}
 }

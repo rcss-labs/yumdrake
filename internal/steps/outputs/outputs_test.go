@@ -171,15 +171,15 @@ func TestAPlanWithoutAMarkerIsReturnedAsItIs(t *testing.T) {
 }
 
 func TestOnlyTheMarkedFieldsAreFilled(t *testing.T) {
-	// A var that holds the text of an output is data at plan time; its braces
-	// are doubled in the plan form, so it is not filled in.
-	step := spec.Step{Name: "pack", Use: "run-code", Env: map[string]string{"A": "{steps.build.bundle}", "B": "{note}"}}
-	plan := planOf(t, step, map[string]string{"note": "{steps.build.bundle}"})
+	// A field that is not marked is returned as it is, even if its text looks
+	// like an output.
+	step := spec.Step{Name: "pack", Use: "run-code", Env: map[string]string{"A": "{steps.build.bundle}", "B": "x"}}
+	plan := planOf(t, step, nil)
 	got, _, err := Fill(context.Background(), plan, producer("REAL").source, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Env["A"] != "REAL" || got.Env["B"] != "{steps.build.bundle}" {
+	if got.Env["A"] != "REAL" || got.Env["B"] != "x" {
 		t.Errorf("env = %v", got.Env)
 	}
 }

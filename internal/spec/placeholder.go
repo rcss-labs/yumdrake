@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -272,6 +273,11 @@ func SubstituteJSONText(s string, values map[string]string) (string, error) {
 		}
 		out.WriteString(value)
 	}
+	// The text around a value can complete a placeholder the value began: the
+	// output placeholders must be exactly those the template wrote.
+	if !slices.Equal(outputRefNames(out.String()), outputRefNames(s)) {
+		return "", errors.New("a value filled in here would form an output placeholder with the text around it")
+	}
 	return out.String(), nil
 }
 
@@ -287,7 +293,16 @@ func SubstituteKeepingOutputs(s string, values map[string]string) (string, error
 		return "", err
 	}
 	if !hasOutputRef(parts) {
-		return substituteParts(parts, values)
+		out, err := substituteParts(parts, values)
+		if err != nil {
+			return "", err
+		}
+		// A value must not make the text read as an output placeholder, alone or
+		// with the text around it: the field would be marked and filled in.
+		if names, err := TemplateNames(out); err == nil && namesHoldOutput(names) {
+			return "", fmt.Errorf("a value filled in here would form an output placeholder")
+		}
+		return out, nil
 	}
 	var out strings.Builder
 	for _, part := range parts {
@@ -305,6 +320,26 @@ func SubstituteKeepingOutputs(s string, values map[string]string) (string, error
 		}
 	}
 	return out.String(), nil
+}
+
+func namesHoldOutput(names []string) bool {
+	for _, name := range names {
+		if IsOutputRef(name) {
+			return true
+		}
+	}
+	return false
+}
+
+// outputRefNames lists the output placeholders of JSON text, in order.
+func outputRefNames(s string) []string {
+	var refs []string
+	for _, name := range JSONTemplateNames(s) {
+		if IsOutputRef(name) {
+			refs = append(refs, name)
+		}
+	}
+	return refs
 }
 
 func escapeBraces(s string) string {

@@ -134,9 +134,6 @@ func TestAStepWithOutputsStoresTheValuesAndLogsThem(t *testing.T) {
 	if !slices.Contains(h.presign.puts, h.outputsKeyOf(0)) {
 		t.Errorf("no upload link was signed for the outputs file: %v", h.presign.puts)
 	}
-	if _, left := h.store.get(h.outputsKeyOf(0)); left {
-		t.Error("the outputs file was left in the workspace")
-	}
 	var result Result
 	if err := json.Unmarshal(out.Result, &result); err != nil || strings.Contains(string(out.Result), "3fa9c1") {
 		t.Errorf("the result must not carry the values: %s (%v)", out.Result, err)
@@ -186,9 +183,6 @@ func TestAMalformedOutputsFileFailsTheLegWithTheLineAndStoresNothing(t *testing.
 			if strings.Contains(text, "MARKER") {
 				t.Errorf("a value or a line of the file reached the failure or the log:\n%s", text)
 			}
-			if _, left := h.store.get(h.outputsKeyOf(0)); left {
-				t.Error("the outputs file was left in the workspace")
-			}
 		})
 	}
 }
@@ -225,6 +219,22 @@ func TestOutputsAreThoseOfTheAttemptThatSucceeded(t *testing.T) {
 	wantState(t, out, "succeeded")
 	if out.Outputs["bundle"] != "fresh" {
 		t.Errorf("outputs = %v", out.Outputs)
+	}
+	if _, left := h.store.get(h.outputsKeyOf(0)); left {
+		t.Error("what the interrupted attempt uploaded was left in the workspace")
+	}
+}
+
+// A runner that dies after the outputs were read and before the leg was
+// completed is followed by one that adopts the same finished attempt.
+func TestATakeOverOfAFinishedAttemptReadsTheSameOutputs(t *testing.T) {
+	h := newHarness(t, withOutputs("bundle=3fa9c1\nnumber=42\n", "bundle", "number"))
+	first := h.execute()
+	wantState(t, first, "succeeded")
+	second := h.execute()
+	wantState(t, second, "succeeded")
+	if len(first.Outputs) != 2 || second.Outputs["bundle"] != "3fa9c1" || second.Outputs["number"] != "42" {
+		t.Errorf("first = %v, after a take-over = %v", first.Outputs, second.Outputs)
 	}
 }
 
@@ -319,5 +329,37 @@ func TestAStepWithOutputsIsNeverServedFromTheCache(t *testing.T) {
 	wantState(t, out, "succeeded")
 	if len(h.ecs.runCalls) != 2 || out.Outputs["bundle"] != "2" {
 		t.Errorf("task runs = %d, outputs = %v: an identical build must run again to make its outputs", len(h.ecs.runCalls), out.Outputs)
+	}
+}
+
+func TestAnOutputThatHoldsASignedLinkFailsTheLegAndStoresNothing(t *testing.T) {
+	link := "https://bucket.s3.example.com/key?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=abc123"
+	h := newHarness(t, withOutputs("bundle=ok\nnumber=see "+link+"\n", "bundle", "number"))
+	out := h.execute()
+	wantState(t, out, "failed")
+	text := out.FailureShort + "\n" + out.FailureDetail + "\n" + h.lines()
+	if !strings.Contains(text, `output "number" holds a signed link`) || out.Outputs != nil {
+		t.Errorf("failure = %q, outputs = %v", out.FailureShort, out.Outputs)
+	}
+	if strings.Contains(text, "X-Amz-Signature") || strings.Contains(text, "abc123") {
+		t.Errorf("the link reached the failure or the log:\n%s", text)
+	}
+}
+
+func TestALogLineAboutAnInvalidOutputsFileIsMaskedAsOthersAre(t *testing.T) {
+	h := newHarness(t, withSecret("NPM_TOKEN", "npm_token", npmARN, hostileSecret), withOutputs("bundle=ok\n"+hostileSecret+"\n", "bundle"))
+	out := h.execute()
+	wantState(t, out, "failed")
+	if text := out.FailureShort + out.FailureDetail + h.lines(); strings.Contains(text, hostileSecret) {
+		t.Errorf("a line the script wrote reached the log or the failure:\n%s", text)
+	}
+}
+
+func TestAPlainAddressIsAGoodOutput(t *testing.T) {
+	h := newHarness(t, withOutputs("url=https://site.example.com/v/3fa9c1?x=1\n", "url"))
+	out := h.execute()
+	wantState(t, out, "succeeded")
+	if out.Outputs["url"] != "https://site.example.com/v/3fa9c1?x=1" {
+		t.Errorf("outputs = %v", out.Outputs)
 	}
 }

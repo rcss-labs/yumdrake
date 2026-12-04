@@ -399,6 +399,9 @@ func (l *leg) run() queue.Outcome {
 			}
 			l.env.Log("warn", fmt.Sprintf("The task was interrupted by Spot capacity being reclaimed (%d of %d allowed retries used); starting it again.", interrupted, retries))
 			l.st.Interrupted = interrupted
+			if l.declaresOutputs() {
+				l.dropOutputsFile(l.outputsKey(spot)) // what the interrupted task may have uploaded
+			}
 			l.st.Spot, l.st.LogEvents = spot+1, 0
 			l.logs = logCopier{}
 			if out := l.checkpoint(); out != nil {
