@@ -335,3 +335,30 @@ func TestJobsShowPrintsTheWhenOfAStep(t *testing.T) {
 	_, stdout, _ := h.run("jobs", "show", "roll-backends")
 	contains(t, "when", stdout, `when {label} == "prod"`)
 }
+
+func TestJobsShowPrintsTheNotifySettingsWithTheWebhookHostOnly(t *testing.T) {
+	h, api := apiHarness(t)
+	detail := jobDetailFixture()
+	def := detail["definition"].(map[string]any)
+	def["slack_channel"] = "#deployments"
+	def["notify_on"] = []string{"failed", "needs_reconciliation"}
+	def["webhook"] = map[string]any{"url": "https://hooks.example.com/services/T0/hidden-path-part", "secret": "deploy_hook_key", "line": 7} //nolint:gosec // a secret name, not a value
+	api.reply("GET /api/v1/jobs/{id}", 200, detail)
+	code, stdout, stderr := h.run("jobs", "show", "roll-backends")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	contains(t, "jobs show", stdout, "Notify on: failed, needs_reconciliation", "Webhook: hooks.example.com, signed with deploy_hook_key")
+	if strings.Contains(stdout, "hidden-path-part") {
+		t.Errorf("the webhook's path is shown:\n%s", stdout)
+	}
+
+	detail = jobDetailFixture()
+	detail["definition"].(map[string]any)["slack_channel"] = "#deployments"
+	api.reply("GET /api/v1/jobs/{id}", 200, detail)
+	_, stdout, _ = h.run("jobs", "show", "roll-backends")
+	contains(t, "jobs show", stdout, "Notify on: every event")
+	if strings.Contains(stdout, "Webhook:") {
+		t.Errorf("a job without a webhook prints one:\n%s", stdout)
+	}
+}

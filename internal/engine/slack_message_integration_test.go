@@ -428,3 +428,20 @@ func TestSlackMessageWhoseProducerWroteNoValueFailsAndNamesTheStepAndOutput(t *t
 		t.Error("a message was queued with a hole in it")
 	}
 }
+
+// A slack-message step is the job's own message, not an event of the run:
+// notify.on does not touch it, and it never goes to the webhook.
+func TestNotifyOnDoesNotFilterOrForwardASlackMessageStep(t *testing.T) {
+	h := newHarness(t, harnessOptions{steps: messageSteps("{version}"), notifyOn: []string{"cancelled"},
+		webhook: &spec.Webhook{URL: "https://hooks.example.com/y"}})
+	h.connectSlack()
+	run := messageRun(t, h, sameText, "s1")
+	if got := messagesOf(h, run.ID); len(got) != 1 || got[0].Channel != messageChannel {
+		t.Fatalf("step messages = %+v, want the one to %s although only cancelled is in notify.on", got, messageChannel)
+	}
+	for _, kind := range func() []string { k, _ := h.webhookBodies(run.ID); return k }() {
+		if strings.Contains(kind, "step_message") {
+			t.Errorf("a step message reached the webhook: %s", kind)
+		}
+	}
+}

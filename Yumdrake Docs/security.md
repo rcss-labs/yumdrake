@@ -91,9 +91,23 @@ What it does not protect against:
 - **The container environment.** Anyone who can read the task's environment on the host (the code can) sees the value; ECS API access does not show it.
 - **Fields of a JSON secret** printed on their own, and **binary output**, which the filter alters.
 
+**The orchestrator reads the secret that signs a webhook** (`notify.webhook.secret`), with its own role, only when a call is sent. The value is kept in memory for the call and never stored, logged or shown. Give the orchestrator role `secretsmanager:GetSecretValue` on the same prefix (the Terraform example does it with `enable_webhook_secrets`).
+
 The execution role and the runner's role need `secretsmanager:GetSecretValue` only on `yumdrake-jobs/*` (and `kms:Decrypt` for a customer-managed key); see [Manage secrets](how-to/manage-secrets.md#what-you-need-in-aws).
 
 With `YUMDRAKE_SECRETS_PREFIX=*` any secret name in the account is allowed, so IAM is the only limit on what a job can read, and anyone with `manage_secrets` can make any readable secret usable by every job. Limit the two roles by a tag on the secret (for example `secretsmanager:ResourceTag/yumdrake_job` equal to `yes`) and deny the deployment's own secrets explicitly; see [Allow any secret name](how-to/manage-secrets.md#allow-any-secret-name).
+
+## Webhooks of jobs
+
+`notify.webhook` makes the **orchestrator** call an address chosen by whoever writes the job, and the orchestrator sits next to the database, the cache and the internal API. What stops it:
+
+- Only `https` addresses, with no user name or password and no placeholders; at most 500 characters.
+- Loopback, link-local (including the cloud metadata service), unspecified and multicast addresses are refused, and so are **private** ranges (`10/8`, `172.16/12`, `192.168/16`, `100.64/10`, `fc00::/7`) unless the operator lists the host or network in `YUMDRAKE_WEBHOOK_ALLOW`. A private address written as an IP in the file is refused when the file is read. The name is resolved once, every resolved address is checked, the connection goes to the checked address, and the address is checked again at connect time.
+- No redirects, no proxy from the environment, a 10 second timeout, at most four calls at once, and at most 1 KiB of the answer is read and none is kept.
+- A job author sees only `HTTP <status>`, or `could not reach the address`, or `could not sign the request`. The cause (which address was refused, which name did not resolve) goes to the orchestrator's log only, so the author cannot map the network by trying addresses.
+- The body holds no secret and no log line; the signature uses a secret the job names, which an administrator must have defined (Admin, Secrets).
+
+Allow only what you mean in `YUMDRAKE_WEBHOOK_ALLOW`. Prefer a network (CIDR) that holds only the receivers: an allowed host name may resolve to any private address, including that of Yumdrake's own PostgreSQL, Valkey or API (the job author controls the name's DNS answer), and never list a range that holds them.
 
 ## The URL check of verify
 

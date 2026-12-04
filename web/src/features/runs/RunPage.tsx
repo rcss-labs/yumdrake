@@ -180,6 +180,11 @@ function RunView({ id }: { id: number }) {
           </Button>
         </Note>
       )}
+      {run.webhook_failure && (
+        <Note tone="warning" data-testid="webhook-failure">
+          Webhook not delivered: {run.webhook_failure}
+        </Note>
+      )}
       <RunActions run={run} reload={live.reload} />
       <RunFacts run={run} />
       {planningStates.includes(run.state) && <FreezeBanner environment={run.environment} job={run.job_id} />}
