@@ -211,6 +211,9 @@ type leg struct {
 	ops      []opRecord
 	st       state
 	res      Result
+	// outputs are the values the step wrote for later steps, set once they
+	// have been checked.
+	outputs map[string]string
 
 	// scriptsPending says that start-up scripts may be in the workspace, and
 	// scriptWarned that a failed deletion was already reported.
@@ -348,6 +351,12 @@ func (l *leg) run() queue.Outcome {
 		return *out
 	}
 	cache := l.newCache(inputs, vars)
+	if cache != nil && l.declaresOutputs() {
+		// A reused build runs no code, so it has no outputs (the files refuse the
+		// combination; this keeps an old job from reusing one).
+		l.env.Log("info", "cache is on, but the step has outputs, which only a run of the code makes, so it is not reused.")
+		cache = nil
+	}
 	if cache != nil {
 		if hit, out := cache.restore(); out != nil {
 			return *out
@@ -390,6 +399,9 @@ func (l *leg) run() queue.Outcome {
 			}
 			l.env.Log("warn", fmt.Sprintf("The task was interrupted by Spot capacity being reclaimed (%d of %d allowed retries used); starting it again.", interrupted, retries))
 			l.st.Interrupted = interrupted
+			if l.declaresOutputs() {
+				l.dropOutputsFile(l.outputsKey(spot)) // what the interrupted task may have uploaded
+			}
 			l.st.Spot, l.st.LogEvents = spot+1, 0
 			l.logs = logCopier{}
 			if out := l.checkpoint(); out != nil {
@@ -410,6 +422,11 @@ func (l *leg) run() queue.Outcome {
 				return *out
 			}
 		}
+		if l.declaresOutputs() {
+			if out := l.collectOutputs(spot); out != nil {
+				return *out
+			}
+		}
 		l.res.ExitStatus = verdict.exit
 		l.res.Kept = append([]string(nil), l.plan.Keep...)
 		l.res.KeptOutputs = kept
@@ -426,7 +443,7 @@ func times(n int) string {
 }
 
 func (l *leg) succeeded() queue.Outcome {
-	out := queue.Outcome{State: "succeeded"}
+	out := queue.Outcome{State: "succeeded", Outputs: l.outputs}
 	out.Result, _ = json.Marshal(l.res)
 	return out
 }

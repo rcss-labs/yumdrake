@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -259,6 +260,7 @@ func (s *session) printRun(d runDetail) {
 		table.Row("  "+orDash(step), orDash(service), orDash(l.Version), l.State, tries)
 	}
 	_ = table.Flush()
+	s.printOutputs(d.Legs)
 	if len(d.Summary.Failures) > 0 {
 		s.printf("\nFailures:\n")
 		for _, f := range d.Summary.Failures {
@@ -352,4 +354,28 @@ func runsLog(args []string, stdout, stderr io.Writer, e env) int {
 		_ = cli.WriteJSON(stdout, collected)
 	}
 	return exitOK
+}
+
+// printOutputs lists what the legs of run-code steps wrote for later steps.
+func (s *session) printOutputs(legs []runLeg) {
+	first := true
+	for _, l := range legs {
+		if len(l.Outputs) == 0 {
+			continue
+		}
+		if first {
+			s.printf("\nOutputs:\n")
+			first = false
+		}
+		names := make([]string, 0, len(l.Outputs))
+		for name := range l.Outputs {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		parts := make([]string, 0, len(names))
+		for _, name := range names {
+			parts = append(parts, name+"="+l.Outputs[name])
+		}
+		s.printf("  %s / %s: %s\n", orDash(l.Step), orDash(l.Service), strings.Join(parts, ", "))
+	}
 }

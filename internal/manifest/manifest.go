@@ -156,6 +156,12 @@ type StepPlan struct {
 	// people to read (the plan panel and the command line). It is never sent.
 	TextShown string `json:"text_shown,omitempty"`
 
+	// FillIn names the fields that read an output of an earlier step ("env NAME",
+	// "command[1]", "text", "payload"). Their placeholders {steps.<step>.<name>}
+	// stay as written in the plan, with the literal braces doubled, and are filled
+	// in when the leg starts (see internal/steps/outputs). Part of Identity.
+	FillIn []string `json:"fill_in,omitempty"`
+
 	// Retry is set when the step may be tried again after a failed leg. Part of
 	// Identity, so an approver sees it.
 	Retry *PlannedRetry `json:"retry,omitempty"`

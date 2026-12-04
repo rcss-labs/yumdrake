@@ -307,6 +307,9 @@ type Step struct {
 	Memory                int               `json:"memory,omitempty"`  // 0 means not set
 	RetriesOnInterruption *int              `json:"retries_on_interruption,omitempty"`
 	Cache                 *bool             `json:"cache,omitempty"`
+	// Outputs names the values the code writes to the file YUMDRAKE_OUTPUTS;
+	// later steps read them as {steps.<step>.<name>}.
+	Outputs []string `json:"outputs,omitempty"`
 
 	// s3-publish (From, To and ToAccount are shared with s3-action)
 	Delete       *bool              `json:"delete,omitempty"`

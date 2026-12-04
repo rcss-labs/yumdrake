@@ -97,6 +97,8 @@ type runLeg struct {
 	Try           int    `json:"try"`
 	FailureShort  string `json:"failure_short"`
 	FailureDetail string `json:"failure_detail"`
+	// Outputs are what a succeeded run-code leg wrote for later steps.
+	Outputs map[string]string `json:"outputs,omitempty"`
 }
 
 type runFailure struct {

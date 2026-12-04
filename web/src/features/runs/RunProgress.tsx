@@ -134,6 +134,12 @@ function tryNote(leg: RunLeg, attempts: number, now: number): string {
   return `${note}, starts in ${wait < 60 ? `${wait}s` : `${Math.ceil(wait / 60)}m`}`
 }
 
+/** What a finished run-code leg wrote for later steps, as it was written: "Outputs: bundle=3fa9c1". */
+function outputsNote(leg: RunLeg): string {
+  const entries = Object.entries(leg.outputs ?? {})
+  return entries.length === 0 ? '' : `Outputs: ${entries.map(([name, value]) => `${name}=${value}`).join(', ')}`
+}
+
 /** Trouble first, then legs at work, then finished legs slowest first, then the ones that never ran. */
 function legOrder(now: number) {
   const rank = (leg: RunLeg) => (needsAttention(leg.state) ? 0 : live(leg.state) ? 1 : leg.state === 'succeeded' ? 2 : 3)
@@ -327,6 +333,7 @@ function StepLegs({
                     {needsAttention(leg.state) ? <span className="rp-tag rp-tag-bad">{statusLabel(leg.state)}</span> : <span className="rp-sr">{statusLabel(leg.state)}</span>}
                     {leg.id === slowest && <span className="rp-tag rp-tag-slow">slowest</span>}
                     {leg.attempt > 1 && <span className="rp-sub">attempt {leg.attempt}</span>}
+                    {outputsNote(leg) !== '' && <span className="rp-sub">{outputsNote(leg)}</span>}
                     {tryNote(leg, row.retryAttempts, now) !== '' && <span className="rp-sub">{tryNote(leg, row.retryAttempts, now)}</span>}
                     <Link className="rp-page" to={servicePath(leg.service)} aria-label={`${leg.service} service page`}>
                       Page

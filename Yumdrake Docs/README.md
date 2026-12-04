@@ -39,6 +39,7 @@ Yumdrake is a YAML-driven deployment tool for Amazon ECS. This folder is the ful
 | [Deploy a Lambda function](how-to/deploy-a-lambda-function.md) | Deploy a function from an S3 zip, from Git or from an image, call it, and restore the alias. |
 | [Deploy a frontend](how-to/deploy-a-frontend.md) | Build a website from a zip in S3, publish it, clear the CDN and check the address. |
 | [Share steps between jobs](how-to/share-steps-between-jobs.md) | Write steps once in a steps file and include it in many jobs. |
+| [Pass a value from one step to the next](how-to/pass-a-value-from-one-step-to-the-next.md) | Let a `run-code` step write a value, such as a bundle hash, that a later step uses in a message, a command, an environment variable or a payload. |
 | [Stop and start services](how-to/stop-and-start-services.md) | Shut services down, start them again, restart them and check their health; stop and start EC2 instances and Auto Scaling groups found by tag. |
 | [Pause scheduled rules during a deploy](how-to/pause-scheduled-rules-during-a-deploy.md) | Switch EventBridge rules found by tag off before a deploy and on again afterwards. |
 | [Clean up after a failed run](how-to/clean-up-after-a-failed-run.md) | Run steps and restore automatically when a run fails. |

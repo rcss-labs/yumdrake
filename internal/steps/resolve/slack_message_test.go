@@ -67,6 +67,60 @@ func TestSlackMessagePlanFailsWhenTheTextFillsInEmpty(t *testing.T) {
 	}
 }
 
+// An output is not known when the run is planned: the plan keeps the placeholder
+// as written, doubles every literal brace so what is filled in later reads back
+// exactly the outputs, and marks the field.
+func TestThePlanKeepsAnOutputPlaceholderAndMarksTheField(t *testing.T) {
+	producer := runCodeStep()
+	producer.Outputs = []string{"bundle"}
+	reader := slackStep("{service} built {steps.build.bundle} {{not a placeholder}}")
+	reader.Needs = []spec.Need{{Step: "build", Scope: "step"}}
+	h, task := newFrontendHarness(t, []spec.Step{producer, reader})
+	out, m := h.run(t, task)
+	if out.State != "succeeded" {
+		t.Fatalf("State = %q (%s: %s)", out.State, out.FailureShort, out.FailureDetail)
+	}
+	var tell manifest.StepPlan
+	for _, step := range serviceOf(t, m, "site").Steps {
+		if step.Name == "tell" {
+			tell = step
+		}
+	}
+	if want := "site built {steps.build.bundle} {{not a placeholder}}"; tell.Text != want {
+		t.Errorf("text = %q, want %q", tell.Text, want)
+	}
+	if len(tell.FillIn) != 1 || tell.FillIn[0] != "text" {
+		t.Errorf("fill in = %v, want [text]", tell.FillIn)
+	}
+	for _, step := range serviceOf(t, m, "site").Steps {
+		if step.Name == "build" && len(step.FillIn) != 0 {
+			t.Errorf("a step that reads nothing is marked: %v", step.FillIn)
+		}
+	}
+}
+
+func TestAValueTheVarsMakeLookLikeAnOutputIsNotFilledInLater(t *testing.T) {
+	reader := slackStep("{bucket} and {steps.build.bundle}")
+	producer := runCodeStep()
+	producer.Outputs = []string{"bundle"}
+	reader.Needs = []spec.Need{{Step: "build", Scope: "step"}}
+	h, task := newFrontendHarness(t, []spec.Step{producer, reader})
+	inv := inventory()
+	inv.Services["site"] = spec.Service{Name: "site", Environments: map[string]spec.ServiceEnv{"prod-1": {
+		Vars: map[string]string{"bucket": "{steps.build.bundle}"},
+	}}}
+	h.deps.Inventory = func(context.Context, int64) (spec.Inventory, error) { return inv, nil }
+	out, m := h.run(t, task)
+	if out.State != "succeeded" {
+		t.Fatalf("State = %q (%s: %s)", out.State, out.FailureShort, out.FailureDetail)
+	}
+	for _, step := range serviceOf(t, m, "site").Steps {
+		if step.Name == "tell" && step.Text != "{{steps.build.bundle}} and {steps.build.bundle}" {
+			t.Errorf("text = %q: a var's text must stay data", step.Text)
+		}
+	}
+}
+
 // A message of the job's on_failure block is planned with the run, like any
 // step, and marked as held back so an approver sees what runs only on failure.
 func TestFailureStepIsPlannedAndMarkedOnFailure(t *testing.T) {

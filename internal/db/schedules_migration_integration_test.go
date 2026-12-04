@@ -58,6 +58,12 @@ func TestSchedulesMigrationGoesDownAndUpAgain(t *testing.T) {
 	if _, err := provider.Down(ctx); err != nil { // the on_failure migration
 		t.Fatalf("down (on_failure): %v", err)
 	}
+	if _, err := provider.Down(ctx); err != nil { // the leg outputs migration
+		t.Fatalf("down (leg outputs): %v", err)
+	}
+	if err := pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'legs' AND column_name = 'outputs')").Scan(&columnLeft); err != nil || columnLeft {
+		t.Fatalf("legs.outputs after down: exists=%v err=%v", columnLeft, err)
+	}
 	if _, err := provider.Down(ctx); err != nil { // the run inputs migration
 		t.Fatalf("down (run inputs): %v", err)
 	}
