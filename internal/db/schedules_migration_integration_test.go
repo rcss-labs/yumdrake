@@ -51,8 +51,15 @@ func TestSchedulesMigrationGoesDownAndUpAgain(t *testing.T) {
 	if err != nil {
 		t.Fatalf("provider: %v", err)
 	}
+	var columnLeft bool
 	if _, err := pool.Exec(ctx, "INSERT INTO grants (group_id, action) VALUES ($1, 'view_inventory')", groupID); err != nil {
 		t.Fatalf("a view_inventory grant: %v", err)
+	}
+	if _, err := provider.Down(ctx); err != nil { // the run inputs migration
+		t.Fatalf("down (run inputs): %v", err)
+	}
+	if err := pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE column_name = 'inputs' AND table_name IN ('runs', 'schedules'))").Scan(&columnLeft); err != nil || columnLeft {
+		t.Fatalf("inputs columns after down: exists=%v err=%v", columnLeft, err)
 	}
 	if _, err := provider.Down(ctx); err != nil { // the step retry migration
 		t.Fatalf("down (step retry): %v", err)
@@ -60,7 +67,6 @@ func TestSchedulesMigrationGoesDownAndUpAgain(t *testing.T) {
 	if _, err := provider.Down(ctx); err != nil { // the skipped steps of a run
 		t.Fatalf("down (skipped steps): %v", err)
 	}
-	var columnLeft bool
 	if err := pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'runs' AND column_name = 'skipped_steps')").Scan(&columnLeft); err != nil || columnLeft {
 		t.Fatalf("runs.skipped_steps after down: exists=%v err=%v", columnLeft, err)
 	}

@@ -8,6 +8,8 @@ import { FreezeBanner } from '../freezes/FreezeBanner'
 import { useInventory } from '../inventory/queries'
 import { useJobVersions } from '../runs/queries'
 import { useCreateRun } from './runQueries'
+import { InputsEditor } from './InputsEditor'
+import { answersOf, defaultValues, inputProblems, missingRequired, type InputValues } from './inputsModel'
 import { SelectionEditor } from './SelectionEditor'
 import { buildSelection, emptyChoices, plural, type Choices, type ScheduleDraft } from './runSelection'
 import './run-tab.css'
@@ -29,6 +31,8 @@ function RunForm({ job, groups, environment, environments, onEnvironment }: RunF
   const create = useCreateRun(job.job_id)
   const [choices, setChoices] = useState<Choices>(emptyChoices)
   const [confirming, setConfirming] = useState(false)
+  const inputs = job.definition?.inputs ?? []
+  const [values, setValues] = useState<InputValues>(() => defaultValues(inputs))
 
   const allowed = canDo('run', { label: environment.label, environment: environment.name, folderId: job.folder_id })
   const canSchedule = canDo('manage_schedules', { label: environment.label, environment: environment.name, folderId: job.folder_id })
@@ -40,20 +44,36 @@ function RunForm({ job, groups, environment, environments, onEnvironment }: RunF
     setChoices(update)
   }
 
+  const failedProblems = create.error?.problems ?? []
+  const sorted = inputProblems(inputs, failedProblems)
+  const missing = missingRequired(inputs, values)
+
   const editor = (
-    <SelectionEditor
-      groups={groups}
-      environment={environment}
-      environments={environments}
-      onEnvironment={(name) => {
-        create.reset()
-        onEnvironment(name)
-      }}
-      versionsQuery={versionsQuery}
-      choices={choices}
-      onChange={change}
-      allowed={allowed}
-    />
+    <>
+      <SelectionEditor
+        groups={groups}
+        environment={environment}
+        environments={environments}
+        onEnvironment={(name) => {
+          create.reset()
+          onEnvironment(name)
+        }}
+        versionsQuery={versionsQuery}
+        choices={choices}
+        onChange={change}
+        allowed={allowed}
+      />
+      <InputsEditor
+        inputs={inputs}
+        values={values}
+        problems={sorted.byInput}
+        disabled={!allowed}
+        onChange={(next) => {
+          create.reset()
+          setValues(next)
+        }}
+      />
+    </>
   )
 
   if (!versionsQuery.isSuccess) {
@@ -67,17 +87,18 @@ function RunForm({ job, groups, environment, environments, onEnvironment }: RunF
   const data = versionsQuery.data
   const { selection, lines, missingVersion } = buildSelection(groups, data, choices)
   const total = lines.reduce((sum, line) => sum + line.count, 0)
-  const canPlan = allowed && total > 0 && !missingVersion && !create.isPending && !versionsQuery.isPlaceholderData
+  const canPlan = allowed && total > 0 && !missingVersion && missing.length === 0 && !create.isPending && !versionsQuery.isPlaceholderData
 
   // The run starts as soon as its plan is ready, so a label that needs approval is confirmed here, before it is created.
   const run = () => {
     setConfirming(false)
     const request: CreateRunRequest = { environment: environment.name, selection, start: true }
+    if (inputs.length > 0) request.inputs = answersOf(inputs, values)
     create.mutate(request, { onSuccess: (created) => navigate(`/runs/${created.id}`) })
   }
 
   const failure = create.error
-  const problems = failure?.problems ?? []
+  const problems = sorted.rest
 
   return (
     <div className="run-layout">
@@ -111,14 +132,17 @@ function RunForm({ job, groups, environment, environments, onEnvironment }: RunF
             This job needs approval in {environment.label}. The run starts planning at once, then waits until someone approves it.
           </Note>
         )}
+        {missing.length > 0 && <Note tone="warning">{`Answer ${missing.join(', ')} before running.`}</Note>}
         {failure &&
-          (problems.length > 0 ? (
+          (failedProblems.length === 0 ? (
+            <Note tone="error">{errorMessage(failure)}</Note>
+          ) : problems.length > 0 ? (
             <Note tone="error">
               <p>The selection cannot be planned.</p>
               <ProblemList problems={problems} />
             </Note>
           ) : (
-            <Note tone="error">{errorMessage(failure)}</Note>
+            <Note tone="error">The inputs cannot be used. See the problems above.</Note>
           ))}
         {allowed && (
           <Button variant="primary" disabled={!canPlan} loading={create.isPending} onClick={approvalNeeded ? () => setConfirming(true) : run}>
@@ -128,7 +152,7 @@ function RunForm({ job, groups, environment, environments, onEnvironment }: RunF
         {allowed && canSchedule && (
           <Button
             disabled={!canPlan}
-            onClick={() => navigate('/schedules/new', { state: { job: job.job_id, environment: environment.name, choices } satisfies ScheduleDraft })}
+            onClick={() => navigate('/schedules/new', { state: { job: job.job_id, environment: environment.name, choices, inputs: values } satisfies ScheduleDraft })}
           >
             Schedule…
           </Button>

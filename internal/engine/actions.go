@@ -25,13 +25,21 @@ import (
 // resolving with a snapshot of the job. The resolve leg is queued; the run
 // becomes planned (or, with autoStart, moves on) when it succeeds.
 func (e *Engine) Create(ctx context.Context, p auth.Principal, jobSourceID int64, envName string, sel Selection, via string, autoStart bool) (store.Run, error) {
-	return e.create(ctx, p, jobSourceID, envName, sel, via, autoStart, nil)
+	return e.create(ctx, p, jobSourceID, envName, sel, nil, via, autoStart, nil)
+}
+
+// CreateWithInputs is Create for a job that asks questions: inputs are the
+// answers by input name, as text. They are checked against the job's inputs
+// (an *InputsError names every problem), completed with the defaults and kept
+// with the run. A job without inputs takes none.
+func (e *Engine) CreateWithInputs(ctx context.Context, p auth.Principal, jobSourceID int64, envName string, sel Selection, inputs map[string]string, via string, autoStart bool) (store.Run, error) {
+	return e.create(ctx, p, jobSourceID, envName, sel, inputs, via, autoStart, nil)
 }
 
 // create is Create for a run that may follow another (a re-run of failed
 // services): a non-nil parentRunID is stored on the run and named in its audit entry.
-func (e *Engine) create(ctx context.Context, p auth.Principal, jobSourceID int64, envName string, sel Selection, via string, autoStart bool, parentRunID *int64) (store.Run, error) {
-	prepared, err := e.prepare(ctx, e.db, p, jobSourceID, envName, sel)
+func (e *Engine) create(ctx context.Context, p auth.Principal, jobSourceID int64, envName string, sel Selection, inputs map[string]string, via string, autoStart bool, parentRunID *int64) (store.Run, error) {
+	prepared, err := e.prepare(ctx, e.db, p, jobSourceID, envName, sel, inputs)
 	if err != nil {
 		return store.Run{}, err
 	}
@@ -61,6 +69,8 @@ type prepared struct {
 	built         Built
 	foreign       []spec.ForeignChange
 	selectionJSON []byte
+	// inputs are the final values of the job's inputs (nil when it has none).
+	inputs map[string]string
 }
 
 // needsApproval says whether the run needs approval: by its own label or
@@ -73,7 +83,7 @@ func (pr prepared) needsApproval() bool {
 // transaction), checks the person may run the job against the target, builds
 // the legs and locks from the selection and checks the accounts are connected.
 // It writes nothing.
-func (e *Engine) prepare(ctx context.Context, db store.DBTX, p auth.Principal, jobSourceID int64, envName string, sel Selection) (prepared, error) {
+func (e *Engine) prepare(ctx context.Context, db store.DBTX, p auth.Principal, jobSourceID int64, envName string, sel Selection, given map[string]string) (prepared, error) {
 	source, err := store.GetJobSource(ctx, db, jobSourceID)
 	if err != nil {
 		return prepared{}, fmt.Errorf("create run: %w", err)
@@ -101,11 +111,15 @@ func (e *Engine) prepare(ctx context.Context, db store.DBTX, p auth.Principal, j
 	if known && !p.Can(auth.Run, auth.Target{Label: environment.Label, Environment: envName, FolderID: source.FolderID}) {
 		return prepared{}, fmt.Errorf("create run: %w", ErrForbidden)
 	}
-	built, problems := Build(job, inventory, envName, sel)
+	inputs, inputProblems := job.CheckInputs(given)
+	if len(inputProblems) > 0 {
+		return prepared{}, inputsProblems(job, inputProblems)
+	}
+	built, problems := BuildWithInputs(job, inventory, envName, sel, inputs)
 	if len(problems) > 0 { // includes an unknown environment, which has no label to check
 		return prepared{}, &SelectionError{Problems: problems}
 	}
-	foreign, err := ForeignChangesOf(job, inventory, envName, sel)
+	foreign, err := ForeignChangesOfWithInputs(job, inventory, envName, sel, inputs)
 	if err != nil {
 		return prepared{}, fmt.Errorf("create run: %w: %w", ErrNotRunnable, err)
 	}
@@ -123,7 +137,7 @@ func (e *Engine) prepare(ctx context.Context, db store.DBTX, p auth.Principal, j
 		return prepared{}, fmt.Errorf("create run: encode selection: %w", err)
 	}
 	return prepared{source: source, snapshot: snapshot, job: job, inventory: inventory, environment: environment,
-		envName: envName, selection: sel, built: built, foreign: foreign, selectionJSON: selectionJSON}, nil
+		envName: envName, selection: sel, built: built, foreign: foreign, selectionJSON: selectionJSON, inputs: inputs}, nil
 }
 
 // createIn stores a prepared run in the caller's transaction: it enforces the
@@ -151,7 +165,7 @@ func (e *Engine) createIn(ctx context.Context, tx pgx.Tx, pr prepared, p auth.Pr
 		Kind: "deploy", SkippedSteps: skipped, JobSourceID: pr.source.ID, JobID: pr.job.ID, JobSnapshot: pr.source.LastGood,
 		InventoryCommit: pr.snapshot.Commit, JobCommit: pr.source.LastGoodCommit, InventorySnapshotID: pr.snapshot.ID,
 		Environment: pr.envName, Label: pr.environment.Label, AWSAccount: pr.environment.AWSAccount, FolderID: pr.source.FolderID,
-		Selection: pr.selectionJSON, LockResources: pr.built.Resources,
+		Selection: pr.selectionJSON, Inputs: encodeInputs(pr.inputs), LockResources: pr.built.Resources,
 		ApprovalRequired: pr.needsApproval(), AutoStart: autoStart,
 		State: "resolving", RequestedBy: p.UserID, Via: via, CreatedAt: now, ParentRunID: parentRunID, ScheduleID: scheduleID,
 	}
@@ -173,6 +187,9 @@ func (e *Engine) createIn(ctx context.Context, tx pgx.Tx, pr prepared, p auth.Pr
 		return store.Run{}, err
 	}
 	detail := map[string]any{"job_id": pr.job.ID, "environment": pr.envName, "via": via, "auto_start": autoStart, "approval_required": created.ApprovalRequired}
+	if len(pr.inputs) > 0 {
+		detail["inputs"] = pr.inputs
+	}
 	if parentRunID != nil {
 		detail["rerun_of"] = *parentRunID
 	}

@@ -45,6 +45,70 @@
         }
       }
     },
+    "inputs": {
+      "type": "object",
+      "maxProperties": 20,
+      "additionalProperties": false,
+      "description": "Questions the person starting a run answers. An answer fills {input.<name>} in step fields and in when. Answers are not secret. Not allowed in an account field.",
+      "patternProperties": {
+        "^[a-z][a-z0-9_]{0,31}$": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type"],
+          "properties": {
+            "type": {
+              "enum": ["text", "integer", "boolean", "choice"]
+            },
+            "title": {
+              "type": "string",
+              "maxLength": 100,
+              "description": "The label of the question; the name when left out."
+            },
+            "help": {
+              "type": "string",
+              "maxLength": 500
+            },
+            "default": {
+              "type": ["string", "integer", "boolean"],
+              "description": "The answer used when none is given. An integer or choice input needs a default or required: true."
+            },
+            "required": {
+              "type": "boolean"
+            },
+            "min": {
+              "type": "integer",
+              "description": "Smallest value (integer inputs)."
+            },
+            "max": {
+              "type": "integer",
+              "description": "Largest value (integer inputs)."
+            },
+            "max_length": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "description": "Longest text, default 500 (text inputs). A text may not contain braces or control characters."
+            },
+            "pattern": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "A regular expression the whole text must match (text inputs)."
+            },
+            "options": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 50,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "description": "The allowed values (choice inputs)."
+            }
+          }
+        }
+      }
+    },
     "groups": {
       "type": "object",
       "minProperties": 1,

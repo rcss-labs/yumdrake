@@ -59,11 +59,13 @@ type scheduleView struct {
 	Environment string          `json:"environment"`
 	Label       string          `json:"label"`
 	Selection   json.RawMessage `json:"selection"`
-	Kind        string          `json:"kind"`
-	Weekdays    []int           `json:"weekdays"`
-	Time        string          `json:"time"`
-	OnceAt      *time.Time      `json:"once_at"`
-	Timezone    string          `json:"timezone"`
+	// Inputs are the answers kept with the schedule, by input name, as text.
+	Inputs   json.RawMessage `json:"inputs"`
+	Kind     string          `json:"kind"`
+	Weekdays []int           `json:"weekdays"`
+	Time     string          `json:"time"`
+	OnceAt   *time.Time      `json:"once_at"`
+	Timezone string          `json:"timezone"`
 	// When is the timing in words, for example "Mon-Fri 20:00 Europe/Berlin".
 	When        string      `json:"when"`
 	State       string      `json:"state"`
@@ -130,7 +132,7 @@ func (w scheduleWorld) view(p auth.Principal, sched store.Schedule) scheduleView
 	}
 	view := scheduleView{
 		ID: sched.ID, Name: sched.Name, JobID: sched.JobID, JobTitle: sched.JobTitle, Environment: sched.Environment,
-		Label: w.labels[sched.Environment], Selection: json.RawMessage(sched.Selection), Kind: sched.Kind, Weekdays: weekdays,
+		Label: w.labels[sched.Environment], Selection: json.RawMessage(sched.Selection), Inputs: inputsJSON(sched.Inputs), Kind: sched.Kind, Weekdays: weekdays,
 		Time: sched.LocalTime, OnceAt: utcPtr(sched.OnceAt), Timezone: sched.Timezone, When: schedule.Describe(timingOf(sched)),
 		State: sched.State, PauseReason: sched.PauseReason, OwnerID: sched.OwnerID, OwnerName: sched.OwnerName,
 		NextFireAt: utcPtr(sched.NextFireAt), CanManage: p.Can(auth.ManageSchedules, w.target(sched)),
@@ -179,6 +181,18 @@ func (s *server) jobByRef(ctx context.Context, ref string) (store.JobSource, err
 
 func unprocessable(w http.ResponseWriter, message string) {
 	writeError(w, http.StatusUnprocessableEntity, codeInvalid, message)
+}
+
+// unprocessableWithProblems is unprocessable that also lists the named problems,
+// so a form can mark each input or field.
+func unprocessableWithProblems(w http.ResponseWriter, message string, problems spec.Problems) {
+	var body problemsBody
+	body.Error.Code, body.Error.Message = codeInvalid, message
+	body.Error.Problems = problems
+	if body.Error.Problems == nil {
+		body.Error.Problems = spec.Problems{}
+	}
+	writeJSON(w, http.StatusUnprocessableEntity, body)
 }
 
 func (s *server) listSchedules(w http.ResponseWriter, r *http.Request) {
@@ -274,6 +288,7 @@ type scheduleRequest struct {
 	Job         string                    `json:"job"`
 	Environment string                    `json:"environment"`
 	Selection   map[string]selectionGroup `json:"selection"`
+	Inputs      map[string]any            `json:"inputs"`
 	Kind        string                    `json:"kind"`
 	Weekdays    []int                     `json:"weekdays"`
 	Time        string                    `json:"time"`
@@ -375,9 +390,24 @@ func (s *server) saveSchedule(w http.ResponseWriter, r *http.Request, existing *
 		selection[group] = engine.GroupSelection{Version: choice.Version, Services: services}
 		stored[group] = selectionGroup{Version: choice.Version, Services: services}
 	}
-	if err := s.Runs.CheckSchedulable(r.Context(), principal, job.ID, req.Environment, selection); err != nil {
+	inputs, inputsErr := inputTexts(req.Inputs)
+	if inputsErr != nil {
+		s.scheduleSaveError(w, r, inputsErr)
+		return
+	}
+	// The schedule keeps the final values, defaults filled in, as a run does.
+	inputs, err = s.Runs.CheckSchedulableWithInputs(r.Context(), principal, job.ID, req.Environment, selection, inputs)
+	if err != nil {
 		s.scheduleSaveError(w, r, err)
 		return
+	}
+	inputsStored, err := json.Marshal(inputs)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	if len(inputs) == 0 {
+		inputsStored = []byte("{}")
 	}
 	selectionJSON, err := json.Marshal(stored)
 	if err != nil {
@@ -391,7 +421,7 @@ func (s *server) saveSchedule(w http.ResponseWriter, r *http.Request, existing *
 	}
 
 	sched := store.Schedule{
-		Name: name, JobSourceID: job.ID, Environment: req.Environment, Selection: selectionJSON, Kind: timing.Kind,
+		Name: name, JobSourceID: job.ID, Environment: req.Environment, Selection: selectionJSON, Inputs: inputsStored, Kind: timing.Kind,
 		LocalTime: timing.LocalTime, Timezone: timing.Timezone, State: "active", OwnerID: principal.UserID, NextFireAt: &next,
 	}
 	for _, d := range timing.Weekdays {
@@ -477,11 +507,14 @@ func displayNameOf(p auth.Principal) string {
 // scheduleSaveError answers a refusal from the engine's check with its reason.
 func (s *server) scheduleSaveError(w http.ResponseWriter, r *http.Request, err error) {
 	var selection *engine.SelectionError
+	var inputs *engine.InputsError
 	var notSchedulable *engine.NotSchedulableError
 	var foreign *engine.ForeignChangeError
 	switch {
 	case errors.As(err, &selection):
-		unprocessable(w, selection.Error())
+		unprocessableWithProblems(w, selection.Error(), selection.Problems)
+	case errors.As(err, &inputs):
+		unprocessableWithProblems(w, inputs.Error(), inputs.Problems)
 	case errors.As(err, &notSchedulable):
 		unprocessable(w, notSchedulable.Error())
 	case errors.As(err, &foreign):
@@ -634,4 +667,12 @@ func (s *server) deleteSchedule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// inputsJSON is the stored inputs of a schedule as a JSON object, {} when unset.
+func inputsJSON(raw []byte) json.RawMessage {
+	if len(raw) == 0 {
+		return json.RawMessage("{}")
+	}
+	return json.RawMessage(raw)
 }

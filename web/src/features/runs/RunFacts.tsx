@@ -42,6 +42,9 @@ export function RunFacts({ run }: { run: RunDetail }) {
     { label: 'Duration', value: duration === undefined ? 'Not started yet' : formatDuration(duration) },
     { label: 'Versions', value: versions.length > 0 ? <span className="mono">{versions.join(', ')}</span> : 'Not available' },
   ]
+  for (const input of run.inputs ?? []) {
+    items.push({ label: input.title, value: <span className="mono">{input.value === '' ? 'empty' : input.value}</span> })
+  }
   if (services.length > 0) {
     const updated = updatedCount(run)
     items.push({

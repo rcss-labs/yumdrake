@@ -104,4 +104,6 @@ export interface ScheduleDraft {
   job: string
   environment: string
   choices: Choices
+  /** What was typed for the job's inputs, as text, by name. */
+  inputs?: Record<string, string>
 }

@@ -200,3 +200,8 @@
   color: var(--ink3);
   font-size: 13px;
 }
+.run-input {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
