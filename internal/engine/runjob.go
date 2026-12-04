@@ -50,7 +50,7 @@ type PlannedChild struct {
 // {run} is filled in with this text (valid wherever a number is) and the run's
 // own number takes its place when the run is created. The parent's plan shows it
 // as {run}.
-const ChildRunToken = "YUMDRAKE-STARTED-RUN-NUMBER"
+const ChildRunToken = spec.ReservedRunToken
 
 // DecodeTree reads the stored tree of a run.
 func DecodeTree(raw []byte) ([]PlannedChild, error) {

@@ -119,6 +119,9 @@ func (e *Engine) prepare(ctx context.Context, db store.DBTX, p auth.Principal, j
 	if len(inputProblems) > 0 {
 		return prepared{}, inputsProblems(job, inputProblems)
 	}
+	if problems := reservedTextProblems(job, sel, given); len(problems) > 0 {
+		return prepared{}, &SelectionError{Problems: problems}
+	}
 	built, problems := BuildWithInputs(job, inventory, envName, sel, inputs)
 	if len(problems) > 0 { // includes an unknown environment, which has no label to check
 		return prepared{}, &SelectionError{Problems: problems}

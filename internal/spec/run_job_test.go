@@ -1,6 +1,7 @@
 package spec
 
 import (
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -224,4 +225,44 @@ func TestOnFailureRestoreIsRefusedInAJobWithRunJobSteps(t *testing.T) {
 	job.OnFailure = &OnFailure{Restore: true}
 	got := ValidateJob(job, Inventory{})
 	expectProblem(t, got, "on_failure.restore cannot be used in a job with run-job steps")
+}
+
+func TestTheReservedRunTextIsRefusedInEveryKindOfFile(t *testing.T) {
+	jobText, err := os.ReadFile("testdata/valid/jobs/deploy-backend.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	marked := strings.Replace(string(jobText), `title: "Backend and microservices"`, `title: "x `+ReservedRunToken+`"`, 1)
+	_, problems := ParseJob("job.yaml", []byte(marked))
+	expectProblem(t, problems, "is reserved")
+
+	serviceText, err := os.ReadFile("testdata/valid/services/orders.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, problems = ParseService("orders.yaml", []byte(serviceText)[:len(serviceText)])
+	if len(problems) > 0 {
+		t.Fatalf("the plain service is fine: %v", problems)
+	}
+	_, problems = ParseService("orders.yaml", append([]byte(serviceText), []byte("\n# "+ReservedRunToken+"\n")...))
+	if len(problems) > 0 {
+		t.Errorf("a comment is not a value: %v", problems)
+	}
+	withValue := strings.Replace(string(serviceText), "name:", "name: "+ReservedRunToken+"-", 1)
+	if withValue != string(serviceText) {
+		_, problems = ParseService("orders.yaml", []byte(withValue))
+		expectProblem(t, problems, "is reserved")
+	}
+	_, problems = ParseSteps("steps.yaml", []byte("apiVersion: yumdrake/v1\nkind: Steps\nsteps:\n  - name: x\n    use: slack-message\n    channel: \"#a\"\n    text: \""+ReservedRunToken+"\"\n"))
+	expectProblem(t, problems, "is reserved")
+}
+
+func TestOnlyAProblemThatAnotherJobDecidesIsMarkedSoSyncReadsItAgain(t *testing.T) {
+	child := runJobJob("child")
+	twice := runJobJob("p", runStep("one", "child"), runStep("two", "child"))
+	for _, problem := range CheckRunJobs(twice, map[string]Job{"p": twice, "child": child}) {
+		if strings.Contains(problem.Message, "start job") && problem.OtherJob {
+			t.Errorf("a problem of the job's own file is not marked: %+v", problem)
+		}
+	}
 }

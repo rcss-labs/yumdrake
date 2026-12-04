@@ -81,6 +81,10 @@ func TestStartedJobsForeignEnvironmentFreezeHoldsThePlan(t *testing.T) {
 			found = true
 		}
 	}
+	logged := h.env.text()
+	if !strings.Contains(logged, "job kid for step go could not be planned: ") || strings.Contains(logged, "sign-in failed") || strings.Contains(logged, "999900001111") {
+		t.Errorf("the parent's log holds a count of problems and no detail of the started job:\n%s", logged)
+	}
 	if !found {
 		t.Errorf("the child's plan has no failed Frozen check for the foreign environment: %+v", m.Children[0].Manifest.Checks)
 	}

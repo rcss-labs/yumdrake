@@ -432,6 +432,7 @@ func (p *parser) load(data []byte, wantKind string) *yaml.Node {
 		return nil
 	}
 	root := &document
+	p.refuseReservedRunToken(root)
 	if root.Kind == yaml.DocumentNode && len(root.Content) == 1 {
 		root = root.Content[0]
 	}
@@ -1375,4 +1376,25 @@ func contains(values []string, want string) bool {
 		}
 	}
 	return false
+}
+
+// ReservedRunToken is text that stands for the number of a started run in the
+// plan of a job another job starts; written anywhere else it would become that
+// number, so it is refused wherever text is read.
+const ReservedRunToken = "YUMDRAKE-STARTED-RUN-NUMBER"
+
+// ContainsReservedRunToken says whether the text holds ReservedRunToken.
+func ContainsReservedRunToken(text string) bool { return strings.Contains(text, ReservedRunToken) }
+
+// refuseReservedRunToken refuses ReservedRunToken in any key or value of the file.
+func (p *parser) refuseReservedRunToken(n *yaml.Node) {
+	if n == nil {
+		return
+	}
+	if n.Kind == yaml.ScalarNode && ContainsReservedRunToken(n.Value) {
+		p.add(max(n.Line, 1), "the text %s is reserved and cannot be used", ReservedRunToken)
+	}
+	for _, child := range n.Content {
+		p.refuseReservedRunToken(child)
+	}
 }

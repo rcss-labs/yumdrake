@@ -3,6 +3,7 @@ package engine
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -162,4 +163,30 @@ func dedupeProblems(problems spec.Problems) spec.Problems {
 	}
 	slices.SortFunc(out, func(a, b spec.Problem) int { return strings.Compare(a.Message, b.Message) })
 	return out
+}
+
+// reservedTextProblems refuses ChildRunToken in the versions and input values of
+// a run: it would be taken for the number of a started run.
+func reservedTextProblems(job spec.Job, sel Selection, given map[string]string) spec.Problems {
+	var problems spec.Problems
+	refuse := func(what string) {
+		problems = append(problems, spec.Problem{File: job.File, Message: fmt.Sprintf("%s holds the text %s, which is reserved", what, spec.ReservedRunToken)})
+	}
+	for _, name := range slices.Sorted(maps.Keys(given)) {
+		if spec.ContainsReservedRunToken(given[name]) {
+			refuse(fmt.Sprintf("input %s", name))
+		}
+	}
+	for _, group := range slices.Sorted(maps.Keys(sel)) {
+		entry := sel[group]
+		if spec.ContainsReservedRunToken(entry.Version) {
+			refuse(fmt.Sprintf("the version of group %s", group))
+		}
+		for service, version := range entry.Services {
+			if spec.ContainsReservedRunToken(version) {
+				refuse(fmt.Sprintf("the version of service %s", service))
+			}
+		}
+	}
+	return problems
 }

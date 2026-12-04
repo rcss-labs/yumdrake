@@ -386,3 +386,160 @@ func TestRunJobScheduleFiringIsRefusedWhenAChildNeedsApprovalSinceItWasSaved(t *
 		t.Errorf("a refused firing created %d runs", len(runs))
 	}
 }
+
+// withRunToken plans a started job's tree the way resolve does: each service
+// carries a step whose value holds {run} as the token.
+func withRunToken(children []PlannedChild) []manifest.ChildPlan {
+	var plans []manifest.ChildPlan
+	for _, planned := range children {
+		cm := manifest.Manifest{Environment: testEnvironment, Label: testLabel, AWSAccount: testAWSAccount, InventoryCommit: "inv-commit", JobCommit: "job-commit-child", Checks: []manifest.Check{}}
+		for name := range planned.Selection["g"].Services {
+			cm.Services = append(cm.Services, manifest.Service{Name: name, Group: "g", Version: planned.Selection["g"].Version, ImageDigest: "sha256:cccc",
+				Steps: []manifest.StepPlan{{Name: "note", Use: "s3-action", Env: map[string]string{"RUN": ChildRunToken}}}})
+		}
+		cm.Children = withRunToken(planned.Children)
+		cm.ID = manifest.Identity(cm)
+		plans = append(plans, manifest.ChildPlan{Step: planned.Step, Job: planned.Job, Manifest: cm})
+	}
+	return plans
+}
+
+func runTokenOf(t *testing.T, run store.Run) string {
+	t.Helper()
+	var m manifest.Manifest
+	if err := json.Unmarshal(run.Manifest, &m); err != nil {
+		t.Fatal(err)
+	}
+	return m.Services[0].Steps[0].Env["RUN"]
+}
+
+func TestRunJobEachLevelGetsItsOwnRunNumber(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t, harnessOptions{steps: []spec.Step{
+		{Name: "deploy", Use: "ecs-deploy", Group: "g"},
+		{Name: "go", Use: "run-job", Job: "b", Versions: "same", Needs: []spec.Need{{Step: "deploy", Scope: "step"}}},
+	}})
+	b := childJob("b", "s5")
+	b.Steps = append(b.Steps, spec.Step{Name: "go-c", Use: "run-job", Job: "c", Versions: "same", Needs: []spec.Need{{Step: "deploy", Scope: "step"}}})
+	h.addJob(b, h.folderID)
+	h.addJob(childJob("c", "s6"), h.folderID)
+	run := h.create(h.starter, false, "s1")
+	h.advance(run.ID)
+	m := sampleManifest(run.ID)
+	m.Children = withRunToken(h.treeOf(run.ID))
+	m.ID = manifest.Identity(m)
+	h.settleResolve(run.ID, "succeeded", m)
+	h.advance(run.ID)
+	if err := h.eng.Start(ctx, h.starter, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	h.pastRevalidation(run.ID)
+	h.setLeg(h.stepLeg(run.ID, "deploy", "s1").ID, "succeeded")
+	h.advance(run.ID)
+	childB := h.onlyChild(run.ID)
+	h.finishChild(childB.ID, "succeeded")
+	childC := h.onlyChild(childB.ID)
+
+	gotB, gotC := runTokenOf(t, h.run(childB.ID)), runTokenOf(t, h.run(childC.ID))
+	if gotB != strconv.FormatInt(childB.ID, 10) || gotC != strconv.FormatInt(childC.ID, 10) || gotB == gotC {
+		t.Errorf("{run} in B = %q (run %d), in C = %q (run %d): each level gets its own number", gotB, childB.ID, gotC, childC.ID)
+	}
+}
+
+func TestRunJobReservedRunTextIsRefusedInInputsAndVersions(t *testing.T) {
+	h := newHarness(t, harnessOptions{steps: runJobParentSteps()})
+	h.addJob(childJob("child", "s5"), h.folderID)
+	sel := Selection{"g": {Version: "1.0" + ChildRunToken, Services: map[string]string{"s1": ""}}}
+	_, err := h.eng.Create(context.Background(), h.starter, h.sourceID, testEnvironment, sel, "web", false)
+	if err == nil || !strings.Contains(err.Error(), "is reserved") {
+		t.Fatalf("a version holding the reserved text = %v", err)
+	}
+	h.job.Inputs = []spec.Input{{Name: "note", Type: spec.InputText}}
+	h.saveJobOf(h.sourceID, h.job, "jobcommit-inputs")
+	_, err = h.eng.CreateWithInputs(context.Background(), h.starter, h.sourceID, testEnvironment, selection("s1"), map[string]string{"note": "a " + ChildRunToken}, "web", false)
+	if err == nil || !strings.Contains(err.Error(), "is reserved") {
+		t.Fatalf("an input holding the reserved text = %v", err)
+	}
+}
+
+// ---- the re-run of a tree with a grandchild that needs approval ------------------
+
+func TestRunJobRerunStillNeedsApprovalForAGrandchildOfAKeptChild(t *testing.T) {
+	h := newHarness(t, harnessOptions{steps: []spec.Step{
+		{Name: "deploy", Use: "ecs-deploy", Group: "g"},
+		{Name: "go", Use: "run-job", Job: "b", Versions: "same"},
+		{Name: "goa", Use: "run-job", Job: "a", Versions: "same"},
+	}})
+	b := childJob("b", "s5")
+	b.Steps = append(b.Steps, spec.Step{Name: "go-c", Use: "run-job", Job: "c", Versions: "same", Needs: []spec.Need{{Step: "deploy", Scope: "step"}}})
+	h.addJob(b, h.folderID)
+	c := childJob("c", "s6")
+	c.Approval = &spec.Approval{Labels: []string{testLabel}}
+	h.addJob(c, h.folderID)
+	h.addJob(childJob("a", "s7"), h.folderID)
+	parent := h.parentWithChild(b, true)
+	if !parent.ApprovalRequired {
+		t.Fatal("a grandchild needs approval: the run does")
+	}
+	h.advance(parent.ID) // the run-job leg starts B
+	children, _ := store.ChildrenOfRun(context.Background(), h.pool, parent.ID)
+	for _, started := range children {
+		if started.JobID == "a" {
+			h.finishChild(started.ID, "succeeded") // A succeeded: the re-run drops it and recomputes the approval
+		} else {
+			h.finishChild(started.ID, "failed") // B did not succeed: the re-run keeps it, and C below it
+		}
+	}
+	h.setLeg(h.stepLeg(parent.ID, "deploy", "s1").ID, "failed")
+	h.advance(parent.ID)
+	h.advance(parent.ID)
+	again, err := h.eng.CreateRerun(context.Background(), h.starter, parent.ID, "web", false)
+	if err != nil {
+		t.Fatalf("CreateRerun: %v", err)
+	}
+	if tree := h.treeOf(again.ID); len(tree) != 1 || len(tree[0].Children) != 1 {
+		t.Fatalf("the re-run keeps B with C below it: %+v", tree)
+	}
+	if !again.ApprovalRequired {
+		t.Error("the re-run keeps a grandchild that needs approval, so it needs approval")
+	}
+}
+
+func TestRunJobServiceScopeNeedsOrderOnlyWhenTheyCoverEveryServiceOfTheEarlierStep(t *testing.T) {
+	steps := []spec.Step{
+		{Name: "deploy", Use: "ecs-deploy", Group: "g"},
+		{Name: "mid", Use: "copy-config", Group: "g", When: `{service} == "s1"`, Needs: []spec.Need{{Step: "deploy", Scope: "service"}}},
+		{Name: "go", Use: "run-job", Job: "child", Versions: "same", Needs: []spec.Need{{Step: "mid", Scope: "step"}}},
+	}
+	h := newHarness(t, harnessOptions{steps: steps})
+	h.addJob(childJob("child", "s1", "s2"), h.folderID)
+	ctx := context.Background()
+	_, err := h.eng.Create(ctx, h.starter, h.sourceID, testEnvironment, selection("s1", "s2"), "web", false)
+	if err == nil || !strings.Contains(err.Error(), `steps "deploy" and "go" both change service`) {
+		t.Fatalf("mid covers only s1 of the two services deploy changes, so deploy is not ordered before go: %v", err)
+	}
+	if _, err := h.eng.Create(ctx, h.starter, h.sourceID, testEnvironment, selection("s1"), "web", false); err != nil {
+		t.Errorf("mid covers every service deploy changes (only s1): %v", err)
+	}
+}
+
+func TestRunJobAGrandchildsServiceCountsAgainstAStepOfTheParent(t *testing.T) {
+	h := newHarness(t, harnessOptions{steps: []spec.Step{
+		{Name: "deploy", Use: "ecs-deploy", Group: "g"},
+		{Name: "go", Use: "run-job", Job: "b", Versions: "same"},
+	}})
+	b := childJob("b", "s5")
+	b.Steps = append(b.Steps, spec.Step{Name: "go-c", Use: "run-job", Job: "c", Versions: "same", Needs: []spec.Need{{Step: "deploy", Scope: "step"}}})
+	h.addJob(b, h.folderID)
+	h.addJob(childJob("c", "s1"), h.folderID)
+	ctx := context.Background()
+	_, err := h.eng.Create(ctx, h.starter, h.sourceID, testEnvironment, selection("s1"), "web", false)
+	if err == nil || !strings.Contains(err.Error(), `steps "deploy" and "go" both change service "s1"`) {
+		t.Fatalf("a grandchild changes s1 while the parent's deploy does: %v", err)
+	}
+	h.job.Steps[1].Needs = []spec.Need{{Step: "deploy", Scope: "step"}}
+	h.saveJobOf(h.sourceID, h.job, "jobcommit-ordered")
+	if _, err := h.eng.Create(ctx, h.starter, h.sourceID, testEnvironment, selection("s1"), "web", false); err != nil {
+		t.Errorf("ordered: %v", err)
+	}
+}

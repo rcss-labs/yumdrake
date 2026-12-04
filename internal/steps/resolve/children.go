@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"sync"
+	"sync/atomic"
 
 	"github.com/rcss-labs/yumdrake/internal/engine"
 	"github.com/rcss-labs/yumdrake/internal/manifest"
@@ -60,7 +61,14 @@ func (x *executor) resolveChild(ctx context.Context, env runner.Env, run store.R
 	// the plan, which follows the visibility rule; the child's own log starts when
 	// it is created.)
 	env.Log("info", fmt.Sprintf("Planned job %s for step %s.", child.Job, child.Step))
-	env = quietEnv{Env: env, prefix: fmt.Sprintf("job %s: ", child.Job)}
+	quiet := &quietEnv{Env: env}
+	outer := env
+	env = quiet
+	defer func() {
+		if n := quiet.problems.Load(); n > 0 {
+			outer.Log("error", fmt.Sprintf("job %s for step %s could not be planned: %d problems", child.Job, child.Step, n))
+		}
+	}()
 	childRun := run
 	childRun.JobID, childRun.JobCommit, childRun.JobSnapshot, childRun.FolderID = job.ID, child.JobCommit, child.JobSnapshot, child.FolderID
 	r := &resolution{
@@ -125,14 +133,16 @@ func (x *executor) resolveChild(ctx context.Context, env runner.Env, run store.R
 }
 
 // quietEnv keeps the log of a job's plan out of the log of the run that starts
-// the job: only problems (warn and error lines) pass, named by the job.
+// the job: what that plan found (services, accounts, locations) is shown only in
+// its plan, which follows the visibility rule of the started job. Problems are
+// only counted.
 type quietEnv struct {
 	runner.Env
-	prefix string
+	problems atomic.Int32
 }
 
-func (q quietEnv) Log(level, text string) {
-	if level == "warn" || level == "error" {
-		q.Env.Log(level, q.prefix+text)
+func (q *quietEnv) Log(level, text string) {
+	if level == "error" {
+		q.problems.Add(1)
 	}
 }

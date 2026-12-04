@@ -90,15 +90,21 @@ func (e *Engine) startChildLeg(ctx context.Context, tx pgx.Tx, run store.Run, st
 	if err != nil {
 		return fmt.Errorf("start run of job %s for leg %d: %w", child.run.JobID, leg.ID, err)
 	}
+	// The run's own number takes the place of {run}, which the pinned plan kept as a
+	// token. Only this run's own part: the plans of the jobs it starts keep the token
+	// until their runs are created, so each gets its own number.
+	below := child.plan.Children
+	child.plan.Children = nil
 	raw, err := json.Marshal(child.plan)
 	if err != nil {
 		return fmt.Errorf("encode the plan of run %d: %w", created.ID, err)
 	}
-	// The run's own number takes the place of {run}, which the pinned plan kept as a token.
 	raw = bytes.ReplaceAll(raw, []byte(ChildRunToken), []byte(strconv.FormatInt(created.ID, 10)))
+	child.plan = manifest.Manifest{}
 	if err := json.Unmarshal(raw, &child.plan); err != nil {
 		return fmt.Errorf("decode the plan of run %d: %w", created.ID, err)
 	}
+	child.plan.Children = below
 	child.plan.RunID = created.ID
 	child.plan.ID = manifest.Identity(child.plan)
 	if raw, err = json.Marshal(child.plan); err != nil {

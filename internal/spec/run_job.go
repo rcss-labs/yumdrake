@@ -240,14 +240,14 @@ func jobsBelow(id string, jobs map[string]Job, seen map[string]bool) []string {
 // (the locks the runs really take) when a run is created.
 func checkRunJobOrder(job Job, jobs map[string]Job) Problems {
 	var problems Problems
-	add := func(line int, format string, args ...any) {
-		problems = append(problems, Problem{File: job.File, Line: line, Message: fmt.Sprintf(format, args...), OtherJob: true})
+	add := func(line int, otherJob bool, format string, args ...any) {
+		problems = append(problems, Problem{File: job.File, Line: line, Message: fmt.Sprintf(format, args...), OtherJob: otherJob})
 	}
 	starts := job.RunJobSteps()
 	for i, first := range starts {
 		for _, second := range starts[i+1:] {
 			if first.Job == second.Job && !job.StepsOrdered(first.Name, second.Name) {
-				add(second.Line, "steps %q and %q both start job %q and neither needs the other: they would run it twice at once", first.Name, second.Name, first.Job)
+				add(second.Line, false, "steps %q and %q both start job %q and neither needs the other: they would run it twice at once", first.Name, second.Name, first.Job)
 			}
 		}
 	}
@@ -282,7 +282,7 @@ func checkRunJobOrder(job Job, jobs map[string]Job) Problems {
 			}
 			for _, name := range group.Services {
 				if listed[name] && mutating[name] {
-					add(start.Line, "steps %q and %q both change service %q and neither needs the other: %s starts job %q, which changes it too", step.Name, start.Name, name, start.Name, start.Job)
+					add(start.Line, true, "steps %q and %q both change service %q and neither needs the other: %s starts job %q, which changes it too", step.Name, start.Name, name, start.Name, start.Job)
 					break
 				}
 			}
