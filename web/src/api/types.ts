@@ -267,6 +267,9 @@ export interface JobStep {
   /** ecs-run-task: the command, one item per argument (placeholders allowed), and the container to run it in. */
   command?: string[];
   container?: string;
+  /** log-check: a CloudWatch Logs filter pattern (placeholders allowed) and how long the log is watched (nanoseconds). max (below) is how many matching lines are allowed. */
+  pattern?: string;
+  watch?: number;
   /** s3-action. */
   do?: "get" | "put" | "delete" | "start" | "stop" | "reboot" | "refresh" | "set" | "disable" | "enable";
   /** asg-action set: whole numbers written out, or text with placeholders. */
@@ -1323,6 +1326,12 @@ export interface PlanStep {
   container?: string;
   task_definition?: string;
   new_revision?: boolean;
+  /** log-check: the pattern filled in, how many matching lines are allowed (absent: none), how long the log is watched (nanoseconds), and the log groups. A step with `logs_from_task_definition` reads the groups of the service's task definition when it starts; `log_groups` is then what the plan saw there. */
+  pattern?: string;
+  max_matches?: number;
+  watch?: number;
+  log_groups?: PlanLogGroup[];
+  logs_from_task_definition?: boolean;
   /** events-rule: the bus, the rules the plan found and the rules left alone because an AWS service manages them. */
   bus?: string;
   rules?: PlanRule[];
@@ -1394,6 +1403,11 @@ export interface PlanRule {
   schedule?: string;
   /** The rule carries yumdrake:resume: an earlier disable switched it off. */
   resume?: boolean;
+}
+
+export interface PlanLogGroup {
+  group: string;
+  region: string;
 }
 
 export interface PlanInstance {

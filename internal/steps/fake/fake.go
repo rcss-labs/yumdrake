@@ -120,6 +120,7 @@ func deploySteps(r Registrar, f *fakes) {
 		{"events-rule", "switching the pretend rules off or on", "the pretend rules are in the wanted state"},
 		{"ecs-scale", "setting the pretend service's size", "the pretend service has the wanted size"},
 		{"ecs-run-task", "running the pretend service's code once", "the pretend task exited with 0"},
+		{"log-check", "watching the pretend service's log", "the pretend log stayed quiet for the whole watch"},
 		{"lambda-deploy", "updating the code of the pretend function", "the pretend function runs the new code"},
 		{"lambda-invoke", "calling the pretend function", "the pretend function answered"},
 		{"github-workflow", "starting the pretend workflow and waiting for its run", "the pretend workflow run succeeded"},

@@ -126,6 +126,9 @@ type ServiceEnv struct {
 	// Lambda names the function the lambda-deploy and lambda-invoke steps act
 	// on; nil when the environment has none.
 	Lambda *LambdaBlock `json:"lambda,omitempty"`
+	// Logs names the log group the log-check step reads; nil means the log
+	// groups of the ECS service's task definition.
+	Logs *LogsBlock `json:"logs,omitempty"`
 	// Events names EventBridge rules by tags (and optionally a bus), for the
 	// events-rule step; nil when the environment has none.
 	Events   *TagSelector `json:"events,omitempty"`
@@ -192,6 +195,14 @@ func (b LambdaBlock) LockResource(account string) string {
 	return "lambda:" + account + ":" + b.Region + ":" + b.Function
 }
 
+// LogsBlock names a CloudWatch log group and its region, in the environment's
+// own account.
+type LogsBlock struct {
+	Group  string `json:"group"`
+	Region string `json:"region"`
+	Line   int    `json:"line,omitempty"`
+}
+
 // HasLambda says whether the environment names a Lambda function.
 func (e ServiceEnv) HasLambda() bool { return e.Lambda != nil }
 
@@ -203,6 +214,9 @@ func (e ServiceEnv) HasEvents() bool { return e.Events != nil }
 
 // HasASG says whether the environment names Auto Scaling groups.
 func (e ServiceEnv) HasASG() bool { return e.ASG != nil }
+
+// HasLogs says whether the environment names a CloudWatch log group.
+func (e ServiceEnv) HasLogs() bool { return e.Logs != nil }
 
 // HasECS says whether the environment has an ECS service to deploy to.
 func (e ServiceEnv) HasECS() bool { return e.ECSService != "" }
@@ -328,6 +342,12 @@ type Step struct {
 	// slack-message: Channel starts with #; Text may use placeholders.
 	Channel string `json:"channel,omitempty"`
 	Text    string `json:"text,omitempty"`
+
+	// log-check: Pattern is a CloudWatch Logs filter pattern (placeholders
+	// allowed), Watch how long the log is watched. The number of matching lines
+	// allowed is Max (a whole number written out; "" means 0).
+	Pattern string        `json:"pattern,omitempty"`
+	Watch   time.Duration `json:"watch,omitempty"`
 
 	// Retry says the step may be tried again after a leg fails; nil means once.
 	Retry *Retry `json:"retry,omitempty"`
