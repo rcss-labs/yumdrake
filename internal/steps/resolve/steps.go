@@ -471,6 +471,8 @@ func (s *serviceRun) planWorkflow(ctx context.Context, step spec.Step, plan *man
 		return callErr
 	})
 	switch {
+	case errors.Is(err, github.ErrProbeStartedRun):
+		fail(fmt.Sprintf("asking GitHub whether the connection may start workflows in %s started a run of %s: GitHub accepted a branch that cannot exist; look at the workflow's runs and stop it", step.Repo, step.Workflow))
 	case err != nil:
 		failure(err, "check that the GitHub connection can start workflows in "+step.Repo)
 	case !allowed:

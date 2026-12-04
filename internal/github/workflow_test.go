@@ -115,8 +115,9 @@ func TestStartWorkflowTurnedAwayByTheRateLimitIsDefiniteAndNotRepeated(t *testin
 // as unanswered and never sent a second time by the client itself.
 func TestStartWorkflowWithoutAnAnswerIsUnansweredAndSentOnce(t *testing.T) {
 	cases := map[string]func(w http.ResponseWriter, r *http.Request){
-		"server error": func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusInternalServerError) },
-		"bad gateway":  func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusBadGateway) },
+		"server error":    func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusInternalServerError) },
+		"bad gateway":     func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusBadGateway) },
+		"request timeout": func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusRequestTimeout) },
 		"dropped connection": func(w http.ResponseWriter, r *http.Request) {
 			conn, _, err := w.(http.Hijacker).Hijack()
 			if err == nil {
@@ -417,9 +418,47 @@ func TestCanStartWorkflowsProbesWithoutStartingAnything(t *testing.T) {
 			}
 		})
 	}
-	// Were GitHub to accept the probe, that is not a reason to say no.
+	// GitHub accepting the probe means a run was started: that is an error, not a yes.
 	accepting := newTokenClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }))
-	if got, err := accepting.CanStartWorkflows(context.Background(), "o/r", "smoke.yml"); err != nil || !got {
+	got, err := accepting.CanStartWorkflows(context.Background(), "o/r", "smoke.yml")
+	if got || !errors.Is(err, ErrProbeStartedRun) {
 		t.Errorf("got %v, err %v", got, err)
+	}
+}
+
+func TestCanStartWorkflowsOfAnAppReadsThePermissionAndSendsNoProbe(t *testing.T) {
+	for _, tc := range []struct {
+		actions string
+		want    bool
+	}{{"write", true}, {"read", false}, {"", false}} {
+		t.Run("actions "+tc.actions, func(t *testing.T) {
+			key := newTestKey(t)
+			var dispatches atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case strings.HasSuffix(r.URL.Path, "/dispatches"):
+					dispatches.Add(1)
+					w.WriteHeader(http.StatusNoContent)
+				case r.URL.Path == "/app/installations/77/access_tokens":
+					perms := `{}`
+					if tc.actions != "" {
+						perms = `{"actions":"` + tc.actions + `","contents":"read"}`
+					}
+					w.WriteHeader(http.StatusCreated)
+					_, _ = fmt.Fprintf(w, `{"token":"inst","expires_at":%q,"permissions":%s}`, time.Now().Add(10*time.Minute).UTC().Format(time.RFC3339), perms)
+				default:
+					t.Errorf("unexpected request %s", r.URL.Path)
+				}
+			}))
+			defer srv.Close()
+			c, err := New(srv.URL, srv.Client(), Credentials{Method: "app", AppID: 42, InstallationID: 77, PrivateKeyPEM: keyPEM(key)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := c.CanStartWorkflows(context.Background(), "o/r", "smoke.yml")
+			if err != nil || got != tc.want || dispatches.Load() != 0 {
+				t.Errorf("got %v, err %v, dispatches %d", got, err, dispatches.Load())
+			}
+		})
 	}
 }

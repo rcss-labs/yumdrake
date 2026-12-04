@@ -94,6 +94,8 @@ func TestWorkflowPlanFailsWithAClearTextAndPinsNothing(t *testing.T) {
 		}, "workflow smoke.yml in " + e2eRepo + " could not be read as YAML"},
 		{"no Actions write permission", func(h *frontendHarness) { h.gh.cannotStart = map[string]bool{e2eRepo: true} },
 			"the GitHub connection cannot start workflows in " + e2eRepo + ": give it Actions read and write"},
+		{"the permission check started a run", func(h *frontendHarness) { h.gh.probeStartedRun = map[string]bool{e2eRepo: true} },
+			"asking GitHub whether the connection may start workflows in " + e2eRepo + " started a run of smoke.yml: GitHub accepted a branch that cannot exist; look at the workflow's runs and stop it"},
 		{"rate limited", func(h *frontendHarness) {
 			h.gh.workflowErrs = map[string]error{e2eRepo: &github.RateLimitError{}}
 		}, "GitHub rate limit reached; plan again later"},
@@ -149,6 +151,23 @@ func TestSkippedWorkflowStepReadsNothingAndLeavesNoStep(t *testing.T) {
 	}
 	if steps := serviceOf(t, m, "site").Steps; len(steps) != 0 {
 		t.Errorf("steps = %+v, want none", steps)
+	}
+	if len(h.gh.workflowAsks) != 0 {
+		t.Errorf("asks = %v", h.gh.workflowAsks)
+	}
+}
+
+func TestWorkflowPlanRefusesACommitIdFromAPlaceholder(t *testing.T) {
+	step := workflowStep()
+	step.Ref = "{sha}"
+	h, task := newFrontendHarness(t, []spec.Step{step})
+	inv := inventory()
+	inv.Services["site"] = spec.Service{Name: "site", Environments: map[string]spec.ServiceEnv{"prod-1": {Vars: map[string]string{"sha": strings.Repeat("ab12", 10)}}}}
+	h.deps.Inventory = func(context.Context, int64) (spec.Inventory, error) { return inv, nil }
+	out, m := h.run(t, task)
+	c, ok := check(m, "site", "placeholders e2e")
+	if out.State != "failed" || !ok || c.Status != "failed" || !strings.Contains(c.Detail, "a branch or tag is needed") {
+		t.Errorf("state %q, check %+v (%v)", out.State, c, ok)
 	}
 	if len(h.gh.workflowAsks) != 0 {
 		t.Errorf("asks = %v", h.gh.workflowAsks)

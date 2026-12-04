@@ -485,6 +485,9 @@ func (p *parser) githubWorkflowStep(n *yaml.Node, fields map[string]*yaml.Node, 
 	}
 	if node := fields["ref"]; node != nil {
 		step.Ref = p.template(node, "ref")
+		if problem := commitIDProblem(step.Ref); problem != "" {
+			p.add(node.Line, "ref %q %s", step.Ref, problem)
+		}
 	}
 	if node := fields["inputs"]; node != nil {
 		step.Inputs = p.workflowInputs(node)

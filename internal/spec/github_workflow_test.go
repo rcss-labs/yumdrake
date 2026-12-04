@@ -88,6 +88,7 @@ func TestGitHubWorkflowParseRejections(t *testing.T) {
 		{"input name with a space", base + `repo: example-org/e2e, workflow: smoke.yml, inputs: {"a b": x}}`, "input name"},
 		{"inputs as a list", base + "repo: example-org/e2e, workflow: smoke.yml, inputs: [a]}", "mapping"},
 		{"timeout above 6h", base + "repo: example-org/e2e, workflow: smoke.yml, timeout: 7h}", "more than 6h"},
+		{"ref that is a commit id", base + "repo: example-org/e2e, workflow: smoke.yml, ref: " + strings.Repeat("0123456789", 4) + "}", "a branch or tag is needed"},
 		{"retry", base + "repo: example-org/e2e, workflow: smoke.yml, retry: {attempts: 2}}", "retry is not allowed on github-workflow steps"},
 		{"workflow on git-checkout", "  - {name: co, use: git-checkout, group: site, repo: example-org/e2e, ref: main, to: app, workflow: a.yml}", "workflow is only allowed on github-workflow"},
 		{"inputs on verify", "  - {name: v, use: verify, group: site, inputs: {a: b}}", "inputs is only allowed on github-workflow"},
@@ -180,6 +181,8 @@ func TestGitHubWorkflowIsCheckedOnceFilledIn(t *testing.T) {
 	bad[0].Ref = "a..b"
 	bad[1].Inputs = map[string]string{"a": strings.Repeat("x", 1001)}
 	bad[2].Ref = "has space"
+	bad = append(bad, base)
+	bad[3].Ref = strings.Repeat("a1", 20)
 	for i, step := range bad {
 		if problems := step.CheckExpanded(); len(problems) == 0 {
 			t.Errorf("case %d was accepted", i)

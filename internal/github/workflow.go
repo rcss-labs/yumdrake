@@ -32,6 +32,11 @@ var ErrDispatchUnanswered = errors.New("github: the request to start the workflo
 // already finished (GitHub answers 409).
 var ErrRunNotCancellable = errors.New("github: the workflow run cannot be cancelled")
 
+// ErrProbeStartedRun is returned by CanStartWorkflows when GitHub accepted the
+// request to start the workflow on a branch that cannot exist: a run was
+// started by the check itself.
+var ErrProbeStartedRun = errors.New("github: the permission check started a run of the workflow")
+
 // IsDispatchUnanswered says whether the start request may have started the
 // workflow although no answer said so.
 func IsDispatchUnanswered(err error) bool { return errors.Is(err, ErrDispatchUnanswered) }
@@ -226,19 +231,32 @@ func (c *Client) StartWorkflow(ctx context.Context, repo, file, ref string, inpu
 const permissionProbePrefix = "yumdrake-permission-check-"
 
 // CanStartWorkflows says whether the connection may start workflows in repo
-// (Actions read and write). GitHub has no read of that permission, so it asks
-// to start the workflow on a branch that does not exist: with the permission
-// the answer is 422 (no such ref) and nothing starts, without it 403 or 404.
+// (Actions read and write). A GitHub App's installation token states its
+// permissions, so they are read from there and nothing is sent. A token does
+// not, so for it GitHub is asked to start the workflow on a branch that does
+// not exist: with the permission the answer is 422 (no such ref) and nothing
+// starts, without it 403 or 404. An accepting answer means a run was started:
+// ErrProbeStartedRun.
 func (c *Client) CanStartWorkflows(ctx context.Context, repo, file string) (bool, error) {
 	path, err := workflowPath(repo, file)
 	if err != nil {
 		return false, err
 	}
+	if c.creds.Method == "app" {
+		if _, err := c.authorization(ctx); err != nil {
+			return false, err
+		}
+		c.appTokenMu.Lock()
+		defer c.appTokenMu.Unlock()
+		return c.appPermissions["actions"] == "write", nil
+	}
 	probe := permissionProbePrefix + strconv.FormatInt(c.now().UnixNano(), 36)
 	_, _, err = c.dispatch(ctx, path+"/dispatches", map[string]any{"ref": probe})
 	var rejected *DispatchRejectedError
 	switch {
-	case err == nil, errors.As(err, &rejected) && rejected.Status == http.StatusUnprocessableEntity:
+	case err == nil:
+		return false, fmt.Errorf("%w (branch %s)", ErrProbeStartedRun, probe)
+	case errors.As(err, &rejected) && rejected.Status == http.StatusUnprocessableEntity:
 		return true, nil
 	case errors.As(err, &rejected) && (rejected.Status == http.StatusForbidden || rejected.Status == http.StatusNotFound):
 		return false, nil

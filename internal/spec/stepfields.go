@@ -616,6 +616,8 @@ func (s Step) CheckExpanded() []string {
 		if s.Ref != "" {
 			if problem := RefProblem(s.Ref); problem != "" {
 				problems = append(problems, fmt.Sprintf("ref %q %s once the placeholders are filled in", s.Ref, problem))
+			} else if problem := commitIDProblem(s.Ref); problem != "" {
+				problems = append(problems, fmt.Sprintf("ref %q %s once the placeholders are filled in", s.Ref, problem))
 			}
 		}
 		names := make([]string, 0, len(s.Inputs))
@@ -922,6 +924,17 @@ func ValidRepo(repo string) error {
 		return errors.New("must be owner/name, using letters, digits, '.', '_' and '-'")
 	}
 	return nil
+}
+
+var commitIDPattern = regexp.MustCompile(`^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$`)
+
+// commitIDProblem is "" unless ref is a commit id, which GitHub refuses as the
+// ref a workflow is started on.
+func commitIDProblem(ref string) string {
+	if commitIDPattern.MatchString(ref) {
+		return "is a commit id: GitHub starts a workflow on a branch or tag, so a branch or tag is needed"
+	}
+	return ""
 }
 
 var workflowInputNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]{0,99}$`)

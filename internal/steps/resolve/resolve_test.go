@@ -266,6 +266,7 @@ type stubGitHub struct {
 	cannotStart     map[string]bool
 	workflowErrs    map[string]error
 	workflowAsks    []string
+	probeStartedRun map[string]bool
 }
 
 func newStubGitHub() *stubGitHub {
@@ -321,6 +322,9 @@ func (g *stubGitHub) CanStartWorkflows(_ context.Context, repo, file string) (bo
 	g.mu.Lock()
 	g.workflowAsks = append(g.workflowAsks, "can-start "+repo+":"+file)
 	g.mu.Unlock()
+	if g.probeStartedRun[repo] {
+		return false, github.ErrProbeStartedRun
+	}
 	return !g.cannotStart[repo], nil
 }
 
