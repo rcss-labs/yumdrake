@@ -46,14 +46,14 @@ const (
 	lambdaRole     = "yd-fn-demo-role"
 	buildBucket    = "yd-build-demo"
 	// HookSecretName and HookSecretValue are the signing key of the demo's webhooks: public, like every demo value.
-	hookSecretName  = "yumdrake-jobs/demo/hook-key"
-	hookSecretValue = "demo-hook-key-not-a-secret-0123456789"
+	hookSecretName  = "yumdrake-jobs/demo/hook-key"           //nolint:gosec // a secret name, not a credential
+	hookSecretValue = "demo-hook-key-not-a-secret-0123456789" //nolint:gosec // the demo's public value
 	// TriggerSecretName signs the webhook trigger's requests.
-	triggerSecretName  = "yumdrake-jobs/demo/trigger-key"
-	triggerSecretValue = "demo-trigger-key-not-a-secret-0123456789"
+	triggerSecretName  = "yumdrake-jobs/demo/trigger-key"           //nolint:gosec // a secret name, not a credential
+	triggerSecretValue = "demo-trigger-key-not-a-secret-0123456789" //nolint:gosec // the demo's public value
 	// JobTokenSecretName is read by a run-code step that then tries to write it to an output.
-	jobTokenSecretName  = "yumdrake-jobs/demo/job-token"
-	jobTokenSecretValue = "demo-job-token-not-a-secret-0123456789"
+	jobTokenSecretName  = "yumdrake-jobs/demo/job-token"           //nolint:gosec // a secret name, not a credential
+	jobTokenSecretValue = "demo-job-token-not-a-secret-0123456789" //nolint:gosec // the demo's public value
 	platformAccount     = "333333333333"
 )
 
