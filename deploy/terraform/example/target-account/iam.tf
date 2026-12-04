@@ -418,6 +418,19 @@ data "aws_iam_policy_document" "deployment" {
     }
   }
 
+  # log-check watches the log of a service for a pattern. FilterLogEvents only
+  # reads, and only the named log groups. Finding the groups of a service's task
+  # definition needs ecs:DescribeServices and ecs:DescribeTaskDefinition, which
+  # the role already has.
+  dynamic "statement" {
+    for_each = var.enable_log_check && length(var.log_group_names) > 0 ? [1] : []
+    content {
+      sid       = "FilterEventsOfNamedLogGroupsForLogCheck"
+      actions   = ["logs:FilterLogEvents"]
+      resources = local.log_group_arns
+    }
+  }
+
   # lambda-deploy, lambda-invoke and restore-lambda. Reading a function, its
   # versions and its aliases is separate from changing or calling one, so the
   # plan checks hold no permission to change anything.

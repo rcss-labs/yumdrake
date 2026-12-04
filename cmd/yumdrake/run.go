@@ -484,6 +484,8 @@ func describeAction(step stepmf.StepPlan) string {
 		return "set the service to " + given + "\n      " + notRestored
 	case "ecs-run-task":
 		return describeRunTask(step)
+	case "log-check":
+		return describeLogCheck(step)
 	case "github-workflow":
 		return describeWorkflow(step)
 	case "slack-message":
@@ -666,6 +668,32 @@ func describeRunTask(step stepmf.StepPlan) string {
 		revision = fmt.Sprintf("a new revision of %s with image %s", name, step.Image)
 	}
 	return fmt.Sprintf("run %s in container %q\n      Runs %s\n      %s", command, step.Container, revision, notRestored)
+}
+
+// describeLogCheck words a log-check step: the limit, the watch, where the log
+// groups come from and what reaches the run log.
+func describeLogCheck(step stepmf.StepPlan) string {
+	limit := "any line matches"
+	if step.MaxMatches > 0 {
+		limit = "more than " + plural(step.MaxMatches, "line", "lines") + " match"
+	}
+	var groups []string
+	for _, g := range step.LogGroups {
+		groups = append(groups, fmt.Sprintf("%s (%s)", g.Group, g.Region))
+	}
+	where := "Log group: " + strings.Join(groups, ", ")
+	if len(groups) > 1 {
+		where = "Log groups: " + strings.Join(groups, ", ")
+	}
+	if step.LogsFromTaskDefinition {
+		where = "Log groups: read from the service's task definition when the step starts; "
+		if len(groups) > 0 {
+			where += "found there now: " + strings.Join(groups, ", ")
+		} else {
+			where += "none found there now; the step fails if there is still none when it starts"
+		}
+	}
+	return fmt.Sprintf("watch the log for %s and fail if %s %q\n      %s\n      The first 5 matching lines are copied into the run log, which everyone who can see the run can read.", step.Watch, limit, step.Pattern, where)
 }
 
 func describeGroups(step stepmf.StepPlan) string {

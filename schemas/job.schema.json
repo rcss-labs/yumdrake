@@ -259,7 +259,7 @@
         },
         "use": {
           "description": "Step type.",
-          "enum": ["copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "cf-origin", "ec2-action", "asg-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "github-workflow", "slack-message"]
+          "enum": ["copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "cf-origin", "ec2-action", "asg-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "log-check", "github-workflow", "slack-message"]
         },
         "group": {
           "type": "string",
@@ -303,7 +303,7 @@
           ]
         },
         "max": {
-          "description": "asg-action with do: set, and ecs-scale (the auto scaling maximum): the maximum size, 0 to 10000, or a placeholder that fills in to one.",
+          "description": "asg-action with do: set, and ecs-scale (the auto scaling maximum): the maximum size, 0 to 10000, or a placeholder that fills in to one. log-check: how many matching log lines are allowed, a whole number from 0 to 10000 (default 0), no placeholder; the Go validator enforces the ranges.",
           "oneOf": [
             {"type": "integer", "minimum": 0, "maximum": 10000},
             {"type": "string", "pattern": "\\{[a-z][a-z0-9_]*\\}"}
@@ -515,6 +515,16 @@
         "container": {
           "type": "string",
           "description": "ecs-run-task only: the container to run the command in. Default: the task definition's only essential container."
+        },
+        "pattern": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "description": "log-check only: a CloudWatch Logs filter pattern, the syntax of the console's filter box, 1 to 500 characters. Placeholders are allowed; write a JSON pattern's braces doubled: {{ $.level = \"ERROR\" }}."
+        },
+        "watch": {
+          "type": "string",
+          "description": "log-check only: how long the log is watched, a Go duration from 1m to 1h. The step fails as soon as more than max lines match and succeeds when watch has passed otherwise. Required; timeout is not taken."
         },
         "url": {
           "type": "string",

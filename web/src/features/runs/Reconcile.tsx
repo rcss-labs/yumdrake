@@ -50,6 +50,8 @@ export function intendedOperation(leg: RunLeg, use: string): string {
       return `Set the desired count and auto scaling bounds of ${leg.service} (the run's plan lists the numbers; check the service's present size)`
     case 'ecs-run-task':
       return `Start a one-off task of ${leg.service} (look in its cluster for a task tagged yumdrake:run and yumdrake:leg with this run and leg, and stop it if it still runs)`
+    case 'log-check':
+      return `Watch ${leg.service}'s log for matching lines (nothing is changed, so there is nothing to undo)`
     case 'lambda-deploy':
       return `Update the code of ${leg.service}'s Lambda function, publish a version and move its alias (check the function's code and alias in the Lambda console)`
     case 'lambda-invoke':

@@ -85,7 +85,11 @@ func validateStepsAgainstInventory(job Job, inv Inventory, add addProblem) {
 			continue // reported by validateSteps
 		}
 		if kind := step.SelectorKind(); kind != "" && !groupHasBlock(group, permitted, inv, step) {
-			report(step.Line, "step %q uses %s, but no service of group %q has %s block in an environment the job may run in", step.Name, step.Use, group.ID, withArticle(kind))
+			if kind == "logs" {
+				report(step.Line, "step %q uses log-check, but no service of group %q has a logs block or an ECS service in an environment the job may run in", step.Name, group.ID)
+			} else {
+				report(step.Line, "step %q uses %s, but no service of group %q has %s block in an environment the job may run in", step.Name, step.Use, group.ID, withArticle(kind))
+			}
 		}
 		memo := newStepMemo(step)
 		skipped, runs, failed := 0, 0, false // service and environment pairs where when is false, where the step runs, and whether when could not be evaluated
