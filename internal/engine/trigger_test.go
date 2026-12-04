@@ -2,6 +2,7 @@ package engine
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/rcss-labs/yumdrake/internal/spec"
@@ -25,6 +26,8 @@ func TestStepLook(t *testing.T) {
 		{"a newer version replaces the waiting one", []string{"1.0.1", "1.0.2"}, false, "1.0.2", []string{"1.0.3", "1.0.2", "1.0.1"}, "1.0.3", []string{"1.0.2"}},
 		{"a waiting version stays", []string{"1.0.2"}, false, "1.0.2", []string{"1.0.2"}, "1.0.2", nil},
 		{"a version that left the list is not new when it returns", []string{"1.0.1", "1.0.0"}, false, "", []string{"1.0.1", "1.0.0"}, "", nil},
+		{"a hotfix that sorts older than a version already seen starts nothing", []string{"1.3.0", "1.2.0"}, false, "", []string{"1.3.0", "1.2.1", "1.2.0"}, "", []string{"1.2.1"}},
+		{"a waiting version stays when only an older one appears", []string{"1.3.0", "1.2.0"}, false, "1.3.0", []string{"1.3.0", "1.2.1", "1.2.0"}, "1.3.0", []string{"1.2.1"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -79,5 +82,16 @@ func TestEligibleVersionsNeedEveryServiceAndTheMatch(t *testing.T) {
 	listed.Groups["g"] = versions.GroupVersions{Common: []string{"1", "11"}, Unavailable: map[string]string{}}
 	if got, _ := eligibleVersions(trigger, listed); !reflect.DeepEqual(got, []string{"1"}) {
 		t.Errorf("match must cover the whole version, got %v", got)
+	}
+}
+
+func TestAVersionOlderThanTheNewestIsNotStartedAndSaysSo(t *testing.T) {
+	got := stepLook([]string{"1.3.0", "1.2.0"}, false, "", []string{"1.3.0", "1.2.1", "1.2.0"})
+	want := []skippedVersion{{"1.2.1", "not started: 1.2.1 is older than 1.3.0"}}
+	if !reflect.DeepEqual(got.Skipped, want) {
+		t.Errorf("skipped = %v, want %v", got.Skipped, want)
+	}
+	if !slices.Contains(got.Baseline, "1.2.1") {
+		t.Errorf("baseline %v must know 1.2.1, or it would be looked at again", got.Baseline)
 	}
 }

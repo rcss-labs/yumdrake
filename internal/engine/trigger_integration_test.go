@@ -23,9 +23,14 @@ type fakeLister struct {
 	versions []string // newest first
 	err      error
 	calls    int
+	// onList runs while a listing is in progress, as a slow listing leaves time for others to act.
+	onList func()
 }
 
 func (f *fakeLister) ForJob(_ context.Context, job spec.Job, _ spec.Inventory, _ string) (versions.JobVersions, error) {
+	if f.onList != nil {
+		f.onList()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++
@@ -297,15 +302,16 @@ func TestABrokenSourceBacksOffAndShowsItsError(t *testing.T) {
 	trig := h.switchOn(h.starter, "new-backend")
 	h.lister.err = errors.New("AccessDenied")
 	h.poll()
-	first := h.trigger(trig.ID)
+	first, firstAt := h.trigger(trig.ID), h.clock.Now()
 	if first.PollError == "" || first.PollFailures != 1 || h.runs() != 0 {
 		t.Fatalf("trigger = %+v", first)
 	}
 	h.clock.Advance(first.NextPollAt.Sub(h.clock.Now()) + time.Second)
+	secondAt := h.clock.Now()
 	h.poll()
 	second := h.trigger(trig.ID)
-	if second.PollFailures != 2 || !second.NextPollAt.After(first.NextPollAt.Add(TriggerPollEvery)) {
-		t.Errorf("the wait must grow: %v then %v", first.NextPollAt, second.NextPollAt)
+	if second.PollFailures != 2 || second.NextPollAt.Sub(secondAt).Round(time.Second) <= first.NextPollAt.Sub(firstAt).Round(time.Second) {
+		t.Errorf("the wait must grow: %v after one failure, %v after two", first.NextPollAt.Sub(firstAt), second.NextPollAt.Sub(secondAt))
 	}
 	h.lister.err = nil
 	h.clock.Advance(time.Hour)
@@ -392,5 +398,62 @@ func TestWebhookFireIsRefusedForAnOffTriggerAndAChangedDefinition(t *testing.T) 
 	h.saveJob()
 	if _, err := h.eng.FireWebhook(context.Background(), hook.ID, WebhookFire{Versions: map[string]string{"g": "1.0.9"}}); !errors.As(err, &refused) || h.runs() != 0 {
 		t.Fatalf("a changed definition refuses: %v, runs %d", err, h.runs())
+	}
+}
+
+// A listing can be slow; whoever pauses the trigger in the meantime must be obeyed.
+func TestATriggerPausedDuringASlowListingStartsNothing(t *testing.T) {
+	h := newTriggerHarness(t, harnessOptions{})
+	trig := h.switchOn(h.starter, "new-backend")
+	h.poll() // the baseline
+	h.lister.set("1.0.2", "1.0.1")
+	h.clock.Advance(TriggerPollEvery + time.Second)
+	h.lister.onList = func() {
+		if err := store.SetTriggerState(context.Background(), h.pool, trig.ID, "paused", "paused by a person", ""); err != nil {
+			t.Error(err)
+		}
+	}
+	h.poll()
+	if h.runs() != 0 || len(h.firings(trig.ID)) != 0 {
+		t.Errorf("a paused trigger started %d runs and recorded %d firings", h.runs(), len(h.firings(trig.ID)))
+	}
+}
+
+// While one orchestrator is looking at a due trigger another leaves it alone
+// (the claim is a lease), and takes it over once the lease has run out.
+func TestATriggerBeingLookedAtIsLeftAloneByAnotherOrchestratorUntilTheLeaseRunsOut(t *testing.T) {
+	h := newTriggerHarness(t, harnessOptions{})
+	h.switchOn(h.starter, "new-backend")
+	h.poll()
+	h.clock.Advance(TriggerPollEvery + time.Second)
+	nestedListings := -1
+	h.lister.onList = func() {
+		h.lister.onList = nil
+		h.lister.mu.Lock()
+		before := h.lister.calls
+		h.lister.mu.Unlock()
+		h.poll() // another orchestrator, while the first one's listing is slow
+		h.lister.mu.Lock()
+		nestedListings = h.lister.calls - before
+		h.lister.mu.Unlock()
+	}
+	h.poll()
+	if nestedListings != 0 {
+		t.Fatalf("the second orchestrator listed %d times a trigger the first one holds", nestedListings)
+	}
+	// The first orchestrator died after claiming: once the lease is over the trigger is looked at again.
+	if _, err := store.ClaimDueTriggers(context.Background(), h.pool, h.clock.Now().Add(TriggerPollEvery+time.Second), 10, triggerPollLease); err != nil {
+		t.Fatal(err)
+	}
+	before := h.lister.calls
+	h.clock.Advance(TriggerPollEvery + time.Second + 10)
+	h.poll()
+	if h.lister.calls != before {
+		t.Fatalf("a claimed trigger was listed before its lease ran out")
+	}
+	h.clock.Advance(triggerPollLease + time.Second)
+	h.poll()
+	if h.lister.calls != before+1 {
+		t.Errorf("after the lease the trigger must be looked at again, listings %d", h.lister.calls-before)
 	}
 }

@@ -139,6 +139,7 @@ type skippedVersion struct{ Version, Reason string }
 // A nil baseline is the first look after switching on: it records and starts
 // nothing. Later, versions not in the baseline are new: the newest becomes the
 // one waiting version (replacing an older waiting one), the others are skipped.
+// A new version that sorts older than one already seen starts nothing.
 func stepLook(baseline []string, firstLook bool, pending string, eligible []string) lookOutcome {
 	known := make(map[string]bool, len(baseline))
 	for _, v := range baseline {
@@ -165,6 +166,14 @@ func stepLook(baseline []string, firstLook bool, pending string, eligible []stri
 		}
 	}
 	if len(fresh) == 0 {
+		return out
+	}
+	if fresh[0] != eligible[0] {
+		// Everything new sorts older than a version already seen (a hotfix of an
+		// older line): it is known from now on, but a deployment would go backwards.
+		for _, v := range fresh {
+			out.Skipped = append(out.Skipped, skippedVersion{v, fmt.Sprintf("not started: %s is older than %s", v, eligible[0])})
+		}
 		return out
 	}
 	if pending != "" {
@@ -444,7 +453,24 @@ type WebhookFire struct {
 	Versions map[string]string
 	// Inputs are values for the job's inputs, as text; they replace the trigger's own.
 	Inputs map[string]string
+	// Digest identifies the signed request (timestamp and body). It is recorded in
+	// the transaction that creates the run, so a request that is accepted is
+	// remembered and one that failed before that can be sent again.
+	Digest []byte
+	// PerMinute is how many requests a trigger accepts in a minute, counted in the
+	// same transaction under the trigger's row lock so that concurrent requests
+	// cannot get past it.
+	PerMinute int
+	// At is the time the request arrived, as the API's clock has it.
+	At time.Time
 }
+
+// ErrWebhookRateLimited and ErrWebhookReplay are the answers of FireWebhook to a
+// signed request the trigger will not take.
+var (
+	ErrWebhookRateLimited = errors.New("the trigger has taken as many requests this minute as it may")
+	ErrWebhookReplay      = errors.New("this signed request was already accepted")
+)
 
 // FireWebhook starts the run of a webhook trigger whose request has been
 // verified. The environment, the services and the job are the trigger's:
@@ -469,6 +495,28 @@ func (e *Engine) FireWebhook(ctx context.Context, triggerID int64, fire WebhookF
 	}
 	if t.State != "active" {
 		return store.Run{}, &TriggerRefusedError{Reason: "the trigger is " + map[string]string{"off": "switched off", "paused": "paused"}[t.State], Inactive: true}
+	}
+	arrived := fire.At
+	if arrived.IsZero() {
+		arrived = now
+	}
+	if fire.PerMinute > 0 {
+		recent, err := store.CountWebhookRequestsSince(ctx, tx, t.ID, arrived.Add(-time.Minute))
+		if err != nil {
+			return store.Run{}, err
+		}
+		if recent >= fire.PerMinute {
+			return store.Run{}, ErrWebhookRateLimited
+		}
+	}
+	if len(fire.Digest) > 0 {
+		fresh, err := store.RecordWebhookSeen(ctx, tx, t.ID, fire.Digest, arrived)
+		if err != nil {
+			return store.Run{}, err
+		}
+		if !fresh {
+			return store.Run{}, ErrWebhookReplay
+		}
 	}
 	refuse := func(reason string) (store.Run, error) {
 		if err := e.recordTriggerFiring(ctx, tx, t, store.TriggerFiring{Outcome: "refused", Reason: reason}, now); err != nil {

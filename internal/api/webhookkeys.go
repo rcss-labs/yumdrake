@@ -29,27 +29,45 @@ type keyConfigs interface {
 // on the webhook secrets and nothing else.
 type secretsManagerKeys struct {
 	configs keyConfigs
-	now     func() time.Time
-	mu      sync.Mutex
-	cached  map[string]cachedKey
+	// read fetches a value; the AWS read in production, a fake in tests.
+	read   func(ctx context.Context, arn string) ([]byte, error)
+	now    func() time.Time
+	mu     sync.Mutex
+	cached map[string]cachedKey
 }
 
 type cachedKey struct {
 	value   []byte
+	err     error
 	expires time.Time
 }
 
 func newSecretsManagerKeys(configs keyConfigs, now func() time.Time) *secretsManagerKeys {
-	return &secretsManagerKeys{configs: configs, now: now, cached: map[string]cachedKey{}}
+	k := &secretsManagerKeys{configs: configs, now: now, cached: map[string]cachedKey{}}
+	k.read = k.readFromAWS
+	return k
 }
 
 func (k *secretsManagerKeys) Key(ctx context.Context, arn string) ([]byte, error) {
 	k.mu.Lock()
 	if hit, ok := k.cached[arn]; ok && k.now().Before(hit.expires) {
 		k.mu.Unlock()
-		return hit.value, nil
+		return hit.value, hit.err
 	}
 	k.mu.Unlock()
+	value, err := k.read(ctx, arn)
+	// A failure is kept as long as a success: the key is read before the
+	// signature is checked, so without this anyone could make one call to AWS
+	// per request by posting to a trigger whose secret cannot be read. The
+	// cache holds one entry per defined secret, so it stays small.
+	k.mu.Lock()
+	k.cached[arn] = cachedKey{value: value, err: err, expires: k.now().Add(webhookKeyTTL)}
+	k.mu.Unlock()
+	return value, err
+}
+
+// readFromAWS fetches the secret's value with the discovery credential of its account.
+func (k *secretsManagerKeys) readFromAWS(ctx context.Context, arn string) ([]byte, error) {
 	parts := secretsManagerARN.FindStringSubmatch(arn)
 	if parts == nil {
 		return nil, errors.New("the secret's ARN is not a Secrets Manager ARN")
@@ -69,8 +87,5 @@ func (k *secretsManagerKeys) Key(ctx context.Context, arn string) ([]byte, error
 	if len(value) == 0 {
 		return nil, errors.New("the secret has no value")
 	}
-	k.mu.Lock()
-	k.cached[arn] = cachedKey{value: value, expires: k.now().Add(webhookKeyTTL)}
-	k.mu.Unlock()
 	return value, nil
 }

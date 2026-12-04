@@ -143,3 +143,27 @@ func TestATriggerWhoseFileChangedShowsOffEvenBeforeTheSyncGetsToIt(t *testing.T)
 		t.Fatal(err)
 	}
 }
+
+// Their triggers start runs as them, so disabling the owner stops them like it stops their schedules.
+func TestDisablingTheOwnerPausesTheirTriggersAndAuditsEach(t *testing.T) {
+	f := newWebhookFixture(t)
+	f.expect(f.asAdmin("PATCH", fmt.Sprintf("/api/v1/admin/users/%d", f.ownerID), map[string]any{"disabled": true}), http.StatusOK, "")
+	for _, id := range []int64{f.hookID, f.newVersionID} {
+		got, err := store.GetTrigger(context.Background(), f.pool, id)
+		if err != nil || got.State != "paused" || got.PauseReason != "owner disabled" {
+			t.Errorf("trigger %d = %q %q, %v; want paused with reason owner disabled", id, got.State, got.PauseReason, err)
+		}
+	}
+	if rec := f.fire(hookRequest{body: goodBody}); rec.Code != http.StatusConflict || f.runs() != 0 {
+		t.Errorf("a paused webhook = %d, runs %d", rec.Code, f.runs())
+	}
+	pauses := 0
+	for _, e := range f.auditEntries() {
+		if e.Action == "trigger.pause" && e.ActorID == nil {
+			pauses++
+		}
+	}
+	if pauses != 2 {
+		t.Errorf("%d trigger.pause entries, want one per trigger", pauses)
+	}
+}

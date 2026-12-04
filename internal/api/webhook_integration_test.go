@@ -421,3 +421,82 @@ func TestTheWebhookRouteAcceptsNoSessionAndNeedsNoOrigin(t *testing.T) {
 		t.Errorf("a token without a signature = %d", out.Code)
 	}
 }
+
+// A request that created no run must not use up its replay record: the sender
+// retries the same signed request and it has to be able to succeed.
+func TestARequestThatStartedNothingCanBeSentAgain(t *testing.T) {
+	f := newWebhookFixture(t)
+	ctx := context.Background()
+	if err := store.SetTriggerState(ctx, f.pool, f.hookID, "off", "", "switched off"); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.fire(hookRequest{body: goodBody}); rec.Code != http.StatusConflict {
+		t.Fatalf("an off trigger = %d", rec.Code)
+	}
+	if err := store.SetTriggerState(ctx, f.pool, f.hookID, "active", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.fire(hookRequest{body: goodBody}); rec.Code != http.StatusAccepted {
+		t.Fatalf("the same signed request after the trigger is on = %d %s, want 202", rec.Code, rec.Body)
+	}
+	var seen int
+	if err := f.pool.QueryRow(ctx, "SELECT count(*) FROM trigger_webhook_seen").Scan(&seen); err != nil || seen != 1 {
+		t.Errorf("replay records = %d, %v; one request was accepted", seen, err)
+	}
+}
+
+// Concurrent signed requests cannot get past the limit of ten a minute.
+func TestConcurrentSignedRequestsCannotExceedTheRateLimit(t *testing.T) {
+	f := newWebhookFixture(t)
+	const sent = 25
+	codes := make(chan int, sent)
+	var wg sync.WaitGroup
+	for i := 0; i < sent; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			codes <- f.fire(hookRequest{body: fmt.Sprintf(`{"versions":{"g":"1.0.%d"}}`, i)}).Code
+		}()
+	}
+	wg.Wait()
+	close(codes)
+	accepted, limited := 0, 0
+	for code := range codes {
+		switch code {
+		case http.StatusAccepted:
+			accepted++
+		case http.StatusTooManyRequests:
+			limited++
+		}
+	}
+	if accepted != webhookPerMinute || limited != sent-webhookPerMinute {
+		t.Errorf("accepted %d, limited %d of %d concurrent requests; want %d and %d", accepted, limited, sent, webhookPerMinute, sent-webhookPerMinute)
+	}
+	if f.runs() != webhookPerMinute {
+		t.Errorf("runs = %d", f.runs())
+	}
+}
+
+// The stand-in key is public in the source, so a request signed with it must
+// be refused like any other bad signature: for an id that is not there, for a
+// trigger that is not a webhook and for one whose secret cannot be read.
+func TestARequestSignedWithTheStandInKeyIsRefused(t *testing.T) {
+	f := newWebhookFixture(t)
+	reference := f.fire(hookRequest{body: goodBody, signature: "sha256=" + strings.Repeat("0", 64)})
+	stand := string(standInKey)
+	for name, r := range map[string]hookRequest{
+		"an unknown id":             {id: f.hookID + 1000, body: goodBody, key: stand},
+		"a trigger of another kind": {id: f.newVersionID, body: goodBody, key: stand},
+	} {
+		if rec := f.fire(r); rec.Code != http.StatusUnauthorized || rec.Body.String() != reference.Body.String() {
+			t.Errorf("%s signed with the stand-in key: %d %s", name, rec.Code, rec.Body)
+		}
+	}
+	f.keys.err = errors.New("AccessDeniedException")
+	if rec := f.fire(hookRequest{body: goodBody, key: stand}); rec.Code != http.StatusUnauthorized || rec.Body.String() != reference.Body.String() {
+		t.Errorf("an unreadable secret, signed with the stand-in key: %d %s", rec.Code, rec.Body)
+	}
+	if f.runs() != 0 {
+		t.Errorf("runs = %d, nothing may start", f.runs())
+	}
+}

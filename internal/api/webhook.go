@@ -63,8 +63,8 @@ type webhookBody struct {
 // timestamp; find the trigger and its key (a trigger that is not there is
 // checked against a stand-in key, so the answer and the work are the same);
 // compare the HMAC-SHA256 of "<timestamp>.<raw body>" in constant time; apply
-// the rate limit; refuse a replay; only then parse the body and ask the
-// engine for the run.
+// parse the body; only then ask the engine for the run, which applies the rate
+// limit and records the replay digest in the transaction that creates the run.
 func (s *server) fireTrigger(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, webhookMaxBody)
 	raw, err := io.ReadAll(r.Body)
@@ -91,27 +91,6 @@ func (s *server) fireTrigger(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	recent, err := store.CountWebhookRequestsSince(r.Context(), s.Pool, trigger.ID, now.Add(-time.Minute))
-	if err != nil {
-		s.internalError(w, r, err)
-		return
-	}
-	if recent >= webhookPerMinute {
-		w.Header().Set("Retry-After", "60")
-		writeError(w, http.StatusTooManyRequests, codeTooMany, "this trigger takes at most 10 requests a minute")
-		return
-	}
-	digest := sha256.Sum256([]byte(timestamp + "." + string(raw)))
-	fresh, err := store.RecordWebhookSeen(r.Context(), s.Pool, trigger.ID, digest[:], now)
-	if err != nil {
-		s.internalError(w, r, err)
-		return
-	}
-	if !fresh {
-		writeError(w, http.StatusConflict, codeConflict, "this signed request was already accepted; sign a new one with a new timestamp")
-		return
-	}
-
 	var body webhookBody
 	if !decodeWebhookBody(w, raw, &body) {
 		return
@@ -121,13 +100,19 @@ func (s *server) fireTrigger(w http.ResponseWriter, r *http.Request) {
 		s.engineError(w, r, err)
 		return
 	}
-	run, err := s.Runs.FireWebhook(r.Context(), trigger.ID, engine.WebhookFire{Versions: body.Versions, Inputs: inputs})
+	digest := sha256.Sum256([]byte(timestamp + "." + string(raw)))
+	run, err := s.Runs.FireWebhook(r.Context(), trigger.ID, engine.WebhookFire{Versions: body.Versions, Inputs: inputs, Digest: digest[:], PerMinute: webhookPerMinute, At: now})
 	var refused *engine.TriggerRefusedError
 	switch {
 	case errors.As(err, &refused) && refused.Inactive:
 		writeError(w, http.StatusConflict, codeConflict, refused.Reason)
 	case errors.As(err, &refused):
 		unprocessable(w, refused.Reason)
+	case errors.Is(err, engine.ErrWebhookRateLimited):
+		w.Header().Set("Retry-After", "60")
+		writeError(w, http.StatusTooManyRequests, codeTooMany, "this trigger takes at most 10 requests a minute")
+	case errors.Is(err, engine.ErrWebhookReplay):
+		writeError(w, http.StatusConflict, codeConflict, "this signed request was already accepted; sign a new one with a new timestamp")
 	case errors.Is(err, engine.ErrNoSuchTrigger):
 		unsignedAnswer(w)
 	case err != nil:
