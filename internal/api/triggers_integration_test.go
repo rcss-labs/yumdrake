@@ -4,6 +4,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"reflect"
@@ -77,6 +78,40 @@ func TestSwitchingOnNeedsThePermissionToRunAndMakesTheCallerTheOwner(t *testing.
 	prodOnly, _ := f.userWithID("prodonly", store.Grant{Action: "run", Label: "prod"})
 	if rec := f.as(prodOnly, "POST", triggerPath(f, "new-backend", "/enable"), nil); rec.Code != http.StatusForbidden {
 		t.Errorf("a prod-only runner switching on a dev trigger = %d", rec.Code)
+	}
+}
+
+// The first look happens inside the switch-on, so a version published after
+// the call returned is new even when it appears before the first sweep.
+func TestAVersionPublishedRightAfterSwitchingOnStartsARun(t *testing.T) {
+	f := newWebhookFixture(t)
+	f.unswitched()
+	runner := f.userWith("runner", store.Grant{Action: "run"})
+	f.expect(f.as(runner, "POST", triggerPath(f, "new-backend", "/enable"), nil), http.StatusOK, "")
+	f.lister.set(nil, "1.0.2", "1.0.1") // published after the call returned, before any sweep
+	if err := f.engine.PollTriggers(context.Background()); err != nil {
+		t.Fatalf("PollTriggers: %v", err)
+	}
+	if got := f.runs(); got != 1 {
+		t.Errorf("runs = %d, want 1 for the version published after switching on", got)
+	}
+}
+
+func TestSwitchingOnIsRefusedWhenTheVersionsCannotBeListed(t *testing.T) {
+	f := newWebhookFixture(t)
+	f.unswitched()
+	f.lister.set(errors.New("registry unreachable"))
+	runner := f.userWith("runner", store.Grant{Action: "run"})
+	rec := f.as(runner, "POST", triggerPath(f, "new-backend", "/enable"), nil)
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(messageOf(rec), "registry unreachable") {
+		t.Fatalf("status %d, %s", rec.Code, rec.Body)
+	}
+	got := decodeObject(t, f.as(runner, "GET", triggerPath(f, "new-backend", ""), nil))
+	if got["state"] != "off" {
+		t.Errorf("trigger after a refused switch on = %v, want off", got["state"])
+	}
+	if slices.Contains(f.auditActions(), "trigger.enable") {
+		t.Errorf("a refused switch on was audited: %v", f.auditActions())
 	}
 }
 

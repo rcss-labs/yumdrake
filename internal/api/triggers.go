@@ -12,6 +12,7 @@ import (
 
 	"github.com/rcss-labs/yumdrake/internal/audit"
 	"github.com/rcss-labs/yumdrake/internal/auth"
+	"github.com/rcss-labs/yumdrake/internal/engine"
 	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/store"
 )
@@ -275,11 +276,22 @@ func (s *server) enableTrigger(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
+	// The first look at a new-version trigger's versions is made now, so that
+	// only a version published after this call returns can start a run; if the
+	// versions cannot be listed the trigger stays as it was.
+	var baseline []byte
+	if declared.On == spec.TriggerNewVersion {
+		var reason string
+		if baseline, reason = s.firstLook(r.Context(), world.job, declared); reason != "" {
+			writeError(w, http.StatusServiceUnavailable, codeUnavailable, "the trigger was not switched on: "+reason)
+			return
+		}
+	}
 	err = s.auditedWrite(r, func(ctx context.Context, tx pgx.Tx) (audit.Event, error) {
 		previous, hadPrevious := world.rows[declared.Name]
 		saved, err := store.SwitchOnTrigger(ctx, tx, store.Trigger{
 			JobSourceID: world.source.ID, Name: declared.Name, Kind: declared.On, Definition: declared.Definition(world.job),
-			Environment: declared.Environment, Inputs: stored, OwnerID: principal.UserID,
+			Environment: declared.Environment, Inputs: stored, OwnerID: principal.UserID, Baseline: baseline,
 		}, s.Now())
 		detail := map[string]any{"job": world.source.JobID, "trigger": declared.Name, "kind": declared.On, "environment": declared.Environment, "owner": displayNameOf(principal)}
 		if hadPrevious {
@@ -292,6 +304,30 @@ func (s *server) enableTrigger(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.respondTrigger(w, r, world.source, principal, declared.Name, http.StatusOK)
+}
+
+// firstLook lists the versions a new-version trigger watches and returns what
+// exists now as its baseline. reason is why that could not be done, "" when it was.
+func (s *server) firstLook(ctx context.Context, job spec.Job, declared spec.Trigger) (baseline []byte, reason string) {
+	if s.Versions == nil {
+		return nil, "version lists are not available"
+	}
+	_, inventory, _, active, err := s.inventoryView(ctx)
+	if err != nil {
+		return nil, "the inventory could not be read: " + err.Error()
+	}
+	if !active {
+		return nil, "no inventory is active"
+	}
+	listed, err := s.Versions.ForJob(ctx, job, inventory, declared.Environment)
+	if err != nil {
+		return nil, "the versions could not be listed: " + err.Error()
+	}
+	baseline, err = engine.FirstLookBaseline(declared, listed)
+	if err != nil {
+		return nil, err.Error()
+	}
+	return baseline, ""
 }
 
 // triggerToManage finds the switched-on trigger and checks the caller owns it

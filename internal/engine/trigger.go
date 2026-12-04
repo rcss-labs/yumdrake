@@ -210,6 +210,19 @@ func eligibleVersions(t spec.Trigger, listed versions.JobVersions) (eligible []s
 	return eligible, ""
 }
 
+// FirstLookBaseline is the first look at a trigger's group, made when it is
+// switched on: the JSON list of every eligible version that exists now, so
+// that only a version published later starts a run. The error is the reason
+// the versions cannot be used.
+func FirstLookBaseline(declared spec.Trigger, listed versions.JobVersions) ([]byte, error) {
+	eligible, problem := eligibleVersions(declared, listed)
+	if problem != "" {
+		return nil, errors.New(problem)
+	}
+	encoded, _ := json.Marshal(stepLook(nil, true, "", eligible).Baseline) // a list of texts always encodes
+	return encoded, nil
+}
+
 // newestForOtherGroups gives each other group that needs a version its newest listed version.
 func newestForOtherGroups(job spec.Job, listed versions.JobVersions, own, ownVersion string) (map[string]string, string) {
 	chosen := map[string]string{own: ownVersion}
