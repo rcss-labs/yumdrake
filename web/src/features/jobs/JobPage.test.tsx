@@ -323,6 +323,7 @@ describe("the job page", () => {
     mockState().jobs.find((job) => job.id === 1)!.definition!.steps.push(
       { ...base, name: "ship", use: "lambda-deploy", from: "src/dist", alias: "live" },
       { ...base, name: "warm", use: "lambda-invoke", payload: '{"mode":"warm"}', qualifier: "live", expect_text: "ok" },
+      { ...base, name: "e2e", use: "github-workflow", repo: "example-org/e2e", workflow: "smoke.yml", ref: "main", inputs: { env: "{env}", version: "{version}" } },
     );
     renderJob("/jobs/deploy-backend?tab=definition");
     const panel = await definitionPanel();
@@ -333,6 +334,12 @@ describe("the job page", () => {
     expect(within(warm).getByText('Payload: {"mode":"warm"}')).toBeInTheDocument();
     expect(within(warm).getByText("Qualifier: live")).toBeInTheDocument();
     expect(within(warm).getByText("Expects text: ok")).toBeInTheDocument();
+    const e2e = within(panel).getByRole("listitem", { name: "e2e" });
+    expect(within(e2e).getByText("Repository: example-org/e2e")).toBeInTheDocument();
+    expect(within(e2e).getByText("Workflow: smoke.yml")).toBeInTheDocument();
+    expect(within(e2e).getByText("Ref: main")).toBeInTheDocument();
+    expect(within(e2e).getByText("Input: env={env}")).toBeInTheDocument();
+    expect(within(e2e).getByText("Input: version={version}")).toBeInTheDocument();
   });
 
   it("words the fields of an ecs-run-task and an ecs-scale step", async () => {

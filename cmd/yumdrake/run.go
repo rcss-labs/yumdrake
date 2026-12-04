@@ -460,6 +460,8 @@ func describeAction(step stepmf.StepPlan) string {
 		return "set the service to " + given + "\n      " + notRestored
 	case "ecs-run-task":
 		return describeRunTask(step)
+	case "github-workflow":
+		return describeWorkflow(step)
 	case "slack-message":
 		text := step.Text
 		if step.TextShown != "" {
@@ -524,6 +526,24 @@ func describeLambdaInvoke(step stepmf.StepPlan) string {
 		text += fmt.Sprintf("; the answer must contain %q", step.ExpectText)
 	}
 	return text + "; a function error fails the step, and a call is never repeated. Not covered by Restore."
+}
+
+// describeWorkflow says which workflow is started where, with which inputs.
+func describeWorkflow(step stepmf.StepPlan) string {
+	names := make([]string, 0, len(step.Inputs))
+	for name := range step.Inputs {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	inputs := "with no inputs"
+	if len(names) > 0 {
+		pairs := make([]string, len(names))
+		for i, name := range names {
+			pairs[i] = name + "=" + step.Inputs[name]
+		}
+		inputs = "with inputs " + strings.Join(pairs, ", ")
+	}
+	return fmt.Sprintf("Start workflow %s of %s at %s %s, and wait for its run; only a run that ends in success passes. A start that got no answer is never started twice. %s", step.Workflow, step.Repo, step.Ref, inputs, notRestored)
 }
 
 // notRestored ends the line of every EC2, Auto Scaling, ecs-scale and ecs-run-task step: a run of these is never offered a Restore.

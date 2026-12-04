@@ -256,6 +256,17 @@ type stubGitHub struct {
 	refs     map[string]string
 	refErrs  map[string]error
 	resolved []string
+
+	// For github-workflow plans: workflows maps "repo@ref:file" to the text of
+	// the workflow file, defaultBranches a repository to its default branch,
+	// cannotStart the repositories whose connection lacks Actions write, and
+	// workflowErrs a repository to the error every one of these asks answers.
+	workflows       map[string]string
+	defaultBranches map[string]string
+	cannotStart     map[string]bool
+	workflowErrs    map[string]error
+	workflowAsks    []string
+	probeStartedRun map[string]bool
 }
 
 func newStubGitHub() *stubGitHub {
@@ -277,6 +288,44 @@ func (g *stubGitHub) ResolveRef(_ context.Context, repo, ref string) (string, er
 		return "", fmt.Errorf("github: GET commits: %w: %w", github.ErrRefNotFound, github.ErrNotFound)
 	}
 	return commit, nil
+}
+
+func (g *stubGitHub) DefaultBranch(_ context.Context, repo string) (string, error) {
+	g.mu.Lock()
+	g.workflowAsks = append(g.workflowAsks, "default-branch "+repo)
+	g.mu.Unlock()
+	if err := g.workflowErrs[repo]; err != nil {
+		return "", err
+	}
+	branch, ok := g.defaultBranches[repo]
+	if !ok {
+		return "", github.ErrNotFound
+	}
+	return branch, nil
+}
+
+func (g *stubGitHub) ReadWorkflowFile(_ context.Context, repo, ref, file string) ([]byte, error) {
+	g.mu.Lock()
+	g.workflowAsks = append(g.workflowAsks, "read "+repo+"@"+ref+":"+file)
+	g.mu.Unlock()
+	if err := g.workflowErrs[repo]; err != nil {
+		return nil, err
+	}
+	text, ok := g.workflows[repo+"@"+ref+":"+file]
+	if !ok {
+		return nil, fmt.Errorf("github: GET contents: %w", github.ErrNotFound)
+	}
+	return []byte(text), nil
+}
+
+func (g *stubGitHub) CanStartWorkflows(_ context.Context, repo, file string) (bool, error) {
+	g.mu.Lock()
+	g.workflowAsks = append(g.workflowAsks, "can-start "+repo+":"+file)
+	g.mu.Unlock()
+	if g.probeStartedRun[repo] {
+		return false, github.ErrProbeStartedRun
+	}
+	return !g.cannotStart[repo], nil
 }
 
 func (g *stubGitHub) BranchExists(_ context.Context, repo, branch string) (bool, error) {
