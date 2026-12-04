@@ -238,7 +238,7 @@ func (p *parser) refuseOutputsOutsideReadableFields(fields map[string]*yaml.Node
 // is in the same group, declares it and is waited for, and runs for every
 // service and environment where the reader runs.
 func validateOutputUses(job Job, inv Inventory, add addProblem) {
-	graph := newStepGraph(job.Steps)
+	graph := newStepGraph(job.AllSteps())
 	samples := job.SampleInputs()
 	reported := map[string]bool{}
 	report := func(line int, format string, args ...any) {
@@ -248,7 +248,7 @@ func validateOutputUses(job Job, inv Inventory, add addProblem) {
 			add(line, "%s", message)
 		}
 	}
-	for _, reader := range job.Steps {
+	for _, reader := range job.AllSteps() {
 		seen := map[string]bool{}
 		for _, ref := range job.OutputRefs(reader) {
 			if key := ref.Step + "." + ref.Name; seen[key] {
@@ -263,6 +263,13 @@ func validateOutputUses(job Job, inv Inventory, add addProblem) {
 			}
 			if !producer.DeclaresOutput(ref.Name) {
 				report(reader.Line, "step %q declares no output %q", ref.Step, ref.Name)
+			}
+			if producer.Phase() != reader.Phase() {
+				// Steps wait only for steps of their own block, and a step of
+				// another block may not have run (a failed or skipped step
+				// writes nothing): the plan cannot prove it did.
+				report(reader.Line, "step %q uses {steps.%s.%s}, but step %q is in %s and step %q in %s: a step reads outputs only of steps of its own block", reader.Name, ref.Step, ref.Name, ref.Step, blockName(producer.Phase()), reader.Name, blockName(reader.Phase()))
+				continue
 			}
 			switch {
 			case slicesIndexName(graph.neededSameGroup(reader), ref.Step) >= 0:
@@ -298,6 +305,15 @@ func validateOutputUses(job Job, inv Inventory, add addProblem) {
 			}
 		}
 	}
+}
+
+// blockName is how a phase is written in a job file: the ordinary steps are
+// "steps", the others are the blocks of that name.
+func blockName(phase string) string {
+	if phase == PhaseRun {
+		return "steps"
+	}
+	return phase + ".steps"
 }
 
 func slicesIndexName(steps []Step, name string) int {

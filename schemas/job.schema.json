@@ -215,6 +215,36 @@
           "description": "After the steps (or at once when there are none), create the restore run the Restore button would, as the person who asked for the run. Every rule of a manual restore applies."
         }
       }
+    },
+    "on_success": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["steps"],
+      "description": "Steps that run only after a run whose steps all succeeded (planned and approved with the run, held back until then). A run that failed, partly succeeded, was cancelled or still has an unknown outcome runs none of them. A failing step makes the run end failed (\"Failed afterwards\") without starting on_failure or a restore.",
+      "properties": {
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "description": "Ordinary steps, with names unique across the job and needs only among themselves. copy-config, ecs-deploy, lambda-deploy, s3-publish and ecr-promote are not allowed here, and neither is include.",
+          "items": { "$ref": "#/$defs/step" }
+        }
+      }
+    },
+    "always": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["steps"],
+      "description": "Steps that run after every run that was not cancelled, whatever its outcome, once the on_failure or on_success steps have finished. A run that was cancelled or still has an unknown outcome runs none of them.",
+      "properties": {
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "description": "Ordinary steps, with names unique across the job and needs only among themselves. copy-config, ecs-deploy, lambda-deploy, s3-publish and ecr-promote are not allowed here, and neither is include.",
+          "items": { "$ref": "#/$defs/step" }
+        }
+      }
     }
   },
   "$defs": {

@@ -276,6 +276,12 @@ type Step struct {
 	// OnFailure marks a step of the job's on_failure block: it is planned with
 	// the run but runs only after the run has failed.
 	OnFailure bool `json:"on_failure,omitempty"`
+	// OnSuccess marks a step of the job's on_success block: it runs only when
+	// every ordinary step succeeded. Always marks a step of the always block: it
+	// runs whatever the outcome, after the steps above. A step carries at most
+	// one of the three marks; Phase says which.
+	OnSuccess bool `json:"on_success,omitempty"`
+	Always    bool `json:"always,omitempty"`
 
 	// s3-action. From and To are an S3 location or a workspace path depending
 	// on Do; see StepFields.
@@ -447,6 +453,11 @@ type Job struct {
 	// OnFailure says what happens after a run of the job fails; nil for a job
 	// without the block (and for a job stored before it existed).
 	OnFailure *OnFailure `json:"on_failure,omitempty"`
+	// OnSuccess and Always are steps that run after a run whose steps all
+	// succeeded, and after every run that was not cancelled; nil for a job
+	// without the block.
+	OnSuccess *StepBlock `json:"on_success,omitempty"`
+	Always    *StepBlock `json:"always,omitempty"`
 	// Includes lists the steps files the job included, as paths relative to the
 	// repository root, cleaned, in order of first use.
 	Includes []string `json:"includes,omitempty"`
@@ -460,22 +471,78 @@ type OnFailure struct {
 	Line    int    `json:"line,omitempty"`
 }
 
-// MaxOnFailureSteps is how many steps on_failure may hold.
-const MaxOnFailureSteps = 10
+// StepBlock is a job block that only lists steps: on_success and always.
+type StepBlock struct {
+	Steps []Step `json:"steps"`
+	Line  int    `json:"line,omitempty"`
+}
 
-// OnFailureForbiddenActions are the actions on_failure.steps refuses: the ones
-// that deploy a version. Undoing a deploy is what restore is for.
+// The phases of a job's steps. Ordinary steps are PhaseRun; the other three are
+// planned with the run but held back until the run has finished its ordinary
+// steps. After them: on_failure or on_success by how the run went, then always.
+const (
+	PhaseRun       = "run"
+	PhaseOnFailure = "on_failure"
+	PhaseOnSuccess = "on_success"
+	PhaseAlways    = "always"
+)
+
+// Phase says which block the step belongs to: PhaseRun for an ordinary step.
+func (s Step) Phase() string {
+	switch {
+	case s.OnFailure:
+		return PhaseOnFailure
+	case s.OnSuccess:
+		return PhaseOnSuccess
+	case s.Always:
+		return PhaseAlways
+	}
+	return PhaseRun
+}
+
+// MaxStepsPerBlock is how many steps on_failure, on_success and always may each hold.
+const MaxStepsPerBlock = 10
+
+// MaxOnFailureSteps is how many steps on_failure may hold.
+const MaxOnFailureSteps = MaxStepsPerBlock
+
+// OnFailureForbiddenActions are the actions the blocks after the run refuse
+// (on_failure, on_success and always): the ones that deploy a version. Undoing
+// a deploy is what restore is for.
 var OnFailureForbiddenActions = []string{"copy-config", "ecs-deploy", "lambda-deploy", "s3-publish", "ecr-promote"}
 
-// AllSteps lists the steps of the job followed by the steps of its on_failure
-// block: every step a run may have a leg for. Names are unique across both.
+// AllSteps lists the steps of the job followed by the steps of its on_failure,
+// on_success and always blocks: every step a run may have a leg for. Names are
+// unique across all of them.
 func (j Job) AllSteps() []Step {
-	if j.OnFailure == nil || len(j.OnFailure.Steps) == 0 {
+	failure, success, always := j.FailureSteps(), j.StepsOfPhase(PhaseOnSuccess), j.StepsOfPhase(PhaseAlways)
+	if len(failure)+len(success)+len(always) == 0 {
 		return j.Steps
 	}
-	all := make([]Step, 0, len(j.Steps)+len(j.OnFailure.Steps))
+	all := make([]Step, 0, len(j.Steps)+len(failure)+len(success)+len(always))
 	all = append(all, j.Steps...)
-	return append(all, j.OnFailure.Steps...)
+	all = append(all, failure...)
+	all = append(all, success...)
+	return append(all, always...)
+}
+
+// StepsOfPhase lists the steps of one block: the ordinary steps for PhaseRun.
+func (j Job) StepsOfPhase(phase string) []Step {
+	switch phase {
+	case PhaseRun:
+		return j.Steps
+	case PhaseOnFailure:
+		return j.FailureSteps()
+	case PhaseOnSuccess:
+		if j.OnSuccess != nil {
+			return j.OnSuccess.Steps
+		}
+	case PhaseAlways:
+		if j.Always != nil {
+			return j.Always.Steps
+		}
+	}
+	return nil
 }
 
 // FailureSteps lists the steps of the on_failure block.
