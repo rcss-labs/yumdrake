@@ -52,6 +52,8 @@ Commands:
       Put the services a run changed back as they were.
   approvals list | approve RUN | reject RUN
       List runs waiting for approval, approve the plan you saw, or reject it.
+  triggers list JOB | triggers enable JOB TRIGGER | triggers disable JOB TRIGGER
+      List a job's triggers, or switch one on (you become its owner) or off.
   version
       Print the version.
 
@@ -109,6 +111,8 @@ func runEnv(args []string, stdout, stderr io.Writer, e env) int {
 		return runsCmd(args[1:], stdout, stderr, e)
 	case "approvals":
 		return approvalsCmd(args[1:], stdout, stderr, e)
+	case "triggers":
+		return triggersCmd(args[1:], stdout, stderr, e)
 	default:
 		_, _ = fmt.Fprintf(stderr, "yumdrake: unknown command %q\n\n%s", args[0], usageText)
 		return exitUsage

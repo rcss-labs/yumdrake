@@ -162,6 +162,10 @@ type runSummaryView struct {
 	// deleted. The person it ran as is RequestedByName.
 	ScheduleID   *int64 `json:"schedule_id"`
 	ScheduleName string `json:"schedule_name"`
+	// TriggerID and TriggerName say which trigger started the run (via
+	// "trigger"); null and "" for any other run, or when the trigger is gone.
+	TriggerID   *int64 `json:"trigger_id"`
+	TriggerName string `json:"trigger_name"`
 	// RestoreOf is the run a restore restores; null for any other run.
 	RestoreOf      *int64     `json:"restore_of"`
 	CreatedAt      time.Time  `json:"created_at"`
@@ -265,7 +269,7 @@ func summarizeRun(r store.Run, names store.RunNames) runSummaryView {
 	return runSummaryView{
 		ID: r.ID, Kind: r.Kind, JobSourceID: r.JobSourceID, JobID: r.JobID, JobName: names.JobName, Environment: r.Environment, Label: r.Label,
 		State: r.State, WaitReason: r.WaitReason, EndReason: r.EndReason, ManifestID: r.ManifestID,
-		RequestedBy: r.RequestedBy, RequestedByName: names.RequestedByName, Via: r.Via, ScheduleID: r.ScheduleID, ScheduleName: names.ScheduleName, RestoreOf: restoreOf, CreatedAt: r.CreatedAt, StateChangedAt: r.StateChangedAt,
+		RequestedBy: r.RequestedBy, RequestedByName: names.RequestedByName, Via: r.Via, ScheduleID: r.ScheduleID, ScheduleName: names.ScheduleName, TriggerID: r.TriggerID, TriggerName: names.TriggerName, RestoreOf: restoreOf, CreatedAt: r.CreatedAt, StateChangedAt: r.StateChangedAt,
 		StartedAt: r.StartedAt, FinishedAt: r.FinishedAt,
 	}
 }

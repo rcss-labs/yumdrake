@@ -1,5 +1,7 @@
 # Send run events to your own system
 
+This is Yumdrake calling **out**. The opposite, a caller starting a run with a signed request, is a `webhook` trigger: see [Start a run from a trigger](start-a-run-from-a-trigger.md).
+
 A job can post a JSON message to an address of yours when a run asks for approval, starts, finishes or is refused, and can choose which of these events are sent at all. You need a way to change the job file (a pull request), and a receiver that answers `2xx` over `https`.
 
 ## 1. Choose the events

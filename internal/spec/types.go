@@ -447,7 +447,9 @@ type Job struct {
 	Webhook *Webhook `json:"webhook,omitempty"`
 	// Inputs are the questions the person starting a run answers, in file order.
 	Inputs []Input `json:"inputs"`
-	Steps  []Step  `json:"steps"`
+	// Triggers start runs without a person pressing Run; see Trigger.
+	Triggers []Trigger `json:"triggers"`
+	Steps    []Step    `json:"steps"`
 	// OnFailure says what happens after a run of the job fails; nil for a job
 	// without the block (and for a job stored before it existed).
 	OnFailure *OnFailure `json:"on_failure,omitempty"`

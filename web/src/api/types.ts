@@ -396,6 +396,18 @@ export interface JobInput {
 }
 
 /** The parsed job definition (last good version). */
+/** A trigger as the job's file declares it. */
+export interface JobTriggerDeclaration {
+  name: string;
+  on: "new-version" | "webhook";
+  group?: string;
+  match?: string;
+  environment: string;
+  secret?: string;
+  allow_approval?: boolean;
+  inputs?: Record<string, string>;
+}
+
 export interface JobDefinition {
   file: string;
   id: string;
@@ -405,6 +417,8 @@ export interface JobDefinition {
   groups: JobGroup[];
   /** The job's questions in file order; always sent, optional for older fixtures. */
   inputs?: JobInput[];
+  /** The triggers the file declares, as written; always sent, optional for older fixtures. */
+  triggers?: JobTriggerDeclaration[];
   approval: JobApproval | null;
   slack_channel: string;
   /** notify.on: the events the job sends. Absent when every event is sent. */
@@ -969,6 +983,9 @@ export interface RunBase {
   /** The schedule that started the run (via "schedule"); null or absent otherwise, or when it was deleted. */
   schedule_id?: number | null;
   schedule_name?: string;
+  /** The trigger that started the run (via "trigger"); null or absent otherwise, or when it is gone. */
+  trigger_id?: number | null;
+  trigger_name?: string;
 }
 
 /** GET /api/v1/runs rows. */
@@ -1941,4 +1958,57 @@ export interface SystemHealth {
     failed_last_day: number;
     oldest_pending_at: string | null;
   };
+}
+
+// ---- Triggers ----------------------------------------------------------------------------
+
+export type TriggerState = "off" | "active" | "paused";
+
+/** What one firing of a trigger did. */
+export interface TriggerFiring {
+  outcome: "created" | "refused" | "skipped";
+  reason: string;
+  /** What started it: the version, or "webhook". */
+  detail: string;
+  fired_at: string;
+  run_id: number | null;
+}
+
+/** GET /api/v1/jobs/{id}/triggers: a trigger of the job's file and whether a person has switched it on. */
+export interface Trigger {
+  /** The number webhook requests name; null until the trigger has been switched on. */
+  id: number | null;
+  name: string;
+  on: "new-version" | "webhook";
+  group: string;
+  match: string;
+  environment: string;
+  label: string;
+  secret: string;
+  allow_approval: boolean;
+  inputs: Record<string, string>;
+  state: TriggerState;
+  off_reason: string;
+  pause_reason: string;
+  owner_id: number | null;
+  owner_name: string;
+  /** Where a webhook trigger takes requests; "" until it is switched on. */
+  fire_url: string;
+  next_look_at: string | null;
+  poll_error: string;
+  pending_version: string;
+  last_firing: TriggerFiring | null;
+  /** The signed-in person may run the job there, so may switch it on. */
+  can_enable: boolean;
+  /** The signed-in person owns it or may manage schedules there. */
+  can_manage: boolean;
+}
+
+export interface TriggersResponse {
+  triggers: Trigger[];
+}
+
+/** One trigger with its last 20 firings, newest first. */
+export interface TriggerDetail extends Trigger {
+  firings: TriggerFiring[];
 }

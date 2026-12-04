@@ -73,6 +73,11 @@ func (e *Engine) sweepTick(ctx context.Context, q *queue.Queue) {
 			e.log.Error("could not fire due schedules", "error", err.Error())
 		}
 	})
+	e.guard("looking at triggers", 0, func() {
+		if err := e.PollTriggers(ctx); err != nil && ctx.Err() == nil {
+			e.log.Error("could not look at triggers", "error", err.Error())
+		}
+	})
 	e.guard("pruning runners and events", 0, func() { e.pruneSystemRecords(ctx) })
 	var ids []int64
 	e.guard("listing active runs", 0, func() { ids = e.activeRunIDs(ctx) })
@@ -118,6 +123,9 @@ func (e *Engine) pruneSystemRecords(ctx context.Context) {
 	}
 	e.lastPruned = now
 	cutoff := now.Add(-systemRecordsKeep)
+	if err := store.PruneWebhookSeen(ctx, e.db, now.Add(-time.Hour)); err != nil && ctx.Err() == nil {
+		e.log.Error("could not prune old webhook records", "error", err.Error())
+	}
 	runners, err := store.PruneRunners(ctx, e.db, cutoff)
 	if err != nil && ctx.Err() == nil {
 		e.log.Error("could not prune old runner rows", "error", err.Error())

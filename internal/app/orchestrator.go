@@ -121,7 +121,20 @@ func OrchestratorExtension(cfg config.Orchestrator) func(context.Context, *slog.
 		sources := newGitHubSources(pool, cipher, cfg.GitHubAPIURL, log)
 		syncEngine := yumsync.NewEngine(pool, sources.For, log, time.Now)
 		bus := wake.New(client, log, wake.WithKeyPrefix(cfg.ValkeyKeyPrefix))
+		// The version lists the Run form shows are also what new-version triggers
+		// watch, so the API and the engine share one service (and its cache).
+		discoveryProvider := discovery.New(pool, cipher, awsConfig, cfg.AWS).WithLogger(log)
+		githubBranches := func(ctx context.Context, owner string) (versions.Branches, error) {
+			client, err := sources.client(ctx, owner)
+			if err != nil {
+				return nil, err // a fixed message that names the owner and never a credential
+			}
+			return client, nil
+		}
+		versionService := versions.New(versions.Config{
+			Discovery: discoveryProvider, Valkey: client, KeyPrefix: cfg.ValkeyKeyPrefix, AWS: cfg.AWS, GitHub: githubBranches})
 		runEngine := engine.New(engine.Deps{
+			Versions:   versionService,
 			DB:         pool,
 			Limits:     engine.Limits{PerEnvironment: cfg.LimitPerEnvironment, PerAccount: cfg.LimitPerAccount},
 			Quotas:     engine.RunQuotas{PerUser: cfg.OpenRunsPerUser, PerEnvironment: cfg.OpenRunsPerEnvironment},
@@ -178,14 +191,10 @@ func OrchestratorExtension(cfg config.Orchestrator) func(context.Context, *slog.
 			AWSOptions:             cfg.AWS,
 			SecretsAccount:         cfg.JobSecretsAccount,
 			SecretsPrefix:          cfg.JobSecretsPrefix,
-			Discovery:              discovery.New(pool, cipher, awsConfig, cfg.AWS).WithLogger(log),
-			GitHubBranches: func(ctx context.Context, owner string) (versions.Branches, error) {
-				client, err := sources.client(ctx, owner)
-				if err != nil {
-					return nil, err // a fixed message that names the owner and never a credential
-				}
-				return client, nil
-			},
+			Discovery:              discoveryProvider,
+			WebhookSecrets:         secretsmanager.NewFromConfig(awsConfig),
+			Versions:               versionService,
+			GitHubBranches:         githubBranches,
 		})
 		// The queue is used only for Sweep, which compares against the database
 		// clock (nil) and does not need a lease length.

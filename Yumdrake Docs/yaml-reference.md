@@ -653,6 +653,42 @@ Takes a repository from GitHub instead of a build from S3: the whole repository,
 - **Run.** The runner downloads the archive of the pinned commit with the connection (read-only), removes the top folder GitHub puts around it and stores the tree as the workspace folder `to`. The log says `Checked out example-org/example-app at 1.2.3 (<commit>) into app: N files, M bytes.` The workspace rules apply: a repository with a symbolic link fails the step and names the link (`unsafe archive entry: "..." is a link; links are never unpacked`), and one that unpacks to more than `YUMDRAKE_WORKSPACE_MAX_UNPACKED_BYTES` or holds more than `YUMDRAKE_WORKSPACE_MAX_ENTRIES` entries fails the step. File modes are not kept, and neither are empty folders. Git history, submodules and LFS files are not part of the archive.
 - A later step reads the folder like any other workspace path: `run-code` with `path: app` and `needs: [checkout-app]`.
 
+### triggers
+
+```yaml
+triggers:
+  - name: new-backend
+    on: new-version
+    group: backends
+    match: '^1\.\d+\.\d+$'
+    environment: dev-02
+  - name: from-pipeline
+    on: webhook
+    environment: dev-02
+    secret: pipeline_hook_key
+```
+
+A trigger starts a run without a person pressing Run. At most 5 per job; each has a `name` that is unique in the job.
+
+| Field | Meaning |
+| --- | --- |
+| `name` | Required. Lowercase letters, digits and hyphens. |
+| `on` | Required. `new-version` or `webhook`. |
+| `environment` | Required, written out: one environment the job offers. |
+| `group` | `new-version` only, required: a group of the job that needs a version. |
+| `match` | `new-version` only, optional: a regular expression the whole version must match. Default: the service's own `versions.pattern`. |
+| `secret` | `webhook` only, required: the name of a secret entry (Admin, Secrets) whose Secrets Manager value is the signing key. |
+| `allow_approval` | Optional. A trigger in an environment whose label needs approval is refused unless this is `true`; the run then waits for approval like any other. |
+| `inputs` | Optional values for the job's inputs, as a schedule keeps them; checked again at each firing. |
+
+Rules:
+
+- A trigger does nothing until a person who may run the job in that environment switches it on (Triggers tab of the job, or `yumdrake triggers enable`). That person is its **owner**; switching on is audited. Its runs are ordinary runs requested by the owner and pass every check theirs would: permission at that moment, freezes, quotas, approval. A refused firing is recorded with its reason.
+- Changing a trigger in the file (anything but `name`), including through an `include` or a renamed group or a changed list of the group's services, switches it off again until someone switches it on.
+- **new-version** lists the versions of the group's services every 2 minutes. Switching on records what exists and starts nothing. A version that appears afterwards, matches, exists for every service of the group and is the newest the source lists, by its own order starts one run with it. A version that appears later but sorts older than the newest version the source lists now (a `1.2.1` hotfix while `1.3.0` is listed) starts nothing: it is recorded as known and the firing history says `not started: 1.2.1 is older than 1.3.0`. Re-publishing an older version never starts a run; other groups that need a version get their newest matching version. Several new versions at once make one run for the newest; the others are recorded as skipped. No second run starts while the previous one is unfinished, or while the automatic restore it asked for with `on_failure.restore` is still running; the newest version waits in one slot. A failing run does not fire again for the same version. A source that cannot be listed backs off and its error shows on the trigger.
+- **webhook** takes `POST /api/v1/triggers/<id>/fire`; see [the how-to](how-to/start-a-run-from-a-trigger.md). Values in the body cannot set the environment, the services or the job. A body's `inputs` replace, name by name, the ones given when the trigger was switched on (`inputs:` in the file), and are checked like a person's.
+- The last 20 firings are shown on the trigger. A run it started says `Started by trigger <name>`.
+
 ### github-workflow
 
 ```yaml
