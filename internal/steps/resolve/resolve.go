@@ -73,6 +73,15 @@ type RefResolver interface {
 	ResolveRef(ctx context.Context, repo, ref string) (string, error)
 }
 
+// WorkflowPlanner is the part of the GitHub client a github-workflow step's
+// plan uses. *github.Client satisfies it; a Source that does not makes such a
+// plan fail with a clear message.
+type WorkflowPlanner interface {
+	DefaultBranch(ctx context.Context, repo string) (string, error)
+	ReadWorkflowFile(ctx context.Context, repo, ref, file string) ([]byte, error)
+	CanStartWorkflows(ctx context.Context, repo, file string) (bool, error)
+}
+
 // ArtifactStore keeps the config copies. *artifacts.S3Store satisfies it.
 type ArtifactStore interface {
 	Put(ctx context.Context, runID int64, service, kind, name string, previous bool, data []byte) (key, sha256hex string, err error)
@@ -428,7 +437,7 @@ func genericSteps(job spec.Job, group string, runs func(spec.Step) bool) []spec.
 			continue
 		}
 		switch step.Use {
-		case "s3-action", "git-checkout", "ecr-promote", "run-code", "s3-publish", "cf-invalidation", "ec2-action", "asg-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "slack-message":
+		case "s3-action", "git-checkout", "ecr-promote", "run-code", "s3-publish", "cf-invalidation", "ec2-action", "asg-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "github-workflow", "slack-message":
 			steps = append(steps, step)
 		case "verify":
 			if step.URL != "" {

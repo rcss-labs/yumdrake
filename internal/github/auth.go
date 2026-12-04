@@ -73,36 +73,37 @@ func (c *Client) authorization(ctx context.Context) (string, error) {
 	if c.appToken != "" && c.now().Add(renewMargin).Before(c.appTokenExpiry) {
 		return "Bearer " + c.appToken, nil
 	}
-	token, expiry, err := c.exchangeInstallationToken(ctx)
+	token, expiry, permissions, err := c.exchangeInstallationToken(ctx)
 	if err != nil {
 		return "", err
 	}
-	c.appToken, c.appTokenExpiry = token, expiry
+	c.appToken, c.appTokenExpiry, c.appPermissions = token, expiry, permissions
 	return "Bearer " + token, nil
 }
 
-func (c *Client) exchangeInstallationToken(ctx context.Context) (string, time.Time, error) {
+func (c *Client) exchangeInstallationToken(ctx context.Context) (string, time.Time, map[string]string, error) {
 	jwt, err := signAppJWT(c.key, c.creds.AppID, c.now())
 	if err != nil {
-		return "", time.Time{}, err
+		return "", time.Time{}, nil, err
 	}
 	path := fmt.Sprintf("/app/installations/%d/access_tokens", c.creds.InstallationID)
 	body, status, err := c.send(ctx, http.MethodPost, path, "Bearer "+jwt, "")
 	if err != nil {
 		var rl *RateLimitError
 		if errors.As(err, &rl) || !errors.Is(err, ErrNotFound) {
-			return "", time.Time{}, err
+			return "", time.Time{}, nil, err
 		}
 		// Deliberately not wrapping err: a 404 here means a bad installation
 		// id, not a missing repository or branch.
-		return "", time.Time{}, fmt.Errorf("github: installation token exchange failed: status %d", status)
+		return "", time.Time{}, nil, fmt.Errorf("github: installation token exchange failed: status %d", status)
 	}
 	var resp struct {
-		Token     string    `json:"token"`
-		ExpiresAt time.Time `json:"expires_at"`
+		Token       string            `json:"token"`
+		ExpiresAt   time.Time         `json:"expires_at"`
+		Permissions map[string]string `json:"permissions"`
 	}
 	if err := json.Unmarshal(body, &resp); err != nil || resp.Token == "" {
-		return "", time.Time{}, errors.New("github: POST " + path + ": invalid installation token response")
+		return "", time.Time{}, nil, errors.New("github: POST " + path + ": invalid installation token response")
 	}
-	return resp.Token, resp.ExpiresAt, nil
+	return resp.Token, resp.ExpiresAt, resp.Permissions, nil
 }

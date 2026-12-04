@@ -283,6 +283,13 @@ type Step struct {
 	Repo string `json:"repo,omitempty"`
 	Ref  string `json:"ref,omitempty"`
 
+	// github-workflow: Repo (shared with git-checkout) is a literal owner/name,
+	// Workflow the file name of the workflow, Ref (shared) the optional branch
+	// or tag it runs at, and Inputs the workflow's inputs, each value with
+	// placeholders.
+	Workflow string            `json:"workflow,omitempty"`
+	Inputs   map[string]string `json:"inputs,omitempty"`
+
 	// ecs-run-task: Command is the list of arguments the task runs, each item
 	// with placeholders; Container names the container to override ("" means
 	// the only essential container).

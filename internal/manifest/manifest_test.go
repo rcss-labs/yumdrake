@@ -303,3 +303,23 @@ func TestIdentityDoesNotChangeTheManifestItWasGiven(t *testing.T) {
 		t.Error("Identity changed the plan it hashed")
 	}
 }
+
+func TestWorkflowStepIdentityFollowsWhatIsSent(t *testing.T) {
+	build := func(mutate func(*StepPlan)) Manifest {
+		step := StepPlan{Name: "e2e", Use: "github-workflow", Repo: "example-org/e2e", Workflow: "smoke.yml", Ref: "main", Inputs: map[string]string{"env": "dev-1"}}
+		mutate(&step)
+		return Manifest{RunID: 1, Environment: "dev", Services: []Service{{Name: "api", Steps: []StepPlan{step}}}}
+	}
+	base := Identity(build(func(*StepPlan) {}))
+	for name, mutate := range map[string]func(*StepPlan){
+		"repo":     func(s *StepPlan) { s.Repo = "example-org/other" },
+		"workflow": func(s *StepPlan) { s.Workflow = "full.yml" },
+		"ref":      func(s *StepPlan) { s.Ref = "trunk" },
+		"input":    func(s *StepPlan) { s.Inputs = map[string]string{"env": "prod-1"} },
+		"extra":    func(s *StepPlan) { s.Inputs = map[string]string{"env": "dev-1", "x": "y"} },
+	} {
+		if Identity(build(mutate)) == base {
+			t.Errorf("%s did not change the identity: an approver approves what is sent", name)
+		}
+	}
+}
