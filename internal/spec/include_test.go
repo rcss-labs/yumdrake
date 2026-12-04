@@ -701,3 +701,23 @@ func TestIncludedWhenRetryAndSlackMessageExpandLikeStepsWrittenInTheJob(t *testi
 		t.Fatalf("the steps written by hand lost retry, when or channel: %+v", byHand.Steps)
 	}
 }
+
+func TestIncludeLambdaDeployFromCannotStartWithAParam(t *testing.T) {
+	step := func(from string) string {
+		return includeStepsHeader + "params: [x]\nsteps:\n  - name: ship\n    use: lambda-deploy\n    group: backends\n    from: \"" + from + "\"\n"
+	}
+	const want = `{param.x} cannot start from: whether it starts with s3:// decides which checks run on it`
+	for _, from := range []string{"{param.x}", "{param.x}/build", "s{param.x}"} {
+		_, problems := ParseSteps("s.yaml", []byte(step(from)))
+		requireProblem(t, problems, 0, want)
+	}
+	steps := "  - include: s.yaml\n    as: s\n    with: { x: 's3://bucket/code.zip' }\n"
+	_, problems, _ := includeRun(t, steps, map[string]string{"jobs/s.yaml": step("{param.x}")})
+	requireProblem(t, problems, lineOf(includeJobHeader+steps, "- include:"), `include "s.yaml", step "ship": `+want)
+
+	for _, from := range []string{"s3://{param.x}/code.zip", "build/{param.x}", "./{param.x}"} {
+		if _, problems := ParseSteps("s.yaml", []byte(step(from))); len(problems) > 0 {
+			t.Errorf("from %q is refused: %v", from, problems)
+		}
+	}
+}

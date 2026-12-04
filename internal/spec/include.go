@@ -78,6 +78,14 @@ func ParseSteps(file string, data []byte) (steps StepsFile, problems Problems) {
 				p.problems[len(p.problems)-1].step = stepNameOf(node)
 			}
 		}
+		if use := mappingValue(node, "use"); use != nil && use.Value == "lambda-deploy" {
+			// Whether from starts with s3:// picks which checks run on it, as use
+			// and do pick them for the whole step.
+			if from := mappingValue(node, "from"); from != nil && paramCouldDecideS3Prefix(from.Value) {
+				p.add(from.Line, "{param.%s} cannot start from: whether it starts with s3:// decides which checks run on it", paramNameIn(from.Value))
+				p.problems[len(p.problems)-1].step = stepNameOf(node)
+			}
+		}
 		clone := cloneNode(node)
 		reader := &parser{file: file, templates: map[*yaml.Node]bool{}}
 		reader.step(clone)
@@ -140,6 +148,13 @@ func mappingValue(n *yaml.Node, key string) *yaml.Node {
 		}
 	}
 	return nil
+}
+
+// paramCouldDecideS3Prefix is true when a param stands where "s3://" would
+// begin: the text before the first {param.x} is only a start of "s3://".
+func paramCouldDecideS3Prefix(text string) bool {
+	before, _, found := strings.Cut(text, "{param.")
+	return found && len(before) < len("s3://") && strings.HasPrefix("s3://", before)
 }
 
 // stepNameOf is the name of a step node as written, or "" when it has none or
