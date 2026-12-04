@@ -41,6 +41,9 @@ passable_role_arns = [
 # enable_ecs_run_task = true             # run, stop and tag one-off tasks of the named families in the named clusters
 # log_group_names     = ["/ecs/REPLACE-ME"]  # log groups whose last lines are shown when such a task fails
 
+# Jobs that watch a service's log after a deploy (log-check); the log groups it may read are the ones in log_group_names.
+# enable_log_check = true  # read the log groups in log_group_names with logs:FilterLogEvents
+
 # Jobs that deploy or call Lambda functions (lambda-deploy, lambda-invoke); leave out when no job uses them.
 # enable_lambda         = true  # read, update, publish, point an alias of and call the named Lambda functions
 # lambda_function_names = ["REPLACE-ME-function"]  # names, not ARNs; the role may act on these functions and on no other
