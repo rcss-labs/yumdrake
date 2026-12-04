@@ -71,12 +71,16 @@ type prepared struct {
 	selectionJSON []byte
 	// inputs are the final values of the job's inputs (nil when it has none).
 	inputs map[string]string
+	// tree is the jobs the run's run-job steps start, planned with the run;
+	// treeApproval says some job in it needs approval here.
+	tree         []PlannedChild
+	treeApproval bool
 }
 
 // needsApproval says whether the run needs approval: by its own label or
 // because it changes a foreign account whose environments need approval.
 func (pr prepared) needsApproval() bool {
-	return needsApproval(pr.job, pr.environment.Label) || len(ForeignApprovalEnvironments(pr.job, pr.foreign)) > 0
+	return needsApproval(pr.job, pr.environment.Label) || len(ForeignApprovalEnvironments(pr.job, pr.foreign)) > 0 || pr.treeApproval
 }
 
 // prepare reads the job and the active inventory with db (a pool or a
@@ -115,6 +119,9 @@ func (e *Engine) prepare(ctx context.Context, db store.DBTX, p auth.Principal, j
 	if len(inputProblems) > 0 {
 		return prepared{}, inputsProblems(job, inputProblems)
 	}
+	if problems := reservedTextProblems(job, sel, given); len(problems) > 0 {
+		return prepared{}, &SelectionError{Problems: problems}
+	}
 	built, problems := BuildWithInputs(job, inventory, envName, sel, inputs)
 	if len(problems) > 0 { // includes an unknown environment, which has no label to check
 		return prepared{}, &SelectionError{Problems: problems}
@@ -125,6 +132,23 @@ func (e *Engine) prepare(ctx context.Context, db store.DBTX, p auth.Principal, j
 	}
 	if err := checkForeignRun(p, auth.Run, source.FolderID, foreign); err != nil {
 		return prepared{}, fmt.Errorf("create run: %w", err)
+	}
+	// The jobs this one starts are planned now, with the same checks as a run of
+	// each: the approval covers the tree because the tree is pinned here.
+	tree, err := e.planTree(ctx, db, p, job, nil, inventory, environment, sel, inputs)
+	if err != nil {
+		return prepared{}, err
+	}
+	if problems := orderingProblems(job, built, tree.children); len(problems) > 0 {
+		return prepared{}, &SelectionError{Problems: problems}
+	}
+	if len(tree.resources) > 0 {
+		built.Resources = mergeResources(built.Resources, tree.resources)
+		for account, why := range tree.accounts {
+			if built.Accounts[account] == "" {
+				built.Accounts[account] = why
+			}
+		}
 	}
 	if err := checkSlackConnected(ctx, db, job, built); err != nil {
 		return prepared{}, err
@@ -140,7 +164,8 @@ func (e *Engine) prepare(ctx context.Context, db store.DBTX, p auth.Principal, j
 		return prepared{}, fmt.Errorf("create run: encode selection: %w", err)
 	}
 	return prepared{source: source, snapshot: snapshot, job: job, inventory: inventory, environment: environment,
-		envName: envName, selection: sel, built: built, foreign: foreign, selectionJSON: selectionJSON, inputs: inputs}, nil
+		envName: envName, selection: sel, built: built, foreign: foreign, selectionJSON: selectionJSON, inputs: inputs,
+		tree: tree.children, treeApproval: tree.approval}, nil
 }
 
 // createIn stores a prepared run in the caller's transaction: it enforces the
@@ -168,7 +193,7 @@ func (e *Engine) createIn(ctx context.Context, tx pgx.Tx, pr prepared, p auth.Pr
 		Kind: "deploy", SkippedSteps: skipped, JobSourceID: pr.source.ID, JobID: pr.job.ID, JobSnapshot: pr.source.LastGood,
 		InventoryCommit: pr.snapshot.Commit, JobCommit: pr.source.LastGoodCommit, InventorySnapshotID: pr.snapshot.ID,
 		Environment: pr.envName, Label: pr.environment.Label, AWSAccount: pr.environment.AWSAccount, FolderID: pr.source.FolderID,
-		Selection: pr.selectionJSON, Inputs: encodeInputs(pr.inputs), LockResources: pr.built.Resources,
+		Selection: pr.selectionJSON, Inputs: encodeInputs(pr.inputs), LockResources: pr.built.Resources, Tree: encodeTree(pr.tree),
 		ApprovalRequired: pr.needsApproval(), AutoStart: autoStart,
 		State: "resolving", RequestedBy: p.UserID, Via: via, CreatedAt: now, ParentRunID: parentRunID, ScheduleID: scheduleID, TriggerID: triggerID,
 	}
@@ -337,6 +362,9 @@ func (e *Engine) moveTo(ctx context.Context, tx pgx.Tx, run store.Run, state, re
 			return err
 		}
 		o.finished = true
+		if run.StartedByRunID != nil {
+			o.extraRuns = append(o.extraRuns, *run.StartedByRunID)
+		}
 	}
 	o.runChanged = true
 	return nil
@@ -371,6 +399,21 @@ func (e *Engine) Start(ctx context.Context, p auth.Principal, runID int64) error
 		if err := checkForeignRun(p, needed, run.FolderID, foreign); err != nil {
 			return fmt.Errorf("start run %d: %w", runID, err)
 		}
+		// The jobs the run starts are started with it.
+		if err := checkTreeAuthority(p, needed, run); err != nil {
+			return fmt.Errorf("start run %d: %w", runID, err)
+		}
+		treeJobs, err := TreeJobs(ctx, tx, run)
+		if err != nil {
+			var unreadable *pinnedDataError
+			if errors.As(err, &unreadable) {
+				return fmt.Errorf("start run %d: %w", runID, &ForeignChangeError{Message: "could not work out which AWS accounts the jobs the run starts change: " + err.Error()})
+			}
+			return fmt.Errorf("start run %d: %w", runID, err)
+		}
+		if err := treeForeignRun(treeJobs, p, needed); err != nil {
+			return fmt.Errorf("start run %d: %w", runID, err)
+		}
 		// Approval rules compare the approver with whoever started the run, so the starter must be the
 		// requester: otherwise a second person could start and then approve someone else's run alone.
 		if p.UserID != run.RequestedBy {
@@ -381,7 +424,11 @@ func (e *Engine) Start(ctx context.Context, p auth.Principal, runID int64) error
 		}
 		next := "queued"
 		// The stored flag is only what the code at creation knew; the pinned data decides too.
-		if run.ApprovalRequired || len(ForeignApprovalEnvironments(pinnedJob, foreign)) > 0 {
+		treeNeeds := false
+		for _, job := range treeJobs {
+			treeNeeds = treeNeeds || job.needsApproval(run.Label)
+		}
+		if run.ApprovalRequired || len(ForeignApprovalEnvironments(pinnedJob, foreign)) > 0 || treeNeeds {
 			next = "waiting_approval"
 		}
 		if err := e.moveTo(ctx, tx, run, next, "", "Started by "+displayName(p), o); err != nil {

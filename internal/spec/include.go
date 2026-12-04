@@ -84,6 +84,10 @@ func ParseSteps(file string, data []byte) (steps StepsFile, problems Problems) {
 			p.add(value.Line, "{param.%s} cannot be used in health: whether a step checks the service's health block cannot come from a param", paramNameIn(value.Value))
 			p.problems[len(p.problems)-1].step = stepNameOf(node)
 		}
+		if use := mappingValue(node, "use"); use != nil && use.Value == "run-job" {
+			p.add(use.Line, "run-job cannot be used in a steps file in this version: start another job from a step written in the job file")
+			p.problems[len(p.problems)-1].step = stepNameOf(node)
+		}
 		if value := mappingNode(node, "allow_failure"); value != nil {
 			// Whether a failure fails the run is part of the plan the approver reads.
 			switch {

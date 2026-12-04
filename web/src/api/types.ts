@@ -997,12 +997,24 @@ export interface RunBase {
   requested_by_name: string;
   /** For a restore run, the run it undoes. */
   restore_of?: number | null;
+  /** The run whose run-job step started this one; null or absent for any other run. */
+  started_by_run?: number | null;
   /** The schedule that started the run (via "schedule"); null or absent otherwise, or when it was deleted. */
   schedule_id?: number | null;
   schedule_name?: string;
   /** The trigger that started the run (via "trigger"); null or absent otherwise, or when it is gone. */
   trigger_id?: number | null;
   trigger_name?: string;
+}
+
+/** A run that a run-job step started, as the run page lists it. */
+export interface StartedRun {
+  step: string;
+  visible: boolean;
+  run?: number;
+  job_id?: string;
+  job_name?: string;
+  state?: RunState;
 }
 
 /** GET /api/v1/runs rows. */
@@ -1082,6 +1094,8 @@ export interface RunDetail extends RunBase {
   restore_note?: string;
   /** The restore run this run started automatically (on_failure.restore); null or absent when none. */
   automatic_restore_run?: number | null;
+  /** The runs the run's run-job steps started. A run the viewer may not look into has visible false and only its step. */
+  started_runs?: StartedRun[];
   foreign_changes?: ForeignChange[];
   /** Steps the plan leaves out for some services because their when is false there. Always sent; optional for older fixtures. */
   skipped_steps?: SkippedStep[];
@@ -1573,6 +1587,15 @@ export interface Plan {
   checks: Check[];
   /** Plan 6: the run this restore undoes. */
   restore_of?: number;
+  /** The plans of the jobs the run's run-job steps start. A job the viewer may not look into has visible false and no plan. */
+  children?: PlanChild[];
+}
+
+export interface PlanChild {
+  step: string;
+  visible: boolean;
+  job?: string;
+  plan?: Plan;
 }
 
 // ---- Approvals (Plan 7 Task 2) -----------------------------------------------------

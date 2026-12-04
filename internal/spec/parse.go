@@ -73,7 +73,7 @@ var (
 		"alias", "payload", "qualifier",
 		"command", "container",
 		"pattern", "watch",
-		"channel", "text", "retry", "allow_failure",
+		"channel", "text", "retry", "allow_failure", "job", "versions",
 	}
 	inputFields        = []string{"type", "title", "help", "default", "required", "min", "max", "max_length", "pattern", "options"}
 	retryFields        = []string{"attempts", "wait"}
@@ -349,6 +349,9 @@ func (p *parser) phaseSteps(node *yaml.Node, phase string) []Step {
 			continue
 		}
 		step := p.step(item)
+		if step.Use == "run-job" {
+			p.add(item.Line, "step %q uses run-job, which %s does not allow in this version: start another job from the ordinary steps", step.Name, where)
+		}
 		switch phase {
 		case PhaseOnFailure:
 			step.OnFailure = true
@@ -429,6 +432,7 @@ func (p *parser) load(data []byte, wantKind string) *yaml.Node {
 		return nil
 	}
 	root := &document
+	p.refuseReservedRunToken(root)
 	if root.Kind == yaml.DocumentNode && len(root.Content) == 1 {
 		root = root.Content[0]
 	}
@@ -1372,4 +1376,25 @@ func contains(values []string, want string) bool {
 		}
 	}
 	return false
+}
+
+// ReservedRunToken is text that stands for the number of a started run in the
+// plan of a job another job starts; written anywhere else it would become that
+// number, so it is refused wherever text is read.
+const ReservedRunToken = "YUMDRAKE-STARTED-RUN-NUMBER"
+
+// ContainsReservedRunToken says whether the text holds ReservedRunToken.
+func ContainsReservedRunToken(text string) bool { return strings.Contains(text, ReservedRunToken) }
+
+// refuseReservedRunToken refuses ReservedRunToken in any key or value of the file.
+func (p *parser) refuseReservedRunToken(n *yaml.Node) {
+	if n == nil {
+		return
+	}
+	if n.Kind == yaml.ScalarNode && ContainsReservedRunToken(n.Value) {
+		p.add(max(n.Line, 1), "the text %s is reserved and cannot be used", ReservedRunToken)
+	}
+	for _, child := range n.Content {
+		p.refuseReservedRunToken(child)
+	}
 }

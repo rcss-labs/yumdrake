@@ -10,6 +10,7 @@
 package sync
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -189,7 +190,11 @@ func (e *Engine) syncJob(ctx context.Context, jobSourceID int64, accept *MoveAcc
 	// A person accepting a pending folder move reads the file again, so the
 	// move is decided on the file as it is now.
 	acceptingPending := accept != nil && job.PendingFolder != ""
-	if head == newestSeenCommit(job) && job.CheckedAt != nil && !job.CheckedAt.Before(snapshot.ActivatedAt) && !acceptingPending {
+	// A job refused because of another job (the job it starts is not registered
+	// yet, a cycle, versions or inputs that do not fit) is read again every round:
+	// the other job may change without this file changing.
+	waitingForJob := bytes.Contains(job.Problems, []byte(`"other_job"`))
+	if head == newestSeenCommit(job) && job.CheckedAt != nil && !job.CheckedAt.Before(snapshot.ActivatedAt) && !acceptingPending && !waitingForJob {
 		return store.TouchJobChecked(ctx, e.pool, job.ID, e.now())
 	}
 
@@ -207,6 +212,15 @@ func (e *Engine) syncJob(ctx context.Context, jobSourceID int64, accept *MoveAcc
 	}
 	if len(problems) == 0 {
 		problems = spec.ValidateJob(parsed, inventory)
+	}
+	if len(problems) == 0 && len(parsed.RunJobSteps()) > 0 {
+		// The run-job steps are checked against the other jobs as they are now.
+		others, err := lastGoodJobsExcept(ctx, e.pool, job.ID)
+		if err != nil {
+			return err
+		}
+		others[parsed.ID] = parsed
+		problems = spec.CheckRunJobs(parsed, others)
 	}
 	if len(problems) > 0 {
 		// Keep LastGood; the job stays runnable only if it already was.
@@ -379,6 +393,10 @@ func (e *Engine) revalidateJobs(ctx context.Context, tx store.DBTX, inventory sp
 	if err != nil {
 		return err
 	}
+	byID, err := lastGoodJobs(jobs, 0)
+	if err != nil {
+		return err
+	}
 	for _, job := range jobs {
 		if job.LastGood == nil {
 			continue
@@ -388,6 +406,10 @@ func (e *Engine) revalidateJobs(ctx context.Context, tx store.DBTX, inventory sp
 			return fmt.Errorf("decode last good of job source %d: %w", job.ID, err)
 		}
 		problems := spec.ValidateJob(lastGood, inventory)
+		if len(problems) == 0 && len(lastGood.RunJobSteps()) > 0 {
+			// A cycle is a problem of every job in it, so each is checked on its own.
+			problems = spec.CheckRunJobs(lastGood, byID)
+		}
 		ownProblems := job.Problems != nil && job.ProblemsCommit != job.LastGoodCommit
 		switch {
 		case ownProblems:
@@ -402,6 +424,31 @@ func (e *Engine) revalidateJobs(ctx context.Context, tx store.DBTX, inventory sp
 		}
 	}
 	return nil
+}
+
+// lastGoodJobs maps the id of every job with a good definition to it, leaving
+// out the job source skip (0 leaves none out).
+func lastGoodJobs(jobs []store.JobSource, skip int64) (map[string]spec.Job, error) {
+	byID := map[string]spec.Job{}
+	for _, source := range jobs {
+		if source.ID == skip || source.LastGood == nil {
+			continue
+		}
+		var definition spec.Job
+		if err := json.Unmarshal(source.LastGood, &definition); err != nil {
+			return nil, fmt.Errorf("decode last good of job source %d: %w", source.ID, err)
+		}
+		byID[definition.ID] = definition
+	}
+	return byID, nil
+}
+
+func lastGoodJobsExcept(ctx context.Context, db store.DBTX, skip int64) (map[string]spec.Job, error) {
+	jobs, err := store.ListJobSources(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	return lastGoodJobs(jobs, skip)
 }
 
 // ReadJobID reads the job file at the head of the branch, before anything is

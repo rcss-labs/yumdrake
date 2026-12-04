@@ -26,9 +26,16 @@ const dueBatch = 50
 
 // NotSchedulableError is returned when a job needs approval in the environment:
 // a schedule would start the run with nobody to approve it.
-type NotSchedulableError struct{ Environment string }
+type NotSchedulableError struct {
+	Environment string
+	// Job names the job the run starts that needs the approval; "" when the job itself does.
+	Job string
+}
 
 func (e *NotSchedulableError) Error() string {
+	if e.Job != "" {
+		return fmt.Sprintf("Job %q, which this job starts, needs approval in %s, so it cannot be scheduled.", e.Job, e.Environment)
+	}
 	return fmt.Sprintf("This job needs approval in %s, so it cannot be scheduled.", e.Environment)
 }
 
@@ -99,6 +106,11 @@ func (e *Engine) checkAutomatic(ctx context.Context, db store.DBTX, p auth.Princ
 		}
 		sort.Strings(accounts)
 		return prepared{}, &NotSchedulableError{Environment: required[accounts[0]][0].Name}
+	}
+	for _, member := range Descendants(pr.tree) {
+		if member.ApprovalNeeds {
+			return prepared{}, &NotSchedulableError{Environment: envName, Job: member.Job}
+		}
 	}
 	return pr, nil
 }

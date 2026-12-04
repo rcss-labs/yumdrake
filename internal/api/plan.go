@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/rcss-labs/yumdrake/internal/engine"
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 )
 
@@ -24,6 +25,9 @@ type planView struct {
 	RestoreOf       *int64            `json:"restore_of,omitempty"`
 	Services        []planServiceView `json:"services"`
 	Checks          []planCheckView   `json:"checks"`
+	// Children are the plans of the jobs the run's run-job steps start; always a
+	// list. The plan of a job the viewer may not look into is left out.
+	Children []planChildView `json:"children"`
 }
 
 type planServiceView struct {
@@ -120,6 +124,15 @@ func (s *server) getRunPlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := planOf(m)
+	if len(m.Children) > 0 {
+		principal, _ := PrincipalFrom(r.Context())
+		tree, err := engine.DecodeTree(run.Tree)
+		if err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		view.Children = planChildren(principal, run, tree, m)
+	}
 	view.ID = run.ManifestID // the identity the engine stored, whatever the manifest's own id field says
 	writeJSON(w, http.StatusOK, view)
 }
@@ -131,6 +144,7 @@ func planOf(m manifest.Manifest) planView {
 		AWSAccount: m.AWSAccount, InventoryCommit: m.InventoryCommit, JobCommit: m.JobCommit,
 		Services: make([]planServiceView, 0, len(m.Services)),
 		Checks:   make([]planCheckView, 0, len(m.Checks)),
+		Children: []planChildView{},
 	}
 	if m.RestoreOf > 0 {
 		view.RestoreOf = &m.RestoreOf

@@ -126,7 +126,10 @@ func foreignApprovalRequired(ctx context.Context, db store.DBTX, run store.Run) 
 		}
 		return false, err
 	}
-	return len(ForeignApprovalEnvironments(job, changes)) > 0, nil
+	if len(ForeignApprovalEnvironments(job, changes)) > 0 {
+		return true, nil
+	}
+	return treeApprovalRequired(ctx, db, run)
 }
 
 // ApprovalNeeded is whether the run will wait for approval: the flag stored when
@@ -247,10 +250,25 @@ func (e *Engine) foreignChecks(ctx context.Context, tx store.DBTX, view *View, r
 		view.RequesterProblem = reasonRequesterLostPermission + ": " + reason
 		return nil
 	}
+	jobs, err := TreeJobs(ctx, tx, run)
+	if err != nil {
+		var unreadable *pinnedDataError
+		if errors.As(err, &unreadable) {
+			view.RequesterProblem = "could not work out which AWS accounts the jobs the run starts change: " + err.Error()
+			return nil
+		}
+		return err
+	}
+	if err := treeForeignRun(jobs, requester, runAction(run)); err != nil {
+		view.RequesterProblem = reasonRequesterLostPermission + ": " + err.Error()
+		return nil
+	}
 	if view.Frozen != "" {
 		return nil
 	}
-	view.Frozen, _ = foreignFreeze(run, changes, active)
+	if view.Frozen, _ = foreignFreeze(run, changes, active); view.Frozen == "" {
+		view.Frozen, _ = treeForeignFreeze(run, jobs, active)
+	}
 	return nil
 }
 
@@ -284,14 +302,29 @@ func (e *Engine) checkForeignBeforeWriting(ctx context.Context, tx store.DBTX, p
 	if err := checkForeignRun(p, runAction(run), run.FolderID, changes); err != nil {
 		return err
 	}
-	if len(changes) == 0 {
+	jobs, err := TreeJobs(ctx, tx, run)
+	if err != nil {
+		var unreadable *pinnedDataError
+		if errors.As(err, &unreadable) {
+			return &ForeignChangeError{Message: "could not work out which AWS accounts the jobs the run starts change: " + err.Error()}
+		}
+		return err
+	}
+	if err := treeForeignRun(jobs, p, runAction(run)); err != nil {
+		return err
+	}
+	if len(changes) == 0 && len(jobs) == 0 {
 		return nil
 	}
 	active, err := store.ActiveFreezes(ctx, tx, e.now())
 	if err != nil {
 		return err
 	}
-	if reason, account := foreignFreeze(run, changes, active); reason != "" {
+	reason, account := foreignFreeze(run, changes, active)
+	if reason == "" {
+		reason, account = treeForeignFreeze(run, jobs, active)
+	}
+	if reason != "" {
 		return &ForeignChangeError{Message: fmt.Sprintf("this run changes AWS account %s, and a freeze holds it: %s", account, reason)}
 	}
 	return nil

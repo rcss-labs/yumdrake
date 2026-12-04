@@ -152,6 +152,13 @@ func (e *Engine) decide(ctx context.Context, p auth.Principal, runID int64, acti
 			if missing, ok := MayApproveForeign(p, run.FolderID, job, foreign); !ok {
 				return fmt.Errorf("%s %d: %w", action, runID, &ForeignChangeError{Message: "this run changes AWS accounts that need approval in " + missing + ", and you may not approve there"})
 			}
+			// One approval covers the jobs the run starts: the approver may approve each.
+			if err := checkTreeAuthority(p, auth.Approve, run); err != nil {
+				return fmt.Errorf("%s %d: %w", action, runID, err)
+			}
+			if err := checkTreeApprover(ctx, tx, p, run); err != nil {
+				return fmt.Errorf("%s %d: %w", action, runID, err)
+			}
 		}
 		if run.State != "waiting_approval" {
 			latest, found, err := store.LatestApproval(ctx, tx, runID)

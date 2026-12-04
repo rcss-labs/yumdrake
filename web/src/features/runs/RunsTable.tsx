@@ -65,6 +65,11 @@ export function RunsTable({ runs, showJob }: { runs: RunSummary[]; showJob: bool
         <>
           <Link to={`/runs/${run.id}`} className="mono">{`#${run.id}`}</Link>
           {run.restore_of != null && <div className="runs-quiet">{`Restore of #${run.restore_of}`}</div>}
+          {run.started_by_run != null && (
+            <div className="runs-quiet">
+              Started by run <Link to={`/runs/${run.started_by_run}`}>{`#${run.started_by_run}`}</Link>
+            </div>
+          )}
         </>
       ),
     },

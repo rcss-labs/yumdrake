@@ -122,6 +122,9 @@ func Compose(e Event, publicURL string) Message {
 		if e.RestoreNote != "" {
 			extra = append(extra, Block{"type": "section", "text": mrkdwn(slackEscape(e.RestoreNote))})
 		}
+		if len(e.ChildRuns) > 0 {
+			extra = append(extra, Block{"type": "section", "text": mrkdwn(slackEscape(childRunsLine(e.ChildRuns)))})
+		}
 		if e.RestoreRunID != 0 {
 			extra = append(extra, Block{"type": "section", "text": mrkdwn(restoreStartedLine(e.RestoreRunID))})
 		}

@@ -22,6 +22,27 @@ type Manifest struct {
 	RestoreOf       int64     `json:"restore_of,omitempty"` // source run id of a restore run; 0 for a deploy
 	Services        []Service `json:"services"`             // sorted by name
 	Checks          []Check   `json:"checks"`
+	// Children are the plans of the jobs the run's run-job steps start, resolved
+	// with this plan and pinned by its identity: the run a leg starts is made
+	// from them, never planned again.
+	Children []ChildPlan `json:"children,omitempty"`
+}
+
+// ChildPlan is the plan of one job started by a run-job step of the run.
+type ChildPlan struct {
+	Step     string   `json:"step"`
+	Job      string   `json:"job"`
+	Manifest Manifest `json:"manifest"`
+}
+
+// Child finds the plan of the job the named run-job step starts.
+func (m Manifest) Child(step string) (ChildPlan, bool) {
+	for _, child := range m.Children {
+		if child.Step == step {
+			return child, true
+		}
+	}
+	return ChildPlan{}, false
 }
 
 // Service is one service to deploy with the config it carries.
@@ -609,6 +630,16 @@ type Check struct {
 // The encoding is fixed by the struct field order below; do not reorder or
 // rename fields without a deliberate identity-version change.
 func Identity(m Manifest) string {
+	return identityOf(m)
+}
+
+type childInput struct {
+	Step string `json:"step"`
+	Job  string `json:"job"`
+	ID   string `json:"id"`
+}
+
+func identityOf(m Manifest) string {
 	type configInput struct {
 		Kind        string `json:"kind"`
 		Name        string `json:"name"`
@@ -634,6 +665,9 @@ func Identity(m Manifest) string {
 		InventoryCommit string         `json:"inventory_commit"`
 		JobCommit       string         `json:"job_commit"`
 		Services        []serviceInput `json:"services"`
+		// Children are the jobs the run starts, each by the identity of its plan:
+		// omitted when there are none, so a plan without run-job steps keeps its identity.
+		Children []childInput `json:"children,omitempty"`
 	}
 
 	canonical := input{
@@ -664,6 +698,9 @@ func Identity(m Manifest) string {
 		return a.ECSService < b.ECSService
 	})
 
+	for _, child := range m.Children {
+		canonical.Children = append(canonical.Children, childInput{Step: child.Step, Job: child.Job, ID: Identity(child.Manifest)})
+	}
 	// Marshaling plain strings and slices cannot fail.
 	raw, _ := json.Marshal(canonical)
 	sum := sha256.Sum256(raw)
@@ -675,6 +712,13 @@ func (m Manifest) Failed() []Check {
 	var failed []Check
 	for _, c := range m.Checks {
 		if c.Status == "failed" {
+			failed = append(failed, c)
+		}
+	}
+	// The plan problems of a job the run starts are the problems of the run.
+	for _, child := range m.Children {
+		for _, c := range child.Manifest.Failed() {
+			c.Name = "job " + child.Job + ": " + c.Name
 			failed = append(failed, c)
 		}
 	}
@@ -694,6 +738,14 @@ func (m Manifest) Redacted() Manifest {
 		}
 		s.Steps = RedactedSteps(s.Steps)
 		out.Services[i] = s
+	}
+	out.Children = make([]ChildPlan, len(m.Children))
+	for i, child := range m.Children {
+		child.Manifest = child.Manifest.Redacted()
+		out.Children[i] = child
+	}
+	if len(m.Children) == 0 {
+		out.Children = nil
 	}
 	return out
 }

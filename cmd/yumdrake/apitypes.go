@@ -47,21 +47,23 @@ type jobDetail struct {
 }
 
 type runSummary struct {
-	ID          int64      `json:"id"`
-	Kind        string     `json:"kind"`
-	JobSourceID int64      `json:"job_source_id"`
-	JobID       string     `json:"job_id"`
-	Environment string     `json:"environment"`
-	Label       string     `json:"label"`
-	State       string     `json:"state"`
-	WaitReason  string     `json:"wait_reason"`
-	EndReason   string     `json:"end_reason"`
-	ManifestID  string     `json:"manifest_id"`
-	RequestedBy int64      `json:"requested_by"`
-	Via         string     `json:"via"`
-	CreatedAt   time.Time  `json:"created_at"`
-	StartedAt   *time.Time `json:"started_at"`
-	FinishedAt  *time.Time `json:"finished_at"`
+	ID          int64  `json:"id"`
+	Kind        string `json:"kind"`
+	JobSourceID int64  `json:"job_source_id"`
+	JobID       string `json:"job_id"`
+	Environment string `json:"environment"`
+	Label       string `json:"label"`
+	State       string `json:"state"`
+	WaitReason  string `json:"wait_reason"`
+	EndReason   string `json:"end_reason"`
+	ManifestID  string `json:"manifest_id"`
+	RequestedBy int64  `json:"requested_by"`
+	Via         string `json:"via"`
+	// StartedByRun is the run whose run-job step started this one; nil for any other run.
+	StartedByRun *int64     `json:"started_by_run"`
+	CreatedAt    time.Time  `json:"created_at"`
+	StartedAt    *time.Time `json:"started_at"`
+	FinishedAt   *time.Time `json:"finished_at"`
 	// Summary is only read for the legs that failed with allow_failure.
 	Summary struct {
 		AllowedFailures []runFailure `json:"allowed_failures"`
@@ -148,7 +150,10 @@ type runDetail struct {
 	ApprovalRequired bool   `json:"approval_required"`
 	CancelRequested  bool   `json:"cancel_requested"`
 	// RestoreNote says why the automatic restore of a failed run was not made.
-	RestoreNote string       `json:"restore_note"`
+	RestoreNote string `json:"restore_note"`
+	// StartedRuns are the runs its run-job steps started; one the viewer may not
+	// look into has Visible false and only its step.
+	StartedRuns []startedRun `json:"started_runs"`
 	Approval    *runApproval `json:"approval"`
 	// ForeignChanges are the AWS accounts besides the environment's own that
 	// the run's steps change.
@@ -291,4 +296,13 @@ type manifestCheck struct {
 	Service string `json:"service"`
 	Status  string `json:"status"`
 	Detail  string `json:"detail"`
+}
+
+// startedRun is a run a run-job step started, as the run's detail lists it.
+type startedRun struct {
+	Step    string `json:"step"`
+	Visible bool   `json:"visible"`
+	Run     int64  `json:"run"`
+	JobID   string `json:"job_id"`
+	State   string `json:"state"`
 }

@@ -219,6 +219,16 @@ func (s *session) printRun(d runDetail) {
 	s.printf("Job: %s (%s run)\n", d.JobID, d.Kind)
 	s.printf("Environment: %s (%s)\n", d.Environment, d.Label)
 	s.printf("Started by: user %d via %s\n", d.RequestedBy, orDash(d.Via))
+	if d.StartedByRun != nil {
+		s.printf("Started by run %d (step run-job)\n", *d.StartedByRun)
+	}
+	for _, started := range d.StartedRuns {
+		if started.Visible {
+			s.printf("Started run %d of job %s from step %s: %s\n", started.Run, started.JobID, started.Step, started.State)
+		} else {
+			s.printf("Step %s started a run you may not look into\n", started.Step)
+		}
+	}
 	s.printf("Created: %s   Started: %s   Finished: %s\n", formatTime(d.CreatedAt), formatTimePtr(d.StartedAt), formatTimePtr(d.FinishedAt))
 	if d.CancelRequested {
 		s.printf("Cancel requested.\n")
