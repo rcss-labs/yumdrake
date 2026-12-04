@@ -18,6 +18,7 @@ Environment (default):
   YUMDRAKE_FT_PROJECT=yumdrake-demotest   YUMDRAKE_FT_PORT=18480 (the web application and API)
   YUMDRAKE_FT_FLOCI_PORT=18766            YUMDRAKE_FT_HELPER_PORT=18481
   YUMDRAKE_FT_REGISTRY_PORTS=5500-5599
+  YUMDRAKE_FT_PLAIN=1  start the ordinary demo without the overlay (use another project name and ports)
 
 Exit codes: 0 done, 1 failure, 2 usage error, 3 Docker is not available.
 USAGE
@@ -69,24 +70,35 @@ grep -vE '^(YUMDRAKE_HTTP_PORT|YUMDRAKE_PUBLIC_URL|YUMDRAKE_IMAGE_REPO|YUMDRAKE_
 	echo "YUMDRAKE_DEMO_CERTS_DIR=$certs_dir"
 } >>"$env_file"
 
+# YUMDRAKE_FT_PLAIN=1 starts the ordinary demo (no overlay): to show that the feature material is not part of it.
+overlay=(-f "$compose_dir/compose.features.yaml")
+[ -z "${YUMDRAKE_FT_PLAIN:-}" ] || overlay=()
+
 compose() {
 	docker compose -p "$project" --project-directory "$compose_dir" --env-file "$env_file" \
-		-f "$compose_dir/compose.yaml" -f "$compose_dir/compose.demo.yaml" -f "$compose_dir/compose.features.yaml" "$@"
+		-f "$compose_dir/compose.yaml" -f "$compose_dir/compose.demo.yaml" "${overlay[@]}" "$@"
 }
 
 if [ "$action" = "down" ]; then
 	"$repo_root/scripts/floci-clean.sh" --network "$network"
+	# Floci's registries all use one Docker volume (floci-aws-ecr-registry-data): an image that is already there under
+	# the same repository and tag is not pushed again, so a rebuilt demo binary would never reach it. Only the
+	# repositories this feature copy creates and no other demo has (see cmd/yumdrake-demo/features.go) are emptied.
+	for repository in yd-batch-demo-dev yd-promote-src-demo; do
+		docker exec "$registry_name" sh -c "rm -rf /var/lib/registry/docker/registry/v2/repositories/*/*/$repository" >/dev/null 2>&1 || true
+	done
 	docker rm -f "$registry_name" >/dev/null 2>&1 || true
 	compose down -v --remove-orphans
-	# Floci runs a task from the image the Docker daemon already has under the same name: a stale copy from an earlier
-	# copy of this project (same port, repository and tag) would run old code. Only the names under this project's own
-	# Floci port are removed.
-	for image in $(docker images --format '{{.Repository}}@{{.Digest}}' | grep -F ".localhost:${floci_port}/" || true); do
-		docker rmi "$image" >/dev/null 2>&1 || true
-	done
-	for image in $(docker images --format '{{.Repository}}:{{.Tag}}' | grep -F ".localhost:${floci_port}/" || true); do
-		docker rmi "$image" >/dev/null 2>&1 || true
-	done
+	# Floci runs a task from the image the Docker daemon already holds under the same name. The copies of these two
+	# repositories are removed, unless another Compose project publishes this Floci port (then the names are not ours).
+	other="$(docker ps --filter "publish=$floci_port" --format '{{.Label "com.docker.compose.project"}}' | grep -vx "$project" || true)"
+	if [ -n "$other" ]; then
+		echo "demo-new-features-up: port $floci_port is also published by project(s) $other: the Docker images are left alone" >&2
+	else
+		for image in $(docker images --format '{{.Repository}}:{{.Tag}}' | grep -E "\.localhost:${floci_port}/(yd-batch-demo-dev|yd-promote-src-demo)" || true); do
+			docker rmi "$image" >/dev/null 2>&1 || true
+		done
+	fi
 	exit 0
 fi
 

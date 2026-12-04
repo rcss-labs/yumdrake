@@ -30,18 +30,10 @@ SECRET_VALUES = {  # public demo values, see cmd/yumdrake-demo/features.go
 
 # --- output ------------------------------------------------------------------------------------------------------
 
-# Failures already reported as bugs whose fix is in a pull request not yet merged: still counted as FAIL, only named.
-KNOWN_FAILURES = {
-    "file accepted (yumdrake validate): run-job-output-read": "known bug: run-job's fixed outputs `run` and `result` cannot be read by any step (internal/spec/outputs.go: a run-job step has no group); fix in another pull request",
-    "run-job: a parent step ordered by needs before the child": "known bug: the child's pinned plan is invalidated when an earlier parent step changed the same service; fix in another pull request",
-}
-
-
 def check(feature, expected, observed, ok):
     verdict = "PASS" if ok else "FAIL"
     RESULTS.append(verdict)
-    known = next((why for key, why in KNOWN_FAILURES.items() if feature.startswith(key)), "") if not ok else ""
-    print(f"{verdict}{' (KNOWN: ' + known + ')' if known else ''} | {feature} | expected: {expected} | observed: {observed}", flush=True)
+    print(f"{verdict} | {feature} | expected: {expected} | observed: {observed}", flush=True)
     return ok
 
 
@@ -351,7 +343,7 @@ def t_allow_failure():
           describe(run), run["state"] == "succeeded" and (run.get("end_reason") or "").startswith("Succeeded with warnings: warm failed for batch")
           and bool(warm) and warm["state"] == "failed" and warm.get("allowed") is True and bool(after) and after["state"] == "succeeded" and len(allowed) == 1)
     slack_texts(1)
-    time.sleep(8)
+    wait_for(lambda: any(h["body"] and h["body"].get("event") == "succeeded" for h in received()["hooks"]), 60, 2)
     got = received()
     done = [h["body"] for h in got["hooks"] if h["body"] and h["body"].get("event") == "succeeded"]
     check(f"{f}: the webhook says Succeeded with warnings and lists the allowed failure", "event succeeded; reason 'Succeeded with warnings: warm failed for batch'; allowed_failures [{step: warm, service: batch}]",
@@ -376,13 +368,15 @@ def t_afterwards():
     f = "always step failing after a good run"
     reset_helper()
     run = run_job("ft-afterwards", batch(), {})
-    time.sleep(10)
     texts = [m["text"] for m in received()["slack"]]
-    status, runs = api("GET", "/api/v1/runs?limit=10")
+    _, job = api("GET", "/api/v1/jobs/ft-afterwards")
+    status, runs = api("GET", f"/api/v1/runs?job={job.get('id')}&limit=100")
     restores = [r for r in runs["runs"] if r.get("restore_of") == run.get("id")]
+    text = log_text(run["id"])
+    skipped = (leg(run, "must-not-run") or {}).get("state")
     check(f"{f}: ends failed with 'Failed afterwards: bad-always'; on_failure and the automatic restore do not start", "failed; reason 'Failed afterwards: bad-always'; no ON_FAILURE message; no restore run",
-          describe(run) + f"; slack {texts}; restore runs {len(restores)}",
-          run["state"] == "failed" and (run.get("end_reason") or "").startswith("Failed afterwards: bad-always") and not any("ON_FAILURE" in t for t in texts) and not restores)
+          describe(run) + f"; on_failure step {skipped}; slack {texts}; restore runs {len(restores)}",
+          run["state"] == "failed" and (run.get("end_reason") or "").startswith("Failed afterwards: bad-always") and skipped == "skipped" and not any("ON_FAILURE" in t for t in texts) and not restores and "Restore run" not in text)
 
 
 def t_approval():
@@ -458,7 +452,7 @@ def t_notify():
     f = "notify.on, notify.webhook"
     reset_helper()
     run = run_job("ft-notify", batch(), {})
-    time.sleep(8)
+    wait_for(lambda: any(h["body"] and h["body"].get("event") == "succeeded" for h in received()["hooks"]) and len(received()["slack"]) >= 2, 60, 2)
     got = received()
     events = [h["body"]["event"] for h in got["hooks"] if h["body"]]
     sigs = [h["signature_ok"] for h in got["hooks"]]
@@ -469,7 +463,7 @@ def t_notify():
           str(slack), len(slack) == 2 and all(c == "#ft-notify" for c, _ in slack))
     reset_helper()
     run = run_job("ft-notify", batch(), {"fail": True})
-    time.sleep(8)
+    wait_for(lambda: any(h["body"] and h["body"].get("event") == "partially_succeeded" for h in received()["hooks"]), 60, 2)
     got = received()
     events = [h["body"]["event"] for h in got["hooks"] if h["body"]]
     failed = [h["body"] for h in got["hooks"] if h["body"] and h["body"]["event"] == "partially_succeeded"]
@@ -635,7 +629,8 @@ def t_log_check():
     if status != 201:
         check(f"{f}: matching lines fail the run", "failed", f"{status} {short(body)}", False)
         return
-    time.sleep(25)
+    wait_for(lambda: api("GET", f"/api/v1/runs/{body['id']}")[1].get("state") == "running", 120, 2)
+    time.sleep(5)  # the watch has started: lines are read from when it began
     put_logs(["INFO fine", "ERROR something broke", "ERROR again"])
     run = wait_run(body["id"], 420)
     text = log_text(run["id"])
