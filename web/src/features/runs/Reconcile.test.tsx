@@ -42,6 +42,7 @@ describe('intendedOperation', () => {
     ['asg-action', "Stop, start, resize or refresh the Auto Scaling groups of billing (check the groups' sizes and instance refreshes in the EC2 console)"],
     ['ecs-scale', "Set the desired count and auto scaling bounds of billing (the run's plan lists the numbers; check the service's present size)"],
     ['ecs-run-task', 'Start a one-off task of billing (look in its cluster for a task tagged yumdrake:run and yumdrake:leg with this run and leg, and stop it if it still runs)'],
+    ['log-check', "Watch billing's log for matching lines (nothing is changed, so there is nothing to undo)"],
     ['lambda-deploy', "Update the code of billing's Lambda function, publish a version and move its alias (check the function's code and alias in the Lambda console)"],
     ['lambda-invoke', "Call billing's Lambda function (check its log in CloudWatch to see whether it ran: the call is never repeated)"],
     ['restore-lambda', "Point the alias of billing's Lambda function back (check where the alias points in the Lambda console)"],
