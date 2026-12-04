@@ -276,7 +276,7 @@ func (c *Client) dispatch(ctx context.Context, path string, payload any) (int, [
 		if errors.As(err, &ue) {
 			err = ue.Err
 		}
-		return 0, nil, fmt.Errorf("%s: request failed: %v: %w", label, err, ErrDispatchUnanswered)
+		return 0, nil, fmt.Errorf("%s: request failed: %w: %w", label, err, ErrDispatchUnanswered)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
