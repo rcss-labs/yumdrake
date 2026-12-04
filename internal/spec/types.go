@@ -372,6 +372,10 @@ type Step struct {
 	// Retry says the step may be tried again after a leg fails; nil means once.
 	Retry *Retry `json:"retry,omitempty"`
 
+	// AllowFailure says a leg of the step that fails (after its tries) does not
+	// fail the run. It is read as a literal boolean only.
+	AllowFailure bool `json:"allow_failure,omitempty"`
+
 	// verify with a URL, or with Health: the URL, status and text come from
 	// the service's health block (see WithHealth).
 	Health       bool   `json:"health,omitempty"`

@@ -84,6 +84,17 @@ func ParseSteps(file string, data []byte) (steps StepsFile, problems Problems) {
 			p.add(value.Line, "{param.%s} cannot be used in health: whether a step checks the service's health block cannot come from a param", paramNameIn(value.Value))
 			p.problems[len(p.problems)-1].step = stepNameOf(node)
 		}
+		if value := mappingNode(node, "allow_failure"); value != nil {
+			// Whether a failure fails the run is part of the plan the approver reads.
+			switch {
+			case value.Kind != yaml.ScalarNode:
+				p.add(value.Line, "{param.x} cannot be used in allow_failure: it must be written as true or false, found %s", describe(value))
+				p.problems[len(p.problems)-1].step = stepNameOf(node)
+			case strings.Contains(value.Value, "{param."):
+				p.add(value.Line, "{param.%s} cannot be used in allow_failure: whether a step may fail cannot come from a param; write true or false", paramNameIn(value.Value))
+				p.problems[len(p.problems)-1].step = stepNameOf(node)
+			}
+		}
 		if use := mappingValue(node, "use"); use != nil && use.Value == "lambda-deploy" {
 			// Whether from starts with s3:// picks which checks run on it, as use
 			// and do pick them for the whole step.
@@ -174,6 +185,19 @@ func (p *parser) params(n *yaml.Node) []string {
 }
 
 // mappingValue is the scalar value of key in a mapping node, or nil.
+// mappingNode is the value of key in a mapping, whatever its kind.
+func mappingNode(n *yaml.Node, key string) *yaml.Node {
+	if n.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if n.Content[i].Value == key {
+			return n.Content[i+1]
+		}
+	}
+	return nil
+}
+
 func mappingValue(n *yaml.Node, key string) *yaml.Node {
 	if n.Kind != yaml.MappingNode {
 		return nil

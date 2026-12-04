@@ -310,6 +310,17 @@ func validateWorkspaceReads(job Job, add addProblem) {
 				add(step.Line, "step %q reads %q from the workspace, but no step it needs writes that path (a step writes with s3-action get or run-code keep, and must be listed in needs, directly or through other steps)", step.Name, read)
 				continue
 			}
+			for _, target := range needed {
+				if !target.AllowFailure {
+					continue
+				}
+				for _, written := range target.WorkspaceWrites() {
+					if WorkspaceCovers(written, read) || (step.Use == "run-code" && WorkspaceUnder(written, read)) {
+						add(step.Line, "%s", readsAllowedMessage(step.Name, target.Name))
+						break
+					}
+				}
+			}
 			writers := writersOf(needed, read)
 			if last := graph.lastWriters(writers); len(last) > 1 && !anyHasWhen(last) {
 				// With a when on a writer, validateWorkspaceWritersRun decides: two
@@ -400,6 +411,12 @@ func validateWorkspaceWritersRun(job Job, inv Inventory, add addProblem) {
 			}
 		}
 	}
+}
+
+// readsAllowedMessage refuses a step that reads what a step allowed to fail
+// writes: a failed writer leaves nothing to read.
+func readsAllowedMessage(reader, writer string) string {
+	return fmt.Sprintf("step %q reads what step %q writes, and %q may fail (allow_failure: true), so what it writes may not be there", reader, writer, writer)
 }
 
 func anyHasWhen(steps []Step) bool {
