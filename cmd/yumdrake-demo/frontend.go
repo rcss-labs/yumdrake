@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/rcss-labs/yumdrake/test/awstest"
@@ -51,6 +52,9 @@ type frontendStack struct {
 	DistributionIDs map[string]string
 	// EdgeDistributionID is the id of the feature tests' distribution with two origins (see features.go).
 	EdgeDistributionID string
+	// Subnet and SecurityGroup are the ones of the platform account's default VPC, which the runner's run-code
+	// steps start their one-off task in. The emulator generates their ids, so the runner is told them after seeding.
+	Subnet, SecurityGroup string
 }
 
 // seedFrontend seeds the frontend's resources and returns the distribution ids. It is idempotent.
@@ -61,6 +65,7 @@ func seedFrontend(w *awstest.World, opts awstest.StackOptions) *frontendStack {
 	platform.EnsureBucket(names.Bucket, false)
 	platform.EnsureCluster(awstest.Region, names.Cluster)
 	platform.EnsureLogGroup(awstest.Region, names.LogGroup)
+	stack.Subnet, stack.SecurityGroup = platform.Subnet(awstest.Region), platform.SecurityGroup(awstest.Region)
 
 	// The builds are in the first environment's account; the other accounts read them (versions.account, from_account).
 	builds := w.Account(opts.Environments[0].Account)
@@ -155,6 +160,33 @@ func platformFiles(dir string, replace map[string]string) (map[string][]byte, er
 		return nil
 	})
 	return files, err
+}
+
+// runCodeSettings is the file the runner reads at start (compose.demo.yaml): the settings of run-code that name
+// what the emulator generated. One KEY=value per line, the shell's own syntax.
+func runCodeSettings(stack *frontendStack) string {
+	return "YUMDRAKE_RUN_CODE_SUBNETS=" + stack.Subnet + "\nYUMDRAKE_RUN_CODE_SECURITY_GROUPS=" + stack.SecurityGroup + "\n"
+}
+
+var (
+	subnetIDPattern        = regexp.MustCompile(`^subnet-[A-Za-z0-9-]+$`)
+	securityGroupIDPattern = regexp.MustCompile(`^sg-[A-Za-z0-9-]+$`)
+)
+
+// writeRunCodeSettings writes runCodeSettings to path, whole or not at all, so a runner never reads half of it.
+func writeRunCodeSettings(path string, stack *frontendStack) error {
+	// The runner's shell sources the file, so only plain ids may reach it.
+	if !subnetIDPattern.MatchString(stack.Subnet) {
+		return fmt.Errorf("the local AWS gave the run-code subnet %q, which is not a subnet id", stack.Subnet)
+	}
+	if !securityGroupIDPattern.MatchString(stack.SecurityGroup) {
+		return fmt.Errorf("the local AWS gave the run-code security group %q, which is not a security group id", stack.SecurityGroup)
+	}
+	temporary := path + ".tmp"
+	if err := os.WriteFile(temporary, []byte(runCodeSettings(stack)), 0o644); err != nil { //nolint:gosec // public demo ids, read by the runner's user
+		return err
+	}
+	return os.Rename(temporary, path)
 }
 
 // distributionStandIn is the id the sample service file writes for an environment's distribution until the

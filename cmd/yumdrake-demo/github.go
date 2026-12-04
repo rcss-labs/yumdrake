@@ -20,7 +20,7 @@ const (
 	// demoMainCommit is the head of main; the inventory is active when it is the active commit. Change it whenever
 	// the sample files change: Yumdrake reads a commit once, so a demo that has already run picks up new files only
 	// under a new commit id.
-	demoMainCommit = "1111111111111111111111111111111111111119"
+	demoMainCommit = "1111111111111111111111111111111111111120"
 )
 
 // The env files of the config repository. The running version (the one the seeded services run and the
@@ -32,15 +32,13 @@ var (
 	configDevWebEnv = []byte("API_KEY=demo-dev-key\nLOG_LEVEL=debug\n")
 )
 
-// newDemoGitHub builds the fake GitHub (not listening: serve its Handler): the sample data in dataDir as the
-// platform repository's main branch, and the config repository with a branch for every version and one for dev.
-func newDemoGitHub(dataDir string) (*fakegithub.Server, error) {
+// newDemoGitHub builds the fake GitHub (not listening: serve its Handler): the config repository with a branch for
+// every version and one for dev. The platform repository is not served yet: its files name the distributions by
+// stand-in ids until the emulator's real ones are known, and an orchestrator that is already polling would read
+// (once, for that commit) the files with the stand-ins. publishPlatform adds it.
+func newDemoGitHub() (*fakegithub.Server, error) {
 	gh := fakegithub.NewUnstarted(demoGitHubToken)
 	gh.ProtectAllBranches(true) // so a non-admin can register the demo's jobs
-	if err := gh.LoadDir(demoRepo, demoMainCommit, dataDir); err != nil {
-		return nil, fmt.Errorf("load the sample data: %w", err)
-	}
-	gh.SetHead(demoRepo, demoBranch, demoMainCommit)
 
 	files := func(web, api []byte) map[string][]byte {
 		out := map[string][]byte{}
@@ -67,4 +65,21 @@ func newDemoGitHub(dataDir string) (*fakegithub.Server, error) {
 	})
 	gh.SetHead(demoAppRepo, "main", "a99c0ffee000000000000000000000000000a001")
 	return gh, nil
+}
+
+// publishPlatform serves the sample data in dataDir as the platform repository's main branch, with the stand-in ids
+// of the distributions replaced by the ones the emulator gave.
+func publishPlatform(gh *fakegithub.Server, dataDir string, frontend *frontendStack) error {
+	replace := map[string]string{}
+	for env, id := range frontend.DistributionIDs {
+		replace[distributionStandIn(env)] = id
+	}
+	replace[edgeStandIn] = frontend.EdgeDistributionID
+	files, err := platformFiles(dataDir, replace)
+	if err != nil {
+		return fmt.Errorf("read the sample platform files: %w", err)
+	}
+	gh.AddCommit(demoRepo, demoMainCommit, files)
+	gh.SetHead(demoRepo, demoBranch, demoMainCommit)
+	return nil
 }

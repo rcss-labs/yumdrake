@@ -77,18 +77,24 @@ services:
       YUMDRAKE_ROLLOUT_POLL: 2s
       YUMDRAKE_ROLLOUT_TIMEOUT: 5m
       # What the frontend steps need (the demo site). The workspace bucket, the cluster and the log group are in
-      # the platform account, which is the runner's own identity here (demo.env); the subnet and the security
-      # group are the ones Floci gives every account's default VPC. The one-off task is a container Floci starts
-      # next to the others on this project's network, so it reaches Floci's S3 at http://floci:4566.
+      # the platform account, which is the runner's own identity here (demo.env). The subnet and the security group
+      # are the ones Floci gives the account's default VPC, under ids it generates: the demo helper looks them up
+      # after seeding and writes them to /run-code/env, which the entrypoint below reads before the runner starts
+      # (YUMDRAKE_RUN_CODE_SUBNETS and YUMDRAKE_RUN_CODE_SECURITY_GROUPS). The one-off task is a container Floci
+      # starts next to the others on this project's network, so it reaches Floci's S3 at http://floci:4566.
       YUMDRAKE_WORKSPACE_BUCKET: yd-ws-demo
       YUMDRAKE_RUN_CODE_CLUSTER: yd-run-demo
-      YUMDRAKE_RUN_CODE_SUBNETS: subnet-default-us-east-1-a
-      YUMDRAKE_RUN_CODE_SECURITY_GROUPS: sg-default-us-east-1
       YUMDRAKE_RUN_CODE_EXECUTION_ROLE_ARN: arn:aws:iam::333333333333:role/yd-run-exec
       YUMDRAKE_RUN_CODE_LOG_GROUP: /yd/run-demo
       YUMDRAKE_RUN_CODE_S3_ENDPOINT: http://floci:4566
+    entrypoint: ["/bin/sh", "-c", "set -a && . /run-code/env && exec /yumdrake-runner \"$$@\"", "yumdrake-runner"]
+    volumes:
+      - run-code:/run-code:ro
     depends_on:
       floci:
+        condition: service_healthy
+      # The helper has written /run-code/env once it is healthy.
+      demo:
         condition: service_healthy
 
   floci:
@@ -131,6 +137,10 @@ services:
       YUMDRAKE_PUBLIC_URL: ${YUMDRAKE_PUBLIC_URL}
       YUMDRAKE_DATABASE_URL: postgres://yumdrake@postgres:5432/yumdrake?sslmode=disable
       PGPASSWORD: ${YUMDRAKE_DATABASE_PASSWORD}
+      # Where it writes the ids of Floci's default subnet and security group for the runner (a volume it shares).
+      YUMDRAKE_DEMO_RUN_CODE_FILE: /run-code/env
+    volumes:
+      - run-code:/run-code
     # No published port: only the orchestrator (the fake GitHub) talks to it.
     depends_on:
       orchestrator:
@@ -155,3 +165,7 @@ services:
         limits:
           cpus: "0.5"
           memory: 256m
+
+volumes:
+  # The run-code settings the demo helper learns from Floci, for the runner.
+  run-code:
