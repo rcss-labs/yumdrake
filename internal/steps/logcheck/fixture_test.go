@@ -91,6 +91,8 @@ type fakeAWS struct {
 	pageSize int
 	// emptyFirstPage makes every read start with a page that has no events and a token.
 	emptyFirstPage bool
+	// forceMorePages makes every page carry a token, so the log never ends.
+	forceMorePages bool
 	// failReads maps the number of the read call (1-based, counted over all calls) to the error it fails with.
 	failReads func(n int, now time.Time) error
 	reads     []readCall
@@ -138,10 +140,16 @@ func (f *fakeAWS) lastRead() readCall {
 
 type apiError struct{ code string }
 
-func (e apiError) Error() string                 { return "secret detail of " + e.code }
-func (e apiError) ErrorCode() string             { return e.code }
-func (e apiError) ErrorMessage() string          { return "secret detail" }
-func (e apiError) ErrorFault() smithy.ErrorFault { return smithy.FaultServer }
+func (e apiError) Error() string        { return "secret detail of " + e.code }
+func (e apiError) ErrorCode() string    { return e.code }
+func (e apiError) ErrorMessage() string { return "secret detail" }
+func (e apiError) ErrorFault() smithy.ErrorFault {
+	switch e.code {
+	case "AccessDeniedException", "InvalidParameterException", "ResourceNotFoundException", "BadGateway":
+		return smithy.FaultClient
+	}
+	return smithy.FaultServer
+}
 
 func (f *fakeAWS) FilterLogEvents(_ context.Context, in *cloudwatchlogs.FilterLogEventsInput, _ ...func(*cloudwatchlogs.Options)) (*cloudwatchlogs.FilterLogEventsOutput, error) {
 	f.mu.Lock()
@@ -180,12 +188,13 @@ func (f *fakeAWS) FilterLogEvents(_ context.Context, in *cloudwatchlogs.FilterLo
 	if f.emptyFirstPage && token == "" {
 		return &cloudwatchlogs.FilterLogEventsOutput{NextToken: aws.String("0")}, nil
 	}
+	offset = min(offset, len(matching))
 	end := min(offset+f.pageSize, len(matching))
 	out := &cloudwatchlogs.FilterLogEventsOutput{}
 	for _, e := range matching[offset:end] {
 		out.Events = append(out.Events, cwtypes.FilteredLogEvent{EventId: aws.String(e.id), Timestamp: aws.Int64(e.at.UnixMilli()), Message: aws.String(e.message)})
 	}
-	if end < len(matching) {
+	if end < len(matching) || f.forceMorePages {
 		out.NextToken = aws.String(strconv.Itoa(end))
 	}
 	return out, nil

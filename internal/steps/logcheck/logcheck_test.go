@@ -4,13 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	ecstypes "github.com/aws/aws-sdk-go-v2/service/ecs/types"
+
+	smithyhttp "github.com/aws/smithy-go/transport/http"
 
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 )
@@ -252,6 +256,51 @@ func TestPermanentReadErrorsFailTheLegAtOnce(t *testing.T) {
 				t.Errorf("calls %d, sleeps %d: the leg went on after a permanent error", f.aws.calls, f.clock.sleeps)
 			}
 		})
+	}
+}
+
+// A server fault, or a 5xx status whose code the step does not know (a gateway
+// error), is trouble on the other side that waiting may cure.
+func TestServerTroubleOfAnUnknownCodeIsRetried(t *testing.T) {
+	gateway := &awshttp.ResponseError{ResponseError: &smithyhttp.ResponseError{
+		Response: &smithyhttp.Response{Response: &http.Response{StatusCode: 502}}, Err: apiError{"BadGateway"}}}
+	for name, failure := range map[string]error{"a server fault of an unknown code": apiError{"SomethingBrokeException"}, "a 502 of an unknown code": gateway} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.aws.failReads = func(_ int, now time.Time) error {
+				if now.After(at(30)) && now.Before(at(90)) {
+					return failure
+				}
+				return nil
+			}
+			f.want(f.run(), "succeeded")
+		})
+	}
+}
+
+// The step's own limit on pages cannot be cured by waiting either.
+func TestTooManyPagesIsPermanent(t *testing.T) {
+	f := newFixture(t)
+	f.aws.pageSize = 1
+	f.plan.MaxMatches = maxPages * 2
+	f.aws.add(groupWeb, "ERROR a", at(10), t0)
+	f.aws.add(groupWeb, "ERROR b", at(11), t0)
+	f.aws.forceMorePages = true
+	out := f.run()
+	f.want(out, "failed")
+	if !strings.Contains(out.FailureShort+out.FailureDetail+f.log(), "more pages") || f.clock.sleeps != 0 {
+		t.Errorf("sleeps %d, outcome %q %q", f.clock.sleeps, out.FailureShort, out.FailureDetail)
+	}
+}
+
+// Looking for the log groups: a denied read fails at once, throttling is retried.
+func TestTheSearchForLogGroupsFailsAtOnceOnAPermanentError(t *testing.T) {
+	f := newFixture(t)
+	f.aws.ecsErr = apiError{"AccessDeniedException"}
+	out := f.run()
+	f.want(out, "failed")
+	if !strings.Contains(out.FailureShort+out.FailureDetail, "AccessDeniedException") || f.aws.ecsCalls != 1 || f.clock.sleeps != 0 {
+		t.Errorf("ECS calls %d, sleeps %d, outcome %q %q", f.aws.ecsCalls, f.clock.sleeps, out.FailureShort, out.FailureDetail)
 	}
 }
 

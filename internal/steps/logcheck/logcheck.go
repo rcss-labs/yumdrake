@@ -339,6 +339,10 @@ func (l *leg) findGroups() *queue.Outcome {
 			l.env.Log("warn", "Stopped while looking for the log groups; the outcome is not known.")
 			return l.stopped("unknown", "stopped while looking for the log groups", "")
 		}
+		if !retryable(err) {
+			l.env.Log("error", "The service's task definition could not be read ("+resolve.ErrorCode(err)+"); waiting would not help.")
+			return l.stopped("failed", "could not read the service's task definition: "+resolve.ErrorCode(err), resolve.ErrorDetail("ecs:DescribeTaskDefinition", err))
+		}
 		if l.env.CancelRequested(l.ctx) {
 			l.env.Log("warn", "Cancelled while looking for the log groups.")
 			return l.stopped("cancelled", "cancelled while looking for the log groups", "")
@@ -437,8 +441,9 @@ func (l *leg) watch() queue.Outcome {
 		case l.ctx.Err() != nil:
 			continue // reported at the top of the loop
 		case !retryable(err):
-			l.env.Log("error", "The log could not be read ("+resolve.ErrorCode(err)+"); waiting would not help.")
-			return l.end("failed", "could not read the log: "+resolve.ErrorCode(err), resolve.ErrorDetail("logs:FilterLogEvents", err))
+			reason := permanentReason(err)
+			l.env.Log("error", "The log could not be read ("+reason+"); waiting would not help.")
+			return l.end("failed", "could not read the log: "+reason, resolve.ErrorDetail("logs:FilterLogEvents", err))
 		default:
 			if failingSince.IsZero() {
 				failingSince = now
@@ -469,6 +474,19 @@ type permanentError struct{ msg string }
 
 func (e permanentError) Error() string { return e.msg }
 
+// permanentReason names why a read failed for good: the step's own words, or
+// the service's error code.
+func permanentReason(err error) string {
+	var permanent permanentError
+	if errors.As(err, &permanent) {
+		return permanent.msg
+	}
+	if code := resolve.ErrorCode(err); code != "" {
+		return code
+	}
+	return "RequestFailed"
+}
+
 // retryable says whether a failed read is worth repeating: throttling, server
 // trouble and transport errors are; any other error code of the service
 // (an invalid pattern, access denied, a missing log group) is not.
@@ -477,8 +495,15 @@ func retryable(err error) bool {
 	if errors.As(err, &permanent) {
 		return false
 	}
+	var response *awshttp.ResponseError
+	if errors.As(err, &response) && response.HTTPStatusCode() >= 500 {
+		return true
+	}
 	var api smithy.APIError
 	if errors.As(err, &api) {
+		if api.ErrorFault() == smithy.FaultServer {
+			return true
+		}
 		code := api.ErrorCode()
 		for _, part := range []string{"Throttl", "RequestLimitExceeded", "ServiceUnavailable", "InternalFailure", "InternalServer", "RequestTimeout", "SlowDown", "TooManyRequests"} {
 			if strings.Contains(code, part) {
@@ -487,9 +512,8 @@ func retryable(err error) bool {
 		}
 		return false
 	}
-	var response *awshttp.ResponseError
-	if errors.As(err, &response) {
-		return response.HTTPStatusCode() >= 500
+	if response != nil {
+		return false
 	}
 	return true
 }
