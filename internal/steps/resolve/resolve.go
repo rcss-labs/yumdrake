@@ -180,6 +180,8 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 	// its steps change besides the environment's own.
 	var planJob spec.Job
 	var planInv spec.Inventory
+	// The values of the job's inputs, fixed when the run was created.
+	var inputs map[string]string
 	// Only a plan reads env files (a restore never does), so only it sets this.
 	var configFallback bool
 	if run.Kind == "restore" {
@@ -202,7 +204,11 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 			}
 		}
 		planJob, planInv = job, inv
-		targets, err = targetsOf(run.Selection, job, inv, spec.Environment{Name: run.Environment, Label: run.Label, AWSAccount: run.AWSAccount})
+		if inputs, err = engine.DecodeInputs(run.Inputs); err != nil {
+			env.Log("error", "Could not read the run's inputs: "+err.Error())
+			return failed("could not read the run's inputs", err.Error())
+		}
+		targets, err = targetsOf(run.Selection, job, inv, spec.Environment{Name: run.Environment, Label: run.Label, AWSAccount: run.AWSAccount}, inputs)
 		if err != nil {
 			env.Log("error", "Could not work out the services of the run: "+err.Error())
 			return failed("the run's selection does not match its inventory snapshot", err.Error())
@@ -214,7 +220,7 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 	env.Log("info", fmt.Sprintf("Resolving %d services for %s (%s) in account %s.", len(targets), run.Environment, run.Label, run.AWSAccount))
 
 	r := &resolution{
-		x: x, env: env, run: run, configFallback: configFallback,
+		x: x, env: env, run: run, configFallback: configFallback, inputs: inputs,
 		session: fmt.Sprintf("yumdrake-runner-run-%d", run.ID),
 		clients: map[string]*clientsEntry{}, sources: map[string]*sourceEntry{},
 	}
@@ -275,7 +281,7 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 				return failed("could not read the run's selection", err.Error())
 			}
 			var err error
-			if changes, err = engine.ForeignChangesOf(planJob, planInv, run.Environment, sel); err != nil {
+			if changes, err = engine.ForeignChangesOfWithInputs(planJob, planInv, run.Environment, sel, inputs); err != nil {
 				env.Log("error", "Could not work out the accounts the run changes: "+err.Error())
 				return failed("could not work out the accounts the run changes", err.Error())
 			}
@@ -327,7 +333,7 @@ func failed(short, detail string) queue.Outcome {
 // each gets (the service's override, else its group's) and its entry for the
 // environment in the inventory snapshot. A service of a group that needs no
 // version (see spec.Job.GroupNeedsVersion) may have none.
-func targetsOf(rawSelection []byte, job spec.Job, inv spec.Inventory, environmentOf spec.Environment) ([]target, error) {
+func targetsOf(rawSelection []byte, job spec.Job, inv spec.Inventory, environmentOf spec.Environment, inputs map[string]string) ([]target, error) {
 	environment := environmentOf.Name
 	var selection engine.Selection
 	if err := json.Unmarshal(rawSelection, &selection); err != nil {
@@ -362,7 +368,7 @@ func targetsOf(rawSelection []byte, job spec.Job, inv spec.Inventory, environmen
 			}
 			// A step skipped for this service by its when covers nothing; one whose
 			// when cannot be evaluated stays, so that the plan reports why.
-			values := spec.PlaceholderValues(environmentOf, name, entry.Vars, version, "")
+			values := spec.PlaceholderValuesWithInputs(environmentOf, name, entry.Vars, version, "", inputs)
 			runs := func(step spec.Step) bool {
 				applies, err := step.RunsFor(entry, values)
 				return err != nil || applies
@@ -443,6 +449,8 @@ type resolution struct {
 	// configFallback is the environment's setting, read from the inventory
 	// snapshot the run was planned against.
 	configFallback bool
+	// inputs are the values of the job's inputs, fixed when the run was created.
+	inputs map[string]string
 
 	mu      sync.Mutex
 	clients map[string]*clientsEntry // by account and region

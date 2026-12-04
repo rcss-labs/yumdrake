@@ -14,6 +14,9 @@ type Schedule struct {
 	JobSourceID int64
 	Environment string
 	Selection   []byte // JSON, the API's shape: {group: {version, services}}
+	// Inputs is a JSON object of the job's inputs to the values the person gave
+	// (as text); "{}" for none. They are checked again at each firing.
+	Inputs      []byte
 	Kind        string // "once" | "weekly"
 	Weekdays    []int  // 0 = Sunday .. 6; weekly only
 	LocalTime   string // HH:MM in Timezone; weekly only
@@ -55,7 +58,7 @@ type ScheduleFilter struct {
 }
 
 const scheduleColumns = `s.id, s.name, s.job_source_id, s.environment, s.selection, s.kind, s.weekdays, s.local_time,
-	s.once_at, s.timezone, s.state, s.pause_reason, s.owner_id, s.next_fire_at, s.last_run_id, s.created_at, s.updated_at`
+	s.once_at, s.timezone, s.state, s.pause_reason, s.owner_id, s.next_fire_at, s.last_run_id, s.created_at, s.updated_at, s.inputs`
 
 // scheduleViewColumns adds the joined, read-only fields.
 const scheduleViewColumns = scheduleColumns + `, u.name, j.job_id, j.title,
@@ -71,7 +74,7 @@ func scanScheduleBase(r rowScanner, extra ...any) (Schedule, error) {
 	var s Schedule
 	var weekdays []int16
 	dest := append([]any{&s.ID, &s.Name, &s.JobSourceID, &s.Environment, &s.Selection, &s.Kind, &weekdays, &s.LocalTime,
-		&s.OnceAt, &s.Timezone, &s.State, &s.PauseReason, &s.OwnerID, &s.NextFireAt, &s.LastRunID, &s.CreatedAt, &s.UpdatedAt}, extra...)
+		&s.OnceAt, &s.Timezone, &s.State, &s.PauseReason, &s.OwnerID, &s.NextFireAt, &s.LastRunID, &s.CreatedAt, &s.UpdatedAt, &s.Inputs}, extra...)
 	if err := r.Scan(dest...); err != nil {
 		return Schedule{}, err
 	}
@@ -99,6 +102,14 @@ func scanScheduleView(r rowScanner) (Schedule, error) {
 	return s, nil
 }
 
+// inputsForDB makes an unset inputs object the empty one.
+func inputsForDB(inputs []byte) []byte {
+	if len(inputs) == 0 {
+		return []byte("{}")
+	}
+	return inputs
+}
+
 func weekdaysForDB(days []int) []int16 {
 	out := make([]int16, len(days))
 	for i, d := range days {
@@ -114,10 +125,10 @@ func CreateSchedule(ctx context.Context, db DBTX, s Schedule) (Schedule, error) 
 	var id int64
 	err := db.QueryRow(ctx,
 		`INSERT INTO schedules (name, job_source_id, environment, selection, kind, weekdays, local_time, once_at,
-			timezone, state, pause_reason, owner_id, next_fire_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id`,
+			timezone, state, pause_reason, owner_id, next_fire_at, inputs)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb) RETURNING id`,
 		s.Name, s.JobSourceID, s.Environment, s.Selection, s.Kind, weekdaysForDB(s.Weekdays), s.LocalTime, dbTimePtr(s.OnceAt),
-		s.Timezone, s.State, s.PauseReason, s.OwnerID, dbTimePtr(s.NextFireAt)).Scan(&id)
+		s.Timezone, s.State, s.PauseReason, s.OwnerID, dbTimePtr(s.NextFireAt), inputsForDB(s.Inputs)).Scan(&id)
 	if err != nil {
 		return Schedule{}, fmt.Errorf("create schedule: %w", mapError(err))
 	}
@@ -179,10 +190,10 @@ func UpdateSchedule(ctx context.Context, db DBTX, s Schedule) (Schedule, error) 
 	tag, err := db.Exec(ctx,
 		`UPDATE schedules SET name = $2, job_source_id = $3, environment = $4, selection = $5, kind = $6, weekdays = $7,
 			local_time = $8, once_at = $9, timezone = $10, state = $11, pause_reason = $12, owner_id = $13,
-			next_fire_at = $14, updated_at = now()
+			next_fire_at = $14, inputs = $15::jsonb, updated_at = now()
 		 WHERE id = $1`,
 		s.ID, s.Name, s.JobSourceID, s.Environment, s.Selection, s.Kind, weekdaysForDB(s.Weekdays), s.LocalTime, dbTimePtr(s.OnceAt),
-		s.Timezone, s.State, s.PauseReason, s.OwnerID, dbTimePtr(s.NextFireAt))
+		s.Timezone, s.State, s.PauseReason, s.OwnerID, dbTimePtr(s.NextFireAt), inputsForDB(s.Inputs))
 	if err != nil {
 		return Schedule{}, fmt.Errorf("update schedule: %w", mapError(err))
 	}

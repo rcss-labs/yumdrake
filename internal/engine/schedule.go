@@ -57,12 +57,19 @@ func SelectionFromJSON(raw []byte) (Selection, error) {
 // run would get (ErrForbidden, *SelectionError, ErrNotRunnable) or a
 // *NotSchedulableError. It writes nothing.
 func (e *Engine) CheckSchedulable(ctx context.Context, p auth.Principal, jobSourceID int64, envName string, sel Selection) error {
-	_, err := e.checkSchedulable(ctx, e.db, p, jobSourceID, envName, sel)
+	return e.CheckSchedulableWithInputs(ctx, p, jobSourceID, envName, sel, nil)
+}
+
+// CheckSchedulableWithInputs is CheckSchedulable for a job that asks questions:
+// the answers are checked as a run would check them (an *InputsError names the
+// problems).
+func (e *Engine) CheckSchedulableWithInputs(ctx context.Context, p auth.Principal, jobSourceID int64, envName string, sel Selection, inputs map[string]string) error {
+	_, err := e.checkSchedulable(ctx, e.db, p, jobSourceID, envName, sel, inputs)
 	return err
 }
 
-func (e *Engine) checkSchedulable(ctx context.Context, db store.DBTX, p auth.Principal, jobSourceID int64, envName string, sel Selection) (prepared, error) {
-	pr, err := e.prepare(ctx, db, p, jobSourceID, envName, sel)
+func (e *Engine) checkSchedulable(ctx context.Context, db store.DBTX, p auth.Principal, jobSourceID int64, envName string, sel Selection, inputs map[string]string) (prepared, error) {
+	pr, err := e.prepare(ctx, db, p, jobSourceID, envName, sel, inputs)
 	if err != nil {
 		return prepared{}, err
 	}
@@ -291,7 +298,11 @@ func (e *Engine) startScheduledRun(ctx context.Context, tx pgx.Tx, s store.Sched
 	if err != nil {
 		return 0, "the saved selection cannot be read", nil //nolint:nilerr // a refusal, not a failure
 	}
-	pr, err := e.checkSchedulable(ctx, sp, owner, s.JobSourceID, s.Environment, sel)
+	inputs, err := DecodeInputs(s.Inputs)
+	if err != nil {
+		return 0, "the saved inputs cannot be read", nil //nolint:nilerr // a refusal, not a failure
+	}
+	pr, err := e.checkSchedulable(ctx, sp, owner, s.JobSourceID, s.Environment, sel, inputs)
 	if err != nil {
 		if isRefusal(err) {
 			return 0, refusalReason(err), nil
@@ -332,9 +343,10 @@ func (e *Engine) tellScheduleRefused(ctx context.Context, tx pgx.Tx, s store.Sch
 // opposed to a failure of the database.
 func isRefusal(err error) bool {
 	var selection *SelectionError
+	var inputs *InputsError
 	var notSchedulable *NotSchedulableError
 	return errors.Is(err, ErrForbidden) || errors.Is(err, ErrNotRunnable) || errors.Is(err, ErrTooManyRuns) ||
-		errors.Is(err, store.ErrNotFound) || errors.As(err, &selection) || errors.As(err, &notSchedulable)
+		errors.Is(err, store.ErrNotFound) || errors.As(err, &selection) || errors.As(err, &inputs) || errors.As(err, &notSchedulable)
 }
 
 // refusalReason words a refusal for the schedule's page and the Slack message.
@@ -344,8 +356,11 @@ func refusalReason(err error) string {
 	var notSchedulable *NotSchedulableError
 	var tooMany *TooManyRunsError
 	var selection *SelectionError
+	var inputs *InputsError
 	var foreign *ForeignChangeError
 	switch {
+	case errors.As(err, &inputs):
+		return "the inputs are no longer valid: " + inputs.Error()
 	case errors.As(err, &notSchedulable):
 		return notSchedulable.Error()
 	case errors.As(err, &tooMany):

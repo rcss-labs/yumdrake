@@ -344,6 +344,18 @@ func (s *Step) templateFields() []templateField {
 	return fields
 }
 
+// Placeholders lists the placeholder names the fields of the step write, in
+// order, with repeats.
+func (s Step) Placeholders() []string {
+	var names []string
+	for _, field := range s.templateFields() {
+		if found, err := TemplateNames(*field.value); err == nil {
+			names = append(names, found...)
+		}
+	}
+	return names
+}
+
 // UsesPlaceholder says whether a field of the step writes {name}.
 func (s Step) UsesPlaceholder(name string) bool {
 	for _, field := range s.templateFields() {

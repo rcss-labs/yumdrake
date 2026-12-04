@@ -54,7 +54,7 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 		return
 	}
 	environment := spec.Environment{Name: s.r.run.Environment, Label: s.r.run.Label, AWSAccount: s.r.run.AWSAccount}
-	values := spec.PlaceholderValues(environment, s.t.name, s.t.env.Vars, s.t.version, strconv.FormatInt(s.r.run.ID, 10))
+	values := spec.PlaceholderValuesWithInputs(environment, s.t.name, s.t.env.Vars, s.t.version, strconv.FormatInt(s.r.run.ID, 10), s.r.inputs)
 	// A step the service has no block for, or whose when is false for it, is
 	// not planned: it needs no workspace, runner, account or source.
 	var steps []spec.Step

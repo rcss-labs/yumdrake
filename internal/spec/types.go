@@ -314,6 +314,6 @@ type Job struct {
 	Approval     *Approval `json:"approval"`
 	SlackChannel string    `json:"slack_channel"`
 	// Inputs are the questions the person starting a run answers, in file order.
-	Inputs []Input `json:"inputs,omitempty"`
+	Inputs []Input `json:"inputs"`
 	Steps  []Step  `json:"steps"`
 }
