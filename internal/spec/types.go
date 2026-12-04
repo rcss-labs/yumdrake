@@ -19,6 +19,9 @@ type Problem struct {
 	File    string `json:"file"`
 	Line    int    `json:"line"`
 	Message string `json:"message"`
+	// step names the step of a steps file the problem is about, when it is
+	// known; an include reports it as part of the message.
+	step string
 }
 
 // Problems is a list of problems; it also implements error.

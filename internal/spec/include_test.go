@@ -656,8 +656,9 @@ func TestIncludeActionCannotComeFromAParam(t *testing.T) {
 			file := includeStepsHeader + "params: [x]\nsteps:\n" + tc.step
 			_, problems := ParseSteps("s.yaml", []byte(file))
 			requireProblem(t, problems, 0, tc.want)
-			_, problems, _ = includeRun(t, "  - include: s.yaml\n    as: s\n    with: { x: '}}' }\n", map[string]string{"jobs/s.yaml": file})
-			requireProblem(t, problems, 0, tc.want)
+			steps := "  - include: s.yaml\n    as: s\n    with: { x: '}}' }\n"
+			_, problems, _ = includeRun(t, steps, map[string]string{"jobs/s.yaml": file})
+			requireProblem(t, problems, lineOf(includeJobHeader+steps, "- include:"), `include "s.yaml", step "a": `+tc.want)
 		})
 	}
 }

@@ -75,6 +75,7 @@ func ParseSteps(file string, data []byte) (steps StepsFile, problems Problems) {
 		for _, key := range []string{"use", "do"} {
 			if value := mappingValue(node, key); value != nil && strings.Contains(value.Value, "{param.") {
 				p.add(value.Line, "{param.%s} cannot be used in %s: the action of a step cannot come from a param", paramNameIn(value.Value), key)
+				p.problems[len(p.problems)-1].step = stepNameOf(node)
 			}
 		}
 		clone := cloneNode(node)
@@ -139,6 +140,16 @@ func mappingValue(n *yaml.Node, key string) *yaml.Node {
 		}
 	}
 	return nil
+}
+
+// stepNameOf is the name of a step node as written, or "" when it has none or
+// holds a param.
+func stepNameOf(n *yaml.Node) string {
+	name := mappingValue(n, "name")
+	if name == nil || strings.Contains(name.Value, "{param.") {
+		return ""
+	}
+	return cutRunes(name.Value, maxExcerptRunes)
 }
 
 // paramNameIn is the name in the first {param.name} of s, cut for display.
@@ -371,7 +382,9 @@ func (x *expander) expand(item *yaml.Node) (expansion, bool) {
 	}
 	if len(loaded.problems) > 0 {
 		for _, problem := range loaded.problems {
-			if problem.Line > 0 {
+			if problem.Line > 0 && problem.step != "" {
+				p.add(item.Line, "include %q, step %q: %s (line %d of the steps file)", shown, problem.step, problem.Message, problem.Line)
+			} else if problem.Line > 0 {
 				p.add(item.Line, "include %q: %s (line %d of the steps file)", shown, problem.Message, problem.Line)
 			} else {
 				p.add(item.Line, "include %q: %s", shown, problem.Message)
