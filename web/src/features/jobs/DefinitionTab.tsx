@@ -35,6 +35,8 @@ function actionFacts(step: JobStep): string[] {
   if (step.repo) facts.push(`Repository: ${step.repo}`);
   if (step.ref) facts.push(`Ref: ${step.ref}`);
   if (step.from) facts.push(`From: ${step.from}${account(step.from_account)}`);
+  if (step.from_region) facts.push(`From region: ${step.from_region}`);
+  if (step.tag) facts.push(`Extra tag: ${step.tag}`);
   if (step.to) facts.push(`To: ${step.to}${account(step.to_account)}`);
   if (step.alias) facts.push(`Alias: ${step.alias}`);
   if (step.payload) facts.push(`Payload: ${step.payload}`);

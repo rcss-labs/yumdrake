@@ -118,6 +118,9 @@ type Deps struct {
 	SecretsAccount, SecretsPrefix string
 	// BucketRegion learns the region of a bucket; nil means awsx.BucketRegion.
 	BucketRegion func(ctx context.Context, bucket string) string
+	// PromoteMaxBytes is the largest image an ecr-promote plan accepts
+	// (YUMDRAKE_PROMOTE_MAX_BYTES); 0 means DefaultPromoteMaxBytes.
+	PromoteMaxBytes int64
 	// RetryBase is the first wait before revalidate repeats a transient AWS
 	// call; each retry doubles it. Default 500 ms.
 	RetryBase time.Duration
@@ -169,6 +172,14 @@ type target struct {
 	// versions is the service's version rule; its From makes the plan check
 	// that the chosen version exists there.
 	versions spec.VersionRule
+	// promotions are the ecr-promote steps of the group that a deploy of the
+	// image needs (spec.Job.PromotionsFor): the image to deploy is the one they
+	// bring, so the plan checks that and not the service's repository.
+	promotions []spec.Step
+	// promoteOnly is set when the group has an ecr-promote step and nothing in
+	// it deploys the image: there is no deploy to check the image for, and the
+	// destination is not expected to hold it yet.
+	promoteOnly bool
 }
 
 // Execute resolves the run's selection into a manifest. See the package comment.
@@ -387,6 +398,7 @@ func targetsOf(rawSelection []byte, job spec.Job, inv spec.Inventory, environmen
 			chosen[name] = target{
 				name: name, group: group, version: version, versionless: versionless, skipConfig: !work.Config, skipVersion: !work.Version, env: entry, versions: inv.Services[name].Versions,
 				shutdown: shutdown, resume: resume, resumeCount: resumeCount, scale: scale, steps: genericSteps(job, group, runs),
+				promotions: job.PromotionsFor(group, runs), promoteOnly: job.GroupHasPromote(group, runs) && !job.GroupDeploysImage(group, runs),
 			}
 		}
 	}
@@ -410,7 +422,7 @@ func genericSteps(job spec.Job, group string, runs func(spec.Step) bool) []spec.
 			continue
 		}
 		switch step.Use {
-		case "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "ec2-action", "asg-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "slack-message":
+		case "s3-action", "git-checkout", "ecr-promote", "run-code", "s3-publish", "cf-invalidation", "ec2-action", "asg-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "slack-message":
 			steps = append(steps, step)
 		case "verify":
 			if step.URL != "" {
@@ -554,6 +566,8 @@ type serviceRun struct {
 
 	svc                 manifest.Service
 	core, sources, dest []manifest.Check
+	// promoted holds the plan of each ecr-promote step already made, by step name.
+	promoted map[string]manifest.StepPlan
 }
 
 func (r *resolution) resolveService(ctx context.Context, t target) (result serviceResult) {
@@ -590,7 +604,7 @@ func (r *resolution) resolveService(ctx context.Context, t target) (result servi
 	if t.skipVersion {
 		s.svc.ECRRepository = "" // no step that runs deploys an image
 	} else {
-		if t.env.HasECS() {
+		if t.env.HasECS() && !t.promoteOnly {
 			s.checkImage(ctx)
 		}
 		if t.versions.From != "" {
@@ -780,6 +794,10 @@ func imageTag(image string) string {
 // --- ECR --------------------------------------------------------------------
 
 func (s *serviceRun) checkImage(ctx context.Context) {
+	if len(s.t.promotions) > 0 {
+		s.checkPromotedImage(ctx)
+		return
+	}
 	ref, err := awsx.ParseECRRepository(s.t.env.ECRRepository, s.r.x.d.Options)
 	if err != nil {
 		s.add(&s.core, checkImageExists, "failed", err.Error())

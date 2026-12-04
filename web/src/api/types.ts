@@ -231,6 +231,7 @@ export interface JobNeed {
 
 export type JobStepUse =
   | "s3-action"
+  | "ecr-promote"
   | "git-checkout"
   | "run-code"
   | "s3-publish"
@@ -273,6 +274,9 @@ export interface JobStep {
   desired?: string;
   from?: string;
   from_account?: string;
+  /** ecr-promote: the source region and an extra tag to put on the image. */
+  from_region?: string;
+  tag?: string;
   /** The workspace path a get puts its files in, the destination of a put. */
   to?: string;
   to_account?: string;
@@ -1208,6 +1212,12 @@ export interface PlanStep {
   repo?: string;
   ref?: string;
   commit?: string;
+  /** ecr-promote: the source region and extra tag, the image the plan pinned, its size, and what will happen ("copy" or "already there"). */
+  from_region?: string;
+  tag?: string;
+  digest?: string;
+  bytes?: number;
+  outcome?: string;
   image?: string;
   code_sha256?: string;
   path?: string;

@@ -268,6 +268,12 @@ type Step struct {
 	Max     string `json:"max,omitempty"`
 	Desired string `json:"desired,omitempty"`
 
+	// ecr-promote: From (shared with s3-action) is the source repository name,
+	// FromAccount and FromRegion say where it is, and Tag is an extra tag to put
+	// on the promoted image besides the version.
+	FromRegion string `json:"from_region,omitempty"`
+	Tag        string `json:"tag,omitempty"`
+
 	// git-checkout: Repo is a literal owner/name, Ref a branch or tag name that
 	// may use placeholders, and To (shared with s3-action) the workspace folder
 	// the repository's files land in.

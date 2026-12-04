@@ -107,6 +107,7 @@ func deploySteps(r Registrar, f *fakes) {
 		{"ecs-shutdown", "recording the task count and scaling the service to zero", "service is shut down"},
 		{"ecs-resume", "putting the recorded task count back", "service is running again"},
 		{"s3-action", "copying S3 objects", "the S3 objects are copied"},
+		{"ecr-promote", "pretending to copy the image into the service's repository", "the image is in the service's repository"},
 		{"git-checkout", "pretending to check out the repository", "the repository is in the workspace"},
 		{"run-code", "running the build in a pretend one-off task", "the code exited with status 0"},
 		{"s3-publish", "publishing the folder to the pretend site bucket", "the site is published"},

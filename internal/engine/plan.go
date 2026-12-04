@@ -302,6 +302,9 @@ func Build(job spec.Job, inv spec.Inventory, envName string, sel Selection) (Bui
 					resources[location] = true
 					writers[location] = append(writers[location], writer{step.Name, c.service})
 				}
+				for _, lock := range expanded.PromoteLocks(serviceEnv.ECRRepository, c.version) {
+					resources[lock] = true
+				}
 				for field, account := range expanded.AccountFields() {
 					needAccount(account, fmt.Sprintf("%s of step %s", field, step.Name))
 				}

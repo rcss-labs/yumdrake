@@ -35,6 +35,7 @@ Yumdrake is a YAML-driven deployment tool for Amazon ECS. This folder is the ful
 | [Schedule a run](how-to/schedule-a-run.md) | Start a run later, once or every week, with the authority of the person who saved the schedule. |
 | [Deploy from the web](how-to/deploy-from-the-web.md) | Plan, review and start a run in the browser. |
 | [Deploy from the CLI or a pipeline](how-to/deploy-from-the-cli-or-a-pipeline.md) | Tokens, exit codes and `-o json`. |
+| [Promote an image and deploy it](how-to/promote-an-image.md) | Copy the tested image into an environment's repository by digest and deploy exactly it. |
 | [Deploy a Lambda function](how-to/deploy-a-lambda-function.md) | Deploy a function from an S3 zip, from Git or from an image, call it, and restore the alias. |
 | [Deploy a frontend](how-to/deploy-a-frontend.md) | Build a website from a zip in S3, publish it, clear the CDN and check the address. |
 | [Share steps between jobs](how-to/share-steps-between-jobs.md) | Write steps once in a steps file and include it in many jobs. |

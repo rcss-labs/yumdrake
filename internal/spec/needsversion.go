@@ -2,7 +2,7 @@ package spec
 
 // Actions lists every step action a job may use, in documentation order.
 var Actions = []string{
-	"copy-config", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume",
+	"copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume",
 	"s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "ec2-action", "asg-action", "events-rule",
 	"lambda-deploy", "lambda-invoke",
 	"ecs-scale", "ecs-run-task",
@@ -28,7 +28,75 @@ var InternalActions = []string{"restore-publish", "restore-lambda"}
 // single place that rule lives; every other layer asks it. A step of another
 // action can still need a version by writing {version}; see Step.NeedsVersion.
 func ActionNeedsVersion(use string) bool {
-	return use == "copy-config" || use == "ecs-deploy"
+	return use == "copy-config" || use == "ecs-deploy" || use == "ecr-promote"
+}
+
+// DeploysImage says whether the step deploys the group's version from the
+// service's own ecr_repository: ecs-deploy, ecs-run-task (it runs the service's
+// code from a task definition revision with that image) and lambda-deploy
+// without a from (the image form). The plan of such a step checks that the
+// image exists there, unless an ecr-promote step it needs brings it (see
+// Job.PromotionsFor). A new action that deploys the image joins this list, and
+// its plan check asks for the promoted image as ecs-deploy's does.
+func (s Step) DeploysImage() bool {
+	switch s.Use {
+	case "ecs-deploy", "ecs-run-task":
+		return true
+	case "lambda-deploy":
+		return s.From == ""
+	}
+	return false
+}
+
+// GroupDeploysImage says whether some step of the group that runs for the
+// service deploys the version's image (see Step.DeploysImage). runs says
+// whether a step runs for that service.
+func (j Job) GroupDeploysImage(groupID string, runs func(Step) bool) bool {
+	for _, step := range j.Steps {
+		if step.Group == groupID && step.DeploysImage() && runs(step) {
+			return true
+		}
+	}
+	return false
+}
+
+// GroupHasPromote says whether the group has an ecr-promote step that runs for
+// the service.
+func (j Job) GroupHasPromote(groupID string, runs func(Step) bool) bool {
+	for _, step := range j.Steps {
+		if step.Group == groupID && step.Use == "ecr-promote" && runs(step) {
+			return true
+		}
+	}
+	return false
+}
+
+// PromotionsFor lists the ecr-promote steps of the group that a step deploying
+// the version's image needs, directly or through other steps: these bring the
+// image the deploy then uses, so the deploy's image check is made against what
+// they promote and not against the service's repository, where the image is
+// not yet. A promote that no such step waits for does not count: it may run
+// next to the deploy, which then deploys what the repository holds now. The
+// plan keeps one image per service, so the steps of a group must agree about
+// waiting for it (reportMixedPromoteNeeds refuses a group that does not). runs
+// says whether a step runs for the service: a promote that its when skips
+// brings nothing, and a deploy that is skipped needs nothing.
+func (j Job) PromotionsFor(groupID string, runs func(Step) bool) []Step {
+	graph := newStepGraph(j.Steps)
+	var found []Step
+	seen := map[string]bool{}
+	for _, step := range j.Steps {
+		if step.Group != groupID || !step.DeploysImage() || !runs(step) {
+			continue
+		}
+		for _, needed := range graph.neededSameGroup(step) {
+			if needed.Use == "ecr-promote" && runs(needed) && !seen[needed.Name] {
+				seen[needed.Name] = true
+				found = append(found, needed)
+			}
+		}
+	}
+	return found
 }
 
 // ActionNeedsECS says whether a step action acts on an ECS service, so every
@@ -83,14 +151,16 @@ type ServiceWork struct{ ECS, Config, Version bool }
 // that uses it runs, and also when no step of the group uses it (as it always
 // was); it is left out only when steps use it and every one of them is skipped.
 // ECS is used by the ECS actions, verify without a url and copy-config; Config
-// by copy-config; Version by every step that needs a version.
+// by copy-config; Version by every step that needs a version and by every step
+// that deploys the version's image (ecs-run-task runs it, though a group of
+// run-task steps alone needs no version).
 func (j Job) ServiceWorkFor(groupID string, runs func(Step) bool) ServiceWork {
 	var users, running [3]int
 	for _, step := range j.Steps {
 		if step.Group != groupID {
 			continue
 		}
-		uses := [3]bool{step.NeedsECS() || step.Use == "copy-config", step.Use == "copy-config", step.NeedsVersion()}
+		uses := [3]bool{step.NeedsECS() || step.Use == "copy-config", step.Use == "copy-config", step.NeedsVersion() || step.DeploysImage()}
 		for kind := range uses {
 			if !uses[kind] {
 				continue

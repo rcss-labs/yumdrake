@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -17,6 +16,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/smithy-go"
 
+	"github.com/rcss-labs/yumdrake/internal/awsx"
 	"github.com/rcss-labs/yumdrake/internal/github"
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/notify"
@@ -53,8 +53,7 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 	if len(s.t.steps) == 0 {
 		return
 	}
-	environment := spec.Environment{Name: s.r.run.Environment, Label: s.r.run.Label, AWSAccount: s.r.run.AWSAccount}
-	values := spec.PlaceholderValues(environment, s.t.name, s.t.env.Vars, s.t.version, strconv.FormatInt(s.r.run.ID, 10))
+	values := s.placeholderValues()
 	// A step the service has no block for, or whose when is false for it, is
 	// not planned: it needs no workspace, runner, account or source.
 	var steps []spec.Step
@@ -119,6 +118,8 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 			s.planGet(ctx, expanded, &plan)
 		case step.Use == "git-checkout":
 			s.planCheckout(ctx, expanded, &plan)
+		case step.Use == "ecr-promote":
+			s.planPromote(ctx, expanded, &plan)
 		case step.Use == "s3-action" && step.Do == "put":
 			s.planDestination(ctx, expanded, &plan)
 		case step.Use == "s3-publish":
@@ -233,6 +234,12 @@ func (s *serviceRun) stepPlanOf(step spec.Step) manifest.StepPlan {
 		}
 	case "git-checkout":
 		plan.Repo, plan.Ref, plan.To = step.Repo, step.Ref, step.To
+	case "ecr-promote":
+		plan.From, plan.FromAccount, plan.Tag, plan.To = step.From, orOwn(step.FromAccount), step.Tag, s.t.env.ECRRepository
+		plan.FromRegion = step.FromRegion
+		if ref, err := awsx.ParseECRRepository(s.t.env.ECRRepository, s.r.x.d.Options); err == nil && plan.FromRegion == "" {
+			plan.FromRegion = ref.Region
+		}
 	case "slack-message":
 		plan.Channel, plan.Text = step.Channel, step.Text
 	case "run-code":

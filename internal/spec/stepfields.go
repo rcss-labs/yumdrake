@@ -32,14 +32,16 @@ var stepFieldUses = map[string][]string{
 	"desired":                 {"asg-action", "ecs-scale"},
 	"command":                 {"ecs-run-task"},
 	"container":               {"ecs-run-task"},
-	"from":                    {"s3-action", "s3-publish", "lambda-deploy"},
+	"from":                    {"s3-action", "s3-publish", "ecr-promote", "lambda-deploy"},
 	"alias":                   {"lambda-deploy"},
 	"payload":                 {"lambda-invoke"},
 	"qualifier":               {"lambda-invoke"},
 	"to":                      {"s3-action", "s3-publish", "git-checkout"},
 	"repo":                    {"git-checkout"},
 	"ref":                     {"git-checkout"},
-	"from_account":            {"s3-action"},
+	"from_account":            {"s3-action", "ecr-promote"},
+	"from_region":             {"ecr-promote"},
+	"tag":                     {"ecr-promote"},
 	"to_account":              {"s3-action", "s3-publish"},
 	"target":                  {"s3-action"},
 	"account":                 {"s3-action"},
@@ -215,12 +217,16 @@ const (
 )
 
 var (
-	envVarNamePattern   = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,63}$`)
-	secretNamePattern   = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
-	varNamePattern      = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
-	digestPattern       = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
-	imagePattern        = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,254}$`)
-	bucketNamePattern   = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
+	envVarNamePattern = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,63}$`)
+	secretNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
+	varNamePattern    = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+	digestPattern     = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+	imagePattern      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,254}$`)
+	bucketNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
+	// An ECR repository name, as AWS allows it; the length is checked apart.
+	repositoryNamePattern = regexp.MustCompile(`^[a-z0-9]+(?:[._-][a-z0-9]+)*(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)*$`)
+	// A container image tag.
+	imageTagPattern     = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
 	distributionPattern = regexp.MustCompile(`^arn:aws:cloudfront::(\d{12}):distribution/[A-Z0-9]+$`)
 	// functionNamePattern is Lambda's rule for a function name (not an ARN, no qualifier).
 	functionNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
@@ -396,6 +402,11 @@ func (s *Step) templateFields() []templateField {
 		}
 	case "git-checkout":
 		add("ref", &s.Ref)
+	case "ecr-promote":
+		add("from", &s.From)
+		add("from_account", &s.FromAccount)
+		add("from_region", &s.FromRegion)
+		add("tag", &s.Tag)
 	case "lambda-deploy":
 		if strings.HasPrefix(s.From, "s3://") {
 			add("from", &s.From)
@@ -530,6 +541,17 @@ func (s Step) CheckExpanded() []string {
 		if s.Do == "set" {
 			problems = append(problems, s.checkGroupSizes()...)
 		}
+	case "ecr-promote":
+		if !repositoryNamePattern.MatchString(s.From) || len(s.From) < 2 || len(s.From) > 256 {
+			problems = append(problems, fmt.Sprintf("from %q is not an ECR repository name (lower-case letters, digits, '.', '_', '-' and '/', 2 to 256 characters) once the placeholders are filled in", s.From))
+		}
+		account("from_account", s.FromAccount)
+		if s.FromRegion != "" && !awsRegionPattern.MatchString(s.FromRegion) {
+			problems = append(problems, fmt.Sprintf("from_region %q is not an AWS region such as eu-central-1 once the placeholders are filled in", s.FromRegion))
+		}
+		if s.Tag != "" && !imageTagPattern.MatchString(s.Tag) {
+			problems = append(problems, fmt.Sprintf("tag %q is not an image tag (letters, digits, '_', '.', '-'; at most 128 characters; not starting with '.' or '-') once the placeholders are filled in", s.Tag))
+		}
 	case "lambda-deploy":
 		if strings.HasPrefix(s.From, "s3://") {
 			location("from", s.From, true, false)
@@ -662,6 +684,8 @@ func (s Step) AccountFields() map[string]string {
 		add("from_account", s.FromAccount)
 		add("to_account", s.ToAccount)
 		add("account", s.Account)
+	case "ecr-promote":
+		add("from_account", s.FromAccount)
 	case "s3-publish":
 		add("to_account", s.ToAccount)
 	case "cf-invalidation":
@@ -858,4 +882,82 @@ func RefProblem(ref string) string {
 		return "has a character a branch or tag name cannot have"
 	}
 	return ""
+}
+
+// RepositoryRef is an ECR repository: the account that owns it, its region and
+// its name.
+type RepositoryRef struct{ Account, Region, Name string }
+
+var repositoryURIPattern = regexp.MustCompile(`^(\d{12})\.dkr\.ecr\.([a-z0-9-]+)\.amazonaws\.com/([a-z0-9._/-]+)$`)
+
+// ParseRepositoryURI splits <account>.dkr.ecr.<region>.amazonaws.com/<name>.
+func ParseRepositoryURI(uri string) (RepositoryRef, bool) {
+	m := repositoryURIPattern.FindStringSubmatch(uri)
+	if m == nil {
+		return RepositoryRef{}, false
+	}
+	return RepositoryRef{Account: m[1], Region: m[2], Name: m[3]}, true
+}
+
+// PromoteSource is the repository an ecr-promote step copies from, once its
+// placeholders are filled in. An account left out is the environment's own, a
+// region left out the destination's.
+func (s Step) PromoteSource(environmentAccount string, destination RepositoryRef) RepositoryRef {
+	source := RepositoryRef{Account: s.FromAccount, Region: s.FromRegion, Name: s.From}
+	if source.Account == "" {
+		source.Account = environmentAccount
+	}
+	if source.Region == "" {
+		source.Region = destination.Region
+	}
+	return source
+}
+
+// PromoteDestinationProblem is "" when the service's repository is in the
+// environment's own account. ecr-promote writes with that account's
+// credentials, so a repository elsewhere would be a write the foreign-account
+// rules never see.
+func PromoteDestinationProblem(environmentAccount, destinationURI string) string {
+	destination, ok := ParseRepositoryURI(destinationURI)
+	if ok && destination.Account != environmentAccount {
+		return fmt.Sprintf("ecr-promote writes to the service's repository, which is in account %s, not the environment's account %s", destination.Account, environmentAccount)
+	}
+	return ""
+}
+
+// PromoteProblem is "" when the filled-in ecr-promote step has something to
+// do for a service whose repository in the environment is destinationURI.
+// The same repository is a tag operation when tag is given, and nothing to do
+// otherwise.
+func (s Step) PromoteProblem(environmentAccount, destinationURI string) string {
+	if problem := PromoteDestinationProblem(environmentAccount, destinationURI); problem != "" {
+		return problem
+	}
+	destination, ok := ParseRepositoryURI(destinationURI)
+	if !ok {
+		return ""
+	}
+	if s.PromoteSource(environmentAccount, destination) == destination && s.Tag == "" {
+		return "nothing to promote: the source is the destination"
+	}
+	return ""
+}
+
+// PromoteLocks lists the lock resources of a filled-in ecr-promote step: the
+// version tag and the extra tag in the destination repository, each in its
+// account and region. Another run that writes the same tag waits for this one.
+func (s Step) PromoteLocks(destinationURI, version string) []string {
+	destination, ok := ParseRepositoryURI(destinationURI)
+	if !ok || s.Use != "ecr-promote" {
+		return nil
+	}
+	tags := []string{version}
+	if s.Tag != "" && s.Tag != version {
+		tags = append(tags, s.Tag)
+	}
+	locks := make([]string, len(tags))
+	for i, tag := range tags {
+		locks[i] = "ecr:" + destination.Account + ":" + destination.Region + ":" + destination.Name + ":" + tag
+	}
+	return locks
 }

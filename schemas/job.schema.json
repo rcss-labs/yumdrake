@@ -176,7 +176,7 @@
         },
         "use": {
           "description": "Step type.",
-          "enum": ["copy-config", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "ec2-action", "asg-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "slack-message"]
+          "enum": ["copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "ec2-action", "asg-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "slack-message"]
         },
         "group": {
           "type": "string",
@@ -235,7 +235,7 @@
         },
         "from": {
           "type": "string",
-          "description": "s3-action get: an s3:// location (a trailing / is a prefix). s3-action put and s3-publish: a workspace path. lambda-deploy: an s3:// object holding the zip, or a workspace folder (zipped) or .zip file; leave it out to deploy the image of the group's version. Placeholders {name} are allowed in an s3:// location."
+          "description": "s3-action get: an s3:// location (a trailing / is a prefix). s3-action put and s3-publish: a workspace path. lambda-deploy: an s3:// object holding the zip, or a workspace folder (zipped) or .zip file; leave it out to deploy the image of the group's version. Placeholders {name} are allowed in an s3:// location. ecr-promote: the source ECR repository name, such as apps/{service}; the image tagged with the group's version in it is copied, by digest, into the service's own repository."
         },
         "repo": {
           "type": "string",
@@ -248,8 +248,18 @@
         },
         "from_account": {
           "type": "string",
-          "description": "s3-action get only: the AWS account whose role reads the source, quoted 12 digits or a placeholder. Default: the environment's account.",
+          "description": "s3-action get and ecr-promote only: the AWS account whose role reads the source, quoted 12 digits or a placeholder. Default: the environment's account.",
           "pattern": "^(\\d{12}|.*\\{[a-z][a-z0-9_]*\\}.*)$"
+        },
+        "from_region": {
+          "type": "string",
+          "description": "ecr-promote only: the region of the source repository, or a placeholder. Default: the region of the service's own repository.",
+          "pattern": "^([a-z]{2}(-[a-z]+)+-\\d|.*\\{[a-z][a-z0-9_]*\\}.*)$"
+        },
+        "tag": {
+          "type": "string",
+          "description": "ecr-promote only: an extra tag to put on the promoted image in the service's repository, such as stable. It may move from another image; the version tag never does. Placeholders {name} are allowed.",
+          "pattern": "^([A-Za-z0-9_][A-Za-z0-9_.-]{0,127}|.*\\{[a-z][a-z0-9_]*\\}.*)$"
         },
         "to": {
           "type": "string",
@@ -435,7 +445,7 @@
           "type": "object",
           "additionalProperties": false,
           "required": ["attempts"],
-          "description": "Try the step again when it fails. Only on verify, git-checkout, run-code, cf-invalidation and s3-action with do: get; the Go validator enforces that.",
+          "description": "Try the step again when it fails. Only on verify, git-checkout, run-code, cf-invalidation, ecs-scale, ecr-promote and s3-action with do: get; the Go validator enforces that.",
           "properties": {
             "attempts": {
               "type": "integer",

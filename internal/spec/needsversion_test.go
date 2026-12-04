@@ -6,6 +6,7 @@ func TestActionNeedsVersion(t *testing.T) {
 	want := map[string]bool{
 		"copy-config":  true,
 		"ecs-deploy":   true,
+		"ecr-promote":  true,
 		"ecs-restart":  false,
 		"verify":       false,
 		"ecs-shutdown": false,
