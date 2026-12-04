@@ -668,3 +668,36 @@ func TestIncludeEnvValueOfRunCodeIsCheckedAsATemplate(t *testing.T) {
 	_, problems := ParseSteps("s.yaml", []byte(file))
 	requireProblem(t, problems, 0, "is not valid once a param is filled in")
 }
+
+func TestIncludedWhenRetryAndSlackMessageExpandLikeStepsWrittenInTheJob(t *testing.T) {
+	steps := func(prefix, channel, text, cond, attempts string) string {
+		return "  - name: " + prefix + "check\n    use: verify\n    group: backends\n    url: https://{service}.example.com/health\n    retry: { attempts: " + attempts + ", wait: 5s }\n" +
+			"  - name: " + prefix + "prod-only\n    use: ecs-restart\n    group: backends\n    when: '" + cond + "'\n" +
+			"  - name: " + prefix + "tell\n    use: slack-message\n    group: backends\n    channel: \"" + channel + "\"\n    text: \"" + text + "\"\n"
+	}
+	byHand, problems, _ := includeRun(t, steps("s-", "#deploys", "Deployed {service} to {env}: ok", `{label} == "prod"`, "3"), nil)
+	if len(problems) > 0 {
+		t.Fatalf("the same steps written in the job are refused: %v", problems)
+	}
+	file := includeStepsHeader + "params: [channel, word, cond]\nsteps:\n" + steps("", "{param.channel}", "Deployed {service} to {env}: {param.word}", "{param.cond}", "3")
+	included, problems, _ := includeRun(t, "  - include: s.yaml\n    as: s\n    with: { channel: '#deploys', word: ok, cond: '{label} == \"prod\"' }\n", map[string]string{"jobs/s.yaml": file})
+	if len(problems) > 0 {
+		t.Fatalf("the steps file is refused: %v", problems)
+	}
+	if _, problems := ParseSteps("s.yaml", []byte(file)); len(problems) > 0 {
+		t.Fatalf("ParseSteps: %v", problems)
+	}
+	plain := func(job Job) []Step {
+		out := append([]Step(nil), job.Steps...)
+		for i := range out {
+			out[i].Line, out[i].Include = 0, nil
+		}
+		return out
+	}
+	if got, want := plain(included), plain(byHand); !reflect.DeepEqual(got, want) {
+		t.Fatalf("included steps = %+v\nwant the steps written in the job = %+v", got, want)
+	}
+	if byHand.Steps[0].Retry == nil || byHand.Steps[1].When == "" || byHand.Steps[2].Channel == "" {
+		t.Fatalf("the steps written by hand lost retry, when or channel: %+v", byHand.Steps)
+	}
+}
