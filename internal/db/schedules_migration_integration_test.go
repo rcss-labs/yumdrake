@@ -56,6 +56,9 @@ func TestSchedulesMigrationGoesDownAndUpAgain(t *testing.T) {
 	if _, err := pool.Exec(ctx, "INSERT INTO grants (group_id, action) VALUES ($1, 'view_inventory')", groupID); err != nil {
 		t.Fatalf("a view_inventory grant: %v", err)
 	}
+	if _, err := provider.Down(ctx); err != nil { // the run-job migration
+		t.Fatalf("down (run-job): %v", err)
+	}
 	if _, err := provider.Down(ctx); err != nil { // the on_success migration
 		t.Fatalf("down (on_success): %v", err)
 	}
@@ -133,7 +136,7 @@ func TestTriggersMigrationKeepsOnFailureInTheViaConstraint(t *testing.T) {
 		}
 		return def
 	}
-	for _, want := range []string{"'web'", "'cli'", "'schedule'", "'on_failure'", "'trigger'"} {
+	for _, want := range []string{"'web'", "'cli'", "'schedule'", "'on_failure'", "'trigger'", "'run-job'"} {
 		if !strings.Contains(via(), want) {
 			t.Errorf("runs_via_check = %s, lacks %s", via(), want)
 		}
@@ -151,6 +154,9 @@ func TestTriggersMigrationKeepsOnFailureInTheViaConstraint(t *testing.T) {
 	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations)
 	if err != nil {
 		t.Fatalf("provider: %v", err)
+	}
+	if _, err := provider.Down(ctx); err != nil { // the run-job migration
+		t.Fatalf("down (run-job): %v", err)
 	}
 	if _, err := provider.Down(ctx); err != nil { // the on_success migration
 		t.Fatalf("down (on_success): %v", err)
