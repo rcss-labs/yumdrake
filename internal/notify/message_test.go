@@ -126,3 +126,25 @@ func TestSlackMarkupInValuesIsEscaped(t *testing.T) {
 		}
 	}
 }
+
+func TestFinishedSucceededWithAllowedFailuresSaysSoAndNamesThem(t *testing.T) {
+	const link = "\nhttps://yum.example.com/runs/42"
+	e := baseEvent("finished", "succeeded")
+	e.Updated, e.Total = 24, 24
+	e.Allowed = []Failure{{Service: "api", Step: "warm-cache", Short: "timeout"}, {Service: "web", Step: "warm-cache"}}
+	want := "Succeeded with warnings: \"Deploy backend\" in prod. 24 of 24 services updated.\nAllowed to fail: warm-cache failed for api (timeout), warm-cache failed for web" + link
+	if got := Text(e, "https://yum.example.com"); got != want {
+		t.Errorf("Text() =\n%q\nwant\n%q", got, want)
+	}
+	// A failed run names them too, after its own failures.
+	e.Run.State = "failed"
+	e.Failures = []Failure{{Service: "db", Step: "deploy", Short: "boom"}}
+	if got := Text(e, "https://yum.example.com"); !strings.Contains(got, "Failed: db (boom)\nAllowed to fail: warm-cache failed for api") || strings.HasPrefix(got, "Succeeded") {
+		t.Errorf("Text() = %q", got)
+	}
+	e.Run.State, e.Failures = "succeeded", nil
+	card := Compose(e, "https://yum.example.com")
+	if headline := fmt.Sprint(card.Attachments[0].Blocks[0]["text"]); !strings.Contains(headline, "Succeeded with warnings") {
+		t.Errorf("headline = %s", headline)
+	}
+}

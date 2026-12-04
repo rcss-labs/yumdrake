@@ -524,10 +524,22 @@ func finish(v View, cancelRequested bool) Decision {
 	case cancelRequested:
 		return Decision{NewState: "cancelled", ReleaseLocks: true, SkipLegs: held}
 	}
-	end := ordinaryOutcome(legs, failure)
+	allowed := allowedStepIDs(v.Steps)
+	end := ordinaryOutcome(legs, failure, allowed)
 	switch {
 	case end == "succeeded": // also a run with no step legs
-		return Decision{NewState: "succeeded", ReleaseLocks: true, SkipLegs: held}
+		d := Decision{NewState: "succeeded", ReleaseLocks: true, SkipLegs: held}
+		// A run whose only failures were allowed says so: it is not a plain success.
+		ordinary := make([]store.Leg, 0, len(legs))
+		for _, l := range legs {
+			if !isFailureLeg(l, failure) {
+				ordinary = append(ordinary, l)
+			}
+		}
+		if warnings := AllowedFailures(v.Steps, ordinary); len(warnings) > 0 {
+			d.Reason = AllowedWarningsReason(warnings)
+		}
+		return d
 	case len(held) > 0:
 		// Some service did not get through: this is what the failure steps are for.
 		return startFailureSteps(v)
@@ -537,20 +549,23 @@ func finish(v View, cancelRequested bool) Decision {
 
 // ordinaryOutcome is the state a run ends in from the legs of its ordinary
 // steps (not those of the failure steps): succeeded when all of them
-// succeeded, failed when none did, partially_succeeded otherwise.
-func ordinaryOutcome(legs []store.Leg, failure map[int64]bool) string {
-	succeeded, total := 0, 0
+// succeeded, failed when none did, partially_succeeded otherwise. A failed leg
+// of a step with allow_failure is neither: it does not make the run fail, and
+// it is not a success that keeps a failed run from being "failed".
+func ordinaryOutcome(legs []store.Leg, failure, allowed map[int64]bool) string {
+	succeeded, problems := 0, 0
 	for _, l := range legs {
-		if l.Kind != "step" || isFailureLeg(l, failure) {
+		if l.Kind != "step" || isFailureLeg(l, failure) || isAllowedFailure(l, allowed) {
 			continue
 		}
-		total++
 		if l.State == legSucceeded {
 			succeeded++
+		} else {
+			problems++
 		}
 	}
 	switch {
-	case succeeded == total:
+	case problems == 0:
 		return "succeeded"
 	case succeeded > 0:
 		return "partially_succeeded"
@@ -584,8 +599,10 @@ func startFailureSteps(v View) Decision {
 func endAfterFailureSteps(v View, failure map[int64]bool) Decision {
 	var failedSteps []store.RunStep
 	seen := map[int64]bool{}
+	allowed := allowedStepIDs(v.Steps)
 	for _, l := range v.Legs {
-		if !isFailureLeg(l, failure) || l.State != legFailed || seen[*l.StepID] {
+		// A failure step that is allowed to fail is not named: its failure is not one.
+		if !isFailureLeg(l, failure) || l.State != legFailed || allowed[*l.StepID] || seen[*l.StepID] {
 			continue
 		}
 		seen[*l.StepID] = true
@@ -596,7 +613,7 @@ func endAfterFailureSteps(v View, failure map[int64]bool) Decision {
 		}
 	}
 	sort.Slice(failedSteps, func(i, j int) bool { return failedSteps[i].Position < failedSteps[j].Position })
-	end := ordinaryOutcome(v.Legs, failure)
+	end := ordinaryOutcome(v.Legs, failure, allowed)
 	if end == "succeeded" {
 		end = "failed" // cannot happen: the steps are released only for a run with a leg that did not succeed
 	}
@@ -807,7 +824,13 @@ func judgeNeeds(service string, needs []spec.Need, perService bool, stepsByName 
 		}
 		for _, nl := range considered {
 			switch nl.State {
-			case legFailed, legSkipped, legCancelled, legUnknown:
+			case legFailed:
+				if needed.AllowFailure {
+					// Allowed to fail: whatever needs it runs as after a success.
+					continue
+				}
+				return needsSkip
+			case legSkipped, legCancelled, legUnknown:
 				// An unknown needed leg skips its dependents like a failed
 				// one, so the run settles into needs_reconciliation.
 				return needsSkip

@@ -232,6 +232,7 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 		if step.OnFailure {
 			runStep.Phase = store.PhaseOnFailure
 		}
+		runStep.AllowFailure = step.AllowFailure
 		if step.Retry != nil {
 			runStep.RetryAttempts, runStep.RetryWait = step.Retry.Attempts, step.Retry.Wait
 		}
