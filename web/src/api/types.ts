@@ -236,6 +236,7 @@ export type JobStepUse =
   | "run-code"
   | "s3-publish"
   | "cf-invalidation"
+  | "cf-origin"
   | "slack-message";
 
 /** A step's retry rule: the total number of tries and the pause before each new one. */
@@ -309,9 +310,12 @@ export interface JobStep {
   cache_control?: CacheControlRule[];
   allow_shrink?: boolean;
   replace_all?: boolean;
-  /** cf-invalidation. */
+  /** cf-invalidation and cf-origin (the distribution). */
   distribution?: string;
   paths?: string[];
+  /** cf-origin: the behaviour ("default" or a path pattern) and the origin id it is switched to. */
+  behaviour?: string;
+  origin?: string;
   /** verify. */
   url?: string;
   expect_status?: number;
@@ -1310,6 +1314,10 @@ export interface PlanStep {
   qualifier?: string;
   /** Only for a restore-lambda step: the alias it points back. */
   restore_lambda?: PlanRestoreLambda;
+  /** cf-origin: the behaviour, the origin it uses now, the new one and what the plan pinned. */
+  cf_origin?: PlanCFOrigin;
+  /** Only for a restore-cf-origin step: the behaviour it points back. */
+  restore_cf_origin?: PlanRestoreCFOrigin;
   /** ecs-run-task: the command (one item per argument, placeholders filled in), the container, the pinned task definition and whether a revision with the version's image (`image`) is registered first. */
   command?: string[];
   container?: string;
@@ -1346,6 +1354,36 @@ export interface PlanRestoreLambda {
   back_to: string;
   set_version: string;
   alias_now?: string;
+}
+
+/** What a cf-origin step found in the distribution (manifest.PlannedOrigin). */
+export interface PlanCFOrigin {
+  behaviour: string;
+  now: string;
+  target: string;
+  /** The version of the configuration the plan read; the update sends it. */
+  etag: string;
+  /** The behaviour already uses the target: the step changes nothing. */
+  unchanged?: boolean;
+  /** The origins the distribution has. */
+  origins?: string[];
+  /** now or target is an origin group, not an origin. */
+  now_group?: boolean;
+  target_group?: boolean;
+}
+
+/** What a restore of a switched origin does (manifest.RestoreCFOrigin). */
+export interface PlanRestoreCFOrigin {
+  source_run: number;
+  source_step: string;
+  behaviour: string;
+  back_to: string;
+  set_origin: string;
+  /** back_to or set_origin is an origin group. */
+  back_to_group?: boolean;
+  set_group?: boolean;
+  etag: string;
+  now?: string;
 }
 
 /** One EventBridge rule an events-rule step found (manifest.PinnedRule). */

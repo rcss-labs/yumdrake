@@ -139,6 +139,9 @@ func (s *serviceRun) restore(ctx context.Context) {
 	for _, fn := range s.t.restore.scope.Lambdas {
 		s.restoreLambda(ctx, fn)
 	}
+	for _, origin := range s.t.restore.scope.Origins {
+		s.restoreOrigin(ctx, origin)
+	}
 }
 
 // checkTargetTaskDefinition requires the task definition to restore to to be

@@ -270,11 +270,11 @@ steps:
 | `notify.slack` | string | No | A channel name starting with `#`. See [Set up Slack notifications](how-to/set-up-slack-notifications.md). |
 | `steps` | list | Yes | At least one step. |
 | `steps[].name` | string | Yes | A name, unique in the job. |
-| `steps[].use` | string | Yes | One of `copy-config`, `ecr-promote`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ecs-scale`, `ecs-run-task`, `ec2-action`, `asg-action`, `events-rule`, `lambda-deploy`, `lambda-invoke`, `github-workflow`, `s3-action`, `git-checkout`, `run-code`, `s3-publish`, `cf-invalidation` and `slack-message`. |
+| `steps[].use` | string | Yes | One of `copy-config`, `ecr-promote`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ecs-scale`, `ecs-run-task`, `ec2-action`, `asg-action`, `events-rule`, `lambda-deploy`, `lambda-invoke`, `github-workflow`, `s3-action`, `git-checkout`, `run-code`, `s3-publish`, `cf-invalidation`, `cf-origin` and `slack-message`. |
 | `steps[].group` | string | Yes | A group id defined in `groups`. |
 | `steps[].max_parallel` | integer | No | At least 1. How many legs of this step run at once. Not set means no limit. |
 | `steps[].when` | string | No | A one-line condition, in quotes. The step runs for a service only when it holds in the run's environment. See [When](#when). |
-| `steps[].timeout` | duration | No | On every action except `copy-config`. Overrides the default wait of the action (the runner's rollout timeout for the ECS actions; 30 minutes for `s3-action`, `git-checkout`, `run-code`, `s3-publish` and `github-workflow`; 15 minutes for `cf-invalidation`). On `run-code` and `github-workflow` at most `6h`. |
+| `steps[].timeout` | duration | No | On every action except `copy-config`. Overrides the default wait of the action (the runner's rollout timeout for the ECS actions; 30 minutes for `s3-action`, `git-checkout`, `run-code`, `s3-publish` and `github-workflow`; 15 minutes for `cf-invalidation`; 20 minutes for `cf-origin`). On `run-code` and `github-workflow` at most `6h`, on `cf-origin` at most `1h`. |
 | `steps[].retry` | mapping | No | Only on `verify`, `git-checkout`, `run-code`, `cf-invalidation`, `ecs-scale`, `ecr-promote` and `s3-action` with `do: get`. Tries a failed leg again. See [retry](#retry). |
 | `steps[].retry.attempts` | integer | With `retry` | The total number of tries, 2 to 5. |
 | `steps[].retry.wait` | duration | No | The pause before each new try, `0s` to `10m`. Default `10s`. |
@@ -331,7 +331,9 @@ The fields of the actions for files, builds and websites. Each is allowed only o
 | `steps[].cache_control` | list | `s3-publish` | Items with `match` (a glob) and `value` (a header value of at most 256 characters). The first rule that matches a file sets its `Cache-Control`. |
 | `steps[].allow_shrink` | boolean | `s3-publish` | `true` allows publishing fewer than half the files that are live. Default `false`. |
 | `steps[].replace_all` | boolean | `s3-publish` | `true` uploads every file of the folder, even one whose live copy has the same content and headers; the plan says `replace_all: all N files will be uploaded`. Files the folder lacks are still removed when `delete` is true, and every overwritten object is saved first, so a restore works as usual. Default `false`: only new and changed files are uploaded. |
-| `steps[].distribution` | string | `cf-invalidation` | Required. `arn:aws:cloudfront::<account>:distribution/<id>`. Placeholders work. The account in it decides which connection is used. |
+| `steps[].distribution` | string | `cf-invalidation`, `cf-origin` | Required. `arn:aws:cloudfront::<account>:distribution/<id>`. Placeholders work. The account in it decides which connection is used. |
+| `steps[].behaviour` | string | `cf-origin` | Required. `default` for the default cache behaviour, otherwise the exact path pattern of an existing behaviour (for example `/app/*`). Placeholders work. |
+| `steps[].origin` | string | `cf-origin` | Required. The id of an origin, or of an origin group, the distribution already has (CloudFront accepts either as the target of a behaviour). Placeholders work. |
 | `steps[].paths` | list | `cf-invalidation` | Paths starting with `/` (or a placeholder). At most 100. Default `["/*"]`. |
 | `steps[].url` | string | `verify` | An `http://` or `https://` address (placeholders work). The step asks it on every look. |
 | `steps[].expect_status` | integer | `verify` | 100 to 599. Default 200. Needs `url`. |
@@ -364,6 +366,7 @@ What each action does:
 | `git-checkout` | Puts the files of a GitHub repository, at the commit its `ref` names, in the run's workspace folder `to`. See [git-checkout](#git-checkout). | Only if a field writes `{version}` |
 | `run-code` | Runs `code` in a one-off Fargate task in Yumdrake's own account, with the workspace entries it may read, and keeps the `keep` paths in the workspace. Exit statuses 96 to 99 are Yumdrake's (see [Troubleshooting](troubleshooting.md)). | Only if a field writes `{version}` |
 | `s3-publish` | Makes the S3 folder `to` hold exactly the files of the workspace folder `from`. Saves what it will overwrite or delete first, uploads new and changed files, or every file with `replace_all: true` (those matching `last` after the others), removes the live files the folder lacks when `delete` is true. Refuses an empty folder, a folder with fewer than half the live files unless `allow_shrink` is true, more than 100000 live objects, and a whole bucket. | Only if a field writes `{version}` |
+| `cf-origin` | Points one behaviour of a distribution at another origin and waits until the distribution is deployed. Needs `needs` between two steps on one distribution. | No |
 | `cf-invalidation` | Asks CloudFront for one invalidation of `paths` per service and waits until it is complete. | Only if a field writes `{version}` |
 | `slack-message` | Posts `text` to the Slack channel `channel` through the orchestrator, with a link to the run. Legs whose channel and filled-in text are the same post one message between them. Changes nothing in AWS. See [slack-message](#slack-message). | Only if `text` writes `{version}` |
 

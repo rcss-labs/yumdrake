@@ -20,10 +20,12 @@ passable_role_arns = [
   "arn:aws:iam::TARGET-ACCOUNT-ID:role/REPLACE-ME-execution-role",
 ]
 
-# Frontend jobs (s3-action, s3-publish, cf-invalidation); leave out what no job uses.
+# Frontend jobs (s3-action, s3-publish, cf-invalidation, cf-origin); leave out what no job uses.
 # build_bucket_names           = ["REPLACE-ME-build-bucket"]  # builds listed for versions and read with s3-action get
 # site_bucket_names            = ["REPLACE-ME-site-bucket"]   # where s3-publish and s3-action put and delete write
 # cloudfront_distribution_arns = ["arn:aws:cloudfront::TARGET-ACCOUNT-ID:distribution/REPLACE-ME"]
+# enable_cf_origin             = true  # cf-origin: read and replace the configuration of the distributions above
+
 
 # Jobs that copy an image into this account's repositories, or out of them (ecr-promote); leave out what no job uses.
 # enable_ecr_promote                      = true
