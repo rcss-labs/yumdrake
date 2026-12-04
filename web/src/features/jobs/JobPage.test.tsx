@@ -359,6 +359,16 @@ describe("the job page", () => {
     expect(within(item("tell")).getByText("Message: {service} {version} is going to {env}")).toBeInTheDocument();
   });
 
+  it("lists the outputs a run-code step declares", async () => {
+    const base = { group: "backends", max_parallel: 0, timeout: 0, needs: [], line: 40 };
+    mockState().jobs[0]!.definition!.steps.push(
+      { ...base, name: "build", use: "run-code", image: "node:22-slim", code: "true", outputs: ["bundle", "number"] },
+    );
+    renderJob("/jobs/deploy-backend?tab=definition");
+    const panel = await definitionPanel();
+    expect(within(within(panel).getByRole("listitem", { name: "build" })).getByText("Outputs: bundle, number")).toBeInTheDocument();
+  });
+
   it("lists the fields of the generic steps, and the length of code instead of the code", async () => {
     const base = {
       group: "backends",

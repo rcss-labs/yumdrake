@@ -145,6 +145,8 @@ export interface LegSpec {
   try?: number
   /** When a leg waiting for its next try may start. */
   retryAt?: string
+  /** What a succeeded run-code leg wrote for later steps. */
+  outputs?: Record<string, string>
 }
 
 export interface RunSpec {
@@ -222,6 +224,7 @@ export function buildRun(spec: RunSpec): RunDetail {
       queued_at: leg.state === 'pending' ? null : addSeconds(begin, index * 20 - 2),
       started_at: started,
       finished_at: finished,
+      ...(leg.outputs ? { outputs: leg.outputs } : {}),
     }
   })
   const finalStates: RunState[] = ['succeeded', 'partially_succeeded', 'failed', 'cancelled', 'rejected', 'expired', 'invalidated']

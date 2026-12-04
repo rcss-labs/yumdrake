@@ -106,6 +106,27 @@ func TestRunsShowSaysWhichTryARetriedLegIsOn(t *testing.T) {
 	}
 }
 
+func TestRunsShowListsTheOutputsALegWrote(t *testing.T) {
+	h, api := apiHarness(t)
+	detail := runDetailFixture(12, "running")
+	detail["steps"] = []map[string]any{{"id": 1, "name": "build", "use": "run-code", "group": "backends", "position": 0, "max_parallel": 0, "retry_attempts": 0}}
+	detail["legs"] = []map[string]any{
+		{"id": 101, "step_id": 1, "step": "build", "kind": "step", "service": "billing", "version": "1.4.2", "state": "succeeded", "attempt": 1, "try": 1,
+			"outputs": map[string]string{"number": "42", "bundle": "3fa9c1"}},
+		{"id": 102, "step_id": 1, "step": "build", "kind": "step", "service": "orders", "version": "1.4.2", "state": "succeeded", "attempt": 1, "try": 1},
+	}
+	detail["summary"] = map[string]any{"counts": map[string]int{}, "failures": []any{}}
+	api.reply("GET /api/v1/runs/{id}", 200, detail)
+	code, stdout, stderr := h.run("runs", "show", "12")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	contains(t, "runs show", stdout, "Outputs:", "build / billing: bundle=3fa9c1, number=42")
+	if strings.Contains(stdout, "build / orders") {
+		t.Errorf("a leg that wrote nothing is listed:\n%s", stdout)
+	}
+}
+
 func TestRunsShowJSONAndMissingRun(t *testing.T) {
 	h, api := apiHarness(t)
 	api.reply("GET /api/v1/runs/{id}", 200, runDetailFixture(12, "failed"))

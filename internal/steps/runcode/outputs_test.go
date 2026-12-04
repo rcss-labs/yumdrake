@@ -134,6 +134,9 @@ func TestAStepWithOutputsStoresTheValuesAndLogsThem(t *testing.T) {
 	if !slices.Contains(h.presign.puts, h.outputsKeyOf(0)) {
 		t.Errorf("no upload link was signed for the outputs file: %v", h.presign.puts)
 	}
+	if _, left := h.store.get(h.outputsKeyOf(0)); left {
+		t.Error("the outputs file was left in the workspace")
+	}
 	var result Result
 	if err := json.Unmarshal(out.Result, &result); err != nil || strings.Contains(string(out.Result), "3fa9c1") {
 		t.Errorf("the result must not carry the values: %s (%v)", out.Result, err)
@@ -182,6 +185,9 @@ func TestAMalformedOutputsFileFailsTheLegWithTheLineAndStoresNothing(t *testing.
 			}
 			if strings.Contains(text, "MARKER") {
 				t.Errorf("a value or a line of the file reached the failure or the log:\n%s", text)
+			}
+			if _, left := h.store.get(h.outputsKeyOf(0)); left {
+				t.Error("the outputs file was left in the workspace")
 			}
 		})
 	}
@@ -273,7 +279,7 @@ func TestAnOutputThatHoldsASecretFailsTheLegAndIsNeverStoredOrLogged(t *testing.
 				}
 			}
 			if _, left := h.store.get(h.outputsKeyOf(0)); left {
-				t.Error("the outputs file was left in the workspace")
+				t.Error("the outputs file of a refused value was left in the workspace")
 			}
 		})
 	}

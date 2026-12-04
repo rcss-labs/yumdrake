@@ -283,7 +283,7 @@ const taskDefinitionName = (arn: string | undefined) =>
 function runTaskWords(step: PlanStep): Pick<StepDescription, "headline" | "details"> {
   const name = taskDefinitionName(step.task_definition);
   return {
-    headline: `Run ${JSON.stringify(step.command ?? [])} in container "${step.container ?? ""}"`,
+    headline: `Run ${JSON.stringify((step.command ?? []).map((item, index) => (step.fill_in?.includes(`command[${index}]`) ? shownOutputs(item) : item)))} in container "${step.container ?? ""}"`,
     details: [
       step.new_revision
         ? `Runs a new revision of ${name} with image ${step.image ?? ""}`
@@ -298,9 +298,16 @@ function distributionAccount(distribution: string | undefined): string | undefin
   return /^arn:[^:]*:cloudfront::(\d{12}):distribution\//.exec(distribution ?? "")?.[1];
 }
 
+/** A text the plan kept for the run to fill in: its doubled braces stand for single ones, and {steps.x.y} stays as written. */
+function shownOutputs(text: string): string {
+  return text.replace(/\{\{|\}\}/g, (pair) => pair[0] ?? "");
+}
+
 /** Plain words for each kind of generic step in a plan, with how it may be tried again; the exact sentences are what the plan panel shows. */
 export function describeStep(step: PlanStep): StepDescription {
-  const words = describeAction(step);
+  const described = describeAction(step);
+  const filled = (step.fill_in ?? []).map((field) => `${field}: filled in during the run`);
+  const words = filled.length > 0 ? { ...described, details: [...described.details, ...filled] } : described;
   if (!step.retry) return words;
   const wait =
     step.retry.wait > 0 ? `waiting ${formatDuration(step.retry.wait)} before each new try` : "without waiting";
@@ -332,7 +339,7 @@ function describeAction(step: PlanStep): StepDescription {
       };
     }
     case "slack-message":
-      return { ...base, headline: `Post to ${step.channel ?? ""}: "${step.text_shown ?? step.text ?? ""}"`, details: [], unreadable };
+      return { ...base, headline: `Post to ${step.channel ?? ""}: "${shownOutputs(step.text_shown ?? step.text ?? "")}"`, details: [], unreadable };
     case "git-checkout":
       return {
         ...base,
@@ -345,7 +352,9 @@ function describeAction(step: PlanStep): StepDescription {
     case "run-code": {
       const where = step.path ? `"${step.path}"` : "the workspace root";
       const keep = step.keep && step.keep.length > 0 ? `, keep ${step.keep.join(", ")}` : "";
-      const details = Object.entries(step.env ?? {}).map(([name, value]) => `${name}=${value}`);
+      const details = Object.entries(step.env ?? {}).map(
+        ([name, value]) => `${name}=${step.fill_in?.includes(`env ${name}`) ? shownOutputs(value) : value}`,
+      );
       if (step.cpu || step.memory) {
         details.push(
           [step.cpu ? `cpu ${step.cpu}` : "", step.memory ? `memory ${step.memory}` : ""]
