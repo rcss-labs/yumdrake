@@ -17,7 +17,7 @@ Yumdrake never pushes to a repository. Apart from the `github-workflow` step (se
 
 ## Let a step start workflows
 
-A `github-workflow` step starts a GitHub Actions workflow and follows its run, with the connection of the repository's owner. The connection needs **Actions: read and write** on the repository: a fine-grained token with the Actions permission set to read and write, a classic token with the `repo` scope, or a GitHub App with **Actions: read and write** (and **Contents: read** to read the workflow file). The plan checks it: when the connection lacks it, the plan of the run says `the GitHub connection cannot start workflows in example-org/e2e: give it Actions read and write`. The workflow must also have the `workflow_dispatch` trigger. See the [YAML reference](../yaml-reference.md#github-workflow).
+A `github-workflow` step starts a GitHub Actions workflow and follows its run, with the connection of the repository's owner. The connection needs **Actions: read and write** on the repository: a fine-grained token with the Actions permission set to read and write, a classic token with the `repo` scope, or a GitHub App with **Actions: read and write** (and **Contents: read** to read the workflow file). For a GitHub App the plan reads the permission from the installation; for a token it asks GitHub to start the workflow on a branch that cannot exist, which starts nothing. The plan checks it: when the connection lacks it, the plan of the run says `the GitHub connection cannot start workflows in example-org/e2e: give it Actions read and write`. The workflow must also have the `workflow_dispatch` trigger. See the [YAML reference](../yaml-reference.md#github-workflow).
 
 ## Set the inventory source
 
