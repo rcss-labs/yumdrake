@@ -74,6 +74,8 @@ type stepView struct {
 	MaxParallel int    `json:"max_parallel"`
 	// RetryAttempts is how many tries the step may have in all; 0 for a step without retry.
 	RetryAttempts int `json:"retry_attempts"`
+	// AllowFailure is true when a leg of the step that fails does not fail the run.
+	AllowFailure bool `json:"allow_failure"`
 	// OnFailure is true for a step of the job's on_failure block: it runs only
 	// after the run has failed.
 	OnFailure bool `json:"on_failure"`
@@ -88,6 +90,9 @@ type legView struct {
 	Version string `json:"version"`
 	State   string `json:"state"`
 	Attempt int    `json:"attempt"`
+	// Allowed is true for a failed leg of a step with allow_failure: it failed,
+	// and the run went on. Shown as "failed (allowed)".
+	Allowed bool `json:"allowed"`
 	// Try is which whole try of a retried step the leg is on (1 without retry);
 	// RetryAt is when a leg waiting for its next try may be queued.
 	Try             int        `json:"try"`
@@ -114,9 +119,15 @@ type failureView struct {
 }
 
 type summaryView struct {
-	// Counts has an entry for every leg state, zero included.
-	Counts   map[string]int `json:"counts"`
-	Failures []failureView  `json:"failures"`
+	// Counts has an entry for every leg state, zero included. A leg that failed
+	// with allow_failure is counted as failed: it did fail.
+	Counts map[string]int `json:"counts"`
+	// Failures are the failed and unknown legs that fail the run; the failed
+	// legs of steps with allow_failure are in AllowedFailures instead.
+	Failures []failureView `json:"failures"`
+	// AllowedFailures are the legs that failed on a step with allow_failure,
+	// the reason a succeeded run reads "with warnings". Always a list.
+	AllowedFailures []failureView `json:"allowed_failures"`
 }
 
 // runProgress is how far a run's legs have come.
@@ -296,6 +307,10 @@ func (s *server) buildRows(ctx context.Context, runs []store.Run) ([]runRowView,
 	if err != nil {
 		return nil, err
 	}
+	allowed, err := store.AllowFailureStepIDsOfRuns(ctx, s.Pool, ids)
+	if err != nil {
+		return nil, err
+	}
 	legsOf := make(map[int64][]store.Leg, len(runs))
 	for _, l := range legs {
 		legsOf[l.RunID] = append(legsOf[l.RunID], l)
@@ -304,8 +319,8 @@ func (s *server) buildRows(ctx context.Context, runs []store.Run) ([]runRowView,
 	for _, run := range runs {
 		rows = append(rows, runRowView{
 			runSummaryView: summarizeRun(run, names[run.ID]),
-			Services:       serviceStrips(legsOf[run.ID], afterwards),
-			Summary:        summarizeLegs(legsOf[run.ID], stepNames, afterwards),
+			Services:       serviceStripsAllowing(legsOf[run.ID], afterwards, allowed),
+			Summary:        summarizeLegsAllowing(legsOf[run.ID], stepNames, afterwards, allowed),
 		})
 	}
 	return rows, nil
@@ -326,14 +341,15 @@ func (s *server) buildProgress(ctx context.Context, run store.Run, steps []store
 	for _, st := range steps {
 		stepName[st.ID] = st.Name
 	}
-	afterwards := map[int64]bool{}
+	afterwards, allowed := map[int64]bool{}, map[int64]bool{}
 	for _, st := range steps {
 		afterwards[st.ID] = st.Phase == store.PhaseOnFailure
+		allowed[st.ID] = st.AllowFailure
 	}
 	view := runProgress{
 		CancelRequested: run.CancelRequestedAt != nil || run.CancelRequestedBy != nil,
 		Legs:            make([]legView, 0, len(legs)), Locks: locks,
-		Summary: summarizeLegs(legs, stepName, afterwards),
+		Summary: summarizeLegsAllowing(legs, stepName, afterwards, allowed),
 	}
 	for _, l := range legs {
 		name := ""
@@ -342,6 +358,7 @@ func (s *server) buildProgress(ctx context.Context, run store.Run, steps []store
 		}
 		view.Legs = append(view.Legs, legView{
 			ID: l.ID, StepID: l.StepID, Step: name, Kind: l.Kind, Service: l.Service, Version: l.Version, State: l.State,
+			Allowed: l.Kind == "step" && l.State == "failed" && l.StepID != nil && allowed[*l.StepID],
 			Attempt: l.Attempt, Try: l.Try, RetryAt: l.RetryAt, CancelRequested: l.CancelRequested, FailureShort: l.FailureShort, FailureDetail: l.FailureDetail,
 			QueuedAt: l.QueuedAt, StartedAt: l.StartedAt, FinishedAt: l.FinishedAt, Outputs: l.Outputs,
 		})
@@ -355,11 +372,26 @@ func (s *server) buildProgress(ctx context.Context, run store.Run, steps []store
 // work the person asked for. One that failed or is unknown is still listed in
 // Failures, so it can be seen.
 func summarizeLegs(legs []store.Leg, stepName map[int64]string, afterwards map[int64]bool) summaryView {
-	summary := summaryView{Counts: make(map[string]int, len(legStates)), Failures: []failureView{}}
+	return summarizeLegsAllowing(legs, stepName, afterwards, nil)
+}
+
+// summarizeLegsAllowing is summarizeLegs for a run with steps that allow
+// failure (allowed): a failed leg of one is listed in AllowedFailures, not in
+// Failures. An unknown leg never is allowed.
+func summarizeLegsAllowing(legs []store.Leg, stepName map[int64]string, afterwards, allowed map[int64]bool) summaryView {
+	summary := summaryView{Counts: make(map[string]int, len(legStates)), Failures: []failureView{}, AllowedFailures: []failureView{}}
 	for _, state := range legStates {
 		summary.Counts[state] = 0
 	}
 	for _, l := range legs {
+		if l.Kind == "step" && l.State == "failed" && l.StepID != nil && allowed[*l.StepID] {
+			if !afterwards[*l.StepID] {
+				summary.Counts[l.State]++
+			}
+			summary.AllowedFailures = append(summary.AllowedFailures, failureView{
+				LegID: l.ID, Service: l.Service, Step: stepName[*l.StepID], Kind: l.Kind, State: l.State, Short: l.FailureShort, Detail: l.FailureDetail})
+			continue
+		}
 		if l.StepID != nil && afterwards[*l.StepID] {
 			if l.State == "failed" || l.State == "unknown" {
 				summary.Failures = append(summary.Failures, failureView{
@@ -390,6 +422,12 @@ type serviceStrip struct {
 // serviceStrips lists the services of a run's step legs (resolve and revalidate legs have none), in the order the
 // run first mentions them. It is the Go side of serviceProgress in web/src/features/runs/runModel.ts.
 func serviceStrips(legs []store.Leg, afterwards map[int64]bool) []serviceStrip {
+	return serviceStripsAllowing(legs, afterwards, nil)
+}
+
+// serviceStripsAllowing is serviceStrips where a failed leg of a step that
+// allows failure counts as done: the service did not fail because of it.
+func serviceStripsAllowing(legs []store.Leg, afterwards, allowed map[int64]bool) []serviceStrip {
 	strips := []serviceStrip{}
 	index := map[string]int{}
 	states := map[string][]string{}
@@ -406,7 +444,11 @@ func serviceStrips(legs []store.Leg, afterwards map[int64]bool) []serviceStrip {
 		if strips[i].Version == "" {
 			strips[i].Version = l.Version
 		}
-		states[l.Service] = append(states[l.Service], l.State)
+		state := l.State
+		if state == "failed" && l.StepID != nil && allowed[*l.StepID] {
+			state = "succeeded"
+		}
+		states[l.Service] = append(states[l.Service], state)
 	}
 	for i := range strips {
 		strips[i].State = overallServiceState(states[strips[i].Service])
@@ -482,7 +524,7 @@ func (s *server) buildDetail(ctx context.Context, run store.Run) (runDetailView,
 		out.ApprovalRequired = needed
 	}
 	for _, st := range steps {
-		out.Steps = append(out.Steps, stepView{ID: st.ID, Name: st.Name, Use: st.Use, Group: st.GroupID, Position: st.Position, MaxParallel: st.MaxParallel, RetryAttempts: st.RetryAttempts, OnFailure: st.Phase == store.PhaseOnFailure})
+		out.Steps = append(out.Steps, stepView{ID: st.ID, Name: st.Name, Use: st.Use, Group: st.GroupID, Position: st.Position, MaxParallel: st.MaxParallel, RetryAttempts: st.RetryAttempts, AllowFailure: st.AllowFailure, OnFailure: st.Phase == store.PhaseOnFailure})
 	}
 	approval, asked, err := store.LatestApproval(ctx, s.Pool, run.ID)
 	if err != nil {

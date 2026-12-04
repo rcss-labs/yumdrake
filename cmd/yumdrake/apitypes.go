@@ -62,6 +62,21 @@ type runSummary struct {
 	CreatedAt   time.Time  `json:"created_at"`
 	StartedAt   *time.Time `json:"started_at"`
 	FinishedAt  *time.Time `json:"finished_at"`
+	// Summary is only read for the legs that failed with allow_failure.
+	Summary struct {
+		AllowedFailures []runFailure `json:"allowed_failures"`
+	} `json:"summary"`
+}
+
+// stateWords is the run's state as a person reads it: a success that had
+// failures allowed says so.
+func (r runSummary) stateWords() string { return stateWordsOf(r.State, len(r.Summary.AllowedFailures)) }
+
+func stateWordsOf(state string, allowedFailures int) string {
+	if state == "succeeded" && allowedFailures > 0 {
+		return state + " (with warnings)"
+	}
+	return state
 }
 
 type foreignChange struct {
@@ -81,20 +96,24 @@ type runStep struct {
 	Group string `json:"group"`
 	// RetryAttempts is how many tries the step may have in all; 0 without retry.
 	RetryAttempts int `json:"retry_attempts"`
+	// AllowFailure marks a step whose failed legs do not fail the run.
+	AllowFailure bool `json:"allow_failure"`
 	// OnFailure marks a step of the job's on_failure block.
 	OnFailure bool `json:"on_failure"`
 }
 
 type runLeg struct {
-	ID            int64  `json:"id"`
-	StepID        *int64 `json:"step_id"`
-	Step          string `json:"step"`
-	Kind          string `json:"kind"`
-	Service       string `json:"service"`
-	Version       string `json:"version"`
-	State         string `json:"state"`
-	Attempt       int    `json:"attempt"`
-	Try           int    `json:"try"`
+	ID      int64  `json:"id"`
+	StepID  *int64 `json:"step_id"`
+	Step    string `json:"step"`
+	Kind    string `json:"kind"`
+	Service string `json:"service"`
+	Version string `json:"version"`
+	State   string `json:"state"`
+	Attempt int    `json:"attempt"`
+	Try     int    `json:"try"`
+	// Allowed is true for a failed leg of a step with allow_failure.
+	Allowed       bool   `json:"allowed"`
 	FailureShort  string `json:"failure_short"`
 	FailureDetail string `json:"failure_detail"`
 	// Outputs are what a succeeded run-code leg wrote for later steps.
@@ -136,8 +155,9 @@ type runDetail struct {
 	Steps   []runStep  `json:"steps"`
 	Legs    []runLeg   `json:"legs"`
 	Summary struct {
-		Counts   map[string]int `json:"counts"`
-		Failures []runFailure   `json:"failures"`
+		Counts          map[string]int `json:"counts"`
+		Failures        []runFailure   `json:"failures"`
+		AllowedFailures []runFailure   `json:"allowed_failures"`
 	} `json:"summary"`
 }
 

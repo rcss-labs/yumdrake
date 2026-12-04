@@ -354,7 +354,15 @@ func describeRetry(step stepmf.StepPlan) string {
 // service, with the placeholders filled in, the accounts it uses and what the
 // plan pinned or found, and when it may be tried again.
 func describeStep(step stepmf.StepPlan) string {
-	return describeAction(step) + describeFillIn(step) + describeRetry(step)
+	return describeAction(step) + describeFillIn(step) + describeRetry(step) + describeAllowFailure(step)
+}
+
+// describeAllowFailure says a step's failure does not fail the run.
+func describeAllowFailure(step stepmf.StepPlan) string {
+	if !step.AllowFailure {
+		return ""
+	}
+	return "; if it fails the run goes on: its failure does not fail the run (allow_failure)"
 }
 
 // describeFillIn says which fields of a step read an output of an earlier step:

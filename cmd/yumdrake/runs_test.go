@@ -219,3 +219,45 @@ func TestApprovalsListShowsWhatCanBeApproved(t *testing.T) {
 	_, stdout, _ = h.run("approvals", "list")
 	contains(t, "empty", stdout, "No runs are waiting for approval")
 }
+
+func TestRunsShowSaysWhenAFailureWasAllowed(t *testing.T) {
+	h, api := apiHarness(t)
+	detail := runDetailFixture(12, "succeeded")
+	detail["end_reason"] = "Succeeded with warnings: warm failed for billing"
+	detail["steps"] = []map[string]any{
+		{"id": 2, "name": "warm", "use": "verify", "group": "backends", "position": 0, "max_parallel": 0, "retry_attempts": 0, "allow_failure": true},
+	}
+	detail["legs"] = []map[string]any{
+		{"id": 101, "step_id": 2, "step": "warm", "kind": "step", "service": "billing", "version": "1.4.2", "state": "failed", "allowed": true,
+			"attempt": 1, "failure_short": "no such alias"},
+		{"id": 102, "step_id": 2, "step": "warm", "kind": "step", "service": "orders", "version": "1.4.2", "state": "succeeded", "attempt": 1},
+	}
+	allowed := map[string]any{"leg_id": 101, "service": "billing", "step": "warm", "kind": "step", "state": "failed", "short": "no such alias", "detail": ""}
+	detail["summary"] = map[string]any{"counts": map[string]int{"succeeded": 1, "failed": 1}, "failures": []any{}, "allowed_failures": []any{allowed}}
+	api.reply("GET /api/v1/runs/{id}", 200, detail)
+	code, stdout, stderr := h.run("runs", "show", "12")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	contains(t, "runs show", stdout, "Run 12  succeeded (with warnings)", "failed (allowed)", "Allowed to fail:", "warm / billing: no such alias")
+	if strings.Contains(stdout, "Failures:") {
+		t.Errorf("an allowed failure is listed as a failure:\n%s", stdout)
+	}
+
+	list := runFixture(12, "succeeded")
+	list["summary"] = map[string]any{"counts": map[string]int{}, "failures": []any{}, "allowed_failures": []any{allowed}}
+	api.set("GET /api/v1/runs", func(w http.ResponseWriter, r *http.Request) {
+		writeTestJSON(w, 200, map[string]any{"runs": []map[string]any{list, runFixture(11, "succeeded")}, "next_before": nil})
+	})
+	_, stdout, _ = h.run("runs", "list")
+	lines := strings.Split(stdout, "\n")
+	warned := 0
+	for _, line := range lines {
+		if strings.Contains(line, "with warnings") {
+			warned++
+		}
+	}
+	if warned != 1 {
+		t.Errorf("%d rows say with warnings, want only run 12:\n%s", warned, stdout)
+	}
+}

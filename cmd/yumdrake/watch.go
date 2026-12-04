@@ -162,6 +162,9 @@ func (w *watcher) apply(st runDetail) {
 			continue
 		}
 		line := fmt.Sprintf("%s: %s", legLabel(l), l.State)
+		if l.Allowed {
+			line += " (allowed)"
+		}
 		if (l.State == "failed" || l.State == "unknown") && l.FailureShort != "" {
 			line += ": " + l.FailureShort
 		}
