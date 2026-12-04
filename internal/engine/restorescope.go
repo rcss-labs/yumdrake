@@ -68,6 +68,34 @@ type LambdaSource struct {
 	From, To string
 }
 
+// OriginOperations are the operation names that point a behaviour of a
+// distribution at an origin (a cf-origin, or a restore-cf-origin). A service
+// with one done has a behaviour to point back. The name is the one cforigin
+// records; its tests keep the two together.
+var OriginOperations = []string{"update-origin"}
+
+// RestoreCFOriginUse is the internal action of a step that points a behaviour back.
+const RestoreCFOriginUse = "restore-cf-origin"
+
+// RestoreCFOriginPrefix starts the name of each such step; the rest is the name
+// of the step of the source run it points back.
+const RestoreCFOriginPrefix = "restore-cf-origin-"
+
+// RestoreCFOriginStepName is the name of the restore step for a source step.
+func RestoreCFOriginStepName(sourceStep string) string { return RestoreCFOriginPrefix + sourceStep }
+
+// OriginSource is a cf-origin (or restore-cf-origin) step of the run being
+// restored that switched a behaviour, as its operation recorded it.
+type OriginSource struct {
+	Step, Use string
+	// Distribution is the ARN of the distribution.
+	Distribution string
+	// Behaviour is "default" or a path pattern.
+	Behaviour string
+	// From is the origin the behaviour used before; To the one it was switched to.
+	From, To string
+}
+
 // PublishSource is a publish (or restore) step of the run being restored,
 // with the saved copy of the site it replaced.
 type PublishSource struct {
@@ -90,6 +118,8 @@ type RestoreScope struct {
 	Publishes []PublishSource
 	// Lambdas are the steps that moved a function's alias, by step name.
 	Lambdas []LambdaSource
+	// Origins are the steps that switched the origin of a behaviour, by step name.
+	Origins []OriginSource
 }
 
 // RestoreScopes is the scope of every service a run changed.

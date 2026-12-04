@@ -184,6 +184,12 @@ type StepPlan struct {
 	Qualifier string `json:"qualifier,omitempty"`
 	// RestoreLambda is set for a restore-lambda step: the alias it points back.
 	RestoreLambda *RestoreLambda `json:"restore_lambda,omitempty"`
+	// cf-origin (Distribution above is the ARN): the behaviour, the origin it
+	// uses now and the one it is switched to, pinned with the version of the
+	// distribution's configuration the plan read.
+	CFOrigin *PlannedOrigin `json:"cf_origin,omitempty"`
+	// RestoreCFOrigin is set for a restore-cf-origin step: the behaviour it points back.
+	RestoreCFOrigin *RestoreCFOrigin `json:"restore_cf_origin,omitempty"`
 	// events-rule: the event bus (Region and Tags above are the selector), the
 	// rules the plan found and the rules matching the tags that AWS services
 	// manage and that are therefore left alone. The executor acts only on rules
@@ -233,6 +239,37 @@ type RestoreLambda struct {
 	BackTo     string `json:"back_to"`
 	SetVersion string `json:"set_version"`
 	AliasNow   string `json:"alias_now,omitempty"`
+}
+
+// PlannedOrigin is what a cf-origin plan pinned: Behaviour is "default" or the
+// path pattern as the job wrote it, Now the id of the origin that behaviour
+// uses, Target the id it is switched to and ETag the version of the
+// distribution's configuration the plan read. The run sends that version with
+// its update, so a configuration changed since is refused. Unchanged says the
+// behaviour already uses Target (the step then changes nothing). Origins lists
+// the origin ids the distribution has: informational, not part of Identity.
+type PlannedOrigin struct {
+	Behaviour string   `json:"behaviour"`
+	Now       string   `json:"now"`
+	Target    string   `json:"target"`
+	ETag      string   `json:"etag"`
+	Unchanged bool     `json:"unchanged,omitempty"`
+	Origins   []string `json:"origins,omitempty"`
+}
+
+// RestoreCFOrigin is what a restore-cf-origin step pins: the behaviour the
+// source run switched, the origin to point it back at and the origin the source
+// run set it to. The step switches it only while it still uses SetOrigin, and
+// sends ETag, the version of the configuration the plan read. Now is the origin
+// the plan saw and is not part of Identity.
+type RestoreCFOrigin struct {
+	SourceRun  int64  `json:"source_run"`
+	SourceStep string `json:"source_step"`
+	Behaviour  string `json:"behaviour"`
+	BackTo     string `json:"back_to"`
+	SetOrigin  string `json:"set_origin"`
+	ETag       string `json:"etag"`
+	Now        string `json:"now,omitempty"`
 }
 
 // UnsupportedRule is a rule an events-rule step leaves alone for its state.
@@ -346,6 +383,18 @@ func identitySteps(steps []StepPlan) []StepPlan {
 			pinned := *step.RestoreLambda
 			pinned.AliasNow = ""
 			step.RestoreLambda = &pinned
+			changed = true
+		}
+		if step.CFOrigin != nil && len(step.CFOrigin.Origins) > 0 {
+			pinned := *step.CFOrigin
+			pinned.Origins = nil
+			step.CFOrigin = &pinned
+			changed = true
+		}
+		if step.RestoreCFOrigin != nil && step.RestoreCFOrigin.Now != "" {
+			pinned := *step.RestoreCFOrigin
+			pinned.Now = ""
+			step.RestoreCFOrigin = &pinned
 			changed = true
 		}
 		if len(step.Instances) > 0 {
