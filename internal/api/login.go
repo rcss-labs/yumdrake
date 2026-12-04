@@ -122,12 +122,23 @@ func (s *server) refundAttempt(r *http.Request, keys ...string) {
 	}
 }
 
-// tooManySignIns answers 429 with the Retry-After of a lock that lasts wait.
-func tooManySignIns(w http.ResponseWriter, wait time.Duration) {
+// tooManySignIns answers 429 with the Retry-After of a lock that lasts wait. what says what was counted: the
+// source's limit counts every sign-in, the email's counts the failed ones.
+func tooManySignIns(w http.ResponseWriter, wait time.Duration, what string) {
 	seconds := int64((wait + time.Second - 1) / time.Second)
 	w.Header().Set("Retry-After", strconv.FormatInt(seconds, 10))
-	writeError(w, http.StatusTooManyRequests, codeTooMany, "too many failed sign-ins; try again later")
+	minutes := max(1, (seconds+59)/60)
+	unit := "minutes"
+	if minutes == 1 {
+		unit = "minute"
+	}
+	writeError(w, http.StatusTooManyRequests, codeTooMany, fmt.Sprintf("%s; try again in %d %s", what, minutes, unit))
 }
+
+const (
+	tooManyFromAddress = "too many sign-ins from this address"
+	tooManyFailures    = "too many failed sign-ins for this email"
+)
 
 // valkeyContext gives each Valkey call its own timeout, so a slow password
 // check cannot use up the budget of the calls that follow it.
@@ -230,7 +241,7 @@ func (s *server) throttledPasswordCheck(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	if !allowed {
-		tooManySignIns(w, wait)
+		tooManySignIns(w, wait, tooManyFromAddress)
 		return
 	}
 	key := loginFailureKey(s.KeyPrefix, email, source)
@@ -243,7 +254,7 @@ func (s *server) throttledPasswordCheck(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	if !allowed {
-		tooManySignIns(w, wait)
+		tooManySignIns(w, wait, tooManyFailures)
 		return
 	}
 	ctx, cancel = s.valkeyContext(r)
@@ -256,7 +267,7 @@ func (s *server) throttledPasswordCheck(w http.ResponseWriter, r *http.Request, 
 	}
 	if !allowed {
 		s.refundAttempt(r, key)
-		tooManySignIns(w, wait)
+		tooManySignIns(w, wait, tooManyFailures)
 		return
 	}
 
@@ -267,7 +278,7 @@ func (s *server) throttledPasswordCheck(w http.ResponseWriter, r *http.Request, 
 	if !ok {
 		s.refundAttempt(r, key, backstopKey)
 		w.Header().Set("Retry-After", "1")
-		writeError(w, http.StatusTooManyRequests, codeTooMany, "too many failed sign-ins; try again later")
+		writeError(w, http.StatusTooManyRequests, codeTooMany, "too many sign-ins at once from this address; try again in a moment")
 		return
 	}
 	defer releaseSource()

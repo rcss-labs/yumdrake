@@ -484,7 +484,7 @@ A job file's `triggers` block is shown with whether a person has switched each t
 | --- | --- | --- |
 | `GET /api/v1/jobs/{id}/triggers` | `view` | `{"triggers": [...]}`: each declared trigger with `state` (`off`, `active`, `paused`), `off_reason`, `owner_name`, `fire_url` (a webhook, once on), `poll_error`, `last_firing`, `can_enable` and `can_manage`. |
 | `GET /api/v1/jobs/{id}/triggers/{name}` | `view` | One trigger with `firings`: its last 20, newest first. |
-| `POST /api/v1/jobs/{id}/triggers/{name}/enable` | `run` for the trigger's environment | Switches it on and makes the caller its owner. Audited as `trigger.enable`. A `new-version` trigger records the versions that exist and starts nothing. |
+| `POST /api/v1/jobs/{id}/triggers/{name}/enable` | `run` for the trigger's environment | Switches it on and makes the caller its owner. Audited as `trigger.enable`. A `new-version` trigger lists and records the versions that exist during the call and starts nothing; if they cannot be listed it answers `503` with the reason and the trigger stays as it was. |
 | `POST /api/v1/jobs/{id}/triggers/{name}/disable` | owner, or `manage_schedules` | Switches it off (`trigger.disable`). |
 | `POST /api/v1/jobs/{id}/triggers/{name}/pause` and `/resume` | owner, or `manage_schedules` | Pauses or resumes it. |
 

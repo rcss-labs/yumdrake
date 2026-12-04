@@ -66,7 +66,12 @@ func TestSuccessfulSignInsCountPerSource(t *testing.T) {
 	for range maxLoginsPerSource {
 		h.expect(h.loginFrom("198.51.100.9", user.Email, testPassword), http.StatusOK, "")
 	}
-	h.expect(h.loginFrom("198.51.100.9", user.Email, testPassword), http.StatusTooManyRequests, "")
+	rec := h.loginFrom("198.51.100.9", user.Email, testPassword)
+	h.expect(rec, http.StatusTooManyRequests, "")
+	// The limit counts every sign-in of the address, so the message says that and not "failed".
+	if got := messageOf(rec); !strings.HasPrefix(got, "too many sign-ins from this address; try again in ") || !strings.HasSuffix(got, " minutes") && !strings.HasSuffix(got, " minute") {
+		t.Errorf("message = %q, want it to say too many sign-ins from this address and how long to wait", got)
+	}
 }
 
 func TestBackstopLocksAnEmailAcrossSources(t *testing.T) {
