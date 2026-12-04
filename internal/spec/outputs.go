@@ -296,7 +296,8 @@ func (p *parser) refuseOutputsOutsideReadableFields(fields map[string]*yaml.Node
 }
 
 // validateOutputUses checks every output a step reads: the step that writes it
-// is in the same group, declares it and is waited for, and runs for every
+// is in the same group (a run-job step, which has none, may be read from any
+// group), declares it and is waited for, and runs for every
 // service and environment where the reader runs.
 func validateOutputUses(job Job, inv Inventory, add addProblem) {
 	graph := newStepGraph(job.AllSteps())
@@ -346,6 +347,9 @@ func validateOutputUses(job Job, inv Inventory, add addProblem) {
 			}
 			switch {
 			case slicesIndexName(graph.neededSameGroup(reader), ref.Step) >= 0:
+			case producer.Use == "run-job" && graph.reachSetHas(reader, ref.Step):
+				// A run-job step has no group and one leg for the run: its outputs
+				// are one value per run, read by any step that has waited for it.
 			case graph.reachSetHas(reader, ref.Step):
 				report(reader.Line, "step %q uses {steps.%s.%s}, but step %q is in group %q, not in group %q", reader.Name, ref.Step, ref.Name, ref.Step, producer.Group, reader.Group)
 			default:

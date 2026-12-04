@@ -266,3 +266,29 @@ func TestOnlyAProblemThatAnotherJobDecidesIsMarkedSoSyncReadsItAgain(t *testing.
 		}
 	}
 }
+
+// The outputs of a run-job step are one value per run: a step of any group that
+// needs it may read them, and one that does not need it may not.
+func TestRunJobOutputsAreReadByAStepOfAnyGroupThatNeedsIt(t *testing.T) {
+	const start = "  - {name: start, use: run-job, job: deploy-frontends, versions: same}\n"
+	tell := func(needs string) string {
+		return `  - {name: tell, use: slack-message, group: site, channel: "#deploys", text: "run {steps.start.run} {steps.start.result}"` + needs + "}\n"
+	}
+	inv := genericInventory(t, apiService, siteService)
+	validate := func(steps string) []Problem {
+		job, problems := ParseJob("jobs/release.yaml", []byte(jobYAML(siteGroup, steps)))
+		if len(problems) > 0 {
+			t.Fatalf("parse: %v", problems)
+		}
+		return ValidateJob(job, inv)
+	}
+	if problems := validate(start + tell(", needs: [start]")); len(problems) > 0 {
+		t.Errorf("a reader that needs the run-job step: %v", problems)
+	}
+	mid := `  - {name: mid, use: verify, group: site, url: "https://example.org", needs: [start]}` + "\n"
+	if problems := validate(start + mid + tell(", needs: [mid]")); len(problems) > 0 {
+		t.Errorf("a reader that needs it through another step: %v", problems)
+	}
+	expectProblem(t, validate(start+tell("")), `step "tell" uses {steps.start.run}, but does not need step "start"`)
+	expectProblem(t, validate(start+strings.Replace(tell(", needs: [start]"), "{steps.start.result}", "{steps.start.other}", 1)), `step "start" (run-job) has no output "other"; it has: run, result`)
+}
