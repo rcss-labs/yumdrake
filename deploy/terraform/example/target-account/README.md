@@ -33,13 +33,25 @@ account Yumdrake itself runs in).
   (`autoscaling:DescribeAutoScalingInstances`, which the `ec2-action` plan check
   needs) and starts, stops and reboots those of this account (`ec2-action`); with `enable_asg_actions` it
   describes Auto Scaling groups and their refreshes, and resizes, tags and
-  refreshes those of this account (`asg-action`). Both variables default to false.
-  The describe calls take no resource, so they are open to `*`.
+  refreshes those of this account (`asg-action`); with `enable_events_rules` it lists
+  EventBridge rules, reads, disables, enables, tags and untags those of this account
+  (`events-rule`). Those three variables default to false.
+  The describe and list calls take no resource, so they are open to `*`.
   With `enable_ecr_promote` (default false) it takes part in `ecr-promote`: it uploads layers and puts
   images into `ecr_promote_destination_repository_arns` (the account that receives the image), and reads
   manifests and layers of `ecr_promote_source_repository_arns` (the account the image comes from; the
   source account needs this same module with its own source list, and nothing is written there).
   No authorization token is needed, because the calls go through the ECR API and not a Docker client.
+  With `enable_ecs_run_task` it runs one-off tasks of the named task-definition
+  families in the named clusters, stops them and tags them (`ecs-run-task`), and
+  reads the log groups in `log_group_names` to show the last lines of a failed task.
+  It defaults to false. `ecs-scale` needs no variable: it uses the auto scaling
+  permissions the role already has for `ecs-shutdown` and `ecs-resume`.
+  With `enable_lambda` (default false) and the function names in `lambda_function_names` it reads the
+  named functions, their versions and aliases, and updates the code of, publishes a version of, points an alias of and calls
+  those functions (`lambda-deploy`, `lambda-invoke`), in any region of this account, and no other function. It also reads object
+  versions in `build_bucket_names` and the layers of images in the named ECR repositories,
+  which Lambda reads with the caller's permissions when it takes a package.
   The discovery role may also list `build_bucket_names` and read the head of
   their objects, to offer the folders of a build bucket as versions.
 

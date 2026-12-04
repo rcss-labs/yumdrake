@@ -19,6 +19,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/awsx"
 	"github.com/rcss-labs/yumdrake/internal/github"
 	"github.com/rcss-labs/yumdrake/internal/manifest"
+	"github.com/rcss-labs/yumdrake/internal/notify"
 	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/store"
 )
@@ -52,13 +53,28 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 	if len(s.t.steps) == 0 {
 		return
 	}
+	values := s.placeholderValues()
+	// A step the service has no block for, or whose when is false for it, is
+	// not planned: it needs no workspace, runner, account or source.
+	var steps []spec.Step
 	for _, step := range s.t.steps {
+		runs, err := step.RunsFor(s.t.env, values)
+		if err != nil {
+			s.add(&s.core, checkPlaceholders+" "+step.Name, "failed", err.Error())
+			s.svc.Steps = append(s.svc.Steps, manifest.StepPlan{Name: step.Name, Use: step.Use, Do: step.Do, Unreadable: true})
+			continue
+		}
+		if runs {
+			steps = append(steps, step)
+		}
+	}
+	for _, step := range steps {
 		if step.UsesWorkspace() && s.r.x.d.WorkspaceBucket == "" {
 			s.add(&s.core, checkWorkspace, "failed", "step "+step.Name+" uses the run workspace, but YUMDRAKE_WORKSPACE_BUCKET is not set on the runner")
 			break
 		}
 	}
-	for _, step := range s.t.steps {
+	for _, step := range steps {
 		if step.Use != "run-code" {
 			continue
 		}
@@ -69,13 +85,14 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 		}
 		break
 	}
-	values := s.placeholderValues()
-	for _, step := range s.t.steps {
-		if !step.AppliesTo(s.t.env) {
-			continue // the service has no block for this step: nothing to plan
-		}
+	slackValues := escapedValues(values)
+	for _, step := range steps {
 		name := checkPlaceholders + " " + step.Name
-		expanded, err := step.Expand(values)
+		stepValues := values
+		if step.Use == "slack-message" {
+			stepValues = slackValues // a var must not be able to mention or link
+		}
+		expanded, err := step.Expand(stepValues)
 		if err != nil {
 			s.add(&s.core, name, "failed", err.Error())
 			s.svc.Steps = append(s.svc.Steps, manifest.StepPlan{Name: step.Name, Use: step.Use, Do: step.Do, Unreadable: true})
@@ -87,6 +104,12 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 			continue
 		}
 		plan := s.stepPlanOf(expanded)
+		if step.Use == "slack-message" {
+			// What an approver reads has the values as they are; what is sent has them escaped.
+			if shown, err := step.Expand(values); err == nil && shown.Text != plan.Text {
+				plan.TextShown = shown.Text
+			}
+		}
 		if step.Use == "run-code" && len(step.Secrets) > 0 {
 			s.planSecrets(ctx, expanded, &plan)
 		}
@@ -109,6 +132,16 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 			s.planInstances(ctx, expanded, &plan)
 		case step.Use == "asg-action":
 			s.planGroups(ctx, expanded, &plan)
+		case step.Use == "lambda-deploy":
+			s.planLambdaDeploy(ctx, expanded, &plan)
+		case step.Use == "lambda-invoke":
+			s.planLambdaInvoke(ctx, expanded, &plan)
+		case step.Use == "events-rule":
+			s.planRules(ctx, expanded, &plan)
+		case step.Use == "ecs-scale":
+			s.planScale(expanded, &plan)
+		case step.Use == "ecs-run-task":
+			s.planRunTask(expanded, &plan)
 		}
 		s.svc.Steps = append(s.svc.Steps, plan)
 	}
@@ -157,6 +190,15 @@ func (s *serviceRun) planSecrets(ctx context.Context, step spec.Step, plan *mani
 	s.add(&s.core, name, "passed", strings.Join(lines, "; "))
 }
 
+// escapedValues is values with every one escaped for Slack.
+func escapedValues(values map[string]string) map[string]string {
+	escaped := make(map[string]string, len(values))
+	for name, value := range values {
+		escaped[name] = notify.EscapeSlack(value)
+	}
+	return escaped
+}
+
 func sortedKeys(m map[string]string) []string {
 	keys := make([]string, 0, len(m))
 	for k := range m {
@@ -177,6 +219,9 @@ func (s *serviceRun) stepPlanOf(step spec.Step) manifest.StepPlan {
 		return account
 	}
 	plan := manifest.StepPlan{Name: step.Name, Use: step.Use, Do: step.Do}
+	if step.Retry != nil {
+		plan.Retry = &manifest.PlannedRetry{Attempts: step.Retry.Attempts, Wait: step.Retry.Wait}
+	}
 	switch step.Use {
 	case "s3-action":
 		switch step.Do {
@@ -195,6 +240,8 @@ func (s *serviceRun) stepPlanOf(step spec.Step) manifest.StepPlan {
 		if ref, err := awsx.ParseECRRepository(s.t.env.ECRRepository, s.r.x.d.Options); err == nil && plan.FromRegion == "" {
 			plan.FromRegion = ref.Region
 		}
+	case "slack-message":
+		plan.Channel, plan.Text = step.Channel, step.Text
 	case "run-code":
 		sum := sha256.Sum256([]byte(step.Code))
 		plan.Image, plan.CodeSHA256, plan.Path, plan.Keep, plan.Env = step.Image, hex.EncodeToString(sum[:]), step.Path, step.Keep, step.Env
@@ -216,6 +263,20 @@ func (s *serviceRun) stepPlanOf(step spec.Step) manifest.StepPlan {
 		if selector := s.t.env.EC2; selector != nil {
 			plan.Region, plan.Tags = selector.Region, selector.Tags
 		}
+	case "events-rule":
+		if selector := s.t.env.Events; selector != nil {
+			plan.Region, plan.Tags, plan.Bus = selector.Region, selector.Tags, selector.BusName()
+		}
+	case "ecs-run-task":
+		plan.Command, plan.Container = step.Command, step.Container
+	case "ecs-scale":
+		plan.Set = &manifest.GroupSizes{Min: sizeOf(step.Min), Max: sizeOf(step.Max), Desired: sizeOf(step.Desired)}
+	case "lambda-deploy":
+		plan.From = step.From
+		plan.Lambda = s.plannedLambda(step.Alias)
+	case "lambda-invoke":
+		plan.Payload, plan.Qualifier, plan.ExpectText = step.EffectivePayload(), step.Qualifier, step.ExpectText
+		plan.Lambda = s.plannedLambda("")
 	case "asg-action":
 		if selector := s.t.env.ASG; selector != nil {
 			plan.Region, plan.Tags = selector.Region, selector.Tags
@@ -230,19 +291,25 @@ func (s *serviceRun) stepPlanOf(step spec.Step) manifest.StepPlan {
 
 // s3Reader returns the plan-side S3 client of account for bucket.
 func (s *serviceRun) s3Reader(ctx context.Context, account, bucket string) (S3PlanAPI, string) {
-	region := s.r.x.d.BucketRegion(ctx, bucket)
+	api, _, problem := s.s3ReaderIn(ctx, account, bucket)
+	return api, problem
+}
+
+// s3ReaderIn is s3Reader that also says the bucket's region.
+func (s *serviceRun) s3ReaderIn(ctx context.Context, account, bucket string) (api S3PlanAPI, region, problem string) {
+	region = s.r.x.d.BucketRegion(ctx, bucket)
 	if region == "" {
-		return nil, "could not find the region of bucket " + bucket
+		return nil, "", "could not find the region of bucket " + bucket
 	}
 	clients, err := s.r.clientsForAccount(ctx, account, region)
 	if err != nil {
-		return nil, ErrorDetail("sign-in", err)
+		return nil, region, ErrorDetail("sign-in", err)
 	}
 	api, ok := clients.PlanS3()
 	if !ok {
-		return nil, "the S3 client cannot list or head objects"
+		return nil, region, "the S3 client cannot list or head objects"
 	}
-	return api, ""
+	return api, region, ""
 }
 
 func (s *serviceRun) planGet(ctx context.Context, step spec.Step, plan *manifest.StepPlan) {

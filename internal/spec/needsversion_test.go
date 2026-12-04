@@ -19,6 +19,12 @@ func TestActionNeedsVersion(t *testing.T) {
 		"cf-invalidation": false,
 		"ec2-action":      false,
 		"asg-action":      false,
+		"lambda-deploy":   false, // only the image form does, by Step.NeedsVersion
+		"lambda-invoke":   false,
+		"events-rule":     false,
+		"ecs-scale":       false,
+		"ecs-run-task":    false,
+		"slack-message":   false,
 	}
 	for use, needs := range want {
 		if got := ActionNeedsVersion(use); got != needs {

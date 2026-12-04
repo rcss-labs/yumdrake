@@ -13,6 +13,7 @@ locals {
   cluster_arns    = [for name in var.ecs_cluster_names : "arn:${local.partition}:ecs:${var.region}:${local.account_id}:cluster/${name}"]
   service_arns    = [for name in var.ecs_cluster_names : "arn:${local.partition}:ecs:${var.region}:${local.account_id}:service/${name}/*"] # all services in a named cluster
   task_arns       = [for name in var.ecs_cluster_names : "arn:${local.partition}:ecs:${var.region}:${local.account_id}:task/${name}/*"]    # all tasks in a named cluster
+  log_group_arns  = [for name in var.log_group_names : "arn:${local.partition}:logs:${var.region}:${local.account_id}:log-group:${name}:*"]
   task_definition = [for family in var.task_definition_families : "arn:${local.partition}:ecs:${var.region}:${local.account_id}:task-definition/${family}:*"]
   bucket_arns     = [for name in var.config_bucket_names : "arn:${local.partition}:s3:::${name}"]
   object_arns     = [for name in var.config_bucket_names : "arn:${local.partition}:s3:::${name}/*"] # every object in a named bucket
@@ -28,6 +29,20 @@ locals {
   # ec2-action and asg-action find their targets by tag in any region of this account.
   ec2_instance_arns = ["arn:${local.partition}:ec2:*:${local.account_id}:instance/*"]
   asg_group_arns    = ["arn:${local.partition}:autoscaling:*:${local.account_id}:autoScalingGroup:*:autoScalingGroupName/*"]
+
+  # lambda-deploy, lambda-invoke and restore-lambda act only on the functions the
+  # operator names, in any region: the function itself and its alias and version
+  # forms (function:name:qualifier).
+  lambda_function_arns = flatten([
+    for name in var.lambda_function_names : [
+      "arn:${local.partition}:lambda:*:${local.account_id}:function:${name}",
+      "arn:${local.partition}:lambda:*:${local.account_id}:function:${name}:*",
+    ]
+  ])
+  has_lambda_functions = var.enable_lambda && length(var.lambda_function_names) > 0
+
+  # events-rule finds rules by tag on any event bus of this account, in any region.
+  events_rule_arns = ["arn:${local.partition}:events:*:${local.account_id}:rule/*"]
 }
 
 # ---------------------------------------------------------------- discovery
@@ -150,8 +165,9 @@ data "aws_iam_policy_document" "deployment" {
 
   # Application Auto Scaling offers no resource-level control for these two calls
   # on an ECS service's scalable target, so the resource has to be "*". The
-  # runner only lowers and restores the minimum, the maximum and the suspensions
-  # of a target that exists; it never creates, deletes or changes a policy.
+  # runner only lowers, restores and (ecs-scale) sets the minimum, the maximum
+  # and the suspensions of a target that exists; it never creates, deletes or
+  # changes a policy. ecs-scale needs nothing beyond these two calls.
   statement {
     sid       = "ReadAndLowerAutoScalingOfServices"
     actions   = ["application-autoscaling:DescribeScalableTargets", "application-autoscaling:RegisterScalableTarget"]
@@ -311,6 +327,124 @@ data "aws_iam_policy_document" "deployment" {
       sid       = "ResizeTagAndRefreshAutoScalingGroupsOfThisAccount"
       actions   = ["autoscaling:UpdateAutoScalingGroup", "autoscaling:CreateOrUpdateTags", "autoscaling:DeleteTags", "autoscaling:StartInstanceRefresh"]
       resources = local.asg_group_arns
+    }
+  }
+
+  # events-rule. ListRules takes no resource, so it is open to *; everything
+  # else works on one rule and is limited to rules of this account (a rule on a
+  # custom bus has the ARN rule/<bus>/<name>, which rule/* also covers).
+  dynamic "statement" {
+    for_each = var.enable_events_rules ? [1] : []
+    content {
+      sid       = "ListEventBridgeRules"
+      actions   = ["events:ListRules"]
+      resources = ["*"]
+    }
+  }
+
+  dynamic "statement" {
+    for_each = var.enable_events_rules ? [1] : []
+    content {
+      sid = "ReadAndSwitchOffAndOnEventBridgeRulesOfThisAccount"
+      actions = [
+        "events:ListTagsForResource", "events:DescribeRule", "events:DisableRule", "events:EnableRule",
+      ]
+      resources = local.events_rule_arns
+    }
+  }
+
+  # The record Yumdrake keeps on a rule is one tag, so tagging and untagging
+  # are limited to that key.
+  dynamic "statement" {
+    for_each = var.enable_events_rules ? [1] : []
+    content {
+      sid       = "TagAndUntagOnlyTheYumdrakeResumeRecordOfEventBridgeRulesOfThisAccount"
+      actions   = ["events:TagResource", "events:UntagResource"]
+      resources = local.events_rule_arns
+      condition {
+        test     = "ForAllValues:StringEquals"
+        variable = "aws:TagKeys"
+        values   = ["yumdrake:resume"]
+      }
+    }
+  }
+
+  # ecs-run-task runs a service's code once. RunTask is limited to the named
+  # task-definition families and, by condition, to the named clusters; StopTask
+  # (a cancel or a timeout) and TagResource (the run and leg tags RunTask puts on
+  # the task) to tasks of the named clusters. Reading the task is already allowed
+  # above (ecs:DescribeTasks, ecs:ListTasks).
+  dynamic "statement" {
+    for_each = var.enable_ecs_run_task ? [1] : []
+    content {
+      sid       = "RunTasksOfNamedTaskDefinitionsInNamedClusters"
+      actions   = ["ecs:RunTask"]
+      resources = local.task_definition
+      condition {
+        test     = "ArnEquals"
+        variable = "ecs:cluster"
+        values   = local.cluster_arns
+      }
+    }
+  }
+
+  dynamic "statement" {
+    for_each = var.enable_ecs_run_task ? [1] : []
+    content {
+      sid       = "StopAndTagTasksOfNamedClusters"
+      actions   = ["ecs:StopTask", "ecs:TagResource"]
+      resources = local.task_arns
+    }
+  }
+
+  # The last lines of a failed task's log. Only the named log groups.
+  dynamic "statement" {
+    for_each = var.enable_ecs_run_task && length(var.log_group_names) > 0 ? [1] : []
+    content {
+      sid       = "ReadNamedLogGroupsToShowAFailedTask"
+      actions   = ["logs:GetLogEvents"]
+      resources = local.log_group_arns
+    }
+  }
+
+  # lambda-deploy, lambda-invoke and restore-lambda. Reading a function, its
+  # versions and its aliases is separate from changing or calling one, so the
+  # plan checks hold no permission to change anything.
+  dynamic "statement" {
+    for_each = local.has_lambda_functions ? [1] : []
+    content {
+      sid       = "ReadNamedFunctionsVersionsAndAliases"
+      actions   = ["lambda:GetFunction", "lambda:GetFunctionConfiguration", "lambda:GetAlias", "lambda:ListVersionsByFunction"]
+      resources = local.lambda_function_arns
+    }
+  }
+
+  dynamic "statement" {
+    for_each = local.has_lambda_functions ? [1] : []
+    content {
+      sid       = "UpdatePublishPointAndCallNamedFunctions"
+      actions   = ["lambda:UpdateFunctionCode", "lambda:PublishVersion", "lambda:UpdateAlias", "lambda:InvokeFunction"]
+      resources = local.lambda_function_arns
+    }
+  }
+
+  # UpdateFunctionCode reads the package with the caller's permissions: a zip in
+  # a named build bucket by a version id, and the layers of an image in a named repository.
+  dynamic "statement" {
+    for_each = local.has_lambda_functions && local.has_build_buckets ? [1] : []
+    content {
+      sid       = "ReadVersionsOfFilesOfNamedBuildBuckets"
+      actions   = ["s3:GetObjectVersion"]
+      resources = local.build_object_arns
+    }
+  }
+
+  dynamic "statement" {
+    for_each = local.has_lambda_functions && length(var.ecr_repository_arns) > 0 ? [1] : []
+    content {
+      sid       = "ReadImageLayersOfNamedRepositories"
+      actions   = ["ecr:GetDownloadUrlForLayer"]
+      resources = var.ecr_repository_arns
     }
   }
 

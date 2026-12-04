@@ -1,0 +1,66 @@
+package resolve_test
+
+import (
+	"context"
+	"testing"
+
+	"github.com/rcss-labs/yumdrake/internal/spec"
+)
+
+func slackStep(text string) spec.Step {
+	return spec.Step{Name: "tell", Use: "slack-message", Group: "site", Channel: "#support", Text: text}
+}
+
+func TestSlackMessagePlanShowsTheFilledInChannelAndText(t *testing.T) {
+	h, task := newFrontendHarness(t, []spec.Step{slackStep("{service} {version} goes to {env} ({label}, run {run}), bucket {bucket}")})
+	out, m := h.run(t, task)
+	if out.State != "succeeded" {
+		t.Fatalf("State = %q (%s: %s)", out.State, out.FailureShort, out.FailureDetail)
+	}
+	steps := serviceOf(t, m, "site").Steps
+	if len(steps) != 1 || steps[0].Use != "slack-message" || steps[0].Channel != "#support" {
+		t.Fatalf("resolved steps = %+v", steps)
+	}
+	want := "site 1.2.3 goes to prod-1 (prod, run 42), bucket site-bucket"
+	if steps[0].Text != want {
+		t.Errorf("text = %q, want %q", steps[0].Text, want)
+	}
+}
+
+// Review focus 4: a var cannot inject a mention or a link; the text the author wrote is left as written.
+func TestSlackMessagePlanEscapesFilledInValuesOnly(t *testing.T) {
+	h, task := newFrontendHarness(t, []spec.Step{slackStep("*{bucket}* <!here> & more")})
+	inv := inventory()
+	inv.Services["site"] = spec.Service{Name: "site", Environments: map[string]spec.ServiceEnv{"prod-1": {
+		Vars: map[string]string{"bucket": "<!channel> <@U123> <https://evil.example|click> &"},
+	}}}
+	h.deps.Inventory = func(context.Context, int64) (spec.Inventory, error) { return inv, nil }
+	out, m := h.run(t, task)
+	if out.State != "succeeded" {
+		t.Fatalf("State = %q (%s: %s)", out.State, out.FailureShort, out.FailureDetail)
+	}
+	got := serviceOf(t, m, "site").Steps[0].Text
+	want := "*&lt;!channel&gt; &lt;@U123&gt; &lt;https://evil.example|click&gt; &amp;* <!here> & more"
+	if got != want {
+		t.Errorf("text = %q, want %q", got, want)
+	}
+	// An approver reads the values as they are, not as Slack will have them escaped.
+	shown := serviceOf(t, m, "site").Steps[0].TextShown
+	wantShown := "*<!channel> <@U123> <https://evil.example|click> &* <!here> & more"
+	if shown != wantShown {
+		t.Errorf("text shown = %q, want %q", shown, wantShown)
+	}
+}
+
+func TestSlackMessagePlanFailsWhenTheTextFillsInEmpty(t *testing.T) {
+	h, task := newFrontendHarness(t, []spec.Step{slackStep("{nothing}")})
+	inv := inventory()
+	inv.Services["site"] = spec.Service{Name: "site", Environments: map[string]spec.ServiceEnv{"prod-1": {
+		Vars: map[string]string{"nothing": ""},
+	}}}
+	h.deps.Inventory = func(context.Context, int64) (spec.Inventory, error) { return inv, nil }
+	out, _ := h.run(t, task)
+	if out.State != "failed" {
+		t.Fatalf("State = %q, want failed for a message that is empty once filled in", out.State)
+	}
+}

@@ -23,6 +23,14 @@ type GroupSelection struct {
 // Selection maps a group id to the choice made in that group.
 type Selection map[string]GroupSelection
 
+// SkippedStep is a step that does not run for some services because its when
+// is false there. Reason is the text after "when" in the line shown to people.
+type SkippedStep struct {
+	Step     string   `json:"step"`
+	Services []string `json:"services"`
+	Reason   string   `json:"reason"`
+}
+
 // Built is a run's plan, ready for store.InsertRun.
 //
 // Legs refer to steps by index: a step leg's StepID points at the position in
@@ -38,6 +46,9 @@ type Built struct {
 	// Accounts maps every AWS account other than the environment's, whose
 	// deployment role the run needs, to why (for the "not connected" refusal).
 	Accounts map[string]string
+	// Skipped lists the steps whose when is false for some selected services,
+	// in job order, services in group order, one entry per step and reason.
+	Skipped []SkippedStep
 }
 
 // Build turns a selection into the steps, legs and lock resources of a run. It
@@ -126,46 +137,85 @@ func Build(job spec.Job, inv spec.Inventory, envName string, sel Selection) (Bui
 	}
 
 	// legServices lists the selected services a step has a leg for: all of its
-	// group's, except that ec2-action and asg-action run only for services
-	// that have their block in this environment.
-	legServices := func(step spec.Step) []string {
-		var services []string
-		for _, c := range selected[step.Group] {
-			if step.AppliesTo(inv.Services[c.service].Environments[envName]) {
-				services = append(services, c.service)
+	// group's, except that ec2-action, asg-action and events-rule run only for
+	// services that have their block in this environment, and a step with a when only
+	// for services where it holds. Services skipped because of the when are
+	// recorded, one entry per step and reason.
+	runsFor := func(step spec.Step, c chosen) (bool, error) {
+		serviceEnv := inv.Services[c.service].Environments[envName]
+		return step.RunsFor(serviceEnv, spec.PlaceholderValues(environment, c.service, serviceEnv.Vars, c.version, ""))
+	}
+	legs := map[string][]string{}
+	var skipped []SkippedStep
+	for _, step := range job.Steps {
+		var condition spec.Condition
+		if step.When != "" {
+			var err error
+			if condition, err = spec.ParseCondition(step.When); err != nil {
+				add("step %q: when: %v", step.Name, err)
+				continue
 			}
 		}
-		return services
+		var skips []SkippedStep // this step's, one per reason
+		for _, c := range selected[step.Group] {
+			runs, err := runsFor(step, c)
+			if err != nil {
+				add("step %q for service %q: %v", step.Name, c.service, err)
+				continue
+			}
+			if runs {
+				legs[step.Name] = append(legs[step.Name], c.service)
+				continue
+			}
+			if step.When == "" || !step.AppliesTo(inv.Services[c.service].Environments[envName]) {
+				continue // no leg for the block rule, as before: not a skipped step
+			}
+			serviceEnv := inv.Services[c.service].Environments[envName]
+			reason := condition.Explain(spec.PlaceholderValues(environment, c.service, serviceEnv.Vars, c.version, ""))
+			index := slices.IndexFunc(skips, func(s SkippedStep) bool { return s.Reason == reason })
+			if index < 0 {
+				skips = append(skips, SkippedStep{Step: step.Name, Reason: reason})
+				index = len(skips) - 1
+			}
+			skips[index].Services = append(skips[index].Services, c.service)
+		}
+		skipped = append(skipped, skips...)
 	}
 	// Keep the steps that have a leg, in job order.
 	kept := map[string]bool{}
 	for _, step := range job.Steps {
-		if len(legServices(step)) > 0 {
+		if len(legs[step.Name]) > 0 {
 			kept[step.Name] = true
 		}
 	}
+	if len(problems) == 0 && len(kept) == 0 && len(skipped) > 0 {
+		add("nothing would run: every step is skipped by its when for the selected services in environment %q", envName)
+	}
+	if len(problems) > 0 {
+		return Built{}, problems.Sorted()
+	}
 	var built Built
+	built.Skipped = skipped
 	built.Legs = append(built.Legs, store.Leg{Kind: "resolve", State: "queued"})
 	for _, step := range job.Steps {
 		if !kept[step.Name] {
 			continue
 		}
-		needs := []spec.Need{}
-		for _, need := range step.Needs {
-			if kept[need.Step] {
-				needs = append(needs, need)
-			}
-		}
+		needs := keptNeeds(job, step, kept)
 		encoded, err := json.Marshal(needs)
 		if err != nil { // a slice of plain structs cannot fail to encode
 			panic(fmt.Sprintf("encode needs: %v", err))
 		}
 		index := int64(len(built.Steps))
-		built.Steps = append(built.Steps, store.RunStep{
+		runStep := store.RunStep{
 			Name: step.Name, Use: step.Use, GroupID: step.Group, Position: int(index),
 			MaxParallel: step.MaxParallel, Timeout: step.Timeout, Needs: encoded,
-		})
-		withLeg := legServices(step)
+		}
+		if step.Retry != nil {
+			runStep.RetryAttempts, runStep.RetryWait = step.Retry.Attempts, step.Retry.Wait
+		}
+		built.Steps = append(built.Steps, runStep)
+		withLeg := legs[step.Name]
 		for _, c := range selected[step.Group] {
 			if !slices.Contains(withLeg, c.service) {
 				continue
@@ -189,15 +239,25 @@ func Build(job spec.Job, inv spec.Inventory, envName string, sel Selection) (Bui
 	for groupID, chosenServices := range selected {
 		for _, c := range chosenServices {
 			serviceEnv := inv.Services[c.service].Environments[envName]
-			if serviceEnv.ECSService != "" {
+			// A step that is skipped for this service uses nothing of it: the
+			// ECS service and the config files are taken only for steps that run.
+			work := job.ServiceWorkFor(groupID, func(step spec.Step) bool {
+				runs, err := runsFor(step, c)
+				return err != nil || runs // an error is reported below
+			})
+			if serviceEnv.ECSService != "" && work.ECS {
 				resources[serviceEnv.ECSService] = true
 			}
 			for _, file := range serviceEnv.EnvFiles {
-				resources[file.Destination] = true
+				if work.Config {
+					resources[file.Destination] = true
+				}
 			}
 			for _, toml := range serviceEnv.Tomls {
-				resources[toml.Destination] = true
-				needAccount(toml.SourceAccount, fmt.Sprintf("the source account of %s of %s", toml.Name, c.service))
+				if work.Config {
+					resources[toml.Destination] = true
+					needAccount(toml.SourceAccount, fmt.Sprintf("the source account of %s of %s", toml.Name, c.service))
+				}
 			}
 			// Steps that write to S3 lock what they write, and name the
 			// accounts whose roles they use.
@@ -205,6 +265,10 @@ func Build(job spec.Job, inv spec.Inventory, envName string, sel Selection) (Bui
 			for _, step := range job.Steps {
 				if step.Group != groupID {
 					continue
+				}
+				// A step skipped for this service does nothing for it.
+				if runs, err := step.RunsFor(serviceEnv, values); err != nil || !runs {
+					continue // an error was reported above
 				}
 				// A step of the tagged actions locks what it selects; the
 				// selector, not the instances, because the locks are taken
@@ -217,6 +281,16 @@ func Build(job spec.Job, inv spec.Inventory, envName string, sel Selection) (Bui
 				case "asg":
 					if serviceEnv.HasASG() {
 						resources[serviceEnv.ASG.LockResource("asg", environment.AWSAccount)] = true
+					}
+				case "lambda":
+					// A deploy changes the function; an invoke changes nothing
+					// Yumdrake knows of, so it takes no lock.
+					if step.Use == "lambda-deploy" && serviceEnv.HasLambda() {
+						resources[serviceEnv.Lambda.LockResource(environment.AWSAccount)] = true
+					}
+				case "events":
+					if serviceEnv.HasEvents() {
+						resources[serviceEnv.Events.LockResource("events", environment.AWSAccount)] = true
 					}
 				}
 				expanded, err := step.Expand(values)
@@ -274,6 +348,58 @@ func Build(job spec.Job, inv spec.Inventory, envName string, sel Selection) (Bui
 	}
 	built.Resources = sortedKeys(resources)
 	return built, nil
+}
+
+// keptNeeds lists the needs of a kept step among the kept steps. A need on a
+// step the run leaves out is replaced by what that step needed, transitively,
+// so the ordering that went through it is not lost. An inherited need is per
+// service only when every edge on the way is; otherwise it is for the whole
+// step. A step reached more than one way is listed once, with the strongest
+// scope, and a step is never its own need.
+func keptNeeds(job spec.Job, step spec.Step, kept map[string]bool) []spec.Need {
+	byName := make(map[string]spec.Step, len(job.Steps))
+	for _, s := range job.Steps {
+		byName[s.Name] = s
+	}
+	out := []spec.Need{}
+	index := map[string]int{}
+	visited := map[string]bool{}
+	// perService says that every edge from the step down to needs is per service.
+	var walk func(needs []spec.Need, perService, direct bool)
+	walk = func(needs []spec.Need, perService, direct bool) {
+		for _, need := range needs {
+			if need.Step == step.Name {
+				continue
+			}
+			edgeService := perService && need.Scope == "service"
+			if kept[need.Step] {
+				inherited := need
+				if !direct {
+					inherited.Scope = "step"
+					if edgeService {
+						inherited.Scope = "service"
+					}
+				}
+				if i, seen := index[need.Step]; seen {
+					if inherited.Scope != "service" {
+						out[i].Scope = inherited.Scope
+					}
+					continue
+				}
+				index[need.Step] = len(out)
+				out = append(out, inherited)
+				continue
+			}
+			key := fmt.Sprintf("%s/%t", need.Step, edgeService)
+			if visited[key] {
+				continue
+			}
+			visited[key] = true
+			walk(byName[need.Step].Needs, edgeService, false)
+		}
+	}
+	walk(step.Needs, true, true)
+	return out
 }
 
 func sortedKeys[V any](m map[string]V) []string {

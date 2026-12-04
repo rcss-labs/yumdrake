@@ -29,6 +29,7 @@ var (
 	awsAccountPattern   = regexp.MustCompile(`^\d{12}$`)
 	ecsServicePattern   = regexp.MustCompile(`^arn:aws:ecs:[a-z0-9-]+:\d{12}:service/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+$`)
 	ecrRepositoryRegexp = regexp.MustCompile(`^\d{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com/[a-z0-9._/-]+$`)
+	eventBusNamePattern = regexp.MustCompile(`^[/.A-Za-z0-9_-]{1,256}$`)
 	awsRegionPattern    = regexp.MustCompile(`^[a-z]{2}(-[a-z]+)+-\d$`)
 	yamlLinePattern     = regexp.MustCompile(`line (\d+)`)
 )
@@ -42,18 +43,21 @@ var (
 	environmentFields = []string{"name", "label", "config_fallback"}
 	serviceFile       = []string{"name", "versions", "environments"}
 	versionsFields    = []string{"pattern", "sort", "limit", "from", "account"}
-	serviceEnvFields  = []string{"ecs_service", "ecr_repository", "vars", "ec2", "asg", "env_files", "tomls"}
+	serviceEnvFields  = []string{"ecs_service", "ecr_repository", "vars", "ec2", "asg", "events", "lambda", "env_files", "tomls"}
 	tagSelectorFields = []string{"region", "tags"}
-	envFileFields     = []string{"name", "source_env_path", "destination_env_path"}
-	tomlFields        = []string{"name", "source_toml_path", "destination_toml_path", "source_account"}
-	jobFile           = []string{"job", "title", "folder", "environment", "groups", "approval", "notify", "steps"}
-	jobEnvironment    = []string{"labels"}
-	groupFields       = []string{"label", "services"}
-	approvalFields    = []string{"when", "expires", "slack"}
-	approvalWhen      = []string{"labels"}
-	notifyFields      = []string{"slack"}
-	stepFields        = []string{
-		"name", "use", "group", "max_parallel", "timeout", "stable_for", "count", "needs",
+	lambdaFields      = []string{"function", "region"}
+	// eventsSelectorFields is the events block: a tag selector plus the bus.
+	eventsSelectorFields = []string{"region", "tags", "bus"}
+	envFileFields        = []string{"name", "source_env_path", "destination_env_path"}
+	tomlFields           = []string{"name", "source_toml_path", "destination_toml_path", "source_account"}
+	jobFile              = []string{"job", "title", "folder", "environment", "groups", "approval", "notify", "steps"}
+	jobEnvironment       = []string{"labels"}
+	groupFields          = []string{"label", "services"}
+	approvalFields       = []string{"when", "expires", "slack"}
+	approvalWhen         = []string{"labels"}
+	notifyFields         = []string{"slack"}
+	stepFields           = []string{
+		"name", "use", "group", "max_parallel", "timeout", "stable_for", "count", "needs", "when",
 		"do", "from", "from_account", "to", "to_account", "target", "account", "max_objects",
 		"repo", "ref", "from_region", "tag",
 		"image", "code", "path", "keep", "env", "secrets", "cpu", "memory", "retries_on_interruption", "cache",
@@ -61,7 +65,11 @@ var (
 		"distribution", "paths",
 		"url", "expect_status", "expect_text",
 		"min", "max", "desired",
+		"alias", "payload", "qualifier",
+		"command", "container",
+		"channel", "text", "retry",
 	}
+	retryFields        = []string{"attempts", "wait"}
 	cacheControlFields = []string{"match", "value"}
 	needFields         = []string{"step", "scope"}
 )
@@ -236,6 +244,7 @@ func (p *parser) load(data []byte, wantKind string) *yaml.Node {
 			p.add(1, "file is empty")
 		} else {
 			p.yamlError(err)
+			p.hintUnquotedWhen(data)
 		}
 		return nil
 	}
@@ -309,6 +318,77 @@ func (p *parser) checkTree(n *yaml.Node, depth int) bool {
 		}
 	}
 	return true
+}
+
+var (
+	whenKeyLine = regexp.MustCompile(`^(\s*)(- )?when:\s*\{`)
+	itemLine    = regexp.MustCompile(`^(\s*)- `)
+	nameKeyLine = regexp.MustCompile(`^\s*(?:- )?name:\s*(.+?)\s*$`)
+)
+
+// hintUnquotedWhen adds the likely cause of a YAML error: the when of a step
+// that starts with { and is not quoted, which YAML reads as the start of a
+// mapping. Only a when inside the top-level steps list counts (the approval
+// block has a when of its own), and the problem names the step when its name
+// can be read.
+func (p *parser) hintUnquotedWhen(data []byte) {
+	lines := strings.Split(string(data), "\n")
+	inSteps := false
+	for i, line := range lines {
+		if line != "" && line[0] != ' ' && line[0] != '\t' && line[0] != '#' && line[0] != '-' {
+			inSteps = strings.HasPrefix(line, "steps:")
+			continue
+		}
+		match := whenKeyLine.FindStringSubmatch(line)
+		if !inSteps || match == nil {
+			continue
+		}
+		keyColumn := len(match[1])
+		if match[2] != "" {
+			keyColumn += 2
+		}
+		if name := stepNameAround(lines, i, keyColumn); name != "" {
+			p.add(i+1, "step %q: when must be a quoted text, for example %s", name, whenExample)
+		} else {
+			p.add(i+1, "when must be a quoted text, for example %s", whenExample)
+		}
+		return
+	}
+}
+
+// stepNameAround reads the name of the step item that holds line i, whose key is
+// at keyColumn. The item starts at the nearest line that begins a list item to
+// the left of the key, or at i itself when the key starts the item.
+func stepNameAround(lines []string, i, keyColumn int) string {
+	start := i
+	if !strings.HasPrefix(strings.TrimSpace(lines[i]), "- ") {
+		for start = i - 1; start >= 0; start-- {
+			if m := itemLine.FindStringSubmatch(lines[start]); m != nil && len(m[1])+2 <= keyColumn {
+				break
+			}
+		}
+	}
+	if start < 0 {
+		return ""
+	}
+	for j := start; j < len(lines); j++ {
+		if j > start {
+			if m := itemLine.FindStringSubmatch(lines[j]); m != nil && len(m[1])+2 <= keyColumn {
+				break // the next item
+			}
+			if t := strings.TrimSpace(lines[j]); t != "" && len(lines[j])-len(strings.TrimLeft(lines[j], " ")) < keyColumn {
+				break // a line outside the item
+			}
+		}
+		if m := nameKeyLine.FindStringSubmatch(lines[j]); m != nil {
+			name := strings.Trim(m[1], `"'`)
+			if name == "" || strings.ContainsAny(name, "{}[]#") {
+				return ""
+			}
+			return name
+		}
+	}
+	return ""
 }
 
 func (p *parser) yamlError(err error) {
@@ -774,7 +854,14 @@ func (p *parser) serviceEnv(n *yaml.Node) ServiceEnv {
 	fields := p.fields(n, "service environment", serviceEnvFields...)
 	// ecs_service and ecr_repository come as a pair: both, or neither (a service
 	// that only owns files and vars, such as a static site).
-	if fields != nil && (fields["ecs_service"] != nil || fields["ecr_repository"] != nil) {
+	// A lambda block lets ecr_repository stand alone: it is then the repository
+	// of the function's container image, and there is no ECS service.
+	imageOfFunction := fields != nil && fields["lambda"] != nil && fields["ecs_service"] == nil && fields["ecr_repository"] != nil
+	switch {
+	case imageOfFunction:
+		env.ECRRepository = p.matching(fields["ecr_repository"], "ecr_repository", ecrRepositoryRegexp,
+			"a full URI such as <account>.dkr.ecr.<region>.amazonaws.com/<repository>")
+	case fields != nil && (fields["ecs_service"] != nil || fields["ecr_repository"] != nil):
 		env.ECSService = p.matching(p.require(fields, n, "ecs_service"), "ecs_service", ecsServicePattern,
 			"a full ARN such as arn:aws:ecs:<region>:<account>:service/<cluster>/<service>")
 		env.ECRRepository = p.matching(p.require(fields, n, "ecr_repository"), "ecr_repository", ecrRepositoryRegexp,
@@ -783,6 +870,8 @@ func (p *parser) serviceEnv(n *yaml.Node) ServiceEnv {
 	env.Vars = p.vars(fields["vars"])
 	env.EC2 = p.tagSelector(fields["ec2"], "ec2")
 	env.ASG = p.tagSelector(fields["asg"], "asg")
+	env.Events = p.tagSelector(fields["events"], "events")
+	env.Lambda = p.lambdaBlock(fields["lambda"])
 	envFiles := p.optionalSequence(fields["env_files"], "env_files")
 	p.limitEntries(fields["env_files"], len(envFiles), "env_files", maxListEntries)
 	for _, item := range envFiles {
@@ -809,16 +898,40 @@ func (p *parser) serviceEnv(n *yaml.Node) ServiceEnv {
 	return env
 }
 
-// tagSelector reads an ec2 or asg block: a region and the tags every matching
+// lambdaBlock reads a lambda block: the function's name and region. It returns
+// nil when the block is absent.
+func (p *parser) lambdaBlock(n *yaml.Node) *LambdaBlock {
+	if n == nil {
+		return nil
+	}
+	block := &LambdaBlock{Line: n.Line}
+	fields := p.fields(n, "lambda", lambdaFields...)
+	if fields == nil {
+		return block
+	}
+	block.Function = p.matching(p.require(fields, n, "function"), "lambda.function", functionNamePattern,
+		"a function name (letters, digits, - and _, at most 64 characters), not an ARN and without a qualifier")
+	block.Region = p.matching(p.require(fields, n, "region"), "lambda.region", awsRegionPattern, "a region such as eu-central-1")
+	return block
+}
+
+// tagSelector reads an ec2, asg or events block: a region and the tags every matching
 // resource carries. It returns nil when the block is absent.
 func (p *parser) tagSelector(n *yaml.Node, context string) *TagSelector {
 	if n == nil {
 		return nil
 	}
 	selector := &TagSelector{Line: n.Line}
-	fields := p.fields(n, context, tagSelectorFields...)
+	allowed := tagSelectorFields
+	if context == "events" {
+		allowed = eventsSelectorFields
+	}
+	fields := p.fields(n, context, allowed...)
 	if fields == nil {
 		return selector
+	}
+	if busNode := fields["bus"]; busNode != nil {
+		selector.Bus = p.matching(busNode, context+".bus", eventBusNamePattern, "an event bus name of letters, digits, / . - and _, at most 256 characters")
 	}
 	selector.Region = p.matching(p.require(fields, n, "region"), context+".region", awsRegionPattern, "a region such as eu-central-1")
 	if tagsNode := p.require(fields, n, "tags"); tagsNode != nil {

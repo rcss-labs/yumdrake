@@ -1,6 +1,7 @@
 package spec
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -9,7 +10,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 // This file is the single home of the per-action rules of step fields: which
@@ -23,11 +26,16 @@ import (
 var stepFieldUses = map[string][]string{
 	"stable_for":              {"verify"},
 	"count":                   {"ecs-resume", "asg-action"},
-	"do":                      {"s3-action", "ec2-action", "asg-action"},
-	"min":                     {"asg-action"},
-	"max":                     {"asg-action"},
-	"desired":                 {"asg-action"},
-	"from":                    {"s3-action", "s3-publish", "ecr-promote"},
+	"do":                      {"s3-action", "ec2-action", "asg-action", "events-rule"},
+	"min":                     {"asg-action", "ecs-scale"},
+	"max":                     {"asg-action", "ecs-scale"},
+	"desired":                 {"asg-action", "ecs-scale"},
+	"command":                 {"ecs-run-task"},
+	"container":               {"ecs-run-task"},
+	"from":                    {"s3-action", "s3-publish", "ecr-promote", "lambda-deploy"},
+	"alias":                   {"lambda-deploy"},
+	"payload":                 {"lambda-invoke"},
+	"qualifier":               {"lambda-invoke"},
 	"to":                      {"s3-action", "s3-publish", "git-checkout"},
 	"repo":                    {"git-checkout"},
 	"ref":                     {"git-checkout"},
@@ -57,7 +65,9 @@ var stepFieldUses = map[string][]string{
 	"paths":                   {"cf-invalidation"},
 	"url":                     {"verify"},
 	"expect_status":           {"verify"},
-	"expect_text":             {"verify"},
+	"expect_text":             {"verify", "lambda-invoke"},
+	"channel":                 {"slack-message"},
+	"text":                    {"slack-message"},
 }
 
 // s3ActionFieldDo maps an s3-action field to the do values that take it.
@@ -76,6 +86,9 @@ var actionDo = map[string][]string{
 	"s3-action":  {"get", "put", "delete"},
 	"ec2-action": {"start", "stop", "reboot"},
 	"asg-action": {"start", "stop", "refresh", "set"},
+	// disable switches the matching rules off and writes the yumdrake:resume
+	// tag on each; enable switches on only the rules that carry the tag.
+	"events-rule": {"disable", "enable"},
 }
 
 // asgActionFieldDo maps an asg-action field to the do values that take it.
@@ -93,32 +106,69 @@ var actionFieldDo = map[string]map[string][]string{
 	"asg-action": asgActionFieldDo,
 }
 
-// MaxGroupSize is the largest min, max and desired of an asg-action set.
+// MaxGroupSize is the largest min, max and desired of an asg-action set or an
+// ecs-scale step.
 const MaxGroupSize = 10000
 
+// Limits of the command of an ecs-run-task step.
+const (
+	MaxCommandItems      = 50
+	MaxCommandItemLength = 1024 // characters
+)
+
 // SelectorKind says which service block the step's action looks resources up
-// in: "ec2", "asg", or "" for an action that uses neither.
+// in: "ec2", "asg", "lambda", "events", or "" for an action that uses none.
 func (s Step) SelectorKind() string {
 	switch s.Use {
 	case "ec2-action":
 		return "ec2"
 	case "asg-action":
 		return "asg"
+	case "lambda-deploy", "lambda-invoke":
+		return "lambda"
+	case "events-rule":
+		return "events"
 	}
 	return ""
 }
 
 // AppliesTo says whether the step runs for a service with the environment
-// block env. ec2-action and asg-action need the matching block; every other
-// action applies to every service.
+// block env. ec2-action, asg-action, events-rule and the two Lambda actions need the
+// matching block; every other action applies to every service.
 func (s Step) AppliesTo(env ServiceEnv) bool {
 	switch s.SelectorKind() {
 	case "ec2":
 		return env.HasEC2()
 	case "asg":
 		return env.HasASG()
+	case "lambda":
+		return env.HasLambda()
+	case "events":
+		return env.HasEvents()
 	}
 	return true
+}
+
+// RunsFor says whether the step runs for a service with the environment block
+// env and the placeholder values of that service in the run's environment: the
+// block rule of AppliesTo and, when the step has a when, that it holds. The
+// error is for a when that does not parse or uses a placeholder without a value.
+func (s Step) RunsFor(env ServiceEnv, values map[string]string) (bool, error) {
+	if !s.AppliesTo(env) {
+		return false, nil
+	}
+	if s.When == "" {
+		return true, nil
+	}
+	condition, err := ParseCondition(s.When)
+	if err != nil {
+		return false, fmt.Errorf("when: %w", err)
+	}
+	holds, err := condition.Holds(values)
+	if err != nil {
+		return false, fmt.Errorf("when: %w", err)
+	}
+	return holds, nil
 }
 
 // StepFieldUses lists the actions that take a field, nil for a field every
@@ -155,7 +205,15 @@ const (
 	maxTagKeyLength        = 128
 	maxTagValueLength      = 256
 	maxExpectTextBytes     = 1024
+	MaxPayloadChars        = 6000
+	maxAliasLength         = 128
+	maxFunctionNameLength  = 64
 	defaultInvalidateAllOf = "/*"
+
+	// DefaultInvokeTimeout and MaxInvokeTimeout bound a lambda-invoke step; the
+	// longest is Lambda's own limit.
+	DefaultInvokeTimeout = time.Minute
+	MaxInvokeTimeout     = 15 * time.Minute
 )
 
 var (
@@ -170,7 +228,29 @@ var (
 	// A container image tag.
 	imageTagPattern     = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
 	distributionPattern = regexp.MustCompile(`^arn:aws:cloudfront::(\d{12}):distribution/[A-Z0-9]+$`)
+	// functionNamePattern is Lambda's rule for a function name (not an ARN, no qualifier).
+	functionNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+	aliasPattern        = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+	versionNumberRegexp = regexp.MustCompile(`^[0-9]+$`)
 )
+
+// AliasProblem is "" when name is a Lambda alias name: letters, digits, "-"
+// and "_", at most 128 characters, and not only digits (that would be a
+// version number).
+func AliasProblem(name string) string {
+	if !aliasPattern.MatchString(name) || versionNumberRegexp.MatchString(name) {
+		return fmt.Sprintf("alias %q is invalid: use letters, digits, - and _ (at most %d characters), not only digits", name, maxAliasLength)
+	}
+	return ""
+}
+
+// QualifierProblem is "" when qualifier is an alias name or a version number.
+func QualifierProblem(qualifier string) string {
+	if aliasPattern.MatchString(qualifier) {
+		return ""
+	}
+	return fmt.Sprintf("qualifier %q is invalid: use an alias name or a version number", qualifier)
+}
 
 // DefaultInvalidationPaths is what cf-invalidation invalidates when it names no paths.
 func DefaultInvalidationPaths() []string { return []string{defaultInvalidateAllOf} }
@@ -263,17 +343,36 @@ func s3TemplateKey(value string) (key string, ok bool) {
 	return key, hasScheme && hasKey && bucket != ""
 }
 
-// templateField is one string of a step that takes placeholders.
+// templateField is one string of a step that takes placeholders. A jsonText
+// field is JSON written with braces of its own, so only {name} with a valid
+// placeholder name is a placeholder in it and every other brace is literal.
 type templateField struct {
-	name  string
-	value *string
+	name     string
+	value    *string
+	jsonText bool
+}
+
+// names lists the placeholder names the field uses.
+func (f templateField) names() ([]string, error) {
+	if f.jsonText {
+		return JSONTemplateNames(*f.value), nil
+	}
+	return TemplateNames(*f.value)
+}
+
+// fill replaces the placeholders of the field.
+func (f templateField) fill(values map[string]string) (string, error) {
+	if f.jsonText {
+		return SubstituteJSONText(*f.value, values)
+	}
+	return Substitute(*f.value, values)
 }
 
 // templateFields lists the fields of s that take placeholders. It points into
 // s, so substitution through it changes s.
 func (s *Step) templateFields() []templateField {
 	var fields []templateField
-	add := func(name string, value *string) { fields = append(fields, templateField{name, value}) }
+	add := func(name string, value *string) { fields = append(fields, templateField{name: name, value: value}) }
 	switch s.Use {
 	case "s3-action":
 		switch s.Do {
@@ -293,6 +392,14 @@ func (s *Step) templateFields() []templateField {
 			add("max", &s.Max)
 			add("desired", &s.Desired)
 		}
+	case "ecs-scale":
+		add("min", &s.Min)
+		add("max", &s.Max)
+		add("desired", &s.Desired)
+	case "ecs-run-task":
+		for i := range s.Command {
+			add(fmt.Sprintf("command[%d]", i), &s.Command[i])
+		}
 	case "git-checkout":
 		add("ref", &s.Ref)
 	case "ecr-promote":
@@ -300,6 +407,12 @@ func (s *Step) templateFields() []templateField {
 		add("from_account", &s.FromAccount)
 		add("from_region", &s.FromRegion)
 		add("tag", &s.Tag)
+	case "lambda-deploy":
+		if strings.HasPrefix(s.From, "s3://") {
+			add("from", &s.From)
+		}
+	case "lambda-invoke":
+		fields = append(fields, templateField{name: "payload", value: &s.Payload, jsonText: true})
 	case "run-code":
 		for name := range s.Env {
 			value := s.Env[name]
@@ -315,6 +428,8 @@ func (s *Step) templateFields() []templateField {
 		}
 	case "verify":
 		add("url", &s.URL)
+	case "slack-message":
+		add("text", &s.Text)
 	}
 	return fields
 }
@@ -322,7 +437,7 @@ func (s *Step) templateFields() []templateField {
 // UsesPlaceholder says whether a field of the step writes {name}.
 func (s Step) UsesPlaceholder(name string) bool {
 	for _, field := range s.templateFields() {
-		names, err := TemplateNames(*field.value)
+		names, err := field.names()
 		if err == nil && contains(names, name) {
 			return true
 		}
@@ -341,6 +456,7 @@ func (s Step) Expand(values map[string]string) (Step, error) {
 		}
 	}
 	out.Paths = append([]string(nil), s.Paths...)
+	out.Command = append([]string(nil), s.Command...)
 	var problems []string
 	switch out.Use {
 	case "run-code":
@@ -354,7 +470,7 @@ func (s Step) Expand(values map[string]string) (Step, error) {
 		}
 	default:
 		for _, field := range out.templateFields() {
-			filled, err := Substitute(*field.value, values)
+			filled, err := field.fill(values)
 			if err != nil {
 				problems = append(problems, fmt.Sprintf("%s: %v", field.name, err))
 				continue
@@ -436,6 +552,27 @@ func (s Step) CheckExpanded() []string {
 		if s.Tag != "" && !imageTagPattern.MatchString(s.Tag) {
 			problems = append(problems, fmt.Sprintf("tag %q is not an image tag (letters, digits, '_', '.', '-'; at most 128 characters; not starting with '.' or '-') once the placeholders are filled in", s.Tag))
 		}
+	case "lambda-deploy":
+		if strings.HasPrefix(s.From, "s3://") {
+			location("from", s.From, true, false)
+			if strings.HasSuffix(s.From, "/") {
+				problems = append(problems, fmt.Sprintf("from %q names a folder once the placeholders are filled in: it must name one object", s.From))
+			}
+		}
+	case "lambda-invoke":
+		problems = append(problems, s.checkPayload(true)...)
+	case "ecs-scale":
+		problems = append(problems, s.checkGroupSizes()...)
+	case "ecs-run-task":
+		for i, item := range s.Command {
+			if n := utf8.RuneCountInString(item); n > MaxCommandItemLength {
+				problems = append(problems, fmt.Sprintf("command item %d is %d characters once the placeholders are filled in, at most %d are allowed", i, n, MaxCommandItemLength))
+			}
+		}
+	case "slack-message":
+		if strings.TrimSpace(s.Text) == "" {
+			problems = append(problems, "text is empty once the placeholders are filled in")
+		}
 	case "git-checkout":
 		if problem := RefProblem(s.Ref); problem != "" {
 			problems = append(problems, fmt.Sprintf("ref %q %s once the placeholders are filled in", s.Ref, problem))
@@ -450,8 +587,46 @@ func (s Step) CheckExpanded() []string {
 	return problems
 }
 
+// checkPayload checks the payload of a lambda-invoke step: valid JSON of at
+// most MaxPayloadChars characters. when says at which stage it is checked.
+func (s Step) checkPayload(filledIn bool) []string {
+	payload := s.EffectivePayload()
+	var problems []string
+	if length := utf8.RuneCountInString(payload); length > MaxPayloadChars {
+		if filledIn {
+			problems = append(problems, fmt.Sprintf("payload is %d characters once the placeholders are filled in, at most %d are allowed", length, MaxPayloadChars))
+		} else {
+			problems = append(problems, fmt.Sprintf("payload is %d characters, at most %d are allowed", length, MaxPayloadChars))
+		}
+	}
+	switch {
+	case json.Valid([]byte(payload)):
+	case filledIn:
+		problems = append(problems, "payload is not valid JSON once the placeholders are filled in: a value that holds a quote or a brace can break it")
+	default:
+		problems = append(problems, "payload is not valid JSON")
+	}
+	return problems
+}
+
+// EffectivePayload is payload or {}.
+func (s Step) EffectivePayload() string {
+	if s.Payload == "" {
+		return "{}"
+	}
+	return s.Payload
+}
+
+// EffectiveInvokeTimeout is timeout or the default of a lambda-invoke step.
+func (s Step) EffectiveInvokeTimeout() time.Duration {
+	if s.Timeout == 0 {
+		return DefaultInvokeTimeout
+	}
+	return s.Timeout
+}
+
 // checkGroupSizes checks the filled-in min, max and desired of an asg-action
-// set: each a whole number from 0 to MaxGroupSize and, among those given,
+// set or an ecs-scale step: each a whole number from 0 to MaxGroupSize and, among those given,
 // min <= desired <= max.
 func (s Step) checkGroupSizes() []string {
 	var problems []string
@@ -545,6 +720,8 @@ func (s Step) UsesWorkspace() bool {
 		return true
 	case "s3-action":
 		return s.Do == "get" || s.Do == "put"
+	case "lambda-deploy":
+		return s.From != "" && !strings.HasPrefix(s.From, "s3://")
 	}
 	return false
 }
@@ -552,7 +729,7 @@ func (s Step) UsesWorkspace() bool {
 // ActionUsesWorkspace says whether some step of the action uses the workspace;
 // an s3-action only does with do: get or put.
 func ActionUsesWorkspace(use string) bool {
-	return use == "run-code" || use == "s3-publish" || use == "s3-action" || use == "git-checkout"
+	return use == "run-code" || use == "s3-publish" || use == "s3-action" || use == "git-checkout" || use == "lambda-deploy"
 }
 
 // WorkspaceReads lists the workspace paths the step reads.
@@ -564,6 +741,10 @@ func (s Step) WorkspaceReads() []string {
 		}
 	case "s3-publish":
 		return []string{s.From}
+	case "lambda-deploy":
+		if s.UsesWorkspace() {
+			return []string{s.From}
+		}
 	case "run-code":
 		if s.Path != "" {
 			return []string{s.Path}

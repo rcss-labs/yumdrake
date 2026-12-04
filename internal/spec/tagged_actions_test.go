@@ -75,7 +75,7 @@ func TestTaggedActionParseRejections(t *testing.T) {
 		{"min on stop", "{name: a, use: asg-action, group: box, do: stop, min: 1}", `min is only allowed with do: set, but step "a" has do: stop`},
 		{"count on stop", "{name: a, use: asg-action, group: box, do: stop, count: 1}", `count is only allowed with do: start, but step "a" has do: stop`},
 		{"count on ec2", "{name: a, use: ec2-action, group: box, do: start, count: 1}", "count is only allowed on ecs-resume and asg-action steps"},
-		{"min on ec2", "{name: a, use: ec2-action, group: box, do: start, min: 1}", `min is only allowed on asg-action steps, but step "a" uses "ec2-action"`},
+		{"min on ec2", "{name: a, use: ec2-action, group: box, do: start, min: 1}", `min is only allowed on asg-action and ecs-scale steps, but step "a" uses "ec2-action"`},
 		{"set without numbers", "{name: a, use: asg-action, group: box, do: set}", `step "a" has do: set but none of min, max, desired`},
 		{"min negative", "{name: a, use: asg-action, group: box, do: set, min: -1}", "min is -1, must be between 0 and 10000"},
 		{"desired too big", "{name: a, use: asg-action, group: box, do: set, desired: 10001}", "desired is 10001, must be between 0 and 10000"},

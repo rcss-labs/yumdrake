@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"sort"
+	"time"
 )
 
 // Manifest is everything a plan resolved and pinned for one deployment.
@@ -52,6 +53,13 @@ type Service struct {
 	// It is part of Identity, because an approver approves these values; it is
 	// empty, and so absent, for a service no such step covers.
 	Steps []StepPlan `json:"steps,omitempty"`
+}
+
+// PlannedRetry is a step's retry rule: the total number of tries and the wait
+// before each new one (nanoseconds, like every duration in the plan).
+type PlannedRetry struct {
+	Attempts int           `json:"attempts"`
+	Wait     time.Duration `json:"wait"`
 }
 
 // PlannedSecret is one secret a run-code step uses: the environment variable
@@ -130,8 +138,30 @@ type StepPlan struct {
 	Outcome    string `json:"outcome,omitempty"`
 	TagWas     string `json:"tag_was,omitempty"`
 
+	// slack-message: the channel and the message with the placeholders filled
+	// in. Values from vars and the like are already escaped for Slack, so the
+	// orchestrator posts Text as it stands; an approver approves exactly it.
+	Channel string `json:"channel,omitempty"`
+	Text    string `json:"text,omitempty"`
+	// TextShown is the same message with the filled-in values as they are, for
+	// people to read (the plan panel and the command line). It is never sent.
+	TextShown string `json:"text_shown,omitempty"`
+
+	// Retry is set when the step may be tried again after a failed leg. Part of
+	// Identity, so an approver sees it.
+	Retry *PlannedRetry `json:"retry,omitempty"`
+
 	// Restore is set for a restore-publish step: the publish it puts back.
 	Restore *RestorePublish `json:"restore,omitempty"`
+
+	// ecs-run-task: the command and container with placeholders filled in, the
+	// task definition revision the plan pinned (the service's current one), and
+	// whether a new revision with the version's image (Image) is registered from
+	// it before the task runs. Container is always the one the plan chose.
+	Command        []string `json:"command,omitempty"`
+	Container      string   `json:"container,omitempty"`
+	TaskDefinition string   `json:"task_definition,omitempty"`
+	NewRevision    bool     `json:"new_revision,omitempty"`
 
 	// ec2-action and asg-action: the selector the step looks resources up by
 	// and what the plan found. The executor acts only on this pinned set and
@@ -145,6 +175,83 @@ type StepPlan struct {
 	// Count is the instance count of an asg-action start for an empty group
 	// with nothing recorded.
 	Count int `json:"count,omitempty"`
+
+	// lambda-deploy and lambda-invoke: the function and what the plan saw of it.
+	Lambda *PlannedLambda `json:"lambda,omitempty"`
+	// lambda-invoke: the JSON sent, placeholders filled in, and the alias or
+	// version called ("" is the unpublished code).
+	Payload   string `json:"payload,omitempty"`
+	Qualifier string `json:"qualifier,omitempty"`
+	// RestoreLambda is set for a restore-lambda step: the alias it points back.
+	RestoreLambda *RestoreLambda `json:"restore_lambda,omitempty"`
+	// events-rule: the event bus (Region and Tags above are the selector), the
+	// rules the plan found and the rules matching the tags that AWS services
+	// manage and that are therefore left alone. The executor acts only on rules
+	// with these names and fails when the live set differs.
+	Bus          string       `json:"bus,omitempty"`
+	Rules        []PinnedRule `json:"rules,omitempty"`
+	ManagedRules []string     `json:"managed_rules,omitempty"`
+	// UnsupportedRules are matching rules in a state other than ENABLED and
+	// DISABLED (for example ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS):
+	// enabling would not put that state back, so they are never touched.
+	UnsupportedRules []UnsupportedRule `json:"unsupported_rules,omitempty"`
+}
+
+// PlannedLambda is what a lambda-deploy or lambda-invoke plan pinned about the
+// function. The source of a deploy is in the step's From and Source (an S3
+// object, pinned by version id or ETag) or in Image (the digest of the group's
+// version); a workspace source is read when the step runs.
+type PlannedLambda struct {
+	Function string `json:"function"`
+	Region   string `json:"region"`
+	// PackageType is "Zip" or "Image".
+	PackageType string `json:"package_type,omitempty"`
+	// CodeSHA256 is the hash of the code the function holds now: informational,
+	// not part of Identity.
+	CodeSHA256 string `json:"code_sha256,omitempty"`
+	// Alias is the alias a deploy points at the new version ("" for none), and
+	// AliasVersion the version it points at now: what a restore points it back to.
+	Alias        string `json:"alias,omitempty"`
+	AliasVersion string `json:"alias_version,omitempty"`
+	// Image is repository@digest for the image form.
+	Image string `json:"image,omitempty"`
+	// Restorable says a restore can undo the step: it has an alias.
+	Restorable bool `json:"restorable"`
+}
+
+// RestoreLambda is what a restore-lambda step pins: the alias of the function
+// that the source run moved, the version to point it back at and the version
+// the source run set it to. The step moves the alias only while it still
+// points at SetVersion. AliasNow is what the plan saw and is not part of
+// Identity.
+type RestoreLambda struct {
+	SourceRun  int64  `json:"source_run"`
+	SourceStep string `json:"source_step"`
+	Function   string `json:"function"`
+	Region     string `json:"region"`
+	Alias      string `json:"alias"`
+	BackTo     string `json:"back_to"`
+	SetVersion string `json:"set_version"`
+	AliasNow   string `json:"alias_now,omitempty"`
+}
+
+// UnsupportedRule is a rule an events-rule step leaves alone for its state.
+type UnsupportedRule struct {
+	Name  string `json:"name"`
+	State string `json:"state"`
+}
+
+// PinnedRule is one EventBridge rule an events-rule step found. Only Name is
+// part of Identity; the rest is what the plan saw. Resume says the rule carries
+// the yumdrake:resume tag: an earlier disable switched it off.
+type PinnedRule struct {
+	Name string `json:"name"`
+	// ARN is what the tag calls address the rule by.
+	ARN   string `json:"arn,omitempty"`
+	State string `json:"state"`
+	// Schedule is the rule's schedule expression; "" for a rule with an event pattern.
+	Schedule string `json:"schedule,omitempty"`
+	Resume   bool   `json:"resume,omitempty"`
 }
 
 // PinnedInstance is one EC2 instance an ec2-action step found. Only ID is part
@@ -211,7 +318,8 @@ type LeftAlone struct {
 // step saw of the live prefix is left out, so a prefix another run changed
 // meanwhile does not void an approval; so is what an ec2-action or asg-action
 // step saw of its resources' present state (instance states and names, group
-// sizes, recorded sizes, a refresh under way), while the instance ids and group
+// sizes, recorded sizes, a refresh under way, a rule's state and schedule and
+// the managed rules left out), while the instance ids, group names and rule
 // names stay; so is what an ecr-promote plan saw of the destination (bytes,
 // outcome, where the extra tag pointed), while the digest it pinned stays.
 func identitySteps(steps []StepPlan) []StepPlan {
@@ -228,6 +336,18 @@ func identitySteps(steps []StepPlan) []StepPlan {
 			step.Bytes, step.Outcome, step.TagWas = 0, "", ""
 			changed = true
 		}
+		if step.Lambda != nil && step.Lambda.CodeSHA256 != "" {
+			pinned := *step.Lambda
+			pinned.CodeSHA256 = ""
+			step.Lambda = &pinned
+			changed = true
+		}
+		if step.RestoreLambda != nil && step.RestoreLambda.AliasNow != "" {
+			pinned := *step.RestoreLambda
+			pinned.AliasNow = ""
+			step.RestoreLambda = &pinned
+			changed = true
+		}
 		if len(step.Instances) > 0 {
 			ids := make([]PinnedInstance, len(step.Instances))
 			for j, instance := range step.Instances {
@@ -242,6 +362,14 @@ func identitySteps(steps []StepPlan) []StepPlan {
 				names[j] = PinnedGroup{Name: group.Name}
 			}
 			step.Groups = names
+			changed = true
+		}
+		if len(step.Rules) > 0 || len(step.ManagedRules) > 0 || len(step.UnsupportedRules) > 0 {
+			names := make([]PinnedRule, len(step.Rules))
+			for j, rule := range step.Rules {
+				names[j] = PinnedRule{Name: rule.Name}
+			}
+			step.Rules, step.ManagedRules, step.UnsupportedRules = names, nil, nil
 			changed = true
 		}
 		if changed {

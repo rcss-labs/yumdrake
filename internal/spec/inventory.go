@@ -119,7 +119,7 @@ func BuildInventory(accountsFile string, envs []Environment, services []Service,
 			for _, block := range []struct {
 				kind, noun string
 				selector   *TagSelector
-			}{{"ec2", "EC2 instances", serviceEnv.EC2}, {"asg", "Auto Scaling groups", serviceEnv.ASG}} {
+			}{{"ec2", "EC2 instances", serviceEnv.EC2}, {"asg", "Auto Scaling groups", serviceEnv.ASG}, {"events", "EventBridge rules", serviceEnv.Events}} {
 				if block.selector == nil {
 					continue
 				}
@@ -127,6 +127,15 @@ func BuildInventory(accountsFile string, envs []Environment, services []Service,
 				if first, dup := selectors[key]; dup && first != service.Name {
 					add(service.File, block.selector.Line, "services %q and %q select the same %s in environment %q",
 						first, service.Name, block.noun, envName)
+				} else if !dup {
+					selectors[key] = service.Name
+				}
+			}
+
+			if block := serviceEnv.Lambda; block != nil {
+				key := block.LockResource(envName)
+				if first, dup := selectors[key]; dup && first != service.Name {
+					add(service.File, block.Line, "services %q and %q name the same Lambda function in environment %q", first, service.Name, envName)
 				} else if !dup {
 					selectors[key] = service.Name
 				}

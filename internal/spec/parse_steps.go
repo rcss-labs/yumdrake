@@ -1,10 +1,12 @@
 package spec
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -25,6 +27,9 @@ func (p *parser) step(n *yaml.Node) Step {
 			p.add(node.Line, "timeout is not allowed on copy-config steps, but step %q uses %q", step.Name, step.Use)
 		}
 	}
+	if node := fields["timeout"]; node != nil && step.Use == "lambda-invoke" && step.Timeout > MaxInvokeTimeout {
+		p.add(node.Line, "timeout %s is more than 15m on a lambda-invoke step: that is Lambda's own limit for one call", step.Timeout)
+	}
 	if node := fields["timeout"]; node != nil && step.Use == "run-code" && step.Timeout > maxRunCodeTimeout {
 		p.add(node.Line, "timeout %s is more than 6h on a run-code step: the task's presigned links are signed with the runner's role session, which lasts a few hours at most, and a link cannot live longer than 7 days", step.Timeout)
 	}
@@ -32,6 +37,10 @@ func (p *parser) step(n *yaml.Node) Step {
 	p.limitEntries(fields["needs"], len(needItems), "needs", maxNeedsPerStep)
 	for _, item := range needItems {
 		step.Needs = append(step.Needs, p.need(item))
+	}
+
+	if node := fields["when"]; node != nil {
+		step.When = p.when(node, step.Name)
 	}
 
 	// Fields of one action only: refuse them on any other.
@@ -57,10 +66,18 @@ func (p *parser) step(n *yaml.Node) Step {
 		step.Count = p.integer(node, "count", 1, 10000)
 	}
 	switch step.Use {
-	case "ec2-action":
+	case "ec2-action", "events-rule":
 		step.Do = p.oneOf(p.require(fields, n, "do"), "do", actionDo[step.Use])
+	case "lambda-deploy":
+		p.lambdaDeployStep(fields, &step)
+	case "lambda-invoke":
+		p.lambdaInvokeStep(fields, &step)
 	case "asg-action":
 		p.asgActionStep(n, fields, &step)
+	case "ecs-scale":
+		p.ecsScaleStep(n, fields, &step)
+	case "ecs-run-task":
+		p.ecsRunTaskStep(n, fields, &step)
 	case "s3-action":
 		p.s3ActionStep(n, fields, &step)
 	case "git-checkout":
@@ -75,8 +92,103 @@ func (p *parser) step(n *yaml.Node) Step {
 		p.cfInvalidationStep(n, fields, &step)
 	case "verify":
 		p.verifyStep(fields, &step)
+	case "slack-message":
+		p.slackMessageStep(n, fields, &step)
+	}
+	if node := fields["retry"]; node != nil {
+		step.Retry = p.retry(node, &step)
 	}
 	return step
+}
+
+// retryAllowed is "" when the step's action is safe to repeat, else the reason
+// retry is refused. A new action opts in by being added here.
+func retryAllowed(step Step) string {
+	switch step.Use {
+	case "verify", "git-checkout", "run-code", "cf-invalidation", "ecs-scale":
+		return ""
+	case "events-rule":
+		// A new try starts with no recorded operations, and the tag, the
+		// switch and the untag each leave the same result when repeated: a
+		// tag taken back after a refused switch-off is written again.
+		return ""
+	case "s3-action":
+		if step.Do == "get" {
+			return ""
+		}
+		return "retry is only allowed on s3-action steps with do: get"
+	case "":
+		return ""
+	}
+	return fmt.Sprintf("retry is not allowed on %s steps: repeating them is not known to be safe", step.Use)
+}
+
+// retry reads retry: attempts (2 to 5, required) and wait (0s to 10m, 10s when left out).
+func (p *parser) retry(n *yaml.Node, step *Step) *Retry {
+	if reason := retryAllowed(*step); reason != "" {
+		p.add(n.Line, "%s", reason)
+	}
+	fields := p.fields(n, "retry", retryFields...)
+	if fields == nil {
+		return nil
+	}
+	retry := &Retry{Wait: DefaultRetryWait}
+	retry.Attempts = p.integer(p.require(fields, n, "attempts"), "retry attempts", MinRetryAttempts, MaxRetryAttempts)
+	if node := fields["wait"]; node != nil {
+		text := p.text(node, "retry wait")
+		wait, err := time.ParseDuration(text)
+		switch {
+		case text == "":
+		case err != nil:
+			p.add(node.Line, "retry wait %q is not a duration such as 30s or 2m", text)
+		case wait < 0 || wait > MaxRetryWait:
+			p.add(node.Line, "retry wait %q must be between 0s and 10m", text)
+		default:
+			retry.Wait = wait
+		}
+	}
+	return retry
+}
+
+// slackMessageStep reads channel (a Slack channel starting with #) and text
+// (one to 2000 characters; placeholders are filled in for each service).
+func (p *parser) slackMessageStep(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {
+	if node := p.require(fields, n, "channel"); node != nil {
+		step.Channel = p.singleLine(node, "channel")
+		if step.Channel != "" && !strings.HasPrefix(step.Channel, "#") {
+			p.add(node.Line, "channel %q must start with #", step.Channel)
+		}
+	}
+	if node := p.require(fields, n, "text"); node != nil {
+		step.Text = p.template(node, "text")
+		if count := utf8.RuneCountInString(step.Text); count > MaxSlackMessageText {
+			p.add(node.Line, "text is %d characters, at most %d are allowed", count, MaxSlackMessageText)
+		}
+	}
+}
+
+// whenExample is the form the quoting problems point to.
+const whenExample = `when: '{label} == "prod"'`
+
+// when reads the condition of a step. It refuses {version} and {run}: whether a
+// step runs must be known from the environment and the service alone.
+func (p *parser) when(n *yaml.Node, step string) string {
+	if n.Kind != yaml.ScalarNode || n.ShortTag() != "!!str" {
+		p.add(n.Line, "step %q: when must be a quoted text, for example %s", step, whenExample)
+		return ""
+	}
+	condition, err := ParseCondition(n.Value)
+	if err != nil {
+		p.add(n.Line, "step %q: when: %v", step, err)
+		return n.Value
+	}
+	reasons := map[string]string{"version": "a version is chosen", "run": "a run exists"}
+	for _, reserved := range []string{"version", "run"} {
+		if contains(condition.Names(), reserved) {
+			p.add(n.Line, "step %q: when cannot use {%s}: it is decided for an environment and a service, before %s", step, reserved, reasons[reserved])
+		}
+	}
+	return n.Value
 }
 
 // template reads a field that takes placeholders and checks their syntax.
@@ -172,6 +284,54 @@ func (p *parser) refuseFieldsOfOtherDo(fields map[string]*yaml.Node, step *Step)
 	}
 }
 
+// lambdaDeployStep reads from (an s3:// object with placeholders, a workspace
+// path, or nothing for the container image of the group's version) and alias.
+func (p *parser) lambdaDeployStep(fields map[string]*yaml.Node, step *Step) {
+	if node := fields["from"]; node != nil {
+		if strings.HasPrefix(node.Value, "s3://") {
+			step.From = p.s3Template(node, "from", true, false)
+			if key, ok := s3TemplateKey(step.From); ok && strings.HasSuffix(key, "/") {
+				p.add(node.Line, "from %q names a folder: it must name one object, such as s3://<bucket>/<key>.zip", step.From)
+			}
+		} else {
+			step.From = p.workspacePath(node, "from")
+		}
+	}
+	if node := fields["alias"]; node != nil {
+		step.Alias = p.text(node, "alias")
+		if problem := AliasProblem(step.Alias); step.Alias != "" && problem != "" {
+			p.add(node.Line, "%s", problem)
+		}
+	}
+}
+
+// lambdaInvokeStep reads payload, qualifier and expect_text.
+func (p *parser) lambdaInvokeStep(fields map[string]*yaml.Node, step *Step) {
+	if node := fields["payload"]; node != nil {
+		step.Payload = p.text(node, "payload")
+		if len(JSONTemplateNames(step.Payload)) == 0 {
+			// Nothing to fill in: it is what is sent, so it must be JSON now.
+			for _, problem := range step.checkPayload(false) {
+				p.add(node.Line, "%s", problem)
+			}
+		} else if length := utf8.RuneCountInString(step.Payload); length > MaxPayloadChars {
+			p.add(node.Line, "payload is %d characters, at most %d are allowed", length, MaxPayloadChars)
+		}
+	}
+	if node := fields["qualifier"]; node != nil {
+		step.Qualifier = p.text(node, "qualifier")
+		if problem := QualifierProblem(step.Qualifier); step.Qualifier != "" && problem != "" {
+			p.add(node.Line, "%s", problem)
+		}
+	}
+	if node := fields["expect_text"]; node != nil {
+		step.ExpectText = p.text(node, "expect_text")
+		if len(step.ExpectText) > maxExpectTextBytes {
+			p.add(node.Line, "expect_text is %d bytes, at most %d are allowed", len(step.ExpectText), maxExpectTextBytes)
+		}
+	}
+}
+
 func (p *parser) asgActionStep(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {
 	step.Do = p.oneOf(p.require(fields, n, "do"), "do", actionDo[step.Use])
 	p.refuseFieldsOfOtherDo(fields, step)
@@ -186,6 +346,35 @@ func (p *parser) asgActionStep(n *yaml.Node, fields map[string]*yaml.Node, step 
 	step.Desired = p.groupSize(fields["desired"], "desired")
 	if fields["min"] == nil && fields["max"] == nil && fields["desired"] == nil {
 		p.add(n.Line, "step %q has do: set but none of min, max, desired", step.Name)
+	}
+}
+
+// ecsScaleStep reads min, max and desired of an ecs-scale step, at least one.
+func (p *parser) ecsScaleStep(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {
+	step.Min = p.groupSize(fields["min"], "min")
+	step.Max = p.groupSize(fields["max"], "max")
+	step.Desired = p.groupSize(fields["desired"], "desired")
+	if fields["min"] == nil && fields["max"] == nil && fields["desired"] == nil {
+		p.add(n.Line, "step %q has none of min, max, desired", step.Name)
+	}
+}
+
+// ecsRunTaskStep reads command (1 to 50 texts of at most 1024 characters,
+// placeholders allowed in each) and the optional container name.
+func (p *parser) ecsRunTaskStep(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {
+	if node := p.require(fields, n, "command"); node != nil {
+		items := p.sequence(node, "command")
+		p.limitEntries(node, len(items), "command", MaxCommandItems)
+		for _, item := range items {
+			value := p.template(item, "command item")
+			if length := utf8.RuneCountInString(value); length > MaxCommandItemLength {
+				p.add(item.Line, "command item is %d characters, at most %d are allowed", length, MaxCommandItemLength)
+			}
+			step.Command = append(step.Command, value)
+		}
+	}
+	if node := fields["container"]; node != nil {
+		step.Container = p.text(node, "container")
 	}
 }
 

@@ -75,9 +75,10 @@ func validateStepsAgainstInventory(job Job, inv Inventory, add addProblem) {
 			continue // reported by validateSteps
 		}
 		if kind := step.SelectorKind(); kind != "" && !groupHasBlock(group, permitted, inv, step) {
-			report(step.Line, "step %q uses %s, but no service of group %q has an %s block in an environment the job may run in", step.Name, step.Use, group.ID, kind)
+			report(step.Line, "step %q uses %s, but no service of group %q has %s block in an environment the job may run in", step.Name, step.Use, group.ID, withArticle(kind))
 		}
 		memo := newStepMemo(step)
+		skipped, runs, failed := 0, 0, false // service and environment pairs where when is false, where the step runs, and whether when could not be evaluated
 		for _, environment := range permitted {
 			for _, name := range group.Services {
 				service, known := inv.Services[name]
@@ -88,9 +89,22 @@ func validateStepsAgainstInventory(job Job, inv Inventory, add addProblem) {
 				if !inEnvironment {
 					continue
 				}
-				if !step.AppliesTo(block) {
-					continue // the step runs only for services with its block
+				values := PlaceholderValues(environment, name, block.Vars, "1.0.0", "1")
+				runsHere, err := step.RunsFor(block, values)
+				if err != nil {
+					if step.AppliesTo(block) {
+						failed = true
+						report(step.Line, "step %q, service %q in environment %q: %v", step.Name, name, environment.Name, err)
+					}
+					continue
 				}
+				if !runsHere {
+					if step.AppliesTo(block) {
+						skipped++ // its when is false here: none of the checks below apply
+					}
+					continue // the step runs only for services with its block, and where its when holds
+				}
+				runs++
 				if step.NeedsECS() && !block.HasECS() {
 					if step.Use == "verify" {
 						report(step.Line, "step %q (verify) needs an ECS service or a url, but service %q has no ecs_service in environment %q", step.Name, name, environment.Name)
@@ -98,12 +112,11 @@ func validateStepsAgainstInventory(job Job, inv Inventory, add addProblem) {
 						report(step.Line, "step %q uses %s, but service %q has no ecs_service in environment %q", step.Name, step.Use, name, environment.Name)
 					}
 				}
-				if step.Use == "ecr-promote" && block.ECRRepository == "" {
-					report(step.Line, "step %q uses ecr-promote, but service %q has no ecr_repository in environment %q", step.Name, name, environment.Name)
-					continue
-				}
-				values := PlaceholderValues(environment, name, block.Vars, "1.0.0", "1")
 				if step.Use == "ecr-promote" {
+					if block.ECRRepository == "" {
+						report(step.Line, "step %q uses ecr-promote, but service %q has no ecr_repository in environment %q", step.Name, name, environment.Name)
+						continue
+					}
 					if expanded, err := step.Expand(values); err == nil {
 						if problem := expanded.PromoteProblem(environment.AWSAccount, block.ECRRepository); problem != "" {
 							report(step.Line, "step %q, service %q in environment %q: %s", step.Name, name, environment.Name, problem)
@@ -125,7 +138,18 @@ func validateStepsAgainstInventory(job Job, inv Inventory, add addProblem) {
 				}
 			}
 		}
+		if step.When != "" && runs == 0 && skipped > 0 && !failed {
+			report(step.Line, "step %q never runs: its when is false for every service of group %q in every environment the job may run in", step.Name, group.ID)
+		}
 	}
+}
+
+// withArticle puts "a" or "an" before the name of a service block.
+func withArticle(kind string) string {
+	if kind == "lambda" {
+		return "a " + kind
+	}
+	return "an " + kind
 }
 
 // groupHasBlock says whether some service of the group has the block the step's
@@ -198,7 +222,7 @@ func newStepMemo(step Step) *stepMemo {
 	memo := &stepMemo{listable: true, done: map[string]stepEvaluation{}}
 	seen := map[string]bool{}
 	for _, field := range step.templateFields() {
-		names, err := TemplateNames(*field.value)
+		names, err := field.names()
 		if err != nil {
 			memo.listable = false
 			return memo
@@ -261,16 +285,112 @@ func validateWorkspaceReads(job Job, add addProblem) {
 				continue
 			}
 			writers := writersOf(needed, read)
-			if last := graph.lastWriters(writers); len(last) > 1 {
-				names := make([]string, len(last))
-				for i, writer := range last {
-					names[i] = fmt.Sprintf("%q", writer.Name)
-				}
-				sort.Strings(names)
-				add(step.Line, "step %q reads %q from the workspace, but steps %s both write it and neither waits for the other; make one need the other", step.Name, read, strings.Join(names, " and "))
+			if last := graph.lastWriters(writers); len(last) > 1 && !anyHasWhen(last) {
+				// With a when on a writer, validateWorkspaceWritersRun decides: two
+				// writers that never run for the same service need no order.
+				add(step.Line, "%s", unorderedWritersMessage(step.Name, read, last))
 			}
 		}
 	}
+}
+
+// validateWorkspaceWritersRun refuses a step that reads a workspace path when,
+// for some service and environment where the reader runs, every step it needs
+// that writes the path is skipped by its when. validateWorkspaceReads has
+// already refused a path nothing writes at all.
+func validateWorkspaceWritersRun(job Job, inv Inventory, add addProblem) {
+	hasWhen := false
+	for _, step := range job.Steps {
+		hasWhen = hasWhen || step.When != ""
+	}
+	if !hasWhen {
+		return
+	}
+	graph := newStepGraph(job.Steps)
+	reported := map[string]bool{}
+	for _, reader := range job.Steps {
+		reads := reader.WorkspaceReads()
+		group, ok := job.Group(reader.Group)
+		if len(reads) == 0 || !ok {
+			continue
+		}
+		needed := graph.neededSameGroup(reader)
+		for _, environment := range inv.Environments {
+			if !contains(job.Labels, environment.Label) {
+				continue
+			}
+			for _, name := range group.Services {
+				block, inEnvironment := inv.Services[name].Environments[environment.Name]
+				values := PlaceholderValues(environment, name, block.Vars, "1.0.0", "1")
+				if runs, err := reader.RunsFor(block, values); !inEnvironment || err != nil || !runs {
+					continue
+				}
+				for _, read := range reads {
+					var writers []Step
+					for _, writer := range needed {
+						for _, written := range writer.WorkspaceWrites() {
+							if WorkspaceCovers(written, read) || (reader.Use == "run-code" && WorkspaceUnder(written, read)) {
+								writers = append(writers, writer)
+								break
+							}
+						}
+					}
+					if len(writers) == 0 {
+						continue // reported by validateWorkspaceReads
+					}
+					var running []Step
+					for _, writer := range writers {
+						if runs, err := writer.RunsFor(block, values); err != nil || runs {
+							running = append(running, writer)
+						}
+					}
+					if last := graph.lastWriters(running); len(last) > 1 && anyHasWhen(last) {
+						if message := unorderedWritersMessage(reader.Name, read, last); !reported[message] {
+							reported[message] = true
+							add(reader.Line, "%s", message)
+						}
+					}
+					var names []string
+					for _, writer := range writers {
+						if runs, err := writer.RunsFor(block, values); err != nil || runs {
+							names = nil
+							break
+						}
+						names = append(names, fmt.Sprintf("%q", writer.Name))
+					}
+					if len(names) == 0 {
+						continue
+					}
+					message := fmt.Sprintf("step %q reads %q from the workspace, but step %s, which writes it, is skipped by its when for service %q in environment %q", reader.Name, read, names[0], name, environment.Name)
+					if len(names) > 1 {
+						message = fmt.Sprintf("step %q reads %q from the workspace, but steps %s, which write it, are skipped by their when for service %q in environment %q", reader.Name, read, strings.Join(names, " and "), name, environment.Name)
+					}
+					if !reported[message] {
+						reported[message] = true
+						add(reader.Line, "%s", message)
+					}
+				}
+			}
+		}
+	}
+}
+
+func anyHasWhen(steps []Step) bool {
+	for _, step := range steps {
+		if step.When != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func unorderedWritersMessage(reader, read string, last []Step) string {
+	names := make([]string, len(last))
+	for i, writer := range last {
+		names[i] = fmt.Sprintf("%q", writer.Name)
+	}
+	sort.Strings(names)
+	return fmt.Sprintf("step %q reads %q from the workspace, but steps %s both write it and neither waits for the other; make one need the other", reader, read, strings.Join(names, " and "))
 }
 
 // writersOf keeps the steps that write exactly path (or a path that covers it).

@@ -115,6 +115,12 @@ func deploySteps(r Registrar, f *fakes) {
 		{"cf-invalidation", "asking the pretend distribution to invalidate its paths", "the invalidation is complete"},
 		{"ec2-action", "starting, stopping or rebooting the pretend instances", "the pretend instances are in the wanted state"},
 		{"asg-action", "stopping, starting, resizing or refreshing the pretend groups", "the pretend groups are in the wanted state"},
+		{"events-rule", "switching the pretend rules off or on", "the pretend rules are in the wanted state"},
+		{"ecs-scale", "setting the pretend service's size", "the pretend service has the wanted size"},
+		{"ecs-run-task", "running the pretend service's code once", "the pretend task exited with 0"},
+		{"lambda-deploy", "updating the code of the pretend function", "the pretend function runs the new code"},
+		{"lambda-invoke", "calling the pretend function", "the pretend function answered"},
+		{"restore-lambda", "pointing the pretend function's alias back", "the pretend alias is back"},
 	} {
 		r.Register(action.use, runner.Executor(executorFunc(f.versionless(action.use, action.doing, action.done))))
 	}

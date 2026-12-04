@@ -16,3 +16,6 @@ func NewShutdown(d Deps) runner.Executor { return newExecutor(d, true, (*leg).sh
 
 // NewResume returns the "ecs-resume" executor.
 func NewResume(d Deps) runner.Executor { return newExecutor(d, true, (*leg).resume) }
+
+// NewScale returns the "ecs-scale" executor.
+func NewScale(d Deps) runner.Executor { return newExecutor(d, true, (*leg).scale) }
