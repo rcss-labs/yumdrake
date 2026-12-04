@@ -110,3 +110,29 @@ func TestAPlanMakesNoImageVersionOrConfigCheckWhenTheStepsThatUseThemAreSkipped(
 		t.Errorf("dev: state %q, config %+v", out.State, serviceOf(t, m, "web").Config)
 	}
 }
+
+// A service whose ecs-scale and ecs-run-task steps are skipped by their when
+// gets no step in the plan and no scaling read, so no leg is made for it.
+func TestSkippedEcsScaleAndRunTaskStepsLeaveNoStepAndNoScalingRead(t *testing.T) {
+	job := spec.Job{
+		ID:     testJobID,
+		Groups: []spec.Group{{ID: "sized", Services: []string{"web", "api"}}},
+		Steps: []spec.Step{
+			{Name: "size", Use: "ecs-scale", Group: "sized", Desired: "4", When: `{label} == "dev"`},
+			{Name: "migrate", Use: "ecs-run-task", Group: "sized", Command: []string{"./manage"}, When: `{label} == "dev"`},
+		},
+	}
+	h := newHarness()
+	task := claimed(t, "prod", selectionOf("sized"))
+	task.Run.JobSnapshot = mustJSON(t, job)
+	out, m := h.run(t, task)
+	if out.State != "succeeded" {
+		t.Fatalf("State = %q (%s)", out.State, out.FailureDetail)
+	}
+	if web := serviceOf(t, m, "web"); len(web.Steps) != 0 {
+		t.Errorf("steps = %+v, want none", web.Steps)
+	}
+	if h.aws.callCount("aas:DescribeScalableTargets") != 0 {
+		t.Errorf("the plan of a skipped ecs-scale read scaling: %v", h.aws.calls)
+	}
+}
