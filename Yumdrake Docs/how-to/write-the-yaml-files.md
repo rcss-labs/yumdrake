@@ -786,7 +786,7 @@ Two things to know. `verify` never changes anything, so it is safe to run at any
 
 #### Checking an address
 
-`verify` can also ask a web address instead of ECS, or as well. If every job asks the same address of a service, write it once on the service, as a `health` block, and let the steps point at it (see [One address for every job](#one-address-for-every-job) below). Use it for a website: the question is not whether a service is running, but whether the page is there.
+`verify` can also ask a web address instead of ECS, or as well. If every job asks the same address of a service, write it once on the service, as a `health` block, and let the steps point at it (see "One address for every job" below). Use it for a website: the question is not whether a service is running, but whether the page is there.
 
 ```yaml
 steps:
@@ -812,7 +812,7 @@ The address is asked from the runner, so it must be one the runner can reach. Yu
 
 The check sends no credentials, follows redirects only within the same host name, and never writes the answer to a log. A connection that fails says `could not reach <url>`, whatever the reason.
 
-##### One address for every job
+**One address for every job.**
 
 Put the address on the service, in the environment it belongs to:
 
