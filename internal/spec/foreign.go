@@ -123,7 +123,7 @@ func ForeignChanges(job Job, inv Inventory, environment Environment, chosen []Ch
 	for _, c := range chosen {
 		block := inv.Services[c.Service].Environments[environment.Name]
 		values := PlaceholderValues(environment, c.Service, block.Vars, c.Version, "")
-		for _, step := range job.Steps {
+		for _, step := range job.AllSteps() {
 			if step.Group != c.Group {
 				continue
 			}

@@ -16,9 +16,10 @@ func (j Job) Group(id string) (Group, bool) {
 	return Group{}, false
 }
 
-// Step looks a step up by name; with duplicate names the first one wins.
+// Step looks a step up by name, among the steps of the on_failure block too;
+// with duplicate names the first one wins.
 func (j Job) Step(name string) (Step, bool) {
-	for _, step := range j.Steps {
+	for _, step := range j.AllSteps() {
 		if step.Name == name {
 			return step, true
 		}
@@ -198,7 +199,7 @@ func validateSteps(job Job, add addProblem) {
 	}
 
 	first := map[string]Step{}
-	for _, step := range job.Steps {
+	for _, step := range job.AllSteps() {
 		if _, dup := first[step.Name]; dup {
 			add(step.Line, "step %q is defined more than once", step.Name)
 			continue
@@ -206,7 +207,7 @@ func validateSteps(job Job, add addProblem) {
 		first[step.Name] = step
 	}
 
-	for _, step := range job.Steps {
+	for _, step := range job.AllSteps() {
 		if _, ok := job.Group(step.Group); !ok {
 			add(step.Line, "step %q uses group %q, which is not defined", step.Name, step.Group)
 		}
@@ -215,8 +216,12 @@ func validateSteps(job Job, add addProblem) {
 			switch {
 			case need.Step == step.Name:
 				add(need.Line, "step %q needs itself", step.Name)
+			case step.OnFailure && (!exists || !target.OnFailure):
+				add(need.Line, "step %q needs %q, which is not a step of on_failure.steps", step.Name, need.Step)
 			case !exists:
 				add(need.Line, "step %q needs %q, which is not a step of this job", step.Name, need.Step)
+			case !step.OnFailure && target.OnFailure:
+				add(need.Line, "step %q needs %q, which is a step of on_failure.steps: ordinary steps cannot wait for them", step.Name, need.Step)
 			case need.Scope == "service" && target.Group != step.Group:
 				add(need.Line, "needs scope %q requires the same group, but step %q uses group %q and %q uses group %q",
 					need.Scope, step.Name, step.Group, target.Name, target.Group)

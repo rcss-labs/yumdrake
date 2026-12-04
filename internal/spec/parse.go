@@ -50,7 +50,8 @@ var (
 	eventsSelectorFields = []string{"region", "tags", "bus"}
 	envFileFields        = []string{"name", "source_env_path", "destination_env_path"}
 	tomlFields           = []string{"name", "source_toml_path", "destination_toml_path", "source_account"}
-	jobFile              = []string{"job", "title", "folder", "environment", "groups", "approval", "notify", "steps"}
+	jobFile              = []string{"job", "title", "folder", "environment", "groups", "approval", "notify", "steps", "on_failure"}
+	onFailureFields      = []string{"steps", "restore"}
 	jobEnvironment       = []string{"labels"}
 	groupFields          = []string{"label", "services"}
 	approvalFields       = []string{"when", "expires", "slack"}
@@ -213,7 +214,46 @@ func ParseJobWith(file string, data []byte, resolve IncludeResolver) (job Job, p
 	stepItems := p.sequence(p.require(fields, root, "steps"), "steps")
 	job.Steps, job.Includes = p.stepsWithIncludes(fields["steps"], stepItems, resolve)
 	p.limitEntries(fields["steps"], len(job.Steps), "steps", maxStepsPerJob)
+	if node := fields["on_failure"]; node != nil {
+		job.OnFailure = p.onFailure(node)
+	}
 	return job, p.problems.Sorted()
+}
+
+// onFailure reads the on_failure block: steps (at most MaxOnFailureSteps, none
+// of the actions that deploy a version, no include) and restore.
+func (p *parser) onFailure(n *yaml.Node) *OnFailure {
+	fields := p.fields(n, "on_failure", onFailureFields...)
+	if fields == nil {
+		return nil
+	}
+	if len(fields) == 0 {
+		p.add(n.Line, "on_failure must set steps, restore or both")
+		return nil
+	}
+	block := &OnFailure{Line: n.Line}
+	if node := fields["restore"]; node != nil {
+		if restore := p.boolean(node, "restore"); restore != nil {
+			block.Restore = *restore
+		}
+	}
+	if node := fields["steps"]; node != nil {
+		items := p.sequence(node, "on_failure.steps")
+		p.limitEntries(node, len(items), "on_failure.steps", MaxOnFailureSteps)
+		for _, item := range items {
+			if isIncludeItem(item) {
+				p.add(item.Line, "include is not allowed in on_failure.steps in this version: write the steps out")
+				continue
+			}
+			step := p.step(item)
+			step.OnFailure = true
+			if contains(OnFailureForbiddenActions, step.Use) {
+				p.add(item.Line, "step %q uses %s, which on_failure.steps does not allow: undoing a deploy is what restore is for", step.Name, step.Use)
+			}
+			block.Steps = append(block.Steps, step)
+		}
+	}
+	return block
 }
 
 // parser accumulates problems for one file.

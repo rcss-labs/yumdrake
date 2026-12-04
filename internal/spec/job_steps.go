@@ -63,13 +63,13 @@ func validateStepsAgainstInventory(job Job, inv Inventory, add addProblem) {
 	foreign := map[string]*foreignChangeProblem{}
 	defer reportForeignChanges(foreign, job, add)
 
-	for _, step := range job.Steps {
+	for _, step := range job.AllSteps() {
 		if _, err := step.ChangeClass(); err != nil && step.Use != "" { // a step with no action was reported by the parser
 			report(step.Line, "step %q: %v", step.Name, err)
 		}
 	}
 
-	for _, step := range job.Steps {
+	for _, step := range job.AllSteps() {
 		group, ok := job.Group(step.Group)
 		if !ok {
 			continue // reported by validateSteps
@@ -261,8 +261,8 @@ func (m *stepMemo) get(environment Environment, values map[string]string, comput
 // per service, and a service belongs to one group, so only steps of the same
 // group count as writers.
 func validateWorkspaceReads(job Job, add addProblem) {
-	graph := newStepGraph(job.Steps)
-	for _, step := range job.Steps {
+	graph := newStepGraph(job.AllSteps())
+	for _, step := range job.AllSteps() {
 		reads := step.WorkspaceReads()
 		if len(reads) == 0 {
 			continue
@@ -300,15 +300,15 @@ func validateWorkspaceReads(job Job, add addProblem) {
 // already refused a path nothing writes at all.
 func validateWorkspaceWritersRun(job Job, inv Inventory, add addProblem) {
 	hasWhen := false
-	for _, step := range job.Steps {
+	for _, step := range job.AllSteps() {
 		hasWhen = hasWhen || step.When != ""
 	}
 	if !hasWhen {
 		return
 	}
-	graph := newStepGraph(job.Steps)
+	graph := newStepGraph(job.AllSteps())
 	reported := map[string]bool{}
-	for _, reader := range job.Steps {
+	for _, reader := range job.AllSteps() {
 		reads := reader.WorkspaceReads()
 		group, ok := job.Group(reader.Group)
 		if len(reads) == 0 || !ok {
@@ -525,7 +525,7 @@ func (j Job) WorkspaceWriters(reader, path string) []Step {
 }
 
 func (j Job) workspaceWriters(reader, path string) ([]Step, *stepGraph) {
-	graph := newStepGraph(j.Steps)
+	graph := newStepGraph(j.AllSteps())
 	start, exists := graph.steps[reader]
 	if !exists {
 		return nil, graph
