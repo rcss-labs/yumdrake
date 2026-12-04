@@ -655,7 +655,17 @@ func TestBuildACFOriginStepLocksItsDistributionOnce(t *testing.T) {
 			{Name: "skipped", Use: "cf-origin", Group: "fe", Distribution: "arn:aws:cloudfront::" + testAccount + ":distribution/E9", Behaviour: "default", Origin: "x", When: `{label} == "prod"`},
 		},
 	}
-	built, problems := Build(job, inv, "dev", Selection{"fe": {Services: map[string]string{"site": "", "docs": ""}}})
+	// Two services on one distribution run side by side unless the step says max_parallel: 1.
+	sel := Selection{"fe": {Services: map[string]string{"site": "", "docs": ""}}}
+	_, problems := Build(job, inv, "dev", sel)
+	for _, step := range []string{"app", "default"} {
+		want := `services "docs" and "site" use the same distribution in step "` + step + `": set max_parallel: 1 so they switch one after the other`
+		if !strings.Contains(problems.Error(), want) {
+			t.Errorf("problems = %v, want %q", problems, want)
+		}
+	}
+	job.Steps[0].MaxParallel, job.Steps[1].MaxParallel = 1, 1
+	built, problems := Build(job, inv, "dev", sel)
 	if len(problems) != 0 {
 		t.Fatalf("problems: %v", problems)
 	}

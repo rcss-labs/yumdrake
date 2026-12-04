@@ -213,3 +213,66 @@ func TestARestoreFailsThePlanWhenThePreviousOriginIsGone(t *testing.T) {
 		t.Fatalf("state %q, check %+v (%v)", out.State, c, ok)
 	}
 }
+
+func TestACFOriginPlanTakesAnOriginGroupAsTargetAndSaysSo(t *testing.T) {
+	h, task := newOriginHarness(t, []spec.Step{originStep("/app/*", "og-blue")})
+	config := cforigintest.SampleConfig()
+	cforigintest.WithOriginGroup(config, "og-blue")
+	h.cf.Add("E1", config)
+	out, m := h.run(t, task)
+	if out.State != "succeeded" {
+		t.Fatalf("State = %q (%s: %s)", out.State, out.FailureShort, out.FailureDetail)
+	}
+	pin := serviceOf(t, m, "site").Steps[0].CFOrigin
+	if pin == nil || pin.Target != "og-blue" || !pin.TargetGroup || pin.NowGroup {
+		t.Errorf("plan = %+v, want the target marked as an origin group", pin)
+	}
+	if c, _ := check(m, "site", "origin exists switch"); !strings.Contains(c.Detail, "origin group") {
+		t.Errorf("detail = %q, want it to say origin group", c.Detail)
+	}
+}
+
+func TestACFOriginPlanMarksAnOriginGroupThatTheBehaviourUsesNow(t *testing.T) {
+	h, task := newOriginHarness(t, []spec.Step{originStep("/app/*", "green")})
+	config := cforigintest.SampleConfig()
+	cforigintest.WithOriginGroup(config, "og-blue")
+	*cforigintest.TargetField(config, "/app/*") = aws.String("og-blue")
+	h.cf.Add("E1", config)
+	_, m := h.run(t, task)
+	if pin := serviceOf(t, m, "site").Steps[0].CFOrigin; pin == nil || pin.Now != "og-blue" || !pin.NowGroup {
+		t.Errorf("plan = %+v", pin)
+	}
+}
+
+func TestACFOriginPlanRefusalNamesOriginsAndOriginGroups(t *testing.T) {
+	h, task := newOriginHarness(t, []spec.Step{originStep("default", "purple")})
+	config := cforigintest.SampleConfig()
+	cforigintest.WithOriginGroup(config, "og-blue")
+	h.cf.Add("E1", config)
+	_, m := h.run(t, task)
+	c, _ := check(m, "site", "origin exists switch")
+	if c.Status != "failed" || !strings.Contains(c.Detail, `origins "blue", "green"`) || !strings.Contains(c.Detail, `origin groups "og-blue"`) {
+		t.Errorf("check = %+v", c)
+	}
+}
+
+func TestARestoreToAnOriginGroupPassesThePlan(t *testing.T) {
+	h, task := originRestoreHarness(t)
+	config := h.cf.Config("E1")
+	cforigintest.WithOriginGroup(config, "og-blue")
+	h.cf.Add("E1", config)
+	h.cf.Set("E1", "/app/*", "green")
+	h.deps.RestoreScopes = func(context.Context, int64) (engine.RestoreScopes, error) {
+		return engine.RestoreScopes{"site": &engine.RestoreScope{Origins: []engine.OriginSource{{
+			Step: "switch", Use: "cf-origin", Distribution: "arn:aws:cloudfront::" + siteAccount + ":distribution/E1", Behaviour: "/app/*", From: "og-blue", To: "green",
+		}}}}, nil
+	}
+	out, m := h.run(t, task)
+	c, ok := check(m, "site", "previous origin exists switch")
+	if out.State != "succeeded" || !ok || c.Status != "passed" {
+		t.Fatalf("state %q, check %+v (%v)", out.State, c, ok)
+	}
+	if pin := serviceOf(t, m, "site").Steps[0].RestoreCFOrigin; pin == nil || !pin.BackToGroup {
+		t.Errorf("restore pin = %+v, want back_to marked as an origin group", pin)
+	}
+}

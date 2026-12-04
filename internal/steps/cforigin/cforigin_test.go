@@ -55,6 +55,9 @@ type fixture struct {
 	service string
 	asked   []string
 	timeout time.Duration
+	// adjust, when set, changes the Deps before the executor is built (a test
+	// of the real SDK client sets Options and clears API).
+	adjust func(*Deps)
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -82,6 +85,14 @@ func newRestoreFixture(t *testing.T) *fixture {
 }
 
 func (f *fixture) deps() Deps {
+	d := f.baseDeps()
+	if f.adjust != nil {
+		f.adjust(&d)
+	}
+	return d
+}
+
+func (f *fixture) baseDeps() Deps {
 	return Deps{
 		AWS: func(_ context.Context, account, region, session string) (aws.Config, error) {
 			f.asked = append(f.asked, account+" "+region)
@@ -352,8 +363,33 @@ func TestAnUnansweredUpdateThatWentThroughContinuesToWaiting(t *testing.T) {
 	if f.cf.Count("Update") != 1 {
 		t.Errorf("updates = %d, want the one that went through", f.cf.Count("Update"))
 	}
-	if res := f.result(out); !res.Changed || res.ETag != f.cf.ETag("E1") {
-		t.Errorf("result = %+v", res)
+	// The version read afterwards may hold somebody else's edit too: it is not recorded for siblings.
+	if res := f.result(out); !res.Changed || res.ETag != "" {
+		t.Errorf("result = %+v, want a change with no version recorded", res)
+	}
+}
+
+// The answer to the first step's update was lost and somebody edited the
+// distribution after it: a later step must not take that version as the first step's.
+func TestAStepAfterALostAnswerAndAForeignEditIsRefused(t *testing.T) {
+	first := newFixture(t)
+	first.cf.DropReplies = 1
+	first.env.AfterDo = func(*runnertest.Env) { first.cf.Touch("E1") } // somebody edits it before the step looks again
+	firstOut := first.run(1)
+	first.want(firstOut, "succeeded")
+
+	second := newFixture(t)
+	second.cf = first.cf
+	second.plan = manifest.StepPlan{Name: "switch-default", Use: "cf-origin", Distribution: distribution, CFOrigin: &manifest.PlannedOrigin{
+		Behaviour: "default", Now: "blue", Target: "green", ETag: first.plan.CFOrigin.ETag,
+	}}
+	second.others = []manifest.Service{{Name: "web", Group: "g", Steps: []manifest.StepPlan{first.plan}}}
+	second.service = "docs"
+	second.env.LegResults = map[string][]byte{"switch/web": firstOut.Result}
+	out := second.run(2)
+	second.want(out, "failed")
+	if out.FailureShort != changedMessage || second.cf.Count("Update") != 1 {
+		t.Errorf("failure = %q, updates %d", out.FailureShort, second.cf.Count("Update"))
 	}
 }
 
@@ -682,5 +718,59 @@ func TestTwoRestoresOfOneDistributionTakeTurnsOnTheVersion(t *testing.T) {
 	g.want(g.run(2), "succeeded")
 	if f.cf.Target("E1", "default") != "blue" || f.cf.Target("E1", "/app/*") != "blue" {
 		t.Errorf("targets: default %q, /app/* %q", f.cf.Target("E1", "default"), f.cf.Target("E1", "/app/*"))
+	}
+}
+
+// An origin group is a valid target of a behaviour: switching away from one and
+// restoring it back must both work.
+func TestABehaviourOnAnOriginGroupIsSwitchedToAnOriginAndRestoredToTheGroup(t *testing.T) {
+	f := newFixture(t)
+	cforigintest.WithOriginGroup(f.original, "og-blue")
+	*cforigintest.TargetField(f.original, "/app/*") = aws.String("og-blue")
+	f.cf.Add("E1", f.original)
+	f.plan.CFOrigin.Now, f.plan.CFOrigin.ETag = "og-blue", f.cf.ETag("E1")
+	f.want(f.run(1), "succeeded")
+	f.onlyChanged("/app/*", "green")
+
+	r := newRestoreFixture(t)
+	cforigintest.WithOriginGroup(r.original, "og-blue")
+	*cforigintest.TargetField(r.original, "/app/*") = aws.String("green")
+	r.cf.Add("E1", r.original)
+	r.plan.RestoreCFOrigin.BackTo, r.plan.RestoreCFOrigin.ETag = "og-blue", r.cf.ETag("E1")
+	r.want(r.run(1), "succeeded")
+	if got := cforigintest.TargetOf(r.cf.Config("E1"), "/app/*"); got != "og-blue" {
+		t.Errorf("target after the restore = %q, want og-blue", got)
+	}
+}
+
+func TestABehaviourCanBeSwitchedToAnOriginGroup(t *testing.T) {
+	f := newFixture(t)
+	cforigintest.WithOriginGroup(f.original, "og-blue")
+	f.cf.Add("E1", f.original)
+	f.plan.CFOrigin.Target, f.plan.CFOrigin.ETag = "og-blue", f.cf.ETag("E1")
+	f.want(f.run(1), "succeeded")
+	f.onlyChanged("/app/*", "og-blue")
+}
+
+// Two services of one step on one distribution (max_parallel: 1 makes them run
+// one after the other): the later leg accepts the version the earlier leg left.
+func TestTwoServicesOfOneStepOnOneDistributionSwitchOneAfterTheOther(t *testing.T) {
+	first := newFixture(t) // service web: /app/* to green
+	firstOut := first.run(1)
+	first.want(firstOut, "succeeded")
+
+	second := newFixture(t)
+	second.cf, second.original = first.cf, first.original
+	second.plan = manifest.StepPlan{Name: "switch", Use: "cf-origin", Distribution: distribution, CFOrigin: &manifest.PlannedOrigin{
+		Behaviour: "default", Now: "blue", Target: "green", ETag: first.plan.CFOrigin.ETag,
+	}}
+	second.others = []manifest.Service{{Name: "web", Group: "g", Steps: []manifest.StepPlan{first.plan}}}
+	second.service = "docs"
+	second.env.LegResults = map[string][]byte{"switch/web": firstOut.Result}
+	second.want(second.run(2), "succeeded")
+
+	want := cforigintest.WithTarget(cforigintest.WithTarget(first.original, "/app/*", "green"), "default", "green")
+	if got := cforigintest.Bytes(first.cf.Config("E1")); got != cforigintest.Bytes(want) {
+		t.Errorf("configuration = %s\nwant %s", got, cforigintest.Bytes(want))
 	}
 }

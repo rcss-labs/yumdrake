@@ -441,6 +441,18 @@ describe("describeStep for the lambda steps", () => {
     expect(restore.details).toEqual(["Run #7 switched it to origin green.", "If somebody switched it since, it is left as it is."]);
   });
 
+  it("says origin group beside an id that is one", () => {
+    const arn = "arn:aws:cloudfront::999999999999:distribution/E1";
+    const words = describeStep(
+      step({ use: "cf-origin", distribution: arn, cf_origin: { behaviour: "default", now: "og-blue", target: "green", etag: "E2", now_group: true } }),
+    );
+    expect(words.headline).toContain("from origin og-blue (origin group) to origin green");
+    const back = describeStep(
+      step({ use: "restore-cf-origin", distribution: arn, restore_cf_origin: { source_run: 7, source_step: "s", behaviour: "default", back_to: "og-blue", set_origin: "green", etag: "E3", back_to_group: true } }),
+    );
+    expect(back.headline).toContain("back at origin og-blue (origin group)");
+  });
+
   it("words a restore of an alias and says it leaves a moved alias alone", () => {
     const words = describeStep(
       step({ use: "restore-lambda", restore_lambda: { source_run: 7, source_step: "deploy", function: "orders-fn", region: "eu-west-1", alias: "live", back_to: "7", set_version: "8" } }),

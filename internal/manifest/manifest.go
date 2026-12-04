@@ -255,6 +255,9 @@ type PlannedOrigin struct {
 	ETag      string   `json:"etag"`
 	Unchanged bool     `json:"unchanged,omitempty"`
 	Origins   []string `json:"origins,omitempty"`
+	// NowGroup and TargetGroup say that Now or Target is an origin group, not an origin.
+	NowGroup    bool `json:"now_group,omitempty"`
+	TargetGroup bool `json:"target_group,omitempty"`
 }
 
 // RestoreCFOrigin is what a restore-cf-origin step pins: the behaviour the
@@ -270,6 +273,9 @@ type RestoreCFOrigin struct {
 	SetOrigin  string `json:"set_origin"`
 	ETag       string `json:"etag"`
 	Now        string `json:"now,omitempty"`
+	// BackToGroup and SetGroup say that BackTo or SetOrigin is an origin group.
+	BackToGroup bool `json:"back_to_group,omitempty"`
+	SetGroup    bool `json:"set_group,omitempty"`
 }
 
 // UnsupportedRule is a rule an events-rule step leaves alone for its state.

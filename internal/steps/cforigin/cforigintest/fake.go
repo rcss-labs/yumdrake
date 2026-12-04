@@ -179,6 +179,21 @@ func (f *Fake) Count(prefix string) int {
 
 func etag(id string, version int) string { return fmt.Sprintf("ETAG-%s-%d", id, version) }
 
+// WithOriginGroup adds an origin group with the given id (members blue and
+// green) to the configuration, which a behaviour may then target.
+func WithOriginGroup(config *types.DistributionConfig, id string) {
+	group := types.OriginGroup{
+		Id:               aws.String(id),
+		FailoverCriteria: &types.OriginGroupFailoverCriteria{StatusCodes: &types.StatusCodes{Quantity: aws.Int32(2), Items: []int32{500, 502}}},
+		Members:          &types.OriginGroupMembers{Quantity: aws.Int32(2), Items: []types.OriginGroupMember{{OriginId: aws.String("blue")}, {OriginId: aws.String("green")}}},
+	}
+	if config.OriginGroups == nil {
+		config.OriginGroups = &types.OriginGroups{Quantity: aws.Int32(0)}
+	}
+	config.OriginGroups.Items = append(config.OriginGroups.Items, group)
+	config.OriginGroups.Quantity = aws.Int32(int32(len(config.OriginGroups.Items))) //nolint:gosec // a handful of test groups
+}
+
 // TargetField points at the TargetOriginId of the behaviour; nil when the
 // configuration has no such behaviour.
 func TargetField(config *types.DistributionConfig, behaviour string) **string {

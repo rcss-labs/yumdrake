@@ -69,6 +69,42 @@ func OriginIDs(config *cftypes.DistributionConfig) []string {
 	return ids
 }
 
+// OriginGroupIDs lists the ids of the origin groups of the distribution.
+func OriginGroupIDs(config *cftypes.DistributionConfig) []string {
+	var ids []string
+	if config != nil && config.OriginGroups != nil {
+		for _, group := range config.OriginGroups.Items {
+			ids = append(ids, aws.ToString(group.Id))
+		}
+	}
+	return ids
+}
+
+// TargetKind says what id is in the distribution: "origin", "origin group" or "" when it is neither.
+// CloudFront accepts either as the target of a behaviour.
+func TargetKind(config *cftypes.DistributionConfig, id string) string {
+	for _, origin := range OriginIDs(config) {
+		if origin == id {
+			return "origin"
+		}
+	}
+	for _, group := range OriginGroupIDs(config) {
+		if group == id {
+			return "origin group"
+		}
+	}
+	return ""
+}
+
+// TargetsText lists what a behaviour may target, for a refusal.
+func TargetsText(config *cftypes.DistributionConfig) string {
+	text := "origins " + Quoted(OriginIDs(config))
+	if groups := OriginGroupIDs(config); len(groups) > 0 {
+		text += " and origin groups " + Quoted(groups)
+	}
+	return text
+}
+
 // Quoted writes each name in double quotes, separated by commas.
 func Quoted(names []string) string {
 	quoted := make([]string, len(names))
@@ -128,22 +164,20 @@ func (s *serviceRun) planOrigin(ctx context.Context, step spec.Step, plan *manif
 	now := aws.ToString(*field)
 	originCheck := checkOriginExists + " " + step.Name
 	origins := OriginIDs(config)
-	found := false
-	for _, origin := range origins {
-		found = found || origin == step.Origin
-	}
-	if !found {
+	kind := TargetKind(config, step.Origin)
+	if kind == "" {
 		plan.Unreadable = true
-		s.add(&s.core, originCheck, "failed", fmt.Sprintf("distribution %s has no origin %q; it has %s", id, step.Origin, Quoted(origins)))
+		s.add(&s.core, originCheck, "failed", fmt.Sprintf("distribution %s has no origin or origin group %q; it has %s", id, step.Origin, TargetsText(config)))
 		return
 	}
-	plan.CFOrigin = &manifest.PlannedOrigin{Behaviour: step.Behaviour, Now: now, Target: step.Origin, ETag: etag, Unchanged: now == step.Origin, Origins: origins}
+	plan.CFOrigin = &manifest.PlannedOrigin{Behaviour: step.Behaviour, Now: now, Target: step.Origin, ETag: etag, Unchanged: now == step.Origin, Origins: origins,
+		NowGroup: TargetKind(config, now) == "origin group", TargetGroup: kind == "origin group"}
 	if now == step.Origin {
 		s.add(&s.core, behaviourCheck, "passed", fmt.Sprintf("the behaviour already uses origin %q", now))
 	} else {
 		s.add(&s.core, behaviourCheck, "passed", fmt.Sprintf("behaviour %q uses origin %q now and will use origin %q", step.Behaviour, now, step.Origin))
 	}
-	s.add(&s.core, originCheck, "passed", fmt.Sprintf("origin %q exists in distribution %s", step.Origin, id))
+	s.add(&s.core, originCheck, "passed", fmt.Sprintf("%s %q exists in distribution %s", kind, step.Origin, id))
 }
 
 // restoreOrigin plans the restore of one switch of the run being restored: the
@@ -175,13 +209,12 @@ func (s *serviceRun) restoreOrigin(ctx context.Context, src engine.OriginSource)
 	}
 	s.add(&s.core, unchanged, "passed", fmt.Sprintf("behaviour %q still uses origin %q, which run #%d set", src.Behaviour, src.To, run))
 
-	origins := OriginIDs(config)
-	for _, origin := range origins {
-		if origin == src.From {
-			s.add(&s.core, previous, "passed", fmt.Sprintf("origin %q exists in distribution %s; Restore points behaviour %q back at it", src.From, id, src.Behaviour))
-			plan.Unreadable = false
-			return
-		}
+	pin.SetGroup = TargetKind(config, src.To) == "origin group"
+	if kind := TargetKind(config, src.From); kind != "" {
+		pin.BackToGroup = kind == "origin group"
+		s.add(&s.core, previous, "passed", fmt.Sprintf("%s %q exists in distribution %s; Restore points behaviour %q back at it", kind, src.From, id, src.Behaviour))
+		plan.Unreadable = false
+		return
 	}
-	s.add(&s.core, previous, "failed", fmt.Sprintf("origin %q no longer exists in distribution %s; it has %s", src.From, id, Quoted(origins)))
+	s.add(&s.core, previous, "failed", fmt.Sprintf("origin %q no longer exists in distribution %s; it has %s", src.From, id, TargetsText(config)))
 }

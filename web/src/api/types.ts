@@ -1356,6 +1356,9 @@ export interface PlanCFOrigin {
   unchanged?: boolean;
   /** The origins the distribution has. */
   origins?: string[];
+  /** now or target is an origin group, not an origin. */
+  now_group?: boolean;
+  target_group?: boolean;
 }
 
 /** What a restore of a switched origin does (manifest.RestoreCFOrigin). */
@@ -1365,6 +1368,9 @@ export interface PlanRestoreCFOrigin {
   behaviour: string;
   back_to: string;
   set_origin: string;
+  /** back_to or set_origin is an origin group. */
+  back_to_group?: boolean;
+  set_group?: boolean;
   etag: string;
   now?: string;
 }

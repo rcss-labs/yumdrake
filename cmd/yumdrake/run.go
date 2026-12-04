@@ -1041,8 +1041,14 @@ func describeOrigin(step stepmf.StepPlan) string {
 	if pin.Unchanged {
 		return fmt.Sprintf("the behaviour already uses origin %q (behaviour %s of %s); the step changes nothing\n      %s", pin.Target, pin.Behaviour, step.Distribution, notRestored)
 	}
-	return fmt.Sprintf("switch behaviour %s of %s from origin %s to origin %s, then wait until the distribution is deployed; the rest of the configuration is sent back as it is\n      Restore points it back, unless somebody switched it since.",
-		pin.Behaviour, step.Distribution, pin.Now, pin.Target)
+	group := func(is bool) string {
+		if is {
+			return " (origin group)"
+		}
+		return ""
+	}
+	return fmt.Sprintf("switch behaviour %s of %s from origin %s%s to origin %s%s, then wait until the distribution is deployed; the rest of the configuration is sent back as it is\n      Restore points it back, unless somebody switched it since.",
+		pin.Behaviour, step.Distribution, pin.Now, group(pin.NowGroup), pin.Target, group(pin.TargetGroup))
 }
 
 // parseInputFlags reads the --input NAME=VALUE flags. The first = splits the

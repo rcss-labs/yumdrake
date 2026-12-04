@@ -128,11 +128,11 @@ func withDefaults(d Deps) Deps {
 	if d.API == nil {
 		options := d.Options
 		d.API = func(cfg aws.Config) API {
-			return cloudfront.NewFromConfig(cfg, func(o *cloudfront.Options) {
+			return newSDKAPI(cloudfront.NewFromConfig(cfg, func(o *cloudfront.Options) {
 				if options.EndpointURL != "" {
 					o.BaseEndpoint = aws.String(options.EndpointURL)
 				}
-			})
+			}))
 		}
 	}
 	if d.Clock == nil {
@@ -462,7 +462,7 @@ func (l *leg) reconcile(updates []store.Op, last store.Op) (etag string, changed
 	switch {
 	case found && current == l.w.target:
 		l.env.Log("ok", fmt.Sprintf("Behaviour %q already uses origin %q: the earlier update went through.", l.w.behaviour, l.w.target))
-		return v.etag, true, false, nil
+		return "", true, false, nil // the version read now may hold somebody else's edit: record none
 	case found && current == l.w.expect && intent.IfMatch != "" && v.etag == intent.IfMatch && len(updates) < 2:
 		if l.env.CancelRequested(l.ctx) {
 			l.env.Log("warn", "Cancelled; the earlier update did not go through.")
@@ -496,10 +496,9 @@ func (l *leg) fresh() (etag string, changed, again bool, out *queue.Outcome) {
 		o := end("failed", fmt.Sprintf("behaviour %q no longer exists in distribution %s", w.behaviour, w.id), "")
 		return "", false, false, &o
 	}
-	origins := resolve.OriginIDs(v.config)
-	if !contains(origins, w.target) {
+	if resolve.TargetKind(v.config, w.target) == "" {
 		l.env.Log("error", "Origin "+w.target+" is not in the distribution any more.")
-		o := end("failed", fmt.Sprintf("origin %q no longer exists in distribution %s", w.target, w.id), "it has "+resolve.Quoted(origins))
+		o := end("failed", fmt.Sprintf("origin %q no longer exists in distribution %s", w.target, w.id), "it has "+resolve.TargetsText(v.config))
 		return "", false, false, &o
 	}
 	if current == w.target && (l.x.restore || w.unchanged) {
@@ -548,6 +547,7 @@ func (l *leg) send(v *live, earlier []store.Op) (etag string, applied bool, out 
 	intent := map[string]string{"distribution": w.arn, "behaviour": w.behaviour, "from": w.expect, "to": w.target, "if_match": v.etag}
 	var fnErr error
 	fnRan, refused := false, false
+	var lossy *LossyConfigError
 	op, err := l.env.Do(l.ctx, opUpdate, key, intent, func() (any, error) {
 		fnRan = true
 		// v holds the copy this read returned; only this one field is replaced.
@@ -560,6 +560,9 @@ func (l *leg) send(v *live, earlier []store.Op) (etag string, applied bool, out 
 		switch {
 		case err == nil:
 			return updated{ETag: aws.ToString(res.ETag)}, nil
+		case errors.As(err, &lossy):
+			fnErr = err // nothing was sent: a plain error, so the operation is failed, not unknown
+			return nil, err
 		case l.ctx.Err() != nil || errors.Is(err, runner.ErrMaybeApplied):
 			fnErr = err
 			return nil, fmt.Errorf("%w: %w", runner.ErrMaybeApplied, err)
@@ -579,6 +582,10 @@ func (l *leg) send(v *live, earlier []store.Op) (etag string, applied bool, out 
 	case errors.Is(err, runner.ErrPreviouslyFailed):
 		l.env.Log("error", "An earlier attempt's update was refused and is not repeated.")
 		o := end("failed", "an earlier attempt's update was refused", "")
+		return "", false, &o
+	case lossy != nil:
+		l.env.Log("error", "The SDK of this build cannot send the configuration back unchanged ("+lossy.Element+"); nothing was changed.")
+		o := end("failed", lossy.Error(), "Nothing was changed. The step sends the configuration back through the AWS SDK, and this setting is newer than the SDK in this build of Yumdrake: update Yumdrake, or change the distribution by hand.")
 		return "", false, &o
 	case refused && isPrecondition(fnErr):
 		l.env.Log("error", "CloudFront refused the update: the configuration changed after it was read; nothing was changed.")
@@ -615,9 +622,6 @@ func (l *leg) wait(etag string) queue.Outcome {
 			l.env.Log("warn", "Could not read the status of distribution "+w.id+" ("+resolve.ErrorCode(err)+"); trying again.")
 		case out.Distribution != nil && aws.ToString(out.Distribution.Status) == "Deployed":
 			l.env.Log("ok", fmt.Sprintf("Behaviour %q of distribution %s uses origin %q and the distribution is deployed.", w.behaviour, w.id, w.target))
-			if etag == "" {
-				etag = aws.ToString(out.ETag)
-			}
 			return l.finish(true, etag)
 		case out.Distribution != nil:
 			if status := aws.ToString(out.Distribution.Status); status != last {

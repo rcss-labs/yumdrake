@@ -1329,7 +1329,7 @@ steps:
 | --- | --- |
 | `distribution:` | The ARN of the distribution. The account in it decides which connection is used. Placeholders work. |
 | `behaviour:` | `default` for the default behaviour, otherwise the exact path pattern of an existing behaviour. Placeholders work. |
-| `origin:` | The id of an origin the distribution already has. Placeholders work. |
+| `origin:` | The id of an origin or an origin group the distribution already has. The plan marks an origin group with `origin group`. Placeholders work. |
 
 What happens for each service:
 
@@ -1339,7 +1339,9 @@ What happens for each service:
 
 If the answer to the update is lost, the step reads the configuration: when the behaviour uses the new origin it goes on to waiting; when it still uses the old one at the same version it sends the update once more; anything else ends the leg unknown, for a person to settle.
 
-Two `cf-origin` steps on one distribution (two behaviours) must not run at the same time: give the second one `needs` on the first. It then accepts the version the first one left. `retry` is not allowed. A distribution in another account is a change to that account, with [the same rule](#working-across-aws-accounts) as `put`. The run locks the distribution, so two runs never switch it together.
+Two `cf-origin` steps on one distribution (two behaviours) must not run at the same time: give the second one `needs` on the first. It then accepts the version the first one left. Two services of one step that name the same distribution (a `behaviour` or `origin` that differs per service) run side by side, so one of them would always find the configuration changed: the plan refuses that unless the step has `max_parallel: 1` (`services "site" and "docs" use the same distribution in step "switch": set max_parallel: 1 so they switch one after the other`); with it the later service accepts the version the earlier one left.
+
+The step reads the configuration and sends it back through the AWS SDK built into Yumdrake, so a CloudFront setting newer than that SDK could be lost in the round trip. Before it sends an update the step compares what the SDK is about to send with what it read; if anything other than the one origin differs, it sends nothing and the leg fails with `the distribution uses a setting this version cannot send back unchanged: <element>`. Update Yumdrake, or switch the origin in the CloudFront console. `retry` is not allowed. A distribution in another account is a change to that account, with [the same rule](#working-across-aws-accounts) as `put`. The run locks the distribution, so two runs never switch it together.
 
 A run with a `cf-origin` step can be restored: Restore points the behaviour back at the origin it used before, and only while it still uses the origin the run set. If somebody switched it since, it is left as it is and the restore says so. See [Restore a previous version](restore-a-previous-version.md).
 

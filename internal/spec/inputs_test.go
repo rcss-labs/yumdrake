@@ -220,6 +220,8 @@ func TestInputPlaceholdersInFieldsAndWhen(t *testing.T) {
 		{"promote destination", reasonText, "  - {name: pub, use: s3-publish, group: site, from: out, to: \"s3://b/p/\", to_account: \"{input.reason}\"}\n", `to_account "{input.reason}": an account cannot depend on an input`},
 		{"distribution account", reasonText, "  - {name: inv, use: cf-invalidation, group: site, distribution: \"arn:aws:cloudfront::{input.reason}:distribution/E1\"}\n", `an account cannot depend on an input`},
 		{"whole distribution", reasonText, "  - {name: inv, use: cf-invalidation, group: site, distribution: \"{input.reason}\"}\n", `an account cannot depend on an input`},
+		{"cf-origin distribution account", reasonText, "  - {name: sw, use: cf-origin, group: site, distribution: \"arn:aws:cloudfront::{input.reason}:distribution/E1\", behaviour: default, origin: green}\n", `an account cannot depend on an input`},
+		{"cf-origin behaviour and origin take an input", reasonText, "  - {name: sw, use: cf-origin, group: site, distribution: \"arn:aws:cloudfront::111111111111:distribution/E1\", behaviour: \"{input.reason}\", origin: \"{input.reason}\"}\n", ""},
 		// The newer actions have no account field at all, so an input cannot reach an account through them.
 		{"ecs-scale has no account field", reasonText, "  - {name: x, use: ecs-scale, group: site, desired: 2, account: \"{input.reason}\"}\n", `account is only allowed on s3-action steps`},
 		{"ecs-run-task has no account field", reasonText, "  - {name: x, use: ecs-run-task, group: site, command: [./run], account: \"{input.reason}\"}\n", `account is only allowed on s3-action steps`},

@@ -431,6 +431,7 @@ function describeAction(step: PlanStep): StepDescription {
       };
     case "cf-origin": {
       const pin = step.cf_origin;
+      const group = (isGroup?: boolean) => (isGroup ? " (origin group)" : "");
       const where = `behaviour ${pin?.behaviour ?? ""} of distribution ${step.distribution ?? ""}${withAccount(distributionAccount(step.distribution), "changed")}`;
       if (pin?.unchanged)
         return {
@@ -441,7 +442,7 @@ function describeAction(step: PlanStep): StepDescription {
         };
       return {
         ...base,
-        headline: `Switch ${where} from origin ${pin?.now ?? ""} to origin ${pin?.target ?? ""}`,
+        headline: `Switch ${where} from origin ${pin?.now ?? ""}${group(pin?.now_group)} to origin ${pin?.target ?? ""}${group(pin?.target_group)}`,
         details: [
           "Only that behaviour's origin changes; the rest of the configuration is sent back as it was read, with the version the plan read.",
           "If somebody changed the distribution since the plan, the step is refused. It then waits until the distribution is deployed.",
@@ -452,11 +453,12 @@ function describeAction(step: PlanStep): StepDescription {
     }
     case "restore-cf-origin": {
       const restore = step.restore_cf_origin;
+      const group = (isGroup?: boolean) => (isGroup ? " (origin group)" : "");
       return {
         ...base,
-        headline: `Point behaviour ${restore?.behaviour ?? ""} of distribution ${step.distribution ?? ""} back at origin ${restore?.back_to ?? ""}`,
+        headline: `Point behaviour ${restore?.behaviour ?? ""} of distribution ${step.distribution ?? ""} back at origin ${restore?.back_to ?? ""}${group(restore?.back_to_group)}`,
         details: [
-          `Run #${restore?.source_run ?? ""} switched it to origin ${restore?.set_origin ?? ""}.`,
+          `Run #${restore?.source_run ?? ""} switched it to origin ${restore?.set_origin ?? ""}${group(restore?.set_group)}.`,
           "If somebody switched it since, it is left as it is.",
         ],
         unreadable,

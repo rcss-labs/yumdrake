@@ -330,7 +330,7 @@ The fields of the actions for files, builds and websites. Each is allowed only o
 | `steps[].replace_all` | boolean | `s3-publish` | `true` uploads every file of the folder, even one whose live copy has the same content and headers; the plan says `replace_all: all N files will be uploaded`. Files the folder lacks are still removed when `delete` is true, and every overwritten object is saved first, so a restore works as usual. Default `false`: only new and changed files are uploaded. |
 | `steps[].distribution` | string | `cf-invalidation`, `cf-origin` | Required. `arn:aws:cloudfront::<account>:distribution/<id>`. Placeholders work. The account in it decides which connection is used. |
 | `steps[].behaviour` | string | `cf-origin` | Required. `default` for the default cache behaviour, otherwise the exact path pattern of an existing behaviour (for example `/app/*`). Placeholders work. |
-| `steps[].origin` | string | `cf-origin` | Required. The id of an origin the distribution already has. Placeholders work. |
+| `steps[].origin` | string | `cf-origin` | Required. The id of an origin, or of an origin group, the distribution already has (CloudFront accepts either as the target of a behaviour). Placeholders work. |
 | `steps[].paths` | list | `cf-invalidation` | Paths starting with `/` (or a placeholder). At most 100. Default `["/*"]`. |
 | `steps[].url` | string | `verify` | An `http://` or `https://` address (placeholders work). The step asks it on every look. |
 | `steps[].expect_status` | integer | `verify` | 100 to 599. Default 200. Needs `url`. |
