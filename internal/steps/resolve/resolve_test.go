@@ -362,6 +362,9 @@ func (e *testEnv) Ops(context.Context) ([]store.Op, error) { return nil, nil }
 func (e *testEnv) LegResult(context.Context, string, string) ([]byte, bool, error) {
 	return nil, false, nil
 }
+func (e *testEnv) LegOutputs(context.Context, string, string) (map[string]string, bool, error) {
+	return nil, false, nil
+}
 func (e *testEnv) CancelRequested(context.Context) bool { return e.cancel }
 func (e *testEnv) Do(context.Context, string, string, any, func() (any, error)) (store.Op, error) {
 	panic("resolve must not use Env.Do")

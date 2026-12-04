@@ -226,14 +226,9 @@ func outputsJSON(o Outcome) any {
 // LegOutputs returns the outputs of the succeeded leg of the step and service in
 // the run; found is false when there is no such leg or it wrote none.
 func (q *Queue) LegOutputs(ctx context.Context, runID int64, stepName, service string) (map[string]string, bool, error) {
-	var outputs map[string]string
-	err := q.pool.QueryRow(ctx, `SELECT l.outputs FROM legs l JOIN run_steps st ON st.id = l.step_id
-		WHERE l.run_id = $1 AND st.name = $2 AND l.service = $3 AND l.state = 'succeeded'`, runID, stepName, service).Scan(&outputs)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, false, nil
-	}
+	outputs, err := store.LegOutputs(ctx, q.pool, runID, stepName, service)
 	if err != nil {
-		return nil, false, fmt.Errorf("leg outputs: %w", store.MapError(err))
+		return nil, false, fmt.Errorf("leg outputs: %w", err)
 	}
 	return outputs, outputs != nil, nil
 }

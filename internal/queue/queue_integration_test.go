@@ -1213,3 +1213,24 @@ func TestALegThatWroteNoOutputsHasNoneAndOnlyASucceededLegKeepsThem(t *testing.T
 		t.Error("a failed leg has outputs")
 	}
 }
+
+// A retried step's outputs are those of the try that succeeded: a new try starts with none.
+func TestAnotherTryOfAStepStartsWithNoOutputs(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	e := newEnv(t)
+	e.addLeg("web", e.clock.Now())
+	c := e.claim("r")
+	if err := e.q.Complete(ctx, c.Leg.ID, c.Leg.Generation, Outcome{State: "failed", FailureShort: "no"}); err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	if _, err := e.pool.Exec(ctx, `UPDATE legs SET outputs = '{"bundle":"old"}' WHERE id = $1`, c.Leg.ID); err != nil {
+		t.Fatalf("seed outputs: %v", err)
+	}
+	if err := store.RetryLeg(ctx, e.pool, c.Leg.ID, 1, time.Second, e.clock.Now(), ""); err != nil {
+		t.Fatalf("RetryLeg: %v", err)
+	}
+	if got := e.get(c.Leg.ID).Outputs; got != nil {
+		t.Errorf("the new try kept outputs %v of the earlier one", got)
+	}
+}

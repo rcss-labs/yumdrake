@@ -379,3 +379,18 @@ func SettleLeg(ctx context.Context, tx DBTX, legID int64, state, failureShort st
 	}
 	return nil
 }
+
+// LegOutputs returns the outputs of the succeeded leg of the run's step stepName
+// for service: nil when there is no such leg or it wrote none.
+func LegOutputs(ctx context.Context, db DBTX, runID int64, stepName, service string) (map[string]string, error) {
+	var outputs map[string]string
+	err := db.QueryRow(ctx, `SELECT l.outputs FROM legs l JOIN run_steps st ON st.id = l.step_id
+		WHERE l.run_id = $1 AND st.name = $2 AND l.service = $3 AND l.state = 'succeeded'`, runID, stepName, service).Scan(&outputs)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("leg outputs: %w", mapError(err))
+	}
+	return outputs, nil
+}

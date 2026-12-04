@@ -381,3 +381,23 @@ func rewriteOutputRefs(text string, jsonText bool, rename func(step, name string
 	}
 	return out.String()
 }
+
+// OutputRefsIn lists the outputs a text the plan kept reads ({steps.a.b}), in
+// order, with repeats; Field is empty. mode says how the text was kept: JSON
+// text (a payload) keeps its braces as written, other text doubles the literal
+// ones.
+func OutputRefsIn(text string, mode FillMode) []OutputRef {
+	var names []string
+	if mode == FillJSON {
+		names = JSONTemplateNames(text)
+	} else if found, err := TemplateNames(text); err == nil {
+		names = found
+	}
+	var refs []OutputRef
+	for _, name := range names {
+		if step, output, ok := OutputRefOf(name); ok {
+			refs = append(refs, OutputRef{Step: step, Name: output})
+		}
+	}
+	return refs
+}
