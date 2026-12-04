@@ -4,18 +4,16 @@
 //
 // The start is the one change a leg makes and it goes through Env.Do once. A
 // start that gets no answer may have started the workflow, so it is never sent
-// again: the leg looks for the run it would have made for a minute, follows it
-// if there is exactly one candidate, and otherwise ends unknown for a person to
-// decide. The same holds for a later attempt that finds the start intended and
-// not recorded. A start GitHub refused (a 4xx answer) started nothing, so a
-// deliberate second try (a "check again") uses a new key.
-//
-// A run is taken for ours only when it is a workflow_dispatch run of the same
-// workflow and ref, started by the connection's own account, created at or
-// after the request, and not among the runs that were there before the request
-// was sent. When GitHub returns the run's id with the answer, none of that is
-// needed. The id is recorded before the wait, so a restart or a takeover goes
-// on with the same run.
+// again. A leg follows only the run whose id GitHub gave in the answer to its
+// own start: it never takes a run it has no id for, because a run found by
+// searching may be another leg's, another job's or someone else's. When the
+// start got no answer, its answer named no run, or the record of it was lost,
+// the leg looks for a minute only to tell the person which runs exist, then
+// ends unknown, naming at most five of them, and a person decides. A start
+// GitHub refused (a 4xx answer) started nothing, so a deliberate second try (a
+// "check again") uses a new key. The run's id is recorded before the wait, so
+// a restart or a takeover goes on with the same run, and the time the wait
+// began is recorded with it, so the timeout holds across restarts.
 //
 // The inputs are data: they travel in the body of the start request and never
 // reach the address, which is built from the repository, workflow and ref of
@@ -26,12 +24,9 @@ package githubworkflow
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -59,6 +54,8 @@ const (
 	maxPollFailures = 10
 	maxTries        = 50
 	shownJobs       = 10
+	// shownCandidates is how many runs an unknown outcome names.
+	shownCandidates = 5
 )
 
 // Clock lets tests run the waits without real time.
@@ -112,20 +109,14 @@ type Result struct {
 }
 
 // startIntent is what the start operation records before the request is sent:
-// enough for a later attempt to look for the run without sending it again.
+// enough for a later attempt to tell the person which runs it could have made.
 type startIntent struct {
 	Repo     string `json:"repo"`
 	Workflow string `json:"workflow"`
 	Ref      string `json:"ref"`
-	// InputsSHA256 stands for the inputs, which may hold what a person typed.
-	InputsSHA256 string `json:"inputs_sha256"`
-	// Actor is the login the connection's runs show.
-	Actor string `json:"actor"`
 	// RequestedAt is when the request was made (whole seconds, GitHub's
-	// precision); a run created before is not ours.
+	// precision); a run created before is not listed.
 	RequestedAt time.Time `json:"requested_at"`
-	// KnownRuns are the runs of the same kind that were there before.
-	KnownRuns []int64 `json:"known_runs"`
 }
 
 // startResult is what the start operation records once GitHub answered.
@@ -138,6 +129,9 @@ type startResult struct {
 type checkpoint struct {
 	RunID int64  `json:"run_id"`
 	URL   string `json:"url,omitempty"`
+	// FollowStarted is when the wait began, so a restart does not begin the
+	// timeout again.
+	FollowStarted time.Time `json:"follow_started"`
 }
 
 type executor struct{ d Deps }
@@ -161,6 +155,7 @@ type leg struct {
 	plan    manifest.StepPlan
 	cl      Client
 	timeout time.Duration
+	// started is when the wait for the run began (the first attempt's).
 	started time.Time
 }
 
@@ -170,7 +165,7 @@ func end(state, short, detail string) queue.Outcome {
 
 // Execute runs the step for one service.
 func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claimed) queue.Outcome {
-	l := &leg{x: x, ctx: ctx, env: env, task: task, timeout: spec.DefaultWorkflowTimeout, started: x.d.Clock.Now()}
+	l := &leg{x: x, ctx: ctx, env: env, task: task, timeout: spec.DefaultWorkflowTimeout}
 	if task.Step != nil && task.Step.Timeout > 0 {
 		l.timeout = min(task.Step.Timeout, spec.MaxWorkflowTimeout)
 	}
@@ -189,6 +184,10 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 	var cp checkpoint
 	if found, err := env.Resume(&cp); err == nil && found && cp.RunID > 0 {
 		env.Log("info", "Continuing with the workflow run an earlier attempt recorded.")
+		l.started = cp.FollowStarted
+		if l.started.IsZero() {
+			l.started = x.d.Clock.Now()
+		}
 		return l.follow(cp.RunID, cp.URL)
 	}
 	ops, err := env.Ops(ctx)
@@ -200,13 +199,14 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 		env.Log("warn", "Cancelled before the workflow was started.")
 		return end("cancelled", "cancelled before the workflow was started", "")
 	}
-	runID, link, out := l.start(ops)
+	runID, link, began, out := l.start(ops)
 	if out != nil {
 		return *out
 	}
-	if err := env.Checkpoint(ctx, checkpoint{RunID: runID, URL: link}); err != nil {
-		// A restart finds the run again by the recorded start; say so and go on.
-		env.Log("warn", "The run could not be recorded for a restart; it is found again from the start record if needed.")
+	l.started = began
+	if err := env.Checkpoint(ctx, checkpoint{RunID: runID, URL: link, FollowStarted: began}); err != nil {
+		// A restart reads the id from the start record instead.
+		env.Log("warn", "The run could not be recorded for a restart; the start record holds its id.")
 	}
 	return l.follow(runID, link)
 }
@@ -253,8 +253,9 @@ func opWithKey(ops []store.Op, key string) *store.Op {
 }
 
 // start makes sure the workflow was started exactly once and returns the id of
-// its run. A non-nil outcome ends the leg.
-func (l *leg) start(ops []store.Op) (int64, string, *queue.Outcome) {
+// its run, from GitHub's answer to that start, and when the wait began. A
+// non-nil outcome ends the leg.
+func (l *leg) start(ops []store.Op) (int64, string, time.Time, *queue.Outcome) {
 	try := 1
 	for {
 		if op := opWithKey(ops, l.keyFor(try)); op != nil && op.State == "failed" {
@@ -266,16 +267,9 @@ func (l *leg) start(ops []store.Op) (int64, string, *queue.Outcome) {
 	key := l.keyFor(try)
 	existing := opWithKey(ops, key)
 
-	var intent startIntent
-	if existing != nil {
-		if json.Unmarshal(existing.Intent, &intent) != nil {
-			return 0, "", unknown("the start an earlier attempt recorded cannot be read", "")
-		}
-	} else {
-		var out *queue.Outcome
-		if intent, out = l.beforeStart(); out != nil {
-			return 0, "", out
-		}
+	intent := startIntent{Repo: l.plan.Repo, Workflow: l.plan.Workflow, Ref: l.plan.Ref, RequestedAt: l.x.d.Clock.Now().UTC().Truncate(time.Second)}
+	if existing != nil && json.Unmarshal(existing.Intent, &intent) != nil {
+		return 0, "", time.Time{}, unknown("the start an earlier attempt recorded cannot be read", "")
 	}
 
 	var ran bool
@@ -299,35 +293,39 @@ func (l *leg) start(ops []store.Op) (int64, string, *queue.Outcome) {
 	switch {
 	case err == nil:
 		var result startResult
+		began := l.x.d.Clock.Now()
 		if ran {
 			result = startResult{RunID: started.RunID, URL: started.HTMLURL}
 		} else {
 			if json.Unmarshal(op.Result, &result) != nil {
-				return 0, "", unknown("the start an earlier attempt recorded cannot be read", "")
+				return 0, "", time.Time{}, unknown("the start an earlier attempt recorded cannot be read", "")
+			}
+			if !op.At.IsZero() {
+				began = op.At
 			}
 			l.env.Log("info", "The workflow was started by an earlier attempt; it is not started again.")
 		}
 		if result.RunID > 0 {
-			return result.RunID, result.URL, nil
+			return result.RunID, result.URL, began, nil
 		}
-		l.env.Log("info", "GitHub accepted the start without naming the run; looking for it.")
-		return l.find(intent, "GitHub accepted the start, but no run of it was found within a minute: it may be running or queued, so a person has to check")
+		l.env.Log("warn", "GitHub accepted the start but its answer named no run, so no run can be followed.")
+		return 0, "", time.Time{}, l.look(intent, "GitHub accepted the start but its answer did not name the run")
 	case errors.Is(err, runner.ErrPreviouslyFailed):
 		// opWithKey skips failed starts, so this is a race with another attempt.
-		return 0, "", unknown("an earlier attempt's start was refused while this attempt began", "")
+		return 0, "", time.Time{}, unknown("an earlier attempt's start was refused while this attempt began", "")
 	case errors.Is(err, runner.ErrAmbiguous):
-		l.env.Log("warn", "An earlier attempt sent the start and no answer was recorded; it is not sent again. Looking for its run.")
-		return l.find(intent, "an earlier attempt sent the start and no answer was recorded: the workflow may be running, so it was not started again and its run was not found")
+		l.env.Log("warn", "An earlier attempt sent the start and no answer was recorded; it is not sent again.")
+		return 0, "", time.Time{}, l.look(intent, "an earlier attempt sent the start and no answer was recorded")
 	case !ran:
 		l.env.Log("error", "The start could not be recorded; the workflow was not started.")
-		return 0, "", unknown("could not record the start", resolve.ErrorDetail("recording the start", err))
+		return 0, "", time.Time{}, unknown("could not record the start", resolve.ErrorDetail("recording the start", err))
 	case startErr != nil && (github.IsDispatchUnanswered(startErr) || l.ctx.Err() != nil || errors.Is(startErr, context.DeadlineExceeded) || errors.Is(startErr, context.Canceled)):
-		l.env.Log("warn", "The start got no answer; it may have started the workflow, so it is not sent again. Looking for its run.")
-		return l.find(intent, "the start got no answer and no run of it was found within a minute: the workflow may be running, so it was not started again")
+		l.env.Log("warn", "The start got no answer; it may have started the workflow, so it is not sent again.")
+		return 0, "", time.Time{}, l.look(intent, "the start got no answer")
 	case startErr != nil:
-		return 0, "", l.refused(startErr)
+		return 0, "", time.Time{}, l.refused(startErr)
 	}
-	return 0, "", unknown("could not record the start", resolve.ErrorDetail("recording the start", err))
+	return 0, "", time.Time{}, unknown("could not record the start", resolve.ErrorDetail("recording the start", err))
 }
 
 func unknown(short, detail string) *queue.Outcome {
@@ -356,78 +354,64 @@ func (l *leg) refused(err error) *queue.Outcome {
 	return failed("the workflow was not started", resolve.ErrorDetail("starting the workflow", err))
 }
 
-// beforeStart records who the connection is and which runs exist before the
-// request, so the run the request makes can be told from every other. Nothing
-// has been sent: a failure here ends the leg as failed.
-func (l *leg) beforeStart() (startIntent, *queue.Outcome) {
-	actor, err := l.cl.ActorLogin(l.ctx)
-	if err != nil || actor == "" {
-		l.env.Log("error", "Could not tell which GitHub account the connection is; the workflow was not started.")
-		return startIntent{}, failed("could not tell which GitHub account the connection is: the workflow was not started", resolve.ErrorDetail("reading the account", err))
+// look is for a start whose run is not known. It never follows a run: it only
+// tells the person which runs of the workflow, started by hand on the ref with
+// the connection's account since the request, exist, for up to a minute, and
+// always ends the leg unknown.
+func (l *leg) look(intent startIntent, why string) *queue.Outcome {
+	short := why + ": the workflow may be running, so it was not started again and no run is followed; a person has to decide"
+	actor, actorErr := l.cl.ActorLogin(l.ctx)
+	if actorErr != nil || actor == "" {
+		l.env.Log("error", "Could not tell which GitHub account the connection is, so the runs cannot be listed.")
+		return unknown(short, "the runs could not be listed: look at the workflow's runs in GitHub")
 	}
-	known, err := l.cl.FindWorkflowRuns(l.ctx, l.plan.Repo, l.plan.Workflow, l.plan.Ref, actor, time.Time{})
-	if err != nil {
-		l.env.Log("error", "Could not list the runs before the start; the workflow was not started.")
-		return startIntent{}, failed("could not list the workflow's runs before starting it: the workflow was not started", resolve.ErrorDetail("listing runs", err))
-	}
-	intent := startIntent{Repo: l.plan.Repo, Workflow: l.plan.Workflow, Ref: l.plan.Ref, Actor: actor,
-		InputsSHA256: hashInputs(l.plan.Inputs), RequestedAt: l.x.d.Clock.Now().UTC().Truncate(time.Second)}
-	for _, run := range known {
-		intent.KnownRuns = append(intent.KnownRuns, run.ID)
-	}
-	return intent, nil
-}
-
-func hashInputs(inputs map[string]string) string {
-	names := make([]string, 0, len(inputs))
-	for name := range inputs {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	sum := sha256.New()
-	for _, name := range names {
-		_, _ = fmt.Fprintf(sum, "%d:%s=%d:%s\n", len(name), name, len(inputs[name]), inputs[name])
-	}
-	return hex.EncodeToString(sum.Sum(nil))
-}
-
-// find looks for the run the start made, for up to a minute. It follows only a
-// single candidate; two or none end the leg unknown.
-func (l *leg) find(intent startIntent, none string) (int64, string, *queue.Outcome) {
-	known := map[int64]bool{}
-	for _, id := range intent.KnownRuns {
-		known[id] = true
-	}
+	found := map[int64]github.WorkflowRun{}
+	var order []int64
 	deadline := l.x.d.Clock.Now().Add(findFor)
 	for {
-		runs, err := l.cl.FindWorkflowRuns(l.ctx, intent.Repo, intent.Workflow, intent.Ref, intent.Actor, intent.RequestedAt)
+		runs, err := l.cl.FindWorkflowRuns(l.ctx, intent.Repo, intent.Workflow, intent.Ref, actor, intent.RequestedAt)
 		if err == nil {
-			var candidates []github.WorkflowRun
 			for _, run := range runs {
-				if !known[run.ID] && !run.CreatedAt.Before(intent.RequestedAt) {
-					candidates = append(candidates, run)
+				if _, seen := found[run.ID]; !seen && !run.CreatedAt.Before(intent.RequestedAt) {
+					found[run.ID] = run
+					order = append(order, run.ID)
 				}
-			}
-			switch len(candidates) {
-			case 1:
-				l.env.Log("info", fmt.Sprintf("Found the workflow run %d.", candidates[0].ID))
-				return candidates[0].ID, candidates[0].HTMLURL, nil
-			case 0:
-			default:
-				l.env.Log("error", "More than one new run could be the one this start made; none is taken.")
-				return 0, "", unknown(fmt.Sprintf("%d new runs of the workflow could be the one this start made: a person has to say which", len(candidates)), "")
 			}
 		} else {
 			l.env.Log("warn", "Could not list the runs: "+resolve.ErrorDetail("listing runs", err))
 		}
+		if l.env.CancelRequested(l.ctx) {
+			l.env.Log("warn", "Cancel asked for while looking for the run; the run is not known, so it cannot be cancelled.")
+			short = "cancel asked for while the run was not known, so GitHub was not asked to cancel anything: " + short
+			break
+		}
 		if !l.x.d.Clock.Now().Before(deadline) {
-			l.env.Log("error", "No run of the workflow was found.")
-			return 0, "", unknown(none, "")
+			break
 		}
 		if err := l.x.d.Clock.Sleep(l.ctx, findEvery); err != nil {
-			return 0, "", unknown("stopped while looking for the workflow's run", "")
+			break
 		}
 	}
+	if len(order) == 0 {
+		l.env.Log("error", "No run of the workflow appeared.")
+		return unknown(short, "no run of the workflow by the connection appeared within a minute: it may still appear, so look at the workflow's runs in GitHub")
+	}
+	var links []string
+	for i, id := range order {
+		if i == shownCandidates {
+			links = append(links, fmt.Sprintf("and %d more", len(order)-shownCandidates))
+			break
+		}
+		run := found[id]
+		link := run.HTMLURL
+		if link == "" {
+			link = fmt.Sprintf("run %d", id)
+		}
+		links = append(links, link)
+	}
+	detail := "runs that could be the one it made: " + strings.Join(links, ", ")
+	l.env.Log("error", "Runs that could be the one this start made, none of them followed: "+strings.Join(links, ", "))
+	return unknown(short, detail)
 }
 
 // follow waits for the run to finish, asking GitHub to cancel it when a person
@@ -445,8 +429,20 @@ func (l *leg) follow(runID int64, link string) queue.Outcome {
 			return l.cancelRun(runID, link, "cancelled: GitHub was asked to cancel the workflow run", "Cancelled; asking GitHub to cancel the workflow run.", "cancelled")
 		}
 		if l.x.d.Clock.Now().Sub(l.started) > l.timeout {
-			out := l.cancelRun(runID, link, fmt.Sprintf("the workflow run did not finish within %s: GitHub was asked to cancel it", l.timeout), "The workflow run is taking too long; asking GitHub to cancel it.", "failed")
-			return out
+			l.env.Log("warn", "The workflow run is taking too long; asking GitHub to cancel it.")
+			err := l.cl.CancelWorkflowRun(l.ctx, l.plan.Repo, runID)
+			if errors.Is(err, github.ErrRunNotCancellable) {
+				// It finished while we were deciding: judge what it did.
+				if run, readErr := l.cl.GetWorkflowRun(l.ctx, l.plan.Repo, runID); readErr == nil && run.Status == "completed" {
+					return l.judge(runID, run, link)
+				}
+			}
+			short := fmt.Sprintf("the workflow run did not finish within %s: GitHub was asked to cancel it", l.timeout)
+			if err != nil && !errors.Is(err, github.ErrRunNotCancellable) {
+				l.env.Log("error", "GitHub could not be asked to cancel the run: "+resolve.ErrorDetail("cancelling the run", err))
+				short += " (the cancel request failed: the run may still be going)"
+			}
+			return end("failed", short, link)
 		}
 		run, err := l.cl.GetWorkflowRun(l.ctx, l.plan.Repo, runID)
 		wait := l.x.d.PollEvery

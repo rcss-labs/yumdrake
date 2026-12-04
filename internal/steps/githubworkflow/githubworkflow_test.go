@@ -234,8 +234,8 @@ func TestARunThatSucceedsPassesAndTheLogShowsItsLink(t *testing.T) {
 	if len(f.gh.pollIDs) != 3 || f.gh.pollIDs[0] != ghRunID {
 		t.Errorf("polls = %v", f.gh.pollIDs)
 	}
-	if len(f.gh.searched) != 1 {
-		t.Errorf("only the snapshot before the start is searched when GitHub names the run: %d searches", len(f.gh.searched))
+	if len(f.gh.searched) != 0 {
+		t.Errorf("a start answered with a run id is followed without any search: %d searches", len(f.gh.searched))
 	}
 }
 
@@ -264,117 +264,6 @@ func TestAFailedRunWhoseJobsCannotBeReadStillFails(t *testing.T) {
 	f := newFixture(t, completed("failure"))
 	f.gh.jobsErr = errors.New("github: GET jobs: unexpected status 502")
 	f.want(f.run(), "failed")
-}
-
-func TestWhenGitHubDoesNotNameTheRunItIsFoundAndRecordedBeforeWaiting(t *testing.T) {
-	f := newFixture(t, running(), completed("success"))
-	f.gh.startRun = github.StartedRun{} // 204: no run id
-	f.gh.searches = [][]github.WorkflowRun{
-		{{ID: 4000, CreatedAt: t0.Add(-time.Hour)}}, // the snapshot: an older run
-		nil, // not there yet
-		{{ID: 4000, CreatedAt: t0.Add(-time.Hour)}, {ID: 4001, CreatedAt: t0.Add(2 * time.Second), HTMLURL: runLink}},
-	}
-	out := f.run()
-	f.want(out, "succeeded")
-	if f.starts() != 1 {
-		t.Errorf("starts = %d", f.starts())
-	}
-	if f.gh.pollIDs[0] != 4001 {
-		t.Errorf("followed run %d, want the new one 4001 and not the older 4000", f.gh.pollIDs[0])
-	}
-	// The run was recorded before the first poll.
-	var cp checkpoint
-	if found, err := f.env.Resume(&cp); err != nil || !found || cp.RunID != 4001 {
-		t.Errorf("checkpoint = %+v, found %v, err %v", cp, found, err)
-	}
-	for _, since := range f.gh.searched[1:] {
-		if !since.Equal(t0.Truncate(time.Second)) {
-			t.Errorf("searched for runs created since %v, want the request time %v", since, t0.Truncate(time.Second))
-		}
-	}
-	if f.gh.searchedBy[1] != "yumdrake-bot" {
-		t.Errorf("searched by %q", f.gh.searchedBy[1])
-	}
-}
-
-// Review focus 1: a run of someone else's, or an older one, is never taken.
-func TestARunThatIsNotOursIsNeverAdopted(t *testing.T) {
-	cases := map[string][][]github.WorkflowRun{
-		"only the run that was there before the start": {
-			{{ID: 4000, CreatedAt: t0.Add(2 * time.Second)}},
-			{{ID: 4000, CreatedAt: t0.Add(2 * time.Second)}},
-		},
-		"only a run created before the request": {
-			nil,
-			{{ID: 4002, CreatedAt: t0.Add(-5 * time.Second)}},
-		},
-		"two new runs, one of them maybe someone else's": {
-			nil,
-			{{ID: 4001, CreatedAt: t0.Add(2 * time.Second)}, {ID: 4003, CreatedAt: t0.Add(3 * time.Second)}},
-		},
-	}
-	for name, searches := range cases {
-		t.Run(name, func(t *testing.T) {
-			f := newFixture(t)
-			f.gh.startRun = github.StartedRun{}
-			f.gh.searches = searches
-			out := f.run()
-			f.want(out, "unknown")
-			if len(f.gh.pollIDs) != 0 {
-				t.Errorf("followed run %v", f.gh.pollIDs)
-			}
-			if f.starts() != 1 {
-				t.Errorf("starts = %d", f.starts())
-			}
-		})
-	}
-}
-
-func TestNoRunWithinAMinuteEndsUnknownAfterOneStart(t *testing.T) {
-	f := newFixture(t)
-	f.gh.startRun = github.StartedRun{}
-	out := f.run()
-	f.want(out, "unknown")
-	if f.starts() != 1 {
-		t.Errorf("starts = %d", f.starts())
-	}
-	if waited := f.clock.Now().Sub(t0); waited < 60*time.Second || waited > 75*time.Second {
-		t.Errorf("waited %v for the run to appear, want about 60s", waited)
-	}
-}
-
-// Review focus 1: the start is sent at most once, even across restarts.
-func TestAnUnansweredStartIsNeverSentAgainButItsRunIsLookedFor(t *testing.T) {
-	f := newFixture(t, completed("success"))
-	f.gh.startRun, f.gh.startErr = github.StartedRun{}, fmt.Errorf("github: POST: connection reset: %w", github.ErrDispatchUnanswered)
-	f.gh.searches = [][]github.WorkflowRun{nil, nil, {{ID: 4001, CreatedAt: t0.Add(time.Second)}}}
-	out := f.run()
-	f.want(out, "succeeded")
-	if f.starts() != 1 || f.gh.pollIDs[0] != 4001 {
-		t.Errorf("starts = %d, polls = %v", f.starts(), f.gh.pollIDs)
-	}
-}
-
-func TestAnUnansweredStartWithNoRunEndsUnknownAndLaterAttemptsDoNotSendItAgain(t *testing.T) {
-	f := newFixture(t, completed("success"))
-	f.gh.startErr = fmt.Errorf("github: POST: unexpected status 502: %w", github.ErrDispatchUnanswered)
-	first := f.run()
-	f.want(first, "unknown")
-	for attempt := 2; attempt <= 3; attempt++ {
-		f = f.again()
-		out := f.run()
-		f.want(out, "unknown")
-		if f.starts() != 1 {
-			t.Fatalf("attempt %d: the start was sent %d times", attempt, f.starts())
-		}
-	}
-	// ... and a later attempt that finds the run follows it.
-	f = f.again()
-	f.gh.searches = [][]github.WorkflowRun{{{ID: 4001, CreatedAt: t0.Add(time.Second)}}}
-	f.want(f.run(), "succeeded")
-	if f.starts() != 1 || f.gh.pollIDs[0] != 4001 {
-		t.Errorf("starts = %d, polls = %v", f.starts(), f.gh.pollIDs)
-	}
 }
 
 func TestAContextThatEndedDuringTheStartCountsAsUnanswered(t *testing.T) {
@@ -445,17 +334,6 @@ func TestACheckpointWithTheRunIsEnoughToContinueWithoutTheStartRecord(t *testing
 	}
 	if len(f.gh.searched) != 0 {
 		t.Errorf("searched %d times", len(f.gh.searched))
-	}
-}
-
-func TestADoneStartRecordWithoutARunIdFindsTheRunAgainWithoutStarting(t *testing.T) {
-	f := newFixture(t, completed("success"))
-	intent, _ := json.Marshal(startIntent{Actor: "yumdrake-bot", RequestedAt: t0.Truncate(time.Second), KnownRuns: []int64{4000}})
-	f.env.PresetOps = []store.Op{{Name: OpStart, Key: fmt.Sprintf("start:%d", legID), State: "done", Intent: intent, Result: []byte(`{}`)}}
-	f.gh.searches = [][]github.WorkflowRun{{{ID: 4000, CreatedAt: t0.Add(time.Second)}, {ID: 4004, CreatedAt: t0.Add(time.Second)}}}
-	f.want(f.run(), "succeeded")
-	if f.starts() != 0 || f.gh.pollIDs[0] != 4004 {
-		t.Errorf("starts %d, polls %v", f.starts(), f.gh.pollIDs)
 	}
 }
 
@@ -560,34 +438,6 @@ func TestAPlanThatCannotBeUsedFailsBeforeAnyCall(t *testing.T) {
 	}
 }
 
-func TestMissingConnectionOrActorFailsWithNothingStarted(t *testing.T) {
-	f := newFixture(t)
-	f.factory = func(context.Context, string) (Client, error) {
-		return nil, errors.New("no GitHub connection is configured for owner \"example-org\"")
-	}
-	out := f.run()
-	f.want(out, "failed")
-	if f.starts() != 0 {
-		t.Errorf("starts = %d", f.starts())
-	}
-
-	g := newFixture(t)
-	g.gh.actorErr = errors.New("github: GET /user: unexpected status 401")
-	out = g.run()
-	g.want(out, "failed")
-	if g.starts() != 0 {
-		t.Errorf("starts = %d", g.starts())
-	}
-
-	h := newFixture(t)
-	h.gh.searchErr = errors.New("github: GET runs: unexpected status 500")
-	out = h.run()
-	h.want(out, "failed")
-	if h.starts() != 0 {
-		t.Errorf("a start was sent although the runs before it could not be listed: %d", h.starts())
-	}
-}
-
 func TestTheOperationsOfTheLegCannotBeReadEndsUnknown(t *testing.T) {
 	f := newFixture(t)
 	f.env.OpsErr = errors.New("db down")
@@ -595,4 +445,137 @@ func TestTheOperationsOfTheLegCannotBeReadEndsUnknown(t *testing.T) {
 	if f.starts() != 0 {
 		t.Errorf("starts = %d", f.starts())
 	}
+}
+
+func newRunLink(id int64) string {
+	return fmt.Sprintf("https://github.example/example-org/e2e/actions/runs/%d", id)
+}
+
+// Review focus 1: a run found by searching may be another leg's, so it is never followed.
+func TestALegWithoutTheIdOfItsRunNeverFollowsAFoundRunAndListsTheCandidates(t *testing.T) {
+	cases := map[string]func(f *fixture){
+		"the start got no answer": func(f *fixture) {
+			f.gh.startRun, f.gh.startErr = github.StartedRun{}, fmt.Errorf("github: POST: reset: %w", github.ErrDispatchUnanswered)
+		},
+		"the answer named no run": func(f *fixture) { f.gh.startRun = github.StartedRun{} },
+		"the start record has no run": func(f *fixture) {
+			intent, _ := json.Marshal(startIntent{Repo: repo, Workflow: workflow, Ref: "main", RequestedAt: t0.Truncate(time.Second)})
+			f.env.PresetOps = []store.Op{{Name: OpStart, Key: fmt.Sprintf("start:%d", legID), State: "done", Intent: intent, Result: []byte(`{}`)}}
+		},
+		"an earlier attempt left the start intended": func(f *fixture) {
+			intent, _ := json.Marshal(startIntent{Repo: repo, Workflow: workflow, Ref: "main", RequestedAt: t0.Truncate(time.Second)})
+			f.env.PresetOps = []store.Op{{Name: OpStart, Key: fmt.Sprintf("start:%d", legID), State: "intended", Intent: intent}}
+		},
+	}
+	for name, setup := range cases {
+		t.Run(name, func(t *testing.T) {
+			// Leg B of the same step started the same workflow: its run is the only one there.
+			f := newFixture(t, completed("success"))
+			setup(f)
+			f.gh.searches = [][]github.WorkflowRun{{{ID: 4001, CreatedAt: t0.Add(2 * time.Second), HTMLURL: newRunLink(4001)}}}
+			out := f.run()
+			f.want(out, "unknown")
+			if len(f.gh.pollIDs) != 0 || len(f.gh.cancels) != 0 {
+				t.Errorf("a run that is not known to be ours was followed or cancelled: polls %v, cancels %v", f.gh.pollIDs, f.gh.cancels)
+			}
+			if f.starts() > 1 {
+				t.Errorf("starts = %d", f.starts())
+			}
+			if !strings.Contains(out.FailureDetail, newRunLink(4001)) || !strings.Contains(out.FailureShort, "a person has to decide") {
+				t.Errorf("%q / %q", out.FailureShort, out.FailureDetail)
+			}
+			if got := f.clock.Now().Sub(t0); got < 60*time.Second {
+				t.Errorf("looked for %v, want a minute", got)
+			}
+		})
+	}
+}
+
+func TestTheCandidatesAreAtMostFiveAndNoneIsSaid(t *testing.T) {
+	f := newFixture(t)
+	f.gh.startRun = github.StartedRun{}
+	var runs []github.WorkflowRun
+	for id := int64(4001); id <= 4007; id++ {
+		runs = append(runs, github.WorkflowRun{ID: id, CreatedAt: t0.Add(time.Second), HTMLURL: newRunLink(id)})
+	}
+	runs = append(runs, github.WorkflowRun{ID: 3000, CreatedAt: t0.Add(-time.Hour), HTMLURL: newRunLink(3000)})
+	f.gh.searches = [][]github.WorkflowRun{runs}
+	out := f.run()
+	f.want(out, "unknown")
+	if strings.Count(out.FailureDetail, "https://") != 5 || !strings.Contains(out.FailureDetail, "and 2 more") || strings.Contains(out.FailureDetail, "3000") {
+		t.Errorf("detail = %q", out.FailureDetail)
+	}
+
+	g := newFixture(t)
+	g.gh.startRun = github.StartedRun{}
+	out = g.run()
+	g.want(out, "unknown")
+	if !strings.Contains(out.FailureDetail, "no run of the workflow") || g.starts() != 1 {
+		t.Errorf("%q, starts %d", out.FailureDetail, g.starts())
+	}
+}
+
+func TestAnUnansweredStartIsNeverSentAgainAcrossAttempts(t *testing.T) {
+	f := newFixture(t, completed("success"))
+	f.gh.startErr = fmt.Errorf("github: POST: unexpected status 502: %w", github.ErrDispatchUnanswered)
+	f.want(f.run(), "unknown")
+	for attempt := 2; attempt <= 3; attempt++ {
+		f = f.again()
+		f.gh.searches = [][]github.WorkflowRun{{{ID: 4001, CreatedAt: t0.Add(time.Second)}}}
+		f.want(f.run(), "unknown")
+		if f.starts() != 1 || len(f.gh.pollIDs) != 0 {
+			t.Fatalf("attempt %d: starts %d, polls %v", attempt, f.starts(), f.gh.pollIDs)
+		}
+	}
+}
+
+func TestCancelWhileLookingEndsTheLookAtOnce(t *testing.T) {
+	f := newFixture(t)
+	f.gh.startRun = github.StartedRun{}
+	f.env.AfterDo = func(e *runnertest.Env) { e.SetCancel(true) }
+	out := f.run()
+	f.want(out, "unknown")
+	if got := f.clock.Now().Sub(t0); got > 10*time.Second || len(f.gh.cancels) != 0 || !strings.Contains(out.FailureShort, "cancel asked for") {
+		t.Errorf("waited %v, cancels %v, %q", got, f.gh.cancels, out.FailureShort)
+	}
+}
+
+func TestMissingConnectionFailsWithNothingStarted(t *testing.T) {
+	f := newFixture(t)
+	f.factory = func(context.Context, string) (Client, error) {
+		return nil, errors.New("no GitHub connection is configured for owner \"example-org\"")
+	}
+	f.want(f.run(), "failed")
+	if f.starts() != 0 {
+		t.Errorf("starts = %d", f.starts())
+	}
+}
+
+// F2: a restart does not begin the timeout again.
+func TestARestartDoesNotBeginTheTimeoutAgain(t *testing.T) {
+	f := newFixture(t, running())
+	f.timeout = 5 * time.Minute
+	bad := errors.New("github: GET: unexpected status 502")
+	f.gh.pollErrs = []error{bad, bad, bad, bad, bad, bad, bad, bad, bad, bad}
+	f.want(f.run(), "unknown")
+	f = f.again()
+	f.gh.pollErrs = nil
+	out := f.run()
+	f.want(out, "failed")
+	if elapsed := f.clock.Now().Sub(t0); elapsed > 5*time.Minute+30*time.Second {
+		t.Errorf("waited %v in all, want the 5m the step allows counted from the first attempt", elapsed)
+	}
+}
+
+// F4: a run that finished right at the timeout is judged by its conclusion.
+func TestARunThatFinishedAtTheTimeoutIsJudgedNotFailed(t *testing.T) {
+	f := newFixture(t, running())
+	f.timeout = time.Minute
+	f.gh.cancelErr = fmt.Errorf("github: POST: %w", github.ErrRunNotCancellable)
+	f.gh.onPoll = func(n int) {
+		if f.clock.Now().Sub(t0) > time.Minute { // the read made after the cancel was refused
+			f.gh.polls = []github.WorkflowRun{completed("success")}
+		}
+	}
+	f.want(f.run(), "succeeded")
 }
