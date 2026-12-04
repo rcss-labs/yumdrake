@@ -357,3 +357,21 @@ func TestEventsRulePlanOnAPartnerBus(t *testing.T) {
 		t.Errorf("plan = %+v", plan)
 	}
 }
+
+// A service the step's when skips gets no plan and no listing of its rules.
+func TestEventsRuleSkippedByWhenReadsNoRules(t *testing.T) {
+	step := eventsStep("disable")
+	step.When = `{label} == "dev"`
+	h, task := newEventsHarness(t, "", []spec.Step{step})
+	h.events.add("nightly-a", "ENABLED", nightlyTags())
+	out, m := h.run(t, task)
+	if out.State != "succeeded" {
+		t.Fatalf("State = %q (%s: %s)", out.State, out.FailureShort, out.FailureDetail)
+	}
+	if cron := serviceOf(t, m, "cron"); len(cron.Steps) != 0 {
+		t.Errorf("steps = %+v, want none", cron.Steps)
+	}
+	if len(h.events.calls) != 0 {
+		t.Errorf("a skipped events-rule step read EventBridge: %v", h.events.calls)
+	}
+}
