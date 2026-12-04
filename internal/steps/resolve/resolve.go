@@ -425,7 +425,7 @@ func genericSteps(job spec.Job, group string, runs func(spec.Step) bool) []spec.
 		case "s3-action", "git-checkout", "ecr-promote", "run-code", "s3-publish", "cf-invalidation", "ec2-action", "asg-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "slack-message":
 			steps = append(steps, step)
 		case "verify":
-			if step.URL != "" {
+			if step.URL != "" || step.Health {
 				steps = append(steps, step)
 			}
 		}

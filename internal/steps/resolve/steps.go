@@ -92,7 +92,9 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 		if step.Use == "slack-message" {
 			stepValues = slackValues // a var must not be able to mention or link
 		}
-		expanded, err := step.Expand(stepValues)
+		// A health step takes its address from the service's block, so the block's
+		// text gets the same filling in and checks as a url written on the step.
+		expanded, err := step.WithHealth(s.t.env.Health).Expand(stepValues)
 		if err != nil {
 			s.add(&s.core, name, "failed", err.Error())
 			s.svc.Steps = append(s.svc.Steps, manifest.StepPlan{Name: step.Name, Use: step.Use, Do: step.Do, Unreadable: true})
@@ -258,7 +260,7 @@ func (s *serviceRun) stepPlanOf(step spec.Step) manifest.StepPlan {
 	case "cf-invalidation":
 		plan.Distribution, plan.Paths = step.Distribution, step.EffectiveInvalidationPaths()
 	case "verify":
-		plan.URL, plan.ExpectStatus, plan.ExpectText = step.URL, step.EffectiveExpectStatus(), step.ExpectText
+		plan.URL, plan.ExpectStatus, plan.ExpectText, plan.Health = step.URL, step.EffectiveExpectStatus(), step.ExpectText, step.Health
 	case "ec2-action":
 		if selector := s.t.env.EC2; selector != nil {
 			plan.Region, plan.Tags = selector.Region, selector.Tags
