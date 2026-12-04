@@ -72,7 +72,7 @@
         },
         "use": {
           "description": "Step type.",
-          "enum": ["copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "ec2-action", "asg-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "github-workflow", "slack-message"]
+          "enum": ["copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "cf-origin", "ec2-action", "asg-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "github-workflow", "slack-message"]
         },
         "group": {
           "type": "string",
@@ -90,7 +90,7 @@
         },
         "timeout": {
           "type": "string",
-          "description": "Go duration such as 15m. Valid for every action except copy-config; the Go validator enforces that.",
+          "description": "Go duration such as 15m. Valid for every action except copy-config; the Go validator enforces that. A cf-origin step takes at most 1h (default 20m).",
           "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$"
         },
         "stable_for": {
@@ -297,7 +297,19 @@
         },
         "distribution": {
           "type": "string",
-          "description": "cf-invalidation only: the distribution ARN, arn:aws:cloudfront::<account>:distribution/<id>. Placeholders are allowed."
+          "description": "cf-invalidation and cf-origin only: the distribution ARN, arn:aws:cloudfront::<account>:distribution/<id>. Placeholders are allowed."
+        },
+        "behaviour": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255,
+          "description": "cf-origin only: the cache behaviour to switch, default for the default behaviour or the exact path pattern of an existing behaviour. Placeholders are allowed."
+        },
+        "origin": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "cf-origin only: the id of the origin the behaviour is switched to; it must exist in the distribution. Placeholders are allowed."
         },
         "paths": {
           "type": "array",

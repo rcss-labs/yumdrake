@@ -36,6 +36,10 @@ It does not undo `s3-action`, `run-code` or `cf-invalidation` either: a `put` an
 
 A run of `lambda-deploy` with an `alias` can be restored: the restore run has a step `restore-lambda-<step>` that points the alias back at the version it held before the run. The plan shows both versions. It moves the alias only while the alias still points at the version the run set; if a later deployment moved it, the plan fails with a check naming both versions and nothing is changed. A deploy without `alias` has nothing to restore to and gets no **Restore** button. See [Deploy a Lambda function](deploy-a-lambda-function.md).
 
+## Restore a switched origin
+
+A run of `cf-origin` that switched a behaviour can be restored: the restore run has a step `restore-cf-origin-<step>` that points the behaviour back at the origin it used before the run. The plan shows both origins. It switches the behaviour only while it still uses the origin the run set; if somebody switched it since, the plan fails with a check naming both origins and nothing is changed. A `cf-origin` step that found the behaviour already on the origin changed nothing and has nothing to restore. The restore sends the distribution's configuration back as it reads it, with only that behaviour changed, and waits until the distribution is deployed. A distribution in another account needs the restore permission in every environment of that account, as for a published site.
+
 ## Restore a published site
 
 When a run published a site with `s3-publish`, Restore puts that site back the way the publish found it.

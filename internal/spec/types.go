@@ -322,6 +322,12 @@ type Step struct {
 	Distribution string   `json:"distribution,omitempty"`
 	Paths        []string `json:"paths,omitempty"`
 
+	// cf-origin (Distribution is shared with cf-invalidation): the behaviour
+	// whose target origin is switched, "default" or an exact path pattern, and
+	// the id of the origin it is switched to.
+	Behaviour string `json:"behaviour,omitempty"`
+	Origin    string `json:"origin,omitempty"`
+
 	// slack-message: Channel starts with #; Text may use placeholders.
 	Channel string `json:"channel,omitempty"`
 	Text    string `json:"text,omitempty"`

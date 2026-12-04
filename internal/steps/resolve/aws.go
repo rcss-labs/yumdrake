@@ -64,10 +64,12 @@ func (c Clients) PlanS3() (S3PlanAPI, bool) {
 	return api, ok
 }
 
-// CloudFrontAPI is the part of the CloudFront client the plan of a
-// cf-invalidation step uses. *cloudfront.Client satisfies it.
+// CloudFrontAPI is the part of the CloudFront client the plans of a
+// cf-invalidation, a cf-origin and a restore-cf-origin step use.
+// *cloudfront.Client satisfies it.
 type CloudFrontAPI interface {
 	GetDistribution(ctx context.Context, in *cloudfront.GetDistributionInput, opts ...func(*cloudfront.Options)) (*cloudfront.GetDistributionOutput, error)
+	GetDistributionConfig(ctx context.Context, in *cloudfront.GetDistributionConfigInput, opts ...func(*cloudfront.Options)) (*cloudfront.GetDistributionConfigOutput, error)
 }
 
 // EC2API is the part of the EC2 client the ec2-action plan and executor use.
@@ -133,7 +135,7 @@ type Clients struct {
 	STS STSAPI
 	// Scaling is only used for services an ecs-shutdown or ecs-resume step covers.
 	Scaling ScalingAPI
-	// CloudFront is only used for the distribution of a cf-invalidation step.
+	// CloudFront is only used for the distribution of a cf-invalidation, cf-origin or restore-cf-origin step.
 	CloudFront CloudFrontAPI
 	// EC2 and AutoScaling are only used for ec2-action and asg-action steps.
 	EC2         EC2API

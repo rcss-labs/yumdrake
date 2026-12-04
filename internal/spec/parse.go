@@ -63,7 +63,7 @@ var (
 		"repo", "ref", "from_region", "tag", "workflow", "inputs",
 		"image", "code", "path", "keep", "env", "secrets", "cpu", "memory", "retries_on_interruption", "cache", "outputs",
 		"delete", "last", "cache_control", "allow_shrink", "replace_all",
-		"distribution", "paths",
+		"distribution", "paths", "behaviour", "origin",
 		"url", "expect_status", "expect_text",
 		"min", "max", "desired",
 		"alias", "payload", "qualifier",
