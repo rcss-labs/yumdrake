@@ -181,11 +181,15 @@ func TestAScheduleKeepsItsInputsAndFiresWithThem(t *testing.T) {
 	s := h.saveSchedule(h.starter, "Nightly", time.Minute, func(s *store.Schedule) {
 		s.Inputs = []byte(`{"reason":"nightly","workers":"9"}`)
 	})
-	if err := h.eng.CheckSchedulableWithInputs(context.Background(), h.starter, h.sourceID, testEnvironment, selection("s1"), map[string]string{"reason": "x"}); err != nil {
+	final, err := h.eng.CheckSchedulableWithInputs(context.Background(), h.starter, h.sourceID, testEnvironment, selection("s1"), map[string]string{"reason": "x"})
+	if err != nil {
 		t.Fatalf("CheckSchedulableWithInputs: %v", err)
 	}
+	if want := map[string]string{"workers": "4", "clear_cdn": "false", "reason": "x", "address": ""}; !reflect.DeepEqual(final, want) {
+		t.Errorf("final values = %v, want the defaults filled in: %v", final, want)
+	}
 	var inputsErr *InputsError
-	if err := h.eng.CheckSchedulableWithInputs(context.Background(), h.starter, h.sourceID, testEnvironment, selection("s1"), nil); !errors.As(err, &inputsErr) {
+	if _, err := h.eng.CheckSchedulableWithInputs(context.Background(), h.starter, h.sourceID, testEnvironment, selection("s1"), nil); !errors.As(err, &inputsErr) {
 		t.Errorf("a schedule without the required reason: %v, want an InputsError", err)
 	}
 

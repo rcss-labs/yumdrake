@@ -232,6 +232,8 @@ func (j Job) SampleInputs() map[string]string {
 			samples[input.Name] = *input.Default
 		case input.Type == InputInteger && input.Min != nil:
 			samples[input.Name] = strconv.Itoa(*input.Min)
+		case input.Type == InputInteger && input.Max != nil && *input.Max < 0:
+			samples[input.Name] = strconv.Itoa(*input.Max)
 		case input.Type == InputInteger:
 			samples[input.Name] = "0"
 		case input.Type == InputChoice && len(input.Options) > 0:
@@ -243,6 +245,33 @@ func (j Job) SampleInputs() map[string]string {
 		}
 	}
 	return samples
+}
+
+// EmptiedByInputs lists the fields of the step that write an {input.x} and come
+// out empty once filled in from values, each as a sentence naming the field and
+// the inputs. An empty field reads as "not given", so it would change what the
+// step does instead of failing.
+func (s Step) EmptiedByInputs(values map[string]string) []string {
+	var problems []string
+	for _, field := range s.templateFields() {
+		names, err := TemplateNames(*field.value)
+		if err != nil {
+			continue
+		}
+		var inputs []string
+		for _, name := range names {
+			if input, ok := InputNameOf(name); ok && !contains(inputs, input) {
+				inputs = append(inputs, fmt.Sprintf("%q", input))
+			}
+		}
+		if len(inputs) == 0 {
+			continue
+		}
+		if filled, err := Substitute(*field.value, values); err == nil && filled == "" {
+			problems = append(problems, fmt.Sprintf("%s is empty because input %s is empty", field.name, strings.Join(inputs, " and ")))
+		}
+	}
+	return problems
 }
 
 func sortedStringKeys(m map[string]string) []string {
@@ -288,7 +317,7 @@ func validateInputUses(job Job, add addProblem) {
 func (p *parser) inputs(n *yaml.Node) []Input {
 	fields := p.fields(n, "inputs")
 	p.limitEntries(n, len(fields), "inputs", MaxInputsPerJob)
-	var inputs []Input
+	inputs := []Input{}
 	for _, key := range p.orderedKeys(n) {
 		node := fields[key.Value]
 		if node == nil {
@@ -373,7 +402,12 @@ func (p *parser) input(name string, line int, n *yaml.Node) Input {
 			case len(input.Pattern) > maxInputPatternBytes:
 				say(node, "pattern is longer than %d bytes", maxInputPatternBytes)
 			case input.Pattern != "":
-				if _, err := inputPatternOf(input.Pattern); err != nil {
+				_, alone := regexp.Compile(input.Pattern)
+				_, wrapped := inputPatternOf(input.Pattern)
+				if err := alone; err != nil || wrapped != nil {
+					if err == nil {
+						err = wrapped
+					}
 					say(node, "pattern is not a valid regular expression: %v", err)
 					input.Pattern = ""
 				}
@@ -463,10 +497,12 @@ func (p *parser) inputDefault(input Input, node *yaml.Node) (string, bool) {
 			return "", false
 		}
 	case InputBoolean:
-		if node.ShortTag() != "!!bool" {
+		var flag bool
+		if node.ShortTag() != "!!bool" || node.Decode(&flag) != nil {
 			say("default must be true or false, found %s", describe(node))
 			return "", false
 		}
+		value = strconv.FormatBool(flag)
 	case InputChoice:
 		if !contains(input.Options, value) {
 			say("default %s is not one of the options", excerpt(value))

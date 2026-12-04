@@ -305,6 +305,9 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 					continue
 				}
 				if usesInput(step) {
+					for _, problem := range step.EmptiedByInputs(values) {
+						add("step %q for service %q: %s", step.Name, c.service, problem)
+					}
 					for _, problem := range expanded.CheckExpanded() {
 						add("step %q for service %q: %s", step.Name, c.service, problem)
 					}

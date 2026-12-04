@@ -54,7 +54,7 @@ describe("the answers to a job’s inputs", () => {
     ).toEqual({ on: "false" });
   });
 
-  it("are sent typed: a number, a boolean, text, and an empty optional text left out", () => {
+  it("are sent typed: a number, a boolean and text, an emptied optional text as the empty text", () => {
     expect(
       answersOf(inputs, {
         workers: "8",
@@ -68,6 +68,7 @@ describe("the answers to a job’s inputs", () => {
       clear_cdn: true,
       reason: "peak",
       tier: "large",
+      note: "",
     });
   });
 
@@ -94,9 +95,10 @@ describe("the answers to a job’s inputs", () => {
 
   it("name the required inputs that are still empty", () => {
     expect(missingRequired(inputs, defaultValues(inputs))).toEqual(["Why"]);
+    // The server does not trim, so neither does the form: spaces are an answer.
     expect(
       missingRequired(inputs, { ...defaultValues(inputs), reason: "  " }),
-    ).toEqual(["Why"]);
+    ).toEqual([]);
     expect(
       missingRequired(inputs, { ...defaultValues(inputs), reason: "x" }),
     ).toEqual([]);

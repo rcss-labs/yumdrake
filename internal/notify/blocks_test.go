@@ -225,3 +225,28 @@ func TestDurationWords(t *testing.T) {
 		}
 	}
 }
+
+func TestApprovalRequestListsTheRunsInputs(t *testing.T) {
+	e := richEvent(KindApprovalRequested, "waiting_approval")
+	e.Inputs = []InputValue{{Name: "Number of workers", Value: "8"}, {Name: "Why", Value: "<!channel> & peak"}}
+
+	m, _ := render(t, e)
+	all := strings.Join(texts(m.Attachments[0].Blocks), "\n---\n")
+	for _, want := range []string{"*Inputs*", "Number of workers: 8", "Why: &lt;!channel&gt; &amp; peak"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("card lacks %q:\n%s", want, all)
+		}
+	}
+	text := Text(e, "https://y.example")
+	for _, want := range []string{"Number of workers: 8", "Why: &lt;!channel&gt; &amp; peak"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("text lacks %q:\n%s", want, text)
+		}
+	}
+	// Other messages, and a run without inputs, stay as they were.
+	e.Inputs = nil
+	m, _ = render(t, e)
+	if strings.Contains(strings.Join(texts(m.Attachments[0].Blocks), "\n"), "*Inputs*") {
+		t.Error("a run without inputs shows an Inputs field")
+	}
+}

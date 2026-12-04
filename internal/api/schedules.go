@@ -183,6 +183,18 @@ func unprocessable(w http.ResponseWriter, message string) {
 	writeError(w, http.StatusUnprocessableEntity, codeInvalid, message)
 }
 
+// unprocessableWithProblems is unprocessable that also lists the named problems,
+// so a form can mark each input or field.
+func unprocessableWithProblems(w http.ResponseWriter, message string, problems spec.Problems) {
+	var body problemsBody
+	body.Error.Code, body.Error.Message = codeInvalid, message
+	body.Error.Problems = problems
+	if body.Error.Problems == nil {
+		body.Error.Problems = spec.Problems{}
+	}
+	writeJSON(w, http.StatusUnprocessableEntity, body)
+}
+
 func (s *server) listSchedules(w http.ResponseWriter, r *http.Request) {
 	principal, ok := s.principal(w, r)
 	if !ok {
@@ -383,7 +395,9 @@ func (s *server) saveSchedule(w http.ResponseWriter, r *http.Request, existing *
 		s.scheduleSaveError(w, r, inputsErr)
 		return
 	}
-	if err := s.Runs.CheckSchedulableWithInputs(r.Context(), principal, job.ID, req.Environment, selection, inputs); err != nil {
+	// The schedule keeps the final values, defaults filled in, as a run does.
+	inputs, err = s.Runs.CheckSchedulableWithInputs(r.Context(), principal, job.ID, req.Environment, selection, inputs)
+	if err != nil {
 		s.scheduleSaveError(w, r, err)
 		return
 	}
@@ -498,9 +512,9 @@ func (s *server) scheduleSaveError(w http.ResponseWriter, r *http.Request, err e
 	var foreign *engine.ForeignChangeError
 	switch {
 	case errors.As(err, &selection):
-		unprocessable(w, selection.Error())
+		unprocessableWithProblems(w, selection.Error(), selection.Problems)
 	case errors.As(err, &inputs):
-		unprocessable(w, inputs.Error())
+		unprocessableWithProblems(w, inputs.Error(), inputs.Problems)
 	case errors.As(err, &notSchedulable):
 		unprocessable(w, notSchedulable.Error())
 	case errors.As(err, &foreign):

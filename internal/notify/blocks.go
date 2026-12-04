@@ -72,6 +72,9 @@ func Compose(e Event, publicURL string) Message {
 		color, headline = colorWait, "⏳ Approval needed"
 		fields = append(fields, field("Requested by", requester), field("Environment", fmt.Sprintf("%s (%s)", env, label)))
 		fields = append(fields, groupFields(e.Groups)...)
+		if len(e.Inputs) > 0 {
+			fields = append(fields, field("Inputs", strings.Join(inputLines(e.Inputs), "\n")))
+		}
 		buttonText, buttonPrimary = "Review and approve", true
 		if e.ApprovalExpires > 0 {
 			context = append(context, "expires in "+durationWords(e.ApprovalExpires))

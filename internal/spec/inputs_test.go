@@ -1,6 +1,7 @@
 package spec
 
 import (
+	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -217,6 +218,10 @@ func TestInputPlaceholdersInFieldsAndWhen(t *testing.T) {
 		{"promote destination", reasonText, "  - {name: pub, use: s3-publish, group: site, from: out, to: \"s3://b/p/\", to_account: \"{input.reason}\"}\n", `to_account "{input.reason}": an account cannot depend on an input`},
 		{"distribution account", reasonText, "  - {name: inv, use: cf-invalidation, group: site, distribution: \"arn:aws:cloudfront::{input.reason}:distribution/E1\"}\n", `an account cannot depend on an input`},
 		{"whole distribution", reasonText, "  - {name: inv, use: cf-invalidation, group: site, distribution: \"{input.reason}\"}\n", `an account cannot depend on an input`},
+		// The newer actions have no account field at all, so an input cannot reach an account through them.
+		{"ecs-scale has no account field", reasonText, "  - {name: x, use: ecs-scale, group: site, desired: 2, account: \"{input.reason}\"}\n", `account is only allowed on s3-action steps`},
+		{"ecs-run-task has no account field", reasonText, "  - {name: x, use: ecs-run-task, group: site, command: [./run], account: \"{input.reason}\"}\n", `account is only allowed on s3-action steps`},
+		{"events-rule has no account field", reasonText, "  - {name: x, use: events-rule, group: site, do: disable, account: \"{input.reason}\"}\n", `account is only allowed on s3-action steps`},
 		{"retry may not take an input", reasonText, "  - {name: x, use: ecs-restart, group: site, retry: {attempts: \"{input.reason}\"}}\n", "attempts"},
 		{"timeout may not take an input", reasonText, "  - {name: x, use: ecs-restart, group: site, timeout: \"{input.reason}\"}\n", "timeout"},
 	}
@@ -286,5 +291,57 @@ func TestInputsAreInTheSchemaAndKnownFields(t *testing.T) {
 		if !found {
 			t.Errorf("KnownFields lacks %q", want)
 		}
+	}
+}
+
+func parseInputsJob(t *testing.T, inputs string) Job {
+	t.Helper()
+	job, problems := ParseJob("jobs/frontend.yaml", []byte(withInputs(inputs, siteGroup, "  - {name: x, use: ecs-restart, group: site}\n")))
+	if len(problems) > 0 {
+		t.Fatalf("parse: %v", problems)
+	}
+	return job
+}
+
+func TestBooleanDefaultInAnyYAMLSpellingIsStoredAsTrueOrFalse(t *testing.T) {
+	job := parseInputsJob(t, "  a: {type: boolean, default: True}\n  b: {type: boolean, default: FALSE}\n")
+	final, problems := job.CheckInputs(nil)
+	if len(problems) > 0 || final["a"] != "true" || final["b"] != "false" {
+		t.Fatalf("got %v, %v; want a=true b=false", final, problems)
+	}
+}
+
+func TestBooleanWithoutDefaultOrRequiredIsFalse(t *testing.T) {
+	job := parseInputsJob(t, "  a: {type: boolean}\n")
+	final, problems := job.CheckInputs(nil)
+	if len(problems) > 0 || final["a"] != "false" {
+		t.Fatalf("got %v, %v", final, problems)
+	}
+}
+
+func TestSampleOfAnIntegerWithOnlyANegativeMaxIsInRange(t *testing.T) {
+	job := parseInputsJob(t, "  a: {type: integer, max: -5, required: true}\n  b: {type: integer, max: 5, required: true}\n")
+	got := job.SampleInputs()
+	if got["a"] != "-5" || got["b"] != "0" {
+		t.Errorf("samples = %v, want a=-5 b=0", got)
+	}
+}
+
+func TestPatternIsCheckedOnItsOwn(t *testing.T) {
+	// Wrapped as ^(?:abc)|(?:)$ this compiles, but alone it does not.
+	_, problems := ParseJob("jobs/frontend.yaml", []byte(withInputs("  a: {type: text, pattern: 'abc)|(?:'}\n", siteGroup, "  - {name: x, use: ecs-restart, group: site}\n")))
+	if len(problems) == 0 || !strings.Contains(problems.Error(), "pattern is not a valid regular expression") {
+		t.Fatalf("problems = %v", problems)
+	}
+}
+
+func TestInputsAreAnEmptyListNotNullForAJobWithoutInputs(t *testing.T) {
+	job, problems := ParseJob("jobs/frontend.yaml", []byte(jobYAML(siteGroup, "  - {name: x, use: ecs-restart, group: site}\n")))
+	if len(problems) > 0 {
+		t.Fatalf("parse: %v", problems)
+	}
+	raw, err := json.Marshal(job)
+	if err != nil || !strings.Contains(string(raw), `"inputs":[]`) {
+		t.Fatalf("json = %s, %v", raw, err)
 	}
 }

@@ -160,8 +160,9 @@ func TestScheduleKeepsAndChecksItsInputs(t *testing.T) {
 	rec := f.as(token, "POST", "/api/v1/schedules", scheduleWithInputs(map[string]any{"reason": "nightly", "workers": 6}))
 	f.expect(rec, http.StatusCreated, "")
 	created := decodeObject(t, rec)
-	if !reflect.DeepEqual(created["inputs"], map[string]any{"reason": "nightly", "workers": "6"}) {
-		t.Errorf("schedule inputs = %v, want what was given, as text", created["inputs"])
+	// The final values, as a run keeps them: the defaults are filled in when the schedule is saved.
+	if !reflect.DeepEqual(created["inputs"], map[string]any{"reason": "nightly", "workers": "6", "clear_cdn": "false"}) {
+		t.Errorf("schedule inputs = %v, want the final values as text", created["inputs"])
 	}
 	detail := decodeObject(t, f.as(token, "GET", schedulePath(created, ""), nil))
 	if !reflect.DeepEqual(detail["inputs"], created["inputs"]) {
@@ -172,6 +173,10 @@ func TestScheduleKeepsAndChecksItsInputs(t *testing.T) {
 	f.expect(bad, http.StatusUnprocessableEntity, "")
 	if msg := messageOf(bad); !strings.Contains(msg, `input "reason" is required`) {
 		t.Errorf("message = %q, want the required input named", msg)
+	}
+	problems, _ := decodeObject(t, bad)["error"].(map[string]any)["problems"].([]any)
+	if len(problems) != 1 || !strings.Contains(fmt.Sprint(problems), `input "reason" is required`) {
+		t.Errorf("problems = %v, want the named problem as a list", problems)
 	}
 
 	// A schedule of a job without inputs has {}.

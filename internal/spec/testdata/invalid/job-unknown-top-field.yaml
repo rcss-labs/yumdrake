@@ -3,7 +3,7 @@ kind: Job
 job: deploy-backend
 title: "Backend"
 folder: Backend
-outputs: {region: eu}
+not_a_field: {region: eu}
 environment:
   labels: [dev, prod]
 groups:

@@ -69,3 +69,30 @@ func TestBuildWithoutInputsIsBuild(t *testing.T) {
 		t.Errorf("Build and BuildWithInputs(nil) differ: %v %v", problemsA, problemsB)
 	}
 }
+
+// A typed empty value must not silently remove a field: an empty desired size
+// reads as "not given", and the step would plan with no size.
+func TestBuildRefusesAFieldThatAnInputFillsWithNothing(t *testing.T) {
+	cases := []struct {
+		name  string
+		step  spec.Step
+		field string
+	}{
+		{"ecs-scale size", spec.Step{Name: "scale", Use: "ecs-scale", Group: "g", Desired: "{input.n}"}, "desired"},
+		{"slack-message text", spec.Step{Name: "say", Use: "slack-message", Group: "g", Channel: "#ops", Text: "{input.n}"}, "text"},
+	}
+	for _, c := range cases {
+		job, inv := whenFixture(c.step)
+		job.Inputs = []spec.Input{{Name: "n", Type: spec.InputText, Title: "n", MaxLength: 20}}
+		_, problems := BuildWithInputs(job, inv, "staging", bothServices(), map[string]string{"n": ""})
+		text := problems.Error()
+		for _, fragment := range []string{`step "` + c.step.Name + `"`, c.field, `input "n"`, "empty"} {
+			if !strings.Contains(text, fragment) {
+				t.Errorf("%s: problems %q lack %q", c.name, text, fragment)
+			}
+		}
+		if _, problems = BuildWithInputs(job, inv, "staging", bothServices(), map[string]string{"n": "3"}); len(problems) > 0 {
+			t.Errorf("%s: a given value: %v", c.name, problems)
+		}
+	}
+}

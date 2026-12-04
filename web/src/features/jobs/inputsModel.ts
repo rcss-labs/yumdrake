@@ -28,8 +28,7 @@ export function valuesFromStored(
 const wholeNumber = /^-?\d+$/;
 
 /**
- * The answers as the API takes them: an integer as a number, a boolean as true or false, the rest as text. An empty
- * optional text is left out. A number the server would refuse stays text, so the server names it.
+ * The answers as the API takes them: an integer as a number, a boolean as true or false, the rest as text. A number the server would refuse stays text, so the server names it.
  */
 export function answersOf(
   inputs: JobInput[],
@@ -38,7 +37,6 @@ export function answersOf(
   const answers: InputAnswers = {};
   for (const input of inputs) {
     const value = values[input.name] ?? "";
-    if (input.type === "text" && value === "") continue;
     if (
       input.type === "integer" &&
       wholeNumber.test(value) &&
@@ -62,7 +60,7 @@ export function missingRequired(
 ): string[] {
   return inputs
     .filter(
-      (input) => input.required && (values[input.name] ?? "").trim() === "",
+      (input) => input.required && (values[input.name] ?? "") === "",
     )
     .map((input) => input.title);
 }

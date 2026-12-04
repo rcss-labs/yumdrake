@@ -57,15 +57,20 @@ func SelectionFromJSON(raw []byte) (Selection, error) {
 // run would get (ErrForbidden, *SelectionError, ErrNotRunnable) or a
 // *NotSchedulableError. It writes nothing.
 func (e *Engine) CheckSchedulable(ctx context.Context, p auth.Principal, jobSourceID int64, envName string, sel Selection) error {
-	return e.CheckSchedulableWithInputs(ctx, p, jobSourceID, envName, sel, nil)
+	_, err := e.CheckSchedulableWithInputs(ctx, p, jobSourceID, envName, sel, nil)
+	return err
 }
 
 // CheckSchedulableWithInputs is CheckSchedulable for a job that asks questions:
 // the answers are checked as a run would check them (an *InputsError names the
-// problems).
-func (e *Engine) CheckSchedulableWithInputs(ctx context.Context, p auth.Principal, jobSourceID int64, envName string, sel Selection, inputs map[string]string) error {
-	_, err := e.checkSchedulable(ctx, e.db, p, jobSourceID, envName, sel, inputs)
-	return err
+// problems). It returns the final values of the inputs (defaults filled in),
+// which is what a schedule keeps, as a run does.
+func (e *Engine) CheckSchedulableWithInputs(ctx context.Context, p auth.Principal, jobSourceID int64, envName string, sel Selection, inputs map[string]string) (map[string]string, error) {
+	pr, err := e.checkSchedulable(ctx, e.db, p, jobSourceID, envName, sel, inputs)
+	if err != nil {
+		return nil, err
+	}
+	return pr.inputs, nil
 }
 
 func (e *Engine) checkSchedulable(ctx context.Context, db store.DBTX, p auth.Principal, jobSourceID int64, envName string, sel Selection, inputs map[string]string) (prepared, error) {

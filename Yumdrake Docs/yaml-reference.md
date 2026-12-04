@@ -426,11 +426,13 @@ Rules:
 - At most 20 inputs. A name follows the placeholder name rule (lowercase letters, digits and underscores, starting with a letter).
 - Values are plain text when used: an integer as digits, a boolean as `true` or `false`. In `when`, compare with a quoted text: `{input.clear_cdn} == "true"`.
 - A text value may not contain braces or control characters. Fields that have a shape (an S3 location, a URL, a number) are checked after filling in, when the run is created, and a bad result refuses the run and names the step and field.
-- `{input.x}` is refused in every account field (`an account cannot depend on an input`): which accounts a run touches, and so whether it needs approval, must not depend on what someone types.
+- `{input.x}` is refused in every account field (`an account cannot depend on an input`), so the accounts a run changes are fixed by the files. A `when` on an input is decided with the real answer when the run is planned, before the approval rules and the other-account check are worked out. So an answer can switch off a step, and with it the approval that step's account would have needed.
+- A text input put into a shell line, `ecs-run-task` `command`, or `run-code` `env` may contain shell characters such as `;`, `$`, `|` or quotes, because only braces and control characters are refused. Give such an input a `pattern` that allows only what the step needs, for example `pattern: '[a-z0-9-]+'`.
+- A field that is empty once an input is filled in is refused, naming the step, the field and the input (`desired is empty because input "n" is empty`), because an empty field reads as not given.
 - `retry` and `timeout` take no input.
-- When the files are read, each step is checked with every input at a sample value (its default, else its minimum, its first option, `false` or one letter). An unknown input name is a problem (`unknown placeholder {input.x}`). A `when` that uses an input counts as possibly true, so the "never runs" problem is not raised for it.
+- When the files are read, each step is checked with every input at a sample value (its default, else its minimum, its first option, `false` or one letter). An unknown input name is a problem: `step "x": {input.nope} is not an input of this job`. A `when` that uses an input counts as possibly true, so the "never runs" problem is not raised for it.
 - The answers are fixed when the run is created, kept with the run and shown on the run page and in the approval request. They are not secret and there is no secret type.
-- A schedule keeps its answers and checks them again each time it fires; a job that has since gained a required input makes the firing refused. "Run the failed services again" reuses the run's answers. A restore takes none.
+- A schedule keeps the final answers, with the defaults filled in when it is saved, as a run does. It checks them again against the job as it is then each time it fires; a job that has since gained a required input, or lost one, makes the firing refused. "Run the failed services again" reuses the run's answers. A restore takes none.
 - Not supported: secret inputs, inputs per service or group, lists, inputs that depend on other inputs, and defaults that are placeholders.
 
 ### When

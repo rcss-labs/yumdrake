@@ -187,6 +187,7 @@ func ParseJob(file string, data []byte) (job Job, problems Problems) {
 		job.LabelsLine = labelsNode.Line
 	}
 
+	job.Inputs = []Input{}
 	if node := fields["inputs"]; node != nil {
 		job.Inputs = p.inputs(node)
 	}
