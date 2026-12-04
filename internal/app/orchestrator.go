@@ -13,6 +13,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/kms"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
 	"github.com/jackc/pgx/v5/pgxpool"
 	valkey "github.com/valkey-io/valkey-go"
 
@@ -28,6 +29,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/metrics"
 	"github.com/rcss-labs/yumdrake/internal/notify"
 	"github.com/rcss-labs/yumdrake/internal/queue"
+	"github.com/rcss-labs/yumdrake/internal/safenet"
 	"github.com/rcss-labs/yumdrake/internal/secrets"
 	"github.com/rcss-labs/yumdrake/internal/session"
 	"github.com/rcss-labs/yumdrake/internal/store"
@@ -145,7 +147,14 @@ func OrchestratorExtension(cfg config.Orchestrator) func(context.Context, *slog.
 			archiver = logs.NewArchiver(pool, archive, cfg.LogArchiveAfter, nil, log).WithRetention(cfg.LogArchiveRetention)
 		}
 		slack := notify.NewSlack(cfg.SlackAPIURL, nil)
-		sender := notify.NewSender(pool, slack, notify.SlackTokenSource(pool, cipher), time.Now, log)
+		sender := notify.NewSender(pool, slack, notify.SlackTokenSource(pool, cipher), time.Now, log).WithWebhooks(&notify.Webhooks{
+			// The address rules of verify, and private networks refused unless the operator lets them in.
+			Network: safenet.Network{RefusePrivate: true, PrivateAllow: cfg.WebhookAllow},
+			// Yumdrake's own identity reads the secret that signs a webhook.
+			Secret: notify.NewSecretSource(func(ctx context.Context, name string) (store.Secret, error) {
+				return store.SecretByName(ctx, pool, name)
+			}, secretsmanager.NewFromConfig(awsConfig), cfg.JobSecretsAccount, cfg.JobSecretsPrefix),
+		})
 		handler := api.New(api.Deps{
 			Pool:                   pool,
 			Engine:                 syncEngine,

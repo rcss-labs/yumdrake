@@ -1,5 +1,5 @@
 import { errorMessage } from "../../api/client";
-import type { JobDetail, JobNeed, JobStep } from "../../api/types";
+import type { JobDefinition, JobDetail, JobNeed, JobStep } from "../../api/types";
 import {
   Button,
   Card,
@@ -139,6 +139,28 @@ function stepFacts(step: JobStep): string[] {
   ];
 }
 
+/** The webhook's host only: its path or query can hold a token. */
+function webhookHost(url: string) {
+  try {
+    return new URL(url).host;
+  } catch {
+    return "an address that cannot be read";
+  }
+}
+
+function notifyFacts(definition: JobDefinition): string[] {
+  const facts = [
+    definition.notify_on && definition.notify_on.length > 0
+      ? `Notifies on: ${list(definition.notify_on)}`
+      : "Notifies on: every event",
+  ];
+  if (definition.webhook)
+    facts.push(
+      `Webhook: ${webhookHost(definition.webhook.url)}${definition.webhook.secret ? `, signed with ${definition.webhook.secret}` : ""}`,
+    );
+  return facts;
+}
+
 export function DefinitionTab({ job, routeId, canSync }: DefinitionTabProps) {
   const sync = useSyncJob(routeId);
   const definition = job.definition;
@@ -270,6 +292,14 @@ export function DefinitionTab({ job, routeId, canSync }: DefinitionTabProps) {
                 </li>
               ))}
             </ul>
+          </Card>
+          <Card className="job-section">
+            <h2>Notifications</h2>
+            {notifyFacts(definition).map((text) => (
+              <div key={text} className="job-sub">
+                {text}
+              </div>
+            ))}
           </Card>
           <Card className="job-section">
             <h2>Steps</h2>

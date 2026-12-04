@@ -28,6 +28,9 @@ default are required.
   roles to ECS. The cluster, the subnets, the security group, the execution role
   and the log group are yours: it creates none of them. A publish keeps the
   previous state of the site in the config-copies bucket, so it is kept for 30 days.
+- With `enable_webhook_secrets`, the orchestrator may read the secrets under
+  `job_secrets_prefix` (with `job_secrets_tag`, only those with the tags), so it
+  can sign the webhooks of jobs. Off by default.
 - Security groups. The runner has no inbound rule. The database and the cache
   accept connections from the two services only.
 - Task roles for the orchestrator and the runner, and one task execution role
