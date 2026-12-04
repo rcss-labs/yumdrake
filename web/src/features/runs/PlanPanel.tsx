@@ -150,16 +150,36 @@ function StepEntry({ step }: { step: PlanStep }) {
   );
 }
 
-function StepList({ steps }: { steps: PlanStep[] }) {
+function StepList({
+  steps,
+  title = "Steps",
+}: {
+  steps: PlanStep[];
+  title?: string;
+}) {
   return (
-    <section className="plan-steps" aria-label="Steps">
-      <h4 className="plan-steps-title">Steps</h4>
+    <section className="plan-steps" aria-label={title}>
+      <h4 className="plan-steps-title">{title}</h4>
       <ul className="plan-config">
         {steps.map((step) => (
           <StepEntry key={step.name} step={step} />
         ))}
       </ul>
     </section>
+  );
+}
+
+/** The steps of a service's plan, those of the job's on_failure block in their own section. */
+function ServiceSteps({ steps }: { steps: PlanStep[] }) {
+  const ordinary = steps.filter((step) => !step.on_failure);
+  const afterwards = steps.filter((step) => step.on_failure);
+  return (
+    <>
+      {ordinary.length > 0 && <StepList steps={ordinary} />}
+      {afterwards.length > 0 && (
+        <StepList steps={afterwards} title="If the run fails" />
+      )}
+    </>
   );
 }
 
@@ -251,7 +271,7 @@ function columnsFor(
             </ul>
           )}
           {service.steps && service.steps.length > 0 && (
-            <StepList steps={service.steps} />
+            <ServiceSteps steps={service.steps} />
           )}
         </>
       ),

@@ -88,6 +88,8 @@ function Mark({ state }: { state: LegState }) {
 }
 
 interface StepRow {
+  /** A step of the job's on_failure block. */
+  afterwards?: boolean
   key: string // the step name, or ":resolve" / ":revalidate"
   label: string
   use: string
@@ -110,6 +112,7 @@ function buildRows(run: RunDetail): StepRow[] {
     rows.push({
       key: step.name,
       label: step.name,
+      afterwards: step.on_failure === true,
       use: step.use,
       group: step.group,
       maxParallel: step.max_parallel,
@@ -216,6 +219,7 @@ export function RunProgress({ run, scope, onSelect }: { run: RunDetail; scope: C
                     <span className="rp-step-name">
                       <b>{row.label}</b>
                       {!row.planning && <span className="rp-use">{row.use}</span>}
+                      {row.afterwards && <span className="rp-use">if the run fails</span>}
                       {!row.planning && (
                         <span className="rp-sub">
                           {row.group}

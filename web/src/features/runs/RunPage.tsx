@@ -70,6 +70,7 @@ function stateSentence(run: RunDetail): ReactNode {
     case 'queued':
       return run.wait_reason ? <WaitReason text={run.wait_reason} /> : 'Waiting for its turn'
     case 'running':
+      if (run.failure_steps_started_at) return run.wait_reason || 'Running the steps for a failed run'
       return `${updated} of ${plural(total, 'service')} updated so far`
     case 'cancelling':
       return 'Cancelling: waiting for services already rolling to finish'
@@ -82,7 +83,12 @@ function stateSentence(run: RunDetail): ReactNode {
     case 'partially_succeeded':
       return `Failed, ${updated} of ${plural(total, 'service')} updated`
     case 'failed':
-      return `${updated} of ${plural(total, 'service')} updated`
+      return (
+        <>
+          {`${updated} of ${plural(total, 'service')} updated`}
+          {run.restore_note ? `. ${run.restore_note}` : ''}
+        </>
+      )
     case 'cancelled': {
       // The API does not send who cancelled yet; cancelled_by_name is read when it does.
       const who = run.cancelled_by_name

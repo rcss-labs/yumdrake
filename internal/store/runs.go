@@ -485,3 +485,25 @@ func StepNamesOfRuns(ctx context.Context, db DBTX, runIDs []int64) (map[int64]st
 	}
 	return names, nil
 }
+
+// FailureStepIDsOfRuns lists the ids of the steps that belong to the on_failure
+// block of the given runs, in one query.
+func FailureStepIDsOfRuns(ctx context.Context, db DBTX, runIDs []int64) (map[int64]bool, error) {
+	rows, err := db.Query(ctx, `SELECT id FROM run_steps WHERE run_id = ANY($1) AND phase = $2`, runIDs, PhaseOnFailure)
+	if err != nil {
+		return nil, fmt.Errorf("failure steps of runs: %w", mapError(err))
+	}
+	defer rows.Close()
+	ids := map[int64]bool{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("failure steps of runs: %w", mapError(err))
+		}
+		ids[id] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("failure steps of runs: %w", mapError(err))
+	}
+	return ids, nil
+}

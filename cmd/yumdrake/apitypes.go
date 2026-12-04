@@ -81,6 +81,8 @@ type runStep struct {
 	Group string `json:"group"`
 	// RetryAttempts is how many tries the step may have in all; 0 without retry.
 	RetryAttempts int `json:"retry_attempts"`
+	// OnFailure marks a step of the job's on_failure block.
+	OnFailure bool `json:"on_failure"`
 }
 
 type runLeg struct {
@@ -118,10 +120,12 @@ type runApproval struct {
 
 type runDetail struct {
 	runSummary
-	AWSAccount       string       `json:"aws_account"`
-	ApprovalRequired bool         `json:"approval_required"`
-	CancelRequested  bool         `json:"cancel_requested"`
-	Approval         *runApproval `json:"approval"`
+	AWSAccount       string `json:"aws_account"`
+	ApprovalRequired bool   `json:"approval_required"`
+	CancelRequested  bool   `json:"cancel_requested"`
+	// RestoreNote says why the automatic restore of a failed run was not made.
+	RestoreNote string       `json:"restore_note"`
+	Approval    *runApproval `json:"approval"`
 	// ForeignChanges are the AWS accounts besides the environment's own that
 	// the run's steps change.
 	ForeignChanges []foreignChange `json:"foreign_changes"`
