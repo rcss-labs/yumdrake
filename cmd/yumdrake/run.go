@@ -29,6 +29,11 @@ const selectionHelp = `Choosing what to deploy:
   --only NAME[,NAME]...  narrow the selection to these groups or services
   --latest               a group with no --set takes its newest common version
 Every name is checked against the job before anything is created.
+
+Answering the job's inputs:
+  --input NAME=VALUE     answer one of the job's inputs (repeatable); an input
+                         left out takes its default, and the server refuses a
+                         run that lacks a required one. Answers are not secret.
 `
 
 const planHelp = `usage: yumdrake plan JOB --env ENV [--set GROUP=VERSION]... [--set GROUP.SERVICE=VERSION]...
@@ -103,6 +108,7 @@ type selectionFlags struct {
 	env    string
 	sets   stringList
 	only   stringList
+	inputs stringList
 	latest bool
 }
 
@@ -110,6 +116,7 @@ func (sf *selectionFlags) register(c *commandFlags) {
 	c.StringVar(&sf.env, "env", "", "the environment")
 	c.Var(&sf.sets, "set", "GROUP=VERSION or GROUP.SERVICE=VERSION (repeatable)")
 	c.Var(&sf.only, "only", "narrow to these groups or services (comma separated, repeatable)")
+	c.Var(&sf.inputs, "input", "NAME=VALUE: an answer to one of the job's inputs (repeatable)")
 	c.BoolVar(&sf.latest, "latest", false, "a group with no --set takes its newest common version")
 }
 
@@ -156,6 +163,10 @@ func (s *session) planRun(jobID string, sf *selectionFlags) (*planned, error) {
 	if sf.env == "" {
 		return nil, usageError("--env ENV is required")
 	}
+	inputs, err := parseInputFlags(sf.inputs)
+	if err != nil {
+		return nil, err
+	}
 	job, err := s.findJob(jobID)
 	if err != nil {
 		return nil, err
@@ -174,6 +185,9 @@ func (s *session) planRun(jobID string, sf *selectionFlags) (*planned, error) {
 		return nil, err
 	}
 	body := map[string]any{"environment": sf.env, "selection": selection, "start": false}
+	if len(inputs) > 0 {
+		body["inputs"] = inputs
+	}
 	var created runDetail
 	if err := s.client.Do(s.ctx, http.MethodPost, fmt.Sprintf("/api/v1/jobs/%s/runs", job.apiRef()), body, &created); err != nil {
 		return nil, err
@@ -248,6 +262,12 @@ func (s *session) waitForPlan(id int64) (runDetail, error) {
 func (s *session) printPlan(p *planned) int {
 	run := p.run
 	s.textf("\nRun %d: %s in %s (%s), %s\n", run.ID, run.JobID, run.Environment, run.Label, run.State)
+	if len(run.Inputs) > 0 {
+		s.textf("Inputs:\n")
+		for _, input := range run.Inputs {
+			s.textf("  %s: %s\n", input.Title, input.Value)
+		}
+	}
 	for _, change := range run.ForeignChanges {
 		var where []string
 		for _, env := range change.Environments {
@@ -1028,4 +1048,22 @@ func runsCancel(args []string, stdout, stderr io.Writer, e env) int {
 	}
 	s.printf("Run %d: cancel requested (%s). Follow it: yumdrake runs watch %d\n", id, run.State, id)
 	return exitOK
+}
+
+// parseInputFlags reads the --input NAME=VALUE flags. The first = splits the
+// name from the value, so a value may hold one. A flag without a name, without
+// an equals sign or repeated for one name is refused before anything is created.
+func parseInputFlags(flags []string) (map[string]string, error) {
+	inputs := make(map[string]string, len(flags))
+	for _, flag := range flags {
+		name, value, ok := strings.Cut(flag, "=")
+		if !ok || name == "" {
+			return nil, usageError("--input %q must look like NAME=VALUE", flag)
+		}
+		if _, repeated := inputs[name]; repeated {
+			return nil, usageError("--input %s is given twice", name)
+		}
+		inputs[name] = value
+	}
+	return inputs, nil
 }

@@ -43,7 +43,7 @@ func (c Clients) PlanECR() (ecrimage.Reader, bool) {
 // placeholderValues are the values of the placeholders of this service's steps.
 func (s *serviceRun) placeholderValues() map[string]string {
 	environment := spec.Environment{Name: s.r.run.Environment, Label: s.r.run.Label, AWSAccount: s.r.run.AWSAccount}
-	return spec.PlaceholderValues(environment, s.t.name, s.t.env.Vars, s.t.version, strconv.FormatInt(s.r.run.ID, 10))
+	return spec.PlaceholderValuesWithInputs(environment, s.t.name, s.t.env.Vars, s.t.version, strconv.FormatInt(s.r.run.ID, 10), s.r.inputs)
 }
 
 // promotedImage plans the ecr-promote step that brings the image of this

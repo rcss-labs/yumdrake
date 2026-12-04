@@ -1,9 +1,10 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { http, HttpResponse } from 'msw'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../../App'
 import { renderApp } from '../../test/render'
-import { adminMe, mockState, qaMe, requests, scheduleManagerMe } from '../../test/server'
+import { adminMe, mockState, qaMe, requests, scheduleManagerMe, server } from '../../test/server'
 import { chooseOption, optionLabels, optionNamed, selectedValue } from '../../test/select'
 
 const saved = () => requests.filter((request) => request.path === '/api/v1/schedules' && request.method === 'POST')
@@ -259,5 +260,65 @@ describe('the schedule form summary', () => {
     await chooseJob()
     await userEvent.click(screen.getByRole('button', { name: 'Create schedule' }))
     expect(await summary().findByText('Give the schedule a name')).toBeInTheDocument()
+  })
+
+  describe('for a job with inputs', () => {
+    beforeEach(() => {
+      mockState().jobs.find((job) => job.job_id === 'deploy-backend')!.definition!.inputs = [
+        { name: 'workers', type: 'integer', title: 'Number of workers', default: '4', min: 0, max: 20 },
+        { name: 'reason', type: 'text', title: 'Why', required: true, max_length: 200 },
+        { name: 'note', type: 'text', title: 'Note' },
+      ]
+    })
+
+    it('sends the answers on save, an emptied optional text as the empty text', async () => {
+      await openNew()
+      await chooseJob()
+      await userEvent.type(screen.getByLabelText('Name'), 'Nightly backend')
+      await userEvent.type(screen.getByRole('textbox', { name: 'Why' }), 'nightly')
+      await userEvent.clear(screen.getByRole('spinbutton', { name: 'Number of workers' }))
+      await userEvent.type(screen.getByRole('spinbutton', { name: 'Number of workers' }), '9')
+      await userEvent.click(screen.getByRole('button', { name: 'Create schedule' }))
+      await waitFor(() => expect(saved()).toHaveLength(1))
+      expect(saved()[0]!.body).toMatchObject({ inputs: { workers: 9, reason: 'nightly', note: '' } })
+    })
+
+    it('does not save until a required input is answered', async () => {
+      await openNew()
+      await chooseJob()
+      await userEvent.type(screen.getByLabelText('Name'), 'No reason')
+      await userEvent.click(screen.getByRole('button', { name: 'Create schedule' }))
+      expect(await screen.findByText('Answer Why')).toBeInTheDocument()
+      expect(saved()).toHaveLength(0)
+    })
+
+    it('marks each input the server names', async () => {
+      server.use(
+        http.post('/api/v1/schedules', () =>
+          HttpResponse.json(
+            { error: { code: 'invalid', message: 'x', problems: [{ file: '', line: 0, message: 'input "workers" is 21, must be between 0 and 20' }] } },
+            { status: 422 },
+          ),
+        ),
+      )
+      await openNew()
+      await chooseJob()
+      await userEvent.type(screen.getByLabelText('Name'), 'Too many')
+      await userEvent.type(screen.getByRole('textbox', { name: 'Why' }), 'r')
+      await userEvent.click(screen.getByRole('button', { name: 'Create schedule' }))
+      await waitFor(() => expect(screen.getByRole('spinbutton', { name: 'Number of workers' })).toHaveAccessibleDescription(/is 21, must be between 0 and 20/))
+    })
+
+    it('loads the stored answers on edit and saves them again', async () => {
+      mockState().schedules[0]!.inputs = { workers: '7', reason: 'stored reason', note: '' }
+      renderApp(<App />, { route: '/schedules/1/edit', me: scheduleManagerMe })
+      await screen.findByRole('button', { name: 'Save changes' })
+      await waitFor(() => expect(screen.getByRole('textbox', { name: 'Why' })).toHaveValue('stored reason'))
+      expect(screen.getByRole('spinbutton', { name: 'Number of workers' })).toHaveValue(7)
+      await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+      await waitFor(() => expect(requests.some((request) => request.method === 'PUT' && request.path === '/api/v1/schedules/1')).toBe(true))
+      const put = requests.find((request) => request.method === 'PUT' && request.path === '/api/v1/schedules/1')!
+      expect(put.body).toMatchObject({ inputs: { workers: 7, reason: 'stored reason', note: '' } })
+    })
   })
 })

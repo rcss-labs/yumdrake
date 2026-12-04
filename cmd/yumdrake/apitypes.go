@@ -125,12 +125,22 @@ type runDetail struct {
 	// ForeignChanges are the AWS accounts besides the environment's own that
 	// the run's steps change.
 	ForeignChanges []foreignChange `json:"foreign_changes"`
-	Steps          []runStep       `json:"steps"`
-	Legs           []runLeg        `json:"legs"`
-	Summary        struct {
+	// Inputs are the answers the run was planned with, in the job's order.
+	Inputs  []runInput `json:"inputs"`
+	Steps   []runStep  `json:"steps"`
+	Legs    []runLeg   `json:"legs"`
+	Summary struct {
 		Counts   map[string]int `json:"counts"`
 		Failures []runFailure   `json:"failures"`
 	} `json:"summary"`
+}
+
+// runInput is one answer to a job's input; Value is the text that was filled in.
+type runInput struct {
+	Name  string `json:"name"`
+	Title string `json:"title"`
+	Type  string `json:"type"`
+	Value string `json:"value"`
 }
 
 type logLine struct {
@@ -204,6 +214,7 @@ type approvalItem struct {
 	CanApprove      bool            `json:"can_approve"`
 	Reason          string          `json:"reason"`
 	ForeignReasons  []string        `json:"foreign_reasons"`
+	Inputs          []runInput      `json:"inputs"`
 }
 
 // manifest is the redacted manifest of GET /runs/{id}/plan (Plan 5 Task 6,

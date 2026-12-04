@@ -255,8 +255,15 @@ func (p *parser) accountField(n *yaml.Node, context string) string {
 // refuseRunInAccount refuses {run} in an account: the cross-account rule works
 // the account out before any run exists, so it cannot depend on the run id.
 func (p *parser) refuseRunInAccount(n *yaml.Node, context, value string) {
-	if names, err := TemplateNames(value); err == nil && contains(names, "run") {
+	names, err := TemplateNames(value)
+	if err != nil {
+		return
+	}
+	if contains(names, "run") {
 		p.add(n.Line, "%s %q: an account cannot depend on {run}", context, value)
+	}
+	if usesInputName(names) {
+		p.add(n.Line, "%s %q: an account cannot depend on an input", context, value)
 	}
 }
 
@@ -719,8 +726,17 @@ func (p *parser) glob(n *yaml.Node, context string) string {
 func (p *parser) cfInvalidationStep(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {
 	if node := p.require(fields, n, "distribution"); node != nil {
 		step.Distribution = p.template(node, "distribution")
-		if parts := strings.SplitN(step.Distribution, ":", 6); len(parts) > 4 {
+		parts := strings.SplitN(step.Distribution, ":", 6)
+		if len(parts) > 4 {
 			p.refuseRunInAccount(node, "distribution account", parts[4])
+		}
+		// Only the id after the account may take an input: an input before it
+		// could write the account, or the colons that place it.
+		for _, part := range parts[:min(len(parts), 4)] {
+			if names, err := TemplateNames(part); err == nil && usesInputName(names) {
+				p.add(node.Line, "distribution %q: an account cannot depend on an input", step.Distribution)
+				break
+			}
 		}
 		if step.Distribution != "" && !strings.ContainsAny(step.Distribution, "{}") && !distributionPattern.MatchString(step.Distribution) {
 			p.add(node.Line, "distribution %q is invalid: expected arn:aws:cloudfront::<account>:distribution/<id>", step.Distribution)

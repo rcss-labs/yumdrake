@@ -403,7 +403,9 @@ type Job struct {
 	Groups       []Group   `json:"groups"`
 	Approval     *Approval `json:"approval"`
 	SlackChannel string    `json:"slack_channel"`
-	Steps        []Step    `json:"steps"`
+	// Inputs are the questions the person starting a run answers, in file order.
+	Inputs []Input `json:"inputs"`
+	Steps  []Step  `json:"steps"`
 	// Includes lists the steps files the job included, as paths relative to the
 	// repository root, cleaned, in order of first use.
 	Includes []string `json:"includes,omitempty"`
