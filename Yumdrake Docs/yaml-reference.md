@@ -497,7 +497,7 @@ These actions give outputs without declaring any: they are always there, `output
 - `ecr-promote`: `image_digest` is the digest of the image in the destination, also when it was there already.
 - `git-checkout`: `commit` is the full commit id checked out.
 - `github-workflow`: `run_url` is the address of the workflow run, `conclusion` its conclusion (`success`, as no other passes).
-- `run-job`: `run` is the number of the run the step started, `result` how it ended (`succeeded`). The started run's own steps' outputs cannot be read.
+- `run-job`: `run` is the number of the run the step started, `result` how it ended (`succeeded`). The step has no group and makes one leg for the run, so its outputs are one value per run: any step of the same block that needs it, directly or through other steps, may read them whatever its group, and the value is the same for each of the reader's services. The started run's own steps' outputs cannot be read.
 
 A name the action does not have is a problem of the file that lists the names it has: `step "deploy-fn" (lambda-deploy) has no output "versoin"; it has: version, code_sha256`, and for an action with none `step "check" (verify) has no outputs`. Outputs of `verify`, `slack-message` and the EC2, ASG and events actions are not offered. A leg that did nothing because there was nothing to do (the same code is on the function, the image is there) gives its outputs, read from what is there. A leg that did not succeed gives none; a step tried again starts with none.
 

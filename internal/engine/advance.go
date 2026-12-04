@@ -335,6 +335,14 @@ func (e *Engine) apply(ctx context.Context, tx pgx.Tx, run store.Run, legs []sto
 		}
 		o.legsQueued = true
 	}
+	// A run-job leg whose child ended is settled before a message that reads its
+	// outputs is posted: the decision treats the leg as settled, so such a
+	// message is posted in this very transaction and must find them stored.
+	for _, s := range d.SettleChildLegs {
+		if err := e.settleChildLeg(ctx, tx, run, s, o, now); err != nil {
+			return err
+		}
+	}
 	if len(d.PostLegs) > 0 {
 		steps, err := store.StepsOfRun(ctx, tx, run.ID)
 		if err != nil {
@@ -376,11 +384,6 @@ func (e *Engine) apply(ctx context.Context, tx pgx.Tx, run store.Run, legs []sto
 	}
 	for _, id := range sortedIDs(d.MarkCancelRequested) {
 		if err := e.cancelChildOfLeg(ctx, tx, run, id, "the run was cancelled", o, now); err != nil {
-			return err
-		}
-	}
-	for _, s := range d.SettleChildLegs {
-		if err := e.settleChildLeg(ctx, tx, run, s, o, now); err != nil {
 			return err
 		}
 	}
