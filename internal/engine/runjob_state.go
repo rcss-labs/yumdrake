@@ -34,8 +34,7 @@ import (
 // and the version stay those pinned at planning, only the base they are put on is
 // the revision the service actually runs.
 //
-// The targets of runjob_targets.go (a Lambda alias, a CloudFront distribution, S3
-// objects) follow the same rule; ecs-run-task keeps the task definition pinned at
+// The targets of runjob_targets.go (a Lambda alias, a CloudFront distribution) follow the same rule; ecs-run-task keeps the task definition pinned at
 // planning on purpose, since it runs its own command on an image of its own version.
 
 // treeOperationNames are the operations that change what the check compares: the

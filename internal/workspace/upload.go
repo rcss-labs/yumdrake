@@ -54,21 +54,6 @@ type Headers struct {
 
 // UploadWithHeaders is Upload with the object's Content-Type and Cache-Control.
 func UploadWithHeaders(ctx context.Context, client S3, bucket, key string, headers Headers, source io.Reader, partSize int64) (int64, error) {
-	stored, err := UploadObject(ctx, client, bucket, key, headers, source, partSize)
-	return stored.Size, err
-}
-
-// Uploaded is the object an upload stored, as S3 answered: its size, its ETag
-// (quotes included) and, in a versioned bucket, its version id.
-type Uploaded struct {
-	Size      int64
-	ETag      string
-	VersionID string
-}
-
-// UploadObject is UploadWithHeaders that also returns what S3 answered, so a
-// caller can record exactly which object it wrote.
-func UploadObject(ctx context.Context, client S3, bucket, key string, headers Headers, source io.Reader, partSize int64) (Uploaded, error) {
 	var typeHeader, cacheHeader *string
 	if headers.ContentType != "" {
 		typeHeader = aws.String(headers.ContentType)
@@ -90,9 +75,9 @@ func UploadObject(ctx context.Context, client S3, bucket, key string, headers He
 	case r.err != nil:
 		// io.ReadFull passes the source's own error through, and a body cut short
 		// is io.ErrUnexpectedEOF, which is also ReadFull's "ended early" signal.
-		return Uploaded{}, fmt.Errorf("workspace: read the data for %s: %w", key, r.err)
+		return 0, fmt.Errorf("workspace: read the data for %s: %w", key, r.err)
 	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
-		put, putErr := client.PutObject(ctx, &s3.PutObjectInput{
+		_, putErr := client.PutObject(ctx, &s3.PutObjectInput{
 			Bucket: aws.String(bucket), Key: aws.String(key), Body: bytes.NewReader(first[:n]), ContentLength: aws.Int64(int64(n)),
 			ContentType: typeHeader, CacheControl: cacheHeader, IfMatch: ifMatch, IfNoneMatch: ifNoneMatch,
 			ContentEncoding: optional(headers.ContentEncoding), ContentDisposition: optional(headers.ContentDisposition),
@@ -100,11 +85,11 @@ func UploadObject(ctx context.Context, client S3, bucket, key string, headers He
 			WebsiteRedirectLocation: optional(headers.WebsiteRedirectLocation),
 		})
 		if putErr != nil {
-			return Uploaded{}, fmt.Errorf("workspace: put %s: %w", key, putErr)
+			return 0, fmt.Errorf("workspace: put %s: %w", key, putErr)
 		}
-		return Uploaded{Size: int64(n), ETag: aws.ToString(put.ETag), VersionID: aws.ToString(put.VersionId)}, nil
+		return int64(n), nil
 	case err != nil:
-		return Uploaded{}, fmt.Errorf("workspace: read the data for %s: %w", key, err)
+		return 0, fmt.Errorf("workspace: read the data for %s: %w", key, err)
 	}
 
 	created, err := client.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{
@@ -114,7 +99,7 @@ func UploadObject(ctx context.Context, client S3, bucket, key string, headers He
 		WebsiteRedirectLocation: optional(headers.WebsiteRedirectLocation),
 	})
 	if err != nil {
-		return Uploaded{}, fmt.Errorf("workspace: start the upload of %s: %w", key, err)
+		return 0, fmt.Errorf("workspace: start the upload of %s: %w", key, err)
 	}
 	uploadID := created.UploadId
 	abort := func() {
@@ -130,7 +115,7 @@ func UploadObject(ctx context.Context, client S3, bucket, key string, headers He
 	for number, finalPart := int32(1), false; ; number++ {
 		if number > maxParts {
 			abort()
-			return Uploaded{}, fmt.Errorf("workspace: %s needs more than %d parts; raise the part size", key, maxParts)
+			return 0, fmt.Errorf("workspace: %s needs more than %d parts; raise the part size", key, maxParts)
 		}
 		out, err := client.UploadPart(ctx, &s3.UploadPartInput{
 			Bucket: aws.String(bucket), Key: aws.String(key), UploadId: uploadID, PartNumber: aws.Int32(number),
@@ -138,7 +123,7 @@ func UploadObject(ctx context.Context, client S3, bucket, key string, headers He
 		})
 		if err != nil {
 			abort()
-			return Uploaded{}, fmt.Errorf("workspace: upload part %d of %s: %w", number, key, err)
+			return 0, fmt.Errorf("workspace: upload part %d of %s: %w", number, key, err)
 		}
 		parts = append(parts, s3types.CompletedPart{ETag: out.ETag, PartNumber: aws.Int32(number)})
 		total += int64(size)
@@ -149,7 +134,7 @@ func UploadObject(ctx context.Context, client S3, bucket, key string, headers He
 		size, err = io.ReadFull(r, buffer)
 		if r.err != nil {
 			abort()
-			return Uploaded{}, fmt.Errorf("workspace: read the data for %s: %w", key, r.err)
+			return 0, fmt.Errorf("workspace: read the data for %s: %w", key, r.err)
 		}
 		if errors.Is(err, io.EOF) { // nothing left after the last full part
 			break
@@ -158,18 +143,17 @@ func UploadObject(ctx context.Context, client S3, bucket, key string, headers He
 			finalPart = true
 		} else if err != nil {
 			abort()
-			return Uploaded{}, fmt.Errorf("workspace: read the data for %s: %w", key, err)
+			return 0, fmt.Errorf("workspace: read the data for %s: %w", key, err)
 		}
 	}
-	completed, err := client.CompleteMultipartUpload(ctx, &s3.CompleteMultipartUploadInput{
+	if _, err := client.CompleteMultipartUpload(ctx, &s3.CompleteMultipartUploadInput{
 		Bucket: aws.String(bucket), Key: aws.String(key), UploadId: uploadID,
 		MultipartUpload: &s3types.CompletedMultipartUpload{Parts: parts}, IfMatch: ifMatch, IfNoneMatch: ifNoneMatch,
-	})
-	if err != nil {
+	}); err != nil {
 		abort()
-		return Uploaded{}, fmt.Errorf("workspace: finish the upload of %s: %w", key, err)
+		return 0, fmt.Errorf("workspace: finish the upload of %s: %w", key, err)
 	}
-	return Uploaded{Size: total, ETag: aws.ToString(completed.ETag), VersionID: aws.ToString(completed.VersionId)}, nil
+	return total, nil
 }
 
 func optional(value string) *string {

@@ -159,82 +159,50 @@ func TestRunJobChildKeepsThePlannedOriginUnlessTheTreeSwitchedThatDistribution(t
 	}
 }
 
-func written(op, intentTo string, objects ...string) recordedOp {
-	list := ""
-	for i, o := range objects {
-		if i > 0 {
-			list += ","
+// What a started job uses or removes is what the approver approved: whatever the
+// tree wrote to S3, the child's pins stay as planned.
+func TestRunJobChildKeepsItsPinnedS3ContentWhateverTheTreeWrote(t *testing.T) {
+	wrote := recordedOp{"put-objects", "done", `{"to":"s3://data/k/"}`,
+		`{"written_complete":true,"written":[{"bucket":"data","key":"k/file","etag":"\"e2\"","version_id":"v2","size":5}]}`}
+	objectPin := manifest.PinnedObject{Key: "k/file", ETag: `"e1"`, VersionID: "v1", Size: 3}
+	t.Run("get of one object", func(t *testing.T) {
+		h := newHarness(t, harnessOptions{steps: runJobParentSteps()})
+		h.childWith(manifest.StepPlan{Name: "fetch", Use: "s3-action", Do: "get", From: "s3://data/k/file", FromAccount: testAWSAccount, To: "in/file",
+			Source: &manifest.PinnedSource{Count: 1, Objects: []manifest.PinnedObject{objectPin}}})
+		got := stepOf(h.startedAfter(wrote)).Source
+		if got.Count != 1 || len(got.Objects) != 1 || got.Objects[0] != objectPin {
+			t.Errorf("source = %+v, want the planned object", got)
 		}
-		list += o
-	}
-	return recordedOp{op, "done", fmt.Sprintf(`{"to":%q}`, intentTo), `{"written_complete":true,"written":[` + list + `]}`}
-}
-
-func object(key, etag, version string, size int) string {
-	return fmt.Sprintf(`{"bucket":"data","key":%q,"etag":%q,"version_id":%q,"size":%d}`, key, etag, version, size)
-}
-
-func getPlan(from string, prefix bool, objects ...manifest.PinnedObject) manifest.StepPlan {
-	source := &manifest.PinnedSource{Prefix: prefix, Count: len(objects), Objects: objects}
-	if prefix {
-		source = manifest.PinPrefix(objects)
-	}
-	return manifest.StepPlan{Name: "fetch", Use: "s3-action", Do: "get", From: from, FromAccount: testAWSAccount, To: "in/file", Source: source}
-}
-
-// An object the parent wrote: the child reads that object, not the one the plan saw.
-func TestRunJobChildReadsTheObjectTheTreeWrote(t *testing.T) {
-	h := newHarness(t, harnessOptions{steps: runJobParentSteps()})
-	h.childWith(getPlan("s3://data/k/file", false, manifest.PinnedObject{Key: "k/file", ETag: `"e1"`, VersionID: "v1", Size: 3}))
-	plan := stepOf(h.startedAfter(written("put-objects", "s3://data/k/", object("k/file", `"e2"`, "v2", 5))))
-	if got := plan.Source.Objects[0]; got.ETag != `"e2"` || got.VersionID != "v2" || got.Size != 5 || got.Key != "k/file" {
-		t.Errorf("pinned object = %+v", got)
-	}
-}
-
-func TestRunJobChildReadsAPrefixAsTheTreeLeftIt(t *testing.T) {
-	h := newHarness(t, harnessOptions{steps: runJobParentSteps()})
-	h.childWith(getPlan("s3://data/k/", true,
-		manifest.PinnedObject{Key: "k/a", ETag: `"a1"`, Size: 1}, manifest.PinnedObject{Key: "k/b", ETag: `"b1"`, Size: 2}))
-	plan := stepOf(h.startedAfter(written("put-objects", "s3://data/k/", object("k/b", `"b2"`, "v9", 4), object("k/c", `"c1"`, "", 6))))
-	want := manifest.PinPrefix([]manifest.PinnedObject{
-		{Key: "k/a", ETag: `"a1"`, Size: 1}, {Key: "k/b", ETag: `"b2"`, Size: 4}, {Key: "k/c", ETag: `"c1"`, Size: 6}})
-	if plan.Source.Count != 3 || plan.Source.ListHash != want.ListHash || plan.Source.TotalSize != 11 {
-		t.Errorf("source = %+v, want %+v", plan.Source, want)
-	}
-}
-
-// A config file the parent wrote is an object too.
-func TestRunJobChildReadsTheConfigFileTheTreeWrote(t *testing.T) {
-	h := newHarness(t, harnessOptions{steps: runJobParentSteps()})
-	h.childWith(getPlan("s3://data/cfg/app.toml", false, manifest.PinnedObject{Key: "cfg/app.toml", ETag: `"e1"`, Size: 3}))
-	op := recordedOp{"put-config", "done", `{"destination":"s3://data/cfg/app.toml","sha256":"abc","size":9}`,
-		`{"sha256":"abc","written_complete":true,"written":[` + object("cfg/app.toml", `"e7"`, "", 9) + `]}`}
-	if got := stepOf(h.startedAfter(op)).Source.Objects[0]; got.ETag != `"e7"` || got.Size != 9 {
-		t.Errorf("pinned object = %+v", got)
-	}
-}
-
-// What the tree left is not known (a delete, a publish, a put that recorded no
-// objects, an operation that did not end, a run outside the tree): the plan keeps
-// the state it saw and the child is refused as before.
-func TestRunJobChildKeepsThePlannedObjectWhenTheTreeLeftNoKnownState(t *testing.T) {
-	cases := map[string][]recordedOp{
-		"not done":          {{"put-objects", "intended", `{"to":"s3://data/k/"}`, ""}},
-		"nothing recorded":  {{"put-objects", "done", `{"to":"s3://data/k/"}`, `{"objects":3}`}},
-		"deleted after":     {written("put-objects", "s3://data/k/", object("k/file", `"e2"`, "v2", 5)), {"delete-objects", "done", `{"target":"s3://data/k/"}`, `{"objects":1}`}},
-		"published over it": {{"publish-objects", "done", `{"to":"s3://data/k/"}`, ""}},
-		"another bucket":    {{"put-objects", "done", `{"to":"s3://elsewhere/k/"}`, `{"written_complete":true,"written":[{"bucket":"elsewhere","key":"k/file","etag":"\"z\"","size":1}]}`}},
-	}
-	for name, ops := range cases {
-		t.Run(name, func(t *testing.T) {
-			h := newHarness(t, harnessOptions{steps: runJobParentSteps()})
-			h.childWith(getPlan("s3://data/k/file", false, manifest.PinnedObject{Key: "k/file", ETag: `"e1"`, VersionID: "v1", Size: 3}))
-			if got := stepOf(h.startedAfter(ops...)).Source.Objects[0]; got.ETag != `"e1"` || got.VersionID != "v1" {
-				t.Errorf("pinned object = %+v, want the planned one", got)
-			}
-		})
-	}
+	})
+	t.Run("get of a prefix", func(t *testing.T) {
+		h := newHarness(t, harnessOptions{steps: runJobParentSteps()})
+		h.childWith(manifest.StepPlan{Name: "fetch", Use: "s3-action", Do: "get", From: "s3://data/k/", FromAccount: testAWSAccount, To: "in/",
+			Source: &manifest.PinnedSource{Prefix: true, Count: 1, TotalSize: 3, ListHash: "planned", Objects: []manifest.PinnedObject{objectPin}}})
+		got := stepOf(h.startedAfter(wrote)).Source
+		if got.Count != 1 || got.ListHash != "planned" || got.TotalSize != 3 || got.Objects[0] != objectPin {
+			t.Errorf("source = %+v, want the planned listing", got)
+		}
+	})
+	t.Run("delete", func(t *testing.T) {
+		h := newHarness(t, harnessOptions{steps: runJobParentSteps()})
+		h.childWith(manifest.StepPlan{Name: "clean", Use: "s3-action", Do: "delete", Target: "s3://data/k/", Account: testAWSAccount,
+			Matched: &manifest.Matched{Count: 1, TotalSize: 2, KeysHash: "planned", Keys: []string{"k/a"}}})
+		got := stepOf(h.startedAfter(wrote)).Matched
+		if got.Count != 1 || got.TotalSize != 2 || got.KeysHash != "planned" || len(got.Keys) != 1 || got.Keys[0] != "k/a" {
+			t.Errorf("matched = %+v, want exactly the planned keys", got)
+		}
+	})
+	t.Run("lambda package", func(t *testing.T) {
+		h := newHarness(t, harnessOptions{steps: runJobParentSteps()})
+		plan := lambdaPlan()
+		plan.From, plan.FromAccount = "s3://data/k/file", testAWSAccount
+		plan.Source = &manifest.PinnedSource{Count: 1, Objects: []manifest.PinnedObject{objectPin}}
+		h.childWith(plan)
+		got := stepOf(h.startedAfter(wrote)).Source
+		if got == nil || len(got.Objects) != 1 || got.Objects[0] != objectPin {
+			t.Errorf("package = %+v, want the planned one", got)
+		}
+	})
 }
 
 // The child's job is two levels below the step of the root run that changed the
@@ -267,25 +235,14 @@ func TestRunJobGrandchildFollowsItsGrandparentsStepOnTheSameService(t *testing.T
 	}
 }
 
-// A delete refuses an object under its target that the plan did not see: the
-// objects the tree wrote there are known, so the child may remove them.
-func TestRunJobChildMayDeleteTheObjectsTheTreeWrote(t *testing.T) {
+// An update-alias operation that did not record the version it moved to leaves
+// the planning-time alias version.
+func TestRunJobChildKeepsThePlannedAliasVersionWhenTheUpdateRecordedNoVersion(t *testing.T) {
 	h := newHarness(t, harnessOptions{steps: runJobParentSteps()})
-	h.childWith(manifest.StepPlan{Name: "clean", Use: "s3-action", Do: "delete", Target: "s3://data/k/", Account: testAWSAccount,
-		Matched: &manifest.Matched{Count: 1, TotalSize: 2, KeysHash: manifest.HashKeys([]string{"k/a"}), Keys: []string{"k/a"}}})
-	plan := stepOf(h.startedAfter(written("put-objects", "s3://data/k/", object("k/b", `"b1"`, "", 5))))
-	want := []string{"k/a", "k/b"}
-	if got := plan.Matched; got.Count != 2 || got.TotalSize != 7 || got.KeysHash != manifest.HashKeys(want) || len(got.Keys) != 2 || got.Keys[1] != "k/b" {
-		t.Errorf("matched = %+v", got)
-	}
-}
-
-func TestRunJobChildKeepsThePlannedDeleteWhenTheTreePublishedUnderItsTarget(t *testing.T) {
-	h := newHarness(t, harnessOptions{steps: runJobParentSteps()})
-	h.childWith(manifest.StepPlan{Name: "clean", Use: "s3-action", Do: "delete", Target: "s3://data/k/", Account: testAWSAccount,
-		Matched: &manifest.Matched{Count: 1, TotalSize: 2, KeysHash: manifest.HashKeys([]string{"k/a"}), Keys: []string{"k/a"}}})
-	plan := stepOf(h.startedAfter(recordedOp{"publish-objects", "done", `{"to":"s3://data/k/"}`, ""}))
-	if got := plan.Matched; got.Count != 1 || got.KeysHash != manifest.HashKeys([]string{"k/a"}) {
-		t.Errorf("matched = %+v", got)
+	h.childWith(lambdaPlan())
+	op := recordedOp{"update-alias", "done",
+		fmt.Sprintf(`{"function":%q,"region":"eu-west-1","alias":"live","from":"3"}`, targetFunction), ""}
+	if got := stepOf(h.startedAfter(op)).Lambda.AliasVersion; got != "3" {
+		t.Errorf("alias version = %q, want the planned 3", got)
 	}
 }
