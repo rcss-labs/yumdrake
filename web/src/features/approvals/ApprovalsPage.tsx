@@ -26,6 +26,11 @@ function ApprovalCard({ item, onReject }: { item: ApprovalItem; onReject: (item:
         <div className="approvals-sub">
           {versions ? `${versions}. ` : ''}Requested <Time iso={item.requested_at} />. Expires <Time iso={item.expires_at} />.
         </div>
+        {(item.inputs ?? []).length > 0 && (
+          <div className="approvals-sub">
+            Inputs: {(item.inputs ?? []).map((input) => `${input.title}: ${input.value === '' ? 'empty' : input.value}`).join('; ')}.
+          </div>
+        )}
         {(item.foreign_reasons ?? []).map((why) => (
           <div className="approvals-sub" key={why}>
             This run {why}.

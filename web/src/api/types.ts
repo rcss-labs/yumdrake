@@ -359,6 +359,24 @@ export interface JobApproval {
   line: number;
 }
 
+/** One question a job asks of the person starting a run. The answers fill {input.<name>} and are not secret. */
+export interface JobInput {
+  name: string;
+  type: "text" | "integer" | "boolean" | "choice";
+  /** The label of the question; the name when the file gives none. */
+  title: string;
+  help?: string;
+  /** The answer used when none is given, as text. */
+  default?: string;
+  required?: boolean;
+  min?: number;
+  max?: number;
+  max_length?: number;
+  pattern?: string;
+  options?: string[];
+  line?: number;
+}
+
 /** The parsed job definition (last good version). */
 export interface JobDefinition {
   file: string;
@@ -367,6 +385,8 @@ export interface JobDefinition {
   labels: string[];
   labels_line: number;
   groups: JobGroup[];
+  /** The job's questions in file order; always sent, optional for older fixtures. */
+  inputs?: JobInput[];
   approval: JobApproval | null;
   slack_channel: string;
   steps: JobStep[];
@@ -972,6 +992,17 @@ export interface ForeignChange {
 }
 
 /** A step left out for some services of a run. `reason` is the text after "when". */
+/** One answer to a job's input, as the run and approval show it. `value` is the text that was filled in. */
+export interface RunInput {
+  name: string;
+  title: string;
+  type: JobInput["type"];
+  value: string;
+}
+
+/** The values sent for a job's inputs: text, a number or true or false. */
+export type InputAnswers = Record<string, string | number | boolean>;
+
 export interface SkippedStep {
   step: string;
   services: string[];
@@ -983,6 +1014,8 @@ export interface RunDetail extends RunBase {
   foreign_changes?: ForeignChange[];
   /** Steps the plan leaves out for some services because their when is false there. Always sent; optional for older fixtures. */
   skipped_steps?: SkippedStep[];
+  /** The answers the run was planned with, in the job's order. Always sent; optional for older fixtures. */
+  inputs?: RunInput[];
   aws_account: string;
   folder_id: number;
   inventory_commit: string;
@@ -1095,6 +1128,8 @@ export interface RunLive {
 export interface CreateRunRequest {
   environment: string;
   selection: Selection;
+  /** Left out when the job asks nothing. */
+  inputs?: InputAnswers;
   start: boolean;
 }
 
@@ -1452,6 +1487,8 @@ export interface ApprovalItem {
   reason: string;
   /** Why the run needs approval beyond its own label: one line per other AWS account it changes. */
   foreign_reasons?: string[];
+  /** The answers the run was planned with: part of what is approved. */
+  inputs?: RunInput[];
   job_source_id?: number;
   job_name?: string;
   label?: string;
@@ -1516,6 +1553,8 @@ export interface Schedule {
   label: string;
   /** The same shape the Run form sends. */
   selection: Selection;
+  /** The answers kept with the schedule, by input name, as text. Always sent; optional for older fixtures. */
+  inputs?: Record<string, string>;
   kind: ScheduleKind;
   /** 0 = Sunday .. 6 = Saturday; empty for a one-off. */
   weekdays: number[];
@@ -1552,6 +1591,7 @@ export interface SaveScheduleRequest {
   job: string;
   environment: string;
   selection: Selection;
+  inputs?: InputAnswers;
   kind: ScheduleKind;
   weekdays?: number[];
   time?: string;

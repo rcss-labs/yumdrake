@@ -262,6 +262,7 @@ steps:
 | `groups` | mapping | Yes | At least one group. The key is the group id (a name). |
 | `groups.<id>.label` | string | No | A display name. |
 | `groups.<id>.services` | list | Yes | At least one service name. Each service must exist in the inventory, appear in only one group of the job and only once, and the group needs at least one service in an environment the job's labels allow. |
+| `inputs` | mapping | No | Questions the person starting a run answers. See [Inputs](#inputs). |
 | `approval` | mapping | No | When present, `when` is required. |
 | `approval.when.labels` | list | Yes, with `approval` | Labels, each also listed in `environment.labels`. A run in an environment with one of these labels needs approval. |
 | `approval.expires` | duration | No | How long an approver has. Default `24h`. |
@@ -289,7 +290,7 @@ steps:
 | `steps[].container` | text | No | The container of the service's task definition that runs `command`. Without it, the task definition's only essential container. Only on `ecs-run-task` steps. |
 | `steps[].from` on `lambda-deploy` | string | No | The package: an `s3://bucket/key.zip` object, a workspace path (a folder, which is zipped, or a `.zip` file) or, left out, the container image of the service's `ecr_repository` at the group's version. Must match how the function is deployed (zip or image). |
 | `steps[].alias` | string | No | Only on `lambda-deploy`. An alias of the function that must exist. The step publishes a version and points the alias at it. Without it the code is updated and a version is published, but no alias is moved, and the step cannot be restored. |
-| `steps[].payload` | string (JSON) | No | Only on `lambda-invoke`. The JSON sent to the function, at most 6000 characters once filled in; default `{}`. In it `{name}` is a placeholder only when `name` is a var or one of the usual names; other braces are JSON. It must be valid JSON once filled in: a var that holds a quote or a brace can break it, and the plan refuses that. |
+| `steps[].payload` | string (JSON) | No | Only on `lambda-invoke`. The JSON sent to the function, at most 6000 characters once filled in; default `{}`. In it `{name}` is a placeholder only when `name` is a var or one of the usual names; other braces are JSON. It must be valid JSON once filled in: a var that holds a quote or a brace can break it, and the plan refuses that. `{input.name}` works too (see [Inputs](#inputs)): inside a JSON string the answer is inserted escaped, so whatever is typed stays one string value; outside a string only an `integer` or `boolean` input is allowed (it becomes a JSON number or `true`/`false`), and a `text` or `choice` input there is refused when the files are read (`input "x" is a text input and must be inside quotes in the payload`). The built-in placeholders and vars are not escaped. |
 | `steps[].qualifier` | string | No | Only on `lambda-invoke`. An alias or a version number to call. Left out: the unpublished code. |
 | `steps[].expect_text` on `lambda-invoke` | string | No | The answer must contain this text. |
 | `steps[].needs` | list | No | Each item is a step name, or a mapping with `step` and `scope`. |
@@ -416,8 +417,74 @@ A name in braces in a field that takes placeholders is filled in once for every 
 | `{account}` | The environment's AWS account. |
 | `{run}` | The run's number. Refused in an account field (`an account cannot depend on {run}`). |
 | any var | The var of the service in that environment. |
+| `{input.name}` | The answer to the job's input `name`. See [Inputs](#inputs). Refused in an account field (`an account cannot depend on an input`). |
 
 Placeholders work in: `ref` (`git-checkout`), `from` and `from_account` (`s3-action` `get`), `to` and `to_account` (`put`), `target` and `account` (`delete`), the values of `env`, `to` and `to_account` of `s3-publish`, `distribution` and `paths` of `cf-invalidation`, and `url` of `verify`. They never work in a workspace path, in `image` or in `code`. `{{` and `}}` write a literal brace. An unknown name is an error (`unknown placeholder {x}`), found in every environment the job may run in when the file is read. Once filled in, an account must be 12 digits, an S3 location well formed, a distribution an ARN and a URL an `http` or `https` address.
+
+### Inputs
+
+A job can ask questions when a run starts, so "resize to 4" and "resize to 8" are not two jobs. The answers fill `{input.name}` in the fields that take placeholders, and in `when`.
+
+```yaml
+inputs:
+  workers:
+    title: Number of workers
+    type: integer
+    min: 0
+    max: 20
+    default: 4
+  clear_cdn:
+    title: Also clear the CDN
+    type: boolean
+    default: false
+  reason:
+    title: Why
+    type: text
+    required: true
+    max_length: 200
+  tier:
+    type: choice
+    options: [small, large]
+    default: small
+
+steps:
+  - name: resize
+    use: asg-action
+    group: workers
+    do: set
+    desired: "{input.workers}"
+  - name: invalidate
+    use: cf-invalidation
+    group: frontends
+    when: '{input.clear_cdn} == "true"'
+```
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `type` | string | Required: `text`, `integer`, `boolean` or `choice`. |
+| `title` | string | The label of the question. Default: the input's name. |
+| `help` | string | A line of explanation under the question. |
+| `default` | | The answer when none is given. For `choice` it must be one of `options`. |
+| `required` | boolean | Default false. A person must give an answer. An `integer` or `choice` input needs a `default` or `required`. A `text` input without either is the empty text, a `boolean` without a default is `false`. |
+| `min`, `max` | integer | `integer` only. Inclusive limits, within plus or minus 1000000000. |
+| `max_length` | integer | `text` only. Default and ceiling 500. |
+| `pattern` | string | `text` only. A regular expression the whole value must match. |
+| `options` | list | `choice` only. 2 to 50 texts. |
+
+Rules:
+
+- At most 20 inputs. A name follows the placeholder name rule (lowercase letters, digits and underscores, starting with a letter).
+- Values are plain text when used: an integer as digits, a boolean as `true` or `false`. In `when`, compare with a quoted text: `{input.clear_cdn} == "true"`.
+- A text value may not contain braces or control characters. Fields that have a shape (an S3 location, a URL, a number) are checked after filling in, when the run is created, and a bad result refuses the run and names the step and field.
+- `{input.x}` is refused in every account field (`an account cannot depend on an input`), so the accounts a run changes are fixed by the files. A `when` on an input is decided with the real answer when the run is planned, before the approval rules and the other-account check are worked out. So an answer can switch off a step, and with it the approval that step's account would have needed.
+- A text input put into a shell line, `ecs-run-task` `command`, or `run-code` `env` may contain shell characters such as `;`, `$`, `|` or quotes, because only braces and control characters are refused. Give such an input a `pattern` that allows only what the step needs, for example `pattern: '[a-z0-9-]+'`.
+- In a `lambda-invoke` `payload`, an input inside a JSON string is escaped once, for that JSON. When the string itself holds JSON (a `body` that the function parses again), a value with quotes or backslashes can change that inner JSON: give such an input a `pattern` without quotes and backslashes.
+- A size field (`min`, `max` or `desired` of `ecs-scale` and of `asg-action` `do: set`) that comes out empty once an input is filled in is refused, naming the step, the field and the input (`desired is empty because input "n" is empty`), because an empty size reads as not given. Everywhere else an empty value is a value: an optional text input left blank is the empty text, for example in a `run-code` `env` value or an `ecs-run-task` `command` item, and the shape checks of the field decide (a `slack-message` `text` or a location may not be empty).
+- `retry` and `timeout` take no input.
+- When the files are read, each step is checked with every input at a sample value (its default, else its minimum, its first option, `false` or one letter). An unknown input name is a problem: `step "x": {input.nope} is not an input of this job`. A `when` that uses an input counts as possibly true, so the "never runs" problem is not raised for it.
+- The answers are fixed when the run is created, kept with the run and shown on the run page and in the approval request. They are not secret and there is no secret type.
+- A schedule keeps the final answers, with the defaults filled in when it is saved, as a run does. It checks them again against the job as it is then each time it fires; a job that has since gained a required input, or lost one, makes the firing refused. "Run the failed services again" reuses the run's answers. A restore takes none.
+- Not supported: secret inputs, inputs per service or group, lists, inputs that depend on other inputs, and defaults that are placeholders.
 
 ### ecr-promote
 
