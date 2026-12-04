@@ -354,7 +354,22 @@ func describeRetry(step stepmf.StepPlan) string {
 // service, with the placeholders filled in, the accounts it uses and what the
 // plan pinned or found, and when it may be tried again.
 func describeStep(step stepmf.StepPlan) string {
-	return describeAction(step) + describeRetry(step)
+	return describeAction(step) + describeFillIn(step) + describeRetry(step)
+}
+
+// describeFillIn says which fields of a step read an output of an earlier step:
+// their values are not known until the run gets there.
+func describeFillIn(step stepmf.StepPlan) string {
+	if len(step.FillIn) == 0 {
+		return ""
+	}
+	return "; " + strings.Join(step.FillIn, ", ") + " is filled in during the run"
+}
+
+// shownOutputs reads a text the plan kept for the run to fill in: a doubled
+// brace stands for one, and {steps.x.y} stays as written.
+func shownOutputs(text string) string {
+	return strings.NewReplacer("{{", "{", "}}", "}").Replace(text)
 }
 
 func describeAction(step stepmf.StepPlan) string {
@@ -475,6 +490,9 @@ func describeAction(step stepmf.StepPlan) string {
 		text := step.Text
 		if step.TextShown != "" {
 			text = step.TextShown // the readable text; Text is the escaped one that is sent
+		}
+		if len(step.FillIn) > 0 {
+			text = shownOutputs(text)
 		}
 		return fmt.Sprintf("post to %s: %q", step.Channel, text)
 	case "verify":

@@ -58,6 +58,7 @@ var stepFieldUses = map[string][]string{
 	"memory":                  {"run-code"},
 	"retries_on_interruption": {"run-code"},
 	"cache":                   {"run-code"},
+	"outputs":                 {"run-code"},
 	"delete":                  {"s3-publish"},
 	"last":                    {"s3-publish"},
 	"cache_control":           {"s3-publish"},
@@ -382,12 +383,13 @@ func (f templateField) names() ([]string, error) {
 	return TemplateNames(*f.value)
 }
 
-// fill replaces the placeholders of the field.
+// fill replaces the placeholders of the field, except the outputs of steps
+// (see SubstituteKeepingOutputs).
 func (f templateField) fill(values map[string]string) (string, error) {
 	if f.jsonText {
 		return SubstituteJSONText(*f.value, values)
 	}
-	return Substitute(*f.value, values)
+	return SubstituteKeepingOutputs(*f.value, values)
 }
 
 // templateFields lists the fields of s that take placeholders. It points into
@@ -440,7 +442,7 @@ func (s *Step) templateFields() []templateField {
 	case "lambda-invoke":
 		fields = append(fields, templateField{name: "payload", value: &s.Payload, jsonText: true})
 	case "run-code":
-		for name := range s.Env {
+		for _, name := range sortedStringKeys(s.Env) {
 			value := s.Env[name]
 			add("env "+name, &value)
 		}
@@ -510,7 +512,7 @@ func (s Step) Expand(values map[string]string) (Step, error) {
 	switch out.Use {
 	case "run-code":
 		for name, value := range out.Env {
-			filled, err := Substitute(value, values)
+			filled, err := SubstituteKeepingOutputs(value, values)
 			if err != nil {
 				problems = append(problems, fmt.Sprintf("env %s: %v", name, err))
 				continue

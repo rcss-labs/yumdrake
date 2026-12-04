@@ -658,6 +658,8 @@ Placeholders work in these fields, and only in these:
 | `cf-origin` | `distribution`, `behaviour` and `origin`. |
 | `verify` | `url`. |
 
+The output of an earlier `run-code` step, `{steps.<step>.<name>}`, works only in the values of `env` of `run-code`, `text` of `slack-message`, the items of `command` of `ecs-run-task` and `payload` of `lambda-invoke`, and is filled in when the leg starts, not when the run is planned. See [Pass a value from one step to the next](pass-a-value-from-one-step-to-the-next.md).
+
 A path in the workspace (`to` of a get, `from` of a put or a publish, `path`, `keep`) is never filled in. It must be plain text, so that the files a step reads can be matched with the files another step wrote.
 
 **Placeholders do not work inside `code`.** Yumdrake does not change the text of the code you wrote. To give the code a value, put the placeholder in `env` and read the environment variable in the code:
@@ -1204,7 +1206,8 @@ steps:
 | `env:` | Optional. Environment variables for the code. Placeholders work in the values. Names starting `YD_` or `AWS_` are refused. |
 | `cpu:` and `memory:` | Optional. The size of the container. Default 2048 and 4096 (MiB). They must make a size Fargate offers, for example 2048 and 4096. |
 | `retries_on_interruption:` | Optional. How many times to start again when Spot takes the container away. Default 2, at most 5. |
-| `cache:` | Optional. `true` reuses the kept files of an earlier run when nothing that could change them is different. |
+| `cache:` | Optional. `true` reuses the kept files of an earlier run when nothing that could change them is different. Not together with `outputs:`. |
+| `outputs:` | Optional. Names of values the code hands to later steps: it appends `name=value` lines to the file `$YUMDRAKE_OUTPUTS`. See [Pass a value from one step to the next](pass-a-value-from-one-step-to-the-next.md). |
 | `timeout:` | Optional. Default 30 minutes, at most 6 hours. |
 
 What happens for each service:
@@ -1223,6 +1226,7 @@ The code finds these environment variables, besides those in `env`:
 | `YD_ACCOUNT` | The AWS account number of the environment. |
 | `YD_RUN` | The run number. |
 | `YD_VAR_<NAME>` | One for each var of the service in this environment, with the name in upper case. |
+| `YUMDRAKE_OUTPUTS` | Only when the step has `outputs`: the path of an empty file to append `name=value` lines to. |
 
 The log of the container appears in the run page, line by line.
 

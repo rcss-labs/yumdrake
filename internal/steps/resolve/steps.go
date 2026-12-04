@@ -222,7 +222,7 @@ func (s *serviceRun) stepPlanOf(step spec.Step) manifest.StepPlan {
 		}
 		return account
 	}
-	plan := manifest.StepPlan{Name: step.Name, Use: step.Use, Do: step.Do}
+	plan := manifest.StepPlan{Name: step.Name, Use: step.Use, Do: step.Do, FillIn: step.OutputFields()}
 	if step.Retry != nil {
 		plan.Retry = &manifest.PlannedRetry{Attempts: step.Retry.Attempts, Wait: step.Retry.Wait}
 	}
