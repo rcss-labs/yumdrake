@@ -224,6 +224,25 @@
           { "$ref": "#/$defs/include" }
         ]
       }
+    },
+    "on_failure": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "description": "What happens after a run of this job fails: steps to run (planned and approved with the run, held back until it has failed) and whether Yumdrake then restores what the run changed. A run that succeeded, was cancelled or still has an unknown outcome runs none of it.",
+      "properties": {
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "description": "Ordinary steps, with names unique across the job and needs only among themselves. copy-config, ecs-deploy, lambda-deploy, s3-publish and ecr-promote are not allowed here, and neither is include.",
+          "items": { "$ref": "#/$defs/step" }
+        },
+        "restore": {
+          "type": "boolean",
+          "description": "After the steps (or at once when there are none), create the restore run the Restore button would, as the person who asked for the run. Every rule of a manual restore applies."
+        }
+      }
     }
   },
   "$defs": {
@@ -268,7 +287,7 @@
         },
         "use": {
           "description": "Step type.",
-          "enum": ["copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "cf-origin", "ec2-action", "asg-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "github-workflow", "slack-message"]
+          "enum": ["copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "cf-origin", "ec2-action", "asg-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "log-check", "github-workflow", "slack-message"]
         },
         "group": {
           "type": "string",
@@ -312,7 +331,7 @@
           ]
         },
         "max": {
-          "description": "asg-action with do: set, and ecs-scale (the auto scaling maximum): the maximum size, 0 to 10000, or a placeholder that fills in to one.",
+          "description": "asg-action with do: set, and ecs-scale (the auto scaling maximum): the maximum size, 0 to 10000, or a placeholder that fills in to one. log-check: how many matching log lines are allowed, a whole number from 0 to 10000 (default 0), no placeholder; the Go validator enforces the ranges.",
           "oneOf": [
             {"type": "integer", "minimum": 0, "maximum": 10000},
             {"type": "string", "pattern": "\\{[a-z][a-z0-9_]*\\}"}
@@ -525,13 +544,27 @@
           "type": "string",
           "description": "ecs-run-task only: the container to run the command in. Default: the task definition's only essential container."
         },
+        "health": {
+          "type": "boolean",
+          "description": "verify only: true checks the health address of the service's environment block (its health block) instead of the ECS service. Not together with url. The step runs only for services that have the block. false is the same as leaving it out."
+        },
+        "pattern": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "description": "log-check only: a CloudWatch Logs filter pattern, the syntax of the console's filter box, 1 to 500 characters. Placeholders are allowed; write a JSON pattern's braces doubled: {{ $.level = \"ERROR\" }}."
+        },
+        "watch": {
+          "type": "string",
+          "description": "log-check only: how long the log is watched, a Go duration from 1m to 1h. The step fails as soon as more than max lines match and succeeds when watch has passed otherwise. Required; timeout is not taken."
+        },
         "url": {
           "type": "string",
           "description": "verify only: an http or https address that must answer as expected. Placeholders are allowed."
         },
         "expect_status": {
           "type": "integer",
-          "description": "verify only, with url: the expected HTTP status. Default 200.",
+          "description": "verify only, with url or health: the expected HTTP status. Default 200; with health, the health block's.",
           "minimum": 100,
           "maximum": 599
         },
@@ -539,7 +572,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 1024,
-          "description": "verify with url, and lambda-invoke: text the first 1 MiB of the answer must contain."
+          "description": "verify with url or health, and lambda-invoke: text the first 1 MiB of the answer must contain."
         },
         "alias": {
           "type": "string",

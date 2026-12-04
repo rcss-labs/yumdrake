@@ -280,3 +280,12 @@ ORDER BY channel`)
 	}
 	return out, rows.Err()
 }
+
+// HasNotification reports whether the run already has a message of the kind.
+func HasNotification(ctx context.Context, db DBTX, runID int64, kind string) (bool, error) {
+	var found bool
+	if err := db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM notifications WHERE run_id = $1 AND kind = $2)`, runID, kind).Scan(&found); err != nil {
+		return false, fmt.Errorf("has notification: %w", mapError(err))
+	}
+	return found, nil
+}

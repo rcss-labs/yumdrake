@@ -43,14 +43,17 @@ var (
 	environmentFields = []string{"name", "label", "config_fallback"}
 	serviceFile       = []string{"name", "versions", "environments"}
 	versionsFields    = []string{"pattern", "sort", "limit", "from", "account"}
-	serviceEnvFields  = []string{"ecs_service", "ecr_repository", "vars", "ec2", "asg", "events", "lambda", "env_files", "tomls"}
+	serviceEnvFields  = []string{"ecs_service", "ecr_repository", "vars", "ec2", "asg", "events", "lambda", "health", "logs", "env_files", "tomls"}
 	tagSelectorFields = []string{"region", "tags"}
 	lambdaFields      = []string{"function", "region"}
+	healthFields      = []string{"url", "expect_status", "expect_text"}
+	logsFields        = []string{"group", "region"}
 	// eventsSelectorFields is the events block: a tag selector plus the bus.
 	eventsSelectorFields = []string{"region", "tags", "bus"}
 	envFileFields        = []string{"name", "source_env_path", "destination_env_path"}
 	tomlFields           = []string{"name", "source_toml_path", "destination_toml_path", "source_account"}
-	jobFile              = []string{"job", "title", "folder", "environment", "inputs", "groups", "approval", "notify", "steps"}
+	jobFile              = []string{"job", "title", "folder", "environment", "inputs", "groups", "approval", "notify", "steps", "on_failure"}
+	onFailureFields      = []string{"steps", "restore"}
 	jobEnvironment       = []string{"labels"}
 	groupFields          = []string{"label", "services"}
 	approvalFields       = []string{"when", "expires", "slack"}
@@ -64,10 +67,11 @@ var (
 		"image", "code", "path", "keep", "env", "secrets", "cpu", "memory", "retries_on_interruption", "cache", "outputs",
 		"delete", "last", "cache_control", "allow_shrink", "replace_all",
 		"distribution", "paths", "behaviour", "origin",
-		"url", "expect_status", "expect_text",
+		"url", "expect_status", "expect_text", "health",
 		"min", "max", "desired",
 		"alias", "payload", "qualifier",
 		"command", "container",
+		"pattern", "watch",
 		"channel", "text", "retry",
 	}
 	inputFields        = []string{"type", "title", "help", "default", "required", "min", "max", "max_length", "pattern", "options"}
@@ -215,6 +219,9 @@ func ParseJobWith(file string, data []byte, resolve IncludeResolver) (job Job, p
 	stepItems := p.sequence(p.require(fields, root, "steps"), "steps")
 	job.Steps, job.Includes = p.stepsWithIncludes(fields["steps"], stepItems, resolve)
 	p.limitEntries(fields["steps"], len(job.Steps), "steps", maxStepsPerJob)
+	if node := fields["on_failure"]; node != nil {
+		job.OnFailure = p.onFailure(node)
+	}
 	return job, p.problems.Sorted()
 }
 
@@ -278,6 +285,42 @@ func (p *parser) webhook(node *yaml.Node) *Webhook {
 		}
 	}
 	return hook
+}
+
+// onFailure reads the on_failure block: steps (at most MaxOnFailureSteps, none
+// of the actions that deploy a version, no include) and restore.
+func (p *parser) onFailure(n *yaml.Node) *OnFailure {
+	fields := p.fields(n, "on_failure", onFailureFields...)
+	if fields == nil {
+		return nil
+	}
+	if len(fields) == 0 {
+		p.add(n.Line, "on_failure must set steps, restore or both")
+		return nil
+	}
+	block := &OnFailure{Line: n.Line}
+	if node := fields["restore"]; node != nil {
+		if restore := p.boolean(node, "restore"); restore != nil {
+			block.Restore = *restore
+		}
+	}
+	if node := fields["steps"]; node != nil {
+		items := p.sequence(node, "on_failure.steps")
+		p.limitEntries(node, len(items), "on_failure.steps", MaxOnFailureSteps)
+		for _, item := range items {
+			if isIncludeItem(item) {
+				p.add(item.Line, "include is not allowed in on_failure.steps in this version: write the steps out")
+				continue
+			}
+			step := p.step(item)
+			step.OnFailure = true
+			if contains(OnFailureForbiddenActions, step.Use) {
+				p.add(item.Line, "step %q uses %s, which on_failure.steps does not allow: undoing a deploy is what restore is for", step.Name, step.Use)
+			}
+			block.Steps = append(block.Steps, step)
+		}
+	}
+	return block
 }
 
 // parser accumulates problems for one file.
@@ -946,6 +989,8 @@ func (p *parser) serviceEnv(n *yaml.Node) ServiceEnv {
 	env.ASG = p.tagSelector(fields["asg"], "asg")
 	env.Events = p.tagSelector(fields["events"], "events")
 	env.Lambda = p.lambdaBlock(fields["lambda"])
+	env.Health = p.healthBlock(fields["health"])
+	env.Logs = p.logsBlock(fields["logs"])
 	envFiles := p.optionalSequence(fields["env_files"], "env_files")
 	p.limitEntries(fields["env_files"], len(envFiles), "env_files", maxListEntries)
 	for _, item := range envFiles {
@@ -986,6 +1031,70 @@ func (p *parser) lambdaBlock(n *yaml.Node) *LambdaBlock {
 	block.Function = p.matching(p.require(fields, n, "function"), "lambda.function", functionNamePattern,
 		"a function name (letters, digits, - and _, at most 64 characters), not an ARN and without a qualifier")
 	block.Region = p.matching(p.require(fields, n, "region"), "lambda.region", awsRegionPattern, "a region such as eu-central-1")
+	return block
+}
+
+// healthBlock reads a health block: the address of the service and what its
+// answer must be. The address follows the rules of the url of a verify step. It
+// returns nil when the block is absent.
+func (p *parser) healthBlock(n *yaml.Node) *HealthBlock {
+	if n == nil {
+		return nil
+	}
+	block := &HealthBlock{Line: n.Line}
+	fields := p.fields(n, "health", healthFields...)
+	if fields == nil {
+		return block
+	}
+	if node := p.require(fields, n, "url"); node != nil {
+		if !p.healthURLHasNoRunPlaceholder(node) {
+			block.URL = p.verifyURL(node, "health.url")
+		}
+	}
+	if node := fields["expect_status"]; node != nil {
+		block.ExpectStatus = p.integer(node, "health.expect_status", 100, 599)
+	}
+	if node := fields["expect_text"]; node != nil {
+		block.ExpectText = p.expectText(node, "health.expect_text")
+	}
+	return block
+}
+
+// healthURLHasNoRunPlaceholder reports (and adds a problem for) a placeholder in
+// the address of a health block that the service itself cannot fill in. The
+// block belongs to the inventory, so only {env}, {label}, {service}, {account}
+// and plain names (the service's vars, checked when a job uses the block) are
+// allowed; anything else, of any present or future kind ({input.x}, {version},
+// {run}, {steps.x.y}, {param.x}, ...), is refused.
+func (p *parser) healthURLHasNoRunPlaceholder(node *yaml.Node) bool {
+	text := strings.NewReplacer("{{", "", "}}", "").Replace(node.Value)
+	found := false
+	for _, m := range anyPlaceholderPattern.FindAllStringSubmatch(text, -1) {
+		name := m[1]
+		if name == "version" || name == "run" || !validPlaceholderName(name) {
+			p.add(node.Line, "health.url uses {%s}, but the health block cannot use it: it belongs to the service, so only {env}, {label}, {service}, {account} and the service's vars work there", name)
+			found = true
+		}
+	}
+	return found
+}
+
+var anyPlaceholderPattern = regexp.MustCompile(`\{([^{}]*)\}`)
+
+// logsBlock reads a logs block: the name and region of the CloudWatch log group
+// the log-check step reads. It returns nil when the block is absent.
+func (p *parser) logsBlock(n *yaml.Node) *LogsBlock {
+	if n == nil {
+		return nil
+	}
+	block := &LogsBlock{Line: n.Line}
+	fields := p.fields(n, "logs", logsFields...)
+	if fields == nil {
+		return block
+	}
+	block.Group = p.matching(p.require(fields, n, "group"), "logs.group", logGroupNamePattern,
+		"a log group name (letters, digits and . - _ / #, at most 512 characters)")
+	block.Region = p.matching(p.require(fields, n, "region"), "logs.region", awsRegionPattern, "a region such as eu-central-1")
 	return block
 }
 

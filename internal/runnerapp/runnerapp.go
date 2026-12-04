@@ -40,6 +40,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/steps/githubworkflow"
 	"github.com/rcss-labs/yumdrake/internal/steps/lambdadeploy"
 	"github.com/rcss-labs/yumdrake/internal/steps/lambdainvoke"
+	"github.com/rcss-labs/yumdrake/internal/steps/logcheck"
 	"github.com/rcss-labs/yumdrake/internal/steps/resolve"
 	"github.com/rcss-labs/yumdrake/internal/steps/revalidate"
 	"github.com/rcss-labs/yumdrake/internal/steps/runcode"
@@ -57,7 +58,7 @@ type Registrar interface {
 // RegisterExecutors registers the real executors on r, replacing any fakes
 // registered earlier under those names: "resolve", "revalidate",
 // "copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown",
-// "ecs-resume", "ecs-scale", "ecs-run-task", "ec2-action", "asg-action", "events-rule", "s3-action", "git-checkout", "run-code",
+// "ecs-resume", "ecs-scale", "ecs-run-task", "log-check", "ec2-action", "asg-action", "events-rule", "s3-action", "git-checkout", "run-code",
 // "s3-publish", "cf-invalidation", "cf-origin" (with its generated restore) and "github-workflow". The artifact store is built once and shared
 // by the steps that read or write config copies.
 func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner, pool *pgxpool.Pool, r Registrar) error {
@@ -104,6 +105,10 @@ func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner,
 		Options:        cfg.AWS,
 		PollEvery:      cfg.RolloutPoll,
 		DefaultTimeout: cfg.RolloutTimeout,
+	}))
+	r.Register("log-check", logcheck.New(logcheck.Deps{
+		AWS:     id.credentials.For,
+		Options: cfg.AWS,
 	}))
 	r.Register("ec2-action", ec2action.New(ec2action.Deps{
 		AWS:            id.credentials.For,

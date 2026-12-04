@@ -3,6 +3,7 @@ import type {
   Check,
   ConfigItem,
   Plan,
+  PlanLogGroup,
   PlanService,
   PlanStep,
   RunStep,
@@ -305,6 +306,32 @@ function runTaskWords(step: PlanStep): Pick<StepDescription, "headline" | "detai
   };
 }
 
+const lineCount = (count: number) => `${count} ${count === 1 ? "line" : "lines"}`;
+
+const logGroupList = (groups: PlanLogGroup[]) =>
+  groups.map((g) => `${g.group} (${g.region})`).join(", ");
+
+function logCheckWords(step: PlanStep): Pick<StepDescription, "headline" | "details"> {
+  const allowed = step.max_matches ?? 0;
+  const limit = allowed > 0 ? `more than ${lineCount(allowed)} match` : "any line matches";
+  const groups = step.log_groups ?? [];
+  const where = step.logs_from_task_definition
+    ? [
+        "Log groups: those of the service's task definition, read when the step starts",
+        groups.length > 0
+          ? `Found there now: ${logGroupList(groups)}`
+          : "None found there now; the step fails if there is still none when it starts",
+      ]
+    : [`${groups.length === 1 ? "Log group" : "Log groups"}: ${logGroupList(groups)}`];
+  return {
+    headline: `Watch the log for ${formatDuration(step.watch ?? 0)} and fail if ${limit} "${step.pattern ?? ""}"`,
+    details: [
+      ...where,
+      "Up to 5 matching lines are copied into the run log, which everyone who can see the run can read.",
+    ],
+  };
+}
+
 /** The account inside a CloudFront distribution ARN (arn:aws:cloudfront::<account>:distribution/<id>), if it is one. */
 function distributionAccount(distribution: string | undefined): string | undefined {
   return /^arn:[^:]*:cloudfront::(\d{12}):distribution\//.exec(distribution ?? "")?.[1];
@@ -445,6 +472,8 @@ function describeAction(step: PlanStep): StepDescription {
       };
     case "ecs-run-task":
       return { ...base, ...runTaskWords(step), unreadable };
+    case "log-check":
+      return { ...base, ...logCheckWords(step), unreadable };
     case "cf-invalidation":
       return {
         ...base,
@@ -490,7 +519,9 @@ function describeAction(step: PlanStep): StepDescription {
     case "verify":
       return {
         ...base,
-        headline: step.url
+        headline: step.health
+          ? `Check the health address ${step.url ?? ""} answers${step.expect_status ? ` ${step.expect_status}` : ""}${step.expect_text ? ` and contains "${step.expect_text}"` : ""}`
+          : step.url
           ? `Check that ${step.url} answers${step.expect_status ? ` ${step.expect_status}` : ""}${step.expect_text ? ` and contains "${step.expect_text}"` : ""}`
           : "Check that the service is healthy",
         details: [],

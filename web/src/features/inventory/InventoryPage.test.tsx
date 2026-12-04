@@ -690,6 +690,33 @@ describe('a service with a lambda block', () => {
   })
 })
 
+describe('a service with a health block', () => {
+  it('shows the health address in the environment detail, with 200 when the block names no status', async () => {
+    server.use(
+      http.get('/api/v1/inventory', () => {
+        const services = inventoryFixture.services.map((service) =>
+          service.name !== 'backend-api'
+            ? service
+            : {
+                ...service,
+                blocks: {
+                  ...service.blocks,
+                  'hetzner-02': { ...service.blocks['hetzner-02']!, health: { url: 'https://api.dev-02.example.com/health', line: 9 } },
+                },
+              },
+        )
+        return HttpResponse.json({ ...inventoryFixture, services })
+      }),
+    )
+    const { table } = await servicesTable()
+    await userEvent.click(serviceToggle(table, 'backend-api'))
+    const toggle = envToggle(table, 'hetzner-02')
+    await userEvent.click(toggle)
+    const detail = document.getElementById(toggle.getAttribute('aria-controls')!)!
+    expect(within(detail).getByText('Health address https://api.dev-02.example.com/health must answer 200')).toBeInTheDocument()
+  })
+})
+
 describe('loading and failure', () => {
   it('shows a loading state, then the inventory', async () => {
     delayNext('GET', '/api/v1/inventory', 100)

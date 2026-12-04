@@ -358,6 +358,21 @@ func jobsShow(args []string, stdout, stderr io.Writer, e env) int {
 			}
 		}
 	}
+	if def != nil && def.OnFailure != nil {
+		s.printf("\nIf the run fails:\n")
+		for _, st := range def.OnFailure.Steps {
+			s.printf("  %s  (%s, group %s)\n", st.Name, st.Use, st.Group)
+			if st.When != "" {
+				s.printf("    when %s\n", st.When)
+			}
+			for _, n := range st.Needs {
+				s.printf("    needs %s\n", n.Step)
+			}
+		}
+		if def.OnFailure.Restore {
+			s.printf("  restore what the run changed, as the person who asked for it\n")
+		}
+	}
 	if len(detail.Problems) > 0 {
 		s.printf("\nProblems:\n")
 		for _, p := range detail.Problems {

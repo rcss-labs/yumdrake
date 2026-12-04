@@ -79,6 +79,11 @@ func ParseSteps(file string, data []byte) (steps StepsFile, problems Problems) {
 				p.problems[len(p.problems)-1].step = stepNameOf(node)
 			}
 		}
+		if value := mappingValue(node, "health"); value != nil && strings.Contains(value.Value, "{param.") {
+			// health picks which service block the step reads, as use picks the action.
+			p.add(value.Line, "{param.%s} cannot be used in health: whether a step checks the service's health block cannot come from a param", paramNameIn(value.Value))
+			p.problems[len(p.problems)-1].step = stepNameOf(node)
+		}
 		if use := mappingValue(node, "use"); use != nil && use.Value == "lambda-deploy" {
 			// Whether from starts with s3:// picks which checks run on it, as use
 			// and do pick them for the whole step.

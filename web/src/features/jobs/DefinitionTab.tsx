@@ -44,13 +44,24 @@ function actionFacts(step: JobStep): string[] {
   if (step.alias) facts.push(`Alias: ${step.alias}`);
   if (step.payload) facts.push(`Payload: ${step.payload}`);
   if (step.qualifier) facts.push(`Qualifier: ${step.qualifier}`);
-  if (step.min || step.max || step.desired)
+  if (step.use !== "log-check" && (step.min || step.max || step.desired))
     facts.push(
       `Sets: ${[step.min && `min ${step.min}`, step.max && `max ${step.max}`, step.desired && `desired ${step.desired}`].filter(Boolean).join(", ")}`,
     );
   if (step.command && step.command.length > 0)
     facts.push(`Command: ${JSON.stringify(step.command)}`);
   if (step.container) facts.push(`Container: ${step.container}`);
+  if (step.pattern) facts.push(`Pattern: ${step.pattern}`);
+  if (step.use === "log-check") {
+    if (step.watch)
+      facts.push(`Watches the log for ${formatDuration(step.watch)}`);
+    const allowed = Number(step.max ?? 0);
+    facts.push(
+      allowed > 0
+        ? `At most ${allowed} matching ${allowed === 1 ? "line" : "lines"} allowed`
+        : "No matching line allowed",
+    );
+  }
   if (step.target) facts.push(`Target: ${step.target}`);
   if (step.account) facts.push(`Account: ${step.account}`);
   if (step.max_objects) facts.push(`At most ${step.max_objects} objects`);
@@ -87,6 +98,7 @@ function actionFacts(step: JobStep): string[] {
   if (step.origin) facts.push(`Switches to origin: ${step.origin}`);
   if (step.paths && step.paths.length > 0)
     facts.push(`Invalidates: ${list(step.paths)}`);
+  if (step.health) facts.push("Checks the health address of each service");
   if (step.url) facts.push(`URL: ${step.url}`);
   if (step.expect_status) facts.push(`Expects status ${step.expect_status}`);
   if (step.expect_text) facts.push(`Expects text: ${step.expect_text}`);
@@ -154,6 +166,8 @@ export function DefinitionTab({ job, routeId, canSync }: DefinitionTabProps) {
   const definition = job.definition;
   const groups = definition?.groups ?? [];
   const steps = definition?.steps ?? [];
+  const failureSteps = definition?.on_failure?.steps ?? [];
+  const restoresOnFailure = definition?.on_failure?.restore === true;
   const groupLabel = (id: string) =>
     groups.find((group) => group.id === id)?.label ?? id;
 
@@ -309,6 +323,34 @@ export function DefinitionTab({ job, routeId, canSync }: DefinitionTabProps) {
               ))}
             </ul>
           </Card>
+          {(failureSteps.length > 0 || restoresOnFailure) && (
+            <Card className="job-section">
+              <h2>If the run fails</h2>
+              {restoresOnFailure && (
+                <p className="job-sub">
+                  Restores what the run changed, as the person who asked for it.
+                </p>
+              )}
+              <ul className="job-list">
+                {failureSteps.map((step) => (
+                  <li key={step.name} aria-label={step.name}>
+                    <div className="job-step-head">
+                      <span className="mono job-name">{step.name}</span>
+                      <Tag className="mono">{step.use}</Tag>
+                    </div>
+                    <div className="job-sub">
+                      Group: {groupLabel(step.group)}
+                    </div>
+                    {stepFacts(step).map((text) => (
+                      <div key={text} className="job-sub">
+                        {text}
+                      </div>
+                    ))}
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
         </div>
       )}
 

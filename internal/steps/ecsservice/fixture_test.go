@@ -35,6 +35,9 @@ type fixture struct {
 	timeout time.Duration
 	// versionless: the manifest service has no version, as the new actions' plans.
 	awsErr error
+	// planURL, when set, is the URL of the step's plan instead of the step's url:
+	// the address a health step took from the service's block.
+	planURL string
 	// noECS makes the manifest service one without ECS fields.
 	noECS bool
 	// urlNet is how the URL check reaches the network.
@@ -62,7 +65,11 @@ func (f *fixture) run(use string) queue.Outcome {
 	if f.noECS {
 		svc.ECSService, svc.PreviousTaskDefinition = "", ""
 	}
-	svc.Steps = []manifest.StepPlan{{Name: f.step.Name, Use: use, URL: f.step.URL, ExpectStatus: f.step.EffectiveExpectStatus(), ExpectText: f.step.ExpectText, Set: f.set}}
+	planned := f.step.URL
+	if f.planURL != "" {
+		planned = f.planURL
+	}
+	svc.Steps = []manifest.StepPlan{{Name: f.step.Name, Use: use, URL: planned, Health: f.step.Health, ExpectStatus: f.step.EffectiveExpectStatus(), ExpectText: f.step.ExpectText, Set: f.set}}
 	raw, err := json.Marshal(manifest.Manifest{ID: "manifest-1", RunID: runID, AWSAccount: account, Services: []manifest.Service{svc}})
 	if err != nil {
 		f.t.Fatal(err)

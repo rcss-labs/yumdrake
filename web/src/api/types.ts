@@ -197,6 +197,8 @@ export interface ServiceEnvironment {
   events?: TagSelector;
   /** The Lambda function, for lambda-deploy and lambda-invoke. */
   lambda?: { function: string; region: string; line?: number };
+  /** The address a verify step with health: true asks. */
+  health?: { url: string; expect_status?: number; expect_text?: string; line?: number };
   env_files: EnvFile[];
   tomls: Toml[];
   line: number;
@@ -267,6 +269,9 @@ export interface JobStep {
   /** ecs-run-task: the command, one item per argument (placeholders allowed), and the container to run it in. */
   command?: string[];
   container?: string;
+  /** log-check: a CloudWatch Logs filter pattern (placeholders allowed) and how long the log is watched (nanoseconds). max (below) is how many matching lines are allowed. */
+  pattern?: string;
+  watch?: number;
   /** s3-action. */
   do?: "get" | "put" | "delete" | "start" | "stop" | "reboot" | "refresh" | "set" | "disable" | "enable";
   /** asg-action set: whole numbers written out, or text with placeholders. */
@@ -313,6 +318,8 @@ export interface JobStep {
   /** cf-invalidation and cf-origin (the distribution). */
   distribution?: string;
   paths?: string[];
+  /** verify: true checks the service's health block instead of the ECS service. */
+  health?: boolean;
   /** cf-origin: the behaviour ("default" or a path pattern) and the origin id it is switched to. */
   behaviour?: string;
   origin?: string;
@@ -405,6 +412,8 @@ export interface JobDefinition {
   /** notify.webhook: where run events are posted. Absent when the job has none. */
   webhook?: JobWebhook;
   steps: JobStep[];
+  /** What happens after a run of the job fails; absent for a job without an on_failure block. */
+  on_failure?: { steps: JobStep[]; restore: boolean } | null;
   /** The steps files the job included, as paths in the repository. Absent when none. */
   includes?: string[];
 }
@@ -880,6 +889,8 @@ export interface RunStep {
   max_parallel: number;
   /** How many tries the step may have in all; 0 for a step without retry. */
   retry_attempts: number;
+  /** True for a step of the job's on_failure block: it runs only after the run has failed. Absent in older fixtures. */
+  on_failure?: boolean;
 }
 
 export interface RunLeg {
@@ -1028,6 +1039,12 @@ export interface SkippedStep {
 
 /** GET /api/v1/runs/{id}, and the answer of every run action. */
 export interface RunDetail extends RunBase {
+  /** When the run released the steps of its on_failure block; null or absent when it did not. */
+  failure_steps_started_at?: string | null;
+  /** Why the automatic restore of a failed run was not made; "" or absent when there is nothing to say. */
+  restore_note?: string;
+  /** The restore run this run started automatically (on_failure.restore); null or absent when none. */
+  automatic_restore_run?: number | null;
   foreign_changes?: ForeignChange[];
   /** Steps the plan leaves out for some services because their when is false there. Always sent; optional for older fixtures. */
   skipped_steps?: SkippedStep[];
@@ -1258,6 +1275,8 @@ export interface PlanSource {
 export interface PlanStep {
   name: string;
   use: string;
+  /** True for a step of the job's on_failure block: it runs only after the run has failed. */
+  on_failure?: boolean;
   do?: string;
   from?: string;
   from_account?: string;
@@ -1296,7 +1315,9 @@ export interface PlanStep {
   replace_all?: boolean;
   distribution?: string;
   paths?: string[];
+  /** verify: the address asked, with the placeholders filled in; health says it came from the service's health block. */
   url?: string;
+  health?: boolean;
   expect_status?: number;
   expect_text?: string;
   /** slack-message: the channel and the message with the placeholders filled in. */
@@ -1336,6 +1357,12 @@ export interface PlanStep {
   container?: string;
   task_definition?: string;
   new_revision?: boolean;
+  /** log-check: the pattern filled in, how many matching lines are allowed (absent: none), how long the log is watched (nanoseconds), and the log groups. A step with `logs_from_task_definition` reads the groups of the service's task definition when it starts; `log_groups` is then what the plan saw there. */
+  pattern?: string;
+  max_matches?: number;
+  watch?: number;
+  log_groups?: PlanLogGroup[];
+  logs_from_task_definition?: boolean;
   /** events-rule: the bus, the rules the plan found and the rules left alone because an AWS service manages them. */
   bus?: string;
   rules?: PlanRule[];
@@ -1407,6 +1434,11 @@ export interface PlanRule {
   schedule?: string;
   /** The rule carries yumdrake:resume: an earlier disable switched it off. */
   resume?: boolean;
+}
+
+export interface PlanLogGroup {
+  group: string;
+  region: string;
 }
 
 export interface PlanInstance {

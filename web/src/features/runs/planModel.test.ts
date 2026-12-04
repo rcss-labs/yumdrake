@@ -337,6 +337,13 @@ describe("describeStep", () => {
     );
   });
 
+  it("words a verify step that took its address from the service's health block", () => {
+    expect(describeStep(step({ use: "verify", health: true, url: "https://api.dev-02.example.com/health", expect_status: 200, expect_text: "ok" })).headline).toBe(
+      "Check the health address https://api.dev-02.example.com/health answers 200 and contains \"ok\"",
+    );
+    expect(describeStep(step({ use: "verify", health: true, url: "https://x.example.com/h" })).headline).toBe("Check the health address https://x.example.com/h answers");
+  });
+
   it("says when the plan could not read what the step works on", () => {
     expect(describeStep(step({ do: "get", from: "s3://b/k", unreadable: true })).unreadable).toBe(
       "The plan could not read what this step works on; see the failed checks.",
@@ -396,6 +403,45 @@ describe("describeStep", () => {
     expect(swapped.details[0]).toBe(
       "Runs a new revision of web:5 with image 111122223333.dkr.ecr.eu-west-1.amazonaws.com/web@sha256:abc",
     );
+  });
+});
+
+describe("describeStep for log-check", () => {
+  const step = (over: Partial<PlanStep>): PlanStep => ({ name: "watch", use: "log-check", pattern: "?ERROR ?panic", watch: 300e9, ...over });
+  const lines = "Up to 5 matching lines are copied into the run log, which everyone who can see the run can read.";
+
+  it("words the limit, the watch and the pinned log group of a logs block", () => {
+    const words = describeStep(
+      step({ max_matches: 5, log_groups: [{ group: "/yumdrake/web", region: "eu-central-1" }] }),
+    );
+    expect(words.headline).toBe('Watch the log for 5 minutes and fail if more than 5 lines match "?ERROR ?panic"');
+    expect(words.details).toEqual(["Log group: /yumdrake/web (eu-central-1)", lines]);
+  });
+
+  it("says any line fails the step when max is left out, and reads one line as one", () => {
+    expect(describeStep(step({ pattern: "ERROR" })).headline).toBe(
+      'Watch the log for 5 minutes and fail if any line matches "ERROR"',
+    );
+    expect(describeStep(step({ max_matches: 1 })).headline).toContain("more than 1 line match");
+  });
+
+  it("says the log groups are read from the task definition when the step starts, and what the plan saw", () => {
+    const seen = describeStep(
+      step({
+        logs_from_task_definition: true,
+        log_groups: [
+          { group: "/ecs/web", region: "eu-west-1" },
+          { group: "/ecs/proxy", region: "eu-central-1" },
+        ],
+      }),
+    );
+    expect(seen.details).toEqual([
+      "Log groups: those of the service's task definition, read when the step starts",
+      "Found there now: /ecs/web (eu-west-1), /ecs/proxy (eu-central-1)",
+      lines,
+    ]);
+    const none = describeStep(step({ logs_from_task_definition: true }));
+    expect(none.details[1]).toBe("None found there now; the step fails if there is still none when it starts");
   });
 });
 

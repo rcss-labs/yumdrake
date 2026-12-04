@@ -49,6 +49,9 @@ account Yumdrake itself runs in).
   reads the log groups in `log_group_names` to show the last lines of a failed task.
   It defaults to false. `ecs-scale` needs no variable: it uses the auto scaling
   permissions the role already has for `ecs-shutdown` and `ecs-resume`.
+  With `enable_log_check` (default false) it reads the log groups in `log_group_names`
+  with `logs:FilterLogEvents` (`log-check`). Finding the log groups of a service's
+  task definition uses `ecs:DescribeServices` and `ecs:DescribeTaskDefinition`, which it has.
   With `enable_lambda` (default false) and the function names in `lambda_function_names` it reads the
   named functions, their versions and aliases, and updates the code of, publishes a version of, points an alias of and calls
   those functions (`lambda-deploy`, `lambda-invoke`), in any region of this account, and no other function. It also reads object

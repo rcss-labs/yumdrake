@@ -217,7 +217,7 @@ environments:
 
 `ecs_service` and `ecr_repository` come as a pair: write both or neither. With only one of them Yumdrake says that the other is missing.
 
-A step that acts on an ECS service, such as `ecs-deploy`, cannot run for a service without one. The parser says so when you write the job: `step "roll" uses ecs-deploy, but service "landing" has no ecs_service in environment "dev-01"`. The actions for this kind of service are `s3-action`, `run-code`, `s3-publish`, `cf-invalidation`, `copy-config` and `verify` with a `url`.
+A step that acts on an ECS service, such as `ecs-deploy`, cannot run for a service without one. The parser says so when you write the job: `step "roll" uses ecs-deploy, but service "landing" has no ecs_service in environment "dev-01"`. The actions for this kind of service are `s3-action`, `run-code`, `s3-publish`, `cf-invalidation`, `copy-config` and `verify` with a `url` or with `health: true`.
 
 > **Why allow a service with no ECS fields?** A job is a list of services and what to do with them. A website is a service too: it has a name, it exists in some environments, it has a version and it has config. Treating it as a service means it gets the same plan, approval, permissions and history as everything else.
 
@@ -274,6 +274,25 @@ environments:
 ```
 
 Two services in one environment cannot have the same selector (the same region and the same tags; for `events`, also the same bus): Yumdrake refuses the inventory, naming both services. Selectors that differ but overlap, such as `Role: web` and `Role: web, Env: dev`, are allowed, and a machine that matches both can be acted on by two jobs; the run locks are per selector, so those runs do not wait for each other. Terminated instances are ignored. The machines are found again every time a job is planned, so a new instance with the right tags is picked up without a change to the file.
+
+### Block: logs
+
+The `log-check` step reads a CloudWatch log group. Without a `logs` block a service that has an ECS service uses the log groups of its current task definition: the `awslogs` driver's `awslogs-group` of each container, in the region its options name or the service's own. Add a block to name the group yourself, for a service that logs elsewhere or has no ECS service:
+
+```yaml
+environments:
+  dev-01:
+    logs:
+      group: /yumdrake/worker
+      region: eu-central-1
+```
+
+| Line | Meaning |
+| --- | --- |
+| `group:` | The log group's name: letters, digits and `. - _ / #`, at most 512 characters. Required. |
+| `region:` | The AWS region of the group. Required. The account is the environment's own. |
+
+A service with neither a `logs` block nor an ECS service gets no `log-check` leg. If no service of the group has either in an environment the job may run in, Yumdrake refuses the job.
 
 ### Block: vars
 
@@ -652,11 +671,12 @@ Placeholders work in these fields, and only in these:
 | `asg-action` | `min`, `max` and `desired` with `do: set`. The text must fill in to a whole number from 0 to 10000. |
 | `ecs-scale` | `min`, `max` and `desired`, as for `asg-action`. |
 | `ecs-run-task` | Every item of `command`. |
+| `log-check` | `pattern`. A JSON filter pattern writes its braces doubled, `'{{ $.level = "ERROR" }}'`; a single brace is a placeholder. |
 | `run-code` | The values of `env`. |
 | `s3-publish` | `to` and `to_account`. |
 | `cf-invalidation` | `distribution` and every item of `paths`. |
 | `cf-origin` | `distribution`, `behaviour` and `origin`. |
-| `verify` | `url`. |
+| `verify` | `url`. The `url` of a service's `health` block takes only `{env}`, `{label}`, `{service}`, `{account}` and the service's vars (not `{input.x}`, `{version}`, `{run}`, `{steps.x}` or `{param.x}`). The plan still checks that the service's ECS service exists when it has one, also for a job with only health steps. |
 
 The output of an earlier `run-code` step, `{steps.<step>.<name>}`, works only in the values of `env` of `run-code`, `text` of `slack-message`, the items of `command` of `ecs-run-task` and `payload` of `lambda-invoke`, and is filled in when the leg starts, not when the run is planned. See [Pass a value from one step to the next](pass-a-value-from-one-step-to-the-next.md).
 
@@ -790,7 +810,7 @@ Two things to know. `verify` never changes anything, so it is safe to run at any
 
 #### Checking an address
 
-`verify` can also ask a web address instead of ECS, or as well. Use it for a website: the question is not whether a service is running, but whether the page is there.
+`verify` can also ask a web address instead of ECS, or as well. If every job asks the same address of a service, write it once on the service, as a `health` block, and let the steps point at it (see "One address for every job" below). Use it for a website: the question is not whether a service is running, but whether the page is there.
 
 ```yaml
 steps:
@@ -815,6 +835,37 @@ What happens for each service: Yumdrake asks the address from the runner on ever
 The address is asked from the runner, so it must be one the runner can reach. Yumdrake refuses addresses that would turn the check against the runner itself or the cloud: loopback (`127.0.0.1`), link-local (including the metadata service at `169.254.169.254`), unspecified, multicast and the IPv6 metadata range. The step fails at once with `the URL resolves to an address verify may not call`. Private addresses (`10.x`, `172.16.x`, `192.168.x`) are allowed, so you can check an internal site. Your administrator can narrow this further; then a refused address fails with `the URL is not allowed by the runner's settings`.
 
 The check sends no credentials, follows redirects only within the same host name, and never writes the answer to a log. A connection that fails says `could not reach <url>`, whatever the reason.
+
+**One address for every job.**
+
+Put the address on the service, in the environment it belongs to:
+
+```yaml
+# services/api.yaml
+environments:
+  dev-02:
+    ecs_service: arn:aws:ecs:eu-central-1:111111111111:service/cluster/api
+    ecr_repository: 111111111111.dkr.ecr.eu-central-1.amazonaws.com/api
+    health:
+      url: "https://api.dev-02.example.com/health"
+      expect_status: 200
+      expect_text: '"ok"'
+```
+
+```yaml
+# a job
+  - name: check
+    use: verify
+    group: backends
+    health: true
+```
+
+| Line | Meaning |
+| --- | --- |
+| `health:` (service) | The address of this service in this environment. `url` is required and an `http://` or `https://` address like a step's `url`, but only `{env}`, `{label}`, `{service}`, `{account}` and the service's vars work in it; any other placeholder (`{input.x}`, `{version}`, `{run}`, `{steps.x.y}`, `{param.x}`) is refused when the service file is read. `expect_status` and `expect_text` are optional and mean what they mean on the step. |
+| `health: true` (step) | Check the service's `health` block instead of the ECS service. Not together with `url`. `false` is the same as leaving it out. |
+
+The step takes the block's address, status and text. A value on the step wins over the block's: with `expect_status: 204` on the step and `expect_status: 200` in the block, 204 is expected. `stable_for`, `timeout`, `retry` and `when` work as on a step with a `url`. The step checks only the address: it reads nothing of the ECS service. It runs only for services that have a `health` block in the run's environment, and a service without one gets no leg for it, so one job can cover services with and without the block. A group in which no service has the block in any environment the job may run in is refused when the files are read. The plan shows the filled-in address for each service, and the service's page in the inventory shows the block.
 
 > **Why does the step ask again on every look and not once?** A site can be up for a second and then break. A page that was cached before the invalidation, or a deployment that is still spreading, can answer wrongly for a short time. Asking again until the answer has been right for `stable_for` is how a person would check it too.
 
@@ -921,6 +972,50 @@ The step succeeds when the container exits with 0 and the task was stopped only 
 **A task is never started twice.** If the call that starts the task gets no answer, or the runner dies while it waits, Yumdrake looks for the task tagged with this leg and follows it. A start that may have happened and shows no task ends the leg as unknown, and you decide, as for any unknown outcome (see [Handle a failed or unknown run](handle-a-failed-or-unknown-run.md)). A cancel stops the task, and so does the `timeout` (the runner's rollout timeout when you do not set one), counted from the first start, also after a takeover. A migration the cancel interrupted is not undone: the step is not covered by Restore.
 
 **Access.** Set `enable_ecs_run_task = true` (and name the log groups in `log_group_names` to see log lines) in the target account's Terraform. See [Connect an AWS account](connect-an-aws-account.md).
+
+### Action: log-check
+
+`log-check` watches a service's log for a while and fails when a pattern shows up too often. After a deploy a health URL can be green while the log fills with errors; this step is the check for that. It changes nothing.
+
+```yaml
+steps:
+  - name: watch-errors
+    use: log-check
+    group: backends
+    pattern: '?ERROR ?panic'
+    max: 5
+    watch: 5m
+    needs:
+      - step: deploy
+        scope: service
+```
+
+| Field | Meaning |
+| --- | --- |
+| `pattern` | A CloudWatch Logs **filter pattern**: the syntax of the filter box in the console. 1 to 500 characters, placeholders allowed (vars, built-in ones and `{param.x}`, but not `{input.x}`: `pattern cannot use an input: whoever starts the run could switch the check off`). Required. |
+| `max` | How many matching lines are allowed: a whole number from 0 to 10000. Left out: 0, so one match fails the step. |
+| `watch` | How long the log is watched: from `1m` to `1h`. Required. |
+
+Three patterns to start from (the match is on the text of each log event):
+
+- `ERROR` matches events that contain the word ERROR.
+- `?ERROR ?panic` matches events that contain ERROR or panic (each `?` term is an alternative).
+- `'{{ $.level = "ERROR" }}'` matches JSON events whose `level` field is ERROR. Braces are doubled because a single brace starts a [placeholder](#placeholders); the pattern reaches CloudWatch with single braces. Write the whole pattern in quotes.
+
+How it counts:
+
+- The leg counts the events that match from the moment it starts until `watch` has passed, reading about every 15 seconds. It fails as soon as the count is above `max`, with `<n> log lines matched "<pattern>" in <group>, more than the <max> allowed`, and succeeds when `watch` has passed otherwise. With several log groups the count is the total.
+- An event is counted once, however the reads overlap or the pages split it, and an event that CloudWatch shows a little late is still counted. The last read begins a minute after `watch` has ended, so the step ends about a minute after `watch`; an event stamped inside the watch that CloudWatch shows later than that is not seen.
+- The start time is the leg's start. It is kept when a runner dies and another takes the leg over, so the watch does not begin again.
+- Cancelling stops the watch. `when` works. `timeout` is not taken (`watch` is the length) and neither is `retry`: a leg that failed on the count would get a second window and could pass. Failed reads are already repeated inside the leg.
+
+Which log groups: the service's `logs` block, or, without one, the `awslogs` groups of the containers of the service's current task definition, read when the leg starts so that a deploy earlier in the run is seen. A service with neither gets no leg. A leg that finds no log group fails (`no log group to watch`), and a leg whose reads fail for more than 2 minutes in a row fails with that reason: the step never reports success without having read. Throttling, server trouble and connection errors are repeated; an error that waiting cannot cure (an invalid pattern, access denied, a log group that does not exist) fails the leg at once with the error code.
+
+**What is shown.** The run log shows the first 5 matching lines, each cut to 300 characters, and the count. These lines are shown to everyone who can see the run, so do not use a pattern that matches lines with secrets or personal data. Nothing else from the log is stored.
+
+**Access.** Set `enable_log_check = true` and name the log groups in `log_group_names` in the target account's Terraform. The permission covers log groups of the account in its configured region only: a container whose `awslogs-region` names another region cannot be read. See [Connect an AWS account](connect-an-aws-account.md).
+
+Not covered: regular expressions beyond what filter patterns give, metric alarms, logs outside CloudWatch, and watching before the step starts.
 
 ### Action: ec2-action
 
@@ -1507,7 +1602,7 @@ How many legs of this step may run at the same time. Without it the step sets no
     timeout: 30m
 ```
 
-How long the step waits for one service before it gives up. Without it the wait is 15 minutes, except for `s3-action`, `run-code` and `s3-publish`, which wait 30 minutes. `run-code` accepts at most 6 hours. `timeout` is allowed on every action except `copy-config`, which does not wait for anything.
+How long the step waits for one service before it gives up. Without it the wait is 15 minutes, except for `s3-action`, `run-code` and `s3-publish`, which wait 30 minutes. `run-code` accepts at most 6 hours. `timeout` is allowed on every action except `copy-config`, which does not wait for anything, and `log-check`, whose `watch` is its length.
 
 > **Why change it?** A service with many tasks or a slow start-up can need more than 15 minutes to roll. Raise the timeout for that step, so that a slow but healthy rollout is not reported as a failure.
 
@@ -1526,6 +1621,22 @@ How long the step waits for one service before it gives up. Without it the wait 
 A check that fails once because a service was still warming up, or a download that hit a network blip, would fail the whole run. With `retry` the leg that failed waits `wait` and is tried again, up to `attempts` tries in all, and starts clean each time. The log says `Try 1 of 3 failed: <reason>. Trying again in 30s.`, the run page shows `try 2 of 3`, and a leg that passed later says `succeeded on try 2`. If the last try fails, the run fails with the last reason, starting `after 3 tries: `. `timeout` applies to each try, and steps that `need` this step wait through the tries.
 
 Only for actions that are safe to repeat: `verify`, `git-checkout`, `run-code`, `cf-invalidation`, `ecs-scale`, `ecr-promote` and `s3-action` with `do: get`. An unknown outcome and a cancelled run are never tried again. `run-code` also has `retries_on_interruption` for a Spot reclaim inside one try; `retry` counts whole failed tries on top of it.
+
+### Optional block: on_failure
+
+`on_failure` sits next to `steps` and holds steps that run only after a run has failed, and whether Yumdrake then restores what the run changed:
+
+```yaml
+on_failure:
+  steps:
+    - name: start-cron-again
+      use: events-rule
+      group: schedulers
+      do: enable
+  restore: true
+```
+
+Up to 10 steps, any action except `copy-config`, `ecs-deploy`, `lambda-deploy`, `s3-publish` and `ecr-promote`. They may `need` each other but not the ordinary steps, and ordinary steps may not need them. They run when every ordinary step is over and the run failed or partly failed, never for a succeeded or cancelled run or one with an unknown outcome. See [Clean up after a failed run](clean-up-after-a-failed-run.md) and the [YAML reference](../yaml-reference.md#on_failure).
 
 ### Optional: when
 
@@ -1786,6 +1897,26 @@ steps:
 ```
 
 The run succeeds only when the service is still healthy 30 seconds after the rollout. The check starts for each service as soon as that service has rolled.
+
+### Watch the log after a deploy
+
+```yaml
+steps:
+  - name: roll
+    use: ecs-deploy
+    group: backends
+  - name: watch-errors
+    use: log-check
+    group: backends
+    pattern: '?ERROR ?panic'
+    max: 5
+    watch: 5m
+    needs:
+      - step: roll
+        scope: service
+```
+
+The check starts for each service as soon as that service has rolled, and fails the run if more than 5 matching lines appear in the next 5 minutes. See [Action: log-check](#action-log-check).
 
 ### Change config without a new version
 
@@ -2095,6 +2226,8 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `folder is required, for example folder: Backend` | Add a `folder:` line to the job file. |
 | `timeout is not allowed on copy-config steps, but step "x" uses "copy-config"` | Remove `timeout` from the `copy-config` step. The other actions accept it. |
 | `stable_for is only allowed on verify steps, but step "x" uses "y"` | Remove `stable_for`, or change the step to `use: verify`. |
+| `timeout is not allowed on log-check steps, because watch is its length` | Remove `timeout` and set `watch`. |
+| `step "x" uses log-check, but no service of group "g" has a logs block or an ECS service in an environment the job may run in` | Add a `logs` block, or an ECS service, to a service of the group. |
 | `count is only allowed on ecs-resume steps, but step "x" uses "y"` | Remove `count`, or change the step to `use: ecs-resume`. |
 | `group "x" takes no version: none of its steps deploys a version` | You gave a version to a group that only restarts, checks, stops or starts services. Leave the version out. |
 | `needs scope "service" requires the same group` | A `scope: service` need joins two steps of different groups. Use the same group, or remove the scope. |
@@ -2143,6 +2276,7 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `environments.<env>.ecs_service` | With `ecr_repository` | A full ECS service ARN, in the environment's account. Write both or neither. |
 | `environments.<env>.ecr_repository` | With `ecs_service` | A full ECR repository address. |
 | `environments.<env>.lambda` | With `lambda-deploy` or `lambda-invoke` | `function` (a function name, no ARN, no qualifier) and `region`. Two services of one environment may not name the same function. |
+| `environments.<env>.logs` | No | `group` (a CloudWatch log group name, at most 512 characters) and `region`. The group `log-check` reads; without it, the `awslogs` groups of the service's task definition. |
 | `environments.<env>.ec2`, `environments.<env>.asg`, `environments.<env>.events` | No | `region` (an AWS region) and `tags` (1 to 10 entries; a key does not start with `aws:`); `events` also takes `bus` (an event bus name, default `default`). Used by `ec2-action`, `asg-action` and `events-rule`. |
 | `environments.<env>.vars` | No | Names (lower-case letters, digits, underscores, at most 32, not a built-in) to text of at most 256 bytes. At most 64 per environment. |
 | `environments.<env>.env_files[]` | No | `name`, `source_env_path` (`<owner>/<repo>/<path>`) and `destination_env_path` (`s3://<bucket>/<key>`). |
@@ -2163,19 +2297,22 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `approval.slack` | No | A channel starting with `#`, in quotes, or `none`. |
 | `notify.slack` | No | A channel name starting with `#`, in quotes. Also used for approval messages when `approval.slack` is not set. |
 | `steps[].name` | Yes | A name, unique in the job. |
-| `steps[].use` | Yes | An action: `copy-config`, `ecr-promote`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ecs-scale`, `ecs-run-task`, `ec2-action`, `asg-action`, `events-rule`, `lambda-deploy`, `lambda-invoke`, `github-workflow`, `s3-action`, `run-code`, `s3-publish`, `cf-invalidation` or `slack-message`. |
+| `steps[].use` | Yes | An action: `copy-config`, `ecr-promote`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ecs-scale`, `ecs-run-task`, `log-check`, `ec2-action`, `asg-action`, `events-rule`, `lambda-deploy`, `lambda-invoke`, `github-workflow`, `s3-action`, `run-code`, `s3-publish`, `cf-invalidation` or `slack-message`. |
 | `steps[].alias`, `steps[].qualifier`, `steps[].payload` | No | `alias` on `lambda-deploy`; `qualifier` and `payload` on `lambda-invoke`. See [Action: lambda-deploy](#action-lambda-deploy). |
 | `steps[].group` | Yes | A group id from `groups`. |
 | `steps[].needs` | No | Step names, or mappings with `step` and `scope` (`step` or `service`). |
 | `steps[].max_parallel` | No | At least 1. Left out: no limit. |
 | `steps[].when` | No | A one-line condition in quotes, for example `'{label} == "prod"'`. The step runs for a service only when it is true. |
-| `steps[].timeout` | No | A duration. On every action except `copy-config`. Left out: 15 minutes (30 for `s3-action`, `run-code` and `s3-publish`). At most 6 hours on `run-code`. |
+| `steps[].timeout` | No | A duration. On every action except `copy-config` and `log-check`. Left out: 15 minutes (30 for `s3-action`, `run-code` and `s3-publish`). At most 6 hours on `run-code`. |
 | `steps[].retry` | No | `attempts` (2 to 5) and `wait` (`0s` to `10m`, default `10s`). Only on `verify`, `git-checkout`, `run-code`, `cf-invalidation`, `ecs-scale`, `ecr-promote` and `s3-action` with `do: get`. |
 | `steps[].channel`, `steps[].text` | With `slack-message` | The channel, starting with `#` and in quotes, and the message (1 to 2000 characters; placeholders work). |
 | `steps[].stable_for` | No | A duration from 1 second to 1 hour. Only on `verify` steps. Left out: 30 seconds. |
 | `steps[].count` | No | A whole number from 1 to 10000. Only on `ecs-resume` and `asg-action` steps. Used only when nothing was recorded. |
 | `steps[].do` | With `s3-action`, `ec2-action`, `asg-action` and `events-rule` | `s3-action`: `get`, `put` or `delete`. `ec2-action`: `start`, `stop` or `reboot`. `asg-action`: `start`, `stop`, `refresh` or `set`. `events-rule`: `disable` or `enable`. |
 | `steps[].min`, `steps[].max`, `steps[].desired` | With `asg-action` `set` and `ecs-scale`, at least one | A whole number from 0 to 10000, or a placeholder that fills in to one. |
+| `steps[].pattern` | With `log-check` | A CloudWatch Logs filter pattern, 1 to 500 characters; placeholders work. |
+| `steps[].watch` | With `log-check` | A duration from `1m` to `1h`. |
+| `steps[].max` | No | On `log-check`: how many matching lines are allowed, 0 to 10000, default 0. (On `asg-action` `set` and `ecs-scale` it is a size: see above.) |
 | `steps[].command` | With `ecs-run-task` | A list of 1 to 50 texts of at most 1024 characters; placeholders in each. One item is one argument. |
 | `steps[].container` | No | `ecs-run-task` only: the container that runs `command`. Left out: the only essential container. |
 | `steps[].from` | With `get`, `put` and `s3-publish` | `get`: an S3 location. `put` and `s3-publish`: a workspace path. Placeholders only in an S3 location. |
