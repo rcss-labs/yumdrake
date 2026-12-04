@@ -202,6 +202,32 @@ describe("the job page", () => {
     expect(within(first).getByText("Up to 4 at a time")).toBeInTheDocument();
   });
 
+  it("shows which events the job notifies and the webhook's host, never its path or secret", async () => {
+    const definition = mockState().jobs.find((job) => job.id === 1)!.definition!;
+    definition.notify_on = ["failed", "needs_reconciliation"];
+    definition.webhook = {
+      url: "https://hooks.example.com/services/T0/B0/token-in-the-path",
+      secret: "deploy_hook_key",
+      line: 7,
+    };
+    renderJob("/jobs/deploy-backend?tab=definition");
+    const panel = await definitionPanel();
+    expect(
+      within(panel).getByText("Notifies on: failed, needs_reconciliation"),
+    ).toBeInTheDocument();
+    expect(
+      within(panel).getByText("Webhook: hooks.example.com, signed with deploy_hook_key"),
+    ).toBeInTheDocument();
+    expect(panel).not.toHaveTextContent("token-in-the-path");
+  });
+
+  it("says every event is sent when the job has no notify.on", async () => {
+    renderJob("/jobs/deploy-backend?tab=definition");
+    const panel = await definitionPanel();
+    expect(within(panel).getByText("Notifies on: every event")).toBeInTheDocument();
+    expect(within(panel).queryByText(/^Webhook:/)).not.toBeInTheDocument();
+  });
+
   it("shows how long a verify step needs a healthy service and the fallback count of a resume step", async () => {
     makeTwoGroupJob();
     const steps = mockState().jobs.find((job) => job.id === 1)!.definition!
