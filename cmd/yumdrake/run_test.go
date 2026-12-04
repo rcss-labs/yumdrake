@@ -744,6 +744,15 @@ func TestDescribeStepSaysWhatEachGenericStepWillDoInPlainWords(t *testing.T) {
 			[]string{"invalidate /*", "arn:aws:cloudfront::666677778888:distribution/E1"}},
 		{"url check", stepmf.StepPlan{Name: "check", Use: "verify", URL: "https://x.example.com/", ExpectStatus: 200, ExpectText: "Welcome"},
 			[]string{"https://x.example.com/", "200", `"Welcome"`}},
+		{"slack message", stepmf.StepPlan{Name: "tell", Use: "slack-message", Channel: "#support", Text: "site 1.2.3 is going to prod"},
+			[]string{`post to #support: "site 1.2.3 is going to prod"`}},
+		{"slack message with a value that Slack would have escaped", stepmf.StepPlan{Name: "tell", Use: "slack-message", Channel: "#support",
+			Text: "hi &lt;!channel&gt;", TextShown: "hi <!channel>"},
+			[]string{`post to #support: "hi <!channel>"`}},
+		{"retry", stepmf.StepPlan{Name: "check", Use: "verify", URL: "https://x.example.com/", ExpectStatus: 200, Retry: &stepmf.PlannedRetry{Attempts: 3, Wait: 30 * time.Second}},
+			[]string{"https://x.example.com/", "tried up to 3 times in all", "waiting 30s before each new try"}},
+		{"retry without a wait", stepmf.StepPlan{Name: "check", Use: "verify", URL: "https://x.example.com/", ExpectStatus: 200, Retry: &stepmf.PlannedRetry{Attempts: 2}},
+			[]string{"tried up to 2 times in all", "without waiting"}},
 		{"unreadable", stepmf.StepPlan{Name: "pull", Use: "s3-action", Do: "get", Unreadable: true}, []string{"could not read"}},
 		{"stop instances", stepmf.StepPlan{Name: "night", Use: "ec2-action", Do: "stop", Instances: []stepmf.PinnedInstance{
 			{ID: "i-0abc", Name: "jumphost-1", State: "running"}, {ID: "i-0abd", Name: "jumphost-2", State: "running"}, {ID: "i-0abe", State: "stopped"}}},
@@ -761,6 +770,14 @@ func TestDescribeStepSaysWhatEachGenericStepWillDoInPlainWords(t *testing.T) {
 		{"start a group that already runs is left alone", stepmf.StepPlan{Name: "n", Use: "asg-action", Do: "start", Count: 3,
 			Groups: []stepmf.PinnedGroup{{Name: "workers-dev", Min: 1, Max: 4, Desired: 2}}},
 			[]string{"Leave workers-dev alone: nothing was recorded and it already wants 2 instances"}},
+		{"scale a service", stepmf.StepPlan{Name: "size", Use: "ecs-scale", Set: &stepmf.GroupSizes{Min: i32(2), Desired: i32(6)}},
+			[]string{"set the service to min 2, desired 6", "Not covered by Restore."}},
+		{"run a task as it is", stepmf.StepPlan{Name: "migrate", Use: "ecs-run-task", Command: []string{"./manage", "migrate", "a b"}, Container: "app",
+			TaskDefinition: "arn:aws:ecs:eu-west-1:111122223333:task-definition/web:5"},
+			[]string{`run ["./manage","migrate","a b"] in container "app"`, "task definition web:5 as it is now", "Not covered by Restore."}},
+		{"run a task from a new revision", stepmf.StepPlan{Name: "migrate", Use: "ecs-run-task", Command: []string{"./manage"}, Container: "app", NewRevision: true,
+			Image: "111122223333.dkr.ecr.eu-west-1.amazonaws.com/web@sha256:abc", TaskDefinition: "arn:aws:ecs:eu-west-1:111122223333:task-definition/web:5"},
+			[]string{"a new revision of web:5 with image 111122223333.dkr.ecr.eu-west-1.amazonaws.com/web@sha256:abc"}},
 		{"refresh a group", stepmf.StepPlan{Name: "n", Use: "asg-action", Do: "refresh", Groups: []stepmf.PinnedGroup{{Name: "workers-dev"}}},
 			[]string{"Refresh the instances of workers-dev", "Not covered by Restore."}},
 	}
@@ -789,3 +806,36 @@ func TestDescribeChangeOfAServiceWithoutECSNamesTheVersionAlone(t *testing.T) {
 }
 
 func i32(n int32) *int32 { return &n }
+
+func TestDescribeStepSaysWhatTheLambdaStepsWillDo(t *testing.T) {
+	deployed := &stepmf.PlannedLambda{Function: "orders-fn", Region: "eu-west-1", PackageType: "Zip", CodeSHA256: "abc=", Alias: "live", AliasVersion: "7", Restorable: true}
+	cases := []struct {
+		name string
+		step stepmf.StepPlan
+		want []string
+	}{
+		{"zip in S3", stepmf.StepPlan{Name: "d", Use: "lambda-deploy", From: "s3://builds/orders/1.zip", Lambda: deployed,
+			Source: &stepmf.PinnedSource{Count: 1, Objects: []stepmf.PinnedObject{{Key: "orders/1.zip", ETag: `"e"`, VersionID: "v9"}}}},
+			[]string{"Deploy s3://builds/orders/1.zip (version v9) to function orders-fn in eu-west-1", "alias live is moved from version 7", "Restore points the alias back"}},
+		{"workspace folder", stepmf.StepPlan{Name: "d", Use: "lambda-deploy", From: "src/dist", Lambda: deployed},
+			[]string{`workspace "src/dist" (zipped when the step runs, at most 50 MB)`}},
+		{"image without alias", stepmf.StepPlan{Name: "d", Use: "lambda-deploy", Lambda: &stepmf.PlannedLambda{Function: "orders-fn", Region: "eu-west-1", PackageType: "Image", Image: "1.dkr.ecr.eu-west-1.amazonaws.com/orders@sha256:abc"}},
+			[]string{"container image 1.dkr.ecr.eu-west-1.amazonaws.com/orders@sha256:abc", "a version is published, but no alias is moved", "Not covered by Restore."}},
+		{"invoke", stepmf.StepPlan{Name: "i", Use: "lambda-invoke", Payload: `{"a":1}`, Qualifier: "live", ExpectText: "ok", Lambda: &stepmf.PlannedLambda{Function: "orders-fn", Region: "eu-west-1"}},
+			[]string{"Call function orders-fn:live in eu-west-1 with {\"a\":1}", `must contain "ok"`, "never repeated", "Not covered by Restore."}},
+		{"invoke without payload", stepmf.StepPlan{Name: "i", Use: "lambda-invoke", Lambda: &stepmf.PlannedLambda{Function: "orders-fn", Region: "eu-west-1"}},
+			[]string{"Call function orders-fn in eu-west-1 with {};"}},
+		{"restore", stepmf.StepPlan{Name: "restore-lambda-d", Use: "restore-lambda", RestoreLambda: &stepmf.RestoreLambda{SourceRun: 7, Function: "orders-fn", Region: "eu-west-1", Alias: "live", BackTo: "7", SetVersion: "8"}},
+			[]string{"point alias live of function orders-fn in eu-west-1 back at version 7 (run #7 moved it to version 8)", "left as it is"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := describeStep(tc.step)
+			for _, fragment := range tc.want {
+				if !strings.Contains(got, fragment) {
+					t.Errorf("describeStep = %q, want it to contain %q", got, fragment)
+				}
+			}
+		})
+	}
+}

@@ -35,9 +35,11 @@ Yumdrake is a YAML-driven deployment tool for Amazon ECS. This folder is the ful
 | [Schedule a run](how-to/schedule-a-run.md) | Start a run later, once or every week, with the authority of the person who saved the schedule. |
 | [Deploy from the web](how-to/deploy-from-the-web.md) | Plan, review and start a run in the browser. |
 | [Deploy from the CLI or a pipeline](how-to/deploy-from-the-cli-or-a-pipeline.md) | Tokens, exit codes and `-o json`. |
+| [Deploy a Lambda function](how-to/deploy-a-lambda-function.md) | Deploy a function from an S3 zip, from Git or from an image, call it, and restore the alias. |
 | [Deploy a frontend](how-to/deploy-a-frontend.md) | Build a website from a zip in S3, publish it, clear the CDN and check the address. |
 | [Share steps between jobs](how-to/share-steps-between-jobs.md) | Write steps once in a steps file and include it in many jobs. |
 | [Stop and start services](how-to/stop-and-start-services.md) | Shut services down, start them again, restart them and check their health; stop and start EC2 instances and Auto Scaling groups found by tag. |
+| [Pause scheduled rules during a deploy](how-to/pause-scheduled-rules-during-a-deploy.md) | Switch EventBridge rules found by tag off before a deploy and on again afterwards. |
 | [Handle a failed or unknown run](how-to/handle-a-failed-or-unknown-run.md) | Check again, reconcile, re-run, release locks. |
 | [Restore a previous version](how-to/restore-a-previous-version.md) | Put a run's services back as they were. |
 | [Read logs and the System health page](how-to/read-logs-and-system-health.md) | Where to look when something is wrong. |

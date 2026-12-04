@@ -101,6 +101,8 @@ test('a run with a failing service starts at once, is watched and read, and a sl
   const failed = page.getByRole('region', { name: 'What failed' })
   await expect(failed).toContainText('backend-api')
   await expect(failed).toContainText('the new tasks did not become healthy')
+  // The job has a step that runs only in prod: this run is in a dev environment, so the plan says it left the step out.
+  await expect(page.getByText('warm-cache is skipped for backend-api: when {label} == "prod", and {label} is "dev"')).toBeVisible()
   await shots(page, 'run-failed')
   expect(await page.evaluate(() => (window as unknown as { __noReload?: boolean }).__noReload), 'the page was reloaded').toBe(true)
 

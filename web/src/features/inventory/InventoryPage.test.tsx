@@ -662,6 +662,34 @@ describe('the services tab for a service with only EC2 instances', () => {
   })
 })
 
+describe('a service with a lambda block', () => {
+  it('shows the function and its region, and does not say the service has no ECS service', async () => {
+    server.use(
+      http.get('/api/v1/inventory', () => {
+        const services = inventoryFixture.services.map((service) =>
+          service.name !== 'backend-api'
+            ? service
+            : {
+                ...service,
+                blocks: {
+                  ...service.blocks,
+                  'hetzner-02': { ...service.blocks['hetzner-02']!, ecs_service: '', ecr_repository: '', lambda: { function: 'orders-handler-dev', region: 'eu-west-1', line: 6 } },
+                },
+              },
+        )
+        return HttpResponse.json({ ...inventoryFixture, services })
+      }),
+    )
+    const { table } = await servicesTable()
+    await userEvent.click(serviceToggle(table, 'backend-api'))
+    const toggle = envToggle(table, 'hetzner-02')
+    await userEvent.click(toggle)
+    const detail = document.getElementById(toggle.getAttribute('aria-controls')!)!
+    expect(within(detail).getByText('Lambda function orders-handler-dev in eu-west-1')).toBeInTheDocument()
+    expect(within(detail).queryByText(/this service has no ECS service/)).not.toBeInTheDocument()
+  })
+})
+
 describe('loading and failure', () => {
   it('shows a loading state, then the inventory', async () => {
     delayNext('GET', '/api/v1/inventory', 100)

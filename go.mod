@@ -14,7 +14,9 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/ecr v1.70.0
 	github.com/aws/aws-sdk-go-v2/service/ecs v1.106.2
 	github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2 v1.65.2
+	github.com/aws/aws-sdk-go-v2/service/eventbridge v1.55.14
 	github.com/aws/aws-sdk-go-v2/service/kms v1.63.2
+	github.com/aws/aws-sdk-go-v2/service/lambda v1.118.3
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.117.0
 	github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.44.0
 	github.com/aws/aws-sdk-go-v2/service/sts v1.53.2
@@ -32,7 +34,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.11 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.15 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.15 // indirect
-	github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.14 // indirect
+	github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.15 // indirect
 	github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.27 // indirect
 	github.com/aws/aws-sdk-go-v2/service/internal/checksum v1.11.15 // indirect
 	github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.15 // indirect

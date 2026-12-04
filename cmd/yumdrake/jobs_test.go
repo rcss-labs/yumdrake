@@ -324,3 +324,14 @@ func TestJobLookupExactPathWins(t *testing.T) {
 		t.Errorf("job 4 was fetched %d times, want 1", len(got))
 	}
 }
+
+func TestJobsShowPrintsTheWhenOfAStep(t *testing.T) {
+	h, api := apiHarness(t)
+	detail := jobDetailFixture()
+	definition := detail["definition"].(map[string]any)
+	steps := definition["steps"].([]map[string]any)
+	steps[0]["when"] = `{label} == "prod"`
+	api.reply("GET /api/v1/jobs/{id}", 200, detail)
+	_, stdout, _ := h.run("jobs", "show", "roll-backends")
+	contains(t, "when", stdout, `when {label} == "prod"`)
+}

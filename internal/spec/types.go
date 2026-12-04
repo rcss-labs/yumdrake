@@ -118,8 +118,14 @@ type ServiceEnv struct {
 	Vars          map[string]string `json:"vars,omitempty"`
 	// EC2 and ASG name EC2 instances and Auto Scaling groups by tags, for the
 	// ec2-action and asg-action steps; nil when the environment has none.
-	EC2      *TagSelector `json:"ec2,omitempty"`
-	ASG      *TagSelector `json:"asg,omitempty"`
+	EC2 *TagSelector `json:"ec2,omitempty"`
+	ASG *TagSelector `json:"asg,omitempty"`
+	// Lambda names the function the lambda-deploy and lambda-invoke steps act
+	// on; nil when the environment has none.
+	Lambda *LambdaBlock `json:"lambda,omitempty"`
+	// Events names EventBridge rules by tags (and optionally a bus), for the
+	// events-rule step; nil when the environment has none.
+	Events   *TagSelector `json:"events,omitempty"`
 	EnvFiles []EnvFile    `json:"env_files"`
 	Tomls    []Toml       `json:"tomls"`
 	Line     int          `json:"line"`
@@ -130,7 +136,21 @@ type ServiceEnv struct {
 type TagSelector struct {
 	Region string            `json:"region"`
 	Tags   map[string]string `json:"tags"`
-	Line   int               `json:"line,omitempty"`
+	// Bus is the EventBridge event bus of an events block; "" means the default
+	// bus. The ec2 and asg blocks have none.
+	Bus  string `json:"bus,omitempty"`
+	Line int    `json:"line,omitempty"`
+}
+
+// DefaultEventBus is the bus an events block without a bus field uses.
+const DefaultEventBus = "default"
+
+// BusName is the event bus the selector looks rules up on.
+func (s TagSelector) BusName() string {
+	if s.Bus == "" {
+		return DefaultEventBus
+	}
+	return s.Bus
 }
 
 // LockResource is the name a run locks for this selector: kind ("ec2" or
@@ -148,11 +168,35 @@ func (s TagSelector) LockResource(kind, account string) string {
 	for i, key := range keys {
 		pairs[i] = escape.Replace(key) + "=" + escape.Replace(s.Tags[key])
 	}
+	if kind == "events" {
+		// The same tags on another bus select other rules.
+		return kind + ":" + account + ":" + s.Region + ":" + escape.Replace(s.BusName()) + ":" + strings.Join(pairs, ",")
+	}
 	return kind + ":" + account + ":" + s.Region + ":" + strings.Join(pairs, ",")
 }
 
+// LambdaBlock names the one Lambda function of a service in an environment, in
+// the environment's own account.
+type LambdaBlock struct {
+	Function string `json:"function"`
+	Region   string `json:"region"`
+	Line     int    `json:"line,omitempty"`
+}
+
+// LockResource is the name a run locks for the function: account, region and
+// function name.
+func (b LambdaBlock) LockResource(account string) string {
+	return "lambda:" + account + ":" + b.Region + ":" + b.Function
+}
+
+// HasLambda says whether the environment names a Lambda function.
+func (e ServiceEnv) HasLambda() bool { return e.Lambda != nil }
+
 // HasEC2 says whether the environment names EC2 instances.
 func (e ServiceEnv) HasEC2() bool { return e.EC2 != nil }
+
+// HasEvents says whether the environment names EventBridge rules.
+func (e ServiceEnv) HasEvents() bool { return e.Events != nil }
 
 // HasASG says whether the environment names Auto Scaling groups.
 func (e ServiceEnv) HasASG() bool { return e.ASG != nil }
@@ -192,6 +236,9 @@ type Step struct {
 	// Include says which include the step came from; nil for a step written in
 	// the job file. It is kept for display only: nothing downstream reads it.
 	Include *StepInclude `json:"include,omitempty"`
+	// When is the text of a condition, as written: the step runs for a service
+	// only when it holds in the run's environment. "" means always.
+	When string `json:"when,omitempty"`
 
 	// s3-action. From and To are an S3 location or a workspace path depending
 	// on Do; see StepFields.
@@ -204,6 +251,14 @@ type Step struct {
 	Account     string `json:"account,omitempty"`
 	MaxObjects  int    `json:"max_objects,omitempty"` // 0 means not set
 
+	// lambda-deploy: the alias to point at the new version ("" means none);
+	// From is the s3:// object or workspace path (shared with s3-action).
+	Alias string `json:"alias,omitempty"`
+	// lambda-invoke: the JSON text sent ("" means {}), and the alias or
+	// version number called ("" means the unpublished code).
+	Payload   string `json:"payload,omitempty"`
+	Qualifier string `json:"qualifier,omitempty"`
+
 	// asg-action with do: set: a whole number written out, or text with
 	// placeholders that must fill in to one; "" means not set.
 	Min     string `json:"min,omitempty"`
@@ -215,6 +270,12 @@ type Step struct {
 	// the repository's files land in.
 	Repo string `json:"repo,omitempty"`
 	Ref  string `json:"ref,omitempty"`
+
+	// ecs-run-task: Command is the list of arguments the task runs, each item
+	// with placeholders; Container names the container to override ("" means
+	// the only essential container).
+	Command   []string `json:"command,omitempty"`
+	Container string   `json:"container,omitempty"`
 
 	// run-code
 	Image                 string            `json:"image,omitempty"`
@@ -239,11 +300,35 @@ type Step struct {
 	Distribution string   `json:"distribution,omitempty"`
 	Paths        []string `json:"paths,omitempty"`
 
+	// slack-message: Channel starts with #; Text may use placeholders.
+	Channel string `json:"channel,omitempty"`
+	Text    string `json:"text,omitempty"`
+
+	// Retry says the step may be tried again after a leg fails; nil means once.
+	Retry *Retry `json:"retry,omitempty"`
+
 	// verify with a URL
 	URL          string `json:"url,omitempty"`
 	ExpectStatus int    `json:"expect_status,omitempty"` // 0 means 200
 	ExpectText   string `json:"expect_text,omitempty"`
 }
+
+// Retry is a step's permission to be tried again: Attempts is the total number
+// of tries and Wait the pause before each new one.
+type Retry struct {
+	Attempts int           `json:"attempts"`
+	Wait     time.Duration `json:"wait"`
+}
+
+// Limits of retry.
+const (
+	MinRetryAttempts = 2
+	MaxRetryAttempts = 5
+	MaxRetryWait     = 10 * time.Minute
+	DefaultRetryWait = 10 * time.Second
+	// MaxSlackMessageText is the longest text of a slack-message step, in characters.
+	MaxSlackMessageText = 2000
+)
 
 // CacheControlRule sets the Cache-Control header of the published files whose
 // path matches Match.

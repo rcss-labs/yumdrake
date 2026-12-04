@@ -318,10 +318,26 @@ func (s *session) printPlan(p *planned) int {
 	return failed
 }
 
+// describeRetry is what follows a step's sentence when the step may be tried again.
+func describeRetry(step stepmf.StepPlan) string {
+	if step.Retry == nil {
+		return ""
+	}
+	wait := "without waiting"
+	if step.Retry.Wait > 0 {
+		wait = "waiting " + step.Retry.Wait.String() + " before each new try"
+	}
+	return fmt.Sprintf("; if it fails it is tried up to %d times in all, %s", step.Retry.Attempts, wait)
+}
+
 // describeStep says in a sentence what a generic-action step will do for a
 // service, with the placeholders filled in, the accounts it uses and what the
-// plan pinned or found.
+// plan pinned or found, and when it may be tried again.
 func describeStep(step stepmf.StepPlan) string {
+	return describeAction(step) + describeRetry(step)
+}
+
+func describeAction(step stepmf.StepPlan) string {
 	if step.Unreadable {
 		return "the plan could not read what this step works on; see the failed checks"
 	}
@@ -392,6 +408,33 @@ func describeStep(step stepmf.StepPlan) string {
 		return describeInstances(step)
 	case "asg-action":
 		return describeGroups(step)
+	case "lambda-deploy":
+		return describeLambdaDeploy(step)
+	case "lambda-invoke":
+		return describeLambdaInvoke(step)
+	case "restore-lambda":
+		if step.RestoreLambda == nil {
+			return "point the alias of the function back"
+		}
+		pin := step.RestoreLambda
+		return fmt.Sprintf("point alias %s of function %s in %s back at version %s (run #%d moved it to version %s); if somebody moved the alias since, it is left as it is",
+			pin.Alias, pin.Function, pin.Region, pin.BackTo, pin.SourceRun, pin.SetVersion)
+	case "events-rule":
+		return describeRules(step)
+	case "ecs-scale":
+		given := ""
+		if step.Set != nil {
+			given = sizeList(step.Set.Min, step.Set.Max, step.Set.Desired)
+		}
+		return "set the service to " + given + "\n      " + notRestored
+	case "ecs-run-task":
+		return describeRunTask(step)
+	case "slack-message":
+		text := step.Text
+		if step.TextShown != "" {
+			text = step.TextShown // the readable text; Text is the escaped one that is sent
+		}
+		return fmt.Sprintf("post to %s: %q", step.Channel, text)
 	case "verify":
 		text := fmt.Sprintf("check that %s answers %d", step.URL, step.ExpectStatus)
 		if step.ExpectText != "" {
@@ -402,7 +445,57 @@ func describeStep(step stepmf.StepPlan) string {
 	return step.Use
 }
 
-// notRestored ends the line of every EC2 and Auto Scaling step: a run of these is never offered a Restore.
+// describeLambdaDeploy says where the package comes from, which function it
+// goes to and what Restore can do about it.
+func describeLambdaDeploy(step stepmf.StepPlan) string {
+	if step.Lambda == nil {
+		return "deploy a Lambda function"
+	}
+	fn := step.Lambda
+	var source string
+	switch {
+	case step.From == "":
+		source = "container image " + fn.Image
+	case step.Source != nil && len(step.Source.Objects) == 1:
+		object := step.Source.Objects[0]
+		pin := "ETag " + object.ETag
+		if object.VersionID != "" {
+			pin = "version " + object.VersionID
+		}
+		source = fmt.Sprintf("%s (%s)", step.From, pin)
+	case strings.HasPrefix(step.From, "s3://"):
+		source = step.From
+	default:
+		source = fmt.Sprintf("workspace %q (zipped when the step runs, at most 50 MB)", step.From)
+	}
+	text := fmt.Sprintf("Deploy %s to function %s in %s (%s, code hash %s now)", source, fn.Function, fn.Region, strings.ToLower(fn.PackageType), orDash(fn.CodeSHA256))
+	if fn.Alias == "" {
+		return text + ". The new code replaces the function's current code and a version is published, but no alias is moved. Not covered by Restore."
+	}
+	return text + fmt.Sprintf(". A version is published and alias %s is moved from version %s to it; Restore points the alias back.", fn.Alias, orDash(fn.AliasVersion))
+}
+
+// describeLambdaInvoke says which function is called, with what, and what counts as an answer.
+func describeLambdaInvoke(step stepmf.StepPlan) string {
+	if step.Lambda == nil {
+		return "call a Lambda function"
+	}
+	target := step.Lambda.Function
+	if step.Qualifier != "" {
+		target += ":" + step.Qualifier
+	}
+	payload := step.Payload
+	if payload == "" {
+		payload = "{}" // what the step sends when it has no payload
+	}
+	text := fmt.Sprintf("Call function %s in %s with %s", target, step.Lambda.Region, payload)
+	if step.ExpectText != "" {
+		text += fmt.Sprintf("; the answer must contain %q", step.ExpectText)
+	}
+	return text + "; a function error fails the step, and a call is never repeated. Not covered by Restore."
+}
+
+// notRestored ends the line of every EC2, Auto Scaling, ecs-scale and ecs-run-task step: a run of these is never offered a Restore.
 const notRestored = "Not covered by Restore."
 
 func plural(n int, one, many string) string {
@@ -428,6 +521,47 @@ func describeInstances(step stepmf.StepPlan) string {
 	return text + "\n      " + notRestored
 }
 
+// ruleKind is how a rule says when it fires.
+func ruleKind(rule stepmf.PinnedRule) string {
+	if rule.Schedule != "" {
+		return rule.Schedule
+	}
+	return "event pattern"
+}
+
+// describeRules lists the rules of an events-rule step with what happens to
+// each. The words follow the executor: disable acts on enabled rules, enable
+// only on rules that carry the yumdrake:resume tag.
+func describeRules(step stepmf.StepPlan) string {
+	verb := map[string]string{"disable": "Disable", "enable": "Enable"}[step.Do]
+	if verb == "" {
+		return step.Use
+	}
+	text := verb + " " + plural(len(step.Rules), "EventBridge rule", "EventBridge rules") + " on bus " + step.Bus
+	for _, rule := range step.Rules {
+		state := strings.ToLower(rule.State)
+		what := "left as it is"
+		switch {
+		case step.Do == "disable" && rule.State != "DISABLED":
+			what = "will be disabled and tagged yumdrake:resume"
+		case step.Do == "disable" && rule.Resume:
+			what += " (Yumdrake disabled it earlier)"
+		case step.Do == "enable" && rule.Resume:
+			what = "will be enabled and its tag removed"
+		case step.Do == "enable" && rule.State == "DISABLED":
+			what += " (not disabled by Yumdrake)"
+		}
+		text += fmt.Sprintf("\n      %s, %s, %s: %s", rule.Name, state, ruleKind(rule), what)
+	}
+	if len(step.ManagedRules) > 0 {
+		text += "\n      left alone because an AWS service manages them: " + strings.Join(step.ManagedRules, ", ")
+	}
+	for _, rule := range step.UnsupportedRules {
+		text += fmt.Sprintf("\n      %s is in state %s: left alone, its state cannot be put back by enabling it", rule.Name, rule.State)
+	}
+	return text + "\n      Not covered by Restore; a job with do: enable switches the rules back on."
+}
+
 func sizeList(min, max, desired *int32) string {
 	var parts []string
 	for _, p := range []struct {
@@ -439,6 +573,21 @@ func sizeList(min, max, desired *int32) string {
 		}
 	}
 	return strings.Join(parts, ", ")
+}
+
+// describeRunTask words an ecs-run-task step: the command as a list (JSON, so
+// the item boundaries are plain), the container and the revision it runs.
+func describeRunTask(step stepmf.StepPlan) string {
+	command, _ := json.Marshal(step.Command)
+	name := step.TaskDefinition
+	if i := strings.LastIndex(name, "task-definition/"); i >= 0 {
+		name = name[i+len("task-definition/"):]
+	}
+	revision := fmt.Sprintf("task definition %s as it is now", name)
+	if step.NewRevision {
+		revision = fmt.Sprintf("a new revision of %s with image %s", name, step.Image)
+	}
+	return fmt.Sprintf("run %s in container %q\n      Runs %s\n      %s", command, step.Container, revision, notRestored)
 }
 
 func describeGroups(step stepmf.StepPlan) string {

@@ -34,10 +34,15 @@ func KnownFields(kind string) []string {
 		paths = append(paths, "environments.*")
 		under("environments.*.", serviceEnvFields)
 		paths = append(paths, "environments.*.vars.*")
-		for _, block := range []string{"ec2", "asg"} {
-			under("environments.*."+block+".", tagSelectorFields)
+		for _, block := range []string{"ec2", "asg", "events"} {
+			fields := tagSelectorFields
+			if block == "events" {
+				fields = eventsSelectorFields
+			}
+			under("environments.*."+block+".", fields)
 			paths = append(paths, "environments.*."+block+".tags.*")
 		}
+		under("environments.*.lambda.", lambdaFields)
 		under("environments.*.env_files[].", envFileFields)
 		under("environments.*.tomls[].", tomlFields)
 	case "Job":
@@ -52,12 +57,14 @@ func KnownFields(kind string) []string {
 		under("steps[].", includeKeys)
 		paths = append(paths, "steps[].with.*")
 		paths = append(paths, "steps[].env.*", "steps[].secrets.*")
+		under("steps[].retry.", retryFields)
 		under("steps[].cache_control[].", cacheControlFields)
 		under("steps[].needs[].", needFields)
 	case "Steps":
 		under("", stepsFileKeys)
 		under("steps[].", stepFields)
 		paths = append(paths, "steps[].env.*", "steps[].secrets.*")
+		under("steps[].retry.", retryFields)
 		under("steps[].cache_control[].", cacheControlFields)
 		under("steps[].needs[].", needFields)
 	default:

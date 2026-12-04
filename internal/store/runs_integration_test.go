@@ -4,6 +4,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -981,5 +982,40 @@ func TestAcquireLocksPrefixAndNestedConcurrentlyOneWinner(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+	}
+}
+
+func TestRunKeepsItsSkippedSteps(t *testing.T) {
+	t.Parallel()
+	pool := newPool(t)
+	fx := newRunFixture(t, pool)
+	ctx := context.Background()
+
+	r := fx.run("resolving")
+	r.SkippedSteps = []byte(`[{"step":"invalidate-cdn","services":["web"],"reason":"{label} == \"prod\", and {label} is \"dev\""}]`)
+	inserted, err := InsertRun(ctx, pool, r, nil, nil)
+	if err != nil {
+		t.Fatalf("InsertRun: %v", err)
+	}
+	got, err := GetRun(ctx, pool, inserted.ID)
+	if err != nil {
+		t.Fatalf("GetRun: %v", err)
+	}
+	if string(got.SkippedSteps) != string(inserted.SkippedSteps) || len(got.SkippedSteps) == 0 {
+		t.Fatalf("skipped steps = %s, inserted %s", got.SkippedSteps, inserted.SkippedSteps)
+	}
+	var list []struct{ Step, Reason string }
+	if err := json.Unmarshal(got.SkippedSteps, &list); err != nil || len(list) != 1 || list[0].Step != "invalidate-cdn" || list[0].Reason != `{label} == "prod", and {label} is "dev"` {
+		t.Errorf("skipped steps = %s (%v)", got.SkippedSteps, err)
+	}
+
+	// A run without skipped steps holds an empty list, never NULL: runs made
+	// before the column existed read the same way.
+	plain, err := InsertRun(ctx, pool, fx.run("resolving"), nil, nil)
+	if err != nil {
+		t.Fatalf("InsertRun: %v", err)
+	}
+	if string(plain.SkippedSteps) != "[]" {
+		t.Errorf("skipped steps of a run without any = %q, want []", plain.SkippedSteps)
 	}
 }

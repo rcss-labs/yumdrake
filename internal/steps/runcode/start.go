@@ -101,8 +101,8 @@ type runTaskResult struct {
 // tag, and whether it is still running or already stopped), or a new one.
 func (l *leg) startOrAdopt(spot int, inputs []input, vars []Var) (string, *queue.Outcome) {
 	l.res.Tasks = spot + 1
-	by := startedBy(l.task.Run.ID, l.task.Leg.ID, spot)
-	key := fmt.Sprintf("%s:%d:%d", opRunTask, l.task.Leg.ID, spot)
+	by := startedBy(l.task.Run.ID, l.task.Leg.ID, l.task.Leg.Try, spot)
+	key := fmt.Sprintf("%s:%d:%d", opRunTask, l.task.Leg.ID, spot) + l.tryTag()
 
 	task, err := l.findTask(by)
 	if err != nil {

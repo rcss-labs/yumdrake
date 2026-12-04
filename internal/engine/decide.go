@@ -2,8 +2,11 @@ package engine
 
 import (
 	"encoding/json"
+	"fmt"
+	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/store"
@@ -35,6 +38,8 @@ type View struct {
 	// queued, claimed or running.
 	RunningInEnv, RunningInAccount int
 	Limits                         Limits
+	// Now is the time a leg waiting for its next try is compared against.
+	Now time.Time
 }
 
 // Limits caps the legs in flight. A value of 0 or less means no limit.
@@ -54,9 +59,13 @@ type RunQuotas struct{ PerUser, PerEnvironment int }
 // Decision is what Advance should apply to a run in one transaction.
 type Decision struct {
 	QueueLegs, SkipLegs, CancelLegs []int64
-	MarkCancelRequested             []int64 // in-flight legs to flag
-	CreateRevalidateLeg             bool
-	TryAcquireLocks                 bool
+	// PostLegs are ready legs of actions the orchestrator carries out itself
+	// (slack-message): they are settled in the decision's transaction instead of
+	// being queued for a runner, and take no runner capacity.
+	PostLegs            []int64
+	MarkCancelRequested []int64 // in-flight legs to flag
+	CreateRevalidateLeg bool
+	TryAcquireLocks     bool
 	// NewState and WaitReason: "" means unchanged. For a queued run, Advance
 	// applies NewState and CreateRevalidateLeg only if the locks were acquired.
 	// Advance clears the run's WaitReason whenever NewState is set (unless
@@ -72,7 +81,30 @@ type Decision struct {
 	ReleaseLocks bool
 	// FailUnauthorized asks Advance to audit the failure as run.fail_unauthorized.
 	FailUnauthorized bool
+	// RetryLegs are failed legs of steps with tries left: each is reset to a
+	// clean pending leg that waits for its next try. GiveUpLegs are legs that
+	// failed their last try.
+	RetryLegs  []LegRetry
+	GiveUpLegs []LegGiveUp
 }
+
+// LegRetry says a failed leg gets another try.
+type LegRetry struct {
+	LegID int64
+	// Try is the try that failed; the leg moves to Try+1 of Of.
+	Try, Of int
+	Wait    time.Duration
+	Reason  string
+}
+
+// LegGiveUp says a leg failed its last of Of tries.
+type LegGiveUp struct {
+	LegID   int64
+	Try, Of int
+}
+
+// GiveUpPrefix starts the failure reason of a leg that used all its tries.
+func GiveUpPrefix(tries int) string { return fmt.Sprintf("after %d tries: ", tries) }
 
 const (
 	legPending   = "pending"
@@ -108,6 +140,39 @@ func isFinalRunState(state string) bool {
 
 // Decide computes a run's next transitions. It is pure and never changes v.
 func Decide(v View) Decision {
+	d := decide(v)
+	if v.Run.State == "running" && v.Run.CancelRequestedAt == nil && v.Run.CancelRequestedBy == nil {
+		return d // decideRunning tells the tries itself, as it is the only state that retries
+	}
+	// In every other state a failed leg is never tried again, so a retried leg
+	// that failed is final: its reason says how many tries it had.
+	d.GiveUpLegs = append(d.GiveUpLegs, finalFailures(v)...)
+	return d
+}
+
+// finalFailures are the failed legs of a retried step that have used more than
+// one try and are not going to get another, whose reason does not yet say so.
+func finalFailures(v View) []LegGiveUp {
+	retried := map[int64]bool{}
+	for _, s := range v.Steps {
+		if s.RetryAttempts > 0 {
+			retried[s.ID] = true
+		}
+	}
+	var out []LegGiveUp
+	for _, l := range v.Legs {
+		if l.Kind == "step" && l.State == legFailed && l.StepID != nil && retried[*l.StepID] && l.Try > 1 && !hasGiveUpPrefix(l.FailureShort) {
+			out = append(out, LegGiveUp{LegID: l.ID, Try: l.Try, Of: l.Try})
+		}
+	}
+	return out
+}
+
+var giveUpPrefixPattern = regexp.MustCompile(`^after \d+ tries: `)
+
+func hasGiveUpPrefix(reason string) bool { return giveUpPrefixPattern.MatchString(reason) }
+
+func decide(v View) Decision {
 	cancelRequested := v.Run.CancelRequestedAt != nil || v.Run.CancelRequestedBy != nil
 
 	switch state := v.Run.State; {
@@ -312,10 +377,56 @@ func decideRunning(v View) Decision {
 		d.NewState = "invalidated"
 		return d
 	}
+	// A failed leg whose step has tries left is not settled: it waits for its
+	// next try, so dependents neither start nor are skipped and the run does
+	// not end. The view Decide goes on with shows it as the pending leg it is
+	// about to become.
+	retries, giveUps, legs := planRetries(v)
+	v.Legs = legs
+	var d Decision
 	if allSettled(v.Legs) {
-		return finish(v, false)
+		d = finish(v, false)
+	} else {
+		d = scheduleStepLegs(v)
 	}
-	return scheduleStepLegs(v)
+	d.RetryLegs, d.GiveUpLegs = retries, giveUps
+	return d
+}
+
+// planRetries finds the failed step legs that have tries left and those that
+// failed their last try without it being recorded in their reason yet. The
+// returned legs are v.Legs with each retried leg replaced by its next state:
+// pending, on the next try, ready at the end of its wait.
+func planRetries(v View) (retries []LegRetry, giveUps []LegGiveUp, legs []store.Leg) {
+	attempts := map[int64]store.RunStep{}
+	for _, s := range v.Steps {
+		if s.RetryAttempts > 0 {
+			attempts[s.ID] = s
+		}
+	}
+	if len(attempts) == 0 {
+		return nil, nil, v.Legs
+	}
+	legs = make([]store.Leg, len(v.Legs))
+	copy(legs, v.Legs)
+	for i, l := range legs {
+		if l.Kind != "step" || l.State != legFailed || l.StepID == nil {
+			continue
+		}
+		step, ok := attempts[*l.StepID]
+		if !ok {
+			continue
+		}
+		switch {
+		case l.Try < step.RetryAttempts:
+			retries = append(retries, LegRetry{LegID: l.ID, Try: l.Try, Of: step.RetryAttempts, Wait: step.RetryWait, Reason: l.FailureShort})
+			next := v.Now.Add(step.RetryWait)
+			legs[i].State, legs[i].Try, legs[i].RetryAt = legPending, l.Try+1, &next
+		case !hasGiveUpPrefix(l.FailureShort):
+			giveUps = append(giveUps, LegGiveUp{LegID: l.ID, Try: l.Try, Of: step.RetryAttempts})
+		}
+	}
+	return retries, giveUps, legs
 }
 
 // finish applies the result precedence to a run whose legs are all settled.
@@ -392,6 +503,9 @@ func scheduleStepLegs(v View) Decision {
 		if l.Kind != "step" || l.State != legPending || l.StepID == nil {
 			continue
 		}
+		if l.RetryAt != nil && l.RetryAt.After(v.Now) {
+			continue // waiting for its next try
+		}
 		step, ok := stepsByID[*l.StepID]
 		if !ok {
 			continue
@@ -411,6 +525,18 @@ func scheduleStepLegs(v View) Decision {
 		}
 		return ready[i].ID < ready[j].ID
 	})
+
+	// Legs of orchestrator actions go first and out of the capacity count: no
+	// runner will ever run them.
+	runnable := ready[:0:0]
+	for _, l := range ready {
+		if spec.RunsOnOrchestrator(stepsByID[*l.StepID].Use) {
+			d.PostLegs = append(d.PostLegs, l.ID)
+			continue
+		}
+		runnable = append(runnable, l)
+	}
+	ready = runnable
 
 	envRoom := room(v.Limits.PerEnvironment, v.RunningInEnv+activeOwn)
 	accountRoom := room(v.Limits.PerAccount, v.RunningInAccount+activeOwn)
@@ -461,9 +587,10 @@ func room(limit, inUse int) int {
 
 // judgeLeg checks every need of the leg's step. Any need that can no longer
 // be met skips the leg; the leg is ready only when every need is met. A need
-// naming a step with no row (dropped when the plan was built) is ignored, as
-// is a service-scoped need whose service has no leg in the needed step.
-// Unparseable needs never become ready.
+// naming a step with no row is ignored (a run made before dropped steps passed
+// their needs on). A service-scoped need on a step with no leg for the service
+// stands for what that step needed for the service. Unparseable needs never
+// become ready.
 func judgeLeg(l store.Leg, step store.RunStep, stepsByName map[string]store.RunStep, legsByStep map[int64][]store.Leg) needVerdict {
 	var needs []spec.Need
 	if len(step.Needs) > 0 {
@@ -471,18 +598,44 @@ func judgeLeg(l store.Leg, step store.RunStep, stepsByName map[string]store.RunS
 			return needsWait
 		}
 	}
+	return judgeNeeds(l.Service, needs, true, stepsByName, legsByStep, map[string]bool{})
+}
+
+// judgeNeeds checks needs for the leg of service. A service-scoped need on a
+// step that has no leg for the service (its when is false there) stands for
+// what that step needed for the same service: the leg waits for that instead of
+// starting at once. perService is false once an edge on the way is for the
+// whole step.
+func judgeNeeds(service string, needs []spec.Need, perService bool, stepsByName map[string]store.RunStep, legsByStep map[int64][]store.Leg, visiting map[string]bool) needVerdict {
 	verdict := needsReady
 	for _, need := range needs {
 		needed, ok := stepsByName[need.Step]
 		if !ok {
 			continue
 		}
+		edgeService := perService && need.Scope == "service"
 		var considered []store.Leg
 		for _, nl := range legsByStep[needed.ID] {
-			if need.Scope == "service" && nl.Service != l.Service {
+			if edgeService && nl.Service != service {
 				continue
 			}
 			considered = append(considered, nl)
+		}
+		if len(considered) == 0 && edgeService && !visiting[need.Step] {
+			var inherited []spec.Need
+			if len(needed.Needs) > 0 && json.Unmarshal(needed.Needs, &inherited) != nil {
+				return needsWait
+			}
+			visiting[need.Step] = true
+			sub := judgeNeeds(service, inherited, true, stepsByName, legsByStep, visiting)
+			delete(visiting, need.Step)
+			switch sub {
+			case needsSkip:
+				return needsSkip
+			case needsWait:
+				verdict = needsWait
+			}
+			continue
 		}
 		for _, nl := range considered {
 			switch nl.State {

@@ -41,8 +41,12 @@ type fixture struct {
 	urlNet urlNetwork
 	// verifyDeny and verifyAllow are the operator's limits given through Deps.
 	verifyDeny, verifyAllow hostrules.Rules
+	// set is the filled-in sizes of an ecs-scale step's plan.
+	set *manifest.GroupSizes
 	// awsAsked counts the requests for credentials.
 	awsAsked int
+	// try is which try of a retried step the leg is on; 0 is the first.
+	try int
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -58,7 +62,7 @@ func (f *fixture) run(use string) queue.Outcome {
 	if f.noECS {
 		svc.ECSService, svc.PreviousTaskDefinition = "", ""
 	}
-	svc.Steps = []manifest.StepPlan{{Name: f.step.Name, Use: use, URL: f.step.URL, ExpectStatus: f.step.EffectiveExpectStatus(), ExpectText: f.step.ExpectText}}
+	svc.Steps = []manifest.StepPlan{{Name: f.step.Name, Use: use, URL: f.step.URL, ExpectStatus: f.step.EffectiveExpectStatus(), ExpectText: f.step.ExpectText, Set: f.set}}
 	raw, err := json.Marshal(manifest.Manifest{ID: "manifest-1", RunID: runID, AWSAccount: account, Services: []manifest.Service{svc}})
 	if err != nil {
 		f.t.Fatal(err)
@@ -68,7 +72,7 @@ func (f *fixture) run(use string) queue.Outcome {
 		f.t.Fatal(err)
 	}
 	task := queue.Claimed{
-		Leg:  store.Leg{ID: legID, RunID: runID, Kind: "step", Service: "web", Attempt: f.env.Attempt},
+		Leg:  store.Leg{ID: legID, RunID: runID, Kind: "step", Service: "web", Attempt: f.env.Attempt, Try: f.try},
 		Run:  store.Run{ID: runID, AWSAccount: account, Manifest: raw, JobSnapshot: snapshot},
 		Step: &store.RunStep{Name: f.step.Name, Use: use, Timeout: f.timeout},
 	}
@@ -94,6 +98,8 @@ func (f *fixture) run(use string) queue.Outcome {
 		executor = NewShutdown(d)
 	case "ecs-resume":
 		executor = NewResume(d)
+	case "ecs-scale":
+		executor = NewScale(d)
 	default:
 		f.t.Fatalf("no executor for %q", use)
 	}

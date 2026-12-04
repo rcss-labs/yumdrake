@@ -2,8 +2,11 @@ package notify
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/rcss-labs/yumdrake/internal/store"
@@ -69,5 +72,28 @@ func EnqueueScheduleRefused(ctx context.Context, db store.DBTX, channel, schedul
 	}
 	return store.EnqueueNotification(ctx, db, store.Notification{
 		Kind: KindScheduleRefused, Channel: channel, Payload: payload, NextAttemptAt: at, CreatedAt: at,
+	})
+}
+
+// KindStepMessagePrefix starts the kind of a message a slack-message step
+// posts. The rest of the kind is the step and a hash of the channel and the
+// text, so legs of one step whose filled-in message is the same share one
+// message, because a run has at most one notification per kind.
+const KindStepMessagePrefix = "step_message:"
+
+// EnqueueStepMessage adds the message of a slack-message step: text, a newline
+// and the run's link. The text is posted as it stands; the plan already
+// escaped the values filled into it. Queuing a message the run already has
+// (same step, channel and text) does nothing.
+func EnqueueStepMessage(ctx context.Context, tx store.DBTX, runID, stepID int64, channel, text, publicURL string, now time.Time) error {
+	sum := sha256.Sum256([]byte(channel + "\x00" + text))
+	kind := fmt.Sprintf("%s%d:%s", KindStepMessagePrefix, stepID, hex.EncodeToString(sum[:8]))
+	body := fmt.Sprintf("%s\n%s/runs/%d", text, strings.TrimRight(publicURL, "/"), runID)
+	payload, err := json.Marshal(Message{Text: body})
+	if err != nil {
+		return fmt.Errorf("render notification: %w", err)
+	}
+	return store.EnqueueNotification(ctx, tx, store.Notification{
+		RunID: runID, Kind: kind, Channel: channel, Payload: payload, NextAttemptAt: now, CreatedAt: now,
 	})
 }

@@ -333,6 +333,9 @@ func jobsShow(args []string, stdout, stderr io.Writer, e env) int {
 			if st.Include != nil {
 				s.printf("    from include %s, as %s (its step %s)\n", st.Include.File, st.Include.As, st.Include.Step)
 			}
+			if st.When != "" {
+				s.printf("    when %s\n", st.When)
+			}
 			for _, n := range st.Needs {
 				scope := "whole step"
 				if n.Scope == "service" {
