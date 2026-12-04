@@ -13,7 +13,8 @@ import (
 func TestAFailedKeyReadIsRememberedForTheSameMinuteAsASuccess(t *testing.T) {
 	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 	reads := 0
-	var fail error = errors.New("AccessDeniedException")
+	var fail error
+	fail = errors.New("AccessDeniedException")
 	keys := newSecretsManagerKeys(nil, func() time.Time { return now })
 	keys.read = func(context.Context, string) ([]byte, error) {
 		reads++
