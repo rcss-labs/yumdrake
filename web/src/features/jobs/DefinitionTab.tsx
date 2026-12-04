@@ -83,6 +83,7 @@ function actionFacts(step: JobStep): string[] {
 function stepFacts(step: JobStep): string[] {
   return [
     ...actionFacts(step),
+    ...(step.when ? [`When ${step.when}`] : []),
     ...(step.needs ?? []).map(needText),
     ...(step.max_parallel > 0 ? [`Up to ${step.max_parallel} at a time`] : []),
     ...(step.timeout > 0 ? [`Timeout ${formatDuration(step.timeout)}`] : []),

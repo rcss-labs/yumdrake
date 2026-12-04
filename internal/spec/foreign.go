@@ -130,6 +130,13 @@ func ForeignChanges(job Job, inv Inventory, environment Environment, chosen []Ch
 			if _, err := step.ChangeClass(); err != nil {
 				return nil, fmt.Errorf("step %q: %w", step.Name, err)
 			}
+			runs, err := step.RunsFor(block, values)
+			if err != nil {
+				return nil, fmt.Errorf("step %q for service %q: %w", step.Name, c.Service, err)
+			}
+			if !runs {
+				continue // skipped for this service: it changes nothing there
+			}
 			expanded, err := step.Expand(values)
 			if err != nil {
 				return nil, fmt.Errorf("step %q for service %q: %w", step.Name, c.Service, err)

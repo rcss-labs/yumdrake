@@ -587,9 +587,10 @@ func room(limit, inUse int) int {
 
 // judgeLeg checks every need of the leg's step. Any need that can no longer
 // be met skips the leg; the leg is ready only when every need is met. A need
-// naming a step with no row (dropped when the plan was built) is ignored, as
-// is a service-scoped need whose service has no leg in the needed step.
-// Unparseable needs never become ready.
+// naming a step with no row is ignored (a run made before dropped steps passed
+// their needs on). A service-scoped need on a step with no leg for the service
+// stands for what that step needed for the service. Unparseable needs never
+// become ready.
 func judgeLeg(l store.Leg, step store.RunStep, stepsByName map[string]store.RunStep, legsByStep map[int64][]store.Leg) needVerdict {
 	var needs []spec.Need
 	if len(step.Needs) > 0 {
@@ -597,18 +598,44 @@ func judgeLeg(l store.Leg, step store.RunStep, stepsByName map[string]store.RunS
 			return needsWait
 		}
 	}
+	return judgeNeeds(l.Service, needs, true, stepsByName, legsByStep, map[string]bool{})
+}
+
+// judgeNeeds checks needs for the leg of service. A service-scoped need on a
+// step that has no leg for the service (its when is false there) stands for
+// what that step needed for the same service: the leg waits for that instead of
+// starting at once. perService is false once an edge on the way is for the
+// whole step.
+func judgeNeeds(service string, needs []spec.Need, perService bool, stepsByName map[string]store.RunStep, legsByStep map[int64][]store.Leg, visiting map[string]bool) needVerdict {
 	verdict := needsReady
 	for _, need := range needs {
 		needed, ok := stepsByName[need.Step]
 		if !ok {
 			continue
 		}
+		edgeService := perService && need.Scope == "service"
 		var considered []store.Leg
 		for _, nl := range legsByStep[needed.ID] {
-			if need.Scope == "service" && nl.Service != l.Service {
+			if edgeService && nl.Service != service {
 				continue
 			}
 			considered = append(considered, nl)
+		}
+		if len(considered) == 0 && edgeService && !visiting[need.Step] {
+			var inherited []spec.Need
+			if len(needed.Needs) > 0 && json.Unmarshal(needed.Needs, &inherited) != nil {
+				return needsWait
+			}
+			visiting[need.Step] = true
+			sub := judgeNeeds(service, inherited, true, stepsByName, legsByStep, visiting)
+			delete(visiting, need.Step)
+			switch sub {
+			case needsSkip:
+				return needsSkip
+			case needsWait:
+				verdict = needsWait
+			}
+			continue
 		}
 		for _, nl := range considered {
 			switch nl.State {

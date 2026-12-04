@@ -53,13 +53,29 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 	if len(s.t.steps) == 0 {
 		return
 	}
+	environment := spec.Environment{Name: s.r.run.Environment, Label: s.r.run.Label, AWSAccount: s.r.run.AWSAccount}
+	values := spec.PlaceholderValues(environment, s.t.name, s.t.env.Vars, s.t.version, strconv.FormatInt(s.r.run.ID, 10))
+	// A step the service has no block for, or whose when is false for it, is
+	// not planned: it needs no workspace, runner, account or source.
+	var steps []spec.Step
 	for _, step := range s.t.steps {
+		runs, err := step.RunsFor(s.t.env, values)
+		if err != nil {
+			s.add(&s.core, checkPlaceholders+" "+step.Name, "failed", err.Error())
+			s.svc.Steps = append(s.svc.Steps, manifest.StepPlan{Name: step.Name, Use: step.Use, Do: step.Do, Unreadable: true})
+			continue
+		}
+		if runs {
+			steps = append(steps, step)
+		}
+	}
+	for _, step := range steps {
 		if step.UsesWorkspace() && s.r.x.d.WorkspaceBucket == "" {
 			s.add(&s.core, checkWorkspace, "failed", "step "+step.Name+" uses the run workspace, but YUMDRAKE_WORKSPACE_BUCKET is not set on the runner")
 			break
 		}
 	}
-	for _, step := range s.t.steps {
+	for _, step := range steps {
 		if step.Use != "run-code" {
 			continue
 		}
@@ -70,13 +86,8 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 		}
 		break
 	}
-	environment := spec.Environment{Name: s.r.run.Environment, Label: s.r.run.Label, AWSAccount: s.r.run.AWSAccount}
-	values := spec.PlaceholderValues(environment, s.t.name, s.t.env.Vars, s.t.version, strconv.FormatInt(s.r.run.ID, 10))
 	slackValues := escapedValues(values)
-	for _, step := range s.t.steps {
-		if !step.AppliesTo(s.t.env) {
-			continue // the service has no block for this step: nothing to plan
-		}
+	for _, step := range steps {
 		name := checkPlaceholders + " " + step.Name
 		stepValues := values
 		if step.Use == "slack-message" {

@@ -304,6 +304,8 @@ export interface JobStep {
   text?: string;
   /** Present when the step is tried again after a failed leg. */
   retry?: JobRetry;
+  /** The step runs for a service only when this condition holds. Absent when not set. */
+  when?: string;
   /** [] when the step needs nothing. */
   needs: JobNeed[];
   line: number;
@@ -937,9 +939,18 @@ export interface ForeignChange {
   approval_reason: string;
 }
 
+/** A step left out for some services of a run. `reason` is the text after "when". */
+export interface SkippedStep {
+  step: string;
+  services: string[];
+  reason: string;
+}
+
 /** GET /api/v1/runs/{id}, and the answer of every run action. */
 export interface RunDetail extends RunBase {
   foreign_changes?: ForeignChange[];
+  /** Steps the plan leaves out for some services because their when is false there. Always sent; optional for older fixtures. */
+  skipped_steps?: SkippedStep[];
   aws_account: string;
   folder_id: number;
   inventory_commit: string;

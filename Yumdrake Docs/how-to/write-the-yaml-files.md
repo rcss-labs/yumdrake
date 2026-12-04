@@ -1266,6 +1266,20 @@ A check that fails once because a service was still warming up, or a download th
 
 Only for actions that are safe to repeat: `verify`, `git-checkout`, `run-code`, `cf-invalidation` and `s3-action` with `do: get`. An unknown outcome and a cancelled run are never tried again. `run-code` also has `retries_on_interruption` for a Spot reclaim inside one try; `retry` counts whole failed tries on top of it.
 
+### Optional: when
+
+```yaml
+  - name: invalidate-cdn
+    use: cf-invalidation
+    group: frontends
+    when: '{label} == "prod"'
+    needs: [publish]
+```
+
+Run a step only in some environments, or only for some services. The step runs for a service when the condition is true in the environment of the run. Here the CDN is cleared in prod and left alone everywhere else. Write the condition in quotes. It compares `{label}`, `{env}`, `{service}`, `{account}` or a var of the service with a quoted text, using `==` or `!=`, and you may join comparisons with `and` or with `or` (not both in one condition).
+
+> **Why not two job files?** One file keeps the steps in one order. A run shows under its plan which steps it left out and why, so the person who approves sees what will not run. The full rules are in the [YAML reference](../yaml-reference.md#when).
+
 ### Optional: stable_for
 
 ```yaml
@@ -1865,6 +1879,7 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `steps[].group` | Yes | A group id from `groups`. |
 | `steps[].needs` | No | Step names, or mappings with `step` and `scope` (`step` or `service`). |
 | `steps[].max_parallel` | No | At least 1. Left out: no limit. |
+| `steps[].when` | No | A one-line condition in quotes, for example `'{label} == "prod"'`. The step runs for a service only when it is true. |
 | `steps[].timeout` | No | A duration. On every action except `copy-config`. Left out: 15 minutes (30 for `s3-action`, `run-code` and `s3-publish`). At most 6 hours on `run-code`. |
 | `steps[].retry` | No | `attempts` (2 to 5) and `wait` (`0s` to `10m`, default `10s`). Only on `verify`, `git-checkout`, `run-code`, `cf-invalidation` and `s3-action` with `do: get`. |
 | `steps[].channel`, `steps[].text` | With `slack-message` | The channel, starting with `#` and in quotes, and the message (1 to 2000 characters; placeholders work). |

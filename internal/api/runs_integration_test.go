@@ -845,3 +845,27 @@ func TestRunDetailShowsWhichTryALegIsOnAndHowManyTheStepAllows(t *testing.T) {
 		}
 	}
 }
+
+func TestRunDetailListsTheStepsTheRunSkipped(t *testing.T) {
+	f := newRunFixture(t)
+	skippedRun := f.newRun(f.jobID, devEnvironment, "s1")
+	f.exec(`UPDATE runs SET skipped_steps = $2::jsonb WHERE id = $1`, skippedRun,
+		`[{"step":"invalidate-cdn","services":["web"],"reason":"{label} == \"prod\", and {label} is \"dev\""}]`)
+	got := f.mustDo("GET", runPath(skippedRun, ""), nil, http.StatusOK)
+	list, ok := got["skipped_steps"].([]any)
+	if !ok || len(list) != 1 {
+		t.Fatalf("skipped_steps = %v", got["skipped_steps"])
+	}
+	entry := list[0].(map[string]any)
+	services, _ := entry["services"].([]any)
+	if entry["step"] != "invalidate-cdn" || len(services) != 1 || services[0] != "web" || entry["reason"] != `{label} == "prod", and {label} is "dev"` {
+		t.Errorf("skipped step = %v", entry)
+	}
+
+	// A run that skipped nothing, or was made before the column existed, shows [] and never null.
+	plain := f.newRun(f.jobID, devEnvironment, "s1")
+	got = f.mustDo("GET", runPath(plain, ""), nil, http.StatusOK)
+	if list, ok := got["skipped_steps"].([]any); !ok || len(list) != 0 {
+		t.Errorf("skipped_steps = %v, want []", got["skipped_steps"])
+	}
+}

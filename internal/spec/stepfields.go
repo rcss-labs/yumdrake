@@ -121,6 +121,28 @@ func (s Step) AppliesTo(env ServiceEnv) bool {
 	return true
 }
 
+// RunsFor says whether the step runs for a service with the environment block
+// env and the placeholder values of that service in the run's environment: the
+// block rule of AppliesTo and, when the step has a when, that it holds. The
+// error is for a when that does not parse or uses a placeholder without a value.
+func (s Step) RunsFor(env ServiceEnv, values map[string]string) (bool, error) {
+	if !s.AppliesTo(env) {
+		return false, nil
+	}
+	if s.When == "" {
+		return true, nil
+	}
+	condition, err := ParseCondition(s.When)
+	if err != nil {
+		return false, fmt.Errorf("when: %w", err)
+	}
+	holds, err := condition.Holds(values)
+	if err != nil {
+		return false, fmt.Errorf("when: %w", err)
+	}
+	return holds, nil
+}
+
 // StepFieldUses lists the actions that take a field, nil for a field every
 // action takes.
 func StepFieldUses(field string) []string { return append([]string(nil), stepFieldUses[field]...) }

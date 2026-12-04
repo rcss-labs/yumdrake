@@ -270,6 +270,7 @@ steps:
 | `steps[].use` | string | Yes | One of `copy-config`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ec2-action`, `asg-action`, `s3-action`, `git-checkout`, `run-code`, `s3-publish`, `cf-invalidation` and `slack-message`. |
 | `steps[].group` | string | Yes | A group id defined in `groups`. |
 | `steps[].max_parallel` | integer | No | At least 1. How many legs of this step run at once. Not set means no limit. |
+| `steps[].when` | string | No | A one-line condition, in quotes. The step runs for a service only when it holds in the run's environment. See [When](#when). |
 | `steps[].timeout` | duration | No | On every action except `copy-config`. Overrides the default wait of the action (the runner's rollout timeout for the ECS actions; 30 minutes for `s3-action`, `git-checkout`, `run-code` and `s3-publish`; 15 minutes for `cf-invalidation`). On `run-code` at most `6h`. |
 | `steps[].retry` | mapping | No | Only on `verify`, `git-checkout`, `run-code`, `cf-invalidation` and `s3-action` with `do: get`. Tries a failed leg again. See [retry](#retry). |
 | `steps[].retry.attempts` | integer | With `retry` | The total number of tries, 2 to 5. |
@@ -360,6 +361,48 @@ A name in braces in a field that takes placeholders is filled in once for every 
 | any var | The var of the service in that environment. |
 
 Placeholders work in: `ref` (`git-checkout`), `from` and `from_account` (`s3-action` `get`), `to` and `to_account` (`put`), `target` and `account` (`delete`), the values of `env`, `to` and `to_account` of `s3-publish`, `distribution` and `paths` of `cf-invalidation`, and `url` of `verify`. They never work in a workspace path, in `image` or in `code`. `{{` and `}}` write a literal brace. An unknown name is an error (`unknown placeholder {x}`), found in every environment the job may run in when the file is read. Once filled in, an account must be 12 digits, an S3 location well formed, a distribution an ARN and a URL an `http` or `https` address.
+
+### When
+
+A step with `when` runs for a service only when the condition holds in the environment of the run. It is decided when the run is planned, from what is known for an environment and a service: `{env}`, `{label}`, `{service}`, `{account}` and the service's vars. `{version}` and `{run}` are refused, and a condition never looks at what another step did.
+
+```yaml
+- name: invalidate-cdn
+  use: cf-invalidation
+  group: frontends
+  when: '{label} == "prod"'
+  needs: [publish]
+```
+
+A condition compares two operands with `==` or `!=`. An operand is a `{name}` or a quoted text, and the text may hold placeholders (`"{env}-blue"`). The comparison is exact and case-sensitive, made on the filled-in operands. Comparisons are joined with `and` or with `or`; the two cannot be mixed, and there are no parentheses and no `not`. A condition is one line of at most 500 characters. In YAML it must be quoted, because it starts with `{`.
+
+```yaml
+when: '{label} == "prod"'
+when: '{cdn} == "yes" and {label} != "dev"'
+when: '{label} == "prod" or {env} == "dev-02"'
+```
+
+A step that is skipped for a service does nothing for it: no leg, no lock of what it writes, no check of its accounts and no foreign-account change, so it does not make the run need approval or `run` in another account. A step skipped for every selected service is left out of the run.
+
+Ordering that went through a skipped step is kept. A step that needed a skipped step now waits for what the skipped step needed, and so on down the chain: with `deploy`, `smoke` (skipped) and `promote` (needs `smoke`), `promote` waits for `deploy`. An inherited need is per service only when every need on the way is `scope: service`; otherwise it is for the whole step. This holds for a step left out of the run and, with `scope: service`, for a service where a step that runs for other services is skipped: the leg waits for what the skipped step needed for that same service.
+
+Work for the service as a whole follows the steps that use it. The ECS service lock (used by the ECS actions, `verify` without a `url`, and `copy-config`), the config files' destinations and source accounts and the plan's reads of the config (`copy-config`), and the plan's look-up of the image and the version (any step that needs a version) are done for a service when a step that uses them runs for it, and are left out only when steps use them and every one of them is skipped there. The plan still checks that the ECS service exists. Whether a group asks for a version does not depend on `when`: a group with a step that needs a version asks for one in every environment, also where `when` skips that step, because the Run form, the command line and schedules ask without an environment. The run records what it skipped and shows it under the plan: `invalidate-cdn is skipped for web: when {label} == "prod", and {label} is "dev"`. The job's Definition tab shows each step's `when`. A run that every `when` skips is refused when it is created: `nothing would run: every step is skipped by its when for the selected services in environment "dev-02"`.
+
+These are refused when the files are read:
+
+| Message | Cause |
+| --- | --- |
+| `step "x": when: expected == or != after {label}` | The condition is not well formed; the message says what was expected and where. |
+| `step "x": when must be a quoted text, for example when: '{label} == "prod"'` | The value is not a single quoted text (a mapping, a list, a number). |
+| `invalid YAML: ...` followed by `step "x": when must be a quoted text, for example when: '{label} == "prod"'` | An unquoted `when: {label} == "prod"` is not YAML. The second line is added when the line is a step's `when`; it leaves out `step "x": ` when the step's name cannot be read. |
+| `step "x": when cannot use {version}: it is decided for an environment and a service, before a version is chosen` | The same for `{run}`. |
+| `step "x", service "s" in environment "e": when: unknown placeholder {x}` | The name is neither built in nor a var of every service of the group in every environment the job may run in. |
+| `step "x" never runs: its when is false for every service of group "g" in every environment the job may run in` | For example `"Prod"` for `"prod"`. |
+| `step "build" reads "app" from the workspace, but step "checkout", which writes it, is skipped by its when for service "web" in environment "dev-02"` | A step cannot read what the only step that writes it skips. Give both the same `when`. |
+
+The checks of a step (ECS fields, placeholders, accounts, foreign changes) are not made for a service and environment where its `when` is false. Two steps that write the same workspace path need no order between them when they never run for the same service, for example `checkout-prod` with `when: '{label} == "prod"'` and `checkout-dev` with `when: '{label} != "prod"'`; a reader that needs both is valid. Where both run for one service the usual refusal applies.
+
+A restore of an earlier run does not read `when`: it puts back what that run changed.
 
 ### git-checkout
 
@@ -465,5 +508,7 @@ Two steps of one run may not write the same S3 location, and a folder may not be
 | `channel "x" must start with #` | Write the channel in quotes, such as `"#support"`. |
 | `step "x" posts to Slack, but Slack is not connected (Admin, Slack)` | Connect Slack, or remove the step. |
 | `expect_status needs url: ...` | `expect_status` and `expect_text` need `url`. |
+| `step "x": when must be a quoted text, for example when: '{label} == "prod"'` | Write the condition in quotes. YAML reads an unquoted `{label} == "prod"` as a mapping. |
+| `step "x" never runs: its when is false for every service of group "g" ...` | The condition is false everywhere. Check the case of the text (`"Prod"` is not `"prod"`) and the label. |
 | `step "x" changes AWS account N, but the job may not run in any environment of that account` | See [Changing another account](#changing-another-account). |
 | `<field> "N" is not an account in accounts.yaml` | List the account or fix the number. |
