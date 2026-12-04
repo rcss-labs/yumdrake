@@ -477,7 +477,12 @@
           },
           "additionalProperties": false
         },
-        "needs": { "$ref": "#/$defs/needs" }
+        "needs": { "$ref": "#/$defs/needs" },
+        "when": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Put on every step of the file that has no when; a step with its own when gets both, joined with and. Refused when that would mix and with or. Quoted in YAML, for example when: '{label} == \"prod\"'."
+        }
       }
     }
   }
