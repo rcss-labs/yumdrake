@@ -116,6 +116,10 @@ func slackEscape(s string) string {
 	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(s)
 }
 
+// EscapeSlack is slackEscape for other packages: the text a value from a job,
+// an inventory or a person becomes before it is put in a Slack message.
+func EscapeSlack(s string) string { return slackEscape(s) }
+
 func truncateRunes(s string, n int) string {
 	r := []rune(s)
 	if len(r) <= n {

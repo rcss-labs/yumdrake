@@ -52,6 +52,21 @@ Every sign-in with a local account (the break-glass admin, for example) also sen
 
 Messages never contain env file values, log text or raw error bodies.
 
+## Post a message during a run
+
+A job can also say something at a chosen point of a run with a `slack-message` step:
+
+```yaml
+- name: tell-support
+  use: slack-message
+  group: backends
+  channel: "#support"
+  text: "{service} {version} is going to {env}"
+  needs: [migrate]
+```
+
+The message is queued like the others, with a link to the run under it, and the step succeeds once it is queued (its log says `Queued for #support.`). Legs with the same channel and the same filled-in text post one message, so a text with `{service}` posts once per service and one without posts once for the group. The text you write in the YAML is sent as written, so the author of the job can write a mention such as `<!channel>`; only the values filled in from vars and placeholders are escaped, so a var cannot add a mention or a link. If Slack is not connected, the plan fails with `step "x" posts to Slack, but Slack is not connected (Admin, Slack)`. A message Slack refuses is reported like any failed notification and does not fail the run. See the [YAML reference](../yaml-reference.md#slack-message).
+
 ## If messages do not arrive
 
 Messages are queued and sent by the orchestrator every `YUMDRAKE_NOTIFY_INTERVAL` (5 seconds). Look at **Admin, System health**: the **Notifications** section shows how many are pending and how many failed in the last day, and the **Connections** section shows whether Slack failed its last attempt and why. The CloudWatch alarm `notification-failures` of the Terraform example fires on the `NotificationFailures` metric. See [Read logs and the System health page](read-logs-and-system-health.md).

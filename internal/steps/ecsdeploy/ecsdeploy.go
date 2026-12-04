@@ -111,11 +111,16 @@ type Result struct {
 }
 
 const (
+	// LookupRevisions is how many revisions one page of the tagged-revision lookup reads.
+	LookupRevisions = 10
+	// MaxLookupPages is how many pages the deepest lookup reads: the 200 newest revisions.
+	MaxLookupPages = 20
+)
+
+const (
 	registerOp        = "register-task-definition"
 	updateOp          = "update-service"
 	sessionPrefix     = "yumdrake-runner-run-"
-	lookupRevisions   = 10
-	maxLookupPages    = 20 // 200 newest revisions
 	stoppedTasksShown = 5
 	maxTaskPages      = 10
 	// clockSkew tolerates the difference between the database clock (op times) and the ECS clock (task times).
@@ -238,7 +243,7 @@ func (r *leg) settleTaskDefinition() *queue.Outcome {
 		r.env.Log("info", "Restoring the service to "+target+".")
 		return r.checkpoint()
 	}
-	family := familyOf(r.service.PreviousTaskDefinition)
+	family := FamilyOf(r.service.PreviousTaskDefinition)
 	if family == "" {
 		r.env.Log("error", "The previous task definition in the manifest is not usable.")
 		return r.stopped("failed", "the previous task definition in the manifest is not usable", "")
@@ -337,29 +342,37 @@ func (r *leg) lookupFailed(err error, interrupted bool) *queue.Outcome {
 	return r.stopped("failed", code+" on ecs:ListTaskDefinitions", detail)
 }
 
-// errLookupTooDeep means the newest maxLookupPages*lookupRevisions revisions
+// ErrLookupTooDeep means the newest MaxLookupPages*LookupRevisions revisions
 // held no revision of this leg, and older ones exist that were not looked at.
-var errLookupTooDeep = errors.New("task definition lookup reached its page limit")
+var ErrLookupTooDeep = errors.New("task definition lookup reached its page limit")
 
-// findTagged returns the newest revision of the family that was registered for
-// this run and leg, or "". It reads the revisions newest first, lookupRevisions
-// per page, for at most maxPages pages, and stops at the first match. If the
-// pages run out with more revisions remaining it returns errLookupTooDeep.
-func (r *leg) findTagged(family string, maxPages int) (string, error) {
-	run, legID := strconv.FormatInt(r.task.Run.ID, 10), strconv.FormatInt(r.task.Leg.ID, 10)
+// RevisionReader is the part of the ECS client FindTaggedRevision reads with.
+type RevisionReader interface {
+	ListTaskDefinitions(ctx context.Context, in *ecs.ListTaskDefinitionsInput, opts ...func(*ecs.Options)) (*ecs.ListTaskDefinitionsOutput, error)
+	DescribeTaskDefinition(ctx context.Context, in *ecs.DescribeTaskDefinitionInput, opts ...func(*ecs.Options)) (*ecs.DescribeTaskDefinitionOutput, error)
+}
+
+// FindTaggedRevision returns the newest revision of the family that was
+// registered for this run and leg (the tags NextTaskDefinition stamps), or "".
+// It reads the revisions newest first, LookupRevisions per page, for at most
+// maxPages pages, and stops at the first match. If the pages run out with more
+// revisions remaining it returns ErrLookupTooDeep. Each call runs under
+// resolve.CallTimeout.
+func FindTaggedRevision(ctx context.Context, api RevisionReader, family string, runID, legID int64, maxPages int) (string, error) {
+	run, leg := strconv.FormatInt(runID, 10), strconv.FormatInt(legID, 10)
 	var token *string
 	for page := 0; page < maxPages; page++ {
-		callCtx, cancel := r.callContext()
-		list, err := r.client.ListTaskDefinitions(callCtx, &ecs.ListTaskDefinitionsInput{
-			FamilyPrefix: aws.String(family), Sort: ecstypes.SortOrderDesc, MaxResults: aws.Int32(lookupRevisions), NextToken: token,
+		callCtx, cancel := context.WithTimeout(ctx, resolve.CallTimeout)
+		list, err := api.ListTaskDefinitions(callCtx, &ecs.ListTaskDefinitionsInput{
+			FamilyPrefix: aws.String(family), Sort: ecstypes.SortOrderDesc, MaxResults: aws.Int32(LookupRevisions), NextToken: token,
 		})
 		cancel()
 		if err != nil {
 			return "", err
 		}
 		for _, arn := range list.TaskDefinitionArns {
-			callCtx, cancel := r.callContext()
-			d, err := r.client.DescribeTaskDefinition(callCtx, &ecs.DescribeTaskDefinitionInput{
+			callCtx, cancel := context.WithTimeout(ctx, resolve.CallTimeout)
+			d, err := api.DescribeTaskDefinition(callCtx, &ecs.DescribeTaskDefinitionInput{
 				TaskDefinition: aws.String(arn), Include: []ecstypes.TaskDefinitionField{ecstypes.TaskDefinitionFieldTags},
 			})
 			cancel()
@@ -369,7 +382,7 @@ func (r *leg) findTagged(family string, maxPages int) (string, error) {
 			if d.TaskDefinition == nil || aws.ToString(d.TaskDefinition.Family) != family {
 				continue
 			}
-			if tagValue(d.Tags, TagRun) == run && tagValue(d.Tags, TagLeg) == legID {
+			if tagValue(d.Tags, TagRun) == run && tagValue(d.Tags, TagLeg) == leg {
 				return arn, nil
 			}
 		}
@@ -377,7 +390,11 @@ func (r *leg) findTagged(family string, maxPages int) (string, error) {
 			return "", nil
 		}
 	}
-	return "", errLookupTooDeep
+	return "", ErrLookupTooDeep
+}
+
+func (r *leg) findTagged(family string, maxPages int) (string, error) {
+	return FindTaggedRevision(r.ctx, r.client, family, r.task.Run.ID, r.task.Leg.ID, maxPages)
 }
 
 // lookupTagged is findTagged for settleTaskDefinition: a non-nil outcome ends the
@@ -389,14 +406,14 @@ func (r *leg) lookupTagged(family string, interrupted bool) (arn string, out *qu
 	// page is a cheap sanity check; paging deep is for an interrupted register.
 	pages := 1
 	if interrupted {
-		pages = maxLookupPages
+		pages = MaxLookupPages
 	}
 	arn, err := r.findTagged(family, pages)
 	switch {
-	case errors.Is(err, errLookupTooDeep):
+	case errors.Is(err, ErrLookupTooDeep):
 		if interrupted {
-			r.env.Log("error", fmt.Sprintf("No revision of this leg was found among the newest %d.", maxLookupPages*lookupRevisions))
-			return "", r.stopped("unknown", fmt.Sprintf("could not find an interrupted register's revision among the newest %d", maxLookupPages*lookupRevisions),
+			r.env.Log("error", fmt.Sprintf("No revision of this leg was found among the newest %d.", MaxLookupPages*LookupRevisions))
+			return "", r.stopped("unknown", fmt.Sprintf("could not find an interrupted register's revision among the newest %d", MaxLookupPages*LookupRevisions),
 				"The family has more recent revisions than the lookup reads.")
 		}
 		return "", nil
@@ -415,8 +432,8 @@ func tagValue(tags []ecstypes.Tag, key string) string {
 	return ""
 }
 
-// familyOf returns the family of a task definition ARN (...:task-definition/<family>:<revision>).
-func familyOf(arn string) string {
+// FamilyOf returns the family of a task definition ARN (...:task-definition/<family>:<revision>).
+func FamilyOf(arn string) string {
 	i := strings.LastIndex(arn, "task-definition/")
 	if i < 0 {
 		return ""

@@ -26,10 +26,12 @@ import (
 var stepFieldUses = map[string][]string{
 	"stable_for":              {"verify"},
 	"count":                   {"ecs-resume", "asg-action"},
-	"do":                      {"s3-action", "ec2-action", "asg-action"},
-	"min":                     {"asg-action"},
-	"max":                     {"asg-action"},
-	"desired":                 {"asg-action"},
+	"do":                      {"s3-action", "ec2-action", "asg-action", "events-rule"},
+	"min":                     {"asg-action", "ecs-scale"},
+	"max":                     {"asg-action", "ecs-scale"},
+	"desired":                 {"asg-action", "ecs-scale"},
+	"command":                 {"ecs-run-task"},
+	"container":               {"ecs-run-task"},
 	"from":                    {"s3-action", "s3-publish", "lambda-deploy"},
 	"alias":                   {"lambda-deploy"},
 	"payload":                 {"lambda-invoke"},
@@ -62,6 +64,8 @@ var stepFieldUses = map[string][]string{
 	"url":                     {"verify"},
 	"expect_status":           {"verify"},
 	"expect_text":             {"verify", "lambda-invoke"},
+	"channel":                 {"slack-message"},
+	"text":                    {"slack-message"},
 }
 
 // s3ActionFieldDo maps an s3-action field to the do values that take it.
@@ -80,6 +84,9 @@ var actionDo = map[string][]string{
 	"s3-action":  {"get", "put", "delete"},
 	"ec2-action": {"start", "stop", "reboot"},
 	"asg-action": {"start", "stop", "refresh", "set"},
+	// disable switches the matching rules off and writes the yumdrake:resume
+	// tag on each; enable switches on only the rules that carry the tag.
+	"events-rule": {"disable", "enable"},
 }
 
 // asgActionFieldDo maps an asg-action field to the do values that take it.
@@ -97,11 +104,18 @@ var actionFieldDo = map[string]map[string][]string{
 	"asg-action": asgActionFieldDo,
 }
 
-// MaxGroupSize is the largest min, max and desired of an asg-action set.
+// MaxGroupSize is the largest min, max and desired of an asg-action set or an
+// ecs-scale step.
 const MaxGroupSize = 10000
 
+// Limits of the command of an ecs-run-task step.
+const (
+	MaxCommandItems      = 50
+	MaxCommandItemLength = 1024 // characters
+)
+
 // SelectorKind says which service block the step's action looks resources up
-// in: "ec2", "asg", "lambda", or "" for an action that uses none.
+// in: "ec2", "asg", "lambda", "events", or "" for an action that uses none.
 func (s Step) SelectorKind() string {
 	switch s.Use {
 	case "ec2-action":
@@ -110,12 +124,14 @@ func (s Step) SelectorKind() string {
 		return "asg"
 	case "lambda-deploy", "lambda-invoke":
 		return "lambda"
+	case "events-rule":
+		return "events"
 	}
 	return ""
 }
 
 // AppliesTo says whether the step runs for a service with the environment
-// block env. ec2-action, asg-action and the two Lambda actions need the
+// block env. ec2-action, asg-action, events-rule and the two Lambda actions need the
 // matching block; every other action applies to every service.
 func (s Step) AppliesTo(env ServiceEnv) bool {
 	switch s.SelectorKind() {
@@ -125,8 +141,32 @@ func (s Step) AppliesTo(env ServiceEnv) bool {
 		return env.HasASG()
 	case "lambda":
 		return env.HasLambda()
+	case "events":
+		return env.HasEvents()
 	}
 	return true
+}
+
+// RunsFor says whether the step runs for a service with the environment block
+// env and the placeholder values of that service in the run's environment: the
+// block rule of AppliesTo and, when the step has a when, that it holds. The
+// error is for a when that does not parse or uses a placeholder without a value.
+func (s Step) RunsFor(env ServiceEnv, values map[string]string) (bool, error) {
+	if !s.AppliesTo(env) {
+		return false, nil
+	}
+	if s.When == "" {
+		return true, nil
+	}
+	condition, err := ParseCondition(s.When)
+	if err != nil {
+		return false, fmt.Errorf("when: %w", err)
+	}
+	holds, err := condition.Holds(values)
+	if err != nil {
+		return false, fmt.Errorf("when: %w", err)
+	}
+	return holds, nil
 }
 
 // StepFieldUses lists the actions that take a field, nil for a field every
@@ -346,6 +386,14 @@ func (s *Step) templateFields() []templateField {
 			add("max", &s.Max)
 			add("desired", &s.Desired)
 		}
+	case "ecs-scale":
+		add("min", &s.Min)
+		add("max", &s.Max)
+		add("desired", &s.Desired)
+	case "ecs-run-task":
+		for i := range s.Command {
+			add(fmt.Sprintf("command[%d]", i), &s.Command[i])
+		}
 	case "git-checkout":
 		add("ref", &s.Ref)
 	case "lambda-deploy":
@@ -369,6 +417,8 @@ func (s *Step) templateFields() []templateField {
 		}
 	case "verify":
 		add("url", &s.URL)
+	case "slack-message":
+		add("text", &s.Text)
 	}
 	return fields
 }
@@ -395,6 +445,7 @@ func (s Step) Expand(values map[string]string) (Step, error) {
 		}
 	}
 	out.Paths = append([]string(nil), s.Paths...)
+	out.Command = append([]string(nil), s.Command...)
 	var problems []string
 	switch out.Use {
 	case "run-code":
@@ -488,6 +539,18 @@ func (s Step) CheckExpanded() []string {
 		}
 	case "lambda-invoke":
 		problems = append(problems, s.checkPayload(true)...)
+	case "ecs-scale":
+		problems = append(problems, s.checkGroupSizes()...)
+	case "ecs-run-task":
+		for i, item := range s.Command {
+			if n := utf8.RuneCountInString(item); n > MaxCommandItemLength {
+				problems = append(problems, fmt.Sprintf("command item %d is %d characters once the placeholders are filled in, at most %d are allowed", i, n, MaxCommandItemLength))
+			}
+		}
+	case "slack-message":
+		if strings.TrimSpace(s.Text) == "" {
+			problems = append(problems, "text is empty once the placeholders are filled in")
+		}
 	case "git-checkout":
 		if problem := RefProblem(s.Ref); problem != "" {
 			problems = append(problems, fmt.Sprintf("ref %q %s once the placeholders are filled in", s.Ref, problem))
@@ -541,7 +604,7 @@ func (s Step) EffectiveInvokeTimeout() time.Duration {
 }
 
 // checkGroupSizes checks the filled-in min, max and desired of an asg-action
-// set: each a whole number from 0 to MaxGroupSize and, among those given,
+// set or an ecs-scale step: each a whole number from 0 to MaxGroupSize and, among those given,
 // min <= desired <= max.
 func (s Step) checkGroupSizes() []string {
 	var problems []string

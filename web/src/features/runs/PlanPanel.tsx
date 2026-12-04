@@ -259,6 +259,21 @@ function columnsFor(
   ];
 }
 
+/** The steps the plan leaves out because their when is false. Shown with or without a plan, in an open or a closed card. */
+function SkippedSteps({ run }: { run: RunDetail }) {
+  const skipped = run.skipped_steps ?? [];
+  if (skipped.length === 0) return null;
+  return (
+    <Note tone="info" className="plan-skipped">
+      {skipped.map((entry) => (
+        <p key={`${entry.step}/${entry.reason}`}>
+          {`${entry.step} is skipped for ${entry.services.join(", ")}: when ${entry.reason}`}
+        </p>
+      ))}
+    </Note>
+  );
+}
+
 export function PlanPanel({ run }: { run: RunDetail }) {
   const { data: plan, error, isPending, refetch } = useRunPlan(run.id);
 
@@ -288,6 +303,7 @@ export function PlanPanel({ run }: { run: RunDetail }) {
             Loading plan. It appears once the run has been planned.
           </p>
         )}
+        <SkippedSteps run={run} />
       </Card>
     );
   }
@@ -296,6 +312,7 @@ export function PlanPanel({ run }: { run: RunDetail }) {
       <Card>
         <h2 className="plan-title">Plan</h2>
         <Note tone="error">The plan could not be loaded: {error?.message}</Note>
+        <SkippedSteps run={run} />
       </Card>
     );
   }
@@ -370,6 +387,8 @@ export function PlanPanel({ run }: { run: RunDetail }) {
           />
         </div>
       </details>
+      {/* Outside the details, like the failed checks: in a finished run the card is closed and this explains what is missing. */}
+      <SkippedSteps run={run} />
     </Card>
   );
 }

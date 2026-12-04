@@ -7,6 +7,7 @@ import type {
   PlanStep,
   RunStep,
 } from "../../api/types";
+import { formatDuration } from "../jobs/jobFormat";
 
 /** The checks that failed; the run cannot be started while there is one. A plan not loaded yet has none. */
 export function failedChecks(plan: Plan | undefined): Check[] {
@@ -250,13 +251,66 @@ function lambdaInvokeWords(step: PlanStep): Pick<StepDescription, "headline" | "
   return { headline: `Call function ${target} in ${fn?.region ?? ""}`, details };
 }
 
+function eventsWords(step: PlanStep): Pick<StepDescription, "headline" | "details"> {
+  const rules = step.rules ?? [];
+  const verb = { disable: "Disable", enable: "Enable" }[step.do ?? ""] ?? "Act on";
+  const lines = rules.map((rule) => {
+    let what = "left as it is";
+    if (step.do === "disable" && rule.state !== "DISABLED") what = "will be disabled and tagged yumdrake:resume";
+    else if (step.do === "disable" && rule.resume) what += " (Yumdrake disabled it earlier)";
+    else if (step.do === "enable" && rule.resume) what = "will be enabled and its tag removed";
+    else if (step.do === "enable" && rule.state === "DISABLED") what += " (not disabled by Yumdrake)";
+    return `${rule.name}, ${rule.state.toLowerCase()}, ${rule.schedule || "event pattern"}: ${what}`;
+  });
+  const managed = step.managed_rules ?? [];
+  return {
+    headline: `${verb} ${noun(rules.length, "EventBridge rule", "EventBridge rules")} on bus ${step.bus ?? "default"}`,
+    details: [
+      ...lines,
+      ...(managed.length > 0 ? [`Left alone because an AWS service manages them: ${managed.join(", ")}`] : []),
+      ...(step.unsupported_rules ?? []).map(
+        (rule) => `${rule.name} is in state ${rule.state}: left alone, its state cannot be put back by enabling it`,
+      ),
+      "Not covered by Restore; a job with do: enable switches the rules back on.",
+    ],
+  };
+}
+
+/** family:revision of a task definition ARN. */
+const taskDefinitionName = (arn: string | undefined) =>
+  (arn ?? "").replace(/^.*task-definition\//, "");
+
+function runTaskWords(step: PlanStep): Pick<StepDescription, "headline" | "details"> {
+  const name = taskDefinitionName(step.task_definition);
+  return {
+    headline: `Run ${JSON.stringify(step.command ?? [])} in container "${step.container ?? ""}"`,
+    details: [
+      step.new_revision
+        ? `Runs a new revision of ${name} with image ${step.image ?? ""}`
+        : `Runs task definition ${name} as it is now`,
+      NOT_RESTORED,
+    ],
+  };
+}
+
 /** The account inside a CloudFront distribution ARN (arn:aws:cloudfront::<account>:distribution/<id>), if it is one. */
 function distributionAccount(distribution: string | undefined): string | undefined {
   return /^arn:[^:]*:cloudfront::(\d{12}):distribution\//.exec(distribution ?? "")?.[1];
 }
 
-/** Plain words for each kind of generic step in a plan; the exact sentences are what the plan panel shows. */
+/** Plain words for each kind of generic step in a plan, with how it may be tried again; the exact sentences are what the plan panel shows. */
 export function describeStep(step: PlanStep): StepDescription {
+  const words = describeAction(step);
+  if (!step.retry) return words;
+  const wait =
+    step.retry.wait > 0 ? `waiting ${formatDuration(step.retry.wait)} before each new try` : "without waiting";
+  return {
+    ...words,
+    details: [...words.details, `If it fails it is tried up to ${step.retry.attempts} times in all, ${wait}.`],
+  };
+}
+
+function describeAction(step: PlanStep): StepDescription {
   const base = { name: step.name, use: step.use };
   const unreadable = step.unreadable
     ? "The plan could not read what this step works on; see the failed checks."
@@ -264,6 +318,8 @@ export function describeStep(step: PlanStep): StepDescription {
   switch (step.use) {
     case "s3-action":
       return { ...base, ...s3ActionWords(step), unreadable };
+    case "slack-message":
+      return { ...base, headline: `Post to ${step.channel ?? ""}: "${step.text_shown ?? step.text ?? ""}"`, details: [], unreadable };
     case "git-checkout":
       return {
         ...base,
@@ -342,6 +398,17 @@ export function describeStep(step: PlanStep): StepDescription {
         unreadable,
       };
     }
+    case "events-rule":
+      return { ...base, ...eventsWords(step), unreadable };
+    case "ecs-scale":
+      return {
+        ...base,
+        headline: `Set the service to ${sizes(step.set?.min, step.set?.max, step.set?.desired)}`,
+        details: [NOT_RESTORED],
+        unreadable,
+      };
+    case "ecs-run-task":
+      return { ...base, ...runTaskWords(step), unreadable };
     case "cf-invalidation":
       return {
         ...base,

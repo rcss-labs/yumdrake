@@ -59,6 +59,8 @@ const (
 	opSetDesiredCount    = "set-desired-count"
 	opRestoreScaling     = "restore-scaling"
 	opClearResumeState   = "clear-resume-state"
+	opSetScaling         = "set-scaling"
+	opTightenScaling     = "set-scaling-tighten"
 )
 
 const (
@@ -160,6 +162,9 @@ type leg struct {
 	ref     awsx.ECSServiceRef
 	cl      Clients
 	step    spec.Step // the step's parameters, from the run's job snapshot
+	// plan is what the plan resolved for the step on this service (placeholders
+	// filled in); the zero value when the manifest has none.
+	plan    manifest.StepPlan
 	ops     []store.Op
 	timeout time.Duration
 	// probe is the URL check of a verify step; urlOnly says the service has no
@@ -198,6 +203,13 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 	if !found {
 		env.Log("error", "The run's manifest has no entry for this service.")
 		return l.end("failed", "the run's manifest has no entry for this service", "")
+	}
+	if task.Step != nil {
+		for _, planned := range l.service.Steps {
+			if planned.Name == task.Step.Name {
+				l.plan = planned
+			}
+		}
 	}
 	if task.Step != nil && task.Step.Use == "verify" {
 		if out := l.prepareURL(); out != nil {

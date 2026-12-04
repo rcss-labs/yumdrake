@@ -221,9 +221,9 @@ A step that acts on an ECS service, such as `ecs-deploy`, cannot run for a servi
 
 > **Why allow a service with no ECS fields?** A job is a list of services and what to do with them. A website is a service too: it has a name, it exists in some environments, it has a version and it has config. Treating it as a service means it gets the same plan, approval, permissions and history as everything else.
 
-### Blocks: ec2 and asg
+### Blocks: ec2, asg and events
 
-A service can also be a set of EC2 instances or Auto Scaling groups that you find by tag. This is how a job stops a jump host at night, or resizes a group, without naming each machine.
+A service can also be a set of EC2 instances, Auto Scaling groups or EventBridge rules that you find by tag. This is how a job stops a jump host at night, or resizes a group, without naming each machine.
 
 ```yaml
 apiVersion: yumdrake/v1
@@ -255,11 +255,25 @@ environments:
 
 | Line | Meaning |
 | --- | --- |
-| `ec2:` or `asg:` | Which machines this environment has: EC2 instances, or Auto Scaling groups. A service may have both, and may also have ECS fields. |
+| `ec2:`, `asg:` or `events:` | Which machines or rules this environment has: EC2 instances, Auto Scaling groups, or EventBridge rules. A service may have any of them together, and may also have ECS fields. |
 | `region:` | The AWS region the machines are in. Required. The account is the environment's own. |
-| `tags:` | 1 to 10 tags. A machine is selected only when it has all of them. Keys and values are not empty, a key is at most 128 characters, a value at most 256, and a key does not start with `aws:`. |
+| `bus:` | Only in `events:`. The name of the event bus the rules are on. Left out: the default event bus. Letters, digits, `/`, `.`, `-` and `_` (so a partner bus such as `aws.partner/example.com/1234/my-bus` works), at most 256 characters; an ARN is not accepted. |
+| `tags:` | 1 to 10 tags. A machine or rule is selected only when it has all of them. Keys and values are not empty, a key is at most 128 characters, a value at most 256, and a key does not start with `aws:`. |
 
-Two services in one environment cannot have the same selector (the same region and the same tags): Yumdrake refuses the inventory, naming both services. Selectors that differ but overlap, such as `Role: web` and `Role: web, Env: dev`, are allowed, and a machine that matches both can be acted on by two jobs; the run locks are per selector, so those runs do not wait for each other. Terminated instances are ignored. The machines are found again every time a job is planned, so a new instance with the right tags is picked up without a change to the file.
+An `events` block looks like this:
+
+```yaml
+environments:
+  dev-01:
+    events:
+      region: eu-central-1
+      tags:
+        Role: nightly-jobs
+        Env: dev-01
+      # bus: custom-bus
+```
+
+Two services in one environment cannot have the same selector (the same region and the same tags; for `events`, also the same bus): Yumdrake refuses the inventory, naming both services. Selectors that differ but overlap, such as `Role: web` and `Role: web, Env: dev`, are allowed, and a machine that matches both can be acted on by two jobs; the run locks are per selector, so those runs do not wait for each other. Terminated instances are ignored. The machines are found again every time a job is planned, so a new instance with the right tags is picked up without a change to the file.
 
 ### Block: vars
 
@@ -635,6 +649,8 @@ Placeholders work in these fields, and only in these:
 | `lambda-deploy` | `from`, when it is an `s3://` address. |
 | `lambda-invoke` | `payload`, which is JSON: here `{name}` is a placeholder only when `name` is a var or one of the usual names, and any other brace is JSON. The result must be valid JSON; a var that holds a quote or a brace can break it, and the plan then refuses the step. |
 | `asg-action` | `min`, `max` and `desired` with `do: set`. The text must fill in to a whole number from 0 to 10000. |
+| `ecs-scale` | `min`, `max` and `desired`, as for `asg-action`. |
+| `ecs-run-task` | Every item of `command`. |
 | `run-code` | The values of `env`. |
 | `s3-publish` | `to` and `to_account`. |
 | `cf-invalidation` | `distribution` and every item of `paths`. |
@@ -849,6 +865,59 @@ Use it to start what a shutdown stopped. See [Start it again](#start-it-again).
 
 Two things to know. `count` is only a fallback for a service nothing was recorded for, such as one that was stopped by hand: it never overrides a recorded number. And a group with only this action asks for no version, because the service starts again with the version it already has.
 
+### Action: ecs-scale
+
+`ecs-scale` sets a service's desired count and, when you give them, the bounds of its auto scaling.
+
+```yaml
+steps:
+  - name: scale-up
+    use: ecs-scale
+    group: workers
+    desired: 6
+    min: 2
+    max: 10
+```
+
+Give at least one of `desired`, `min` and `max`. Each is a whole number from 0 to 10000 or a [placeholder](#placeholders) that fills in to one. `min` and `max` are the bounds of the service's Application Auto Scaling target (`ecs:service:DesiredCount`); the suspended state of that target is left as it is.
+
+What happens for each service:
+
+1. The plan reads the service's desired count and its auto scaling. It fails when the numbers do not fit once applied (min <= desired <= max, with the numbers you leave out taken from the service): `desired 12 is outside the auto scaling range 2 to 10`. It fails when you give `min` or `max` for a service that has no auto scaling: `service "x" has no auto scaling, so min and max cannot be set`. It fails for a service that `ecs-shutdown` stopped: `service "x" was stopped by ecs-shutdown; use ecs-resume to start it`.
+2. The bounds are widened first (a lower `min`, a higher `max`, where the new value is wider), then the count is set, then the bounds are tightened to the wanted ones. The count is never outside the bounds auto scaling holds, so it is neither refused nor pushed back.
+3. It waits until the service is steady at the count, or until the `timeout` passes (the runner's rollout timeout when you do not set one).
+
+A service that already has the wanted numbers succeeds and nothing is changed. The step asks for no version and is not covered by Restore. It uses the auto scaling permissions the deployment role already has for `ecs-shutdown` and `ecs-resume`.
+
+### Action: ecs-run-task
+
+`ecs-run-task` runs the service's code once with another command and waits for it to exit. The usual use is a database migration before a deploy.
+
+```yaml
+steps:
+  - name: migrate
+    use: ecs-run-task
+    group: backends
+    command: ["./manage", "migrate"]
+    # container: app
+    timeout: 10m
+```
+
+`command` is a list of 1 to 50 items, each at most 1024 characters, and each item may use [placeholders](#placeholders). Every item is one argument: the list reaches the container as it is and is never joined and split at spaces, so `"--name=a b"` stays one argument and `"{{"` is a literal brace. `container` names the container of the service's task definition that runs the command. Without it, the task definition must have exactly one essential container, or the plan fails: `task definition "x" has more than one essential container; name one with container`.
+
+Which code runs:
+
+- The task definition is the service's current revision, pinned by the plan.
+- When the group has a version (because another step deploys, or a field of the step writes `{version}`), a new revision with that version's image is registered first, by the rule `ecs-deploy` uses, so the migration runs the new code before the deploy. The step itself does not make a group need a version.
+- The task gets the service's cluster, network configuration, placement constraints and strategy, launch type or capacity provider strategy and platform version. The plan fails for a deployment controller other than ECS, and for a service that configures volumes at launch (`service "x" configures volumes at launch, which ecs-run-task cannot copy`).
+- A service that uses Service Connect is not refused, but the task does not join it: the plan shows a warning and the log says `the task does not join Service Connect; it cannot reach other services by their Service Connect names`. A migration that talks to other services by those names will not reach them.
+
+The step succeeds when the container exits with 0 and the task was stopped only by its own containers exiting or by this step. A task stopped by something else (a Spot interruption, a termination notice, someone stopping it in the console) fails the step with that reason whatever the exit code, because a command may exit 0 when it is told to stop. If `container` names a container that is not essential, ECS leaves the task running when it exits: the step judges the container as soon as it has an exit code, stops the task, and says so in the log. Otherwise it fails with `container "app" exited with code 3`, or, when the container never ran (an image that cannot be pulled, no capacity), with the stop reason, and the leg log shows the last 50 lines of the container's log when it uses the `awslogs` driver with an `awslogs-stream-prefix` (read from `awslogs-region` when it is set; otherwise the log says why no tail is shown). A log that cannot be read is said and does not change the result.
+
+**A task is never started twice.** If the call that starts the task gets no answer, or the runner dies while it waits, Yumdrake looks for the task tagged with this leg and follows it. A start that may have happened and shows no task ends the leg as unknown, and you decide, as for any unknown outcome (see [Handle a failed or unknown run](handle-a-failed-or-unknown-run.md)). A cancel stops the task, and so does the `timeout` (the runner's rollout timeout when you do not set one), counted from the first start, also after a takeover. A migration the cancel interrupted is not undone: the step is not covered by Restore.
+
+**Access.** Set `enable_ecs_run_task = true` (and name the log groups in `log_group_names` to see log lines) in the target account's Terraform. See [Connect an AWS account](connect-an-aws-account.md).
+
 ### Action: ec2-action
 
 `ec2-action` starts, stops or reboots the EC2 instances that a service's `ec2` block selects by tag. `do` says which.
@@ -916,6 +985,46 @@ The tag is written before any size changes, so if Yumdrake stops halfway the siz
 `min`, `max` and `desired` are whole numbers from 0 to 10000, or a [placeholder](#placeholders) that fills in to one. `count` is from 1 to 10000.
 
 The same rules as for `ec2-action` apply to the limit of changes at plan time, to the locks (per tag selector), to Restore (not covered) and to the permissions (`enable_asg_actions = true`).
+
+### Action: events-rule
+
+`events-rule` switches the EventBridge rules that a service's `events` block selects by tag off and on again, for example so that nothing fires while a deploy or a migration is half done. `do` says which.
+
+```yaml
+steps:
+  - name: stop-cron
+    use: events-rule
+    do: disable
+    group: schedulers
+  - name: start-cron
+    use: events-rule
+    do: enable
+    group: schedulers
+    needs: [deploy]
+```
+
+| `do` | What it does |
+| --- | --- |
+| `disable` | For each matching rule that is enabled: writes the tag `yumdrake:resume` on the rule (its value is the run number), then disables it. A rule that is already disabled is left alone and gets no tag. |
+| `enable` | For each matching rule that has the tag `yumdrake:resume`: enables it, then removes the tag. A disabled rule without the tag is left as it is and the log says `<rule> is disabled but was not disabled by Yumdrake; left as it is`. |
+
+So `enable` only touches what `disable` touched: a rule somebody switched off on purpose stays off. The tag is written before the change on `disable`, and removed after the change on `enable`, so an interruption never loses the record: run the step again (or Check again) and it finishes the work. A step with nothing to do succeeds. The step is done as soon as every call is answered; there is nothing to wait for.
+
+**What the record means.** The tag `yumdrake:resume` says "Yumdrake disabled this rule". A rule that somebody switches back on by hand after Yumdrake disabled it keeps the tag until an `enable` job removes it (that job finds the rule already on and only removes the tag). If a person later disables that rule on purpose, the next `enable` job switches it on, so run `enable` after such a pause, or remove the tag by hand. If a `disable` is refused after the tag was written, Yumdrake takes the tag back; when that fails too, the failure names the rule and the tag to remove by hand.
+
+**Rules in other states.** Only rules that are `ENABLED` or `DISABLED` are acted on. A rule in another state, such as `ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS`, would come back as plain `ENABLED` after an enable and silently stop matching the events it matches now, so it is treated like a rule an AWS service manages: left out, listed in the plan and the log as left alone with the reason `its state cannot be put back by enabling it`, and never called, even when it carries the tag.
+
+Only the services of the group that have an `events` block in the environment of the run get a leg. A group where no service has one is a mistake in the job, and the parser says so.
+
+The plan lists each rule with its name, its state, its schedule (or `event pattern`) and what will happen to it, and it fails before anything changes when no rule matches or more than 50 match. A rule matches when it is on the block's bus and has all the tags. Rules that an AWS service manages (their `ManagedBy` is set) are never changed; the plan lists them as left alone. The tags are read once per rule.
+
+When the step runs, the rules that match must be the ones the plan listed. If one was added or removed in between, the step fails with `the rules changed since planning: <n> found, <m> planned` and changes nothing. Every call names the block's event bus, so a rule with the same name on another bus is not touched.
+
+**Locks.** A run locks one selector: the tags, the bus, the region and the account.
+
+**Not covered by Restore.** The opposite of a `disable` is a job with `do: enable`; the plan says so.
+
+**Access.** The deployment role needs the EventBridge permissions. In the Terraform example set `enable_events_rules = true` in the target account. See [Connect an AWS account](connect-an-aws-account.md). The rules are not created or changed otherwise; EventBridge Scheduler schedules are a different service and are not covered.
 
 ### Action: lambda-deploy
 
@@ -1200,6 +1309,22 @@ Use it right after `s3-publish`, so that nobody sees an old copy.
 
 A distribution in another account is a change to that account, with [the same rule](#working-across-aws-accounts) as `put`. A `cf-invalidation` step is not restorable.
 
+### Action: slack-message
+
+`slack-message` posts a message to a Slack channel at a chosen point of the run, for example after a migration and before the deploy. It needs Slack to be connected ([Set up Slack notifications](set-up-slack-notifications.md)).
+
+```yaml
+steps:
+  - name: tell-support
+    use: slack-message
+    group: backends
+    channel: "#support"
+    text: "{service} {version} is going to {env}"
+    needs: [migrate]
+```
+
+Legs with the same channel and the same filled-in text post one message between them: write `{service}` to get one per service, leave it out to get one for the group. Values from vars cannot add mentions or links. The step is done when the message is queued; Slack refusing it later does not fail the run. It cannot be restored, changes nothing in AWS and takes no `retry`. See [Post a message during a run](set-up-slack-notifications.md#post-a-message-during-a-run).
+
 ### Putting steps in order: needs
 
 The order of steps in the file means nothing. Steps that do not need each other may run at the same time. To make one step wait for another, use `needs`:
@@ -1271,6 +1396,36 @@ How many legs of this step may run at the same time. Without it the step sets no
 How long the step waits for one service before it gives up. Without it the wait is 15 minutes, except for `s3-action`, `run-code` and `s3-publish`, which wait 30 minutes. `run-code` accepts at most 6 hours. `timeout` is allowed on every action except `copy-config`, which does not wait for anything.
 
 > **Why change it?** A service with many tasks or a slow start-up can need more than 15 minutes to roll. Raise the timeout for that step, so that a slow but healthy rollout is not reported as a failure.
+
+### Optional block: retry
+
+```yaml
+  - name: smoke
+    use: verify
+    group: backends
+    url: "https://{service}.{env}.example.com/health"
+    retry:
+      attempts: 3
+      wait: 30s
+```
+
+A check that fails once because a service was still warming up, or a download that hit a network blip, would fail the whole run. With `retry` the leg that failed waits `wait` and is tried again, up to `attempts` tries in all, and starts clean each time. The log says `Try 1 of 3 failed: <reason>. Trying again in 30s.`, the run page shows `try 2 of 3`, and a leg that passed later says `succeeded on try 2`. If the last try fails, the run fails with the last reason, starting `after 3 tries: `. `timeout` applies to each try, and steps that `need` this step wait through the tries.
+
+Only for actions that are safe to repeat: `verify`, `git-checkout`, `run-code`, `cf-invalidation`, `ecs-scale` and `s3-action` with `do: get`. An unknown outcome and a cancelled run are never tried again. `run-code` also has `retries_on_interruption` for a Spot reclaim inside one try; `retry` counts whole failed tries on top of it.
+
+### Optional: when
+
+```yaml
+  - name: invalidate-cdn
+    use: cf-invalidation
+    group: frontends
+    when: '{label} == "prod"'
+    needs: [publish]
+```
+
+Run a step only in some environments, or only for some services. The step runs for a service when the condition is true in the environment of the run. Here the CDN is cleared in prod and left alone everywhere else. Write the condition in quotes. It compares `{label}`, `{env}`, `{service}`, `{account}` or a var of the service with a quoted text, using `==` or `!=`, and you may join comparisons with `and` or with `or` (not both in one condition).
+
+> **Why not two job files?** One file keeps the steps in one order. A run shows under its plan which steps it left out and why, so the person who approves sees what will not run. The full rules are in the [YAML reference](../yaml-reference.md#when).
 
 ### Optional: stable_for
 
@@ -1572,6 +1727,32 @@ steps:
 
 Every service gets back the number of tasks that was written down when it was stopped. A service nothing was written down for gets 1.
 
+### Run a database migration before a deploy
+
+```yaml
+groups:
+  backends:
+    label: Backends
+    services: [api]
+
+steps:
+  - name: migrate
+    use: ecs-run-task
+    group: backends
+    command: ["./manage", "migrate"]
+    timeout: 10m
+  - name: roll
+    use: ecs-deploy
+    group: backends
+    needs: [migrate]
+  - name: check
+    use: verify
+    group: backends
+    needs: [roll]
+```
+
+The group has a version because `ecs-deploy` deploys one, so `migrate` runs the new image with the command `./manage migrate`; when it exits with 0 the deploy starts, and when it fails the deploy never does. See [ecs-run-task](#action-ecs-run-task).
+
 ### Stop dev machines at night
 
 ```yaml
@@ -1591,7 +1772,7 @@ steps:
     group: machines
 ```
 
-This job asks for no version. `jumphost` has an `ec2` block and `workers` has an `asg` block (see [Blocks: ec2 and asg](#blocks-ec2-and-asg)), so each step acts on one service and skips the other. Run it from a schedule in the evening. A second job with `do: start` in both steps brings the machines back in the morning, with the group sizes that the stop wrote down.
+This job asks for no version. `jumphost` has an `ec2` block and `workers` has an `asg` block (see [Blocks: ec2, asg and events](#blocks-ec2-asg-and-events)), so each step acts on one service and skips the other. Run it from a schedule in the evening. A second job with `do: start` in both steps brings the machines back in the morning, with the group sizes that the stop wrote down.
 
 ### Restart everything, one at a time
 
@@ -1848,7 +2029,7 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `environments.<env>.ecs_service` | With `ecr_repository` | A full ECS service ARN, in the environment's account. Write both or neither. |
 | `environments.<env>.ecr_repository` | With `ecs_service` | A full ECR repository address. |
 | `environments.<env>.lambda` | With `lambda-deploy` or `lambda-invoke` | `function` (a function name, no ARN, no qualifier) and `region`. Two services of one environment may not name the same function. |
-| `environments.<env>.ec2`, `environments.<env>.asg` | No | `region` (an AWS region) and `tags` (1 to 10 entries; a key does not start with `aws:`). Used by `ec2-action` and `asg-action`. |
+| `environments.<env>.ec2`, `environments.<env>.asg`, `environments.<env>.events` | No | `region` (an AWS region) and `tags` (1 to 10 entries; a key does not start with `aws:`); `events` also takes `bus` (an event bus name, default `default`). Used by `ec2-action`, `asg-action` and `events-rule`. |
 | `environments.<env>.vars` | No | Names (lower-case letters, digits, underscores, at most 32, not a built-in) to text of at most 256 bytes. At most 64 per environment. |
 | `environments.<env>.env_files[]` | No | `name`, `source_env_path` (`<owner>/<repo>/<path>`) and `destination_env_path` (`s3://<bucket>/<key>`). |
 | `environments.<env>.tomls[]` | No | `name`, `source_toml_path` and `destination_toml_path` (both `s3://<bucket>/<key>`), and optionally `source_account`, a 12-digit account in quotes. |
@@ -1868,16 +2049,21 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `approval.slack` | No | A channel starting with `#`, in quotes, or `none`. |
 | `notify.slack` | No | A channel name starting with `#`, in quotes. Also used for approval messages when `approval.slack` is not set. |
 | `steps[].name` | Yes | A name, unique in the job. |
-| `steps[].use` | Yes | An action: `copy-config`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ec2-action`, `asg-action`, `lambda-deploy`, `lambda-invoke`, `s3-action`, `run-code`, `s3-publish` or `cf-invalidation`. |
+| `steps[].use` | Yes | An action: `copy-config`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ecs-scale`, `ecs-run-task`, `ec2-action`, `asg-action`, `events-rule`, `lambda-deploy`, `lambda-invoke`, `s3-action`, `run-code`, `s3-publish`, `cf-invalidation` or `slack-message`. |
 | `steps[].alias`, `steps[].qualifier`, `steps[].payload` | No | `alias` on `lambda-deploy`; `qualifier` and `payload` on `lambda-invoke`. See [Action: lambda-deploy](#action-lambda-deploy). |
 | `steps[].group` | Yes | A group id from `groups`. |
 | `steps[].needs` | No | Step names, or mappings with `step` and `scope` (`step` or `service`). |
 | `steps[].max_parallel` | No | At least 1. Left out: no limit. |
+| `steps[].when` | No | A one-line condition in quotes, for example `'{label} == "prod"'`. The step runs for a service only when it is true. |
 | `steps[].timeout` | No | A duration. On every action except `copy-config`. Left out: 15 minutes (30 for `s3-action`, `run-code` and `s3-publish`). At most 6 hours on `run-code`. |
+| `steps[].retry` | No | `attempts` (2 to 5) and `wait` (`0s` to `10m`, default `10s`). Only on `verify`, `git-checkout`, `run-code`, `cf-invalidation`, `ecs-scale` and `s3-action` with `do: get`. |
+| `steps[].channel`, `steps[].text` | With `slack-message` | The channel, starting with `#` and in quotes, and the message (1 to 2000 characters; placeholders work). |
 | `steps[].stable_for` | No | A duration from 1 second to 1 hour. Only on `verify` steps. Left out: 30 seconds. |
 | `steps[].count` | No | A whole number from 1 to 10000. Only on `ecs-resume` and `asg-action` steps. Used only when nothing was recorded. |
-| `steps[].do` | With `s3-action`, `ec2-action` and `asg-action` | `s3-action`: `get`, `put` or `delete`. `ec2-action`: `start`, `stop` or `reboot`. `asg-action`: `start`, `stop`, `refresh` or `set`. |
-| `steps[].min`, `steps[].max`, `steps[].desired` | With `asg-action` `set`, at least one | A whole number from 0 to 10000, or a placeholder that fills in to one. |
+| `steps[].do` | With `s3-action`, `ec2-action`, `asg-action` and `events-rule` | `s3-action`: `get`, `put` or `delete`. `ec2-action`: `start`, `stop` or `reboot`. `asg-action`: `start`, `stop`, `refresh` or `set`. `events-rule`: `disable` or `enable`. |
+| `steps[].min`, `steps[].max`, `steps[].desired` | With `asg-action` `set` and `ecs-scale`, at least one | A whole number from 0 to 10000, or a placeholder that fills in to one. |
+| `steps[].command` | With `ecs-run-task` | A list of 1 to 50 texts of at most 1024 characters; placeholders in each. One item is one argument. |
+| `steps[].container` | No | `ecs-run-task` only: the container that runs `command`. Left out: the only essential container. |
 | `steps[].from` | With `get`, `put` and `s3-publish` | `get`: an S3 location. `put` and `s3-publish`: a workspace path. Placeholders only in an S3 location. |
 | `steps[].to` | With `get`, `put` and `s3-publish` | `get`: a workspace path. `put`: an S3 location. `s3-publish`: an S3 folder ending in `/`, never a whole bucket. |
 | `steps[].from_account` | No | With `do: get`. A 12-digit account in quotes, or a placeholder. Default: the account of the environment. |

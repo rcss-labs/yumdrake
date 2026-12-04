@@ -79,6 +79,8 @@ type runStep struct {
 	Name  string `json:"name"`
 	Use   string `json:"use"`
 	Group string `json:"group"`
+	// RetryAttempts is how many tries the step may have in all; 0 without retry.
+	RetryAttempts int `json:"retry_attempts"`
 }
 
 type runLeg struct {
@@ -90,6 +92,7 @@ type runLeg struct {
 	Version       string `json:"version"`
 	State         string `json:"state"`
 	Attempt       int    `json:"attempt"`
+	Try           int    `json:"try"`
 	FailureShort  string `json:"failure_short"`
 	FailureDetail string `json:"failure_detail"`
 }

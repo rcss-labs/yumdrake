@@ -343,6 +343,8 @@ type fixture struct {
 	noRegion bool
 	// pinResult, when set, is what the producing step of a put recorded, instead of what the workspace holds.
 	pinResult []byte
+	// try is which try of a retried step the leg is on; 0 is the first.
+	try int
 }
 
 func newFixture(t *testing.T, plan manifest.StepPlan) *fixture {
@@ -380,7 +382,7 @@ func (f *fixture) run() queue.Outcome {
 	}
 	snapshot, _ := json.Marshal(spec.Job{ID: "job", Steps: steps})
 	task := queue.Claimed{
-		Leg:  store.Leg{ID: legNumber, RunID: runNumber, Kind: "step", Service: "web", Attempt: f.env.Attempt},
+		Leg:  store.Leg{ID: legNumber, RunID: runNumber, Kind: "step", Service: "web", Attempt: f.env.Attempt, Try: f.try},
 		Run:  store.Run{ID: runNumber, AWSAccount: envAccount, Manifest: raw, JobSnapshot: snapshot},
 		Step: &store.RunStep{Name: "the-step", Use: "s3-action"},
 	}
@@ -457,6 +459,25 @@ func TestGetCopiesOneObjectIntoTheWorkspaceWithTheSourceAccount(t *testing.T) {
 	}
 	for _, call := range f.world.callsBy(envAccount) {
 		t.Errorf("the environment's account made a call: %s", call)
+	}
+}
+
+func TestARetriedGetCopiesTheObjectAgainAfterAFailedTry(t *testing.T) {
+	data := []byte("zip-bytes")
+	plan := getPlan()
+	plan.Source = pinOne("1.2.3/site.zip", data)
+	f := newFixture(t, plan)
+	f.world.put(srcAccount, "builds/1.2.3/site.zip", []byte("still being uploaded"))
+	f.want(f.run(), "failed")
+	f.world.put(srcAccount, "builds/1.2.3/site.zip", data)
+	f.env, f.try = &runnertest.Env{Attempt: 1}, 2
+	f.want(f.run(), "succeeded")
+	r, err := f.workspace().ReadFile(context.Background(), "in/site.zip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := io.ReadAll(r); string(got) != "zip-bytes" {
+		t.Errorf("workspace holds %q", got)
 	}
 }
 

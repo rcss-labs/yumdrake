@@ -147,12 +147,19 @@ type target struct {
 	// versionless is set for a service that only version-less steps cover (restart,
 	// verify, shutdown, resume): there is no image to find and no config to read.
 	versionless bool
+	// skipConfig and skipVersion are set when every step that uses the service's
+	// config files or the version is skipped for it by a when: the plan then does
+	// not read the config or look up the image and the version (Job.ServiceWorkFor).
+	skipConfig, skipVersion bool
 	// shutdown and resume are set when an ecs-shutdown or ecs-resume step covers
 	// the service's group; only then does the plan read its tags and scaling.
 	// resumeCount is the largest count of a covering ecs-resume step (0: none).
 	shutdown, resume bool
 	resumeCount      int
-	env              spec.ServiceEnv
+	// scale is set when an ecs-scale step covers the group: the plan then reads
+	// the tags and scaling to check the sizes against them.
+	scale bool
+	env   spec.ServiceEnv
 	// steps are the steps of the service's group that use the generic actions;
 	// the plan resolves their placeholders and reads and checks their S3 sides.
 	steps []spec.Step
@@ -198,7 +205,7 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 			}
 		}
 		planJob, planInv = job, inv
-		targets, err = targetsOf(run.Selection, job, inv, run.Environment)
+		targets, err = targetsOf(run.Selection, job, inv, spec.Environment{Name: run.Environment, Label: run.Label, AWSAccount: run.AWSAccount})
 		if err != nil {
 			env.Log("error", "Could not work out the services of the run: "+err.Error())
 			return failed("the run's selection does not match its inventory snapshot", err.Error())
@@ -323,7 +330,8 @@ func failed(short, detail string) queue.Outcome {
 // each gets (the service's override, else its group's) and its entry for the
 // environment in the inventory snapshot. A service of a group that needs no
 // version (see spec.Job.GroupNeedsVersion) may have none.
-func targetsOf(rawSelection []byte, job spec.Job, inv spec.Inventory, environment string) ([]target, error) {
+func targetsOf(rawSelection []byte, job spec.Job, inv spec.Inventory, environmentOf spec.Environment) ([]target, error) {
+	environment := environmentOf.Name
 	var selection engine.Selection
 	if err := json.Unmarshal(rawSelection, &selection); err != nil {
 		return nil, fmt.Errorf("decode the selection: %w", err)
@@ -351,23 +359,34 @@ func targetsOf(rawSelection []byte, job spec.Job, inv spec.Inventory, environmen
 					return nil, err
 				}
 			}
-			shutdown, resume, resumeCount := coverage(job, group)
+			entry, ok := inv.Services[name].Environments[environment]
+			if !ok {
+				return nil, fmt.Errorf("service %q has no entry for environment %q in the inventory snapshot", name, environment)
+			}
+			// A step skipped for this service by its when covers nothing; one whose
+			// when cannot be evaluated stays, so that the plan reports why.
+			values := spec.PlaceholderValues(environmentOf, name, entry.Vars, version, "")
+			runs := func(step spec.Step) bool {
+				applies, err := step.RunsFor(entry, values)
+				return err != nil || applies
+			}
+			shutdown, resume, resumeCount := coverage(job, group, runs)
+			work := job.ServiceWorkFor(group, runs)
+			scale := groupHasStep(job, group, "ecs-scale", runs)
 			if prior, dup := chosen[name]; dup {
 				if prior.version != version {
 					return nil, fmt.Errorf("service %q is selected in groups %q and %q with different versions", name, prior.group, group)
 				}
 				prior.shutdown, prior.resume = prior.shutdown || shutdown, prior.resume || resume
 				prior.resumeCount = max(prior.resumeCount, resumeCount)
+				prior.scale = prior.scale || scale
+				prior.skipConfig, prior.skipVersion = prior.skipConfig && !work.Config, prior.skipVersion && !work.Version
 				chosen[name] = prior
 				continue
 			}
-			entry, ok := inv.Services[name].Environments[environment]
-			if !ok {
-				return nil, fmt.Errorf("service %q has no entry for environment %q in the inventory snapshot", name, environment)
-			}
 			chosen[name] = target{
-				name: name, group: group, version: version, versionless: versionless, env: entry, versions: inv.Services[name].Versions,
-				shutdown: shutdown, resume: resume, resumeCount: resumeCount, steps: genericSteps(job, group),
+				name: name, group: group, version: version, versionless: versionless, skipConfig: !work.Config, skipVersion: !work.Version, env: entry, versions: inv.Services[name].Versions,
+				shutdown: shutdown, resume: resume, resumeCount: resumeCount, scale: scale, steps: genericSteps(job, group, runs),
 			}
 		}
 	}
@@ -384,14 +403,14 @@ func targetsOf(rawSelection []byte, job spec.Job, inv spec.Inventory, environmen
 
 // genericSteps lists the steps of the group that use the actions whose
 // placeholders and S3 sides the plan resolves.
-func genericSteps(job spec.Job, group string) []spec.Step {
+func genericSteps(job spec.Job, group string, runs func(spec.Step) bool) []spec.Step {
 	var steps []spec.Step
 	for _, step := range job.Steps {
-		if step.Group != group {
+		if step.Group != group || !runs(step) {
 			continue
 		}
 		switch step.Use {
-		case "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "ec2-action", "asg-action", "lambda-deploy", "lambda-invoke":
+		case "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "ec2-action", "asg-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "slack-message":
 			steps = append(steps, step)
 		case "verify":
 			if step.URL != "" {
@@ -402,11 +421,22 @@ func genericSteps(job spec.Job, group string) []spec.Step {
 	return steps
 }
 
+// groupHasStep says whether the job has a step of the action for the group
+// that runs for the service.
+func groupHasStep(job spec.Job, group, use string, runs func(spec.Step) bool) bool {
+	for _, step := range job.Steps {
+		if step.Group == group && step.Use == use && runs(step) {
+			return true
+		}
+	}
+	return false
+}
+
 // coverage says whether the job has an ecs-shutdown or an ecs-resume step for
 // the group, and the largest count of its ecs-resume steps.
-func coverage(job spec.Job, group string) (shutdown, resume bool, resumeCount int) {
+func coverage(job spec.Job, group string, runs func(spec.Step) bool) (shutdown, resume bool, resumeCount int) {
 	for _, step := range job.Steps {
-		if step.Group != group {
+		if step.Group != group || !runs(step) {
 			continue
 		}
 		switch step.Use {
@@ -517,6 +547,10 @@ type serviceRun struct {
 	region string // where the service runs; S3 is read there too
 	// serviceOK is set when the "service exists" check passed.
 	serviceOK bool
+	// ecsService and taskDefinition are what the "service exists" check read,
+	// kept for the steps that plan against them (ecs-run-task); nil until it passed.
+	ecsService     *ecstypes.Service
+	taskDefinition *ecstypes.TaskDefinition
 
 	svc                 manifest.Service
 	core, sources, dest []manifest.Check
@@ -545,7 +579,7 @@ func (r *resolution) resolveService(ctx context.Context, t target) (result servi
 	if t.env.HasECS() {
 		s.checkService(ctx)
 	}
-	if (t.shutdown || t.resume) && t.env.HasECS() {
+	if (t.shutdown || t.resume || t.scale) && t.env.HasECS() {
 		s.inspectScaling(ctx)
 	}
 	if t.versionless {
@@ -553,17 +587,23 @@ func (r *resolution) resolveService(ctx context.Context, t target) (result servi
 		s.planSteps(ctx)
 		return s.result()
 	}
-	if t.env.HasECS() {
-		s.checkImage(ctx)
+	if t.skipVersion {
+		s.svc.ECRRepository = "" // no step that runs deploys an image
+	} else {
+		if t.env.HasECS() {
+			s.checkImage(ctx)
+		}
+		if t.versions.From != "" {
+			s.checkVersionExists(ctx)
+		}
 	}
-	if t.versions.From != "" {
-		s.checkVersionExists(ctx)
-	}
-	for _, f := range t.env.EnvFiles {
-		s.envFile(ctx, f)
-	}
-	for _, f := range t.env.Tomls {
-		s.toml(ctx, f)
+	if !t.skipConfig {
+		for _, f := range t.env.EnvFiles {
+			s.envFile(ctx, f)
+		}
+		for _, f := range t.env.Tomls {
+			s.toml(ctx, f)
+		}
 	}
 	s.add(&s.dest, checkWrite, "not_verified", "cannot be proven without writing; the first write is the proof")
 	s.planSteps(ctx)
@@ -688,6 +728,7 @@ func (s *serviceRun) checkService(ctx context.Context) {
 	s.svc.PreviousTaskDefinition = taskDefinition
 	s.svc.PreviousVersion = previousVersion(td, s.t.env.ECRRepository)
 	s.serviceOK = true
+	s.ecsService, s.taskDefinition = found, td.TaskDefinition
 	s.add(&s.core, checkServiceExists, "passed", "ACTIVE, running "+taskDefinition)
 }
 
