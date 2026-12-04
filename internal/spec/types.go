@@ -383,7 +383,11 @@ type Job struct {
 	Groups       []Group   `json:"groups"`
 	Approval     *Approval `json:"approval"`
 	SlackChannel string    `json:"slack_channel"`
-	Steps        []Step    `json:"steps"`
+	// NotifyOn lists the events notify sends (see NotifyEvents); nil means all.
+	NotifyOn []string `json:"notify_on,omitempty"`
+	// Webhook is where the events are also sent as JSON; nil when there is none.
+	Webhook *Webhook `json:"webhook,omitempty"`
+	Steps   []Step   `json:"steps"`
 	// Includes lists the steps files the job included, as paths relative to the
 	// repository root, cleaned, in order of first use.
 	Includes []string `json:"includes,omitempty"`

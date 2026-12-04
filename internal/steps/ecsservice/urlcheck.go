@@ -11,12 +11,12 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/rcss-labs/yumdrake/internal/hostrules"
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/queue"
+	"github.com/rcss-labs/yumdrake/internal/safenet"
 )
 
 // The URL check of verify. It asks one URL from the runner, on every poll, and
@@ -120,144 +120,26 @@ func (l *leg) prepareURL() *queue.Outcome {
 	return nil
 }
 
-// forbiddenError is an address the check may not call.
-type forbiddenError struct{ why string }
-
-func (e *forbiddenError) Error() string { return "address refused: " + e.why }
-
-// policyError is a host or address the operator's settings do not allow.
-type policyError struct{}
-
-func (*policyError) Error() string { return "refused by the runner's settings" }
-
-// hostAllowed says whether the operator's allow list names the host itself; it
-// is also true when there is no allow list.
-func (n urlNetwork) hostAllowed(host string) bool {
-	return n.allow.Empty() || n.allow.MatchHost(host)
-}
-
-// addrAllowed applies the operator's limits to an address the connection will
-// use: a deny entry refuses it; with an allow list, so does an address outside
-// the allowed ranges unless the host name itself was allowed.
-func (n urlNetwork) addrAllowed(addr netip.Addr, hostOK bool) bool {
-	if n.deny.MatchAddr(addr) {
-		return false
-	}
-	return hostOK || n.allow.MatchAddr(addr)
-}
+// forbiddenError and policyError are the refusals of the shared network rules.
+type (
+	forbiddenError = safenet.ForbiddenError
+	policyError    = safenet.PolicyError
+)
 
 // forbiddenAddress says why verify may not call addr, or "" when it may.
 func forbiddenAddress(addr netip.Addr, allowLoopback bool) string {
-	addr = addr.WithZone("").Unmap()
-	if addr.Is6() && addr != netip.IPv6Loopback() && !addr.IsUnspecified() {
-		b := addr.As16()
-		switch {
-		// NAT64 (64:ff9b::/96), the deprecated IPv4-compatible form (::a.b.c.d) and
-		// the IPv4-translated form (::ffff:0:a.b.c.d) carry an IPv4 address in
-		// their last four bytes: judge that address.
-		case b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xff && b[3] == 0x9b && allZero(b[4:12]),
-			allZero(b[:12]),
-			allZero(b[:8]) && b[8] == 0xff && b[9] == 0xff && b[10] == 0 && b[11] == 0:
-			return forbiddenAddress(netip.AddrFrom4([4]byte(b[12:16])), allowLoopback)
-		// fd00:ec2::/32 is the cloud metadata service's IPv6 address range; the
-		// rest of fc00::/7 stays allowed.
-		case b[0] == 0xfd && b[1] == 0x00 && b[2] == 0x0e && b[3] == 0xc2:
-			return "a cloud metadata address"
-		}
-	}
-	switch {
-	case addr.IsUnspecified(), addr.Is4() && addr.As4()[0] == 0:
-		return "an unspecified address"
-	case addr.IsLoopback():
-		if allowLoopback {
-			return ""
-		}
-		return "a loopback address"
-	case addr.IsLinkLocalUnicast(), addr.IsLinkLocalMulticast():
-		return "a link-local address"
-	case addr.IsMulticast():
-		return "a multicast address"
-	}
-	return ""
+	return safenet.ForbiddenAddress(addr, allowLoopback)
 }
 
-func allZero(b []byte) bool {
-	for _, v := range b {
-		if v != 0 {
-			return false
-		}
-	}
-	return true
-}
-
-// resolve returns the addresses of host: itself when it is one, else the
-// lookup's answer.
-func (n urlNetwork) resolve(ctx context.Context, host string) ([]netip.Addr, error) {
-	if addr, err := netip.ParseAddr(host); err == nil {
-		return []netip.Addr{addr}, nil
-	}
-	if n.lookup != nil {
-		return n.lookup(ctx, host)
-	}
-	return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+// shared is the network rules of the shared safenet package.
+func (n urlNetwork) shared() safenet.Network {
+	return safenet.Network{Lookup: n.lookup, AllowLoopback: n.allowLoopback, Deny: n.deny, Allow: n.allow}
 }
 
 // dialContext resolves the host, refuses the connection when any address it
 // resolves to is forbidden, and connects to the checked addresses themselves.
-func (n urlNetwork) dialContext(ctx context.Context, _, address string) (net.Conn, error) {
-	host, port, err := net.SplitHostPort(address)
-	if err != nil {
-		return nil, err
-	}
-	if n.deny.MatchHost(host) || (!n.allow.Empty() && !n.allow.MatchHost(host) && !n.allow.HasAddrRules()) {
-		return nil, &policyError{} // refused before the name is even looked up
-	}
-	hostOK := n.hostAllowed(host)
-	addrs, err := n.resolve(ctx, host)
-	if err != nil {
-		return nil, err
-	}
-	if len(addrs) == 0 {
-		return nil, fmt.Errorf("no address for %s", host)
-	}
-	for _, addr := range addrs {
-		if why := forbiddenAddress(addr, n.allowLoopback); why != "" {
-			return nil, &forbiddenError{why}
-		}
-		if !n.addrAllowed(addr, hostOK) {
-			return nil, &policyError{}
-		}
-	}
-	dialer := net.Dialer{
-		Timeout: 5 * time.Second,
-		// The last line of defence: whatever address is about to be connected is checked again.
-		Control: func(_, address string, _ syscall.RawConn) error {
-			host, _, err := net.SplitHostPort(address)
-			if err != nil {
-				return err
-			}
-			addr, err := netip.ParseAddr(host)
-			if err != nil {
-				return err
-			}
-			if why := forbiddenAddress(addr, n.allowLoopback); why != "" {
-				return &forbiddenError{why}
-			}
-			if !n.addrAllowed(addr, hostOK) {
-				return &policyError{}
-			}
-			return nil
-		},
-	}
-	var last error
-	for _, addr := range addrs {
-		conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(addr.WithZone("").String(), port))
-		if err == nil {
-			return conn, nil
-		}
-		last = err
-	}
-	return nil, last
+func (n urlNetwork) dialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	return n.shared().DialContext(ctx, network, address)
 }
 
 func (n urlNetwork) client(first *url.URL) *http.Client {
@@ -312,7 +194,7 @@ func (p *urlProbe) check(ctx context.Context) urlVerdict {
 		var limited *policyError
 		switch {
 		case errors.As(err, &refused):
-			return urlVerdict{fatal: true, reason: refusedReason, detail: target + " resolves to " + refused.why}
+			return urlVerdict{fatal: true, reason: refusedReason, detail: target + " resolves to " + refused.Why}
 		case errors.As(err, &limited):
 			return urlVerdict{fatal: true, reason: notAllowedReason, detail: target}
 		}

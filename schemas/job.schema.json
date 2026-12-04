@@ -112,13 +112,41 @@
     "notify": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["slack"],
-      "description": "Optional notifications.",
+      "anyOf": [{ "required": ["slack"] }, { "required": ["webhook"] }],
+      "description": "Optional notifications: a Slack channel, a webhook, or both. The events listed in on (all of them when it is left out) go to both.",
       "properties": {
         "slack": {
           "type": "string",
           "description": "Slack channel, starting with #.",
           "pattern": "^#.+$"
+        },
+        "on": {
+          "type": "array",
+          "description": "The run events that are sent, each once. Left out: every event. approval.slack keeps its own routing and is not filtered.",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": ["approval_requested", "approved", "rejected", "approval_expired", "started", "succeeded", "partially_succeeded", "failed", "cancelled", "needs_reconciliation", "schedule_refused"]
+          }
+        },
+        "webhook": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["url"],
+          "description": "Where the events are sent as JSON with a POST.",
+          "properties": {
+            "url": {
+              "type": "string",
+              "maxLength": 500,
+              "pattern": "^https://[^{}@]+$",
+              "description": "An https address with no placeholders and no user name or password, at most 500 characters. The runner's address rules apply when it is called: no loopback, link-local or metadata address."
+            },
+            "secret": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,62}$",
+              "description": "Optional name of a stored secret (Admin, Secrets). With it each request carries X-Yumdrake-Signature: sha256=<hex HMAC-SHA256 of the body>."
+            }
+          }
         }
       }
     },

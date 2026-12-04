@@ -55,7 +55,8 @@ var (
 	groupFields          = []string{"label", "services"}
 	approvalFields       = []string{"when", "expires", "slack"}
 	approvalWhen         = []string{"labels"}
-	notifyFields         = []string{"slack"}
+	notifyFields         = []string{"slack", "on", "webhook"}
+	webhookFields        = []string{"url", "secret"}
 	stepFields           = []string{
 		"name", "use", "group", "max_parallel", "timeout", "stable_for", "count", "needs", "when",
 		"do", "from", "from_account", "to", "to_account", "target", "account", "max_objects",
@@ -202,18 +203,75 @@ func ParseJobWith(file string, data []byte, resolve IncludeResolver) (job Job, p
 		job.Approval = p.approval(node)
 	}
 	if node := fields["notify"]; node != nil {
-		notify := p.fields(node, "notify", notifyFields...)
-		channel := p.singleLine(p.require(notify, node, "slack"), "notify.slack")
-		if channel != "" && !strings.HasPrefix(channel, "#") {
-			p.add(notify["slack"].Line, "notify.slack %q must start with #", channel)
-		}
-		job.SlackChannel = channel
+		p.notify(node, &job)
 	}
 
 	stepItems := p.sequence(p.require(fields, root, "steps"), "steps")
 	job.Steps, job.Includes = p.stepsWithIncludes(fields["steps"], stepItems, resolve)
 	p.limitEntries(fields["steps"], len(job.Steps), "steps", maxStepsPerJob)
 	return job, p.problems.Sorted()
+}
+
+// notify reads the notify block: a Slack channel and a webhook, either or both,
+// and the events they are sent.
+func (p *parser) notify(node *yaml.Node, job *Job) {
+	notify := p.fields(node, "notify", notifyFields...)
+	if notify == nil {
+		return
+	}
+	if notify["slack"] == nil && notify["webhook"] == nil {
+		p.add(node.Line, "notify needs slack or webhook")
+	}
+	if slack := notify["slack"]; slack != nil {
+		channel := p.singleLine(slack, "notify.slack")
+		if channel != "" && !strings.HasPrefix(channel, "#") {
+			p.add(slack.Line, "notify.slack %q must start with #", channel)
+		}
+		job.SlackChannel = channel
+	}
+	if on := notify["on"]; on != nil {
+		items := p.sequence(on, "notify.on")
+		if len(items) == 0 {
+			p.add(on.Line, "notify.on needs at least one event")
+		}
+		for _, item := range items {
+			name := p.text(item, "notify.on event")
+			switch {
+			case name == "":
+			case !contains(NotifyEvents, name):
+				p.add(item.Line, "notify.on has the unknown event %s; the events are %s", excerpt(name), strings.Join(NotifyEvents, ", "))
+			case contains(job.NotifyOn, name):
+				p.add(item.Line, "notify.on lists %q more than once", name)
+			default:
+				job.NotifyOn = append(job.NotifyOn, name)
+			}
+		}
+	}
+	if hook := notify["webhook"]; hook != nil {
+		job.Webhook = p.webhook(hook)
+	}
+}
+
+// webhook reads notify.webhook.
+func (p *parser) webhook(node *yaml.Node) *Webhook {
+	hook := &Webhook{Line: node.Line}
+	fields := p.fields(node, "notify.webhook", webhookFields...)
+	if fields == nil {
+		return hook
+	}
+	if urlNode := p.require(fields, node, "url"); urlNode != nil {
+		hook.URL = p.singleLine(urlNode, "notify.webhook.url")
+		if problem := WebhookURLProblem(hook.URL); hook.URL != "" && problem != "" {
+			p.add(urlNode.Line, "notify.webhook.url %s", problem)
+		}
+	}
+	if secret := fields["secret"]; secret != nil {
+		hook.Secret = p.plainString(secret, "notify.webhook.secret")
+		if hook.Secret != "" && !secretNamePattern.MatchString(hook.Secret) {
+			p.add(secret.Line, "notify.webhook.secret %q is invalid: use lower-case letters, digits and underscores, starting with a letter", excerpt(hook.Secret))
+		}
+	}
+	return hook
 }
 
 // parser accumulates problems for one file.

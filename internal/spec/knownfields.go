@@ -53,6 +53,7 @@ func KnownFields(kind string) []string {
 		under("approval.", approvalFields)
 		under("approval.when.", approvalWhen)
 		under("notify.", notifyFields)
+		under("notify.webhook.", webhookFields)
 		under("steps[].", stepFields)
 		under("steps[].", includeKeys)
 		paths = append(paths, "steps[].with.*")
