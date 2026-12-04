@@ -81,6 +81,9 @@ if [ "$action" = "down" ]; then
 	# Floci runs a task from the image the Docker daemon already has under the same name: a stale copy from an earlier
 	# copy of this project (same port, repository and tag) would run old code. Only the names under this project's own
 	# Floci port are removed.
+	for image in $(docker images --format '{{.Repository}}@{{.Digest}}' | grep -F ".localhost:${floci_port}/" || true); do
+		docker rmi "$image" >/dev/null 2>&1 || true
+	done
 	for image in $(docker images --format '{{.Repository}}:{{.Tag}}' | grep -F ".localhost:${floci_port}/" || true); do
 		docker rmi "$image" >/dev/null 2>&1 || true
 	done
