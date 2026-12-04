@@ -157,6 +157,24 @@
                 }
               }
             },
+            "logs": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["group", "region"],
+              "description": "The CloudWatch log group the log-check step reads for this service in this environment, in the environment's own account. Without it, a service with an ECS service uses the awslogs log groups of its current task definition.",
+              "properties": {
+                "group": {
+                  "type": "string",
+                  "pattern": "^[.\\-_/#A-Za-z0-9]{1,512}$",
+                  "description": "The log group's name."
+                },
+                "region": {
+                  "type": "string",
+                  "pattern": "^[a-z]{2}(-[a-z]+)+-\\d$",
+                  "description": "AWS region of the log group, such as eu-central-1."
+                }
+              }
+            },
             "events": {
               "type": "object",
               "additionalProperties": false,

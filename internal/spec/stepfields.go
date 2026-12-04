@@ -28,10 +28,12 @@ var stepFieldUses = map[string][]string{
 	"count":                   {"ecs-resume", "asg-action"},
 	"do":                      {"s3-action", "ec2-action", "asg-action", "events-rule"},
 	"min":                     {"asg-action", "ecs-scale"},
-	"max":                     {"asg-action", "ecs-scale"},
+	"max":                     {"asg-action", "ecs-scale", "log-check"},
 	"desired":                 {"asg-action", "ecs-scale"},
 	"command":                 {"ecs-run-task"},
 	"container":               {"ecs-run-task"},
+	"pattern":                 {"log-check"},
+	"watch":                   {"log-check"},
 	"from":                    {"s3-action", "s3-publish", "ecr-promote", "lambda-deploy"},
 	"alias":                   {"lambda-deploy"},
 	"payload":                 {"lambda-invoke"},
@@ -110,6 +112,14 @@ var actionFieldDo = map[string]map[string][]string{
 // ecs-scale step.
 const MaxGroupSize = 10000
 
+// Limits of a log-check step.
+const (
+	MaxLogPatternLength = 500 // characters
+	MaxLogMatches       = 100000
+	MinLogWatch         = time.Minute
+	MaxLogWatch         = time.Hour
+)
+
 // Limits of the command of an ecs-run-task step.
 const (
 	MaxCommandItems      = 50
@@ -117,7 +127,8 @@ const (
 )
 
 // SelectorKind says which service block the step's action looks resources up
-// in: "ec2", "asg", "lambda", "events", or "" for an action that uses none.
+// in: "ec2", "asg", "lambda", "events", "logs" (a logs block or an ECS
+// service), or "" for an action that uses none.
 func (s Step) SelectorKind() string {
 	switch s.Use {
 	case "ec2-action":
@@ -128,6 +139,8 @@ func (s Step) SelectorKind() string {
 		return "lambda"
 	case "events-rule":
 		return "events"
+	case "log-check":
+		return "logs"
 	}
 	return ""
 }
@@ -145,6 +158,8 @@ func (s Step) AppliesTo(env ServiceEnv) bool {
 		return env.HasLambda()
 	case "events":
 		return env.HasEvents()
+	case "logs":
+		return env.HasLogs() || env.HasECS()
 	}
 	return true
 }
@@ -230,6 +245,8 @@ var (
 	distributionPattern = regexp.MustCompile(`^arn:aws:cloudfront::(\d{12}):distribution/[A-Z0-9]+$`)
 	// functionNamePattern is Lambda's rule for a function name (not an ARN, no qualifier).
 	functionNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+	// logGroupNamePattern is what CloudWatch allows in a log group name.
+	logGroupNamePattern = regexp.MustCompile(`^[.\-_/#A-Za-z0-9]{1,512}$`)
 	aliasPattern        = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 	versionNumberRegexp = regexp.MustCompile(`^[0-9]+$`)
 )
@@ -428,6 +445,8 @@ func (s *Step) templateFields() []templateField {
 		}
 	case "verify":
 		add("url", &s.URL)
+	case "log-check":
+		add("pattern", &s.Pattern)
 	case "slack-message":
 		add("text", &s.Text)
 	}
@@ -568,6 +587,14 @@ func (s Step) CheckExpanded() []string {
 			if n := utf8.RuneCountInString(item); n > MaxCommandItemLength {
 				problems = append(problems, fmt.Sprintf("command item %d is %d characters once the placeholders are filled in, at most %d are allowed", i, n, MaxCommandItemLength))
 			}
+		}
+	case "log-check":
+		if length := utf8.RuneCountInString(s.Pattern); length == 0 {
+			problems = append(problems, "pattern is empty once the placeholders are filled in")
+		} else if length > MaxLogPatternLength {
+			problems = append(problems, fmt.Sprintf("pattern is %d characters once the placeholders are filled in, at most %d are allowed", length, MaxLogPatternLength))
+		} else if strings.IndexFunc(s.Pattern, unicode.IsControl) >= 0 {
+			problems = append(problems, "pattern has a control character once the placeholders are filled in")
 		}
 	case "slack-message":
 		if strings.TrimSpace(s.Text) == "" {
@@ -960,4 +987,10 @@ func (s Step) PromoteLocks(destinationURI, version string) []string {
 		locks[i] = "ecr:" + destination.Account + ":" + destination.Region + ":" + destination.Name + ":" + tag
 	}
 	return locks
+}
+
+// MaxMatches is the number of matching log lines a log-check step allows: max, or 0.
+func (s Step) MaxMatches() int {
+	number, _ := strconv.Atoi(s.Max)
+	return number
 }

@@ -24,6 +24,7 @@ func TestActionNeedsVersion(t *testing.T) {
 		"events-rule":     false,
 		"ecs-scale":       false,
 		"ecs-run-task":    false,
+		"log-check":       false,
 		"slack-message":   false,
 	}
 	for use, needs := range want {
