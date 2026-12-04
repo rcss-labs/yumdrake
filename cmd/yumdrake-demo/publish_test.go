@@ -78,6 +78,27 @@ func TestThePlatformFilesAreServedOnlyOnceTheStandInsAreReplaced(t *testing.T) {
 
 // The emulator generates the ids of its default subnet and security group, and the runner is told them through a
 // file the seeder writes once they are known.
+// The file is sourced by the runner's shell, so an id that is not a plain subnet or group id must never reach it.
+func TestTheRunCodeSettingsRefuseIDsThatAreNotPlainIDs(t *testing.T) {
+	for name, stack := range map[string]*frontendStack{
+		"a subnet with a command":     {Subnet: "subnet-0abc; rm -rf /", SecurityGroup: "sg-0def"},
+		"a group with a substitution": {Subnet: "subnet-0abc", SecurityGroup: "sg-$(id)"},
+		"a subnet that is empty":      {Subnet: "", SecurityGroup: "sg-0def"},
+		"a group named like a subnet": {Subnet: "subnet-0abc", SecurityGroup: "subnet-0def"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "run-code.env")
+			err := writeRunCodeSettings(path, stack)
+			if err == nil || !strings.Contains(err.Error(), "run-code") {
+				t.Fatalf("err = %v, want one that says which setting is not an id", err)
+			}
+			if _, statErr := os.Stat(path); statErr == nil {
+				t.Error("a file was written")
+			}
+		})
+	}
+}
+
 func TestTheRunCodeSettingsFileNamesTheGeneratedIDs(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "run-code.env")
 	if err := writeRunCodeSettings(path, &frontendStack{Subnet: "subnet-0abc", SecurityGroup: "sg-0def"}); err != nil {

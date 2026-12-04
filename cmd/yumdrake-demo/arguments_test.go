@@ -22,6 +22,7 @@ func TestAWordAfterIdleActsAsATasksCommand(t *testing.T) {
 		{"crash without a code is refused", []string{"idle", "crash"}, 2, ""},
 		{"crash with code 0 is refused", []string{"idle", "crash", "0"}, 2, ""},
 		{"crash with a code that is not a number is refused", []string{"idle", "crash", "x"}, 2, ""},
+		{"crash with more words is refused", []string{"idle", "crash", "7", "extra"}, 2, ""},
 		{"ok with more words is refused", []string{"idle", "ok", "now"}, 2, ""},
 	}
 	for _, c := range cases {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/rcss-labs/yumdrake/test/awstest"
@@ -165,8 +166,20 @@ func runCodeSettings(stack *frontendStack) string {
 	return "YUMDRAKE_RUN_CODE_SUBNETS=" + stack.Subnet + "\nYUMDRAKE_RUN_CODE_SECURITY_GROUPS=" + stack.SecurityGroup + "\n"
 }
 
+var (
+	subnetIDPattern        = regexp.MustCompile(`^subnet-[A-Za-z0-9-]+$`)
+	securityGroupIDPattern = regexp.MustCompile(`^sg-[A-Za-z0-9-]+$`)
+)
+
 // writeRunCodeSettings writes runCodeSettings to path, whole or not at all, so a runner never reads half of it.
 func writeRunCodeSettings(path string, stack *frontendStack) error {
+	// The runner's shell sources the file, so only plain ids may reach it.
+	if !subnetIDPattern.MatchString(stack.Subnet) {
+		return fmt.Errorf("the local AWS gave the run-code subnet %q, which is not a subnet id", stack.Subnet)
+	}
+	if !securityGroupIDPattern.MatchString(stack.SecurityGroup) {
+		return fmt.Errorf("the local AWS gave the run-code security group %q, which is not a security group id", stack.SecurityGroup)
+	}
 	temporary := path + ".tmp"
 	if err := os.WriteFile(temporary, []byte(runCodeSettings(stack)), 0o644); err != nil { //nolint:gosec // public demo ids, read by the runner's user
 		return err
