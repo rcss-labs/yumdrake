@@ -484,6 +484,7 @@ func (f *fakeECS) DescribeTasks(_ context.Context, in *ecs.DescribeTasksInput, _
 			view := f.view(t)
 			if aws.ToString(view.LastStatus) == "STOPPED" && !t.stopped && t.script.produce && t.script.exit != nil && *t.script.exit == 0 {
 				f.h.produce()
+				f.h.writeOutputs(t.startedBy)
 				t.script.produce = false
 			}
 			out.Tasks = append(out.Tasks, view)
@@ -595,6 +596,10 @@ type harness struct {
 	// secrets are what the plan pinned for the step; sm is Secrets Manager.
 	secrets []manifest.PlannedSecret
 	sm      *fakeSecrets
+	// outputsBySpot is what the task of each Spot attempt left in the outputs
+	// file, as the start-up script uploaded it; an attempt with no entry
+	// uploaded nothing.
+	outputsBySpot map[int]string
 }
 
 func newHarness(t *testing.T, modify ...func(*harness)) *harness {
@@ -634,6 +639,31 @@ func (h *harness) produce() {
 			continue
 		}
 		h.store.set(h.ws().FolderKey(keep), []byte("archive of "+keep))
+	}
+}
+
+// outputsKeyOf is where the script of the task of one Spot attempt of leg 77
+// uploads the outputs file.
+func (h *harness) outputsKeyOf(spot int) string {
+	return fmt.Sprintf("%ssteps/%d-outputs-%d", h.ws().Prefix(), h.leg.ID, spot)
+}
+
+// writeOutputs is what a finished task did with its outputs file.
+func (h *harness) writeOutputs(startedBy string) {
+	spot, err := strconv.Atoi(startedBy[strings.LastIndex(startedBy, "-")+1:])
+	if err != nil {
+		return
+	}
+	if content, ok := h.outputsBySpot[spot]; ok {
+		h.store.set(h.outputsKeyOf(spot), []byte(content))
+	}
+}
+
+// withOutputs makes the step declare names and its first task write content.
+func withOutputs(content string, names ...string) func(*harness) {
+	return func(h *harness) {
+		h.step.Outputs = names
+		h.outputsBySpot = map[int]string{0: content}
 	}
 }
 

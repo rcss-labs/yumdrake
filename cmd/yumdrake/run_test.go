@@ -752,6 +752,8 @@ func TestDescribeStepSaysWhatEachGenericStepWillDoInPlainWords(t *testing.T) {
 		{"slack message with a value that Slack would have escaped", stepmf.StepPlan{Name: "tell", Use: "slack-message", Channel: "#support",
 			Text: "hi &lt;!channel&gt;", TextShown: "hi <!channel>"},
 			[]string{`post to #support: "hi <!channel>"`}},
+		{"fields filled in during the run", stepmf.StepPlan{Name: "tell", Use: "slack-message", Channel: "#d", Text: "built {steps.build.bundle} {{kept}}", FillIn: []string{"text"}},
+			[]string{`post to #d: "built {steps.build.bundle} {kept}"`, "text is filled in during the run"}},
 		{"retry", stepmf.StepPlan{Name: "check", Use: "verify", URL: "https://x.example.com/", ExpectStatus: 200, Retry: &stepmf.PlannedRetry{Attempts: 3, Wait: 30 * time.Second}},
 			[]string{"https://x.example.com/", "tried up to 3 times in all", "waiting 30s before each new try"}},
 		{"retry without a wait", stepmf.StepPlan{Name: "check", Use: "verify", URL: "https://x.example.com/", ExpectStatus: 200, Retry: &stepmf.PlannedRetry{Attempts: 2}},

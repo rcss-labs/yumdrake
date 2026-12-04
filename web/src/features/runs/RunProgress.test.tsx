@@ -104,6 +104,28 @@ describe('RunProgress', () => {
   })
 })
 
+describe('the outputs of a step', () => {
+  it('lists what each leg wrote, and nothing for a leg that wrote none', () => {
+    const legs = standardLegs(['billing', 'web'], { revalidate: 'succeeded' }, ['build'])
+    const run = buildRun({
+      id: 901,
+      job: 3,
+      environment: 'hetzner-01',
+      state: 'running',
+      services: {},
+      steps: [{ name: 'build', use: 'run-code' }],
+      legs: legs.map((leg) => (leg.service === 'billing' ? { ...leg, state: 'succeeded' as const, outputs: { bundle: '3fa9c1', number: '42' } } : leg)),
+      requestedBy: { id: 3, name: 'Omer Katz' },
+      createdAt: '2026-11-27T11:48:00Z',
+      startedAt: '2026-11-27T11:50:00Z',
+    })
+    render(<RunProgress run={run} scope={{ kind: 'step', step: 'build' }} onSelect={() => {}} />)
+    const rows = within(screen.getByRole('table', { name: 'build legs' }))
+    expect(rows.getByText('billing').closest('tr')).toHaveTextContent('Outputs: bundle=3fa9c1, number=42')
+    expect(rows.getByText('web').closest('tr')).not.toHaveTextContent('Outputs')
+  })
+})
+
 describe('a step that is tried again', () => {
   // check may have 3 tries. billing waits for try 2, web is running its third, orders passed on its second, api on its first.
   const retried = (): RunDetail => {

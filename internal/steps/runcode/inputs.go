@@ -242,6 +242,13 @@ func (l *leg) prepare(spot int, inputs []input, vars []Var) (prepared, *queue.Ou
 		}
 		in.Uploads = append(in.Uploads, Upload{Path: keep, FileURL: remember(fileLink), FolderURL: remember(folderLink)})
 	}
+	if l.declaresOutputs() {
+		link, err := l.x.d.Presign.Put(l.ctx, l.ws.Bucket(), l.outputsKey(spot), lifetime)
+		if err != nil {
+			return fail("failed", "could not sign a link for the outputs file", err)
+		}
+		in.Outputs = &OutputsUpload{URL: remember(link)}
+	}
 	script, err := Bootstrap(in)
 	if err != nil {
 		l.env.Log("error", "The task's script could not be made: "+err.Error()+".")
