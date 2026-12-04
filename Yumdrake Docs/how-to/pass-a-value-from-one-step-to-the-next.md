@@ -52,6 +52,24 @@ Every service gets the value its own producing leg wrote. The plan shows the pla
 | `output "x" holds the value of a secret` | A value contained a secret of the step. Nothing was stored. Do not write secrets to outputs. Only the secret, its lines and its base64 form are recognised, not other encodings such as hex. |
 | `output "x" holds a signed link` | A value held a link made for the task, or an `X-Amz-` parameter. |
 
+## Use what another action found
+
+Some actions give outputs without declaring them: the version `lambda-deploy` published, the answer of `lambda-invoke`, the task `ecs-run-task` ran, the commit `git-checkout` checked out, and more. The [reference](../yaml-reference.md#outputs-of-other-actions) lists them. Read them as above:
+
+```yaml
+- name: deploy-fn
+  use: lambda-deploy
+  group: functions
+- name: tell
+  use: slack-message
+  group: functions
+  channel: "#deploys"
+  text: "published version {steps.deploy-fn.version}"
+  needs: [deploy-fn]
+```
+
+A misspelt name says what the action has: `step "deploy-fn" (lambda-deploy) has no output "versoin"; it has: version, code_sha256`. `outputs:` is only for `run-code`. The `result` of `lambda-invoke` is whatever the function returned (cut to 1024 characters, control characters removed): keep it free of anything private, because it is shown on the run page and in the log. If it holds a secret of the run (the whole value, its lines or its base64 form, not one field of a JSON secret), a signed link, or the secrets cannot be read to check, it is not stored at all: a step that reads it fails with `wrote no value for output "result"`, and the log says why by the name of the output. An empty answer is stored empty and reads as an empty string. In a `payload` a JSON answer goes in as an escaped string, not as an object.
+
 ## Not covered
 
-Outputs of other actions, outputs in `when` or in S3 locations or accounts, outputs across groups or runs, and secret outputs.
+Outputs in `when` or in S3 locations or accounts, outputs across groups or runs, structured outputs, outputs of `verify`, `slack-message` and the EC2, ASG and events actions, and secret outputs.

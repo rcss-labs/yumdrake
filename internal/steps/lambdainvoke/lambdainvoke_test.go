@@ -104,6 +104,9 @@ type fixture struct {
 	clock   *fakeClock
 	plan    manifest.StepPlan
 	timeout time.Duration
+	// masker is Deps.Masker; masks counts how often it was asked.
+	masker func(ctx context.Context, manifestJSON []byte) (func(string) string, error)
+	masks  int
 }
 
 func newFixture(t *testing.T, script ...func() (*lambda.InvokeOutput, error)) *fixture {
@@ -134,6 +137,12 @@ func (f *fixture) run() queue.Outcome {
 		},
 		Clients:   func(aws.Config) Clients { return Clients{Lambda: f.aws} },
 		PollEvery: 3 * time.Second, Clock: f.clock,
+	}
+	if f.masker != nil {
+		d.Masker = func(ctx context.Context, manifestJSON []byte) (func(string) string, error) {
+			f.masks++
+			return f.masker(ctx, manifestJSON)
+		}
 	}
 	return New(d).Execute(context.Background(), f.env, task)
 }

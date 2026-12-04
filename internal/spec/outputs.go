@@ -2,6 +2,7 @@ package spec
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -43,6 +44,38 @@ var outputReadableFields = map[string]string{
 	"ecs-run-task":  "command",
 	"lambda-invoke": "payload",
 }
+
+// fixedOutputs is the one table of the outputs the actions other than run-code
+// always give, in the order the reference lists them. An action that is not in
+// it has none, and a name that is not in its row cannot be read: the reader
+// check, the executors and the reference all follow this table.
+var fixedOutputs = map[string][]string{
+	"lambda-deploy":   {"version", "code_sha256"},
+	"lambda-invoke":   {"status", "result"},
+	"ecs-run-task":    {"task_id", "exit_code"},
+	"ecs-deploy":      {"task_definition", "image_digest"},
+	"s3-publish":      {"location"},
+	"ecr-promote":     {"image_digest"},
+	"git-checkout":    {"commit"},
+	"github-workflow": {"run_url", "conclusion"},
+}
+
+// outsideOutputs are the fixed outputs whose value comes from outside
+// Yumdrake: what a function chose to answer. Every other fixed output is a
+// value Yumdrake itself found or built (a version number, an ARN part, a commit
+// id, a status code), which is cleaned and cut but never compared with secrets
+// and never refused. Only an output listed here is checked for the secrets of
+// the run and for signed links. (github-workflow's run_url and conclusion are
+// GitHub's, but they are fixed in shape and carry nothing a function chose.)
+var outsideOutputs = map[string][]string{"lambda-invoke": {"result"}}
+
+// OutsideOutput says whether the named fixed output of the action is a value
+// from outside Yumdrake (see outsideOutputs).
+func OutsideOutput(use, name string) bool { return contains(outsideOutputs[use], name) }
+
+// FixedOutputs lists the outputs an action always gives, nil for an action with
+// none (run-code declares its own).
+func FixedOutputs(use string) []string { return slices.Clone(fixedOutputs[use]) }
 
 // OutputReadableField is the field of the action that may read {steps.x.y}, ""
 // for an action with none.
@@ -114,6 +147,26 @@ func outputControl(r rune) bool {
 	return unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp)
 }
 
+// CleanOutputValue makes the text an action reports into a value that meets the
+// limits of an output: invalid UTF-8 and the characters an output may not hold
+// are removed, then it is cut to MaxOutputValueLength characters. cut says it
+// was cut. A value an action reports is stored like this and never fails the
+// step that did its work (the file of a run-code step, which the code writes,
+// is refused instead: see ParseOutputsFile).
+func CleanOutputValue(text string) (value string, cut bool) {
+	text = strings.ToValidUTF8(text, "")
+	text = strings.Map(func(r rune) rune {
+		if outputControl(r) {
+			return -1
+		}
+		return r
+	}, text)
+	if utf8.RuneCountInString(text) <= MaxOutputValueLength {
+		return text, false
+	}
+	return string([]rune(text)[:MaxOutputValueLength]), true
+}
+
 // OutputRefs lists the outputs a step reads, in the order of its fields.
 func (j Job) OutputRefs(step Step) []OutputRef {
 	var refs []OutputRef
@@ -150,10 +203,17 @@ func (s Step) OutputFields() []string {
 	return fields
 }
 
-// DeclaresOutput says whether the step is a run-code step that lists name in outputs.
-func (s Step) DeclaresOutput(name string) bool {
-	return s.Use == "run-code" && contains(s.Outputs, name)
+// OutputNames lists the outputs of the step: the ones a run-code step declares,
+// the fixed ones of any other action.
+func (s Step) OutputNames() []string {
+	if s.Use == "run-code" {
+		return s.Outputs
+	}
+	return fixedOutputs[s.Use]
 }
+
+// HasOutput says whether the step gives an output of this name.
+func (s Step) HasOutput(name string) bool { return contains(s.OutputNames(), name) }
 
 // outputNames reads the outputs list of a run-code step.
 func (p *parser) outputNames(n *yaml.Node) []string {
@@ -238,7 +298,7 @@ func (p *parser) refuseOutputsOutsideReadableFields(fields map[string]*yaml.Node
 // is in the same group, declares it and is waited for, and runs for every
 // service and environment where the reader runs.
 func validateOutputUses(job Job, inv Inventory, add addProblem) {
-	graph := newStepGraph(job.Steps)
+	graph := newStepGraph(job.AllSteps())
 	samples := job.SampleInputs()
 	reported := map[string]bool{}
 	report := func(line int, format string, args ...any) {
@@ -248,7 +308,7 @@ func validateOutputUses(job Job, inv Inventory, add addProblem) {
 			add(line, "%s", message)
 		}
 	}
-	for _, reader := range job.Steps {
+	for _, reader := range job.AllSteps() {
 		seen := map[string]bool{}
 		for _, ref := range job.OutputRefs(reader) {
 			if key := ref.Step + "." + ref.Name; seen[key] {
@@ -261,8 +321,25 @@ func validateOutputUses(job Job, inv Inventory, add addProblem) {
 				report(reader.Line, "step %q uses {steps.%s.%s}, but there is no step %q", reader.Name, ref.Step, ref.Name, ref.Step)
 				continue
 			}
-			if !producer.DeclaresOutput(ref.Name) {
-				report(reader.Line, "step %q declares no output %q", ref.Step, ref.Name)
+			switch {
+			case reader.OnFailure && !producer.OnFailure:
+				// A failure step runs only once ordinary legs failed, so the
+				// ordinary producer may never have run (and it cannot be needed).
+				report(reader.Line, "step %q uses {steps.%s.%s}, but step %q is not a step of on_failure.steps and may not have run when the run fails", reader.Name, ref.Step, ref.Name, ref.Step)
+				continue
+			case !reader.OnFailure && producer.OnFailure:
+				report(reader.Line, "step %q uses {steps.%s.%s}, but step %q is a step of on_failure.steps, which runs only after the run failed", reader.Name, ref.Step, ref.Name, ref.Step)
+				continue
+			}
+			if !producer.HasOutput(ref.Name) {
+				switch names := producer.OutputNames(); {
+				case producer.Use == "run-code":
+					report(reader.Line, "step %q declares no output %q", ref.Step, ref.Name)
+				case len(names) == 0:
+					report(reader.Line, "step %q (%s) has no outputs", ref.Step, producer.Use)
+				default:
+					report(reader.Line, "step %q (%s) has no output %q; it has: %s", ref.Step, producer.Use, ref.Name, strings.Join(names, ", "))
+				}
 			}
 			switch {
 			case slicesIndexName(graph.neededSameGroup(reader), ref.Step) >= 0:
