@@ -167,6 +167,10 @@ Test a restore on a spare host before you need it.
 
 On ECS, change `image_version` and apply your Terraform in your deployment system, then run the one-off `yumdrake-migrate` task (see below) before the new services take traffic.
 
+### Upgrading to webhooks (`notify.webhook`): upgrade every orchestrator first
+
+A webhook call is a row in the notification queue, with a kind that starts with `webhook:`. An orchestrator from before this release does not know that kind: if it claims such a row it tries to post it to Slack and fails it. The old claim query cannot be kept away from these rows without a migration (the `state` column accepts only `pending`, `sent` and `failed`, and the old query takes every due `pending` row). **Upgrade every orchestrator before any job file uses `notify.webhook`**; with one orchestrator task, or a rolling deploy that finishes before the job file is merged, nothing else is needed. For the ECS permissions to sign a webhook, see `enable_webhook_secrets` in the Terraform example.
+
 ### Upgrading to nested folders (every job file needs `folder:`)
 
 A job's folder now comes from its YAML file, and folders can be nested. **Every job file needs a `folder:` line**, for example `folder: Backend` or `folder: Backend/Payments` (see the [YAML reference](yaml-reference.md#job-files)). A job whose file has no `folder:` shows "folder is required, for example folder: Backend" from its next synced commit, and that commit is not used until the line is added; a job that had no `folder:` and has no earlier good version cannot run. A job that was already synced keeps its current folder and runs its last good version in the meantime. A run that is already waiting or running keeps the folder it started with for approve and cancel permission, even if a sync moves its job. Add the lines in Git before you upgrade, or right after. The folders you made by hand stay; folders that end up empty also stay, because permissions may point at them. There is no longer a way to create or move a folder, or to pick one when adding a job, in the web application or the API.

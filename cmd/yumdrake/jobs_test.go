@@ -342,14 +342,14 @@ func TestJobsShowPrintsTheNotifySettingsWithTheWebhookHostOnly(t *testing.T) {
 	def := detail["definition"].(map[string]any)
 	def["slack_channel"] = "#deployments"
 	def["notify_on"] = []string{"failed", "needs_reconciliation"}
-	def["webhook"] = map[string]any{"url": "https://hooks.example.com/services/T0/token-in-the-path", "secret": "deploy_hook_key", "line": 7}
+	def["webhook"] = map[string]any{"url": "https://hooks.example.com/services/T0/hidden-path-part", "secret": "deploy_hook_key", "line": 7}
 	api.reply("GET /api/v1/jobs/{id}", 200, detail)
 	code, stdout, stderr := h.run("jobs", "show", "roll-backends")
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
 	contains(t, "jobs show", stdout, "Notify on: failed, needs_reconciliation", "Webhook: hooks.example.com, signed with deploy_hook_key")
-	if strings.Contains(stdout, "token-in-the-path") {
+	if strings.Contains(stdout, "hidden-path-part") {
 		t.Errorf("the webhook's path is shown:\n%s", stdout)
 	}
 

@@ -19,6 +19,8 @@ The events are `approval_requested`, `approved`, `rejected`, `approval_expired`,
 
 ## 2. Sign the calls (recommended)
 
+Do not put a token in the address: the whole job file, with its path, is visible to everyone who can read the repository or the job, and the web page shows the host only as a courtesy. Use `secret` instead.
+
 1. Store a random value in AWS Secrets Manager under the prefix Yumdrake may read (see [Manage secrets](manage-secrets.md)).
 2. Add it in **Admin, Secrets** with a name, for example `deploy_hook_key`.
 3. Name it in `notify.webhook.secret`.
@@ -58,5 +60,7 @@ ok = hmac.compare_digest(expected, request.headers["X-Yumdrake-Signature"])
 - A call that does not answer `2xx` within 10 seconds is tried again, with waits growing from 1 to 15 minutes, up to 12 tries, and given up after 24 hours at most. Make the receiver safe to call twice with the same `event` and `run.number`.
 - A redirect is not followed and counts as a failure. The answer is not stored.
 - Webhook calls and Slack messages are delivered separately: a receiver that is down does not hold back Slack, and the other way round.
-- When a call is given up, the run page says `Webhook not delivered` with a short reason such as `HTTP 502` or `timeout`.
-- The address is checked again when the call is made. Loopback, link-local, metadata and unspecified addresses are refused, and the operator's `YUMDRAKE_VERIFY_URL_DENY` and `YUMDRAKE_VERIFY_URL_ALLOW` apply (set them on the orchestrator too).
+- When a call is given up, the run page says `Webhook not delivered: HTTP <status>` for an answer, `Webhook not delivered: could not reach the address` for any connection, name, TLS, timeout or refused-address problem, and `could not sign the request` when the secret cannot be read. The cause is in the orchestrator's log only.
+- The address is checked again when the call is made. Loopback, link-local, metadata, unspecified and **private** addresses (`10/8`, `172.16/12`, `192.168/16`, `100.64/10`, `fc00::/7`) are refused. A receiver inside your network needs a host name that the operator lists in `YUMDRAKE_WEBHOOK_ALLOW` on the orchestrator; an IP address of a private network is always refused in the job file.
+- Calls to different receivers go out a few at a time, so one receiver that hangs does not hold back the others, or Slack.
+- Upgrade every orchestrator before a job uses `notify.webhook` (see [Upgrades](../operations.md#upgrading-to-webhooks-notifywebhook-upgrade-every-orchestrator-first)).
