@@ -44,7 +44,7 @@ func TestAStepsFileMayUseAnInputOfTheIncludingJob(t *testing.T) {
 
 	// An input the job does not declare is a problem at the include's line, naming the file and the step.
 	bad := stepsFileWith("", "  - {name: say, use: slack-message, group: backends, channel: \"#ops\", text: \"{input.nope}\"}\n")
-	job, problems, text = includeInputsRun(t, steps, map[string]string{sharedPath: bad})
+	job, problems, text := includeInputsRun(t, steps, map[string]string{sharedPath: bad})
 	if len(problems) > 0 {
 		t.Fatalf("parse: %v", problems)
 	}
