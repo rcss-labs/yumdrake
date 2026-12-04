@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -236,7 +237,7 @@ func (e *Engine) advanceLocked(ctx context.Context, tx pgx.Tx, run store.Run, o 
 	if err != nil {
 		return err
 	}
-	view := View{Run: run, Steps: steps, Legs: legs, LocksHeld: len(locks) > 0, IntendedLegs: intended, Limits: e.limits}
+	view := View{Run: run, Steps: steps, Legs: legs, LocksHeld: len(locks) > 0, IntendedLegs: intended, Limits: e.limits, Now: e.now()}
 	if run.State == "running" {
 		view.RunningInEnv, view.RunningInAccount, err = store.ActiveLegsOfOtherRuns(ctx, tx, run.ID, run.Environment, run.AWSAccount)
 		if err != nil {
@@ -284,6 +285,28 @@ func (e *Engine) apply(ctx context.Context, tx pgx.Tx, run store.Run, legs []sto
 		}
 	}
 
+	// A failed leg with tries left starts its next try; a leg that used its last
+	// one says so in its reason. Both come before the legs are queued, so a try
+	// with no wait can be queued in this very decision.
+	retries := slices.Clone(d.RetryLegs)
+	slices.SortFunc(retries, func(a, b LegRetry) int { return int(a.LegID - b.LegID) })
+	for _, r := range retries {
+		line := fmt.Sprintf("Try %d of %d failed: %s. Trying again %s.", r.Try, r.Of, strings.TrimRight(r.Reason, "."), retryWaitWords(r.Wait))
+		if err := store.RetryLeg(ctx, tx, r.LegID, r.Try, r.Wait, now, line); err != nil {
+			if errors.Is(err, store.ErrLegMoved) {
+				continue
+			}
+			return err
+		}
+	}
+	giveUps := slices.Clone(d.GiveUpLegs)
+	slices.SortFunc(giveUps, func(a, b LegGiveUp) int { return int(a.LegID - b.LegID) })
+	for _, g := range giveUps {
+		if err := store.GiveUpLeg(ctx, tx, g.LegID, g.Try, GiveUpPrefix(g.Of)); err != nil {
+			return err
+		}
+	}
+
 	// Every multi-leg write goes in ascending id order, so two transactions
 	// touching the same legs (an Advance and a sweep) never wait on each other
 	// in a cycle.
@@ -295,6 +318,22 @@ func (e *Engine) apply(ctx context.Context, tx pgx.Tx, run store.Run, legs []sto
 			return err
 		}
 		o.legsQueued = true
+	}
+	if len(d.PostLegs) > 0 {
+		steps, err := store.StepsOfRun(ctx, tx, run.ID)
+		if err != nil {
+			return err
+		}
+		byID := make(map[int64]store.Leg, len(legs))
+		for _, l := range legs {
+			byID[l.ID] = l
+		}
+		for _, id := range sortedIDs(d.PostLegs) {
+			if err := e.postMessageLeg(ctx, tx, run, steps, byID[id], now); err != nil {
+				return err
+			}
+			o.runChanged = true
+		}
 	}
 	for _, id := range sortedIDs(d.SkipLegs) {
 		if err := store.SetLegState(ctx, tx, id, legSkipped, now); err != nil && !errors.Is(err, store.ErrLegMoved) {
@@ -517,4 +556,18 @@ func transitionLine(from, to, reason string) (level, text string) {
 		text += " " + reason + "."
 	}
 	return level, text
+}
+
+// retryWaitWords says how long a leg waits for its next try: "in 30s", "in 2m"
+// or "now" when it does not wait.
+func retryWaitWords(wait time.Duration) string {
+	if wait <= 0 {
+		return "now"
+	}
+	text := wait.String()
+	text = strings.TrimSuffix(text, "m0s")
+	if text != wait.String() {
+		text += "m"
+	}
+	return "in " + text
 }

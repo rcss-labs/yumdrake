@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"sort"
+	"time"
 )
 
 // Manifest is everything a plan resolved and pinned for one deployment.
@@ -52,6 +53,13 @@ type Service struct {
 	// It is part of Identity, because an approver approves these values; it is
 	// empty, and so absent, for a service no such step covers.
 	Steps []StepPlan `json:"steps,omitempty"`
+}
+
+// PlannedRetry is a step's retry rule: the total number of tries and the wait
+// before each new one (nanoseconds, like every duration in the plan).
+type PlannedRetry struct {
+	Attempts int           `json:"attempts"`
+	Wait     time.Duration `json:"wait"`
 }
 
 // PlannedSecret is one secret a run-code step uses: the environment variable
@@ -116,6 +124,19 @@ type StepPlan struct {
 	Repo   string `json:"repo,omitempty"`
 	Ref    string `json:"ref,omitempty"`
 	Commit string `json:"commit,omitempty"`
+
+	// slack-message: the channel and the message with the placeholders filled
+	// in. Values from vars and the like are already escaped for Slack, so the
+	// orchestrator posts Text as it stands; an approver approves exactly it.
+	Channel string `json:"channel,omitempty"`
+	Text    string `json:"text,omitempty"`
+	// TextShown is the same message with the filled-in values as they are, for
+	// people to read (the plan panel and the command line). It is never sent.
+	TextShown string `json:"text_shown,omitempty"`
+
+	// Retry is set when the step may be tried again after a failed leg. Part of
+	// Identity, so an approver sees it.
+	Retry *PlannedRetry `json:"retry,omitempty"`
 
 	// Restore is set for a restore-publish step: the publish it puts back.
 	Restore *RestorePublish `json:"restore,omitempty"`

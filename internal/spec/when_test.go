@@ -182,3 +182,17 @@ func TestStoredStepWithoutWhenDecodesAndRuns(t *testing.T) {
 		t.Errorf("a step without when must not encode one: %s", encoded)
 	}
 }
+
+func TestWhenIsAcceptedOnSlackMessageAndOnARetriedStep(t *testing.T) {
+	steps := "  - name: check\n    use: verify\n    group: site\n    url: \"https://{service}.example.com/health\"\n    when: '{label} == \"prod\"'\n    retry:\n      attempts: 3\n" +
+		"  - name: tell\n    use: slack-message\n    group: site\n    channel: \"#ops\"\n    text: \"{service} is live\"\n    when: '{label} == \"prod\"'\n"
+	job, problems := ParseJob("jobs/frontend.yaml", []byte(jobYAML(siteGroup, steps)))
+	if len(problems) > 0 {
+		t.Fatalf("parse: %v", problems)
+	}
+	check, _ := job.Step("check")
+	tell, _ := job.Step("tell")
+	if check.When == "" || check.Retry == nil || tell.When == "" {
+		t.Errorf("check = %+v, tell = %+v: when and retry must both be kept", check, tell)
+	}
+}

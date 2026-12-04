@@ -491,8 +491,24 @@ func isRefusal(err error) bool {
 
 // startedBy is the deterministic tag of the task of one Spot attempt of a leg.
 // ECS allows 128 letters, digits, hyphens, slashes and underscores.
-func startedBy(runID, legID int64, spot int) string {
-	return "yd-rc-" + strconv.FormatInt(runID, 10) + "-" + strconv.FormatInt(legID, 10) + "-" + strconv.Itoa(spot)
+// A leg keeps its id when its step is tried again, so from the second try on the
+// try number is part of the tag: try 2 must never adopt the stopped task of try 1.
+// Try 1 keeps the plain name, so a leg in flight during an upgrade finds its task.
+func startedBy(runID, legID int64, try, spot int) string {
+	by := "yd-rc-" + strconv.FormatInt(runID, 10) + "-" + strconv.FormatInt(legID, 10) + "-" + strconv.Itoa(spot)
+	if try > 1 {
+		by += "-t" + strconv.Itoa(try)
+	}
+	return by
+}
+
+// tryTag is appended to the operation keys and storage names of a leg: empty for
+// the first try, ":t<n>" for a retried one.
+func (l *leg) tryTag() string {
+	if l.task.Leg.Try > 1 {
+		return ":t" + strconv.Itoa(l.task.Leg.Try)
+	}
+	return ""
 }
 
 func sortedKeys(m map[string]string) []string {

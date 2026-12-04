@@ -50,6 +50,7 @@ func KnownFields(kind string) []string {
 		under("notify.", notifyFields)
 		under("steps[].", stepFields)
 		paths = append(paths, "steps[].env.*", "steps[].secrets.*")
+		under("steps[].retry.", retryFields)
 		under("steps[].cache_control[].", cacheControlFields)
 		under("steps[].needs[].", needFields)
 	default:

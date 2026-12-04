@@ -54,6 +54,9 @@ func TestSchedulesMigrationGoesDownAndUpAgain(t *testing.T) {
 	if _, err := pool.Exec(ctx, "INSERT INTO grants (group_id, action) VALUES ($1, 'view_inventory')", groupID); err != nil {
 		t.Fatalf("a view_inventory grant: %v", err)
 	}
+	if _, err := provider.Down(ctx); err != nil { // the step retry migration
+		t.Fatalf("down (step retry): %v", err)
+	}
 	if _, err := provider.Down(ctx); err != nil { // the skipped steps of a run
 		t.Fatalf("down (skipped steps): %v", err)
 	}

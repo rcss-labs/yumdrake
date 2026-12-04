@@ -175,7 +175,7 @@ func (l *leg) taskDefinition(spot int) (string, *queue.Outcome) {
 		registered = aws.ToString(out.TaskDefinition.TaskDefinitionArn)
 		return registered, nil
 	}
-	key := fmt.Sprintf("%s:%d:%d:%d", opRegisterTask, l.task.Leg.ID, l.task.Leg.Attempt, spot)
+	key := fmt.Sprintf("%s:%d:%d:%d", opRegisterTask, l.task.Leg.ID, l.task.Leg.Attempt, spot) + l.tryTag()
 	a := l.once(opRegisterTask, key, map[string]string{"family": family}, call)
 	if errors.Is(a.err, runner.ErrAmbiguous) || (a.err != nil && !a.refuse && a.fnRan) {
 		// Registering twice only makes a new revision; look first, then register again.

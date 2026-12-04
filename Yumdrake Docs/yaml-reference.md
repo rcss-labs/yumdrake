@@ -267,11 +267,16 @@ steps:
 | `notify.slack` | string | No | A channel name starting with `#`. See [Set up Slack notifications](how-to/set-up-slack-notifications.md). |
 | `steps` | list | Yes | At least one step. |
 | `steps[].name` | string | Yes | A name, unique in the job. |
-| `steps[].use` | string | Yes | One of `copy-config`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ec2-action`, `asg-action`, `s3-action`, `git-checkout`, `run-code`, `s3-publish` and `cf-invalidation`. |
+| `steps[].use` | string | Yes | One of `copy-config`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ec2-action`, `asg-action`, `s3-action`, `git-checkout`, `run-code`, `s3-publish`, `cf-invalidation` and `slack-message`. |
 | `steps[].group` | string | Yes | A group id defined in `groups`. |
 | `steps[].max_parallel` | integer | No | At least 1. How many legs of this step run at once. Not set means no limit. |
 | `steps[].when` | string | No | A one-line condition, in quotes. The step runs for a service only when it holds in the run's environment. See [When](#when). |
 | `steps[].timeout` | duration | No | On every action except `copy-config`. Overrides the default wait of the action (the runner's rollout timeout for the ECS actions; 30 minutes for `s3-action`, `git-checkout`, `run-code` and `s3-publish`; 15 minutes for `cf-invalidation`). On `run-code` at most `6h`. |
+| `steps[].retry` | mapping | No | Only on `verify`, `git-checkout`, `run-code`, `cf-invalidation` and `s3-action` with `do: get`. Tries a failed leg again. See [retry](#retry). |
+| `steps[].retry.attempts` | integer | With `retry` | The total number of tries, 2 to 5. |
+| `steps[].retry.wait` | duration | No | The pause before each new try, `0s` to `10m`. Default `10s`. |
+| `steps[].channel` | string | `slack-message` | Required. A channel starting with `#`, in quotes. |
+| `steps[].text` | string | `slack-message` | Required. The message, 1 to 2000 characters, line breaks allowed. Placeholders work, `{run}` included. |
 | `steps[].stable_for` | duration | No | Only on `verify` steps. How long the service must stay healthy without a break. From `1s` to `1h`. Default `30s`. |
 | `steps[].count` | integer | No | Only on `ecs-resume` and `asg-action` steps. The number of tasks (`ecs-resume`) or instances (`asg-action` `start`) to start when nothing was recorded. From 1 to 10000. |
 | `steps[].do` on `ec2-action` | string | Yes | `start`, `stop` or `reboot`. |
@@ -336,10 +341,11 @@ What each action does:
 | `run-code` | Runs `code` in a one-off Fargate task in Yumdrake's own account, with the workspace entries it may read, and keeps the `keep` paths in the workspace. Exit statuses 96 to 99 are Yumdrake's (see [Troubleshooting](troubleshooting.md)). | Only if a field writes `{version}` |
 | `s3-publish` | Makes the S3 folder `to` hold exactly the files of the workspace folder `from`. Saves what it will overwrite or delete first, uploads new and changed files, or every file with `replace_all: true` (those matching `last` after the others), removes the live files the folder lacks when `delete` is true. Refuses an empty folder, a folder with fewer than half the live files unless `allow_shrink` is true, more than 100000 live objects, and a whole bucket. | Only if a field writes `{version}` |
 | `cf-invalidation` | Asks CloudFront for one invalidation of `paths` per service and waits until it is complete. | Only if a field writes `{version}` |
+| `slack-message` | Posts `text` to the Slack channel `channel` through the orchestrator, with a link to the run. Legs whose channel and filled-in text are the same post one message between them. Changes nothing in AWS. See [slack-message](#slack-message). | Only if `text` writes `{version}` |
 
 A group needs a version when any of its steps uses `copy-config` or `ecs-deploy`, or writes `{version}` in a field that takes placeholders. A group whose steps use only the other actions takes no version: the web application shows no version picker for it, the command line needs no `--set`, and giving a version is the error `group "x" takes no version: none of its steps deploys a version`. A group with a `copy-config` step followed by `ecs-restart` needs a version, because `copy-config` reads the config branch of that version. In the API the job definition marks each group with `needs_version`.
 
-Runs of `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ec2-action`, `asg-action`, `s3-action`, `git-checkout`, `run-code` and `cf-invalidation` cannot be restored. The inverse of a shutdown is a job with `ecs-resume`. A run of `s3-publish` can be restored: Restore puts back the files a publish replaced or removed and removes the files it added, leaving alone anything changed since.
+Runs of `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ec2-action`, `asg-action`, `s3-action`, `git-checkout`, `run-code`, `cf-invalidation` and `slack-message` cannot be restored. The inverse of a shutdown is a job with `ecs-resume`. A run of `s3-publish` can be restored: Restore puts back the files a publish replaced or removed and removes the files it added, leaving alone anything changed since.
 
 ### Placeholders
 
@@ -415,6 +421,44 @@ Takes a repository from GitHub instead of a build from S3: the whole repository,
 - **Run.** The runner downloads the archive of the pinned commit with the connection (read-only), removes the top folder GitHub puts around it and stores the tree as the workspace folder `to`. The log says `Checked out example-org/example-app at 1.2.3 (<commit>) into app: N files, M bytes.` The workspace rules apply: a repository with a symbolic link fails the step and names the link (`unsafe archive entry: "..." is a link; links are never unpacked`), and one that unpacks to more than `YUMDRAKE_WORKSPACE_MAX_UNPACKED_BYTES` or holds more than `YUMDRAKE_WORKSPACE_MAX_ENTRIES` entries fails the step. File modes are not kept, and neither are empty folders. Git history, submodules and LFS files are not part of the archive.
 - A later step reads the folder like any other workspace path: `run-code` with `path: app` and `needs: [checkout-app]`.
 
+### retry
+
+```yaml
+- name: smoke
+  use: verify
+  group: backends
+  url: "https://{service}.{env}.example.com/health"
+  retry:
+    attempts: 3
+    wait: 30s
+```
+
+- **Where.** Only on actions that are safe to repeat: `verify`, `git-checkout`, `run-code`, `cf-invalidation` and `s3-action` with `do: get`. Elsewhere: `retry is not allowed on <action> steps: repeating them is not known to be safe`, and on the other `s3-action` steps `retry is only allowed on s3-action steps with do: get`.
+- **What is retried.** A leg that ended `failed`, for that service alone. Not retried: an `unknown` outcome (use "check again"), a cancelled leg, a leg of a run being cancelled, and a failure of the plan stage. A leg that fails with tries left does not fail the run: it waits `wait` and is queued again as a new try that starts clean, with nothing remembered from the failed one. `timeout` applies to each try.
+- **Shown.** The log says `Try 1 of 3 failed: <reason>. Trying again in 30s.` The run page shows `try 2 of 3` on the leg, and `succeeded on try 2` once it passed after a retry. After the last try the run fails with the last reason prefixed `after 3 tries: `.
+- Steps that `need` the step wait through its retries and see only the final result. `run-code` keeps its own `retries_on_interruption` for a Spot reclaim inside one try; `retry` counts whole failed tries on top of it. Restore and "run the failed services again" are not affected.
+- A bad `retry` is refused with `retry attempts ...` (not 2 to 5), `retry wait "x" is not a duration such as 30s or 2m` or `retry wait "x" must be between 0s and 10m`.
+
+### slack-message
+
+```yaml
+- name: tell-support
+  use: slack-message
+  group: backends
+  channel: "#support"
+  text: "{service} {version} is going to {env}"
+  needs: [migrate]
+```
+
+Tells a channel something at a chosen point of a run. Today Slack otherwise hears only that a run started and how it ended.
+
+- `channel` starts with `#`; in quotes, as an unquoted `#` starts a YAML comment. `text` is 1 to 2000 characters. Parser messages: `channel "x" must start with #`, `text must not be empty`, `text is 2001 characters, at most 2000 are allowed`, `retry is not allowed on slack-message steps: repeating them is not known to be safe`, `channel is only allowed on slack-message` and `text is only allowed on slack-message` on other actions.
+- **One message per distinct text.** The step has one leg per service, like every step. Legs of one step with the same channel and the same filled-in text post one message between them: a text without `{service}` or `{version}` is posted once for the group, one with them once per service.
+- **The token stays in the orchestrator.** The message goes through the notification queue that sends the other Slack messages, with a link to the run under it. The leg succeeds when the message is queued, and its log says `Queued for #support.` A message Slack later refuses is reported with the failed notifications (Admin, System health) and does not fail the run.
+- The text you write is sent as written, so the job's author can write a mention such as `<!channel>`. Values filled in from vars and placeholders cannot add mentions or links: `<`, `>` and `&` in them are escaped. The plan and the command line show the values as they are.
+- When Slack is not connected the plan fails: `step "x" posts to Slack, but Slack is not connected (Admin, Slack)`.
+- The step changes nothing in AWS: it is no change to another account and needs no account. `retry` is not allowed on it.
+
 ### The workspace
 
 Steps that move files use the run's workspace: files and folders kept in the S3 bucket of `YUMDRAKE_WORKSPACE_BUCKET`, one set for each service of each run, deleted when the run ends. `s3-action get`, `git-checkout` (`to`) and `run-code` (`keep`) write entries; `s3-action put`, `s3-publish` and `run-code` read them. A path is relative, `/`-separated, at most 512 characters, with no empty, `.` or `..` part, backslash, brace or control character. A step may read a path only when a step it needs (directly or through others, in the same group) writes exactly that path; otherwise the file is refused with `step "x" reads "p" from the workspace, but no step it needs writes that path`. A `run-code` step is given every entry at or below its `path`. A reader is held to the object the writer recorded: `the workspace entry <path> changed after the step that made it finished`.
@@ -460,6 +504,9 @@ Two steps of one run may not write the same S3 location, and a folder may not be
 | `repo "..." : placeholders are not allowed in a repository` | Write the repository out; only `ref` takes placeholders. |
 | `no GitHub connection for owner "x": add one in Admin, GitHub` | Add a connection for the owner of the repository. |
 | `branch or tag "x" not found in o/r` | The ref names no branch or tag; check the version chosen for the run. |
+| `retry is not allowed on ecs-deploy steps: ...` | Only `verify`, `git-checkout`, `run-code`, `cf-invalidation` and `s3-action` with `do: get` may be tried again. |
+| `channel "x" must start with #` | Write the channel in quotes, such as `"#support"`. |
+| `step "x" posts to Slack, but Slack is not connected (Admin, Slack)` | Connect Slack, or remove the step. |
 | `expect_status needs url: ...` | `expect_status` and `expect_text` need `url`. |
 | `step "x": when must be a quoted text, for example when: '{label} == "prod"'` | Write the condition in quotes. YAML reads an unquoted `{label} == "prod"` as a mapping. |
 | `step "x" never runs: its when is false for every service of group "g" ...` | The condition is false everywhere. Check the case of the text (`"Prod"` is not `"prod"`) and the label. |

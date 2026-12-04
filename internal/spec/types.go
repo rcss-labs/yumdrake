@@ -239,11 +239,35 @@ type Step struct {
 	Distribution string   `json:"distribution,omitempty"`
 	Paths        []string `json:"paths,omitempty"`
 
+	// slack-message: Channel starts with #; Text may use placeholders.
+	Channel string `json:"channel,omitempty"`
+	Text    string `json:"text,omitempty"`
+
+	// Retry says the step may be tried again after a leg fails; nil means once.
+	Retry *Retry `json:"retry,omitempty"`
+
 	// verify with a URL
 	URL          string `json:"url,omitempty"`
 	ExpectStatus int    `json:"expect_status,omitempty"` // 0 means 200
 	ExpectText   string `json:"expect_text,omitempty"`
 }
+
+// Retry is a step's permission to be tried again: Attempts is the total number
+// of tries and Wait the pause before each new one.
+type Retry struct {
+	Attempts int           `json:"attempts"`
+	Wait     time.Duration `json:"wait"`
+}
+
+// Limits of retry.
+const (
+	MinRetryAttempts = 2
+	MaxRetryAttempts = 5
+	MaxRetryWait     = 10 * time.Minute
+	DefaultRetryWait = 10 * time.Second
+	// MaxSlackMessageText is the longest text of a slack-message step, in characters.
+	MaxSlackMessageText = 2000
+)
 
 // CacheControlRule sets the Cache-Control header of the published files whose
 // path matches Match.

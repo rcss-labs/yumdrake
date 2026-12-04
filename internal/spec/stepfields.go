@@ -56,6 +56,8 @@ var stepFieldUses = map[string][]string{
 	"url":                     {"verify"},
 	"expect_status":           {"verify"},
 	"expect_text":             {"verify"},
+	"channel":                 {"slack-message"},
+	"text":                    {"slack-message"},
 }
 
 // s3ActionFieldDo maps an s3-action field to the do values that take it.
@@ -326,6 +328,8 @@ func (s *Step) templateFields() []templateField {
 		}
 	case "verify":
 		add("url", &s.URL)
+	case "slack-message":
+		add("text", &s.Text)
 	}
 	return fields
 }
@@ -435,6 +439,10 @@ func (s Step) CheckExpanded() []string {
 	case "asg-action":
 		if s.Do == "set" {
 			problems = append(problems, s.checkGroupSizes()...)
+		}
+	case "slack-message":
+		if strings.TrimSpace(s.Text) == "" {
+			problems = append(problems, "text is empty once the placeholders are filled in")
 		}
 	case "git-checkout":
 		if problem := RefProblem(s.Ref); problem != "" {

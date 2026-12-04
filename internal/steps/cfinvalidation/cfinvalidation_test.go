@@ -166,6 +166,8 @@ type fixture struct {
 	timeout time.Duration
 	// service is the service of the leg; "web" when empty.
 	service string
+	// try is which try of a retried step the leg is on; 0 is the first.
+	try int
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -187,7 +189,7 @@ func (f *fixture) run(legID int64) queue.Outcome {
 		f.t.Fatal(err)
 	}
 	task := queue.Claimed{
-		Leg:  store.Leg{ID: legID, RunID: runNumber, Kind: "step", Service: service, Attempt: f.env.Attempt},
+		Leg:  store.Leg{ID: legID, RunID: runNumber, Kind: "step", Service: service, Attempt: f.env.Attempt, Try: f.try},
 		Run:  store.Run{ID: runNumber, AWSAccount: envAccount, Manifest: raw},
 		Step: &store.RunStep{Name: "invalidate", Use: "cf-invalidation", Timeout: f.timeout},
 	}
@@ -364,6 +366,40 @@ func TestAnInvalidationThatDoesNotCompleteFailsAtTheTimeoutAndSaysItMayStillComp
 	f.want(out, "failed")
 	if out.FailureShort != "the invalidation did not complete within 1m0s" || !strings.Contains(out.FailureDetail, "may still complete") {
 		t.Errorf("failure = %q / %q", out.FailureShort, out.FailureDetail)
+	}
+}
+
+// The reference is the same for every try of a leg on purpose. A try fails here
+// only when CloudFront refused the request (nothing was made, so asking again
+// makes the invalidation) or when the invalidation did not complete in time
+// (it is still in progress, and asking again returns that same invalidation
+// instead of making a second one). Adopting it is right in both cases.
+func TestARetriedTryAdoptsTheInvalidationTheTimedOutTryLeftInProgressAndMakesNoSecondOne(t *testing.T) {
+	f := newFixture(t)
+	f.timeout = time.Minute
+	f.cf.pollsToComplete = 1000
+	f.want(f.run(1), "failed")
+	f.cf.pollsToComplete = 0
+	f.env, f.try = &runnertest.Env{Attempt: 1}, 2 // a new try starts with no records
+	out := f.run(1)
+	f.want(out, "succeeded")
+	if len(f.cf.byID) != 1 {
+		t.Errorf("invalidations = %d, want the one the first try made", len(f.cf.byID))
+	}
+	var res Result
+	if err := json.Unmarshal(out.Result, &res); err != nil || res.InvalidationID != "I001" {
+		t.Errorf("result = %s (%v)", out.Result, err)
+	}
+}
+
+func TestARetriedTryMakesTheInvalidationTheRefusedTryCouldNotMake(t *testing.T) {
+	f := newFixture(t)
+	f.cf.createErrs = []error{refusal(403)}
+	f.want(f.run(1), "failed")
+	f.env, f.try = &runnertest.Env{Attempt: 1}, 2
+	f.want(f.run(1), "succeeded")
+	if len(f.cf.byID) != 1 {
+		t.Errorf("invalidations = %d, want one", len(f.cf.byID))
 	}
 }
 

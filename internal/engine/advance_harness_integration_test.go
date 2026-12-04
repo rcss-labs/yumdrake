@@ -80,7 +80,7 @@ type harnessOptions struct {
 	slackChannel   string // job.notify.slack; empty means no notifications
 	approvalSlack  string // job.approval.slack
 	onRunFinal     func(ctx context.Context, runID int64)
-	steps          []spec.Step // replaces the job's two steps when given
+	steps          []spec.Step // replaces the job's default steps when given
 }
 
 // harness is a migrated database with a job, an inventory and some people.

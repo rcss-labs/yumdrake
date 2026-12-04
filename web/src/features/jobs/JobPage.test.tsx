@@ -291,6 +291,20 @@ describe("the job page", () => {
     expect(within(item).queryByText(/Resumes to/)).not.toBeInTheDocument();
   });
 
+  it("shows retry and the channel and text of a slack-message step", async () => {
+    const base = { group: "backends", max_parallel: 0, timeout: 0, needs: [], line: 40 };
+    mockState().jobs[0]!.definition!.steps.push(
+      { ...base, name: "flaky", use: "verify", url: "https://example.org", retry: { attempts: 3, wait: 30e9 } },
+      { ...base, name: "tell", use: "slack-message", channel: "#support", text: "{service} {version} is going to {env}" },
+    );
+    renderJob("/jobs/deploy-backend?tab=definition");
+    const panel = await definitionPanel();
+    const item = (name: string) => within(panel).getByRole("listitem", { name });
+    expect(within(item("flaky")).getByText("Retry: up to 3 tries, waiting 30 seconds before each new one")).toBeInTheDocument();
+    expect(within(item("tell")).getByText("Channel: #support")).toBeInTheDocument();
+    expect(within(item("tell")).getByText("Message: {service} {version} is going to {env}")).toBeInTheDocument();
+  });
+
   it("lists the fields of the generic steps, and the length of code instead of the code", async () => {
     const base = {
       group: "backends",

@@ -135,7 +135,7 @@ func (l *leg) stopTask(arn string, spot int, reason string) {
 		_, err := l.x.d.ECS.StopTask(ctx, &ecs.StopTaskInput{Cluster: aws.String(l.x.d.Config.Cluster), Task: aws.String(arn), Reason: aws.String(reason)})
 		return nil, err
 	}
-	key := fmt.Sprintf("%s:%d:%d:%d", opStopTask, l.task.Leg.ID, l.task.Leg.Attempt, spot)
+	key := fmt.Sprintf("%s:%d:%d:%d", opStopTask, l.task.Leg.ID, l.task.Leg.Attempt, spot) + l.tryTag()
 	a := l.once(opStopTask, key, map[string]string{"reason": reason}, call)
 	if a.fnErr != nil {
 		l.env.Log("warn", "The request to stop the task failed ("+codeOf(a.fnErr)+").")

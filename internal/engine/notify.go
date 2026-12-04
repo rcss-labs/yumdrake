@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sort"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/notify"
 	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/store"
@@ -130,4 +132,84 @@ func (e *Engine) describeOutcome(ctx context.Context, tx pgx.Tx, event *notify.E
 	}
 	sort.Slice(event.Failures, func(i, j int) bool { return event.Failures[i].Service < event.Failures[j].Service })
 	return nil
+}
+
+// checkSlackConnected refuses a run that has a slack-message step when no Slack
+// token is stored: the message could not be posted, and a plan that cannot do
+// what the job says fails instead of finishing without it.
+func checkSlackConnected(ctx context.Context, db store.DBTX, job spec.Job, built Built) error {
+	var problems spec.Problems
+	for _, step := range built.Steps {
+		if spec.RunsOnOrchestrator(step.Use) && step.Use == "slack-message" {
+			problems = append(problems, spec.Problem{File: job.File, Message: fmt.Sprintf("step %q posts to Slack, but Slack is not connected (Admin, Slack)", step.Name)})
+		}
+	}
+	if len(problems) == 0 {
+		return nil
+	}
+	status, err := notify.LoadSlackStatus(ctx, db)
+	if err != nil {
+		return fmt.Errorf("create run: %w", err)
+	}
+	if status.Configured {
+		return nil
+	}
+	return &SelectionError{Problems: problems}
+}
+
+// postMessageLeg carries out a ready slack-message leg: it puts the message
+// the plan pinned for the leg's service into the outbox and ends the leg
+// succeeded, in the transaction of the decision. The orchestrator does this
+// itself because the Slack token never leaves it; the sender delivers the
+// message, retries it and reports it when Slack refuses it, and a refusal does
+// not touch the run.
+func (e *Engine) postMessageLeg(ctx context.Context, tx pgx.Tx, run store.Run, steps []store.RunStep, leg store.Leg, now time.Time) error {
+	var step store.RunStep
+	for _, s := range steps {
+		if leg.StepID != nil && s.ID == *leg.StepID {
+			step = s
+		}
+	}
+	plan, ok := messagePlanOf(run, leg.Service, step.Name)
+	if !ok || plan.Channel == "" || plan.Text == "" {
+		const reason = "the plan has no message for this service"
+		if err := store.SettleLeg(ctx, tx, leg.ID, legFailed, reason, now); err != nil {
+			return ignoreLegMoved(err)
+		}
+		return store.AppendLegLine(ctx, tx, run.ID, leg.ID, "error", reason+".", now)
+	}
+	if err := store.SettleLeg(ctx, tx, leg.ID, legSucceeded, "", now); err != nil {
+		return ignoreLegMoved(err) // another orchestrator settled it first, and queued the message with it
+	}
+	if err := notify.EnqueueStepMessage(ctx, tx, run.ID, step.ID, plan.Channel, plan.Text, e.publicURL, now); err != nil {
+		return err
+	}
+	return store.AppendLegLine(ctx, tx, run.ID, leg.ID, "ok", "Queued for "+plan.Channel+".", now)
+}
+
+func ignoreLegMoved(err error) error {
+	if errors.Is(err, store.ErrLegMoved) {
+		return nil
+	}
+	return err
+}
+
+// messagePlanOf finds what the plan pinned for the named slack-message step of
+// a service.
+func messagePlanOf(run store.Run, service, stepName string) (manifest.StepPlan, bool) {
+	var m manifest.Manifest
+	if len(run.Manifest) == 0 || json.Unmarshal(run.Manifest, &m) != nil {
+		return manifest.StepPlan{}, false
+	}
+	for _, s := range m.Services {
+		if s.Name != service {
+			continue
+		}
+		for _, plan := range s.Steps {
+			if plan.Name == stepName && plan.Use == "slack-message" {
+				return plan, true
+			}
+		}
+	}
+	return manifest.StepPlan{}, false
 }

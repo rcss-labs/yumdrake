@@ -346,3 +346,39 @@ func TestBuildListsOnlyWhatTheWhenSkipped(t *testing.T) {
 		t.Errorf("skipped = %+v, want only sleep for jump (stop-box for api is the block rule)", built.Skipped)
 	}
 }
+
+// when meets retry and slack-message: a skipped step has no leg, so nothing of
+// it is tried or counted, and a message after a skipped step still runs.
+func TestBuildWhenWithRetryAndSlackMessage(t *testing.T) {
+	job, inv := whenFixture(
+		spec.Step{Name: "restart", Use: "ecs-restart", Group: "g"},
+		spec.Step{Name: "check", Use: "verify", Group: "g", When: `{label} == "prod"`, Retry: &spec.Retry{Attempts: 3, Wait: spec.DefaultRetryWait}, Needs: []spec.Need{{Step: "restart", Scope: "step"}}},
+		spec.Step{Name: "tell", Use: "slack-message", Group: "g", Channel: "#ops", Text: "{service} done", When: `{cdn} == "yes"`, Needs: []spec.Need{{Step: "check", Scope: "step"}}},
+	)
+	built, problems := Build(job, inv, "staging", bothServices())
+	if len(problems) > 0 {
+		t.Fatalf("problems: %v", problems)
+	}
+	var names []string
+	for _, step := range built.Steps {
+		names = append(names, step.Name)
+	}
+	if !slices.Equal(names, []string{"restart", "tell"}) {
+		t.Fatalf("steps = %v, want the skipped retry step left out", names)
+	}
+	if got := legServices(built)["tell"]; !slices.Equal(got, []string{"one"}) {
+		t.Errorf("tell legs = %v, want only the service where when holds", got)
+	}
+	if needs := stepNeeds(t, built, "tell"); !slices.Equal(needs, []string{"restart:step"}) {
+		t.Errorf("tell needs = %v, want ordering through the skipped step", needs)
+	}
+	built, problems = Build(job, inv, "prod", bothServices())
+	if len(problems) > 0 {
+		t.Fatalf("problems: %v", problems)
+	}
+	for _, step := range built.Steps {
+		if step.Name == "check" && step.RetryAttempts != 3 {
+			t.Errorf("check retry attempts = %d, want 3", step.RetryAttempts)
+		}
+	}
+}

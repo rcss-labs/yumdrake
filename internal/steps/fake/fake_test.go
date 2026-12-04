@@ -101,6 +101,12 @@ func TestRegisterCoversEveryKind(t *testing.T) {
 	executors := registered(t, Options{})
 	// Every action a job may use has a fake, so a job of any of them runs with the fake runner.
 	for _, kind := range append([]string{"resolve", "revalidate"}, append(slices.Clone(spec.Actions), spec.InternalActions...)...) {
+		if spec.RunsOnOrchestrator(kind) {
+			if executors[kind] != nil {
+				t.Errorf("%q is carried out by the orchestrator; no runner executor should exist", kind)
+			}
+			continue
+		}
 		if executors[kind] == nil {
 			t.Errorf("no executor registered for %q", kind)
 		}

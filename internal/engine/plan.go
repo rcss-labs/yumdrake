@@ -207,10 +207,14 @@ func Build(job spec.Job, inv spec.Inventory, envName string, sel Selection) (Bui
 			panic(fmt.Sprintf("encode needs: %v", err))
 		}
 		index := int64(len(built.Steps))
-		built.Steps = append(built.Steps, store.RunStep{
+		runStep := store.RunStep{
 			Name: step.Name, Use: step.Use, GroupID: step.Group, Position: int(index),
 			MaxParallel: step.MaxParallel, Timeout: step.Timeout, Needs: encoded,
-		})
+		}
+		if step.Retry != nil {
+			runStep.RetryAttempts, runStep.RetryWait = step.Retry.Attempts, step.Retry.Wait
+		}
+		built.Steps = append(built.Steps, runStep)
 		withLeg := legs[step.Name]
 		for _, c := range selected[step.Group] {
 			if !slices.Contains(withLeg, c.service) {
