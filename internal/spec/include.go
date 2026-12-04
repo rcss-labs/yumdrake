@@ -33,8 +33,7 @@ type IncludeResolver func(path string) (data []byte, err error)
 var (
 	// includeKeys are the keys of an include item that the schema lists.
 	includeKeys = []string{"include", "as", "with"}
-	// includeFields are the keys the parser accepts on an include item; `when`
-	// is accepted only to be refused with a message that says why.
+	// includeFields are the keys the parser accepts on an include item.
 	includeFields = []string{"include", "as", "with", "needs", "when"}
 	stepsFileKeys = []string{"params", "steps"}
 )
@@ -346,8 +345,9 @@ func (x *expander) expand(item *yaml.Node) (expansion, bool) {
 	text := p.text(fields["include"], "include")
 	asNode := p.require(fields, item, "as")
 	as := p.name(asNode, "as")
+	includeWhen := ""
 	if node := fields["when"]; node != nil {
-		p.add(node.Line, "when on an include is not supported yet")
+		includeWhen = p.when(node, fmt.Sprintf("include %q", as))
 	}
 	var includeNeeds []Need
 	needItems := p.optionalSequence(fields["needs"], "needs")
@@ -383,7 +383,7 @@ func (x *expander) expand(item *yaml.Node) (expansion, bool) {
 	if !ok {
 		return expansion{}, false
 	}
-	return x.expandSteps(item, text, shown, as, includeNeeds, loaded.steps, values)
+	return x.expandSteps(item, text, shown, as, includeNeeds, includeWhen, loaded.steps, values)
 }
 
 // paramValues checks the `with` mapping against the params of the file.
@@ -441,7 +441,7 @@ func hasKey(mapping *yaml.Node, key string) bool {
 // expandSteps gives the params their values, reads each step of the file as an
 // ordinary step and renames it. Problems of a step are reported at the
 // include's line, naming the file and the step.
-func (x *expander) expandSteps(item *yaml.Node, text, shown, as string, includeNeeds []Need, file StepsFile, values map[string]string) (expansion, bool) {
+func (x *expander) expandSteps(item *yaml.Node, text, shown, as string, includeNeeds []Need, includeWhen string, file StepsFile, values map[string]string) (expansion, bool) {
 	p := x.p
 	lookup := func(name string) (string, bool) { value, ok := values[name]; return value, ok }
 	result := expansion{as: as, line: item.Line}
@@ -485,6 +485,13 @@ func (x *expander) expandSteps(item *yaml.Node, text, shown, as string, includeN
 		if !namePattern.MatchString(step.Name) {
 			p.add(item.Line, "include %q, step %q: the name %q is longer than 63 characters", shown, original, step.Name)
 		}
+		if includeWhen != "" {
+			joined, err := joinWhen(step.When, includeWhen)
+			if err != nil {
+				p.add(item.Line, "include %q, step %q: %v", shown, original, err)
+			}
+			step.When = joined
+		}
 		step.Line = item.Line
 		step.Include = &StepInclude{File: text, As: as, Step: original}
 		result.steps = append(result.steps, step)
@@ -493,6 +500,26 @@ func (x *expander) expandSteps(item *yaml.Node, text, shown, as string, includeN
 		}
 	}
 	return result, len(p.problems) == problemsBefore
+}
+
+// joinWhen puts the when of an include on a step: the step's own condition and
+// the include's, joined with and. A step with no condition gets the include's.
+// Joining is refused when either is a list joined by or, because the result
+// would mix and with or.
+func joinWhen(own, included string) (string, error) {
+	if own == "" {
+		return included, nil
+	}
+	for _, text := range []string{own, included} {
+		if condition, err := ParseCondition(text); err == nil && condition.anyOf {
+			return own, fmt.Errorf("when %q cannot be joined with the when of the include, %q: and and or cannot be mixed in one condition, so use only and in both", own, included)
+		}
+	}
+	joined := own + " and " + included
+	if _, err := ParseCondition(joined); err != nil {
+		return own, fmt.Errorf("when of the step and when of the include together: %v", err)
+	}
+	return joined, nil
 }
 
 // checkNames reports names that two steps of the job would share once the

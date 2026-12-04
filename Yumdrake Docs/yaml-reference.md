@@ -391,7 +391,7 @@ An include item in a job's `steps`:
 | `steps[].as` | string | Yes | A step name. Each step of the file is added as `<as>-<name>`; the result must be a valid step name (at most 63 characters) that no other step has, and `as` may not be the name of a step or the `as` of another include. |
 | `steps[].with` | mapping | When the file has `params` | A text value for every param, no more. The value must be well-formed text (`{{` and `}}` for literal braces): it is put in once and never read for `{param.x}` again. It may use ordinary placeholders such as `{env}`. |
 | `steps[].needs` | list | No | As on a step. Given to every step of the file that needs nothing inside the file. |
-| `steps[].when` | | | Not supported yet: refused with `when on an include is not supported yet`. |
+| `steps[].when` | string | No | As on a step, quoted. Put on every step of the file that has no `when`; a step that has its own gets both joined with `and`. Refused, naming the step, when the step's own `when` or the include's is a list joined by `or`, because the result would mix `and` with `or`. |
 
 `{param.x}` cannot be used in `use` or `do` of a step of a steps file: the action of a step cannot come from a param, because which fields are checked depends on it (a problem of the file: `{param.x} cannot be used in use`). In the `code` of a `run-code` step, which is plain text and never has placeholders filled in, `{param.x}` is simply replaced by the value, so shell text such as `${HOME}` or `awk '{print $1}'` next to it is fine; the value itself must still be well-formed text as above. In fields that take placeholders, the text must stay well-formed once each param is filled in.
 

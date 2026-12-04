@@ -1420,7 +1420,7 @@ When Yumdrake reads the job, the include is replaced by the steps of the file, s
 - `needs` on the include goes to every step of the file that needs nothing inside the file.
 - Another step may write `needs: [backend]`, the `as` of the include: it then needs the include's last steps, the ones no other step of the file needs. It may also name one step, `backend-verify`.
 - A steps file cannot include another file, and at most 20 includes are allowed in a job. The expanded job keeps the limit of 200 steps.
-- `when` on an include is not supported yet: it is refused.
+- `when` on the include goes onto every step of the file that has no `when`; a step that has its own gets both, joined with `and`. It is refused, naming the step, when that would mix `and` with `or`. A param can give a whole `when` or part of one in the steps file.
 - A problem in an included step is reported at the include's line in the job, naming the file and the step: `include "shared/deploy-and-verify.yaml", step "verify": ...`.
 
 When someone changes a steps file, every job that includes it is read again. If the file is broken, each of those jobs shows the problem and keeps its last good version, as for a job file with a mistake. `yumdrake validate --job` reads the steps files from the folder of the job file. For a step-by-step example see [Share steps between jobs](share-steps-between-jobs.md).

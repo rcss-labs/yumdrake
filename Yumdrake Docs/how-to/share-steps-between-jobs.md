@@ -47,6 +47,7 @@ steps:
 - `as` is the prefix: the job gets the steps `backend-deploy` and `backend-verify`. Include the same file twice under two names to do the same thing for two groups.
 - `with` gives each param a text value.
 - `needs` on the include makes the steps of the file that need nothing inside the file wait for `config`.
+- `when` on the include (quoted, as on a step) goes onto every step of the file that has no `when`. A step that has its own gets both, joined with `and`. If either one is joined with `or`, the job is refused, because `and` and `or` cannot be mixed in one condition.
 
 ## 3. Wait for the included steps
 
@@ -81,5 +82,4 @@ Yumdrake reads every job again whenever the branch moves, and a job reads its st
 - A steps file cannot include another file.
 - At most 20 includes in a job, 20 params in a file, and the usual 200 steps in the expanded job.
 - `with` values are text; a param cannot be a list or a mapping. `{param.x}` works only in a steps file.
-- `when` on an include is not supported yet.
 - An include cannot go into `groups`, `approval` or other blocks, only into `steps`.

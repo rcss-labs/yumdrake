@@ -444,10 +444,68 @@ func TestIncludeNameClashesAreProblems(t *testing.T) {
 	})
 }
 
-func TestIncludeWhenIsNotSupportedYet(t *testing.T) {
-	steps := "  - include: s.yaml\n    as: s\n    when: \"{env} == prod\"\n"
-	_, problems, _ := includeRun(t, steps, map[string]string{"jobs/s.yaml": includeStepsHeader + "steps:\n  - name: a\n    use: ecs-deploy\n    group: backends\n"})
-	requireProblem(t, problems, lineOf(includeJobHeader+steps, "when:"), "when on an include is not supported yet")
+func TestIncludeWhen(t *testing.T) {
+	file := includeStepsHeader + "params: [cond, value]\nsteps:\n" +
+		"  - name: plain\n    use: ecs-deploy\n    group: backends\n" +
+		"  - name: own\n    use: ecs-deploy\n    group: backends\n    when: '{label} == \"prod\"'\n" +
+		"  - name: ownor\n    use: ecs-deploy\n    group: backends\n    when: '{label} == \"a\" or {label} == \"b\"'\n" +
+		"  - name: whole\n    use: ecs-deploy\n    group: backends\n    when: \"{param.cond}\"\n" +
+		"  - name: part\n    use: ecs-deploy\n    group: backends\n    when: '{env} == \"{param.value}\"'\n"
+	files := map[string]string{"jobs/s.yaml": file}
+	const with = "    with: { cond: '{label} == \"x\"', value: eu }\n"
+
+	t.Run("a step with no when gets the include's, a step with one gets both", func(t *testing.T) {
+		steps := "  - include: s.yaml\n    as: s\n" + with + "    when: '{env} != \"dev\"'\n"
+		// Left out: the steps that would mix and with or are checked below.
+		job, problems, _ := includeRun(t, steps, map[string]string{"jobs/s.yaml": strings.Replace(file, "{label} == \"a\" or {label} == \"b\"", "{label} == \"a\"", 1)})
+		if len(problems) > 0 {
+			t.Fatalf("problems: %v", problems)
+		}
+		want := map[string]string{
+			"s-plain": `{env} != "dev"`,
+			"s-own":   `{label} == "prod" and {env} != "dev"`,
+			"s-ownor": `{label} == "a" and {env} != "dev"`,
+			"s-whole": `{label} == "x" and {env} != "dev"`,
+			"s-part":  `{env} == "eu" and {env} != "dev"`,
+		}
+		for name, when := range want {
+			if got := stepNamed(t, job, name).When; got != when {
+				t.Errorf("%s: when = %q, want %q", name, got, when)
+			}
+		}
+	})
+	t.Run("a param gives a whole when or part of one without a when on the include", func(t *testing.T) {
+		job, problems, _ := includeRun(t, "  - include: s.yaml\n    as: s\n"+with, map[string]string{"jobs/s.yaml": strings.Replace(file, "{label} == \"a\" or {label} == \"b\"", "{label} == \"a\"", 1)})
+		if len(problems) > 0 {
+			t.Fatalf("problems: %v", problems)
+		}
+		if got := stepNamed(t, job, "s-plain").When; got != "" {
+			t.Errorf("plain: when = %q, want none", got)
+		}
+		if got, want := stepNamed(t, job, "s-whole").When, `{label} == "x"`; got != want {
+			t.Errorf("whole: when = %q, want %q", got, want)
+		}
+		if got, want := stepNamed(t, job, "s-part").When, `{env} == "eu"`; got != want {
+			t.Errorf("part: when = %q, want %q", got, want)
+		}
+	})
+	t.Run("and and or are not mixed", func(t *testing.T) {
+		steps := "  - include: s.yaml\n    as: s\n" + with + "    when: '{env} != \"dev\"'\n"
+		_, problems, _ := includeRun(t, steps, files)
+		requireProblem(t, problems, lineOf(includeJobHeader+steps, "- include:"), `include "s.yaml", step "ownor": when`)
+		requireProblem(t, problems, lineOf(includeJobHeader+steps, "- include:"), "cannot be mixed")
+		orInclude := "  - include: s.yaml\n    as: s\n" + with + "    when: '{env} == \"a\" or {env} == \"b\"'\n"
+		_, problems, _ = includeRun(t, orInclude, files)
+		requireProblem(t, problems, lineOf(includeJobHeader+orInclude, "- include:"), `step "own"`)
+	})
+	t.Run("a bad when on the include is a problem at its line", func(t *testing.T) {
+		steps := "  - include: s.yaml\n    as: s\n" + with + "    when: '{version} == \"1\"'\n"
+		_, problems, _ := includeRun(t, steps, files)
+		requireProblem(t, problems, lineOf(includeJobHeader+steps, "when:"), "when cannot use {version}")
+		unquoted := "  - include: s.yaml\n    as: s\n" + with + "    when: true\n"
+		_, problems, _ = includeRun(t, unquoted, files)
+		requireProblem(t, problems, lineOf(includeJobHeader+unquoted, "when:"), "when must be a quoted text")
+	})
 }
 
 func TestIncludeItemFields(t *testing.T) {
