@@ -32,7 +32,10 @@ type Run struct {
 	Manifest      []byte // JSON, nil until resolved
 	// SkippedSteps is a JSON list of the steps the run leaves out because their
 	// when is false (engine.SkippedStep); "[]" when there are none.
-	SkippedSteps      []byte
+	SkippedSteps []byte
+	// Inputs is a JSON object of the job's inputs to their final values as text
+	// (engine.Inputs); "{}" when the job has none or the run is a restore.
+	Inputs            []byte
 	ManifestID        string
 	ApprovalRequired  bool
 	AutoStart         bool
@@ -109,7 +112,7 @@ const finalRunStatesSQL = `('succeeded', 'partially_succeeded', 'failed', 'cance
 const runColumns = `id, kind, job_source_id, job_id, job_snapshot, inventory_commit, job_commit,
 	inventory_snapshot_id, environment, label, aws_account, folder_id, selection, lock_resources, manifest, manifest_id,
 	approval_required, auto_start, state, wait_reason, end_reason, requested_by, via, parent_run_id, schedule_id,
-	cancel_requested_by, cancel_requested_at, created_at, state_changed_at, started_at, finished_at, skipped_steps,
+	cancel_requested_by, cancel_requested_at, created_at, state_changed_at, started_at, finished_at, skipped_steps, inputs,
 	failure_steps_started_at, restore_note`
 
 func scanRun(r rowScanner) (Run, error) {
@@ -117,8 +120,7 @@ func scanRun(r rowScanner) (Run, error) {
 	err := r.Scan(&x.ID, &x.Kind, &x.JobSourceID, &x.JobID, &x.JobSnapshot, &x.InventoryCommit, &x.JobCommit,
 		&x.InventorySnapshotID, &x.Environment, &x.Label, &x.AWSAccount, &x.FolderID, &x.Selection, &x.LockResources, &x.Manifest, &x.ManifestID,
 		&x.ApprovalRequired, &x.AutoStart, &x.State, &x.WaitReason, &x.EndReason, &x.RequestedBy, &x.Via, &x.ParentRunID, &x.ScheduleID,
-		&x.CancelRequestedBy, &x.CancelRequestedAt, &x.CreatedAt, &x.StateChangedAt, &x.StartedAt, &x.FinishedAt, &x.SkippedSteps,
-		&x.FailureStepsStartedAt, &x.RestoreNote)
+		&x.CancelRequestedBy, &x.CancelRequestedAt, &x.CreatedAt, &x.StateChangedAt, &x.StartedAt, &x.FinishedAt, &x.SkippedSteps, &x.Inputs)
 	return x, err
 }
 
@@ -149,18 +151,22 @@ func InsertRun(ctx context.Context, db DBTX, r Run, steps []RunStep, legs []Leg)
 	if len(skippedSteps) == 0 {
 		skippedSteps = []byte("[]")
 	}
+	inputs := r.Inputs
+	if len(inputs) == 0 {
+		inputs = []byte("{}")
+	}
 	row := tx.QueryRow(ctx,
 		`INSERT INTO runs (kind, job_source_id, job_id, job_snapshot, inventory_commit, job_commit,
 			inventory_snapshot_id, environment, label, aws_account, folder_id, selection, lock_resources,
 			manifest, manifest_id, approval_required, auto_start, state, wait_reason, requested_by, via,
-			parent_run_id, schedule_id, created_at, state_changed_at, skipped_steps)
+			parent_run_id, schedule_id, created_at, state_changed_at, skipped_steps, inputs)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20,
-			$21, $22, $23, coalesce($24::timestamptz, now()), coalesce($24::timestamptz, now()), $25::jsonb)
+			$21, $22, $23, coalesce($24::timestamptz, now()), coalesce($24::timestamptz, now()), $25::jsonb, $26::jsonb)
 		 RETURNING `+runColumns,
 		r.Kind, r.JobSourceID, r.JobID, r.JobSnapshot, r.InventoryCommit, r.JobCommit,
 		r.InventorySnapshotID, r.Environment, r.Label, r.AWSAccount, r.FolderID, r.Selection, lockResources,
 		r.Manifest, r.ManifestID, r.ApprovalRequired, r.AutoStart, r.State, r.WaitReason, r.RequestedBy, r.Via,
-		r.ParentRunID, r.ScheduleID, created, skippedSteps)
+		r.ParentRunID, r.ScheduleID, created, skippedSteps, inputs)
 	run, err := scanRun(row)
 	if err != nil {
 		return Run{}, fmt.Errorf("insert run: %w", mapError(err))

@@ -84,6 +84,8 @@ type approvalItemView struct {
 	// ForeignReasons say why the run needs approval beyond its own label: one
 	// line per foreign change account whose environments require it.
 	ForeignReasons []string `json:"foreign_reasons"`
+	// Inputs are the answers the run was planned with: part of what is approved.
+	Inputs []inputView `json:"inputs"`
 }
 
 // approvalListResponse wraps the list: the command-line tool reads "approvals".
@@ -162,7 +164,7 @@ func (s *server) listApprovals(w http.ResponseWriter, r *http.Request) {
 			Environment: run.Environment, Label: run.Label,
 			Versions: engine.VersionEntries(run), ManifestID: a.ManifestID, RequestedBy: a.RequestedBy, RequestedByName: name,
 			RequestedAt: a.RequestedAt, ExpiresAt: a.ExpiresAt, CanApprove: reason == "", Reason: reason,
-			ForeignReasons: foreignReasons(changesJob, changes),
+			ForeignReasons: foreignReasons(changesJob, changes), Inputs: shapeInputs(run.JobSnapshot, run.Inputs),
 		})
 	}
 	writeJSON(w, http.StatusOK, approvalListResponse{Approvals: items})

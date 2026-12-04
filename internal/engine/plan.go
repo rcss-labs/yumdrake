@@ -56,6 +56,18 @@ type Built struct {
 // A step whose group has no selected service is left out, and needs pointing
 // at it are removed from the steps that remain.
 func Build(job spec.Job, inv spec.Inventory, envName string, sel Selection) (Built, spec.Problems) {
+	return BuildWithInputs(job, inv, envName, sel, nil)
+}
+
+// BuildWithInputs is Build for a run whose job has inputs: inputs are the final
+// values (see spec.Job.CheckInputs). They fill {input.<name>} in every field
+// and in every when, so the legs, the locks and the accounts are those of the
+// values the person gave. A step that reads an input is checked again once
+// filled in, as the files are checked once their placeholders are known.
+func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selection, inputs map[string]string) (Built, spec.Problems) {
+	valuesOf := func(environment spec.Environment, service string, vars map[string]string, version string) map[string]string {
+		return spec.PlaceholderValuesWithInputs(environment, service, vars, version, "", inputs)
+	}
 	var problems spec.Problems
 	add := func(format string, args ...any) {
 		problems = append(problems, spec.Problem{File: job.File, Message: fmt.Sprintf(format, args...)})
@@ -143,7 +155,7 @@ func Build(job spec.Job, inv spec.Inventory, envName string, sel Selection) (Bui
 	// recorded, one entry per step and reason.
 	runsFor := func(step spec.Step, c chosen) (bool, error) {
 		serviceEnv := inv.Services[c.service].Environments[envName]
-		return step.RunsFor(serviceEnv, spec.PlaceholderValues(environment, c.service, serviceEnv.Vars, c.version, ""))
+		return step.RunsFor(serviceEnv, valuesOf(environment, c.service, serviceEnv.Vars, c.version))
 	}
 	legs := map[string][]string{}
 	var skipped []SkippedStep
@@ -171,7 +183,7 @@ func Build(job spec.Job, inv spec.Inventory, envName string, sel Selection) (Bui
 				continue // no leg for the block rule, as before: not a skipped step
 			}
 			serviceEnv := inv.Services[c.service].Environments[envName]
-			reason := condition.Explain(spec.PlaceholderValues(environment, c.service, serviceEnv.Vars, c.version, ""))
+			reason := condition.Explain(valuesOf(environment, c.service, serviceEnv.Vars, c.version))
 			index := slices.IndexFunc(skips, func(s SkippedStep) bool { return s.Reason == reason })
 			if index < 0 {
 				skips = append(skips, SkippedStep{Step: step.Name, Reason: reason})
@@ -270,7 +282,7 @@ func Build(job spec.Job, inv spec.Inventory, envName string, sel Selection) (Bui
 			}
 			// Steps that write to S3 lock what they write, and name the
 			// accounts whose roles they use.
-			values := spec.PlaceholderValues(environment, c.service, serviceEnv.Vars, c.version, "")
+			values := valuesOf(environment, c.service, serviceEnv.Vars, c.version)
 			for _, step := range job.AllSteps() {
 				if step.Group != groupID {
 					continue
@@ -306,6 +318,14 @@ func Build(job spec.Job, inv spec.Inventory, envName string, sel Selection) (Bui
 				if err != nil {
 					add("step %q for service %q: %v", step.Name, c.service, err)
 					continue
+				}
+				if usesInput(step) {
+					for _, problem := range step.EmptiedByInputs(values) {
+						add("step %q for service %q: %s", step.Name, c.service, problem)
+					}
+					for _, problem := range expanded.CheckExpanded() {
+						add("step %q for service %q: %s", step.Name, c.service, problem)
+					}
 				}
 				for _, location := range expanded.WrittenS3Locations() {
 					resources[location] = true
@@ -418,4 +438,25 @@ func sortedKeys[V any](m map[string]V) []string {
 	}
 	sort.Strings(keys)
 	return keys
+}
+
+// usesInput says whether a step writes an input in a field or in its when.
+func usesInput(step spec.Step) bool {
+	for _, name := range append(step.Placeholders(), whenNames(step)...) {
+		if _, ok := spec.InputNameOf(name); ok {
+			return true
+		}
+	}
+	return false
+}
+
+func whenNames(step spec.Step) []string {
+	if step.When == "" {
+		return nil
+	}
+	condition, err := spec.ParseCondition(step.When)
+	if err != nil {
+		return nil
+	}
+	return condition.Names()
 }

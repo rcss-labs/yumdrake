@@ -386,7 +386,9 @@ type Job struct {
 	Groups       []Group   `json:"groups"`
 	Approval     *Approval `json:"approval"`
 	SlackChannel string    `json:"slack_channel"`
-	Steps        []Step    `json:"steps"`
+	// Inputs are the questions the person starting a run answers, in file order.
+	Inputs []Input `json:"inputs"`
+	Steps  []Step  `json:"steps"`
 	// OnFailure says what happens after a run of the job fails; nil for a job
 	// without the block (and for a job stored before it existed).
 	OnFailure *OnFailure `json:"on_failure,omitempty"`
