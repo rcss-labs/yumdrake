@@ -202,6 +202,30 @@ describe("the job page", () => {
     expect(within(first).getByText("Up to 4 at a time")).toBeInTheDocument();
   });
 
+  it("says a verify step with health checks the service's health address, and shows what it expects", async () => {
+    makeTwoGroupJob();
+    const steps = mockState().jobs.find((job) => job.id === 1)!.definition!
+      .steps;
+    steps.push({
+      name: "probe",
+      use: "verify",
+      group: "backends",
+      max_parallel: 0,
+      timeout: 0,
+      health: true,
+      expect_status: 204,
+      needs: [],
+      line: 30,
+    });
+    renderJob("/jobs/deploy-backend?tab=definition");
+    const panel = await definitionPanel();
+    const probe = within(panel).getByRole("listitem", { name: "probe" });
+    expect(
+      within(probe).getByText("Checks the health address of each service"),
+    ).toBeInTheDocument();
+    expect(within(probe).getByText("Expects status 204")).toBeInTheDocument();
+  });
+
   it("shows how long a verify step needs a healthy service and the fallback count of a resume step", async () => {
     makeTwoGroupJob();
     const steps = mockState().jobs.find((job) => job.id === 1)!.definition!

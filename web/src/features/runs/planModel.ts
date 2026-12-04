@@ -432,7 +432,9 @@ function describeAction(step: PlanStep): StepDescription {
     case "verify":
       return {
         ...base,
-        headline: step.url
+        headline: step.health
+          ? `Check the health address ${step.url ?? ""} answers${step.expect_status ? ` ${step.expect_status}` : ""}${step.expect_text ? ` and contains "${step.expect_text}"` : ""}`
+          : step.url
           ? `Check that ${step.url} answers${step.expect_status ? ` ${step.expect_status}` : ""}${step.expect_text ? ` and contains "${step.expect_text}"` : ""}`
           : "Check that the service is healthy",
         details: [],

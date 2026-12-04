@@ -317,6 +317,13 @@ describe("describeStep", () => {
     );
   });
 
+  it("words a verify step that took its address from the service's health block", () => {
+    expect(describeStep(step({ use: "verify", health: true, url: "https://api.dev-02.example.com/health", expect_status: 200, expect_text: "ok" })).headline).toBe(
+      "Check the health address https://api.dev-02.example.com/health answers 200 and contains \"ok\"",
+    );
+    expect(describeStep(step({ use: "verify", health: true, url: "https://x.example.com/h" })).headline).toBe("Check the health address https://x.example.com/h answers");
+  });
+
   it("says when the plan could not read what the step works on", () => {
     expect(describeStep(step({ do: "get", from: "s3://b/k", unreadable: true })).unreadable).toBe(
       "The plan could not read what this step works on; see the failed checks.",

@@ -747,6 +747,8 @@ func TestDescribeStepSaysWhatEachGenericStepWillDoInPlainWords(t *testing.T) {
 			[]string{"invalidate /*", "arn:aws:cloudfront::666677778888:distribution/E1"}},
 		{"url check", stepmf.StepPlan{Name: "check", Use: "verify", URL: "https://x.example.com/", ExpectStatus: 200, ExpectText: "Welcome"},
 			[]string{"https://x.example.com/", "200", `"Welcome"`}},
+		{"health check", stepmf.StepPlan{Name: "check", Use: "verify", URL: "https://api.dev-02.example.com/health", Health: true, ExpectStatus: 204, ExpectText: "ok"},
+			[]string{"check the health address https://api.dev-02.example.com/health", "answers 204", `"ok"`}},
 		{"slack message", stepmf.StepPlan{Name: "tell", Use: "slack-message", Channel: "#support", Text: "site 1.2.3 is going to prod"},
 			[]string{`post to #support: "site 1.2.3 is going to prod"`}},
 		{"slack message with a value that Slack would have escaped", stepmf.StepPlan{Name: "tell", Use: "slack-message", Channel: "#support",
