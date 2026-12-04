@@ -131,6 +131,9 @@ var notAListResponse = map[string]bool{
 	// A schedule's page needs a schedule; TestScheduleListsAreNeverNullAndEveryoneCanSee
 	// checks its lists with nullSlices.
 	"GET /api/v1/schedules/{id}": true,
+	// A trigger's page needs a switched-on trigger; TestTriggersOfAJobAreListedWithTheirState
+	// checks its lists with nullSlices.
+	"GET /api/v1/jobs/{id}/triggers/{name}": true,
 }
 
 // Every list a route returns is [] when empty, never null, on an empty
@@ -208,6 +211,7 @@ func TestNoRouteReturnsNullForAList(t *testing.T) {
 	}
 	listed["GET /api/v1/jobs/{id}"] = true // checked below with the id of the registered job
 	listed["GET /api/v1/jobs/{id}/versions"] = true
+	listed["GET /api/v1/jobs/{id}/triggers"] = true // checked below with the id of the registered job
 	listed["GET /api/v1/versions/running"] = true // 409 on an empty database; checked populated below
 	for _, route := range (&server{}).routes() {
 		if strings.HasPrefix(route.pattern, "GET ") && !listed[route.pattern] && !notAListResponse[route.pattern] && !sessionOnlyListRoutes[route.pattern] {
@@ -236,6 +240,7 @@ func TestNoRouteReturnsNullForAList(t *testing.T) {
 	// No AWS account is connected here, so every service is "unavailable":
 	// the empty and unavailable shapes must still be lists and maps, never null.
 	populated = append(populated, list("GET /api/v1/jobs/{id}/versions", "/api/v1/jobs/"+jobID+"/versions?environment=prod-01", reflect.TypeFor[versions.JobVersions]()))
+	populated = append(populated, list("GET /api/v1/jobs/{id}/triggers", "/api/v1/jobs/"+jobID+"/triggers", reflect.TypeFor[triggerListResponse]()))
 	populated = append(populated, list("GET /api/v1/versions/running", "/api/v1/versions/running", reflect.TypeFor[running.Matrix]()))
 	check("populated database", populated)
 
