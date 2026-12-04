@@ -17,6 +17,11 @@ const maxRunCodeTimeout = 6 * time.Hour
 func (p *parser) step(n *yaml.Node) Step {
 	step := Step{Line: n.Line}
 	fields := p.fields(n, "step", stepFields...)
+	use := ""
+	if node := fields["use"]; node != nil && node.Kind == yaml.ScalarNode {
+		use = node.Value
+	}
+	p.refuseOutputsOutsideReadableFields(fields, use)
 	step.Name = p.name(p.require(fields, n, "name"), "step name")
 	step.Use = p.oneOf(p.require(fields, n, "use"), "step use", Actions)
 	step.Group = p.name(p.require(fields, n, "group"), "step group")
@@ -550,6 +555,12 @@ func (p *parser) runCodeStep(n *yaml.Node, fields map[string]*yaml.Node, step *S
 	}
 	if node := fields["cache"]; node != nil {
 		step.Cache = p.boolean(node, "cache")
+	}
+	if node := fields["outputs"]; node != nil {
+		step.Outputs = p.outputNames(node)
+		if step.Cache != nil && *step.Cache && len(step.Outputs) > 0 {
+			p.add(fields["cache"].Line, "outputs cannot be used together with cache: true: a reused build runs no code, so it has no outputs")
+		}
 	}
 }
 

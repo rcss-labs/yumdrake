@@ -1,0 +1,383 @@
+package spec
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"go.yaml.in/yaml/v3"
+)
+
+const outputNamespace = "steps."
+
+// Limits of step outputs.
+const (
+	MaxOutputs           = 20
+	MaxOutputValueLength = 1024 // characters
+	MaxOutputsFileBytes  = 16 * 1024
+)
+
+// OutputRef is one {steps.<step>.<name>} a step reads, and the field it is in.
+type OutputRef struct {
+	Step, Name, Field string
+}
+
+// FillMode says what text FillOutputs fills.
+type FillMode int
+
+const (
+	// FillPlain is text written as a template (the form a plan keeps).
+	FillPlain FillMode = iota
+	// FillJSON is JSON text: a value is inserted JSON-escaped.
+	FillJSON
+)
+
+// outputReadableFields is the one field of each action that may read an output:
+// the fields whose value does not shape the plan (no lock, account, S3 location,
+// check or approval depends on it). Everywhere else an output is refused.
+var outputReadableFields = map[string]string{
+	"run-code":      "env",
+	"slack-message": "text",
+	"ecs-run-task":  "command",
+	"lambda-invoke": "payload",
+}
+
+// OutputReadableField is the field of the action that may read {steps.x.y}, ""
+// for an action with none.
+func OutputReadableField(use string) string { return outputReadableFields[use] }
+
+// ParseOutputsFile reads the file a run-code step wrote its outputs to: lines
+// of name=value, each name declared and written once, each value at most 1024
+// characters of text without control characters. Values are not trimmed (only
+// the line break that ends a line goes, "\r\n" too). Any other file is refused
+// and gives no value at all. What an error says never repeats a value or a line
+// that does not look like a declared name.
+func ParseOutputsFile(declared []string, data []byte) (map[string]string, error) {
+	if len(data) > MaxOutputsFileBytes {
+		return nil, fmt.Errorf("the outputs file is larger than %d KiB", MaxOutputsFileBytes/1024)
+	}
+	var lines []string
+	if len(data) > 0 {
+		lines = strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	}
+	values := make(map[string]string, len(declared))
+	firstLine := make(map[string]int, len(declared))
+	for i, line := range lines {
+		number := i + 1
+		line = strings.TrimSuffix(line, "\r")
+		name, value, found := strings.Cut(line, "=")
+		if !found {
+			return nil, fmt.Errorf("line %d: expected name=value", number)
+		}
+		if !contains(declared, name) {
+			if validPlaceholderName(name) && len(name) <= maxVarNameLength {
+				return nil, fmt.Errorf("line %d: %q is not a declared output", number, name)
+			}
+			return nil, fmt.Errorf("line %d: the name before = is not a declared output", number)
+		}
+		if first, repeated := firstLine[name]; repeated {
+			return nil, fmt.Errorf("line %d: output %q is written twice (first on line %d)", number, name, first)
+		}
+		if !utf8.ValidString(value) {
+			return nil, fmt.Errorf("line %d: the value of %q is not valid text", number, name)
+		}
+		if strings.IndexFunc(value, outputControl) >= 0 {
+			return nil, fmt.Errorf("line %d: the value of %q holds a control character", number, name)
+		}
+		if length := utf8.RuneCountInString(value); length > MaxOutputValueLength {
+			return nil, fmt.Errorf("line %d: the value of %q is %d characters, at most %d are allowed", number, name, length, MaxOutputValueLength)
+		}
+		firstLine[name] = number
+		values[name] = value
+	}
+	var missing []string
+	for _, name := range declared {
+		if _, written := values[name]; !written {
+			missing = append(missing, fmt.Sprintf("%q", name))
+		}
+	}
+	switch len(missing) {
+	case 0:
+		return values, nil
+	case 1:
+		return nil, fmt.Errorf("output %s was not written", missing[0])
+	}
+	return nil, fmt.Errorf("outputs %s were not written", strings.Join(missing, ", "))
+}
+
+// outputControl is true for the characters an output may not hold: control
+// characters, and format and line or paragraph separators (a right-to-left
+// override could make what the page shows differ from what is stored).
+func outputControl(r rune) bool {
+	return unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp)
+}
+
+// OutputRefs lists the outputs a step reads, in the order of its fields.
+func (j Job) OutputRefs(step Step) []OutputRef {
+	var refs []OutputRef
+	for _, field := range step.templateFields() {
+		names, err := field.names()
+		if err != nil {
+			continue
+		}
+		for _, name := range names {
+			if from, output, ok := OutputRefOf(name); ok {
+				refs = append(refs, OutputRef{Step: from, Name: output, Field: field.name})
+			}
+		}
+	}
+	return refs
+}
+
+// OutputFields lists the fields of the step that read an output: the fields a
+// plan marks "filled in during the run".
+func (s Step) OutputFields() []string {
+	var fields []string
+	for _, field := range s.templateFields() {
+		names, err := field.names()
+		if err != nil {
+			continue
+		}
+		for _, name := range names {
+			if IsOutputRef(name) {
+				fields = append(fields, field.name)
+				break
+			}
+		}
+	}
+	return fields
+}
+
+// DeclaresOutput says whether the step is a run-code step that lists name in outputs.
+func (s Step) DeclaresOutput(name string) bool {
+	return s.Use == "run-code" && contains(s.Outputs, name)
+}
+
+// outputNames reads the outputs list of a run-code step.
+func (p *parser) outputNames(n *yaml.Node) []string {
+	items := p.sequence(n, "outputs")
+	p.limitEntries(n, len(items), "outputs", MaxOutputs)
+	var names []string
+	for _, item := range items {
+		name := p.text(item, "output name")
+		switch {
+		case name == "":
+		case len(name) > maxVarNameLength || !validPlaceholderName(name):
+			p.add(item.Line, "output name %s is invalid: use lower-case letters, digits and underscores, starting with a letter, at most %d characters", excerpt(name), maxVarNameLength)
+		case contains(names, name):
+			p.add(item.Line, "output %q is listed more than once", name)
+		default:
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// firstOutputRefIn is the first {steps.x.y} written in a scalar text, "" for
+// none. It looks for the shape anywhere, an escaped brace included: the fields
+// that refuse an output refuse the look of one too.
+func firstOutputRefIn(text string) string {
+	if !strings.Contains(text, "{steps.") {
+		return ""
+	}
+	for _, part := range splitJSONText(text) {
+		if part.Name != "" && IsOutputRef(part.Name) {
+			return part.Name
+		}
+	}
+	return ""
+}
+
+// refuseOutputsIn reports an output written anywhere under n (a value or a
+// key), once, naming the field.
+func (p *parser) refuseOutputsIn(n *yaml.Node, field string) {
+	var found string
+	var line int
+	var walk func(*yaml.Node)
+	walk = func(node *yaml.Node) {
+		if found != "" {
+			return
+		}
+		if node.Kind == yaml.ScalarNode {
+			if ref := firstOutputRefIn(node.Value); ref != "" {
+				found, line = ref, node.Line
+			}
+			return
+		}
+		for _, child := range node.Content {
+			walk(child)
+		}
+	}
+	walk(n)
+	if found != "" {
+		p.add(line, "{%s} cannot be used in %s: the value is not known when the run is planned", found, field)
+	}
+}
+
+// refuseOutputsOutsideReadableFields is the one place that keeps an output out
+// of the fields that shape the plan: every field of the step but the one the
+// action may read an output in (and the code, which is shell text that is never
+// filled in) is looked at, whatever it is.
+func (p *parser) refuseOutputsOutsideReadableFields(fields map[string]*yaml.Node, use string) {
+	keys := make([]string, 0, len(fields))
+	for key := range fields {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		if key == "code" || key == "outputs" || outputReadableFields[use] == key {
+			continue
+		}
+		p.refuseOutputsIn(fields[key], key)
+	}
+}
+
+// validateOutputUses checks every output a step reads: the step that writes it
+// is in the same group, declares it and is waited for, and runs for every
+// service and environment where the reader runs.
+func validateOutputUses(job Job, inv Inventory, add addProblem) {
+	graph := newStepGraph(job.Steps)
+	samples := job.SampleInputs()
+	reported := map[string]bool{}
+	report := func(line int, format string, args ...any) {
+		message := fmt.Sprintf(format, args...)
+		if !reported[message] {
+			reported[message] = true
+			add(line, "%s", message)
+		}
+	}
+	for _, reader := range job.Steps {
+		seen := map[string]bool{}
+		for _, ref := range job.OutputRefs(reader) {
+			if key := ref.Step + "." + ref.Name; seen[key] {
+				continue
+			} else {
+				seen[key] = true
+			}
+			producer, exists := graph.steps[ref.Step]
+			if !exists {
+				report(reader.Line, "step %q uses {steps.%s.%s}, but there is no step %q", reader.Name, ref.Step, ref.Name, ref.Step)
+				continue
+			}
+			if !producer.DeclaresOutput(ref.Name) {
+				report(reader.Line, "step %q declares no output %q", ref.Step, ref.Name)
+			}
+			switch {
+			case slicesIndexName(graph.neededSameGroup(reader), ref.Step) >= 0:
+			case graph.reachSetHas(reader, ref.Step):
+				report(reader.Line, "step %q uses {steps.%s.%s}, but step %q is in group %q, not in group %q", reader.Name, ref.Step, ref.Name, ref.Step, producer.Group, reader.Group)
+			default:
+				report(reader.Line, "step %q uses {steps.%s.%s}, but does not need step %q", reader.Name, ref.Step, ref.Name, ref.Step)
+			}
+			if producer.When == "" || producer.Name == reader.Name {
+				continue
+			}
+			group, ok := job.Group(reader.Group)
+			if !ok {
+				continue
+			}
+			for _, environment := range inv.Environments {
+				if !contains(job.Labels, environment.Label) {
+					continue
+				}
+				for _, name := range group.Services {
+					block, inEnvironment := inv.Services[name].Environments[environment.Name]
+					if !inEnvironment {
+						continue
+					}
+					values := PlaceholderValuesWithInputs(environment, name, block.Vars, "1.0.0", "1", samples)
+					if runs, err := reader.maybeRunsFor(block, values); err != nil || !runs {
+						continue
+					}
+					if runs, err := producer.maybeRunsFor(block, values); err == nil && !runs {
+						report(reader.Line, "step %q uses {steps.%s.%s}, but step %q, which writes it, is skipped by its when for service %q in environment %q", reader.Name, ref.Step, ref.Name, ref.Step, name, environment.Name)
+					}
+				}
+			}
+		}
+	}
+}
+
+func slicesIndexName(steps []Step, name string) int {
+	for i, step := range steps {
+		if step.Name == name {
+			return i
+		}
+	}
+	return -1
+}
+
+// reachSetHas says whether reader needs the named step, directly or through
+// others, in any group.
+func (g *stepGraph) reachSetHas(reader Step, name string) bool {
+	g.reach(reader.Name)
+	return g.reachSet[reader.Name][name]
+}
+
+// prefixOutputRefs puts the include's prefix in front of the step name of every
+// output the readable fields of an included step read, so that
+// {steps.build.bundle} of a steps file names the step the include calls
+// <as>-build. A step the file does not have is reported through missing.
+func prefixOutputRefs(step *Step, prefix string, own []string, missing func(step, name string)) {
+	rename := func(text string, jsonText bool) string {
+		return rewriteOutputRefs(text, jsonText, func(from, name string) string {
+			if !contains(own, from) {
+				missing(from, name)
+				return from
+			}
+			return prefix + from
+		})
+	}
+	for name, value := range step.Env {
+		step.Env[name] = rename(value, false)
+	}
+	step.Text = rename(step.Text, false)
+	for i := range step.Command {
+		step.Command[i] = rename(step.Command[i], false)
+	}
+	step.Payload = rename(step.Payload, true)
+}
+
+// rewriteOutputRefs gives each {steps.<step>.<name>} of text the step name
+// rename returns, and writes everything else back as it was.
+func rewriteOutputRefs(text string, jsonText bool, rename func(step, name string) string) string {
+	rewritten := func(name string) string {
+		step, output, _ := OutputRefOf(name)
+		return "{" + outputNamespace + rename(step, output) + "." + output + "}"
+	}
+	if jsonText {
+		if !readsAsOutput(text) {
+			return text
+		}
+		var out strings.Builder
+		for _, part := range splitJSONText(text) {
+			switch {
+			case part.Name == "":
+				out.WriteString(part.Literal)
+			case IsOutputRef(part.Name):
+				out.WriteString(rewritten(part.Name))
+			default:
+				out.WriteString("{" + part.Name + "}")
+			}
+		}
+		return out.String()
+	}
+	parts, err := ParseTemplate(text)
+	if err != nil || !hasOutputRef(parts) {
+		return text
+	}
+	var out strings.Builder
+	for _, part := range parts {
+		switch {
+		case part.Name == "":
+			out.WriteString(escapeBraces(part.Literal))
+		case IsOutputRef(part.Name):
+			out.WriteString(rewritten(part.Name))
+		default:
+			out.WriteString("{" + part.Name + "}")
+		}
+	}
+	return out.String()
+}
