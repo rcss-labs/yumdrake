@@ -1,0 +1,18 @@
+apiVersion: yumdrake/v1
+kind: Job
+job: ft-child-slow
+title: "Feature test: run-job, a child that takes long"
+folder: Feature tests
+environment:
+  labels: [dev]
+groups:
+  batch:
+    services: [batch]
+steps:
+  - name: wait
+    use: run-code
+    group: batch
+    image: curlimages/curl:8.23.0
+    timeout: 5m
+    code: |
+      sleep 240

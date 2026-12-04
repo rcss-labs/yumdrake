@@ -1,0 +1,31 @@
+apiVersion: yumdrake/v1
+kind: Job
+job: ft-parent
+title: "Feature test: run-job, the starting job"
+folder: Feature tests
+environment:
+  labels: [dev]
+groups:
+  batch:
+    services: [batch]
+steps:
+  - name: start-child
+    use: run-job
+    job: ft-child
+    versions: same
+    inputs: { tag: "from-parent" }
+    timeout: 10m
+  - name: after
+    use: ecs-deploy
+    group: batch
+    timeout: 3m
+    needs: [start-child]
+  - name: tell
+    use: slack-message
+    group: batch
+    channel: "#ft"
+    text: "PARENT finished (run {run})"
+    needs: [after]
+notify:
+  slack: "#ft-notify"
+  on: [succeeded, failed]

@@ -1,0 +1,25 @@
+# expect: valid
+# The docs list `run` and `result` as the fixed outputs of run-job and say later steps read them as {steps.<step>.<name>}
+# (yaml-reference.md, Outputs). A run-job step takes no group and a reader must share the producer's group, so the
+# validator is expected to accept this file; scripts/demo-new-features.sh checks that.
+apiVersion: yumdrake/v1
+kind: Job
+job: inv-run-job-output
+title: "run-job outputs read by a later step"
+folder: Feature tests
+environment:
+  labels: [dev]
+groups:
+  batch:
+    services: [batch]
+steps:
+  - name: start-child
+    use: run-job
+    job: ft-child-fail
+    versions: same
+  - name: tell
+    use: slack-message
+    group: batch
+    channel: "#ft"
+    text: "child run {steps.start-child.run} ended {steps.start-child.result}"
+    needs: [start-child]

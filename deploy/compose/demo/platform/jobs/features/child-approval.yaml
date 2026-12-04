@@ -1,0 +1,20 @@
+apiVersion: yumdrake/v1
+kind: Job
+job: ft-child-approval
+title: "Feature test: run-job, a child that needs approval"
+folder: Feature tests
+environment:
+  labels: [dev]
+approval:
+  when:
+    labels: [dev]
+  expires: 1h
+groups:
+  batch:
+    services: [batch]
+steps:
+  - name: check
+    use: verify
+    group: batch
+    health: true
+    stable_for: 1s

@@ -1,0 +1,17 @@
+# expect: a job cannot start itself
+# via: sync
+apiVersion: yumdrake/v1
+kind: Job
+folder: Feature tests
+environment:
+  labels: [dev]
+job: inv-run-job-self
+title: "inv-run-job-self"
+groups:
+  batch:
+    services: [batch]
+steps:
+  - name: again
+    use: run-job
+    job: inv-run-job-self
+    versions: same

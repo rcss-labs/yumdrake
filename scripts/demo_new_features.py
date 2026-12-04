@@ -712,9 +712,132 @@ def t_files():
         if not name.endswith(".yaml"):
             continue
         with open(os.path.join(invalid, name)) as fh:
-            want = next((line.split("# expect:", 1)[1].strip() for line in fh if "# expect:" in line), "")
+            lines = fh.read().splitlines()
+        want = next((line.split("# expect:", 1)[1].strip() for line in lines if "# expect:" in line), "")
+        if any(line.startswith("# via: sync") for line in lines):
+            continue  # needs the other jobs of the repository: checked when the demo reads the files (t_run_job_files)
         proc = subprocess.run([cli, "validate", platform, "--job", os.path.join(invalid, name)], capture_output=True, text=True)
         check(f"{f}: {name[:-5]}", f"exit 1 with '{want}'", f"exit {proc.returncode}; {short(proc.stderr, 260)}", proc.returncode == 1 and want in proc.stderr)
+
+
+def t_expected_valid():
+    """Files the docs say are fine: validate must accept them."""
+    f = "file accepted (yumdrake validate)"
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    cli = os.path.join(root, "bin", "yumdrake")
+    platform = os.path.join(root, "deploy", "compose", "demo", "platform")
+    if not os.path.exists(cli):
+        skip(f, "bin/yumdrake is not built")
+        return
+    folder = os.path.join(platform, "expected-valid")
+    child = os.path.join(platform, "jobs", "features", "child-fail.yaml")
+    for name in sorted(os.listdir(folder)):
+        proc = subprocess.run([cli, "validate", platform, "--job", child, "--job", os.path.join(folder, name)], capture_output=True, text=True)
+        check(f"{f}: {name[:-5]}", "exit 0 (the docs: the fixed outputs `run` and `result` of run-job are read by later steps)", f"exit {proc.returncode}; {short(proc.stderr, 300)}", proc.returncode == 0)
+
+
+def job_problems(job_id):
+    status, body = api("GET", f"/api/v1/jobs/{job_id}")
+    return (body.get("problems") or [], body.get("runnable")) if status == 200 else ([], None)
+
+
+def t_run_job_files():
+    """Refusals that need the other jobs of the repository: made when the demo reads the files, not by the offline validator."""
+    f = "run-job refused when the files are read"
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    invalid = os.path.join(root, "deploy", "compose", "demo", "platform", "invalid")
+    cases = [("inv-run-job-self", "invalid/inv-run-job-self.yaml", ["invalid/with/inv-run-job-cycle-b.yaml"][:0]),
+             ("inv-run-job-cycle-a", "invalid/inv-run-job-cycle-a.yaml", ["invalid/with/inv-run-job-cycle-b.yaml"]),
+             ("inv-run-job-unordered", "invalid/inv-run-job-unordered.yaml", [])]
+    skip(f"{f}: inv-run-job-cycle-a", "NOT TESTABLE in the demo: a cycle needs an edit of a job that already has a last good definition; a new job that starts a job not yet read is refused as 'not a job of this repository'")
+    for job_id, path, partners in cases:
+        if job_id == "inv-run-job-cycle-a":
+            continue
+        with open(os.path.join(root, "deploy", "compose", "demo", "platform", path)) as fh:
+            want = next((l.split("# expect:", 1)[1].strip() for l in fh if "# expect:" in l), "")
+        for each in partners + [path]:
+            status, body = api("POST", "/api/v1/jobs", {"repo": "demo-org/platform", "branch": "main", "path": each})
+            if status not in (200, 201, 409):
+                check(f"{f}: {job_id}", f"registered and refused with '{want}'", f"registering {each}: {status} {short(body, 200)}", False)
+        problems = wait_for(lambda: job_problems(job_id)[0], 90, 3) or []
+        text = json.dumps(problems)
+        check(f"{f}: {job_id}", f"the job has a problem containing '{want}' and is not runnable", f"{short(text, 300)}; runnable {job_problems(job_id)[1]}", want in text and job_problems(job_id)[1] is False)
+
+
+def started_runs(run):
+    return [s for s in run.get("started_runs") or [] if s.get("visible")]
+
+
+def t_run_job():
+    f = "run-job"
+    reset_helper()
+    run = run_job("ft-parent", batch("1.4.2"), timeout=900)
+    kids = started_runs(run)
+    child = wait_run(kids[0]["run"], 300) if kids else {}
+    leg_state = (leg(run, "start-child") or {}).get("state")
+    check(f"{f}: good path, the parent's leg succeeds and a child run exists", "parent succeeded; leg start-child succeeded; one started run, succeeded",
+          describe(run) + f"; started {kids}; child {child.get('state')}", run["state"] == "succeeded" and leg_state == "succeeded" and len(kids) == 1 and child.get("state") == "succeeded")
+    check(f"{f}: the child is marked as started by the parent", f"started_by_run == {run.get('id')}; job ft-child", f"{child.get('started_by_run')}; {child.get('job_id')}",
+          bool(child) and child.get("started_by_run") == run.get("id") and child.get("job_id") == "ft-child")
+    texts = wait_for(lambda: [m["text"] for m in received()["slack"] if m["text"].startswith("CHILD run")], 60, 3) or []
+    cid = child.get("id")
+    check(f"{f}: the child used the input and its own run number for {{run}} and the parent's version", f"'CHILD run {cid} tag from-parent version 1.4.2'", short(texts, 300),
+          any(t.startswith(f"CHILD run {cid} tag from-parent version 1.4.2") for t in texts))
+    status, plan = api("GET", f"/api/v1/runs/{run['id']}/plan")
+    kids_plan = plan.get("children") if status == 200 and isinstance(plan, dict) else None
+    check(f"{f}: the parent's plan shows the child's plan under the step", "children[0].step start-child, visible, job ft-child, with a plan", short(kids_plan, 300),
+          bool(kids_plan) and kids_plan[0].get("step") == "start-child" and kids_plan[0].get("visible") and kids_plan[0].get("job") == "ft-child" and bool(kids_plan[0].get("plan")))
+    done = wait_for(lambda: [m["text"] for m in received()["slack"] if m["text"].startswith("Succeeded") and "Feature test: run-job" in m["text"]], 60, 3) or []
+    check(f"{f}: the parent's finished message names the run it started", f"'Started runs: #{cid} ...'", short(done, 400), any(f"#{cid}" in t and "Started runs" in t for t in done))
+    status, again = api("POST", f"/api/v1/runs/{run['id']}/restore", {"start": False})
+    check(f"{f}: restoring a run that started others is refused, naming them", f"4xx naming run {cid} and 'restore each of them'", f"{status} {short(again, 300)}",
+          400 <= status < 500 and str(cid) in json.dumps(again) and "restore each" in json.dumps(again))
+
+    pre = run_job("ft-parent-pre", batch("1.4.2"), timeout=900)
+    prekids = started_runs(pre)
+    prechild = wait_run(prekids[0]["run"], 120) if prekids else {}
+    check(f"{f}: a parent step ordered by needs before the child, on the same service (the docs allow it)", "parent succeeded; child succeeded",
+          describe(pre) + f"; child {prechild.get('state')} {short(prechild.get('end_reason'), 200)}", pre["state"] == "succeeded" and prechild.get("state") == "succeeded")
+    reset_helper()
+    run = run_job("ft-parent-fail", batch(), timeout=600)
+    kids = started_runs(run)
+    child = wait_run(kids[0]["run"], 60) if kids else {}
+    text = log_text(run["id"]) if "id" in run else ""
+    slack = slack_texts(1)
+    check(f"{f}: a failing child fails the parent's leg with a reason naming the child run", f"leg start-child failed; failure names run {child.get('id')}",
+          describe(run) + f"; child {child.get('state')}; leg {short(json.dumps(leg(run, 'start-child')), 300)}",
+          (leg(run, "start-child") or {}).get("state") == "failed" and str(child.get("id")) in json.dumps(leg(run, "start-child")) + text and child.get("state") == "failed")
+    check(f"{f}: the parent's on_failure steps run", "tell-failure succeeded; 'PARENT FAILED' posted", f"{(leg(run, 'tell-failure') or {}).get('state')}; {short(slack, 200)}",
+          (leg(run, "tell-failure") or {}).get("state") == "succeeded" and any(t.startswith("PARENT FAILED") for t in slack))
+
+    status, made = create("ft-parent-cancel", batch())
+    pid = made.get("id") if status == 201 else None
+    run = wait_for(lambda: (lambda r: r if started_runs(r) else None)(api("GET", f"/api/v1/runs/{pid}")[1]) if pid else None, 120, 3) or {}
+    kids = started_runs(run)
+    cs, cancel = api("POST", f"/api/v1/runs/{pid}/cancel", {}) if pid else (0, "")
+    parent_end = wait_run(pid, 120) if pid else {}
+    child = wait_run(kids[0]["run"], 120) if kids else {}
+    check(f"{f}: cancelling the parent while the child runs cancels the child", "cancel 2xx; parent cancelled; child cancelled",
+          f"{cs}; parent {parent_end.get('state')}; child #{kids[0]['run'] if kids else '-'} {child.get('state')}", cs // 100 == 2 and parent_end.get("state") == "cancelled" and child.get("state") == "cancelled")
+
+    reset_helper()
+    deployer = Session("deployer@demo.yumdrake.test", "demo-deployer-password")
+    status, made = deployer.call("POST", "/api/v1/jobs/ft-parent-approval/runs", {"environment": "dev", "selection": batch(), "start": True})
+    pid = made.get("id") if status == 201 else None
+    run = wait_for(lambda: (lambda r: r if r.get("state") == "waiting_approval" else None)(api("GET", f"/api/v1/runs/{pid}")[1]) if pid else None, 60, 2) or {}
+    check(f"{f}: a parent whose child needs approval waits for approval although the parent alone would not", "201; waiting_approval (the parent job has no approval block)", f"{status}; run #{pid} {run.get('state')}",
+          status == 201 and run.get("state") == "waiting_approval")
+    status, resp = api("POST", f"/api/v1/runs/{pid}/approve", {"manifest_id": run.get("manifest_id", "")}) if pid else (0, "")
+    done = wait_run(pid, 300) if pid else {}
+    kids = started_runs(done)
+    child = wait_run(kids[0]["run"], 120) if kids else {}
+    approvals = [m for m in received()["slack"] if "approve" in (m["text"] or "").lower()]
+    check(f"{f}: one approval starts the whole tree", "approve 2xx; parent succeeded; child succeeded without a second approval",
+          f"{status}; {describe(done) if done else '-'}; child {child.get('state')}; approval messages {len(approvals)}",
+          status // 100 == 2 and done.get("state") == "succeeded" and child.get("state") == "succeeded")
+
+
+SECTIONS_PLACEHOLDER = None
 
 
 def t_cli():
@@ -741,7 +864,7 @@ def t_cli():
 
 
 SECTIONS = [
-    ("files", t_files), ("inputs", t_inputs), ("health", t_health), ("allow-failure", t_allow_failure), ("when", t_when_all_skipped), ("afterwards", t_afterwards), ("approval", t_approval), ("retry", t_retry),
+    ("files", t_files), ("expected-valid", t_expected_valid), ("run-job-files", t_run_job_files), ("run-job", t_run_job), ("inputs", t_inputs), ("health", t_health), ("allow-failure", t_allow_failure), ("when", t_when_all_skipped), ("afterwards", t_afterwards), ("approval", t_approval), ("retry", t_retry),
     ("include", t_include), ("outputs", t_outputs), ("scale", t_scale), ("run-task", t_run_task), ("lambda", t_lambda),
     ("events", t_events), ("lifecycle", t_lifecycle), ("promote", t_promote), ("cf-origin", t_cf_origin), ("checkout", t_checkout), ("workflow", t_workflow), ("notify", t_notify),
     ("log-check", t_log_check), ("triggers", t_triggers), ("cli", t_cli),

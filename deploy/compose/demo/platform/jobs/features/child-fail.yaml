@@ -1,0 +1,18 @@
+apiVersion: yumdrake/v1
+kind: Job
+job: ft-child-fail
+title: "Feature test: run-job, a child that fails"
+folder: Feature tests
+environment:
+  labels: [dev]
+groups:
+  batch:
+    services: [batch]
+steps:
+  - name: boom
+    use: run-code
+    group: batch
+    image: curlimages/curl:8.23.0
+    code: |
+      echo "the child fails" >&2
+      exit 1

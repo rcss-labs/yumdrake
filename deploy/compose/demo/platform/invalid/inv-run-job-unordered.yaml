@@ -1,0 +1,20 @@
+# expect: neither needs the other
+# via: sync
+apiVersion: yumdrake/v1
+kind: Job
+folder: Feature tests
+environment:
+  labels: [dev]
+job: inv-run-job-unordered
+title: "inv-run-job-unordered"
+groups:
+  batch:
+    services: [batch]
+steps:
+  - name: deploy
+    use: ecs-deploy
+    group: batch
+  - name: start
+    use: run-job
+    job: ft-child
+    versions: same
