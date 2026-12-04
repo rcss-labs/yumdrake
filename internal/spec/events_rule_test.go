@@ -127,7 +127,7 @@ func TestEventsRuleStepParsesAndRefuses(t *testing.T) {
 		{"without do", "{name: a, use: events-rule, group: box}", `missing required field "do"`},
 		{"do invalid", "{name: a, use: events-rule, group: box, do: stop}", `do "stop" is invalid: must be one of disable, enable`},
 		{"count", "{name: a, use: events-rule, group: box, do: enable, count: 1}", "count is only allowed on ecs-resume and asg-action steps"},
-		{"min", "{name: a, use: events-rule, group: box, do: enable, min: 1}", `min is only allowed on asg-action steps, but step "a" uses "events-rule"`},
+		{"min", "{name: a, use: events-rule, group: box, do: enable, min: 1}", `min is only allowed on asg-action and ecs-scale steps, but step "a" uses "events-rule"`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -186,5 +186,30 @@ func TestEventsRuleNeedsNoVersionAndNoECS(t *testing.T) {
 	}
 	if !contains(Actions, "events-rule") {
 		t.Errorf("Actions = %v", Actions)
+	}
+}
+
+func TestEventsRuleAcceptsWhenAndRunsOnlyWhereItHolds(t *testing.T) {
+	steps := "  - {name: stop-cron, use: events-rule, do: disable, group: box, when: '{label} == \"prod\"'}\n"
+	job, problems := ParseJob("jobs/box.yaml", []byte(jobYAML(boxGroup, steps)))
+	if len(problems) > 0 {
+		t.Fatalf("parse: %v", problems)
+	}
+	step, _ := job.Step("stop-cron")
+	withBlock, without := ServiceEnv{Events: &TagSelector{}}, ServiceEnv{}
+	cases := []struct {
+		env    ServiceEnv
+		label  string
+		wanted bool
+	}{
+		{withBlock, "prod", true},
+		{withBlock, "dev", false},
+		{without, "prod", false},
+	}
+	for _, tc := range cases {
+		got, err := step.RunsFor(tc.env, map[string]string{"label": tc.label})
+		if err != nil || got != tc.wanted {
+			t.Errorf("label %q, events block %v: RunsFor = %v, %v; want %v", tc.label, tc.env.HasEvents(), got, err, tc.wanted)
+		}
 	}
 }

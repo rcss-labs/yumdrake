@@ -112,6 +112,9 @@ func (e *Engine) prepare(ctx context.Context, db store.DBTX, p auth.Principal, j
 	if err := checkForeignRun(p, auth.Run, source.FolderID, foreign); err != nil {
 		return prepared{}, fmt.Errorf("create run: %w", err)
 	}
+	if err := checkSlackConnected(ctx, db, job, built); err != nil {
+		return prepared{}, err
+	}
 	if err := e.checkAccountsConnected(ctx, db, environment, built.Legs, inventory, built.Accounts); err != nil {
 		return prepared{}, err
 	}
@@ -137,8 +140,15 @@ func (e *Engine) createIn(ctx context.Context, tx pgx.Tx, pr prepared, p auth.Pr
 			legs[i].QueuedAt = &queuedAt
 		}
 	}
+	skipped, err := json.Marshal(pr.built.Skipped) // nil encodes as null: the store keeps [] for none
+	if err != nil {
+		return store.Run{}, fmt.Errorf("create run: encode skipped steps: %w", err)
+	}
+	if pr.built.Skipped == nil {
+		skipped = []byte("[]")
+	}
 	run := store.Run{
-		Kind: "deploy", JobSourceID: pr.source.ID, JobID: pr.job.ID, JobSnapshot: pr.source.LastGood,
+		Kind: "deploy", SkippedSteps: skipped, JobSourceID: pr.source.ID, JobID: pr.job.ID, JobSnapshot: pr.source.LastGood,
 		InventoryCommit: pr.snapshot.Commit, JobCommit: pr.source.LastGoodCommit, InventorySnapshotID: pr.snapshot.ID,
 		Environment: pr.envName, Label: pr.environment.Label, AWSAccount: pr.environment.AWSAccount, FolderID: pr.source.FolderID,
 		Selection: pr.selectionJSON, LockResources: pr.built.Resources,

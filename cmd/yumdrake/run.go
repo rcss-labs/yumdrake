@@ -318,10 +318,26 @@ func (s *session) printPlan(p *planned) int {
 	return failed
 }
 
+// describeRetry is what follows a step's sentence when the step may be tried again.
+func describeRetry(step stepmf.StepPlan) string {
+	if step.Retry == nil {
+		return ""
+	}
+	wait := "without waiting"
+	if step.Retry.Wait > 0 {
+		wait = "waiting " + step.Retry.Wait.String() + " before each new try"
+	}
+	return fmt.Sprintf("; if it fails it is tried up to %d times in all, %s", step.Retry.Attempts, wait)
+}
+
 // describeStep says in a sentence what a generic-action step will do for a
 // service, with the placeholders filled in, the accounts it uses and what the
-// plan pinned or found.
+// plan pinned or found, and when it may be tried again.
 func describeStep(step stepmf.StepPlan) string {
+	return describeAction(step) + describeRetry(step)
+}
+
+func describeAction(step stepmf.StepPlan) string {
 	if step.Unreadable {
 		return "the plan could not read what this step works on; see the failed checks"
 	}
@@ -394,6 +410,20 @@ func describeStep(step stepmf.StepPlan) string {
 		return describeGroups(step)
 	case "events-rule":
 		return describeRules(step)
+	case "ecs-scale":
+		given := ""
+		if step.Set != nil {
+			given = sizeList(step.Set.Min, step.Set.Max, step.Set.Desired)
+		}
+		return "set the service to " + given + "\n      " + notRestored
+	case "ecs-run-task":
+		return describeRunTask(step)
+	case "slack-message":
+		text := step.Text
+		if step.TextShown != "" {
+			text = step.TextShown // the readable text; Text is the escaped one that is sent
+		}
+		return fmt.Sprintf("post to %s: %q", step.Channel, text)
 	case "verify":
 		text := fmt.Sprintf("check that %s answers %d", step.URL, step.ExpectStatus)
 		if step.ExpectText != "" {
@@ -404,7 +434,7 @@ func describeStep(step stepmf.StepPlan) string {
 	return step.Use
 }
 
-// notRestored ends the line of every EC2 and Auto Scaling step: a run of these is never offered a Restore.
+// notRestored ends the line of every EC2, Auto Scaling, ecs-scale and ecs-run-task step: a run of these is never offered a Restore.
 const notRestored = "Not covered by Restore."
 
 func plural(n int, one, many string) string {
@@ -482,6 +512,21 @@ func sizeList(min, max, desired *int32) string {
 		}
 	}
 	return strings.Join(parts, ", ")
+}
+
+// describeRunTask words an ecs-run-task step: the command as a list (JSON, so
+// the item boundaries are plain), the container and the revision it runs.
+func describeRunTask(step stepmf.StepPlan) string {
+	command, _ := json.Marshal(step.Command)
+	name := step.TaskDefinition
+	if i := strings.LastIndex(name, "task-definition/"); i >= 0 {
+		name = name[i+len("task-definition/"):]
+	}
+	revision := fmt.Sprintf("task definition %s as it is now", name)
+	if step.NewRevision {
+		revision = fmt.Sprintf("a new revision of %s with image %s", name, step.Image)
+	}
+	return fmt.Sprintf("run %s in container %q\n      Runs %s\n      %s", command, step.Container, revision, notRestored)
 }
 
 func describeGroups(step stepmf.StepPlan) string {

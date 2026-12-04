@@ -268,16 +268,24 @@ steps:
 | `notify.slack` | string | No | A channel name starting with `#`. See [Set up Slack notifications](how-to/set-up-slack-notifications.md). |
 | `steps` | list | Yes | At least one step. |
 | `steps[].name` | string | Yes | A name, unique in the job. |
-| `steps[].use` | string | Yes | One of `copy-config`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ec2-action`, `asg-action`, `events-rule`, `s3-action`, `git-checkout`, `run-code`, `s3-publish` and `cf-invalidation`. |
+| `steps[].use` | string | Yes | One of `copy-config`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ecs-scale`, `ecs-run-task`, `ec2-action`, `asg-action`, `events-rule`, `s3-action`, `git-checkout`, `run-code`, `s3-publish`, `cf-invalidation` and `slack-message`. |
 | `steps[].group` | string | Yes | A group id defined in `groups`. |
 | `steps[].max_parallel` | integer | No | At least 1. How many legs of this step run at once. Not set means no limit. |
+| `steps[].when` | string | No | A one-line condition, in quotes. The step runs for a service only when it holds in the run's environment. See [When](#when). |
 | `steps[].timeout` | duration | No | On every action except `copy-config`. Overrides the default wait of the action (the runner's rollout timeout for the ECS actions; 30 minutes for `s3-action`, `git-checkout`, `run-code` and `s3-publish`; 15 minutes for `cf-invalidation`). On `run-code` at most `6h`. |
+| `steps[].retry` | mapping | No | Only on `verify`, `git-checkout`, `run-code`, `cf-invalidation`, `ecs-scale` and `s3-action` with `do: get`. Tries a failed leg again. See [retry](#retry). |
+| `steps[].retry.attempts` | integer | With `retry` | The total number of tries, 2 to 5. |
+| `steps[].retry.wait` | duration | No | The pause before each new try, `0s` to `10m`. Default `10s`. |
+| `steps[].channel` | string | `slack-message` | Required. A channel starting with `#`, in quotes. |
+| `steps[].text` | string | `slack-message` | Required. The message, 1 to 2000 characters, line breaks allowed. Placeholders work, `{run}` included. |
 | `steps[].stable_for` | duration | No | Only on `verify` steps. How long the service must stay healthy without a break. From `1s` to `1h`. Default `30s`. |
 | `steps[].count` | integer | No | Only on `ecs-resume` and `asg-action` steps. The number of tasks (`ecs-resume`) or instances (`asg-action` `start`) to start when nothing was recorded. From 1 to 10000. |
 | `steps[].do` on `ec2-action` | string | Yes | `start`, `stop` or `reboot`. |
 | `steps[].do` on `asg-action` | string | Yes | `start`, `stop`, `refresh` or `set`. |
 | `steps[].do` on `events-rule` | string | Yes | `disable` or `enable`. |
-| `steps[].min`, `steps[].max`, `steps[].desired` | integer or placeholder | With `do: set`, at least one | Whole numbers from 0 to 10000, or text with placeholders that fills in to one. Only on `asg-action` steps with `do: set`. |
+| `steps[].min`, `steps[].max`, `steps[].desired` | integer or placeholder | With `do: set` or on `ecs-scale`, at least one | Whole numbers from 0 to 10000, or text with placeholders that fills in to one. Only on `asg-action` steps with `do: set` and on `ecs-scale` steps. On `ecs-scale`, `min` and `max` are the bounds of the service's auto scaling and `desired` its task count. |
+| `steps[].command` | list of text | Yes, on `ecs-run-task` | The command the task runs: 1 to 50 items, each at most 1024 characters, placeholders allowed in each item. Every item is one argument: the list is passed as it is and never joined or split at spaces. Only on `ecs-run-task` steps. |
+| `steps[].container` | text | No | The container of the service's task definition that runs `command`. Without it, the task definition's only essential container. Only on `ecs-run-task` steps. |
 | `steps[].needs` | list | No | Each item is a step name, or a mapping with `step` and `scope`. |
 | `steps[].needs[].step` | string | Yes | A step of this job, not the step itself. No cycles are allowed. |
 | `steps[].needs[].scope` | string | No | `step` (default): wait for the whole other step. `service`: wait only for the same service's leg of that step; both steps must use the same group. |
@@ -330,6 +338,8 @@ What each action does:
 | `verify` | Changes nothing. Waits until the service has been healthy for `stable_for`: ACTIVE, desired count above 0, running count equal to desired count, one COMPLETED deployment, no task stopped since the step began, and healthy load balancer targets when the service has a load balancer. Fails at `timeout`, and at once on a service whose desired count is 0. With a `url` it also (or, for a service without ECS fields, only) asks that address from the runner on every look: the answer must have the expected status and text. Loopback, link-local, unspecified and multicast addresses and the metadata ranges are refused (`the URL resolves to an address verify may not call`), and so is anything the operator's `YUMDRAKE_VERIFY_URL_DENY` or `YUMDRAKE_VERIFY_URL_ALLOW` excludes (`the URL is not allowed by the runner's settings`). | No |
 | `ecs-shutdown` | Records the task count (and the auto scaling minimum, maximum and suspensions) in the ECS service tag `yumdrake:resume` before changing anything, lowers and suspends auto scaling when the service has it, sets the desired count to 0 and waits for the tasks to stop. A service already at 0 with nothing recorded succeeds and nothing is changed. | No |
 | `ecs-resume` | Starts the recorded number of tasks. Without a record, a service that already runs is left as it is, a stopped one gets the step's `count`, and with no `count` the step fails with `nothing recorded how many tasks this service had, and the step has no count`. Puts auto scaling back first, then the count, waits until the service is steady, then removes the tag. | No |
+| `ecs-scale` | Sets the service's desired count and, when given, the min and max of its auto scaling (the Application Auto Scaling target `ecs:service:DesiredCount`). It widens the bounds first (a lower `min`, a higher `max`, where the new value is wider), then sets the count, then tightens the bounds to the wanted ones, so the count is never outside the bounds auto scaling holds. Waits until the service is steady at the count (the wait `ecs-resume` uses). A service already at the wanted numbers succeeds and nothing is changed. The plan fails with `service "x" has no auto scaling, so min and max cannot be set`, with `desired 12 is outside the auto scaling range 2 to 10` (min <= desired <= max must hold after the step; with some fields left out, against the service's present values) and with `service "x" was stopped by ecs-shutdown; use ecs-resume to start it`. | No |
+| `ecs-run-task` | Runs the service's code once with another command (usually a database migration before a deploy) and waits for it to exit. The task definition is the service's current revision, pinned by the plan; in a group with a version, a new revision with that version's image is registered first, by the rule `ecs-deploy` uses, so the migration runs the new code before the deploy. The task gets the service's cluster, network configuration, placement constraints and strategy, launch type or capacity provider strategy and platform version, `command` as the container's command, and tags naming the run and the leg. Succeeds when the container exits with 0, the task was stopped only by its own containers exiting or by this step, and no other essential container of the task ended in a way a stop signal does not explain (exit codes 143 and 137 are what a stop leaves and are ignored, except 137 with an out-of-memory reason; any other non-zero code fails the step); otherwise fails with `container "app" exited with code 3` (or `essential container "proxy" exited with code 1` when a sidecar crashed and ECS stopped the task, or the stop reason when the container never ran, or when something else stopped the task, such as a Spot interruption, whatever the exit code was) and shows the last 50 lines of the container's log when it uses the `awslogs` driver with an `awslogs-stream-prefix` (from `awslogs-region` when it is set). A named `container` that is not essential does not stop the task when it exits: the step judges it as soon as it has an exit code and then stops the task. A task is never started twice: a start that got no answer, or a runner that died while waiting, looks for the leg's task and follows it. A cancel or the `timeout` (default: the runner's rollout timeout) stops the task; a task that something is already stopping is not stopped again, and its own stop decides the result (a stop this step made, also by an earlier attempt before a takeover, is recognised by its reason). One limit remains: a host shutdown that sets no stop code sends the command SIGTERM and can look like a clean exit when the command exits 0 on SIGTERM, so a migration command should not exit 0 on SIGTERM. Likewise, a sidecar that crashes with 143 or 137 on its own and takes down a task whose main container then exits 0 on the stop signal is counted as success; and a sidecar that exits with another non-zero code when it is told to stop fails the step, so make such sidecars exit 0 or mark them not essential. The plan fails with `task definition "x" has more than one essential container; name one with container` for a service whose deployment controller it cannot copy, and for a service that configures volumes at launch (`service "x" configures volumes at launch, which ecs-run-task cannot copy`). A service that uses Service Connect is not refused; the plan and the log say `the task does not join Service Connect; it cannot reach other services by their Service Connect names`. The timeout counts from the start of the task (when ECS answered the request to start it, or when ECS created a task a takeover found), also after a takeover. | No (uses the version when the group has one) |
 | `ec2-action` | `do: stop`, `start` or `reboot` on the EC2 instances that the service's `ec2` block selects by tag (all tags must match; at most 50 instances; an instance in an Auto Scaling group fails the plan; `reboot` needs running instances). Acts only on the instances the plan listed and fails with `the instances changed since planning: <n> found, <m> planned` otherwise. A reboot whose call got no answer ends unknown and is never repeated. | No |
 | `asg-action` | `do: stop` records min, max and desired in the tag `yumdrake:resume` of the group and sets min and desired to 0; `start` puts them back and removes the tag (nothing recorded: a group with instances is left alone, an empty one takes `count`, otherwise the step fails); `set` applies the given `min`, `max` and `desired`; `refresh` starts an instance refresh and waits for `Successful`. At most 20 groups; acts only on the groups the plan listed. | No |
 | `events-rule` | `do: disable` tags each enabled rule that the service's `events` block selects (on its bus, all tags matching, not managed by an AWS service) with `yumdrake:resume` and switches it off; a rule that is already off is left alone and gets no tag. `enable` switches on only the rules that carry the tag and then removes it; a disabled rule without it stays off. At most 50 rules; acts only on the rules the plan listed and fails with `the rules changed since planning: <n> found, <m> planned` otherwise. Nothing to wait for. | No |
@@ -338,10 +348,11 @@ What each action does:
 | `run-code` | Runs `code` in a one-off Fargate task in Yumdrake's own account, with the workspace entries it may read, and keeps the `keep` paths in the workspace. Exit statuses 96 to 99 are Yumdrake's (see [Troubleshooting](troubleshooting.md)). | Only if a field writes `{version}` |
 | `s3-publish` | Makes the S3 folder `to` hold exactly the files of the workspace folder `from`. Saves what it will overwrite or delete first, uploads new and changed files, or every file with `replace_all: true` (those matching `last` after the others), removes the live files the folder lacks when `delete` is true. Refuses an empty folder, a folder with fewer than half the live files unless `allow_shrink` is true, more than 100000 live objects, and a whole bucket. | Only if a field writes `{version}` |
 | `cf-invalidation` | Asks CloudFront for one invalidation of `paths` per service and waits until it is complete. | Only if a field writes `{version}` |
+| `slack-message` | Posts `text` to the Slack channel `channel` through the orchestrator, with a link to the run. Legs whose channel and filled-in text are the same post one message between them. Changes nothing in AWS. See [slack-message](#slack-message). | Only if `text` writes `{version}` |
 
 A group needs a version when any of its steps uses `copy-config` or `ecs-deploy`, or writes `{version}` in a field that takes placeholders. A group whose steps use only the other actions takes no version: the web application shows no version picker for it, the command line needs no `--set`, and giving a version is the error `group "x" takes no version: none of its steps deploys a version`. A group with a `copy-config` step followed by `ecs-restart` needs a version, because `copy-config` reads the config branch of that version. In the API the job definition marks each group with `needs_version`.
 
-Runs of `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ec2-action`, `asg-action`, `events-rule`, `s3-action`, `git-checkout`, `run-code` and `cf-invalidation` cannot be restored. The inverse of a shutdown is a job with `ecs-resume`, and the inverse of `events-rule` `disable` is a job with `enable`. A run of `s3-publish` can be restored: Restore puts back the files a publish replaced or removed and removes the files it added, leaving alone anything changed since.
+Runs of `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ecs-scale`, `ecs-run-task`, `ec2-action`, `asg-action`, `events-rule`, `s3-action`, `git-checkout`, `run-code`, `cf-invalidation` and `slack-message` cannot be restored. The inverse of a shutdown is a job with `ecs-resume`, and the inverse of `events-rule` `disable` is a job with `enable`. A run of `s3-publish` can be restored: Restore puts back the files a publish replaced or removed and removes the files it added, leaving alone anything changed since.
 
 ### Placeholders
 
@@ -357,6 +368,48 @@ A name in braces in a field that takes placeholders is filled in once for every 
 | any var | The var of the service in that environment. |
 
 Placeholders work in: `ref` (`git-checkout`), `from` and `from_account` (`s3-action` `get`), `to` and `to_account` (`put`), `target` and `account` (`delete`), the values of `env`, `to` and `to_account` of `s3-publish`, `distribution` and `paths` of `cf-invalidation`, and `url` of `verify`. They never work in a workspace path, in `image` or in `code`. `{{` and `}}` write a literal brace. An unknown name is an error (`unknown placeholder {x}`), found in every environment the job may run in when the file is read. Once filled in, an account must be 12 digits, an S3 location well formed, a distribution an ARN and a URL an `http` or `https` address.
+
+### When
+
+A step with `when` runs for a service only when the condition holds in the environment of the run. It is decided when the run is planned, from what is known for an environment and a service: `{env}`, `{label}`, `{service}`, `{account}` and the service's vars. `{version}` and `{run}` are refused, and a condition never looks at what another step did.
+
+```yaml
+- name: invalidate-cdn
+  use: cf-invalidation
+  group: frontends
+  when: '{label} == "prod"'
+  needs: [publish]
+```
+
+A condition compares two operands with `==` or `!=`. An operand is a `{name}` or a quoted text, and the text may hold placeholders (`"{env}-blue"`). The comparison is exact and case-sensitive, made on the filled-in operands. Comparisons are joined with `and` or with `or`; the two cannot be mixed, and there are no parentheses and no `not`. A condition is one line of at most 500 characters. In YAML it must be quoted, because it starts with `{`.
+
+```yaml
+when: '{label} == "prod"'
+when: '{cdn} == "yes" and {label} != "dev"'
+when: '{label} == "prod" or {env} == "dev-02"'
+```
+
+A step that is skipped for a service does nothing for it: no leg, no lock of what it writes, no check of its accounts and no foreign-account change, so it does not make the run need approval or `run` in another account. A step skipped for every selected service is left out of the run.
+
+Ordering that went through a skipped step is kept. A step that needed a skipped step now waits for what the skipped step needed, and so on down the chain: with `deploy`, `smoke` (skipped) and `promote` (needs `smoke`), `promote` waits for `deploy`. An inherited need is per service only when every need on the way is `scope: service`; otherwise it is for the whole step. This holds for a step left out of the run and, with `scope: service`, for a service where a step that runs for other services is skipped: the leg waits for what the skipped step needed for that same service.
+
+Work for the service as a whole follows the steps that use it. The ECS service lock (used by the ECS actions, `verify` without a `url`, and `copy-config`), the config files' destinations and source accounts and the plan's reads of the config (`copy-config`), and the plan's look-up of the image and the version (any step that needs a version) are done for a service when a step that uses them runs for it, and are left out only when steps use them and every one of them is skipped there. The plan still checks that the ECS service exists. Whether a group asks for a version does not depend on `when`: a group with a step that needs a version asks for one in every environment, also where `when` skips that step, because the Run form, the command line and schedules ask without an environment. The run records what it skipped and shows it under the plan: `invalidate-cdn is skipped for web: when {label} == "prod", and {label} is "dev"`. The job's Definition tab shows each step's `when`. A run that every `when` skips is refused when it is created: `nothing would run: every step is skipped by its when for the selected services in environment "dev-02"`.
+
+These are refused when the files are read:
+
+| Message | Cause |
+| --- | --- |
+| `step "x": when: expected == or != after {label}` | The condition is not well formed; the message says what was expected and where. |
+| `step "x": when must be a quoted text, for example when: '{label} == "prod"'` | The value is not a single quoted text (a mapping, a list, a number). |
+| `invalid YAML: ...` followed by `step "x": when must be a quoted text, for example when: '{label} == "prod"'` | An unquoted `when: {label} == "prod"` is not YAML. The second line is added when the line is a step's `when`; it leaves out `step "x": ` when the step's name cannot be read. |
+| `step "x": when cannot use {version}: it is decided for an environment and a service, before a version is chosen` | The same for `{run}`. |
+| `step "x", service "s" in environment "e": when: unknown placeholder {x}` | The name is neither built in nor a var of every service of the group in every environment the job may run in. |
+| `step "x" never runs: its when is false for every service of group "g" in every environment the job may run in` | For example `"Prod"` for `"prod"`. |
+| `step "build" reads "app" from the workspace, but step "checkout", which writes it, is skipped by its when for service "web" in environment "dev-02"` | A step cannot read what the only step that writes it skips. Give both the same `when`. |
+
+The checks of a step (ECS fields, placeholders, accounts, foreign changes) are not made for a service and environment where its `when` is false. Two steps that write the same workspace path need no order between them when they never run for the same service, for example `checkout-prod` with `when: '{label} == "prod"'` and `checkout-dev` with `when: '{label} != "prod"'`; a reader that needs both is valid. Where both run for one service the usual refusal applies.
+
+A restore of an earlier run does not read `when`: it puts back what that run changed.
 
 ### git-checkout
 
@@ -374,6 +427,44 @@ Takes a repository from GitHub instead of a build from S3: the whole repository,
 - **Plan.** The ref is filled in and resolved to a commit through the GitHub connection of the repository's owner (Admin, GitHub). A branch or a tag name works. The plan pins the repository, the ref and the commit and shows `example-org/example-app@1.2.3 → 0123456789ab`; the run checks out exactly that commit, even if the branch moves before it starts, and an approval covers that commit. The plan fails with `no GitHub connection for owner "example-org": add one in Admin, GitHub`, `repository example-org/example-app not found, or the GitHub connection of example-org cannot read it` or `branch or tag "x" not found in example-org/example-app`.
 - **Run.** The runner downloads the archive of the pinned commit with the connection (read-only), removes the top folder GitHub puts around it and stores the tree as the workspace folder `to`. The log says `Checked out example-org/example-app at 1.2.3 (<commit>) into app: N files, M bytes.` The workspace rules apply: a repository with a symbolic link fails the step and names the link (`unsafe archive entry: "..." is a link; links are never unpacked`), and one that unpacks to more than `YUMDRAKE_WORKSPACE_MAX_UNPACKED_BYTES` or holds more than `YUMDRAKE_WORKSPACE_MAX_ENTRIES` entries fails the step. File modes are not kept, and neither are empty folders. Git history, submodules and LFS files are not part of the archive.
 - A later step reads the folder like any other workspace path: `run-code` with `path: app` and `needs: [checkout-app]`.
+
+### retry
+
+```yaml
+- name: smoke
+  use: verify
+  group: backends
+  url: "https://{service}.{env}.example.com/health"
+  retry:
+    attempts: 3
+    wait: 30s
+```
+
+- **Where.** Only on actions that are safe to repeat: `verify`, `git-checkout`, `run-code`, `cf-invalidation`, `ecs-scale` and `s3-action` with `do: get`. Elsewhere: `retry is not allowed on <action> steps: repeating them is not known to be safe`, and on the other `s3-action` steps `retry is only allowed on s3-action steps with do: get`.
+- **What is retried.** A leg that ended `failed`, for that service alone. Not retried: an `unknown` outcome (use "check again"), a cancelled leg, a leg of a run being cancelled, and a failure of the plan stage. A leg that fails with tries left does not fail the run: it waits `wait` and is queued again as a new try that starts clean, with nothing remembered from the failed one. `timeout` applies to each try.
+- **Shown.** The log says `Try 1 of 3 failed: <reason>. Trying again in 30s.` The run page shows `try 2 of 3` on the leg, and `succeeded on try 2` once it passed after a retry. After the last try the run fails with the last reason prefixed `after 3 tries: `.
+- Steps that `need` the step wait through its retries and see only the final result. `run-code` keeps its own `retries_on_interruption` for a Spot reclaim inside one try; `retry` counts whole failed tries on top of it. Restore and "run the failed services again" are not affected.
+- A bad `retry` is refused with `retry attempts ...` (not 2 to 5), `retry wait "x" is not a duration such as 30s or 2m` or `retry wait "x" must be between 0s and 10m`.
+
+### slack-message
+
+```yaml
+- name: tell-support
+  use: slack-message
+  group: backends
+  channel: "#support"
+  text: "{service} {version} is going to {env}"
+  needs: [migrate]
+```
+
+Tells a channel something at a chosen point of a run. Today Slack otherwise hears only that a run started and how it ended.
+
+- `channel` starts with `#`; in quotes, as an unquoted `#` starts a YAML comment. `text` is 1 to 2000 characters. Parser messages: `channel "x" must start with #`, `text must not be empty`, `text is 2001 characters, at most 2000 are allowed`, `retry is not allowed on slack-message steps: repeating them is not known to be safe`, `channel is only allowed on slack-message` and `text is only allowed on slack-message` on other actions.
+- **One message per distinct text.** The step has one leg per service, like every step. Legs of one step with the same channel and the same filled-in text post one message between them: a text without `{service}` or `{version}` is posted once for the group, one with them once per service.
+- **The token stays in the orchestrator.** The message goes through the notification queue that sends the other Slack messages, with a link to the run under it. The leg succeeds when the message is queued, and its log says `Queued for #support.` A message Slack later refuses is reported with the failed notifications (Admin, System health) and does not fail the run.
+- The text you write is sent as written, so the job's author can write a mention such as `<!channel>`. Values filled in from vars and placeholders cannot add mentions or links: `<`, `>` and `&` in them are escaped. The plan and the command line show the values as they are.
+- When Slack is not connected the plan fails: `step "x" posts to Slack, but Slack is not connected (Admin, Slack)`.
+- The step changes nothing in AWS: it is no change to another account and needs no account. `retry` is not allowed on it.
 
 ### The workspace
 
@@ -398,6 +489,11 @@ Two steps of one run may not write the same S3 location, and a folder may not be
 | `timeout is not allowed on copy-config steps, but step "x" uses "copy-config"` | Remove `timeout` from the `copy-config` step. |
 | `stable_for is only allowed on verify steps, but step "x" uses "y"` | Remove `stable_for` or use `verify`. |
 | `count is only allowed on ecs-resume and asg-action steps, but step "x" uses "y"` | Remove `count` or use `ecs-resume` or `asg-action`. |
+| `min is only allowed on asg-action and ecs-scale steps, but step "x" uses "y"` | Remove `min`, `max` and `desired` or use `asg-action` (with `do: set`) or `ecs-scale`. |
+| `step "x" has none of min, max, desired` | An `ecs-scale` step needs at least one of the three. |
+| `command is only allowed on ecs-run-task steps, but step "x" uses "y"` | Remove `command` (and `container`) or use `ecs-run-task`. |
+| `command has 51 entries, at most 50 are allowed` | Keep the command to 50 items. |
+| `command item 0 is 1030 characters once the placeholders are filled in, at most 1024 are allowed` | Shorten the item or the value its placeholder fills in. |
 | `step "x" uses ec2-action, but no service of group "g" has an ec2 block in an environment the job may run in` | Add an `ec2` block with `region` and `tags` to a service of the group (`asg` for `asg-action`, `events` for `events-rule`). |
 | `services "a" and "b" select the same EC2 instances in environment "e"` | Give the two services different tags. |
 | `group "x" takes no version: none of its steps deploys a version` | A version was given for a group that only restarts, checks, stops or starts services. |
@@ -420,6 +516,11 @@ Two steps of one run may not write the same S3 location, and a folder may not be
 | `repo "..." : placeholders are not allowed in a repository` | Write the repository out; only `ref` takes placeholders. |
 | `no GitHub connection for owner "x": add one in Admin, GitHub` | Add a connection for the owner of the repository. |
 | `branch or tag "x" not found in o/r` | The ref names no branch or tag; check the version chosen for the run. |
+| `retry is not allowed on ecs-deploy steps: ...` | Only `verify`, `git-checkout`, `run-code`, `cf-invalidation`, `ecs-scale` and `s3-action` with `do: get` may be tried again. |
+| `channel "x" must start with #` | Write the channel in quotes, such as `"#support"`. |
+| `step "x" posts to Slack, but Slack is not connected (Admin, Slack)` | Connect Slack, or remove the step. |
 | `expect_status needs url: ...` | `expect_status` and `expect_text` need `url`. |
+| `step "x": when must be a quoted text, for example when: '{label} == "prod"'` | Write the condition in quotes. YAML reads an unquoted `{label} == "prod"` as a mapping. |
+| `step "x" never runs: its when is false for every service of group "g" ...` | The condition is false everywhere. Check the case of the text (`"Prod"` is not `"prod"`) and the label. |
 | `step "x" changes AWS account N, but the job may not run in any environment of that account` | See [Changing another account](#changing-another-account). |
 | `<field> "N" is not an account in accounts.yaml` | List the account or fix the number. |

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // This file is the single home of the per-action rules of step fields: which
@@ -24,9 +25,11 @@ var stepFieldUses = map[string][]string{
 	"stable_for":              {"verify"},
 	"count":                   {"ecs-resume", "asg-action"},
 	"do":                      {"s3-action", "ec2-action", "asg-action", "events-rule"},
-	"min":                     {"asg-action"},
-	"max":                     {"asg-action"},
-	"desired":                 {"asg-action"},
+	"min":                     {"asg-action", "ecs-scale"},
+	"max":                     {"asg-action", "ecs-scale"},
+	"desired":                 {"asg-action", "ecs-scale"},
+	"command":                 {"ecs-run-task"},
+	"container":               {"ecs-run-task"},
 	"from":                    {"s3-action", "s3-publish"},
 	"to":                      {"s3-action", "s3-publish", "git-checkout"},
 	"repo":                    {"git-checkout"},
@@ -56,6 +59,8 @@ var stepFieldUses = map[string][]string{
 	"url":                     {"verify"},
 	"expect_status":           {"verify"},
 	"expect_text":             {"verify"},
+	"channel":                 {"slack-message"},
+	"text":                    {"slack-message"},
 }
 
 // s3ActionFieldDo maps an s3-action field to the do values that take it.
@@ -94,8 +99,15 @@ var actionFieldDo = map[string]map[string][]string{
 	"asg-action": asgActionFieldDo,
 }
 
-// MaxGroupSize is the largest min, max and desired of an asg-action set.
+// MaxGroupSize is the largest min, max and desired of an asg-action set or an
+// ecs-scale step.
 const MaxGroupSize = 10000
+
+// Limits of the command of an ecs-run-task step.
+const (
+	MaxCommandItems      = 50
+	MaxCommandItemLength = 1024 // characters
+)
 
 // SelectorKind says which service block the step's action looks resources up
 // in: "ec2", "asg", "events", or "" for an action that uses neither.
@@ -124,6 +136,28 @@ func (s Step) AppliesTo(env ServiceEnv) bool {
 		return env.HasEvents()
 	}
 	return true
+}
+
+// RunsFor says whether the step runs for a service with the environment block
+// env and the placeholder values of that service in the run's environment: the
+// block rule of AppliesTo and, when the step has a when, that it holds. The
+// error is for a when that does not parse or uses a placeholder without a value.
+func (s Step) RunsFor(env ServiceEnv, values map[string]string) (bool, error) {
+	if !s.AppliesTo(env) {
+		return false, nil
+	}
+	if s.When == "" {
+		return true, nil
+	}
+	condition, err := ParseCondition(s.When)
+	if err != nil {
+		return false, fmt.Errorf("when: %w", err)
+	}
+	holds, err := condition.Holds(values)
+	if err != nil {
+		return false, fmt.Errorf("when: %w", err)
+	}
+	return holds, nil
 }
 
 // StepFieldUses lists the actions that take a field, nil for a field every
@@ -294,6 +328,14 @@ func (s *Step) templateFields() []templateField {
 			add("max", &s.Max)
 			add("desired", &s.Desired)
 		}
+	case "ecs-scale":
+		add("min", &s.Min)
+		add("max", &s.Max)
+		add("desired", &s.Desired)
+	case "ecs-run-task":
+		for i := range s.Command {
+			add(fmt.Sprintf("command[%d]", i), &s.Command[i])
+		}
 	case "git-checkout":
 		add("ref", &s.Ref)
 	case "run-code":
@@ -311,6 +353,8 @@ func (s *Step) templateFields() []templateField {
 		}
 	case "verify":
 		add("url", &s.URL)
+	case "slack-message":
+		add("text", &s.Text)
 	}
 	return fields
 }
@@ -337,6 +381,7 @@ func (s Step) Expand(values map[string]string) (Step, error) {
 		}
 	}
 	out.Paths = append([]string(nil), s.Paths...)
+	out.Command = append([]string(nil), s.Command...)
 	var problems []string
 	switch out.Use {
 	case "run-code":
@@ -421,6 +466,18 @@ func (s Step) CheckExpanded() []string {
 		if s.Do == "set" {
 			problems = append(problems, s.checkGroupSizes()...)
 		}
+	case "ecs-scale":
+		problems = append(problems, s.checkGroupSizes()...)
+	case "ecs-run-task":
+		for i, item := range s.Command {
+			if n := utf8.RuneCountInString(item); n > MaxCommandItemLength {
+				problems = append(problems, fmt.Sprintf("command item %d is %d characters once the placeholders are filled in, at most %d are allowed", i, n, MaxCommandItemLength))
+			}
+		}
+	case "slack-message":
+		if strings.TrimSpace(s.Text) == "" {
+			problems = append(problems, "text is empty once the placeholders are filled in")
+		}
 	case "git-checkout":
 		if problem := RefProblem(s.Ref); problem != "" {
 			problems = append(problems, fmt.Sprintf("ref %q %s once the placeholders are filled in", s.Ref, problem))
@@ -436,7 +493,7 @@ func (s Step) CheckExpanded() []string {
 }
 
 // checkGroupSizes checks the filled-in min, max and desired of an asg-action
-// set: each a whole number from 0 to MaxGroupSize and, among those given,
+// set or an ecs-scale step: each a whole number from 0 to MaxGroupSize and, among those given,
 // min <= desired <= max.
 func (s Step) checkGroupSizes() []string {
 	var problems []string

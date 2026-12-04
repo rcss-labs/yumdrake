@@ -13,6 +13,7 @@ locals {
   cluster_arns    = [for name in var.ecs_cluster_names : "arn:${local.partition}:ecs:${var.region}:${local.account_id}:cluster/${name}"]
   service_arns    = [for name in var.ecs_cluster_names : "arn:${local.partition}:ecs:${var.region}:${local.account_id}:service/${name}/*"] # all services in a named cluster
   task_arns       = [for name in var.ecs_cluster_names : "arn:${local.partition}:ecs:${var.region}:${local.account_id}:task/${name}/*"]    # all tasks in a named cluster
+  log_group_arns  = [for name in var.log_group_names : "arn:${local.partition}:logs:${var.region}:${local.account_id}:log-group:${name}:*"]
   task_definition = [for family in var.task_definition_families : "arn:${local.partition}:ecs:${var.region}:${local.account_id}:task-definition/${family}:*"]
   bucket_arns     = [for name in var.config_bucket_names : "arn:${local.partition}:s3:::${name}"]
   object_arns     = [for name in var.config_bucket_names : "arn:${local.partition}:s3:::${name}/*"] # every object in a named bucket
@@ -153,8 +154,9 @@ data "aws_iam_policy_document" "deployment" {
 
   # Application Auto Scaling offers no resource-level control for these two calls
   # on an ECS service's scalable target, so the resource has to be "*". The
-  # runner only lowers and restores the minimum, the maximum and the suspensions
-  # of a target that exists; it never creates, deletes or changes a policy.
+  # runner only lowers, restores and (ecs-scale) sets the minimum, the maximum
+  # and the suspensions of a target that exists; it never creates, deletes or
+  # changes a policy. ecs-scale needs nothing beyond these two calls.
   statement {
     sid       = "ReadAndLowerAutoScalingOfServices"
     actions   = ["application-autoscaling:DescribeScalableTargets", "application-autoscaling:RegisterScalableTarget"]
@@ -329,6 +331,44 @@ data "aws_iam_policy_document" "deployment" {
         variable = "aws:TagKeys"
         values   = ["yumdrake:resume"]
       }
+    }
+  }
+
+  # ecs-run-task runs a service's code once. RunTask is limited to the named
+  # task-definition families and, by condition, to the named clusters; StopTask
+  # (a cancel or a timeout) and TagResource (the run and leg tags RunTask puts on
+  # the task) to tasks of the named clusters. Reading the task is already allowed
+  # above (ecs:DescribeTasks, ecs:ListTasks).
+  dynamic "statement" {
+    for_each = var.enable_ecs_run_task ? [1] : []
+    content {
+      sid       = "RunTasksOfNamedTaskDefinitionsInNamedClusters"
+      actions   = ["ecs:RunTask"]
+      resources = local.task_definition
+      condition {
+        test     = "ArnEquals"
+        variable = "ecs:cluster"
+        values   = local.cluster_arns
+      }
+    }
+  }
+
+  dynamic "statement" {
+    for_each = var.enable_ecs_run_task ? [1] : []
+    content {
+      sid       = "StopAndTagTasksOfNamedClusters"
+      actions   = ["ecs:StopTask", "ecs:TagResource"]
+      resources = local.task_arns
+    }
+  }
+
+  # The last lines of a failed task's log. Only the named log groups.
+  dynamic "statement" {
+    for_each = var.enable_ecs_run_task && length(var.log_group_names) > 0 ? [1] : []
+    content {
+      sid       = "ReadNamedLogGroupsToShowAFailedTask"
+      actions   = ["logs:GetLogEvents"]
+      resources = local.log_group_arns
     }
   }
 

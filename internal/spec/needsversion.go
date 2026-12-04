@@ -4,7 +4,18 @@ package spec
 var Actions = []string{
 	"copy-config", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume",
 	"s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "ec2-action", "asg-action", "events-rule",
+	"ecs-scale", "ecs-run-task",
+	"slack-message",
 }
+
+// OrchestratorActions are the actions the orchestrator carries out itself while
+// advancing a run, because they need what only it holds (the Slack token). No
+// runner has an executor for them and their legs are never queued.
+var OrchestratorActions = []string{"slack-message"}
+
+// RunsOnOrchestrator says whether the orchestrator, not a runner, carries out
+// the action.
+func RunsOnOrchestrator(use string) bool { return contains(OrchestratorActions, use) }
 
 // InternalActions are step actions a restore run generates. A job file cannot
 // use them (the parser only takes Actions), but each is classified for the
@@ -24,7 +35,7 @@ func ActionNeedsVersion(use string) bool {
 // only when it has no url; see Step.NeedsECS.
 func ActionNeedsECS(use string) bool {
 	switch use {
-	case "ecs-deploy", "ecs-restart", "ecs-shutdown", "ecs-resume":
+	case "ecs-deploy", "ecs-restart", "ecs-shutdown", "ecs-resume", "ecs-scale", "ecs-run-task":
 		return true
 	}
 	return false
@@ -55,4 +66,37 @@ func (j Job) GroupNeedsVersion(groupID string) bool {
 		}
 	}
 	return false
+}
+
+// ServiceWork says which work at the level of a service, rather than of a step,
+// a run does for a service of a group: locking its ECS service, copying its
+// config files (their destinations and source accounts) and looking up the
+// image and the version.
+type ServiceWork struct{ ECS, Config, Version bool }
+
+// ServiceWorkFor works out ServiceWork for a service of the group. runs says
+// whether a step runs for that service. Each kind of work is done when a step
+// that uses it runs, and also when no step of the group uses it (as it always
+// was); it is left out only when steps use it and every one of them is skipped.
+// ECS is used by the ECS actions, verify without a url and copy-config; Config
+// by copy-config; Version by every step that needs a version.
+func (j Job) ServiceWorkFor(groupID string, runs func(Step) bool) ServiceWork {
+	var users, running [3]int
+	for _, step := range j.Steps {
+		if step.Group != groupID {
+			continue
+		}
+		uses := [3]bool{step.NeedsECS() || step.Use == "copy-config", step.Use == "copy-config", step.NeedsVersion()}
+		for kind := range uses {
+			if !uses[kind] {
+				continue
+			}
+			users[kind]++
+			if runs(step) {
+				running[kind]++
+			}
+		}
+	}
+	take := func(kind int) bool { return users[kind] == 0 || running[kind] > 0 }
+	return ServiceWork{ECS: take(0), Config: take(1), Version: take(2)}
 }

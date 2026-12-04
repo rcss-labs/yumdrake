@@ -330,6 +330,9 @@ func jobsShow(args []string, stdout, stderr io.Writer, e env) int {
 		s.printf("\nSteps:\n")
 		for _, st := range def.Steps {
 			s.printf("  %s  (%s, group %s)\n", st.Name, st.Use, st.Group)
+			if st.When != "" {
+				s.printf("    when %s\n", st.When)
+			}
 			for _, n := range st.Needs {
 				scope := "whole step"
 				if n.Scope == "service" {

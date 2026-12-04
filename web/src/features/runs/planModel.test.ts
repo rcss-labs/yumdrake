@@ -54,6 +54,7 @@ describe("taskNotes", () => {
     group,
     position: 0,
     max_parallel: 0,
+    retry_attempts: 0,
   });
 
   it("says nothing for a service no shutdown or resume step covers", () => {
@@ -207,6 +208,26 @@ describe("describeStep", () => {
     expect(words.emphasis).toBe("4 objects, 40 B (at most 10)");
   });
 
+  it("words a slack message with its channel and the filled-in text", () => {
+    const words = describeStep(step({ use: "slack-message", channel: "#support", text: "site 1.2.3 is going to prod" }));
+    expect(words.headline).toBe('Post to #support: "site 1.2.3 is going to prod"');
+    expect(words.details).toEqual([]);
+  });
+
+  it("shows the readable text of a slack message, not the escaped one that is sent", () => {
+    const words = describeStep(
+      step({ use: "slack-message", channel: "#support", text: "hi &lt;!channel&gt;", text_shown: "hi <!channel>" }),
+    );
+    expect(words.headline).toBe('Post to #support: "hi <!channel>"');
+  });
+
+  it("adds how a step may be tried again to what it says", () => {
+    const words = describeStep(step({ use: "verify", url: "https://x.example.com", retry: { attempts: 3, wait: 30e9 } }));
+    expect(words.details).toEqual(["If it fails it is tried up to 3 times in all, waiting 30 seconds before each new try."]);
+    const noWait = describeStep(step({ use: "verify", url: "https://x.example.com", retry: { attempts: 2, wait: 0 } }));
+    expect(noWait.details).toEqual(["If it fails it is tried up to 2 times in all, without waiting."]);
+  });
+
   it("words a git checkout with the ref, the shortened commit it resolved to and the workspace folder", () => {
     const words = describeStep(
       step({ use: "git-checkout", repo: "example-org/example-app", ref: "release/1.2", commit: "0123456789abcdef0123456789abcdef01234567", to: "app" }),
@@ -308,5 +329,27 @@ describe("describeStep", () => {
     );
     expect(headline({ do: "refresh" })).toBe("Refresh the instances of workers-dev");
     expect(describeStep(step({ use: "asg-action", do: "stop", groups: [group] })).details).toContain("Not covered by Restore.");
+  });
+
+  it("words an ecs-scale step with the sizes it gives and says it cannot be restored", () => {
+    const words = describeStep(step({ use: "ecs-scale", set: { min: 2, desired: 6 } }));
+    expect(words.headline).toBe("Set the service to min 2, desired 6");
+    expect(words.details).toContain("Not covered by Restore.");
+  });
+
+  it("words an ecs-run-task step with its command as a list, the container and the revision it runs", () => {
+    const base = {
+      use: "ecs-run-task",
+      command: ["./manage", "migrate", "--name=a b"],
+      container: "app",
+      task_definition: "arn:aws:ecs:eu-west-1:111122223333:task-definition/web:5",
+    };
+    const plain = describeStep(step(base));
+    expect(plain.headline).toBe('Run ["./manage","migrate","--name=a b"] in container "app"');
+    expect(plain.details).toEqual(["Runs task definition web:5 as it is now", "Not covered by Restore."]);
+    const swapped = describeStep(step({ ...base, new_revision: true, image: "111122223333.dkr.ecr.eu-west-1.amazonaws.com/web@sha256:abc" }));
+    expect(swapped.details[0]).toBe(
+      "Runs a new revision of web:5 with image 111122223333.dkr.ecr.eu-west-1.amazonaws.com/web@sha256:abc",
+    );
   });
 });

@@ -242,6 +242,31 @@ describe("the job page", () => {
     ).toBeInTheDocument();
   });
 
+  it("shows the when of a step", async () => {
+    makeTwoGroupJob();
+    const steps = mockState().jobs.find((job) => job.id === 1)!.definition!
+      .steps;
+    steps.push({
+      name: "invalidate-cdn",
+      use: "cf-invalidation",
+      group: "backends",
+      max_parallel: 0,
+      timeout: 0,
+      when: '{label} == "prod"',
+      needs: [],
+      line: 40,
+    });
+    renderJob("/jobs/deploy-backend?tab=definition");
+    const panel = await definitionPanel();
+    const step = within(panel).getByRole("listitem", { name: "invalidate-cdn" });
+    expect(
+      within(step).getByText('When {label} == "prod"'),
+    ).toBeInTheDocument();
+    // A step without a when says nothing about it.
+    const roll = within(panel).getByRole("listitem", { name: "roll-backends" });
+    expect(within(roll).queryByText(/^When /)).not.toBeInTheDocument();
+  });
+
   it("words the fields of an asg-action step, not the ECS sentence for its count", async () => {
     makeTwoGroupJob();
     mockState().jobs.find((job) => job.id === 1)!.definition!.steps.push({
@@ -264,6 +289,56 @@ describe("the job page", () => {
     expect(within(item).getByText("Does: set")).toBeInTheDocument();
     expect(within(item).getByText("Sets: min 1, max {workers}, desired 2")).toBeInTheDocument();
     expect(within(item).queryByText(/Resumes to/)).not.toBeInTheDocument();
+  });
+
+  it("words the fields of an ecs-run-task and an ecs-scale step", async () => {
+    makeTwoGroupJob();
+    const steps = mockState().jobs.find((job) => job.id === 1)!.definition!.steps;
+    steps.push(
+      {
+        name: "migrate",
+        use: "ecs-run-task",
+        group: "backends",
+        max_parallel: 0,
+        timeout: 600_000_000_000,
+        command: ["./manage", "migrate", "--env={env}"],
+        container: "app",
+        needs: [],
+        line: 41,
+      },
+      {
+        name: "size",
+        use: "ecs-scale",
+        group: "backends",
+        max_parallel: 0,
+        timeout: 0,
+        min: "2",
+        desired: "{workers}",
+        needs: [],
+        line: 45,
+      },
+    );
+    renderJob("/jobs/deploy-backend?tab=definition");
+    const panel = await definitionPanel();
+    const migrate = within(panel).getByRole("listitem", { name: "migrate" });
+    expect(within(migrate).getByText('Command: ["./manage","migrate","--env={env}"]')).toBeInTheDocument();
+    expect(within(migrate).getByText("Container: app")).toBeInTheDocument();
+    const size = within(panel).getByRole("listitem", { name: "size" });
+    expect(within(size).getByText("Sets: min 2, desired {workers}")).toBeInTheDocument();
+  });
+
+  it("shows retry and the channel and text of a slack-message step", async () => {
+    const base = { group: "backends", max_parallel: 0, timeout: 0, needs: [], line: 40 };
+    mockState().jobs[0]!.definition!.steps.push(
+      { ...base, name: "flaky", use: "verify", url: "https://example.org", retry: { attempts: 3, wait: 30e9 } },
+      { ...base, name: "tell", use: "slack-message", channel: "#support", text: "{service} {version} is going to {env}" },
+    );
+    renderJob("/jobs/deploy-backend?tab=definition");
+    const panel = await definitionPanel();
+    const item = (name: string) => within(panel).getByRole("listitem", { name });
+    expect(within(item("flaky")).getByText("Retry: up to 3 tries, waiting 30 seconds before each new one")).toBeInTheDocument();
+    expect(within(item("tell")).getByText("Channel: #support")).toBeInTheDocument();
+    expect(within(item("tell")).getByText("Message: {service} {version} is going to {env}")).toBeInTheDocument();
   });
 
   it("lists the fields of the generic steps, and the length of code instead of the code", async () => {

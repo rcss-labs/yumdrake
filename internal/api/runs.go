@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -71,17 +72,23 @@ type stepView struct {
 	Group       string `json:"group"`
 	Position    int    `json:"position"`
 	MaxParallel int    `json:"max_parallel"`
+	// RetryAttempts is how many tries the step may have in all; 0 for a step without retry.
+	RetryAttempts int `json:"retry_attempts"`
 }
 
 type legView struct {
-	ID              int64      `json:"id"`
-	StepID          *int64     `json:"step_id"`
-	Step            string     `json:"step"`
-	Kind            string     `json:"kind"`
-	Service         string     `json:"service"`
-	Version         string     `json:"version"`
-	State           string     `json:"state"`
-	Attempt         int        `json:"attempt"`
+	ID      int64  `json:"id"`
+	StepID  *int64 `json:"step_id"`
+	Step    string `json:"step"`
+	Kind    string `json:"kind"`
+	Service string `json:"service"`
+	Version string `json:"version"`
+	State   string `json:"state"`
+	Attempt int    `json:"attempt"`
+	// Try is which whole try of a retried step the leg is on (1 without retry);
+	// RetryAt is when a leg waiting for its next try may be queued.
+	Try             int        `json:"try"`
+	RetryAt         *time.Time `json:"retry_at"`
 	CancelRequested bool       `json:"cancel_requested"`
 	FailureShort    string     `json:"failure_short"`
 	FailureDetail   string     `json:"failure_detail"`
@@ -171,7 +178,36 @@ type runDetailView struct {
 	// ForeignChanges are the AWS accounts other than the run's own that its
 	// selected steps change; empty for most runs.
 	ForeignChanges []foreignChangeView `json:"foreign_changes"`
+	// SkippedSteps are the steps the plan leaves out for some services because
+	// their when is false there; always a list.
+	SkippedSteps []skippedStepView `json:"skipped_steps"`
 	runProgress
+}
+
+// skippedStepView is a step left out for some services. Reason is the text
+// after "when" in the line shown to people.
+type skippedStepView struct {
+	Step     string   `json:"step"`
+	Services []string `json:"services"`
+	Reason   string   `json:"reason"`
+}
+
+// shapeSkippedSteps reads the stored list. A list that cannot be read shows as
+// empty: it only explains the plan, and the run's own steps are unaffected.
+func shapeSkippedSteps(raw []byte) []skippedStepView {
+	views := []skippedStepView{}
+	var stored []engine.SkippedStep
+	if len(raw) == 0 || json.Unmarshal(raw, &stored) != nil {
+		return views
+	}
+	for _, s := range stored {
+		view := skippedStepView{Step: s.Step, Services: s.Services, Reason: s.Reason}
+		if view.Services == nil {
+			view.Services = []string{}
+		}
+		views = append(views, view)
+	}
+	return views
 }
 
 // foreignChangeView is one account a run changes besides its environment's: the
@@ -281,7 +317,7 @@ func (s *server) buildProgress(ctx context.Context, run store.Run, steps []store
 		}
 		view.Legs = append(view.Legs, legView{
 			ID: l.ID, StepID: l.StepID, Step: name, Kind: l.Kind, Service: l.Service, Version: l.Version, State: l.State,
-			Attempt: l.Attempt, CancelRequested: l.CancelRequested, FailureShort: l.FailureShort, FailureDetail: l.FailureDetail,
+			Attempt: l.Attempt, Try: l.Try, RetryAt: l.RetryAt, CancelRequested: l.CancelRequested, FailureShort: l.FailureShort, FailureDetail: l.FailureDetail,
 			QueuedAt: l.QueuedAt, StartedAt: l.StartedAt, FinishedAt: l.FinishedAt,
 		})
 	}
@@ -394,6 +430,7 @@ func (s *server) buildDetail(ctx context.Context, run store.Run) (runDetailView,
 		InventoryCommit: run.InventoryCommit, JobCommit: run.JobCommit,
 		ApprovalRequired: run.ApprovalRequired, AutoStart: run.AutoStart,
 		Steps: make([]stepView, 0, len(steps)), runProgress: progress, ForeignChanges: []foreignChangeView{},
+		SkippedSteps: shapeSkippedSteps(run.SkippedSteps),
 	}
 	if changes, job, err := engine.RunForeignChanges(ctx, s.Pool, run); err == nil {
 		out.ForeignChanges = shapeForeignChanges(job, changes)
@@ -403,7 +440,7 @@ func (s *server) buildDetail(ctx context.Context, run store.Run) (runDetailView,
 		out.ApprovalRequired = needed
 	}
 	for _, st := range steps {
-		out.Steps = append(out.Steps, stepView{ID: st.ID, Name: st.Name, Use: st.Use, Group: st.GroupID, Position: st.Position, MaxParallel: st.MaxParallel})
+		out.Steps = append(out.Steps, stepView{ID: st.ID, Name: st.Name, Use: st.Use, Group: st.GroupID, Position: st.Position, MaxParallel: st.MaxParallel, RetryAttempts: st.RetryAttempts})
 	}
 	approval, asked, err := store.LatestApproval(ctx, s.Pool, run.ID)
 	if err != nil {

@@ -232,7 +232,15 @@ export type JobStepUse =
   | "git-checkout"
   | "run-code"
   | "s3-publish"
-  | "cf-invalidation";
+  | "cf-invalidation"
+  | "slack-message";
+
+/** A step's retry rule: the total number of tries and the pause before each new one. */
+export interface JobRetry {
+  attempts: number;
+  /** Nanoseconds (Go time.Duration). */
+  wait: number;
+}
 
 export interface CacheControlRule {
   match: string;
@@ -252,6 +260,9 @@ export interface JobStep {
   stable_for?: number;
   /** ecs-resume: the task count to fall back on; asg-action start: the instances for an empty group with nothing recorded. Absent when not set. */
   count?: number;
+  /** ecs-run-task: the command, one item per argument (placeholders allowed), and the container to run it in. */
+  command?: string[];
+  container?: string;
   /** s3-action. */
   do?: "get" | "put" | "delete" | "start" | "stop" | "reboot" | "refresh" | "set" | "disable" | "enable";
   /** asg-action set: whole numbers written out, or text with placeholders. */
@@ -295,6 +306,13 @@ export interface JobStep {
   url?: string;
   expect_status?: number;
   expect_text?: string;
+  /** slack-message: the channel (starting with #) and the message, placeholders not filled in. */
+  channel?: string;
+  text?: string;
+  /** Present when the step is tried again after a failed leg. */
+  retry?: JobRetry;
+  /** The step runs for a service only when this condition holds. Absent when not set. */
+  when?: string;
   /** [] when the step needs nothing. */
   needs: JobNeed[];
   line: number;
@@ -800,6 +818,8 @@ export interface RunStep {
   group: string;
   position: number;
   max_parallel: number;
+  /** How many tries the step may have in all; 0 for a step without retry. */
+  retry_attempts: number;
 }
 
 export interface RunLeg {
@@ -813,6 +833,10 @@ export interface RunLeg {
   version: string;
   state: LegState;
   attempt: number;
+  /** Which whole try of a retried step the leg is on; 1 for a step without retry. */
+  try: number;
+  /** When a leg waiting for its next try may be queued. */
+  retry_at: string | null;
   cancel_requested: boolean;
   failure_short: string;
   failure_detail: string;
@@ -922,9 +946,18 @@ export interface ForeignChange {
   approval_reason: string;
 }
 
+/** A step left out for some services of a run. `reason` is the text after "when". */
+export interface SkippedStep {
+  step: string;
+  services: string[];
+  reason: string;
+}
+
 /** GET /api/v1/runs/{id}, and the answer of every run action. */
 export interface RunDetail extends RunBase {
   foreign_changes?: ForeignChange[];
+  /** Steps the plan leaves out for some services because their when is false there. Always sent; optional for older fixtures. */
+  skipped_steps?: SkippedStep[];
   aws_account: string;
   folder_id: number;
   inventory_commit: string;
@@ -1178,6 +1211,13 @@ export interface PlanStep {
   url?: string;
   expect_status?: number;
   expect_text?: string;
+  /** slack-message: the channel and the message with the placeholders filled in. */
+  channel?: string;
+  text?: string;
+  /** slack-message: the same text with the filled-in values as they are, for people to read. */
+  text_shown?: string;
+  /** Present when the step may be tried again after a failed leg. */
+  retry?: JobRetry;
   source?: PlanSource;
   matched?: { count: number; total_size: number };
   unreadable?: boolean;
@@ -1190,6 +1230,11 @@ export interface PlanStep {
   set?: PlanGroupSizes;
   /** asg-action start: the instances an empty group with nothing recorded gets. */
   count?: number;
+  /** ecs-run-task: the command (one item per argument, placeholders filled in), the container, the pinned task definition and whether a revision with the version's image (`image`) is registered first. */
+  command?: string[];
+  container?: string;
+  task_definition?: string;
+  new_revision?: boolean;
   /** events-rule: the bus, the rules the plan found and the rules left alone because an AWS service manages them. */
   bus?: string;
   rules?: PlanRule[];

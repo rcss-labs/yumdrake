@@ -115,6 +115,8 @@ func deploySteps(r Registrar, f *fakes) {
 		{"ec2-action", "starting, stopping or rebooting the pretend instances", "the pretend instances are in the wanted state"},
 		{"asg-action", "stopping, starting, resizing or refreshing the pretend groups", "the pretend groups are in the wanted state"},
 		{"events-rule", "switching the pretend rules off or on", "the pretend rules are in the wanted state"},
+		{"ecs-scale", "setting the pretend service's size", "the pretend service has the wanted size"},
+		{"ecs-run-task", "running the pretend service's code once", "the pretend task exited with 0"},
 	} {
 		r.Register(action.use, runner.Executor(executorFunc(f.versionless(action.use, action.doing, action.done))))
 	}

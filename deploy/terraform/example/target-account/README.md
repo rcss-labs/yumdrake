@@ -35,8 +35,13 @@ account Yumdrake itself runs in).
   describes Auto Scaling groups and their refreshes, and resizes, tags and
   refreshes those of this account (`asg-action`); with `enable_events_rules` it lists
   EventBridge rules, reads, disables, enables, tags and untags those of this account
-  (`events-rule`). All three variables default to false.
+  (`events-rule`). Those three variables default to false.
   The describe and list calls take no resource, so they are open to `*`.
+  With `enable_ecs_run_task` it runs one-off tasks of the named task-definition
+  families in the named clusters, stops them and tags them (`ecs-run-task`), and
+  reads the log groups in `log_group_names` to show the last lines of a failed task.
+  It defaults to false. `ecs-scale` needs no variable: it uses the auto scaling
+  permissions the role already has for `ecs-shutdown` and `ecs-resume`.
   The discovery role may also list `build_bucket_names` and read the head of
   their objects, to offer the folders of a build bucket as versions.
 

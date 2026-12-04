@@ -44,6 +44,10 @@ export function intendedOperation(leg: RunLeg, use: string): string {
       return `Stop, start, resize or refresh the Auto Scaling groups of ${leg.service} (check the groups' sizes and instance refreshes in the EC2 console)`
     case 'events-rule':
       return `Disable or enable the EventBridge rules of ${leg.service} (check the rules' state and their yumdrake:resume tag in the EventBridge console)`
+    case 'ecs-scale':
+      return `Set the desired count and auto scaling bounds of ${leg.service} (the run's plan lists the numbers; check the service's present size)`
+    case 'ecs-run-task':
+      return `Start a one-off task of ${leg.service} (look in its cluster for a task tagged yumdrake:run and yumdrake:leg with this run and leg, and stop it if it still runs)`
     case 'cf-invalidation':
       return `Invalidate the CloudFront cache for ${leg.service}`
     default:

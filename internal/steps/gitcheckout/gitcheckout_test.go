@@ -184,6 +184,8 @@ type fixture struct {
 	// connectErr is what the connection lookup answers instead of the source.
 	connectErr error
 	owners     []string
+	// try is which try of a retried step the leg is on; 0 is the first.
+	try int
 }
 
 func newFixture(t *testing.T, archive []byte) *fixture {
@@ -206,7 +208,7 @@ func (f *fixture) run() queue.Outcome {
 	}
 	snapshot, _ := json.Marshal(spec.Job{ID: "job", Steps: []spec.Step{{Name: "co", Use: "git-checkout", Group: "g", Repo: repo, Ref: "{version}", To: "app"}}})
 	task := queue.Claimed{
-		Leg:  store.Leg{ID: 900, RunID: runNumber, Kind: "step", Service: "web", Attempt: 1},
+		Leg:  store.Leg{ID: 900, RunID: runNumber, Kind: "step", Service: "web", Attempt: 1, Try: f.try},
 		Run:  store.Run{ID: runNumber, Manifest: raw, JobSnapshot: snapshot},
 		Step: &store.RunStep{Name: "co", Use: "git-checkout"},
 	}
@@ -290,6 +292,22 @@ func TestCheckoutRecordsTheFolderItWroteSoALaterStepIsHeldToIt(t *testing.T) {
 	stored, _ := f.workspace().StatKind(context.Background(), "app", workspace.Folder)
 	if got := res.Kept[0]; got.Path != "app" || got.Kind != "folder" || got.ETag != stored.ETag || got.Size != stored.Size || res.Files != 2 {
 		t.Errorf("kept_outputs = %+v, workspace holds %+v", res, stored)
+	}
+}
+
+// Nothing a failed try left behind may make the next try think the checkout is done.
+func TestARetriedCheckoutDownloadsAgainAfterAFailedTry(t *testing.T) {
+	f := newFixture(t, normalArchive(t))
+	f.source.err = errors.New("connection reset")
+	f.want(f.run(), "failed")
+	f.noFolderKept()
+	f.source.err, f.env, f.try = nil, &runnertest.Env{Attempt: 1}, 2
+	f.want(f.run(), "succeeded")
+	if len(f.source.asked) != 2 {
+		t.Errorf("archive requests = %d, want one per try", len(f.source.asked))
+	}
+	if _, err := f.workspace().StatKind(context.Background(), "app", workspace.Folder); err != nil {
+		t.Errorf("the folder is missing after the second try: %v", err)
 	}
 }
 

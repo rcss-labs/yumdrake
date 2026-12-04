@@ -40,6 +40,9 @@ function actionFacts(step: JobStep): string[] {
     facts.push(
       `Sets: ${[step.min && `min ${step.min}`, step.max && `max ${step.max}`, step.desired && `desired ${step.desired}`].filter(Boolean).join(", ")}`,
     );
+  if (step.command && step.command.length > 0)
+    facts.push(`Command: ${JSON.stringify(step.command)}`);
+  if (step.container) facts.push(`Container: ${step.container}`);
   if (step.target) facts.push(`Target: ${step.target}`);
   if (step.account) facts.push(`Account: ${step.account}`);
   if (step.max_objects) facts.push(`At most ${step.max_objects} objects`);
@@ -75,15 +78,25 @@ function actionFacts(step: JobStep): string[] {
   if (step.url) facts.push(`URL: ${step.url}`);
   if (step.expect_status) facts.push(`Expects status ${step.expect_status}`);
   if (step.expect_text) facts.push(`Expects text: ${step.expect_text}`);
+  if (step.channel) facts.push(`Channel: ${step.channel}`);
+  if (step.text) facts.push(`Message: ${step.text}`);
   return facts;
 }
 
 function stepFacts(step: JobStep): string[] {
   return [
     ...actionFacts(step),
+    ...(step.when ? [`When ${step.when}`] : []),
     ...(step.needs ?? []).map(needText),
     ...(step.max_parallel > 0 ? [`Up to ${step.max_parallel} at a time`] : []),
     ...(step.timeout > 0 ? [`Timeout ${formatDuration(step.timeout)}`] : []),
+    ...(step.retry
+      ? [
+          step.retry.wait > 0
+            ? `Retry: up to ${step.retry.attempts} tries, waiting ${formatDuration(step.retry.wait)} before each new one`
+            : `Retry: up to ${step.retry.attempts} tries, without waiting`,
+        ]
+      : []),
     ...(step.stable_for
       ? [`Healthy for ${formatDuration(step.stable_for)}`]
       : []),
