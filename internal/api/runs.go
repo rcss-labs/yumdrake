@@ -95,6 +95,9 @@ type legView struct {
 	QueuedAt        *time.Time `json:"queued_at"`
 	StartedAt       *time.Time `json:"started_at"`
 	FinishedAt      *time.Time `json:"finished_at"`
+	// Outputs are the values a succeeded run-code step wrote for later steps;
+	// absent for a leg that wrote none.
+	Outputs map[string]string `json:"outputs,omitempty"`
 }
 
 type failureView struct {
@@ -324,7 +327,7 @@ func (s *server) buildProgress(ctx context.Context, run store.Run, steps []store
 		view.Legs = append(view.Legs, legView{
 			ID: l.ID, StepID: l.StepID, Step: name, Kind: l.Kind, Service: l.Service, Version: l.Version, State: l.State,
 			Attempt: l.Attempt, Try: l.Try, RetryAt: l.RetryAt, CancelRequested: l.CancelRequested, FailureShort: l.FailureShort, FailureDetail: l.FailureDetail,
-			QueuedAt: l.QueuedAt, StartedAt: l.StartedAt, FinishedAt: l.FinishedAt,
+			QueuedAt: l.QueuedAt, StartedAt: l.StartedAt, FinishedAt: l.FinishedAt, Outputs: l.Outputs,
 		})
 	}
 	return view, nil

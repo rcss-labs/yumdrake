@@ -342,7 +342,7 @@ func TestJobsShowPrintsTheNotifySettingsWithTheWebhookHostOnly(t *testing.T) {
 	def := detail["definition"].(map[string]any)
 	def["slack_channel"] = "#deployments"
 	def["notify_on"] = []string{"failed", "needs_reconciliation"}
-	def["webhook"] = map[string]any{"url": "https://hooks.example.com/services/T0/hidden-path-part", "secret": "deploy_hook_key", "line": 7}
+	def["webhook"] = map[string]any{"url": "https://hooks.example.com/services/T0/hidden-path-part", "secret": "deploy_hook_key", "line": 7} //nolint:gosec // a secret name, not a value
 	api.reply("GET /api/v1/jobs/{id}", 200, detail)
 	code, stdout, stderr := h.run("jobs", "show", "roll-backends")
 	if code != 0 {

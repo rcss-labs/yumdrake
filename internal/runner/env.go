@@ -91,6 +91,11 @@ type Env interface {
 	// exist). It is read-only.
 	LegResult(ctx context.Context, stepName, service string) (result []byte, found bool, err error)
 
+	// LegOutputs returns the outputs the succeeded leg of the run's step stepName
+	// wrote for service (see queue.Outcome.Outputs); found is false when that leg
+	// has not succeeded or wrote none. It is read-only.
+	LegOutputs(ctx context.Context, stepName, service string) (outputs map[string]string, found bool, err error)
+
 	// CancelRequested reports whether a person asked for this leg to stop.
 	// Executors check it between stages and return a cancelled outcome. It
 	// never cancels ctx, and it returns false when the flag cannot be read
@@ -171,6 +176,10 @@ func (e *legEnv) Ops(ctx context.Context) ([]store.Op, error) {
 
 func (e *legEnv) LegResult(ctx context.Context, stepName, service string) ([]byte, bool, error) {
 	return e.q.LegResult(ctx, e.leg.RunID, stepName, service)
+}
+
+func (e *legEnv) LegOutputs(ctx context.Context, stepName, service string) (map[string]string, bool, error) {
+	return e.q.LegOutputs(ctx, e.leg.RunID, stepName, service)
 }
 
 func (e *legEnv) CancelRequested(ctx context.Context) bool {

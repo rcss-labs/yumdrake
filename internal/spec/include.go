@@ -107,6 +107,11 @@ func ParseSteps(file string, data []byte) (steps StepsFile, problems Problems) {
 				if _, err := ParseTemplate(replaced); err != nil {
 					p.add(scalar.Line, "the text %q is not valid once a param is filled in: %v", cutRunes(scalar.Value, maxExcerptRunes), err)
 					p.problems[len(p.problems)-1].step = stepNameOf(node)
+				} else if !slices.Equal(templateNamesOf(replaced), templateNamesOf(withParamsAs(scalar.Value, "a"))) {
+					// A step name may hold a hyphen, so {steps.bui{param.x}.n} is
+					// a well-formed placeholder with a hyphen in the param's place.
+					p.add(scalar.Line, "the text %q is not valid once a param is filled in: a param cannot complete the name of a placeholder", cutRunes(scalar.Value, maxExcerptRunes))
+					p.problems[len(p.problems)-1].step = stepNameOf(node)
 				}
 			}
 			// when and the payload of lambda-invoke hold placeholders too, but are
@@ -128,6 +133,13 @@ func ParseSteps(file string, data []byte) (steps StepsFile, problems Problems) {
 		})
 	}
 	return steps, p.problems.Sorted()
+}
+
+// templateNamesOf lists the placeholder names of a text, none when it is not
+// a well-formed template.
+func templateNamesOf(s string) []string {
+	names, _ := TemplateNames(s)
+	return names
 }
 
 // params reads the optional list of param names.
@@ -426,6 +438,7 @@ func (x *expander) expand(item *yaml.Node) (expansion, bool) {
 	as := p.name(asNode, "as")
 	includeWhen := ""
 	if node := fields["when"]; node != nil {
+		p.refuseOutputsIn(node, "when")
 		includeWhen = p.when(node, fmt.Sprintf("include %q", cutRunes(text, maxExcerptRunes)))
 	}
 	var includeNeeds []Need
@@ -493,6 +506,12 @@ func (x *expander) paramValues(item, with *yaml.Node, params []string, shown str
 				// param.
 				if _, err := ParseTemplate(node.Value); err != nil {
 					p.add(node.Line, "include %q: with value for %q is not valid text: %v", shown, key.Value, err)
+					continue
+				}
+				// A value is the same text in every step that uses the param, in
+				// fields that may not read an output too.
+				if ref := firstOutputRefIn(node.Value); ref != "" {
+					p.add(node.Line, "include %q: {%s} cannot be used in a with value: the value is not known when the run is planned", shown, ref)
 					continue
 				}
 				values[key.Value] = node.Value
@@ -573,6 +592,9 @@ func (x *expander) expandSteps(item *yaml.Node, text, shown, as string, includeN
 		if len(step.Needs) == 0 {
 			step.Needs = append([]Need(nil), includeNeeds...)
 		}
+		prefixOutputRefs(&step, as+"-", innerNames, func(from, name string) {
+			p.add(item.Line, "include %q, step %q: reads {steps.%s.%s}, but %q is not a step of the file", shown, original, from, name, from)
+		})
 		step.Name = as + "-" + original
 		if !namePattern.MatchString(step.Name) {
 			p.add(item.Line, "include %q, step %q: the name %q is longer than 63 characters", shown, original, step.Name)

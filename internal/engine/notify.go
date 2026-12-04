@@ -13,6 +13,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/notify"
 	"github.com/rcss-labs/yumdrake/internal/spec"
+	"github.com/rcss-labs/yumdrake/internal/steps/outputs"
 	"github.com/rcss-labs/yumdrake/internal/store"
 )
 
@@ -237,6 +238,25 @@ func (e *Engine) postMessageLeg(ctx context.Context, tx pgx.Tx, run store.Run, s
 			return ignoreLegMoved(err)
 		}
 		return store.AppendLegLine(ctx, tx, run.ID, leg.ID, "error", reason+".", now)
+	}
+	// What an earlier step wrote is known only now; the legs of the same service
+	// that the message reads are succeeded, since this leg needs them.
+	filled, lines, err := outputs.Fill(ctx, plan, func(ctx context.Context, producer string) (map[string]string, bool, error) {
+		values, err := store.LegOutputs(ctx, tx, run.ID, producer, leg.Service)
+		return values, values != nil, err
+	}, notify.EscapeSlack)
+	if err != nil {
+		reason := "could not fill in the outputs of earlier steps: " + err.Error()
+		if err := store.SettleLeg(ctx, tx, leg.ID, legFailed, reason, now); err != nil {
+			return ignoreLegMoved(err)
+		}
+		return store.AppendLegLine(ctx, tx, run.ID, leg.ID, "error", reason+".", now)
+	}
+	plan = filled
+	for _, line := range lines {
+		if err := store.AppendLegLine(ctx, tx, run.ID, leg.ID, "info", line, now); err != nil {
+			return err
+		}
 	}
 	if err := store.SettleLeg(ctx, tx, leg.ID, legSucceeded, "", now); err != nil {
 		return ignoreLegMoved(err) // another orchestrator settled it first, and queued the message with it

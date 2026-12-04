@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -32,10 +33,15 @@ func validPlaceholderName(name string) bool {
 }
 
 // validPlaceholderRef is a placeholder name as written in braces: a plain name,
-// or input.<name> for a job input. The input namespace is the only one with a dot.
+// input.<name> for a job input, or steps.<step>.<name> for an output of a
+// step. Those two namespaces are the only ones with a dot.
 func validPlaceholderRef(name string) bool {
 	if rest, ok := InputNameOf(name); ok {
 		return validPlaceholderName(rest)
+	}
+	if strings.HasPrefix(name, outputNamespace) {
+		_, _, ok := OutputRefOf(name)
+		return ok
 	}
 	return validPlaceholderName(name)
 }
@@ -121,6 +127,10 @@ func Substitute(s string, values map[string]string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return substituteParts(parts, values)
+}
+
+func substituteParts(parts []TemplatePart, values map[string]string) (string, error) {
 	var out strings.Builder
 	for _, part := range parts {
 		if part.Name == "" {
@@ -233,23 +243,206 @@ func jsonEscaped(text string) string {
 // The other placeholders are inserted as they are: their values (an
 // environment, a service, a version) hold no quote, so a value that did hold
 // one could still make the text invalid JSON; the caller checks the result.
+//
+// The outputs of steps are kept as written, to be filled in by FillOutputs
+// when the run reaches the step. A value that would then read as one is refused,
+// so that a value can never be taken for a placeholder.
 func SubstituteJSONText(s string, values map[string]string) (string, error) {
 	var out strings.Builder
 	inString := false
+	hasOutput := readsAsOutput(s)
 	for _, part := range splitJSONText(s) {
 		if part.Name == "" {
 			out.WriteString(part.Literal)
 			inString = endsInString(part.Literal, inString)
 			continue
 		}
+		if IsOutputRef(part.Name) {
+			out.WriteString("{" + part.Name + "}")
+			continue
+		}
 		value, ok := values[part.Name]
 		if !ok {
 			return "", fmt.Errorf("unknown placeholder {%s}", part.Name)
+		}
+		if hasOutput && readsAsOutput(value) {
+			return "", fmt.Errorf("the value of {%s} holds the text of an output placeholder, which would be filled in as one", part.Name)
 		}
 		if _, isInput := InputNameOf(part.Name); isInput && inString {
 			value = jsonEscaped(value)
 		}
 		out.WriteString(value)
+	}
+	// The text around a value can complete a placeholder the value began: the
+	// output placeholders must be exactly those the template wrote.
+	if !slices.Equal(outputRefNames(out.String()), outputRefNames(s)) {
+		return "", errors.New("a value filled in here would form an output placeholder with the text around it")
+	}
+	return out.String(), nil
+}
+
+// SubstituteKeepingOutputs is Substitute for the plan: every placeholder is
+// filled in except the outputs of steps, which only exist once the run is
+// under way. A text with an output comes back as a template again, in which
+// every brace of a literal or of a filled-in value is written doubled, so
+// that FillOutputs reads back exactly the outputs and nothing else. A text
+// with no output is filled in as Substitute does.
+func SubstituteKeepingOutputs(s string, values map[string]string) (string, error) {
+	parts, err := ParseTemplate(s)
+	if err != nil {
+		return "", err
+	}
+	if !hasOutputRef(parts) {
+		out, err := substituteParts(parts, values)
+		if err != nil {
+			return "", err
+		}
+		// A value must not make the text read as an output placeholder, alone or
+		// with the text around it: the field would be marked and filled in.
+		if names, err := TemplateNames(out); err == nil && namesHoldOutput(names) {
+			return "", fmt.Errorf("a value filled in here would form an output placeholder")
+		}
+		return out, nil
+	}
+	var out strings.Builder
+	for _, part := range parts {
+		switch {
+		case part.Name == "":
+			out.WriteString(escapeBraces(part.Literal))
+		case IsOutputRef(part.Name):
+			out.WriteString("{" + part.Name + "}")
+		default:
+			value, ok := values[part.Name]
+			if !ok {
+				return "", fmt.Errorf("unknown placeholder {%s}", part.Name)
+			}
+			out.WriteString(escapeBraces(value))
+		}
+	}
+	return out.String(), nil
+}
+
+func namesHoldOutput(names []string) bool {
+	for _, name := range names {
+		if IsOutputRef(name) {
+			return true
+		}
+	}
+	return false
+}
+
+// outputRefNames lists the output placeholders of JSON text, in order.
+func outputRefNames(s string) []string {
+	var refs []string
+	for _, name := range JSONTemplateNames(s) {
+		if IsOutputRef(name) {
+			refs = append(refs, name)
+		}
+	}
+	return refs
+}
+
+func escapeBraces(s string) string {
+	if !strings.ContainsAny(s, "{}") {
+		return s
+	}
+	return strings.NewReplacer("{", "{{", "}", "}}").Replace(s)
+}
+
+func hasOutputRef(parts []TemplatePart) bool {
+	for _, part := range parts {
+		if part.Name != "" && IsOutputRef(part.Name) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsOutputRef says whether a placeholder name is steps.<step>.<name>.
+func IsOutputRef(name string) bool {
+	_, _, ok := OutputRefOf(name)
+	return ok
+}
+
+// OutputRefOf splits steps.<step>.<name>. A step name has no dot and neither
+// has an output name, so the first dot after "steps." divides them.
+func OutputRefOf(placeholder string) (step, name string, ok bool) {
+	rest, found := strings.CutPrefix(placeholder, outputNamespace)
+	if !found {
+		return "", "", false
+	}
+	step, name, found = strings.Cut(rest, ".")
+	if !found || !namePattern.MatchString(step) || !validPlaceholderName(name) {
+		return "", "", false
+	}
+	return step, name, true
+}
+
+// readsAsOutput says whether text, taken as JSON text with placeholders,
+// holds an output placeholder.
+func readsAsOutput(s string) bool {
+	for _, part := range splitJSONText(s) {
+		if part.Name != "" && IsOutputRef(part.Name) {
+			return true
+		}
+	}
+	return false
+}
+
+// FillOutputs fills in the {steps.<step>.<name>} placeholders of a text the
+// plan kept (see SubstituteKeepingOutputs) with values[step][name]. A value is
+// data: it is inserted as it is (FillPlain) or JSON-escaped (FillJSON, where an
+// output must sit inside a JSON string) and is never read for placeholders.
+// Errors name the placeholder, never a value.
+func FillOutputs(text string, values map[string]map[string]string, mode FillMode) (string, error) {
+	lookup := func(name string) (string, error) {
+		step, output, _ := OutputRefOf(name)
+		value, ok := values[step][output]
+		if !ok {
+			return "", fmt.Errorf("no value for {%s}", name)
+		}
+		return value, nil
+	}
+	var out strings.Builder
+	if mode == FillJSON {
+		inString := false
+		for _, part := range splitJSONText(text) {
+			switch {
+			case part.Name == "":
+				out.WriteString(part.Literal)
+				inString = endsInString(part.Literal, inString)
+			case !IsOutputRef(part.Name):
+				out.WriteString("{" + part.Name + "}") // text that came from a filled-in value
+			default:
+				value, err := lookup(part.Name)
+				if err != nil {
+					return "", err
+				}
+				if !inString {
+					return "", fmt.Errorf("{%s} can only be used inside a JSON string", part.Name)
+				}
+				out.WriteString(jsonEscaped(value))
+			}
+		}
+		return out.String(), nil
+	}
+	parts, err := ParseTemplate(text)
+	if err != nil {
+		return "", err
+	}
+	for _, part := range parts {
+		switch {
+		case part.Name == "":
+			out.WriteString(part.Literal)
+		case !IsOutputRef(part.Name):
+			return "", fmt.Errorf("unknown placeholder {%s}", part.Name)
+		default:
+			value, err := lookup(part.Name)
+			if err != nil {
+				return "", err
+			}
+			out.WriteString(value)
+		}
 	}
 	return out.String(), nil
 }

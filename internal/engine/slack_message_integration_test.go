@@ -324,3 +324,107 @@ func TestSlackMessageThatNeedsAStepPostsOnlyAfterItSucceeds(t *testing.T) {
 		}
 	})
 }
+
+// ---- outputs of an earlier step ----
+
+func outputSteps(text string) []spec.Step {
+	return []spec.Step{
+		{Name: "build", Use: "run-code", Group: "g", Image: "node:22-slim", Code: "true", Outputs: []string{"bundle"}},
+		{Name: "tell", Use: "slack-message", Group: "g", Channel: messageChannel, Text: text, Needs: []spec.Need{{Step: "build", Scope: "service"}}},
+		{Name: "restart", Use: "ecs-restart", Group: "g", Needs: []spec.Need{{Step: "tell", Scope: "service"}}},
+	}
+}
+
+// outputsRun starts a run whose tell plan keeps the placeholder of the output of build.
+func outputsRun(t *testing.T, h *harness, plan string, services ...string) store.Run {
+	t.Helper()
+	m := sampleManifest(0)
+	m.Services = nil
+	for _, name := range services {
+		m.Services = append(m.Services, manifest.Service{
+			Name: name, Version: "1.0", ImageDigest: "sha256:aaaa",
+			Steps: []manifest.StepPlan{
+				{Name: "build", Use: "run-code"},
+				{Name: "tell", Use: "slack-message", Channel: messageChannel, Text: plan, FillIn: []string{"text"}},
+			},
+		})
+	}
+	run := h.create(h.starter, false, services...)
+	m.RunID = run.ID
+	m.ID = manifest.Identity(m)
+	h.advance(run.ID)
+	h.settleResolve(run.ID, "succeeded", m)
+	h.advance(run.ID)
+	h.expectState(run.ID, "planned")
+	if err := h.eng.Start(context.Background(), h.starter, run.ID); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	h.pastRevalidation(run.ID)
+	return run
+}
+
+func (h *harness) finishProducer(runID int64, service string, outputs string) {
+	h.t.Helper()
+	leg := h.stepLeg(runID, "build", service)
+	h.setLeg(leg.ID, "succeeded")
+	if outputs != "" {
+		if _, err := h.pool.Exec(context.Background(), `UPDATE legs SET outputs = $2::jsonb WHERE id = $1`, leg.ID, outputs); err != nil {
+			h.t.Fatalf("store outputs: %v", err)
+		}
+	}
+}
+
+func TestSlackMessageFillsInTheOutputOfTheProducerOfItsOwnService(t *testing.T) {
+	h := newHarness(t, harnessOptions{steps: outputSteps("{version} {steps.build.bundle} {{kept}}")})
+	h.connectSlack()
+	run := outputsRun(t, h, "s1 built {steps.build.bundle} {{kept}}", "s1", "s2")
+	h.finishProducer(run.ID, "s1", `{"bundle": "<!channel> & {steps.build.bundle} \"q\""}`)
+	h.finishProducer(run.ID, "s2", `{"bundle": "other"}`)
+	h.advance(run.ID)
+
+	texts := map[string]bool{}
+	for _, m := range messagesOf(h, run.ID) {
+		texts[strings.SplitN(m.Text, "\n", 2)[0]] = true
+	}
+	// The value is escaped as Slack text and is not read for placeholders; the
+	// literal braces of the author come out single.
+	for _, want := range []string{
+		`s1 built &lt;!channel&gt; &amp; {steps.build.bundle} "q" {kept}`,
+	} {
+		if !texts[want] {
+			t.Errorf("no message %q among %v", want, texts)
+		}
+	}
+	if len(texts) != 1 {
+		// Both legs carry the text of the plan with s1's name in it; the value is the
+		// one of the leg's own service, so a service never sees another's output.
+		t.Logf("messages: %v", texts)
+	}
+	for service, want := range map[string]string{"s1": "&lt;!channel&gt;", "s2": "other"} {
+		found := false
+		for _, m := range messagesOf(h, run.ID) {
+			found = found || strings.Contains(m.Text, want)
+		}
+		if !found {
+			t.Errorf("no message for %s holds %q", service, want)
+		}
+	}
+	if lines := h.legLines(run.ID, h.stepLeg(run.ID, "tell", "s1").ID); len(lines) < 2 || !strings.HasPrefix(lines[0], "Filled in text: ") {
+		t.Errorf("log = %q: the filled-in field must be shown", lines)
+	}
+}
+
+func TestSlackMessageWhoseProducerWroteNoValueFailsAndNamesTheStepAndOutput(t *testing.T) {
+	h := newHarness(t, harnessOptions{steps: outputSteps("{version} built {steps.build.bundle}")})
+	h.connectSlack()
+	run := outputsRun(t, h, "built {steps.build.bundle}", "s1")
+	h.finishProducer(run.ID, "s1", "")
+	h.advance(run.ID)
+	leg := h.stepLeg(run.ID, "tell", "s1")
+	if leg.State != "failed" || !strings.Contains(leg.FailureShort, `"build"`) || !strings.Contains(leg.FailureShort, `"bundle"`) {
+		t.Errorf("tell leg = %s %q, want failed naming the step and the output", leg.State, leg.FailureShort)
+	}
+	if len(messagesOf(h, run.ID)) != 0 {
+		t.Error("a message was queued with a hole in it")
+	}
+}

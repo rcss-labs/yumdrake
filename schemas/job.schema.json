@@ -451,6 +451,14 @@
           "type": "boolean",
           "description": "run-code only: reuse the kept result when nothing it depends on changed. Default false."
         },
+        "outputs": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "uniqueItems": true,
+          "description": "run-code only: names of values the code appends as name=value lines to the file in $YUMDRAKE_OUTPUTS. A later step that needs this one reads them as {steps.<step>.<name>}, only in env of run-code, text of slack-message, command of ecs-run-task and payload of lambda-invoke (inside a JSON string). A value is at most 1024 characters without control characters. Values are not secret. Cannot be used with cache: true.",
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$" }
+        },
         "delete": {
           "type": "boolean",
           "description": "s3-publish only: remove live objects that are not in the new tree. Default true."

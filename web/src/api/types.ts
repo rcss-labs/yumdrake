@@ -301,6 +301,8 @@ export interface JobStep {
   memory?: number;
   retries_on_interruption?: number;
   cache?: string;
+  /** run-code: the names of the values the code writes to $YUMDRAKE_OUTPUTS for later steps. */
+  outputs?: string[];
   /** s3-publish (from, to and to_account are shared with s3-action). */
   delete?: boolean;
   last?: string[];
@@ -897,6 +899,8 @@ export interface RunLeg {
   queued_at: string | null;
   started_at: string | null;
   finished_at: string | null;
+  /** What a succeeded run-code step wrote for later steps (name to text); absent when it wrote none. */
+  outputs?: Record<string, string>;
 }
 
 export interface RunFailure {
@@ -1298,6 +1302,8 @@ export interface PlanStep {
   text_shown?: string;
   /** Present when the step may be tried again after a failed leg. */
   retry?: JobRetry;
+  /** The fields that read an output of an earlier step ("text", "payload", "command[1]", "env NAME"): filled in during the run. */
+  fill_in?: string[];
   source?: PlanSource;
   matched?: { count: number; total_size: number };
   unreadable?: boolean;

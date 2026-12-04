@@ -70,6 +70,8 @@ function actionFacts(step: JobStep): string[] {
       `Retries after an interruption: ${step.retries_on_interruption}`,
     );
   if (step.cache) facts.push(`Cache: ${step.cache}`);
+  if (step.outputs && step.outputs.length > 0)
+    facts.push(`Outputs: ${list(step.outputs)}`);
   if (step.delete !== undefined)
     facts.push(
       `Removes files not in the new tree: ${step.delete ? "yes" : "no"}`,

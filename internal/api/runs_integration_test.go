@@ -880,5 +880,23 @@ func TestRunDetailSaysWhenAWebhookWasGivenUp(t *testing.T) {
 	        VALUES ($1, 'webhook:finished', 'https://hooks.example.com/y', '{}', 'failed', 'HTTP 502', now(), now())`, id)
 	if got := f.mustDo("GET", runPath(id, ""), nil, http.StatusOK); got["webhook_failure"] != "HTTP 502" {
 		t.Errorf("webhook_failure = %v, want HTTP 502", got["webhook_failure"])
+
+func TestRunDetailShowsTheOutputsALegWrote(t *testing.T) {
+	f := newRunFixture(t)
+	id := f.newRun(f.jobID, devEnvironment, "s1")
+	f.exec(`UPDATE legs SET state = 'succeeded', outputs = '{"bundle": "3fa9c1"}'
+	        WHERE run_id = $1 AND step_id = (SELECT id FROM run_steps WHERE run_id = $1 AND name = 'config')`, id)
+
+	got := f.mustDo("GET", runPath(id, ""), nil, http.StatusOK)
+	for _, raw := range got["legs"].([]any) {
+		leg := raw.(map[string]any)
+		outputs, has := leg["outputs"].(map[string]any)
+		if leg["step"] == "config" {
+			if !has || outputs["bundle"] != "3fa9c1" {
+				t.Errorf("config leg = %v, want its outputs", leg)
+			}
+		} else if has {
+			t.Errorf("leg %v shows outputs %v it never wrote", leg["step"], outputs)
+		}
 	}
 }
