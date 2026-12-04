@@ -19,6 +19,15 @@ var secretsManagerARN = regexp.MustCompile(`^arn:aws:secretsmanager:([a-z]{2}(?:
 // requests does not become a flood of calls to AWS.
 const webhookKeyTTL = time.Minute
 
+// webhookFailureTTL is how long a failed read is kept: long enough to bound what
+// unsigned traffic can cost (one read per period per secret), short enough that
+// a brief AWS throttle does not block a trigger.
+const webhookFailureTTL = 10 * time.Second
+
+// webhookKeyReadTimeout bounds one read of a key; the read does not follow the
+// request's context, which a caller without a key can cancel at will.
+const webhookKeyReadTimeout = 5 * time.Second
+
 type keyConfigs interface {
 	For(ctx context.Context, accountID, region, sessionName string) (aws.Config, error)
 }
@@ -55,13 +64,24 @@ func (k *secretsManagerKeys) Key(ctx context.Context, arn string) ([]byte, error
 		return hit.value, hit.err
 	}
 	k.mu.Unlock()
-	value, err := k.read(ctx, arn)
-	// A failure is kept as long as a success: the key is read before the
-	// signature is checked, so without this anyone could make one call to AWS
-	// per request by posting to a trigger whose secret cannot be read. The
-	// cache holds one entry per defined secret, so it stays small.
+	// The read does not follow the request: whoever posts without a key could
+	// otherwise hang up during it and leave a cancelled read for everyone.
+	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), webhookKeyReadTimeout)
+	defer cancel()
+	value, err := k.read(readCtx, arn)
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return nil, err // says nothing about the secret: never remembered
+	}
+	// A failure is kept too, for less time than a success: the key is read before
+	// the signature is checked, so without this anyone could make one call to AWS
+	// per request by posting to a trigger whose secret cannot be read. The cache
+	// holds one entry per defined secret, so it stays small.
+	ttl := webhookKeyTTL
+	if err != nil {
+		ttl = webhookFailureTTL
+	}
 	k.mu.Lock()
-	k.cached[arn] = cachedKey{value: value, err: err, expires: k.now().Add(webhookKeyTTL)}
+	k.cached[arn] = cachedKey{value: value, err: err, expires: k.now().Add(ttl)}
 	k.mu.Unlock()
 	return value, err
 }

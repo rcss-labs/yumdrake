@@ -62,7 +62,7 @@ type webhookBody struct {
 // before the signature holds: read the body through a size limit; check the
 // timestamp; find the trigger and its key (a trigger that is not there is
 // checked against a stand-in key, so the answer and the work are the same);
-// compare the HMAC-SHA256 of "<timestamp>.<raw body>" in constant time; apply
+// compare the HMAC-SHA256 of "<timestamp>.<raw body>" in constant time;
 // parse the body; only then ask the engine for the run, which applies the rate
 // limit and records the replay digest in the transaction that creates the run.
 func (s *server) fireTrigger(w http.ResponseWriter, r *http.Request) {
