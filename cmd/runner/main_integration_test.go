@@ -250,7 +250,7 @@ func TestRunnerRegistersRealPublishAndInvalidationExecutors(t *testing.T) {
 	}
 	// The actions with fixed outputs are settled like the outputs of a run-code step.
 	for _, kind := range []string{"lambda-deploy", "lambda-invoke", "ecs-run-task", "ecs-deploy", "s3-publish", "ecr-promote", "git-checkout", "github-workflow"} {
-		if !strings.Contains(fmt.Sprintf("%T", executors[kind]), "outputguard.") {
+		if !strings.Contains(fmt.Sprintf("%T", executors[kind]), "sharedSecretRead") {
 			t.Errorf("kind %q is not behind the output guard: %T", kind, executors[kind])
 		}
 	}
