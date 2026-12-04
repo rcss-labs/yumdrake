@@ -591,3 +591,33 @@ func AutomaticRestoreOf(ctx context.Context, db DBTX, runID int64) (int64, bool,
 	}
 	return id, true, nil
 }
+
+// ChildrenOfRun lists the runs the given run's run-job legs started, in id order.
+func ChildrenOfRun(ctx context.Context, db DBTX, runID int64) ([]Run, error) {
+	rows, err := db.Query(ctx, "SELECT "+runColumns+" FROM runs WHERE started_by_run_id = $1 ORDER BY id", runID)
+	if err != nil {
+		return nil, fmt.Errorf("children of run: %w", mapError(err))
+	}
+	defer rows.Close()
+	runs := []Run{}
+	for rows.Next() {
+		r, err := scanRun(rows)
+		if err != nil {
+			return nil, fmt.Errorf("children of run: %w", mapError(err))
+		}
+		runs = append(runs, r)
+	}
+	return runs, rows.Err()
+}
+
+// ChildOfLeg returns the run the run-job leg started; found is false before it did.
+func ChildOfLeg(ctx context.Context, db DBTX, legID int64) (run Run, found bool, err error) {
+	run, err = scanRun(db.QueryRow(ctx, "SELECT "+runColumns+" FROM runs WHERE started_by_leg_id = $1", legID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Run{}, false, nil
+	}
+	if err != nil {
+		return Run{}, false, fmt.Errorf("child of leg: %w", mapError(err))
+	}
+	return run, true, nil
+}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/rcss-labs/yumdrake/internal/auth"
@@ -289,4 +290,41 @@ func checkTreeAuthority(p auth.Principal, action auth.Action, run store.Run) err
 		}
 	}
 	return nil
+}
+
+// dropSucceededRunJobs removes from a prepared re-run the run-job steps whose
+// job the earlier run ran to success: their legs are marked succeeded (the earlier child is their run output) and their jobs
+// leave the tree, so the new run neither starts them nor asks anyone to approve
+// them again. (Locks merged for them stay: holding more than needed is safe.)
+func dropSucceededRunJobs(pr prepared, succeeded map[string]int64) prepared {
+	if len(succeeded) == 0 {
+		return pr
+	}
+	kept := make([]PlannedChild, 0, len(pr.tree))
+	for _, child := range pr.tree {
+		if succeeded[child.Step] == 0 {
+			kept = append(kept, child)
+		}
+	}
+	pr.tree = kept
+	pr.treeApproval = false
+	for _, child := range kept {
+		if child.ApprovalNeeds {
+			pr.treeApproval = true
+		}
+	}
+	for i, step := range pr.built.Steps {
+		if step.Use != "run-job" || succeeded[step.Name] == 0 {
+			continue
+		}
+		for j := range pr.built.Legs {
+			// The leg is already done: what needs it is not held back, and what reads
+			// its outputs finds the earlier child.
+			if l := &pr.built.Legs[j]; l.StepID != nil && *l.StepID == int64(i) {
+				l.State = legSucceeded
+				l.Outputs = map[string]string{"run": strconv.FormatInt(succeeded[step.Name], 10), "result": "succeeded"}
+			}
+		}
+	}
+	return pr
 }

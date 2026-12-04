@@ -356,6 +356,9 @@ func (e *Engine) moveTo(ctx context.Context, tx pgx.Tx, run store.Run, state, re
 			return err
 		}
 		o.finished = true
+		if run.StartedByRunID != nil {
+			o.extraRuns = append(o.extraRuns, *run.StartedByRunID)
+		}
 	}
 	o.runChanged = true
 	return nil

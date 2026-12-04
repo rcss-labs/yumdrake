@@ -86,12 +86,12 @@ func InsertLeg(ctx context.Context, tx DBTX, l Leg) (Leg, error) {
 	got, err := scanLeg(tx.QueryRow(ctx,
 		`INSERT INTO legs (run_id, step_id, kind, service, version, state, attempt, generation, runner_id,
 			lease_until, cancel_requested, resume, result, failure_short, failure_detail,
-			queued_at, started_at, finished_at, input, try, retry_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
+			queued_at, started_at, finished_at, input, try, retry_at, outputs)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
 		 RETURNING `+legColumns,
 		l.RunID, l.StepID, l.Kind, l.Service, l.Version, l.State, l.Attempt, l.Generation, l.RunnerID,
 		dbTimePtr(l.LeaseUntil), l.CancelRequested, l.Resume, l.Result, l.FailureShort, l.FailureDetail,
-		dbTimePtr(l.QueuedAt), dbTimePtr(l.StartedAt), dbTimePtr(l.FinishedAt), l.Input, l.Try, dbTimePtr(l.RetryAt)))
+		dbTimePtr(l.QueuedAt), dbTimePtr(l.StartedAt), dbTimePtr(l.FinishedAt), l.Input, l.Try, dbTimePtr(l.RetryAt), l.Outputs))
 	if err != nil {
 		return Leg{}, fmt.Errorf("insert leg: %w", mapError(err))
 	}
@@ -207,7 +207,8 @@ func ActiveLegsOfOtherRuns(ctx context.Context, db DBTX, runID int64, environmen
 		        count(*) FILTER (WHERE $3 <> '' AND r.aws_account = $3)
 		 FROM legs l JOIN runs r ON r.id = l.run_id
 		 WHERE l.run_id <> $1 AND l.state IN ('queued', 'claimed', 'running')
-		   AND (r.environment = $2 OR ($3 <> '' AND r.aws_account = $3))`,
+		   AND (r.environment = $2 OR ($3 <> '' AND r.aws_account = $3))
+		   AND NOT EXISTS (SELECT 1 FROM run_steps st WHERE st.id = l.step_id AND st.use = 'run-job')`,
 		runID, environment, awsAccount).Scan(&inEnvironment, &inAccount)
 	if err != nil {
 		return 0, 0, fmt.Errorf("active legs of other runs: %w", mapError(err))
@@ -385,7 +386,8 @@ func SettleLeg(ctx context.Context, tx DBTX, legID int64, state, failureShort st
 func LegOutputs(ctx context.Context, db DBTX, runID int64, stepName, service string) (map[string]string, error) {
 	var outputs map[string]string
 	err := db.QueryRow(ctx, `SELECT l.outputs FROM legs l JOIN run_steps st ON st.id = l.step_id
-		WHERE l.run_id = $1 AND st.name = $2 AND l.service = $3 AND l.state = 'succeeded'`, runID, stepName, service).Scan(&outputs)
+		WHERE l.run_id = $1 AND st.name = $2 AND l.state = 'succeeded'
+		  AND (l.service = $3 OR st.use = 'run-job')`, runID, stepName, service).Scan(&outputs)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -393,4 +395,47 @@ func LegOutputs(ctx context.Context, db DBTX, runID int64, stepName, service str
 		return nil, fmt.Errorf("leg outputs: %w", mapError(err))
 	}
 	return outputs, nil
+}
+
+// StartChildLeg moves a pending run-job leg to running: it now waits for the run
+// it started, and no runner ever holds it. It is conditional on the leg still
+// being pending, so two orchestrators cannot both start the child: the loser
+// gets ErrLegMoved and changes nothing.
+func StartChildLeg(ctx context.Context, tx DBTX, legID int64, at time.Time) error {
+	tag, err := tx.Exec(ctx, `UPDATE legs SET state = 'running', started_at = $2 WHERE id = $1 AND state = 'pending'`, legID, dbTime(at))
+	if err != nil {
+		return fmt.Errorf("start child leg: %w", mapError(err))
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("start child leg: %w", ErrLegMoved)
+	}
+	return nil
+}
+
+// SettleChildLeg ends a run-job leg that waits for its child: succeeded, failed
+// or cancelled, with the fixed outputs of the step. It is conditional on the leg
+// still running and never held by a runner, so a leg is settled once.
+func SettleChildLeg(ctx context.Context, tx DBTX, legID int64, state, failureShort string, outputs map[string]string, at time.Time) error {
+	if state != "succeeded" && state != "failed" && state != "cancelled" {
+		return fmt.Errorf("settle child leg: %w: %q is not an outcome", ErrInvalid, state)
+	}
+	tag, err := tx.Exec(ctx,
+		`UPDATE legs SET state = $2, failure_short = $3, outputs = $4, finished_at = $5
+		 WHERE id = $1 AND state = 'running' AND runner_id = ''`, legID, state, failureShort, outputs, dbTime(at))
+	if err != nil {
+		return fmt.Errorf("settle child leg: %w", mapError(err))
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("settle child leg: %w", ErrLegMoved)
+	}
+	return nil
+}
+
+// SetLegFailureShort writes the reason a leg will end with, for a leg that is
+// still running (the timeout of a run-job leg that waits for its child to stop).
+func SetLegFailureShort(ctx context.Context, tx DBTX, legID int64, reason string) error {
+	if _, err := tx.Exec(ctx, "UPDATE legs SET failure_short = $2, cancel_requested = true WHERE id = $1", legID, reason); err != nil {
+		return fmt.Errorf("set leg failure reason: %w", mapError(err))
+	}
+	return nil
 }

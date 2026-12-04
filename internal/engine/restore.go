@@ -121,6 +121,20 @@ func (e *Engine) planRestore(ctx context.Context, db store.DBTX, p auth.Principa
 	if !isFinalRunState(source.State) {
 		return restorePrepared{}, fmt.Errorf("restore run %d: %w: it is %s; restore it when it has finished", sourceRunID, ErrWrongState, source.State)
 	}
+	children, err := store.ChildrenOfRun(ctx, db, source.ID)
+	if err != nil {
+		return restorePrepared{}, fmt.Errorf("restore run %d: %w", sourceRunID, err)
+	}
+	if len(children) > 0 {
+		// Restoring a tree (the children's restore runs in reverse order, then the
+		// parent's, under one approval) is not built yet. Restoring only the parent
+		// would leave the jobs it started as they are, so it is refused.
+		ids := make([]string, len(children))
+		for i, c := range children {
+			ids[i] = fmt.Sprintf("#%d", c.ID)
+		}
+		return restorePrepared{}, fmt.Errorf("restore run %d: %w: it started other runs (%s); restore each of them from its own run page, last started first, then this one", sourceRunID, ErrWrongState, strings.Join(ids, ", "))
+	}
 	if len(source.Manifest) == 0 {
 		return restorePrepared{}, nothingToRestoreError{fmt.Errorf("restore run %d: %w: it has no plan, so there is nothing to restore", sourceRunID, ErrWrongState)}
 	}
@@ -412,8 +426,25 @@ func (e *Engine) RerunSelection(ctx context.Context, p auth.Principal, sourceRun
 	}
 	afterwards := afterStepPhases(steps) // the new run has the after-steps of its own; these say nothing about the services
 	versions := map[string]string{}      // the version of each service with a leg that did not succeed
+	runJobSteps := map[int64]bool{}
+	for _, s := range steps {
+		runJobSteps[s.ID] = s.Use == "run-job"
+	}
+	unfinishedChild := ""
 	for _, leg := range legs {
 		if isAfterLeg(leg, afterwards) {
+			continue
+		}
+		if leg.StepID != nil && runJobSteps[*leg.StepID] {
+			// Not a service: the new run starts the job again only when the earlier
+			// run of it did not succeed (see dropSucceededRunJobs).
+			if leg.State != legSucceeded && unfinishedChild == "" {
+				if child, found, err := store.ChildOfLeg(ctx, e.db, leg.ID); err == nil && found {
+					unfinishedChild = fmt.Sprintf("run #%d of job %s did not succeed", child.ID, child.JobID)
+				} else {
+					unfinishedChild = "a job it starts did not run"
+				}
+			}
 			continue
 		}
 		if leg.Kind == "step" && (leg.State == legFailed || leg.State == legSkipped || leg.State == legCancelled) {
@@ -429,6 +460,9 @@ func (e *Engine) RerunSelection(ctx context.Context, p auth.Principal, sourceRun
 				why = "; only steps that run after the run (on_failure, on_success, always) failed, and they are not re-run on their own"
 				break
 			}
+		}
+		if unfinishedChild != "" {
+			why = "; only a job the run starts did not succeed (" + unfinishedChild + "): run that job again from its own run"
 		}
 		return 0, "", nil, fmt.Errorf("re-run failed services of run %d: %w: no service of run #%d failed, was skipped or was cancelled%s", sourceRunID, ErrWrongState, sourceRunID, why)
 	}
@@ -469,5 +503,46 @@ func (e *Engine) CreateRerun(ctx context.Context, p auth.Principal, sourceRunID 
 	if err != nil {
 		return store.Run{}, fmt.Errorf("re-run failed services of run %d: %w", sourceRunID, err)
 	}
-	return e.create(ctx, p, jobSourceID, envName, sel, inputs, via, autoStart, &sourceRunID)
+	return e.createRerun(ctx, p, jobSourceID, envName, sel, inputs, via, autoStart, source)
+}
+
+// createRerun is create for a re-run: a run-job step whose job the source run
+// ran to success is not started again, so a release does not redo the part
+// that went well. It is skipped in the new run, with its pinned job left out.
+func (e *Engine) createRerun(ctx context.Context, p auth.Principal, jobSourceID int64, envName string, sel Selection, inputs map[string]string, via string, autoStart bool, source store.Run) (store.Run, error) {
+	prepared, err := e.prepare(ctx, e.db, p, jobSourceID, envName, sel, inputs)
+	if err != nil {
+		return store.Run{}, err
+	}
+	steps, err := store.StepsOfRun(ctx, e.db, source.ID)
+	if err != nil {
+		return store.Run{}, err
+	}
+	legs, err := store.LegsOfRun(ctx, e.db, source.ID)
+	if err != nil {
+		return store.Run{}, err
+	}
+	succeeded := map[string]int64{}
+	nameOf := map[int64]store.RunStep{}
+	for _, s := range steps {
+		nameOf[s.ID] = s
+	}
+	for _, l := range legs {
+		if l.StepID != nil && nameOf[*l.StepID].Use == "run-job" && l.State == legSucceeded {
+			if child, found, err := store.ChildOfLeg(ctx, e.db, l.ID); err == nil && found {
+				succeeded[nameOf[*l.StepID].Name] = child.ID
+			}
+		}
+	}
+	prepared = dropSucceededRunJobs(prepared, succeeded)
+	var created store.Run
+	err = e.inTx(ctx, 0, func(tx pgx.Tx, o *outcome) error {
+		created, err = e.createIn(ctx, tx, prepared, p, via, autoStart, &source.ID, nil, nil, "")
+		return err
+	})
+	if err != nil {
+		return store.Run{}, err
+	}
+	e.publish(ctx, created.ID, outcome{runChanged: true, legsQueued: true})
+	return created, nil
 }

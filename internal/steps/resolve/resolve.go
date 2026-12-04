@@ -321,6 +321,19 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 			}
 		}
 	}
+	if run.Kind != "restore" {
+		tree, err := engine.DecodeTree(run.Tree)
+		if err != nil {
+			return failed("could not read the jobs the run starts", err.Error())
+		}
+		if m.Children, err = x.resolveChildren(ctx, env, run, active, tree, ""); err != nil {
+			if ctx.Err() != nil {
+				return failed("resolving was interrupted", ctx.Err().Error())
+			}
+			env.Log("error", "Could not plan the jobs the run starts: "+err.Error())
+			return failed("could not plan the jobs the run starts", err.Error())
+		}
+	}
 	m.ID = manifest.Identity(m)
 	encoded, err := json.Marshal(m)
 	if err != nil {
@@ -488,6 +501,9 @@ type resolution struct {
 	configFallback bool
 	// inputs are the values of the job's inputs, fixed when the run was created.
 	inputs map[string]string
+	// artifactPrefix keeps the copies a child job's plan stores apart from the
+	// run's own ("" for the run itself).
+	artifactPrefix string
 
 	mu      sync.Mutex
 	clients map[string]*clientsEntry // by account and region
@@ -1027,7 +1043,7 @@ func (s *serviceRun) put(ctx context.Context, item *manifest.ConfigItem, previou
 		label = item.Name + " previous copy"
 	}
 	err := s.call(ctx, "artifacts:Put", label, func(ctx context.Context) (callErr error) {
-		key, sum, callErr = s.r.x.d.Artifacts.Put(ctx, s.r.run.ID, s.t.name, item.Kind, item.Name, previous, content.data)
+		key, sum, callErr = s.r.x.d.Artifacts.Put(ctx, s.r.run.ID, s.r.artifactPrefix+s.t.name, item.Kind, item.Name, previous, content.data)
 		return callErr
 	})
 	switch {

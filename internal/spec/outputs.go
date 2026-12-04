@@ -58,6 +58,7 @@ var fixedOutputs = map[string][]string{
 	"ecr-promote":     {"image_digest"},
 	"git-checkout":    {"commit"},
 	"github-workflow": {"run_url", "conclusion"},
+	"run-job":         {"run", "result"},
 }
 
 // outsideOutputs are the fixed outputs whose value comes from outside

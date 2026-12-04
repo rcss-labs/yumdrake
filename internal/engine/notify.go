@@ -140,7 +140,9 @@ func (e *Engine) describeOutcome(ctx context.Context, tx pgx.Tx, event *notify.E
 	stepPosition := map[int64]int{}
 	afterwards := afterStepPhases(steps)
 	stepOrder := map[string]int{}
+	runJobStep := map[int64]bool{}
 	for _, s := range steps {
+		runJobStep[s.ID] = s.Use == "run-job"
 		stepName[s.ID] = s.Name
 		stepPosition[s.ID] = s.Position
 		stepOrder[s.Name] = s.Position
@@ -151,6 +153,23 @@ func (e *Engine) describeOutcome(ctx context.Context, tx pgx.Tx, event *notify.E
 	failurePosition := map[string]int{}
 	for _, l := range legs {
 		if l.Kind != "step" || l.StepID == nil {
+			continue
+		}
+		if runJobStep[*l.StepID] {
+			// Not a service: the message names the run it started instead.
+			if child, found, err := store.ChildOfLeg(ctx, tx, l.ID); err != nil {
+				return err
+			} else if found {
+				event.ChildRuns = append(event.ChildRuns, notify.ChildRun{Run: child.ID, Job: child.JobID, Result: child.State})
+			}
+			if l.State == legFailed || l.State == legUnknown {
+				failure := notify.Failure{Service: stepName[*l.StepID], Step: stepName[*l.StepID], Short: l.FailureShort}
+				if _, after := afterwards[*l.StepID]; after {
+					event.AlsoFailed = append(event.AlsoFailed, failure)
+				} else {
+					event.Failures = append(event.Failures, failure)
+				}
+			}
 			continue
 		}
 		if _, after := afterwards[*l.StepID]; after {
@@ -187,7 +206,7 @@ func (e *Engine) describeOutcome(ctx context.Context, tx pgx.Tx, event *notify.E
 	for _, f := range firstFailure {
 		event.Failures = append(event.Failures, f)
 	}
-	sort.Slice(event.Failures, func(i, j int) bool { return event.Failures[i].Service < event.Failures[j].Service })
+	sort.SliceStable(event.Failures, func(i, j int) bool { return event.Failures[i].Service < event.Failures[j].Service })
 	sort.SliceStable(event.AlsoFailed, func(i, j int) bool {
 		a, b := event.AlsoFailed[i], event.AlsoFailed[j]
 		if stepOrder[a.Step] != stepOrder[b.Step] {

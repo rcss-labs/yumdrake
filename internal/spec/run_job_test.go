@@ -101,7 +101,9 @@ func runJobJob(id string, steps ...Step) Job {
 	return job
 }
 
-func runStep(name, child string) Step { return Step{Name: name, Use: "run-job", Job: child, Versions: "same"} }
+func runStep(name, child string) Step {
+	return Step{Name: name, Use: "run-job", Job: child, Versions: "same"}
+}
 
 func TestCheckRunJobsCyclesAndDepth(t *testing.T) {
 	a := runJobJob("a", runStep("go-b", "b"))
