@@ -242,3 +242,27 @@ func TestRunsShowMarksTheStepsThatRunAfterTheRun(t *testing.T) {
 		t.Errorf("an ordinary step is marked:\n%s", stdout)
 	}
 }
+
+func TestRunsShowNamesTheRunsARunJobStepStarted(t *testing.T) {
+	h, api := apiHarness(t)
+	detail := runDetailFixture(12, "running")
+	detail["started_runs"] = []map[string]any{
+		{"step": "frontends", "visible": true, "run": 13, "job_id": "deploy-frontends", "state": "running"},
+		{"step": "cache", "visible": false},
+	}
+	api.reply("GET /api/v1/runs/{id}", 200, detail)
+	code, stdout, stderr := h.run("runs", "show", "12")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	contains(t, "runs show", stdout, "Started run 13 of job deploy-frontends from step frontends: running", "Step cache started a run you may not look into")
+	if strings.Contains(stdout, "cache: running") {
+		t.Errorf("the hidden run's content is shown: %s", stdout)
+	}
+
+	child := runDetailFixture(13, "running")
+	child["started_by_run"] = 12
+	api.reply("GET /api/v1/runs/{id}", 200, child)
+	_, stdout, _ = h.run("runs", "show", "13")
+	contains(t, "child", stdout, "Started by run 12")
+}

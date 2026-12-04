@@ -10,6 +10,7 @@
 package sync
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -189,7 +190,10 @@ func (e *Engine) syncJob(ctx context.Context, jobSourceID int64, accept *MoveAcc
 	// A person accepting a pending folder move reads the file again, so the
 	// move is decided on the file as it is now.
 	acceptingPending := accept != nil && job.PendingFolder != ""
-	if head == newestSeenCommit(job) && job.CheckedAt != nil && !job.CheckedAt.Before(snapshot.ActivatedAt) && !acceptingPending {
+	// A job refused because the job it starts is not registered (yet) is read
+	// again every round: the child may appear without this file changing.
+	waitingForJob := bytes.Contains(job.Problems, []byte("which is not a job of this repository"))
+	if head == newestSeenCommit(job) && job.CheckedAt != nil && !job.CheckedAt.Before(snapshot.ActivatedAt) && !acceptingPending && !waitingForJob {
 		return store.TouchJobChecked(ctx, e.pool, job.ID, e.now())
 	}
 

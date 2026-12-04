@@ -171,7 +171,9 @@ type runSummaryView struct {
 	TriggerID   *int64 `json:"trigger_id"`
 	TriggerName string `json:"trigger_name"`
 	// RestoreOf is the run a restore restores; null for any other run.
-	RestoreOf      *int64     `json:"restore_of"`
+	RestoreOf *int64 `json:"restore_of"`
+	// StartedByRun is the run whose run-job step started this one; null for any other run.
+	StartedByRun   *int64     `json:"started_by_run"`
 	CreatedAt      time.Time  `json:"created_at"`
 	StateChangedAt time.Time  `json:"state_changed_at"`
 	StartedAt      *time.Time `json:"started_at"`
@@ -207,6 +209,10 @@ type runDetailView struct {
 	// AutomaticRestoreRun is the restore run this run started by itself
 	// (on_failure.restore); null when none.
 	AutomaticRestoreRun *int64 `json:"automatic_restore_run"`
+	// StartedRuns are the runs the run's run-job steps started, in the order
+	// they were started; always a list. A run the viewer may not see into is
+	// listed without its content (see startedRunView).
+	StartedRuns []startedRunView `json:"started_runs"`
 	// SkippedSteps are the steps the plan leaves out for some services because
 	// their when is false there; always a list.
 	SkippedSteps []skippedStepView `json:"skipped_steps"`
@@ -277,7 +283,7 @@ func summarizeRun(r store.Run, names store.RunNames) runSummaryView {
 	return runSummaryView{
 		ID: r.ID, Kind: r.Kind, JobSourceID: r.JobSourceID, JobID: r.JobID, JobName: names.JobName, Environment: r.Environment, Label: r.Label,
 		State: r.State, WaitReason: r.WaitReason, EndReason: r.EndReason, ManifestID: r.ManifestID,
-		RequestedBy: r.RequestedBy, RequestedByName: names.RequestedByName, Via: r.Via, ScheduleID: r.ScheduleID, ScheduleName: names.ScheduleName, TriggerID: r.TriggerID, TriggerName: names.TriggerName, RestoreOf: restoreOf, CreatedAt: r.CreatedAt, StateChangedAt: r.StateChangedAt,
+		RequestedBy: r.RequestedBy, RequestedByName: names.RequestedByName, Via: r.Via, ScheduleID: r.ScheduleID, ScheduleName: names.ScheduleName, TriggerID: r.TriggerID, TriggerName: names.TriggerName, RestoreOf: restoreOf, StartedByRun: r.StartedByRunID, CreatedAt: r.CreatedAt, StateChangedAt: r.StateChangedAt,
 		StartedAt: r.StartedAt, FinishedAt: r.FinishedAt,
 	}
 }
@@ -622,8 +628,11 @@ func (s *server) respondRun(w http.ResponseWriter, r *http.Request, id int64, st
 	if err == nil {
 		var detail runDetailView
 		if detail, err = s.buildDetail(r.Context(), run); err == nil {
-			writeJSON(w, status, detail)
-			return
+			p, _ := PrincipalFrom(r.Context())
+			if detail.StartedRuns, err = s.startedRuns(r.Context(), p, run); err == nil {
+				writeJSON(w, status, detail)
+				return
+			}
 		}
 	}
 	s.internalError(w, r, err)

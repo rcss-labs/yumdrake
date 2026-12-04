@@ -4,6 +4,7 @@ import type {
   Check,
   ConfigItem,
   Plan,
+  PlanChild,
   PlanService,
   PlanStep,
   RunDetail,
@@ -408,10 +409,45 @@ export function PlanPanel({ run }: { run: RunDetail }) {
             empty={<p className="plan-old">The plan changes no services.</p>}
             minWidth={640}
           />
+          <ChildPlans children={plan.children ?? []} />
         </div>
       </details>
       {/* Outside the details, like the failed checks: in a finished run the card is closed and this explains what is missing. */}
       <SkippedSteps run={run} />
     </Card>
+  );
+}
+
+/** The plans of the jobs a run starts, under the run's own plan (approved together with it). */
+function ChildPlans({ children }: { children: PlanChild[] }) {
+  if (children.length === 0) return null;
+  return (
+    <div className="plan-children">
+      {children.map((child) => (
+        <div key={child.step} className="plan-child">
+          {child.visible && child.plan ? (
+            <>
+              <p>
+                <strong>{`Step ${child.step} starts job ${child.job}`}</strong>
+                {child.plan.checks.some((check) => check.status === "failed")
+                  ? ". Some of its checks failed."
+                  : "."}
+              </p>
+              <ul>
+                {child.plan.services.map((service) => (
+                  <li key={service.name}>
+                    <span className="mono">{service.name}</span>{" "}
+                    <span className="mono">{service.version}</span>
+                  </li>
+                ))}
+              </ul>
+              <ChildPlans children={child.plan.children ?? []} />
+            </>
+          ) : (
+            <p>{`Step ${child.step} starts a job you may not look into.`}</p>
+          )}
+        </div>
+      ))}
+    </div>
   );
 }
