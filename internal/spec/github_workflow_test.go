@@ -239,3 +239,40 @@ steps:
 	_, problems, _ = includeRun(t, use, map[string]string{path: bad})
 	expectProblem(t, problems, "params of the file do not list")
 }
+
+func TestInputPlaceholdersInAWorkflowStep(t *testing.T) {
+	inv := genericInventory(t, apiService, siteService)
+	const inputs = "  branch: {type: text, required: true}\n  suite: {type: text, required: true}\n"
+	const head = "  - {name: e2e, use: github-workflow, group: site, "
+	cases := []struct{ name, step, fragment string }{
+		{"in ref and in an input value", head + `repo: example-org/e2e, workflow: smoke.yml, ref: "{input.branch}", inputs: {suite: "{input.suite}"}}`, ""},
+		{"an unknown input in ref", head + `repo: example-org/e2e, workflow: smoke.yml, ref: "{input.nope}"}`, "{input.nope} is not an input of this job"},
+		{"in repo", head + `repo: "example-org/{input.suite}", workflow: smoke.yml}`, "placeholders are not allowed"},
+		{"in workflow", head + `repo: example-org/e2e, workflow: "{input.suite}.yml"}`, "placeholders are not allowed"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			job, problems := ParseJob("jobs/frontend.yaml", []byte(withInputs(inputs, siteGroup, tc.step+"\n")))
+			if tc.fragment != "" && len(problems) > 0 {
+				expectProblem(t, problems, tc.fragment)
+				return
+			}
+			if len(problems) > 0 {
+				t.Fatalf("parse: %v", problems)
+			}
+			problems = ValidateJob(job, inv)
+			if tc.fragment == "" {
+				if len(problems) > 0 {
+					t.Fatalf("validate: %v", problems)
+				}
+				return
+			}
+			expectProblem(t, problems, tc.fragment)
+		})
+	}
+	step := Step{Use: "github-workflow", Repo: "example-org/e2e", Workflow: "smoke.yml", Ref: "{input.branch}", Inputs: map[string]string{"suite": "{input.suite}"}}
+	filled, err := step.Expand(map[string]string{"input.branch": "release/1", "input.suite": "smoke"})
+	if err != nil || filled.Ref != "release/1" || filled.Inputs["suite"] != "smoke" {
+		t.Errorf("filled = %+v, %v", filled, err)
+	}
+}
