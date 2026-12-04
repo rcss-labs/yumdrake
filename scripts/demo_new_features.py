@@ -817,7 +817,8 @@ def t_run_job():
     kids = started_runs(run)
     child = wait_run(kids[0]["run"], 60) if kids else {}
     text = log_text(run["id"]) if "id" in run else ""
-    slack = slack_texts(1)
+    wait_for(lambda: any(m["text"].startswith("PARENT FAILED") for m in received()["slack"]), 60, 2)
+    slack = [m["text"] for m in received()["slack"]]
     check(f"{f}: a failing child fails the parent's leg with a reason naming the child run", f"leg start-child failed; failure names run {child.get('id')}",
           describe(run) + f"; child {child.get('state')}; leg {short(json.dumps(leg(run, 'start-child')), 300)}",
           (leg(run, "start-child") or {}).get("state") == "failed" and str(child.get("id")) in json.dumps(leg(run, "start-child")) + text and child.get("state") == "failed")

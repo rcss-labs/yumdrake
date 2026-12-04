@@ -80,13 +80,13 @@ compose() {
 }
 
 if [ "$action" = "down" ]; then
-	"$repo_root/scripts/floci-clean.sh" --network "$network"
 	# Floci's registries all use one Docker volume (floci-aws-ecr-registry-data): an image that is already there under
 	# the same repository and tag is not pushed again, so a rebuilt demo binary would never reach it. Only the
 	# repositories this feature copy creates and no other demo has (see cmd/yumdrake-demo/features.go) are emptied.
 	for repository in yd-batch-demo-dev yd-promote-src-demo; do
 		docker exec "$registry_name" sh -c "rm -rf /var/lib/registry/docker/registry/v2/repositories/*/*/$repository" >/dev/null 2>&1 || true
 	done
+	"$repo_root/scripts/floci-clean.sh" --network "$network"
 	docker rm -f "$registry_name" >/dev/null 2>&1 || true
 	compose down -v --remove-orphans
 	# Floci runs a task from the image the Docker daemon already holds under the same name. The copies of these two

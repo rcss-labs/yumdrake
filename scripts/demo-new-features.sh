@@ -43,4 +43,8 @@ for tool in python3 aws; do
 	command -v "$tool" >/dev/null 2>&1 || { echo "demo-new-features: $tool is required" >&2; exit 2; }
 done
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The file checks run this checkout's own `yumdrake validate`: build it again so it is never an older one.
+if command -v go >/dev/null 2>&1; then
+	(cd "$here/.." && go build -o bin/yumdrake ./cmd/yumdrake) || { echo "demo-new-features: could not build bin/yumdrake" >&2; exit 1; }
+fi
 exec python3 -I "$here/demo_new_features.py" "$base" ${pass_args[@]+"${pass_args[@]}"}
