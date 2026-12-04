@@ -29,6 +29,7 @@ func TestTheClassOfEachAction(t *testing.T) {
 		"ecs-shutdown": ChangesOwnAccountOnly, "ecs-resume": ChangesOwnAccountOnly,
 		"verify": ChangesNoAccount, "run-code": ChangesNoAccount,
 		"s3-publish": MayChangeNamedAccount, "cf-invalidation": MayChangeNamedAccount,
+		"cf-origin": MayChangeNamedAccount, "restore-cf-origin": MayChangeNamedAccount,
 		"restore-publish": MayChangeNamedAccount,
 		"ec2-action":      ChangesOwnAccountOnly, "asg-action": ChangesOwnAccountOnly,
 	}

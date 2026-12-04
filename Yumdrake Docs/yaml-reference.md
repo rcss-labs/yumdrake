@@ -271,11 +271,11 @@ steps:
 | `notify.slack` | string | No | A channel name starting with `#`. See [Set up Slack notifications](how-to/set-up-slack-notifications.md). |
 | `steps` | list | Yes | At least one step. |
 | `steps[].name` | string | Yes | A name, unique in the job. |
-| `steps[].use` | string | Yes | One of `copy-config`, `ecr-promote`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ecs-scale`, `ecs-run-task`, `log-check`, `ec2-action`, `asg-action`, `events-rule`, `lambda-deploy`, `lambda-invoke`, `github-workflow`, `s3-action`, `git-checkout`, `run-code`, `s3-publish`, `cf-invalidation` and `slack-message`. |
+| `steps[].use` | string | Yes | One of `copy-config`, `ecr-promote`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ecs-scale`, `ecs-run-task`, `log-check`, `ec2-action`, `asg-action`, `events-rule`, `lambda-deploy`, `lambda-invoke`, `github-workflow`, `s3-action`, `git-checkout`, `run-code`, `s3-publish`, `cf-invalidation`, `cf-origin` and `slack-message`. |
 | `steps[].group` | string | Yes | A group id defined in `groups`. |
 | `steps[].max_parallel` | integer | No | At least 1. How many legs of this step run at once. Not set means no limit. |
 | `steps[].when` | string | No | A one-line condition, in quotes. The step runs for a service only when it holds in the run's environment. See [When](#when). |
-| `steps[].timeout` | duration | No | On every action except `copy-config` and `log-check` (its `watch` is its length: `timeout is not allowed on log-check steps, because watch is its length`). Overrides the default wait of the action (the runner's rollout timeout for the ECS actions; 30 minutes for `s3-action`, `git-checkout`, `run-code`, `s3-publish` and `github-workflow`; 15 minutes for `cf-invalidation`). On `run-code` and `github-workflow` at most `6h`. |
+| `steps[].timeout` | duration | No | On every action except `copy-config` and `log-check` (its `watch` is its length: `timeout is not allowed on log-check steps, because watch is its length`). Overrides the default wait of the action (the runner's rollout timeout for the ECS actions; 30 minutes for `s3-action`, `git-checkout`, `run-code`, `s3-publish` and `github-workflow`; 15 minutes for `cf-invalidation`; 20 minutes for `cf-origin`). On `run-code` and `github-workflow` at most `6h`, on `cf-origin` at most `1h`. |
 | `steps[].retry` | mapping | No | Only on `verify`, `git-checkout`, `run-code`, `cf-invalidation`, `ecs-scale`, `ecr-promote` and `s3-action` with `do: get`. Tries a failed leg again. See [retry](#retry). |
 | `steps[].retry.attempts` | integer | With `retry` | The total number of tries, 2 to 5. |
 | `steps[].retry.wait` | duration | No | The pause before each new try, `0s` to `10m`. Default `10s`. |
@@ -328,13 +328,16 @@ The fields of the actions for files, builds and websites. Each is allowed only o
 | `steps[].secrets` | mapping | `run-code` | Up to 32 entries of environment variable name to secret name, for example `NPM_TOKEN: npm_token`. Names follow the rules of `env` names and may not also be in `env`; a value is a secret defined under **Admin, Secrets** (`[a-z][a-z0-9_]{0,62}`). Placeholders are not filled in on either side. The plan pins each secret's ARN; the code gets the value as the variable, and the value is masked as `***` in the run log. A value shorter than 4 characters is refused. See [Manage secrets](how-to/manage-secrets.md). |
 | `steps[].cpu`, `steps[].memory` | integer | `run-code` | A Fargate size, memory in MiB. Default 2048 and 4096. |
 | `steps[].retries_on_interruption` | integer | `run-code` | 0 to 5. How many times to start the task again when Spot takes it. Default 2. |
-| `steps[].cache` | boolean | `run-code` | `true` reuses the kept paths when everything the code can see is the same. |
+| `steps[].cache` | boolean | `run-code` | `true` reuses the kept paths when everything the code can see is the same. Not allowed together with `outputs`: a reused build runs no code, so it has no outputs (`outputs cannot be used together with cache: true`). |
+| `steps[].outputs` | list | `run-code` | 1 to 20 output names (`[a-z][a-z0-9_]*`, at most 32 characters). The code appends `name=value` lines to the file named by `$YUMDRAKE_OUTPUTS`; later steps of the same group read them as `{steps.<step>.<name>}`. See [Outputs](#outputs). |
 | `steps[].delete` | boolean | `s3-publish` | Default `true`: remove live files the folder lacks. |
 | `steps[].last` | list | `s3-publish` | Glob patterns of files uploaded after the others. Default `["*.html"]`; `[]` means no file goes last. At most 100. |
 | `steps[].cache_control` | list | `s3-publish` | Items with `match` (a glob) and `value` (a header value of at most 256 characters). The first rule that matches a file sets its `Cache-Control`. |
 | `steps[].allow_shrink` | boolean | `s3-publish` | `true` allows publishing fewer than half the files that are live. Default `false`. |
 | `steps[].replace_all` | boolean | `s3-publish` | `true` uploads every file of the folder, even one whose live copy has the same content and headers; the plan says `replace_all: all N files will be uploaded`. Files the folder lacks are still removed when `delete` is true, and every overwritten object is saved first, so a restore works as usual. Default `false`: only new and changed files are uploaded. |
-| `steps[].distribution` | string | `cf-invalidation` | Required. `arn:aws:cloudfront::<account>:distribution/<id>`. Placeholders work. The account in it decides which connection is used. |
+| `steps[].distribution` | string | `cf-invalidation`, `cf-origin` | Required. `arn:aws:cloudfront::<account>:distribution/<id>`. Placeholders work. The account in it decides which connection is used. |
+| `steps[].behaviour` | string | `cf-origin` | Required. `default` for the default cache behaviour, otherwise the exact path pattern of an existing behaviour (for example `/app/*`). Placeholders work. |
+| `steps[].origin` | string | `cf-origin` | Required. The id of an origin, or of an origin group, the distribution already has (CloudFront accepts either as the target of a behaviour). Placeholders work. |
 | `steps[].paths` | list | `cf-invalidation` | Paths starting with `/` (or a placeholder). At most 100. Default `["/*"]`. |
 | `steps[].url` | string | `verify` | An `http://` or `https://` address (placeholders work). The step asks it on every look. |
 | `steps[].expect_status` | integer | `verify` | 100 to 599. Default 200. Needs `url`. |
@@ -368,6 +371,7 @@ What each action does:
 | `git-checkout` | Puts the files of a GitHub repository, at the commit its `ref` names, in the run's workspace folder `to`. See [git-checkout](#git-checkout). | Only if a field writes `{version}` |
 | `run-code` | Runs `code` in a one-off Fargate task in Yumdrake's own account, with the workspace entries it may read, and keeps the `keep` paths in the workspace. Exit statuses 96 to 99 are Yumdrake's (see [Troubleshooting](troubleshooting.md)). | Only if a field writes `{version}` |
 | `s3-publish` | Makes the S3 folder `to` hold exactly the files of the workspace folder `from`. Saves what it will overwrite or delete first, uploads new and changed files, or every file with `replace_all: true` (those matching `last` after the others), removes the live files the folder lacks when `delete` is true. Refuses an empty folder, a folder with fewer than half the live files unless `allow_shrink` is true, more than 100000 live objects, and a whole bucket. | Only if a field writes `{version}` |
+| `cf-origin` | Points one behaviour of a distribution at another origin and waits until the distribution is deployed. Needs `needs` between two steps on one distribution. | No |
 | `cf-invalidation` | Asks CloudFront for one invalidation of `paths` per service and waits until it is complete. | Only if a field writes `{version}` |
 | `slack-message` | Posts `text` to the Slack channel `channel` through the orchestrator, with a link to the run. Legs whose channel and filled-in text are the same post one message between them. Changes nothing in AWS. See [slack-message](#slack-message). | Only if `text` writes `{version}` |
 
@@ -423,8 +427,44 @@ A name in braces in a field that takes placeholders is filled in once for every 
 | `{run}` | The run's number. Refused in an account field (`an account cannot depend on {run}`). |
 | any var | The var of the service in that environment. |
 | `{input.name}` | The answer to the job's input `name`. See [Inputs](#inputs). Refused in an account field (`an account cannot depend on an input`). |
+| `{steps.step.name}` | The output `name` that the `run-code` step `step` wrote for the same service. Only in a few fields, and filled in during the run, not when it is planned. See [Outputs](#outputs). |
 
 Placeholders work in: `ref` (`git-checkout`, `github-workflow`), the values of `inputs` (`github-workflow`), `from` and `from_account` (`s3-action` `get`), `to` and `to_account` (`put`), `target` and `account` (`delete`), the values of `env`, `to` and `to_account` of `s3-publish`, `distribution` and `paths` of `cf-invalidation`, `url` of `verify` and `pattern` of `log-check`. They never work in a workspace path, in `image` or in `code`. `{{` and `}}` write a literal brace. An unknown name is an error (`unknown placeholder {x}`), found in every environment the job may run in when the file is read. Once filled in, an account must be 12 digits, an S3 location well formed, a distribution an ARN and a URL an `http` or `https` address.
+
+### Outputs
+
+A `run-code` step can hand a value to a later step: a bundle hash, a migration number, a URL.
+
+```yaml
+- name: build
+  use: run-code
+  group: frontends
+  image: node:22.11-slim
+  code: |
+    npm ci && npm run build
+    echo "bundle=$(cat dist/hash.txt)" >> "$YUMDRAKE_OUTPUTS"
+  outputs: [bundle]
+- name: tell
+  use: slack-message
+  group: frontends
+  channel: "#deploys"
+  text: "{service} built bundle {steps.build.bundle}"
+  needs: [build]
+```
+
+Writing. The task gets `YUMDRAKE_OUTPUTS`, the path of an empty file that is not in the workspace; the code appends one `name=value` line per output. The file is read after the code exits 0, and only then. A value is the text after the first `=`, without the line break at the end (a Windows line ending is accepted). The leg fails, with the line named and nothing stored, for: a name that is not declared (`line 2: "x" is not a declared output`), a declared name that is missing, a repeated name, a line without `=` or an empty line, a value longer than 1024 characters, a value with a control character (or an invisible formatting or line-separator character), a file larger than 16 KiB, a file that is not a plain file any more (the code removed it or made it a link), and a file that never arrived. An error never repeats a value. A step with `outputs` is never served from the cache.
+
+Not secret. Values are stored with the leg, shown on the run page and in the log (`Outputs: bundle=3fa9c1`). Do not put a secret in one. A value that contains the value of one of the step's own secrets, a line of it or its base64 form is refused, not only a value that equals it (other encodings of a secret, such as hex or URL encoding, are not recognised, so do not derive an output from a secret): the leg fails with `output "x" holds the value of a secret`, and the value is neither stored nor logged.
+
+Reading. `{steps.<step>.<name>}` in a field of a later step. The reader must need the producing step, directly or through other steps, in the same group, and the name must be declared there: `step "tell" uses {steps.build.bundle}, but does not need step "build"`, `step "build" declares no output "bundle"`, `step "tell" uses {steps.build.bundle}, but step "build" is in group "site", not in group "both"`. A producer that `when` skips for a service where the reader runs is a problem of the file. The value is the one the producing step's leg for the same service wrote; with `retry`, that of the try that succeeded. A run never uses the outputs of another run, and "Run the failed services again" starts a new run in which every step runs again.
+
+Where it may be read. Only where the value does not shape the plan: the values of `env` of `run-code`, `text` of `slack-message`, the items of `command` of `ecs-run-task` and `payload` of `lambda-invoke`. Anywhere else it is refused: `{steps.build.bundle} cannot be used in <field>: the value is not known when the run is planned`. This includes `when`, accounts, S3 locations, `group`, `needs`, `retry`, `timeout`, the `with` of an include, the default of a job input and `code` (put the value in `env` and read the variable instead). Locks, accounts and what an approver approves are the same whatever the code writes.
+
+In the plan. The placeholder stays written as it is and the plan marks the field `filled in during the run`. When the leg starts, the value is filled in and the log shows the filled-in field. The value is data: braces in it are not read as placeholders, in a `payload` it is escaped inside the JSON string (an output must be inside a string; the filled payload must still be valid JSON of at most 6000 characters, else the leg fails without sending), in a `command` it stays one list item whatever spaces or quotes it holds, and in a `slack-message` it is escaped like the other values. A value that is missing when the leg starts fails the leg, naming the step and the output. An output is escaped once only: put inside a JSON string that itself holds JSON (a string such as `"{\"a\": \"{steps.build.bundle}\"}"`), a value with a `"` changes the inner JSON. This is the same warning as for inputs, and an output has no `pattern` to restrict it: have the code write a value of a known shape (a hash, a number) when it is used like this. A value that holds one of the signed links made for the task or an `X-Amz-` parameter is refused (`output "x" holds a signed link`); an ordinary address is fine.
+
+In a steps file, a step can read the outputs of the file's own steps (`{steps.build.bundle}`); the `as` prefix of the include is applied to both sides. A `with` value cannot hold a reference.
+
+Not in this version: outputs of other actions, outputs in `when`, in S3 locations or accounts, outputs across groups or runs, and secret outputs.
 
 ### Inputs
 

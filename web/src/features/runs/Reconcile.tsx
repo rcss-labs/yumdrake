@@ -60,6 +60,10 @@ export function intendedOperation(leg: RunLeg, use: string): string {
       return `Start a GitHub workflow for ${leg.service} (open the workflow's runs in GitHub: if a run of it started by Yumdrake exists, the start went through and it must not be started again)`
     case 'restore-lambda':
       return `Point the alias of ${leg.service}'s Lambda function back (check where the alias points in the Lambda console)`
+    case 'cf-origin':
+      return `Switch the origin of a behaviour of ${leg.service}'s CloudFront distribution (check the behaviour's origin and the distribution's status in the CloudFront console)`
+    case 'restore-cf-origin':
+      return `Point the behaviour of ${leg.service}'s CloudFront distribution back at its previous origin (check the behaviour's origin in the CloudFront console)`
     case 'cf-invalidation':
       return `Invalidate the CloudFront cache for ${leg.service}`
     default:

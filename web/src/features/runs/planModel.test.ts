@@ -228,6 +228,26 @@ describe("describeStep", () => {
     expect(noWait.details).toEqual(["If it fails it is tried up to 2 times in all, without waiting."]);
   });
 
+  it("says which fields are filled in during the run, and shows the value of an output as the placeholder it is", () => {
+    const words = describeStep(
+      step({ use: "slack-message", channel: "#d", text: "built {steps.build.bundle} {{kept}}", fill_in: ["text"] }),
+    );
+    expect(words.details).toContain("text: filled in during the run");
+    expect(words.headline).toBe('Post to #d: "built {steps.build.bundle} {kept}"');
+    const run = describeStep(
+      step({ use: "run-code", image: "x", env: { HASH: "{steps.build.bundle}", PLAIN: "a" }, fill_in: ["env HASH"] }),
+    );
+    expect(run.details).toContain("env HASH: filled in during the run");
+    expect(run.details).toContain("HASH={steps.build.bundle}");
+    const task = describeStep(
+      step({ use: "ecs-run-task", container: "app", command: ["a", "{steps.build.bundle}", "{{x}}"], fill_in: ["command[1]", "command[2]"] }),
+    );
+    expect(task.headline).toContain('["a","{steps.build.bundle}","{x}"]');
+    expect(run.details.filter((line) => line.includes("filled in"))).toHaveLength(1);
+    const none = describeStep(step({ use: "slack-message", channel: "#d", text: "hi" }));
+    expect(none.details.join()).not.toContain("filled in during the run");
+  });
+
   it("words a git checkout with the ref, the shortened commit it resolved to and the workspace folder", () => {
     const words = describeStep(
       step({ use: "git-checkout", repo: "example-org/example-app", ref: "release/1.2", commit: "0123456789abcdef0123456789abcdef01234567", to: "app" }),
@@ -460,6 +480,36 @@ describe("describeStep for the lambda steps", () => {
       'The answer must contain "ok".',
       "A function error fails the step. The call is never repeated, and Restore does not cover it.",
     ]);
+  });
+
+  it("words a switch of an origin, one that changes nothing and its restore", () => {
+    const arn = "arn:aws:cloudfront::999999999999:distribution/E1";
+    const words = describeStep(
+      step({ use: "cf-origin", distribution: arn, cf_origin: { behaviour: "/app/*", now: "blue", target: "green", etag: "E2" } }),
+    );
+    expect(words.headline).toBe(`Switch behaviour /app/* of distribution ${arn} (changed with account 999999999999) from origin blue to origin green`);
+    expect(words.details.join(" ")).toContain("Restore points it back");
+    const same = describeStep(
+      step({ use: "cf-origin", distribution: arn, cf_origin: { behaviour: "default", now: "green", target: "green", etag: "E2", unchanged: true } }),
+    );
+    expect(same.headline).toBe('The behaviour already uses origin "green"; the step changes nothing');
+    const restore = describeStep(
+      step({ use: "restore-cf-origin", distribution: arn, restore_cf_origin: { source_run: 7, source_step: "switch", behaviour: "/app/*", back_to: "blue", set_origin: "green", etag: "E3" } }),
+    );
+    expect(restore.headline).toBe(`Point behaviour /app/* of distribution ${arn} back at origin blue`);
+    expect(restore.details).toEqual(["Run #7 switched it to origin green.", "If somebody switched it since, it is left as it is."]);
+  });
+
+  it("says origin group beside an id that is one", () => {
+    const arn = "arn:aws:cloudfront::999999999999:distribution/E1";
+    const words = describeStep(
+      step({ use: "cf-origin", distribution: arn, cf_origin: { behaviour: "default", now: "og-blue", target: "green", etag: "E2", now_group: true } }),
+    );
+    expect(words.headline).toContain("from origin og-blue (origin group) to origin green");
+    const back = describeStep(
+      step({ use: "restore-cf-origin", distribution: arn, restore_cf_origin: { source_run: 7, source_step: "s", behaviour: "default", back_to: "og-blue", set_origin: "green", etag: "E3", back_to_group: true } }),
+    );
+    expect(back.headline).toContain("back at origin og-blue (origin group)");
   });
 
   it("words a workflow start with the repository, ref and filled-in inputs, and says it is never started twice", () => {

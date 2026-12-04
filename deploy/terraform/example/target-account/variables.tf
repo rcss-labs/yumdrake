@@ -110,7 +110,7 @@ variable "site_bucket_names" {
 }
 
 variable "cloudfront_distribution_arns" {
-  description = "ARNs of the CloudFront distributions a cf-invalidation step may invalidate in this account (arn:aws:cloudfront::ACCOUNT:distribution/ID). The deployment role may create and read invalidations of these distributions and read the distributions themselves. Leave empty when no job invalidates a distribution here."
+  description = "ARNs of the CloudFront distributions a cf-invalidation step may invalidate, and a cf-origin step may switch an origin of, in this account (arn:aws:cloudfront::ACCOUNT:distribution/ID). The deployment role may create and read invalidations of these distributions and read the distributions themselves; with enable_cf_origin it may also read and replace their configuration. Leave empty when no job uses a distribution here."
   type        = list(string)
   default     = []
 
@@ -118,6 +118,12 @@ variable "cloudfront_distribution_arns" {
     condition     = alltrue([for arn in var.cloudfront_distribution_arns : can(regex("^arn:aws[a-z-]*:cloudfront::[0-9]{12}:distribution/[A-Z0-9]+$", arn))])
     error_message = "Give full distribution ARNs (arn:aws:cloudfront::ACCOUNT:distribution/ID), with no wildcard."
   }
+}
+
+variable "enable_cf_origin" {
+  description = "Let the deployment role read and update the configuration of the distributions named in cloudfront_distribution_arns, for cf-origin steps (and the restore of one). CloudFront replaces the whole configuration on an update, so this statement can change anything in a named distribution: name only distributions a job may switch. Leave false when no job uses cf-origin here."
+  type        = bool
+  default     = false
 }
 
 variable "enable_ec2_actions" {

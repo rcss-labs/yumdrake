@@ -56,7 +56,7 @@ func (s Step) ChangeClass() (ChangeClass, error) {
 		return ChangesOwnAccountOnly, nil
 	case "verify", "run-code", "git-checkout", "slack-message", "log-check":
 		return ChangesNoAccount, nil
-	case "s3-publish", "restore-publish", "cf-invalidation":
+	case "s3-publish", "restore-publish", "cf-invalidation", "cf-origin", "restore-cf-origin":
 		return MayChangeNamedAccount, nil
 	case "s3-action":
 		switch s.Do {
@@ -88,7 +88,7 @@ func (s Step) ChangedAccounts() []string {
 		}
 	case "s3-publish", "restore-publish":
 		account = s.ToAccount
-	case "cf-invalidation":
+	case "cf-invalidation", "cf-origin", "restore-cf-origin":
 		account, _ = DistributionAccount(s.Distribution)
 	}
 	if account == "" {

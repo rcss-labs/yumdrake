@@ -251,3 +251,15 @@ func TestLogCheckRefusesRetry(t *testing.T) {
 	_, problems := ParseJob("jobs/api.yaml", []byte(jobYAML(logsGroup, "  - {name: a, use: log-check, group: backends, pattern: ERROR, watch: 5m, retry: {attempts: 2}}\n")))
 	expectProblem(t, problems, "retry is not allowed on log-check steps: repeating them is not known to be safe")
 }
+
+// An output of an earlier step is not known when the run is planned, so it
+// cannot shape what log-check watches: not the pattern, and not the log group
+// (a logs block's group takes only a name).
+func TestLogCheckRefusesStepOutputsInItsFields(t *testing.T) {
+	step := `  - {name: w, use: log-check, group: site, pattern: 'ERROR {steps.build.bundle}', watch: 5m, needs: [build]}` + "\n"
+	_, problems := ParseJob("jobs/frontend.yaml", []byte(jobYAML(siteGroup, buildStep+step)))
+	expectProblem(t, problems, "{steps.build.bundle} cannot be used in pattern: the value is not known when the run is planned")
+
+	_, problems = ParseService("services/worker.yaml", []byte("apiVersion: yumdrake/v1\nkind: Service\nname: worker\nenvironments:\n  dev-1:\n    logs:\n      group: '{steps.build.bundle}'\n      region: eu-central-1\n"))
+	expectProblem(t, problems, "logs.group")
+}

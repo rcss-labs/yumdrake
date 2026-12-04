@@ -17,6 +17,7 @@ func TestActionNeedsVersion(t *testing.T) {
 		"s3-publish":   false,
 
 		"cf-invalidation": false,
+		"cf-origin":       false,
 		"ec2-action":      false,
 		"asg-action":      false,
 		"lambda-deploy":   false, // only the image form does, by Step.NeedsVersion

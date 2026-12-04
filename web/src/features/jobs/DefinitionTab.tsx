@@ -81,6 +81,8 @@ function actionFacts(step: JobStep): string[] {
       `Retries after an interruption: ${step.retries_on_interruption}`,
     );
   if (step.cache) facts.push(`Cache: ${step.cache}`);
+  if (step.outputs && step.outputs.length > 0)
+    facts.push(`Outputs: ${list(step.outputs)}`);
   if (step.delete !== undefined)
     facts.push(
       `Removes files not in the new tree: ${step.delete ? "yes" : "no"}`,
@@ -92,6 +94,8 @@ function actionFacts(step: JobStep): string[] {
   if (step.allow_shrink) facts.push("May publish a much smaller tree");
   if (step.replace_all) facts.push("Uploads every file, changed or not");
   if (step.distribution) facts.push(`Distribution: ${step.distribution}`);
+  if (step.behaviour) facts.push(`Behaviour: ${step.behaviour}`);
+  if (step.origin) facts.push(`Switches to origin: ${step.origin}`);
   if (step.paths && step.paths.length > 0)
     facts.push(`Invalidates: ${list(step.paths)}`);
   if (step.url) facts.push(`URL: ${step.url}`);

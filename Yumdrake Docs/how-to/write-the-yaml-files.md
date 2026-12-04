@@ -675,7 +675,10 @@ Placeholders work in these fields, and only in these:
 | `run-code` | The values of `env`. |
 | `s3-publish` | `to` and `to_account`. |
 | `cf-invalidation` | `distribution` and every item of `paths`. |
+| `cf-origin` | `distribution`, `behaviour` and `origin`. |
 | `verify` | `url`. |
+
+The output of an earlier `run-code` step, `{steps.<step>.<name>}`, works only in the values of `env` of `run-code`, `text` of `slack-message`, the items of `command` of `ecs-run-task` and `payload` of `lambda-invoke`, and is filled in when the leg starts, not when the run is planned. See [Pass a value from one step to the next](pass-a-value-from-one-step-to-the-next.md).
 
 A path in the workspace (`to` of a get, `from` of a put or a publish, `path`, `keep`) is never filled in. It must be plain text, so that the files a step reads can be matched with the files another step wrote.
 
@@ -1267,7 +1270,8 @@ steps:
 | `env:` | Optional. Environment variables for the code. Placeholders work in the values. Names starting `YD_` or `AWS_` are refused. |
 | `cpu:` and `memory:` | Optional. The size of the container. Default 2048 and 4096 (MiB). They must make a size Fargate offers, for example 2048 and 4096. |
 | `retries_on_interruption:` | Optional. How many times to start again when Spot takes the container away. Default 2, at most 5. |
-| `cache:` | Optional. `true` reuses the kept files of an earlier run when nothing that could change them is different. |
+| `cache:` | Optional. `true` reuses the kept files of an earlier run when nothing that could change them is different. Not together with `outputs:`. |
+| `outputs:` | Optional. Names of values the code hands to later steps: it appends `name=value` lines to the file `$YUMDRAKE_OUTPUTS`. See [Pass a value from one step to the next](pass-a-value-from-one-step-to-the-next.md). |
 | `timeout:` | Optional. Default 30 minutes, at most 6 hours. |
 
 What happens for each service:
@@ -1286,6 +1290,7 @@ The code finds these environment variables, besides those in `env`:
 | `YD_ACCOUNT` | The AWS account number of the environment. |
 | `YD_RUN` | The run number. |
 | `YD_VAR_<NAME>` | One for each var of the service in this environment, with the name in upper case. |
+| `YUMDRAKE_OUTPUTS` | Only when the step has `outputs`: the path of an empty file to append `name=value` lines to. |
 
 The log of the container appears in the run page, line by line.
 
@@ -1392,6 +1397,41 @@ What happens for each service:
 Use it right after `s3-publish`, so that nobody sees an old copy.
 
 A distribution in another account is a change to that account, with [the same rule](#working-across-aws-accounts) as `put`. A `cf-invalidation` step is not restorable.
+
+### Action: cf-origin
+
+`cf-origin` switches one cache behaviour of a CloudFront distribution from one origin to another, for example from a blue bucket to a green one, and waits until the distribution is deployed.
+
+```yaml
+steps:
+  - name: switch
+    use: cf-origin
+    group: site
+    distribution: "arn:aws:cloudfront::{account}:distribution/{distribution_id}"
+    behaviour: "/app/*"      # or: default
+    origin: green
+    timeout: 30m             # optional; default 20m, at most 1h
+```
+
+| Line | Meaning |
+| --- | --- |
+| `distribution:` | The ARN of the distribution. The account in it decides which connection is used. Placeholders work. |
+| `behaviour:` | `default` for the default behaviour, otherwise the exact path pattern of an existing behaviour. Placeholders work. |
+| `origin:` | The id of an origin or an origin group the distribution already has. The plan marks an origin group with `origin group`. Placeholders work. |
+
+What happens for each service:
+
+1. When the run is planned, Yumdrake reads the distribution's configuration and refuses a behaviour or an origin that does not exist, naming the ones that do. The plan shows the origin the behaviour uses now and the new one, and pins that origin and the version of the configuration. When the behaviour already uses the origin, the plan says `the behaviour already uses origin "green"` and the step changes nothing.
+2. The step sends the configuration back exactly as it read it, with only that behaviour's origin changed, and the version the plan pinned. If somebody changed the distribution since the plan, CloudFront refuses and the step fails with `the distribution changed since the run was planned`. Nothing is changed then: plan again.
+3. It waits until the distribution is deployed, or until the `timeout` passes. A timeout does not undo the switch.
+
+If the answer to the update is lost, the step reads the configuration: when the behaviour uses the new origin it goes on to waiting; when it still uses the old one at the same version it sends the update once more; anything else ends the leg unknown, for a person to settle.
+
+Two `cf-origin` steps on one distribution (two behaviours) must not run at the same time: give the second one `needs` on the first. It then accepts the version the first one left. Two services of one step that name the same distribution (a `behaviour` or `origin` that differs per service) run side by side, so one of them would always find the configuration changed: the plan refuses that unless the step has `max_parallel: 1` (`services "site" and "docs" use the same distribution in step "switch": set max_parallel: 1 so they switch one after the other`); with it the later service accepts the version the earlier one left. Two services that name the same distribution and the same behaviour are always refused when the run is planned (one behaviour can be switched by one service only), whatever `max_parallel` is.
+
+The step reads the configuration and sends it back through the AWS SDK built into Yumdrake, so a CloudFront setting newer than that SDK could be lost in the round trip. Before it sends an update the step compares what the SDK is about to send with what it read; if anything other than the one origin differs, it sends nothing and the leg fails with `the distribution uses a setting this version cannot send back unchanged: <element>`. Update Yumdrake, or switch the origin in the CloudFront console. `retry` is not allowed. A distribution in another account is a change to that account, with [the same rule](#working-across-aws-accounts) as `put`. The run locks the distribution, so two runs never switch it together.
+
+A run with a `cf-origin` step can be restored: Restore points the behaviour back at the origin it used before, and only while it still uses the origin the run set. If somebody switched it since, it is left as it is and the restore says so. See [Restore a previous version](restore-a-previous-version.md).
 
 ### Action: slack-message
 
@@ -1685,7 +1725,7 @@ Everything so far happens in the account of the environment the run is in. Some 
 | `from_account` | `s3-action` with `do: get` | The account that reads the objects. |
 | `to_account` | `s3-action` with `do: put`, and `s3-publish` | The account that writes. |
 | `account` | `s3-action` with `do: delete` | The account that deletes. |
-| The account in `distribution` | `cf-invalidation` | The account that asks CloudFront. |
+| The account in `distribution` | `cf-invalidation`, `cf-origin` | The account that asks CloudFront. |
 
 Write an account as 12 digits in quotes, or as a placeholder that gives them, such as `"{account}"`. Leave it out, and it is the account of the environment. Each account must be listed in `accounts.yaml`: Yumdrake says `from_account "333333333333" is not an account in accounts.yaml` when it is not.
 

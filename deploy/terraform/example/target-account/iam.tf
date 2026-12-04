@@ -255,6 +255,17 @@ data "aws_iam_policy_document" "deployment" {
     }
   }
 
+  # cf-origin and its restore: read the configuration and send it back with one
+  # origin changed. UpdateDistribution replaces the whole configuration.
+  dynamic "statement" {
+    for_each = var.enable_cf_origin && local.has_distributions ? [1] : []
+    content {
+      sid       = "SwitchOriginsOfNamedDistributions"
+      actions   = ["cloudfront:GetDistributionConfig", "cloudfront:GetDistribution", "cloudfront:UpdateDistribution"]
+      resources = var.cloudfront_distribution_arns
+    }
+  }
+
   # ecr-promote, destination side: put layers and images into the named
   # repositories. The calls are made with the API, so no authorization token is needed.
   dynamic "statement" {

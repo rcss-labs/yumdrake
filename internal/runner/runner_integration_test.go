@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/rcss-labs/yumdrake/internal/db"
+	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/store"
 	"github.com/rcss-labs/yumdrake/internal/testutil/testroles"
@@ -1287,5 +1288,95 @@ func TestLogStorageFailureNeverDowngradesAnUnknownOutcome(t *testing.T) {
 	_ = rr.stop(t)
 	if got := h.leg(leg.ID); got.State != "unknown" {
 		t.Fatalf("leg = %s (%s), want unknown: the executor said unknown and the log failure must not downgrade it", got.State, got.FailureShort)
+	}
+}
+
+// The outputs of an earlier step are put into the plan of the step that reads
+// them when its leg starts, from the producing leg of the same service.
+func TestRunnerFillsInTheOutputsOfEarlierStepsBeforeTheExecutorRuns(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	h := newHarness(t)
+	var buildID int64
+	if err := h.pool.QueryRow(ctx, `INSERT INTO run_steps (run_id, name, use, position, needs) VALUES ($1, 'build', 'run-code', 1, '[]') RETURNING id`, h.runID).Scan(&buildID); err != nil {
+		t.Fatalf("insert the producing step: %v", err)
+	}
+	queuedAt := h.clock.Now()
+	for service, value := range map[string]string{"billing": `bundle "one" {x}`, "other": "two"} {
+		leg, err := store.InsertLeg(ctx, h.pool, store.Leg{RunID: h.runID, StepID: &buildID, Kind: "step", Service: service, Version: "1.0", State: "queued", QueuedAt: &queuedAt})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := json.Marshal(map[string]string{"bundle": value})
+		if _, err := h.pool.Exec(ctx, `UPDATE legs SET state = 'succeeded', outputs = $2 WHERE id = $1`, leg.ID, raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := manifest.Manifest{ID: "x", Services: []manifest.Service{{Name: "billing", Steps: []manifest.StepPlan{
+		{Name: "deploy", Use: "ecs-deploy", FillIn: []string{"env HASH"}, Env: map[string]string{"HASH": "v-{steps.build.bundle}"}},
+	}}}}
+	raw, _ := json.Marshal(m)
+	if err := store.SetManifest(ctx, h.pool, h.runID, raw, "x"); err != nil {
+		t.Fatal(err)
+	}
+	leg := h.addLeg("billing")
+
+	var seen atomic.Value
+	sink := &recordingSink{}
+	rr := h.startRunner(h.q, runnerOptions{sink: sink, executors: map[string]Executor{
+		"ecs-deploy": execFunc(func(_ context.Context, _ Env, task queue.Claimed) queue.Outcome {
+			seen.Store(string(task.Run.Manifest))
+			return succeed(`{}`)
+		}),
+	}})
+	waitFor(t, "leg to succeed", func() bool { return h.leg(leg.ID).State == "succeeded" })
+	if err := rr.stop(t); err != nil {
+		t.Fatal(err)
+	}
+	var got manifest.Manifest
+	text, _ := seen.Load().(string)
+	if err := json.Unmarshal([]byte(text), &got); err != nil || len(got.Services) != 1 {
+		t.Fatalf("manifest the executor saw: %s (%v)", text, err)
+	}
+	if hash := got.Services[0].Steps[0].Env["HASH"]; hash != `v-bundle "one" {x}` {
+		t.Errorf("HASH = %q: the value must be the one of the same service, as it was written", hash)
+	}
+	var lines []string
+	for _, e := range sink.snapshot() {
+		lines = append(lines, e.text)
+	}
+	if !strings.Contains(strings.Join(lines, "\n"), `Filled in env HASH: v-bundle "one" {x}`) {
+		t.Errorf("the log lacks the filled-in field: %q", lines)
+	}
+	// The stored manifest of the run is the plan that was approved: unfilled.
+	run, err := store.GetRun(ctx, h.pool, h.runID)
+	if err != nil || !strings.Contains(string(run.Manifest), "{steps.build.bundle}") {
+		t.Errorf("the run's manifest was changed: %s (%v)", run.Manifest, err)
+	}
+}
+
+func TestRunnerFailsALegWhoseOutputIsMissingAndDoesNotRunTheExecutor(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	h := newHarness(t)
+	m := manifest.Manifest{ID: "x", Services: []manifest.Service{{Name: "billing", Steps: []manifest.StepPlan{
+		{Name: "deploy", Use: "ecs-deploy", FillIn: []string{"env HASH"}, Env: map[string]string{"HASH": "{steps.build.bundle}"}},
+	}}}}
+	raw, _ := json.Marshal(m)
+	if err := store.SetManifest(ctx, h.pool, h.runID, raw, "x"); err != nil {
+		t.Fatal(err)
+	}
+	leg := h.addLeg("billing")
+	var ran atomic.Bool
+	rr := h.startRunner(h.q, runnerOptions{executors: map[string]Executor{
+		"ecs-deploy": execFunc(func(context.Context, Env, queue.Claimed) queue.Outcome { ran.Store(true); return succeed(`{}`) }),
+	}})
+	waitFor(t, "leg to fail", func() bool { return h.leg(leg.ID).State == "failed" })
+	if err := rr.stop(t); err != nil {
+		t.Fatal(err)
+	}
+	got := h.leg(leg.ID)
+	if ran.Load() || !strings.Contains(got.FailureDetail, `"build"`) || !strings.Contains(got.FailureDetail, `"bundle"`) {
+		t.Errorf("executor ran = %v, failure = %q / %q", ran.Load(), got.FailureShort, got.FailureDetail)
 	}
 }
