@@ -484,6 +484,32 @@ describe("the job page", () => {
     ).toBeInTheDocument();
   });
 
+  it("says which include a step came from, and nothing for a step written in the job file", async () => {
+    mockState().jobs[0]!.definition!.steps.push({
+      name: "backend-verify",
+      use: "verify",
+      group: "backends",
+      max_parallel: 0,
+      timeout: 0,
+      needs: [],
+      line: 40,
+      include: {
+        file: "shared/deploy-and-verify.yaml",
+        as: "backend",
+        step: "verify",
+      },
+    });
+    renderJob("/jobs/deploy-backend?tab=definition");
+    const panel = await definitionPanel();
+    const item = within(panel).getByRole("listitem", { name: "backend-verify" });
+    expect(
+      within(item).getByText(
+        "From include shared/deploy-and-verify.yaml, as backend (its step verify)",
+      ),
+    ).toBeInTheDocument();
+    expect(within(panel).queryAllByText(/From include/)).toHaveLength(1);
+  });
+
   it("shows where the job is read from and when", async () => {
     renderJob("/jobs/deploy-backend?tab=definition");
     const panel = await definitionPanel();

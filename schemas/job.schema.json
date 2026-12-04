@@ -127,320 +127,361 @@
       "minItems": 1,
       "maxItems": 200,
       "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["name", "use", "group"],
-        "properties": {
-          "name": {
+        "oneOf": [
+          { "$ref": "#/$defs/step" },
+          { "$ref": "#/$defs/include" }
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "needs": {
+      "type": "array",
+      "maxItems": 50,
+      "description": "Steps that must finish first.",
+      "items": {
+        "oneOf": [
+          {
             "type": "string",
-            "description": "Step name, unique within the job.",
+            "description": "Bare step name.",
             "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
           },
-          "use": {
-            "description": "Step type.",
-            "enum": ["copy-config", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "ec2-action", "asg-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "slack-message"]
-          },
-          "group": {
-            "type": "string",
-            "description": "Group id the step runs against.",
-            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
-          },
-          "max_parallel": {
-            "type": "integer",
-            "minimum": 1
-          },
-          "when": {
-            "type": "string",
-            "maxLength": 500,
-            "description": "One-line condition: the step runs for a service only when it holds in the run's environment. Comparisons of {placeholder} or \"quoted text\" operands with == or !=, joined by and, or joined by or (not both). Uses {env}, {label}, {service}, {account} and the service's vars; {version} and {run} are not allowed. Must be quoted in YAML, for example when: '{label} == \"prod\"'."
-          },
-          "timeout": {
-            "type": "string",
-            "description": "Go duration such as 15m. Valid for every action except copy-config; the Go validator enforces that.",
-            "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$"
-          },
-          "stable_for": {
-            "type": "string",
-            "description": "Go duration from 1s to 1h. How long the service must stay healthy without a break. Only valid for use: verify; the Go validator enforces that. Default 30s.",
-            "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$"
-          },
-          "count": {
-            "type": "integer",
-            "description": "Fallback count when nothing was recorded. ecs-resume: the task count. asg-action with do: start: the number of instances for an empty group with nothing recorded. The Go validator enforces which actions take it.",
-            "minimum": 1,
-            "maximum": 10000
-          },
-          "do": {
-            "description": "s3-action: get copies from S3 into the workspace, put copies from the workspace to S3, delete removes objects. ec2-action: start, stop or reboot the instances found by the service's ec2 tags. asg-action: start restores the recorded sizes, stop records them and scales to 0, refresh replaces the instances, set gives min, max and desired. events-rule: disable switches off the enabled EventBridge rules found by the service's events tags and tags each with yumdrake:resume, enable switches on only the rules carrying that tag.",
-            "enum": ["get", "put", "delete", "start", "stop", "reboot", "refresh", "set", "disable", "enable"]
-          },
-          "min": {
-            "description": "asg-action with do: set, and ecs-scale (the auto scaling minimum): the minimum size, 0 to 10000, or a placeholder that fills in to one.",
-            "oneOf": [
-              {"type": "integer", "minimum": 0, "maximum": 10000},
-              {"type": "string", "pattern": "\\{[a-z][a-z0-9_]*\\}"}
-            ]
-          },
-          "max": {
-            "description": "asg-action with do: set, and ecs-scale (the auto scaling maximum): the maximum size, 0 to 10000, or a placeholder that fills in to one.",
-            "oneOf": [
-              {"type": "integer", "minimum": 0, "maximum": 10000},
-              {"type": "string", "pattern": "\\{[a-z][a-z0-9_]*\\}"}
-            ]
-          },
-          "desired": {
-            "description": "asg-action with do: set, and ecs-scale (the service's desired count): the desired size, 0 to 10000, or a placeholder that fills in to one. At least one of min, max, desired is required; min <= desired <= max among those given.",
-            "oneOf": [
-              {"type": "integer", "minimum": 0, "maximum": 10000},
-              {"type": "string", "pattern": "\\{[a-z][a-z0-9_]*\\}"}
-            ]
-          },
-          "from": {
-            "type": "string",
-            "description": "s3-action get: an s3:// location (a trailing / is a prefix). s3-action put and s3-publish: a workspace path. lambda-deploy: an s3:// object holding the zip, or a workspace folder (zipped) or .zip file; leave it out to deploy the image of the group's version. Placeholders {name} are allowed in an s3:// location."
-          },
-          "repo": {
-            "type": "string",
-            "description": "git-checkout only: the GitHub repository as owner/name, written out (no placeholders). The GitHub connection of the owner (Admin, GitHub) reads it.",
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9._-]+$"
-          },
-          "ref": {
-            "type": "string",
-            "description": "git-checkout only: the branch or tag to check out, usually {version}. Placeholders {name} are allowed. The plan resolves it to a commit and the run builds exactly that commit."
-          },
-          "from_account": {
-            "type": "string",
-            "description": "s3-action get only: the AWS account whose role reads the source, quoted 12 digits or a placeholder. Default: the environment's account.",
-            "pattern": "^(\\d{12}|.*\\{[a-z][a-z0-9_]*\\}.*)$"
-          },
-          "to": {
-            "type": "string",
-            "description": "s3-action get and git-checkout: a workspace path (git-checkout: the folder the repository's files land in). s3-action put and s3-publish: an s3:// location (s3-publish: a key prefix ending in /, never the bucket root). Placeholders {name} are allowed in an s3:// location."
-          },
-          "to_account": {
-            "type": "string",
-            "description": "s3-action put and s3-publish: the AWS account whose role writes the destination, quoted 12 digits or a placeholder. Default: the environment's account.",
-            "pattern": "^(\\d{12}|.*\\{[a-z][a-z0-9_]*\\}.*)$"
-          },
-          "target": {
-            "type": "string",
-            "description": "s3-action delete only: the s3:// object, or prefix when it ends in /, to delete. The key must be written out in part."
-          },
-          "account": {
-            "type": "string",
-            "description": "s3-action delete only: the AWS account whose role deletes, quoted 12 digits or a placeholder. Default: the environment's account.",
-            "pattern": "^(\\d{12}|.*\\{[a-z][a-z0-9_]*\\}.*)$"
-          },
-          "max_objects": {
-            "type": "integer",
-            "description": "s3-action delete only: more objects than this fails the step before anything is deleted. Default 10000.",
-            "minimum": 1,
-            "maximum": 100000
-          },
-          "image": {
-            "type": "string",
-            "description": "run-code only: the container image, with an explicit tag or digest (latest is refused). It needs sh, tar and curl."
-          },
-          "code": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 16384,
-            "description": "run-code only: the shell code to run. Placeholders are never filled in here; use env."
-          },
-          "path": {
-            "type": "string",
-            "description": "run-code only: the workspace folder to run in. Default: the workspace root."
-          },
-          "keep": {
-            "type": "array",
-            "minItems": 1,
-            "maxItems": 100,
-            "description": "run-code only: workspace paths saved after the code succeeds.",
-            "items": { "type": "string" }
-          },
-          "env": {
-            "type": "object",
-            "description": "run-code only: environment variables for the code. Names are upper case and do not start with YD_ or AWS_. Values may use placeholders.",
-            "additionalProperties": false,
-            "patternProperties": {
-              "^[A-Z_][A-Z0-9_]{0,63}$": { "type": "string" }
-            }
-          },
-          "secrets": {
-            "type": "object",
-            "description": "run-code only: secrets from Admin, Secrets that the code gets as environment variables, as ENV_NAME: secret_name. Env names follow the rules of env and may not also be in env; at most 32. Placeholders are not filled in. The value is never stored or shown by Yumdrake; the task's execution role reads it from AWS Secrets Manager.",
-            "additionalProperties": false,
-            "maxProperties": 32,
-            "patternProperties": {
-              "^[A-Z_][A-Z0-9_]{0,63}$": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,62}$" }
-            }
-          },
-          "cpu": {
-            "type": "integer",
-            "description": "run-code only: Fargate CPU units (256, 512, 1024, 2048, 4096, 8192 or 16384). Default 2048.",
-            "minimum": 1,
-            "maximum": 16384
-          },
-          "memory": {
-            "type": "integer",
-            "description": "run-code only: Fargate memory in MiB, valid for the cpu. Default 4096.",
-            "minimum": 1,
-            "maximum": 122880
-          },
-          "retries_on_interruption": {
-            "type": "integer",
-            "description": "run-code only: how many times to start again after a Spot interruption. Default 2.",
-            "minimum": 0,
-            "maximum": 5
-          },
-          "cache": {
-            "type": "boolean",
-            "description": "run-code only: reuse the kept result when nothing it depends on changed. Default false."
-          },
-          "delete": {
-            "type": "boolean",
-            "description": "s3-publish only: remove live objects that are not in the new tree. Default true."
-          },
-          "last": {
-            "type": "array",
-            "description": "s3-publish only: glob patterns of files uploaded after everything else. Default [\"*.html\"].",
-            "items": { "type": "string", "minLength": 1, "maxLength": 256 }
-          },
-          "cache_control": {
-            "type": "array",
-            "minItems": 1,
-            "maxItems": 100,
-            "description": "s3-publish only: Cache-Control headers by glob.",
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": ["match", "value"],
-              "properties": {
-                "match": { "type": "string", "minLength": 1, "maxLength": 256 },
-                "value": { "type": "string", "minLength": 1, "maxLength": 256 }
-              }
-            }
-          },
-          "allow_shrink": {
-            "type": "boolean",
-            "description": "s3-publish only: allow the new tree to have fewer than half as many files as the live prefix. Default false."
-          },
-          "replace_all": {
-            "type": "boolean",
-            "description": "s3-publish only: upload every file of the folder, even those already live with the same bytes and headers, instead of only the new and changed ones. Files not in the folder are still removed when delete is true. Default false."
-          },
-          "distribution": {
-            "type": "string",
-            "description": "cf-invalidation only: the distribution ARN, arn:aws:cloudfront::<account>:distribution/<id>. Placeholders are allowed."
-          },
-          "paths": {
-            "type": "array",
-            "minItems": 1,
-            "maxItems": 100,
-            "description": "cf-invalidation only: the paths to invalidate, each starting with /. Default [\"/*\"].",
-            "items": { "type": "string" }
-          },
-          "command": {
-            "type": "array",
-            "minItems": 1,
-            "maxItems": 50,
-            "description": "ecs-run-task only: the command the task runs, one item per argument, never joined or split by spaces. Placeholders are allowed in each item.",
-            "items": { "type": "string", "minLength": 1, "maxLength": 1024 }
-          },
-          "container": {
-            "type": "string",
-            "description": "ecs-run-task only: the container to run the command in. Default: the task definition's only essential container."
-          },
-          "url": {
-            "type": "string",
-            "description": "verify only: an http or https address that must answer as expected. Placeholders are allowed."
-          },
-          "expect_status": {
-            "type": "integer",
-            "description": "verify only, with url: the expected HTTP status. Default 200.",
-            "minimum": 100,
-            "maximum": 599
-          },
-          "expect_text": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 1024,
-            "description": "verify with url, and lambda-invoke: text the first 1 MiB of the answer must contain."
-          },
-          "alias": {
-            "type": "string",
-            "pattern": "^(?![0-9]+$)[A-Za-z0-9_-]{1,128}$",
-            "description": "lambda-deploy only: the alias of the function to point at the new version. It must exist. With an alias the run can be restored; without one it cannot. No placeholders."
-          },
-          "payload": {
-            "type": "string",
-            "maxLength": 6000,
-            "description": "lambda-invoke only: the JSON text sent to the function, at most 6000 characters, default {}. {name} is a placeholder when name is a valid placeholder name; every other brace is JSON. It must be valid JSON once the placeholders are filled in, so a value that holds a quote is refused."
-          },
-          "qualifier": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_-]{1,128}$",
-            "description": "lambda-invoke only: the alias or version number to call. Default: the unpublished code."
-          },
-          "channel": {
-            "type": "string",
-            "pattern": "^#.+$",
-            "description": "slack-message only: the Slack channel the message is posted to, starting with #."
-          },
-          "text": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 2000,
-            "description": "slack-message only: the message, one to 2000 characters, line breaks allowed. Placeholders such as {service}, {version}, {env} and {run} are filled in."
-          },
-          "retry": {
+          {
             "type": "object",
             "additionalProperties": false,
-            "required": ["attempts"],
-            "description": "Try the step again when it fails. Only on verify, git-checkout, run-code, cf-invalidation and s3-action with do: get; the Go validator enforces that.",
+            "required": ["step"],
             "properties": {
-              "attempts": {
-                "type": "integer",
-                "minimum": 2,
-                "maximum": 5,
-                "description": "The total number of tries."
-              },
-              "wait": {
+              "step": {
                 "type": "string",
-                "description": "Go duration from 0s to 10m: the pause before each new try. Default 10s.",
-                "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$"
+                "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+              },
+              "scope": {
+                "description": "step waits for the whole step; service waits per service. Default step.",
+                "enum": ["step", "service"]
               }
-            }
-          },
-          "needs": {
-            "type": "array",
-            "maxItems": 50,
-            "description": "Steps that must finish first.",
-            "items": {
-              "oneOf": [
-                {
-                  "type": "string",
-                  "description": "Bare step name.",
-                  "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
-                },
-                {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "required": ["step"],
-                  "properties": {
-                    "step": {
-                      "type": "string",
-                      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
-                    },
-                    "scope": {
-                      "description": "step waits for the whole step; service waits per service. Default step.",
-                      "enum": ["step", "service"]
-                    }
-                  }
-                }
-              ]
             }
           }
+        ]
+      }
+    },
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "use", "group"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Step name, unique within the job.",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        },
+        "use": {
+          "description": "Step type.",
+          "enum": ["copy-config", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "ec2-action", "asg-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "slack-message"]
+        },
+        "group": {
+          "type": "string",
+          "description": "Group id the step runs against.",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        },
+        "max_parallel": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "when": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "One-line condition: the step runs for a service only when it holds in the run's environment. Comparisons of {placeholder} or \"quoted text\" operands with == or !=, joined by and, or joined by or (not both). Uses {env}, {label}, {service}, {account} and the service's vars; {version} and {run} are not allowed. Must be quoted in YAML, for example when: '{label} == \"prod\"'."
+        },
+        "timeout": {
+          "type": "string",
+          "description": "Go duration such as 15m. Valid for every action except copy-config; the Go validator enforces that.",
+          "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$"
+        },
+        "stable_for": {
+          "type": "string",
+          "description": "Go duration from 1s to 1h. How long the service must stay healthy without a break. Only valid for use: verify; the Go validator enforces that. Default 30s.",
+          "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$"
+        },
+        "count": {
+          "type": "integer",
+          "description": "Fallback count when nothing was recorded. ecs-resume: the task count. asg-action with do: start: the number of instances for an empty group with nothing recorded. The Go validator enforces which actions take it.",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "do": {
+          "description": "s3-action: get copies from S3 into the workspace, put copies from the workspace to S3, delete removes objects. ec2-action: start, stop or reboot the instances found by the service's ec2 tags. asg-action: start restores the recorded sizes, stop records them and scales to 0, refresh replaces the instances, set gives min, max and desired. events-rule: disable switches off the enabled EventBridge rules found by the service's events tags and tags each with yumdrake:resume, enable switches on only the rules carrying that tag.",
+          "enum": ["get", "put", "delete", "start", "stop", "reboot", "refresh", "set", "disable", "enable"]
+        },
+        "min": {
+          "description": "asg-action with do: set, and ecs-scale (the auto scaling minimum): the minimum size, 0 to 10000, or a placeholder that fills in to one.",
+          "oneOf": [
+            {"type": "integer", "minimum": 0, "maximum": 10000},
+            {"type": "string", "pattern": "\\{[a-z][a-z0-9_]*\\}"}
+          ]
+        },
+        "max": {
+          "description": "asg-action with do: set, and ecs-scale (the auto scaling maximum): the maximum size, 0 to 10000, or a placeholder that fills in to one.",
+          "oneOf": [
+            {"type": "integer", "minimum": 0, "maximum": 10000},
+            {"type": "string", "pattern": "\\{[a-z][a-z0-9_]*\\}"}
+          ]
+        },
+        "desired": {
+          "description": "asg-action with do: set, and ecs-scale (the service's desired count): the desired size, 0 to 10000, or a placeholder that fills in to one. At least one of min, max, desired is required; min <= desired <= max among those given.",
+          "oneOf": [
+            {"type": "integer", "minimum": 0, "maximum": 10000},
+            {"type": "string", "pattern": "\\{[a-z][a-z0-9_]*\\}"}
+          ]
+        },
+        "from": {
+          "type": "string",
+          "description": "s3-action get: an s3:// location (a trailing / is a prefix). s3-action put and s3-publish: a workspace path. lambda-deploy: an s3:// object holding the zip, or a workspace folder (zipped) or .zip file; leave it out to deploy the image of the group's version. Placeholders {name} are allowed in an s3:// location."
+        },
+        "repo": {
+          "type": "string",
+          "description": "git-checkout only: the GitHub repository as owner/name, written out (no placeholders). The GitHub connection of the owner (Admin, GitHub) reads it.",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9._-]+$"
+        },
+        "ref": {
+          "type": "string",
+          "description": "git-checkout only: the branch or tag to check out, usually {version}. Placeholders {name} are allowed. The plan resolves it to a commit and the run builds exactly that commit."
+        },
+        "from_account": {
+          "type": "string",
+          "description": "s3-action get only: the AWS account whose role reads the source, quoted 12 digits or a placeholder. Default: the environment's account.",
+          "pattern": "^(\\d{12}|.*\\{[a-z][a-z0-9_]*\\}.*)$"
+        },
+        "to": {
+          "type": "string",
+          "description": "s3-action get and git-checkout: a workspace path (git-checkout: the folder the repository's files land in). s3-action put and s3-publish: an s3:// location (s3-publish: a key prefix ending in /, never the bucket root). Placeholders {name} are allowed in an s3:// location."
+        },
+        "to_account": {
+          "type": "string",
+          "description": "s3-action put and s3-publish: the AWS account whose role writes the destination, quoted 12 digits or a placeholder. Default: the environment's account.",
+          "pattern": "^(\\d{12}|.*\\{[a-z][a-z0-9_]*\\}.*)$"
+        },
+        "target": {
+          "type": "string",
+          "description": "s3-action delete only: the s3:// object, or prefix when it ends in /, to delete. The key must be written out in part."
+        },
+        "account": {
+          "type": "string",
+          "description": "s3-action delete only: the AWS account whose role deletes, quoted 12 digits or a placeholder. Default: the environment's account.",
+          "pattern": "^(\\d{12}|.*\\{[a-z][a-z0-9_]*\\}.*)$"
+        },
+        "max_objects": {
+          "type": "integer",
+          "description": "s3-action delete only: more objects than this fails the step before anything is deleted. Default 10000.",
+          "minimum": 1,
+          "maximum": 100000
+        },
+        "image": {
+          "type": "string",
+          "description": "run-code only: the container image, with an explicit tag or digest (latest is refused). It needs sh, tar and curl."
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16384,
+          "description": "run-code only: the shell code to run. Placeholders are never filled in here; use env."
+        },
+        "path": {
+          "type": "string",
+          "description": "run-code only: the workspace folder to run in. Default: the workspace root."
+        },
+        "keep": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "description": "run-code only: workspace paths saved after the code succeeds.",
+          "items": { "type": "string" }
+        },
+        "env": {
+          "type": "object",
+          "description": "run-code only: environment variables for the code. Names are upper case and do not start with YD_ or AWS_. Values may use placeholders.",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[A-Z_][A-Z0-9_]{0,63}$": { "type": "string" }
+          }
+        },
+        "secrets": {
+          "type": "object",
+          "description": "run-code only: secrets from Admin, Secrets that the code gets as environment variables, as ENV_NAME: secret_name. Env names follow the rules of env and may not also be in env; at most 32. Placeholders are not filled in. The value is never stored or shown by Yumdrake; the task's execution role reads it from AWS Secrets Manager.",
+          "additionalProperties": false,
+          "maxProperties": 32,
+          "patternProperties": {
+            "^[A-Z_][A-Z0-9_]{0,63}$": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,62}$" }
+          }
+        },
+        "cpu": {
+          "type": "integer",
+          "description": "run-code only: Fargate CPU units (256, 512, 1024, 2048, 4096, 8192 or 16384). Default 2048.",
+          "minimum": 1,
+          "maximum": 16384
+        },
+        "memory": {
+          "type": "integer",
+          "description": "run-code only: Fargate memory in MiB, valid for the cpu. Default 4096.",
+          "minimum": 1,
+          "maximum": 122880
+        },
+        "retries_on_interruption": {
+          "type": "integer",
+          "description": "run-code only: how many times to start again after a Spot interruption. Default 2.",
+          "minimum": 0,
+          "maximum": 5
+        },
+        "cache": {
+          "type": "boolean",
+          "description": "run-code only: reuse the kept result when nothing it depends on changed. Default false."
+        },
+        "delete": {
+          "type": "boolean",
+          "description": "s3-publish only: remove live objects that are not in the new tree. Default true."
+        },
+        "last": {
+          "type": "array",
+          "description": "s3-publish only: glob patterns of files uploaded after everything else. Default [\"*.html\"].",
+          "items": { "type": "string", "minLength": 1, "maxLength": 256 }
+        },
+        "cache_control": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "description": "s3-publish only: Cache-Control headers by glob.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["match", "value"],
+            "properties": {
+              "match": { "type": "string", "minLength": 1, "maxLength": 256 },
+              "value": { "type": "string", "minLength": 1, "maxLength": 256 }
+            }
+          }
+        },
+        "allow_shrink": {
+          "type": "boolean",
+          "description": "s3-publish only: allow the new tree to have fewer than half as many files as the live prefix. Default false."
+        },
+        "replace_all": {
+          "type": "boolean",
+          "description": "s3-publish only: upload every file of the folder, even those already live with the same bytes and headers, instead of only the new and changed ones. Files not in the folder are still removed when delete is true. Default false."
+        },
+        "distribution": {
+          "type": "string",
+          "description": "cf-invalidation only: the distribution ARN, arn:aws:cloudfront::<account>:distribution/<id>. Placeholders are allowed."
+        },
+        "paths": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "description": "cf-invalidation only: the paths to invalidate, each starting with /. Default [\"/*\"].",
+          "items": { "type": "string" }
+        },
+        "command": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 50,
+          "description": "ecs-run-task only: the command the task runs, one item per argument, never joined or split by spaces. Placeholders are allowed in each item.",
+          "items": { "type": "string", "minLength": 1, "maxLength": 1024 }
+        },
+        "container": {
+          "type": "string",
+          "description": "ecs-run-task only: the container to run the command in. Default: the task definition's only essential container."
+        },
+        "url": {
+          "type": "string",
+          "description": "verify only: an http or https address that must answer as expected. Placeholders are allowed."
+        },
+        "expect_status": {
+          "type": "integer",
+          "description": "verify only, with url: the expected HTTP status. Default 200.",
+          "minimum": 100,
+          "maximum": 599
+        },
+        "expect_text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024,
+          "description": "verify with url, and lambda-invoke: text the first 1 MiB of the answer must contain."
+        },
+        "alias": {
+          "type": "string",
+          "pattern": "^(?![0-9]+$)[A-Za-z0-9_-]{1,128}$",
+          "description": "lambda-deploy only: the alias of the function to point at the new version. It must exist. With an alias the run can be restored; without one it cannot. No placeholders."
+        },
+        "payload": {
+          "type": "string",
+          "maxLength": 6000,
+          "description": "lambda-invoke only: the JSON text sent to the function, at most 6000 characters, default {}. {name} is a placeholder when name is a valid placeholder name; every other brace is JSON. It must be valid JSON once the placeholders are filled in, so a value that holds a quote is refused."
+        },
+        "qualifier": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,128}$",
+          "description": "lambda-invoke only: the alias or version number to call. Default: the unpublished code."
+        },
+        "channel": {
+          "type": "string",
+          "pattern": "^#.+$",
+          "description": "slack-message only: the Slack channel the message is posted to, starting with #."
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000,
+          "description": "slack-message only: the message, one to 2000 characters, line breaks allowed. Placeholders such as {service}, {version}, {env} and {run} are filled in."
+        },
+        "retry": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["attempts"],
+          "description": "Try the step again when it fails. Only on verify, git-checkout, run-code, cf-invalidation and s3-action with do: get; the Go validator enforces that.",
+          "properties": {
+            "attempts": {
+              "type": "integer",
+              "minimum": 2,
+              "maximum": 5,
+              "description": "The total number of tries."
+            },
+            "wait": {
+              "type": "string",
+              "description": "Go duration from 0s to 10m: the pause before each new try. Default 10s.",
+              "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$"
+            }
+          }
+        },
+        "needs": { "$ref": "#/$defs/needs" }
+      }
+    },
+    "include": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["include", "as"],
+      "description": "Includes a steps file from the same repository. Its steps are added to the job as <as>-<name>.",
+      "properties": {
+        "include": {
+          "type": "string",
+          "pattern": "^[^\\\\:/][^\\\\:]*\\.yaml$",
+          "description": "Path of a steps file, relative to this job file's folder: no .. part, no leading /, ending in .yaml."
+        },
+        "as": {
+          "type": "string",
+          "description": "Prefix of the included steps' names; also the name other steps use to need all of the include's last steps.",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        },
+        "with": {
+          "type": "object",
+          "description": "A text value for every param of the steps file.",
+          "patternProperties": {
+            "^[a-z][a-z0-9_]*$": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        "needs": { "$ref": "#/$defs/needs" },
+        "when": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Put on every step of the file that has no when; a step with its own when gets both, joined with and. Refused when that would mix and with or. Quoted in YAML, for example when: '{label} == \"prod\"'."
         }
       }
     }

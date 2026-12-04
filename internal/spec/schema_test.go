@@ -14,6 +14,7 @@ var schemaKinds = map[string]string{
 	"Accounts": "accounts",
 	"Service":  "service",
 	"Job":      "job",
+	"Steps":    "steps",
 }
 
 func loadSchema(t *testing.T, kind string) map[string]any {

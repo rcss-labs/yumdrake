@@ -88,6 +88,11 @@ function actionFacts(step: JobStep): string[] {
 
 function stepFacts(step: JobStep): string[] {
   return [
+    ...(step.include
+      ? [
+          `From include ${step.include.file}, as ${step.include.as} (its step ${step.include.step})`,
+        ]
+      : []),
     ...actionFacts(step),
     ...(step.when ? [`When ${step.when}`] : []),
     ...(step.needs ?? []).map(needText),
