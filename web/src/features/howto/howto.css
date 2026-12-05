@@ -1,59 +1,49 @@
-.howto {
+.docs-recent {
+  margin-bottom: 28px;
+}
+.docs-cards {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 24px;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 12px;
+}
+.docs-card {
+  display: block;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: Canvas;
+  color: var(--ink);
+  text-decoration: none;
+}
+.docs-card:hover {
+  border-color: var(--line2);
+}
+.docs-card .docs-new {
+  margin-bottom: 8px;
+}
+.docs-card .docs-row-title {
+  display: block;
+  margin-bottom: 4px;
+  font-weight: 600;
+}
+.docs-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
+  gap: 16px;
   align-items: start;
 }
-.howto-toc {
-  font-size: 14px;
-  background: var(--raised);
+.docs-group {
+  padding: 14px 8px 8px;
+  border: 1px solid var(--line);
   border-radius: 12px;
-  padding: 14px 16px;
+  background: Canvas;
 }
-.howto-toc-title {
-  margin: 0 0 8px;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--ink3);
+.docs-group .docs-h2 {
+  margin: 0 8px 2px;
 }
-.howto-toc ol {
-  margin: 0;
-  padding: 0;
-  list-style: none;
+.docs-steps {
+  margin-top: 24px;
 }
-.howto-toc ol ol {
-  padding-left: 12px;
-}
-.howto-toc li {
-  margin: 2px 0;
-}
-.howto-toc a {
-  display: block;
-  padding: 3px 0;
-  color: var(--ink2);
-  text-decoration: none;
-  line-height: 1.35;
-}
-.howto-toc > ol > li > a {
-  font-weight: 600;
-  color: var(--ink);
-}
-.howto-toc a:hover {
-  color: var(--accent);
-  text-decoration: underline;
-}
-.howto-article {
-  min-width: 0;
-}
-@media (min-width: 1000px) {
-  .howto {
-    grid-template-columns: 260px minmax(0, 1fr);
-    gap: 40px;
-  }
-  .howto-toc {
-    position: sticky;
-    top: 0;
-    max-height: calc(100vh - 56px);
-    overflow-y: auto;
-  }
+.docs-article > .docs-new {
+  margin-bottom: 8px;
 }

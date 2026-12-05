@@ -1,0 +1,232 @@
+/* Shared by the How-to and the Steps and blocks screens. Colours come from tokens.css only. */
+.docs-page {
+  min-width: 0;
+}
+.docs-title {
+  margin: 0 0 6px;
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.docs-lead {
+  margin: 0 0 16px;
+  max-width: 640px;
+  color: var(--ink2);
+}
+.docs-search {
+  max-width: 640px;
+  height: 46px;
+  padding: 0 14px;
+  border-radius: 10px;
+}
+.docs-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 14px 0 12px;
+}
+.docs-chip {
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--line2);
+  border-radius: 999px;
+  background: Canvas;
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+.docs-chip[aria-pressed='true'] {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: Canvas;
+}
+.docs-chip:focus-visible,
+.docs-row:focus-visible,
+.docs-card:focus-visible,
+.docs-idchip:focus-visible,
+.docs-all:focus-visible,
+.docs-pager-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+/* Always in the page so that a screen reader announces the count when it changes; takes no room when empty. */
+.docs-status {
+  margin: 0;
+  color: var(--ink2);
+}
+.docs-status:not(:empty) {
+  margin: 0 0 14px;
+}
+.docs-h2 {
+  margin: 0 0 10px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.docs-hint {
+  margin: 0 8px 8px;
+  color: var(--ink2);
+  font-size: 13px;
+}
+.docs-new {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--ok-b);
+  color: var(--ok-t);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 18px;
+}
+.docs-row {
+  display: block;
+  min-height: 44px;
+  padding: 9px 8px;
+  border-radius: 8px;
+  color: var(--ink);
+  text-decoration: none;
+}
+.docs-row:hover {
+  background: var(--raised);
+}
+.docs-row-title {
+  font-weight: 500;
+}
+.docs-row-title .docs-new {
+  margin-left: 8px;
+}
+.docs-row-summary {
+  display: block;
+  margin-top: 2px;
+  color: var(--ink2);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.docs-row-nav {
+  padding: 10px 8px;
+}
+.docs-row-nav[aria-current='page'] {
+  background: var(--run-b);
+  font-weight: 600;
+}
+.docs-row-link {
+  color: var(--accent);
+}
+.docs-side-title {
+  margin: 0 0 6px;
+  padding: 0 8px;
+  color: var(--ink2);
+  font-size: 12px;
+  font-weight: 500;
+}
+.docs-chiplist {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.docs-idchip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--line2);
+  border-radius: 8px;
+  background: Canvas;
+  color: var(--ink);
+  font: 13px 'IBM Plex Mono', ui-monospace, monospace;
+  text-decoration: none;
+}
+.docs-idchip:hover {
+  border-color: var(--ink3);
+}
+.docs-crumbs {
+  margin-bottom: 20px;
+  min-height: 44px;
+}
+.docs-crumbs [aria-current='page'] {
+  color: var(--ink);
+}
+/* Three columns: list, text, side column. They stack at phone width, in that order. */
+.docs-reader {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px 32px;
+  align-items: flex-start;
+}
+.docs-side {
+  flex: 1 1 200px;
+  max-width: 240px;
+}
+.docs-article {
+  flex: 999 1 420px;
+  min-width: 0;
+  max-width: 760px;
+}
+.docs-aside {
+  flex: 1 1 200px;
+  max-width: 240px;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+.docs-toc ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.docs-toc ol ol {
+  padding-left: 12px;
+}
+.docs-toc a {
+  display: block;
+  padding: 6px 0;
+  color: var(--accent);
+  text-decoration: none;
+  line-height: 1.35;
+}
+.docs-toc a:hover {
+  text-decoration: underline;
+}
+.docs-all {
+  display: block;
+  margin-top: 10px;
+  padding: 10px 8px;
+  color: var(--accent);
+}
+.docs-pager {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  justify-content: space-between;
+  margin-top: 28px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.docs-pager-link {
+  display: block;
+  min-height: 44px;
+  padding: 10px 14px;
+  border: 1px solid var(--line2);
+  border-radius: 10px;
+  background: Canvas;
+  color: var(--ink);
+  text-decoration: none;
+}
+.docs-pager-next {
+  margin-left: auto;
+  text-align: right;
+}
+.docs-pager-label {
+  display: block;
+  color: var(--ink2);
+  font-size: 12px;
+}
+@media (max-width: 720px) {
+  .docs-side,
+  .docs-aside {
+    max-width: none;
+    flex-basis: 100%;
+  }
+  .docs-article {
+    flex-basis: 100%;
+  }
+}

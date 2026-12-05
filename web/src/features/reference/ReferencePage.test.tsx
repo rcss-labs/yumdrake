@@ -1,0 +1,87 @@
+import { screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it } from 'vitest'
+import { App } from '../../App'
+import { reference } from '../../docs/catalog'
+import { renderApp } from '../../test/render'
+
+describe('the steps and blocks screen', () => {
+  it('lists every step and block by category, and shows the first entry when none is chosen', async () => {
+    renderApp(<App />, { route: '/reference' })
+    expect(await screen.findByRole('heading', { level: 1, name: 'Steps and blocks' })).toBeInTheDocument()
+    const list = within(screen.getByRole('navigation', { name: 'Steps and blocks list' }))
+    expect(list.getAllByRole('link')).toHaveLength(reference.length)
+    expect(list.getByText('Blocks on a job')).toBeInTheDocument()
+    expect(list.getByRole('link', { name: /^ecs-deploy/ })).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('heading', { level: 2, name: 'ecs-deploy' })).toBeInTheDocument()
+  })
+
+  it('shows the entry with its kind and the documentation text of its section, from a direct address', async () => {
+    renderApp(<App />, { route: '/reference/run-job' })
+    const article = within(await screen.findByRole('article'))
+    expect(article.getByRole('heading', { level: 2, name: 'run-job' })).toBeInTheDocument()
+    expect(article.getByText('step')).toBeInTheDocument()
+    expect(article.getByRole('region', { name: 'yaml example' }).textContent).toContain('use: run-job')
+    expect(screen.getByRole('navigation', { name: 'Steps and blocks list' })).toBeInTheDocument()
+    expect(within(screen.getByRole('navigation', { name: 'Steps and blocks list' })).getByRole('link', { name: /^run-job/ })).toHaveAttribute('aria-current', 'page')
+  })
+
+  it('names the guides that use it and links back to them', async () => {
+    renderApp(<App />, { route: '/reference/run-job' })
+    const guides = within(await screen.findByRole('navigation', { name: 'Guides that use it' }))
+    expect(guides.getByRole('link', { name: 'Build a release from several jobs' })).toHaveAttribute('href', '/how-to/build-a-release-from-several-jobs')
+  })
+
+  it('links to the same section in the full guide where the section lives in one', async () => {
+    renderApp(<App />, { route: '/reference/ecs-deploy' })
+    expect(await screen.findByRole('link', { name: 'Read it in the guide' })).toHaveAttribute('href', '/how-to/write-the-yaml-files#action-ecs-deploy')
+  })
+
+  it('shows two sections one after the other when an entry has two', async () => {
+    renderApp(<App />, { route: '/reference/on_success' })
+    expect(await screen.findByRole('heading', { level: 2, name: 'on_success' })).toBeInTheDocument()
+    expect(screen.getByRole('article')).toHaveTextContent('steps that run only after a run whose ordinary steps all succeeded')
+  })
+
+  it('filters the list with the text in the box, and keeps it in the address', async () => {
+    const user = userEvent.setup()
+    const { location } = renderApp(<App />, { route: '/reference' })
+    await user.type(await screen.findByRole('searchbox', { name: /Filter steps and blocks/ }), 'run-job')
+    expect(location().search).toBe('?q=run-job')
+    const list = within(screen.getByRole('navigation', { name: 'Steps and blocks list' }))
+    expect(list.getAllByRole('link')[0]).toHaveTextContent('run-job')
+    expect(list.queryByRole('link', { name: /^ecs-deploy/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent(/\d+ (step or block|steps and blocks) match "run-job"/)
+  })
+
+  it('keeps the filter when an entry is opened', async () => {
+    const user = userEvent.setup()
+    const { location } = renderApp(<App />, { route: '/reference?q=run-job' })
+    await user.click(await screen.findByRole('link', { name: /^run-job/ }))
+    expect(location().pathname).toBe('/reference/run-job')
+    expect(location().search).toBe('?q=run-job')
+  })
+
+  it('says so, with a way to clear the filter, when nothing matches', async () => {
+    const user = userEvent.setup()
+    const { location } = renderApp(<App />, { route: '/reference?q=zzzzqqqq' })
+    expect(await screen.findByText(/No step or block matches/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Clear the filter' }))
+    expect(location().search).toBe('')
+    expect(within(screen.getByRole('navigation', { name: 'Steps and blocks list' })).getAllByRole('link')).toHaveLength(reference.length)
+  })
+
+  it('focuses the filter box on /', async () => {
+    const user = userEvent.setup()
+    renderApp(<App />, { route: '/reference' })
+    const box = await screen.findByRole('searchbox', { name: /Filter steps and blocks/ })
+    await user.keyboard('/')
+    expect(box).toHaveFocus()
+  })
+
+  it('shows the not-found state with a link to the list for an unknown entry', async () => {
+    renderApp(<App />, { route: '/reference/no-such-step' })
+    expect(await screen.findByRole('heading', { level: 1, name: 'Step or block not found' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'All steps and blocks' })).toHaveAttribute('href', '/reference')
+  })
+})
