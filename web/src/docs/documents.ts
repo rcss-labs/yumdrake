@@ -85,8 +85,8 @@ export function referenceById(id: string | undefined): ReferenceDoc | undefined 
   return id === undefined ? undefined : referenceByIdMap.get(id)
 }
 
-/** The text of the fenced code blocks of a document: where a step or a block is really written. */
-function fencedCode(source: string): string {
+/** The fenced code blocks of a document: where a step or a block is really written. */
+function fencedBlocks(source: string): string[] {
   const blocks: string[] = []
   let current: string[] | undefined
   for (const line of source.split('\n')) {
@@ -101,14 +101,14 @@ function fencedCode(source: string): string {
       current.push(line)
     }
   }
-  return blocks.join('\n')
+  return blocks
 }
 
 const usedBySlug = new Map<string, ReferenceDoc[]>()
 const usersById = new Map<string, GuideDoc[]>()
 for (const guide of guideDocs) {
-  const code = fencedCode(guide.source)
-  const used = referenceDocs.filter((entry) => entry.uses.test(code))
+  const blocks = fencedBlocks(guide.source)
+  const used = referenceDocs.filter((entry) => blocks.some((code) => entry.usedIn(code)))
   usedBySlug.set(guide.slug, used)
   for (const entry of used) usersById.set(entry.id, [...(usersById.get(entry.id) ?? []), guide])
 }

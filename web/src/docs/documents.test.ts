@@ -77,3 +77,27 @@ describe('links inside documents', () => {
     expect(unresolvedLinks()).toEqual([])
   })
 })
+
+describe('the steps and blocks a guide uses, read against the real guides', () => {
+  const used = (slug: string) => referenceUsedIn(slug).map((entry) => entry.id)
+
+  it('does not list when for a guide that only has the nested when of an approval block', () => {
+    for (const slug of ['require-approvals', 'deploy-a-frontend', 'set-up-slack-notifications']) {
+      expect(used(slug), slug).not.toContain('when')
+    }
+  })
+
+  it('does not list the inputs block for a guide whose run-job step only passes inputs', () => {
+    expect(used('build-a-release-from-several-jobs')).not.toContain('inputs')
+  })
+
+  it('does not list health for a guide that only writes health: true on a verify step', () => {
+    expect(used('stop-and-start-services')).not.toContain('health')
+  })
+
+  it('still lists each where it is used', () => {
+    expect(used('write-the-yaml-files')).toEqual(expect.arrayContaining(['when', 'health', 'retry', 'needs']))
+    expect(used('start-a-run-from-a-trigger')).toContain('triggers')
+    expect(used('require-approvals')).toContain('approval')
+  })
+})
