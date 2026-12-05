@@ -1,0 +1,173 @@
+// The one hand-kept list of what the How-to and Steps and blocks screens show. The text itself is never copied
+// here: titles come from each document's first heading and entry text from the documentation's own sections.
+// A guide or step added to the documentation must be added here; catalog.test.ts fails until it is.
+
+export interface Group {
+  id: string
+  name: string
+  hint: string
+}
+
+export interface GuideEntry {
+  /** File name in "Yumdrake Docs/how-to/". */
+  file: string
+  group: string
+  summary: string
+  /** Date (YYYY-MM-DD) of the commit that added the file. */
+  added: string
+}
+
+export interface SourceSection {
+  /** Path of the document under "Yumdrake Docs/", for example "yaml-reference.md". */
+  doc: string
+  heading: string
+  /** Which of several equal headings (0 is the first, the default). */
+  nth?: number
+}
+
+export type ReferenceKind = 'step' | 'job block' | 'step block' | 'service block'
+
+export interface ReferenceEntry {
+  id: string
+  kind: ReferenceKind
+  category: string
+  /** One line taken from the first sentence of the entry's section. */
+  summary: string
+  /** The sections that make the entry's text, shown one after the other. */
+  sources: SourceSection[]
+  /** Matches a fenced code block of a guide that uses the entry. */
+  uses: RegExp
+  added: string
+}
+
+export const groups: Group[] = [
+  { id: 'start', name: 'Start here', hint: 'From nothing to a first deployment.' },
+  { id: 'deploy', name: 'Deploy', hint: 'One guide per kind of thing you ship.' },
+  { id: 'jobs', name: 'Build better jobs', hint: 'Pieces that make a job shorter or safer.' },
+  { id: 'auto', name: 'Automate and notify', hint: 'Runs that start themselves and report back.' },
+  { id: 'recover', name: 'When a run goes wrong', hint: 'Read what happened, clean up, go back.' },
+  { id: 'control', name: 'Control who and when', hint: 'Approvals, freezes, people and secrets.' },
+  { id: 'setup', name: 'Set up', hint: 'Done once per account or organisation.' },
+]
+
+// Order here is the order on the home screen and for Previous and Next.
+export const guides: GuideEntry[] = [
+  { file: 'write-the-yaml-files.md', group: 'start', summary: 'Accounts, services and jobs, block by block.', added: '2026-11-30' },
+  { file: 'deploy-from-the-web.md', group: 'start', summary: 'Pick a job, choose versions, read the plan, run.', added: '2026-11-28' },
+  { file: 'deploy-from-the-cli-or-a-pipeline.md', group: 'start', summary: 'The same run, started by a command or a token.', added: '2026-11-28' },
+  { file: 'deploy-a-frontend.md', group: 'deploy', summary: 'Build, publish to S3 and clear or switch the CDN.', added: '2026-12-01' },
+  { file: 'deploy-a-lambda-function.md', group: 'deploy', summary: 'Publish a version, move the alias, call it.', added: '2026-12-03' },
+  { file: 'promote-an-image.md', group: 'deploy', summary: 'Copy an image between repositories, then deploy.', added: '2026-12-03' },
+  { file: 'build-a-release-from-several-jobs.md', group: 'deploy', summary: 'One job starts others and waits for each.', added: '2026-12-04' },
+  { file: 'stop-and-start-services.md', group: 'deploy', summary: 'Shut an environment down and bring it back.', added: '2026-11-30' },
+  { file: 'pass-a-value-from-one-step-to-the-next.md', group: 'jobs', summary: 'Outputs, and where a later step may read them.', added: '2026-12-04' },
+  { file: 'share-steps-between-jobs.md', group: 'jobs', summary: 'A steps file with parameters, used by many jobs.', added: '2026-12-03' },
+  { file: 'pause-scheduled-rules-during-a-deploy.md', group: 'jobs', summary: 'Switch rules off, deploy, always switch them on.', added: '2026-12-03' },
+  { file: 'schedule-a-run.md', group: 'auto', summary: 'A job that runs once or every week at set times.', added: '2026-12-03' },
+  { file: 'start-a-run-from-a-trigger.md', group: 'auto', summary: 'A new version or a signed request starts a run.', added: '2026-12-04' },
+  { file: 'set-up-slack-notifications.md', group: 'auto', summary: 'Who hears about which run events.', added: '2026-11-28' },
+  { file: 'send-run-events-to-your-own-system.md', group: 'auto', summary: 'A signed request for each event you choose.', added: '2026-12-04' },
+  { file: 'handle-a-failed-or-unknown-run.md', group: 'recover', summary: 'What each end state means and what to do next.', added: '2026-11-28' },
+  { file: 'clean-up-after-a-failed-run.md', group: 'recover', summary: 'Steps that run only after a failure, or always.', added: '2026-12-04' },
+  { file: 'restore-a-previous-version.md', group: 'recover', summary: 'Put the services of a run back to what ran before.', added: '2026-11-28' },
+  { file: 'read-logs-and-system-health.md', group: 'recover', summary: 'Where to look first.', added: '2026-11-28' },
+  { file: 'require-approvals.md', group: 'control', summary: 'Which runs wait for a second person.', added: '2026-11-28' },
+  { file: 'freeze-an-environment.md', group: 'control', summary: 'Stop new runs for a while.', added: '2026-11-28' },
+  { file: 'manage-users-groups-and-permissions.md', group: 'control', summary: 'Who may see, run and approve what.', added: '2026-11-28' },
+  { file: 'manage-secrets.md', group: 'control', summary: 'A secret is a name that points at AWS Secrets Manager; use it in steps.', added: '2026-12-02' },
+  { file: 'rotate-secrets-and-tokens.md', group: 'control', summary: 'What can be rotated, and where this version has no replace operation.', added: '2026-11-28' },
+  { file: 'connect-an-aws-account.md', group: 'setup', summary: 'The two separate credentials a connection holds.', added: '2026-11-28' },
+  { file: 'connect-github.md', group: 'setup', summary: 'Where your YAML files and repositories are read from.', added: '2026-11-28' },
+  { file: 'set-up-sso.md', group: 'setup', summary: 'Sign in with your identity provider.', added: '2026-11-28' },
+  { file: 'change-or-reset-a-password.md', group: 'setup', summary: 'For accounts that do not use SSO.', added: '2026-11-29' },
+]
+
+const YAML_GUIDE = 'how-to/write-the-yaml-files.md'
+const YAML_REFERENCE = 'yaml-reference.md'
+
+/** A step in a guide: "use: <id>" on its own line, with optional quotes or a trailing comment. */
+const stepUse = (id: string) => new RegExp(`^\\s*(?:-\\s+)?use:\\s*['"]?${id}['"]?\\s*(?:#.*)?$`, 'm')
+/** A block in a guide: its key at the start of a line, maybe after "- ". */
+const blockKey = (key: string) => new RegExp(`^\\s*(?:-\\s+)?${key}:`, 'm')
+
+function step(id: string, category: string, summary: string, added: string, source: SourceSection): ReferenceEntry {
+  return { id, kind: 'step', category, summary, sources: [source], uses: stepUse(id), added }
+}
+
+const action = (id: string): SourceSection => ({ doc: YAML_GUIDE, heading: `Action: ${id}` })
+const inReference = (heading: string): SourceSection => ({ doc: YAML_REFERENCE, heading })
+
+function block(
+  id: string,
+  kind: Exclude<ReferenceKind, 'step'>,
+  category: string,
+  summary: string,
+  added: string,
+  source: SourceSection,
+): ReferenceEntry {
+  return { id, kind, category, summary, sources: [source], uses: blockKey(id), added }
+}
+
+export const reference: ReferenceEntry[] = [
+  step('ecs-deploy', 'ECS', 'Changes the version that is running: ECS runs the image of the chosen version and waits for the old containers to be replaced.', '2026-11-28', action('ecs-deploy')),
+  step('ecs-restart', 'ECS', 'Starts the containers of a service again without changing anything about them.', '2026-11-30', action('ecs-restart')),
+  step('ecs-scale', 'ECS', "Sets a service's desired count and, when you give them, the bounds of its auto scaling.", '2026-12-03', action('ecs-scale')),
+  step('ecs-run-task', 'ECS', "Runs the service's code once with another command and waits for it to exit.", '2026-12-03', action('ecs-run-task')),
+  step('ecs-shutdown', 'ECS', 'Stops a service without deleting it, remembering how many tasks it had.', '2026-11-30', action('ecs-shutdown')),
+  step('ecs-resume', 'ECS', 'Starts a service that ecs-shutdown stopped.', '2026-11-30', action('ecs-resume')),
+  step('ecr-promote', 'ECS', "Copies the image of the group's version into the service's repository in the run's environment.", '2026-12-03', inReference('ecr-promote')),
+  step('copy-config', 'ECS', "Puts a service's config files in place, in their S3 destinations.", '2026-11-28', action('copy-config')),
+  step('lambda-deploy', 'Lambda', "Puts a package on the Lambda function that a service's lambda block names.", '2026-12-03', action('lambda-deploy')),
+  step('lambda-invoke', 'Lambda', 'Calls a function and checks its answer.', '2026-12-03', action('lambda-invoke')),
+  step('s3-publish', 'S3 and CloudFront', 'Makes a folder in S3 hold exactly the files of a folder in the workspace.', '2026-12-01', action('s3-publish')),
+  step('s3-action', 'S3 and CloudFront', "Moves files between S3 and the run's workspace, or deletes them from S3.", '2026-12-01', action('s3-action')),
+  step('cf-invalidation', 'S3 and CloudFront', 'Tells CloudFront to forget its cached copies of some paths.', '2026-12-01', action('cf-invalidation')),
+  step('cf-origin', 'S3 and CloudFront', 'Switches one cache behaviour of a CloudFront distribution from one origin to another.', '2026-12-04', action('cf-origin')),
+  step('ec2-action', 'Instances and rules', "Starts, stops or reboots the EC2 instances that a service's ec2 block selects by tag.", '2026-12-02', action('ec2-action')),
+  step('asg-action', 'Instances and rules', "Stops, starts, resizes or refreshes the Auto Scaling groups that a service's asg block selects by tag.", '2026-12-02', action('asg-action')),
+  step('events-rule', 'Instances and rules', "Switches the EventBridge rules that a service's events block selects by tag off and on again.", '2026-12-03', action('events-rule')),
+  step('verify', 'Checks', 'Checks that a service is healthy and changes nothing.', '2026-11-30', action('verify')),
+  step('log-check', 'Checks', "Watches a service's log for a while and fails when a pattern shows up too often.", '2026-12-04', action('log-check')),
+  step('run-code', 'Code and other systems', 'Runs your own shell code in a one-off container with the workspace files it needs.', '2026-12-01', action('run-code')),
+  step('git-checkout', 'Code and other systems', 'Takes a repository from GitHub instead of a build from S3.', '2026-12-03', inReference('git-checkout')),
+  step('github-workflow', 'Code and other systems', 'Runs a test suite or a build that already lives in GitHub Actions as one step of a run.', '2026-12-04', inReference('github-workflow')),
+  step('slack-message', 'Code and other systems', 'Tells a channel something at a chosen point of a run.', '2026-12-03', inReference('slack-message')),
+  step('run-job', 'Code and other systems', 'Starts another job of the repository in the same environment and waits for it.', '2026-12-04', inReference('run-job')),
+  block('needs', 'step block', 'Blocks on a step', 'Makes one step wait for another; the order of steps in the file means nothing.', '2026-11-28', {
+    doc: YAML_GUIDE,
+    heading: 'Putting steps in order: needs',
+  }),
+  block('when', 'step block', 'Blocks on a step', 'Runs a step for a service only when the condition holds in the environment of the run.', '2026-11-28', inReference('When')),
+  block('retry', 'step block', 'Blocks on a step', 'Tries a failing step again; only on actions that are safe to repeat.', '2026-12-03', inReference('retry')),
+  block('allow_failure', 'step block', 'Blocks on a step', 'For a step that is worth trying but not worth failing a deploy over.', '2026-12-04', inReference('allow_failure')),
+  block('outputs', 'step block', 'Blocks on a step', 'A run-code step can hand a value to a later step.', '2026-12-04', inReference('Outputs')),
+  block('include', 'step block', 'Blocks on a step', 'Writes steps once in a steps file and lets each job include it.', '2026-12-03', {
+    doc: YAML_GUIDE,
+    heading: 'Sharing steps between jobs: include',
+  }),
+  block('inputs', 'job block', 'Blocks on a job', 'A job can ask questions when a run starts; the answers fill {input.name}.', '2026-12-01', inReference('Inputs')),
+  block('on_failure', 'job block', 'Blocks on a job', 'Steps that run only after a run has failed, and whether Yumdrake then restores what the run changed.', '2026-12-04', inReference('on_failure')),
+  block('on_success', 'job block', 'Blocks on a job', 'Steps that run only after a run whose ordinary steps all succeeded.', '2026-12-04', inReference('on_success and always')),
+  block('always', 'job block', 'Blocks on a job', 'Steps that run whatever the outcome.', '2026-12-01', inReference('on_success and always')),
+  block('notify', 'job block', 'Blocks on a job', "The Slack channel that hears about this job's runs.", '2026-11-28', { doc: YAML_GUIDE, heading: 'Optional block: notify' }),
+  block('triggers', 'job block', 'Blocks on a job', 'A trigger starts a run without a person pressing Run.', '2026-12-04', inReference('triggers')),
+  block('approval', 'job block', 'Blocks on a job', 'A run in an environment with one of these labels waits until a second person approves it.', '2026-11-28', {
+    doc: YAML_GUIDE,
+    heading: 'Optional block: approval',
+  }),
+  block('health', 'service block', 'Blocks on a service', 'Writes once the address that verify asks, instead of in every job.', '2026-11-30', {
+    doc: YAML_GUIDE,
+    heading: 'Checking an address',
+  }),
+]
+
+const recentDays = 45
+
+/** True for something added within the last 45 days; it then carries the New tag. */
+export function isRecent(added: string, today: Date = new Date()): boolean {
+  const [year, month, day] = added.split('-').map(Number)
+  if (!year || !month || !day) return false
+  // Whole calendar days, so a clock change in between does not move the edge.
+  const days = (Date.UTC(today.getFullYear(), today.getMonth(), today.getDate()) - Date.UTC(year, month - 1, day)) / 86_400_000
+  return days <= recentDays
+}

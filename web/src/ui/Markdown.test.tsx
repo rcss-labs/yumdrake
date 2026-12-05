@@ -1,6 +1,7 @@
 import { render, screen, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import { Markdown, markdownHeadings } from './Markdown'
+import { MemoryRouter } from 'react-router-dom'
+import { Markdown, markdownHeadings, markdownSection } from './Markdown'
 
 function show(source: string) {
   return render(<Markdown source={source} />)
@@ -96,5 +97,52 @@ describe('Markdown', () => {
   it('keeps unrecognised syntax visible as plain text', () => {
     const { container } = show('Some *emphasis* and ~~gone~~ and **unclosed')
     expect(container).toHaveTextContent('Some *emphasis* and ~~gone~~ and **unclosed')
+  })
+
+  it('lets a page decide where a link goes: an in-app address becomes a link, nothing keeps the text', () => {
+    const resolveLink = (href: string) => (href === 'guide.md#a' ? '/how-to/guide#a' : undefined)
+    render(
+      <MemoryRouter>
+        <Markdown source="[go](guide.md#a) and [gone](other.md) and [web](https://example.com)" resolveLink={resolveLink} />
+      </MemoryRouter>,
+    )
+    expect(screen.getByRole('link', { name: 'go' })).toHaveAttribute('href', '/how-to/guide#a')
+    expect(screen.queryByRole('link', { name: 'gone' })).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'web' })).toHaveAttribute('target', '_blank')
+  })
+
+  it('also asks the page about a link to a heading of the same document', () => {
+    render(
+      <MemoryRouter>
+        <Markdown source="[here](#nowhere)" resolveLink={() => undefined} />
+      </MemoryRouter>,
+    )
+    expect(screen.queryByRole('link')).not.toBeInTheDocument()
+  })
+
+  it('can place a heading level above the base, never below h1', () => {
+    render(<Markdown source={'### Deep\n\n#### Deeper'} baseLevel={0} />)
+    expect(screen.getByRole('heading', { level: 2, name: 'Deep' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 3, name: 'Deeper' })).toBeInTheDocument()
+  })
+})
+
+describe('markdownSection', () => {
+  const source = ['# T', '', '## A', 'a text', '', '### A1', 'a1 text', '', '## B', 'b text', '```', '## not a heading', '```', '', '### Same', 'first', '', '### Same', 'second'].join('\n')
+
+  it('returns the text under a heading up to the next heading of the same or a higher level', () => {
+    expect(markdownSection(source, 'A')).toBe('a text\n\n### A1\na1 text\n')
+    expect(markdownSection(source, 'A1')).toBe('a1 text\n')
+  })
+
+  it('keeps a fenced line that looks like a heading', () => {
+    expect(markdownSection(source, 'B')).toContain('## not a heading')
+  })
+
+  it('picks one of several equal headings by position and finds nothing for an unknown one', () => {
+    expect(markdownSection(source, 'Same')).toBe('first\n')
+    expect(markdownSection(source, 'Same', 1)).toBe('second')
+    expect(markdownSection(source, 'Same', 2)).toBeUndefined()
+    expect(markdownSection(source, 'Nope')).toBeUndefined()
   })
 })

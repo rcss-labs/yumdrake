@@ -10,3 +10,33 @@
 .ui-code code {
   font: inherit;
 }
+.ui-code-wrap {
+  position: relative;
+}
+.ui-code-copy {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: 6px;
+  background: var(--con);
+  color: #fff;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.ui-code-copy:hover {
+  border-color: rgba(255, 255, 255, 0.6);
+}
+.ui-code-copy:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+/* A touch target of 44px at phone width, as the rest of the screen. */
+@media (pointer: coarse) {
+  .ui-code-copy {
+    min-height: 44px;
+  }
+}

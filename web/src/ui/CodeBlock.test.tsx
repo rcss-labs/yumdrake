@@ -11,4 +11,12 @@ describe('CodeBlock', () => {
     await userEvent.setup().tab()
     expect(region).toHaveFocus()
   })
+
+  it('copies its text with a button that says so', async () => {
+    const user = userEvent.setup()
+    render(<CodeBlock label="Example">{'use: ecs-deploy'}</CodeBlock>)
+    await user.click(screen.getByRole('button', { name: 'Copy' }))
+    expect(await navigator.clipboard.readText()).toBe('use: ecs-deploy')
+    expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument()
+  })
 })
