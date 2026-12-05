@@ -189,7 +189,7 @@ test('the deployer stops the worker in qa with no version picker, then starts it
   expect(problems, 'the browser reported errors').toEqual([])
 })
 
-test('the viewer opens the how-to guide and jumps to a step from the on-page navigation', async ({ page }) => {
+test('the viewer finds a guide by search, follows a step to the reference and comes back, and the old address still works', async ({ page }) => {
   expect(baseURL, 'YUMDRAKE_DEMO_URL must be the address of the running demo').not.toBe('')
   const problems: string[] = []
   page.on('pageerror', (error) => problems.push(`page error: ${error.message}`))
@@ -200,12 +200,29 @@ test('the viewer opens the how-to guide and jumps to a step from the on-page nav
   await page.getByRole('button', { name: 'Sign in' }).click()
   await expect(page).not.toHaveURL(/sign-in/)
 
-  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Docs / How-To' }).click()
-  await expect(page.getByRole('heading', { name: 'Docs / How-To', level: 1 })).toBeVisible()
+  const nav = page.getByRole('navigation', { name: 'Main' })
+  await nav.getByRole('link', { name: 'How-to', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'What do you want to do?', level: 1 })).toBeVisible()
 
-  const step = page.getByRole('heading', { name: 'Jobs', exact: true })
-  await expect(step).not.toBeInViewport()
-  await page.getByRole('navigation', { name: 'On this page' }).getByRole('link', { name: 'Jobs', exact: true }).click()
-  await expect(step).toBeInViewport()
+  await page.getByRole('searchbox', { name: /Search guides/ }).fill('release')
+  await page.getByRole('link', { name: /Build a release from several jobs/ }).first().click()
+  await expect(page.getByRole('heading', { name: 'Build a release from several jobs', level: 1 })).toBeVisible()
+
+  await page.getByRole('navigation', { name: 'Steps and blocks in this guide' }).getByRole('link', { name: 'run-job' }).click()
+  await expect(page).toHaveURL(/\/reference\/run-job$/)
+  await expect(page.getByRole('heading', { name: 'run-job', level: 2 })).toBeVisible()
+
+  await page.getByRole('navigation', { name: 'Guides that use it' }).getByRole('link', { name: 'Build a release from several jobs' }).click()
+  await expect(page.getByRole('heading', { name: 'Build a release from several jobs', level: 1 })).toBeVisible()
+
+  // The sidebar has its own entry for the reference, with a filter.
+  await nav.getByRole('link', { name: 'Steps and blocks' }).click()
+  await page.getByRole('searchbox', { name: /Filter steps and blocks/ }).fill('run-job')
+  await expect(page.getByRole('navigation', { name: 'Steps and blocks list' }).getByRole('link', { name: /^run-job/ })).toBeVisible()
+
+  // The screen used to be one document: its old #heading address lands on the heading of the YAML guide.
+  await page.goto(`${baseURL}/how-to#jobs`)
+  await expect(page).toHaveURL(/\/how-to\/write-the-yaml-files#jobs$/)
+  await expect(page.getByRole('heading', { name: 'Jobs', exact: true })).toBeInViewport()
   expect(problems, 'the browser reported errors').toEqual([])
 })
