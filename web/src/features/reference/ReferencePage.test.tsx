@@ -84,4 +84,24 @@ describe('the steps and blocks screen', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Step or block not found' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'All steps and blocks' })).toHaveAttribute('href', '/reference')
   })
+
+  it('moves focus and view to the entry when another one is opened, but not on the first load', async () => {
+    const user = userEvent.setup()
+    const scrolled: string[] = []
+    Element.prototype.scrollIntoView = function scrollIntoView(this: Element) {
+      scrolled.push(this.id)
+    }
+    try {
+      renderApp(<App />, { route: '/reference/ecs-deploy' })
+      const first = await screen.findByRole('heading', { level: 2, name: 'ecs-deploy' })
+      expect(first).not.toHaveFocus()
+      expect(scrolled).toEqual([])
+      await user.click(screen.getByRole('link', { name: /^verify/ }))
+      const next = await screen.findByRole('heading', { level: 2, name: 'verify' })
+      expect(next).toHaveFocus()
+      expect(scrolled).toEqual(['ref-entry-id'])
+    } finally {
+      Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
+    }
+  })
 })

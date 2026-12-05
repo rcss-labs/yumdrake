@@ -2,6 +2,8 @@
 // here: titles come from each document's first heading and entry text from the documentation's own sections.
 // A guide or step added to the documentation must be added here; catalog.test.ts fails until it is.
 
+import { jobBlock, serviceBlock, stepBlock, stepUse, type UsedIn } from './uses'
+
 export interface Group {
   id: string
   name: string
@@ -35,8 +37,8 @@ export interface ReferenceEntry {
   summary: string
   /** The sections that make the entry's text, shown one after the other. */
   sources: SourceSection[]
-  /** Matches a fenced code block of a guide that uses the entry. */
-  uses: RegExp
+  /** True for a fenced code block of a guide that uses the entry (see uses.ts). */
+  usedIn: UsedIn
   added: string
 }
 
@@ -85,17 +87,14 @@ export const guides: GuideEntry[] = [
 const YAML_GUIDE = 'how-to/write-the-yaml-files.md'
 const YAML_REFERENCE = 'yaml-reference.md'
 
-/** A step in a guide: "use: <id>" on its own line, with optional quotes or a trailing comment. */
-const stepUse = (id: string) => new RegExp(`^\\s*(?:-\\s+)?use:\\s*['"]?${id}['"]?\\s*(?:#.*)?$`, 'm')
-/** A block in a guide: its key at the start of a line, maybe after "- ". */
-const blockKey = (key: string) => new RegExp(`^\\s*(?:-\\s+)?${key}:`, 'm')
-
 function step(id: string, category: string, summary: string, added: string, source: SourceSection): ReferenceEntry {
-  return { id, kind: 'step', category, summary, sources: [source], uses: stepUse(id), added }
+  return { id, kind: 'step', category, summary, sources: [source], usedIn: stepUse(id), added }
 }
 
 const action = (id: string): SourceSection => ({ doc: YAML_GUIDE, heading: `Action: ${id}` })
 const inReference = (heading: string): SourceSection => ({ doc: YAML_REFERENCE, heading })
+
+type BlockShape = 'inline' | 'mapping' | 'any'
 
 function block(
   id: string,
@@ -104,8 +103,10 @@ function block(
   summary: string,
   added: string,
   source: SourceSection,
+  shape: BlockShape = 'any',
 ): ReferenceEntry {
-  return { id, kind, category, summary, sources: [source], uses: blockKey(id), added }
+  const usedIn = kind === 'job block' ? jobBlock(id) : kind === 'service block' ? serviceBlock(id) : stepBlock(id, shape)
+  return { id, kind, category, summary, sources: [source], usedIn, added }
 }
 
 export const reference: ReferenceEntry[] = [
@@ -115,7 +116,7 @@ export const reference: ReferenceEntry[] = [
   step('ecs-run-task', 'ECS', "Runs the service's code once with another command and waits for it to exit.", '2026-12-03', action('ecs-run-task')),
   step('ecs-shutdown', 'ECS', 'Stops a service without deleting it, remembering how many tasks it had.', '2026-11-30', action('ecs-shutdown')),
   step('ecs-resume', 'ECS', 'Starts a service that ecs-shutdown stopped.', '2026-11-30', action('ecs-resume')),
-  step('ecr-promote', 'ECS', "Copies the image of the group's version into the service's repository in the run's environment.", '2026-12-03', inReference('ecr-promote')),
+  step('ecr-promote', 'ECS', "Runs the image that was tested, not a rebuild: the step copies the image tagged with the group's version in the source repository into the service's ecr_repository in the run's environment.", '2026-12-03', inReference('ecr-promote')),
   step('copy-config', 'ECS', "Puts a service's config files in place, in their S3 destinations.", '2026-11-28', action('copy-config')),
   step('lambda-deploy', 'Lambda', "Puts a package on the Lambda function that a service's lambda block names.", '2026-12-03', action('lambda-deploy')),
   step('lambda-invoke', 'Lambda', 'Calls a function and checks its answer.', '2026-12-03', action('lambda-invoke')),
@@ -137,9 +138,9 @@ export const reference: ReferenceEntry[] = [
     doc: YAML_GUIDE,
     heading: 'Putting steps in order: needs',
   }),
-  block('when', 'step block', 'Blocks on a step', 'Runs a step for a service only when the condition holds in the environment of the run.', '2026-11-28', inReference('When')),
-  block('retry', 'step block', 'Blocks on a step', 'Tries a failing step again; only on actions that are safe to repeat.', '2026-12-03', inReference('retry')),
-  block('allow_failure', 'step block', 'Blocks on a step', 'For a step that is worth trying but not worth failing a deploy over.', '2026-12-04', inReference('allow_failure')),
+  block('when', 'step block', 'Blocks on a step', 'Runs a step for a service only when the condition holds in the environment of the run.', '2026-11-28', inReference('When'), 'inline'),
+  block('retry', 'step block', 'Blocks on a step', 'Only on actions that are safe to repeat: verify, git-checkout, run-code, cf-invalidation, ecs-scale, ecr-promote and s3-action with do: get.', '2026-12-03', inReference('retry'), 'mapping'),
+  block('allow_failure', 'step block', 'Blocks on a step', 'For a step that is worth trying but not worth failing a deploy over.', '2026-12-04', inReference('allow_failure'), 'inline'),
   block('outputs', 'step block', 'Blocks on a step', 'A run-code step can hand a value to a later step.', '2026-12-04', inReference('Outputs')),
   block('include', 'step block', 'Blocks on a step', 'Writes steps once in a steps file and lets each job include it.', '2026-12-03', {
     doc: YAML_GUIDE,
@@ -161,13 +162,19 @@ export const reference: ReferenceEntry[] = [
   }),
 ]
 
-const recentDays = 45
+/**
+ * The first date that counts as new: guides and entries added on or after it (the feature wave of December 2026)
+ * are tagged New for a while. Move it forward when a later release should reset what counts as new.
+ */
+export const firstNewDate = '2026-12-03'
+const newForDays = 30
 
-/** True for something added within the last 45 days; it then carries the New tag. */
+/** True for something added on or after `firstNewDate` and within the last 30 days; it then carries the New tag. */
 export function isRecent(added: string, today: Date = new Date()): boolean {
+  if (added < firstNewDate) return false
   const [year, month, day] = added.split('-').map(Number)
   if (!year || !month || !day) return false
   // Whole calendar days, so a clock change in between does not move the edge.
   const days = (Date.UTC(today.getFullYear(), today.getMonth(), today.getDate()) - Date.UTC(year, month - 1, day)) / 86_400_000
-  return days <= recentDays
+  return days >= 0 && days <= newForDays
 }

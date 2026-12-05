@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import { isRecent } from '../../docs/catalog'
 import { guideBySlug, guidesUsing, referenceById, referenceDocs, resolveDocLink, type ReferenceDoc, type ReferenceSection } from '../../docs/documents'
@@ -9,6 +9,7 @@ import { Markdown, markdownHeadings } from '../../ui/Markdown'
 import './reference.css'
 
 const filterBoxId = 'reference-filter'
+const entryHeadingId = 'ref-entry-id'
 
 function plural(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`
@@ -49,12 +50,12 @@ function Entry({ entry }: { entry: ReferenceDoc }) {
   const users = guidesUsing(entry.id)
   const fullGuide = guideSectionLink(entry)
   return (
-    <article className="ref-entry" aria-labelledby="ref-entry-id">
+    <article className="ref-entry" aria-labelledby={entryHeadingId}>
       <p className="ref-kind">
         <span className="ref-kind-tag">{entry.kind}</span>
         {isRecent(entry.added) && <NewTag />}
       </p>
-      <h2 id="ref-entry-id" className="ref-id">
+      <h2 id={entryHeadingId} className="ref-id" tabIndex={-1}>
         {entry.id}
       </h2>
       <p className="ref-summary">{entry.summary}</p>
@@ -92,6 +93,17 @@ export function ReferencePage() {
   const hits = useMemo(() => (filtering ? new Set(searchReference(text).map((hit) => hit.entry.id)) : undefined), [filtering, text])
   const listed = hits ? referenceDocs.filter((entry) => hits.has(entry.id)) : referenceDocs
   const chosen = id === undefined ? referenceDocs[0] : referenceById(id)
+
+  // At phone width the list stacks above the entry, so opening an entry would seem to do nothing: take the
+  // keyboard and the view to the entry's heading. Not on the first load, which must not steal focus.
+  const shownId = useRef(chosen?.id)
+  useEffect(() => {
+    if (!chosen || shownId.current === chosen.id) return
+    shownId.current = chosen.id
+    const heading = document.getElementById(entryHeadingId)
+    heading?.focus()
+    heading?.scrollIntoView?.()
+  }, [chosen])
 
   if (!chosen) {
     return (

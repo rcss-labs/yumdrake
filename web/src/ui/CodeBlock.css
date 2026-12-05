@@ -40,3 +40,9 @@
     min-height: 44px;
   }
 }
+/* On a narrow screen the button must not sit on the first line of code: leave room for it above the text. */
+@media (max-width: 720px) {
+  .ui-code-wrap .ui-code {
+    padding-top: 52px;
+  }
+}

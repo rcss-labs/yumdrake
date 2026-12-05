@@ -1,9 +1,11 @@
-import { screen, within } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../../App'
 import { groups, guides } from '../../docs/catalog'
 import { renderApp } from '../../test/render'
+import { HowToPage } from './HowToPage'
 
 beforeEach(() => {
   // Recently added is relative to today: pin the clock (only Date, so timers and requests keep working).
@@ -18,7 +20,29 @@ function groupCard(name: string) {
   return within(screen.getByRole('region', { name }))
 }
 
+function Back() {
+  const navigate = useNavigate()
+  return <button onClick={() => void navigate(-1)}>Back</button>
+}
+
 describe('the how-to home', () => {
+  it('replaces the history entry while typing, so Back leaves the screen instead of undoing letters', async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    render(
+      <MemoryRouter initialEntries={['/elsewhere', '/how-to']} initialIndex={1}>
+        <Back />
+        <Routes>
+          <Route path="/how-to" element={<HowToPage />} />
+          <Route path="/elsewhere" element={<p>elsewhere</p>} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    await user.type(screen.getByRole('searchbox'), 'res')
+    expect(screen.getByRole('searchbox')).toHaveValue('res')
+    await user.click(screen.getByRole('button', { name: 'Back' }))
+    expect(screen.getByText('elsewhere')).toBeInTheDocument()
+  })
+
   it('asks what the person wants to do and shows every guide under its group', async () => {
     renderApp(<App />, { route: '/how-to' })
     expect(await screen.findByRole('heading', { level: 1, name: 'What do you want to do?' })).toBeInTheDocument()
@@ -30,7 +54,7 @@ describe('the how-to home', () => {
     expect(inGroups).toBe(guides.length)
   })
 
-  it('lists the guides added in the last 45 days, newest first, at most eight, with the New tag', async () => {
+  it('lists the guides that count as new, newest first, at most eight, with the New tag', async () => {
     renderApp(<App />, { route: '/how-to' })
     const recent = within(await screen.findByRole('region', { name: 'Recently added' }))
     const links = recent.getAllByRole('link')
@@ -39,7 +63,15 @@ describe('the how-to home', () => {
     expect(recent.getAllByText('New')).toHaveLength(8)
   })
 
-  it('shows no New tag or Recently added row once the guides are older than 45 days', async () => {
+  it('never tags a guide added before the first new date', async () => {
+    renderApp(<App />, { route: '/how-to' })
+    await screen.findByRole('heading', { level: 1, name: 'What do you want to do?' })
+    const secrets = groupCard('Control who and when').getByRole('link', { name: /^Manage secrets/ })
+    expect(secrets).not.toHaveTextContent('New')
+    expect(groupCard('Start here').getByRole('link', { name: /^Write the YAML files/ })).not.toHaveTextContent('New')
+  })
+
+  it('shows no New tag or Recently added row once the guides are older than 30 days', async () => {
     vi.setSystemTime(new Date('2027-06-01T10:00:00'))
     renderApp(<App />, { route: '/how-to' })
     await screen.findByRole('heading', { level: 1, name: 'What do you want to do?' })

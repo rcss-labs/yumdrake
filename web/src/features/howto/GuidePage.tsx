@@ -54,7 +54,7 @@ function Reader({ guide }: { guide: GuideDoc }) {
         <CrumbSeparator />
         <span>{groupName}</span>
         <CrumbSeparator />
-        <span aria-current="page">{guide.title}</span>
+        <span>{guide.title}</span>
       </Crumbs>
       <div className="docs-reader">
         <nav className="docs-side" aria-label="Guides in this group">

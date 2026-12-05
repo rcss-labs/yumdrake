@@ -11,6 +11,19 @@ function stepActions(): string[] {
   return schema.$defs.step.properties.use.enum as string[]
 }
 
+type SchemaNode = { type?: string; properties?: Record<string, SchemaNode>; patternProperties?: Record<string, SchemaNode>; $defs?: Record<string, SchemaNode> }
+
+function readSchema(name: string): SchemaNode {
+  return JSON.parse(readFileSync(join(import.meta.dirname, '..', '..', '..', 'schemas', name), 'utf8')) as SchemaNode
+}
+
+/** The keys whose value is a mapping or a list: the blocks of a file, as opposed to its single values. */
+function blockKeys(node: SchemaNode | undefined): string[] {
+  return Object.entries(node?.properties ?? {})
+    .filter(([, value]) => value.type === 'object' || value.type === 'array')
+    .map(([key]) => key)
+}
+
 describe('the how-to catalog', () => {
   it('lists every guide of the documentation folder exactly once, and only files that exist', () => {
     const onDisk = readdirSync(join(docsRoot, 'how-to')).filter((name) => name.endsWith('.md')).sort()
@@ -54,10 +67,34 @@ describe('the how-to catalog', () => {
     }
   })
 
-  it('counts an entry or guide as new for 45 days', () => {
-    const today = new Date('2026-12-05T12:00:00')
-    expect(isRecent('2026-12-05', today)).toBe(true)
-    expect(isRecent('2026-10-21', today)).toBe(true)
-    expect(isRecent('2026-10-20', today)).toBe(false)
+  it('counts something as new only from the first new date and for 30 days', () => {
+    expect(isRecent('2026-12-02', new Date('2026-12-03T12:00:00'))).toBe(false)
+    expect(isRecent('2026-12-02', new Date('2026-12-05T12:00:00'))).toBe(false)
+    expect(isRecent('2026-12-03', new Date('2026-12-05T12:00:00'))).toBe(true)
+    expect(isRecent('2026-12-04', new Date('2026-12-20T12:00:00'))).toBe(true)
+    expect(isRecent('2026-12-04', new Date('2027-01-03T12:00:00'))).toBe(true)
+    expect(isRecent('2026-12-04', new Date('2027-01-10T12:00:00'))).toBe(false)
+    expect(isRecent('2026-12-04', new Date('2026-01-10T12:00:00'))).toBe(false)
+  })
+
+  // A new block cannot be forgotten at the job level or the service level: its key must be in the catalog or
+  // in the list below, which says it is described as part of the file's structure instead. Step-level blocks
+  // cannot be told from the many other mapping-valued fields of a step, so they are not detected here.
+  it('has an entry for every block of a job file and of a service environment, or says why not', () => {
+    const jobStructure = ['environment', 'groups', 'steps']
+    const serviceStructure = ['vars', 'ec2', 'asg', 'lambda', 'logs', 'events', 'env_files', 'tomls']
+    const ids = (kind: string) => reference.filter((entry) => entry.kind === kind).map((entry) => entry.id)
+    const job = readSchema('job.schema.json')
+    const service = readSchema('service.schema.json')
+    const environment = Object.values(service.properties?.environments?.patternProperties ?? {})[0]
+    const missingJob = blockKeys(job).filter((key) => !ids('job block').includes(key) && !jobStructure.includes(key))
+    const missingService = blockKeys(environment).filter((key) => !ids('service block').includes(key) && !serviceStructure.includes(key))
+    expect(missingJob, 'job-level blocks with no catalog entry').toEqual([])
+    expect(missingService, 'service-level blocks with no catalog entry').toEqual([])
+    // and everything the catalog claims is in the schemas
+    expect(ids('job block').filter((id) => !(id in (job.properties ?? {})))).toEqual([])
+    expect(ids('service block').filter((id) => !(id in (environment?.properties ?? {})))).toEqual([])
+    const stepFields = job.$defs?.step?.properties ?? {}
+    expect(ids('step block').filter((id) => !(id in stepFields) && !(id in (job.$defs ?? {})))).toEqual([])
   })
 })
