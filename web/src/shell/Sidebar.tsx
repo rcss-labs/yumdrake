@@ -33,7 +33,8 @@ const navGroups: NavItem[][] = [
   ],
   [
     { to: '/cli', label: 'CLI', icon: 'cli' },
-    { to: '/how-to', label: 'Docs / How-To', icon: 'howto' },
+    { to: '/how-to', label: 'How-to', icon: 'howto' },
+    { to: '/reference', label: 'Steps and blocks', icon: 'reference' },
   ],
 ]
 

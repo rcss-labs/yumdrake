@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { Link } from 'react-router-dom'
 import { CodeBlock } from './CodeBlock'
 import './Markdown.css'
 
@@ -180,20 +181,71 @@ export function markdownHeadings(source: string): MarkdownHeading[] {
   return collectHeadings(parse(source))
 }
 
+/**
+ * The text under the heading called `heading` (its plain text), up to the next heading of the same or a higher
+ * level; the heading line itself is left out. `nth` picks one of several equal headings. Undefined when there is none.
+ */
+export function markdownSection(source: string, heading: string, nth = 0): string | undefined {
+  const lines = source.replace(/\r\n?/g, '\n').split('\n')
+  let inFence = false
+  let seen = 0
+  let startLevel = 0
+  let start = -1
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index] ?? ''
+    if (fencePattern.test(line) || (inFence && /^```\s*$/.test(line))) {
+      inFence = !inFence
+      continue
+    }
+    if (inFence) continue
+    const found = headingPattern.exec(line)
+    if (!found) continue
+    const level = (found[1] ?? '#').length
+    if (start < 0) {
+      if (plainText(found[2] ?? '') === heading && seen++ === nth) {
+        start = index + 1
+        startLevel = level
+      }
+    } else if (level <= startLevel) {
+      return lines.slice(start, index).join('\n')
+    }
+  }
+  return start < 0 ? undefined : lines.slice(start).join('\n')
+}
+
 const linkPattern = /^\[([^\]]+)\]\(([^)\s]+)\)/
 
-function renderLink(label: string, href: string, key: number): ReactNode {
-  const text = renderInline(label)
-  if (href.startsWith('#')) {
+/** Where a link goes inside the application; undefined leaves the link as plain text. */
+export type LinkResolver = (href: string) => string | undefined
+
+function renderLink(label: string, href: string, key: number, resolveLink?: LinkResolver): ReactNode {
+  const text = renderInline(label, resolveLink)
+  if (/^https?:\/\//.test(href)) {
     return (
-      <a key={key} href={href}>
+      <a key={key} href={href} target="_blank" rel="noopener noreferrer">
         {text}
       </a>
     )
   }
-  if (/^https?:\/\//.test(href)) {
+  if (resolveLink) {
+    const address = resolveLink(href)
+    if (address === undefined) return <span key={key}>{text}</span>
+    if (address.startsWith('#')) {
+      return (
+        <a key={key} href={address}>
+          {text}
+        </a>
+      )
+    }
     return (
-      <a key={key} href={href} target="_blank" rel="noopener noreferrer">
+      <Link key={key} to={address}>
+        {text}
+      </Link>
+    )
+  }
+  if (href.startsWith('#')) {
+    return (
+      <a key={key} href={href}>
         {text}
       </a>
     )
@@ -202,7 +254,7 @@ function renderLink(label: string, href: string, key: number): ReactNode {
   return <span key={key}>{text}</span>
 }
 
-function renderInline(source: string): ReactNode[] {
+function renderInline(source: string, resolveLink?: LinkResolver): ReactNode[] {
   const nodes: ReactNode[] = []
   let text = ''
   let index = 0
@@ -224,7 +276,7 @@ function renderInline(source: string): ReactNode[] {
       const end = source.indexOf('**', index + 2)
       if (end > index + 2) {
         flush()
-        nodes.push(<strong key={nodes.length}>{renderInline(source.slice(index + 2, end))}</strong>)
+        nodes.push(<strong key={nodes.length}>{renderInline(source.slice(index + 2, end), resolveLink)}</strong>)
         index = end + 2
         continue
       }
@@ -232,7 +284,7 @@ function renderInline(source: string): ReactNode[] {
       const link = linkPattern.exec(rest)
       if (link) {
         flush()
-        nodes.push(renderLink(link[1] ?? '', link[2] ?? '', nodes.length))
+        nodes.push(renderLink(link[1] ?? '', link[2] ?? '', nodes.length, resolveLink))
         index += link[0].length
         continue
       }
@@ -244,24 +296,24 @@ function renderInline(source: string): ReactNode[] {
   return nodes
 }
 
-function renderBlock(block: Block, key: number, baseLevel: number): ReactNode {
+function renderBlock(block: Block, key: number, baseLevel: number, resolveLink?: LinkResolver): ReactNode {
   switch (block.kind) {
     case 'heading': {
-      const Tag = `h${Math.min(block.level - 1 + baseLevel, 6)}` as 'h1'
+      const Tag = `h${Math.max(1, Math.min(block.level - 1 + baseLevel, 6))}` as 'h1'
       return (
         <Tag key={key} id={block.id}>
-          {renderInline(block.source)}
+          {renderInline(block.source, resolveLink)}
         </Tag>
       )
     }
     case 'paragraph':
-      return <p key={key}>{renderInline(block.text)}</p>
+      return <p key={key}>{renderInline(block.text, resolveLink)}</p>
     case 'list': {
       const Tag = block.ordered ? 'ol' : 'ul'
       return (
         <Tag key={key}>
           {block.items.map((item, itemIndex) => (
-            <li key={itemIndex}>{renderInline(item)}</li>
+            <li key={itemIndex}>{renderInline(item, resolveLink)}</li>
           ))}
         </Tag>
       )
@@ -273,7 +325,7 @@ function renderBlock(block: Block, key: number, baseLevel: number): ReactNode {
             <thead>
               <tr>
                 {block.header.map((cell, cellIndex) => (
-                  <th key={cellIndex}>{renderInline(cell)}</th>
+                  <th key={cellIndex}>{renderInline(cell, resolveLink)}</th>
                 ))}
               </tr>
             </thead>
@@ -281,7 +333,7 @@ function renderBlock(block: Block, key: number, baseLevel: number): ReactNode {
               {block.rows.map((row, rowIndex) => (
                 <tr key={rowIndex}>
                   {row.map((cell, cellIndex) => (
-                    <td key={cellIndex}>{renderInline(cell)}</td>
+                    <td key={cellIndex}>{renderInline(cell, resolveLink)}</td>
                   ))}
                 </tr>
               ))}
@@ -298,7 +350,7 @@ function renderBlock(block: Block, key: number, baseLevel: number): ReactNode {
     case 'quote':
       return (
         <aside key={key} className="md-callout">
-          {block.blocks.map((inner, innerIndex) => renderBlock(inner, innerIndex, baseLevel))}
+          {block.blocks.map((inner, innerIndex) => renderBlock(inner, innerIndex, baseLevel, resolveLink))}
         </aside>
       )
   }
@@ -308,8 +360,11 @@ export interface MarkdownProps {
   source: string
   // The tag level of a "#" heading: 1 gives h1, 2 gives h2. Lets a page keep its own single h1.
   baseLevel?: number
+  // Decides where a link that is not a web address goes (it also sees "#heading" links). Without it, "#" links
+  // stay in-page anchors and other relative links stay plain text.
+  resolveLink?: LinkResolver
 }
 
-export function Markdown({ source, baseLevel = 1 }: MarkdownProps) {
-  return <div className="md">{parse(source).map((block, index) => renderBlock(block, index, baseLevel))}</div>
+export function Markdown({ source, baseLevel = 1, resolveLink }: MarkdownProps) {
+  return <div className="md">{parse(source).map((block, index) => renderBlock(block, index, baseLevel, resolveLink))}</div>
 }

@@ -39,8 +39,9 @@ jobs:
           fi
           git diff --name-only "$BASE_SHA...$HEAD_SHA" | tee /dev/stderr > changed-files.txt
           { grep -v -E '(\.md$|^LICENSE$|^docs/|^Yumdrake Docs/|^deploy/terraform/)' changed-files.txt || true; } > code-files.txt
-          # The how-to guide is compiled into the web application and checked by a Go test, so it counts as code.
-          { grep -x 'Yumdrake Docs/how-to/write-the-yaml-files.md' changed-files.txt || true; } >> code-files.txt
+          # The how-to guides and the YAML reference are compiled into the web application (the YAML guide is also
+          # checked by a Go test), so they count as code.
+          { grep -E '^Yumdrake Docs/(how-to/.*\.md|yaml-reference\.md)$' changed-files.txt || true; } >> code-files.txt
           if [ -s code-files.txt ]; then
             echo "code=true" >> "$GITHUB_OUTPUT"
           else

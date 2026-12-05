@@ -26,7 +26,7 @@ async function mainNav() {
 }
 
 describe('the application shell', () => {
-  it('lists twelve sections for an administrator', async () => {
+  it('lists thirteen sections for an administrator', async () => {
     renderApp(<App />, { me: adminMe })
     const nav = await mainNav()
     // The label is the first span; Approvals may also carry a count badge once its request answers.
@@ -41,15 +41,16 @@ describe('the application shell', () => {
       'Inventory',
       'Secrets',
       'CLI',
-      'Docs / How-To',
+      'How-to',
+      'Steps and blocks',
       'Admin',
     ])
   })
 
-  it('lists nine sections, without Inventory, Secrets or Admin, for a person with no grants', async () => {
+  it('lists ten sections, without Inventory, Secrets or Admin, for a person with no grants', async () => {
     renderApp(<App />, { me: viewerMe })
     const nav = await mainNav()
-    expect(nav.getAllByRole('link')).toHaveLength(9)
+    expect(nav.getAllByRole('link')).toHaveLength(10)
     expect(nav.queryByRole('link', { name: 'Inventory' })).not.toBeInTheDocument()
     expect(nav.queryByRole('link', { name: 'Secrets' })).not.toBeInTheDocument()
     expect(nav.queryByRole('link', { name: 'Admin' })).not.toBeInTheDocument()
@@ -119,6 +120,25 @@ describe('the application shell', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Overview' })).toBeInTheDocument()
   })
 
+  it('marks How-to and Steps and blocks as current only on their own addresses', async () => {
+    const guide = renderApp(<App />, { route: '/how-to/schedule-a-run' })
+    let nav = await mainNav()
+    expect(nav.getByRole('link', { name: 'How-to' })).toHaveAttribute('aria-current', 'page')
+    expect(nav.getByRole('link', { name: 'Steps and blocks' })).not.toHaveAttribute('aria-current')
+    guide.unmount()
+    renderApp(<App />, { route: '/reference/run-job' })
+    nav = await mainNav()
+    expect(nav.getByRole('link', { name: 'Steps and blocks' })).toHaveAttribute('aria-current', 'page')
+    expect(nav.getByRole('link', { name: 'How-to' })).not.toHaveAttribute('aria-current')
+  })
+
+  it('shows How-to and Steps and blocks to every signed-in person, right after CLI', async () => {
+    renderApp(<App />, { me: viewerMe })
+    const nav = await mainNav()
+    const labels = nav.getAllByRole('link').map((link) => link.querySelector('span')?.textContent)
+    expect(labels.slice(-3)).toEqual(['CLI', 'How-to', 'Steps and blocks'])
+  })
+
   it('has one main landmark and a labelled navigation', async () => {
     renderApp(<App />)
     await mainNav()
@@ -186,7 +206,7 @@ describe('lists the server sends as null', () => {
     server.use(http.get('/api/v1/me', () => HttpResponse.json({ ...viewerMe, grants: null })))
     renderApp(<App />)
     const nav = await mainNav()
-    expect(nav.getAllByRole('link')).toHaveLength(9)
+    expect(nav.getAllByRole('link')).toHaveLength(10)
   })
 })
 

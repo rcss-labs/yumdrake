@@ -16,6 +16,8 @@ Yumdrake is free software under the GNU Affero General Public License v3.0 only.
 | `test/` | Test helpers and the end-to-end tests. |
 | `scripts/` | The smoke, Compose, demo and Floci scripts. |
 
+The web application's How-to and Steps and blocks screens read the files of `Yumdrake Docs/how-to/` and `yaml-reference.md` as they are. A new guide, a new step action (a new value of `use` in `schemas/steps.schema.json`), a new job-level block (a mapping or list key of `schemas/job.schema.json`) or a new block of a service environment must also be listed in `web/src/docs/catalog.ts`; `web/src/docs/catalog.test.ts` fails until it is (or until the test names it as part of the file's structure). It does not notice a new optional block on a step: add that to the catalog by hand.
+
 ## Set up
 
 You need:
