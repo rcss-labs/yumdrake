@@ -1,21 +1,47 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import type { Folder, JobSummary, RunSummary } from '../../api/types'
 import { canSomewhere } from '../../auth/permissions'
 import { useMe } from '../../auth/session'
-import { Button, Card, Checkbox, DataTable, EmptyState, ErrorState, Icon, Loading, Note, PageHeader, SearchBox, Segmented, Tag, Time } from '../../ui'
+import { Button, Card, DataTable, EmptyState, ErrorState, Icon, Loading, Note, PageHeader, SearchBox, Segmented, Tag, Time } from '../../ui'
 import type { DataColumn } from '../../ui'
 import { RunStatusPill } from '../runs/RunStatusPill'
 import { AddJobForm } from './AddJobForm'
-import { findFolderByPath, folderAddress, jobAddress, jobFolderText, subtreeIds, trailTo } from './folderPaths'
+import { findFolderByPath, folderAddress, jobAddress, trailTo } from './folderPaths'
 import { useRuns } from '../runs/queries'
 import { useFolders, useJobs } from './queries'
 import './jobs.css'
 
-/** A group row is one folder path ("" for jobs whose first good sync has not set a folder yet). */
-type Row = { kind: 'group'; path: string; count: number; open: boolean } | { kind: 'job'; job: JobSummary }
+/** A folder row (id 0 stands for jobs whose first good sync has not set a folder yet) or a job row, each at a depth of the tree. */
+type Row = { kind: 'group'; id: number; name: string; count: number; open: boolean; depth: number } | { kind: 'job'; job: JobSummary; depth: number }
 
 const NO_FOLDER = 'No folder yet'
+const NO_FOLDER_ID = 0
+const INDENT_PX = 24
+const VIEW_STORAGE_KEY = 'yumdrake.jobs.view'
+
+const byName = (a: Folder, b: Folder) => a.name.localeCompare(b.name)
+
+/** The view saved by the last choice; storage can be unavailable or throw, and then nothing is saved. */
+function savedView(): ViewMode | null {
+  try {
+    const value = window.localStorage.getItem(VIEW_STORAGE_KEY)
+    return value === 'tiles' || value === 'table' ? value : null
+  } catch {
+    return null
+  }
+}
+
+function saveView(view: ViewMode) {
+  try {
+    window.localStorage.setItem(VIEW_STORAGE_KEY, view)
+  } catch {
+    // Not remembered; the address still holds the choice.
+  }
+}
+
+/** One section of the tiles view: a folder's own jobs under the names of its path below the open folder. */
+type CardSection = { key: string; parts: string[]; folder: Folder | undefined; jobs: JobSummary[] }
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
 
@@ -163,27 +189,31 @@ export function JobsPage() {
   const jobsQuery = useJobs()
   const foldersQuery = useFolders()
   const [search, setSearch] = useState('')
-  const [includeSubfolders, setIncludeSubfolders] = useState(false)
   const [params, setParams] = useSearchParams()
   const folderParam = params.get('folder') ?? ''
-  const view: ViewMode = params.get('view') === 'tiles' ? 'tiles' : 'table'
-  // Every address this page links to keeps the chosen view.
-  const withView = (address: string) => (view === 'tiles' ? `${address}${address.includes('?') ? '&' : '?'}view=tiles` : address)
+  // An explicit view in the address wins, then the last choice saved on this browser, then the table.
+  const viewParam = params.get('view')
+  const explicitView: ViewMode | null = viewParam === 'tiles' || viewParam === 'table' ? viewParam : null
+  const view: ViewMode = explicitView ?? savedView() ?? 'table'
+  // Every address this page links to keeps an explicitly chosen view.
+  const withView = (address: string) => (explicitView ? `${address}${address.includes('?') ? '&' : '?'}view=${explicitView}` : address)
   const openFolder = (folder: Folder | undefined) => navigate(withView(folder === undefined ? '/jobs' : folderAddress(folder)))
-  const chooseView = (next: string) =>
+  const chooseView = (next: string) => {
+    const chosen: ViewMode = next === 'tiles' ? 'tiles' : 'table'
+    saveView(chosen)
     setParams((current) => {
       const updated = new URLSearchParams(current)
-      if (next === 'tiles') updated.set('view', 'tiles')
-      else updated.delete('view')
+      updated.set('view', chosen)
       return updated
     })
+  }
   const [addingJob, setAddingJob] = useState(false)
-  // The folders of the table start closed; these are the ones a click opened.
-  const [openGroups, setOpenGroups] = useState<ReadonlySet<string>>(new Set())
-  const toggleGroup = (path: string) =>
+  // The folders of the table start closed; these are the ids of the ones a click opened.
+  const [openGroups, setOpenGroups] = useState<ReadonlySet<number>>(new Set())
+  const toggleGroup = (id: number) =>
     setOpenGroups((current) => {
       const next = new Set(current)
-      if (!next.delete(path)) next.add(path)
+      if (!next.delete(id)) next.add(id)
       return next
     })
 
@@ -240,38 +270,57 @@ export function JobsPage() {
   // The path to the open folder, from the top; the tiles are the folders one level below its last step.
   const trail = trailTo(folders, opened)
   const tileFolders = folders.filter((folder) => folder.parent_id === (opened?.id ?? null) && folder.job_count_total > 0)
-  const inScope = opened ? subtreeIds(folders, opened) : undefined
-  const inOpenFolder = (job: JobSummary) =>
-    opened === undefined || (includeSubfolders && inScope ? inScope.has(job.folder_id) : job.folder_id === opened.id)
-  const matches = (job: JobSummary) =>
-    inOpenFolder(job) && (query === '' || `${job.job_id} ${job.title} ${job.folder} ${job.path}`.toLowerCase().includes(query))
-  const shown = allJobs.filter(matches)
+  const scopeId = opened?.id ?? null
+  const matches = (job: JobSummary) => query === '' || `${job.job_id} ${job.title} ${job.folder} ${job.path}`.toLowerCase().includes(query)
+  const matching = allJobs.filter(matches)
+  const ownJobs = (folderId: number) => matching.filter((job) => job.folder_id === folderId)
+  const childFolders = (parentId: number | null) => folders.filter((folder) => folder.parent_id === parentId).sort(byName)
+  // How many jobs a folder row counts: all below it, or only the matches while searching.
+  const countIn = (folder: Folder): number =>
+    query === '' ? folder.job_count_total : ownJobs(folder.id).length + childFolders(folder.id).reduce((sum, child) => sum + countIn(child), 0)
 
-  // Grouped by full folder path with no folder open, or with subfolders included; a single folder's own jobs have no groups.
-  const grouped = opened === undefined || includeSubfolders
+  // The tree of the open folder (or the top): its subfolders sorted by name, each opening into its own subfolders and jobs, then its own jobs.
   const rows: Row[] = []
-  if (grouped) {
-    const paths = Array.from(new Set(shown.map((job) => job.folder_id === 0 ? '' : job.folder)))
-    paths.sort((a, b) => (a === '' ? 1 : b === '' ? -1 : a.localeCompare(b)))
-    const openedPath = opened?.path.join('/')
-    for (const path of paths) {
-      const inPath = shown.filter((job) => (job.folder_id === 0 ? '' : job.folder) === path)
-      // A search opens every folder that holds a match, and the open folder's own jobs are never hidden.
-      const open = query !== '' || path === openedPath || openGroups.has(path)
-      rows.push({ kind: 'group', path, count: inPath.length, open })
-      if (open) rows.push(...inPath.map((job): Row => ({ kind: 'job', job })))
-    }
-  } else {
-    rows.push(...shown.map((job): Row => ({ kind: 'job', job })))
+  const addFolder = (folder: Folder, depth: number) => {
+    const count = countIn(folder)
+    if (count === 0) return
+    // A search opens every folder that holds a match.
+    const open = query !== '' || openGroups.has(folder.id)
+    rows.push({ kind: 'group', id: folder.id, name: folder.name, count, open, depth })
+    if (!open) return
+    for (const child of childFolders(folder.id)) addFolder(child, depth + 1)
+    rows.push(...ownJobs(folder.id).map((job): Row => ({ kind: 'job', job, depth: depth + 1 })))
   }
-  // The same groups as cards: one section per folder path, in the table's order.
-  const openedPathText = opened?.path.join('/')
-  const cardSections = grouped
-    ? rows.flatMap((row) => (row.kind === 'group' ? [{ path: row.path, jobs: shown.filter((job) => (job.folder_id === 0 ? '' : job.folder) === row.path) }] : []))
-    : shown.length > 0
-      ? [{ path: openedPathText ?? '', jobs: shown }]
-      : []
-  const openIsEmpty = opened !== undefined && !allJobs.some((job) => inOpenFolder(job))
+  for (const child of childFolders(scopeId)) addFolder(child, 0)
+  if (opened) {
+    rows.push(...ownJobs(opened.id).map((job): Row => ({ kind: 'job', job, depth: 0 })))
+  } else {
+    const loose = ownJobs(NO_FOLDER_ID)
+    if (loose.length > 0) {
+      const open = query !== '' || openGroups.has(NO_FOLDER_ID)
+      rows.push({ kind: 'group', id: NO_FOLDER_ID, name: NO_FOLDER, count: loose.length, open, depth: 0 })
+      if (open) rows.push(...loose.map((job): Row => ({ kind: 'job', job, depth: 1 })))
+    }
+  }
+
+  // The same jobs as cards: the open folder's own jobs, then each folder below it that has jobs, in tree order.
+  const cardSections: CardSection[] = []
+  const scopeDepth = opened?.path.length ?? 0
+  if (opened) {
+    const own = ownJobs(opened.id)
+    if (own.length > 0) cardSections.push({ key: `folder-${opened.id}`, parts: [opened.name], folder: undefined, jobs: own })
+  }
+  const addCardSections = (folder: Folder) => {
+    const own = ownJobs(folder.id)
+    if (own.length > 0) cardSections.push({ key: `folder-${folder.id}`, parts: folder.path.slice(scopeDepth), folder, jobs: own })
+    for (const child of childFolders(folder.id)) addCardSections(child)
+  }
+  for (const child of childFolders(scopeId)) addCardSections(child)
+  if (!opened) {
+    const loose = ownJobs(NO_FOLDER_ID)
+    if (loose.length > 0) cardSections.push({ key: 'no-folder', parts: [NO_FOLDER], folder: undefined, jobs: loose })
+  }
+  const openIsEmpty = opened !== undefined && opened.job_count_total === 0
 
   const emptyMessage = openIsEmpty ? (
     <p className="jobs-no-match">No jobs in this folder yet</p>
@@ -288,7 +337,7 @@ export function JobsPage() {
       header: 'Job',
       render: (row) => {
         if (row.kind === 'group') {
-          const name = row.path === '' ? NO_FOLDER : jobFolderText(row.path)
+          const name = row.name
           const count = plural(row.count, 'job', 'jobs')
           return (
             <button
@@ -296,7 +345,8 @@ export function JobsPage() {
               className="jobs-group"
               aria-expanded={row.open}
               aria-label={`Jobs in ${name}, ${count}`}
-              onClick={() => toggleGroup(row.path)}
+              style={{ paddingLeft: row.depth * INDENT_PX }}
+              onClick={() => toggleGroup(row.id)}
             >
               <Chevron open={row.open} />
               <Icon name="folder" />
@@ -307,7 +357,7 @@ export function JobsPage() {
         }
         const { job } = row
         return (
-          <>
+          <div style={{ paddingLeft: row.depth * INDENT_PX }}>
             {job.job_id === '' ? (
               // A file registered before jobs had to name themselves: it has no address, so no page.
               <span>{job.title || job.path}</span>
@@ -316,7 +366,7 @@ export function JobsPage() {
             )}{' '}
             <ProblemIcon job={job} />
             <div className="mono jobs-quiet">{job.job_id || `${job.repo} on ${job.branch}`}</div>
-          </>
+          </div>
         )
       },
     },
@@ -366,7 +416,6 @@ export function JobsPage() {
       </div>
       <div className="jobs-toolbar">
         <SearchBox label="Find a job" value={search} onChange={setSearch} />
-        {opened && <Checkbox label="Include subfolders" checked={includeSubfolders} onChange={(event) => setIncludeSubfolders(event.target.checked)} />}
         <Segmented
           className="jobs-view-switch"
           label="Show jobs as"
@@ -396,20 +445,25 @@ export function JobsPage() {
         ) : (
           <div className="jobs-sections">
             {cardSections.map((cardSection, index) => {
-              const name = cardSection.path === '' ? NO_FOLDER : jobFolderText(cardSection.path)
-              const target = cardSection.path === '' || cardSection.path === openedPathText ? undefined : findFolderByPath(folders, cardSection.path)
-              // A folder path may hold spaces, which aria-labelledby would read as several ids.
+              // A folder name may hold spaces, which aria-labelledby would read as several ids.
               const headingId = `jobs-section-${index}`
+              const ancestors = cardSection.parts.slice(0, -1)
+              const last = cardSection.parts[cardSection.parts.length - 1]
               return (
-                <section key={cardSection.path} className="jobs-section" aria-labelledby={headingId}>
+                <section key={cardSection.key} className="jobs-section" aria-labelledby={headingId}>
                   <div className="jobs-section-head">
                     <Icon name="folder" />
                     <h2 id={headingId} className="jobs-section-name">
-                      {name}
+                      {ancestors.map((part, step) => (
+                        <Fragment key={step}>
+                          <span className="jobs-section-ancestor">{part} /</span>{' '}
+                        </Fragment>
+                      ))}
+                      <span>{last}</span>
                     </h2>
                     <span className="jobs-count">{plural(cardSection.jobs.length, 'job', 'jobs')}</span>
-                    {target && (
-                      <Link className="jobs-section-open" to={withView(folderAddress(target))}>
+                    {cardSection.folder && (
+                      <Link className="jobs-section-open" to={withView(folderAddress(cardSection.folder))}>
                         Open folder
                       </Link>
                     )}
@@ -432,7 +486,7 @@ export function JobsPage() {
           columns={columns}
           rows={rows}
           minWidth={880}
-          rowKey={(row) => (row.kind === 'job' ? `job-${row.job.id}` : `group-${row.path}`)}
+          rowKey={(row) => (row.kind === 'job' ? `job-${row.job.id}` : `group-${row.id}`)}
           rowKind={(row) => (row.kind === 'group' ? 'group' : undefined)}
           empty={
             emptyMessage

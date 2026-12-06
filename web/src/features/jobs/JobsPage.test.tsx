@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { Route, Routes } from 'react-router-dom'
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import { adminMe, delayNext, failNext, jobManagerMe, mockState, requests, server, viewerMe } from '../../test/server'
 import { renderApp } from '../../test/render'
 import { JobsPage } from './JobsPage'
@@ -37,24 +37,61 @@ const viewSwitch = () => screen.getByRole('group', { name: 'Show jobs as' })
 /** Waits for the list, then opens every folder of the table: they start closed. */
 async function openAllGroups(user = userEvent.setup()) {
   await screen.findByRole('group', { name: 'Folders' })
-  for (const toggle of screen.getAllByRole('button', { name: /^Jobs in / })) {
-    if (toggle.getAttribute('aria-expanded') === 'false') await user.click(toggle)
+  // Opening a folder shows its subfolders, closed, so go on until none is left closed.
+  for (;;) {
+    const closed = screen.queryAllByRole('button', { name: /^Jobs in / }).find((toggle) => toggle.getAttribute('aria-expanded') === 'false')
+    if (!closed) break
+    await user.click(closed)
   }
 }
 
 const jobRowOf = (title: string) => screen.getByRole('link', { name: title }).closest('tr') as HTMLElement
 
+/** The shape of a real install: Dev (own job; Sig_Turn, TSL, VJ_VJE below it) and Int. */
+function useDevIntShape() {
+  const state = mockState()
+  const template = state.jobs[0]!
+  state.folders = [
+    { id: 10, name: 'Dev', parent_id: null, path: ['Dev'] },
+    { id: 11, name: 'Int', parent_id: null, path: ['Int'] },
+    { id: 12, name: 'Sig_Turn', parent_id: 10, path: ['Dev', 'Sig_Turn'] },
+    { id: 13, name: 'TSL', parent_id: 10, path: ['Dev', 'TSL'] },
+    { id: 14, name: 'VJ_VJE', parent_id: 10, path: ['Dev', 'VJ_VJE'] },
+  ]
+  const make = (n: number, title: string, folder_id: number, folder: string) => ({
+    ...template,
+    id: 100 + n,
+    job_id: `job-${n}`,
+    title,
+    folder_id,
+    folder,
+  })
+  let n = 0
+  state.jobs = [
+    make(++n, 'Dev own job', 10, 'Dev'),
+    make(++n, 'Sig job', 12, 'Dev/Sig_Turn'),
+    ...[1, 2, 3, 4].map((i) => make(++n, `TSL job ${i}`, 13, 'Dev/TSL')),
+    ...[1, 2].map((i) => make(++n, `VJ job ${i}`, 14, 'Dev/VJ_VJE')),
+    ...[1, 2, 3].map((i) => make(++n, `Int job ${i}`, 11, 'Int')),
+  ]
+}
+const folderButtons = () => screen.getAllByRole('button', { name: /^Jobs in / }).map((button) => button.getAttribute('aria-label'))
+
 describe('JobsPage', () => {
+  beforeEach(() => {
+    window.localStorage.clear()
+  })
+
   it('groups jobs under their folders with counts and a count line', async () => {
     renderJobs()
     await openAllGroups()
     expect(screen.getByRole('link', { name: 'Backend and microservices' })).toBeInTheDocument()
     expect(screen.getByText(/4 jobs in 5 folders/)).toBeInTheDocument()
-    expect(groupRow('Backend').textContent).toMatch(/^Backend1 job$/)
-    expect(groupRow('Backend / Payments')).toHaveTextContent('1 job')
+    expect(groupRow('Backend').textContent).toMatch(/^Backend2 jobs$/)
+    expect(groupRow('Payments')).toHaveTextContent('1 job')
     expect(groupRow('Portal')).toHaveTextContent('1 job')
     expect(groupRow('Releases')).toHaveTextContent('1 job')
-    expect(groupRow('Backend').nextElementSibling).toHaveTextContent('Backend and microservices')
+    expect(groupRow('Backend').nextElementSibling).toBe(groupRow('Payments'))
     expect(within(jobRowOf('Backend and microservices')).getByText('deploy-backend')).toBeInTheDocument()
   })
 
@@ -185,7 +222,7 @@ describe('JobsPage', () => {
     await user.type(screen.getByRole('searchbox', { name: 'Find a job' }), 'billing')
     expect(screen.getByRole('link', { name: 'Billing service only' })).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Portal services' })).not.toBeInTheDocument()
-    expect(groupRows().map((row) => row.textContent)).toEqual([expect.stringMatching(/^Backend/)])
+    expect(groupRows().map((row) => row.textContent)).toEqual(['Backend1 job', 'Payments1 job'])
     await user.clear(screen.getByRole('searchbox', { name: 'Find a job' }))
     await user.type(screen.getByRole('searchbox', { name: 'Find a job' }), 'deploy-portal')
     expect(screen.getByRole('link', { name: 'Portal services' })).toBeInTheDocument()
@@ -240,20 +277,15 @@ describe('JobsPage', () => {
     ])
   })
 
-  it('lists only the open folder\'s own jobs until "Include subfolders" is ticked', async () => {
+  it('lists the open folder\'s own jobs and its subfolders as closed rows', async () => {
     const user = userEvent.setup()
     renderJobs(adminMe, '/jobs?folder=Backend')
     await screen.findByRole('link', { name: 'Backend and microservices' })
     expect(screen.queryByRole('link', { name: 'Billing service only' })).not.toBeInTheDocument()
-    const toggle = screen.getByRole('checkbox', { name: 'Include subfolders' })
-    expect(toggle).not.toBeChecked()
-    await user.click(toggle)
-    // The open folder's own jobs stay listed; a subfolder starts closed like any folder of the table.
-    expect(screen.getByRole('link', { name: 'Backend and microservices' })).toBeInTheDocument()
-    expect(screen.queryByRole('link', { name: 'Billing service only' })).not.toBeInTheDocument()
-    await user.click(groupToggle('Backend / Payments'))
+    expect(groupToggle('Payments')).toHaveAttribute('aria-expanded', 'false')
+    await user.click(groupToggle('Payments'))
     expect(screen.getByRole('link', { name: 'Billing service only' })).toBeInTheDocument()
-    await user.click(toggle)
+    await user.click(groupToggle('Payments'))
     expect(screen.queryByRole('link', { name: 'Billing service only' })).not.toBeInTheDocument()
   })
 
@@ -286,7 +318,7 @@ describe('JobsPage', () => {
   it('says so when the address names a folder that does not exist, and shows every job', async () => {
     renderJobs(adminMe, '/jobs?folder=2')
     expect(await screen.findByText(/There is no folder “2”/)).toBeInTheDocument()
-    expect(groupRows()).toHaveLength(4)
+    expect(groupRows()).toHaveLength(3)
   })
 
   it('goes back to all jobs from the Jobs link in the headline', async () => {
@@ -295,7 +327,7 @@ describe('JobsPage', () => {
     await screen.findByRole('link', { name: 'Portal services' })
     await user.click(within(headline()).getByRole('link', { name: 'Jobs' }))
     expect(location().search).toBe('')
-    expect(groupRows()).toHaveLength(4)
+    expect(groupRows()).toHaveLength(3)
   })
 
   it('searches within the open folder', async () => {
@@ -414,7 +446,7 @@ describe('JobsPage', () => {
     const user = userEvent.setup()
     renderJobs()
     await screen.findByRole('group', { name: 'Folders' })
-    expect(groupRows()).toHaveLength(4)
+    expect(groupRows()).toHaveLength(3)
     expect(screen.queryByRole('link', { name: 'Portal services' })).not.toBeInTheDocument()
     expect(groupToggle('Portal')).toHaveAttribute('aria-expanded', 'false')
     await user.click(groupToggle('Portal'))
@@ -464,7 +496,7 @@ describe('JobsPage', () => {
     expect(within(section('Portal')).getByRole('heading', { level: 2, name: 'Portal' })).toBeInTheDocument()
     expect(within(section('Portal')).getByText('1 job')).toBeInTheDocument()
     await user.click(within(viewSwitch()).getByRole('button', { name: 'Table' }))
-    expect(location().search).toBe('')
+    expect(location().search).toBe('?view=table')
     expect(screen.getByRole('table', { name: 'Jobs' })).toBeInTheDocument()
   })
 
@@ -551,11 +583,118 @@ describe('JobsPage', () => {
     const { location } = renderJobs(adminMe, '/jobs?folder=Backend&view=tiles')
     await screen.findByRole('article', { name: 'Backend and microservices' })
     expect(within(headline()).getByRole('link', { name: 'Backend' })).toHaveAttribute('href', '/jobs?folder=Backend&view=tiles')
-    await user.click(screen.getByRole('checkbox', { name: 'Include subfolders' }))
-    const link = within(section('Backend / Payments')).getByRole('link', { name: 'Open folder' })
+    const link = within(section('Payments')).getByRole('link', { name: 'Open folder' })
     expect(link).toHaveAttribute('href', '/jobs?folder=Backend/Payments&view=tiles')
     await user.click(within(viewSwitch()).getByRole('button', { name: 'Table' }))
-    expect(location().search).toBe('?folder=Backend')
+    expect(location().search).toBe('?folder=Backend&view=table')
+  })
+
+  it('shows the top level as a tree of folders named by their own name', async () => {
+    useDevIntShape()
+    renderJobs()
+    await screen.findByRole('group', { name: 'Folders' })
+    expect(folderButtons()).toEqual(['Jobs in Dev, 8 jobs', 'Jobs in Int, 3 jobs'])
+    expect(screen.queryByRole('button', { name: /Dev \/ TSL/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Dev own job' })).not.toBeInTheDocument()
+  })
+
+  it('expands a folder into its subfolders and own jobs, and a subfolder into its jobs', async () => {
+    useDevIntShape()
+    const user = userEvent.setup()
+    renderJobs()
+    await screen.findByRole('group', { name: 'Folders' })
+    await user.click(groupToggle('Dev'))
+    expect(folderButtons()).toEqual(['Jobs in Dev, 8 jobs', 'Jobs in Sig_Turn, 1 job', 'Jobs in TSL, 4 jobs', 'Jobs in VJ_VJE, 2 jobs', 'Jobs in Int, 3 jobs'])
+    expect(screen.getByRole('link', { name: 'Dev own job' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'TSL job 1' })).not.toBeInTheDocument()
+    await user.click(groupToggle('TSL'))
+    expect(screen.getAllByRole('link', { name: /^TSL job / })).toHaveLength(4)
+    expect(screen.queryByRole('link', { name: 'Sig job' })).not.toBeInTheDocument()
+  })
+
+  it('shows the subfolders of an open folder as rows, then its own jobs', async () => {
+    useDevIntShape()
+    const user = userEvent.setup()
+    renderJobs(adminMe, '/jobs?folder=Dev')
+    expect(await screen.findByRole('link', { name: 'Dev own job' })).toBeInTheDocument()
+    expect(folderButtons()).toEqual(['Jobs in Sig_Turn, 1 job', 'Jobs in TSL, 4 jobs', 'Jobs in VJ_VJE, 2 jobs'])
+    expect(screen.queryByRole('link', { name: 'Sig job' })).not.toBeInTheDocument()
+    await user.click(groupToggle('Sig_Turn'))
+    expect(screen.getByRole('link', { name: 'Sig job' })).toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: 'Include subfolders' })).not.toBeInTheDocument()
+  })
+
+  it('opens every folder on the way to a search match from the top level and hides the rest', async () => {
+    useDevIntShape()
+    const user = userEvent.setup()
+    renderJobs()
+    await screen.findByRole('group', { name: 'Folders' })
+    await user.type(screen.getByRole('searchbox', { name: 'Find a job' }), 'TSL job 2')
+    expect(screen.getByRole('link', { name: 'TSL job 2' })).toBeInTheDocument()
+    expect(groupToggle('Dev')).toHaveAttribute('aria-expanded', 'true')
+    expect(groupToggle('TSL')).toHaveAttribute('aria-expanded', 'true')
+    expect(folderButtons()).toEqual(['Jobs in Dev, 1 job', 'Jobs in TSL, 1 job'])
+  })
+
+  it('opens every folder on the way to a search match inside an open folder', async () => {
+    useDevIntShape()
+    const user = userEvent.setup()
+    renderJobs(adminMe, '/jobs?folder=Dev')
+    await screen.findByRole('link', { name: 'Dev own job' })
+    await user.type(screen.getByRole('searchbox', { name: 'Find a job' }), 'TSL job 2')
+    expect(screen.getByRole('link', { name: 'TSL job 2' })).toBeInTheDocument()
+    expect(groupToggle('TSL')).toHaveAttribute('aria-expanded', 'true')
+    expect(folderButtons()).toEqual(['Jobs in TSL, 1 job'])
+    expect(screen.queryByRole('link', { name: 'Dev own job' })).not.toBeInTheDocument()
+  })
+
+  it('shows the open folder\'s own section first in tiles, then a section per subfolder with a relative heading', async () => {
+    useDevIntShape()
+    renderJobs(adminMe, '/jobs?folder=Dev&view=tiles')
+    await screen.findByRole('article', { name: 'Dev own job' })
+    expect(sections().map((region) => within(region).getByRole('heading', { level: 2 }).textContent)).toEqual(['Dev', 'Sig_Turn', 'TSL', 'VJ_VJE'])
+    expect(within(section('TSL')).getAllByRole('article')).toHaveLength(4)
+    expect(within(section('Dev')).queryByRole('link', { name: 'Open folder' })).not.toBeInTheDocument()
+    expect(within(section('TSL')).getByRole('link', { name: 'Open folder' })).toHaveAttribute('href', '/jobs?folder=Dev/TSL&view=tiles')
+  })
+
+  it('shows tiles at the top level with the ancestors of a subfolder muted in its heading', async () => {
+    useDevIntShape()
+    renderJobs(adminMe, '/jobs?view=tiles')
+    await screen.findByRole('article', { name: 'Dev own job' })
+    expect(sections().map((region) => within(region).getByRole('heading', { level: 2 }).textContent)).toEqual(['Dev', 'Dev / Sig_Turn', 'Dev / TSL', 'Dev / VJ_VJE', 'Int'])
+    expect(within(section('Dev / TSL')).getByText('Dev /')).toBeInTheDocument()
+  })
+
+  it('remembers Tiles for the next visit to /jobs', async () => {
+    const user = userEvent.setup()
+    const first = renderJobs()
+    await screen.findByRole('group', { name: 'Folders' })
+    await user.click(within(viewSwitch()).getByRole('button', { name: 'Tiles' }))
+    first.unmount()
+    renderJobs()
+    await screen.findByRole('group', { name: 'Folders' })
+    expect(within(viewSwitch()).getByRole('button', { name: 'Tiles' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByRole('table', { name: 'Jobs' })).not.toBeInTheDocument()
+  })
+
+  it('remembers Table after Tiles was chosen before', async () => {
+    window.localStorage.setItem('yumdrake.jobs.view', 'tiles')
+    const user = userEvent.setup()
+    const first = renderJobs()
+    await screen.findByRole('group', { name: 'Folders' })
+    await user.click(within(viewSwitch()).getByRole('button', { name: 'Table' }))
+    first.unmount()
+    renderJobs()
+    await screen.findByRole('group', { name: 'Folders' })
+    expect(screen.getByRole('table', { name: 'Jobs' })).toBeInTheDocument()
+  })
+
+  it('lets an explicit view in the address win over the saved choice', async () => {
+    window.localStorage.setItem('yumdrake.jobs.view', 'tiles')
+    renderJobs(adminMe, '/jobs?view=table')
+    await screen.findByRole('group', { name: 'Folders' })
+    expect(screen.getByRole('table', { name: 'Jobs' })).toBeInTheDocument()
   })
 
   it('starts the Add job form with the repository and branch set in Admin, General, and an empty path', async () => {
