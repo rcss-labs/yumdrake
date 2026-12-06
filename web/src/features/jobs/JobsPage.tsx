@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import type { Folder, JobSummary, RunSummary } from '../../api/types'
 import { canSomewhere } from '../../auth/permissions'
 import { useMe } from '../../auth/session'
-import { Button, Card, Checkbox, DataTable, EmptyState, ErrorState, Icon, Loading, Note, PageHeader, SearchBox, Tag, Time } from '../../ui'
+import { Button, Card, Checkbox, DataTable, EmptyState, ErrorState, Icon, Loading, Note, PageHeader, SearchBox, Segmented, Tag, Time } from '../../ui'
 import type { DataColumn } from '../../ui'
 import { RunStatusPill } from '../runs/RunStatusPill'
 import { AddJobForm } from './AddJobForm'
@@ -80,12 +80,22 @@ function FolderIcon() {
   )
 }
 
-/** A play mark in a frame: what runs, where the folder icon is what holds. */
-function JobIcon() {
+/** A small rounded square in a pale accent tint with a play triangle: what a card runs. */
+function RunMark() {
   return (
-    <svg className="jobs-job-tile-icon" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden="true">
-      <rect x="3" y="3" width="18" height="18" rx="5" />
-      <path d="M10 8.5v7l5.5-3.5z" fill="currentColor" />
+    <span className="jobs-card-mark" aria-hidden="true">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
+        <path d="M7 4.5v15l12-7.5z" />
+      </svg>
+    </span>
+  )
+}
+
+function LockIcon() {
+  return (
+    <svg className="jobs-card-lock" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="5" y="11" width="14" height="9" rx="2" />
+      <path d="M8 11V8a4 4 0 0 1 8 0v3" />
     </svg>
   )
 }
@@ -98,28 +108,52 @@ function Chevron({ open }: { open: boolean }) {
   )
 }
 
-/** A job of the open folder as a tile. A folder tile is a centred box; a job tile is a row with an accent edge. */
-function JobTile({ job }: { job: JobSummary }) {
+type ViewMode = 'table' | 'tiles'
+
+/** A job as a card: what it is, what it needs, when it last ran, and a way to run it. */
+function JobCard({ job, run, runsQuery }: { job: JobSummary; run: RunSummary | undefined; runsQuery: ReturnType<typeof useRuns> }) {
   const name = job.title || job.path
-  const body = (
-    <>
-      <JobIcon />
-      <span className="jobs-job-tile-text">
-        <span className="jobs-tile-name">
-          {name} <ProblemIcon job={job} />
-        </span>
-        <span className="mono jobs-quiet">{job.job_id || `${job.repo} on ${job.branch}`}</span>
-      </span>
-    </>
-  )
-  // A file registered before jobs had to name themselves has no page to open.
-  if (job.job_id === '') {
-    return <div className="jobs-tile jobs-job-tile">{body}</div>
-  }
+  const labels = job.approval_labels.join(', ')
   return (
-    <Link className="jobs-tile jobs-job-tile" to={jobAddress(job.job_id)} aria-label={`${name}, job ${job.job_id}`}>
-      {body}
-    </Link>
+    <article className="jobs-card" aria-label={name}>
+      <div className="jobs-card-head">
+        <RunMark />
+        <div className="jobs-card-title">
+          <div>
+            {job.job_id === '' ? (
+              // A file registered before jobs had to name themselves: it has no address, so no page.
+              <span className="jobs-card-name">{name}</span>
+            ) : (
+              <Link className="jobs-card-name" to={jobAddress(job.job_id)}>
+                {name}
+              </Link>
+            )}{' '}
+            <ProblemIcon job={job} />
+          </div>
+          <div className="mono jobs-quiet">{job.job_id || `${job.repo} on ${job.branch}`}</div>
+        </div>
+      </div>
+      {job.approval_labels.length > 0 && (
+        <span className="jobs-tags">
+          {job.approval_labels.map((label) => (
+            <Tag key={label} title={`Runs in ${labels} wait for an approval`}>
+              <LockIcon /> {label}
+            </Tag>
+          ))}
+        </span>
+      )}
+      <div className="jobs-card-deploys">Deploys {plural(job.services, 'service', 'services')}</div>
+      <div className="jobs-card-foot">
+        <div className="jobs-card-last">
+          <LastRun run={run} runsQuery={runsQuery} />
+        </div>
+        {job.job_id !== '' && job.runnable && (
+          <Link className="ui-btn ui-btn-sm" to={`${jobAddress(job.job_id)}?tab=run`}>
+            Run
+          </Link>
+        )}
+      </div>
+    </article>
   )
 }
 
@@ -130,9 +164,19 @@ export function JobsPage() {
   const foldersQuery = useFolders()
   const [search, setSearch] = useState('')
   const [includeSubfolders, setIncludeSubfolders] = useState(false)
-  const [params] = useSearchParams()
+  const [params, setParams] = useSearchParams()
   const folderParam = params.get('folder') ?? ''
-  const openFolder = (folder: Folder | undefined) => navigate(folder === undefined ? '/jobs' : folderAddress(folder))
+  const view: ViewMode = params.get('view') === 'tiles' ? 'tiles' : 'table'
+  // Every address this page links to keeps the chosen view.
+  const withView = (address: string) => (view === 'tiles' ? `${address}${address.includes('?') ? '&' : '?'}view=tiles` : address)
+  const openFolder = (folder: Folder | undefined) => navigate(withView(folder === undefined ? '/jobs' : folderAddress(folder)))
+  const chooseView = (next: string) =>
+    setParams((current) => {
+      const updated = new URLSearchParams(current)
+      if (next === 'tiles') updated.set('view', 'tiles')
+      else updated.delete('view')
+      return updated
+    })
   const [addingJob, setAddingJob] = useState(false)
   // The folders of the table start closed; these are the ones a click opened.
   const [openGroups, setOpenGroups] = useState<ReadonlySet<string>>(new Set())
@@ -220,9 +264,23 @@ export function JobsPage() {
   } else {
     rows.push(...shown.map((job): Row => ({ kind: 'job', job })))
   }
-  // The open folder's own jobs, as tiles; the search narrows them like the table.
-  const tileJobs = opened ? shown.filter((job) => job.folder_id === opened.id) : []
+  // The same groups as cards: one section per folder path, in the table's order.
+  const openedPathText = opened?.path.join('/')
+  const cardSections = grouped
+    ? rows.flatMap((row) => (row.kind === 'group' ? [{ path: row.path, jobs: shown.filter((job) => (job.folder_id === 0 ? '' : job.folder) === row.path) }] : []))
+    : shown.length > 0
+      ? [{ path: openedPathText ?? '', jobs: shown }]
+      : []
   const openIsEmpty = opened !== undefined && !allJobs.some((job) => inOpenFolder(job))
+
+  const emptyMessage = openIsEmpty ? (
+    <p className="jobs-no-match">No jobs in this folder yet</p>
+  ) : (
+    <div className="jobs-no-match">
+      <p>No job matches your search</p>
+      <p className="jobs-quiet">Clear the search or pick another folder to see more jobs.</p>
+    </div>
+  )
 
   const columns: DataColumn<Row>[] = [
     {
@@ -306,29 +364,67 @@ export function JobsPage() {
           </button>
         ))}
       </div>
-      {tileJobs.length > 0 && (
-        <div className="jobs-tiles jobs-job-tiles" role="group" aria-label="Jobs in this folder">
-          {tileJobs.map((job) => (
-            <JobTile key={job.id} job={job} />
-          ))}
-        </div>
-      )}
       <div className="jobs-toolbar">
         <SearchBox label="Find a job" value={search} onChange={setSearch} />
         {opened && <Checkbox label="Include subfolders" checked={includeSubfolders} onChange={(event) => setIncludeSubfolders(event.target.checked)} />}
+        <Segmented
+          className="jobs-view-switch"
+          label="Show jobs as"
+          options={[
+            { value: 'table', label: 'Table' },
+            { value: 'tiles', label: 'Tiles' },
+          ]}
+          value={view}
+          onChange={chooseView}
+        />
       </div>
       <h2 className="jobs-path">
-        <Link to="/jobs">Jobs</Link>
+        <Link to={withView('/jobs')}>Jobs</Link>
         {trail.map((step) => (
           <span key={step.id}>
             {' / '}
-            <Link to={folderAddress(step)}>{step.name}</Link>
+            <Link to={withView(folderAddress(step))}>{step.name}</Link>
           </span>
         ))}
       </h2>
       {folderParam !== '' && opened === undefined && (
         <Note tone="warning">{`There is no folder “${folderParam}”, so every job is shown.`}</Note>
       )}
+      {view === 'tiles' ? (
+        cardSections.length === 0 ? (
+          <Card>{emptyMessage}</Card>
+        ) : (
+          <div className="jobs-sections">
+            {cardSections.map((cardSection, index) => {
+              const name = cardSection.path === '' ? NO_FOLDER : jobFolderText(cardSection.path)
+              const target = cardSection.path === '' || cardSection.path === openedPathText ? undefined : findFolderByPath(folders, cardSection.path)
+              // A folder path may hold spaces, which aria-labelledby would read as several ids.
+              const headingId = `jobs-section-${index}`
+              return (
+                <section key={cardSection.path} className="jobs-section" aria-labelledby={headingId}>
+                  <div className="jobs-section-head">
+                    <Icon name="folder" />
+                    <h2 id={headingId} className="jobs-section-name">
+                      {name}
+                    </h2>
+                    <span className="jobs-count">{plural(cardSection.jobs.length, 'job', 'jobs')}</span>
+                    {target && (
+                      <Link className="jobs-section-open" to={withView(folderAddress(target))}>
+                        Open folder
+                      </Link>
+                    )}
+                  </div>
+                  <div className="jobs-cards">
+                    {cardSection.jobs.map((job) => (
+                      <JobCard key={job.id} job={job} run={newestRunByJob.get(job.id)} runsQuery={runsQuery} />
+                    ))}
+                  </div>
+                </section>
+              )
+            })}
+          </div>
+        )
+      ) : (
       <Card flush className="jobs-table-card">
         <DataTable
           className="jobs-table-body"
@@ -339,17 +435,11 @@ export function JobsPage() {
           rowKey={(row) => (row.kind === 'job' ? `job-${row.job.id}` : `group-${row.path}`)}
           rowKind={(row) => (row.kind === 'group' ? 'group' : undefined)}
           empty={
-            openIsEmpty ? (
-              <p className="jobs-no-match">No jobs in this folder yet</p>
-            ) : (
-              <div className="jobs-no-match">
-                <p>No job matches your search</p>
-                <p className="jobs-quiet">Clear the search or pick another folder to see more jobs.</p>
-              </div>
-            )
+            emptyMessage
           }
         />
       </Card>
+      )}
     </div>
   )
 }
