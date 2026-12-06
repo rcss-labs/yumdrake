@@ -71,7 +71,32 @@ describe("the Run tab of a job with inputs", () => {
     mockState().jobs.find((job) => job.id === 1)!.definition!.inputs = inputs;
   });
 
-  it("shows the inputs after the selection, with the defaults", async () => {
+  it("draws the inputs before the first group, under the job's own heading when it gives one", async () => {
+    mockState().jobs.find((job) => job.id === 1)!.definition!.inputs_title =
+      "Frontend custom branch version only";
+    renderRunTab();
+    const heading = await screen.findByRole("heading", {
+      name: "Frontend custom branch version only",
+    });
+    expect(
+      screen.queryByRole("heading", { name: "Inputs" }),
+    ).not.toBeInTheDocument();
+    const environment = screen.getByRole("heading", { name: "Environment" });
+    const firstGroup = await screen.findByRole("checkbox", {
+      name: /Backend services/,
+    });
+    // Environment, then the questions, then the groups.
+    expect(
+      environment.compareDocumentPosition(heading) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      heading.compareDocumentPosition(firstGroup) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("shows the inputs with the defaults, under the heading Inputs when the job names none", async () => {
     renderRunTab();
     expect(
       await screen.findByRole("heading", { name: "Inputs" }),

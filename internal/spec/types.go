@@ -470,6 +470,8 @@ type Job struct {
 	Webhook *Webhook `json:"webhook,omitempty"`
 	// Inputs are the questions the person starting a run answers, in file order.
 	Inputs []Input `json:"inputs"`
+	// InputsTitle is the heading of the questions on the Run form; "" for the form's own heading.
+	InputsTitle string `json:"inputs_title,omitempty"`
 	// Triggers start runs without a person pressing Run; see Trigger.
 	Triggers []Trigger `json:"triggers"`
 	Steps    []Step    `json:"steps"`

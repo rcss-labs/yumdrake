@@ -29,6 +29,8 @@ export interface SelectionEditorProps {
   allowed: boolean
   /** Shown under the environment when `allowed` is false. */
   notAllowedNote?: ReactNode
+  /** Drawn between the environment and the groups: the job's questions come before what it deploys. */
+  beforeGroups?: ReactNode
 }
 
 /**
@@ -46,6 +48,7 @@ export function SelectionEditor({
   onChange: change,
   allowed,
   notAllowedNote,
+  beforeGroups,
 }: SelectionEditorProps) {
   // The `group/service` row whose own version picker is open.
   const [editing, setEditing] = useState<string | null>(null)
@@ -88,6 +91,7 @@ export function SelectionEditor({
     return (
       <>
         {environmentCard()}
+        {beforeGroups}
         <Loading />
       </>
     )
@@ -96,6 +100,7 @@ export function SelectionEditor({
     return (
       <>
         {environmentCard()}
+        {beforeGroups}
         <ErrorState error={versionsQuery.error} onRetry={() => void versionsQuery.refetch()} />
       </>
     )
@@ -137,6 +142,7 @@ export function SelectionEditor({
   return (
     <>
       {environmentCard(quickSet || undefined)}
+      {beforeGroups}
       {groups.map((group) => {
           const versions = data.groups[group.id]
           const members = group.services ?? []

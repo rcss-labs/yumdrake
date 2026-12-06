@@ -45,6 +45,12 @@
         }
       }
     },
+    "inputs_title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80,
+      "description": "The heading of the inputs on the Run form, in place of \"Inputs\". Only with inputs."
+    },
     "inputs": {
       "type": "object",
       "maxProperties": 20,

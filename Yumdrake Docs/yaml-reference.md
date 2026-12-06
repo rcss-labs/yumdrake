@@ -265,6 +265,7 @@ steps:
 | `groups.<id>.label` | string | No | A display name. |
 | `groups.<id>.services` | list | Yes | At least one service name. Each service must exist in the inventory, appear in only one group of the job and only once, and the group needs at least one service in an environment the job's labels allow. |
 | `inputs` | mapping | No | Questions the person starting a run answers. See [Inputs](#inputs). |
+| `inputs_title` | string | No | The heading of the questions on the Run form, in place of "Inputs". At most 80 characters; only with `inputs`. |
 | `approval` | mapping | No | When present, `when` is required. |
 | `approval.when.labels` | list | Yes, with `approval` | Labels, each also listed in `environment.labels`. A run in an environment with one of these labels needs approval. |
 | `approval.expires` | duration | No | How long an approver has. Default `24h`. |
@@ -558,6 +559,15 @@ steps:
 | `max_length` | integer | `text` only. Default and ceiling 500. |
 | `pattern` | string | `text` only. A regular expression the whole value must match. |
 | `options` | list | `choice` only. 2 to 50 texts. |
+
+On the Run form and the schedule form the questions are drawn right after the environment, before the groups, under the heading **Inputs**. A job can give the block its own heading with `inputs_title`, a top-level line beside `inputs`: one line of at most 80 characters, and only for a job that has inputs (`inputs_title needs inputs`).
+
+```yaml
+inputs_title: Frontend custom branch
+inputs:
+  custom_branch:
+    type: text
+```
 
 Rules:
 
