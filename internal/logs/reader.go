@@ -146,6 +146,22 @@ func NewReader(pool *pgxpool.Pool, a Archive) *Reader {
 	return &Reader{pool: pool, archive: a}
 }
 
+// DeleteArchives removes archived log objects whose records are already gone,
+// such as those of a deleted job's runs. It tries every key and returns the
+// failures joined. Without an archive there is nothing to remove.
+func (r *Reader) DeleteArchives(ctx context.Context, keys []string) error {
+	if r.archive == nil {
+		return nil
+	}
+	var errs []error
+	for _, key := range keys {
+		if err := r.archive.Delete(ctx, key); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", key, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // candidate is a line that may go in the page, with the key it is ordered by.
 // order is the leg's running maximum of line times: it keeps each leg's lines
 // in sequence order even if a clock stepped back, so a page is always a

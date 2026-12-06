@@ -1,15 +1,18 @@
-import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { useState } from 'react'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { errorMessage } from '../../api/client'
 import { ApiError } from '../../api/error'
 import type { JobDetail } from '../../api/types'
 import { useCan } from '../../api/hooks'
-import { Button, Card, ErrorState, Loading, PageHeader, Tabs, type TabItem } from '../../ui'
+import { Button, Card, ConfirmDialog, ErrorState, Loading, Note, PageHeader, Tabs, type TabItem } from '../../ui'
 import { DefinitionTab } from './DefinitionTab'
+import { EditJobSourceForm } from './EditJobSourceForm'
 import { HistoryTab } from './HistoryTab'
 import { JobFacts } from './JobFacts'
 import { RunTab } from './RunTab'
 import { TriggersTab } from './TriggersTab'
 import { jobFolderText } from './folderPaths'
-import { useJob } from './jobQueries'
+import { useDeleteJob, useJob } from './jobQueries'
 import './job-page.css'
 
 const tabs: TabItem[] = [
@@ -39,6 +42,10 @@ export function JobPage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const canDo = useCan()
   const query = useJob(id)
+  const navigate = useNavigate()
+  const remove = useDeleteJob(id)
+  const [editing, setEditing] = useState(false)
+  const [confirmingDelete, setConfirmingDelete] = useState(false)
 
   if (query.isPending) return <Loading />
   const notFound = (
@@ -68,6 +75,12 @@ export function JobPage() {
   const activeLabel = jobTabs.find((tab) => tab.id === active)?.label ?? ''
   const count = serviceCount(job)
   const jobId = job.job_id || definition?.id || ''
+  const canManage = canDo('manage_jobs', { folderId: job.folder_id })
+  const name = job.title || job.path
+  const deleteJob = () => {
+    setConfirmingDelete(false)
+    remove.mutate(undefined, { onSuccess: () => navigate('/jobs') })
+  }
 
   return (
     <>
@@ -96,8 +109,27 @@ export function JobPage() {
               Run this job
             </Button>
             {!job.runnable && <span className="job-sub">This job has no definition that can be run yet</span>}
+            {canManage && (
+              <>
+                <Button onClick={() => setEditing(true)}>Edit source</Button>
+                <Button variant="danger" loading={remove.isPending} onClick={() => setConfirmingDelete(true)}>
+                  Delete job
+                </Button>
+              </>
+            )}
           </div>
         }
+      />
+      {remove.error && <Note tone="error">{errorMessage(remove.error)}</Note>}
+      {canManage && editing && <EditJobSourceForm job={job} routeId={id} onDone={() => setEditing(false)} />}
+      <ConfirmDialog
+        open={confirmingDelete}
+        title={`Delete ${name}?`}
+        body="This removes the job with its schedules, its triggers and every run of it: logs, approvals and deployment history. It cannot be undone. The YAML file in GitHub is not touched."
+        confirmLabel="Delete job"
+        danger
+        onConfirm={deleteJob}
+        onCancel={() => setConfirmingDelete(false)}
       />
       <JobFacts job={job} />
       <Tabs
@@ -112,7 +144,7 @@ export function JobPage() {
         {active === 'run' && <RunTab job={job} />}
         {active === 'triggers' && <TriggersTab job={job} />}
         {active === 'definition' && (
-          <DefinitionTab job={job} routeId={id} canSync={canDo('manage_jobs', { folderId: job.folder_id })} />
+          <DefinitionTab job={job} routeId={id} canSync={canManage} />
         )}
       </div>
     </>

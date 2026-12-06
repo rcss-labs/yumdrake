@@ -19,6 +19,8 @@ async function chooseJob(job = 'deploy-backend') {
   await waitFor(async () => expect(await optionLabels(userEvent, screen.getByLabelText('Job'))).toContain('Backend and microservices'))
   await chooseOption(userEvent, screen.getByLabelText('Job'), job)
   await screen.findAllByText(/Backend services|Portal services|billing/)
+  // No version is chosen for the person: a schedule of this job needs one picked.
+  if (job === 'deploy-backend') await chooseOption(userEvent, await screen.findByRole('combobox', { name: 'Backend services version' }), '1.9.4')
 }
 
 describe('the schedule form', () => {
@@ -93,6 +95,7 @@ describe('the schedule form', () => {
 
   it('opens from the Run tab with the job, environment and choices already filled in', async () => {
     renderApp(<App />, { route: '/jobs/deploy-backend?tab=run&env=hetzner-02', me: adminMe })
+    await chooseOption(userEvent, await screen.findByRole('combobox', { name: 'Backend services version' }), '1.9.4')
     await userEvent.click(await screen.findByRole('button', { name: 'Schedule…' }))
     await screen.findByRole('button', { name: 'Create schedule' })
     expect(selectedValue(screen.getByLabelText('Job'))).toBe('deploy-backend')

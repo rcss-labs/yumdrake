@@ -194,7 +194,7 @@ export function SelectionEditor({
                     disabled={!allowed || common.length === 0}
                     onChange={(event) => change((current) => ({ ...current, versions: { ...current.versions, [group.id]: event.target.value } }))}
                   >
-                    {common.length === 0 && <option value="">No common version</option>}
+                    <option value="">{common.length === 0 ? 'No common version' : 'Choose a version'}</option>
                     {common.map((tag, index) => (
                       <option key={tag} value={tag}>{index === 0 ? `${tag} (newest)` : tag}</option>
                     ))}

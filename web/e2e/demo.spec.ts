@@ -77,9 +77,9 @@ test('the deployer picks a version, runs it, reads the plan and it succeeds', as
   await expect(page.getByRole('heading', { name: 'Environment', level: 2 })).toBeVisible()
   await chooseOption(page, page.getByLabel('Environment', { exact: true }), { label: 'qa (preprod)' })
 
-  // The version picker offers the versions the local AWS really holds, the newest first.
+  // The version picker offers the versions the local AWS really holds, the newest first; none is chosen for the person.
   const picker = page.getByLabel('Web frontend version')
-  await expectOptions(page, picker, ['1.4.2 (newest)', '1.4.1'])
+  await expectOptions(page, picker, ['Choose a version', '1.4.2 (newest)', '1.4.1'])
   await chooseOption(page, picker, '1.4.2')
   await expect(page.getByText('Web frontend: 1 service at 1.4.2')).toBeVisible()
   await page.getByRole('button', { name: 'Run', exact: true }).click()
@@ -127,7 +127,7 @@ test('the deployer deploys the site at a version listed from S3 and the page is 
 
   // The picker lists the folders of the build bucket, which the demo helper put there, the newest first.
   const picker = page.getByLabel('Demo site version')
-  await expectOptions(page, picker, ['2.2.0 (newest)', '2.1.0', '2.0.0'])
+  await expectOptions(page, picker, ['Choose a version', '2.2.0 (newest)', '2.1.0', '2.0.0'])
   await chooseOption(page, picker, version)
   await expect(page.getByText(`Demo site: 1 service at ${version}`)).toBeVisible()
   await page.getByRole('button', { name: 'Run', exact: true }).click()

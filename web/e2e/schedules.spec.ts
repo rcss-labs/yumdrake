@@ -41,6 +41,8 @@ test('a person creates a weekly schedule, sees it listed, pauses it and deletes 
   await page.getByLabel('Name', { exact: true }).fill(scheduleName)
   await chooseOption(page, page.getByLabel('Job', { exact: true }), { label: jobTitle })
   await expectValue(page.getByLabel('Environment', { exact: true }), 'hetzner-01')
+  // No version is chosen for the person: a schedule needs one picked.
+  await chooseOption(page, page.getByLabel('Backend services version'), '1.0.0')
   await page.getByRole('button', { name: 'Every week' }).click()
   // A new schedule starts with the work week picked; start from none.
   await page.getByRole('button', { name: 'Clear' }).click()

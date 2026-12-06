@@ -415,6 +415,8 @@ func (s *server) routes() []routeDef {
 		{"GET /api/v1/jobs", auth.View, s.listJobs},
 		{"POST /api/v1/jobs", auth.ManageJobs, s.registerJob},
 		{"GET /api/v1/jobs/{id}", auth.View, s.getJob},
+		{"PUT /api/v1/jobs/{id}", auth.ManageJobs, s.changeJobSource},
+		{"DELETE /api/v1/jobs/{id}", auth.ManageJobs, s.deleteJob},
 		{"POST /api/v1/jobs/{id}/sync", auth.ManageJobs, s.syncJob},
 		{"GET /api/v1/jobs/{id}/versions", auth.View, s.getJobVersions},
 	}, append(s.runRoutes(), append(s.accessRoutes(), append(s.freezeRoutes(), append(s.scheduleRoutes(), append(s.triggerRoutes(), append(s.slackRoutes(), append(s.overviewRoutes(), append(s.versionRoutes(),
