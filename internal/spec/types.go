@@ -323,6 +323,9 @@ type Step struct {
 	// the repository's files land in.
 	Repo string `json:"repo,omitempty"`
 	Ref  string `json:"ref,omitempty"`
+	// FallbackRef (git-checkout) is the branch or tag checked out when the
+	// repository has no Ref; "" means a missing Ref fails the plan.
+	FallbackRef string `json:"fallback_ref,omitempty"`
 
 	// github-workflow: Repo (shared with git-checkout) is a literal owner/name,
 	// Workflow the file name of the workflow, Ref (shared) the optional branch

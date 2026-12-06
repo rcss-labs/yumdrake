@@ -389,6 +389,26 @@ func (s *serviceRun) planCheckout(ctx context.Context, step spec.Step, plan *man
 	})
 	var limited *github.RateLimitError
 	switch {
+	case errors.Is(err, github.ErrRefNotFound) && step.FallbackRef != "" && step.FallbackRef != step.Ref:
+		// The job named a ref to use instead. Only a ref that is missing falls back: a repository that
+		// cannot be read, or a GitHub that does not answer, still fails the plan.
+		missing := step.Ref
+		err = s.call(ctx, "github:ResolveRef", step.Repo+"@"+step.FallbackRef, func(ctx context.Context) (callErr error) {
+			commit, callErr = resolver.ResolveRef(ctx, step.Repo, step.FallbackRef)
+			return callErr
+		})
+		switch {
+		case errors.Is(err, github.ErrRefNotFound):
+			fail(fmt.Sprintf("branch or tag %q not found in %s, and neither was fallback_ref %q", missing, step.Repo, step.FallbackRef))
+		case errors.As(err, &limited):
+			fail("GitHub rate limit reached; plan again later")
+		case err != nil:
+			fail(fmt.Sprintf("could not resolve %s in %s: %s", step.FallbackRef, step.Repo, githubDetail(err)))
+		default:
+			plan.Ref, plan.Commit = step.FallbackRef, commit
+			s.add(&s.sources, name, "passed", fmt.Sprintf("%s@%s → %s (branch or tag %q not found, so fallback_ref %q is used)",
+				step.Repo, step.FallbackRef, shortCommit(commit), missing, step.FallbackRef))
+		}
 	case errors.Is(err, github.ErrRefNotFound):
 		fail(fmt.Sprintf("branch or tag %q not found in %s", step.Ref, step.Repo))
 	case errors.Is(err, github.ErrNotFound):
@@ -399,12 +419,16 @@ func (s *serviceRun) planCheckout(ctx context.Context, step spec.Step, plan *man
 		fail(fmt.Sprintf("could not resolve %s in %s: %s", step.Ref, step.Repo, githubDetail(err)))
 	default:
 		plan.Commit = commit
-		short := commit
-		if len(short) > 12 {
-			short = short[:12]
-		}
-		s.add(&s.sources, name, "passed", fmt.Sprintf("%s@%s → %s", step.Repo, step.Ref, short))
+		s.add(&s.sources, name, "passed", fmt.Sprintf("%s@%s → %s", step.Repo, step.Ref, shortCommit(commit)))
 	}
+}
+
+// shortCommit is the first 12 characters of a commit id, as a plan shows it.
+func shortCommit(commit string) string {
+	if len(commit) > 12 {
+		return commit[:12]
+	}
+	return commit
 }
 
 // planWorkflow checks, through the GitHub connection of the repository's

@@ -64,7 +64,7 @@ var (
 	stepFields           = []string{
 		"name", "use", "group", "max_parallel", "timeout", "stable_for", "count", "needs", "when",
 		"do", "from", "from_account", "to", "to_account", "target", "account", "max_objects",
-		"repo", "ref", "from_region", "tag", "workflow", "inputs",
+		"repo", "ref", "fallback_ref", "from_region", "tag", "workflow", "inputs",
 		"image", "code", "path", "keep", "env", "secrets", "cpu", "memory", "retries_on_interruption", "cache", "outputs",
 		"delete", "last", "cache_control", "allow_shrink", "replace_all",
 		"distribution", "paths", "behaviour", "origin",

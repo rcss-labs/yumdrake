@@ -449,6 +449,10 @@
           "type": "string",
           "description": "git-checkout: the branch or tag to check out, usually {version}. github-workflow: the optional branch or tag the workflow runs at, default the repository's default branch. Placeholders {name} are allowed. git-checkout resolves it to a commit in the plan and builds exactly that commit."
         },
+        "fallback_ref": {
+          "type": "string",
+          "description": "git-checkout only: a branch or tag, written out without placeholders, that is checked out when the repository has no ref of that name. The plan says that the fallback is used. Without it a missing ref fails the plan."
+        },
         "workflow": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*\\.ya?ml$",

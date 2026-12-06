@@ -35,6 +35,8 @@ function actionFacts(step: JobStep): string[] {
   if (step.repo) facts.push(`Repository: ${step.repo}`);
   if (step.workflow) facts.push(`Workflow: ${step.workflow}`);
   if (step.ref) facts.push(`Ref: ${step.ref}`);
+  if (step.fallback_ref)
+    facts.push(`If that ref is missing: ${step.fallback_ref}`);
   for (const [name, value] of Object.entries(step.inputs ?? {}))
     facts.push(`Input: ${name}=${value}`);
   if (step.from) facts.push(`From: ${step.from}${account(step.from_account)}`);

@@ -293,6 +293,8 @@ export interface JobStep {
   /** git-checkout: owner/name, the branch or tag (placeholders allowed) and, in `to`, the workspace folder. github-workflow: owner/name, the optional ref, the workflow file name and its inputs (placeholders allowed). */
   repo?: string;
   ref?: string;
+  /** git-checkout: the branch or tag used when the repository has no `ref`. */
+  fallback_ref?: string;
   workflow?: string;
   inputs?: Record<string, string>;
   /** run-code. */

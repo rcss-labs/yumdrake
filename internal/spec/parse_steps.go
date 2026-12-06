@@ -606,6 +606,13 @@ func (p *parser) gitCheckoutStep(n *yaml.Node, fields map[string]*yaml.Node, ste
 	if node := p.require(fields, n, "ref"); node != nil {
 		step.Ref = p.template(node, "ref")
 	}
+	// Written out: the fallback is what the job's author trusts, not something a run can choose.
+	if node := fields["fallback_ref"]; node != nil {
+		step.FallbackRef = p.text(node, "fallback_ref")
+		if problem := RefProblem(step.FallbackRef); node.Kind == yaml.ScalarNode && problem != "" {
+			p.add(node.Line, "fallback_ref %q %s; write a branch or tag name out, without placeholders", step.FallbackRef, problem)
+		}
+	}
 	step.To = p.workspacePath(p.require(fields, n, "to"), "to")
 }
 
