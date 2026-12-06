@@ -195,14 +195,15 @@ function ScheduleForm({ existing, draft }: FormProps) {
                 onChange={(update) => setChoices((current) => update(current ?? effectiveChoices))}
                 allowed={allowed}
                 notAllowedNote={<Note>You may not schedule runs in {environment.label}.</Note>}
-              />
-            )}
-            {job.data && environment && (
-              <InputsEditor
-                inputs={jobInputs}
-                values={inputValues}
-                problems={inputProblems(jobInputs, saveProblems).byInput}
-                onChange={(next) => setPickedValues(next)}
+                beforeGroups={
+                  <InputsEditor
+                    inputs={jobInputs}
+                    title={job.data.definition?.inputs_title}
+                    values={inputValues}
+                    problems={inputProblems(jobInputs, saveProblems).byInput}
+                    onChange={(next) => setPickedValues(next)}
+                  />
+                }
               />
             )}
             <Card>

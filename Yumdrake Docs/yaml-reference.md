@@ -265,6 +265,7 @@ steps:
 | `groups.<id>.label` | string | No | A display name. |
 | `groups.<id>.services` | list | Yes | At least one service name. Each service must exist in the inventory, appear in only one group of the job and only once, and the group needs at least one service in an environment the job's labels allow. |
 | `inputs` | mapping | No | Questions the person starting a run answers. See [Inputs](#inputs). |
+| `inputs_title` | string | No | The heading of the questions on the Run form, in place of "Inputs". At most 80 characters; only with `inputs`. |
 | `approval` | mapping | No | When present, `when` is required. |
 | `approval.when.labels` | list | Yes, with `approval` | Labels, each also listed in `environment.labels`. A run in an environment with one of these labels needs approval. |
 | `approval.expires` | duration | No | How long an approver has. Default `24h`. |
@@ -314,6 +315,7 @@ The fields of the actions for files, builds and websites. Each is allowed only o
 | `steps[].from` | string | `s3-action` (`get`, `put`), `s3-publish` | `get`: an S3 location `s3://<bucket>/<key>`; a key that ends with `/`, or none, is a folder. `put` and `s3-publish`: a workspace path. |
 | `steps[].repo` | string | `git-checkout`, `github-workflow` | Required. The GitHub repository as `owner/name`, written out: no placeholders, because the owner decides which GitHub connection reads it. |
 | `steps[].ref` | string | `git-checkout`, `github-workflow` | `git-checkout`: required, the branch or tag to check out, usually `"{version}"`. `github-workflow`: optional, the branch or tag the workflow runs at; left out, the repository's default branch. Placeholders work. Once filled in it must be a valid branch or tag name. |
+| `steps[].fallback_ref` | string | `git-checkout` | Optional. A branch or tag, written out without placeholders, that is checked out when the repository has no `ref` of that name. See [git-checkout](#git-checkout). |
 | `steps[].workflow` | string | `github-workflow` | Required. The file name of the workflow in `.github/workflows` of the repository, such as `smoke.yml`: no path, ending in `.yml` or `.yaml`, no placeholders. The workflow must have the `workflow_dispatch` trigger. |
 | `steps[].job` | string | `run-job` | Required. The id of another job of the repository, written out: no placeholders. A job cannot start itself, directly or through other jobs, and jobs may start jobs at most 3 deep; both are refused when the files are read: the job whose change would close a cycle (or go too deep) is rejected, and every job keeps its last good definition. |
 | `steps[].versions` | `same` or mapping | `run-job` | `same` gives each group of the started job the version of the group with the same id in this job; a mapping gives `<group of the started job>: <version text>`, placeholders allowed. Left out only when no group of the started job needs a version. The started job runs all the services of each of its groups. |
@@ -559,6 +561,15 @@ steps:
 | `pattern` | string | `text` only. A regular expression the whole value must match. |
 | `options` | list | `choice` only. 2 to 50 texts. |
 
+On the Run form and the schedule form the questions are drawn right after the environment, before the groups, under the heading **Inputs**. A job can give the block its own heading with `inputs_title`, a top-level line beside `inputs`: one line of at most 80 characters, and only for a job that has inputs (`inputs_title needs inputs`).
+
+```yaml
+inputs_title: Frontend custom branch
+inputs:
+  custom_branch:
+    type: text
+```
+
 Rules:
 
 - At most 20 inputs. A name follows the placeholder name rule (lowercase letters, digits and underscores, starting with a letter).
@@ -656,6 +667,7 @@ A restore of an earlier run does not read `when`: it puts back what that run cha
 Takes a repository from GitHub instead of a build from S3: the whole repository, with no subfolder option (`run-code` can use `path: app/subfolder`).
 
 - **Plan.** The ref is filled in and resolved to a commit through the GitHub connection of the repository's owner (Admin, GitHub). A branch or a tag name works. The plan pins the repository, the ref and the commit and shows `example-org/example-app@1.2.3 → 0123456789ab`; the run checks out exactly that commit, even if the branch moves before it starts, and an approval covers that commit. The plan fails with `no GitHub connection for owner "example-org": add one in Admin, GitHub`, `repository example-org/example-app not found, or the GitHub connection of example-org cannot read it` or `branch or tag "x" not found in example-org/example-app`.
+- **A ref that is missing.** With `fallback_ref: dev` a repository that has no branch or tag called `ref` is checked out at `dev` instead of failing the plan. The plan says so on the step (`example-org/example-app@dev → 0123456789ab (branch or tag "feature-x" not found, so fallback_ref "dev" is used)`), pins the fallback's commit, and an approval covers that commit. It is for a step whose `ref` comes from an input that names a branch only some repositories have. Only a missing ref falls back: a repository that cannot be read, or a missing `fallback_ref`, still fails the plan (`branch or tag "feature-x" not found in example-org/example-app, and neither was fallback_ref "dev"`).
 - **Run.** The runner downloads the archive of the pinned commit with the connection (read-only), removes the top folder GitHub puts around it and stores the tree as the workspace folder `to`. The log says `Checked out example-org/example-app at 1.2.3 (<commit>) into app: N files, M bytes.` The workspace rules apply: a repository with a symbolic link fails the step and names the link (`unsafe archive entry: "..." is a link; links are never unpacked`), and one that unpacks to more than `YUMDRAKE_WORKSPACE_MAX_UNPACKED_BYTES` or holds more than `YUMDRAKE_WORKSPACE_MAX_ENTRIES` entries fails the step. File modes are not kept, and neither are empty folders. Git history, submodules and LFS files are not part of the archive.
 - A later step reads the folder like any other workspace path: `run-code` with `path: app` and `needs: [checkout-app]`.
 

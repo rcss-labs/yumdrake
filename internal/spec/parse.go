@@ -52,7 +52,7 @@ var (
 	eventsSelectorFields = []string{"region", "tags", "bus"}
 	envFileFields        = []string{"name", "source_env_path", "destination_env_path"}
 	tomlFields           = []string{"name", "source_toml_path", "destination_toml_path", "source_account"}
-	jobFile              = []string{"job", "title", "folder", "environment", "inputs", "triggers", "groups", "approval", "notify", "steps", "on_failure", "on_success", "always"}
+	jobFile              = []string{"job", "title", "folder", "environment", "inputs", "inputs_title", "triggers", "groups", "approval", "notify", "steps", "on_failure", "on_success", "always"}
 	onFailureFields      = []string{"steps", "restore"}
 	stepBlockFields      = []string{"steps"}
 	jobEnvironment       = []string{"labels"}
@@ -64,7 +64,7 @@ var (
 	stepFields           = []string{
 		"name", "use", "group", "max_parallel", "timeout", "stable_for", "count", "needs", "when",
 		"do", "from", "from_account", "to", "to_account", "target", "account", "max_objects",
-		"repo", "ref", "from_region", "tag", "workflow", "inputs",
+		"repo", "ref", "fallback_ref", "from_region", "tag", "workflow", "inputs",
 		"image", "code", "path", "keep", "env", "secrets", "cpu", "memory", "retries_on_interruption", "cache", "outputs",
 		"delete", "last", "cache_control", "allow_shrink", "replace_all",
 		"distribution", "paths", "behaviour", "origin",
@@ -206,6 +206,21 @@ func ParseJobWith(file string, data []byte, resolve IncludeResolver) (job Job, p
 	job.Inputs = []Input{}
 	if node := fields["inputs"]; node != nil {
 		job.Inputs = p.inputs(node)
+	}
+
+	if node := fields["inputs_title"]; node != nil {
+		job.InputsTitle = strings.TrimSpace(p.singleLine(node, "inputs_title"))
+		switch {
+		case node.Kind != yaml.ScalarNode || node.ShortTag() == "!!null":
+			// Already reported as not a string.
+		case job.InputsTitle == "":
+			p.add(node.Line, "inputs_title must not be empty")
+		case utf8.RuneCountInString(job.InputsTitle) > maxInputsTitle:
+			p.add(node.Line, "inputs_title must be at most %d characters", maxInputsTitle)
+		}
+		if len(job.Inputs) == 0 {
+			p.add(node.Line, "inputs_title needs inputs: it is the heading of the job's questions")
+		}
 	}
 
 	job.Groups = p.groups(p.require(fields, root, "groups"))
@@ -673,6 +688,9 @@ func (p *parser) limitEntries(n *yaml.Node, count int, context string, max int) 
 
 // singleLine is text for a field that is one line of display text: control
 // characters (an ESC would reach the terminal of whoever lists the job) are refused.
+// maxInputsTitle is the longest heading a job may give its inputs.
+const maxInputsTitle = 80
+
 func (p *parser) singleLine(n *yaml.Node, context string) string {
 	value := p.text(n, context)
 	if strings.IndexFunc(value, unicode.IsControl) >= 0 {

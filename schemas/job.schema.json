@@ -45,6 +45,12 @@
         }
       }
     },
+    "inputs_title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80,
+      "description": "The heading of the inputs on the Run form, in place of \"Inputs\". Only with inputs."
+    },
     "inputs": {
       "type": "object",
       "maxProperties": 20,
@@ -442,6 +448,10 @@
         "ref": {
           "type": "string",
           "description": "git-checkout: the branch or tag to check out, usually {version}. github-workflow: the optional branch or tag the workflow runs at, default the repository's default branch. Placeholders {name} are allowed. git-checkout resolves it to a commit in the plan and builds exactly that commit."
+        },
+        "fallback_ref": {
+          "type": "string",
+          "description": "git-checkout only: a branch or tag, written out without placeholders, that is checked out when the repository has no ref of that name. The plan says that the fallback is used. Without it a missing ref fails the plan."
         },
         "workflow": {
           "type": "string",

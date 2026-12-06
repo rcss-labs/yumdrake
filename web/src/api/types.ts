@@ -293,6 +293,8 @@ export interface JobStep {
   /** git-checkout: owner/name, the branch or tag (placeholders allowed) and, in `to`, the workspace folder. github-workflow: owner/name, the optional ref, the workflow file name and its inputs (placeholders allowed). */
   repo?: string;
   ref?: string;
+  /** git-checkout: the branch or tag used when the repository has no `ref`. */
+  fallback_ref?: string;
   workflow?: string;
   inputs?: Record<string, string>;
   /** run-code. */
@@ -419,6 +421,8 @@ export interface JobDefinition {
   groups: JobGroup[];
   /** The job's questions in file order; always sent, optional for older fixtures. */
   inputs?: JobInput[];
+  /** The job's own heading for its questions on the Run form; absent for the form's heading, "Inputs". */
+  inputs_title?: string;
   /** The triggers the file declares, as written; always sent, optional for older fixtures. */
   triggers?: JobTriggerDeclaration[];
   approval: JobApproval | null;

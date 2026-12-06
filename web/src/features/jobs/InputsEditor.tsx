@@ -5,6 +5,8 @@ import "./run-tab.css";
 
 interface InputsEditorProps {
   inputs: JobInput[];
+  /** The job's own heading for the block; "Inputs" when it gives none. */
+  title?: string;
   values: InputValues;
   /** The server's problems by input name, without the input's name in front. */
   problems: Record<string, string[]>;
@@ -23,9 +25,10 @@ const hintOf = (input: JobInput): string =>
     .filter(Boolean)
     .join(" ");
 
-/** The job's questions, one control per input, drawn after the selection. Draws nothing for a job that asks none. */
+/** The job's questions, one control per input, drawn before the groups. Draws nothing for a job that asks none. */
 export function InputsEditor({
   inputs,
+  title,
   values,
   problems,
   onChange,
@@ -36,7 +39,7 @@ export function InputsEditor({
     onChange({ ...values, [name]: value });
   return (
     <Card className="run-card run-inputs">
-      <h2>Inputs</h2>
+      <h2>{title || "Inputs"}</h2>
       <p className="job-sub">
         The answers are not secret: they are kept with the run and shown to the
         people who approve it.

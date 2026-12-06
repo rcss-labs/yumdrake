@@ -139,3 +139,47 @@ func TestVersionFromAGitHubRepositoryIsCheckedAsABranch(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckoutFallsBackToTheFallbackRefWhenTheRefIsMissing(t *testing.T) {
+	const devCommit = "fedcba9876543210fedcba9876543210fedcba98"
+	withFallback := checkoutStep()
+	withFallback.FallbackRef = "dev"
+
+	// The ref is missing: the plan pins the fallback, and says so.
+	h, task := newFrontendHarness(t, []spec.Step{withFallback})
+	h.gh.refs = map[string]string{appRepo + "@dev": devCommit}
+	out, m := h.run(t, task)
+	if out.State != "succeeded" {
+		t.Fatalf("State = %q (%s: %s)", out.State, out.FailureShort, out.FailureDetail)
+	}
+	step := serviceOf(t, m, "site").Steps[0]
+	if step.Ref != "dev" || step.Commit != devCommit || step.Unreadable {
+		t.Errorf("step = %+v, want the fallback ref and its commit", step)
+	}
+	c, ok := check(m, "site", "source readable co")
+	want := appRepo + `@dev → fedcba987654 (branch or tag "1.2.3" not found, so fallback_ref "dev" is used)`
+	if !ok || c.Status != "passed" || c.Detail != want {
+		t.Errorf("check = %+v, %v, want detail %q", c, ok, want)
+	}
+
+	// The ref exists: the fallback is never asked for.
+	h, task = newFrontendHarness(t, []spec.Step{withFallback})
+	h.gh.refs = map[string]string{appRepo + "@1.2.3": appCommit, appRepo + "@dev": devCommit}
+	_, m = h.run(t, task)
+	if step := serviceOf(t, m, "site").Steps[0]; step.Ref != "1.2.3" || step.Commit != appCommit {
+		t.Errorf("step = %+v, want the ref itself", step)
+	}
+	if strings.Join(h.gh.resolved, ",") != appRepo+"@1.2.3" {
+		t.Errorf("resolved = %v, want only the ref", h.gh.resolved)
+	}
+
+	// Neither exists: the plan fails and names both.
+	h, task = newFrontendHarness(t, []spec.Step{withFallback})
+	h.gh.refs = map[string]string{}
+	out, m = h.run(t, task)
+	c, ok = check(m, "site", "source readable co")
+	want = `branch or tag "1.2.3" not found in ` + appRepo + `, and neither was fallback_ref "dev"`
+	if out.State != "failed" || !ok || c.Status != "failed" || c.Detail != want {
+		t.Errorf("state %q, check %+v (%v), want detail %q", out.State, c, ok, want)
+	}
+}

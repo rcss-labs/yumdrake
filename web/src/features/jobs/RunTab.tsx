@@ -62,16 +62,19 @@ function RunForm({ job, groups, environment, environments, onEnvironment }: RunF
         choices={choices}
         onChange={change}
         allowed={allowed}
-      />
-      <InputsEditor
-        inputs={inputs}
-        values={values}
-        problems={sorted.byInput}
-        disabled={!allowed}
-        onChange={(next) => {
-          create.reset()
-          setValues(next)
-        }}
+        beforeGroups={
+          <InputsEditor
+            inputs={inputs}
+            title={job.definition?.inputs_title}
+            values={values}
+            problems={sorted.byInput}
+            disabled={!allowed}
+            onChange={(next) => {
+              create.reset()
+              setValues(next)
+            }}
+          />
+        }
       />
     </>
   )

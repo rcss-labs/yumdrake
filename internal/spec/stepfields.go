@@ -41,6 +41,7 @@ var stepFieldUses = map[string][]string{
 	"to":                      {"s3-action", "s3-publish", "git-checkout"},
 	"repo":                    {"git-checkout", "github-workflow"},
 	"ref":                     {"git-checkout", "github-workflow"},
+	"fallback_ref":            {"git-checkout"},
 	"workflow":                {"github-workflow"},
 	"inputs":                  {"github-workflow", "run-job"},
 	"job":                     {"run-job"},

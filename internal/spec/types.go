@@ -323,6 +323,9 @@ type Step struct {
 	// the repository's files land in.
 	Repo string `json:"repo,omitempty"`
 	Ref  string `json:"ref,omitempty"`
+	// FallbackRef (git-checkout) is the branch or tag checked out when the
+	// repository has no Ref; "" means a missing Ref fails the plan.
+	FallbackRef string `json:"fallback_ref,omitempty"`
 
 	// github-workflow: Repo (shared with git-checkout) is a literal owner/name,
 	// Workflow the file name of the workflow, Ref (shared) the optional branch
@@ -470,6 +473,8 @@ type Job struct {
 	Webhook *Webhook `json:"webhook,omitempty"`
 	// Inputs are the questions the person starting a run answers, in file order.
 	Inputs []Input `json:"inputs"`
+	// InputsTitle is the heading of the questions on the Run form; "" for the form's own heading.
+	InputsTitle string `json:"inputs_title,omitempty"`
 	// Triggers start runs without a person pressing Run; see Trigger.
 	Triggers []Trigger `json:"triggers"`
 	Steps    []Step    `json:"steps"`
