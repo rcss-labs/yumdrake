@@ -102,7 +102,7 @@
   align-self: stretch;
   background: Canvas;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--r-lg);
   padding: 16px;
   min-width: 0;
   display: flex;

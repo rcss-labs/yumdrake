@@ -96,74 +96,48 @@
 }
 .jobs-tiles {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 8px;
   max-height: 30dvh;
   overflow: auto;
 }
+/* A folder tile reads left to right: icon, then the name over its count. */
 .jobs-tile {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  column-gap: 12px;
   align-items: center;
-  gap: 4px;
-  padding: 16px 12px;
+  padding: 12px 16px;
   border: 1px solid var(--line);
-  border-radius: 12px;
-  background: Canvas;
+  border-radius: var(--r-lg);
+  background: var(--surface);
   color: var(--ink);
   font: inherit;
+  text-align: left;
   cursor: pointer;
+  transition: border-color 0.15s var(--ease), background-color 0.15s var(--ease);
 }
 .jobs-tile:hover {
-  background: var(--raised);
+  border-color: var(--line2);
+  background: color-mix(in srgb, var(--bg) 50%, var(--surface));
 }
 .jobs-tile[aria-current='true'] {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent);
 }
 .jobs-tile-icon {
+  grid-row: span 2;
+  width: 22px;
+  height: 22px;
   color: var(--ink3);
 }
 .jobs-tile-name {
   font-weight: 500;
   overflow-wrap: anywhere;
-  text-align: center;
 }
-/* A job tile is a row with an accent edge and a play mark, so it never reads as a folder. */
-.jobs-job-tiles {
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  max-height: 24dvh;
-}
-.jobs-job-tile {
-  flex-direction: row;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 14px;
-  border-left: 4px solid var(--accent);
-  background: color-mix(in srgb, var(--accent) 5%, Canvas);
-  text-decoration: none;
-}
-div.jobs-job-tile {
-  cursor: default;
-}
-a.jobs-job-tile:hover {
-  background: color-mix(in srgb, var(--accent) 11%, Canvas);
-}
-.jobs-job-tile-icon {
-  flex: none;
-  color: var(--accent);
-}
-.jobs-job-tile-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-.jobs-job-tile .jobs-tile-name {
-  text-align: left;
-}
-.jobs-job-tile .jobs-quiet {
-  overflow-wrap: anywhere;
+.jobs-tile .jobs-count {
+  font-size: 13px;
 }
 .jobs-warn {
   vertical-align: -0.125em;
@@ -171,9 +145,21 @@ a.jobs-job-tile:hover {
 }
 .jobs-path {
   margin: 0;
+  color: var(--ink3);
+  font-weight: 500;
 }
+/* A folder trail: earlier folders quiet, the folder you are in reads as the heading. */
 .jobs-path a {
+  color: var(--ink2);
   text-decoration: none;
+}
+.jobs-path a:hover {
+  color: var(--ink);
+  text-decoration: underline;
+}
+.jobs-path > :last-child a,
+.jobs-path > a:only-child {
+  color: var(--ink);
 }
 .jobs-page > .jobs-table-card {
   flex: 1 1 0;
@@ -190,4 +176,100 @@ a.jobs-job-tile:hover {
   position: sticky;
   top: 0;
   z-index: 2;
+}
+.jobs-view-switch {
+  margin-left: auto;
+}
+/* Tiles view: one section per folder, each a grid of job cards. */
+.jobs-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  min-height: 0;
+  overflow: auto;
+}
+.jobs-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.jobs-section-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink3);
+}
+.jobs-section-name {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ink);
+}
+.jobs-section-open {
+  margin-left: auto;
+  font-size: 13px;
+}
+.jobs-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
+  gap: 12px;
+}
+.jobs-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
+  transition: border-color 0.15s var(--ease), box-shadow 0.15s var(--ease);
+}
+.jobs-card:hover {
+  border-color: var(--line2);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.07);
+}
+.jobs-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.jobs-card-mark {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  color: var(--accent);
+}
+.jobs-card-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.jobs-card-name {
+  font-weight: 500;
+}
+.jobs-card-lock {
+  vertical-align: -0.1em;
+}
+.jobs-card-deploys {
+  font-size: 13px;
+  color: var(--ink2);
+}
+.jobs-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+@media (prefers-reduced-motion: reduce) {
+  .jobs-card {
+    transition: none;
+  }
 }

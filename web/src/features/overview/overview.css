@@ -73,7 +73,7 @@
 }
 .ov-panel > h2 {
   margin: 0 0 12px;
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 500;
 }
 .ov-panel > h2 + .ov-lead {
@@ -84,13 +84,18 @@
   min-height: 0;
   overflow: auto;
 }
+/* An empty panel centres its message in the space instead of leaving it at the top. */
+.ov-panel-body:has(> .ov-empty:only-child) {
+  display: grid;
+  place-items: center;
+}
 .ov-panel .ui-table th {
   position: sticky;
   top: 0;
   z-index: 2;
 }
 .ov-flush-title {
-  padding: 20px 20px 12px;
+  padding: 16px 20px 12px;
 }
 .ov-panel.ui-card-flush > h2 {
   margin: 0;
@@ -135,4 +140,5 @@
   padding: 24px 0;
   text-align: center;
   color: var(--ink3);
+  font-size: 14px;
 }

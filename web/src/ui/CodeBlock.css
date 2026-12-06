@@ -2,7 +2,7 @@
   margin: 0;
   background: var(--con);
   color: var(--raised);
-  border-radius: 12px;
+  border-radius: var(--r-lg);
   padding: 16px;
   overflow: auto;
   font: 12.5px/20px 'IBM Plex Mono', ui-monospace, monospace;
@@ -20,7 +20,7 @@
   min-height: 28px;
   padding: 0 10px;
   border: 1px solid rgba(255, 255, 255, 0.3);
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: var(--con);
   color: #fff;
   font: inherit;

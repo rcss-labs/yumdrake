@@ -15,7 +15,7 @@
   padding: 10px 16px;
   border-bottom: 1px solid var(--line);
   white-space: nowrap;
-  background: color-mix(in srgb, var(--bg) 55%, Canvas);
+  background: color-mix(in srgb, var(--bg) 60%, var(--surface));
 }
 .ui-table td {
   padding: 10px 16px;
@@ -27,7 +27,7 @@
   border-bottom: 0;
 }
 .ui-table tbody tr:hover td {
-  background: color-mix(in srgb, var(--bg) 55%, Canvas);
+  background: color-mix(in srgb, var(--bg) 50%, var(--surface));
 }
 
 .ui-table tbody tr.ui-row-selected td,
@@ -36,6 +36,7 @@
 }
 .ui-table tbody tr.ui-row-group td,
 .ui-table tbody tr.ui-row-group:hover td {
-  background: var(--bg);
-  padding: 8px 16px;
+  background: color-mix(in srgb, var(--bg) 70%, var(--surface));
+  padding: 7px 16px;
+  font-size: 13px;
 }

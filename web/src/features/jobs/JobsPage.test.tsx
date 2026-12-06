@@ -29,6 +29,10 @@ const groupRow = (name: string) => {
 }
 const groupToggle = (name: string) => screen.getByRole('button', { name: new RegExp(`^Jobs in ${name},`) })
 const jobTiles = () => screen.queryByRole('group', { name: 'Jobs in this folder' })
+const card = (name: string) => screen.getByRole('article', { name })
+const sections = () => screen.queryAllByRole('region')
+const section = (name: string) => screen.getByRole('region', { name })
+const viewSwitch = () => screen.getByRole('group', { name: 'Show jobs as' })
 
 /** Waits for the list, then opens every folder of the table: they start closed. */
 async function openAllGroups(user = userEvent.setup()) {
@@ -429,34 +433,129 @@ describe('JobsPage', () => {
     expect(screen.getByRole('link', { name: 'Billing service only' })).toBeInTheDocument()
   })
 
-  it("shows the open folder's jobs as tiles that open the job, and keeps the table below", async () => {
+  it('shows no strip of job tiles above the table in an open folder', async () => {
     renderJobs(adminMe, '/jobs?folder=Portal')
     await screen.findByRole('link', { name: 'Portal services' })
-    const jobTile = within(jobTiles()!).getByRole('link', { name: 'Portal services, job deploy-portal' })
-    expect(jobTile).toHaveAttribute('href', '/jobs/deploy-portal')
-    expect(within(jobTile).getByRole('img', { name: 'Has problems (2)' })).toBeInTheDocument()
-    expect(within(screen.getByRole('table', { name: 'Jobs' })).getByRole('link', { name: 'Portal services' })).toBeInTheDocument()
-    // A job tile is not a folder tile: it sits in its own group.
-    expect(within(screen.getByRole('group', { name: 'Folders' })).queryByRole('link')).not.toBeInTheDocument()
+    expect(jobTiles()).not.toBeInTheDocument()
+    expect(screen.getByRole('table', { name: 'Jobs' })).toBeInTheDocument()
   })
 
-  it('shows job tiles beside the subfolder tiles in a folder that has both', async () => {
-    renderJobs(adminMe, '/jobs?folder=Backend')
-    await screen.findByRole('link', { name: 'Backend and microservices' })
-    expect(tile('Payments')).toHaveTextContent('1 job')
-    const tiles = within(jobTiles()!).getAllByRole('link')
-    expect(tiles.map((link) => link.getAttribute('aria-label'))).toEqual(['Backend and microservices, job deploy-backend'])
-  })
-
-  it('shows no job tiles with no folder open, and narrows them with the search', async () => {
-    const user = userEvent.setup()
+  it('shows the table by default with Table pressed', async () => {
     renderJobs()
     await screen.findByRole('group', { name: 'Folders' })
-    expect(jobTiles()).not.toBeInTheDocument()
-    await user.click(tile('Portal'))
-    expect(jobTiles()).toBeInTheDocument()
+    expect(within(viewSwitch()).getByRole('button', { name: 'Table' })).toHaveAttribute('aria-pressed', 'true')
+    expect(within(viewSwitch()).getByRole('button', { name: 'Tiles' })).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByRole('table', { name: 'Jobs' })).toBeInTheDocument()
+    expect(sections()).toHaveLength(0)
+  })
+
+  it('shows one section per folder with a card per job when Tiles is chosen, and puts view=tiles in the address', async () => {
+    const user = userEvent.setup()
+    const { location } = renderJobs()
+    await screen.findByRole('group', { name: 'Folders' })
+    await user.click(within(viewSwitch()).getByRole('button', { name: 'Tiles' }))
+    expect(location().search).toBe('?view=tiles')
+    expect(within(viewSwitch()).getByRole('button', { name: 'Tiles' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByRole('table', { name: 'Jobs' })).not.toBeInTheDocument()
+    expect(sections().map((region) => within(region).getByRole('heading', { level: 2 }).textContent)).toEqual(['Backend', 'Backend / Payments', 'Portal', 'Releases'])
+    expect(within(section('Backend')).getByRole('article', { name: 'Backend and microservices' })).toBeInTheDocument()
+    expect(within(section('Backend / Payments')).getByRole('article', { name: 'Billing service only' })).toBeInTheDocument()
+    expect(within(section('Portal')).getByRole('article', { name: 'Portal services' })).toBeInTheDocument()
+    expect(within(section('Portal')).getByRole('heading', { level: 2, name: 'Portal' })).toBeInTheDocument()
+    expect(within(section('Portal')).getByText('1 job')).toBeInTheDocument()
+    await user.click(within(viewSwitch()).getByRole('button', { name: 'Table' }))
+    expect(location().search).toBe('')
+    expect(screen.getByRole('table', { name: 'Jobs' })).toBeInTheDocument()
+  })
+
+  it('names each section by its folder even when the folder name has spaces', async () => {
+    const state = mockState()
+    for (const folder of state.folders) {
+      if (folder.name === 'Portal') {
+        folder.name = 'Data platform'
+        folder.path = ['Data platform']
+      }
+    }
+    for (const job of state.jobs) {
+      if (job.folder === 'Portal') job.folder = 'Data platform'
+    }
+    renderJobs(adminMe, '/jobs?view=tiles')
+    await screen.findByRole('article', { name: 'Portal services' })
+    expect(within(section('Data platform')).getByRole('article', { name: 'Portal services' })).toBeInTheDocument()
+  })
+
+  it('links the card name to the job page and shows the id, services, approval labels and a Run link to the run tab', async () => {
+    renderJobs(adminMe, '/jobs?view=tiles')
+    await screen.findByRole('article', { name: 'Backend and microservices' })
+    const backend = within(card('Backend and microservices'))
+    expect(backend.getByRole('link', { name: 'Backend and microservices' })).toHaveAttribute('href', '/jobs/deploy-backend')
+    expect(backend.getByText('deploy-backend')).toBeInTheDocument()
+    expect(backend.getByText('Deploys 1 service')).toBeInTheDocument()
+    expect(backend.getByText('prod')).toBeInTheDocument()
+    expect(backend.getByRole('link', { name: 'Run' })).toHaveAttribute('href', '/jobs/deploy-backend?tab=run')
+    expect(await backend.findByText('Succeeded')).toBeInTheDocument()
+    const portal = within(card('Portal services'))
+    expect(portal.getByText('Deploys 2 services')).toBeInTheDocument()
+    expect(portal.getByRole('img', { name: 'Has problems (2)' })).toBeInTheDocument()
+    expect(portal.queryByText('prod')).not.toBeInTheDocument()
+  })
+
+  it('gives a job without a job id a card with no links', async () => {
+    const template = mockState().jobs[0]!
+    mockState().jobs.push({ ...template, id: 91, job_id: '', title: 'Legacy job', path: 'old/legacy.yaml', repo: 'org/repo', branch: 'main' })
+    renderJobs(adminMe, '/jobs?view=tiles')
+    await screen.findByRole('article', { name: 'Legacy job' })
+    const legacy = within(card('Legacy job'))
+    expect(legacy.getByText('Legacy job')).toBeInTheDocument()
+    expect(legacy.getByText('org/repo on main')).toBeInTheDocument()
+    expect(legacy.queryByRole('link')).not.toBeInTheDocument()
+  })
+
+  it('gives a job that is not runnable no Run link', async () => {
+    renderJobs(adminMe, '/jobs?view=tiles')
+    await screen.findByRole('article', { name: 'Backend and microservices' })
+    const release = within(card('release/yumdrake.yaml'))
+    expect(release.getByRole('link', { name: 'release/yumdrake.yaml' })).toBeInTheDocument()
+    expect(release.queryByRole('link', { name: 'Run' })).not.toBeInTheDocument()
+  })
+
+  it('filters the cards with the search and shows the empty message when nothing matches', async () => {
+    const user = userEvent.setup()
+    renderJobs(adminMe, '/jobs?view=tiles')
+    await screen.findByRole('article', { name: 'Backend and microservices' })
+    await user.type(screen.getByRole('searchbox', { name: 'Find a job' }), 'portal')
+    expect(screen.getAllByRole('article').map((article) => article.getAttribute('aria-label'))).toEqual(['Portal services'])
+    expect(sections()).toHaveLength(1)
+    await user.clear(screen.getByRole('searchbox', { name: 'Find a job' }))
     await user.type(screen.getByRole('searchbox', { name: 'Find a job' }), 'zzz')
-    expect(jobTiles()).not.toBeInTheDocument()
+    expect(screen.queryByRole('article')).not.toBeInTheDocument()
+    expect(screen.getByText('No job matches your search')).toBeInTheDocument()
+  })
+
+  it('opens /jobs?view=tiles as tiles, and keeps view=tiles when a folder is opened from a tile or the trail', async () => {
+    const user = userEvent.setup()
+    const { location } = renderJobs(adminMe, '/jobs?view=tiles')
+    await screen.findByRole('article', { name: 'Portal services' })
+    expect(within(viewSwitch()).getByRole('button', { name: 'Tiles' })).toHaveAttribute('aria-pressed', 'true')
+    await user.click(tile('Portal'))
+    expect(location().search).toBe('?folder=Portal&view=tiles')
+    expect(screen.getAllByRole('article').map((article) => article.getAttribute('aria-label'))).toEqual(['Portal services'])
+    // The folder that is already open has no link to itself.
+    expect(within(section('Portal')).queryByRole('link', { name: 'Open folder' })).not.toBeInTheDocument()
+    await user.click(within(headline()).getByRole('link', { name: 'Jobs' }))
+    expect(location().search).toBe('?view=tiles')
+  })
+
+  it('links a section to its folder, keeping the view, and keeps the folder when the view changes', async () => {
+    const user = userEvent.setup()
+    const { location } = renderJobs(adminMe, '/jobs?folder=Backend&view=tiles')
+    await screen.findByRole('article', { name: 'Backend and microservices' })
+    expect(within(headline()).getByRole('link', { name: 'Backend' })).toHaveAttribute('href', '/jobs?folder=Backend&view=tiles')
+    await user.click(screen.getByRole('checkbox', { name: 'Include subfolders' }))
+    const link = within(section('Backend / Payments')).getByRole('link', { name: 'Open folder' })
+    expect(link).toHaveAttribute('href', '/jobs?folder=Backend/Payments&view=tiles')
+    await user.click(within(viewSwitch()).getByRole('button', { name: 'Table' }))
+    expect(location().search).toBe('?folder=Backend')
   })
 
   it('starts the Add job form with the repository and branch set in Admin, General, and an empty path', async () => {

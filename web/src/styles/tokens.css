@@ -1,12 +1,14 @@
 :root,
 body {
-  --bg: #F6F7F8;
-  --raised: #EEF0F2;
-  --line: rgba(23,26,31,.10);
-  --line2: rgba(23,26,31,.18);
-  --ink: #171A1F;
-  --ink2: #4A5160;
-  --ink3: #69707D;
+  /* Surfaces: a cool off-white page, white panels, a quiet fill for wells and hovers. */
+  --bg: #F5F6F8;
+  --surface: #FFFFFF;
+  --raised: #EEF0F3;
+  --line: rgba(20,24,31,.09);
+  --line2: rgba(20,24,31,.16);
+  --ink: #14181F;
+  --ink2: #474F5C;
+  --ink3: #646C79;
   --accent: #1F5FD1;
   --ok: #1E9E5A;
   --ok-t: #0F6B3A;
@@ -23,4 +25,11 @@ body {
   --mute: #9AA1AC;
   --con: #14171C;
   --ease: cubic-bezier(.22,1,.36,1);
+  /* One radius scale for the whole app: small marks, controls, panels. */
+  --r-sm: 4px;
+  --r: 6px;
+  --r-lg: 8px;
+  /* Elevation only for things that float above the page. */
+  --shadow-pop: 0 1px 2px rgba(20,24,31,.06), 0 8px 24px rgba(20,24,31,.12);
+  --shadow-dialog: 0 2px 4px rgba(20,24,31,.06), 0 16px 48px rgba(20,24,31,.20);
 }

@@ -5,11 +5,14 @@
   height: 36px;
   padding: 0 10px;
   border: 1px solid var(--line2);
-  border-radius: 8px;
-  background: Canvas;
+  border-radius: var(--r);
+  background: var(--surface);
   color: var(--ink3);
   flex: 1 1 220px;
   max-width: 340px;
+}
+.ui-search input::placeholder {
+  color: var(--ink3);
 }
 .ui-search input {
   border: 0;

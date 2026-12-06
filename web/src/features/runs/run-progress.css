@@ -2,7 +2,7 @@
 .rp {
   background: Canvas;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--r-lg);
   min-width: 0;
 }
 .rp-head {
@@ -106,9 +106,8 @@
 }
 .rp-phase {
   padding: 6px 16px;
-  font-size: 11px;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  font-size: 12px;
+  font-weight: 500;
   color: var(--ink3);
   background: var(--raised);
   border-bottom: 1px solid var(--line);
@@ -213,12 +212,10 @@
   z-index: 1;
   background: Canvas;
   text-align: left;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   color: var(--ink3);
-  padding: 7px 12px;
+  padding: 8px 12px;
   border-bottom: 1px solid var(--line);
   white-space: nowrap;
 }

@@ -2,15 +2,21 @@
   position: relative;
   height: 36px;
   padding: 0 14px;
-  border-radius: 8px;
+  border-radius: var(--r);
   border: 1px solid var(--line2);
-  background: Canvas;
+  background: var(--surface);
   color: var(--ink);
+  font-size: 14px;
   font-weight: 500;
   white-space: nowrap;
-  transition: background-color 0.15s var(--ease);
+  box-shadow: 0 1px 0 rgba(20, 24, 31, 0.04);
+  transition: background-color 0.15s var(--ease), border-color 0.15s var(--ease);
 }
 .ui-btn:hover {
+  background: var(--bg);
+  border-color: color-mix(in srgb, var(--ink) 24%, transparent);
+}
+.ui-btn:active:not(:disabled) {
   background: var(--raised);
 }
 /* A router Link styled as a button: undo the base link colour and underline, and centre the label like a <button>. */
@@ -39,21 +45,30 @@ a.ui-btn-danger:hover {
   color: Canvas;
 }
 .ui-btn-primary:hover {
-  background: color-mix(in srgb, var(--ink) 60%, var(--ink2));
+  background: color-mix(in srgb, var(--ink) 82%, var(--ink2));
+  border-color: color-mix(in srgb, var(--ink) 82%, var(--ink2));
+}
+.ui-btn-primary:active:not(:disabled) {
+  background: var(--ink2);
 }
 .ui-btn-danger {
   color: var(--bad-t);
 }
+.ui-btn-danger:hover {
+  background: var(--bad-b);
+  border-color: color-mix(in srgb, var(--bad) 40%, transparent);
+}
 .ui-btn-sm {
-  height: 30px;
+  height: 28px;
   padding: 0 10px;
   font-size: 13px;
 }
 .ui-btn:disabled,
 .ui-btn-primary:disabled {
   background: var(--raised);
-  border-color: transparent;
+  border-color: var(--line);
   color: var(--ink3);
+  box-shadow: none;
   cursor: not-allowed;
 }
 .ui-btn-loading:disabled {

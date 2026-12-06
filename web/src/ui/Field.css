@@ -7,12 +7,13 @@
 .ui-field-label {
   font-size: 13px;
   font-weight: 500;
-  color: var(--ink2);
+  color: var(--ink);
 }
 .ui-field-hint,
 .ui-field-error {
   margin: 0;
   font-size: 13px;
+  line-height: 20px;
 }
 .ui-field-hint {
   color: var(--ink3);

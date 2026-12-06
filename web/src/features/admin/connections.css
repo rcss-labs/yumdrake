@@ -17,6 +17,8 @@
   flex-direction: column;
   gap: 16px;
   margin-bottom: 16px;
+  /* Settings read best at form width, not stretched across a wide window. */
+  max-width: 760px;
 }
 .conn-form h2 {
   margin: 0;
@@ -35,7 +37,7 @@
   padding: 16px;
   min-width: 0;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--r);
 }
 .conn-block legend {
   padding: 0 6px;
@@ -63,7 +65,7 @@
   min-height: 120px;
   padding: 8px 10px;
   border: 1px solid var(--line2);
-  border-radius: 8px;
+  border-radius: var(--r);
   background: Canvas;
   font-family: 'IBM Plex Mono', ui-monospace, monospace;
   font-size: 13px;

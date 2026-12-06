@@ -2,12 +2,20 @@
 .ui-select {
   height: 36px;
   border: 1px solid var(--line2);
-  border-radius: 8px;
+  border-radius: var(--r);
   padding: 0 10px;
-  background: Canvas;
+  background: var(--surface);
   font-weight: 400;
   font-size: 14px;
   color: var(--ink);
+  transition: border-color 0.15s var(--ease);
+}
+.ui-input:hover:not(:disabled),
+.ui-select:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--ink) 26%, transparent);
+}
+.ui-input::placeholder {
+  color: var(--ink3);
 }
 .ui-input:disabled,
 .ui-select:disabled {
@@ -20,7 +28,7 @@
   border-color: var(--bad);
 }
 .ui-select-sm {
-  height: 30px;
+  height: 28px;
   font-size: 13px;
   padding: 0 6px;
 }
@@ -56,18 +64,18 @@ button.ui-select:disabled {
   flex-direction: column;
   max-width: min(480px, calc(100vw - 16px));
   border: 1px solid var(--line2);
-  border-radius: 8px;
-  background: Canvas;
-  box-shadow: 0 8px 24px rgba(23, 26, 31, 0.16);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
   font-size: 14px;
   color: var(--ink);
 }
 .ui-select-search {
-  height: 34px;
+  height: 36px;
   margin: 6px;
   padding: 0 8px;
   border: 1px solid var(--line2);
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: Canvas;
   outline: 0;
 }
@@ -81,7 +89,8 @@ button.ui-select:disabled {
 }
 .ui-select-option {
   padding: 6px 8px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
+  font-size: 14px;
   cursor: pointer;
   overflow-wrap: anywhere;
 }
@@ -103,7 +112,7 @@ button.ui-select:disabled {
 .ui-select-heading {
   padding: 8px 8px 4px;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--ink3);
 }
 .ui-select-empty {
