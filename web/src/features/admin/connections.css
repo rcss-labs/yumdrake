@@ -114,3 +114,22 @@
 .conn-saved p {
   margin: 0;
 }
+.conn-group {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.conn-group legend {
+  padding: 0;
+  font-weight: 600;
+}
+.conn-group-hint {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--ink3);
+}

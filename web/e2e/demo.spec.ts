@@ -68,6 +68,8 @@ test('the deployer picks a version, runs it, reads the plan and it succeeds', as
   await expect(page).not.toHaveURL(/sign-in/)
 
   await page.goto(`${baseURL}/jobs`)
+  // The folders of the table start closed; a search opens the one that holds the job.
+  await page.getByRole('searchbox', { name: 'Find a job' }).fill('Deploy the web frontend')
   await page.getByRole('table', { name: 'Jobs' }).getByRole('link', { name: 'Deploy the web frontend' }).click()
   // A job is addressed by its own id, not by a database number.
   await expect(page).toHaveURL(/\/jobs\/deploy-web$/)
@@ -116,6 +118,7 @@ test('the deployer deploys the site at a version listed from S3 and the page is 
   await expect(page).not.toHaveURL(/sign-in/)
 
   await page.goto(`${baseURL}/jobs`)
+  await page.getByRole('searchbox', { name: 'Find a job' }).fill('Deploy the site')
   await page.getByRole('table', { name: 'Jobs' }).getByRole('link', { name: 'Deploy the site', exact: true }).click()
   await expect(page).toHaveURL(/\/jobs\/deploy-site$/)
   await page.getByRole('tab', { name: 'Run' }).click()
@@ -155,6 +158,7 @@ test('the deployer stops the worker in qa with no version picker, then starts it
   // Runs only the worker of "Stop services" or "Start services" in qa. Neither job deploys a version, so the Run tab has no picker.
   async function runForWorker(jobTitle: string) {
     await page.goto(`${baseURL}/jobs`)
+    await page.getByRole('searchbox', { name: 'Find a job' }).fill(jobTitle)
     await page.getByRole('table', { name: 'Jobs' }).getByRole('link', { name: jobTitle, exact: true }).click()
     await page.getByRole('tab', { name: 'Run' }).click()
     await expect(page.getByRole('heading', { name: 'Environment', level: 2 })).toBeVisible()

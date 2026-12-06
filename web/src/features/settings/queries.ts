@@ -3,7 +3,7 @@ import type { GeneralSettings, WeekStart } from '../../api/types'
 
 export const generalKey = ['settings', 'general'] as const
 
-/** GET /api/v1/settings/general: the instance's first day of the week and default time zone, for any signed-in person. */
+/** GET /api/v1/settings/general: the instance's first day of the week, default time zone and Add job defaults, for any signed-in person. */
 export function useGeneralSettings() {
   return useApiGet<GeneralSettings>(generalKey, '/api/v1/settings/general')
 }

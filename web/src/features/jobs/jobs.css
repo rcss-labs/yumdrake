@@ -4,12 +4,36 @@
   gap: 12px;
   align-items: center;
 }
+/* A folder of the table: the whole heading row is the button that opens and closes it. */
 .jobs-group {
   display: flex;
   align-items: center;
   gap: 8px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
   font-weight: 500;
   color: var(--ink2);
+  text-align: left;
+  cursor: pointer;
+}
+.jobs-group:hover {
+  color: var(--ink);
+}
+.jobs-chevron {
+  flex: none;
+  color: var(--ink3);
+  transition: transform 0.12s ease;
+}
+.jobs-chevron[data-open='true'] {
+  transform: rotate(90deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .jobs-chevron {
+    transition: none;
+  }
 }
 .jobs-count,
 .jobs-quiet,
@@ -104,6 +128,42 @@
   font-weight: 500;
   overflow-wrap: anywhere;
   text-align: center;
+}
+/* A job tile is a row with an accent edge and a play mark, so it never reads as a folder. */
+.jobs-job-tiles {
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  max-height: 24dvh;
+}
+.jobs-job-tile {
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-left: 4px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 5%, Canvas);
+  text-decoration: none;
+}
+div.jobs-job-tile {
+  cursor: default;
+}
+a.jobs-job-tile:hover {
+  background: color-mix(in srgb, var(--accent) 11%, Canvas);
+}
+.jobs-job-tile-icon {
+  flex: none;
+  color: var(--accent);
+}
+.jobs-job-tile-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.jobs-job-tile .jobs-tile-name {
+  text-align: left;
+}
+.jobs-job-tile .jobs-quiet {
+  overflow-wrap: anywhere;
 }
 .jobs-warn {
   vertical-align: -0.125em;

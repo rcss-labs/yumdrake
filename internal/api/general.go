@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -30,22 +31,37 @@ func (s *server) getGeneral(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, settings)
 }
 
+// checkGeneralSettings returns what is wrong with trimmed settings, or "" when
+// they may be stored. The Add job defaults are optional.
+func checkGeneralSettings(req store.GeneralSettings) string {
+	switch {
+	case req.WeekStart != store.WeekStartSunday && req.WeekStart != store.WeekStartMonday:
+		return "week_start must be sunday or monday"
+	case req.DefaultTimezone == "":
+		return "default_timezone is required"
+	}
+	if _, err := time.LoadLocation(req.DefaultTimezone); err != nil {
+		return "default_timezone is not a known time zone"
+	}
+	switch {
+	case req.DefaultJobRepo != "" && !validRepo(req.DefaultJobRepo):
+		return fmt.Sprintf("default_job_repo %q must look like owner/name", req.DefaultJobRepo)
+	case strings.ContainsAny(req.DefaultJobBranch, " \t\r\n"):
+		return "default_job_branch must not contain spaces"
+	}
+	return ""
+}
+
 func (s *server) putGeneral(w http.ResponseWriter, r *http.Request) {
 	var req store.GeneralSettings
 	if !decodeBody(w, r, &req) {
 		return
 	}
 	req.DefaultTimezone = strings.TrimSpace(req.DefaultTimezone)
-	if req.WeekStart != store.WeekStartSunday && req.WeekStart != store.WeekStartMonday {
-		invalid(w, "week_start must be sunday or monday")
-		return
-	}
-	if req.DefaultTimezone == "" {
-		invalid(w, "default_timezone is required")
-		return
-	}
-	if _, err := time.LoadLocation(req.DefaultTimezone); err != nil {
-		invalid(w, "default_timezone is not a known time zone")
+	req.DefaultJobRepo = strings.TrimSpace(req.DefaultJobRepo)
+	req.DefaultJobBranch = strings.TrimSpace(req.DefaultJobBranch)
+	if problem := checkGeneralSettings(req); problem != "" {
+		invalid(w, problem)
 		return
 	}
 	err := s.auditedWrite(r, func(ctx context.Context, tx pgx.Tx) (audit.Event, error) {
@@ -54,7 +70,10 @@ func (s *server) putGeneral(w http.ResponseWriter, r *http.Request) {
 		}
 		return audit.Event{
 			Action: "settings.general.update", TargetType: "settings", TargetID: "general",
-			Detail: map[string]any{"week_start": req.WeekStart, "default_timezone": req.DefaultTimezone},
+			Detail: map[string]any{
+				"week_start": req.WeekStart, "default_timezone": req.DefaultTimezone,
+				"default_job_repo": req.DefaultJobRepo, "default_job_branch": req.DefaultJobBranch,
+			},
 		}, nil
 	})
 	if err != nil {

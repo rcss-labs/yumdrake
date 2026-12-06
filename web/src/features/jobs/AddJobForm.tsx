@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { ApiError, errorMessage } from '../../api/client'
 import type { JobDetail } from '../../api/types'
 import { Button, Card, Field, Note, ProblemList, TextInput } from '../../ui'
+import { useGeneralSettings } from '../settings/queries'
 import { useRegisterJob } from './queries'
 
 type FieldName = 'repo' | 'branch' | 'path'
@@ -22,8 +23,12 @@ function fieldOf(error: ApiError): FieldName | undefined {
 }
 
 export function AddJobForm({ onAdded, onCancel }: AddJobFormProps) {
-  const [repo, setRepo] = useState('')
-  const [branch, setBranch] = useState('main')
+  // Until a field is typed in it shows the value set in Admin, General, also when that arrives after the form opened.
+  const defaults = useGeneralSettings().data
+  const [typedRepo, setRepo] = useState<string>()
+  const [typedBranch, setBranch] = useState<string>()
+  const repo = typedRepo ?? defaults?.default_job_repo ?? ''
+  const branch = typedBranch ?? (defaults?.default_job_branch || 'main')
   const [path, setPath] = useState('')
   const register = useRegisterJob()
 

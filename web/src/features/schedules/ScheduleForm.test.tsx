@@ -136,7 +136,7 @@ describe('the schedule form', () => {
   })
 
   it('follows the instance setting: Monday first with a Mon–Fri preset, Sunday first with a Sun–Thu preset', async () => {
-    mockState().general = { week_start: 'monday', default_timezone: 'UTC' }
+    mockState().general = { ...mockState().general, week_start: 'monday', default_timezone: 'UTC' }
     await openNew()
     const days = within(screen.getByRole('group', { name: 'Days' }))
     await waitFor(() =>
@@ -159,7 +159,7 @@ describe('the schedule form', () => {
     expect(pressed()).toEqual(['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday'])
     sundayView.unmount()
 
-    mockState().general = { week_start: 'monday', default_timezone: 'UTC' }
+    mockState().general = { ...mockState().general, week_start: 'monday', default_timezone: 'UTC' }
     const mondayView = await openNew()
     await waitFor(() => expect(pressed()).toEqual(['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday']))
     mondayView.unmount()
@@ -172,7 +172,7 @@ describe('the schedule form', () => {
   })
 
   it('starts a new schedule in the instance default zone, but leaves an edited one in its own', async () => {
-    mockState().general = { week_start: 'sunday', default_timezone: 'Asia/Jerusalem' }
+    mockState().general = { ...mockState().general, week_start: 'sunday', default_timezone: 'Asia/Jerusalem' }
     const fresh = await openNew()
     await waitFor(() => expect(selectedValue(screen.getByLabelText('Time zone'))).toBe('Asia/Jerusalem'))
     fresh.unmount()

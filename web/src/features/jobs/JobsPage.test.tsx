@@ -27,12 +27,24 @@ const groupRow = (name: string) => {
   if (!found) throw new Error(`No group row for ${name}`)
   return found
 }
+const groupToggle = (name: string) => screen.getByRole('button', { name: new RegExp(`^Jobs in ${name},`) })
+const jobTiles = () => screen.queryByRole('group', { name: 'Jobs in this folder' })
+
+/** Waits for the list, then opens every folder of the table: they start closed. */
+async function openAllGroups(user = userEvent.setup()) {
+  await screen.findByRole('group', { name: 'Folders' })
+  for (const toggle of screen.getAllByRole('button', { name: /^Jobs in / })) {
+    if (toggle.getAttribute('aria-expanded') === 'false') await user.click(toggle)
+  }
+}
+
 const jobRowOf = (title: string) => screen.getByRole('link', { name: title }).closest('tr') as HTMLElement
 
 describe('JobsPage', () => {
   it('groups jobs under their folders with counts and a count line', async () => {
     renderJobs()
-    expect(await screen.findByRole('link', { name: 'Backend and microservices' })).toBeInTheDocument()
+    await openAllGroups()
+    expect(screen.getByRole('link', { name: 'Backend and microservices' })).toBeInTheDocument()
     expect(screen.getByText(/4 jobs in 5 folders/)).toBeInTheDocument()
     expect(groupRow('Backend').textContent).toMatch(/^Backend1 job$/)
     expect(groupRow('Backend / Payments')).toHaveTextContent('1 job')
@@ -46,7 +58,7 @@ describe('JobsPage', () => {
     const template = mockState().jobs[0]!
     mockState().jobs.push({ ...template, id: 90, title: 'Fresh job', folder_id: 0, folder: '' })
     renderJobs()
-    await screen.findByRole('link', { name: 'Fresh job' })
+    await openAllGroups()
     expect(groupRow('No folder yet')).toHaveTextContent('1 job')
   })
 
@@ -63,7 +75,7 @@ describe('JobsPage', () => {
       problems: [{ file: 'old/legacy.yaml', line: 1, message: 'missing required field "job"' }],
     })
     renderJobs()
-    await screen.findByRole('link', { name: 'Portal services' })
+    await openAllGroups()
     expect(screen.queryByRole('link', { name: 'Legacy job' })).not.toBeInTheDocument()
     const row = screen.getByText('Legacy job').closest('tr') as HTMLElement
     expect(within(row).getByRole('img', { name: 'Has problems (1)' })).toBeInTheDocument()
@@ -72,18 +84,19 @@ describe('JobsPage', () => {
 
   it('has no State column', async () => {
     renderJobs()
-    await screen.findByRole('link', { name: 'Portal services' })
+    await openAllGroups()
     expect(screen.queryByRole('columnheader', { name: 'State' })).not.toBeInTheDocument()
   })
 
   it('links each job to its page', async () => {
     renderJobs()
-    expect(await screen.findByRole('link', { name: 'Portal services' })).toHaveAttribute('href', '/jobs/deploy-portal')
+    await openAllGroups()
+    expect(screen.getByRole('link', { name: 'Portal services' })).toHaveAttribute('href', '/jobs/deploy-portal')
   })
 
   it('shows deploys, approval, state and last run for each job', async () => {
     renderJobs()
-    await screen.findByRole('link', { name: 'Portal services' })
+    await openAllGroups()
     const backend = within(jobRowOf('Backend and microservices'))
     expect(backend.getByText('1 service')).toBeInTheDocument()
     expect(backend.getByText('prod')).toBeInTheDocument()
@@ -99,7 +112,7 @@ describe('JobsPage', () => {
 
   it("shows each job's newest run with its status and time, from one request for all jobs", async () => {
     renderJobs()
-    await screen.findByRole('link', { name: 'Portal services' })
+    await openAllGroups()
     const backend = within(jobRowOf('Backend and microservices'))
     expect(await backend.findByText('Succeeded')).toBeInTheDocument()
     expect(backend.getByText(/ago$/)).toBeInTheDocument()
@@ -112,7 +125,8 @@ describe('JobsPage', () => {
 
   it('says a job that never ran has no runs yet', async () => {
     renderJobs()
-    const link = await screen.findByRole('link', { name: 'release/yumdrake.yaml' })
+    await openAllGroups()
+    const link = screen.getByRole('link', { name: 'release/yumdrake.yaml' })
     expect(await within(link.closest('tr') as HTMLElement).findByText('No runs yet')).toBeInTheDocument()
   })
 
@@ -122,7 +136,7 @@ describe('JobsPage', () => {
       mockState().runs.push({ ...template, id: 400 + index })
     }
     renderJobs()
-    await screen.findByRole('link', { name: 'Portal services' })
+    await openAllGroups()
     expect(await within(jobRowOf('Portal services')).findByText('No recent runs')).toBeInTheDocument()
     expect(within(jobRowOf('Backend and microservices')).getByText('Succeeded')).toBeInTheDocument()
   })
@@ -130,13 +144,15 @@ describe('JobsPage', () => {
   it('still lists the jobs when the runs cannot be loaded', async () => {
     failNext('GET', '/api/v1/runs', 500, 'internal')
     renderJobs()
-    expect(await screen.findByRole('link', { name: 'Portal services' })).toBeInTheDocument()
+    await openAllGroups()
+    expect(screen.getByRole('link', { name: 'Portal services' })).toBeInTheDocument()
     await waitFor(() => expect(within(jobRowOf('Portal services')).getByText('Not available')).toBeInTheDocument())
   })
 
   it('says a job that was never read cannot run, deploys no services and needs no approval', async () => {
     renderJobs()
-    const link = await screen.findByRole('link', { name: 'release/yumdrake.yaml' })
+    await openAllGroups()
+    const link = screen.getByRole('link', { name: 'release/yumdrake.yaml' })
     const row = within(link.closest('tr') as HTMLElement)
     expect(row.getByRole('img', { name: 'Has problems' })).toBeInTheDocument()
     expect(row.getByText('0 services')).toBeInTheDocument()
@@ -153,14 +169,15 @@ describe('JobsPage', () => {
       ),
     )
     renderJobs()
-    const row = within(await screen.findByRole('link', { name: 'Backend and microservices' }).then((a) => a.closest('tr') as HTMLElement))
+    await openAllGroups()
+    const row = within(jobRowOf('Backend and microservices'))
     expect(row.getByText('None')).toBeInTheDocument()
   })
 
   it('narrows by title and by id when searching', async () => {
     const user = userEvent.setup()
     renderJobs()
-    await screen.findByRole('link', { name: 'Portal services' })
+    await openAllGroups()
     await user.type(screen.getByRole('searchbox', { name: 'Find a job' }), 'billing')
     expect(screen.getByRole('link', { name: 'Billing service only' })).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Portal services' })).not.toBeInTheDocument()
@@ -174,7 +191,7 @@ describe('JobsPage', () => {
   it('says no job matches a search and what to do', async () => {
     const user = userEvent.setup()
     renderJobs()
-    await screen.findByRole('link', { name: 'Portal services' })
+    await openAllGroups()
     await user.type(screen.getByRole('searchbox', { name: 'Find a job' }), 'zzz')
     expect(screen.getByText('No job matches your search')).toBeInTheDocument()
     expect(screen.getByText(/Clear the search/)).toBeInTheDocument()
@@ -182,7 +199,7 @@ describe('JobsPage', () => {
 
   it('shows a big tile per folder with its name and job count', async () => {
     renderJobs()
-    await screen.findByRole('link', { name: 'Portal services' })
+    await openAllGroups()
     expect(tile('Backend')).toHaveTextContent('2 jobs')
     expect(tile('Portal')).toHaveTextContent('1 job')
     expect(tile('Releases')).toHaveTextContent('1 job')
@@ -192,7 +209,7 @@ describe('JobsPage', () => {
 
   it('shows only top-level folders at first and hides folders with no jobs', async () => {
     renderJobs()
-    await screen.findByRole('link', { name: 'Portal services' })
+    await openAllGroups()
     const tiles = within(screen.getByRole('group', { name: 'Folders' })).getAllByRole('button')
     expect(tiles.map((button) => button.getAttribute('aria-label'))).toEqual(['Backend, 2 jobs', 'Portal, 1 job', 'Releases, 1 job'])
   })
@@ -200,7 +217,7 @@ describe('JobsPage', () => {
   it('shows the subfolders of the open folder as tiles', async () => {
     const user = userEvent.setup()
     renderJobs()
-    await screen.findByRole('link', { name: 'Portal services' })
+    await openAllGroups()
     await user.click(tile('Backend'))
     const tiles = within(screen.getByRole('group', { name: 'Folders' })).getAllByRole('button')
     expect(tiles.map((button) => button.getAttribute('aria-label'))).toEqual(['Payments, 1 job'])
@@ -227,8 +244,11 @@ describe('JobsPage', () => {
     const toggle = screen.getByRole('checkbox', { name: 'Include subfolders' })
     expect(toggle).not.toBeChecked()
     await user.click(toggle)
+    // The open folder's own jobs stay listed; a subfolder starts closed like any folder of the table.
+    expect(screen.getByRole('link', { name: 'Backend and microservices' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Billing service only' })).not.toBeInTheDocument()
+    await user.click(groupToggle('Backend / Payments'))
     expect(screen.getByRole('link', { name: 'Billing service only' })).toBeInTheDocument()
-    expect(groupRow('Backend / Payments')).toBeInTheDocument()
     await user.click(toggle)
     expect(screen.queryByRole('link', { name: 'Billing service only' })).not.toBeInTheDocument()
   })
@@ -236,7 +256,7 @@ describe('JobsPage', () => {
   it('opens a folder from its tile: the address, the table and the headline follow', async () => {
     const user = userEvent.setup()
     const { location } = renderJobs()
-    await screen.findByRole('link', { name: 'Portal services' })
+    await openAllGroups()
     await user.click(tile('Portal'))
     expect(location().search).toBe('?folder=Portal')
     expect(headline()).toHaveTextContent('Jobs / Portal')
@@ -262,7 +282,7 @@ describe('JobsPage', () => {
   it('says so when the address names a folder that does not exist, and shows every job', async () => {
     renderJobs(adminMe, '/jobs?folder=2')
     expect(await screen.findByText(/There is no folder “2”/)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Portal services' })).toBeInTheDocument()
+    expect(groupRows()).toHaveLength(4)
   })
 
   it('goes back to all jobs from the Jobs link in the headline', async () => {
@@ -271,7 +291,6 @@ describe('JobsPage', () => {
     await screen.findByRole('link', { name: 'Portal services' })
     await user.click(within(headline()).getByRole('link', { name: 'Jobs' }))
     expect(location().search).toBe('')
-    expect(screen.getByRole('link', { name: 'Billing service only' })).toBeInTheDocument()
     expect(groupRows()).toHaveLength(4)
   })
 
@@ -301,7 +320,7 @@ describe('JobsPage', () => {
 
   it('shows no buttons and no folder selects, and requests nothing it may not, without manage_jobs', async () => {
     renderJobs(viewerMe)
-    await screen.findByRole('link', { name: 'Portal services' })
+    await openAllGroups()
     expect(screen.queryByRole('button', { name: 'Add job' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'New folder' })).not.toBeInTheDocument()
     expect(screen.queryByRole('combobox', { name: /Folder for/ })).not.toBeInTheDocument()
@@ -311,7 +330,7 @@ describe('JobsPage', () => {
 
   it('shows Add job but no New folder button and no move select with manage_jobs', async () => {
     renderJobs(jobManagerMe)
-    await screen.findByRole('link', { name: 'Portal services' })
+    await openAllGroups()
     expect(screen.getByRole('button', { name: 'Add job' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'New folder' })).not.toBeInTheDocument()
     expect(screen.queryByRole('combobox', { name: /Folder for/ })).not.toBeInTheDocument()
@@ -321,7 +340,7 @@ describe('JobsPage', () => {
   it('adds a job and opens its page', async () => {
     const user = userEvent.setup()
     const { location } = renderJobs()
-    await screen.findByRole('link', { name: 'Portal services' })
+    await openAllGroups()
     await user.click(screen.getByRole('button', { name: 'Add job' }))
     await user.type(screen.getByRole('textbox', { name: 'Repository' }), 'example-org/search')
     await user.clear(screen.getByRole('textbox', { name: 'Branch' }))
@@ -339,7 +358,7 @@ describe('JobsPage', () => {
   it('says a file that is already a job is registered, and keeps what was typed', async () => {
     const user = userEvent.setup()
     renderJobs()
-    await screen.findByRole('link', { name: 'Portal services' })
+    await openAllGroups()
     await user.click(screen.getByRole('button', { name: 'Add job' }))
     await user.type(screen.getByRole('textbox', { name: 'Repository' }), 'example-org/deploy-jobs')
     await user.type(screen.getByRole('textbox', { name: 'Path to the job YAML' }), 'jobs/deploy-backend.yaml')
@@ -351,7 +370,7 @@ describe('JobsPage', () => {
   it('shows the problems of a file that cannot be registered and keeps what was typed', async () => {
     const user = userEvent.setup()
     renderJobs()
-    await screen.findByRole('link', { name: 'Portal services' })
+    await openAllGroups()
     await user.click(screen.getByRole('button', { name: 'Add job' }))
     await user.type(screen.getByRole('textbox', { name: 'Repository' }), 'example-org/deploy-jobs')
     await user.type(screen.getByRole('textbox', { name: 'Path to the job YAML' }), 'jobs/broken.yaml')
@@ -365,7 +384,7 @@ describe('JobsPage', () => {
   it('shows a field error on its field', async () => {
     const user = userEvent.setup()
     renderJobs()
-    await screen.findByRole('link', { name: 'Portal services' })
+    await openAllGroups()
     await user.click(screen.getByRole('button', { name: 'Add job' }))
     await user.type(screen.getByRole('textbox', { name: 'Repository' }), 'not a repo')
     await user.type(screen.getByRole('textbox', { name: 'Path to the job YAML' }), 'jobs/x.yaml')
@@ -378,7 +397,7 @@ describe('JobsPage', () => {
   it('shows a refusal from the server next to the form', async () => {
     const user = userEvent.setup()
     renderJobs()
-    await screen.findByRole('link', { name: 'Portal services' })
+    await openAllGroups()
     await user.click(screen.getByRole('button', { name: 'Add job' }))
     await user.type(screen.getByRole('textbox', { name: 'Repository' }), 'example-org/search')
     await user.type(screen.getByRole('textbox', { name: 'Path to the job YAML' }), 'deploy/search.yaml')
@@ -387,11 +406,89 @@ describe('JobsPage', () => {
     expect(await screen.findByText('You do not have permission to do this')).toBeInTheDocument()
   })
 
+  it('keeps every folder of the table closed until it is clicked', async () => {
+    const user = userEvent.setup()
+    renderJobs()
+    await screen.findByRole('group', { name: 'Folders' })
+    expect(groupRows()).toHaveLength(4)
+    expect(screen.queryByRole('link', { name: 'Portal services' })).not.toBeInTheDocument()
+    expect(groupToggle('Portal')).toHaveAttribute('aria-expanded', 'false')
+    await user.click(groupToggle('Portal'))
+    expect(groupToggle('Portal')).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('link', { name: 'Portal services' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Backend and microservices' })).not.toBeInTheDocument()
+    await user.click(groupToggle('Portal'))
+    expect(screen.queryByRole('link', { name: 'Portal services' })).not.toBeInTheDocument()
+  })
+
+  it('opens the folders that hold a match while searching, without a click', async () => {
+    const user = userEvent.setup()
+    renderJobs()
+    await screen.findByRole('group', { name: 'Folders' })
+    await user.type(screen.getByRole('searchbox', { name: 'Find a job' }), 'billing')
+    expect(screen.getByRole('link', { name: 'Billing service only' })).toBeInTheDocument()
+  })
+
+  it("shows the open folder's jobs as tiles that open the job, and keeps the table below", async () => {
+    renderJobs(adminMe, '/jobs?folder=Portal')
+    await screen.findByRole('link', { name: 'Portal services' })
+    const jobTile = within(jobTiles()!).getByRole('link', { name: 'Portal services, job deploy-portal' })
+    expect(jobTile).toHaveAttribute('href', '/jobs/deploy-portal')
+    expect(within(jobTile).getByRole('img', { name: 'Has problems (2)' })).toBeInTheDocument()
+    expect(within(screen.getByRole('table', { name: 'Jobs' })).getByRole('link', { name: 'Portal services' })).toBeInTheDocument()
+    // A job tile is not a folder tile: it sits in its own group.
+    expect(within(screen.getByRole('group', { name: 'Folders' })).queryByRole('link')).not.toBeInTheDocument()
+  })
+
+  it('shows job tiles beside the subfolder tiles in a folder that has both', async () => {
+    renderJobs(adminMe, '/jobs?folder=Backend')
+    await screen.findByRole('link', { name: 'Backend and microservices' })
+    expect(tile('Payments')).toHaveTextContent('1 job')
+    const tiles = within(jobTiles()!).getAllByRole('link')
+    expect(tiles.map((link) => link.getAttribute('aria-label'))).toEqual(['Backend and microservices, job deploy-backend'])
+  })
+
+  it('shows no job tiles with no folder open, and narrows them with the search', async () => {
+    const user = userEvent.setup()
+    renderJobs()
+    await screen.findByRole('group', { name: 'Folders' })
+    expect(jobTiles()).not.toBeInTheDocument()
+    await user.click(tile('Portal'))
+    expect(jobTiles()).toBeInTheDocument()
+    await user.type(screen.getByRole('searchbox', { name: 'Find a job' }), 'zzz')
+    expect(jobTiles()).not.toBeInTheDocument()
+  })
+
+  it('starts the Add job form with the repository and branch set in Admin, General, and an empty path', async () => {
+    mockState().general = { ...mockState().general, default_job_repo: 'example-org/deploy-jobs', default_job_branch: 'dev' }
+    const user = userEvent.setup()
+    renderJobs()
+    await screen.findByRole('group', { name: 'Folders' })
+    await user.click(screen.getByRole('button', { name: 'Add job' }))
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Repository' })).toHaveValue('example-org/deploy-jobs'))
+    expect(screen.getByRole('textbox', { name: 'Branch' })).toHaveValue('dev')
+    expect(screen.getByRole('textbox', { name: 'Path to the job YAML' })).toHaveValue('')
+    await user.type(screen.getByRole('textbox', { name: 'Path to the job YAML' }), 'deploy/search.yaml')
+    await user.click(screen.getByRole('button', { name: 'Read YAML and add job' }))
+    expect(await screen.findByText('Job page opened')).toBeInTheDocument()
+    const posted = requests.find((request) => request.method === 'POST' && request.path === '/api/v1/jobs')
+    expect(posted?.body).toEqual({ repo: 'example-org/deploy-jobs', branch: 'dev', path: 'deploy/search.yaml' })
+  })
+
+  it('starts the Add job form empty on main when nothing is set in Admin, General', async () => {
+    const user = userEvent.setup()
+    renderJobs()
+    await screen.findByRole('group', { name: 'Folders' })
+    await user.click(screen.getByRole('button', { name: 'Add job' }))
+    expect(screen.getByRole('textbox', { name: 'Repository' })).toHaveValue('')
+    expect(screen.getByRole('textbox', { name: 'Branch' })).toHaveValue('main')
+  })
+
   it('shows a loading state, then the jobs', async () => {
     delayNext('GET', '/api/v1/jobs', 100)
     renderJobs()
     expect(await screen.findByText('Loading')).toBeInTheDocument()
-    expect(await screen.findByRole('link', { name: 'Portal services' })).toBeInTheDocument()
+    expect(await screen.findByRole('group', { name: 'Folders' })).toBeInTheDocument()
   })
 
   it('shows a readable error with a retry when the list cannot be loaded', async () => {
@@ -400,7 +497,7 @@ describe('JobsPage', () => {
     renderJobs()
     expect(await screen.findByRole('alert')).toHaveTextContent('The database is down')
     await user.click(screen.getByRole('button', { name: 'Try again' }))
-    expect(await screen.findByRole('link', { name: 'Portal services' })).toBeInTheDocument()
+    expect(await screen.findByRole('group', { name: 'Folders' })).toBeInTheDocument()
   })
 
   it('tells a person with nothing yet what to do', async () => {

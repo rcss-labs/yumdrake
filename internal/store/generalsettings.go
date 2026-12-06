@@ -16,12 +16,16 @@ const (
 	WeekStartMonday = "monday"
 )
 
-// GeneralSettings are the instance-wide display defaults an administrator sets.
+// GeneralSettings are the instance-wide defaults an administrator sets.
 type GeneralSettings struct {
 	// WeekStart is the first day of the week: WeekStartSunday or WeekStartMonday.
 	WeekStart string `json:"week_start"`
 	// DefaultTimezone is the IANA zone a new schedule starts with.
 	DefaultTimezone string `json:"default_timezone"`
+	// DefaultJobRepo is the repository ("owner/name") the Add job form starts with; empty for none.
+	DefaultJobRepo string `json:"default_job_repo"`
+	// DefaultJobBranch is the branch the Add job form starts with; empty for the form's own default.
+	DefaultJobBranch string `json:"default_job_branch"`
 }
 
 // DefaultGeneralSettings are in force until an administrator stores others.

@@ -63,6 +63,8 @@ async function personPage(browser: Browser, email: string, password: string): Pr
 
 async function openJob(page: Page) {
   await page.goto(`${baseURL}/jobs`)
+  // The folders of the table start closed; a search opens the one that holds the job.
+  await page.getByRole('searchbox', { name: 'Find a job' }).fill(jobTitle)
   await page.getByRole('table', { name: 'Jobs' }).getByRole('link', { name: jobTitle }).click()
   await expect(page.getByRole('heading', { name: jobTitle, level: 1 })).toBeVisible()
 }

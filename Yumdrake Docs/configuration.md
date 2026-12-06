@@ -70,12 +70,14 @@ In `kms` mode the same data is encrypted by `YUMDRAKE_KMS_KEY_ID` using the defa
 
 ## Instance defaults (Admin > General)
 
-An administrator with `manage_connections` sets two instance-wide defaults in the web application, under **Admin > General**. They are stored in the database, not in the environment.
+An administrator with `manage_connections` sets these instance-wide defaults in the web application, under **Admin > General**. They are stored in the database, not in the environment.
 
 | Setting | Default | Effect |
 |---|---|---|
 | First day of the week | Sunday | Weekday pickers, day squares and day lists on the Schedules screens start on this day. |
 | Default time zone | `UTC` | The time zone a new schedule starts with. Existing schedules keep their own. |
+| Repository for a new job | empty | The repository (`owner/name`) the **Add job** form on the Jobs screen starts with. A person can change it for one job. |
+| Branch for a new job | empty (`main`) | The branch the **Add job** form starts with. The path to the job's YAML is never predefined. |
 
 ## Orchestrator
 
