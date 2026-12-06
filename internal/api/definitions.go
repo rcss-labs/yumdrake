@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"reflect"
 	"strconv"
@@ -504,6 +505,55 @@ func (s *server) getJob(w http.ResponseWriter, r *http.Request) {
 	s.respondDetail(w, r, job.ID, http.StatusOK)
 }
 
+// branchMayHoldJobs checks the branch a job file is read from. Only an
+// administrator may use a branch that anyone with write access can change;
+// everyone else needs a protected one. It answers the request and returns false
+// when the branch may not be used; otherwise it returns what the audit entry
+// records as branch_protected.
+func (s *server) branchMayHoldJobs(w http.ResponseWriter, r *http.Request, req sourceRequest) (any, bool) {
+	if isAdmin(r) {
+		return "not_checked", true
+	}
+	protected, err := s.Engine.BranchProtected(r.Context(), req.Repo, req.Branch)
+	switch {
+	case errors.Is(err, github.ErrNotFound):
+		invalid(w, fmt.Sprintf("branch %s not found in %s", req.Branch, req.Repo))
+		return nil, false
+	case errors.Is(err, yumsync.ErrSource) && r.Context().Err() == nil:
+		writeError(w, http.StatusServiceUnavailable, codeUnavailable, "GitHub could not be reached to check the branch protection; try again")
+		return nil, false
+	case err != nil:
+		s.internalError(w, r, fmt.Errorf("check branch protection: %w", err))
+		return nil, false
+	case !protected:
+		invalid(w, fmt.Sprintf("branch %s of %s is not protected: protect it on GitHub or ask an administrator to register it", req.Branch, req.Repo))
+		return nil, false
+	}
+	return true, true
+}
+
+// readJobFileID reads the job's own id and folder from the file. A job without
+// an id would have no address, so nothing is stored for a file that has none:
+// it answers 422 with the file's problems and returns false.
+func (s *server) readJobFileID(w http.ResponseWriter, r *http.Request, req sourceRequest) (jobID, fileFolder string, ok bool) {
+	jobID, fileFolder, fileProblems, err := s.Engine.ReadJobID(r.Context(), req.Repo, req.Branch, req.Path)
+	switch {
+	case errors.Is(err, yumsync.ErrSource) && r.Context().Err() == nil:
+		writeError(w, http.StatusServiceUnavailable, codeUnavailable, "GitHub could not be reached to read the job file; try again")
+		return "", "", false
+	case err != nil:
+		s.internalError(w, r, fmt.Errorf("read job file: %w", err))
+		return "", "", false
+	case jobID == "":
+		var body problemsBody
+		body.Error.Code, body.Error.Message, body.Error.Problems = codeInvalid,
+			"the file cannot be registered: it must be a readable job file with a valid job id", fileProblems
+		writeJSON(w, http.StatusUnprocessableEntity, body)
+		return "", "", false
+	}
+	return jobID, fileFolder, true
+}
+
 // registerJob tracks a job file. Its folder is not part of the request: it is
 // read from the file's `folder:` (created if needed) and pinned, so a later
 // change of that line does not move the job (see syncJob).
@@ -520,43 +570,12 @@ func (s *server) registerJob(w http.ResponseWriter, r *http.Request) {
 		invalid(w, "path is required")
 		return
 	}
-	// Only an administrator may register a branch that anyone with write
-	// access can change; everyone else needs a protected one. Asked before
-	// anything is stored.
-	var protection any = "not_checked"
-	if !isAdmin(r) {
-		protected, err := s.Engine.BranchProtected(r.Context(), req.Repo, req.Branch)
-		switch {
-		case errors.Is(err, github.ErrNotFound):
-			invalid(w, fmt.Sprintf("branch %s not found in %s", req.Branch, req.Repo))
-			return
-		case errors.Is(err, yumsync.ErrSource) && r.Context().Err() == nil:
-			writeError(w, http.StatusServiceUnavailable, codeUnavailable, "GitHub could not be reached to check the branch protection; try again")
-			return
-		case err != nil:
-			s.internalError(w, r, fmt.Errorf("check branch protection: %w", err))
-			return
-		case !protected:
-			invalid(w, fmt.Sprintf("branch %s of %s is not protected: protect it on GitHub or ask an administrator to register it", req.Branch, req.Repo))
-			return
-		}
-		protection = true
+	protection, ok := s.branchMayHoldJobs(w, r, req)
+	if !ok {
+		return
 	}
-	// The job's own id is read from the file first: a job without one would
-	// have no address, so nothing is stored for a file that has none.
-	jobID, fileFolder, fileProblems, err := s.Engine.ReadJobID(r.Context(), req.Repo, req.Branch, req.Path)
-	switch {
-	case errors.Is(err, yumsync.ErrSource) && r.Context().Err() == nil:
-		writeError(w, http.StatusServiceUnavailable, codeUnavailable, "GitHub could not be reached to read the job file; try again")
-		return
-	case err != nil:
-		s.internalError(w, r, fmt.Errorf("read job file before registering: %w", err))
-		return
-	case jobID == "":
-		var body problemsBody
-		body.Error.Code, body.Error.Message, body.Error.Problems = codeInvalid,
-			"the file cannot be registered: it must be a readable job file with a valid job id", fileProblems
-		writeJSON(w, http.StatusUnprocessableEntity, body)
+	jobID, fileFolder, ok := s.readJobFileID(w, r, req)
+	if !ok {
 		return
 	}
 	switch owner, err := store.GetJobSourceByJobID(r.Context(), s.Pool, jobID); {
@@ -593,7 +612,7 @@ func (s *server) registerJob(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var created store.JobSource
-	err = s.auditedWrite(r, func(ctx context.Context, tx pgx.Tx) (audit.Event, error) {
+	err := s.auditedWrite(r, func(ctx context.Context, tx pgx.Tx) (audit.Event, error) {
 		var folderID int64
 		if folderPath != nil {
 			var madeFolders []store.Folder
@@ -669,6 +688,12 @@ func (s *server) syncJob(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
+	s.syncAndRespond(w, r, id, principal)
+}
+
+// syncAndRespond reads the job's file now, accepting a folder move the caller
+// may make, and answers with the job detail and what happened to the folder.
+func (s *server) syncAndRespond(w http.ResponseWriter, r *http.Request, id int64, principal auth.Principal) {
 	outcome, err := s.Engine.SyncJobAcceptingMove(r.Context(), id, yumsync.MoveAcceptance{Actor: principal, MayMove: mayMoveJob(principal)})
 	if s.syncFailed(w, r, err) {
 		return
@@ -693,4 +718,126 @@ func (s *server) syncJob(w http.ResponseWriter, r *http.Request) {
 		body.FolderMove = &folderMoveView{Status: "pending", Folder: outcome.Pending, Reason: outcome.Reason}
 	}
 	writeJSON(w, http.StatusOK, body)
+}
+
+// changeJobSource points a registered job at another file: a file that moved,
+// another branch or another repository. The checks are those of registering.
+// When the new file declares another job id the job takes it: its address
+// changes and its runs, schedules and triggers stay with it.
+func (s *server) changeJobSource(w http.ResponseWriter, r *http.Request) {
+	job, ok := s.jobFromPath(w, r)
+	if !ok {
+		return
+	}
+	principal, _ := PrincipalFrom(r.Context())
+	if !mayManageJobsIn(principal, job.FolderID) {
+		writeError(w, http.StatusForbidden, codeForbidden, "you do not have permission to do this")
+		return
+	}
+	var req sourceRequest
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	req.Repo, req.Branch, req.Path = strings.TrimSpace(req.Repo), strings.TrimSpace(req.Branch), strings.TrimSpace(req.Path)
+	if problem := req.check(); problem != "" {
+		invalid(w, problem)
+		return
+	}
+	if req.Path == "" {
+		invalid(w, "path is required")
+		return
+	}
+	if req.Repo == job.Repo && req.Branch == job.Branch && req.Path == job.Path {
+		s.respondDetail(w, r, job.ID, http.StatusOK)
+		return
+	}
+	protection, ok := s.branchMayHoldJobs(w, r, req)
+	if !ok {
+		return
+	}
+	jobID, _, ok := s.readJobFileID(w, r, req)
+	if !ok {
+		return
+	}
+	taken := func(owner store.JobSource) {
+		writeError(w, http.StatusConflict, codeConflict,
+			fmt.Sprintf("job id %q is already used by %s on branch %s at %s", jobID, owner.Repo, owner.Branch, owner.Path))
+	}
+	switch owner, err := store.GetJobSourceByJobID(r.Context(), s.Pool, jobID); {
+	case err == nil && owner.ID != job.ID:
+		taken(owner)
+		return
+	case err != nil && !errors.Is(err, store.ErrNotFound):
+		s.internalError(w, r, err)
+		return
+	}
+	err := s.auditedWrite(r, func(ctx context.Context, tx pgx.Tx) (audit.Event, error) {
+		err := store.UpdateJobSourceLocation(ctx, tx, job.ID, req.Repo, req.Branch, req.Path, jobID)
+		return audit.Event{Action: "job.source_change", TargetType: "job_source", TargetID: strconv.FormatInt(job.ID, 10),
+			Detail: map[string]any{
+				"from":             map[string]any{"repo": job.Repo, "branch": job.Branch, "path": job.Path, "job_id": job.JobID},
+				"to":               map[string]any{"repo": req.Repo, "branch": req.Branch, "path": req.Path, "job_id": jobID},
+				"branch_protected": protection,
+			}}, err
+	})
+	switch {
+	case errors.Is(err, store.ErrDuplicate):
+		// Either the place or the job id was taken; say which when the id's owner is another job.
+		if owner, lookupErr := store.GetJobSourceByJobID(r.Context(), s.Pool, jobID); lookupErr == nil && owner.ID != job.ID {
+			taken(owner)
+			return
+		}
+		writeError(w, http.StatusConflict, codeConflict,
+			fmt.Sprintf("%s on branch %s at %s is already registered", req.Repo, req.Branch, req.Path))
+		return
+	case errors.Is(err, store.ErrNotFound):
+		notFound(w, "job")
+		return
+	case err != nil:
+		s.internalError(w, r, err)
+		return
+	}
+	s.syncAndRespond(w, r, job.ID, principal)
+}
+
+// deleteJob removes a job with everything of it: its schedules, its triggers
+// and every run with its history. Only the audit log keeps a record. A run
+// that has not ended blocks it.
+func (s *server) deleteJob(w http.ResponseWriter, r *http.Request) {
+	job, ok := s.jobFromPath(w, r)
+	if !ok {
+		return
+	}
+	principal, _ := PrincipalFrom(r.Context())
+	if !mayManageJobsIn(principal, job.FolderID) {
+		writeError(w, http.StatusForbidden, codeForbidden, "you do not have permission to do this")
+		return
+	}
+	var removed store.JobDeletion
+	err := s.auditedWrite(r, func(ctx context.Context, tx pgx.Tx) (audit.Event, error) {
+		var err error
+		removed, err = store.DeleteJobSource(ctx, tx, job.ID)
+		return audit.Event{Action: "job.delete", TargetType: "job_source", TargetID: strconv.FormatInt(job.ID, 10),
+			Detail: map[string]any{
+				"job_id": job.JobID, "title": job.Title, "repo": job.Repo, "branch": job.Branch, "path": job.Path,
+				"runs": removed.Runs, "schedules": removed.Schedules, "triggers": removed.Triggers,
+			}}, err
+	})
+	switch {
+	case errors.Is(err, store.ErrJobBusy):
+		writeError(w, http.StatusConflict, codeConflict, "the job has a run that has not ended: wait for it or cancel it, then delete the job")
+		return
+	case errors.Is(err, store.ErrNotFound):
+		notFound(w, "job")
+		return
+	case err != nil:
+		s.internalError(w, r, err)
+		return
+	}
+	// The archived logs of the removed runs are objects outside the database. Their records are gone, so a
+	// failure here leaves files nobody reads, not a broken job: it is logged and the delete stands.
+	if failed := s.Logs.DeleteArchives(r.Context(), removed.LogArchiveKeys); failed != nil {
+		slog.WarnContext(r.Context(), "delete job: archived logs left behind", "job", job.JobID, "error", failed)
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

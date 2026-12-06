@@ -359,6 +359,8 @@ func TestEveryRouteEnforcesItsAction(t *testing.T) {
 		"GET /api/v1/jobs":                             auth.View,
 		"POST /api/v1/jobs":                            auth.ManageJobs,
 		"GET /api/v1/jobs/{id}":                        auth.View,
+		"PUT /api/v1/jobs/{id}":                        auth.ManageJobs,
+		"DELETE /api/v1/jobs/{id}":                     auth.ManageJobs,
 		"POST /api/v1/jobs/{id}/sync":                  auth.ManageJobs,
 		"GET /api/v1/jobs/{id}/versions":               auth.View,
 		"GET /api/v1/versions/running":                 auth.View,

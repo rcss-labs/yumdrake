@@ -17,7 +17,7 @@ You need `manage_access`. Some changes need a global admin, as explained below.
 | `freeze` | Create a freeze on an environment. |
 | `lift_freeze` | Lift a freeze early. |
 | `manage_schedules` | Create, edit, pause, resume and delete schedules. Creating or editing also needs `run` for the same target. |
-| `manage_jobs` | Register and sync jobs. Registering an unprotected branch is for administrators only. |
+| `manage_jobs` | Register and sync jobs, change where a job is read from, and delete a job with its runs. Registering an unprotected branch is for administrators only. |
 | `view_inventory` | See the **Inventory** screen and the full inventory: services, their variables and YAML, versions and the state of the last sync. Without it the menu has no Inventory item and `/inventory` shows "You do not have access". |
 | `manage_inventory` | Sync the inventory now (**Sync from git** on the Inventory screen). Includes `view_inventory`. |
 | `manage_connections` | AWS accounts, GitHub, inventory source, Slack, System health. |

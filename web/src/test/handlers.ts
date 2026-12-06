@@ -1347,6 +1347,80 @@ export const handlers: HttpHandler[] = [
     },
   ),
 
+  // Changing a job's source. A path containing "broken" is refused like a registration; a file called
+  // renamed-<id>.yaml declares the job id <id>; any other file declares the job's present id.
+  route(
+    'PUT',
+    '/api/v1/jobs/:id',
+    manageJobs(({ params }) => ({ folderId: findJob(params.id)?.folder_id })),
+    ({ params, body }) => {
+      const job = findJob(params.id)
+      if (!job) {
+        return notFound('job')
+      }
+      const request = fields(body)
+      const repo = text(request.repo).trim()
+      const branch = text(request.branch).trim()
+      const path = text(request.path).trim()
+      if (!validRepo(repo)) {
+        return invalid(`repo "${repo}" must look like owner/name`)
+      }
+      if (branch === '') {
+        return invalid('branch is required')
+      }
+      if (path === '') {
+        return invalid('path is required')
+      }
+      if (path.includes('broken')) {
+        return json(
+          {
+            error: {
+              code: 'invalid',
+              message: 'the file cannot be registered: it must be a readable job file with a valid job id',
+              problems: [{ file: path, line: 3, message: 'missing required field "job"' }],
+            },
+          },
+          422,
+        )
+      }
+      if (state.jobs.some((other) => other !== job && other.repo === repo && other.branch === branch && other.path === path)) {
+        return conflict(`${repo} on branch ${branch} at ${path} is already registered`)
+      }
+      const fileName = (path.split('/').pop() ?? path).replace(/\.ya?ml$/, '')
+      const jobId = fileName.startsWith('renamed-') ? fileName : job.job_id
+      if (state.jobs.some((other) => other !== job && other.job_id === jobId)) {
+        return conflict(`job id "${jobId}" is already used by another job file`)
+      }
+      recordAudit('job.source_change', 'job', job.id, { from: { repo: job.repo, branch: job.branch, path: job.path }, to: { repo, branch, path } })
+      for (const run of state.runs) {
+        if (run.job_source_id === job.id) run.job_id = jobId
+      }
+      Object.assign(job, { repo, branch, path, job_id: jobId, checked_at: now() })
+      return json(jobDetail(job))
+    },
+  ),
+
+  // Deleting a job removes its runs and schedules too; a run that has not ended blocks it.
+  route(
+    'DELETE',
+    '/api/v1/jobs/:id',
+    manageJobs(({ params }) => ({ folderId: findJob(params.id)?.folder_id })),
+    ({ params }) => {
+      const job = findJob(params.id)
+      if (!job) {
+        return notFound('job')
+      }
+      if (state.runs.some((run) => run.job_source_id === job.id && !finalStates.includes(run.state))) {
+        return conflict('the job has a run that has not ended: wait for it or cancel it, then delete the job')
+      }
+      state.runs = state.runs.filter((run) => run.job_source_id !== job.id)
+      state.schedules = state.schedules.filter((schedule) => schedule.job_id !== job.job_id)
+      state.jobs = state.jobs.filter((other) => other !== job)
+      recordAudit('job.delete', 'job', job.id, { job_id: job.job_id, repo: job.repo, branch: job.branch, path: job.path })
+      return new HttpResponse(null, { status: 204 })
+    },
+  ),
+
   route(
     'POST',
     '/api/v1/jobs/:id/sync',

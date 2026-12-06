@@ -5,7 +5,7 @@ import { Button, Card, Field, Note, ProblemList, TextInput } from '../../ui'
 import { useGeneralSettings } from '../settings/queries'
 import { useRegisterJob } from './queries'
 
-type FieldName = 'repo' | 'branch' | 'path'
+export type FieldName = 'repo' | 'branch' | 'path'
 
 interface AddJobFormProps {
   onAdded: (job: JobDetail) => void
@@ -14,7 +14,7 @@ interface AddJobFormProps {
 
 // The server names the field a validation message is about at the start of the message
 // ('repo "x" must look like owner/name'); a message about anything else stays with the form.
-function fieldOf(error: ApiError): FieldName | undefined {
+export function fieldOf(error: ApiError): FieldName | undefined {
   if (error.status !== 400) {
     return undefined
   }

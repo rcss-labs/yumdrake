@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"sort"
 	"time"
 )
 
@@ -220,6 +222,108 @@ func ClearJobSyncError(ctx context.Context, db DBTX, id int64) error {
 		"UPDATE job_sources SET sync_error = NULL, sync_error_at = NULL WHERE id = $1 AND sync_error IS NOT NULL", id)
 	if err != nil {
 		return fmt.Errorf("clear job sync error: %w", err)
+	}
+	return nil
+}
+
+// ErrJobBusy means the job has a run that has not ended, so it cannot be deleted.
+var ErrJobBusy = errors.New("the job has a run that has not ended")
+
+// JobDeletion says what went with a deleted job.
+type JobDeletion struct {
+	// Runs is how many runs were removed, with their steps, legs, logs, approvals and notifications.
+	Runs int
+	// Schedules and Triggers are the names of the job's schedules and triggers, which were removed too.
+	Schedules, Triggers []string
+	// LogArchiveKeys are the objects that hold archived logs of the removed runs; the caller removes them.
+	LogArchiveKeys []string
+}
+
+// DeleteJobSource removes a job with everything of it: its schedules, its
+// triggers and every run with its history. Pass a transaction, so a failure
+// leaves the job whole. It returns ErrNotFound for an unknown id and ErrJobBusy
+// while a run of the job has not ended. A run of another job that names one of
+// the removed runs as its parent stays and loses the link.
+func DeleteJobSource(ctx context.Context, db DBTX, id int64) (JobDeletion, error) {
+	fail := func(err error) (JobDeletion, error) {
+		return JobDeletion{}, fmt.Errorf("delete job source: %w", mapError(err))
+	}
+	// The row lock keeps a new run, schedule or trigger of this job out until the delete is decided.
+	var locked int64
+	if err := db.QueryRow(ctx, "SELECT id FROM job_sources WHERE id = $1 FOR UPDATE", id).Scan(&locked); err != nil {
+		return fail(err)
+	}
+	var busy bool
+	if err := db.QueryRow(ctx,
+		"SELECT EXISTS (SELECT 1 FROM runs WHERE job_source_id = $1 AND state NOT IN "+FinalRunStatesSQL+")", id).Scan(&busy); err != nil {
+		return fail(err)
+	}
+	if busy {
+		return fail(ErrJobBusy)
+	}
+	var removed JobDeletion
+	var err error
+	if removed.Schedules, err = textColumn(ctx, db, "DELETE FROM schedules WHERE job_source_id = $1 RETURNING name", id); err != nil {
+		return fail(err)
+	}
+	if removed.Triggers, err = textColumn(ctx, db, "DELETE FROM triggers WHERE job_source_id = $1 RETURNING name", id); err != nil {
+		return fail(err)
+	}
+	if removed.LogArchiveKeys, err = textColumn(ctx, db,
+		"SELECT z.key FROM log_archives z JOIN runs r ON r.id = z.run_id WHERE r.job_source_id = $1", id); err != nil {
+		return fail(err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE runs SET parent_run_id = NULL
+		WHERE job_source_id <> $1 AND parent_run_id IN (SELECT id FROM runs WHERE job_source_id = $1)`, id); err != nil {
+		return fail(err)
+	}
+	tag, err := db.Exec(ctx, "DELETE FROM runs WHERE job_source_id = $1", id)
+	if err != nil {
+		return fail(err)
+	}
+	removed.Runs = int(tag.RowsAffected())
+	if _, err := db.Exec(ctx, "DELETE FROM job_sources WHERE id = $1", id); err != nil {
+		return fail(err)
+	}
+	sort.Strings(removed.Schedules)
+	sort.Strings(removed.Triggers)
+	return removed, nil
+}
+
+// textColumn runs a query that returns one text column and collects it.
+func textColumn(ctx context.Context, db DBTX, query string, args ...any) ([]string, error) {
+	rows, err := db.Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	values := []string{}
+	for rows.Next() {
+		var value string
+		if err := rows.Scan(&value); err != nil {
+			return nil, err
+		}
+		values = append(values, value)
+	}
+	return values, rows.Err()
+}
+
+// UpdateJobSourceLocation points a job at another file: its repository, branch
+// and path, and the job id that file declares. The job's runs take the new job
+// id, so they stay with the job when the id changes. Pass a transaction. It
+// returns ErrNotFound for an unknown id and ErrDuplicate when the place or the
+// job id belongs to another source.
+func UpdateJobSourceLocation(ctx context.Context, db DBTX, id int64, repo, branch, path, jobID string) error {
+	tag, err := db.Exec(ctx, "UPDATE job_sources SET repo = $2, branch = $3, path = $4, job_id = $5 WHERE id = $1",
+		id, repo, branch, path, jobID)
+	if err != nil {
+		return fmt.Errorf("update job source location: %w", mapError(err))
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("update job source location: %w", ErrNotFound)
+	}
+	if _, err := db.Exec(ctx, "UPDATE runs SET job_id = $2 WHERE job_source_id = $1 AND job_id <> $2", id, jobID); err != nil {
+		return fmt.Errorf("update job source location: rename runs: %w", mapError(err))
 	}
 	return nil
 }
