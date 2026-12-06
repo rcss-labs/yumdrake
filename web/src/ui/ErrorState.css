@@ -3,8 +3,9 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 8px;
-  padding: 20px;
-  border-radius: 12px;
+  padding: 16px 20px;
+  border: 1px solid color-mix(in srgb, var(--bad) 25%, transparent);
+  border-radius: var(--r-lg);
   background: var(--bad-b);
   color: var(--bad-t);
 }

@@ -28,18 +28,24 @@ h3 {
 }
 
 h1 {
-  font-size: 24px;
-  line-height: 32px;
+  font-size: 22px;
+  line-height: 28px;
+  letter-spacing: -0.01em;
 }
 
 h2 {
-  font-size: 15px;
+  font-size: 14px;
   line-height: 20px;
 }
 
 h3 {
   font-size: 14px;
   line-height: 20px;
+  font-weight: 500;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
 }
 
 button,
@@ -65,4 +71,16 @@ button {
 
 .num {
   font-variant-numeric: tabular-nums;
+}
+
+/* Links inside tables are many to a screen: they read in the text colour with a quiet underline,
+   and take the accent on hover, so a list of runs does not turn into a wall of blue. */
+.ui-table a:not(.ui-btn) {
+  color: var(--ink);
+  text-decoration-color: var(--line2);
+  text-underline-offset: 3px;
+}
+.ui-table a:not(.ui-btn):hover {
+  color: var(--accent);
+  text-decoration-color: currentColor;
 }

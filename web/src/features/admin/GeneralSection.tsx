@@ -35,15 +35,21 @@ function GeneralForm({ settings }: { settings: GeneralSettings }) {
 
   return (
     <form className="conn-form" onSubmit={(event) => void submit(event)} noValidate>
-      <Segmented
-        label="First day of the week"
-        value={weekStart}
-        onChange={(value) => setWeekStart(value as WeekStart)}
-        options={[
-          { value: 'sunday', label: 'Sunday' },
-          { value: 'monday', label: 'Monday' },
-        ]}
-      />
+      <div className="ui-field">
+        {/* The group carries the same name for screen readers; this is the visible caption. */}
+        <span className="ui-field-label" aria-hidden="true">
+          First day of the week
+        </span>
+        <Segmented
+          label="First day of the week"
+          value={weekStart}
+          onChange={(value) => setWeekStart(value as WeekStart)}
+          options={[
+            { value: 'sunday', label: 'Sunday' },
+            { value: 'monday', label: 'Monday' },
+          ]}
+        />
+      </div>
       <Field label="Default time zone" hint="A new schedule starts in this zone. Existing schedules keep their own.">
         <Select value={timezone} onChange={(event) => setTimezone(event.target.value)}>
           {timeZones(browserTimeZone(), [timezone]).map((candidate) => (

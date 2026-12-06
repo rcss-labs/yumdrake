@@ -22,7 +22,7 @@
   align-items: center;
   height: 22px;
   padding: 0 8px;
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
@@ -53,7 +53,7 @@
   background: var(--raised);
   color: var(--ink);
   padding: 1px 6px;
-  border-radius: 5px;
+  border-radius: var(--r-sm);
 }
 .schedules-avatar {
   width: 24px;
@@ -75,7 +75,7 @@
 .schedules-dot {
   width: 20px;
   height: 20px;
-  border-radius: 5px;
+  border-radius: var(--r-sm);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -94,7 +94,7 @@
 .schedules-dots[data-large] .schedules-dot {
   width: 30px;
   height: 30px;
-  border-radius: 8px;
+  border-radius: var(--r);
   font-size: 12px;
 }
 
@@ -108,7 +108,7 @@
 .schedules-tile {
   background: Canvas;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--r-lg);
   padding: 16px 18px;
   min-width: 0;
 }
@@ -259,7 +259,7 @@
   gap: 12px;
   align-items: flex-start;
   padding: 14px 16px;
-  border-radius: 12px;
+  border-radius: var(--r-lg);
   background: var(--wait-b);
   color: var(--wait-t);
 }
@@ -300,7 +300,7 @@
 }
 .schedules-group {
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--r-lg);
   padding: 10px 12px;
 }
 .schedules-group-head {
@@ -324,7 +324,7 @@
 .schedules-chips li {
   font-size: 12px;
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   background: var(--bg);
   border: 1px solid var(--line);
   color: var(--ink2);
@@ -483,7 +483,7 @@
 .schedules-preset {
   height: 30px;
   padding: 0 12px;
-  border-radius: 999px;
+  border-radius: var(--r);
   border: 1px solid var(--line2);
   background: Canvas;
   color: var(--ink2);
@@ -548,7 +548,7 @@
 }
 .schedules-runas-note {
   padding: 12px;
-  border-radius: 10px;
+  border-radius: var(--r-lg);
   background: var(--bg);
   font-size: 13px;
   color: var(--ink2);

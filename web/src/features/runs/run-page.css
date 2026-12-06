@@ -19,7 +19,7 @@
 }
 .run-fail {
   border: 1px solid #e7b9af;
-  border-radius: 12px;
+  border-radius: var(--r-lg);
   background: Canvas;
   overflow: hidden;
 }

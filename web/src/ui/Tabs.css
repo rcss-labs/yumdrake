@@ -1,12 +1,13 @@
 .ui-tabs {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 2px;
   border-bottom: 1px solid var(--line);
 }
 .ui-tab {
   height: 36px;
-  padding: 0 12px;
+  padding: 0 10px;
+  font-size: 14px;
   border: 0;
   border-bottom: 2px solid transparent;
   margin-bottom: -1px;
@@ -16,6 +17,7 @@
 }
 .ui-tab:hover {
   color: var(--ink);
+  border-bottom-color: var(--line2);
 }
 .ui-tab-on {
   color: var(--ink);

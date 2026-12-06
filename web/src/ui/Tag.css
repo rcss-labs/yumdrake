@@ -3,8 +3,9 @@
   font-size: 12px;
   line-height: 18px;
   padding: 0 6px;
-  border-radius: 5px;
-  background: var(--raised);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--raised) 60%, var(--surface));
   color: var(--ink2);
   white-space: nowrap;
 }

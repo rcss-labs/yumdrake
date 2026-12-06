@@ -5,11 +5,11 @@
 }
 /* The sidebar scrolls on its own so the page never has to. */
 .shell-side {
-  flex: 0 0 232px;
+  flex: 0 0 224px;
   overflow-y: auto;
-  background: var(--raised);
+  background: var(--surface);
   border-right: 1px solid var(--line);
-  padding: 16px 12px;
+  padding: 0 10px 12px;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -18,15 +18,23 @@
   display: flex;
   align-items: center;
   gap: 10px;
+  flex: none;
+  height: 56px;
+  margin: 0 -10px 10px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--line);
   font-weight: 600;
-  font-size: 16px;
-  line-height: 24px;
-  padding: 4px 10px 16px;
+  font-size: 15px;
 }
 .shell-navlist {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 8px;
+}
+/* Groups are told apart by a hairline, not by a large gap. */
+.shell-navgroup + .shell-navgroup {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
 }
 .shell-navgroup {
   display: flex;
@@ -38,37 +46,44 @@
   align-items: center;
   gap: 10px;
   width: 100%;
-  min-height: 36px;
+  min-height: 32px;
   padding: 0 10px;
-  border-radius: 8px;
+  border-radius: var(--r);
   color: var(--ink2);
   font-weight: 500;
   text-decoration: none;
   transition: background-color 0.15s var(--ease), color 0.15s var(--ease);
 }
+.shell-nav .ui-icon {
+  color: var(--ink3);
+}
 .shell-nav:hover {
-  background: var(--line);
+  background: var(--bg);
   color: var(--ink);
 }
 .shell-nav[aria-current='page'] {
-  background: Canvas;
+  background: var(--raised);
   color: var(--ink);
-  box-shadow: 0 0 0 1px var(--line), 0 1px 2px var(--line);
+}
+.shell-nav[aria-current='page'] .ui-icon {
+  color: var(--ink);
 }
 .shell-me {
-  margin-top: 24px;
-  padding: 16px 10px 4px;
+  margin-top: auto;
+  padding: 12px 10px 0;
   border-top: 1px solid var(--line);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
 }
 .shell-me-name {
   font-weight: 500;
+  font-size: 13px;
 }
 .shell-me-email {
   color: var(--ink3);
-  font-size: 13px;
+  font-size: 12px;
+  line-height: 16px;
   overflow-wrap: anywhere;
 }
 .shell-me-link {
@@ -76,17 +91,21 @@
   text-decoration: none;
 }
 .shell-signout {
-  align-self: flex-start;
-  min-height: 36px;
-  border: 0;
-  background: none;
-  padding: 0;
-  color: var(--ink);
+  align-self: stretch;
+  min-height: 30px;
+  border: 1px solid var(--line2);
+  border-radius: var(--r);
+  background: var(--surface);
+  padding: 0 10px;
+  color: var(--ink2);
+  font-size: 13px;
   font-weight: 500;
-  text-decoration: underline;
-  text-decoration-color: var(--line2);
-  text-underline-offset: 3px;
   cursor: pointer;
+  transition: background-color 0.15s var(--ease), color 0.15s var(--ease);
+}
+.shell-signout:hover:not(:disabled) {
+  background: var(--bg);
+  color: var(--ink);
 }
 .shell-signout:disabled {
   color: var(--ink3);
@@ -103,7 +122,7 @@
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
-  padding: 28px clamp(16px, 3vw, 32px) 64px;
+  padding: 24px clamp(16px, 3vw, 32px) 64px;
 }
 /* Pages use the full width of the window; there is no fixed cap, so a big screen has no empty band. */
 .shell-page {
@@ -154,9 +173,11 @@
 }
 .shell-count {
   margin-left: auto;
+  min-width: 20px;
   padding: 0 6px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: var(--wait-b);
   color: var(--wait-t);
+  text-align: center;
   font: 500 12px/20px 'IBM Plex Mono', ui-monospace, monospace;
 }

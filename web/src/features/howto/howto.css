@@ -10,13 +10,18 @@
   display: block;
   padding: 14px 16px;
   border: 1px solid var(--line);
-  border-radius: 12px;
-  background: Canvas;
+  border-radius: var(--r-lg);
+  background: var(--surface);
   color: var(--ink);
   text-decoration: none;
+  transition: border-color 0.15s var(--ease);
 }
 .docs-card:hover {
-  border-color: var(--line2);
+  border-color: color-mix(in srgb, var(--ink) 26%, transparent);
+}
+/* Every card under "Recently added" is new; the heading says it once instead of a badge on each. */
+.docs-recent .docs-card .docs-new {
+  display: none;
 }
 .docs-card .docs-new {
   margin-bottom: 8px;
@@ -35,8 +40,8 @@
 .docs-group {
   padding: 14px 8px 8px;
   border: 1px solid var(--line);
-  border-radius: 12px;
-  background: Canvas;
+  border-radius: var(--r-lg);
+  background: var(--surface);
 }
 .docs-group .docs-h2 {
   margin: 0 8px 2px;

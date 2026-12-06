@@ -1,16 +1,18 @@
 .ui-seg {
   display: inline-flex;
   flex-wrap: wrap;
+  align-self: flex-start;
+  max-width: 100%;
   gap: 2px;
   padding: 2px;
   background: var(--raised);
-  border-radius: 10px;
+  border-radius: var(--r-lg);
 }
 .ui-seg button {
   height: 32px;
   padding: 0 12px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--r);
   background: transparent;
   color: var(--ink2);
   font-weight: 500;
@@ -20,9 +22,9 @@
   color: var(--ink);
 }
 .ui-seg button.ui-seg-on {
-  background: Canvas;
+  background: var(--surface);
   color: var(--ink);
-  box-shadow: 0 0 0 1px var(--line), 0 1px 2px var(--line);
+  box-shadow: 0 0 0 1px var(--line), 0 1px 2px rgba(20, 24, 31, 0.06);
 }
 .ui-seg-count {
   color: var(--ink3);

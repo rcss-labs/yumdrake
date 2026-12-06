@@ -1,8 +1,8 @@
 .ui-card {
-  background: Canvas;
+  background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 20px;
+  border-radius: var(--r-lg);
+  padding: 16px 20px;
   min-width: 0;
 }
 .ui-card-flush {

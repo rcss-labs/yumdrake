@@ -68,7 +68,7 @@
   overflow-x: auto;
   margin: 0 0 18px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--r-lg);
 }
 .md-table table {
   border-collapse: collapse;
