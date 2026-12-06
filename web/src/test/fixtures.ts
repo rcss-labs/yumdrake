@@ -779,7 +779,7 @@ export const schedulesFixture: Omit<Schedule, 'can_manage'>[] = [
 
 export const slackFixture: SlackSettings = { token_set: true, set_at: t('2026-11-20T10:00:00Z'), set_by_name: 'Dana Levi' }
 
-export const generalFixture: GeneralSettings = { week_start: 'sunday', default_timezone: 'UTC' }
+export const generalFixture: GeneralSettings = { week_start: 'sunday', default_timezone: 'UTC', default_job_repo: '', default_job_branch: '' }
 
 /** The AWS account the mock orchestrator runs in, and where secret values must live. */
 export const secretsAccountFixture = '111122223333'

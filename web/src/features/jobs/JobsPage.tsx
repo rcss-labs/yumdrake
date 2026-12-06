@@ -13,7 +13,7 @@ import { useFolders, useJobs } from './queries'
 import './jobs.css'
 
 /** A group row is one folder path ("" for jobs whose first good sync has not set a folder yet). */
-type Row = { kind: 'group'; path: string; count: number } | { kind: 'job'; job: JobSummary }
+type Row = { kind: 'group'; path: string; count: number; open: boolean } | { kind: 'job'; job: JobSummary }
 
 const NO_FOLDER = 'No folder yet'
 
@@ -80,6 +80,49 @@ function FolderIcon() {
   )
 }
 
+/** A play mark in a frame: what runs, where the folder icon is what holds. */
+function JobIcon() {
+  return (
+    <svg className="jobs-job-tile-icon" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden="true">
+      <rect x="3" y="3" width="18" height="18" rx="5" />
+      <path d="M10 8.5v7l5.5-3.5z" fill="currentColor" />
+    </svg>
+  )
+}
+
+function Chevron({ open }: { open: boolean }) {
+  return (
+    <svg className="jobs-chevron" data-open={open} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="m9 6 6 6-6 6" />
+    </svg>
+  )
+}
+
+/** A job of the open folder as a tile. A folder tile is a centred box; a job tile is a row with an accent edge. */
+function JobTile({ job }: { job: JobSummary }) {
+  const name = job.title || job.path
+  const body = (
+    <>
+      <JobIcon />
+      <span className="jobs-job-tile-text">
+        <span className="jobs-tile-name">
+          {name} <ProblemIcon job={job} />
+        </span>
+        <span className="mono jobs-quiet">{job.job_id || `${job.repo} on ${job.branch}`}</span>
+      </span>
+    </>
+  )
+  // A file registered before jobs had to name themselves has no page to open.
+  if (job.job_id === '') {
+    return <div className="jobs-tile jobs-job-tile">{body}</div>
+  }
+  return (
+    <Link className="jobs-tile jobs-job-tile" to={jobAddress(job.job_id)} aria-label={`${name}, job ${job.job_id}`}>
+      {body}
+    </Link>
+  )
+}
+
 export function JobsPage() {
   const me = useMe()
   const navigate = useNavigate()
@@ -91,6 +134,14 @@ export function JobsPage() {
   const folderParam = params.get('folder') ?? ''
   const openFolder = (folder: Folder | undefined) => navigate(folder === undefined ? '/jobs' : folderAddress(folder))
   const [addingJob, setAddingJob] = useState(false)
+  // The folders of the table start closed; these are the ones a click opened.
+  const [openGroups, setOpenGroups] = useState<ReadonlySet<string>>(new Set())
+  const toggleGroup = (path: string) =>
+    setOpenGroups((current) => {
+      const next = new Set(current)
+      if (!next.delete(path)) next.add(path)
+      return next
+    })
 
   // One request for the newest runs of every job; the list is newest first, so the first run seen per job is its last.
   const runsQuery = useRuns({ limit: LAST_RUNS_LIMIT })
@@ -158,14 +209,19 @@ export function JobsPage() {
   if (grouped) {
     const paths = Array.from(new Set(shown.map((job) => job.folder_id === 0 ? '' : job.folder)))
     paths.sort((a, b) => (a === '' ? 1 : b === '' ? -1 : a.localeCompare(b)))
+    const openedPath = opened?.path.join('/')
     for (const path of paths) {
       const inPath = shown.filter((job) => (job.folder_id === 0 ? '' : job.folder) === path)
-      rows.push({ kind: 'group', path, count: inPath.length })
-      rows.push(...inPath.map((job): Row => ({ kind: 'job', job })))
+      // A search opens every folder that holds a match, and the open folder's own jobs are never hidden.
+      const open = query !== '' || path === openedPath || openGroups.has(path)
+      rows.push({ kind: 'group', path, count: inPath.length, open })
+      if (open) rows.push(...inPath.map((job): Row => ({ kind: 'job', job })))
     }
   } else {
     rows.push(...shown.map((job): Row => ({ kind: 'job', job })))
   }
+  // The open folder's own jobs, as tiles; the search narrows them like the table.
+  const tileJobs = opened ? shown.filter((job) => job.folder_id === opened.id) : []
   const openIsEmpty = opened !== undefined && !allJobs.some((job) => inOpenFolder(job))
 
   const columns: DataColumn<Row>[] = [
@@ -174,12 +230,21 @@ export function JobsPage() {
       header: 'Job',
       render: (row) => {
         if (row.kind === 'group') {
+          const name = row.path === '' ? NO_FOLDER : jobFolderText(row.path)
+          const count = plural(row.count, 'job', 'jobs')
           return (
-            <div className="jobs-group">
+            <button
+              type="button"
+              className="jobs-group"
+              aria-expanded={row.open}
+              aria-label={`Jobs in ${name}, ${count}`}
+              onClick={() => toggleGroup(row.path)}
+            >
+              <Chevron open={row.open} />
               <Icon name="folder" />
-              <span>{row.path === '' ? NO_FOLDER : jobFolderText(row.path)}</span>
-              <span className="jobs-count">{plural(row.count, 'job', 'jobs')}</span>
-            </div>
+              <span>{name}</span>
+              <span className="jobs-count">{count}</span>
+            </button>
           )
         }
         const { job } = row
@@ -241,6 +306,13 @@ export function JobsPage() {
           </button>
         ))}
       </div>
+      {tileJobs.length > 0 && (
+        <div className="jobs-tiles jobs-job-tiles" role="group" aria-label="Jobs in this folder">
+          {tileJobs.map((job) => (
+            <JobTile key={job.id} job={job} />
+          ))}
+        </div>
+      )}
       <div className="jobs-toolbar">
         <SearchBox label="Find a job" value={search} onChange={setSearch} />
         {opened && <Checkbox label="Include subfolders" checked={includeSubfolders} onChange={(event) => setIncludeSubfolders(event.target.checked)} />}

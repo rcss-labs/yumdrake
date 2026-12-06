@@ -63,7 +63,7 @@ describe('the Schedules list', () => {
   })
 
   it('lists the days from the instance first day of the week', async () => {
-    mockState().general = { week_start: 'monday', default_timezone: 'UTC' }
+    mockState().general = { ...mockState().general, week_start: 'monday', default_timezone: 'UTC' }
     mockState().schedules[0]!.weekdays = [0, 1, 3]
     await open()
     const row = within(rowOf('Weekday evening backend'))

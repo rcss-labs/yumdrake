@@ -1752,6 +1752,10 @@ export interface GeneralSettings {
   week_start: WeekStart;
   /** An IANA time zone name, such as "Asia/Jerusalem". */
   default_timezone: string;
+  /** The repository ("owner/name") the Add job form starts with; "" for none. */
+  default_job_repo: string;
+  /** The branch the Add job form starts with; "" for the form's own default, main. */
+  default_job_branch: string;
 }
 
 // ---- Secret references ---------------------------------------------------------------

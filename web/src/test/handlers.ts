@@ -2262,7 +2262,7 @@ export const handlers: HttpHandler[] = [
   route('GET', '/api/v1/settings/general', view, () => json(state.general)),
 
   route('PUT', '/api/v1/settings/general', manageConnections, ({ body }) => {
-    const { week_start: weekStart, default_timezone: zone } = fields(body)
+    const { week_start: weekStart, default_timezone: zone, default_job_repo: jobRepo, default_job_branch: jobBranch } = fields(body)
     if (weekStart !== 'sunday' && weekStart !== 'monday') {
       return invalid('week_start must be sunday or monday')
     }
@@ -2274,7 +2274,15 @@ export const handlers: HttpHandler[] = [
     } catch {
       return invalid('default_timezone is not a known time zone')
     }
-    state.general = { week_start: weekStart, default_timezone: text(zone) }
+    const repo = text(jobRepo).trim()
+    const branch = text(jobBranch).trim()
+    if (repo !== '' && !/^[^\s/]+\/[^\s/]+$/.test(repo)) {
+      return invalid(`default_job_repo "${repo}" must look like owner/name`)
+    }
+    if (/\s/.test(branch)) {
+      return invalid('default_job_branch must not contain spaces')
+    }
+    state.general = { week_start: weekStart, default_timezone: text(zone), default_job_repo: repo, default_job_branch: branch }
     recordAudit('settings.general.update', 'settings', 'general', { ...state.general })
     return json(state.general)
   }),

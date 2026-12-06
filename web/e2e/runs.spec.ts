@@ -71,6 +71,8 @@ test('a run with a failing service starts at once, is watched and read, and a sl
   await expect(page).not.toHaveURL(/sign-in/)
   await page.goto(`${baseURL}/jobs`)
   await expect(page.getByRole('heading', { name: 'Jobs', level: 1 })).toBeVisible()
+  // The folders of the table start closed; a search opens the one that holds the job.
+  await page.getByRole('searchbox', { name: 'Find a job' }).fill(jobTitle)
   await page.getByRole('table', { name: 'Jobs' }).getByRole('link', { name: jobTitle }).click()
   await expect(page.getByRole('heading', { name: jobTitle, level: 1 })).toBeVisible()
   const jobUrl = page.url()

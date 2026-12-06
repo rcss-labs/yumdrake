@@ -25,6 +25,19 @@ func TestGeneralSettingsDefaultsAndUpdate(t *testing.T) {
 		t.Fatalf("GET after PUT = %v", got)
 	}
 
+	// The Add job defaults are empty until set, and are trimmed when stored.
+	if got["default_job_repo"] != "" || got["default_job_branch"] != "" {
+		t.Fatalf("job defaults before they are set = %v, want empty", got)
+	}
+	h.mustDo("PUT", "/api/v1/settings/general", map[string]any{
+		"week_start": "monday", "default_timezone": "UTC",
+		"default_job_repo": " example-org/deploy ", "default_job_branch": "dev",
+	}, http.StatusOK)
+	got = h.mustDo("GET", "/api/v1/settings/general", nil, http.StatusOK)
+	if got["default_job_repo"] != "example-org/deploy" || got["default_job_branch"] != "dev" {
+		t.Fatalf("job defaults after PUT = %v", got)
+	}
+
 	entries := h.auditEntries()
 	if len(entries) == 0 || entries[0].Action != "settings.general.update" {
 		t.Fatalf("audit = %v, want a newest settings.general.update entry", h.auditActions())
@@ -63,6 +76,7 @@ func TestGeneralSettingsRejectInvalidValues(t *testing.T) {
 		"empty week start": map[string]any{"week_start": "", "default_timezone": "UTC"},
 		"empty zone":       map[string]any{"week_start": "monday", "default_timezone": ""},
 		"unknown zone":     map[string]any{"week_start": "monday", "default_timezone": "Mars/Olympus"},
+		"bad job repo":     map[string]any{"week_start": "monday", "default_timezone": "UTC", "default_job_repo": "no-owner"},
 		"missing fields":   map[string]any{},
 	} {
 		code, got := h.do("PUT", "/api/v1/settings/general", body)

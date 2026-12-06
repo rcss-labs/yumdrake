@@ -88,9 +88,12 @@ test('a person signs in, reads jobs and inventory, manages access and signs out'
   await context.tracing.start({ screenshots: true, snapshots: true })
   tracing = true
   const jobsTable = page.getByRole('table', { name: 'Jobs' })
-  // The folder's own heading row ("Backend 1 job") is followed directly by the job's row.
-  await expect(jobsTable.getByRole('row', { name: `${folderName} 1 job`, exact: true })).toBeVisible()
+  // The folder's heading row ("Backend 1 job") starts closed; once clicked, the job's row follows it directly.
+  const folderToggle = jobsTable.getByRole('button', { name: `Jobs in ${folderName}, 1 job`, exact: true })
+  await expect(folderToggle).toHaveAttribute('aria-expanded', 'false')
   const jobLink = jobsTable.getByRole('link', { name: jobTitle })
+  await expect(jobLink).toBeHidden()
+  await folderToggle.click()
   await expect(jobLink).toBeVisible()
   const rowTexts = await jobsTable.getByRole('row').allInnerTexts()
   const folderIndex = rowTexts.findIndex((text) => text.replace(/\s+/g, ' ').trim() === `${folderName} 1 job`)

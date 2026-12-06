@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { errorMessage } from '../../api/client'
 import type { GeneralSettings, WeekStart } from '../../api/types'
-import { Button, Card, ErrorState, Field, Loading, Note, Segmented, Select } from '../../ui'
+import { Button, Card, ErrorState, Field, Loading, Note, Segmented, Select, TextInput } from '../../ui'
 import { browserTimeZone, timeZones } from '../schedules/scheduleTime'
 import { useGeneralSettings, useSaveGeneralSettings } from '../settings/queries'
 import './connections.css'
@@ -11,6 +11,8 @@ function GeneralForm({ settings }: { settings: GeneralSettings }) {
   const save = useSaveGeneralSettings()
   const [weekStart, setWeekStart] = useState<WeekStart>(settings.week_start)
   const [timezone, setTimezone] = useState(settings.default_timezone)
+  const [jobRepo, setJobRepo] = useState(settings.default_job_repo)
+  const [jobBranch, setJobBranch] = useState(settings.default_job_branch)
   const [error, setError] = useState('')
   const [saved, setSaved] = useState(false)
 
@@ -19,7 +21,12 @@ function GeneralForm({ settings }: { settings: GeneralSettings }) {
     setError('')
     setSaved(false)
     try {
-      await save.mutateAsync({ week_start: weekStart, default_timezone: timezone })
+      await save.mutateAsync({
+        week_start: weekStart,
+        default_timezone: timezone,
+        default_job_repo: jobRepo.trim(),
+        default_job_branch: jobBranch.trim(),
+      })
       setSaved(true)
     } catch (failure) {
       setError(errorMessage(failure))
@@ -46,6 +53,21 @@ function GeneralForm({ settings }: { settings: GeneralSettings }) {
           ))}
         </Select>
       </Field>
+      <fieldset className="conn-group">
+        <legend>Add job form</legend>
+        <p className="conn-group-hint">
+          What the Add job form on the Jobs screen starts with. A person can still change them for one job; the path to the YAML is
+          always typed.
+        </p>
+        <div className="conn-grid">
+          <Field label="Repository for a new job" hint="Owner and name, for example example-org/deploy-jobs. Empty for none.">
+            <TextInput value={jobRepo} onChange={(event) => setJobRepo(event.target.value)} />
+          </Field>
+          <Field label="Branch for a new job" hint="Empty for main.">
+            <TextInput value={jobBranch} onChange={(event) => setJobBranch(event.target.value)} />
+          </Field>
+        </div>
+      </fieldset>
       {saved && <p className="conn-saved" role="status">Settings saved</p>}
       {error && <Note tone="error">{error}</Note>}
       <div className="conn-actions">
@@ -62,7 +84,7 @@ export function GeneralSection() {
   return (
     <>
       <div className="conn-intro">
-        <p>Settings for the whole instance. The Schedules screens use them for everyone.</p>
+        <p>Settings for the whole instance. The Schedules screens and the Add job form use them for everyone.</p>
       </div>
       {general.isPending && <Loading />}
       {general.error && <ErrorState error={general.error} onRetry={() => void general.refetch()} />}

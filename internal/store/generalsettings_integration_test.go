@@ -29,7 +29,7 @@ func TestGeneralSettingsDefaultThenRoundTrip(t *testing.T) {
 	}
 
 	// A second save replaces the first.
-	want = GeneralSettings{WeekStart: WeekStartSunday, DefaultTimezone: "Europe/Berlin"}
+	want = GeneralSettings{WeekStart: WeekStartSunday, DefaultTimezone: "Europe/Berlin", DefaultJobRepo: "example-org/deploy", DefaultJobBranch: "dev"}
 	if err := SaveGeneralSettings(ctx, pool, want); err != nil {
 		t.Fatalf("SaveGeneralSettings again: %v", err)
 	}
