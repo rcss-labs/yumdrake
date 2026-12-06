@@ -85,7 +85,8 @@ function RunForm({ job, groups, environment, environments, onEnvironment }: RunF
   }
 
   const data = versionsQuery.data
-  const { selection, lines, missingVersion } = buildSelection(groups, data, choices)
+  const { selection, lines, missingVersion, unchosen } = buildSelection(groups, data, choices)
+  const noCommonVersion = missingVersion && lines.some((line) => line.group.needs_version && line.version === '' && !unchosen.includes(line.group))
   const total = lines.reduce((sum, line) => sum + line.count, 0)
   const canPlan = allowed && total > 0 && !missingVersion && missing.length === 0 && !create.isPending && !versionsQuery.isPlaceholderData
 
@@ -116,7 +117,7 @@ function RunForm({ job, groups, environment, environments, onEnvironment }: RunF
               {lines.map((line) => (
                 <li key={line.group.id}>
                   {line.group.needs_version
-                    ? `${line.group.label}: ${line.count} ${plural(line.count)} at ${line.version || 'no version'}`
+                    ? `${line.group.label}: ${line.count} ${plural(line.count)} ${line.version ? `at ${line.version}` : 'no version chosen'}`
                     : `${line.group.label}: ${line.count} ${plural(line.count)}`}
                   {line.overrides.map(([service, tag]) => (
                     <span key={service} className="run-override">{`${service} at ${tag}`}</span>
@@ -126,7 +127,10 @@ function RunForm({ job, groups, environment, environments, onEnvironment }: RunF
             </ol>
           </>
         )}
-        {missingVersion && <Note tone="warning">A selected group has no version that all its services share, so it cannot be planned.</Note>}
+        {unchosen.length > 0 && (
+          <Note tone="warning">{`Choose a version for ${unchosen.map((group) => group.label).join(', ')} to plan the run.`}</Note>
+        )}
+        {noCommonVersion && <Note tone="warning">A selected group has no version that all its services share, so it cannot be planned.</Note>}
         {approvalNeeded && (
           <Note tone="warning">
             This job needs approval in {environment.label}. The run starts planning at once, then waits until someone approves it.

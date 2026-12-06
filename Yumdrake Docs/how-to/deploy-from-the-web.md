@@ -9,7 +9,7 @@ Open **Jobs** and select a job. The **Run** tab is where you choose what to depl
 ## 2. Choose the environment and versions
 
 1. Choose an **environment**. Only environments whose label the job allows are offered.
-2. Pick a version for each group in the version picker. The picker lists tags that every service of the group has in common, newest first, using each service's version rule (see the [YAML reference](../yaml-reference.md#service-files)).
+2. Pick a version for each group in the version picker. The picker lists tags that every service of the group has in common, newest first, using each service's version rule (see the [YAML reference](../yaml-reference.md#service-files)). No version is chosen for you: the picker starts on **Choose a version**, and **Run** stays off until every selected group that deploys a version has one.
 3. To give one service its own version, or to leave some services out, use **Choose services**.
 
 A group whose steps only restart, check, stop or start services deploys no version, so it has no version picker. Tick the services you want and run. The plan then shows "no version change" for them, and a Tasks column says what a shutdown or resume will do. See [Stop and start services](stop-and-start-services.md). A frontend job asks for a version too when a step writes `{version}`; its picker lists the folders of a build bucket (see [Deploy a frontend](deploy-a-frontend.md)).

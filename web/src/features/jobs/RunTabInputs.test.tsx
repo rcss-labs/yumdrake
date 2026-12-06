@@ -58,6 +58,13 @@ const created = () =>
       /^\/api\/v1\/jobs\/[^/]+\/runs$/.test(request.path),
   );
 const runButton = () => screen.findByRole("button", { name: "Run" });
+// No version is chosen for the person: every test picks one before it plans.
+const pickVersion = async () =>
+  chooseOption(
+    userEvent,
+    await screen.findByRole("combobox", { name: "Backend services version" }),
+    "1.9.4",
+  );
 
 describe("the Run tab of a job with inputs", () => {
   beforeEach(() => {
@@ -79,6 +86,7 @@ describe("the Run tab of a job with inputs", () => {
   it("cannot run until a required input is answered, and says which", async () => {
     renderRunTab();
     expect(await runButton()).toBeDisabled();
+    await pickVersion();
     expect(screen.getByText("Answer Why before running.")).toBeInTheDocument();
     await userEvent.type(
       screen.getByRole("textbox", { name: "Why" }),
@@ -92,6 +100,7 @@ describe("the Run tab of a job with inputs", () => {
   it("sends the answers typed: a number, a boolean and text", async () => {
     renderRunTab();
     await runButton();
+    await pickVersion();
     await userEvent.clear(
       screen.getByRole("spinbutton", { name: "Number of workers" }),
     );
@@ -153,6 +162,7 @@ describe("the Run tab of a job with inputs", () => {
     );
     renderRunTab();
     await runButton();
+    await pickVersion();
     await userEvent.clear(
       screen.getByRole("spinbutton", { name: "Number of workers" }),
     );
@@ -182,6 +192,7 @@ describe("the Run tab of a job with inputs", () => {
   it("hands the answers to a new schedule", async () => {
     const view = renderRunTab();
     await runButton();
+    await pickVersion();
     await userEvent.type(
       screen.getByRole("textbox", { name: "Why" }),
       "nightly",
@@ -195,6 +206,7 @@ describe("the Run tab of a job with inputs", () => {
 describe("the Run tab of a job without inputs", () => {
   it("draws no inputs and sends none", async () => {
     renderRunTab();
+    await pickVersion();
     await userEvent.click(await runButton());
     await waitFor(() => expect(created()).toHaveLength(1));
     expect(

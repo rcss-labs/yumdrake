@@ -2,11 +2,11 @@ import type { GroupVersions, JobGroup, JobVersions, Selection } from '../../api/
 
 export const plural = (count: number) => (count === 1 ? 'service' : 'services')
 
-/** What the person has chosen so far, beyond the defaults (every available service, the newest common version). */
+/** What the person has chosen so far, beyond the defaults (every available service, no version yet). */
 export interface Choices {
   /** `group/service` keys of services the person unticked. */
   unticked: Record<string, true>
-  /** group id -> chosen version; absent means the newest common one. */
+  /** group id -> chosen version; absent means none is chosen yet. */
   versions: Record<string, string>
   /** `group/service` -> version override; absent means the group's version. */
   overrides: Record<string, string>
@@ -23,12 +23,15 @@ export function unavailableReason(service: string, versions: GroupVersions | und
   return versions?.unavailable[service] ?? 'its versions could not be read'
 }
 
-/** The group's version: the one chosen if this environment has it, else the newest common one. */
+/**
+ * The group's version: the one chosen, if this environment has it. '' when none is chosen: a version is never
+ * picked for the person, so a run cannot deploy the newest one by accident.
+ */
 export function groupVersion(group: JobGroup, versions: GroupVersions | undefined, choices: Choices): string {
   if (!group.needs_version) return ''
   const common = versions?.common ?? []
   const chosen = choices.versions[group.id]
-  return chosen !== undefined && common.includes(chosen) ? chosen : (common[0] ?? '')
+  return chosen !== undefined && common.includes(chosen) ? chosen : ''
 }
 
 /** A service's own version, if one was chosen and this environment has it; '' means the group's version. */
@@ -42,20 +45,26 @@ export function overrideOf(group: JobGroup, service: string, versions: GroupVers
 export function buildSelection(groups: JobGroup[], data: JobVersions, choices: Choices) {
   const selection: Selection = {}
   const lines: { group: JobGroup; version: string; count: number; overrides: [string, string][] }[] = []
+  // missingVersion: a selected group still has no version. unchosen names the ones that only wait for a choice;
+  // a group left out of it has no version that all its services share.
   let missingVersion = false
+  const unchosen: JobGroup[] = []
   for (const group of groups) {
     const versions = data.groups[group.id]
     const selected = availableServices(group, versions).filter((service) => !choices.unticked[serviceKey(group, service)])
     if (selected.length === 0) continue
     const version = groupVersion(group, versions, choices)
-    if (group.needs_version && version === '') missingVersion = true
+    if (group.needs_version && version === '') {
+      missingVersion = true
+      if ((versions?.common ?? []).length > 0) unchosen.push(group)
+    }
     const effective = (service: string) => (group.needs_version ? overrideOf(group, service, versions, choices) || version : '')
     const overrides = selected.filter((service) => effective(service) !== version).map((service): [string, string] => [service, effective(service)])
     // The engine selects only the services a group names (an absent `services` selects none), so every selected service is named.
     selection[group.id] = { version, services: Object.fromEntries(selected.map((service) => [service, effective(service)])) }
     lines.push({ group, version, count: selected.length, overrides })
   }
-  return { selection, lines, missingVersion }
+  return { selection, lines, missingVersion, unchosen }
 }
 
 const releaseTag = /^v(\d+)\.(\d+)\.(\d+)$/
