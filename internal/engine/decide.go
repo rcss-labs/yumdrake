@@ -30,6 +30,10 @@ type View struct {
 	// RequesterProblem is non-empty when a queued run's requester may no
 	// longer run it (permission removed, or disabled): the reason to end it with.
 	RequesterProblem string
+	// RequiresProblem is non-empty when a queued run's pinned job has requires
+	// entries that its own legs no longer meet: the lines of the refusal joined
+	// with "; ", the reason to end it with. Only filled for queued runs.
+	RequiresProblem string
 	// ForeignApprovalRequired is true when the run's pinned job and inventory
 	// show it changes an AWS account with an environment that needs approval.
 	// The view builder recomputes it, so a run stored before that rule
