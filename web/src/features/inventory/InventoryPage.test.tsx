@@ -662,6 +662,40 @@ describe('the services tab for a service with only EC2 instances', () => {
   })
 })
 
+describe('the services tab for a service with an RDS block', () => {
+  it('says which databases the environment selects instead of saying it has no ECS service', async () => {
+    server.use(
+      http.get('/api/v1/inventory', () => {
+        const services = inventoryFixture.services.map((service) =>
+          service.name !== 'backend-api'
+            ? service
+            : {
+                ...service,
+                blocks: {
+                  ...service.blocks,
+                  'hetzner-02': {
+                    ...service.blocks['hetzner-02']!,
+                    ecs_service: '',
+                    ecr_repository: '',
+                    rds: { region: 'eu-central-1', tags: { Role: 'orders-db' }, line: 6 },
+                  },
+                },
+              },
+        )
+        return HttpResponse.json({ ...inventoryFixture, services })
+      }),
+    )
+    const { table } = await servicesTable()
+    await userEvent.click(serviceToggle(table, 'backend-api'))
+    const toggle = envToggle(table, 'hetzner-02')
+    await userEvent.click(toggle)
+    const detail = document.getElementById(toggle.getAttribute('aria-controls')!)!
+    expect(within(detail).getByText('RDS databases')).toBeInTheDocument()
+    expect(within(detail).getByText('RDS databases with tags Role=orders-db in eu-central-1')).toBeInTheDocument()
+    expect(within(detail).queryByText(/this service has no ECS service/)).not.toBeInTheDocument()
+  })
+})
+
 describe('a service with a lambda block', () => {
   it('shows the function and its region, and does not say the service has no ECS service', async () => {
     server.use(

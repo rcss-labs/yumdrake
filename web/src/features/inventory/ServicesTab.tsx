@@ -121,7 +121,7 @@ function ServiceDetail({ row }: { row: ServiceRow }) {
               <dd className="mono">{block.ecr_repository}</dd>
             </div>
           </>
-        ) : block.ec2 || block.asg || block.lambda || block.events ? null : (
+        ) : block.ec2 || block.rds || block.asg || block.lambda || block.events ? null : (
           <div>
             <dt>ECS service</dt>
             <dd className="inv-muted">None: this service has no ECS service</dd>
@@ -131,6 +131,12 @@ function ServiceDetail({ row }: { row: ServiceRow }) {
           <div>
             <dt>EC2 instances</dt>
             <dd className="mono">{selectorText('EC2 instances', block.ec2)}</dd>
+          </div>
+        )}
+        {block.rds && (
+          <div>
+            <dt>RDS databases</dt>
+            <dd className="mono">{selectorText('RDS databases', block.rds)}</dd>
           </div>
         )}
         {block.asg && (
