@@ -371,3 +371,30 @@ func TestAnEntrypointReachesTheAPIAndTheIdentity(t *testing.T) {
 		t.Error("an entrypoint does not change the identity an approver approves")
 	}
 }
+
+func TestIdentityChangesWithTheBatchOfAStepButNotWithoutOne(t *testing.T) {
+	step := StepPlan{Name: "deploy", Use: "ecs-deploy"}
+	manifestOf := func(s StepPlan) Manifest {
+		return Manifest{Environment: "dev", AWSAccount: "1", Services: []Service{{Name: "site", Steps: []StepPlan{s}}}}
+	}
+	raw, err := json.Marshal(step)
+	if err != nil || strings.Contains(string(raw), "batch") {
+		t.Fatalf("a step without batch carries one (old manifests keep their id): %s, %v", raw, err)
+	}
+	base := Identity(manifestOf(step))
+	for name, batch := range map[string]*PlannedBatch{
+		"size": {Size: 2},
+		"wait": {Size: 2, Wait: time.Minute},
+	} {
+		batched := step
+		batched.Batch = batch
+		if Identity(manifestOf(batched)) == base {
+			t.Errorf("%s: how a step rolls out is what an approver approves: it must change the identity", name)
+		}
+	}
+	two, three := step, step
+	two.Batch, three.Batch = &PlannedBatch{Size: 2}, &PlannedBatch{Size: 3}
+	if Identity(manifestOf(two)) == Identity(manifestOf(three)) {
+		t.Error("a different batch size has the same identity")
+	}
+}

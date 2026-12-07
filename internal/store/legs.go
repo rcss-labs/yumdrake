@@ -27,8 +27,11 @@ type Leg struct {
 	// retry); RetryAt is when a leg waiting for its next try may be queued. Try
 	// counts failed tries that were given up and begun again, Attempt counts
 	// claims within one try.
-	Try        int
-	RetryAt    *time.Time
+	Try     int
+	RetryAt *time.Time
+	// Batch is the 1-based wave of a leg of a batched step; 0 means the step
+	// has no batch.
+	Batch      int
 	Generation int64
 	// LeaseExpiries counts how often the leg's lease ran out (queue.Sweep); a
 	// graceful Release does not count. Attempt counts claims.
@@ -64,13 +67,13 @@ type Op struct {
 
 const legColumns = `id, run_id, step_id, kind, service, version, state, attempt, generation, lease_expiries, runner_id,
 	lease_until, cancel_requested, resume, result, failure_short, failure_detail,
-	queued_at, started_at, finished_at, input, try, retry_at, outputs`
+	queued_at, started_at, finished_at, input, try, retry_at, outputs, batch`
 
 func scanLeg(r rowScanner) (Leg, error) {
 	var l Leg
 	err := r.Scan(&l.ID, &l.RunID, &l.StepID, &l.Kind, &l.Service, &l.Version, &l.State, &l.Attempt,
 		&l.Generation, &l.LeaseExpiries, &l.RunnerID, &l.LeaseUntil, &l.CancelRequested, &l.Resume, &l.Result,
-		&l.FailureShort, &l.FailureDetail, &l.QueuedAt, &l.StartedAt, &l.FinishedAt, &l.Input, &l.Try, &l.RetryAt, &l.Outputs)
+		&l.FailureShort, &l.FailureDetail, &l.QueuedAt, &l.StartedAt, &l.FinishedAt, &l.Input, &l.Try, &l.RetryAt, &l.Outputs, &l.Batch)
 	return l, err
 }
 
@@ -86,12 +89,12 @@ func InsertLeg(ctx context.Context, tx DBTX, l Leg) (Leg, error) {
 	got, err := scanLeg(tx.QueryRow(ctx,
 		`INSERT INTO legs (run_id, step_id, kind, service, version, state, attempt, generation, runner_id,
 			lease_until, cancel_requested, resume, result, failure_short, failure_detail,
-			queued_at, started_at, finished_at, input, try, retry_at, outputs)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
+			queued_at, started_at, finished_at, input, try, retry_at, outputs, batch)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
 		 RETURNING `+legColumns,
 		l.RunID, l.StepID, l.Kind, l.Service, l.Version, l.State, l.Attempt, l.Generation, l.RunnerID,
 		dbTimePtr(l.LeaseUntil), l.CancelRequested, l.Resume, l.Result, l.FailureShort, l.FailureDetail,
-		dbTimePtr(l.QueuedAt), dbTimePtr(l.StartedAt), dbTimePtr(l.FinishedAt), l.Input, l.Try, dbTimePtr(l.RetryAt), l.Outputs))
+		dbTimePtr(l.QueuedAt), dbTimePtr(l.StartedAt), dbTimePtr(l.FinishedAt), l.Input, l.Try, dbTimePtr(l.RetryAt), l.Outputs, l.Batch))
 	if err != nil {
 		return Leg{}, fmt.Errorf("insert leg: %w", mapError(err))
 	}
@@ -377,6 +380,31 @@ func SettleLeg(ctx context.Context, tx DBTX, legID int64, state, failureShort st
 	}
 	if tag.RowsAffected() == 0 {
 		return fmt.Errorf("settle leg: %w", ErrLegMoved)
+	}
+	return nil
+}
+
+// SkipLeg ends a pending leg as skipped, with reason as its failure_short (a
+// batched step's later wave that is not started because an earlier one did not
+// succeed). It is conditional on the leg still being pending, so a leg that
+// was queued meanwhile is not touched: then it returns ErrLegMoved. An
+// unknown leg is ErrNotFound. A finish time the leg already has is kept.
+func SkipLeg(ctx context.Context, tx DBTX, legID int64, reason string, at time.Time) error {
+	tag, err := tx.Exec(ctx,
+		`UPDATE legs SET state = 'skipped', failure_short = $2, finished_at = coalesce(finished_at, $3)
+		 WHERE id = $1 AND state = 'pending'`, legID, reason, dbTime(at))
+	if err != nil {
+		return fmt.Errorf("skip leg: %w", mapError(err))
+	}
+	if tag.RowsAffected() == 0 {
+		var exists bool
+		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM legs WHERE id = $1)", legID).Scan(&exists); err != nil {
+			return fmt.Errorf("skip leg: %w", mapError(err))
+		}
+		if !exists {
+			return fmt.Errorf("skip leg: %w", ErrNotFound)
+		}
+		return fmt.Errorf("skip leg: %w", ErrLegMoved)
 	}
 	return nil
 }

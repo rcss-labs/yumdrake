@@ -120,6 +120,11 @@ type RunStep struct {
 	// step without retry); RetryWait is the pause before each new try.
 	RetryAttempts int
 	RetryWait     time.Duration
+	// BatchSize is the number of legs of the step per wave (0 for a step
+	// without batch); BatchWait is the pause after a wave fully succeeded
+	// before the next may start.
+	BatchSize int
+	BatchWait time.Duration
 	// Phase is one of the Phase constants; "" on a step about to be inserted
 	// means PhaseRun.
 	Phase string
@@ -225,9 +230,9 @@ func InsertRun(ctx context.Context, db DBTX, r Run, steps []RunStep, legs []Leg)
 	stepIDs := make([]int64, len(steps))
 	for i, s := range steps {
 		err := tx.QueryRow(ctx,
-			`INSERT INTO run_steps (run_id, name, use, group_id, position, max_parallel, timeout_ns, needs, retry_attempts, retry_wait_ns, phase, allow_failure)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, coalesce($8::jsonb, '[]'::jsonb), $9, $10, coalesce(nullif($11, ''), 'run'), $12) RETURNING id`,
-			run.ID, s.Name, s.Use, s.GroupID, s.Position, s.MaxParallel, int64(s.Timeout), s.Needs, s.RetryAttempts, int64(s.RetryWait), s.Phase, s.AllowFailure).Scan(&stepIDs[i])
+			`INSERT INTO run_steps (run_id, name, use, group_id, position, max_parallel, timeout_ns, needs, retry_attempts, retry_wait_ns, phase, allow_failure, batch_size, batch_wait_ns)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, coalesce($8::jsonb, '[]'::jsonb), $9, $10, coalesce(nullif($11, ''), 'run'), $12, $13, $14) RETURNING id`,
+			run.ID, s.Name, s.Use, s.GroupID, s.Position, s.MaxParallel, int64(s.Timeout), s.Needs, s.RetryAttempts, int64(s.RetryWait), s.Phase, s.AllowFailure, s.BatchSize, int64(s.BatchWait)).Scan(&stepIDs[i])
 		if err != nil {
 			return Run{}, fmt.Errorf("insert run step %q: %w", s.Name, mapError(err))
 		}
@@ -470,7 +475,7 @@ func RequestCancel(ctx context.Context, tx DBTX, id, by int64, at time.Time) err
 // StepsOfRun returns the run's steps in position order.
 func StepsOfRun(ctx context.Context, db DBTX, runID int64) ([]RunStep, error) {
 	rows, err := db.Query(ctx,
-		`SELECT id, run_id, name, use, group_id, position, max_parallel, timeout_ns, needs, retry_attempts, retry_wait_ns, phase, allow_failure
+		`SELECT id, run_id, name, use, group_id, position, max_parallel, timeout_ns, needs, retry_attempts, retry_wait_ns, phase, allow_failure, batch_size, batch_wait_ns
 		 FROM run_steps WHERE run_id = $1 ORDER BY position`, runID)
 	if err != nil {
 		return nil, fmt.Errorf("steps of run: %w", mapError(err))
@@ -479,12 +484,13 @@ func StepsOfRun(ctx context.Context, db DBTX, runID int64) ([]RunStep, error) {
 	steps := []RunStep{}
 	for rows.Next() {
 		var s RunStep
-		var timeout, retryWait int64
-		if err := rows.Scan(&s.ID, &s.RunID, &s.Name, &s.Use, &s.GroupID, &s.Position, &s.MaxParallel, &timeout, &s.Needs, &s.RetryAttempts, &retryWait, &s.Phase, &s.AllowFailure); err != nil {
+		var timeout, retryWait, batchWait int64
+		if err := rows.Scan(&s.ID, &s.RunID, &s.Name, &s.Use, &s.GroupID, &s.Position, &s.MaxParallel, &timeout, &s.Needs, &s.RetryAttempts, &retryWait, &s.Phase, &s.AllowFailure, &s.BatchSize, &batchWait); err != nil {
 			return nil, fmt.Errorf("steps of run: %w", mapError(err))
 		}
 		s.Timeout = time.Duration(timeout)
 		s.RetryWait = time.Duration(retryWait)
+		s.BatchWait = time.Duration(batchWait)
 		steps = append(steps, s)
 	}
 	if err := rows.Err(); err != nil {

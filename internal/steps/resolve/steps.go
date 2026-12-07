@@ -247,6 +247,9 @@ func (s *serviceRun) stepPlanOf(step spec.Step) manifest.StepPlan {
 	if step.Retry != nil {
 		plan.Retry = &manifest.PlannedRetry{Attempts: step.Retry.Attempts, Wait: step.Retry.Wait}
 	}
+	if step.Batch != nil {
+		plan.Batch = &manifest.PlannedBatch{Size: step.Batch.Size, Wait: step.Batch.Wait}
+	}
 	switch step.Use {
 	case "s3-action":
 		switch step.Do {

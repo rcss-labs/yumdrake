@@ -259,6 +259,9 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 		if step.Retry != nil {
 			runStep.RetryAttempts, runStep.RetryWait = step.Retry.Attempts, step.Retry.Wait
 		}
+		if step.Batch != nil {
+			runStep.BatchSize, runStep.BatchWait = step.Batch.Size, step.Batch.Wait
+		}
 		built.Steps = append(built.Steps, runStep)
 		withLeg := legs[step.Name]
 		if step.Use == "run-job" {
@@ -266,13 +269,19 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 			built.Legs = append(built.Legs, store.Leg{StepID: &stepIndex, Kind: "step", State: "pending"})
 			continue
 		}
+		made := 0 // legs of this step so far: a leg's wave counts only the legs that run
 		for _, c := range selected[step.Group] {
 			if !slices.Contains(withLeg, c.service) {
 				continue
 			}
 			stepIndex := index
+			wave := 0
+			if step.Batch != nil {
+				wave = made/step.Batch.Size + 1
+			}
+			made++
 			built.Legs = append(built.Legs, store.Leg{
-				StepID: &stepIndex, Kind: "step", Service: c.service, Version: c.version, State: "pending",
+				StepID: &stepIndex, Kind: "step", Service: c.service, Version: c.version, State: "pending", Batch: wave,
 			})
 		}
 	}
