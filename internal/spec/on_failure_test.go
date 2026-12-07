@@ -112,6 +112,7 @@ func TestOnFailureAllowsRunTaskAndTheRest(t *testing.T) {
     - {name: b, use: ecs-restart, group: site}
     - {name: c, use: ecs-scale, group: site, desired: 1}
     - {name: d, use: ec2-action, group: site, do: start}
+    - {name: j, use: ssm-command, group: site, command: x}
     - {name: e, use: asg-action, group: site, do: start}
     - {name: f, use: lambda-invoke, group: site}
     - {name: i, use: cf-origin, group: site, distribution: "arn:aws:cloudfront::111111111111:distribution/E1", behaviour: "/app/*", origin: green}

@@ -104,6 +104,36 @@ describe('RunProgress', () => {
   })
 })
 
+describe('the result of an ssm-command leg', () => {
+  it('shows the command result inside the row of its leg and nowhere else', () => {
+    const legs = standardLegs(['billing', 'web'], { revalidate: 'succeeded' }, ['run'])
+    const built = buildRun({
+      id: 902,
+      job: 3,
+      environment: 'hetzner-01',
+      state: 'running',
+      services: {},
+      steps: [{ name: 'run', use: 'ssm-command' }],
+      legs,
+      requestedBy: { id: 3, name: 'Omer Katz' },
+      createdAt: '2026-11-27T11:48:00Z',
+      startedAt: '2026-11-27T11:50:00Z',
+    })
+    const run: RunDetail = {
+      ...built,
+      legs: built.legs.map((leg) =>
+        leg.service === 'billing' && leg.step === 'run'
+          ? { ...leg, ssm_command: { command_id: 'cmd-7f3a', instances: [{ id: 'i-0abc123', name: 'jump-1', status: 'Success', exit_code: 0 }] } }
+          : leg,
+      ),
+    }
+    render(<RunProgress run={run} scope={{ kind: 'step', step: 'run' }} onSelect={() => {}} />)
+    const table = screen.getByRole('table', { name: 'run legs' })
+    expect(within(table).getByRole('table', { name: 'Command cmd-7f3a' })).toHaveTextContent('i-0abc123')
+    expect(within(table).getByText('web').closest('tr')).not.toHaveTextContent('Command')
+  })
+})
+
 describe('the outputs of a step', () => {
   it('lists what each leg wrote, and nothing for a leg that wrote none', () => {
     const legs = standardLegs(['billing', 'web'], { revalidate: 'succeeded' }, ['build'])

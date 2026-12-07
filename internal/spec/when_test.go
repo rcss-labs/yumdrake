@@ -57,6 +57,7 @@ func TestStepRunsFor(t *testing.T) {
 		{"when true", Step{Use: "ecs-restart", When: `{label} == "prod"`}, plain, true},
 		{"when false", Step{Use: "ecs-restart", When: `{label} == "dev"`}, plain, false},
 		{"ec2 without block, when true", Step{Use: "ec2-action", When: `{label} == "prod"`}, plain, false},
+		{"ssm-command without block, when true", Step{Use: "ssm-command", When: `{label} == "prod"`}, plain, false},
 	}
 	for _, tc := range cases {
 		got, err := tc.step.RunsFor(tc.env, values)

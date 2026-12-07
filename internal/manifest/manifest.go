@@ -120,6 +120,11 @@ type StepPlan struct {
 	Path       string            `json:"path,omitempty"`
 	Keep       []string          `json:"keep,omitempty"`
 	Env        map[string]string `json:"env,omitempty"`
+	// ssm-command: the script text, how many instances run it at once and the
+	// timeout the plan pinned, so the approver's numbers are the executor's.
+	Shell          string        `json:"shell,omitempty"`
+	MaxConcurrency int           `json:"max_concurrency,omitempty"`
+	CommandTimeout time.Duration `json:"command_timeout,omitempty"`
 	// Secrets are the secrets the code gets as environment variables, pinned
 	// to the ARN the plan found. An ARN is a reference, never a value.
 	Secrets []PlannedSecret `json:"secrets,omitempty"`
@@ -366,12 +371,16 @@ type PinnedRule struct {
 	Resume   bool   `json:"resume,omitempty"`
 }
 
-// PinnedInstance is one EC2 instance an ec2-action step found. Only ID is part
-// of Identity; Name and State are what the plan saw.
+// PinnedInstance is one EC2 instance an ec2-action or ssm-command step found.
+// Only ID is part of Identity; Name, State, Platform and PingStatus are what
+// the plan saw. Platform is SSM's PlatformType ("" when SSM does not list the
+// instance) and PingStatus its ping status.
 type PinnedInstance struct {
-	ID    string `json:"id"`
-	Name  string `json:"name,omitempty"`
-	State string `json:"state"`
+	ID         string `json:"id"`
+	Name       string `json:"name,omitempty"`
+	State      string `json:"state"`
+	Platform   string `json:"platform,omitempty"`
+	PingStatus string `json:"ping_status,omitempty"`
 }
 
 // GroupSizes holds min, max and desired where each may be absent: the sizes an
