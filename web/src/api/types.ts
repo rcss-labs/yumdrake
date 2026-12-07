@@ -193,6 +193,8 @@ export interface ServiceEnvironment {
   /** The EC2 instances and Auto Scaling groups the environment selects, for ec2-action and asg-action. */
   ec2?: TagSelector;
   asg?: TagSelector;
+  /** The RDS databases (instances and clusters) the environment selects, for rds-action. */
+  rds?: TagSelector;
   /** The EventBridge rules the environment selects, for events-rule. */
   events?: TagSelector;
   /** The Lambda function, for lambda-deploy and lambda-invoke. */
@@ -1396,6 +1398,9 @@ export interface PlanStep {
   /** ec2-action: the instances the plan found. asg-action: the groups. */
   instances?: PlanInstance[];
   groups?: PlanGroup[];
+  /** rds-action: the databases the plan found, and tagged cluster members left out because their cluster is acted on. */
+  databases?: PlanDatabase[];
+  left_out?: PlanLeftOutMember[];
   /** asg-action set: the sizes it gives. */
   set?: PlanGroupSizes;
   /** asg-action start: the instances an empty group with nothing recorded gets. */
@@ -1506,6 +1511,27 @@ export interface PlanInstance {
   id: string;
   name?: string;
   state: string;
+}
+
+/** One RDS database an rds-action step found (manifest.PinnedDatabase). */
+export interface PlanDatabase {
+  id: string;
+  kind: "instance" | "cluster";
+  engine?: string;
+  engine_mode?: string;
+  state: string;
+  members?: string[];
+  read_replica?: boolean;
+  /** do: snapshot only: the snapshot name the step will take. */
+  snapshot?: string;
+  /** do: snapshot only: how many snapshots taken by Yumdrake already exist for the database. */
+  snapshots?: number;
+}
+
+/** A tagged cluster member an rds-action step leaves to its cluster (manifest.LeftOutMember). */
+export interface PlanLeftOutMember {
+  id: string;
+  cluster: string;
 }
 
 /** Sizes any of which may be absent (manifest.GroupSizes). */
