@@ -72,6 +72,12 @@ var stepFieldUses = map[string][]string{
 	"allow_shrink":            {"s3-publish"},
 	"replace_all":             {"s3-publish"},
 	"distribution":            {"cf-invalidation", "cf-origin"},
+	"zone":                    {"route53-record"},
+	"zone_account":            {"route53-record"},
+	"record":                  {"route53-record"},
+	"type":                    {"route53-record"},
+	"weights":                 {"route53-record"},
+	"alias_target":            {"route53-record"},
 	"behaviour":               {"cf-origin"},
 	"origin":                  {"cf-origin"},
 	"paths":                   {"cf-invalidation"},
@@ -527,6 +533,18 @@ func (s *Step) templateFields() []templateField {
 		add("distribution", &s.Distribution)
 		add("behaviour", &s.Behaviour)
 		add("origin", &s.Origin)
+	case "route53-record":
+		add("zone", &s.Zone)
+		add("zone_account", &s.ZoneAccount)
+		add("record", &s.Record)
+		for _, set := range sortedStringKeys(s.Weights) {
+			value := s.Weights[set]
+			add("weights "+set, &value) // a copy: expandRoute53Record writes the map
+		}
+		if s.AliasTarget != nil {
+			add("alias_target name", &s.AliasTarget.Name)
+			add("alias_target zone", &s.AliasTarget.Zone)
+		}
 	case "verify":
 		add("url", &s.URL)
 	case "log-check":
@@ -584,6 +602,17 @@ func (s Step) Expand(values map[string]string) (Step, error) {
 			out.GroupVersions[name] = value
 		}
 	}
+	out.Weights = nil
+	if s.Weights != nil {
+		out.Weights = make(map[string]string, len(s.Weights))
+		for set, weight := range s.Weights {
+			out.Weights[set] = weight
+		}
+	}
+	if s.AliasTarget != nil {
+		target := *s.AliasTarget
+		out.AliasTarget = &target
+	}
 	out.Paths = append([]string(nil), s.Paths...)
 	out.Command = append([]string(nil), s.Command...)
 	out.Entrypoint = append([]string(nil), s.Entrypoint...)
@@ -612,6 +641,8 @@ func (s Step) Expand(values map[string]string) (Step, error) {
 			}
 			out.Inputs[name] = filled
 		}
+	case "route53-record":
+		problems = append(problems, out.expandRoute53Record(values)...)
 	case "run-job":
 		for name, value := range out.Inputs {
 			filled, err := Substitute(value, values)
@@ -692,6 +723,8 @@ func (s Step) CheckExpanded() []string {
 				problems = append(problems, fmt.Sprintf("paths item %q must start with / once the placeholders are filled in", p))
 			}
 		}
+	case "route53-record":
+		problems = append(problems, s.checkRoute53Expanded()...)
 	case "cf-origin":
 		if !distributionPattern.MatchString(s.Distribution) {
 			problems = append(problems, fmt.Sprintf("distribution %q is not a CloudFront distribution ARN (arn:aws:cloudfront::<account>:distribution/<id>) once the placeholders are filled in", s.Distribution))
@@ -905,6 +938,8 @@ func (s Step) AccountFields() map[string]string {
 		if account, ok := DistributionAccount(s.Distribution); ok {
 			add("distribution", account)
 		}
+	case "route53-record", "restore-route53-record":
+		add("zone_account", s.ZoneAccount)
 	}
 	return fields
 }
