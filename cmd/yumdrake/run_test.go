@@ -873,6 +873,40 @@ func TestDescribeStepSaysWhatTheLambdaStepsWillDo(t *testing.T) {
 	}
 }
 
+func TestDescribeStepSaysWhatAnHTTPRequestSendsAndThatItIsSentOnce(t *testing.T) {
+	step := stepmf.StepPlan{
+		Name: "status-page", Use: "http-request", Method: "POST", URL: "https://status.example.com/api/maintenance",
+		Headers:      map[string]string{"X-Source": "yumdrake-prod", "X-Alpha": "1"},
+		Secrets:      []stepmf.PlannedSecret{{Env: "Authorization", Name: "status_page_token", ARN: "arn:aws:secretsmanager:eu-west-1:111111111111:secret:x"}},
+		Body:         `{"state":"started"}`,
+		ExpectStatus: 201, ExpectText: "ok",
+	}
+	want := "POST https://status.example.com/api/maintenance\n" +
+		"      X-Alpha: 1\n" +
+		"      X-Source: yumdrake-prod\n" +
+		"      Authorization ← secret status_page_token\n" +
+		"      Body: {\"state\":\"started\"}\n" +
+		"      Expected: status 201 and the answer contains \"ok\".\n" +
+		"      Sent once; an unanswered request is never repeated.\n" +
+		"      It cannot be restored: to undo it, write the opposite request in on_failure."
+	if got := describeStep(step); got != want {
+		t.Errorf("describeStep = %q, want %q", got, want)
+	}
+
+	bare := stepmf.StepPlan{Name: "close", Use: "http-request", Method: "DELETE", URL: "https://status.example.com/w", ExpectStatus: 200}
+	got := describeStep(bare)
+	for _, fragment := range []string{"DELETE https://status.example.com/w", "No body is sent.", "Expected: status 200.", "Sent once; an unanswered request is never repeated."} {
+		if !strings.Contains(got, fragment) {
+			t.Errorf("describeStep = %q, want it to contain %q", got, fragment)
+		}
+	}
+
+	later := stepmf.StepPlan{Name: "close", Use: "http-request", Method: "PUT", URL: "https://x.example.com/w", Body: `{"id":"{{steps.build.id}}"}`, FillIn: []string{"body"}, ExpectStatus: 200}
+	if got := describeStep(later); !strings.Contains(got, `Body: {"id":"{steps.build.id}"}`) {
+		t.Errorf("describeStep = %q, want the output shown as written", got)
+	}
+}
+
 func TestDescribeRunTaskWithoutEntrypointIsUnchanged(t *testing.T) {
 	got := describeStep(stepmf.StepPlan{Name: "migrate", Use: "ecs-run-task", Command: []string{"./manage"}, Container: "app",
 		TaskDefinition: "arn:aws:ecs:eu-west-1:111122223333:task-definition/web:5"})
