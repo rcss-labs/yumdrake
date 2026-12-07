@@ -134,6 +134,10 @@ type Deps struct {
 	// Inventory returns the inventory snapshot the run was planned against; the
 	// step's vars come from it. Nil means no vars.
 	Inventory func(ctx context.Context, snapshotID int64) (spec.Inventory, error)
+	// SecretsAccount is Yumdrake's own AWS account (YUMDRAKE_SECRETS_ACCOUNT),
+	// where a step without run_in runs its task. "" skips the recheck of the
+	// accounts of the step's pinned secrets.
+	SecretsAccount string
 	// Region is the runner's region, put in the task's log configuration.
 	Region         string
 	PollEvery      time.Duration // default 5s
@@ -342,6 +346,9 @@ func stepParameters(snapshot []byte, name string) spec.Step {
 // run is the step: reuse a cached build, or run the code in a task, retrying
 // after Spot interruptions.
 func (l *leg) run() queue.Outcome {
+	if out := l.checkSecretAccounts(); out != nil {
+		return *out
+	}
 	vars, out := l.variables()
 	if out != nil {
 		return *out

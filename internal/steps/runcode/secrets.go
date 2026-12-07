@@ -2,6 +2,7 @@ package runcode
 
 import (
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/steps/resolve"
+	"github.com/rcss-labs/yumdrake/internal/store"
 )
 
 // A step's secrets reach the task in two ways that never meet Yumdrake's data:
@@ -106,6 +108,39 @@ func regionOf(arn string) string {
 		return ""
 	}
 	return parts[3]
+}
+
+// SecretAccountMatchesTask returns an error when the pinned ARN of a step's
+// secret is in another account than the one the step's task runs in. The plan
+// checks this too; the runner repeats it because the manifest is what a leg
+// trusts. ownAccount is Yumdrake's, where a step without run_in runs.
+func SecretAccountMatchesTask(arn, secretName, stepName, taskAccount, ownAccount string) error {
+	secretAccount, wellFormed := store.SecretARNAccount(arn)
+	if !wellFormed {
+		return fmt.Errorf("the pinned ARN of secret %q is not a Secrets Manager ARN", secretName)
+	}
+	if problem := store.SecretTaskAccountProblem(secretName, secretAccount, stepName, taskAccount, ownAccount); problem != "" {
+		return errors.New(problem)
+	}
+	return nil
+}
+
+// checkSecretAccounts fails the leg before anything starts when a pinned secret
+// is not in the account the task runs in. Until run_in legs exist, the task
+// always runs in Yumdrake's own account.
+func (l *leg) checkSecretAccounts() *queue.Outcome {
+	own := l.x.d.SecretsAccount
+	if own == "" {
+		return nil
+	}
+	for _, secret := range l.plan.Secrets {
+		if err := SecretAccountMatchesTask(secret.ARN, secret.Name, l.step.Name, own, own); err != nil {
+			l.env.Log("error", err.Error()+"; the code was not started.")
+			out := end("failed", err.Error(), "the plan pinned a secret that is not in the account the task runs in")
+			return &out
+		}
+	}
+	return nil
 }
 
 // loadMasks reads the value of each of the step's secrets, to mask it in the

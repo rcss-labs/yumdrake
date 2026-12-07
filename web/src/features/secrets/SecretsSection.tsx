@@ -36,7 +36,8 @@ export function arnProblem(arn: string, account: string, prefix: string): string
   if (arn.trim().length > MAX_ARN || !match) {
     return `ARN must be a Secrets Manager ARN, like arn:aws:secretsmanager:eu-west-1:${account}:secret:${prefix === ANY_SECRET_NAME ? '' : prefix}name-AbC123`
   }
-  if (match[1] !== account) return `ARN must be in AWS account ${account}`
+  // The account is not checked here: besides Yumdrake's own it may be any account of the
+  // inventory that is not read-only, which only the server knows.
   if (prefix === ANY_SECRET_NAME) return ''
   const secretName = match[2] ?? ''
   if (!secretName.startsWith(prefix) || secretName.length === prefix.length) {
@@ -193,7 +194,7 @@ export function SecretsSection({ readOnly = false }: { readOnly?: boolean }) {
           <p>Secrets cannot be added yet: set YUMDRAKE_SECRETS_ACCOUNT on the orchestrator to the AWS account Yumdrake runs in.</p>
         ) : (
           <p>
-            Yumdrake stores only the reference. Put the value in AWS Secrets Manager under {prefix === ANY_SECRET_NAME ? 'any secret name' : prefix} in account {account}.
+            Yumdrake stores only the reference. Put the value in AWS Secrets Manager under {prefix === ANY_SECRET_NAME ? 'any secret name' : prefix} in account {account} or in the account of an environment. A step can only use a secret of the account its task runs in.
           </p>
         )}
       </div>

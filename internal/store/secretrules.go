@@ -3,8 +3,11 @@ package store
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/rcss-labs/yumdrake/internal/spec"
 )
 
 const (
@@ -53,6 +56,74 @@ func isControl(r rune) bool { return r < 0x20 || r == 0x7f || (r >= 0x80 && r <=
 // prefix is AnySecretName). It never repeats
 // the submitted text, and it does not ask AWS anything.
 func SecretARNProblem(arn, account, prefix string) string {
+	return secretARNProblem(arn, account, prefix, func(arnAccount string) string {
+		if arnAccount != account {
+			return fmt.Sprintf("arn must be in AWS account %s, the account Yumdrake runs in", account)
+		}
+		return ""
+	})
+}
+
+// SecretARNProblemInInventory is SecretARNProblem for a secret that may also
+// live in an account of inv that is not read-only: the prefix rule is the same
+// in every account.
+func SecretARNProblemInInventory(arn, ownAccount, prefix string, inv spec.Inventory) string {
+	return secretARNProblem(arn, ownAccount, prefix, func(arnAccount string) string {
+		if SecretAccountAllowed(arnAccount, ownAccount, inv) {
+			return ""
+		}
+		message := fmt.Sprintf("arn must be in AWS account %s, the account Yumdrake runs in", ownAccount)
+		if others := environmentAccounts(ownAccount, inv); len(others) > 0 {
+			message += ", or in an account of the inventory that is not read-only (" + strings.Join(others, ", ") + ")"
+		}
+		return message
+	})
+}
+
+// SecretAccountAllowed reports whether a secret may live in arnAccount: Yumdrake's
+// own account, or an account of the inventory that is not read-only.
+func SecretAccountAllowed(arnAccount, ownAccount string, inv spec.Inventory) bool {
+	return arnAccount == ownAccount || slices.Contains(environmentAccounts(ownAccount, inv), arnAccount)
+}
+
+// environmentAccounts lists the accounts of inv's environments except the
+// read-only ones and ownAccount, in file order and without repeats.
+func environmentAccounts(ownAccount string, inv spec.Inventory) []string {
+	var accounts []string
+	for _, environment := range inv.Environments {
+		account := environment.AWSAccount
+		if account != ownAccount && !slices.Contains(inv.ReadOnlyAccounts, account) && !slices.Contains(accounts, account) {
+			accounts = append(accounts, account)
+		}
+	}
+	return accounts
+}
+
+// SecretARNAccount returns the account of a well-formed Secrets Manager ARN.
+func SecretARNAccount(arn string) (string, bool) {
+	m := secretARNPattern.FindStringSubmatch(arn)
+	if m == nil || len(arn) > maxSecretARNLength {
+		return "", false
+	}
+	return m[1], true
+}
+
+// SecretTaskAccountProblem returns what is wrong with a step using a secret
+// that lives in secretAccount when the step's task runs in taskAccount, or "".
+// A step may only use a secret of the account its task runs in; ownAccount is
+// Yumdrake's, where a step without run_in runs.
+func SecretTaskAccountProblem(secretName, secretAccount, stepName, taskAccount, ownAccount string) string {
+	if secretAccount == taskAccount {
+		return ""
+	}
+	where := "account " + taskAccount
+	if taskAccount == ownAccount {
+		where = "Yumdrake's own account"
+	}
+	return fmt.Sprintf("secret %q is in account %s, but step %q runs in %s", secretName, secretAccount, stepName, where)
+}
+
+func secretARNProblem(arn, exampleAccount, prefix string, accountProblem func(arnAccount string) string) string {
 	m := secretARNPattern.FindStringSubmatch(arn)
 	switch {
 	case len(arn) > maxSecretARNLength, m == nil:
@@ -60,9 +131,9 @@ func SecretARNProblem(arn, account, prefix string) string {
 		if prefix == AnySecretName {
 			example = ""
 		}
-		return "arn must be a Secrets Manager ARN such as arn:aws:secretsmanager:eu-west-1:" + account + ":secret:" + example + "name-AbC123"
-	case m[1] != account:
-		return fmt.Sprintf("arn must be in AWS account %s, the account Yumdrake runs in", account)
+		return "arn must be a Secrets Manager ARN such as arn:aws:secretsmanager:eu-west-1:" + exampleAccount + ":secret:" + example + "name-AbC123"
+	case accountProblem(m[1]) != "":
+		return accountProblem(m[1])
 	case prefix == AnySecretName:
 		return ""
 	case !strings.HasPrefix(m[2], prefix) || len(m[2]) == len(prefix):

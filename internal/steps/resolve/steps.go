@@ -166,6 +166,11 @@ func (s *serviceRun) planSecrets(ctx context.Context, step spec.Step, plan *mani
 		s.add(&s.core, name, "failed", "the step uses secrets, but YUMDRAKE_SECRETS_ACCOUNT is not set on the runner")
 		return
 	}
+	// A step may only use a secret of the account its task runs in.
+	taskAccount := d.SecretsAccount
+	if step.RunIn != "" {
+		taskAccount = s.r.run.AWSAccount
+	}
 	var lines, problems []string
 	var pinned []manifest.PlannedSecret
 	for _, env := range sortedKeys(step.Secrets) {
@@ -181,7 +186,15 @@ func (s *serviceRun) planSecrets(ctx context.Context, step spec.Step, plan *mani
 		case err != nil:
 			problems = append(problems, fmt.Sprintf("secret %q could not be read", secretName))
 		default:
-			if problem := store.SecretARNProblem(secret.ARN, d.SecretsAccount, d.SecretsPrefix); problem != "" {
+			secretAccount, wellFormed := store.SecretARNAccount(secret.ARN)
+			if !wellFormed {
+				secretAccount = taskAccount // the shape problem below is the one to report
+			}
+			if problem := store.SecretTaskAccountProblem(secretName, secretAccount, step.Name, taskAccount, d.SecretsAccount); problem != "" {
+				problems = append(problems, problem)
+				continue
+			}
+			if problem := store.SecretARNProblem(secret.ARN, secretAccount, d.SecretsPrefix); problem != "" {
 				problems = append(problems, fmt.Sprintf("secret %q is not usable here: %s", secretName, problem))
 				continue
 			}

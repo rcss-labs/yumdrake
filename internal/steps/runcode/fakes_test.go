@@ -579,9 +579,11 @@ type harness struct {
 	env     *runnertest.Env
 	cfg     config.RunCode
 	step    spec.Step
-	plan    manifest.StepPlan
-	others  []manifest.StepPlan
-	jobStep []spec.Step
+	// secretsAccount is Yumdrake's own account on the runner; "" skips the secret account recheck.
+	secretsAccount string
+	plan           manifest.StepPlan
+	others         []manifest.StepPlan
+	jobStep        []spec.Step
 	// producers are the names of the seeded steps the step under test needs.
 	producers []string
 	vars      map[string]string
@@ -732,7 +734,7 @@ func (h *harness) executeAs(runID int64) queue.Outcome {
 	h.env.PresetOps = append(h.env.PresetOps, h.pre...)
 	h.pre = nil
 	deps := Deps{
-		Config: h.cfg, ECS: h.ecs, Logs: h.logs, Presign: h.presign, Store: h.store, Secrets: h.sm,
+		Config: h.cfg, ECS: h.ecs, Logs: h.logs, Presign: h.presign, Store: h.store, Secrets: h.sm, SecretsAccount: h.secretsAccount,
 		Workspace: WorkspaceDeps{Bucket: "yd-ws", Prefix: "yd/"},
 		Inventory: func(context.Context, int64) (spec.Inventory, error) {
 			return spec.Inventory{Services: map[string]spec.Service{"web": {Environments: map[string]spec.ServiceEnv{"prod": {Vars: h.vars}}}}}, nil

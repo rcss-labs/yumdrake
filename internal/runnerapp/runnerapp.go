@@ -234,9 +234,10 @@ func registerGenericSteps(cfg config.Runner, id identity, pool *pgxpool.Pool, co
 			Bucket: cfg.Workspace.Bucket, Prefix: cfg.Workspace.Prefix,
 			Limits: workspace.Limits{MaxUnpackedBytes: cfg.Workspace.MaxUnpackedBytes, MaxEntries: cfg.Workspace.MaxEntries},
 		},
-		Inventory: inventoryOf(pool),
-		Region:    id.awsConfig.Region,
-		PollEvery: cfg.RolloutPoll,
+		Inventory:      inventoryOf(pool),
+		SecretsAccount: cfg.JobSecretsAccount,
+		Region:         id.awsConfig.Region,
+		PollEvery:      cfg.RolloutPoll,
 	}))
 	workspaceDeps := s3publish.WorkspaceDeps{
 		Client: clientOf(id.awsConfig), Bucket: cfg.Workspace.Bucket, Prefix: cfg.Workspace.Prefix,

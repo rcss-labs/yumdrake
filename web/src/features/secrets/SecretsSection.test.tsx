@@ -39,7 +39,7 @@ describe('the Secrets section', () => {
   it('says that only the reference is stored and where the value goes', async () => {
     await openSection()
     expect(
-      screen.getByText('Yumdrake stores only the reference. Put the value in AWS Secrets Manager under yumdrake-jobs/ in account 111122223333.'),
+      screen.getByText('Yumdrake stores only the reference. Put the value in AWS Secrets Manager under yumdrake-jobs/ in account 111122223333 or in the account of an environment. A step can only use a secret of the account its task runs in.'),
     ).toBeInTheDocument()
   })
 
@@ -47,7 +47,7 @@ describe('the Secrets section', () => {
     mockState().secretsSettings = { account: '111122223333', prefix: '*' }
     await openSection()
     expect(
-      screen.getByText('Yumdrake stores only the reference. Put the value in AWS Secrets Manager under any secret name in account 111122223333.'),
+      screen.getByText('Yumdrake stores only the reference. Put the value in AWS Secrets Manager under any secret name in account 111122223333 or in the account of an environment. A step can only use a secret of the account its task runs in.'),
     ).toBeInTheDocument()
     const arn = 'arn:aws:secretsmanager:eu-west-1:111122223333:secret:prod/api-AbC123'
     const form = await fillAddForm({ name: 'api_key', label: 'Partner API key', arn })
@@ -116,11 +116,6 @@ describe('the Secrets section', () => {
       ['a long label', { name: 'api_key', label: 'x'.repeat(201), arn: goodArn }, 'Label is at most 200 characters'],
       ['no ARN', { name: 'api_key', label: 'L' }, /ARN must be a Secrets Manager ARN/],
       [
-        'an ARN from another account',
-        { name: 'api_key', label: 'L', arn: 'arn:aws:secretsmanager:eu-west-1:999999999999:secret:yumdrake-jobs/api-AbC123' },
-        'ARN must be in AWS account 111122223333',
-      ],
-      [
         'an ARN outside the prefix',
         { name: 'api_key', label: 'L', arn: 'arn:aws:secretsmanager:eu-west-1:111122223333:secret:prod/api-AbC123' },
         'The secret name in the ARN must start with yumdrake-jobs/',
@@ -173,16 +168,6 @@ describe('the Secrets section', () => {
           { label: 'Primary database', arn: 'arn:aws:secretsmanager:eu-west-1:111122223333:secret:yumdrake-jobs/db/password-AbC123' },
         ],
       ])
-    })
-
-    it('refuses an ARN from another account without asking the server', async () => {
-      const form = await openEdit('db_password')
-      const arn = within(form).getByLabelText('ARN')
-      await userEvent.clear(arn)
-      await userEvent.type(arn, 'arn:aws:secretsmanager:eu-west-1:999999999999:secret:yumdrake-jobs/x-AbC123')
-      await userEvent.click(within(form).getByRole('button', { name: 'Save changes' }))
-      expect(await within(form).findByText('ARN must be in AWS account 111122223333')).toBeInTheDocument()
-      expect(writes()).toEqual([])
     })
 
     it('refuses an empty label', async () => {
