@@ -308,12 +308,12 @@ func TestSecretInAnInventoryAccountIsAcceptedOnCreateAndUpdate(t *testing.T) {
 	const (
 		envAccount      = "444455556666"
 		readOnlyAccount = "777788889999"
-		envSecretARN    = "arn:aws:secretsmanager:eu-west-1:444455556666:secret:yumdrake-jobs/db-AbC123"
+		envJobARN    = "arn:aws:secretsmanager:eu-west-1:444455556666:secret:yumdrake-jobs/db-AbC123"
 		readOnlyARN     = "arn:aws:secretsmanager:eu-west-1:777788889999:secret:yumdrake-jobs/db-AbC123"
 	)
 	h := secretsHarness(t)
 	// No inventory is active yet: only Yumdrake's own account is allowed.
-	code, got := h.do("POST", "/api/v1/admin/secrets", map[string]any{"name": "a", "label": "L", "arn": envSecretARN})
+	code, got := h.do("POST", "/api/v1/admin/secrets", map[string]any{"name": "a", "label": "L", "arn": envJobARN})
 	if code != http.StatusBadRequest {
 		t.Fatalf("without an active inventory: %d %v, want 400", code, got)
 	}
@@ -325,14 +325,14 @@ func TestSecretInAnInventoryAccountIsAcceptedOnCreateAndUpdate(t *testing.T) {
 	if _, err := store.ActivateSnapshot(context.Background(), h.pool, "inv1", mustMarshal(t, inventory), nil, time.Now()); err != nil {
 		t.Fatalf("ActivateSnapshot: %v", err)
 	}
-	h.createSecret("a", "L", envSecretARN)
+	h.createSecret("a", "L", envJobARN)
 	code, got = h.do("POST", "/api/v1/admin/secrets", map[string]any{"name": "b", "label": "L", "arn": readOnlyARN})
 	if code != http.StatusBadRequest || !strings.Contains(errorMessage(got), envAccount) {
 		t.Errorf("read-only account: %d %v, want 400 naming the allowed accounts", code, got)
 	}
 	own := h.createSecret("c", "L", dbSecretARN)
 	path := "/api/v1/admin/secrets/" + jsonID(own["id"])
-	h.mustDo("PATCH", path, map[string]any{"arn": envSecretARN}, http.StatusOK)
+	h.mustDo("PATCH", path, map[string]any{"arn": envJobARN}, http.StatusOK)
 	if code, got = h.do("PATCH", path, map[string]any{"arn": readOnlyARN}); code != http.StatusBadRequest {
 		t.Errorf("update to a read-only account: %d %v, want 400", code, got)
 	}

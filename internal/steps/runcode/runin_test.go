@@ -21,8 +21,8 @@ import (
 const (
 	// environmentAccount is the account of the harness's run.
 	environmentAccount = "222222222222"
-	envSecretARN       = "arn:aws:secretsmanager:eu-central-1:222222222222:secret:yumdrake-jobs/db_dump-AbC123"
-	envSecretARN2      = "arn:aws:secretsmanager:eu-central-1:222222222222:secret:yumdrake-jobs/api_key-XyZ789"
+	envJobARN       = "arn:aws:secretsmanager:eu-central-1:222222222222:secret:yumdrake-jobs/db_dump-AbC123"
+	envJobARN2      = "arn:aws:secretsmanager:eu-central-1:222222222222:secret:yumdrake-jobs/api_key-XyZ789"
 )
 
 // remoteAccount is the environment's account as the runner reaches it through
@@ -94,10 +94,10 @@ func (h *harness) ownAccountUntouched(t *testing.T) {
 }
 
 func TestRunInUsesLocation(t *testing.T) {
-	envSecret := withSecret("DUMP_KEY", "db_dump", envSecretARN, "dump-key-value-1")
+	envSecret := withSecret("DUMP_KEY", "db_dump", envJobARN, "dump-key-value-1")
 	h := newHarness(t, withRunLocation(aiUse1), envSecret)
 	h.sm.values = nil // the own identity holds nothing: every read must go to the account
-	h.remote.sm.values[envSecretARN] = "dump-key-value-1"
+	h.remote.sm.values[envJobARN] = "dump-key-value-1"
 	h.remote.ecs.scripts = []script{{exit: exitOf(0), stopCode: ecstypes.TaskStopCodeEssentialContainerExited, produce: true, logs: []string{"dumping dump-key-value-1 now", "done"}}}
 
 	wantState(t, h.execute(), "succeeded")
@@ -115,7 +115,7 @@ func TestRunInUsesLocation(t *testing.T) {
 		if options["awslogs-group"] != "/ai/run-code" || options["awslogs-region"] != "us-east-1" {
 			t.Errorf("log configuration = %v (family %s)", options, family)
 		}
-		if len(container.Secrets) != 1 || aws.ToString(container.Secrets[0].ValueFrom) != envSecretARN {
+		if len(container.Secrets) != 1 || aws.ToString(container.Secrets[0].ValueFrom) != envJobARN {
 			t.Errorf("secrets = %+v", container.Secrets)
 		}
 	}
@@ -131,7 +131,7 @@ func TestRunInUsesLocation(t *testing.T) {
 	if remote.logs.calls == 0 {
 		t.Error("the task's log was not read from the account's Logs")
 	}
-	if len(remote.sm.calls) != 1 || remote.sm.calls[0].ARN != envSecretARN || remote.sm.calls[0].Region != "eu-central-1" {
+	if len(remote.sm.calls) != 1 || remote.sm.calls[0].ARN != envJobARN || remote.sm.calls[0].Region != "eu-central-1" {
 		t.Errorf("secret reads in the account = %v", remote.sm.calls)
 	}
 	// The workspace stays in the runner's bucket and reaches the task through its own presigner.
@@ -259,14 +259,14 @@ func runSecretManifest(t *testing.T) []byte {
 	t.Helper()
 	m := manifest.Manifest{RunID: 5, AWSAccount: environmentAccount, Services: []manifest.Service{{Name: "web", Steps: []manifest.StepPlan{
 		{Name: "prepare", Use: "run-code", Secrets: []manifest.PlannedSecret{{Env: "NPM_TOKEN", Name: "npm_token", ARN: npmARN}}},
-		{Name: "dump", Use: "run-code", Secrets: []manifest.PlannedSecret{{Env: "DUMP_KEY", Name: "db_dump", ARN: envSecretARN}}},
+		{Name: "dump", Use: "run-code", Secrets: []manifest.PlannedSecret{{Env: "DUMP_KEY", Name: "db_dump", ARN: envJobARN}}},
 	}}}}
 	return mustJSON(t, m)
 }
 
 func TestRunSecretsAreReadWithTheIdentityOfEachSecretsAccount(t *testing.T) {
 	own := &fakeSecrets{values: map[string]string{npmARN: "own-token-1234"}}
-	remote := &remoteAccount{sm: &fakeSecrets{values: map[string]string{envSecretARN: "env-key-98765"}}, ecs: &fakeECS{}, logs: &fakeLogs{}}
+	remote := &remoteAccount{sm: &fakeSecrets{values: map[string]string{envJobARN: "env-key-98765"}}, ecs: &fakeECS{}, logs: &fakeLogs{}}
 	secrets := NewAccountSecrets(own, "123456789012", remote.credentials, remote.clients)
 
 	holds, err := RunSecretCheck(secrets)(context.Background(), runSecretManifest(t))
@@ -279,7 +279,7 @@ func TestRunSecretsAreReadWithTheIdentityOfEachSecretsAccount(t *testing.T) {
 	if len(own.calls) != 1 || own.calls[0].ARN != npmARN {
 		t.Errorf("own identity read %v", own.calls)
 	}
-	if len(remote.sm.calls) != 1 || remote.sm.calls[0] != (secretCall{ARN: envSecretARN, Region: "eu-central-1"}) {
+	if len(remote.sm.calls) != 1 || remote.sm.calls[0] != (secretCall{ARN: envJobARN, Region: "eu-central-1"}) {
 		t.Errorf("the account's role read %v", remote.sm.calls)
 	}
 	if len(remote.signIns) != 1 || remote.signIns[0] != environmentAccount+" eu-central-1 yumdrake-runner-run-5" {
@@ -300,7 +300,7 @@ func TestRunSecretsAreReadWithTheIdentityOfEachSecretsAccount(t *testing.T) {
 		}
 	})
 	t.Run("a read the role may not do fails with the code and never the value", func(t *testing.T) {
-		remote.sm.errs = map[string]error{envSecretARN: refusal(403, "AccessDeniedException")}
+		remote.sm.errs = map[string]error{envJobARN: refusal(403, "AccessDeniedException")}
 		_, err := RunSecretCheck(secrets)(context.Background(), runSecretManifest(t))
 		if err == nil || !strings.Contains(err.Error(), "AccessDeniedException") || !strings.Contains(err.Error(), `"db_dump"`) {
 			t.Fatalf("err = %v", err)
@@ -321,10 +321,10 @@ func TestRunSecretsAreReadWithTheIdentityOfEachSecretsAccount(t *testing.T) {
 func TestTheLegReadsEachOfItsSecretsWithTheMatchingIdentity(t *testing.T) {
 	h := newHarness(t, withRunLocation(aiUse1))
 	h.secrets = []manifest.PlannedSecret{
-		{Env: "DUMP_KEY", Name: "db_dump", ARN: envSecretARN},
-		{Env: "API_KEY", Name: "api_key", ARN: envSecretARN2},
+		{Env: "DUMP_KEY", Name: "db_dump", ARN: envJobARN},
+		{Env: "API_KEY", Name: "api_key", ARN: envJobARN2},
 	}
-	h.remote.sm.values[envSecretARN], h.remote.sm.values[envSecretARN2] = "dump-key-value-1", "api-key-value-22"
+	h.remote.sm.values[envJobARN], h.remote.sm.values[envJobARN2] = "dump-key-value-1", "api-key-value-22"
 	wantState(t, h.execute(), "succeeded")
 	if len(h.remote.sm.calls) != 2 {
 		t.Errorf("reads in the account = %v", h.remote.sm.calls)
@@ -343,8 +343,8 @@ func TestARunInLegRefusesASecretOfAnotherAccount(t *testing.T) {
 
 func TestRunInReadOfAnotherAccountsSecretDeniedNamesTheDeploymentRole(t *testing.T) {
 	h := newHarness(t, withRunLocation(aiUse1))
-	h.secrets = []manifest.PlannedSecret{{Env: "DUMP_KEY", Name: "db_dump", ARN: envSecretARN}}
-	h.remote.sm.errs = map[string]error{envSecretARN: refusal(403, "AccessDeniedException")}
+	h.secrets = []manifest.PlannedSecret{{Env: "DUMP_KEY", Name: "db_dump", ARN: envJobARN}}
+	h.remote.sm.errs = map[string]error{envJobARN: refusal(403, "AccessDeniedException")}
 	out := h.execute()
 	wantState(t, out, "failed")
 	text := out.FailureShort + " " + out.FailureDetail + " " + h.lines()
