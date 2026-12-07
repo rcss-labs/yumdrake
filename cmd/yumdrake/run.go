@@ -469,6 +469,8 @@ func describeAction(step stepmf.StepPlan) string {
 			pin.Behaviour, step.Distribution, pin.BackTo, pin.SourceRun, pin.SetOrigin)
 	case "ec2-action":
 		return describeInstances(step)
+	case "rds-action":
+		return describeDatabases(step)
 	case "asg-action":
 		return describeGroups(step)
 	case "lambda-deploy":
@@ -586,7 +588,8 @@ func describeWorkflow(step stepmf.StepPlan) string {
 	return fmt.Sprintf("Start workflow %s of %s at %s %s, and wait for its run; only a run that ends in success passes. A start that got no answer is never started twice. %s", step.Workflow, step.Repo, step.Ref, inputs, notRestored)
 }
 
-// notRestored ends the line of every EC2, Auto Scaling, ecs-scale and ecs-run-task step: a run of these is never offered a Restore.
+// notRestored ends the line of every EC2, RDS reboot and snapshot, Auto Scaling, ecs-scale and ecs-run-task step: a run of these is never offered a Restore.
+// An RDS stop or start ends with its own line that says the same.
 const notRestored = "Not covered by Restore."
 
 func plural(n int, one, many string) string {
@@ -610,6 +613,69 @@ func describeInstances(step stepmf.StepPlan) string {
 		text += fmt.Sprintf("\n      %s, %s", name, instance.State)
 	}
 	return text + "\n      " + notRestored
+}
+
+func describeDatabases(step stepmf.StepPlan) string {
+	verb := map[string]string{"stop": "Stop", "start": "Start", "reboot": "Reboot", "snapshot": "Take a snapshot of"}[step.Do]
+	if verb == "" {
+		return step.Use
+	}
+	text := verb + " " + plural(len(step.Databases), "RDS database", "RDS databases")
+	for _, database := range step.Databases {
+		text += "\n      " + describeDatabase(step.Do, database)
+		if step.Do == "snapshot" && database.Snapshots > 0 {
+			text += "\n      " + plural(database.Snapshots, "snapshot taken by Yumdrake exists for "+database.ID, "snapshots taken by Yumdrake exist for "+database.ID)
+		}
+	}
+	for _, member := range step.LeftOut {
+		text += fmt.Sprintf("\n      %s is part of cluster %s; handled through the cluster", member.ID, member.Cluster)
+	}
+	switch step.Do {
+	case "stop":
+		return text + "\n      RDS starts a stopped database again by itself after 7 days; run this job at least weekly to keep it stopped." +
+			"\n      Not covered by Restore; a job with do: start starts the databases again."
+	case "start":
+		return text + "\n      Not covered by Restore; a job with do: start starts the databases again."
+	}
+	return text + "\n      " + notRestored
+}
+
+// describeDatabase names one database with its kind, engine and state, and says what the step will do with it.
+func describeDatabase(do string, database stepmf.PinnedDatabase) string {
+	name := database.ID + " (" + database.Kind
+	if database.Engine != "" {
+		name += ", " + database.Engine
+	}
+	name += ")"
+	return fmt.Sprintf("%s, %s: %s", name, database.State, databaseAction(do, database))
+}
+
+func databaseAction(do string, database stepmf.PinnedDatabase) string {
+	switch do {
+	case "stop":
+		switch database.State {
+		case "available":
+			return "will be stopped"
+		case "stopped":
+			return "already stopped; left alone"
+		case "stopping":
+			return "already stopping; left alone"
+		}
+		return "will be stopped once it is available"
+	case "start":
+		switch database.State {
+		case "stopped":
+			return "will be started"
+		case "stopping":
+			return "will be started once it is stopped"
+		}
+		return "already running; left alone"
+	case "reboot":
+		return "will be rebooted"
+	case "snapshot":
+		return "snapshot " + database.Snapshot
+	}
+	return ""
 }
 
 // ruleKind is how a rule says when it fires.
