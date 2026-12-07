@@ -86,7 +86,7 @@ func (p *parser) httpRequestURL(node *yaml.Node, sendsSecrets bool) string {
 		p.add(node.Line, "url %s is invalid: expected an http:// or https:// address", excerpt(value))
 	case len(names) > 0:
 		if sendsSecrets && strings.HasPrefix(value, "http://") {
-			p.add(node.Line, "url %s", httpRequestHTTPSWithSecrets)
+			p.add(node.Line, "url %s", httpsOnlyProblem)
 		}
 	default:
 		if problem := HTTPRequestURLProblem(value, sendsSecrets); problem != "" {

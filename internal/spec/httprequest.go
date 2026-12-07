@@ -74,9 +74,9 @@ func shortDuration(d time.Duration) string {
 	return text
 }
 
-// httpRequestHTTPSWithSecrets is the problem of a plain-http address on a step
+// httpsOnlyProblem is the problem of a plain-http address on a step
 // that sends secrets.
-const httpRequestHTTPSWithSecrets = "must be an https address when the step sends secrets"
+const httpsOnlyProblem = "must be an https address when the step sends secrets"
 
 // HTTPRequestURLProblem says what is wrong with the address of an http-request
 // step, or "". Like WebhookURLProblem it names the problem as it would follow
@@ -100,11 +100,11 @@ func HTTPRequestURLProblem(raw string, sendsSecrets bool) string {
 	case "https":
 	case "http":
 		if sendsSecrets {
-			return httpRequestHTTPSWithSecrets
+			return httpsOnlyProblem
 		}
 	default:
 		if sendsSecrets {
-			return httpRequestHTTPSWithSecrets
+			return httpsOnlyProblem
 		}
 		return "must be an http or https address"
 	}
