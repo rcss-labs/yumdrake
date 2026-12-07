@@ -1131,6 +1131,7 @@ func TestReadOnlyAccountsAreKeptInTheActiveInventory(t *testing.T) {
 	h.configureInventory()
 	h.pushInventory("c1")
 	accounts := string(fixture(t, "accounts.yaml")) + "  - aws_account: \"999999999999\"\n    read_only: true\n"
+	accounts = strings.Replace(accounts, "  - aws_account: \"111111111111\"\n", "  - aws_account: \"111111111111\"\n    run_locations:\n      ai-use1:\n        region: us-east-1\n        cluster: yumdrake-tasks\n        subnets: [subnet-aaa]\n        security_groups: [sg-bbb]\n        execution_role: arn:aws:iam::111111111111:role/exec\n        log_group: /yumdrake/tasks\n", 1)
 	h.src.put(invRepo, "c1", invPath+"/accounts.yaml", []byte(accounts))
 	h.src.put(invRepo, "c1", invPath+"/services/site.yaml", []byte("apiVersion: yumdrake/v1\nkind: Service\nname: site\nversions:\n  from: s3://builds/{version}/site.zip\n  account: \"999999999999\"\nenvironments:\n  hetzner-01:\n    vars:\n      bucket: b-1\n"))
 	if err := h.syncAll(); err != nil {
@@ -1142,5 +1143,8 @@ func TestReadOnlyAccountsAreKeptInTheActiveInventory(t *testing.T) {
 	inv := h.inventoryOf(h.active())
 	if len(inv.ReadOnlyAccounts) != 1 || inv.ReadOnlyAccounts[0] != "999999999999" {
 		t.Errorf("ReadOnlyAccounts = %v, want [999999999999]", inv.ReadOnlyAccounts)
+	}
+	if location, found := inv.RunLocation("111111111111", "ai-use1"); !found || location.Cluster != "yumdrake-tasks" {
+		t.Errorf("stored inventory run location = %+v, found %v", location, found)
 	}
 }

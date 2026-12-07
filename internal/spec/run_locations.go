@@ -20,6 +20,8 @@ var (
 	regionPattern     = regexp.MustCompile(`^[a-z]{2}(-[a-z]+)+-\d+$`)
 	subnetPattern     = regexp.MustCompile(`^subnet-[0-9a-f]+$`)
 	securityGroupID   = regexp.MustCompile(`^sg-[0-9a-f]+$`)
+	clusterPattern    = regexp.MustCompile(`^[A-Za-z0-9_-]{1,255}$`)
+	logGroupPattern   = regexp.MustCompile(`^[A-Za-z0-9_/.#-]{1,512}$`)
 	iamRolePattern    = regexp.MustCompile(`^arn:aws:iam::(\d{12}):role/[\w+=,.@/-]+$`)
 )
 
@@ -73,9 +75,15 @@ func (p *parser) runLocation(n *yaml.Node, account, name string) RunLocation {
 	}
 	if node := required("cluster"); node != nil {
 		location.Cluster = text(node, "cluster")
+		if location.Cluster != "" && !clusterPattern.MatchString(location.Cluster) {
+			problem(node.Line, "cluster %q is not an ECS cluster name: use letters, digits, hyphens and underscores, at most 255 characters (not an ARN)", location.Cluster)
+		}
 	}
 	if node := required("log_group"); node != nil {
 		location.LogGroup = text(node, "log_group")
+		if location.LogGroup != "" && !logGroupPattern.MatchString(location.LogGroup) {
+			problem(node.Line, "log_group %q is not a CloudWatch Logs group name: use letters, digits and _-/.#, at most 512 characters (not an ARN)", location.LogGroup)
+		}
 	}
 	if node := required("subnets"); node != nil {
 		location.Subnets = p.idList(node, context, "subnets", subnetPattern, "subnet-", MaxSubnets)

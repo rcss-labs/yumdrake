@@ -91,6 +91,9 @@ func TestRunLocationRules(t *testing.T) {
 		{"execution role is not a role", replace("arn:aws:iam::111111111111:role/yumdrake-task-execution", "arn:aws:iam::111111111111:user/bob"), `run location "ai-use1": execution_role`},
 		{"task role of another account", replace("        log_group", "        task_role: arn:aws:iam::222222222222:role/t\n        log_group"), `run location "ai-use1": task_role is in account "222222222222"`},
 		{"capacity provider", replace("        log_group", "        capacity_provider: EC2\n        log_group"), `run location "ai-use1": capacity_provider`},
+		{"cluster ARN", replace("cluster: yumdrake-tasks", "cluster: arn:aws:ecs:us-east-1:222222222222:cluster/yumdrake-tasks"), `run location "ai-use1": cluster "arn:aws:ecs:us-east-1:222222222222:cluster/yumdrake-tasks" is not an ECS cluster name`},
+		{"log group ARN", replace("log_group: /yumdrake/tasks", "log_group: arn:aws:logs:us-east-1:222222222222:log-group:/yumdrake/tasks"), `run location "ai-use1": log_group "arn:aws:logs:us-east-1:222222222222:log-group:/yumdrake/task..." is not a CloudWatch Logs group name`},
+		{"cluster too long", replace("cluster: yumdrake-tasks", "cluster: "+strings.Repeat("a", 256)), `run location "ai-use1": cluster`},
 		{"bad location name", strings.Replace(aiUse1, "ai-use1", "Not_A_Name", 1), `account "111111111111": run location "Not_A_Name" is invalid`},
 	}
 	for _, tc := range cases {
@@ -117,6 +120,31 @@ accounts:
 		t.Fatalf("want one problem, got:\n%s", problemsText(problems))
 	}
 	expectProblem(t, problems, `account "111111111111" is read_only, so it cannot have run location "ai-use1"`)
+}
+
+func TestRunLocationNamesAcceptedShapes(t *testing.T) {
+	for _, tc := range []struct{ cluster, group string }{
+		{"yumdrake-tasks", "/yumdrake/tasks"},
+		{"Tasks_1", "yumdrake.tasks#a-b_c"},
+		{strings.Repeat("a", 255), "/" + strings.Repeat("g", 511)},
+	} {
+		text := strings.NewReplacer("yumdrake-tasks", tc.cluster, "/yumdrake/tasks", tc.group).Replace(aiUse1)
+		if _, problems := ParseAccountList("accounts.yaml", []byte(accountsWithLocations(text))); len(problems) > 0 {
+			t.Errorf("cluster %.20q, log group %.20q refused:\n%s", tc.cluster, tc.group, problemsText(problems))
+		}
+	}
+}
+
+func TestRunLocationsRefusedOnReadOnlyAccountInAnyForm(t *testing.T) {
+	for name, form := range map[string]string{"scalar": "nope", "empty mapping": "{}", "list": "[a]"} {
+		text := "apiVersion: yumdrake/v1\nkind: Accounts\naccounts:\n  - aws_account: \"111111111111\"\n    read_only: true\n    run_locations: " + form + "\n"
+		_, problems := ParseAccountList("accounts.yaml", []byte(text))
+		if len(problems) != 1 {
+			t.Errorf("%s: want one problem, got:\n%s", name, problemsText(problems))
+			continue
+		}
+		expectProblem(t, problems, `account "111111111111" is read_only, so it cannot have run_locations`)
+	}
 }
 
 func runInStep(extra string) string {
@@ -180,11 +208,10 @@ func runInInventory(t *testing.T, serviceEnvironments string) Inventory {
 	if len(problems) > 0 {
 		t.Fatalf("service: %v", problems)
 	}
-	inv, problems := BuildInventory("accounts.yaml", list.Environments, []Service{service}, list.ReadOnly...)
+	inv, problems := list.BuildInventory("accounts.yaml", []Service{service})
 	if len(problems) > 0 {
 		t.Fatalf("inventory: %v", problems)
 	}
-	inv.RunLocations = list.RunLocations
 	return inv
 }
 

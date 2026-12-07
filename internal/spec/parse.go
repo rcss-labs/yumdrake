@@ -904,8 +904,12 @@ func (p *parser) account(n *yaml.Node) (string, []Environment, bool, map[string]
 			p.add(fields["environments"].Line, "account %q is read_only, so it has no environments: remove environments or read_only", id)
 		}
 		if node := fields["run_locations"]; node != nil {
-			for _, key := range p.orderedKeys(node) {
+			keys := p.orderedKeys(node)
+			for _, key := range keys {
 				p.add(key.Line, "account %q is read_only, so it cannot have run location %q: nothing may change a read-only account", id, key.Value)
+			}
+			if len(keys) == 0 { // written as something other than a mapping, or empty
+				p.add(node.Line, "account %q is read_only, so it cannot have run_locations: nothing may change a read-only account", id)
 			}
 		}
 		return id, nil, true, nil

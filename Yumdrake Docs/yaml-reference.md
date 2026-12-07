@@ -101,11 +101,11 @@ accounts:
 | Field | Type | Required | Rules |
 | --- | --- | --- | --- |
 | `region` | string | Yes | An AWS region such as `eu-west-1`. |
-| `cluster` | string | Yes | The ECS cluster's name. |
+| `cluster` | string | Yes | The ECS cluster's name (letters, digits, hyphens and underscores, at most 255 characters), not an ARN. |
 | `subnets` | list | Yes | 1 to 16 subnet ids (`subnet-...`). |
 | `security_groups` | list | Yes | 1 to 5 security group ids (`sg-...`). |
 | `execution_role` | string | Yes | An IAM role ARN in the same account. ECS uses it to pull the image, write the log and read the job's secrets. |
-| `log_group` | string | Yes | The CloudWatch Logs group the task writes to. |
+| `log_group` | string | Yes | The CloudWatch Logs group's name (letters, digits and `_-/.#`, at most 512 characters), not an ARN. |
 | `task_role` | string | No | An IAM role ARN in the same account that the task runs as. |
 | `capacity_provider` | string | No | `FARGATE` (the default) or `FARGATE_SPOT`. |
 | `assign_public_ip` | boolean | No | Default `false`. |
