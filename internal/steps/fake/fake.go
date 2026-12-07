@@ -116,6 +116,8 @@ func deploySteps(r Registrar, f *fakes) {
 		{"cf-invalidation", "asking the pretend distribution to invalidate its paths", "the invalidation is complete"},
 		{"cf-origin", "pointing a behaviour of the pretend distribution at another origin", "the pretend distribution is deployed"},
 		{"restore-cf-origin", "pointing the pretend behaviour back at its previous origin", "the pretend behaviour is back"},
+		{"route53-record", "shifting the pretend record's weights or alias target", "the pretend record is in sync"},
+		{"restore-route53-record", "putting the pretend record back", "the pretend record is back"},
 		{"ec2-action", "starting, stopping or rebooting the pretend instances", "the pretend instances are in the wanted state"},
 		{"asg-action", "stopping, starting, resizing or refreshing the pretend groups", "the pretend groups are in the wanted state"},
 		{"events-rule", "switching the pretend rules off or on", "the pretend rules are in the wanted state"},

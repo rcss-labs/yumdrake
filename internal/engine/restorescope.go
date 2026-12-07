@@ -96,6 +96,78 @@ type OriginSource struct {
 	From, To string
 }
 
+// RecordOperations are the operation names that change a Route 53 record (a
+// route53-record, or a restore-route53-record). A service with one done has
+// records to put back. The name is the one route53record records; its tests
+// keep the two together.
+var RecordOperations = []string{"change-record"}
+
+// RestoreRoute53RecordUse is the internal action of a step that puts a record back.
+const RestoreRoute53RecordUse = "restore-route53-record"
+
+// RestoreRoute53RecordPrefix starts the name of each such step; the rest is the
+// name of the step of the source run it puts back.
+const RestoreRoute53RecordPrefix = "restore-route53-record-"
+
+// RestoreRoute53RecordStepName is the name of the restore step for a source step.
+func RestoreRoute53RecordStepName(sourceStep string) string {
+	return RestoreRoute53RecordPrefix + sourceStep
+}
+
+// RecordSource is a route53-record (or restore-route53-record) step of the run
+// being restored that changed records, as its operation recorded it.
+type RecordSource struct {
+	Step, Use string
+	Change    manifest.RecordChangeIntent
+}
+
+// RecordRestore is what a restore does for one record set (one zone, account,
+// name and type) however many steps changed it. For each set identifier Before
+// is what the run's last change left, which the record should hold now, and
+// After what it held before the run's first change, which is put back.
+// FirstStep is the source step that changed it first.
+type RecordRestore struct {
+	FirstStep                       string
+	Zone, Account, Name, Type, Mode string
+	Changes                         []manifest.RecordChange
+}
+
+// RecordRestores works out, from the sources in the order the run applied
+// them, one restore per record set, sorted by FirstStep.
+func RecordRestores(sources []RecordSource) []RecordRestore {
+	type recordKey struct{ zone, account, name, kind string }
+	var order []recordKey
+	byKey := map[recordKey]*RecordRestore{}
+	left := map[recordKey]map[string]int{} // per set identifier, the index in Changes
+	for _, source := range sources {
+		change := source.Change
+		key := recordKey{change.Zone, change.Account, spec.NormalizeRecordName(change.Name), change.Type}
+		restore := byKey[key]
+		if restore == nil {
+			restore = &RecordRestore{FirstStep: source.Step, Zone: change.Zone, Account: change.Account, Name: change.Name, Type: change.Type, Mode: change.Mode}
+			byKey[key] = restore
+			left[key] = map[string]int{}
+			order = append(order, key)
+		}
+		for _, c := range change.Changes {
+			// Before: what this change left; After: what the first change found.
+			i, seen := left[key][c.After.SetIdentifier]
+			if !seen {
+				left[key][c.After.SetIdentifier] = len(restore.Changes)
+				restore.Changes = append(restore.Changes, manifest.RecordChange{Before: c.After, After: c.Before})
+				continue
+			}
+			restore.Changes[i].Before = c.After
+		}
+	}
+	restores := make([]RecordRestore, 0, len(order))
+	for _, key := range order {
+		restores = append(restores, *byKey[key])
+	}
+	sort.SliceStable(restores, func(i, j int) bool { return restores[i].FirstStep < restores[j].FirstStep })
+	return restores
+}
+
 // PublishSource is a publish (or restore) step of the run being restored,
 // with the saved copy of the site it replaced.
 type PublishSource struct {
@@ -120,6 +192,9 @@ type RestoreScope struct {
 	Lambdas []LambdaSource
 	// Origins are the steps that switched the origin of a behaviour, by step name.
 	Origins []OriginSource
+	// Records are the steps that changed Route 53 records, in the order the run
+	// applied them.
+	Records []RecordSource
 }
 
 // RestoreScopes is the scope of every service a run changed.

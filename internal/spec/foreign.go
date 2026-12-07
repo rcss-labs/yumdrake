@@ -56,7 +56,7 @@ func (s Step) ChangeClass() (ChangeClass, error) {
 		return ChangesOwnAccountOnly, nil
 	case "verify", "run-code", "git-checkout", "slack-message", "log-check", "run-job":
 		return ChangesNoAccount, nil
-	case "s3-publish", "restore-publish", "cf-invalidation", "cf-origin", "restore-cf-origin":
+	case "s3-publish", "restore-publish", "cf-invalidation", "cf-origin", "restore-cf-origin", "route53-record", "restore-route53-record":
 		return MayChangeNamedAccount, nil
 	case "s3-action":
 		switch s.Do {
@@ -90,6 +90,8 @@ func (s Step) ChangedAccounts() []string {
 		account = s.ToAccount
 	case "cf-invalidation", "cf-origin", "restore-cf-origin":
 		account, _ = DistributionAccount(s.Distribution)
+	case "route53-record", "restore-route53-record":
+		account = s.ZoneAccount
 	}
 	if account == "" {
 		return nil

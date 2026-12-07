@@ -253,6 +253,12 @@ type StepPlan struct {
 	CFOrigin *PlannedOrigin `json:"cf_origin,omitempty"`
 	// RestoreCFOrigin is set for a restore-cf-origin step: the behaviour it points back.
 	RestoreCFOrigin *RestoreCFOrigin `json:"restore_cf_origin,omitempty"`
+	// route53-record and restore-route53-record: the record set the plan read
+	// and what the step changes in it (for a restore, Before is what the run
+	// left and After what the restore puts back).
+	Route53 *PlannedRecord `json:"route53,omitempty"`
+	// RestoreRoute53 is set for a restore-route53-record step: the run and step it undoes.
+	RestoreRoute53 *RestoreRoute53Source `json:"restore_route53,omitempty"`
 	// events-rule: the event bus (Region and Tags above are the selector), the
 	// rules the plan found and the rules matching the tags that AWS services
 	// manage and that are therefore left alone. The executor acts only on rules
@@ -345,6 +351,72 @@ type RestoreCFOrigin struct {
 	// BackToGroup and SetGroup say that BackTo or SetOrigin is an origin group.
 	BackToGroup bool `json:"back_to_group,omitempty"`
 	SetGroup    bool `json:"set_group,omitempty"`
+}
+
+// Route53Record is a whole record as Route 53 returned it, or as the step writes it.
+type Route53Record struct {
+	SetIdentifier string        `json:"set_identifier,omitempty"`
+	Weight        *int64        `json:"weight,omitempty"`
+	TTL           *int64        `json:"ttl,omitempty"`
+	Values        []string      `json:"values,omitempty"`
+	AliasTarget   *Route53Alias `json:"alias_target,omitempty"`
+	HealthCheckID string        `json:"health_check_id,omitempty"`
+}
+
+// Route53Alias is the target of an alias record.
+type Route53Alias struct {
+	DNSName              string `json:"dns_name"`
+	HostedZoneID         string `json:"hosted_zone_id"`
+	EvaluateTargetHealth bool   `json:"evaluate_target_health"`
+}
+
+// RecordChange is one record a step changes: Before whole as read (or derived
+// from an earlier step), After whole as written.
+type RecordChange struct {
+	Before Route53Record `json:"before"`
+	After  Route53Record `json:"after"`
+}
+
+// RecordWeight is a record of a weighted set the step leaves as it is.
+type RecordWeight struct {
+	SetIdentifier string `json:"set_identifier"`
+	Weight        int64  `json:"weight"`
+}
+
+// PlannedRecord is what a route53-record plan pinned. Changes holds only the
+// records the step changes; SetIdentifiers (sorted) every record of a weighted
+// set; Others the records not changed, with their weight. Unchanged says the
+// record already is as wanted. ZoneName, Private and Others only inform the
+// approver and are not part of Identity.
+type PlannedRecord struct {
+	Zone           string         `json:"zone"`
+	ZoneName       string         `json:"zone_name"`
+	Private        bool           `json:"private"`
+	Account        string         `json:"account"`
+	Name           string         `json:"name"`
+	Type           string         `json:"type"`
+	Mode           string         `json:"mode"`
+	Changes        []RecordChange `json:"changes,omitempty"`
+	SetIdentifiers []string       `json:"set_identifiers,omitempty"`
+	Others         []RecordWeight `json:"others,omitempty"`
+	Unchanged      bool           `json:"unchanged,omitempty"`
+}
+
+// RestoreRoute53Source is the run and step a restore-route53-record step undoes.
+type RestoreRoute53Source struct {
+	SourceRun  int64  `json:"source_run"`
+	SourceStep string `json:"source_step"`
+}
+
+// RecordChangeIntent is the intent of operation change-record. Its result is
+// {"change_id": "..."}.
+type RecordChangeIntent struct {
+	Zone    string         `json:"zone"`
+	Account string         `json:"account"`
+	Name    string         `json:"name"`
+	Type    string         `json:"type"`
+	Mode    string         `json:"mode"`
+	Changes []RecordChange `json:"changes"`
 }
 
 // UnsupportedRule is a rule an events-rule step leaves alone for its state.
@@ -476,6 +548,12 @@ func identitySteps(steps []StepPlan) []StepPlan {
 			pinned := *step.RestoreCFOrigin
 			pinned.Now = ""
 			step.RestoreCFOrigin = &pinned
+			changed = true
+		}
+		if step.Route53 != nil && (step.Route53.ZoneName != "" || step.Route53.Private || len(step.Route53.Others) > 0) {
+			pinned := *step.Route53
+			pinned.ZoneName, pinned.Private, pinned.Others = "", false, nil
+			step.Route53 = &pinned
 			changed = true
 		}
 		if len(step.Instances) > 0 {

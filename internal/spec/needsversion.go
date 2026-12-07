@@ -3,7 +3,7 @@ package spec
 // Actions lists every step action a job may use, in documentation order.
 var Actions = []string{
 	"copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume",
-	"s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "cf-origin", "ec2-action", "asg-action", "events-rule",
+	"s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "cf-origin", "route53-record", "ec2-action", "asg-action", "events-rule",
 	"lambda-deploy", "lambda-invoke",
 	"ecs-scale", "ecs-run-task", "log-check", "github-workflow",
 	"slack-message", "run-job",
@@ -24,7 +24,7 @@ func RunsOnOrchestrator(use string) bool { return contains(OrchestratorActions, 
 // InternalActions are step actions a restore run generates. A job file cannot
 // use them (the parser only takes Actions), but each is classified for the
 // cross-account rule like any other.
-var InternalActions = []string{"restore-publish", "restore-lambda", "restore-cf-origin"}
+var InternalActions = []string{"restore-publish", "restore-lambda", "restore-cf-origin", "restore-route53-record"}
 
 // ActionNeedsVersion says whether a step action works on a version: it copies
 // that version's configuration or deploys that version's image. This is the
