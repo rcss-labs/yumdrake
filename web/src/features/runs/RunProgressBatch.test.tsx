@@ -32,7 +32,7 @@ function batchedRun({ size = 2, wait = 120, nextBatchAt, stopped = false }: Batc
   }
   const legs = standardLegs(services, { revalidate: 'succeeded', perStep: { deploy: states } }, ['deploy']).map((leg) =>
     leg.step === 'deploy' && states[leg.service ?? ''] === 'skipped'
-      ? { ...leg, short: `not started: batch ${batchOf(leg.service ?? '')} of ${batches}, batch 1 did not fully succeed` }
+      ? { ...leg, short: `not started: batch 1 of ${batches} did not succeed (api failed)` }
       : leg,
   )
   const run = buildRun({
@@ -116,12 +116,12 @@ describe('a batched step on the run page', () => {
 
   it('shows a skipped leg with its failure text', () => {
     show(batchedRun({ stopped: true }))
-    expect(rowOf('worker')).toHaveTextContent('not started: batch 2 of 4, batch 1 did not fully succeed')
+    expect(rowOf('worker')).toHaveTextContent('not started: batch 1 of 4 did not succeed (api failed)')
   })
 
   it('says in the step header where the run stopped', () => {
     show(batchedRun({ stopped: true }))
-    expect(screen.getByText('stopped at batch 2 of 4')).toBeInTheDocument()
+    expect(screen.getByText('stopped at batch 1 of 4')).toBeInTheDocument()
   })
 
   it('shows no batch heading, header text or countdown for a step that is one batch', () => {
