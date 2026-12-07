@@ -116,6 +116,20 @@ describe("routeWire in the row layout", () => {
     for (const [a, b] of segments(points)) expect(a.x === b.x || a.y === b.y).toBe(true);
   });
 
+  it("moves a wire to another lane's next column aside from the middle of the gap, but keeps it in the gap", () => {
+    const source = rect(0, 10);
+    const target = rect(140, 130);
+    const points = routeWire(
+      baseLayout({ source, target, sameLane: false, slot: 0 }),
+    );
+    expect(points[0]).toEqual({ x: source.r, y: mid(source) });
+    expect(points.at(-1)).toEqual({ x: target.l, y: mid(target) });
+    const turn = points[1]!.x;
+    expect(turn).not.toBe(120);
+    expect(inside(turn, gaps[0]!.l, gaps[0]!.r)).toBe(true);
+    for (const [a, b] of segments(points)) expect(a.x === b.x || a.y === b.y).toBe(true);
+  });
+
   it("sends a wire that skips a column down into the lane's channel, along it, and up the gap left of the target", () => {
     const source = rect(0, 10);
     const target = rect(280, 20);

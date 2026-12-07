@@ -111,7 +111,11 @@ export function routeWire(layout: WireLayout): Point[] {
   const by = middle(b);
   const leaving = layout.gaps[layout.sourceColumn]!;
   if (layout.targetColumn === layout.sourceColumn + 1) {
-    const turn = centre(leaving.l, leaving.r);
+    // Within a lane the turn is in the middle of the gap; a wire to another lane is moved aside so it does
+    // not run on top of the wires between the steps of the lane it passes.
+    const turn =
+      centre(leaving.l, leaving.r) +
+      (layout.sameLane ? 0 : gapOffsets[layout.slot % gapOffsets.length]!);
     return [
       { x: a.r, y: ay },
       { x: turn, y: ay },
