@@ -251,20 +251,35 @@ func (s *session) printRun(d runDetail) {
 	table.Row("  STEP", "SERVICE", "VERSION", "STATE", "TRY")
 	retryTries := map[string]int{}
 	afterwards := map[string]string{} // the mark of a step that runs after the run
+	batchNotes := map[string]string{} // the words a batched step's name is followed by
 	for _, step := range d.Steps {
 		retryTries[step.Name] = step.RetryAttempts
 		afterwards[step.Name] = phaseMark(step)
+		if step.BatchSize > 0 && step.Batches > 1 {
+			batchNotes[step.Name] = batchNote(step)
+		}
 	}
 	for _, l := range d.Legs {
 		step, service := l.Step, l.Service
 		if l.Kind == "resolve" {
 			step, service = "(plan)", "-"
 		}
+		note := ""
+		if l.Kind == "step" {
+			note = batchNotes[l.Step]
+		}
+		if note != "" && l.Batch > 0 && service != "" {
+			service += fmt.Sprintf(" (batch %d)", l.Batch)
+		}
 		tries := "-" // claim attempts are not tries; only a step with retry has them
 		if of := retryTries[l.Step]; l.Kind == "step" && of > 0 {
 			tries = fmt.Sprintf("try %d of %d", l.Try, of)
 		}
-		if mark := afterwards[step]; mark != "" {
+		mark := afterwards[step]
+		if note != "" {
+			step += " " + note
+		}
+		if mark != "" {
 			step += " (" + mark + ")"
 		}
 		state := l.State
@@ -397,6 +412,28 @@ func (s *session) printOutputs(legs []runLeg) {
 			parts = append(parts, name+"="+l.Outputs[name])
 		}
 		s.printf("  %s / %s: %s\n", orDash(l.Step), orDash(l.Service), strings.Join(parts, ", "))
+	}
+}
+
+// batchNote is the text a batched step's name is followed by in the table, such as
+// "in batches of 2, 2m between"; the wait part is left out when it is 0.
+func batchNote(step runStep) string {
+	note := fmt.Sprintf("in batches of %d", step.BatchSize)
+	if step.BatchWait > 0 {
+		note += ", " + durationWords(step.BatchWait) + " between"
+	}
+	return note
+}
+
+// durationWords writes seconds as whole hours (1h), whole minutes (2m) or else seconds (90s).
+func durationWords(seconds int) string {
+	switch {
+	case seconds >= 3600 && seconds%3600 == 0:
+		return fmt.Sprintf("%dh", seconds/3600)
+	case seconds >= 60 && seconds%60 == 0:
+		return fmt.Sprintf("%dm", seconds/60)
+	default:
+		return fmt.Sprintf("%ds", seconds)
 	}
 }
 
