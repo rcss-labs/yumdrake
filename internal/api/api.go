@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/netip"
 	"strconv"
-	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -212,11 +211,6 @@ type server struct {
 	streams streamLimiter
 }
 
-// dummyPasswordHash is computed once per process, with the production parameters.
-var dummyPasswordHash = sync.OnceValues(func() (string, error) {
-	return auth.HashPassword("a password nobody has chosen")
-})
-
 // New returns the handler for the whole /api/v1 tree and the /saml endpoints
 // (full paths are registered, so mount it at "/api/v1/" and "/saml/"). Every route except sign-in needs an
 // authenticated principal, and every route states the action it needs.
@@ -273,7 +267,7 @@ func New(deps Deps) http.Handler {
 	if deps.RunnerGoneAfter <= 0 {
 		deps.RunnerGoneAfter = store.RunnerGoneAfter
 	}
-	dummy, err := dummyPasswordHash()
+	dummy, err := auth.DummyHash()
 	if err != nil {
 		panic("api.New: dummy password hash: " + err.Error())
 	}

@@ -11,7 +11,8 @@ COPY go.mod go.sum ./
 RUN go mod download
 
 COPY . .
-RUN CGO_ENABLED=0 go build -trimpath -o /out/yumdrake-demo ./cmd/yumdrake-demo
+# The build cache mount lets the images built in one session (orchestrator, runner) share compiled packages.
+RUN --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 go build -trimpath -o /out/yumdrake-demo ./cmd/yumdrake-demo
 # The directory the helper writes the runner's run-code settings to; made here so a named volume mounted on it
 # inherits the owner (the final image has no shell).
 RUN mkdir -p /out/run-code
