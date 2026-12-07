@@ -307,6 +307,10 @@ func TestRunnerRechecksSecretAccount(t *testing.T) {
 		t.Errorf("a secret in another account: %v", err)
 	}
 
+	if err := SecretAccountMatchesTask("my-secret", "npm_token", "build", own, own); err == nil || strings.Contains(err.Error(), "my-secret") {
+		t.Errorf("a malformed pinned ARN: %v, want an error that does not repeat it", err)
+	}
+
 	// A pinned ARN of another account fails the leg before any task is started
 	// and before the secret is read.
 	h := newHarness(t, withSecret("NPM_TOKEN", "npm_token", npmARN, "value-one-1234"))
@@ -319,4 +323,24 @@ func TestRunnerRechecksSecretAccount(t *testing.T) {
 	if h.ecs.registered != 0 || len(h.ecs.runCalls) != 0 || len(h.sm.calls) != 0 {
 		t.Error("a task was started or a secret read although its account is not the task's")
 	}
+}
+
+func TestALegWithSecretsFailsWhenTheRunnerHasNoSecretsAccount(t *testing.T) {
+	h := newHarness(t, withSecret("NPM_TOKEN", "npm_token", npmARN, "value-one-1234"))
+	h.secretsAccount = ""
+	out := h.execute()
+	wantState(t, out, "failed")
+	text := out.FailureShort + " " + out.FailureDetail + h.lines()
+	if !strings.Contains(text, "YUMDRAKE_SECRETS_ACCOUNT") || strings.Contains(text, npmARN) || strings.Contains(text, "value-one-1234") {
+		t.Errorf("the failure does not name YUMDRAKE_SECRETS_ACCOUNT, or it leaks: %q", text)
+	}
+	if h.ecs.registered != 0 || len(h.ecs.runCalls) != 0 || len(h.sm.calls) != 0 {
+		t.Error("a task was registered or started, or a secret read, without the secrets account")
+	}
+}
+
+func TestALegWithoutSecretsRunsWithoutASecretsAccount(t *testing.T) {
+	h := newHarness(t)
+	h.secretsAccount = ""
+	wantState(t, h.execute(), "succeeded")
 }

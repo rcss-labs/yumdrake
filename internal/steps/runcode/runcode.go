@@ -135,8 +135,8 @@ type Deps struct {
 	// step's vars come from it. Nil means no vars.
 	Inventory func(ctx context.Context, snapshotID int64) (spec.Inventory, error)
 	// SecretsAccount is Yumdrake's own AWS account (YUMDRAKE_SECRETS_ACCOUNT),
-	// where a step without run_in runs its task. "" skips the recheck of the
-	// accounts of the step's pinned secrets.
+	// where a step without run_in runs its task. A leg with secrets fails when it
+	// is empty: the accounts of the pinned secrets cannot be rechecked.
 	SecretsAccount string
 	// Region is the runner's region, put in the task's log configuration.
 	Region         string

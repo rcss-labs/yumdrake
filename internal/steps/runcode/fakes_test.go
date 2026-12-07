@@ -579,7 +579,7 @@ type harness struct {
 	env     *runnertest.Env
 	cfg     config.RunCode
 	step    spec.Step
-	// secretsAccount is Yumdrake's own account on the runner; "" skips the secret account recheck.
+	// secretsAccount is Yumdrake's own account on the runner (the account of the test ARNs).
 	secretsAccount string
 	plan           manifest.StepPlan
 	others         []manifest.StepPlan
@@ -613,11 +613,12 @@ func newHarness(t *testing.T, modify ...func(*harness)) *harness {
 			Cluster: "yd-builds", Subnets: []string{"subnet-a"}, SecurityGroups: []string{"sg-1"},
 			ExecutionRoleARN: "arn:aws:iam::111111111111:role/exec", LogGroup: "/yd/run-code", CapacityProvider: "FARGATE_SPOT", CPUArchitecture: "X86_64",
 		},
-		step:   spec.Step{Name: "build", Use: "run-code", Image: "node:20.11-alpine", Code: "npm ci && npm run build\n", Keep: []string{"dist"}, Path: "src"},
-		runID:  5,
-		region: "eu-west-1",
-		leg:    store.Leg{ID: 77, RunID: 5, Kind: "step", Service: "web", Attempt: 1, Version: "1.2.3"},
-		vars:   map[string]string{"api_url": "https://api.example.com"},
+		step:           spec.Step{Name: "build", Use: "run-code", Image: "node:20.11-alpine", Code: "npm ci && npm run build\n", Keep: []string{"dist"}, Path: "src"},
+		runID:          5,
+		secretsAccount: "123456789012",
+		region:         "eu-west-1",
+		leg:            store.Leg{ID: 77, RunID: 5, Kind: "step", Service: "web", Attempt: 1, Version: "1.2.3"},
+		vars:           map[string]string{"api_url": "https://api.example.com"},
 	}
 	h.ecs = &fakeECS{h: h}
 	h.sm = &fakeSecrets{}

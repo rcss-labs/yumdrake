@@ -126,12 +126,19 @@ func SecretAccountMatchesTask(arn, secretName, stepName, taskAccount, ownAccount
 }
 
 // checkSecretAccounts fails the leg before anything starts when a pinned secret
-// is not in the account the task runs in. Until run_in legs exist, the task
-// always runs in Yumdrake's own account.
+// is not in the account the task runs in, or when the runner does not know its
+// own account. Until run_in legs exist, the task always runs in Yumdrake's own
+// account.
 func (l *leg) checkSecretAccounts() *queue.Outcome {
+	if len(l.plan.Secrets) == 0 {
+		return nil
+	}
 	own := l.x.d.SecretsAccount
 	if own == "" {
-		return nil
+		const message = "the step uses secrets, but YUMDRAKE_SECRETS_ACCOUNT is not set on the runner"
+		l.env.Log("error", message+"; the code was not started.")
+		out := end("failed", message, "without it the runner cannot check that the step's secrets are in the account its task runs in")
+		return &out
 	}
 	for _, secret := range l.plan.Secrets {
 		if err := SecretAccountMatchesTask(secret.ARN, secret.Name, l.step.Name, own, own); err != nil {
