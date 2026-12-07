@@ -303,15 +303,22 @@ func validateInputUses(job Job, add addProblem) {
 				names = append(names, found...)
 			}
 		}
-		if step.Use == "lambda-invoke" {
-			for _, placeholder := range JSONPlaceholders(step.Payload) {
-				name, isInput := InputNameOf(placeholder.Name)
-				if !isInput || placeholder.InString {
-					continue
-				}
-				if input, declared := job.Input(name); declared && input.Type != InputInteger && input.Type != InputBoolean {
-					add(step.Line, "step %q: input %q is %s input and must be inside quotes in the payload", step.Name, name, article(input.Type))
-				}
+		// The JSON text of a step: an input that is not a number or a boolean
+		// must be inside a string, or it would not be one value.
+		jsonText, field := "", ""
+		switch step.Use {
+		case "lambda-invoke":
+			jsonText, field = step.Payload, "payload"
+		case ActionHTTPRequest:
+			jsonText, field = step.Body, "body"
+		}
+		for _, placeholder := range JSONPlaceholders(jsonText) {
+			name, isInput := InputNameOf(placeholder.Name)
+			if !isInput || placeholder.InString {
+				continue
+			}
+			if input, declared := job.Input(name); declared && input.Type != InputInteger && input.Type != InputBoolean {
+				add(step.Line, "step %q: input %q is %s input and must be inside quotes in the %s", step.Name, name, article(input.Type), field)
 			}
 		}
 		if step.When != "" {

@@ -28,6 +28,14 @@ func (p *parser) httpRequestStep(n *yaml.Node, fields map[string]*yaml.Node, ste
 	}
 	if node := fields["body"]; node != nil {
 		step.Body = p.text(node, "body")
+		if len(JSONTemplateNames(step.Body)) == 0 {
+			// Nothing to fill in: it is what is sent, so it must be JSON now.
+			for _, problem := range step.checkBody(false) {
+				p.add(node.Line, "%s", problem)
+			}
+		} else if length := utf8.RuneCountInString(step.Body); length > MaxHTTPRequestBodyChars {
+			p.add(node.Line, "body is %d characters, at most %d are allowed", length, MaxHTTPRequestBodyChars)
+		}
 	}
 	if node := fields["expect_status"]; node != nil {
 		step.ExpectStatus = p.integer(node, "expect_status", 100, 599)

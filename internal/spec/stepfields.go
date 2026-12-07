@@ -766,6 +766,7 @@ func (s Step) CheckExpanded() []string {
 		if problem := HTTPRequestURLProblem(s.URL, len(s.Secrets) > 0); problem != "" {
 			problems = append(problems, "url "+problem+" once the placeholders are filled in")
 		}
+		problems = append(problems, s.checkBody(true)...)
 		for _, name := range sortedStringKeys(s.Headers) {
 			value := s.Headers[name]
 			if strings.IndexFunc(value, unicode.IsControl) >= 0 {
@@ -829,21 +830,35 @@ func (s Step) CheckExpanded() []string {
 // checkPayload checks the payload of a lambda-invoke step: valid JSON of at
 // most MaxPayloadChars characters. when says at which stage it is checked.
 func (s Step) checkPayload(filledIn bool) []string {
-	payload := s.EffectivePayload()
+	return checkJSONText("payload", s.EffectivePayload(), MaxPayloadChars, filledIn)
+}
+
+// checkBody checks the body of an http-request step the same way: valid JSON of
+// at most MaxHTTPRequestBodyChars characters. No body is nothing to check.
+func (s Step) checkBody(filledIn bool) []string {
+	if s.Body == "" {
+		return nil
+	}
+	return checkJSONText("body", s.Body, MaxHTTPRequestBodyChars, filledIn)
+}
+
+// checkJSONText checks a field that holds JSON text, called field in the
+// problems: valid JSON of at most limit characters.
+func checkJSONText(field, text string, limit int, filledIn bool) []string {
 	var problems []string
-	if length := utf8.RuneCountInString(payload); length > MaxPayloadChars {
+	if length := utf8.RuneCountInString(text); length > limit {
 		if filledIn {
-			problems = append(problems, fmt.Sprintf("payload is %d characters once the placeholders are filled in, at most %d are allowed", length, MaxPayloadChars))
+			problems = append(problems, fmt.Sprintf("%s is %d characters once the placeholders are filled in, at most %d are allowed", field, length, limit))
 		} else {
-			problems = append(problems, fmt.Sprintf("payload is %d characters, at most %d are allowed", length, MaxPayloadChars))
+			problems = append(problems, fmt.Sprintf("%s is %d characters, at most %d are allowed", field, length, limit))
 		}
 	}
 	switch {
-	case json.Valid([]byte(payload)):
+	case json.Valid([]byte(text)):
 	case filledIn:
-		problems = append(problems, "payload is not valid JSON once the placeholders are filled in: a value that holds a quote or a brace can break it")
+		problems = append(problems, field+" is not valid JSON once the placeholders are filled in: a value that holds a quote or a brace can break it")
 	default:
-		problems = append(problems, "payload is not valid JSON")
+		problems = append(problems, field+" is not valid JSON")
 	}
 	return problems
 }
