@@ -19,7 +19,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/notify"
 	"github.com/rcss-labs/yumdrake/internal/secrets"
 	"github.com/rcss-labs/yumdrake/internal/store"
-	"github.com/rcss-labs/yumdrake/internal/testutil/testdb"
+	"github.com/rcss-labs/yumdrake/internal/testutil/migrateddb"
 )
 
 const (
@@ -55,10 +55,7 @@ func readReady(t *testing.T, addr string) readyBody {
 // interval, and reports the outbox in /readyz.
 func TestOrchestratorDeliversNotificationsAndReportsThem(t *testing.T) {
 	ctx := context.Background()
-	databaseURL := testdb.New(t)
-	if err := db.Migrate(ctx, databaseURL); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
+	databaseURL := migrateddb.New(t)
 	pool, err := db.Open(ctx, databaseURL)
 	if err != nil {
 		t.Fatalf("Open: %v", err)

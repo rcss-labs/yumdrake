@@ -20,6 +20,13 @@
   font-size: 13px;
   margin: 0;
 }
+.job-requires {
+  color: var(--ink2);
+  font-size: 13px;
+}
+.job-requires p {
+  margin: 0;
+}
 .job-panel {
   display: flex;
   flex-direction: column;

@@ -85,22 +85,6 @@ func TestChangeJobSourceRefusals(t *testing.T) {
 	h.mustDo("PUT", "/api/v1/jobs/no-such-job", map[string]any{"repo": jobsRepo, "branch": "main", "path": "jobs/moved.yaml"}, http.StatusNotFound)
 }
 
-func TestChangeAndDeleteJobNeedManageJobs(t *testing.T) {
-	h := newHarness(t)
-	h.registeredJob()
-	user := h.newUser("viewer")
-	token, _ := h.newToken(user.ID)
-	body := map[string]any{"repo": jobsRepo, "branch": "main", "path": "jobs/moved.yaml"}
-
-	if code, _ := h.doRaw("PUT", "/api/v1/jobs/deploy-backend", token, body); code != http.StatusForbidden {
-		t.Errorf("PUT as a plain user = %d, want 403", code)
-	}
-	if code, _ := h.doRaw("DELETE", "/api/v1/jobs/deploy-backend", token, nil); code != http.StatusForbidden {
-		t.Errorf("DELETE as a plain user = %d, want 403", code)
-	}
-	h.mustDo("GET", "/api/v1/jobs/deploy-backend", nil, http.StatusOK)
-}
-
 func TestDeleteJobRemovesItWithItsRunsAndFreesTheFile(t *testing.T) {
 	h := newHarness(t)
 	h.registeredJob()

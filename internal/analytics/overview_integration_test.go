@@ -16,7 +16,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/db"
 	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/store"
-	"github.com/rcss-labs/yumdrake/internal/testutil/testdb"
+	"github.com/rcss-labs/yumdrake/internal/testutil/migrateddb"
 )
 
 // now is the fixed clock of every test: with 7 days the period starts on
@@ -38,10 +38,7 @@ type fixture struct {
 func newFixture(t *testing.T, environments ...spec.Environment) *fixture {
 	t.Helper()
 	ctx := context.Background()
-	url := testdb.New(t)
-	if err := db.Migrate(ctx, url); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
+	url := migrateddb.New(t)
 	pool, err := db.Open(ctx, url)
 	if err != nil {
 		t.Fatalf("Open: %v", err)

@@ -11,16 +11,13 @@ import (
 
 	"github.com/rcss-labs/yumdrake/internal/db"
 	"github.com/rcss-labs/yumdrake/internal/store"
-	"github.com/rcss-labs/yumdrake/internal/testutil/testdb"
+	"github.com/rcss-labs/yumdrake/internal/testutil/migrateddb"
 )
 
 func newPool(t *testing.T) store.DBTX {
 	t.Helper()
 	ctx := context.Background()
-	url := testdb.New(t)
-	if err := db.Migrate(ctx, url); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
+	url := migrateddb.New(t)
 	pool, err := db.Open(ctx, url)
 	if err != nil {
 		t.Fatalf("Open: %v", err)

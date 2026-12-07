@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/rcss-labs/yumdrake/internal/auth"
+	"github.com/rcss-labs/yumdrake/internal/engine"
 	"github.com/rcss-labs/yumdrake/internal/running"
 	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/store"
@@ -84,7 +85,60 @@ func (s *server) getJobVersions(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, result)
+	var annotation engine.RequiresAnnotation
+	if s.Runs != nil && len(job.Requires) > 0 {
+		annotation, err = s.Runs.RequiresVerdicts(r.Context(), s.Pool, job, source.ID, envName, inventory, listedTags(result))
+		if err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, annotateVersions(result, annotation))
+}
+
+// jobVersionsResponse is the body of GET /api/v1/jobs/{id}/versions.
+type jobVersionsResponse struct {
+	Groups        map[string]versions.GroupVersions `json:"groups"`
+	RequiresNotes []string                          `json:"requires_notes"`
+}
+
+// listedTags gives, for each service, the tags listed for it across all groups.
+func listedTags(result versions.JobVersions) map[string][]string {
+	tags := map[string][]string{}
+	for _, group := range result.Groups {
+		for service, listed := range group.Services {
+			for _, version := range listed {
+				tags[service] = append(tags[service], version.Tag)
+			}
+		}
+	}
+	return tags
+}
+
+// annotateVersions builds the response from a cached listing without changing
+// it: each service's list is copied before a verdict is set on its copy.
+// requires_notes is never null.
+func annotateVersions(result versions.JobVersions, annotation engine.RequiresAnnotation) jobVersionsResponse {
+	response := jobVersionsResponse{
+		Groups:        make(map[string]versions.GroupVersions, len(result.Groups)),
+		RequiresNotes: append([]string{}, annotation.Notes...),
+	}
+	for groupName, group := range result.Groups {
+		copied := group
+		copied.Services = make(map[string][]versions.Version, len(group.Services))
+		for service, listed := range group.Services {
+			annotated := make([]versions.Version, len(listed))
+			copy(annotated, listed)
+			for i := range annotated {
+				if verdict, ok := annotation.Verdicts[service][annotated[i].Tag]; ok {
+					annotated[i].Requires = &verdict
+				}
+			}
+			copied.Services[service] = annotated
+		}
+		response.Groups[groupName] = copied
+	}
+	return response
 }
 
 func (s *server) versionRoutes() []routeDef {

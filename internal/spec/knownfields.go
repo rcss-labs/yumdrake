@@ -60,6 +60,8 @@ func KnownFields(kind string) []string {
 		under("groups.*.", groupFields)
 		under("approval.", approvalFields)
 		under("approval.when.", approvalWhen)
+		under("requires[].", requiresFields)
+		under("requires[].when.", requiresWhen)
 		under("notify.", notifyFields)
 		under("notify.webhook.", webhookFields)
 		under("steps[].", stepFields)

@@ -133,6 +133,14 @@ Rules:
 
 See [Require approvals](how-to/require-approvals.md).
 
+## Requires
+
+Promotion as a rule of the job: a job can say that its run starts only when another job has already succeeded, for example that a production deploy needs the same version to have succeeded in staging within the last 7 days. The job lists these conditions under `requires`. A run that does not meet them is refused when it is created and again when it leaves the queue, so a version that staging never ran cannot reach prod by a person pressing Run, a schedule or a trigger. Nobody can skip the rule, administrators included; the ways out are to run the required job first or to change the rule in the job file.
+
+What counts is a deploy run of the required job that succeeded for each service at that version, not a run that was later restored or failed afterwards. Restores are never refused.
+
+See the [requires reference](yaml-reference.md#requires) and [Promote only what staging ran](how-to/promote-only-what-staging-ran.md).
+
 ## Freezes
 
 A freeze blocks deployments to one environment, either every job in it or only the jobs you list, until a time you choose, at most 30 days away. It does not stop planning, approving or starting a run, but the plan shows a failed `Frozen` check while the freeze lasts. A freeze stops a started run from taking its locks. The run waits in `queued` with the wait reason `frozen: <reason>, until <time>` (`frozen: <reason> (<jobs>), until <time>` when the freeze lists jobs), and goes on when the freeze ends or is lifted. Runs that already hold locks are not interrupted. A freeze that lists jobs follows a job whose `job:` line is changed in its file: the sync rewrites the id in the active freezes and audits the change as `job.id_change`. See [Freeze an environment](how-to/freeze-an-environment.md).

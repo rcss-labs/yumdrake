@@ -2,7 +2,9 @@ package db
 
 import (
 	"context"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"fmt"
 	"io/fs"
 	"strconv"
@@ -62,4 +64,24 @@ func LatestVersion() int64 {
 		}
 	}
 	return latest
+}
+
+// MigrationsFingerprint returns a short hash of every embedded migration file's
+// name and content. Test helpers use it to name a database migrated once and
+// cloned per test, so a changed migration never reuses a stale clone source.
+func MigrationsFingerprint() string {
+	entries, err := migrationFiles.ReadDir("migrations")
+	if err != nil {
+		return ""
+	}
+	hash := sha256.New()
+	for _, entry := range entries { // ReadDir returns the entries sorted by name
+		content, err := migrationFiles.ReadFile("migrations/" + entry.Name())
+		if err != nil {
+			return ""
+		}
+		_, _ = fmt.Fprintf(hash, "%s\x00%d\x00", entry.Name(), len(content))
+		_, _ = hash.Write(content)
+	}
+	return hex.EncodeToString(hash.Sum(nil))[:16]
 }

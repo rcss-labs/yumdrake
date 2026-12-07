@@ -105,6 +105,8 @@ export interface Problem {
   /** 0 when the problem is about the whole file. */
   line: number;
   message: string;
+  /** A note that stops nothing: a job with only warnings is as runnable as one without. */
+  warning?: boolean;
 }
 
 export interface EnvironmentSummary {
@@ -444,6 +446,33 @@ export interface JobDefinition {
   always?: { steps: JobStep[] } | null;
   /** The steps files the job included, as paths in the repository. Absent when none. */
   includes?: string[];
+  /** requires: earlier runs that must have succeeded first. Absent when the job has none. */
+  requires?: JobRequirement[];
+}
+
+/** One requires entry as the job file declares it; exactly one of label and environment is set. */
+export interface JobRequirement {
+  job: string;
+  label?: string;
+  environment?: string;
+  /** when.labels: the labels of the runs of this job the entry applies to. */
+  when_labels: string[];
+  same_version: boolean;
+  /** Nanoseconds (Go time.Duration); absent for no limit. */
+  within?: number;
+  /** within as written, e.g. "7d"; absent for no limit. */
+  within_text?: string;
+}
+
+/** A run that satisfied a requires entry, pinned on the run. service and version are absent for same_version: false. */
+export interface RequiresMet {
+  entry: number;
+  job: string;
+  service?: string;
+  version?: string;
+  run_id: number;
+  environment: string;
+  finished_at: string;
 }
 
 // ---- Folders and jobs -------------------------------------------------------
@@ -1109,6 +1138,8 @@ export interface RunDetail extends RunBase {
   foreign_changes?: ForeignChange[];
   /** Steps the plan leaves out for some services because their when is false there. Always sent; optional for older fixtures. */
   skipped_steps?: SkippedStep[];
+  /** The runs that satisfied the job's requires entries; always sent, optional for older fixtures. */
+  requires_met?: RequiresMet[];
   /** The answers the run was planned with, in the job's order. Always sent; optional for older fixtures. */
   inputs?: RunInput[];
   aws_account: string;
@@ -1271,6 +1302,14 @@ export interface ImageVersion {
   tag: string;
   digest: string;
   pushed_at: string;
+  /** Whether a requires entry of the job lets this version run in the environment asked for; absent when no entry applies. */
+  requires?: RequiresVerdict;
+}
+
+export interface RequiresVerdict {
+  ok: boolean;
+  /** Why not, without the service name; "" when ok. */
+  reason: string;
 }
 
 export interface GroupVersions {
@@ -1285,6 +1324,8 @@ export interface GroupVersions {
 /** GET /api/v1/jobs/{id}/versions?environment= */
 export interface JobVersions {
   groups: Record<string, GroupVersions>;
+  /** One sentence per requires entry that applies to the environment, e.g. "Only versions that deploy-backends finished in staging can run here."; always sent, optional for older fixtures. */
+  requires_notes?: string[];
 }
 
 // ---- The plan (Plan 5 Tasks 6 and 9) ---------------------------------------------
@@ -1623,6 +1664,8 @@ export interface Plan {
   restore_of?: number;
   /** The plans of the jobs the run's run-job steps start. A job the viewer may not look into has visible false and no plan. */
   children?: PlanChild[];
+  /** The runs that satisfied the job's requires entries; always sent, optional for older fixtures. */
+  requires_met?: RequiresMet[];
 }
 
 export interface PlanChild {

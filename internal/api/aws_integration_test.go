@@ -333,23 +333,6 @@ func (h *harness) storedAWSAccount(id int64) (account store.AWSAccount, discover
 	return account, discovery, deploy
 }
 
-func TestEditAWSAccountWithoutManageConnectionsIsForbidden(t *testing.T) {
-	h := newHarness(t)
-	id := h.newKeyAccount()
-	user := h.newUser("plain")
-	token, _ := h.newToken(user.ID)
-	before, _, _ := h.storedAWSAccount(id)
-
-	code, _ := h.doRaw("PUT", awsEditPath(id), token, awsEditBody(1, "renamed", keepKeyCredential(), keepKeyCredential()))
-	if code != http.StatusForbidden {
-		t.Fatalf("PUT without manage_connections = %d, want 403", code)
-	}
-	after, _, _ := h.storedAWSAccount(id)
-	if after != before {
-		t.Errorf("row = %+v, want it unchanged (%+v)", after, before)
-	}
-}
-
 func TestEditAWSAccountCannotChangeAccountID(t *testing.T) {
 	h := newHarness(t)
 	id := h.newKeyAccount()

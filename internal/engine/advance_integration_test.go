@@ -385,6 +385,9 @@ func TestApproveByStarterIsRefusedUnlessAdmin(t *testing.T) {
 	if n := len(h.audits("run.approve")) + len(h.audits("run.reject")); n != 0 {
 		t.Fatalf("%d audit entries for refused approvals", n)
 	}
+	if a := h.latestApproval(run.ID); a.Decision != "" {
+		t.Errorf("a refused approval left decision %q", a.Decision)
+	}
 
 	adminRun := start(h.admin)
 	if err := h.eng.Approve(ctx, h.admin, adminRun.ID, adminRun.ManifestID, ""); err != nil {

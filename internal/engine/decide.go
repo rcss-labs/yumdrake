@@ -30,6 +30,10 @@ type View struct {
 	// RequesterProblem is non-empty when a queued run's requester may no
 	// longer run it (permission removed, or disabled): the reason to end it with.
 	RequesterProblem string
+	// RequiresProblem is non-empty when a queued run's pinned job has requires
+	// entries that its own legs no longer meet: the lines of the refusal joined
+	// with "; ", the reason to end it with. Only filled for queued runs.
+	RequiresProblem string
 	// ForeignApprovalRequired is true when the run's pinned job and inventory
 	// show it changes an AWS account with an environment that needs approval.
 	// The view builder recomputes it, so a run stored before that rule
@@ -101,6 +105,8 @@ type Decision struct {
 	ReleaseLocks bool
 	// FailUnauthorized asks Advance to audit the failure as run.fail_unauthorized.
 	FailUnauthorized bool
+	// FailRequires asks Advance to audit the failure as run.fail_requires.
+	FailRequires bool
 	// RetryLegs are failed legs of steps with tries left: each is reset to a
 	// clean pending leg that waits for its next try. GiveUpLegs are legs that
 	// failed their last try.
@@ -275,6 +281,11 @@ func decide(v View) Decision {
 		}
 		if v.RequesterProblem != "" {
 			return Decision{NewState: "failed", Reason: v.RequesterProblem, FailUnauthorized: true, ReleaseLocks: v.LocksHeld}
+		}
+		if v.RequiresProblem != "" {
+			// Unlike a freeze, the run does not wait: nothing says the missing run will ever come, and a
+			// run that sits in the queue and starts by itself days later is a surprise.
+			return Decision{NewState: "failed", Reason: v.RequiresProblem, FailRequires: true, ReleaseLocks: v.LocksHeld}
 		}
 		if v.Frozen != "" {
 			var d Decision
