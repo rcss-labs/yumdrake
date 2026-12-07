@@ -373,6 +373,58 @@ describe("describeStep", () => {
     expect(describeStep(step({ use: "ec2-action", do: "reboot", instances: [{ id: "i-0abc", state: "running" }] })).headline).toBe("Reboot 1 EC2 instance");
   });
 
+  it("describes an ssm-command step", () => {
+    const instances = [
+      { id: "i-0abc", name: "jump-1", state: "running", platform: "Linux", ping_status: "Online" },
+      { id: "i-0abd", name: "jump-2", state: "running", platform: "Linux", ping_status: "ConnectionLost" },
+      { id: "i-0abe", state: "stopped" },
+    ];
+    const words = describeStep(
+      step({
+        use: "ssm-command",
+        instances,
+        shell: "echo one\necho two",
+        env: { RELEASE: "{version}" },
+        max_concurrency: 1,
+        command_timeout: 10 * 60e9,
+      }),
+    );
+    expect(words.headline).toBe("Run a command on 3 EC2 instances");
+    expect(words.details).toEqual([
+      "i-0abc jump-1, running, Linux, Online",
+      "i-0abd jump-2, running, Linux, ConnectionLost",
+      "i-0abe, stopped, not managed by Systems Manager",
+      "echo one",
+      "echo two",
+      "RELEASE={version}",
+      "1 at a time",
+      "timeout 10 minutes",
+      "Longest time: 33 minutes",
+      "Runs as root on each instance. Not restorable.",
+    ]);
+    expect(describeStep(step({ use: "ssm-command", instances: [{ id: "i-0abc", state: "running" }], shell: "uptime" })).headline).toBe(
+      "Run a command on 1 EC2 instance",
+    );
+  });
+
+  it("gives the longest time in waves of max_concurrency instances", () => {
+    const words = describeStep(
+      step({
+        use: "ssm-command",
+        instances: [
+          { id: "i-0abc", state: "running" },
+          { id: "i-0abd", state: "running" },
+          { id: "i-0abe", state: "running" },
+        ],
+        shell: "uptime",
+        max_concurrency: 2,
+        command_timeout: 10 * 60e9,
+      }),
+    );
+    expect(words.details).toContain("2 at a time");
+    expect(words.details).toContain("Longest time: 22 minutes");
+  });
+
   it("words each asg-action with the sizes now, the recorded ones or the new ones", () => {
     const group = { name: "workers-dev", min: 1, max: 4, desired: 2 };
     const headline = (over: Partial<PlanStep>) => describeStep(step({ use: "asg-action", groups: [group], ...over })).headline;

@@ -14,6 +14,7 @@ import { servicePath } from '../service/servicePath'
 import { needsAttention, planningStep } from './consoleModel'
 import { phaseMark, phaseOf, type AfterPhase } from './phases'
 import { wholeRun, type ConsoleScope } from './scope'
+import { SSMCommandResult } from './SSMCommandResult'
 import './run-progress.css'
 
 type View = 'step' | 'service' | 'log'
@@ -400,6 +401,7 @@ function StepLegs({
                     {outputsNote(leg) !== '' && <span className="rp-sub">{outputsNote(leg)}</span>}
                     {tryNote(leg, row.retryAttempts, now) !== '' && <span className="rp-sub">{tryNote(leg, row.retryAttempts, now)}</span>}
                     {batched && leg.state === 'skipped' && leg.failure_short !== '' && <span className="rp-sub">{leg.failure_short}</span>}
+                    {leg.ssm_command && <SSMCommandResult result={leg.ssm_command} />}
                     <Link className="rp-page" to={servicePath(leg.service)} aria-label={`${leg.service} service page`}>
                       Page
                     </Link>

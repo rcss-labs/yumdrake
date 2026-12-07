@@ -89,7 +89,7 @@
               "type": "object",
               "additionalProperties": false,
               "required": ["region", "tags"],
-              "description": "EC2 instances found by tags, for the ec2-action step. A run locks the selector (account, region, tags); two services of one environment may not use the same tags.",
+              "description": "EC2 instances found by tags, for the ec2-action and ssm-command steps (ssm-command runs a command on them through Systems Manager, so the tags also decide where it can reach). A run locks the selector (account, region, tags); two services of one environment may not use the same tags.",
               "properties": {
                 "region": {
                   "type": "string",
