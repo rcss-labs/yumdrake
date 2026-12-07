@@ -838,12 +838,13 @@ func (l *leg) wait() queue.Outcome {
 			failing = false
 			switch {
 			case snap.done():
-				return l.conclude(snap, l.earlierStop(), longest)
-			case l.env.CancelRequested(l.ctx):
+				return l.conclude(snap, l.earlierStop(deadline), longest)
+			case l.env.CancelRequested(l.ctx) || (l.cancelled && !clock.Now().After(deadline)):
+				// A cancel op left before the time is up is a cancel, even when the
+				// flag cannot be read now.
 				l.noteCancel()
 				return l.stopCommand(snap, "cancel", longest)
-			case l.cancelled || clock.Now().After(deadline):
-				// An earlier attempt's cancel with no cancel asked for now was a timeout's.
+			case clock.Now().After(deadline):
 				return l.stopCommand(snap, "timeout", longest)
 			}
 		}
@@ -854,12 +855,13 @@ func (l *leg) wait() queue.Outcome {
 }
 
 // earlierStop says why the command was stopped when an earlier attempt already
-// cancelled it: "cancel" while a cancel is asked for, else "timeout". "" for a command nobody cancelled.
-func (l *leg) earlierStop() string {
+// cancelled it: "cancel" while a cancel is asked for or the longest time is not up,
+// else "timeout". "" for a command nobody cancelled.
+func (l *leg) earlierStop(deadline time.Time) string {
 	switch {
 	case !l.cancelled:
 		return ""
-	case l.env.CancelRequested(l.ctx):
+	case l.env.CancelRequested(l.ctx) || !l.x.d.Clock.Now().After(deadline):
 		return "cancel"
 	}
 	return "timeout"

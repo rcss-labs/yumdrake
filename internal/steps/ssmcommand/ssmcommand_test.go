@@ -841,3 +841,24 @@ func TestASecretWithAControlCharacterIsMasked(t *testing.T) {
 		t.Errorf("the secret was not masked:\n%s", log)
 	}
 }
+
+// A leftover cancel op before the longest time is up is a cancel, even when the
+// cancel flag cannot be read now (CancelRequested answers false on a failed read).
+func TestLeftoverCancelBeforeTheDeadlineIsNotATimeout(t *testing.T) {
+	for name, reads := range map[string]int{"final on the first read": 0, "still cancelling": 3} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, "i-1")
+			f.timeout = 10 * time.Minute
+			f.ssm.behaviours["i-1"] = behaviour{hang: true, cancelReads: reads}
+			cmd := f.ssm.preload(sendComment, t0.Add(-time.Minute), "i-1")
+			cmd.cancelled = true
+			f.presetOp("send-command", sendKey, "done", `{"command_id":"`+cmd.id+`"}`, t0.Add(-time.Minute))
+			f.presetOp("cancel-command", "cancel-command:5001", "done", `{"command_id":"`+cmd.id+`"}`, t0)
+			out := f.run() // env.Cancel stays false
+			f.want(out, "cancelled")
+			if strings.Contains(out.FailureShort, "had not finished") {
+				t.Errorf("FailureShort = %q", out.FailureShort)
+			}
+		})
+	}
+}
