@@ -97,8 +97,24 @@ failures=0
 compose() {
 	docker compose -p "$project" --project-directory "$compose_dir" --env-file "$env_file" "$@"
 }
-compose_plain() { compose -f "$compose_dir/compose.yaml" "$@"; }
-compose_tls() { compose -f "$compose_dir/compose.yaml" -f "$compose_dir/compose.tls.yaml" "$@"; }
+# The production health checks probe every 5-10 s while a service starts, and each service waits for the one before
+# it to be healthy, so every start spent ~20 s waiting for probes. This check-only override probes every second
+# during the start period (Docker Engine 25+); the checks themselves and every other setting are the production ones.
+fast_health="$work_dir/fast-health.yaml"
+fast_health_tls="$work_dir/fast-health.tls.yaml"
+cat >"$fast_health" <<'YAML'
+services:
+  postgres: { healthcheck: { start_interval: 1s } }
+  valkey: { healthcheck: { start_interval: 1s } }
+  orchestrator: { healthcheck: { start_interval: 1s } }
+  runner: { healthcheck: { start_interval: 1s } }
+YAML
+cat >"$fast_health_tls" <<'YAML'
+services:
+  caddy: { healthcheck: { start_interval: 1s } }
+YAML
+compose_plain() { compose -f "$compose_dir/compose.yaml" -f "$fast_health" "$@"; }
+compose_tls() { compose -f "$compose_dir/compose.yaml" -f "$compose_dir/compose.tls.yaml" -f "$fast_health" -f "$fast_health_tls" "$@"; }
 
 # The images this check builds carry its own tags and are removed at the end.
 built_images=(
