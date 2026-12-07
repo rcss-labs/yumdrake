@@ -26,7 +26,7 @@ func (p *parser) step(n *yaml.Node) Step {
 	step.Use = p.oneOf(p.require(fields, n, "use"), "step use", Actions)
 	if step.Use == "run-job" {
 		// One leg for the whole run: no service, so no group and no fan-out.
-		for _, refused := range []string{"group", "max_parallel"} {
+		for _, refused := range []string{"group", "max_parallel", "batch"} {
 			if node := fields[refused]; node != nil {
 				p.add(node.Line, "%s is not allowed on run-job steps: the step makes a single leg for the run", refused)
 				delete(fields, refused)
@@ -133,6 +133,12 @@ func (p *parser) step(n *yaml.Node) Step {
 	if node := fields["retry"]; node != nil {
 		step.Retry = p.retry(node, &step)
 	}
+	if node := fields["batch"]; node != nil {
+		if fields["max_parallel"] != nil {
+			p.add(node.Line, "step %q sets both batch and max_parallel: batch runs a few services at a time and stops at a failure, max_parallel only limits how many run at once. Use one", step.Name)
+		}
+		step.Batch = p.batch(node)
+	}
 	if node := fields["allow_failure"]; node != nil {
 		step.AllowFailure = p.allowFailure(node, step.Use)
 	}
@@ -217,6 +223,30 @@ func (p *parser) retry(n *yaml.Node, step *Step) *Retry {
 		}
 	}
 	return retry
+}
+
+// batch reads batch: size (1 to 100, required) and wait (0s to 1h, 0s when left out).
+func (p *parser) batch(n *yaml.Node) *Batch {
+	fields := p.fields(n, "batch", batchFields...)
+	if fields == nil {
+		return nil
+	}
+	batch := &Batch{}
+	batch.Size = p.integer(p.require(fields, n, "size"), "batch size", MinBatchSize, MaxBatchSize)
+	if node := fields["wait"]; node != nil {
+		text := p.text(node, "batch wait")
+		wait, err := time.ParseDuration(text)
+		switch {
+		case text == "":
+		case err != nil:
+			p.add(node.Line, "batch wait %q is not a duration such as 30s or 2m", text)
+		case wait < 0 || wait > MaxBatchWait:
+			p.add(node.Line, "batch wait %q must be between 0s and 1h", text)
+		default:
+			batch.Wait = wait
+		}
+	}
+	return batch
 }
 
 // slackMessageStep reads channel (a Slack channel starting with #) and text
