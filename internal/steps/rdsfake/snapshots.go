@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/rds"
+	rdstypes "github.com/aws/aws-sdk-go-v2/service/rds/types"
 )
 
 // SnapshotSpec describes a snapshot to add. Kind is KindInstance (a DB
@@ -99,18 +101,136 @@ func (f *Fake) Snapshot(kind, name string) (SnapshotSpec, bool) {
 	return SnapshotSpec{}, false
 }
 
-func (f *Fake) DescribeDBSnapshots(context.Context, *rds.DescribeDBSnapshotsInput, ...func(*rds.Options)) (*rds.DescribeDBSnapshotsOutput, error) {
-	return nil, errNotImplemented
+// DescribeDBSnapshots lists DB snapshots, one page at a time. Naming
+// DBSnapshotIdentifier returns that one or DBSnapshotNotFoundFault. Otherwise
+// DBInstanceIdentifier and SnapshotType filter the list; an empty SnapshotType
+// is every type.
+func (f *Fake) DescribeDBSnapshots(_ context.Context, in *rds.DescribeDBSnapshotsInput, _ ...func(*rds.Options)) (*rds.DescribeDBSnapshotsOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.begin("DescribeDBSnapshots", aws.ToString(in.DBSnapshotIdentifier)); err != nil {
+		return nil, err
+	}
+	if name := aws.ToString(in.DBSnapshotIdentifier); name != "" {
+		i := f.findSnapshot(KindInstance, name)
+		if i < 0 {
+			return nil, &rdstypes.DBSnapshotNotFoundFault{Message: aws.String("DBSnapshot " + name + " not found")}
+		}
+		return &rds.DescribeDBSnapshotsOutput{DBSnapshots: []rdstypes.DBSnapshot{dbSnapshotOut(f.snaps.dbSnapshots[i])}}, nil
+	}
+	matched := filterSnapshots(f.snaps.dbSnapshots, aws.ToString(in.DBInstanceIdentifier), aws.ToString(in.SnapshotType))
+	from, to, next := f.page(len(matched), in.Marker, in.MaxRecords)
+	out := &rds.DescribeDBSnapshotsOutput{Marker: next}
+	for _, snap := range matched[from:to] {
+		out.DBSnapshots = append(out.DBSnapshots, dbSnapshotOut(snap))
+	}
+	return out, nil
 }
 
-func (f *Fake) DescribeDBClusterSnapshots(context.Context, *rds.DescribeDBClusterSnapshotsInput, ...func(*rds.Options)) (*rds.DescribeDBClusterSnapshotsOutput, error) {
-	return nil, errNotImplemented
+// DescribeDBClusterSnapshots is DescribeDBSnapshots for DB cluster snapshots:
+// DBClusterSnapshotIdentifier, DBClusterIdentifier and SnapshotType.
+func (f *Fake) DescribeDBClusterSnapshots(_ context.Context, in *rds.DescribeDBClusterSnapshotsInput, _ ...func(*rds.Options)) (*rds.DescribeDBClusterSnapshotsOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.begin("DescribeDBClusterSnapshots", aws.ToString(in.DBClusterSnapshotIdentifier)); err != nil {
+		return nil, err
+	}
+	if name := aws.ToString(in.DBClusterSnapshotIdentifier); name != "" {
+		i := f.findSnapshot(KindCluster, name)
+		if i < 0 {
+			return nil, &rdstypes.DBClusterSnapshotNotFoundFault{Message: aws.String("DBClusterSnapshot " + name + " not found")}
+		}
+		return &rds.DescribeDBClusterSnapshotsOutput{DBClusterSnapshots: []rdstypes.DBClusterSnapshot{dbClusterSnapshotOut(f.snaps.clusterSnapshots[i])}}, nil
+	}
+	matched := filterSnapshots(f.snaps.clusterSnapshots, aws.ToString(in.DBClusterIdentifier), aws.ToString(in.SnapshotType))
+	from, to, next := f.page(len(matched), in.Marker, in.MaxRecords)
+	out := &rds.DescribeDBClusterSnapshotsOutput{Marker: next}
+	for _, snap := range matched[from:to] {
+		out.DBClusterSnapshots = append(out.DBClusterSnapshots, dbClusterSnapshotOut(snap))
+	}
+	return out, nil
 }
 
-func (f *Fake) CreateDBSnapshot(context.Context, *rds.CreateDBSnapshotInput, ...func(*rds.Options)) (*rds.CreateDBSnapshotOutput, error) {
-	return nil, errNotImplemented
+// CreateDBSnapshot takes a manual snapshot of a DB instance. The snapshot is
+// "creating" until a test sets it available with SetSnapshotStatus.
+func (f *Fake) CreateDBSnapshot(_ context.Context, in *rds.CreateDBSnapshotInput, _ ...func(*rds.Options)) (*rds.CreateDBSnapshotOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	name := aws.ToString(in.DBSnapshotIdentifier)
+	if err := f.begin("CreateDBSnapshot", name); err != nil {
+		return nil, err
+	}
+	source := aws.ToString(in.DBInstanceIdentifier)
+	if f.findInstance(source) == nil {
+		return nil, &rdstypes.DBInstanceNotFoundFault{Message: aws.String("DBInstance " + source + " not found")}
+	}
+	if f.findSnapshot(KindInstance, name) >= 0 {
+		return nil, &rdstypes.DBSnapshotAlreadyExistsFault{Message: aws.String("DBSnapshot " + name + " already exists")}
+	}
+	snap := SnapshotSpec{Name: name, Kind: KindInstance, Source: source, Status: "creating", Type: "manual", Tags: tagsOf(in.Tags)}
+	f.snaps.dbSnapshots = append(f.snaps.dbSnapshots, snap)
+	out := dbSnapshotOut(snap)
+	return &rds.CreateDBSnapshotOutput{DBSnapshot: &out}, nil
 }
 
-func (f *Fake) CreateDBClusterSnapshot(context.Context, *rds.CreateDBClusterSnapshotInput, ...func(*rds.Options)) (*rds.CreateDBClusterSnapshotOutput, error) {
-	return nil, errNotImplemented
+// CreateDBClusterSnapshot takes a manual snapshot of a DB cluster.
+func (f *Fake) CreateDBClusterSnapshot(_ context.Context, in *rds.CreateDBClusterSnapshotInput, _ ...func(*rds.Options)) (*rds.CreateDBClusterSnapshotOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	name := aws.ToString(in.DBClusterSnapshotIdentifier)
+	if err := f.begin("CreateDBClusterSnapshot", name); err != nil {
+		return nil, err
+	}
+	source := aws.ToString(in.DBClusterIdentifier)
+	if f.findCluster(source) == nil {
+		return nil, &rdstypes.DBClusterNotFoundFault{Message: aws.String("DBCluster " + source + " not found")}
+	}
+	if f.findSnapshot(KindCluster, name) >= 0 {
+		return nil, &rdstypes.DBClusterSnapshotAlreadyExistsFault{Message: aws.String("DBClusterSnapshot " + name + " already exists")}
+	}
+	snap := SnapshotSpec{Name: name, Kind: KindCluster, Source: source, Status: "creating", Type: "manual", Tags: tagsOf(in.Tags)}
+	f.snaps.clusterSnapshots = append(f.snaps.clusterSnapshots, snap)
+	out := dbClusterSnapshotOut(snap)
+	return &rds.CreateDBClusterSnapshotOutput{DBClusterSnapshot: &out}, nil
+}
+
+// filterSnapshots keeps the snapshots of source ("" is any) and of snapType
+// ("" is any type).
+func filterSnapshots(list []SnapshotSpec, source, snapType string) []SnapshotSpec {
+	var matched []SnapshotSpec
+	for _, snap := range list {
+		if (source == "" || snap.Source == source) && (snapType == "" || snap.Type == snapType) {
+			matched = append(matched, snap)
+		}
+	}
+	return matched
+}
+
+func dbSnapshotOut(snap SnapshotSpec) rdstypes.DBSnapshot {
+	return rdstypes.DBSnapshot{
+		DBSnapshotIdentifier: aws.String(snap.Name),
+		DBInstanceIdentifier: aws.String(snap.Source),
+		Status:               aws.String(snap.Status),
+		SnapshotType:         aws.String(snap.Type),
+		TagList:              tagList(snap.Tags),
+	}
+}
+
+func dbClusterSnapshotOut(snap SnapshotSpec) rdstypes.DBClusterSnapshot {
+	return rdstypes.DBClusterSnapshot{
+		DBClusterSnapshotIdentifier: aws.String(snap.Name),
+		DBClusterIdentifier:         aws.String(snap.Source),
+		Status:                      aws.String(snap.Status),
+		SnapshotType:                aws.String(snap.Type),
+		TagList:                     tagList(snap.Tags),
+	}
+}
+
+// tagsOf turns the tags of a create call into a map.
+func tagsOf(list []rdstypes.Tag) map[string]string {
+	tags := make(map[string]string, len(list))
+	for _, tag := range list {
+		tags[aws.ToString(tag.Key)] = aws.ToString(tag.Value)
+	}
+	return tags
 }
