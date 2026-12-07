@@ -40,6 +40,8 @@ export function intendedOperation(leg: RunLeg, use: string): string {
       return `Put the previous site of ${leg.service} back in its bucket`
     case 'ec2-action':
       return `Start, stop or reboot the EC2 instances of ${leg.service} (check their state in the EC2 console)`
+    case 'ssm-command':
+      return `Run a command on the EC2 instances of ${leg.service} (look up the command in Systems Manager Run Command history by its comment "yumdrake run … leg …"; it may have run on some instances, and Yumdrake never sends it again)`
     case 'asg-action':
       return `Stop, start, resize or refresh the Auto Scaling groups of ${leg.service} (check the groups' sizes and instance refreshes in the EC2 console)`
     case 'ecr-promote':

@@ -47,6 +47,12 @@ account Yumdrake itself runs in).
   manifests and layers of `ecr_promote_source_repository_arns` (the account the image comes from; the
   source account needs this same module with its own source list, and nothing is written there).
   No authorization token is needed, because the calls go through the ECR API and not a Docker client.
+  With `enable_ssm_command` (default false) it sends the `AWS-RunShellScript` document through
+  Systems Manager to the instances of this account that carry `ssm_command_instance_tag`
+  (`ssm-command`), and reads and cancels those commands. The tag is required when the
+  variable is on. The send is limited to that one document and to instances with the tag; the
+  reads cannot be limited to a resource. A command runs as root on each instance, so set the
+  tag only on instances a job may run commands on.
   With `enable_ecs_run_task` it runs one-off tasks of the named task-definition
   families in the named clusters, stops them and tags them (`ecs-run-task`), and
   reads the log groups in `log_group_names` to show the last lines of a failed task.

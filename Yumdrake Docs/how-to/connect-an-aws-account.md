@@ -30,6 +30,14 @@ A function deployed from a container image needs one more thing on the repositor
 
 For jobs that use `ec2-action` or `asg-action`, set `enable_ec2_actions` or `enable_asg_actions` to `true` in the target account's Terraform (both default to false). They add to the deployment role: `ec2:DescribeInstances`, `ec2:DescribeInstanceStatus`, `ec2:StartInstances`, `ec2:StopInstances` and `ec2:RebootInstances`; and `autoscaling:DescribeAutoScalingGroups`, `autoscaling:DescribeInstanceRefreshes`, `autoscaling:UpdateAutoScalingGroup`, `autoscaling:CreateOrUpdateTags`, `autoscaling:DeleteTags` and `autoscaling:StartInstanceRefresh`. `autoscaling:DescribeAutoScalingInstances` is added by either variable, because the `ec2-action` plan check uses it to refuse an instance that belongs to an Auto Scaling group. Starting an instance whose EBS volumes use a customer-managed KMS key also needs `kms:CreateGrant` on that key (the key policy or an IAM statement you add; the Terraform example does not); without it the instance returns to `stopped` and the leg times out. A missing permission fails the plan check with the action's name.
 
+For jobs that use `ssm-command`, set `enable_ssm_command` to `true` in the target account's Terraform (default false) and set `ssm_command_instance_tag` to the tag key and value that the instances must carry. The deployment role then gets:
+
+- `ssm:SendCommand` on the document `arn:aws:ssm:<region>::document/AWS-RunShellScript` and on instances that carry that tag only (the condition is `ssm:resourceTag/<key>`);
+- `ssm:CancelCommand`; and
+- `ssm:DescribeInstanceInformation`, `ssm:ListCommands`, `ssm:ListCommandInvocations` and `ssm:GetCommandInvocation` on `*`, because AWS does not take a narrower resource for these reads.
+
+The `ec2` block of the step is read with `ec2:DescribeInstances`, which `enable_ec2_actions` adds. Each instance needs the SSM agent and an instance profile that allows the agent to reach Systems Manager. Anyone who can write a job file can run a command as root on the tagged instances; read [What ssm-command can reach](../security.md#what-ssm-command-can-reach) before you tag an instance.
+
 For jobs that use `events-rule`, set `enable_events_rules` to `true` (default false). It adds `events:ListRules`, which cannot be limited to a resource, and `events:ListTagsForResource`, `events:DescribeRule`, `events:DisableRule`, `events:EnableRule`, `events:TagResource` and `events:UntagResource` on the rules of the account (any region, any event bus). Be aware that this lets the deployment role switch off any rule of the account.
 
 ### Run locations for run-code

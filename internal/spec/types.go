@@ -263,6 +263,10 @@ type Step struct {
 	Group       string        `json:"group"`
 	MaxParallel int           `json:"max_parallel"` // 0 means not set
 	Timeout     time.Duration `json:"timeout"`      // 0 means not set
+	// Shell is the command text of an ssm-command step; MaxConcurrency is how
+	// many instances run it at once (0 means not set).
+	Shell          string `json:"shell,omitempty"`
+	MaxConcurrency int    `json:"max_concurrency,omitempty"`
 	// StableFor is how long a verify step needs the service healthy; 0 means not set.
 	StableFor time.Duration `json:"stable_for,omitempty"`
 	// Count is the fallback task count of an ecs-resume step, or the number of

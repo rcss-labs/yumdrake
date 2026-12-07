@@ -143,6 +143,8 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 			s.planDelete(ctx, expanded, &plan)
 		case step.Use == "ec2-action":
 			s.planInstances(ctx, expanded, &plan)
+		case step.Use == "ssm-command":
+			s.planCommand(ctx, expanded, &plan)
 		case step.Use == "asg-action":
 			s.planGroups(ctx, expanded, &plan)
 		case step.Use == "lambda-deploy":
@@ -293,7 +295,7 @@ func (s *serviceRun) stepPlanOf(step spec.Step) manifest.StepPlan {
 		plan.Route53 = &manifest.PlannedRecord{Zone: step.Zone, Account: orOwn(step.ZoneAccount), Name: step.Record, Type: step.EffectiveRecordType(), Mode: step.RecordMode()}
 	case "verify":
 		plan.URL, plan.ExpectStatus, plan.ExpectText, plan.Health = step.URL, step.EffectiveExpectStatus(), step.ExpectText, step.Health
-	case "ec2-action":
+	case "ec2-action", "ssm-command":
 		if selector := s.t.env.EC2; selector != nil {
 			plan.Region, plan.Tags = selector.Region, selector.Tags
 		}

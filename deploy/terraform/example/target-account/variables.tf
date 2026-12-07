@@ -172,6 +172,28 @@ variable "enable_asg_actions" {
   default     = false
 }
 
+variable "enable_ssm_command" {
+  description = "Let the deployment role send the AWS-RunShellScript document through Systems Manager to the instances of this account that carry ssm_command_instance_tag, and read and cancel those commands, for ssm-command steps. The reads cannot be limited to a resource; sending is limited to that document and to instances with the tag. A command runs as root on each instance, so set the tag only on instances a job may run commands on. Leave false when no job uses ssm-command here."
+  type        = bool
+  default     = false
+}
+
+variable "ssm_command_instance_tag" {
+  description = "The tag an instance must carry before ssm-command may send a command to it, as { key = \"...\", value = \"...\" }. Needed when enable_ssm_command is true; leave null otherwise."
+  type = object({
+    key   = string
+    value = string
+  })
+  default = null
+}
+
+check "ssm_command_instance_tag_is_set" {
+  assert {
+    condition     = !var.enable_ssm_command || var.ssm_command_instance_tag != null
+    error_message = "enable_ssm_command is true but ssm_command_instance_tag is not set, so ssm-command has no instance it may send to: set the tag an instance must carry."
+  }
+}
+
 variable "enable_ecr_promote" {
   description = "Let the deployment role take part in ecr-promote steps in this account: write images into ecr_promote_destination_repository_arns (this account is the environment's) and read images from ecr_promote_source_repository_arns (this account is where the image is built or tested). Leave false when no job uses ecr-promote here."
   type        = bool

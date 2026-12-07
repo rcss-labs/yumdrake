@@ -126,6 +126,7 @@ export const reference: ReferenceEntry[] = [
   step('cf-origin', 'S3 and CloudFront', 'Switches one cache behaviour of a CloudFront distribution from one origin to another.', '2026-12-04', action('cf-origin')),
   step('route53-record', 'S3 and CloudFront', 'Shifts traffic by changing the weights of a weighted Route 53 record or the target of an alias record.', '2026-12-07', action('route53-record')),
   step('ec2-action', 'Instances and rules', "Starts, stops or reboots the EC2 instances that a service's ec2 block selects by tag.", '2026-12-02', action('ec2-action')),
+  step('ssm-command', 'Instances and rules', "Runs a shell command through Systems Manager on the EC2 instances that a service's ec2 block selects by tag.", '2026-12-07', action('ssm-command')),
   step('asg-action', 'Instances and rules', "Stops, starts, resizes or refreshes the Auto Scaling groups that a service's asg block selects by tag.", '2026-12-02', action('asg-action')),
   step('events-rule', 'Instances and rules', "Switches the EventBridge rules that a service's events block selects by tag off and on again.", '2026-12-03', action('events-rule')),
   step('verify', 'Checks', 'Checks that a service is healthy and changes nothing.', '2026-11-30', action('verify')),

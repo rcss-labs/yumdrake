@@ -41,6 +41,10 @@ passable_role_arns = [
 # enable_ec2_actions = true  # describe, start, stop and reboot EC2 instances of this account
 # enable_asg_actions = true  # describe, resize, tag and refresh Auto Scaling groups of this account
 
+# Jobs that run a shell command on instances carrying a tag (ssm-command); leave out what no job uses.
+# enable_ssm_command       = true
+# ssm_command_instance_tag = { key = "REPLACE-ME", value = "REPLACE-ME" } # the tag an instance must carry before ssm-command may send to it
+
 # Jobs that switch EventBridge rules found by tag off and on again (events-rule).
 # enable_events_rules = true  # list, read, disable, enable, tag and untag EventBridge rules of this account
 

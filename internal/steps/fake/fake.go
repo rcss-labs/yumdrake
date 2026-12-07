@@ -119,6 +119,7 @@ func deploySteps(r Registrar, f *fakes) {
 		{"route53-record", "shifting the pretend record's weights or alias target", "the pretend record is in sync"},
 		{"restore-route53-record", "putting the pretend record back", "the pretend record is back"},
 		{"ec2-action", "starting, stopping or rebooting the pretend instances", "the pretend instances are in the wanted state"},
+		{"ssm-command", "running the command on the pretend instances", "every pretend instance ran the command"},
 		{"asg-action", "stopping, starting, resizing or refreshing the pretend groups", "the pretend groups are in the wanted state"},
 		{"events-rule", "switching the pretend rules off or on", "the pretend rules are in the wanted state"},
 		{"ecs-scale", "setting the pretend service's size", "the pretend service has the wanted size"},

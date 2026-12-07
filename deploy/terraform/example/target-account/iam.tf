@@ -424,6 +424,50 @@ data "aws_iam_policy_document" "deployment" {
     }
   }
 
+  # ssm-command. The reads take no resource, so they are open to *. The one
+  # document it sends is AWS-RunShellScript, and it may send to instances of this
+  # account that carry the named tag only; the cancel of a command it sent takes *.
+  dynamic "statement" {
+    for_each = var.enable_ssm_command ? [1] : []
+    content {
+      sid       = "ReadManagedInstancesAndCommandResults"
+      actions   = ["ssm:DescribeInstanceInformation", "ssm:ListCommands", "ssm:ListCommandInvocations", "ssm:GetCommandInvocation"]
+      resources = ["*"]
+    }
+  }
+
+  dynamic "statement" {
+    for_each = var.enable_ssm_command ? [1] : []
+    content {
+      sid       = "SendRunShellScriptDocument"
+      actions   = ["ssm:SendCommand"]
+      resources = ["arn:${local.partition}:ssm:*::document/AWS-RunShellScript"]
+    }
+  }
+
+  dynamic "statement" {
+    for_each = var.enable_ssm_command ? [1] : []
+    content {
+      sid       = "SendCommandToInstancesWithTheSsmCommandTag"
+      actions   = ["ssm:SendCommand"]
+      resources = local.ec2_instance_arns
+      condition {
+        test     = "StringEquals"
+        variable = "ssm:resourceTag/${var.ssm_command_instance_tag.key}"
+        values   = [var.ssm_command_instance_tag.value]
+      }
+    }
+  }
+
+  dynamic "statement" {
+    for_each = var.enable_ssm_command ? [1] : []
+    content {
+      sid       = "CancelSsmCommands"
+      actions   = ["ssm:CancelCommand"]
+      resources = ["*"]
+    }
+  }
+
   # ecs-run-task runs a service's code once. RunTask is limited to the named
   # task-definition families and, by condition, to the named clusters; StopTask
   # (a cancel or a timeout) and TagResource (the run and leg tags RunTask puts on
