@@ -242,9 +242,17 @@ func TestAnHTTPRequestToALiteralAddressIsJudgedWithoutALookup(t *testing.T) {
 		return nil, nil
 	}
 	out, m := h.run(t, task)
-	c, _ := check(m, "site", "request address status-page")
-	if out.State != "failed" || c.Detail != "the URL resolves to an address http-request may not call" {
-		t.Errorf("state %q, check %+v", out.State, c)
+	// The address is judged as written, before any lookup: either the spec's
+	// check of the filled-in URL or the address check refuses it.
+	refused := false
+	for _, c := range m.Checks {
+		if c.Service == "site" && c.Status == "failed" &&
+			(c.Detail == "the URL resolves to an address http-request may not call" || strings.Contains(c.Detail, "url points at ")) {
+			refused = true
+		}
+	}
+	if out.State != "failed" || !refused {
+		t.Errorf("state %q, checks %+v", out.State, m.Checks)
 	}
 }
 

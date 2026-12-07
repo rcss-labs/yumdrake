@@ -132,9 +132,9 @@ export const reference: ReferenceEntry[] = [
   step('run-code', 'Code and other systems', 'Runs your own shell code in a one-off container with the workspace files it needs.', '2026-12-01', action('run-code')),
   step('git-checkout', 'Code and other systems', 'Takes a repository from GitHub instead of a build from S3.', '2026-12-03', inReference('git-checkout')),
   step('github-workflow', 'Code and other systems', 'Runs a test suite or a build that already lives in GitHub Actions as one step of a run.', '2026-12-04', inReference('github-workflow')),
-  step('http-request', 'Code and other systems', 'Sends one request to another system, such as a status page or a webhook, and checks its answer; it is never sent twice.', '2026-12-07', inReference('http-request')),
   step('slack-message', 'Code and other systems', 'Tells a channel something at a chosen point of a run.', '2026-12-03', inReference('slack-message')),
   step('run-job', 'Code and other systems', 'Starts another job of the repository in the same environment and waits for it.', '2026-12-04', inReference('run-job')),
+  step('http-request', 'Code and other systems', 'Sends one request to another system, such as a status page or a webhook, and checks its answer; it is never sent twice.', '2026-12-07', inReference('http-request')),
   block('needs', 'step block', 'Blocks on a step', 'Makes one step wait for another; the order of steps in the file means nothing.', '2026-11-28', {
     doc: YAML_GUIDE,
     heading: 'Putting steps in order: needs',
