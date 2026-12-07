@@ -667,7 +667,8 @@ func sizeList(min, max, desired *int32) string {
 }
 
 // describeRunTask words an ecs-run-task step: the command as a list (JSON, so
-// the item boundaries are plain), the container and the revision it runs.
+// the item boundaries are plain), the container and the revision it runs. A
+// step with an entrypoint runs a one-off revision registered for it.
 func describeRunTask(step stepmf.StepPlan) string {
 	command, _ := json.Marshal(step.Command)
 	name := step.TaskDefinition
@@ -677,6 +678,14 @@ func describeRunTask(step stepmf.StepPlan) string {
 	revision := fmt.Sprintf("task definition %s as it is now", name)
 	if step.NewRevision {
 		revision = fmt.Sprintf("a new revision of %s with image %s", name, step.Image)
+	}
+	if len(step.Entrypoint) > 0 {
+		entrypoint, _ := json.Marshal(step.Entrypoint)
+		if !step.NewRevision {
+			revision = fmt.Sprintf("a copy of %s", name)
+		}
+		return fmt.Sprintf("run %s in container %q\n      Entrypoint: %s\n      Runs %s\n      a one-off task definition revision is registered for this task\n      %s",
+			command, step.Container, entrypoint, revision, notRestored)
 	}
 	return fmt.Sprintf("run %s in container %q\n      Runs %s\n      %s", command, step.Container, revision, notRestored)
 }

@@ -348,8 +348,14 @@ type Step struct {
 	// the only essential container).
 	Command   []string `json:"command,omitempty"`
 	Container string   `json:"container,omitempty"`
+	// Entrypoint replaces the container's entrypoint when set; it is written
+	// out in the job file and takes no placeholders.
+	Entrypoint []string `json:"entrypoint,omitempty"`
 
 	// run-code
+	// RunIn names the run location (accounts.yaml) the task starts in; ""
+	// means the runner's own account. Written out, no placeholders.
+	RunIn                 string            `json:"run_in,omitempty"`
 	Image                 string            `json:"image,omitempty"`
 	Code                  string            `json:"code,omitempty"`
 	Path                  string            `json:"path,omitempty"`

@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/rcss-labs/yumdrake/internal/audit"
 	"github.com/rcss-labs/yumdrake/internal/auth"
+	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/store"
 )
 
@@ -108,6 +111,11 @@ func (s *server) createSecret(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, codeInvalid, secretsAccountUnsetMessage)
 		return
 	}
+	inventory, err := s.activeInventory(r.Context(), s.Pool)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
 	switch {
 	case !store.ValidSecretName(req.Name):
 		invalid(w, "name is invalid: "+store.SecretNameRule)
@@ -115,13 +123,13 @@ func (s *server) createSecret(w http.ResponseWriter, r *http.Request) {
 	case store.SecretLabelProblem(req.Label) != "":
 		invalid(w, store.SecretLabelProblem(req.Label))
 		return
-	case store.SecretARNProblem(req.ARN, s.SecretsAccount, s.secretsPrefix()) != "":
-		invalid(w, store.SecretARNProblem(req.ARN, s.SecretsAccount, s.secretsPrefix()))
+	case store.SecretARNProblemInInventory(req.ARN, s.SecretsAccount, s.secretsPrefix(), inventory) != "":
+		invalid(w, store.SecretARNProblemInInventory(req.ARN, s.SecretsAccount, s.secretsPrefix(), inventory))
 		return
 	}
 	principal, _ := PrincipalFrom(r.Context())
 	var created store.Secret
-	err := s.auditedWrite(r, func(ctx context.Context, tx pgx.Tx) (audit.Event, error) {
+	err = s.auditedWrite(r, func(ctx context.Context, tx pgx.Tx) (audit.Event, error) {
 		var err error
 		created, err = store.CreateSecret(ctx, tx, store.Secret{Name: req.Name, Label: req.Label, ARN: req.ARN}, principal.UserID, s.Now())
 		return secretEvent("secret.create", created), err
@@ -142,6 +150,20 @@ func (s *server) createSecret(w http.ResponseWriter, r *http.Request) {
 func secretEvent(action string, sec store.Secret) audit.Event {
 	return audit.Event{Action: action, TargetType: "secret", TargetID: idString(sec.ID),
 		Detail: map[string]any{"name": sec.Name, "label": sec.Label, "arn": sec.ARN}}
+}
+
+// activeInventory is the inventory a secret's account is checked against. With
+// none active it is empty, so only Yumdrake's own account is allowed.
+func (s *server) activeInventory(ctx context.Context, db store.DBTX) (spec.Inventory, error) {
+	snapshot, active, err := store.ActiveSnapshot(ctx, db)
+	if err != nil || !active {
+		return spec.Inventory{}, err
+	}
+	var inventory spec.Inventory
+	if err := json.Unmarshal(snapshot.Inventory, &inventory); err != nil {
+		return spec.Inventory{}, fmt.Errorf("decode active inventory: %w", err)
+	}
+	return inventory, nil
 }
 
 func (s *server) writeSecret(w http.ResponseWriter, r *http.Request, status int, sec store.Secret) {
@@ -193,7 +215,11 @@ func (s *server) updateSecret(w http.ResponseWriter, r *http.Request) {
 			if s.SecretsAccount == "" {
 				return audit.Event{}, errInvalidSecret(secretsAccountUnsetMessage)
 			}
-			if problem := store.SecretARNProblem(arn, s.SecretsAccount, s.secretsPrefix()); problem != "" {
+			inventory, err := s.activeInventory(ctx, tx)
+			if err != nil {
+				return audit.Event{}, err
+			}
+			if problem := store.SecretARNProblemInInventory(arn, s.SecretsAccount, s.secretsPrefix(), inventory); problem != "" {
 				return audit.Event{}, errInvalidSecret(problem)
 			}
 		}

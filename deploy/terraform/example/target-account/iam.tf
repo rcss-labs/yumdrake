@@ -488,6 +488,112 @@ data "aws_iam_policy_document" "deployment" {
     }
   }
 
+  # ecs-run-task with an entrypoint registers a one-off revision of the service's
+  # task definition and deregisters it when the task has ended.
+  dynamic "statement" {
+    for_each = var.enable_ecs_run_task ? [1] : []
+    content {
+      sid       = "DeregisterTheOneOffRevisionsOfNamedFamilies"
+      actions   = ["ecs:DeregisterTaskDefinition"]
+      resources = local.task_definition
+    }
+  }
+
+  # run-code with run_in: the task starts in the run location's cluster, in this
+  # account. Registering and reading task definitions is already allowed above.
+  dynamic "statement" {
+    for_each = local.run_location_enabled ? [1] : []
+    content {
+      sid       = "DescribeTheRunLocationCluster"
+      actions   = ["ecs:DescribeClusters"]
+      resources = [local.run_location_cluster_arn]
+    }
+  }
+
+  dynamic "statement" {
+    for_each = local.run_location_enabled ? [1] : []
+    content {
+      sid       = "RunTasksOfTheRunCodeFamiliesInTheRunLocationCluster"
+      actions   = ["ecs:RunTask"]
+      resources = [local.run_location_family_arns]
+      condition {
+        test     = "ArnEquals"
+        variable = "ecs:cluster"
+        values   = [local.run_location_cluster_arn]
+      }
+    }
+  }
+
+  dynamic "statement" {
+    for_each = local.run_location_enabled ? [1] : []
+    content {
+      sid       = "ObserveAndStopTasksOfTheRunLocationCluster"
+      actions   = ["ecs:DescribeTasks", "ecs:StopTask"]
+      resources = [local.run_location_task_arns]
+    }
+  }
+
+  # ListTasks is not authorized against a task ARN and has no resource to name;
+  # the condition keeps it to the run location's cluster. run-code calls it
+  # before every start, to find a task an earlier attempt started.
+  dynamic "statement" {
+    for_each = local.run_location_enabled ? [1] : []
+    content {
+      sid       = "ListTasksOfTheRunLocationCluster"
+      actions   = ["ecs:ListTasks"]
+      resources = ["*"]
+      condition {
+        test     = "ArnEquals"
+        variable = "ecs:cluster"
+        values   = [local.run_location_cluster_arn]
+      }
+    }
+  }
+
+  dynamic "statement" {
+    for_each = local.run_location_enabled ? [1] : []
+    content {
+      sid       = "ReadTheRunLocationLog"
+      actions   = ["logs:GetLogEvents"]
+      resources = [local.run_location_log_group_arn]
+    }
+  }
+
+  # Read a job secret's value only to mask it in the run log (ECS reads it for
+  # the task with the execution role). Add kms:Decrypt on the key if a
+  # customer-managed key encrypts the secrets.
+  dynamic "statement" {
+    for_each = local.run_location_enabled ? [1] : []
+    content {
+      sid       = "ReadJobSecretsToMaskThem"
+      actions   = ["secretsmanager:GetSecretValue"]
+      resources = [local.job_secrets_arn_pattern]
+
+      dynamic "condition" {
+        for_each = var.job_secrets_tag
+        content {
+          test     = "StringEquals"
+          variable = "secretsmanager:ResourceTag/${condition.key}"
+          values   = [condition.value]
+        }
+      }
+    }
+  }
+
+  dynamic "statement" {
+    for_each = local.run_location_enabled ? [1] : []
+    content {
+      sid       = "PassOnlyTheRunLocationExecutionRoleToEcs"
+      actions   = ["iam:PassRole"]
+      resources = [aws_iam_role.run_location_execution[0].arn]
+      condition {
+        test     = "StringEquals"
+        variable = "iam:PassedToService"
+        values   = ["ecs-tasks.amazonaws.com"]
+      }
+    }
+  }
+
   statement {
     sid       = "PassOnlyTheNamedRolesToEcs"
     actions   = ["iam:PassRole"]

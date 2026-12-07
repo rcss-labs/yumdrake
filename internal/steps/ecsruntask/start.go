@@ -25,9 +25,12 @@ import (
 // l.res.TaskDefinition. Without a version it is the revision the plan pinned.
 // With one, a revision with the version's image is registered from it the way
 // ecs-deploy does, unless an earlier attempt of this leg already registered one
-// (found by its run and leg tags) and then that one is adopted.
+// (found by its run and leg tags) and then that one is adopted. A step with an
+// entrypoint always gets a revision of its own, with the entrypoint set on the
+// chosen container (and the version's image, when there is a version).
 func (l *leg) settleTaskDefinition() *queue.Outcome {
-	if !l.plan.NewRevision {
+	withEntrypoint := len(l.plan.Entrypoint) > 0
+	if !l.plan.NewRevision && !withEntrypoint {
 		l.res.TaskDefinition = l.plan.TaskDefinition
 		return nil
 	}
@@ -56,15 +59,25 @@ func (l *leg) settleTaskDefinition() *queue.Outcome {
 	if err != nil || prev.TaskDefinition == nil {
 		return l.readFailed("the task definition", "ecs:DescribeTaskDefinition", err)
 	}
-	next, err := ecsdeploy.NextTaskDefinition(*prev.TaskDefinition, prev.Tags, l.service.ECRRepository, l.service.ImageDigest, ecsdeploy.Stamp{
-		Version: l.service.Version, ManifestID: l.m.ID, RunID: l.task.Run.ID, LegID: l.task.Leg.ID,
-	})
-	if err != nil {
-		l.env.Log("error", "The task definition for the version could not be built: "+err.Error())
-		if errors.Is(err, ecsdeploy.ErrNoMatchingContainer) {
-			return l.stopped("failed", "no container uses the service's repository", err.Error())
+	stamp := ecsdeploy.Stamp{Version: l.service.Version, ManifestID: l.m.ID, RunID: l.task.Run.ID, LegID: l.task.Leg.ID}
+	var next *ecs.RegisterTaskDefinitionInput
+	if l.plan.NewRevision {
+		var err error
+		next, err = ecsdeploy.NextTaskDefinition(*prev.TaskDefinition, prev.Tags, l.service.ECRRepository, l.service.ImageDigest, stamp)
+		if err != nil {
+			l.env.Log("error", "The task definition for the version could not be built: "+err.Error())
+			if errors.Is(err, ecsdeploy.ErrNoMatchingContainer) {
+				return l.stopped("failed", "no container uses the service's repository", err.Error())
+			}
+			return l.stopped("failed", "the task definition for the version could not be built", err.Error())
 		}
-		return l.stopped("failed", "the task definition for the version could not be built", err.Error())
+	} else {
+		stamp.Version = tagValue(prev.Tags, ecsdeploy.TagVersion) // no version here: the revision keeps the one it was copied from
+		next = ecsdeploy.CopyTaskDefinition(*prev.TaskDefinition, prev.Tags, stamp)
+	}
+	if withEntrypoint && !setEntrypoint(next.ContainerDefinitions, l.plan.Container, l.plan.Entrypoint) {
+		l.env.Log("error", fmt.Sprintf("The task definition has no container %q.", l.plan.Container))
+		return l.stopped("failed", fmt.Sprintf("the task definition has no container %q", l.plan.Container), "")
 	}
 
 	key := opRegister + ":" + strconv.FormatInt(l.task.Leg.ID, 10)
@@ -90,9 +103,44 @@ func (l *leg) settleTaskDefinition() *queue.Outcome {
 		l.env.Log("error", "The registered revision could not be read back from the operation record.")
 		return l.stopped("unknown", "could not read the registered revision", "")
 	}
-	l.res.TaskDefinition = stored.ARN
-	l.env.Log("ok", "Registered "+stored.ARN+" with the image of the version.")
+	l.res.TaskDefinition, l.oneOff = stored.ARN, withEntrypoint
+	switch {
+	case l.plan.NewRevision && withEntrypoint:
+		l.env.Log("ok", "Registered "+stored.ARN+" with the image of the version and the entrypoint.")
+	case withEntrypoint:
+		l.env.Log("ok", "Registered "+stored.ARN+" with the entrypoint.")
+	default:
+		l.env.Log("ok", "Registered "+stored.ARN+" with the image of the version.")
+	}
 	return nil
+}
+
+// setEntrypoint replaces the entrypoint of the container called name and says
+// whether there is one.
+func setEntrypoint(containers []ecstypes.ContainerDefinition, name string, entrypoint []string) bool {
+	for i := range containers {
+		if aws.ToString(containers[i].Name) == name {
+			containers[i].EntryPoint = slices.Clone(entrypoint)
+			return true
+		}
+	}
+	return false
+}
+
+// deregisterOneOff deregisters the revision registered for the step's
+// entrypoint, once. A failure is a log line: the result of the leg stands.
+func (l *leg) deregisterOneOff() {
+	arn := l.res.TaskDefinition
+	l.oneOff = false
+	err := l.readRetry(func(ctx context.Context) error {
+		_, err := l.cl.ECS.DeregisterTaskDefinition(ctx, &ecs.DeregisterTaskDefinitionInput{TaskDefinition: aws.String(arn)})
+		return err
+	})
+	if err != nil {
+		l.env.Log("warn", fmt.Sprintf("could not deregister the one-off task definition %s: %s", arn, codeOf(err)))
+		return
+	}
+	l.env.Log("info", "Deregistered the one-off task definition "+arn+".")
 }
 
 func (l *leg) registerOnce(in *ecs.RegisterTaskDefinitionInput, key string) attempt {
@@ -111,6 +159,7 @@ func (l *leg) registerOnce(in *ecs.RegisterTaskDefinitionInput, key string) atte
 
 func (l *leg) adopt(arn string) *queue.Outcome {
 	l.res.TaskDefinition, l.res.Adopted = arn, true
+	l.oneOff = len(l.plan.Entrypoint) > 0
 	l.env.Log("info", fmt.Sprintf("adopting %s, registered by an earlier attempt", arn))
 	return nil
 }

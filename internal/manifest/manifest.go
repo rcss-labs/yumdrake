@@ -206,7 +206,10 @@ type StepPlan struct {
 	// task definition revision the plan pinned (the service's current one), and
 	// whether a new revision with the version's image (Image) is registered from
 	// it before the task runs. Container is always the one the plan chose.
-	Command        []string `json:"command,omitempty"`
+	Command []string `json:"command,omitempty"`
+	// Entrypoint replaces the chosen container's entrypoint: the leg registers a
+	// one-off revision of the task definition for it and deregisters it afterwards.
+	Entrypoint     []string `json:"entrypoint,omitempty"`
 	Container      string   `json:"container,omitempty"`
 	TaskDefinition string   `json:"task_definition,omitempty"`
 	NewRevision    bool     `json:"new_revision,omitempty"`

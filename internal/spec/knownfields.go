@@ -28,6 +28,8 @@ func KnownFields(kind string) []string {
 		under("", accountsFile)
 		under("accounts[].", accountFields)
 		under("accounts[].environments[].", environmentFields)
+		paths = append(paths, "accounts[].run_locations.*")
+		under("accounts[].run_locations.*.", runLocationFields)
 	case "Service":
 		under("", serviceFile)
 		under("versions.", versionsFields)

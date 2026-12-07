@@ -49,3 +49,11 @@ passable_role_arns = [
 # Jobs that deploy or call Lambda functions (lambda-deploy, lambda-invoke); leave out when no job uses them.
 # enable_lambda         = true  # read, update, publish, point an alias of and call the named Lambda functions
 # lambda_function_names = ["REPLACE-ME-function"]  # names, not ARNs; the role may act on these functions and on no other
+
+# A place for run-code steps to run inside this account's network (run_in), for example a database dump or restore; leave out when no job uses run_in here.
+# enable_run_location              = true
+# run_location_vpc_id              = "vpc-REPLACE-ME"
+# run_location_subnet_ids          = ["subnet-REPLACE-ME-a", "subnet-REPLACE-ME-b"]  # need a route out to S3, the image registry and CloudWatch Logs
+# run_location_egress_ports        = [443, 5432]                                     # 443 is required; add the database ports
+# run_location_ecr_repository_arns = ["arn:aws:ecr:REGION:TARGET-ACCOUNT-ID:repository/REPLACE-ME"] # only when the images are pulled from this account's ECR
+# job_secrets_prefix               = "yumdrake-jobs/"                                # the same value as YUMDRAKE_SECRETS_PREFIX

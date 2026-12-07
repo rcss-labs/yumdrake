@@ -40,11 +40,10 @@ type secretRef struct {
 }
 
 func (l *leg) shape() taskShape {
-	cfg := l.x.d.Config
 	return taskShape{
 		Image: l.plan.Image, CPU: l.plan.CPU, Memory: l.plan.Memory,
-		ExecutionARN: cfg.ExecutionRoleARN, TaskARN: cfg.TaskRoleARN, LogGroup: cfg.LogGroup,
-		Region: l.x.d.Region, Arch: cfg.CPUArchitecture,
+		ExecutionARN: l.pl.executionRole, TaskARN: l.pl.taskRole, LogGroup: l.pl.logGroup,
+		Region: l.pl.region, Arch: l.pl.arch,
 		Secrets: l.secretRefs(),
 	}
 }
@@ -124,7 +123,7 @@ func (l *leg) taskDefinition(spot int) (string, *queue.Outcome) {
 	look := func() (string, error) {
 		callCtx, cancel := l.callContext()
 		defer cancel()
-		out, err := l.x.d.ECS.DescribeTaskDefinition(callCtx, &ecs.DescribeTaskDefinitionInput{TaskDefinition: aws.String(family)})
+		out, err := l.pl.ecs.DescribeTaskDefinition(callCtx, &ecs.DescribeTaskDefinitionInput{TaskDefinition: aws.String(family)})
 		if err != nil {
 			if isRefusal(err) { // ECS answers 400 for a family it does not know
 				return "", nil
@@ -146,7 +145,7 @@ func (l *leg) taskDefinition(spot int) (string, *queue.Outcome) {
 
 	var registered string
 	call := func(ctx context.Context) (any, error) {
-		out, err := l.x.d.ECS.RegisterTaskDefinition(ctx, &ecs.RegisterTaskDefinitionInput{
+		out, err := l.pl.ecs.RegisterTaskDefinition(ctx, &ecs.RegisterTaskDefinitionInput{
 			Family:                  aws.String(family),
 			Cpu:                     aws.String(strconv.Itoa(s.CPU)),
 			Memory:                  aws.String(strconv.Itoa(s.Memory)),

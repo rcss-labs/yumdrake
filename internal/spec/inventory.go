@@ -15,6 +15,28 @@ type Inventory struct {
 	// ReadOnlyAccounts have no environments: steps and versions may read from
 	// them, nothing may change them. In file order.
 	ReadOnlyAccounts []string `json:"read_only_accounts,omitempty"`
+	// RunLocations: account id -> location name -> where run-code tasks may
+	// start in that account.
+	RunLocations map[string]map[string]RunLocation `json:"run_locations,omitempty"`
+}
+
+// RunLocation is where run-code tasks may start in an account.
+type RunLocation struct {
+	Region           string   `json:"region"`
+	Cluster          string   `json:"cluster"`
+	Subnets          []string `json:"subnets"`
+	SecurityGroups   []string `json:"security_groups"`
+	ExecutionRole    string   `json:"execution_role"`
+	TaskRole         string   `json:"task_role,omitempty"`
+	LogGroup         string   `json:"log_group"`
+	CapacityProvider string   `json:"capacity_provider,omitempty"` // "" means FARGATE
+	AssignPublicIP   bool     `json:"assign_public_ip,omitempty"`
+}
+
+// RunLocation looks up a named run location of an account.
+func (inv Inventory) RunLocation(account, name string) (RunLocation, bool) {
+	location, ok := inv.RunLocations[account][name]
+	return location, ok
 }
 
 // Environment looks an environment up by name.
@@ -175,6 +197,14 @@ func BuildInventory(accountsFile string, envs []Environment, services []Service,
 		}
 	}
 	return inv, problems.Sorted()
+}
+
+// BuildInventory is BuildInventory for the parsed accounts file, with its run
+// locations kept in the inventory.
+func (list AccountList) BuildInventory(accountsFile string, services []Service) (Inventory, Problems) {
+	inv, problems := BuildInventory(accountsFile, list.Environments, services, list.ReadOnly...)
+	inv.RunLocations = list.RunLocations
+	return inv, problems
 }
 
 // claimed is the environment and place that first used a target, and for a

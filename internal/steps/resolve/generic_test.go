@@ -682,6 +682,42 @@ func TestARunCodeStepPlanRefusesAnARNOutsideTheAccountOrPrefix(t *testing.T) {
 	}
 }
 
+func TestPlanSecretAccountMustMatchTask(t *testing.T) {
+	envARN := strings.Replace(npmRefARN, refsAccount, account, 1)
+	for _, tc := range []struct {
+		name, runIn, arn, wantProblem string
+	}{
+		{"run_in step with a secret in the own account", "ecs", npmRefARN, `secret "npm_token" is in account ` + refsAccount + `, but step "dump" runs in account ` + account},
+		{"step without run_in with a secret in the environment account", "", envARN, `secret "npm_token" is in account ` + account + `, but step "dump" runs in Yumdrake's own account`},
+		{"run_in step with a secret in the environment account", "ecs", envARN, ""},
+		{"step without run_in with a secret in the own account", "", npmRefARN, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			step := runCodeStepWithSecrets()
+			step.Name, step.RunIn = "dump", tc.runIn
+			h, task := newFrontendHarness(t, []spec.Step{step})
+			if tc.runIn != "" {
+				withRunLocation(h, tc.runIn) // the plan looks the location up
+			}
+			withSecrets(h, map[string]string{"npm_token": tc.arn})
+			out, m := h.run(t, task)
+			c, _ := check(m, "site", "secrets defined dump")
+			if tc.wantProblem == "" {
+				if out.State != "succeeded" || c.Status != "passed" {
+					t.Errorf("state %q, check %+v, want a pinned secret", out.State, c)
+				}
+				return
+			}
+			if out.State != "failed" || c.Status != "failed" || !strings.Contains(c.Detail, tc.wantProblem) {
+				t.Errorf("state %q, check %+v, want %q", out.State, c, tc.wantProblem)
+			}
+			if plan := serviceOf(t, m, "site").Steps[0]; len(plan.Secrets) != 0 {
+				t.Errorf("a refused secret was pinned: %+v", plan.Secrets)
+			}
+		})
+	}
+}
+
 func TestARunCodeStepPlanWithAnyNamePrefixPinsAnyNameInTheAccount(t *testing.T) {
 	const arn = "arn:aws:secretsmanager:eu-west-1:123456789012:secret:prod/npm_token-AbC123"
 	h, task := newFrontendHarness(t, []spec.Step{runCodeStepWithSecrets()})

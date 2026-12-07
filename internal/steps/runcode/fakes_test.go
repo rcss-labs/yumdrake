@@ -401,6 +401,8 @@ type fakeECS struct {
 	listCalls []ecs.ListTasksInput
 	// forget makes DescribeTasks and ListTasks know no task at all.
 	forget bool
+	// logs is where the tasks of this ECS write their log; nil means the harness's.
+	logs *fakeLogs
 }
 
 func (f *fakeECS) next() script {
@@ -418,7 +420,11 @@ func (f *fakeECS) addTask(startedBy string, s script) *fakeTask {
 	}
 	t := &fakeTask{arn: fmt.Sprintf("arn:aws:ecs:eu-west-1:111111111111:task/yd-builds/%032d", len(f.tasks)+1), startedBy: startedBy, script: s, polls: max(s.polls, 2)}
 	f.tasks = append(f.tasks, t)
-	f.h.logs.add("yumdrake/code/"+t.arn[strings.LastIndex(t.arn, "/")+1:], s.logs...)
+	logs := f.logs
+	if logs == nil {
+		logs = f.h.logs
+	}
+	logs.add("yumdrake/code/"+t.arn[strings.LastIndex(t.arn, "/")+1:], s.logs...)
 	return t
 }
 
@@ -579,9 +585,11 @@ type harness struct {
 	env     *runnertest.Env
 	cfg     config.RunCode
 	step    spec.Step
-	plan    manifest.StepPlan
-	others  []manifest.StepPlan
-	jobStep []spec.Step
+	// secretsAccount is Yumdrake's own account on the runner (the account of the test ARNs).
+	secretsAccount string
+	plan           manifest.StepPlan
+	others         []manifest.StepPlan
+	jobStep        []spec.Step
 	// producers are the names of the seeded steps the step under test needs.
 	producers []string
 	vars      map[string]string
@@ -600,6 +608,12 @@ type harness struct {
 	// file, as the start-up script uploaded it; an attempt with no entry
 	// uploaded nothing.
 	outputsBySpot map[int]string
+	// locations are the run locations of the run's account in the inventory
+	// snapshot; remote is that account's side (set by withRunLocation).
+	locations map[string]spec.RunLocation
+	remote    *remoteAccount
+	// ctx is the leg's context; nil means context.Background().
+	ctx context.Context
 }
 
 func newHarness(t *testing.T, modify ...func(*harness)) *harness {
@@ -611,11 +625,12 @@ func newHarness(t *testing.T, modify ...func(*harness)) *harness {
 			Cluster: "yd-builds", Subnets: []string{"subnet-a"}, SecurityGroups: []string{"sg-1"},
 			ExecutionRoleARN: "arn:aws:iam::111111111111:role/exec", LogGroup: "/yd/run-code", CapacityProvider: "FARGATE_SPOT", CPUArchitecture: "X86_64",
 		},
-		step:   spec.Step{Name: "build", Use: "run-code", Image: "node:20.11-alpine", Code: "npm ci && npm run build\n", Keep: []string{"dist"}, Path: "src"},
-		runID:  5,
-		region: "eu-west-1",
-		leg:    store.Leg{ID: 77, RunID: 5, Kind: "step", Service: "web", Attempt: 1, Version: "1.2.3"},
-		vars:   map[string]string{"api_url": "https://api.example.com"},
+		step:           spec.Step{Name: "build", Use: "run-code", Image: "node:20.11-alpine", Code: "npm ci && npm run build\n", Keep: []string{"dist"}, Path: "src"},
+		runID:          5,
+		secretsAccount: "123456789012",
+		region:         "eu-west-1",
+		leg:            store.Leg{ID: 77, RunID: 5, Kind: "step", Service: "web", Attempt: 1, Version: "1.2.3"},
+		vars:           map[string]string{"api_url": "https://api.example.com"},
 	}
 	h.ecs = &fakeECS{h: h}
 	h.sm = &fakeSecrets{}
@@ -732,14 +747,25 @@ func (h *harness) executeAs(runID int64) queue.Outcome {
 	h.env.PresetOps = append(h.env.PresetOps, h.pre...)
 	h.pre = nil
 	deps := Deps{
-		Config: h.cfg, ECS: h.ecs, Logs: h.logs, Presign: h.presign, Store: h.store, Secrets: h.sm,
+		Config: h.cfg, ECS: h.ecs, Logs: h.logs, Presign: h.presign, Store: h.store, Secrets: h.sm, SecretsAccount: h.secretsAccount,
 		Workspace: WorkspaceDeps{Bucket: "yd-ws", Prefix: "yd/"},
 		Inventory: func(context.Context, int64) (spec.Inventory, error) {
-			return spec.Inventory{Services: map[string]spec.Service{"web": {Environments: map[string]spec.ServiceEnv{"prod": {Vars: h.vars}}}}}, nil
+			inv := spec.Inventory{Services: map[string]spec.Service{"web": {Environments: map[string]spec.ServiceEnv{"prod": {Vars: h.vars}}}}}
+			if h.locations != nil {
+				inv.RunLocations = map[string]map[string]spec.RunLocation{"222222222222": h.locations}
+			}
+			return inv, nil
 		},
 		Region: h.region, PollEvery: 5 * time.Second, Clock: h.clock,
 	}
-	return New(deps).Execute(context.Background(), h.env, claimed)
+	if h.remote != nil {
+		deps.AWS, deps.LocationClients = h.remote.credentials, h.remote.clients
+	}
+	ctx := h.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return New(deps).Execute(ctx, h.env, claimed)
 }
 
 func (h *harness) lines() string {

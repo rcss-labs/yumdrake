@@ -1,6 +1,7 @@
 package resolve_test
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -26,6 +27,22 @@ func withRunTask(t *testing.T, task queue.Claimed, command []string, container s
 			{Name: "migrate-first", Use: "ecs-run-task", Group: "all", Command: command, Container: container},
 			{Name: "migrate", Use: "ecs-run-task", Group: "migrate", Command: command, Container: container},
 		},
+	}
+	task.Run.JobSnapshot = mustJSON(t, job)
+	return task
+}
+
+// withEntrypoint sets the entrypoint on the ecs-run-task steps of a job made by withRunTask.
+func withEntrypoint(t *testing.T, task queue.Claimed, entrypoint []string) queue.Claimed {
+	t.Helper()
+	var job spec.Job
+	if err := json.Unmarshal(task.Run.JobSnapshot, &job); err != nil {
+		t.Fatal(err)
+	}
+	for i := range job.Steps {
+		if job.Steps[i].Use == "ecs-run-task" {
+			job.Steps[i].Entrypoint = entrypoint
+		}
 	}
 	task.Run.JobSnapshot = mustJSON(t, job)
 	return task
@@ -69,6 +86,40 @@ func TestRunTaskPlanOfAGroupWithAVersionRegistersARevisionWithItsImage(t *testin
 	var plan = serviceOf(t, m, "web").Steps[0]
 	if plan.Name != "migrate-first" || !plan.NewRevision || plan.TaskDefinition != webTaskDef || plan.Image != webRepoURI+"@"+webDigest {
 		t.Errorf("plan = %+v", plan)
+	}
+}
+
+func TestRunTaskPlanShowsEntrypoint(t *testing.T) {
+	h := newHarness()
+	task := withEntrypoint(t, withRunTask(t, claimed(t, "prod", selectionOf("migrate")), []string{"run", "migrations"}, ""), []string{"poetry"})
+	out, m := h.run(t, task)
+	if out.State != "succeeded" {
+		t.Fatalf("State = %q (%s %s)", out.State, out.FailureShort, out.FailureDetail)
+	}
+	plan := serviceOf(t, m, "web").Steps[0]
+	if strings.Join(plan.Entrypoint, "|") != "poetry" || plan.NewRevision {
+		t.Errorf("plan = %+v", plan)
+	}
+	c, ok := check(m, "web", "run-task ready migrate")
+	if !ok || c.Status != "passed" {
+		t.Fatalf("check = %+v, %v", c, ok)
+	}
+	for _, want := range []string{"entrypoint: poetry", "command: run migrations", "a one-off task definition revision is registered for this task"} {
+		if !strings.Contains(c.Detail, want) {
+			t.Errorf("detail %q lacks %q", c.Detail, want)
+		}
+	}
+}
+
+func TestRunTaskPlanWithoutEntrypointIsUnchanged(t *testing.T) {
+	h := newHarness()
+	_, m := h.run(t, withRunTask(t, claimed(t, "prod", selectionOf("migrate")), []string{"run", "migrations"}, ""))
+	c, _ := check(m, "web", "run-task ready migrate")
+	if c.Detail != `runs web:5 in container "app"` {
+		t.Errorf("detail = %q", c.Detail)
+	}
+	if plan := serviceOf(t, m, "web").Steps[0]; plan.Entrypoint != nil {
+		t.Errorf("entrypoint = %v", plan.Entrypoint)
 	}
 }
 

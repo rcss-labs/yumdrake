@@ -237,8 +237,7 @@ func (e *Engine) readInventory(ctx context.Context, source Source, src store.Inv
 
 	// The text of every file read, kept with the snapshot built from it.
 	sources := map[string]string{}
-	var environments []spec.Environment
-	var readOnlyAccounts []string
+	var accounts spec.AccountList
 	if haveAccounts {
 		data, err := source.ReadFile(ctx, src.Repo, commit, prefix+AccountsFile)
 		if err != nil {
@@ -246,9 +245,7 @@ func (e *Engine) readInventory(ctx context.Context, source Source, src store.Inv
 		}
 		sources[AccountsFile] = string(data)
 		var found spec.Problems
-		var accounts spec.AccountList
 		accounts, found = spec.ParseAccountList(AccountsFile, data)
-		environments, readOnlyAccounts = accounts.Environments, accounts.ReadOnly
 		problems = append(problems, found...)
 	} else {
 		problems = append(problems, spec.Problem{File: AccountsFile,
@@ -271,7 +268,7 @@ func (e *Engine) readInventory(ctx context.Context, source Source, src store.Inv
 	if len(problems) == 0 {
 		var cross spec.Problems
 		var inventory spec.Inventory
-		inventory, cross = spec.BuildInventory(AccountsFile, environments, services, readOnlyAccounts...)
+		inventory, cross = accounts.BuildInventory(AccountsFile, services)
 		return inventory, sources, cross, nil
 	}
 	return spec.Inventory{}, nil, problems.Sorted(), nil

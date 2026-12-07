@@ -67,8 +67,8 @@ func (l *leg) refusedStart(a attempt, label, api string) *queue.Outcome {
 		out = end("failed", fmt.Sprintf("an earlier attempt's request to %s was refused", label), "")
 	case a.refuse:
 		code := codeOf(a.fnErr)
-		l.env.Log("error", fmt.Sprintf("%s was refused (%s).", api, code))
-		out = end("failed", code+" on "+api, resolve.ErrorDetail(api, a.fnErr))
+		l.env.Log("error", fmt.Sprintf("%s was refused (%s)%s.", api, code, l.pl.where()))
+		out = end("failed", code+" on "+api+l.pl.where(), resolve.ErrorDetail(api, a.fnErr)+l.passRoleHint(api))
 	case !a.fnRan:
 		l.env.Log("error", fmt.Sprintf("The request to %s could not be recorded.", label))
 		out = end("unknown", "could not record the request to "+label, resolve.ErrorDetail("recording the request", a.err))
@@ -152,24 +152,23 @@ func (l *leg) startOrAdopt(spot int, inputs []input, vars []Var) (string, *queue
 	if out := l.checkpoint(); out != nil {
 		return "", out
 	}
-	cfg := l.x.d.Config
 	public := ecstypes.AssignPublicIpDisabled
-	if cfg.AssignPublicIP {
+	if l.pl.assignPublicIP {
 		public = ecstypes.AssignPublicIpEnabled
 	}
 	var started runTaskResult
 	call := func(ctx context.Context) (any, error) {
 		started = runTaskResult{}
-		result, err := l.x.d.ECS.RunTask(ctx, &ecs.RunTaskInput{
-			Cluster:        aws.String(cfg.Cluster),
+		result, err := l.pl.ecs.RunTask(ctx, &ecs.RunTaskInput{
+			Cluster:        aws.String(l.pl.cluster),
 			TaskDefinition: aws.String(definition),
 			Count:          aws.Int32(1),
 			StartedBy:      aws.String(by),
 			CapacityProviderStrategy: []ecstypes.CapacityProviderStrategyItem{
-				{CapacityProvider: aws.String(cfg.CapacityProvider), Weight: 1},
+				{CapacityProvider: aws.String(l.pl.capacityProvider), Weight: 1},
 			},
 			NetworkConfiguration: &ecstypes.NetworkConfiguration{AwsvpcConfiguration: &ecstypes.AwsVpcConfiguration{
-				Subnets: cfg.Subnets, SecurityGroups: cfg.SecurityGroups, AssignPublicIp: public,
+				Subnets: l.pl.subnets, SecurityGroups: l.pl.securityGroups, AssignPublicIp: public,
 			}},
 			Overrides: &ecstypes.TaskOverride{ContainerOverrides: []ecstypes.ContainerOverride{
 				{Name: aws.String(containerName), Command: []string{prep.command}},
@@ -191,7 +190,7 @@ func (l *leg) startOrAdopt(spot int, inputs []input, vars []Var) (string, *queue
 		}
 		return started, nil
 	}
-	intent := map[string]any{"started_by": by, "spot": spot, "task_definition": definition, "cluster": cfg.Cluster}
+	intent := map[string]any{"started_by": by, "spot": spot, "task_definition": definition, "cluster": l.pl.cluster}
 	a := l.once(opRunTask, key, intent, call)
 	switch {
 	case a.err == nil:
@@ -269,7 +268,7 @@ func (l *leg) findTask(by string) (*ecstypes.Task, error) {
 		for chunk := range slices.Chunk(arns, 100) {
 			var described *ecs.DescribeTasksOutput
 			err := l.readRetry(func(ctx context.Context) (err error) {
-				described, err = l.x.d.ECS.DescribeTasks(ctx, &ecs.DescribeTasksInput{Cluster: aws.String(l.x.d.Config.Cluster), Tasks: chunk})
+				described, err = l.pl.ecs.DescribeTasks(ctx, &ecs.DescribeTasksInput{Cluster: aws.String(l.pl.cluster), Tasks: chunk})
 				return err
 			})
 			if err != nil {
@@ -299,11 +298,11 @@ func (l *leg) findTask(by string) (*ecstypes.Task, error) {
 // listTasks lists the cluster's task ARNs for one filter, page by page.
 func (l *leg) listTasks(in *ecs.ListTasksInput) ([]string, error) {
 	var arns []string
-	in.Cluster = aws.String(l.x.d.Config.Cluster)
+	in.Cluster = aws.String(l.pl.cluster)
 	for page := 0; page < maxListPages; page++ {
 		var list *ecs.ListTasksOutput
 		err := l.readRetry(func(ctx context.Context) (err error) {
-			list, err = l.x.d.ECS.ListTasks(ctx, in)
+			list, err = l.pl.ecs.ListTasks(ctx, in)
 			return err
 		})
 		if err != nil {
@@ -355,4 +354,13 @@ func safeReason(reason string, limit int) string {
 		}
 	}
 	return strings.TrimSpace(b.String())
+}
+
+// passRoleHint says what to check when a run location's ECS call is refused:
+// the deployment role must be allowed to hand the location's roles to ECS.
+func (l *leg) passRoleHint(api string) string {
+	if l.pl.location == "" || (api != "ecs:RunTask" && api != "ecs:RegisterTaskDefinition") {
+		return ""
+	}
+	return "; the deployment role of the account needs iam:PassRole on the location's execution_role and task_role"
 }

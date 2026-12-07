@@ -39,7 +39,7 @@ var (
 var (
 	headerFields      = []string{"apiVersion", "kind"}
 	accountsFile      = []string{"accounts"}
-	accountFields     = []string{"aws_account", "environments", "read_only"}
+	accountFields     = []string{"aws_account", "environments", "read_only", "run_locations"}
 	environmentFields = []string{"name", "label", "config_fallback"}
 	serviceFile       = []string{"name", "versions", "environments"}
 	versionsFields    = []string{"pattern", "sort", "limit", "from", "account"}
@@ -71,7 +71,7 @@ var (
 		"url", "expect_status", "expect_text", "health",
 		"min", "max", "desired",
 		"alias", "payload", "qualifier",
-		"command", "container",
+		"command", "container", "entrypoint", "run_in",
 		"pattern", "watch",
 		"channel", "text", "retry", "allow_failure", "job", "versions",
 	}
@@ -94,6 +94,8 @@ const defaultVersionPattern = `^v?\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$`
 type AccountList struct {
 	Environments []Environment
 	ReadOnly     []string
+	// RunLocations: account id -> location name -> location.
+	RunLocations map[string]map[string]RunLocation
 }
 
 // ParseAccounts parses the single accounts file and flattens it: the
@@ -120,7 +122,7 @@ func ParseAccountList(file string, data []byte) (list AccountList, problems Prob
 	}
 	firstLine := map[string]int{}
 	for _, item := range p.sequenceOrEmpty(node, "accounts") {
-		account, accountEnvs, readOnly := p.account(item)
+		account, accountEnvs, readOnly, locations := p.account(item)
 		if account != "" {
 			if first, dup := firstLine[account]; dup {
 				p.add(item.Line, "aws_account %q is listed more than once (first on line %d)", account, first)
@@ -129,6 +131,12 @@ func ParseAccountList(file string, data []byte) (list AccountList, problems Prob
 			}
 		}
 		list.Environments = append(list.Environments, accountEnvs...)
+		if len(locations) > 0 && account != "" && list.RunLocations[account] == nil {
+			if list.RunLocations == nil {
+				list.RunLocations = map[string]map[string]RunLocation{}
+			}
+			list.RunLocations[account] = locations
+		}
 		if readOnly && account != "" {
 			list.ReadOnly = append(list.ReadOnly, account)
 		}
@@ -879,8 +887,9 @@ func (p *parser) sequenceOrEmpty(n *yaml.Node, context string) []*yaml.Node {
 }
 
 // account reads one account entry and returns its AWS account id with its
-// environments, each already stamped with that id.
-func (p *parser) account(n *yaml.Node) (string, []Environment, bool) {
+// environments, each already stamped with that id, whether it is read-only,
+// and its run locations.
+func (p *parser) account(n *yaml.Node) (string, []Environment, bool, map[string]RunLocation) {
 	fields := p.fields(n, "account", accountFields...)
 	var id string
 	if node := p.require(fields, n, "aws_account"); node != nil {
@@ -894,7 +903,20 @@ func (p *parser) account(n *yaml.Node) (string, []Environment, bool) {
 		if fields["environments"] != nil {
 			p.add(fields["environments"].Line, "account %q is read_only, so it has no environments: remove environments or read_only", id)
 		}
-		return id, nil, true
+		if node := fields["run_locations"]; node != nil {
+			keys := p.orderedKeys(node)
+			for _, key := range keys {
+				p.add(key.Line, "account %q is read_only, so it cannot have run location %q: nothing may change a read-only account", id, key.Value)
+			}
+			if len(keys) == 0 { // written as something other than a mapping, or empty
+				p.add(node.Line, "account %q is read_only, so it cannot have run_locations: nothing may change a read-only account", id)
+			}
+		}
+		return id, nil, true, nil
+	}
+	var locations map[string]RunLocation
+	if node := fields["run_locations"]; node != nil {
+		locations = p.runLocations(node, id)
 	}
 	envsNode := p.require(fields, n, "environments")
 	if envsNode != nil && envsNode.Kind == yaml.SequenceNode && len(envsNode.Content) == 0 {
@@ -910,7 +932,7 @@ func (p *parser) account(n *yaml.Node) (string, []Environment, bool) {
 		environment.AWSAccount = id
 		environments = append(environments, environment)
 	}
-	return id, environments, false
+	return id, environments, false, locations
 }
 
 func (p *parser) environment(n *yaml.Node) Environment {

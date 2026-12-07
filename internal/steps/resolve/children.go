@@ -72,7 +72,7 @@ func (x *executor) resolveChild(ctx context.Context, env runner.Env, run store.R
 	childRun := run
 	childRun.JobID, childRun.JobCommit, childRun.JobSnapshot, childRun.FolderID = job.ID, child.JobCommit, child.JobSnapshot, child.FolderID
 	r := &resolution{
-		x: x, env: env, run: childRun, inputs: child.Inputs, artifactPrefix: scope, childRunToken: engine.ChildRunToken,
+		x: x, env: env, run: childRun, inputs: child.Inputs, artifactPrefix: scope, childRunToken: engine.ChildRunToken, inventory: inv,
 		session: fmt.Sprintf("yumdrake-runner-run-%d", run.ID),
 		clients: map[string]*clientsEntry{}, sources: map[string]*sourceEntry{},
 	}

@@ -3,6 +3,8 @@ package store
 import (
 	"strings"
 	"testing"
+
+	"github.com/rcss-labs/yumdrake/internal/spec"
 )
 
 func TestValidSecretName(t *testing.T) {
@@ -103,6 +105,65 @@ func TestSecretARNProblem(t *testing.T) {
 			t.Errorf("%s: refused: %s", tc.name, got)
 		case tc.wantText != "" && !strings.Contains(got, tc.wantText):
 			t.Errorf("%s: problem %q, want it to mention %q", tc.name, got, tc.wantText)
+		}
+	}
+}
+
+func inventoryWithAccounts() spec.Inventory {
+	return spec.Inventory{
+		Environments:     []spec.Environment{{Name: "prod-1", AWSAccount: "444455556666"}, {Name: "dev-1", AWSAccount: "111122223333"}},
+		ReadOnlyAccounts: []string{"777788889999"},
+	}
+}
+
+func TestSecretInInventoryAccountAccepted(t *testing.T) {
+	t.Parallel()
+	const own, prefix = "123456789012", "yumdrake-jobs/"
+	inv := inventoryWithAccounts()
+	arnIn := func(account, name string) string {
+		return "arn:aws:secretsmanager:eu-west-1:" + account + ":secret:" + name + "-AbC123"
+	}
+	for _, tc := range []struct {
+		name, arn string
+		wantText  string // "" means accepted
+	}{
+		{"own account", arnIn(own, "yumdrake-jobs/db"), ""},
+		{"environment account", arnIn("444455556666", "yumdrake-jobs/db"), ""},
+		{"read-only account", arnIn("777788889999", "yumdrake-jobs/db"), "444455556666"},
+		{"unknown account", arnIn("999999999999", "yumdrake-jobs/db"), "123456789012"},
+		{"prefix applies in the environment account", arnIn("444455556666", "other/db"), "yumdrake-jobs/"},
+	} {
+		got := SecretARNProblemInInventory(tc.arn, own, prefix, inv)
+		switch {
+		case tc.wantText == "" && got != "":
+			t.Errorf("%s: refused: %s", tc.name, got)
+		case tc.wantText != "" && !strings.Contains(got, tc.wantText):
+			t.Errorf("%s: problem %q, want it to mention %q", tc.name, got, tc.wantText)
+		case tc.name != "own account" && strings.Contains(got, "999999999999"):
+			t.Errorf("%s: problem %q echoes the submitted account", tc.name, got)
+		}
+	}
+	if got := SecretARNProblemInInventory(arnIn("999999999999", "yumdrake-jobs/db"), own, prefix, spec.Inventory{}); !strings.Contains(got, own) {
+		t.Errorf("no inventory: problem %q, want it to name the own account", got)
+	}
+	if SecretAccountAllowed("444455556666", own, spec.Inventory{}) {
+		t.Error("an environment account is allowed without an inventory")
+	}
+}
+
+func TestSecretTaskAccountProblem(t *testing.T) {
+	t.Parallel()
+	const own, env = "123456789012", "444455556666"
+	for _, tc := range []struct {
+		name, secretAccount, taskAccount, step, want string
+	}{
+		{"own account step", own, own, "build", ""},
+		{"environment account step", env, env, "dump", ""},
+		{"run_in step, own account secret", own, env, "dump", `secret "x" is in account 123456789012, but step "dump" runs in account 444455556666`},
+		{"own account step, environment secret", env, own, "build", `secret "x" is in account 444455556666, but step "build" runs in Yumdrake's own account`},
+	} {
+		if got := SecretTaskAccountProblem("x", tc.secretAccount, tc.step, tc.taskAccount, own); got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
 		}
 	}
 }

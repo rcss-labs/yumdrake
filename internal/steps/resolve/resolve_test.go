@@ -99,6 +99,10 @@ type stubAWS struct {
 	// DescribeScalableTargets answers instead, when set.
 	scalable   map[string]aastypes.ScalableTarget
 	scalingErr error
+	// clusters are the ECS clusters DescribeClusters knows, by name; clustersErr
+	// is what it answers instead, when set.
+	clusters    map[string]ecstypes.Cluster
+	clustersErr error
 }
 
 type stubObject struct {
@@ -153,6 +157,22 @@ func (s *stubAWS) DescribeServices(ctx context.Context, in *ecs.DescribeServices
 				svc.Tags = nil
 			}
 			out.Services = append(out.Services, svc)
+		} else {
+			out.Failures = append(out.Failures, ecstypes.Failure{Arn: aws.String(name), Reason: aws.String("MISSING")})
+		}
+	}
+	return out, nil
+}
+
+func (s *stubAWS) DescribeClusters(_ context.Context, in *ecs.DescribeClustersInput, _ ...func(*ecs.Options)) (*ecs.DescribeClustersOutput, error) {
+	s.record("ecs:DescribeClusters")
+	if s.clustersErr != nil {
+		return nil, s.clustersErr
+	}
+	out := &ecs.DescribeClustersOutput{}
+	for _, name := range in.Clusters {
+		if cluster, ok := s.clusters[name]; ok {
+			out.Clusters = append(out.Clusters, cluster)
 		} else {
 			out.Failures = append(out.Failures, ecstypes.Failure{Arn: aws.String(name), Reason: aws.String("MISSING")})
 		}

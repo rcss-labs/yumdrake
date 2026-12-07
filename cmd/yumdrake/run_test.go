@@ -787,6 +787,12 @@ func TestDescribeStepSaysWhatEachGenericStepWillDoInPlainWords(t *testing.T) {
 		{"run a task from a new revision", stepmf.StepPlan{Name: "migrate", Use: "ecs-run-task", Command: []string{"./manage"}, Container: "app", NewRevision: true,
 			Image: "111122223333.dkr.ecr.eu-west-1.amazonaws.com/web@sha256:abc", TaskDefinition: "arn:aws:ecs:eu-west-1:111122223333:task-definition/web:5"},
 			[]string{"a new revision of web:5 with image 111122223333.dkr.ecr.eu-west-1.amazonaws.com/web@sha256:abc"}},
+		{"run a task with another entrypoint", stepmf.StepPlan{Name: "migrate", Use: "ecs-run-task", Command: []string{"run", "migrations"}, Entrypoint: []string{"poetry"}, Container: "app",
+			TaskDefinition: "arn:aws:ecs:eu-west-1:111122223333:task-definition/web:5"},
+			[]string{`run ["run","migrations"] in container "app"`, `Entrypoint: ["poetry"]`, "a one-off task definition revision is registered for this task", "a copy of web:5"}},
+		{"run a task with another entrypoint from a new revision", stepmf.StepPlan{Name: "migrate", Use: "ecs-run-task", Command: []string{"run"}, Entrypoint: []string{"poetry"}, Container: "app", NewRevision: true,
+			Image: "111122223333.dkr.ecr.eu-west-1.amazonaws.com/web@sha256:abc", TaskDefinition: "arn:aws:ecs:eu-west-1:111122223333:task-definition/web:5"},
+			[]string{`Entrypoint: ["poetry"]`, "a one-off task definition revision is registered for this task", "a new revision of web:5 with image 111122223333.dkr.ecr.eu-west-1.amazonaws.com/web@sha256:abc"}},
 		{"watch a log for any match", stepmf.StepPlan{Name: "w", Use: "log-check", Pattern: "?ERROR ?panic", Watch: 5 * time.Minute,
 			LogGroups: []stepmf.LogGroup{{Group: "/yumdrake/web", Region: "eu-central-1"}}},
 			[]string{`watch the log for 5m0s and fail if any line matches "?ERROR ?panic"`, "Log group: /yumdrake/web (eu-central-1)", "first 5 matching lines are copied into the run log"}},
@@ -864,5 +870,14 @@ func TestDescribeStepSaysWhatTheLambdaStepsWillDo(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestDescribeRunTaskWithoutEntrypointIsUnchanged(t *testing.T) {
+	got := describeStep(stepmf.StepPlan{Name: "migrate", Use: "ecs-run-task", Command: []string{"./manage"}, Container: "app",
+		TaskDefinition: "arn:aws:ecs:eu-west-1:111122223333:task-definition/web:5"})
+	want := "run [\"./manage\"] in container \"app\"\n      Runs task definition web:5 as it is now\n      " + notRestored
+	if got != want {
+		t.Errorf("describeStep = %q, want %q", got, want)
 	}
 }

@@ -32,6 +32,7 @@ var stepFieldUses = map[string][]string{
 	"desired":                 {"asg-action", "ecs-scale"},
 	"command":                 {"ecs-run-task"},
 	"container":               {"ecs-run-task"},
+	"entrypoint":              {"ecs-run-task"},
 	"pattern":                 {"log-check"},
 	"watch":                   {"log-check"},
 	"from":                    {"s3-action", "s3-publish", "ecr-promote", "lambda-deploy"},
@@ -53,6 +54,7 @@ var stepFieldUses = map[string][]string{
 	"target":                  {"s3-action"},
 	"account":                 {"s3-action"},
 	"max_objects":             {"s3-action"},
+	"run_in":                  {"run-code"},
 	"image":                   {"run-code"},
 	"code":                    {"run-code"},
 	"path":                    {"run-code"},
@@ -133,6 +135,12 @@ const (
 const (
 	MaxCommandItems      = 50
 	MaxCommandItemLength = 1024 // characters
+)
+
+// Limits of the entrypoint of an ecs-run-task step.
+const (
+	MaxEntrypointItems      = 10
+	MaxEntrypointItemLength = 1024 // characters
 )
 
 // SelectorKind says which service block the step's action looks resources up
@@ -578,6 +586,7 @@ func (s Step) Expand(values map[string]string) (Step, error) {
 	}
 	out.Paths = append([]string(nil), s.Paths...)
 	out.Command = append([]string(nil), s.Command...)
+	out.Entrypoint = append([]string(nil), s.Entrypoint...)
 	var problems []string
 	switch out.Use {
 	case "run-code":

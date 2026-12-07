@@ -60,6 +60,30 @@ account Yumdrake itself runs in).
   The discovery role may also list `build_bucket_names` and read the head of
   their objects, to offer the folders of a build bucket as versions.
 
+With `enable_run_location` (default false) it also creates a run location, the
+place where a `run-code` step with `run_in` starts its task inside this account
+(see `run-location.tf`): an ECS cluster `<name_prefix>-tasks` with the `FARGATE`
+and `FARGATE_SPOT` capacity providers, the log group `/<name_prefix>/tasks`, the
+task execution role `<name_prefix>-task-execution` (pull the images in
+`run_location_ecr_repository_arns`, write the log, read the secrets under
+`job_secrets_prefix`) and a security group with no inbound rule, which may go out
+on `run_location_egress_ports` (default 443; add the database ports, and port 80 if the code installs Debian packages at run time). The deployment role then also describes that
+cluster, runs the `yumdrake-run-code-*` task definitions in it, observes and
+stops its tasks, reads its log group, reads the job secrets to mask them in the
+run log, and passes the execution role to ECS, and nothing more. The subnets are
+yours (`run_location_subnet_ids`, in `run_location_vpc_id`): they need a route
+out to S3, the image registry and CloudWatch Logs, because the task fetches its
+workspace through presigned links and nothing connects to it. Allow the security
+group (output `run_location_security_group_id`) on the port of each database the
+code reaches. The outputs `run_location` and `run_location_accounts_yaml` give the
+values to write under `run_locations` of this account in `accounts.yaml`. The
+location has no task role: add one yourself (and `task_role` in `accounts.yaml`)
+only if the code needs AWS access.
+
+With `enable_ecs_run_task` the deployment role may also deregister revisions of
+the named task-definition families, which an `ecs-run-task` step with
+`entrypoint` needs to clean up the one-off revision it registered.
+
 ## What it assumes already exists
 
 The root example in the directory above, applied once (its outputs give the two

@@ -522,6 +522,34 @@ func (p *parser) ecsRunTaskStep(n *yaml.Node, fields map[string]*yaml.Node, step
 	if node := fields["container"]; node != nil {
 		step.Container = p.text(node, "container")
 	}
+	if node := fields["entrypoint"]; node != nil {
+		p.entrypoint(node, step)
+	}
+}
+
+// entrypoint reads the optional entrypoint of an ecs-run-task step: 1 to 10
+// texts of at most 1024 characters, written out (no braces, so no placeholders).
+func (p *parser) entrypoint(n *yaml.Node, step *Step) {
+	if n.Kind != yaml.SequenceNode {
+		p.add(n.Line, "step %q: entrypoint must be a list, found %s", step.Name, describe(n))
+		return
+	}
+	if len(n.Content) == 0 {
+		p.add(n.Line, "step %q: entrypoint must not be empty", step.Name)
+	}
+	if len(n.Content) > MaxEntrypointItems {
+		p.add(n.Line, "step %q: entrypoint has %d entries, at most %d are allowed", step.Name, len(n.Content), MaxEntrypointItems)
+	}
+	for _, item := range n.Content {
+		value := p.text(item, "entrypoint item")
+		if length := utf8.RuneCountInString(value); length > MaxEntrypointItemLength {
+			p.add(item.Line, "step %q: entrypoint item is %d characters, at most %d are allowed", step.Name, length, MaxEntrypointItemLength)
+		}
+		if strings.ContainsAny(value, "{}") {
+			p.add(item.Line, "step %q: entrypoint is written out: it takes no placeholders", step.Name)
+		}
+		step.Entrypoint = append(step.Entrypoint, value)
+	}
 }
 
 // logCheckStep reads pattern (a CloudWatch Logs filter pattern of 1 to 500
@@ -770,12 +798,32 @@ func (p *parser) runCodeStep(n *yaml.Node, fields map[string]*yaml.Node, step *S
 	if node := fields["cache"]; node != nil {
 		step.Cache = p.boolean(node, "cache")
 	}
+	if node := fields["run_in"]; node != nil {
+		step.RunIn = p.runIn(node, step)
+		if step.RunIn != "" && step.Cache != nil && *step.Cache {
+			p.add(node.Line, "run_in cannot be used together with cache: true: a reused build starts no task, so there is nowhere to run it")
+		}
+	}
 	if node := fields["outputs"]; node != nil {
 		step.Outputs = p.outputNames(node)
 		if step.Cache != nil && *step.Cache && len(step.Outputs) > 0 {
 			p.add(fields["cache"].Line, "outputs cannot be used together with cache: true: a reused build runs no code, so it has no outputs")
 		}
 	}
+}
+
+// runIn reads the name of a run location: written out, no placeholders.
+func (p *parser) runIn(n *yaml.Node, step *Step) string {
+	value := p.text(n, "run_in")
+	if strings.ContainsAny(value, "{}") {
+		p.add(n.Line, "step %q: run_in is written out: it takes no placeholders", step.Name)
+		return ""
+	}
+	if value != "" && !namePattern.MatchString(value) {
+		p.add(n.Line, "step %q: run_in %q is invalid: use lower-case letters, digits and hyphens, starting with a letter or digit, at most 63 characters", step.Name, value)
+		return ""
+	}
+	return value
 }
 
 func (p *parser) runCodeEnv(n *yaml.Node) map[string]string {

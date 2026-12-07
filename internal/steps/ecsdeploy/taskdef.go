@@ -64,6 +64,17 @@ func NextTaskDefinition(prev ecstypes.TaskDefinition, prevTags []ecstypes.Tag, r
 		return nil, fmt.Errorf("%w: repository %s; images found: %s", ErrNoMatchingContainer, repositoryURI, strings.Join(images, ", "))
 	}
 
+	return registerInput(prev, containers, mergeTags(prevTags, s)), nil
+}
+
+// CopyTaskDefinition copies prev as it is, with the stamp tags merged into
+// prevTags, for a revision that changes something other than an image. The
+// caller edits the containers of the result. prev is never modified.
+func CopyTaskDefinition(prev ecstypes.TaskDefinition, prevTags []ecstypes.Tag, s Stamp) *ecs.RegisterTaskDefinitionInput {
+	return registerInput(prev, slices.Clone(prev.ContainerDefinitions), mergeTags(prevTags, s))
+}
+
+func registerInput(prev ecstypes.TaskDefinition, containers []ecstypes.ContainerDefinition, tags []ecstypes.Tag) *ecs.RegisterTaskDefinitionInput {
 	return &ecs.RegisterTaskDefinitionInput{
 		ContainerDefinitions:          containers,
 		Family:                        prev.Family,
@@ -83,8 +94,8 @@ func NextTaskDefinition(prev ecstypes.TaskDefinition, prevTags []ecstypes.Tag, r
 		TaskRoleArn:                   prev.TaskRoleArn,
 		TrustedExecutionConfiguration: prev.TrustedExecutionConfiguration,
 		Volumes:                       slices.Clone(prev.Volumes),
-		Tags:                          mergeTags(prevTags, s),
-	}, nil
+		Tags:                          tags,
+	}
 }
 
 // mergeTags keeps prevTags in order, replaces the stamp keys in place, and appends the
@@ -95,6 +106,9 @@ func mergeTags(prevTags []ecstypes.Tag, s Stamp) []ecstypes.Tag {
 		{Key: aws.String(TagRun), Value: aws.String(strconv.FormatInt(s.RunID, 10))},
 		{Key: aws.String(TagLeg), Value: aws.String(strconv.FormatInt(s.LegID, 10))},
 		{Key: aws.String(TagManifest), Value: aws.String(s.ManifestID)},
+	}
+	if s.Version == "" { // a copy of a revision that had no version tag gets none
+		stamp = stamp[1:]
 	}
 	stampValue := make(map[string]*string, len(stamp))
 	for _, tag := range stamp {

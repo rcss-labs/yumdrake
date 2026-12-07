@@ -136,6 +136,8 @@ type fakeAWS struct {
 
 	runInputs  []*ecs.RunTaskInput
 	registered []*ecs.RegisterTaskDefinitionInput
+	// deregistered are the task definitions DeregisterTaskDefinition was called with, in order.
+	deregistered []string
 }
 
 func i32(n int32) *int32 { return &n }
@@ -258,6 +260,16 @@ func (f *fakeAWS) RegisterTaskDefinition(_ context.Context, in *ecs.RegisterTask
 		return nil, err
 	}
 	return &ecs.RegisterTaskDefinitionOutput{TaskDefinition: &def}, nil
+}
+
+func (f *fakeAWS) DeregisterTaskDefinition(_ context.Context, in *ecs.DeregisterTaskDefinitionInput, _ ...func(*ecs.Options)) (*ecs.DeregisterTaskDefinitionOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call("ecs:DeregisterTaskDefinition"); err != nil {
+		return nil, err
+	}
+	f.deregistered = append(f.deregistered, aws.ToString(in.TaskDefinition))
+	return &ecs.DeregisterTaskDefinitionOutput{}, nil
 }
 
 func (f *fakeAWS) RunTask(_ context.Context, in *ecs.RunTaskInput, _ ...func(*ecs.Options)) (*ecs.RunTaskOutput, error) {
