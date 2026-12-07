@@ -895,26 +895,51 @@ func TestDeregisterFailureKeepsResult(t *testing.T) {
 	f.noRawAWSText(out)
 }
 
-func TestTakeoverAdoptsAndDeregisters(t *testing.T) {
-	first := newFixture(t)
-	first.plan.Entrypoint = []string{"poetry"}
-	first.aws.failAlways["ecs:DescribeTasks"] = errDropped // the first runner loses sight of the running task
-	first.want(first.run(), "unknown")
-	if len(first.aws.deregistered) != 0 {
-		t.Fatalf("a revision was deregistered while the task may still run: %v", first.aws.deregistered)
+func TestUnknownEndAfterTheTaskStartedDeregistersOnce(t *testing.T) {
+	f := newFixture(t)
+	f.plan.Entrypoint = []string{"poetry"}
+	f.aws.failAlways["ecs:DescribeTasks"] = errDropped // the leg loses sight of the running task
+	f.want(f.run(), "unknown")
+	if len(f.aws.deregistered) != 1 || f.aws.deregistered[0] != oneOffRevision {
+		t.Errorf("deregistered %v\n%s", f.aws.deregistered, f.log())
 	}
+}
 
-	takeover := newFixture(t)
-	takeover.aws, takeover.clock, takeover.env = first.aws, first.clock, first.env
-	takeover.plan.Entrypoint = []string{"poetry"}
-	takeover.env.Attempt = 2
-	delete(first.aws.failAlways, "ecs:DescribeTasks")
-	takeover.want(takeover.run(), "succeeded")
-	if first.aws.called("ecs:RegisterTaskDefinition") != 1 || first.aws.called("ecs:RunTask") != 1 {
-		t.Errorf("the takeover started something again: %v", first.aws.calls)
+func TestUnknownEndBeforeAnyTaskIsKnownKeepsTheRevision(t *testing.T) {
+	f := newFixture(t)
+	f.plan.Entrypoint = []string{"poetry"}
+	f.aws.failAlways["ecs:RunTask"] = errDropped // the answer never comes; no task is found
+	f.want(f.run(), "unknown")
+	if f.aws.called("ecs:RegisterTaskDefinition") != 1 || len(f.aws.deregistered) != 0 {
+		t.Errorf("calls %v, deregistered %v", f.aws.calls, f.aws.deregistered)
 	}
-	if len(first.aws.deregistered) != 1 || first.aws.deregistered[0] != oneOffRevision {
-		t.Errorf("deregistered %v", first.aws.deregistered)
+}
+
+func TestTakeoverFollowsTheSavedTaskAndDeregistersTheRevisionInTheProgress(t *testing.T) {
+	f := newFixture(t)
+	f.plan.Entrypoint = []string{"poetry"}
+	f.aws.addDef(oneOffRevision, f.aws.defs[taskDef], stampTags(runID, legID, "migrate"))
+	f.env.Attempt = 2
+	arn := f.startedTask(1)
+	raw, _ := json.Marshal(progress{TaskDefinition: oneOffRevision, TaskARN: arn, RegisteredOneOff: true})
+	f.env.Resumed = raw
+	f.want(f.run(), "succeeded")
+	if f.aws.called("ecs:RegisterTaskDefinition") != 0 || f.aws.called("ecs:RunTask") != 0 {
+		t.Errorf("the takeover started something again: %v", f.aws.calls)
+	}
+	if len(f.aws.deregistered) != 1 || f.aws.deregistered[0] != oneOffRevision {
+		t.Errorf("deregistered %v", f.aws.deregistered)
+	}
+}
+
+func TestACopiedRevisionWithoutAVersionTagGetsNone(t *testing.T) {
+	f := newFixture(t)
+	f.plan.Entrypoint = []string{"poetry"}
+	f.want(f.run(), "succeeded")
+	for _, tag := range f.aws.registered[0].Tags {
+		if aws.ToString(tag.Key) == "yumdrake:version" {
+			t.Errorf("version tag %q on a revision copied from one without", aws.ToString(tag.Value))
+		}
 	}
 }
 

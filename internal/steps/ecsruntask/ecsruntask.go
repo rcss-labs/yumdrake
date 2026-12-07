@@ -464,9 +464,10 @@ func (l *leg) stopped(state, short, detail string) *queue.Outcome {
 }
 
 func (l *leg) end(state, short, detail string) queue.Outcome {
-	// An unknown end leaves a takeover to follow the task and deregister; every
-	// other end is final, and nothing needs the one-off revision any more.
-	if state != "unknown" && l.oneOff {
+	// The revision is only needed to start the task. An unknown end before any
+	// task is known keeps it, since a takeover may still have to start or find
+	// the task; every other end leaves nothing that needs it.
+	if l.oneOff && (state != "unknown" || l.res.TaskARN != "") {
 		l.deregisterOneOff()
 	}
 	out := queue.Outcome{State: state, FailureShort: short, FailureDetail: detail}

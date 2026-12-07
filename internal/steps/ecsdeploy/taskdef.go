@@ -107,6 +107,9 @@ func mergeTags(prevTags []ecstypes.Tag, s Stamp) []ecstypes.Tag {
 		{Key: aws.String(TagLeg), Value: aws.String(strconv.FormatInt(s.LegID, 10))},
 		{Key: aws.String(TagManifest), Value: aws.String(s.ManifestID)},
 	}
+	if s.Version == "" { // a copy of a revision that had no version tag gets none
+		stamp = stamp[1:]
+	}
 	stampValue := make(map[string]*string, len(stamp))
 	for _, tag := range stamp {
 		stampValue[aws.ToString(tag.Key)] = tag.Value
