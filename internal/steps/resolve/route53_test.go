@@ -62,7 +62,6 @@ type route53Stub struct {
 
 func (c route53Stub) GetHostedZone(_ context.Context, in *route53.GetHostedZoneInput, _ ...func(*route53.Options)) (*route53.GetHostedZoneOutput, error) {
 	c.calls = append(c.calls, "GetHostedZone "+aws.ToString(in.Id))
-	c.stubRoute53.calls = c.calls
 	if c.denied["GetHostedZone"] {
 		return nil, &smithy.GenericAPIError{Code: "AccessDenied", Message: "secret detail"}
 	}
@@ -77,7 +76,6 @@ func (c route53Stub) GetHostedZone(_ context.Context, in *route53.GetHostedZoneI
 
 func (c route53Stub) ListResourceRecordSets(_ context.Context, in *route53.ListResourceRecordSetsInput, _ ...func(*route53.Options)) (*route53.ListResourceRecordSetsOutput, error) {
 	c.calls = append(c.calls, "ListResourceRecordSets "+aws.ToString(in.HostedZoneId))
-	c.stubRoute53.calls = c.calls
 	if c.denied["ListResourceRecordSets"] {
 		return nil, &smithy.GenericAPIError{Code: "AccessDenied", Message: "secret detail"}
 	}
