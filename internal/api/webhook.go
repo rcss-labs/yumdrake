@@ -103,14 +103,11 @@ func (s *server) fireTrigger(w http.ResponseWriter, r *http.Request) {
 	digest := sha256.Sum256([]byte(timestamp + "." + string(raw)))
 	run, err := s.Runs.FireWebhook(r.Context(), trigger.ID, engine.WebhookFire{Versions: body.Versions, Inputs: inputs, Digest: digest[:], PerMinute: webhookPerMinute, At: now})
 	var refused *engine.TriggerRefusedError
-	var requires *engine.RequiresError
 	switch {
 	case errors.As(err, &refused) && refused.Inactive:
 		writeError(w, http.StatusConflict, codeConflict, refused.Reason)
 	case errors.As(err, &refused):
 		unprocessable(w, refused.Reason)
-	case errors.As(err, &requires):
-		s.engineError(w, r, err)
 	case errors.Is(err, engine.ErrWebhookRateLimited):
 		w.Header().Set("Retry-After", "60")
 		writeError(w, http.StatusTooManyRequests, codeTooMany, "this trigger takes at most 10 requests a minute")

@@ -789,3 +789,44 @@ func TestRequiresVerdictsAreEmptyWhenNoSameVersionEntryApplies(t *testing.T) {
 		}
 	}
 }
+
+func TestRequiresRerunDoesNotCheckAChildItLeavesOut(t *testing.T) {
+	r := newRequiresHarness(t, harnessOptions{steps: runJobParentSteps()})
+	child := childJob("child", "s5")
+	child.Requires = []spec.Requirement{qaEntry()}
+	qa := r.seedQA("s5")
+	parent, started := r.childStarted(child)
+	r.finishChild(started.ID, "succeeded")
+	r.advance(parent.ID)
+	r.setLeg(r.stepLeg(parent.ID, "deploy", "s1").ID, "failed")
+	r.endRun(parent.ID, "failed")
+	// The child's window lapses (its required run is restored): the re-run does not start the child again.
+	r.restoreOf(qa, "running", true, "s5")
+	again, err := r.eng.CreateRerun(context.Background(), r.starter, parent.ID, "web", false)
+	if err != nil {
+		t.Fatalf("a re-run that leaves the child out is not held by its rule: %v", err)
+	}
+	if tree := r.treeOf(again.ID); len(tree) != 0 {
+		t.Errorf("tree = %+v, want the succeeded child left out", tree)
+	}
+}
+
+func TestRequiresAChildThatNoLongerBuildsEndsTheRunAtTheQueue(t *testing.T) {
+	r := newRequiresHarness(t, harnessOptions{steps: runJobParentSteps()})
+	child := childJob("child", "s5")
+	child.Requires = []spec.Requirement{qaEntry()}
+	r.addJob(child, r.folderID)
+	r.seedQA("s5")
+	run := r.planned(r.starter, "s1")
+	// The pinned selection of the child names a service that is not in its group.
+	if _, err := r.pool.Exec(context.Background(), `UPDATE runs SET tree = replace(tree::text, '"s5"', '"nosuch"')::jsonb WHERE id = $1`, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.eng.Start(context.Background(), r.starter, run.ID); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	ended := r.expectState(run.ID, "failed")
+	if !strings.HasPrefix(ended.EndReason, "No longer allowed by requires: job child (step child): could not check the rule") {
+		t.Errorf("end reason = %q", ended.EndReason)
+	}
+}

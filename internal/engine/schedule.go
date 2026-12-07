@@ -90,7 +90,7 @@ func (e *Engine) checkSchedulable(ctx context.Context, db store.DBTX, p auth.Pri
 // approval only where the caller allows the run to wait for one (a trigger with
 // allow_approval): otherwise a job that needs approval is refused.
 func (e *Engine) checkAutomatic(ctx context.Context, db store.DBTX, p auth.Principal, jobSourceID int64, envName string, sel Selection, inputs map[string]string, allowApproval, requires bool) (prepared, error) {
-	pr, err := e.prepareRun(ctx, db, p, jobSourceID, envName, sel, inputs, requires)
+	pr, err := e.prepareRun(ctx, db, p, jobSourceID, envName, sel, inputs, requires, nil)
 	if err != nil {
 		return prepared{}, err
 	}

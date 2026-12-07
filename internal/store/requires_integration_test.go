@@ -5,6 +5,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -398,5 +399,39 @@ func TestRequiredRuns_RestoreRunsAreNotRuns(t *testing.T) {
 	f.seed(t, pool, reqRun{kind: "restore", env: "prod-eu", state: "succeeded", ago: time.Hour, started: true, parent: deploy.ID})
 	if got := requiredRuns(t, pool, f, "prod-eu"); got["prod-eu"].RunID != deploy.ID {
 		t.Errorf("runs = %+v, want the deploy run", got)
+	}
+}
+
+// The wanted-version read must be able to use the index on legs (service,
+// version); with sequential scans off the planner shows whether it can.
+func TestRequiredAttempts_UsesTheLegServiceVersionIndex(t *testing.T) {
+	t.Parallel()
+	pool := newPool(t)
+	f := newRunFixture(t, pool)
+	f.seed(t, pool, reqRun{env: "stg-01", state: "succeeded", ago: time.Hour, legs: []reqLeg{ok("api")}})
+	ctx := context.Background()
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, "SET LOCAL enable_seqscan = off"); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := tx.Query(ctx, "EXPLAIN "+requiredAttemptsSQL, f.sourceID, []string{"stg-01"}, []string{"api"}, []string{"1.4.2"})
+	if err != nil {
+		t.Fatalf("EXPLAIN: %v", err)
+	}
+	defer rows.Close()
+	plan := ""
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			t.Fatal(err)
+		}
+		plan += line + "\n"
+	}
+	if !strings.Contains(plan, "legs_service_version_idx") {
+		t.Errorf("the plan does not use legs_service_version_idx:\n%s", plan)
 	}
 }

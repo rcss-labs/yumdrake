@@ -91,13 +91,14 @@ func (pr prepared) needsApproval() bool {
 // the legs and locks from the selection and checks the accounts are connected.
 // It writes nothing.
 func (e *Engine) prepare(ctx context.Context, db store.DBTX, p auth.Principal, jobSourceID int64, envName string, sel Selection, given map[string]string) (prepared, error) {
-	return e.prepareRun(ctx, db, p, jobSourceID, envName, sel, given, true)
+	return e.prepareRun(ctx, db, p, jobSourceID, envName, sel, given, true, nil)
 }
 
 // prepareRun is prepare with the requires check switched on or off: saving a
 // schedule is not checked against requires (the answer changes by the hour); each
-// firing is.
-func (e *Engine) prepareRun(ctx context.Context, db store.DBTX, p auth.Principal, jobSourceID int64, envName string, sel Selection, given map[string]string, requires bool) (prepared, error) {
+// firing is. skipRequires names the run-job steps whose children are not
+// checked (a re-run leaves out the ones that already succeeded).
+func (e *Engine) prepareRun(ctx context.Context, db store.DBTX, p auth.Principal, jobSourceID int64, envName string, sel Selection, given map[string]string, requires bool, skipRequires map[string]bool) (prepared, error) {
 	source, err := store.GetJobSource(ctx, db, jobSourceID)
 	if err != nil {
 		return prepared{}, fmt.Errorf("create run: %w", err)
@@ -159,7 +160,7 @@ func (e *Engine) prepareRun(ctx context.Context, db store.DBTX, p auth.Principal
 	}
 	// The jobs this one starts are planned now, with the same checks as a run of
 	// each: the approval covers the tree because the tree is pinned here.
-	tree, err := e.planTree(ctx, db, p, job, nil, inventory, environment, sel, inputs, requires)
+	tree, err := e.planTree(ctx, db, p, job, nil, inventory, environment, sel, inputs, requires, skipRequires)
 	if err != nil {
 		return prepared{}, err
 	}

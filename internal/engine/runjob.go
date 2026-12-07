@@ -126,9 +126,10 @@ type treePlan struct {
 // names the child job. path lists the jobs above, to refuse a cycle or a tree
 // deeper than spec.MaxRunJobDepth even when the stored definitions allow it.
 // planTree plans the jobs the job's run-job steps start. With requires, each
-// child's own requires entries are checked as a run of the child would be.
+// child's own requires entries are checked as a run of the child would be,
+// except for the steps named in skipRequires (a re-run leaves them out).
 func (e *Engine) planTree(ctx context.Context, db store.DBTX, p auth.Principal, job spec.Job, path []string,
-	inv spec.Inventory, env spec.Environment, sel Selection, inputs map[string]string, requires bool) (treePlan, error) {
+	inv spec.Inventory, env spec.Environment, sel Selection, inputs map[string]string, requires bool, skipRequires map[string]bool) (treePlan, error) {
 	plan := treePlan{accounts: map[string]string{}}
 	for _, step := range job.Steps {
 		if step.Use != "run-job" {
@@ -141,7 +142,7 @@ func (e *Engine) planTree(ctx context.Context, db store.DBTX, p auth.Principal, 
 		if !runs {
 			continue
 		}
-		child, sub, err := e.planChild(ctx, db, p, job, step, path, inv, env, sel, inputs, requires)
+		child, sub, err := e.planChild(ctx, db, p, job, step, path, inv, env, sel, inputs, requires && !skipRequires[step.Name])
 		if err != nil {
 			return treePlan{}, err
 		}
@@ -257,7 +258,7 @@ func (e *Engine) planChild(ctx context.Context, db store.DBTX, p auth.Principal,
 			return PlannedChild{}, treePlan{}, prefixRequires(refusal, fmt.Sprintf("job %s (step %s): ", step.Job, step.Name))
 		}
 	}
-	below, err := e.planTree(ctx, db, p, childJob, append(slices.Clone(path), job.ID), inv, env, childSel, childInputs, requires)
+	below, err := e.planTree(ctx, db, p, childJob, append(slices.Clone(path), job.ID), inv, env, childSel, childInputs, requires, nil)
 	if err != nil {
 		return PlannedChild{}, treePlan{}, err
 	}

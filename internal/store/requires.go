@@ -45,26 +45,14 @@ const restoreStartedOrOpenSQL = `
 	rr.kind = 'restore' AND rr.parent_run_id = c.run_id
 	AND (rr.started_at IS NOT NULL OR rr.state NOT IN ` + FinalRunStatesSQL + `)`
 
-// RequiredAttempts returns, per environment and wanted service at version, the
-// newest finished deploy run (succeeded, partially_succeeded or failed; the one
-// that finished last) of the job that has an ordinary step leg of the service
-// at that version. It is bounded by the job source, the environments and the
-// wanted pairs, which the indexes on runs (job source, environment) and legs
-// (service, version) serve; it never scans the job's history.
-func RequiredAttempts(ctx context.Context, db DBTX, jobSourceID int64, environments []string, wanted []ServiceVersion) ([]RequiredAttempt, error) {
-	if len(environments) == 0 || len(wanted) == 0 {
-		return nil, nil
-	}
-	services, versions := make([]string, len(wanted)), make([]string, len(wanted))
-	for i, w := range wanted {
-		services[i], versions[i] = w.Service, w.Version
-	}
-	rows, err := db.Query(ctx, `
+// requiredAttemptsSQL takes the job source ($1), the environments ($2) and the wanted services ($3) and versions ($4, parallel).
+// The legs join repeats the index predicate (version <> '') so legs_service_version_idx can serve it.
+const requiredAttemptsSQL = `
 		WITH newest AS (
 			SELECT DISTINCT ON (r.environment, w.service, w.version)
 				r.environment, w.service, w.version, r.id AS run_id, r.state, r.finished_at
 			FROM unnest($3::text[], $4::text[]) AS w(service, version)
-			JOIN legs l ON l.service = w.service AND l.version = w.version AND l.kind = 'step'
+			JOIN legs l ON l.service = w.service AND l.version = w.version AND l.version <> '' AND l.kind = 'step'
 			JOIN run_steps st ON st.id = l.step_id AND st.phase = 'run'
 			JOIN runs r ON r.id = l.run_id
 			WHERE r.job_source_id = $1 AND r.environment = ANY($2) AND r.kind = 'deploy'
@@ -83,7 +71,23 @@ func RequiredAttempts(ctx context.Context, db DBTX, jobSourceID int64, environme
 				  AND EXISTS (SELECT 1 FROM legs l WHERE l.run_id = rr.id AND l.kind = 'step' AND l.service = c.service)
 				ORDER BY rr.id LIMIT 1), 0)
 		FROM newest c
-		ORDER BY c.environment, c.service, c.version`, jobSourceID, environments, services, versions)
+		ORDER BY c.environment, c.service, c.version`
+
+// RequiredAttempts returns, per environment and wanted service at version, the
+// newest finished deploy run (succeeded, partially_succeeded or failed; the one
+// that finished last) of the job that has an ordinary step leg of the service
+// at that version. It is bounded by the job source, the environments and the
+// wanted pairs, which the indexes on runs (job source, environment) and legs
+// (service, version) serve; it never scans the job's history.
+func RequiredAttempts(ctx context.Context, db DBTX, jobSourceID int64, environments []string, wanted []ServiceVersion) ([]RequiredAttempt, error) {
+	if len(environments) == 0 || len(wanted) == 0 {
+		return nil, nil
+	}
+	services, versions := make([]string, len(wanted)), make([]string, len(wanted))
+	for i, w := range wanted {
+		services[i], versions[i] = w.Service, w.Version
+	}
+	rows, err := db.Query(ctx, requiredAttemptsSQL, jobSourceID, environments, services, versions)
 	if err != nil {
 		return nil, fmt.Errorf("required attempts: %w", err)
 	}

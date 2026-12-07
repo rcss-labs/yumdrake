@@ -166,6 +166,9 @@ func (e *Engine) checkTreeRequires(ctx context.Context, tx pgx.Tx, run store.Run
 		}
 		built, problems := BuildWithInputs(member.Job, planned, run.Environment, member.Selection, member.Inputs)
 		if len(problems) > 0 {
+			// Without its legs the rule cannot be judged, and a rule that cannot be judged is not met.
+			unmet = append(unmet, RequiresUnmet{Header: fmt.Sprintf("job %s (step %s): could not check the rule, the job can no longer be planned as it was pinned: %s",
+				member.PlannedChild.Job, member.Step, problems.Error())})
 			continue
 		}
 		_, refusal, err := e.checkRequires(ctx, tx, member.Job, run.Label, today, builtTargets(built), now)
