@@ -23,6 +23,12 @@ type GroupSelection struct {
 // Selection maps a group id to the choice made in that group.
 type Selection map[string]GroupSelection
 
+// oneAtATime says a step runs its legs one batch of one service at a time, so
+// services that share a distribution never switch it side by side.
+func oneAtATime(step spec.Step) bool {
+	return step.Batch != nil && step.Batch.Size == 1
+}
+
 // SkippedStep is a step that does not run for some services because its when
 // is false there. Reason is the text after "when" in the line shown to people.
 type SkippedStep struct {
@@ -445,7 +451,7 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 			strings.Join(quoted[:len(quoted)-1], ", ")+" and "+quoted[len(quoted)-1], use.behaviour, use.distribution, use.step)
 	}
 	for use, services := range distributionServices {
-		if len(services) < 2 || distributionStep[use.step].MaxParallel == 1 {
+		if len(services) < 2 || distributionStep[use.step].MaxParallel == 1 || oneAtATime(distributionStep[use.step]) {
 			continue
 		}
 		sort.Strings(services)
@@ -457,7 +463,7 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 		if len(quoted) > 1 {
 			list = strings.Join(quoted[:len(quoted)-1], ", ") + " and " + quoted[len(quoted)-1]
 		}
-		add("services %s use the same distribution in step %q: set max_parallel: 1 so they switch one after the other", list, use.step)
+		add("services %s use the same distribution in step %q: set max_parallel: 1 or batch size 1 so they switch one after the other", list, use.step)
 	}
 	// One location is written once: two writers of it would undo each other
 	// (the locks of the run are a set, so this is where they are counted).
