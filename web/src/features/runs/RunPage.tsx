@@ -12,6 +12,7 @@ import { Console } from './Console'
 import { PlanPanel } from './PlanPanel'
 import { Reconcile } from './Reconcile'
 import { RunActions } from './RunActions'
+import { RequiredRuns } from './RequiredRuns'
 import { RunFacts } from './RunFacts'
 import { RunStatusPill } from './RunStatusPill'
 import { defaultStep, RunProgress } from './RunProgress'
@@ -194,6 +195,7 @@ function RunView({ id }: { id: number }) {
       )}
       <RunActions run={run} reload={live.reload} />
       <RunFacts run={run} />
+      <RequiredRuns met={run.requires_met} />
       {planningStates.includes(run.state) && <FreezeBanner environment={run.environment} job={run.job_id} />}
       {run.state === 'needs_reconciliation' && <Reconcile run={run} onShowLog={setScope} />}
       {(failedStates.includes(run.state) || run.state === 'cancelled' || withWarnings(run)) && <WhatFailed run={run} onShowLog={setScope} />}

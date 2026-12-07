@@ -11,6 +11,7 @@ import type {
   RunStep,
 } from "../../api/types";
 import { Card, DataTable, Loading, Note, Tag, type DataColumn } from "../../ui";
+import { RequiredRuns } from "./RequiredRuns";
 import { describeStep, failedChecks, fallbackItems, taskNotes } from "./planModel";
 import { afterPhases, phaseOf, phaseTitle } from "./phases";
 import { useRunPlan } from "./queries";
@@ -344,6 +345,7 @@ export function PlanPanel({ run }: { run: RunDetail }) {
           <CheckList checks={failed} />
         </Note>
       )}
+      <RequiredRuns met={plan.requires_met} />
       <details open={OPEN_STATES.includes(run.state)}>
         <summary>
           <span className="plan-title">Plan</span>
