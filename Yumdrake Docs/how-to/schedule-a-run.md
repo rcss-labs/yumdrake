@@ -57,6 +57,8 @@ The orchestrator looks for due schedules every sweep, a couple of seconds, so a 
 
 A **refused** firing is also posted to the job's `notify.slack` channel when it has one: `Scheduled run <name> could not start: <reason>`.
 
+A job's `requires` rule is checked at each firing, not when the schedule is saved, because the answer changes over time. When the rule is not met, the firing is refused with the reason `the job's requires rule is not met: <lines>`, where the lines are joined with `; `.
+
 The schedule stays active and tries again at its next time. A one-off schedule becomes **done** after its single firing, whatever the outcome. A scheduled run counts against its owner's run quota like any run. A freeze needs nothing special: the run is created and waits in `queued` with the freeze as its reason. A run's own failure is an ordinary failed run with ordinary notifications.
 
 ## Daylight saving
