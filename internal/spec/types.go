@@ -23,6 +23,10 @@ type Problem struct {
 	// (a job that is missing, a cycle, versions or inputs that do not fit): it
 	// can go away when that job changes, without this file changing.
 	OtherJob bool `json:"other_job,omitempty"`
+	// Warning marks a note that does not stop anything: a job with only
+	// warnings is as runnable as one with none, and a sync with only warnings
+	// is a good sync.
+	Warning bool `json:"warning,omitempty"`
 	// step names the step of a steps file the problem is about, when it is
 	// known; an include reports it as part of the message.
 	step string
@@ -30,6 +34,17 @@ type Problem struct {
 
 // Problems is a list of problems; it also implements error.
 type Problems []Problem
+
+// WithoutWarnings returns the problems that are not warnings.
+func (p Problems) WithoutWarnings() Problems {
+	var problems Problems
+	for _, problem := range p {
+		if !problem.Warning {
+			problems = append(problems, problem)
+		}
+	}
+	return problems
+}
 
 // Error renders one "file:line: message" per line.
 func (p Problems) Error() string {
@@ -477,12 +492,15 @@ type Job struct {
 	ID    string `json:"id"`
 	Title string `json:"title"`
 	// Folder is the job's place in the folder tree: names joined with "/".
-	Folder       string    `json:"folder"`
-	Labels       []string  `json:"labels"`
-	LabelsLine   int       `json:"labels_line"` // line of environment.labels
-	Groups       []Group   `json:"groups"`
-	Approval     *Approval `json:"approval"`
-	SlackChannel string    `json:"slack_channel"`
+	Folder     string    `json:"folder"`
+	Labels     []string  `json:"labels"`
+	LabelsLine int       `json:"labels_line"` // line of environment.labels
+	Groups     []Group   `json:"groups"`
+	Approval   *Approval `json:"approval"`
+	// Requires lists the runs that must have succeeded before a run of this
+	// job may start (see Requirement).
+	Requires     []Requirement `json:"requires,omitempty"`
+	SlackChannel string        `json:"slack_channel"`
 	// NotifyOn lists the events notify sends (see NotifyEvents); nil means all.
 	NotifyOn []string `json:"notify_on,omitempty"`
 	// Webhook is where the events are also sent as JSON; nil when there is none.

@@ -75,6 +75,7 @@ export const guides: GuideEntry[] = [
   { file: 'read-logs-and-system-health.md', group: 'recover', summary: 'Where to look first.', added: '2026-11-28' },
   { file: 'require-approvals.md', group: 'control', summary: 'Which runs wait for a second person.', added: '2026-11-28' },
   { file: 'freeze-an-environment.md', group: 'control', summary: 'Stop new runs for a while.', added: '2026-11-28' },
+  { file: 'promote-only-what-staging-ran.md', group: 'control', summary: 'Refuse prod runs that staging has not run first.', added: '2026-12-07' },
   { file: 'manage-users-groups-and-permissions.md', group: 'control', summary: 'Who may see, run and approve what.', added: '2026-11-28' },
   { file: 'manage-secrets.md', group: 'control', summary: 'A secret is a name that points at AWS Secrets Manager; use it in steps.', added: '2026-12-02' },
   { file: 'rotate-secrets-and-tokens.md', group: 'control', summary: 'What can be rotated, and where this version has no replace operation.', added: '2026-11-28' },
@@ -158,6 +159,7 @@ export const reference: ReferenceEntry[] = [
     doc: YAML_GUIDE,
     heading: 'Optional block: approval',
   }),
+  block('requires', 'job block', 'Blocks on a job', 'A run starts only when another run of a job has already succeeded, such as staging before prod.', '2026-12-07', inReference('requires')),
   block('health', 'service block', 'Blocks on a service', 'Writes once the address that verify asks, instead of in every job.', '2026-11-30', {
     doc: YAML_GUIDE,
     heading: 'Checking an address',

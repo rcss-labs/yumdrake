@@ -2,17 +2,39 @@ import { useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { errorMessage } from '../../api/client'
 import { useCan } from '../../api/hooks'
-import type { CreateRunRequest, EnvironmentSummary, JobDetail, JobGroup } from '../../api/types'
+import type { CreateRunRequest, EnvironmentSummary, JobDetail, JobGroup, JobVersions, Selection } from '../../api/types'
 import { Button, Card, ConfirmDialog, ErrorState, Loading, Note, ProblemList } from '../../ui'
 import { FreezeBanner } from '../freezes/FreezeBanner'
 import { useInventory } from '../inventory/queries'
 import { useJobVersions } from '../runs/queries'
+import { RunRefText } from '../runs/RunRefText'
 import { useCreateRun } from './runQueries'
 import { InputsEditor } from './InputsEditor'
 import { answersOf, defaultValues, inputProblems, missingRequired, type InputValues } from './inputsModel'
 import { SelectionEditor } from './SelectionEditor'
 import { buildSelection, emptyChoices, plural, type Choices, type ScheduleDraft } from './runSelection'
 import './run-tab.css'
+
+/** A selected service whose chosen version a requires entry refuses, with the reason. */
+interface Refusal {
+  key: string
+  service: string
+  version: string
+  reason: string
+}
+
+/** The refused services of a selection: each service's effective version is checked against its own requires verdict. */
+function refusalsOf(groups: JobGroup[], data: JobVersions, selection: Selection): Refusal[] {
+  const refusals: Refusal[] = []
+  for (const group of groups) {
+    for (const [service, version] of Object.entries(selection[group.id]?.services ?? {})) {
+      if (version === '') continue
+      const verdict = data.groups[group.id]?.services[service]?.find((item) => item.tag === version)?.requires
+      if (verdict && !verdict.ok) refusals.push({ key: `${group.id}/${service}`, service, version, reason: verdict.reason })
+    }
+  }
+  return refusals
+}
 
 interface RunFormProps {
   job: JobDetail
@@ -37,6 +59,8 @@ function RunForm({ job, groups, environment, environments, onEnvironment }: RunF
   const allowed = canDo('run', { label: environment.label, environment: environment.name, folderId: job.folder_id })
   const canSchedule = canDo('manage_schedules', { label: environment.label, environment: environment.name, folderId: job.folder_id })
   const approvalNeeded = (job.definition?.approval?.labels ?? []).includes(environment.label)
+  // The notes describe the versions of this environment, so the previous environment's notes are not shown while the new ones load.
+  const requiresNotes = versionsQuery.isSuccess && !versionsQuery.isPlaceholderData ? (versionsQuery.data.requires_notes ?? []) : []
 
   // Any change to the choices clears the last answer of the server, which was about the old choices.
   const change = (update: (current: Choices) => Choices) => {
@@ -63,17 +87,22 @@ function RunForm({ job, groups, environment, environments, onEnvironment }: RunF
         onChange={change}
         allowed={allowed}
         beforeGroups={
-          <InputsEditor
-            inputs={inputs}
-            title={job.definition?.inputs_title}
-            values={values}
-            problems={sorted.byInput}
-            disabled={!allowed}
-            onChange={(next) => {
-              create.reset()
-              setValues(next)
-            }}
-          />
+          <>
+            <InputsEditor
+              inputs={inputs}
+              title={job.definition?.inputs_title}
+              values={values}
+              problems={sorted.byInput}
+              disabled={!allowed}
+              onChange={(next) => {
+                create.reset()
+                setValues(next)
+              }}
+            />
+            {requiresNotes.map((sentence) => (
+              <Note key={sentence}>{sentence}</Note>
+            ))}
+          </>
         }
       />
     </>
@@ -92,6 +121,8 @@ function RunForm({ job, groups, environment, environments, onEnvironment }: RunF
   const noCommonVersion = missingVersion && lines.some((line) => line.group.needs_version && line.version === '' && !unchosen.includes(line.group))
   const total = lines.reduce((sum, line) => sum + line.count, 0)
   const canPlan = allowed && total > 0 && !missingVersion && missing.length === 0 && !create.isPending && !versionsQuery.isPlaceholderData
+  const refusals = refusalsOf(groups, data, selection)
+  const canRun = canPlan && refusals.length === 0
 
   // The run starts as soon as its plan is ready, so a label that needs approval is confirmed here, before it is created.
   const run = () => {
@@ -152,10 +183,16 @@ function RunForm({ job, groups, environment, environments, onEnvironment }: RunF
             <Note tone="error">The inputs cannot be used. See the problems above.</Note>
           ))}
         {allowed && (
-          <Button variant="primary" disabled={!canPlan} loading={create.isPending} onClick={approvalNeeded ? () => setConfirming(true) : run}>
+          <Button variant="primary" disabled={!canRun} loading={create.isPending} onClick={approvalNeeded ? () => setConfirming(true) : run}>
             Run
           </Button>
         )}
+        {allowed &&
+          refusals.map((refusal) => (
+            <p key={refusal.key} className="run-refusal">
+              <RunRefText text={`${refusal.service} ${refusal.version}: ${refusal.reason}`} />
+            </p>
+          ))}
         {allowed && canSchedule && (
           <Button
             disabled={!canPlan}

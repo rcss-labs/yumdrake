@@ -21,6 +21,18 @@ const databaseURLVar = "YUMDRAKE_TEST_DATABASE_URL"
 // returns its URL.
 func New(t *testing.T) string {
 	t.Helper()
+	return create(t, "")
+}
+
+// NewFromTemplate is New for a copy of the named template database instead of
+// an empty one.
+func NewFromTemplate(t *testing.T, template string) string {
+	t.Helper()
+	return create(t, template)
+}
+
+func create(t *testing.T, template string) string {
+	t.Helper()
 	adminURL := os.Getenv(databaseURLVar)
 	if adminURL == "" {
 		t.Fatalf("%s must be set for integration tests", databaseURLVar)
@@ -38,7 +50,11 @@ func New(t *testing.T) string {
 		t.Fatalf("connect to admin database: %v", err)
 	}
 	defer admin.Close(ctx)
-	if _, err := admin.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()); err != nil {
+	statement := "CREATE DATABASE " + pgx.Identifier{name}.Sanitize()
+	if template != "" {
+		statement += " TEMPLATE " + pgx.Identifier{template}.Sanitize()
+	}
+	if _, err := admin.Exec(ctx, statement); err != nil {
 		t.Fatalf("create test database: %v", err)
 	}
 

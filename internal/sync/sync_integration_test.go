@@ -23,7 +23,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/github"
 	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/store"
-	"github.com/rcss-labs/yumdrake/internal/testutil/testdb"
+	"github.com/rcss-labs/yumdrake/internal/testutil/migrateddb"
 )
 
 const (
@@ -157,10 +157,7 @@ func newHarness(t *testing.T) *harness { return newHarnessMaxConns(t, 0) }
 func newHarnessMaxConns(t *testing.T, maxConns int32) *harness {
 	t.Helper()
 	ctx := context.Background()
-	url := testdb.New(t)
-	if err := db.Migrate(ctx, url); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
+	url := migrateddb.New(t)
 	var pool *pgxpool.Pool
 	var err error
 	if maxConns > 0 {

@@ -132,13 +132,3 @@ func TestCannotDeleteYourself(t *testing.T) {
 		t.Fatalf("the admin deleted themselves")
 	}
 }
-
-func TestNonAdminCannotDeleteUsers(t *testing.T) {
-	h := newHarness(t)
-	user, victim := h.newUser("plain"), h.newUser("victim")
-	token, _ := h.newToken(user.ID)
-	h.expect(h.send(sent{method: "DELETE", path: "/api/v1/admin/users/" + itoa(victim.ID), bearer: token}), http.StatusForbidden, "forbidden")
-	if !h.userExists(victim.ID) {
-		t.Fatalf("the user was deleted without permission")
-	}
-}

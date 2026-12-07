@@ -765,6 +765,29 @@ describe("the job page", () => {
     expect(screen.getByText("release-platform")).toBeInTheDocument();
   });
 
+  it("lists warnings as warnings, without saying the newest commit has problems", async () => {
+    const warned = {
+      ...mockState().jobs[0]!,
+      problems: [
+        {
+          file: "deploy/yumdrake.yaml",
+          line: 9,
+          message: "trigger x will be refused until y has run in staging (requires)",
+          warning: true,
+        },
+      ],
+      problems_commit: "3333333333333333333333333333333333333333",
+    };
+    server.use(
+      http.get("/api/v1/jobs/deploy-backend", () => HttpResponse.json(warned)),
+    );
+    renderJob("/jobs/deploy-backend?tab=definition");
+    const panel = await definitionPanel();
+    expect(within(panel).getByText(/will be refused until y/)).toBeInTheDocument();
+    expect(within(panel).getByText("Warning")).toBeInTheDocument();
+    expect(panel).not.toHaveTextContent("has these problems");
+  });
+
   it("shows no file block when no text is stored for the job", async () => {
     mockState().jobs[0]!.source = "";
     renderJob("/jobs/deploy-backend?tab=definition");

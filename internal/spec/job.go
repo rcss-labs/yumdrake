@@ -103,6 +103,7 @@ func ValidateJob(job Job, inv Inventory) Problems {
 	}
 
 	validateLabels(job, add)
+	validateRequires(job, inv, add)
 	validateGroups(job, inv, add)
 	validateSteps(job, add)
 	validateInputUses(job, add)

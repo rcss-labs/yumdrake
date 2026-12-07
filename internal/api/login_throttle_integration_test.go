@@ -113,6 +113,7 @@ func TestBackstopCountsFailuresAndSurvivesSuccess(t *testing.T) {
 // A source with a password check in flight cannot occupy every slot: the
 // other source still gets one.
 func TestConcurrentSignInsFromOneSourceDoNotStarveOthers(t *testing.T) {
+	productionHashes(t) // the check must take long enough for requests to overlap
 	h := newHarness(t)
 	h.rebuild(func(d *Deps) {
 		d.TrustedProxies = proxiedNetwork
@@ -144,6 +145,7 @@ func TestConcurrentSignInsFromOneSourceDoNotStarveOthers(t *testing.T) {
 // The second request of a source that has a check running is refused at once
 // and is not held against the email.
 func TestSecondInFlightRequestFromASourceIsRefusedAndRefunded(t *testing.T) {
+	productionHashes(t) // the check must take long enough for requests to overlap
 	h := newHarness(t)
 	h.rebuild(func(d *Deps) {
 		d.TrustedProxies = proxiedNetwork

@@ -75,6 +75,9 @@ type prepared struct {
 	// treeApproval says some job in it needs approval here.
 	tree         []PlannedChild
 	treeApproval bool
+	// requiresMet is the JSON list of the runs that satisfied the job's requires
+	// entries ("[]" for none), pinned in runs.requires_met.
+	requiresMet []byte
 }
 
 // needsApproval says whether the run needs approval: by its own label or
@@ -88,6 +91,14 @@ func (pr prepared) needsApproval() bool {
 // the legs and locks from the selection and checks the accounts are connected.
 // It writes nothing.
 func (e *Engine) prepare(ctx context.Context, db store.DBTX, p auth.Principal, jobSourceID int64, envName string, sel Selection, given map[string]string) (prepared, error) {
+	return e.prepareRun(ctx, db, p, jobSourceID, envName, sel, given, true, nil)
+}
+
+// prepareRun is prepare with the requires check switched on or off: saving a
+// schedule is not checked against requires (the answer changes by the hour); each
+// firing is. skipRequires names the run-job steps whose children are not
+// checked (a re-run leaves out the ones that already succeeded).
+func (e *Engine) prepareRun(ctx context.Context, db store.DBTX, p auth.Principal, jobSourceID int64, envName string, sel Selection, given map[string]string, requires bool, skipRequires map[string]bool) (prepared, error) {
 	source, err := store.GetJobSource(ctx, db, jobSourceID)
 	if err != nil {
 		return prepared{}, fmt.Errorf("create run: %w", err)
@@ -133,9 +144,23 @@ func (e *Engine) prepare(ctx context.Context, db store.DBTX, p auth.Principal, j
 	if err := checkForeignRun(p, auth.Run, source.FolderID, foreign); err != nil {
 		return prepared{}, fmt.Errorf("create run: %w", err)
 	}
+	// The requires entries come after the legs with their versions exist and the
+	// person's rights are known, before the tree is planned and before the open-run
+	// quota (createIn): a refusal needs no row lock.
+	var requiresMet []store.RequiresMet
+	if requires {
+		var refusal *RequiresError
+		requiresMet, refusal, err = e.checkRequires(ctx, db, job, environment.Label, inventory, builtTargets(built), e.now())
+		if err != nil {
+			return prepared{}, fmt.Errorf("create run: %w", err)
+		}
+		if refusal != nil {
+			return prepared{}, refusal
+		}
+	}
 	// The jobs this one starts are planned now, with the same checks as a run of
 	// each: the approval covers the tree because the tree is pinned here.
-	tree, err := e.planTree(ctx, db, p, job, nil, inventory, environment, sel, inputs)
+	tree, err := e.planTree(ctx, db, p, job, nil, inventory, environment, sel, inputs, requires, skipRequires)
 	if err != nil {
 		return prepared{}, err
 	}
@@ -165,7 +190,7 @@ func (e *Engine) prepare(ctx context.Context, db store.DBTX, p auth.Principal, j
 	}
 	return prepared{source: source, snapshot: snapshot, job: job, inventory: inventory, environment: environment,
 		envName: envName, selection: sel, built: built, foreign: foreign, selectionJSON: selectionJSON, inputs: inputs,
-		tree: tree.children, treeApproval: tree.approval}, nil
+		tree: tree.children, treeApproval: tree.approval, requiresMet: encodeRequiresMet(requiresMet)}, nil
 }
 
 // createIn stores a prepared run in the caller's transaction: it enforces the
@@ -194,7 +219,7 @@ func (e *Engine) createIn(ctx context.Context, tx pgx.Tx, pr prepared, p auth.Pr
 		InventoryCommit: pr.snapshot.Commit, JobCommit: pr.source.LastGoodCommit, InventorySnapshotID: pr.snapshot.ID,
 		Environment: pr.envName, Label: pr.environment.Label, AWSAccount: pr.environment.AWSAccount, FolderID: pr.source.FolderID,
 		Selection: pr.selectionJSON, Inputs: encodeInputs(pr.inputs), LockResources: pr.built.Resources, Tree: encodeTree(pr.tree),
-		ApprovalRequired: pr.needsApproval(), AutoStart: autoStart,
+		ApprovalRequired: pr.needsApproval(), AutoStart: autoStart, RequiresMet: pr.requiresMet,
 		State: "resolving", RequestedBy: p.UserID, Via: via, CreatedAt: now, ParentRunID: parentRunID, ScheduleID: scheduleID, TriggerID: triggerID,
 	}
 	if err := e.checkOpenRunCaps(ctx, tx, p.UserID, pr.envName); err != nil {
@@ -217,9 +242,23 @@ func (e *Engine) createIn(ctx context.Context, tx pgx.Tx, pr prepared, p auth.Pr
 	if err := store.AppendRunLine(ctx, tx, created.ID, "info", line, now); err != nil {
 		return store.Run{}, err
 	}
+	var met []store.RequiresMet
+	if len(pr.requiresMet) > 0 {
+		if err := json.Unmarshal(pr.requiresMet, &met); err != nil {
+			return store.Run{}, fmt.Errorf("create run: decode requires_met: %w", err)
+		}
+	}
+	if allowed := allowedByRequiresLine(met); allowed != "" {
+		if err := store.AppendRunLine(ctx, tx, created.ID, "info", allowed, now); err != nil {
+			return store.Run{}, err
+		}
+	}
 	detail := map[string]any{"job_id": pr.job.ID, "environment": pr.envName, "via": via, "auto_start": autoStart, "approval_required": created.ApprovalRequired}
 	if len(pr.inputs) > 0 {
 		detail["inputs"] = pr.inputs
+	}
+	if len(met) > 0 {
+		detail["requires_met"] = requiresMetRunIDs(met)
 	}
 	if parentRunID != nil {
 		detail["rerun_of"] = *parentRunID

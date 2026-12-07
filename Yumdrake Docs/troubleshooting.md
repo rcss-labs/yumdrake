@@ -66,6 +66,37 @@ Start with **Admin, System health** (it lists problems in words) and the run's l
 | A run was in flight during an upgrade or restart | It is resumed by another runner or ends `unknown`; check the run page. |
 | "the person who started the run no longer has permission" | The requester was disabled or lost `run` while the run waited. |
 
+### A run refused by requires
+
+A job's [requires](yaml-reference.md#requires) rule refuses a run that is not preceded by the runs it names. The refusal is shown when the run is created (also for a schedule, a trigger or a webhook firing), and a queued run that the rule no longer allows ends `failed`. The refusal has a header line and one line for each service, for example:
+
+```
+This run needs deploy-backends to have succeeded in staging first (requires):
+api 1.4.2: no run of deploy-backends in staging has deployed it
+```
+
+| Line after the header | What it means and what to do |
+| --- | --- |
+| `api 1.4.2: no run of deploy-backends in staging has deployed it` | No run of the required job in staging has that version of the service. Run `deploy-backends` in staging with `1.4.2` first, then run this job again. |
+| `worker 1.4.2: run #812 in stg-01 did not succeed for it (partially succeeded)` | The newest attempt there did not succeed for this service. Rerun the failed services of run #812 (or deploy the version to staging again), then run this job again. |
+| `billing 1.4.2: run #790 in stg-01 was restored by run #795` | A restore of the staging run withdrew it for this service. Deploy `1.4.2` to staging again. A restore never counts as a deployment. |
+| `web 1.4.2: run #700 in stg-01 succeeded 9 days ago; the limit is 7d` | The staging run is older than the `within` of the rule. Run the required job in staging again, or change `within` in the job's YAML (reviewed in Git). |
+
+With the environment written in the rule, the line says `in stg-01` in place of the label. Run numbers are links in the web app.
+
+A rule with `same_version: false` has no service lines; its header is the whole sentence:
+
+- `This run needs a run of backup-db in prod that succeeded in the last 1h (requires): the newest, run #640, finished 3h ago.` The newest finished run is too old, or did not succeed. Run the required job again so that a succeeded run is the newest one.
+- `This run needs a run of backup-db in prod that succeeded in the last 1h (requires): there is none.` No run of the required job in the matching environment has succeeded within the limit. Run it.
+
+Other messages about a refusal:
+
+- A queued run that ends `failed` with the end reason `No longer allowed by requires: billing 1.4.2: run #790 in stg-01 was restored by run #795` was allowed when it was created, but its required run was restored or superseded while it waited. Nothing else changed. Once the required run exists again, start a new run.
+- A schedule or trigger firing that the rule refuses is recorded with the reason `the job's requires rule is not met: <lines joined with "; ">` and reported to Slack like other refusals. Schedules are not checked when they are saved, only when they fire.
+- A `new-version` trigger on a job whose rule applies to the trigger's environment is normally refused, because the new version cannot have run in the required environment yet. The sync shows the warning `trigger new-backend will be refused until deploy-backends has run in staging (requires)`; the job can still run. The trigger does not fire again for that version, so run the job by hand, once the rule is met.
+
+Nothing overrides the rule, not even for administrators. See [FAQ](faq.md#can-i-force-a-run-past-requires).
+
 ## Frontend steps
 
 | Symptom | Likely cause and fix |

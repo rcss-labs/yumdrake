@@ -526,7 +526,7 @@ func printServiceVersions(s *session, versions jobVersions, groupIDs []string, s
 		table := cli.NewTable(s.stdout)
 		table.Row("TAG", "DIGEST", "PUSHED")
 		for _, v := range entries {
-			table.Row(v.Tag, shortDigest(v.Digest), formatTime(v.PushedAt))
+			table.Row(tagLabel(v), shortDigest(v.Digest), formatTime(v.PushedAt))
 		}
 		_ = table.Flush()
 		return exitOK
@@ -537,12 +537,20 @@ func printServiceVersions(s *session, versions jobVersions, groupIDs []string, s
 func tagList(entries []versionEntry) string {
 	tags := make([]string, len(entries))
 	for i, v := range entries {
-		tags[i] = v.Tag
+		tags[i] = tagLabel(v)
 	}
 	if len(tags) == 0 {
 		return "(none)"
 	}
 	return strings.Join(tags, ", ")
+}
+
+// tagLabel is the tag, with the reason it is not allowed when requires says so.
+func tagLabel(v versionEntry) string {
+	if v.Requires == nil || v.Requires.OK {
+		return v.Tag
+	}
+	return fmt.Sprintf("%s (not allowed: %s)", v.Tag, v.Requires.Reason)
 }
 
 // shortDigest keeps the algorithm and the first 12 characters of a digest.

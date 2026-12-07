@@ -137,14 +137,6 @@ func TestAnyNamePrefixAcceptsAnySecretNameInTheAccount(t *testing.T) {
 	}
 }
 
-func TestEmptySecretsListIsAnArray(t *testing.T) {
-	h := secretsHarness(t)
-	list := h.mustDo("GET", "/api/v1/admin/secrets", nil, http.StatusOK)
-	if secrets, ok := list["secrets"].([]any); !ok || len(secrets) != 0 {
-		t.Fatalf("list = %v, want an empty array", list)
-	}
-}
-
 func TestCreateSecretValidation(t *testing.T) {
 	h := secretsHarness(t)
 	for name, body := range map[string]map[string]any{

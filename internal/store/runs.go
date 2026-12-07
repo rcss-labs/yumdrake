@@ -75,6 +75,22 @@ type Run struct {
 	// Tree is the JSON list of the jobs the run's run-job steps start, planned
 	// and pinned when the run was created (engine.PlannedChild); "[]" for none.
 	Tree []byte
+	// RequiresMet is the JSON list of RequiresMet: per requires entry and
+	// service, the run that satisfied it. "[]" for none.
+	RequiresMet []byte
+}
+
+// RequiresMet says which earlier run satisfied one requires entry of a run,
+// for one service at one version (Service and Version are empty for an entry
+// with same_version: false). It is pinned in runs.requires_met.
+type RequiresMet struct {
+	Entry       int       `json:"entry"`
+	Job         string    `json:"job"`
+	Service     string    `json:"service,omitempty"`
+	Version     string    `json:"version,omitempty"`
+	RunID       int64     `json:"run_id"`
+	Environment string    `json:"environment"`
+	FinishedAt  time.Time `json:"finished_at"`
 }
 
 // The phases of a run's steps. A step of the on_failure phase is planned with
@@ -154,7 +170,7 @@ const runColumns = `id, kind, job_source_id, job_id, job_snapshot, inventory_com
 	approval_required, auto_start, state, wait_reason, end_reason, requested_by, via, parent_run_id, schedule_id, trigger_id,
 	cancel_requested_by, cancel_requested_at, created_at, state_changed_at, started_at, finished_at, skipped_steps, inputs,
 	failure_steps_started_at, restore_note, success_steps_started_at, always_steps_started_at,
-	started_by_run_id, started_by_leg_id, tree`
+	started_by_run_id, started_by_leg_id, tree, requires_met`
 
 func scanRun(r rowScanner) (Run, error) {
 	var x Run
@@ -163,7 +179,7 @@ func scanRun(r rowScanner) (Run, error) {
 		&x.ApprovalRequired, &x.AutoStart, &x.State, &x.WaitReason, &x.EndReason, &x.RequestedBy, &x.Via, &x.ParentRunID, &x.ScheduleID, &x.TriggerID,
 		&x.CancelRequestedBy, &x.CancelRequestedAt, &x.CreatedAt, &x.StateChangedAt, &x.StartedAt, &x.FinishedAt, &x.SkippedSteps, &x.Inputs,
 		&x.FailureStepsStartedAt, &x.RestoreNote, &x.SuccessStepsStartedAt, &x.AlwaysStepsStartedAt,
-		&x.StartedByRunID, &x.StartedByLegID, &x.Tree)
+		&x.StartedByRunID, &x.StartedByLegID, &x.Tree, &x.RequiresMet)
 	return x, err
 }
 
@@ -202,21 +218,25 @@ func InsertRun(ctx context.Context, db DBTX, r Run, steps []RunStep, legs []Leg)
 	if len(tree) == 0 {
 		tree = []byte("[]")
 	}
+	requiresMet := r.RequiresMet
+	if len(requiresMet) == 0 {
+		requiresMet = []byte("[]")
+	}
 	row := tx.QueryRow(ctx,
 		`INSERT INTO runs (kind, job_source_id, job_id, job_snapshot, inventory_commit, job_commit,
 			inventory_snapshot_id, environment, label, aws_account, folder_id, selection, lock_resources,
 			manifest, manifest_id, approval_required, auto_start, state, wait_reason, requested_by, via,
 			parent_run_id, schedule_id, trigger_id, created_at, state_changed_at, skipped_steps, inputs,
-			started_by_run_id, started_by_leg_id, tree)
+			started_by_run_id, started_by_leg_id, tree, requires_met)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20,
 			$21, $22, $23, $24, coalesce($25::timestamptz, now()), coalesce($25::timestamptz, now()), $26::jsonb, $27::jsonb,
-			$28, $29, $30::jsonb)
+			$28, $29, $30::jsonb, $31::jsonb)
 		 RETURNING `+runColumns,
 		r.Kind, r.JobSourceID, r.JobID, r.JobSnapshot, r.InventoryCommit, r.JobCommit,
 		r.InventorySnapshotID, r.Environment, r.Label, r.AWSAccount, r.FolderID, r.Selection, lockResources,
 		r.Manifest, r.ManifestID, r.ApprovalRequired, r.AutoStart, r.State, r.WaitReason, r.RequestedBy, r.Via,
 		r.ParentRunID, r.ScheduleID, r.TriggerID, created, skippedSteps, inputs,
-		r.StartedByRunID, r.StartedByLegID, tree)
+		r.StartedByRunID, r.StartedByLegID, tree, requiresMet)
 	run, err := scanRun(row)
 	if err != nil {
 		return Run{}, fmt.Errorf("insert run: %w", mapError(err))
@@ -645,4 +665,20 @@ func ChildOfLeg(ctx context.Context, db DBTX, legID int64) (run Run, found bool,
 		return Run{}, false, fmt.Errorf("child of leg: %w", mapError(err))
 	}
 	return run, true, nil
+}
+
+// SetRunRequiresMet rewrites runs.requires_met: met is the JSON list of
+// RequiresMet (nil or empty means none). ErrNotFound for an unknown run.
+func SetRunRequiresMet(ctx context.Context, db DBTX, runID int64, met []byte) error {
+	if len(met) == 0 {
+		met = []byte("[]")
+	}
+	tag, err := db.Exec(ctx, "UPDATE runs SET requires_met = $2::jsonb WHERE id = $1", runID, met)
+	if err != nil {
+		return fmt.Errorf("set run requires_met: %w", mapError(err))
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("set run requires_met: %w", ErrNotFound)
+	}
+	return nil
 }
