@@ -2,7 +2,7 @@
 
 A **secret** in Yumdrake is a reference, not a value. Yumdrake never stores a secret value: an entry holds a name, a label and the ARN of a secret that lives in AWS Secrets Manager.
 
-Job steps refer to a secret by its name. A `run-code` step can use one as an environment variable (see [Use a secret in a run-code step](#use-a-secret-in-a-run-code-step)).
+Job steps refer to a secret by its name. A `run-code` step can use one as an environment variable (see [Use a secret in a run-code step](#use-a-secret-in-a-run-code-step)), and an `http-request` step can send one as a header (see [Use a secret in an http-request step](#use-a-secret-in-an-http-request-step)).
 
 ## What an entry holds
 
@@ -48,7 +48,7 @@ Also add an explicit `Deny` for `secretsmanager:GetSecretValue` on Yumdrake's ow
 
 ## Where a secret may be used
 
-A step may only use a secret that lives in the account its task runs in. A `run-code` step without `run_in` runs in Yumdrake's own account, so its secrets must be there. A step with `run_in` runs in the account of the run's environment, so its secrets must be in that account. The plan refuses anything else: `secret "db_password" is in account 111111111111, but step "dump" runs in account 222222222222` (with `Yumdrake's own account` in place of the account when the task runs there). One secret name therefore cannot serve a job in two accounts: create the secret in each account and use one name per job, as you do for one job per label.
+A step may only use a secret that lives in the account its task runs in. A `run-code` step without `run_in` runs in Yumdrake's own account, so its secrets must be there. A step with `run_in` runs in the account of the run's environment, so its secrets must be in that account. The plan refuses anything else: `secret "db_password" is in account 111111111111, but step "dump" runs in account 222222222222` (with `Yumdrake's own account` in place of the account when the task runs there). An `http-request` step is sent by the runner itself, so it always runs in Yumdrake's own account and its secrets must be there: `secret "status_page_token" is in account 111111111111, but step "status-page" runs in Yumdrake's own account`. One secret name therefore cannot serve a job in two accounts: create the secret in each account and use one name per job, as you do for one job per label.
 
 Only job secrets may point into an environment's account. The secrets of webhooks and triggers are read with Yumdrake's own identity and must stay in Yumdrake's own account: any other account is refused with `arn must be in AWS account <account>, the account Yumdrake runs in`.
 
@@ -98,6 +98,31 @@ Both layers mask the value, its base64 form (with or without padding, at each of
 A value shorter than 4 characters is **refused**: the leg fails with a message naming the secret, because such a value cannot be masked without destroying the log. Use a longer value.
 
 Limits: a job can still deliberately transform the value (reverse it, split it, encode it another way, print one character per line) and nothing recognises the result. The filter works on text; binary output of the code is changed when a secret is used. Fields of a JSON secret are not masked on their own. Masking is a guard against accidents, not against someone who writes the job. See [Security](../security.md#secrets-in-run-code-steps).
+
+## Use a secret in an http-request step
+
+Name the secret under `secrets` in the step, as `Header-Name: secret_name`:
+
+```yaml
+- name: status-page
+  use: http-request
+  group: backends
+  method: POST
+  url: "https://status.example.com/api/maintenance"
+  secrets:
+    Authorization: status_page_token
+  body: '{"state": "started"}'
+```
+
+The secret's whole value becomes the value of the header, exactly as it is stored, so keep `Bearer abc…` in the secret when the other side wants a prefix (Yumdrake adds nothing). At most 5 secrets per step. The header name follows the rules of `headers` and may not also be written there (`"X-Token" is set by both headers and secrets`); neither side takes placeholders. A secret never goes in the address or the body. The address must be `https` when the step has secrets (`url must be an https address when the step sends secrets`), so the value is not sent in clear text.
+
+What happens:
+
+1. **Plan.** Each name is looked up (`secret "status_page_token" is not defined in Admin, Secrets`), the ARN is pinned in the manifest and the plan shows `Authorization ← secret status_page_token`. The plan checks that the secret is in Yumdrake's own account, and that `YUMDRAKE_SECRETS_ACCOUNT` is set on the runner (`the step uses secrets, but YUMDRAKE_SECRETS_ACCOUNT is not set on the runner`). The plan never reads the value.
+2. **Start.** The runner reads each secret once, with its own identity, just before it sends. The leg fails, and nothing is sent, when a value is shorter than 4 characters (it could not be masked), holds a line break or a control character (`secret "status_page_token" cannot be sent as a header: its value has a line break or a control character`), or cannot be read; then the message names the secret and the AWS error code, not the value.
+3. **Log.** The log says `Authorization ← secret status_page_token (masked in this log)`. The answer of the other system is masked with every secret of the run before it is recorded or shown, so one that echoes a header back reads `***`, also in the `result` output.
+
+The runner's role needs `secretsmanager:GetSecretValue` on the secret, as for the masking of `run-code` (see [What you need in AWS](#what-you-need-in-aws)); the execution role is not involved, because no task is started. No other AWS permission is new. The value is held in memory for the request. Masking is a guard against accidents: whoever writes a job can send a secret to any address the runner may call, so give a secret only to the people who may write jobs, and see [Security](../security.md#the-http-request-step).
 
 ## Add, change and delete an entry
 
