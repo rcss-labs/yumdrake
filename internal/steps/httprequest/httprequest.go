@@ -53,7 +53,9 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/runner"
 	"github.com/rcss-labs/yumdrake/internal/safenet"
 	"github.com/rcss-labs/yumdrake/internal/spec"
+	"github.com/rcss-labs/yumdrake/internal/steps/resolve"
 	"github.com/rcss-labs/yumdrake/internal/steps/runcode"
+	"github.com/rcss-labs/yumdrake/internal/store"
 )
 
 // OpSend is the name of the one operation of the step.
@@ -137,6 +139,11 @@ type leg struct {
 	plan    manifest.StepPlan
 	timeout time.Duration
 	target  string // the URL without query and fragment
+
+	// Set by prepare, before anything is sent.
+	secretHeaders map[string]string // header name to secret value
+	mask          func(string) string
+	withheld      bool // the run's secrets could not be read, so the answer is not kept
 }
 
 // Execute runs the step for one service.
@@ -157,17 +164,35 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 	ops, err := env.Ops(ctx)
 	if err != nil {
 		env.Log("error", "The leg's earlier operations could not be read.")
-		return queue.Outcome{State: "unknown", FailureShort: "could not read the leg's earlier operations", FailureDetail: "reading operations failed: " + err.Error()}
+		return queue.Outcome{State: "unknown", FailureShort: "could not read the leg's earlier operations", FailureDetail: resolve.ErrorDetail("reading operations", err)}
 	}
 	if len(ops) == 0 && env.CancelRequested(ctx) {
 		env.Log("warn", "Cancelled before the request was sent.")
 		return queue.Outcome{State: "cancelled", FailureShort: "cancelled before the request was sent"}
+	}
+	if !hasOp(ops, sendKey(task.Leg.ID)) {
+		if out := l.prepare(); out != nil {
+			return *out
+		}
 	}
 	rec, out := l.send()
 	if out != nil {
 		return *out
 	}
 	return l.judge(rec)
+}
+
+func sendKey(legID int64) string { return OpSend + ":" + strconv.FormatInt(legID, 10) }
+
+// hasOp says whether an earlier attempt already intended the send: then Do
+// answers from the record and nothing, not even a secret, is needed.
+func hasOp(ops []store.Op, key string) bool {
+	for _, op := range ops {
+		if op.Key == key {
+			return true
+		}
+	}
+	return false
 }
 
 func (l *leg) readPlan() bool {
@@ -226,7 +251,7 @@ func (l *leg) send() (record, *queue.Outcome) {
 	}
 	sort.Strings(names)
 	intent := map[string]any{"method": l.plan.Method, "url": l.target, "body_sha256": hex.EncodeToString(sum[:]), "headers": names}
-	key := OpSend + ":" + strconv.FormatInt(l.task.Leg.ID, 10)
+	key := sendKey(l.task.Leg.ID)
 
 	var rec record
 	var ran bool
@@ -294,6 +319,9 @@ func (l *leg) roundTrip() (record, error) {
 	for name, value := range l.plan.Headers {
 		req.Header.Set(name, value)
 	}
+	for name, value := range l.secretHeaders {
+		req.Header.Set(name, value)
+	}
 	if l.plan.Body != "" {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -347,7 +375,18 @@ func (l *leg) recordOf(status int, raw []byte) record {
 	}
 	rec := record{StatusCode: status, Searched: searched != answer}
 	rec.Matched = l.plan.ExpectText == "" || strings.Contains(searched, l.plan.ExpectText)
-	rec.Answer, rec.AnswerCut = cut(cleaned(answer), storedAnswerChars)
+	// Masked before it is kept, over the whole text so that a value on the cut is
+	// not left half unmasked; the control characters go first so that none can
+	// split a value.
+	if l.withheld {
+		rec.Withheld = true
+		return rec
+	}
+	text := cleaned(answer)
+	if l.mask != nil {
+		text = l.mask(text)
+	}
+	rec.Answer, rec.AnswerCut = cut(text, storedAnswerChars)
 	return rec
 }
 
