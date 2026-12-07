@@ -88,6 +88,7 @@ type behaviour struct {
 	hang         bool // never ends on its own
 	ignoreCancel bool // keeps running after a cancel
 	later        bool // starts only after the others ended without a failure
+	cancelReads  int  // reads a cancelled invocation stays Cancelling
 }
 
 type fakeInvocation struct {
@@ -128,6 +129,9 @@ type fakeSSM struct {
 	onCall       func(api string)
 	// listPageSize makes ListCommands answer in pages of that size (0: one page).
 	listPageSize int
+	// earlyFinal makes a command report its final status as soon as one
+	// invocation failed, while others still run.
+	earlyFinal bool
 }
 
 func newFakeSSM(clock *fakeClock) *fakeSSM {
@@ -176,6 +180,7 @@ func (f *fakeSSM) create(in *ssm.SendCommandInput) *fakeCommand {
 		b := f.behaviours[id]
 		if b.later {
 			cmd.waiting = append(cmd.waiting, id)
+			cmd.invs = append(cmd.invs, &fakeInvocation{id: id, status: ssmtypes.CommandInvocationStatusPending, exit: -1, b: b})
 			continue
 		}
 		cmd.invs = append(cmd.invs, f.start(id, b))
@@ -209,11 +214,21 @@ func (f *fakeSSM) find(id string) *fakeCommand {
 // advance moves a command one read forward.
 func (f *fakeSSM) advance(cmd *fakeCommand) {
 	for _, inv := range cmd.invs {
+		if inv.status == ssmtypes.CommandInvocationStatusCancelling {
+			if inv.left--; inv.left <= 0 {
+				inv.status = ssmtypes.CommandInvocationStatusCancelled
+			}
+			continue
+		}
 		if inv.status != ssmtypes.CommandInvocationStatusInProgress {
 			continue
 		}
 		if cmd.cancelled && !inv.b.ignoreCancel {
-			inv.status = ssmtypes.CommandInvocationStatusCancelled
+			if inv.b.cancelReads > 0 {
+				inv.status, inv.left = ssmtypes.CommandInvocationStatusCancelling, inv.b.cancelReads
+			} else {
+				inv.status = ssmtypes.CommandInvocationStatusCancelled
+			}
 			continue
 		}
 		if inv.b.hang {
@@ -229,8 +244,10 @@ func (f *fakeSSM) advance(cmd *fakeCommand) {
 		}
 	}
 	if running, failed := f.tally(cmd); running == 0 && failed == 0 && !cmd.cancelled {
-		for _, id := range cmd.waiting {
-			cmd.invs = append(cmd.invs, f.start(id, f.behaviours[id]))
+		for _, inv := range cmd.invs {
+			if inv.status == ssmtypes.CommandInvocationStatusPending {
+				*inv = *f.start(inv.id, inv.b)
+			}
 		}
 		cmd.waiting = nil
 	}
@@ -239,7 +256,7 @@ func (f *fakeSSM) advance(cmd *fakeCommand) {
 func (f *fakeSSM) tally(cmd *fakeCommand) (running, failed int) {
 	for _, inv := range cmd.invs {
 		switch inv.status {
-		case ssmtypes.CommandInvocationStatusInProgress:
+		case ssmtypes.CommandInvocationStatusInProgress, ssmtypes.CommandInvocationStatusCancelling:
 			running++
 		case ssmtypes.CommandInvocationStatusFailed, ssmtypes.CommandInvocationStatusCancelled:
 			failed++
@@ -251,6 +268,8 @@ func (f *fakeSSM) tally(cmd *fakeCommand) (running, failed int) {
 func (f *fakeSSM) statusOf(cmd *fakeCommand) ssmtypes.CommandStatus {
 	running, failed := f.tally(cmd)
 	switch {
+	case running > 0 && failed > 0 && f.earlyFinal && !cmd.cancelled:
+		return ssmtypes.CommandStatusFailed
 	case running > 0 && cmd.cancelled:
 		return ssmtypes.CommandStatusCancelling
 	case running > 0 || (len(cmd.waiting) > 0 && failed == 0):

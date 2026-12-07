@@ -474,7 +474,7 @@ func TestTimeoutCancelsOnce(t *testing.T) {
 		out := f.run()
 		f.want(out, "failed")
 		// 2 instances, 1 at a time, 30s + 1m each.
-		if want := "2 instances had not finished after 3m0s"; out.FailureShort != want {
+		if want := "2 instances had not finished after 3m"; out.FailureShort != want {
 			t.Errorf("FailureShort = %q, want %q", out.FailureShort, want)
 		}
 		if got := f.ssm.called("ssm:CancelCommand"); got != 1 {
@@ -741,3 +741,103 @@ func TestNoAWSMessageInFailure(t *testing.T) {
 }
 
 var _ = runner.ErrAmbiguous
+
+// --- review fixes ----------------------------------------------------------------------
+
+// A takeover after an earlier attempt's timeout cancel, with the invocations
+// still Cancelling: no cancel was requested, so the end is the timeout's.
+func TestTakeoverAfterATimeoutCancelEndsFailedNotCancelled(t *testing.T) {
+	f := newFixture(t, "i-1")
+	f.timeout = 30 * time.Second
+	f.ssm.behaviours["i-1"] = behaviour{hang: true, cancelReads: 3}
+	cmd := f.ssm.preload(sendComment, t0.Add(-time.Hour), "i-1")
+	cmd.cancelled = true
+	f.presetOp("send-command", sendKey, "done", `{"command_id":"`+cmd.id+`"}`, t0.Add(-time.Hour))
+	f.presetOp("cancel-command", "cancel-command:5001", "done", `{"command_id":"`+cmd.id+`"}`, t0.Add(-time.Hour+time.Minute))
+	out := f.run()
+	f.want(out, "failed")
+	if want := "1 instance had not finished after 1m30s"; out.FailureShort != want {
+		t.Errorf("FailureShort = %q, want %q", out.FailureShort, want)
+	}
+	if strings.Contains(f.log(), "A cancel was requested") || f.ssm.called("ssm:CancelCommand") != 0 {
+		t.Errorf("the takeover took the timeout for a cancel:\n%s", f.log())
+	}
+}
+
+func TestTimeoutTextUsesThePlansDurationAndCountsOnATakeoverRead(t *testing.T) {
+	t.Run("whole minutes", func(t *testing.T) {
+		f := newFixture(t, "i-1", "i-2")
+		f.timeout = 10 * time.Minute
+		f.ssm.behaviours["i-1"] = behaviour{hang: true}
+		f.ssm.behaviours["i-2"] = behaviour{hang: true}
+		out := f.run()
+		f.want(out, "failed")
+		if want := "2 instances had not finished after 22m"; out.FailureShort != want {
+			t.Errorf("FailureShort = %q, want %q", out.FailureShort, want)
+		}
+	})
+	t.Run("the first read is already final", func(t *testing.T) {
+		f := newFixture(t, "i-1", "i-2")
+		f.timeout = 10 * time.Minute
+		f.ssm.behaviours["i-1"] = behaviour{hang: true}
+		f.ssm.behaviours["i-2"] = behaviour{hang: true}
+		cmd := f.ssm.preload(sendComment, t0.Add(-time.Hour), "i-1", "i-2")
+		cmd.cancelled = true
+		f.presetOp("send-command", sendKey, "done", `{"command_id":"`+cmd.id+`"}`, t0.Add(-time.Hour))
+		f.presetOp("cancel-command", "cancel-command:5001", "done", `{"command_id":"`+cmd.id+`"}`, t0.Add(-time.Hour))
+		out := f.run()
+		f.want(out, "failed")
+		if want := "2 instances had not finished after 22m"; out.FailureShort != want {
+			t.Errorf("FailureShort = %q, want %q", out.FailureShort, want)
+		}
+	})
+}
+
+// A command can be final while an instance still runs it (MaxErrors 0 stops new
+// starts, not running ones): the leg waits for that invocation.
+func TestFinalCommandWithARunningInvocationIsWaitedOn(t *testing.T) {
+	t.Run("it ends", func(t *testing.T) {
+		f := newFixture(t, "i-1", "i-2", "i-3")
+		f.concurrency = 2
+		f.ssm.earlyFinal = true
+		f.ssm.behaviours["i-1"] = behaviour{exit: 3}
+		f.ssm.behaviours["i-2"] = behaviour{takes: 4}
+		f.ssm.behaviours["i-3"] = behaviour{later: true}
+		out := f.run()
+		f.want(out, "failed")
+		for _, inst := range resultOf(t, out).Instances {
+			if inst.ID == "i-2" && inst.Status != "Success" {
+				t.Errorf("the leg ended while i-2 was %s", inst.Status)
+			}
+			if inst.ID == "i-3" && inst.Status != "NotStarted" {
+				t.Errorf("i-3 = %s", inst.Status)
+			}
+		}
+	})
+	t.Run("it never ends", func(t *testing.T) {
+		f := newFixture(t, "i-1", "i-2")
+		f.concurrency = 2
+		f.timeout = 30 * time.Second
+		f.ssm.earlyFinal = true
+		f.ssm.behaviours["i-1"] = behaviour{exit: 3}
+		f.ssm.behaviours["i-2"] = behaviour{hang: true, ignoreCancel: true}
+		out := f.run()
+		f.want(out, "unknown")
+		if out.FailureShort != "the command may still be running on i-2" {
+			t.Errorf("FailureShort = %q", out.FailureShort)
+		}
+	})
+}
+
+func TestASecretWithAControlCharacterIsMasked(t *testing.T) {
+	f := newFixture(t, "i-1")
+	secret := "ab\rcd-secret"
+	f.masker = func(context.Context, []byte) (func(string) string, error) {
+		return func(s string) string { return strings.ReplaceAll(s, secret, "***") }, nil
+	}
+	f.ssm.behaviours["i-1"] = behaviour{stdout: "token=" + secret + "\n"}
+	f.want(f.run(), "succeeded")
+	if log := f.log(); strings.Contains(log, "cd-secret") || !strings.Contains(log, "token=***") {
+		t.Errorf("the secret was not masked:\n%s", log)
+	}
+}

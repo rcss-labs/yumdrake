@@ -124,15 +124,16 @@ func (l *leg) logOutputs(entries []InstanceResult, details map[string]detail) {
 	}
 }
 
-// tail is the last lines of one stream: control characters removed, the run's
-// secrets masked, then each line cut. Masking comes before the cut so a secret
+// tail is the last lines of one stream: the run's secrets masked, control
+// characters removed, then each line cut. Masking comes first so a secret that
+// holds a control character is still found, and before the cut so a secret
 // is never left half shown, and works on the whole text so a secret over several
 // lines is found.
 func (l *leg) tail(text string) []string {
-	text = plainText(text)
 	if l.mask != nil {
 		text = l.mask(text)
 	}
+	text = plainText(text)
 	text = strings.TrimRight(text, "\n")
 	if text == "" {
 		return nil

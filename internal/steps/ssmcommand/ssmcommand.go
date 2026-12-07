@@ -838,11 +838,12 @@ func (l *leg) wait() queue.Outcome {
 			failing = false
 			switch {
 			case snap.done():
-				return l.conclude(snap, l.earlierStop(deadline), longest)
-			case l.cancelled || l.env.CancelRequested(l.ctx):
+				return l.conclude(snap, l.earlierStop(), longest)
+			case l.env.CancelRequested(l.ctx):
 				l.noteCancel()
 				return l.stopCommand(snap, "cancel", longest)
-			case clock.Now().After(deadline):
+			case l.cancelled || clock.Now().After(deadline):
+				// An earlier attempt's cancel with no cancel asked for now was a timeout's.
 				return l.stopCommand(snap, "timeout", longest)
 			}
 		}
@@ -853,13 +854,12 @@ func (l *leg) wait() queue.Outcome {
 }
 
 // earlierStop says why the command was stopped when an earlier attempt already
-// cancelled it: "cancel" while a cancel is asked for or the time is not up,
-// else "timeout". "" for a command nobody cancelled.
-func (l *leg) earlierStop(deadline time.Time) string {
+// cancelled it: "cancel" while a cancel is asked for, else "timeout". "" for a command nobody cancelled.
+func (l *leg) earlierStop() string {
 	switch {
 	case !l.cancelled:
 		return ""
-	case l.env.CancelRequested(l.ctx) || !l.x.d.Clock.Now().After(deadline):
+	case l.env.CancelRequested(l.ctx):
 		return "cancel"
 	}
 	return "timeout"
@@ -965,10 +965,17 @@ func (l *leg) conclude(snap *snapshot, reason string, longest time.Duration, unf
 		n := 0
 		if len(unfinished) > 0 {
 			n = unfinished[0]
+		} else {
+			// A takeover: the count is what the cancel left unfinished.
+			for _, entry := range entries {
+				if entry.Status != string(ssmtypes.CommandInvocationStatusSuccess) && entry.Status != string(ssmtypes.CommandInvocationStatusFailed) {
+					n++
+				}
+			}
 		}
-		short := "the command had not finished after " + longest.String()
+		short := "the command had not finished after " + shortDuration(longest)
 		if n > 0 {
-			short = fmt.Sprintf("%s had not finished after %s", instances(n), longest)
+			short = fmt.Sprintf("%s had not finished after %s", instances(n), shortDuration(longest))
 		}
 		l.env.Log("error", short+"; it was cancelled.")
 		return l.finish("failed", short, detail, entries)
@@ -976,6 +983,18 @@ func (l *leg) conclude(snap *snapshot, reason string, longest time.Duration, unf
 	short := failureText(entries, len(l.ids), snap.status)
 	l.env.Log("error", short+".")
 	return l.finish("failed", short, detail, entries)
+}
+
+// shortDuration writes a duration the way the plan reads it: 22m, 1h30m.
+func shortDuration(d time.Duration) string {
+	text := d.String()
+	if strings.HasSuffix(text, "m0s") {
+		text = strings.TrimSuffix(text, "0s")
+	}
+	if strings.HasSuffix(text, "h0m") {
+		text = strings.TrimSuffix(text, "0m")
+	}
+	return text
 }
 
 // instances words a count: "1 instance", "3 instances".
