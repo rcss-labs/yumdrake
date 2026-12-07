@@ -445,7 +445,8 @@ func TestARoute53AliasPlanSaysWhenTheRecordAlreadyPointsAtTheTarget(t *testing.T
 		t.Fatalf("State = %q (%s: %s)", out.State, out.FailureShort, out.FailureDetail)
 	}
 	pin := planOf(t, m, 0).Route53
-	if pin == nil || !pin.Unchanged || len(pin.Changes) != 0 {
+	// The record is carried (Before and After identical) so the console can say where it points.
+	if pin == nil || !pin.Unchanged || len(pin.Changes) != 1 || !reflect.DeepEqual(pin.Changes[0].Before, pin.Changes[0].After) || pin.Changes[0].Before.AliasTarget == nil {
 		t.Errorf("pin = %+v", pin)
 	}
 	if c, _ := check(m, "site", "record change point"); c.Detail != `the record already points at "green.elb.amazonaws.com."` {
