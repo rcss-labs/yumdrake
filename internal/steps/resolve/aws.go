@@ -18,6 +18,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/ecs"
 	"github.com/aws/aws-sdk-go-v2/service/eventbridge"
 	"github.com/aws/aws-sdk-go-v2/service/lambda"
+	"github.com/aws/aws-sdk-go-v2/service/route53"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 	"github.com/aws/smithy-go"
@@ -70,6 +71,13 @@ func (c Clients) PlanS3() (S3PlanAPI, bool) {
 type CloudFrontAPI interface {
 	GetDistribution(ctx context.Context, in *cloudfront.GetDistributionInput, opts ...func(*cloudfront.Options)) (*cloudfront.GetDistributionOutput, error)
 	GetDistributionConfig(ctx context.Context, in *cloudfront.GetDistributionConfigInput, opts ...func(*cloudfront.Options)) (*cloudfront.GetDistributionConfigOutput, error)
+}
+
+// Route53API is the part of the Route 53 client the plans of a route53-record
+// and a restore-route53-record step use. *route53.Client satisfies it.
+type Route53API interface {
+	GetHostedZone(ctx context.Context, in *route53.GetHostedZoneInput, opts ...func(*route53.Options)) (*route53.GetHostedZoneOutput, error)
+	ListResourceRecordSets(ctx context.Context, in *route53.ListResourceRecordSetsInput, opts ...func(*route53.Options)) (*route53.ListResourceRecordSetsOutput, error)
 }
 
 // EC2API is the part of the EC2 client the ec2-action plan and executor use.
@@ -137,6 +145,8 @@ type Clients struct {
 	Scaling ScalingAPI
 	// CloudFront is only used for the distribution of a cf-invalidation, cf-origin or restore-cf-origin step.
 	CloudFront CloudFrontAPI
+	// Route53 is only used for the zone of a route53-record or restore-route53-record step.
+	Route53 Route53API
 	// EC2 and AutoScaling are only used for ec2-action and asg-action steps.
 	EC2         EC2API
 	AutoScaling AutoScalingAPI
@@ -159,6 +169,7 @@ func NewClients(cfg aws.Config, o awsx.Options) Clients {
 		Scaling: aas.NewFromConfig(cfg),
 
 		CloudFront: cloudfront.NewFromConfig(cfg),
+		Route53:    route53.NewFromConfig(cfg),
 
 		EC2:         ec2.NewFromConfig(cfg),
 		AutoScaling: autoscaling.NewFromConfig(cfg),

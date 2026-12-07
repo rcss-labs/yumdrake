@@ -136,6 +136,8 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 			s.planInvalidation(ctx, expanded, &plan)
 		case step.Use == "cf-origin":
 			s.planOrigin(ctx, expanded, &plan)
+		case step.Use == "route53-record":
+			s.planRecord(ctx, expanded, &plan)
 		case step.Use == "s3-action" && step.Do == "delete":
 			s.planDelete(ctx, expanded, &plan)
 		case step.Use == "ec2-action":
@@ -286,6 +288,8 @@ func (s *serviceRun) stepPlanOf(step spec.Step) manifest.StepPlan {
 		plan.Distribution, plan.Paths = step.Distribution, step.EffectiveInvalidationPaths()
 	case "cf-origin":
 		plan.Distribution = step.Distribution
+	case "route53-record":
+		plan.Route53 = &manifest.PlannedRecord{Zone: step.Zone, Account: orOwn(step.ZoneAccount), Name: step.Record, Type: step.EffectiveRecordType(), Mode: step.RecordMode()}
 	case "verify":
 		plan.URL, plan.ExpectStatus, plan.ExpectText, plan.Health = step.URL, step.EffectiveExpectStatus(), step.ExpectText, step.Health
 	case "ec2-action":
