@@ -112,7 +112,7 @@ const logSettle = 2 * time.Second
 func (l *leg) describeTask(arn string) (ecstypes.Task, bool, error) {
 	var out *ecs.DescribeTasksOutput
 	err := l.readRetry(func(ctx context.Context) (err error) {
-		out, err = l.x.d.ECS.DescribeTasks(ctx, &ecs.DescribeTasksInput{Cluster: aws.String(l.x.d.Config.Cluster), Tasks: []string{arn}})
+		out, err = l.pl.ecs.DescribeTasks(ctx, &ecs.DescribeTasksInput{Cluster: aws.String(l.pl.cluster), Tasks: []string{arn}})
 		return err
 	})
 	if err != nil {
@@ -132,7 +132,7 @@ func (l *leg) stopTask(arn string, spot int, reason string) {
 	ran := false
 	call := func(ctx context.Context) (any, error) {
 		ran = true
-		_, err := l.x.d.ECS.StopTask(ctx, &ecs.StopTaskInput{Cluster: aws.String(l.x.d.Config.Cluster), Task: aws.String(arn), Reason: aws.String(reason)})
+		_, err := l.pl.ecs.StopTask(ctx, &ecs.StopTaskInput{Cluster: aws.String(l.pl.cluster), Task: aws.String(arn), Reason: aws.String(reason)})
 		return nil, err
 	}
 	key := fmt.Sprintf("%s:%d:%d:%d", opStopTask, l.task.Leg.ID, l.task.Leg.Attempt, spot) + l.tryTag()
@@ -143,7 +143,7 @@ func (l *leg) stopTask(arn string, spot int, reason string) {
 	if !ran { // recorded before by an attempt that did not see it through: stopping again is harmless
 		callCtx, cancel := l.callContext()
 		defer cancel()
-		if _, err := l.x.d.ECS.StopTask(callCtx, &ecs.StopTaskInput{Cluster: aws.String(l.x.d.Config.Cluster), Task: aws.String(arn), Reason: aws.String(reason)}); err != nil {
+		if _, err := l.pl.ecs.StopTask(callCtx, &ecs.StopTaskInput{Cluster: aws.String(l.pl.cluster), Task: aws.String(arn), Reason: aws.String(reason)}); err != nil {
 			l.env.Log("warn", "The request to stop the task failed ("+codeOf(err)+").")
 		}
 	}
@@ -166,7 +166,7 @@ func (l *leg) judge(task ecstypes.Task, timedOut, cancelled bool) verdict {
 	reason := safeReason(aws.ToString(task.StoppedReason), 120)
 	ours := stopCode == ecstypes.TaskStopCodeUserInitiated
 	switch {
-	case stopCode == ecstypes.TaskStopCodeSpotInterruption || stopCode == ecstypes.TaskStopCodeTerminationNotice:
+	case l.pl.spot() && (stopCode == ecstypes.TaskStopCodeSpotInterruption || stopCode == ecstypes.TaskStopCodeTerminationNotice):
 		return verdict{kind: verdictInterrupted}
 	case exit != nil && *exit == 0:
 		return verdict{kind: verdictExited, exit: exit}
@@ -254,12 +254,12 @@ func (l *leg) copyLogs(arn string) {
 	if l.logs.full || l.logs.broken {
 		return
 	}
-	group := l.x.d.Config.LogGroup
+	group := l.pl.logGroup
 	stream := fmt.Sprintf("%s/%s/%s", logStreamPref, containerName, arn[strings.LastIndex(arn, "/")+1:])
 	for page := 0; page < 20; page++ {
 		var out *cloudwatchlogs.GetLogEventsOutput
 		err := l.readRetry(func(ctx context.Context) (err error) {
-			out, err = l.x.d.Logs.GetLogEvents(ctx, &cloudwatchlogs.GetLogEventsInput{
+			out, err = l.pl.logs.GetLogEvents(ctx, &cloudwatchlogs.GetLogEventsInput{
 				LogGroupName: aws.String(group), LogStreamName: aws.String(stream), StartFromHead: aws.Bool(true),
 				NextToken: l.logs.token, Limit: aws.Int32(1000),
 			})

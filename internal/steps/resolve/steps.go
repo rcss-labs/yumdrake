@@ -75,7 +75,8 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 		}
 	}
 	for _, step := range steps {
-		if step.Use != "run-code" {
+		// A step with run_in uses its run location, not the runner's own settings.
+		if step.Use != "run-code" || step.RunIn != "" {
 			continue
 		}
 		if missing := s.r.x.d.RunCodeMissing; len(missing) > 0 {
@@ -111,6 +112,9 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 			if shown, err := step.Expand(values); err == nil && shown.Text != plan.Text {
 				plan.TextShown = shown.Text
 			}
+		}
+		if step.Use == "run-code" && step.RunIn != "" {
+			s.planRunLocation(ctx, expanded, &plan)
 		}
 		if step.Use == "run-code" && len(step.Secrets) > 0 {
 			s.planSecrets(ctx, expanded, &plan)

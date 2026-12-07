@@ -696,6 +696,9 @@ func TestPlanSecretAccountMustMatchTask(t *testing.T) {
 			step := runCodeStepWithSecrets()
 			step.Name, step.RunIn = "dump", tc.runIn
 			h, task := newFrontendHarness(t, []spec.Step{step})
+			if tc.runIn != "" {
+				withRunLocation(h, tc.runIn) // the plan looks the location up
+			}
 			withSecrets(h, map[string]string{"npm_token": tc.arn})
 			out, m := h.run(t, task)
 			c, _ := check(m, "site", "secrets defined dump")

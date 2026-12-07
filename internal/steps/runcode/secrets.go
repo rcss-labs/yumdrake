@@ -20,8 +20,9 @@ import (
 //
 //   - ECS reads each secret with the task definition's execution role when the
 //     task starts and sets it as an environment variable of the container.
-//   - The runner reads each value once (GetSecretValue, with its own identity)
-//     only to mask it. The value lives in this process's memory for the length
+//   - The runner reads each value once (GetSecretValue, with the identity of the
+//     secret's account: its own, or the deployment role of the environment's
+//     account) only to mask it. The value lives in this process's memory for the length
 //     of the leg; it is never stored, logged or put in an error.
 //
 // The value is masked twice. Inside the task, the start-up script pipes the
@@ -126,14 +127,18 @@ func SecretAccountMatchesTask(arn, secretName, stepName, taskAccount, ownAccount
 }
 
 // checkSecretAccounts fails the leg before anything starts when a pinned secret
-// is not in the account the task runs in, or when the runner does not know its
-// own account. Until run_in legs exist, the task always runs in Yumdrake's own
-// account.
+// is not in the account the task runs in (Yumdrake's own, or the run's
+// environment account for a step with run_in), or when the runner does not
+// know its own account.
 func (l *leg) checkSecretAccounts() *queue.Outcome {
 	if len(l.plan.Secrets) == 0 {
 		return nil
 	}
 	own := l.x.d.SecretsAccount
+	taskAccount := own
+	if l.step.RunIn != "" { // the task runs in the environment's account
+		taskAccount = l.task.Run.AWSAccount
+	}
 	if own == "" {
 		const message = "the step uses secrets, but YUMDRAKE_SECRETS_ACCOUNT is not set on the runner"
 		l.env.Log("error", message+"; the code was not started.")
@@ -141,7 +146,7 @@ func (l *leg) checkSecretAccounts() *queue.Outcome {
 		return &out
 	}
 	for _, secret := range l.plan.Secrets {
-		if err := SecretAccountMatchesTask(secret.ARN, secret.Name, l.step.Name, own, own); err != nil {
+		if err := SecretAccountMatchesTask(secret.ARN, secret.Name, l.step.Name, taskAccount, own); err != nil {
 			l.env.Log("error", err.Error()+"; the code was not started.")
 			out := end("failed", err.Error(), "the plan pinned a secret that is not in the account the task runs in")
 			return &out
@@ -175,15 +180,20 @@ func (l *leg) loadMasks() *queue.Outcome {
 
 func (l *leg) fetchSecret(secret manifest.PlannedSecret) (string, *queue.Outcome) {
 	region := regionOf(secret.ARN)
-	if l.x.d.Secrets == nil || region == "" {
+	if region == "" {
 		l.env.Log("error", fmt.Sprintf("The secret %q cannot be read here, so its value cannot be masked.", secret.Name))
 		out := end("failed", fmt.Sprintf("the secret %q cannot be read to mask it in the log", secret.Name), "the runner has no Secrets Manager client or the pinned ARN is not a Secrets Manager ARN")
 		return "", &out
 	}
 	callCtx, cancel := l.callContext()
 	defer cancel()
-	got, err := l.x.d.Secrets.GetSecretValue(callCtx, &secretsmanager.GetSecretValueInput{SecretId: aws.String(secret.ARN)},
+	got, err := l.x.secrets.GetSecretValue(withSession(callCtx, l.task.Run.ID), &secretsmanager.GetSecretValueInput{SecretId: aws.String(secret.ARN)},
 		func(o *secretsmanager.Options) { o.Region = region })
+	if errors.Is(err, errNoSecretsClient) {
+		l.env.Log("error", fmt.Sprintf("The secret %q cannot be read here, so its value cannot be masked.", secret.Name))
+		out := end("failed", fmt.Sprintf("the secret %q cannot be read to mask it in the log", secret.Name), "the runner has no Secrets Manager client for the secret's account or the pinned ARN is not a Secrets Manager ARN")
+		return "", &out
+	}
 	if err != nil {
 		l.env.Log("error", fmt.Sprintf("The secret %q could not be read to mask it in the log (%s); the code was not started.", secret.Name, codeOf(err)))
 		state := "failed"

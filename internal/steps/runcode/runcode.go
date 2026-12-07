@@ -1,10 +1,16 @@
 // Package runcode is the "run-code" step: it runs the job's own shell code in a
-// one-off Fargate task, usually on Spot, in Yumdrake's own account, and moves
-// files between the run's workspace and the task through presigned links.
+// one-off Fargate task, usually on Spot, and moves files between the run's
+// workspace and the task through presigned links.
 //
-// The runner starts the task with its own AWS identity. The task gets neither
-// that identity nor a deployment role: only a short command that fetches a
-// bootstrap script from the workspace through one presigned link. The script
+// A step without run_in runs the task in Yumdrake's own account, started with
+// the runner's own AWS identity. A step with run_in runs it in the run location
+// of that name in the account of the run's environment: the runner then uses
+// the deployment role of that account for ECS, CloudWatch Logs and Secrets
+// Manager, and the task definition carries the location's roles, log group and
+// network (see place.go). The workspace stays in Yumdrake's own bucket and the
+// task reaches it only through presigned links. Either way the task gets neither
+// the runner's identity nor a deployment role: only a short command that
+// fetches a bootstrap script from the workspace through one presigned link. The script
 // downloads the workspace entries the step may read, runs the code with the
 // step's variables, and uploads the paths the step keeps, each through a link
 // for exactly that key. The task's execution role pulls the image and writes
@@ -40,6 +46,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 
 	"github.com/rcss-labs/yumdrake/internal/config"
@@ -126,7 +133,9 @@ type Deps struct {
 	Config config.RunCode
 	ECS    ECSAPI
 	Logs   LogsAPI
-	// Secrets reads the values of a step's secrets, only to mask them in the log.
+	// Secrets is the runner's own identity's client for reading the values of a
+	// step's secrets, only to mask them in the log; a secret of another account
+	// is read with that account's deployment role (AWS and LocationClients).
 	Secrets   SecretsAPI
 	Presign   Presigner
 	Store     Store
@@ -139,10 +148,17 @@ type Deps struct {
 	// is empty: the accounts of the pinned secrets cannot be rechecked.
 	SecretsAccount string
 	// Region is the runner's region, put in the task's log configuration.
-	Region         string
-	PollEvery      time.Duration // default 5s
-	DefaultTimeout time.Duration // default 30m
-	Clock          Clock         // nil means real time
+	Region string
+	// AWS returns the deployment credentials of an account, as in
+	// ecsruntask.Deps: a step with run_in starts its task, reads its log and
+	// reads its secrets through them. Nil means no step may use run_in.
+	AWS func(ctx context.Context, accountID, region, session string) (aws.Config, error)
+	// LocationClients builds the clients for a run location (and for the
+	// secrets of another account) from those credentials; nil means real ones.
+	LocationClients func(cfg aws.Config) (ECSAPI, LogsAPI, SecretsAPI)
+	PollEvery       time.Duration // default 5s
+	DefaultTimeout  time.Duration // default 30m
+	Clock           Clock         // nil means real time
 }
 
 // Result is the leg's result.
@@ -169,7 +185,11 @@ type KeptOutput struct {
 	Size      int64  `json:"size"`
 }
 
-type executor struct{ d Deps }
+type executor struct {
+	d Deps
+	// secrets reads each secret with the identity of its ARN's account.
+	secrets SecretsAPI
+}
 
 // New returns the "run-code" executor.
 func New(d Deps) runner.Executor {
@@ -182,7 +202,7 @@ func New(d Deps) runner.Executor {
 	if d.Clock == nil {
 		d.Clock = realClock{}
 	}
-	return &executor{d: d}
+	return &executor{d: d, secrets: NewAccountSecrets(d.Secrets, d.SecretsAccount, d.AWS, d.LocationClients)}
 }
 
 // state is what a leg checkpoints.
@@ -202,13 +222,15 @@ type state struct {
 }
 
 type leg struct {
-	x        *executor
-	ctx      context.Context
-	env      runner.Env
-	task     queue.Claimed
-	plan     manifest.StepPlan
-	plans    []manifest.StepPlan // every step plan of the service, for the cache key
-	step     spec.Step
+	x     *executor
+	ctx   context.Context
+	env   runner.Env
+	task  queue.Claimed
+	plan  manifest.StepPlan
+	plans []manifest.StepPlan // every step plan of the service, for the cache key
+	step  spec.Step
+	// pl is where the task runs and the clients that reach it.
+	pl       place
 	ws       *workspace.Workspace
 	timeout  time.Duration
 	deadline time.Time
@@ -279,13 +301,15 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 		env.Log("error", "The step's code is not the code the plan showed.")
 		return end("failed", "the step's code is not the code the plan showed", "run the plan again")
 	}
-	missing := x.d.Config.Missing()
-	if x.d.Region == "" {
-		missing = append(missing, "AWS_REGION")
-	}
-	if len(missing) > 0 {
-		env.Log("error", "run-code is not configured on this runner.")
-		return end("failed", "run-code is not configured on the runner", "unset: "+strings.Join(missing, ", "))
+	if l.step.RunIn == "" { // a step with run_in uses its location, not the runner's own settings
+		missing := x.d.Config.Missing()
+		if x.d.Region == "" {
+			missing = append(missing, "AWS_REGION")
+		}
+		if len(missing) > 0 {
+			env.Log("error", "run-code is not configured on this runner.")
+			return end("failed", "run-code is not configured on the runner", "unset: "+strings.Join(missing, ", "))
+		}
 	}
 	if x.d.Workspace.Bucket == "" {
 		env.Log("error", "The run workspace is not configured on this runner.")
@@ -347,6 +371,9 @@ func stepParameters(snapshot []byte, name string) spec.Step {
 // after Spot interruptions.
 func (l *leg) run() queue.Outcome {
 	if out := l.checkSecretAccounts(); out != nil {
+		return *out
+	}
+	if out := l.resolvePlace(); out != nil {
 		return *out
 	}
 	vars, out := l.variables()

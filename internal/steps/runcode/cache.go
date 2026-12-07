@@ -82,7 +82,7 @@ func (l *leg) newCache(inputs []input, vars []Var) *cacheRun {
 	sort.Strings(keep)
 	key := map[string]any{
 		"v": cacheKeyVersion, "image": l.plan.Image, "code": l.step.Code, "path": l.plan.Path, "keep": keep,
-		"env": observed, "arch": l.x.d.Config.CPUArchitecture, "inputs": ids,
+		"env": observed, "arch": l.pl.arch, "inputs": ids,
 	}
 	if refs := l.secretRefs(); len(refs) > 0 {
 		// Names and ARNs, never values: a rotated value does not change the key.

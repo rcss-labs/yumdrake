@@ -401,6 +401,8 @@ type fakeECS struct {
 	listCalls []ecs.ListTasksInput
 	// forget makes DescribeTasks and ListTasks know no task at all.
 	forget bool
+	// logs is where the tasks of this ECS write their log; nil means the harness's.
+	logs *fakeLogs
 }
 
 func (f *fakeECS) next() script {
@@ -418,7 +420,11 @@ func (f *fakeECS) addTask(startedBy string, s script) *fakeTask {
 	}
 	t := &fakeTask{arn: fmt.Sprintf("arn:aws:ecs:eu-west-1:111111111111:task/yd-builds/%032d", len(f.tasks)+1), startedBy: startedBy, script: s, polls: max(s.polls, 2)}
 	f.tasks = append(f.tasks, t)
-	f.h.logs.add("yumdrake/code/"+t.arn[strings.LastIndex(t.arn, "/")+1:], s.logs...)
+	logs := f.logs
+	if logs == nil {
+		logs = f.h.logs
+	}
+	logs.add("yumdrake/code/"+t.arn[strings.LastIndex(t.arn, "/")+1:], s.logs...)
 	return t
 }
 
@@ -602,6 +608,10 @@ type harness struct {
 	// file, as the start-up script uploaded it; an attempt with no entry
 	// uploaded nothing.
 	outputsBySpot map[int]string
+	// locations are the run locations of the run's account in the inventory
+	// snapshot; remote is that account's side (set by withRunLocation).
+	locations map[string]spec.RunLocation
+	remote    *remoteAccount
 }
 
 func newHarness(t *testing.T, modify ...func(*harness)) *harness {
@@ -738,9 +748,16 @@ func (h *harness) executeAs(runID int64) queue.Outcome {
 		Config: h.cfg, ECS: h.ecs, Logs: h.logs, Presign: h.presign, Store: h.store, Secrets: h.sm, SecretsAccount: h.secretsAccount,
 		Workspace: WorkspaceDeps{Bucket: "yd-ws", Prefix: "yd/"},
 		Inventory: func(context.Context, int64) (spec.Inventory, error) {
-			return spec.Inventory{Services: map[string]spec.Service{"web": {Environments: map[string]spec.ServiceEnv{"prod": {Vars: h.vars}}}}}, nil
+			inv := spec.Inventory{Services: map[string]spec.Service{"web": {Environments: map[string]spec.ServiceEnv{"prod": {Vars: h.vars}}}}}
+			if h.locations != nil {
+				inv.RunLocations = map[string]map[string]spec.RunLocation{"222222222222": h.locations}
+			}
+			return inv, nil
 		},
 		Region: h.region, PollEvery: 5 * time.Second, Clock: h.clock,
+	}
+	if h.remote != nil {
+		deps.AWS, deps.LocationClients = h.remote.credentials, h.remote.clients
 	}
 	return New(deps).Execute(context.Background(), h.env, claimed)
 }

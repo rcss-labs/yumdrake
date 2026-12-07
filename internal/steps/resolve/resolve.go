@@ -243,7 +243,7 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 	env.Log("info", fmt.Sprintf("Resolving %d services for %s (%s) in account %s.", len(targets), run.Environment, run.Label, run.AWSAccount))
 
 	r := &resolution{
-		x: x, env: env, run: run, configFallback: configFallback, inputs: inputs,
+		x: x, env: env, run: run, configFallback: configFallback, inputs: inputs, inventory: planInv,
 		session: fmt.Sprintf("yumdrake-runner-run-%d", run.ID),
 		clients: map[string]*clientsEntry{}, sources: map[string]*sourceEntry{},
 	}
@@ -499,6 +499,9 @@ type resolution struct {
 	// configFallback is the environment's setting, read from the inventory
 	// snapshot the run was planned against.
 	configFallback bool
+	// inventory is that snapshot, for what a step looks up in it (the run
+	// locations of run-code steps); empty for a restore.
+	inventory spec.Inventory
 	// inputs are the values of the job's inputs, fixed when the run was created.
 	inputs map[string]string
 	// artifactPrefix keeps the copies a child job's plan stores apart from the
