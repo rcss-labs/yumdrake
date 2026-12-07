@@ -723,3 +723,65 @@ func TestBuildGitHubWorkflowStepGetsALegForEachServiceAndNoLock(t *testing.T) {
 		}
 	}
 }
+
+// A route53-record step locks the record it changes, named by the account the
+// zone is in: the zone_account when set, else the environment's account.
+func TestBuildLocksTheRecordOfARoute53RecordStep(t *testing.T) {
+	inv := spec.Inventory{
+		Environments: []spec.Environment{{Name: "dev", Label: "nonprod", AWSAccount: testAccount}},
+		Services: map[string]spec.Service{
+			"site": {Name: "site", Environments: map[string]spec.ServiceEnv{"dev": {}}},
+		},
+	}
+	step := spec.Step{Name: "shift-dns", Use: "route53-record", Group: "fe",
+		Zone: "Z123", Record: "WWW.Example.com.", Weights: map[string]string{"blue": "1"}}
+	job := spec.Job{
+		ID: "cut", Labels: []string{"nonprod"},
+		Groups: []spec.Group{{ID: "fe", Services: []string{"site"}}},
+		Steps:  []spec.Step{step},
+	}
+	sel := Selection{"fe": {Services: map[string]string{"site": ""}}}
+
+	built, problems := Build(job, inv, "dev", sel)
+	if len(problems) != 0 {
+		t.Fatalf("problems: %v", problems)
+	}
+	if want := "route53:" + testAccount + ":Z123:www.example.com:A"; !slices.Contains(built.Resources, want) {
+		t.Errorf("resources = %v, want %q", built.Resources, want)
+	}
+
+	job.Steps[0].ZoneAccount = "222222222222"
+	built, problems = Build(job, inv, "dev", sel)
+	if len(problems) != 0 {
+		t.Fatalf("problems: %v", problems)
+	}
+	if want := "route53:222222222222:Z123:www.example.com:A"; !slices.Contains(built.Resources, want) {
+		t.Errorf("resources = %v, want %q", built.Resources, want)
+	}
+}
+
+// Two services of one route53-record step that change the same record would
+// write it twice; refused whatever max_parallel says.
+func TestBuildRefusesTwoServicesChangingOneRecord(t *testing.T) {
+	inv := spec.Inventory{
+		Environments: []spec.Environment{{Name: "dev", Label: "nonprod", AWSAccount: testAccount}},
+		Services: map[string]spec.Service{
+			"site": {Name: "site", Environments: map[string]spec.ServiceEnv{"dev": {}}},
+			"docs": {Name: "docs", Environments: map[string]spec.ServiceEnv{"dev": {}}},
+		},
+	}
+	sel := Selection{"fe": {Services: map[string]string{"site": "", "docs": ""}}}
+	for _, maxParallel := range []int{0, 1, 2} {
+		job := spec.Job{
+			ID: "cut", Labels: []string{"nonprod"},
+			Groups: []spec.Group{{ID: "fe", Services: []string{"site", "docs"}}},
+			Steps: []spec.Step{{Name: "shift-dns", Use: "route53-record", Group: "fe", MaxParallel: maxParallel,
+				Zone: "Z123", Record: "www.example.com", Weights: map[string]string{"blue": "1"}}},
+		}
+		_, problems := Build(job, inv, "dev", sel)
+		want := `services "docs" and "site" change the same record in step "shift-dns"`
+		if !strings.Contains(problems.Error(), want) {
+			t.Errorf("max_parallel %d: problems = %v, want %q", maxParallel, problems, want)
+		}
+	}
+}
