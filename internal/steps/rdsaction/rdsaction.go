@@ -635,10 +635,10 @@ func (l *leg) round(b behaviour, states map[string]string, first bool) (out *que
 	for _, db := range l.dbs {
 		state := states[dbKey(db)]
 		var short string
-		switch {
-		case state == "":
+		switch state {
+		case "":
 			short = db.ID + " no longer exists"
-		case state == "deleting":
+		case "deleting":
 			short = db.ID + " is deleting"
 		default:
 			// "stop" asks only for the states that never become right, whatever the do.
