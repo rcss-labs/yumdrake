@@ -1078,21 +1078,22 @@ environments:
         Env: dev-01
 ```
 
-A job then stops the databases, takes a snapshot before a risky deploy, and tells the channel which snapshot it was:
+A job then takes a snapshot, tells the channel which snapshot it was, and stops the databases once the snapshot is done (`needs` orders the two: without it they would run at the same time, and a snapshot of a database that is stopping fails):
 
 ```yaml
 groups:
   databases:
     services: [orders-db]
 steps:
-  - name: stop-databases
-    use: rds-action
-    group: databases
-    do: stop
   - name: snap
     use: rds-action
     group: databases
     do: snapshot
+  - name: stop-databases
+    use: rds-action
+    group: databases
+    do: stop
+    needs: [snap]
   - name: tell
     use: slack-message
     group: databases

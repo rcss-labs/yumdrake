@@ -2,17 +2,12 @@ package rdsfake
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/rds"
 	"github.com/aws/aws-sdk-go-v2/service/rds/types"
 )
-
-// errNotImplemented is what the snapshot calls return until the stream that
-// owns snapshots.go implements them.
-var errNotImplemented = errors.New("not implemented in rdsfake yet")
 
 // lifecycleState is the state of the stop, start and reboot calls: the part of
 // Fake that lifecycle.go owns.
