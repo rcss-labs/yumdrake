@@ -46,6 +46,7 @@ describe('intendedOperation', () => {
     ['log-check', "Watch billing's log for matching lines (nothing is changed, so there is nothing to undo)"],
     ['lambda-deploy', "Update the code of billing's Lambda function, publish a version and move its alias (check the function's code and alias in the Lambda console)"],
     ['lambda-invoke', "Call billing's Lambda function (check its log in CloudWatch to see whether it ran: the call is never repeated)"],
+    ['http-request', "Send an HTTP request for billing (look at the other system to see whether it was received: the request is never sent again, and Check again only settles an answer that was recorded)"],
     ['cf-origin', "Switch the origin of a behaviour of billing's CloudFront distribution (check the behaviour's origin and the distribution's status in the CloudFront console)"],
     ['restore-cf-origin', "Point the behaviour of billing's CloudFront distribution back at its previous origin (check the behaviour's origin in the CloudFront console)"],
     ['restore-lambda', "Point the alias of billing's Lambda function back (check where the alias points in the Lambda console)"],
