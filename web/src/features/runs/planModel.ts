@@ -293,14 +293,21 @@ function eventsWords(step: PlanStep): Pick<StepDescription, "headline" | "detail
 const taskDefinitionName = (arn: string | undefined) =>
   (arn ?? "").replace(/^.*task-definition\//, "");
 
+const ONE_OFF_REVISION = "a one-off task definition revision is registered for this task";
+
 function runTaskWords(step: PlanStep): Pick<StepDescription, "headline" | "details"> {
   const name = taskDefinitionName(step.task_definition);
+  const entrypoint = step.entrypoint?.length ? step.entrypoint : undefined;
   return {
     headline: `Run ${JSON.stringify((step.command ?? []).map((item, index) => (step.fill_in?.includes(`command[${index}]`) ? shownOutputs(item) : item)))} in container "${step.container ?? ""}"`,
     details: [
+      ...(entrypoint ? [`Entrypoint: ${JSON.stringify(entrypoint)}`] : []),
       step.new_revision
         ? `Runs a new revision of ${name} with image ${step.image ?? ""}`
-        : `Runs task definition ${name} as it is now`,
+        : entrypoint
+          ? `Runs a copy of ${name}`
+          : `Runs task definition ${name} as it is now`,
+      ...(entrypoint ? [ONE_OFF_REVISION] : []),
       NOT_RESTORED,
     ],
   };

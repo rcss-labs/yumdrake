@@ -410,6 +410,29 @@ describe("describeStep", () => {
       "Runs a new revision of web:5 with image 111122223333.dkr.ecr.eu-west-1.amazonaws.com/web@sha256:abc",
     );
   });
+
+  it("words an ecs-run-task step with an entrypoint and says a one-off revision is registered", () => {
+    const base = {
+      use: "ecs-run-task",
+      command: ["run", "migrations"],
+      entrypoint: ["poetry"],
+      container: "app",
+      task_definition: "arn:aws:ecs:eu-west-1:111122223333:task-definition/web:5",
+    };
+    expect(describeStep(step(base)).details).toEqual([
+      'Entrypoint: ["poetry"]',
+      "Runs a copy of web:5",
+      "a one-off task definition revision is registered for this task",
+      "Not covered by Restore.",
+    ]);
+    const swapped = describeStep(step({ ...base, new_revision: true, image: "111122223333.dkr.ecr.eu-west-1.amazonaws.com/web@sha256:abc" }));
+    expect(swapped.details).toEqual([
+      'Entrypoint: ["poetry"]',
+      "Runs a new revision of web:5 with image 111122223333.dkr.ecr.eu-west-1.amazonaws.com/web@sha256:abc",
+      "a one-off task definition revision is registered for this task",
+      "Not covered by Restore.",
+    ]);
+  });
 });
 
 describe("describeStep for log-check", () => {

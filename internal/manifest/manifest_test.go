@@ -356,3 +356,18 @@ func TestIdentityChangesWithAllowFailureOfAStep(t *testing.T) {
 		t.Fatal("whether a failure of a step fails the run is what an approver approves: it must change the identity")
 	}
 }
+
+func TestAnEntrypointReachesTheAPIAndTheIdentity(t *testing.T) {
+	plain := Manifest{Services: []Service{{Name: "web", Steps: []StepPlan{{Name: "migrate", Use: "ecs-run-task", Command: []string{"run"}}}}}}
+	changed := Manifest{Services: []Service{{Name: "web", Steps: []StepPlan{{Name: "migrate", Use: "ecs-run-task", Command: []string{"run"}, Entrypoint: []string{"poetry"}}}}}}
+	raw, err := json.Marshal(changed.Services[0].Steps[0])
+	if err != nil || !strings.Contains(string(raw), `"entrypoint":["poetry"]`) {
+		t.Errorf("json = %s, %v", raw, err)
+	}
+	if raw, _ := json.Marshal(plain.Services[0].Steps[0]); strings.Contains(string(raw), "entrypoint") {
+		t.Errorf("a step without entrypoint carries one: %s", raw)
+	}
+	if Identity(plain) == Identity(changed) {
+		t.Error("an entrypoint does not change the identity an approver approves")
+	}
+}

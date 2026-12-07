@@ -1413,6 +1413,8 @@ export interface PlanStep {
   restore_cf_origin?: PlanRestoreCFOrigin;
   /** ecs-run-task: the command (one item per argument, placeholders filled in), the container, the pinned task definition and whether a revision with the version's image (`image`) is registered first. */
   command?: string[];
+  /** ecs-run-task: replaces the container's entrypoint; a one-off revision of the task definition is registered for it. */
+  entrypoint?: string[];
   container?: string;
   task_definition?: string;
   new_revision?: boolean;
