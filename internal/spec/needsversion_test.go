@@ -20,6 +20,7 @@ func TestActionNeedsVersion(t *testing.T) {
 		"cf-origin":       false,
 		"ec2-action":      false,
 		"asg-action":      false,
+		"rds-action":      false,
 		"lambda-deploy":   false, // only the image form does, by Step.NeedsVersion
 		"lambda-invoke":   false,
 		"events-rule":     false,

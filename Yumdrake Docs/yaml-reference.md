@@ -529,6 +529,7 @@ These actions give outputs without declaring any: they are always there, `output
 | `git-checkout` | `commit` |
 | `github-workflow` | `run_url`, `conclusion` |
 | `run-job` | `run`, `result` |
+| `rds-action` | `snapshot` |
 
 - `lambda-deploy`: `version` is the version number the leg published, `code_sha256` the hash of the code it put (or found on the function, when the function already held the package: the step still publishes a version).
 - `lambda-invoke`: `status` is the status code of the call, `result` the answer of the function, with control characters removed and cut to its first 1024 characters.

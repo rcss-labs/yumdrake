@@ -1,6 +1,7 @@
 package spec
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -154,5 +155,83 @@ func TestTaggedActionsNeedNoVersionAndNoECS(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(Actions, " "), "ec2-action asg-action") {
 		t.Errorf("Actions = %v", Actions)
+	}
+}
+
+const databaseService = `apiVersion: yumdrake/v1
+kind: Service
+name: orders
+environments:
+  dev-1:
+    rds:
+      region: eu-central-1
+      tags: { Role: orders-db, Env: dev-1 }
+`
+
+func TestTheRDSBlockAndDoValuesParse(t *testing.T) {
+	service, problems := ParseService("services/orders.yaml", []byte(databaseService))
+	if len(problems) > 0 {
+		t.Fatalf("service: %v", problems)
+	}
+	env := service.Environments["dev-1"]
+	if !env.HasRDS() || env.HasEC2() || env.RDS.Region != "eu-central-1" || env.RDS.Tags["Role"] != "orders-db" || env.RDS.Tags["Env"] != "dev-1" {
+		t.Fatalf("rds block = %+v", env.RDS)
+	}
+	if got := env.RDS.LockResource("rds", "dev-1"); !strings.HasPrefix(got, "rds:") {
+		t.Errorf("LockResource = %q, want the rds: prefix", got)
+	}
+
+	const group = "  databases:\n    services: [orders]\n"
+	var steps strings.Builder
+	for _, do := range []string{"stop", "start", "reboot", "snapshot"} {
+		steps.WriteString("  - {name: " + do + "-db, use: rds-action, do: " + do + ", group: databases}\n")
+	}
+	job, problems := ParseJob("jobs/db.yaml", []byte(jobYAML(group, steps.String())))
+	if len(problems) > 0 {
+		t.Fatalf("parse: %v", problems)
+	}
+	for _, do := range []string{"stop", "start", "reboot", "snapshot"} {
+		step, ok := job.Step(do + "-db")
+		if !ok || step.Do != do {
+			t.Errorf("step %s-db = %+v", do, step)
+		}
+	}
+	if got := (Step{Use: "rds-action"}).SelectorKind(); got != "rds" {
+		t.Errorf("SelectorKind = %q, want rds", got)
+	}
+	rdsOnly := ServiceEnv{RDS: &TagSelector{}}
+	if !(Step{Use: "rds-action"}).AppliesTo(rdsOnly) || (Step{Use: "ec2-action"}).AppliesTo(rdsOnly) || (Step{Use: "rds-action"}).AppliesTo(ServiceEnv{EC2: &TagSelector{}}) {
+		t.Error("an rds-action step applies only to an environment with an rds block")
+	}
+	if ActionNeedsVersion("rds-action") || !slices.Contains(Actions, "rds-action") {
+		t.Error("rds-action is a listed action that needs no version")
+	}
+}
+
+func TestTheRDSBlockAndDoRejections(t *testing.T) {
+	const group = "  databases:\n    services: [orders]\n"
+	stepCases := []struct{ name, step, fragment string }{
+		{"without do", "{name: a, use: rds-action, group: databases}", `missing required field "do"`},
+		{"bad do", "{name: a, use: rds-action, group: databases, do: refresh}", `do "refresh" is invalid: must be one of stop, start, reboot, snapshot`},
+		{"do on another action", "{name: a, use: ecs-restart, group: databases, do: stop}", "do is only allowed on"},
+	}
+	for _, tc := range stepCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, problems := ParseJob("jobs/db.yaml", []byte(jobYAML(group, "  - "+tc.step+"\n")))
+			expectProblem(t, problems, tc.fragment)
+		})
+	}
+	blockCases := []struct{ name, block, fragment string }{
+		{"bus is refused", "    rds:\n      region: eu-central-1\n      bus: default\n      tags: { Role: x }\n", "bus"},
+		{"no tags", "    rds:\n      region: eu-central-1\n", `missing required field "tags"`},
+		{"no region", "    rds:\n      tags: { Role: x }\n", `missing required field "region"`},
+		{"unknown field", "    rds:\n      region: eu-central-1\n      tags: { Role: x }\n      engine: aurora\n", "engine"},
+	}
+	for _, tc := range blockCases {
+		t.Run(tc.name, func(t *testing.T) {
+			text := "apiVersion: yumdrake/v1\nkind: Service\nname: orders\nenvironments:\n  dev-1:\n" + tc.block
+			_, problems := ParseService("services/orders.yaml", []byte(text))
+			expectProblem(t, problems, tc.fragment)
+		})
 	}
 }

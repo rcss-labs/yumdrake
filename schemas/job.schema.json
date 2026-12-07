@@ -379,7 +379,7 @@
         },
         "use": {
           "description": "Step type.",
-          "enum": ["copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "cf-origin", "ec2-action", "asg-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "log-check", "github-workflow", "slack-message", "run-job"]
+          "enum": ["copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "cf-origin", "ec2-action", "asg-action", "rds-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "log-check", "github-workflow", "slack-message", "run-job"]
         },
         "group": {
           "type": "string",
@@ -412,8 +412,8 @@
           "maximum": 10000
         },
         "do": {
-          "description": "s3-action: get copies from S3 into the workspace, put copies from the workspace to S3, delete removes objects. ec2-action: start, stop or reboot the instances found by the service's ec2 tags. asg-action: start restores the recorded sizes, stop records them and scales to 0, refresh replaces the instances, set gives min, max and desired. events-rule: disable switches off the enabled EventBridge rules found by the service's events tags and tags each with yumdrake:resume, enable switches on only the rules carrying that tag.",
-          "enum": ["get", "put", "delete", "start", "stop", "reboot", "refresh", "set", "disable", "enable"]
+          "description": "s3-action: get copies from S3 into the workspace, put copies from the workspace to S3, delete removes objects. ec2-action: start, stop or reboot the instances found by the service's ec2 tags. asg-action: start restores the recorded sizes, stop records them and scales to 0, refresh replaces the instances, set gives min, max and desired. rds-action: stop, start or reboot the RDS databases (instances and clusters) found by the service's rds tags, or take a snapshot of each; snapshot also gives the output snapshot. events-rule: disable switches off the enabled EventBridge rules found by the service's events tags and tags each with yumdrake:resume, enable switches on only the rules carrying that tag.",
+          "enum": ["get", "put", "delete", "start", "stop", "reboot", "refresh", "set", "disable", "enable", "snapshot"]
         },
         "min": {
           "description": "asg-action with do: set, and ecs-scale (the auto scaling minimum): the minimum size, 0 to 10000, or a placeholder that fills in to one.",

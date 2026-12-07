@@ -22,14 +22,15 @@ func TestTheTableOfFixedOutputs(t *testing.T) {
 		"ecr-promote":     {"image_digest"},
 		"git-checkout":    {"commit"},
 		"github-workflow": {"run_url", "conclusion"},
+		"rds-action":      {"snapshot"},
 	}
 	for use, names := range want {
-		if got := FixedOutputs(use); !slices.Equal(got, names) {
+		if got := FixedOutputs(use, ""); !slices.Equal(got, names) {
 			t.Errorf("FixedOutputs(%q) = %v, want %v", use, got, names)
 		}
 	}
 	for _, use := range []string{"run-code", "verify", "slack-message", "ec2-action", "asg-action", "events-rule", "s3-action", "cf-invalidation", "ecs-restart", "ecs-scale", "copy-config", "nope"} {
-		if got := FixedOutputs(use); len(got) != 0 {
+		if got := FixedOutputs(use, ""); len(got) != 0 {
 			t.Errorf("FixedOutputs(%q) = %v, want none", use, got)
 		}
 	}
@@ -39,6 +40,71 @@ func TestTheTableOfFixedOutputs(t *testing.T) {
 				t.Errorf("%s output %q is not a valid output name", use, name)
 			}
 		}
+	}
+}
+
+// An action may give an output for only some of its do values: rds-action gives
+// one for do: snapshot and none for the others. do "" asks for the whole row.
+func TestFixedOutputsKnowTheDoOfTheStep(t *testing.T) {
+	cases := []struct {
+		use, do string
+		want    []string
+	}{
+		{"rds-action", "", []string{"snapshot"}},
+		{"rds-action", "snapshot", []string{"snapshot"}},
+		{"rds-action", "stop", nil},
+		{"rds-action", "start", nil},
+		{"rds-action", "reboot", nil},
+		{"lambda-deploy", "", []string{"version", "code_sha256"}},
+		{"lambda-deploy", "anything", []string{"version", "code_sha256"}},
+		{"ec2-action", "stop", nil},
+	}
+	for _, tc := range cases {
+		if got := FixedOutputs(tc.use, tc.do); !slices.Equal(got, tc.want) {
+			t.Errorf("FixedOutputs(%q, %q) = %v, want %v", tc.use, tc.do, got, tc.want)
+		}
+	}
+	if got := (Step{Use: "rds-action", Do: "stop"}).OutputNames(); len(got) != 0 {
+		t.Errorf("OutputNames of do: stop = %v, want none", got)
+	}
+	if got := (Step{Use: "rds-action", Do: "snapshot"}).OutputNames(); !slices.Equal(got, []string{"snapshot"}) {
+		t.Errorf("OutputNames of do: snapshot = %v", got)
+	}
+}
+
+const databaseGroup = "  databases:\n    services: [orders]\n"
+
+func TestAnRDSSnapshotOutputIsReadOnlyForDoSnapshot(t *testing.T) {
+	inv := genericInventory(t, apiService, siteService, databaseService)
+	const reader = `  - {name: tell, use: slack-message, group: databases, channel: "#deploys", text: "taken {steps.snap.snapshot}", needs: [snap]}` + "\n"
+	cases := []struct{ name, producer, fragment string }{
+		{"do snapshot is readable", `  - {name: snap, use: rds-action, do: snapshot, group: databases}` + "\n", ""},
+		{"do stop has no outputs", `  - {name: snap, use: rds-action, do: stop, group: databases}` + "\n",
+			`step "snap" (rds-action, do: stop) has no outputs; do: snapshot has: snapshot`},
+		{"do reboot has no outputs", `  - {name: snap, use: rds-action, do: reboot, group: databases}` + "\n",
+			`step "snap" (rds-action, do: reboot) has no outputs; do: snapshot has: snapshot`},
+		{"a misspelled name of do snapshot", `  - {name: snap, use: rds-action, do: snapshot, group: databases}` + "\n",
+			`step "snap" (rds-action) has no output "snapshots"; it has: snapshot`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			text := reader
+			if strings.Contains(tc.name, "misspelled") {
+				text = strings.Replace(reader, "snap.snapshot", "snap.snapshots", 1)
+			}
+			job, problems := ParseJob("jobs/frontend.yaml", []byte(jobYAML(databaseGroup, tc.producer+text)))
+			if len(problems) > 0 {
+				t.Fatalf("parse: %v", problems)
+			}
+			problems = ValidateJob(job, inv)
+			if tc.fragment == "" {
+				if len(problems) > 0 {
+					t.Fatalf("want no problem, got %v", problems)
+				}
+				return
+			}
+			expectProblem(t, problems, tc.fragment)
+		})
 	}
 }
 

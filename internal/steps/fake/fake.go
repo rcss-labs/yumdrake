@@ -117,6 +117,7 @@ func deploySteps(r Registrar, f *fakes) {
 		{"cf-origin", "pointing a behaviour of the pretend distribution at another origin", "the pretend distribution is deployed"},
 		{"restore-cf-origin", "pointing the pretend behaviour back at its previous origin", "the pretend behaviour is back"},
 		{"ec2-action", "starting, stopping or rebooting the pretend instances", "the pretend instances are in the wanted state"},
+		{"rds-action", "stopping, starting, rebooting or taking a snapshot of the pretend databases", "the pretend databases are in the wanted state"},
 		{"asg-action", "stopping, starting, resizing or refreshing the pretend groups", "the pretend groups are in the wanted state"},
 		{"events-rule", "switching the pretend rules off or on", "the pretend rules are in the wanted state"},
 		{"ecs-scale", "setting the pretend service's size", "the pretend service has the wanted size"},
@@ -137,7 +138,7 @@ var fakeOutputs = map[string]string{
 	"version": "1", "code_sha256": "ZmFrZS1jb2RlLXNoYTI1Ng==", "status": "200", "result": `{"ok":true}`,
 	"task_id": "0f4ke7a5k1d", "exit_code": "0", "task_definition": "pretend:1",
 	"image_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
-	"location":     "s3://pretend-bucket/site/", "commit": "0123456789abcdef0123456789abcdef01234567",
+	"location":     "s3://pretend-bucket/site/", "snapshot": "yumdrake-1-pretend-db", "commit": "0123456789abcdef0123456789abcdef01234567",
 	"run_url": "https://example.invalid/pretend/actions/runs/1", "conclusion": "success",
 }
 
@@ -145,7 +146,13 @@ var fakeOutputs = map[string]string{
 func withFakeOutputs(use string, inner runner.Executor) runner.Executor {
 	return executorFunc(func(ctx context.Context, env runner.Env, task queue.Claimed) queue.Outcome {
 		out := inner.Execute(ctx, env, task)
-		if names := spec.FixedOutputs(use); out.State == "succeeded" && len(names) > 0 {
+		do := ""
+		if task.Step != nil {
+			if plan, ok := manifest.StepPlanOf(task.Run.Manifest, task.Leg.Service, task.Step.Name); ok {
+				do = plan.Do
+			}
+		}
+		if names := spec.FixedOutputs(use, do); out.State == "succeeded" && len(names) > 0 {
 			out.Outputs = make(map[string]string, len(names))
 			for _, name := range names {
 				out.Outputs[name] = fakeOutputs[name]

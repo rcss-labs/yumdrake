@@ -82,7 +82,7 @@ type guardingRegistrar struct {
 }
 
 func (g guardingRegistrar) Register(kind string, e runner.Executor) {
-	if len(spec.FixedOutputs(kind)) > 0 {
+	if len(spec.FixedOutputs(kind, "")) > 0 {
 		e = sharedSecretRead{outputguard.Guard(kind, e, g.secrets)}
 	}
 	g.Registrar.Register(kind, e)

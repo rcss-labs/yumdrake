@@ -36,7 +36,7 @@ func KnownFields(kind string) []string {
 		paths = append(paths, "environments.*")
 		under("environments.*.", serviceEnvFields)
 		paths = append(paths, "environments.*.vars.*")
-		for _, block := range []string{"ec2", "asg", "events"} {
+		for _, block := range []string{"ec2", "asg", "rds", "events"} {
 			fields := tagSelectorFields
 			if block == "events" {
 				fields = eventsSelectorFields
