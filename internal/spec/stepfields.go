@@ -148,7 +148,7 @@ const (
 // "logs" (a logs block or an ECS service), or "" for an action that uses none.
 func (s Step) SelectorKind() string {
 	switch s.Use {
-	case "ec2-action":
+	case "ec2-action", "ssm-command":
 		return "ec2"
 	case "asg-action":
 		return "asg"
