@@ -21,8 +21,8 @@ import (
 const (
 	// environmentAccount is the account of the harness's run.
 	environmentAccount = "222222222222"
-	envJobARN       = "arn:aws:secretsmanager:eu-central-1:222222222222:secret:yumdrake-jobs/db_dump-AbC123"
-	envJobARN2      = "arn:aws:secretsmanager:eu-central-1:222222222222:secret:yumdrake-jobs/api_key-XyZ789"
+	envJobARN          = "arn:aws:secretsmanager:eu-central-1:222222222222:secret:yumdrake-jobs/db_dump-AbC123"
+	envJobARN2         = "arn:aws:secretsmanager:eu-central-1:222222222222:secret:yumdrake-jobs/api_key-XyZ789"
 )
 
 // remoteAccount is the environment's account as the runner reaches it through
