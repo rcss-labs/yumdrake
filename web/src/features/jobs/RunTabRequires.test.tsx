@@ -97,6 +97,20 @@ describe("the Run tab with requires", () => {
     ).toBeInTheDocument();
   });
 
+  it("links a run number in a refusal reason to that run", async () => {
+    serveVersions(
+      [
+        { tag: "1.9.4", requires: { ok: false, reason: "blocked until run #812 finishes" } },
+        { tag: "1.9.3", requires: { ok: true, reason: "" } },
+      ],
+      [note],
+    );
+    renderRunTab();
+    await screen.findByRole("checkbox", { name: /Portal services/ });
+    await pickVersion("Portal services", "1.9.4 (newest)");
+    expect(await screen.findByRole("link", { name: "run #812" })).toHaveAttribute("href", "/runs/812");
+  });
+
   it("keeps Run enabled when every selected service is allowed its version", async () => {
     serveVersions(refusedBackend, [note]);
     renderRunTab();
