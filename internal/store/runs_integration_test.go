@@ -1019,3 +1019,81 @@ func TestRunKeepsItsSkippedSteps(t *testing.T) {
 		t.Errorf("skipped steps of a run without any = %q, want []", plain.SkippedSteps)
 	}
 }
+
+func TestRunRequiresMetRoundTrip(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := newPool(t)
+	fx := newRunFixture(t, pool)
+
+	plain := fx.insert(t, pool, "queued")
+	if string(plain.RequiresMet) != "[]" {
+		t.Fatalf("a run without requires has requires_met %q, want []", plain.RequiresMet)
+	}
+
+	met := []RequiresMet{
+		{Entry: 0, Job: "deploy-backends", Service: "api", Version: "1.4.2", RunID: 812, Environment: "stg-01", FinishedAt: nanosecondNow()},
+		{Entry: 1, Job: "backup-db", RunID: 640, Environment: "prod-01", FinishedAt: nanosecondNow()},
+	}
+	encoded, err := json.Marshal(met)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := fx.run("queued")
+	r.RequiresMet = encoded
+	inserted, err := InsertRun(ctx, pool, r, nil, nil)
+	if err != nil {
+		t.Fatalf("InsertRun: %v", err)
+	}
+	assertMet := func(label string, got []byte, want []RequiresMet) {
+		t.Helper()
+		var decoded []RequiresMet
+		if err := json.Unmarshal(got, &decoded); err != nil {
+			t.Fatalf("%s: decode %q: %v", label, got, err)
+		}
+		if len(decoded) != len(want) {
+			t.Fatalf("%s: got %+v, want %+v", label, decoded, want)
+		}
+		for i := range want {
+			g, w := decoded[i], want[i]
+			if g.Entry != w.Entry || g.Job != w.Job || g.Service != w.Service || g.Version != w.Version || g.RunID != w.RunID ||
+				g.Environment != w.Environment || !g.FinishedAt.Equal(w.FinishedAt) {
+				t.Errorf("%s[%d]: got %+v, want %+v", label, i, g, w)
+			}
+		}
+	}
+	assertMet("inserted", inserted.RequiresMet, met)
+	fetched, err := GetRun(ctx, pool, inserted.ID)
+	if err != nil {
+		t.Fatalf("GetRun: %v", err)
+	}
+	assertMet("fetched", fetched.RequiresMet, met)
+
+	rewritten := met[:1]
+	encoded, err = json.Marshal(rewritten)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := SetRunRequiresMet(ctx, pool, inserted.ID, encoded); err != nil {
+		t.Fatalf("SetRunRequiresMet: %v", err)
+	}
+	fetched, err = GetRun(ctx, pool, inserted.ID)
+	if err != nil {
+		t.Fatalf("GetRun: %v", err)
+	}
+	assertMet("rewritten", fetched.RequiresMet, rewritten)
+
+	if err := SetRunRequiresMet(ctx, pool, inserted.ID, nil); err != nil {
+		t.Fatalf("SetRunRequiresMet(nil): %v", err)
+	}
+	fetched, err = GetRun(ctx, pool, inserted.ID)
+	if err != nil {
+		t.Fatalf("GetRun: %v", err)
+	}
+	if string(fetched.RequiresMet) != "[]" {
+		t.Errorf("cleared requires_met = %q, want []", fetched.RequiresMet)
+	}
+	if err := SetRunRequiresMet(ctx, pool, 999999999, []byte("[]")); !errors.Is(err, ErrNotFound) {
+		t.Errorf("SetRunRequiresMet of an unknown run = %v, want ErrNotFound", err)
+	}
+}

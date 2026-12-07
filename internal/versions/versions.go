@@ -21,6 +21,18 @@ type Version struct {
 	Tag      string    `json:"tag"`
 	Digest   string    `json:"digest"`
 	PushedAt time.Time `json:"pushed_at"`
+	// Requires says whether a run of the job may deploy this tag under the
+	// job's requires entries; nil when no entry applies. Set by the API on a
+	// copy of the listing, never on cached data.
+	Requires *RequiresVerdict `json:"requires,omitempty"`
+}
+
+// RequiresVerdict is the answer of the job's requires entries for one service
+// at one tag: OK, or Reason in the words of the refusal without the service
+// name (for example "no run of deploy-backends in staging has deployed it").
+type RequiresVerdict struct {
+	OK     bool   `json:"ok"`
+	Reason string `json:"reason"`
 }
 
 // ECR is the part of the ECR client that List uses.

@@ -311,6 +311,12 @@ steps:
 | `notify.on` | list | No | The events that are sent, to `notify.slack` and to `notify.webhook`: `approval_requested`, `approved`, `rejected`, `approval_expired`, `started`, `succeeded`, `partially_succeeded`, `failed`, `cancelled`, `needs_reconciliation` and `schedule_refused` (a schedule that was refused; Slack only). At least one, no repeats. Left out: every event. Approval messages that `approval.slack` sends to a channel of its own are not filtered. |
 | `notify.webhook.url` | string | Yes, with `notify.webhook` | An `https` address, at most 500 characters, with no user name or password, no placeholders and no loopback, link-local, metadata or private address written as an IP. Private networks are reached by a host name the operator allows in `YUMDRAKE_WEBHOOK_ALLOW`. See [Send run events to your own system](how-to/send-run-events-to-your-own-system.md). |
 | `notify.webhook.secret` | string | No | The name of a secret (Admin, Secrets) whose value signs each call. The run is refused when the secret is not defined. |
+| `requires` | list | No | At most 5 entries. Each says that a run of another job (or of this one) must have succeeded first, in another environment, for the runs this job's `when.labels` select. See [requires](#requires). |
+| `requires[].job` | string | Yes, with `requires` | The id of a job of this repository, written out: no placeholders. It may be this job itself. |
+| `requires[].label` or `requires[].environment` | string | Exactly one | `label`: a label the required job offers; any environment with it can satisfy the entry. `environment`: one environment the required job can run in. |
+| `requires[].when.labels` | list | Yes, with `requires` | The labels this job offers, not empty. The entry applies only to runs in environments with one of them. On an entry for this job itself it may not contain the entry's own target. |
+| `requires[].same_version` | boolean | No | `true` (default): every selected service must have succeeded at the version the run gets. `false`: a run of the required job must have succeeded, with no version compared. Needs a group with a version when `true`. |
+| `requires[].within` | duration | With `same_version: false` | A whole number followed by `h` or `d`, from `1h` to `365d` (`12h`, `7d`). Optional with `same_version: true`, where the version itself is the proof. |
 | `steps` | list | Yes | At least one step. |
 | `steps[].name` | string | Yes | A name, unique in the job. |
 | `steps[].use` | string | Yes | One of `copy-config`, `ecr-promote`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ecs-scale`, `ecs-run-task`, `log-check`, `ec2-action`, `ssm-command`, `asg-action`, `events-rule`, `lambda-deploy`, `lambda-invoke`, `github-workflow`, `s3-action`, `git-checkout`, `run-code`, `s3-publish`, `cf-invalidation`, `cf-origin`, `slack-message` and `run-job`. |
@@ -800,6 +806,44 @@ Starts another job of the repository in the same environment and waits for it, s
 - **After the run.** It is a run-job step of its own: refused in `on_failure`, `on_success`, `always` and in steps files, it takes no `group`, no `max_parallel`, no `retry`; `when` may use `{env}`, `{label}`, `{account}` and `{input.x}`; `needs` must be at step scope. `via` of the started run is `run-job`; a `new-version` trigger of the started job does not count it as its own run. `notify` of that job works as for any run, and the started-by run's finished message names the runs it started.
 - **Not built yet.** Restoring a run that started others is refused with a message that lists them: restore each one from its own page, the last started first. For the same reason `on_failure.restore: true` is refused, when the files are read, in a job that has `run-job` steps (restoring a run that started others is refused). Running the failed services again starts the job again only when the earlier run of it did not succeed.
 
+### requires
+
+```yaml
+requires:
+  - job: deploy-backends      # may be this job itself
+    label: staging            # or  environment: stg-01
+    when: { labels: [prod] }  # which runs of this job the rule is for
+    same_version: true        # default
+    within: 7d
+```
+
+A rule of the job, so promotion does not depend on people remembering it. A run of this job in a `prod` environment starts only when every selected service has, in a `staging` environment, finished a run of `deploy-backends` with the same version, not longer than 7 days ago. A run that does not meet the rule is refused.
+
+- **Limits.** At most 5 entries. `job` is required and names a job of the same repository. Give exactly one of `label` and `environment`. `when.labels` is required and lists labels this job offers; an entry on the job itself may not name its own target in `when.labels` (see [Common mistakes](#common-mistakes)).
+- **`same_version`** is `true` by default. It needs a group of the job that takes a version. Use `same_version: false` with `within` for a job without versions, or for "the backup ran here in the last hour".
+- **`within`** is a whole number followed by `h` or `d`, from `1h` to `365d`. It is required with `same_version: false`. Days are written `d`: `7 days` is refused.
+- **Duplicates.** Two entries with the same `job`, the same target and overlapping `when.labels` are refused (`requires[1] repeats requires[0]`). No placeholder may appear anywhere in the block.
+- **No cycle check.** Two jobs that wait on each other are both refused, and each refusal names the other job. Entries are conditions, not starts.
+- **`environment`** must be an environment the required job can run in, checked against the inventory when the job files are read. A change to the inventory that breaks the entry makes the job a problem at the next sync, as other cross-file rules do.
+- **Environment labels** are read from today's inventory. Relabel an environment and the runs made under its old label count under the new one.
+
+What satisfies an entry:
+
+- **Which runs count.** Deploy runs of the required job, in an environment that has the entry's label or is the entry's `environment`. It does not matter who or what started them: a person, a schedule, a trigger, a `run-job` step, or a re-run of failed services. Restore runs never count.
+- **Per service and version (`same_version: true`).** Each selected service that takes a version must have a qualifying run at exactly the version the new run gets, honouring a per-service version override. Different earlier runs may satisfy different services. Services of a group that takes no version are not looked at by this entry.
+- **A run qualifies for a service** when it ended `succeeded` or `partially_succeeded`, the service has an ordinary step in it at that version, every ordinary step of the service in it succeeded (a failed step with `allow_failure` is ignored), no `run-job` step of the run failed (for any service), it was not restored (a restore that was started or is still open withdraws it; one that was cancelled before it started, rejected, expired or invalidated does not), and it finished no longer ago than `within`, measured at the moment of the check. A run that ended `failed` never qualifies, including one that says `Failed afterwards`. A run started by a `run-job` step counts as a run of its job.
+- **The newest attempt decides, per environment.** In each matching environment, only the newest finished run that has the service at that version is looked at (`cancelled`, `rejected`, `expired` and `invalidated` runs are ignored). So a later failed deploy of the same version in `stg-01` withdraws an earlier success there, while a success in `stg-02` still satisfies the entry. The service is met when that newest run qualifies in at least one matching environment. A restore that brings the environment back to that version does not make it qualify again: only a deploy run does.
+- **Per run (`same_version: false`).** Some run of the required job, in a matching environment, ended `succeeded` within `within`, was not restored, and is the newest finished run of that job there. Services and versions are not compared.
+- Every entry that applies to the run must be met.
+
+When it is checked:
+
+- **When the run is created,** however it is started. A refused run is not created. The answer names the entry and then each service, with its own reason, that is not met, for example `api 1.4.2: no run of deploy-backends in staging has deployed it`.
+- **Again when the run leaves `queued`**, for example after an approval or a wait for a freeze or a lock. If the rule is no longer met then, the run ends `failed` with `No longer allowed by requires: ...` and nothing is changed. A run that is already running is not checked again.
+- **Never for a restore.** A restore is never refused, so getting out of a bad state does not depend on this rule.
+- **Schedules and triggers** are checked each time they fire. A firing that is refused is recorded with the reason. When the file is read, a `new-version` trigger whose job has a rule for the trigger's environment gets a warning, because the required run cannot exist yet for a new version: `trigger new-backend will be refused until deploy-backends has run in staging (requires)`.
+- **No override.** Nobody skips the rule, administrators included. The ways out are to run the required job first, or to change the rule in the job file, which is reviewed in Git.
+
 ### on_failure
 
 ```yaml
@@ -1038,3 +1082,5 @@ Two steps of one run may not write the same S3 location, and a folder may not be
 | `step "x" never runs: its when is false for every service of group "g" ...` | The condition is false everywhere. Check the case of the text (`"Prod"` is not `"prod"`) and the label. |
 | `step "x" changes AWS account N, but the job may not run in any environment of that account` | See [Changing another account](#changing-another-account). |
 | `<field> "N" is not an account in accounts.yaml` | List the account or fix the number. |
+| `requires[0] asks for a run in staging before a run in staging; it could never start` | The entry is on the job itself and its `when.labels` contains its own target (`label`, or the label of `environment`). Put in `when.labels` the labels of the runs the rule is for, such as `[prod]`, and keep the target out of it. |
+| `requires[0].within "7 days" is not a time such as 12h or 7d (1h to 365d)` | Write the window as a whole number and `h` or `d`: `12h`, `7d`, `365d`. Weeks and words such as `days` are not accepted. |

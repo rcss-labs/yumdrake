@@ -267,6 +267,34 @@ func TestPlanShowsTheServersProblemsFor422(t *testing.T) {
 	contains(t, "stderr", stderr, `environment "dev-9" does not exist`)
 }
 
+func TestRunPrintsRequiresRefusal(t *testing.T) {
+	h, f := newFlow(t)
+	refusal := "This run needs deploy-backends to have succeeded in staging first (requires):"
+	deployed := "api 1.4.2: no run of deploy-backends in staging has deployed it"
+	f.reply("POST /api/v1/jobs/{id}/runs", 409, map[string]any{"error": map[string]any{"code": "conflict", "message": "the run is not allowed by requires",
+		"problems": []map[string]any{
+			{"file": "", "line": 0, "message": refusal},
+			{"file": "", "line": 0, "message": deployed},
+		}}})
+	code, _, stderr := h.run(planArgs("run")...)
+	if code != 2 {
+		t.Errorf("exit = %d, want 2", code)
+	}
+	lines := map[string]bool{}
+	for _, line := range strings.Split(stderr, "\n") {
+		lines[strings.TrimSpace(line)] = true
+	}
+	contains(t, "stderr", stderr, "the run is not allowed by requires")
+	for _, want := range []string{refusal, deployed} {
+		if !lines[want] {
+			t.Errorf("stderr has no line %q: %q", want, stderr)
+		}
+	}
+	if f.started() {
+		t.Error("a refused run was started")
+	}
+}
+
 // ---- run ----
 
 // Review Focus 1, first half: a pipeline without --yes does not hang.
