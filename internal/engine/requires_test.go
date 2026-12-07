@@ -21,7 +21,9 @@ func good(env, service string, run int64, finished time.Duration) store.Required
 	return store.RequiredAttempt{Environment: env, Service: service, Version: "1.4.2", RunID: run, State: "succeeded", FinishedAt: ago(finished), LegsSucceeded: true}
 }
 
-func sv(service string) store.ServiceVersion { return store.ServiceVersion{Service: service, Version: "1.4.2"} }
+func sv(service string) store.ServiceVersion {
+	return store.ServiceVersion{Service: service, Version: "1.4.2"}
+}
 
 const stagingHeader = "This run needs deploy-backends to have succeeded in staging first (requires):"
 

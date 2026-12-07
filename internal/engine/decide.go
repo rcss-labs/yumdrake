@@ -105,6 +105,8 @@ type Decision struct {
 	ReleaseLocks bool
 	// FailUnauthorized asks Advance to audit the failure as run.fail_unauthorized.
 	FailUnauthorized bool
+	// FailRequires asks Advance to audit the failure as run.fail_requires.
+	FailRequires bool
 	// RetryLegs are failed legs of steps with tries left: each is reset to a
 	// clean pending leg that waits for its next try. GiveUpLegs are legs that
 	// failed their last try.
@@ -279,6 +281,11 @@ func decide(v View) Decision {
 		}
 		if v.RequesterProblem != "" {
 			return Decision{NewState: "failed", Reason: v.RequesterProblem, FailUnauthorized: true, ReleaseLocks: v.LocksHeld}
+		}
+		if v.RequiresProblem != "" {
+			// Unlike a freeze, the run does not wait: nothing says the missing run will ever come, and a
+			// run that sits in the queue and starts by itself days later is a surprise.
+			return Decision{NewState: "failed", Reason: v.RequiresProblem, FailRequires: true, ReleaseLocks: v.LocksHeld}
 		}
 		if v.Frozen != "" {
 			var d Decision

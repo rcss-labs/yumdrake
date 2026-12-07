@@ -125,8 +125,10 @@ type treePlan struct {
 // may run it, its plan has no problems, its accounts are connected. Each refusal
 // names the child job. path lists the jobs above, to refuse a cycle or a tree
 // deeper than spec.MaxRunJobDepth even when the stored definitions allow it.
+// planTree plans the jobs the job's run-job steps start. With requires, each
+// child's own requires entries are checked as a run of the child would be.
 func (e *Engine) planTree(ctx context.Context, db store.DBTX, p auth.Principal, job spec.Job, path []string,
-	inv spec.Inventory, env spec.Environment, sel Selection, inputs map[string]string) (treePlan, error) {
+	inv spec.Inventory, env spec.Environment, sel Selection, inputs map[string]string, requires bool) (treePlan, error) {
 	plan := treePlan{accounts: map[string]string{}}
 	for _, step := range job.Steps {
 		if step.Use != "run-job" {
@@ -139,7 +141,7 @@ func (e *Engine) planTree(ctx context.Context, db store.DBTX, p auth.Principal, 
 		if !runs {
 			continue
 		}
-		child, sub, err := e.planChild(ctx, db, p, job, step, path, inv, env, sel, inputs)
+		child, sub, err := e.planChild(ctx, db, p, job, step, path, inv, env, sel, inputs, requires)
 		if err != nil {
 			return treePlan{}, err
 		}
@@ -157,7 +159,7 @@ func (e *Engine) planTree(ctx context.Context, db store.DBTX, p auth.Principal, 
 }
 
 func (e *Engine) planChild(ctx context.Context, db store.DBTX, p auth.Principal, job spec.Job, step spec.Step, path []string,
-	inv spec.Inventory, env spec.Environment, sel Selection, inputs map[string]string) (PlannedChild, treePlan, error) {
+	inv spec.Inventory, env spec.Environment, sel Selection, inputs map[string]string, requires bool) (PlannedChild, treePlan, error) {
 	notRunnable := func(format string, args ...any) (PlannedChild, treePlan, error) {
 		return PlannedChild{}, treePlan{}, fmt.Errorf("create run: %w: step %q of job %q: "+format,
 			append([]any{ErrNotRunnable, step.Name, job.ID}, args...)...)
@@ -244,7 +246,18 @@ func (e *Engine) planChild(ctx context.Context, db store.DBTX, p auth.Principal,
 	if err := e.checkAccountsConnected(ctx, db, env, built.Legs, inv, built.Accounts); err != nil {
 		return PlannedChild{}, treePlan{}, fmt.Errorf("job %q, started by step %q: %w", step.Job, step.Name, err)
 	}
-	below, err := e.planTree(ctx, db, p, childJob, append(slices.Clone(path), job.ID), inv, env, childSel, childInputs)
+	if requires {
+		// The child's own requires entries, for the services and versions it is planned with, as a run of
+		// it would be checked; the refusal is the parent's and names the job and step that start it.
+		_, refusal, err := e.checkRequires(ctx, db, childJob, env.Label, inv, builtTargets(built), e.now())
+		if err != nil {
+			return PlannedChild{}, treePlan{}, fmt.Errorf("create run: %w", err)
+		}
+		if refusal != nil {
+			return PlannedChild{}, treePlan{}, prefixRequires(refusal, fmt.Sprintf("job %s (step %s): ", step.Job, step.Name))
+		}
+	}
+	below, err := e.planTree(ctx, db, p, childJob, append(slices.Clone(path), job.ID), inv, env, childSel, childInputs, requires)
 	if err != nil {
 		return PlannedChild{}, treePlan{}, err
 	}
