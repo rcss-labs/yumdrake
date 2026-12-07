@@ -549,10 +549,6 @@ func (e *Engine) CreateRerun(ctx context.Context, p auth.Principal, sourceRunID 
 // ran to success is not started again, so a release does not redo the part
 // that went well. It is skipped in the new run, with its pinned job left out.
 func (e *Engine) createRerun(ctx context.Context, p auth.Principal, jobSourceID int64, envName string, sel Selection, inputs map[string]string, via string, autoStart bool, source store.Run) (store.Run, error) {
-	prepared, err := e.prepare(ctx, e.db, p, jobSourceID, envName, sel, inputs)
-	if err != nil {
-		return store.Run{}, err
-	}
 	steps, err := store.StepsOfRun(ctx, e.db, source.ID)
 	if err != nil {
 		return store.Run{}, err
@@ -572,6 +568,15 @@ func (e *Engine) createRerun(ctx context.Context, p auth.Principal, jobSourceID 
 				succeeded[nameOf[*l.StepID].Name] = child.ID
 			}
 		}
+	}
+	// The children the re-run leaves out are not planned again, so their requires entries are not asked.
+	skip := map[string]bool{}
+	for step := range succeeded {
+		skip[step] = true
+	}
+	prepared, err := e.prepareRun(ctx, e.db, p, jobSourceID, envName, sel, inputs, true, skip)
+	if err != nil {
+		return store.Run{}, err
 	}
 	prepared = dropSucceededRunJobs(prepared, succeeded)
 	var created store.Run

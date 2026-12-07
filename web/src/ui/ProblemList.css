@@ -19,3 +19,11 @@
   color: var(--bad-t);
   overflow-wrap: anywhere;
 }
+
+.ui-problem-warning .ui-problem-where {
+  color: var(--wait-t);
+}
+.ui-problem-badge {
+  margin-right: 8px;
+  font-weight: 600;
+}

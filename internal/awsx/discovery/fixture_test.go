@@ -12,7 +12,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/db"
 	"github.com/rcss-labs/yumdrake/internal/secrets"
 	"github.com/rcss-labs/yumdrake/internal/store"
-	"github.com/rcss-labs/yumdrake/internal/testutil/testdb"
+	"github.com/rcss-labs/yumdrake/internal/testutil/migrateddb"
 )
 
 // Per-package parts of the credential tests, which are otherwise identical in
@@ -31,10 +31,7 @@ type env struct {
 func newEnv(t *testing.T) env {
 	t.Helper()
 	ctx := context.Background()
-	url := testdb.New(t)
-	if err := db.Migrate(ctx, url); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
+	url := migrateddb.New(t)
 	pool, err := db.Open(ctx, url)
 	if err != nil {
 		t.Fatalf("open pool: %v", err)

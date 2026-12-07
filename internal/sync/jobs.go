@@ -213,14 +213,18 @@ func (e *Engine) syncJob(ctx context.Context, jobSourceID int64, accept *MoveAcc
 	if len(problems) == 0 {
 		problems = spec.ValidateJob(parsed, inventory)
 	}
-	if len(problems) == 0 && len(parsed.RunJobSteps()) > 0 {
-		// The run-job steps are checked against the other jobs as they are now.
+	if len(problems) == 0 && (len(parsed.RunJobSteps()) > 0 || len(parsed.Requires) > 0) {
+		// The run-job steps and requires entries are checked against the other
+		// jobs as they are now.
 		others, err := lastGoodJobsExcept(ctx, e.pool, job.ID)
 		if err != nil {
 			return err
 		}
 		others[parsed.ID] = parsed
-		problems = spec.CheckRunJobs(parsed, others)
+		if len(parsed.RunJobSteps()) > 0 {
+			problems = spec.CheckRunJobs(parsed, others)
+		}
+		problems = append(problems, spec.CheckRequires(parsed, others, inventory)...)
 	}
 	if len(problems) > 0 {
 		// Keep LastGood; the job stays runnable only if it already was.
@@ -244,7 +248,9 @@ func (e *Engine) syncJob(ctx context.Context, jobSourceID int64, accept *MoveAcc
 		err = reconcileTriggers(ctx, tx, job.ID, parsed, at)
 	}
 	if err == nil {
-		err = store.SaveJobProblems(ctx, tx, job.ID, nil, head, true, at)
+		// Warnings are stored beside a good read: the job is runnable and the
+		// commit is the last good one.
+		err = e.saveJobWarnings(ctx, tx, job, spec.RequiresTriggerWarnings(parsed, inventory), head, at)
 	}
 	if err == nil {
 		*outcome, err = placeJob(ctx, tx, job, parsed.Folder, accept, at)
@@ -378,6 +384,16 @@ func (e *Engine) saveJobProblems(ctx context.Context, db store.DBTX, job store.J
 	return store.SaveJobProblems(ctx, db, job.ID, encoded, commit, runnable, at)
 }
 
+// saveJobWarnings records a good read of the job: runnable, with warnings, if
+// any, stored where problems are (nothing at all when there are none). A
+// warning never makes a job unrunnable.
+func (e *Engine) saveJobWarnings(ctx context.Context, db store.DBTX, job store.JobSource, warnings spec.Problems, commit string, at time.Time) error {
+	if len(warnings) == 0 {
+		return store.SaveJobProblems(ctx, db, job.ID, nil, commit, true, at)
+	}
+	return e.saveJobProblems(ctx, db, job, warnings, commit, true, at)
+}
+
 // revalidateJobs checks every job's last good definition against a newly
 // activated inventory. It runs inside the activation transaction.
 //
@@ -410,12 +426,15 @@ func (e *Engine) revalidateJobs(ctx context.Context, tx store.DBTX, inventory sp
 			// A cycle is a problem of every job in it, so each is checked on its own.
 			problems = spec.CheckRunJobs(lastGood, byID)
 		}
+		if len(problems) == 0 && len(lastGood.Requires) > 0 {
+			problems = spec.CheckRequires(lastGood, byID, inventory)
+		}
 		ownProblems := job.Problems != nil && job.ProblemsCommit != job.LastGoodCommit
 		switch {
 		case ownProblems:
 			err = store.SetJobRunnable(ctx, tx, job.ID, len(problems) == 0)
 		case len(problems) == 0:
-			err = store.SaveJobProblems(ctx, tx, job.ID, nil, job.LastGoodCommit, true, at)
+			err = e.saveJobWarnings(ctx, tx, job, spec.RequiresTriggerWarnings(lastGood, inventory), job.LastGoodCommit, at)
 		default:
 			err = e.saveJobProblems(ctx, tx, job, problems, job.LastGoodCommit, false, at)
 		}

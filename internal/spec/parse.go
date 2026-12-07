@@ -52,13 +52,15 @@ var (
 	eventsSelectorFields = []string{"region", "tags", "bus"}
 	envFileFields        = []string{"name", "source_env_path", "destination_env_path"}
 	tomlFields           = []string{"name", "source_toml_path", "destination_toml_path", "source_account"}
-	jobFile              = []string{"job", "title", "folder", "environment", "inputs", "inputs_title", "triggers", "groups", "approval", "notify", "steps", "on_failure", "on_success", "always"}
+	jobFile              = []string{"job", "title", "folder", "environment", "inputs", "inputs_title", "triggers", "groups", "approval", "requires", "notify", "steps", "on_failure", "on_success", "always"}
 	onFailureFields      = []string{"steps", "restore"}
 	stepBlockFields      = []string{"steps"}
 	jobEnvironment       = []string{"labels"}
 	groupFields          = []string{"label", "services"}
 	approvalFields       = []string{"when", "expires", "slack"}
 	approvalWhen         = []string{"labels"}
+	requiresFields       = []string{"job", "label", "environment", "when", "same_version", "within"}
+	requiresWhen         = []string{"labels"}
 	notifyFields         = []string{"slack", "on", "webhook"}
 	webhookFields        = []string{"url", "secret"}
 	stepFields           = []string{
@@ -242,6 +244,9 @@ func ParseJobWith(file string, data []byte, resolve IncludeResolver) (job Job, p
 
 	if node := fields["approval"]; node != nil {
 		job.Approval = p.approval(node)
+	}
+	if node := fields["requires"]; node != nil {
+		job.Requires = p.requires(node, job.ID)
 	}
 	if node := fields["notify"]; node != nil {
 		p.notify(node, &job)

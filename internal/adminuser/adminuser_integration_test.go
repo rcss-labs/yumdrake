@@ -12,7 +12,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/auth"
 	"github.com/rcss-labs/yumdrake/internal/db"
 	"github.com/rcss-labs/yumdrake/internal/store"
-	"github.com/rcss-labs/yumdrake/internal/testutil/testdb"
+	"github.com/rcss-labs/yumdrake/internal/testutil/migrateddb"
 )
 
 func create(t *testing.T, dbURL, email string) error {
@@ -35,10 +35,7 @@ func create(t *testing.T, dbURL, email string) error {
 }
 
 func TestCreateMakesAnAdminAndReusesTheGroup(t *testing.T) {
-	dbURL := testdb.New(t)
-	if err := db.Migrate(context.Background(), dbURL); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
+	dbURL := migrateddb.New(t)
 	for _, email := range []string{"first@example.test", "second@example.test"} {
 		if err := create(t, dbURL, email); err != nil {
 			t.Fatalf("Create(%s) = %v", email, err)
@@ -65,10 +62,7 @@ func TestCreateMakesAnAdminAndReusesTheGroup(t *testing.T) {
 }
 
 func TestCreateReportsAnExistingUser(t *testing.T) {
-	dbURL := testdb.New(t)
-	if err := db.Migrate(context.Background(), dbURL); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
+	dbURL := migrateddb.New(t)
 	if err := create(t, dbURL, "ada@example.test"); err != nil {
 		t.Fatal(err)
 	}

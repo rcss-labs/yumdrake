@@ -22,4 +22,20 @@ describe('ProblemList', () => {
     expect(screen.getByText('accounts.yaml')).toBeInTheDocument()
     expect(screen.queryByText('accounts.yaml:0')).not.toBeInTheDocument()
   })
+
+  it('marks a warning so it is not read as a problem', () => {
+    render(
+      <ProblemList
+        problems={[
+          { file: 'jobs/a.yaml', line: 12, message: 'trigger x will be refused', warning: true },
+          { file: 'jobs/a.yaml', line: 3, message: 'missing name' },
+        ]}
+      />,
+    )
+    const [warning, problem] = screen.getAllByRole('listitem')
+    expect(warning).toHaveClass('ui-problem-warning')
+    expect(warning).toHaveTextContent('Warning')
+    expect(problem).not.toHaveClass('ui-problem-warning')
+    expect(problem).not.toHaveTextContent('Warning')
+  })
 })
