@@ -909,3 +909,37 @@ func TestDescribeRunTaskWithoutEntrypointIsUnchanged(t *testing.T) {
 		t.Errorf("describeStep = %q, want %q", got, want)
 	}
 }
+
+func TestDescribeStepSSMCommand(t *testing.T) {
+	instances := []stepmf.PinnedInstance{
+		{ID: "i-0abc", Name: "jump-1", State: "running", Platform: "Linux", PingStatus: "Online"},
+		{ID: "i-0abd", Name: "jump-2", State: "running", Platform: "Linux", PingStatus: "ConnectionLost"},
+		{ID: "i-0abe", State: "running", Platform: "Linux", PingStatus: "Online"},
+	}
+	cases := []struct {
+		name string
+		step stepmf.StepPlan
+		want []string
+	}{
+		{"plural headline", stepmf.StepPlan{Name: "run", Use: "ssm-command", Instances: instances,
+			Shell: "uptime", MaxConcurrency: 1, CommandTimeout: 10 * time.Minute},
+			[]string{"Run a command on 3 EC2 instances (1 at a time, timeout 10m0s)", "i-0abc jump-1, running, Linux, ping Online", "uptime", "Runs as root on each instance. Not restorable."}},
+		{"singular headline", stepmf.StepPlan{Name: "run", Use: "ssm-command", Instances: instances[:1],
+			Shell: "uptime", MaxConcurrency: 1, CommandTimeout: 10 * time.Minute},
+			[]string{"Run a command on 1 EC2 instance (1 at a time, timeout 10m0s)"}},
+		{"multi-line command and env", stepmf.StepPlan{Name: "run", Use: "ssm-command", Instances: instances[:1],
+			Shell: "echo $HOME\nprintf '%s' \"$NAME\"\n", Env: map[string]string{"NAME": "it's `x`", "ENV": "prod"},
+			MaxConcurrency: 2, CommandTimeout: 30 * time.Minute},
+			[]string{"(2 at a time, timeout 30m0s)", "\n      echo $HOME\n      printf '%s' \"$NAME\"\n", "\n      ENV=prod\n      NAME=it's `x`\n", "Runs as root on each instance. Not restorable."}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := describeStep(tc.step)
+			for _, fragment := range tc.want {
+				if !strings.Contains(got, fragment) {
+					t.Errorf("describeStep = %q, want it to contain %q", got, fragment)
+				}
+			}
+		})
+	}
+}

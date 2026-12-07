@@ -110,6 +110,9 @@ type legView struct {
 	// Outputs are the values a succeeded run-code step wrote for later steps;
 	// absent for a leg that wrote none.
 	Outputs map[string]string `json:"outputs,omitempty"`
+	// SSMCommand is the result an ssm-command leg recorded (the command id and
+	// each instance's status); absent for every other leg.
+	SSMCommand json.RawMessage `json:"ssm_command,omitempty"`
 }
 
 type failureView struct {
@@ -380,8 +383,10 @@ func (s *server) buildProgress(ctx context.Context, run store.Run, steps []store
 		return runProgress{}, err
 	}
 	stepName := make(map[int64]string, len(steps))
+	stepUse := make(map[int64]string, len(steps))
 	for _, st := range steps {
 		stepName[st.ID] = st.Name
+		stepUse[st.ID] = st.Use
 	}
 	afterwards := afterStepIDs(steps)
 	allowed := make(map[int64]bool, len(steps))
@@ -395,14 +400,20 @@ func (s *server) buildProgress(ctx context.Context, run store.Run, steps []store
 	}
 	for _, l := range legs {
 		name := ""
+		var ssmResult json.RawMessage
 		if l.StepID != nil {
 			name = stepName[*l.StepID]
+			// Only a leg of an ssm-command step shows its result; no other leg's result is exposed.
+			if stepUse[*l.StepID] == "ssm-command" && len(l.Result) > 0 && string(l.Result) != "null" {
+				ssmResult = l.Result
+			}
 		}
 		view.Legs = append(view.Legs, legView{
 			ID: l.ID, StepID: l.StepID, Step: name, Kind: l.Kind, Service: l.Service, Version: l.Version, State: l.State,
 			Allowed: l.Kind == "step" && l.State == "failed" && l.StepID != nil && allowed[*l.StepID],
 			Attempt: l.Attempt, Try: l.Try, RetryAt: l.RetryAt, CancelRequested: l.CancelRequested, FailureShort: l.FailureShort, FailureDetail: l.FailureDetail,
 			QueuedAt: l.QueuedAt, StartedAt: l.StartedAt, FinishedAt: l.FinishedAt, Outputs: l.Outputs,
+			SSMCommand: ssmResult,
 		})
 	}
 	return view, nil
