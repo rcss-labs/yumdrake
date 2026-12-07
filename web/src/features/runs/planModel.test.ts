@@ -572,3 +572,89 @@ describe("describeStep for the lambda steps", () => {
     expect(words.details).toEqual(["Run #7 moved it to version 8.", "If somebody moved the alias since, it is left as it is."]);
   });
 });
+
+describe("describeStep for the route53-record steps", () => {
+  const step = (over: Partial<PlanStep>): PlanStep => ({ name: "shift", use: "route53-record", ...over });
+  const zone = { zone: "Z1", zone_name: "example.com", private: false, account: "999999999999", name: "app.example.com", type: "A" };
+
+  it("words a weight shift with every set identifier now and after, and says the others stay", () => {
+    const words = describeStep(
+      step({
+        route53: {
+          ...zone,
+          mode: "weights",
+          changes: [
+            { before: { set_identifier: "blue", weight: 100 }, after: { set_identifier: "blue", weight: 0 } },
+            { before: { set_identifier: "green", weight: 0 }, after: { set_identifier: "green", weight: 100 } },
+          ],
+          set_identifiers: ["blue", "green", "red"],
+          others: [{ set_identifier: "red", weight: 50 }],
+        },
+      }),
+    );
+    expect(words.headline).toBe("Change the weights of record app.example.com (A) in zone example.com (Z1, public) (changed with account 999999999999)");
+    expect(words.details).toEqual([
+      "blue: 100 now, 0 after",
+      "green: 0 now, 100 after",
+      "red: 50 (unchanged)",
+      "Restore puts the weights back, unless somebody changed them since.",
+    ]);
+  });
+
+  it("words a change of alias target from the old target to the new one", () => {
+    const target = (dns: string) => ({ dns_name: dns, hosted_zone_id: "Z2", evaluate_target_health: false });
+    const words = describeStep(
+      step({
+        route53: {
+          ...zone,
+          private: true,
+          account: "",
+          mode: "alias",
+          changes: [{ before: { alias_target: target("blue.elb.example.com") }, after: { alias_target: target("green.elb.example.com") } }],
+        },
+      }),
+    );
+    expect(words.headline).toBe(
+      'Change the alias target of record app.example.com (A) in zone example.com (Z1, private) from "blue.elb.example.com" to "green.elb.example.com"',
+    );
+  });
+
+  it("says a weight step that changes nothing changes nothing", () => {
+    const words = describeStep(
+      step({ route53: { ...zone, mode: "weights", unchanged: true, set_identifiers: ["blue", "green"], others: [{ set_identifier: "blue", weight: 0 }, { set_identifier: "green", weight: 100 }] } }),
+    );
+    expect(words.headline).toBe("The record already has these weights; the step changes nothing");
+  });
+
+  it("says an alias step that changes nothing names the target it already has", () => {
+    const target = { dns_name: "green.elb.example.com", hosted_zone_id: "Z2", evaluate_target_health: false };
+    const words = describeStep(
+      step({ route53: { ...zone, mode: "alias", unchanged: true, changes: [{ before: { alias_target: target }, after: { alias_target: target } }] } }),
+    );
+    expect(words.headline).toBe('The record already points at "green.elb.example.com"; the step changes nothing');
+  });
+
+  it("words a restore of a record: the run it undoes and what it puts back", () => {
+    const words = describeStep(
+      step({
+        use: "restore-route53-record",
+        route53: {
+          ...zone,
+          mode: "weights",
+          changes: [
+            { before: { set_identifier: "blue", weight: 0 }, after: { set_identifier: "blue", weight: 100 } },
+            { before: { set_identifier: "green", weight: 100 }, after: { set_identifier: "green", weight: 0 } },
+          ],
+          set_identifiers: ["blue", "green"],
+        },
+        restore_route53: { source_run: 7, source_step: "shift" },
+      }),
+    );
+    expect(words.headline).toBe("Put record app.example.com (A) in zone example.com (Z1, public) back as it was before run #7 (changed with account 999999999999)");
+    expect(words.details).toEqual([
+      "blue: 0 now, 100 after",
+      "green: 100 now, 0 after",
+      "The plan fails, and nothing is touched, if the record changed since run #7.",
+    ]);
+  });
+});
