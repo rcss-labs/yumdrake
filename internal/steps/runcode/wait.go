@@ -271,7 +271,7 @@ func (l *leg) copyLogs(arn string) {
 			}
 			if !isThrottle(err) {
 				l.logs.broken = true
-				l.env.Log("warn", "The task's log could not be read ("+codeOf(err)+"); the step goes on without it.")
+				l.env.Log("warn", "The task's log could not be read ("+codeOf(err)+")"+l.pl.where()+"; the step goes on without it.")
 			}
 			return
 		}

@@ -15,6 +15,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/runner/runnertest"
 	"github.com/rcss-labs/yumdrake/internal/spec"
+	"github.com/rcss-labs/yumdrake/internal/store"
 )
 
 const (
@@ -365,4 +366,49 @@ func TestRunInFailedSignInAfterACancelEndsUnknown(t *testing.T) {
 	h.remote.signInErr = fmt.Errorf("interrupted")
 	h.remote.onSignIn = cancel
 	wantState(t, h.execute(), "unknown")
+}
+
+// A second runner that takes over a leg whose task already runs in the location
+// must not call that leg failed when it cannot reach the account at that moment:
+// the task is neither followed nor stopped, and a retry would start another.
+func TestRunInTakeoverThatCannotSignInEndsUnknown(t *testing.T) {
+	h := newHarness(t, withRunLocation(aiUse1))
+	h.pre = []store.Op{{Name: "run-task", Key: "run-task:77:0", State: "intended"}}
+	h.remote.ecs.addTask("yd-rc-5-77-0", exited(0))
+	h.remote.signInErr = fmt.Errorf("not connected")
+	wantState(t, h.execute(), "unknown")
+	if len(h.remote.ecs.runCalls) != 0 || h.remote.ecs.stopCalls != 0 {
+		t.Errorf("RunTask %d, StopTask %d: the running task must be left alone", len(h.remote.ecs.runCalls), h.remote.ecs.stopCalls)
+	}
+	h.ownAccountUntouched(t)
+}
+
+func TestRunInTakeoverAdoptsTheTaskInTheLocation(t *testing.T) {
+	h := newHarness(t, withRunLocation(aiUse1))
+	h.pre = []store.Op{{Name: "run-task", Key: "run-task:77:0", State: "intended"}}
+	h.remote.ecs.addTask("yd-rc-5-77-0", exited(0))
+	wantState(t, h.execute(), "succeeded")
+	if len(h.remote.ecs.runCalls) != 0 {
+		t.Errorf("RunTask in the account: %d", len(h.remote.ecs.runCalls))
+	}
+	if len(h.remote.ecs.listCalls) == 0 {
+		t.Error("the location's ECS was not asked for the task")
+	}
+	h.ownAccountUntouched(t)
+}
+
+func TestRunInUnreadableLogWarnsOnceNamingTheLocation(t *testing.T) {
+	h := newHarness(t, withRunLocation(aiUse1))
+	h.remote.logs.err = refusal(400, "AccessDeniedException")
+	wantState(t, h.execute(), "succeeded")
+	want := `The task's log could not be read (AccessDeniedException) in run location "ai-use1"; the step goes on without it.`
+	warnings := 0
+	for _, l := range h.env.Lines() {
+		if l.Level == "warn" && l.Text == want {
+			warnings++
+		}
+	}
+	if warnings != 1 {
+		t.Errorf("warnings = %d, want 1 with %q\n%s", warnings, want, h.lines())
+	}
 }
