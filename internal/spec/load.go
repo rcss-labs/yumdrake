@@ -35,7 +35,6 @@ func LoadDir(inventoryDir string, jobFiles []string) (Inventory, []Job, Problems
 		readFailure(accountsPath, err)
 	} else {
 		accounts, parseProblems := ParseAccountList(accountsPath, data)
-		environments := accounts.Environments
 		problems = append(problems, parseProblems...)
 
 		servicePaths, ymlPaths, err := serviceFiles(filepath.Join(inventoryDir, "services"))
@@ -63,7 +62,7 @@ func LoadDir(inventoryDir string, jobFiles []string) (Inventory, []Job, Problems
 		}
 
 		var inventoryProblems Problems
-		inv, inventoryProblems = BuildInventory(accountsPath, environments, services, accounts.ReadOnly...)
+		inv, inventoryProblems = accounts.BuildInventory(accountsPath, services)
 		problems = append(problems, inventoryProblems...)
 	}
 	inventoryValid := len(problems) == 0

@@ -227,3 +227,22 @@ func TestLoadDirReportsAFolderAtTheIncludePathAsAProblemOfTheJob(t *testing.T) {
 		t.Fatalf("problems = %v", problems)
 	}
 }
+
+func TestLoadDirKeepsRunLocationsInTheInventory(t *testing.T) {
+	dir := copyValidInventory(t)
+	accounts := string(readFixture(t, "valid/accounts.yaml"))
+	accounts = strings.Replace(accounts, `  - aws_account: "111111111111"
+`, `  - aws_account: "111111111111"
+    run_locations:
+`+aiUse1, 1)
+	if err := os.WriteFile(filepath.Join(dir, "accounts.yaml"), []byte(accounts), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	inv, _, problems := LoadDir(dir, nil)
+	if len(problems) > 0 {
+		t.Fatalf("problems = %v", problems)
+	}
+	if location, ok := inv.RunLocation("111111111111", "ai-use1"); !ok || location.Cluster != "yumdrake-tasks" {
+		t.Errorf("RunLocation = %+v, %v", location, ok)
+	}
+}

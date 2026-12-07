@@ -353,6 +353,9 @@ type Step struct {
 	Entrypoint []string `json:"entrypoint,omitempty"`
 
 	// run-code
+	// RunIn names the run location (accounts.yaml) the task starts in; ""
+	// means the runner's own account. Written out, no placeholders.
+	RunIn                 string            `json:"run_in,omitempty"`
 	Image                 string            `json:"image,omitempty"`
 	Code                  string            `json:"code,omitempty"`
 	Path                  string            `json:"path,omitempty"`

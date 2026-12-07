@@ -54,6 +54,7 @@ var stepFieldUses = map[string][]string{
 	"target":                  {"s3-action"},
 	"account":                 {"s3-action"},
 	"max_objects":             {"s3-action"},
+	"run_in":                  {"run-code"},
 	"image":                   {"run-code"},
 	"code":                    {"run-code"},
 	"path":                    {"run-code"},
