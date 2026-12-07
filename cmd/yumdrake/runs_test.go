@@ -106,6 +106,63 @@ func TestRunsShowSaysWhichTryARetriedLegIsOn(t *testing.T) {
 	}
 }
 
+func TestRunViewShowsBatches(t *testing.T) {
+	waits := []struct {
+		seconds int
+		want    string
+	}{
+		{120, "in batches of 2, 2m between"},
+		{90, "in batches of 2, 90s between"},
+		{3600, "in batches of 2, 1h between"},
+		{0, "in batches of 2"},
+	}
+	for _, w := range waits {
+		h, api := apiHarness(t)
+		detail := runDetailFixture(12, "running")
+		detail["steps"] = []map[string]any{
+			{"id": 2, "name": "roll-backends", "use": "ecs-deploy", "group": "backends", "position": 0, "max_parallel": 0,
+				"retry_attempts": 0, "batch_size": 2, "batch_wait": w.seconds, "batches": 2},
+		}
+		detail["legs"] = []map[string]any{
+			{"id": 101, "step_id": 2, "step": "roll-backends", "kind": "step", "service": "billing", "version": "1.4.2", "state": "succeeded", "attempt": 1, "try": 1, "batch": 1},
+			{"id": 102, "step_id": 2, "step": "roll-backends", "kind": "step", "service": "orders", "version": "1.4.2", "state": "pending", "attempt": 0, "try": 0, "batch": 2},
+		}
+		detail["summary"] = map[string]any{"counts": map[string]int{}, "failures": []any{}}
+		api.reply("GET /api/v1/runs/{id}", 200, detail)
+		code, stdout, stderr := h.run("runs", "show", "12")
+		if code != 0 {
+			t.Fatalf("exit %d: %s", code, stderr)
+		}
+		contains(t, "runs show", stdout, w.want, "billing (batch 1)", "orders (batch 2)")
+	}
+}
+
+func TestRunViewHidesOneBatch(t *testing.T) {
+	h, api := apiHarness(t)
+	detail := runDetailFixture(12, "running")
+	detail["steps"] = []map[string]any{
+		{"id": 1, "name": "one-wave", "use": "ecs-deploy", "group": "backends", "position": 0, "max_parallel": 0,
+			"retry_attempts": 0, "batch_size": 2, "batch_wait": 120, "batches": 1},
+		{"id": 2, "name": "unbatched", "use": "ecs-deploy", "group": "backends", "position": 1, "max_parallel": 0,
+			"retry_attempts": 0, "batch_size": 0, "batch_wait": 0, "batches": 3},
+	}
+	detail["legs"] = []map[string]any{
+		{"id": 101, "step_id": 1, "step": "one-wave", "kind": "step", "service": "billing", "version": "1.4.2", "state": "succeeded", "attempt": 1, "try": 1, "batch": 1},
+		{"id": 102, "step_id": 2, "step": "unbatched", "kind": "step", "service": "orders", "version": "1.4.2", "state": "succeeded", "attempt": 1, "try": 1, "batch": 2},
+	}
+	detail["summary"] = map[string]any{"counts": map[string]int{}, "failures": []any{}}
+	api.reply("GET /api/v1/runs/{id}", 200, detail)
+	code, stdout, stderr := h.run("runs", "show", "12")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	for _, unwanted := range []string{"in batches", "(batch "} {
+		if strings.Contains(stdout, unwanted) {
+			t.Errorf("runs show printed %q for a step with one batch or no batch size:\n%s", unwanted, stdout)
+		}
+	}
+}
+
 func TestRunsShowListsTheOutputsALegWrote(t *testing.T) {
 	h, api := apiHarness(t)
 	detail := runDetailFixture(12, "running")

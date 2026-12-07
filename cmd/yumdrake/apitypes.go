@@ -105,6 +105,12 @@ type runStep struct {
 	// Phase is "run" for an ordinary step, else its block: on_failure, on_success
 	// or always. Empty from a server that does not send it (read OnFailure then).
 	Phase string `json:"phase"`
+	// BatchSize is how many services run in one batch; 0 for a step that is not batched.
+	BatchSize int `json:"batch_size"`
+	// BatchWait is the seconds the run waits between batches.
+	BatchWait int `json:"batch_wait"`
+	// Batches is how many batches the step runs in.
+	Batches int `json:"batches"`
 }
 
 type runLeg struct {
@@ -117,6 +123,8 @@ type runLeg struct {
 	State   string `json:"state"`
 	Attempt int    `json:"attempt"`
 	Try     int    `json:"try"`
+	// Batch is the batch number of a leg in a batched step; 0 otherwise.
+	Batch int `json:"batch"`
 	// Allowed is true for a failed leg of a step with allow_failure.
 	Allowed       bool   `json:"allowed"`
 	FailureShort  string `json:"failure_short"`
