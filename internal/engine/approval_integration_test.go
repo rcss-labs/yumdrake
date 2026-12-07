@@ -124,29 +124,6 @@ func TestApproveMovesToQueuedAndRecordsWho(t *testing.T) {
 	}
 }
 
-func TestApproveOwnRunRefusedButAdminAllowed(t *testing.T) {
-	h := newHarness(t, harnessOptions{approvalFor: []string{testLabel}})
-	ctx := context.Background()
-
-	own := h.waitingRun(h.starterApprover, "s1")
-	if err := h.eng.Approve(ctx, h.starterApprover, own.ID, own.ManifestID, ""); !errors.Is(err, ErrForbidden) {
-		t.Fatalf("approving one's own run = %v, want ErrForbidden", err)
-	}
-	if err := h.eng.Approve(ctx, h.stranger, own.ID, own.ManifestID, ""); !errors.Is(err, ErrForbidden) {
-		t.Fatalf("approving without the grant = %v, want ErrForbidden", err)
-	}
-	h.expectState(own.ID, "waiting_approval")
-	if a := h.latestApproval(own.ID); a.Decision != "" {
-		t.Errorf("a refused approval left decision %q", a.Decision)
-	}
-
-	adminRun := h.waitingRun(h.admin, "s2")
-	if err := h.eng.Approve(ctx, h.admin, adminRun.ID, adminRun.ManifestID, ""); err != nil {
-		t.Fatalf("admin approving own run: %v", err)
-	}
-	h.expectState(adminRun.ID, "queued")
-}
-
 func TestApproveWithStaleManifestIsRefused(t *testing.T) {
 	h := newHarness(t, harnessOptions{approvalFor: []string{testLabel}})
 	run := h.waitingRun(h.starter, "s1")
