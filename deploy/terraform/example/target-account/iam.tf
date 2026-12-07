@@ -43,6 +43,14 @@ locals {
 
   # events-rule finds rules by tag on any event bus of this account, in any region.
   events_rule_arns = ["arn:${local.partition}:events:*:${local.account_id}:rule/*"]
+
+  # rds-action finds its targets by tag in any region of this account. Snapshots
+  # it creates are named yumdrake-<run id>-<database>, so the snapshot ARNs are
+  # limited to that prefix.
+  rds_instance_arns         = ["arn:${local.partition}:rds:*:${local.account_id}:db:*"]
+  rds_cluster_arns          = ["arn:${local.partition}:rds:*:${local.account_id}:cluster:*"]
+  rds_snapshot_arns         = ["arn:${local.partition}:rds:*:${local.account_id}:snapshot:yumdrake-*"]
+  rds_cluster_snapshot_arns = ["arn:${local.partition}:rds:*:${local.account_id}:cluster-snapshot:yumdrake-*"]
 }
 
 # ---------------------------------------------------------------- discovery
@@ -377,6 +385,68 @@ data "aws_iam_policy_document" "deployment" {
         variable = "aws:TagKeys"
         values   = ["yumdrake:resume"]
       }
+    }
+  }
+
+  # rds-action. The Describe calls take no resource, so they are open to *; the
+  # rest are limited to databases of this account, and to yumdrake-* snapshots.
+  dynamic "statement" {
+    for_each = var.enable_rds_actions ? [1] : []
+    content {
+      sid = "ReadRdsInstancesClustersAndSnapshots"
+      actions = [
+        "rds:DescribeDBInstances", "rds:DescribeDBClusters", "rds:DescribeDBSnapshots", "rds:DescribeDBClusterSnapshots",
+      ]
+      resources = ["*"]
+    }
+  }
+
+  dynamic "statement" {
+    for_each = var.enable_rds_actions ? [1] : []
+    content {
+      sid       = "StartStopAndRebootDbInstancesOfThisAccount"
+      actions   = ["rds:StartDBInstance", "rds:StopDBInstance", "rds:RebootDBInstance"]
+      resources = local.rds_instance_arns
+    }
+  }
+
+  dynamic "statement" {
+    for_each = var.enable_rds_actions ? [1] : []
+    content {
+      sid       = "StartAndStopDbClustersOfThisAccount"
+      actions   = ["rds:StartDBCluster", "rds:StopDBCluster"]
+      resources = local.rds_cluster_arns
+    }
+  }
+
+  # CreateDBSnapshot needs the database and the snapshot ARN; the cluster form
+  # needs the cluster and the cluster-snapshot ARN.
+  dynamic "statement" {
+    for_each = var.enable_rds_actions ? [1] : []
+    content {
+      sid       = "CreateDbSnapshotsOfThisAccountNamedYumdrake"
+      actions   = ["rds:CreateDBSnapshot"]
+      resources = concat(local.rds_instance_arns, local.rds_snapshot_arns)
+    }
+  }
+
+  dynamic "statement" {
+    for_each = var.enable_rds_actions ? [1] : []
+    content {
+      sid       = "CreateDbClusterSnapshotsOfThisAccountNamedYumdrake"
+      actions   = ["rds:CreateDBClusterSnapshot"]
+      resources = concat(local.rds_cluster_arns, local.rds_cluster_snapshot_arns)
+    }
+  }
+
+  # The create calls put their tags on the snapshot, so this is needed for tags
+  # only, and it is limited to the snapshots the create calls name.
+  dynamic "statement" {
+    for_each = var.enable_rds_actions ? [1] : []
+    content {
+      sid       = "TagYumdrakeSnapshotsOfThisAccount"
+      actions   = ["rds:AddTagsToResource"]
+      resources = concat(local.rds_snapshot_arns, local.rds_cluster_snapshot_arns)
     }
   }
 

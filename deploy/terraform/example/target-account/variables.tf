@@ -132,6 +132,12 @@ variable "enable_ec2_actions" {
   default     = false
 }
 
+variable "enable_rds_actions" {
+  description = "Let the deployment role find, start, stop and reboot RDS database instances and clusters of this account, and create and tag snapshots of them, for rds-action steps. The describe calls cannot be limited to a resource; the calls that change a database or cluster, or create a snapshot, are limited to databases of this account, and the snapshots they create or tag to names starting with yumdrake-. The role cannot delete snapshots. Leave false when no job uses rds-action here."
+  type        = bool
+  default     = false
+}
+
 variable "enable_events_rules" {
   description = "Let the deployment role list, read, disable, enable, tag and untag EventBridge rules of this account, for events-rule steps. Listing rules cannot be limited to a resource; the calls on one rule are limited to rules of this account. Leave false when no job uses events-rule here."
   type        = bool

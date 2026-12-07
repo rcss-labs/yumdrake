@@ -35,6 +35,7 @@ passable_role_arns = [
 # Jobs that stop, start, resize or refresh machines found by tag (ec2-action, asg-action); leave out what no job uses.
 # enable_ec2_actions = true  # describe, start, stop and reboot EC2 instances of this account
 # enable_asg_actions = true  # describe, resize, tag and refresh Auto Scaling groups of this account
+# enable_rds_actions = true  # describe, start, stop and reboot RDS instances and clusters of this account; create and tag yumdrake-* snapshots
 
 # Jobs that switch EventBridge rules found by tag off and on again (events-rule).
 # enable_events_rules = true  # list, read, disable, enable, tag and untag EventBridge rules of this account
