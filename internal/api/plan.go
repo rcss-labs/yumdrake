@@ -7,6 +7,7 @@ import (
 
 	"github.com/rcss-labs/yumdrake/internal/engine"
 	"github.com/rcss-labs/yumdrake/internal/manifest"
+	"github.com/rcss-labs/yumdrake/internal/store"
 )
 
 // planView is the manifest as the web application reads it. Artifact keys are
@@ -28,6 +29,8 @@ type planView struct {
 	// Children are the plans of the jobs the run's run-job steps start; always a
 	// list. The plan of a job the viewer may not look into is left out.
 	Children []planChildView `json:"children"`
+	// RequiresMet is the run that satisfied each requires entry; always a list.
+	RequiresMet []store.RequiresMet `json:"requires_met"`
 }
 
 type planServiceView struct {
@@ -124,6 +127,7 @@ func (s *server) getRunPlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := planOf(m)
+	view.RequiresMet = shapeRequiresMet(run.RequiresMet)
 	if len(m.Children) > 0 {
 		principal, _ := PrincipalFrom(r.Context())
 		tree, err := engine.DecodeTree(run.Tree)

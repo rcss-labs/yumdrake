@@ -149,7 +149,13 @@ export function DefinitionTab({ job, routeId, canSync }: DefinitionTabProps) {
           )}
         </Note>
       )}
-      {job.problems.length > 0 && (
+      {job.problems.length > 0 && job.problems.every((problem) => problem.warning) && (
+        <Note tone="warning" className="job-problems">
+          <p>This job runs as it is; the file has these warnings:</p>
+          <ProblemList problems={job.problems} />
+        </Note>
+      )}
+      {job.problems.some((problem) => !problem.warning) && (
         <Note tone="warning" className="job-problems">
           <p>
             {job.commit ? (

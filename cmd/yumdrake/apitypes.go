@@ -210,6 +210,15 @@ type versionEntry struct {
 	Tag      string    `json:"tag"`
 	Digest   string    `json:"digest"`
 	PushedAt time.Time `json:"pushed_at"`
+	// Requires is set when the job's requires block applies to this version;
+	// it is nil for a version it does not apply to.
+	Requires *versionRequires `json:"requires,omitempty"`
+}
+
+// versionRequires is whether a version may be run now, and why not.
+type versionRequires struct {
+	OK     bool   `json:"ok"`
+	Reason string `json:"reason"`
 }
 
 type groupVersions struct {

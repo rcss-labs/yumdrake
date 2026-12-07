@@ -233,6 +233,9 @@ type runDetailView struct {
 	// AutomaticRestoreRun is the restore run this run started by itself
 	// (on_failure.restore); null when none.
 	AutomaticRestoreRun *int64 `json:"automatic_restore_run"`
+	// RequiresMet is the run that satisfied each requires entry of the run's job;
+	// always a list.
+	RequiresMet []store.RequiresMet `json:"requires_met"`
 	// StartedRuns are the runs the run's run-job steps started, in the order
 	// they were started; always a list. A run the viewer may not see into is
 	// listed without its content (see startedRunView).
@@ -252,6 +255,20 @@ type skippedStepView struct {
 	Step     string   `json:"step"`
 	Services []string `json:"services"`
 	Reason   string   `json:"reason"`
+}
+
+// shapeRequiresMet reads the stored list of the runs that satisfied requires;
+// a list that cannot be read, or none, shows as an empty list.
+func shapeRequiresMet(raw []byte) []store.RequiresMet {
+	met := []store.RequiresMet{}
+	if len(raw) == 0 {
+		return met
+	}
+	var stored []store.RequiresMet
+	if json.Unmarshal(raw, &stored) != nil || stored == nil {
+		return met
+	}
+	return stored
 }
 
 // shapeSkippedSteps reads the stored list. A list that cannot be read shows as
@@ -555,6 +572,7 @@ func (s *server) buildDetail(ctx context.Context, run store.Run) (runDetailView,
 		ApprovalRequired: run.ApprovalRequired, AutoStart: run.AutoStart,
 		Steps: make([]stepView, 0, len(steps)), runProgress: progress, ForeignChanges: []foreignChangeView{},
 		SkippedSteps: shapeSkippedSteps(run.SkippedSteps), Inputs: shapeInputs(run.JobSnapshot, run.Inputs),
+		RequiresMet:           shapeRequiresMet(run.RequiresMet),
 		FailureStepsStartedAt: run.FailureStepsStartedAt, SuccessStepsStartedAt: run.SuccessStepsStartedAt, AlwaysStepsStartedAt: run.AlwaysStepsStartedAt,
 		RestoreNote: run.RestoreNote,
 	}
@@ -666,6 +684,7 @@ func (s *server) engineError(w http.ResponseWriter, r *http.Request, err error) 
 	var notRequester *engine.NotRequesterError
 	var foreignChange *engine.ForeignChangeError
 	var tooMany *engine.TooManyRunsError
+	var requires *engine.RequiresError
 	switch {
 	case errors.As(err, &selection):
 		var body problemsBody
@@ -675,6 +694,15 @@ func (s *server) engineError(w http.ResponseWriter, r *http.Request, err error) 
 			body.Error.Problems = spec.Problems{}
 		}
 		writeJSON(w, http.StatusUnprocessableEntity, body)
+	case errors.As(err, &requires):
+		var body problemsBody
+		body.Error.Code, body.Error.Message = codeConflict, "the run is not allowed by requires"
+		lines := requires.Lines()
+		body.Error.Problems = make(spec.Problems, 0, len(lines))
+		for _, line := range lines {
+			body.Error.Problems = append(body.Error.Problems, spec.Problem{Message: line})
+		}
+		writeJSON(w, http.StatusConflict, body)
 	case errors.As(err, &inputs):
 		var body problemsBody
 		body.Error.Code, body.Error.Message = codeInvalid, "the inputs cannot be used"

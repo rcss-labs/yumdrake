@@ -223,6 +223,8 @@ A job summary has `id`, `job_id`, `title`, `folder_id` (0 only for a job registe
 
 Errors: `400` for a missing or unknown environment, `409` when the job or the inventory has no valid definition yet, `503` when version lists are not available.
 
+`requires_notes` is always present: the sentences that describe the job's [requires](yaml-reference.md#requires) rule for this environment, such as `Only versions that deploy-backends finished in staging can run here.`, and `[]` when no entry with `same_version: true` applies. When such an entry applies, every version of every service gets `requires: {"ok": true|false, "reason": ...}`. `reason` is the per-service text of the refusal without the service name (such as `no run of deploy-backends in staging has deployed it`), and is `""` when `ok` is true. Without an applying entry, no version has a `requires` field.
+
 `GET /api/v1/versions/running` answers `{"environments": [...], "rows": [{"service", "cells": [{"state", "version", "task_definition", "by_yumdrake", "run_id", "last_deploy_failed"}]}]}`, where `state` is `ok`, `absent`, `error` or `not_applicable` (the service has no ECS service in that environment, such as a static site, so there is nothing running to read; `version` is empty). `?refresh=1` reads AWS again instead of the cache and needs `manage_connections`.
 
 ## Runs
@@ -263,6 +265,17 @@ Errors: `400` for a missing or unknown environment, `409` when the job or the in
 
 Errors: `403` without `run` for that environment's label, environment and folder; `404` for an unknown job; `409` when the job has problems or was never read, no inventory is active, or an account is not connected; `422` with `error.problems` when the selection names an unknown group, service or environment, or one the job's labels do not allow; `429` `too_many_requests` when the person already has 20 runs, or the environment 100, that are still resolving, planned, waiting for approval or queued (the message gives the count; start, finish or cancel some first). The same `429` can answer a restore or a re-run. It carries no `Retry-After`: the limit lifts when runs leave those states, not with time.
 
+A run that the job's [requires](yaml-reference.md#requires) rule does not allow is refused with `409`, code `conflict` and message `the run is not allowed by requires`. `error.problems` holds one problem per line of the refusal, each `{"file": "", "line": 0, "message": ...}`:
+
+```json
+{"error": {"code": "conflict", "message": "the run is not allowed by requires",
+ "problems": [{"file": "", "line": 0, "message": "This run needs deploy-backends to have succeeded in staging first (requires):"},
+              {"file": "", "line": 0, "message": "api 1.4.2: no run of deploy-backends in staging has deployed it"},
+              {"file": "", "line": 0, "message": "worker 1.4.2: run #812 in stg-01 did not succeed for it (partially succeeded)"}]}}
+```
+
+Each service has its own reason. A refusal names only run numbers, environments, services, versions, states and ages; it never shows log text or step names. Nothing overrides the rule, administrators included.
+
 ### The run
 
 Every run action answers with the run detail:
@@ -298,6 +311,8 @@ A step with `allow_failure` has `"allow_failure": true` in `steps`. A leg of it 
 A run a `run-job` step started has `via` `run-job` and `started_by_run` (the run whose step started it; null for any other run). The run detail lists the runs its own `run-job` steps started in `started_runs`: `{"step", "visible", "run", "job_id", "job_name", "state"}`. Someone who may not look into the started job (they lack `view_logs` on its folder and the environment's label) gets only `{"step", "visible": false}`. In `GET /runs/{id}/plan`, `children` lists the plans of the started jobs the same way: `{"step", "visible", "job", "plan"}`, with no `job` and `plan` when `visible` is false. A child has `run_note` when its plan has `{run}`: the plan shows it as written, because the number of the run the step starts does not exist until that run is created. The `failure_detail` and `outputs` of the run-job leg, which hold that number, are left out for someone who may not look into the started job.
 
 The actions answer `409` when the run is in the wrong state ("it is planned"), `403` when you lack the permission, and `404` for an unknown run or leg.
+
+`requires_met` (on the run and on the plan) is always present: the runs that satisfied the job's [requires](yaml-reference.md#requires) entries, `[]` when the job has none. Each item is `{"entry", "job", "service", "version", "run_id", "environment", "finished_at"}`, where `entry` is the entry's position in the job's `requires` list counted from 0. `service` and `version` are left out for an entry with `same_version: false`. The list is written when the run is created and again when a queued run leaves the queue.
 
 ### GET /api/v1/runs
 
@@ -504,7 +519,7 @@ A job file's `triggers` block is shown with whether a person has switched each t
 - `X-Yumdrake-Signature`: `sha256=` and the lowercase hex of the HMAC-SHA256, with the secret's value as key, of the bytes `<timestamp>.<raw body>` (the timestamp as written in the header, a dot, then the body exactly as sent). The timestamp is therefore signed.
 - Body: at most 16 KiB of JSON, `{"versions": {"<group>": "<version>"}, "inputs": {"<name>": "<value>"}}`, both optional. Any other field is refused. The versions must exist and the inputs follow the job's declarations; the body cannot choose the environment, the services or the job. Given `inputs` replace, name by name, the ones stored with the trigger, and are checked against the job's declarations like a person's.
 
-Answers: `202` with `{"run": {"id", "url"}}` when a run was created; `401` for anything wrong with the signature, the timestamp, an unknown or not-webhook trigger id, or a secret that cannot be read (the answer is identical, with no hint which); `413` for a body over 16 KiB; `429` over 10 signed requests a minute per trigger; `409` for a replay (the same signed timestamp and body is accepted once) and when the owner may no longer run the job, a freeze applies or the values are refused, with the reason in the message.
+Answers: `202` with `{"run": {"id", "url"}}` when a run was created; `401` for anything wrong with the signature, the timestamp, an unknown or not-webhook trigger id, or a secret that cannot be read (the answer is identical, with no hint which); `413` for a body over 16 KiB; `429` over 10 signed requests a minute per trigger; `409` for a replay (the same signed timestamp and body is accepted once) and when the owner may no longer run the job, a freeze applies or the values are refused, with the reason in the message. A firing that the job's requires rule refuses answers `409` with the same body as a run creation: code `conflict`, message `the run is not allowed by requires`, and the refusal lines in `error.problems`.
 
 ## Health and system endpoints
 
