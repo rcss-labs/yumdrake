@@ -179,8 +179,12 @@ func TestEveryCreateIsPrecededByALookupOfTheName(t *testing.T) {
 			break
 		}
 	}
-	if create < 1 || calls[create-1].API != "DescribeDBSnapshots" || calls[create-1].ID != snapName("orders-1") {
-		t.Errorf("the call before the create was not a lookup of the name: %v", calls)
+	looked := false
+	for _, c := range calls[:max(create, 0)] {
+		looked = looked || (c.API == "DescribeDBSnapshots" && c.ID == snapName("orders-1"))
+	}
+	if create < 1 || !looked {
+		t.Errorf("no lookup of the name came before the create: %v", calls)
 	}
 }
 
@@ -553,5 +557,83 @@ func TestAFailedLookupBeforeAnyCallFailsWithoutCallingCreate(t *testing.T) {
 	}
 	if calls := f.createCalls(); len(calls) != 0 {
 		t.Errorf("create calls = %v", calls)
+	}
+}
+
+// --- a busy database is waited for, calling nothing ------------------------------------
+
+// Spec "Run time": a database in a passing state gets no call until it is available.
+func TestABusyDatabaseGetsNoSnapshotCallUntilItIsAvailable(t *testing.T) {
+	f := newFixture(t)
+	f.instance("orders-1", "backing-up")
+	f.afterSleeps(3, func() {
+		if calls := f.createCalls(); len(calls) != 0 {
+			t.Errorf("a create was called while the database was busy: %v", calls)
+		}
+		f.rds.SetState(inst, "orders-1", "available")
+	})
+	f.afterSleeps(4, func() { f.rds.SetSnapshotStatus(inst, snapName("orders-1"), "available") })
+	out := f.run("snapshot")
+	f.want(out, "succeeded")
+	if calls := f.createCalls(); len(calls) != 1 {
+		t.Errorf("create calls = %v", calls)
+	}
+	if !strings.Contains(f.log(), "orders-1 is backing-up; waiting for it, nothing is called meanwhile.") {
+		t.Errorf("the wait was not logged:\n%s", f.log())
+	}
+}
+
+func TestABusyClusterIsWaitedForToo(t *testing.T) {
+	f := newFixture(t)
+	f.cluster("orders", "modifying")
+	f.afterSleeps(1, func() { f.rds.SetState(clus, "orders", "available") })
+	f.afterSleeps(2, func() { f.rds.SetSnapshotStatus(clus, snapName("orders"), "available") })
+	f.want(f.run("snapshot"), "succeeded")
+}
+
+func TestADatabaseBusyPastTheTimeoutGetsNoCallAndTheLegSaysSo(t *testing.T) {
+	f := newFixture(t)
+	f.instance("orders-1", "maintenance")
+	f.timeout = 10 * time.Minute
+	out := f.run("snapshot")
+	f.want(out, "failed")
+	if want := "orders-1 is still maintenance after 10m0s; nothing was called for it"; out.FailureShort != want {
+		t.Errorf("FailureShort = %q, want %q", out.FailureShort, want)
+	}
+	if calls := f.createCalls(); len(calls) != 0 {
+		t.Errorf("create calls = %v", calls)
+	}
+	if out.Outputs != nil {
+		t.Errorf("outputs = %v", out.Outputs)
+	}
+}
+
+func TestADatabaseThatTurnsUnusableWhileWaitedForFailsTheLeg(t *testing.T) {
+	f := newFixture(t)
+	f.instance("orders-1", "modifying")
+	f.afterSleeps(1, func() { f.rds.SetState(inst, "orders-1", "storage-full") })
+	out := f.run("snapshot")
+	f.want(out, "failed")
+	if out.FailureShort != "orders-1 is storage-full" {
+		t.Errorf("FailureShort = %q", out.FailureShort)
+	}
+	if calls := f.createCalls(); len(calls) != 0 {
+		t.Errorf("create calls = %v", calls)
+	}
+}
+
+// No new create once the deadline has passed, whatever the database's state.
+func TestNoSnapshotIsCreatedOnceTheTimeoutHasPassed(t *testing.T) {
+	f := newFixture(t)
+	f.instance("orders-1", "available")
+	started := t0.Add(-2 * time.Hour)
+	f.startedAt = &started
+	out := f.run("snapshot")
+	f.want(out, "failed")
+	if calls := f.createCalls(); len(calls) != 0 {
+		t.Errorf("create calls = %v", calls)
+	}
+	if !strings.Contains(out.FailureShort, "orders-1 is still available after 1h0m0s") {
+		t.Errorf("FailureShort = %q", out.FailureShort)
 	}
 }

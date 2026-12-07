@@ -132,6 +132,9 @@ func (l *leg) makeSnapshot(db manifest.PinnedDatabase) *queue.Outcome {
 		last    = verdictCall
 		taken   bool
 		readErr error
+		// busy is the database's state when it is not one RDS takes a snapshot in
+		// (or the leg's time is up); "" when the create may be called.
+		busy string
 	)
 	// verdict looks the name up: absent means the create may be called, this
 	// run's means it is made, anything else is a name taken (never reused).
@@ -143,12 +146,21 @@ func (l *leg) makeSnapshot(db manifest.PinnedDatabase) *queue.Outcome {
 			snap, found, err = l.lookupSnapshot(ctx, db)
 			return err
 		})
-		readErr = err
+		readErr, busy = err, ""
 		switch {
 		case err != nil:
 			last = verdictUnclear
 		case !found:
 			last = verdictCall
+			state, stateErr := l.stateNow(db)
+			switch {
+			case stateErr != nil:
+				readErr, last = stateErr, verdictUnclear
+				err = stateErr
+			case state != "available" || l.timedOut():
+				// Waiting never calls: the create comes when the database is available.
+				busy, last = state, verdictUnclear
+			}
 		case l.isMine(db, snap):
 			last = verdictInPlace
 		default:
@@ -175,7 +187,61 @@ func (l *leg) makeSnapshot(db manifest.PinnedDatabase) *queue.Outcome {
 	}
 	intent := map[string]string{"database": db.ID, "kind": db.Kind, "snapshot": name}
 
-	out := l.ensure(t, intent, true, verdict, call)
+	for {
+		out := l.ensure(t, intent, true, verdict, call)
+		if busy == "" || out != nil || taken || l.settled[t.key] {
+			return l.snapshotOutcome(t, db, out, taken, readErr, last)
+		}
+		if out := l.waitForDatabase(t, db, busy); out != nil {
+			return out
+		}
+	}
+}
+
+// timedOut says whether the leg's time is up, counted from its start.
+func (l *leg) timedOut() bool { return l.x.d.Clock.Now().Sub(l.started) > l.timeout }
+
+// waitForDatabase is one pause of the wait for a busy database: it fails the
+// leg when the state can never become right or the time is up, and sleeps
+// otherwise. A nil outcome means look again.
+func (l *leg) waitForDatabase(t target, db manifest.PinnedDatabase, state string) *queue.Outcome {
+	if state == "" {
+		short := db.ID + " no longer exists"
+		l.env.Log("error", short)
+		return l.stopped("failed", short, "")
+	}
+	if state == "deleting" {
+		short := db.ID + " is deleting"
+		l.env.Log("error", short)
+		return l.stopped("failed", short, "")
+	}
+	if short := resolve.DatabaseUnusable("snapshot", manifest.PinnedDatabase{ID: db.ID, Kind: db.Kind, State: state}); short != "" {
+		l.env.Log("error", short)
+		return l.stopped("failed", short, "")
+	}
+	if l.timedOut() {
+		short := fmt.Sprintf("%s is still %s after %s", db.ID, state, l.timeout)
+		if _, called := l.recorded[t.key]; !called {
+			short += "; nothing was called for it"
+		}
+		l.env.Log("error", short)
+		return l.stopped("failed", short, "")
+	}
+	if note := db.ID + " is " + state; !l.loggedWait[note] {
+		l.loggedWait[note] = true
+		l.env.Log("info", note+"; waiting for it, nothing is called meanwhile.")
+	}
+	l.noteCancel()
+	if err := l.x.d.Clock.Sleep(l.ctx, l.x.d.PollEvery); err != nil {
+		return l.stopped("unknown", "stopped while waiting for "+db.ID, "")
+	}
+	return nil
+}
+
+// snapshotOutcome settles what one pass of ensure left: a taken name or a failed
+// read ends the leg, a snapshot found by its name is this leg's own.
+func (l *leg) snapshotOutcome(t target, db manifest.PinnedDatabase, out *queue.Outcome, taken bool, readErr error, last verdict) *queue.Outcome {
+	name := l.snapshotName(db)
 	switch {
 	case taken:
 		return l.takenFailure(name)

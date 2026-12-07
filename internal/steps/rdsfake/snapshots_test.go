@@ -246,3 +246,22 @@ func TestFailNextAppliesToSnapshotCalls(t *testing.T) {
 		t.Errorf("calls = %+v, want one DescribeDBSnapshots", calls)
 	}
 }
+
+func TestCreateSnapshotsRefuseASourceThatIsNotAvailable(t *testing.T) {
+	fake := rdsfake.New()
+	fake.AddInstance(rdsfake.InstanceSpec{ID: "orders-db", State: "backing-up"})
+	fake.AddCluster(rdsfake.ClusterSpec{ID: "orders", State: "modifying"})
+	_, err := fake.CreateDBSnapshot(context.Background(), &rds.CreateDBSnapshotInput{DBInstanceIdentifier: aws.String("orders-db"), DBSnapshotIdentifier: aws.String("s1")})
+	var instanceFault *rdstypes.InvalidDBInstanceStateFault
+	if !errors.As(err, &instanceFault) {
+		t.Errorf("CreateDBSnapshot of a backing-up instance = %v, want InvalidDBInstanceStateFault", err)
+	}
+	_, err = fake.CreateDBClusterSnapshot(context.Background(), &rds.CreateDBClusterSnapshotInput{DBClusterIdentifier: aws.String("orders"), DBClusterSnapshotIdentifier: aws.String("s2")})
+	var clusterFault *rdstypes.InvalidDBClusterStateFault
+	if !errors.As(err, &clusterFault) {
+		t.Errorf("CreateDBClusterSnapshot of a modifying cluster = %v, want InvalidDBClusterStateFault", err)
+	}
+	if _, ok := fake.Snapshot(rdsfake.KindInstance, "s1"); ok {
+		t.Error("a snapshot of a busy instance was stored")
+	}
+}

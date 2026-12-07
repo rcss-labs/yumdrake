@@ -151,7 +151,8 @@ func (f *Fake) DescribeDBClusterSnapshots(_ context.Context, in *rds.DescribeDBC
 	return out, nil
 }
 
-// CreateDBSnapshot takes a manual snapshot of a DB instance. The snapshot is
+// CreateDBSnapshot takes a manual snapshot of a DB instance, which must be
+// available (InvalidDBInstanceStateFault otherwise, as RDS). The snapshot is
 // "creating" until a test sets it available with SetSnapshotStatus.
 func (f *Fake) CreateDBSnapshot(_ context.Context, in *rds.CreateDBSnapshotInput, _ ...func(*rds.Options)) (*rds.CreateDBSnapshotOutput, error) {
 	f.mu.Lock()
@@ -161,8 +162,12 @@ func (f *Fake) CreateDBSnapshot(_ context.Context, in *rds.CreateDBSnapshotInput
 		return nil, err
 	}
 	source := aws.ToString(in.DBInstanceIdentifier)
-	if f.findInstance(source) == nil {
+	db := f.findInstance(source)
+	if db == nil {
 		return nil, &rdstypes.DBInstanceNotFoundFault{Message: aws.String("DBInstance " + source + " not found")}
+	}
+	if state, _ := f.stateLocked(KindInstance, source); state != "available" {
+		return nil, instanceStateFault(db.ID, state)
 	}
 	if f.findSnapshot(KindInstance, name) >= 0 {
 		return nil, &rdstypes.DBSnapshotAlreadyExistsFault{Message: aws.String("DBSnapshot " + name + " already exists")}
@@ -173,7 +178,7 @@ func (f *Fake) CreateDBSnapshot(_ context.Context, in *rds.CreateDBSnapshotInput
 	return &rds.CreateDBSnapshotOutput{DBSnapshot: &out}, nil
 }
 
-// CreateDBClusterSnapshot takes a manual snapshot of a DB cluster.
+// CreateDBClusterSnapshot takes a manual snapshot of an available DB cluster.
 func (f *Fake) CreateDBClusterSnapshot(_ context.Context, in *rds.CreateDBClusterSnapshotInput, _ ...func(*rds.Options)) (*rds.CreateDBClusterSnapshotOutput, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -182,8 +187,12 @@ func (f *Fake) CreateDBClusterSnapshot(_ context.Context, in *rds.CreateDBCluste
 		return nil, err
 	}
 	source := aws.ToString(in.DBClusterIdentifier)
-	if f.findCluster(source) == nil {
+	db := f.findCluster(source)
+	if db == nil {
 		return nil, &rdstypes.DBClusterNotFoundFault{Message: aws.String("DBCluster " + source + " not found")}
+	}
+	if state, _ := f.stateLocked(KindCluster, source); state != "available" {
+		return nil, clusterStateFault(db.ID, state)
 	}
 	if f.findSnapshot(KindCluster, name) >= 0 {
 		return nil, &rdstypes.DBClusterSnapshotAlreadyExistsFault{Message: aws.String("DBClusterSnapshot " + name + " already exists")}
