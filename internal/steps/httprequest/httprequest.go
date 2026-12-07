@@ -307,6 +307,11 @@ func (l *leg) send() (record, *queue.Outcome) {
 		// failed leg here would contradict it and release the run.
 		l.env.Log("error", "The request could not be recorded; it was not sent.")
 		return rec, unknown("could not record the request", "recording the request failed: "+err.Error())
+	case refusal != nil:
+		// The connection failed before anything was written, but Do did not record
+		// the operation as failed because the leg was stopped at the same moment.
+		l.env.Log("error", "The leg was stopped while connecting; the request was most likely not sent, and it is not sent again.")
+		return rec, unknown(fmt.Sprintf("the leg was stopped while connecting to %s: the request was most likely not sent, but it is not recorded as failed, so it was not sent again", l.target), "")
 	default:
 		l.env.Log("error", "No answer came; the request may have been received, so it is not sent again.")
 		return rec, unknown(fmt.Sprintf("no answer from %s: the request may have been received, so it was not sent again", l.target), "")

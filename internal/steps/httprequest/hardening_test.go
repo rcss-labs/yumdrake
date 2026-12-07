@@ -8,15 +8,30 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
+	"os/exec"
 	"strings"
 	"sync/atomic"
 	"testing"
 )
 
+const proxyChildFlag = "YUMDRAKE_TEST_PROXY_CHILD"
+
 // The environment's proxy is never used: with every proxy variable set, the
 // target gets the request and the proxy sees nothing. (The target is a name, as
 // the standard library never proxies localhost and literal loopback addresses.)
+//
+// The standard library reads the proxy variables once per process, so earlier
+// tests would fix them empty: the check runs in a fresh process of the test binary.
 func TestNoProxyFromTheEnvironmentIsUsed(t *testing.T) {
+	if os.Getenv(proxyChildFlag) == "" {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestNoProxyFromTheEnvironmentIsUsed$", "-test.count=1") //nolint:gosec // re-executes this test binary
+		cmd.Env = append(os.Environ(), proxyChildFlag+"=1")
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("the check in a fresh process failed: %v\n%s", err, output)
+		}
+		return
+	}
 	var proxied atomic.Int64
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		proxied.Add(1)
@@ -110,7 +125,11 @@ func TestAConnectFailureWhileTheLegIsStoppedIsUnknownLikeTheNextAttemptWillBe(t 
 		cancel()
 		return nil, &net.DNSError{Err: "no such host", Name: "nosuch.test", IsNotFound: true}
 	}
-	f.want(f.run(), "unknown")
+	out := f.run()
+	f.want(out, "unknown")
+	if want := "the leg was stopped while connecting to http://nosuch.test:8080/api: the request was most likely not sent, but it is not recorded as failed, so it was not sent again"; out.FailureShort != want {
+		t.Errorf("short = %q, want %q", out.FailureShort, want)
+	}
 	if opState(f) != "intended" {
 		t.Errorf("the operation is %q", opState(f))
 	}
