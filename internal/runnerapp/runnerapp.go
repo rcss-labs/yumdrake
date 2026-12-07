@@ -341,6 +341,8 @@ func resolveDeps(cfg config.Runner, pool *pgxpool.Pool, id identity, copies arti
 		},
 		SecretsAccount: cfg.JobSecretsAccount,
 		SecretsPrefix:  cfg.JobSecretsPrefix,
+
+		HTTPRequestAllow: cfg.HTTPRequestAllow,
 		GitHub: func(ctx context.Context, owner string) (resolve.Source, error) {
 			client, err := githubClient(ctx, owner)
 			if err != nil {

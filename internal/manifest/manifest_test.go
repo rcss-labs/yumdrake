@@ -371,3 +371,22 @@ func TestAnEntrypointReachesTheAPIAndTheIdentity(t *testing.T) {
 		t.Error("an entrypoint does not change the identity an approver approves")
 	}
 }
+
+func TestIdentityChangesWithHTTPRequestFields(t *testing.T) {
+	build := func(mutate func(*StepPlan)) Manifest {
+		step := StepPlan{Name: "notify", Use: "http-request", Method: "POST", URL: "https://status.example.com/hook", Headers: map[string]string{"X-Env": "dev"}, Body: `{"ok":true}`, ExpectStatus: 200}
+		mutate(&step)
+		return Manifest{RunID: 1, Environment: "dev", Services: []Service{{Name: "api", Steps: []StepPlan{step}}}}
+	}
+	base := Identity(build(func(*StepPlan) {}))
+	for name, mutate := range map[string]func(*StepPlan){
+		"method":       func(s *StepPlan) { s.Method = "PUT" },
+		"header value": func(s *StepPlan) { s.Headers = map[string]string{"X-Env": "prod"} },
+		"extra header": func(s *StepPlan) { s.Headers = map[string]string{"X-Env": "dev", "X-A": "b"} },
+		"body":         func(s *StepPlan) { s.Body = `{"ok":false}` },
+	} {
+		if Identity(build(mutate)) == base {
+			t.Errorf("%s did not change the identity: an approver approves what is sent", name)
+		}
+	}
+}

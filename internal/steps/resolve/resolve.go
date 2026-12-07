@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/netip"
 	"sort"
 	"strings"
 	"sync"
@@ -36,6 +37,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/awsx"
 	"github.com/rcss-labs/yumdrake/internal/engine"
 	"github.com/rcss-labs/yumdrake/internal/github"
+	"github.com/rcss-labs/yumdrake/internal/hostrules"
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/runner"
@@ -125,6 +127,13 @@ type Deps struct {
 	// SecretsPrefix (YUMDRAKE_SECRETS_PREFIX) are what a pinned ARN must match.
 	SecretByName                  func(ctx context.Context, name string) (store.Secret, error)
 	SecretsAccount, SecretsPrefix string
+	// HTTPRequestAllow is the operator's list of private addresses an
+	// http-request step may call (YUMDRAKE_HTTP_REQUEST_ALLOW); the plan's DNS
+	// check judges every address of the URL's host against it.
+	HTTPRequestAllow hostrules.Rules
+	// HTTPRequestLookup resolves a host for that check; nil means the system
+	// resolver. Tests set it to avoid the network.
+	HTTPRequestLookup func(ctx context.Context, host string) ([]netip.Addr, error)
 	// BucketRegion learns the region of a bucket; nil means awsx.BucketRegion.
 	BucketRegion func(ctx context.Context, bucket string) string
 	// PromoteMaxBytes is the largest image an ecr-promote plan accepts
