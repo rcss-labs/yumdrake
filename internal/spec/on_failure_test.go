@@ -107,20 +107,25 @@ func TestOnFailureRefusals(t *testing.T) {
 }
 
 func TestOnFailureAllowsRunTaskAndTheRest(t *testing.T) {
-	_, problems := ParseJob("jobs/frontend.yaml", []byte(onFailureJob(`  steps:
+	// Two jobs, because on_failure takes at most 10 steps.
+	for _, block := range []string{`  steps:
     - {name: a, use: ecs-run-task, group: site, command: [x]}
     - {name: b, use: ecs-restart, group: site}
     - {name: c, use: ecs-scale, group: site, desired: 1}
     - {name: d, use: ec2-action, group: site, do: start}
+    - {name: j, use: ssm-command, group: site, command: x}
     - {name: e, use: asg-action, group: site, do: start}
     - {name: f, use: lambda-invoke, group: site}
     - {name: i, use: cf-origin, group: site, distribution: "arn:aws:cloudfront::111111111111:distribution/E1", behaviour: "/app/*", origin: green}
     - {name: h, use: github-workflow, group: site, repo: example-org/e2e, workflow: smoke.yml}
     - {name: g, use: cf-invalidation, group: site, distribution: "arn:aws:cloudfront::111111111111:distribution/E1", paths: ["/*"]}
-    - {name: j, use: rds-action, group: site, do: stop}
-`)))
-	if len(problems) > 0 {
-		t.Fatalf("problems: %v", problems)
+`, `  steps:
+    - {name: k, use: rds-action, group: site, do: stop}
+`} {
+		_, problems := ParseJob("jobs/frontend.yaml", []byte(onFailureJob(block)))
+		if len(problems) > 0 {
+			t.Fatalf("problems: %v", problems)
+		}
 	}
 }
 

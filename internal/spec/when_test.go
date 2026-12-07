@@ -60,6 +60,7 @@ func TestStepRunsFor(t *testing.T) {
 		{"rds without block, when true", Step{Use: "rds-action", When: `{label} == "prod"`}, plain, false},
 		{"rds with block, when false", Step{Use: "rds-action", When: `{label} == "dev"`}, ServiceEnv{RDS: &TagSelector{}}, false},
 		{"rds with block, when true", Step{Use: "rds-action", When: `{label} == "prod"`}, ServiceEnv{RDS: &TagSelector{}}, true},
+		{"ssm-command without block, when true", Step{Use: "ssm-command", When: `{label} == "prod"`}, plain, false},
 	}
 	for _, tc := range cases {
 		got, err := tc.step.RunsFor(tc.env, values)

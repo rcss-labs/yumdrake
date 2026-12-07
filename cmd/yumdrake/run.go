@@ -471,6 +471,8 @@ func describeAction(step stepmf.StepPlan) string {
 		return describeInstances(step)
 	case "rds-action":
 		return describeDatabases(step)
+	case "ssm-command":
+		return describeSSMCommand(step)
 	case "asg-action":
 		return describeGroups(step)
 	case "lambda-deploy":
@@ -676,6 +678,32 @@ func databaseAction(do string, database stepmf.PinnedDatabase) string {
 		return "snapshot " + database.Snapshot
 	}
 	return ""
+}
+
+// describeSSMCommand words an ssm-command step: how many instances run the
+// command at once and for how long, each instance with its platform and ping
+// status, the command lines as written and the env entries as written.
+func describeSSMCommand(step stepmf.StepPlan) string {
+	text := fmt.Sprintf("Run a command on %s (%d at a time, timeout %s)", plural(len(step.Instances), "EC2 instance", "EC2 instances"), step.MaxConcurrency, step.CommandTimeout)
+	for _, instance := range step.Instances {
+		name := instance.ID
+		if instance.Name != "" {
+			name += " " + instance.Name
+		}
+		text += fmt.Sprintf("\n      %s, %s, %s, ping %s", name, instance.State, orDash(instance.Platform), orDash(instance.PingStatus))
+	}
+	for _, line := range strings.Split(strings.TrimRight(step.Shell, "\n"), "\n") {
+		text += "\n      " + line
+	}
+	names := make([]string, 0, len(step.Env))
+	for name := range step.Env {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		text += fmt.Sprintf("\n      %s=%s", name, step.Env[name])
+	}
+	return text + "\n      Runs as root on each instance. Not restorable."
 }
 
 // ruleKind is how a rule says when it fires.

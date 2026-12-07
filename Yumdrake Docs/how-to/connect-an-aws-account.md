@@ -30,6 +30,14 @@ For jobs that use `ec2-action` or `asg-action`, set `enable_ec2_actions` or `ena
 
 For jobs that use `rds-action`, set `enable_rds_actions` to `true` in the target account's Terraform (default false). It adds to the deployment role: `rds:DescribeDBInstances`, `rds:DescribeDBClusters`, `rds:StopDBInstance`, `rds:StartDBInstance`, `rds:RebootDBInstance`, `rds:StopDBCluster`, `rds:StartDBCluster`, `rds:DescribeDBSnapshots`, `rds:DescribeDBClusterSnapshots`, `rds:CreateDBSnapshot` and `rds:CreateDBClusterSnapshot`. `rds:AddTagsToResource` is added only for the tags written in the snapshot's create call, and it is scoped to snapshot ARNs. There is no delete action, so Yumdrake cannot delete a snapshot. A missing permission fails the plan check with the action's name.
 
+For jobs that use `ssm-command`, set `enable_ssm_command` to `true` in the target account's Terraform (default false) and set `ssm_command_instance_tag` to the tag key and value that the instances must carry. The deployment role then gets:
+
+- `ssm:SendCommand` on the document `arn:aws:ssm:<region>::document/AWS-RunShellScript` and on instances that carry that tag only (the condition is `ssm:resourceTag/<key>`);
+- `ssm:CancelCommand`; and
+- `ssm:DescribeInstanceInformation`, `ssm:ListCommands`, `ssm:ListCommandInvocations` and `ssm:GetCommandInvocation` on `*`, because AWS does not take a narrower resource for these reads.
+
+The `ec2` block of the step is read with `ec2:DescribeInstances`, which `enable_ec2_actions` adds. Each instance needs the SSM agent and an instance profile that allows the agent to reach Systems Manager. Anyone who can write a job file can run a command as root on the tagged instances; read [What ssm-command can reach](../security.md#what-ssm-command-can-reach) before you tag an instance.
+
 For jobs that use `events-rule`, set `enable_events_rules` to `true` (default false). It adds `events:ListRules`, which cannot be limited to a resource, and `events:ListTagsForResource`, `events:DescribeRule`, `events:DisableRule`, `events:EnableRule`, `events:TagResource` and `events:UntagResource` on the rules of the account (any region, any event bus). Be aware that this lets the deployment role switch off any rule of the account.
 
 ### Run locations for run-code

@@ -142,6 +142,8 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 			s.planInstances(ctx, expanded, &plan)
 		case step.Use == "rds-action":
 			s.planDatabases(ctx, expanded, &plan)
+		case step.Use == "ssm-command":
+			s.planCommand(ctx, expanded, &plan)
 		case step.Use == "asg-action":
 			s.planGroups(ctx, expanded, &plan)
 		case step.Use == "lambda-deploy":
@@ -290,7 +292,7 @@ func (s *serviceRun) stepPlanOf(step spec.Step) manifest.StepPlan {
 		plan.Distribution = step.Distribution
 	case "verify":
 		plan.URL, plan.ExpectStatus, plan.ExpectText, plan.Health = step.URL, step.EffectiveExpectStatus(), step.ExpectText, step.Health
-	case "ec2-action":
+	case "ec2-action", "ssm-command":
 		if selector := s.t.env.EC2; selector != nil {
 			plan.Region, plan.Tags = selector.Region, selector.Tags
 		}

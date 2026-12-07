@@ -43,6 +43,8 @@ export function intendedOperation(leg: RunLeg, use: string): string {
     // The sentence covers every do value, because the leg does not say which one the step runs.
     case 'rds-action':
       return `Stop, start, reboot or snapshot the RDS databases of ${leg.service} (check their state in the RDS console; for a snapshot, check whether a snapshot named yumdrake-<run id>-<database> exists)`
+    case 'ssm-command':
+      return `Run a command on the EC2 instances of ${leg.service} (look up the command in Systems Manager Run Command history by its comment "yumdrake run … leg …"; it may have run on some instances, and Yumdrake never sends it again)`
     case 'asg-action':
       return `Stop, start, resize or refresh the Auto Scaling groups of ${leg.service} (check the groups' sizes and instance refreshes in the EC2 console)`
     case 'ecr-promote':

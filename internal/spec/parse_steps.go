@@ -136,6 +136,8 @@ func (p *parser) step(n *yaml.Node) Step {
 		p.slackMessageStep(n, fields, &step)
 	case "run-job":
 		p.runJobStep(n, fields, &step)
+	case "ssm-command":
+		p.ssmCommandStep(n, fields, &step)
 	}
 	if node := fields["retry"]; node != nil {
 		step.Retry = p.retry(node, &step)
@@ -778,7 +780,7 @@ func (p *parser) runCodeStep(n *yaml.Node, fields map[string]*yaml.Node, step *S
 		}
 	}
 	if node := fields["env"]; node != nil {
-		step.Env = p.runCodeEnv(node)
+		step.Env = p.runCodeEnv(node, maxEnvEntries)
 	}
 	if node := fields["secrets"]; node != nil {
 		step.Secrets = p.runCodeSecrets(node, step.Env)
@@ -819,6 +821,38 @@ func (p *parser) runCodeStep(n *yaml.Node, fields map[string]*yaml.Node, step *S
 	}
 }
 
+// ssmCommandStep reads an ssm-command step: command (one text of 1 to 8000
+// characters with no NUL byte; written out, so no placeholders), env (the
+// run-code rules, at most 20 entries), max_concurrency (1 to 50, default 1) and
+// timeout (30s to 1h per instance, default 10m).
+func (p *parser) ssmCommandStep(n *yaml.Node, fields map[string]*yaml.Node, step *Step) {
+	if node := p.require(fields, n, "command"); node != nil {
+		if node.Kind == yaml.SequenceNode {
+			p.add(node.Line, "command of an ssm-command step is one text, not a list: write the lines in a block (command: |)")
+		} else {
+			step.Shell = p.text(node, "command")
+			if length := utf8.RuneCountInString(step.Shell); length > SSMCommandMaxChars {
+				p.add(node.Line, "command is %d characters, at most %d are allowed", length, SSMCommandMaxChars)
+			} else if strings.ContainsRune(step.Shell, 0) {
+				p.add(node.Line, "command must not contain a NUL byte")
+			}
+		}
+	}
+	if node := fields["env"]; node != nil {
+		step.Env = p.runCodeEnv(node, SSMEnvMax)
+	}
+	if node := fields["max_concurrency"]; node != nil {
+		step.MaxConcurrency = p.integer(node, "max_concurrency", SSMDefaultConcurrency, SSMConcurrencyMax)
+	} else {
+		step.MaxConcurrency = SSMDefaultConcurrency
+	}
+	if node := fields["timeout"]; node == nil {
+		step.Timeout = SSMDefaultTimeout
+	} else if step.Timeout < SSMTimeoutMin || step.Timeout > SSMTimeoutMax {
+		p.add(node.Line, "timeout %s is outside 30s to 1h on an ssm-command step", step.Timeout)
+	}
+}
+
 // runIn reads the name of a run location: written out, no placeholders.
 func (p *parser) runIn(n *yaml.Node, step *Step) string {
 	value := p.text(n, "run_in")
@@ -833,13 +867,15 @@ func (p *parser) runIn(n *yaml.Node, step *Step) string {
 	return value
 }
 
-func (p *parser) runCodeEnv(n *yaml.Node) map[string]string {
+// runCodeEnv reads env: at most maxEntries entries, each a name and a template
+// value (run-code and ssm-command take the same rules, with their own limit).
+func (p *parser) runCodeEnv(n *yaml.Node, maxEntries int) map[string]string {
 	fields := p.fields(n, "env")
 	if fields == nil {
 		return nil
 	}
-	if len(fields) > maxEnvEntries {
-		p.add(n.Line, "env has %d entries, at most %d are allowed", len(fields), maxEnvEntries)
+	if len(fields) > maxEntries {
+		p.add(n.Line, "env has %d entries, at most %d are allowed", len(fields), maxEntries)
 	}
 	env := make(map[string]string, len(fields))
 	for _, key := range p.orderedKeys(n) {

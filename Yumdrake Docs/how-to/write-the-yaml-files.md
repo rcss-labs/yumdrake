@@ -225,7 +225,7 @@ A step that acts on an ECS service, such as `ecs-deploy`, cannot run for a servi
 
 ### Blocks: ec2, asg and events
 
-A service can also be a set of EC2 instances, Auto Scaling groups or EventBridge rules that you find by tag. This is how a job stops a jump host at night, or resizes a group, without naming each machine.
+A service can also be a set of EC2 instances, Auto Scaling groups or EventBridge rules that you find by tag. This is how a job stops a jump host at night, runs a command on the machines, or resizes a group, without naming each machine.
 
 ```yaml
 apiVersion: yumdrake/v1
@@ -1125,6 +1125,45 @@ A database that is busy (for example `backing-up` or `modifying`) gets no call w
 > - A stopped database still costs its storage and backups.
 > - Yumdrake never deletes snapshots. An AWS account holds 100 manual snapshots per region by default; delete old yumdrake-… snapshots yourself or with a lifecycle of your own.
 > - `start` starts every stopped database the tags select, including one somebody stopped by hand.
+
+### Action: ssm-command
+
+`ssm-command` runs one shell command on the EC2 instances that a service's `ec2` block selects by tag, through AWS Systems Manager, and waits until every instance has run it successfully. Use it for a small change on a machine, such as reloading a web server or restarting a unit.
+
+```yaml
+steps:
+  - name: reload-nginx
+    use: ssm-command
+    group: jumphosts
+    command: sudo systemctl reload nginx
+    env:
+      RELEASE: "{version}"        # read in the command as $RELEASE
+    max_concurrency: 1            # the default
+    timeout: 2m                   # per instance
+```
+
+| Field | What it does |
+| --- | --- |
+| `command` | The command, as one text. For several lines use a block: `command: \|`. It is plain text and never a template: the braces are the shell's, and nothing is filled in. |
+| `env` | Up to 20 variables for the command. The command reads each one as `$NAME`. Values can hold placeholders, and they are always data to the shell: the runner quotes them. |
+| `max_concurrency` | How many instances run the command at once: 1 to 50, default 1. |
+| `timeout` | How long the command may run on one instance: 30 seconds to 1 hour, default 10 minutes. |
+
+The `command` is never a template, so write `${HOME}` or `{ ...; }` as you would in a shell script. Values go in `env` and nowhere else; a value with quotes, spaces or `$` is still one value. Put a secret in neither: let the command read it with the instance's own role.
+
+The command runs as **root** on each instance. Anyone who can change the job, a steps file it includes, or the `ec2` tags of the service can run it, so protect those files and use the environment's approvals. [What ssm-command can reach](../security.md#what-ssm-command-can-reach) explains what limits it.
+
+The plan lists the instances, with their ID, `Name` tag, platform and whether they are online, and shows the command in full, the `env` names and values, `max_concurrency`, the timeout and the longest time the step can take. It fails before anything runs when an instance is not managed by Systems Manager, when an instance is not Linux (Windows and macOS are refused), when the command with its `env` is larger than 61440 bytes once filled in, or when the longest time is more than 6 hours. An instance that is listed but not online yet is only a note: the run waits up to 2 minutes for it and fails if it does not come online.
+
+When the step runs, one command goes to exactly the instances the plan listed. It is never sent to whatever carries the tags at that moment, and if the set changed since planning, the step fails with `the instances changed since planning` and sends nothing. With `max_concurrency` above 1, instances run it in groups; after the first failure no further instance is started.
+
+The run log shows, for each instance, a header such as `i-0abc (jump-1): Success, exit 0`, followed by the last 50 lines of its output. Lines are cut to 1000 bytes. Everyone who can see the run can read them, so do not print secrets.
+
+**Never twice.** A command is sent once. If Yumdrake does not get an answer to the send, it looks for the command in Systems Manager by its comment: if it is there, the run carries on with it; if it is still not there after a second look, the leg ends unknown and nothing was sent. You then decide, as for any unknown outcome (see [Handle a failed or unknown run](handle-a-failed-or-unknown-run.md)).
+
+**Locks and Restore.** The step shares the lock of `ec2-action` for the same tags: a run of one waits for a run of the other. A command cannot be restored, because Yumdrake cannot know what it changed. The plan says `Runs as root on each instance. Not restorable.`
+
+**Access.** The deployment role of the environment's account needs the Systems Manager permissions for the instances. In the Terraform example set `enable_ssm_command = true` and `ssm_command_instance_tag` in the target account. See [Connect an AWS account](connect-an-aws-account.md).
 
 ### Action: asg-action
 
@@ -2334,6 +2373,23 @@ steps:
 
 This job asks for no version. To clear the cache after a publish, put the same step at the end of the publishing job, with `needs` on the publish step, as in the first recipe.
 
+### Reload a web server on its instances
+
+Reloads nginx on every jump host of the group, one at a time, and stops at the first failure.
+
+```yaml
+groups:
+  jumphosts:
+    services: [jumphost]
+
+steps:
+  - name: reload-nginx
+    use: ssm-command
+    group: jumphosts
+    command: sudo systemctl reload nginx
+    timeout: 2m
+```
+
 ## Check your files
 
 Check the files on your own computer before you push them. The `yumdrake` command line does this without connecting to anything:
@@ -2445,7 +2501,7 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `approval.slack` | No | A channel starting with `#`, in quotes, or `none`. |
 | `notify.slack` | No | A channel name starting with `#`, in quotes. Also used for approval messages when `approval.slack` is not set. |
 | `steps[].name` | Yes | A name, unique in the job. |
-| `steps[].use` | Yes | An action: `copy-config`, `ecr-promote`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ecs-scale`, `ecs-run-task`, `log-check`, `ec2-action`, `asg-action`, `events-rule`, `lambda-deploy`, `lambda-invoke`, `github-workflow`, `s3-action`, `run-code`, `s3-publish`, `cf-invalidation` or `slack-message`. |
+| `steps[].use` | Yes | An action: `copy-config`, `ecr-promote`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ecs-scale`, `ecs-run-task`, `log-check`, `ec2-action`, `ssm-command`, `asg-action`, `events-rule`, `lambda-deploy`, `lambda-invoke`, `github-workflow`, `s3-action`, `run-code`, `s3-publish`, `cf-invalidation` or `slack-message`. |
 | `steps[].alias`, `steps[].qualifier`, `steps[].payload` | No | `alias` on `lambda-deploy`; `qualifier` and `payload` on `lambda-invoke`. See [Action: lambda-deploy](#action-lambda-deploy). |
 | `steps[].group` | Yes | A group id from `groups`. |
 | `steps[].needs` | No | Step names, or mappings with `step` and `scope` (`step` or `service`). |
@@ -2462,6 +2518,7 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `steps[].watch` | With `log-check` | A duration from `1m` to `1h`. |
 | `steps[].max` | No | On `log-check`: how many matching lines are allowed, 0 to 10000, default 0. (On `asg-action` `set` and `ecs-scale` it is a size: see above.) |
 | `steps[].command` | With `ecs-run-task` | A list of 1 to 50 texts of at most 1024 characters; placeholders in each. One item is one argument. |
+| `steps[].command`, `env`, `max_concurrency` | With `ssm-command` | `command` is one text (1 to 8000 characters), plain text and never a template. `env` is at most 20 variables, read as `$NAME`. `max_concurrency` is 1 to 50, default 1. |
 | `steps[].container` | No | `ecs-run-task` only: the container that runs `command`. Left out: the only essential container. |
 | `steps[].entrypoint` | No | `ecs-run-task` only: a list of 1 to 10 texts of at most 1024 characters that replaces the container's entrypoint. Written out: no placeholders. |
 | `steps[].from` | With `get`, `put` and `s3-publish` | `get`: an S3 location. `put` and `s3-publish`: a workspace path. Placeholders only in an S3 location. |

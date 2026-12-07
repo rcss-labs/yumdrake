@@ -20,6 +20,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/lambda"
 	"github.com/aws/aws-sdk-go-v2/service/rds"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/ssm"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 	"github.com/aws/smithy-go"
 
@@ -138,6 +139,17 @@ type EventsAPI interface {
 	UntagResource(ctx context.Context, in *eventbridge.UntagResourceInput, opts ...func(*eventbridge.Options)) (*eventbridge.UntagResourceOutput, error)
 }
 
+// SSMAPI is the part of the Systems Manager client the ssm-command plan and
+// executor use. *ssm.Client satisfies it.
+type SSMAPI interface {
+	DescribeInstanceInformation(ctx context.Context, in *ssm.DescribeInstanceInformationInput, opts ...func(*ssm.Options)) (*ssm.DescribeInstanceInformationOutput, error)
+	SendCommand(ctx context.Context, in *ssm.SendCommandInput, opts ...func(*ssm.Options)) (*ssm.SendCommandOutput, error)
+	ListCommands(ctx context.Context, in *ssm.ListCommandsInput, opts ...func(*ssm.Options)) (*ssm.ListCommandsOutput, error)
+	ListCommandInvocations(ctx context.Context, in *ssm.ListCommandInvocationsInput, opts ...func(*ssm.Options)) (*ssm.ListCommandInvocationsOutput, error)
+	GetCommandInvocation(ctx context.Context, in *ssm.GetCommandInvocationInput, opts ...func(*ssm.Options)) (*ssm.GetCommandInvocationOutput, error)
+	CancelCommand(ctx context.Context, in *ssm.CancelCommandInput, opts ...func(*ssm.Options)) (*ssm.CancelCommandOutput, error)
+}
+
 // STSAPI is the part of the STS client the steps use: asking which account a
 // credential signs in to. *sts.Client satisfies it.
 type STSAPI interface {
@@ -163,6 +175,8 @@ type Clients struct {
 	Events EventsAPI
 	// RDS is only used for rds-action steps.
 	RDS RDSAPI
+	// SSM is only used for ssm-command steps.
+	SSM SSMAPI
 }
 
 // NewClients builds the SDK clients over cfg. S3 uses path-style addressing
@@ -184,6 +198,7 @@ func NewClients(cfg aws.Config, o awsx.Options) Clients {
 		Lambda:      lambda.NewFromConfig(cfg),
 		Events:      eventbridge.NewFromConfig(cfg),
 		RDS:         rds.NewFromConfig(cfg),
+		SSM:         ssm.NewFromConfig(cfg),
 	}
 }
 

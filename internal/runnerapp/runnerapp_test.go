@@ -12,10 +12,12 @@ import (
 	"fmt"
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/runner/runnertest"
+	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/steps/lambdainvoke"
 	"github.com/rcss-labs/yumdrake/internal/steps/outputguard"
 	"github.com/rcss-labs/yumdrake/internal/steps/resolve"
 	"github.com/rcss-labs/yumdrake/internal/steps/runcode"
+	"github.com/rcss-labs/yumdrake/internal/steps/ssmcommand"
 	"github.com/rcss-labs/yumdrake/internal/store"
 	"strings"
 	"testing"
@@ -37,7 +39,10 @@ func (plainExecutor) Execute(context.Context, runner.Env, queue.Claimed) queue.O
 func TestEveryActionWithFixedOutputsIsGuardedAndNoOtherIs(t *testing.T) {
 	registered := recordingRegistrar{}
 	g := guardingRegistrar{Registrar: registered}
-	withOutputs := []string{"lambda-deploy", "lambda-invoke", "ecs-run-task", "ecs-deploy", "s3-publish", "ecr-promote", "git-checkout", "github-workflow"}
+	withOutputs := []string{"lambda-deploy", "lambda-invoke", "ecs-run-task", "ecs-deploy", "s3-publish", "ecr-promote", "git-checkout", "github-workflow", "rds-action"}
+	if len(spec.FixedOutputs("ssm-command", "")) > 0 { // once the spec lists its outputs
+		withOutputs = append(withOutputs, "ssm-command")
+	}
 	others := []string{"run-code", "verify", "slack-message", "restore-lambda", "restore-publish", "ecs-restart", "resolve"}
 	for _, kind := range append(append([]string{}, withOutputs...), others...) {
 		g.Register(kind, plainExecutor{})
@@ -119,5 +124,26 @@ func TestTheRegisteredLambdaInvokeMasksTheAnswerAndReadsEachSecretOnce(t *testin
 	}
 	if sm.reads != 1 {
 		t.Errorf("the secret was read %d times, want once for the leg", sm.reads)
+	}
+}
+
+// The registered ssm-command executor masks what the instances print with the
+// secrets of the run, reading each secret once.
+func TestTheSSMCommandMaskerHidesTheRunsSecrets(t *testing.T) {
+	sm := &secretsManager{}
+	m := manifest.Manifest{Services: []manifest.Service{{Name: "orders", Steps: []manifest.StepPlan{
+		{Name: "build", Use: "run-code", Secrets: []manifest.PlannedSecret{{Env: "PW", Name: "pw", ARN: "arn:aws:secretsmanager:eu-west-1:123456789012:secret:yumdrake-jobs/pw-AbC123"}}},
+	}}}}
+	raw, _ := json.Marshal(m)
+	deps := ssmCommandDeps(ssmcommand.Deps{}, sm)
+	if deps.Masker == nil {
+		t.Fatal("ssm-command has no masker")
+	}
+	mask, err := deps.Masker(context.Background(), raw)
+	if err != nil || mask == nil {
+		t.Fatalf("masker is nil: %v, err %v", mask == nil, err)
+	}
+	if got := mask("pw is hunter2-value"); got != "pw is ***" {
+		t.Errorf("masked = %q", got)
 	}
 }

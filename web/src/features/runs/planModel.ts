@@ -238,6 +238,42 @@ function rdsWords(step: PlanStep): Pick<StepDescription, "headline" | "details">
   };
 }
 
+const SSM_DEFAULT_TIMEOUT = 10 * 60e9;
+/** Added to each wave's timeout for the send and the wait for the results, as the executor does. */
+const SSM_WAVE_SLACK = 60e9;
+
+/** Plain words for an ssm-command: where it runs, the command as written, its env and how the instances are paced. */
+function ssmCommandWords(step: PlanStep): Pick<StepDescription, "headline" | "details"> {
+  const instances = step.instances ?? [];
+  const concurrency = step.max_concurrency ?? 1;
+  const timeout = step.command_timeout ?? SSM_DEFAULT_TIMEOUT;
+  const waves = Math.ceil(instances.length / concurrency);
+  const longest = waves * (timeout + SSM_WAVE_SLACK);
+  const instanceLines = instances.map((instance) => {
+    const managed = instance.platform
+      ? [instance.platform, instance.ping_status].filter(Boolean)
+      : ["not managed by Systems Manager"];
+    const label = instance.name ? `${instance.id} ${instance.name}` : instance.id;
+    return `${label}, ${[instance.state, ...managed].join(", ")}`;
+  });
+  const commandLines = (step.shell ?? "").split("\n");
+  const envLines = Object.entries(step.env ?? {}).map(
+    ([name, value]) => `${name}=${step.fill_in?.includes(`env ${name}`) ? shownOutputs(value) : value}`,
+  );
+  return {
+    headline: `Run a command on ${noun(instances.length, "EC2 instance", "EC2 instances")}`,
+    details: [
+      ...instanceLines,
+      ...commandLines,
+      ...envLines,
+      `${concurrency} at a time`,
+      `timeout ${formatDuration(timeout)}`,
+      `Longest time: ${formatDuration(longest)}`,
+      "Runs as root on each instance. Not restorable.",
+    ],
+  };
+}
+
 function asgWords(step: PlanStep): Pick<StepDescription, "headline" | "details"> {
   const groups = step.groups ?? [];
   const lines = groups.map((group) => {
@@ -500,6 +536,8 @@ function describeAction(step: PlanStep): StepDescription {
       return { ...base, ...ec2Words(step), unreadable };
     case "rds-action":
       return { ...base, ...rdsWords(step), unreadable };
+    case "ssm-command":
+      return { ...base, ...ssmCommandWords(step), unreadable };
     case "asg-action":
       return { ...base, ...asgWords(step), unreadable };
     case "lambda-deploy":
