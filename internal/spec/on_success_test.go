@@ -106,6 +106,7 @@ func TestOnSuccessAndAlwaysAllowTheActionsOnFailureAllows(t *testing.T) {
     - {name: e, use: lambda-invoke, group: site}
     - {name: f, use: github-workflow, group: site, repo: example-org/e2e, workflow: smoke.yml}
     - {name: g, use: cf-invalidation, group: site, distribution: "arn:aws:cloudfront::111111111111:distribution/E1", paths: ["/*"]}
+    - {name: h, use: rds-action, group: site, do: stop}
 `)))
 		if len(problems) > 0 {
 			t.Fatalf("%s: problems: %v", block, problems)

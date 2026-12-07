@@ -117,6 +117,7 @@ func TestOnFailureAllowsRunTaskAndTheRest(t *testing.T) {
     - {name: i, use: cf-origin, group: site, distribution: "arn:aws:cloudfront::111111111111:distribution/E1", behaviour: "/app/*", origin: green}
     - {name: h, use: github-workflow, group: site, repo: example-org/e2e, workflow: smoke.yml}
     - {name: g, use: cf-invalidation, group: site, distribution: "arn:aws:cloudfront::111111111111:distribution/E1", paths: ["/*"]}
+    - {name: j, use: rds-action, group: site, do: stop}
 `)))
 	if len(problems) > 0 {
 		t.Fatalf("problems: %v", problems)
