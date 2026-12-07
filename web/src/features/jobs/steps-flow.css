@@ -1,0 +1,343 @@
+/* The Steps card: one lane per group, read left to right on shared columns sized by the container, so nothing scrolls.
+   The gaps between columns hold nothing but wires; step details open beside the diagram and never float over it. */
+.flow-card {
+  --flow-gap: 44px;
+}
+.flow-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 18px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.flow-head h2 {
+  margin: 0;
+  font-size: 15px;
+}
+.flow-view {
+  margin-left: auto;
+}
+.flow-empty {
+  padding: 12px 16px;
+}
+.flow-list {
+  padding: 12px 16px 16px;
+}
+
+.flow-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.flow-body-open {
+  grid-template-columns: minmax(0, 1fr) 340px;
+}
+.flow-pad {
+  padding: 14px 16px 16px;
+  min-width: 0;
+}
+.flow-canvas {
+  position: relative;
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr);
+  gap: 22px;
+}
+.flow-wires {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+}
+.flow-start {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--r);
+  background: var(--raised);
+  color: var(--ink2);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  white-space: nowrap;
+}
+.flow-lanes {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.flow-lane {
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--bg);
+  /* The bottom padding is the lane's channel: empty space where wires that skip a column or leave the lane run. */
+  padding: 10px 14px 24px;
+  min-width: 0;
+}
+/* The title stays inside the first column's width, so a wire in a gap never crosses it. */
+.flow-lane-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  margin-bottom: 10px;
+  width: calc((100% - (var(--cols) - 1) * var(--flow-gap)) / var(--cols));
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.flow-lane-label strong {
+  font-weight: 600;
+  font-size: 13.5px;
+}
+.flow-lane-label span {
+  color: var(--ink3);
+  font-size: 12px;
+}
+.flow-cols {
+  display: grid;
+  grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+  column-gap: var(--flow-gap);
+  row-gap: 30px;
+  align-items: center;
+}
+.flow-col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.flow-node {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  padding: 7px 10px 8px;
+  text-align: left;
+  background: var(--surface);
+  border: 1px solid var(--line2);
+  border-radius: var(--r);
+  color: var(--ink);
+  cursor: pointer;
+  transition: border-color 0.12s, box-shadow 0.12s, opacity 0.12s;
+}
+.flow-node-when {
+  border-style: dashed;
+}
+.flow-act {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--ink3);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+.flow-act i,
+.flow-dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  border: 1.5px solid var(--ink3);
+}
+.flow-node[data-effect="changes"] .flow-act i,
+.flow-dot-filled {
+  background: var(--ink2);
+  border-color: var(--ink2);
+}
+.flow-when {
+  margin-left: auto;
+  padding: 0 6px;
+  border-radius: 99px;
+  background: var(--raised);
+  color: var(--ink2);
+  font-family: inherit;
+  font-size: 11px;
+}
+.flow-name {
+  font-weight: 500;
+  font-size: 13.5px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.flow-node:hover {
+  border-color: var(--ink3);
+}
+.flow-node:focus-visible,
+.flow-chip:focus-visible,
+.flow-close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.flow-node-sel {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--run-b);
+}
+.flow-node-rel {
+  border-color: var(--accent);
+}
+.flow-focus .flow-node:not(.flow-node-sel):not(.flow-node-rel) {
+  opacity: 0.55;
+}
+
+.flow-wire {
+  fill: none;
+  stroke: var(--mute);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+.flow-wire-on {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+.flow-wire-whole {
+  stroke-dasharray: 5 4;
+}
+.flow-arrow {
+  fill: var(--mute);
+}
+.flow-arrow-on {
+  fill: var(--accent);
+}
+
+.flow-detail {
+  position: relative;
+  min-width: 0;
+  padding: 14px 16px 16px;
+  border-left: 1px solid var(--line);
+}
+.flow-detail h3 {
+  margin: 2px 28px 10px 0;
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.flow-detail-act {
+  color: var(--ink3);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.flow-detail dl {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  gap: 6px 10px;
+  margin: 0 0 12px;
+  font-size: 13px;
+}
+.flow-detail dt {
+  color: var(--ink3);
+}
+.flow-detail dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.flow-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.flow-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--ink3);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+.flow-close:hover {
+  background: var(--raised);
+  color: var(--ink);
+}
+.flow-chip {
+  display: inline-block;
+  margin: 0 4px 4px 0;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: var(--raised);
+  color: var(--ink);
+  font-size: 12px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.flow-chip:hover {
+  background: var(--run-b);
+  color: var(--run-t);
+}
+
+.flow-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--line);
+  color: var(--ink3);
+  font-size: 12.5px;
+}
+.flow-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.flow-legend svg {
+  width: 30px;
+  height: 8px;
+}
+
+/* Narrow: the columns stack top to bottom and wires are drawn downwards. */
+@media (max-width: 720px) {
+  .flow-canvas {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .flow-start {
+    display: none;
+  }
+  .flow-lane {
+    /* The left padding holds the vertical track of wires that skip a row or leave the lane. */
+    padding-left: 30px;
+  }
+  .flow-lane-label {
+    width: auto;
+  }
+  .flow-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .flow-col {
+    flex-direction: row;
+  }
+  .flow-col:empty {
+    display: none;
+  }
+  .flow-col .flow-node {
+    flex: 1;
+  }
+}
+@media (max-width: 900px) {
+  .flow-body-open {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .flow-detail {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .flow-node {
+    transition: none;
+  }
+}

@@ -78,6 +78,13 @@ function makeTwoGroupJob() {
 const definitionPanel = () =>
   screen.findByRole("tabpanel", { name: "Definition" });
 
+// The Steps card opens as a diagram; its List view shows every fact of every step.
+const listPanel = async () => {
+  const panel = await definitionPanel();
+  await userEvent.click(within(panel).getByRole("button", { name: "List" }));
+  return panel;
+};
+
 describe("the job page", () => {
   it("opens the job of its own id and shows nothing of another job for an old numeric address", async () => {
     renderJob("/jobs/3");
@@ -179,7 +186,7 @@ describe("the job page", () => {
   it("lists groups, services and steps with the dependency wording for both scopes", async () => {
     makeTwoGroupJob();
     renderJob("/jobs/deploy-backend?tab=definition");
-    const panel = await definitionPanel();
+    const panel = await listPanel();
     expect(within(panel).getByText("Backend services")).toBeInTheDocument();
     expect(within(panel).getByText("backend-api")).toBeInTheDocument();
     expect(within(panel).getByText("worker")).toBeInTheDocument();
@@ -200,6 +207,36 @@ describe("the job page", () => {
       name: "config-backends",
     });
     expect(within(first).getByText("Up to 4 at a time")).toBeInTheDocument();
+  });
+
+  it("opens the Steps as a flow diagram with the steps first and the job file last, below every other section", async () => {
+    makeTwoGroupJob();
+    const definition = mockState().jobs.find((job) => job.id === 1)!.definition!;
+    definition.on_success = {
+      steps: [
+        { name: "tell-team", use: "slack-message", group: "backends", max_parallel: 0, timeout: 0, needs: [], line: 40 },
+      ],
+    };
+    renderJob("/jobs/deploy-backend?tab=definition");
+    const panel = await definitionPanel();
+    expect(within(panel).getByRole("region", { name: "Backend services" })).toBeInTheDocument();
+    expect(within(panel).getByRole("button", { name: /^roll-backends,/ })).toBeInTheDocument();
+    expect(within(panel).queryByRole("listitem", { name: "roll-backends" })).not.toBeInTheDocument();
+    expect(within(panel).queryByRole("complementary")).not.toBeInTheDocument();
+
+    const following = (a: Element, b: Element) =>
+      Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const steps = within(panel).getByRole("heading", { name: "Steps" });
+    const jobFile = within(panel).getByRole("region", { name: "Job file" });
+    for (const heading of within(panel).getAllByRole("heading", { level: 2 })) {
+      if (heading !== steps) expect(following(steps, heading)).toBe(true);
+      expect(following(heading, jobFile)).toBe(true);
+    }
+    expect(within(panel).getByRole("heading", { name: "When the run succeeds" })).toBeInTheDocument();
+    // The job file's block (with its Copy button) is the last thing in the tab.
+    const block = jobFile.closest(".ui-code-wrap")!;
+    expect(block.nextElementSibling).toBeNull();
+    expect(block.parentElement!.lastElementChild).toBe(block);
   });
 
   it("shows which events the job notifies and the webhook's host, never its path or secret", async () => {
@@ -244,7 +281,7 @@ describe("the job page", () => {
       line: 30,
     });
     renderJob("/jobs/deploy-backend?tab=definition");
-    const panel = await definitionPanel();
+    const panel = await listPanel();
     const probe = within(panel).getByRole("listitem", { name: "probe" });
     expect(
       within(probe).getByText("Checks the health address of each service"),
@@ -261,7 +298,7 @@ describe("the job page", () => {
     definition.on_success = { steps: [step("tell-team", "slack-message")] };
     definition.always = { steps: [step("start-cron-again", "events-rule")] };
     renderJob("/jobs/deploy-backend?tab=definition");
-    const panel = await definitionPanel();
+    const panel = await listPanel();
     const success = within(panel).getByRole("heading", { name: "When the run succeeds" }).closest("section, div")!;
     expect(within(success as HTMLElement).getByRole("listitem", { name: "tell-team" })).toBeInTheDocument();
     const always = within(panel).getByRole("heading", { name: "In every case" }).closest("section, div")!;
@@ -296,7 +333,7 @@ describe("the job page", () => {
       },
     );
     renderJob("/jobs/deploy-backend?tab=definition");
-    const panel = await definitionPanel();
+    const panel = await listPanel();
     const check = within(panel).getByRole("listitem", { name: "check" });
     expect(
       within(check).getByText("Healthy for 45 seconds"),
@@ -324,7 +361,7 @@ describe("the job page", () => {
       line: 40,
     });
     renderJob("/jobs/deploy-backend?tab=definition");
-    const panel = await definitionPanel();
+    const panel = await listPanel();
     const step = within(panel).getByRole("listitem", { name: "invalidate-cdn" });
     expect(
       within(step).getByText('When {label} == "prod"'),
@@ -351,7 +388,7 @@ describe("the job page", () => {
       line: 40,
     });
     renderJob("/jobs/deploy-backend?tab=definition");
-    const item = within(await definitionPanel()).getByRole("listitem", { name: "scale" });
+    const item = within(await listPanel()).getByRole("listitem", { name: "scale" });
     expect(within(item).getByText("Starts 3 instances when nothing was recorded")).toBeInTheDocument();
     expect(within(item).getByText("Does: set")).toBeInTheDocument();
     expect(within(item).getByText("Sets: min 1, max {workers}, desired 2")).toBeInTheDocument();
@@ -367,7 +404,7 @@ describe("the job page", () => {
       { ...base, name: "e2e", use: "github-workflow", repo: "example-org/e2e", workflow: "smoke.yml", ref: "main", inputs: { env: "{env}", version: "{version}" } },
     );
     renderJob("/jobs/deploy-backend?tab=definition");
-    const panel = await definitionPanel();
+    const panel = await listPanel();
     const ship = within(panel).getByRole("listitem", { name: "ship" });
     expect(within(ship).getByText("From: src/dist")).toBeInTheDocument();
     expect(within(ship).getByText("Alias: live")).toBeInTheDocument();
@@ -411,7 +448,7 @@ describe("the job page", () => {
       },
     );
     renderJob("/jobs/deploy-backend?tab=definition");
-    const panel = await definitionPanel();
+    const panel = await listPanel();
     const migrate = within(panel).getByRole("listitem", { name: "migrate" });
     expect(within(migrate).getByText('Command: ["./manage","migrate","--env={env}"]')).toBeInTheDocument();
     expect(within(migrate).getByText("Container: app")).toBeInTheDocument();
@@ -426,7 +463,7 @@ describe("the job page", () => {
       { ...base, name: "watch-any", use: "log-check", pattern: "FATAL", watch: 60e9 },
     );
     renderJob("/jobs/deploy-backend?tab=definition");
-    const panel = await definitionPanel();
+    const panel = await listPanel();
     const errors = within(panel).getByRole("listitem", { name: "watch-errors" });
     expect(within(errors).getByText("Pattern: ?ERROR ?panic")).toBeInTheDocument();
     expect(within(errors).getByText("Watches the log for 5 minutes")).toBeInTheDocument();
@@ -444,7 +481,7 @@ describe("the job page", () => {
       { ...base, name: "tell", use: "slack-message", channel: "#support", text: "{service} {version} is going to {env}" },
     );
     renderJob("/jobs/deploy-backend?tab=definition");
-    const panel = await definitionPanel();
+    const panel = await listPanel();
     const item = (name: string) => within(panel).getByRole("listitem", { name });
     expect(within(item("flaky")).getByText("Retry: up to 3 tries, waiting 30 seconds before each new one")).toBeInTheDocument();
     expect(within(item("tell")).getByText("Channel: #support")).toBeInTheDocument();
@@ -457,7 +494,7 @@ describe("the job page", () => {
       { ...base, name: "build", use: "run-code", image: "node:22-slim", code: "true", outputs: ["bundle", "number"] },
     );
     renderJob("/jobs/deploy-backend?tab=definition");
-    const panel = await definitionPanel();
+    const panel = await listPanel();
     expect(within(within(panel).getByRole("listitem", { name: "build" })).getByText("Outputs: bundle, number")).toBeInTheDocument();
   });
 
@@ -538,7 +575,7 @@ describe("the job page", () => {
       },
     );
     renderJob("/jobs/deploy-backend?tab=definition");
-    const panel = await definitionPanel();
+    const panel = await listPanel();
     const item = (name: string) =>
       within(panel).getByRole("listitem", { name });
     expect(
@@ -614,7 +651,7 @@ describe("the job page", () => {
       },
     });
     renderJob("/jobs/deploy-backend?tab=definition");
-    const panel = await definitionPanel();
+    const panel = await listPanel();
     const item = within(panel).getByRole("listitem", { name: "backend-verify" });
     expect(
       within(item).getByText(

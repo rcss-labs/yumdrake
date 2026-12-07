@@ -108,9 +108,21 @@ test('a person signs in, reads jobs and inventory, manages access and signs out'
   await expect(page.getByRole('tab', { name: 'History', selected: true })).toBeVisible()
   await page.getByRole('tab', { name: 'Definition' }).click()
   await expect(page.getByRole('tab', { name: 'Definition', selected: true })).toBeVisible()
+  // The steps open as a flow diagram: a lane for each group and a button for each step.
+  for (const step of ['config-backends', 'roll-backends', 'config-microservices', 'roll-microservices']) {
+    await expect(page.getByRole('button', { name: new RegExp(`^${step},`) })).toBeVisible()
+  }
+  await expect(page.getByRole('complementary', { name: 'Step details' })).toHaveCount(0)
+  await page.getByRole('button', { name: /^roll-backends,/ }).click()
+  await expect(page.getByRole('complementary', { name: 'Step details' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('complementary', { name: 'Step details' })).toHaveCount(0)
+  // The List view still shows each step with its facts.
+  await page.getByRole('button', { name: 'List', exact: true }).click()
   for (const step of ['config-backends', 'roll-backends', 'config-microservices', 'roll-microservices']) {
     await expect(page.getByRole('listitem', { name: step })).toBeVisible()
   }
+  await page.getByRole('button', { name: 'Flow', exact: true }).click()
   await expect(page.getByRole('listitem', { name: 'Backend services', exact: true })).toBeVisible()
   await expect(page.getByRole('listitem', { name: 'Microservices', exact: true })).toBeVisible()
   const yaml = page.getByRole('region', { name: 'Job file' })
