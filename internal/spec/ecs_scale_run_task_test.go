@@ -206,3 +206,48 @@ func TestRetryOnEcsScaleAndEcsRunTask(t *testing.T) {
 		t.Fatalf("problems = %v, want %q", problems, want)
 	}
 }
+
+func TestEntrypointParsed(t *testing.T) {
+	steps := `  - {name: migrate, use: ecs-run-task, group: backends, entrypoint: [poetry], command: [run, migrations]}
+`
+	job, problems := ParseJob("jobs/api.yaml", []byte(jobYAML(ecsGroup, steps)))
+	if len(problems) > 0 {
+		t.Fatalf("parse: %v", problems)
+	}
+	migrate, _ := job.Step("migrate")
+	if got := strings.Join(migrate.Entrypoint, "|"); got != "poetry" || strings.Join(migrate.Command, "|") != "run|migrations" {
+		t.Errorf("migrate = %+v", migrate)
+	}
+}
+
+func TestEntrypointOnlyOnRunTask(t *testing.T) {
+	step := `{name: x, use: run-code, group: backends, image: "alpine:3.20", code: "true", entrypoint: [poetry]}`
+	_, problems := ParseJob("jobs/api.yaml", []byte(jobYAML(ecsGroup, "  - "+step+"\n")))
+	expectProblem(t, problems, `entrypoint is only allowed on ecs-run-task steps, but step "x" uses "run-code"`)
+}
+
+func TestEntrypointLimits(t *testing.T) {
+	eleven := strings.TrimSuffix(strings.Repeat("a,", 11), ",")
+	cases := []struct{ name, entrypoint string }{
+		{"empty list", "[]"},
+		{"eleven items", "[" + eleven + "]"},
+		{"item of 1025 characters", "[" + strings.Repeat("x", 1025) + "]"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			step := "{name: x, use: ecs-run-task, group: backends, command: [y], entrypoint: " + tc.entrypoint + "}"
+			_, problems := ParseJob("jobs/api.yaml", []byte(jobYAML(ecsGroup, "  - "+step+"\n")))
+			expectProblem(t, problems, `step "x": entrypoint`)
+		})
+	}
+}
+
+func TestEntrypointTakesNoPlaceholders(t *testing.T) {
+	for _, item := range []string{"{env}", "{input.x}", "{steps.a.b}", "{{literal}}"} {
+		t.Run(item, func(t *testing.T) {
+			step := `{name: x, use: ecs-run-task, group: backends, command: [y], entrypoint: ["` + item + `"]}`
+			_, problems := ParseJob("jobs/api.yaml", []byte(jobYAML(ecsGroup, "  - "+step+"\n")))
+			expectProblem(t, problems, `step "x": entrypoint is written out: it takes no placeholders`)
+		})
+	}
+}

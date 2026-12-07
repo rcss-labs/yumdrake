@@ -71,7 +71,7 @@ var (
 		"url", "expect_status", "expect_text", "health",
 		"min", "max", "desired",
 		"alias", "payload", "qualifier",
-		"command", "container",
+		"command", "container", "entrypoint",
 		"pattern", "watch",
 		"channel", "text", "retry", "allow_failure", "job", "versions",
 	}

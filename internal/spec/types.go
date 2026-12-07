@@ -348,6 +348,9 @@ type Step struct {
 	// the only essential container).
 	Command   []string `json:"command,omitempty"`
 	Container string   `json:"container,omitempty"`
+	// Entrypoint replaces the container's entrypoint when set; it is written
+	// out in the job file and takes no placeholders.
+	Entrypoint []string `json:"entrypoint,omitempty"`
 
 	// run-code
 	Image                 string            `json:"image,omitempty"`

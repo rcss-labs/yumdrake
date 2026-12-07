@@ -522,6 +522,34 @@ func (p *parser) ecsRunTaskStep(n *yaml.Node, fields map[string]*yaml.Node, step
 	if node := fields["container"]; node != nil {
 		step.Container = p.text(node, "container")
 	}
+	if node := fields["entrypoint"]; node != nil {
+		p.entrypoint(node, step)
+	}
+}
+
+// entrypoint reads the optional entrypoint of an ecs-run-task step: 1 to 10
+// texts of at most 1024 characters, written out (no braces, so no placeholders).
+func (p *parser) entrypoint(n *yaml.Node, step *Step) {
+	if n.Kind != yaml.SequenceNode {
+		p.add(n.Line, "step %q: entrypoint must be a list, found %s", step.Name, describe(n))
+		return
+	}
+	if len(n.Content) == 0 {
+		p.add(n.Line, "step %q: entrypoint must not be empty", step.Name)
+	}
+	if len(n.Content) > MaxEntrypointItems {
+		p.add(n.Line, "step %q: entrypoint has %d entries, at most %d are allowed", step.Name, len(n.Content), MaxEntrypointItems)
+	}
+	for _, item := range n.Content {
+		value := p.text(item, "entrypoint item")
+		if length := utf8.RuneCountInString(value); length > MaxEntrypointItemLength {
+			p.add(item.Line, "step %q: entrypoint item is %d characters, at most %d are allowed", step.Name, length, MaxEntrypointItemLength)
+		}
+		if strings.ContainsAny(value, "{}") {
+			p.add(item.Line, "step %q: entrypoint is written out: it takes no placeholders", step.Name)
+		}
+		step.Entrypoint = append(step.Entrypoint, value)
+	}
 }
 
 // logCheckStep reads pattern (a CloudWatch Logs filter pattern of 1 to 500
