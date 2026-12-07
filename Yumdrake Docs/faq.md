@@ -32,6 +32,10 @@ Because the job says so: `approval.when.labels` lists `prod`. See [Require appro
 
 Only a global admin can. Everyone else needs a second person with `approve`.
 
+## Can I force a run past requires?
+
+No. Nobody can, administrators included: a run that the job's [requires](yaml-reference.md#requires) rule does not allow is refused, and a button that skipped the rule would make promotion a habit again. There are two ways out. Run the required job first (for example, deploy the version to staging), or change the rule in the job's YAML, which is reviewed in Git and visible in the job's history. A restore is never blocked by requires, so getting out of a bad state never depends on the rule.
+
 ## What does "unknown" mean, and is my service broken?
 
 Yumdrake could not tell whether a change happened (for example, a write got no answer). The service may be fine or half-updated. Look at it, then check again or reconcile. The run keeps its locks until you do. See [Handle a failed or unknown run](how-to/handle-a-failed-or-unknown-run.md).
