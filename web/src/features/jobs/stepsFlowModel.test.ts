@@ -159,18 +159,27 @@ describe("routeWire in the row layout", () => {
 
   it("routes a wait for a step of another lane through the source lane's channel and a gap, never over a box", () => {
     const source = rect(0, 10);
-    const target = rect(140, 130);
+    const target = rect(280, 130); // column 2, in the lane below
     const points = routeWire(
       baseLayout({ source, target, sameLane: false, targetColumn: 2, gaps, slot: 2 }),
     );
+    expect(points[0]).toEqual({ x: source.r, y: mid(source) });
     expect(points.at(-1)).toEqual({ x: target.l, y: mid(target) });
     const channel = channelOf(0);
     for (const [a, b] of segments(points)) {
-      if (a.x === b.x) expect(gaps.some((g) => inside(a.x, g.l, g.r))).toBe(true);
-      else
-        expect(
-          [mid(source), mid(target)].includes(a.y) || inside(a.y, channel.t, channel.b),
-        ).toBe(true);
+      expect(a.x === b.x || a.y === b.y).toBe(true);
+      if (a.x === b.x) {
+        expect(gaps.some((g) => inside(a.x, g.l, g.r))).toBe(true);
+      } else if (a.y === mid(source)) {
+        expect(inside(Math.min(a.x, b.x), source.r, gaps[0]!.r)).toBe(true);
+        expect(inside(Math.max(a.x, b.x), source.r, gaps[0]!.r)).toBe(true);
+      } else if (a.y === mid(target)) {
+        // The entry run stays between the gap left of the target and the target's own left edge.
+        expect(inside(Math.min(a.x, b.x), gaps[1]!.l, target.l)).toBe(true);
+        expect(inside(Math.max(a.x, b.x), gaps[1]!.l, target.l)).toBe(true);
+      } else {
+        expect(inside(a.y, channel.t, channel.b)).toBe(true);
+      }
     }
   });
 

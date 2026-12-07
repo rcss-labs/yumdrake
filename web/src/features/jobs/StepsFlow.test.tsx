@@ -1,4 +1,5 @@
 import { render, screen, within } from "@testing-library/react";
+import { afterEach, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { JobGroup, JobStep } from "../../api/types";
@@ -187,5 +188,89 @@ describe("the Steps card in List view", () => {
     await userEvent.click(screen.getByRole("button", { name: "List" }));
     await userEvent.click(screen.getByRole("button", { name: "Flow" }));
     expect(panel()).not.toBeInTheDocument();
+  });
+});
+
+describe("the keyboard and the focus", () => {
+  it("returns focus to the step after Esc or the close button, and moves it to the step a chip selects", async () => {
+    renderCard();
+    await userEvent.click(node("roll"));
+    await userEvent.keyboard("{Escape}");
+    expect(node("roll")).toHaveFocus();
+
+    await userEvent.click(node("roll"));
+    await userEvent.click(screen.getByRole("button", { name: "Close step details" }));
+    expect(node("roll")).toHaveFocus();
+
+    await userEvent.click(node("roll"));
+    await userEvent.click(within(panel()!).getByRole("button", { name: "check" }));
+    expect(node("check")).toHaveFocus();
+  });
+
+  it("leaves Esc to a dialog that is open, and to a handler that already used it", async () => {
+    render(
+      <>
+        <div role="dialog" aria-label="Other dialog">
+          <input aria-label="inside" />
+        </div>
+        <input aria-label="handled" onKeyDown={(event) => event.preventDefault()} />
+        <StepsCard steps={steps} groups={groups} />
+      </>,
+    );
+    await userEvent.click(node("roll"));
+    screen.getByLabelText("inside").focus();
+    await userEvent.keyboard("{Escape}");
+    expect(panel()).toBeInTheDocument();
+    screen.getByLabelText("handled").focus();
+    await userEvent.keyboard("{Escape}");
+    expect(panel()).toBeInTheDocument();
+  });
+});
+
+describe("a changing job", () => {
+  it("forgets the selection when a re-read removes the selected step", async () => {
+    const view = render(<StepsCard steps={steps} groups={groups} />);
+    await userEvent.click(node("roll"));
+    view.rerender(<StepsCard steps={steps.filter((s) => s.name !== "roll")} groups={groups} />);
+    expect(panel()).not.toBeInTheDocument();
+    view.rerender(<StepsCard steps={steps} groups={groups} />);
+    expect(panel()).not.toBeInTheDocument();
+    expect(node("roll")).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("counts the lanes that are drawn, a group the job does not declare included", () => {
+    const stray: JobStep = { ...base, name: "stray", use: "verify", group: "ghost-group" };
+    render(<StepsCard steps={[...steps, stray]} groups={groups} />);
+    expect(screen.getAllByRole("region")).toHaveLength(3);
+    expect(screen.getByText(/in 3 groups/)).toBeInTheDocument();
+  });
+});
+
+describe("wires", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("draws one wire per wait without a repeated key, even when a step lists the same wait twice", () => {
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      const column = Number(this.closest("[data-flow-col]")?.getAttribute("data-flow-col") ?? 0);
+      const left = this.hasAttribute("data-flow-node") || this.hasAttribute("data-flow-col") ? column * 150 : 0;
+      return { left, right: left + 100, top: 0, bottom: 40, width: this.hasAttribute("data-flow-col") ? 100 : 1000, height: 40, x: left, y: 0, toJSON() {} } as DOMRect;
+    });
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const twice: JobStep[] = [
+      { ...base, name: "one", use: "verify", group: "backend" },
+      {
+        ...base,
+        name: "two",
+        use: "verify",
+        group: "backend",
+        needs: [
+          { step: "one", scope: "service", line: 1 },
+          { step: "one", scope: "step", line: 2 },
+        ],
+      },
+    ];
+    const { container } = render(<StepsCard steps={twice} groups={groups} />);
+    expect(container.querySelectorAll(".flow-wires g")).toHaveLength(2);
+    expect(errors).not.toHaveBeenCalled();
   });
 });

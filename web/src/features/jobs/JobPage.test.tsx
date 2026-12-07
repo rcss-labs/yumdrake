@@ -209,7 +209,23 @@ describe("the job page", () => {
     expect(within(first).getByText("Up to 4 at a time")).toBeInTheDocument();
   });
 
-  it("opens the Steps as a flow diagram with the steps first and the job file last, below every other section", async () => {
+  it("keeps the toolbar and the status notes above the Steps, which come before the other sections", async () => {
+    makeTwoGroupJob();
+    mockState().jobs.find((job) => job.id === 1)!.sync_error = "GitHub said no";
+    renderJob("/jobs/deploy-backend?tab=definition");
+    const panel = await definitionPanel();
+    const following = (a: Element, b: Element) =>
+      Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const note = within(panel).getByText(/The last read from GitHub failed/);
+    const reread = within(panel).getByRole("button", { name: "Re-read from GitHub" });
+    const steps = within(panel).getByRole("heading", { name: "Steps" });
+    expect(following(reread, steps)).toBe(true);
+    expect(following(note, steps)).toBe(true);
+    expect(following(steps, within(panel).getByRole("heading", { name: "Groups" }))).toBe(true);
+    expect(following(steps, within(panel).getByRole("heading", { name: "Notifications" }))).toBe(true);
+  });
+
+  it("opens the Steps as a flow diagram, ahead of the other sections, with the job file last", async () => {
     makeTwoGroupJob();
     const definition = mockState().jobs.find((job) => job.id === 1)!.definition!;
     definition.on_success = {
@@ -229,9 +245,9 @@ describe("the job page", () => {
     const steps = within(panel).getByRole("heading", { name: "Steps" });
     const jobFile = within(panel).getByRole("region", { name: "Job file" });
     for (const heading of within(panel).getAllByRole("heading", { level: 2 })) {
-      if (heading !== steps) expect(following(steps, heading)).toBe(true);
       expect(following(heading, jobFile)).toBe(true);
     }
+    expect(following(steps, within(panel).getByRole("heading", { name: "Groups" }))).toBe(true);
     expect(within(panel).getByRole("heading", { name: "When the run succeeds" })).toBeInTheDocument();
     // The job file's block (with its Copy button) is the last thing in the tab.
     const block = jobFile.closest(".ui-code-wrap")!;

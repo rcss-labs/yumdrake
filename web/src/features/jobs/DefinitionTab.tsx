@@ -78,7 +78,6 @@ export function DefinitionTab({ job, routeId, canSync }: DefinitionTabProps) {
 
   return (
     <div className="job-definition">
-      {definition && <StepsCard steps={steps} groups={groups} />}
       <div className="job-toolbar">
         <Facts
           className="job-sources"
@@ -176,6 +175,8 @@ export function DefinitionTab({ job, routeId, canSync }: DefinitionTabProps) {
           <ProblemList problems={job.problems} />
         </Note>
       )}
+
+      {definition && <StepsCard steps={steps} groups={groups} />}
 
       {definition && (
         <div className="job-columns">

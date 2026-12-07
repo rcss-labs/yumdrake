@@ -103,7 +103,7 @@ function drawFlow(
   for (const step of steps) {
     const target = nodes.get(step.name);
     const targetColumn = columns.get(step.name) ?? 0;
-    for (const need of step.needs ?? []) {
+    for (const [index, need] of (step.needs ?? []).entries()) {
       const source = nodes.get(need.step);
       const sourceColumn = columns.get(need.step);
       const sourceStep = steps.find((s) => s.name === need.step);
@@ -130,7 +130,7 @@ function drawFlow(
       };
       const points = routeWire(layout);
       wires.push({
-        key: `${need.step}>${step.name}`,
+        key: `${need.step}>${step.name}#${index}`,
         d: pathData(points, 6),
         arrow: arrowPath(points.at(-1)!, stacked ? "down" : "right"),
         lit: selected !== null && (need.step === selected || step.name === selected),
@@ -264,14 +264,16 @@ function Legend() {
 }
 
 /** The job's steps as one lane per group, read left to right, with a details panel for the clicked step. */
-function StepsFlow({ steps, groups }: { steps: JobStep[]; groups: JobGroup[] }) {
+function StepsFlow({ steps, lanes }: { steps: JobStep[]; lanes: Lane[] }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [drawing, setDrawing] = useState<Drawing>({ wires: [], rail: [] });
   const canvasRef = useRef<HTMLDivElement>(null);
-  const lanes = useMemo(() => lanesOf(steps, groups), [steps, groups]);
   const columns = useMemo(() => computeColumns(steps), [steps]);
   const columnCount = Math.max(0, ...columns.values()) + 1;
   const step = steps.find((s) => s.name === selected);
+  // A re-read of the job can remove the selected step: forget it, so nothing stays listening for it.
+  if (selected !== null && !step) setSelected(null);
+  const focusAfter = useRef<string | null>(null);
   const related = useMemo(() => {
     if (!selected) return new Set<string>();
     const { before, after } = neighbours(selected, steps);
@@ -279,11 +281,37 @@ function StepsFlow({ steps, groups }: { steps: JobStep[]; groups: JobGroup[] }) 
   }, [selected, steps]);
 
   const toggle = (name: string) => setSelected((current) => (current === name ? null : name));
+  // Closing with the keyboard or the close button, or picking a step from a chip, leaves focus on a step.
+  const close = () => {
+    focusAfter.current = selected;
+    setSelected(null);
+  };
+  const pick = (name: string) => {
+    focusAfter.current = name;
+    setSelected(name);
+  };
+
+  useEffect(() => {
+    const name = focusAfter.current;
+    if (name === null) return;
+    focusAfter.current = null;
+    canvasRef.current
+      ?.querySelectorAll<HTMLElement>("[data-flow-node]")
+      .forEach((el) => {
+        if (el.dataset.flowNode === name) el.focus();
+      });
+  });
 
   useEffect(() => {
     if (!selected) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setSelected(null);
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      // Esc belongs to a dialog that is open, wherever focus is in it.
+      const inDialog = (el: EventTarget | null) =>
+        el instanceof Element && el.closest('[role="dialog"], [role="alertdialog"], dialog') !== null;
+      if (inDialog(document.activeElement) || inDialog(event.target)) return;
+      focusAfter.current = selected;
+      setSelected(null);
     };
     // Capture phase: decide before a click handler re-renders and detaches the element that was clicked.
     const onClick = (event: MouseEvent) => {
@@ -353,13 +381,9 @@ function StepsFlow({ steps, groups }: { steps: JobStep[]; groups: JobGroup[] }) 
             ))}
           </div>
           <svg className="flow-wires" aria-hidden="true">
-            {drawing.rail.map((d) =>
-              d.endsWith("Z") ? (
-                <path key={d} className="flow-arrow" d={d} />
-              ) : (
-                <path key={d} className="flow-wire" d={d} />
-              ),
-            )}
+            {drawing.rail.map((d, index) => (
+              <path key={index} className={d.endsWith("Z") ? "flow-arrow" : "flow-wire"} d={d} />
+            ))}
             {drawing.wires.map((wire) => (
               <g key={wire.key} className={wire.lit ? "flow-lit" : undefined}>
                 <path
@@ -377,8 +401,8 @@ function StepsFlow({ steps, groups }: { steps: JobStep[]; groups: JobGroup[] }) 
           step={step}
           lane={lanes.find((lane) => lane.id === step.group)}
           steps={steps}
-          onSelect={setSelected}
-          onClose={() => setSelected(null)}
+          onSelect={pick}
+          onClose={close}
         />
       )}
     </div>
@@ -389,14 +413,15 @@ function StepsFlow({ steps, groups }: { steps: JobStep[]; groups: JobGroup[] }) 
 export function StepsCard({ steps, groups }: { steps: JobStep[]; groups: JobGroup[] }) {
   const [view, setView] = useState("flow");
   const groupLabel = (id: string) => groups.find((group) => group.id === id)?.label ?? id;
+  const lanes = useMemo(() => lanesOf(steps, groups), [steps, groups]);
   const changing = steps.filter((step) => !isReadOnlyStep(step)).length;
   return (
     <Card flush className="flow-card">
       <div className="flow-head">
         <h2>Steps</h2>
         <span className="job-sub">
-          {steps.length} {steps.length === 1 ? "step" : "steps"} in {groups.length}{" "}
-          {groups.length === 1 ? "group" : "groups"}, {changing} change or run something
+          {steps.length} {steps.length === 1 ? "step" : "steps"} in {lanes.length}{" "}
+          {lanes.length === 1 ? "group" : "groups"}, {changing} change or run something
         </span>
         <Segmented
           label="View"
@@ -412,7 +437,7 @@ export function StepsCard({ steps, groups }: { steps: JobStep[]; groups: JobGrou
       {steps.length === 0 && <p className="job-sub flow-empty">This job has no steps.</p>}
       {steps.length > 0 && view === "flow" && (
         <>
-          <StepsFlow steps={steps} groups={groups} />
+          <StepsFlow steps={steps} lanes={lanes} />
           <Legend />
         </>
       )}
