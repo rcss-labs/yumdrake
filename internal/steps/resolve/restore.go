@@ -142,6 +142,9 @@ func (s *serviceRun) restore(ctx context.Context) {
 	for _, origin := range s.t.restore.scope.Origins {
 		s.restoreOrigin(ctx, origin)
 	}
+	for _, record := range engine.RecordRestores(s.t.restore.scope.Records) {
+		s.restoreRecord(ctx, record)
+	}
 }
 
 // checkTargetTaskDefinition requires the task definition to restore to to be
