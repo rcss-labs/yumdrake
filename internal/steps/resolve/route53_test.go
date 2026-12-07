@@ -722,3 +722,30 @@ func TestARestorePlanFailsWhenTheZoneOrTheRecordCannotBeRead(t *testing.T) {
 		t.Errorf("state %q, check %+v (%v)", out.State, c, ok)
 	}
 }
+
+func TestARoute53PlanOfChainedStepsFollowsNeedsNotTheOrderOfTheFile(t *testing.T) {
+	// "all" needs "half", which needs "ten"; the file lists them the other way round.
+	ten := weightsStep("ten", map[string]string{"blue": "90", "green": "10"})
+	half := weightsStep("half", map[string]string{"blue": "50", "green": "50"})
+	half.Needs = []spec.Need{{Step: "ten"}}
+	all := weightsStep("all", map[string]string{"blue": "0", "green": "100"})
+	all.Needs = []spec.Need{{Step: "half"}}
+	h, task := newRecordHarness(t, []spec.Step{all, half, ten}, bluegreen(100, 0)...)
+	out, m := h.run(t, task)
+	if out.State != "succeeded" {
+		t.Fatalf("State = %q (%s: %s)", out.State, out.FailureShort, out.FailureDetail)
+	}
+	pins := map[string]*manifest.PlannedRecord{}
+	for _, step := range serviceOf(t, m, "site").Steps {
+		pins[step.Name] = step.Route53
+	}
+	for name, want := range map[string][2]int64{"ten": {100, 90}, "half": {90, 50}, "all": {50, 0}} {
+		pin := pins[name]
+		if pin == nil || len(pin.Changes) != 2 || weightOfPlan(pin.Changes[0].Before) != want[0] || weightOfPlan(pin.Changes[0].After) != want[1] {
+			t.Errorf("%s: pin = %+v, want blue %d -> %d", name, pin, want[0], want[1])
+		}
+	}
+	if h.r53.count("ListResourceRecordSets") != 1 {
+		t.Errorf("calls = %v, want one read", h.r53.calls)
+	}
+}

@@ -68,6 +68,7 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 			steps = append(steps, step)
 		}
 	}
+	steps = s.recordStepsInNeedsOrder(steps)
 	for _, step := range steps {
 		if step.UsesWorkspace() && s.r.x.d.WorkspaceBucket == "" {
 			s.add(&s.core, checkWorkspace, "failed", "step "+step.Name+" uses the run workspace, but YUMDRAKE_WORKSPACE_BUCKET is not set on the runner")

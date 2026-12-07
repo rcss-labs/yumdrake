@@ -478,3 +478,70 @@ func (s *serviceRun) restoreRecord(ctx context.Context, src engine.RecordRestore
 	}
 	plan.Unreadable = false
 }
+
+// recordStepsInNeedsOrder puts the route53-record steps in the order they run:
+// a step comes after every route53-record step it needs, directly or through
+// other steps, so that each one is planned from what the steps before it leave.
+// They keep the places the route53-record steps had in the list; every other
+// step stays where it is.
+func (s *serviceRun) recordStepsInNeedsOrder(steps []spec.Step) []spec.Step {
+	needs := map[string][]string{}
+	for _, step := range s.t.steps {
+		for _, need := range step.Needs {
+			needs[step.Name] = append(needs[step.Name], need.Step)
+		}
+	}
+	// needsStep says whether a needs b, through any chain of steps.
+	needsStep := func(a, b string) bool {
+		seen := map[string]bool{}
+		queue := append([]string(nil), needs[a]...)
+		for len(queue) > 0 {
+			name := queue[0]
+			queue = queue[1:]
+			if name == b {
+				return true
+			}
+			if !seen[name] {
+				seen[name] = true
+				queue = append(queue, needs[name]...)
+			}
+		}
+		return false
+	}
+	var records []spec.Step
+	for _, step := range steps {
+		if step.Use == "route53-record" {
+			records = append(records, step)
+		}
+	}
+	var ordered []spec.Step
+	for len(records) > 0 {
+		pick := 0
+		for i, candidate := range records {
+			blocked := false
+			for j, other := range records {
+				if i != j && needsStep(candidate.Name, other.Name) {
+					blocked = true
+					break
+				}
+			}
+			if !blocked {
+				pick = i
+				break
+			}
+		}
+		ordered = append(ordered, records[pick])
+		records = append(records[:pick], records[pick+1:]...)
+	}
+	result := make([]spec.Step, len(steps))
+	next := 0
+	for i, step := range steps {
+		if step.Use == "route53-record" {
+			result[i] = ordered[next]
+			next++
+		} else {
+			result[i] = step
+		}
+	}
+	return result
+}
