@@ -924,7 +924,7 @@ Rolls the step out in fixed waves of `size` services, and stops at the first wav
 - **A wave stops the step** when all its legs are settled and at least one is `failed` (after its `retry` tries), `skipped`, `cancelled` or `unknown`. Every pending leg of the later waves is then skipped, with the reason `not started: batch 2 of 4 did not succeed (api failed)`, and the run log names the skipped waves. A wave that has opened runs to its end: its legs are never cut short.
 - **The run** then ends as it does for skipped legs: `partially_succeeded`, or `failed` when nothing succeeded. Steps that `need` the step are skipped, `on_failure` and `always` run, and the automatic restore runs.
 - **`retry`.** A failed leg with tries left is not settled, so the wave waits through its tries; only the last failure stops the waves.
-- **`allow_failure`.** An allowed failure does not stop the waves, and the run can still end `succeeded` with `with warnings`.
+- **`allow_failure`.** An allowed failure does not stop the waves, and the run can still end `succeeded` with warnings.
 - **`unknown`.** An unknown leg stops the later waves like a failure, and the run waits for a person (`needs_reconciliation`). Settling the leg as succeeded afterwards does not start the skipped waves; "Run the failed services again" does.
 - **`needs`.** A need on the whole step waits for every wave. A need with `scope: service` starts for a service as soon as that service's leg has succeeded, without waiting for its wave or `wait`. A leg skipped by its own `needs` stops the later waves.
 - **`when`.** Decided when the run is planned, so the waves are made of the legs that exist. A step with one leg, or with `size` at least the number of its legs, has one wave: nothing waits.

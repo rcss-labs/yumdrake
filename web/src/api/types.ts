@@ -241,7 +241,6 @@ export type JobStepUse =
   | "cf-origin"
   | "slack-message";
 
-/** A step's retry rule: the total number of tries and the pause before each new one. */
 /** A step's batch rule: services in fixed waves of size, waiting after each wave that succeeded. */
 export interface JobBatch {
   size: number;
@@ -249,6 +248,7 @@ export interface JobBatch {
   wait: number;
 }
 
+/** A step's retry rule: the total number of tries and the pause before each new one. */
 export interface JobRetry {
   attempts: number;
   /** Nanoseconds (Go time.Duration). */
