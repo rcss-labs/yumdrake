@@ -612,6 +612,8 @@ type harness struct {
 	// snapshot; remote is that account's side (set by withRunLocation).
 	locations map[string]spec.RunLocation
 	remote    *remoteAccount
+	// ctx is the leg's context; nil means context.Background().
+	ctx context.Context
 }
 
 func newHarness(t *testing.T, modify ...func(*harness)) *harness {
@@ -759,7 +761,11 @@ func (h *harness) executeAs(runID int64) queue.Outcome {
 	if h.remote != nil {
 		deps.AWS, deps.LocationClients = h.remote.credentials, h.remote.clients
 	}
-	return New(deps).Execute(context.Background(), h.env, claimed)
+	ctx := h.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return New(deps).Execute(ctx, h.env, claimed)
 }
 
 func (h *harness) lines() string {

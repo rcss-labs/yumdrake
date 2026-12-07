@@ -73,7 +73,11 @@ func (l *leg) resolvePlace() *queue.Outcome {
 	name, account := l.step.RunIn, l.task.Run.AWSAccount
 	fail := func(logText, short, detail string) *queue.Outcome {
 		l.env.Log("error", logText)
-		out := end("failed", short, detail)
+		state := "failed"
+		if l.ctx.Err() != nil { // as readFailed: a task may already run, so the leg is not reported failed
+			state = "unknown"
+		}
+		out := end(state, short, detail)
 		return &out
 	}
 	if l.x.d.Inventory == nil || l.x.d.AWS == nil {

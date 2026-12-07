@@ -34,6 +34,8 @@ type remoteAccount struct {
 	signIns []string // "account region session"
 	// signInErr, when set, fails every sign-in.
 	signInErr error
+	// onSignIn, when set, runs at the start of every sign-in.
+	onSignIn func()
 	// built are the configs the clients were built from.
 	built []aws.Config
 }
@@ -41,6 +43,9 @@ type remoteAccount struct {
 func (r *remoteAccount) credentials(_ context.Context, account, region, session string) (aws.Config, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.onSignIn != nil {
+		r.onSignIn()
+	}
 	r.signIns = append(r.signIns, strings.Join([]string{account, region, session}, " "))
 	if r.signInErr != nil {
 		return aws.Config{}, r.signInErr
@@ -333,4 +338,31 @@ func TestARunInLegRefusesASecretOfAnotherAccount(t *testing.T) {
 	if !strings.Contains(out.FailureShort, "npm_token") || len(h.remote.ecs.runCalls) != 0 {
 		t.Errorf("failure = %q", out.FailureShort)
 	}
+}
+
+func TestRunInReadOfAnotherAccountsSecretDeniedNamesTheDeploymentRole(t *testing.T) {
+	h := newHarness(t, withRunLocation(aiUse1))
+	h.secrets = []manifest.PlannedSecret{{Env: "DUMP_KEY", Name: "db_dump", ARN: envSecretARN}}
+	h.remote.sm.errs = map[string]error{envSecretARN: refusal(403, "AccessDeniedException")}
+	out := h.execute()
+	wantState(t, out, "failed")
+	text := out.FailureShort + " " + out.FailureDetail + " " + h.lines()
+	if !strings.Contains(out.FailureShort, "deployment role of account "+environmentAccount) || !strings.Contains(out.FailureShort, "AccessDeniedException") {
+		t.Errorf("failure = %q", out.FailureShort)
+	}
+	if !strings.Contains(out.FailureDetail, "deployment role of account "+environmentAccount+" needs secretsmanager:GetSecretValue") {
+		t.Errorf("detail = %q", out.FailureDetail)
+	}
+	if strings.Contains(text, "runner's AWS identity") || strings.Contains(text, "runner's role") {
+		t.Errorf("the own identity is blamed for a read made by the deployment role:\n%s", text)
+	}
+}
+
+func TestRunInFailedSignInAfterACancelEndsUnknown(t *testing.T) {
+	h := newHarness(t, withRunLocation(aiUse1))
+	var cancel context.CancelFunc
+	h.ctx, cancel = context.WithCancel(context.Background())
+	h.remote.signInErr = fmt.Errorf("interrupted")
+	h.remote.onSignIn = cancel
+	wantState(t, h.execute(), "unknown")
 }

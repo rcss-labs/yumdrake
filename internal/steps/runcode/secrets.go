@@ -200,14 +200,19 @@ func (l *leg) fetchSecret(secret manifest.PlannedSecret) (string, *queue.Outcome
 		if l.ctx.Err() != nil {
 			state = "unknown"
 		}
+		// Who read it: the runner's own identity, or the deployment role of the secret's account.
+		who, needs := "the runner's AWS identity", "the runner's role"
+		if account, ok := l.otherSecretAccount(secret.ARN); ok {
+			who, needs = "the deployment role of account "+account, "the deployment role of account "+account
+		}
 		if code := codeOf(err); code == "AccessDeniedException" || code == "AccessDenied" {
-			l.env.Log("error", fmt.Sprintf("The runner's AWS identity may not read the secret %q; check its IAM policy (for example a tag the policy requires on the secret).", secret.Name))
-			out := end(state, fmt.Sprintf("the runner's AWS identity may not read the secret %q to mask it in the log: %s; check its IAM policy (for example a tag the policy requires on the secret)", secret.Name, code),
-				resolve.ErrorDetail("secretsmanager:GetSecretValue", err)+"; the runner's role needs secretsmanager:GetSecretValue on it")
+			l.env.Log("error", fmt.Sprintf("%s may not read the secret %q; check its IAM policy (for example a tag the policy requires on the secret).", capitalize(who), secret.Name))
+			out := end(state, fmt.Sprintf("%s may not read the secret %q to mask it in the log: %s; check its IAM policy (for example a tag the policy requires on the secret)", who, secret.Name, code),
+				resolve.ErrorDetail("secretsmanager:GetSecretValue", err)+"; "+needs+" needs secretsmanager:GetSecretValue on it")
 			return "", &out
 		}
 		out := end(state, fmt.Sprintf("could not read the secret %q to mask it in the log: %s", secret.Name, codeOf(err)),
-			resolve.ErrorDetail("secretsmanager:GetSecretValue", err)+"; the runner's role needs secretsmanager:GetSecretValue on it")
+			resolve.ErrorDetail("secretsmanager:GetSecretValue", err)+"; "+needs+" needs secretsmanager:GetSecretValue on it")
 		return "", &out
 	}
 	value := aws.ToString(got.SecretString)
@@ -223,4 +228,22 @@ func (l *leg) fetchSecret(secret manifest.PlannedSecret) (string, *queue.Outcome
 		return "", &out
 	}
 	return value, nil
+}
+
+// otherSecretAccount returns the account of a secret that is not in Yumdrake's
+// own account: the one whose deployment role reads it.
+func (l *leg) otherSecretAccount(arn string) (string, bool) {
+	account, wellFormed := store.SecretARNAccount(arn)
+	own := l.x.d.SecretsAccount
+	if !wellFormed || own == "" || account == own {
+		return "", false
+	}
+	return account, true
+}
+
+func capitalize(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
 }
