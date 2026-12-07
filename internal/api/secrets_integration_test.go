@@ -308,7 +308,7 @@ func TestSecretInAnInventoryAccountIsAcceptedOnCreateAndUpdate(t *testing.T) {
 	const (
 		envAccount      = "444455556666"
 		readOnlyAccount = "777788889999"
-		envJobARN    = "arn:aws:secretsmanager:eu-west-1:444455556666:secret:yumdrake-jobs/db-AbC123"
+		envJobARN       = "arn:aws:secretsmanager:eu-west-1:444455556666:secret:yumdrake-jobs/db-AbC123"
 		readOnlyARN     = "arn:aws:secretsmanager:eu-west-1:777788889999:secret:yumdrake-jobs/db-AbC123"
 	)
 	h := secretsHarness(t)
