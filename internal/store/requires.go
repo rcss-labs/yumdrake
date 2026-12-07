@@ -46,7 +46,7 @@ const restoreStartedOrOpenSQL = `
 	AND (rr.started_at IS NOT NULL OR rr.state NOT IN ` + FinalRunStatesSQL + `)`
 
 // requiredAttemptsSQL takes the job source ($1), the environments ($2) and the wanted services ($3) and versions ($4, parallel).
-// The legs join repeats the index predicate (version <> '') so legs_service_version_idx can serve it.
+// The legs join repeats the index predicate (a version that is not empty) so legs_service_version_idx can serve it.
 const requiredAttemptsSQL = `
 		WITH newest AS (
 			SELECT DISTINCT ON (r.environment, w.service, w.version)
@@ -67,7 +67,7 @@ const requiredAttemptsSQL = `
 				SELECT 1 FROM legs l JOIN run_steps st ON st.id = l.step_id AND st.phase = 'run'
 				WHERE l.run_id = c.run_id AND l.kind = 'step' AND l.service = '' AND l.state = 'failed' AND NOT st.allow_failure),
 			coalesce((SELECT rr.id FROM runs rr
-				WHERE `+restoreStartedOrOpenSQL+`
+				WHERE ` + restoreStartedOrOpenSQL + `
 				  AND EXISTS (SELECT 1 FROM legs l WHERE l.run_id = rr.id AND l.kind = 'step' AND l.service = c.service)
 				ORDER BY rr.id LIMIT 1), 0)
 		FROM newest c
