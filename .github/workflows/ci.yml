@@ -338,8 +338,19 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: make web-install
-      - run: npx playwright install --with-deps chromium
+      # The system packages come from the runner's apt mirror, which sometimes stalls for minutes. A stalled
+      # download now times out and is retried, and a stuck install is restarted, instead of holding the job.
+      - name: Install Chromium and its system packages
         working-directory: web
+        run: |
+          set -euo pipefail
+          printf 'Acquire::Retries "5";\nAcquire::http::Timeout "20";\nAcquire::https::Timeout "20";\n' |
+            sudo tee /etc/apt/apt.conf.d/80-ci-retries >/dev/null
+          for attempt in 1 2 3; do
+            if timeout 240 npx playwright install --with-deps chromium; then exit 0; fi
+            echo "playwright install attempt $attempt failed or timed out; retrying" >&2
+          done
+          exit 1
       - run: make web-e2e
       - name: Save the Go and Playwright caches
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
