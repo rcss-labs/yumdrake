@@ -142,13 +142,21 @@ abort() {
 
 # --- images -----------------------------------------------------------------
 echo "compose-check: building the images"
+# Both images build at once: they share the web and module layers and the Go build cache mount.
+build_pids=()
 for svc in orchestrator runner; do
 	docker build -q -f "deploy/docker/$svc.Dockerfile" \
 		--build-arg VERSION=check --build-arg COMMIT=check \
-		-t "yumdrake-check/yumdrake-$svc:check" . >/dev/null || {
+		-t "yumdrake-check/yumdrake-$svc:check" . >/dev/null &
+	build_pids+=("$!")
+done
+build_index=0
+for svc in orchestrator runner; do
+	wait "${build_pids[$build_index]}" || {
 		fail "build of the $svc image"
 		exit 1
 	}
+	build_index=$((build_index + 1))
 done
 
 # The services must refuse the unedited .env.example placeholders.
