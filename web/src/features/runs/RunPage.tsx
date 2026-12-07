@@ -12,8 +12,8 @@ import { Console } from './Console'
 import { PlanPanel } from './PlanPanel'
 import { Reconcile } from './Reconcile'
 import { RunActions } from './RunActions'
-import { RequiredRuns } from './RequiredRuns'
 import { RunFacts } from './RunFacts'
+import { RunRefText } from './RunRefText'
 import { RunStatusPill } from './RunStatusPill'
 import { defaultStep, RunProgress } from './RunProgress'
 import { WhatFailed } from './WhatFailed'
@@ -22,25 +22,6 @@ import { useConsoleScope, type ConsoleScope } from './scope'
 import { useRunLive } from './useRunLive'
 import { jobAddress } from '../jobs/folderPaths'
 import './run-page.css'
-
-/** The server's wait reason, with "run #N" linking to that run. */
-function WaitReason({ text }: { text: string }) {
-  const parts = text.split(/(run #\d+)/g)
-  return (
-    <>
-      {parts.map((part, index) => {
-        const match = /^run #(\d+)$/.exec(part)
-        return match ? (
-          <Link key={index} to={`/runs/${match[1]}`}>
-            {part}
-          </Link>
-        ) : (
-          part
-        )
-      })}
-    </>
-  )
-}
 
 const upperFirst = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 
@@ -76,7 +57,7 @@ function stateSentence(run: RunDetail): ReactNode {
         </>
       )
     case 'queued':
-      return run.wait_reason ? <WaitReason text={run.wait_reason} /> : 'Waiting for its turn'
+      return run.wait_reason ? <RunRefText text={run.wait_reason} /> : 'Waiting for its turn'
     case 'running':
       if (run.failure_steps_started_at && !run.always_steps_started_at) return run.wait_reason || 'Running the steps for a run that failed or partly failed'
       if (run.success_steps_started_at || run.always_steps_started_at) return run.wait_reason || 'Running the steps for a finished run'
@@ -88,18 +69,25 @@ function stateSentence(run: RunDetail): ReactNode {
       return `${plural(unconfirmed, 'outcome')} could not be confirmed. Its services stay locked until they are resolved`
     }
     case 'succeeded':
-      return `All ${plural(total, 'service')} updated${afterwardsNote(run)}`
+      return (
+        <>
+          {`All ${plural(total, 'service')} updated`}
+          <RunRefText text={afterwardsNote(run)} />
+        </>
+      )
     case 'partially_succeeded':
       return (
         <>
-          {`Failed, ${updated} of ${plural(total, 'service')} updated${afterwardsNote(run)}`}
+          {`Failed, ${updated} of ${plural(total, 'service')} updated`}
+          <RunRefText text={afterwardsNote(run)} />
           {run.restore_note ? `. ${run.restore_note}` : ''}
         </>
       )
     case 'failed':
       return (
         <>
-          {`${updated} of ${plural(total, 'service')} updated${afterwardsNote(run)}`}
+          {`${updated} of ${plural(total, 'service')} updated`}
+          <RunRefText text={afterwardsNote(run)} />
           {run.restore_note ? `. ${run.restore_note}` : ''}
         </>
       )
@@ -107,23 +95,45 @@ function stateSentence(run: RunDetail): ReactNode {
       // The API does not send who cancelled yet; cancelled_by_name is read when it does.
       const who = run.cancelled_by_name
       const detail = extraReason(run.end_reason, defaultEndReasons.cancelled)
-      return `Cancelled${who ? ` by ${who}` : ''}.${detail ? ` ${detail}.` : ''} ${plural(updated, 'service')} had already been updated`
+      return (
+        <>
+          {`Cancelled${who ? ` by ${who}` : ''}.`}
+          {detail && (
+            <>
+              {' '}
+              <RunRefText text={`${detail}.`} />
+            </>
+          )}
+          {` ${plural(updated, 'service')} had already been updated`}
+        </>
+      )
     }
     case 'invalidated': {
       const detail = extraReason(run.end_reason, defaultEndReasons.invalidated)
-      return `The targets changed after this plan was made${detail ? `. ${detail}` : ''}`
+      return (
+        <>
+          {'The targets changed after this plan was made'}
+          {detail && (
+            <>
+              {'. '}
+              <RunRefText text={detail} />
+            </>
+          )}
+        </>
+      )
     }
     case 'rejected':
       // The engine's reason already says who: "rejected by <name>".
       return (
         <>
-          {upperFirst(run.end_reason || 'rejected')} <Time iso={run.state_changed_at} />
+          <RunRefText text={upperFirst(run.end_reason || 'rejected')} /> <Time iso={run.state_changed_at} />
         </>
       )
     case 'expired':
       return (
         <>
-          Expired{run.end_reason ? `: ${run.end_reason}` : ''} <Time iso={run.state_changed_at} />
+          Expired{run.end_reason ? ': ' : ''}
+          {run.end_reason && <RunRefText text={run.end_reason} />} <Time iso={run.state_changed_at} />
         </>
       )
   }
@@ -195,7 +205,6 @@ function RunView({ id }: { id: number }) {
       )}
       <RunActions run={run} reload={live.reload} />
       <RunFacts run={run} />
-      <RequiredRuns met={run.requires_met} />
       {planningStates.includes(run.state) && <FreezeBanner environment={run.environment} job={run.job_id} />}
       {run.state === 'needs_reconciliation' && <Reconcile run={run} onShowLog={setScope} />}
       {(failedStates.includes(run.state) || run.state === 'cancelled' || withWarnings(run)) && <WhatFailed run={run} onShowLog={setScope} />}

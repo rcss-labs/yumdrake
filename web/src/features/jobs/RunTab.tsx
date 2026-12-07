@@ -7,6 +7,7 @@ import { Button, Card, ConfirmDialog, ErrorState, Loading, Note, ProblemList } f
 import { FreezeBanner } from '../freezes/FreezeBanner'
 import { useInventory } from '../inventory/queries'
 import { useJobVersions } from '../runs/queries'
+import { RunRefText } from '../runs/RunRefText'
 import { useCreateRun } from './runQueries'
 import { InputsEditor } from './InputsEditor'
 import { answersOf, defaultValues, inputProblems, missingRequired, type InputValues } from './inputsModel'
@@ -188,7 +189,9 @@ function RunForm({ job, groups, environment, environments, onEnvironment }: RunF
         )}
         {allowed &&
           refusals.map((refusal) => (
-            <p key={refusal.key} className="run-refusal">{`${refusal.service} ${refusal.version}: ${refusal.reason}`}</p>
+            <p key={refusal.key} className="run-refusal">
+              <RunRefText text={`${refusal.service} ${refusal.version}: ${refusal.reason}`} />
+            </p>
           ))}
         {allowed && canSchedule && (
           <Button

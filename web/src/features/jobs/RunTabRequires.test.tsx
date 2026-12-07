@@ -50,11 +50,13 @@ const image = ({ tag, requires }: Entry) => ({
 });
 
 // Job deploy-portal has one group, "Portal services", with backend-api and billing. 1.9.4 is refused for backend-api only.
-function serveVersions(backend: Entry[], requiresNotes?: string[]) {
+function serveVersions(backend: Entry[], requiresNotes?: string[], hold?: Promise<void>) {
   const billing: Entry[] = [{ tag: "1.9.4" }, { tag: "1.9.3" }];
   server.use(
-    http.get("/api/v1/jobs/deploy-portal/versions", () =>
-      HttpResponse.json({
+    http.get("/api/v1/jobs/deploy-portal/versions", async ({ request }) => {
+      // hetzner-02 answers only when the test releases the hold, so the page shows the previous environment meanwhile.
+      if (hold && new URL(request.url).searchParams.get("environment") === "hetzner-02") await hold;
+      return HttpResponse.json({
         groups: {
           portal: {
             common: ["1.9.4", "1.9.3"],
@@ -68,8 +70,8 @@ function serveVersions(backend: Entry[], requiresNotes?: string[]) {
         ...(requiresNotes === undefined
           ? {}
           : { requires_notes: requiresNotes }),
-      }),
-    ),
+      });
+    }),
   );
 }
 
@@ -95,6 +97,32 @@ describe("the Run tab with requires", () => {
     expect(
       screen.getByText(`backend-api 1.9.4: ${refusalReason}`),
     ).toBeInTheDocument();
+  });
+
+  it("does not show the previous environment's notes while another environment's versions load", async () => {
+    let release = () => {};
+    serveVersions(refusedBackend, [note], new Promise<void>((resolve) => (release = resolve)));
+    renderRunTab();
+    await screen.findByRole("checkbox", { name: /Portal services/ });
+    expect(screen.getByText(note)).toBeInTheDocument();
+    await chooseOption(userEvent, await screen.findByRole("combobox", { name: "Environment" }), "hetzner-02");
+    expect(screen.queryByText(note)).not.toBeInTheDocument();
+    release();
+    expect(await screen.findByText(note)).toBeInTheDocument();
+  });
+
+  it("links a run number in a refusal reason to that run", async () => {
+    serveVersions(
+      [
+        { tag: "1.9.4", requires: { ok: false, reason: "blocked until run #812 finishes" } },
+        { tag: "1.9.3", requires: { ok: true, reason: "" } },
+      ],
+      [note],
+    );
+    renderRunTab();
+    await screen.findByRole("checkbox", { name: /Portal services/ });
+    await pickVersion("Portal services", "1.9.4 (newest)");
+    expect(await screen.findByRole("link", { name: "run #812" })).toHaveAttribute("href", "/runs/812");
   });
 
   it("keeps Run enabled when every selected service is allowed its version", async () => {
