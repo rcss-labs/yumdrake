@@ -747,3 +747,29 @@ func TestARoute53PlanOfChainedStepsFollowsNeedsNotTheOrderOfTheFile(t *testing.T
 		t.Errorf("calls = %v, want one read", h.r53.calls)
 	}
 }
+
+func TestARoute53PlanOfChainedStepsFollowsNeedsThroughAStepThatIsNoRecord(t *testing.T) {
+	// shift-50 needs only the check, which needs shift-10; listed in reverse.
+	ten := weightsStep("shift-10", map[string]string{"blue": "90", "green": "10"})
+	pause := spec.Step{Name: "check", Use: "verify", Group: "site", URL: "https://{service}.example.com", Needs: []spec.Need{{Step: "shift-10"}}}
+	half := weightsStep("shift-50", map[string]string{"blue": "50", "green": "50"})
+	half.Needs = []spec.Need{{Step: "check"}}
+	h, task := newRecordHarness(t, []spec.Step{half, pause, ten}, bluegreen(100, 0)...)
+	out, m := h.run(t, task)
+	if out.State != "succeeded" {
+		t.Fatalf("State = %q (%s: %s)", out.State, out.FailureShort, out.FailureDetail)
+	}
+	pins := map[string]*manifest.PlannedRecord{}
+	for _, step := range serviceOf(t, m, "site").Steps {
+		pins[step.Name] = step.Route53
+	}
+	for name, want := range map[string][2]int64{"shift-10": {100, 90}, "shift-50": {90, 50}} {
+		pin := pins[name]
+		if pin == nil || len(pin.Changes) != 2 || weightOfPlan(pin.Changes[0].Before) != want[0] || weightOfPlan(pin.Changes[0].After) != want[1] {
+			t.Errorf("%s: pin = %+v, want blue %d -> %d", name, pin, want[0], want[1])
+		}
+	}
+	if h.r53.count("ListResourceRecordSets") != 1 {
+		t.Errorf("calls = %v, want one read", h.r53.calls)
+	}
+}
