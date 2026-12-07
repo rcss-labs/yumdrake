@@ -38,9 +38,11 @@ import (
 	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"sort"
 	"strconv"
 	"strings"
@@ -203,6 +205,11 @@ func fail(short, detail string) queue.Outcome {
 	return queue.Outcome{State: "failed", FailureShort: short, FailureDetail: detail}
 }
 
+func failed(short, detail string) *queue.Outcome {
+	out := fail(short, detail)
+	return &out
+}
+
 func unknown(short, detail string) *queue.Outcome {
 	return &queue.Outcome{State: "unknown", FailureShort: short, FailureDetail: detail}
 }
@@ -223,14 +230,20 @@ func (l *leg) send() (record, *queue.Outcome) {
 
 	var rec record
 	var ran bool
+	var refusal *notSent
 	op, err := l.env.Do(l.ctx, OpSend, key, intent, func() (any, error) {
 		ran = true
 		var sendErr error
 		rec, sendErr = l.roundTrip()
-		if sendErr != nil {
-			return nil, fmt.Errorf("%w: no answer", runner.ErrMaybeApplied)
+		if sendErr == nil {
+			return rec, nil
 		}
-		return rec, nil
+		if errors.As(sendErr, &refusal) {
+			return nil, sendErr // a plain error: the operation is recorded failed
+		}
+		// Written, or not known not to be: the other side may have it. Go's own
+		// error text quotes the full URL, so it is not carried on.
+		return nil, fmt.Errorf("%w: no answer", runner.ErrMaybeApplied)
 	})
 	switch {
 	case err == nil:
@@ -241,6 +254,15 @@ func (l *leg) send() (record, *queue.Outcome) {
 			l.env.Log("info", "Using the answer an earlier attempt recorded; the request is not sent again.")
 		}
 		return rec, nil
+	case errors.Is(err, runner.ErrPreviouslyFailed):
+		l.env.Log("error", "An earlier attempt could not send the request, and it is not tried again.")
+		return rec, failed("an earlier attempt could not send the request, so it was not tried again", "")
+	case errors.Is(err, runner.ErrAmbiguous):
+		l.env.Log("error", "An earlier attempt sent the request and its answer was not recorded; it is not sent again.")
+		return rec, unknown("an earlier attempt sent the request and its answer was not recorded: it may have been received, so it was not sent again", "")
+	case refusal != nil:
+		l.env.Log("error", refusal.reason+".")
+		return rec, failed(refusal.reason, "")
 	case !ran:
 		l.env.Log("error", "The request could not be recorded; it was not sent.")
 		return rec, unknown("could not record the request", "recording the request failed: "+err.Error())
@@ -260,9 +282,13 @@ func (l *leg) roundTrip() (record, error) {
 	if l.plan.Body != "" {
 		body = bytes.NewReader([]byte(l.plan.Body))
 	}
-	req, err := http.NewRequestWithContext(callCtx, l.plan.Method, l.plan.URL, body)
+	// written is set when the request line and headers are handed to the
+	// connection; before that, nothing of the request has left this process.
+	var written bool
+	trace := &httptrace.ClientTrace{WroteHeaders: func() { written = true }}
+	req, err := http.NewRequestWithContext(httptrace.WithClientTrace(callCtx, trace), l.plan.Method, l.plan.URL, body)
 	if err != nil {
-		return record{}, err
+		return record{}, &notSent{"the request cannot be built for " + l.target}
 	}
 	req.GetBody = nil // the body is never replayed
 	for name, value := range l.plan.Headers {
@@ -275,6 +301,9 @@ func (l *leg) roundTrip() (record, error) {
 
 	resp, err := l.client().Do(req)
 	if err != nil {
+		if !written {
+			return record{}, &notSent{couldNotReach(l.target, err)}
+		}
 		return record{}, err
 	}
 	defer func() { _ = resp.Body.Close() }()

@@ -113,6 +113,7 @@ type fixture struct {
 	secrets *fakeSecrets
 	masker  func(ctx context.Context, manifestJSON []byte) (func(string) string, error)
 	tls     *tls.Config
+	ctx     context.Context // nil means a context nobody cancels
 }
 
 // newFixture is a leg that posts to rawURL; loopback is allowed so the test
@@ -163,7 +164,11 @@ func (f *fixture) task() queue.Claimed {
 func (f *fixture) run() queue.Outcome {
 	f.t.Helper()
 	d := Deps{Network: f.network, Secrets: f.secrets, Masker: f.masker, tlsConfig: f.tls}
-	return New(d).Execute(context.Background(), f.env, f.task())
+	ctx := f.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return New(d).Execute(ctx, f.env, f.task())
 }
 
 func (f *fixture) want(out queue.Outcome, state string) {
