@@ -659,7 +659,7 @@ func TestBuildACFOriginStepLocksItsDistributionOnce(t *testing.T) {
 	sel := Selection{"fe": {Services: map[string]string{"site": "", "docs": ""}}}
 	_, problems := Build(job, inv, "dev", sel)
 	for _, step := range []string{"app", "default"} {
-		want := `services "docs" and "site" use the same distribution in step "` + step + `": set max_parallel: 1 so they switch one after the other`
+		want := `services "docs" and "site" use the same distribution in step "` + step + `": set max_parallel: 1 or batch size 1 so they switch one after the other`
 		if !strings.Contains(problems.Error(), want) {
 			t.Errorf("problems = %v, want %q", problems, want)
 		}
