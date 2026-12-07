@@ -865,3 +865,30 @@ func TestADatabaseDeletedWhileWaitingFailsTheLeg(t *testing.T) {
 }
 
 var _ = fmt.Sprint
+
+// Review focus 3: an attempt that starts after the deadline makes no new call.
+func TestAnAttemptStartedAfterTheDeadlineCallsNothing(t *testing.T) {
+	for _, do := range []string{"stop", "start", "reboot"} {
+		t.Run(do, func(t *testing.T) {
+			f := newFixture(t)
+			state := "available"
+			if do == "start" {
+				state = "stopped"
+			}
+			f.instance("orders-1", state)
+			start := t0
+			f.startedAt = &start
+			f.clock.Set(t0.Add(45 * time.Minute))
+			f.timeout = 30 * time.Minute
+			f.env.Attempt = 2
+			out := f.run(do)
+			f.want(out, "failed")
+			if len(f.changes()) != 0 || len(f.env.DoKeys()) != 0 {
+				t.Errorf("a call was made after the deadline: %v", f.changes())
+			}
+			if want := fmt.Sprintf("orders-1 is still %s after 30m0s; nothing was called for it", state); out.FailureShort != want {
+				t.Errorf("FailureShort = %q, want %q", out.FailureShort, want)
+			}
+		})
+	}
+}

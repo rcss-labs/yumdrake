@@ -661,6 +661,13 @@ func (l *leg) round(b behaviour, states map[string]string, first bool) (out *que
 			toCall = append(toCall, db)
 		}
 	}
+	// Past the deadline no new call is made, whether this attempt began late
+	// (a takeover, Check again) or the wait ran long: the leg's budget counts
+	// from its start, and a change begun now would be left running with the
+	// locks released.
+	if clock.Now().Sub(l.started) > l.timeout {
+		toCall = nil
+	}
 	if first && len(toCall) == 0 && b.nothingToDo != "" && len(l.pending) == 0 && len(l.recorded) == 0 {
 		all := true
 		for _, db := range l.dbs {

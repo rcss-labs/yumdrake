@@ -2,10 +2,12 @@ package outputguard
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 
+	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/runner"
 	"github.com/rcss-labs/yumdrake/internal/runner/runnertest"
@@ -137,6 +139,44 @@ func TestTheLegsOfTheBlocksAfterTheRunKeepTheirOutputsToo(t *testing.T) {
 			Execute(context.Background(), &runnertest.Env{}, task)
 		if got.Outputs["status"] != "200" {
 			t.Errorf("%s: outputs = %v, want status kept", phase, got.Outputs)
+		}
+	}
+}
+
+// rdsLeg is a step leg of an rds-action step whose plan says do.
+func rdsLeg(t *testing.T, do string) queue.Claimed {
+	t.Helper()
+	raw, err := json.Marshal(manifest.Manifest{Services: []manifest.Service{{Name: "orders", Steps: []manifest.StepPlan{{Name: "db", Use: "rds-action", Do: do}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return queue.Claimed{
+		Leg:  store.Leg{Kind: "step", Service: "orders"},
+		Run:  store.Run{Manifest: raw},
+		Step: &store.RunStep{Name: "db", Use: "rds-action"},
+	}
+}
+
+// rds-action gives outputs for do: snapshot only, and the guard learns the do from the plan.
+func TestAnRDSLegStoresTheSnapshotOutputOnlyForDoSnapshot(t *testing.T) {
+	inner := fixed(queue.Outcome{State: "succeeded", Outputs: map[string]string{"snapshot": "yumdrake-1-orders", "stray": "x"}})
+	env := &runnertest.Env{}
+	got := Guard("rds-action", inner, nil).Execute(context.Background(), env, rdsLeg(t, "snapshot"))
+	if len(got.Outputs) != 1 || got.Outputs["snapshot"] != "yumdrake-1-orders" {
+		t.Errorf("do: snapshot outputs = %v", got.Outputs)
+	}
+	if !strings.Contains(logged(env), "Outputs: snapshot=yumdrake-1-orders") {
+		t.Errorf("log = %q", logged(env))
+	}
+
+	for _, do := range []string{"stop", "start", "reboot"} {
+		env := &runnertest.Env{}
+		got := Guard("rds-action", inner, nil).Execute(context.Background(), env, rdsLeg(t, do))
+		if got.State != "succeeded" || len(got.Outputs) != 0 {
+			t.Errorf("do: %s outputs = %v, want none", do, got.Outputs)
+		}
+		if strings.Contains(logged(env), "Outputs:") {
+			t.Errorf("do: %s logged an Outputs line: %q", do, logged(env))
 		}
 	}
 }
