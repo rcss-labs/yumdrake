@@ -1,0 +1,128 @@
+import type { JobNeed, JobStep } from "../../api/types";
+import { formatDuration } from "./jobFormat";
+
+function needText(need: JobNeed) {
+  return need.scope === "service"
+    ? `After ${need.step}, per service`
+    : `After ${need.step}, the whole step`;
+}
+
+const list = (items: string[] | undefined) => (items ?? []).join(", ");
+
+/** What the step does, field by field. Code is never printed; only its length. */
+function actionFacts(step: JobStep): string[] {
+  const account = (value: string | undefined) =>
+    value ? ` (account ${value})` : "";
+  const facts: string[] = [];
+  if (step.do) facts.push(`Does: ${step.do}`);
+  if (step.repo) facts.push(`Repository: ${step.repo}`);
+  if (step.workflow) facts.push(`Workflow: ${step.workflow}`);
+  if (step.ref) facts.push(`Ref: ${step.ref}`);
+  if (step.fallback_ref)
+    facts.push(`If that ref is missing: ${step.fallback_ref}`);
+  for (const [name, value] of Object.entries(step.inputs ?? {}))
+    facts.push(`Input: ${name}=${value}`);
+  if (step.from) facts.push(`From: ${step.from}${account(step.from_account)}`);
+  if (step.from_region) facts.push(`From region: ${step.from_region}`);
+  if (step.tag) facts.push(`Extra tag: ${step.tag}`);
+  if (step.to) facts.push(`To: ${step.to}${account(step.to_account)}`);
+  if (step.alias) facts.push(`Alias: ${step.alias}`);
+  if (step.payload) facts.push(`Payload: ${step.payload}`);
+  if (step.qualifier) facts.push(`Qualifier: ${step.qualifier}`);
+  if (step.use !== "log-check" && (step.min || step.max || step.desired))
+    facts.push(
+      `Sets: ${[step.min && `min ${step.min}`, step.max && `max ${step.max}`, step.desired && `desired ${step.desired}`].filter(Boolean).join(", ")}`,
+    );
+  if (step.command && step.command.length > 0)
+    facts.push(`Command: ${JSON.stringify(step.command)}`);
+  if (step.container) facts.push(`Container: ${step.container}`);
+  if (step.pattern) facts.push(`Pattern: ${step.pattern}`);
+  if (step.use === "log-check") {
+    if (step.watch)
+      facts.push(`Watches the log for ${formatDuration(step.watch)}`);
+    const allowed = Number(step.max ?? 0);
+    facts.push(
+      allowed > 0
+        ? `At most ${allowed} matching ${allowed === 1 ? "line" : "lines"} allowed`
+        : "No matching line allowed",
+    );
+  }
+  if (step.target) facts.push(`Target: ${step.target}`);
+  if (step.account) facts.push(`Account: ${step.account}`);
+  if (step.max_objects) facts.push(`At most ${step.max_objects} objects`);
+  if (step.image) facts.push(`Image: ${step.image}`);
+  if (step.path) facts.push(`Path: ${step.path}`);
+  if (step.keep && step.keep.length > 0)
+    facts.push(`Keeps: ${list(step.keep)}`);
+  if (step.code) facts.push(`code: ${step.code.split("\n").length} lines`);
+  for (const [name, value] of Object.entries(step.env ?? {}))
+    facts.push(`Env: ${name}=${value}`);
+  for (const [name, secret] of Object.entries(step.secrets ?? {}))
+    facts.push(`Secret: ${name} ← ${secret}`);
+  if (step.cpu) facts.push(`CPU: ${step.cpu}`);
+  if (step.memory) facts.push(`Memory: ${step.memory}`);
+  if (step.retries_on_interruption)
+    facts.push(
+      `Retries after an interruption: ${step.retries_on_interruption}`,
+    );
+  if (step.cache) facts.push(`Cache: ${step.cache}`);
+  if (step.outputs && step.outputs.length > 0)
+    facts.push(`Outputs: ${list(step.outputs)}`);
+  if (step.delete !== undefined)
+    facts.push(
+      `Removes files not in the new tree: ${step.delete ? "yes" : "no"}`,
+    );
+  if (step.last && step.last.length > 0)
+    facts.push(`Uploaded last: ${list(step.last)}`);
+  for (const rule of step.cache_control ?? [])
+    facts.push(`Cache-Control for ${rule.match}: ${rule.value}`);
+  if (step.allow_shrink) facts.push("May publish a much smaller tree");
+  if (step.replace_all) facts.push("Uploads every file, changed or not");
+  if (step.distribution) facts.push(`Distribution: ${step.distribution}`);
+  if (step.behaviour) facts.push(`Behaviour: ${step.behaviour}`);
+  if (step.origin) facts.push(`Switches to origin: ${step.origin}`);
+  if (step.paths && step.paths.length > 0)
+    facts.push(`Invalidates: ${list(step.paths)}`);
+  if (step.health) facts.push("Checks the health address of each service");
+  if (step.url) facts.push(`URL: ${step.url}`);
+  if (step.expect_status) facts.push(`Expects status ${step.expect_status}`);
+  if (step.expect_text) facts.push(`Expects text: ${step.expect_text}`);
+  if (step.channel) facts.push(`Channel: ${step.channel}`);
+  if (step.text) facts.push(`Message: ${step.text}`);
+  return facts;
+}
+
+export function stepFacts(step: JobStep): string[] {
+  return [
+    ...(step.include
+      ? [
+          `From include ${step.include.file}, as ${step.include.as} (its step ${step.include.step})`,
+        ]
+      : []),
+    ...actionFacts(step),
+    ...(step.when ? [`When ${step.when}`] : []),
+    ...(step.needs ?? []).map(needText),
+    ...(step.max_parallel > 0 ? [`Up to ${step.max_parallel} at a time`] : []),
+    ...(step.timeout > 0 ? [`Timeout ${formatDuration(step.timeout)}`] : []),
+    ...(step.retry
+      ? [
+          step.retry.wait > 0
+            ? `Retry: up to ${step.retry.attempts} tries, waiting ${formatDuration(step.retry.wait)} before each new one`
+            : `Retry: up to ${step.retry.attempts} tries, without waiting`,
+        ]
+      : []),
+    ...(step.allow_failure
+      ? ["May fail: a failed leg does not fail the run (allow_failure)"]
+      : []),
+    ...(step.stable_for
+      ? [`Healthy for ${formatDuration(step.stable_for)}`]
+      : []),
+    ...(step.count
+      ? [
+          step.use === "asg-action"
+            ? `Starts ${step.count} ${step.count === 1 ? "instance" : "instances"} when nothing was recorded`
+            : `Resumes to ${step.count} ${step.count === 1 ? "task" : "tasks"} when nothing was recorded`,
+        ]
+      : []),
+  ];
+}
