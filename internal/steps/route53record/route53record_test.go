@@ -875,3 +875,97 @@ func TestRestoreOfARestoreWorksBecauseTheRestoreRecordsTheChange(t *testing.T) {
 		t.Errorf("intent = %+v", intent)
 	}
 }
+
+// --- Review findings: the guard looks at every record, and at every field ----------
+
+// After a lost request the records of the step still hold the pinned values, but
+// a record the step does not change has another weight: the batch is not sent again.
+func TestLegAfterALostRequestARecordTheStepDoesNotChangeStopsTheResend(t *testing.T) {
+	f := newFixture(t)
+	f.r53.DropRequests = 1
+	f.r53.BeforeBatch = func(r *route53recordtest.Fake) {
+		r.Replace(zoneID, weighted("canary", 25, "10.0.0.3"))
+		r.BeforeBatch = nil
+	}
+	out := f.run(1)
+	f.want(out, "unknown")
+	if out.FailureShort != "could not confirm the change of the record" || f.r53.Count("Change") != 1 {
+		t.Errorf("outcome = %q, batches %d", out.FailureShort, f.r53.Count("Change"))
+	}
+}
+
+func TestLegFailsWithoutABatchWhenTheValuesOfAChangedRecordDiffer(t *testing.T) {
+	f := newFixture(t)
+	other := weighted("blue", 100, "10.0.0.1")
+	other.ResourceRecords = []types.ResourceRecord{{Value: aws.String("10.7.7.7")}, {Value: aws.String("10.9.9.9")}}
+	f.r53.Replace(zoneID, other)
+	out := f.run(1)
+	f.want(out, "failed")
+	if out.FailureShort != changedShort || f.r53.Count("Change") != 0 {
+		t.Errorf("outcome = %q, batches %d", out.FailureShort, f.r53.Count("Change"))
+	}
+}
+
+func TestLegAfterALostRequestChangedValuesAreNotTakenForThePinnedRecord(t *testing.T) {
+	f := newFixture(t)
+	f.r53.DropRequests = 1
+	other := weighted("blue", 100, "10.0.0.1")
+	other.ResourceRecords = []types.ResourceRecord{{Value: aws.String("10.7.7.7")}, {Value: aws.String("10.9.9.9")}}
+	f.r53.BeforeBatch = func(r *route53recordtest.Fake) { r.Replace(zoneID, other); r.BeforeBatch = nil }
+	f.want(f.run(1), "unknown")
+	if f.r53.Count("Change") != 1 {
+		t.Errorf("batches = %d, want 1", f.r53.Count("Change"))
+	}
+}
+
+func TestLegFailsWithoutABatchWhenEvaluateTargetHealthOfTheAliasDiffers(t *testing.T) {
+	f := newAliasFixture(t)
+	f.r53.Replace(zoneID, aliasRecord(aliasOld, false))
+	out := f.run(1)
+	f.want(out, "failed")
+	if out.FailureShort != changedShort || f.r53.Count("Change") != 0 {
+		t.Errorf("outcome = %q, batches %d", out.FailureShort, f.r53.Count("Change"))
+	}
+}
+
+// Route 53 may return the alias target in another case or without the final dot:
+// the same name, so the record is as planned.
+func TestLegTakesAnAliasNameDifferingOnlyInCaseAndTrailingDotAsTheSame(t *testing.T) {
+	f := newAliasFixture(t)
+	f.r53.Replace(zoneID, aliasRecord("BLUE-1.eu-central-1.ELB.amazonaws.com", true))
+	out := f.run(1)
+	f.want(out, "succeeded")
+	if f.r53.Count("Change") != 1 {
+		t.Errorf("batches = %d", f.r53.Count("Change"))
+	}
+}
+
+// The listing runs on past the record's name and type into records of the same
+// type under later names (and of later types under the same name): none of
+// them belongs to the set, whatever their set identifier.
+func TestLegIgnoresRecordsOfTheNextNameAndTypeTheListingRunsInto(t *testing.T) {
+	for _, pageSize := range []int{0, 1} {
+		f := newFixture(t)
+		f.r53.PageSize = pageSize
+		f.r53.Replace(zoneID, types.ResourceRecordSet{ // same type, a later name, a set identifier of the set
+			Name: aws.String("zzz.example.com."), Type: types.RRTypeA, SetIdentifier: aws.String("blue"), Weight: aws.Int64(7), TTL: aws.Int64(60),
+			ResourceRecords: []types.ResourceRecord{{Value: aws.String("10.4.4.4")}},
+		})
+		f.r53.Add(zoneID, types.ResourceRecordSet{ // same name, a later type, a set identifier of the set
+			Name: aws.String("app.example.com."), Type: types.RRTypeAaaa, SetIdentifier: aws.String("purple"), Weight: aws.Int64(1), TTL: aws.Int64(60),
+			ResourceRecords: []types.ResourceRecord{{Value: aws.String("::2")}},
+		})
+		f.want(f.run(1), "succeeded")
+	}
+}
+
+// With nothing of another type in between, the listing goes straight from the set
+// into the next name of the same type, whose set identifier is one of the set's.
+func TestLegStopsAtTheNextNameOfTheSameTypeWhenNoOtherTypeSeparatesThem(t *testing.T) {
+	f := newFixture(t)
+	f.r53 = route53recordtest.New()
+	f.r53.Add(zoneID, weighted("blue", 100, "10.0.0.1"), weighted("green", 0, "10.0.0.2"), weighted("canary", 0, "10.0.0.3"),
+		types.ResourceRecordSet{Name: aws.String("zzz.example.com."), Type: types.RRTypeA, SetIdentifier: aws.String("blue"), Weight: aws.Int64(7), TTL: aws.Int64(60),
+			ResourceRecords: []types.ResourceRecord{{Value: aws.String("10.4.4.4")}}})
+	f.want(f.run(1), "succeeded")
+}
