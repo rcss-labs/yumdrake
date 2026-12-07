@@ -15,7 +15,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/auth"
 	"github.com/rcss-labs/yumdrake/internal/db"
 	"github.com/rcss-labs/yumdrake/internal/store"
-	"github.com/rcss-labs/yumdrake/internal/testutil/testdb"
+	"github.com/rcss-labs/yumdrake/internal/testutil/migrateddb"
 )
 
 const adminPassword = "a perfectly good passphrase"
@@ -45,10 +45,7 @@ func runCreateAdmin(t *testing.T, env map[string]string, stdin io.Reader, extra 
 
 func adminEnv(t *testing.T) (map[string]string, string) {
 	t.Helper()
-	dbURL := testdb.New(t)
-	if err := db.Migrate(context.Background(), dbURL); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
+	dbURL := migrateddb.New(t)
 	return baseEnv(t, dbURL, freeAddr(t)), dbURL
 }
 

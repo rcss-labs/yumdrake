@@ -29,6 +29,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/db"
 	"github.com/rcss-labs/yumdrake/internal/secrets"
 	"github.com/rcss-labs/yumdrake/internal/store"
+	"github.com/rcss-labs/yumdrake/internal/testutil/migrateddb"
 	"github.com/rcss-labs/yumdrake/internal/testutil/testdb"
 	"github.com/rcss-labs/yumdrake/internal/testutil/testroles"
 	"github.com/rcss-labs/yumdrake/internal/version"
@@ -337,11 +338,8 @@ func TestRunServesAPIBehindSignIn(t *testing.T) {
 // connection and an inventory source before start-up and expects the loop's
 // first round to call GitHub with the decrypted token.
 func TestRunSyncLoopReadsGitHubWithStoredConnection(t *testing.T) {
-	dbURL := testdb.New(t)
+	dbURL := migrateddb.New(t)
 	ctx := context.Background()
-	if err := db.Migrate(ctx, dbURL); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
 	pool, err := db.Open(ctx, dbURL)
 	if err != nil {
 		t.Fatalf("db.Open: %v", err)

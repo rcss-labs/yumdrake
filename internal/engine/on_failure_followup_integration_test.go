@@ -263,19 +263,6 @@ func TestOnFailureAnnouncesTheFinalOutcomeOnceAfterAnUnknownLeg(t *testing.T) {
 	h.expectKinds(run.ID, "started", "finished", notify.KindFinishedFinal)
 }
 
-func TestOnFailureDoesNotAnnounceTwiceAfterAnUnknownLegSettledAsSucceeded(t *testing.T) {
-	h := onFailureHarness(t, true, harnessOptions{slackChannel: testSlackChannel})
-	run := h.runningWithPlan("s1")
-	deploy := h.stepLeg(run.ID, "deploy", "s1")
-	h.setLeg(deploy.ID, "unknown")
-	h.advance(run.ID)
-	if err := h.eng.Reconcile(context.Background(), h.starter, run.ID, deploy.ID, "succeeded"); err != nil {
-		t.Fatalf("Reconcile: %v", err)
-	}
-	h.expectState(run.ID, "succeeded")
-	h.expectKinds(run.ID, "started", "finished")
-}
-
 func TestOnFailureAnnouncesTheReleaseOfLocksByHandOnceMore(t *testing.T) {
 	h := onFailureHarness(t, true, harnessOptions{slackChannel: testSlackChannel})
 	run := h.runningWithPlan("s1")

@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"unicode/utf8"
 
 	"golang.org/x/crypto/argon2"
@@ -54,7 +56,44 @@ func HashPassword(password string) (string, error) {
 	if _, err := rand.Read(salt); err != nil {
 		return "", fmt.Errorf("generate salt: %w", err)
 	}
-	return hashWithParams(password, salt, argonMemoryKiB, argonTime, argonThreads), nil
+	cost := currentHashCost.Load()
+	return hashWithParams(password, salt, cost.memoryKiB, cost.iterations, cost.threads), nil
+}
+
+// hashCost is the argon2id cost of new hashes. It is always productionHashCost
+// outside tests; integration test binaries may lower it (see
+// password_testcost.go), and a stored hash always carries its own cost.
+type hashCost struct {
+	memoryKiB, iterations uint32
+	threads               uint8
+}
+
+var (
+	productionHashCost = hashCost{memoryKiB: argonMemoryKiB, iterations: argonTime, threads: argonThreads}
+	currentHashCost    atomic.Pointer[hashCost]
+
+	dummyHashesMu sync.Mutex
+	dummyHashes   = map[hashCost]string{}
+)
+
+func init() { currentHashCost.Store(&productionHashCost) }
+
+// DummyHash returns a hash, at the current cost, of a password nobody has
+// chosen. Sign-in verifies it for unknown accounts, so they cost the same as
+// known ones. It is computed once per cost.
+func DummyHash() (string, error) {
+	cost := *currentHashCost.Load()
+	dummyHashesMu.Lock()
+	defer dummyHashesMu.Unlock()
+	if hash, ok := dummyHashes[cost]; ok {
+		return hash, nil
+	}
+	hash, err := HashPassword("a password nobody has chosen")
+	if err != nil {
+		return "", err
+	}
+	dummyHashes[cost] = hash
+	return hash, nil
 }
 
 func hashWithParams(password string, salt []byte, memoryKiB, iterations uint32, threads uint8) string {

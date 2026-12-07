@@ -10,7 +10,7 @@ import (
 
 	"github.com/rcss-labs/yumdrake/internal/config"
 	"github.com/rcss-labs/yumdrake/internal/db"
-	"github.com/rcss-labs/yumdrake/internal/testutil/testdb"
+	"github.com/rcss-labs/yumdrake/internal/testutil/migrateddb"
 )
 
 // Role names the services connect as.
@@ -30,10 +30,7 @@ const Password = "yumdrake-test-service-role"
 // orchestrator and runner URLs.
 func New(t *testing.T) (ownerURL, orchestratorURL, runnerURL string) {
 	t.Helper()
-	ownerURL = testdb.New(t)
-	if err := db.Migrate(t.Context(), ownerURL); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	ownerURL = migrateddb.New(t)
 	if err := db.SetServicePasswords(t.Context(), ownerURL, config.Secret(Password), config.Secret(Password)); err != nil {
 		t.Fatalf("set service passwords: %v", err)
 	}

@@ -438,7 +438,7 @@ func TestOnFailureWaitsWhileALegIsUnknownAndRunsOnceItIsSettledAsFailed(t *testi
 }
 
 func TestOnFailureDoesNotRunWhenAnUnknownLegIsSettledAsSucceeded(t *testing.T) {
-	h := onFailureHarness(t, true, harnessOptions{})
+	h := onFailureHarness(t, true, harnessOptions{slackChannel: testSlackChannel})
 	run := h.runningWithPlan("s1")
 	deploy := h.stepLeg(run.ID, "deploy", "s1")
 	h.setLeg(deploy.ID, "unknown")
@@ -456,6 +456,8 @@ func TestOnFailureDoesNotRunWhenAnUnknownLegIsSettledAsSucceeded(t *testing.T) {
 	if n := len(h.restoresOf(run.ID)); n != 0 {
 		t.Errorf("%d restore runs", n)
 	}
+	// Settling the unknown leg announces the end once, not a second time.
+	h.expectKinds(run.ID, "started", "finished")
 }
 
 func TestOnFailureCanBeCancelledAndTheRunStillEndsFailed(t *testing.T) {
