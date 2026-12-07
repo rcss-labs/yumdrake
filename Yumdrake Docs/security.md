@@ -89,6 +89,20 @@ By default a `run-code` task runs in Yumdrake's own account. A step with `run_in
 - **No cache.** `cache: true` is refused with `run_in` (`run_in cannot be used together with cache: true: a reused build starts no task, so there is nowhere to run it`), because a reused result would skip work that exists for its side effect.
 - **The start-up link is visible for a short time.** The task override carries the presigned link to the start-up script, so anyone in that account who may call `ecs:DescribeTasks` on the task can see the link until the runner deletes the script. The runner deletes it about one poll interval after it first sees the task running (at once if the task has already stopped), and again at the end of the step.
 
+## What ssm-command can reach
+
+An `ssm-command` step runs a shell command as **root** on EC2 instances, with that instance's role, network and disk. It is not isolated: unlike `run-code`, there is no separate task and no sandbox between the command and the instance.
+
+- **Who can write it.** Whoever can change a job file, a steps file it includes, or the `ec2` tags of a service file can run a command as root on every instance those tags select, in any environment the job may run in. Protect those files as you would the root access of the instances.
+- **What limits it, in this order.**
+  1. Review of the config repository: protect job, steps and service files as you protect the code that deploys.
+  2. Environment approvals: the plan shows the whole command, and the approver must read it.
+  3. IAM: grant `ssm:SendCommand` only on the document `arn:aws:ssm:<region>::document/AWS-RunShellScript` and on instances that carry a tag you choose (condition `ssm:resourceTag/<key>`), so a job cannot reach an instance you did not opt in.
+- **Run starters cannot change the command.** People who only start runs, and webhook triggers, cannot change the command. Inputs and vars reach it only through `env`, and each value is quoted.
+- **The command stays in SSM.** The command text and env values stay in the account's SSM command history for 30 days, readable with `ssm:ListCommands`. Never write a secret in `command` or `env`; let the command read it with the instance's role. Yumdrake masks only the values of secrets that the run's `run-code` steps use. What the command fetches itself is unknown to Yumdrake, so the command must not print it.
+- **Output is shown.** The output lines of each instance are shown to everyone who can see the run.
+- **One caller.** Only the runner calls SSM, with the account's deployment role; the orchestrator never does.
+
 ## Secrets in run-code steps
 
 A step's `secrets` give the code values from AWS Secrets Manager as environment variables. The value never passes through Yumdrake's database, API, plan, manifest, audit log or run log: the plan pins the ARN, ECS reads the value with the execution role when the task starts, and the runner reads it once into memory only to mask it. Errors name the secret and the AWS error code, never the value.

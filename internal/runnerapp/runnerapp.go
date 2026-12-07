@@ -1,6 +1,6 @@
 // Package runnerapp wires the runner's real step executors (resolve,
 // revalidate, copy-config, ecs-deploy, ecs-restart, verify, ecs-shutdown and
-// ecs-resume, ec2-action, asg-action and events-rule). cmd/runner and the
+// ecs-resume, ec2-action, ssm-command, asg-action and events-rule). cmd/runner and the
 // end-to-end tests both call RegisterExecutors, so the tests cover the same
 // wiring production uses. Only the runner may import it: it builds deployment
 // credentials (internal/awsx/deploy), which the orchestrator must never reach.
@@ -49,6 +49,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/steps/runcode"
 	"github.com/rcss-labs/yumdrake/internal/steps/s3action"
 	"github.com/rcss-labs/yumdrake/internal/steps/s3publish"
+	"github.com/rcss-labs/yumdrake/internal/steps/ssmcommand"
 	"github.com/rcss-labs/yumdrake/internal/store"
 	"github.com/rcss-labs/yumdrake/internal/workspace"
 )
@@ -72,6 +73,13 @@ func lambdaInvokeDeps(d lambdainvoke.Deps, secrets runcode.SecretsAPI) lambdainv
 func httpRequestDeps(d httprequest.Deps, cfg config.Runner, secrets runcode.SecretsAPI) httprequest.Deps {
 	d.Network.PrivateAllow = cfg.HTTPRequestAllow
 	d.Secrets = secrets
+	d.Masker = runcode.RunSecretMasker(secrets)
+	return d
+}
+
+// ssmCommandDeps adds to the deps of ssm-command what masks the instances'
+// output in the log: the secrets of the run, read with the runner's identity.
+func ssmCommandDeps(d ssmcommand.Deps, secrets runcode.SecretsAPI) ssmcommand.Deps {
 	d.Masker = runcode.RunSecretMasker(secrets)
 	return d
 }
@@ -103,7 +111,7 @@ func (g guardingRegistrar) Register(kind string, e runner.Executor) {
 // RegisterExecutors registers the real executors on r, replacing any fakes
 // registered earlier under those names: "resolve", "revalidate",
 // "copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown",
-// "ecs-resume", "ecs-scale", "ecs-run-task", "log-check", "ec2-action", "asg-action", "events-rule", "s3-action", "git-checkout", "run-code",
+// "ecs-resume", "ecs-scale", "ecs-run-task", "log-check", "ec2-action", "ssm-command", "asg-action", "events-rule", "s3-action", "git-checkout", "run-code",
 // "s3-publish", "cf-invalidation", "cf-origin" (with its generated restore), "github-workflow" and "http-request". The artifact store is built once and shared
 // by the steps that read or write config copies.
 func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner, pool *pgxpool.Pool, r Registrar) error {
@@ -166,6 +174,11 @@ func RegisterExecutors(ctx context.Context, log *slog.Logger, cfg config.Runner,
 		PollEvery:      cfg.RolloutPoll,
 		DefaultTimeout: cfg.RolloutTimeout,
 	}))
+	r.Register("ssm-command", ssmcommand.New(ssmCommandDeps(ssmcommand.Deps{
+		AWS:       id.credentials.For,
+		Options:   cfg.AWS,
+		PollEvery: cfg.RolloutPoll,
+	}, id.jobSecrets(cfg))))
 	r.Register("asg-action", asgaction.New(asgaction.Deps{
 		AWS:            id.credentials.For,
 		Options:        cfg.AWS,

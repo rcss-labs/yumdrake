@@ -953,6 +953,8 @@ export interface RunLeg {
   finished_at: string | null;
   /** What a succeeded run-code step wrote for later steps (name to text); absent when it wrote none. */
   outputs?: Record<string, string>;
+  /** Only for a leg of an ssm-command step that sent its command. */
+  ssm_command?: SSMCommandResult;
 }
 
 export interface RunFailure {
@@ -1397,8 +1399,14 @@ export interface PlanStep {
   unreadable?: boolean;
   /** Only for a restore-publish step: the site it puts back. */
   restore?: PlanRestore;
-  /** ec2-action: the instances the plan found. asg-action: the groups. */
+  /** ec2-action, ssm-command: the instances the plan found. asg-action: the groups. */
   instances?: PlanInstance[];
+  /** ssm-command: the command, as written (plain text, never a template). */
+  shell?: string;
+  /** ssm-command: how many instances run the command at once. */
+  max_concurrency?: number;
+  /** ssm-command: how long the command may run on one instance, in nanoseconds. */
+  command_timeout?: number;
   groups?: PlanGroup[];
   /** asg-action set: the sizes it gives. */
   set?: PlanGroupSizes;
@@ -1514,6 +1522,18 @@ export interface PlanInstance {
   id: string;
   name?: string;
   state: string;
+  /** ssm-command: the platform Systems Manager reports ("Linux", "Windows", "MacOS"); absent when SSM does not list the instance. */
+  platform?: string;
+  /** ssm-command: the instance's Systems Manager ping status ("Online", "ConnectionLost", ...). */
+  ping_status?: string;
+}
+
+/** The result of an ssm-command leg: the command sent and how it went on each pinned instance. */
+export interface SSMCommandResult {
+  command_id: string;
+  instances: { id: string; name?: string; status: string; exit_code?: number }[];
+  /** Instances SSM never started the command on (it stops after the first failure). */
+  not_started?: number;
 }
 
 /** Sizes any of which may be absent (manifest.GroupSizes). */

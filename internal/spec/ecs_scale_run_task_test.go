@@ -48,7 +48,7 @@ func TestEcsScaleAndRunTaskParseRejections(t *testing.T) {
 		{"scale desired too big", "{name: a, use: ecs-scale, group: backends, desired: 10001}", "desired is 10001, must be between 0 and 10000"},
 		{"scale max junk", "{name: a, use: ecs-scale, group: backends, max: lots}", "max must be a whole number or a placeholder"},
 		{"scale with do", "{name: a, use: ecs-scale, group: backends, desired: 1, do: set}", "do is only allowed on"},
-		{"scale with command", "{name: a, use: ecs-scale, group: backends, desired: 1, command: [x]}", `command is only allowed on ecs-run-task steps, but step "a" uses "ecs-scale"`},
+		{"scale with command", "{name: a, use: ecs-scale, group: backends, desired: 1, command: [x]}", `command is only allowed on ecs-run-task and ssm-command steps, but step "a" uses "ecs-scale"`},
 		{"min on restart", "{name: a, use: ecs-restart, group: backends, min: 1}", `min is only allowed on asg-action and ecs-scale steps, but step "a" uses "ecs-restart"`},
 		{"desired on run-task", "{name: a, use: ecs-run-task, group: backends, command: [x], desired: 1}", "desired is only allowed on asg-action and ecs-scale steps"},
 		{"container on restart", "{name: a, use: ecs-restart, group: backends, container: app}", `container is only allowed on ecs-run-task steps, but step "a" uses "ecs-restart"`},

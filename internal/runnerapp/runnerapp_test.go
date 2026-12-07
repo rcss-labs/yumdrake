@@ -25,6 +25,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/steps/outputguard"
 	"github.com/rcss-labs/yumdrake/internal/steps/resolve"
 	"github.com/rcss-labs/yumdrake/internal/steps/runcode"
+	"github.com/rcss-labs/yumdrake/internal/steps/ssmcommand"
 	"github.com/rcss-labs/yumdrake/internal/store"
 	"strings"
 	"testing"
@@ -47,6 +48,9 @@ func TestEveryActionWithFixedOutputsIsGuardedAndNoOtherIs(t *testing.T) {
 	registered := recordingRegistrar{}
 	g := guardingRegistrar{Registrar: registered}
 	withOutputs := []string{"lambda-deploy", "lambda-invoke", "ecs-run-task", "ecs-deploy", "s3-publish", "ecr-promote", "git-checkout", "github-workflow"}
+	if len(spec.FixedOutputs("ssm-command")) > 0 { // once the spec lists its outputs
+		withOutputs = append(withOutputs, "ssm-command")
+	}
 	others := []string{"run-code", "verify", "slack-message", "restore-lambda", "restore-publish", "ecs-restart", "resolve"}
 	for _, kind := range append(append([]string{}, withOutputs...), others...) {
 		g.Register(kind, plainExecutor{})
@@ -201,5 +205,26 @@ func TestHTTPRequestIsBehindTheOutputGuard(t *testing.T) {
 	guardingRegistrar{Registrar: registered}.Register("http-request", plainExecutor{})
 	if shared, ok := registered["http-request"].(sharedSecretRead); !ok || !strings.Contains(fmt.Sprintf("%T", shared.inner), "outputguard.") {
 		t.Errorf("http-request is registered as %T, not behind the output guard", registered["http-request"])
+	}
+}
+
+// The registered ssm-command executor masks what the instances print with the
+// secrets of the run, reading each secret once.
+func TestTheSSMCommandMaskerHidesTheRunsSecrets(t *testing.T) {
+	sm := &secretsManager{}
+	m := manifest.Manifest{Services: []manifest.Service{{Name: "orders", Steps: []manifest.StepPlan{
+		{Name: "build", Use: "run-code", Secrets: []manifest.PlannedSecret{{Env: "PW", Name: "pw", ARN: "arn:aws:secretsmanager:eu-west-1:123456789012:secret:yumdrake-jobs/pw-AbC123"}}},
+	}}}}
+	raw, _ := json.Marshal(m)
+	deps := ssmCommandDeps(ssmcommand.Deps{}, sm)
+	if deps.Masker == nil {
+		t.Fatal("ssm-command has no masker")
+	}
+	mask, err := deps.Masker(context.Background(), raw)
+	if err != nil || mask == nil {
+		t.Fatalf("masker is nil: %v, err %v", mask == nil, err)
+	}
+	if got := mask("pw is hunter2-value"); got != "pw is ***" {
+		t.Errorf("masked = %q", got)
 	}
 }

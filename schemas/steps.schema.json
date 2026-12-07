@@ -73,7 +73,7 @@
         },
         "use": {
           "description": "Step type.",
-          "enum": ["copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "cf-origin", "ec2-action", "asg-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "log-check", "github-workflow", "http-request", "slack-message", "run-job"]
+          "enum": ["copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "cf-origin", "ec2-action", "asg-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "log-check", "github-workflow", "http-request", "ssm-command", "slack-message", "run-job"]
         },
         "group": {
           "type": "string",
@@ -91,7 +91,7 @@
         },
         "timeout": {
           "type": "string",
-          "description": "Go duration such as 15m. Valid for every action except copy-config; the Go validator enforces that. A cf-origin step takes at most 1h (default 20m). An http-request step takes at most 5m (default 30s).",
+          "description": "Go duration such as 15m. Valid for every action except copy-config; the Go validator enforces that. A cf-origin step takes at most 1h (default 20m). An http-request step takes at most 5m (default 30s). An ssm-command step takes 30s to 1h per instance (default 10m).",
           "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$"
         },
         "stable_for": {
@@ -241,7 +241,7 @@
         },
         "env": {
           "type": "object",
-          "description": "run-code only: environment variables for the code. Names are upper case and do not start with YD_ or AWS_. Values may use placeholders.",
+          "description": "run-code and ssm-command only: environment variables for the code or the command. Names are upper case and do not start with YD_ or AWS_. Values may use placeholders. ssm-command takes at most 20; the runner writes each value single-quoted, so the shell reads it as data.",
           "additionalProperties": false,
           "patternProperties": {
             "^[A-Z_][A-Z0-9_]{0,63}$": { "type": "string" }
@@ -342,11 +342,26 @@
           "items": { "type": "string" }
         },
         "command": {
-          "type": "array",
-          "minItems": 1,
-          "maxItems": 50,
-          "description": "ecs-run-task only: the command the task runs, one item per argument, never joined or split by spaces. Placeholders are allowed in each item.",
-          "items": { "type": "string", "minLength": 1, "maxLength": 1024 }
+          "description": "ecs-run-task: a list, the command the task runs, one item per argument, never joined or split by spaces. Placeholders are allowed in each item. ssm-command: one text (a block scalar for several lines) that the instances run as a shell script, 1 to 8000 characters, no NUL byte. It is plain text, never a template: braces are the shell's.",
+          "oneOf": [
+            {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 50,
+              "items": { "type": "string", "minLength": 1, "maxLength": 1024 }
+            },
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 8000
+            }
+          ]
+        },
+        "max_concurrency": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "description": "ssm-command only: how many instances of the step's leg run the command at once. Default 1. SSM starts no further instance after the first failure."
         },
         "container": {
           "type": "string",

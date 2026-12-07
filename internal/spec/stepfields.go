@@ -30,7 +30,7 @@ var stepFieldUses = map[string][]string{
 	"min":                     {"asg-action", "ecs-scale"},
 	"max":                     {"asg-action", "ecs-scale", "log-check"},
 	"desired":                 {"asg-action", "ecs-scale"},
-	"command":                 {"ecs-run-task"},
+	"command":                 {"ecs-run-task", "ssm-command"},
 	"container":               {"ecs-run-task"},
 	"entrypoint":              {"ecs-run-task"},
 	"pattern":                 {"log-check"},
@@ -59,8 +59,9 @@ var stepFieldUses = map[string][]string{
 	"code":                    {"run-code"},
 	"path":                    {"run-code"},
 	"keep":                    {"run-code"},
-	"env":                     {"run-code"},
+	"env":                     {"run-code", "ssm-command"},
 	"secrets":                 {"run-code", "http-request"},
+	"max_concurrency":         {"ssm-command"},
 	"cpu":                     {"run-code"},
 	"memory":                  {"run-code"},
 	"retries_on_interruption": {"run-code"},
@@ -151,7 +152,7 @@ const (
 // "logs" (a logs block or an ECS service), or "" for an action that uses none.
 func (s Step) SelectorKind() string {
 	switch s.Use {
-	case "ec2-action":
+	case "ec2-action", "ssm-command":
 		return "ec2"
 	case "asg-action":
 		return "asg"
@@ -520,7 +521,7 @@ func (s *Step) templateFields() []templateField {
 			add(httpRequestHeaderField+name, &value) // a copy: Expand fills the headers itself
 		}
 		fields = append(fields, templateField{name: "body", value: &s.Body, jsonText: true})
-	case "run-code":
+	case "run-code", "ssm-command":
 		for _, name := range sortedStringKeys(s.Env) {
 			value := s.Env[name]
 			add("env "+name, &value)
@@ -606,7 +607,7 @@ func (s Step) Expand(values map[string]string) (Step, error) {
 	out.Entrypoint = append([]string(nil), s.Entrypoint...)
 	var problems []string
 	switch out.Use {
-	case "run-code":
+	case "run-code", "ssm-command":
 		for name, value := range out.Env {
 			filled, err := SubstituteKeepingOutputs(value, values)
 			if err != nil {
@@ -817,7 +818,7 @@ func (s Step) CheckExpanded() []string {
 				problems = append(problems, fmt.Sprintf("input %s is %d characters once the placeholders are filled in, at most %d are allowed", name, length, MaxWorkflowInputChars))
 			}
 		}
-	case "run-code":
+	case "run-code", "ssm-command":
 		for name, value := range s.Env {
 			if len(value) > maxEnvValueBytes {
 				problems = append(problems, fmt.Sprintf("env %s is longer than %d bytes once the placeholders are filled in", name, maxEnvValueBytes))

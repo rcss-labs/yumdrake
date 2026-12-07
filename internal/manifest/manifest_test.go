@@ -297,6 +297,33 @@ func TestWhatAnEC2OrASGPlanSawOfTheLiveStateIsNotPartOfTheIdentity(t *testing.T)
 	}
 }
 
+func TestIdentityIgnoresPlatformAndPingStatus(t *testing.T) {
+	base := Identity(taggedManifest(func(*StepPlan) {}))
+	got := Identity(taggedManifest(func(s *StepPlan) {
+		s.Instances[0].Platform = "Linux"
+		s.Instances[0].PingStatus = "Online"
+	}))
+	if got != base {
+		t.Error("what SSM said of an instance changed the identity")
+	}
+}
+
+func TestIdentityKeepsShellEnvConcurrencyTimeout(t *testing.T) {
+	base := Identity(taggedManifest(func(s *StepPlan) { s.Use = "ssm-command" }))
+	different := map[string]func(*StepPlan){
+		"shell":           func(s *StepPlan) { s.Shell = "uptime" },
+		"env":             func(s *StepPlan) { s.Env = map[string]string{"A": "1"} },
+		"max concurrency": func(s *StepPlan) { s.MaxConcurrency = 2 },
+		"command timeout": func(s *StepPlan) { s.CommandTimeout = 5 * time.Minute },
+	}
+	for name, mutate := range different {
+		got := Identity(taggedManifest(func(s *StepPlan) { s.Use = "ssm-command"; mutate(s) }))
+		if got == base {
+			t.Errorf("%s did not change the identity", name)
+		}
+	}
+}
+
 func TestIdentityDoesNotChangeTheManifestItWasGiven(t *testing.T) {
 	m := taggedManifest(func(*StepPlan) {})
 	Identity(m)

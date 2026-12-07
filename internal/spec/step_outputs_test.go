@@ -23,6 +23,7 @@ func TestTheTableOfFixedOutputs(t *testing.T) {
 		"git-checkout":    {"commit"},
 		"github-workflow": {"run_url", "conclusion"},
 		"http-request":    {"status", "result"},
+		"ssm-command":     {"command_id", "instances"},
 	}
 	for use, names := range want {
 		if got := FixedOutputs(use); !slices.Equal(got, names) {

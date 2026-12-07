@@ -44,6 +44,7 @@ var outputReadableFields = map[string]string{
 	"ecs-run-task":  "command",
 	"lambda-invoke": "payload",
 	"http-request":  "body",
+	"ssm-command":   "env",
 }
 
 // fixedOutputs is the one table of the outputs the actions other than run-code
@@ -61,6 +62,7 @@ var fixedOutputs = map[string][]string{
 	"github-workflow": {"run_url", "conclusion"},
 	"run-job":         {"run", "result"},
 	"http-request":    {"status", "result"},
+	"ssm-command":     {"command_id", "instances"},
 }
 
 // outsideOutputs are the fixed outputs whose value comes from outside
@@ -281,8 +283,9 @@ func (p *parser) refuseOutputsIn(n *yaml.Node, field string) {
 
 // refuseOutputsOutsideReadableFields is the one place that keeps an output out
 // of the fields that shape the plan: every field of the step but the one the
-// action may read an output in (and the code, which is shell text that is never
-// filled in) is looked at, whatever it is.
+// action may read an output in (and the code of run-code or the command of
+// ssm-command, which are shell text that is never filled in) is looked at,
+// whatever it is.
 func (p *parser) refuseOutputsOutsideReadableFields(fields map[string]*yaml.Node, use string) {
 	keys := make([]string, 0, len(fields))
 	for key := range fields {
@@ -290,7 +293,7 @@ func (p *parser) refuseOutputsOutsideReadableFields(fields map[string]*yaml.Node
 	}
 	sort.Strings(keys)
 	for _, key := range keys {
-		if key == "code" || key == "outputs" || outputReadableFields[use] == key {
+		if key == "code" || key == "outputs" || outputReadableFields[use] == key || (use == "ssm-command" && key == "command") {
 			continue
 		}
 		p.refuseOutputsIn(fields[key], key)
