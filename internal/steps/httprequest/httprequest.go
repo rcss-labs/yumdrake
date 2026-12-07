@@ -293,10 +293,18 @@ func (l *leg) send() (record, *queue.Outcome) {
 	case errors.Is(err, runner.ErrAmbiguous):
 		l.env.Log("error", "An earlier attempt sent the request and its answer was not recorded; it is not sent again.")
 		return rec, unknown("an earlier attempt sent the request and its answer was not recorded: it may have been received, so it was not sent again", "")
-	case refusal != nil:
+	case refusal != nil && err == error(refusal): //nolint:errorlint // identity on purpose: a wrapped error means Do did not record the failure
+		// Do returns the function's own error, unwrapped, only when it recorded the
+		// operation as failed. When the leg's context ended at the same moment, Do
+		// leaves the operation intended (the next attempt says unknown), so this
+		// attempt must not claim "failed" either: it falls through to unknown.
 		l.env.Log("error", refusal.reason+".")
 		return rec, failed(refusal.reason, "")
 	case !ran:
+		// Nothing was sent, yet this is unknown, not failed: Do may have stored the
+		// intent before the error came back (a database timeout after the commit), in
+		// which case the next attempt finds it intended and says unknown, and a
+		// failed leg here would contradict it and release the run.
 		l.env.Log("error", "The request could not be recorded; it was not sent.")
 		return rec, unknown("could not record the request", "recording the request failed: "+err.Error())
 	default:

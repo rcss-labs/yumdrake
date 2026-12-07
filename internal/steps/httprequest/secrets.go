@@ -113,7 +113,11 @@ func (l *leg) readSecret(name, arn string) (string, *queue.Outcome) {
 		}
 		l.env.Log("error", fmt.Sprintf("The secret %q could not be read (%s); nothing was sent.", name, code))
 		state := failed
-		if l.ctx.Err() != nil { // the leg was stopped, not the secret refused
+		// A leg that was stopped (lease lost, shutdown) is not one a person should
+		// re-run on the strength of our word, and the stop may be what cut the read:
+		// unknown, though nothing was sent. A read refused while the leg lives is
+		// failed, and nothing is intended yet, so Check again agrees.
+		if l.ctx.Err() != nil {
 			state = unknown
 		}
 		return "", state(fmt.Sprintf("could not read the secret %q: %s", name, code),
