@@ -86,7 +86,7 @@ By default a `run-code` task runs in Yumdrake's own account. A step with `run_in
 - **Nothing connects in.** The runner only calls the AWS API with the account's deployment role, and the task only makes outbound connections. The workspace stays in Yumdrake's bucket and the task reaches it through presigned links only.
 - **The deployment role does more.** It may describe the location's cluster, run the `yumdrake-run-code-*` task definitions there, observe and stop its tasks, read its log group, read the job secrets to mask them, and pass the location's execution role to ECS. Give it nothing beyond that; the Terraform example (`enable_run_location`) shows the statements. A person who can write a job file can run code with the network and the roles of the location, so name only locations whose network and roles you would give to a CI job.
 - **Secrets stay in the task's account.** A step may only use a secret of the account its task runs in, and ECS reads it there with the location's execution role. See [Manage secrets](how-to/manage-secrets.md#where-a-secret-may-be-used).
-- **No cache.** `cache: true` is refused with `run_in`, because a reused result would skip work that exists for its side effect.
+- **No cache.** `cache: true` is refused with `run_in` (`run_in cannot be used together with cache: true: a reused build starts no task, so there is nowhere to run it`), because a reused result would skip work that exists for its side effect.
 
 ## Secrets in run-code steps
 

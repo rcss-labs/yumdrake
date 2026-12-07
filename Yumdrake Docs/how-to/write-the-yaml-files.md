@@ -963,12 +963,12 @@ steps:
 
 `command` is a list of 1 to 50 items, each at most 1024 characters, and each item may use [placeholders](#placeholders). Every item is one argument: the list reaches the container as it is and is never joined and split at spaces, so `"--name=a b"` stays one argument and `"{{"` is a literal brace. `container` names the container of the service's task definition that runs the command. Without it, the task definition must have exactly one essential container, or the plan fails: `task definition "x" has more than one essential container; name one with container`.
 
-`entrypoint` is optional. It replaces the entrypoint of the container that runs `command`: 1 to 10 items, each at most 1024 characters, one item per argument. It is written out in the file, with no placeholders, no inputs and no outputs, because it decides which program runs; put values in `command`. For example, `entrypoint: [poetry]` with `command: [run, migrations]` runs `poetry run migrations`. Without `entrypoint` the container keeps the one its task definition has.
+`entrypoint` is optional. It replaces the entrypoint of the container that runs `command`: 1 to 10 items, each at most 1024 characters, one item per argument. It is written out in the file, with no placeholders, no inputs and no outputs (no braces at all), because it decides which program runs; put values in `command`. For example, `entrypoint: [poetry]` with `command: [run, migrations]` runs `poetry run migrations`. Without `entrypoint` the container keeps the one its task definition has.
 
 Which code runs:
 
 - The task definition is the service's current revision, pinned by the plan.
-- With `entrypoint`, ECS cannot change the entrypoint when it starts a task, so the step registers a one-off revision of the task definition first: the current revision, with the version's image when the group has a version, and the entrypoint of the chosen container replaced. The service is never pointed at that revision. The step deregisters it after the task has ended, whatever the result, so the newest active revision of the family is again one the service can run. A deregistration that fails is logged and does not change the result. The plan says `a one-off task definition revision is registered for this task`.
+- With `entrypoint`, ECS cannot change the entrypoint when it starts a task, so the step registers a one-off revision of the task definition first: the current revision, with the version's image when the group has a version, and the entrypoint of the chosen container replaced. The service is never pointed at that revision. The step deregisters it after the task has ended, whatever the result, except when the leg ends unknown before any task is known (a takeover may still have to start or find the task, so the revision is kept), so the newest active revision of the family is again one the service can run. A deregistration that fails is logged and does not change the result. The plan says `a one-off task definition revision is registered for this task`.
 - When the group has a version (because another step deploys, or a field of the step writes `{version}`), a new revision with that version's image is registered first, by the rule `ecs-deploy` uses, so the migration runs the new code before the deploy. The step itself does not make a group need a version.
 - The task gets the service's cluster, network configuration, placement constraints and strategy, launch type or capacity provider strategy and platform version. The plan fails for a deployment controller other than ECS, and for a service that configures volumes at launch (`service "x" configures volumes at launch, which ecs-run-task cannot copy`).
 - A service that uses Service Connect is not refused, but the task does not join it: the plan shows a warning and the log says `the task does not join Service Connect; it cannot reach other services by their Service Connect names`. A migration that talks to other services by those names will not reach them.
@@ -977,7 +977,7 @@ The step succeeds when the container exits with 0 and the task was stopped only 
 
 **A task is never started twice.** If the call that starts the task gets no answer, or the runner dies while it waits, Yumdrake looks for the task tagged with this leg and follows it. A start that may have happened and shows no task ends the leg as unknown, and you decide, as for any unknown outcome (see [Handle a failed or unknown run](handle-a-failed-or-unknown-run.md)). A cancel stops the task, and so does the `timeout` (the runner's rollout timeout when you do not set one), counted from the first start, also after a takeover. A migration the cancel interrupted is not undone: the step is not covered by Restore.
 
-**Access.** Set `enable_ecs_run_task = true` (and name the log groups in `log_group_names` to see log lines) in the target account's Terraform. A step with `entrypoint` also needs the permissions to register and deregister task definitions, which the same setting gives. See [Connect an AWS account](connect-an-aws-account.md).
+**Access.** Set `enable_ecs_run_task = true` (and name the log groups in `log_group_names` to see log lines) in the target account's Terraform. A step with `entrypoint` also registers and deregisters a task definition: registering is already in the deployment role's base policy, and `enable_ecs_run_task` adds `ecs:DeregisterTaskDefinition` on the named families. See [Connect an AWS account](connect-an-aws-account.md).
 
 ### Action: log-check
 
@@ -1367,6 +1367,8 @@ steps:
     secrets:
       PGPASSWORD: cog_db_password_dev
     code: |
+      apt-get update -qq
+      apt-get install -y -qq postgresql-client
       pg_dump app > dump.sql
     keep: [dump.sql]
 ```
@@ -1377,12 +1379,14 @@ How it differs from a step without `run_in`:
 
 - The start-up script, the presigned workspace links, `keep`, `outputs`, masking, `timeout` and cancel work as before. The calls to ECS and CloudWatch Logs go through the deployment role of the environment's account, in the location's region.
 - The plan shows the account, the location and its region. The check `run location is usable dump` describes the cluster and fails with the AWS error when the deployment role cannot see it.
-- `cache: true` is refused together with `run_in`: a reused result would skip work that exists for its side effect.
+- `cache: true` is refused together with `run_in`, with `run_in cannot be used together with cache: true: a reused build starts no task, so there is nowhere to run it`. A reused result would skip work that exists for its side effect.
 - A secret in `secrets` must live in the environment's account (see [Manage secrets](manage-secrets.md#where-a-secret-may-be-used)).
 - Spot retries apply only when the location's capacity provider is `FARGATE_SPOT`. A location uses `FARGATE` unless it says otherwise.
-- The task uses the CPU architecture of the runner, because a location has no architecture field. The image must support it.
+- The task uses the CPU architecture of the runner's `YUMDRAKE_RUN_CODE_CPU_ARCHITECTURE` setting (`X86_64` by default), because a location has no architecture field. The image must support it.
 - The workspace stays in Yumdrake's own bucket and the task reaches it only through the presigned links, so the location's subnets need a way out to S3, to the image registry and to CloudWatch Logs.
 - Nothing connects from the DevOps account into the environment's network. The runner calls the AWS API, and the task only makes outbound connections.
+
+The image needs `sh`, `tar` and `curl`, and `awk` and `mkfifo` because the step uses `secrets`. `buildpack-deps:bookworm-curl` has all of them but no PostgreSQL client, so this example installs one in `code` (the subnets need a route to the package mirror); an image that already holds `pg_dump` and those tools works without it.
 
 **Access.** Set `enable_run_location = true` in the target account's Terraform. See [Connect an AWS account](connect-an-aws-account.md#run-locations-for-run-code).
 

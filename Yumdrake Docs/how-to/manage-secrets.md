@@ -31,7 +31,7 @@ The account and the prefix are set on the orchestrator (see [Configuration](../c
 
 ### Allow any secret name
 
-Set `YUMDRAKE_SECRETS_PREFIX=*` (on the orchestrator and on the runner) to let an entry point at a secret with any name in `YUMDRAKE_SECRETS_ACCOUNT`. The account check stays; only the name check is dropped, and Admin, Secrets says "any secret name".
+Set `YUMDRAKE_SECRETS_PREFIX=*` (on the orchestrator and on the runner) to let an entry point at a secret with any name, in the accounts it may point into (see above). The account check stays; only the name check is dropped, and Admin, Secrets says "any secret name".
 
 With `*`, Yumdrake no longer limits which secrets a job can use. A person with `manage_secrets` can reference any secret in the account that the runner and the execution role may read, including the deployment's own secrets, and every job can then name it. IAM is the only limit, so give the roles access by a tag on the secret. For example, tag each job secret `yumdrake_job` = `yes` and allow `secretsmanager:GetSecretValue` on `arn:aws:secretsmanager:<region>:<account>:secret:*` with this condition:
 
@@ -69,7 +69,7 @@ The environment variable follows the rules of `env` names (`[A-Z_][A-Z0-9_]*`, n
 
 What happens:
 
-1. **Plan.** Each name is looked up. An unknown one fails the plan (`secret "npm_token" is not defined in Admin, Secrets`). The plan pins the ARN in the manifest, so the run uses exactly the secret that was planned, and shows `NPM_TOKEN ← secret npm_token`. The plan also checks that the secret is in the account the task runs in (see above), and the runner checks that the ARN is under `YUMDRAKE_SECRETS_PREFIX`; set both on the runner as well as on the orchestrator.
+1. **Plan.** Each name is looked up. An unknown one fails the plan (`secret "npm_token" is not defined in Admin, Secrets`). The plan pins the ARN in the manifest, so the run uses exactly the secret that was planned, and shows `NPM_TOKEN ← secret npm_token`. The plan also checks that the secret is in the account the task runs in (see above), and the runner checks that the ARN is under `YUMDRAKE_SECRETS_PREFIX`; set `YUMDRAKE_SECRETS_ACCOUNT` and `YUMDRAKE_SECRETS_PREFIX` on the runner as well as on the orchestrator (a leg with secrets fails without the account).
 2. **Start.** The task definition lists the secret as a container secret. ECS reads the value with the task's **execution role** when the task starts and sets the variable. The value does not pass through Yumdrake's database, API, plan, manifest or run log. The cache key of a step that uses secrets contains the names and ARNs, never the values.
 3. **Log.** The runner reads the value once only to mask it (see below), with its own identity, or, for a secret in an environment's account, with the deployment role of that account. If it cannot, the leg fails before the task starts: the code never runs unmasked. When the deployment role is refused, the step says so: `the deployment role of account 222222222222 may not read the secret "db_password" to mask it in the log: AccessDeniedException; check its IAM policy (for example a tag the policy requires on the secret)`.
 

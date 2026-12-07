@@ -528,8 +528,25 @@ data "aws_iam_policy_document" "deployment" {
     for_each = local.run_location_enabled ? [1] : []
     content {
       sid       = "ObserveAndStopTasksOfTheRunLocationCluster"
-      actions   = ["ecs:DescribeTasks", "ecs:StopTask", "ecs:ListTasks"]
+      actions   = ["ecs:DescribeTasks", "ecs:StopTask"]
       resources = [local.run_location_task_arns]
+    }
+  }
+
+  # ListTasks is not authorized against a task ARN and has no resource to name;
+  # the condition keeps it to the run location's cluster. run-code calls it
+  # before every start, to find a task an earlier attempt started.
+  dynamic "statement" {
+    for_each = local.run_location_enabled ? [1] : []
+    content {
+      sid       = "ListTasksOfTheRunLocationCluster"
+      actions   = ["ecs:ListTasks"]
+      resources = ["*"]
+      condition {
+        test     = "ArnEquals"
+        variable = "ecs:cluster"
+        values   = [local.run_location_cluster_arn]
+      }
     }
   }
 
