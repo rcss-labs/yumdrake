@@ -105,6 +105,8 @@ export interface Problem {
   /** 0 when the problem is about the whole file. */
   line: number;
   message: string;
+  /** A note that stops nothing: a job with only warnings is as runnable as one without. */
+  warning?: boolean;
 }
 
 export interface EnvironmentSummary {
