@@ -528,8 +528,59 @@ func TestBuildDropsATaggedStepWhenNoSelectedServiceHasTheBlock(t *testing.T) {
 		t.Errorf("needs on the dropped step were kept: %s", built.Steps[0].Needs)
 	}
 	for _, lock := range built.Resources {
-		if strings.HasPrefix(lock, "ec2:") || strings.HasPrefix(lock, "asg:") {
+		if strings.HasPrefix(lock, "ec2:") || strings.HasPrefix(lock, "asg:") || strings.HasPrefix(lock, "rds:") {
 			t.Errorf("unexpected lock %q", lock)
+		}
+	}
+}
+
+func rdsFixture(do string) (spec.Job, spec.Inventory) {
+	inv := spec.Inventory{
+		Environments: []spec.Environment{{Name: "dev", Label: "nonprod", AWSAccount: testAccount}},
+		Services:     map[string]spec.Service{},
+	}
+	inv.Services["db"] = spec.Service{Name: "db", Environments: map[string]spec.ServiceEnv{"dev": {
+		RDS: &spec.TagSelector{Region: "eu-central-1", Tags: map[string]string{"Role": "db"}},
+	}}}
+	inv.Services["api"] = spec.Service{Name: "api", Environments: map[string]spec.ServiceEnv{"dev": {ECSService: ecsARN("api-dev")}}}
+	job := spec.Job{
+		ID: "nightly", Labels: []string{"nonprod"},
+		Groups: []spec.Group{{ID: "stack", Services: []string{"db", "api"}}},
+		Steps:  []spec.Step{{Name: "db-step", Use: "rds-action", Do: do, Group: "stack"}},
+	}
+	return job, inv
+}
+
+func TestRDSActionLocksTheSelector(t *testing.T) {
+	for _, do := range []string{"stop", "start", "reboot", "snapshot"} {
+		t.Run(do, func(t *testing.T) {
+			job, inv := rdsFixture(do)
+			built, problems := Build(job, inv, "dev", Selection{"stack": {Services: map[string]string{"db": "", "api": ""}}})
+			if len(problems) != 0 {
+				t.Fatalf("problems: %v", problems)
+			}
+			want := "rds:" + testAccount + ":eu-central-1:Role=db"
+			if !slices.Contains(built.Resources, want) {
+				t.Errorf("resources %v lack %q", built.Resources, want)
+			}
+			for _, lock := range built.Resources {
+				if strings.HasPrefix(lock, "rds:") && lock != want {
+					t.Errorf("unexpected rds lock %q", lock)
+				}
+			}
+		})
+	}
+}
+
+func TestRDSActionTakesNoLockForAGroupWithoutTheBlock(t *testing.T) {
+	job, inv := rdsFixture("stop")
+	built, problems := Build(job, inv, "dev", Selection{"stack": {Services: map[string]string{"api": ""}}})
+	if len(problems) != 0 {
+		t.Fatalf("problems: %v", problems)
+	}
+	for _, lock := range built.Resources {
+		if strings.HasPrefix(lock, "rds:") {
+			t.Errorf("unexpected rds lock %q", lock)
 		}
 	}
 }
