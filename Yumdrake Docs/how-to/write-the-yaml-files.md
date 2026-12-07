@@ -1086,7 +1086,7 @@ steps:
 
 The `command` is never a template, so write `${HOME}` or `{ ...; }` as you would in a shell script. Values go in `env` and nowhere else; a value with quotes, spaces or `$` is still one value. Put a secret in neither: let the command read it with the instance's own role.
 
-The command runs as **root** on each instance. Anyone who can change the job, a steps file it includes, or the `ec2` tags of the service can run it, so protect those files and use the environment's approvals. [What ssm-command can reach](security.md#what-ssm-command-can-reach) explains what limits it.
+The command runs as **root** on each instance. Anyone who can change the job, a steps file it includes, or the `ec2` tags of the service can run it, so protect those files and use the environment's approvals. [What ssm-command can reach](../security.md#what-ssm-command-can-reach) explains what limits it.
 
 The plan lists the instances, with their ID, `Name` tag, platform and whether they are online, and shows the command in full, the `env` names and values, `max_concurrency`, the timeout and the longest time the step can take. It fails before anything runs when an instance is not managed by Systems Manager, when an instance is not Linux (Windows and macOS are refused), when the command with its `env` is larger than 61440 bytes once filled in, or when the longest time is more than 6 hours. An instance that is listed but not online yet is only a note: the run waits up to 2 minutes for it and fails if it does not come online.
 
