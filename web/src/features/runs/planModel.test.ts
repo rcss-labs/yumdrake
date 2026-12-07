@@ -572,3 +572,87 @@ describe("describeStep for the lambda steps", () => {
     expect(words.details).toEqual(["Run #7 moved it to version 8.", "If somebody moved the alias since, it is left as it is."]);
   });
 });
+
+describe("describeStep for rds-action", () => {
+  const step = (over: Partial<PlanStep>): PlanStep => ({ name: "s", use: "rds-action", ...over });
+  const orders = { id: "orders-db", kind: "instance" as const, engine: "postgres", state: "available" };
+
+  it("words a stop with a line per database, the left-out members, the 7-day note and the Restore line", () => {
+    const words = describeStep(
+      step({
+        do: "stop",
+        databases: [
+          orders,
+          { id: "orders-cluster", kind: "cluster", state: "stopped" },
+          { id: "reports-db", kind: "instance", engine: "mysql", state: "stopping" },
+          { id: "archive-db", kind: "instance", engine: "mysql", state: "starting" },
+        ],
+        left_out: [{ id: "orders-1", cluster: "orders" }],
+      }),
+    );
+    expect(words.headline).toBe("Stop 4 RDS databases");
+    expect(words.details).toEqual([
+      "orders-db (instance, postgres), available: will be stopped",
+      "orders-cluster (cluster), stopped: already stopped; left alone",
+      "reports-db (instance, mysql), stopping: already stopping; left alone",
+      "archive-db (instance, mysql), starting: will be stopped once it is available",
+      "orders-1 is part of cluster orders; handled through the cluster",
+      "RDS starts a stopped database again by itself after 7 days; run this job at least weekly to keep it stopped.",
+      "Not covered by Restore; a job with do: start starts the databases again.",
+    ]);
+  });
+
+  it("words a start: stopped starts, stopping waits, a running database is left alone", () => {
+    const words = describeStep(
+      step({
+        do: "start",
+        databases: [
+          { id: "orders-db", kind: "instance", engine: "postgres", state: "stopped" },
+          { id: "reports-db", kind: "instance", engine: "mysql", state: "stopping" },
+          { id: "archive-db", kind: "instance", engine: "mysql", state: "available" },
+        ],
+      }),
+    );
+    expect(words.headline).toBe("Start 3 RDS databases");
+    expect(words.details).toEqual([
+      "orders-db (instance, postgres), stopped: will be started",
+      "reports-db (instance, mysql), stopping: will be started once it is stopped",
+      "archive-db (instance, mysql), available: already running; left alone",
+      "Not covered by Restore; a job with do: start starts the databases again.",
+    ]);
+  });
+
+  it("words a reboot with the one-database noun and says Restore does not cover it", () => {
+    const words = describeStep(step({ do: "reboot", databases: [orders] }));
+    expect(words.headline).toBe("Reboot 1 RDS database");
+    expect(words.details).toEqual(["orders-db (instance, postgres), available: will be rebooted", "Not covered by Restore."]);
+  });
+
+  it("words a snapshot with its name and how many Yumdrake snapshots exist, then says Restore does not cover it", () => {
+    const words = describeStep(
+      step({
+        do: "snapshot",
+        databases: [
+          { ...orders, snapshot: "yumdrake-41-orders-db", snapshots: 2 },
+          { id: "orders-cluster", kind: "cluster", state: "available", snapshot: "yumdrake-41-orders-cluster", snapshots: 1 },
+          { id: "reports-db", kind: "instance", engine: "mysql", state: "available", snapshot: "yumdrake-41-reports-db", snapshots: 0 },
+        ],
+      }),
+    );
+    expect(words.headline).toBe("Take a snapshot of 3 RDS databases");
+    expect(words.details).toEqual([
+      "orders-db (instance, postgres), available: snapshot yumdrake-41-orders-db",
+      "2 snapshots taken by Yumdrake exist for orders-db",
+      "orders-cluster (cluster), available: snapshot yumdrake-41-orders-cluster",
+      "1 snapshot taken by Yumdrake exists for orders-cluster",
+      "reports-db (instance, mysql), available: snapshot yumdrake-41-reports-db",
+      "Not covered by Restore.",
+    ]);
+  });
+
+  it("says the plan could not read the databases when the step is unreadable", () => {
+    expect(describeStep(step({ do: "stop", unreadable: true })).unreadable).toBe(
+      "The plan could not read what this step works on; see the failed checks.",
+    );
+  });
+});
