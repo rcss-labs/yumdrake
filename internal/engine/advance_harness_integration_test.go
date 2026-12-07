@@ -17,7 +17,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/store"
 	"github.com/rcss-labs/yumdrake/internal/testutil/awsseed"
-	"github.com/rcss-labs/yumdrake/internal/testutil/testdb"
+	"github.com/rcss-labs/yumdrake/internal/testutil/migrateddb"
 )
 
 // testVersions is the version rule of the fixture services: the fake runs use
@@ -110,10 +110,7 @@ type harness struct {
 func newHarness(t *testing.T, opts harnessOptions) *harness {
 	t.Helper()
 	ctx := context.Background()
-	url := testdb.New(t)
-	if err := db.Migrate(ctx, url); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
+	url := migrateddb.New(t)
 	pool, err := db.Open(ctx, url)
 	if err != nil {
 		t.Fatalf("Open: %v", err)

@@ -38,7 +38,7 @@ import (
 	"github.com/rcss-labs/yumdrake/internal/spec"
 	"github.com/rcss-labs/yumdrake/internal/store"
 	yumsync "github.com/rcss-labs/yumdrake/internal/sync"
-	"github.com/rcss-labs/yumdrake/internal/testutil/testdb"
+	"github.com/rcss-labs/yumdrake/internal/testutil/migrateddb"
 )
 
 const (
@@ -246,10 +246,7 @@ func (h *harness) auditActions() []string {
 func newHarness(t *testing.T) *harness {
 	t.Helper()
 	ctx := context.Background()
-	url := testdb.New(t)
-	if err := db.Migrate(ctx, url); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
+	url := migrateddb.New(t)
 	pool, err := db.Open(ctx, url)
 	if err != nil {
 		t.Fatalf("open pool: %v", err)
