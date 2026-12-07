@@ -373,3 +373,25 @@ func TestACancelBeforeTheSendEndsTheLegCancelled(t *testing.T) {
 		t.Error("a cancelled leg sent a request or recorded an operation")
 	}
 }
+
+func TestABodyWithAnOutputFilledInIsSentAsOneJSONText(t *testing.T) {
+	s := newServer(t, false, answering(200, ""))
+	f := newFixture(t, s.URL)
+	f.plan.Body = `{"bundle":"say \"hi\" \\ é😀","n":1}` // what the runner's fill made of a hostile output
+	f.want(f.run(), "succeeded")
+	if got := s.last().Body; got != f.plan.Body || !json.Valid([]byte(got)) {
+		t.Errorf("the server got %q", got)
+	}
+}
+
+func TestABodyWhoseOutputsWereNotFilledInIsNotSent(t *testing.T) {
+	s := newServer(t, false, answering(200, ""))
+	f := newFixture(t, s.URL)
+	f.plan.Body = `{"bundle":"{steps.build.bundle}"}`
+	f.plan.FillIn = []string{"body"}
+	out := f.run()
+	f.want(out, "failed")
+	if s.hits.Load() != 0 || !strings.Contains(out.FailureShort, "outputs") {
+		t.Errorf("short = %q, hits = %d", out.FailureShort, s.hits.Load())
+	}
+}

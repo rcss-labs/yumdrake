@@ -157,6 +157,10 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 		return fail("the run's plan has no usable entry for this step", "")
 	}
 	l.target = spec.ShownURL(l.plan.URL)
+	if len(l.plan.FillIn) > 0 {
+		env.Log("error", "The outputs of earlier steps were not filled into the body; nothing was sent.")
+		return fail("the outputs of earlier steps were not filled into the body: nothing was sent", "")
+	}
 	if l.plan.Body != "" && !json.Valid([]byte(l.plan.Body)) {
 		env.Log("error", "The body is not valid JSON; nothing was sent.")
 		return fail("the body is not valid JSON once the placeholders are filled in: nothing was sent", "")

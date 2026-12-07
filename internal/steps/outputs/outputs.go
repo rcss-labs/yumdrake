@@ -97,9 +97,12 @@ func Fill(ctx context.Context, plan manifest.StepPlan, source Source, escape fun
 	if filled.Payload, err = fill("payload", plan.Payload, spec.FillJSON); err != nil {
 		return plan, nil, err
 	}
+	if filled.Body, err = fill("body", plan.Body, spec.FillJSON); err != nil {
+		return plan, nil, err
+	}
 	filled.FillIn = nil
 	// The checks the plan could not make with the value unknown.
-	check := spec.Step{Use: plan.Use, Env: filled.Env, Command: filled.Command, Text: filled.Text, Payload: filled.Payload}
+	check := spec.Step{Use: plan.Use, Env: filled.Env, Command: filled.Command, Text: filled.Text, Payload: filled.Payload, Body: filled.Body}
 	if problems := check.CheckExpanded(); len(problems) > 0 {
 		return plan, nil, fmt.Errorf("%s", strings.Join(problems, "; "))
 	}
