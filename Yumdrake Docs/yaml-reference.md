@@ -536,8 +536,9 @@ These actions give outputs without declaring any: they are always there, `output
 | `git-checkout` | `commit` |
 | `github-workflow` | `run_url`, `conclusion` |
 | `run-job` | `run`, `result` |
-| `route53-record` | `record` (the name as filled in), `previous` and `current`: the weights as `blue=100,green=0` (every set identifier of the record), or the alias target's name |
+| `route53-record` | `record`, `previous`, `current` |
 
+- `route53-record`: `record` is the name as filled in, `previous` and `current` the record's weights as `blue=100,green=0` (every set identifier of the record), or the alias target's name. Given also when the step changed nothing.
 - `lambda-deploy`: `version` is the version number the leg published, `code_sha256` the hash of the code it put (or found on the function, when the function already held the package: the step still publishes a version).
 - `lambda-invoke`: `status` is the status code of the call, `result` the answer of the function, with control characters removed and cut to its first 1024 characters.
 - `ecs-run-task`: `task_id` is the last part of the task's ARN, `exit_code` the exit code of the chosen `container` (0, since the step fails otherwise). After a takeover it is the task the leg followed.
