@@ -126,6 +126,34 @@ variable "enable_cf_origin" {
   default     = false
 }
 
+variable "route53_hosted_zone_ids" {
+  description = "IDs of the Route 53 hosted zones a route53-record step may read and change records of in this account (the ID only, for example Z0123456789ABC, not the ARN). Read with GetHostedZone and ListResourceRecordSets; changed with ChangeResourceRecordSets, narrowed to route53_record_names when that list is set. Leave empty when no job uses route53-record here."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for zone_id in var.route53_hosted_zone_ids : can(regex("^[A-Z0-9]+$", zone_id))])
+    error_message = "Give hosted zone IDs only (for example Z0123456789ABC), with no ARN and no wildcard."
+  }
+}
+
+variable "route53_record_names" {
+  description = "Record names a route53-record step may change, in the form Route 53 normalizes them to: lower case, no trailing dot (for example app.example.com). When set, the deployment role may change only records with these names in the zones of route53_hosted_zone_ids. Leave empty to allow every record of those zones, which is rarely what you want."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for record_name in var.route53_record_names : record_name == lower(record_name) && !endswith(record_name, ".")])
+    error_message = "Give record names in lower case with no trailing dot (app.example.com), as Route 53 normalizes them."
+  }
+}
+
+variable "enable_route53_record" {
+  description = "Let the deployment role read and change the records of the hosted zones named in route53_hosted_zone_ids, for route53-record steps (and the restore of one), and wait for Route 53 to apply a change. Leave false when no job uses route53-record here."
+  type        = bool
+  default     = false
+}
+
 variable "enable_ec2_actions" {
   description = "Let the deployment role find, start, stop and reboot EC2 instances of this account, for ec2-action steps (it also lets the role ask which Auto Scaling group an instance belongs to, which the plan check needs). The describe calls cannot be limited to a resource; the three that change an instance are limited to instances of this account. Leave false when no job uses ec2-action here."
   type        = bool
