@@ -76,6 +76,14 @@ type stepView struct {
 	RetryAttempts int `json:"retry_attempts"`
 	// AllowFailure is true when a leg of the step that fails does not fail the run.
 	AllowFailure bool `json:"allow_failure"`
+	// BatchSize is how many legs run per wave; 0 for a step without batch.
+	// BatchWait is the pause after a wave, in whole seconds.
+	BatchSize int `json:"batch_size"`
+	BatchWait int `json:"batch_wait"`
+	// Batches is how many waves the step has; NextBatchAt is when the next wave
+	// that waits on the clock may start, nil when none is waiting on it.
+	Batches     int        `json:"batches"`
+	NextBatchAt *time.Time `json:"next_batch_at"`
 	// OnFailure is true for a step of the job's on_failure block: it runs only
 	// after the run has failed.
 	OnFailure bool `json:"on_failure"`
@@ -99,8 +107,10 @@ type legView struct {
 	Allowed bool `json:"allowed"`
 	// Try is which whole try of a retried step the leg is on (1 without retry);
 	// RetryAt is when a leg waiting for its next try may be queued.
-	Try             int        `json:"try"`
-	RetryAt         *time.Time `json:"retry_at"`
+	Try     int        `json:"try"`
+	RetryAt *time.Time `json:"retry_at"`
+	// Batch is the 1-based wave of a leg of a batched step; 0 without batch.
+	Batch           int        `json:"batch"`
 	CancelRequested bool       `json:"cancel_requested"`
 	FailureShort    string     `json:"failure_short"`
 	FailureDetail   string     `json:"failure_detail"`
@@ -384,7 +394,7 @@ func (s *server) buildProgress(ctx context.Context, run store.Run, steps []store
 		view.Legs = append(view.Legs, legView{
 			ID: l.ID, StepID: l.StepID, Step: name, Kind: l.Kind, Service: l.Service, Version: l.Version, State: l.State,
 			Allowed: l.Kind == "step" && l.State == "failed" && l.StepID != nil && allowed[*l.StepID],
-			Attempt: l.Attempt, Try: l.Try, RetryAt: l.RetryAt, CancelRequested: l.CancelRequested, FailureShort: l.FailureShort, FailureDetail: l.FailureDetail,
+			Attempt: l.Attempt, Try: l.Try, RetryAt: l.RetryAt, Batch: l.Batch, CancelRequested: l.CancelRequested, FailureShort: l.FailureShort, FailureDetail: l.FailureDetail,
 			QueuedAt: l.QueuedAt, StartedAt: l.StartedAt, FinishedAt: l.FinishedAt, Outputs: l.Outputs,
 		})
 	}
@@ -549,8 +559,26 @@ func (s *server) buildDetail(ctx context.Context, run store.Run) (runDetailView,
 	if needed, err := engine.ApprovalNeeded(ctx, s.Pool, run); err == nil {
 		out.ApprovalRequired = needed
 	}
+	allLegs, err := store.LegsOfRun(ctx, s.Pool, run.ID)
+	if err != nil {
+		return runDetailView{}, err
+	}
+	legsOfStep := make(map[int64][]store.Leg, len(steps))
+	for _, l := range allLegs {
+		if l.StepID != nil {
+			legsOfStep[*l.StepID] = append(legsOfStep[*l.StepID], l)
+		}
+	}
+	now := time.Now()
 	for _, st := range steps {
-		out.Steps = append(out.Steps, stepView{ID: st.ID, Name: st.Name, Use: st.Use, Group: st.GroupID, Position: st.Position, MaxParallel: st.MaxParallel, RetryAttempts: st.RetryAttempts, AllowFailure: st.AllowFailure, OnFailure: st.Phase == store.PhaseOnFailure, Phase: phaseOrRun(st.Phase)})
+		stepLegs := legsOfStep[st.ID]
+		out.Steps = append(out.Steps, stepView{
+			ID: st.ID, Name: st.Name, Use: st.Use, Group: st.GroupID, Position: st.Position, MaxParallel: st.MaxParallel,
+			RetryAttempts: st.RetryAttempts, AllowFailure: st.AllowFailure,
+			BatchSize: st.BatchSize, BatchWait: int(st.BatchWait / time.Second),
+			Batches: engine.BatchWaves(stepLegs), NextBatchAt: engine.NextBatchAt(st, stepLegs, now),
+			OnFailure: st.Phase == store.PhaseOnFailure, Phase: phaseOrRun(st.Phase),
+		})
 	}
 	if reason, found, err := store.WebhookFailure(ctx, s.Pool, run.ID); err != nil {
 		return runDetailView{}, err

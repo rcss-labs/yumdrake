@@ -946,3 +946,56 @@ func TestRunWithAnAllowedFailureListsItApartFromFailures(t *testing.T) {
 		}
 	}
 }
+
+func TestRunDetailShowsBatchFields(t *testing.T) {
+	f := newRunFixture(t)
+	id := f.newRun(f.jobID, devEnvironment, "s1", "s2", "s3")
+	f.exec(`UPDATE run_steps SET batch_size = 2, batch_wait_ns = 120000000000 WHERE run_id = $1 AND name = 'deploy'`, id)
+	f.exec(`UPDATE legs l SET batch = x.wave
+	        FROM (SELECT id, (row_number() OVER (ORDER BY id) + 1) / 2 AS wave FROM legs
+	              WHERE run_id = $1 AND step_id = (SELECT id FROM run_steps WHERE run_id = $1 AND name = 'deploy')) x
+	        WHERE l.id = x.id`, id)
+	f.exec(`UPDATE legs SET state = 'succeeded', finished_at = now() - interval '30 seconds'
+	        WHERE run_id = $1 AND batch = 1`, id)
+
+	got := f.mustDo("GET", runPath(id, ""), nil, http.StatusOK)
+	for _, raw := range got["steps"].([]any) {
+		step := raw.(map[string]any)
+		switch step["name"] {
+		case "deploy":
+			if step["batch_size"] != float64(2) || step["batch_wait"] != float64(120) || step["batches"] != float64(2) {
+				t.Errorf("deploy step = %v, want batch_size 2, batch_wait 120, batches 2", step)
+			}
+			next, ok := step["next_batch_at"].(string)
+			if !ok {
+				t.Fatalf("deploy next_batch_at = %v, want a time", step["next_batch_at"])
+			}
+			opens, err := time.Parse(time.RFC3339Nano, next)
+			if err != nil {
+				t.Fatalf("deploy next_batch_at %q: %v", next, err)
+			}
+			if d := time.Until(opens) - 90*time.Second; d < -10*time.Second || d > 10*time.Second {
+				t.Errorf("deploy next_batch_at %v is %v from wave 1 finish plus 2m, want about 90s from now", opens, d)
+			}
+		case "config":
+			if step["batch_size"] != float64(0) || step["batch_wait"] != float64(0) || step["batches"] != float64(0) || step["next_batch_at"] != nil {
+				t.Errorf("config step = %v, want no batch fields", step)
+			}
+		}
+	}
+	var deployBatches []float64
+	for _, raw := range got["legs"].([]any) {
+		leg := raw.(map[string]any)
+		switch leg["step"] {
+		case "deploy":
+			deployBatches = append(deployBatches, leg["batch"].(float64))
+		case "config":
+			if leg["batch"] != float64(0) {
+				t.Errorf("config leg batch = %v, want 0", leg["batch"])
+			}
+		}
+	}
+	if want := []float64{1, 1, 2}; !reflect.DeepEqual(deployBatches, want) {
+		t.Errorf("deploy leg batches = %v, want %v", deployBatches, want)
+	}
+}
