@@ -80,7 +80,7 @@ jobs:
       - run: make lint
       # Saved from main only: pull requests read main's caches, and saving theirs would evict main's.
       - name: Save the Go caches
-        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.head_ref == 'chore/ci-speed' # TEMP: measure warm caches on this PR
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -115,7 +115,7 @@ jobs:
       - run: make test
       # Saved from main only: pull requests read main's caches, and saving theirs would evict main's.
       - name: Save the Go caches
-        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.head_ref == 'chore/ci-speed' # TEMP: measure warm caches on this PR
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -151,7 +151,7 @@ jobs:
       - run: ls dist
       # Saved from main only: pull requests read main's caches, and saving theirs would evict main's.
       - name: Save the Go caches
-        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.head_ref == 'chore/ci-speed' # TEMP: measure warm caches on this PR
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -228,7 +228,7 @@ jobs:
       - run: make ${{ matrix.target }} SHARD=${{ matrix.shard }} SHARDS=${{ matrix.shards }}
       # Saved from main only: pull requests read main's caches, and saving theirs would evict main's.
       - name: Save the Go caches
-        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.head_ref == 'chore/ci-speed' # TEMP: measure warm caches on this PR
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -342,7 +342,7 @@ jobs:
         working-directory: web
       - run: make web-e2e
       - name: Save the Go and Playwright caches
-        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.head_ref == 'chore/ci-speed' # TEMP: measure warm caches on this PR
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
