@@ -120,6 +120,8 @@ export interface StepDescription {
   headline: string;
   /** Said with the weight of a warning, after the headline. */
   emphasis?: string;
+  /** A small table shown after the headline: rows of text, one per item, under the given columns. */
+  table?: { columns: string[]; rows: string[][] };
   details: string[];
   /** Set when the plan could not read what the step works on. */
   unreadable?: string;
@@ -346,15 +348,18 @@ function recordWhere(record: PlannedRecord | undefined): string {
   return `record ${record?.name ?? ""} (${record?.type ?? ""}) in zone ${zone}`;
 }
 
-/** One line per set identifier of a weighted record: its weight now and after, or unchanged when the step leaves it. */
-function weightLines(record: PlannedRecord | undefined): string[] {
+/** One row per set identifier of a weighted record, in the plan's order: its weight now and after, or "unchanged" after when the step leaves it. */
+function weightTable(record: PlannedRecord | undefined): NonNullable<StepDescription["table"]> {
   const changed = new Map((record?.changes ?? []).map((change) => [change.before.set_identifier ?? "", change]));
   const others = new Map((record?.others ?? []).map((other) => [other.set_identifier, other.weight]));
-  return (record?.set_identifiers ?? []).map((set) => {
-    const change = changed.get(set);
-    if (change) return `${set}: ${change.before.weight ?? ""} now, ${change.after.weight ?? ""} after`;
-    return `${set}: ${others.get(set) ?? ""} (unchanged)`;
-  });
+  return {
+    columns: ["Set identifier", "Now", "After"],
+    rows: (record?.set_identifiers ?? []).map((set) => {
+      const change = changed.get(set);
+      if (change) return [set, String(change.before.weight ?? ""), String(change.after.weight ?? "")];
+      return [set, String(others.get(set) ?? ""), "unchanged"];
+    }),
+  };
 }
 
 /** The account inside a CloudFront distribution ARN (arn:aws:cloudfront::<account>:distribution/<id>), if it is one. */
@@ -549,15 +554,21 @@ function describeAction(step: PlanStep): StepDescription {
       const where = recordWhere(record);
       const account = withAccount(record?.account, "changed");
       if (record?.unchanged) {
-        const target = record.changes?.[0]?.after.alias_target?.dns_name;
+        if (record.mode === "alias") {
+          const target = record.changes?.[0]?.after.alias_target?.dns_name;
+          return {
+            ...base,
+            headline: target
+              ? `The record already points at "${target}"; the step changes nothing`
+              : "The record already points at its new target; the step changes nothing",
+            details: [NOT_RESTORED],
+            unreadable,
+          };
+        }
         return {
           ...base,
-          headline:
-            record.mode === "alias"
-              ? target
-                ? `The record already points at "${target}"; the step changes nothing`
-                : "The record already points at its new target; the step changes nothing"
-              : "The record already has these weights; the step changes nothing",
+          headline: `The record already has these weights; the step changes nothing: ${where}${account}`,
+          table: weightTable(record),
           details: [NOT_RESTORED],
           unreadable,
         };
@@ -574,23 +585,22 @@ function describeAction(step: PlanStep): StepDescription {
       return {
         ...base,
         headline: `Change the weights of ${where}${account}`,
-        details: [
-          ...weightLines(record),
-          "Restore puts the weights back, unless somebody changed them since.",
-        ],
+        table: weightTable(record),
+        details: ["Restore puts the weights back, unless somebody changed them since."],
         unreadable,
       };
     }
     case "restore-route53-record": {
       const record = step.route53;
       const source = step.restore_route53;
-      const details =
-        record?.mode === "alias"
-          ? [`Points at "${record.changes?.[0]?.before.alias_target?.dns_name ?? ""}" now, "${record.changes?.[0]?.after.alias_target?.dns_name ?? ""}" after.`]
-          : weightLines(record);
+      const isAlias = record?.mode === "alias";
+      const details = isAlias
+        ? [`Points at "${record.changes?.[0]?.before.alias_target?.dns_name ?? ""}" now, "${record.changes?.[0]?.after.alias_target?.dns_name ?? ""}" after.`]
+        : [];
       return {
         ...base,
         headline: `Put ${recordWhere(record)} back as it was before run #${source?.source_run ?? ""}${withAccount(record?.account, "changed")}`,
+        table: isAlias ? undefined : weightTable(record),
         details: [...details, `The plan fails, and nothing is touched, if the record changed since run #${source?.source_run ?? ""}.`],
         unreadable,
       };
