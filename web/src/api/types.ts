@@ -275,7 +275,7 @@ export interface JobStep {
   pattern?: string;
   watch?: number;
   /** s3-action. */
-  do?: "get" | "put" | "delete" | "start" | "stop" | "reboot" | "refresh" | "set" | "disable" | "enable";
+  do?: "get" | "put" | "delete" | "start" | "stop" | "reboot" | "snapshot" | "refresh" | "set" | "disable" | "enable";
   /** asg-action set: whole numbers written out, or text with placeholders. */
   min?: string;
   max?: string;

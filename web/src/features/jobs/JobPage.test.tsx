@@ -411,6 +411,23 @@ describe("the job page", () => {
     expect(within(item).queryByText(/Resumes to/)).not.toBeInTheDocument();
   });
 
+  it("shows the do of an rds-action snapshot step on the Definition tab", async () => {
+    makeTwoGroupJob();
+    mockState().jobs.find((job) => job.id === 1)!.definition!.steps.push({
+      name: "snap",
+      use: "rds-action",
+      group: "backends",
+      max_parallel: 0,
+      timeout: 0,
+      do: "snapshot",
+      needs: [],
+      line: 41,
+    });
+    renderJob("/jobs/deploy-backend?tab=definition");
+    const item = within(await listPanel()).getByRole("listitem", { name: "snap" });
+    expect(within(item).getByText("Does: snapshot")).toBeInTheDocument();
+  });
+
   it("lists the fields of the lambda steps", async () => {
     makeTwoGroupJob();
     const base = { group: "backends", max_parallel: 0, timeout: 0, needs: [], line: 40 };
