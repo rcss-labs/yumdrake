@@ -78,6 +78,16 @@ A `run-code` step runs the job's own code, so whoever can write a job file can r
 
 Treat a `run-code` step as you treat a CI job: people who can change job files can run code in your account.
 
+### Tasks in an environment's account
+
+By default a `run-code` task runs in Yumdrake's own account. A step with `run_in` runs it in a run location of the environment's account instead, so the code can reach that account's private network (a database, for example) without any network link from the DevOps account. What changes, and what does not:
+
+- **Where a task may run is fixed in the inventory.** A run location (`accounts[].run_locations` in `accounts.yaml`) names the cluster, subnets, security groups, roles and log group. A job file only names the location; it cannot choose subnets, security groups or roles. When the files are read, every account the job may run in must have the location, and a `read_only` account cannot have one.
+- **Nothing connects in.** The runner only calls the AWS API with the account's deployment role, and the task only makes outbound connections. The workspace stays in Yumdrake's bucket and the task reaches it through presigned links only.
+- **The deployment role does more.** It may describe the location's cluster, run the `yumdrake-run-code-*` task definitions there, observe and stop its tasks, read its log group, read the job secrets to mask them, and pass the location's execution role to ECS. Give it nothing beyond that; the Terraform example (`enable_run_location`) shows the statements. A person who can write a job file can run code with the network and the roles of the location, so name only locations whose network and roles you would give to a CI job.
+- **Secrets stay in the task's account.** A step may only use a secret of the account its task runs in, and ECS reads it there with the location's execution role. See [Manage secrets](how-to/manage-secrets.md#where-a-secret-may-be-used).
+- **No cache.** `cache: true` is refused with `run_in`, because a reused result would skip work that exists for its side effect.
+
 ## Secrets in run-code steps
 
 A step's `secrets` give the code values from AWS Secrets Manager as environment variables. The value never passes through Yumdrake's database, API, plan, manifest, audit log or run log: the plan pins the ARN, ECS reads the value with the execution role when the task starts, and the runner reads it once into memory only to mask it. Errors name the secret and the AWS error code, never the value.
@@ -93,7 +103,7 @@ What it does not protect against:
 
 **The orchestrator reads the secret that signs a webhook** (`notify.webhook.secret`), with its own role, only when a call is sent. The value is kept in memory for the call and never stored, logged or shown. Give the orchestrator role `secretsmanager:GetSecretValue` on the same prefix (the Terraform example does it with `enable_webhook_secrets`).
 
-The execution role and the runner's role need `secretsmanager:GetSecretValue` only on `yumdrake-jobs/*` (and `kms:Decrypt` for a customer-managed key); see [Manage secrets](how-to/manage-secrets.md#what-you-need-in-aws).
+The execution role and the runner's role need `secretsmanager:GetSecretValue` only on `yumdrake-jobs/*` (and `kms:Decrypt` for a customer-managed key); see [Manage secrets](how-to/manage-secrets.md#what-you-need-in-aws). For a task in an environment's account they are the location's execution role and that account's deployment role, on that account's secrets. The runner's own recheck compares the pinned ARN's account with the account the task runs in before anything starts, so a changed manifest cannot send a secret to another account's task.
 
 With `YUMDRAKE_SECRETS_PREFIX=*` any secret name in the account is allowed, so IAM is the only limit on what a job can read, and anyone with `manage_secrets` can make any readable secret usable by every job. Limit the two roles by a tag on the secret (for example `secretsmanager:ResourceTag/yumdrake_job` equal to `yes`) and deny the deployment's own secrets explicitly; see [Allow any secret name](how-to/manage-secrets.md#allow-any-secret-name).
 

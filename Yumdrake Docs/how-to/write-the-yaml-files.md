@@ -126,6 +126,8 @@ Line by line:
 | `name: dev-01` | The name you give the environment. It must be unique in the whole file. Service files and the web application use this name. |
 | `label: dev` | The kind of environment this is. You choose the word. |
 
+An account may also list `run_locations`: named places in it where a `run-code` step can start its task. You need them only when a job must run code inside the account's own network (see [Run code in an environment's account](#run-code-in-an-environments-account)). Every field is in the [YAML reference](../yaml-reference.md#run-locations).
+
 ### What a label is for
 
 A **label** groups environments that should be treated the same way. If you have `dev-01`, `dev-02` and `dev-03`, give all three the label `dev`. Rules are then written once, for the label:
@@ -955,14 +957,18 @@ steps:
     group: backends
     command: ["./manage", "migrate"]
     # container: app
+    # entrypoint: ["poetry"]
     timeout: 10m
 ```
 
 `command` is a list of 1 to 50 items, each at most 1024 characters, and each item may use [placeholders](#placeholders). Every item is one argument: the list reaches the container as it is and is never joined and split at spaces, so `"--name=a b"` stays one argument and `"{{"` is a literal brace. `container` names the container of the service's task definition that runs the command. Without it, the task definition must have exactly one essential container, or the plan fails: `task definition "x" has more than one essential container; name one with container`.
 
+`entrypoint` is optional. It replaces the entrypoint of the container that runs `command`: 1 to 10 items, each at most 1024 characters, one item per argument. It is written out in the file, with no placeholders, no inputs and no outputs, because it decides which program runs; put values in `command`. For example, `entrypoint: [poetry]` with `command: [run, migrations]` runs `poetry run migrations`. Without `entrypoint` the container keeps the one its task definition has.
+
 Which code runs:
 
 - The task definition is the service's current revision, pinned by the plan.
+- With `entrypoint`, ECS cannot change the entrypoint when it starts a task, so the step registers a one-off revision of the task definition first: the current revision, with the version's image when the group has a version, and the entrypoint of the chosen container replaced. The service is never pointed at that revision. The step deregisters it after the task has ended, whatever the result, so the newest active revision of the family is again one the service can run. A deregistration that fails is logged and does not change the result. The plan says `a one-off task definition revision is registered for this task`.
 - When the group has a version (because another step deploys, or a field of the step writes `{version}`), a new revision with that version's image is registered first, by the rule `ecs-deploy` uses, so the migration runs the new code before the deploy. The step itself does not make a group need a version.
 - The task gets the service's cluster, network configuration, placement constraints and strategy, launch type or capacity provider strategy and platform version. The plan fails for a deployment controller other than ECS, and for a service that configures volumes at launch (`service "x" configures volumes at launch, which ecs-run-task cannot copy`).
 - A service that uses Service Connect is not refused, but the task does not join it: the plan shows a warning and the log says `the task does not join Service Connect; it cannot reach other services by their Service Connect names`. A migration that talks to other services by those names will not reach them.
@@ -971,7 +977,7 @@ The step succeeds when the container exits with 0 and the task was stopped only 
 
 **A task is never started twice.** If the call that starts the task gets no answer, or the runner dies while it waits, Yumdrake looks for the task tagged with this leg and follows it. A start that may have happened and shows no task ends the leg as unknown, and you decide, as for any unknown outcome (see [Handle a failed or unknown run](handle-a-failed-or-unknown-run.md)). A cancel stops the task, and so does the `timeout` (the runner's rollout timeout when you do not set one), counted from the first start, also after a takeover. A migration the cancel interrupted is not undone: the step is not covered by Restore.
 
-**Access.** Set `enable_ecs_run_task = true` (and name the log groups in `log_group_names` to see log lines) in the target account's Terraform. See [Connect an AWS account](connect-an-aws-account.md).
+**Access.** Set `enable_ecs_run_task = true` (and name the log groups in `log_group_names` to see log lines) in the target account's Terraform. A step with `entrypoint` also needs the permissions to register and deregister task definitions, which the same setting gives. See [Connect an AWS account](connect-an-aws-account.md).
 
 ### Action: log-check
 
@@ -1274,7 +1280,7 @@ An `s3-action` step cannot be restored: a restore does not undo a get, a put or 
 
 ### Action: run-code
 
-`run-code` runs your own shell code. It starts a one-off container in Yumdrake's own AWS account (a Fargate task, usually on Spot), gives it the workspace files it needs, runs your code, and takes back the paths you ask to keep.
+`run-code` runs your own shell code. It starts a one-off container (a Fargate task, usually on Spot) in Yumdrake's own AWS account, or in a run location of the environment's account with `run_in`. It gives the container the workspace files it needs, runs your code, and takes back the paths you ask to keep.
 
 ```yaml
 steps:
@@ -1300,8 +1306,9 @@ steps:
 | `keep:` | Optional. The paths, from the root of the workspace, that the code leaves for later steps. Each is a file or a folder. |
 | `env:` | Optional. Environment variables for the code. Placeholders work in the values. Names starting `YD_` or `AWS_` are refused. |
 | `cpu:` and `memory:` | Optional. The size of the container. Default 2048 and 4096 (MiB). They must make a size Fargate offers, for example 2048 and 4096. |
-| `retries_on_interruption:` | Optional. How many times to start again when Spot takes the container away. Default 2, at most 5. |
-| `cache:` | Optional. `true` reuses the kept files of an earlier run when nothing that could change them is different. Not together with `outputs:`. |
+| `retries_on_interruption:` | Optional. How many times to start again when Spot takes the container away. Default 2, at most 5. It counts only when the task runs on the `FARGATE_SPOT` capacity provider. |
+| `cache:` | Optional. `true` reuses the kept files of an earlier run when nothing that could change them is different. Not together with `outputs:` and not together with `run_in:`. |
+| `run_in:` | Optional. The name of a run location of the environment's account. The task then starts in that account instead of Yumdrake's own. See [Run code in an environment's account](#run-code-in-an-environments-account). |
 | `outputs:` | Optional. Names of values the code hands to later steps: it appends `name=value` lines to the file `$YUMDRAKE_OUTPUTS`. See [Pass a value from one step to the next](pass-a-value-from-one-step-to-the-next.md). |
 | `timeout:` | Optional. Default 30 minutes, at most 6 hours. |
 
@@ -1342,6 +1349,42 @@ Things a beginner gets wrong:
 - A `keep` path is counted from the root of the workspace, even when `path` is set. With `path: build`, the folder `public` inside it is `build/public`.
 - Links cannot be kept. A kept folder that holds a link is refused with status 98.
 - Spot can take the container away, and Yumdrake then starts it again, up to `retries_on_interruption` times. The code must be safe to run twice.
+
+### Run code in an environment's account
+
+Some work must run inside the environment's network: a database dump or restore, for example. Add `run_in` to the step and name a run location of the account:
+
+```yaml
+steps:
+  - name: dump
+    use: run-code
+    group: cognitive-db
+    run_in: dev-tasks
+    image: buildpack-deps:bookworm-curl
+    env:
+      PGHOST: db.internal.example
+      PGUSER: app
+    secrets:
+      PGPASSWORD: cog_db_password_dev
+    code: |
+      pg_dump app > dump.sql
+    keep: [dump.sql]
+```
+
+The location is defined once per account in `accounts.yaml` (`run_locations`, see the [YAML reference](../yaml-reference.md#run-locations)). It fixes the cluster, the subnets, the security groups, the roles and the log group, so a job file cannot choose them. When Yumdrake reads the files, every account of an environment the job may run in must have a location of that name, or the job is refused: `step "dump" runs in "dev-tasks", but account 222222222222 (environment "dev-02") has no run location "dev-tasks"`.
+
+How it differs from a step without `run_in`:
+
+- The start-up script, the presigned workspace links, `keep`, `outputs`, masking, `timeout` and cancel work as before. The calls to ECS and CloudWatch Logs go through the deployment role of the environment's account, in the location's region.
+- The plan shows the account, the location and its region. The check `run location is usable dump` describes the cluster and fails with the AWS error when the deployment role cannot see it.
+- `cache: true` is refused together with `run_in`: a reused result would skip work that exists for its side effect.
+- A secret in `secrets` must live in the environment's account (see [Manage secrets](manage-secrets.md#where-a-secret-may-be-used)).
+- Spot retries apply only when the location's capacity provider is `FARGATE_SPOT`. A location uses `FARGATE` unless it says otherwise.
+- The task uses the CPU architecture of the runner, because a location has no architecture field. The image must support it.
+- The workspace stays in Yumdrake's own bucket and the task reaches it only through the presigned links, so the location's subnets need a way out to S3, to the image registry and to CloudWatch Logs.
+- Nothing connects from the DevOps account into the environment's network. The runner calls the AWS API, and the task only makes outbound connections.
+
+**Access.** Set `enable_run_location = true` in the target account's Terraform. See [Connect an AWS account](connect-an-aws-account.md#run-locations-for-run-code).
 
 > **Why does the container get no AWS credentials?** Your code can be anything, including a build tool that runs hundreds of packages. If the container held a deployment role, any of them could use it. The container gets links for exactly the files it was promised, and the deployment itself is done by the later steps, which are written in the job and shown in the plan.
 
@@ -2296,6 +2339,7 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `accounts[].environments[].name` | Yes | A name, unique in the whole file. |
 | `accounts[].environments[].label` | Yes | Lower-case letters, digits and hyphens, starting with a letter, at most 32 characters. |
 | `accounts[].environments[].config_fallback` | No | `true` or `false`. Left out: `true` for the label `dev`, `false` otherwise. |
+| `accounts[].run_locations` | No | A mapping of location name to `region`, `cluster`, `subnets` (1 to 16), `security_groups` (1 to 5), `execution_role` and `log_group`, with optional `task_role`, `capacity_provider` (`FARGATE` or `FARGATE_SPOT`) and `assign_public_ip`. At most 10 per account, not on a `read_only` account. See the [YAML reference](../yaml-reference.md#run-locations). |
 
 ### Service file
 
@@ -2350,6 +2394,7 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `steps[].max` | No | On `log-check`: how many matching lines are allowed, 0 to 10000, default 0. (On `asg-action` `set` and `ecs-scale` it is a size: see above.) |
 | `steps[].command` | With `ecs-run-task` | A list of 1 to 50 texts of at most 1024 characters; placeholders in each. One item is one argument. |
 | `steps[].container` | No | `ecs-run-task` only: the container that runs `command`. Left out: the only essential container. |
+| `steps[].entrypoint` | No | `ecs-run-task` only: a list of 1 to 10 texts of at most 1024 characters that replaces the container's entrypoint. Written out: no placeholders. |
 | `steps[].from` | With `get`, `put` and `s3-publish` | `get`: an S3 location. `put` and `s3-publish`: a workspace path. Placeholders only in an S3 location. |
 | `steps[].to` | With `get`, `put` and `s3-publish` | `get`: a workspace path. `put`: an S3 location. `s3-publish`: an S3 folder ending in `/`, never a whole bucket. |
 | `steps[].from_account` | No | With `do: get`. A 12-digit account in quotes, or a placeholder. Default: the account of the environment. |
@@ -2363,7 +2408,8 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `steps[].keep` | No | A list of workspace paths the code leaves for later steps. |
 | `steps[].env` | No | Names to text. Placeholders work in the values. No names that start with `YD_` or `AWS_`. |
 | `steps[].cpu`, `steps[].memory` | No | A size Fargate offers. Default 2048 and 4096. |
-| `steps[].retries_on_interruption` | No | 0 to 5. Default 2. |
+| `steps[].retries_on_interruption` | No | 0 to 5. Default 2. Counts only on `FARGATE_SPOT`. |
+| `steps[].run_in` | No | `run-code` only: the name of a run location of the environment's account, written out. Not together with `cache: true`. |
 | `steps[].cache` | No | `true` or `false`. |
 | `steps[].delete` | No | On `s3-publish`. `true` (default) or `false`. |
 | `steps[].last` | No | On `s3-publish`. Patterns of files uploaded last. Default `["*.html"]`. |

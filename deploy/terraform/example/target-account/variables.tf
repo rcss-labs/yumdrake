@@ -213,3 +213,76 @@ check "lambda_functions_are_named" {
     error_message = "enable_lambda is true but lambda_function_names is empty, so the deployment role gets no Lambda permission: name the functions."
   }
 }
+
+variable "enable_run_location" {
+  description = "Create a run location in this account: an ECS cluster on Fargate, a log group, a task execution role and a security group, and let the deployment role start, observe and stop run-code tasks there (a run-code step with run_in) and read the job secrets to mask them. Off by default: nothing is created and the deployment role gets no run-code permission. Leave false when no job uses run_in here."
+  type        = bool
+  default     = false
+}
+
+variable "run_location_vpc_id" {
+  description = "Id of the VPC the run location's security group is created in. Needs enable_run_location. The subnets in run_location_subnet_ids must be in this VPC."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.run_location_vpc_id == "" || can(regex("^vpc-[0-9a-f]+$", var.run_location_vpc_id))
+    error_message = "Give a VPC id such as vpc-0a1b2c3d, or leave it empty."
+  }
+}
+
+variable "run_location_subnet_ids" {
+  description = "Ids of the subnets the run-code tasks start in (1 to 16). They need a route out to S3, to the image registry and to CloudWatch Logs (NAT or VPC endpoints): the task fetches its workspace through presigned S3 links and nothing connects to it. They are only echoed in the run_location output; Yumdrake reads them from accounts.yaml. Needs enable_run_location."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = length(var.run_location_subnet_ids) <= 16 && alltrue([for id in var.run_location_subnet_ids : can(regex("^subnet-[0-9a-f]+$", id))])
+    error_message = "Give at most 16 subnet ids such as subnet-0a1b2c3d."
+  }
+}
+
+variable "run_location_egress_ports" {
+  description = "TCP ports the run-code tasks may reach, on any address: 443 for S3, the image registry and CloudWatch Logs, plus the ports of the databases the code talks to (for example 5432). The databases' own security groups must still allow the run location's security group (output run_location_security_group_id)."
+  type        = list(number)
+  default     = [443]
+
+  validation {
+    condition     = contains(var.run_location_egress_ports, 443) && alltrue([for port in var.run_location_egress_ports : port >= 1 && port <= 65535])
+    error_message = "Give ports from 1 to 65535, and include 443: the task cannot start without it."
+  }
+}
+
+variable "run_location_ecr_repository_arns" {
+  description = "ARNs of the ECR repositories in this account the run-code images are pulled from, for the task execution role. Leave empty when the images come from elsewhere (a public registry, or another account's repository with its own policy)."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for arn in var.run_location_ecr_repository_arns : can(regex("^arn:aws[a-z-]*:ecr:[a-z0-9-]+:[0-9]{12}:repository/[a-z0-9._/-]+$", arn))])
+    error_message = "Give full repository ARNs (arn:aws:ecr:REGION:ACCOUNT:repository/NAME), with no wildcard."
+  }
+}
+
+variable "run_location_log_retention_days" {
+  description = "Days the run-code task logs are kept in the run location's log group."
+  type        = number
+  default     = 30
+}
+
+variable "job_secrets_prefix" {
+  description = "Prefix of the AWS Secrets Manager names that run-code steps in this account may use as secrets (Admin, Secrets). It ends with / (the same value as YUMDRAKE_SECRETS_PREFIX of Yumdrake). The task execution role and the deployment role may read secrets under this prefix in this account and region only. Needs enable_run_location."
+  type        = string
+  default     = "yumdrake-jobs/"
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_+=.@-]+(/[A-Za-z0-9_+=.@-]+)*/$", var.job_secrets_prefix))
+    error_message = "Give a name prefix that ends with /, such as yumdrake-jobs/."
+  }
+}
+
+variable "job_secrets_tag" {
+  description = "Tags a secret must have for the task execution role and the deployment role to read it, as a map such as { yumdrake_job = \"yes\" }. Empty means no tag condition. Needs enable_run_location."
+  type        = map(string)
+  default     = {}
+}

@@ -14,11 +14,13 @@ Job steps refer to a secret by its name. A `run-code` step can use one as an env
 
 ## Where the value lives
 
-Put the value in AWS Secrets Manager yourself, in the AWS account Yumdrake runs in, under a name that starts with the prefix `yumdrake-jobs/`. Yumdrake checks the ARN you enter and refuses it unless:
+Put the value in AWS Secrets Manager yourself, under a name that starts with the prefix `yumdrake-jobs/`, in the AWS account Yumdrake runs in or, for a task that runs in an environment's account, in that account. Yumdrake checks the ARN you enter and refuses it unless:
 
 - it is a Secrets Manager ARN (`arn:aws:secretsmanager:<region>:<account>:secret:<name>`);
-- `<account>` is the AWS account the orchestrator runs in; and
-- the secret's name starts with `yumdrake-jobs/`.
+- `<account>` is the AWS account the orchestrator runs in, or an account of `accounts.yaml` that is not `read_only`; and
+- the secret's name starts with `yumdrake-jobs/` (the prefix rule is the same in every account).
+
+An ARN in any other account is refused with `arn must be in AWS account 111111111111, the account Yumdrake runs in, or in an account of the inventory that is not read-only (222222222222)`, naming the accounts that are allowed.
 
 The check reads the text of the ARN only. Yumdrake does not call AWS when you save an entry, so it does not know whether the secret exists.
 
@@ -44,6 +46,10 @@ With `*`, Yumdrake no longer limits which secrets a job can use. A person with `
 
 Also add an explicit `Deny` for `secretsmanager:GetSecretValue` on Yumdrake's own secrets (the database password and the like), so a wrong tag on one of them cannot expose it. A job whose secret is refused by IAM fails with a message that the runner's AWS identity may not read it.
 
+## Where a secret may be used
+
+A step may only use a secret that lives in the account its task runs in. A `run-code` step without `run_in` runs in Yumdrake's own account, so its secrets must be there. A step with `run_in` runs in the account of the run's environment, so its secrets must be in that account. The plan refuses anything else: `secret "db_password" is in account 111111111111, but step "dump" runs in account 222222222222` (with `Yumdrake's own account` in place of the account when the task runs there). One secret name therefore cannot serve a job in two accounts: create the secret in each account and use one name per job, as you do for one job per label.
+
 ## Use a secret in a run-code step
 
 Name the secret under `secrets` in the step, as `ENV_NAME: secret_name`:
@@ -63,9 +69,9 @@ The environment variable follows the rules of `env` names (`[A-Z_][A-Z0-9_]*`, n
 
 What happens:
 
-1. **Plan.** Each name is looked up. An unknown one fails the plan (`secret "npm_token" is not defined in Admin, Secrets`). The plan pins the ARN in the manifest, so the run uses exactly the secret that was planned, and shows `NPM_TOKEN ← secret npm_token`. The runner also checks that the ARN is in `YUMDRAKE_SECRETS_ACCOUNT` and under `YUMDRAKE_SECRETS_PREFIX`; set both on the runner as well as on the orchestrator.
+1. **Plan.** Each name is looked up. An unknown one fails the plan (`secret "npm_token" is not defined in Admin, Secrets`). The plan pins the ARN in the manifest, so the run uses exactly the secret that was planned, and shows `NPM_TOKEN ← secret npm_token`. The plan also checks that the secret is in the account the task runs in (see above), and the runner checks that the ARN is under `YUMDRAKE_SECRETS_PREFIX`; set both on the runner as well as on the orchestrator.
 2. **Start.** The task definition lists the secret as a container secret. ECS reads the value with the task's **execution role** when the task starts and sets the variable. The value does not pass through Yumdrake's database, API, plan, manifest or run log. The cache key of a step that uses secrets contains the names and ARNs, never the values.
-3. **Log.** The runner reads the value once, with its own identity, only to mask it (see below). If it cannot, the leg fails before the task starts: the code never runs unmasked.
+3. **Log.** The runner reads the value once only to mask it (see below), with its own identity, or, for a secret in an environment's account, with the deployment role of that account. If it cannot, the leg fails before the task starts: the code never runs unmasked. When the deployment role is refused, the step says so: `the deployment role of account 222222222222 may not read the secret "db_password" to mask it in the log: AccessDeniedException; check its IAM policy (for example a tag the policy requires on the secret)`.
 
 ### What you need in AWS
 
@@ -73,6 +79,8 @@ Allow `secretsmanager:GetSecretValue` on `arn:aws:secretsmanager:<region>:<accou
 
 - the **run-code execution role** (`YUMDRAKE_RUN_CODE_EXECUTION_ROLE_ARN`), so ECS can inject the value; and
 - the **runner's role**, so it can read the value to mask it.
+
+For a task in an environment's account, the same two permissions go to the **execution role of the run location** (its `execution_role` in `accounts.yaml`) and to the **deployment role of that account**, on the secrets of that account. The `deploy/terraform/example/target-account` directory has both with `enable_run_location`.
 
 If the secret is encrypted with a customer-managed KMS key, both roles also need `kms:Decrypt` on that key. The `deploy/terraform/example` shows both statements. Use plain text secrets: a binary secret is refused. A JSON secret is given whole, as one string.
 
