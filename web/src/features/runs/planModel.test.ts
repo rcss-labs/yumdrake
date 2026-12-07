@@ -518,6 +518,46 @@ describe("describeStep for the lambda steps", () => {
     ]);
   });
 
+  it("words an http-request with what is sent, what is expected and that it is sent once", () => {
+    const words = describeStep(
+      step({
+        use: "http-request",
+        method: "POST",
+        url: "https://status.example.com/api/maintenance",
+        headers: { "X-Source": "yumdrake-prod", "X-Alpha": "1" },
+        secrets: [{ env: "Authorization", name: "status_page_token", arn: "arn:aws:secretsmanager:eu-west-1:111111111111:secret:x" }],
+        body: '{"state":"started"}',
+        expect_status: 201,
+        expect_text: "ok",
+      }),
+    );
+    expect(words.headline).toBe("POST https://status.example.com/api/maintenance");
+    expect(words.details).toEqual([
+      "X-Alpha: 1",
+      "X-Source: yumdrake-prod",
+      "Authorization ← secret status_page_token",
+      'Body: {"state":"started"}',
+      'Expected: status 201 and the answer contains "ok".',
+      "Sent once; an unanswered request is never repeated.",
+      "It cannot be restored: to undo it, write the opposite request in on_failure.",
+    ]);
+  });
+
+  it("words an http-request with no body or headers, and shows the outputs in a body as written", () => {
+    const bare = describeStep(step({ use: "http-request", method: "DELETE", url: "https://x.example.com/w", expect_status: 200 }));
+    expect(bare.details).toEqual([
+      "No body is sent.",
+      "Expected: status 200.",
+      "Sent once; an unanswered request is never repeated.",
+      "It cannot be restored: to undo it, write the opposite request in on_failure.",
+    ]);
+    const filled = describeStep(
+      step({ use: "http-request", method: "PUT", url: "https://x.example.com/w", body: '{"id":"{{steps.build.id}}"}', fill_in: ["body"], expect_status: 200 }),
+    );
+    expect(filled.details).toContain('Body: {"id":"{steps.build.id}"}');
+    expect(filled.details).toContain("body: filled in during the run");
+  });
+
   it("words a switch of an origin, one that changes nothing and its restore", () => {
     const arn = "arn:aws:cloudfront::999999999999:distribution/E1";
     const words = describeStep(
