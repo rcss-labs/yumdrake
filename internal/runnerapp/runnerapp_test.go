@@ -3,6 +3,7 @@ package runnerapp
 import (
 	"crypto/x509"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -136,7 +137,7 @@ func TestTheRegisteredHTTPRequestMasksAnEchoedSecretAndReadsItFromTheRunnersIden
 	var seen string
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen = r.Header.Get("Authorization")
-		_, _ = w.Write([]byte("you sent " + r.Header.Get("Authorization")))
+		_, _ = io.WriteString(w, "you sent "+r.Header.Get("Authorization")) //nolint:gosec // a test server that echoes on purpose, as plain text
 	}))
 	t.Cleanup(srv.Close)
 	allow, err := hostrules.Parse([]string{"intranet.test"})

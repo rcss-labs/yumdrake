@@ -2,6 +2,7 @@ package httprequest
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -80,7 +81,7 @@ func TestASecretAnAnswerEchoesIsMaskedInTheRecordTheLogAndTheOutputs(t *testing.
 func TestAnEchoedSecretIsMaskedInAFailureToo(t *testing.T) {
 	f, _ := secretFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(401)
-		_, _ = w.Write([]byte("bad credentials: " + r.Header.Get("Authorization")))
+		_, _ = io.WriteString(w, "bad credentials: "+r.Header.Get("Authorization")) //nolint:gosec // a test server that echoes on purpose, as plain text
 	})
 	out := f.run()
 	f.want(out, "failed")
@@ -94,7 +95,7 @@ func TestAnEchoedSecretIsMaskedInAFailureToo(t *testing.T) {
 
 func TestOnlyTheTokenOfAnEchoedBearerValueIsMaskedToo(t *testing.T) {
 	f, _ := secretFixture(t, func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("token=" + strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")))
+		_, _ = io.WriteString(w, "token="+strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")) //nolint:gosec // a test server that echoes on purpose, as plain text
 	})
 	out := f.run()
 	f.want(out, "succeeded")
