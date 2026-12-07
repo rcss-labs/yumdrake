@@ -128,16 +128,13 @@ func TestJudgeBatchLetsAStoppedEarlierWaveWinOverALaterUnsettledOne(t *testing.T
 	}
 }
 
-func TestBatchWavesStoppedBatchAndNextBatchAt(t *testing.T) {
+func TestBatchWavesAndNextBatchAt(t *testing.T) {
 	legs := []store.Leg{batchLeg(1, 1, "a", "succeeded", 0), batchLeg(2, 1, "b", "succeeded", 1), batchLeg(3, 2, "c", "pending", -1), batchLeg(4, 3, "d", "pending", -1)}
 	if got := BatchWaves(legs); got != 3 {
 		t.Errorf("BatchWaves = %d, want 3", got)
 	}
 	if got := BatchWaves([]store.Leg{{Kind: "step"}}); got != 0 {
 		t.Errorf("BatchWaves without batch = %d, want 0", got)
-	}
-	if got := StoppedBatch(twoMinutes, legs); got != 0 {
-		t.Errorf("StoppedBatch = %d, want 0", got)
 	}
 	next := NextBatchAt(twoMinutes, legs, batchBase.Add(2*time.Minute))
 	if next == nil || !next.Equal(batchBase.Add(3*time.Minute)) {
@@ -152,13 +149,18 @@ func TestBatchWavesStoppedBatchAndNextBatchAt(t *testing.T) {
 		t.Errorf("NextBatchAt while wave 2 runs = %v, want nil", next)
 	}
 	legs[2].State, legs[2].FinishedAt = "failed", legs[1].FinishedAt
-	if got := StoppedBatch(twoMinutes, legs); got != 2 {
-		t.Errorf("StoppedBatch = %d, want 2", got)
-	}
 	if next := NextBatchAt(twoMinutes, legs, batchBase); next != nil {
 		t.Errorf("NextBatchAt after a stop = %v, want nil", next)
 	}
-	if got := StoppedBatch(store.RunStep{}, legs); got != 0 {
-		t.Errorf("StoppedBatch without batch = %d, want 0", got)
+}
+
+func TestJudgeBatchNamesTheLowestWaveThatDidNotPass(t *testing.T) {
+	legs := []store.Leg{
+		batchLeg(1, 1, "a", "failed", 0), batchLeg(2, 1, "b", "succeeded", 0),
+		batchLeg(3, 2, "c", "failed", 1), batchLeg(4, 3, "d", "pending", -1),
+	}
+	g := JudgeBatch(twoMinutes, legs, 3, batchBase.Add(time.Hour))
+	if g.Verdict != BatchStopped || g.StoppedAt != 1 || g.Reason != "not started: batch 1 of 3 did not succeed (a failed)" {
+		t.Errorf("= %+v, want stopped at batch 1 naming a", g)
 	}
 }

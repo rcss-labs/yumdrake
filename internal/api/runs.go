@@ -569,7 +569,10 @@ func (s *server) buildDetail(ctx context.Context, run store.Run) (runDetailView,
 			legsOfStep[*l.StepID] = append(legsOfStep[*l.StepID], l)
 		}
 	}
-	now := time.Now()
+	now, err := engine.DatabaseNow(ctx, s.Pool) // runners stamp finished_at with the database clock
+	if err != nil {
+		return runDetailView{}, err
+	}
 	for _, st := range steps {
 		stepLegs := legsOfStep[st.ID]
 		out.Steps = append(out.Steps, stepView{

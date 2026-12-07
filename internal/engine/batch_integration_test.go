@@ -414,3 +414,36 @@ func TestBatchAStepWithoutBatchStillStartsEveryLegAtOnce(t *testing.T) {
 	run := batchRun(h, "s1", "s2", "s3")
 	wantStates(t, h.deployStates(run.ID, "deploy"), map[string]string{"s1": "queued", "s2": "queued", "s3": "queued"})
 }
+
+// A runner stamps a finished leg with the database clock, so an engine with no
+// clock of its own counts the wait on that clock.
+func TestBatchAnEngineWithoutAClockCountsTheWaitOnTheDatabaseClock(t *testing.T) {
+	h := newHarness(t, harnessOptions{steps: batchedDeploy(2)})
+	run := batchRun(h, "s1", "s2", "s3")
+	for _, service := range []string{"s1", "s2"} {
+		h.setLeg(h.stepLeg(run.ID, "deploy", service).ID, "succeeded") // finished_at = the database's now()
+	}
+	real := New(Deps{DB: h.pool})
+	if err := real.Advance(context.Background(), run.ID); err != nil {
+		t.Fatalf("Advance: %v", err)
+	}
+	wantStates(t, h.deployStates(run.ID, "deploy"), map[string]string{"s3": "pending"})
+	if _, err := h.pool.Exec(context.Background(), `UPDATE legs SET finished_at = clock_timestamp() - interval '3 minutes' WHERE run_id = $1 AND batch = 1`, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := real.Advance(context.Background(), run.ID); err != nil {
+		t.Fatalf("Advance: %v", err)
+	}
+	wantStates(t, h.deployStates(run.ID, "deploy"), map[string]string{"s3": "queued"})
+}
+
+func TestDatabaseNowIsTheDatabaseClock(t *testing.T) {
+	h := newHarness(t, harnessOptions{})
+	got, err := DatabaseNow(context.Background(), h.pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(got); d < -time.Minute || d > time.Minute {
+		t.Errorf("database time %v is %v from the test clock", got, d)
+	}
+}

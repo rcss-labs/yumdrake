@@ -42,9 +42,21 @@ type View struct {
 	Limits                         Limits
 	// Now is the time a leg waiting for its next try is compared against.
 	Now time.Time
+	// DBNow is the database's time, the clock that stamps the finish of a leg a
+	// runner ended; the batch wait is compared against it. Zero means use Now.
+	DBNow time.Time
 	// Children says how the run each running run-job leg started stands, by the
 	// id of the leg. Only filled for a run that has such a leg.
 	Children map[int64]ChildState
+}
+
+// batchNow is the clock the batch wait is compared with: the database's, which
+// stamps a runner's finish, or Now when the view carries none.
+func (v View) batchNow() time.Time {
+	if v.DBNow.IsZero() {
+		return v.Now
+	}
+	return v.DBNow
 }
 
 // ChildState is how the run a run-job leg started stands: what Decide needs to
@@ -906,7 +918,7 @@ func scheduleStepLegs(v View) Decision {
 		if l.Batch > 1 {
 			// v.Legs is the view planRetries produced, so a failure with tries left
 			// is pending here and keeps its wave unsettled.
-			switch gate := JudgeBatch(step, legsByStep[step.ID], l.Batch, v.Now); gate.Verdict {
+			switch gate := JudgeBatch(step, legsByStep[step.ID], l.Batch, v.batchNow()); gate.Verdict {
 			case BatchStopped:
 				stops.add(step.Name, l, gate.Reason)
 				continue

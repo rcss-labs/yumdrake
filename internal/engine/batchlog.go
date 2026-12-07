@@ -120,3 +120,22 @@ func skipStoppedBatchLegs(ctx context.Context, tx store.DBTX, runID int64, d Dec
 	}
 	return nil
 }
+
+// DatabaseNow is the database's current time: the clock that stamps the finish
+// of a leg a runner ended, which the batch wait counts from.
+func DatabaseNow(ctx context.Context, db store.DBTX) (time.Time, error) {
+	var now time.Time
+	if err := db.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&now); err != nil {
+		return time.Time{}, fmt.Errorf("read the database clock: %w", err)
+	}
+	return now, nil
+}
+
+// databaseNow is the time the batch wait is judged on: the database's, or the
+// engine's own clock when one was given (tests).
+func (e *Engine) databaseNow(ctx context.Context, tx store.DBTX) (time.Time, error) {
+	if !e.dbClock {
+		return e.now(), nil
+	}
+	return DatabaseNow(ctx, tx)
+}

@@ -298,3 +298,15 @@ func TestBatchStopLineWordsOneTwoAndManyBatches(t *testing.T) {
 		}
 	}
 }
+
+// Leg finish times written by runners come from the database clock, so the
+// wait is judged on View.DBNow, not on the orchestrator's View.Now.
+func TestDecideTheBatchWaitIsJudgedOnTheDatabaseClockNotOnNow(t *testing.T) {
+	v := batchView(fourInTwoWaves("succeeded", "succeeded")...)
+	finish := v.Now
+	v.Legs[2].FinishedAt, v.Legs[3].FinishedAt = &finish, &finish
+	v.Now, v.DBNow = finish.Add(time.Hour), finish.Add(batchViewWait-time.Second)
+	wantIDs(t, "queued while the database clock is before the wait", Decide(v).QueueLegs)
+	v.Now, v.DBNow = finish, finish.Add(batchViewWait)
+	wantIDs(t, "queued once the database clock has passed the wait", Decide(v).QueueLegs, 12, 13)
+}

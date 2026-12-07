@@ -143,13 +143,3 @@ func NextBatchAt(step store.RunStep, stepLegs []store.Leg, now time.Time) *time.
 	}
 	return nil
 }
-
-// StoppedBatch is the wave that stopped the step: the lowest one that settled
-// without all its legs passing and has a wave after it. 0 if none.
-func StoppedBatch(step store.RunStep, stepLegs []store.Leg) int {
-	if step.BatchSize == 0 {
-		return 0
-	}
-	k, _ := stoppedWave(step, stepLegs, BatchWaves(stepLegs))
-	return k
-}
