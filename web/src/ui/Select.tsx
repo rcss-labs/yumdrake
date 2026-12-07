@@ -25,6 +25,18 @@ interface Choice {
   value: string
   label: string
   disabled: boolean
+  className?: string
+  title?: string
+}
+
+/** The props of the <option>, <optgroup> and Fragment children that readGroups reads. */
+interface OptionProps {
+  children?: ReactNode
+  value?: unknown
+  disabled?: boolean
+  label?: string
+  className?: string
+  title?: string
 }
 
 interface Group {
@@ -46,7 +58,7 @@ function readGroups(children: ReactNode): Group[] {
   const loose: Choice[] = []
   const visit = (nodes: ReactNode, into: Choice[]) => {
     Children.forEach(nodes, (node) => {
-      if (!isValidElement<{ children?: ReactNode; value?: unknown; disabled?: boolean; label?: string }>(node)) return
+      if (!isValidElement<OptionProps>(node)) return
       if (node.type === Fragment) {
         visit(node.props.children, into)
       } else if (node.type === 'optgroup') {
@@ -59,6 +71,8 @@ function readGroups(children: ReactNode): Group[] {
           value: node.props.value === undefined ? label : String(node.props.value),
           label,
           disabled: Boolean(node.props.disabled),
+          className: node.props.className,
+          title: node.props.title,
         })
       }
     })
@@ -344,10 +358,12 @@ export function Select({
                       data-value={choice.value}
                       aria-selected={choice.value === current}
                       aria-disabled={choice.disabled || undefined}
+                      title={choice.title}
                       className={cx(
                         'ui-select-option',
                         index === activeIndex && 'ui-select-option-active',
                         choice.disabled && 'ui-select-option-disabled',
+                        choice.className,
                       )}
                       onMouseMove={() => !choice.disabled && setActiveValue(choice.value)}
                       onClick={() => choose(choice)}

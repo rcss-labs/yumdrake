@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import type { UseQueryResult } from '@tanstack/react-query'
 import type { ApiError } from '../../api/error'
-import type { EnvironmentSummary, JobGroup, JobVersions } from '../../api/types'
+import type { EnvironmentSummary, GroupVersions, JobGroup, JobVersions } from '../../api/types'
 import { Button, Card, Checkbox, ErrorState, Field, Loading, Note, Select } from '../../ui'
 import {
   availableServices,
@@ -13,6 +13,12 @@ import {
   type Choices,
 } from './runSelection'
 import './run-tab.css'
+
+/** The reason a requires entry refuses this service's version, or undefined when it allows it. */
+function refusalOf(versions: GroupVersions | undefined, service: string, tag: string): string | undefined {
+  const verdict = versions?.services[service]?.find((item) => item.tag === tag)?.requires
+  return verdict && !verdict.ok ? verdict.reason : undefined
+}
 
 export interface SelectionEditorProps {
   groups: JobGroup[]
@@ -150,6 +156,10 @@ export function SelectionEditor({
           const selected = available.filter((service) => !choices.unticked[serviceKey(group, service)])
           const version = groupVersion(group, versions, choices)
           const common = versions?.common ?? []
+          // A tag is greyed at group level when a selected service that takes the group version refuses it.
+          const takesGroupVersion = selected.filter((service) => overrideOf(group, service, versions, choices) === '')
+          const groupRefusal = (tag: string) =>
+            takesGroupVersion.map((service) => refusalOf(versions, service, tag)).find((reason) => reason !== undefined)
           // Services the environment has come first, in the job's order; the ones it lacks follow, greyed, with the reason.
           const ordered = [...available, ...members.filter((service) => !available.includes(service))]
           const toggle = (key: string) =>
@@ -201,9 +211,14 @@ export function SelectionEditor({
                     onChange={(event) => change((current) => ({ ...current, versions: { ...current.versions, [group.id]: event.target.value } }))}
                   >
                     <option value="">{common.length === 0 ? 'No common version' : 'Choose a version'}</option>
-                    {common.map((tag, index) => (
-                      <option key={tag} value={tag}>{index === 0 ? `${tag} (newest)` : tag}</option>
-                    ))}
+                    {common.map((tag, index) => {
+                      const reason = groupRefusal(tag)
+                      return (
+                        <option key={tag} value={tag} className={reason === undefined ? undefined : 'run-option-refused'} title={reason}>
+                          {index === 0 ? `${tag} (newest)` : tag}
+                        </option>
+                      )
+                    })}
                   </Select>
                 </div>
               )}
@@ -259,9 +274,14 @@ export function SelectionEditor({
                                     }}
                                   >
                                     <option value="">Same as the group</option>
-                                    {tags.map((tag) => (
-                                      <option key={tag} value={tag}>{tag}</option>
-                                    ))}
+                                    {tags.map((tag) => {
+                                      const reason = refusalOf(versions, service, tag)
+                                      return (
+                                        <option key={tag} value={tag} className={reason === undefined ? undefined : 'run-option-refused'} title={reason}>
+                                          {tag}
+                                        </option>
+                                      )
+                                    })}
                                   </Select>
                                 ) : override ? (
                                   <span className="run-pill run-pill-override mono" title={override}>{override}</span>
