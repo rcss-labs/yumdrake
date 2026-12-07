@@ -543,7 +543,7 @@ describe("describeStep for the lambda steps", () => {
     ]);
   });
 
-  it("words an http-request with no body or headers, and shows the outputs in a body as written", () => {
+  it("words an http-request with no body or headers", () => {
     const bare = describeStep(step({ use: "http-request", method: "DELETE", url: "https://x.example.com/w", expect_status: 200 }));
     expect(bare.details).toEqual([
       "No body is sent.",
@@ -551,11 +551,33 @@ describe("describeStep for the lambda steps", () => {
       "Sent once; an unanswered request is never repeated.",
       "It cannot be restored: to undo it, write the opposite request in on_failure.",
     ]);
+  });
+
+  it("shows a filled-in body with its output exactly as it will be sent", () => {
     const filled = describeStep(
-      step({ use: "http-request", method: "PUT", url: "https://x.example.com/w", body: '{"id":"{{steps.build.id}}"}', fill_in: ["body"], expect_status: 200 }),
+      step({ use: "http-request", method: "PUT", url: "https://x.example.com/w", body: '{"id":"{steps.build.id}"}', fill_in: ["body"], expect_status: 200 }),
     );
     expect(filled.details).toContain('Body: {"id":"{steps.build.id}"}');
     expect(filled.details).toContain("body: filled in during the run");
+  });
+
+  it("keeps every brace of a nested body that reads an output", () => {
+    const nested = describeStep(
+      step({ use: "http-request", method: "POST", url: "https://x.example.com/w", body: '{"a":{"id":"{steps.b.id}"}}', fill_in: ["body"], expect_status: 200 }),
+    );
+    expect(nested.details).toContain('Body: {"a":{"id":"{steps.b.id}"}}');
+  });
+
+  it("says status 200 when an http-request sets no expect_status", () => {
+    const defaulted = describeStep(step({ use: "http-request", method: "GET", url: "https://x.example.com/w" }));
+    expect(defaulted.details).toContain("Expected: status 200.");
+  });
+
+  it("quotes the expected text as a JSON string", () => {
+    const quoted = describeStep(
+      step({ use: "http-request", method: "GET", url: "https://x.example.com/w", expect_status: 200, expect_text: 'say "ok"' }),
+    );
+    expect(quoted.details).toContain('Expected: status 200 and the answer contains "say \\"ok\\"".');
   });
 
   it("words a switch of an origin, one that changes nothing and its restore", () => {

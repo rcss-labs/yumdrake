@@ -876,8 +876,11 @@ func TestDescribeStepSaysWhatTheLambdaStepsWillDo(t *testing.T) {
 func TestDescribeStepSaysWhatAnHTTPRequestSendsAndThatItIsSentOnce(t *testing.T) {
 	step := stepmf.StepPlan{
 		Name: "status-page", Use: "http-request", Method: "POST", URL: "https://status.example.com/api/maintenance",
-		Headers:      map[string]string{"X-Source": "yumdrake-prod", "X-Alpha": "1"},
-		Secrets:      []stepmf.PlannedSecret{{Env: "Authorization", Name: "status_page_token", ARN: "arn:aws:secretsmanager:eu-west-1:111111111111:secret:x"}},
+		Headers: map[string]string{"X-Source": "yumdrake-prod", "X-Alpha": "1"},
+		Secrets: []stepmf.PlannedSecret{
+			{Env: "X-Api-Key", Name: "partner_key", ARN: "arn:aws:secretsmanager:eu-west-1:111111111111:secret:y"},
+			{Env: "Authorization", Name: "status_page_token", ARN: "arn:aws:secretsmanager:eu-west-1:111111111111:secret:x"},
+		},
 		Body:         `{"state":"started"}`,
 		ExpectStatus: 201, ExpectText: "ok",
 	}
@@ -885,6 +888,7 @@ func TestDescribeStepSaysWhatAnHTTPRequestSendsAndThatItIsSentOnce(t *testing.T)
 		"      X-Alpha: 1\n" +
 		"      X-Source: yumdrake-prod\n" +
 		"      Authorization ← secret status_page_token\n" +
+		"      X-Api-Key ← secret partner_key\n" +
 		"      Body: {\"state\":\"started\"}\n" +
 		"      Expected: status 201 and the answer contains \"ok\".\n" +
 		"      Sent once; an unanswered request is never repeated.\n" +
@@ -901,9 +905,14 @@ func TestDescribeStepSaysWhatAnHTTPRequestSendsAndThatItIsSentOnce(t *testing.T)
 		}
 	}
 
-	later := stepmf.StepPlan{Name: "close", Use: "http-request", Method: "PUT", URL: "https://x.example.com/w", Body: `{"id":"{{steps.build.id}}"}`, FillIn: []string{"body"}, ExpectStatus: 200}
+	later := stepmf.StepPlan{Name: "close", Use: "http-request", Method: "PUT", URL: "https://x.example.com/w", Body: `{"id":"{steps.build.id}"}`, FillIn: []string{"body"}, ExpectStatus: 200}
 	if got := describeStep(later); !strings.Contains(got, `Body: {"id":"{steps.build.id}"}`) {
 		t.Errorf("describeStep = %q, want the output shown as written", got)
+	}
+
+	nested := stepmf.StepPlan{Name: "close", Use: "http-request", Method: "POST", URL: "https://x.example.com/w", Body: `{"a":{"id":"{steps.b.id}"}}`, FillIn: []string{"body"}, ExpectStatus: 200}
+	if got := describeStep(nested); !strings.Contains(got, `Body: {"a":{"id":"{steps.b.id}"}}`) {
+		t.Errorf("describeStep = %q, want every brace of the nested body kept", got)
 	}
 }
 
