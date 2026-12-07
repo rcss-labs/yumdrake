@@ -43,7 +43,7 @@ func FindDatabases(ctx context.Context, api RDSAPI, selector spec.TagSelector) (
 		page, err := api.DescribeDBInstances(callCtx, &rds.DescribeDBInstancesInput{Marker: marker})
 		cancel()
 		if err != nil {
-			return FoundDatabases{}, err
+			return FoundDatabases{}, &CallError{API: "rds:DescribeDBInstances", Err: err}
 		}
 		instances = append(instances, page.DBInstances...)
 		read += len(page.DBInstances)
@@ -61,7 +61,7 @@ func FindDatabases(ctx context.Context, api RDSAPI, selector spec.TagSelector) (
 		page, err := api.DescribeDBClusters(callCtx, &rds.DescribeDBClustersInput{Marker: marker})
 		cancel()
 		if err != nil {
-			return FoundDatabases{}, err
+			return FoundDatabases{}, &CallError{API: "rds:DescribeDBClusters", Err: err}
 		}
 		clusters = append(clusters, page.DBClusters...)
 		read += len(page.DBClusters)
