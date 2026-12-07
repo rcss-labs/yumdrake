@@ -164,7 +164,7 @@ func (p *parser) recordWeight(n *yaml.Node, set string) string {
 // aliasTarget reads alias_target: the target's name and hosted zone id, and
 // whether its health is evaluated (left out keeps what the record has).
 func (p *parser) aliasTarget(n *yaml.Node) *AliasTarget {
-	fields := p.fields(n, "alias_target", "name", "zone", "evaluate_target_health")
+	fields := p.fields(n, "alias_target", aliasTargetFields...)
 	if fields == nil {
 		return nil
 	}

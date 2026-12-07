@@ -78,6 +78,7 @@ var (
 	}
 	inputFields        = []string{"type", "title", "help", "default", "required", "min", "max", "max_length", "pattern", "options"}
 	retryFields        = []string{"attempts", "wait"}
+	aliasTargetFields  = []string{"name", "zone", "evaluate_target_health"}
 	cacheControlFields = []string{"match", "value"}
 	needFields         = []string{"step", "scope"}
 )

@@ -69,6 +69,8 @@ func KnownFields(kind string) []string {
 		under("steps[].retry.", retryFields)
 		under("steps[].cache_control[].", cacheControlFields)
 		under("steps[].needs[].", needFields)
+		under("steps[].alias_target.", aliasTargetFields)
+		paths = append(paths, "steps[].weights.*")
 		under("on_failure.", onFailureFields)
 		under("on_success.", stepBlockFields)
 		under("always.", stepBlockFields)
@@ -78,6 +80,8 @@ func KnownFields(kind string) []string {
 			under(block+".steps[].retry.", retryFields)
 			under(block+".steps[].cache_control[].", cacheControlFields)
 			under(block+".steps[].needs[].", needFields)
+			under(block+".steps[].alias_target.", aliasTargetFields)
+			paths = append(paths, block+".steps[].weights.*")
 		}
 	case "Steps":
 		under("", stepsFileKeys)
@@ -86,6 +90,8 @@ func KnownFields(kind string) []string {
 		under("steps[].retry.", retryFields)
 		under("steps[].cache_control[].", cacheControlFields)
 		under("steps[].needs[].", needFields)
+		under("steps[].alias_target.", aliasTargetFields)
+		paths = append(paths, "steps[].weights.*")
 	default:
 		return nil
 	}
