@@ -418,9 +418,9 @@ func TestFillOutputsRefusals(t *testing.T) {
 
 func TestOutputRefOf(t *testing.T) {
 	good := map[string][2]string{
-		"steps.build.bundle":                      {"build", "bundle"},
-		"steps.build-web.a_1":                     {"build-web", "a_1"},
-		"steps.0x.n":                              {"0x", "n"},
+		"steps.build.bundle":  {"build", "bundle"},
+		"steps.build-web.a_1": {"build-web", "a_1"},
+		"steps.0x.n":          {"0x", "n"},
 		"steps." + strings.Repeat("a", 63) + ".n": {strings.Repeat("a", 63), "n"},
 	}
 	for text, want := range good {
