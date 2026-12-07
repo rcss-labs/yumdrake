@@ -105,6 +105,9 @@ func TestRDSActionChecks(t *testing.T) {
 		{"denied", "stop", func(h *rdsHarness) {
 			h.rds.FailNext("DescribeDBInstances", &smithy.GenericAPIError{Code: "AccessDenied", Message: "denied"})
 		}, "databases found dbs", "failed", "rds:DescribeDBInstances failed: AccessDenied"},
+		{"denied on clusters", "stop", func(h *rdsHarness) {
+			h.rds.FailNext("DescribeDBClusters", &smithy.GenericAPIError{Code: "AccessDenied", Message: "denied"})
+		}, "databases found dbs", "failed", "rds:DescribeDBClusters failed: AccessDenied"},
 		{"more than a thousand", "stop", func(h *rdsHarness) {
 			for i := 0; i < 1001; i++ {
 				h.rds.AddInstance(rdsfake.InstanceSpec{ID: fmt.Sprintf("db-%04d", i), Tags: ordersTags})

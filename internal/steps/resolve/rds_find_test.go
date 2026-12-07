@@ -190,6 +190,17 @@ func TestMoreThanAThousandResourcesReadIsTooMany(t *testing.T) {
 	}
 }
 
+func TestFindDatabasesNamesTheCallThatFailed(t *testing.T) {
+	for _, api := range []string{"DescribeDBInstances", "DescribeDBClusters"} {
+		fake := rdsfake.New()
+		fake.FailNext(api, errors.New("access denied"))
+		_, err := resolve.FindDatabases(context.Background(), fake, ordersSelector())
+		if got, want := resolve.APIOf(err, "fallback"), "rds:"+api; got != want {
+			t.Errorf("%s failing: API = %q, want %q", api, got, want)
+		}
+	}
+}
+
 func TestFindDatabasesReturnsTheErrorOfEitherCall(t *testing.T) {
 	for _, api := range []string{"DescribeDBInstances", "DescribeDBClusters"} {
 		fake := rdsfake.New()
