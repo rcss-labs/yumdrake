@@ -50,6 +50,8 @@ Also add an explicit `Deny` for `secretsmanager:GetSecretValue` on Yumdrake's ow
 
 A step may only use a secret that lives in the account its task runs in. A `run-code` step without `run_in` runs in Yumdrake's own account, so its secrets must be there. A step with `run_in` runs in the account of the run's environment, so its secrets must be in that account. The plan refuses anything else: `secret "db_password" is in account 111111111111, but step "dump" runs in account 222222222222` (with `Yumdrake's own account` in place of the account when the task runs there). One secret name therefore cannot serve a job in two accounts: create the secret in each account and use one name per job, as you do for one job per label.
 
+Only job secrets may point into an environment's account. The secrets of webhooks and triggers are read with Yumdrake's own identity and must stay in Yumdrake's own account: any other account is refused with `arn must be in AWS account <account>, the account Yumdrake runs in`.
+
 ## Use a secret in a run-code step
 
 Name the secret under `secrets` in the step, as `ENV_NAME: secret_name`:

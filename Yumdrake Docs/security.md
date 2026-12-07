@@ -87,6 +87,7 @@ By default a `run-code` task runs in Yumdrake's own account. A step with `run_in
 - **The deployment role does more.** It may describe the location's cluster, run the `yumdrake-run-code-*` task definitions there, observe and stop its tasks, read its log group, read the job secrets to mask them, and pass the location's execution role to ECS. Give it nothing beyond that; the Terraform example (`enable_run_location`) shows the statements. A person who can write a job file can run code with the network and the roles of the location, so name only locations whose network and roles you would give to a CI job.
 - **Secrets stay in the task's account.** A step may only use a secret of the account its task runs in, and ECS reads it there with the location's execution role. See [Manage secrets](how-to/manage-secrets.md#where-a-secret-may-be-used).
 - **No cache.** `cache: true` is refused with `run_in` (`run_in cannot be used together with cache: true: a reused build starts no task, so there is nowhere to run it`), because a reused result would skip work that exists for its side effect.
+- **The start-up link is visible for a short time.** The task override carries the presigned link to the start-up script, so anyone in that account who may call `ecs:DescribeTasks` on the task can see the link until the runner deletes the script. The runner deletes it about one poll interval after it first sees the task running (at once if the task has already stopped), and again at the end of the step.
 
 ## Secrets in run-code steps
 
