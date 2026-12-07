@@ -388,7 +388,7 @@ func summarize(job store.JobSource, folderNames map[int64]string) (jobSummary, s
 		Services: services, ApprovalLabels: approvalLabels, Labels: labels,
 		ID: job.ID, JobID: job.JobID, Title: job.Title, FolderID: job.FolderID, Folder: folderNames[job.FolderID], PendingFolder: job.PendingFolder,
 		Repo: job.Repo, Branch: job.Branch, Path: job.Path, Runnable: job.Runnable, Commit: job.LastGoodCommit,
-		SyncedAt: job.SyncedAt, CheckedAt: job.CheckedAt, ProblemCount: len(problems),
+		SyncedAt: job.SyncedAt, CheckedAt: job.CheckedAt, ProblemCount: len(problems.WithoutWarnings()),
 		SyncError: job.SyncError, SyncErrorAt: job.SyncErrorAt,
 	}, problems, nil
 }
