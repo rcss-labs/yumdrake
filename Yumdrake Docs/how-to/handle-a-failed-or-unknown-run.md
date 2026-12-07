@@ -19,7 +19,8 @@ Typical causes and what to do (the exact wording on the run page varies):
 | A config file could not be written | The deployment role cannot write the destination bucket, or the bucket's KMS key is not allowed. |
 | "the person who started the run no longer has permission" | The requester lost the `run` permission, or was disabled, before the run took its locks. |
 | `<url> answered 503, expected 201`, or an answer without the text `expect_text` names (`http-request`) | The other system answered, and the answer was not the expected one. The request was sent once and is never sent again by itself: fix the other side or the expectation, then run the job again. Look at the other system first, since it may have acted on the request anyway. |
-| `could not reach <url>` (`http-request`) | Nothing was written to a connection: the address was refused, the name did not resolve, or the connection or TLS failed. The request was not sent, so running the job again is safe. |
+| `could not reach <url>` (`http-request`) | Nothing was written to a connection: the name did not resolve, or the connection or TLS failed. The request was not sent, so running the job again is safe. |
+| `the URL resolves to …` (`http-request`, at send) | The name resolved to an address that is not allowed when the request was about to be sent. Nothing was sent. |
 
 When the cause is fixed:
 
