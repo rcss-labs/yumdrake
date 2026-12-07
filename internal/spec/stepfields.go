@@ -766,6 +766,14 @@ func (s Step) CheckExpanded() []string {
 		if problem := HTTPRequestURLProblem(s.URL, len(s.Secrets) > 0); problem != "" {
 			problems = append(problems, "url "+problem+" once the placeholders are filled in")
 		}
+		for _, name := range sortedStringKeys(s.Headers) {
+			value := s.Headers[name]
+			if strings.IndexFunc(value, unicode.IsControl) >= 0 {
+				problems = append(problems, fmt.Sprintf("header %q has a control character once the placeholders are filled in", name))
+			} else if length := utf8.RuneCountInString(value); length > MaxHTTPRequestHeaderValue {
+				problems = append(problems, fmt.Sprintf("header %q is %d characters once the placeholders are filled in, at most %d are allowed", name, length, MaxHTTPRequestHeaderValue))
+			}
+		}
 	case "ecs-scale":
 		problems = append(problems, s.checkGroupSizes()...)
 	case "ecs-run-task":

@@ -3,6 +3,7 @@ package spec
 import (
 	"net/netip"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -128,4 +129,30 @@ func HTTPRequestURLProblem(raw string, sendsSecrets bool) string {
 		}
 	}
 	return ""
+}
+
+// httpRequestHeaderName is what a header name may look like.
+var httpRequestHeaderName = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
+
+// httpRequestHeaderSetByYumdrake says whether Yumdrake sets the header itself
+// (any case): the ones that frame the request or name its sender and every
+// Proxy-* header, since no proxy is used.
+func httpRequestHeaderSetByYumdrake(name string) bool {
+	lower := strings.ToLower(name)
+	switch lower {
+	case "host", "content-length", "content-type", "transfer-encoding", "connection", "upgrade", "expect", "te", "trailer", "user-agent":
+		return true
+	}
+	return strings.HasPrefix(lower, "proxy-")
+}
+
+// httpRequestHeaderCarriesCredential says whether the header (any case) is
+// one that holds a credential, which belongs under secrets and never in
+// headers, where it would be shown in the plan.
+func httpRequestHeaderCarriesCredential(name string) bool {
+	switch strings.ToLower(name) {
+	case "authorization", "proxy-authorization", "cookie", "x-api-key", "x-auth-token":
+		return true
+	}
+	return false
 }

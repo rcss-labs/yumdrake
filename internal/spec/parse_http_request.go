@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -15,21 +16,12 @@ func (p *parser) httpRequestStep(n *yaml.Node, fields map[string]*yaml.Node, ste
 	if node := p.require(fields, n, "method"); node != nil {
 		step.Method = p.httpRequestMethod(node)
 	}
+	var headerNames map[string]string // lower case -> as written
 	if node := fields["headers"]; node != nil {
-		step.Headers = map[string]string{}
-		if mapping := p.fields(node, "headers"); mapping != nil {
-			for _, key := range p.orderedKeys(node) {
-				step.Headers[key.Value] = p.template(mapping[key.Value], "header "+key.Value)
-			}
-		}
+		step.Headers, headerNames = p.httpRequestHeaders(node)
 	}
 	if node := fields["secrets"]; node != nil {
-		step.Secrets = map[string]string{}
-		if mapping := p.fields(node, "secrets"); mapping != nil {
-			for _, key := range p.orderedKeys(node) {
-				step.Secrets[key.Value] = p.plainString(mapping[key.Value], "secret name for "+key.Value)
-			}
-		}
+		step.Secrets = p.httpRequestSecrets(node, headerNames)
 	}
 	if node := p.require(fields, n, "url"); node != nil {
 		step.URL = p.httpRequestURL(node, len(step.Secrets) > 0)
@@ -94,4 +86,93 @@ func (p *parser) httpRequestURL(node *yaml.Node, sendsSecrets bool) string {
 		}
 	}
 	return value
+}
+
+// httpRequestHeaders reads headers: at most MaxHTTPRequestHeaders, each a name
+// the step may set and a one-line value that may use placeholders. It returns
+// the headers and their names in lower case, for the check against secrets.
+func (p *parser) httpRequestHeaders(n *yaml.Node) (map[string]string, map[string]string) {
+	headers := map[string]string{}
+	names := map[string]string{}
+	mapping := p.fields(n, "headers")
+	if mapping == nil {
+		return headers, names
+	}
+	p.limitEntries(n, len(mapping), "headers", MaxHTTPRequestHeaders)
+	for _, key := range p.orderedKeys(n) {
+		name := key.Value
+		p.httpRequestHeaderName(key, name, names, false)
+		headers[name] = p.httpRequestHeaderValue(mapping[name], name)
+	}
+	return headers, names
+}
+
+// httpRequestHeaderName checks the name of a header, in headers or in secrets
+// (a secret may carry a credential header, a plain header may not), and notes
+// it in seen (lower case -> as written) to refuse the same name in another case.
+func (p *parser) httpRequestHeaderName(key *yaml.Node, name string, seen map[string]string, isSecret bool) bool {
+	switch {
+	case !httpRequestHeaderName.MatchString(name):
+		p.add(key.Line, "header name %s is invalid: use letters, digits and - (at most 64 characters)", excerpt(name))
+		return false
+	case httpRequestHeaderSetByYumdrake(name):
+		p.add(key.Line, "header %q is set by Yumdrake", name)
+		return false
+	case !isSecret && httpRequestHeaderCarriesCredential(name):
+		p.add(key.Line, "header %q carries a credential: put it under secrets", name)
+		return false
+	}
+	lower := strings.ToLower(name)
+	if first, repeated := seen[lower]; repeated {
+		p.add(key.Line, "header %q repeats header %q: header names are not case sensitive", name, first)
+		return false
+	}
+	seen[lower] = name
+	return true
+}
+
+// httpRequestHeaderValue reads the value of a header: one line, at most
+// MaxHTTPRequestHeaderValue characters once filled in (checked again by
+// Step.CheckExpanded), placeholders of the files and {input.x} allowed.
+func (p *parser) httpRequestHeaderValue(node *yaml.Node, name string) string {
+	value := p.template(node, "header "+name)
+	if strings.IndexFunc(value, unicode.IsControl) >= 0 {
+		p.add(node.Line, "header %s must not contain control characters", name)
+		return value
+	}
+	if names, err := TemplateNames(value); err == nil && len(names) == 0 {
+		if length := utf8.RuneCountInString(value); length > MaxHTTPRequestHeaderValue {
+			p.add(node.Line, "header %q is %d characters, at most %d are allowed", name, length, MaxHTTPRequestHeaderValue)
+		}
+	}
+	return value
+}
+
+// httpRequestSecrets reads secrets: the name of a secret for each header it is
+// sent in, at most MaxHTTPRequestSecrets. Neither side takes placeholders, and
+// a header may not also be in headers (headerNames, lower case).
+func (p *parser) httpRequestSecrets(n *yaml.Node, headerNames map[string]string) map[string]string {
+	secrets := map[string]string{}
+	mapping := p.fields(n, "secrets")
+	if mapping == nil {
+		return secrets
+	}
+	p.limitEntries(n, len(mapping), "secrets", MaxHTTPRequestSecrets)
+	seen := map[string]string{}
+	for _, key := range p.orderedKeys(n) {
+		name := key.Value
+		if p.httpRequestHeaderName(key, name, seen, true) {
+			if _, both := headerNames[strings.ToLower(name)]; both {
+				p.add(key.Line, "%q is set by both headers and secrets", name)
+			}
+		}
+		node := mapping[name]
+		value := p.plainString(node, "secret name for "+name)
+		if !secretNamePattern.MatchString(value) {
+			p.add(node.Line, "secret name %s is invalid: use lower-case letters, digits and underscores, starting with a letter (placeholders are not filled in here)", excerpt(value))
+			continue
+		}
+		secrets[name] = value
+	}
+	return secrets
 }
