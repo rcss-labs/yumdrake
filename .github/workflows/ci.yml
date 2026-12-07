@@ -58,12 +58,36 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          # setup-go's own cache uses one key for every job, so only the first job's build cache is ever saved;
+          # each job keeps its own below instead.
+          cache: false
+      - name: Restore the Go caches
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+            ~/.cache/golangci-lint
+          key: go-lint-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-lint-${{ runner.os }}-${{ hashFiles('go.sum') }}-
+            go-lint-${{ runner.os }}-
       # install-only: `make lint` stays the single source of lint behaviour.
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.15.0
           install-only: true
       - run: make lint
+      # Saved from main only: pull requests read main's caches, and saving theirs would evict main's.
+      - name: Save the Go caches
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+            ~/.cache/golangci-lint
+          key: go-lint-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
 
   test:
     runs-on: ubuntu-26.04
@@ -75,15 +99,51 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          # setup-go's own cache uses one key for every job, so only the first job's build cache is ever saved;
+          # each job keeps its own below instead.
+          cache: false
+      - name: Restore the Go caches
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-test-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-test-${{ runner.os }}-${{ hashFiles('go.sum') }}-
+            go-test-${{ runner.os }}-
       - run: make test
       - run: make cli-dist
       - run: ls dist
+      # Saved from main only: pull requests read main's caches, and saving theirs would evict main's.
+      - name: Save the Go caches
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-test-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
 
+  # The integration and end-to-end suites run in parallel shards, each with its own services, so no job takes more
+  # than a few minutes. scripts/go-test-shard.sh assigns tests to shards by name; shard 0 also runs every test no
+  # other shard owns, so new packages and tests are picked up without editing this list.
   integration:
     needs: changes
     if: needs.changes.outputs.code == 'true'
+    name: integration (${{ matrix.suite }} ${{ matrix.shard }}/${{ matrix.shards }})
     runs-on: ubuntu-26.04
-    timeout-minutes: 20
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { suite: integration, target: test-integration, shard: 0, shards: 4 }
+          - { suite: integration, target: test-integration, shard: 1, shards: 4 }
+          - { suite: integration, target: test-integration, shard: 2, shards: 4 }
+          - { suite: integration, target: test-integration, shard: 3, shards: 4 }
+          - { suite: e2e, target: test-e2e, shard: 0, shards: 2 }
+          - { suite: e2e, target: test-e2e, shard: 1, shards: 2 }
     # Same image tags as compose.yaml.
     services:
       postgres:
@@ -118,8 +178,29 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - run: make test-integration
-      - run: make test-e2e
+          # setup-go's own cache uses one key for every job, so only the first job's build cache is ever saved;
+          # each job keeps its own below instead.
+          cache: false
+      - name: Restore the Go caches
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-integration-${{ matrix.suite }}-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-integration-${{ matrix.suite }}-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('go.sum') }}-
+            go-integration-${{ matrix.suite }}-${{ matrix.shard }}-${{ runner.os }}-
+      - run: make ${{ matrix.target }} SHARD=${{ matrix.shard }} SHARDS=${{ matrix.shards }}
+      # Saved from main only: pull requests read main's caches, and saving theirs would evict main's.
+      - name: Save the Go caches
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-integration-${{ matrix.suite }}-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
 
   # The Floci (local AWS) tests do not run in CI; run them locally with
   # make dev-up test-floci, and make demo-check for the demo.
@@ -205,6 +286,18 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
+      - name: Restore the Go and Playwright caches
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+            ~/.cache/ms-playwright
+          key: go-web-e2e-${{ runner.os }}-${{ hashFiles('go.sum', 'web/package-lock.json') }}-${{ github.sha }}
+          restore-keys: |
+            go-web-e2e-${{ runner.os }}-${{ hashFiles('go.sum', 'web/package-lock.json') }}-
+            go-web-e2e-${{ runner.os }}-
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 26
@@ -214,6 +307,15 @@ jobs:
       - run: npx playwright install --with-deps chromium
         working-directory: web
       - run: make web-e2e
+      - name: Save the Go and Playwright caches
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+            ~/.cache/ms-playwright
+          key: go-web-e2e-${{ runner.os }}-${{ hashFiles('go.sum', 'web/package-lock.json') }}-${{ github.sha }}
       - name: Upload the Playwright report
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

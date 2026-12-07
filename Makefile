@@ -77,8 +77,13 @@ YUMDRAKE_TEST_VALKEY_ADDR ?= localhost:6379
 # Exported (not written into the recipe) so make never echoes the URL.
 export YUMDRAKE_TEST_DATABASE_URL YUMDRAKE_TEST_VALKEY_ADDR
 
-test-integration: ## Run integration tests against the local services (see dev-up)
-	go test -race -tags integration -timeout 25m ./...
+# CI splits the integration and end-to-end suites into SHARDS parallel jobs (see scripts/go-test-shard.sh);
+# the defaults run everything in one go.
+SHARD ?= 0
+SHARDS ?= 1
+
+test-integration: ## Run integration tests against the local services (see dev-up; SHARD/SHARDS run one CI shard)
+	./scripts/go-test-shard.sh $(SHARD) $(SHARDS) -race -tags integration -timeout 25m -- ./...
 
 # Floci (the local AWS emulator) is published on 4577; 4566 is deliberately unused.
 YUMDRAKE_TEST_AWS_ENDPOINT ?= http://localhost:4577
@@ -98,7 +103,7 @@ floci-clean: ## Remove the floci-aws-* containers that our Floci created (never 
 # Floci planning tests run only when YUMDRAKE_TEST_AWS_ENDPOINT is set in the environment or on the command line; the default above does not enable them.
 test-e2e: ## Run the end-to-end tests (in-process orchestrator, fake GitHub; with Floci when YUMDRAKE_TEST_AWS_ENDPOINT is set) against the local services
 ifeq ($(E2E_FLOCI_ENDPOINT),)
-	go test -race -tags e2e -timeout 15m ./test/e2e/...
+	./scripts/go-test-shard.sh $(SHARD) $(SHARDS) -race -tags e2e -timeout 15m -- ./test/e2e/...
 else
 	go test -race -tags "e2e floci" -timeout 45m ./test/e2e/...
 endif
