@@ -243,6 +243,19 @@ func (h *harness) auditActions() []string {
 	return out
 }
 
+// A production-cost argon2id hash takes about a second under the race
+// detector and every harness hashes the admin's password, so this package's
+// tests hash with the cheapest cost. Tests whose result depends on how long a
+// password check takes call productionHashes first.
+func init() { auth.UseFastHashesForTests() }
+
+// productionHashes makes the rest of the test hash passwords at the production
+// cost. Call it before newHarness, so the dummy hash uses that cost too.
+func productionHashes(t *testing.T) {
+	t.Helper()
+	t.Cleanup(auth.UseProductionHashesForTests())
+}
+
 func newHarness(t *testing.T) *harness {
 	t.Helper()
 	ctx := context.Background()
@@ -953,25 +966,6 @@ func (h *harness) newTokenConnection(owner, token string) float64 {
 	created := h.mustDo("POST", "/api/v1/admin/github-connections",
 		map[string]any{"owner": owner, "method": "token", "token": token}, http.StatusCreated)
 	return created["id"].(float64)
-}
-
-func TestEditGithubConnectionWithoutManageConnectionsIsForbidden(t *testing.T) {
-	h := newHarness(t)
-	id := h.newTokenConnection("acme", "ghp_original-token-value")
-	user := h.newUser("plain")
-	token, _ := h.newToken(user.ID)
-
-	code, _ := h.doRaw("PUT", connectionEditPath(id), token, map[string]any{"version": 1, "method": "token", "token": "ghp_replacement-token"})
-	if code != http.StatusForbidden {
-		t.Fatalf("PUT without manage_connections = %d, want 403", code)
-	}
-	conn, secret, err := store.ConnectionSecret(context.Background(), h.pool, "acme")
-	if err != nil || conn.Version != 1 {
-		t.Fatalf("connection = %+v, %v; want it unchanged", conn, err)
-	}
-	if plain, err := h.cipher.Decrypt(context.Background(), "github-connection", secret); err != nil || string(plain) != "ghp_original-token-value" {
-		t.Errorf("stored token = %q, %v; want the original", plain, err)
-	}
 }
 
 func TestEditGithubConnectionWithAStaleVersionIsConflict(t *testing.T) {

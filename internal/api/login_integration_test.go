@@ -110,6 +110,7 @@ func TestLoginFromOtherOriginIsForbidden(t *testing.T) {
 }
 
 func TestLoginWrongPasswordAndUnknownEmailLookTheSame(t *testing.T) {
+	productionHashes(t) // timing is compared, so both paths must do a real-cost check
 	h := newHarness(t)
 	known := h.newUser("known")
 	samlUser, err := store.UpsertSAMLUser(context.Background(), h.pool, uniqueEmail(t, "saml"), "Sam", time.Now())
@@ -350,6 +351,7 @@ func TestAttemptsWhileLockedDoNotExtendTheLock(t *testing.T) {
 // Parallel attempts must not get around the lockout: the attempt is counted
 // before the password is checked, so at most five of them are ever checked.
 func TestConcurrentWrongPasswordsAreLimitedToFive(t *testing.T) {
+	productionHashes(t) // the check must take long enough for requests to overlap
 	h := newHarness(t)
 	// A limiter that cannot fill, so only the lockout decides each answer.
 	h.rebuild(func(d *Deps) { d.MaxConcurrentLogins = 10; d.VerifyWait = time.Minute })
@@ -376,6 +378,7 @@ func TestConcurrentWrongPasswordsAreLimitedToFive(t *testing.T) {
 // Password checks cost 64 MiB each, so only a few run at once; a request that
 // cannot get a slot is told to retry and is not counted as a failed attempt.
 func TestFullVerificationLimiterAnswers503AndIsNotCounted(t *testing.T) {
+	productionHashes(t) // the check must take long enough for requests to overlap
 	h := newHarness(t)
 	h.rebuild(func(d *Deps) {
 		d.MaxConcurrentLogins = 1
