@@ -28,7 +28,7 @@ Without `--service`, every service run 12 changed is restored. Without `--yes` t
 
 ## What Restore does not undo
 
-Restore puts versions and config files back. It does not undo `ecr-promote`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ecs-scale`, `ecs-run-task`, `log-check`, `ec2-action`, `asg-action`, `events-rule`, `github-workflow` or `lambda-invoke`: they change no version, so a run made only of them has no **Restore** button. To undo a shutdown, run a job with `ecs-resume`; to undo an EC2 stop or an Auto Scaling stop, run a job with `do: start`. See [Stop and start services](stop-and-start-services.md).
+Restore puts versions and config files back. It does not undo `ecr-promote`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ecs-scale`, `ecs-run-task`, `log-check`, `ec2-action`, `asg-action`, `events-rule`, `github-workflow`, `lambda-invoke` or `http-request`: they change no version, so a run made only of them has no **Restore** button. To undo a shutdown, run a job with `ecs-resume`; to undo an EC2 stop or an Auto Scaling stop, run a job with `do: start`; to take back a request sent by `http-request`, write the opposite request in `on_failure.steps` of the job (Yumdrake cannot know what the other side did). See [Stop and start services](stop-and-start-services.md).
 
 It does not undo `s3-action`, `run-code` or `cf-invalidation` either: a `put` and a `delete` are not recorded for restore, a build changes nothing outside its workspace, and an invalidation cannot be taken back. A run that publishes a site with `s3-publish` can be restored: Restore puts back the files a publish replaced or removed and removes the files it added, leaving alone anything changed since. See [Deploy a frontend](deploy-a-frontend.md).
 
