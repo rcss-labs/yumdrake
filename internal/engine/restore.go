@@ -202,6 +202,30 @@ func (e *Engine) planRestore(ctx context.Context, db store.DBTX, p auth.Principa
 				connect[account] = fmt.Sprintf("the account of the distribution of %s of %s", RestoreCFOriginStepName(sw.Step), name)
 			}
 		}
+		for _, record := range RecordRestores(scopes[name].Records) {
+			// The restore changes the same record the run did, under the lock the run took, in the zone's account.
+			step := spec.Step{Use: RestoreRoute53RecordUse, Zone: record.Zone, Record: record.Name, RecordType: record.Type}
+			account := record.Account
+			if account == "" {
+				account = source.AWSAccount
+			}
+			if account != source.AWSAccount {
+				step.ZoneAccount = account
+			}
+			lock := step.RecordLock(source.AWSAccount)
+			// An action nobody classified must not slip through unchecked: the account it changes is read from the step.
+			class, classErr := step.ChangeClass()
+			if lock == "" || classErr != nil || class != spec.MayChangeNamedAccount {
+				return restorePrepared{}, fmt.Errorf("restore run %d: %w: step %q of %q changed a record that cannot be restored", sourceRunID, store.ErrInvalid, record.FirstStep, name)
+			}
+			resources[lock] = true
+			for _, changed := range step.ChangedAccounts() {
+				sites = append(sites, RestorePublishRef{Service: name, SourceStep: record.FirstStep, Account: changed, Name: RestoreRoute53RecordStepName(record.FirstStep)})
+				if changed != source.AWSAccount {
+					connect[changed] = fmt.Sprintf("the account of the zone of %s of %s", RestoreRoute53RecordStepName(record.FirstStep), name)
+				}
+			}
+		}
 		for _, site := range scopes[name].Publishes {
 			plan, found := sourcePlanOf(sourceManifest, name, site.Step)
 			if !found || plan.To == "" || plan.ToAccount == "" {
@@ -390,6 +414,20 @@ func restorePlan(services []string, versions map[string]string, scopes RestoreSc
 		step := RestoreCFOriginStepName(sourceStep)
 		addStep(store.RunStep{Name: step, Use: RestoreCFOriginUse, Needs: needs(after)}, ran)
 		lastOn[switched[sourceStep]] = step
+	}
+	// One step per record set and service, named for the first step that changed it. Records are
+	// independent of each other (each has its own lock), so the steps need nothing.
+	recordSteps := map[string]bool{}
+	for _, name := range services {
+		for _, record := range RecordRestores(scopes[name].Records) {
+			recordSteps[record.FirstStep] = true
+		}
+	}
+	for _, sourceStep := range sortedKeys(recordSteps) {
+		ran := func(name string) bool {
+			return slices.ContainsFunc(RecordRestores(scopes[name].Records), func(r RecordRestore) bool { return r.FirstStep == sourceStep })
+		}
+		addStep(store.RunStep{Name: RestoreRoute53RecordStepName(sourceStep), Use: RestoreRoute53RecordUse, Needs: needs([]spec.Need{})}, ran)
 	}
 	return steps, legs
 }

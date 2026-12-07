@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -320,7 +321,91 @@ func LoadRestoreScopes(ctx context.Context, db store.DBTX, runID int64) (Restore
 			Step: op.Step, Use: op.Use, Distribution: switched.Distribution, Behaviour: switched.Behaviour, From: switched.From, To: switched.To,
 		})
 	}
+	changes, err := store.AppliedStepIntents(ctx, db, runID, RecordOperations...)
+	if err != nil {
+		return nil, err
+	}
+	steps, err := store.StepsOfRun(ctx, db, runID)
+	if err != nil {
+		return nil, err
+	}
+	applied := stepApplyOrder(steps)
+	// The store lists the changes by service, step name and operation; a restore
+	// needs them in the order the run applied them, which the names do not tell.
+	sort.SliceStable(changes, func(i, j int) bool {
+		if changes[i].Service != changes[j].Service {
+			return changes[i].Service < changes[j].Service
+		}
+		return applied[changes[i].Step] < applied[changes[j].Step]
+	})
+	seen = map[string]bool{}
+	for _, op := range changes {
+		if op.Use != "route53-record" && op.Use != RestoreRoute53RecordUse {
+			continue
+		}
+		if key := op.Service + "\x00" + op.Step; seen[key] {
+			continue
+		} else {
+			seen[key] = true
+		}
+		var change manifest.RecordChangeIntent
+		if json.Unmarshal(op.Intent, &change) != nil || change.Zone == "" || change.Name == "" || change.Type == "" || len(change.Changes) == 0 {
+			continue // an operation that does not say what it changed cannot be undone
+		}
+		if scopes[op.Service] == nil {
+			scopes[op.Service] = &RestoreScope{}
+		}
+		scopes[op.Service].Records = append(scopes[op.Service].Records, RecordSource{Step: op.Step, Use: op.Use, Change: change})
+	}
 	return scopes, nil
+}
+
+// stepApplyOrder ranks the steps of a run by the order it applied them: a step
+// comes after every step it needs, and steps that need nothing of each other
+// keep their position. A need on an unknown step, or a cycle, cannot occur in a
+// run that was planned; the steps left over are ranked last, by position.
+func stepApplyOrder(steps []store.RunStep) map[string]int {
+	needed := map[string][]string{}
+	for _, step := range steps {
+		var needs []spec.Need
+		if json.Unmarshal(step.Needs, &needs) == nil {
+			for _, need := range needs {
+				needed[step.Name] = append(needed[step.Name], need.Step)
+			}
+		}
+	}
+	rank := map[string]int{}
+	for {
+		progressed, pending := false, false
+		for _, step := range steps { // position order
+			if _, done := rank[step.Name]; done {
+				continue
+			}
+			pending = true
+			ready := true
+			for _, before := range needed[step.Name] {
+				if _, done := rank[before]; !done && slices.ContainsFunc(steps, func(s store.RunStep) bool { return s.Name == before }) {
+					ready = false
+					break
+				}
+			}
+			if ready {
+				rank[step.Name] = len(rank)
+				progressed = true
+				break // start over from the first step by position
+			}
+		}
+		if !pending {
+			return rank
+		}
+		if !progressed {
+			for _, step := range steps {
+				if _, done := rank[step.Name]; !done {
+					rank[step.Name] = len(rank)
+				}
+			}
+		}
+	}
 }
 
 // RestorePublishRef is one step a restore changes an account for: the service,
@@ -430,6 +515,14 @@ func restoreForeignOf(ctx context.Context, db store.DBTX, run store.Run, job spe
 			}
 			account, _ := spec.DistributionAccount(plan.Distribution)
 			refs = append(refs, RestorePublishRef{Service: leg.Service, SourceStep: sourceStep, Account: account, Name: step.Name})
+			continue
+		}
+		if sourceStep, isRestore := strings.CutPrefix(step.Name, RestoreRoute53RecordPrefix); isRestore && step.Use == RestoreRoute53RecordUse {
+			plan, found := sourcePlanOf(sourcePlan, leg.Service, sourceStep)
+			if !found || plan.Route53 == nil || plan.Route53.Zone == "" || plan.Route53.Account == "" {
+				return nil, &pinnedDataError{fmt.Errorf("run #%d has no plan of the zone of step %q of service %q", source.ID, sourceStep, leg.Service)}
+			}
+			refs = append(refs, RestorePublishRef{Service: leg.Service, SourceStep: sourceStep, Account: plan.Route53.Account, Name: step.Name})
 			continue
 		}
 		sourceStep, isRestore := SourceStepName(step.Name)
