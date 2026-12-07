@@ -25,6 +25,7 @@ function SelectorLines({ block }: { block: ServiceEnvironment }) {
   return (
     <>
       {block.ec2 && <p className="mono">{selectorText('EC2 instances', block.ec2)}</p>}
+      {block.rds && <p className="mono">{selectorText('RDS databases', block.rds)}</p>}
       {block.asg && <p className="mono">{selectorText('Auto Scaling groups', block.asg)}</p>}
       {block.lambda && <p className="mono">{lambdaText(block.lambda)}</p>}
       {block.events && <p className="mono">{selectorText('EventBridge rules', block.events)}</p>}
@@ -51,7 +52,7 @@ function EnvironmentBlock({ name, block }: { name: string; block: ServiceEnviron
             <dd className="mono">{block.ecr_repository}</dd>
           </div>
         </dl>
-      ) : block.ec2 || block.asg || block.lambda || block.events ? null : (
+      ) : block.ec2 || block.rds || block.asg || block.lambda || block.events ? null : (
         <p className="inv-empty-line">No ECS service: this service is not deployed to ECS.</p>
       )}
       <SelectorLines block={block} />
