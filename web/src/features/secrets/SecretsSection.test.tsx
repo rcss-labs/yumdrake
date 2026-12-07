@@ -128,6 +128,16 @@ describe('the Secrets section', () => {
       expect(writes()).toEqual([])
     })
 
+    it('lets the server accept the account of an environment and refuse any other', async () => {
+      await openSection()
+      let form = await fillAddForm({ name: 'env_key', label: 'L', arn: 'arn:aws:secretsmanager:eu-west-1:222222222222:secret:yumdrake-jobs/api-AbC123' })
+      await userEvent.click(within(form).getByRole('button', { name: 'Add secret' }))
+      expect(await screen.findByRole('row', { name: /env_key/ })).toBeInTheDocument()
+      form = await fillAddForm({ name: 'other_key', label: 'L', arn: 'arn:aws:secretsmanager:eu-west-1:999999999999:secret:yumdrake-jobs/api-AbC123' })
+      await userEvent.click(within(form).getByRole('button', { name: 'Add secret' }))
+      expect(await within(form).findByText(/arn must be in AWS account 111122223333, the account Yumdrake runs in, or in an account of the inventory/)).toBeInTheDocument()
+    })
+
     it('shows the server answer for a name that is taken', async () => {
       await openSection()
       const form = await fillAddForm({ name: 'db_password', label: 'Another', arn: goodArn })

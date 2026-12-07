@@ -164,7 +164,7 @@ function takeId(prefix: string): number {
   return id
 }
 
-/** The rule of the server for a secret reference: Secrets Manager, this account, this prefix. */
+/** The rule of the server for a secret reference: Secrets Manager, an allowed account, this prefix. */
 function secretArnProblem(arn: string): string {
   const { account, prefix } = state.secretsSettings
   const match = /^arn:aws:secretsmanager:[a-z]{2}(?:-[a-z]+)+-\d+:(\d{12}):secret:([A-Za-z0-9/_+=.@-]+)$/.exec(arn)
@@ -172,8 +172,12 @@ function secretArnProblem(arn: string): string {
     return 'arn must be a Secrets Manager ARN'
   }
   const secretName = match[2] ?? ''
-  if (match[1] !== account) {
-    return `arn must be in AWS account ${account}, the account Yumdrake runs in`
+  const environmentAccounts = state.inventory.environments
+    .map((environment) => environment.aws_account)
+    .filter((candidate, index, all) => candidate !== account && all.indexOf(candidate) === index)
+  if (match[1] !== account && !environmentAccounts.includes(match[1] ?? '')) {
+    const others = environmentAccounts.length > 0 ? `, or in an account of the inventory that is not read-only (${environmentAccounts.join(', ')})` : ''
+    return `arn must be in AWS account ${account}, the account Yumdrake runs in${others}`
   }
   if (prefix !== '*' && (!secretName.startsWith(prefix) || secretName.length === prefix.length)) {
     return `the secret's name must start with ${prefix}`
