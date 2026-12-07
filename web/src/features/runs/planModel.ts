@@ -3,6 +3,7 @@ import type {
   Check,
   ConfigItem,
   Plan,
+  PlanDatabase,
   PlanLogGroup,
   PlanService,
   PlanStep,
@@ -188,6 +189,52 @@ function ec2Words(step: PlanStep): Pick<StepDescription, "headline" | "details">
       ...instances.map((instance) => `${instance.name ? `${instance.id} ${instance.name}` : instance.id}, ${instance.state}`),
       NOT_RESTORED,
     ],
+  };
+}
+
+/** What a rds-action step does to one database, judged by the state the plan read. */
+function rdsWhat(step: PlanStep, database: PlanDatabase): string {
+  const state = database.state;
+  switch (step.do) {
+    case "stop":
+      if (state === "available") return "will be stopped";
+      if (state === "stopped") return "already stopped; left alone";
+      if (state === "stopping") return "already stopping; left alone";
+      return "will be stopped once it is available";
+    case "start":
+      if (state === "stopped") return "will be started";
+      if (state === "stopping") return "will be started once it is stopped";
+      return "already running; left alone";
+    case "reboot":
+      return "will be rebooted";
+    case "snapshot":
+      return `snapshot ${database.snapshot ?? ""}`;
+    default:
+      return "";
+  }
+}
+
+function rdsWords(step: PlanStep): Pick<StepDescription, "headline" | "details"> {
+  const databases = step.databases ?? [];
+  const leftOut = step.left_out ?? [];
+  const verb = { stop: "Stop", start: "Start", reboot: "Reboot", snapshot: "Take a snapshot of" }[step.do ?? ""] ?? "Act on";
+  const details = databases.flatMap((database) => {
+    const label = `${database.id} (${database.kind}${database.engine ? `, ${database.engine}` : ""})`;
+    const line = `${label}, ${database.state}: ${rdsWhat(step, database)}`;
+    const snapshots = database.snapshots ?? 0;
+    return step.do === "snapshot" && snapshots > 0
+      ? [line, `${noun(snapshots, "snapshot", "snapshots")} taken by Yumdrake ${snapshots === 1 ? "exists" : "exist"} for ${database.id}`]
+      : [line];
+  });
+  details.push(...leftOut.map((member) => `${member.id} is part of cluster ${member.cluster}; handled through the cluster`));
+  if (step.do === "stop") {
+    details.push("RDS starts a stopped database again by itself after 7 days; run this job at least weekly to keep it stopped.");
+  }
+  const covered = step.do === "stop" || step.do === "start";
+  details.push(covered ? "Not covered by Restore; a job with do: start starts the databases again." : NOT_RESTORED);
+  return {
+    headline: `${verb} ${noun(databases.length, "RDS database", "RDS databases")}`,
+    details,
   };
 }
 
@@ -451,6 +498,8 @@ function describeAction(step: PlanStep): StepDescription {
     }
     case "ec2-action":
       return { ...base, ...ec2Words(step), unreadable };
+    case "rds-action":
+      return { ...base, ...rdsWords(step), unreadable };
     case "asg-action":
       return { ...base, ...asgWords(step), unreadable };
     case "lambda-deploy":

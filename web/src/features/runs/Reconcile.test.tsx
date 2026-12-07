@@ -39,6 +39,7 @@ describe('intendedOperation', () => {
     ['ecr-promote', 'Copy the image of billing into its repository (check the repository in the ECR console)'],
     ['cf-invalidation', 'Invalidate the CloudFront cache for billing'],
     ['ec2-action', "Start, stop or reboot the EC2 instances of billing (check their state in the EC2 console)"],
+    ['rds-action', 'Stop, start, reboot or snapshot the RDS databases of billing (check their state in the RDS console; for a snapshot, check whether a snapshot named yumdrake-<run id>-<database> exists)'],
     ['asg-action', "Stop, start, resize or refresh the Auto Scaling groups of billing (check the groups' sizes and instance refreshes in the EC2 console)"],
     ['ecs-scale', "Set the desired count and auto scaling bounds of billing (the run's plan lists the numbers; check the service's present size)"],
     ['github-workflow', 'Start a GitHub workflow for billing (open the workflow\'s runs in GitHub: if a run of it started by Yumdrake exists, the start went through and it must not be started again)'],
