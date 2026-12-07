@@ -280,3 +280,34 @@ func CheckRequires(job Job, jobs map[string]Job, inv Inventory) Problems {
 	}
 	return problems.Sorted()
 }
+
+// RequiresTriggerWarnings lists, as warnings, the new-version triggers of job
+// that will normally be refused by a requires entry: the trigger starts runs
+// in one fixed environment, the entry applies to it and asks for a run of the
+// same version elsewhere, and a version that has only just appeared cannot
+// have run there yet. A webhook trigger is left out because its caller names
+// the version, which may well have run already, and so is an entry without
+// same_version, which any recent run satisfies.
+func RequiresTriggerWarnings(job Job, inv Inventory) Problems {
+	var warnings Problems
+	for _, trigger := range job.Triggers {
+		if trigger.On != TriggerNewVersion {
+			continue
+		}
+		environment, ok := inventoryEnvironment(inv, trigger.Environment)
+		if !ok {
+			continue
+		}
+		for _, index := range job.RequiresFor(environment.Label) {
+			entry := job.Requires[index]
+			if !entry.SameVersion {
+				continue
+			}
+			warnings = append(warnings, Problem{
+				File: job.File, Line: trigger.Line, Warning: true,
+				Message: fmt.Sprintf("trigger %s will be refused until %s has run in %s (requires)", trigger.Name, entry.Job, entry.Target()),
+			})
+		}
+	}
+	return warnings
+}
