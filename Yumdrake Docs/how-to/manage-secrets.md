@@ -33,7 +33,7 @@ The account and the prefix are set on the orchestrator (see [Configuration](../c
 
 Set `YUMDRAKE_SECRETS_PREFIX=*` (on the orchestrator and on the runner) to let an entry point at a secret with any name, in the accounts it may point into (see above). The account check stays; only the name check is dropped, and Admin, Secrets says "any secret name".
 
-With `*`, Yumdrake no longer limits which secrets a job can use. A person with `manage_secrets` can reference any secret in the account that the runner and the execution role may read, including the deployment's own secrets, and every job can then name it. IAM is the only limit, so give the roles access by a tag on the secret. For example, tag each job secret `yumdrake_job` = `yes` and allow `secretsmanager:GetSecretValue` on `arn:aws:secretsmanager:<region>:<account>:secret:*` with this condition:
+With `*`, Yumdrake no longer limits which secrets a job can use. A person with `manage_secrets` can reference any secret, in any account a reference may point into, that the runner and the execution role may read, including the deployment's own secrets, and every job can then name it. IAM is the only limit, so give the roles access by a tag on the secret. For example, tag each job secret `yumdrake_job` = `yes` and allow `secretsmanager:GetSecretValue` on `arn:aws:secretsmanager:<region>:<account>:secret:*` with this condition:
 
 ```json
 {

@@ -105,7 +105,7 @@ What it does not protect against:
 
 The execution role and the runner's role need `secretsmanager:GetSecretValue` only on `yumdrake-jobs/*` (and `kms:Decrypt` for a customer-managed key); see [Manage secrets](how-to/manage-secrets.md#what-you-need-in-aws). For a task in an environment's account they are the location's execution role and that account's deployment role, on that account's secrets. The runner's own recheck compares the pinned ARN's account with the account the task runs in before anything starts, so a changed manifest cannot send a secret to another account's task.
 
-With `YUMDRAKE_SECRETS_PREFIX=*` any secret name in the account is allowed, so IAM is the only limit on what a job can read, and anyone with `manage_secrets` can make any readable secret usable by every job. Limit the two roles by a tag on the secret (for example `secretsmanager:ResourceTag/yumdrake_job` equal to `yes`) and deny the deployment's own secrets explicitly; see [Allow any secret name](how-to/manage-secrets.md#allow-any-secret-name).
+With `YUMDRAKE_SECRETS_PREFIX=*` any secret name is allowed, in every account a secret may be in, so IAM is the only limit on what a job can read, and anyone with `manage_secrets` can make any readable secret usable by every job. Limit the two roles by a tag on the secret (for example `secretsmanager:ResourceTag/yumdrake_job` equal to `yes`) and deny the deployment's own secrets explicitly; see [Allow any secret name](how-to/manage-secrets.md#allow-any-secret-name).
 
 ## Webhooks of jobs
 

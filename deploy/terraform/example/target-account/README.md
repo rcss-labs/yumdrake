@@ -67,7 +67,7 @@ and `FARGATE_SPOT` capacity providers, the log group `/<name_prefix>/tasks`, the
 task execution role `<name_prefix>-task-execution` (pull the images in
 `run_location_ecr_repository_arns`, write the log, read the secrets under
 `job_secrets_prefix`) and a security group with no inbound rule, which may go out
-on `run_location_egress_ports`. The deployment role then also describes that
+on `run_location_egress_ports` (default 443; add the database ports, and port 80 if the code installs Debian packages at run time). The deployment role then also describes that
 cluster, runs the `yumdrake-run-code-*` task definitions in it, observes and
 stops its tasks, reads its log group, reads the job secrets to mask them in the
 run log, and passes the execution role to ECS, and nothing more. The subnets are
