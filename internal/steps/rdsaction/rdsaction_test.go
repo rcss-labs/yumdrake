@@ -278,17 +278,6 @@ func TestAPlanThatNamesAnUnknownActionFails(t *testing.T) {
 	}
 }
 
-// snapshot is built by a later task; until then the path ends failed without a call.
-func TestSnapshotIsNotBuiltYet(t *testing.T) {
-	f := newFixture(t)
-	f.instance("orders-1", "available")
-	out := f.run("snapshot")
-	f.want(out, "failed")
-	if out.FailureShort != "snapshot is not built yet" || len(f.changes()) != 0 {
-		t.Errorf("%q, changes %v", out.FailureShort, f.changes())
-	}
-}
-
 // --- states that never become right, busy states ------------------------------------
 
 func TestAStateThatNeverBecomesRightFailsBeforeAnyCall(t *testing.T) {
