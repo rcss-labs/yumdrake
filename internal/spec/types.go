@@ -467,12 +467,15 @@ type Job struct {
 	ID    string `json:"id"`
 	Title string `json:"title"`
 	// Folder is the job's place in the folder tree: names joined with "/".
-	Folder       string    `json:"folder"`
-	Labels       []string  `json:"labels"`
-	LabelsLine   int       `json:"labels_line"` // line of environment.labels
-	Groups       []Group   `json:"groups"`
-	Approval     *Approval `json:"approval"`
-	SlackChannel string    `json:"slack_channel"`
+	Folder     string    `json:"folder"`
+	Labels     []string  `json:"labels"`
+	LabelsLine int       `json:"labels_line"` // line of environment.labels
+	Groups     []Group   `json:"groups"`
+	Approval   *Approval `json:"approval"`
+	// Requires lists the runs that must have succeeded before a run of this
+	// job may start (see Requirement).
+	Requires     []Requirement `json:"requires,omitempty"`
+	SlackChannel string        `json:"slack_channel"`
 	// NotifyOn lists the events notify sends (see NotifyEvents); nil means all.
 	NotifyOn []string `json:"notify_on,omitempty"`
 	// Webhook is where the events are also sent as JSON; nil when there is none.

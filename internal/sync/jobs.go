@@ -213,14 +213,18 @@ func (e *Engine) syncJob(ctx context.Context, jobSourceID int64, accept *MoveAcc
 	if len(problems) == 0 {
 		problems = spec.ValidateJob(parsed, inventory)
 	}
-	if len(problems) == 0 && len(parsed.RunJobSteps()) > 0 {
-		// The run-job steps are checked against the other jobs as they are now.
+	if len(problems) == 0 && (len(parsed.RunJobSteps()) > 0 || len(parsed.Requires) > 0) {
+		// The run-job steps and requires entries are checked against the other
+		// jobs as they are now.
 		others, err := lastGoodJobsExcept(ctx, e.pool, job.ID)
 		if err != nil {
 			return err
 		}
 		others[parsed.ID] = parsed
-		problems = spec.CheckRunJobs(parsed, others)
+		if len(parsed.RunJobSteps()) > 0 {
+			problems = spec.CheckRunJobs(parsed, others)
+		}
+		problems = append(problems, spec.CheckRequires(parsed, others, inventory)...)
 	}
 	if len(problems) > 0 {
 		// Keep LastGood; the job stays runnable only if it already was.
@@ -409,6 +413,9 @@ func (e *Engine) revalidateJobs(ctx context.Context, tx store.DBTX, inventory sp
 		if len(problems) == 0 && len(lastGood.RunJobSteps()) > 0 {
 			// A cycle is a problem of every job in it, so each is checked on its own.
 			problems = spec.CheckRunJobs(lastGood, byID)
+		}
+		if len(problems) == 0 && len(lastGood.Requires) > 0 {
+			problems = spec.CheckRequires(lastGood, byID, inventory)
 		}
 		ownProblems := job.Problems != nil && job.ProblemsCommit != job.LastGoodCommit
 		switch {
