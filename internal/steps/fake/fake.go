@@ -124,6 +124,7 @@ func deploySteps(r Registrar, f *fakes) {
 		{"log-check", "watching the pretend service's log", "the pretend log stayed quiet for the whole watch"},
 		{"lambda-deploy", "updating the code of the pretend function", "the pretend function runs the new code"},
 		{"lambda-invoke", "calling the pretend function", "the pretend function answered"},
+		{"http-request", "sending the pretend request", "the pretend server answered with the expected status"},
 		{"github-workflow", "starting the pretend workflow and waiting for its run", "the pretend workflow run succeeded"},
 		{"restore-lambda", "pointing the pretend function's alias back", "the pretend alias is back"},
 	} {
