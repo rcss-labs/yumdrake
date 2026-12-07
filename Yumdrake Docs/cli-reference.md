@@ -137,6 +137,8 @@ Without `--group` or `--service`: the tags every service of each group has in co
 yumdrake versions deploy-backend --env dev-02
 ```
 
+A version that the job's [requires](yaml-reference.md#requires) rule does not allow in this environment is marked ` (not allowed: <reason>)`, with the reason of the refusal without the service name, such as `(not allowed: no run of deploy-backends in staging has deployed it)`.
+
 ### yumdrake versions running
 
 ```
@@ -191,6 +193,8 @@ Plans, prints the plan, asks "Start this run? [y/N]" (unless `--yes`), starts th
 | `--wait-for-approval` | With `--watch`, wait for an approval instead of exiting `5`. |
 
 A run that failed a check is not started. Without a terminal and without `--yes` the run is left planned and the exit code is `5`. If the run needs approval, the command explains who may approve it and how.
+
+A run that the job's [requires](yaml-reference.md#requires) rule does not allow is not created, and the command prints the refusal lines as it prints selection problems: one line for each unmet entry, then one line for each service, such as `This run needs deploy-backends to have succeeded in staging first (requires):` followed by `api 1.4.2: no run of deploy-backends in staging has deployed it`. Nothing overrides the rule.
 
 ```sh
 yumdrake run deploy-backend --env dev-02 --set backends=1.4.2 --yes --watch
