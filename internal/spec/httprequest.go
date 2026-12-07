@@ -1,9 +1,15 @@
 package spec
 
 import (
+	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/rcss-labs/yumdrake/internal/safenet"
 )
 
 // ActionHTTPRequest is the `use` value of a step that sends one HTTP request.
@@ -65,4 +71,61 @@ func shortDuration(d time.Duration) string {
 		text = strings.TrimSuffix(text, "0m")
 	}
 	return text
+}
+
+// httpRequestHTTPSWithSecrets is the problem of a plain-http address on a step
+// that sends secrets.
+const httpRequestHTTPSWithSecrets = "must be an https address when the step sends secrets"
+
+// HTTPRequestURLProblem says what is wrong with the address of an http-request
+// step, or "". Like WebhookURLProblem it names the problem as it would follow
+// "url" ("url " + problem): the caller adds the field. It is the rule checked
+// when the files are read for an address written out, and again for the
+// address filled in. The address a host name resolves to is judged when the
+// run is planned and again when the request is sent. sendsSecrets says the
+// step has secrets, which are only ever sent over https.
+func HTTPRequestURLProblem(raw string, sendsSecrets bool) string {
+	if length := utf8.RuneCountInString(raw); length > MaxWebhookURLLength {
+		return "is " + strconv.Itoa(length) + " characters, at most " + strconv.Itoa(MaxWebhookURLLength) + " are allowed"
+	}
+	if strings.IndexFunc(raw, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }) >= 0 {
+		return "is not a valid address"
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "is not a valid address"
+	}
+	switch u.Scheme {
+	case "https":
+	case "http":
+		if sendsSecrets {
+			return httpRequestHTTPSWithSecrets
+		}
+	default:
+		if sendsSecrets {
+			return httpRequestHTTPSWithSecrets
+		}
+		return "must be an http or https address"
+	}
+	switch {
+	case u.User != nil:
+		return "cannot carry a user name or password"
+	case u.Hostname() == "":
+		return "has no host"
+	case u.Fragment != "" || strings.Contains(raw, "#"):
+		return "cannot have a fragment"
+	}
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return "points at localhost"
+	}
+	if addr, err := netip.ParseAddr(host); err == nil {
+		if why := safenet.ForbiddenAddress(addr, false); why != "" {
+			return "points at " + why
+		}
+		if safenet.PrivateAddress(addr) {
+			return "points at a private address (reach a private network by a host name the operator allows)"
+		}
+	}
+	return ""
 }

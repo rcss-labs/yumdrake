@@ -762,6 +762,10 @@ func (s Step) CheckExpanded() []string {
 		}
 	case "lambda-invoke":
 		problems = append(problems, s.checkPayload(true)...)
+	case ActionHTTPRequest:
+		if problem := HTTPRequestURLProblem(s.URL, len(s.Secrets) > 0); problem != "" {
+			problems = append(problems, "url "+problem+" once the placeholders are filled in")
+		}
 	case "ecs-scale":
 		problems = append(problems, s.checkGroupSizes()...)
 	case "ecs-run-task":
