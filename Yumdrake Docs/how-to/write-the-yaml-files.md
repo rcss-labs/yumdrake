@@ -2501,7 +2501,7 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `approval.slack` | No | A channel starting with `#`, in quotes, or `none`. |
 | `notify.slack` | No | A channel name starting with `#`, in quotes. Also used for approval messages when `approval.slack` is not set. |
 | `steps[].name` | Yes | A name, unique in the job. |
-| `steps[].use` | Yes | An action: `copy-config`, `ecr-promote`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ecs-scale`, `ecs-run-task`, `log-check`, `ec2-action`, `ssm-command`, `asg-action`, `events-rule`, `lambda-deploy`, `lambda-invoke`, `github-workflow`, `s3-action`, `run-code`, `s3-publish`, `cf-invalidation` or `slack-message`. |
+| `steps[].use` | Yes | An action: `copy-config`, `ecr-promote`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ecs-scale`, `ecs-run-task`, `log-check`, `ec2-action`, `ssm-command`, `asg-action`, `events-rule`, `rds-action`, `lambda-deploy`, `lambda-invoke`, `github-workflow`, `s3-action`, `run-code`, `s3-publish`, `cf-invalidation` or `slack-message`. |
 | `steps[].alias`, `steps[].qualifier`, `steps[].payload` | No | `alias` on `lambda-deploy`; `qualifier` and `payload` on `lambda-invoke`. See [Action: lambda-deploy](#action-lambda-deploy). |
 | `steps[].group` | Yes | A group id from `groups`. |
 | `steps[].needs` | No | Step names, or mappings with `step` and `scope` (`step` or `service`). |
@@ -2512,7 +2512,7 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `steps[].channel`, `steps[].text` | With `slack-message` | The channel, starting with `#` and in quotes, and the message (1 to 2000 characters; placeholders work). |
 | `steps[].stable_for` | No | A duration from 1 second to 1 hour. Only on `verify` steps. Left out: 30 seconds. |
 | `steps[].count` | No | A whole number from 1 to 10000. Only on `ecs-resume` and `asg-action` steps. Used only when nothing was recorded. |
-| `steps[].do` | With `s3-action`, `ec2-action`, `asg-action` and `events-rule` | `s3-action`: `get`, `put` or `delete`. `ec2-action`: `start`, `stop` or `reboot`. `asg-action`: `start`, `stop`, `refresh` or `set`. `events-rule`: `disable` or `enable`. |
+| `steps[].do` | With `s3-action`, `ec2-action`, `asg-action`, `events-rule` and `rds-action` | `s3-action`: `get`, `put` or `delete`. `ec2-action`: `start`, `stop` or `reboot`. `asg-action`: `start`, `stop`, `refresh` or `set`. `events-rule`: `disable` or `enable`. `rds-action`: `stop`, `start`, `reboot` or `snapshot`. |
 | `steps[].min`, `steps[].max`, `steps[].desired` | With `asg-action` `set` and `ecs-scale`, at least one | A whole number from 0 to 10000, or a placeholder that fills in to one. |
 | `steps[].pattern` | With `log-check` | A CloudWatch Logs filter pattern, 1 to 500 characters; placeholders work. |
 | `steps[].watch` | With `log-check` | A duration from `1m` to `1h`. |
