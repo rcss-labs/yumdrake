@@ -198,6 +198,10 @@
   color: var(--ink3);
   font-size: 13px;
 }
+/* A version a requires entry refuses stays selectable; greyed, with the reason as its tooltip. */
+.run-option-refused {
+  color: var(--ink3);
+}
 /* One line per selected service whose version a requires entry refuses; the Run button stays disabled meanwhile. */
 .run-refusal {
   margin: 0;
