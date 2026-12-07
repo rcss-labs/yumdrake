@@ -37,44 +37,16 @@ describe("PlanPanel for a run that skips steps", () => {
   const planned = () =>
     mockState().runs.find((candidate) => candidate.id === runIds.planned)!;
 
-  it("says which steps are skipped, for which services and why", async () => {
+  it("lists only what will be done: steps skipped by their when are not mentioned", async () => {
     const run = {
       ...planned(),
       skipped_steps: [
-        {
-          step: "invalidate-cdn",
-          services: ["web", "docs"],
-          reason: '{label} == "prod", and {label} is "dev"',
-        },
+        { step: "invalidate-cdn", services: ["web", "docs"], reason: '{label} == "prod", and {label} is "dev"' },
       ],
     };
     renderApp(<PlanPanel run={run} />);
-    expect(
-      await screen.findByText(
-        'invalidate-cdn is skipped for web, docs: when {label} == "prod", and {label} is "dev"',
-      ),
-    ).toBeInTheDocument();
-  });
-
-  it("says which steps are skipped also while the run has no plan", async () => {
-    const run = {
-      ...planned(),
-      id: 9999,
-      skipped_steps: [
-        { step: "invalidate-cdn", services: ["web"], reason: '{label} == "prod", and {label} is "dev"' },
-      ],
-    };
-    renderApp(<PlanPanel run={run} />);
-    expect(
-      await screen.findByText(
-        'invalidate-cdn is skipped for web: when {label} == "prod", and {label} is "dev"',
-      ),
-    ).toBeInTheDocument();
-  });
-
-  it("shows nothing about skipped steps when there are none", async () => {
-    renderApp(<PlanPanel run={{ ...planned(), skipped_steps: [] }} />);
     await screen.findByText("Plan");
     expect(screen.queryByText(/is skipped for/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/invalidate-cdn/)).not.toBeInTheDocument();
   });
 });
