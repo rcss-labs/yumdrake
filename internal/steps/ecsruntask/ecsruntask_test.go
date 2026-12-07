@@ -779,3 +779,153 @@ func TestRunTaskAStopByECSWithTheLegsTextIsNotTakenForTheLegsStop(t *testing.T) 
 		t.Errorf("short = %q", out.FailureShort)
 	}
 }
+
+const oneOffRevision = "arn:aws:ecs:eu-west-1:111111111111:task-definition/web:2"
+
+func TestEntrypointRegistersRevision(t *testing.T) {
+	f := newFixture(t)
+	f.plan.Entrypoint = []string{"poetry"}
+	f.plan.Command = []string{"run", "migrations"}
+	f.want(f.run(), "succeeded")
+	if len(f.aws.registered) != 1 || f.aws.called("ecs:RunTask") != 1 {
+		t.Fatalf("calls: %v", f.aws.calls)
+	}
+	container := f.aws.registered[0].ContainerDefinitions[0]
+	if strings.Join(container.EntryPoint, " ") != "poetry" || aws.ToString(container.Image) != repoURI+":1.3.0" {
+		t.Errorf("entrypoint %v, image %q", container.EntryPoint, aws.ToString(container.Image))
+	}
+	if len(f.aws.defs[taskDef].ContainerDefinitions[0].EntryPoint) != 0 {
+		t.Errorf("the service's own revision was changed")
+	}
+	in := f.aws.runInputs[0]
+	if aws.ToString(in.TaskDefinition) != oneOffRevision || strings.Join(in.Overrides.ContainerOverrides[0].Command, " ") != "run migrations" {
+		t.Errorf("task definition %q, override %+v", aws.ToString(in.TaskDefinition), in.Overrides.ContainerOverrides[0])
+	}
+	if tagValue(f.aws.registered[0].Tags, "yumdrake:run") != "1042" || tagValue(f.aws.registered[0].Tags, "yumdrake:leg") != "5001" {
+		t.Errorf("tags = %+v", f.aws.registered[0].Tags)
+	}
+	if f.aws.called("ecs:UpdateService") != 0 {
+		t.Errorf("the service was updated: %v", f.aws.calls)
+	}
+}
+
+func TestEntrypointWithVersion(t *testing.T) {
+	f := newFixture(t)
+	f.withNewRevision()
+	f.plan.Entrypoint = []string{"poetry"}
+	f.want(f.run(), "succeeded")
+	if len(f.aws.registered) != 1 {
+		t.Fatalf("calls: %v", f.aws.calls)
+	}
+	container := f.aws.registered[0].ContainerDefinitions[0]
+	if strings.Join(container.EntryPoint, " ") != "poetry" || aws.ToString(container.Image) != repoURI+"@"+digest {
+		t.Errorf("entrypoint %v, image %q", container.EntryPoint, aws.ToString(container.Image))
+	}
+}
+
+func TestEntrypointOnlyChangesTheChosenContainer(t *testing.T) {
+	f := newFixture(t)
+	def := f.aws.defs[taskDef]
+	def.ContainerDefinitions = append(def.ContainerDefinitions, ecstypes.ContainerDefinition{Name: aws.String("sidecar"), Image: aws.String("other/img:1"), Essential: aws.Bool(false), EntryPoint: []string{"keep"}})
+	f.aws.defs[taskDef] = def
+	f.plan.Entrypoint = []string{"poetry"}
+	f.want(f.run(), "succeeded")
+	if len(f.aws.registered) != 1 {
+		t.Fatalf("calls: %v", f.aws.calls)
+	}
+	got := f.aws.registered[0].ContainerDefinitions
+	if strings.Join(got[0].EntryPoint, " ") != "poetry" || strings.Join(got[1].EntryPoint, " ") != "keep" {
+		t.Errorf("entrypoints: %v, %v", got[0].EntryPoint, got[1].EntryPoint)
+	}
+}
+
+func TestOneOffRevisionDeregistered(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(f *fixture)
+		state string
+	}{
+		{"exit 0", func(*fixture) {}, "succeeded"},
+		{"exit 3", func(f *fixture) { f.aws.exit = i32(3) }, "failed"},
+		{"cancel", func(f *fixture) {
+			f.aws.neverStops = true
+			f.aws.onCall = func(api string) {
+				if api == "ecs:DescribeTasks" && f.aws.taskSeq > 0 {
+					f.env.SetCancel(true)
+				}
+			}
+		}, "cancelled"},
+		{"ECS started no task", func(f *fixture) {
+			f.aws.runFailures = []ecstypes.Failure{{Reason: aws.String("RESOURCE:MEMORY")}}
+		}, "failed"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.plan.Entrypoint = []string{"poetry"}
+			tc.setup(f)
+			f.want(f.run(), tc.state)
+			if len(f.aws.deregistered) != 1 || f.aws.deregistered[0] != oneOffRevision {
+				t.Errorf("deregistered %v\n%s", f.aws.deregistered, f.log())
+			}
+		})
+	}
+}
+
+func TestARevisionTheStepDidNotRegisterForAnEntrypointIsNeverDeregistered(t *testing.T) {
+	plain := newFixture(t)
+	plain.want(plain.run(), "succeeded")
+	versioned := newFixture(t)
+	versioned.withNewRevision()
+	versioned.want(versioned.run(), "succeeded")
+	if plain.aws.called("ecs:DeregisterTaskDefinition") != 0 || versioned.aws.called("ecs:DeregisterTaskDefinition") != 0 {
+		t.Errorf("plain: %v, versioned: %v", plain.aws.calls, versioned.aws.calls)
+	}
+}
+
+func TestDeregisterFailureKeepsResult(t *testing.T) {
+	f := newFixture(t)
+	f.plan.Entrypoint = []string{"poetry"}
+	f.aws.failAlways["ecs:DeregisterTaskDefinition"] = refusal(400, "AccessDeniedException")
+	out := f.run()
+	f.want(out, "succeeded")
+	if want := "could not deregister the one-off task definition " + oneOffRevision + ": AccessDeniedException"; !strings.Contains(f.log(), want) {
+		t.Errorf("log lacks %q:\n%s", want, f.log())
+	}
+	f.noRawAWSText(out)
+}
+
+func TestTakeoverAdoptsAndDeregisters(t *testing.T) {
+	first := newFixture(t)
+	first.plan.Entrypoint = []string{"poetry"}
+	first.aws.failAlways["ecs:DescribeTasks"] = errDropped // the first runner loses sight of the running task
+	first.want(first.run(), "unknown")
+	if len(first.aws.deregistered) != 0 {
+		t.Fatalf("a revision was deregistered while the task may still run: %v", first.aws.deregistered)
+	}
+
+	takeover := newFixture(t)
+	takeover.aws, takeover.clock, takeover.env = first.aws, first.clock, first.env
+	takeover.plan.Entrypoint = []string{"poetry"}
+	takeover.env.Attempt = 2
+	delete(first.aws.failAlways, "ecs:DescribeTasks")
+	takeover.want(takeover.run(), "succeeded")
+	if first.aws.called("ecs:RegisterTaskDefinition") != 1 || first.aws.called("ecs:RunTask") != 1 {
+		t.Errorf("the takeover started something again: %v", first.aws.calls)
+	}
+	if len(first.aws.deregistered) != 1 || first.aws.deregistered[0] != oneOffRevision {
+		t.Errorf("deregistered %v", first.aws.deregistered)
+	}
+}
+
+func TestTakeoverThatLostItsCheckpointAdoptsTheTaggedRevisionAndDeregistersIt(t *testing.T) {
+	f := newFixture(t)
+	f.plan.Entrypoint = []string{"poetry"}
+	f.env.Attempt = 2
+	f.presetOp("register-task-definition", "register-task-definition:5001", "intended", "")
+	f.aws.addDef(oneOffRevision, f.aws.defs[taskDef], stampTags(runID, legID, "migrate"))
+	f.want(f.run(), "succeeded")
+	if f.aws.called("ecs:RegisterTaskDefinition") != 0 || len(f.aws.deregistered) != 1 || f.aws.deregistered[0] != oneOffRevision {
+		t.Errorf("calls: %v; deregistered %v", f.aws.calls, f.aws.deregistered)
+	}
+}

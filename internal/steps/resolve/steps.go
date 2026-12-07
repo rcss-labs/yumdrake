@@ -280,7 +280,7 @@ func (s *serviceRun) stepPlanOf(step spec.Step) manifest.StepPlan {
 			plan.Region, plan.Tags, plan.Bus = selector.Region, selector.Tags, selector.BusName()
 		}
 	case "ecs-run-task":
-		plan.Command, plan.Container = step.Command, step.Container
+		plan.Command, plan.Entrypoint, plan.Container = step.Command, step.Entrypoint, step.Container
 	case "log-check":
 		plan.Pattern, plan.MaxMatches, plan.Watch = step.Pattern, step.MaxMatches(), step.Watch
 	case "ecs-scale":

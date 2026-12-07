@@ -24,10 +24,11 @@ const checkRunTaskConnect = "run-task service connect"
 // definition revision (what the "service exists" check read), the container and
 // the command. A service with a version gets a new revision with the version's
 // image at run time, so the plan checks that the image can be replaced by the
-// rule ecs-deploy uses (a container uses the service's repository). The plan
-// fails for a service whose deployment controller the step cannot copy, and
-// when the container cannot be told: more than one essential container and no
-// container named, or a named one that is not there.
+// rule ecs-deploy uses (a container uses the service's repository). A step with
+// an entrypoint also says that a one-off revision is registered for the task.
+// The plan fails for a service whose deployment controller the step cannot copy,
+// and when the container cannot be told: more than one essential container and
+// no container named, or a named one that is not there.
 func (s *serviceRun) planRunTask(step spec.Step, plan *manifest.StepPlan) {
 	name := checkRunTaskReady + " " + step.Name
 	if !s.serviceOK || s.ecsService == nil || s.taskDefinition == nil {
@@ -103,6 +104,11 @@ func (s *serviceRun) planRunTask(step spec.Step, plan *manifest.StepPlan) {
 		plan.NewRevision = true
 		plan.Image = repository + "@" + s.svc.ImageDigest
 		detail += fmt.Sprintf(", from a new revision with image %s", plan.Image)
+	}
+	if len(step.Entrypoint) > 0 {
+		// ECS cannot override an entrypoint at RunTask, so the leg registers a revision for it.
+		detail += fmt.Sprintf("; entrypoint: %s; command: %s; a one-off task definition revision is registered for this task",
+			strings.Join(step.Entrypoint, " "), strings.Join(step.Command, " "))
 	}
 	s.add(&s.core, name, "passed", detail)
 	if UsesServiceConnect(s.ecsService) {

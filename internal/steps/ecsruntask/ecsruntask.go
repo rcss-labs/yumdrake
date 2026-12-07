@@ -33,6 +33,7 @@
 //
 // IAM actions called: ecs:DescribeServices, ecs:DescribeTaskDefinition,
 // ecs:ListTaskDefinitions, ecs:RegisterTaskDefinition (with ecs:TagResource),
+// ecs:DeregisterTaskDefinition (only for a step with an entrypoint),
 // ecs:RunTask, ecs:StopTask, ecs:ListTasks, ecs:DescribeTasks, iam:PassRole for
 // the roles of the task definition, and logs:GetLogEvents.
 //
@@ -72,6 +73,7 @@ type ECSAPI interface {
 	DescribeTaskDefinition(ctx context.Context, in *ecs.DescribeTaskDefinitionInput, opts ...func(*ecs.Options)) (*ecs.DescribeTaskDefinitionOutput, error)
 	ListTaskDefinitions(ctx context.Context, in *ecs.ListTaskDefinitionsInput, opts ...func(*ecs.Options)) (*ecs.ListTaskDefinitionsOutput, error)
 	RegisterTaskDefinition(ctx context.Context, in *ecs.RegisterTaskDefinitionInput, opts ...func(*ecs.Options)) (*ecs.RegisterTaskDefinitionOutput, error)
+	DeregisterTaskDefinition(ctx context.Context, in *ecs.DeregisterTaskDefinitionInput, opts ...func(*ecs.Options)) (*ecs.DeregisterTaskDefinitionOutput, error)
 	RunTask(ctx context.Context, in *ecs.RunTaskInput, opts ...func(*ecs.Options)) (*ecs.RunTaskOutput, error)
 	StopTask(ctx context.Context, in *ecs.StopTaskInput, opts ...func(*ecs.Options)) (*ecs.StopTaskOutput, error)
 	DescribeTasks(ctx context.Context, in *ecs.DescribeTasksInput, opts ...func(*ecs.Options)) (*ecs.DescribeTasksOutput, error)
@@ -165,6 +167,9 @@ type progress struct {
 	// task's createdAt): the timeout counts from it, also after a takeover. It is
 	// only ever saved together with TaskARN.
 	StartedAt time.Time `json:"started_at,omitzero"`
+	// RegisteredOneOff says TaskDefinition is a revision this leg registered (or
+	// adopted) for the step's entrypoint, so whoever ends the leg deregisters it.
+	RegisteredOneOff bool `json:"registered_one_off,omitempty"`
 }
 
 const (
@@ -230,8 +235,11 @@ type leg struct {
 	// startedAt is when the task was started, by this attempt or an earlier one;
 	// zero until a task exists (and then the wait takes the task's createdAt).
 	startedAt time.Time
-	ops       []store.Op
-	timeout   time.Duration
+	// oneOff is set while the leg holds a revision it registered for the step's
+	// entrypoint and has not deregistered it yet.
+	oneOff  bool
+	ops     []store.Op
+	timeout time.Duration
 
 	res Result
 }
@@ -316,6 +324,7 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 	}
 
 	l.res.TaskDefinition, l.res.TaskARN = saved.TaskDefinition, saved.TaskARN
+	l.oneOff = saved.RegisteredOneOff
 	if l.res.TaskDefinition == "" {
 		if out := l.settleTaskDefinition(); out != nil {
 			return *out
@@ -338,7 +347,7 @@ func (x *executor) Execute(ctx context.Context, env runner.Env, task queue.Claim
 }
 
 func (l *leg) checkpoint() *queue.Outcome {
-	if err := l.env.Checkpoint(l.ctx, progress{TaskDefinition: l.res.TaskDefinition, TaskARN: l.res.TaskARN, StartedAt: l.startedAt}); err != nil {
+	if err := l.env.Checkpoint(l.ctx, progress{TaskDefinition: l.res.TaskDefinition, TaskARN: l.res.TaskARN, StartedAt: l.startedAt, RegisteredOneOff: l.oneOff}); err != nil {
 		l.env.Log("error", "Progress could not be saved.")
 		return l.stopped("unknown", "could not save progress", resolve.ErrorDetail("saving progress", err))
 	}
@@ -455,6 +464,11 @@ func (l *leg) stopped(state, short, detail string) *queue.Outcome {
 }
 
 func (l *leg) end(state, short, detail string) queue.Outcome {
+	// An unknown end leaves a takeover to follow the task and deregister; every
+	// other end is final, and nothing needs the one-off revision any more.
+	if state != "unknown" && l.oneOff {
+		l.deregisterOneOff()
+	}
 	out := queue.Outcome{State: state, FailureShort: short, FailureDetail: detail}
 	if l.res != (Result{}) {
 		out.Result, _ = json.Marshal(l.res)
