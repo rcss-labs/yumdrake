@@ -105,6 +105,15 @@ describe('Restore after the actions that deploy no version', () => {
     expect(screen.queryByRole('button', { name: 'Restore' })).not.toBeInTheDocument()
   })
 
+  it.each(['route53-record', 'cf-origin', 'lambda-deploy'])('is offered for a run whose only changing step is a %s step, which the server restores', async (use) => {
+    const run = moveStoredRun(runIds.succeeded, 'succeeded')
+    run.steps.forEach((step) => {
+      step.use = use
+    })
+    renderRun(runIds.succeeded, adminMe)
+    expect(await screen.findByRole('button', { name: 'Restore' })).toBeInTheDocument()
+  })
+
   it('is offered on a restore run that put a site back, so the restore can be restored', async () => {
     const run = moveStoredRun(runIds.succeeded, 'succeeded', { kind: 'restore' })
     run.steps.forEach((step) => {
