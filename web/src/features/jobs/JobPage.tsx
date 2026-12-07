@@ -13,6 +13,7 @@ import { RunTab } from './RunTab'
 import { TriggersTab } from './TriggersTab'
 import { jobFolderText } from './folderPaths'
 import { useDeleteJob, useJob } from './jobQueries'
+import { requiresSentences } from './requiresText'
 import './job-page.css'
 
 const tabs: TabItem[] = [
@@ -74,6 +75,7 @@ export function JobPage() {
   const active = jobTabs.some((tab) => tab.id === requested) ? (requested as string) : defaultTab
   const activeLabel = jobTabs.find((tab) => tab.id === active)?.label ?? ''
   const count = serviceCount(job)
+  const requires = requiresSentences(definition?.requires)
   const jobId = job.job_id || definition?.id || ''
   const canManage = canDo('manage_jobs', { folderId: job.folder_id })
   const name = job.title || job.path
@@ -120,6 +122,13 @@ export function JobPage() {
           </div>
         }
       />
+      {requires.length > 0 && (
+        <div className="job-requires">
+          {requires.map((sentence) => (
+            <p key={sentence}>{sentence}</p>
+          ))}
+        </div>
+      )}
       {remove.error && <Note tone="error">{errorMessage(remove.error)}</Note>}
       {canManage && editing && <EditJobSourceForm job={job} routeId={id} onDone={() => setEditing(false)} />}
       <ConfirmDialog
