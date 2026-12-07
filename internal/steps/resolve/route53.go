@@ -308,6 +308,8 @@ func aliasOutcome(name string, current []manifest.Route53Record, target *spec.Al
 	if next == now {
 		outcome.unchanged = true
 		outcome.detail = fmt.Sprintf("the record already points at %q", now.DNSName)
+		// Carried unchanged so the console and CLI can say where the record points.
+		outcome.changes = []manifest.RecordChange{{Before: copyRecord(before), After: copyRecord(before)}}
 		return outcome, ""
 	}
 	after := copyRecord(before)
