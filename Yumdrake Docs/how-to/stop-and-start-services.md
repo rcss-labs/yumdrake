@@ -36,6 +36,43 @@ A job with `verify` changes nothing. It succeeds when the service has stayed hea
 
 Machines that are not ECS services are stopped and started the same way, with `ec2-action` (`do: stop`, `start` or `reboot`) and `asg-action` (`do: stop`, `start`, `refresh` or `set`). Add an `ec2` or `asg` block with a `region` and `tags` to the service's environment, see [Blocks: ec2 and asg](write-the-yaml-files.md#blocks-ec2-asg-and-events). An `asg-action` stop writes the group's sizes in its `yumdrake:resume` tag and the matching start puts them back. Pair a stop job and a start job with scheduled runs for "stop dev at night, start it in the morning", see [Stop dev machines at night](write-the-yaml-files.md#stop-dev-machines-at-night). Restore does not cover these steps: the opposite of a stop is a start. EventBridge rules found by tag are switched off and on again the same way, see [Pause scheduled rules during a deploy](pause-scheduled-rules-during-a-deploy.md).
 
+## Databases found by tag
+
+RDS databases are stopped, started, rebooted and snapshotted with `rds-action` (`do: stop`, `start`, `reboot` or `snapshot`). Add an `rds` block with a `region` and `tags` to the service's environment, see [Write the YAML files](write-the-yaml-files.md). The block selects standalone DB instances and Aurora clusters whose tags hold every tag you name. A cluster's member instances are never stopped or started on their own: the cluster is. `reboot` works on instances only in this version, and a run acts on at most 10 databases per step.
+
+A stop job and a start job, run from schedules, give "stop dev at night, start it in the morning" for the databases. The night job:
+
+```yaml
+groups:
+  databases:
+    label: Dev databases
+    services: [orders]
+
+steps:
+  - name: stop-databases
+    use: rds-action
+    do: stop
+    group: databases
+```
+
+The morning job is the same with `do: start`. To stop a database, run a migration and start it again in one job, put the start step under `always`, which runs whatever the outcome of the steps before it:
+
+```yaml
+always:
+  steps:
+    - name: start-databases
+      use: rds-action
+      do: start
+      group: databases
+```
+
+Keep these in mind:
+
+- RDS starts a stopped database again by itself after seven days. A stop step does not hold it down: schedule the stopping job at least once a week (a nightly schedule does), or the database comes back up and is billed until the next run.
+- A stopped database still costs its storage and backups.
+- `start` starts every stopped database the tags select, including one somebody stopped by hand.
+- A stop writes no final snapshot. `do: snapshot` takes one of each database, named `yumdrake-<run id>-<database>`; see [Restore a database from a snapshot](restore-a-previous-version.md#restore-a-database-from-a-snapshot). Yumdrake never deletes it.
+
 ## What these runs do not do
 
 - **Restore does not apply.** A restore puts a version back. These runs change no version, so the run page has no **Restore** button for them. The opposite of a shutdown is a job with `ecs-resume`.
