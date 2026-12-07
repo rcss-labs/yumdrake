@@ -252,6 +252,23 @@ function lambdaInvokeWords(step: PlanStep): Pick<StepDescription, "headline" | "
   return { headline: `Call function ${target} in ${fn?.region ?? ""}`, details };
 }
 
+/** Plain words for an http-request: exactly what is sent (no secret value), what must come back and that it is sent once. */
+function httpRequestWords(step: PlanStep): Pick<StepDescription, "headline" | "details"> {
+  const byName = ([a]: [string, string], [b]: [string, string]) => (a < b ? -1 : a > b ? 1 : 0);
+  const details = Object.entries(step.headers ?? {})
+    .sort(byName)
+    .map(([name, value]) => `${name}: ${value}`);
+  for (const secret of [...(step.secrets ?? [])].sort((x, y) => (x.env < y.env ? -1 : x.env > y.env ? 1 : 0)))
+    details.push(`${secret.env} ← secret ${secret.name}`);
+  details.push(step.body ? `Body: ${step.fill_in?.includes("body") ? shownOutputs(step.body) : step.body}` : "No body is sent.");
+  details.push(
+    `Expected: status ${step.expect_status ?? 200}${step.expect_text ? ` and the answer contains "${step.expect_text}"` : ""}.`,
+  );
+  details.push("Sent once; an unanswered request is never repeated.");
+  details.push("It cannot be restored: to undo it, write the opposite request in on_failure.");
+  return { headline: `${step.method ?? ""} ${step.url ?? ""}`, details };
+}
+
 /** Plain words for a github-workflow: what is started where, with which inputs, and that a start is never repeated. */
 function githubWorkflowWords(step: PlanStep): Pick<StepDescription, "headline" | "details"> {
   const inputs = Object.entries(step.inputs ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
@@ -459,6 +476,8 @@ function describeAction(step: PlanStep): StepDescription {
       return { ...base, ...lambdaInvokeWords(step), unreadable };
     case "github-workflow":
       return { ...base, ...githubWorkflowWords(step), unreadable };
+    case "http-request":
+      return { ...base, ...httpRequestWords(step), unreadable };
     case "restore-lambda": {
       const restore = step.restore_lambda;
       return {
