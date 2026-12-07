@@ -670,6 +670,7 @@ Placeholders work in these fields, and only in these:
 | `lambda-deploy` | `from`, when it is an `s3://` address. |
 | `github-workflow` | `ref` and the values of `inputs`. `repo` and `workflow` are written out. |
 | `lambda-invoke` | `payload`, which is JSON: here `{name}` is a placeholder only when `name` is a var or one of the usual names, and any other brace is JSON. The result must be valid JSON; a var that holds a quote or a brace can break it, and the plan then refuses the step. |
+| `http-request` | `url` (vars, `{env}`, `{service}`, `{version}` and the like, but not `{input.x}` or `{steps.x.y}`), the values of `headers` (also `{input.x}`) and `body`, which is JSON like the `payload` of `lambda-invoke`. `method`, the header names and the secret names are written out. |
 | `asg-action` | `min`, `max` and `desired` with `do: set`. The text must fill in to a whole number from 0 to 10000. |
 | `ecs-scale` | `min`, `max` and `desired`, as for `asg-action`. |
 | `ecs-run-task` | Every item of `command`. |
@@ -680,7 +681,7 @@ Placeholders work in these fields, and only in these:
 | `cf-origin` | `distribution`, `behaviour` and `origin`. |
 | `verify` | `url`. The `url` of a service's `health` block takes only `{env}`, `{label}`, `{service}`, `{account}` and the service's vars (not `{input.x}`, `{version}`, `{run}`, `{steps.x}` or `{param.x}`). The plan still checks that the service's ECS service exists when it has one, also for a job with only health steps. |
 
-The output of an earlier `run-code` step, `{steps.<step>.<name>}`, works only in the values of `env` of `run-code`, `text` of `slack-message`, the items of `command` of `ecs-run-task` and `payload` of `lambda-invoke`, and is filled in when the leg starts, not when the run is planned. See [Pass a value from one step to the next](pass-a-value-from-one-step-to-the-next.md).
+The output of an earlier `run-code` step, `{steps.<step>.<name>}`, works only in the values of `env` of `run-code`, `text` of `slack-message`, the items of `command` of `ecs-run-task`, `payload` of `lambda-invoke` and `body` of `http-request`, and is filled in when the leg starts, not when the run is planned. See [Pass a value from one step to the next](pass-a-value-from-one-step-to-the-next.md).
 
 A path in the workspace (`to` of a get, `from` of a put or a publish, `path`, `keep`) is never filled in. It must be plain text, so that the files a step reads can be matched with the files another step wrote.
 
@@ -1185,6 +1186,45 @@ The call waits for the answer, for `timeout` (default 1 minute, at most 15). A f
 `repo` is `owner/name`, written out, and the GitHub connection of the owner reaches it ([Connect GitHub](connect-github.md#let-a-step-start-workflows)). `workflow` is the file name in `.github/workflows`, and the workflow needs the `workflow_dispatch` trigger. `ref` is optional (default: the repository's default branch). `inputs` are at most 10 names with values of at most 1000 characters, placeholders allowed.
 
 The plan checks the workflow, the trigger and the connection's permission, so a missing permission or trigger is a plan problem and not a failure in the middle of a run. The run passes only when the workflow run's conclusion is `success`; its link is in the log, and a failed run lists the failed jobs. A start that got no answer is never sent again, and the leg follows only the run whose id GitHub gave it: without one it lists the runs that could be its own and ends unknown for a person to decide. `retry` is not allowed. Every service of the group gets its own leg and so its own start: use a group with one service for a workflow that should start once. See the [YAML reference](../yaml-reference.md#github-workflow).
+
+### Action: http-request
+
+`http-request` sends one request to another system, so a job can tell a status page that a deploy has started, flip a feature flag or call a webhook. `verify` only reads an address; this step writes.
+
+```yaml
+  - name: status-page
+    use: http-request
+    group: backends
+    method: POST
+    url: "https://status.example.com/api/maintenance"
+    headers: { X-Source: "yumdrake-{env}" }
+    secrets: { Authorization: status_page_token }
+    body: '{"state": "started", "service": "{service}", "version": "{version}"}'
+    expect_status: 201
+    expect_text: '"ok":true'
+    timeout: 30s
+```
+
+| Line | Meaning |
+| --- | --- |
+| `method:` | Required. `POST`, `PUT`, `PATCH` or `DELETE`, in capitals. There is no `GET`: `method "GET" is not allowed on an http-request step: use POST, PUT, PATCH or DELETE (verify is the step that only reads)`. |
+| `url:` | Required. One line, at most 500 characters. `https`, or `http` only when the step has no `secrets`. Vars, `{env}`, `{service}` and `{version}` work; `{input.x}` and `{steps.x.y}` do not, because the address is fixed by the files: put a typed value in the body. A host name only, for the private networks: an address written as an IP, `localhost`, a loopback, link-local or metadata address are refused when the file is read. |
+| `headers:` | Optional. At most 10 plain headers; the value may use placeholders and `{input.x}`. `Host`, `Content-Type`, `Content-Length` and the other headers that belong to the connection are set by Yumdrake (`header "Host" is set by Yumdrake`), and a credential header is refused here: `header "Authorization" carries a credential: put it under secrets`. |
+| `secrets:` | Optional. At most 5 entries of header name to secret name, for example `Authorization: status_page_token`. The secret is one defined under **Admin, Secrets**; its whole value is the header's value, as it is, so store `Bearer abc…` in it when the other side wants a prefix. See [Manage secrets](manage-secrets.md#use-a-secret-in-an-http-request-step). |
+| `body:` | Optional. JSON, at most 6000 characters once filled in, sent with `Content-Type: application/json`. Without it nothing is sent. An input or an output goes inside a JSON string, as in the `payload` of `lambda-invoke`. |
+| `expect_status:` | Optional. One code, default exactly `200`. A `201` that you expect must be written. |
+| `expect_text:` | Optional. Text that the first 1 MiB of the answer must hold, at most 1024 bytes. |
+| `timeout:` | Optional. Default `30s`, at most `5m`. |
+
+The plan shows what will be sent: `POST https://status.example.com/api/maintenance`, the headers, `Authorization ← secret status_page_token`, the body and what is expected. The approver sees everything except the secret's value, which the plan never reads.
+
+**The request is sent once.** There is no `retry`, and nothing sends it again: not a restart of the runner, not a takeover, not **Check again**. A request that was written but got no answer ends **unknown**, because the other side may have received it: `no answer from <url>: the request may have been received, so it was not sent again`. A person then looks at the other system and settles the leg (see [Handle a failed or unknown run](handle-a-failed-or-unknown-run.md)). A `503` or a `429` is an answer, and the step fails with `<url> answered 503, expected 201`; only a new run sends again. A redirect is not followed: a `3xx` is the answer.
+
+**One request for each service.** Like every step, it has one leg for each service of the group, so a group of three services sends three requests. Use a group with one service for a request that should be sent once.
+
+**It cannot be restored.** Yumdrake cannot know what the other side did. To undo it, write the opposite request in `on_failure.steps`, and close a window that every outcome must close in `always` (see the recipe below). Both blocks may use `http-request`.
+
+The answer is available to later steps as `{steps.status-page.status}` and `{steps.status-page.result}` (the first 1024 characters, masked), in the `body` of a later `http-request` and the other fields that read outputs. The address is called from the runner, so it needs a way out to it; a private address needs the operator's `YUMDRAKE_HTTP_REQUEST_ALLOW` (see [Configuration](../configuration.md#runner)). See the [YAML reference](../yaml-reference.md#http-request).
 
 ### Action: s3-action
 
@@ -2269,6 +2309,55 @@ steps:
 
 This job asks for no version. To clear the cache after a publish, put the same step at the end of the publishing job, with `needs` on the publish step, as in the first recipe.
 
+### Tell a status page about a deploy
+
+```yaml
+groups:
+  backends:
+    label: Backends
+    services: [api]
+
+steps:
+  - name: open-window
+    use: http-request
+    group: backends
+    method: POST
+    url: "https://status.example.com/api/maintenance"
+    secrets: { Authorization: status_page_token }
+    body: '{"state": "started", "service": "{service}", "version": "{version}"}'
+    expect_status: 201
+  - name: roll
+    use: ecs-deploy
+    group: backends
+    needs: [open-window]
+  - name: check
+    use: verify
+    group: backends
+    needs: [roll]
+
+on_failure:
+  steps:
+    - name: report-failure
+      use: http-request
+      group: backends
+      method: POST
+      url: "https://status.example.com/api/incidents"
+      secrets: { Authorization: status_page_token }
+      body: '{"service": "{service}", "text": "the deploy of {version} failed"}'
+      expect_status: 201
+
+always:
+  steps:
+    - name: close-window
+      use: http-request
+      group: backends
+      method: DELETE
+      url: "https://status.example.com/api/maintenance"
+      secrets: { Authorization: status_page_token }
+```
+
+The window opens before the deploy and closes whatever the outcome, because `always` runs after a success, a failure and a partial failure. The group has one service, so each request is sent once. If the deploy fails, `report-failure` tells the page; it is the way to say the opposite of `open-window`, since a request cannot be restored. A request that gets no answer ends unknown and is never repeated: the run waits for a person, who looks at the status page. See [Action: http-request](#action-http-request).
+
 ## Check your files
 
 Check the files on your own computer before you push them. The `yumdrake` command line does this without connecting to anything:
@@ -2329,6 +2418,11 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `versions.from "..." must contain {version} exactly once` | Write `{version}` once, as a whole part of the path, such as `s3://builds/site/{version}/site.zip`. |
 | `expect_status needs url: it is the answer expected from that address` | `expect_status` and `expect_text` belong to a `verify` step with a `url`. |
 | `step "x" changes AWS account N, but the job may not run in any environment of that account` | The step writes to another account. Add a label of an environment of that account to `environment.labels`, or write in the account of the environment. See [Working across AWS accounts](#working-across-aws-accounts). |
+| `method "GET" is not allowed on an http-request step: use POST, PUT, PATCH or DELETE (verify is the step that only reads)` | Write one of the four methods in capitals, or use `verify` to read an address. |
+| `retry is not allowed on http-request steps: repeating them is not known to be safe` | Remove `retry`. A request that got no answer may have been received, so only a new run sends again. |
+| `header "Authorization" carries a credential: put it under secrets` | Move the header from `headers` to `secrets` and keep its value in AWS Secrets Manager. |
+| `url must be an https address when the step sends secrets` | Use `https`, or remove `secrets`. |
+| `url cannot use {input.x}: the address is fixed by the files; put the value in the body` | Write the address from vars and the usual placeholders, and send the typed value in `body`. |
 | `from_account "N" is not an account in accounts.yaml` | The account is not listed. Check the 12 digits, or add the account to `accounts.yaml`. |
 
 ## Every field at a glance
@@ -2380,13 +2474,14 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `approval.slack` | No | A channel starting with `#`, in quotes, or `none`. |
 | `notify.slack` | No | A channel name starting with `#`, in quotes. Also used for approval messages when `approval.slack` is not set. |
 | `steps[].name` | Yes | A name, unique in the job. |
-| `steps[].use` | Yes | An action: `copy-config`, `ecr-promote`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ecs-scale`, `ecs-run-task`, `log-check`, `ec2-action`, `asg-action`, `events-rule`, `lambda-deploy`, `lambda-invoke`, `github-workflow`, `s3-action`, `run-code`, `s3-publish`, `cf-invalidation` or `slack-message`. |
+| `steps[].use` | Yes | An action: `copy-config`, `ecr-promote`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ecs-scale`, `ecs-run-task`, `log-check`, `ec2-action`, `asg-action`, `events-rule`, `lambda-deploy`, `lambda-invoke`, `github-workflow`, `http-request`, `s3-action`, `run-code`, `s3-publish`, `cf-invalidation` or `slack-message`. |
+| `steps[].method`, `steps[].url`, `steps[].headers`, `steps[].secrets`, `steps[].body` | With `http-request` (`method` and `url`) | `method` is `POST`, `PUT`, `PATCH` or `DELETE`; `url` is one `https` address; `headers` are at most 10 plain headers; `secrets` is at most 5 entries of header name to secret name; `body` is JSON. See [Action: http-request](#action-http-request). (`secrets` and `url` also exist on `run-code` and `verify`, with other rules.) |
 | `steps[].alias`, `steps[].qualifier`, `steps[].payload` | No | `alias` on `lambda-deploy`; `qualifier` and `payload` on `lambda-invoke`. See [Action: lambda-deploy](#action-lambda-deploy). |
 | `steps[].group` | Yes | A group id from `groups`. |
 | `steps[].needs` | No | Step names, or mappings with `step` and `scope` (`step` or `service`). |
 | `steps[].max_parallel` | No | At least 1. Left out: no limit. |
 | `steps[].when` | No | A one-line condition in quotes, for example `'{label} == "prod"'`. The step runs for a service only when it is true. |
-| `steps[].timeout` | No | A duration. On every action except `copy-config` and `log-check`. Left out: 15 minutes (30 for `s3-action`, `run-code` and `s3-publish`). At most 6 hours on `run-code`. |
+| `steps[].timeout` | No | A duration. On every action except `copy-config` and `log-check`. Left out: 15 minutes (30 for `s3-action`, `run-code` and `s3-publish`; 30 seconds for `http-request`). At most 6 hours on `run-code`, 5 minutes on `http-request`. |
 | `steps[].retry` | No | `attempts` (2 to 5) and `wait` (`0s` to `10m`, default `10s`). Only on `verify`, `git-checkout`, `run-code`, `cf-invalidation`, `ecs-scale`, `ecr-promote` and `s3-action` with `do: get`. |
 | `steps[].channel`, `steps[].text` | With `slack-message` | The channel, starting with `#` and in quotes, and the message (1 to 2000 characters; placeholders work). |
 | `steps[].stable_for` | No | A duration from 1 second to 1 hour. Only on `verify` steps. Left out: 30 seconds. |
@@ -2423,8 +2518,8 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `steps[].distribution` | With `cf-invalidation` | A CloudFront distribution ARN. |
 | `steps[].paths` | No | On `cf-invalidation`. Up to 100 paths starting with `/`. Default `["/*"]`. |
 | `steps[].url` | No | On `verify`. An `http://` or `https://` address. |
-| `steps[].expect_status` | No | On `verify`, with `url`. 100 to 599. Default 200. |
-| `steps[].expect_text` | No | On `verify`, with `url`. Text of at most 1024 bytes. |
+| `steps[].expect_status` | No | On `verify`, with `url`, and on `http-request`. 100 to 599. Default 200. |
+| `steps[].expect_text` | No | On `verify`, with `url`, and on `http-request`. Text of at most 1024 bytes. |
 
 The [YAML reference](../yaml-reference.md), in the same documentation folder as this guide, lists every rule in full.
 
