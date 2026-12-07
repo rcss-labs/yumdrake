@@ -239,6 +239,8 @@ export type JobStepUse =
   | "s3-publish"
   | "cf-invalidation"
   | "cf-origin"
+  | "route53-record"
+  | "restore-route53-record"
   | "slack-message";
 
 /** A step's retry rule: the total number of tries and the pause before each new one. */
@@ -325,6 +327,15 @@ export interface JobStep {
   /** cf-origin: the behaviour ("default" or a path pattern) and the origin id it is switched to. */
   behaviour?: string;
   origin?: string;
+  /** route53-record: the hosted zone (id), the account it is in ("" is the environment's), the record's name and type. */
+  zone?: string;
+  zone_account?: string;
+  record?: string;
+  type?: string;
+  /** route53-record weights mode: set identifier to its weight (an integer or a placeholder). */
+  weights?: Record<string, string | number>;
+  /** route53-record alias mode: the target the simple alias record points at. */
+  alias_target?: JobAliasTarget;
   /** verify. */
   url?: string;
   expect_status?: number;
@@ -1411,6 +1422,10 @@ export interface PlanStep {
   cf_origin?: PlanCFOrigin;
   /** Only for a restore-cf-origin step: the behaviour it points back. */
   restore_cf_origin?: PlanRestoreCFOrigin;
+  /** route53-record and restore-route53-record: the record set the plan read and what the step changes in it. */
+  route53?: PlannedRecord;
+  /** Only for a restore-route53-record step: the run and step it undoes. */
+  restore_route53?: PlanRestoreRoute53;
   /** ecs-run-task: the command (one item per argument, placeholders filled in), the container, the pinned task definition and whether a revision with the version's image (`image`) is registered first. */
   command?: string[];
   /** ecs-run-task: replaces the container's entrypoint; a one-off revision of the task definition is registered for it. */
@@ -1485,6 +1500,63 @@ export interface PlanRestoreCFOrigin {
   set_group?: boolean;
   etag: string;
   now?: string;
+}
+
+/** The target of a simple alias record, as a route53-record step writes it (spec.AliasTarget). */
+export interface JobAliasTarget {
+  name: string;
+  zone: string;
+  evaluate_target_health?: boolean;
+}
+
+/** A whole Route 53 record as read or as written (manifest.Route53Record). */
+export interface Route53Record {
+  set_identifier?: string;
+  weight?: number;
+  ttl?: number;
+  values?: string[];
+  alias_target?: Route53Alias;
+  health_check_id?: string;
+}
+
+/** The target of an alias record (manifest.Route53Alias). */
+export interface Route53Alias {
+  dns_name: string;
+  hosted_zone_id: string;
+  evaluate_target_health: boolean;
+}
+
+/** One record a step changes: before as read (or as the run left it), after as written (manifest.RecordChange). */
+export interface RecordChange {
+  before: Route53Record;
+  after: Route53Record;
+}
+
+/** A record of a weighted set the step leaves as it is (manifest.RecordWeight). */
+export interface RecordWeight {
+  set_identifier: string;
+  weight: number;
+}
+
+/** What a route53-record plan pinned (manifest.PlannedRecord). Mode is "weights" or "alias". */
+export interface PlannedRecord {
+  zone: string;
+  zone_name: string;
+  private: boolean;
+  account: string;
+  name: string;
+  type: string;
+  mode: "weights" | "alias";
+  changes?: RecordChange[];
+  set_identifiers?: string[];
+  others?: RecordWeight[];
+  unchanged?: boolean;
+}
+
+/** What a restore-route53-record step undoes (manifest.RestoreRoute53Source). */
+export interface PlanRestoreRoute53 {
+  source_run: number;
+  source_step: string;
 }
 
 /** One EventBridge rule an events-rule step found (manifest.PinnedRule). */
