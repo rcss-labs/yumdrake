@@ -27,6 +27,7 @@ func TestActionNeedsVersion(t *testing.T) {
 		"ecs-run-task":    false,
 		"log-check":       false,
 		"github-workflow": false, // only a field that writes {version}, by Step.NeedsVersion
+		"http-request":    false, // only a field that writes {version}, by Step.NeedsVersion
 		"slack-message":   false,
 		"run-job":         false,
 	}

@@ -2,6 +2,7 @@ package spec
 
 import (
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -47,4 +48,21 @@ func ShownURL(raw string) string {
 		return "the address"
 	}
 	return (&url.URL{Scheme: parsed.Scheme, Host: parsed.Host, Path: parsed.Path}).String()
+}
+
+// httpRequestHeaderField prefixes the name of a header in the field names the
+// problems and the plan use ("header X-Source").
+const httpRequestHeaderField = "header "
+
+// shortDuration writes a duration the way a job file does: "10m", not
+// "10m0s".
+func shortDuration(d time.Duration) string {
+	text := d.String()
+	if strings.HasSuffix(text, "m0s") {
+		text = strings.TrimSuffix(text, "0s")
+	}
+	if strings.HasSuffix(text, "h0m") {
+		text = strings.TrimSuffix(text, "0m")
+	}
+	return text
 }

@@ -60,7 +60,7 @@ var stepFieldUses = map[string][]string{
 	"path":                    {"run-code"},
 	"keep":                    {"run-code"},
 	"env":                     {"run-code"},
-	"secrets":                 {"run-code"},
+	"secrets":                 {"run-code", "http-request"},
 	"cpu":                     {"run-code"},
 	"memory":                  {"run-code"},
 	"retries_on_interruption": {"run-code"},
@@ -76,9 +76,12 @@ var stepFieldUses = map[string][]string{
 	"origin":                  {"cf-origin"},
 	"paths":                   {"cf-invalidation"},
 	"health":                  {"verify"},
-	"url":                     {"verify"},
-	"expect_status":           {"verify"},
-	"expect_text":             {"verify", "lambda-invoke"},
+	"url":                     {"verify", "http-request"},
+	"expect_status":           {"verify", "http-request"},
+	"expect_text":             {"verify", "lambda-invoke", "http-request"},
+	"method":                  {"http-request"},
+	"headers":                 {"http-request"},
+	"body":                    {"http-request"},
 	"channel":                 {"slack-message"},
 	"text":                    {"slack-message"},
 }
@@ -510,6 +513,13 @@ func (s *Step) templateFields() []templateField {
 		}
 	case "lambda-invoke":
 		fields = append(fields, templateField{name: "payload", value: &s.Payload, jsonText: true})
+	case ActionHTTPRequest:
+		add("url", &s.URL)
+		for _, name := range sortedStringKeys(s.Headers) {
+			value := s.Headers[name]
+			add(httpRequestHeaderField+name, &value) // a copy: Expand fills the headers itself
+		}
+		fields = append(fields, templateField{name: "body", value: &s.Body, jsonText: true})
 	case "run-code":
 		for _, name := range sortedStringKeys(s.Env) {
 			value := s.Env[name]
@@ -577,6 +587,13 @@ func (s Step) Expand(values map[string]string) (Step, error) {
 			out.Inputs[name] = value
 		}
 	}
+	out.Headers = nil
+	if s.Headers != nil {
+		out.Headers = make(map[string]string, len(s.Headers))
+		for name, value := range s.Headers {
+			out.Headers[name] = value
+		}
+	}
 	out.GroupVersions = nil
 	if s.GroupVersions != nil {
 		out.GroupVersions = make(map[string]string, len(s.GroupVersions))
@@ -628,6 +645,19 @@ func (s Step) Expand(values map[string]string) (Step, error) {
 				continue
 			}
 			out.GroupVersions[name] = filled
+		}
+	case ActionHTTPRequest:
+		for _, field := range out.templateFields() {
+			filled, err := field.fill(values)
+			if err != nil {
+				problems = append(problems, fmt.Sprintf("%s: %v", field.name, err))
+				continue
+			}
+			if header, isHeader := strings.CutPrefix(field.name, httpRequestHeaderField); isHeader {
+				out.Headers[header] = filled
+				continue
+			}
+			*field.value = filled
 		}
 	default:
 		for _, field := range out.templateFields() {

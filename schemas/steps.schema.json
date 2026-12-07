@@ -73,7 +73,7 @@
         },
         "use": {
           "description": "Step type.",
-          "enum": ["copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "cf-origin", "ec2-action", "asg-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "log-check", "github-workflow", "slack-message", "run-job"]
+          "enum": ["copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "cf-origin", "ec2-action", "asg-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "log-check", "github-workflow", "http-request", "slack-message", "run-job"]
         },
         "group": {
           "type": "string",
@@ -91,7 +91,7 @@
         },
         "timeout": {
           "type": "string",
-          "description": "Go duration such as 15m. Valid for every action except copy-config; the Go validator enforces that. A cf-origin step takes at most 1h (default 20m).",
+          "description": "Go duration such as 15m. Valid for every action except copy-config; the Go validator enforces that. A cf-origin step takes at most 1h (default 20m). An http-request step takes at most 5m (default 30s).",
           "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$"
         },
         "stable_for": {
@@ -249,11 +249,11 @@
         },
         "secrets": {
           "type": "object",
-          "description": "run-code only: secrets from Admin, Secrets that the code gets as environment variables, as ENV_NAME: secret_name. Env names follow the rules of env and may not also be in env; at most 32. Placeholders are not filled in. The value is never stored or shown by Yumdrake; the task's execution role reads it from AWS Secrets Manager.",
+          "description": "run-code: secrets from Admin, Secrets that the code gets as environment variables, as ENV_NAME: secret_name. Env names follow the rules of env and may not also be in env; at most 32. http-request: secrets sent as headers, as Header-Name: secret_name; at most 5, the header may not also be in headers, and the secret's whole value is the header's value (store `Bearer abc` for a bearer token). Placeholders are not filled in. The value is never stored or shown by Yumdrake; the task's execution role (run-code) or the runner (http-request) reads it from AWS Secrets Manager.",
           "additionalProperties": false,
           "maxProperties": 32,
           "patternProperties": {
-            "^[A-Z_][A-Z0-9_]{0,63}$": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,62}$" }
+            "^[A-Za-z0-9_-]{1,64}$": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,62}$" }
           }
         },
         "cpu": {
@@ -380,11 +380,11 @@
         },
         "url": {
           "type": "string",
-          "description": "verify only: an http or https address that must answer as expected. Placeholders are allowed."
+          "description": "verify: an http or https address that must answer as expected. http-request: the address the request goes to, at most 500 characters filled in, https when the step has secrets; {env}, {service}, {version}, vars and params are allowed, {input.x} and {steps.x.y} are not. Not localhost, not a private, loopback or link-local address."
         },
         "expect_status": {
           "type": "integer",
-          "description": "verify only, with url or health: the expected HTTP status. Default 200; with health, the health block's.",
+          "description": "verify with url or health, and http-request: the expected HTTP status. Default 200; with health, the health block's.",
           "minimum": 100,
           "maximum": 599
         },
@@ -392,7 +392,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 1024,
-          "description": "verify with url or health, and lambda-invoke: text the first 1 MiB of the answer must contain."
+          "description": "verify with url or health, lambda-invoke, and http-request: text the first 1 MiB of the answer must contain."
         },
         "alias": {
           "type": "string",
@@ -408,6 +408,25 @@
           "type": "string",
           "pattern": "^[A-Za-z0-9_-]{1,128}$",
           "description": "lambda-invoke only: the alias or version number to call. Default: the unpublished code."
+        },
+        "method": {
+          "type": "string",
+          "enum": ["POST", "PUT", "PATCH", "DELETE"],
+          "description": "http-request only: the HTTP method, in capitals. The request is sent once per leg and never repeated, so it has no retry."
+        },
+        "headers": {
+          "type": "object",
+          "description": "http-request only: headers sent with the request, at most 10, as Header-Name: value. A value is one line of at most 1000 characters filled in; {env}, {service}, {version}, vars, params and {input.x} are allowed. Host, Content-Length, Content-Type, User-Agent and the other headers Yumdrake sets are refused, and so are Authorization, Cookie, X-Api-Key and the other credential headers: put those under secrets.",
+          "additionalProperties": false,
+          "maxProperties": 10,
+          "patternProperties": {
+            "^[A-Za-z0-9-]{1,64}$": { "type": "string", "minLength": 1, "maxLength": 1000 }
+          }
+        },
+        "body": {
+          "type": "string",
+          "maxLength": 6000,
+          "description": "http-request only: the JSON text sent, at most 6000 characters, sent with Content-Type: application/json. Without it nothing is sent. {name} is a placeholder when name is a valid placeholder name; every other brace is JSON. {input.x} and {steps.x.y} may be read here. It must be valid JSON once the placeholders are filled in, so a value that holds a quote is refused."
         },
         "channel": {
           "type": "string",
