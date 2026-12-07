@@ -79,9 +79,12 @@ const refusedBackend: Entry[] = [
 ];
 
 describe("the Run tab with requires", () => {
-  // Blocked: normaliseVersions in features/runs/queries.ts drops requires_notes. Verified by a temporary local patch
-  // that passes the rest of this file; restore this test once that file keeps the field.
-  it.todo("shows the requires notes above the groups");
+  it("shows the requires notes above the groups", async () => {
+    serveVersions(refusedBackend, [note]);
+    renderRunTab();
+    await screen.findByRole("checkbox", { name: /Portal services/ });
+    expect(screen.getByText(note)).toBeInTheDocument();
+  });
 
   it("disables Run and names the refused service when its selected version is not allowed", async () => {
     serveVersions(refusedBackend, [note]);

@@ -56,7 +56,7 @@ export function useRunPlan(runId: number | string, options: QueryOptions = {}) {
 const mapOrEmpty = <T>(value: Record<string, T> | null | undefined | T[]): Record<string, T> =>
   value === null || value === undefined || Array.isArray(value) ? {} : value
 
-/** The versions response with every null map or list made empty, so the screens never test `in` on null. */
+/** The versions response with every null map or list made empty, so the screens never test `in` on null. Keeps requires_notes, and each version's requires verdict rides along inside its service list. */
 function normaliseVersions(data: JobVersions): JobVersions {
   const groups = Object.fromEntries(
     Object.entries(mapOrEmpty(data.groups)).map(([id, group]) => [
@@ -64,7 +64,7 @@ function normaliseVersions(data: JobVersions): JobVersions {
       { common: group.common ?? [], services: mapOrEmpty(group.services), unavailable: mapOrEmpty(group.unavailable) },
     ]),
   )
-  return { groups }
+  return { groups, requires_notes: data.requires_notes ?? [] }
 }
 
 /** GET /api/v1/jobs/{id}/versions?environment=: what each group's services can be deployed at. Waits for an environment. */
