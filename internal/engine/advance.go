@@ -392,6 +392,9 @@ func (e *Engine) apply(ctx context.Context, tx pgx.Tx, run store.Run, legs []sto
 			return err
 		}
 	}
+	if err := skipStoppedBatchLegs(ctx, tx, run.ID, d, now); err != nil {
+		return err
+	}
 	for _, id := range sortedIDs(d.CancelLegs) {
 		err := store.SetLegState(ctx, tx, id, legCancelled, now)
 		if errors.Is(err, store.ErrLegMoved) {
