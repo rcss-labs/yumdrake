@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -592,8 +591,6 @@ func describeHTTPRequest(step stepmf.StepPlan) string {
 	}
 	if step.Body == "" {
 		lines = append(lines, "No body is sent.")
-	} else if slices.Contains(step.FillIn, "body") {
-		lines = append(lines, "Body: "+shownOutputs(step.Body))
 	} else {
 		lines = append(lines, "Body: "+step.Body)
 	}

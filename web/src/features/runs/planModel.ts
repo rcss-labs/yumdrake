@@ -260,9 +260,9 @@ function httpRequestWords(step: PlanStep): Pick<StepDescription, "headline" | "d
     .map(([name, value]) => `${name}: ${value}`);
   for (const secret of [...(step.secrets ?? [])].sort((x, y) => (x.env < y.env ? -1 : x.env > y.env ? 1 : 0)))
     details.push(`${secret.env} ← secret ${secret.name}`);
-  details.push(step.body ? `Body: ${step.fill_in?.includes("body") ? shownOutputs(step.body) : step.body}` : "No body is sent.");
+  details.push(step.body ? `Body: ${step.body}` : "No body is sent.");
   details.push(
-    `Expected: status ${step.expect_status ?? 200}${step.expect_text ? ` and the answer contains "${step.expect_text}"` : ""}.`,
+    `Expected: status ${step.expect_status ?? 200}${step.expect_text ? ` and the answer contains ${JSON.stringify(step.expect_text)}` : ""}.`,
   );
   details.push("Sent once; an unanswered request is never repeated.");
   details.push("It cannot be restored: to undo it, write the opposite request in on_failure.");
