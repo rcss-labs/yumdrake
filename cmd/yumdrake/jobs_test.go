@@ -202,6 +202,49 @@ func TestVersionsForOneServiceAndOneGroup(t *testing.T) {
 	}
 }
 
+func TestVersionsMarksNotAllowed(t *testing.T) {
+	h, api := apiHarness(t)
+	const reason = "no run of deploy-backends in staging has deployed it"
+	api.reply("GET /api/v1/jobs/{id}/versions", 200, map[string]any{"groups": map[string]any{
+		"backends": map[string]any{
+			"common": []string{"1.4.2"},
+			"services": map[string]any{
+				"billing": []map[string]any{
+					{"tag": "1.4.2", "digest": "sha256:aaaaaaaaaaaaaaaaaaaa", "pushed_at": "2026-11-26T09:00:00Z",
+						"requires": map[string]any{"ok": false, "reason": reason}},
+					{"tag": "1.4.1", "digest": "sha256:bbbbbbbbbbbbbbbbbbbb", "pushed_at": "2026-11-20T09:00:00Z",
+						"requires": map[string]any{"ok": true, "reason": ""}},
+				},
+				"orders": []map[string]any{
+					{"tag": "1.4.2", "digest": "sha256:cccccccccccccccccccc", "pushed_at": "2026-11-26T09:10:00Z"},
+				},
+			},
+			"unavailable": map[string]string{},
+		},
+	}})
+	want := "1.4.2 (not allowed: " + reason + ")"
+
+	code, stdout, stderr := h.run("versions", "roll-backends", "--env", "dev-01", "--service", "billing")
+	if code != 0 {
+		t.Fatalf("service: exit %d: %s", code, stderr)
+	}
+	contains(t, "service versions", stdout, want)
+	for _, line := range strings.Split(stdout, "\n") {
+		if strings.Contains(line, "1.4.1") && strings.Contains(line, "not allowed") {
+			t.Errorf("an ok version is marked: %q", line)
+		}
+	}
+
+	code, stdout, stderr = h.run("versions", "roll-backends", "--env", "dev-01", "--group", "backends")
+	if code != 0 {
+		t.Fatalf("group: exit %d: %s", code, stderr)
+	}
+	contains(t, "group versions", stdout, want)
+	if strings.Contains(stdout, "orders: 1.4.2 (not") {
+		t.Errorf("a version without requires is marked: %s", stdout)
+	}
+}
+
 func TestVersionsNeedsAnEnvironmentAndKnownNames(t *testing.T) {
 	h, api := apiHarness(t)
 	api.reply("GET /api/v1/jobs/{id}/versions", 200, versionsFixture())
