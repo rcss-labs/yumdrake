@@ -2,7 +2,6 @@ package httprequest
 
 import (
 	"context"
-	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"fmt"
@@ -112,7 +111,7 @@ type fixture struct {
 	network safenet.Network
 	secrets *fakeSecrets
 	masker  func(ctx context.Context, manifestJSON []byte) (func(string) string, error)
-	tls     *tls.Config
+	roots   *x509.CertPool
 	ctx     context.Context // nil means a context nobody cancels
 }
 
@@ -130,9 +129,8 @@ func newFixture(t *testing.T, rawURL string) *fixture {
 }
 
 func (f *fixture) withTLSServer(s *server) {
-	pool := x509.NewCertPool()
-	pool.AddCert(s.Certificate())
-	f.tls = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+	f.roots = x509.NewCertPool()
+	f.roots.AddCert(s.Certificate())
 }
 
 func secretARN(name string) string {
@@ -163,7 +161,7 @@ func (f *fixture) task() queue.Claimed {
 
 func (f *fixture) run() queue.Outcome {
 	f.t.Helper()
-	d := Deps{Network: f.network, Secrets: f.secrets, Masker: f.masker, tlsConfig: f.tls}
+	d := Deps{Network: f.network, Secrets: f.secrets, Masker: f.masker, RootCAs: f.roots}
 	ctx := f.ctx
 	if ctx == nil {
 		ctx = context.Background()

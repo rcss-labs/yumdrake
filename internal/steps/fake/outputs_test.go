@@ -11,7 +11,7 @@ import (
 // A job that reads {steps.x.y} of a pretend step must run with the fake runner
 // too, so each fake gives every output its action has.
 func TestEveryFakeGivesTheFixedOutputsOfItsAction(t *testing.T) {
-	for _, use := range []string{"lambda-deploy", "lambda-invoke", "ecs-run-task", "ecs-deploy", "s3-publish", "ecr-promote", "git-checkout", "github-workflow"} {
+	for _, use := range []string{"lambda-deploy", "lambda-invoke", "http-request", "ecs-run-task", "ecs-deploy", "s3-publish", "ecr-promote", "git-checkout", "github-workflow"} {
 		t.Run(use, func(t *testing.T) {
 			exec := registered(t, Options{StepTime: time.Millisecond, World: NewWorld()})[use]
 			claim := stepClaim(use, "1.2.3")

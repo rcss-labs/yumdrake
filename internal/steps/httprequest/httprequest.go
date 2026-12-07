@@ -36,6 +36,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -95,7 +96,10 @@ type Deps struct {
 	Masker func(ctx context.Context, manifestJSON []byte) (func(string) string, error)
 	Clock  Clock // nil means real time
 
-	tlsConfig *tls.Config // tests only: the certificates they trust
+	// RootCAs are the certificate authorities the request trusts; nil means the
+	// runner image's own store (a private CA is baked into the image). Only tests
+	// set it: there is no way to set it from configuration.
+	RootCAs *x509.CertPool
 }
 
 // Result is the leg's result.
@@ -349,10 +353,7 @@ func (l *leg) roundTrip() (record, error) {
 // client is the HTTP client of one request: no proxy, no cookies, no kept
 // connections, no redirects.
 func (l *leg) client() *http.Client {
-	tlsConfig := l.x.d.tlsConfig
-	if tlsConfig == nil {
-		tlsConfig = &tls.Config{MinVersion: tls.VersionTLS12}
-	}
+	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: l.x.d.RootCAs}
 	return &http.Client{
 		Transport: &http.Transport{
 			Proxy:                  nil, // never the environment's proxy
