@@ -1061,6 +1061,70 @@ When the step runs, the instances that match must be the same ones the plan list
 
 **Access.** The deployment role needs the EC2 permissions. In the Terraform example set `enable_ec2_actions = true` in the target account. Starting an instance whose EBS volumes use a customer-managed KMS key also needs `kms:CreateGrant` on that key; without it the instance returns to `stopped` and the step times out. See [Connect an AWS account](connect-an-aws-account.md).
 
+### Action: rds-action
+
+`rds-action` stops, starts, reboots or takes a snapshot of the RDS databases that a service's `rds` block selects by tag. `do` says which. A service gets the block like this:
+
+```yaml
+apiVersion: yumdrake/v1
+kind: Service
+name: orders-db
+environments:
+  dev-01:
+    rds:
+      region: eu-central-1
+      tags:
+        Role: orders-db
+        Env: dev-01
+```
+
+A job then stops the databases, takes a snapshot before a risky deploy, and tells the channel which snapshot it was:
+
+```yaml
+groups:
+  databases:
+    services: [orders-db]
+steps:
+  - name: stop-databases
+    use: rds-action
+    group: databases
+    do: stop
+  - name: snap
+    use: rds-action
+    group: databases
+    do: snapshot
+  - name: tell
+    use: slack-message
+    group: databases
+    channel: "#deploys"
+    text: "snapshot {steps.snap.snapshot} taken before the deploy"
+    needs: [snap]
+```
+
+The `rds` block takes `region` and `tags`, written exactly as for `ec2`: all tags must match. It selects standalone DB instances and DB clusters. A member instance of a cluster is never acted on by itself (RDS refuses to stop one): it is handled through its cluster. Two services that select the same databases in one environment are refused, naming both services.
+
+| `do` | What it does | The step is done when |
+| --- | --- | --- |
+| `stop` | Stops each database that is `available`. Databases that are `stopped` or `stopping` are left alone. | Every database is `stopped`. |
+| `start` | Starts each database that is `stopped`. Anything running (`available`, `starting`, `backing-up`, ...) is left alone. | Every database is `available`. |
+| `reboot` | Reboots each instance, without a forced failover. Clusters are refused in the plan. | After at least 30 seconds, every instance is `available` again. |
+| `snapshot` | Takes a snapshot of each database; for a cluster, a snapshot of the cluster, never of its members. | Every snapshot is `available`. |
+
+A database that is busy (for example `backing-up` or `modifying`) gets no call while it is busy; the step waits for it inside its timeout. A database in a state that cannot be acted on, such as `failed`, fails the plan before anything changes.
+
+**Timeout.** The default is 30 minutes for `stop`, `start` and `reboot`, and 1 hour for `snapshot`. The most you can give is `6h`.
+
+**The snapshot.** Each snapshot is named `yumdrake-<run id>-<database identifier>`, for example `yumdrake-1042-orders-db`. Yumdrake writes four tags into the create call: `yumdrake:run`, `yumdrake:job`, `yumdrake:step` and `yumdrake:service`. They mark the snapshot as this run's. No tag is written on the database. The step's output `snapshot` holds the snapshot's identifier; with several databases it holds the identifiers, joined by commas, in database-identifier order. Only `do: snapshot` gives an output. A job takes one snapshot per group, because the name is fixed for the run.
+
+**Restore.** Not covered by Restore. A `stop`, `start` or `reboot` is not a deployment. To start stopped databases again, run a job with `do: start`. Yumdrake does not restore a snapshot: restoring one creates a new database with a new endpoint and drops every write made since. That is a decision for a person, and the console or the AWS CLI does it.
+
+> **Warnings**
+>
+> - RDS starts a stopped database again by itself after seven days. A stop step does not hold it down: schedule the stopping job at least once a week (a nightly schedule does), or the database comes back up and is billed until the next run.
+> - A stopped database still costs its storage and backups.
+> - Yumdrake never deletes snapshots. An AWS account holds 100 manual snapshots per region by default; delete old yumdrake-… snapshots yourself or with a lifecycle of your own.
+> - `start` starts every stopped database the tags select, including one somebody stopped by hand.
+
 ### Action: asg-action
 
 `asg-action` stops, starts, resizes or refreshes the Auto Scaling groups that a service's `asg` block selects by tag.
