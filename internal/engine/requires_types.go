@@ -1,11 +1,8 @@
 package engine
 
 import (
-	"context"
 	"strings"
 
-	"github.com/rcss-labs/yumdrake/internal/spec"
-	"github.com/rcss-labs/yumdrake/internal/store"
 	"github.com/rcss-labs/yumdrake/internal/versions"
 )
 
@@ -43,11 +40,4 @@ func (e *RequiresError) Error() string { return strings.Join(e.Lines(), "; ") }
 type RequiresAnnotation struct {
 	Notes    []string
 	Verdicts map[string]map[string]versions.RequiresVerdict
-}
-
-// RequiresVerdicts works out, for the tags of each service in tags, whether a
-// run of job in envName could deploy it under job's requires entries, with one
-// query for the whole job. Stub: implemented by the requires backend.
-func (e *Engine) RequiresVerdicts(ctx context.Context, db store.DBTX, job spec.Job, jobSourceID int64, envName string, inventory spec.Inventory, tags map[string][]string) (RequiresAnnotation, error) {
-	return RequiresAnnotation{}, nil
 }
