@@ -80,7 +80,7 @@ jobs:
       - run: make lint
       # Saved from main only: pull requests read main's caches, and saving theirs would evict main's.
       - name: Save the Go caches
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.head_ref == 'chore/ci-speed' # TEMP: measure warm caches on this PR
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -113,17 +113,51 @@ jobs:
             go-test-${{ runner.os }}-${{ hashFiles('go.sum') }}-
             go-test-${{ runner.os }}-
       - run: make test
-      - run: make cli-dist
-      - run: ls dist
       # Saved from main only: pull requests read main's caches, and saving theirs would evict main's.
       - name: Save the Go caches
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.head_ref == 'chore/ci-speed' # TEMP: measure warm caches on this PR
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
           key: go-test-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+
+  # Cross-compiling the CLI for every platform is independent of the tests, so it runs beside them.
+  cli-dist:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          # setup-go's own cache uses one key for every job, so only the first job's build cache is ever saved;
+          # each job keeps its own below instead.
+          cache: false
+      - name: Restore the Go caches
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-cli-dist-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-cli-dist-${{ runner.os }}-${{ hashFiles('go.sum') }}-
+            go-cli-dist-${{ runner.os }}-
+      - run: make cli-dist
+      - run: ls dist
+      # Saved from main only: pull requests read main's caches, and saving theirs would evict main's.
+      - name: Save the Go caches
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.head_ref == 'chore/ci-speed' # TEMP: measure warm caches on this PR
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-cli-dist-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
 
   # The integration and end-to-end suites run in parallel shards, each with its own services, so no job takes more
   # than a few minutes. scripts/go-test-shard.sh assigns tests to shards by name; shard 0 also runs every test no
@@ -194,7 +228,7 @@ jobs:
       - run: make ${{ matrix.target }} SHARD=${{ matrix.shard }} SHARDS=${{ matrix.shards }}
       # Saved from main only: pull requests read main's caches, and saving theirs would evict main's.
       - name: Save the Go caches
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.head_ref == 'chore/ci-speed' # TEMP: measure warm caches on this PR
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -308,7 +342,7 @@ jobs:
         working-directory: web
       - run: make web-e2e
       - name: Save the Go and Playwright caches
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.head_ref == 'chore/ci-speed' # TEMP: measure warm caches on this PR
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -345,7 +379,7 @@ jobs:
   # The one check to require: green when every job passed or was skipped.
   ci-ok:
     if: always()
-    needs: [changes, lint, test, integration, smoke, terraform, web, web-e2e, system]
+    needs: [changes, lint, test, cli-dist, integration, smoke, terraform, web, web-e2e, system]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
