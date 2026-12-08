@@ -216,6 +216,7 @@ jobs:
           # setup-go's own cache uses one key for every job, so only the first job's build cache is ever saved;
           # each job keeps its own below instead.
           cache: false
+      # The last restore key lets a new group start from another group's build cache (same tags and flags) instead of cold.
       - name: Restore the Go caches
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -226,6 +227,7 @@ jobs:
           restore-keys: |
             go-integration-${{ matrix.group }}-${{ runner.os }}-${{ hashFiles('go.sum') }}-
             go-integration-${{ matrix.group }}-${{ runner.os }}-
+            go-integration-
       - name: Check that every test belongs to exactly one group
         run: ./scripts/go-test-group.sh check ${{ matrix.target == 'test-e2e' && 'e2e' || 'integration' }}
       - run: make ${{ matrix.target }} GROUP=${{ matrix.group }}
