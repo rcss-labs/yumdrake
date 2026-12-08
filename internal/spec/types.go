@@ -433,6 +433,13 @@ type Step struct {
 	URL          string `json:"url,omitempty"`
 	ExpectStatus int    `json:"expect_status,omitempty"` // 0 means 200
 	ExpectText   string `json:"expect_text,omitempty"`
+
+	// http-request: Method as written (capitals), Headers by name with
+	// placeholders in the values, Body as JSON text with placeholders ("" means
+	// no body). URL, ExpectStatus, ExpectText, Secrets and Timeout are reused.
+	Method  string            `json:"method,omitempty"`
+	Headers map[string]string `json:"headers,omitempty"`
+	Body    string            `json:"body,omitempty"`
 }
 
 // Retry is a step's permission to be tried again: Attempts is the total number

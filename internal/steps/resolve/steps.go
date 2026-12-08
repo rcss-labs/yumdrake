@@ -96,6 +96,9 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 		// A health step takes its address from the service's block, so the block's
 		// text gets the same filling in and checks as a url written on the step.
 		expanded, err := step.WithHealth(s.t.env.Health).Expand(stepValues)
+		if err == nil && step.Use == spec.ActionHTTPRequest {
+			expanded, err = fillHTTPRequest(step, expanded, stepValues)
+		}
 		if err != nil {
 			s.add(&s.core, name, "failed", err.Error())
 			s.svc.Steps = append(s.svc.Steps, manifest.StepPlan{Name: step.Name, Use: step.Use, Do: step.Do, OnFailure: step.OnFailure, Phase: planPhase(step), Unreadable: true})
@@ -116,7 +119,7 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 		if step.Use == "run-code" && step.RunIn != "" {
 			s.planRunLocation(ctx, expanded, &plan)
 		}
-		if step.Use == "run-code" && len(step.Secrets) > 0 {
+		if (step.Use == "run-code" || step.Use == spec.ActionHTTPRequest) && len(step.Secrets) > 0 {
 			s.planSecrets(ctx, expanded, &plan)
 		}
 		switch {
@@ -156,6 +159,8 @@ func (s *serviceRun) planSteps(ctx context.Context) {
 			s.planRunTask(expanded, &plan)
 		case step.Use == "log-check":
 			s.planLogCheck(&plan)
+		case step.Use == spec.ActionHTTPRequest:
+			s.planHTTPRequest(ctx, expanded, step, &plan)
 		}
 		s.svc.Steps = append(s.svc.Steps, plan)
 	}
@@ -313,6 +318,9 @@ func (s *serviceRun) stepPlanOf(step spec.Step) manifest.StepPlan {
 	case "lambda-invoke":
 		plan.Payload, plan.Qualifier, plan.ExpectText = step.EffectivePayload(), step.Qualifier, step.ExpectText
 		plan.Lambda = s.plannedLambda("")
+	case spec.ActionHTTPRequest:
+		plan.Method, plan.URL, plan.Headers, plan.Body = step.Method, step.URL, step.Headers, step.Body
+		plan.ExpectStatus, plan.ExpectText = step.EffectiveExpectStatus(), step.ExpectText
 	case "asg-action":
 		if selector := s.t.env.ASG; selector != nil {
 			plan.Region, plan.Tags = selector.Region, selector.Tags

@@ -214,7 +214,7 @@ func TestRunnerRegistersRealStepsByDefault(t *testing.T) {
 	_, _, runnerURL := testroles.New(t)
 	env := runnerEnv(t, runnerURL, freeAddr(t), "30s")
 	kinds := registeredKinds(t, env)
-	want := []string{"resolve", "revalidate", "copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "restore-publish", "cf-invalidation", "cf-origin", "restore-cf-origin", "ec2-action", "ssm-command", "asg-action", "lambda-deploy", "restore-lambda", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "log-check", "github-workflow"}
+	want := []string{"resolve", "revalidate", "copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "restore-publish", "cf-invalidation", "cf-origin", "restore-cf-origin", "ec2-action", "ssm-command", "asg-action", "lambda-deploy", "restore-lambda", "lambda-invoke", "http-request", "events-rule", "ecs-scale", "ecs-run-task", "log-check", "github-workflow"}
 	if len(kinds) != len(want) {
 		t.Errorf("registered kinds = %v, want exactly %v", kinds, want)
 	}
@@ -243,13 +243,13 @@ func TestRunnerRegistersRealPublishAndInvalidationExecutors(t *testing.T) {
 		t.Fatalf("registerExecutors: %v", err)
 	}
 	executors := r.Executors()
-	for _, kind := range []string{"s3-publish", "restore-publish", "cf-invalidation", "cf-origin", "restore-cf-origin", "ec2-action", "ssm-command", "asg-action", "lambda-deploy", "restore-lambda", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "log-check", "github-workflow"} {
+	for _, kind := range []string{"s3-publish", "restore-publish", "cf-invalidation", "cf-origin", "restore-cf-origin", "ec2-action", "ssm-command", "asg-action", "lambda-deploy", "restore-lambda", "lambda-invoke", "http-request", "events-rule", "ecs-scale", "ecs-run-task", "log-check", "github-workflow"} {
 		if executors[kind] == nil || isFakeExecutor(executors[kind]) {
 			t.Errorf("kind %q is not a real executor: %T", kind, executors[kind])
 		}
 	}
 	// The actions with fixed outputs are settled like the outputs of a run-code step.
-	for _, kind := range []string{"lambda-deploy", "lambda-invoke", "ecs-run-task", "ecs-deploy", "s3-publish", "ecr-promote", "git-checkout", "github-workflow"} {
+	for _, kind := range []string{"lambda-deploy", "lambda-invoke", "http-request", "ecs-run-task", "ecs-deploy", "s3-publish", "ecr-promote", "git-checkout", "github-workflow"} {
 		if !strings.Contains(fmt.Sprintf("%T", executors[kind]), "sharedSecretRead") {
 			t.Errorf("kind %q is not behind the output guard: %T", kind, executors[kind])
 		}

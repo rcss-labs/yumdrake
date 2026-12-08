@@ -343,6 +343,10 @@ export interface JobStep {
   /** lambda-invoke: the JSON sent and the alias or version called. */
   payload?: string;
   qualifier?: string;
+  /** http-request: the verb, the plain headers and the JSON body, placeholders not filled in (secrets above maps header name to secret name). */
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string;
   /** slack-message: the channel (starting with #) and the message, placeholders not filled in. */
   channel?: string;
   text?: string;
@@ -1475,6 +1479,10 @@ export interface PlanStep {
   /** lambda-invoke: the JSON sent, placeholders filled in, and the alias or version called. */
   payload?: string;
   qualifier?: string;
+  /** http-request: the verb, the plain headers and the JSON body, placeholders filled in (a body may still hold step outputs, see fill_in). The secret headers are in secrets (env is the header name), never a value; url, expect_status and expect_text are above. */
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string;
   /** Only for a restore-lambda step: the alias it points back. */
   restore_lambda?: PlanRestoreLambda;
   /** cf-origin: the behaviour, the origin it uses now, the new one and what the plan pinned. */

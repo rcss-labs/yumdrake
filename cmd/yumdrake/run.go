@@ -477,6 +477,8 @@ func describeAction(step stepmf.StepPlan) string {
 		return describeLambdaDeploy(step)
 	case "lambda-invoke":
 		return describeLambdaInvoke(step)
+	case "http-request":
+		return describeHTTPRequest(step)
 	case "restore-lambda":
 		if step.RestoreLambda == nil {
 			return "point the alias of the function back"
@@ -568,6 +570,40 @@ func describeLambdaInvoke(step stepmf.StepPlan) string {
 		text += fmt.Sprintf("; the answer must contain %q", step.ExpectText)
 	}
 	return text + "; a function error fails the step, and a call is never repeated. Not covered by Restore."
+}
+
+// describeHTTPRequest says exactly what is sent (never a secret value), what
+// must come back and that the request is sent once, in the words of the web
+// plan panel.
+func describeHTTPRequest(step stepmf.StepPlan) string {
+	const indent = "\n      "
+	lines := []string{step.Method + " " + step.URL}
+	names := make([]string, 0, len(step.Headers))
+	for name := range step.Headers {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		lines = append(lines, name+": "+step.Headers[name])
+	}
+	secrets := append([]stepmf.PlannedSecret(nil), step.Secrets...)
+	sort.Slice(secrets, func(i, j int) bool { return secrets[i].Env < secrets[j].Env })
+	for _, secret := range secrets {
+		lines = append(lines, secret.Env+" ← secret "+secret.Name)
+	}
+	if step.Body == "" {
+		lines = append(lines, "No body is sent.")
+	} else {
+		lines = append(lines, "Body: "+step.Body)
+	}
+	expected := fmt.Sprintf("Expected: status %d", step.ExpectStatus)
+	if step.ExpectText != "" {
+		expected += fmt.Sprintf(" and the answer contains %q", step.ExpectText)
+	}
+	lines = append(lines, expected+".",
+		"Sent once; an unanswered request is never repeated.",
+		"It cannot be restored: to undo it, write the opposite request in on_failure.")
+	return strings.Join(lines, indent)
 }
 
 // describeWorkflow says which workflow is started where, with which inputs.

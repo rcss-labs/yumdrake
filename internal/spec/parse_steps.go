@@ -48,6 +48,9 @@ func (p *parser) step(n *yaml.Node) Step {
 	if node := fields["timeout"]; node != nil && step.Use == "lambda-invoke" && step.Timeout > MaxInvokeTimeout {
 		p.add(node.Line, "timeout %s is more than 15m on a lambda-invoke step: that is Lambda's own limit for one call", step.Timeout)
 	}
+	if node := fields["timeout"]; node != nil && step.Use == ActionHTTPRequest && step.Timeout > MaxHTTPRequestTimeout {
+		p.add(node.Line, "timeout %s is more than %s on an http-request step", shortDuration(step.Timeout), shortDuration(MaxHTTPRequestTimeout))
+	}
 	if node := fields["timeout"]; node != nil && step.Use == "cf-origin" && step.Timeout > MaxOriginTimeout {
 		p.add(node.Line, "timeout %s is more than 1h on a cf-origin step", step.Timeout)
 	}
@@ -129,6 +132,8 @@ func (p *parser) step(n *yaml.Node) Step {
 		p.slackMessageStep(n, fields, &step)
 	case "run-job":
 		p.runJobStep(n, fields, &step)
+	case ActionHTTPRequest:
+		p.httpRequestStep(n, fields, &step)
 	case "ssm-command":
 		p.ssmCommandStep(n, fields, &step)
 	}
