@@ -12,7 +12,7 @@ import type {
 } from "../../api/types";
 import { Card, DataTable, Loading, Note, Tag, type DataColumn } from "../../ui";
 import { RequiredRuns } from "./RequiredRuns";
-import { describeStep, failedChecks, fallbackItems, taskNotes } from "./planModel";
+import { batchPlanText, describeStep, failedChecks, fallbackItems, taskNotes } from "./planModel";
 import { afterPhases, phaseOf, phaseTitle } from "./phases";
 import { useRunPlan } from "./queries";
 import "./plan-panel.css";
@@ -380,6 +380,13 @@ export function PlanPanel({ run }: { run: RunDetail }) {
               .
             </Note>
           )}
+          {run.steps
+            .filter((step) => (step.batches ?? 0) > 1)
+            .map((step) => (
+              <Note tone="info" key={step.id}>
+                {batchPlanText(step, run.legs)}
+              </Note>
+            ))}
           <DataTable
             label="Plan"
             columns={columnsFor(

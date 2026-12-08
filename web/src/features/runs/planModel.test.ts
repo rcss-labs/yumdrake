@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { plansFixture, runIds } from "../../test/fixtures";
-import type { PlanService, RunStep } from "../../api/types";
+import type { PlanService, RunLeg, RunStep } from "../../api/types";
 import type { PlanStep } from "../../api/types";
-import { describeStep, failedChecks, fallbackItems, formatBytes, taskNotes } from "./planModel";
+import { batchPlanText, describeStep, failedChecks, fallbackItems, formatBytes, taskNotes } from "./planModel";
 
 describe("failedChecks", () => {
   it("returns only the checks that failed", () => {
@@ -622,5 +622,69 @@ describe("describeStep for the lambda steps", () => {
     );
     expect(words.headline).toBe("Point alias live of orders-fn back at version 7");
     expect(words.details).toEqual(["Run #7 moved it to version 8.", "If somebody moved the alias since, it is left as it is."]);
+  });
+});
+
+describe("batchPlanText", () => {
+  const batched = (overrides: Partial<RunStep> = {}): RunStep => ({
+    id: 7,
+    name: "deploy",
+    use: "ecs-deploy",
+    group: "ops",
+    position: 0,
+    max_parallel: 0,
+    retry_attempts: 0,
+    batch_size: 2,
+    batch_wait: 120,
+    batches: 4,
+    ...overrides,
+  });
+  const leg = (id: number, service: string, batch: number, stepId = 7): RunLeg => ({
+    id,
+    step_id: stepId,
+    step: "deploy",
+    kind: "step",
+    service,
+    version: "1.0.0",
+    state: "pending",
+    attempt: 0,
+    try: 1,
+    retry_at: null,
+    batch,
+    cancel_requested: false,
+    failure_short: "",
+    failure_detail: "",
+    queued_at: null,
+    started_at: null,
+    finished_at: null,
+  });
+  const legsOfFourBatches = [
+    leg(4, "cron", 2),
+    leg(1, "api", 1),
+    leg(2, "web", 1),
+    leg(3, "worker", 2),
+    leg(5, "mailer", 3),
+    leg(6, "billing", 3),
+    leg(7, "search", 4),
+    leg(8, "admin", 4),
+    leg(9, "other", 1, 99),
+  ];
+  const sentence = "If a batch does not fully succeed, the ones after it are not started.";
+
+  it("lists each wave's services in leg order, with the wait between waves", () => {
+    expect(batchPlanText(batched(), legsOfFourBatches)).toBe(
+      `Runs in 4 batches of 2, waiting 2m after each: api, web · worker, cron · mailer, billing · search, admin. ${sentence}`,
+    );
+  });
+
+  it("leaves the wait out when a step waits nothing between batches", () => {
+    expect(batchPlanText(batched({ batch_wait: 0 }), legsOfFourBatches)).toBe(
+      `Runs in 4 batches of 2: api, web · worker, cron · mailer, billing · search, admin. ${sentence}`,
+    );
+  });
+
+  it("is empty for a step with one batch or none", () => {
+    expect(batchPlanText(batched({ batches: 1 }), legsOfFourBatches)).toBe("");
+    expect(batchPlanText(batched({ batches: 0, batch_size: 0 }), [])).toBe("");
   });
 });

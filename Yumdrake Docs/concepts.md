@@ -94,6 +94,8 @@ Restore puts back what a run changed from the copies made when it was planned. I
 
 A step runs once per selected service of its group. Each of those is a **leg**. A step can `need` other steps: by default it waits for the whole other step, and with `scope: service` it waits only for the same service's leg of that step. `max_parallel` limits how many legs of one step run at once.
 
+A step with [`batch`](yaml-reference.md#batch) puts its legs in numbered **batches** instead: the legs are cut into waves of the batch size, in group order, and each leg carries its batch number (1 for the first wave). The next batch starts only when every leg of the one before has succeeded (or failed under `allow_failure`) and the step's `wait` has passed. The run keeps its locks through those waits. When a batch does not pass, the legs of the batches after it are `skipped` and the run goes on as it does for any skipped leg.
+
 Two more legs belong to every run and come from the system: a **resolve** leg that builds the plan, and a **revalidate** leg that runs after locks are taken and before the steps, to check that nothing changed since the plan.
 
 A leg is `pending`, `queued`, `claimed`, `running`, `succeeded`, `failed`, `skipped`, `cancelled` or `unknown`. A leg whose dependency failed is `skipped`.

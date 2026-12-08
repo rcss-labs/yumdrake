@@ -209,7 +209,7 @@ In every route under `/api/v1/jobs/{id}` (the detail, `sync`, `versions` and `ru
 
 A job registered before ids were required may have an empty `job_id`. It stays in the list with its problems, and the API still reaches it by its row number (for example to sync it), but the web app gives it no page: its row is not a link until a sync reads a valid, unused `job:` id from its file.
 
-In a job's `definition`, each group has `needs_version` (true when a step of the group uses `copy-config` or `ecs-deploy`, or writes `{version}` in one of its fields), and each step has `name`, `use` (one of `copy-config`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `s3-action`, `run-code`, `s3-publish`, `cf-invalidation`), `group`, `max_parallel`, `timeout`, `needs`, and, only when set, `when` (the condition as written) and the fields of its action under the names used in the YAML: `stable_for` and `url`, `expect_status`, `expect_text` (`verify`), `count` (`ecs-resume`), `do`, `from`, `from_account`, `to`, `to_account`, `target`, `account`, `max_objects` (`s3-action`), `image`, `code`, `path`, `keep`, `env`, `cpu`, `memory`, `retries_on_interruption`, `cache` (`run-code`), `delete`, `last`, `cache_control`, `allow_shrink` (`s3-publish`), `distribution` and `paths` (`cf-invalidation`). Durations are in nanoseconds. A service's block in the inventory also has `vars`, and a `tomls` item `source_account` when set; the service's `versions` has `from` and `account` when set.
+In a job's `definition`, each group has `needs_version` (true when a step of the group uses `copy-config` or `ecs-deploy`, or writes `{version}` in one of its fields), and each step has `name`, `use` (one of `copy-config`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `s3-action`, `run-code`, `s3-publish`, `cf-invalidation`), `group`, `max_parallel`, `timeout`, `needs`, and, only when set, `when` (the condition as written), `batch` (`size` and `wait`, the wait in nanoseconds) and the fields of its action under the names used in the YAML: `stable_for` and `url`, `expect_status`, `expect_text` (`verify`), `count` (`ecs-resume`), `do`, `from`, `from_account`, `to`, `to_account`, `target`, `account`, `max_objects` (`s3-action`), `image`, `code`, `path`, `keep`, `env`, `cpu`, `memory`, `retries_on_interruption`, `cache` (`run-code`), `delete`, `last`, `cache_control`, `allow_shrink` (`s3-publish`), `distribution` and `paths` (`cf-invalidation`). Durations are in nanoseconds. A service's block in the inventory also has `vars`, and a `tomls` item `source_account` when set; the service's `versions` has `from` and `account` when set.
 
 A job summary has `id`, `job_id`, `title`, `folder_id` (0 only for a job registered from a file with no usable folder, until someone who may manage jobs everywhere accepts the folder its file names), `folder` (the path, such as `Backend/Payments`), `pending_folder` (the folder the file names when it differs from `folder`, `""` otherwise), `repo`, `branch`, `path`, `runnable`, `commit`, `synced_at`, `checked_at`, `problem_count`, `sync_error`, `sync_error_at`, `services`, `approval_labels` and `labels` (the environment labels the last good definition may run in; `[]` when there is none). The detail adds `definition` (the last good parsed job, or null), `source` (its YAML), `problems` and `problems_commit`.
 
@@ -288,10 +288,10 @@ Every run action answers with the run detail:
  "aws_account": "222222222222", "folder_id": 1, "inventory_commit": "...", "job_commit": "...",
  "approval_required": false, "auto_start": false, "approval": null,
  "foreign_changes": [], "skipped_steps": [],
- "steps": [{"id": 1, "name": "roll-backends", "use": "ecs-deploy", "group": "backends", "position": 1, "max_parallel": 2}],
+ "steps": [{"id": 1, "name": "roll-backends", "use": "ecs-deploy", "group": "backends", "position": 1, "max_parallel": 2, "batch_size": 0, "batch_wait": 0, "batches": 0, "next_batch_at": null}],
  "cancel_requested": false,
  "legs": [{"id": 101, "step_id": 1, "step": "roll-backends", "kind": "step", "service": "backend-api", "version": "1.4.2",
-           "state": "running", "attempt": 1, "cancel_requested": false, "failure_short": "", "failure_detail": "",
+           "state": "running", "attempt": 1, "batch": 1, "cancel_requested": false, "failure_short": "", "failure_detail": "",
            "queued_at": "...", "started_at": "...", "finished_at": null}],
  "locks": ["arn:aws:ecs:eu-central-1:222222222222:service/dev-02/backend-api"],
  "summary": {"counts": {"pending": 0, "queued": 0, "claimed": 0, "running": 1, "succeeded": 1, "failed": 0, "skipped": 0, "cancelled": 0, "unknown": 0},
@@ -299,6 +299,8 @@ Every run action answers with the run detail:
 ```
 
 Each entry of `summary.failures` (legs that are `failed` or `unknown`) is `{"leg_id", "service", "step", "kind", "state", "short", "detail"}`.
+
+A step has `batch_size` (the wave size, 0 for a step without `batch`), `batch_wait` (the pause after a wave, in whole seconds), `batches` (the number of waves: 0 without `batch`, 1 when the step fits one wave) and `next_batch_at` (an RFC 3339 time while the step waits for its `wait` to pass before the next wave, otherwise `null`). A leg has `batch`, its wave number counted from 1, or 0 when its step has no `batch`.
 
 A step with `allow_failure` has `"allow_failure": true` in `steps`. A leg of it that failed has `"allowed": true`; it is listed in `summary.allowed_failures` (the same shape as `failures`) instead of in `failures`, so a run whose only failures are allowed has `state` `succeeded` and an empty `failures`. `summary.counts` still counts the leg as `failed`. The row of a run in the list has the same `summary.allowed_failures`; a succeeded run with entries there is shown as "with warnings". Runs made before `allow_failure` have none.
 

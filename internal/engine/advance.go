@@ -120,6 +120,9 @@ type Engine struct {
 	// lastPruned is when the loop last deleted old runner rows and system
 	// events. Only the loop goroutine touches it.
 	lastPruned time.Time
+	// dbClock is set when no clock was given: the batch wait then reads the
+	// database's time. A test that gives a clock moves the database's time too.
+	dbClock bool
 }
 
 // New builds an Engine, filling defaults for the clock, logger and limits.
@@ -136,6 +139,7 @@ func New(deps Deps) *Engine {
 	}
 	if e.now == nil {
 		e.now = time.Now
+		e.dbClock = true
 	}
 	if e.log == nil {
 		e.log = slog.New(slog.DiscardHandler)
@@ -249,6 +253,9 @@ func (e *Engine) advanceLocked(ctx context.Context, tx pgx.Tx, run store.Run, o 
 		return err
 	}
 	view := View{Run: run, Steps: steps, Legs: legs, LocksHeld: len(locks) > 0, IntendedLegs: intended, Limits: e.limits, Now: e.now()}
+	if view.DBNow, err = e.databaseNow(ctx, tx); err != nil {
+		return err
+	}
 	if view.Children, err = e.childStates(ctx, tx, steps, legs); err != nil {
 		return err
 	}
@@ -391,6 +398,9 @@ func (e *Engine) apply(ctx context.Context, tx pgx.Tx, run store.Run, legs []sto
 		if err := store.SetLegState(ctx, tx, id, legSkipped, now); err != nil && !errors.Is(err, store.ErrLegMoved) {
 			return err
 		}
+	}
+	if err := skipStoppedBatchLegs(ctx, tx, run.ID, d, now); err != nil {
+		return err
 	}
 	for _, id := range sortedIDs(d.CancelLegs) {
 		err := store.SetLegState(ctx, tx, id, legCancelled, now)

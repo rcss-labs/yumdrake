@@ -6,6 +6,7 @@ import type {
   PlanLogGroup,
   PlanService,
   PlanStep,
+  RunLeg,
   RunStep,
 } from "../../api/types";
 import { formatDuration } from "../jobs/jobFormat";
@@ -93,6 +94,35 @@ export function taskNotes(service: PlanService, steps: RunStep[]): string[] {
       );
   }
   return notes;
+}
+
+/** A wait in seconds as the plan words it: "2m", "90s", "1m 30s". */
+function waitText(seconds: number): string {
+  const minutes = Math.floor(seconds / 60);
+  const rest = seconds % 60;
+  if (minutes === 0) return `${rest}s`;
+  if (rest === 0) return `${minutes}m`;
+  return `${minutes}m ${rest}s`;
+}
+
+/**
+ * The plan's sentence for a batched step: its waves in order (services in leg order), the wait after each,
+ * and what a wave that does not fully succeed does to the rest. Empty for a step with one batch or none.
+ */
+export function batchPlanText(step: RunStep, legs: RunLeg[]): string {
+  const count = step.batches ?? 0;
+  if (count <= 1) return "";
+  const waves = Array.from({ length: count }, (_, index) =>
+    legs
+      .filter((leg) => leg.step_id === step.id && leg.batch === index + 1)
+      .sort((a, b) => a.id - b.id)
+      .map((leg) => leg.service)
+      .join(", "),
+  );
+  const wait = step.batch_wait
+    ? `, waiting ${waitText(step.batch_wait)} after each`
+    : "";
+  return `Runs in ${count} batches of ${step.batch_size ?? 0}${wait}: ${waves.join(" · ")}. If a batch does not fully succeed, the ones after it are not started.`;
 }
 
 /** A size in bytes in the unit a person reads at a glance: "9 B", "18.3 MB". */
