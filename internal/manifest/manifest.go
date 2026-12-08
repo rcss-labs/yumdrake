@@ -156,6 +156,13 @@ type StepPlan struct {
 	ExpectStatus int    `json:"expect_status,omitempty"`
 	ExpectText   string `json:"expect_text,omitempty"`
 
+	// Method, Headers and Body of an http-request step: what is sent, with the
+	// values filled in at plan time (a Body may still hold step outputs as
+	// written). Secrets carry the header name in Env.
+	Method  string            `json:"method,omitempty"`
+	Headers map[string]string `json:"headers,omitempty"`
+	Body    string            `json:"body,omitempty"`
+
 	// Source is what an s3-action get found; Matched is what a delete would remove.
 	Source  *PinnedSource `json:"source,omitempty"`
 	Matched *Matched      `json:"matched,omitempty"`

@@ -164,7 +164,7 @@ func weightOfPlan(r manifest.Route53Record) int64 {
 	return *r.Weight
 }
 
-func planOf(t *testing.T, m manifest.Manifest, index int) manifest.StepPlan {
+func route53PlanOf(t *testing.T, m manifest.Manifest, index int) manifest.StepPlan {
 	t.Helper()
 	steps := serviceOf(t, m, "site").Steps
 	if index >= len(steps) {
@@ -191,7 +191,7 @@ func TestARoute53WeightsPlanPinsTheRecordsAsReadAndAsWritten(t *testing.T) {
 	if out.State != "succeeded" {
 		t.Fatalf("State = %q (%s: %s)", out.State, out.FailureShort, out.FailureDetail)
 	}
-	plan := planOf(t, m, 0)
+	plan := route53PlanOf(t, m, 0)
 	pin := plan.Route53
 	if plan.Unreadable || pin == nil {
 		t.Fatalf("plan = %+v", plan)
@@ -244,7 +244,7 @@ func TestARoute53PlanOfAPrivateZoneInAnotherAccountSaysSo(t *testing.T) {
 	if out.State != "succeeded" {
 		t.Fatalf("State = %q (%s: %s)", out.State, out.FailureShort, out.FailureDetail)
 	}
-	pin := planOf(t, m, 0).Route53
+	pin := route53PlanOf(t, m, 0).Route53
 	if pin == nil || pin.Account != siteAccount || !pin.Private {
 		t.Errorf("pin = %+v", pin)
 	}
@@ -264,7 +264,7 @@ func TestARoute53PlanOfSomeSetIdentifiersChangesOnlyTheNamedOnesThatDifferAndSho
 	if out.State != "succeeded" {
 		t.Fatalf("State = %q (%s: %s)", out.State, out.FailureShort, out.FailureDetail)
 	}
-	pin := planOf(t, m, 0).Route53
+	pin := route53PlanOf(t, m, 0).Route53
 	if pin == nil || len(pin.Changes) != 1 || pin.Changes[0].Before.SetIdentifier != "blue" || weightOfPlan(pin.Changes[0].After) != 50 {
 		t.Fatalf("pin = %+v", pin)
 	}
@@ -285,7 +285,7 @@ func TestARoute53PlanSaysWhenTheRecordAlreadyHasTheWeights(t *testing.T) {
 	if out.State != "succeeded" {
 		t.Fatalf("State = %q (%s: %s)", out.State, out.FailureShort, out.FailureDetail)
 	}
-	pin := planOf(t, m, 0).Route53
+	pin := route53PlanOf(t, m, 0).Route53
 	if pin == nil || !pin.Unchanged || len(pin.Changes) != 0 {
 		t.Errorf("pin = %+v", pin)
 	}
@@ -356,7 +356,7 @@ func TestARoute53PlanFailsWithTheCheckAndMessageOfEachProblem(t *testing.T) {
 			if c.Detail != tc.want {
 				t.Errorf("detail = %q\nwant     %q", c.Detail, tc.want)
 			}
-			if pin := planOf(t, m, 0).Route53; pin == nil || pin.Account != account || pin.Zone != zoneID || pin.Mode == "" {
+			if pin := route53PlanOf(t, m, 0).Route53; pin == nil || pin.Account != account || pin.Zone != zoneID || pin.Mode == "" {
 				t.Errorf("a failed plan still says what it was about: %+v", pin)
 			}
 		})
@@ -396,7 +396,7 @@ func TestARoute53PlanComparesNamesByCaseTrailingDotAndEscapes(t *testing.T) {
 	if out.State != "succeeded" {
 		t.Fatalf("State = %q (%s: %s)", out.State, out.FailureShort, out.FailureDetail)
 	}
-	if pin := planOf(t, m, 0).Route53; pin == nil || len(pin.Changes) != 2 {
+	if pin := route53PlanOf(t, m, 0).Route53; pin == nil || len(pin.Changes) != 2 {
 		t.Errorf("pin = %+v", pin)
 	}
 }
@@ -407,7 +407,7 @@ func TestARoute53AliasPlanPinsTheRecordWithOnlyTheTargetChanged(t *testing.T) {
 	if out.State != "succeeded" {
 		t.Fatalf("State = %q (%s: %s)", out.State, out.FailureShort, out.FailureDetail)
 	}
-	pin := planOf(t, m, 0).Route53
+	pin := route53PlanOf(t, m, 0).Route53
 	if pin == nil || pin.Mode != "alias" || pin.Unchanged || len(pin.Changes) != 1 || len(pin.SetIdentifiers) != 0 || len(pin.Others) != 0 {
 		t.Fatalf("pin = %+v", pin)
 	}
@@ -430,7 +430,7 @@ func TestARoute53AliasPlanTakesEvaluateTargetHealthWhenGiven(t *testing.T) {
 	step.AliasTarget.EvaluateTargetHealth = &no
 	h, task := newRecordHarness(t, []spec.Step{step}, aliasRecord(recordFQN, "blue.elb.amazonaws.com.", true))
 	_, m := h.run(t, task)
-	if pin := planOf(t, m, 0).Route53; pin == nil || len(pin.Changes) != 1 || pin.Changes[0].After.AliasTarget.EvaluateTargetHealth {
+	if pin := route53PlanOf(t, m, 0).Route53; pin == nil || len(pin.Changes) != 1 || pin.Changes[0].After.AliasTarget.EvaluateTargetHealth {
 		t.Errorf("pin = %+v", pin)
 	}
 }
@@ -442,7 +442,7 @@ func TestARoute53AliasPlanSaysWhenTheRecordAlreadyPointsAtTheTarget(t *testing.T
 	if out.State != "succeeded" {
 		t.Fatalf("State = %q (%s: %s)", out.State, out.FailureShort, out.FailureDetail)
 	}
-	pin := planOf(t, m, 0).Route53
+	pin := route53PlanOf(t, m, 0).Route53
 	// The record is carried (Before and After identical) so the console can say where it points.
 	if pin == nil || !pin.Unchanged || len(pin.Changes) != 1 || !reflect.DeepEqual(pin.Changes[0].Before, pin.Changes[0].After) || pin.Changes[0].Before.AliasTarget == nil {
 		t.Errorf("pin = %+v", pin)
@@ -464,7 +464,7 @@ func TestARoute53PlanOfChainedStepsStartsEachFromWhatTheEarlierOneLeavesWithoutR
 		t.Fatalf("State = %q (%s: %s)", out.State, out.FailureShort, out.FailureDetail)
 	}
 	for i, want := range [][4]int64{{100, 90, 0, 10}, {90, 50, 10, 50}, {50, 0, 50, 100}} {
-		pin := planOf(t, m, i).Route53
+		pin := route53PlanOf(t, m, i).Route53
 		if pin == nil || len(pin.Changes) != 2 {
 			t.Fatalf("step %d: pin = %+v", i, pin)
 		}
@@ -495,7 +495,7 @@ func TestARoute53PlanOfAChainedStepSeesWhatTheEarlierOneLeavesNotTheRecord(t *te
 	}
 	h, task := newRecordHarness(t, steps, bluegreen(100, 0)...)
 	_, m := h.run(t, task)
-	if pin := planOf(t, m, 1).Route53; pin == nil || !pin.Unchanged || len(pin.Changes) != 0 {
+	if pin := route53PlanOf(t, m, 1).Route53; pin == nil || !pin.Unchanged || len(pin.Changes) != 0 {
 		t.Errorf("pin = %+v", pin)
 	}
 	steps[1].Weights = map[string]string{"green": "0"}
@@ -519,7 +519,7 @@ func TestARoute53PlanOfAChainedStepStartsFromTheReadRecordWhenTheEarlierOneIsSki
 	if got := serviceOf(t, m, "site").Steps; len(got) != 1 || got[0].Name != "half" {
 		t.Fatalf("steps = %+v", got)
 	}
-	pin := planOf(t, m, 0).Route53
+	pin := route53PlanOf(t, m, 0).Route53
 	if pin == nil || weightOfPlan(pin.Changes[0].Before) != 100 || weightOfPlan(pin.Changes[1].Before) != 0 {
 		t.Errorf("pin = %+v, want what was read", pin)
 	}
@@ -539,7 +539,7 @@ func TestARoute53PlanKeepsRecordsOfOtherTypesAndNamesApart(t *testing.T) {
 	if out.State != "succeeded" {
 		t.Fatalf("State = %q (%s: %s)", out.State, out.FailureShort, out.FailureDetail)
 	}
-	if pin := planOf(t, m, 1).Route53; pin == nil || pin.Type != "AAAA" || weightOfPlan(pin.Changes[0].Before) != 100 {
+	if pin := route53PlanOf(t, m, 1).Route53; pin == nil || pin.Type != "AAAA" || weightOfPlan(pin.Changes[0].Before) != 100 {
 		t.Errorf("pin = %+v", pin)
 	}
 	if h.r53.count("ListResourceRecordSets") != 2 {
@@ -644,7 +644,7 @@ func TestARestoreShowsTheRecordsTheRunDidNotChangeAsOthers(t *testing.T) {
 	h, task := recordRestoreHarness(t)
 	h.r53.zones[account+" "+zoneID].sets = append(bluegreen(0, 100), weighted(recordFQN, "red", 7))
 	_, m := h.run(t, task)
-	pin := planOf(t, m, 0).Route53
+	pin := route53PlanOf(t, m, 0).Route53
 	if pin == nil || strings.Join(pin.SetIdentifiers, ",") != "blue,green,red" || fmt.Sprint(pin.Others) != "[{red 7}]" {
 		t.Errorf("pin = %+v", pin)
 	}
@@ -673,7 +673,7 @@ func TestARestorePlanFailsWhenARecordWasChangedSinceTheRun(t *testing.T) {
 			if out.State != "failed" || !ok || c.Status != "failed" || c.Detail != tc.want {
 				t.Fatalf("state %q, check %+v (%v)\nwant %q", out.State, c, ok, tc.want)
 			}
-			if !planOf(t, m, 0).Unreadable {
+			if !route53PlanOf(t, m, 0).Unreadable {
 				t.Error("a failed plan must be marked unreadable")
 			}
 		})
@@ -694,7 +694,7 @@ func TestARestorePlanFailsWhenAnAliasWasPointedElsewhereSinceTheRun(t *testing.T
 	if out.State != "succeeded" {
 		t.Fatalf("State = %q (%s: %s)", out.State, out.FailureShort, out.FailureDetail)
 	}
-	pin := planOf(t, m, 0).Route53
+	pin := route53PlanOf(t, m, 0).Route53
 	if pin == nil || pin.Mode != "alias" || len(pin.Changes) != 1 || pin.Changes[0].After.AliasTarget.DNSName != "blue.elb.amazonaws.com" {
 		t.Errorf("pin = %+v", pin)
 	}

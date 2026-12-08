@@ -29,6 +29,10 @@ function actionFacts(step: JobStep): string[] {
   if (step.alias) facts.push(`Alias: ${step.alias}`);
   if (step.payload) facts.push(`Payload: ${step.payload}`);
   if (step.qualifier) facts.push(`Qualifier: ${step.qualifier}`);
+  if (step.method) facts.push(`Method: ${step.method}`);
+  for (const [name, value] of Object.entries(step.headers ?? {}))
+    facts.push(`Header: ${name}: ${value}`);
+  if (step.body) facts.push(`Body: ${step.body}`);
   if (step.use !== "log-check" && (step.min || step.max || step.desired))
     facts.push(
       `Sets: ${[step.min && `min ${step.min}`, step.max && `max ${step.max}`, step.desired && `desired ${step.desired}`].filter(Boolean).join(", ")}`,

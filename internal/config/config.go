@@ -215,6 +215,12 @@ type Runner struct {
 	// and addresses are called. Deny wins over allow.
 	VerifyURLDeny, VerifyURLAllow hostrules.Rules
 
+	// HTTPRequestAllow (YUMDRAKE_HTTP_REQUEST_ALLOW, comma-separated CIDRs,
+	// addresses, host names and *.suffix patterns) names the private addresses
+	// an http-request step may call; with it unset, private addresses are refused.
+	// Loopback, link-local and metadata addresses are never allowed.
+	HTTPRequestAllow hostrules.Rules
+
 	// TempDir (YUMDRAKE_TEMP_DIR, an absolute path; default the operating
 	// system's temp directory) is where s3-publish unpacks the folder it
 	// publishes; it needs room for the workspace unpack limit plus the archive.
@@ -542,6 +548,7 @@ func LoadRunner(getenv func(string) string) (Runner, error) {
 	cfg.JobSecretsAccount, cfg.JobSecretsPrefix = l.jobSecrets()
 	cfg.VerifyURLDeny = l.hostRules("YUMDRAKE_VERIFY_URL_DENY")
 	cfg.VerifyURLAllow = l.hostRules("YUMDRAKE_VERIFY_URL_ALLOW")
+	cfg.HTTPRequestAllow = l.hostRules("YUMDRAKE_HTTP_REQUEST_ALLOW")
 	cfg.TempDir = l.getenv("YUMDRAKE_TEMP_DIR")
 	if cfg.TempDir != "" && !filepath.IsAbs(cfg.TempDir) {
 		l.fail("YUMDRAKE_TEMP_DIR", "must be an absolute path")

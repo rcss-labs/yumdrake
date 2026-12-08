@@ -149,13 +149,13 @@ func TestOutputUseRefusals(t *testing.T) {
 var outputShapes = map[string]string{
 	"needs": `["{steps.build.bundle}"]`, "keep": `["{steps.build.bundle}"]`, "last": `["{steps.build.bundle}"]`,
 	"paths": `["{steps.build.bundle}"]`, "command": `["{steps.build.bundle}"]`,
-	"env": `{X: "{steps.build.bundle}"}`, "secrets": `{X: "{steps.build.bundle}"}`,
+	"env": `{X: "{steps.build.bundle}"}`, "secrets": `{X: "{steps.build.bundle}"}`, "headers": `{X-A: "{steps.build.bundle}"}`,
 	"cache_control": `[{match: "*", value: "{steps.build.bundle}"}]`,
 	"retry":         `{attempts: "{steps.build.bundle}"}`,
 }
 
 // readableOutputFields are the only (action, field) pairs that may read an output.
-var readableOutputFields = map[string]string{"run-code": "env", "slack-message": "text", "ecs-run-task": "command", "lambda-invoke": "payload"}
+var readableOutputFields = map[string]string{"run-code": "env", "slack-message": "text", "ecs-run-task": "command", "lambda-invoke": "payload", "http-request": "body"}
 
 func TestAnOutputCannotShapeThePlan(t *testing.T) {
 	exempt := map[string]bool{"code": true, "outputs": true} // code is shell text that is never filled in

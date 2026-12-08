@@ -60,6 +60,8 @@ export function intendedOperation(leg: RunLeg, use: string): string {
       return `Call ${leg.service}'s Lambda function (check its log in CloudWatch to see whether it ran: the call is never repeated)`
     case 'github-workflow':
       return `Start a GitHub workflow for ${leg.service} (open the workflow's runs in GitHub: if a run of it started by Yumdrake exists, the start went through and it must not be started again)`
+    case 'http-request':
+      return `Send an HTTP request for ${leg.service} (look at the other system to see whether it was received: the request is never sent again, and Check again only settles an answer that was recorded)`
     case 'restore-lambda':
       return `Point the alias of ${leg.service}'s Lambda function back (check where the alias points in the Lambda console)`
     case 'cf-origin':
