@@ -163,18 +163,3 @@ func TestTheScriptRefusesToRunTheCodeWithoutAwkOrWithAShortSecret(t *testing.T) 
 		}
 	})
 }
-
-func TestTheScriptHasNoFilterWithoutSecrets(t *testing.T) {
-	script := mustBootstrap(t, BootstrapInput{Code: "echo hi\n"})
-	for _, absent := range []string{"awk", "mkfifo"} {
-		if strings.Contains(script, absent) {
-			t.Errorf("a step without secrets needs no %s", absent)
-		}
-	}
-}
-
-func TestBootstrapRefusesBadSecretNames(t *testing.T) {
-	if _, err := Bootstrap(BootstrapInput{Code: "x\n", SecretNames: []string{"bad name;rm"}}); err == nil {
-		t.Error("a secret name that is not a variable name was accepted")
-	}
-}

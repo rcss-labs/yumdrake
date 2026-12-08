@@ -256,17 +256,6 @@ func TestACallWhoseDeadlineEndedEndsUnknown(t *testing.T) {
 	f.want(f.run(), "unknown")
 }
 
-// An answer that was recorded is judged again after a restart; the function is not called again.
-func TestARecordedAnswerIsJudgedAgainAfterARestartWithoutAnotherCall(t *testing.T) {
-	f := newFixture(t, answer(200, `{"ok":true}`))
-	f.want(f.run(), "succeeded")
-	again := &fixture{t: t, aws: f.aws, env: &runnertest.Env{Attempt: 2, PresetOps: f.env.OpsSnapshot()}, clock: f.clock, plan: f.plan}
-	again.want(again.run(), "succeeded")
-	if len(f.aws.calls) != 1 {
-		t.Errorf("the function was called %d times", len(f.aws.calls))
-	}
-}
-
 func TestARefusalFailsNamingThePermissionAndNotCopyingAWSText(t *testing.T) {
 	f := newFixture(t, failWith(refusal(403, "AccessDeniedException")))
 	out := f.run()

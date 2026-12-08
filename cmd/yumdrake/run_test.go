@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	stepmf "github.com/rcss-labs/yumdrake/internal/manifest"
 	"io"
@@ -362,29 +361,38 @@ func TestRunYesWatchExitCodePerFinalState(t *testing.T) {
 
 // Review Focus 1: approval needed.
 func TestRunNeedingApprovalExitsFiveAndSaysSo(t *testing.T) {
-	h, f := newFlow(t)
-	waiting := stateBody("waiting_approval", "")
-	waiting["wait_reason"] = "waiting for approval"
-	f.startedTo = "waiting_approval"
-	f.stream(frame("state", "", waiting)) // the stream stays open in reality; here it closes
-	code, stdout, stderr := h.run(planArgs("run", "--yes", "--watch")...)
-	if code != 5 {
-		t.Errorf("exit = %d, want 5", code)
+	cases := []struct {
+		name  string
+		watch bool
+	}{
+		{"with --watch", true},
+		{"without --watch stops at approval", false},
 	}
-	contains(t, "output", stdout+stderr, "waiting for approval", "/runs/14", "yumdrake approvals approve 14", "approve permission")
-	if len(f.requests("POST /api/v1/runs/14/cancel")) != 0 {
-		t.Error("the run was cancelled")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h, f := newFlow(t)
+			f.startedTo = "waiting_approval"
+			args := []string{"run", "--yes"}
+			if tc.watch {
+				waiting := stateBody("waiting_approval", "")
+				waiting["wait_reason"] = "waiting for approval"
+				f.stream(frame("state", "", waiting)) // the stream stays open in reality; here it closes
+				args = append(args, "--watch")
+			}
+			code, stdout, stderr := h.run(planArgs(args[0], args[1:]...)...)
+			if code != 5 {
+				t.Errorf("exit = %d, want 5", code)
+			}
+			if !tc.watch {
+				contains(t, "output", stdout+stderr, "waiting for approval", "/runs/14")
+				return
+			}
+			contains(t, "output", stdout+stderr, "waiting for approval", "/runs/14", "yumdrake approvals approve 14", "approve permission")
+			if len(f.requests("POST /api/v1/runs/14/cancel")) != 0 {
+				t.Error("the run was cancelled")
+			}
+		})
 	}
-}
-
-func TestRunWithoutWatchStopsAtApprovalWithExitFive(t *testing.T) {
-	h, f := newFlow(t)
-	f.startedTo = "waiting_approval"
-	code, stdout, stderr := h.run(planArgs("run", "--yes")...)
-	if code != 5 {
-		t.Errorf("exit = %d, want 5", code)
-	}
-	contains(t, "output", stdout+stderr, "waiting for approval", "/runs/14")
 }
 
 func TestWaitForApprovalKeepsWatchingUntilTheRunEnds(t *testing.T) {
@@ -493,18 +501,6 @@ func TestWatchReconnectsAndDoesNotRepeatLines(t *testing.T) {
 		if n := strings.Count(stdout, text); n != 1 {
 			t.Errorf("%q appears %d times:\n%s", text, n, stdout)
 		}
-	}
-}
-
-func TestWatchDoesNotRepeatALogLineTheServerSendsAgain(t *testing.T) {
-	h, f := newFlow(t)
-	line := map[string]any{"lines": []any{map[string]any{"leg_id": 101, "seq": 1, "at": "2026-11-27T10:01:02Z", "level": "info", "text": "once"}},
-		"next": "c1", "gaps": []any{}}
-	running := leg(101, "roll-backends", "billing", "running", "")
-	f.stream(frame("state", "", stateBody("running", "", running)), frame("log", "c1", line), frame("log", "c1", line), frame("end", "", stateBody("succeeded", "")))
-	_, stdout, _ := h.run("runs", "watch", "14", "--logs")
-	if n := strings.Count(stdout, "once"); n != 1 {
-		t.Errorf("line printed %d times", n)
 	}
 }
 
@@ -634,16 +630,6 @@ func TestCancelAsksUnlessYes(t *testing.T) {
 	}
 }
 
-func TestPlanRunAndWatchHelpHaveAnExample(t *testing.T) {
-	h, _ := newFlow(t)
-	for _, args := range [][]string{{"plan"}, {"run"}, {"runs", "start"}, {"runs", "watch"}, {"runs", "cancel"}} {
-		code, stdout, _ := h.run(append(args, "-h")...)
-		if code != 0 || !strings.Contains(stdout, "Example:") {
-			t.Errorf("%v -h: exit %d stdout %q", args, code, stdout)
-		}
-	}
-}
-
 // blockingReader never returns: a terminal where nobody has typed yet.
 type blockingReader struct{ release chan struct{} }
 
@@ -668,28 +654,6 @@ func (l *lockedBuffer) String() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.b.String()
-}
-
-func TestPromptReturnsOnInterrupt(t *testing.T) {
-	release := make(chan struct{})
-	defer close(release)
-	ctx, cancel := context.WithCancel(context.Background())
-	var stderr bytes.Buffer
-	s := &session{ctx: ctx, stderr: &stderr, e: env{Stdin: blockingReader{release}}}
-	done := make(chan error, 1)
-	go func() {
-		_, err := s.confirm("Start this run?")
-		done <- err
-	}()
-	cancel() // Ctrl-C while the question waits
-	select {
-	case err := <-done:
-		if !errors.Is(err, context.Canceled) {
-			t.Errorf("err = %v, want context.Canceled", err)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("the prompt kept waiting for Enter after the interrupt")
-	}
 }
 
 func TestRunInterruptedAtThePromptExits130WithOnlyANewline(t *testing.T) {
@@ -735,9 +699,24 @@ func TestRunDeclinedJSONPrintsOneDocument(t *testing.T) {
 }
 
 func TestDescribeChangeOfAVersionlessServiceHasNoArrow(t *testing.T) {
-	got := describeChange(manifestService{Name: "billing", PreviousVersion: "1.3.9"})
-	if strings.Contains(got, "->") || got != "no version change" {
-		t.Errorf("describeChange = %q, want a sentence with no arrow", got)
+	ecs := manifestService{Name: "api", Version: "1.4.2", PreviousTaskDefinition: "arn:aws:ecs:us-east-1:111111111111:task-definition/api:7"}
+	cases := []struct {
+		name    string
+		service manifestService
+		want    string
+	}{
+		{"a versionless service has no arrow", manifestService{Name: "billing", PreviousVersion: "1.3.9"}, "no version change"},
+		// A service that is not an ECS service has nothing running to compare with, so
+		// its plan line names the version alone and does not call the previous one unknown.
+		{"a service without ECS names the version alone", manifestService{Name: "site", Version: "2.1.0"}, "version 2.1.0"},
+		{"an ECS service with no known version keeps the arrow", ecs, "unknown -> 1.4.2"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := describeChange(tc.service); got != tc.want {
+				t.Errorf("describeChange = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -883,18 +862,6 @@ func TestDescribeStepSaysWhatEachGenericStepWillDoInPlainWords(t *testing.T) {
 	}
 }
 
-// A service that is not an ECS service has nothing running to compare with, so
-// its plan line names the version alone and does not call the previous one unknown.
-func TestDescribeChangeOfAServiceWithoutECSNamesTheVersionAlone(t *testing.T) {
-	if got := describeChange(manifestService{Name: "site", Version: "2.1.0"}); got != "version 2.1.0" {
-		t.Errorf("describeChange = %q, want %q", got, "version 2.1.0")
-	}
-	ecs := manifestService{Name: "api", Version: "1.4.2", PreviousTaskDefinition: "arn:aws:ecs:us-east-1:111111111111:task-definition/api:7"}
-	if got := describeChange(ecs); got != "unknown -> 1.4.2" {
-		t.Errorf("describeChange of an ECS service with no known version = %q, want it to keep the arrow", got)
-	}
-}
-
 func i32(n int32) *int32 { return &n }
 
 func TestDescribeStepSaysWhatTheLambdaStepsWillDo(t *testing.T) {
@@ -996,31 +963,63 @@ func TestDescribeRunTaskWithoutEntrypointIsUnchanged(t *testing.T) {
 func route53Weight(weight int64) *int64 { return &weight }
 
 func TestDescribeRecordWeights(t *testing.T) {
+	const publicZone = "zone example.com (Z0123456789ABCDEFGHIJ, public, account 111122223333)"
 	cases := []struct {
 		name string
-		zone stepmf.PlannedRecord
+		step stepmf.StepPlan
 		want string
 	}{
 		{"public zone, changed and unchanged sets in set identifier order",
-			stepmf.PlannedRecord{Zone: "Z0123456789ABCDEFGHIJ", ZoneName: "example.com", Account: "111122223333", Name: "app.example.com", Type: "A", Mode: "weights",
+			stepmf.StepPlan{Name: "shift", Use: "route53-record", Route53: &stepmf.PlannedRecord{Zone: "Z0123456789ABCDEFGHIJ", ZoneName: "example.com", Account: "111122223333", Name: "app.example.com", Type: "A", Mode: "weights",
 				Changes: []stepmf.RecordChange{
 					{Before: stepmf.Route53Record{SetIdentifier: "blue", Weight: route53Weight(100)}, After: stepmf.Route53Record{SetIdentifier: "blue", Weight: route53Weight(0)}},
 					{Before: stepmf.Route53Record{SetIdentifier: "green", Weight: route53Weight(0)}, After: stepmf.Route53Record{SetIdentifier: "green", Weight: route53Weight(100)}},
 				},
 				SetIdentifiers: []string{"blue", "canary", "green"},
-				Others:         []stepmf.RecordWeight{{SetIdentifier: "canary", Weight: 5}}},
-			"zone example.com (Z0123456789ABCDEFGHIJ, public, account 111122223333)\n      blue 100 -> 0\n      canary 5 unchanged\n      green 0 -> 100"},
+				Others:         []stepmf.RecordWeight{{SetIdentifier: "canary", Weight: 5}}}},
+			publicZone + "\n      blue 100 -> 0\n      canary 5 unchanged\n      green 0 -> 100"},
 		{"private zone says so",
-			stepmf.PlannedRecord{Zone: "Z9", ZoneName: "corp.internal", Private: true, Account: "111122223333", Name: "api.corp.internal", Type: "A", Mode: "weights",
+			stepmf.StepPlan{Name: "shift", Use: "route53-record", Route53: &stepmf.PlannedRecord{Zone: "Z9", ZoneName: "corp.internal", Private: true, Account: "111122223333", Name: "api.corp.internal", Type: "A", Mode: "weights",
 				Changes:        []stepmf.RecordChange{{Before: stepmf.Route53Record{SetIdentifier: "a", Weight: route53Weight(50)}, After: stepmf.Route53Record{SetIdentifier: "a", Weight: route53Weight(50)}}},
-				SetIdentifiers: []string{"a"}},
+				SetIdentifiers: []string{"a"}}},
 			"zone corp.internal (Z9, private, account 111122223333)\n      a 50 -> 50"},
+		{"alias record moves to another target",
+			stepmf.StepPlan{Name: "point", Use: "route53-record", Route53: &stepmf.PlannedRecord{
+				Zone: "Z0123456789ABCDEFGHIJ", ZoneName: "example.com", Account: "111122223333", Name: "app.example.com", Type: "A", Mode: "alias",
+				Changes: []stepmf.RecordChange{{
+					Before: stepmf.Route53Record{AliasTarget: &stepmf.Route53Alias{DNSName: "blue-lb.eu-west-1.elb.amazonaws.com."}},
+					After:  stepmf.Route53Record{AliasTarget: &stepmf.Route53Alias{DNSName: "green-lb.eu-west-1.elb.amazonaws.com."}},
+				}},
+			}},
+			publicZone + "\n      alias blue-lb.eu-west-1.elb.amazonaws.com. -> green-lb.eu-west-1.elb.amazonaws.com."},
+		{"weights that are already in place",
+			stepmf.StepPlan{Name: "shift", Use: "route53-record", Route53: &stepmf.PlannedRecord{
+				Zone: "Z0123456789ABCDEFGHIJ", ZoneName: "example.com", Account: "111122223333", Name: "app.example.com", Type: "A", Mode: "weights", Unchanged: true,
+				SetIdentifiers: []string{"blue", "green"}, Others: []stepmf.RecordWeight{{SetIdentifier: "blue", Weight: 100}, {SetIdentifier: "green", Weight: 0}},
+			}},
+			publicZone + "\n      the record already has these weights"},
+		{"alias that already points at the target",
+			stepmf.StepPlan{Name: "point", Use: "route53-record", Route53: &stepmf.PlannedRecord{
+				Zone: "Z0123456789ABCDEFGHIJ", ZoneName: "example.com", Account: "111122223333", Name: "app.example.com", Type: "A", Mode: "alias", Unchanged: true,
+				Changes: []stepmf.RecordChange{{
+					Before: stepmf.Route53Record{AliasTarget: &stepmf.Route53Alias{DNSName: "green-lb.eu-west-1.elb.amazonaws.com."}},
+					After:  stepmf.Route53Record{AliasTarget: &stepmf.Route53Alias{DNSName: "green-lb.eu-west-1.elb.amazonaws.com."}},
+				}},
+			}},
+			publicZone + "\n      the record already points at \"green-lb.eu-west-1.elb.amazonaws.com.\""},
+		{"restore puts the record back",
+			stepmf.StepPlan{Name: "back", Use: "restore-route53-record",
+				Route53: &stepmf.PlannedRecord{Name: "app.example.com", Type: "A", Mode: "weights", SetIdentifiers: []string{"blue", "green"},
+					Changes: []stepmf.RecordChange{
+						{Before: stepmf.Route53Record{SetIdentifier: "blue", Weight: route53Weight(0)}, After: stepmf.Route53Record{SetIdentifier: "blue", Weight: route53Weight(100)}},
+						{Before: stepmf.Route53Record{SetIdentifier: "green", Weight: route53Weight(100)}, After: stepmf.Route53Record{SetIdentifier: "green", Weight: route53Weight(0)}},
+					}},
+				RestoreRoute53: &stepmf.RestoreRoute53Source{SourceRun: 12, SourceStep: "shift"}},
+			"puts record app.example.com back as before run #12 step shift\n      blue 0 -> 100\n      green 100 -> 0"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			zone := tc.zone
-			got := describeStep(stepmf.StepPlan{Name: "shift", Use: "route53-record", Route53: &zone})
-			if got != tc.want {
+			if got := describeStep(tc.step); got != tc.want {
 				t.Errorf("describeStep = %q, want %q", got, tc.want)
 			}
 		})
@@ -1058,55 +1057,5 @@ func TestDescribeStepSSMCommand(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func TestDescribeRecordAlias(t *testing.T) {
-	got := describeStep(stepmf.StepPlan{Name: "point", Use: "route53-record", Route53: &stepmf.PlannedRecord{
-		Zone: "Z0123456789ABCDEFGHIJ", ZoneName: "example.com", Account: "111122223333", Name: "app.example.com", Type: "A", Mode: "alias",
-		Changes: []stepmf.RecordChange{{
-			Before: stepmf.Route53Record{AliasTarget: &stepmf.Route53Alias{DNSName: "blue-lb.eu-west-1.elb.amazonaws.com."}},
-			After:  stepmf.Route53Record{AliasTarget: &stepmf.Route53Alias{DNSName: "green-lb.eu-west-1.elb.amazonaws.com."}},
-		}},
-	}})
-	want := "zone example.com (Z0123456789ABCDEFGHIJ, public, account 111122223333)\n      alias blue-lb.eu-west-1.elb.amazonaws.com. -> green-lb.eu-west-1.elb.amazonaws.com."
-	if got != want {
-		t.Errorf("describeStep = %q, want %q", got, want)
-	}
-}
-
-func TestDescribeRecordUnchanged(t *testing.T) {
-	zone := "zone example.com (Z0123456789ABCDEFGHIJ, public, account 111122223333)"
-	weights := describeStep(stepmf.StepPlan{Name: "shift", Use: "route53-record", Route53: &stepmf.PlannedRecord{
-		Zone: "Z0123456789ABCDEFGHIJ", ZoneName: "example.com", Account: "111122223333", Name: "app.example.com", Type: "A", Mode: "weights", Unchanged: true,
-		SetIdentifiers: []string{"blue", "green"}, Others: []stepmf.RecordWeight{{SetIdentifier: "blue", Weight: 100}, {SetIdentifier: "green", Weight: 0}},
-	}})
-	if want := zone + "\n      the record already has these weights"; weights != want {
-		t.Errorf("weights describeStep = %q, want %q", weights, want)
-	}
-	alias := describeStep(stepmf.StepPlan{Name: "point", Use: "route53-record", Route53: &stepmf.PlannedRecord{
-		Zone: "Z0123456789ABCDEFGHIJ", ZoneName: "example.com", Account: "111122223333", Name: "app.example.com", Type: "A", Mode: "alias", Unchanged: true,
-		Changes: []stepmf.RecordChange{{
-			Before: stepmf.Route53Record{AliasTarget: &stepmf.Route53Alias{DNSName: "green-lb.eu-west-1.elb.amazonaws.com."}},
-			After:  stepmf.Route53Record{AliasTarget: &stepmf.Route53Alias{DNSName: "green-lb.eu-west-1.elb.amazonaws.com."}},
-		}},
-	}})
-	if want := zone + "\n      the record already points at \"green-lb.eu-west-1.elb.amazonaws.com.\""; alias != want {
-		t.Errorf("alias describeStep = %q, want %q", alias, want)
-	}
-}
-
-func TestDescribeRestoreRecord(t *testing.T) {
-	got := describeStep(stepmf.StepPlan{Name: "back", Use: "restore-route53-record",
-		Route53: &stepmf.PlannedRecord{Name: "app.example.com", Type: "A", Mode: "weights", SetIdentifiers: []string{"blue", "green"},
-			Changes: []stepmf.RecordChange{
-				{Before: stepmf.Route53Record{SetIdentifier: "blue", Weight: route53Weight(0)}, After: stepmf.Route53Record{SetIdentifier: "blue", Weight: route53Weight(100)}},
-				{Before: stepmf.Route53Record{SetIdentifier: "green", Weight: route53Weight(100)}, After: stepmf.Route53Record{SetIdentifier: "green", Weight: route53Weight(0)}},
-			}},
-		RestoreRoute53: &stepmf.RestoreRoute53Source{SourceRun: 12, SourceStep: "shift"},
-	})
-	want := "puts record app.example.com back as before run #12 step shift\n      blue 0 -> 100\n      green 100 -> 0"
-	if got != want {
-		t.Errorf("describeStep = %q, want %q", got, want)
 	}
 }

@@ -135,45 +135,26 @@ describe('the result of an ssm-command leg', () => {
 })
 
 describe('the outputs of a step', () => {
-  it('lists what each leg wrote, and nothing for a leg that wrote none', () => {
-    const legs = standardLegs(['billing', 'web'], { revalidate: 'succeeded' }, ['build'])
+  it.each([
+    ['lists what each leg wrote, and nothing for a leg that wrote none', 901, 'build', 'run-code', { bundle: '3fa9c1', number: '42' }, 'Outputs: bundle=3fa9c1, number=42'],
+    ['lists what a lambda-deploy leg gave, in the order of the leg', 902, 'deploy-fn', 'lambda-deploy', { version: '7', code_sha256: 'abc=' }, 'Outputs: version=7, code_sha256=abc='],
+  ])('%s', (_name, id, stepName, use, outputs, text) => {
+    const legs = standardLegs(['billing', 'web'], { revalidate: 'succeeded' }, [stepName])
     const run = buildRun({
-      id: 901,
+      id,
       job: 3,
       environment: 'hetzner-01',
       state: 'running',
       services: {},
-      steps: [{ name: 'build', use: 'run-code' }],
-      legs: legs.map((leg) => (leg.service === 'billing' ? { ...leg, state: 'succeeded' as const, outputs: { bundle: '3fa9c1', number: '42' } } : leg)),
+      steps: [{ name: stepName, use }],
+      legs: legs.map((leg) => (leg.service === 'billing' ? { ...leg, state: 'succeeded' as const, outputs } : leg)),
       requestedBy: { id: 3, name: 'Omer Katz' },
       createdAt: '2026-11-27T11:48:00Z',
       startedAt: '2026-11-27T11:50:00Z',
     })
-    render(<RunProgress run={run} scope={{ kind: 'step', step: 'build' }} onSelect={() => {}} />)
-    const rows = within(screen.getByRole('table', { name: 'build legs' }))
-    expect(rows.getByText('billing').closest('tr')).toHaveTextContent('Outputs: bundle=3fa9c1, number=42')
-    expect(rows.getByText('web').closest('tr')).not.toHaveTextContent('Outputs')
-  })
-})
-
-describe('the outputs of an action that is not run-code', () => {
-  it('lists what a lambda-deploy leg gave, in the order of the leg', () => {
-    const legs = standardLegs(['billing', 'web'], { revalidate: 'succeeded' }, ['deploy-fn'])
-    const run = buildRun({
-      id: 902,
-      job: 3,
-      environment: 'hetzner-01',
-      state: 'running',
-      services: {},
-      steps: [{ name: 'deploy-fn', use: 'lambda-deploy' }],
-      legs: legs.map((leg) => (leg.service === 'billing' ? { ...leg, state: 'succeeded' as const, outputs: { version: '7', code_sha256: 'abc=' } } : leg)),
-      requestedBy: { id: 3, name: 'Omer Katz' },
-      createdAt: '2026-11-27T11:48:00Z',
-      startedAt: '2026-11-27T11:50:00Z',
-    })
-    render(<RunProgress run={run} scope={{ kind: 'step', step: 'deploy-fn' }} onSelect={() => {}} />)
-    const rows = within(screen.getByRole('table', { name: 'deploy-fn legs' }))
-    expect(rows.getByText('billing').closest('tr')).toHaveTextContent('Outputs: version=7, code_sha256=abc=')
+    render(<RunProgress run={run} scope={{ kind: 'step', step: stepName }} onSelect={() => {}} />)
+    const rows = within(screen.getByRole('table', { name: `${stepName} legs` }))
+    expect(rows.getByText('billing').closest('tr')).toHaveTextContent(text)
     expect(rows.getByText('web').closest('tr')).not.toHaveTextContent('Outputs')
   })
 })

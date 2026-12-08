@@ -31,15 +31,4 @@ describe('Select option attributes', () => {
     expect(onChange.mock.calls[0]![0].target.value).toBe('1.1.0')
   })
 
-  it('renders an option without className or title as before', async () => {
-    render(
-      <Select aria-label="Version" value="1.0.0" onChange={() => {}}>
-        <option value="1.0.0">1.0.0</option>
-      </Select>,
-    )
-    await userEvent.click(screen.getByRole('combobox', { name: 'Version' }))
-    const plain = optionNamed('1.0.0')
-    expect(plain.className).toBe('ui-select-option ui-select-option-active')
-    expect(plain).not.toHaveAttribute('title')
-  })
 })

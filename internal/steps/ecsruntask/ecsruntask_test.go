@@ -50,14 +50,6 @@ func TestRunTaskCopiesACapacityProviderStrategyInsteadOfALaunchType(t *testing.T
 	}
 }
 
-func TestRunTaskRunsTheCurrentRevisionUnchangedWithoutAVersion(t *testing.T) {
-	f := newFixture(t)
-	f.want(f.run(), "succeeded")
-	if f.aws.called("ecs:RegisterTaskDefinition") != 0 || aws.ToString(f.aws.runInputs[0].TaskDefinition) != taskDef {
-		t.Errorf("calls: %v", f.aws.calls)
-	}
-}
-
 func TestRunTaskWithAVersionRegistersARevisionWithItsImageAndRunsThat(t *testing.T) {
 	f := newFixture(t)
 	f.withNewRevision()
@@ -80,19 +72,6 @@ func TestRunTaskWithAVersionRegistersARevisionWithItsImageAndRunsThat(t *testing
 	}
 	if got := aws.ToString(f.aws.runInputs[0].TaskDefinition); got != "arn:aws:ecs:eu-west-1:111111111111:task-definition/web:2" {
 		t.Errorf("the task ran %q, not the new revision", got)
-	}
-}
-
-func TestRunTaskAdoptsTheRevisionAnEarlierAttemptRegisteredInsteadOfRegisteringAnother(t *testing.T) {
-	f := newFixture(t)
-	f.withNewRevision()
-	f.env.Attempt = 2
-	f.presetOp("register-task-definition", "register-task-definition:5001", "intended", "")
-	const earlier = "arn:aws:ecs:eu-west-1:111111111111:task-definition/web:8"
-	f.aws.addDef(earlier, f.aws.defs[taskDef], stampTags(runID, legID, "migrate"))
-	f.want(f.run(), "succeeded")
-	if f.aws.called("ecs:RegisterTaskDefinition") != 0 || aws.ToString(f.aws.runInputs[0].TaskDefinition) != earlier {
-		t.Errorf("calls: %v; ran %q", f.aws.calls, aws.ToString(f.aws.runInputs[0].TaskDefinition))
 	}
 }
 
@@ -227,9 +206,14 @@ func TestRunTaskTakeoverAfterAnIntendedStartAdoptsTheTaskWithoutCallingRunTask(t
 	f.env.Attempt = 2
 	f.presetOp("run-task", "run-task:5001", "intended", "")
 	arn := f.startedTask(1)
-	f.want(f.run(), "succeeded")
+	out := f.run()
+	f.want(out, "succeeded")
 	if f.aws.called("ecs:RunTask") != 0 {
 		t.Errorf("a second task was started: %v", f.aws.calls)
+	}
+	// After a takeover the output is the task the leg followed, not one it started.
+	if out.Outputs["task_id"] != taskID(arn) || out.Outputs["exit_code"] != "0" {
+		t.Errorf("outputs = %v, want the id of %s", out.Outputs, arn)
 	}
 	// The adopted task is the one the leg waited for.
 	f.aws.mu.Lock()
@@ -526,29 +510,41 @@ func TestRunTaskTimeoutOfAnAdoptedTaskCountsFromItsCreation(t *testing.T) {
 // A cancel or the timeout on a task something else is already stopping sends no
 // stop of its own; the task's real stop decides.
 func TestRunTaskCancelOnATaskAlreadyStoppingSendsNoStopAndJudgesItsRealStop(t *testing.T) {
-	f := newFixture(t)
-	f.aws.deprovision = 3
-	f.aws.onCall = func(api string) {
-		for _, task := range f.aws.tasks {
-			if api == "ecs:DescribeTasks" && task.stopping {
-				f.env.SetCancel(true)
+	cases := []struct {
+		name  string
+		setup func(f *fixture)
+	}{
+		{
+			name: "cancel",
+			setup: func(f *fixture) {
+				f.aws.deprovision = 3
+				f.aws.onCall = func(api string) {
+					for _, task := range f.aws.tasks {
+						if api == "ecs:DescribeTasks" && task.stopping {
+							f.env.SetCancel(true)
+						}
+					}
+				}
+			},
+		},
+		{
+			name: "timeout",
+			setup: func(f *fixture) {
+				f.timeout = time.Minute
+				f.aws.runsFor = 11
+				f.aws.deprovision = 6
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			tc.setup(f)
+			f.want(f.run(), "succeeded")
+			if f.aws.called("ecs:StopTask") != 0 {
+				t.Errorf("calls: %v\n%s", f.aws.calls, f.log())
 			}
-		}
-	}
-	f.want(f.run(), "succeeded")
-	if f.aws.called("ecs:StopTask") != 0 {
-		t.Errorf("calls: %v\n%s", f.aws.calls, f.log())
-	}
-}
-
-func TestRunTaskTimeoutOnATaskAlreadyStoppingSendsNoStopAndJudgesItsRealStop(t *testing.T) {
-	f := newFixture(t)
-	f.timeout = time.Minute
-	f.aws.runsFor = 11
-	f.aws.deprovision = 6
-	f.want(f.run(), "succeeded")
-	if f.aws.called("ecs:StopTask") != 0 {
-		t.Errorf("calls: %v\n%s", f.aws.calls, f.log())
+		})
 	}
 }
 
@@ -809,17 +805,49 @@ func TestEntrypointRegistersRevision(t *testing.T) {
 	}
 }
 
-func TestEntrypointWithVersion(t *testing.T) {
-	f := newFixture(t)
-	f.withNewRevision()
-	f.plan.Entrypoint = []string{"poetry"}
-	f.want(f.run(), "succeeded")
-	if len(f.aws.registered) != 1 {
-		t.Fatalf("calls: %v", f.aws.calls)
+func TestEntrypointRevisionImageAndVersionTag(t *testing.T) {
+	cases := []struct {
+		name            string
+		withNewRevision bool
+		wantImage       string
+		noVersionTag    bool
+	}{
+		{
+			name:            "with a version the image is pinned by digest",
+			withNewRevision: true,
+			wantImage:       repoURI + "@" + digest,
+		},
+		{
+			name:         "a revision copied from one without a version tag gets none",
+			noVersionTag: true,
+		},
 	}
-	container := f.aws.registered[0].ContainerDefinitions[0]
-	if strings.Join(container.EntryPoint, " ") != "poetry" || aws.ToString(container.Image) != repoURI+"@"+digest {
-		t.Errorf("entrypoint %v, image %q", container.EntryPoint, aws.ToString(container.Image))
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			if tc.withNewRevision {
+				f.withNewRevision()
+			}
+			f.plan.Entrypoint = []string{"poetry"}
+			f.want(f.run(), "succeeded")
+			if len(f.aws.registered) != 1 {
+				t.Fatalf("calls: %v", f.aws.calls)
+			}
+			container := f.aws.registered[0].ContainerDefinitions[0]
+			if strings.Join(container.EntryPoint, " ") != "poetry" {
+				t.Errorf("entrypoint %v", container.EntryPoint)
+			}
+			if tc.wantImage != "" && aws.ToString(container.Image) != tc.wantImage {
+				t.Errorf("image %q, want %q", aws.ToString(container.Image), tc.wantImage)
+			}
+			if tc.noVersionTag {
+				for _, tag := range f.aws.registered[0].Tags {
+					if aws.ToString(tag.Key) == "yumdrake:version" {
+						t.Errorf("version tag %q on a revision copied from one without", aws.ToString(tag.Value))
+					}
+				}
+			}
+		})
 	}
 }
 
@@ -932,25 +960,50 @@ func TestTakeoverFollowsTheSavedTaskAndDeregistersTheRevisionInTheProgress(t *te
 	}
 }
 
-func TestACopiedRevisionWithoutAVersionTagGetsNone(t *testing.T) {
-	f := newFixture(t)
-	f.plan.Entrypoint = []string{"poetry"}
-	f.want(f.run(), "succeeded")
-	for _, tag := range f.aws.registered[0].Tags {
-		if aws.ToString(tag.Key) == "yumdrake:version" {
-			t.Errorf("version tag %q on a revision copied from one without", aws.ToString(tag.Value))
-		}
-	}
-}
-
 func TestTakeoverThatLostItsCheckpointAdoptsTheTaggedRevisionAndDeregistersIt(t *testing.T) {
-	f := newFixture(t)
-	f.plan.Entrypoint = []string{"poetry"}
-	f.env.Attempt = 2
-	f.presetOp("register-task-definition", "register-task-definition:5001", "intended", "")
-	f.aws.addDef(oneOffRevision, f.aws.defs[taskDef], stampTags(runID, legID, "migrate"))
-	f.want(f.run(), "succeeded")
-	if f.aws.called("ecs:RegisterTaskDefinition") != 0 || len(f.aws.deregistered) != 1 || f.aws.deregistered[0] != oneOffRevision {
-		t.Errorf("calls: %v; deregistered %v", f.aws.calls, f.aws.deregistered)
+	cases := []struct {
+		name             string
+		entrypoint       bool
+		withNewRevision  bool
+		tagged           string
+		wantRan          string
+		wantDeregistered string
+	}{
+		{
+			name:            "a version: the run uses the revision an earlier attempt registered",
+			withNewRevision: true,
+			tagged:          "arn:aws:ecs:eu-west-1:111111111111:task-definition/web:8",
+			wantRan:         "arn:aws:ecs:eu-west-1:111111111111:task-definition/web:8",
+		},
+		{
+			name:             "an entrypoint: the one-off revision is adopted and deregistered",
+			entrypoint:       true,
+			tagged:           oneOffRevision,
+			wantDeregistered: oneOffRevision,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			if tc.withNewRevision {
+				f.withNewRevision()
+			}
+			if tc.entrypoint {
+				f.plan.Entrypoint = []string{"poetry"}
+			}
+			f.env.Attempt = 2
+			f.presetOp("register-task-definition", "register-task-definition:5001", "intended", "")
+			f.aws.addDef(tc.tagged, f.aws.defs[taskDef], stampTags(runID, legID, "migrate"))
+			f.want(f.run(), "succeeded")
+			if f.aws.called("ecs:RegisterTaskDefinition") != 0 {
+				t.Errorf("calls: %v", f.aws.calls)
+			}
+			if tc.wantRan != "" && aws.ToString(f.aws.runInputs[0].TaskDefinition) != tc.wantRan {
+				t.Errorf("calls: %v; ran %q", f.aws.calls, aws.ToString(f.aws.runInputs[0].TaskDefinition))
+			}
+			if tc.wantDeregistered != "" && (len(f.aws.deregistered) != 1 || f.aws.deregistered[0] != tc.wantDeregistered) {
+				t.Errorf("deregistered %v", f.aws.deregistered)
+			}
+		})
 	}
 }

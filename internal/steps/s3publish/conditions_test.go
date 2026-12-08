@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/rcss-labs/yumdrake/internal/manifest"
+	"github.com/rcss-labs/yumdrake/internal/queue"
 )
 
 // archived reads the archive a result points to.
@@ -38,39 +39,59 @@ func (f *fixture) archived(res Result) (map[string]ObjectMeta, map[string]string
 // ---- headers of unchanged files (point 8) ----
 
 func TestAChangedCacheControlRuleReuploadsAnIdenticalFile(t *testing.T) {
-	f := newFixture(t)
-	f.live(map[string]string{"app.js": "js", "index.html": "<html>"}) // as published under the old rules: no cache header
-	f.plan.CacheControl = []manifest.CacheHeader{{Match: "*.js", Value: "public, max-age=31536000, immutable"}}
-	f.folder(map[string]string{"app.js": "js", "index.html": "<html>"})
-	out := f.run()
-	f.want(out, "succeeded")
-	res := f.result(out)
-	if res.Uploaded != 1 || res.Unchanged != 1 {
-		t.Errorf("result = %+v, want the identical app.js uploaded again for its header and index.html left alone", res)
+	cases := []struct {
+		name  string
+		setup func(f *fixture)
+		check func(t *testing.T, f *fixture, out queue.Outcome)
+	}{
+		{
+			name: "cache-control rule changed",
+			setup: func(f *fixture) {
+				f.live(map[string]string{"app.js": "js", "index.html": "<html>"}) // as published under the old rules: no cache header
+				f.plan.CacheControl = []manifest.CacheHeader{{Match: "*.js", Value: "public, max-age=31536000, immutable"}}
+				f.folder(map[string]string{"app.js": "js", "index.html": "<html>"})
+			},
+			check: func(t *testing.T, f *fixture, out queue.Outcome) {
+				res := f.result(out)
+				if res.Uploaded != 1 || res.Unchanged != 1 {
+					t.Errorf("result = %+v, want the identical app.js uploaded again for its header and index.html left alone", res)
+				}
+				if o, _ := f.world.get(dstAccount, siteBucket+"/live/app.js"); o.cacheControl != "public, max-age=31536000, immutable" {
+					t.Errorf("app.js cache control = %q", o.cacheControl)
+				}
+				if !strings.Contains(f.logText(), "1 files only need new headers") {
+					t.Errorf("the log does not count them:\n%s", f.logText())
+				}
+				metas, _ := f.archived(res)
+				if metas["app.js"].Reason != "overwritten" {
+					t.Errorf("the replaced header copy is not archived as overwritten: %+v", metas)
+				}
+			},
+		},
+		{
+			name: "content type changed",
+			setup: func(f *fixture) {
+				f.world.putObject(dstAccount, siteBucket+"/live/index.html", object{data: []byte("<html>"), etag: etagOf([]byte("<html>")), contentType: "binary/octet-stream"})
+				f.folder(map[string]string{"index.html": "<html>"})
+			},
+			check: func(t *testing.T, f *fixture, out queue.Outcome) {
+				if res := f.result(out); res.Uploaded != 1 {
+					t.Errorf("result = %+v", res)
+				}
+				if o, _ := f.world.get(dstAccount, siteBucket+"/live/index.html"); o.contentType != "text/html; charset=utf-8" {
+					t.Errorf("content type = %q", o.contentType)
+				}
+			},
+		},
 	}
-	if o, _ := f.world.get(dstAccount, siteBucket+"/live/app.js"); o.cacheControl != "public, max-age=31536000, immutable" {
-		t.Errorf("app.js cache control = %q", o.cacheControl)
-	}
-	if !strings.Contains(f.logText(), "1 files only need new headers") {
-		t.Errorf("the log does not count them:\n%s", f.logText())
-	}
-	metas, _ := f.archived(res)
-	if metas["app.js"].Reason != "overwritten" {
-		t.Errorf("the replaced header copy is not archived as overwritten: %+v", metas)
-	}
-}
-
-func TestAChangedContentTypeReuploadsAnIdenticalFile(t *testing.T) {
-	f := newFixture(t)
-	f.world.putObject(dstAccount, siteBucket+"/live/index.html", object{data: []byte("<html>"), etag: etagOf([]byte("<html>")), contentType: "binary/octet-stream"})
-	f.folder(map[string]string{"index.html": "<html>"})
-	out := f.run()
-	f.want(out, "succeeded")
-	if res := f.result(out); res.Uploaded != 1 {
-		t.Errorf("result = %+v", res)
-	}
-	if o, _ := f.world.get(dstAccount, siteBucket+"/live/index.html"); o.contentType != "text/html; charset=utf-8" {
-		t.Errorf("content type = %q", o.contentType)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			tc.setup(f)
+			out := f.run()
+			f.want(out, "succeeded")
+			tc.check(t, f, out)
+		})
 	}
 }
 

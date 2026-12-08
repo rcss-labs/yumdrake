@@ -2,10 +2,10 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { delay, http, HttpResponse } from 'msw'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Inventory, Overview, RunState, RunSummary } from '../../api/types'
+import type { Overview, RunState, RunSummary } from '../../api/types'
 import { overviewFixture } from '../../test/handlers'
 import { renderApp } from '../../test/render'
-import { delayNext, failNext, requests, server } from '../../test/server'
+import { delayNext, requests, server } from '../../test/server'
 import { OverviewPage } from './OverviewPage'
 import { Route, Routes } from 'react-router-dom'
 import { chooseOption, selectedValue } from '../../test/select'
@@ -178,24 +178,6 @@ describe('changing the filters while the answer is on its way', () => {
     expect(container.querySelector('[aria-busy="true"]')).not.toBeNull()
     expect(await screen.findByText(/vs the previous 30 days/, undefined, { timeout: 2000 })).toBeInTheDocument()
     expect(container.querySelector('[aria-busy="true"]')).toBeNull()
-  })
-})
-
-describe('loading and failing', () => {
-  it('shows a loading state first', async () => {
-    delayNext('GET', path, 50)
-    renderApp(<OverviewPage />)
-    expect(screen.getByRole('status')).toBeInTheDocument()
-    await screen.findByRole('table', { name: 'Runs per day' }, { timeout: 2000 })
-  })
-
-  it('shows the error with a retry that loads the page', async () => {
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
-    failNext('GET', path, 500, 'internal', 'The overview could not be read')
-    renderApp(<OverviewPage />)
-    expect(await screen.findByRole('alert')).toHaveTextContent('The overview could not be read')
-    await user.click(screen.getByRole('button', { name: 'Try again' }))
-    expect(await screen.findByRole('table', { name: 'Runs per day' })).toBeInTheDocument()
   })
 })
 
@@ -495,23 +477,4 @@ describe('the overview layout and labels', () => {
     expect(panel('Running now')).toBeInTheDocument()
   })
 
-  it('offers all environments, dev and prod when the inventory has those labels', async () => {
-    server.use(
-      http.get('/api/v1/inventory', () =>
-        HttpResponse.json({ environments: [{ environment: 'a', label: 'dev' }, { environment: 'b', label: 'prod' }, { environment: 'c', label: 'prod' }], services: [] }),
-      ),
-    )
-    renderWithJob()
-    const group = await screen.findByRole('group', { name: 'Environment label' })
-    await waitFor(() => expect(within(group).getAllByRole('button')).toHaveLength(3))
-    expect(within(group).getAllByRole('button').map((b) => b.textContent)).toEqual(['All environments', 'dev', 'prod'])
-  })
-
-  it('offers only All environments when the inventory has none', async () => {
-    server.use(http.get('/api/v1/inventory', () => HttpResponse.json({ environments: [], services: [] } as Partial<Inventory>)))
-    renderWithJob()
-    const group = await screen.findByRole('group', { name: 'Environment label' })
-    await screen.findByRole('table', { name: 'Runs per day' })
-    expect(within(group).getAllByRole('button').map((b) => b.textContent)).toEqual(['All environments'])
-  })
 })

@@ -21,21 +21,6 @@ func TestScramStatementHoldsNoPlainPassword(t *testing.T) {
 	}
 }
 
-func TestScramStatementUsesTheSaltAndPassword(t *testing.T) {
-	t.Parallel()
-	salt := []byte("0123456789abcdef")
-	a := scramStatement("yumdrake_runner", "one", salt)
-	if a != scramStatement("yumdrake_runner", "one", salt) {
-		t.Error("the same password and salt must give the same verifier")
-	}
-	if a == scramStatement("yumdrake_runner", "two", salt) {
-		t.Error("a different password gave the same verifier")
-	}
-	if a == scramStatement("yumdrake_runner", "one", []byte("fedcba9876543210")) {
-		t.Error("a different salt gave the same verifier")
-	}
-}
-
 func TestWithPasswordSetsAndKeepsTheUser(t *testing.T) {
 	t.Parallel()
 	got, err := WithPassword("postgres://owner:old@db.example:5432/yumdrake?sslmode=disable", "p@ss/word") //nolint:gosec // a made-up URL

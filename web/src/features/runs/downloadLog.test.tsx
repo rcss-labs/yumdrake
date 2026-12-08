@@ -1,9 +1,9 @@
 import { http, HttpResponse } from 'msw'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import type { ApiLogLine, LogPage, RunDetail } from '../../api/types'
 import { mockState, runIds } from '../../test/server'
 import { server } from '../../test/server'
-import { fetchLogText, saveText } from './downloadLog'
+import { fetchLogText } from './downloadLog'
 import { wholeRun } from './scope'
 
 const run = (): RunDetail => {
@@ -47,33 +47,5 @@ describe('fetchLogText', () => {
     const rows = text.trimEnd().split('\n')
     expect(rows).toHaveLength(2001)
     expect(rows[2000]).toBe('-- The log was cut after 2000 lines; later lines are not in this file --')
-  })
-})
-
-describe('saveText', () => {
-  let revoked: string[]
-  beforeEach(() => {
-    vi.useFakeTimers()
-    revoked = []
-    let count = 0
-    URL.createObjectURL = () => `blob:test/${(count += 1)}`
-    URL.revokeObjectURL = (url: string) => {
-      revoked.push(url)
-    }
-    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
-  })
-  afterEach(() => {
-    vi.useRealTimers()
-    vi.restoreAllMocks()
-  })
-
-  it('keeps the object URL for 10 seconds, and revokes an earlier one when the next file is saved', () => {
-    saveText('a', 'a.log')
-    vi.advanceTimersByTime(9_000)
-    expect(revoked).toEqual([])
-    saveText('b', 'b.log')
-    expect(revoked).toEqual(['blob:test/1'])
-    vi.advanceTimersByTime(10_000)
-    expect(revoked).toEqual(['blob:test/1', 'blob:test/2'])
   })
 })

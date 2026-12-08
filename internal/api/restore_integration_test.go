@@ -78,6 +78,18 @@ func TestRestoreAndRerunEndpointsPermissionsAndAudit(t *testing.T) {
 				if got["auto_start"] != false {
 					t.Errorf("auto_start = %v, a restore never starts by itself", got["auto_start"])
 				}
+				// The run list serves restore_of too: the source on the restore, null on the source.
+				if code, list := f.get(f.adminToken, "/api/v1/runs?limit=50"); code != http.StatusOK {
+					t.Fatalf("list runs = %d", code)
+				} else {
+					byID := map[float64]any{}
+					for _, r := range list["runs"].([]any) {
+						byID[r.(map[string]any)["id"].(float64)] = r.(map[string]any)["restore_of"]
+					}
+					if byID[got["id"].(float64)] != float64(source) || byID[float64(source)] != nil {
+						t.Errorf("restore_of by run = %v, want the source on the restore and null on the source", byID)
+					}
+				}
 				legs, _ := got["legs"].([]any)
 				services := map[string]bool{}
 				for _, l := range legs {
@@ -238,27 +250,6 @@ func TestPlanViewServesRestoreFields(t *testing.T) {
 	item := service["config"].([]any)[0].(map[string]any)
 	if _, present := service["target_task_definition"]; present || item["not_restored"] != nil {
 		t.Errorf("a deploy plan serves restore fields: %s", plain)
-	}
-}
-
-func TestRunSummaryServesRestoreOf(t *testing.T) {
-	f := newRunFixture(t)
-	source := f.finishedRun("failed")
-	restorer := f.userWith("restorer", store.Grant{Action: "restore"})
-	code, created := f.post(restorer, runPath(source, "/restore"), map[string]any{})
-	if code != http.StatusCreated {
-		t.Fatalf("restore = %d %v", code, created)
-	}
-	if code, list := f.get(f.adminToken, "/api/v1/runs?limit=50"); code != http.StatusOK {
-		t.Fatalf("list runs = %d", code)
-	} else {
-		byID := map[float64]any{}
-		for _, r := range list["runs"].([]any) {
-			byID[r.(map[string]any)["id"].(float64)] = r.(map[string]any)["restore_of"]
-		}
-		if byID[created["id"].(float64)] != float64(source) || byID[float64(source)] != nil {
-			t.Errorf("restore_of by run = %v, want the source on the restore and null on the source", byID)
-		}
 	}
 }
 

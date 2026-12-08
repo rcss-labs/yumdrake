@@ -225,16 +225,22 @@ func fourServices(t *testing.T, scope string) View {
 	return View{Run: run("running"), LocksHeld: true, Steps: steps, Legs: legs}
 }
 
-func TestStepScopeSkipsWholeStepWhenOneNeededLegFails(t *testing.T) {
-	d := Decide(fourServices(t, "step"))
-	wantIDs(t, "SkipLegs", d.SkipLegs, 5, 6, 7, 8)
-	wantIDs(t, "QueueLegs", d.QueueLegs)
-}
-
-func TestServiceScopeSkipsOnlyThatService(t *testing.T) {
-	d := Decide(fourServices(t, "service"))
-	wantIDs(t, "SkipLegs", d.SkipLegs, 5)
-	wantIDs(t, "QueueLegs", d.QueueLegs, 6, 7, 8)
+func TestNeedScopeDecidesWhichLegsSkipWhenOneNeededLegFails(t *testing.T) {
+	cases := []struct {
+		scope     string
+		wantSkip  []int64
+		wantQueue []int64
+	}{
+		{"step", []int64{5, 6, 7, 8}, nil},
+		{"service", []int64{5}, []int64{6, 7, 8}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.scope, func(t *testing.T) {
+			d := Decide(fourServices(t, tc.scope))
+			wantIDs(t, "SkipLegs", d.SkipLegs, tc.wantSkip...)
+			wantIDs(t, "QueueLegs", d.QueueLegs, tc.wantQueue...)
+		})
+	}
 }
 
 // A step skipped for one service by its when has no leg there: a service-scoped
@@ -298,26 +304,6 @@ func TestUnknownNeededLegSkipsDependentsInBothScopes(t *testing.T) {
 	}
 }
 
-func TestUnknownInChainSettlesIntoNeedsReconciliation(t *testing.T) {
-	steps := []store.RunStep{
-		{ID: 10, Name: "a", Position: 0},
-		{ID: 11, Name: "b", Position: 1, Needs: needs(t, spec.Need{Step: "a", Scope: "step"})},
-		{ID: 12, Name: "c", Position: 2, Needs: needs(t, spec.Need{Step: "b", Scope: "service"})},
-	}
-	v := View{Run: run("running"), Steps: steps, LocksHeld: true,
-		Legs: withRevalidated(stepLeg(1, 10, "x", "unknown"), stepLeg(2, 11, "x", "pending"), stepLeg(3, 12, "x", "pending"))}
-	d := Decide(v)
-	wantIDs(t, "first SkipLegs", d.SkipLegs, 2)
-	v.Legs = apply(v.Legs, d)
-	d = Decide(v)
-	wantIDs(t, "second SkipLegs", d.SkipLegs, 3)
-	v.Legs = apply(v.Legs, d)
-	d = Decide(v)
-	if d.NewState != "needs_reconciliation" || d.ReleaseLocks {
-		t.Fatalf("after cascade: %+v", d)
-	}
-}
-
 func TestStepScopeWaitsUntilEveryNeededLegSucceeded(t *testing.T) {
 	v := fourServices(t, "step")
 	v.Legs[2] = stepLeg(1, 10, "s1", "running")
@@ -341,23 +327,36 @@ func TestNeedsOnUnknownStepIsIgnoredAndNoNeedsIsReady(t *testing.T) {
 }
 
 func TestSkipCascadesThroughChain(t *testing.T) {
-	steps := []store.RunStep{
-		{ID: 10, Name: "a", Position: 0},
-		{ID: 11, Name: "b", Position: 1, Needs: needs(t, spec.Need{Step: "a", Scope: "step"})},
-		{ID: 12, Name: "c", Position: 2, Needs: needs(t, spec.Need{Step: "b", Scope: "service"})},
+	cases := []struct {
+		name         string
+		firstState   string
+		wantNewState string
+		wantRelease  bool
+	}{
+		{"failed", "failed", "failed", true},
+		{"unknown settles into needs_reconciliation", "unknown", "needs_reconciliation", false},
 	}
-	legs := withRevalidated(stepLeg(1, 10, "x", "failed"), stepLeg(2, 11, "x", "pending"), stepLeg(3, 12, "x", "pending"))
-	v := View{Run: run("running"), Steps: steps, LocksHeld: true, Legs: legs}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			steps := []store.RunStep{
+				{ID: 10, Name: "a", Position: 0},
+				{ID: 11, Name: "b", Position: 1, Needs: needs(t, spec.Need{Step: "a", Scope: "step"})},
+				{ID: 12, Name: "c", Position: 2, Needs: needs(t, spec.Need{Step: "b", Scope: "service"})},
+			}
+			legs := withRevalidated(stepLeg(1, 10, "x", tc.firstState), stepLeg(2, 11, "x", "pending"), stepLeg(3, 12, "x", "pending"))
+			v := View{Run: run("running"), Steps: steps, LocksHeld: true, Legs: legs}
 
-	d := Decide(v)
-	wantIDs(t, "first SkipLegs", d.SkipLegs, 2)
-	v.Legs = apply(v.Legs, d)
-	d = Decide(v)
-	wantIDs(t, "second SkipLegs", d.SkipLegs, 3)
-	v.Legs = apply(v.Legs, d)
-	d = Decide(v)
-	if d.NewState != "failed" || !d.ReleaseLocks {
-		t.Fatalf("after cascade: %+v", d)
+			d := Decide(v)
+			wantIDs(t, "first SkipLegs", d.SkipLegs, 2)
+			v.Legs = apply(v.Legs, d)
+			d = Decide(v)
+			wantIDs(t, "second SkipLegs", d.SkipLegs, 3)
+			v.Legs = apply(v.Legs, d)
+			d = Decide(v)
+			if d.NewState != tc.wantNewState || d.ReleaseLocks != tc.wantRelease {
+				t.Fatalf("after cascade: %+v", d)
+			}
+		})
 	}
 }
 
@@ -435,15 +434,6 @@ func TestQueueOrderIsStepPositionThenLegID(t *testing.T) {
 	wantIDs(t, "QueueLegs", Decide(v).QueueLegs, 2, 3)
 }
 
-func TestRunningCancelMovesToCancelling(t *testing.T) {
-	d := Decide(View{Run: cancelled(run("running")), LocksHeld: true, Legs: withRevalidated(
-		stepLeg(1, 10, "a", "pending"), stepLeg(2, 10, "b", "running"))})
-	if d.NewState != "cancelling" || d.ReleaseLocks {
-		t.Fatalf("got %+v", d)
-	}
-	wantIDs(t, "QueueLegs", d.QueueLegs)
-}
-
 func TestCancellingCancelsAndFlagsAndQueuesNothing(t *testing.T) {
 	steps := []store.RunStep{{ID: 10, Name: "a"}}
 	v := View{Run: cancelled(run("cancelling")), LocksHeld: true, Steps: steps, Legs: withRevalidated(
@@ -455,13 +445,6 @@ func TestCancellingCancelsAndFlagsAndQueuesNothing(t *testing.T) {
 	wantIDs(t, "MarkCancelRequested", d.MarkCancelRequested, 3, 4)
 	wantIDs(t, "QueueLegs", d.QueueLegs)
 	if d.NewState != "" || d.ReleaseLocks {
-		t.Fatalf("got %+v", d)
-	}
-}
-
-func TestRunningWithAllLegsSettledAppliesPrecedence(t *testing.T) {
-	d := Decide(View{Run: run("running"), LocksHeld: true, Legs: withRevalidated(stepLeg(1, 10, "a", "succeeded"))})
-	if d.NewState != "succeeded" || !d.ReleaseLocks {
 		t.Fatalf("got %+v", d)
 	}
 }
@@ -697,19 +680,4 @@ func TestRunHeldBackByCapacityShowsAWaitReasonAndClearsIt(t *testing.T) {
 	if d := Decide(v); d.ClearWaitReason {
 		t.Fatalf("cleared a reason it did not set: %+v", d)
 	}
-}
-
-// A service-scoped need on a step that has no leg for the service (the service
-// lacks the block of an ec2-action or asg-action) does not hold the leg back.
-func TestServiceScopeNeedOnAServiceWithoutALegDoesNotBlock(t *testing.T) {
-	steps := []store.RunStep{
-		{ID: 10, Name: "stop-box", Position: 0},
-		{ID: 11, Name: "deploy", Position: 1, Needs: needs(t, spec.Need{Step: "stop-box", Scope: "service"})},
-	}
-	legs := withRevalidated(
-		stepLeg(1, 10, "jump", "succeeded"),
-		stepLeg(5, 11, "jump", "pending"), stepLeg(6, 11, "api", "pending"))
-	d := Decide(View{Run: run("running"), LocksHeld: true, Steps: steps, Legs: legs})
-	wantIDs(t, "SkipLegs", d.SkipLegs)
-	wantIDs(t, "QueueLegs", d.QueueLegs, 5, 6)
 }

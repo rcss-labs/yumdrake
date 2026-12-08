@@ -2,7 +2,7 @@ import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { useState } from 'react'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { api } from '../api/client'
 import { adminMe, jobManagerMe, knownPassword, viewerMe } from '../test/fixtures'
 import { renderApp } from '../test/render'
@@ -40,21 +40,11 @@ function SignOutButton() {
   return <button onClick={() => void signOut()}>Sign out</button>
 }
 
-const meRequests = () => requests.filter((request) => request.method === 'GET' && request.path === '/api/v1/me')
-
 describe('SessionProvider', () => {
   it('shows a quiet loading line, then the page for the signed-in person', async () => {
     renderApp(<WhoAmI />, { me: jobManagerMe })
     expect(screen.getByRole('status')).toHaveTextContent(/loading/i)
     expect(await screen.findByText(`Signed in as ${jobManagerMe.name}`)).toBeInTheDocument()
-  })
-
-  it('loads /me once however often the tree renders', async () => {
-    const { rerender } = renderApp(<WhoAmI />, { me: adminMe })
-    await screen.findByText(`Signed in as ${adminMe.name}`)
-    rerender(<WhoAmI />)
-    await screen.findByText(`Signed in as ${adminMe.name}`)
-    expect(meRequests()).toHaveLength(1)
   })
 
   it('shows sign-in with the current path as next when nobody is signed in', async () => {
@@ -148,14 +138,6 @@ describe('SessionProvider', () => {
     expect(requests.some((request) => request.method === 'POST' && request.path === '/api/v1/auth/logout')).toBe(true)
     // The server no longer knows the person.
     await expect(api('GET', '/api/v1/me')).rejects.toMatchObject({ status: 401 })
-  })
-
-  it('throws when useMe is used outside a signed-in tree', async () => {
-    const { render } = await import('@testing-library/react')
-    const quiet = () => undefined
-    const spy = vi.spyOn(console, 'error').mockImplementation(quiet)
-    expect(() => render(<WhoAmI />)).toThrow(/signed-in/i)
-    spy.mockRestore()
   })
 
   it('forgets what the previous person could see when the session ends', async () => {

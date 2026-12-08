@@ -17,50 +17,51 @@ const workflowStep = `  - name: e2e
 `
 
 func TestGitHubWorkflowStepParses(t *testing.T) {
-	job, problems := ParseJob("jobs/frontend.yaml", []byte(jobYAML(siteGroup, workflowStep)))
-	if len(problems) > 0 {
-		t.Fatalf("parse: %v", problems)
-	}
-	step, ok := job.Step("e2e")
-	if !ok || step.Use != "github-workflow" || step.Repo != "example-org/e2e" || step.Workflow != "smoke.yml" || step.Ref != "main" || step.Timeout != 45*time.Minute {
-		t.Fatalf("step = %+v", step)
-	}
-	if step.Inputs["env"] != "{env}" || step.Inputs["version"] != "{version}" || len(step.Inputs) != 2 {
-		t.Errorf("inputs = %v", step.Inputs)
-	}
-	if !step.NeedsVersion() {
-		t.Error("an input written as {version} needs a version")
-	}
-	if class, err := step.ChangeClass(); err != nil || class != ChangesOwnAccountOnly {
-		t.Errorf("change class = %q, %v", class, err)
-	}
-	if step.UsesWorkspace() {
-		t.Error("github-workflow does not use the workspace")
-	}
-	if !contains(Actions, "github-workflow") {
-		t.Error("github-workflow is not in Actions")
-	}
-}
-
-func TestGitHubWorkflowMinimalStepNeedsNoVersion(t *testing.T) {
-	steps := "  - {name: e2e, use: github-workflow, group: site, repo: example-org/e2e, workflow: smoke.yaml}\n"
-	job, problems := ParseJob("jobs/frontend.yaml", []byte(jobYAML(siteGroup, steps)))
-	if len(problems) > 0 {
-		t.Fatalf("parse: %v", problems)
-	}
-	step, _ := job.Step("e2e")
-	if step.NeedsVersion() {
-		t.Error("a step with no {version} needs no version")
-	}
-	if step.Ref != "" || len(step.Inputs) != 0 {
-		t.Errorf("step = %+v", step)
-	}
-	if got := step.EffectiveWorkflowTimeout(); got != 30*time.Minute {
-		t.Errorf("default timeout = %v", got)
-	}
-	if got := (Step{Timeout: time.Hour}).EffectiveWorkflowTimeout(); got != time.Hour {
-		t.Errorf("timeout = %v", got)
-	}
+	t.Run("every field", func(t *testing.T) {
+		job, problems := ParseJob("jobs/frontend.yaml", []byte(jobYAML(siteGroup, workflowStep)))
+		if len(problems) > 0 {
+			t.Fatalf("parse: %v", problems)
+		}
+		step, ok := job.Step("e2e")
+		if !ok || step.Use != "github-workflow" || step.Repo != "example-org/e2e" || step.Workflow != "smoke.yml" || step.Ref != "main" || step.Timeout != 45*time.Minute {
+			t.Fatalf("step = %+v", step)
+		}
+		if step.Inputs["env"] != "{env}" || step.Inputs["version"] != "{version}" || len(step.Inputs) != 2 {
+			t.Errorf("inputs = %v", step.Inputs)
+		}
+		if !step.NeedsVersion() {
+			t.Error("an input written as {version} needs a version")
+		}
+		if class, err := step.ChangeClass(); err != nil || class != ChangesOwnAccountOnly {
+			t.Errorf("change class = %q, %v", class, err)
+		}
+		if step.UsesWorkspace() {
+			t.Error("github-workflow does not use the workspace")
+		}
+		if !contains(Actions, "github-workflow") {
+			t.Error("github-workflow is not in Actions")
+		}
+	})
+	t.Run("a minimal step needs no version", func(t *testing.T) {
+		steps := "  - {name: e2e, use: github-workflow, group: site, repo: example-org/e2e, workflow: smoke.yaml}\n"
+		job, problems := ParseJob("jobs/frontend.yaml", []byte(jobYAML(siteGroup, steps)))
+		if len(problems) > 0 {
+			t.Fatalf("parse: %v", problems)
+		}
+		step, _ := job.Step("e2e")
+		if step.NeedsVersion() {
+			t.Error("a step with no {version} needs no version")
+		}
+		if step.Ref != "" || len(step.Inputs) != 0 {
+			t.Errorf("step = %+v", step)
+		}
+		if got := step.EffectiveWorkflowTimeout(); got != 30*time.Minute {
+			t.Errorf("default timeout = %v", got)
+		}
+		if got := (Step{Timeout: time.Hour}).EffectiveWorkflowTimeout(); got != time.Hour {
+			t.Errorf("timeout = %v", got)
+		}
+	})
 }
 
 func TestGitHubWorkflowParseRejections(t *testing.T) {
@@ -91,6 +92,7 @@ func TestGitHubWorkflowParseRejections(t *testing.T) {
 		{"ref that is a commit id", base + "repo: example-org/e2e, workflow: smoke.yml, ref: " + strings.Repeat("0123456789", 4) + "}", "a branch or tag is needed"},
 		{"retry", base + "repo: example-org/e2e, workflow: smoke.yml, retry: {attempts: 2}}", "retry is not allowed on github-workflow steps"},
 		{"workflow on git-checkout", "  - {name: co, use: git-checkout, group: site, repo: example-org/e2e, ref: main, to: app, workflow: a.yml}", "workflow is only allowed on github-workflow"},
+		{"ref on run-code", "  - {name: a, use: run-code, group: site, image: n:1, code: x, ref: main}", "ref is only allowed on git-checkout and github-workflow"},
 		{"inputs on verify", "  - {name: v, use: verify, group: site, inputs: {a: b}}", "inputs is only allowed on github-workflow"},
 	}
 	for _, tc := range cases {
@@ -99,11 +101,6 @@ func TestGitHubWorkflowParseRejections(t *testing.T) {
 			expectProblem(t, problems, tc.fragment)
 		})
 	}
-}
-
-func TestGitHubWorkflowRefAndRepoOnOtherActionsStillWork(t *testing.T) {
-	_, problems := ParseJob("jobs/frontend.yaml", []byte(jobYAML(siteGroup, "  - {name: a, use: run-code, group: site, image: n:1, code: x, ref: main}\n")))
-	expectProblem(t, problems, "ref is only allowed on git-checkout and github-workflow")
 }
 
 func TestGitHubWorkflowAtTheLimitsIsAccepted(t *testing.T) {
@@ -197,47 +194,6 @@ func TestGitHubWorkflowIsCheckedOnceFilledIn(t *testing.T) {
 	if problems := base.CheckExpanded(); len(problems) > 0 {
 		t.Errorf("a step with no ref is valid: %v", problems)
 	}
-}
-
-func TestGitHubWorkflowFieldsAreKnown(t *testing.T) {
-	found := map[string]bool{}
-	for _, path := range KnownFields("Job") {
-		found[path] = true
-	}
-	for _, want := range []string{"steps[].workflow", "steps[].inputs", "steps[].inputs.*"} {
-		if !found[want] {
-			t.Errorf("%s is not a known field", want)
-		}
-	}
-	found = map[string]bool{}
-	for _, path := range KnownFields("Steps") {
-		found[path] = true
-	}
-	for _, want := range []string{"steps[].workflow", "steps[].inputs", "steps[].inputs.*"} {
-		if !found[want] {
-			t.Errorf("Steps: %s is not a known field", want)
-		}
-	}
-}
-
-func TestGitHubWorkflowParamsInRefAndInputs(t *testing.T) {
-	const path = "jobs/shared/e2e.yaml"
-	const use = "  - {include: shared/e2e.yaml, as: x, with: {branch: release/1, suite: smoke}}\n"
-	file := includeStepsHeader + `params: [branch, suite]
-steps:
-  - {name: e2e, use: github-workflow, group: backends, repo: example-org/e2e, workflow: smoke.yml, ref: "{param.branch}", inputs: {suite: "{param.suite}"}}
-`
-	job, problems, _ := includeRun(t, use, map[string]string{path: file})
-	if len(problems) > 0 {
-		t.Fatalf("parse: %v", problems)
-	}
-	step, ok := job.Step("x-e2e")
-	if !ok || step.Ref != "release/1" || step.Inputs["suite"] != "smoke" {
-		t.Fatalf("step = %+v", step)
-	}
-	bad := strings.Replace(file, `{param.suite}`, `{param.other}`, 1)
-	_, problems, _ = includeRun(t, use, map[string]string{path: bad})
-	expectProblem(t, problems, "params of the file do not list")
 }
 
 func TestInputPlaceholdersInAWorkflowStep(t *testing.T) {

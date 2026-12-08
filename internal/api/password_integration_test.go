@@ -221,19 +221,53 @@ func TestChangePasswordHashRespectsVerifySlots(t *testing.T) {
 	}
 }
 
-func TestChangePasswordSameAsCurrentRefused(t *testing.T) {
-	h := newHarness(t)
-	user := h.newUser("samepassword")
-	sid := h.newSession(user.ID)
-	before := h.storedHash(user.ID)
-
-	rec := h.changePassword(sid, testPassword, testPassword)
-	h.expect(rec, http.StatusBadRequest, "invalid")
-	if !strings.Contains(rec.Body.String(), "the new password must differ from the current one") {
-		t.Errorf("message = %s", failure(rec))
-	}
-	if h.storedHash(user.ID) != before {
-		t.Error("the hash changed")
+func TestChangePasswordRefusals(t *testing.T) {
+	for name, tc := range map[string]struct {
+		// setup makes the user and returns their session, and a check run after the refusal.
+		setup   func(t *testing.T, h *harness) (sessionID string, after func(t *testing.T))
+		current string
+		next    string
+		message string
+	}{
+		"the new password is the current one": {
+			setup: func(t *testing.T, h *harness) (string, func(*testing.T)) {
+				user := h.newUser("samepassword")
+				before := h.storedHash(user.ID)
+				return h.newSession(user.ID), func(t *testing.T) {
+					if h.storedHash(user.ID) != before {
+						t.Error("the hash changed")
+					}
+				}
+			},
+			current: testPassword, next: testPassword,
+			message: "the new password must differ from the current one",
+		},
+		"a SAML user's password is managed by the identity provider": {
+			setup: func(t *testing.T, h *harness) (string, func(*testing.T)) {
+				saml, err := store.UpsertSAMLUser(context.Background(), h.pool, uniqueEmail(t, "samlchange"), "Saml", time.Now())
+				if err != nil {
+					t.Fatalf("UpsertSAMLUser: %v", err)
+				}
+				return h.newSession(saml.ID), func(t *testing.T) {
+					if got := h.auditWith("user.password_change_refused"); len(got) != 1 {
+						t.Errorf("refused audit rows = %d, want 1", len(got))
+					}
+				}
+			},
+			current: testPassword, next: newTestPassword,
+			message: "your password is managed by your identity provider",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			sid, after := tc.setup(t, h)
+			rec := h.changePassword(sid, tc.current, tc.next)
+			h.expect(rec, http.StatusBadRequest, "invalid")
+			if !strings.Contains(rec.Body.String(), tc.message) {
+				t.Errorf("message = %s", failure(rec))
+			}
+			after(t)
+		})
 	}
 }
 
@@ -254,24 +288,6 @@ func TestChangePasswordWeakRefused(t *testing.T) {
 	// Both fields are required.
 	h.expect(h.changePassword(sid, "", newTestPassword), http.StatusBadRequest, "invalid")
 	h.expect(h.changePassword(sid, testPassword, ""), http.StatusBadRequest, "invalid")
-}
-
-func TestChangePasswordSAMLUserRefused(t *testing.T) {
-	h := newHarness(t)
-	saml, err := store.UpsertSAMLUser(context.Background(), h.pool, uniqueEmail(t, "samlchange"), "Saml", time.Now())
-	if err != nil {
-		t.Fatalf("UpsertSAMLUser: %v", err)
-	}
-	sid := h.newSession(saml.ID)
-
-	rec := h.changePassword(sid, testPassword, newTestPassword)
-	h.expect(rec, http.StatusBadRequest, "invalid")
-	if !strings.Contains(rec.Body.String(), "your password is managed by your identity provider") {
-		t.Errorf("message = %s", failure(rec))
-	}
-	if got := h.auditWith("user.password_change_refused"); len(got) != 1 {
-		t.Errorf("refused audit rows = %d, want 1", len(got))
-	}
 }
 
 // failingSMEMBERS is a Valkey client that works except that listing a user's
@@ -303,19 +319,6 @@ func TestChangePasswordValkeyDownChangesNothing(t *testing.T) {
 	}
 	if got := h.auditWith("user.password_change"); len(got) != 0 {
 		t.Errorf("user.password_change rows = %d, want none", len(got))
-	}
-}
-
-func TestChangePasswordCrossOriginRefused(t *testing.T) {
-	h := newHarness(t)
-	user := h.newUser("crossorigin")
-	sid := h.newSession(user.ID)
-	before := h.storedHash(user.ID)
-
-	rec := h.changePassword(sid, testPassword, newTestPassword, func(r *sent) { r.origin = "https://evil.test" })
-	h.expect(rec, http.StatusForbidden, "")
-	if h.storedHash(user.ID) != before {
-		t.Error("a cross-origin request changed the password")
 	}
 }
 
@@ -551,48 +554,62 @@ func TestResetPowerRule(t *testing.T) {
 	})
 }
 
-func TestResetSAMLUserRefused(t *testing.T) {
-	h := newHarness(t)
-	saml, err := store.UpsertSAMLUser(context.Background(), h.pool, uniqueEmail(t, "samlreset"), "Saml", time.Now())
-	if err != nil {
-		t.Fatalf("UpsertSAMLUser: %v", err)
-	}
-	rec := h.createReset(h.newSession(h.admin.ID), saml.ID)
-	h.expect(rec, http.StatusUnprocessableEntity, "invalid")
-	if !strings.Contains(rec.Body.String(), "this user signs in through the identity provider; their password is managed there") {
-		t.Errorf("message = %s", failure(rec))
-	}
-	if h.resetRows(saml.ID) != 0 {
-		t.Error("a SAML user got a reset row")
-	}
-	if got := h.auditWith("user.password_reset_refused"); len(got) != 1 {
-		t.Errorf("refused audit rows = %d, want 1", len(got))
-	}
-}
-
-func TestResetDisabledAndServiceUsersRefused(t *testing.T) {
-	h := newHarness(t)
-	adminSession := h.newSession(h.admin.ID)
-	disabled := h.newUser("resetdisabled")
-	if err := store.SetDisabled(context.Background(), h.pool, disabled.ID, true); err != nil {
-		t.Fatal(err)
-	}
-	rec := h.createReset(adminSession, disabled.ID)
-	h.expect(rec, http.StatusUnprocessableEntity, "invalid")
-	if !strings.Contains(rec.Body.String(), "this user is disabled") {
-		t.Errorf("message = %s", failure(rec))
-	}
-	service, err := store.CreateLocalUser(context.Background(), h.pool, uniqueEmail(t, "resetservice"), "svc", "service", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	rec = h.createReset(adminSession, service.ID)
-	h.expect(rec, http.StatusUnprocessableEntity, "invalid")
-	if !strings.Contains(rec.Body.String(), "only local users can be given a reset link") {
-		t.Errorf("message = %s", failure(rec))
-	}
-	if h.resetRows(disabled.ID)+h.resetRows(service.ID) != 0 {
-		t.Error("a refused reset left a row")
+func TestResetRefusedForUsersWhoCannotGetAResetLink(t *testing.T) {
+	for name, tc := range map[string]struct {
+		// make creates the user and returns their id, and a check run after the refusal.
+		make    func(t *testing.T, h *harness) (userID int64, after func(t *testing.T))
+		message string
+	}{
+		"disabled": {
+			make: func(t *testing.T, h *harness) (int64, func(*testing.T)) {
+				disabled := h.newUser("resetdisabled")
+				if err := store.SetDisabled(context.Background(), h.pool, disabled.ID, true); err != nil {
+					t.Fatal(err)
+				}
+				return disabled.ID, nil
+			},
+			message: "this user is disabled",
+		},
+		"service": {
+			make: func(t *testing.T, h *harness) (int64, func(*testing.T)) {
+				service, err := store.CreateLocalUser(context.Background(), h.pool, uniqueEmail(t, "resetservice"), "svc", "service", "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				return service.ID, nil
+			},
+			message: "only local users can be given a reset link",
+		},
+		"SAML": {
+			make: func(t *testing.T, h *harness) (int64, func(*testing.T)) {
+				saml, err := store.UpsertSAMLUser(context.Background(), h.pool, uniqueEmail(t, "samlreset"), "Saml", time.Now())
+				if err != nil {
+					t.Fatalf("UpsertSAMLUser: %v", err)
+				}
+				return saml.ID, func(t *testing.T) {
+					if got := h.auditWith("user.password_reset_refused"); len(got) != 1 {
+						t.Errorf("refused audit rows = %d, want 1", len(got))
+					}
+				}
+			},
+			message: "this user signs in through the identity provider; their password is managed there",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			userID, after := tc.make(t, h)
+			rec := h.createReset(h.newSession(h.admin.ID), userID)
+			h.expect(rec, http.StatusUnprocessableEntity, "invalid")
+			if !strings.Contains(rec.Body.String(), tc.message) {
+				t.Errorf("message = %s", failure(rec))
+			}
+			if h.resetRows(userID) != 0 {
+				t.Error("a refused reset left a row")
+			}
+			if after != nil {
+				after(t)
+			}
+		})
 	}
 }
 

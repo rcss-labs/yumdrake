@@ -59,29 +59,36 @@ describe('the Run tab', () => {
     expect(options).toEqual(['hetzner-01 (dev)', 'hetzner-02 (dev)', 'hetzner-03 (dev)', 'prod-01 (prod)'])
   })
 
-  it('treats a null unavailable map as empty, as Go sends a nil map', async () => {
-    const image = { tag: '1.9.4', digest: 'sha256:1.9.4', pushed_at: '2026-11-26T12:00:00Z' }
-    server.use(
-      http.get('/api/v1/jobs/deploy-portal/versions', () =>
-        HttpResponse.json({ groups: { portal: { common: ['1.9.4'], services: { 'backend-api': [image] }, unavailable: null } } }),
-      ),
-    )
-    renderRunTab(3)
-    expect(await planButton()).toBeInTheDocument()
-    expect(await portalGroup()).toBeChecked()
-    expect(screen.getByText('1 of 2 selected')).toBeInTheDocument()
-  })
-
-  it('treats a null services map as empty', async () => {
-    server.use(
-      http.get('/api/v1/jobs/deploy-portal/versions', () =>
-        HttpResponse.json({ groups: { portal: { common: null, services: null, unavailable: { billing: 'not in this environment' } } } }),
-      ),
-    )
-    renderRunTab(3)
-    expect(await planButton()).toBeInTheDocument()
-    expect(screen.queryByText(/something went wrong/i)).not.toBeInTheDocument()
-  })
+  it.each<[string, () => void]>([
+    [
+      'treats a null unavailable map as empty, as Go sends a nil map',
+      async () => {
+        const image = { tag: '1.9.4', digest: 'sha256:1.9.4', pushed_at: '2026-11-26T12:00:00Z' }
+        server.use(
+          http.get('/api/v1/jobs/deploy-portal/versions', () =>
+            HttpResponse.json({ groups: { portal: { common: ['1.9.4'], services: { 'backend-api': [image] }, unavailable: null } } }),
+          ),
+        )
+        renderRunTab(3)
+        expect(await planButton()).toBeInTheDocument()
+        expect(await portalGroup()).toBeChecked()
+        expect(screen.getByText('1 of 2 selected')).toBeInTheDocument()
+      },
+    ],
+    [
+      'treats a null services map as empty',
+      async () => {
+        server.use(
+          http.get('/api/v1/jobs/deploy-portal/versions', () =>
+            HttpResponse.json({ groups: { portal: { common: null, services: null, unavailable: { billing: 'not in this environment' } } } }),
+          ),
+        )
+        renderRunTab(3)
+        expect(await planButton()).toBeInTheDocument()
+        expect(screen.queryByText(/something went wrong/i)).not.toBeInTheDocument()
+      },
+    ],
+  ])('%s', (_name, check) => check());
 
   it('keeps the environment choice in the URL beside the tab', async () => {
     const view = renderRunTab(3)
@@ -184,6 +191,8 @@ describe('the Run tab', () => {
     expect(await screen.findByText('Run page')).toBeInTheDocument()
     expect(created()[0]!.body).toEqual({ environment: 'hetzner-01', selection: { backends: { version: '1.9.2', services: { 'backend-api': '1.9.2' } } }, start: true })
     expect(view.location().pathname).toBe('/runs/110')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(created()).toHaveLength(1)
   })
 
   it('disables a service that does not exist in the environment and says why', async () => {
@@ -285,13 +294,6 @@ describe('the Run tab', () => {
       expect(screen.getByRole('button', { name: 'Set to latest v tag' })).toBeDisabled()
       expect(screen.getByText('Not every group has a dev or vX.Y.Z version.')).toBeInTheDocument()
     })
-
-    it('is not shown when no group deploys a version', async () => {
-      mockState().jobs.find((job) => job.id === 2)!.definition!.groups[0]!.needs_version = false
-      renderRunTab(2)
-      expect(await screen.findByRole('checkbox', { name: /billing/ })).toBeChecked()
-      expect(screen.queryByRole('button', { name: /^Set to/ })).not.toBeInTheDocument()
-    })
   })
 
   it('disables the button while nothing is selected', async () => {
@@ -315,6 +317,7 @@ describe('the Run tab', () => {
       renderRunTab(2)
       expect(await screen.findByRole('checkbox', { name: /billing/ })).toBeChecked()
       expect(screen.queryByRole('combobox', { name: /version/i })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /^Set to/ })).not.toBeInTheDocument()
       expect(screen.getByText('billing: 1 service')).toBeInTheDocument()
       expect(screen.queryByText(/no version that all its services share/)).not.toBeInTheDocument()
       await userEvent.click(await planButton())
@@ -363,15 +366,6 @@ describe('the Run tab', () => {
     expect(screen.getByText('1 service selected')).toBeInTheDocument()
     await pickBackend()
     expect(screen.getByText('Backend services: 1 service at 1.9.4')).toBeInTheDocument()
-  })
-
-  it('creates the run straight away when the label needs no approval, with no confirmation', async () => {
-    renderRunTab(1)
-    await pickBackend()
-    await userEvent.click(await planButton())
-    expect(await screen.findByText('Run page')).toBeInTheDocument()
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    expect(created()).toHaveLength(1)
   })
 
   it('confirms first when the label needs approval, and says the run will wait for it', async () => {

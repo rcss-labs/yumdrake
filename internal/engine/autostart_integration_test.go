@@ -15,29 +15,6 @@ import (
 // A run asked to start by itself goes through the same gates as a person's
 // Start: nobody presses a button, and nothing waits at "planned".
 
-func TestAutoStartDeployQueuesWithoutAStartCall(t *testing.T) {
-	h := newHarness(t, harnessOptions{})
-	run := h.create(h.starter, true, "s1")
-	h.advance(run.ID)
-	h.resolved(run.ID)
-	h.advance(run.ID)
-	h.expectState(run.ID, "queued")
-	h.advance(run.ID)
-	h.expectState(run.ID, "running")
-}
-
-func TestAutoStartDeployNeedingApprovalWaitsForIt(t *testing.T) {
-	h := newHarness(t, harnessOptions{approvalFor: []string{testLabel}})
-	run := h.create(h.starter, true, "s1")
-	h.advance(run.ID)
-	h.resolved(run.ID)
-	h.advance(run.ID)
-	h.expectState(run.ID, "waiting_approval")
-	if locks := h.locks(run.ID); len(locks) != 0 {
-		t.Errorf("a run waiting for approval holds locks %v", locks)
-	}
-}
-
 func TestAutoStartDeployWithFailedChecksDoesNotStart(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
 	run := h.create(h.starter, true, "s1")

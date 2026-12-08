@@ -52,30 +52,6 @@ func TestSecretLabelProblem(t *testing.T) {
 	}
 }
 
-func TestSecretARNProblemWithAnyName(t *testing.T) {
-	t.Parallel()
-	const account = "123456789012"
-	for _, tc := range []struct {
-		name, arn string
-		wantText  string // "" means the ARN is accepted
-	}{
-		{"a name outside the default prefix", "arn:aws:secretsmanager:eu-west-1:123456789012:secret:prod/db-AbC123", ""},
-		{"a plain name", "arn:aws:secretsmanager:us-east-1:123456789012:secret:db_password-AbC123", ""},
-		{"another account", "arn:aws:secretsmanager:eu-west-1:999999999999:secret:prod/db-AbC123", "account 123456789012"},
-		{"not an arn", "my-secret", "Secrets Manager"},
-		{"not secrets manager", "arn:aws:ssm:eu-west-1:123456789012:parameter/x", "Secrets Manager"},
-		{"other partition", "arn:aws-cn:secretsmanager:cn-north-1:123456789012:secret:x-AbC123", "Secrets Manager"},
-	} {
-		got := SecretARNProblem(tc.arn, account, "*")
-		switch {
-		case tc.wantText == "" && got != "":
-			t.Errorf("%s: refused: %s", tc.name, got)
-		case tc.wantText != "" && !strings.Contains(got, tc.wantText):
-			t.Errorf("%s: problem %q, want it to mention %q", tc.name, got, tc.wantText)
-		}
-	}
-}
-
 func TestSecretARNProblem(t *testing.T) {
 	t.Parallel()
 	const account, prefix = "123456789012", "yumdrake-jobs/"
@@ -83,23 +59,35 @@ func TestSecretARNProblem(t *testing.T) {
 	for _, tc := range []struct {
 		name, arn string
 		wantText  string // "" means the ARN is accepted
+		prefix    string // "" means the default prefix above; "*" accepts any name
 	}{
-		{"accepted", good, ""},
-		{"another region", "arn:aws:secretsmanager:us-east-1:123456789012:secret:yumdrake-jobs/x-AbC123", ""},
-		{"wrong account", "arn:aws:secretsmanager:eu-west-1:999999999999:secret:yumdrake-jobs/x-AbC123", "account 123456789012"},
-		{"wrong prefix", "arn:aws:secretsmanager:eu-west-1:123456789012:secret:other/x-AbC123", "yumdrake-jobs/"},
-		{"prefix only", "arn:aws:secretsmanager:eu-west-1:123456789012:secret:yumdrake-jobs/", "yumdrake-jobs/"},
-		{"prefix not at the start", "arn:aws:secretsmanager:eu-west-1:123456789012:secret:x/yumdrake-jobs/y", "yumdrake-jobs/"},
-		{"not secrets manager", "arn:aws:ssm:eu-west-1:123456789012:parameter/yumdrake-jobs/x", "Secrets Manager"},
-		{"not an arn", "my-secret", "Secrets Manager"},
-		{"empty", "", "Secrets Manager"},
-		{"other partition", "arn:aws-cn:secretsmanager:cn-north-1:123456789012:secret:yumdrake-jobs/x-AbC123", "Secrets Manager"},
-		{"missing region", "arn:aws:secretsmanager::123456789012:secret:yumdrake-jobs/x-AbC123", "Secrets Manager"},
-		{"newline inside", good + "\nextra", "Secrets Manager"},
-		{"space inside", "arn:aws:secretsmanager:eu-west-1:123456789012:secret:yumdrake-jobs/a b", "Secrets Manager"},
-		{"too long", good + strings.Repeat("a", 2100), "Secrets Manager"},
+		{"accepted", good, "", ""},
+		{"another region", "arn:aws:secretsmanager:us-east-1:123456789012:secret:yumdrake-jobs/x-AbC123", "", ""},
+		{"wrong account", "arn:aws:secretsmanager:eu-west-1:999999999999:secret:yumdrake-jobs/x-AbC123", "account 123456789012", ""},
+		{"wrong prefix", "arn:aws:secretsmanager:eu-west-1:123456789012:secret:other/x-AbC123", "yumdrake-jobs/", ""},
+		{"prefix only", "arn:aws:secretsmanager:eu-west-1:123456789012:secret:yumdrake-jobs/", "yumdrake-jobs/", ""},
+		{"prefix not at the start", "arn:aws:secretsmanager:eu-west-1:123456789012:secret:x/yumdrake-jobs/y", "yumdrake-jobs/", ""},
+		{"not secrets manager", "arn:aws:ssm:eu-west-1:123456789012:parameter/yumdrake-jobs/x", "Secrets Manager", ""},
+		{"not an arn", "my-secret", "Secrets Manager", ""},
+		{"empty", "", "Secrets Manager", ""},
+		{"other partition", "arn:aws-cn:secretsmanager:cn-north-1:123456789012:secret:yumdrake-jobs/x-AbC123", "Secrets Manager", ""},
+		{"missing region", "arn:aws:secretsmanager::123456789012:secret:yumdrake-jobs/x-AbC123", "Secrets Manager", ""},
+		{"newline inside", good + "\nextra", "Secrets Manager", ""},
+		{"space inside", "arn:aws:secretsmanager:eu-west-1:123456789012:secret:yumdrake-jobs/a b", "Secrets Manager", ""},
+		{"too long", good + strings.Repeat("a", 2100), "Secrets Manager", ""},
+		// any name: with the prefix "*" the account and the shape are still checked
+		{"any name: a name outside the default prefix", "arn:aws:secretsmanager:eu-west-1:123456789012:secret:prod/db-AbC123", "", "*"},
+		{"any name: a plain name", "arn:aws:secretsmanager:us-east-1:123456789012:secret:db_password-AbC123", "", "*"},
+		{"any name: another account", "arn:aws:secretsmanager:eu-west-1:999999999999:secret:prod/db-AbC123", "account 123456789012", "*"},
+		{"any name: not an arn", "my-secret", "Secrets Manager", "*"},
+		{"any name: not secrets manager", "arn:aws:ssm:eu-west-1:123456789012:parameter/x", "Secrets Manager", "*"},
+		{"any name: other partition", "arn:aws-cn:secretsmanager:cn-north-1:123456789012:secret:x-AbC123", "Secrets Manager", "*"},
 	} {
-		got := SecretARNProblem(tc.arn, account, prefix)
+		p := tc.prefix
+		if p == "" {
+			p = prefix
+		}
+		got := SecretARNProblem(tc.arn, account, p)
 		switch {
 		case tc.wantText == "" && got != "":
 			t.Errorf("%s: refused: %s", tc.name, got)

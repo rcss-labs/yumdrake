@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	ecstypes "github.com/aws/aws-sdk-go-v2/service/ecs/types"
+
+	"github.com/rcss-labs/yumdrake/internal/queue"
 )
 
 // ---- the start-up script ----
@@ -332,17 +334,49 @@ func TestAStepWithOutputsIsNeverServedFromTheCache(t *testing.T) {
 	}
 }
 
-func TestAnOutputThatHoldsASignedLinkFailsTheLegAndStoresNothing(t *testing.T) {
+func TestAnOutputIsStoredOnlyWhenItHoldsNoSignedLink(t *testing.T) {
 	link := "https://bucket.s3.example.com/key?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=abc123"
-	h := newHarness(t, withOutputs("bundle=ok\nnumber=see "+link+"\n", "bundle", "number"))
-	out := h.execute()
-	wantState(t, out, "failed")
-	text := out.FailureShort + "\n" + out.FailureDetail + "\n" + h.lines()
-	if !strings.Contains(text, `output "number" holds a signed link`) || out.Outputs != nil {
-		t.Errorf("failure = %q, outputs = %v", out.FailureShort, out.Outputs)
+	cases := []struct {
+		name      string
+		content   string
+		keys      []string
+		wantState string
+		check     func(t *testing.T, out queue.Outcome, h *harness)
+	}{
+		{
+			name:      "signed link fails the leg and stores nothing",
+			content:   "bundle=ok\nnumber=see " + link + "\n",
+			keys:      []string{"bundle", "number"},
+			wantState: "failed",
+			check: func(t *testing.T, out queue.Outcome, h *harness) {
+				text := out.FailureShort + "\n" + out.FailureDetail + "\n" + h.lines()
+				if !strings.Contains(text, `output "number" holds a signed link`) || out.Outputs != nil {
+					t.Errorf("failure = %q, outputs = %v", out.FailureShort, out.Outputs)
+				}
+				if strings.Contains(text, "X-Amz-Signature") || strings.Contains(text, "abc123") {
+					t.Errorf("the link reached the failure or the log:\n%s", text)
+				}
+			},
+		},
+		{
+			name:      "plain address is a good output",
+			content:   "url=https://site.example.com/v/3fa9c1?x=1\n",
+			keys:      []string{"url"},
+			wantState: "succeeded",
+			check: func(t *testing.T, out queue.Outcome, h *harness) {
+				if out.Outputs["url"] != "https://site.example.com/v/3fa9c1?x=1" {
+					t.Errorf("outputs = %v", out.Outputs)
+				}
+			},
+		},
 	}
-	if strings.Contains(text, "X-Amz-Signature") || strings.Contains(text, "abc123") {
-		t.Errorf("the link reached the failure or the log:\n%s", text)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, withOutputs(tc.content, tc.keys...))
+			out := h.execute()
+			wantState(t, out, tc.wantState)
+			tc.check(t, out, h)
+		})
 	}
 }
 
@@ -352,14 +386,5 @@ func TestALogLineAboutAnInvalidOutputsFileIsMaskedAsOthersAre(t *testing.T) {
 	wantState(t, out, "failed")
 	if text := out.FailureShort + out.FailureDetail + h.lines(); strings.Contains(text, hostileSecret) {
 		t.Errorf("a line the script wrote reached the log or the failure:\n%s", text)
-	}
-}
-
-func TestAPlainAddressIsAGoodOutput(t *testing.T) {
-	h := newHarness(t, withOutputs("url=https://site.example.com/v/3fa9c1?x=1\n", "url"))
-	out := h.execute()
-	wantState(t, out, "succeeded")
-	if out.Outputs["url"] != "https://site.example.com/v/3fa9c1?x=1" {
-		t.Errorf("outputs = %v", out.Outputs)
 	}
 }

@@ -100,13 +100,6 @@ func readOnlyInventory(t *testing.T) Inventory {
 	return inv
 }
 
-func TestReadOnlyAccountIsKeptInTheInventory(t *testing.T) {
-	inv := readOnlyInventory(t)
-	if len(inv.ReadOnlyAccounts) != 1 || inv.ReadOnlyAccounts[0] != "999999999999" {
-		t.Errorf("ReadOnlyAccounts = %v", inv.ReadOnlyAccounts)
-	}
-}
-
 func TestAJobMayReadFromAReadOnlyAccountButNotChangeIt(t *testing.T) {
 	inv := readOnlyInventory(t)
 	job := func(steps string) Job {

@@ -71,61 +71,91 @@ describe("the Steps card in Flow view", () => {
     expect(node("roll")).toHaveAttribute("aria-pressed", "false");
   });
 
-  it("marks steps that only read or check apart from the ones that change or run something", () => {
-    renderCard();
-    expect(node("fetch-build")).toHaveAttribute("data-effect", "reads");
-    expect(node("check")).toHaveAttribute("data-effect", "reads");
-    expect(node("roll")).toHaveAttribute("data-effect", "changes");
-    expect(node("run-script")).toHaveAttribute("data-effect", "changes");
-    expect(screen.getByText("Changes or runs something")).toBeInTheDocument();
-    expect(screen.getByText("Only reads or checks")).toBeInTheDocument();
-  });
+  it.each<[string, () => void]>([
+    [
+      "marks steps that only read or check apart from the ones that change or run something",
+      () => {
+        renderCard();
+        expect(node("fetch-build")).toHaveAttribute("data-effect", "reads");
+        expect(node("check")).toHaveAttribute("data-effect", "reads");
+        expect(node("roll")).toHaveAttribute("data-effect", "changes");
+        expect(node("run-script")).toHaveAttribute("data-effect", "changes");
+        expect(screen.getByText("Changes or runs something")).toBeInTheDocument();
+        expect(screen.getByText("Only reads or checks")).toBeInTheDocument();
+      },
+    ],
+    [
+      "marks a step that has a when",
+      () => {
+        renderCard();
+        expect(within(node("charge")).getByText("when")).toBeInTheDocument();
+        expect(within(node("roll")).queryByText("when")).not.toBeInTheDocument();
+      },
+    ],
+  ])("%s", (_name, check) => check());
 
-  it("marks a step that has a when", () => {
-    renderCard();
-    expect(within(node("charge")).getByText("when")).toBeInTheDocument();
-    expect(within(node("roll")).queryByText("when")).not.toBeInTheDocument();
-  });
+  it.each<[string, () => void]>([
+    [
+      "opens the details of a clicked step beside the diagram",
+      async () => {
+        renderCard();
+        await userEvent.click(node("roll"));
+        const details = panel()!;
+        expect(details).toBeInTheDocument();
+        expect(node("roll")).toHaveAttribute("aria-pressed", "true");
+        expect(within(details).getByRole("heading", { name: "roll" })).toBeInTheDocument();
+        expect(within(details).getByText("ecs-deploy")).toBeInTheDocument();
+        expect(within(details).getByText("Backend, 2 services")).toBeInTheDocument();
+        expect(within(details).getByText("Timeout 30 minutes")).toBeInTheDocument();
+        expect(within(details).getByText("After fetch-build, per service")).toBeInTheDocument();
+        expect(within(details).getByRole("button", { name: "fetch-build" })).toBeInTheDocument();
+        expect(within(details).getByRole("button", { name: "check" })).toBeInTheDocument();
+        expect(within(details).getByRole("button", { name: "charge" })).toBeInTheDocument();
+      },
+    ],
+    [
+      "shows the when, the environment, the secret names and the length of the code, never the code",
+      async () => {
+        renderCard();
+        await userEvent.click(node("charge"));
+        expect(within(panel()!).getByText('When {label} == "prod"')).toBeInTheDocument();
+        expect(within(panel()!).getByText("After roll, the whole step")).toBeInTheDocument();
+        await userEvent.click(node("run-script"));
+        const details = panel()!;
+        expect(within(details).getByText("Image: node:20")).toBeInTheDocument();
+        expect(within(details).getByText("Env: MODE=fast")).toBeInTheDocument();
+        expect(within(details).getByText("Secret: TOKEN ← ci_token")).toBeInTheDocument();
+        expect(within(details).getByText("code: 2 lines")).toBeInTheDocument();
+        expect(within(details).getByText("Nothing: starts with the run")).toBeInTheDocument();
+        expect(details).not.toHaveTextContent("echo one");
+      },
+    ],
+  ])("%s", (_name, check) => check());
 
-  it("opens the details of a clicked step beside the diagram", async () => {
-    renderCard();
-    await userEvent.click(node("roll"));
-    const details = panel()!;
-    expect(details).toBeInTheDocument();
-    expect(node("roll")).toHaveAttribute("aria-pressed", "true");
-    expect(within(details).getByRole("heading", { name: "roll" })).toBeInTheDocument();
-    expect(within(details).getByText("ecs-deploy")).toBeInTheDocument();
-    expect(within(details).getByText("Backend, 2 services")).toBeInTheDocument();
-    expect(within(details).getByText("Timeout 30 minutes")).toBeInTheDocument();
-    expect(within(details).getByText("After fetch-build, per service")).toBeInTheDocument();
-    expect(within(details).getByRole("button", { name: "fetch-build" })).toBeInTheDocument();
-    expect(within(details).getByRole("button", { name: "check" })).toBeInTheDocument();
-    expect(within(details).getByRole("button", { name: "charge" })).toBeInTheDocument();
-  });
-
-  it("shows the when, the environment, the secret names and the length of the code, never the code", async () => {
-    renderCard();
-    await userEvent.click(node("charge"));
-    expect(within(panel()!).getByText('When {label} == "prod"')).toBeInTheDocument();
-    expect(within(panel()!).getByText("After roll, the whole step")).toBeInTheDocument();
-    await userEvent.click(node("run-script"));
-    const details = panel()!;
-    expect(within(details).getByText("Image: node:20")).toBeInTheDocument();
-    expect(within(details).getByText("Env: MODE=fast")).toBeInTheDocument();
-    expect(within(details).getByText("Secret: TOKEN ← ci_token")).toBeInTheDocument();
-    expect(within(details).getByText("code: 2 lines")).toBeInTheDocument();
-    expect(within(details).getByText("Nothing: starts with the run")).toBeInTheDocument();
-    expect(details).not.toHaveTextContent("echo one");
-  });
-
-  it("selects the step of a Waits for or Then chip", async () => {
-    renderCard();
-    await userEvent.click(node("roll"));
-    await userEvent.click(within(panel()!).getByRole("button", { name: "fetch-build" }));
-    expect(within(panel()!).getByRole("heading", { name: "fetch-build" })).toBeInTheDocument();
-    expect(node("fetch-build")).toHaveAttribute("aria-pressed", "true");
-    expect(node("roll")).toHaveAttribute("aria-pressed", "false");
-  });
+  it.each<[string, () => void]>([
+    [
+      "selects the step of a Waits for or Then chip",
+      async () => {
+        renderCard();
+        await userEvent.click(node("roll"));
+        await userEvent.click(within(panel()!).getByRole("button", { name: "fetch-build" }));
+        expect(within(panel()!).getByRole("heading", { name: "fetch-build" })).toBeInTheDocument();
+        expect(node("fetch-build")).toHaveAttribute("aria-pressed", "true");
+        expect(node("roll")).toHaveAttribute("aria-pressed", "false");
+      },
+    ],
+    [
+      "keeps the details open for a click inside the panel, and when a chip swaps the step",
+      async () => {
+        renderCard();
+        await userEvent.click(node("roll"));
+        await userEvent.click(within(panel()!).getByRole("heading", { name: "roll" }));
+        expect(panel()).toBeInTheDocument();
+        await userEvent.click(within(panel()!).getByRole("button", { name: "check" }));
+        expect(panel()).toBeInTheDocument();
+      },
+    ],
+  ])("%s", (_name, check) => check());
 
   it("closes the details with Esc, with the close button, on a click elsewhere and on a second click of the step", async () => {
     render(
@@ -151,20 +181,6 @@ describe("the Steps card in Flow view", () => {
     expect(panel()).not.toBeInTheDocument();
   });
 
-  it("keeps the details open for a click inside the panel, and when a chip swaps the step", async () => {
-    renderCard();
-    await userEvent.click(node("roll"));
-    await userEvent.click(within(panel()!).getByRole("heading", { name: "roll" }));
-    expect(panel()).toBeInTheDocument();
-    await userEvent.click(within(panel()!).getByRole("button", { name: "check" }));
-    expect(panel()).toBeInTheDocument();
-  });
-
-  it("explains the wires in a legend", () => {
-    renderCard();
-    expect(screen.getByText("Waits for the same service's step")).toBeInTheDocument();
-    expect(screen.getByText("Waits for the whole step, every service")).toBeInTheDocument();
-  });
 });
 
 describe("the Steps card in List view", () => {

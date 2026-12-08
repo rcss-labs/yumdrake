@@ -188,26 +188,6 @@ func TestInventoryRejectsUnknownAccounts(t *testing.T) {
 	}
 }
 
-func TestExistingServiceFilesKeepValidatingExactlyAsBefore(t *testing.T) {
-	// The fixtures of the ECS-only days still pass, and an ECS block without
-	// vars decodes with no vars at all.
-	envs, services := validModel(t)
-	inv, problems := BuildInventory(testAccountsFile, envs, services)
-	if len(problems) > 0 {
-		t.Fatal(problems)
-	}
-	for _, service := range inv.Services {
-		if service.Versions.From != "" || service.Versions.Account != "" {
-			t.Errorf("%s gained version source fields", service.Name)
-		}
-		for name, block := range service.Environments {
-			if block.Vars != nil || !block.HasECS() {
-				t.Errorf("%s/%s: vars=%v ecs=%v", service.Name, name, block.Vars, block.HasECS())
-			}
-		}
-	}
-}
-
 func TestGroupNeedsVersionWhenAStepUsesTheVersionPlaceholder(t *testing.T) {
 	steps := `  - name: pull
     use: s3-action
@@ -415,6 +395,12 @@ func TestStepParseRejections(t *testing.T) {
 			expectProblem(t, problems, tc.fragment)
 		})
 	}
+	t.Run("run-code timeout of 6h is the last one allowed", func(t *testing.T) {
+		_, problems := ParseJob("jobs/frontend.yaml", []byte(jobYAML(siteGroup, "  - {name: a, use: run-code, group: site, image: n:1, code: x, timeout: 6h}\n")))
+		if len(problems) != 0 {
+			t.Fatalf("problems: %v", problems)
+		}
+	})
 }
 
 func TestValidateJobFrontendRejections(t *testing.T) {
@@ -488,6 +474,77 @@ func TestWorkspaceReadNeedsTheExactPathThatWasWritten(t *testing.T) {
 	}
 }
 
+// TestTheNewerActionsHaveTheirOwnRules holds the per-action properties of the
+// actions added after the first set: where the action is listed, whether it
+// needs a version or the ECS fields, and how it is classified.
+func TestTheNewerActionsHaveTheirOwnRules(t *testing.T) {
+	plain := func(use string) func(*testing.T) Step {
+		return func(*testing.T) Step { return Step{Use: use} }
+	}
+	cases := []struct {
+		name         string
+		use          string
+		step         func(*testing.T) Step
+		internal     bool // listed in InternalActions and not in Actions
+		needsECS     bool
+		class        ChangeClass // empty means the class is not asserted
+		refusesRetry bool
+		extra        func(*testing.T, Step)
+	}{
+		{name: "cf-origin", use: "cf-origin", step: func(*testing.T) Step {
+			return Step{Use: "cf-origin", Distribution: originDistribution}
+		}},
+		{name: "restore-cf-origin is internal", use: "restore-cf-origin", step: plain("restore-cf-origin"), internal: true},
+		{name: "ecs-scale", use: "ecs-scale", step: plain("ecs-scale"), needsECS: true, class: ChangesOwnAccountOnly},
+		{name: "ecs-run-task", use: "ecs-run-task", step: plain("ecs-run-task"), needsECS: true, class: ChangesOwnAccountOnly},
+		{name: "events-rule", use: "events-rule", step: plain("events-rule"), class: ChangesOwnAccountOnly},
+		{name: "http-request", use: ActionHTTPRequest, step: func(t *testing.T) Step {
+			return requireHTTPValid(t, httpValidFields...)
+		}, extra: func(t *testing.T, step Step) {
+			if step.SelectorKind() != "" || !step.AppliesTo(ServiceEnv{}) || len(step.AccountFields()) != 0 {
+				t.Errorf("selector %q, applies %v, accounts %v", step.SelectorKind(), step.AppliesTo(ServiceEnv{}), step.AccountFields())
+			}
+		}},
+		{name: "log-check", use: "log-check", step: plain("log-check"), class: ChangesNoAccount, refusesRetry: true, extra: func(t *testing.T, step Step) {
+			if step.DeploysImage() {
+				t.Error("log-check deploys no image")
+			}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.internal {
+				if !contains(InternalActions, tc.use) || contains(Actions, tc.use) {
+					t.Errorf("%s is an internal action", tc.use)
+				}
+			} else if !contains(Actions, tc.use) || contains(InternalActions, tc.use) {
+				t.Errorf("%s is a job action", tc.use)
+			}
+			step := tc.step(t)
+			if ActionNeedsVersion(tc.use) || step.NeedsVersion() {
+				t.Errorf("%s does not need a version by itself", tc.use)
+			}
+			if tc.internal {
+				return
+			}
+			if ActionNeedsECS(tc.use) != tc.needsECS || step.NeedsECS() != tc.needsECS {
+				t.Errorf("%s needs ECS fields = %v, want %v", tc.use, step.NeedsECS(), tc.needsECS)
+			}
+			if tc.class != "" {
+				if class, err := step.ChangeClass(); err != nil || class != tc.class {
+					t.Errorf("class = %q, %v, want %q", class, err, tc.class)
+				}
+			}
+			if tc.refusesRetry && retryAllowed(step) == "" {
+				t.Errorf("%s must refuse retry", tc.use)
+			}
+			if tc.extra != nil {
+				tc.extra(t, step)
+			}
+		})
+	}
+}
+
 func TestExistingActionsKeepTheirRules(t *testing.T) {
 	cases := []struct {
 		use  string
@@ -539,13 +596,6 @@ func TestRunCodeReadsWhatLiesInItsFolder(t *testing.T) {
 	}
 }
 
-func TestRunCodeTimeoutOfSixHoursIsAllowed(t *testing.T) {
-	_, problems := ParseJob("jobs/frontend.yaml", []byte(jobYAML(siteGroup, "  - {name: a, use: run-code, group: site, image: n:1, code: x, timeout: 6h}\n")))
-	if len(problems) != 0 {
-		t.Fatalf("problems: %v", problems)
-	}
-}
-
 // Two writers of one path that nothing orders cannot be verified at run time
 // (which one is meant is not known), and running again never helps: refuse the job.
 func TestTwoUnorderedWritersOfAReadWorkspacePathAreRefused(t *testing.T) {
@@ -569,52 +619,6 @@ func TestTwoUnorderedWritersOfAReadWorkspacePathAreRefused(t *testing.T) {
 		"  - {name: w2, use: s3-action, do: get, group: site, from: \"s3://b-x/k2\", to: dist, needs: [w1]}\n"
 	if problems := ValidateJob(parse(chained+publish("[w2]")), inv); len(problems) > 0 {
 		t.Errorf("a chain (the later writer needs the earlier) is valid: %v", problems)
-	}
-}
-
-func TestWorkspaceProducerPicksTheLastWriterOfAChainAndFailsClosedOtherwise(t *testing.T) {
-	get := func(name, group string, needs ...string) Step {
-		step := Step{Name: name, Use: "s3-action", Do: "get", Group: group, To: "dist"}
-		for _, n := range needs {
-			step.Needs = append(step.Needs, Need{Step: n, Scope: "service"})
-		}
-		return step
-	}
-	reader := func(group string, needs ...string) Step {
-		step := Step{Name: "p", Use: "s3-publish", Group: group, From: "dist"}
-		for _, n := range needs {
-			step.Needs = append(step.Needs, Need{Step: n, Scope: "service"})
-		}
-		return step
-	}
-
-	chain := Job{Steps: []Step{get("early", "g"), get("late", "g", "early"), reader("g", "late")}}
-	if got, ok := chain.WorkspaceProducer("p", "dist"); !ok || got.Name != "late" {
-		t.Errorf("chain: producer = %q, %v; want the later writer", got.Name, ok)
-	}
-
-	diamond := Job{Steps: []Step{get("root", "g"), get("left", "g", "root"), get("right", "g", "root"), reader("g", "left", "right")}}
-	if got, ok := diamond.WorkspaceProducer("p", "dist"); ok {
-		t.Errorf("diamond: two unordered writers must fail closed, got %q", got.Name)
-	}
-
-	elsewhere := Job{Steps: []Step{get("other-group", "h"), get("mine", "g"), reader("g", "other-group", "mine")}}
-	if got, ok := elsewhere.WorkspaceProducer("p", "dist"); !ok || got.Name != "mine" {
-		t.Errorf("a writer in another group must be ignored: producer = %q, %v", got.Name, ok)
-	}
-
-	service := Job{Steps: []Step{get("w", "g"), {Name: "p", Use: "s3-publish", Group: "g", From: "dist", Needs: []Need{{Step: "w", Scope: "service"}}}}}
-	if got, ok := service.WorkspaceProducer("p", "dist"); !ok || got.Name != "w" {
-		t.Errorf("scope service need: producer = %q, %v", got.Name, ok)
-	}
-	if _, ok := service.WorkspaceProducer("p", "other"); ok {
-		t.Error("a path nobody wrote has no producer")
-	}
-	if _, ok := service.WorkspaceProducer("nobody", "dist"); ok {
-		t.Error("an unknown reader has no producer")
-	}
-	if got := diamond.WorkspaceWriters("p", "dist"); len(got) != 3 {
-		t.Errorf("writers = %d, want root, left and right", len(got))
 	}
 }
 

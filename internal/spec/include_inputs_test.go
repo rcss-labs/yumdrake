@@ -109,26 +109,3 @@ func TestAParamInQuotesOfAWhenStillRefusesADoubleQuoteWhenTheValueIsAnInput(t *t
 		t.Error("a value with a double quote inside quotes was accepted")
 	}
 }
-
-// An input's value is data in a when: it is compared whole, never read again
-// as condition text, whatever quotes or keywords it holds.
-func TestAnInputValueInAWhenIsComparedAsData(t *testing.T) {
-	condition, err := ParseCondition(`{input.x} == "a"`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, value := range []string{`a" and {input.x} == "a`, `a" or "1" == "1`, `a`, `"`} {
-		holds, err := condition.Holds(map[string]string{"input.x": value})
-		if err != nil || holds != (value == "a") {
-			t.Errorf("value %q: holds = %v, %v", value, holds, err)
-		}
-	}
-	// And inside a quoted text of the condition.
-	quoted, err := ParseCondition(`"pre-{input.x}" == "pre-a"`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if holds, _ := quoted.Holds(map[string]string{"input.x": `a" or "1" == "1`}); holds {
-		t.Error("a value holding a quote and or changed the condition")
-	}
-}

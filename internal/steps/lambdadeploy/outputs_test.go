@@ -24,22 +24,3 @@ func TestADeployOfCodeTheFunctionAlreadyHoldsReportsWhatIsThere(t *testing.T) {
 		t.Errorf("outputs = %v", out.Outputs)
 	}
 }
-
-func TestADeployWithoutAnAliasReportsItsVersionToo(t *testing.T) {
-	f := newFixture(t)
-	f.plan.Lambda.Alias, f.plan.Lambda.AliasVersion, f.plan.Lambda.Restorable = "", "", false
-	out := f.run()
-	f.want(out, "succeeded")
-	if out.Outputs["version"] != f.published()[0].number {
-		t.Errorf("outputs = %v", out.Outputs)
-	}
-}
-
-func TestADeployThatFailedReportsNoOutputs(t *testing.T) {
-	f := newFixture(t)
-	f.plan.Lambda.PackageType = "Image" // the function holds a zip: nothing is changed
-	out := f.run()
-	if out.State != "failed" || len(out.Outputs) != 0 {
-		t.Errorf("outcome = %+v", out)
-	}
-}

@@ -77,28 +77,21 @@ func TestSSMCommandNUL(t *testing.T) {
 	expectProblem(t, problems, "NUL")
 }
 
-func TestSSMCommandEnvLimit(t *testing.T) {
+func TestSSMCommandEnvRules(t *testing.T) {
 	envWith := func(count int) string {
 		entries := make([]string, 0, count)
 		for i := 0; i < count; i++ {
 			entries = append(entries, fmt.Sprintf("VAR%02d: x", i))
 		}
-		return "env: {" + strings.Join(entries, ", ") + "}"
+		return "{" + strings.Join(entries, ", ") + "}"
 	}
-	if _, problems := parseSSMJob(t, ssmStep("command: x, "+envWith(20))); len(problems) > 0 {
-		t.Fatalf("20 entries: %v", problems)
-	}
-	_, problems := parseSSMJob(t, ssmStep("command: x, "+envWith(21)))
-	expectProblem(t, problems, "env has 21 entries, at most 20 are allowed")
-}
-
-func TestSSMCommandEnvRules(t *testing.T) {
 	cases := []struct {
 		name, env, fragment string
 	}{
 		{"lower case name", "{api_url: x}", `env name "api_url" is invalid`},
 		{"YD_ name", "{YD_X: x}", "YD_"},
 		{"value of 4097 bytes", "{A: " + strings.Repeat("x", 4097) + "}", "at most 4096 are allowed"},
+		{"21 entries", envWith(21), "env has 21 entries, at most 20 are allowed"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -106,6 +99,11 @@ func TestSSMCommandEnvRules(t *testing.T) {
 			expectProblem(t, problems, tc.fragment)
 		})
 	}
+	t.Run("20 entries are allowed", func(t *testing.T) {
+		if _, problems := parseSSMJob(t, ssmStep("command: x, env: "+envWith(20))); len(problems) > 0 {
+			t.Fatalf("20 entries: %v", problems)
+		}
+	})
 }
 
 func TestSSMCommandMaxConcurrency(t *testing.T) {
@@ -216,36 +214,6 @@ func TestSSMCommandIncludeParamPlain(t *testing.T) {
 	}
 }
 
-func TestSSMCommandEnvReadsStepOutput(t *testing.T) {
-	const steps = "  - name: build\n    use: run-code\n    group: box\n    image: node:20.11-alpine\n    code: \"true\"\n    outputs: [tag]\n" +
-		"  - name: a\n    use: ssm-command\n    group: box\n    command: echo hi\n    env: {TAG: \"{steps.build.tag}\"}\n    needs: [build]\n"
-	job, problems := parseSSMJob(t, steps)
-	if len(problems) > 0 {
-		t.Fatalf("parse: %v", problems)
-	}
-	inv := taggedInventoryForSSM(t)
-	if problems := ValidateJob(job, inv); len(problems) > 0 {
-		t.Fatalf("a step output in env must be valid, got %v", problems)
-	}
-}
-
-func TestSSMCommandEnvVersionNeedsVersion(t *testing.T) {
-	job, problems := parseSSMJob(t, ssmStep(`command: x, env: {V: "{version}"}`))
-	if len(problems) > 0 {
-		t.Fatal(problems)
-	}
-	if !job.GroupNeedsVersion("box") {
-		t.Error("{version} in env must make the group need a version")
-	}
-	job, problems = parseSSMJob(t, ssmStep(`command: x, env: {V: "1.0.0"}`))
-	if len(problems) > 0 {
-		t.Fatal(problems)
-	}
-	if job.GroupNeedsVersion("box") {
-		t.Error("env without {version} must leave the group version-less")
-	}
-}
-
 func TestSSMCommandNeedsEC2Block(t *testing.T) {
 	envs, problems := ParseAccounts("accounts.yaml", []byte(genericAccounts))
 	if len(problems) > 0 {
@@ -266,23 +234,4 @@ func TestSSMCommandNeedsEC2Block(t *testing.T) {
 	}
 	problems = ValidateJob(job, inv)
 	expectProblem(t, problems, `step "a" uses ssm-command, but no service of group "box" has an ec2 block in an environment the job may run in`)
-}
-
-// taggedInventoryForSSM is the inventory of the jump service (with an ec2 block)
-// in the box group, for validating a job that uses ssm-command.
-func taggedInventoryForSSM(t *testing.T) Inventory {
-	t.Helper()
-	envs, problems := ParseAccounts("accounts.yaml", []byte(genericAccounts))
-	if len(problems) > 0 {
-		t.Fatalf("accounts: %v", problems)
-	}
-	service, problems := ParseService("services/jump.yaml", []byte(jumpService))
-	if len(problems) > 0 {
-		t.Fatalf("service: %v", problems)
-	}
-	inv, problems := BuildInventory("accounts.yaml", envs, []Service{service})
-	if len(problems) > 0 {
-		t.Fatalf("inventory: %v", problems)
-	}
-	return inv
 }

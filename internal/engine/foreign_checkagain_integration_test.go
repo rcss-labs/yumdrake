@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rcss-labs/yumdrake/internal/auth"
 	"github.com/rcss-labs/yumdrake/internal/store"
 )
 
@@ -30,36 +31,57 @@ func unknownForeignRun(t *testing.T, h *harness) (store.Run, store.Leg) {
 	return h.expectState(run.ID, "needs_reconciliation"), unknown
 }
 
-func TestCheckAgainOfARunChangingAForeignAccountNeedsRunThereToo(t *testing.T) {
-	h := newForeignHarness(t, harnessOptions{})
-	run, unknown := unknownForeignRun(t, h)
-	ctx := context.Background()
-
-	restoreOnly, _ := h.scopedPerson("restore-only", grant("restore", "dev", ""))
-	err := h.eng.CheckAgain(ctx, restoreOnly, run.ID, unknown.ID)
-	var refusal *ForeignChangeError
-	if !errors.Is(err, ErrForbidden) || !errors.As(err, &refusal) || !strings.Contains(refusal.Message, "you may not run jobs in prod-1, prod-2 there") {
-		t.Fatalf("CheckAgain with restore only in the run's environment = %v, want a foreign-change refusal naming prod-1, prod-2", err)
+func TestCheckAgainOfARunNeedsRunInEveryForeignAccountItChanges(t *testing.T) {
+	cases := []struct {
+		name        string
+		foreignRun  bool
+		grants      []store.Grant
+		wantRefused bool
+	}{
+		{"restore only in the run's environment is refused", true, []store.Grant{grant("restore", "dev", "")}, true},
+		{"restore in the run's environment and run in the foreign one is allowed", true, []store.Grant{grant("restore", "dev", ""), grant("run", "prod", "")}, false},
+		{"a run without foreign accounts needs only restore", false, nil, false},
 	}
-	if got := h.stepLeg(run.ID, "deploy", "s1").State; got != "unknown" {
-		t.Errorf("a refused check again changed the leg to %s", got)
-	}
-
-	// Recording what happened changes nothing in AWS: restore in the run's environment is enough.
-	if err := h.eng.Reconcile(ctx, restoreOnly, run.ID, unknown.ID, "failed"); err != nil {
-		t.Errorf("Reconcile with restore only: %v", err)
-	}
-}
-
-func TestCheckAgainOfARunChangingAForeignAccountIsAllowedWithRunThere(t *testing.T) {
-	h := newForeignHarness(t, harnessOptions{})
-	run, unknown := unknownForeignRun(t, h)
-	both, _ := h.scopedPerson("restore-and-run", grant("restore", "dev", ""), grant("run", "prod", ""))
-	if err := h.eng.CheckAgain(context.Background(), both, run.ID, unknown.ID); err != nil {
-		t.Fatalf("CheckAgain with restore in dev and run in prod: %v", err)
-	}
-	if got := h.stepLeg(run.ID, "deploy", "s1").State; got != "queued" {
-		t.Errorf("leg is %s, want queued", got)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			var h *harness
+			var run store.Run
+			var unknown store.Leg
+			var person auth.Principal
+			if tc.foreignRun {
+				h = newForeignHarness(t, harnessOptions{})
+				run, unknown = unknownForeignRun(t, h)
+				person, _ = h.scopedPerson("checker", tc.grants...)
+			} else {
+				h = newHarness(t, harnessOptions{})
+				run, unknown = unknownRun(t, h)
+				person = h.starter
+			}
+			err := h.eng.CheckAgain(ctx, person, run.ID, unknown.ID)
+			if tc.wantRefused {
+				var refusal *ForeignChangeError
+				if !errors.Is(err, ErrForbidden) || !errors.As(err, &refusal) || !strings.Contains(refusal.Message, "you may not run jobs in prod-1, prod-2 there") {
+					t.Fatalf("CheckAgain with restore only in the run's environment = %v, want a foreign-change refusal naming prod-1, prod-2", err)
+				}
+				if got := h.stepLeg(run.ID, "deploy", "s1").State; got != "unknown" {
+					t.Errorf("a refused check again changed the leg to %s", got)
+				}
+				// Recording what happened changes nothing in AWS: restore in the run's environment is enough.
+				if err := h.eng.Reconcile(ctx, person, run.ID, unknown.ID, "failed"); err != nil {
+					t.Errorf("Reconcile with restore only: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("CheckAgain: %v", err)
+			}
+			if tc.foreignRun {
+				if got := h.stepLeg(run.ID, "deploy", "s1").State; got != "queued" {
+					t.Errorf("leg is %s, want queued", got)
+				}
+			}
+		})
 	}
 }
 
@@ -79,13 +101,5 @@ func TestCheckAgainIsRefusedWhileAForeignEnvironmentIsFrozen(t *testing.T) {
 	}
 	if got := h.stepLeg(run.ID, "deploy", "s1").State; got != "unknown" {
 		t.Errorf("a refused check again changed the leg to %s", got)
-	}
-}
-
-func TestCheckAgainOfARunWithoutForeignAccountsNeedsOnlyRestore(t *testing.T) {
-	h := newHarness(t, harnessOptions{})
-	run, unknown := unknownRun(t, h)
-	if err := h.eng.CheckAgain(context.Background(), h.starter, run.ID, unknown.ID); err != nil {
-		t.Fatalf("CheckAgain on a run with no foreign accounts: %v", err)
 	}
 }

@@ -10,33 +10,26 @@ func batchStep(batch string) string {
 }
 
 func TestBatchParsesSizeAndWait(t *testing.T) {
-	job, problems := parseSteps(t, batchStep("{size: 2, wait: 2m}"))
-	if len(problems) > 0 {
-		t.Fatalf("parse: %v", problems)
+	cases := []struct {
+		name  string
+		batch string
+		want  Batch
+	}{
+		{"size and wait", "{size: 2, wait: 2m}", Batch{Size: 2, Wait: 2 * time.Minute}},
+		{"wait defaults to zero", "{size: 3}", Batch{Size: 3}},
+		{"wait may be an hour", "{size: 1, wait: 1h}", Batch{Size: 1, Wait: time.Hour}},
 	}
-	got := job.Steps[0].Batch
-	if got == nil || *got != (Batch{Size: 2, Wait: 2 * time.Minute}) {
-		t.Fatalf("batch = %+v, want &Batch{Size:2, Wait:2*time.Minute}", got)
-	}
-}
-
-func TestBatchWaitDefaultsToZero(t *testing.T) {
-	job, problems := parseSteps(t, batchStep("{size: 3}"))
-	if len(problems) > 0 {
-		t.Fatalf("parse: %v", problems)
-	}
-	if got := job.Steps[0].Batch; got == nil || got.Size != 3 || got.Wait != 0 {
-		t.Fatalf("batch = %+v, want size 3 and wait 0", got)
-	}
-}
-
-func TestBatchWaitMayBeAnHour(t *testing.T) {
-	job, problems := parseSteps(t, batchStep("{size: 1, wait: 1h}"))
-	if len(problems) > 0 {
-		t.Fatalf("parse: %v", problems)
-	}
-	if got := job.Steps[0].Batch; got == nil || got.Wait != time.Hour {
-		t.Fatalf("batch = %+v, want wait 1h", got)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			job, problems := parseSteps(t, batchStep(tc.batch))
+			if len(problems) > 0 {
+				t.Fatalf("parse: %v", problems)
+			}
+			got := job.Steps[0].Batch
+			if got == nil || *got != tc.want {
+				t.Fatalf("batch = %+v, want %+v", got, tc.want)
+			}
+		})
 	}
 }
 

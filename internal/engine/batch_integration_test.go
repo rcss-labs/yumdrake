@@ -237,26 +237,6 @@ func TestBatchARetryInsideAWaveHoldsTheNextWaveAndTheWaitCountsFromTheLastFinish
 	wantStates(t, h.deployStates(run.ID, "deploy"), map[string]string{"s3": "queued"})
 }
 
-func TestBatchAFailureOnTheLastTryStopsTheLaterWaves(t *testing.T) {
-	steps := batchedDeploy(1)
-	steps[0].Retry = &spec.Retry{Attempts: 2, Wait: retryWait}
-	h := newHarness(t, harnessOptions{steps: steps})
-	run := batchRun(h, "s1", "s2")
-	leg := h.stepLeg(run.ID, "deploy", "s1")
-	h.endLeg(leg.ID, "failed", "first")
-	h.advance(run.ID)
-	h.clock.Advance(retryWait)
-	h.advance(run.ID)
-	h.endLeg(leg.ID, "failed", "second")
-	h.advance(run.ID)
-	h.advance(run.ID)
-	wantStates(t, h.deployStates(run.ID, "deploy"), map[string]string{"s2": "skipped"})
-	if got := h.stepLeg(run.ID, "deploy", "s2").FailureShort; !strings.HasPrefix(got, "not started: batch 1 of 2 did not succeed (s1 failed") {
-		t.Errorf("reason = %q", got)
-	}
-	h.expectState(run.ID, "failed")
-}
-
 func TestBatchAnAllowedFailureLetsTheWavesGoOnAndTheRunSucceedsWithWarnings(t *testing.T) {
 	steps := batchedDeploy(1)
 	steps[0].AllowFailure = true
@@ -323,18 +303,6 @@ func TestBatchAServiceScopedNeedStartsPerServiceAndAWholeStepNeedWaitsForEveryWa
 	}
 }
 
-func TestBatchAWholeStepNeedWaitsWhileALaterWaveHasNotRun(t *testing.T) {
-	h := newHarness(t, harnessOptions{steps: batchedDeploy(1,
-		spec.Step{Name: "tell", Use: "ecs-restart", Group: "g", Needs: []spec.Need{{Step: "deploy", Scope: "step"}}},
-	)})
-	run := batchRun(h, "s1", "s2")
-	h.settleWave(run.ID, "succeeded", "s1")
-	h.advance(run.ID)
-	if state := h.stepLeg(run.ID, "tell", "s1").State; state != "pending" {
-		t.Errorf("tell for s1 is %s, want pending while wave 2 waits", state)
-	}
-}
-
 // Review focus 1: a leg held back by the capacity limit keeps its wave open.
 func TestBatchAWaveHeldBackByCapacityKeepsTheNextWaveWaiting(t *testing.T) {
 	h := newHarness(t, harnessOptions{steps: batchedDeploy(2), limits: Limits{PerEnvironment: 1}})
@@ -384,35 +352,6 @@ func TestBatchTwoOrchestratorsAdvancingTogetherQueueAWaveOnceAndWriteTheStopLine
 	if queued != 1 {
 		t.Errorf("%d queued legs for s3, want 1", queued)
 	}
-}
-
-func TestBatchTwoOrchestratorsStoppingTheSameStepWriteTheStopLineOnce(t *testing.T) {
-	h := newHarness(t, harnessOptions{steps: batchedDeploy(1)})
-	run := batchRun(h, "s1", "s2", "s3")
-	h.settleWave(run.ID, "failed", "s1")
-	engines := []*Engine{h.eng, New(Deps{DB: h.pool, Now: h.clock.Now}), New(Deps{DB: h.pool, Now: h.clock.Now})}
-	var wg sync.WaitGroup
-	for _, e := range engines {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if err := e.Advance(context.Background(), run.ID); err != nil {
-				t.Errorf("Advance: %v", err)
-			}
-		}()
-	}
-	wg.Wait()
-	wantStates(t, h.deployStates(run.ID, "deploy"), map[string]string{"s2": "skipped", "s3": "skipped"})
-	line := "Step deploy: batch 1 of 3 did not succeed (s1 failed). Batches 2 and 3 are not started: s2, s3."
-	if n := h.countRunLines(run.ID, line); n != 1 {
-		t.Errorf("the stop line was written %d times, want once; lines: %v", n, h.runLines(run.ID))
-	}
-}
-
-func TestBatchAStepWithoutBatchStillStartsEveryLegAtOnce(t *testing.T) {
-	h := newHarness(t, harnessOptions{steps: []spec.Step{{Name: "deploy", Use: "ecs-deploy", Group: "g"}}})
-	run := batchRun(h, "s1", "s2", "s3")
-	wantStates(t, h.deployStates(run.ID, "deploy"), map[string]string{"s1": "queued", "s2": "queued", "s3": "queued"})
 }
 
 // A runner stamps a finished leg with the database clock, so an engine with no

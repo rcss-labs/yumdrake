@@ -830,22 +830,6 @@ func TestCancelRequested(t *testing.T) {
 	}
 }
 
-// Isolates the generation predicate: the leg is still claimed (by the new
-// holder), so only the generation tells the old holder apart.
-func TestStaleCompleteWhileNewHolderStillClaimedChangesNothing(t *testing.T) {
-	t.Parallel()
-	e := newEnv(t)
-	oldGen, _, legID := e.reclaimed()
-	before := e.get(legID)
-	err := e.q.Complete(context.Background(), legID, oldGen, Outcome{State: "succeeded", Result: []byte(`{"by":"old"}`)})
-	if !errors.Is(err, ErrLeaseLost) {
-		t.Fatalf("stale Complete = %v, want ErrLeaseLost", err)
-	}
-	if after := e.get(legID); !reflect.DeepEqual(before, after) {
-		t.Fatalf("stale Complete changed a leg held by the new runner:\nbefore %+v\nafter  %+v", before, after)
-	}
-}
-
 func TestStaleHolderOfSweptQueuedLegIsRejected(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

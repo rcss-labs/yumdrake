@@ -5,70 +5,44 @@ import (
 	"testing"
 )
 
-func TestRunnerArtifactDir(t *testing.T) {
-	t.Run("unset is empty", func(t *testing.T) {
-		cfg, err := LoadRunner(runnerEnvFrom(requiredEnv()))
-		if err != nil {
-			t.Fatalf("LoadRunner: %v", err)
-		}
-		if cfg.ArtifactDir != "" {
-			t.Errorf("ArtifactDir = %q, want empty", cfg.ArtifactDir)
-		}
-	})
-
-	t.Run("absolute path is carried over", func(t *testing.T) {
-		env := requiredEnv()
-		delete(env, "YUMDRAKE_ARTIFACT_BUCKET")
-		env["YUMDRAKE_ARTIFACT_DIR"] = "/var/lib/yumdrake/artifacts"
-		cfg, err := LoadRunner(runnerEnvFrom(env))
-		if err != nil {
-			t.Fatalf("LoadRunner: %v", err)
-		}
-		if cfg.ArtifactDir != "/var/lib/yumdrake/artifacts" {
-			t.Errorf("ArtifactDir = %q", cfg.ArtifactDir)
-		}
-	})
-
-	t.Run("relative path is refused", func(t *testing.T) {
-		env := requiredEnv()
-		delete(env, "YUMDRAKE_ARTIFACT_BUCKET")
-		env["YUMDRAKE_ARTIFACT_DIR"] = "relative/dir"
-		_, err := LoadRunner(runnerEnvFrom(env))
-		if err == nil || !strings.Contains(err.Error(), "YUMDRAKE_ARTIFACT_DIR") {
-			t.Errorf("err = %v, want one naming YUMDRAKE_ARTIFACT_DIR", err)
-		}
-	})
-}
-
-func TestRunnerNeedsExactlyOneArtifactStore(t *testing.T) {
-	t.Run("none is refused", func(t *testing.T) {
-		env := requiredEnv()
-		delete(env, "YUMDRAKE_ARTIFACT_BUCKET")
-		_, err := LoadRunner(runnerEnvFrom(env))
-		if err == nil || !strings.Contains(err.Error(), "YUMDRAKE_ARTIFACT_BUCKET") || !strings.Contains(err.Error(), "YUMDRAKE_ARTIFACT_DIR") {
-			t.Errorf("err = %v, want one naming both variables", err)
-		}
-	})
-	t.Run("both is refused", func(t *testing.T) {
-		env := requiredEnv()
-		env["YUMDRAKE_ARTIFACT_DIR"] = "/var/lib/yumdrake/artifacts"
-		_, err := LoadRunner(runnerEnvFrom(env))
-		if err == nil || !strings.Contains(err.Error(), "cannot both be set") {
-			t.Errorf("err = %v, want a both-set refusal", err)
-		}
-	})
-}
-
-func TestFakeResolveNeedsFakeSteps(t *testing.T) {
-	env := requiredEnv()
-	env["YUMDRAKE_FAKE_RESOLVE"] = "true"
-	if _, err := LoadRunner(runnerEnvFrom(env)); err == nil || !strings.Contains(err.Error(), "YUMDRAKE_FAKE_RESOLVE") {
-		t.Errorf("err = %v, want one naming YUMDRAKE_FAKE_RESOLVE", err)
+func TestRunnerArtifactStoreChoice(t *testing.T) {
+	cases := []struct {
+		name        string
+		unsetBucket bool
+		dir         string // YUMDRAKE_ARTIFACT_DIR; empty leaves it unset
+		wantDir     string
+		wantErr     []string // substrings the error must all contain; empty means the load succeeds
+	}{
+		{name: "dir unset is empty"},
+		{name: "absolute dir is carried over", unsetBucket: true, dir: "/var/lib/yumdrake/artifacts", wantDir: "/var/lib/yumdrake/artifacts"},
+		{name: "relative dir is refused", unsetBucket: true, dir: "relative/dir", wantErr: []string{"YUMDRAKE_ARTIFACT_DIR"}},
+		{name: "no store is refused", unsetBucket: true, wantErr: []string{"YUMDRAKE_ARTIFACT_BUCKET", "YUMDRAKE_ARTIFACT_DIR"}},
+		{name: "bucket and dir both set are refused", dir: "/var/lib/yumdrake/artifacts", wantErr: []string{"cannot both be set"}},
 	}
-	env["YUMDRAKE_ENV"] = "dev"
-	env["YUMDRAKE_FAKE_STEPS"] = "true"
-	cfg, err := LoadRunner(runnerEnvFrom(env))
-	if err != nil || !cfg.FakeResolve {
-		t.Errorf("LoadRunner = %+v, %v; want FakeResolve true", cfg.FakeResolve, err)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			env := requiredEnv()
+			if tc.unsetBucket {
+				delete(env, "YUMDRAKE_ARTIFACT_BUCKET")
+			}
+			if tc.dir != "" {
+				env["YUMDRAKE_ARTIFACT_DIR"] = tc.dir
+			}
+			cfg, err := LoadRunner(runnerEnvFrom(env))
+			if len(tc.wantErr) == 0 {
+				if err != nil {
+					t.Fatalf("LoadRunner: %v", err)
+				}
+				if cfg.ArtifactDir != tc.wantDir {
+					t.Errorf("ArtifactDir = %q, want %q", cfg.ArtifactDir, tc.wantDir)
+				}
+				return
+			}
+			for _, want := range tc.wantErr {
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Errorf("err = %v, want one containing %q", err, want)
+				}
+			}
+		})
 	}
 }

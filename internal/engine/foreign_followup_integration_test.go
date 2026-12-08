@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"testing"
+
+	"github.com/rcss-labs/yumdrake/internal/store"
 )
 
 // clearApprovalFlag stores a run as an older version of the code would have
@@ -28,37 +30,48 @@ func TestStartRequiresApprovalWhenTheStoredFlagIsFalseButAForeignAccountNeedsIt(
 	h.expectState(run.ID, "waiting_approval")
 }
 
-func TestRejectNeedsOnlyApproveOnTheRunsOwnTarget(t *testing.T) {
-	h := newForeignHarness(t, harnessOptions{approvalFor: []string{"prod"}})
-	both, _ := h.scopedPerson("both", grant("run", "dev", ""), grant("run", "prod", ""))
-	run := h.plannedFor(both, selectionOf("g", "s1"))
-	if err := h.eng.Start(context.Background(), both, run.ID); err != nil {
-		t.Fatal(err)
+func TestRejectNeedsApproveOnTheRunsOwnTargetOnly(t *testing.T) {
+	cases := []struct {
+		name string
+		// approver names the approving user; it must not clash with the harness's own users.
+		approver      string
+		grants        []store.Grant
+		checkApprove  bool
+		reason        string
+		wantRejection bool
+	}{
+		{"approve only on the run's own target may reject but not approve", "dev-approver", []store.Grant{grant("approve", "dev", "")}, true, "not now", true},
+		{"approve only in the foreign account may not reject", "prod-only", []store.Grant{grant("approve", "prod", "")}, false, "", false},
 	}
-	run = h.expectState(run.ID, "waiting_approval")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newForeignHarness(t, harnessOptions{approvalFor: []string{"prod"}})
+			both, _ := h.scopedPerson("both", grant("run", "dev", ""), grant("run", "prod", ""))
+			run := h.plannedFor(both, selectionOf("g", "s1"))
+			if err := h.eng.Start(context.Background(), both, run.ID); err != nil {
+				t.Fatal(err)
+			}
+			run = h.expectState(run.ID, "waiting_approval")
 
-	ctx := context.Background()
-	devApprover, _ := h.scopedPerson("dev-approver", grant("approve", "dev", ""))
-	if err := h.eng.Approve(ctx, devApprover, run.ID, run.ManifestID, ""); !errors.Is(err, ErrForbidden) {
-		t.Fatalf("Approve with approve only on the run's own target = %v, want ErrForbidden", err)
-	}
-	if err := h.eng.Reject(ctx, devApprover, run.ID, "not now"); err != nil {
-		t.Fatalf("Reject with approve only on the run's own target: %v", err)
-	}
-	h.expectState(run.ID, "rejected")
-}
-
-func TestRejectStillNeedsApproveOnTheRunsOwnTarget(t *testing.T) {
-	h := newForeignHarness(t, harnessOptions{approvalFor: []string{"prod"}})
-	both, _ := h.scopedPerson("both", grant("run", "dev", ""), grant("run", "prod", ""))
-	run := h.plannedFor(both, selectionOf("g", "s1"))
-	if err := h.eng.Start(context.Background(), both, run.ID); err != nil {
-		t.Fatal(err)
-	}
-	h.expectState(run.ID, "waiting_approval")
-	prodOnly, _ := h.scopedPerson("prod-only", grant("approve", "prod", ""))
-	if err := h.eng.Reject(context.Background(), prodOnly, run.ID, ""); !errors.Is(err, ErrForbidden) {
-		t.Errorf("Reject with approve only in the foreign account = %v, want ErrForbidden", err)
+			ctx := context.Background()
+			approver, _ := h.scopedPerson(tc.approver, tc.grants...)
+			if tc.checkApprove {
+				if err := h.eng.Approve(ctx, approver, run.ID, run.ManifestID, ""); !errors.Is(err, ErrForbidden) {
+					t.Fatalf("Approve with approve only on the run's own target = %v, want ErrForbidden", err)
+				}
+			}
+			err := h.eng.Reject(ctx, approver, run.ID, tc.reason)
+			if tc.wantRejection {
+				if err != nil {
+					t.Fatalf("Reject with approve only on the run's own target: %v", err)
+				}
+				h.expectState(run.ID, "rejected")
+				return
+			}
+			if !errors.Is(err, ErrForbidden) {
+				t.Errorf("Reject with approve only in the foreign account = %v, want ErrForbidden", err)
+			}
+		})
 	}
 }
 

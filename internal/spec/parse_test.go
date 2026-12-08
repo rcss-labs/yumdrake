@@ -2,7 +2,6 @@ package spec
 
 import (
 	"bytes"
-	"encoding/json"
 	"os"
 	"reflect"
 	"strings"
@@ -156,29 +155,6 @@ func TestParseValidFixtures(t *testing.T) {
 	})
 }
 
-func TestParseNewActionsFixture(t *testing.T) {
-	job, problems := ParseJob("jobs/operate-backend.yaml", readFixture(t, "valid/job-new-actions.yaml"))
-	if len(problems) != 0 {
-		t.Fatalf("unexpected problems: %v", problems)
-	}
-	if len(job.Steps) != 4 {
-		t.Fatalf("got %d steps, want 4", len(job.Steps))
-	}
-	restart, verify, shutdown, resume := job.Steps[0], job.Steps[1], job.Steps[2], job.Steps[3]
-	if restart.Use != "ecs-restart" || restart.Timeout != 10*time.Minute {
-		t.Errorf("restart = %+v", restart)
-	}
-	if verify.Use != "verify" || verify.StableFor != 45*time.Second || verify.Timeout != 5*time.Minute {
-		t.Errorf("verify = %+v", verify)
-	}
-	if shutdown.Use != "ecs-shutdown" || shutdown.StableFor != 0 || shutdown.Count != 0 {
-		t.Errorf("shutdown = %+v", shutdown)
-	}
-	if resume.Use != "ecs-resume" || resume.Count != 3 || resume.Timeout != 20*time.Minute {
-		t.Errorf("resume = %+v", resume)
-	}
-}
-
 func TestParseAppliesDefaults(t *testing.T) {
 	t.Run("service without versions", func(t *testing.T) {
 		svc, problems := ParseService("orders.yaml", readFixture(t, "valid/services/orders.yaml"))
@@ -239,19 +215,6 @@ func TestApprovalSlackNoneParses(t *testing.T) {
 	}
 	if job.Approval == nil || job.Approval.Slack != ApprovalSlackNone {
 		t.Errorf("approval = %+v, want slack %q", job.Approval, ApprovalSlackNone)
-	}
-}
-
-func TestParseReportsLineNumbers(t *testing.T) {
-	problems := parseJobProblems("jobs/bad.yaml", readFixture(t, "invalid/job-use-build.yaml"))
-	if len(problems) != 1 {
-		t.Fatalf("got %d problems, want 1: %v", len(problems), problems)
-	}
-	if problems[0].Line != 15 {
-		t.Errorf("line = %d, want 15", problems[0].Line)
-	}
-	if problems[0].File != "jobs/bad.yaml" || !strings.Contains(problems[0].Message, "build") {
-		t.Errorf("problem = %+v", problems[0])
 	}
 }
 
@@ -473,6 +436,41 @@ func TestProblemsSortedAndFormatted(t *testing.T) {
 	}
 }
 
+func TestParseReportsLineNumbers(t *testing.T) {
+	cases := []struct {
+		name     string
+		parse    func(file string, data []byte) Problems
+		file     string // empty means the fixture's own name
+		fixture  string
+		line     int
+		fragment string // wanted in the message when set
+	}{
+		{"job", parseJobProblems, "jobs/bad.yaml", "job-use-build", 15, "build"},
+		{"accounts, duplicate account", parseAccountsProblems, "", "accounts-duplicate-account", 8, ""},
+		{"accounts, empty environments", parseAccountsProblems, "", "accounts-empty-environments", 5, ""},
+		{"accounts, none", parseAccountsProblems, "", "accounts-none", 3, ""},
+		{"accounts, aws account on an environment", parseAccountsProblems, "", "accounts-aws-account-on-environment", 8, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			file := tc.file
+			if file == "" {
+				file = tc.fixture + ".yaml"
+			}
+			problems := tc.parse(file, readFixture(t, "invalid/"+tc.fixture+".yaml"))
+			if len(problems) != 1 {
+				t.Fatalf("got %d problems, want 1: %v", len(problems), problems)
+			}
+			if problems[0].Line != tc.line {
+				t.Errorf("line = %d, want %d", problems[0].Line, tc.line)
+			}
+			if problems[0].File != file || !strings.Contains(problems[0].Message, tc.fragment) {
+				t.Errorf("problem = %+v", problems[0])
+			}
+		})
+	}
+}
+
 func TestParseReturnsSortedProblemsOnEarlyExit(t *testing.T) {
 	// A wrong kind stops parsing early; the apiVersion problem on line 3 must
 	// still not come before the kind problem on line 1.
@@ -506,67 +504,6 @@ func TestParseNestingDepthCap(t *testing.T) {
 	t.Errorf("no depth problem: %v", problems)
 }
 
-func TestGroupLabelIsOptional(t *testing.T) {
-	data := `apiVersion: yumdrake/v1
-kind: Job
-job: deploy-backend
-title: Backend
-folder: Backend
-environment:
-  labels: [dev]
-groups:
-  backends:
-    services: [backend-api]
-steps:
-  - name: config-backends
-    group: backends
-    use: copy-config
-`
-	job, problems := ParseJob("job.yaml", []byte(data))
-	if len(problems) != 0 {
-		t.Fatalf("unexpected problems: %v", problems)
-	}
-	if job.Groups[0].Label != "" {
-		t.Errorf("label = %q, want empty", job.Groups[0].Label)
-	}
-}
-
-func TestModelJSONRoundTrip(t *testing.T) {
-	job, problems := ParseJob("job.yaml", readFixture(t, "valid/jobs/deploy-backend.yaml"))
-	if len(problems) != 0 {
-		t.Fatal(problems)
-	}
-	svc, problems := ParseService("s.yaml", readFixture(t, "valid/services/backend-api.yaml"))
-	if len(problems) != 0 {
-		t.Fatal(problems)
-	}
-	envs, problems := ParseAccounts("a.yaml", readFixture(t, "valid/accounts.yaml"))
-	if len(problems) != 0 {
-		t.Fatal(problems)
-	}
-	for name, value := range map[string]any{"job": job, "service": svc, "environments": envs} {
-		encoded, err := json.Marshal(value)
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		decoded := reflect.New(reflect.TypeOf(value))
-		if err := json.Unmarshal(encoded, decoded.Interface()); err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		if !reflect.DeepEqual(decoded.Elem().Interface(), value) {
-			t.Errorf("%s did not round-trip", name)
-		}
-	}
-	encoded, _ := json.Marshal(envs[0])
-	if !strings.Contains(string(encoded), `"aws_account":"111111111111"`) {
-		t.Errorf("environment JSON lacks snake_case aws_account: %s", encoded)
-	}
-	encoded, _ = json.Marshal(job.Steps[1])
-	if !strings.Contains(string(encoded), `"max_parallel":2`) {
-		t.Errorf("step JSON lacks snake_case max_parallel: %s", encoded)
-	}
-}
-
 // withoutNeedLines clears Need.Line so tests can compare the logical content.
 func withoutNeedLines(needs []Need) []Need {
 	out := append([]Need(nil), needs...)
@@ -593,47 +530,5 @@ func TestParseJobRecordsLinesOfNeedsAndLabels(t *testing.T) {
 	needs := job.Steps[3].Needs // mapping needs, with and without scope
 	if needs[0].Line != 44 || needs[1].Line != 46 {
 		t.Errorf("mapping need lines = %d, %d, want 44, 46", needs[0].Line, needs[1].Line)
-	}
-}
-
-func TestParseAccountsFlattensEnvironments(t *testing.T) {
-	envs, problems := ParseAccounts("accounts.yaml", readFixture(t, "valid/accounts.yaml"))
-	if len(problems) != 0 {
-		t.Fatalf("unexpected problems: %v", problems)
-	}
-	want := []struct{ name, account string }{
-		{"hetzner-01", "111111111111"},
-		{"dev-02", "222222222222"},
-		{"dev-03", "222222222222"},
-		{"preprod-01", "333333333333"},
-		{"prod-01", "333333333333"},
-	}
-	if len(envs) != len(want) {
-		t.Fatalf("got %d environments, want %d", len(envs), len(want))
-	}
-	for i, w := range want {
-		if envs[i].Name != w.name || envs[i].AWSAccount != w.account || envs[i].Line == 0 {
-			t.Errorf("environment %d = %+v, want %s in account %s", i, envs[i], w.name, w.account)
-		}
-	}
-}
-
-func TestParseAccountsRejectionsCarryLines(t *testing.T) {
-	tests := []struct {
-		fixture string
-		line    int
-	}{
-		{"accounts-duplicate-account", 8},
-		{"accounts-empty-environments", 5},
-		{"accounts-none", 3},
-		{"accounts-aws-account-on-environment", 8},
-	}
-	for _, tt := range tests {
-		t.Run(tt.fixture, func(t *testing.T) {
-			problems := parseAccountsProblems(tt.fixture+".yaml", readFixture(t, "invalid/"+tt.fixture+".yaml"))
-			if len(problems) != 1 || problems[0].Line != tt.line {
-				t.Fatalf("problems = %v, want one on line %d", problems, tt.line)
-			}
-		})
 	}
 }

@@ -75,25 +75,6 @@ func TestInventoryIsReducedWithoutViewInventory(t *testing.T) {
 	}
 }
 
-func TestServiceDetailNeedsViewInventory(t *testing.T) {
-	h := newHarness(t)
-	h.pushInventory("c1")
-	h.setInventorySource()
-	for name, token := range map[string]string{
-		"no grant":     h.grantedToken("nodetail"),
-		"other grants": h.grantedToken("detailother", "manage_connections", "view_secrets"),
-	} {
-		code, _ := h.doRaw("GET", "/api/v1/inventory/services/orders", token, nil)
-		if code != http.StatusForbidden {
-			t.Errorf("service detail with %s = %d, want 403", name, code)
-		}
-	}
-	detail := h.getJSON(h.grantedToken("detailviewer", "view_inventory"), "/api/v1/inventory/services/orders", http.StatusOK)
-	if detail["source"] == "" {
-		t.Errorf("service detail source is empty, want the service file")
-	}
-}
-
 func TestServicePageHidesInventoryDetailWithoutViewInventory(t *testing.T) {
 	h := newHarness(t)
 	h.pushInventory("c1")
@@ -116,22 +97,35 @@ func TestServicePageHidesInventoryDetailWithoutViewInventory(t *testing.T) {
 	}
 }
 
-func TestInventorySyncNeedsManageInventory(t *testing.T) {
+// The route table test only checks that a holder of the route's action is not
+// refused; this one checks that the inventory routes answer such a holder, and
+// refuse holders of neighbouring actions (view_inventory does not cover manage_inventory).
+func TestInventoryRoutesAnswerTheirActionAndRefuseOthers(t *testing.T) {
 	h := newHarness(t)
 	h.pushInventory("c1")
 	h.setInventorySource()
-	for name, token := range map[string]string{
-		"no grant":           h.grantedToken("nosync"),
-		"view_inventory":     h.grantedToken("syncviewer", "view_inventory"),
-		"manage_connections": h.grantedToken("syncconnections", "manage_connections"),
+	const detailPath, syncPath = "/api/v1/inventory/services/orders", "/api/v1/inventory/sync"
+	for name, tc := range map[string]struct {
+		method, path string
+		actions      []string
+		want         int
+	}{
+		"service detail without a grant":     {"GET", detailPath, nil, http.StatusForbidden},
+		"service detail with other grants":   {"GET", detailPath, []string{"manage_connections", "view_secrets"}, http.StatusForbidden},
+		"service detail with view_inventory": {"GET", detailPath, []string{"view_inventory"}, http.StatusOK},
+		"sync without a grant":               {"POST", syncPath, nil, http.StatusForbidden},
+		"sync with view_inventory":           {"POST", syncPath, []string{"view_inventory"}, http.StatusForbidden},
+		"sync with manage_connections":       {"POST", syncPath, []string{"manage_connections"}, http.StatusForbidden},
+		"sync with manage_inventory":         {"POST", syncPath, []string{"manage_inventory"}, http.StatusOK},
 	} {
-		if rec := h.send(sent{method: "POST", path: "/api/v1/inventory/sync", bearer: token}); rec.Code != http.StatusForbidden {
-			t.Errorf("sync with %s: %s, want 403", name, failure(rec))
+		rec := h.send(sent{method: tc.method, path: tc.path, bearer: h.grantedToken("invroute", tc.actions...)})
+		if rec.Code != tc.want {
+			t.Errorf("%s: %s, want %d", name, failure(rec), tc.want)
+			continue
 		}
-	}
-	manager := h.grantedToken("syncmanager", "manage_inventory")
-	if rec := h.send(sent{method: "POST", path: "/api/v1/inventory/sync", bearer: manager}); rec.Code != http.StatusOK {
-		t.Errorf("sync with manage_inventory: %s, want 200", failure(rec))
+		if tc.want == http.StatusOK && tc.method == "GET" && decodeObject(t, rec)["source"] == "" {
+			t.Errorf("%s: source is empty, want the service file", name)
+		}
 	}
 }
 

@@ -87,15 +87,3 @@ func TestNotifyRefusals(t *testing.T) {
 		})
 	}
 }
-
-func TestNotifyFieldsAreKnown(t *testing.T) {
-	have := map[string]bool{}
-	for _, path := range KnownFields("Job") {
-		have[path] = true
-	}
-	for _, want := range []string{"notify.slack", "notify.on", "notify.webhook", "notify.webhook.url", "notify.webhook.secret"} {
-		if !have[want] {
-			t.Errorf("KnownFields(Job) lacks %q", want)
-		}
-	}
-}

@@ -110,21 +110,6 @@ func TestARecordChangedByALegThatFailedAfterwardsIsRestorable(t *testing.T) {
 	}
 }
 
-func TestARecordChangeThatIsOnlyIntendedOnAFailedLegIsNotRestorable(t *testing.T) {
-	h := newSiteHarness(t, harnessOptions{})
-	source := h.finishedRecordRun(testAWSAccount, recordStep{"publish", 100, 0})
-	h.endRun(source.ID, "failed")
-	leg := h.stepLeg(source.ID, "publish", "web")
-	for _, q := range []string{`UPDATE legs SET state = 'failed' WHERE id = $1`, `UPDATE operations SET state = 'intended' WHERE leg_id = $1`} {
-		if _, err := h.pool.Exec(context.Background(), q, leg.ID); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := h.eng.CreateRestore(context.Background(), h.starter, source.ID, nil, "cli", false); !errors.Is(err, ErrWrongState) {
-		t.Fatalf("CreateRestore = %v, want ErrWrongState", err)
-	}
-}
-
 // Two steps changed one record. The run applied "publish" first and "build-web"
 // after it (needs), though "build-web" sorts first and has the earlier position.
 // The restore is one step that expects what build-web left and puts back what

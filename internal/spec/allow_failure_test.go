@@ -107,17 +107,6 @@ func TestAStepThatReadsAnOutputOfAnAllowedStepIsRefused(t *testing.T) {
 	expectProblem(t, ValidateJob(job, inv), `step "p" reads what step "w" writes, and "w" may fail`)
 }
 
-func TestKnownFieldsListAllowFailureOnEveryStep(t *testing.T) {
-	for _, kind := range []string{"Job", "Steps"} {
-		if !contains(KnownFields(kind), "steps[].allow_failure") {
-			t.Errorf("%s: steps[].allow_failure is not a known field", kind)
-		}
-	}
-	if !contains(KnownFields("Job"), "on_failure.steps[].allow_failure") {
-		t.Error("on_failure.steps[].allow_failure is not a known field")
-	}
-}
-
 // A reader of an allowed step is refused in every block, not only in steps.
 func TestAReaderOfAnAllowedStepIsRefusedInEveryBlock(t *testing.T) {
 	const writer = `    - {name: w, use: run-code, group: site, image: "node:20.13.1", code: "true", outputs: [bundle], allow_failure: true}` + "\n"

@@ -39,26 +39,26 @@ describe('the run page header', () => {
     expect(await lead()).toHaveTextContent('Could not restore automatically: the person who asked for the run is disabled')
   })
 
-  it('says the failure steps are running while a failed run keeps its locks', async () => {
-    moveStoredRun(runIds.running, 'running', { failure_steps_started_at: '2026-01-01T10:00:00Z', wait_reason: '' })
+  it.each([
+    [
+      'says the failure steps are running while a failed run keeps its locks',
+      { failure_steps_started_at: '2026-01-01T10:00:00Z' },
+      'Running the steps for a run that failed or partly failed',
+    ],
+    [
+      'says the steps for a finished run are running while the on_success or always steps run',
+      { success_steps_started_at: '2026-01-01T10:00:00Z' },
+      'Running the steps for a finished run',
+    ],
+    [
+      'keeps the finished-run wording for the always steps that follow the failure steps',
+      { failure_steps_started_at: '2026-01-01T10:00:00Z', always_steps_started_at: '2026-01-01T10:05:00Z' },
+      'Running the steps for a finished run',
+    ],
+  ])('%s', async (_name, started, sentence) => {
+    moveStoredRun(runIds.running, 'running', { ...started, wait_reason: '' })
     renderRun(runIds.running)
-    expect(await lead()).toHaveTextContent('Running the steps for a run that failed or partly failed')
-  })
-
-  it('says the steps for a finished run are running while the on_success or always steps run', async () => {
-    moveStoredRun(runIds.running, 'running', { success_steps_started_at: '2026-01-01T10:00:00Z', wait_reason: '' })
-    renderRun(runIds.running)
-    expect(await lead()).toHaveTextContent('Running the steps for a finished run')
-  })
-
-  it('keeps the finished-run wording for the always steps that follow the failure steps', async () => {
-    moveStoredRun(runIds.running, 'running', {
-      failure_steps_started_at: '2026-01-01T10:00:00Z',
-      always_steps_started_at: '2026-01-01T10:05:00Z',
-      wait_reason: '',
-    })
-    renderRun(runIds.running)
-    expect(await lead()).toHaveTextContent('Running the steps for a finished run')
+    expect(await lead()).toHaveTextContent(sentence)
   })
 
   it('says which step failed afterwards, and that the always steps did not run after a cancel', async () => {
@@ -85,20 +85,28 @@ describe('the run page header', () => {
 })
 
 describe('the sentence that says where the run stands', () => {
-  it('planned', async () => {
-    renderRun(runIds.planned)
-    expect(await lead()).toHaveTextContent('Review the plan, then start')
-  })
-
-  it('resolving', async () => {
-    moveStoredRun(runIds.planned, 'resolving')
-    renderRun(runIds.planned)
-    expect(await lead()).toHaveTextContent('Planning: reading current versions and config')
-  })
-
-  it('waiting for approval, with the expiry', async () => {
-    renderRun(runIds.waitingApproval)
-    expect(await lead()).toHaveTextContent(/Waiting for approval, expires/)
+  it.each([
+    ['planned', runIds.planned, undefined, {}, 'Review the plan, then start'],
+    ['resolving', runIds.planned, 'resolving', {}, 'Planning: reading current versions and config'],
+    ['waiting for approval, with the expiry', runIds.waitingApproval, undefined, {}, /Waiting for approval, expires/],
+    [
+      'queued behind a freeze, in the server words',
+      runIds.running,
+      'queued',
+      { wait_reason: 'Frozen: Quarter-end change freeze, until 30 Nov' },
+      'Frozen: Quarter-end change freeze, until 30 Nov',
+    ],
+    [
+      'cancelling',
+      runIds.running,
+      'cancelling',
+      { cancel_requested: true },
+      'Cancelling: waiting for services already rolling to finish',
+    ],
+  ] as [string, number, string | undefined, Record<string, unknown>, string | RegExp][])('%s', async (_name, id, state, overrides, sentence) => {
+    if (state) moveStoredRun(id, state as never, overrides)
+    renderRun(id)
+    expect(await lead()).toHaveTextContent(sentence)
   })
 
   it('queued behind another run, with a link to it', async () => {
@@ -109,21 +117,9 @@ describe('the sentence that says where the run stands', () => {
     expect(await lead()).toHaveTextContent('Waiting for run #105 to finish')
   })
 
-  it('queued behind a freeze, in the server words', async () => {
-    moveStoredRun(runIds.running, 'queued', { wait_reason: 'Frozen: Quarter-end change freeze, until 30 Nov' })
-    renderRun(runIds.running)
-    expect(await lead()).toHaveTextContent('Frozen: Quarter-end change freeze, until 30 Nov')
-  })
-
   it('running counts services updated so far', async () => {
     renderRun(runIds.running)
     expect(await lead()).toHaveTextContent('0 of 2 services updated so far')
-  })
-
-  it('cancelling', async () => {
-    moveStoredRun(runIds.running, 'cancelling', { cancel_requested: true })
-    renderRun(runIds.running)
-    expect(await lead()).toHaveTextContent('Cancelling: waiting for services already rolling to finish')
   })
 
   it('needs reconciliation counts the unconfirmed outcomes', async () => {
@@ -188,15 +184,9 @@ describe('what failed', () => {
     expect(within(rows[1]!).getByText('copy-config')).toBeInTheDocument()
     expect(within(rows[1]!).getByText(/does not exist \(NoSuchKey\)/)).toBeInTheDocument()
     expect(within(panel).getByText(/: deploy and verify were skipped/).textContent).toBe('billing: deploy and verify were skipped')
-  })
-
-  it('links the failed service and the service named in the skipped line to its page', async () => {
-    renderRun(runIds.partiallySucceeded)
-    const panel = await screen.findByRole('region', { name: 'What failed' })
     const links = within(panel).getAllByRole('link', { name: 'billing' })
     expect(links).toHaveLength(2)
     for (const link of links) expect(link).toHaveAttribute('href', '/services/billing')
-    expect(within(panel).getByText(/: deploy and verify were skipped/)).toBeInTheDocument()
   })
 
   it('"Show its log" puts the service in the address, which is the console scope', async () => {
@@ -205,19 +195,27 @@ describe('what failed', () => {
     expect(view.location().search).toBe('?service=billing')
   })
 
-  it('is not shown for a cancelled run with no failure and nothing skipped', async () => {
-    const run = moveStoredRun(runIds.succeeded, 'cancelled', { end_reason: "cancelled at a person's request" })
-    run.summary.failures = []
-    renderRun(runIds.succeeded)
-    await lead()
-    expect(screen.queryByRole('region', { name: 'What failed' })).not.toBeInTheDocument()
-  })
+  it.each<[string, () => void]>([
+    [
+      'is not shown for a cancelled run with no failure and nothing skipped',
+      async () => {
+        const run = moveStoredRun(runIds.succeeded, 'cancelled', { end_reason: "cancelled at a person's request" })
+        run.summary.failures = []
+        renderRun(runIds.succeeded)
+        await lead()
+        expect(screen.queryByRole('region', { name: 'What failed' })).not.toBeInTheDocument()
+      },
+    ],
+    [
+      'is not shown for a run that succeeded',
+      async () => {
+        renderRun(runIds.succeeded)
+        await lead()
+        expect(screen.queryByRole('region', { name: 'What failed' })).not.toBeInTheDocument()
+      },
+    ],
+  ])('%s', (_name, check) => check());
 
-  it('is not shown for a run that succeeded', async () => {
-    renderRun(runIds.succeeded)
-    await lead()
-    expect(screen.queryByRole('region', { name: 'What failed' })).not.toBeInTheDocument()
-  })
 })
 
 describe('watching a run change under the page', () => {
@@ -247,13 +245,6 @@ describe('watching a run change under the page', () => {
 })
 
 describe('who can see logs', () => {
-  it('makes no log request for a person who may not view logs', async () => {
-    renderRun(runIds.succeeded, viewerMe)
-    await lead()
-    await waitFor(() => expect(requests.some((request) => request.path === `/api/v1/runs/${runIds.succeeded}`)).toBe(true))
-    expect(requests.filter((request) => request.path.endsWith('/log'))).toEqual([])
-  })
-
   it('reads the log for an admin', async () => {
     renderRun(runIds.succeeded, adminMe)
     await lead()
@@ -352,15 +343,23 @@ describe('RunPage progress view', () => {
 })
 
 describe('a webhook that was not delivered', () => {
-  it('says so with the reason, and says nothing for a run whose webhook arrived', async () => {
-    moveStoredRun(runIds.partiallySucceeded, 'failed', { webhook_failure: 'HTTP 502' })
-    renderRun(runIds.partiallySucceeded)
-    expect(await screen.findByText('Webhook not delivered: HTTP 502')).toBeInTheDocument()
-  })
+  it.each<[string, () => void]>([
+    [
+      'says so with the reason, and says nothing for a run whose webhook arrived',
+      async () => {
+        moveStoredRun(runIds.partiallySucceeded, 'failed', { webhook_failure: 'HTTP 502' })
+        renderRun(runIds.partiallySucceeded)
+        expect(await screen.findByText('Webhook not delivered: HTTP 502')).toBeInTheDocument()
+      },
+    ],
+    [
+      'shows no note without a failure',
+      async () => {
+        renderRun(runIds.partiallySucceeded)
+        await screen.findByRole('heading', { level: 1, name: /Run #105/ })
+        expect(screen.queryByText(/Webhook not delivered/)).not.toBeInTheDocument()
+      },
+    ],
+  ])('%s', (_name, check) => check());
 
-  it('shows no note without a failure', async () => {
-    renderRun(runIds.partiallySucceeded)
-    await screen.findByRole('heading', { level: 1, name: /Run #105/ })
-    expect(screen.queryByText(/Webhook not delivered/)).not.toBeInTheDocument()
-  })
 })

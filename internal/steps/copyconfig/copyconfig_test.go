@@ -726,26 +726,49 @@ func inheritedIntent(f *fixture) {
 	f.env.PresetOps = []store.Op{{ID: 1, Name: "put-config", Key: "put-config:" + f.items[0].Destination, State: "intended"}}
 }
 
-func TestCredentialsFailureWithInheritedIntentIsUnknown(t *testing.T) {
-	f := newFixture(t, file{"web.env", "web.env", "A=1\n"})
-	inheritedIntent(f)
-	f.awsErr = errors.New("sts said no")
-	out := f.run()
-	if out.State != "unknown" || out.FailureShort != "could not get credentials for account 123456789012" {
-		t.Fatalf("outcome = %q %q", out.State, out.FailureShort)
+func TestInheritedIntentThatCannotBeCheckedIsUnknown(t *testing.T) {
+	cases := []struct {
+		name        string
+		setup       func(f *fixture)
+		wantFailure string
+		wantNoPuts  bool
+	}{
+		{
+			name: "credentials fail",
+			setup: func(f *fixture) {
+				f.awsErr = errors.New("sts said no")
+			},
+			wantFailure: "could not get credentials for account 123456789012",
+		},
+		{
+			name: "reading the destination is refused",
+			setup: func(f *fixture) {
+				f.s3.getErr = func(string) error { return refusal(503, "SlowDown", "x") }
+			},
+			wantFailure: "could not check an interrupted write of web.env",
+			wantNoPuts:  true,
+		},
+		{
+			name: "the stored copy is unusable",
+			setup: func(f *fixture) {
+				f.art.objects["art/web.env"] = []byte("TAMPERED\n")
+			},
+			wantFailure: "could not check an interrupted write of web.env",
+		},
 	}
-}
-
-func TestReadErrorWithInheritedIntentIsUnknown(t *testing.T) {
-	f := newFixture(t, file{"web.env", "web.env", "A=1\n"})
-	inheritedIntent(f)
-	f.s3.getErr = func(string) error { return refusal(503, "SlowDown", "x") }
-	out := f.run()
-	if out.State != "unknown" || out.FailureShort != "could not check an interrupted write of web.env" {
-		t.Fatalf("outcome = %q %q", out.State, out.FailureShort)
-	}
-	if len(f.s3.puts) != 0 {
-		t.Errorf("wrote: %v", f.s3.puts)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t, file{"web.env", "web.env", "A=1\n"})
+			inheritedIntent(f)
+			tc.setup(f)
+			out := f.run()
+			if out.State != "unknown" || out.FailureShort != tc.wantFailure {
+				t.Fatalf("outcome = %q %q", out.State, out.FailureShort)
+			}
+			if tc.wantNoPuts && len(f.s3.puts) != 0 {
+				t.Errorf("wrote: %v", f.s3.puts)
+			}
+		})
 	}
 }
 
@@ -754,16 +777,6 @@ func TestReadErrorWithoutIntentIsFailed(t *testing.T) {
 	f.s3.getErr = func(string) error { return refusal(403, "AccessDenied", "x") }
 	out := f.run()
 	if out.State != "failed" || out.FailureShort != "AccessDenied on s3:GetObject" {
-		t.Fatalf("outcome = %q %q", out.State, out.FailureShort)
-	}
-}
-
-func TestUnusableStoredCopyWithInheritedIntentIsUnknown(t *testing.T) {
-	f := newFixture(t, file{"web.env", "web.env", "A=1\n"})
-	inheritedIntent(f)
-	f.art.objects["art/web.env"] = []byte("TAMPERED\n")
-	out := f.run()
-	if out.State != "unknown" || out.FailureShort != "could not check an interrupted write of web.env" {
 		t.Fatalf("outcome = %q %q", out.State, out.FailureShort)
 	}
 }

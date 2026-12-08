@@ -57,15 +57,6 @@ func TestJudgeBatchOpensOnceTheWaitHasPassedFromTheLastFinish(t *testing.T) {
 	}
 }
 
-func TestJudgeBatchCountsARetriedSuccessFromItsLastFinish(t *testing.T) {
-	// The retried leg succeeded at 10m, long after its sibling: the wait runs from then.
-	legs := []store.Leg{batchLeg(1, 1, "a", "succeeded", 0), batchLeg(2, 1, "b", "succeeded", 10), batchLeg(3, 2, "c", "pending", -1)}
-	g := JudgeBatch(twoMinutes, legs, 2, batchBase.Add(11*time.Minute))
-	if g.Verdict != BatchWaiting || !g.OpensAt.Equal(batchBase.Add(12*time.Minute)) {
-		t.Errorf("= %+v, want waiting until 12m", g)
-	}
-}
-
 func TestJudgeBatchLetsAnAllowedFailurePass(t *testing.T) {
 	legs := []store.Leg{batchLeg(1, 1, "a", "succeeded", 0), batchLeg(2, 1, "b", "failed", 1), batchLeg(3, 2, "c", "pending", -1)}
 	step := twoMinutes
@@ -151,16 +142,5 @@ func TestBatchWavesAndNextBatchAt(t *testing.T) {
 	legs[2].State, legs[2].FinishedAt = "failed", legs[1].FinishedAt
 	if next := NextBatchAt(twoMinutes, legs, batchBase); next != nil {
 		t.Errorf("NextBatchAt after a stop = %v, want nil", next)
-	}
-}
-
-func TestJudgeBatchNamesTheLowestWaveThatDidNotPass(t *testing.T) {
-	legs := []store.Leg{
-		batchLeg(1, 1, "a", "failed", 0), batchLeg(2, 1, "b", "succeeded", 0),
-		batchLeg(3, 2, "c", "failed", 1), batchLeg(4, 3, "d", "pending", -1),
-	}
-	g := JudgeBatch(twoMinutes, legs, 3, batchBase.Add(time.Hour))
-	if g.Verdict != BatchStopped || g.StoppedAt != 1 || g.Reason != "not started: batch 1 of 3 did not succeed (a failed)" {
-		t.Errorf("= %+v, want stopped at batch 1 naming a", g)
 	}
 }

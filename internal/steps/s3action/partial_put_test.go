@@ -26,23 +26,41 @@ func folderPutFixture(t *testing.T) *fixture {
 }
 
 func TestPutOfAFolderRefusedAfterSomeObjectsWentUpIsUnknownNotFailed(t *testing.T) {
-	f := folderPutFixture(t)
-	f.world.fail[dstAccount+" PutObject site-bucket/live/a/b.js"] = refusal(403)
-	out := f.run()
-	f.want(out, "unknown")
-	f.noRawText(out)
-	if _, ok := f.world.get(dstAccount, "site-bucket/live/index.html"); !ok {
-		t.Error("the first object should have been written before the refusal")
+	cases := []struct {
+		name      string
+		failKey   string
+		wantState string
+		check     func(t *testing.T, f *fixture)
+	}{
+		{
+			name:      "refused after the first object went up",
+			failKey:   "site-bucket/live/a/b.js",
+			wantState: "unknown",
+			check: func(t *testing.T, f *fixture) {
+				if _, ok := f.world.get(dstAccount, "site-bucket/live/index.html"); !ok {
+					t.Error("the first object should have been written before the refusal")
+				}
+			},
+		},
+		{
+			name:      "refused before anything went up",
+			failKey:   "site-bucket/live/index.html",
+			wantState: "failed",
+			check: func(t *testing.T, f *fixture) {
+				if got := f.world.keys(dstAccount, "site-bucket/"); len(got) != 0 {
+					t.Errorf("destination holds %v", got)
+				}
+			},
+		},
 	}
-}
-
-func TestPutOfAFolderRefusedBeforeAnythingWentUpIsFailed(t *testing.T) {
-	f := folderPutFixture(t)
-	f.world.fail[dstAccount+" PutObject site-bucket/live/index.html"] = refusal(403)
-	out := f.run()
-	f.want(out, "failed")
-	f.noRawText(out)
-	if got := f.world.keys(dstAccount, "site-bucket/"); len(got) != 0 {
-		t.Errorf("destination holds %v", got)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := folderPutFixture(t)
+			f.world.fail[dstAccount+" PutObject "+tc.failKey] = refusal(403)
+			out := f.run()
+			f.want(out, tc.wantState)
+			f.noRawText(out)
+			tc.check(t, f)
+		})
 	}
 }

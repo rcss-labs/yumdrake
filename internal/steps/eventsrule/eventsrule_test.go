@@ -202,8 +202,8 @@ func TestADisableInterruptedBetweenTagAndSwitchOffIsFinishedByTheNextAttemptWith
 	f.aws.failNext["events:DisableRule nightly-a"] = []error{errDropped}
 	out := f.run("disable")
 	f.want(out, "unknown")
-	if !f.hasResume("nightly-a") || f.rule("nightly-a").state != "ENABLED" {
-		t.Fatalf("after the interruption: %+v", f.rule("nightly-a"))
+	if !f.hasResume("nightly-a") || f.rule("nightly-a").state != "ENABLED" || f.aws.count("events:UntagResource") != 0 {
+		t.Fatalf("after the interruption: %+v, calls %v", f.rule("nightly-a"), f.aws.calls)
 	}
 	f.want(f.again("disable"), "succeeded")
 	if f.rule("nightly-a").state != "DISABLED" || !f.hasResume("nightly-a") {
@@ -473,16 +473,6 @@ func TestARefusedSwitchOffThatCannotTakeTheTagBackSaysWhichTagToRemove(t *testin
 	want := "the tag " + resumeTag + " could not be removed from rule nightly-a: remove it by hand"
 	if !f.hasResume("nightly-a") || !strings.Contains(out.FailureDetail, want) || !strings.Contains(f.log(), want) {
 		t.Errorf("detail %q\n%s", out.FailureDetail, f.log())
-	}
-}
-
-func TestAnUnknownSwitchOffKeepsTheTag(t *testing.T) {
-	f := newFixture(t)
-	f.aws.add("", "nightly-a", "ENABLED", nightly())
-	f.aws.failNext["events:DisableRule nightly-a"] = []error{errDropped}
-	f.want(f.run("disable"), "unknown")
-	if !f.hasResume("nightly-a") || f.aws.count("events:UntagResource") != 0 {
-		t.Errorf("the record was removed: %v", f.aws.calls)
 	}
 }
 

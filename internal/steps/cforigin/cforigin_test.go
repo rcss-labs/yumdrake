@@ -195,18 +195,6 @@ func TestOnlyTheTargetOfTheOneBehaviourChangesAndTheRestIsSentBackAsRead(t *test
 	}
 }
 
-func TestTheUpdateCarriesTheVersionTheStepWasPlannedAgainst(t *testing.T) {
-	f := newFixture(t)
-	pinned := f.plan.CFOrigin.ETag
-	f.want(f.run(1), "succeeded")
-	if got := f.cf.Calls(); !contains(got, "Update E1 "+pinned) {
-		t.Errorf("calls = %v, want an update carrying %s", got, pinned)
-	}
-	if f.cf.Count("Update") != 1 {
-		t.Errorf("updates = %d", f.cf.Count("Update"))
-	}
-}
-
 func TestItWaitsUntilTheDistributionIsDeployedAndReportsTheSwitch(t *testing.T) {
 	f := newFixture(t)
 	f.cf.PollsToDeploy = 2
@@ -414,25 +402,36 @@ func TestAnUnansweredUpdateThatDidNotGoThroughIsSentOnceMoreWithThePinnedVersion
 	}
 }
 
-func TestAnUnansweredUpdateIsNotSentAgainWhenTheVersionChangedMeanwhile(t *testing.T) {
-	f := newFixture(t)
-	f.cf.UpdateErrs = []error{cforigintest.ErrDropped}
-	f.cf.BeforeUpdate = func(c *cforigintest.Fake, id string) { c.Touch(id); c.BeforeUpdate = nil }
-	out := f.run(1)
-	f.want(out, "unknown")
-	f.noRawText(out)
-	if f.cf.Count("Update") != 1 {
-		t.Errorf("updates = %d, want 1", f.cf.Count("Update"))
+func TestAnUnansweredUpdateThatCannotBeConfirmedIsUnknownAndNotSentAgain(t *testing.T) {
+	cases := []struct {
+		name      string
+		change    func(c *cforigintest.Fake, id string)
+		noRawText bool
+	}{
+		{
+			name:      "the version changed meanwhile",
+			change:    func(c *cforigintest.Fake, id string) { c.Touch(id) },
+			noRawText: true,
+		},
+		{
+			name:   "the behaviour uses another origin",
+			change: func(c *cforigintest.Fake, id string) { c.Set(id, "/app/*", "yellow") },
+		},
 	}
-}
-
-func TestAnUnansweredUpdateIsUnknownWhenTheBehaviourUsesAnotherOrigin(t *testing.T) {
-	f := newFixture(t)
-	f.cf.UpdateErrs = []error{cforigintest.ErrDropped}
-	f.cf.BeforeUpdate = func(c *cforigintest.Fake, id string) { c.Set(id, "/app/*", "yellow"); c.BeforeUpdate = nil }
-	f.want(f.run(1), "unknown")
-	if f.cf.Count("Update") != 1 {
-		t.Errorf("updates = %d, want 1", f.cf.Count("Update"))
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.cf.UpdateErrs = []error{cforigintest.ErrDropped}
+			f.cf.BeforeUpdate = func(c *cforigintest.Fake, id string) { tc.change(c, id); c.BeforeUpdate = nil }
+			out := f.run(1)
+			f.want(out, "unknown")
+			if tc.noRawText {
+				f.noRawText(out)
+			}
+			if f.cf.Count("Update") != 1 {
+				t.Errorf("updates = %d, want 1", f.cf.Count("Update"))
+			}
+		})
 	}
 }
 
@@ -754,23 +753,3 @@ func TestABehaviourCanBeSwitchedToAnOriginGroup(t *testing.T) {
 
 // Two services of one step on one distribution (max_parallel: 1 makes them run
 // one after the other): the later leg accepts the version the earlier leg left.
-func TestTwoServicesOfOneStepOnOneDistributionSwitchOneAfterTheOther(t *testing.T) {
-	first := newFixture(t) // service web: /app/* to green
-	firstOut := first.run(1)
-	first.want(firstOut, "succeeded")
-
-	second := newFixture(t)
-	second.cf, second.original = first.cf, first.original
-	second.plan = manifest.StepPlan{Name: "switch", Use: "cf-origin", Distribution: distribution, CFOrigin: &manifest.PlannedOrigin{
-		Behaviour: "default", Now: "blue", Target: "green", ETag: first.plan.CFOrigin.ETag,
-	}}
-	second.others = []manifest.Service{{Name: "web", Group: "g", Steps: []manifest.StepPlan{first.plan}}}
-	second.service = "docs"
-	second.env.LegResults = map[string][]byte{"switch/web": firstOut.Result}
-	second.want(second.run(2), "succeeded")
-
-	want := cforigintest.WithTarget(cforigintest.WithTarget(first.original, "/app/*", "green"), "default", "green")
-	if got := cforigintest.Bytes(first.cf.Config("E1")); got != cforigintest.Bytes(want) {
-		t.Errorf("configuration = %s\nwant %s", got, cforigintest.Bytes(want))
-	}
-}

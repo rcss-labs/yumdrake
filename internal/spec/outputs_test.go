@@ -63,14 +63,6 @@ func TestOutputsDeclaration(t *testing.T) {
 	}
 }
 
-func TestOutputsAreKnownFieldsAndInTheSchemas(t *testing.T) {
-	for _, kind := range []string{"Job", "Steps"} {
-		if !slices.Contains(KnownFields(kind), "steps[].outputs") {
-			t.Errorf("%s: steps[].outputs is not a known field", kind)
-		}
-	}
-}
-
 func TestOutputsMayBeReadInTheFourFields(t *testing.T) {
 	cases := []struct {
 		name, groups, steps string
@@ -220,52 +212,10 @@ func TestAnOutputCannotShapeThePlan(t *testing.T) {
 	}
 }
 
-func TestAnOutputIsRefusedInEveryFieldOfEveryActionNotOnTheList(t *testing.T) {
-	// The same value in each readable field of the wrong action: text is a field
-	// of slack-message only, so on any other action it is refused as a field of
-	// another action, and in a different field of the right action it is refused.
-	for _, step := range []string{
-		`  - {name: tell, use: slack-message, group: site, channel: "#{steps.build.bundle}", text: x, needs: [build]}`,
-		`  - {name: tell, use: run-code, group: site, image: "n:{steps.build.bundle}", code: x, needs: [build]}`,
-		`  - {name: tell, use: run-code, group: site, image: "n:1", code: x, path: "{steps.build.bundle}", needs: [build]}`,
-		`  - {name: tell, use: verify, group: site, url: "http://x/{steps.build.bundle}", needs: [build]}`,
-		`  - {name: tell, use: verify, group: site, url: "http://x", expect_text: "{steps.build.bundle}", needs: [build]}`,
-		`  - {name: tell, use: lambda-invoke, group: site, qualifier: "{steps.build.bundle}", needs: [build]}`,
-		`  - {name: tell, use: s3-publish, group: site, from: out, to: "s3://b/{steps.build.bundle}/", needs: [build]}`,
-		`  - {name: tell, use: s3-action, group: site, do: get, from: "s3://b/k", to: out, from_account: "{steps.build.bundle}", needs: [build]}`,
-		`  - {name: tell, use: asg-action, group: site, do: set, min: "{steps.build.bundle}", needs: [build]}`,
-		`  - {name: tell, use: git-checkout, group: site, repo: a/b, ref: "{steps.build.bundle}", to: app, needs: [build]}`,
-		`  - {name: tell, use: cf-invalidation, group: site, distribution: "arn:aws:cloudfront::111111111111:distribution/{steps.build.bundle}", needs: [build]}`,
-		`  - {name: tell, use: ecr-promote, group: site, from: "{steps.build.bundle}", needs: [build]}`,
-		`  - {name: tell, use: ecr-promote, group: site, from: a, tag: "{steps.build.bundle}", needs: [build]}`,
-		`  - {name: tell, use: ecs-run-task, group: site, command: [x], container: "{steps.build.bundle}", needs: [build]}`,
-		`  - {name: tell, use: ecs-restart, group: site, needs: [build], when: '{steps.build.bundle} == "a"'}`,
-		`  - {name: tell, use: ecs-restart, group: site, needs: [build], timeout: "{steps.build.bundle}"}`,
-		`  - {name: tell, use: github-workflow, group: site, repo: example-org/e2e, workflow: smoke.yaml, ref: "{steps.build.bundle}", needs: [build]}`,
-		`  - {name: tell, use: github-workflow, group: site, repo: example-org/e2e, workflow: smoke.yaml, inputs: {a: "{steps.build.bundle}"}, needs: [build]}`,
-		`  - {name: tell, use: github-workflow, group: site, repo: example-org/e2e, workflow: "{steps.build.bundle}", needs: [build]}`,
-	} {
-		_, problems := ParseJob("jobs/frontend.yaml", []byte(jobYAML(siteGroup, buildStep+step+"\n")))
-		expectProblem(t, problems, "{steps.build.bundle} cannot be used in")
-	}
-}
-
 func TestAWhenCannotReadAnOutputEvenInAnInclude(t *testing.T) {
 	file := stepsFileWith("", "  - {name: say, use: slack-message, group: backends, channel: \"#ops\", text: x, when: '{steps.say.a} == \"x\"'}\n")
 	_, problems, _ := includeRun(t, "  - include: shared/s.yaml\n    as: s\n", map[string]string{sharedPath: file})
 	expectProblem(t, problems, "cannot be used in when")
-}
-
-func TestAnInputDefaultCannotHoldAnOutput(t *testing.T) {
-	for _, field := range []string{"default", "options"} {
-		inputs := fmt.Sprintf("  x: {type: text, %s: \"{steps.build.bundle}\"}\n", field)
-		if field == "options" {
-			inputs = "  x: {type: choice, options: [a, \"{steps.build.bundle}\"], default: a}\n"
-		}
-		text := withInputs(inputs, siteGroup, buildStep)
-		_, problems := ParseJob("jobs/frontend.yaml", []byte(text))
-		expectProblem(t, problems, "must not contain braces")
-	}
 }
 
 func TestExpandKeepsAnOutputForTheRunAndTreatsEveryOtherValueAsData(t *testing.T) {

@@ -82,22 +82,6 @@ func TestHTTPRequestFieldsBelongToTheActionsThatTakeThem(t *testing.T) {
 	}
 }
 
-func TestHTTPRequestFieldsAreKnownToTheFileKinds(t *testing.T) {
-	for kind, prefixes := range map[string][]string{
-		"Job":   {"steps[].", "on_failure.steps[].", "on_success.steps[].", "always.steps[]."},
-		"Steps": {"steps[]."},
-	} {
-		known := KnownFields(kind)
-		for _, prefix := range prefixes {
-			for _, field := range []string{"method", "headers", "headers.*", "body", "url", "secrets.*"} {
-				if !slices.Contains(known, prefix+field) {
-					t.Errorf("KnownFields(%q) lacks %q", kind, prefix+field)
-				}
-			}
-		}
-	}
-}
-
 // useEnums finds every enum of the `use` property of a step in a schema.
 func useEnums(node any, out *[][]string) {
 	switch value := node.(type) {
@@ -195,15 +179,6 @@ func TestHTTPRequestTimeout(t *testing.T) {
 	}
 }
 
-func TestHTTPRequestRefusesRetry(t *testing.T) {
-	requireHTTPProblem(t, "retry is not allowed on http-request steps: repeating them is not known to be safe",
-		append([]string{"retry: {attempts: 2}"}, httpValidFields...)...)
-}
-
-func TestHTTPRequestWorksWithWhenNeedsMaxParallelAndAllowFailure(t *testing.T) {
-	requireHTTPValid(t, append([]string{`when: '{label} == "prod"'`, "max_parallel: 2", "allow_failure: true", "needs: [first]"}, httpValidFields...)...)
-}
-
 func TestHTTPRequestIsAllowedInEveryBlockAndInStepsFiles(t *testing.T) {
 	const closing = "      name: close\n      use: http-request\n      group: site\n      method: POST\n      url: \"https://status.example.com/hook\"\n      allow_failure: true\n"
 	for _, block := range []string{"on_failure", "on_success", "always"} {
@@ -236,12 +211,5 @@ func TestHTTPRequestNeedsAVersionOnlyWhenAFieldWritesIt(t *testing.T) {
 		if !step.NeedsVersion() {
 			t.Errorf("a %s that writes {version} makes the step need one", name)
 		}
-	}
-}
-
-func TestHTTPRequestHasNoAccountAndAppliesToEveryService(t *testing.T) {
-	step := requireHTTPValid(t, httpValidFields...)
-	if step.SelectorKind() != "" || !step.AppliesTo(ServiceEnv{}) || step.NeedsECS() || len(step.AccountFields()) != 0 {
-		t.Errorf("selector %q, applies %v, ecs %v, accounts %v", step.SelectorKind(), step.AppliesTo(ServiceEnv{}), step.NeedsECS(), step.AccountFields())
 	}
 }

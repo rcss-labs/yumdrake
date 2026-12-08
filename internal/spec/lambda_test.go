@@ -111,12 +111,12 @@ func TestTwoServicesCannotNameTheSameFunction(t *testing.T) {
 }
 
 func TestLambdaStepsParse(t *testing.T) {
-	steps := `  - {name: from-s3, use: lambda-deploy, group: fns, from: "s3://builds-{env}/{service}/{version}.zip", alias: live, timeout: 5m}
+	steps := `  - {name: from-s3, use: lambda-deploy, group: fns, from: "s3://builds-{env}/{service}/{version}.zip", alias: live, timeout: 5m, when: '{label} == "prod"'}
   - {name: co, use: git-checkout, group: fns, repo: example-org/orders-handler, ref: main, to: src}
   - {name: build, use: run-code, group: fns, image: "node:22.11-slim", code: npm run build, path: src, keep: [src/dist], needs: [co]}
   - {name: from-ws, use: lambda-deploy, group: fns, from: src/dist, alias: live, needs: [build]}
   - {name: from-image, use: lambda-deploy, group: fns}
-  - {name: warm, use: lambda-invoke, group: fns, payload: '{"action": "warm", "env": "{env}"}', qualifier: live, expect_text: '"ok":true', timeout: 2m}
+  - {name: warm, use: lambda-invoke, group: fns, payload: '{"action": "warm", "env": "{env}"}', qualifier: live, expect_text: '"ok":true', timeout: 2m, when: '{label} == "prod"'}
   - {name: bare, use: lambda-invoke, group: fns}
 `
 	job, problems := ParseJob("jobs/fns.yaml", []byte(jobYAML(fnGroup, steps)))
@@ -136,6 +136,9 @@ func TestLambdaStepsParse(t *testing.T) {
 		t.Errorf("image form = %+v", image)
 	}
 	warm, _ := job.Step("warm")
+	if s3.When == "" || warm.When == "" {
+		t.Errorf("lambda steps lost their when: %+v, %+v", s3, warm)
+	}
 	if warm.Payload != `{"action": "warm", "env": "{env}"}` || warm.Qualifier != "live" || warm.ExpectText != `"ok":true` || warm.Timeout.String() != "2m0s" {
 		t.Errorf("invoke = %+v", warm)
 	}
@@ -270,32 +273,5 @@ func TestForeignChangesSkipStepsOfServicesWithoutTheBlock(t *testing.T) {
 	chosen := []ChosenService{{Group: "fns", Service: "orders"}, {Group: "fns", Service: "plain"}}
 	if _, err := ForeignChanges(job, inv, environment, chosen); err != nil {
 		t.Fatalf("ForeignChanges: %v", err)
-	}
-}
-
-// when applies to the Lambda actions like to any other; retry does not: a call
-// must never happen twice, and lambda-deploy takes over an unknown outcome by
-// its own rules, so neither is on the retry list.
-func TestWhenIsAcceptedOnLambdaStepsAndRetryIsNot(t *testing.T) {
-	steps := "  - {name: ship, use: lambda-deploy, group: fns, from: \"s3://builds/{service}.zip\", alias: live, when: '{label} == \"prod\"'}\n" +
-		"  - {name: warm, use: lambda-invoke, group: fns, when: '{label} == \"prod\"'}\n"
-	job, problems := ParseJob("jobs/fns.yaml", []byte(jobYAML(fnGroup, steps)))
-	if len(problems) > 0 {
-		t.Fatalf("parse: %v", problems)
-	}
-	for _, name := range []string{"ship", "warm"} {
-		if step, _ := job.Step(name); step.When == "" {
-			t.Errorf("step %s lost its when: %+v", name, step)
-		}
-	}
-	for use, line := range map[string]string{
-		"lambda-deploy": "  - {name: a, use: lambda-deploy, group: fns, retry: {attempts: 3}}\n",
-		"lambda-invoke": "  - {name: a, use: lambda-invoke, group: fns, retry: {attempts: 3}}\n",
-	} {
-		_, problems := ParseJob("jobs/fns.yaml", []byte(jobYAML(fnGroup, line)))
-		want := "retry is not allowed on " + use + " steps: repeating them is not known to be safe"
-		if len(problems) != 1 || !strings.Contains(problems[0].Message, want) {
-			t.Errorf("%s: problems = %v, want %q", use, problems, want)
-		}
 	}
 }

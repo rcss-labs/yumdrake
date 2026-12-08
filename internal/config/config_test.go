@@ -316,18 +316,6 @@ func TestRedactURL(t *testing.T) {
 		{"password replaced", "postgres://u:s3cret@h:5432/db?sslmode=require", "postgres://u:REDACTED@h:5432/db?sslmode=require"},
 		{"no password unchanged", "postgres://h:5432/db", "postgres://h:5432/db"},
 		{"unparseable", "::not a url", "invalid URL"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := RedactURL(tc.in); got != tc.want {
-				t.Errorf("RedactURL(%q) = %q, want %q", tc.in, got, tc.want)
-			}
-		})
-	}
-}
-
-func TestRedactURLQueryPassword(t *testing.T) {
-	cases := []struct{ name, in, want string }{
 		{"query password", "postgres://u@h:5432/db?password=s3cret&sslmode=require", "postgres://u@h:5432/db?password=REDACTED&sslmode=require"},
 		{"percent-encoded query password", "postgres://u@h/db?password=p%40ss%2Fword", "postgres://u@h/db?password=REDACTED"},
 		{"percent-encoded user-info password", "postgres://u:p%40ss%2Fword@h/db", "postgres://u:REDACTED@h/db"},
@@ -335,8 +323,7 @@ func TestRedactURLQueryPassword(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := RedactURL(tc.in)
-			if got != tc.want {
+			if got := RedactURL(tc.in); got != tc.want {
 				t.Errorf("RedactURL(%q) = %q, want %q", tc.in, got, tc.want)
 			}
 		})
@@ -604,16 +591,19 @@ func TestAWSEndpointURLRules(t *testing.T) {
 
 func TestFakeStepsRefusedOutsideDev(t *testing.T) {
 	cases := []struct {
-		name      string
-		env       map[string]string
-		wantError string // substring; empty means the load must succeed
+		name            string
+		env             map[string]string
+		wantError       string // substring; empty means the load must succeed
+		wantFakeResolve bool
 	}{
-		{"prod with fakes", map[string]string{"YUMDRAKE_ENV": "prod", "YUMDRAKE_FAKE_STEPS": "true"}, "YUMDRAKE_FAKE_STEPS"},
-		{"default env with fakes", map[string]string{"YUMDRAKE_FAKE_STEPS": "true"}, "YUMDRAKE_FAKE_STEPS"},
-		{"dev with fakes", map[string]string{"YUMDRAKE_ENV": "dev", "YUMDRAKE_FAKE_STEPS": "true"}, ""},
-		{"prod without fakes", map[string]string{"YUMDRAKE_ENV": "prod"}, ""},
-		{"unknown env", map[string]string{"YUMDRAKE_ENV": "staging"}, "YUMDRAKE_ENV"},
-		{"fake flag not a bool", map[string]string{"YUMDRAKE_ENV": "dev", "YUMDRAKE_FAKE_STEPS": "yes"}, "YUMDRAKE_FAKE_STEPS"},
+		{"prod with fakes", map[string]string{"YUMDRAKE_ENV": "prod", "YUMDRAKE_FAKE_STEPS": "true"}, "YUMDRAKE_FAKE_STEPS", false},
+		{"default env with fakes", map[string]string{"YUMDRAKE_FAKE_STEPS": "true"}, "YUMDRAKE_FAKE_STEPS", false},
+		{"dev with fakes", map[string]string{"YUMDRAKE_ENV": "dev", "YUMDRAKE_FAKE_STEPS": "true"}, "", false},
+		{"prod without fakes", map[string]string{"YUMDRAKE_ENV": "prod"}, "", false},
+		{"unknown env", map[string]string{"YUMDRAKE_ENV": "staging"}, "YUMDRAKE_ENV", false},
+		{"fake flag not a bool", map[string]string{"YUMDRAKE_ENV": "dev", "YUMDRAKE_FAKE_STEPS": "yes"}, "YUMDRAKE_FAKE_STEPS", false},
+		{"fake resolve without fake steps", map[string]string{"YUMDRAKE_FAKE_RESOLVE": "true"}, "YUMDRAKE_FAKE_RESOLVE", false},
+		{"dev with fake steps and fake resolve", map[string]string{"YUMDRAKE_ENV": "dev", "YUMDRAKE_FAKE_STEPS": "true", "YUMDRAKE_FAKE_RESOLVE": "true"}, "", true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -625,6 +615,9 @@ func TestFakeStepsRefusedOutsideDev(t *testing.T) {
 			if tc.wantError == "" {
 				if err != nil {
 					t.Fatalf("LoadRunner() error = %v", err)
+				}
+				if cfg.FakeResolve != tc.wantFakeResolve {
+					t.Errorf("FakeResolve = %v, want %v", cfg.FakeResolve, tc.wantFakeResolve)
 				}
 				return
 			}

@@ -129,6 +129,17 @@ func TestRegisterRefusesAFileWithoutAValidJobId(t *testing.T) {
 			t.Fatalf("%s: %d rows stored, want none", name, n)
 		}
 	}
+
+	// A job id another file already uses is refused as a conflict naming the id.
+	h.registerJob()
+	h.src.put(jobsRepo, "j1", "jobs/copy.yaml", fixture(t, "jobs/deploy-backend.yaml"))
+	code, body := h.do("POST", "/api/v1/jobs", map[string]any{"repo": jobsRepo, "branch": "main", "path": "jobs/copy.yaml"})
+	if code != http.StatusConflict || errorCode(t, body) != "conflict" || !strings.Contains(errorMessage(body), "deploy-backend") {
+		t.Errorf("duplicate job id = %d %v, want 409 conflict naming the id", code, body)
+	}
+	if h.jobSourceCount() != 1 {
+		t.Errorf("rows stored = %d, want 1", h.jobSourceCount())
+	}
 }
 
 func TestRegisterAcceptsAValidIdWithOtherProblems(t *testing.T) {
@@ -149,23 +160,6 @@ func TestRegisterAcceptsAValidIdWithOtherProblems(t *testing.T) {
 	problems, _ := job["problems"].([]any)
 	if len(problems) == 0 {
 		t.Errorf("job problems = %v, want some", job["problems"])
-	}
-	if h.jobSourceCount() != 1 {
-		t.Errorf("rows stored = %d, want 1", h.jobSourceCount())
-	}
-}
-
-func TestRegisterRefusesAJobIdAnotherFileUses(t *testing.T) {
-	h := newHarness(t)
-	h.pushInventory("c1")
-	h.setInventorySource()
-	h.pushJob("j1")
-	h.registerJob()
-	h.src.put(jobsRepo, "j1", "jobs/copy.yaml", fixture(t, "jobs/deploy-backend.yaml"))
-
-	code, body := h.do("POST", "/api/v1/jobs", map[string]any{"repo": jobsRepo, "branch": "main", "path": "jobs/copy.yaml"})
-	if code != http.StatusConflict || errorCode(t, body) != "conflict" || !strings.Contains(errorMessage(body), "deploy-backend") {
-		t.Errorf("duplicate job id = %d %v, want 409 conflict naming the id", code, body)
 	}
 	if h.jobSourceCount() != 1 {
 		t.Errorf("rows stored = %d, want 1", h.jobSourceCount())

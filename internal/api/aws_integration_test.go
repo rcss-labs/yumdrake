@@ -167,6 +167,14 @@ func TestCreateAccountValidatesInputAndRejectsDuplicates(t *testing.T) {
 	if n := h.auditCount("aws_account.create"); n != 1 {
 		t.Errorf("aws_account.create audited %d times, want 1 (a duplicate rolls its audit entry back)", n)
 	}
+
+	// The name and the account id are stored trimmed.
+	padded := awsRoleBody("  padded  ", "333333333333")
+	padded["account_id"] = " 333333333333 "
+	created := h.mustDo("POST", "/api/v1/admin/aws-accounts", padded, http.StatusCreated)
+	if created["name"] != "padded" || created["account_id"] != "333333333333" {
+		t.Errorf("created = %v, want trimmed name and account id", created)
+	}
 }
 
 func TestSavingADeployRoleFromAnotherAccountIsRefused(t *testing.T) {
@@ -219,14 +227,6 @@ func TestListAccountsNamesTheEnvironmentsUsingEach(t *testing.T) {
 	}
 }
 
-func TestTestConnectionOfAnUnknownAccountIsNotFound(t *testing.T) {
-	h := newHarness(t)
-	code, body := h.do("POST", "/api/v1/admin/aws-accounts/424242/test", nil)
-	if code != http.StatusNotFound || errorCode(t, body) != "not_found" {
-		t.Fatalf("test of an unknown account = %d %v, want 404", code, body)
-	}
-}
-
 // A connection test that cannot reach AWS says so with a code, never with the
 // secret it used, and is audited without it.
 func TestTestConnectionFailureReportsACodeNotTheSecret(t *testing.T) {
@@ -275,15 +275,10 @@ func TestTestConnectionFailureReportsACodeNotTheSecret(t *testing.T) {
 	if h.auditCount("aws_account.test") != 1 {
 		t.Errorf("audit actions = %v, want one aws_account.test", h.auditActions())
 	}
-}
-
-func TestAccountIDAndNameAreTrimmed(t *testing.T) {
-	h := newHarness(t)
-	body := awsRoleBody("  padded  ", "111111111111")
-	body["account_id"] = " 111111111111 "
-	got := h.mustDo("POST", "/api/v1/admin/aws-accounts", body, http.StatusCreated)
-	if got["name"] != "padded" || got["account_id"] != "111111111111" {
-		t.Errorf("created = %v, want trimmed name and account id", got)
+	// An account that does not exist cannot be tested.
+	code, body := h.do("POST", "/api/v1/admin/aws-accounts/424242/test", nil)
+	if code != http.StatusNotFound || errorCode(t, body) != "not_found" {
+		t.Fatalf("test of an unknown account = %d %v, want 404", code, body)
 	}
 }
 
@@ -455,6 +450,11 @@ func TestEditAWSAccountWithAStaleVersionIsConflict(t *testing.T) {
 			t.Errorf("%s version = %d %v, want 400 invalid \"version is required\"", name, code, got)
 		}
 	}
+	// An id that is not an account at all is not found.
+	code, got = h.do("PUT", awsEditPath(424242), awsEditBody(1, "x", keepKeyCredential(), keepKeyCredential()))
+	if code != http.StatusNotFound || errorCode(t, got) != "not_found" {
+		t.Fatalf("PUT unknown id = %d %v, want 404 not_found", code, got)
+	}
 }
 
 func TestEditAWSAccountAuditHoldsNoSecret(t *testing.T) {
@@ -513,13 +513,5 @@ func TestEditAWSDeployKeyToRoleClearsTheSecret(t *testing.T) {
 	code, _ := h.do("PUT", awsEditPath(id), awsEditBody(2, "prod", keepKeyCredential(), keepKeyCredential()))
 	if code != http.StatusBadRequest {
 		t.Errorf("role to key without a key = %d, want 400", code)
-	}
-}
-
-func TestEditAWSAccountUnknownIDIsNotFound(t *testing.T) {
-	h := newHarness(t)
-	code, got := h.do("PUT", awsEditPath(424242), awsEditBody(1, "x", keepKeyCredential(), keepKeyCredential()))
-	if code != http.StatusNotFound || errorCode(t, got) != "not_found" {
-		t.Fatalf("PUT unknown id = %d %v, want 404 not_found", code, got)
 	}
 }

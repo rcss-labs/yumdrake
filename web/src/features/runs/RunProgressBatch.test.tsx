@@ -62,23 +62,15 @@ afterEach(() => {
 })
 
 describe('a batched step on the run page', () => {
-  it('says the batch size and the wait between batches in the step header', () => {
-    show(batchedRun({ wait: 120 }))
-    expect(screen.getByText('in batches of 2, 2m between')).toBeInTheDocument()
-  })
-
   it.each([
-    [90, 'in batches of 2, 90s between'],
-    [3600, 'in batches of 2, 1h between'],
-  ])('formats a wait of %i seconds as %s', (wait, header) => {
+    ['says the batch size and the wait between batches in the step header', 120, 'in batches of 2, 2m between'],
+    ['formats a wait of 90 seconds as 90s', 90, 'in batches of 2, 90s between'],
+    ['formats a wait of 3600 seconds as 1h', 3600, 'in batches of 2, 1h between'],
+    ['leaves the wait out of the step header when the step waits 0 seconds', 0, 'in batches of 2'],
+  ])('%s', (_name, wait, header) => {
     show(batchedRun({ wait }))
     expect(screen.getByText(header)).toBeInTheDocument()
-  })
-
-  it('leaves the wait out of the step header when the step waits 0 seconds', () => {
-    show(batchedRun({ wait: 0 }))
-    expect(screen.getByText('in batches of 2')).toBeInTheDocument()
-    expect(screen.queryByText(/between/)).not.toBeInTheDocument()
+    if (wait === 0) expect(screen.queryByText(/between/)).not.toBeInTheDocument()
   })
 
   it('groups the legs under a heading for each batch, in batch order', () => {
@@ -114,13 +106,9 @@ describe('a batched step on the run page', () => {
     expect(screen.getByText('batch 2 of 4 starts in 40s')).toBeInTheDocument()
   })
 
-  it('shows a skipped leg with its failure text', () => {
+  it('shows a skipped leg with its failure text, and says in the step header where the run stopped', () => {
     show(batchedRun({ stopped: true }))
     expect(rowOf('worker')).toHaveTextContent('not started: batch 1 of 4 did not succeed (api failed)')
-  })
-
-  it('says in the step header where the run stopped', () => {
-    show(batchedRun({ stopped: true }))
     expect(screen.getByText('stopped at batch 1 of 4')).toBeInTheDocument()
   })
 

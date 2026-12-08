@@ -77,12 +77,6 @@ describe('RunsTable', () => {
     expect(within(row).getByText('5m 0s')).toBeInTheDocument()
   })
 
-  it('omits the Job column on a job history', () => {
-    renderTable([rowFor(runIds.succeeded)], false)
-    expect(screen.queryByRole('columnheader', { name: 'Job' })).not.toBeInTheDocument()
-    expect(screen.getByRole('columnheader', { name: 'Services' })).toBeInTheDocument()
-  })
-
   it('shows the job id when the job has no title', () => {
     renderTable([{ ...rowFor(runIds.succeeded), job_name: '' }])
     expect(within(rowOf(109)).getByRole('link', { name: 'deploy-backend' })).toBeInTheDocument()

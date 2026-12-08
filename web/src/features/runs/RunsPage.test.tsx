@@ -56,15 +56,6 @@ describe('the Runs page', () => {
     expect(view.location().search).toBe('?environment=preprod-01')
   })
 
-  it('searches by what the server matches (job, label, environment, manifest or run id) and keeps the search in the URL', async () => {
-    const view = renderApp(<RunsPage />, { route: '/runs' })
-    await screen.findByRole('link', { name: '#109' })
-    await userEvent.type(screen.getByRole('searchbox', { name: 'Job, label, environment, manifest or run id' }), 'portal')
-    await waitFor(() => expect(runLinks()).toEqual(['#106', '#105', '#104', '#101']))
-    expect(lastSearch().get('q')).toBe('portal')
-    expect(view.location().search).toBe('?q=portal')
-  })
-
   it('starts from the filters in the address', async () => {
     renderApp(<RunsPage />, { route: '/runs?status=succeeded&environment=hetzner-01&q=deploy' })
     await screen.findByRole('link', { name: '#109' })
@@ -150,6 +141,7 @@ describe('the Runs page', () => {
     await waitFor(() => expect(runLinks()).toEqual(['#106', '#105', '#104', '#101']))
     const asked = listRequests().map((request) => new URLSearchParams(request.search).get('q'))
     expect(asked.filter((q) => q !== null)).toEqual(['portal'])
+    expect(lastSearch().get('q')).toBe('portal')
   })
 
   it('shows an error with a retry when the list cannot be loaded', async () => {

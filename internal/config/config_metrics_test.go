@@ -14,35 +14,34 @@ func metricsEnv(extra map[string]string) func(string) string {
 	return envFrom(env)
 }
 
-func TestLoadOrchestratorMetricsDefaultsOff(t *testing.T) {
-	cfg, err := LoadOrchestrator(envFrom(requiredEnv()))
-	if err != nil {
-		t.Fatalf("LoadOrchestrator() error = %v", err)
+func TestLoadOrchestratorMetricsSettings(t *testing.T) {
+	cases := []struct {
+		name        string
+		env         map[string]string
+		wantMetrics string
+		wantDims    map[string]string
+	}{
+		{"defaults to off with no dimensions", nil, "", nil},
+		{
+			"emf with dimensions",
+			map[string]string{"YUMDRAKE_METRICS": "emf", "YUMDRAKE_METRICS_DIMENSIONS": "Environment=prod,Service.Name=yumdrake-api"},
+			"emf",
+			map[string]string{"Environment": "prod", "Service.Name": "yumdrake-api"},
+		},
+		// Terraform joins an empty map to an empty string.
+		{"empty dimensions mean none", map[string]string{"YUMDRAKE_METRICS": "emf", "YUMDRAKE_METRICS_DIMENSIONS": ""}, "emf", nil},
 	}
-	if cfg.Metrics != "" || len(cfg.MetricsDimensions) != 0 {
-		t.Errorf("Metrics = %q, MetricsDimensions = %v; want off and none", cfg.Metrics, cfg.MetricsDimensions)
-	}
-}
-
-func TestLoadOrchestratorMetricsEMFWithDimensions(t *testing.T) {
-	cfg, err := LoadOrchestrator(metricsEnv(map[string]string{
-		"YUMDRAKE_METRICS":            "emf",
-		"YUMDRAKE_METRICS_DIMENSIONS": "Environment=prod,Service.Name=yumdrake-api",
-	}))
-	if err != nil {
-		t.Fatalf("LoadOrchestrator() error = %v", err)
-	}
-	want := map[string]string{"Environment": "prod", "Service.Name": "yumdrake-api"}
-	if cfg.Metrics != "emf" || !reflect.DeepEqual(cfg.MetricsDimensions, want) {
-		t.Errorf("Metrics = %q, MetricsDimensions = %v; want emf and %v", cfg.Metrics, cfg.MetricsDimensions, want)
-	}
-}
-
-func TestLoadOrchestratorMetricsEmptyDimensionsMeansNone(t *testing.T) {
-	// Terraform joins an empty map to an empty string.
-	cfg, err := LoadOrchestrator(metricsEnv(map[string]string{"YUMDRAKE_METRICS": "emf", "YUMDRAKE_METRICS_DIMENSIONS": ""}))
-	if err != nil || len(cfg.MetricsDimensions) != 0 {
-		t.Fatalf("LoadOrchestrator() = %v, %v; want no dimensions", cfg.MetricsDimensions, err)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := LoadOrchestrator(metricsEnv(tc.env))
+			if err != nil {
+				t.Fatalf("LoadOrchestrator() error = %v", err)
+			}
+			dimsMatch := len(cfg.MetricsDimensions) == len(tc.wantDims) && (len(tc.wantDims) == 0 || reflect.DeepEqual(cfg.MetricsDimensions, tc.wantDims))
+			if cfg.Metrics != tc.wantMetrics || !dimsMatch {
+				t.Errorf("Metrics = %q, MetricsDimensions = %v; want %q and %v", cfg.Metrics, cfg.MetricsDimensions, tc.wantMetrics, tc.wantDims)
+			}
+		})
 	}
 }
 

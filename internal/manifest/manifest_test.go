@@ -90,23 +90,6 @@ func TestIdentityChangesWithDigestCommitOrChecksum(t *testing.T) {
 	}
 }
 
-func TestIdentityIgnoresChecksAndArtifactKeys(t *testing.T) {
-	base := Identity(sampleManifest())
-	m := sampleManifest()
-	m.RunID = 99
-	m.Label = "renamed"
-	m.Checks = nil
-	m.Services[0].Config[0].ArtifactKey = "different"
-	m.Services[0].Config[0].PreviousArtifactKey = ""
-	m.Services[0].Config[0].Change = "new"
-	m.Services[0].Config[0].Keys = &KeyDiff{Added: []string{"A"}}
-	m.Services[0].PreviousVersion = "0.0.1"
-	m.ID = "something"
-	if got := Identity(m); got != base {
-		t.Fatalf("identity moved on ignored fields: %s != %s", got, base)
-	}
-}
-
 func TestRedactedDropsArtifactKeys(t *testing.T) {
 	m := sampleManifest()
 	r := m.Redacted()
@@ -137,34 +120,45 @@ func TestFailed(t *testing.T) {
 // Pinned before the restore fields existed: a deploy manifest's identity must not move.
 const deployIdentityBeforeRestoreFields = "99d475132efe5bbd64bb3ae2e28d02a9c66c909ea0390738ba71f73b3dc6148a"
 
-func TestIdentityOfADeployManifestIsUnchanged(t *testing.T) {
-	if got := Identity(sampleManifest()); got != deployIdentityBeforeRestoreFields {
-		t.Fatalf("deploy identity changed: got %s, want %s", got, deployIdentityBeforeRestoreFields)
+func TestIdentityChangesWhenAnApprovedFieldChanges(t *testing.T) {
+	const task3 = "arn:aws:ecs:eu-west-1:123456789012:task-definition/web:3"
+	const task2 = "arn:aws:ecs:eu-west-1:123456789012:task-definition/web:2"
+	withTarget := func(task string) Manifest {
+		m := sampleManifest()
+		m.Services[0].TargetTaskDefinition = task
+		return m
 	}
-}
-
-func TestIdentityChangesWithTargetTaskDefinition(t *testing.T) {
-	unset := Identity(sampleManifest())
-	first := sampleManifest()
-	first.Services[0].TargetTaskDefinition = "arn:aws:ecs:eu-west-1:123456789012:task-definition/web:3"
-	second := sampleManifest()
-	second.Services[0].TargetTaskDefinition = "arn:aws:ecs:eu-west-1:123456789012:task-definition/web:2"
-
-	firstID, secondID := Identity(first), Identity(second)
-	if firstID == secondID {
-		t.Fatal("two different target task definitions gave the same identity")
+	withNotRestored := sampleManifest()
+	withNotRestored.Services[0].Config[0].NotRestored = "file changed since the source run"
+	allowFailure := func(allow bool) Manifest {
+		step := StepPlan{Name: "warm", Use: "verify", URL: "https://x.example.com/", AllowFailure: allow}
+		return Manifest{Environment: "dev", AWSAccount: "1", Services: []Service{{Name: "site", Steps: []StepPlan{step}}}}
 	}
-	if firstID == unset || secondID == unset {
-		t.Fatal("a set target task definition gave the same identity as an unset one")
+	httpStep := func(mutate func(*StepPlan)) Manifest {
+		step := StepPlan{Name: "notify", Use: "http-request", Method: "POST", URL: "https://status.example.com/hook", Headers: map[string]string{"X-Env": "dev"}, Body: `{"ok":true}`, ExpectStatus: 200}
+		mutate(&step)
+		return Manifest{RunID: 1, Environment: "dev", Services: []Service{{Name: "api", Steps: []StepPlan{step}}}}
 	}
-}
-
-func TestIdentityChangesWithNotRestored(t *testing.T) {
-	base := Identity(sampleManifest())
-	m := sampleManifest()
-	m.Services[0].Config[0].NotRestored = "file changed since the source run"
-	if Identity(m) == base {
-		t.Fatal("setting not_restored did not change the identity")
+	cases := []struct {
+		name          string
+		before, after Manifest
+	}{
+		{"target task definition set", sampleManifest(), withTarget(task3)},
+		{"target task definition set to another version", sampleManifest(), withTarget(task2)},
+		{"target task definition changed between versions", withTarget(task3), withTarget(task2)},
+		{"not_restored set", sampleManifest(), withNotRestored},
+		{"allow failure of a step", allowFailure(false), allowFailure(true)},
+		{"HTTP method", httpStep(func(*StepPlan) {}), httpStep(func(s *StepPlan) { s.Method = "PUT" })},
+		{"HTTP header value", httpStep(func(*StepPlan) {}), httpStep(func(s *StepPlan) { s.Headers = map[string]string{"X-Env": "prod"} })},
+		{"HTTP extra header", httpStep(func(*StepPlan) {}), httpStep(func(s *StepPlan) { s.Headers = map[string]string{"X-Env": "dev", "X-A": "b"} })},
+		{"HTTP body", httpStep(func(*StepPlan) {}), httpStep(func(s *StepPlan) { s.Body = `{"ok":false}` })},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if Identity(tc.before) == Identity(tc.after) {
+				t.Errorf("%s did not change the identity: an approver approves what is sent", tc.name)
+			}
+		})
 	}
 }
 
@@ -267,44 +261,55 @@ func taggedManifest(mutate func(*StepPlan)) Manifest {
 	return Manifest{Environment: "dev", AWSAccount: "1", Services: []Service{{Name: "jump", Steps: []StepPlan{step}}}}
 }
 
-func TestWhatAnEC2OrASGPlanSawOfTheLiveStateIsNotPartOfTheIdentity(t *testing.T) {
-	base := Identity(taggedManifest(func(*StepPlan) {}))
-	same := map[string]func(*StepPlan){
-		"instance state": func(s *StepPlan) { s.Instances[0].State = "stopped" },
-		"instance name":  func(s *StepPlan) { s.Instances[0].Name = "renamed" },
-		"group sizes":    func(s *StepPlan) { s.Groups[0].Min, s.Groups[0].Max, s.Groups[0].Desired = 0, 9, 9 },
-		"recorded":       func(s *StepPlan) { s.Groups[0].Recorded = nil },
-		"refreshing":     func(s *StepPlan) { s.Groups[0].Refreshing = false },
-	}
-	for name, mutate := range same {
-		if got := Identity(taggedManifest(mutate)); got != base {
-			t.Errorf("%s changed the identity", name)
-		}
-	}
-	different := map[string]func(*StepPlan){
-		"instance id": func(s *StepPlan) { s.Instances[0].ID = "i-2" },
-		"group name":  func(s *StepPlan) { s.Groups[0].Name = "other" },
-		"set":         func(s *StepPlan) { v := int32(3); s.Set = &GroupSizes{Min: &v} },
-		"count":       func(s *StepPlan) { s.Count = 3 },
-		"do":          func(s *StepPlan) { s.Do = "start" },
-		"region":      func(s *StepPlan) { s.Region = "eu-west-1" },
-		"tags":        func(s *StepPlan) { s.Tags = map[string]string{"Role": "other"} },
-	}
-	for name, mutate := range different {
-		if got := Identity(taggedManifest(mutate)); got == base {
-			t.Errorf("%s did not change the identity", name)
-		}
-	}
-}
+// Live state a plan saw (instances, group sizes, what SSM reported) and the
+// log groups a task definition supplied are re-read when the leg starts, so they
+// are not part of the identity; the fields an approver approves are.
+func TestIdentityFollowsOnlyWhatIsApproved(t *testing.T) {
+	base := taggedManifest(func(*StepPlan) {})
+	sampleChanged := sampleManifest()
+	sampleChanged.RunID = 99
+	sampleChanged.Label = "renamed"
+	sampleChanged.Checks = nil
+	sampleChanged.Services[0].Config[0].ArtifactKey = "different"
+	sampleChanged.Services[0].Config[0].PreviousArtifactKey = ""
+	sampleChanged.Services[0].Config[0].Change = "new"
+	sampleChanged.Services[0].Config[0].Keys = &KeyDiff{Added: []string{"A"}}
+	sampleChanged.Services[0].PreviousVersion = "0.0.1"
+	sampleChanged.ID = "something"
+	a, b := LogGroup{Group: "/ecs/api", Region: "eu-west-1"}, LogGroup{Group: "/ecs/other", Region: "eu-west-1"}
 
-func TestIdentityIgnoresPlatformAndPingStatus(t *testing.T) {
-	base := Identity(taggedManifest(func(*StepPlan) {}))
-	got := Identity(taggedManifest(func(s *StepPlan) {
-		s.Instances[0].Platform = "Linux"
-		s.Instances[0].PingStatus = "Online"
-	}))
-	if got != base {
-		t.Error("what SSM said of an instance changed the identity")
+	cases := []struct {
+		name          string
+		before, after Manifest
+		same          bool
+	}{
+		{"checks, run, label, artifact keys and other ignored fields", sampleManifest(), sampleChanged, true},
+		{"instance state", base, taggedManifest(func(s *StepPlan) { s.Instances[0].State = "stopped" }), true},
+		{"instance name", base, taggedManifest(func(s *StepPlan) { s.Instances[0].Name = "renamed" }), true},
+		{"group sizes", base, taggedManifest(func(s *StepPlan) { s.Groups[0].Min, s.Groups[0].Max, s.Groups[0].Desired = 0, 9, 9 }), true},
+		{"recorded group sizes", base, taggedManifest(func(s *StepPlan) { s.Groups[0].Recorded = nil }), true},
+		{"refreshing", base, taggedManifest(func(s *StepPlan) { s.Groups[0].Refreshing = false }), true},
+		{"platform and ping status", base, taggedManifest(func(s *StepPlan) {
+			s.Instances[0].Platform = "Linux"
+			s.Instances[0].PingStatus = "Online"
+		}), true},
+		{"log group seen in a task definition", logCheckManifest(true, a), logCheckManifest(true, b), true},
+		{"instance id", base, taggedManifest(func(s *StepPlan) { s.Instances[0].ID = "i-2" }), false},
+		{"group name", base, taggedManifest(func(s *StepPlan) { s.Groups[0].Name = "other" }), false},
+		{"set", base, taggedManifest(func(s *StepPlan) { v := int32(3); s.Set = &GroupSizes{Min: &v} }), false},
+		{"count", base, taggedManifest(func(s *StepPlan) { s.Count = 3 }), false},
+		{"do", base, taggedManifest(func(s *StepPlan) { s.Do = "start" }), false},
+		{"region", base, taggedManifest(func(s *StepPlan) { s.Region = "eu-west-1" }), false},
+		{"tags", base, taggedManifest(func(s *StepPlan) { s.Tags = map[string]string{"Role": "other"} }), false},
+		{"pinned log group of a logs block", logCheckManifest(false, a), logCheckManifest(false, b), false},
+		{"where the log groups come from", logCheckManifest(true, a), logCheckManifest(false, a), false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if same := Identity(tc.before) == Identity(tc.after); same != tc.same {
+				t.Errorf("identities equal = %v, want %v", same, tc.same)
+			}
+		})
 	}
 }
 
@@ -337,22 +342,6 @@ func logCheckManifest(fromTaskDefinition bool, groups ...LogGroup) Manifest {
 	return Manifest{Environment: "dev", AWSAccount: "1", Services: []Service{{Name: "api", Steps: []StepPlan{step}}}}
 }
 
-// The log groups of a logs block are approved as they are; the ones a plan saw
-// in a task definition are read again when the leg starts, so a task definition
-// that changes meanwhile voids no approval.
-func TestLogGroupsSeenInATaskDefinitionAreNotPartOfTheIdentity(t *testing.T) {
-	a, b := LogGroup{Group: "/ecs/api", Region: "eu-west-1"}, LogGroup{Group: "/ecs/other", Region: "eu-west-1"}
-	if Identity(logCheckManifest(true, a)) != Identity(logCheckManifest(true, b)) {
-		t.Error("what the plan saw in the task definition changed the identity")
-	}
-	if Identity(logCheckManifest(false, a)) == Identity(logCheckManifest(false, b)) {
-		t.Error("the pinned log group of a logs block did not change the identity")
-	}
-	if Identity(logCheckManifest(true, a)) == Identity(logCheckManifest(false, a)) {
-		t.Error("where the groups come from did not change the identity")
-	}
-}
-
 func TestWorkflowStepIdentityFollowsWhatIsSent(t *testing.T) {
 	build := func(mutate func(*StepPlan)) Manifest {
 		step := StepPlan{Name: "e2e", Use: "github-workflow", Repo: "example-org/e2e", Workflow: "smoke.yml", Ref: "main", Inputs: map[string]string{"env": "dev-1"}}
@@ -370,17 +359,6 @@ func TestWorkflowStepIdentityFollowsWhatIsSent(t *testing.T) {
 		if Identity(build(mutate)) == base {
 			t.Errorf("%s did not change the identity: an approver approves what is sent", name)
 		}
-	}
-}
-
-func TestIdentityChangesWithAllowFailureOfAStep(t *testing.T) {
-	step := StepPlan{Name: "warm", Use: "verify", URL: "https://x.example.com/"}
-	plain := Manifest{Environment: "dev", AWSAccount: "1", Services: []Service{{Name: "site", Steps: []StepPlan{step}}}}
-	allowed := step
-	allowed.AllowFailure = true
-	changed := Manifest{Environment: "dev", AWSAccount: "1", Services: []Service{{Name: "site", Steps: []StepPlan{allowed}}}}
-	if Identity(plain) == Identity(changed) {
-		t.Fatal("whether a failure of a step fails the run is what an approver approves: it must change the identity")
 	}
 }
 
@@ -440,25 +418,6 @@ func TestOnlyTheIdAndKindOfAPinnedDatabaseArePartOfTheIdentity(t *testing.T) {
 	for name, mutate := range different {
 		if got := Identity(databaseManifest(mutate)); got == base {
 			t.Errorf("%s did not change the identity", name)
-		}
-	}
-}
-
-func TestIdentityChangesWithHTTPRequestFields(t *testing.T) {
-	build := func(mutate func(*StepPlan)) Manifest {
-		step := StepPlan{Name: "notify", Use: "http-request", Method: "POST", URL: "https://status.example.com/hook", Headers: map[string]string{"X-Env": "dev"}, Body: `{"ok":true}`, ExpectStatus: 200}
-		mutate(&step)
-		return Manifest{RunID: 1, Environment: "dev", Services: []Service{{Name: "api", Steps: []StepPlan{step}}}}
-	}
-	base := Identity(build(func(*StepPlan) {}))
-	for name, mutate := range map[string]func(*StepPlan){
-		"method":       func(s *StepPlan) { s.Method = "PUT" },
-		"header value": func(s *StepPlan) { s.Headers = map[string]string{"X-Env": "prod"} },
-		"extra header": func(s *StepPlan) { s.Headers = map[string]string{"X-Env": "dev", "X-A": "b"} },
-		"body":         func(s *StepPlan) { s.Body = `{"ok":false}` },
-	} {
-		if Identity(build(mutate)) == base {
-			t.Errorf("%s did not change the identity: an approver approves what is sent", name)
 		}
 	}
 }

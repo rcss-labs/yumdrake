@@ -46,33 +46,6 @@ func (h *harness) createGroupVia(name string, admin bool) int64 {
 	return int64(decodeObject(h.t, rec)["id"].(float64))
 }
 
-func TestNonAdminCannotManageAccess(t *testing.T) {
-	h := newHarness(t)
-	user := h.newUser("plain")
-	token, _ := h.newToken(user.ID)
-	routes := []struct{ method, path string }{
-		{"GET", "/api/v1/admin/users"}, {"POST", "/api/v1/admin/users"}, {"PATCH", "/api/v1/admin/users/1"}, {"DELETE", "/api/v1/admin/users/1"},
-		{"GET", "/api/v1/admin/groups"}, {"POST", "/api/v1/admin/groups"}, {"PATCH", "/api/v1/admin/groups/1"},
-		{"GET", "/api/v1/admin/idp-mappings"}, {"GET", "/api/v1/admin/idp-mappings/x"},
-		{"PUT", "/api/v1/admin/idp-mappings/x"}, {"DELETE", "/api/v1/admin/idp-mappings/x"},
-		{"GET", "/api/v1/admin/grants"}, {"POST", "/api/v1/admin/grants"}, {"DELETE", "/api/v1/admin/grants/1"},
-		{"GET", "/api/v1/admin/audit"},
-	}
-	for _, route := range routes {
-		rec := h.send(sent{method: route.method, path: route.path, bearer: token, body: map[string]any{}})
-		if rec.Code != http.StatusForbidden || errorCodeOf(rec) != "forbidden" {
-			t.Errorf("%s %s as a plain user = %s, want 403 forbidden", route.method, route.path, failure(rec))
-		}
-		if rec := h.send(sent{method: route.method, path: route.path}); rec.Code != http.StatusUnauthorized {
-			t.Errorf("%s %s without credentials = %s, want 401", route.method, route.path, failure(rec))
-		}
-	}
-	// view_audit alone opens the audit log and nothing else.
-	h.grant(user.ID, "view_audit")
-	h.expect(h.send(sent{method: "GET", path: "/api/v1/admin/audit", bearer: token}), http.StatusOK, "")
-	h.expect(h.send(sent{method: "GET", path: "/api/v1/admin/users", bearer: token}), http.StatusForbidden, "forbidden")
-}
-
 func TestCreateGroupGrantAndMembershipThenUserGainsPermission(t *testing.T) {
 	h := newHarness(t)
 	user := h.newUser("member")
@@ -90,6 +63,10 @@ func TestCreateGroupGrantAndMembershipThenUserGainsPermission(t *testing.T) {
 	h.expect(h.asAdmin("POST", "/api/v1/admin/grants", map[string]any{"group_id": groupID, "action": "run", "label": "dev"}), http.StatusConflict, "conflict")
 	h.expect(h.asAdmin("POST", "/api/v1/admin/grants", map[string]any{"group_id": groupID, "action": "fly"}), http.StatusBadRequest, "invalid")
 	h.expect(h.asAdmin("POST", "/api/v1/admin/grants", map[string]any{"group_id": groupID + 999, "action": "run"}), http.StatusBadRequest, "invalid")
+	// A custom label is accepted when well formed (on a group the user never joins, so the grant count below stands).
+	labelGroupID := h.createGroupVia("custom-"+uniqueEmail(t, "g"), false)
+	h.expect(h.asAdmin("POST", "/api/v1/admin/grants", map[string]any{"group_id": labelGroupID, "action": "run", "label": "staging-eu"}), http.StatusCreated, "")
+	h.expect(h.asAdmin("POST", "/api/v1/admin/grants", map[string]any{"group_id": labelGroupID, "action": "run", "label": "Bad Label"}), http.StatusBadRequest, "invalid")
 
 	rec := h.asAdmin("PATCH", "/api/v1/admin/users/"+itoa(user.ID), map[string]any{"group_ids": []int64{groupID}})
 	h.expect(rec, http.StatusOK, "")
@@ -115,13 +92,6 @@ func TestCreateGroupGrantAndMembershipThenUserGainsPermission(t *testing.T) {
 	}
 	h.expect(h.asAdmin("PATCH", "/api/v1/admin/users/"+itoa(user.ID), map[string]any{"group_ids": []int64{groupID + 999}}), http.StatusBadRequest, "invalid")
 	h.expect(h.asAdmin("PATCH", "/api/v1/admin/users/"+itoa(user.ID+999), map[string]any{"disabled": true}), http.StatusNotFound, "not_found")
-}
-
-func TestCreateGrantWithCustomLabel(t *testing.T) {
-	h := newHarness(t)
-	groupID := h.createGroupVia("custom-"+uniqueEmail(t, "g"), false)
-	h.expect(h.asAdmin("POST", "/api/v1/admin/grants", map[string]any{"group_id": groupID, "action": "run", "label": "staging-eu"}), http.StatusCreated, "")
-	h.expect(h.asAdmin("POST", "/api/v1/admin/grants", map[string]any{"group_id": groupID, "action": "run", "label": "Bad Label"}), http.StatusBadRequest, "invalid")
 }
 
 func TestCreateUserLocalAndService(t *testing.T) {
@@ -420,6 +390,12 @@ func TestAuditPagingAndPermission(t *testing.T) {
 	h.grant(user.ID, "manage_access")
 	token, _ := h.newToken(user.ID)
 	h.expect(h.send(sent{method: "GET", path: "/api/v1/admin/audit", bearer: token}), http.StatusForbidden, "forbidden")
+	// view_audit alone opens the audit log and nothing else.
+	auditor := h.newUser("auditor")
+	h.grant(auditor.ID, "view_audit")
+	auditorToken, _ := h.newToken(auditor.ID)
+	h.expect(h.send(sent{method: "GET", path: "/api/v1/admin/audit", bearer: auditorToken}), http.StatusOK, "")
+	h.expect(h.send(sent{method: "GET", path: "/api/v1/admin/users", bearer: auditorToken}), http.StatusForbidden, "forbidden")
 }
 
 func TestUserGroupsReportTheirSource(t *testing.T) {

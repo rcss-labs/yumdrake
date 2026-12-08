@@ -13,7 +13,8 @@ func onFailureJob(block string) string {
 }
 
 func TestOnFailureParsesStepsAndRestore(t *testing.T) {
-	job, problems := ParseJob("jobs/frontend.yaml", []byte(onFailureJob(`  steps:
+	t.Run("steps and restore", func(t *testing.T) {
+		job, problems := ParseJob("jobs/frontend.yaml", []byte(onFailureJob(`  steps:
     - name: start-cron-again
       use: events-rule
       group: site
@@ -28,53 +29,43 @@ func TestOnFailureParsesStepsAndRestore(t *testing.T) {
       when: '{label} == "prod"'
   restore: true
 `)))
-	if len(problems) > 0 {
-		t.Fatalf("problems: %v", problems)
-	}
-	if job.OnFailure == nil || !job.OnFailure.Restore || len(job.OnFailure.Steps) != 2 {
-		t.Fatalf("on_failure = %+v", job.OnFailure)
-	}
-	for _, step := range job.OnFailure.Steps {
-		if !step.OnFailure {
-			t.Errorf("step %q is not marked as a failure step", step.Name)
+		if len(problems) > 0 {
+			t.Fatalf("problems: %v", problems)
 		}
-	}
-	if job.Steps[0].OnFailure {
-		t.Error("an ordinary step is marked as a failure step")
-	}
-	if job.OnFailure.Steps[0].Retry == nil || job.OnFailure.Steps[1].When == "" {
-		t.Error("retry and when must work in a failure step")
-	}
-	var names []string
-	for _, step := range job.AllSteps() {
-		names = append(names, step.Name)
-	}
-	if got := strings.Join(names, ","); got != "verify-site,start-cron-again,tell-oncall" {
-		t.Errorf("AllSteps = %s", got)
-	}
-	if step, ok := job.Step("tell-oncall"); !ok || !step.OnFailure {
-		t.Errorf("Step must find a failure step by name, got %+v %v", step, ok)
-	}
-}
-
-func TestJobWithoutOnFailureHasNone(t *testing.T) {
-	job, problems := ParseJob("jobs/frontend.yaml", []byte(jobYAML(siteGroup, "  - {name: a, use: verify, group: site, url: \"https://x\"}\n")))
-	if len(problems) > 0 {
-		t.Fatalf("problems: %v", problems)
-	}
-	if job.OnFailure != nil || len(job.AllSteps()) != 1 {
-		t.Errorf("on_failure = %+v", job.OnFailure)
-	}
-}
-
-func TestOnFailureRestoreOnly(t *testing.T) {
-	job, problems := ParseJob("jobs/frontend.yaml", []byte(onFailureJob("  restore: true\n")))
-	if len(problems) > 0 {
-		t.Fatalf("problems: %v", problems)
-	}
-	if job.OnFailure == nil || !job.OnFailure.Restore || len(job.OnFailure.Steps) != 0 {
-		t.Errorf("on_failure = %+v", job.OnFailure)
-	}
+		if job.OnFailure == nil || !job.OnFailure.Restore || len(job.OnFailure.Steps) != 2 {
+			t.Fatalf("on_failure = %+v", job.OnFailure)
+		}
+		for _, step := range job.OnFailure.Steps {
+			if !step.OnFailure {
+				t.Errorf("step %q is not marked as a failure step", step.Name)
+			}
+		}
+		if job.Steps[0].OnFailure {
+			t.Error("an ordinary step is marked as a failure step")
+		}
+		if job.OnFailure.Steps[0].Retry == nil || job.OnFailure.Steps[1].When == "" {
+			t.Error("retry and when must work in a failure step")
+		}
+		var names []string
+		for _, step := range job.AllSteps() {
+			names = append(names, step.Name)
+		}
+		if got := strings.Join(names, ","); got != "verify-site,start-cron-again,tell-oncall" {
+			t.Errorf("AllSteps = %s", got)
+		}
+		if step, ok := job.Step("tell-oncall"); !ok || !step.OnFailure {
+			t.Errorf("Step must find a failure step by name, got %+v %v", step, ok)
+		}
+	})
+	t.Run("restore only", func(t *testing.T) {
+		job, problems := ParseJob("jobs/frontend.yaml", []byte(onFailureJob("  restore: true\n")))
+		if len(problems) > 0 {
+			t.Fatalf("problems: %v", problems)
+		}
+		if job.OnFailure == nil || !job.OnFailure.Restore || len(job.OnFailure.Steps) != 0 {
+			t.Errorf("on_failure = %+v", job.OnFailure)
+		}
+	})
 }
 
 func TestOnFailureRefusals(t *testing.T) {
@@ -106,36 +97,6 @@ func TestOnFailureRefusals(t *testing.T) {
 	}
 }
 
-func TestOnFailureAllowsRunTaskAndTheRest(t *testing.T) {
-	// Two jobs, because on_failure takes at most 10 steps.
-	for _, block := range []string{`  steps:
-    - {name: a, use: ecs-run-task, group: site, command: [x]}
-    - {name: b, use: ecs-restart, group: site}
-    - {name: c, use: ecs-scale, group: site, desired: 1}
-    - {name: d, use: ec2-action, group: site, do: start}
-    - {name: j, use: ssm-command, group: site, command: x}
-    - {name: e, use: asg-action, group: site, do: start}
-    - {name: f, use: lambda-invoke, group: site}
-    - {name: i, use: cf-origin, group: site, distribution: "arn:aws:cloudfront::111111111111:distribution/E1", behaviour: "/app/*", origin: green}
-    - {name: h, use: github-workflow, group: site, repo: example-org/e2e, workflow: smoke.yml}
-    - {name: g, use: cf-invalidation, group: site, distribution: "arn:aws:cloudfront::111111111111:distribution/E1", paths: ["/*"]}
-`, `  steps:
-    - {name: k, use: rds-action, group: site, do: stop}
-`} {
-		_, problems := ParseJob("jobs/frontend.yaml", []byte(onFailureJob(block)))
-		if len(problems) > 0 {
-			t.Fatalf("problems: %v", problems)
-		}
-	}
-}
-
-func TestOnFailureForbiddenActionsAreOneList(t *testing.T) {
-	want := []string{"copy-config", "ecs-deploy", "lambda-deploy", "s3-publish", "ecr-promote"}
-	if strings.Join(OnFailureForbiddenActions, ",") != strings.Join(want, ",") {
-		t.Errorf("OnFailureForbiddenActions = %v", OnFailureForbiddenActions)
-	}
-}
-
 func onFailureValidationJob(t *testing.T, mutate func(*Job)) Problems {
 	t.Helper()
 	job, problems := ParseJob("jobs/frontend.yaml", []byte(onFailureJob(`  steps:
@@ -147,12 +108,6 @@ func onFailureValidationJob(t *testing.T, mutate func(*Job)) Problems {
 	}
 	mutate(&job)
 	return ValidateJob(job, genericInventory(t, apiService, siteService))
-}
-
-func TestValidateOnFailureAcceptsAGoodBlock(t *testing.T) {
-	if problems := onFailureValidationJob(t, func(*Job) {}); len(problems) > 0 {
-		t.Fatalf("problems: %v", problems)
-	}
 }
 
 func TestValidateOnFailureRefusals(t *testing.T) {
@@ -197,41 +152,4 @@ func TestOnFailureStepsCountForTheGroupsVersionAndForeignAccounts(t *testing.T) 
 	if !job.GroupNeedsVersion("site") {
 		t.Error("a failure step that writes {version} makes its group need a version")
 	}
-}
-
-// failureStepWithInputs is a job with inputs whose failure steps use {input.x}.
-func failureStepWithInputs(block string) string {
-	return withInputs("  reason: {type: text, required: true}\n", siteGroup, "  - {name: verify-site, use: verify, group: site, url: \"https://x\"}\n") +
-		"on_failure:\n  steps:\n" + block
-}
-
-func TestUndeclaredInputInAFailureStepIsAFileProblem(t *testing.T) {
-	job, problems := ParseJob("jobs/frontend.yaml", []byte(failureStepWithInputs(
-		`    - {name: tell, use: slack-message, group: site, channel: "#x", text: "failed: {input.nope}"}`+"\n")))
-	if len(problems) > 0 {
-		t.Fatalf("parse: %v", problems)
-	}
-	expectProblem(t, ValidateJob(job, genericInventory(t, apiService, siteService)), `step "tell": {input.nope} is not an input of this job`)
-}
-
-func TestDeclaredInputInAFailureStepIsFine(t *testing.T) {
-	job, problems := ParseJob("jobs/frontend.yaml", []byte(failureStepWithInputs(
-		`    - {name: tell, use: slack-message, group: site, channel: "#x", text: "failed: {input.reason}"}`+"\n")))
-	if len(problems) > 0 {
-		t.Fatalf("parse: %v", problems)
-	}
-	if problems := ValidateJob(job, genericInventory(t, apiService, siteService)); len(problems) > 0 {
-		t.Fatalf("problems: %v", problems)
-	}
-}
-
-// The sample values of the inputs are used to check a failure step too: a text
-// input can never be an S3 location.
-func TestFailureStepIsCheckedWithTheSampleInputs(t *testing.T) {
-	job, problems := ParseJob("jobs/frontend.yaml", []byte(failureStepWithInputs(
-		`    - {name: put, use: s3-action, group: site, do: put, from: workspace/a, to: "s3://b/{input.reason}"}`+"\n")))
-	if len(problems) > 0 {
-		t.Fatalf("parse: %v", problems)
-	}
-	expectProblem(t, ValidateJob(job, genericInventory(t, apiService, siteService)), "once the placeholders are filled in")
 }

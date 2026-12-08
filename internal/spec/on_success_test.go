@@ -95,26 +95,6 @@ func TestOnSuccessAndAlwaysRefusals(t *testing.T) {
 	}
 }
 
-func TestOnSuccessAndAlwaysAllowTheActionsOnFailureAllows(t *testing.T) {
-	for _, block := range []string{"on_success", "always"} {
-		_, problems := ParseJob("jobs/frontend.yaml", []byte(blockedJob(block+`:
-  steps:
-    - {name: a, use: ecs-run-task, group: site, command: [x]}
-    - {name: b, use: ecs-restart, group: site}
-    - {name: c, use: ecs-scale, group: site, desired: 1}
-    - {name: d, use: ec2-action, group: site, do: start}
-    - {name: j, use: ssm-command, group: site, command: x}
-    - {name: e, use: lambda-invoke, group: site}
-    - {name: f, use: github-workflow, group: site, repo: example-org/e2e, workflow: smoke.yml}
-    - {name: g, use: cf-invalidation, group: site, distribution: "arn:aws:cloudfront::111111111111:distribution/E1", paths: ["/*"]}
-    - {name: h, use: rds-action, group: site, do: stop}
-`)))
-		if len(problems) > 0 {
-			t.Fatalf("%s: problems: %v", block, problems)
-		}
-	}
-}
-
 // phasedJob is a job with one step in each block, and the second step of
 // on_success waiting for the first.
 func phasedValidation(t *testing.T, mutate func(*Job)) Problems {
@@ -135,12 +115,6 @@ always:
 	}
 	mutate(&job)
 	return ValidateJob(job, genericInventory(t, apiService, siteService))
-}
-
-func TestValidatePhasedJobAcceptsAGoodJob(t *testing.T) {
-	if problems := phasedValidation(t, func(*Job) {}); len(problems) > 0 {
-		t.Fatalf("problems: %v", problems)
-	}
 }
 
 func TestValidateOnSuccessAndAlwaysRefusals(t *testing.T) {
@@ -192,8 +166,50 @@ func phasedWithInputs(block, step string) string {
 		block + ":\n  steps:\n" + step
 }
 
-func TestInputsAreCheckedInEveryPhase(t *testing.T) {
+func TestEveryPhaseBlockAllowsRunTaskAndTheRest(t *testing.T) {
+	// on_failure is two jobs, because it takes at most 10 steps.
+	cases := []struct{ name, job string }{
+		{"on_failure", onFailureJob(`  steps:
+    - {name: a, use: ecs-run-task, group: site, command: [x]}
+    - {name: b, use: ecs-restart, group: site}
+    - {name: c, use: ecs-scale, group: site, desired: 1}
+    - {name: d, use: ec2-action, group: site, do: start}
+    - {name: j, use: ssm-command, group: site, command: x}
+    - {name: e, use: asg-action, group: site, do: start}
+    - {name: f, use: lambda-invoke, group: site}
+    - {name: i, use: cf-origin, group: site, distribution: "arn:aws:cloudfront::111111111111:distribution/E1", behaviour: "/app/*", origin: green}
+    - {name: h, use: github-workflow, group: site, repo: example-org/e2e, workflow: smoke.yml}
+    - {name: g, use: cf-invalidation, group: site, distribution: "arn:aws:cloudfront::111111111111:distribution/E1", paths: ["/*"]}
+`)},
+		{"on_failure with rds-action", onFailureJob(`  steps:
+    - {name: k, use: rds-action, group: site, do: stop}
+`)},
+	}
 	for _, block := range []string{"on_success", "always"} {
+		cases = append(cases, struct{ name, job string }{block, blockedJob(block + `:
+  steps:
+    - {name: a, use: ecs-run-task, group: site, command: [x]}
+    - {name: b, use: ecs-restart, group: site}
+    - {name: c, use: ecs-scale, group: site, desired: 1}
+    - {name: d, use: ec2-action, group: site, do: start}
+    - {name: j, use: ssm-command, group: site, command: x}
+    - {name: e, use: lambda-invoke, group: site}
+    - {name: f, use: github-workflow, group: site, repo: example-org/e2e, workflow: smoke.yml}
+    - {name: g, use: cf-invalidation, group: site, distribution: "arn:aws:cloudfront::111111111111:distribution/E1", paths: ["/*"]}
+    - {name: h, use: rds-action, group: site, do: stop}
+`)})
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, problems := ParseJob("jobs/frontend.yaml", []byte(tc.job)); len(problems) > 0 {
+				t.Fatalf("problems: %v", problems)
+			}
+		})
+	}
+}
+
+func TestInputsAreCheckedInEveryPhase(t *testing.T) {
+	for _, block := range []string{"on_failure", "on_success", "always"} {
 		t.Run(block+"/undeclared", func(t *testing.T) {
 			job, problems := ParseJob("jobs/frontend.yaml", []byte(phasedWithInputs(block,
 				`    - {name: tell, use: slack-message, group: site, channel: "#x", text: "done: {input.nope}"}`+"\n")))

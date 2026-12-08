@@ -5,7 +5,6 @@ package engine
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -150,48 +149,43 @@ func TestRetriedLegStartsCleanAndRepeatsTheWork(t *testing.T) {
 	}
 }
 
-func TestRetryLogLineHasNoDoublePeriodWhenTheReasonEndsInOne(t *testing.T) {
-	h := newHarness(t, harnessOptions{steps: retrySteps()})
-	run := retryRun(t, h, "s1")
-	leg := h.stepLeg(run.ID, "check", "s1")
-	h.setLeg(leg.ID, "running")
-	h.failLeg(leg.ID, "the code exited with status 3.")
-	h.advance(run.ID)
-	want := "Try 1 of 3 failed: the code exited with status 3. Trying again in 30s."
-	if lines := h.legLines(run.ID, leg.ID); !slices.Contains(lines, want) {
-		t.Fatalf("log lines = %q, want %q", lines, want)
-	}
-}
-
 func TestRetrySucceedsOnTheSecondTryAndLogsTheFirst(t *testing.T) {
-	h := newHarness(t, harnessOptions{steps: retrySteps()})
-	run := retryRun(t, h, "s1")
-	leg := h.stepLeg(run.ID, "check", "s1")
-	h.setLeg(leg.ID, "running")
-	h.failLeg(leg.ID, "got status 503")
-	h.advance(run.ID)
+	// A reason that already ends in a period does not get a second one.
+	cases := []struct{ name, reason, want string }{
+		{"plain reason", "got status 503", "Try 1 of 3 failed: got status 503. Trying again in 30s."},
+		{"reason ending in a period", "the code exited with status 3.", "Try 1 of 3 failed: the code exited with status 3. Trying again in 30s."},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, harnessOptions{steps: retrySteps()})
+			run := retryRun(t, h, "s1")
+			leg := h.stepLeg(run.ID, "check", "s1")
+			h.setLeg(leg.ID, "running")
+			h.failLeg(leg.ID, tc.reason)
+			h.advance(run.ID)
 
-	lines := h.legLines(run.ID, leg.ID)
-	want := "Try 1 of 3 failed: got status 503. Trying again in 30s."
-	if len(lines) == 0 || lines[len(lines)-1] != want {
-		t.Fatalf("leg log = %q, want it to end with %q", lines, want)
-	}
-	h.expectState(run.ID, "running")
+			lines := h.legLines(run.ID, leg.ID)
+			if len(lines) == 0 || lines[len(lines)-1] != tc.want {
+				t.Fatalf("leg log = %q, want it to end with %q", lines, tc.want)
+			}
+			h.expectState(run.ID, "running")
 
-	h.clock.Advance(retryWait)
-	h.advance(run.ID)
-	h.setLeg(leg.ID, "running")
-	h.setLeg(leg.ID, "succeeded")
-	h.advance(run.ID)
-	if got := h.stepLeg(run.ID, "restart", "s1"); got.State != "queued" {
-		t.Fatalf("the dependent leg is %s, want queued once check succeeded", got.State)
+			h.clock.Advance(retryWait)
+			h.advance(run.ID)
+			h.setLeg(leg.ID, "running")
+			h.setLeg(leg.ID, "succeeded")
+			h.advance(run.ID)
+			if got := h.stepLeg(run.ID, "restart", "s1"); got.State != "queued" {
+				t.Fatalf("the dependent leg is %s, want queued once check succeeded", got.State)
+			}
+			if got := h.legByID(leg.ID); got.State != "succeeded" || got.Try != 2 {
+				t.Fatalf("check leg = %s try %d, want succeeded on try 2", got.State, got.Try)
+			}
+			h.setLeg(h.stepLeg(run.ID, "restart", "s1").ID, "succeeded")
+			h.advance(run.ID)
+			h.expectState(run.ID, "succeeded")
+		})
 	}
-	if got := h.legByID(leg.ID); got.State != "succeeded" || got.Try != 2 {
-		t.Fatalf("check leg = %s try %d, want succeeded on try 2", got.State, got.Try)
-	}
-	h.setLeg(h.stepLeg(run.ID, "restart", "s1").ID, "succeeded")
-	h.advance(run.ID)
-	h.expectState(run.ID, "succeeded")
 }
 
 func TestRetryGivesUpAfterTheLastTryWithItsCount(t *testing.T) {
@@ -335,55 +329,61 @@ func retriedLegOnTry2(t *testing.T, h *harness) (store.Run, store.Leg) {
 }
 
 // The count in the reason is told wherever a retried leg ends failed for good,
-// not only when the run is still running.
-func TestRetriedLegThatFailsWhileTheRunIsBeingCancelledSaysHowManyTriesItHad(t *testing.T) {
-	h := newHarness(t, harnessOptions{steps: retrySteps()})
-	run, leg := retriedLegOnTry2(t, h)
-	if err := h.eng.Cancel(context.Background(), h.starter, run.ID); err != nil {
-		t.Fatalf("Cancel: %v", err)
+// not only when the run is still running; a first try that fails while the run
+// is being cancelled was never repeated, so its reason is not "after 1 tries".
+func TestAFailedLegsReasonSaysHowManyTriesItHad(t *testing.T) {
+	cases := []struct {
+		name      string
+		run       func(t *testing.T, h *harness) (store.Run, store.Leg)
+		wantState string
+		wantTry   int // 0: not checked
+		wantShort string
+	}{
+		{"retried leg failing while the run is being cancelled", func(t *testing.T, h *harness) (store.Run, store.Leg) {
+			run, leg := retriedLegOnTry2(t, h)
+			if err := h.eng.Cancel(context.Background(), h.starter, run.ID); err != nil {
+				t.Fatalf("Cancel: %v", err)
+			}
+			h.advance(run.ID)
+			h.expectState(run.ID, "cancelling")
+			h.failLeg(leg.ID, "status 503")
+			h.advance(run.ID)
+			return run, leg
+		}, "cancelled", 0, "after 2 tries: status 503"},
+		{"first try failing while the run is being cancelled", func(t *testing.T, h *harness) (store.Run, store.Leg) {
+			run := retryRun(t, h, "s1")
+			leg := h.stepLeg(run.ID, "check", "s1")
+			h.setLeg(leg.ID, "running")
+			if err := h.eng.Cancel(context.Background(), h.starter, run.ID); err != nil {
+				t.Fatalf("Cancel: %v", err)
+			}
+			h.advance(run.ID)
+			h.failLeg(leg.ID, "status 503")
+			h.advance(run.ID)
+			return run, leg
+		}, "cancelled", 1, "status 503"},
+		{"retried leg failing after check again", func(t *testing.T, h *harness) (store.Run, store.Leg) {
+			run, leg := retriedLegOnTry2(t, h)
+			h.setLeg(leg.ID, "unknown")
+			h.advance(run.ID)
+			h.advance(run.ID) // the dependent is skipped first
+			h.expectState(run.ID, "needs_reconciliation")
+			// Check again found that the work had failed.
+			h.failLeg(leg.ID, "status 503")
+			h.advance(run.ID)
+			return run, leg
+		}, "failed", 0, "after 2 tries: status 503"},
 	}
-	h.advance(run.ID)
-	h.expectState(run.ID, "cancelling")
-	h.failLeg(leg.ID, "status 503")
-	h.advance(run.ID)
-	h.expectState(run.ID, "cancelled")
-	if got := h.legByID(leg.ID).FailureShort; got != "after 2 tries: status 503" {
-		t.Fatalf("reason = %q, want it to say after 2 tries", got)
-	}
-}
-
-// A first try that fails while the run is being cancelled was never repeated, so
-// its reason is not "after 1 tries".
-func TestFirstTryFailureWhileTheRunIsBeingCancelledHasNoTriesPrefix(t *testing.T) {
-	h := newHarness(t, harnessOptions{steps: retrySteps()})
-	run := retryRun(t, h, "s1")
-	leg := h.stepLeg(run.ID, "check", "s1")
-	h.setLeg(leg.ID, "running")
-	if err := h.eng.Cancel(context.Background(), h.starter, run.ID); err != nil {
-		t.Fatalf("Cancel: %v", err)
-	}
-	h.advance(run.ID)
-	h.failLeg(leg.ID, "status 503")
-	h.advance(run.ID)
-	h.expectState(run.ID, "cancelled")
-	if got := h.legByID(leg.ID); got.Try != 1 || got.FailureShort != "status 503" {
-		t.Fatalf("leg try %d reason %q, want try 1 and the plain reason", got.Try, got.FailureShort)
-	}
-}
-
-func TestRetriedLegThatFailsAfterCheckAgainSaysHowManyTriesItHad(t *testing.T) {
-	h := newHarness(t, harnessOptions{steps: retrySteps()})
-	run, leg := retriedLegOnTry2(t, h)
-	h.setLeg(leg.ID, "unknown")
-	h.advance(run.ID)
-	h.advance(run.ID) // the dependent is skipped first
-	h.expectState(run.ID, "needs_reconciliation")
-	// Check again found that the work had failed.
-	h.failLeg(leg.ID, "status 503")
-	h.advance(run.ID)
-	h.expectState(run.ID, "failed")
-	if got := h.legByID(leg.ID).FailureShort; got != "after 2 tries: status 503" {
-		t.Fatalf("reason = %q, want it to say after 2 tries", got)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, harnessOptions{steps: retrySteps()})
+			run, leg := tc.run(t, h)
+			h.expectState(run.ID, tc.wantState)
+			got := h.legByID(leg.ID)
+			if got.FailureShort != tc.wantShort || (tc.wantTry != 0 && got.Try != tc.wantTry) {
+				t.Fatalf("leg try %d reason %q, want reason %q", got.Try, got.FailureShort, tc.wantShort)
+			}
+		})
 	}
 }
 

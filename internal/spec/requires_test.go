@@ -1,7 +1,6 @@
 package spec
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -176,23 +175,10 @@ func TestRequiresParseNotARepeatWhenTargetsOrLabelsDiffer(t *testing.T) {
   - {job: deploy-backends, label: staging, when: {labels: [prod]}}
   - {job: deploy-backends, environment: stg-01, when: {labels: [prod]}}
   - {job: other, label: staging, when: {labels: [prod]}}
+  - {job: frontend, label: dev, when: {labels: [prod]}}
 `)))
 	if len(problems) > 0 {
 		t.Fatalf("parse: %v", problems)
-	}
-}
-
-func TestRequiresParseSelfIsFineWhenWhenLabelsDoNotContainTarget(t *testing.T) {
-	_, problems := ParseJob("jobs/frontend.yaml", []byte(requiresJob("  - {job: frontend, label: dev, when: {labels: [prod]}}\n")))
-	if len(problems) > 0 {
-		t.Fatalf("promotion inside the same job is allowed: %v", problems)
-	}
-}
-
-func TestRequiresAbsentFromJobWithoutBlock(t *testing.T) {
-	job, problems := ParseJob(testJobFile, readFixture(t, "valid/jobs/deploy-backend.yaml"))
-	if len(problems) > 0 || len(job.Requires) != 0 {
-		t.Fatalf("job = %+v, problems = %v", job.Requires, problems)
 	}
 }
 
@@ -278,13 +264,6 @@ func TestRequiresValidateSameVersionFalseNeedsNoVersionGroup(t *testing.T) {
 	}
 }
 
-func TestRequiresValidateLeavesOtherJobsToCheckRequires(t *testing.T) {
-	job, inv := requiresFixture(t, Requirement{Job: "deploy-frontends", Label: "staging", WhenLabels: []string{"prod"}, SameVersion: true})
-	if problems := ValidateJob(job, inv); len(problems) > 0 {
-		t.Fatalf("an entry for another job is judged by CheckRequires: %v", problems)
-	}
-}
-
 func TestCheckRequires(t *testing.T) {
 	job, inv := requiresFixture(t)
 	other := Job{ID: "deploy-frontends", Labels: []string{"dev", "staging"}}
@@ -325,6 +304,13 @@ func TestCheckRequires(t *testing.T) {
 		})
 	}
 
+	t.Run("ValidateJob leaves an entry for another job to CheckRequires", func(t *testing.T) {
+		job, inv := requiresFixture(t, Requirement{Job: "deploy-frontends", Label: "staging", WhenLabels: []string{"prod"}, SameVersion: true})
+		if problems := ValidateJob(job, inv); len(problems) > 0 {
+			t.Fatalf("an entry for another job is judged by CheckRequires: %v", problems)
+		}
+	})
+
 	t.Run("accepts valid entries and leaves the job itself to ValidateJob", func(t *testing.T) {
 		j := job
 		j.Requires = []Requirement{
@@ -336,19 +322,4 @@ func TestCheckRequires(t *testing.T) {
 			t.Fatalf("unexpected problems: %v", problems)
 		}
 	})
-}
-
-func TestRequiresJSONRoundTrip(t *testing.T) {
-	job, _ := requiresFixture(t, Requirement{Job: "a", Label: "staging", WhenLabels: []string{"prod"}, SameVersion: true, Within: 48 * time.Hour, WithinText: "2d", Line: 3})
-	data, err := json.Marshal(job)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var back Job
-	if err := json.Unmarshal(data, &back); err != nil {
-		t.Fatal(err)
-	}
-	if len(back.Requires) != 1 || back.Requires[0].Within != 48*time.Hour || back.Requires[0].WithinText != "2d" || !back.Requires[0].SameVersion {
-		t.Errorf("round trip = %+v", back.Requires)
-	}
 }

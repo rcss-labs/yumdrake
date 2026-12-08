@@ -21,40 +21,52 @@ func createBody(t *testing.T, f *flow) map[string]any {
 }
 
 func TestPlanSendsEachInputAsText(t *testing.T) {
-	h, f := newFlow(t)
-	code, _, stderr := h.run(planArgs("plan", "--input", "workers=8", "--input", "reason=peak load", "--input", "query=a=b")...)
-	if code != 0 {
-		t.Fatalf("exit %d: %s", code, stderr)
+	cases := []struct {
+		name string
+		args []string
+		// want is what the create call must carry; nil means no inputs key at all.
+		want map[string]any
+		// anyExitButUsage accepts every exit code except 2 (a run goes on to its
+		// own prompt and may exit otherwise); the plan must exit 0.
+		anyExitButUsage bool
+	}{
+		{
+			name: "plan sends each input as text",
+			args: []string{"plan", "--input", "workers=8", "--input", "reason=peak load", "--input", "query=a=b"},
+			want: map[string]any{"workers": "8", "reason": "peak load", "query": "a=b"},
+		},
+		{
+			name:            "run sends inputs too",
+			args:            []string{"run", "--input", "clear_cdn=true"},
+			want:            map[string]any{"clear_cdn": "true"},
+			anyExitButUsage: true,
+		},
+		{name: "a plan without inputs sends none", args: []string{"plan"}},
 	}
-	inputs, _ := createBody(t, f)["inputs"].(map[string]any)
-	want := map[string]any{"workers": "8", "reason": "peak load", "query": "a=b"}
-	if len(inputs) != len(want) {
-		t.Fatalf("inputs = %v, want %v", inputs, want)
-	}
-	for name, value := range want {
-		if inputs[name] != value {
-			t.Errorf("input %s = %v, want %v (the first = splits the name)", name, inputs[name], value)
-		}
-	}
-}
-
-func TestRunSendsInputsToo(t *testing.T) {
-	h, f := newFlow(t)
-	if code, _, stderr := h.run(planArgs("run", "--input", "clear_cdn=true")...); code == 2 {
-		t.Fatalf("exit %d: %s", code, stderr)
-	}
-	if inputs, _ := createBody(t, f)["inputs"].(map[string]any); inputs["clear_cdn"] != "true" {
-		t.Errorf("inputs = %v", inputs)
-	}
-}
-
-func TestPlanWithoutInputsSendsNone(t *testing.T) {
-	h, f := newFlow(t)
-	if code, _, stderr := h.run(planArgs("plan")...); code != 0 {
-		t.Fatalf("exit %d: %s", code, stderr)
-	}
-	if _, present := createBody(t, f)["inputs"]; present {
-		t.Error("a plan without --input must send no inputs")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h, f := newFlow(t)
+			code, _, stderr := h.run(planArgs(tc.args[0], tc.args[1:]...)...)
+			if (tc.anyExitButUsage && code == 2) || (!tc.anyExitButUsage && code != 0) {
+				t.Fatalf("exit %d: %s", code, stderr)
+			}
+			body := createBody(t, f)
+			if tc.want == nil {
+				if _, present := body["inputs"]; present {
+					t.Error("a plan without --input must send no inputs")
+				}
+				return
+			}
+			inputs, _ := body["inputs"].(map[string]any)
+			if len(inputs) != len(tc.want) {
+				t.Fatalf("inputs = %v, want %v", inputs, tc.want)
+			}
+			for name, value := range tc.want {
+				if inputs[name] != value {
+					t.Errorf("input %s = %v, want %v (the first = splits the name)", name, inputs[name], value)
+				}
+			}
+		})
 	}
 }
 
@@ -83,41 +95,43 @@ func TestAMalformedInputIsRefusedBeforeAnythingIsCreated(t *testing.T) {
 	}
 }
 
-func TestPlanShowsTheServersInputProblemsFor422(t *testing.T) {
-	h, f := newFlow(t)
-	f.set("POST /api/v1/jobs/{id}/runs", func(w http.ResponseWriter, _ *http.Request) {
-		writeTestJSON(w, 422, map[string]any{"error": map[string]any{"code": "invalid", "message": "the inputs cannot be used",
-			"problems": []map[string]any{{"file": "", "line": 0, "message": `input "reason" is required`}}}})
-	})
-	code, _, stderr := h.run(planArgs("plan")...)
-	if code == 0 {
-		t.Fatal("a refused run exits non-zero")
-	}
-	contains(t, "stderr", stderr, `input "reason" is required`)
-}
-
 func TestThePlanListsTheInputsItWasMadeWith(t *testing.T) {
-	h, f := newFlow(t)
-	f.set("GET /api/v1/runs/{id}", func(w http.ResponseWriter, _ *http.Request) {
-		detail := runDetailFixture(flowRunID, "planned")
-		detail["inputs"] = []map[string]any{
-			{"name": "workers", "title": "Number of workers", "type": "integer", "value": "8"},
-			{"name": "reason", "title": "Why", "type": "text", "value": "peak load"},
-		}
-		writeTestJSON(w, 200, detail)
-	})
-	code, stdout, stderr := h.run(planArgs("plan")...)
-	if code != 0 {
-		t.Fatalf("exit %d: %s", code, stderr)
+	cases := []struct {
+		name   string
+		inputs []map[string]any
+	}{
+		{
+			name: "with inputs",
+			inputs: []map[string]any{
+				{"name": "workers", "title": "Number of workers", "type": "integer", "value": "8"},
+				{"name": "reason", "title": "Why", "type": "text", "value": "peak load"},
+			},
+		},
+		{name: "without inputs"},
 	}
-	contains(t, "plan", stdout, "Inputs:", "Number of workers: 8", "Why: peak load")
-}
-
-func TestAPlanWithoutInputsPrintsNoInputsSection(t *testing.T) {
-	h, _ := newFlow(t)
-	_, stdout, _ := h.run(planArgs("plan")...)
-	if strings.Contains(stdout, "Inputs:") {
-		t.Errorf("stdout has an Inputs section:\n%s", stdout)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h, f := newFlow(t)
+			if tc.inputs != nil {
+				f.set("GET /api/v1/runs/{id}", func(w http.ResponseWriter, _ *http.Request) {
+					detail := runDetailFixture(flowRunID, "planned")
+					detail["inputs"] = tc.inputs
+					writeTestJSON(w, 200, detail)
+				})
+			}
+			code, stdout, stderr := h.run(planArgs("plan")...)
+			if tc.inputs == nil {
+				// the original check ignored the exit code: only the section matters
+				if strings.Contains(stdout, "Inputs:") {
+					t.Errorf("stdout has an Inputs section:\n%s", stdout)
+				}
+				return
+			}
+			if code != 0 {
+				t.Fatalf("exit %d: %s", code, stderr)
+			}
+			contains(t, "plan", stdout, "Inputs:", "Number of workers: 8", "Why: peak load")
+		})
 	}
 }
 

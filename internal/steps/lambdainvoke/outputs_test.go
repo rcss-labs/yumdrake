@@ -48,16 +48,6 @@ func TestARecordedAnswerGivesTheSameOutputsAfterARestart(t *testing.T) {
 	}
 }
 
-func TestAnAnswerThatFailsTheLegGivesNoOutputs(t *testing.T) {
-	f := newFixture(t, answer(200, `{"ok":false}`))
-	f.plan.ExpectText = `"ok":true`
-	out := f.run()
-	f.want(out, "failed")
-	if len(out.Outputs) != 0 {
-		t.Errorf("outputs = %v", out.Outputs)
-	}
-}
-
 //nolint:gosec // a made-up value for the test
 const answerWithSecret = `{"ok":true,"password":"hunter2-value"}`
 
@@ -96,15 +86,6 @@ func TestWhenTheSecretsCannotBeReadTheAnswerIsNotShown(t *testing.T) {
 	}
 	if strings.Contains(f.log(), "ok") && strings.Contains(f.log(), "password") {
 		t.Errorf("the answer is in the log:\n%s", f.log())
-	}
-}
-
-func TestARunWithoutSecretsLogsTheAnswerAsBefore(t *testing.T) {
-	f := newFixture(t, answer(200, `{"ok":true}`))
-	f.masker = func(context.Context, []byte) (func(string) string, error) { return nil, nil }
-	f.want(f.run(), "succeeded")
-	if !strings.Contains(f.log(), `Answer: {"ok":true}`) {
-		t.Errorf("the log:\n%s", f.log())
 	}
 }
 

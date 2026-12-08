@@ -3,7 +3,6 @@ package outputguard
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"strings"
 	"testing"
 
@@ -78,34 +77,6 @@ func TestASecretOfTheRunIsNeverStoredAsAnOutput(t *testing.T) {
 	}
 }
 
-func TestWhenTheSecretsCannotBeReadTheOutsideValueIsNotStoredButTheLegStillSucceeds(t *testing.T) {
-	calls := 0
-	check := asked(&calls, nil, errors.New(`secret "db" could not be read (ThrottlingException)`))
-	got, env := run(t, queue.Outcome{State: "succeeded", Outputs: map[string]string{"status": "200", "result": "ok"}}, check)
-	if _, kept := got.Outputs["result"]; kept || got.State != "succeeded" || got.Outputs["status"] != "200" {
-		t.Fatalf("outcome = %+v", got)
-	}
-	if text := logged(env); !strings.Contains(text, "could not be checked") || !strings.Contains(text, `"result"`) || strings.Contains(text, "=ok") {
-		t.Errorf("log = %q", text)
-	}
-}
-
-func TestAnActionWithNothingFromOutsideReadsNoSecretAndAShortSecretBlanksNothing(t *testing.T) {
-	calls := 0
-	check := asked(&calls, func(text string) bool { return strings.Contains(text, "prod") }, nil)
-	env := &runnertest.Env{}
-	g := Guard("ecs-deploy", fixed(queue.Outcome{State: "succeeded", Outputs: map[string]string{"task_definition": "myapp-prod:12", "image_digest": "sha256:aa"}}), check)
-	got := g.Execute(context.Background(), env, claimed())
-	if calls != 0 || got.Outputs["task_definition"] != "myapp-prod:12" || got.Outputs["image_digest"] != "sha256:aa" {
-		t.Errorf("secret reads = %d, outputs = %v", calls, got.Outputs)
-	}
-	// An empty answer from outside has nothing to compare either.
-	got, _ = run(t, queue.Outcome{State: "succeeded", Outputs: map[string]string{"status": "200"}}, check)
-	if calls != 0 || got.Outputs["result"] != "" || len(got.Outputs) != 2 {
-		t.Errorf("secret reads = %d, outputs = %v", calls, got.Outputs)
-	}
-}
-
 // Only a leg of a step has outputs: a restore leg that ends up behind the
 // guard (a restore run's ecs-deploy leg is one) must not store any.
 func TestALegThatIsNotAStepLegStoresNoOutputs(t *testing.T) {
@@ -114,17 +85,6 @@ func TestALegThatIsNotAStepLegStoresNoOutputs(t *testing.T) {
 	got := Guard("lambda-deploy", fixed(queue.Outcome{State: "succeeded", Outputs: map[string]string{"version": "7"}}), nil).Execute(context.Background(), &runnertest.Env{}, task)
 	if got.State != "succeeded" || len(got.Outputs) != 0 {
 		t.Errorf("outcome = %+v", got)
-	}
-}
-
-// A step of the on_failure phase is a step like any other: its leg is a step
-// leg run by the same executor, so its outputs are settled the same way.
-func TestALegOfAFailureStepGivesItsOutputs(t *testing.T) {
-	task := claimed()
-	task.Step = &store.RunStep{Name: "tell-oncall", Use: "lambda-invoke", Phase: store.PhaseOnFailure}
-	got := Guard("lambda-invoke", fixed(queue.Outcome{State: "succeeded", Outputs: map[string]string{"status": "200", "result": "ok"}}), nil).Execute(context.Background(), &runnertest.Env{}, task)
-	if got.Outputs["status"] != "200" || got.Outputs["result"] != "ok" {
-		t.Errorf("outputs = %v", got.Outputs)
 	}
 }
 

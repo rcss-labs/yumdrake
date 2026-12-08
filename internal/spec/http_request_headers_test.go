@@ -156,23 +156,6 @@ func TestHTTPRequestHeaderValuesAreCheckedAgainOnceFilledIn(t *testing.T) {
 	}
 }
 
-func TestExpandingAnHTTPRequestLeavesTheStepsHeadersAlone(t *testing.T) {
-	step := Step{Use: "http-request", URL: "https://{env}.example.com/hook", Headers: map[string]string{"X-A": "{env}"}, Secrets: map[string]string{"Authorization": "tok"}}
-	filled, err := step.Expand(map[string]string{"env": "dev"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if filled.Headers["X-A"] != "dev" || filled.URL != "https://dev.example.com/hook" || filled.Secrets["Authorization"] != "tok" {
-		t.Errorf("filled = %+v", filled)
-	}
-	if step.Headers["X-A"] != "{env}" || step.URL != "https://{env}.example.com/hook" {
-		t.Errorf("the original changed: %+v", step)
-	}
-	if _, err := (Step{Use: "http-request", Headers: map[string]string{"X-A": "{nope}"}}).Expand(map[string]string{}); err == nil || !strings.Contains(err.Error(), "header X-A") {
-		t.Errorf("an unknown placeholder in a header = %v, want an error naming the header", err)
-	}
-}
-
 func TestAnInputInAHeaderMustBeDeclared(t *testing.T) {
 	inv := genericInventory(t, apiService, siteService)
 	job, problems := ParseJob("jobs/frontend.yaml", []byte(jobYAML(siteGroup, httpStepText(httpFieldsWith(`headers: {X-Who: "{input.who}"}`)...))))

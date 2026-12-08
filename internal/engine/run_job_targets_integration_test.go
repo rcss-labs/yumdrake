@@ -86,33 +86,40 @@ func TestRunJobChildRecordsTheAliasVersionTheTreeLeft(t *testing.T) {
 }
 
 func TestRunJobChildKeepsThePlannedAliasVersionUnlessTheTreeMovedThatAlias(t *testing.T) {
-	cases := map[string][]recordedOp{
-		"another alias":    {aliasMove("beta", "3", "7")},
-		"not done":         {{"update-alias", "intended", `{"function":"orders","region":"eu-west-1","alias":"live","from":"3","to":"4"}`, ""}},
-		"another function": {{"update-alias", "done", `{"function":"billing","region":"eu-west-1","alias":"live","from":"3","to":"4"}`, `{"version":"4"}`}},
+	cases := []struct {
+		name    string
+		outside *recordedOp // an alias move recorded by an unrelated run
+		ops     []recordedOp
+	}{
+		{name: "another alias", ops: []recordedOp{aliasMove("beta", "3", "7")}},
+		{name: "not done", ops: []recordedOp{{"update-alias", "intended", `{"function":"orders","region":"eu-west-1","alias":"live","from":"3","to":"4"}`, ""}}},
+		{name: "another function", ops: []recordedOp{{"update-alias", "done", `{"function":"billing","region":"eu-west-1","alias":"live","from":"3","to":"4"}`, `{"version":"4"}`}}},
+		{name: "moved by another run", outside: func() *recordedOp { op := aliasMove("live", "3", "9"); return &op }()},
+		// An update-alias operation that did not record the version it moved to
+		// leaves the planning-time alias version.
+		{name: "the update recorded no version", ops: []recordedOp{{"update-alias", "done",
+			fmt.Sprintf(`{"function":%q,"region":"eu-west-1","alias":"live","from":"3"}`, targetFunction), ""}}},
 	}
-	for name, ops := range cases {
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t, harnessOptions{steps: runJobParentSteps()})
 			h.childWith(lambdaPlan())
-			if got := stepOf(h.startedAfter(ops...)).Lambda.AliasVersion; got != "3" {
+			// The parent is created first: it registers the child job the unrelated run needs.
+			parent := h.parentWithChild(childJob("child", "s1"))
+			if tc.outside != nil {
+				outside := h.create(h.starter, false, "s1")
+				h.recordFull(h.stepLeg(outside.ID, "deploy", "s1").ID, *tc.outside)
+			}
+			deploy := h.stepLeg(parent.ID, "deploy", "s1")
+			for _, op := range tc.ops {
+				h.recordFull(deploy.ID, op)
+			}
+			h.setLeg(deploy.ID, "succeeded")
+			h.advance(parent.ID)
+			if got := stepOf(h.childManifest(h.onlyChild(parent.ID).ID)).Lambda.AliasVersion; got != "3" {
 				t.Errorf("alias version = %q, want the planned 3", got)
 			}
 		})
-	}
-}
-
-func TestRunJobChildKeepsThePlannedAliasVersionWhenAnotherRunMovedIt(t *testing.T) {
-	h := newHarness(t, harnessOptions{steps: runJobParentSteps()})
-	h.childWith(lambdaPlan())
-	parent := h.parentWithChild(childJob("child", "s1"))
-	outside := h.create(h.starter, false, "s1")
-	h.recordFull(h.stepLeg(outside.ID, "deploy", "s1").ID, aliasMove("live", "3", "9"))
-	deploy := h.stepLeg(parent.ID, "deploy", "s1")
-	h.setLeg(deploy.ID, "succeeded")
-	h.advance(parent.ID)
-	if got := stepOf(h.childManifest(h.onlyChild(parent.ID).ID)).Lambda.AliasVersion; got != "3" {
-		t.Errorf("alias version = %q, want the planned 3", got)
 	}
 }
 
@@ -232,17 +239,5 @@ func TestRunJobGrandchildFollowsItsGrandparentsStepOnTheSameService(t *testing.T
 	leaf := h.onlyChild(mid.ID)
 	if got := h.serviceOf(h.childManifest(leaf.ID), "s1").PreviousTaskDefinition; got != taskDefinitionOf("s1", 2) {
 		t.Errorf("the grandchild replaces what the root's step left: %q", got)
-	}
-}
-
-// An update-alias operation that did not record the version it moved to leaves
-// the planning-time alias version.
-func TestRunJobChildKeepsThePlannedAliasVersionWhenTheUpdateRecordedNoVersion(t *testing.T) {
-	h := newHarness(t, harnessOptions{steps: runJobParentSteps()})
-	h.childWith(lambdaPlan())
-	op := recordedOp{"update-alias", "done",
-		fmt.Sprintf(`{"function":%q,"region":"eu-west-1","alias":"live","from":"3"}`, targetFunction), ""}
-	if got := stepOf(h.startedAfter(op)).Lambda.AliasVersion; got != "3" {
-		t.Errorf("alias version = %q, want the planned 3", got)
 	}
 }
