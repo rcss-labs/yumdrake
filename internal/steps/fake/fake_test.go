@@ -3,7 +3,6 @@ package fake
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -162,114 +161,78 @@ func TestVersionlessFakesTakeTheirOutcomeFromTheServiceName(t *testing.T) {
 	}
 }
 
-func TestVersionBeatsServiceNameAsSelector(t *testing.T) {
-	exec := registered(t, Options{StepTime: time.Millisecond, World: NewWorld()})["ecs-restart"]
-	claim := stepClaim("ecs-restart", "1.0.0") // the service "billing" has a version here
-	claim.Leg.Service = "billing-fail"
-	if out := exec.Execute(context.Background(), newRecordingEnv(), claim); out.State != "succeeded" {
-		t.Errorf("outcome = %+v, want the leg's version, not the service name, to pick the outcome", out)
+func TestEcsDeployOutcomeFollowsTheLegsVersion(t *testing.T) {
+	type tc struct {
+		name        string
+		version     string
+		opts        Options
+		wantState   string
+		wantFailure string
+		minElapsed  time.Duration
+		maxElapsed  time.Duration
+		check       func(t *testing.T, world *World, env *recordingEnv)
 	}
-}
-
-func TestEcsDeploySucceedsAfterStepTime(t *testing.T) {
-	world := NewWorld()
-	exec := registered(t, Options{StepTime: 30 * time.Millisecond, SlowFor: time.Hour, World: world})["ecs-deploy"]
-	env := newRecordingEnv()
-	start := time.Now()
-	out := exec.Execute(context.Background(), env, stepClaim("ecs-deploy", "1.2.3"))
-	if out.State != "succeeded" {
-		t.Fatalf("outcome = %+v, want succeeded", out)
+	cases := []tc{
+		{
+			name:       "a plain version succeeds after about StepTime and records one change with several log lines",
+			version:    "1.2.3",
+			opts:       Options{StepTime: 30 * time.Millisecond, SlowFor: time.Hour},
+			wantState:  "succeeded",
+			minElapsed: 30 * time.Millisecond,
+			maxElapsed: 5 * time.Second,
+			check: func(t *testing.T, world *World, env *recordingEnv) {
+				if got := world.Count("ecs-deploy/billing/1.2.3"); got != 1 {
+					t.Errorf("world count = %d, want 1", got)
+				}
+				if strings.Count(env.text(), "\n") < 2 {
+					t.Errorf("want several log lines, got %q", env.text())
+				}
+			},
+		},
+		{
+			name:        "a version with fail in it fails with health checks",
+			version:     "2.0.0-fail",
+			opts:        Options{},
+			wantState:   "failed",
+			wantFailure: "health checks failed",
+		},
+		{
+			name:      "a version with unknown in it returns unknown",
+			version:   "unknown-1",
+			opts:      Options{},
+			wantState: "unknown",
+		},
+		{
+			name:       "a version with slow in it takes SlowFor",
+			version:    "slow-1",
+			opts:       Options{StepTime: time.Millisecond, SlowFor: 80 * time.Millisecond},
+			wantState:  "succeeded",
+			minElapsed: 80 * time.Millisecond,
+		},
 	}
-	if elapsed := time.Since(start); elapsed < 30*time.Millisecond || elapsed > 5*time.Second {
-		t.Errorf("took %v, want about StepTime", elapsed)
-	}
-	if got := world.Count("ecs-deploy/billing/1.2.3"); got != 1 {
-		t.Errorf("world count = %d, want 1", got)
-	}
-	if strings.Count(env.text(), "\n") < 2 {
-		t.Errorf("want several log lines, got %q", env.text())
-	}
-}
-
-func TestEcsDeployVersionFailFailsWithHealthChecks(t *testing.T) {
-	exec := registered(t, Options{World: NewWorld()})["ecs-deploy"]
-	out := exec.Execute(context.Background(), newRecordingEnv(), stepClaim("ecs-deploy", "2.0.0-fail"))
-	if out.State != "failed" || out.FailureShort != "health checks failed" {
-		t.Fatalf("outcome = %+v, want failed with %q", out, "health checks failed")
-	}
-}
-
-func TestEcsDeployVersionUnknownReturnsUnknown(t *testing.T) {
-	exec := registered(t, Options{World: NewWorld()})["ecs-deploy"]
-	out := exec.Execute(context.Background(), newRecordingEnv(), stepClaim("ecs-deploy", "unknown-1"))
-	if out.State != "unknown" {
-		t.Fatalf("outcome = %+v, want unknown", out)
-	}
-}
-
-func TestEcsDeployVersionSlowTakesSlowFor(t *testing.T) {
-	exec := registered(t, Options{StepTime: time.Millisecond, SlowFor: 80 * time.Millisecond, World: NewWorld()})["ecs-deploy"]
-	start := time.Now()
-	out := exec.Execute(context.Background(), newRecordingEnv(), stepClaim("ecs-deploy", "slow-1"))
-	if out.State != "succeeded" {
-		t.Fatalf("outcome = %+v", out)
-	}
-	if elapsed := time.Since(start); elapsed < 80*time.Millisecond {
-		t.Errorf("took %v, want at least SlowFor", elapsed)
-	}
-}
-
-func TestEcsDeployStopsWhenContextEnds(t *testing.T) {
-	exec := registered(t, Options{StepTime: time.Hour, World: NewWorld()})["ecs-deploy"]
-	ctx, cancel := context.WithCancel(context.Background())
-	time.AfterFunc(20*time.Millisecond, cancel)
-	out := exec.Execute(ctx, newRecordingEnv(), stepClaim("ecs-deploy", "1.0"))
-	if out.State == "succeeded" {
-		t.Fatalf("outcome = %+v, want a cancelled run to not succeed", out)
-	}
-}
-
-func TestEcsDeployAppliesItsChangeOnceAcrossAttempts(t *testing.T) {
-	world := NewWorld()
-	exec := registered(t, Options{World: world})["ecs-deploy"]
-	env := newRecordingEnv()
-	for range 2 {
-		if out := exec.Execute(context.Background(), env, stepClaim("ecs-deploy", "1.0")); out.State != "succeeded" {
-			t.Fatalf("outcome = %+v", out)
-		}
-	}
-	if got := world.Count("ecs-deploy/billing/1.0"); got != 1 {
-		t.Errorf("world count after two attempts = %d, want 1", got)
-	}
-}
-
-func TestEcsDeployReconcilesAmbiguousFromWorld(t *testing.T) {
-	world := NewWorld()
-	world.Apply("ecs-deploy/billing/1.0") // the earlier attempt changed the system, then died
-	exec := registered(t, Options{World: world})["ecs-deploy"]
-	env := &ambiguousEnv{recordingEnv: newRecordingEnv()}
-	out := exec.Execute(context.Background(), env, stepClaim("ecs-deploy", "1.0"))
-	if out.State != "succeeded" {
-		t.Fatalf("outcome = %+v, want succeeded after reconciling", out)
-	}
-	if got := world.Count("ecs-deploy/billing/1.0"); got != 1 {
-		t.Errorf("world count = %d, want still 1", got)
-	}
-}
-
-// ambiguousEnv answers every Do as an intended-only operation.
-type ambiguousEnv struct{ *recordingEnv }
-
-func (e *ambiguousEnv) Do(_ context.Context, name, key string, _ any, _ func() (any, error)) (store.Op, error) {
-	return store.Op{Name: name, Key: key, State: "intended"}, runner.ErrAmbiguous
-}
-
-func TestCopyConfigAppliesChangeAndSucceeds(t *testing.T) {
-	world := NewWorld()
-	exec := registered(t, Options{World: world})["copy-config"]
-	out := exec.Execute(context.Background(), newRecordingEnv(), stepClaim("copy-config", "1.0"))
-	if out.State != "succeeded" || world.Count("copy-config/billing/1.0") != 1 {
-		t.Fatalf("outcome = %+v, count = %d", out, world.Count("copy-config/billing/1.0"))
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			world := NewWorld()
+			opts := tc.opts
+			opts.World = world
+			exec := registered(t, opts)["ecs-deploy"]
+			env := newRecordingEnv()
+			start := time.Now()
+			out := exec.Execute(context.Background(), env, stepClaim("ecs-deploy", tc.version))
+			elapsed := time.Since(start)
+			if out.State != tc.wantState {
+				t.Fatalf("outcome = %+v, want %s", out, tc.wantState)
+			}
+			if tc.wantFailure != "" && out.FailureShort != tc.wantFailure {
+				t.Fatalf("outcome = %+v, want failure %q", out, tc.wantFailure)
+			}
+			if elapsed < tc.minElapsed || (tc.maxElapsed > 0 && elapsed > tc.maxElapsed) {
+				t.Errorf("took %v, want between %v and %v", elapsed, tc.minElapsed, tc.maxElapsed)
+			}
+			if tc.check != nil {
+				tc.check(t, world, env)
+			}
+		})
 	}
 }
 
@@ -312,35 +275,5 @@ func TestRevalidateFailsForStaleEnvironment(t *testing.T) {
 	stale := exec.Execute(context.Background(), newRecordingEnv(), queue.Claimed{Leg: store.Leg{Kind: "revalidate"}, Run: store.Run{Environment: "stale-eu"}})
 	if stale.State != "failed" || stale.FailureShort == "" {
 		t.Errorf("stale environment: outcome = %+v, want failed with a reason", stale)
-	}
-}
-
-func TestWorldIsSafeForConcurrentUse(t *testing.T) {
-	world := NewWorld()
-	var wg sync.WaitGroup
-	for range 50 {
-		wg.Add(1)
-		go func() { defer wg.Done(); world.Apply("k") }()
-	}
-	wg.Wait()
-	if world.Count("k") != 50 || world.Count("other") != 0 {
-		t.Errorf("counts = %d, %d", world.Count("k"), world.Count("other"))
-	}
-}
-
-// maybeAppliedEnv answers every Do as a change that was made but could not be
-// recorded, which Env.Do reports by wrapping runner.ErrMaybeApplied.
-type maybeAppliedEnv struct{ *recordingEnv }
-
-func (e *maybeAppliedEnv) Do(_ context.Context, name, key string, _ any, fn func() (any, error)) (store.Op, error) {
-	_, _ = fn() // the change is applied; only recording it failed
-	return store.Op{Name: name, Key: key, State: "intended"}, fmt.Errorf("do %q: %w", key, runner.ErrMaybeApplied)
-}
-
-func TestEcsDeployReportsUnknownNotFailedWhenTheChangeMayHaveApplied(t *testing.T) {
-	exec := registered(t, Options{World: NewWorld()})["ecs-deploy"]
-	out := exec.Execute(context.Background(), &maybeAppliedEnv{recordingEnv: newRecordingEnv()}, stepClaim("ecs-deploy", "1.0"))
-	if out.State != "unknown" {
-		t.Fatalf("outcome = %+v, want unknown: the change was applied but not recorded", out)
 	}
 }

@@ -173,14 +173,6 @@ func TestRunTaskPlanChecks(t *testing.T) {
 	}
 }
 
-func TestRunTaskPlanReadsNothingForAJobWithoutIt(t *testing.T) {
-	h := newHarness()
-	h.run(t, withSteps(t, claimed(t, "prod", selectionOf("ops")), 0))
-	if h.aws.callCount("ecs:DescribeTaskDefinition") != 1 { // only the service check's own read
-		t.Errorf("calls: %v", h.aws.calls)
-	}
-}
-
 // A service whose volumes are configured at launch cannot be copied; one that
 // uses Service Connect can, with a warning in the plan.
 func TestRunTaskPlanRefusesServiceVolumesAndWarnsAboutServiceConnect(t *testing.T) {

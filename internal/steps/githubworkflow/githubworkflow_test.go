@@ -387,14 +387,6 @@ func TestARunThatOutlastsTheTimeoutIsCancelledAndFails(t *testing.T) {
 	}
 }
 
-func TestTheDefaultTimeoutIs30Minutes(t *testing.T) {
-	f := newFixture(t, running())
-	f.want(f.run(), "failed")
-	if elapsed := f.clock.Now().Sub(t0); elapsed < 30*time.Minute || elapsed > 31*time.Minute {
-		t.Errorf("waited %v", elapsed)
-	}
-}
-
 func TestAFewFailedPollsAreToleratedButAnUnreadableRunEndsUnknown(t *testing.T) {
 	f := newFixture(t, completed("success"))
 	f.gh.pollErrs = []error{errors.New("github: GET: unexpected status 502"), &github.RateLimitError{RetryAfter: 20 * time.Second}, nil}

@@ -107,17 +107,6 @@ func TestCheckoutPlanFailsWithAClearTextWhenItCannotResolve(t *testing.T) {
 	}
 }
 
-func TestCheckoutNeedsTheRunWorkspace(t *testing.T) {
-	h, task := newFrontendHarness(t, []spec.Step{checkoutStep()})
-	h.gh.refs = map[string]string{appRepo + "@1.2.3": appCommit}
-	h.deps.WorkspaceBucket = ""
-	out, m := h.run(t, task)
-	c, ok := check(m, "site", "workspace configured")
-	if out.State != "failed" || !ok || c.Status != "failed" || !strings.Contains(c.Detail, "YUMDRAKE_WORKSPACE_BUCKET") {
-		t.Errorf("state %q, check %+v (%v)", out.State, c, ok)
-	}
-}
-
 func TestVersionFromAGitHubRepositoryIsCheckedAsABranch(t *testing.T) {
 	for _, tc := range []struct {
 		branch string

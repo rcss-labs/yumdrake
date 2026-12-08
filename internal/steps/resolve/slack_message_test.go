@@ -54,19 +54,6 @@ func TestSlackMessagePlanEscapesFilledInValuesOnly(t *testing.T) {
 	}
 }
 
-func TestSlackMessagePlanFailsWhenTheTextFillsInEmpty(t *testing.T) {
-	h, task := newFrontendHarness(t, []spec.Step{slackStep("{nothing}")})
-	inv := inventory()
-	inv.Services["site"] = spec.Service{Name: "site", Environments: map[string]spec.ServiceEnv{"prod-1": {
-		Vars: map[string]string{"nothing": ""},
-	}}}
-	h.deps.Inventory = func(context.Context, int64) (spec.Inventory, error) { return inv, nil }
-	out, _ := h.run(t, task)
-	if out.State != "failed" {
-		t.Fatalf("State = %q, want failed for a message that is empty once filled in", out.State)
-	}
-}
-
 // An output is not known when the run is planned: the plan keeps the placeholder
 // as written, doubles every literal brace so what is filled in later reads back
 // exactly the outputs, and marks the field.

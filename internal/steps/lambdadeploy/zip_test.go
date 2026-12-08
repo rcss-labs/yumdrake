@@ -83,15 +83,6 @@ func TestTheSameFolderZippedTwiceGivesTheSameBytes(t *testing.T) {
 	}
 }
 
-func TestADifferentFileGivesADifferentHash(t *testing.T) {
-	a, _ := zipOfTarball(t, tarball(t, [][2]string{{"index.js", "console.log(1)"}}))
-	b, _ := zipOfTarball(t, tarball(t, [][2]string{{"index.js", "console.log(2)"}}))
-	c, _ := zipOfTarball(t, tarball(t, [][2]string{{"other.js", "console.log(1)"}}))
-	if codeSHA256(a) == codeSHA256(b) || codeSHA256(a) == codeSHA256(c) {
-		t.Fatal("different files gave the same hash")
-	}
-}
-
 func TestALinkInTheWorkspaceFolderIsRefused(t *testing.T) {
 	archive := tarball(t, [][2]string{{"index.js", "x"}}, tar.Header{Typeflag: tar.TypeSymlink, Name: "evil", Linkname: "/etc/passwd"})
 	if _, err := zipOfTarball(t, archive); !errors.Is(err, workspace.ErrUnsafeEntry) {

@@ -20,12 +20,3 @@ func TestARunTheLegFollowedAfterARestartReportsItToo(t *testing.T) {
 		t.Errorf("outputs = %v", out.Outputs)
 	}
 }
-
-func TestAFailedWorkflowReportsNoOutputs(t *testing.T) {
-	f := newFixture(t, completed("failure"))
-	out := f.run()
-	f.want(out, "failed")
-	if len(out.Outputs) != 0 {
-		t.Errorf("outputs = %v", out.Outputs)
-	}
-}

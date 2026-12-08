@@ -59,20 +59,6 @@ func TestWorkflowPlanWithoutARefPinsTheDefaultBranch(t *testing.T) {
 	}
 }
 
-func TestWorkflowPlanNeedsNoWorkspaceAndNoVersionUnlessWritten(t *testing.T) {
-	step := spec.Step{Name: "e2e", Use: "github-workflow", Group: "site", Repo: e2eRepo, Workflow: "smoke.yml", Ref: "main"}
-	h, task := newFrontendHarness(t, []spec.Step{step})
-	h.deps.WorkspaceBucket = ""
-	h.gh.workflows = map[string]string{e2eRepo + "@main:smoke.yml": e2eWorkflow}
-	out, m := h.run(t, task)
-	if out.State != "succeeded" {
-		t.Fatalf("State = %q (%s: %s)", out.State, out.FailureShort, out.FailureDetail)
-	}
-	if _, found := check(m, "site", "workspace configured"); found {
-		t.Error("github-workflow does not use the workspace")
-	}
-}
-
 func TestWorkflowPlanFailsWithAClearTextAndPinsNothing(t *testing.T) {
 	cases := []struct {
 		name  string

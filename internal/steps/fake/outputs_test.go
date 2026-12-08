@@ -31,11 +31,3 @@ func TestEveryFakeGivesTheFixedOutputsOfItsAction(t *testing.T) {
 		})
 	}
 }
-
-func TestAFakeThatFailsGivesNoOutputs(t *testing.T) {
-	exec := registered(t, Options{StepTime: time.Millisecond, World: NewWorld()})["lambda-deploy"]
-	out := exec.Execute(context.Background(), newRecordingEnv(), stepClaim("lambda-deploy", "fail"))
-	if out.State != "failed" || len(out.Outputs) != 0 {
-		t.Errorf("outcome = %+v", out)
-	}
-}

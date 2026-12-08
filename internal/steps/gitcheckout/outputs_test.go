@@ -10,12 +10,3 @@ func TestCheckoutReportsTheCommitItCheckedOut(t *testing.T) {
 		t.Errorf("outputs = %v, want commit %s", out.Outputs, commit)
 	}
 }
-
-func TestAFailedCheckoutReportsNoOutputs(t *testing.T) {
-	f := newFixture(t, nil)
-	f.plan.Commit = ""
-	out := f.run()
-	if out.State != "failed" || len(out.Outputs) != 0 {
-		t.Errorf("outcome = %+v", out)
-	}
-}

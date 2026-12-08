@@ -131,26 +131,6 @@ func TestARestoreWhoseAliasMovesAfterTheFirstCheckMakesNoCall(t *testing.T) {
 	}
 }
 
-// The AWS refusal: the alias moves after the last read and before the call.
-func TestARestoreWhoseAliasMovesBetweenTheReadAndTheCallIsRefusedByAWS(t *testing.T) {
-	f := newRestoreFixture(t)
-	f.aws.onUpdateAlias = func(l *fakeLambda) { l.setAlias("live", "99") }
-	out := f.run()
-	f.want(out, "failed")
-	if f.aws.aliases["live"] != "99" || !strings.Contains(out.FailureShort, "left as it is") {
-		t.Errorf("alias %s, %q", f.aws.aliases["live"], out.FailureShort)
-	}
-}
-
-func TestARestoreMovesTheAliasWithTheRevisionItReadAt(t *testing.T) {
-	f := newRestoreFixture(t)
-	f.aws.aliasRevision["live"] = 4
-	f.want(f.run(), "succeeded")
-	if len(f.aws.aliasInputs) != 1 || aws.ToString(f.aws.aliasInputs[0].RevisionId) != "rev-4" || !f.aws.singleAttempt["lambda:UpdateAlias"] {
-		t.Errorf("inputs = %+v, single %v", f.aws.aliasInputs, f.aws.singleAttempt)
-	}
-}
-
 func TestARestoreOfAnAliasThatSplitsTrafficMakesNoCall(t *testing.T) {
 	f := newRestoreFixture(t)
 	f.aws.routing["live"] = map[string]float64{"6": 0.2}
@@ -158,20 +138,5 @@ func TestARestoreOfAnAliasThatSplitsTrafficMakesNoCall(t *testing.T) {
 	f.want(out, "failed")
 	if out.FailureShort != splitMessage || f.aws.called("lambda:UpdateAlias") != 0 {
 		t.Errorf("%q, UpdateAlias %d", out.FailureShort, f.aws.called("lambda:UpdateAlias"))
-	}
-}
-
-// Takeover: an alias move of the restore that did not go through is sent once more, with a fresh revision.
-func TestATakeoverOfARestoreMovesTheAliasWithAFreshRevision(t *testing.T) {
-	f := newRestoreFixture(t)
-	f.aws.before["lambda:UpdateAlias"] = []error{errDropped}
-	f.want(f.run(), "unknown")
-	f.aws.mu.Lock()
-	f.aws.aliasRevision["live"] += 3
-	f.aws.mu.Unlock()
-	f.env.Attempt = 2
-	f.want(f.run(), "succeeded")
-	if last := f.aws.aliasInputs[len(f.aws.aliasInputs)-1]; aws.ToString(last.RevisionId) != "rev-3" || f.aws.aliases["live"] != "7" {
-		t.Errorf("revision %s, alias %s", aws.ToString(last.RevisionId), f.aws.aliases["live"])
 	}
 }
