@@ -11,34 +11,29 @@ const sameVersion: JobRequirement = {
 }
 
 describe('requiresSentence', () => {
-  it('names the same-version rule with its window', () => {
-    expect(requiresSentence(sameVersion)).toBe(
+  it.each<[string, JobRequirement, string]>([
+    [
+      'names the same-version rule with its window',
+      sameVersion,
       'In prod: needs deploy-backends succeeded in staging with the same version, within 7d.',
-    )
-  })
-
-  it('omits the window when the entry has no limit', () => {
-    expect(requiresSentence({ ...sameVersion, within_text: undefined })).toBe(
+    ],
+    [
+      'omits the window when the entry has no limit',
+      { ...sameVersion, within_text: undefined },
       'In prod: needs deploy-backends succeeded in staging with the same version.',
-    )
-  })
-
-  it('states a run of the job within a window when the version is not shared', () => {
-    expect(
-      requiresSentence({
-        job: 'backup-db',
-        environment: 'prod',
-        when_labels: ['prod'],
-        same_version: false,
-        within_text: '1h',
-      }),
-    ).toBe('In prod: needs a run of backup-db succeeded in prod within 1h.')
-  })
-
-  it('lists every when label, comma separated, and names a label target', () => {
-    expect(requiresSentence({ ...sameVersion, label: 'staging', environment: undefined, when_labels: ['prod', 'prod-eu'] })).toBe(
+    ],
+    [
+      'states a run of the job within a window when the version is not shared',
+      { job: 'backup-db', environment: 'prod', when_labels: ['prod'], same_version: false, within_text: '1h' },
+      'In prod: needs a run of backup-db succeeded in prod within 1h.',
+    ],
+    [
+      'lists every when label, comma separated, and names a label target',
+      { ...sameVersion, label: 'staging', environment: undefined, when_labels: ['prod', 'prod-eu'] },
       'In prod, prod-eu: needs deploy-backends succeeded in staging with the same version, within 7d.',
-    )
+    ],
+  ])('%s', (_name, requirement, sentence) => {
+    expect(requiresSentence(requirement)).toBe(sentence)
   })
 })
 

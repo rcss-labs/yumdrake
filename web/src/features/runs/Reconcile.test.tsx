@@ -53,6 +53,7 @@ describe('intendedOperation', () => {
     ['restore-cf-origin', "Point the behaviour of billing's CloudFront distribution back at its previous origin (check the behaviour's origin in the CloudFront console)"],
     ['route53-record', 'Change the weights or alias target of a Route 53 record of billing (check the record in the Route 53 console)'],
     ['restore-route53-record', 'Put the Route 53 record of billing back as it was before the run (check the record in the Route 53 console)'],
+    ['events-rule', "Disable or enable the EventBridge rules of billing (check the rules' state and their yumdrake:resume tag in the EventBridge console)"],
     ['restore-lambda', "Point the alias of billing's Lambda function back (check where the alias points in the Lambda console)"],
   ])('words %s without a version', (use, sentence) => {
     expect(intendedOperation(leg, use)).toBe(sentence)
@@ -135,18 +136,15 @@ describe('Reconcile', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
-  it('has no action buttons without restore, but still offers the log', async () => {
-    await renderPanel(unknownRun(), viewerMe)
-    const row = rowOf('billing')
-    expect(within(row).getByRole('button', { name: 'Show its log' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /check again|mark succeeded|mark failed/i })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /release locks/i })).not.toBeInTheDocument()
-  })
-
-  it('gives a person with restore the three buttons but not Release locks', async () => {
-    await renderPanel(unknownRun(), restorer)
-    expect(within(rowOf('billing')).getByRole('button', { name: 'Mark failed' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /release locks/i })).not.toBeInTheDocument()
+  it.each([
+    ['has no action buttons without restore, but still offers the log', viewerMe, 'Show its log', [/check again|mark succeeded|mark failed/i]],
+    ['gives a person with restore the three buttons but not Release locks', restorer, 'Mark failed', []],
+  ])('%s', async (_name, user, shownButton, hiddenButtons) => {
+    await renderPanel(unknownRun(), user)
+    expect(within(rowOf('billing')).getByRole('button', { name: shownButton })).toBeInTheDocument()
+    for (const hidden of [...hiddenButtons, /release locks/i]) {
+      expect(screen.queryByRole('button', { name: hidden })).not.toBeInTheDocument()
+    }
   })
 
   it('lets an admin release the locks after a confirmation that says what follows', async () => {

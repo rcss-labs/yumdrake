@@ -15,14 +15,12 @@ describe("the batch fact on a step", () => {
     expect(facts).toContain("In batches of 2, waiting 2 minutes between batches");
   });
 
-  it("omits the wait when the batch waits nothing", () => {
-    const facts = stepFacts(step({ batch: { size: 2, wait: 0 } }));
-    expect(facts).toContain("In batches of 2");
-    expect(facts.some((fact) => fact.includes("waiting"))).toBe(false);
-  });
-
-  it("shows nothing for a step without a batch", () => {
-    const facts = stepFacts(step({}));
-    expect(facts.some((fact) => fact.startsWith("In batches"))).toBe(false);
+  it.each([
+    ["omits the wait when the batch waits nothing", { batch: { size: 2, wait: 0 } }, "waiting", "In batches of 2"],
+    ["shows nothing for a step without a batch", {}, "In batches", undefined],
+  ] as [string, Partial<JobStep>, string, string | undefined][])("%s", (_name, overrides, absent, present) => {
+    const facts = stepFacts(step(overrides));
+    if (present) expect(facts).toContain(present);
+    expect(facts.some((fact) => fact.includes(absent))).toBe(false);
   });
 });

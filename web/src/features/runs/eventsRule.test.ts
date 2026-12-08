@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { PlanStep, RunLeg } from "../../api/types";
-import { intendedOperation } from "./Reconcile";
+import type { PlanStep } from "../../api/types";
 import { describeStep } from "./planModel";
 
 describe("events-rule in the plan", () => {
@@ -32,11 +31,5 @@ describe("events-rule in the plan", () => {
     expect(words.details).toContain("paused-by-us, disabled, rate(1 day): will be enabled and its tag removed");
     expect(words.details).toContain("paused-by-hand, disabled, rate(1 day): left as it is (not disabled by Yumdrake)");
     expect(words.details).toContain("nightly-report, enabled, cron(0 2 * * ? *): left as it is");
-  });
-
-  it("words the unknown outcome of a leg", () => {
-    expect(intendedOperation({ service: "cron", version: "", step: "s" } as RunLeg, "events-rule")).toBe(
-      "Disable or enable the EventBridge rules of cron (check the rules' state and their yumdrake:resume tag in the EventBridge console)",
-    );
   });
 });

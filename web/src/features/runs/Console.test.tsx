@@ -56,39 +56,50 @@ const sample: LogLine[] = [
 describe('Console scope and counts', () => {
   const run = runOf(runIds.partiallySucceeded)
 
-  it('shows every line in the whole run, with the counts in the header', () => {
-    const { container } = render(<Console run={run} live={liveOf(run, sample)} scope={wholeRun} />)
-    expect(rowsOf(container)).toHaveLength(6)
-    expect(screen.getByText('Whole run')).toBeInTheDocument()
-    expect(screen.getByText('6 of 6 lines, 1 error line')).toBeInTheDocument()
-  })
-
-  it('shows only the lines of a step', () => {
-    const { container } = render(<Console run={run} live={liveOf(run, sample)} scope={{ kind: 'step', step: 'copy-config' }} />)
-    expect(rowsOf(container).map((text) => text.replace(/^.*?(backend|billing)/, '$1'))).toEqual([
-      'backend-api: copied',
-      'billing: reading source',
-      'billing: NoSuchKey',
-    ])
-    expect(screen.getByText('3 of 3 lines, 1 error line')).toBeInTheDocument()
-  })
-
-  it('shows one leg: the lines of one service in one step, titled with both', () => {
-    const { container } = render(<Console run={run} live={liveOf(run, sample)} scope={{ kind: 'leg', step: 'copy-config', service: 'billing' }} />)
-    expect(rowsOf(container).map((text) => text.replace(/^.*?billing/, 'billing'))).toEqual(['billing: reading source', 'billing: NoSuchKey'])
-    expect(screen.getByText('copy-config › billing')).toBeInTheDocument()
-  })
-
-  it('shows a service with its lines from every step, including its config step', () => {
-    const { container } = render(<Console run={run} live={liveOf(run, sample)} scope={{ kind: 'service', service: 'billing' }} />)
-    const text = rowsOf(container).join('\n')
-    expect(rowsOf(container)).toHaveLength(3)
-    expect(text).toContain('billing: reading source')
-    expect(text).toContain('billing: NoSuchKey')
-    expect(text).toContain('billing: deploy skipped')
-    expect(text).not.toContain('backend-api')
-    expect(text).not.toContain('run started')
-  })
+  it.each<[string, () => void]>([
+    [
+      'shows every line in the whole run, with the counts in the header',
+      () => {
+        const { container } = render(<Console run={run} live={liveOf(run, sample)} scope={wholeRun} />)
+        expect(rowsOf(container)).toHaveLength(6)
+        expect(screen.getByText('Whole run')).toBeInTheDocument()
+        expect(screen.getByText('6 of 6 lines, 1 error line')).toBeInTheDocument()
+      },
+    ],
+    [
+      'shows only the lines of a step',
+      () => {
+        const { container } = render(<Console run={run} live={liveOf(run, sample)} scope={{ kind: 'step', step: 'copy-config' }} />)
+        expect(rowsOf(container).map((text) => text.replace(/^.*?(backend|billing)/, '$1'))).toEqual([
+          'backend-api: copied',
+          'billing: reading source',
+          'billing: NoSuchKey',
+        ])
+        expect(screen.getByText('3 of 3 lines, 1 error line')).toBeInTheDocument()
+      },
+    ],
+    [
+      'shows one leg: the lines of one service in one step, titled with both',
+      () => {
+        const { container } = render(<Console run={run} live={liveOf(run, sample)} scope={{ kind: 'leg', step: 'copy-config', service: 'billing' }} />)
+        expect(rowsOf(container).map((text) => text.replace(/^.*?billing/, 'billing'))).toEqual(['billing: reading source', 'billing: NoSuchKey'])
+        expect(screen.getByText('copy-config › billing')).toBeInTheDocument()
+      },
+    ],
+    [
+      'shows a service with its lines from every step, including its config step',
+      () => {
+        const { container } = render(<Console run={run} live={liveOf(run, sample)} scope={{ kind: 'service', service: 'billing' }} />)
+        const text = rowsOf(container).join('\n')
+        expect(rowsOf(container)).toHaveLength(3)
+        expect(text).toContain('billing: reading source')
+        expect(text).toContain('billing: NoSuchKey')
+        expect(text).toContain('billing: deploy skipped')
+        expect(text).not.toContain('backend-api')
+        expect(text).not.toContain('run started')
+      },
+    ],
+  ])('%s', (_name, check) => check());
 
   it('combines the text filter with errors only, and counts shown against all lines of the scope', async () => {
     const { container } = render(<Console run={run} live={liveOf(run, sample)} scope={{ kind: 'service', service: 'billing' }} />)
@@ -304,42 +315,56 @@ describe('Console copy', () => {
   })
   afterEach(() => vi.restoreAllMocks())
 
-  it('copies exactly the text Download would save and says so', async () => {
-    mockState().logs[105] = [apiLine(10504, 1, 'first'), apiLine(10503, 1, 'second')]
-    render(<Console run={run} live={liveOf(run, [])} scope={wholeRun} />)
-    await userEvent.click(screen.getByRole('button', { name: 'Copy log' }))
-    expect(await screen.findByText('Copied')).toBeInTheDocument()
-    expect(written).toEqual([await fetchLogText(run, wholeRun)])
-    expect(written[0]).toContain('first')
-  })
+  it.each<[string, () => void]>([
+    [
+      'copies exactly the text Download would save and says so',
+      async () => {
+        mockState().logs[105] = [apiLine(10504, 1, 'first'), apiLine(10503, 1, 'second')]
+        render(<Console run={run} live={liveOf(run, [])} scope={wholeRun} />)
+        await userEvent.click(screen.getByRole('button', { name: 'Copy log' }))
+        expect(await screen.findByText('Copied')).toBeInTheDocument()
+        expect(written).toEqual([await fetchLogText(run, wholeRun)])
+        expect(written[0]).toContain('first')
+      },
+    ],
+    [
+      'copies the text of the scope it is shown for',
+      async () => {
+        mockState().logs[105] = [apiLine(10503, 1, 'backend line'), apiLine(10504, 1, 'billing line')]
+        const scope: ConsoleScope = { kind: 'service', service: 'billing' }
+        render(<Console run={run} live={liveOf(run, [])} scope={scope} />)
+        await userEvent.click(screen.getByRole('button', { name: 'Copy log' }))
+        await screen.findByText('Copied')
+        expect(written).toEqual([await fetchLogText(run, scope)])
+        expect(written[0]).not.toContain('backend line')
+      },
+    ],
+  ])('%s', (_name, check) => check());
 
-  it('copies the text of the scope it is shown for', async () => {
-    mockState().logs[105] = [apiLine(10503, 1, 'backend line'), apiLine(10504, 1, 'billing line')]
-    const scope: ConsoleScope = { kind: 'service', service: 'billing' }
-    render(<Console run={run} live={liveOf(run, [])} scope={scope} />)
-    await userEvent.click(screen.getByRole('button', { name: 'Copy log' }))
-    await screen.findByText('Copied')
-    expect(written).toEqual([await fetchLogText(run, scope)])
-    expect(written[0]).not.toContain('backend line')
-  })
-
-  it('says it could not copy when the clipboard refuses, without an alert dialog', async () => {
-    mockState().logs[105] = [apiLine(10504, 1, 'x')]
-    vi.mocked(navigator.clipboard.writeText).mockRejectedValueOnce(new Error('denied'))
-    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {})
-    render(<Console run={run} live={liveOf(run, [])} scope={wholeRun} />)
-    await userEvent.click(screen.getByRole('button', { name: 'Copy log' }))
-    expect(await screen.findByText("Couldn't copy")).toBeInTheDocument()
-    expect(alertSpy).not.toHaveBeenCalled()
-  })
-
-  it('says it could not copy when the log cannot be read', async () => {
-    failNext('GET', '/api/v1/runs/105/log', 500, 'internal')
-    render(<Console run={run} live={liveOf(run, [])} scope={wholeRun} />)
-    await userEvent.click(screen.getByRole('button', { name: 'Copy log' }))
-    expect(await screen.findByText("Couldn't copy")).toBeInTheDocument()
-    expect(written).toEqual([])
-  })
+  it.each<[string, () => void]>([
+    [
+      'says it could not copy when the clipboard refuses, without an alert dialog',
+      async () => {
+        mockState().logs[105] = [apiLine(10504, 1, 'x')]
+        vi.mocked(navigator.clipboard.writeText).mockRejectedValueOnce(new Error('denied'))
+        const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {})
+        render(<Console run={run} live={liveOf(run, [])} scope={wholeRun} />)
+        await userEvent.click(screen.getByRole('button', { name: 'Copy log' }))
+        expect(await screen.findByText("Couldn't copy")).toBeInTheDocument()
+        expect(alertSpy).not.toHaveBeenCalled()
+      },
+    ],
+    [
+      'says it could not copy when the log cannot be read',
+      async () => {
+        failNext('GET', '/api/v1/runs/105/log', 500, 'internal')
+        render(<Console run={run} live={liveOf(run, [])} scope={wholeRun} />)
+        await userEvent.click(screen.getByRole('button', { name: 'Copy log' }))
+        expect(await screen.findByText("Couldn't copy")).toBeInTheDocument()
+        expect(written).toEqual([])
+      },
+    ],
+  ])('%s', (_name, check) => check());
 
   it('is not offered without access to the logs', () => {
     render(<Console run={run} live={liveOf(run, [], { connection: 'no-access' })} scope={wholeRun} />)

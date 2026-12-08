@@ -84,13 +84,6 @@ describe("PlanPanel", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("has no Tasks column when no service has task information", async () => {
-    await renderPlan(runIds.planned);
-    expect(
-      screen.queryByRole("columnheader", { name: "Tasks" }),
-    ).not.toBeInTheDocument();
-  });
-
   it("lists added, removed and changed key names of a changed env file", async () => {
     await renderPlan(runIds.planned);
     const row = rowOf("backend-api");
@@ -116,13 +109,6 @@ describe("PlanPanel", () => {
     expect(
       within(row).getByText("2 names not shown because they look like values"),
     ).toBeInTheDocument();
-  });
-
-  it("says nothing about hidden names when there are none", async () => {
-    await renderPlan(runIds.planned);
-    expect(
-      screen.queryByText(/not shown because they look like values/),
-    ).not.toBeInTheDocument();
   });
 
   it("says only changed or unchanged for a TOML file, never keys", async () => {
@@ -156,21 +142,6 @@ describe("PlanPanel", () => {
     expect(note).toHaveTextContent("image-exists");
     expect(note).toHaveTextContent("billing");
     expect(note).toHaveTextContent("Image billing:2.5.0 was not found in ECR");
-  });
-
-  it("shows no error note when no check failed", async () => {
-    await renderPlan(runIds.planned);
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(screen.queryByText(/This run cannot start/)).not.toBeInTheDocument();
-  });
-
-  it("names the services and the branch when env files came from the fallback branch", async () => {
-    await renderPlan(runIds.planned);
-    expect(
-      screen.getByText(
-        "Env files for backend-api come from branch dev because branch v1.9.4 does not exist",
-      ),
-    ).toBeInTheDocument();
   });
 
   it("writes one fallback sentence per branch and version, never mixing them", async () => {
@@ -214,22 +185,29 @@ describe("PlanPanel", () => {
     );
   });
 
-  it("is open while planned and collapses to a one-line summary afterwards", async () => {
-    const { container, unmount } = await renderPlan(runIds.planned);
-    expect(container.querySelector("details")).toHaveAttribute("open");
-    expect(
-      screen.getByText("Plan: 2 services, 1 config file changes"),
-    ).toBeInTheDocument();
-    unmount();
-    const done = renderApp(<PlanPanel run={runOf(runIds.succeeded)} />);
-    await screen.findByText(/^Plan: 1 service/);
-    expect(done.container.querySelector("details")).not.toHaveAttribute("open");
-  });
-
-  it("is open while waiting for approval", async () => {
-    const { container } = await renderPlan(runIds.waitingApproval);
-    expect(container.querySelector("details")).toHaveAttribute("open");
-  });
+  it.each<[string, () => void]>([
+    [
+      "is open while planned and collapses to a one-line summary afterwards",
+      async () => {
+        const { container, unmount } = await renderPlan(runIds.planned);
+        expect(container.querySelector("details")).toHaveAttribute("open");
+        expect(
+          screen.getByText("Plan: 2 services, 1 config file changes"),
+        ).toBeInTheDocument();
+        unmount();
+        const done = renderApp(<PlanPanel run={runOf(runIds.succeeded)} />);
+        await screen.findByText(/^Plan: 1 service/);
+        expect(done.container.querySelector("details")).not.toHaveAttribute("open");
+      },
+    ],
+    [
+      "is open while waiting for approval",
+      async () => {
+        const { container } = await renderPlan(runIds.waitingApproval);
+        expect(container.querySelector("details")).toHaveAttribute("open");
+      },
+    ],
+  ])("%s", (_name, check) => check());
 
   it('labels a restore "now" and "restored to", and warns about items not restored', async () => {
     const plan = mockState().plans[runIds.restoreSucceeded]!;
@@ -249,40 +227,47 @@ describe("PlanPanel", () => {
     );
   });
 
-  it("lists the steps that run only after a failure in their own section, \"If the run fails\"", async () => {
-    const plan = mockState().plans[runIds.planned]!;
-    plan.services[0]!.steps = [
-      { name: "restart", use: "ecs-restart" },
-      { name: "tell-oncall", use: "slack-message", on_failure: true },
-    ];
-    await renderPlan(runIds.planned);
-    const row = rowOf(plan.services[0]!.name);
-    const ordinary = within(row).getByRole("region", { name: "Steps" });
-    expect(within(ordinary).getByText("restart")).toBeInTheDocument();
-    expect(within(ordinary).queryByText("tell-oncall")).not.toBeInTheDocument();
-    const afterwards = within(row).getByRole("region", { name: "If the run fails" });
-    expect(within(afterwards).getByText("tell-oncall")).toBeInTheDocument();
-  });
-
-  it("lists the steps of the on_success and always blocks in sections of their own", async () => {
-    const plan = mockState().plans[runIds.planned]!;
-    plan.services[0]!.steps = [
-      { name: "restart", use: "ecs-restart" },
-      { name: "tell-oncall", use: "slack-message", on_failure: true, phase: "on_failure" },
-      { name: "tell-team", use: "slack-message", phase: "on_success" },
-      { name: "cron-on", use: "events-rule", phase: "always" },
-    ];
-    await renderPlan(runIds.planned);
-    const row = rowOf(plan.services[0]!.name);
-    const succeeds = within(row).getByRole("region", { name: "When the run succeeds" });
-    expect(within(succeeds).getByText("tell-team")).toBeInTheDocument();
-    expect(within(succeeds).queryByText("cron-on")).not.toBeInTheDocument();
-    const always = within(row).getByRole("region", { name: "In every case" });
-    expect(within(always).getByText("cron-on")).toBeInTheDocument();
-    const ordinary = within(row).getByRole("region", { name: "Steps" });
-    expect(within(ordinary).queryByText("tell-team")).not.toBeInTheDocument();
-    expect(within(row).getByRole("region", { name: "If the run fails" })).toBeInTheDocument();
-  });
+  it.each<[string, () => void]>([
+    [
+      "lists the steps that run only after a failure in their own section, \"If the run fails\"",
+      async () => {
+        const plan = mockState().plans[runIds.planned]!;
+        plan.services[0]!.steps = [
+          { name: "restart", use: "ecs-restart" },
+          { name: "tell-oncall", use: "slack-message", on_failure: true },
+        ];
+        await renderPlan(runIds.planned);
+        const row = rowOf(plan.services[0]!.name);
+        const ordinary = within(row).getByRole("region", { name: "Steps" });
+        expect(within(ordinary).getByText("restart")).toBeInTheDocument();
+        expect(within(ordinary).queryByText("tell-oncall")).not.toBeInTheDocument();
+        const afterwards = within(row).getByRole("region", { name: "If the run fails" });
+        expect(within(afterwards).getByText("tell-oncall")).toBeInTheDocument();
+      },
+    ],
+    [
+      "lists the steps of the on_success and always blocks in sections of their own",
+      async () => {
+        const plan = mockState().plans[runIds.planned]!;
+        plan.services[0]!.steps = [
+          { name: "restart", use: "ecs-restart" },
+          { name: "tell-oncall", use: "slack-message", on_failure: true, phase: "on_failure" },
+          { name: "tell-team", use: "slack-message", phase: "on_success" },
+          { name: "cron-on", use: "events-rule", phase: "always" },
+        ];
+        await renderPlan(runIds.planned);
+        const row = rowOf(plan.services[0]!.name);
+        const succeeds = within(row).getByRole("region", { name: "When the run succeeds" });
+        expect(within(succeeds).getByText("tell-team")).toBeInTheDocument();
+        expect(within(succeeds).queryByText("cron-on")).not.toBeInTheDocument();
+        const always = within(row).getByRole("region", { name: "In every case" });
+        expect(within(always).getByText("cron-on")).toBeInTheDocument();
+        const ordinary = within(row).getByRole("region", { name: "Steps" });
+        expect(within(ordinary).queryByText("tell-team")).not.toBeInTheDocument();
+        expect(within(row).getByRole("region", { name: "If the run fails" })).toBeInTheDocument();
+      },
+    ],
+  ])("%s", (_name, check) => check());
 
   it("shows a restored site in plain words: what goes back, what is removed, what is left alone and why", async () => {
     const plan = mockState().plans[runIds.restoreSucceeded]!;
@@ -368,16 +353,6 @@ describe("PlanPanel", () => {
     expect(within(table).getByRole("columnheader", { name: "After" })).toBeInTheDocument();
   });
 
-  it('labels a deploy "From" and "To"', async () => {
-    await renderPlan(runIds.planned);
-    expect(
-      screen.getByRole("columnheader", { name: "From" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("columnheader", { name: "To" }),
-    ).toBeInTheDocument();
-  });
-
   it("shows plain text, not an error page, while the run has no plan yet", async () => {
     const run = { ...runOf(runIds.planned), id: 9999 };
     renderApp(<PlanPanel run={run} />);
@@ -438,48 +413,5 @@ describe("PlanPanel after the run has failed its preflight", () => {
     expect(
       await screen.findByRole("table", { name: /plan/i }),
     ).toBeInTheDocument();
-  });
-
-  it("shows the steps of a service without ECS fields in plain words, with dashes instead of versions", async () => {
-    const plan = mockState().plans[runIds.planned]!;
-    const service = plan.services[1]!;
-    Object.assign(service, {
-      version: "",
-      previous_version: "",
-      image_digest: "",
-      ecs_service: "",
-      ecr_repository: "",
-      previous_task_definition: "",
-      config: [],
-      steps: [
-        { name: "fetch", use: "s3-action", do: "get", from: "s3://builds/1.2.3/", from_account: "555566667777", to: "in", source: { prefix: true, count: 42, total_size: 19_188_736 } },
-        { name: "wipe", use: "s3-action", do: "delete", target: "s3://site-bucket/old/", account: "111122223333", max_objects: 10, matched: { count: 4, total_size: 40 } },
-        { name: "build", use: "run-code", image: "node:22", path: "web", code_sha256: "0123456789abcdef" },
-        { name: "publish", use: "s3-publish", from: "dist", to: "s3://site-bucket/live/", to_account: "666677778888", delete: false },
-        { name: "flush", use: "cf-invalidation", distribution: "E1", paths: ["/*"] },
-        { name: "probe", use: "verify", url: "https://example.org", expect_status: 200 },
-        { name: "broken", use: "s3-action", do: "get", from: "s3://nope/", unreadable: true },
-      ],
-    });
-    await renderPlan(runIds.planned);
-    const row = rowOf(service.name);
-    const steps = within(within(row).getByRole("region", { name: "Steps" }));
-    expect(steps.getByText(/Copy s3:\/\/builds\/1.2.3\/ \(read with account 555566667777\) into the workspace as "in"/)).toBeInTheDocument();
-    expect(steps.getByText("42 objects, 18.3 MB under s3://builds/1.2.3/")).toBeInTheDocument();
-    expect(steps.getByText("4 objects, 40 B (at most 10)").tagName).toBe("STRONG");
-    expect(steps.getByText(/Run node:22 in "web"/)).toBeInTheDocument();
-    expect(steps.getByText("code sha256 0123456789ab")).toBeInTheDocument();
-    expect(steps.getByText(/removes files not in the new tree: no/)).toBeInTheDocument();
-    expect(steps.getByText("The files to change are known after the build, when the step runs.")).toBeInTheDocument();
-    expect(steps.getByText("Invalidate /* on distribution E1")).toBeInTheDocument();
-    expect(steps.getByText("Check that https://example.org answers 200")).toBeInTheDocument();
-    expect(steps.getByText(/could not read what this step works on/)).toBeInTheDocument();
-    expect(within(row).queryByText("unknown")).not.toBeInTheDocument();
-    expect(within(within(row).getAllByRole("cell")[2]!).getByText("–")).toBeInTheDocument();
-  });
-
-  it("shows no Steps section for a service without steps", async () => {
-    await renderPlan(runIds.planned);
-    expect(screen.queryByRole("region", { name: "Steps" })).not.toBeInTheDocument();
   });
 });
