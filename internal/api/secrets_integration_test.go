@@ -122,21 +122,6 @@ func TestCreateSecretAndList(t *testing.T) {
 	}
 }
 
-func TestAnyNamePrefixAcceptsAnySecretNameInTheAccount(t *testing.T) {
-	h := newHarness(t)
-	h.rebuild(func(d *Deps) { d.SecretsAccount, d.SecretsPrefix = secretsAccount, "*" })
-	h.createSecret("db_password", "Database", "arn:aws:secretsmanager:eu-west-1:123456789012:secret:prod/db-AbC123")
-	list := h.mustDo("GET", "/api/v1/admin/secrets", nil, http.StatusOK)
-	if list["prefix"] != "*" {
-		t.Errorf("prefix = %v, want *", list["prefix"])
-	}
-	code, got := h.do("POST", "/api/v1/admin/secrets", map[string]any{"name": "other", "label": "L",
-		"arn": "arn:aws:secretsmanager:eu-west-1:999999999999:secret:prod/db-AbC123"})
-	if code != http.StatusBadRequest || errorCode(t, got) != "invalid" {
-		t.Errorf("another account: %d %v, want 400 invalid", code, got)
-	}
-}
-
 func TestCreateSecretValidation(t *testing.T) {
 	h := secretsHarness(t)
 	for name, body := range map[string]map[string]any{
@@ -157,6 +142,11 @@ func TestCreateSecretValidation(t *testing.T) {
 		if code != http.StatusBadRequest || errorCode(t, got) != "invalid" {
 			t.Errorf("%s: %d %v, want 400 invalid", name, code, got)
 		}
+		if name == "another account" {
+			if msg := errorMessage(got); !strings.Contains(msg, secretsAccount) || strings.Contains(msg, "999999999999") {
+				t.Errorf("message %q, want the orchestrator's account and not an echo of the submitted one", msg)
+			}
+		}
 	}
 	if list := h.mustDo("GET", "/api/v1/admin/secrets", nil, http.StatusOK); len(list["secrets"].([]any)) != 0 {
 		t.Errorf("a refused create stored something: %v", list)
@@ -164,14 +154,25 @@ func TestCreateSecretValidation(t *testing.T) {
 	if got := h.auditActions(); len(got) != 0 {
 		t.Errorf("audit = %v, want nothing for refused creates", got)
 	}
-}
 
-func TestWrongAccountMessageNamesTheAccount(t *testing.T) {
-	h := secretsHarness(t)
-	_, got := h.do("POST", "/api/v1/admin/secrets", map[string]any{"name": "a", "label": "L",
-		"arn": "arn:aws:secretsmanager:eu-west-1:999999999999:secret:yumdrake-jobs/db-AbC123"})
-	if msg := errorMessage(got); !strings.Contains(msg, secretsAccount) || strings.Contains(msg, "999999999999") {
-		t.Errorf("message %q, want the orchestrator's account and not an echo of the submitted one", msg)
+	// A name already in use is a conflict, not a validation failure.
+	h.createSecret("db_password", "Database", dbSecretARN)
+	code, got := h.do("POST", "/api/v1/admin/secrets", map[string]any{"name": "db_password", "label": "Other", "arn": apiSecretARN})
+	if code != http.StatusConflict || errorCode(t, got) != "conflict" {
+		t.Fatalf("duplicate: %d %v, want 409 conflict", code, got)
+	}
+
+	// With the prefix "*" any secret name in the account is accepted, another account still is not.
+	h.rebuild(func(d *Deps) { d.SecretsAccount, d.SecretsPrefix = secretsAccount, "*" })
+	h.createSecret("any_prefix", "Database", "arn:aws:secretsmanager:eu-west-1:123456789012:secret:prod/db-AbC123")
+	list := h.mustDo("GET", "/api/v1/admin/secrets", nil, http.StatusOK)
+	if list["prefix"] != "*" {
+		t.Errorf("prefix = %v, want *", list["prefix"])
+	}
+	code, got = h.do("POST", "/api/v1/admin/secrets", map[string]any{"name": "other", "label": "L",
+		"arn": "arn:aws:secretsmanager:eu-west-1:999999999999:secret:prod/db-AbC123"})
+	if code != http.StatusBadRequest || errorCode(t, got) != "invalid" {
+		t.Errorf("another account: %d %v, want 400 invalid", code, got)
 	}
 }
 
@@ -188,15 +189,6 @@ func TestCreateSecretRefusedWhileAccountUnset(t *testing.T) {
 	list := h.mustDo("GET", "/api/v1/admin/secrets", nil, http.StatusOK)
 	if list["account"] != "" {
 		t.Errorf("list = %v, want an empty account", list)
-	}
-}
-
-func TestDuplicateSecretNameIs409(t *testing.T) {
-	h := secretsHarness(t)
-	h.createSecret("db_password", "Database", dbSecretARN)
-	code, got := h.do("POST", "/api/v1/admin/secrets", map[string]any{"name": "db_password", "label": "Other", "arn": apiSecretARN})
-	if code != http.StatusConflict || errorCode(t, got) != "conflict" {
-		t.Fatalf("duplicate: %d %v, want 409 conflict", code, got)
 	}
 }
 
@@ -242,21 +234,6 @@ func TestUpdateSecretChangesLabelAndARNButNotName(t *testing.T) {
 	}
 }
 
-func TestDeleteSecret(t *testing.T) {
-	h := secretsHarness(t)
-	created := h.createSecret("db_password", "Database", dbSecretARN)
-	path := "/api/v1/admin/secrets/" + jsonID(created["id"])
-	h.mustDo("DELETE", path, nil, http.StatusNoContent)
-	if _, err := store.SecretByName(context.Background(), h.pool, "db_password"); err == nil {
-		t.Error("the secret is still there after delete")
-	}
-	if code, _ := h.do("DELETE", path, nil); code != http.StatusNotFound {
-		t.Errorf("second delete: %d, want 404", code)
-	}
-	// The name can be used again.
-	h.createSecret("db_password", "Database again", dbSecretARN)
-}
-
 func TestSecretWritesAreAudited(t *testing.T) {
 	h := secretsHarness(t)
 	created := h.createSecret("db_password", "Database", dbSecretARN)
@@ -289,6 +266,15 @@ func TestSecretWritesAreAudited(t *testing.T) {
 			}
 		}
 	}
+
+	// Delete is final: the secret is gone, a second delete is a 404, and the name can be used again.
+	if _, err := store.SecretByName(context.Background(), h.pool, "db_password"); err == nil {
+		t.Error("the secret is still there after delete")
+	}
+	if code, _ := h.do("DELETE", path, nil); code != http.StatusNotFound {
+		t.Errorf("second delete: %d, want 404", code)
+	}
+	h.createSecret("db_password", "Database again", dbSecretARN)
 }
 
 func jsonID(v any) string {

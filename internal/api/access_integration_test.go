@@ -63,6 +63,10 @@ func TestCreateGroupGrantAndMembershipThenUserGainsPermission(t *testing.T) {
 	h.expect(h.asAdmin("POST", "/api/v1/admin/grants", map[string]any{"group_id": groupID, "action": "run", "label": "dev"}), http.StatusConflict, "conflict")
 	h.expect(h.asAdmin("POST", "/api/v1/admin/grants", map[string]any{"group_id": groupID, "action": "fly"}), http.StatusBadRequest, "invalid")
 	h.expect(h.asAdmin("POST", "/api/v1/admin/grants", map[string]any{"group_id": groupID + 999, "action": "run"}), http.StatusBadRequest, "invalid")
+	// A custom label is accepted when well formed (on a group the user never joins, so the grant count below stands).
+	labelGroupID := h.createGroupVia("custom-"+uniqueEmail(t, "g"), false)
+	h.expect(h.asAdmin("POST", "/api/v1/admin/grants", map[string]any{"group_id": labelGroupID, "action": "run", "label": "staging-eu"}), http.StatusCreated, "")
+	h.expect(h.asAdmin("POST", "/api/v1/admin/grants", map[string]any{"group_id": labelGroupID, "action": "run", "label": "Bad Label"}), http.StatusBadRequest, "invalid")
 
 	rec := h.asAdmin("PATCH", "/api/v1/admin/users/"+itoa(user.ID), map[string]any{"group_ids": []int64{groupID}})
 	h.expect(rec, http.StatusOK, "")
@@ -88,13 +92,6 @@ func TestCreateGroupGrantAndMembershipThenUserGainsPermission(t *testing.T) {
 	}
 	h.expect(h.asAdmin("PATCH", "/api/v1/admin/users/"+itoa(user.ID), map[string]any{"group_ids": []int64{groupID + 999}}), http.StatusBadRequest, "invalid")
 	h.expect(h.asAdmin("PATCH", "/api/v1/admin/users/"+itoa(user.ID+999), map[string]any{"disabled": true}), http.StatusNotFound, "not_found")
-}
-
-func TestCreateGrantWithCustomLabel(t *testing.T) {
-	h := newHarness(t)
-	groupID := h.createGroupVia("custom-"+uniqueEmail(t, "g"), false)
-	h.expect(h.asAdmin("POST", "/api/v1/admin/grants", map[string]any{"group_id": groupID, "action": "run", "label": "staging-eu"}), http.StatusCreated, "")
-	h.expect(h.asAdmin("POST", "/api/v1/admin/grants", map[string]any{"group_id": groupID, "action": "run", "label": "Bad Label"}), http.StatusBadRequest, "invalid")
 }
 
 func TestCreateUserLocalAndService(t *testing.T) {

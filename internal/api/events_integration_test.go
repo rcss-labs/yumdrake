@@ -601,50 +601,63 @@ func waitForUnauthorizedThenEnd(t *testing.T, s *sseStream, timeout time.Duratio
 	}
 }
 
-func TestStreamEndsAfterTokenIsRevoked(t *testing.T) {
-	f := newRunFixture(t)
-	server := f.streamServer(func(d *Deps) { d.StreamRecheckInterval = streamRecheck })
-	id := f.newRun(f.jobID, devEnvironment, "s1")
-	f.setRun(id, "running")
-	legs, _ := store.LegsOfRun(context.Background(), f.pool, id)
+func TestStreamEndsWhenItsCallerLosesAccess(t *testing.T) {
+	for name, tc := range map[string]struct {
+		// open returns the token the stream is opened with, and what takes its access away.
+		open func(f *runFixture) (token string, revoke func(t *testing.T))
+		// afterwards runs once the stream has ended (nil for none).
+		afterwards func(t *testing.T, f *runFixture, token string, id int64, stream *sseStream)
+	}{
+		"the token is revoked": {
+			open: func(f *runFixture) (string, func(t *testing.T)) {
+				return f.adminToken, func(t *testing.T) {
+					if _, err := store.RevokeAllTokens(context.Background(), f.pool, f.admin.ID, time.Now()); err != nil {
+						t.Fatalf("revoke: %v", err)
+					}
+					if code, _ := f.get(f.adminToken, "/api/v1/me"); code != http.StatusUnauthorized {
+						t.Fatalf("control: revoked token on a new request = %d, want 401", code)
+					}
+				}
+			},
+			afterwards: func(t *testing.T, f *runFixture, _ string, id int64, stream *sseStream) {
+				legs, _ := store.LegsOfRun(context.Background(), f.pool, id)
+				// What is written after the stream ended is not delivered.
+				f.addLines(id, store.LogLine{LegID: legs[1].ID, Seq: 1, Text: "after-revocation"})
+				if e, ok := stream.next(300 * time.Millisecond); ok {
+					t.Errorf("event %q arrived after the stream ended", e.Name)
+				}
+			},
+		},
+		"the user is disabled": {
+			open: func(f *runFixture) (string, func(t *testing.T)) {
+				token, userID := f.userWithID("viewer", store.Grant{Action: "view_logs", Label: "dev"})
+				return token, func(t *testing.T) {
+					if err := store.SetDisabled(context.Background(), f.pool, userID, true); err != nil {
+						t.Fatalf("SetDisabled: %v", err)
+					}
+				}
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newRunFixture(t)
+			server := f.streamServer(func(d *Deps) { d.StreamRecheckInterval = streamRecheck })
+			id := f.newRun(f.jobID, devEnvironment, "s1")
+			f.setRun(id, "running")
+			token, revoke := tc.open(f)
 
-	stream := f.openStream(server, f.adminToken, runPath(id, "/events"), nil)
-	if e := stream.nextNamed(t, 3*time.Second); e.Name != "state" {
-		t.Fatalf("first event = %q", e.Name)
-	}
-	if _, err := store.RevokeAllTokens(context.Background(), f.pool, f.admin.ID, time.Now()); err != nil {
-		t.Fatalf("revoke: %v", err)
-	}
-	if code, _ := f.get(f.adminToken, "/api/v1/me"); code != http.StatusUnauthorized {
-		t.Fatalf("control: revoked token on a new request = %d, want 401", code)
-	}
-	got, _ := waitForUnauthorizedThenEnd(t, stream, 3*time.Second)
-	if !got {
-		t.Error("the stream closed without an unauthorized event")
-	}
-	// What is written after the stream ended is not delivered.
-	f.addLines(id, store.LogLine{LegID: legs[1].ID, Seq: 1, Text: "after-revocation"})
-	if e, ok := stream.next(300 * time.Millisecond); ok {
-		t.Errorf("event %q arrived after the stream ended", e.Name)
-	}
-}
-
-func TestStreamEndsWhenUserIsDisabled(t *testing.T) {
-	f := newRunFixture(t)
-	server := f.streamServer(func(d *Deps) { d.StreamRecheckInterval = streamRecheck })
-	id := f.newRun(f.jobID, devEnvironment, "s1")
-	f.setRun(id, "running")
-	token, userID := f.userWithID("viewer", store.Grant{Action: "view_logs", Label: "dev"})
-
-	stream := f.openStream(server, token, runPath(id, "/events"), nil)
-	if e := stream.nextNamed(t, 3*time.Second); e.Name != "state" {
-		t.Fatalf("first event = %q", e.Name)
-	}
-	if err := store.SetDisabled(context.Background(), f.pool, userID, true); err != nil {
-		t.Fatalf("SetDisabled: %v", err)
-	}
-	if got, _ := waitForUnauthorizedThenEnd(t, stream, 3*time.Second); !got {
-		t.Error("the stream closed without an unauthorized event")
+			stream := f.openStream(server, token, runPath(id, "/events"), nil)
+			if e := stream.nextNamed(t, 3*time.Second); e.Name != "state" {
+				t.Fatalf("first event = %q", e.Name)
+			}
+			revoke(t)
+			if got, _ := waitForUnauthorizedThenEnd(t, stream, 3*time.Second); !got {
+				t.Error("the stream closed without an unauthorized event")
+			}
+			if tc.afterwards != nil {
+				tc.afterwards(t, f, token, id, stream)
+			}
+		})
 	}
 }
 

@@ -119,6 +119,27 @@ func TestTokenCannotManageTokens(t *testing.T) {
 	h.expect(h.send(sent{method: "POST", path: "/api/v1/tokens", sessionID: sessionID, origin: publicURL, body: map[string]any{"name": "from the browser"}}), http.StatusCreated, "")
 	h.expect(h.send(sent{method: "DELETE", path: "/api/v1/tokens/" + itoa(sibling.ID), sessionID: sessionID, origin: publicURL}), http.StatusNoContent, "")
 	_ = own
+
+	// The routes that manage other people's tokens refuse a token too, even an administrator's.
+	victim := h.newUser("tokenvictim")
+	victimPlain, victimTok := h.newToken(victim.ID)
+	victimPath := adminTokensPath + "/" + itoa(victimTok.ID)
+	for name, tc := range map[string]struct {
+		request     sent
+		wantMessage bool
+	}{
+		"list as a token":   {sent{method: "GET", path: adminTokensPath, bearer: h.adminToken}, true},
+		"revoke as a token": {sent{method: "DELETE", path: victimPath, bearer: h.adminToken}, true},
+		// A token that also carries a valid admin session is still a token.
+		"revoke as a token with an admin session": {sent{method: "DELETE", path: victimPath, bearer: h.adminToken, sessionID: h.newSession(h.admin.ID), origin: publicURL}, false},
+	} {
+		rec := h.send(tc.request)
+		h.expect(rec, http.StatusForbidden, "forbidden")
+		if got := errorMessage(decodeObject(t, rec)); tc.wantMessage && got != message {
+			t.Errorf("%s: message = %q, want %q", name, got, message)
+		}
+	}
+	h.expect(h.send(sent{method: "GET", path: "/api/v1/me", bearer: victimPlain}), http.StatusOK, "")
 }
 
 // A token can give its own power up: DELETE of itself, or logout.
@@ -341,37 +362,14 @@ func TestOldShapeDeviceStateIsRefused(t *testing.T) {
 	h.expect(h.pollDevice(confirmed["device_code"].(string)), http.StatusBadRequest, "expired_token")
 }
 
-// The confirm entry in the audit log says where the request came from.
-func TestConfirmAuditRecordsTheRequester(t *testing.T) {
-	h := newDeviceHarness(t)
-	user := h.newUser("auditrequester")
-	sessionID := h.newSession(user.ID)
-	rec := h.requestFrom(sent{method: "POST", path: "/api/v1/cli/login"}, "198.51.100.4:4000", map[string]string{"User-Agent": "yumdrake/9.9"})
-	h.expect(rec, http.StatusOK, "")
-	h.expect(h.confirmDevice(sessionID, decodeObject(t, rec)["user_code"].(string)), http.StatusNoContent, "")
-
-	for _, e := range h.auditEntries() {
-		if e.Action != "cli_login.confirm" {
-			continue
-		}
-		var detail map[string]any
-		if err := json.Unmarshal(e.Detail, &detail); err != nil {
-			t.Fatalf("audit detail: %v", err)
-		}
-		if detail["requested_from"] != "198.51.100.4" || detail["user_agent"] != "yumdrake/9.9" {
-			t.Errorf("audit detail = %v, want the requester's address and user agent", detail)
-		}
-		return
-	}
-	t.Fatalf("no cli_login.confirm audit entry")
-}
-
 func TestDeviceLoginHappyPath(t *testing.T) {
 	h := newDeviceHarness(t)
 	user := h.newUser("deviceuser")
 	sessionID := h.newSession(user.ID)
 
-	start := h.startDeviceLogin()
+	startRec := h.requestFrom(sent{method: "POST", path: "/api/v1/cli/login"}, "198.51.100.4:4000", map[string]string{"User-Agent": "yumdrake/9.9"})
+	h.expect(startRec, http.StatusOK, "")
+	start := decodeObject(t, startRec)
 	deviceCode, userCode := start["device_code"].(string), start["user_code"].(string)
 	if len(deviceCode) != 43 {
 		t.Errorf("device_code length = %d, want 43 (32 bytes, base64url)", len(deviceCode))
@@ -418,6 +416,24 @@ func TestDeviceLoginHappyPath(t *testing.T) {
 	actions := strings.Join(h.auditActions(), ",")
 	if !strings.Contains(actions, "cli_login.confirm") || !strings.Contains(actions, "token.create") {
 		t.Errorf("audit actions %s lack cli_login.confirm or token.create", actions)
+	}
+	// The confirmation records who asked: the address and the user agent of the request.
+	var confirmed bool
+	for _, e := range h.auditEntries() {
+		if e.Action != "cli_login.confirm" {
+			continue
+		}
+		confirmed = true
+		var detail map[string]any
+		if err := json.Unmarshal(e.Detail, &detail); err != nil {
+			t.Fatalf("audit detail: %v", err)
+		}
+		if detail["requested_from"] != "198.51.100.4" || detail["user_agent"] != "yumdrake/9.9" {
+			t.Errorf("audit detail = %v, want the requester's address and user agent", detail)
+		}
+	}
+	if !confirmed {
+		t.Fatalf("no cli_login.confirm audit entry")
 	}
 }
 
@@ -725,29 +741,6 @@ func TestAdminRevokesAnotherUsersToken(t *testing.T) {
 	h.expect(h.send(sent{method: "DELETE", path: path, sessionID: adminSession, origin: publicURL}), http.StatusNotFound, "not_found")
 	h.expect(h.send(sent{method: "DELETE", path: adminTokensPath + "/999999999", sessionID: adminSession, origin: publicURL}), http.StatusNotFound, "not_found")
 	h.expect(h.send(sent{method: "DELETE", path: adminTokensPath + "/abc", sessionID: adminSession, origin: publicURL}), http.StatusNotFound, "not_found")
-}
-
-// A token must never manage other people's tokens, even the token of an administrator.
-func TestAdminTokenRoutesRefuseATokenCaller(t *testing.T) {
-	h := newHarness(t)
-	victim := h.newUser("tokenvictim")
-	victimPlain, victimTok := h.newToken(victim.ID)
-	const message = "Sign in with your browser to manage tokens"
-
-	rec := h.send(sent{method: "GET", path: adminTokensPath, bearer: h.adminToken})
-	h.expect(rec, http.StatusForbidden, "forbidden")
-	if got := errorMessage(decodeObject(t, rec)); got != message {
-		t.Errorf("message = %q, want %q", got, message)
-	}
-	rec = h.send(sent{method: "DELETE", path: adminTokensPath + "/" + itoa(victimTok.ID), bearer: h.adminToken})
-	h.expect(rec, http.StatusForbidden, "forbidden")
-	if got := errorMessage(decodeObject(t, rec)); got != message {
-		t.Errorf("message = %q, want %q", got, message)
-	}
-	// A token that also carries a valid admin session is still a token.
-	both := sent{method: "DELETE", path: adminTokensPath + "/" + itoa(victimTok.ID), bearer: h.adminToken, sessionID: h.newSession(h.admin.ID), origin: publicURL}
-	h.expect(h.send(both), http.StatusForbidden, "forbidden")
-	h.expect(h.send(sent{method: "GET", path: "/api/v1/me", bearer: victimPlain}), http.StatusOK, "")
 }
 
 // Like changing an administrator's account, revoking an administrator's token
