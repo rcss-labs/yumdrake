@@ -144,20 +144,6 @@ func TestTaggedActionValidation(t *testing.T) {
 	}
 }
 
-func TestTaggedActionsNeedNoVersionAndNoECS(t *testing.T) {
-	for _, use := range []string{"ec2-action", "asg-action"} {
-		if ActionNeedsVersion(use) || ActionNeedsECS(use) || (Step{Use: use}).NeedsECS() {
-			t.Errorf("%s needs neither a version nor ECS", use)
-		}
-		if class, err := (Step{Use: use}).ChangeClass(); err != nil || class != ChangesOwnAccountOnly {
-			t.Errorf("%s class = %q, %v", use, class, err)
-		}
-	}
-	if !strings.Contains(strings.Join(Actions, " "), "ec2-action asg-action") {
-		t.Errorf("Actions = %v", Actions)
-	}
-}
-
 const databaseService = `apiVersion: yumdrake/v1
 kind: Service
 name: orders

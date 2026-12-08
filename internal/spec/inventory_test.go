@@ -276,34 +276,6 @@ func TestTomlSourceFromItsOwnEnvironmentsDestinationIsAllowed(t *testing.T) {
 	}
 }
 
-// A shared config file (one source, one destination) may be listed under every
-// service that reads it; the copy step writes the same bytes each time.
-func TestSameTomlInTwoServicesOfOneEnvironmentIsAllowed(t *testing.T) {
-	envs, services := validModel(t)
-	shared := services[0].Environments["hetzner-01"].Tomls[0]
-	services[1].Environments["hetzner-01"] = ServiceEnv{
-		ECSService: "arn:aws:ecs:eu-central-1:111111111111:service/hetzner-01/orders",
-		Tomls:      []Toml{{Name: shared.Name, Source: shared.Source, Destination: shared.Destination, Line: 7}},
-		Line:       5,
-	}
-	if _, problems := BuildInventory(testAccountsFile, envs, services); len(problems) > 0 {
-		t.Fatalf("unexpected problems: %v", problems)
-	}
-}
-
-func TestSameEnvFileInTwoServicesOfOneEnvironmentIsAllowed(t *testing.T) {
-	envs, services := validModel(t)
-	shared := services[0].Environments["hetzner-01"].EnvFiles[0]
-	services[1].Environments["hetzner-01"] = ServiceEnv{
-		ECSService: "arn:aws:ecs:eu-central-1:111111111111:service/hetzner-01/orders",
-		EnvFiles:   []EnvFile{{Name: shared.Name, Source: shared.Source, Destination: shared.Destination, Line: 7}},
-		Line:       5,
-	}
-	if _, problems := BuildInventory(testAccountsFile, envs, services); len(problems) > 0 {
-		t.Fatalf("unexpected problems: %v", problems)
-	}
-}
-
 // An env file and a toml are different sources even when the text of the
 // path matches, so they still may not share a destination.
 func TestEnvFileAndTomlToOneDestinationIsAProblem(t *testing.T) {
@@ -317,6 +289,32 @@ func TestEnvFileAndTomlToOneDestinationIsAProblem(t *testing.T) {
 	_, problems := BuildInventory(testAccountsFile, envs, services)
 	if _, ok := problemMentioning(problems, envFile.Destination, "already used"); !ok {
 		t.Fatalf("no problem for an env file and a toml writing one destination; got %v", problems)
+	}
+}
+
+func TestSameFileInTwoServicesOfOneEnvironmentIsAllowed(t *testing.T) {
+	ecs := "arn:aws:ecs:eu-central-1:111111111111:service/hetzner-01/orders"
+	cases := []struct {
+		name  string
+		other func(first ServiceEnv) ServiceEnv
+	}{
+		{"env file", func(first ServiceEnv) ServiceEnv {
+			shared := first.EnvFiles[0]
+			return ServiceEnv{ECSService: ecs, EnvFiles: []EnvFile{{Name: shared.Name, Source: shared.Source, Destination: shared.Destination, Line: 7}}, Line: 5}
+		}},
+		{"toml", func(first ServiceEnv) ServiceEnv {
+			shared := first.Tomls[0]
+			return ServiceEnv{ECSService: ecs, Tomls: []Toml{{Name: shared.Name, Source: shared.Source, Destination: shared.Destination, Line: 7}}, Line: 5}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			envs, services := validModel(t)
+			services[1].Environments["hetzner-01"] = tc.other(services[0].Environments["hetzner-01"])
+			if _, problems := BuildInventory(testAccountsFile, envs, services); len(problems) > 0 {
+				t.Fatalf("unexpected problems: %v", problems)
+			}
+		})
 	}
 }
 

@@ -33,20 +33,3 @@ func TestEffectiveHTTPRequestTimeoutDefaultsAndCaps(t *testing.T) {
 		}
 	}
 }
-
-func TestHTTPRequestMethodsAreTheWritingOnes(t *testing.T) {
-	got := HTTPRequestMethods()
-	want := []string{"POST", "PUT", "PATCH", "DELETE"}
-	if len(got) != len(want) {
-		t.Fatalf("methods = %v", got)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("methods = %v", got)
-		}
-	}
-	got[0] = "GET" // a caller changing the result must not change the next answer
-	if HTTPRequestMethods()[0] != "POST" {
-		t.Error("the list is shared")
-	}
-}

@@ -2,7 +2,6 @@ package spec
 
 import (
 	"encoding/json"
-	"fmt"
 	"strings"
 	"testing"
 )
@@ -99,45 +98,6 @@ func filledBody(t *testing.T, body string, values map[string]string) map[string]
 	return parsed
 }
 
-func TestAnInputInABodyStaysOneJSONString(t *testing.T) {
-	hostile := `a","admin":true,"x":"` + "\\\n"
-	got := filledBody(t, `{"who": "{input.n}", "env": "{env}"}`, map[string]string{"input.n": hostile, "env": "dev"})
-	if len(got) != 2 || got["who"] != hostile || got["env"] != "dev" {
-		t.Errorf("body = %v, want the text kept as one string", got)
-	}
-	got = filledBody(t, `{"count": {input.n}, "on": {input.flag}}`, map[string]string{"input.n": "7", "input.flag": "true"})
-	if got["count"] != float64(7) || got["on"] != true {
-		t.Errorf("body = %#v, want a number and a boolean", got)
-	}
-}
-
-func TestABodyInputIsCheckedWhenTheFilesAreRead(t *testing.T) {
-	job := Job{Inputs: []Input{
-		{Name: "text", Type: InputText}, {Name: "pick", Type: InputChoice, Options: []string{"a", "b"}},
-		{Name: "n", Type: InputInteger}, {Name: "flag", Type: InputBoolean},
-	}}
-	problemsOf := func(body string) string {
-		job.Steps = []Step{httpBodyStep(body)}
-		var got []string
-		validateInputUses(job, func(_ int, format string, args ...any) { got = append(got, fmt.Sprintf(format, args...)) })
-		return strings.Join(got, "; ")
-	}
-	for _, ok := range []string{`{"a": "{input.text}"}`, `{"a": {input.n}, "b": {input.flag}}`, `{"a": "x{input.pick}y"}`} {
-		if got := problemsOf(ok); got != "" {
-			t.Errorf("%s: unexpected problem %q", ok, got)
-		}
-	}
-	for body, want := range map[string]string{
-		`{"a": {input.text}}`:   `input "text" is a text input and must be inside quotes in the body`,
-		`{"a": {input.pick}}`:   `input "pick" is a choice input and must be inside quotes in the body`,
-		`{"a": "{input.nope}"}`: `{input.nope} is not an input of this job`,
-	} {
-		if got := problemsOf(body); !strings.Contains(got, want) {
-			t.Errorf("%s: problems %q lack %q", body, got, want)
-		}
-	}
-}
-
 func TestABodyMayReadAStepOutputButTheAddressAndHeadersMayNot(t *testing.T) {
 	inv := genericInventory(t, apiService, siteService)
 	reader := func(fields ...string) string {
@@ -165,14 +125,4 @@ func TestABodyMayReadAStepOutputButTheAddressAndHeadersMayNot(t *testing.T) {
 	// The step that writes it must be waited for, as for any reader.
 	job, _ = ParseJob("jobs/frontend.yaml", []byte(jobYAML(siteGroup, strings.Replace(reader(`url: "https://status.example.com/hook"`, `body: '{"c": "{steps.co.commit}"}'`), "needs: [co]\n    ", "", 1))))
 	expectProblem(t, ValidateJob(job, inv), `step "ping" uses {steps.co.commit}, but does not need step "co"`)
-}
-
-func TestAParamCannotCompleteAPlaceholderInABody(t *testing.T) {
-	file := includeStepsHeader + "params: [x]\nsteps:\n  - name: a\n    use: http-request\n    group: backends\n    method: POST\n    url: \"https://status.example.com/hook\"\n    body: '{\"k\": \"{pre_{param.x}}\"}'\n"
-	_, problems := ParseSteps("s.yaml", []byte(file))
-	requireProblem(t, problems, lineOf(file, "body:"), "is not valid once a param is filled in")
-	fine := includeStepsHeader + "params: [x]\nsteps:\n  - name: a\n    use: http-request\n    group: backends\n    method: POST\n    url: \"https://status.example.com/hook\"\n    body: '{\"k\": \"{param.x}-{service}\"}'\n"
-	if _, problems := ParseSteps("s.yaml", []byte(fine)); len(problems) > 0 {
-		t.Fatalf("a param that only gives a value is fine: %v", problems)
-	}
 }

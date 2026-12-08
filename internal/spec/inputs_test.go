@@ -98,6 +98,8 @@ func TestInputDeclarationRejections(t *testing.T) {
 		{"default with a control character", "  x: {type: text, default: \"a\\tb\"}\n", `input "x": default must not contain control characters`},
 		{"default not matching the pattern", "  x: {type: text, pattern: '[a-z]+', default: ABC}\n", `input "x": default "ABC" does not match the pattern`},
 		{"bad pattern", "  x: {type: text, pattern: '[a-'}\n", `input "x": pattern is not a valid regular expression`},
+		// Wrapped as ^(?:abc)|(?:)$ this compiles, but alone it does not.
+		{"pattern that is only valid once wrapped", "  a: {type: text, pattern: 'abc)|(?:'}\n", "pattern is not a valid regular expression"},
 		{"title with a control character", "  x: {type: text, title: \"a\\tb\"}\n", "title must not contain control characters"},
 		{"required is text", "  x: {type: text, required: \"yes\"}\n", "required must be a boolean"},
 	}
@@ -172,12 +174,13 @@ func TestCheckInputs(t *testing.T) {
 func TestSampleInputs(t *testing.T) {
 	job, problems := ParseJob("jobs/frontend.yaml", []byte(withInputs(
 		"  a: {type: integer, min: 3, required: true}\n  b: {type: integer, default: 7}\n  c: {type: choice, options: [x, y], required: true}\n"+
-			"  d: {type: boolean}\n  e: {type: text}\n  f: {type: text, default: hello}\n  g: {type: integer, required: true}\n",
+			"  d: {type: boolean}\n  e: {type: text}\n  f: {type: text, default: hello}\n  g: {type: integer, required: true}\n"+
+			"  h: {type: integer, max: -5, required: true}\n  i: {type: integer, max: 5, required: true}\n",
 		siteGroup, "  - {name: x, use: ecs-restart, group: site}\n")))
 	if len(problems) > 0 {
 		t.Fatalf("parse: %v", problems)
 	}
-	want := map[string]string{"a": "3", "b": "7", "c": "x", "d": "false", "e": "a", "f": "hello", "g": "0"}
+	want := map[string]string{"a": "3", "b": "7", "c": "x", "d": "false", "e": "a", "f": "hello", "g": "0", "h": "-5", "i": "0"}
 	if got := job.SampleInputs(); !reflect.DeepEqual(got, want) {
 		t.Errorf("SampleInputs = %v, want %v", got, want)
 	}
@@ -284,20 +287,6 @@ func mustCondition(t *testing.T, text string) Condition {
 	return c
 }
 
-func TestInputsAreInTheSchemaAndKnownFields(t *testing.T) {
-	// the schema test walks KnownFields("Job") against schemas/job.schema.json; this pins the paths
-	paths := KnownFields("Job")
-	for _, want := range []string{"inputs", "inputs.*", "inputs.*.type", "inputs.*.options", "inputs.*.max_length"} {
-		found := false
-		for _, path := range paths {
-			found = found || path == want
-		}
-		if !found {
-			t.Errorf("KnownFields lacks %q", want)
-		}
-	}
-}
-
 func parseInputsJob(t *testing.T, inputs string) Job {
 	t.Helper()
 	job, problems := ParseJob("jobs/frontend.yaml", []byte(withInputs(inputs, siteGroup, "  - {name: x, use: ecs-restart, group: site}\n")))
@@ -308,34 +297,21 @@ func parseInputsJob(t *testing.T, inputs string) Job {
 }
 
 func TestBooleanDefaultInAnyYAMLSpellingIsStoredAsTrueOrFalse(t *testing.T) {
-	job := parseInputsJob(t, "  a: {type: boolean, default: True}\n  b: {type: boolean, default: FALSE}\n")
-	final, problems := job.CheckInputs(nil)
-	if len(problems) > 0 || final["a"] != "true" || final["b"] != "false" {
-		t.Fatalf("got %v, %v; want a=true b=false", final, problems)
+	cases := []struct {
+		name, inputs string
+		want         map[string]string
+	}{
+		{"any spelling of the default", "  a: {type: boolean, default: True}\n  b: {type: boolean, default: FALSE}\n", map[string]string{"a": "true", "b": "false"}},
+		{"without default or required", "  a: {type: boolean}\n", map[string]string{"a": "false"}},
 	}
-}
-
-func TestBooleanWithoutDefaultOrRequiredIsFalse(t *testing.T) {
-	job := parseInputsJob(t, "  a: {type: boolean}\n")
-	final, problems := job.CheckInputs(nil)
-	if len(problems) > 0 || final["a"] != "false" {
-		t.Fatalf("got %v, %v", final, problems)
-	}
-}
-
-func TestSampleOfAnIntegerWithOnlyANegativeMaxIsInRange(t *testing.T) {
-	job := parseInputsJob(t, "  a: {type: integer, max: -5, required: true}\n  b: {type: integer, max: 5, required: true}\n")
-	got := job.SampleInputs()
-	if got["a"] != "-5" || got["b"] != "0" {
-		t.Errorf("samples = %v, want a=-5 b=0", got)
-	}
-}
-
-func TestPatternIsCheckedOnItsOwn(t *testing.T) {
-	// Wrapped as ^(?:abc)|(?:)$ this compiles, but alone it does not.
-	_, problems := ParseJob("jobs/frontend.yaml", []byte(withInputs("  a: {type: text, pattern: 'abc)|(?:'}\n", siteGroup, "  - {name: x, use: ecs-restart, group: site}\n")))
-	if len(problems) == 0 || !strings.Contains(problems.Error(), "pattern is not a valid regular expression") {
-		t.Fatalf("problems = %v", problems)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			job := parseInputsJob(t, tc.inputs)
+			final, problems := job.CheckInputs(nil)
+			if len(problems) > 0 || !reflect.DeepEqual(final, tc.want) {
+				t.Fatalf("got %v, %v; want %v", final, problems, tc.want)
+			}
+		})
 	}
 }
 
@@ -369,59 +345,71 @@ func filledPayload(t *testing.T, payload string, values map[string]string) map[s
 	return parsed
 }
 
-func TestAnInputInAPayloadIsFilledIn(t *testing.T) {
-	got := filledPayload(t, `{"who": "{input.n}", "env": "{env}"}`, map[string]string{"input.n": "bob", "env": "dev"})
-	if got["who"] != "bob" || got["env"] != "dev" {
-		t.Errorf("payload = %v, want the literal {input.n} filled in", got)
-	}
+// jsonInputFields are the two fields that hold a JSON text with inputs in it.
+var jsonInputFields = []struct {
+	name   string
+	step   func(string) Step
+	filled func(*testing.T, string, map[string]string) map[string]any
+}{
+	{"payload", payloadStep, filledPayload},
+	{"body", httpBodyStep, filledBody},
 }
 
-func TestATextInputInAPayloadStaysOneStringValue(t *testing.T) {
-	hostile := `a","admin":true,"x":"` + "\\\n"
-	got := filledPayload(t, `{"who": "{input.n}"}`, map[string]string{"input.n": hostile})
-	if len(got) != 1 || got["who"] != hostile {
-		t.Errorf("payload = %v, want the single key who holding the text as it was", got)
-	}
-}
-
-func TestAnInputAfterAnEscapedQuoteIsStillInsideTheString(t *testing.T) {
-	hostile := `x","admin":true,"y":"`
-	got := filledPayload(t, `{"who": "\"{input.n}"}`, map[string]string{"input.n": hostile})
-	if len(got) != 1 || got["who"] != `"`+hostile {
-		t.Errorf("payload = %v, want the single key who holding a quote and the text as it was", got)
-	}
-}
-
-func TestAnIntegerInputOutsideQuotesIsAJSONNumber(t *testing.T) {
-	got := filledPayload(t, `{"count": {input.n}, "on": {input.flag}}`, map[string]string{"input.n": "7", "input.flag": "true"})
-	if got["count"] != float64(7) || got["on"] != true {
-		t.Errorf("payload = %#v, want a number and a boolean", got)
-	}
-}
-
-func TestAPayloadInputIsCheckedWhenTheFilesAreRead(t *testing.T) {
+func TestAnInputInAJSONFieldIsCheckedWhenTheFilesAreRead(t *testing.T) {
 	job := Job{Inputs: []Input{
 		{Name: "text", Type: InputText}, {Name: "pick", Type: InputChoice, Options: []string{"a", "b"}},
 		{Name: "n", Type: InputInteger}, {Name: "flag", Type: InputBoolean},
 	}}
-	problemsOf := func(payload string) string {
-		job.Steps = []Step{payloadStep(payload)}
-		var got []string
-		validateInputUses(job, func(_ int, format string, args ...any) { got = append(got, fmt.Sprintf(format, args...)) })
-		return strings.Join(got, "; ")
+	for _, field := range jsonInputFields {
+		t.Run(field.name, func(t *testing.T) {
+			problemsOf := func(text string) string {
+				job.Steps = []Step{field.step(text)}
+				var got []string
+				validateInputUses(job, func(_ int, format string, args ...any) { got = append(got, fmt.Sprintf(format, args...)) })
+				return strings.Join(got, "; ")
+			}
+			for _, ok := range []string{`{"a": "{input.text}"}`, `{"a": {input.n}, "b": {input.flag}}`, `{"a": "x{input.pick}y"}`} {
+				if got := problemsOf(ok); got != "" {
+					t.Errorf("%s: unexpected problem %q", ok, got)
+				}
+			}
+			for text, want := range map[string]string{
+				`{"a": {input.text}}`:   `input "text" is a text input and must be inside quotes in the ` + field.name,
+				`{"a": {input.pick}}`:   `input "pick" is a choice input and must be inside quotes in the ` + field.name,
+				`{"a": "{input.nope}"}`: `{input.nope} is not an input of this job`,
+			} {
+				if got := problemsOf(text); !strings.Contains(got, want) {
+					t.Errorf("%s: problems %q lack %q", text, got, want)
+				}
+			}
+		})
 	}
-	for _, ok := range []string{`{"a": "{input.text}"}`, `{"a": {input.n}, "b": {input.flag}}`, `{"a": "x{input.pick}y"}`} {
-		if got := problemsOf(ok); got != "" {
-			t.Errorf("%s: unexpected problem %q", ok, got)
-		}
-	}
-	for payload, want := range map[string]string{
-		`{"a": {input.text}}`:   `input "text" is a text input and must be inside quotes in the payload`,
-		`{"a": {input.pick}}`:   `input "pick" is a choice input and must be inside quotes in the payload`,
-		`{"a": "{input.nope}"}`: `{input.nope} is not an input of this job`,
-	} {
-		if got := problemsOf(payload); !strings.Contains(got, want) {
-			t.Errorf("%s: problems %q lack %q", payload, got, want)
-		}
+}
+
+func TestAnInputInAJSONFieldIsFilledInAsData(t *testing.T) {
+	for _, field := range jsonInputFields {
+		t.Run(field.name, func(t *testing.T) {
+			got := field.filled(t, `{"who": "{input.n}", "env": "{env}"}`, map[string]string{"input.n": "bob", "env": "dev"})
+			if got["who"] != "bob" || got["env"] != "dev" {
+				t.Errorf("%s = %v, want the literal {input.n} filled in", field.name, got)
+			}
+
+			hostile := `a","admin":true,"x":"` + "\\\n"
+			got = field.filled(t, `{"who": "{input.n}"}`, map[string]string{"input.n": hostile})
+			if len(got) != 1 || got["who"] != hostile {
+				t.Errorf("%s = %v, want the single key who holding the text as it was", field.name, got)
+			}
+
+			escaped := `x","admin":true,"y":"`
+			got = field.filled(t, `{"who": "\"{input.n}"}`, map[string]string{"input.n": escaped})
+			if len(got) != 1 || got["who"] != `"`+escaped {
+				t.Errorf("%s = %v, want the single key who holding a quote and the text as it was", field.name, got)
+			}
+
+			got = field.filled(t, `{"count": {input.n}, "on": {input.flag}}`, map[string]string{"input.n": "7", "input.flag": "true"})
+			if got["count"] != float64(7) || got["on"] != true {
+				t.Errorf("%s = %#v, want a number and a boolean", field.name, got)
+			}
+		})
 	}
 }

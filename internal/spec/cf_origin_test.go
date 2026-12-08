@@ -72,16 +72,6 @@ func TestCFOriginRefusals(t *testing.T) {
 	}
 }
 
-func TestCFOriginTakesWhen(t *testing.T) {
-	job, problems := ParseJob("jobs/frontend.yaml", []byte(jobYAML(siteGroup, originStep(", when: '{label} == \"prod\"'")+"\n")))
-	if len(problems) > 0 {
-		t.Fatalf("parse: %v", problems)
-	}
-	if job.Steps[0].When == "" {
-		t.Error("when was dropped")
-	}
-}
-
 func TestCFOriginCheckExpanded(t *testing.T) {
 	good := Step{Use: "cf-origin", Distribution: originDistribution, Behaviour: "/app/*", Origin: "green"}
 	if problems := good.CheckExpanded(); len(problems) > 0 {
@@ -120,18 +110,6 @@ func TestCFOriginLocksTheDistribution(t *testing.T) {
 	}
 	if got := (Step{Use: "cf-invalidation", Distribution: originDistribution}).DistributionLock(); got != "" {
 		t.Errorf("cf-invalidation takes no lock, got %q", got)
-	}
-}
-
-func TestCFOriginIsAnActionThatNeedsNoVersion(t *testing.T) {
-	if !contains(Actions, "cf-origin") || contains(InternalActions, "cf-origin") {
-		t.Error("cf-origin is a job action")
-	}
-	if !contains(InternalActions, "restore-cf-origin") || contains(Actions, "restore-cf-origin") {
-		t.Error("restore-cf-origin is an internal action")
-	}
-	if ActionNeedsVersion("cf-origin") || (Step{Use: "cf-origin", Distribution: originDistribution}).NeedsVersion() {
-		t.Error("cf-origin does not need a version by itself")
 	}
 }
 

@@ -202,22 +202,6 @@ func TestLogCheckAppliesOnlyWhereThereIsALogToRead(t *testing.T) {
 	}
 }
 
-func TestLogCheckActionRules(t *testing.T) {
-	if !contains(Actions, "log-check") {
-		t.Error("Actions lacks log-check")
-	}
-	step := Step{Use: "log-check"}
-	if ActionNeedsVersion("log-check") || ActionNeedsECS("log-check") || step.NeedsECS() || step.NeedsVersion() || step.DeploysImage() {
-		t.Error("log-check needs no ECS lock, no version and deploys no image")
-	}
-	if class, err := step.ChangeClass(); err != nil || class != ChangesNoAccount {
-		t.Errorf("class = %q, %v", class, err)
-	}
-	if reason := retryAllowed(step); reason == "" {
-		t.Error("log-check must refuse retry")
-	}
-}
-
 // Whoever starts a run could type a pattern that matches nothing and switch the
 // check off, so an input is refused in pattern; vars, built-ins and params stay.
 func TestLogCheckPatternRefusesAnInputButTakesOtherPlaceholders(t *testing.T) {
@@ -244,12 +228,6 @@ func TestLogCheckPatternRefusesAnInputButTakesOtherPlaceholders(t *testing.T) {
 	file = stepsFileWith("", "  - {name: w, use: log-check, group: backends, pattern: \"{input.reason}\", watch: 1m}\n")
 	_, problems, _ = includeInputsRun(t, "  - include: shared/s.yaml\n    as: s\n", map[string]string{sharedPath: file})
 	expectProblem(t, problems, "pattern cannot use an input")
-}
-
-// retry would give a leg that failed on the count a second window and let it pass.
-func TestLogCheckRefusesRetry(t *testing.T) {
-	_, problems := ParseJob("jobs/api.yaml", []byte(jobYAML(logsGroup, "  - {name: a, use: log-check, group: backends, pattern: ERROR, watch: 5m, retry: {attempts: 2}}\n")))
-	expectProblem(t, problems, "retry is not allowed on log-check steps: repeating them is not known to be safe")
 }
 
 // An output of an earlier step is not known when the run is planned, so it

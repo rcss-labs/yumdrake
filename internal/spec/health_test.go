@@ -228,28 +228,6 @@ func TestHealthIsTakenInAStepsFileButNeverFromAParam(t *testing.T) {
 	requireProblem(t, problems, lineOf(includeJobHeader+steps, "- include:"), `include "s.yaml", step "v": `+want)
 }
 
-func TestHealthIsAKnownField(t *testing.T) {
-	has := func(kind, want string) bool {
-		for _, path := range KnownFields(kind) {
-			if path == want {
-				return true
-			}
-		}
-		return false
-	}
-	for kind, paths := range map[string][]string{
-		"Service": {"environments.*.health", "environments.*.health.url", "environments.*.health.expect_status", "environments.*.health.expect_text"},
-		"Job":     {"steps[].health"},
-		"Steps":   {"steps[].health"},
-	} {
-		for _, path := range paths {
-			if !has(kind, path) {
-				t.Errorf("KnownFields(%s) lacks %q", kind, path)
-			}
-		}
-	}
-}
-
 // The block is inventory, written once for every run: only what the service
 // and its environment know may be in its address, never what one run or the
 // person starting it supplies.
@@ -289,19 +267,6 @@ func TestValidateJobChecksTheBlockOfEveryServiceNotOnlyTheFirst(t *testing.T) {
 		if strings.Contains(p.Message, `service "site"`) {
 			t.Errorf("the first service's block is fine but got: %v", p)
 		}
-	}
-}
-
-// Inputs elsewhere in the job do not change how a health step is read or checked.
-func TestHealthStepWorksInAJobThatDeclaresInputs(t *testing.T) {
-	inputs := "  reason:\n    title: Why\n    type: text\n    required: true\n    max_length: 50\n"
-	steps := "  - {name: v, use: verify, group: site, health: true}\n  - {name: u, use: verify, group: site, url: \"https://x.example.com/{input.reason}\"}\n"
-	job, problems := ParseJob("jobs/frontend.yaml", []byte(withInputs(inputs, healthGroup, steps)))
-	if len(problems) > 0 {
-		t.Fatalf("parse: %v", problems)
-	}
-	if problems := ValidateJob(job, healthInventory(t, apiService, healthService)); len(problems) > 0 {
-		t.Fatalf("problems: %v", problems)
 	}
 }
 

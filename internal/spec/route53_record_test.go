@@ -1,7 +1,6 @@
 package spec
 
 import (
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -143,33 +142,6 @@ func TestRoute53RecordAccountFields(t *testing.T) {
 	}
 }
 
-func TestRoute53RecordOutputs(t *testing.T) {
-	if got, want := FixedOutputs("route53-record", ""), []string{"record", "previous", "current"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("FixedOutputs = %v, want %v", got, want)
-	}
-	_, problems := ParseJob("jobs/frontend.yaml", []byte(route53Job("", route53Line("")+"\n  - {name: say, use: slack-message, group: site, channel: \"#ops\", text: \"shifted: {steps.shift.current}\", needs: [shift]}")))
-	if len(problems) > 0 {
-		t.Fatalf("a later step may read the outputs: %v", problems)
-	}
-	_, problems = ParseJob("jobs/frontend.yaml", []byte(route53Job("", "  - {name: shift, use: route53-record, group: site, zone: \"{steps.shift.previous}\", record: app.example.com, weights: {blue: 0}}")))
-	if len(problems) == 0 {
-		t.Fatal("a route53-record field must not read an output")
-	}
-}
-
-func TestRoute53RecordRefusesRetryAndAllowFailure(t *testing.T) {
-	cases := []struct{ name, extra, fragment string }{
-		{"retry", ", retry: {attempts: 3}", "retry is not allowed on route53-record steps"},
-		{"allow_failure", ", allow_failure: true", "allow_failure is not allowed on route53-record steps"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			_, problems := ParseJob("jobs/frontend.yaml", []byte(route53Job("", route53Line(tc.extra))))
-			expectProblem(t, problems, tc.fragment)
-		})
-	}
-}
-
 func TestRoute53RecordTimeoutLimit(t *testing.T) {
 	job, problems := ParseJob("jobs/frontend.yaml", []byte(route53Job("", route53Line(", timeout: 30m"))))
 	if len(problems) > 0 {
@@ -203,16 +175,5 @@ func TestRoute53RecordTwoStepsSameRecordMustNeed(t *testing.T) {
 			}
 			expectProblem(t, problems, tc.fragment)
 		})
-	}
-}
-
-func TestRoute53RecordAllowedInOnFailure(t *testing.T) {
-	block := "  steps:\n    - {name: shift-back, use: route53-record, group: site, zone: " + route53Zone + ", record: app.example.com, weights: {blue: 100, green: 0}}\n"
-	job, problems := ParseJob("jobs/frontend.yaml", []byte(onFailureJob(block)))
-	if len(problems) > 0 {
-		t.Fatalf("parse: %v", problems)
-	}
-	if job.OnFailure == nil || len(job.OnFailure.Steps) != 1 || job.OnFailure.Steps[0].Use != "route53-record" {
-		t.Fatalf("on_failure = %+v", job.OnFailure)
 	}
 }

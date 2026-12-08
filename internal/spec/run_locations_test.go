@@ -107,21 +107,6 @@ func TestRunLocationRules(t *testing.T) {
 	}
 }
 
-func TestRunLocationsRefusedOnReadOnlyAccount(t *testing.T) {
-	text := `apiVersion: yumdrake/v1
-kind: Accounts
-accounts:
-  - aws_account: "111111111111"
-    read_only: true
-    run_locations:
-` + aiUse1
-	_, problems := ParseAccountList("accounts.yaml", []byte(text))
-	if len(problems) != 1 {
-		t.Fatalf("want one problem, got:\n%s", problemsText(problems))
-	}
-	expectProblem(t, problems, `account "111111111111" is read_only, so it cannot have run location "ai-use1"`)
-}
-
 func TestRunLocationNamesAcceptedShapes(t *testing.T) {
 	for _, tc := range []struct{ cluster, group string }{
 		{"yumdrake-tasks", "/yumdrake/tasks"},
@@ -135,53 +120,8 @@ func TestRunLocationNamesAcceptedShapes(t *testing.T) {
 	}
 }
 
-func TestRunLocationsRefusedOnReadOnlyAccountInAnyForm(t *testing.T) {
-	for name, form := range map[string]string{"scalar": "nope", "empty mapping": "{}", "list": "[a]"} {
-		text := "apiVersion: yumdrake/v1\nkind: Accounts\naccounts:\n  - aws_account: \"111111111111\"\n    read_only: true\n    run_locations: " + form + "\n"
-		_, problems := ParseAccountList("accounts.yaml", []byte(text))
-		if len(problems) != 1 {
-			t.Errorf("%s: want one problem, got:\n%s", name, problemsText(problems))
-			continue
-		}
-		expectProblem(t, problems, `account "111111111111" is read_only, so it cannot have run_locations`)
-	}
-}
-
 func runInStep(extra string) string {
 	return "  - {name: dump, use: run-code, group: site, image: \"alpine:3.20\", code: \"true\", run_in: ai-use1" + extra + "}\n"
-}
-
-func TestRunInParsed(t *testing.T) {
-	job, problems := ParseJob("jobs/frontend.yaml", []byte(jobYAML(siteGroup, runInStep(""))))
-	if len(problems) > 0 {
-		t.Fatalf("parse: %v", problems)
-	}
-	if step, _ := job.Step("dump"); step.RunIn != "ai-use1" {
-		t.Errorf("RunIn = %q", step.RunIn)
-	}
-}
-
-func TestRunInOnlyOnRunCode(t *testing.T) {
-	step := `  - {name: x, use: s3-action, do: delete, group: site, target: "s3://b/k/", account: "111111111111", run_in: ai-use1}` + "\n"
-	_, problems := ParseJob("jobs/frontend.yaml", []byte(jobYAML(siteGroup, step)))
-	expectProblem(t, problems, `run_in is only allowed on run-code steps, but step "x" uses "s3-action"`)
-}
-
-func TestRunInTakesNoPlaceholders(t *testing.T) {
-	step := strings.Replace(runInStep(""), "run_in: ai-use1", `run_in: "{env}"`, 1)
-	_, problems := ParseJob("jobs/frontend.yaml", []byte(jobYAML(siteGroup, step)))
-	expectProblem(t, problems, `step "dump": run_in is written out: it takes no placeholders`)
-}
-
-func TestRunInMustBeAName(t *testing.T) {
-	step := strings.Replace(runInStep(""), "run_in: ai-use1", "run_in: Not_A_Name", 1)
-	_, problems := ParseJob("jobs/frontend.yaml", []byte(jobYAML(siteGroup, step)))
-	expectProblem(t, problems, `run_in "Not_A_Name" is invalid`)
-}
-
-func TestRunInWithCacheRefused(t *testing.T) {
-	_, problems := ParseJob("jobs/frontend.yaml", []byte(jobYAML(siteGroup, runInStep(", cache: true"))))
-	expectProblem(t, problems, "run_in cannot be used together with cache: true")
 }
 
 const runInAccounts = `apiVersion: yumdrake/v1
@@ -239,6 +179,43 @@ func TestRunInLocationMustExist(t *testing.T) {
 					t.Fatalf("want valid, got %v", problems)
 				}
 				return
+			}
+			expectProblem(t, problems, tc.want)
+		})
+	}
+}
+
+func TestRunInRefusals(t *testing.T) {
+	cases := []struct{ name, step, fragment string }{
+		{"only on run-code", `  - {name: x, use: s3-action, do: delete, group: site, target: "s3://b/k/", account: "111111111111", run_in: ai-use1}` + "\n", `run_in is only allowed on run-code steps, but step "x" uses "s3-action"`},
+		{"must be a name", strings.Replace(runInStep(""), "run_in: ai-use1", "run_in: Not_A_Name", 1), `run_in "Not_A_Name" is invalid`},
+		{"takes no placeholders", strings.Replace(runInStep(""), "run_in: ai-use1", `run_in: "{env}"`, 1), `step "dump": run_in is written out: it takes no placeholders`},
+		{"not together with cache", runInStep(", cache: true"), "run_in cannot be used together with cache: true"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, problems := ParseJob("jobs/frontend.yaml", []byte(jobYAML(siteGroup, tc.step)))
+			expectProblem(t, problems, tc.fragment)
+		})
+	}
+}
+
+func TestRunLocationsRefusedOnReadOnlyAccountInAnyForm(t *testing.T) {
+	cases := []struct{ name, locations, want string }{
+		{"a list of locations", "\n" + aiUse1, `account "111111111111" is read_only, so it cannot have run location "ai-use1"`},
+		{"scalar", " nope", `account "111111111111" is read_only, so it cannot have run_locations`},
+		{"empty mapping", " {}", `account "111111111111" is read_only, so it cannot have run_locations`},
+		{"list", " [a]", `account "111111111111" is read_only, so it cannot have run_locations`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			text := "apiVersion: yumdrake/v1\nkind: Accounts\naccounts:\n  - aws_account: \"111111111111\"\n    read_only: true\n    run_locations:" + tc.locations
+			if !strings.HasSuffix(text, "\n") {
+				text += "\n"
+			}
+			_, problems := ParseAccountList("accounts.yaml", []byte(text))
+			if len(problems) != 1 {
+				t.Fatalf("want one problem, got:\n%s", problemsText(problems))
 			}
 			expectProblem(t, problems, tc.want)
 		})

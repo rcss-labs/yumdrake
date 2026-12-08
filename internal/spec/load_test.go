@@ -41,18 +41,6 @@ func TestLoadDirSyntaxErrorGivesOnlyProblemsWithAFile(t *testing.T) {
 	}
 }
 
-func TestLoadDirReportsYmlServiceFiles(t *testing.T) {
-	dir := copyValidInventory(t)
-	renamed := filepath.Join(dir, "services", "payments.yml")
-	if err := os.WriteFile(renamed, readFixture(t, "valid/services/orders.yaml"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	_, _, problems := LoadDir(dir, nil)
-	if len(problems) != 1 || problems[0].File != renamed || !strings.Contains(problems[0].Message, ".yaml extension") {
-		t.Fatalf("problems = %v, want one problem naming %s about the .yaml extension", problems, renamed)
-	}
-}
-
 func TestLoadDirReadsServicesInNestedFolders(t *testing.T) {
 	dir := copyValidInventory(t)
 	nested := filepath.Join(dir, "services", "shop", "payments", "eu")
@@ -73,19 +61,56 @@ func TestLoadDirReadsServicesInNestedFolders(t *testing.T) {
 	}
 }
 
-func TestLoadDirReportsYmlServiceFilesInNestedFolders(t *testing.T) {
-	dir := copyValidInventory(t)
-	nested := filepath.Join(dir, "services", "shop", "eu")
-	if err := os.MkdirAll(nested, 0o750); err != nil {
-		t.Fatal(err)
+func TestLoadDirReportsAnIncludeItCannotLoadAsAProblemOfTheJob(t *testing.T) {
+	cases := []struct {
+		name    string
+		include string
+		prepare func(t *testing.T, dir string)
+		want    string
+	}{
+		{"a missing steps file", "shared/missing.yaml", func(*testing.T, string) {}, `include "shared/missing.yaml": the file does not exist`},
+		{"a folder at the include path", "shared.yaml", func(t *testing.T, dir string) {
+			if err := os.MkdirAll(filepath.Join(dir, "jobs", "shared.yaml"), 0o750); err != nil {
+				t.Fatal(err)
+			}
+		}, `include "shared.yaml": not a file that can be read`},
+		{"a path outside the job's folder", "../steps.yaml", func(t *testing.T, dir string) {
+			// A real steps file one folder above the job's: reachable with .. but not allowed.
+			if err := os.WriteFile(filepath.Join(dir, "steps.yaml"), []byte(localStepsFile), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, "must not contain a .. part"},
 	}
-	renamed := filepath.Join(nested, "payments.yml")
-	if err := os.WriteFile(renamed, readFixture(t, "valid/services/orders.yaml"), 0o600); err != nil {
-		t.Fatal(err)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := copyValidInventory(t)
+			tc.prepare(t, dir)
+			jobFile := writeJobIncluding(t, dir, tc.include)
+			_, _, problems := LoadDir(dir, []string{jobFile})
+			if len(problems) != 1 || problems[0].File != jobFile || !strings.Contains(problems[0].Message, tc.want) {
+				t.Fatalf("problems = %v", problems)
+			}
+		})
 	}
-	_, _, problems := LoadDir(dir, nil)
-	if len(problems) != 1 || problems[0].File != renamed || !strings.Contains(problems[0].Message, ".yaml extension") {
-		t.Fatalf("problems = %v, want one problem naming %s about the .yaml extension", problems, renamed)
+}
+
+func TestLoadDirReportsYmlServiceFiles(t *testing.T) {
+	for _, folder := range []string{"", "shop/eu"} {
+		t.Run("in "+filepath.Join("services", folder), func(t *testing.T) {
+			dir := copyValidInventory(t)
+			nested := filepath.Join(dir, "services", folder)
+			if err := os.MkdirAll(nested, 0o750); err != nil {
+				t.Fatal(err)
+			}
+			renamed := filepath.Join(nested, "payments.yml")
+			if err := os.WriteFile(renamed, readFixture(t, "valid/services/orders.yaml"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, _, problems := LoadDir(dir, nil)
+			if len(problems) != 1 || problems[0].File != renamed || !strings.Contains(problems[0].Message, ".yaml extension") {
+				t.Fatalf("problems = %v, want one problem naming %s about the .yaml extension", problems, renamed)
+			}
+		})
 	}
 }
 
@@ -178,28 +203,6 @@ func TestLoadDirFollowsIncludesInTheJobsFolder(t *testing.T) {
 	}
 }
 
-func TestLoadDirReportsAMissingStepsFileAsAProblemOfTheJob(t *testing.T) {
-	dir := copyValidInventory(t)
-	jobFile := writeJobIncluding(t, dir, "shared/missing.yaml")
-	_, _, problems := LoadDir(dir, []string{jobFile})
-	if len(problems) != 1 || problems[0].File != jobFile || !strings.Contains(problems[0].Message, `include "shared/missing.yaml": the file does not exist`) {
-		t.Fatalf("problems = %v", problems)
-	}
-}
-
-func TestLoadDirRefusesAnIncludeOutsideTheJobsFolder(t *testing.T) {
-	dir := copyValidInventory(t)
-	// A real steps file one folder above the job's: reachable with .. but not allowed.
-	if err := os.WriteFile(filepath.Join(dir, "steps.yaml"), []byte(localStepsFile), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	jobFile := writeJobIncluding(t, dir, "../steps.yaml")
-	_, _, problems := LoadDir(dir, []string{jobFile})
-	if len(problems) != 1 || !strings.Contains(problems[0].Message, "must not contain a .. part") {
-		t.Fatalf("problems = %v", problems)
-	}
-}
-
 func TestLoadDirDoesNotFollowASymlinkOutOfTheJobsFolder(t *testing.T) {
 	dir := copyValidInventory(t)
 	outside := filepath.Join(dir, "outside.yaml")
@@ -213,18 +216,6 @@ func TestLoadDirDoesNotFollowASymlinkOutOfTheJobsFolder(t *testing.T) {
 	_, _, problems := LoadDir(dir, []string{jobFile})
 	if len(problems) != 1 || !strings.Contains(problems[0].Message, `include "shared.yaml"`) {
 		t.Fatalf("problems = %v, want the include refused", problems)
-	}
-}
-
-func TestLoadDirReportsAFolderAtTheIncludePathAsAProblemOfTheJob(t *testing.T) {
-	dir := copyValidInventory(t)
-	jobFile := writeJobIncluding(t, dir, "shared.yaml")
-	if err := os.MkdirAll(filepath.Join(dir, "jobs", "shared.yaml"), 0o750); err != nil {
-		t.Fatal(err)
-	}
-	_, _, problems := LoadDir(dir, []string{jobFile})
-	if len(problems) != 1 || !strings.Contains(problems[0].Message, `include "shared.yaml": not a file that can be read`) {
-		t.Fatalf("problems = %v", problems)
 	}
 }
 

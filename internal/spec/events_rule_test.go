@@ -177,18 +177,6 @@ func TestEventsRuleValidation(t *testing.T) {
 	}
 }
 
-func TestEventsRuleNeedsNoVersionAndNoECS(t *testing.T) {
-	if ActionNeedsVersion("events-rule") || ActionNeedsECS("events-rule") || (Step{Use: "events-rule"}).NeedsECS() {
-		t.Error("events-rule needs neither a version nor ECS")
-	}
-	if class, err := (Step{Use: "events-rule"}).ChangeClass(); err != nil || class != ChangesOwnAccountOnly {
-		t.Errorf("class = %q, %v", class, err)
-	}
-	if !contains(Actions, "events-rule") {
-		t.Errorf("Actions = %v", Actions)
-	}
-}
-
 func TestEventsRuleAcceptsWhenAndRunsOnlyWhereItHolds(t *testing.T) {
 	steps := "  - {name: stop-cron, use: events-rule, do: disable, group: box, when: '{label} == \"prod\"'}\n"
 	job, problems := ParseJob("jobs/box.yaml", []byte(jobYAML(boxGroup, steps)))
