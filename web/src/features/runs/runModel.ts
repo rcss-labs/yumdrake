@@ -13,7 +13,19 @@ const stepLegs = (run: RunDetail): RunLeg[] => {
 // Only these actions leave something a restore can put back (config files, a task definition, a published
 // site). A restart, a check, a shutdown or a resume does not; the inverse of a shutdown is a job that resumes.
 // The server decides the same way from the operations the legs recorded (engine.LoadRestoreScopes).
-const restorableUses = ['copy-config', 'ecs-deploy', 's3-publish', 'restore-publish']
+// The restore-* uses are included because a restore run can itself be restored (the server records the undo as it does the first change).
+const restorableUses = [
+  'copy-config',
+  'ecs-deploy',
+  's3-publish',
+  'restore-publish',
+  'cf-origin',
+  'restore-cf-origin',
+  'route53-record',
+  'restore-route53-record',
+  'lambda-deploy',
+  'restore-lambda',
+]
 const siteUses = ['s3-publish', 'restore-publish']
 
 export interface ServiceProgress {

@@ -50,6 +50,8 @@ describe('intendedOperation', () => {
     ['http-request', "Send an HTTP request for billing (look at the other system to see whether it was received: the request is never sent again, and Check again only settles an answer that was recorded)"],
     ['cf-origin', "Switch the origin of a behaviour of billing's CloudFront distribution (check the behaviour's origin and the distribution's status in the CloudFront console)"],
     ['restore-cf-origin', "Point the behaviour of billing's CloudFront distribution back at its previous origin (check the behaviour's origin in the CloudFront console)"],
+    ['route53-record', 'Change the weights or alias target of a Route 53 record of billing (check the record in the Route 53 console)'],
+    ['restore-route53-record', 'Put the Route 53 record of billing back as it was before the run (check the record in the Route 53 console)'],
     ['restore-lambda', "Point the alias of billing's Lambda function back (check where the alias points in the Lambda console)"],
   ])('words %s without a version', (use, sentence) => {
     expect(intendedOperation(leg, use)).toBe(sentence)

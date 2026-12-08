@@ -182,7 +182,7 @@ type RestoreSource struct {
 // operation, or an intended one whose leg saved an archive: a publish that
 // stopped part-way, offered once its run has ended in any final state a publish
 // can leave), or a lambda-deploy (or restore-lambda) leg of it that moved an
-// alias (a done update-alias operation, or an intended one on a leg that succeeded: a takeover confirmed the move by reading the alias), or a cf-origin (or restore-cf-origin) leg of it that switched a behaviour (an update-origin operation, on the same terms). These are the same runs engine.CreateRestore accepts for the service.
+// alias (a done update-alias operation, or an intended one on a leg that succeeded: a takeover confirmed the move by reading the alias), or a cf-origin (or restore-cf-origin) leg of it that switched a behaviour (an update-origin operation, on the same terms), or a route53-record (or restore-route53-record) leg of it that changed a record (a done change-record operation, or an intended one on a leg that succeeded, whether or not the leg went on to succeed after the change). These are the same runs engine.CreateRestore accepts for the service.
 func RestoreSources(ctx context.Context, db DBTX, service string) (map[string]RestoreSource, error) {
 	rows, err := db.Query(ctx, `
 		SELECT DISTINCT ON (r.environment) r.environment, r.id, r.folder_id
@@ -206,6 +206,11 @@ func RestoreSources(ctx context.Context, db DBTX, service string) (map[string]Re
 		   OR (r.state IN ('succeeded', 'partially_succeeded', 'failed', 'cancelled') AND EXISTS (
 			SELECT 1 FROM legs l JOIN run_steps st ON st.id = l.step_id AND st.use IN ('cf-origin', 'restore-cf-origin')
 			JOIN operations o ON o.leg_id = l.id AND o.name = 'update-origin'
+			  AND (o.state = 'done' OR (o.state = 'intended' AND l.state = 'succeeded'))
+			WHERE l.run_id = r.id AND l.kind = 'step' AND l.service = $1))
+		   OR (r.state IN ('succeeded', 'partially_succeeded', 'failed', 'cancelled') AND EXISTS (
+			SELECT 1 FROM legs l JOIN run_steps st ON st.id = l.step_id AND st.use IN ('route53-record', 'restore-route53-record')
+			JOIN operations o ON o.leg_id = l.id AND o.name = 'change-record'
 			  AND (o.state = 'done' OR (o.state = 'intended' AND l.state = 'succeeded'))
 			WHERE l.run_id = r.id AND l.kind = 'step' AND l.service = $1)))
 		ORDER BY r.environment, r.id DESC`, service)

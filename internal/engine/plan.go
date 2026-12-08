@@ -326,6 +326,10 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 	// behaviour is switched by one service only, whatever max_parallel says.
 	type behaviourUse struct{ step, distribution, behaviour string }
 	behaviourServices := map[behaviourUse][]string{}
+	// The services of each route53-record step by record: two of them would
+	// write the same record twice, so it is refused whatever max_parallel says.
+	type recordUse struct{ step, lock string }
+	recordServices := map[recordUse][]string{}
 	built.Accounts = map[string]string{}
 	needAccount := func(account, why string) {
 		if account != "" && account != environment.AWSAccount && built.Accounts[account] == "" {
@@ -432,6 +436,11 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 					same := behaviourUse{step.Name, expanded.Distribution, expanded.Behaviour}
 					behaviourServices[same] = append(behaviourServices[same], c.service)
 				}
+				if lock := expanded.RecordLock(environment.AWSAccount); lock != "" {
+					take(step.Name, lock)
+					use := recordUse{step.Name, lock}
+					recordServices[use] = append(recordServices[use], c.service)
+				}
 				for field, account := range expanded.AccountFields() {
 					needAccount(account, fmt.Sprintf("%s of step %s", field, step.Name))
 				}
@@ -449,6 +458,18 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 		}
 		add("services %s both switch behaviour %q of distribution %s in step %q: one behaviour can be switched by one service only",
 			strings.Join(quoted[:len(quoted)-1], ", ")+" and "+quoted[len(quoted)-1], use.behaviour, use.distribution, use.step)
+	}
+	for use, services := range recordServices {
+		if len(services) < 2 {
+			continue
+		}
+		sort.Strings(services)
+		quoted := make([]string, len(services))
+		for i, name := range services {
+			quoted[i] = fmt.Sprintf("%q", name)
+		}
+		add("services %s and %s change the same record in step %q",
+			strings.Join(quoted[:len(quoted)-1], ", "), quoted[len(quoted)-1], use.step)
 	}
 	for use, services := range distributionServices {
 		if len(services) < 2 || distributionStep[use.step].MaxParallel == 1 || oneAtATime(distributionStep[use.step]) {

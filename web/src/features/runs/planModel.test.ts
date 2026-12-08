@@ -687,6 +687,125 @@ describe("describeStep for the lambda steps", () => {
   });
 });
 
+describe("describeStep for the route53-record steps", () => {
+  const step = (over: Partial<PlanStep>): PlanStep => ({ name: "shift", use: "route53-record", ...over });
+  const zone = { zone: "Z1", zone_name: "example.com", private: false, account: "999999999999", name: "app.example.com", type: "A" };
+
+  it("words a weight shift with every set identifier now and after, and says the others stay", () => {
+    const words = describeStep(
+      step({
+        route53: {
+          ...zone,
+          mode: "weights",
+          changes: [
+            { before: { set_identifier: "blue", weight: 100 }, after: { set_identifier: "blue", weight: 0 } },
+            { before: { set_identifier: "green", weight: 0 }, after: { set_identifier: "green", weight: 100 } },
+          ],
+          set_identifiers: ["blue", "green", "red"],
+          others: [{ set_identifier: "red", weight: 50 }],
+        },
+      }),
+    );
+    expect(words.headline).toBe("Change the weights of record app.example.com (A) in zone example.com (Z1, public) (changed with account 999999999999)");
+    expect(words.table).toEqual({
+      columns: ["Set identifier", "Now", "After"],
+      rows: [
+        ["blue", "100", "0"],
+        ["green", "0", "100"],
+        ["red", "50", "unchanged"],
+      ],
+    });
+    expect(words.details).toEqual(["Restore puts the weights back, unless somebody changed them since."]);
+  });
+
+  it("words a change of alias target from the old target to the new one", () => {
+    const target = (dns: string) => ({ dns_name: dns, hosted_zone_id: "Z2", evaluate_target_health: false });
+    const words = describeStep(
+      step({
+        route53: {
+          ...zone,
+          private: true,
+          account: "999999999999",
+          mode: "alias",
+          changes: [{ before: { alias_target: target("blue.elb.example.com") }, after: { alias_target: target("green.elb.example.com") } }],
+        },
+      }),
+    );
+    expect(words.headline).toBe(
+      'Change the alias target of record app.example.com (A) in zone example.com (Z1, private) (changed with account 999999999999) from "blue.elb.example.com" to "green.elb.example.com"',
+    );
+  });
+
+  it("says a weight step that changes nothing names the record, zone and account, and lists every set unchanged", () => {
+    const words = describeStep(
+      step({ route53: { ...zone, mode: "weights", unchanged: true, set_identifiers: ["blue", "green"], others: [{ set_identifier: "blue", weight: 0 }, { set_identifier: "green", weight: 100 }] } }),
+    );
+    expect(words.headline).toBe(
+      "The record already has these weights; the step changes nothing: record app.example.com (A) in zone example.com (Z1, public) (changed with account 999999999999)",
+    );
+    expect(words.table).toEqual({
+      columns: ["Set identifier", "Now", "After"],
+      rows: [
+        ["blue", "0", "unchanged"],
+        ["green", "100", "unchanged"],
+      ],
+    });
+    expect(words.details).toEqual(["Not covered by Restore."]);
+  });
+
+  it("says an alias step that changes nothing names the target it already has", () => {
+    const target = { dns_name: "green.elb.example.com", hosted_zone_id: "Z2", evaluate_target_health: false };
+    const words = describeStep(
+      step({ route53: { ...zone, mode: "alias", unchanged: true, changes: [{ before: { alias_target: target }, after: { alias_target: target } }] } }),
+    );
+    expect(words.headline).toBe('The record already points at "green.elb.example.com"; the step changes nothing');
+    expect(words.details).toEqual(["Not covered by Restore."]);
+  });
+
+  it("words a restore of a record: the run it undoes and what it puts back", () => {
+    const words = describeStep(
+      step({
+        use: "restore-route53-record",
+        route53: {
+          ...zone,
+          mode: "weights",
+          changes: [
+            { before: { set_identifier: "blue", weight: 0 }, after: { set_identifier: "blue", weight: 100 } },
+            { before: { set_identifier: "green", weight: 100 }, after: { set_identifier: "green", weight: 0 } },
+          ],
+          set_identifiers: ["blue", "green"],
+        },
+        restore_route53: { source_run: 7, source_step: "shift" },
+      }),
+    );
+    expect(words.headline).toBe("Put record app.example.com (A) in zone example.com (Z1, public) back as it was before run #7 (changed with account 999999999999)");
+    expect(words.table).toEqual({
+      columns: ["Set identifier", "Now", "After"],
+      rows: [
+        ["blue", "0", "100"],
+        ["green", "100", "0"],
+      ],
+    });
+    expect(words.details).toEqual(["The plan fails, and nothing is touched, if the record changed since run #7."]);
+  });
+
+  it("words a restore of an alias target: the target it has now, then the one it goes back to", () => {
+    const target = (dns: string) => ({ dns_name: dns, hosted_zone_id: "Z2", evaluate_target_health: false });
+    const words = describeStep(
+      step({
+        use: "restore-route53-record",
+        route53: {
+          ...zone,
+          mode: "alias",
+          changes: [{ before: { alias_target: target("green.elb.example.com") }, after: { alias_target: target("blue.elb.example.com") } }],
+        },
+        restore_route53: { source_run: 7, source_step: "shift" },
+      }),
+    );
+    expect(words.details[0]).toBe('Points at "green.elb.example.com" now, "blue.elb.example.com" after.');
+  });
+});
+
 describe("batchPlanText", () => {
   const batched = (overrides: Partial<RunStep> = {}): RunStep => ({
     id: 7,

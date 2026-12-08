@@ -68,6 +68,10 @@ export function intendedOperation(leg: RunLeg, use: string): string {
       return `Switch the origin of a behaviour of ${leg.service}'s CloudFront distribution (check the behaviour's origin and the distribution's status in the CloudFront console)`
     case 'restore-cf-origin':
       return `Point the behaviour of ${leg.service}'s CloudFront distribution back at its previous origin (check the behaviour's origin in the CloudFront console)`
+    case 'route53-record':
+      return `Change the weights or alias target of a Route 53 record of ${leg.service} (check the record in the Route 53 console)`
+    case 'restore-route53-record':
+      return `Put the Route 53 record of ${leg.service} back as it was before the run (check the record in the Route 53 console)`
     case 'cf-invalidation':
       return `Invalidate the CloudFront cache for ${leg.service}`
     default:

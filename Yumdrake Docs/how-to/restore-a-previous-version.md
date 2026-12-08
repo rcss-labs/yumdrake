@@ -40,6 +40,10 @@ A run of `lambda-deploy` with an `alias` can be restored: the restore run has a 
 
 A run of `cf-origin` that switched a behaviour can be restored: the restore run has a step `restore-cf-origin-<step>` that points the behaviour back at the origin it used before the run. The plan shows both origins. It switches the behaviour only while it still uses the origin the run set; if somebody switched it since, the plan fails with a check naming both origins and nothing is changed. A `cf-origin` step that found the behaviour already on the origin changed nothing and has nothing to restore. The restore sends the distribution's configuration back as it reads it, with only that behaviour changed, and waits until the distribution is deployed. A distribution in another account needs the restore permission in every environment of that account, as for a published site.
 
+## Restore a Route 53 record
+
+A run of `route53-record` that changed a record can be restored: the restore run has a step `restore-route53-record-<step>` for each record the run changed, that puts back the weights (or the alias target) the record held before the run's first change. The plan shows both. It changes the record only while every record the run changed still holds exactly what the run set (weight, TTL, values, alias target); if somebody changed it since, the plan fails naming both and nothing is changed. For an alias record, the restore points the record back at the target it had before the run, and only while it still points at the target the run set. A `route53-record` step that found the record already at its weights (or already at its target) changed nothing and has nothing to restore. A record in a zone of another account needs the restore permission in every environment of that account, as for a published site. A restore is a DNS change like any other: lower-TTL caveats in [route53-record](write-the-yaml-files.md#action-route53-record) apply to it too.
+
 ## Restore a published site
 
 When a run published a site with `s3-publish`, Restore puts that site back the way the publish found it.

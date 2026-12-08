@@ -641,9 +641,24 @@ function serviceVersionsOf(run: RunDetail): Record<string, string> {
   return Object.fromEntries(run.legs.filter((leg) => leg.kind === 'step').map((leg) => [leg.service, leg.version]))
 }
 
-/** Services whose step legs ended in a way that changed something. */
+// Mirrors restorableUses in features/runs/runModel.ts: the steps a restore can put back.
+const restorableUses = [
+  'copy-config',
+  'ecs-deploy',
+  's3-publish',
+  'restore-publish',
+  'cf-origin',
+  'restore-cf-origin',
+  'route53-record',
+  'restore-route53-record',
+  'lambda-deploy',
+  'restore-lambda',
+]
+
+/** Services whose restorable step legs ended in a way that changed something. */
 function changedServices(run: RunDetail): string[] {
-  return [...new Set(run.legs.filter((leg) => leg.kind === 'step' && leg.state === 'succeeded').map((leg) => leg.service))]
+  const restorable = new Set(run.steps.filter((step) => restorableUses.includes(step.use)).map((step) => step.name))
+  return [...new Set(run.legs.filter((leg) => leg.kind === 'step' && leg.state === 'succeeded' && restorable.has(leg.step)).map((leg) => leg.service))]
 }
 
 function unknownLeg(run: RunDetail, legIdText: string): RunLeg | undefined {

@@ -680,6 +680,7 @@ Placeholders work in these fields, and only in these:
 | `s3-publish` | `to` and `to_account`. |
 | `cf-invalidation` | `distribution` and every item of `paths`. |
 | `cf-origin` | `distribution`, `behaviour` and `origin`. |
+| `route53-record` | `zone`, `zone_account`, `record`, the `name` of `alias_target` and each weight. |
 | `verify` | `url`. The `url` of a service's `health` block takes only `{env}`, `{label}`, `{service}`, `{account}` and the service's vars (not `{input.x}`, `{version}`, `{run}`, `{steps.x}` or `{param.x}`). The plan still checks that the service's ECS service exists when it has one, also for a job with only health steps. |
 
 The output of an earlier `run-code` step, `{steps.<step>.<name>}`, works only in the values of `env` of `run-code`, `text` of `slack-message`, the items of `command` of `ecs-run-task`, `payload` of `lambda-invoke` and `body` of `http-request`, and is filled in when the leg starts, not when the run is planned. See [Pass a value from one step to the next](pass-a-value-from-one-step-to-the-next.md).
@@ -1591,6 +1592,96 @@ The step reads the configuration and sends it back through the AWS SDK built int
 
 A run with a `cf-origin` step can be restored: Restore points the behaviour back at the origin it used before, and only while it still uses the origin the run set. If somebody switched it since, it is left as it is and the restore says so. See [Restore a previous version](restore-a-previous-version.md).
 
+### Action: route53-record
+
+`route53-record` shifts traffic in DNS. It changes the weights of a weighted record, one per set identifier (blue and green, say, or in stages), or points a simple alias record at another target, and waits until Route 53 reports the change `INSYNC`.
+
+```yaml
+steps:
+  - name: shift-dns
+    use: route53-record
+    group: frontends
+    zone: "{dns_zone}"                 # hosted zone id, here from the service's vars
+    zone_account: "222222222222"       # optional; default: the environment's account
+    record: "app.{env}.example.com"
+    type: A                            # A (default), AAAA or CNAME
+    weights: { blue: 0, green: 100 }   # set identifier: weight
+```
+
+```yaml
+  - name: point-at-green
+    use: route53-record
+    group: frontends
+    zone: "{dns_zone}"
+    record: "app.{env}.example.com"
+    alias_target: { name: "green-123.eu-central-1.elb.amazonaws.com", zone: Z215JYRZR1TBD5 }
+```
+
+| Line | Meaning |
+| --- | --- |
+| `zone:` | The hosted zone id, such as `Z0123456789ABCDEFGHIJ`. Not the name: one name can be both a public and a private zone. Placeholders work. |
+| `zone_account:` | The account of the zone. Left out: the environment's account. A zone in another account is a change to that account, with [the same rule](#working-across-aws-accounts) as `cf-origin`. |
+| `record:` | The full name of the record. Placeholders work. A wildcard such as `*.example.com` is refused. |
+| `type:` | `A` (default), `AAAA` or `CNAME`. |
+| `weights:` | A weight from 0 to 255 for each set identifier the step names. Set identifiers it does not name keep their weight. Use this or `alias_target`, not both. |
+| `alias_target:` | For a simple `A` or `AAAA` alias record: `name` (the target's DNS name), `zone` (the hosted zone id AWS publishes for that target) and optionally `evaluate_target_health`. |
+
+What happens for each service:
+
+1. When the run is planned, Yumdrake reads the hosted zone and the record and refuses what it cannot shift: a record that does not exist, one that is not weighted or has no set identifier of that name, an alias record with a routing policy, a weighted record with more than 100 records in its set, a record that would end with every weight at 0 (Route 53 then answers with all of them equally: `every weight of record "app.x.com" would be 0`), and a record managed by a traffic policy. The plan shows each weight now and after, marks the ones the step does not name as `unchanged`, and pins what it read. When the record already has these weights (or points at the target), the step changes nothing.
+2. The step reads the record again. If any record of the set differs from what the plan read, it fails with `the record changed since the run was planned` and sends nothing. Otherwise it sends one batch: for each changed record, a delete of the record exactly as it was read and a create with the new weight or target. Route 53 applies the batch all or nothing and refuses a delete that does not match, so a record changed since the read is never overwritten.
+3. It waits until Route 53 reports the change `INSYNC`, or until the `timeout` passes. The default is 5 minutes, and at most 30. A timeout does not undo the change.
+
+If the answer to the batch is lost, the step reads the records again. When they all hold the new values, the change went through: the step succeeds and the log says that Route 53 took the change but whether every DNS server has it could not be watched. When they still hold the old values and the batch was sent once, the step sends the same batch once more. Anything else ends the leg unknown, for a person to settle, as with `cf-origin`.
+
+Things to know before you shift traffic:
+
+- **TTL.** `INSYNC` means Route 53's servers have the change, not that clients do. Resolvers keep the old answer for the record's TTL (60 seconds for an alias record), so some visitors keep the old target for that long, or longer if the TTL was set higher. Put a wait or a `verify` after the step, and lower the TTL in Terraform before you rely on fast shifts. The step never changes a TTL.
+- **Name every record you mean to change.** The batch guards only the records it sends. A weight of a record the step does not name that changed between the step's read and its batch is not caught. Partial weights keep the others, so name every set identifier of the record to be safe.
+- **Two steps on one record.** Two steps that change the same record: one must need the other (directly or through other steps), or the file has a problem: `steps "a" and "b" change the same record: one must need the other`. Two services of one step that fill in the same record are refused too.
+- **Not supported.** Creating or deleting records; changing a TTL, values or health checks; turning a value record into an alias, and changing the alias target of one weighted record (use `weights` for that); latency, failover and geolocation records; wildcard names; other record types. `retry` is not allowed. `timeout` (default 5 minutes, at most 30) and `when` work as on other actions.
+- **Permissions.** The deployment role needs the Route 53 access in [Configuration](../configuration.md) and [Connect an AWS account](connect-an-aws-account.md).
+
+Staged shifts are one job with one step per stage. Each step needs the one before it, and a `verify` waits between the stages so that the change has reached the clients before the next one:
+
+```yaml
+steps:
+  - name: shift-10
+    use: route53-record
+    group: frontends
+    zone: "{dns_zone}"
+    record: "app.{env}.example.com"
+    weights: { blue: 90, green: 10 }
+  - name: check-10
+    use: verify
+    group: frontends
+    url: "https://app.{env}.example.com/health"
+    stable_for: 5m                     # at least the record's TTL
+    needs: [shift-10]
+  - name: shift-50
+    use: route53-record
+    group: frontends
+    zone: "{dns_zone}"
+    record: "app.{env}.example.com"
+    weights: { blue: 50, green: 50 }
+    needs: [check-10]
+  - name: check-50
+    use: verify
+    group: frontends
+    url: "https://app.{env}.example.com/health"
+    stable_for: 5m
+    needs: [shift-50]
+  - name: shift-all
+    use: route53-record
+    group: frontends
+    zone: "{dns_zone}"
+    record: "app.{env}.example.com"
+    weights: { blue: 0, green: 100 }
+    needs: [check-50]
+```
+
+Each stage names both set identifiers, so no weight is left to one that was not named. A run can be restored: Restore puts the record back to the weights it had before the run's first change, and only while it still holds what the run set. See [Restore a previous version](restore-a-previous-version.md#restore-a-route-53-record).
+
 ### Action: slack-message
 
 `slack-message` posts a message to a Slack channel at a chosen point of the run, for example after a migration and before the deploy. It needs Slack to be connected ([Set up Slack notifications](set-up-slack-notifications.md)).
@@ -1787,7 +1878,7 @@ A step with `allow_failure: true` may fail without failing the run: warming a ca
   allow_failure: true
 ```
 
-A leg that fails (after its `retry` tries) is shown as `failed (allowed)`. The steps that need the step still run even though it failed: in `- name: tell` with `needs: [warm-cache]`, `tell` runs after `warm-cache` failed. A step that needs an allowed step cannot be a deploy step (`copy-config`, `ecs-deploy`, `lambda-deploy`, `s3-publish`, `ecr-promote`, `cf-origin`), nor lead to one through other steps: `allow_failure is not allowed on step "migrate": step "deploy" needs it and changes what runs, so it must not run after a failure`. `on_failure` and `restore` do not start, and a run whose only failures are allowed ends `succeeded` with `with warnings` beside it, naming the steps in its reason and in the finished Slack message. An unknown outcome and a cancel are never allowed. It is refused on `copy-config`, `ecs-deploy`, `lambda-deploy`, `s3-publish`, `ecr-promote` and `cf-origin`, and a step that reads a file or an output the step writes is refused. See the [YAML reference](../yaml-reference.md#allow_failure).
+A leg that fails (after its `retry` tries) is shown as `failed (allowed)`. The steps that need the step still run even though it failed: in `- name: tell` with `needs: [warm-cache]`, `tell` runs after `warm-cache` failed. A step that needs an allowed step cannot be a deploy step (`copy-config`, `ecs-deploy`, `lambda-deploy`, `s3-publish`, `ecr-promote`, `cf-origin`, `route53-record`), nor lead to one through other steps: `allow_failure is not allowed on step "migrate": step "deploy" needs it and changes what runs, so it must not run after a failure`. `on_failure` and `restore` do not start, and a run whose only failures are allowed ends `succeeded` with `with warnings` beside it, naming the steps in its reason and in the finished Slack message. An unknown outcome and a cancel are never allowed. It is refused on `copy-config`, `ecs-deploy`, `lambda-deploy`, `s3-publish`, `ecr-promote`, `cf-origin` and `route53-record`, and a step that reads a file or an output the step writes is refused. See the [YAML reference](../yaml-reference.md#allow_failure).
 
 ### Optional block: on_failure
 
@@ -1962,6 +2053,7 @@ Everything so far happens in the account of the environment the run is in. Some 
 | `to_account` | `s3-action` with `do: put`, and `s3-publish` | The account that writes. |
 | `account` | `s3-action` with `do: delete` | The account that deletes. |
 | The account in `distribution` | `cf-invalidation`, `cf-origin` | The account that asks CloudFront. |
+| `zone_account` | `route53-record` | The account of the hosted zone. Left out: the environment's account. |
 
 Write an account as 12 digits in quotes, or as a placeholder that gives them, such as `"{account}"`. Leave it out, and it is the account of the environment. Each account must be listed in `accounts.yaml`: Yumdrake says `from_account "333333333333" is not an account in accounts.yaml` when it is not.
 
@@ -2558,7 +2650,7 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `approval.slack` | No | A channel starting with `#`, in quotes, or `none`. |
 | `notify.slack` | No | A channel name starting with `#`, in quotes. Also used for approval messages when `approval.slack` is not set. |
 | `steps[].name` | Yes | A name, unique in the job. |
-| `steps[].use` | Yes | An action: `copy-config`, `ecr-promote`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ecs-scale`, `ecs-run-task`, `log-check`, `ec2-action`, `ssm-command`, `asg-action`, `events-rule`, `lambda-deploy`, `lambda-invoke`, `github-workflow`, `http-request`, `s3-action`, `run-code`, `s3-publish`, `cf-invalidation` or `slack-message`. |
+| `steps[].use` | Yes | An action: `copy-config`, `ecr-promote`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ecs-scale`, `ecs-run-task`, `log-check`, `ec2-action`, `ssm-command`, `asg-action`, `events-rule`, `lambda-deploy`, `lambda-invoke`, `github-workflow`, `http-request`, `s3-action`, `run-code`, `s3-publish`, `cf-invalidation`, `cf-origin`, `route53-record` or `slack-message`. |
 | `steps[].method`, `steps[].url`, `steps[].headers`, `steps[].secrets`, `steps[].body` | With `http-request` (`method` and `url`) | `method` is `POST`, `PUT`, `PATCH` or `DELETE`; `url` is one `https` address (`http` only without `secrets`); `headers` are at most 10 plain headers; `secrets` is at most 5 entries of header name to secret name; `body` is JSON. See [Action: http-request](#action-http-request). (`secrets` and `url` also exist on `run-code` and `verify`, with other rules.) |
 | `steps[].alias`, `steps[].qualifier`, `steps[].payload` | No | `alias` on `lambda-deploy`; `qualifier` and `payload` on `lambda-invoke`. See [Action: lambda-deploy](#action-lambda-deploy). |
 | `steps[].group` | Yes | A group id from `groups`. |

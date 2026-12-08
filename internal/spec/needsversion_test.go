@@ -18,6 +18,7 @@ func TestActionNeedsVersion(t *testing.T) {
 
 		"cf-invalidation": false,
 		"cf-origin":       false,
+		"route53-record":  false,
 		"ec2-action":      false,
 		"asg-action":      false,
 		"ssm-command":     false,

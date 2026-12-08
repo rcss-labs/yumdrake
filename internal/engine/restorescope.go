@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -96,6 +97,78 @@ type OriginSource struct {
 	From, To string
 }
 
+// RecordOperations are the operation names that change a Route 53 record (a
+// route53-record, or a restore-route53-record). A service with one done has
+// records to put back. The name is the one route53record records; its tests
+// keep the two together.
+var RecordOperations = []string{"change-record"}
+
+// RestoreRoute53RecordUse is the internal action of a step that puts a record back.
+const RestoreRoute53RecordUse = "restore-route53-record"
+
+// RestoreRoute53RecordPrefix starts the name of each such step; the rest is the
+// name of the step of the source run it puts back.
+const RestoreRoute53RecordPrefix = "restore-route53-record-"
+
+// RestoreRoute53RecordStepName is the name of the restore step for a source step.
+func RestoreRoute53RecordStepName(sourceStep string) string {
+	return RestoreRoute53RecordPrefix + sourceStep
+}
+
+// RecordSource is a route53-record (or restore-route53-record) step of the run
+// being restored that changed records, as its operation recorded it.
+type RecordSource struct {
+	Step, Use string
+	Change    manifest.RecordChangeIntent
+}
+
+// RecordRestore is what a restore does for one record set (one zone, account,
+// name and type) however many steps changed it. For each set identifier Before
+// is what the run's last change left, which the record should hold now, and
+// After what it held before the run's first change, which is put back.
+// FirstStep is the source step that changed it first.
+type RecordRestore struct {
+	FirstStep                       string
+	Zone, Account, Name, Type, Mode string
+	Changes                         []manifest.RecordChange
+}
+
+// RecordRestores works out, from the sources in the order the run applied
+// them, one restore per record set, sorted by FirstStep.
+func RecordRestores(sources []RecordSource) []RecordRestore {
+	type recordKey struct{ zone, account, name, kind string }
+	var order []recordKey
+	byKey := map[recordKey]*RecordRestore{}
+	left := map[recordKey]map[string]int{} // per set identifier, the index in Changes
+	for _, source := range sources {
+		change := source.Change
+		key := recordKey{change.Zone, change.Account, spec.NormalizeRecordName(change.Name), change.Type}
+		restore := byKey[key]
+		if restore == nil {
+			restore = &RecordRestore{FirstStep: source.Step, Zone: change.Zone, Account: change.Account, Name: change.Name, Type: change.Type, Mode: change.Mode}
+			byKey[key] = restore
+			left[key] = map[string]int{}
+			order = append(order, key)
+		}
+		for _, c := range change.Changes {
+			// Before: what this change left; After: what the first change found.
+			i, seen := left[key][c.After.SetIdentifier]
+			if !seen {
+				left[key][c.After.SetIdentifier] = len(restore.Changes)
+				restore.Changes = append(restore.Changes, manifest.RecordChange{Before: c.After, After: c.Before})
+				continue
+			}
+			restore.Changes[i].Before = c.After
+		}
+	}
+	restores := make([]RecordRestore, 0, len(order))
+	for _, key := range order {
+		restores = append(restores, *byKey[key])
+	}
+	sort.SliceStable(restores, func(i, j int) bool { return restores[i].FirstStep < restores[j].FirstStep })
+	return restores
+}
+
 // PublishSource is a publish (or restore) step of the run being restored,
 // with the saved copy of the site it replaced.
 type PublishSource struct {
@@ -120,6 +193,9 @@ type RestoreScope struct {
 	Lambdas []LambdaSource
 	// Origins are the steps that switched the origin of a behaviour, by step name.
 	Origins []OriginSource
+	// Records are the steps that changed Route 53 records, in the order the run
+	// applied them.
+	Records []RecordSource
 }
 
 // RestoreScopes is the scope of every service a run changed.
@@ -245,7 +321,91 @@ func LoadRestoreScopes(ctx context.Context, db store.DBTX, runID int64) (Restore
 			Step: op.Step, Use: op.Use, Distribution: switched.Distribution, Behaviour: switched.Behaviour, From: switched.From, To: switched.To,
 		})
 	}
+	changes, err := store.AppliedStepIntents(ctx, db, runID, RecordOperations...)
+	if err != nil {
+		return nil, err
+	}
+	steps, err := store.StepsOfRun(ctx, db, runID)
+	if err != nil {
+		return nil, err
+	}
+	applied := stepApplyOrder(steps)
+	// The store lists the changes by service, step name and operation; a restore
+	// needs them in the order the run applied them, which the names do not tell.
+	sort.SliceStable(changes, func(i, j int) bool {
+		if changes[i].Service != changes[j].Service {
+			return changes[i].Service < changes[j].Service
+		}
+		return applied[changes[i].Step] < applied[changes[j].Step]
+	})
+	seen = map[string]bool{}
+	for _, op := range changes {
+		if op.Use != "route53-record" && op.Use != RestoreRoute53RecordUse {
+			continue
+		}
+		if key := op.Service + "\x00" + op.Step; seen[key] {
+			continue
+		} else {
+			seen[key] = true
+		}
+		var change manifest.RecordChangeIntent
+		if json.Unmarshal(op.Intent, &change) != nil || change.Zone == "" || change.Name == "" || change.Type == "" || len(change.Changes) == 0 {
+			continue // an operation that does not say what it changed cannot be undone
+		}
+		if scopes[op.Service] == nil {
+			scopes[op.Service] = &RestoreScope{}
+		}
+		scopes[op.Service].Records = append(scopes[op.Service].Records, RecordSource{Step: op.Step, Use: op.Use, Change: change})
+	}
 	return scopes, nil
+}
+
+// stepApplyOrder ranks the steps of a run by the order it applied them: a step
+// comes after every step it needs, and steps that need nothing of each other
+// keep their position. A need on an unknown step, or a cycle, cannot occur in a
+// run that was planned; the steps left over are ranked last, by position.
+func stepApplyOrder(steps []store.RunStep) map[string]int {
+	needed := map[string][]string{}
+	for _, step := range steps {
+		var needs []spec.Need
+		if json.Unmarshal(step.Needs, &needs) == nil {
+			for _, need := range needs {
+				needed[step.Name] = append(needed[step.Name], need.Step)
+			}
+		}
+	}
+	rank := map[string]int{}
+	for {
+		progressed, pending := false, false
+		for _, step := range steps { // position order
+			if _, done := rank[step.Name]; done {
+				continue
+			}
+			pending = true
+			ready := true
+			for _, before := range needed[step.Name] {
+				if _, done := rank[before]; !done && slices.ContainsFunc(steps, func(s store.RunStep) bool { return s.Name == before }) {
+					ready = false
+					break
+				}
+			}
+			if ready {
+				rank[step.Name] = len(rank)
+				progressed = true
+				break // start over from the first step by position
+			}
+		}
+		if !pending {
+			return rank
+		}
+		if !progressed {
+			for _, step := range steps {
+				if _, done := rank[step.Name]; !done {
+					rank[step.Name] = len(rank)
+				}
+			}
+		}
+	}
 }
 
 // RestorePublishRef is one step a restore changes an account for: the service,
@@ -355,6 +515,14 @@ func restoreForeignOf(ctx context.Context, db store.DBTX, run store.Run, job spe
 			}
 			account, _ := spec.DistributionAccount(plan.Distribution)
 			refs = append(refs, RestorePublishRef{Service: leg.Service, SourceStep: sourceStep, Account: account, Name: step.Name})
+			continue
+		}
+		if sourceStep, isRestore := strings.CutPrefix(step.Name, RestoreRoute53RecordPrefix); isRestore && step.Use == RestoreRoute53RecordUse {
+			plan, found := sourcePlanOf(sourcePlan, leg.Service, sourceStep)
+			if !found || plan.Route53 == nil || plan.Route53.Zone == "" || plan.Route53.Account == "" {
+				return nil, &pinnedDataError{fmt.Errorf("run #%d has no plan of the zone of step %q of service %q", source.ID, sourceStep, leg.Service)}
+			}
+			refs = append(refs, RestorePublishRef{Service: leg.Service, SourceStep: sourceStep, Account: plan.Route53.Account, Name: step.Name})
 			continue
 		}
 		sourceStep, isRestore := SourceStepName(step.Name)

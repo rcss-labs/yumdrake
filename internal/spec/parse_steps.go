@@ -54,6 +54,9 @@ func (p *parser) step(n *yaml.Node) Step {
 	if node := fields["timeout"]; node != nil && step.Use == "cf-origin" && step.Timeout > MaxOriginTimeout {
 		p.add(node.Line, "timeout %s is more than 1h on a cf-origin step", step.Timeout)
 	}
+	if node := fields["timeout"]; node != nil && step.Use == "route53-record" && step.Timeout > MaxRecordTimeout {
+		p.add(node.Line, "timeout %s is more than 30m on a route53-record step", node.Value)
+	}
 	if node := fields["timeout"]; node != nil && step.Use == "github-workflow" && step.Timeout > MaxWorkflowTimeout {
 		p.add(node.Line, "timeout %s is more than 6h on a github-workflow step", step.Timeout)
 	}
@@ -126,6 +129,8 @@ func (p *parser) step(n *yaml.Node) Step {
 		p.cfInvalidationStep(n, fields, &step)
 	case "cf-origin":
 		p.cfOriginStep(n, fields, &step)
+	case "route53-record":
+		p.route53RecordStep(n, fields, &step)
 	case "verify":
 		p.verifyStep(fields, &step)
 	case "slack-message":
@@ -154,7 +159,7 @@ func (p *parser) step(n *yaml.Node) Step {
 
 // allowFailureRefused lists the actions that change what runs in production: a
 // failed one must fail the run, so it cannot be allowed to.
-var allowFailureRefused = []string{"copy-config", "ecs-deploy", "lambda-deploy", "s3-publish", "ecr-promote", "cf-origin", "run-job"}
+var allowFailureRefused = []string{"copy-config", "ecs-deploy", "lambda-deploy", "s3-publish", "ecr-promote", "cf-origin", "route53-record", "run-job"}
 
 // allowFailure reads allow_failure: a literal true or false (a quoted or
 // templated value is not a boolean, so a param can never give it), refused

@@ -406,6 +406,17 @@ type Step struct {
 	Behaviour string `json:"behaviour,omitempty"`
 	Origin    string `json:"origin,omitempty"`
 
+	// route53-record (and its restore): the hosted zone, the account it is in
+	// ("" is the environment's account), the record's name and type ("" is A),
+	// and either the weights of a weighted set (set identifier -> integer or
+	// placeholder) or the target of a simple alias record.
+	Zone        string            `json:"zone,omitempty"`
+	ZoneAccount string            `json:"zone_account,omitempty"`
+	Record      string            `json:"record,omitempty"`
+	RecordType  string            `json:"type,omitempty"`
+	Weights     map[string]string `json:"weights,omitempty"`
+	AliasTarget *AliasTarget      `json:"alias_target,omitempty"`
+
 	// slack-message: Channel starts with #; Text may use placeholders.
 	Channel string `json:"channel,omitempty"`
 	Text    string `json:"text,omitempty"`
@@ -629,6 +640,14 @@ type StepInclude struct {
 	File string `json:"file"` // the include's path as written in the job file
 	As   string `json:"as"`   // the include's `as`
 	Step string `json:"step"` // the step's name inside the steps file
+}
+
+// AliasTarget is where a route53-record step points a simple alias record.
+// EvaluateTargetHealth nil keeps what the record has.
+type AliasTarget struct {
+	Name                 string `json:"name"`
+	Zone                 string `json:"zone"`
+	EvaluateTargetHealth *bool  `json:"evaluate_target_health,omitempty"`
 }
 
 // Batch is a step's rollout in waves: Size legs per wave, and Wait the pause

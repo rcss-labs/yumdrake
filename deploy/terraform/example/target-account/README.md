@@ -31,6 +31,9 @@ account Yumdrake itself runs in).
   these three CloudFront actions accept a distribution as the resource); with
   `enable_cf_origin` it also reads and replaces the configuration of those distributions (`cf-origin`,
   and its restore), so name only distributions a job may switch.
+  For `route53-record` jobs, and only with `enable_route53_record`: it reads the records of the hosted zones in
+  `route53_hosted_zone_ids` and changes them, narrowed to the names in `route53_record_names` when that list is
+  set, and waits for Route 53 to apply a change (`GetChange`). Name only zones a job may change.
   With `enable_ec2_actions` it describes EC2 instances, asks which Auto Scaling group they belong to
   (`autoscaling:DescribeAutoScalingInstances`, which the `ec2-action` plan check
   needs) and starts, stops and reboots those of this account (`ec2-action`); with `enable_asg_actions` it

@@ -434,7 +434,7 @@
         },
         "use": {
           "description": "Step type.",
-          "enum": ["copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "cf-origin", "ec2-action", "asg-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "log-check", "github-workflow", "http-request", "ssm-command", "slack-message", "run-job"]
+          "enum": ["copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "verify", "ecs-shutdown", "ecs-resume", "s3-action", "git-checkout", "run-code", "s3-publish", "cf-invalidation", "cf-origin", "route53-record", "ec2-action", "asg-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "log-check", "github-workflow", "http-request", "ssm-command", "slack-message", "run-job"]
         },
         "group": {
           "type": "string",
@@ -452,7 +452,7 @@
         },
         "timeout": {
           "type": "string",
-          "description": "Go duration such as 15m. Valid for every action except copy-config; the Go validator enforces that. A cf-origin step takes at most 1h (default 20m). An http-request step takes at most 5m (default 30s). An ssm-command step takes 30s to 1h per instance (default 10m).",
+          "description": "Go duration such as 15m. Valid for every action except copy-config; the Go validator enforces that. A cf-origin step takes at most 1h (default 20m); a route53-record step at most 30m (default 5m). An http-request step takes at most 5m (default 30s). An ssm-command step takes 30s to 1h per instance (default 10m).",
           "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$"
         },
         "stable_for": {
@@ -694,6 +694,67 @@
           "minLength": 1,
           "maxLength": 128,
           "description": "cf-origin only: the id of the origin the behaviour is switched to; it must exist in the distribution. Placeholders are allowed."
+        },
+        "zone": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255,
+          "description": "route53-record only: the hosted zone id, such as Z0123456789ABC. Placeholders are allowed."
+        },
+        "zone_account": {
+          "type": "string",
+          "description": "route53-record only: the AWS account the hosted zone is in, quoted 12 digits or a placeholder. Default: the environment's account.",
+          "pattern": "^(\\d{12}|.*\\{[a-z][a-z0-9_]*\\}.*)$"
+        },
+        "record": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255,
+          "description": "route53-record only: the name of the record as filled in, such as app.example.com. A wildcard is refused by the Go validator. Placeholders are allowed."
+        },
+        "type": {
+          "type": "string",
+          "enum": ["A", "AAAA", "CNAME"],
+          "description": "route53-record only: the record type. Default A. An alias_target needs A or AAAA."
+        },
+        "weights": {
+          "type": "object",
+          "description": "route53-record only: the weights of a weighted record set, set identifier -> weight. At most 10 set identifiers of 1 to 128 characters, no placeholder in a set identifier. Each weight is a whole number from 0 to 255 or a placeholder. Use weights or alias_target, not both.",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "maxProperties": 10,
+          "patternProperties": {
+            "^(?!.*\\{).{1,128}$": {
+              "oneOf": [
+                {"type": "integer", "minimum": 0, "maximum": 255},
+                {"type": "string", "pattern": "\\{[a-z][a-z0-9_]*\\}"}
+              ]
+            }
+          }
+        },
+        "alias_target": {
+          "type": "object",
+          "description": "route53-record only: the target of a simple alias record (A or AAAA). Leave evaluate_target_health out to keep what the record has.",
+          "additionalProperties": false,
+          "required": ["name", "zone"],
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255,
+              "description": "The DNS name of the alias target. Placeholders are allowed."
+            },
+            "zone": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255,
+              "description": "The hosted zone id of the alias target. Placeholders are allowed."
+            },
+            "evaluate_target_health": {
+              "type": "boolean",
+              "description": "Whether Route 53 evaluates the health of the target."
+            }
+          }
         },
         "paths": {
           "type": "array",

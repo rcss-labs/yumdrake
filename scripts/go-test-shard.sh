@@ -2,9 +2,8 @@
 # Runs one shard of a go test invocation so CI can split a long suite across parallel jobs.
 #
 # Every top-level Test function found in the packages' _test.go files is assigned to a shard by a stable hash of
-# its name. Shard 0 is the catch-all: it runs every package with -skip for the tests the other shards own, so a
-# test this script cannot see (an Example, a Fuzz seed run, a test added in an unusual way) still runs exactly
-# once, and a new package or test needs no change here.
+# its name, and each shard runs the tests it owns with -run. Shard 0 also runs every Example and Fuzz seed corpus,
+# which the listing does not see. A new package or test needs no change here.
 set -euo pipefail
 
 usage() {
@@ -74,24 +73,42 @@ assigned="$(printf '%s\n' "$listing" | awk -v count="$count" 'NF == 2 {
 	print h % count, $1, $2
 }')"
 
-join_names() { awk '{print $3}' | sort -u | paste -s -d '|' -; }
+# Each shard passes go test a -run regex of the test names it owns. A regex is one argument, and Linux caps one
+# argument at 128 KiB, so a shard with many tests runs them in several go test calls of at most chunk_bytes each.
+chunk_bytes=60000
 
-if [ "$shard" -eq 0 ]; then
-	others="$(printf '%s\n' "$assigned" | awk '$1 != 0' | join_names)"
-	echo "go-test-shard: shard 0/$count runs everything except $(printf '%s\n' "$assigned" | awk '$1 != 0' | wc -l | tr -d ' ') tests owned by other shards"
-	if [ -n "$others" ]; then
-		exec go test "${flags[@]}" -skip "^($others)\$" "${patterns[@]}"
-	fi
-	exec go test "${flags[@]}" "${patterns[@]}"
-fi
+# run_owned LIST PACKAGES... : LIST is "<shard> <package dir> <test name>" lines; runs those tests in PACKAGES.
+# Shard 0 adds Example and Fuzz functions (the listing only sees Test functions) to its first call.
+run_owned() {
+	local list="$1"
+	shift
+	local rc=0 extra=""
+	[ "$shard" -eq 0 ] && extra="Example.*|Fuzz.*"
+	local regexes
+	regexes="$(printf '%s\n' "$list" | awk 'NF == 3 {print $3}' | sort -u | awk -v max="$chunk_bytes" -v extra="$extra" '
+		BEGIN { cur = extra }
+		{ if (cur != "" && length(cur) + length($0) + 1 > max) { print cur; cur = "" }
+		  cur = (cur == "" ? $0 : cur "|" $0) }
+		END { if (cur != "") print cur }')"
+	while IFS= read -r names; do
+		[ -n "$names" ] || continue
+		go test "${flags[@]}" -run "^($names)\$" "$@" || rc=$?
+	done <<<"$regexes"
+	return "$rc"
+}
 
 mine="$(printf '%s\n' "$assigned" | awk -v s="$shard" '$1 == s')"
+if [ "$shard" -eq 0 ]; then
+	# Shard 0 runs every package so Examples and Fuzz seed corpora in packages without Test functions still run.
+	echo "go-test-shard: shard 0/$count runs $(printf '%s\n' "$mine" | sed '/^$/d' | wc -l | tr -d ' ') tests, Examples and Fuzz seeds in ${patterns[*]}"
+	run_owned "$mine" "${patterns[@]}"
+	exit $?
+fi
 if [ -z "$mine" ]; then
 	echo "go-test-shard: shard $shard/$count owns no tests"
 	exit 0
 fi
-names="$(printf '%s\n' "$mine" | join_names)"
 packages=()
 while IFS= read -r dir; do packages+=("$dir"); done < <(printf '%s\n' "$mine" | awk '{print $2}' | sort -u)
 echo "go-test-shard: shard $shard/$count runs $(printf '%s\n' "$mine" | wc -l | tr -d ' ') tests in ${#packages[@]} packages"
-exec go test "${flags[@]}" -run "^($names)\$" "${packages[@]}"
+run_owned "$mine" "${packages[@]}"

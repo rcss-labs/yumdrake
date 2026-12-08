@@ -459,7 +459,7 @@ func genericSteps(job spec.Job, group string, runs func(spec.Step) bool) []spec.
 			continue
 		}
 		switch step.Use {
-		case "s3-action", "git-checkout", "ecr-promote", "run-code", "s3-publish", "cf-invalidation", "cf-origin", "ec2-action", "ssm-command", "asg-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "log-check", "github-workflow", "slack-message", "http-request":
+		case "s3-action", "git-checkout", "ecr-promote", "run-code", "s3-publish", "cf-invalidation", "cf-origin", "route53-record", "ec2-action", "ssm-command", "asg-action", "lambda-deploy", "lambda-invoke", "events-rule", "ecs-scale", "ecs-run-task", "log-check", "github-workflow", "slack-message", "http-request":
 			steps = append(steps, step)
 		case "verify":
 			if step.URL != "" || step.Health {
@@ -615,6 +615,8 @@ type serviceRun struct {
 	core, sources, dest []manifest.Check
 	// promoted holds the plan of each ecr-promote step already made, by step name.
 	promoted map[string]manifest.StepPlan
+	// records holds each Route 53 record set as the route53-record steps planned so far leave it.
+	records map[recordKey]*recordState
 }
 
 func (r *resolution) resolveService(ctx context.Context, t target) (result serviceResult) {
