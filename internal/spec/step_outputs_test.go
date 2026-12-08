@@ -22,6 +22,7 @@ func TestTheTableOfFixedOutputs(t *testing.T) {
 		"ecr-promote":     {"image_digest"},
 		"git-checkout":    {"commit"},
 		"github-workflow": {"run_url", "conclusion"},
+		"http-request":    {"status", "result"},
 		"rds-action":      {"snapshot"},
 		"ssm-command":     {"command_id", "instances"},
 	}
@@ -202,7 +203,7 @@ func TestTheDocsListEveryFixedOutput(t *testing.T) {
 func TestOnlyWhatComesFromOutsideIsCheckedForSecrets(t *testing.T) {
 	for use, names := range fixedOutputs {
 		for _, name := range names {
-			want := use == "lambda-invoke" && name == "result"
+			want := (use == "lambda-invoke" || use == "http-request") && name == "result"
 			if got := OutsideOutput(use, name); got != want {
 				t.Errorf("OutsideOutput(%q, %q) = %v, want %v", use, name, got, want)
 			}

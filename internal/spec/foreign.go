@@ -52,11 +52,11 @@ const (
 // error, so the rule fails closed when an action is added.
 func (s Step) ChangeClass() (ChangeClass, error) {
 	switch s.Use {
-	case "copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "ecs-shutdown", "ecs-resume", "ec2-action", "ssm-command", "asg-action", "rds-action", "lambda-deploy", "lambda-invoke", "restore-lambda", "events-rule", "ecs-scale", "ecs-run-task", "github-workflow":
+	case "copy-config", "ecr-promote", "ecs-deploy", "ecs-restart", "ecs-shutdown", "ecs-resume", "ec2-action", "ssm-command", "asg-action", "rds-action", "lambda-deploy", "lambda-invoke", "restore-lambda", "events-rule", "ecs-scale", "ecs-run-task", "github-workflow", "http-request":
 		return ChangesOwnAccountOnly, nil
 	case "verify", "run-code", "git-checkout", "slack-message", "log-check", "run-job":
 		return ChangesNoAccount, nil
-	case "s3-publish", "restore-publish", "cf-invalidation", "cf-origin", "restore-cf-origin":
+	case "s3-publish", "restore-publish", "cf-invalidation", "cf-origin", "restore-cf-origin", "route53-record", "restore-route53-record":
 		return MayChangeNamedAccount, nil
 	case "s3-action":
 		switch s.Do {
@@ -90,6 +90,8 @@ func (s Step) ChangedAccounts() []string {
 		account = s.ToAccount
 	case "cf-invalidation", "cf-origin", "restore-cf-origin":
 		account, _ = DistributionAccount(s.Distribution)
+	case "route53-record", "restore-route53-record":
+		account = s.ZoneAccount
 	}
 	if account == "" {
 		return nil

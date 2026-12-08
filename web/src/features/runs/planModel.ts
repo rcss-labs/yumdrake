@@ -7,6 +7,7 @@ import type {
   PlanLogGroup,
   PlanService,
   PlanStep,
+  PlannedRecord,
   RunLeg,
   RunStep,
 } from "../../api/types";
@@ -150,6 +151,8 @@ export interface StepDescription {
   headline: string;
   /** Said with the weight of a warning, after the headline. */
   emphasis?: string;
+  /** A small table shown after the headline: rows of text, one per item, under the given columns. */
+  table?: { columns: string[]; rows: string[][] };
   details: string[];
   /** Set when the plan could not read what the step works on. */
   unreadable?: string;
@@ -365,6 +368,23 @@ function lambdaInvokeWords(step: PlanStep): Pick<StepDescription, "headline" | "
   return { headline: `Call function ${target} in ${fn?.region ?? ""}`, details };
 }
 
+/** Plain words for an http-request: exactly what is sent (no secret value), what must come back and that it is sent once. */
+function httpRequestWords(step: PlanStep): Pick<StepDescription, "headline" | "details"> {
+  const byName = ([a]: [string, string], [b]: [string, string]) => (a < b ? -1 : a > b ? 1 : 0);
+  const details = Object.entries(step.headers ?? {})
+    .sort(byName)
+    .map(([name, value]) => `${name}: ${value}`);
+  for (const secret of [...(step.secrets ?? [])].sort((x, y) => (x.env < y.env ? -1 : x.env > y.env ? 1 : 0)))
+    details.push(`${secret.env} ← secret ${secret.name}`);
+  details.push(step.body ? `Body: ${step.body}` : "No body is sent.");
+  details.push(
+    `Expected: status ${step.expect_status ?? 200}${step.expect_text ? ` and the answer contains ${JSON.stringify(step.expect_text)}` : ""}.`,
+  );
+  details.push("Sent once; an unanswered request is never repeated.");
+  details.push("It cannot be restored: to undo it, write the opposite request in on_failure.");
+  return { headline: `${step.method ?? ""} ${step.url ?? ""}`, details };
+}
+
 /** Plain words for a github-workflow: what is started where, with which inputs, and that a start is never repeated. */
 function githubWorkflowWords(step: PlanStep): Pick<StepDescription, "headline" | "details"> {
   const inputs = Object.entries(step.inputs ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
@@ -449,6 +469,26 @@ function logCheckWords(step: PlanStep): Pick<StepDescription, "headline" | "deta
       ...where,
       "Up to 5 matching lines are copied into the run log, which everyone who can see the run can read.",
     ],
+  };
+}
+
+/** The record, its zone (name, id, public or private) as a route53-record plan names it. */
+function recordWhere(record: PlannedRecord | undefined): string {
+  const zone = record ? `${record.zone_name} (${record.zone}, ${record.private ? "private" : "public"})` : "";
+  return `record ${record?.name ?? ""} (${record?.type ?? ""}) in zone ${zone}`;
+}
+
+/** One row per set identifier of a weighted record, in the plan's order: its weight now and after, or "unchanged" after when the step leaves it. */
+function weightTable(record: PlannedRecord | undefined): NonNullable<StepDescription["table"]> {
+  const changed = new Map((record?.changes ?? []).map((change) => [change.before.set_identifier ?? "", change]));
+  const others = new Map((record?.others ?? []).map((other) => [other.set_identifier, other.weight]));
+  return {
+    columns: ["Set identifier", "Now", "After"],
+    rows: (record?.set_identifiers ?? []).map((set) => {
+      const change = changed.get(set);
+      if (change) return [set, String(change.before.weight ?? ""), String(change.after.weight ?? "")];
+      return [set, String(others.get(set) ?? ""), "unchanged"];
+    }),
   };
 }
 
@@ -576,6 +616,8 @@ function describeAction(step: PlanStep): StepDescription {
       return { ...base, ...lambdaInvokeWords(step), unreadable };
     case "github-workflow":
       return { ...base, ...githubWorkflowWords(step), unreadable };
+    case "http-request":
+      return { ...base, ...httpRequestWords(step), unreadable };
     case "restore-lambda": {
       const restore = step.restore_lambda;
       return {
@@ -640,6 +682,62 @@ function describeAction(step: PlanStep): StepDescription {
           `Run #${restore?.source_run ?? ""} switched it to origin ${restore?.set_origin ?? ""}${group(restore?.set_group)}.`,
           "If somebody switched it since, it is left as it is.",
         ],
+        unreadable,
+      };
+    }
+    case "route53-record": {
+      const record = step.route53;
+      const where = recordWhere(record);
+      const account = withAccount(record?.account, "changed");
+      if (record?.unchanged) {
+        if (record.mode === "alias") {
+          const target = record.changes?.[0]?.after.alias_target?.dns_name;
+          return {
+            ...base,
+            headline: target
+              ? `The record already points at "${target}"; the step changes nothing`
+              : "The record already points at its new target; the step changes nothing",
+            details: [NOT_RESTORED],
+            unreadable,
+          };
+        }
+        return {
+          ...base,
+          headline: `The record already has these weights; the step changes nothing: ${where}${account}`,
+          table: weightTable(record),
+          details: [NOT_RESTORED],
+          unreadable,
+        };
+      }
+      if (record?.mode === "alias") {
+        const change = record.changes?.[0];
+        return {
+          ...base,
+          headline: `Change the alias target of ${where}${account} from "${change?.before.alias_target?.dns_name ?? ""}" to "${change?.after.alias_target?.dns_name ?? ""}"`,
+          details: ["Restore points it back, unless somebody changed it since."],
+          unreadable,
+        };
+      }
+      return {
+        ...base,
+        headline: `Change the weights of ${where}${account}`,
+        table: weightTable(record),
+        details: ["Restore puts the weights back, unless somebody changed them since."],
+        unreadable,
+      };
+    }
+    case "restore-route53-record": {
+      const record = step.route53;
+      const source = step.restore_route53;
+      const isAlias = record?.mode === "alias";
+      const details = isAlias
+        ? [`Points at "${record.changes?.[0]?.before.alias_target?.dns_name ?? ""}" now, "${record.changes?.[0]?.after.alias_target?.dns_name ?? ""}" after.`]
+        : [];
+      return {
+        ...base,
+        headline: `Put ${recordWhere(record)} back as it was before run #${source?.source_run ?? ""}${withAccount(record?.account, "changed")}`,
+        table: isAlias ? undefined : weightTable(record),
+        details: [...details, `The plan fails, and nothing is touched, if the record changed since run #${source?.source_run ?? ""}.`],
         unreadable,
       };
     }

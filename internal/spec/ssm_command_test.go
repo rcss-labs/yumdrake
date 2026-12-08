@@ -173,7 +173,7 @@ func TestSSMCommandRefusedFields(t *testing.T) {
 		name, field, fragment string
 	}{
 		{"retry", "retry: {attempts: 2}", "retry is not allowed on ssm-command steps: repeating them is not known to be safe"},
-		{"secrets", "secrets: {T: npm_token}", "secrets is only allowed on run-code steps"},
+		{"secrets", "secrets: {T: npm_token}", "secrets is only allowed on run-code and http-request steps"},
 		{"outputs", "outputs: [tag]", "outputs is only allowed on run-code steps"},
 		{"do", "do: start", "do is only allowed on"},
 	}

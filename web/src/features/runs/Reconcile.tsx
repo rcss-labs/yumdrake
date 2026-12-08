@@ -63,12 +63,18 @@ export function intendedOperation(leg: RunLeg, use: string): string {
       return `Call ${leg.service}'s Lambda function (check its log in CloudWatch to see whether it ran: the call is never repeated)`
     case 'github-workflow':
       return `Start a GitHub workflow for ${leg.service} (open the workflow's runs in GitHub: if a run of it started by Yumdrake exists, the start went through and it must not be started again)`
+    case 'http-request':
+      return `Send an HTTP request for ${leg.service} (look at the other system to see whether it was received: the request is never sent again, and Check again only settles an answer that was recorded)`
     case 'restore-lambda':
       return `Point the alias of ${leg.service}'s Lambda function back (check where the alias points in the Lambda console)`
     case 'cf-origin':
       return `Switch the origin of a behaviour of ${leg.service}'s CloudFront distribution (check the behaviour's origin and the distribution's status in the CloudFront console)`
     case 'restore-cf-origin':
       return `Point the behaviour of ${leg.service}'s CloudFront distribution back at its previous origin (check the behaviour's origin in the CloudFront console)`
+    case 'route53-record':
+      return `Change the weights or alias target of a Route 53 record of ${leg.service} (check the record in the Route 53 console)`
+    case 'restore-route53-record':
+      return `Put the Route 53 record of ${leg.service} back as it was before the run (check the record in the Route 53 console)`
     case 'cf-invalidation':
       return `Invalidate the CloudFront cache for ${leg.service}`
     default:

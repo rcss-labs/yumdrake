@@ -345,3 +345,59 @@ func TestAFailedAfterwardsRunIsTheRestoreSourceOfAnEcsService(t *testing.T) {
 		t.Errorf("restore source = run %d, want run %d (the failed-afterwards run), not the older run %d", got, afterwards, older)
 	}
 }
+
+// A record change is the restore source of a service for both the route53-record
+// step and its restore, whether or not the leg went on to succeed; a change that
+// is only intended on a leg that failed is not (it may never have been made).
+func TestARecordChangeIsTheRestoreSourceOfAServiceAndItsIntentIsRead(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := newPool(t)
+	fx := newRunFixture(t, pool)
+
+	insert := func(env, use, legState, opState string) int64 {
+		run := fx.run("failed")
+		run.Environment = env
+		steps := []RunStep{{Name: "shift", Use: use, GroupID: "g", Position: 0, Needs: []byte(`[]`)}}
+		zero := int64(0)
+		created, err := InsertRun(ctx, pool, run, steps, []Leg{{StepID: &zero, Kind: "step", Service: "web-record", State: legState}})
+		if err != nil {
+			t.Fatalf("InsertRun: %v", err)
+		}
+		legs, err := LegsOfRun(ctx, pool, created.ID)
+		if err != nil || len(legs) != 1 {
+			t.Fatalf("legs = %v (%v)", legs, err)
+		}
+		if opState != "" {
+			if _, err := pool.Exec(ctx, `INSERT INTO operations (leg_id, seq, name, key, intent, state, at) VALUES ($1, 1, 'change-record', 'change-record:1', $2::jsonb, $3, now())`,
+				legs[0].ID, `{"zone":"Z1","account":"111122223333","name":"app.example.com","type":"A","mode":"weighted","changes":[]}`, opState); err != nil {
+				t.Fatalf("operation: %v", err)
+			}
+		}
+		return created.ID
+	}
+	failedAfterChange := insert("rec-env-failed", "route53-record", "failed", "done")
+	restoreRun := insert("rec-env-restore", "restore-route53-record", "succeeded", "done")
+	onlyIntended := insert("rec-env-intended", "route53-record", "failed", "intended")
+	confirmed := insert("rec-env-confirmed", "route53-record", "succeeded", "intended")
+	unchanged := insert("rec-env-unchanged", "route53-record", "succeeded", "")
+
+	ops, err := AppliedStepIntents(ctx, pool, failedAfterChange, "change-record")
+	if err != nil || len(ops) != 1 || ops[0].Use != "route53-record" || !strings.Contains(string(ops[0].Intent), `"app.example.com"`) {
+		t.Fatalf("AppliedStepIntents = %+v (%v)", ops, err)
+	}
+	sources, err := RestoreSources(ctx, pool, "web-record")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for env, want := range map[string]int64{"rec-env-failed": failedAfterChange, "rec-env-restore": restoreRun, "rec-env-confirmed": confirmed} {
+		if got := sources[env]; got.RunID != want {
+			t.Errorf("restore source of %s = %+v, want run %d", env, got, want)
+		}
+	}
+	for _, env := range []string{"rec-env-intended", "rec-env-unchanged"} {
+		if got, ok := sources[env]; ok {
+			t.Errorf("%s has restore source %+v (runs %d, %d changed nothing known), want none", env, got, onlyIntended, unchanged)
+		}
+	}
+}

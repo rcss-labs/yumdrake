@@ -116,6 +116,8 @@ func deploySteps(r Registrar, f *fakes) {
 		{"cf-invalidation", "asking the pretend distribution to invalidate its paths", "the invalidation is complete"},
 		{"cf-origin", "pointing a behaviour of the pretend distribution at another origin", "the pretend distribution is deployed"},
 		{"restore-cf-origin", "pointing the pretend behaviour back at its previous origin", "the pretend behaviour is back"},
+		{"route53-record", "shifting the pretend record's weights or alias target", "the pretend record is in sync"},
+		{"restore-route53-record", "putting the pretend record back", "the pretend record is back"},
 		{"ec2-action", "starting, stopping or rebooting the pretend instances", "the pretend instances are in the wanted state"},
 		{"rds-action", "stopping, starting, rebooting or taking a snapshot of the pretend databases", "the pretend databases are in the wanted state"},
 		{"ssm-command", "running the command on the pretend instances", "every pretend instance ran the command"},
@@ -126,6 +128,7 @@ func deploySteps(r Registrar, f *fakes) {
 		{"log-check", "watching the pretend service's log", "the pretend log stayed quiet for the whole watch"},
 		{"lambda-deploy", "updating the code of the pretend function", "the pretend function runs the new code"},
 		{"lambda-invoke", "calling the pretend function", "the pretend function answered"},
+		{"http-request", "sending the pretend request", "the pretend server answered with the expected status"},
 		{"github-workflow", "starting the pretend workflow and waiting for its run", "the pretend workflow run succeeded"},
 		{"restore-lambda", "pointing the pretend function's alias back", "the pretend alias is back"},
 	} {

@@ -1,7 +1,11 @@
 package runnerapp
 
 import (
+	"crypto/x509"
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"sync"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -10,9 +14,13 @@ import (
 
 	"context"
 	"fmt"
+	"github.com/rcss-labs/yumdrake/internal/config"
+	"github.com/rcss-labs/yumdrake/internal/hostrules"
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/runner/runnertest"
+	"github.com/rcss-labs/yumdrake/internal/safenet"
 	"github.com/rcss-labs/yumdrake/internal/spec"
+	"github.com/rcss-labs/yumdrake/internal/steps/httprequest"
 	"github.com/rcss-labs/yumdrake/internal/steps/lambdainvoke"
 	"github.com/rcss-labs/yumdrake/internal/steps/outputguard"
 	"github.com/rcss-labs/yumdrake/internal/steps/resolve"
@@ -124,6 +132,79 @@ func TestTheRegisteredLambdaInvokeMasksTheAnswerAndReadsEachSecretOnce(t *testin
 	}
 	if sm.reads != 1 {
 		t.Errorf("the secret was read %d times, want once for the leg", sm.reads)
+	}
+}
+
+// A registered http-request executor reads the step's secret, sends it, and
+// masks an answer that echoes it before it is logged or stored.
+func TestTheRegisteredHTTPRequestMasksAnEchoedSecretAndReadsItFromTheRunnersIdentity(t *testing.T) {
+	var seen string
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = r.Header.Get("Authorization")
+		_, _ = io.WriteString(w, "you sent "+r.Header.Get("Authorization")) //nolint:gosec // a test server that echoes on purpose, as plain text
+	}))
+	t.Cleanup(srv.Close)
+	allow, err := hostrules.Parse([]string{"intranet.test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Runner{HTTPRequestAllow: allow}
+	sm := &secretsManager{}
+	roots := x509.NewCertPool()
+	roots.AddCert(srv.Certificate())
+	deps := httpRequestDeps(httprequest.Deps{Network: safenet.Network{AllowLoopback: true}, RootCAs: roots}, cfg, sm)
+	if !deps.Network.PrivateAllow.MatchHost("intranet.test") {
+		t.Error("YUMDRAKE_HTTP_REQUEST_ALLOW does not reach the executor's network rules")
+	}
+	if deps.Secrets == nil || deps.Masker == nil {
+		t.Fatalf("deps = %+v: the secrets reader and the masker are not wired", deps)
+	}
+	registered := recordingRegistrar{}
+	guardingRegistrar{Registrar: registered, secrets: outputguard.SecretCheck(runcode.RunSecretCheck(sm))}.Register("http-request", httprequest.New(deps))
+
+	m := manifest.Manifest{Services: []manifest.Service{{Name: "orders", Steps: []manifest.StepPlan{
+		{Name: "tell", Use: "http-request", Method: "POST", URL: srv.URL + "/api", ExpectStatus: 200,
+			Secrets: []manifest.PlannedSecret{{Env: "Authorization", Name: "pw", ARN: "arn:aws:secretsmanager:eu-west-1:123456789012:secret:yumdrake-jobs/pw-AbC123"}}},
+	}}}}
+	raw, _ := json.Marshal(m)
+	task := queue.Claimed{
+		Leg:  store.Leg{ID: 1, Kind: "step", Service: "orders"},
+		Run:  store.Run{ID: 1, AWSAccount: "123456789012", Manifest: raw},
+		Step: &store.RunStep{Name: "tell", Use: "http-request"},
+	}
+	env := &runnertest.Env{Attempt: 1}
+	out := registered["http-request"].Execute(context.Background(), env, task)
+	if out.State != "succeeded" {
+		t.Fatalf("outcome = %+v", out)
+	}
+	if seen != "hunter2-value" {
+		t.Errorf("the server saw Authorization %q: the secret is sent as it is", seen)
+	}
+	var texts []string
+	for _, line := range env.Lines() {
+		texts = append(texts, line.Text)
+	}
+	for _, op := range env.OpsSnapshot() {
+		texts = append(texts, string(op.Result))
+	}
+	for _, value := range out.Outputs {
+		texts = append(texts, value)
+	}
+	if all := strings.Join(texts, "\n"); strings.Contains(all, "hunter2-value") || !strings.Contains(all, "you sent ***") {
+		t.Errorf("the echoed secret is not masked everywhere:\n%s", all)
+	}
+}
+
+// Once the outputs of http-request are declared (spec.FixedOutputs) the
+// registrar guards it like every action that has them.
+func TestHTTPRequestIsBehindTheOutputGuard(t *testing.T) {
+	if len(spec.FixedOutputs("http-request", "")) == 0 {
+		t.Skip("the outputs of http-request are not declared yet")
+	}
+	registered := recordingRegistrar{}
+	guardingRegistrar{Registrar: registered}.Register("http-request", plainExecutor{})
+	if shared, ok := registered["http-request"].(sharedSecretRead); !ok || !strings.Contains(fmt.Sprintf("%T", shared.inner), "outputguard.") {
+		t.Errorf("http-request is registered as %T, not behind the output guard", registered["http-request"])
 	}
 }
 

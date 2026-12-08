@@ -570,6 +570,68 @@ describe("describeStep for the lambda steps", () => {
     ]);
   });
 
+  it("words an http-request with what is sent, what is expected and that it is sent once", () => {
+    const words = describeStep(
+      step({
+        use: "http-request",
+        method: "POST",
+        url: "https://status.example.com/api/maintenance",
+        headers: { "X-Source": "yumdrake-prod", "X-Alpha": "1" },
+        secrets: [{ env: "Authorization", name: "status_page_token", arn: "arn:aws:secretsmanager:eu-west-1:111111111111:secret:x" }],
+        body: '{"state":"started"}',
+        expect_status: 201,
+        expect_text: "ok",
+      }),
+    );
+    expect(words.headline).toBe("POST https://status.example.com/api/maintenance");
+    expect(words.details).toEqual([
+      "X-Alpha: 1",
+      "X-Source: yumdrake-prod",
+      "Authorization ← secret status_page_token",
+      'Body: {"state":"started"}',
+      'Expected: status 201 and the answer contains "ok".',
+      "Sent once; an unanswered request is never repeated.",
+      "It cannot be restored: to undo it, write the opposite request in on_failure.",
+    ]);
+  });
+
+  it("words an http-request with no body or headers", () => {
+    const bare = describeStep(step({ use: "http-request", method: "DELETE", url: "https://x.example.com/w", expect_status: 200 }));
+    expect(bare.details).toEqual([
+      "No body is sent.",
+      "Expected: status 200.",
+      "Sent once; an unanswered request is never repeated.",
+      "It cannot be restored: to undo it, write the opposite request in on_failure.",
+    ]);
+  });
+
+  it("shows a filled-in body with its output exactly as it will be sent", () => {
+    const filled = describeStep(
+      step({ use: "http-request", method: "PUT", url: "https://x.example.com/w", body: '{"id":"{steps.build.id}"}', fill_in: ["body"], expect_status: 200 }),
+    );
+    expect(filled.details).toContain('Body: {"id":"{steps.build.id}"}');
+    expect(filled.details).toContain("body: filled in during the run");
+  });
+
+  it("keeps every brace of a nested body that reads an output", () => {
+    const nested = describeStep(
+      step({ use: "http-request", method: "POST", url: "https://x.example.com/w", body: '{"a":{"id":"{steps.b.id}"}}', fill_in: ["body"], expect_status: 200 }),
+    );
+    expect(nested.details).toContain('Body: {"a":{"id":"{steps.b.id}"}}');
+  });
+
+  it("says status 200 when an http-request sets no expect_status", () => {
+    const defaulted = describeStep(step({ use: "http-request", method: "GET", url: "https://x.example.com/w" }));
+    expect(defaulted.details).toContain("Expected: status 200.");
+  });
+
+  it("quotes the expected text as a JSON string", () => {
+    const quoted = describeStep(
+      step({ use: "http-request", method: "GET", url: "https://x.example.com/w", expect_status: 200, expect_text: 'say "ok"' }),
+    );
+    expect(quoted.details).toContain('Expected: status 200 and the answer contains "say \\"ok\\"".');
+  });
+
   it("words a switch of an origin, one that changes nothing and its restore", () => {
     const arn = "arn:aws:cloudfront::999999999999:distribution/E1";
     const words = describeStep(
@@ -706,6 +768,125 @@ describe("describeStep for rds-action", () => {
     expect(describeStep(step({ do: "stop", unreadable: true })).unreadable).toBe(
       "The plan could not read what this step works on; see the failed checks.",
     );
+  });
+});
+
+describe("describeStep for the route53-record steps", () => {
+  const step = (over: Partial<PlanStep>): PlanStep => ({ name: "shift", use: "route53-record", ...over });
+  const zone = { zone: "Z1", zone_name: "example.com", private: false, account: "999999999999", name: "app.example.com", type: "A" };
+
+  it("words a weight shift with every set identifier now and after, and says the others stay", () => {
+    const words = describeStep(
+      step({
+        route53: {
+          ...zone,
+          mode: "weights",
+          changes: [
+            { before: { set_identifier: "blue", weight: 100 }, after: { set_identifier: "blue", weight: 0 } },
+            { before: { set_identifier: "green", weight: 0 }, after: { set_identifier: "green", weight: 100 } },
+          ],
+          set_identifiers: ["blue", "green", "red"],
+          others: [{ set_identifier: "red", weight: 50 }],
+        },
+      }),
+    );
+    expect(words.headline).toBe("Change the weights of record app.example.com (A) in zone example.com (Z1, public) (changed with account 999999999999)");
+    expect(words.table).toEqual({
+      columns: ["Set identifier", "Now", "After"],
+      rows: [
+        ["blue", "100", "0"],
+        ["green", "0", "100"],
+        ["red", "50", "unchanged"],
+      ],
+    });
+    expect(words.details).toEqual(["Restore puts the weights back, unless somebody changed them since."]);
+  });
+
+  it("words a change of alias target from the old target to the new one", () => {
+    const target = (dns: string) => ({ dns_name: dns, hosted_zone_id: "Z2", evaluate_target_health: false });
+    const words = describeStep(
+      step({
+        route53: {
+          ...zone,
+          private: true,
+          account: "999999999999",
+          mode: "alias",
+          changes: [{ before: { alias_target: target("blue.elb.example.com") }, after: { alias_target: target("green.elb.example.com") } }],
+        },
+      }),
+    );
+    expect(words.headline).toBe(
+      'Change the alias target of record app.example.com (A) in zone example.com (Z1, private) (changed with account 999999999999) from "blue.elb.example.com" to "green.elb.example.com"',
+    );
+  });
+
+  it("says a weight step that changes nothing names the record, zone and account, and lists every set unchanged", () => {
+    const words = describeStep(
+      step({ route53: { ...zone, mode: "weights", unchanged: true, set_identifiers: ["blue", "green"], others: [{ set_identifier: "blue", weight: 0 }, { set_identifier: "green", weight: 100 }] } }),
+    );
+    expect(words.headline).toBe(
+      "The record already has these weights; the step changes nothing: record app.example.com (A) in zone example.com (Z1, public) (changed with account 999999999999)",
+    );
+    expect(words.table).toEqual({
+      columns: ["Set identifier", "Now", "After"],
+      rows: [
+        ["blue", "0", "unchanged"],
+        ["green", "100", "unchanged"],
+      ],
+    });
+    expect(words.details).toEqual(["Not covered by Restore."]);
+  });
+
+  it("says an alias step that changes nothing names the target it already has", () => {
+    const target = { dns_name: "green.elb.example.com", hosted_zone_id: "Z2", evaluate_target_health: false };
+    const words = describeStep(
+      step({ route53: { ...zone, mode: "alias", unchanged: true, changes: [{ before: { alias_target: target }, after: { alias_target: target } }] } }),
+    );
+    expect(words.headline).toBe('The record already points at "green.elb.example.com"; the step changes nothing');
+    expect(words.details).toEqual(["Not covered by Restore."]);
+  });
+
+  it("words a restore of a record: the run it undoes and what it puts back", () => {
+    const words = describeStep(
+      step({
+        use: "restore-route53-record",
+        route53: {
+          ...zone,
+          mode: "weights",
+          changes: [
+            { before: { set_identifier: "blue", weight: 0 }, after: { set_identifier: "blue", weight: 100 } },
+            { before: { set_identifier: "green", weight: 100 }, after: { set_identifier: "green", weight: 0 } },
+          ],
+          set_identifiers: ["blue", "green"],
+        },
+        restore_route53: { source_run: 7, source_step: "shift" },
+      }),
+    );
+    expect(words.headline).toBe("Put record app.example.com (A) in zone example.com (Z1, public) back as it was before run #7 (changed with account 999999999999)");
+    expect(words.table).toEqual({
+      columns: ["Set identifier", "Now", "After"],
+      rows: [
+        ["blue", "0", "100"],
+        ["green", "100", "0"],
+      ],
+    });
+    expect(words.details).toEqual(["The plan fails, and nothing is touched, if the record changed since run #7."]);
+  });
+
+  it("words a restore of an alias target: the target it has now, then the one it goes back to", () => {
+    const target = (dns: string) => ({ dns_name: dns, hosted_zone_id: "Z2", evaluate_target_health: false });
+    const words = describeStep(
+      step({
+        use: "restore-route53-record",
+        route53: {
+          ...zone,
+          mode: "alias",
+          changes: [{ before: { alias_target: target("green.elb.example.com") }, after: { alias_target: target("blue.elb.example.com") } }],
+        },
+        restore_route53: { source_run: 7, source_step: "shift" },
+      }),
+    );
+    expect(words.details[0]).toBe('Points at "green.elb.example.com" now, "blue.elb.example.com" after.');
   });
 });
 

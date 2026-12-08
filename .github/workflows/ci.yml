@@ -160,8 +160,8 @@ jobs:
           key: go-cli-dist-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
 
   # The integration and end-to-end suites run in parallel shards, each with its own services, so no job takes more
-  # than a few minutes. scripts/go-test-shard.sh assigns tests to shards by name; shard 0 also runs every test no
-  # other shard owns, so new packages and tests are picked up without editing this list.
+  # than a few minutes. scripts/go-test-shard.sh assigns tests to shards by name; shard 0 also runs every Example
+  # and Fuzz seed corpus, so new packages and tests are picked up without editing this list.
   integration:
     needs: changes
     if: needs.changes.outputs.code == 'true'

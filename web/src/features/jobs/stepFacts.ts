@@ -29,6 +29,10 @@ function actionFacts(step: JobStep): string[] {
   if (step.alias) facts.push(`Alias: ${step.alias}`);
   if (step.payload) facts.push(`Payload: ${step.payload}`);
   if (step.qualifier) facts.push(`Qualifier: ${step.qualifier}`);
+  if (step.method) facts.push(`Method: ${step.method}`);
+  for (const [name, value] of Object.entries(step.headers ?? {}))
+    facts.push(`Header: ${name}: ${value}`);
+  if (step.body) facts.push(`Body: ${step.body}`);
   if (step.use !== "log-check" && (step.min || step.max || step.desired))
     facts.push(
       `Sets: ${[step.min && `min ${step.min}`, step.max && `max ${step.max}`, step.desired && `desired ${step.desired}`].filter(Boolean).join(", ")}`,
@@ -81,6 +85,18 @@ function actionFacts(step: JobStep): string[] {
   if (step.distribution) facts.push(`Distribution: ${step.distribution}`);
   if (step.behaviour) facts.push(`Behaviour: ${step.behaviour}`);
   if (step.origin) facts.push(`Switches to origin: ${step.origin}`);
+  if (step.zone) facts.push(`Zone: ${step.zone}${account(step.zone_account)}`);
+  if (step.record) facts.push(`Record: ${step.record} (${step.type ?? ""})`);
+  if (step.weights)
+    facts.push(
+      `Weights: ${Object.entries(step.weights)
+        .map(([set, weight]) => `${set} ${weight}`)
+        .join(", ")}`,
+    );
+  if (step.alias_target)
+    facts.push(
+      `Alias target: ${step.alias_target.name}, zone ${step.alias_target.zone}, evaluate target health ${step.alias_target.evaluate_target_health ? "yes" : "no"}`,
+    );
   if (step.paths && step.paths.length > 0)
     facts.push(`Invalidates: ${list(step.paths)}`);
   if (step.health) facts.push("Checks the health address of each service");

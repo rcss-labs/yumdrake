@@ -26,6 +26,11 @@ passable_role_arns = [
 # cloudfront_distribution_arns = ["arn:aws:cloudfront::TARGET-ACCOUNT-ID:distribution/REPLACE-ME"]
 # enable_cf_origin             = true  # cf-origin: read and replace the configuration of the distributions above
 
+# Route 53 jobs (route53-record); leave out what no job uses.
+# route53_hosted_zone_ids = ["REPLACE-ME-ZONE-ID"]  # the zone IDs only, not ARNs
+# route53_record_names    = ["app.example.com"]     # lower case, no trailing dot; empty allows every record of the zones
+# enable_route53_record   = true
+
 
 # Jobs that copy an image into this account's repositories, or out of them (ecr-promote); leave out what no job uses.
 # enable_ecr_promote                      = true

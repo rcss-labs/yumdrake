@@ -83,3 +83,23 @@ func TestOrchestratorReadsWebhookAllow(t *testing.T) {
 		t.Errorf("a bad entry: err = %v", err)
 	}
 }
+
+func TestRunnerReadsHTTPRequestAllow(t *testing.T) {
+	cfg, err := LoadRunner(runnerEnvFrom(requiredEnv()))
+	if err != nil || !cfg.HTTPRequestAllow.Empty() {
+		t.Fatalf("unset: %v, %+v", err, cfg.HTTPRequestAllow)
+	}
+	env := requiredEnv()
+	env["YUMDRAKE_HTTP_REQUEST_ALLOW"] = "10.20.0.0/16, *.corp.example.com"
+	cfg, err = LoadRunner(runnerEnvFrom(env))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.HTTPRequestAllow.MatchAddr(netip.MustParseAddr("10.20.1.1")) || !cfg.HTTPRequestAllow.MatchHost("hooks.corp.example.com") {
+		t.Error("the allow list was not read")
+	}
+	env["YUMDRAKE_HTTP_REQUEST_ALLOW"] = "http://nope"
+	if _, err := LoadRunner(runnerEnvFrom(env)); err == nil || !strings.Contains(err.Error(), "YUMDRAKE_HTTP_REQUEST_ALLOW") {
+		t.Errorf("a bad entry: %v", err)
+	}
+}

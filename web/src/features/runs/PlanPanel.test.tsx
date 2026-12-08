@@ -333,6 +333,41 @@ describe("PlanPanel", () => {
     expect(within(row).getAllByRole("cell")[2]).toHaveTextContent("–");
   });
 
+  it("shows a weight shift as a table: each set identifier now and after, the others unchanged", async () => {
+    const plan = mockState().plans[runIds.planned]!;
+    plan.services[0]!.steps = [
+      {
+        name: "shift",
+        use: "route53-record",
+        route53: {
+          zone: "Z1",
+          zone_name: "example.com",
+          private: false,
+          account: "999999999999",
+          name: "app.example.com",
+          type: "A",
+          mode: "weights",
+          changes: [
+            { before: { set_identifier: "blue", weight: 100 }, after: { set_identifier: "blue", weight: 0 } },
+            { before: { set_identifier: "green", weight: 0 }, after: { set_identifier: "green", weight: 100 } },
+          ],
+          set_identifiers: ["blue", "green", "red"],
+          others: [{ set_identifier: "red", weight: 50 }],
+        },
+      },
+    ];
+    await renderPlan(runIds.planned);
+    const table = screen.getByRole("table", { name: "Weights" });
+    const cellsOf = (identifier: string) =>
+      within(within(table).getByRole("row", { name: new RegExp(`^${identifier}\\b`) }))
+        .getAllByRole("cell")
+        .map((cell) => cell.textContent);
+    expect(cellsOf("blue")).toEqual(["blue", "100", "0"]);
+    expect(cellsOf("green")).toEqual(["green", "0", "100"]);
+    expect(cellsOf("red")).toEqual(["red", "50", "unchanged"]);
+    expect(within(table).getByRole("columnheader", { name: "After" })).toBeInTheDocument();
+  });
+
   it('labels a deploy "From" and "To"', async () => {
     await renderPlan(runIds.planned);
     expect(

@@ -143,6 +143,28 @@ function StepEntry({ step }: { step: PlanStep }) {
           </>
         )}
       </p>
+      {words.table && (
+        <table aria-label="Weights">
+          <thead>
+            <tr>
+              {words.table.columns.map((column) => (
+                <th key={column} scope="col">
+                  {column}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {words.table.rows.map((row) => (
+              <tr key={row[0]}>
+                {row.map((cell, index) => (
+                  <td key={index}>{cell}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
       {words.details.map((detail) => (
         <p key={detail} className="plan-step-line plan-old">
           {detail}

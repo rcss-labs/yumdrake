@@ -26,6 +26,10 @@ locals {
   has_site_buckets  = length(var.site_bucket_names) > 0
   has_distributions = length(var.cloudfront_distribution_arns) > 0
 
+  route53_zone_arns = [for zone_id in var.route53_hosted_zone_ids : "arn:${local.partition}:route53:::hostedzone/${zone_id}"]
+  has_route53_zones = length(var.route53_hosted_zone_ids) > 0
+  has_route53_names = length(var.route53_record_names) > 0
+
   # ec2-action and asg-action find their targets by tag in any region of this account.
   ec2_instance_arns = ["arn:${local.partition}:ec2:*:${local.account_id}:instance/*"]
   asg_group_arns    = ["arn:${local.partition}:autoscaling:*:${local.account_id}:autoScalingGroup:*:autoScalingGroupName/*"]
@@ -271,6 +275,46 @@ data "aws_iam_policy_document" "deployment" {
       sid       = "SwitchOriginsOfNamedDistributions"
       actions   = ["cloudfront:GetDistributionConfig", "cloudfront:GetDistribution", "cloudfront:UpdateDistribution"]
       resources = var.cloudfront_distribution_arns
+    }
+  }
+
+  # route53-record: read the records of the named zones (the plan and the restore read them first).
+  dynamic "statement" {
+    for_each = var.enable_route53_record && local.has_route53_zones ? [1] : []
+    content {
+      sid       = "ReadRecordsOfNamedHostedZones"
+      actions   = ["route53:GetHostedZone", "route53:ListResourceRecordSets"]
+      resources = local.route53_zone_arns
+    }
+  }
+
+  # route53-record: change the records of the named zones. Without route53_record_names
+  # the role may change every record of those zones, so the condition is set only when names are given.
+  dynamic "statement" {
+    for_each = var.enable_route53_record && local.has_route53_zones ? [1] : []
+    content {
+      sid       = "ChangeRecordsOfNamedHostedZones"
+      actions   = ["route53:ChangeResourceRecordSets"]
+      resources = local.route53_zone_arns
+
+      dynamic "condition" {
+        for_each = local.has_route53_names ? [1] : []
+        content {
+          test     = "ForAllValues:StringEquals"
+          variable = "route53:ChangeResourceRecordSetsNormalizedRecordNames"
+          values   = var.route53_record_names
+        }
+      }
+    }
+  }
+
+  # route53-record: wait for Route 53 to apply a change. GetChange has no finer resource.
+  dynamic "statement" {
+    for_each = var.enable_route53_record && local.has_route53_zones ? [1] : []
+    content {
+      sid       = "WaitForRoute53Changes"
+      actions   = ["route53:GetChange"]
+      resources = ["arn:${local.partition}:route53:::change/*"]
     }
   }
 

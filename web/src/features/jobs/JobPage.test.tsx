@@ -453,6 +453,36 @@ describe("the job page", () => {
     expect(within(e2e).getByText("Input: version={version}")).toBeInTheDocument();
   });
 
+  it("lists the fields of an http-request step, with the secret header named and no value", async () => {
+    makeTwoGroupJob();
+    mockState().jobs.find((job) => job.id === 1)!.definition!.steps.push({
+      name: "status-page",
+      use: "http-request",
+      group: "backends",
+      max_parallel: 0,
+      timeout: 30_000_000_000,
+      method: "POST",
+      url: "https://status.example.com/api/maintenance",
+      headers: { "X-Source": "yumdrake-{env}", "X-Alpha": "1" },
+      secrets: { Authorization: "status_page_token" },
+      body: '{"state":"started"}',
+      expect_status: 201,
+      expect_text: '"ok":true',
+      needs: [],
+      line: 40,
+    });
+    renderJob("/jobs/deploy-backend?tab=definition");
+    const item = within(await listPanel()).getByRole("listitem", { name: "status-page" });
+    expect(within(item).getByText("Method: POST")).toBeInTheDocument();
+    expect(within(item).getByText("URL: https://status.example.com/api/maintenance")).toBeInTheDocument();
+    expect(within(item).getByText("Header: X-Alpha: 1")).toBeInTheDocument();
+    expect(within(item).getByText("Header: X-Source: yumdrake-{env}")).toBeInTheDocument();
+    expect(within(item).getByText("Secret: Authorization ← status_page_token")).toBeInTheDocument();
+    expect(within(item).getByText('Body: {"state":"started"}')).toBeInTheDocument();
+    expect(within(item).getByText("Expects status 201")).toBeInTheDocument();
+    expect(within(item).getByText('Expects text: "ok":true')).toBeInTheDocument();
+  });
+
   it("words the fields of an ecs-run-task and an ecs-scale step", async () => {
     makeTwoGroupJob();
     const steps = mockState().jobs.find((job) => job.id === 1)!.definition!.steps;

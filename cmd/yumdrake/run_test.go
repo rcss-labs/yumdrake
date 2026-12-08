@@ -940,12 +940,90 @@ func TestDescribeStepSaysWhatTheLambdaStepsWillDo(t *testing.T) {
 	}
 }
 
+func TestDescribeStepSaysWhatAnHTTPRequestSendsAndThatItIsSentOnce(t *testing.T) {
+	step := stepmf.StepPlan{
+		Name: "status-page", Use: "http-request", Method: "POST", URL: "https://status.example.com/api/maintenance",
+		Headers: map[string]string{"X-Source": "yumdrake-prod", "X-Alpha": "1"},
+		Secrets: []stepmf.PlannedSecret{
+			{Env: "X-Api-Key", Name: "partner_key", ARN: "arn:aws:secretsmanager:eu-west-1:111111111111:secret:y"},
+			{Env: "Authorization", Name: "status_page_token", ARN: "arn:aws:secretsmanager:eu-west-1:111111111111:secret:x"},
+		},
+		Body:         `{"state":"started"}`,
+		ExpectStatus: 201, ExpectText: "ok",
+	}
+	want := "POST https://status.example.com/api/maintenance\n" +
+		"      X-Alpha: 1\n" +
+		"      X-Source: yumdrake-prod\n" +
+		"      Authorization ← secret status_page_token\n" +
+		"      X-Api-Key ← secret partner_key\n" +
+		"      Body: {\"state\":\"started\"}\n" +
+		"      Expected: status 201 and the answer contains \"ok\".\n" +
+		"      Sent once; an unanswered request is never repeated.\n" +
+		"      It cannot be restored: to undo it, write the opposite request in on_failure."
+	if got := describeStep(step); got != want {
+		t.Errorf("describeStep = %q, want %q", got, want)
+	}
+
+	bare := stepmf.StepPlan{Name: "close", Use: "http-request", Method: "DELETE", URL: "https://status.example.com/w", ExpectStatus: 200}
+	got := describeStep(bare)
+	for _, fragment := range []string{"DELETE https://status.example.com/w", "No body is sent.", "Expected: status 200.", "Sent once; an unanswered request is never repeated."} {
+		if !strings.Contains(got, fragment) {
+			t.Errorf("describeStep = %q, want it to contain %q", got, fragment)
+		}
+	}
+
+	later := stepmf.StepPlan{Name: "close", Use: "http-request", Method: "PUT", URL: "https://x.example.com/w", Body: `{"id":"{steps.build.id}"}`, FillIn: []string{"body"}, ExpectStatus: 200}
+	if got := describeStep(later); !strings.Contains(got, `Body: {"id":"{steps.build.id}"}`) {
+		t.Errorf("describeStep = %q, want the output shown as written", got)
+	}
+
+	nested := stepmf.StepPlan{Name: "close", Use: "http-request", Method: "POST", URL: "https://x.example.com/w", Body: `{"a":{"id":"{steps.b.id}"}}`, FillIn: []string{"body"}, ExpectStatus: 200}
+	if got := describeStep(nested); !strings.Contains(got, `Body: {"a":{"id":"{steps.b.id}"}}`) {
+		t.Errorf("describeStep = %q, want every brace of the nested body kept", got)
+	}
+}
+
 func TestDescribeRunTaskWithoutEntrypointIsUnchanged(t *testing.T) {
 	got := describeStep(stepmf.StepPlan{Name: "migrate", Use: "ecs-run-task", Command: []string{"./manage"}, Container: "app",
 		TaskDefinition: "arn:aws:ecs:eu-west-1:111122223333:task-definition/web:5"})
 	want := "run [\"./manage\"] in container \"app\"\n      Runs task definition web:5 as it is now\n      " + notRestored
 	if got != want {
 		t.Errorf("describeStep = %q, want %q", got, want)
+	}
+}
+
+// route53Weight returns a pointer to a weight, as the plan's records hold it.
+func route53Weight(weight int64) *int64 { return &weight }
+
+func TestDescribeRecordWeights(t *testing.T) {
+	cases := []struct {
+		name string
+		zone stepmf.PlannedRecord
+		want string
+	}{
+		{"public zone, changed and unchanged sets in set identifier order",
+			stepmf.PlannedRecord{Zone: "Z0123456789ABCDEFGHIJ", ZoneName: "example.com", Account: "111122223333", Name: "app.example.com", Type: "A", Mode: "weights",
+				Changes: []stepmf.RecordChange{
+					{Before: stepmf.Route53Record{SetIdentifier: "blue", Weight: route53Weight(100)}, After: stepmf.Route53Record{SetIdentifier: "blue", Weight: route53Weight(0)}},
+					{Before: stepmf.Route53Record{SetIdentifier: "green", Weight: route53Weight(0)}, After: stepmf.Route53Record{SetIdentifier: "green", Weight: route53Weight(100)}},
+				},
+				SetIdentifiers: []string{"blue", "canary", "green"},
+				Others:         []stepmf.RecordWeight{{SetIdentifier: "canary", Weight: 5}}},
+			"zone example.com (Z0123456789ABCDEFGHIJ, public, account 111122223333)\n      blue 100 -> 0\n      canary 5 unchanged\n      green 0 -> 100"},
+		{"private zone says so",
+			stepmf.PlannedRecord{Zone: "Z9", ZoneName: "corp.internal", Private: true, Account: "111122223333", Name: "api.corp.internal", Type: "A", Mode: "weights",
+				Changes:        []stepmf.RecordChange{{Before: stepmf.Route53Record{SetIdentifier: "a", Weight: route53Weight(50)}, After: stepmf.Route53Record{SetIdentifier: "a", Weight: route53Weight(50)}}},
+				SetIdentifiers: []string{"a"}},
+			"zone corp.internal (Z9, private, account 111122223333)\n      a 50 -> 50"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			zone := tc.zone
+			got := describeStep(stepmf.StepPlan{Name: "shift", Use: "route53-record", Route53: &zone})
+			if got != tc.want {
+				t.Errorf("describeStep = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -980,5 +1058,55 @@ func TestDescribeStepSSMCommand(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestDescribeRecordAlias(t *testing.T) {
+	got := describeStep(stepmf.StepPlan{Name: "point", Use: "route53-record", Route53: &stepmf.PlannedRecord{
+		Zone: "Z0123456789ABCDEFGHIJ", ZoneName: "example.com", Account: "111122223333", Name: "app.example.com", Type: "A", Mode: "alias",
+		Changes: []stepmf.RecordChange{{
+			Before: stepmf.Route53Record{AliasTarget: &stepmf.Route53Alias{DNSName: "blue-lb.eu-west-1.elb.amazonaws.com."}},
+			After:  stepmf.Route53Record{AliasTarget: &stepmf.Route53Alias{DNSName: "green-lb.eu-west-1.elb.amazonaws.com."}},
+		}},
+	}})
+	want := "zone example.com (Z0123456789ABCDEFGHIJ, public, account 111122223333)\n      alias blue-lb.eu-west-1.elb.amazonaws.com. -> green-lb.eu-west-1.elb.amazonaws.com."
+	if got != want {
+		t.Errorf("describeStep = %q, want %q", got, want)
+	}
+}
+
+func TestDescribeRecordUnchanged(t *testing.T) {
+	zone := "zone example.com (Z0123456789ABCDEFGHIJ, public, account 111122223333)"
+	weights := describeStep(stepmf.StepPlan{Name: "shift", Use: "route53-record", Route53: &stepmf.PlannedRecord{
+		Zone: "Z0123456789ABCDEFGHIJ", ZoneName: "example.com", Account: "111122223333", Name: "app.example.com", Type: "A", Mode: "weights", Unchanged: true,
+		SetIdentifiers: []string{"blue", "green"}, Others: []stepmf.RecordWeight{{SetIdentifier: "blue", Weight: 100}, {SetIdentifier: "green", Weight: 0}},
+	}})
+	if want := zone + "\n      the record already has these weights"; weights != want {
+		t.Errorf("weights describeStep = %q, want %q", weights, want)
+	}
+	alias := describeStep(stepmf.StepPlan{Name: "point", Use: "route53-record", Route53: &stepmf.PlannedRecord{
+		Zone: "Z0123456789ABCDEFGHIJ", ZoneName: "example.com", Account: "111122223333", Name: "app.example.com", Type: "A", Mode: "alias", Unchanged: true,
+		Changes: []stepmf.RecordChange{{
+			Before: stepmf.Route53Record{AliasTarget: &stepmf.Route53Alias{DNSName: "green-lb.eu-west-1.elb.amazonaws.com."}},
+			After:  stepmf.Route53Record{AliasTarget: &stepmf.Route53Alias{DNSName: "green-lb.eu-west-1.elb.amazonaws.com."}},
+		}},
+	}})
+	if want := zone + "\n      the record already points at \"green-lb.eu-west-1.elb.amazonaws.com.\""; alias != want {
+		t.Errorf("alias describeStep = %q, want %q", alias, want)
+	}
+}
+
+func TestDescribeRestoreRecord(t *testing.T) {
+	got := describeStep(stepmf.StepPlan{Name: "back", Use: "restore-route53-record",
+		Route53: &stepmf.PlannedRecord{Name: "app.example.com", Type: "A", Mode: "weights", SetIdentifiers: []string{"blue", "green"},
+			Changes: []stepmf.RecordChange{
+				{Before: stepmf.Route53Record{SetIdentifier: "blue", Weight: route53Weight(0)}, After: stepmf.Route53Record{SetIdentifier: "blue", Weight: route53Weight(100)}},
+				{Before: stepmf.Route53Record{SetIdentifier: "green", Weight: route53Weight(100)}, After: stepmf.Route53Record{SetIdentifier: "green", Weight: route53Weight(0)}},
+			}},
+		RestoreRoute53: &stepmf.RestoreRoute53Source{SourceRun: 12, SourceStep: "shift"},
+	})
+	want := "puts record app.example.com back as before run #12 step shift\n      blue 0 -> 100\n      green 100 -> 0"
+	if got != want {
+		t.Errorf("describeStep = %q, want %q", got, want)
 	}
 }

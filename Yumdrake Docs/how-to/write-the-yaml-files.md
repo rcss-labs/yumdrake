@@ -671,6 +671,7 @@ Placeholders work in these fields, and only in these:
 | `lambda-deploy` | `from`, when it is an `s3://` address. |
 | `github-workflow` | `ref` and the values of `inputs`. `repo` and `workflow` are written out. |
 | `lambda-invoke` | `payload`, which is JSON: here `{name}` is a placeholder only when `name` is a var or one of the usual names, and any other brace is JSON. The result must be valid JSON; a var that holds a quote or a brace can break it, and the plan then refuses the step. |
+| `http-request` | `url` (vars, `{env}`, `{service}`, `{version}` and the like, but not `{input.x}` or `{steps.x.y}`), the values of `headers` (also `{input.x}`) and `body`, which is JSON like the `payload` of `lambda-invoke`. `method`, the header names and the secret names are written out. |
 | `asg-action` | `min`, `max` and `desired` with `do: set`. The text must fill in to a whole number from 0 to 10000. |
 | `ecs-scale` | `min`, `max` and `desired`, as for `asg-action`. |
 | `ecs-run-task` | Every item of `command`. |
@@ -679,9 +680,10 @@ Placeholders work in these fields, and only in these:
 | `s3-publish` | `to` and `to_account`. |
 | `cf-invalidation` | `distribution` and every item of `paths`. |
 | `cf-origin` | `distribution`, `behaviour` and `origin`. |
+| `route53-record` | `zone`, `zone_account`, `record`, the `name` of `alias_target` and each weight. |
 | `verify` | `url`. The `url` of a service's `health` block takes only `{env}`, `{label}`, `{service}`, `{account}` and the service's vars (not `{input.x}`, `{version}`, `{run}`, `{steps.x}` or `{param.x}`). The plan still checks that the service's ECS service exists when it has one, also for a job with only health steps. |
 
-The output of an earlier `run-code` step, `{steps.<step>.<name>}`, works only in the values of `env` of `run-code`, `text` of `slack-message`, the items of `command` of `ecs-run-task` and `payload` of `lambda-invoke`, and is filled in when the leg starts, not when the run is planned. See [Pass a value from one step to the next](pass-a-value-from-one-step-to-the-next.md).
+The output of an earlier `run-code` step, `{steps.<step>.<name>}`, works only in the values of `env` of `run-code`, `text` of `slack-message`, the items of `command` of `ecs-run-task`, `payload` of `lambda-invoke` and `body` of `http-request`, and is filled in when the leg starts, not when the run is planned. See [Pass a value from one step to the next](pass-a-value-from-one-step-to-the-next.md).
 
 A path in the workspace (`to` of a get, `from` of a put or a publish, `path`, `keep`) is never filled in. It must be plain text, so that the files a step reads can be matched with the files another step wrote.
 
@@ -1291,6 +1293,45 @@ The call waits for the answer, for `timeout` (default 1 minute, at most 15). A f
 
 The plan checks the workflow, the trigger and the connection's permission, so a missing permission or trigger is a plan problem and not a failure in the middle of a run. The run passes only when the workflow run's conclusion is `success`; its link is in the log, and a failed run lists the failed jobs. A start that got no answer is never sent again, and the leg follows only the run whose id GitHub gave it: without one it lists the runs that could be its own and ends unknown for a person to decide. `retry` is not allowed. Every service of the group gets its own leg and so its own start: use a group with one service for a workflow that should start once. See the [YAML reference](../yaml-reference.md#github-workflow).
 
+### Action: http-request
+
+`http-request` sends one request to another system, so a job can tell a status page that a deploy has started, flip a feature flag or call a webhook. `verify` only reads an address; this step writes.
+
+```yaml
+  - name: status-page
+    use: http-request
+    group: backends
+    method: POST
+    url: "https://status.example.com/api/maintenance"
+    headers: { X-Source: "yumdrake-{env}" }
+    secrets: { Authorization: status_page_token }
+    body: '{"state": "started", "service": "{service}", "version": "{version}"}'
+    expect_status: 201
+    expect_text: '"ok":true'
+    timeout: 30s
+```
+
+| Line | Meaning |
+| --- | --- |
+| `method:` | Required. `POST`, `PUT`, `PATCH` or `DELETE`, in capitals. There is no `GET`: `method "GET" is not allowed on an http-request step: use POST, PUT, PATCH or DELETE (verify is the step that only reads)`. |
+| `url:` | Required. One line, at most 500 characters. `https`, or `http` only when the step has no `secrets`. Vars, `{env}`, `{service}` and `{version}` work; `{input.x}` and `{steps.x.y}` do not, because the address is fixed by the files: put a typed value in the body. A host name only, for the private networks: an address written as an IP, `localhost`, a loopback, link-local or metadata address are refused when the file is read. |
+| `headers:` | Optional. At most 10 plain headers; the value may use placeholders and `{input.x}`. `Host`, `Content-Type`, `Content-Length` and the other headers that belong to the connection are set by Yumdrake (`header "Host" is set by Yumdrake`), and a credential header is refused here: `header "Authorization" carries a credential: put it under secrets`. |
+| `secrets:` | Optional. At most 5 entries of header name to secret name, for example `Authorization: status_page_token`. The secret is one defined under **Admin, Secrets**; its whole value is the header's value, as it is, so store `Bearer abc…` in it when the other side wants a prefix. See [Manage secrets](manage-secrets.md#use-a-secret-in-an-http-request-step). |
+| `body:` | Optional. JSON, at most 6000 characters once filled in, sent with `Content-Type: application/json`. Without it nothing is sent. An input or an output goes inside a JSON string, as in the `payload` of `lambda-invoke`. |
+| `expect_status:` | Optional. One code, default exactly `200`. A `201` that you expect must be written. |
+| `expect_text:` | Optional. Text that the first 1 MiB of the answer must hold, at most 1024 bytes. |
+| `timeout:` | Optional. Default `30s`, at most `5m`. |
+
+The plan shows what will be sent: `POST https://status.example.com/api/maintenance`, the headers, `Authorization ← secret status_page_token`, the body and what is expected. The approver sees everything except the secret's value, which the plan never reads.
+
+**The request is sent once.** There is no `retry`, and nothing sends it again: not a restart of the runner, not a takeover, not **Check again**. A request that was written but got no answer ends **unknown**, because the other side may have received it: `no answer from <url>: the request may have been received, so it was not sent again`. A person then looks at the other system and settles the leg (see [Handle a failed or unknown run](handle-a-failed-or-unknown-run.md)). A `503` or a `429` is an answer, and the step fails with `<url> answered 503, expected 201`; only a new run sends again. A redirect is not followed: a `3xx` is the answer.
+
+**One request for each service.** Like every step, it has one leg for each service of the group, so a group of three services sends three requests. Use a group with one service for a request that should be sent once.
+
+**It cannot be restored.** Yumdrake cannot know what the other side did. To undo it, write the opposite request in `on_failure.steps`, and close a window that every outcome must close in `always` (see the recipe below). Both blocks may use `http-request`.
+
+The answer is available to later steps as `{steps.status-page.status}` and `{steps.status-page.result}` (the first 1024 characters, masked), in the `body` of a later `http-request` and the other fields that read outputs. The address is called from the runner, so it needs a way out to it; a private address needs the operator's `YUMDRAKE_HTTP_REQUEST_ALLOW` (see [Configuration](../configuration.md#runner)). See the [YAML reference](../yaml-reference.md#http-request).
+
 ### Action: s3-action
 
 `s3-action` moves files between S3 and the run's [workspace](#the-workspace), or deletes them from S3. What it does is chosen by `do:`, which has three values: `get`, `put` and `delete`.
@@ -1616,6 +1657,96 @@ The step reads the configuration and sends it back through the AWS SDK built int
 
 A run with a `cf-origin` step can be restored: Restore points the behaviour back at the origin it used before, and only while it still uses the origin the run set. If somebody switched it since, it is left as it is and the restore says so. See [Restore a previous version](restore-a-previous-version.md).
 
+### Action: route53-record
+
+`route53-record` shifts traffic in DNS. It changes the weights of a weighted record, one per set identifier (blue and green, say, or in stages), or points a simple alias record at another target, and waits until Route 53 reports the change `INSYNC`.
+
+```yaml
+steps:
+  - name: shift-dns
+    use: route53-record
+    group: frontends
+    zone: "{dns_zone}"                 # hosted zone id, here from the service's vars
+    zone_account: "222222222222"       # optional; default: the environment's account
+    record: "app.{env}.example.com"
+    type: A                            # A (default), AAAA or CNAME
+    weights: { blue: 0, green: 100 }   # set identifier: weight
+```
+
+```yaml
+  - name: point-at-green
+    use: route53-record
+    group: frontends
+    zone: "{dns_zone}"
+    record: "app.{env}.example.com"
+    alias_target: { name: "green-123.eu-central-1.elb.amazonaws.com", zone: Z215JYRZR1TBD5 }
+```
+
+| Line | Meaning |
+| --- | --- |
+| `zone:` | The hosted zone id, such as `Z0123456789ABCDEFGHIJ`. Not the name: one name can be both a public and a private zone. Placeholders work. |
+| `zone_account:` | The account of the zone. Left out: the environment's account. A zone in another account is a change to that account, with [the same rule](#working-across-aws-accounts) as `cf-origin`. |
+| `record:` | The full name of the record. Placeholders work. A wildcard such as `*.example.com` is refused. |
+| `type:` | `A` (default), `AAAA` or `CNAME`. |
+| `weights:` | A weight from 0 to 255 for each set identifier the step names. Set identifiers it does not name keep their weight. Use this or `alias_target`, not both. |
+| `alias_target:` | For a simple `A` or `AAAA` alias record: `name` (the target's DNS name), `zone` (the hosted zone id AWS publishes for that target) and optionally `evaluate_target_health`. |
+
+What happens for each service:
+
+1. When the run is planned, Yumdrake reads the hosted zone and the record and refuses what it cannot shift: a record that does not exist, one that is not weighted or has no set identifier of that name, an alias record with a routing policy, a weighted record with more than 100 records in its set, a record that would end with every weight at 0 (Route 53 then answers with all of them equally: `every weight of record "app.x.com" would be 0`), and a record managed by a traffic policy. The plan shows each weight now and after, marks the ones the step does not name as `unchanged`, and pins what it read. When the record already has these weights (or points at the target), the step changes nothing.
+2. The step reads the record again. If any record of the set differs from what the plan read, it fails with `the record changed since the run was planned` and sends nothing. Otherwise it sends one batch: for each changed record, a delete of the record exactly as it was read and a create with the new weight or target. Route 53 applies the batch all or nothing and refuses a delete that does not match, so a record changed since the read is never overwritten.
+3. It waits until Route 53 reports the change `INSYNC`, or until the `timeout` passes. The default is 5 minutes, and at most 30. A timeout does not undo the change.
+
+If the answer to the batch is lost, the step reads the records again. When they all hold the new values, the change went through: the step succeeds and the log says that Route 53 took the change but whether every DNS server has it could not be watched. When they still hold the old values and the batch was sent once, the step sends the same batch once more. Anything else ends the leg unknown, for a person to settle, as with `cf-origin`.
+
+Things to know before you shift traffic:
+
+- **TTL.** `INSYNC` means Route 53's servers have the change, not that clients do. Resolvers keep the old answer for the record's TTL (60 seconds for an alias record), so some visitors keep the old target for that long, or longer if the TTL was set higher. Put a wait or a `verify` after the step, and lower the TTL in Terraform before you rely on fast shifts. The step never changes a TTL.
+- **Name every record you mean to change.** The batch guards only the records it sends. A weight of a record the step does not name that changed between the step's read and its batch is not caught. Partial weights keep the others, so name every set identifier of the record to be safe.
+- **Two steps on one record.** Two steps that change the same record: one must need the other (directly or through other steps), or the file has a problem: `steps "a" and "b" change the same record: one must need the other`. Two services of one step that fill in the same record are refused too.
+- **Not supported.** Creating or deleting records; changing a TTL, values or health checks; turning a value record into an alias, and changing the alias target of one weighted record (use `weights` for that); latency, failover and geolocation records; wildcard names; other record types. `retry` is not allowed. `timeout` (default 5 minutes, at most 30) and `when` work as on other actions.
+- **Permissions.** The deployment role needs the Route 53 access in [Configuration](../configuration.md) and [Connect an AWS account](connect-an-aws-account.md).
+
+Staged shifts are one job with one step per stage. Each step needs the one before it, and a `verify` waits between the stages so that the change has reached the clients before the next one:
+
+```yaml
+steps:
+  - name: shift-10
+    use: route53-record
+    group: frontends
+    zone: "{dns_zone}"
+    record: "app.{env}.example.com"
+    weights: { blue: 90, green: 10 }
+  - name: check-10
+    use: verify
+    group: frontends
+    url: "https://app.{env}.example.com/health"
+    stable_for: 5m                     # at least the record's TTL
+    needs: [shift-10]
+  - name: shift-50
+    use: route53-record
+    group: frontends
+    zone: "{dns_zone}"
+    record: "app.{env}.example.com"
+    weights: { blue: 50, green: 50 }
+    needs: [check-10]
+  - name: check-50
+    use: verify
+    group: frontends
+    url: "https://app.{env}.example.com/health"
+    stable_for: 5m
+    needs: [shift-50]
+  - name: shift-all
+    use: route53-record
+    group: frontends
+    zone: "{dns_zone}"
+    record: "app.{env}.example.com"
+    weights: { blue: 0, green: 100 }
+    needs: [check-50]
+```
+
+Each stage names both set identifiers, so no weight is left to one that was not named. A run can be restored: Restore puts the record back to the weights it had before the run's first change, and only while it still holds what the run set. See [Restore a previous version](restore-a-previous-version.md#restore-a-route-53-record).
+
 ### Action: slack-message
 
 `slack-message` posts a message to a Slack channel at a chosen point of the run, for example after a migration and before the deploy. It needs Slack to be connected ([Set up Slack notifications](set-up-slack-notifications.md)).
@@ -1812,7 +1943,7 @@ A step with `allow_failure: true` may fail without failing the run: warming a ca
   allow_failure: true
 ```
 
-A leg that fails (after its `retry` tries) is shown as `failed (allowed)`. The steps that need the step still run even though it failed: in `- name: tell` with `needs: [warm-cache]`, `tell` runs after `warm-cache` failed. A step that needs an allowed step cannot be a deploy step (`copy-config`, `ecs-deploy`, `lambda-deploy`, `s3-publish`, `ecr-promote`, `cf-origin`), nor lead to one through other steps: `allow_failure is not allowed on step "migrate": step "deploy" needs it and changes what runs, so it must not run after a failure`. `on_failure` and `restore` do not start, and a run whose only failures are allowed ends `succeeded` with `with warnings` beside it, naming the steps in its reason and in the finished Slack message. An unknown outcome and a cancel are never allowed. It is refused on `copy-config`, `ecs-deploy`, `lambda-deploy`, `s3-publish`, `ecr-promote` and `cf-origin`, and a step that reads a file or an output the step writes is refused. See the [YAML reference](../yaml-reference.md#allow_failure).
+A leg that fails (after its `retry` tries) is shown as `failed (allowed)`. The steps that need the step still run even though it failed: in `- name: tell` with `needs: [warm-cache]`, `tell` runs after `warm-cache` failed. A step that needs an allowed step cannot be a deploy step (`copy-config`, `ecs-deploy`, `lambda-deploy`, `s3-publish`, `ecr-promote`, `cf-origin`, `route53-record`), nor lead to one through other steps: `allow_failure is not allowed on step "migrate": step "deploy" needs it and changes what runs, so it must not run after a failure`. `on_failure` and `restore` do not start, and a run whose only failures are allowed ends `succeeded` with `with warnings` beside it, naming the steps in its reason and in the finished Slack message. An unknown outcome and a cancel are never allowed. It is refused on `copy-config`, `ecs-deploy`, `lambda-deploy`, `s3-publish`, `ecr-promote`, `cf-origin` and `route53-record`, and a step that reads a file or an output the step writes is refused. See the [YAML reference](../yaml-reference.md#allow_failure).
 
 ### Optional block: on_failure
 
@@ -1987,6 +2118,7 @@ Everything so far happens in the account of the environment the run is in. Some 
 | `to_account` | `s3-action` with `do: put`, and `s3-publish` | The account that writes. |
 | `account` | `s3-action` with `do: delete` | The account that deletes. |
 | The account in `distribution` | `cf-invalidation`, `cf-origin` | The account that asks CloudFront. |
+| `zone_account` | `route53-record` | The account of the hosted zone. Left out: the environment's account. |
 
 Write an account as 12 digits in quotes, or as a placeholder that gives them, such as `"{account}"`. Leave it out, and it is the account of the environment. Each account must be listed in `accounts.yaml`: Yumdrake says `from_account "333333333333" is not an account in accounts.yaml` when it is not.
 
@@ -2401,6 +2533,55 @@ steps:
 
 This job asks for no version. To clear the cache after a publish, put the same step at the end of the publishing job, with `needs` on the publish step, as in the first recipe.
 
+### Tell a status page about a deploy
+
+```yaml
+groups:
+  backends:
+    label: Backends
+    services: [api]
+
+steps:
+  - name: open-window
+    use: http-request
+    group: backends
+    method: POST
+    url: "https://status.example.com/api/maintenance"
+    secrets: { Authorization: status_page_token }
+    body: '{"state": "started", "service": "{service}", "version": "{version}"}'
+    expect_status: 201
+  - name: roll
+    use: ecs-deploy
+    group: backends
+    needs: [open-window]
+  - name: check
+    use: verify
+    group: backends
+    needs: [roll]
+
+on_failure:
+  steps:
+    - name: report-failure
+      use: http-request
+      group: backends
+      method: POST
+      url: "https://status.example.com/api/incidents"
+      secrets: { Authorization: status_page_token }
+      body: '{"service": "{service}", "text": "the deploy of {version} failed"}'
+      expect_status: 201
+
+always:
+  steps:
+    - name: close-window
+      use: http-request
+      group: backends
+      method: DELETE
+      url: "https://status.example.com/api/maintenance"
+      secrets: { Authorization: status_page_token }
+```
+
+The window opens before the deploy and closes whatever the outcome, because `always` runs after a success, a failure and a partial failure. The group has one service, so each request is sent once. If the deploy fails, `report-failure` tells the page; it is the way to say the opposite of `open-window`, since a request cannot be restored. A request that gets no answer ends unknown and is never repeated: the run waits for a person, who looks at the status page. See [Action: http-request](#action-http-request).
+
 ### Reload a web server on its instances
 
 Reloads nginx on every jump host of the group, one at a time, and stops at the first failure.
@@ -2478,6 +2659,11 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `versions.from "..." must contain {version} exactly once` | Write `{version}` once, as a whole part of the path, such as `s3://builds/site/{version}/site.zip`. |
 | `expect_status needs url: it is the answer expected from that address` | `expect_status` and `expect_text` belong to a `verify` step with a `url`. |
 | `step "x" changes AWS account N, but the job may not run in any environment of that account` | The step writes to another account. Add a label of an environment of that account to `environment.labels`, or write in the account of the environment. See [Working across AWS accounts](#working-across-aws-accounts). |
+| `method "GET" is not allowed on an http-request step: use POST, PUT, PATCH or DELETE (verify is the step that only reads)` | Write one of the four methods in capitals, or use `verify` to read an address. |
+| `retry is not allowed on http-request steps: repeating them is not known to be safe` | Remove `retry`. A request that got no answer may have been received, so only a new run sends again. |
+| `header "Authorization" carries a credential: put it under secrets` | Move the header from `headers` to `secrets` and keep its value in AWS Secrets Manager. |
+| `url must be an https address when the step sends secrets` | Use `https`, or remove `secrets`. |
+| `url cannot use {input.x}: the address is fixed by the files; put the value in the body` | Write the address from vars and the usual placeholders, and send the typed value in `body`. |
 | `from_account "N" is not an account in accounts.yaml` | The account is not listed. Check the 12 digits, or add the account to `accounts.yaml`. |
 
 ## Every field at a glance
@@ -2529,14 +2715,15 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `approval.slack` | No | A channel starting with `#`, in quotes, or `none`. |
 | `notify.slack` | No | A channel name starting with `#`, in quotes. Also used for approval messages when `approval.slack` is not set. |
 | `steps[].name` | Yes | A name, unique in the job. |
-| `steps[].use` | Yes | An action: `copy-config`, `ecr-promote`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ecs-scale`, `ecs-run-task`, `log-check`, `ec2-action`, `ssm-command`, `asg-action`, `events-rule`, `rds-action`, `lambda-deploy`, `lambda-invoke`, `github-workflow`, `s3-action`, `run-code`, `s3-publish`, `cf-invalidation` or `slack-message`. |
+| `steps[].use` | Yes | An action: `copy-config`, `ecr-promote`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ecs-scale`, `ecs-run-task`, `log-check`, `ec2-action`, `ssm-command`, `asg-action`, `events-rule`, `rds-action`, `lambda-deploy`, `lambda-invoke`, `github-workflow`, `http-request`, `s3-action`, `run-code`, `s3-publish`, `cf-invalidation`, `cf-origin`, `route53-record` or `slack-message`. |
+| `steps[].method`, `steps[].url`, `steps[].headers`, `steps[].secrets`, `steps[].body` | With `http-request` (`method` and `url`) | `method` is `POST`, `PUT`, `PATCH` or `DELETE`; `url` is one `https` address (`http` only without `secrets`); `headers` are at most 10 plain headers; `secrets` is at most 5 entries of header name to secret name; `body` is JSON. See [Action: http-request](#action-http-request). (`secrets` and `url` also exist on `run-code` and `verify`, with other rules.) |
 | `steps[].alias`, `steps[].qualifier`, `steps[].payload` | No | `alias` on `lambda-deploy`; `qualifier` and `payload` on `lambda-invoke`. See [Action: lambda-deploy](#action-lambda-deploy). |
 | `steps[].group` | Yes | A group id from `groups`. |
 | `steps[].needs` | No | Step names, or mappings with `step` and `scope` (`step` or `service`). |
 | `steps[].max_parallel` | No | At least 1. Left out: no limit. |
 | `steps[].batch` | No | A mapping: `size` (1 to 100, required) and `wait` (`0s` to `1h`, default `0s`). Not with `max_parallel`, not on `run-job`, not in `on_failure`, `on_success` or `always`. Left out: no waves. |
 | `steps[].when` | No | A one-line condition in quotes, for example `'{label} == "prod"'`. The step runs for a service only when it is true. |
-| `steps[].timeout` | No | A duration. On every action except `copy-config` and `log-check`. Left out: 15 minutes (30 for `s3-action`, `run-code` and `s3-publish`). At most 6 hours on `run-code`. |
+| `steps[].timeout` | No | A duration. On every action except `copy-config` and `log-check`. Left out: 15 minutes (30 for `s3-action`, `run-code` and `s3-publish`; 30 seconds for `http-request`). At most 6 hours on `run-code`, 5 minutes on `http-request`. |
 | `steps[].retry` | No | `attempts` (2 to 5) and `wait` (`0s` to `10m`, default `10s`). Only on `verify`, `git-checkout`, `run-code`, `cf-invalidation`, `ecs-scale`, `ecr-promote` and `s3-action` with `do: get`. |
 | `steps[].channel`, `steps[].text` | With `slack-message` | The channel, starting with `#` and in quotes, and the message (1 to 2000 characters; placeholders work). |
 | `steps[].stable_for` | No | A duration from 1 second to 1 hour. Only on `verify` steps. Left out: 30 seconds. |
@@ -2574,8 +2761,8 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `steps[].distribution` | With `cf-invalidation` | A CloudFront distribution ARN. |
 | `steps[].paths` | No | On `cf-invalidation`. Up to 100 paths starting with `/`. Default `["/*"]`. |
 | `steps[].url` | No | On `verify`. An `http://` or `https://` address. |
-| `steps[].expect_status` | No | On `verify`, with `url`. 100 to 599. Default 200. |
-| `steps[].expect_text` | No | On `verify`, with `url`. Text of at most 1024 bytes. |
+| `steps[].expect_status` | No | On `verify`, with `url`, and on `http-request`. 100 to 599. Default 200. |
+| `steps[].expect_text` | No | On `verify`, with `url`, and on `http-request`. Text of at most 1024 bytes. |
 
 The [YAML reference](../yaml-reference.md), in the same documentation folder as this guide, lists every rule in full.
 

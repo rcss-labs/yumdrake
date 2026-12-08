@@ -109,6 +109,7 @@ func ParseSteps(file string, data []byte) (steps StepsFile, problems Problems) {
 		}
 		clone := cloneNode(node)
 		whenNode, payloadNode := mappingValue(clone, "when"), mappingValue(clone, "payload")
+		bodyNode := mappingValue(clone, "body")
 		reader := &parser{file: file, templates: map[*yaml.Node]bool{}}
 		reader.step(clone)
 		walkScalars(clone, func(scalar *yaml.Node) {
@@ -134,14 +135,15 @@ func ParseSteps(file string, data []byte) (steps StepsFile, problems Problems) {
 					p.problems[len(p.problems)-1].step = stepNameOf(node)
 				}
 			}
-			// when and the payload of lambda-invoke hold placeholders too, but are
-			// read in their own way, so they are checked here: a param may give a
-			// whole condition or a value, never finish a placeholder's name.
+			// when, the payload of lambda-invoke and the body of http-request hold
+			// placeholders too, but are read in their own way, so they are checked
+			// here: a param may give a whole condition or a value, never finish a
+			// placeholder's name.
 			var err error
 			switch scalar {
 			case whenNode:
 				_, err = ParseTemplate(replaced)
-			case payloadNode:
+			case payloadNode, bodyNode:
 				if !slices.Equal(JSONTemplateNames(replaced), JSONTemplateNames(withParamsAs(scalar.Value, "a"))) {
 					err = errors.New("a param cannot complete the name of a placeholder")
 				}

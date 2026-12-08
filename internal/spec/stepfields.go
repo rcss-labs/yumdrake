@@ -60,7 +60,7 @@ var stepFieldUses = map[string][]string{
 	"path":                    {"run-code"},
 	"keep":                    {"run-code"},
 	"env":                     {"run-code", "ssm-command"},
-	"secrets":                 {"run-code"},
+	"secrets":                 {"run-code", "http-request"},
 	"max_concurrency":         {"ssm-command"},
 	"cpu":                     {"run-code"},
 	"memory":                  {"run-code"},
@@ -73,13 +73,22 @@ var stepFieldUses = map[string][]string{
 	"allow_shrink":            {"s3-publish"},
 	"replace_all":             {"s3-publish"},
 	"distribution":            {"cf-invalidation", "cf-origin"},
+	"zone":                    {"route53-record"},
+	"zone_account":            {"route53-record"},
+	"record":                  {"route53-record"},
+	"type":                    {"route53-record"},
+	"weights":                 {"route53-record"},
+	"alias_target":            {"route53-record"},
 	"behaviour":               {"cf-origin"},
 	"origin":                  {"cf-origin"},
 	"paths":                   {"cf-invalidation"},
 	"health":                  {"verify"},
-	"url":                     {"verify"},
-	"expect_status":           {"verify"},
-	"expect_text":             {"verify", "lambda-invoke"},
+	"url":                     {"verify", "http-request"},
+	"expect_status":           {"verify", "http-request"},
+	"expect_text":             {"verify", "lambda-invoke", "http-request"},
+	"method":                  {"http-request"},
+	"headers":                 {"http-request"},
+	"body":                    {"http-request"},
 	"channel":                 {"slack-message"},
 	"text":                    {"slack-message"},
 }
@@ -516,6 +525,13 @@ func (s *Step) templateFields() []templateField {
 		}
 	case "lambda-invoke":
 		fields = append(fields, templateField{name: "payload", value: &s.Payload, jsonText: true})
+	case ActionHTTPRequest:
+		add("url", &s.URL)
+		for _, name := range sortedStringKeys(s.Headers) {
+			value := s.Headers[name]
+			add(httpRequestHeaderField+name, &value) // a copy: Expand fills the headers itself
+		}
+		fields = append(fields, templateField{name: "body", value: &s.Body, jsonText: true})
 	case "run-code", "ssm-command":
 		for _, name := range sortedStringKeys(s.Env) {
 			value := s.Env[name]
@@ -533,6 +549,18 @@ func (s *Step) templateFields() []templateField {
 		add("distribution", &s.Distribution)
 		add("behaviour", &s.Behaviour)
 		add("origin", &s.Origin)
+	case "route53-record":
+		add("zone", &s.Zone)
+		add("zone_account", &s.ZoneAccount)
+		add("record", &s.Record)
+		for _, set := range sortedStringKeys(s.Weights) {
+			value := s.Weights[set]
+			add("weights "+set, &value) // a copy: expandRoute53Record writes the map
+		}
+		if s.AliasTarget != nil {
+			add("alias_target name", &s.AliasTarget.Name)
+			add("alias_target zone", &s.AliasTarget.Zone)
+		}
 	case "verify":
 		add("url", &s.URL)
 	case "log-check":
@@ -583,12 +611,30 @@ func (s Step) Expand(values map[string]string) (Step, error) {
 			out.Inputs[name] = value
 		}
 	}
+	out.Headers = nil
+	if s.Headers != nil {
+		out.Headers = make(map[string]string, len(s.Headers))
+		for name, value := range s.Headers {
+			out.Headers[name] = value
+		}
+	}
 	out.GroupVersions = nil
 	if s.GroupVersions != nil {
 		out.GroupVersions = make(map[string]string, len(s.GroupVersions))
 		for name, value := range s.GroupVersions {
 			out.GroupVersions[name] = value
 		}
+	}
+	out.Weights = nil
+	if s.Weights != nil {
+		out.Weights = make(map[string]string, len(s.Weights))
+		for set, weight := range s.Weights {
+			out.Weights[set] = weight
+		}
+	}
+	if s.AliasTarget != nil {
+		target := *s.AliasTarget
+		out.AliasTarget = &target
 	}
 	out.Paths = append([]string(nil), s.Paths...)
 	out.Command = append([]string(nil), s.Command...)
@@ -618,6 +664,8 @@ func (s Step) Expand(values map[string]string) (Step, error) {
 			}
 			out.Inputs[name] = filled
 		}
+	case "route53-record":
+		problems = append(problems, out.expandRoute53Record(values)...)
 	case "run-job":
 		for name, value := range out.Inputs {
 			filled, err := Substitute(value, values)
@@ -634,6 +682,19 @@ func (s Step) Expand(values map[string]string) (Step, error) {
 				continue
 			}
 			out.GroupVersions[name] = filled
+		}
+	case ActionHTTPRequest:
+		for _, field := range out.templateFields() {
+			filled, err := field.fill(values)
+			if err != nil {
+				problems = append(problems, fmt.Sprintf("%s: %v", field.name, err))
+				continue
+			}
+			if header, isHeader := strings.CutPrefix(field.name, httpRequestHeaderField); isHeader {
+				out.Headers[header] = filled
+				continue
+			}
+			*field.value = filled
 		}
 	default:
 		for _, field := range out.templateFields() {
@@ -698,6 +759,8 @@ func (s Step) CheckExpanded() []string {
 				problems = append(problems, fmt.Sprintf("paths item %q must start with / once the placeholders are filled in", p))
 			}
 		}
+	case "route53-record":
+		problems = append(problems, s.checkRoute53Expanded()...)
 	case "cf-origin":
 		if !distributionPattern.MatchString(s.Distribution) {
 			problems = append(problems, fmt.Sprintf("distribution %q is not a CloudFront distribution ARN (arn:aws:cloudfront::<account>:distribution/<id>) once the placeholders are filled in", s.Distribution))
@@ -738,6 +801,19 @@ func (s Step) CheckExpanded() []string {
 		}
 	case "lambda-invoke":
 		problems = append(problems, s.checkPayload(true)...)
+	case ActionHTTPRequest:
+		if problem := HTTPRequestURLProblem(s.URL, len(s.Secrets) > 0); problem != "" {
+			problems = append(problems, "url "+problem+" once the placeholders are filled in")
+		}
+		problems = append(problems, s.checkBody(true)...)
+		for _, name := range sortedStringKeys(s.Headers) {
+			value := s.Headers[name]
+			if strings.IndexFunc(value, unicode.IsControl) >= 0 {
+				problems = append(problems, fmt.Sprintf("header %q has a control character once the placeholders are filled in", name))
+			} else if length := utf8.RuneCountInString(value); length > MaxHTTPRequestHeaderValue {
+				problems = append(problems, fmt.Sprintf("header %q is %d characters once the placeholders are filled in, at most %d are allowed", name, length, MaxHTTPRequestHeaderValue))
+			}
+		}
 	case "ecs-scale":
 		problems = append(problems, s.checkGroupSizes()...)
 	case "ecs-run-task":
@@ -793,21 +869,35 @@ func (s Step) CheckExpanded() []string {
 // checkPayload checks the payload of a lambda-invoke step: valid JSON of at
 // most MaxPayloadChars characters. when says at which stage it is checked.
 func (s Step) checkPayload(filledIn bool) []string {
-	payload := s.EffectivePayload()
+	return checkJSONText("payload", s.EffectivePayload(), MaxPayloadChars, filledIn)
+}
+
+// checkBody checks the body of an http-request step the same way: valid JSON of
+// at most MaxHTTPRequestBodyChars characters. No body is nothing to check.
+func (s Step) checkBody(filledIn bool) []string {
+	if s.Body == "" {
+		return nil
+	}
+	return checkJSONText("body", s.Body, MaxHTTPRequestBodyChars, filledIn)
+}
+
+// checkJSONText checks a field that holds JSON text, called field in the
+// problems: valid JSON of at most limit characters.
+func checkJSONText(field, text string, limit int, filledIn bool) []string {
 	var problems []string
-	if length := utf8.RuneCountInString(payload); length > MaxPayloadChars {
+	if length := utf8.RuneCountInString(text); length > limit {
 		if filledIn {
-			problems = append(problems, fmt.Sprintf("payload is %d characters once the placeholders are filled in, at most %d are allowed", length, MaxPayloadChars))
+			problems = append(problems, fmt.Sprintf("%s is %d characters once the placeholders are filled in, at most %d are allowed", field, length, limit))
 		} else {
-			problems = append(problems, fmt.Sprintf("payload is %d characters, at most %d are allowed", length, MaxPayloadChars))
+			problems = append(problems, fmt.Sprintf("%s is %d characters, at most %d are allowed", field, length, limit))
 		}
 	}
 	switch {
-	case json.Valid([]byte(payload)):
+	case json.Valid([]byte(text)):
 	case filledIn:
-		problems = append(problems, "payload is not valid JSON once the placeholders are filled in: a value that holds a quote or a brace can break it")
+		problems = append(problems, field+" is not valid JSON once the placeholders are filled in: a value that holds a quote or a brace can break it")
 	default:
-		problems = append(problems, "payload is not valid JSON")
+		problems = append(problems, field+" is not valid JSON")
 	}
 	return problems
 }
@@ -911,6 +1001,8 @@ func (s Step) AccountFields() map[string]string {
 		if account, ok := DistributionAccount(s.Distribution); ok {
 			add("distribution", account)
 		}
+	case "route53-record", "restore-route53-record":
+		add("zone_account", s.ZoneAccount)
 	}
 	return fields
 }

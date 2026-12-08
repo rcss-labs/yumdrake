@@ -97,9 +97,13 @@ func Fill(ctx context.Context, plan manifest.StepPlan, source Source, escape fun
 	if filled.Payload, err = fill("payload", plan.Payload, spec.FillJSON); err != nil {
 		return plan, nil, err
 	}
+	if filled.Body, err = fill("body", plan.Body, spec.FillJSON); err != nil {
+		return plan, nil, err
+	}
 	filled.FillIn = nil
 	// The checks the plan could not make with the value unknown.
-	check := spec.Step{Use: plan.Use, Env: filled.Env, Command: filled.Command, Text: filled.Text, Payload: filled.Payload}
+	check := spec.Step{Use: plan.Use, Env: filled.Env, Command: filled.Command, Text: filled.Text, Payload: filled.Payload,
+		URL: filled.URL, Headers: filled.Headers, Body: filled.Body, Secrets: plannedSecretNames(filled.Secrets)}
 	if problems := check.CheckExpanded(); len(problems) > 0 {
 		return plan, nil, fmt.Errorf("%s", strings.Join(problems, "; "))
 	}
@@ -178,4 +182,18 @@ func ForLeg(ctx context.Context, r Reader, claimed queue.Claimed, escape func(st
 		}
 	}
 	return claimed, nil, nil
+}
+
+// plannedSecretNames gives the secrets of a plan as a step writes them (header
+// or variable name to secret name), so the checks of the filled-in step see
+// whether it sends secrets.
+func plannedSecretNames(secrets []manifest.PlannedSecret) map[string]string {
+	if len(secrets) == 0 {
+		return nil
+	}
+	names := make(map[string]string, len(secrets))
+	for _, secret := range secrets {
+		names[secret.Env] = secret.Name
+	}
+	return names
 }

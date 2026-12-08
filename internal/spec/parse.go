@@ -70,15 +70,18 @@ var (
 		"image", "code", "path", "keep", "env", "secrets", "cpu", "memory", "retries_on_interruption", "cache", "outputs",
 		"delete", "last", "cache_control", "allow_shrink", "replace_all",
 		"distribution", "paths", "behaviour", "origin",
+		"zone", "zone_account", "record", "type", "weights", "alias_target",
 		"url", "expect_status", "expect_text", "health",
 		"min", "max", "desired",
 		"alias", "payload", "qualifier",
 		"command", "container", "entrypoint", "run_in", "max_concurrency",
 		"pattern", "watch",
 		"channel", "text", "retry", "batch", "allow_failure", "job", "versions",
+		"method", "headers", "body",
 	}
 	inputFields        = []string{"type", "title", "help", "default", "required", "min", "max", "max_length", "pattern", "options"}
 	retryFields        = []string{"attempts", "wait"}
+	aliasTargetFields  = []string{"name", "zone", "evaluate_target_health"}
 	batchFields        = []string{"size", "wait"}
 	cacheControlFields = []string{"match", "value"}
 	needFields         = []string{"step", "scope"}
@@ -263,6 +266,7 @@ func ParseJobWith(file string, data []byte, resolve IncludeResolver) (job Job, p
 	if node := fields["always"]; node != nil {
 		job.Always = p.stepBlock(node, PhaseAlways)
 	}
+	p.checkRecordSteps(job)
 	return job, p.problems.Sorted()
 }
 

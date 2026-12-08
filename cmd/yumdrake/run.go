@@ -460,6 +460,10 @@ func describeAction(step stepmf.StepPlan) string {
 		return fmt.Sprintf("invalidate %s on %s", strings.Join(step.Paths, ", "), step.Distribution)
 	case "cf-origin":
 		return describeOrigin(step)
+	case "route53-record":
+		return describeRecord(step)
+	case "restore-route53-record":
+		return describeRestoreRecord(step)
 	case "restore-cf-origin":
 		if step.RestoreCFOrigin == nil {
 			return "point the behaviour of the distribution back at its previous origin"
@@ -479,6 +483,8 @@ func describeAction(step stepmf.StepPlan) string {
 		return describeLambdaDeploy(step)
 	case "lambda-invoke":
 		return describeLambdaInvoke(step)
+	case "http-request":
+		return describeHTTPRequest(step)
 	case "restore-lambda":
 		if step.RestoreLambda == nil {
 			return "point the alias of the function back"
@@ -570,6 +576,40 @@ func describeLambdaInvoke(step stepmf.StepPlan) string {
 		text += fmt.Sprintf("; the answer must contain %q", step.ExpectText)
 	}
 	return text + "; a function error fails the step, and a call is never repeated. Not covered by Restore."
+}
+
+// describeHTTPRequest says exactly what is sent (never a secret value), what
+// must come back and that the request is sent once, in the words of the web
+// plan panel.
+func describeHTTPRequest(step stepmf.StepPlan) string {
+	const indent = "\n      "
+	lines := []string{step.Method + " " + step.URL}
+	names := make([]string, 0, len(step.Headers))
+	for name := range step.Headers {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		lines = append(lines, name+": "+step.Headers[name])
+	}
+	secrets := append([]stepmf.PlannedSecret(nil), step.Secrets...)
+	sort.Slice(secrets, func(i, j int) bool { return secrets[i].Env < secrets[j].Env })
+	for _, secret := range secrets {
+		lines = append(lines, secret.Env+" ← secret "+secret.Name)
+	}
+	if step.Body == "" {
+		lines = append(lines, "No body is sent.")
+	} else {
+		lines = append(lines, "Body: "+step.Body)
+	}
+	expected := fmt.Sprintf("Expected: status %d", step.ExpectStatus)
+	if step.ExpectText != "" {
+		expected += fmt.Sprintf(" and the answer contains %q", step.ExpectText)
+	}
+	lines = append(lines, expected+".",
+		"Sent once; an unanswered request is never repeated.",
+		"It cannot be restored: to undo it, write the opposite request in on_failure.")
+	return strings.Join(lines, indent)
 }
 
 // describeWorkflow says which workflow is started where, with which inputs.
@@ -1209,6 +1249,94 @@ func runsCancel(args []string, stdout, stderr io.Writer, e env) int {
 	}
 	s.printf("Run %d: cancel requested (%s). Follow it: yumdrake runs watch %d\n", id, run.State, id)
 	return exitOK
+}
+
+// describeRecord is the plan line of a route53-record step: the zone, then the
+// weights or the alias target now and after, or that the record already is as wanted.
+func describeRecord(step stepmf.StepPlan) string {
+	pin := step.Route53
+	if pin == nil {
+		return "change the weights or alias target of a record in a hosted zone"
+	}
+	zoneKind := "public"
+	if pin.Private {
+		zoneKind = "private"
+	}
+	lines := []string{fmt.Sprintf("zone %s (%s, %s, account %s)", pin.ZoneName, pin.Zone, zoneKind, orDash(pin.Account))}
+	if pin.Unchanged {
+		if pin.Mode == "alias" {
+			lines = append(lines, fmt.Sprintf("the record already points at %q", aliasTargetAfter(pin.Changes)))
+		} else {
+			lines = append(lines, "the record already has these weights")
+		}
+		return strings.Join(lines, "\n      ")
+	}
+	return strings.Join(append(lines, recordChangeLines(*pin)...), "\n      ")
+}
+
+// describeRestoreRecord is the plan line of a restore-route53-record step: the
+// record it puts back and the run and step it undoes, then the same change lines.
+func describeRestoreRecord(step stepmf.StepPlan) string {
+	pin := step.Route53
+	if pin == nil {
+		return "point the record back at its previous weights or alias target"
+	}
+	src := step.RestoreRoute53
+	if src == nil {
+		return fmt.Sprintf("put record %s back as it was before the run", pin.Name)
+	}
+	header := fmt.Sprintf("puts record %s back as before run #%d step %s", pin.Name, src.SourceRun, src.SourceStep)
+	return strings.Join(append([]string{header}, recordChangeLines(*pin)...), "\n      ")
+}
+
+// recordChangeLines says what a route53-record pin changes: the alias target
+// before and after, or each set of a weighted record in set identifier order,
+// changed sets as "before -> after" and the others as unchanged.
+func recordChangeLines(pin stepmf.PlannedRecord) []string {
+	if pin.Mode == "alias" {
+		if len(pin.Changes) == 0 {
+			return nil
+		}
+		return []string{fmt.Sprintf("alias %s -> %s", aliasNameOf(pin.Changes[0].Before), aliasNameOf(pin.Changes[0].After))}
+	}
+	changed := make(map[string]stepmf.RecordChange, len(pin.Changes))
+	for _, change := range pin.Changes {
+		changed[change.Before.SetIdentifier] = change
+	}
+	others := make(map[string]int64, len(pin.Others))
+	for _, other := range pin.Others {
+		others[other.SetIdentifier] = other.Weight
+	}
+	var lines []string
+	for _, id := range pin.SetIdentifiers {
+		if change, ok := changed[id]; ok {
+			lines = append(lines, fmt.Sprintf("%s %s -> %s", id, weightOf(change.Before.Weight), weightOf(change.After.Weight)))
+		} else if weight, ok := others[id]; ok {
+			lines = append(lines, fmt.Sprintf("%s %d unchanged", id, weight))
+		}
+	}
+	return lines
+}
+
+func weightOf(weight *int64) string {
+	if weight == nil {
+		return "-"
+	}
+	return itoa(*weight)
+}
+
+func aliasNameOf(record stepmf.Route53Record) string {
+	if record.AliasTarget == nil {
+		return "-"
+	}
+	return record.AliasTarget.DNSName
+}
+
+func aliasTargetAfter(changes []stepmf.RecordChange) string {
+	if len(changes) == 0 {
+		return ""
+	}
+	return aliasNameOf(changes[0].After)
 }
 
 // describeOrigin is the plan line of a cf-origin step: the behaviour, the

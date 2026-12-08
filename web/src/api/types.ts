@@ -243,6 +243,8 @@ export type JobStepUse =
   | "s3-publish"
   | "cf-invalidation"
   | "cf-origin"
+  | "route53-record"
+  | "restore-route53-record"
   | "slack-message";
 
 /** A step's batch rule: services in fixed waves of size, waiting after each wave that succeeded. */
@@ -336,6 +338,15 @@ export interface JobStep {
   /** cf-origin: the behaviour ("default" or a path pattern) and the origin id it is switched to. */
   behaviour?: string;
   origin?: string;
+  /** route53-record: the hosted zone (id), the account it is in ("" is the environment's), the record's name and type. */
+  zone?: string;
+  zone_account?: string;
+  record?: string;
+  type?: string;
+  /** route53-record weights mode: set identifier to its weight (an integer or a placeholder). */
+  weights?: Record<string, string | number>;
+  /** route53-record alias mode: the target the simple alias record points at. */
+  alias_target?: JobAliasTarget;
   /** verify. */
   url?: string;
   expect_status?: number;
@@ -345,6 +356,10 @@ export interface JobStep {
   /** lambda-invoke: the JSON sent and the alias or version called. */
   payload?: string;
   qualifier?: string;
+  /** http-request: the verb, the plain headers and the JSON body, placeholders not filled in (secrets above maps header name to secret name). */
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string;
   /** slack-message: the channel (starting with #) and the message, placeholders not filled in. */
   channel?: string;
   text?: string;
@@ -1480,12 +1495,20 @@ export interface PlanStep {
   /** lambda-invoke: the JSON sent, placeholders filled in, and the alias or version called. */
   payload?: string;
   qualifier?: string;
+  /** http-request: the verb, the plain headers and the JSON body, placeholders filled in (a body may still hold step outputs, see fill_in). The secret headers are in secrets (env is the header name), never a value; url, expect_status and expect_text are above. */
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string;
   /** Only for a restore-lambda step: the alias it points back. */
   restore_lambda?: PlanRestoreLambda;
   /** cf-origin: the behaviour, the origin it uses now, the new one and what the plan pinned. */
   cf_origin?: PlanCFOrigin;
   /** Only for a restore-cf-origin step: the behaviour it points back. */
   restore_cf_origin?: PlanRestoreCFOrigin;
+  /** route53-record and restore-route53-record: the record set the plan read and what the step changes in it. */
+  route53?: PlannedRecord;
+  /** Only for a restore-route53-record step: the run and step it undoes. */
+  restore_route53?: PlanRestoreRoute53;
   /** ecs-run-task: the command (one item per argument, placeholders filled in), the container, the pinned task definition and whether a revision with the version's image (`image`) is registered first. */
   command?: string[];
   /** ecs-run-task: replaces the container's entrypoint; a one-off revision of the task definition is registered for it. */
@@ -1560,6 +1583,63 @@ export interface PlanRestoreCFOrigin {
   set_group?: boolean;
   etag: string;
   now?: string;
+}
+
+/** The target of a simple alias record, as a route53-record step writes it (spec.AliasTarget). */
+export interface JobAliasTarget {
+  name: string;
+  zone: string;
+  evaluate_target_health?: boolean;
+}
+
+/** A whole Route 53 record as read or as written (manifest.Route53Record). */
+export interface Route53Record {
+  set_identifier?: string;
+  weight?: number;
+  ttl?: number;
+  values?: string[];
+  alias_target?: Route53Alias;
+  health_check_id?: string;
+}
+
+/** The target of an alias record (manifest.Route53Alias). */
+export interface Route53Alias {
+  dns_name: string;
+  hosted_zone_id: string;
+  evaluate_target_health: boolean;
+}
+
+/** One record a step changes: before as read (or as the run left it), after as written (manifest.RecordChange). */
+export interface RecordChange {
+  before: Route53Record;
+  after: Route53Record;
+}
+
+/** A record of a weighted set the step leaves as it is (manifest.RecordWeight). */
+export interface RecordWeight {
+  set_identifier: string;
+  weight: number;
+}
+
+/** What a route53-record plan pinned (manifest.PlannedRecord). Mode is "weights" or "alias". */
+export interface PlannedRecord {
+  zone: string;
+  zone_name: string;
+  private: boolean;
+  account: string;
+  name: string;
+  type: string;
+  mode: "weights" | "alias";
+  changes?: RecordChange[];
+  set_identifiers?: string[];
+  others?: RecordWeight[];
+  unchanged?: boolean;
+}
+
+/** What a restore-route53-record step undoes (manifest.RestoreRoute53Source). */
+export interface PlanRestoreRoute53 {
+  source_run: number;
+  source_step: string;
 }
 
 /** One EventBridge rule an events-rule step found (manifest.PinnedRule). */

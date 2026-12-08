@@ -125,6 +125,7 @@ export const reference: ReferenceEntry[] = [
   step('s3-action', 'S3 and CloudFront', "Moves files between S3 and the run's workspace, or deletes them from S3.", '2026-12-01', action('s3-action')),
   step('cf-invalidation', 'S3 and CloudFront', 'Tells CloudFront to forget its cached copies of some paths.', '2026-12-01', action('cf-invalidation')),
   step('cf-origin', 'S3 and CloudFront', 'Switches one cache behaviour of a CloudFront distribution from one origin to another.', '2026-12-04', action('cf-origin')),
+  step('route53-record', 'S3 and CloudFront', 'Shifts traffic by changing the weights of a weighted Route 53 record or the target of an alias record.', '2026-12-07', action('route53-record')),
   step('ec2-action', 'Instances and rules', "Starts, stops or reboots the EC2 instances that a service's ec2 block selects by tag.", '2026-12-02', action('ec2-action')),
   step('rds-action', 'Instances and rules', "Stops, starts or reboots the RDS databases a service's rds block selects by tag, or takes a snapshot of them.", '2026-12-07', action('rds-action')),
   step('ssm-command', 'Instances and rules', "Runs a shell command through Systems Manager on the EC2 instances that a service's ec2 block selects by tag.", '2026-12-07', action('ssm-command')),
@@ -137,6 +138,7 @@ export const reference: ReferenceEntry[] = [
   step('github-workflow', 'Code and other systems', 'Runs a test suite or a build that already lives in GitHub Actions as one step of a run.', '2026-12-04', inReference('github-workflow')),
   step('slack-message', 'Code and other systems', 'Tells a channel something at a chosen point of a run.', '2026-12-03', inReference('slack-message')),
   step('run-job', 'Code and other systems', 'Starts another job of the repository in the same environment and waits for it.', '2026-12-04', inReference('run-job')),
+  step('http-request', 'Code and other systems', 'Sends one request to another system, such as a status page or a webhook, and checks its answer; it is never sent twice.', '2026-12-07', inReference('http-request')),
   block('needs', 'step block', 'Blocks on a step', 'Makes one step wait for another; the order of steps in the file means nothing.', '2026-11-28', {
     doc: YAML_GUIDE,
     heading: 'Putting steps in order: needs',

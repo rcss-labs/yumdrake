@@ -43,6 +43,7 @@ var outputReadableFields = map[string]string{
 	"slack-message": "text",
 	"ecs-run-task":  "command",
 	"lambda-invoke": "payload",
+	"http-request":  "body",
 	"ssm-command":   "env",
 }
 
@@ -57,9 +58,11 @@ var fixedOutputs = map[string][]string{
 	"ecs-deploy":      {"task_definition", "image_digest"},
 	"s3-publish":      {"location"},
 	"ecr-promote":     {"image_digest"},
+	"route53-record":  {"record", "previous", "current"},
 	"git-checkout":    {"commit"},
 	"github-workflow": {"run_url", "conclusion"},
 	"run-job":         {"run", "result"},
+	"http-request":    {"status", "result"},
 	"rds-action":      {"snapshot"},
 	"ssm-command":     {"command_id", "instances"},
 }
@@ -76,7 +79,7 @@ var fixedOutputsDo = map[string]string{"rds-action": "snapshot"}
 // and never refused. Only an output listed here is checked for the secrets of
 // the run and for signed links. (github-workflow's run_url and conclusion are
 // GitHub's, but they are fixed in shape and carry nothing a function chose.)
-var outsideOutputs = map[string][]string{"lambda-invoke": {"result"}}
+var outsideOutputs = map[string][]string{"lambda-invoke": {"result"}, "http-request": {"result"}}
 
 // OutsideOutput says whether the named fixed output of the action is a value
 // from outside Yumdrake (see outsideOutputs).
