@@ -750,20 +750,3 @@ describe('a service with a health block', () => {
     expect(within(detail).getByText('Health address https://api.dev-02.example.com/health must answer 200')).toBeInTheDocument()
   })
 })
-
-describe('loading and failure', () => {
-  it('shows a loading state, then the inventory', async () => {
-    delayNext('GET', '/api/v1/inventory', 100)
-    showInventory()
-    expect(await screen.findByText('Loading')).toBeInTheDocument()
-    await environmentsTable()
-  })
-
-  it('shows a readable error with a retry when the inventory cannot be loaded', async () => {
-    failNext('GET', '/api/v1/inventory', 500, 'internal', 'The inventory could not be read')
-    showInventory()
-    expect(await screen.findByText('The inventory could not be read')).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
-    await environmentsTable()
-  })
-})

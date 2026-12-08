@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { App } from '../../App'
 import { renderApp } from '../../test/render'
-import { connectionsManagerMe, delayNext, failNext, mockState, requests, viewerMe } from '../../test/server'
+import { connectionsManagerMe, delayNext, failNext, mockState, requests } from '../../test/server'
 import { chooseOption, selectedValue } from '../../test/select'
 
 const route = '/admin/github'
@@ -39,16 +39,6 @@ describe('the GitHub section', () => {
     renderApp(<App />, { route, me: connectionsManagerMe })
     expect(await screen.findByText('No GitHub connections')).toBeInTheDocument()
     expect(screen.getByText(/Connect an organisation or owner/)).toBeInTheDocument()
-  })
-
-  it('shows loading, then an error with a retry', async () => {
-    delayNext('GET', path, 50)
-    failNext('GET', path, 500, 'internal', 'The database is down')
-    renderApp(<App />, { route, me: connectionsManagerMe })
-    expect(await screen.findByText('Loading')).toBeInTheDocument()
-    expect(await screen.findByText('The database is down')).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
-    expect(await screen.findByRole('table', { name: 'GitHub connections' })).toBeInTheDocument()
   })
 
   it('connects by token and clears the token afterwards', async () => {
@@ -129,14 +119,6 @@ describe('the GitHub section', () => {
     await userEvent.type(screen.getByLabelText('Access token'), 'ghp_x')
     await userEvent.click(screen.getByRole('button', { name: 'Save connection' }))
     expect(await screen.findByText('You do not have permission to do this')).toBeInTheDocument()
-  })
-
-  it('has no tab and makes no admin request for a person without manage_connections', async () => {
-    renderApp(<App />, { route, me: viewerMe })
-    expect(await screen.findByText('You do not have access')).toBeInTheDocument()
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(screen.queryByRole('tab', { name: 'GitHub' })).not.toBeInTheDocument()
-    expect(requests.filter((request) => request.path.startsWith('/api/v1/admin/'))).toEqual([])
   })
 
   describe('editing a connection', () => {

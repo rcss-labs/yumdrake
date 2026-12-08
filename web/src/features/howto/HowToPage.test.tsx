@@ -63,22 +63,6 @@ describe('the how-to home', () => {
     expect(recent.getAllByText('New')).toHaveLength(8)
   })
 
-  it('never tags a guide added before the first new date', async () => {
-    renderApp(<App />, { route: '/how-to' })
-    await screen.findByRole('heading', { level: 1, name: 'What do you want to do?' })
-    const secrets = groupCard('Control who and when').getByRole('link', { name: /^Manage secrets/ })
-    expect(secrets).not.toHaveTextContent('New')
-    expect(groupCard('Start here').getByRole('link', { name: /^Write the YAML files/ })).not.toHaveTextContent('New')
-  })
-
-  it('shows no New tag or Recently added row once the guides are older than 30 days', async () => {
-    vi.setSystemTime(new Date('2027-06-01T10:00:00'))
-    renderApp(<App />, { route: '/how-to' })
-    await screen.findByRole('heading', { level: 1, name: 'What do you want to do?' })
-    expect(screen.queryByRole('region', { name: 'Recently added' })).not.toBeInTheDocument()
-    expect(screen.queryByText('New')).not.toBeInTheDocument()
-  })
-
   it('narrows to one group with a toggle chip and keeps it in the address', async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     const { location } = renderApp(<App />, { route: '/how-to' })

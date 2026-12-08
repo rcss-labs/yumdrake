@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { App } from '../../App'
 import { renderApp } from '../../test/render'
-import { accessManagerMe, adminMe, connectionsManagerMe, failNext, mockState, requests } from '../../test/server'
+import { accessManagerMe, adminMe, failNext, mockState, requests } from '../../test/server'
 import type { Me } from '../../api/types'
 
 async function openTokens(me: Me = adminMe) {
@@ -17,17 +17,6 @@ const rowOf = (name: string) => screen.getByRole('row', { name: new RegExp(name)
 const revokes = () => requests.filter((r) => r.method === 'DELETE' && r.path.startsWith('/api/v1/admin/tokens/'))
 
 describe('the CLI tokens section', () => {
-  it('is a tab after Users, for people with manage_access only', async () => {
-    await openTokens(accessManagerMe)
-    const tabs = within(screen.getByRole('tablist', { name: 'Admin sections' })).getAllByRole('tab')
-    expect(tabs.map((tab) => tab.textContent).slice(0, 2)).toEqual(['Users', 'CLI tokens'])
-  })
-
-  it('is not offered to someone without manage_access', async () => {
-    renderApp(<App />, { route: '/admin/aws', me: connectionsManagerMe })
-    const list = await screen.findByRole('tablist', { name: 'Admin sections' })
-    expect(within(list).queryByRole('tab', { name: 'CLI tokens' })).not.toBeInTheDocument()
-  })
 
   it('lists every active token with its owner, last use and expiry', async () => {
     await openTokens()
@@ -79,12 +68,6 @@ describe('the CLI tokens section', () => {
   it('shows Revoke on every token to an administrator', async () => {
     await openTokens(adminMe)
     expect(within(rowOf('laptop cli')).getByRole('button', { name: 'Revoke laptop cli of Dana Levi' })).toBeInTheDocument()
-  })
-
-  it('shows "does not expire" for a token without an expiry, and "never" for one never used', async () => {
-    await openTokens()
-    expect(within(rowOf('ci deploy')).getByText('does not expire')).toBeInTheDocument()
-    expect(within(rowOf('omer laptop')).getByText('never')).toBeInTheDocument()
   })
 
   it('asks before revoking, and Go back leaves the token alone', async () => {

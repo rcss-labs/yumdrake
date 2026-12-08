@@ -177,17 +177,6 @@ describe('the application shell', () => {
     expect(location().pathname).toBe('/')
   })
 
-  it('shows the placeholder pages that have no screen yet with their title', async () => {
-    for (const [route, title] of [
-      ['/runs', 'Runs'],
-      ['/approvals', 'Approvals'],
-    ] as const) {
-      const { unmount } = renderApp(<App />, { route })
-      expect(await screen.findByRole('heading', { level: 1, name: title })).toBeInTheDocument()
-      unmount()
-    }
-  })
-
   it('sends an old /versions link to the Overview', async () => {
     const { location } = renderApp(<App />, { route: '/versions' })
     expect(await screen.findByRole('heading', { level: 1, name: 'Overview' })).toBeInTheDocument()

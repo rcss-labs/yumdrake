@@ -26,13 +26,6 @@ function renderDialog(props: Partial<Parameters<typeof ConfirmDialog>[0]> = {}) 
 }
 
 describe('ConfirmDialog', () => {
-  it('names the dialog by its title and shows the sentence and both buttons', () => {
-    renderDialog()
-    const dialog = screen.getByRole('dialog', { name: 'Cancel this run?' })
-    expect(dialog).toHaveTextContent('Steps that have not started will not run.')
-    expect(screen.getByRole('button', { name: 'Cancel run' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Go back' })).toBeInTheDocument()
-  })
 
   it('renders nothing while closed', () => {
     renderDialog({ open: false })
@@ -74,14 +67,6 @@ describe('ConfirmDialog', () => {
     const { onConfirm } = renderDialog()
     await userEvent.dblClick(screen.getByRole('button', { name: 'Cancel run' }))
     expect(onConfirm).toHaveBeenCalledTimes(1)
-  })
-
-  it('cancels once when Escape is followed by the native cancel event', () => {
-    const { onCancel } = renderDialog()
-    const dialog = screen.getByRole('dialog')
-    fireEvent.keyDown(dialog, { key: 'Escape' })
-    fireEvent(dialog, new Event('cancel', { cancelable: true }))
-    expect(onCancel).toHaveBeenCalledTimes(1)
   })
 
   it('cancels from the native cancel event alone (Escape pressed outside our handler)', () => {

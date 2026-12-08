@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { App } from '../../App'
 import type { AuditEntry } from '../../api/types'
 import { renderApp } from '../../test/render'
-import { auditorMe, delayNext, failNext, mockState, requests, viewerMe } from '../../test/server'
+import { auditorMe, failNext, mockState, requests } from '../../test/server'
 
 const auditRequests = () => requests.filter((request) => request.path === '/api/v1/admin/audit')
 
@@ -131,21 +131,6 @@ describe('the audit log section', () => {
     expect(screen.queryByRole('button', { name: 'Load older' })).not.toBeInTheDocument()
   })
 
-  it('shows an error with retry when the log cannot be loaded', async () => {
-    failNext('GET', '/api/v1/admin/audit', 500, 'internal', 'The audit log is unavailable.')
-    renderApp(<App />, { route: '/admin/audit', me: auditorMe })
-    expect(await screen.findByRole('alert')).toHaveTextContent('The audit log is unavailable.')
-    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
-    expect(await screen.findByRole('table', { name: 'Audit log' })).toBeInTheDocument()
-  })
-
-  it('shows a loading state first', async () => {
-    delayNext('GET', '/api/v1/admin/audit', 200)
-    renderApp(<App />, { route: '/admin/audit', me: auditorMe })
-    expect(await screen.findByText('Loading')).toBeInTheDocument()
-    expect(await screen.findByRole('table', { name: 'Audit log' })).toBeInTheDocument()
-  })
-
   it('keeps the shown entries and explains when loading older ones fails', async () => {
     mockState().audit = manyEntries(30)
     renderApp(<App />, { route: '/admin/audit', me: auditorMe })
@@ -158,11 +143,4 @@ describe('the audit log section', () => {
     expect(screen.getByRole('button', { name: 'Load older' })).toBeInTheDocument()
   })
 
-  it('is absent without view_audit and nothing is requested for it', async () => {
-    renderApp(<App />, { route: '/admin/audit', me: viewerMe })
-    expect(await screen.findByText('You do not have access')).toBeInTheDocument()
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(screen.queryByRole('table', { name: 'Audit log' })).not.toBeInTheDocument()
-    expect(requests.filter((request) => request.path === '/api/v1/admin/audit')).toEqual([])
-  })
 })

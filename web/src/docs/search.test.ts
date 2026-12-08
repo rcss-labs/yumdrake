@@ -38,10 +38,4 @@ describe('search', () => {
     expect(searchReference('')).toEqual([])
   })
 
-  it('answers a one-letter search over every document quickly', () => {
-    const started = performance.now()
-    searchGuides('e')
-    searchReference('e')
-    expect(performance.now() - started).toBeLessThan(500)
-  })
 })

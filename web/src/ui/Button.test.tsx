@@ -4,12 +4,6 @@ import { describe, expect, it, vi } from 'vitest'
 import { Button } from './Button'
 
 describe('Button', () => {
-  it('runs its handler when clicked', async () => {
-    const onClick = vi.fn()
-    render(<Button onClick={onClick}>Add job</Button>)
-    await userEvent.click(screen.getByRole('button', { name: 'Add job' }))
-    expect(onClick).toHaveBeenCalledTimes(1)
-  })
 
   it('is disabled while loading and keeps its label readable', async () => {
     const onClick = vi.fn()

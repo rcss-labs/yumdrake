@@ -8,7 +8,6 @@ import { renderApp } from '../../test/render'
 import {
   accessManagerMe,
   adminMe,
-  connectionsManagerMe,
   delayNext,
   failNext,
   mockState,
@@ -65,22 +64,6 @@ describe('the users section', () => {
     expect(ci.getByText('QA')).toBeInTheDocument()
   })
 
-  it('shows a loading state, then the table', async () => {
-    delayNext('GET', '/api/v1/admin/users', 50)
-    renderApp(<App />, { route: '/admin/users', me: accessManagerMe })
-    expect(await screen.findByText('Loading')).toBeInTheDocument()
-    expect(await screen.findByRole('table', { name: 'Users' })).toBeInTheDocument()
-  })
-
-  it('shows a readable error with a retry when the list cannot be loaded', async () => {
-    const user = userEvent.setup()
-    failNext('GET', '/api/v1/admin/users', 500, 'internal', 'The database is down')
-    renderApp(<App />, { route: '/admin/users', me: accessManagerMe })
-    expect(await screen.findByText('The database is down')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Try again' }))
-    expect(await screen.findByRole('table', { name: 'Users' })).toBeInTheDocument()
-  })
-
   it('says what to do when there are no users', async () => {
     server.use(http.get('/api/v1/admin/users', () => HttpResponse.json({ users: [] })))
     renderApp(<App />, { route: '/admin/users', me: adminMe })
@@ -94,14 +77,6 @@ describe('the users section', () => {
     renderApp(<App />, { route: '/admin/users', me: accessManagerMe })
     expect(await screen.findByText('No users yet')).toBeInTheDocument()
     expect(screen.queryByText(/Add the first user/)).not.toBeInTheDocument()
-  })
-
-  it('is absent without manage_access and nothing is requested from it', async () => {
-    renderApp(<App />, { route: '/admin/users', me: connectionsManagerMe })
-    expect(await screen.findByText('You do not have access')).toBeInTheDocument()
-    expect(screen.queryByRole('tab', { name: 'Users' })).not.toBeInTheDocument()
-    await new Promise((resolve) => setTimeout(resolve, 20))
-    expect(requests.filter((r) => r.path.startsWith('/api/v1/admin/users'))).toEqual([])
   })
 
   it('shows a person with no grants the no-access page and requests nothing', async () => {

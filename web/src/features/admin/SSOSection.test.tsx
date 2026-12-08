@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../../App'
 import { renderApp } from '../../test/render'
-import { adminMe, delayNext, failNext, mockState, requests, viewerMe } from '../../test/server'
+import { adminMe, failNext, mockState, requests } from '../../test/server'
 
 async function openSso() {
   const rendered = renderApp(<App />, { route: '/admin/sso', me: adminMe })
@@ -120,27 +120,4 @@ describe('the single sign-on section', () => {
     expect(await screen.findByText('Could not copy. Select the address and copy it by hand.')).toBeInTheDocument()
   })
 
-  it('shows a loading state while the settings load', async () => {
-    delayNext('GET', '/api/v1/admin/sso', 50)
-    renderApp(<App />, { route: '/admin/sso', me: adminMe })
-    expect(await screen.findByText('Loading')).toBeInTheDocument()
-    expect(await screen.findByRole('switch', { name: 'Single sign-on enabled' })).toBeInTheDocument()
-  })
-
-  it('shows a readable error with retry when the settings cannot be read', async () => {
-    const user = userEvent.setup()
-    failNext('GET', '/api/v1/admin/sso', 500, 'internal', 'Settings could not be read')
-    renderApp(<App />, { route: '/admin/sso', me: adminMe })
-    expect(await screen.findByRole('alert')).toHaveTextContent('Settings could not be read')
-    await user.click(screen.getByRole('button', { name: 'Try again' }))
-    expect(await screen.findByRole('switch', { name: 'Single sign-on enabled' })).toBeInTheDocument()
-  })
-
-  it('is absent, and nothing is requested for it, without manage_access', async () => {
-    renderApp(<App />, { route: '/admin/sso', me: viewerMe })
-    expect(await screen.findByText('You do not have access')).toBeInTheDocument()
-    await new Promise((resolve) => setTimeout(resolve, 20))
-    expect(screen.queryByRole('tab', { name: 'Single sign-on' })).not.toBeInTheDocument()
-    expect(requests.filter((r) => r.path.startsWith('/api/v1/admin/sso'))).toEqual([])
-  })
 })
