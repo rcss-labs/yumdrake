@@ -168,6 +168,30 @@ func expectSlackMessages(t *testing.T, slack *fakeslack.Server, runID int64, pre
 // If approving did not compare the manifest, a plan changed after the approver
 // looked at it would still deploy: this test fails then, because the call
 // would answer 200 and the run would go on to run.
+// approvalItem is one entry of the approvals list as a caller sees it.
+type approvalItem struct {
+	RunID      int64  `json:"run_id"`
+	CanApprove bool   `json:"can_approve"`
+	Reason     string `json:"reason"`
+}
+
+func (g *governanceStack) approvals(who caller) []approvalItem {
+	g.t.Helper()
+	var out struct {
+		Approvals []approvalItem `json:"approvals"`
+	}
+	who.expect(http.StatusOK, "", http.MethodGet, "/api/v1/approvals", nil).decode(g.t, "approvals", &out)
+	return out.Approvals
+}
+
+// nothingRan fails when any fake leg changed the pretend world.
+func (g *governanceStack) nothingRan() {
+	g.t.Helper()
+	if keys := g.world.Keys(); len(keys) != 0 {
+		g.t.Fatalf("legs ran although the run must not have started: %d changes, first %q", len(keys), keys[0])
+	}
+}
+
 func TestApproveStalePlanRefused(t *testing.T) {
 	g := startGovernance(t)
 	id := g.startRun(g.requester, "env-prod")
@@ -225,4 +249,52 @@ func TestFreezeBlocksStartThenReleases(t *testing.T) {
 	g.admin.expect(http.StatusNoContent, "", http.MethodDelete, fmt.Sprintf("/api/v1/admin/freezes/%d", freeze.ID), nil)
 	g.waitRun(id, "succeeded")
 	g.expectMessages(id, "requester wants to run", "Approved by approver", "Started:", "Succeeded:")
+}
+
+func TestProdRunWaitsIsApprovedAndDeploys(t *testing.T) {
+	g := startGovernance(t)
+	id := g.startRun(g.requester, "env-prod")
+
+	g.waitRun(id, "waiting_approval")
+	g.nothingRan()
+
+	view := g.view(g.requester, id)
+	if view.Approval == nil || view.Approval.Decision != "" {
+		t.Fatalf("run view approval = %+v, want an open approval", view.Approval)
+	}
+	if view.ManifestID == "" {
+		t.Fatal("run view has no manifest_id")
+	}
+
+	// The requester sees the request but may not decide it; the approver may.
+	listed := func(who caller) approvalItem {
+		t.Helper()
+		for _, item := range g.approvals(who) {
+			if item.RunID == id {
+				return item
+			}
+		}
+		t.Fatalf("run %d is not in the approvals list", id)
+		return approvalItem{}
+	}
+	if own := listed(g.requester); own.CanApprove || own.Reason != "You do not have approve permission in prod." {
+		t.Errorf("requester's approval item = %+v, want can_approve false with reason %q", own, "You do not have approve permission in prod.")
+	}
+	if other := listed(g.approver); !other.CanApprove {
+		t.Errorf("approver's approval item = %+v, want can_approve true", other)
+	}
+	path := fmt.Sprintf("/api/v1/runs/%d/approve", id)
+	g.requester.expect(http.StatusForbidden, "forbidden", http.MethodPost, path, map[string]string{"manifest_id": view.ManifestID})
+	g.nothingRan()
+
+	g.approver.expect(http.StatusOK, "", http.MethodPost, path, map[string]string{"manifest_id": view.ManifestID, "comment": "looks right"})
+	done := g.waitRun(id, "succeeded")
+	if done.State != "succeeded" {
+		t.Fatalf("run state = %s", done.State)
+	}
+
+	got := g.expectMessages(id, "requester wants to run", "Approved by approver", "Started:", "Succeeded:")
+	if !strings.Contains(got[3], "2 of 2 services updated.") {
+		t.Errorf("finish message = %q, want it to say 2 of 2 services updated.", got[3])
+	}
 }
