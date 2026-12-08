@@ -159,25 +159,26 @@ jobs:
             ~/go/pkg/mod
           key: go-cli-dist-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
 
-  # The integration and end-to-end suites run in parallel shards, each with its own services, so no job takes more
-  # than a few minutes. scripts/go-test-shard.sh assigns tests to shards by name; shard 0 also runs every Example
-  # and Fuzz seed corpus, so new packages and tests are picked up without editing this list.
+  # The integration and end-to-end suites run as parallel jobs named after what they test, each with its own
+  # services, so no job takes more than a few minutes. The groups are defined in scripts/test-groups.conf and run
+  # by scripts/go-test-group.sh, which selects only tests in files that need the integration or e2e build tag (unit
+  # tests run once, in the test job). The catch-all group picks up any new package or file, and every job first
+  # checks that no test belongs to two groups. To rebalance, edit the conf file and the matching entry here.
   integration:
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    name: integration (${{ matrix.suite }} ${{ matrix.shard }}/${{ matrix.shards }})
+    name: ${{ matrix.name }}
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { suite: integration, target: test-integration, shard: 0, shards: 4 }
-          - { suite: integration, target: test-integration, shard: 1, shards: 4 }
-          - { suite: integration, target: test-integration, shard: 2, shards: 4 }
-          - { suite: integration, target: test-integration, shard: 3, shards: 4 }
-          - { suite: e2e, target: test-e2e, shard: 0, shards: 2 }
-          - { suite: e2e, target: test-e2e, shard: 1, shards: 2 }
+          - { name: "integration: API sign-in and access", target: test-integration, group: api-access }
+          - { name: "integration: API runs, jobs and inventory", target: test-integration, group: api-runs }
+          - { name: "integration: engine", target: test-integration, group: engine }
+          - { name: "integration: store, runner and services", target: test-integration, group: services }
+          - { name: "end-to-end", target: test-e2e, group: e2e }
     # Same image tags as compose.yaml.
     services:
       postgres:
@@ -221,11 +222,13 @@ jobs:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: go-integration-${{ matrix.suite }}-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          key: go-integration-${{ matrix.group }}-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
           restore-keys: |
-            go-integration-${{ matrix.suite }}-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('go.sum') }}-
-            go-integration-${{ matrix.suite }}-${{ matrix.shard }}-${{ runner.os }}-
-      - run: make ${{ matrix.target }} SHARD=${{ matrix.shard }} SHARDS=${{ matrix.shards }}
+            go-integration-${{ matrix.group }}-${{ runner.os }}-${{ hashFiles('go.sum') }}-
+            go-integration-${{ matrix.group }}-${{ runner.os }}-
+      - name: Check that every test belongs to exactly one group
+        run: ./scripts/go-test-group.sh check ${{ matrix.target == 'test-e2e' && 'e2e' || 'integration' }}
+      - run: make ${{ matrix.target }} GROUP=${{ matrix.group }}
       # Saved from main only: pull requests read main's caches, and saving theirs would evict main's.
       - name: Save the Go caches
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -234,7 +237,7 @@ jobs:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: go-integration-${{ matrix.suite }}-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          key: go-integration-${{ matrix.group }}-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
 
   # The Floci (local AWS) tests do not run in CI; run them locally with
   # make dev-up test-floci, and make demo-check for the demo.
