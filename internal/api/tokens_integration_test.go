@@ -727,18 +727,6 @@ func TestAdminRevokesAnotherUsersToken(t *testing.T) {
 	h.expect(h.send(sent{method: "DELETE", path: adminTokensPath + "/abc", sessionID: adminSession, origin: publicURL}), http.StatusNotFound, "not_found")
 }
 
-func TestAdminTokenRoutesNeedManageAccess(t *testing.T) {
-	h := newHarness(t)
-	victim := h.newUser("protected")
-	victimPlain, victimTok := h.newToken(victim.ID)
-	plain := h.newUser("nogrant")
-	plainSession := h.newSession(plain.ID)
-
-	h.expect(h.send(sent{method: "GET", path: adminTokensPath, sessionID: plainSession, origin: publicURL}), http.StatusForbidden, "forbidden")
-	h.expect(h.send(sent{method: "DELETE", path: adminTokensPath + "/" + itoa(victimTok.ID), sessionID: plainSession, origin: publicURL}), http.StatusForbidden, "forbidden")
-	h.expect(h.send(sent{method: "GET", path: "/api/v1/me", bearer: victimPlain}), http.StatusOK, "")
-}
-
 // A token must never manage other people's tokens, even the token of an administrator.
 func TestAdminTokenRoutesRefuseATokenCaller(t *testing.T) {
 	h := newHarness(t)

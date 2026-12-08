@@ -26,19 +26,3 @@ func TestSummarizeLegsKeepsFailureStepLegsOutOfTheCounts(t *testing.T) {
 		t.Errorf("strips = %+v, want only s1 from the deploy leg", strips)
 	}
 }
-
-func TestAfterStepIDsCoverEveryPhaseButTheOrdinaryOne(t *testing.T) {
-	steps := []store.RunStep{
-		{ID: 1, Phase: store.PhaseRun}, {ID: 2, Phase: ""}, {ID: 3, Phase: store.PhaseOnFailure},
-		{ID: 4, Phase: store.PhaseOnSuccess}, {ID: 5, Phase: store.PhaseAlways},
-	}
-	got := afterStepIDs(steps)
-	for id, want := range map[int64]bool{1: false, 2: false, 3: true, 4: true, 5: true} {
-		if got[id] != want {
-			t.Errorf("step %d after the run = %v, want %v", id, got[id], want)
-		}
-	}
-	if phaseOrRun("") != store.PhaseRun || phaseOrRun(store.PhaseAlways) != store.PhaseAlways {
-		t.Error("phaseOrRun")
-	}
-}

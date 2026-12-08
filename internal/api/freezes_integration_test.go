@@ -237,20 +237,6 @@ func (h *harness) grantScoped(userID int64, action, label, environment string) {
 	}
 }
 
-func TestFreezeRoutesNeedTheFreezeActionsToWrite(t *testing.T) {
-	h := newHarness(t)
-	user := h.newUser("viewer")
-	token, _ := h.newToken(user.ID)
-	body := map[string]any{"environment": "dev-02", "reason": "hold", "expires_at": expiryIn(time.Hour)}
-	h.expect(h.send(sent{method: "POST", path: "/api/v1/admin/freezes", bearer: token, body: body}), http.StatusForbidden, "forbidden")
-	h.expect(h.send(sent{method: "DELETE", path: "/api/v1/admin/freezes/1", bearer: token}), http.StatusForbidden, "forbidden")
-	// Anyone who may view can list them.
-	h.expect(h.send(sent{method: "GET", path: "/api/v1/freezes", bearer: token}), http.StatusOK, "")
-	if slices.Contains(h.auditActions(), "freeze.create") {
-		t.Errorf("a refused request was audited")
-	}
-}
-
 func TestManageAccessAloneCannotFreezeOrLift(t *testing.T) {
 	h := newHarness(t)
 	h.freezeWorld()

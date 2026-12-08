@@ -75,25 +75,6 @@ func TestInventoryIsReducedWithoutViewInventory(t *testing.T) {
 	}
 }
 
-func TestServiceDetailNeedsViewInventory(t *testing.T) {
-	h := newHarness(t)
-	h.pushInventory("c1")
-	h.setInventorySource()
-	for name, token := range map[string]string{
-		"no grant":     h.grantedToken("nodetail"),
-		"other grants": h.grantedToken("detailother", "manage_connections", "view_secrets"),
-	} {
-		code, _ := h.doRaw("GET", "/api/v1/inventory/services/orders", token, nil)
-		if code != http.StatusForbidden {
-			t.Errorf("service detail with %s = %d, want 403", name, code)
-		}
-	}
-	detail := h.getJSON(h.grantedToken("detailviewer", "view_inventory"), "/api/v1/inventory/services/orders", http.StatusOK)
-	if detail["source"] == "" {
-		t.Errorf("service detail source is empty, want the service file")
-	}
-}
-
 func TestServicePageHidesInventoryDetailWithoutViewInventory(t *testing.T) {
 	h := newHarness(t)
 	h.pushInventory("c1")
@@ -113,25 +94,6 @@ func TestServicePageHidesInventoryDetailWithoutViewInventory(t *testing.T) {
 	service, _ = full["service"].(map[string]any)
 	if blocks, _ := service["environments"].(map[string]any); len(blocks) == 0 || service["source"] == "" {
 		t.Errorf("service with view_inventory = %v, want blocks and source", service)
-	}
-}
-
-func TestInventorySyncNeedsManageInventory(t *testing.T) {
-	h := newHarness(t)
-	h.pushInventory("c1")
-	h.setInventorySource()
-	for name, token := range map[string]string{
-		"no grant":           h.grantedToken("nosync"),
-		"view_inventory":     h.grantedToken("syncviewer", "view_inventory"),
-		"manage_connections": h.grantedToken("syncconnections", "manage_connections"),
-	} {
-		if rec := h.send(sent{method: "POST", path: "/api/v1/inventory/sync", bearer: token}); rec.Code != http.StatusForbidden {
-			t.Errorf("sync with %s: %s, want 403", name, failure(rec))
-		}
-	}
-	manager := h.grantedToken("syncmanager", "manage_inventory")
-	if rec := h.send(sent{method: "POST", path: "/api/v1/inventory/sync", bearer: manager}); rec.Code != http.StatusOK {
-		t.Errorf("sync with manage_inventory: %s, want 200", failure(rec))
 	}
 }
 

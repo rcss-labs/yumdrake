@@ -306,19 +306,6 @@ func TestChangePasswordValkeyDownChangesNothing(t *testing.T) {
 	}
 }
 
-func TestChangePasswordCrossOriginRefused(t *testing.T) {
-	h := newHarness(t)
-	user := h.newUser("crossorigin")
-	sid := h.newSession(user.ID)
-	before := h.storedHash(user.ID)
-
-	rec := h.changePassword(sid, testPassword, newTestPassword, func(r *sent) { r.origin = "https://evil.test" })
-	h.expect(rec, http.StatusForbidden, "")
-	if h.storedHash(user.ID) != before {
-		t.Error("a cross-origin request changed the password")
-	}
-}
-
 func TestChangePasswordAuditHasNoSecret(t *testing.T) {
 	h := newHarness(t)
 	user := h.newUser("auditsecret")

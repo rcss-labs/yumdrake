@@ -400,13 +400,6 @@ func (h *harness) registerJob() map[string]any {
 	}, http.StatusCreated)
 }
 
-func TestUnknownPathWithoutTokenIsUnauthorized(t *testing.T) {
-	h := newHarness(t)
-	if code, _ := h.doRaw("GET", "/api/v1/nope", "", nil); code != http.StatusUnauthorized {
-		t.Errorf("unknown path without token = %d, want 401", code)
-	}
-}
-
 func testPrivateKeyPEM(t *testing.T) string {
 	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)

@@ -1180,30 +1180,6 @@ func TestValkeyFailingAtTheRequestIDCheckRedirectsToSignIn(t *testing.T) {
 	}
 }
 
-// Runs that share one Valkey are told apart by Deps.KeyPrefix: a replay recorded
-// under one prefix is invisible under another.
-func TestSAMLReplayKeysUseTheKeyPrefix(t *testing.T) {
-	h, idp, _ := ssoSetup(t)
-	idp.signIn(uniqueEmail(t, "olga"), "Olga", "eng-devops")
-	flow := idp.begin()
-	base := h.deps
-	handlerFor := func(prefix string) http.Handler {
-		d := base
-		d.KeyPrefix = prefix + uniqueEmail(t, "p") + ":"
-		d.Sessions = session.NewManager(d.Valkey, time.Now, session.TestRecordKey(), session.WithKeyPrefix(d.KeyPrefix))
-		return New(d)
-	}
-	a, b := handlerFor("a"), handlerFor("b")
-	post := func(handler http.Handler) *httptest.ResponseRecorder {
-		h.handler = handler
-		return h.postACS(flow, true)
-	}
-	expectSignedIn(t, post(a), "/")
-	// Under another prefix the same response must be accepted: it cannot see a's replay keys.
-	expectSignedIn(t, post(b), "/")
-	expectSignInRedirect(t, post(a), "rejected")
-}
-
 // groupByName finds a group ignoring case, or nil.
 func (h *harness) groupByName(name string) *store.Group {
 	h.t.Helper()

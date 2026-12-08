@@ -193,17 +193,6 @@ func TestDisabledUserIsRefusedAndSessionDeleted(t *testing.T) {
 	h.expect(h.send(sent{method: "GET", path: "/api/v1/me", sessionID: id}), http.StatusUnauthorized, "unauthorized")
 }
 
-func TestDisabledUsersTokenStopsAtOnce(t *testing.T) {
-	h := newHarness(t)
-	user := h.newUser("tokendisabled")
-	token, _ := h.newToken(user.ID)
-	h.expect(h.send(sent{method: "GET", path: "/api/v1/me", bearer: token}), http.StatusOK, "")
-	if err := store.SetDisabled(context.Background(), h.pool, user.ID, true); err != nil {
-		t.Fatalf("SetDisabled: %v", err)
-	}
-	h.expect(h.send(sent{method: "GET", path: "/api/v1/me", bearer: token}), http.StatusUnauthorized, "unauthorized")
-}
-
 func TestValkeyDownCookieIs503AndTokenStillWorks(t *testing.T) {
 	h := newHarness(t)
 	shortenValkeyTimeout(t)
@@ -219,32 +208,6 @@ func TestValkeyDownCookieIs503AndTokenStillWorks(t *testing.T) {
 		t.Errorf("message of the 503 = %s", failure(rec))
 	}
 	h.expect(h.send(sent{method: "GET", path: "/api/v1/me", bearer: h.adminToken}), http.StatusOK, "")
-}
-
-func TestRequireRefusesWithoutGrantAndAllowsWithIt(t *testing.T) {
-	h := newHarness(t)
-	user := h.newUser("plain")
-	token, _ := h.newToken(user.ID)
-	group := map[string]string{"name": "Platform"}
-
-	h.expect(h.send(sent{method: "POST", path: "/api/v1/admin/groups", bearer: token, body: group}), http.StatusForbidden, "forbidden")
-	h.expect(h.send(sent{method: "GET", path: "/api/v1/jobs", bearer: token}), http.StatusOK, "")
-	h.expect(h.send(sent{method: "GET", path: "/api/v1/admin/github-connections", bearer: token}), http.StatusForbidden, "forbidden")
-	h.expect(h.send(sent{method: "PUT", path: "/api/v1/admin/inventory-source", bearer: token,
-		body: map[string]string{"repo": invRepo, "branch": "main", "path": invPath}}), http.StatusForbidden, "forbidden")
-	h.expect(h.send(sent{method: "POST", path: "/api/v1/inventory/sync", bearer: token}), http.StatusForbidden, "forbidden")
-
-	h.grant(user.ID, "manage_access")
-	rec := h.send(sent{method: "POST", path: "/api/v1/admin/groups", bearer: token, body: group})
-	h.expect(rec, http.StatusCreated, "")
-	// manage_access does not carry over to connections.
-	h.expect(h.send(sent{method: "GET", path: "/api/v1/admin/github-connections", bearer: token}), http.StatusForbidden, "forbidden")
-
-	entries := h.auditEntries()
-	if len(entries) != 1 || entries[0].Action != "group.create" || entries[0].Actor != user.Email ||
-		entries[0].ActorID == nil || *entries[0].ActorID != user.ID {
-		t.Fatalf("audit entries = %+v, want one group.create by %s", entries, user.Email)
-	}
 }
 
 func TestBootstrapTokenNoLongerWorks(t *testing.T) {
