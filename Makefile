@@ -77,14 +77,15 @@ YUMDRAKE_TEST_VALKEY_ADDR ?= localhost:6379
 # Exported (not written into the recipe) so make never echoes the URL.
 export YUMDRAKE_TEST_DATABASE_URL YUMDRAKE_TEST_VALKEY_ADDR
 
-# CI splits the integration and end-to-end suites into SHARDS parallel jobs (see scripts/go-test-shard.sh);
-# the defaults run everything in one go. -count=1: their results depend on the services, which go test's result
-# cache does not see, so a restored build cache must never turn them into "(cached)" passes.
-SHARD ?= 0
-SHARDS ?= 1
+# CI runs the integration and end-to-end suites as parallel jobs named after what they test (the groups in
+# scripts/test-groups.conf, run by scripts/go-test-group.sh); GROUP picks one, the default runs every group.
+# Only tests in files that need the integration or e2e build tag run, so `make test` is the only place unit tests
+# run. -count=1: their results depend on the services, which go test's result cache does not see, so a restored
+# build cache must never turn them into "(cached)" passes.
+GROUP ?= all
 
-test-integration: ## Run integration tests against the local services (see dev-up; SHARD/SHARDS run one CI shard)
-	./scripts/go-test-shard.sh $(SHARD) $(SHARDS) -race -count=1 -tags integration -timeout 25m -- ./...
+test-integration: ## Run integration tests against the local services (see dev-up; GROUP=<slug> runs one CI group)
+	./scripts/go-test-group.sh run integration $(GROUP) -race -count=1 -timeout 25m
 
 # Floci (the local AWS emulator) is published on 4577; 4566 is deliberately unused.
 YUMDRAKE_TEST_AWS_ENDPOINT ?= http://localhost:4577
@@ -104,7 +105,7 @@ floci-clean: ## Remove the floci-aws-* containers that our Floci created (never 
 # Floci planning tests run only when YUMDRAKE_TEST_AWS_ENDPOINT is set in the environment or on the command line; the default above does not enable them.
 test-e2e: ## Run the end-to-end tests (in-process orchestrator, fake GitHub; with Floci when YUMDRAKE_TEST_AWS_ENDPOINT is set) against the local services
 ifeq ($(E2E_FLOCI_ENDPOINT),)
-	./scripts/go-test-shard.sh $(SHARD) $(SHARDS) -race -count=1 -tags e2e -timeout 15m -- ./test/e2e/...
+	./scripts/go-test-group.sh run e2e $(GROUP) -race -count=1 -timeout 15m
 else
 	go test -race -tags "e2e floci" -timeout 45m ./test/e2e/...
 endif
