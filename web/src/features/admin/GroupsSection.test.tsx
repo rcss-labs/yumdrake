@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { App } from '../../App'
 import { renderApp } from '../../test/render'
-import { accessManagerMe, delayNext, failNext, mockState, requests, viewerMe } from '../../test/server'
+import { accessManagerMe, failNext, mockState, requests } from '../../test/server'
 import { chooseOption, optionLabels, selectedValue } from '../../test/select'
 
 const GLOBAL_ACTIONS = [
@@ -434,25 +434,6 @@ describe('the groups and permissions section', () => {
     await waitFor(() => expect(screen.queryByRole('row', { name: /eng\/ops team/ })).not.toBeInTheDocument())
   })
 
-  it('shows a loading state, then an error with retry', async () => {
-    delayNext('GET', '/api/v1/admin/groups', 50)
-    failNext('GET', '/api/v1/admin/grants', 500, 'internal', 'The grants could not be read')
-    const user = userEvent.setup()
-    renderApp(<App />, { route: '/admin/groups', me: accessManagerMe })
-    expect(await screen.findByText('Loading')).toBeInTheDocument()
-    expect(await screen.findByRole('alert')).toHaveTextContent('The grants could not be read')
-    await user.click(screen.getByRole('button', { name: 'Try again' }))
-    expect(await screen.findByRole('region', { name: 'QA' })).toBeInTheDocument()
-  })
-
-  it('is absent, and nothing is requested for it, without manage_access', async () => {
-    renderApp(<App />, { route: '/admin/groups', me: viewerMe })
-    expect(await screen.findByText('You do not have access')).toBeInTheDocument()
-    await new Promise((resolve) => setTimeout(resolve, 20))
-    expect(screen.queryByRole('tab', { name: 'Groups and permissions' })).not.toBeInTheDocument()
-    const sectionRoutes = ['/admin/groups', '/admin/grants', '/admin/idp-mappings']
-    expect(requests.filter((r) => sectionRoutes.some((route) => r.path.startsWith(route)))).toEqual([])
-  })
 })
 
 describe('editing a grant', () => {

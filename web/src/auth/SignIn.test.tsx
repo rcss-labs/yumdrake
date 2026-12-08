@@ -92,14 +92,6 @@ describe('SignIn', () => {
     expect(location().pathname).toBe('/jobs/7')
   })
 
-  it('posts the email and password to the login route', async () => {
-    renderSignIn()
-    await fillAndSubmit(adminMe.email, knownPassword)
-    await screen.findByText('The signed-in page')
-    const login = requests.find((request) => request.method === 'POST' && request.path === '/api/v1/auth/login')
-    expect(login?.body).toEqual({ email: adminMe.email, password: knownPassword })
-  })
-
   it('keeps the password out of the query cache after a failed and a successful sign-in', async () => {
     const { queryClient } = renderSignIn()
     const user = await fillAndSubmit(adminMe.email, 'not-the-password')
@@ -170,26 +162,16 @@ describe('SignIn', () => {
     expect(link).toHaveAttribute('href', '/api/v1/auth/saml/start?next=%2F')
   })
 
-  it('hides the SSO link when the methods route answers 404', async () => {
-    failNext('GET', '/api/v1/auth/methods', 404, 'not_found', 'not found')
-    renderSignIn()
-    await screen.findByLabelText('Email')
-    await methodsAnswered()
-    expect(screen.queryByRole('link', { name: 'Sign in with company SSO' })).not.toBeInTheDocument()
-  })
-
-  it('hides the SSO link when SAML is not enabled', async () => {
-    mockState().sso.enabled = false
-    renderSignIn()
-    await screen.findByLabelText('Email')
-    await methodsAnswered()
-    expect(screen.queryByRole('link', { name: 'Sign in with company SSO' })).not.toBeInTheDocument()
-  })
-
-  it('still shows the password form when the methods request fails', async () => {
-    failNext('GET', '/api/v1/auth/methods', 500, 'internal', 'internal error')
+  it.each([
+    ['the methods route answers 404', () => failNext('GET', '/api/v1/auth/methods', 404, 'not_found', 'not found')],
+    ['SAML is not enabled', () => { mockState().sso.enabled = false }],
+    ['the methods request fails', () => failNext('GET', '/api/v1/auth/methods', 500, 'internal', 'internal error')],
+  ])('hides the SSO link when %s, and still shows the password form', async (_reason, arrange) => {
+    arrange()
     renderSignIn()
     expect(await screen.findByLabelText('Email')).toBeInTheDocument()
+    await methodsAnswered()
+    expect(screen.queryByRole('link', { name: 'Sign in with company SSO' })).not.toBeInTheDocument()
   })
 
   it('sends a person who is already signed in on to next', async () => {

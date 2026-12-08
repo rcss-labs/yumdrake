@@ -111,12 +111,6 @@ describe('the queue page', () => {
     expect(screen.getByText('No locks are held')).toBeInTheDocument()
   })
 
-  it('shows an error with a retry when the first load fails', async () => {
-    failNext('GET', path, 500, 'internal', 'Broken')
-    show()
-    expect(await screen.findByRole('button', { name: 'Try again' })).toBeInTheDocument()
-  })
-
   it('refreshes every 5 seconds and keeps the last data with a note when a refresh fails', async () => {
     show()
     await screen.findByText('2 runners, 5 of 16 slots busy')

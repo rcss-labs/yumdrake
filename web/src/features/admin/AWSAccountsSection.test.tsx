@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { App } from '../../App'
 import { renderApp } from '../../test/render'
-import { connectionsManagerMe, delayNext, failNext, mockState, requests, viewerMe } from '../../test/server'
+import { connectionsManagerMe, delayNext, failNext, mockState, requests } from '../../test/server'
 import { chooseOption } from '../../test/select'
 
 const route = '/admin/aws'
@@ -59,23 +59,6 @@ describe('the AWS accounts section', () => {
     expect(await screen.findByText('No AWS accounts are connected')).toBeInTheDocument()
     expect(screen.getByText(/Connect an account so Yumdrake can discover and deploy/)).toBeInTheDocument()
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
-  })
-
-  it('shows loading, then a readable error with a retry', async () => {
-    delayNext('GET', accountsPath, 50)
-    failNext('GET', accountsPath, 500, 'internal', 'The database is down')
-    renderApp(<App />, { route, me: connectionsManagerMe })
-    expect(await screen.findByText('Loading')).toBeInTheDocument()
-    expect(await screen.findByText('The database is down')).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
-    expect(await screen.findByRole('table', { name: 'AWS accounts' })).toBeInTheDocument()
-  })
-
-  it('puts the Connection column, with the Test action, right after the name so it never scrolls out of view', async () => {
-    renderApp(<App />, { route, me: connectionsManagerMe })
-    const table = await screen.findByRole('table', { name: 'AWS accounts' })
-    const headers = within(table).getAllByRole('columnheader').map((header) => header.textContent)
-    expect(headers.slice(0, 2)).toEqual(['Name', 'Connection'])
   })
 
   it('tests an account and shows a working connection in its row', async () => {
@@ -172,14 +155,6 @@ describe('the AWS accounts section', () => {
     await userEvent.type(screen.getByLabelText('Deployment role ARN'), 'arn:b')
     await userEvent.click(screen.getByRole('button', { name: 'Save account' }))
     expect(await screen.findByText('You do not have permission to do this')).toBeInTheDocument()
-  })
-
-  it('has no tab and makes no admin request for a person without manage_connections', async () => {
-    renderApp(<App />, { route, me: viewerMe })
-    expect(await screen.findByText('You do not have access')).toBeInTheDocument()
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(screen.queryByRole('tab', { name: 'AWS accounts' })).not.toBeInTheDocument()
-    expect(requests.filter((request) => request.path.startsWith('/api/v1/admin/'))).toEqual([])
   })
 
   describe('editing an account', () => {

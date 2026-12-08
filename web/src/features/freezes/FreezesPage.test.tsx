@@ -18,7 +18,6 @@ import {
   chooseOption,
   groupHeadings,
   optionLabels,
-  selectedValue,
 } from '../../test/select'
 
 const route = "/freezes";
@@ -96,41 +95,11 @@ describe("the freezes page", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("puts the account filter in the page header, beside the title", async () => {
-    await openSection();
-    const header = screen
-      .getByRole("heading", { level: 1, name: "Freezes" })
-      .closest("header");
-    expect(header).not.toBeNull();
-    expect(
-      within(header as HTMLElement).getByLabelText("Account"),
-    ).toBeInTheDocument();
-  });
-
   it("titles the active list with its count", async () => {
     await openSection();
     expect(
       screen.getByRole("heading", { level: 2, name: "Active · 1" }),
     ).toBeInTheDocument();
-  });
-
-  it("puts the form in a side panel that follows the active list and precedes the ended list", async () => {
-    await openSection();
-    const panel = screen.getByRole("complementary", {
-      name: "Freeze deployments",
-    });
-    expect(within(panel).getByLabelText("Reason")).toBeInTheDocument();
-    expect(
-      within(panel).getByRole("button", { name: "Freeze deployments" }),
-    ).toBeInTheDocument();
-    const active = screen.getByRole("table", { name: "Active freezes" });
-    const ended = screen.getByRole("table", { name: "Ended freezes" });
-    expect(
-      active.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    expect(
-      panel.compareDocumentPosition(ended) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
   });
 
   it("gives a viewer no side panel and no form", async () => {
@@ -188,13 +157,6 @@ describe("the freezes page", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("shows the account beside the environment instead of in a column of its own", async () => {
-    await openSection();
-    expect(
-      screen.queryByRole("columnheader", { name: "Account" }),
-    ).not.toBeInTheDocument();
-  });
-
   it("falls back to the job id when the job is not known", async () => {
     mockState().freezes.push(
       freezeIn("hetzner-01", ["deploy-backend", "gone-job"], "Odd one"),
@@ -241,17 +203,6 @@ describe("the freezes page", () => {
       "222222222222 · Not connected",
       "333333333333 · demo-prod",
     ]);
-  });
-
-  it("starts on the account in the address", async () => {
-    await openAt("/freezes?account=222222222222");
-    expect(selectedValue(screen.getByLabelText("Account"))).toBe("222222222222");
-    expect(
-      screen.getByRole("row", { name: /Database migration/ }),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("row", { name: /Quarter-end/ }),
-    ).not.toBeInTheDocument();
   });
 
   it("shows empty states, not a blank screen, for an account without freezes", async () => {

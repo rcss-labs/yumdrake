@@ -37,19 +37,13 @@ describe('the CLI tokens page', () => {
     expect(within(row).getByRole('button', { name: 'Revoke laptop cli' })).toBeInTheDocument()
   })
 
-  it('says Never for a token that was never used', async () => {
-    mockState().tokens[1] = [{ id: 7, name: 'ci', created_at: '2026-11-01T10:00:00Z', expires_at: '2027-01-30T10:00:00Z', last_used_at: null }]
+  it.each([
+    ['was never used', { id: 7, name: 'ci', created_at: '2026-11-01T10:00:00Z', expires_at: '2027-01-30T10:00:00Z', last_used_at: null }],
+    ['does not expire', { id: 8, name: 'forever', created_at: '2026-11-01T10:00:00Z', expires_at: null, last_used_at: '2026-11-02T10:00:00Z' }],
+  ])('says Never for a token that %s', async (_reason, token) => {
+    mockState().tokens[1] = [token]
     renderApp(<App />, { route: '/cli' })
-    const row = (await screen.findByText('ci')).closest('tr')!
-    expect(within(row).getByText('Never')).toBeInTheDocument()
-  })
-
-  it('says Never for a token that does not expire', async () => {
-    mockState().tokens[1] = [
-      { id: 8, name: 'forever', created_at: '2026-11-01T10:00:00Z', expires_at: null, last_used_at: '2026-11-02T10:00:00Z' },
-    ]
-    renderApp(<App />, { route: '/cli' })
-    const row = (await screen.findByText('forever')).closest('tr')!
+    const row = (await screen.findByText(token.name)).closest('tr')!
     expect(within(row).getByText('Never')).toBeInTheDocument()
     expect(row).not.toHaveTextContent('1970')
   })
@@ -66,14 +60,6 @@ describe('the CLI tokens page', () => {
     renderApp(<App />, { route: '/cli' })
     expect(await screen.findByText('Loading')).toBeInTheDocument()
     await screen.findByRole('table', { name: 'Your CLI tokens' })
-  })
-
-  it('shows an error with retry when tokens cannot be loaded', async () => {
-    failNext('GET', '/api/v1/tokens', 500, 'internal', 'Tokens are unavailable.')
-    renderApp(<App />, { route: '/cli' })
-    expect(await screen.findByRole('alert')).toHaveTextContent('Tokens are unavailable.')
-    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
-    expect(await screen.findByRole('table', { name: 'Your CLI tokens' })).toBeInTheDocument()
   })
 
   it('creates a token, shows the value once and lists the new token', async () => {

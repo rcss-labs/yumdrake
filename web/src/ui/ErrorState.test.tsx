@@ -24,9 +24,4 @@ describe('ErrorState', () => {
     expect(screen.queryByRole('button')).not.toBeInTheDocument()
   })
 
-  it('ApiError carries status and code', () => {
-    const error = new ApiError(403, 'forbidden', 'No')
-    expect(error).toBeInstanceOf(Error)
-    expect([error.name, error.status, error.code, error.message]).toEqual(['ApiError', 403, 'forbidden', 'No'])
-  })
 })

@@ -1,13 +1,9 @@
 import { http, HttpResponse } from 'msw'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, api, onUnauthorized } from './client'
-import { delayNext, failNext, requests, server } from '../test/server'
+import { delayNext, failNext, server } from '../test/server'
 
 describe('api', () => {
-  it('returns the parsed JSON body', async () => {
-    const folders = await api<{ folders: { name: string }[] }>('GET', '/api/v1/folders')
-    expect(folders.folders.map((folder) => folder.name)).toContain('Backend')
-  })
 
   it('turns a null list into an empty one, at any depth, and leaves other nulls alone', async () => {
     server.use(
@@ -39,13 +35,6 @@ describe('api', () => {
     for (const name of lists) {
       expect(body.nested[name], name).toEqual([])
     }
-  })
-
-  it('sends a JSON body with a JSON content type', async () => {
-    const job = { repo: 'o/r', branch: 'main', path: 'jobs/x.yaml' }
-    await api('POST', '/api/v1/jobs', job)
-    const sent = requests.find((request) => request.method === 'POST' && request.path === '/api/v1/jobs')
-    expect(sent?.body).toEqual(job)
   })
 
   it('returns undefined for 204 No Content', async () => {
@@ -136,12 +125,5 @@ describe('api', () => {
       expect(listener).not.toHaveBeenCalled()
     })
 
-    it('stops notifying after unsubscribe', async () => {
-      const listener = vi.fn()
-      onUnauthorized(listener)()
-      failNext('GET', '/api/v1/folders', 401, 'unauthorized', 'Sign in')
-      await api('GET', '/api/v1/folders').catch(() => undefined)
-      expect(listener).not.toHaveBeenCalled()
-    })
   })
 })

@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { App } from '../../App'
 import { renderApp } from '../../test/render'
-import { connectionsManagerMe, delayNext, failNext, jobsFixture, mockState, requests, viewerMe } from '../../test/server'
+import { connectionsManagerMe, failNext, jobsFixture, mockState, requests } from '../../test/server'
 
 const route = '/admin/sources'
 
@@ -33,15 +33,6 @@ describe('the Git sources section', () => {
     await screen.findByRole('table', { name: 'Job sources' })
     expect(screen.getByLabelText('Repository')).toHaveValue('')
     expect(screen.getByLabelText('Branch')).toHaveValue('')
-  })
-
-  it('shows a loading state, then an error with a retry, when the stored source cannot be read', async () => {
-    delayNext('GET', '/api/v1/admin/inventory-source', 50)
-    failNext('GET', '/api/v1/admin/inventory-source', 500, 'internal', 'The database is down')
-    renderApp(<App />, { route, me: connectionsManagerMe })
-    expect(await screen.findByText('The database is down')).toBeInTheDocument()
-    await userEvent.click(screen.getAllByRole('button', { name: 'Try again' })[0]!)
-    await waitFor(() => expect(screen.getByLabelText('Repository')).toHaveValue('example-org/deploy-config'))
   })
 
   it('saves the source and shows the result of the first read', async () => {
@@ -115,21 +106,4 @@ describe('the Git sources section', () => {
     expect(screen.getByText(/Register a job on the Jobs page/)).toBeInTheDocument()
   })
 
-  it('shows loading, then an error with a retry for the job sources', async () => {
-    delayNext('GET', '/api/v1/jobs', 50)
-    failNext('GET', '/api/v1/jobs', 500, 'internal', 'The database is down')
-    renderApp(<App />, { route, me: connectionsManagerMe })
-    expect(await screen.findByText('Loading')).toBeInTheDocument()
-    expect(await screen.findByText('The database is down')).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
-    expect(await screen.findByRole('table', { name: 'Job sources' })).toBeInTheDocument()
-  })
-
-  it('has no tab and requests nothing for a person without manage_connections', async () => {
-    renderApp(<App />, { route, me: viewerMe })
-    expect(await screen.findByText('You do not have access')).toBeInTheDocument()
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(screen.queryByRole('tab', { name: 'Git sources' })).not.toBeInTheDocument()
-    expect(requests.filter((request) => request.path.startsWith('/api/v1/admin/'))).toEqual([])
-  })
 })

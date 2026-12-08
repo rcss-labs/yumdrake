@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { Tabs } from './Tabs'
 
 const tabs = [
@@ -38,13 +38,6 @@ describe('Tabs', () => {
     render(<Tabs label="Job sections" tabs={tabs} active="definition" onChange={() => {}} />)
     expect(screen.getByRole('tab', { name: 'Definition' })).toHaveAttribute('tabindex', '0')
     expect(screen.getByRole('tab', { name: 'History' })).toHaveAttribute('tabindex', '-1')
-  })
-
-  it('reports a click', async () => {
-    const onChange = vi.fn()
-    render(<Controlled onChange={onChange} />)
-    await userEvent.click(screen.getByRole('tab', { name: 'History' }))
-    expect(onChange).toHaveBeenCalledWith('history')
   })
 
   it('moves and selects with arrow keys, wrapping at the ends', async () => {

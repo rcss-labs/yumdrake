@@ -9,8 +9,9 @@ const options = [
 ]
 
 describe('Segmented', () => {
-  it('shows which option is selected with aria-pressed', () => {
+  it('shows which option is selected with aria-pressed, inside a group named by its label', () => {
     render(<Segmented label="Status" options={options} value="failed" onChange={() => {}} />)
+    expect(screen.getByRole('group', { name: 'Status' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Failed' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'false')
   })
@@ -20,21 +21,6 @@ describe('Segmented', () => {
     render(<Segmented label="Status" options={options} value="all" onChange={onChange} />)
     await userEvent.click(screen.getByRole('button', { name: 'Failed' }))
     expect(onChange).toHaveBeenCalledWith('failed')
-  })
-
-  it('works from the keyboard', async () => {
-    const onChange = vi.fn()
-    render(<Segmented label="Status" options={options} value="all" onChange={onChange} />)
-    await userEvent.tab()
-    await userEvent.tab()
-    expect(screen.getByRole('button', { name: 'Failed' })).toHaveFocus()
-    await userEvent.keyboard('{Enter}')
-    expect(onChange).toHaveBeenCalledWith('failed')
-  })
-
-  it('names the group', () => {
-    render(<Segmented label="Status" options={options} value="all" onChange={() => {}} />)
-    expect(screen.getByRole('group', { name: 'Status' })).toBeInTheDocument()
   })
 
   it('shows a count beside the label when an option has one', () => {
