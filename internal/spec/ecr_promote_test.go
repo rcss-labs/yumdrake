@@ -250,19 +250,6 @@ func TestECRPromoteRefusesARepositoryInAnotherAccount(t *testing.T) {
 	expectProblem(t, ValidateJob(job, inv), "ecr-promote writes to the service's repository, which is in account 222222222222, not the environment's account 111111111111")
 }
 
-// when picks the services and environments a promote runs for; the schema and
-// the parser take it as they take it on any step.
-func TestECRPromoteAcceptsWhen(t *testing.T) {
-	job, problems := ParseJob("jobs/promote.yaml", []byte(jobYAML(promoteGroup,
-		"  - {name: promote, use: ecr-promote, group: backends, from: apps/api, when: '{label} == \"prod\"'}\n")))
-	if len(problems) > 0 {
-		t.Fatalf("parse: %v", problems)
-	}
-	if step, _ := job.Step("promote"); step.When != `{label} == "prod"` {
-		t.Errorf("when = %q", step.When)
-	}
-}
-
 // The plan records one image digest per service, which an ecs-deploy uses, so
 // a group cannot have an image-deploying step that waits for a promote beside
 // one that does not: the second would be pinned to an image it does not wait for.

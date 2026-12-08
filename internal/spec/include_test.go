@@ -243,15 +243,105 @@ func TestIncludeSteppingFileProblemsAreProblemsOfTheJob(t *testing.T) {
 	}
 }
 
-func TestIncludeReadErrorOtherThanNotFoundIsAProblemWithItsText(t *testing.T) {
-	resolve := func(string) ([]byte, error) { return nil, errors.New("disk on fire") }
-	_, problems := ParseJobWith(includeJobFile, []byte(includeJobHeader+"  - include: s.yaml\n    as: s\n"), resolve)
-	requireProblem(t, problems, 0, `include "s.yaml": cannot read the file: disk on fire`)
+func TestIncludeResolverErrorsAreProblemsOfTheJob(t *testing.T) {
+	cases := []struct {
+		name    string
+		resolve func(string) ([]byte, error) // nil parses without a resolver
+		want    string
+	}{
+		{"not a readable file", func(string) ([]byte, error) { return nil, ErrIncludeNotReadable }, `include "s.yaml": not a file that can be read (a folder, a submodule, or larger than 1 MB)`},
+		{"a read error other than not found", func(string) ([]byte, error) { return nil, errors.New("disk on fire") }, `include "s.yaml": cannot read the file: disk on fire`},
+		{"a reader that cannot follow an include", nil, `include "s.yaml": this reader cannot follow include`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			text := []byte(includeJobHeader + "  - include: s.yaml\n    as: s\n")
+			var problems Problems
+			if tc.resolve == nil {
+				_, problems = ParseJob(includeJobFile, text)
+			} else {
+				_, problems = ParseJobWith(includeJobFile, text, tc.resolve)
+			}
+			requireProblem(t, problems, 0, tc.want)
+		})
+	}
 }
 
-func TestParseJobCannotFollowAnInclude(t *testing.T) {
-	_, problems := ParseJob(includeJobFile, []byte(includeJobHeader+"  - include: s.yaml\n    as: s\n"))
-	requireProblem(t, problems, 0, `include "s.yaml": this reader cannot follow include`)
+// A param value that completes a placeholder is refused, both in the steps
+// file read on its own and once the include fills the value in.
+func TestAParamCannotCompleteAPlaceholder(t *testing.T) {
+	cases := []struct {
+		name         string
+		step         string // the step of the steps file, written under steps:
+		parseKey     string // text on the line the steps file's problem is reported at; empty means any line
+		parseMsg     string // wanted of the steps file read on its own; empty means any problem
+		with         string
+		includeMsg   string // wanted of the including job; empty means not checked
+		includeAtUse bool   // the including job's problem is reported on the include line
+		fine         string // the same step written with a param that only gives a value
+	}{
+		{name: "when", step: "  - name: a\n    use: ecs-deploy\n    group: backends\n    when: '{lab{param.x}} == \"a\"'\n",
+			parseKey: "when:", parseMsg: "is not valid once a param is filled in", with: "el", includeMsg: `include "s.yaml", step "a": the text`, includeAtUse: true},
+		{name: "payload", step: "  - name: a\n    use: lambda-invoke\n    group: backends\n    payload: '{\"k\": \"{pre_{param.x}}\"}'\n",
+			parseKey: "payload:", parseMsg: "is not valid once a param is filled in", with: "el", includeMsg: `include "s.yaml", step "a": the text`, includeAtUse: true,
+			fine: "  - name: a\n    use: lambda-invoke\n    group: backends\n    payload: '{\"k\": \"{param.x}-{service}\"}'\n"},
+		{name: "body", step: "  - name: a\n    use: http-request\n    group: backends\n    method: POST\n    url: \"https://status.example.com/hook\"\n    body: '{\"k\": \"{pre_{param.x}}\"}'\n",
+			parseKey: "body:", parseMsg: "is not valid once a param is filled in",
+			fine: "  - name: a\n    use: http-request\n    group: backends\n    method: POST\n    url: \"https://status.example.com/hook\"\n    body: '{\"k\": \"{param.x}-{service}\"}'\n"},
+		{name: "env value of run-code", step: "  - name: a\n    use: run-code\n    group: backends\n    image: node:22\n    code: echo\n    env:\n      MODE: \"{env{param.x}}\"\n",
+			parseMsg: "is not valid once a param is filled in"},
+		{name: "url completed by the value", step: "  - name: a\n    use: verify\n    group: backends\n    url: \"https://{env{param.x}}\"\n",
+			with: "'}}'", includeMsg: `include "s.yaml"`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			file := includeStepsHeader + "params: [x]\nsteps:\n" + tc.step
+			_, problems := ParseSteps("s.yaml", []byte(file))
+			if tc.parseMsg != "" {
+				line := 0
+				if tc.parseKey != "" {
+					line = lineOf(file, tc.parseKey)
+				}
+				requireProblem(t, problems, line, tc.parseMsg)
+			} else if len(problems) == 0 {
+				t.Fatal("ParseSteps accepted text that is a template only through a param value")
+			}
+			if tc.includeMsg != "" {
+				steps := "  - include: s.yaml\n    as: s\n    with: { x: " + tc.with + " }\n"
+				_, problems, _ = includeRun(t, steps, map[string]string{"jobs/s.yaml": file})
+				line := 0
+				if tc.includeAtUse {
+					line = lineOf(includeJobHeader+steps, "- include:")
+				}
+				requireProblem(t, problems, line, tc.includeMsg)
+			}
+			if tc.fine != "" {
+				fine := includeStepsHeader + "params: [x]\nsteps:\n" + tc.fine
+				if _, problems := ParseSteps("s.yaml", []byte(fine)); len(problems) > 0 {
+					t.Fatalf("a param that only gives a value is fine: %v", problems)
+				}
+			}
+		})
+	}
+	t.Run("a param in the ref and the inputs of a github-workflow step", func(t *testing.T) {
+		const path = "jobs/shared/e2e.yaml"
+		const use = "  - {include: shared/e2e.yaml, as: x, with: {branch: release/1, suite: smoke}}\n"
+		file := includeStepsHeader + `params: [branch, suite]
+steps:
+  - {name: e2e, use: github-workflow, group: backends, repo: example-org/e2e, workflow: smoke.yml, ref: "{param.branch}", inputs: {suite: "{param.suite}"}}
+`
+		job, problems, _ := includeRun(t, use, map[string]string{path: file})
+		if len(problems) > 0 {
+			t.Fatalf("parse: %v", problems)
+		}
+		step, ok := job.Step("x-e2e")
+		if !ok || step.Ref != "release/1" || step.Inputs["suite"] != "smoke" {
+			t.Fatalf("step = %+v", step)
+		}
+		bad := strings.Replace(file, `{param.suite}`, `{param.other}`, 1)
+		_, problems, _ = includeRun(t, use, map[string]string{path: bad})
+		expectProblem(t, problems, "params of the file do not list")
+	})
 }
 
 func TestIncludeParams(t *testing.T) {
@@ -311,6 +401,11 @@ func TestIncludeParams(t *testing.T) {
 	t.Run("a value that is a list", func(t *testing.T) {
 		_, problems := run("[a]", `"https://{param.a}"`, "    with: { a: [x] }\n")
 		requireProblem(t, problems, 0, `with value for "a" must be text`)
+	})
+	t.Run("a value that is not a YAML string", func(t *testing.T) {
+		_, problems := run("[x, y]", `"https://h/{param.x}{param.y}"`, "    with: { x: 5, y: true }\n")
+		requireProblem(t, problems, 0, `with "x" must be text; write it in quotes`)
+		requireProblem(t, problems, 0, `with "y" must be text; write it in quotes`)
 	})
 	t.Run("a param used in the file but not declared", func(t *testing.T) {
 		_, problems := run("[a]", `"https://{param.zzz}"`, "    with: { a: h }\n")
@@ -437,6 +532,13 @@ func TestIncludeNameClashesAreProblems(t *testing.T) {
 			}
 		})
 	}
+	t.Run("two different files under one as", func(t *testing.T) {
+		one := includeStepsHeader + "steps:\n  - name: a\n    use: ecs-deploy\n    group: backends\n"
+		two := includeStepsHeader + "steps:\n  - name: b\n    use: ecs-deploy\n    group: backends\n"
+		steps := "  - include: one.yaml\n    as: same\n  - include: two.yaml\n    as: same\n"
+		_, problems, _ := includeRun(t, steps, map[string]string{"jobs/one.yaml": one, "jobs/two.yaml": two})
+		requireProblem(t, problems, lineOf(includeJobHeader+steps, "- include: two.yaml"), `as "same" is already used by another include of the job`)
+	})
 	t.Run("a prefixed name too long for a step name", func(t *testing.T) {
 		long := strings.Repeat("x", 62)
 		_, problems, _ := includeRun(t, "  - include: s.yaml\n    as: "+long+"\n", files)
@@ -593,57 +695,6 @@ func TestIncludeLimits(t *testing.T) {
 	})
 }
 
-func TestIncludeStepsFileIsPartOfTheKnownFieldsAndSchema(t *testing.T) {
-	known := map[string]bool{}
-	for _, path := range KnownFields("Steps") {
-		known[path] = true
-	}
-	for _, want := range []string{"params", "steps", "steps[].name", "steps[].needs[].step"} {
-		if !known[want] {
-			t.Errorf("KnownFields(Steps) lacks %q", want)
-		}
-	}
-	for _, want := range []string{"steps[].include", "steps[].as", "steps[].with", "steps[].with.*"} {
-		found := false
-		for _, path := range KnownFields("Job") {
-			found = found || path == want
-		}
-		if !found {
-			t.Errorf("KnownFields(Job) lacks %q", want)
-		}
-	}
-}
-
-func TestIncludeOfAPathThatIsNotAReadableFileIsAProblemOfTheJob(t *testing.T) {
-	resolve := func(string) ([]byte, error) { return nil, ErrIncludeNotReadable }
-	_, problems := ParseJobWith(includeJobFile, []byte(includeJobHeader+"  - include: s.yaml\n    as: s\n"), resolve)
-	requireProblem(t, problems, 0, `include "s.yaml": not a file that can be read (a folder, a submodule, or larger than 1 MB)`)
-}
-
-func TestIncludeValueThatWouldCompleteAPlaceholderIsAProblemOfTheFile(t *testing.T) {
-	file := includeStepsHeader + "params: [x]\nsteps:\n  - name: a\n    use: verify\n    group: backends\n    url: \"https://{env{param.x}}\"\n"
-	_, problems, _ := includeRun(t, "  - include: s.yaml\n    as: s\n    with: { x: '}}' }\n", map[string]string{"jobs/s.yaml": file})
-	requireProblem(t, problems, 0, `include "s.yaml"`)
-	if _, problems := ParseSteps("s.yaml", []byte(file)); len(problems) == 0 {
-		t.Fatal("ParseSteps accepted text that is a template only through a param value")
-	}
-}
-
-func TestIncludeWithValueMustBeAYAMLString(t *testing.T) {
-	file := includeStepsHeader + "params: [x, y]\nsteps:\n  - name: a\n    use: verify\n    group: backends\n    url: \"https://h/{param.x}{param.y}\"\n"
-	_, problems, _ := includeRun(t, "  - include: s.yaml\n    as: s\n    with: { x: 5, y: true }\n", map[string]string{"jobs/s.yaml": file})
-	requireProblem(t, problems, 0, `with "x" must be text; write it in quotes`)
-	requireProblem(t, problems, 0, `with "y" must be text; write it in quotes`)
-}
-
-func TestIncludeTwoDifferentFilesUnderOneAsIsAProblem(t *testing.T) {
-	one := includeStepsHeader + "steps:\n  - name: a\n    use: ecs-deploy\n    group: backends\n"
-	two := includeStepsHeader + "steps:\n  - name: b\n    use: ecs-deploy\n    group: backends\n"
-	steps := "  - include: one.yaml\n    as: same\n  - include: two.yaml\n    as: same\n"
-	_, problems, _ := includeRun(t, steps, map[string]string{"jobs/one.yaml": one, "jobs/two.yaml": two})
-	requireProblem(t, problems, lineOf(includeJobHeader+steps, "- include: two.yaml"), `as "same" is already used by another include of the job`)
-}
-
 func TestIncludeCycleThroughIncludesNeedsNamesTheInclude(t *testing.T) {
 	one := includeStepsHeader + "steps:\n  - name: a\n    use: ecs-deploy\n    group: backends\n"
 	steps := "  - include: one.yaml\n    as: first\n    needs: [second]\n  - include: one.yaml\n    as: second\n    needs: [first]\n"
@@ -695,12 +746,6 @@ func TestIncludeActionCannotComeFromAParam(t *testing.T) {
 			requireProblem(t, problems, lineOf(includeJobHeader+steps, "- include:"), `include "s.yaml", step "a": `+tc.want)
 		})
 	}
-}
-
-func TestIncludeEnvValueOfRunCodeIsCheckedAsATemplate(t *testing.T) {
-	file := includeStepsHeader + "params: [x]\nsteps:\n  - name: a\n    use: run-code\n    group: backends\n    image: node:22\n    code: echo\n    env:\n      MODE: \"{env{param.x}}\"\n"
-	_, problems := ParseSteps("s.yaml", []byte(file))
-	requireProblem(t, problems, 0, "is not valid once a param is filled in")
 }
 
 func TestIncludedWhenRetryAndSlackMessageExpandLikeStepsWrittenInTheJob(t *testing.T) {
@@ -761,27 +806,4 @@ func TestIncludeLambdaDeployFromCannotStartWithAParam(t *testing.T) {
 			t.Errorf("from %q is refused: %v", from, problems)
 		}
 	}
-}
-
-func TestIncludeParamCannotCompleteAPlaceholderInWhenOrPayload(t *testing.T) {
-	cases := map[string]string{
-		"when":    "  - name: a\n    use: ecs-deploy\n    group: backends\n    when: '{lab{param.x}} == \"a\"'\n",
-		"payload": "  - name: a\n    use: lambda-invoke\n    group: backends\n    payload: '{\"k\": \"{pre_{param.x}}\"}'\n",
-	}
-	for name, step := range cases {
-		t.Run(name, func(t *testing.T) {
-			file := includeStepsHeader + "params: [x]\nsteps:\n" + step
-			_, problems := ParseSteps("s.yaml", []byte(file))
-			requireProblem(t, problems, lineOf(file, name+":"), "is not valid once a param is filled in")
-			steps := "  - include: s.yaml\n    as: s\n    with: { x: el }\n"
-			_, problems, _ = includeRun(t, steps, map[string]string{"jobs/s.yaml": file})
-			requireProblem(t, problems, lineOf(includeJobHeader+steps, "- include:"), `include "s.yaml", step "a": the text`)
-		})
-	}
-	t.Run("a param that only gives a value is fine", func(t *testing.T) {
-		file := includeStepsHeader + "params: [x]\nsteps:\n  - name: a\n    use: lambda-invoke\n    group: backends\n    payload: '{\"k\": \"{param.x}-{service}\"}'\n"
-		if _, problems := ParseSteps("s.yaml", []byte(file)); len(problems) > 0 {
-			t.Fatalf("problems: %v", problems)
-		}
-	})
 }

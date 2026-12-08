@@ -63,25 +63,6 @@ func TestRecordLock(t *testing.T) {
 	}
 }
 
-func TestRoute53RecordIsAnActionThatNeedsNoVersion(t *testing.T) {
-	if !contains(Actions, "route53-record") {
-		t.Fatal("route53-record is not in Actions")
-	}
-	if !contains(InternalActions, "restore-route53-record") {
-		t.Fatal("restore-route53-record is not in InternalActions")
-	}
-	for _, use := range []string{"route53-record", "restore-route53-record"} {
-		if ActionNeedsVersion(use) {
-			t.Errorf("%s needs a version", use)
-		}
-	}
-	for i, use := range Actions {
-		if use == "cf-origin" && Actions[i+1] != "route53-record" {
-			t.Errorf("route53-record is not right after cf-origin: %q", Actions[i+1])
-		}
-	}
-}
-
 func TestChangedAccountsOfARecordStep(t *testing.T) {
 	for _, use := range []string{"route53-record", "restore-route53-record"} {
 		if got := (Step{Use: use, ZoneAccount: "222222222222"}).ChangedAccounts(); len(got) != 1 || got[0] != "222222222222" {

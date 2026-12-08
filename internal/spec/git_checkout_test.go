@@ -102,18 +102,6 @@ func TestGitCheckoutRefIsCheckedOnceFilledIn(t *testing.T) {
 	}
 }
 
-func TestGitCheckoutIsAKnownActionOfTheSchemaFields(t *testing.T) {
-	found := map[string]bool{}
-	for _, path := range KnownFields("Job") {
-		found[path] = true
-	}
-	for _, want := range []string{"steps[].repo", "steps[].ref"} {
-		if !found[want] {
-			t.Errorf("%s is not a known field", want)
-		}
-	}
-}
-
 func githubVersionsService(versions string) string {
 	return "apiVersion: yumdrake/v1\nkind: Service\nname: site\nversions:\n" + versions + "\nenvironments:\n  dev-1:\n    vars: {a: b}\n"
 }

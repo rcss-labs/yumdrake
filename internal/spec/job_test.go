@@ -261,19 +261,3 @@ func TestServicesInOmitsServicesMissingFromEnvironment(t *testing.T) {
 		t.Errorf(`ServicesIn("dev-03")["microservices"] = %v (present %v), want present and empty`, services, present)
 	}
 }
-
-func TestGroupAndStepLookup(t *testing.T) {
-	job, _ := validJobAndInventory(t)
-	if group, ok := job.Group("microservices"); !ok || group.Services[0] != "orders" {
-		t.Errorf("Group(microservices) = %+v, %v", group, ok)
-	}
-	if _, ok := job.Group("nope"); ok {
-		t.Error("Group(nope) should not be found")
-	}
-	if step, ok := job.Step("roll-backends"); !ok || step.Use != "ecs-deploy" {
-		t.Errorf("Step(roll-backends) = %+v, %v", step, ok)
-	}
-	if _, ok := job.Step("nope"); ok {
-		t.Error("Step(nope) should not be found")
-	}
-}

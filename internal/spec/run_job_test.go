@@ -185,6 +185,11 @@ func TestCheckRunJobsRefusesTheSameJobStartedTwiceWithoutAnOrder(t *testing.T) {
 	parent := runJobJob("p", runStep("one", "child"), runStep("two", "child"))
 	jobs := map[string]Job{"p": parent, "child": child}
 	expectProblem(t, CheckRunJobs(parent, jobs), `steps "one" and "two" both start job "child" and neither needs the other`)
+	for _, problem := range CheckRunJobs(parent, jobs) {
+		if strings.Contains(problem.Message, "start job") && problem.OtherJob {
+			t.Errorf("a problem of the job's own file is not marked: %+v", problem)
+		}
+	}
 
 	parent.Steps[2].Needs = append(parent.Steps[2].Needs, Need{Step: "one", Scope: "step"})
 	if problems := CheckRunJobs(parent, map[string]Job{"p": parent, "child": child}); len(problems) > 0 {
@@ -255,16 +260,6 @@ func TestTheReservedRunTextIsRefusedInEveryKindOfFile(t *testing.T) {
 	}
 	_, problems = ParseSteps("steps.yaml", []byte("apiVersion: yumdrake/v1\nkind: Steps\nsteps:\n  - name: x\n    use: slack-message\n    channel: \"#a\"\n    text: \""+ReservedRunToken+"\"\n"))
 	expectProblem(t, problems, "is reserved")
-}
-
-func TestOnlyAProblemThatAnotherJobDecidesIsMarkedSoSyncReadsItAgain(t *testing.T) {
-	child := runJobJob("child")
-	twice := runJobJob("p", runStep("one", "child"), runStep("two", "child"))
-	for _, problem := range CheckRunJobs(twice, map[string]Job{"p": twice, "child": child}) {
-		if strings.Contains(problem.Message, "start job") && problem.OtherJob {
-			t.Errorf("a problem of the job's own file is not marked: %+v", problem)
-		}
-	}
 }
 
 // The outputs of a run-job step are one value per run: a step of any group that

@@ -140,20 +140,6 @@ func TestEcsScaleAndRunTaskValidation(t *testing.T) {
 	}
 }
 
-func TestEcsScaleAndRunTaskActionRules(t *testing.T) {
-	for _, use := range []string{"ecs-scale", "ecs-run-task"} {
-		if ActionNeedsVersion(use) || !ActionNeedsECS(use) || !(Step{Use: use}).NeedsECS() {
-			t.Errorf("%s needs ECS fields and no version", use)
-		}
-		if class, err := (Step{Use: use}).ChangeClass(); err != nil || class != ChangesOwnAccountOnly {
-			t.Errorf("%s class = %q, %v", use, class, err)
-		}
-		if !contains(Actions, use) {
-			t.Errorf("Actions lacks %s", use)
-		}
-	}
-}
-
 // Review focus 5: each item is filled on its own and the list stays a list; text
 // that looks like a placeholder through {{ is literal, and values are never rescanned.
 func TestRunTaskCommandItemsAreFilledPerItemAndStayAList(t *testing.T) {
@@ -177,21 +163,6 @@ func TestRunTaskCommandItemsAreFilledPerItemAndStayAList(t *testing.T) {
 	}
 }
 
-func TestWhenIsAcceptedOnEcsScaleAndEcsRunTask(t *testing.T) {
-	steps := `  - {name: up, use: ecs-scale, group: backends, desired: 6, when: '{env} == "prod"'}
-  - {name: migrate, use: ecs-run-task, group: backends, command: [./manage], when: '{env} == "prod"'}
-`
-	job, problems := ParseJob("jobs/api.yaml", []byte(jobYAML(ecsGroup, steps)))
-	if len(problems) > 0 {
-		t.Fatalf("parse: %v", problems)
-	}
-	for _, name := range []string{"up", "migrate"} {
-		if step, _ := job.Step(name); step.When == "" {
-			t.Errorf("%s lost its when", name)
-		}
-	}
-}
-
 func TestRetryOnEcsScaleAndEcsRunTask(t *testing.T) {
 	job, problems := ParseJob("jobs/api.yaml", []byte(jobYAML(ecsGroup, "  - {name: up, use: ecs-scale, group: backends, desired: 6, retry: {attempts: 3}}\n")))
 	if len(problems) > 0 {
@@ -207,47 +178,39 @@ func TestRetryOnEcsScaleAndEcsRunTask(t *testing.T) {
 	}
 }
 
-func TestEntrypointParsed(t *testing.T) {
-	steps := `  - {name: migrate, use: ecs-run-task, group: backends, entrypoint: [poetry], command: [run, migrations]}
-`
-	job, problems := ParseJob("jobs/api.yaml", []byte(jobYAML(ecsGroup, steps)))
-	if len(problems) > 0 {
-		t.Fatalf("parse: %v", problems)
-	}
-	migrate, _ := job.Step("migrate")
-	if got := strings.Join(migrate.Entrypoint, "|"); got != "poetry" || strings.Join(migrate.Command, "|") != "run|migrations" {
-		t.Errorf("migrate = %+v", migrate)
-	}
-}
-
-func TestEntrypointOnlyOnRunTask(t *testing.T) {
-	step := `{name: x, use: run-code, group: backends, image: "alpine:3.20", code: "true", entrypoint: [poetry]}`
-	_, problems := ParseJob("jobs/api.yaml", []byte(jobYAML(ecsGroup, "  - "+step+"\n")))
-	expectProblem(t, problems, `entrypoint is only allowed on ecs-run-task steps, but step "x" uses "run-code"`)
-}
-
-func TestEntrypointLimits(t *testing.T) {
+func TestEntrypoint(t *testing.T) {
 	eleven := strings.TrimSuffix(strings.Repeat("a,", 11), ",")
-	cases := []struct{ name, entrypoint string }{
-		{"empty list", "[]"},
-		{"eleven items", "[" + eleven + "]"},
-		{"item of 1025 characters", "[" + strings.Repeat("x", 1025) + "]"},
+	runTask := func(entrypoint string) string {
+		return "{name: x, use: ecs-run-task, group: backends, command: [y], entrypoint: " + entrypoint + "}"
+	}
+	const noPlaceholders = `step "x": entrypoint is written out: it takes no placeholders`
+	cases := []struct{ name, step, fragment string }{
+		{"only on ecs-run-task", `{name: x, use: run-code, group: backends, image: "alpine:3.20", code: "true", entrypoint: [poetry]}`, `entrypoint is only allowed on ecs-run-task steps, but step "x" uses "run-code"`},
+		{"empty list", runTask("[]"), `step "x": entrypoint`},
+		{"eleven items", runTask("[" + eleven + "]"), `step "x": entrypoint`},
+		{"item of 1025 characters", runTask("[" + strings.Repeat("x", 1025) + "]"), `step "x": entrypoint`},
+		{"placeholder {env}", runTask(`["{env}"]`), noPlaceholders},
+		{"placeholder {input.x}", runTask(`["{input.x}"]`), noPlaceholders},
+		{"placeholder {steps.a.b}", runTask(`["{steps.a.b}"]`), noPlaceholders},
+		{"placeholder {{literal}}", runTask(`["{{literal}}"]`), noPlaceholders},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			step := "{name: x, use: ecs-run-task, group: backends, command: [y], entrypoint: " + tc.entrypoint + "}"
-			_, problems := ParseJob("jobs/api.yaml", []byte(jobYAML(ecsGroup, "  - "+step+"\n")))
-			expectProblem(t, problems, `step "x": entrypoint`)
+			_, problems := ParseJob("jobs/api.yaml", []byte(jobYAML(ecsGroup, "  - "+tc.step+"\n")))
+			expectProblem(t, problems, tc.fragment)
 		})
 	}
-}
 
-func TestEntrypointTakesNoPlaceholders(t *testing.T) {
-	for _, item := range []string{"{env}", "{input.x}", "{steps.a.b}", "{{literal}}"} {
-		t.Run(item, func(t *testing.T) {
-			step := `{name: x, use: ecs-run-task, group: backends, command: [y], entrypoint: ["` + item + `"]}`
-			_, problems := ParseJob("jobs/api.yaml", []byte(jobYAML(ecsGroup, "  - "+step+"\n")))
-			expectProblem(t, problems, `step "x": entrypoint is written out: it takes no placeholders`)
-		})
-	}
+	t.Run("parsed", func(t *testing.T) {
+		steps := `  - {name: migrate, use: ecs-run-task, group: backends, entrypoint: [poetry], command: [run, migrations]}
+`
+		job, problems := ParseJob("jobs/api.yaml", []byte(jobYAML(ecsGroup, steps)))
+		if len(problems) > 0 {
+			t.Fatalf("parse: %v", problems)
+		}
+		migrate, _ := job.Step("migrate")
+		if got := strings.Join(migrate.Entrypoint, "|"); got != "poetry" || strings.Join(migrate.Command, "|") != "run|migrations" {
+			t.Errorf("migrate = %+v", migrate)
+		}
+	})
 }

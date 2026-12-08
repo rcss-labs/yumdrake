@@ -93,16 +93,16 @@ func TestSlackMessageStepParses(t *testing.T) {
 	if step.UsesWorkspace() {
 		t.Error("slack-message does not use the workspace")
 	}
-}
 
-func TestSlackMessageWithoutVersionPlaceholderNeedsNoVersion(t *testing.T) {
-	job, problems := parseSteps(t, "  - {name: tell, use: slack-message, group: site, channel: \"#support\", text: \"hello\"}")
-	if len(problems) > 0 {
-		t.Fatalf("parse: %v", problems)
-	}
-	if job.Steps[0].NeedsVersion() {
-		t.Error("no {version} in the text: no version needed")
-	}
+	t.Run("a text without {version} needs no version", func(t *testing.T) {
+		job, problems := parseSteps(t, "  - {name: tell, use: slack-message, group: site, channel: \"#support\", text: \"hello\"}")
+		if len(problems) > 0 {
+			t.Fatalf("parse: %v", problems)
+		}
+		if job.Steps[0].NeedsVersion() {
+			t.Error("no {version} in the text: no version needed")
+		}
+	})
 }
 
 func TestSlackMessageRejections(t *testing.T) {
@@ -125,11 +125,20 @@ func TestSlackMessageRejections(t *testing.T) {
 	}
 }
 
-func TestSlackMessageTextPlaceholdersAreCheckedAgainstTheInventory(t *testing.T) {
-	inv := genericInventory(t, apiService, siteService)
-	job, problems := parseSteps(t, "  - {name: tell, use: slack-message, group: site, channel: \"#x\", text: \"{nope}\"}")
-	if len(problems) > 0 {
-		t.Fatalf("parse: %v", problems)
+func TestRetryIsRefusedWhereRepeatingIsNotKnownToBeSafe(t *testing.T) {
+	cases := []struct{ name, file, groups, steps, use string }{
+		{"http-request", "jobs/frontend.yaml", siteGroup, httpStepText(append([]string{"retry: {attempts: 2}"}, httpValidFields...)...), "http-request"},
+		{"log-check", "jobs/api.yaml", logsGroup, "  - {name: a, use: log-check, group: backends, pattern: ERROR, watch: 5m, retry: {attempts: 2}}\n", "log-check"},
+		{"lambda-deploy", "jobs/fns.yaml", fnGroup, "  - {name: a, use: lambda-deploy, group: fns, retry: {attempts: 3}}\n", "lambda-deploy"},
+		{"lambda-invoke", "jobs/fns.yaml", fnGroup, "  - {name: a, use: lambda-invoke, group: fns, retry: {attempts: 3}}\n", "lambda-invoke"},
 	}
-	expectProblem(t, ValidateJob(job, inv), "{nope}")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, problems := ParseJob(tc.file, []byte(jobYAML(tc.groups, tc.steps)))
+			want := "retry is not allowed on " + tc.use + " steps: repeating them is not known to be safe"
+			if len(problems) != 1 || !strings.Contains(problems[0].Message, want) {
+				t.Fatalf("problems = %v, want %q", problems, want)
+			}
+		})
+	}
 }

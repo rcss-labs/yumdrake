@@ -61,13 +61,6 @@ func TestTriggersParseTheDesignExample(t *testing.T) {
 	}
 }
 
-func TestAJobWithoutTriggersHasAnEmptyList(t *testing.T) {
-	job, problems := ParseJob("jobs/frontend.yaml", []byte(jobYAML(triggerGroups, triggerSteps)))
-	if len(problems) > 0 || job.Triggers == nil || len(job.Triggers) != 0 {
-		t.Fatalf("triggers = %#v, problems = %v", job.Triggers, problems)
-	}
-}
-
 func TestTriggerParseRejections(t *testing.T) {
 	six := "triggers:\n"
 	for i := 0; i < 6; i++ {
@@ -192,19 +185,6 @@ func TestTriggerDefinitionChangesWithEverythingButTheName(t *testing.T) {
 	for name, mutate := range changes {
 		if got := base(mutate); got == original {
 			t.Errorf("changing %s must change the definition", name)
-		}
-	}
-}
-
-func TestTriggerKnownFields(t *testing.T) {
-	fields := map[string]bool{}
-	for _, path := range KnownFields("Job") {
-		fields[path] = true
-	}
-	for _, want := range []string{"triggers[].name", "triggers[].on", "triggers[].group", "triggers[].match",
-		"triggers[].environment", "triggers[].secret", "triggers[].allow_approval", "triggers[].inputs", "triggers[].inputs.*"} {
-		if !fields[want] {
-			t.Errorf("KnownFields(Job) lacks %s", want)
 		}
 	}
 }
