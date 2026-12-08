@@ -123,6 +123,13 @@ export function stepFacts(step: JobStep): string[] {
             : `Retry: up to ${step.retry.attempts} tries, without waiting`,
         ]
       : []),
+    ...(step.batch
+      ? [
+          step.batch.wait > 0
+            ? `In batches of ${step.batch.size}, waiting ${formatDuration(step.batch.wait)} between batches`
+            : `In batches of ${step.batch.size}`,
+        ]
+      : []),
     ...(step.allow_failure
       ? ["May fail: a failed leg does not fail the run (allow_failure)"]
       : []),

@@ -876,6 +876,25 @@
             }
           }
         },
+        "batch": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["size"],
+          "description": "Roll the step out in waves: each wave runs up to size services at once and the next wave starts after the pause in wait, but only once the wave before has fully succeeded. Not on run-job steps, nor on steps of on_failure, on_success or always; not together with max_parallel.",
+          "properties": {
+            "size": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "description": "The number of services in each wave."
+            },
+            "wait": {
+              "type": "string",
+              "description": "Go duration from 0s to 1h: the pause after a wave has fully succeeded before the next wave starts. Default 0s.",
+              "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$"
+            }
+          }
+        },
         "allow_failure": {
           "type": "boolean",
           "description": "true: when a service's leg of this step fails (after its retry tries), the run goes on and does not fail because of it; the run can still end succeeded, shown as succeeded with warnings. An unknown outcome or a cancel is never allowed. Not on copy-config, ecs-deploy, lambda-deploy, s3-publish, ecr-promote or cf-origin steps, and a later step cannot read what the step writes (workspace files or outputs). Written as true or false, never from a param."

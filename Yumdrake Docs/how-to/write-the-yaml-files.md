@@ -623,6 +623,7 @@ steps:
 | `group:` | The group whose services the step works on. |
 | `needs:` | Optional. The steps that must succeed first. |
 | `max_parallel:` | Optional. How many services the step works on at once. See [Optional: max_parallel](#optional-max_parallel). |
+| `batch:` | Optional. Rolls the step out in waves of services, stopping at the first wave that does not pass. See [Optional: batch](#optional-batch). |
 | `timeout:` | Optional. How long the step waits for one service. Not allowed on `copy-config`. See [Optional: timeout](#optional-timeout). |
 | `stable_for:` | Optional. Only on `verify`. How long the service must stay healthy. See [Optional: stable_for](#optional-stable_for). |
 | `count:` | Optional. Only on `ecs-resume`. The number of tasks to start when nothing was recorded. See [Optional: count](#optional-count). |
@@ -1545,7 +1546,7 @@ What happens for each service:
 
 If the answer to the update is lost, the step reads the configuration: when the behaviour uses the new origin it goes on to waiting; when it still uses the old one at the same version it sends the update once more; anything else ends the leg unknown, for a person to settle.
 
-Two `cf-origin` steps on one distribution (two behaviours) must not run at the same time: give the second one `needs` on the first. It then accepts the version the first one left. Two services of one step that name the same distribution (a `behaviour` or `origin` that differs per service) run side by side, so one of them would always find the configuration changed: the plan refuses that unless the step has `max_parallel: 1` (`services "site" and "docs" use the same distribution in step "switch": set max_parallel: 1 so they switch one after the other`); with it the later service accepts the version the earlier one left. Two services that name the same distribution and the same behaviour are always refused when the run is planned (one behaviour can be switched by one service only), whatever `max_parallel` is.
+Two `cf-origin` steps on one distribution (two behaviours) must not run at the same time: give the second one `needs` on the first. It then accepts the version the first one left. Two services of one step that name the same distribution (a `behaviour` or `origin` that differs per service) run side by side, so one of them would always find the configuration changed: the plan refuses that unless the step has `max_parallel: 1` or `batch` with `size: 1` (`services "site" and "docs" use the same distribution in step "switch": set max_parallel: 1 or batch size 1 so they switch one after the other`); with it the later service accepts the version the earlier one left. Two services that name the same distribution and the same behaviour are always refused when the run is planned (one behaviour can be switched by one service only), whatever `max_parallel` or `batch` is.
 
 The step reads the configuration and sends it back through the AWS SDK built into Yumdrake, so a CloudFront setting newer than that SDK could be lost in the round trip. Before it sends an update the step compares what the SDK is about to send with what it read; if anything other than the one origin differs, it sends nothing and the leg fails with `the distribution uses a setting this version cannot send back unchanged: <element>`. Update Yumdrake, or switch the origin in the CloudFront console. `retry` is not allowed. A distribution in another account is a change to that account, with [the same rule](#working-across-aws-accounts) as `put`. The run locks the distribution, so two runs never switch it together.
 
@@ -1769,6 +1770,33 @@ When someone changes a steps file, every job that includes it is read again. If 
 How many legs of this step may run at the same time. Without it the step sets no limit of its own, and the services in the group are rolled together.
 
 > **Why limit it?** Rolling everything at once is fastest, but if the new version is broken, everything is broken together. With `max_parallel: 1` services are rolled one after another, so a broken version reaches one service at a time and you have time to cancel the run. A failed service does not stop the others in the same step. To stop at the first failure, put the services in separate groups and join their steps with `needs`, as in [One group before another](#one-group-before-another).
+
+### Optional: batch
+
+```yaml
+  - name: roll
+    use: ecs-deploy
+    group: backends
+    batch:
+      size: 2
+      wait: 2m
+```
+
+Rolls the step out in waves: two services at a time, and the next two start only when the first two have passed and two minutes have gone by. The services are taken in the order the group lists them. Without `batch` the step has no waves.
+
+| | `max_parallel: 2` | `batch: {size: 2}` |
+| --- | --- | --- |
+| How it goes | When one service finishes, the next one starts. | Two at a time in fixed waves: the next wave waits for the whole one before it. |
+| When one fails | The other services still run. | The services in the later waves are not started. |
+| Pause | None. | `wait` after each wave that passed. |
+
+> **Why batch?** With `max_parallel` a broken version still reaches every service, because a failure does not stop the others. With `batch` the first wave acts as a canary: if it does not pass, the run stops there and the services in the later waves are never changed. List the service you want first in the group and use `size: 1` to send it alone first.
+
+- `size` is required, a whole number from 1 to 100: the services in each wave. The last wave may be smaller. `wait` is optional, from `0s` to `1h`, default `0s`: the pause after a wave that passed.
+- A wave passes when all its legs succeeded, or failed on a step with `allow_failure`. A failed leg with `retry` tries left does not stop the wave. A leg that fails for good, is skipped, is cancelled or ends unknown stops the later waves, and their services are skipped with the reason `not started: batch 2 of 4 did not succeed (api failed)`. A wave that started runs to its end.
+- The run then ends as it does for skipped services: `partially_succeeded`, or `failed` when nothing succeeded, with `on_failure` and the automatic restore. "Run the failed services again" starts a new run for the failed services and the waves that never started.
+- Locks are held through every `wait`. `timeout` still applies to each service on its own.
+- Not allowed with `max_parallel` on the same step, on `run-job` steps, or in `on_failure`, `on_success` and `always`. See the [YAML reference](../yaml-reference.md#batch) for every rule and message.
 
 ### Optional: timeout
 
@@ -2533,6 +2561,7 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `steps[].group` | Yes | A group id from `groups`. |
 | `steps[].needs` | No | Step names, or mappings with `step` and `scope` (`step` or `service`). |
 | `steps[].max_parallel` | No | At least 1. Left out: no limit. |
+| `steps[].batch` | No | A mapping: `size` (1 to 100, required) and `wait` (`0s` to `1h`, default `0s`). Not with `max_parallel`, not on `run-job`, not in `on_failure`, `on_success` or `always`. Left out: no waves. |
 | `steps[].when` | No | A one-line condition in quotes, for example `'{label} == "prod"'`. The step runs for a service only when it is true. |
 | `steps[].timeout` | No | A duration. On every action except `copy-config` and `log-check`. Left out: 15 minutes (30 for `s3-action`, `run-code` and `s3-publish`). At most 6 hours on `run-code`. |
 | `steps[].retry` | No | `attempts` (2 to 5) and `wait` (`0s` to `10m`, default `10s`). Only on `verify`, `git-checkout`, `run-code`, `cf-invalidation`, `ecs-scale`, `ecr-promote` and `s3-action` with `do: get`. |

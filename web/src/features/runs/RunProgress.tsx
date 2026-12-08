@@ -101,6 +101,8 @@ interface StepRow {
   retryAttempts: number
   legs: RunLeg[]
   planning: boolean
+  /** The step's own record; absent for the planning rows. */
+  step?: RunStep
 }
 
 function buildRows(run: RunDetail): StepRow[] {
@@ -121,6 +123,7 @@ function buildRows(run: RunDetail): StepRow[] {
       retryAttempts: step.retry_attempts,
       legs: run.legs.filter((leg) => leg.kind === 'step' && leg.step === step.name && leg.service !== ''),
       planning: false,
+      step,
     })
   }
   return rows
@@ -134,6 +137,46 @@ function tryNote(leg: RunLeg, attempts: number, now: number): string {
   const wait = leg.state === 'pending' && leg.retry_at ? Math.ceil((ms(leg.retry_at) - now) / 1000) : 0
   if (!(wait > 0)) return note
   return `${note}, starts in ${wait < 60 ? `${wait}s` : `${Math.ceil(wait / 60)}m`}`
+}
+
+/** A step that rolls out in more than one batch; a step in one batch shows as it did before batches. */
+function isBatched(row: StepRow): boolean {
+  return (row.step?.batches ?? 0) > 1
+}
+
+/** A wait as the step states it: "2m", "90s", "1h". */
+export function waitText(seconds: number): string {
+  if (seconds > 0 && seconds % 3600 === 0) return `${seconds / 3600}h`
+  if (seconds > 0 && seconds % 60 === 0) return `${seconds / 60}m`
+  return `${seconds}s`
+}
+
+/** The batch part of a step's header: "in batches of 2, 2m between", or "in batches of 2" when there is no wait. */
+function batchText(step: RunStep): string {
+  const wait = step.batch_wait ?? 0
+  return `in batches of ${step.batch_size}${wait > 0 ? `, ${waitText(wait)} between` : ''}`
+}
+
+const STOPPED_AT = /^not started: batch (\d+) of (\d+)/
+
+/** Where a stopped step stopped: the first batch whose legs were skipped as not started, "stopped at batch 2 of 4". */
+function stoppedAt(legs: RunLeg[]): string | null {
+  let first: { batch: number; batches: string } | null = null
+  for (const leg of legs) {
+    const match = leg.state === 'skipped' ? STOPPED_AT.exec(leg.failure_short) : null
+    if (match && (first === null || Number(match[1]) < first.batch)) first = { batch: Number(match[1]), batches: match[2]! }
+  }
+  return first === null ? null : `stopped at batch ${first.batch} of ${first.batches}`
+}
+
+/** While the next batch waits: "batch 2 of 4 starts in 1m 40s". Null when no batch is waiting to start. */
+function nextBatchNote(row: StepRow, now: number): string | null {
+  const next = row.step?.next_batch_at
+  if (!next) return null
+  const remaining = Math.ceil((ms(next) - now) / 1000)
+  const pendingBatches = row.legs.filter((leg) => leg.state === 'pending').map((leg) => leg.batch ?? 0)
+  if (!(remaining > 0) || pendingBatches.length === 0) return null
+  return `batch ${Math.min(...pendingBatches)} of ${row.step?.batches} starts in ${duration(remaining)}`
 }
 
 /** What a finished run-code leg wrote for later steps, as it was written: "Outputs: bundle=3fa9c1". */
@@ -294,7 +337,11 @@ function StepLegs({
       </div>
     )
   }
-  const legs = [...row.legs].sort(legOrder(now))
+  const batched = isBatched(row)
+  const byBatch = legOrder(now)
+  const legs = [...row.legs].sort((a, b) => (batched ? (a.batch ?? 0) - (b.batch ?? 0) : 0) || byBatch(a, b))
+  const wave = batched ? nextBatchNote(row, now) : null
+  const stopped = batched ? stoppedAt(row.legs) : null
   const starts = legs.map((leg) => ms(leg.started_at)).filter((value) => !Number.isNaN(value))
   const ends = legs.map((leg) => (Number.isNaN(ms(leg.finished_at)) ? (Number.isNaN(ms(leg.started_at)) ? Number.NaN : now) : ms(leg.finished_at))).filter((value) => !Number.isNaN(value))
   const t0 = starts.length > 0 ? Math.min(...starts) : now
@@ -307,7 +354,10 @@ function StepLegs({
       <div className="rp-legs-h">
         <h3>{row.label}</h3>
         <span className="rp-sub">{`${row.use} · ${row.group} · ${legs.length} ${legs.length === 1 ? 'service' : 'services'}`}</span>
+        {batched && row.step && <span className="rp-sub">{batchText(row.step)}</span>}
+        {stopped !== null && <span className="rp-sub">{stopped}</span>}
       </div>
+      {wave !== null && <p className="rp-note">{wave}</p>}
       <div className="rp-legs-scroll">
         <table aria-label={`${row.label} legs`}>
           <thead>
@@ -319,13 +369,20 @@ function StepLegs({
             </tr>
           </thead>
           <tbody>
-            {legs.map((leg) => {
+            {legs.flatMap((leg, index) => {
               const seconds = secondsOf(leg, now)
               const start = ms(leg.started_at)
               const left = Number.isNaN(start) ? 0 : ((start - t0) / (t1 - t0)) * 100
               const width = seconds === null ? 0 : Math.max(1.5, ((seconds * 1000) / (t1 - t0)) * 100)
               const chosen = scope.kind === 'leg' && scope.step === row.key && scope.service === leg.service
-              return (
+              const heading =
+                batched && leg.batch !== legs[index - 1]?.batch ? (
+                  <tr key={`batch-${leg.batch}`} className="rp-grp">
+                    <th colSpan={4} scope="colgroup">{`Batch ${leg.batch} of ${row.step?.batches}`}</th>
+                  </tr>
+                ) : null
+              return [
+                heading,
                 <tr key={leg.id} data-service={leg.service} aria-current={chosen ? 'true' : undefined}>
                   <td className="rp-svc">
                     <Mark state={leg.state} />
@@ -343,6 +400,7 @@ function StepLegs({
                     {leg.attempt > 1 && <span className="rp-sub">attempt {leg.attempt}</span>}
                     {outputsNote(leg) !== '' && <span className="rp-sub">{outputsNote(leg)}</span>}
                     {tryNote(leg, row.retryAttempts, now) !== '' && <span className="rp-sub">{tryNote(leg, row.retryAttempts, now)}</span>}
+                    {batched && leg.state === 'skipped' && leg.failure_short !== '' && <span className="rp-sub">{leg.failure_short}</span>}
                     {leg.ssm_command && <SSMCommandResult result={leg.ssm_command} />}
                     <Link className="rp-page" to={servicePath(leg.service)} aria-label={`${leg.service} service page`}>
                       Page
@@ -355,8 +413,8 @@ function StepLegs({
                   </td>
                   <td className="rp-num">{clock(leg.started_at)}</td>
                   <td className="rp-num">{seconds === null ? statusLabel(leg.state) : `${duration(seconds)}${live(leg.state) ? '…' : ''}`}</td>
-                </tr>
-              )
+                </tr>,
+              ]
             })}
           </tbody>
         </table>
