@@ -143,6 +143,7 @@ export const reference: ReferenceEntry[] = [
   }),
   block('when', 'step block', 'Blocks on a step', 'Runs a step for a service only when the condition holds in the environment of the run.', '2026-11-28', inReference('When'), 'inline'),
   block('retry', 'step block', 'Blocks on a step', 'Only on actions that are safe to repeat: verify, git-checkout, run-code, cf-invalidation, ecs-scale, ecr-promote and s3-action with do: get.', '2026-12-03', inReference('retry'), 'mapping'),
+  block('batch', 'step block', 'Blocks on a step', 'Rolls a step out in fixed waves of services and stops at the first wave that does not succeed.', '2026-12-07', inReference('batch'), 'mapping'),
   block('allow_failure', 'step block', 'Blocks on a step', 'For a step that is worth trying but not worth failing a deploy over.', '2026-12-04', inReference('allow_failure'), 'inline'),
   block('outputs', 'step block', 'Blocks on a step', 'A run-code step can hand a value to a later step.', '2026-12-04', inReference('Outputs')),
   block('include', 'step block', 'Blocks on a step', 'Writes steps once in a steps file and lets each job include it.', '2026-12-03', {

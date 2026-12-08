@@ -83,6 +83,13 @@ type PlannedRetry struct {
 	Wait     time.Duration `json:"wait"`
 }
 
+// PlannedBatch is a step's rollout in waves: the legs per wave and the wait
+// after a wave fully succeeded (nanoseconds, like every duration in the plan).
+type PlannedBatch struct {
+	Size int           `json:"size"`
+	Wait time.Duration `json:"wait"`
+}
+
 // PlannedSecret is one secret a run-code step uses: the environment variable
 // it is given as, the name job files use and the ARN the plan pinned.
 type PlannedSecret struct {
@@ -206,6 +213,10 @@ type StepPlan struct {
 	// Retry is set when the step may be tried again after a failed leg. Part of
 	// Identity, so an approver sees it.
 	Retry *PlannedRetry `json:"retry,omitempty"`
+
+	// Batch is set when the step rolls out in waves. Part of Identity, so an
+	// approver sees it.
+	Batch *PlannedBatch `json:"batch,omitempty"`
 
 	// AllowFailure is set when a leg of the step that fails does not fail the
 	// run. Part of Identity, so an approver sees it.

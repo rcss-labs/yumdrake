@@ -75,11 +75,12 @@ var (
 		"alias", "payload", "qualifier",
 		"command", "container", "entrypoint", "run_in", "max_concurrency",
 		"pattern", "watch",
-		"channel", "text", "retry", "allow_failure", "job", "versions",
+		"channel", "text", "retry", "batch", "allow_failure", "job", "versions",
 		"method", "headers", "body",
 	}
 	inputFields        = []string{"type", "title", "help", "default", "required", "min", "max", "max_length", "pattern", "options"}
 	retryFields        = []string{"attempts", "wait"}
+	batchFields        = []string{"size", "wait"}
 	cacheControlFields = []string{"match", "value"}
 	needFields         = []string{"step", "scope"}
 )
@@ -378,6 +379,9 @@ func (p *parser) phaseSteps(node *yaml.Node, phase string) []Step {
 			continue
 		}
 		step := p.step(item)
+		if step.Batch != nil {
+			p.add(item.Line, "batch is not allowed on steps of %s: they run after the run and are not rolled out in batches", phase)
+		}
 		if step.Use == "run-job" {
 			p.add(item.Line, "step %q uses run-job, which %s does not allow in this version: start another job from the ordinary steps", step.Name, where)
 		}

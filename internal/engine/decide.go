@@ -46,9 +46,21 @@ type View struct {
 	Limits                         Limits
 	// Now is the time a leg waiting for its next try is compared against.
 	Now time.Time
+	// DBNow is the database's time, the clock that stamps the finish of a leg a
+	// runner ended; the batch wait is compared against it. Zero means use Now.
+	DBNow time.Time
 	// Children says how the run each running run-job leg started stands, by the
 	// id of the leg. Only filled for a run that has such a leg.
 	Children map[int64]ChildState
+}
+
+// batchNow is the clock the batch wait is compared with: the database's, which
+// stamps a runner's finish, or Now when the view carries none.
+func (v View) batchNow() time.Time {
+	if v.DBNow.IsZero() {
+		return v.Now
+	}
+	return v.DBNow
 }
 
 // ChildState is how the run a run-job leg started stands: what Decide needs to
@@ -76,6 +88,11 @@ type RunQuotas struct{ PerUser, PerEnvironment int }
 // Decision is what Advance should apply to a run in one transaction.
 type Decision struct {
 	QueueLegs, SkipLegs, CancelLegs []int64
+	// LegSkips are pending legs of a batched step that an earlier wave stopped:
+	// each is skipped with the reason it carries. BatchStops hold the run log line
+	// for each step they belong to, written once and only when a skip moved.
+	LegSkips   []LegSkip
+	BatchStops []BatchStop
 	// PostLegs are ready legs of actions the orchestrator carries out itself
 	// (slack-message): they are settled in the decision's transaction instead of
 	// being queued for a runner, and take no runner capacity.
@@ -892,6 +909,7 @@ func scheduleStepLegs(v View) Decision {
 
 	var d Decision
 	var ready []store.Leg
+	var stops batchStops
 	after := afterStepPhases(v.Steps)
 	released := v.Run.AnyPhaseStarted()
 	for _, l := range v.Legs {
@@ -908,6 +926,17 @@ func scheduleStepLegs(v View) Decision {
 		if !ok {
 			continue
 		}
+		if l.Batch > 1 {
+			// v.Legs is the view planRetries produced, so a failure with tries left
+			// is pending here and keeps its wave unsettled.
+			switch gate := JudgeBatch(step, legsByStep[step.ID], l.Batch, v.batchNow()); gate.Verdict {
+			case BatchStopped:
+				stops.add(step.Name, l, gate.Reason)
+				continue
+			case BatchWaiting:
+				continue
+			}
+		}
 		switch judgeLeg(l, step, stepsByName, legsByStep) {
 		case needsSkip:
 			d.SkipLegs = append(d.SkipLegs, l.ID)
@@ -915,6 +944,8 @@ func scheduleStepLegs(v View) Decision {
 			ready = append(ready, l)
 		}
 	}
+
+	d.LegSkips, d.BatchStops = stops.skips, stops.lines()
 
 	sort.Slice(ready, func(i, j int) bool {
 		pi, pj := stepsByID[*ready[i].StepID].Position, stepsByID[*ready[j].StepID].Position
