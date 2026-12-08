@@ -235,22 +235,3 @@ func TestSSMCommandNeedsEC2Block(t *testing.T) {
 	problems = ValidateJob(job, inv)
 	expectProblem(t, problems, `step "a" uses ssm-command, but no service of group "box" has an ec2 block in an environment the job may run in`)
 }
-
-// taggedInventoryForSSM is the inventory of the jump service (with an ec2 block)
-// in the box group, for validating a job that uses ssm-command.
-func taggedInventoryForSSM(t *testing.T) Inventory {
-	t.Helper()
-	envs, problems := ParseAccounts("accounts.yaml", []byte(genericAccounts))
-	if len(problems) > 0 {
-		t.Fatalf("accounts: %v", problems)
-	}
-	service, problems := ParseService("services/jump.yaml", []byte(jumpService))
-	if len(problems) > 0 {
-		t.Fatalf("service: %v", problems)
-	}
-	inv, problems := BuildInventory("accounts.yaml", envs, []Service{service})
-	if len(problems) > 0 {
-		t.Fatalf("inventory: %v", problems)
-	}
-	return inv
-}

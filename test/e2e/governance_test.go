@@ -48,12 +48,6 @@ type governanceRun struct {
 	} `json:"approval"`
 }
 
-type approvalItem struct {
-	RunID      int64  `json:"run_id"`
-	CanApprove bool   `json:"can_approve"`
-	Reason     string `json:"reason"`
-}
-
 func startGovernance(t *testing.T) *governanceStack {
 	t.Helper()
 	slack := fakeslack.New(slackTestToken)
@@ -128,18 +122,6 @@ func (g *governanceStack) view(who caller, id int64) governanceRun {
 // the end of each message names the run.
 func (g *governanceStack) messagesOf(runID int64) []string {
 	return slackMessagesOf(g.t, g.slack, runID)
-}
-
-// runMessages are the recorded messages about runs. A local-account sign-in
-// also posts a break-glass message, which is not about any run.
-func runMessages(slack *fakeslack.Server) []fakeslack.Message {
-	var out []fakeslack.Message
-	for _, m := range slack.Messages() {
-		if !strings.HasPrefix(m.Text, "Break-glass sign-in:") {
-			out = append(out, m)
-		}
-	}
-	return out
 }
 
 func slackMessagesOf(t *testing.T, slack *fakeslack.Server, runID int64) []string {

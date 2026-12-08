@@ -352,3 +352,21 @@ func TestSlackOutageDoesNotAffectRunsOnFloci(t *testing.T) {
 	g.expectMessages(first, "Started:", "Succeeded:")
 	g.expectMessages(second, "Started:", "Succeeded:")
 }
+
+type approvalItem struct {
+	RunID      int64  `json:"run_id"`
+	CanApprove bool   `json:"can_approve"`
+	Reason     string `json:"reason"`
+}
+
+// runMessages are the recorded messages about runs. A local-account sign-in
+// also posts a break-glass message, which is not about any run.
+func runMessages(slack *fakeslack.Server) []fakeslack.Message {
+	var out []fakeslack.Message
+	for _, m := range slack.Messages() {
+		if !strings.HasPrefix(m.Text, "Break-glass sign-in:") {
+			out = append(out, m)
+		}
+	}
+	return out
+}
