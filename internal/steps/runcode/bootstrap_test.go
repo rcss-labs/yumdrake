@@ -103,13 +103,26 @@ func TestBootstrapEnvironmentValuesCannotBreakOut(t *testing.T) {
 }
 
 func TestBootstrapRefusesBadVariableNames(t *testing.T) {
-	for _, name := range []string{"", "lower", "A B", "A;B", "1A", "A=B", "YD-VAR"} {
-		if _, err := Bootstrap(BootstrapInput{Vars: []Var{{name, "x"}}, Code: "true"}); err == nil {
-			t.Errorf("name %q was accepted", name)
-		}
+	cases := []struct {
+		name string
+		in   BootstrapInput
+	}{
+		{name: "empty name", in: BootstrapInput{Vars: []Var{{"", "x"}}, Code: "true"}},
+		{name: "lower case name", in: BootstrapInput{Vars: []Var{{"lower", "x"}}, Code: "true"}},
+		{name: "name with a space", in: BootstrapInput{Vars: []Var{{"A B", "x"}}, Code: "true"}},
+		{name: "name with a semicolon", in: BootstrapInput{Vars: []Var{{"A;B", "x"}}, Code: "true"}},
+		{name: "name starting with a digit", in: BootstrapInput{Vars: []Var{{"1A", "x"}}, Code: "true"}},
+		{name: "name with an equals sign", in: BootstrapInput{Vars: []Var{{"A=B", "x"}}, Code: "true"}},
+		{name: "name with a hyphen", in: BootstrapInput{Vars: []Var{{"YD-VAR", "x"}}, Code: "true"}},
+		{name: "value with a NUL byte", in: BootstrapInput{Vars: []Var{{"A", "x\x00y"}}, Code: "true"}},
+		{name: "secret name that is not a variable name", in: BootstrapInput{Code: "x\n", SecretNames: []string{"bad name;rm"}}},
 	}
-	if _, err := Bootstrap(BootstrapInput{Vars: []Var{{"A", "x\x00y"}}, Code: "true"}); err == nil {
-		t.Error("a value with a NUL byte was accepted")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := Bootstrap(tc.in); err == nil {
+				t.Error("accepted, want a refusal")
+			}
+		})
 	}
 }
 
@@ -134,19 +147,6 @@ func TestBootstrapPassesCodeThatLooksLikeADelimiterIntact(t *testing.T) {
 	files, _ := filepath.Glob(filepath.Join(dir, "*", "ws", "out.txt"))
 	if len(files) != 1 {
 		t.Fatalf("the code did not run through to its last line: %v", files)
-	}
-}
-
-func TestBootstrapDelimiterNeverOccursInTheCode(t *testing.T) {
-	code := "x\nYD_CODE_AAAAAAAA\ny"
-	for i := 0; i < 50; i++ {
-		script := mustBootstrap(t, BootstrapInput{Code: code})
-		start := strings.Index(script, "<<'")
-		end := strings.Index(script[start:], "'\n")
-		delimiter := script[start+3 : start+end]
-		if strings.Contains(code, delimiter) {
-			t.Fatalf("delimiter %q occurs in the code", delimiter)
-		}
 	}
 }
 

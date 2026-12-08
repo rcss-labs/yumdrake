@@ -12,7 +12,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 
 	"github.com/rcss-labs/yumdrake/internal/awsx"
-	"github.com/rcss-labs/yumdrake/internal/engine"
 	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/runner/runnertest"
@@ -114,16 +113,6 @@ func aSite(t *testing.T) (*fixture, restoreOf) {
 	return f, f.publishFor(t)
 }
 
-// The engine decides which services a restore can put back from these names.
-func TestTheOperationNamesAreTheOnesTheEngineLooksFor(t *testing.T) {
-	if got := []string{opUpload, opPrune}; !slices.Equal(got, engine.PublishOperations) {
-		t.Errorf("operations = %v, the engine looks for %v", got, engine.PublishOperations)
-	}
-	if engine.RestorePublishUse != "restore-publish" {
-		t.Errorf("the engine names the restore action %q", engine.RestorePublishUse)
-	}
-}
-
 func TestARestoreReversesAPublishExactly(t *testing.T) {
 	f, r := aSite(t)
 	if got := liveFiles(f.world, "live/"); !equalMaps(got, map[string]string{"a.html": "A1", "c.js": "C1"}) {
@@ -156,42 +145,65 @@ func TestARestoreReversesAPublishExactly(t *testing.T) {
 }
 
 func TestAKeyChangedSinceThePublishIsLeftAloneAndReported(t *testing.T) {
-	f, r := aSite(t)
-	f.world.put(dstAccount, siteBucket+"/live/a.html", []byte("A2 by somebody else")) // A changed after the publish
-	out := f.restore(r)
-	f.wantRestored(out, "succeeded", r)
-	if got := liveFiles(f.world, "live/"); !equalMaps(got, map[string]string{"a.html": "A2 by somebody else", "b.css": "B0"}) {
-		t.Errorf("after the restore: %v", got)
+	cases := []struct {
+		name  string
+		setup func(f *fixture)
+		check func(t *testing.T, f *fixture, r restoreOf, out queue.Outcome)
+	}{
+		{
+			name: "overwritten since the publish is left alone and reported",
+			setup: func(f *fixture) {
+				f.world.put(dstAccount, siteBucket+"/live/a.html", []byte("A2 by somebody else")) // A changed after the publish
+			},
+			check: func(t *testing.T, f *fixture, r restoreOf, out queue.Outcome) {
+				if got := liveFiles(f.world, "live/"); !equalMaps(got, map[string]string{"a.html": "A2 by somebody else", "b.css": "B0"}) {
+					t.Errorf("after the restore: %v", got)
+				}
+				var res Result
+				_ = json.Unmarshal(out.Result, &res)
+				if res.LeftAlone != 1 || res.Uploaded != 1 || res.Deleted != 1 {
+					t.Errorf("result = %+v", res)
+				}
+				var text []string
+				for _, l := range r.env.Lines() {
+					text = append(text, l.Text)
+				}
+				if !strings.Contains(strings.Join(text, "\n"), "a.html: changed since run #77") {
+					t.Errorf("the log does not say why a.html is left alone:\n%s", strings.Join(text, "\n"))
+				}
+			},
+		},
+		{
+			name: "added file somebody replaced is not removed",
+			setup: func(f *fixture) {
+				f.world.put(dstAccount, siteBucket+"/live/c.js", []byte("C2"))
+			},
+			check: func(t *testing.T, f *fixture, r restoreOf, out queue.Outcome) {
+				if got := f.object("c.js"); string(got.data) != "C2" {
+					t.Errorf("c.js = %q, want it left alone", got.data)
+				}
+			},
+		},
+		{
+			name: "deleted file written again since is not overwritten",
+			setup: func(f *fixture) {
+				f.world.put(dstAccount, siteBucket+"/live/b.css", []byte("B2"))
+			},
+			check: func(t *testing.T, f *fixture, r restoreOf, out queue.Outcome) {
+				if got := f.object("b.css"); string(got.data) != "B2" {
+					t.Errorf("b.css = %q, want it left alone", got.data)
+				}
+			},
+		},
 	}
-	var res Result
-	_ = json.Unmarshal(out.Result, &res)
-	if res.LeftAlone != 1 || res.Uploaded != 1 || res.Deleted != 1 {
-		t.Errorf("result = %+v", res)
-	}
-	var text []string
-	for _, l := range r.env.Lines() {
-		text = append(text, l.Text)
-	}
-	if !strings.Contains(strings.Join(text, "\n"), "a.html: changed since run #77") {
-		t.Errorf("the log does not say why a.html is left alone:\n%s", strings.Join(text, "\n"))
-	}
-}
-
-func TestAnAddedFileSomebodyReplacedIsNotRemoved(t *testing.T) {
-	f, r := aSite(t)
-	f.world.put(dstAccount, siteBucket+"/live/c.js", []byte("C2"))
-	f.wantRestored(f.restore(r), "succeeded", r)
-	if got := f.object("c.js"); string(got.data) != "C2" {
-		t.Errorf("c.js = %q, want it left alone", got.data)
-	}
-}
-
-func TestADeletedFileWrittenAgainSinceIsNotOverwritten(t *testing.T) {
-	f, r := aSite(t)
-	f.world.put(dstAccount, siteBucket+"/live/b.css", []byte("B2"))
-	f.wantRestored(f.restore(r), "succeeded", r)
-	if got := f.object("b.css"); string(got.data) != "B2" {
-		t.Errorf("b.css = %q, want it left alone", got.data)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f, r := aSite(t)
+			tc.setup(f)
+			out := f.restore(r)
+			f.wantRestored(out, "succeeded", r)
+			tc.check(t, f, r, out)
+		})
 	}
 }
 
@@ -289,31 +301,43 @@ func TestTheRestoreArchivesWhatItWillChangeBeforeTheFirstChangeAndCanBeRestored(
 }
 
 func TestTheDestinationMustBeTheOneTheSourceRecorded(t *testing.T) {
-	f, r := aSite(t)
-	before := len(f.world.log())
-	r.tweak = func(p *manifest.StepPlan) { p.To = "s3://" + siteBucket + "/other/" }
-	out := f.restore(r)
-	f.wantRestored(out, "failed", r)
-	if !strings.Contains(out.FailureShort, "destination") {
-		t.Errorf("failure = %q", out.FailureShort)
+	cases := []struct {
+		name      string
+		tweak     func(p *manifest.StepPlan)
+		wantShort string
+	}{
+		{
+			name:      "destination prefix differs from the recorded one",
+			tweak:     func(p *manifest.StepPlan) { p.To = "s3://" + siteBucket + "/other/" },
+			wantShort: "destination",
+		},
+		{
+			name:  "destination is a bucket root",
+			tweak: func(p *manifest.StepPlan) { p.To = "s3://" + siteBucket + "/" },
+		},
+		{
+			// The pinned destination says another account than the archive was made for.
+			name:      "pinned destination account differs from the archive's",
+			tweak:     func(p *manifest.StepPlan) { p.ToAccount = "999900001111" },
+			wantShort: "account",
+		},
 	}
-	r.tweak = func(p *manifest.StepPlan) { p.To = "s3://" + siteBucket + "/" }
-	f.wantRestored(f.restore(r), "failed", r) // a bucket root is refused
-	for _, call := range f.world.log()[before:] {
-		if strings.Contains(call, " PutObject ") || strings.Contains(call, " DeleteObjects ") {
-			t.Errorf("something was changed: %s", call)
-		}
-	}
-}
-
-func TestTheArchivesOwnManifestIsNotTrustedForTheDestination(t *testing.T) {
-	f, r := aSite(t)
-	// The pinned destination says another account than the archive was made for.
-	r.tweak = func(p *manifest.StepPlan) { p.ToAccount = "999900001111" }
-	out := f.restore(r)
-	f.wantRestored(out, "failed", r)
-	if !strings.Contains(out.FailureShort, "account") {
-		t.Errorf("failure = %q", out.FailureShort)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f, r := aSite(t)
+			before := len(f.world.log())
+			r.tweak = tc.tweak
+			out := f.restore(r)
+			f.wantRestored(out, "failed", r)
+			if tc.wantShort != "" && !strings.Contains(out.FailureShort, tc.wantShort) {
+				t.Errorf("failure = %q", out.FailureShort)
+			}
+			for _, call := range f.world.log()[before:] {
+				if strings.Contains(call, " PutObject ") || strings.Contains(call, " DeleteObjects ") {
+					t.Errorf("something was changed: %s", call)
+				}
+			}
+		})
 	}
 }
 

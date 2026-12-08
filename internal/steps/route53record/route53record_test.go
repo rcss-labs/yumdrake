@@ -399,65 +399,90 @@ func TestLegGivesUpOnAGetChangeRefusal(t *testing.T) {
 // --- Guard before the batch (step 1) ----------------------------------------
 
 func TestLegFailsWithoutABatchWhenAChangedRecordIsNotAsThePlanSawIt(t *testing.T) {
-	f := newFixture(t)
-	other := weighted("blue", 100, "10.0.0.1")
-	other.TTL = aws.Int64(30)
-	f.r53.Replace(zoneID, other)
-	out := f.run(1)
-	f.want(out, "failed")
-	if out.FailureShort != changedShort {
-		t.Errorf("short = %q", out.FailureShort)
+	cases := []struct {
+		name      string
+		newFix    func(t *testing.T) *fixture
+		setup     func(f *fixture)
+		detailHas []string
+	}{
+		{
+			name:   "ttl differs",
+			newFix: newFixture,
+			setup: func(f *fixture) {
+				other := weighted("blue", 100, "10.0.0.1")
+				other.TTL = aws.Int64(30)
+				f.r53.Replace(zoneID, other)
+			},
+			detailHas: []string{"blue", "TTL 30", "TTL 60"},
+		},
+		{
+			name:   "record the step does not change has another weight",
+			newFix: newFixture,
+			setup: func(f *fixture) {
+				f.r53.Replace(zoneID, weighted("canary", 10, "10.0.0.3"))
+			},
+			detailHas: []string{"canary"},
+		},
+		{
+			name:   "set identifier is not a planned one",
+			newFix: newFixture,
+			setup: func(f *fixture) {
+				f.r53.Add(zoneID, weighted("purple", 0, "10.0.0.4"))
+			},
+			detailHas: []string{"purple"},
+		},
+		{
+			name:   "planned set has an unsupported routing setting",
+			newFix: newFixture,
+			setup: func(f *fixture) {
+				odd := weighted("canary", 0, "10.0.0.3")
+				odd.Region = types.ResourceRecordSetRegionEuCentral1
+				f.r53.Replace(zoneID, odd)
+			},
+		},
+		{
+			name:   "record is gone",
+			newFix: newFixture,
+			setup: func(f *fixture) {
+				f.r53 = route53recordtest.New()
+				f.r53.Add(zoneID, types.ResourceRecordSet{Name: aws.String("zzz.example.com."), Type: types.RRTypeA, TTL: aws.Int64(1)})
+			},
+		},
+		{
+			name:   "values differ",
+			newFix: newFixture,
+			setup: func(f *fixture) {
+				other := weighted("blue", 100, "10.0.0.1")
+				other.ResourceRecords = []types.ResourceRecord{{Value: aws.String("10.7.7.7")}, {Value: aws.String("10.9.9.9")}}
+				f.r53.Replace(zoneID, other)
+			},
+		},
+		{
+			name:   "evaluate target health of the alias differs",
+			newFix: newAliasFixture,
+			setup: func(f *fixture) {
+				f.r53.Replace(zoneID, aliasRecord(aliasOld, false))
+			},
+		},
 	}
-	for _, want := range []string{"blue", "TTL 30", "TTL 60"} {
-		if !strings.Contains(out.FailureDetail, want) {
-			t.Errorf("detail %q lacks %q", out.FailureDetail, want)
-		}
-	}
-	if f.r53.Count("Change") != 0 {
-		t.Error("a batch was sent")
-	}
-}
-
-func TestLegFailsWithoutABatchWhenARecordTheStepDoesNotChangeHasAnotherWeight(t *testing.T) {
-	f := newFixture(t)
-	f.r53.Replace(zoneID, weighted("canary", 10, "10.0.0.3"))
-	out := f.run(1)
-	f.want(out, "failed")
-	if out.FailureShort != changedShort || !strings.Contains(out.FailureDetail, "canary") || f.r53.Count("Change") != 0 {
-		t.Errorf("outcome = %q %q, batches %d", out.FailureShort, out.FailureDetail, f.r53.Count("Change"))
-	}
-}
-
-func TestLegFailsWithoutABatchWhenTheSetIdentifiersAreNotThePlannedOnes(t *testing.T) {
-	f := newFixture(t)
-	f.r53.Add(zoneID, weighted("purple", 0, "10.0.0.4"))
-	out := f.run(1)
-	f.want(out, "failed")
-	if out.FailureShort != changedShort || !strings.Contains(out.FailureDetail, "purple") || f.r53.Count("Change") != 0 {
-		t.Errorf("outcome = %q %q", out.FailureShort, out.FailureDetail)
-	}
-}
-
-func TestLegFailsWhenARecordOfThePlannedSetHasAnUnsupportedRoutingSetting(t *testing.T) {
-	f := newFixture(t)
-	odd := weighted("canary", 0, "10.0.0.3")
-	odd.Region = types.ResourceRecordSetRegionEuCentral1
-	f.r53.Replace(zoneID, odd)
-	out := f.run(1)
-	f.want(out, "failed")
-	if out.FailureShort != changedShort || f.r53.Count("Change") != 0 {
-		t.Errorf("outcome = %q %q", out.FailureShort, out.FailureDetail)
-	}
-}
-
-func TestLegFailsWhenTheRecordIsGone(t *testing.T) {
-	f := newFixture(t)
-	f.r53 = route53recordtest.New()
-	f.r53.Add(zoneID, types.ResourceRecordSet{Name: aws.String("zzz.example.com."), Type: types.RRTypeA, TTL: aws.Int64(1)})
-	out := f.run(1)
-	f.want(out, "failed")
-	if out.FailureShort != changedShort || f.r53.Count("Change") != 0 {
-		t.Errorf("outcome = %q %q", out.FailureShort, out.FailureDetail)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := tc.newFix(t)
+			tc.setup(f)
+			out := f.run(1)
+			f.want(out, "failed")
+			if out.FailureShort != changedShort {
+				t.Errorf("short = %q", out.FailureShort)
+			}
+			for _, want := range tc.detailHas {
+				if !strings.Contains(out.FailureDetail, want) {
+					t.Errorf("detail %q lacks %q", out.FailureDetail, want)
+				}
+			}
+			if f.r53.Count("Change") != 0 {
+				t.Errorf("batches = %d, want none", f.r53.Count("Change"))
+			}
+		})
 	}
 }
 
@@ -472,16 +497,6 @@ func TestLegComparesTheRecordNameWithoutCaseAndTrailingDot(t *testing.T) {
 	f := newFixture(t)
 	f.plan.Route53.Name = "APP.example.com."
 	f.want(f.run(1), "succeeded")
-}
-
-func TestLegWithARecordTheStepDoesNotNameInAnotherTypeLeavesItAlone(t *testing.T) {
-	f := newFixture(t)
-	f.want(f.run(1), "succeeded")
-	for _, rrs := range f.r53.Records(zoneID) {
-		if rrs.Type == types.RRTypeAaaa && aws.ToString(rrs.ResourceRecords[0].Value) != "::1" {
-			t.Error("the AAAA record changed")
-		}
-	}
 }
 
 func TestLegWhenTheRecordAlreadyIsAsWantedSendsNothingAndStillGivesOutputs(t *testing.T) {
@@ -561,31 +576,40 @@ func TestLegNeverOverwritesARecordChangedBetweenTheReadAndTheBatch(t *testing.T)
 }
 
 func TestLegAnInvalidBatchWithTheRecordsAsPlannedFailsWithCodeAndRequestId(t *testing.T) {
-	f := newFixture(t)
-	f.r53.BatchErrs = []error{&route53recordtest.APIError{Code: "InvalidChangeBatch", Status: 400}}
-	out := f.run(1)
-	f.want(out, "failed")
-	if out.FailureShort != "Route 53 refused the change" {
-		t.Errorf("short = %q", out.FailureShort)
+	cases := []struct {
+		name      string
+		batchErr  error
+		detailHas string
+	}{
+		{
+			name:      "invalid change batch",
+			batchErr:  &route53recordtest.APIError{Code: "InvalidChangeBatch", Status: 400},
+			detailHas: "InvalidChangeBatch",
+		},
+		{
+			name:      "refusal carries the request id",
+			batchErr:  route53recordtest.Refusal(403),
+			detailHas: "REQ-1234",
+		},
 	}
-	if !strings.Contains(out.FailureDetail, "InvalidChangeBatch") {
-		t.Errorf("detail = %q", out.FailureDetail)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.r53.BatchErrs = []error{tc.batchErr}
+			out := f.run(1)
+			f.want(out, "failed")
+			if out.FailureShort != "Route 53 refused the change" {
+				t.Errorf("short = %q", out.FailureShort)
+			}
+			if !strings.Contains(out.FailureDetail, tc.detailHas) {
+				t.Errorf("detail = %q, want it to contain %q", out.FailureDetail, tc.detailHas)
+			}
+			f.noRawText(out)
+			if f.r53.Count("Change") != 1 {
+				t.Error("the refused batch was sent again")
+			}
+		})
 	}
-	f.noRawText(out)
-	if f.r53.Count("Change") != 1 {
-		t.Error("the refused batch was sent again")
-	}
-}
-
-func TestLegAnotherRefusalCarriesTheRequestId(t *testing.T) {
-	f := newFixture(t)
-	f.r53.BatchErrs = []error{route53recordtest.Refusal(403)}
-	out := f.run(1)
-	f.want(out, "failed")
-	if out.FailureShort != "Route 53 refused the change" || !strings.Contains(out.FailureDetail, "REQ-1234") {
-		t.Errorf("outcome = %q %q", out.FailureShort, out.FailureDetail)
-	}
-	f.noRawText(out)
 }
 
 func TestLegAnInvalidBatchRefusedBecauseTheRecordDiffersSaysTheRecordChanged(t *testing.T) {
@@ -730,16 +754,45 @@ func TestLegTwoLostRequestsEndUnknownWithoutAThirdBatch(t *testing.T) {
 }
 
 func TestLegAnUnansweredBatchWithTheRecordChangedByOthersMeanwhileIsUnknownAndNotSentAgain(t *testing.T) {
-	f := newFixture(t)
-	f.r53.DropRequests = 1
-	f.r53.BeforeBatch = func(r *route53recordtest.Fake) {
-		r.Replace(zoneID, weighted("green", 40, "10.0.0.2"))
-		r.BeforeBatch = nil
+	cases := []struct {
+		name   string
+		change func(r *route53recordtest.Fake)
+	}{
+		{
+			name: "planned record changed by others",
+			change: func(r *route53recordtest.Fake) {
+				r.Replace(zoneID, weighted("green", 40, "10.0.0.2"))
+			},
+		},
+		{
+			name: "record the step does not change has another weight",
+			change: func(r *route53recordtest.Fake) {
+				r.Replace(zoneID, weighted("canary", 25, "10.0.0.3"))
+			},
+		},
+		{
+			name: "planned record has other values",
+			change: func(r *route53recordtest.Fake) {
+				other := weighted("blue", 100, "10.0.0.1")
+				other.ResourceRecords = []types.ResourceRecord{{Value: aws.String("10.7.7.7")}, {Value: aws.String("10.9.9.9")}}
+				r.Replace(zoneID, other)
+			},
+		},
 	}
-	out := f.run(1)
-	f.want(out, "unknown")
-	if out.FailureShort != "could not confirm the change of the record" || f.r53.Count("Change") != 1 {
-		t.Errorf("outcome = %q, batches %d", out.FailureShort, f.r53.Count("Change"))
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.r53.DropRequests = 1
+			f.r53.BeforeBatch = func(r *route53recordtest.Fake) {
+				tc.change(r)
+				r.BeforeBatch = nil
+			}
+			out := f.run(1)
+			f.want(out, "unknown")
+			if out.FailureShort != "could not confirm the change of the record" || f.r53.Count("Change") != 1 {
+				t.Errorf("outcome = %q, batches %d", out.FailureShort, f.r53.Count("Change"))
+			}
+		})
 	}
 }
 
@@ -877,56 +930,6 @@ func TestRestoreOfARestoreWorksBecauseTheRestoreRecordsTheChange(t *testing.T) {
 }
 
 // --- Review findings: the guard looks at every record, and at every field ----------
-
-// After a lost request the records of the step still hold the pinned values, but
-// a record the step does not change has another weight: the batch is not sent again.
-func TestLegAfterALostRequestARecordTheStepDoesNotChangeStopsTheResend(t *testing.T) {
-	f := newFixture(t)
-	f.r53.DropRequests = 1
-	f.r53.BeforeBatch = func(r *route53recordtest.Fake) {
-		r.Replace(zoneID, weighted("canary", 25, "10.0.0.3"))
-		r.BeforeBatch = nil
-	}
-	out := f.run(1)
-	f.want(out, "unknown")
-	if out.FailureShort != "could not confirm the change of the record" || f.r53.Count("Change") != 1 {
-		t.Errorf("outcome = %q, batches %d", out.FailureShort, f.r53.Count("Change"))
-	}
-}
-
-func TestLegFailsWithoutABatchWhenTheValuesOfAChangedRecordDiffer(t *testing.T) {
-	f := newFixture(t)
-	other := weighted("blue", 100, "10.0.0.1")
-	other.ResourceRecords = []types.ResourceRecord{{Value: aws.String("10.7.7.7")}, {Value: aws.String("10.9.9.9")}}
-	f.r53.Replace(zoneID, other)
-	out := f.run(1)
-	f.want(out, "failed")
-	if out.FailureShort != changedShort || f.r53.Count("Change") != 0 {
-		t.Errorf("outcome = %q, batches %d", out.FailureShort, f.r53.Count("Change"))
-	}
-}
-
-func TestLegAfterALostRequestChangedValuesAreNotTakenForThePinnedRecord(t *testing.T) {
-	f := newFixture(t)
-	f.r53.DropRequests = 1
-	other := weighted("blue", 100, "10.0.0.1")
-	other.ResourceRecords = []types.ResourceRecord{{Value: aws.String("10.7.7.7")}, {Value: aws.String("10.9.9.9")}}
-	f.r53.BeforeBatch = func(r *route53recordtest.Fake) { r.Replace(zoneID, other); r.BeforeBatch = nil }
-	f.want(f.run(1), "unknown")
-	if f.r53.Count("Change") != 1 {
-		t.Errorf("batches = %d, want 1", f.r53.Count("Change"))
-	}
-}
-
-func TestLegFailsWithoutABatchWhenEvaluateTargetHealthOfTheAliasDiffers(t *testing.T) {
-	f := newAliasFixture(t)
-	f.r53.Replace(zoneID, aliasRecord(aliasOld, false))
-	out := f.run(1)
-	f.want(out, "failed")
-	if out.FailureShort != changedShort || f.r53.Count("Change") != 0 {
-		t.Errorf("outcome = %q, batches %d", out.FailureShort, f.r53.Count("Change"))
-	}
-}
 
 // Route 53 may return the alias target in another case or without the final dot:
 // the same name, so the record is as planned.

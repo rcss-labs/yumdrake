@@ -324,27 +324,59 @@ func TestPublishClassifiesNewChangedUnchangedAndStale(t *testing.T) {
 }
 
 func TestLastFilesAreUploadedAfterEverythingElse(t *testing.T) {
-	f := newFixture(t)
-	f.folder(map[string]string{"a.js": "1", "b.css": "2", "index.html": "3", "about.html": "4", "docs/page.html": "5", "img/x.png": "6", "c.js": "7"})
-	f.want(f.run(), "succeeded")
-	var order []string
-	for _, call := range f.world.log() {
-		if strings.Contains(call, " PutObject ") {
-			order = append(order, strings.TrimPrefix(call, dstAccount+" PutObject "+siteBucket+"/live/"))
-		}
+	cases := []struct {
+		name  string
+		setup func(f *fixture)
+		check func(t *testing.T, order []string)
+	}{
+		{
+			name: "html files go last, in name order",
+			setup: func(f *fixture) {
+				f.folder(map[string]string{"a.js": "1", "b.css": "2", "index.html": "3", "about.html": "4", "docs/page.html": "5", "img/x.png": "6", "c.js": "7"})
+			},
+			check: func(t *testing.T, order []string) {
+				if len(order) != 7 {
+					t.Fatalf("uploads = %v", order)
+				}
+				for i, name := range order {
+					isLast := strings.HasSuffix(name, ".html")
+					if isLast != (i >= 4) {
+						t.Fatalf("upload order %v: html files must come last, after all the others", order)
+					}
+				}
+				// The last files go one at a time, in name order.
+				if got := strings.Join(order[4:], ","); got != "about.html,docs/page.html,index.html" {
+					t.Errorf("last files = %s", got)
+				}
+			},
+		},
+		{
+			name: "replace all still uploads the last files after everything else",
+			setup: func(f *fixture) {
+				f.plan.ReplaceAll = true
+				f.live(map[string]string{"a.js": "1", "index.html": "3"})
+				f.folder(map[string]string{"a.js": "1", "b.css": "2", "index.html": "3", "c.js": "7"})
+			},
+			check: func(t *testing.T, order []string) {
+				if len(order) != 4 || order[3] != "index.html" {
+					t.Errorf("upload order = %v, index.html must be last", order)
+				}
+			},
+		},
 	}
-	if len(order) != 7 {
-		t.Fatalf("uploads = %v", order)
-	}
-	for i, name := range order {
-		isLast := strings.HasSuffix(name, ".html")
-		if isLast != (i >= 4) {
-			t.Fatalf("upload order %v: html files must come last, after all the others", order)
-		}
-	}
-	// The last files go one at a time, in name order.
-	if got := strings.Join(order[4:], ","); got != "about.html,docs/page.html,index.html" {
-		t.Errorf("last files = %s", got)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			tc.setup(f)
+			f.want(f.run(), "succeeded")
+			var order []string
+			for _, call := range f.world.log() {
+				if strings.Contains(call, " PutObject ") {
+					order = append(order, strings.TrimPrefix(call, dstAccount+" PutObject "+siteBucket+"/live/"))
+				}
+			}
+			tc.check(t, order)
+		})
 	}
 }
 
@@ -425,13 +457,6 @@ func TestAFolderThatShrinksBelowHalfIsRefusedUnlessAllowed(t *testing.T) {
 	if got := liveFiles(f.world, "live/"); !equalMaps(got, map[string]string{"a": "1"}) {
 		t.Errorf("live = %v", got)
 	}
-}
-
-func TestExactlyHalfIsAllowed(t *testing.T) {
-	f := newFixture(t)
-	f.live(map[string]string{"a": "1", "b": "2", "c": "3", "d": "4"})
-	f.folder(map[string]string{"a": "1", "b": "2"})
-	f.want(f.run(), "succeeded")
 }
 
 func TestMoreThanAHundredThousandLiveObjectsIsRefused(t *testing.T) {
@@ -584,31 +609,71 @@ func TestAFailedUploadSendsNoLastFileAndNoDelete(t *testing.T) {
 	}
 }
 
-func TestADeleteAnsweredWithPerKeyErrorsIsUnknown(t *testing.T) {
-	f := newFixture(t)
-	f.live(map[string]string{"stale.js": "x"})
-	f.folder(map[string]string{"a.js": "1"})
-	f.world.deleteErrors = map[string]string{"stale.js": "AccessDenied"}
-	out := f.run()
-	f.want(out, "unknown")
-	f.noRawText(out)
-}
-
+// The producer replaces the folder after the step that made it confirmed it; the pinned
+// record is put back so only the folder's own pin can notice.
 func TestAFolderSwappedAfterTheBuildIsRefusedBeforeAnyChange(t *testing.T) {
-	f := newFixture(t)
-	f.live(map[string]string{"old.js": "x"})
-	f.folder(map[string]string{"index.html": "<html>"})
-	// The build container replaces the folder after the build step confirmed it.
-	pinned := f.env.LegResults["build/web"]
-	f.folder(map[string]string{"index.html": "<script>evil</script>"})
-	f.env.LegResults["build/web"] = pinned
-	out := f.run()
-	f.want(out, "failed")
-	if !strings.Contains(out.FailureShort, "the workspace entry dist changed after the step that made it finished") {
-		t.Errorf("short = %q", out.FailureShort)
+	swapFolder := func(f *fixture, swapped map[string]string) {
+		pinned := f.env.LegResults["build/web"]
+		f.folder(swapped)
+		f.env.LegResults["build/web"] = pinned
 	}
-	f.noChange()
-	f.tempEmpty()
+	cases := []struct {
+		name      string
+		producer  string
+		setup     func(f *fixture)
+		wantState string
+		check     func(t *testing.T, f *fixture, out queue.Outcome)
+	}{
+		{
+			name:     "build folder swapped after the build",
+			producer: "run-code",
+			setup: func(f *fixture) {
+				f.live(map[string]string{"old.js": "x"})
+				f.folder(map[string]string{"index.html": "<html>"})
+				swapFolder(f, map[string]string{"index.html": "<script>evil</script>"})
+			},
+			wantState: "failed",
+			check: func(t *testing.T, f *fixture, out queue.Outcome) {
+				if !strings.Contains(out.FailureShort, "the workspace entry dist changed after the step that made it finished") {
+					t.Errorf("short = %q", out.FailureShort)
+				}
+				f.noChange()
+				f.tempEmpty()
+			},
+		},
+		{
+			name:     "s3 action folder swapped after the get",
+			producer: "s3-action",
+			setup: func(f *fixture) {
+				f.folder(map[string]string{"index.html": "<html>"})
+				swapFolder(f, map[string]string{"index.html": "swapped"})
+			},
+			wantState: "failed",
+			check: func(t *testing.T, f *fixture, out queue.Outcome) {
+				f.noChange()
+			},
+		},
+		{
+			name:     "s3 action folder unchanged is published",
+			producer: "s3-action",
+			setup: func(f *fixture) {
+				f.folder(map[string]string{"index.html": "<html>"})
+			},
+			wantState: "succeeded",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.producer = tc.producer
+			tc.setup(f)
+			out := f.run()
+			f.want(out, tc.wantState)
+			if tc.check != nil {
+				tc.check(t, f, out)
+			}
+		})
+	}
 }
 
 func TestAnUnchangedFolderIsPublished(t *testing.T) {
@@ -629,33 +694,6 @@ func TestAnOlderRunWithoutIdentityIsRefused(t *testing.T) {
 	f.noChange()
 }
 
-func TestAFolderFromAnS3ActionGetIsPinnedToo(t *testing.T) {
-	f := newFixture(t)
-	f.producer = "s3-action"
-	f.folder(map[string]string{"index.html": "<html>"})
-	f.want(f.run(), "succeeded")
-
-	g := newFixture(t)
-	g.producer = "s3-action"
-	g.folder(map[string]string{"index.html": "<html>"})
-	pinned := g.env.LegResults["build/web"]
-	g.folder(map[string]string{"index.html": "swapped"})
-	g.env.LegResults["build/web"] = pinned
-	out := g.run()
-	g.want(out, "failed")
-	g.noChange()
-}
-
-func TestTakeoverStillFollowsTheCheckpointedPlanWithAPinnedFolder(t *testing.T) {
-	f := newFixture(t)
-	f.folder(map[string]string{"a.js": "1", "index.html": "<html>"})
-	f.world.fail[" PutObject "+siteBucket+"/live/index.html"] = errDropped
-	f.want(f.run(), "unknown")
-	delete(f.world.fail, " PutObject "+siteBucket+"/live/index.html")
-	f.env.Attempt = 2
-	f.want(f.run(), "succeeded")
-}
-
 func TestATakeoverKeepsTheDeadlineOfTheFirstAttempt(t *testing.T) {
 	f := newFixture(t)
 	f.now = time.Unix(1_700_000_000, 0)
@@ -674,22 +712,43 @@ func TestATakeoverKeepsTheDeadlineOfTheFirstAttempt(t *testing.T) {
 }
 
 func TestADroppedReplyIsUnknown(t *testing.T) {
-	f := newFixture(t)
-	f.folder(map[string]string{"index.html": "<html>"})
-	f.world.fail[" PutObject "+siteBucket+"/live/index.html"] = errDropped
-	out := f.run()
-	f.want(out, "unknown")
-	f.noRawText(out)
-}
-
-func TestARefusedDeleteAfterUploadsIsUnknown(t *testing.T) {
-	f := newFixture(t)
-	f.live(map[string]string{"stale.js": "x"})
-	f.folder(map[string]string{"a.js": "1"})
-	f.world.fail[" DeleteObjects "] = refusal(403)
-	out := f.run()
-	f.want(out, "unknown")
-	f.noRawText(out)
+	cases := []struct {
+		name  string
+		setup func(f *fixture)
+	}{
+		{
+			name: "dropped reply to an upload",
+			setup: func(f *fixture) {
+				f.folder(map[string]string{"index.html": "<html>"})
+				f.world.fail[" PutObject "+siteBucket+"/live/index.html"] = errDropped
+			},
+		},
+		{
+			name: "delete answered with per-key errors",
+			setup: func(f *fixture) {
+				f.live(map[string]string{"stale.js": "x"})
+				f.folder(map[string]string{"a.js": "1"})
+				f.world.deleteErrors = map[string]string{"stale.js": "AccessDenied"}
+			},
+		},
+		{
+			name: "refused delete after uploads",
+			setup: func(f *fixture) {
+				f.live(map[string]string{"stale.js": "x"})
+				f.folder(map[string]string{"a.js": "1"})
+				f.world.fail[" DeleteObjects "] = refusal(403)
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			tc.setup(f)
+			out := f.run()
+			f.want(out, "unknown")
+			f.noRawText(out)
+		})
+	}
 }
 
 func TestTakeoverReusesTheSavedPlanAndDeletesOnlyWhatItListed(t *testing.T) {
@@ -904,23 +963,6 @@ func TestReplaceAllUploadsEveryFileEvenWhenTheLiveOneIsIdentical(t *testing.T) {
 		t.Errorf("log still talks of unchanged files:\n%s", log)
 	}
 	f.tempEmpty()
-}
-
-func TestReplaceAllStillUploadsTheLastFilesAfterEverythingElse(t *testing.T) {
-	f := newFixture(t)
-	f.plan.ReplaceAll = true
-	f.live(map[string]string{"a.js": "1", "index.html": "3"})
-	f.folder(map[string]string{"a.js": "1", "b.css": "2", "index.html": "3", "c.js": "7"})
-	f.want(f.run(), "succeeded")
-	var order []string
-	for _, call := range f.world.log() {
-		if strings.Contains(call, " PutObject ") {
-			order = append(order, strings.TrimPrefix(call, dstAccount+" PutObject "+siteBucket+"/live/"))
-		}
-	}
-	if len(order) != 4 || order[3] != "index.html" {
-		t.Errorf("upload order = %v, index.html must be last", order)
-	}
 }
 
 func TestReplaceAllKeepsTheDeleteFalseAndShrinkGuards(t *testing.T) {

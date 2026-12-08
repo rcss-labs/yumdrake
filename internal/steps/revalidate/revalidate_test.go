@@ -429,27 +429,44 @@ func TestRevalidateRetriesThrottlingThenSucceeds(t *testing.T) {
 }
 
 func TestDestinationChangedSincePlanningFails(t *testing.T) {
-	h := newHarness()
-	h.aws.objects["config-dest/env/web.env"] = envChanged
-	out := h.run(t)
-	h.wantDrift(t, out, "web", "web.env", short(sha(envPrev)), short(sha(envChanged)))
-	if strings.Contains(out.FailureDetail, sha(envPrev)) {
-		t.Errorf("detail carries a full checksum: %q", out.FailureDetail)
+	cases := []struct {
+		name    string
+		setup   func(h *harness)
+		message []string
+	}{
+		{
+			name: "changed",
+			setup: func(h *harness) {
+				h.aws.objects["config-dest/env/web.env"] = envChanged
+			},
+			message: []string{"web", "web.env", short(sha(envPrev)), short(sha(envChanged))},
+		},
+		{
+			name: "created",
+			setup: func(h *harness) {
+				h.aws.objects["config-dest/toml/web.toml"] = []byte("password = \"" + secretToml + "\"\n")
+			},
+			message: []string{"web", "web.toml", "did not exist"},
+		},
+		{
+			name: "removed",
+			setup: func(h *harness) {
+				delete(h.aws.objects, "config-dest/env/web.env")
+			},
+			message: []string{"web", "web.env", short(sha(envPrev))},
+		},
 	}
-}
-
-func TestDestinationCreatedSincePlanningFails(t *testing.T) {
-	h := newHarness()
-	h.aws.objects["config-dest/toml/web.toml"] = []byte("password = \"" + secretToml + "\"\n")
-	out := h.run(t)
-	h.wantDrift(t, out, "web", "web.toml", "did not exist")
-}
-
-func TestDestinationRemovedSincePlanningFails(t *testing.T) {
-	h := newHarness()
-	delete(h.aws.objects, "config-dest/env/web.env")
-	out := h.run(t)
-	h.wantDrift(t, out, "web", "web.env", short(sha(envPrev)))
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness()
+			tc.setup(h)
+			out := h.run(t)
+			h.wantDrift(t, out, tc.message...)
+			if strings.Contains(out.FailureDetail, sha(envPrev)) {
+				t.Errorf("detail carries a full checksum: %q", out.FailureDetail)
+			}
+		})
+	}
 }
 
 func TestImageDeletedSincePlanningFails(t *testing.T) {

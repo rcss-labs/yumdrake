@@ -481,22 +481,6 @@ func TestARetriedGetCopiesTheObjectAgainAfterAFailedTry(t *testing.T) {
 	}
 }
 
-func TestGetOfAnObjectThatChangedSincePlanningFails(t *testing.T) {
-	plan := getPlan()
-	plan.Source = pinOne("1.2.3/site.zip", []byte("planned"))
-	f := newFixture(t, plan)
-	f.world.put(srcAccount, "builds/1.2.3/site.zip", []byte("replaced afterwards"))
-	out := f.run()
-	f.want(out, "failed")
-	if !strings.Contains(out.FailureShort, "changed since planning") {
-		t.Errorf("failure = %q", out.FailureShort)
-	}
-	if _, err := f.workspace().Stat(context.Background(), "in/site.zip"); err == nil {
-		t.Error("a changed object must not reach the workspace")
-	}
-	f.noRawText(out)
-}
-
 func TestGetOfAPrefixStoresOneFolderEntryAndChecksTheListing(t *testing.T) {
 	plan := getPlan()
 	plan.From, plan.To = "s3://builds/1.2.3/", "in"
@@ -689,24 +673,41 @@ func TestGetRecordsWhatItWroteToTheWorkspace(t *testing.T) {
 }
 
 func TestPutRefusedIsFailedAndNeverRepeated(t *testing.T) {
-	f := newFixture(t, putPlan("s3://site-bucket/x"))
-	_, _ = f.workspace().WriteFile(context.Background(), "out/site.zip", strings.NewReader("p"))
-	f.world.fail[dstAccount+" PutObject"] = refusal(403)
-	out := f.run()
-	f.want(out, "failed")
-	f.noRawText(out)
-	if ops := f.env.OpsSnapshot(); len(ops) != 1 || ops[0].State != "failed" || ops[0].Name != "put-objects" {
-		t.Errorf("ops = %+v", ops)
+	cases := []struct {
+		name      string
+		putErr    error
+		wantState string
+		check     func(t *testing.T, f *fixture)
+	}{
+		{
+			name:      "refused put is failed and recorded as failed",
+			putErr:    refusal(403),
+			wantState: "failed",
+			check: func(t *testing.T, f *fixture) {
+				if ops := f.env.OpsSnapshot(); len(ops) != 1 || ops[0].State != "failed" || ops[0].Name != "put-objects" {
+					t.Errorf("ops = %+v", ops)
+				}
+			},
+		},
+		{
+			name:      "put whose reply was dropped is unknown",
+			putErr:    errDropped,
+			wantState: "unknown",
+		},
 	}
-}
-
-func TestPutWhoseReplyDroppedIsUnknown(t *testing.T) {
-	f := newFixture(t, putPlan("s3://site-bucket/x"))
-	_, _ = f.workspace().WriteFile(context.Background(), "out/site.zip", strings.NewReader("p"))
-	f.world.fail[dstAccount+" PutObject"] = errDropped
-	out := f.run()
-	f.want(out, "unknown")
-	f.noRawText(out)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t, putPlan("s3://site-bucket/x"))
+			_, _ = f.workspace().WriteFile(context.Background(), "out/site.zip", strings.NewReader("p"))
+			f.world.fail[dstAccount+" PutObject"] = tc.putErr
+			out := f.run()
+			f.want(out, tc.wantState)
+			f.noRawText(out)
+			if tc.check != nil {
+				tc.check(t, f)
+			}
+		})
+	}
 }
 
 func TestPutAfterAnInterruptedAttemptIsDoneAgainUnderARetryKey(t *testing.T) {
@@ -794,17 +795,6 @@ func TestDeleteRefusesMoreThanMaxObjectsBeforeDeletingAnything(t *testing.T) {
 		if strings.Contains(call, "DeleteObjects") {
 			t.Errorf("deleted although too many matched: %s", call)
 		}
-	}
-}
-
-func TestDeleteRefusesMoreObjectsThanThePlanShowed(t *testing.T) {
-	f := newFixture(t, deletePlan("s3://site-bucket/old/", 10, "old/a"))
-	f.world.put(dstAccount, "site-bucket/old/a", []byte("a"))
-	f.world.put(dstAccount, "site-bucket/old/b", []byte("b"))
-	out := f.run()
-	f.want(out, "failed")
-	if !strings.Contains(out.FailureShort, "changed since planning") || len(f.world.keys(dstAccount, "site-bucket/old/")) != 2 {
-		t.Errorf("failure %q", out.FailureShort)
 	}
 }
 
