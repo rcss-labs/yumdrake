@@ -336,3 +336,16 @@ func TestSameSelectorInOneEnvironmentIsAProblem(t *testing.T) {
 		t.Errorf("no ASG problem: %v", problems)
 	}
 }
+
+func TestRDSSelectorSharedByTwoServicesIsRefused(t *testing.T) {
+	envs, services := validModel(t)
+	selector := &TagSelector{Region: "eu-central-1", Tags: map[string]string{"Role": "orders-db"}, Line: 3}
+	other := &TagSelector{Region: "eu-central-1", Tags: map[string]string{"Role": "orders-db"}, Line: 4}
+	a, b := services[0].Environments["dev-02"], services[1].Environments["dev-02"]
+	a.RDS, b.RDS = selector, other
+	services[0].Environments["dev-02"], services[1].Environments["dev-02"] = a, b
+	_, problems := BuildInventory(testAccountsFile, envs, services)
+	if _, ok := problemMentioning(problems, `services "backend-api" and "orders" select the same RDS databases in environment "dev-02"`); !ok {
+		t.Errorf("no RDS problem: %v", problems)
+	}
+}

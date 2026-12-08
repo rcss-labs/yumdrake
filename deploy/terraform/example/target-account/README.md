@@ -41,6 +41,10 @@ account Yumdrake itself runs in).
   refreshes those of this account (`asg-action`); with `enable_events_rules` it lists
   EventBridge rules, reads, disables, enables, tags and untags those of this account
   (`events-rule`). Those three variables default to false.
+  With `enable_rds_actions` (default false) it describes RDS instances, clusters and snapshots, starts, stops
+  and reboots the instances and starts and stops the clusters of this account (`rds-action`), and creates
+  snapshots of them and tags those snapshots, with names starting with `yumdrake-`; it cannot delete a
+  snapshot. Snapshots are found by name and tag, so the snapshot statements are limited to that prefix.
   The describe and list calls take no resource, so they are open to `*`.
   With `enable_ecr_promote` (default false) it takes part in `ecr-promote`: it uploads layers and puts
   images into `ecr_promote_destination_repository_arns` (the account that receives the image), and reads

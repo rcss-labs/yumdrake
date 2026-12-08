@@ -57,6 +57,9 @@ func TestStepRunsFor(t *testing.T) {
 		{"when true", Step{Use: "ecs-restart", When: `{label} == "prod"`}, plain, true},
 		{"when false", Step{Use: "ecs-restart", When: `{label} == "dev"`}, plain, false},
 		{"ec2 without block, when true", Step{Use: "ec2-action", When: `{label} == "prod"`}, plain, false},
+		{"rds without block, when true", Step{Use: "rds-action", When: `{label} == "prod"`}, plain, false},
+		{"rds with block, when false", Step{Use: "rds-action", When: `{label} == "dev"`}, ServiceEnv{RDS: &TagSelector{}}, false},
+		{"rds with block, when true", Step{Use: "rds-action", When: `{label} == "prod"`}, ServiceEnv{RDS: &TagSelector{}}, true},
 		{"ssm-command without block, when true", Step{Use: "ssm-command", When: `{label} == "prod"`}, plain, false},
 	}
 	for _, tc := range cases {

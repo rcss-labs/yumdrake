@@ -3,6 +3,7 @@ package spec
 import (
 	"fmt"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -53,6 +54,10 @@ environments:
 
 // genericInventory builds the inventory of the two accounts, the ECS service
 // "api" and the non-ECS service "site".
+// serviceNameLine finds the name of a service in its YAML, for a service the
+// helper below has no fixed file name for.
+var serviceNameLine = regexp.MustCompile(`(?m)^name: (\S+)$`)
+
 func genericInventory(t *testing.T, services ...string) Inventory {
 	t.Helper()
 	envs, problems := ParseAccounts("accounts.yaml", []byte(genericAccounts))
@@ -61,7 +66,11 @@ func genericInventory(t *testing.T, services ...string) Inventory {
 	}
 	var parsed []Service
 	for i, text := range services {
-		service, problems := ParseService("services/"+[]string{"api", "site", "extra"}[i]+".yaml", []byte(text))
+		name := []string{"api", "site", "extra"}[min(i, 2)]
+		if match := serviceNameLine.FindStringSubmatch(text); match != nil && i >= 2 {
+			name = match[1]
+		}
+		service, problems := ParseService("services/"+name+".yaml", []byte(text))
 		if len(problems) > 0 {
 			t.Fatalf("service %d: %v", i, problems)
 		}

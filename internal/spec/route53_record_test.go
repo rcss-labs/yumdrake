@@ -144,7 +144,7 @@ func TestRoute53RecordAccountFields(t *testing.T) {
 }
 
 func TestRoute53RecordOutputs(t *testing.T) {
-	if got, want := FixedOutputs("route53-record"), []string{"record", "previous", "current"}; !reflect.DeepEqual(got, want) {
+	if got, want := FixedOutputs("route53-record", ""), []string{"record", "previous", "current"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("FixedOutputs = %v, want %v", got, want)
 	}
 	_, problems := ParseJob("jobs/frontend.yaml", []byte(route53Job("", route53Line("")+"\n  - {name: say, use: slack-message, group: site, channel: \"#ops\", text: \"shifted: {steps.shift.current}\", needs: [shift]}")))

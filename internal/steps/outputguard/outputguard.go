@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/runner"
 	"github.com/rcss-labs/yumdrake/internal/spec"
@@ -48,12 +49,13 @@ func (g *guarded) Execute(ctx context.Context, env runner.Env, task queue.Claime
 	if g.secrets != nil {
 		secrets = func() (func(string) bool, error) { return g.secrets(ctx, task.Run.Manifest) }
 	}
-	settled, lines := outputs.Settle(g.use, out.Outputs, secrets)
+	do := stepDo(task)
+	settled, lines := outputs.Settle(g.use, do, out.Outputs, secrets)
 	for _, line := range lines {
 		env.Log("warn", line)
 	}
 	out.Outputs = settled
-	if names := spec.FixedOutputs(g.use); len(names) > 0 {
+	if names := spec.FixedOutputs(g.use, do); len(names) > 0 {
 		parts := make([]string, 0, len(names))
 		for _, name := range names {
 			if value, stored := settled[name]; stored {
@@ -63,4 +65,18 @@ func (g *guarded) Execute(ctx context.Context, env runner.Env, task queue.Claime
 		env.Log("ok", "Outputs: "+strings.Join(parts, ", "))
 	}
 	return out
+}
+
+// stepDo is the do value of the step a leg belongs to, read from the plan the
+// run pinned ("" when the step has none or the plan cannot be read): an action
+// whose outputs depend on it (rds-action) is settled by it.
+func stepDo(task queue.Claimed) string {
+	if task.Step == nil {
+		return ""
+	}
+	plan, ok := manifest.StepPlanOf(task.Run.Manifest, task.Leg.Service, task.Step.Name)
+	if !ok {
+		return ""
+	}
+	return plan.Do
 }

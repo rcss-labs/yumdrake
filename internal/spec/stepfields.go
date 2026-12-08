@@ -26,7 +26,7 @@ import (
 var stepFieldUses = map[string][]string{
 	"stable_for":              {"verify"},
 	"count":                   {"ecs-resume", "asg-action"},
-	"do":                      {"s3-action", "ec2-action", "asg-action", "events-rule"},
+	"do":                      {"s3-action", "ec2-action", "asg-action", "rds-action", "events-rule"},
 	"min":                     {"asg-action", "ecs-scale"},
 	"max":                     {"asg-action", "ecs-scale", "log-check"},
 	"desired":                 {"asg-action", "ecs-scale"},
@@ -109,6 +109,7 @@ var actionDo = map[string][]string{
 	"s3-action":  {"get", "put", "delete"},
 	"ec2-action": {"start", "stop", "reboot"},
 	"asg-action": {"start", "stop", "refresh", "set"},
+	"rds-action": {"stop", "start", "reboot", "snapshot"},
 	// disable switches the matching rules off and writes the yumdrake:resume
 	// tag on each; enable switches on only the rules that carry the tag.
 	"events-rule": {"disable", "enable"},
@@ -154,7 +155,7 @@ const (
 )
 
 // SelectorKind says which service block the step's action looks resources up
-// in: "ec2", "asg", "lambda", "events", "health" (a verify step with health),
+// in: "ec2", "asg", "rds", "lambda", "events", "health" (a verify step with health),
 // "logs" (a logs block or an ECS service), or "" for an action that uses none.
 func (s Step) SelectorKind() string {
 	switch s.Use {
@@ -162,6 +163,8 @@ func (s Step) SelectorKind() string {
 		return "ec2"
 	case "asg-action":
 		return "asg"
+	case "rds-action":
+		return "rds"
 	case "lambda-deploy", "lambda-invoke":
 		return "lambda"
 	case "events-rule":
@@ -177,7 +180,7 @@ func (s Step) SelectorKind() string {
 }
 
 // AppliesTo says whether the step runs for a service with the environment
-// block env. ec2-action, asg-action, events-rule and the two Lambda actions need the
+// block env. ec2-action, asg-action, rds-action, events-rule and the two Lambda actions need the
 // matching block; every other action applies to every service.
 func (s Step) AppliesTo(env ServiceEnv) bool {
 	switch s.SelectorKind() {
@@ -185,6 +188,8 @@ func (s Step) AppliesTo(env ServiceEnv) bool {
 		return env.HasEC2()
 	case "asg":
 		return env.HasASG()
+	case "rds":
+		return env.HasRDS()
 	case "lambda":
 		return env.HasLambda()
 	case "events":

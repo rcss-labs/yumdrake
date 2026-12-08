@@ -19,7 +19,7 @@ func TestEveryFakeGivesTheFixedOutputsOfItsAction(t *testing.T) {
 			if out.State != "succeeded" {
 				t.Fatalf("outcome = %+v", out)
 			}
-			names := spec.FixedOutputs(use)
+			names := spec.FixedOutputs(use, "")
 			if len(out.Outputs) != len(names) {
 				t.Fatalf("outputs = %v, want %v", out.Outputs, names)
 			}

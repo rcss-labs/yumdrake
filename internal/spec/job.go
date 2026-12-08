@@ -110,6 +110,7 @@ func ValidateJob(job Job, inv Inventory) Problems {
 	validateTriggers(job, inv, add)
 	validateWorkspaceReads(job, add)
 	validateAllowFailureNeeds(job, add)
+	validateOneSnapshotPerGroup(job, add)
 	if starts := job.RunJobSteps(); len(starts) > 0 && job.RestoresOnFailure() {
 		add(job.OnFailure.Line, "on_failure.restore cannot be used in a job with run-job steps (%q): a run that started other runs cannot be restored, so the promise could not be kept; restore each run from its own page", starts[0].Name)
 	}

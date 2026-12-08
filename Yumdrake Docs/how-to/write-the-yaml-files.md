@@ -1064,6 +1064,71 @@ When the step runs, the instances that match must be the same ones the plan list
 
 **Access.** The deployment role needs the EC2 permissions. In the Terraform example set `enable_ec2_actions = true` in the target account. Starting an instance whose EBS volumes use a customer-managed KMS key also needs `kms:CreateGrant` on that key; without it the instance returns to `stopped` and the step times out. See [Connect an AWS account](connect-an-aws-account.md).
 
+### Action: rds-action
+
+`rds-action` stops, starts, reboots or takes a snapshot of the RDS databases that a service's `rds` block selects by tag. `do` says which. A service gets the block like this:
+
+```yaml
+apiVersion: yumdrake/v1
+kind: Service
+name: orders-db
+environments:
+  dev-01:
+    rds:
+      region: eu-central-1
+      tags:
+        Role: orders-db
+        Env: dev-01
+```
+
+A job then takes a snapshot, tells the channel which snapshot it was, and stops the databases once the snapshot is done (`needs` orders the two: without it they would run at the same time, and a snapshot of a database that is stopping fails):
+
+```yaml
+groups:
+  databases:
+    services: [orders-db]
+steps:
+  - name: snap
+    use: rds-action
+    group: databases
+    do: snapshot
+  - name: stop-databases
+    use: rds-action
+    group: databases
+    do: stop
+    needs: [snap]
+  - name: tell
+    use: slack-message
+    group: databases
+    channel: "#deploys"
+    text: "snapshot {steps.snap.snapshot} taken before the deploy"
+    needs: [snap]
+```
+
+The `rds` block takes `region` and `tags`, written exactly as for `ec2`: all tags must match. It selects standalone DB instances and DB clusters. A member instance of a cluster is never acted on by itself (RDS refuses to stop one): it is handled through its cluster. Two services that select the same databases in one environment are refused, naming both services.
+
+| `do` | What it does | The step is done when |
+| --- | --- | --- |
+| `stop` | Stops each database that is `available`. Databases that are `stopped` or `stopping` are left alone. | Every database is `stopped`. |
+| `start` | Starts each database that is `stopped`. Anything running (`available`, `starting`, `backing-up`, ...) is left alone. | Every database is `available`. |
+| `reboot` | Reboots each instance, without a forced failover. Clusters are refused in the plan. | After at least 30 seconds, every instance is `available` again. |
+| `snapshot` | Takes a snapshot of each database; for a cluster, a snapshot of the cluster, never of its members. | Every snapshot is `available`. |
+
+A database that is busy (for example `backing-up` or `modifying`) gets no call while it is busy; the step waits for it inside its timeout. A database in a state that cannot be acted on, such as `failed`, fails the plan before anything changes.
+
+**Timeout.** The default is 30 minutes for `stop`, `start` and `reboot`, and 1 hour for `snapshot`. The most you can give is `6h`.
+
+**The snapshot.** Each snapshot is named `yumdrake-<run id>-<database identifier>`, for example `yumdrake-1042-orders-db`. Yumdrake writes four tags into the create call: `yumdrake:run`, `yumdrake:job`, `yumdrake:step` and `yumdrake:service`. They mark the snapshot as this run's. No tag is written on the database. The step's output `snapshot` holds the snapshot's identifier; with several databases it holds the identifiers, joined by commas, in database-identifier order. Only `do: snapshot` gives an output. A job takes one snapshot per group, because the name is fixed for the run.
+
+**Restore.** Not covered by Restore. A `stop`, `start` or `reboot` is not a deployment. To start stopped databases again, run a job with `do: start`. Yumdrake does not restore a snapshot: restoring one creates a new database with a new endpoint and drops every write made since. That is a decision for a person, and the console or the AWS CLI does it.
+
+> **Warnings**
+>
+> - RDS starts a stopped database again by itself after seven days. A stop step does not hold it down: schedule the stopping job at least once a week (a nightly schedule does), or the database comes back up and is billed until the next run.
+> - A stopped database still costs its storage and backups.
+> - Yumdrake never deletes snapshots. An AWS account holds 100 manual snapshots per region by default; delete old yumdrake-… snapshots yourself or with a lifecycle of your own.
+> - `start` starts every stopped database the tags select, including one somebody stopped by hand.
+
 ### Action: ssm-command
 
 `ssm-command` runs one shell command on the EC2 instances that a service's `ec2` block selects by tag, through AWS Systems Manager, and waits until every instance has run it successfully. Use it for a small change on a machine, such as reloading a web server or restarting a unit.
@@ -2650,7 +2715,7 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `approval.slack` | No | A channel starting with `#`, in quotes, or `none`. |
 | `notify.slack` | No | A channel name starting with `#`, in quotes. Also used for approval messages when `approval.slack` is not set. |
 | `steps[].name` | Yes | A name, unique in the job. |
-| `steps[].use` | Yes | An action: `copy-config`, `ecr-promote`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ecs-scale`, `ecs-run-task`, `log-check`, `ec2-action`, `ssm-command`, `asg-action`, `events-rule`, `lambda-deploy`, `lambda-invoke`, `github-workflow`, `http-request`, `s3-action`, `run-code`, `s3-publish`, `cf-invalidation`, `cf-origin`, `route53-record` or `slack-message`. |
+| `steps[].use` | Yes | An action: `copy-config`, `ecr-promote`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ecs-scale`, `ecs-run-task`, `log-check`, `ec2-action`, `ssm-command`, `asg-action`, `events-rule`, `rds-action`, `lambda-deploy`, `lambda-invoke`, `github-workflow`, `http-request`, `s3-action`, `run-code`, `s3-publish`, `cf-invalidation`, `cf-origin`, `route53-record` or `slack-message`. |
 | `steps[].method`, `steps[].url`, `steps[].headers`, `steps[].secrets`, `steps[].body` | With `http-request` (`method` and `url`) | `method` is `POST`, `PUT`, `PATCH` or `DELETE`; `url` is one `https` address (`http` only without `secrets`); `headers` are at most 10 plain headers; `secrets` is at most 5 entries of header name to secret name; `body` is JSON. See [Action: http-request](#action-http-request). (`secrets` and `url` also exist on `run-code` and `verify`, with other rules.) |
 | `steps[].alias`, `steps[].qualifier`, `steps[].payload` | No | `alias` on `lambda-deploy`; `qualifier` and `payload` on `lambda-invoke`. See [Action: lambda-deploy](#action-lambda-deploy). |
 | `steps[].group` | Yes | A group id from `groups`. |
@@ -2663,7 +2728,7 @@ If a pushed file has a problem, Yumdrake keeps using the last good version and s
 | `steps[].channel`, `steps[].text` | With `slack-message` | The channel, starting with `#` and in quotes, and the message (1 to 2000 characters; placeholders work). |
 | `steps[].stable_for` | No | A duration from 1 second to 1 hour. Only on `verify` steps. Left out: 30 seconds. |
 | `steps[].count` | No | A whole number from 1 to 10000. Only on `ecs-resume` and `asg-action` steps. Used only when nothing was recorded. |
-| `steps[].do` | With `s3-action`, `ec2-action`, `asg-action` and `events-rule` | `s3-action`: `get`, `put` or `delete`. `ec2-action`: `start`, `stop` or `reboot`. `asg-action`: `start`, `stop`, `refresh` or `set`. `events-rule`: `disable` or `enable`. |
+| `steps[].do` | With `s3-action`, `ec2-action`, `asg-action`, `events-rule` and `rds-action` | `s3-action`: `get`, `put` or `delete`. `ec2-action`: `start`, `stop` or `reboot`. `asg-action`: `start`, `stop`, `refresh` or `set`. `events-rule`: `disable` or `enable`. `rds-action`: `stop`, `start`, `reboot` or `snapshot`. |
 | `steps[].min`, `steps[].max`, `steps[].desired` | With `asg-action` `set` and `ecs-scale`, at least one | A whole number from 0 to 10000, or a placeholder that fills in to one. |
 | `steps[].pattern` | With `log-check` | A CloudWatch Logs filter pattern, 1 to 500 characters; placeholders work. |
 | `steps[].watch` | With `log-check` | A duration from `1m` to `1h`. |

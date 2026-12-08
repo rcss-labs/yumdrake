@@ -63,8 +63,14 @@ var fixedOutputs = map[string][]string{
 	"github-workflow": {"run_url", "conclusion"},
 	"run-job":         {"run", "result"},
 	"http-request":    {"status", "result"},
+	"rds-action":      {"snapshot"},
 	"ssm-command":     {"command_id", "instances"},
 }
+
+// fixedOutputsDo names, for an action whose outputs only some of its do values
+// give, the one do value that gives them: rds-action gives its snapshot output
+// for do: snapshot only. An action that is not here gives its row for every do.
+var fixedOutputsDo = map[string]string{"rds-action": "snapshot"}
 
 // outsideOutputs are the fixed outputs whose value comes from outside
 // Yumdrake: what a function chose to answer. Every other fixed output is a
@@ -79,9 +85,17 @@ var outsideOutputs = map[string][]string{"lambda-invoke": {"result"}, "http-requ
 // from outside Yumdrake (see outsideOutputs).
 func OutsideOutput(use, name string) bool { return contains(outsideOutputs[use], name) }
 
-// FixedOutputs lists the outputs an action always gives, nil for an action with
-// none (run-code declares its own).
-func FixedOutputs(use string) []string { return slices.Clone(fixedOutputs[use]) }
+// FixedOutputs lists the outputs a step of the action always gives, nil for an
+// action with none (run-code declares its own). do is the step's do value; an
+// action whose outputs belong to one do value only (fixedOutputsDo) gives nil
+// for any other. do "" asks for the whole row, which decides whether an action
+// has fixed outputs at all (to register and guard it).
+func FixedOutputs(use, do string) []string {
+	if only, ok := fixedOutputsDo[use]; ok && do != "" && do != only {
+		return nil
+	}
+	return slices.Clone(fixedOutputs[use])
+}
 
 // OutputReadableField is the field of the action that may read {steps.x.y}, ""
 // for an action with none.
@@ -215,7 +229,7 @@ func (s Step) OutputNames() []string {
 	if s.Use == "run-code" {
 		return s.Outputs
 	}
-	return fixedOutputs[s.Use]
+	return FixedOutputs(s.Use, s.Do)
 }
 
 // HasOutput says whether the step gives an output of this name.
@@ -342,6 +356,8 @@ func validateOutputUses(job Job, inv Inventory, add addProblem) {
 				switch names := producer.OutputNames(); {
 				case producer.Use == "run-code":
 					report(reader.Line, "step %q declares no output %q", ref.Step, ref.Name)
+				case len(names) == 0 && fixedOutputsDo[producer.Use] != "":
+					report(reader.Line, "step %q (%s, do: %s) has no outputs; do: %s has: %s", ref.Step, producer.Use, producer.Do, fixedOutputsDo[producer.Use], strings.Join(fixedOutputs[producer.Use], ", "))
 				case len(names) == 0:
 					report(reader.Line, "step %q (%s) has no outputs", ref.Step, producer.Use)
 				default:

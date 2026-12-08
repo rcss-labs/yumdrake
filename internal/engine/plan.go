@@ -166,10 +166,10 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 	}
 
 	// legServices lists the selected services a step has a leg for: all of its
-	// group's, except that ec2-action, asg-action and events-rule run only for
-	// services that have their block in this environment, and a step with a when only
-	// for services where it holds. Services skipped because of the when are
-	// recorded, one entry per step and reason.
+	// group's, except that ec2-action, asg-action, rds-action and events-rule run
+	// only for services that have their block in this environment, and a step
+	// with a when only for services where it holds. Services skipped because of
+	// the when are recorded, one entry per step and reason.
 	runsFor := func(step spec.Step, c chosen) (bool, error) {
 		serviceEnv := inv.Services[c.service].Environments[envName]
 		return step.RunsFor(serviceEnv, valuesOf(environment, c.service, serviceEnv.Vars, c.version))
@@ -396,6 +396,10 @@ func BuildWithInputs(job spec.Job, inv spec.Inventory, envName string, sel Selec
 				case "asg":
 					if serviceEnv.HasASG() {
 						take(step.Name, serviceEnv.ASG.LockResource("asg", environment.AWSAccount))
+					}
+				case "rds":
+					if serviceEnv.HasRDS() {
+						take(step.Name, serviceEnv.RDS.LockResource("rds", environment.AWSAccount))
 					}
 				case "lambda":
 					// A deploy changes the function; an invoke changes nothing

@@ -40,6 +40,9 @@ export function intendedOperation(leg: RunLeg, use: string): string {
       return `Put the previous site of ${leg.service} back in its bucket`
     case 'ec2-action':
       return `Start, stop or reboot the EC2 instances of ${leg.service} (check their state in the EC2 console)`
+    // The sentence covers every do value, because the leg does not say which one the step runs.
+    case 'rds-action':
+      return `Stop, start, reboot or snapshot the RDS databases of ${leg.service} (check their state in the RDS console; for a snapshot, check whether a snapshot named yumdrake-<run id>-<database> exists)`
     case 'ssm-command':
       return `Run a command on the EC2 instances of ${leg.service} (look up the command in Systems Manager Run Command history by its comment "yumdrake run … leg …"; it may have run on some instances, and Yumdrake never sends it again)`
     case 'asg-action':

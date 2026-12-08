@@ -13,7 +13,7 @@ var signedLinkParameter = regexp.MustCompile(`(?i)X-Amz-[A-Za-z0-9-]+=`)
 
 // Settle turns what an action reported into the outputs stored with its
 // succeeded leg: exactly the names the table of spec.FixedOutputs gives the
-// action (one the action did not find is stored empty, one it invented is
+// action for the step's do (one the action did not find is stored empty, one it invented is
 // dropped), each value cleaned and cut to the limits of an output.
 //
 // A value from outside Yumdrake (spec.OutsideOutput: a function's answer) is
@@ -26,8 +26,8 @@ var signedLinkParameter = regexp.MustCompile(`(?i)X-Amz-[A-Za-z0-9-]+=`)
 // lines are for the leg's log; they name the output and never repeat a value.
 // The secret is looked for in the value as reported, before it is cut, so a cut
 // cannot leave a part of one.
-func Settle(use string, values map[string]string, secrets func() (func(string) bool, error)) (map[string]string, []string) {
-	names := spec.FixedOutputs(use)
+func Settle(use, do string, values map[string]string, secrets func() (func(string) bool, error)) (map[string]string, []string) {
+	names := spec.FixedOutputs(use, do)
 	settled := make(map[string]string, len(names))
 	var lines []string
 	var holds func(string) bool

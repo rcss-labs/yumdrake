@@ -43,7 +43,7 @@ var (
 	environmentFields = []string{"name", "label", "config_fallback"}
 	serviceFile       = []string{"name", "versions", "environments"}
 	versionsFields    = []string{"pattern", "sort", "limit", "from", "account"}
-	serviceEnvFields  = []string{"ecs_service", "ecr_repository", "vars", "ec2", "asg", "events", "lambda", "health", "logs", "env_files", "tomls"}
+	serviceEnvFields  = []string{"ecs_service", "ecr_repository", "vars", "ec2", "asg", "rds", "events", "lambda", "health", "logs", "env_files", "tomls"}
 	tagSelectorFields = []string{"region", "tags"}
 	lambdaFields      = []string{"function", "region"}
 	healthFields      = []string{"url", "expect_status", "expect_text"}
@@ -1090,6 +1090,7 @@ func (p *parser) serviceEnv(n *yaml.Node) ServiceEnv {
 	env.Vars = p.vars(fields["vars"])
 	env.EC2 = p.tagSelector(fields["ec2"], "ec2")
 	env.ASG = p.tagSelector(fields["asg"], "asg")
+	env.RDS = p.tagSelector(fields["rds"], "rds")
 	env.Events = p.tagSelector(fields["events"], "events")
 	env.Lambda = p.lambdaBlock(fields["lambda"])
 	env.Health = p.healthBlock(fields["health"])

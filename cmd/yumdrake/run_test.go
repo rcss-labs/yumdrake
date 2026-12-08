@@ -831,6 +831,45 @@ func TestDescribeStepSaysWhatEachGenericStepWillDoInPlainWords(t *testing.T) {
 			[]string{"none found there now; the step fails if there is still none when it starts"}},
 		{"refresh a group", stepmf.StepPlan{Name: "n", Use: "asg-action", Do: "refresh", Groups: []stepmf.PinnedGroup{{Name: "workers-dev"}}},
 			[]string{"Refresh the instances of workers-dev", "Not covered by Restore."}},
+		{"stop RDS databases", stepmf.StepPlan{Name: "night", Use: "rds-action", Do: "stop", Databases: []stepmf.PinnedDatabase{
+			{ID: "orders", Kind: stepmf.DatabaseCluster, Engine: "aurora-postgresql", State: "available"},
+			{ID: "billing", Kind: stepmf.DatabaseInstance, State: "stopped"}},
+			LeftOut: []stepmf.LeftOutMember{{ID: "orders-1", Cluster: "orders"}}},
+			[]string{"Stop 2 RDS databases", "\n      orders (cluster, aurora-postgresql), available: will be stopped",
+				"\n      billing (instance), stopped: already stopped; left alone",
+				"\n      orders-1 is part of cluster orders; handled through the cluster",
+				"\n      RDS starts a stopped database again by itself after 7 days; run this job at least weekly to keep it stopped.",
+				"\n      Not covered by Restore; a job with do: start starts the databases again."}},
+		{"stop RDS databases that are stopping or not yet available", stepmf.StepPlan{Name: "night", Use: "rds-action", Do: "stop", Databases: []stepmf.PinnedDatabase{
+			{ID: "a", Kind: stepmf.DatabaseInstance, State: "stopping"},
+			{ID: "b", Kind: stepmf.DatabaseInstance, State: "backing-up"}}},
+			[]string{"\n      a (instance), stopping: already stopping; left alone",
+				"\n      b (instance), backing-up: will be stopped once it is available"}},
+		{"start RDS databases", stepmf.StepPlan{Name: "morning", Use: "rds-action", Do: "start", Databases: []stepmf.PinnedDatabase{
+			{ID: "a", Kind: stepmf.DatabaseInstance, Engine: "postgres", State: "stopped"},
+			{ID: "b", Kind: stepmf.DatabaseCluster, Engine: "aurora-mysql", State: "stopping"},
+			{ID: "c", Kind: stepmf.DatabaseInstance, State: "available"}}},
+			[]string{"Start 3 RDS databases", "\n      a (instance, postgres), stopped: will be started",
+				"\n      b (cluster, aurora-mysql), stopping: will be started once it is stopped",
+				"\n      c (instance), available: already running; left alone",
+				"\n      Not covered by Restore; a job with do: start starts the databases again."}},
+		{"start one RDS database", stepmf.StepPlan{Name: "morning", Use: "rds-action", Do: "start", Databases: []stepmf.PinnedDatabase{
+			{ID: "d", Kind: stepmf.DatabaseInstance, State: "stopped"}}},
+			[]string{"Start 1 RDS database"}},
+		{"reboot an RDS database", stepmf.StepPlan{Name: "r", Use: "rds-action", Do: "reboot", Databases: []stepmf.PinnedDatabase{
+			{ID: "orders", Kind: stepmf.DatabaseCluster, Engine: "aurora-postgresql", State: "available"}}},
+			[]string{"Reboot 1 RDS database", "\n      orders (cluster, aurora-postgresql), available: will be rebooted", "Not covered by Restore."}},
+		{"snapshot RDS databases", stepmf.StepPlan{Name: "snap", Use: "rds-action", Do: "snapshot", Databases: []stepmf.PinnedDatabase{
+			{ID: "orders", Kind: stepmf.DatabaseCluster, Engine: "aurora-postgresql", State: "available", Snapshot: "yumdrake-7-orders", Snapshots: 1},
+			{ID: "billing", Kind: stepmf.DatabaseInstance, State: "available", Snapshot: "yumdrake-7-billing", Snapshots: 3}},
+			LeftOut: []stepmf.LeftOutMember{{ID: "orders-1", Cluster: "orders"}}},
+			[]string{"Take a snapshot of 2 RDS databases",
+				"\n      orders (cluster, aurora-postgresql), available: snapshot yumdrake-7-orders",
+				"\n      1 snapshot taken by Yumdrake exists for orders",
+				"\n      billing (instance), available: snapshot yumdrake-7-billing",
+				"\n      3 snapshots taken by Yumdrake exist for billing",
+				"\n      orders-1 is part of cluster orders; handled through the cluster",
+				"Not covered by Restore."}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

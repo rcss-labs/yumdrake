@@ -255,7 +255,11 @@ type StepPlan struct {
 	Region    string            `json:"region,omitempty"`
 	Tags      map[string]string `json:"tags,omitempty"`
 	Instances []PinnedInstance  `json:"instances,omitempty"`
-	Groups    []PinnedGroup     `json:"groups,omitempty"`
+	// rds-action: the databases the plan found, and the tagged cluster members
+	// it left out because their cluster is acted on. LeftOut is informational.
+	Databases []PinnedDatabase `json:"databases,omitempty"`
+	LeftOut   []LeftOutMember  `json:"left_out,omitempty"`
+	Groups    []PinnedGroup    `json:"groups,omitempty"`
 	// Set is the min, max and desired of an asg-action set, filled in.
 	Set *GroupSizes `json:"set,omitempty"`
 	// Count is the instance count of an asg-action start for an empty group
@@ -473,6 +477,55 @@ type PinnedInstance struct {
 	PingStatus string `json:"ping_status,omitempty"`
 }
 
+// The two kinds of database an rds-action step acts on.
+const (
+	DatabaseInstance = "instance"
+	DatabaseCluster  = "cluster"
+)
+
+// PinnedDatabase is one RDS database (a standalone DB instance or a DB cluster)
+// an rds-action step found. Only ID and Kind are part of Identity; the rest is
+// what the plan saw. Snapshot is the name a do: snapshot step will give, and
+// Snapshots how many snapshots taken by Yumdrake the database already has.
+type PinnedDatabase struct {
+	ID          string   `json:"id"`
+	Kind        string   `json:"kind"`
+	Engine      string   `json:"engine,omitempty"`
+	EngineMode  string   `json:"engine_mode,omitempty"`
+	State       string   `json:"state"`
+	Members     []string `json:"members,omitempty"`
+	ReadReplica bool     `json:"read_replica,omitempty"`
+	Snapshot    string   `json:"snapshot,omitempty"`
+	Snapshots   int      `json:"snapshots,omitempty"`
+}
+
+// LeftOutMember is a tagged member instance of a cluster that is acted on
+// through its cluster.
+type LeftOutMember struct {
+	ID      string `json:"id"`
+	Cluster string `json:"cluster"`
+}
+
+// StepPlanOf finds the plan of the named step of the named service in a
+// manifest's JSON; false when the JSON is not a manifest or has no such step.
+func StepPlanOf(manifestJSON []byte, service, step string) (StepPlan, bool) {
+	var m Manifest
+	if err := json.Unmarshal(manifestJSON, &m); err != nil {
+		return StepPlan{}, false
+	}
+	for _, svc := range m.Services {
+		if svc.Name != service {
+			continue
+		}
+		for _, plan := range svc.Steps {
+			if plan.Name == step {
+				return plan, true
+			}
+		}
+	}
+	return StepPlan{}, false
+}
+
 // GroupSizes holds min, max and desired where each may be absent: the sizes an
 // asg-action set gives, or the sizes recorded in a group's yumdrake:resume tag.
 type GroupSizes struct {
@@ -529,7 +582,7 @@ type LeftAlone struct {
 // step saw of the live prefix is left out, so a prefix another run changed
 // meanwhile does not void an approval; so is what an ec2-action or asg-action
 // step saw of its resources' present state (instance states and names, group
-// sizes, recorded sizes, a refresh under way, a rule's state and schedule and
+// sizes, recorded sizes, a refresh under way, a database's engine, state, members and snapshots, a rule's state and schedule and
 // the managed rules left out), while the instance ids, group names and rule
 // names stay; so is what an ecr-promote plan saw of the destination (bytes,
 // outcome, where the extra tag pointed), while the digest it pinned stays; so
@@ -589,6 +642,14 @@ func identitySteps(steps []StepPlan) []StepPlan {
 				ids[j] = PinnedInstance{ID: instance.ID}
 			}
 			step.Instances = ids
+			changed = true
+		}
+		if len(step.Databases) > 0 || len(step.LeftOut) > 0 {
+			ids := make([]PinnedDatabase, len(step.Databases))
+			for j, database := range step.Databases {
+				ids[j] = PinnedDatabase{ID: database.ID, Kind: database.Kind}
+			}
+			step.Databases, step.LeftOut = ids, nil
 			changed = true
 		}
 		if len(step.Groups) > 0 {

@@ -125,3 +125,19 @@ func TestAJobMayReadFromAReadOnlyAccountButNotChangeIt(t *testing.T) {
 	put := get + "  - {name: push, use: s3-action, do: put, group: g, from: site.zip, to: \"s3://builds/x/site.zip\", to_account: \"999999999999\", needs: [fetch]}\n"
 	expectProblem(t, ValidateJob(job(put), inv), `step "push" changes AWS account 999999999999`)
 }
+
+func TestAJobCannotActOnAReadOnlyAccountWithRDSActionLikeEC2Action(t *testing.T) {
+	inv := readOnlyInventory(t)
+	for _, step := range []struct{ use, do, block string }{
+		{"ec2-action", "stop", "ec2"},
+		{"rds-action", "snapshot", "rds"},
+	} {
+		text := "apiVersion: yumdrake/v1\nkind: Job\njob: pages\ntitle: Pages\nfolder: Web\nenvironment:\n  labels: [dev]\ngroups:\n  g:\n    services: [site]\nsteps:\n" +
+			"  - {name: x, use: " + step.use + ", group: g, do: " + step.do + "}\n"
+		job, problems := ParseJob("jobs/pages.yaml", []byte(text))
+		if len(problems) > 0 {
+			t.Fatalf("parse: %v", problems)
+		}
+		expectProblem(t, ValidateJob(job, inv), `step "x" uses `+step.use+`, but no service of group "g" has an `+step.block+` block in an environment the job may run in`)
+	}
+}

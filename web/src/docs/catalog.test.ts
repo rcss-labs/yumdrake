@@ -82,7 +82,7 @@ describe('the how-to catalog', () => {
   // cannot be told from the many other mapping-valued fields of a step, so they are not detected here.
   it('has an entry for every block of a job file and of a service environment, or says why not', () => {
     const jobStructure = ['environment', 'groups', 'steps']
-    const serviceStructure = ['vars', 'ec2', 'asg', 'lambda', 'logs', 'events', 'env_files', 'tomls']
+    const serviceStructure = ['vars', 'ec2', 'rds', 'asg', 'lambda', 'logs', 'events', 'env_files', 'tomls']
     const ids = (kind: string) => reference.filter((entry) => entry.kind === kind).map((entry) => entry.id)
     const job = readSchema('job.schema.json')
     const service = readSchema('service.schema.json')

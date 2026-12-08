@@ -142,6 +142,9 @@ type ServiceEnv struct {
 	// ec2-action and asg-action steps; nil when the environment has none.
 	EC2 *TagSelector `json:"ec2,omitempty"`
 	ASG *TagSelector `json:"asg,omitempty"`
+	// RDS names RDS databases (standalone instances and DB clusters) by tags,
+	// for the rds-action step; nil when the environment has none.
+	RDS *TagSelector `json:"rds,omitempty"`
 	// Lambda names the function the lambda-deploy and lambda-invoke steps act
 	// on; nil when the environment has none.
 	Lambda *LambdaBlock `json:"lambda,omitempty"`
@@ -192,8 +195,8 @@ func (s TagSelector) BusName() string {
 	return s.Bus
 }
 
-// LockResource is the name a run locks for this selector: kind ("ec2" or
-// "asg"), account, region and the tags sorted by key. Backslash, comma and
+// LockResource is the name a run locks for this selector: kind ("ec2",
+// "asg" or "rds"), account, region and the tags sorted by key. Backslash, comma and
 // equals sign inside keys and values are escaped so two different selectors
 // never give the same text.
 func (s TagSelector) LockResource(kind, account string) string {
@@ -241,6 +244,9 @@ func (e ServiceEnv) HasLambda() bool { return e.Lambda != nil }
 
 // HasEC2 says whether the environment names EC2 instances.
 func (e ServiceEnv) HasEC2() bool { return e.EC2 != nil }
+
+// HasRDS says whether the environment names RDS databases.
+func (e ServiceEnv) HasRDS() bool { return e.RDS != nil }
 
 // HasEvents says whether the environment names EventBridge rules.
 func (e ServiceEnv) HasEvents() bool { return e.Events != nil }

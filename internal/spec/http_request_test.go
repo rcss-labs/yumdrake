@@ -175,7 +175,7 @@ func TestHTTPRequestChangesOwnAccountOnlyAndIsNotReadOnly(t *testing.T) {
 }
 
 func TestHTTPRequestOutputs(t *testing.T) {
-	if got := FixedOutputs("http-request"); !slices.Equal(got, []string{"status", "result"}) {
+	if got := FixedOutputs("http-request", ""); !slices.Equal(got, []string{"status", "result"}) {
 		t.Errorf("FixedOutputs = %v, want status and result", got)
 	}
 	if !OutsideOutput("http-request", "result") || OutsideOutput("http-request", "status") {

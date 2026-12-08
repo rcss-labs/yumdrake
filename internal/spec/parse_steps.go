@@ -14,6 +14,10 @@ import (
 // maxRunCodeTimeout is the longest timeout of a run-code step.
 const maxRunCodeTimeout = 6 * time.Hour
 
+// maxRDSActionTimeout is the longest timeout of an rds-action step: a snapshot
+// of a large database can take hours, and nothing longer is waited for.
+const maxRDSActionTimeout = 6 * time.Hour
+
 func (p *parser) step(n *yaml.Node) Step {
 	step := Step{Line: n.Line}
 	fields := p.fields(n, "step", stepFields...)
@@ -63,6 +67,9 @@ func (p *parser) step(n *yaml.Node) Step {
 	if node := fields["timeout"]; node != nil && step.Use == "run-job" && step.Timeout > MaxRunJobTimeout {
 		p.add(node.Line, "timeout %s is more than 12h on a run-job step", step.Timeout)
 	}
+	if node := fields["timeout"]; node != nil && step.Use == "rds-action" && step.Timeout > maxRDSActionTimeout {
+		p.add(node.Line, "timeout %s is more than 6h on an rds-action step", step.Timeout)
+	}
 	if node := fields["timeout"]; node != nil && step.Use == "run-code" && step.Timeout > maxRunCodeTimeout {
 		p.add(node.Line, "timeout %s is more than 6h on a run-code step: the task's presigned links are signed with the runner's role session, which lasts a few hours at most, and a link cannot live longer than 7 days", step.Timeout)
 	}
@@ -99,7 +106,7 @@ func (p *parser) step(n *yaml.Node) Step {
 		step.Count = p.integer(node, "count", 1, 10000)
 	}
 	switch step.Use {
-	case "ec2-action", "events-rule":
+	case "ec2-action", "rds-action", "events-rule":
 		step.Do = p.oneOf(p.require(fields, n, "do"), "do", actionDo[step.Use])
 	case "lambda-deploy":
 		p.lambdaDeployStep(fields, &step)

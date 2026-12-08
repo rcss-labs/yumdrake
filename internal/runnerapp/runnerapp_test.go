@@ -47,8 +47,8 @@ func (plainExecutor) Execute(context.Context, runner.Env, queue.Claimed) queue.O
 func TestEveryActionWithFixedOutputsIsGuardedAndNoOtherIs(t *testing.T) {
 	registered := recordingRegistrar{}
 	g := guardingRegistrar{Registrar: registered}
-	withOutputs := []string{"lambda-deploy", "lambda-invoke", "ecs-run-task", "ecs-deploy", "s3-publish", "ecr-promote", "git-checkout", "github-workflow"}
-	if len(spec.FixedOutputs("ssm-command")) > 0 { // once the spec lists its outputs
+	withOutputs := []string{"lambda-deploy", "lambda-invoke", "ecs-run-task", "ecs-deploy", "s3-publish", "ecr-promote", "git-checkout", "github-workflow", "rds-action"}
+	if len(spec.FixedOutputs("ssm-command", "")) > 0 { // once the spec lists its outputs
 		withOutputs = append(withOutputs, "ssm-command")
 	}
 	others := []string{"run-code", "verify", "slack-message", "restore-lambda", "restore-publish", "ecs-restart", "resolve"}
@@ -198,7 +198,7 @@ func TestTheRegisteredHTTPRequestMasksAnEchoedSecretAndReadsItFromTheRunnersIden
 // Once the outputs of http-request are declared (spec.FixedOutputs) the
 // registrar guards it like every action that has them.
 func TestHTTPRequestIsBehindTheOutputGuard(t *testing.T) {
-	if len(spec.FixedOutputs("http-request")) == 0 {
+	if len(spec.FixedOutputs("http-request", "")) == 0 {
 		t.Skip("the outputs of http-request are not declared yet")
 	}
 	registered := recordingRegistrar{}

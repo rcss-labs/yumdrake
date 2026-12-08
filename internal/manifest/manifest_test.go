@@ -399,6 +399,51 @@ func TestAnEntrypointReachesTheAPIAndTheIdentity(t *testing.T) {
 	}
 }
 
+func databaseManifest(mutate func(*StepPlan)) Manifest {
+	step := StepPlan{
+		Name: "stop-databases", Use: "rds-action", Do: "stop", Region: "eu-central-1", Tags: map[string]string{"Role": "orders-db"},
+		Databases: []PinnedDatabase{{
+			ID: "orders", Kind: DatabaseCluster, Engine: "aurora-postgresql", EngineMode: "provisioned", State: "available",
+			Members: []string{"orders-1", "orders-2"}, ReadReplica: true, Snapshot: "yumdrake-7-orders", Snapshots: 3,
+		}},
+		LeftOut: []LeftOutMember{{ID: "orders-1", Cluster: "orders"}},
+	}
+	mutate(&step)
+	return Manifest{Environment: "dev", AWSAccount: "1", Services: []Service{{Name: "orders", Steps: []StepPlan{step}}}}
+}
+
+func TestOnlyTheIdAndKindOfAPinnedDatabaseArePartOfTheIdentity(t *testing.T) {
+	base := Identity(databaseManifest(func(*StepPlan) {}))
+	same := map[string]func(*StepPlan){
+		"engine":       func(s *StepPlan) { s.Databases[0].Engine = "aurora-mysql" },
+		"engine mode":  func(s *StepPlan) { s.Databases[0].EngineMode = "serverless" },
+		"state":        func(s *StepPlan) { s.Databases[0].State = "stopped" },
+		"members":      func(s *StepPlan) { s.Databases[0].Members = nil },
+		"read replica": func(s *StepPlan) { s.Databases[0].ReadReplica = false },
+		"snapshot":     func(s *StepPlan) { s.Databases[0].Snapshot = "" },
+		"snapshots":    func(s *StepPlan) { s.Databases[0].Snapshots = 0 },
+		"left out":     func(s *StepPlan) { s.LeftOut = nil },
+	}
+	for name, mutate := range same {
+		if got := Identity(databaseManifest(mutate)); got != base {
+			t.Errorf("%s changed the identity", name)
+		}
+	}
+	different := map[string]func(*StepPlan){
+		"id":     func(s *StepPlan) { s.Databases[0].ID = "billing" },
+		"kind":   func(s *StepPlan) { s.Databases[0].Kind = DatabaseInstance },
+		"added":  func(s *StepPlan) { s.Databases = append(s.Databases, PinnedDatabase{ID: "x", Kind: DatabaseInstance}) },
+		"do":     func(s *StepPlan) { s.Do = "start" },
+		"region": func(s *StepPlan) { s.Region = "eu-west-1" },
+		"tags":   func(s *StepPlan) { s.Tags = map[string]string{"Role": "other"} },
+	}
+	for name, mutate := range different {
+		if got := Identity(databaseManifest(mutate)); got == base {
+			t.Errorf("%s did not change the identity", name)
+		}
+	}
+}
+
 func TestIdentityChangesWithHTTPRequestFields(t *testing.T) {
 	build := func(mutate func(*StepPlan)) Manifest {
 		step := StepPlan{Name: "notify", Use: "http-request", Method: "POST", URL: "https://status.example.com/hook", Headers: map[string]string{"X-Env": "dev"}, Body: `{"ok":true}`, ExpectStatus: 200}
@@ -415,6 +460,26 @@ func TestIdentityChangesWithHTTPRequestFields(t *testing.T) {
 		if Identity(build(mutate)) == base {
 			t.Errorf("%s did not change the identity: an approver approves what is sent", name)
 		}
+	}
+}
+
+func TestStepPlanOfFindsAStepOfAService(t *testing.T) {
+	m := databaseManifest(func(*StepPlan) {})
+	data, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := StepPlanOf(data, "orders", "stop-databases")
+	if !ok || got.Use != "rds-action" || got.Do != "stop" || len(got.Databases) != 1 || got.Databases[0].Kind != DatabaseCluster || len(got.LeftOut) != 1 {
+		t.Fatalf("StepPlanOf = %+v, %v", got, ok)
+	}
+	for _, miss := range [][2]string{{"orders", "nope"}, {"other", "stop-databases"}} {
+		if _, ok := StepPlanOf(data, miss[0], miss[1]); ok {
+			t.Errorf("StepPlanOf(%q, %q) found a step", miss[0], miss[1])
+		}
+	}
+	if _, ok := StepPlanOf([]byte("not json"), "orders", "stop-databases"); ok {
+		t.Error("StepPlanOf accepted text that is not JSON")
 	}
 }
 
