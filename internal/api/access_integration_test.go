@@ -390,6 +390,12 @@ func TestAuditPagingAndPermission(t *testing.T) {
 	h.grant(user.ID, "manage_access")
 	token, _ := h.newToken(user.ID)
 	h.expect(h.send(sent{method: "GET", path: "/api/v1/admin/audit", bearer: token}), http.StatusForbidden, "forbidden")
+	// view_audit alone opens the audit log and nothing else.
+	auditor := h.newUser("auditor")
+	h.grant(auditor.ID, "view_audit")
+	auditorToken, _ := h.newToken(auditor.ID)
+	h.expect(h.send(sent{method: "GET", path: "/api/v1/admin/audit", bearer: auditorToken}), http.StatusOK, "")
+	h.expect(h.send(sent{method: "GET", path: "/api/v1/admin/users", bearer: auditorToken}), http.StatusForbidden, "forbidden")
 }
 
 func TestUserGroupsReportTheirSource(t *testing.T) {

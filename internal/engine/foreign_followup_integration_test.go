@@ -32,14 +32,16 @@ func TestStartRequiresApprovalWhenTheStoredFlagIsFalseButAForeignAccountNeedsIt(
 
 func TestRejectNeedsApproveOnTheRunsOwnTargetOnly(t *testing.T) {
 	cases := []struct {
-		name          string
+		name string
+		// approver names the approving user; it must not clash with the harness's own users.
+		approver      string
 		grants        []store.Grant
 		checkApprove  bool
 		reason        string
 		wantRejection bool
 	}{
-		{"approve only on the run's own target may reject but not approve", []store.Grant{grant("approve", "dev", "")}, true, "not now", true},
-		{"approve only in the foreign account may not reject", []store.Grant{grant("approve", "prod", "")}, false, "", false},
+		{"approve only on the run's own target may reject but not approve", "dev-approver", []store.Grant{grant("approve", "dev", "")}, true, "not now", true},
+		{"approve only in the foreign account may not reject", "prod-only", []store.Grant{grant("approve", "prod", "")}, false, "", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -52,7 +54,7 @@ func TestRejectNeedsApproveOnTheRunsOwnTargetOnly(t *testing.T) {
 			run = h.expectState(run.ID, "waiting_approval")
 
 			ctx := context.Background()
-			approver, _ := h.scopedPerson("approver", tc.grants...)
+			approver, _ := h.scopedPerson(tc.approver, tc.grants...)
 			if tc.checkApprove {
 				if err := h.eng.Approve(ctx, approver, run.ID, run.ManifestID, ""); !errors.Is(err, ErrForbidden) {
 					t.Fatalf("Approve with approve only on the run's own target = %v, want ErrForbidden", err)

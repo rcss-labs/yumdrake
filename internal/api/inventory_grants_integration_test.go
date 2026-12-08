@@ -97,6 +97,38 @@ func TestServicePageHidesInventoryDetailWithoutViewInventory(t *testing.T) {
 	}
 }
 
+// The route table test only checks that a holder of the route's action is not
+// refused; this one checks that the inventory routes answer such a holder, and
+// refuse holders of neighbouring actions (view_inventory does not cover manage_inventory).
+func TestInventoryRoutesAnswerTheirActionAndRefuseOthers(t *testing.T) {
+	h := newHarness(t)
+	h.pushInventory("c1")
+	h.setInventorySource()
+	const detailPath, syncPath = "/api/v1/inventory/services/orders", "/api/v1/inventory/sync"
+	for name, tc := range map[string]struct {
+		method, path string
+		actions      []string
+		want         int
+	}{
+		"service detail without a grant":     {"GET", detailPath, nil, http.StatusForbidden},
+		"service detail with other grants":   {"GET", detailPath, []string{"manage_connections", "view_secrets"}, http.StatusForbidden},
+		"service detail with view_inventory": {"GET", detailPath, []string{"view_inventory"}, http.StatusOK},
+		"sync without a grant":               {"POST", syncPath, nil, http.StatusForbidden},
+		"sync with view_inventory":           {"POST", syncPath, []string{"view_inventory"}, http.StatusForbidden},
+		"sync with manage_connections":       {"POST", syncPath, []string{"manage_connections"}, http.StatusForbidden},
+		"sync with manage_inventory":         {"POST", syncPath, []string{"manage_inventory"}, http.StatusOK},
+	} {
+		rec := h.send(sent{method: tc.method, path: tc.path, bearer: h.grantedToken("invroute", tc.actions...)})
+		if rec.Code != tc.want {
+			t.Errorf("%s: %s, want %d", name, failure(rec), tc.want)
+			continue
+		}
+		if tc.want == http.StatusOK && tc.method == "GET" && decodeObject(t, rec)["source"] == "" {
+			t.Errorf("%s: source is empty, want the service file", name)
+		}
+	}
+}
+
 // view_inventory and manage_inventory are ordinary global actions: a manage_access
 // holder may hand out what they hold (manage_inventory covers view_inventory),
 // nothing more. The secrets actions are admin-only.

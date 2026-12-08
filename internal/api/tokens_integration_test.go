@@ -743,6 +743,20 @@ func TestAdminRevokesAnotherUsersToken(t *testing.T) {
 	h.expect(h.send(sent{method: "DELETE", path: adminTokensPath + "/abc", sessionID: adminSession, origin: publicURL}), http.StatusNotFound, "not_found")
 }
 
+// The route table test reaches these session-only routes with a token, which is
+// refused before the action is checked; a browser session without manage_access
+// must be refused too.
+func TestAdminTokenRoutesNeedManageAccess(t *testing.T) {
+	h := newHarness(t)
+	victim := h.newUser("protected")
+	victimPlain, victimTok := h.newToken(victim.ID)
+	plainSession := h.newSession(h.newUser("nogrant").ID)
+
+	h.expect(h.send(sent{method: "GET", path: adminTokensPath, sessionID: plainSession, origin: publicURL}), http.StatusForbidden, "forbidden")
+	h.expect(h.send(sent{method: "DELETE", path: adminTokensPath + "/" + itoa(victimTok.ID), sessionID: plainSession, origin: publicURL}), http.StatusForbidden, "forbidden")
+	h.expect(h.send(sent{method: "GET", path: "/api/v1/me", bearer: victimPlain}), http.StatusOK, "")
+}
+
 // Like changing an administrator's account, revoking an administrator's token
 // is an administrator's act: manage_access alone does not reach it.
 func TestOnlyAdministratorsRevokeAdministratorsTokens(t *testing.T) {

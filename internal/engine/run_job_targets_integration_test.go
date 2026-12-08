@@ -104,11 +104,19 @@ func TestRunJobChildKeepsThePlannedAliasVersionUnlessTheTreeMovedThatAlias(t *te
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t, harnessOptions{steps: runJobParentSteps()})
 			h.childWith(lambdaPlan())
+			// The parent is created first: it registers the child job the unrelated run needs.
+			parent := h.parentWithChild(childJob("child", "s1"))
 			if tc.outside != nil {
 				outside := h.create(h.starter, false, "s1")
 				h.recordFull(h.stepLeg(outside.ID, "deploy", "s1").ID, *tc.outside)
 			}
-			if got := stepOf(h.startedAfter(tc.ops...)).Lambda.AliasVersion; got != "3" {
+			deploy := h.stepLeg(parent.ID, "deploy", "s1")
+			for _, op := range tc.ops {
+				h.recordFull(deploy.ID, op)
+			}
+			h.setLeg(deploy.ID, "succeeded")
+			h.advance(parent.ID)
+			if got := stepOf(h.childManifest(h.onlyChild(parent.ID).ID)).Lambda.AliasVersion; got != "3" {
 				t.Errorf("alias version = %q, want the planned 3", got)
 			}
 		})

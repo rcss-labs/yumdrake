@@ -240,3 +240,15 @@ func TestDecideTheBatchWaitIsJudgedOnTheDatabaseClockNotOnNow(t *testing.T) {
 	v.Now, v.DBNow = finish, finish.Add(batchViewWait)
 	wantIDs(t, "queued once the database clock has passed the wait", Decide(v).QueueLegs, 12, 13)
 }
+
+// In production no clock is given: the batch wait must then be judged on the
+// database's clock, which stamps a runner's finish. A test clock keeps its own.
+// Every integration harness passes a clock, so only this test sees the production wiring.
+func TestNewWithoutAClockJudgesTheBatchWaitOnTheDatabaseClock(t *testing.T) {
+	if !New(Deps{}).dbClock {
+		t.Error("an engine without a clock does not read the database clock for the batch wait")
+	}
+	if New(Deps{Now: time.Now}).dbClock {
+		t.Error("an engine with a given clock reads the database clock instead of it")
+	}
+}
