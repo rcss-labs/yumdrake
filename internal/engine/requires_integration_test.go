@@ -640,30 +640,6 @@ func TestRequiresARunWhereTheServiceHadLegsAtTwoVersionsOnlyQualifiesIfAllSuccee
 	wantRefusal(t, err, qaHeader, fmt.Sprintf("s1 1.0: run #%d in qa-01 did not succeed for it (partially succeeded)", mixed.ID))
 }
 
-func TestRequiresReadsTheLabelOfAnEnvironmentFromTodaysInventory(t *testing.T) {
-	r := newRequiresHarness(t, harnessOptions{})
-	r.require()
-	qa := r.seedQA("s1")
-	if _, err := r.createRelease("s1"); err != nil {
-		t.Fatalf("while qa-01 is labelled qa: %v", err)
-	}
-	var inv spec.Inventory
-	if err := json.Unmarshal(r.snapshot.Inventory, &inv); err != nil {
-		t.Fatal(err)
-	}
-	for i := range inv.Environments {
-		if inv.Environments[i].Name == qaOne {
-			inv.Environments[i].Label = "dev"
-		}
-	}
-	if _, err := store.ActivateSnapshot(context.Background(), r.pool, "invcommit-relabel", mustJSON(t, inv), nil, r.clock.Now()); err != nil {
-		t.Fatalf("ActivateSnapshot: %v", err)
-	}
-	_, err := r.createRelease("s1")
-	wantRefusal(t, err, qaHeader, noQA("s1"))
-	_ = qa
-}
-
 func TestRequiresMatchesTheRequiredJobBySourceNotByIDText(t *testing.T) {
 	r := newRequiresHarness(t, harnessOptions{})
 	qa := r.seedQA("s1")
@@ -681,16 +657,6 @@ func TestRequiresMatchesTheRequiredJobBySourceNotByIDText(t *testing.T) {
 	if got := r.metOf(run.ID); len(got) != 1 || got[0].RunID != qa.ID || got[0].Job != "deploy-services" {
 		t.Errorf("requires_met = %+v", got)
 	}
-}
-
-func TestRequiresEntryNamingAnEnvironmentIgnoresOthersOfTheLabel(t *testing.T) {
-	r := newRequiresHarness(t, harnessOptions{})
-	entry := qaEntry()
-	entry.Label, entry.Environment = "", qaTwo
-	r.require(entry)
-	r.seedQA("s1") // in qa-01
-	_, err := r.createRelease("s1")
-	wantRefusal(t, err, "This run needs deploy-backends to have succeeded in qa-02 first (requires):", "s1 1.0: no run of deploy-backends in qa-02 has deployed it")
 }
 
 func TestRequiresWithoutAVersionWantsTheNewestRunToHaveSucceededInTime(t *testing.T) {

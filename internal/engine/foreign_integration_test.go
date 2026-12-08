@@ -142,56 +142,83 @@ func (h *harness) plannedFor(p auth.Principal, sel Selection) store.Run {
 	return h.expectState(run.ID, "planned")
 }
 
-func TestCreateIsRefusedWithoutRunInEveryEnvironmentOfAChangedAccount(t *testing.T) {
-	h := newForeignHarness(t, harnessOptions{})
-	devOnly, _ := h.scopedPerson("dev-only", grant("run", "dev", ""))
-	_, err := h.createIn(devOnly, selectionOf("g", "s1"))
-	var refusal *ForeignChangeError
-	if !errors.Is(err, ErrForbidden) || !errors.As(err, &refusal) {
-		t.Fatalf("Create by a person with run only in dev = %v, want a forbidden foreign-change refusal", err)
+func TestCreateNeedsRunInEveryEnvironmentOfAChangedAccount(t *testing.T) {
+	cases := []struct {
+		name        string
+		grants      []store.Grant
+		wantMessage string // exact text, when set
+		wantSuffix  string // message ending, when set
+	}{
+		{
+			name:        "run only in dev is refused",
+			grants:      []store.Grant{grant("run", "dev", "")},
+			wantMessage: `this job changes AWS account ` + foreignAccount + ` (step "wipe"), and you may not run jobs in prod-1, prod-2 there`,
+		},
+		{
+			name:       "run in only one of two environments of the account is refused",
+			grants:     []store.Grant{grant("run", "dev", ""), grant("run", "", "prod-1")},
+			wantSuffix: "you may not run jobs in prod-2 there",
+		},
+		{
+			name:   "run in every environment of the account is allowed",
+			grants: []store.Grant{grant("run", "dev", ""), grant("run", "prod", "")},
+		},
 	}
-	want := `this job changes AWS account ` + foreignAccount + ` (step "wipe"), and you may not run jobs in prod-1, prod-2 there`
-	if refusal.Message != want {
-		t.Errorf("message = %q, want %q", refusal.Message, want)
-	}
-
-	both, _ := h.scopedPerson("both", grant("run", "dev", ""), grant("run", "prod", ""))
-	if _, err := h.createIn(both, selectionOf("g", "s1")); err != nil {
-		t.Errorf("Create by a person with run in every environment of the account: %v", err)
-	}
-}
-
-func TestCreateNeedsRunInEveryEnvironmentNotJustOne(t *testing.T) {
-	h := newForeignHarness(t, harnessOptions{})
-	one, _ := h.scopedPerson("one-prod", grant("run", "dev", ""), grant("run", "", "prod-1"))
-	_, err := h.createIn(one, selectionOf("g", "s1"))
-	var refusal *ForeignChangeError
-	if !errors.As(err, &refusal) || !strings.HasSuffix(refusal.Message, "you may not run jobs in prod-2 there") {
-		t.Fatalf("Create with run in only one of two environments = %v, want a refusal naming prod-2", err)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newForeignHarness(t, harnessOptions{})
+			person, _ := h.scopedPerson("creator", tc.grants...)
+			_, err := h.createIn(person, selectionOf("g", "s1"))
+			if tc.wantMessage == "" && tc.wantSuffix == "" {
+				if err != nil {
+					t.Errorf("Create by a person with run in every environment of the account: %v", err)
+				}
+				return
+			}
+			var refusal *ForeignChangeError
+			if !errors.Is(err, ErrForbidden) || !errors.As(err, &refusal) {
+				t.Fatalf("Create = %v, want a forbidden foreign-change refusal", err)
+			}
+			if tc.wantMessage != "" && refusal.Message != tc.wantMessage {
+				t.Errorf("message = %q, want %q", refusal.Message, tc.wantMessage)
+			}
+			if tc.wantSuffix != "" && !strings.HasSuffix(refusal.Message, tc.wantSuffix) {
+				t.Errorf("message = %q, want it to end with %q", refusal.Message, tc.wantSuffix)
+			}
+		})
 	}
 }
 
 func TestOnlySelectedServicesCountForTheForeignAccount(t *testing.T) {
-	h := newForeignHarness(t, harnessOptions{approvalFor: []string{"prod"}})
-	devOnly, _ := h.scopedPerson("dev-only", grant("run", "dev", ""))
-	run, err := h.createIn(devOnly, selectionOf("h", "s5"))
-	if err != nil {
-		t.Fatalf("a run of group h must not be blocked by the account only group g's step changes: %v", err)
+	cases := []struct {
+		name        string
+		approvalFor []string
+		selection   Selection
+		wantErr     bool
+	}{
+		{"a run of group h is not blocked by the account only group g's step changes", []string{"prod"}, selectionOf("h", "s5"), false},
+		// s7's step changes the environment's own account; only s8's changes the prod account.
+		{"selecting only s7 of group k", nil, selectionOf("k", "s7"), false},
+		{"selecting s8 too", nil, selectionOf("k", "s7", "s8"), true},
 	}
-	if run.ApprovalRequired {
-		t.Error("a run that changes no foreign account must not need approval because of one")
-	}
-}
-
-func TestAnUnselectedServiceOfASelectedGroupDoesNotCount(t *testing.T) {
-	h := newForeignHarness(t, harnessOptions{})
-	devOnly, _ := h.scopedPerson("dev-only", grant("run", "dev", ""))
-	// s7's step changes the environment's own account; only s8's changes the prod account.
-	if _, err := h.createIn(devOnly, selectionOf("k", "s7")); err != nil {
-		t.Errorf("selecting only s7: %v", err)
-	}
-	if _, err := h.createIn(devOnly, selectionOf("k", "s7", "s8")); !errors.Is(err, ErrForbidden) {
-		t.Errorf("selecting s8 too = %v, want ErrForbidden", err)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newForeignHarness(t, harnessOptions{approvalFor: tc.approvalFor})
+			devOnly, _ := h.scopedPerson("dev-only", grant("run", "dev", ""))
+			run, err := h.createIn(devOnly, tc.selection)
+			if tc.wantErr {
+				if !errors.Is(err, ErrForbidden) {
+					t.Errorf("Create = %v, want ErrForbidden", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Create must not be blocked by a step the selection leaves out: %v", err)
+			}
+			if run.ApprovalRequired {
+				t.Error("a run that changes no foreign account must not need approval because of one")
+			}
+		})
 	}
 }
 

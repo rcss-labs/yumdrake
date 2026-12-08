@@ -96,43 +96,39 @@ func TestResolveFailedWithoutAResultStoresNoManifest(t *testing.T) {
 	}
 }
 
-func TestResolveResultWithWrongIdentityFailsTheRun(t *testing.T) {
-	h := newHarness(t, harnessOptions{})
-	run := h.create(h.starter, false, "s1")
-	h.advance(run.ID)
-	m := sampleManifest(run.ID)
-	m.ID = "not-the-identity"
-	h.settleResolve(run.ID, "succeeded", m)
-	h.advance(run.ID)
-
-	failed := h.expectState(run.ID, "failed")
-	if failed.EndReason != "the resolve step's plan does not match its identity; nothing was changed" {
-		t.Errorf("end reason = %q", failed.EndReason)
+func TestResolveResultThatIsNotThisRunsFailsTheRun(t *testing.T) {
+	const notThisRuns = "the resolve step's plan is not for this run; nothing was changed"
+	cases := []struct {
+		name       string
+		change     func(m *manifest.Manifest, runID int64)
+		reidentify bool // recompute the identity, so the manifest is consistent but not this run's
+		wantReason string
+	}{
+		{"wrong identity", func(m *manifest.Manifest, _ int64) { m.ID = "not-the-identity" }, false,
+			"the resolve step's plan does not match its identity; nothing was changed"},
+		{"another run", func(m *manifest.Manifest, runID int64) { m.RunID = runID + 1000 }, true, notThisRuns},
+		{"another account", func(m *manifest.Manifest, _ int64) { m.AWSAccount = "999999999999" }, true, notThisRuns},
+		{"no services", func(m *manifest.Manifest, _ int64) { m.Services = []manifest.Service{} }, true, notThisRuns},
 	}
-	if failed.ManifestID != "" || len(failed.Manifest) != 0 {
-		t.Errorf("manifest %q / %d bytes stored, want none", failed.ManifestID, len(failed.Manifest))
-	}
-}
-
-func TestResolveResultForAnotherRunOrAccountFailsTheRun(t *testing.T) {
-	for name, change := range map[string]func(m *manifest.Manifest, runID int64){
-		"another run":     func(m *manifest.Manifest, runID int64) { m.RunID = runID + 1000 },
-		"another account": func(m *manifest.Manifest, _ int64) { m.AWSAccount = "999999999999" },
-		"no services":     func(m *manifest.Manifest, _ int64) { m.Services = []manifest.Service{} },
-	} {
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t, harnessOptions{})
 			run := h.create(h.starter, false, "s1")
 			h.advance(run.ID)
 			m := sampleManifest(run.ID)
-			change(&m, run.ID)
-			m.ID = manifest.Identity(m) // a consistent manifest, but not this run's
+			tc.change(&m, run.ID)
+			if tc.reidentify {
+				m.ID = manifest.Identity(m)
+			}
 			h.settleResolve(run.ID, "succeeded", m)
 			h.advance(run.ID)
 
 			failed := h.expectState(run.ID, "failed")
-			if failed.EndReason != "the resolve step's plan is not for this run; nothing was changed" || failed.ManifestID != "" {
-				t.Errorf("end reason %q, manifest id %q", failed.EndReason, failed.ManifestID)
+			if failed.EndReason != tc.wantReason {
+				t.Errorf("end reason = %q, want %q", failed.EndReason, tc.wantReason)
+			}
+			if failed.ManifestID != "" || len(failed.Manifest) != 0 {
+				t.Errorf("manifest %q / %d bytes stored, want none", failed.ManifestID, len(failed.Manifest))
 			}
 		})
 	}

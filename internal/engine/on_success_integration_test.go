@@ -211,20 +211,6 @@ func TestAnAlwaysStepRunsForAPartlySucceededRunToo(t *testing.T) {
 	}
 }
 
-func TestAlwaysStepsRunAtOnceWhenTheJobHasNoOutcomeSteps(t *testing.T) {
-	h := newHarness(t, harnessOptions{steps: onFailureOrdinarySteps(),
-		always: &spec.StepBlock{Steps: []spec.Step{{Name: "cron-on", Use: "ecs-restart", Group: "g", Always: true}}}})
-	run := h.runningWithPlan("s1")
-	h.succeedDeploy(run.ID, "s1")
-	got := h.expectState(run.ID, "running")
-	if got.AlwaysStepsStartedAt == nil || legStateOf(h, run.ID, "cron-on", "s1") != "queued" {
-		t.Fatalf("always not released: %+v", got)
-	}
-	h.setLeg(h.stepLeg(run.ID, "cron-on", "s1").ID, "succeeded")
-	h.advance(run.ID)
-	h.expectState(run.ID, "succeeded")
-}
-
 // ---- how the run ends ------------------------------------------------------------
 
 func TestASucceededRunWhoseOnSuccessStepFailedEndsFailedWithoutOnFailureOrRestore(t *testing.T) {

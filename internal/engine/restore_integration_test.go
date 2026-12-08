@@ -411,34 +411,43 @@ func (h *harness) plannedRestore() store.Run {
 	return h.expectState(restore.ID, "planned")
 }
 
-func TestStartRestoreNeedsRestorePermission(t *testing.T) {
-	h := newHarness(t, harnessOptions{})
-	ctx := context.Background()
-	restore := h.plannedRestore()
-
-	runOnly, restoreOnly := h.starter, h.starter
-	runOnly.Grants = []store.Grant{{Action: "run"}}
-	restoreOnly.Grants = []store.Grant{{Action: "restore"}}
-
-	if err := h.eng.Start(ctx, runOnly, restore.ID); !errors.Is(err, ErrForbidden) {
-		t.Errorf("Start of a restore by a person who may only run = %v, want ErrForbidden", err)
+func TestStartNeedsThePermissionOfTheKindOfRun(t *testing.T) {
+	cases := []struct {
+		name    string
+		restore bool
+		grant   string
+		allowed bool
+	}{
+		{"restore by a person who may only run", true, "run", false},
+		{"restore by a person who may restore", true, "restore", true},
+		{"deploy by a person who may only restore", false, "restore", false},
 	}
-	h.expectState(restore.ID, "planned")
-	if err := h.eng.Start(ctx, restoreOnly, restore.ID); err != nil {
-		t.Fatalf("Start of a restore by a person who may restore: %v", err)
-	}
-	if got := h.run(restore.ID).State; got == "planned" {
-		t.Errorf("restore is still planned after Start")
-	}
-}
-
-func TestStartDeployStillNeedsRunPermission(t *testing.T) {
-	h := newHarness(t, harnessOptions{})
-	run := h.planned(h.starter, "s1")
-	restoreOnly := h.starter
-	restoreOnly.Grants = []store.Grant{{Action: "restore"}}
-	if err := h.eng.Start(context.Background(), restoreOnly, run.ID); !errors.Is(err, ErrForbidden) {
-		t.Errorf("Start of a deploy by a person who may only restore = %v, want ErrForbidden", err)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, harnessOptions{})
+			var run store.Run
+			if tc.restore {
+				run = h.plannedRestore()
+			} else {
+				run = h.planned(h.starter, "s1")
+			}
+			person := h.starter
+			person.Grants = []store.Grant{{Action: tc.grant}}
+			err := h.eng.Start(context.Background(), person, run.ID)
+			if !tc.allowed {
+				if !errors.Is(err, ErrForbidden) {
+					t.Errorf("Start of a %s = %v, want ErrForbidden", tc.name, err)
+				}
+				h.expectState(run.ID, "planned")
+				return
+			}
+			if err != nil {
+				t.Fatalf("Start of a %s: %v", tc.name, err)
+			}
+			if got := h.run(run.ID).State; got == "planned" {
+				t.Errorf("run is still planned after Start")
+			}
+		})
 	}
 }
 
@@ -535,38 +544,39 @@ func TestRestoreUsesTheEnvironmentsCurrentLabel(t *testing.T) {
 	}
 }
 
-func TestRestoreRefusedWhenEnvironmentChangedAccount(t *testing.T) {
-	h := newHarness(t, harnessOptions{})
-	source := h.finishedRestorable()
-	h.activateInventory(spec.Environment{Name: testEnvironment, Label: testLabel, AWSAccount: "999988887777"})
-	if _, err := h.eng.CreateRestore(context.Background(), h.starter, source.ID, nil, "web", false); !errors.Is(err, ErrNotRunnable) {
-		t.Fatalf("CreateRestore after the environment moved account = %v, want ErrNotRunnable", err)
+func TestRestoreIsRefusedWhenTheSourceCannotBeRestoredAnymore(t *testing.T) {
+	cases := []struct {
+		name    string
+		perturb func(t *testing.T, h *harness)
+		wantErr string
+	}{
+		{"environment changed account", func(t *testing.T, h *harness) {
+			h.activateInventory(spec.Environment{Name: testEnvironment, Label: testLabel, AWSAccount: "999988887777"})
+		}, "CreateRestore after the environment moved account"},
+		{"environment is gone", func(t *testing.T, h *harness) {
+			h.activateInventory(spec.Environment{Name: "other", Label: testLabel, AWSAccount: testAWSAccount})
+		}, "CreateRestore after the environment left the inventory"},
+		{"job is gone", func(t *testing.T, h *harness) {
+			// The foreign key makes this unreachable today; the case guards the not-found mapping.
+			// Runs reference their job source, so the row is removed with the foreign-key triggers off.
+			for _, statement := range []string{
+				`ALTER TABLE job_sources DISABLE TRIGGER ALL`, `DELETE FROM job_sources`, `ALTER TABLE job_sources ENABLE TRIGGER ALL`,
+			} {
+				if _, err := h.pool.Exec(context.Background(), statement); err != nil {
+					t.Fatalf("%s: %v", statement, err)
+				}
+			}
+		}, "CreateRestore after the job was unregistered"},
 	}
-}
-
-func TestRestoreRefusedWhenEnvironmentIsGone(t *testing.T) {
-	h := newHarness(t, harnessOptions{})
-	source := h.finishedRestorable()
-	h.activateInventory(spec.Environment{Name: "other", Label: testLabel, AWSAccount: testAWSAccount})
-	if _, err := h.eng.CreateRestore(context.Background(), h.starter, source.ID, nil, "web", false); !errors.Is(err, ErrNotRunnable) {
-		t.Fatalf("CreateRestore after the environment left the inventory = %v, want ErrNotRunnable", err)
-	}
-}
-
-func TestRestoreRefusedWhenJobIsGone(t *testing.T) {
-	h := newHarness(t, harnessOptions{})
-	source := h.finishedRestorable()
-	// The foreign key makes this unreachable today; the test guards the not-found mapping.
-	// Runs reference their job source, so the row is removed with the foreign-key triggers off.
-	for _, statement := range []string{
-		`ALTER TABLE job_sources DISABLE TRIGGER ALL`, `DELETE FROM job_sources`, `ALTER TABLE job_sources ENABLE TRIGGER ALL`,
-	} {
-		if _, err := h.pool.Exec(context.Background(), statement); err != nil {
-			t.Fatalf("%s: %v", statement, err)
-		}
-	}
-	if _, err := h.eng.CreateRestore(context.Background(), h.starter, source.ID, nil, "web", false); !errors.Is(err, ErrNotRunnable) {
-		t.Fatalf("CreateRestore after the job was unregistered = %v, want ErrNotRunnable", err)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, harnessOptions{})
+			source := h.finishedRestorable()
+			tc.perturb(t, h)
+			if _, err := h.eng.CreateRestore(context.Background(), h.starter, source.ID, nil, "web", false); !errors.Is(err, ErrNotRunnable) {
+				t.Fatalf("%s = %v, want ErrNotRunnable", tc.wantErr, err)
+			}
+		})
 	}
 }
 

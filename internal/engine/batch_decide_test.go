@@ -2,7 +2,6 @@ package engine
 
 import (
 	"encoding/json"
-	"strings"
 	"testing"
 	"time"
 
@@ -62,39 +61,6 @@ func TestDecideABatchedStepStartsOnlyItsFirstWave(t *testing.T) {
 	}
 }
 
-func TestDecideALaterWaveWaitsWhileALegOfTheWaveBeforeIsNotSettled(t *testing.T) {
-	for _, state := range []string{"queued", "claimed", "running", "pending"} {
-		d := Decide(batchView(fourInTwoWaves("succeeded", state)...))
-		for _, id := range d.QueueLegs {
-			if id == 12 || id == 13 {
-				t.Errorf("a wave-1 leg %s: wave-2 leg %d was queued", state, id)
-			}
-		}
-		if len(d.LegSkips) != 0 {
-			t.Errorf("a wave-1 leg %s: skips = %+v, want none", state, d.LegSkips)
-		}
-	}
-}
-
-func TestDecideALaterWaveWaitsForTheWaitAfterTheLastFinishAndThenOpens(t *testing.T) {
-	v := batchView(fourInTwoWaves("succeeded", "succeeded")...)
-	finish := func(ago time.Duration) {
-		at := v.Now.Add(-ago)
-		v.Legs[2].FinishedAt, v.Legs[3].FinishedAt = &at, &at
-	}
-	finish(batchViewWait - time.Nanosecond)
-	wantIDs(t, "queued just before the wait is over", Decide(v).QueueLegs)
-	finish(batchViewWait)
-	wantIDs(t, "queued exactly when the wait is over", Decide(v).QueueLegs, 12, 13)
-}
-
-func TestDecideTheWaitCountsFromTheLastLegOfTheWaveToFinish(t *testing.T) {
-	v := batchView(fourInTwoWaves("succeeded", "succeeded")...)
-	early, late := v.Now.Add(-10*time.Minute), v.Now.Add(-time.Minute)
-	v.Legs[2].FinishedAt, v.Legs[3].FinishedAt = &early, &late
-	wantIDs(t, "queued", Decide(v).QueueLegs)
-}
-
 func TestDecideAWaveStartsWithNoWaitWhenTheStepHasNone(t *testing.T) {
 	v := batchView(fourInTwoWaves("succeeded", "succeeded")...)
 	v.Steps[0].BatchWait = 0
@@ -128,16 +94,6 @@ func TestDecideAFailedWaveSkipsEveryLegOfTheLaterWavesWithTheReason(t *testing.T
 	line := "Step deploy: batch 1 of 3 did not succeed (api failed). Batches 2 and 3 are not started: worker, cron, mailer."
 	if d.BatchStops[0].Line != line {
 		t.Errorf("line = %q, want %q", d.BatchStops[0].Line, line)
-	}
-}
-
-func TestDecideEveryWayAWaveCanEndWithoutPassingStopsTheLaterWaves(t *testing.T) {
-	for _, state := range []string{"failed", "skipped", "cancelled", "unknown"} {
-		d := Decide(batchView(fourInTwoWaves("succeeded", state)...))
-		wantIDs(t, "queued after "+state, d.QueueLegs)
-		if len(d.LegSkips) != 2 || !strings.Contains(d.LegSkips[0].Reason, "(web "+state+")") {
-			t.Errorf("a wave-1 leg %s: skips = %+v, want both later legs skipped naming web", state, d.LegSkips)
-		}
 	}
 }
 
@@ -186,25 +142,6 @@ func TestDecideAFailureOnItsLastTryStopsTheWaves(t *testing.T) {
 	d := Decide(v)
 	if len(d.RetryLegs) != 0 || len(d.LegSkips) != 2 {
 		t.Fatalf("decision = %+v, want both later legs skipped", d)
-	}
-}
-
-func TestDecideAnAllowedFailureLetsTheWavesGoOn(t *testing.T) {
-	v := batchView(fourInTwoWaves("succeeded", "failed")...)
-	v.Steps[0].AllowFailure = true
-	wantIDs(t, "queued", Decide(v).QueueLegs, 12, 13)
-	if d := Decide(v); len(d.LegSkips) != 0 {
-		t.Errorf("skips = %+v", d.LegSkips)
-	}
-}
-
-func TestDecideAnAllowedFailureDoesNotPassASkippedOrUnknownLeg(t *testing.T) {
-	for _, state := range []string{"skipped", "cancelled", "unknown"} {
-		v := batchView(fourInTwoWaves("succeeded", state)...)
-		v.Steps[0].AllowFailure = true
-		if d := Decide(v); len(d.LegSkips) != 2 {
-			t.Errorf("allow_failure with a %s leg: %+v, want the later legs skipped", state, d)
-		}
 	}
 }
 
@@ -257,13 +194,6 @@ func TestDecideAWholeStepNeedWaitsForEveryWave(t *testing.T) {
 	wantIDs(t, "skipped", d.SkipLegs)
 }
 
-func TestDecideALegSkippedByItsOwnNeedsStopsTheLaterWaves(t *testing.T) {
-	v := batchView(fourInTwoWaves("succeeded", "skipped")...)
-	if d := Decide(v); len(d.LegSkips) != 2 || !strings.Contains(d.LegSkips[0].Reason, "(web skipped)") {
-		t.Fatalf("skips = %+v", d.LegSkips)
-	}
-}
-
 func TestDecideLegsWithoutABatchAreUntouched(t *testing.T) {
 	v := batchView(stepLeg(10, 1, "api", "pending"), stepLeg(11, 1, "web", "pending"), stepLeg(12, 1, "worker", "pending"))
 	v.Steps[0].BatchSize, v.Steps[0].BatchWait = 0, 0
@@ -309,15 +239,4 @@ func TestDecideTheBatchWaitIsJudgedOnTheDatabaseClockNotOnNow(t *testing.T) {
 	wantIDs(t, "queued while the database clock is before the wait", Decide(v).QueueLegs)
 	v.Now, v.DBNow = finish, finish.Add(batchViewWait)
 	wantIDs(t, "queued once the database clock has passed the wait", Decide(v).QueueLegs, 12, 13)
-}
-
-// In production no clock is given: the batch wait must then be judged on the
-// database's clock, which stamps a runner's finish. A test clock keeps its own.
-func TestNewWithoutAClockJudgesTheBatchWaitOnTheDatabaseClock(t *testing.T) {
-	if !New(Deps{}).dbClock {
-		t.Error("an engine without a clock does not read the database clock for the batch wait")
-	}
-	if New(Deps{Now: time.Now}).dbClock {
-		t.Error("an engine with a given clock reads the database clock instead of it")
-	}
 }

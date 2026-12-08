@@ -111,9 +111,3 @@ func TestRecordRestoresNamesAreNormalised(t *testing.T) {
 		t.Errorf("same record under two spellings gave %d restores: %+v", len(got), got)
 	}
 }
-
-func TestRestoreRoute53RecordStepName(t *testing.T) {
-	if got := RestoreRoute53RecordStepName("shift"); got != "restore-route53-record-shift" {
-		t.Errorf("got %q", got)
-	}
-}

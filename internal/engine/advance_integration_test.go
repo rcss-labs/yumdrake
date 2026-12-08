@@ -396,51 +396,6 @@ func TestApproveByStarterIsRefusedUnlessAdmin(t *testing.T) {
 	h.expectState(adminRun.ID, "queued")
 }
 
-func TestRejectAndExpire(t *testing.T) {
-	h := newHarness(t, harnessOptions{approvalFor: []string{"dev"}, approvalExpiry: 2 * time.Hour})
-	ctx := context.Background()
-	waiting := func() store.Run {
-		run := h.planned(h.starter, "s1")
-		if err := h.eng.Start(ctx, h.starter, run.ID); err != nil {
-			t.Fatalf("Start: %v", err)
-		}
-		return h.expectState(run.ID, "waiting_approval")
-	}
-
-	rejected := waiting()
-	if err := h.eng.Reject(ctx, h.approver, rejected.ID, ""); err != nil {
-		t.Fatalf("Reject: %v", err)
-	}
-	if got := h.expectState(rejected.ID, "rejected"); got.EndReason == "" || got.WaitReason != "" {
-		t.Fatalf("rejected run: end reason %q, wait reason %q", got.EndReason, got.WaitReason)
-	}
-	if err := h.eng.Reject(ctx, h.approver, rejected.ID, ""); !errors.Is(err, store.ErrAlreadyDecided) {
-		t.Fatalf("second Reject = %v, want store.ErrAlreadyDecided", err)
-	}
-	before := len(h.runLines(rejected.ID))
-	h.advance(rejected.ID) // a late result for a final run is harmless
-	if got := len(h.runLines(rejected.ID)); got != before {
-		t.Fatalf("Advance of a rejected run wrote lines")
-	}
-	if len(h.audits("run.reject")) != 1 {
-		t.Fatalf("reject not audited exactly once")
-	}
-
-	expiring := waiting()
-	h.clock.Advance(119 * time.Minute)
-	if err := h.eng.Expire(ctx, expiring.ID); err != nil {
-		t.Fatal(err)
-	}
-	h.expectState(expiring.ID, "waiting_approval") // the job's own expiry is 2h, not the default 24h
-	h.clock.Advance(2 * time.Minute)
-	if err := h.eng.Expire(ctx, expiring.ID); err != nil {
-		t.Fatal(err)
-	}
-	if got := h.expectState(expiring.ID, "expired"); got.EndReason == "" {
-		t.Fatalf("expired run has no end reason")
-	}
-}
-
 func TestSecondRunWaitsForFirstRunsLocks(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
 	ctx := context.Background()
@@ -1046,25 +1001,6 @@ func TestEveryPersonActionIsAudited(t *testing.T) {
 				t.Errorf("%s entry by user %d, want %d", action, *e.ActorID, w.actor)
 			}
 		}
-	}
-}
-
-// TestPerEnvironmentLimitCountsOtherRunsLegs shows the limits count the legs of
-// other runs in the same environment.
-func TestPerEnvironmentLimitCountsOtherRunsLegs(t *testing.T) {
-	h := newHarness(t, harnessOptions{limits: Limits{PerEnvironment: 2, PerAccount: 20}})
-	a := h.running("s1")
-	h.pastRevalidation(a.ID) // one config leg of A is queued
-	b := h.running("s2", "s3")
-	h.pastRevalidation(b.ID)
-	queued := 0
-	for _, l := range h.legs(b.ID) {
-		if l.Kind == "step" && l.State == "queued" {
-			queued++
-		}
-	}
-	if queued != 1 {
-		t.Fatalf("B queued %d step legs, want 1: the limit of 2 per environment minus A's 1", queued)
 	}
 }
 

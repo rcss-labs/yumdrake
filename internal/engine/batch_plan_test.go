@@ -43,54 +43,56 @@ func batchesOf(built Built, step string) []string {
 	return out
 }
 
-func TestBuildNumbersBatchWavesInGroupOrder(t *testing.T) {
-	job, inv, sel := batchFixture(&spec.Batch{Size: 2, Wait: time.Minute}, "")
-	built, problems := Build(job, inv, "prod", sel)
-	if len(problems) != 0 {
-		t.Fatalf("problems: %v", problems)
+func TestBuildNumbersBatchWaves(t *testing.T) {
+	cases := []struct {
+		name   string
+		batch  *spec.Batch
+		when   string
+		drop   []string // services removed from the selection
+		only   string   // when set, the selection holds only this service
+		want   []string
+		wantSz int
+		wantWt time.Duration
+	}{
+		{
+			name: "in group order", batch: &spec.Batch{Size: 2, Wait: time.Minute},
+			want:   []string{"s1:1", "s2:1", "s3:2", "s4:2", "s5:3"},
+			wantSz: 2, wantWt: time.Minute,
+		},
+		{
+			// The dropped leg leaves no hole: the four that run fill waves of two.
+			name: "when dropping a leg", batch: &spec.Batch{Size: 2}, when: `{service} != "s2"`,
+			want: []string{"s1:1", "s3:1", "s4:2", "s5:2"}, wantSz: 2,
+		},
+		{
+			name: "partial selection", batch: &spec.Batch{Size: 2}, drop: []string{"s1", "s3"},
+			want: []string{"s2:1", "s4:1", "s5:2"}, wantSz: 2,
+		},
+		{
+			name: "one leg is one wave", batch: &spec.Batch{Size: 3}, only: "s4",
+			want: []string{"s4:1"}, wantSz: 3,
+		},
 	}
-	if want := []string{"s1:1", "s2:1", "s3:2", "s4:2", "s5:3"}; !slices.Equal(batchesOf(built, "deploy"), want) {
-		t.Errorf("legs = %v, want %v", batchesOf(built, "deploy"), want)
-	}
-	if built.Steps[0].BatchSize != 2 || built.Steps[0].BatchWait != time.Minute {
-		t.Errorf("step batch = %d / %v, want 2 / 1m", built.Steps[0].BatchSize, built.Steps[0].BatchWait)
-	}
-}
-
-func TestBuildNumbersBatchWavesWithWhenDroppingALeg(t *testing.T) {
-	job, inv, sel := batchFixture(&spec.Batch{Size: 2}, `{service} != "s2"`)
-	built, problems := Build(job, inv, "prod", sel)
-	if len(problems) != 0 {
-		t.Fatalf("problems: %v", problems)
-	}
-	// The dropped leg leaves no hole: the four that run fill waves of two.
-	if want := []string{"s1:1", "s3:1", "s4:2", "s5:2"}; !slices.Equal(batchesOf(built, "deploy"), want) {
-		t.Errorf("legs = %v, want %v", batchesOf(built, "deploy"), want)
-	}
-}
-
-func TestBuildNumbersBatchWavesWithAPartialSelection(t *testing.T) {
-	job, inv, sel := batchFixture(&spec.Batch{Size: 2}, "")
-	delete(sel["g"].Services, "s1")
-	delete(sel["g"].Services, "s3")
-	built, problems := Build(job, inv, "prod", sel)
-	if len(problems) != 0 {
-		t.Fatalf("problems: %v", problems)
-	}
-	if want := []string{"s2:1", "s4:1", "s5:2"}; !slices.Equal(batchesOf(built, "deploy"), want) {
-		t.Errorf("legs = %v, want %v", batchesOf(built, "deploy"), want)
-	}
-}
-
-func TestBuildNumbersBatchWavesWhenOneLegIsOneWave(t *testing.T) {
-	job, inv, sel := batchFixture(&spec.Batch{Size: 3}, "")
-	sel["g"] = GroupSelection{Version: "1.0.0", Services: map[string]string{"s4": ""}}
-	built, problems := Build(job, inv, "prod", sel)
-	if len(problems) != 0 {
-		t.Fatalf("problems: %v", problems)
-	}
-	if want := []string{"s4:1"}; !slices.Equal(batchesOf(built, "deploy"), want) {
-		t.Errorf("legs = %v, want %v", batchesOf(built, "deploy"), want)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			job, inv, sel := batchFixture(tc.batch, tc.when)
+			for _, name := range tc.drop {
+				delete(sel["g"].Services, name)
+			}
+			if tc.only != "" {
+				sel["g"] = GroupSelection{Version: "1.0.0", Services: map[string]string{tc.only: ""}}
+			}
+			built, problems := Build(job, inv, "prod", sel)
+			if len(problems) != 0 {
+				t.Fatalf("problems: %v", problems)
+			}
+			if !slices.Equal(batchesOf(built, "deploy"), tc.want) {
+				t.Errorf("legs = %v, want %v", batchesOf(built, "deploy"), tc.want)
+			}
+			if built.Steps[0].BatchSize != tc.wantSz || built.Steps[0].BatchWait != tc.wantWt {
+				t.Errorf("step batch = %d / %v, want %d / %v", built.Steps[0].BatchSize, built.Steps[0].BatchWait, tc.wantSz, tc.wantWt)
+			}
+		})
 	}
 }
 

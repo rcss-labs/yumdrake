@@ -110,37 +110,49 @@ func TestRunningRunContinuesUnderFreeze(t *testing.T) {
 	}
 }
 
-func TestRunStartsWhenFreezeLifted(t *testing.T) {
-	h := newHarness(t, harnessOptions{})
-	f := h.freeze(testEnvironment, nil, "hold", time.Hour)
-	run := h.queuedRun("s1")
-	h.advance(run.ID)
-	h.expectFrozen(run.ID, f)
+func TestRunStartsWhenFreezeEnds(t *testing.T) {
+	cases := []struct {
+		name  string
+		lasts time.Duration
+		// end brings the freeze to its end and leaves the run to be advanced.
+		end       func(t *testing.T, h *harness, f store.Freeze, runID int64)
+		wantClean bool // the running run has no wait reason and holds locks
+	}{
+		{
+			name: "lifted", lasts: time.Hour, wantClean: true,
+			end: func(t *testing.T, h *harness, f store.Freeze, _ int64) {
+				if err := store.LiftFreeze(context.Background(), h.pool, f.ID, h.admin.UserID, h.clock.Now()); err != nil {
+					t.Fatalf("LiftFreeze: %v", err)
+				}
+			},
+		},
+		{
+			name: "expires", lasts: 30 * time.Minute,
+			end: func(t *testing.T, h *harness, f store.Freeze, runID int64) {
+				h.clock.Advance(29 * time.Minute)
+				h.advance(runID)
+				h.expectFrozen(runID, f)
 
-	if err := store.LiftFreeze(context.Background(), h.pool, f.ID, h.admin.UserID, h.clock.Now()); err != nil {
-		t.Fatalf("LiftFreeze: %v", err)
+				h.clock.Advance(2 * time.Minute)
+			},
+		},
 	}
-	h.advance(run.ID)
-	got := h.expectState(run.ID, "running")
-	if got.WaitReason != "" || len(h.locks(run.ID)) == 0 {
-		t.Fatalf("run is running with wait reason %q and locks %v", got.WaitReason, h.locks(run.ID))
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, harnessOptions{})
+			f := h.freeze(testEnvironment, nil, "hold", tc.lasts)
+			run := h.queuedRun("s1")
+			h.advance(run.ID)
+			h.expectFrozen(run.ID, f)
+
+			tc.end(t, h, f, run.ID)
+			h.advance(run.ID)
+			got := h.expectState(run.ID, "running")
+			if tc.wantClean && (got.WaitReason != "" || len(h.locks(run.ID)) == 0) {
+				t.Fatalf("run is running with wait reason %q and locks %v", got.WaitReason, h.locks(run.ID))
+			}
+		})
 	}
-}
-
-func TestRunStartsWhenFreezeExpires(t *testing.T) {
-	h := newHarness(t, harnessOptions{})
-	f := h.freeze(testEnvironment, nil, "short hold", 30*time.Minute)
-	run := h.queuedRun("s1")
-	h.advance(run.ID)
-	h.expectFrozen(run.ID, f)
-
-	h.clock.Advance(29 * time.Minute)
-	h.advance(run.ID)
-	h.expectFrozen(run.ID, f)
-
-	h.clock.Advance(2 * time.Minute)
-	h.advance(run.ID)
-	h.expectState(run.ID, "running")
 }
 
 func TestLongestFreezeGivesTheReason(t *testing.T) {

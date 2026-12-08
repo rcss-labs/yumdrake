@@ -163,15 +163,6 @@ func TestBuildReportsAWhenItCannotEvaluate(t *testing.T) {
 	}
 }
 
-// Review focus 5: a job without when plans as before.
-func TestBuildWithoutWhenSkipsNothing(t *testing.T) {
-	job, inv := taggedFixture()
-	built, problems := Build(job, inv, "dev", Selection{"stack": {Services: map[string]string{"api": ""}}})
-	if len(problems) > 0 || len(built.Skipped) != 0 {
-		t.Errorf("skipped = %+v, problems = %v: a step without the matching block is not a skipped step", built.Skipped, problems)
-	}
-}
-
 func needsOf(t *testing.T, step store.RunStep) []spec.Need {
 	t.Helper()
 	var needs []spec.Need

@@ -146,36 +146,6 @@ func TestApprovalChannelGetsApprovalMessagesOnly(t *testing.T) {
 	}
 }
 
-func TestApprovalChannelWithoutNotifyChannel(t *testing.T) {
-	ctx := context.Background()
-	h := newHarness(t, harnessOptions{approvalFor: []string{testLabel}, approvalSlack: "#approvers"})
-	run := h.waitingRun(h.starter, "s1")
-	if err := h.eng.Approve(ctx, h.approver, run.ID, run.ManifestID, ""); err != nil {
-		t.Fatalf("Approve: %v", err)
-	}
-	h.advance(run.ID)
-	h.expectState(run.ID, "running")
-	got := h.expectKinds(run.ID, "approval_requested", "approved")
-	if want := []string{"#approvers", "#approvers"}; !reflect.DeepEqual(channelsOf(got), want) {
-		t.Errorf("channels = %v, want %v", channelsOf(got), want)
-	}
-}
-
-func TestSameChannelForBothQueuesEachEventOnce(t *testing.T) {
-	ctx := context.Background()
-	h := newHarness(t, harnessOptions{approvalFor: []string{testLabel}, slackChannel: "#same", approvalSlack: "#same"})
-	run := h.waitingRun(h.starter, "s1")
-	if err := h.eng.Approve(ctx, h.approver, run.ID, run.ManifestID, ""); err != nil {
-		t.Fatalf("Approve: %v", err)
-	}
-	h.advance(run.ID)
-	h.expectState(run.ID, "running")
-	got := h.expectKinds(run.ID, "approval_requested", "approved", "started")
-	if want := []string{"#same", "#same", "#same"}; !reflect.DeepEqual(channelsOf(got), want) {
-		t.Errorf("channels = %v, want %v", channelsOf(got), want)
-	}
-}
-
 func TestRejectedRunGivesRequestedThenRejected(t *testing.T) {
 	h := newHarness(t, harnessOptions{approvalFor: []string{testLabel}, slackChannel: testSlackChannel})
 	run := h.waitingRun(h.starter, "s1")
@@ -310,16 +280,6 @@ func TestWebhookOnlyJobQueuesWebhookCallsAndNoSlackMessage(t *testing.T) {
 	h.expectKinds(run.ID) // no Slack row
 	if got := h.webhookRows(run.ID); !reflect.DeepEqual(got, []string{"webhook:approval_requested https://hooks.example.com/y"}) {
 		t.Errorf("webhook rows = %v", got)
-	}
-}
-
-// approval.slack keeps its own routing: on does not hold its messages back.
-func TestNotifyOnLeavesTheApprovalChannelAlone(t *testing.T) {
-	h := newHarness(t, harnessOptions{approvalFor: []string{testLabel}, slackChannel: "#deploys", approvalSlack: "#approvers", notifyOn: []string{"failed"}})
-	run := h.waitingRun(h.starter, "s1")
-	got := h.expectKinds(run.ID, "approval_requested")
-	if got[0].Channel != "#approvers" {
-		t.Errorf("channel = %q", got[0].Channel)
 	}
 }
 

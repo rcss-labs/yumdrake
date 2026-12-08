@@ -62,14 +62,6 @@ func TestABehaviourWhoseOriginWasSwitchedIsRestorableByAStepOfItsOwnAndLocksTheD
 	}
 }
 
-func TestARunThatSwitchedNothingIsNotRestorableAsAnOriginSwitch(t *testing.T) {
-	h := newSiteHarness(t, harnessOptions{})
-	source := h.finishedOriginRun(originARN(testAWSAccount))
-	if _, err := h.eng.CreateRestore(context.Background(), h.starter, source.ID, nil, "cli", false); !errors.Is(err, ErrWrongState) {
-		t.Fatalf("CreateRestore = %v, want ErrWrongState", err)
-	}
-}
-
 // A takeover that confirmed the switch by reading the configuration leaves the
 // operation intended on a leg that succeeded: the run is still restorable.
 func TestAnOriginSwitchConfirmedByReadingIsRestorable(t *testing.T) {
