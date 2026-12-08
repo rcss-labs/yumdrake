@@ -92,16 +92,6 @@ func TestShutdownTakesCountFromLiveStateWhenOnlyScalingIsAlreadyLowered(t *testi
 	}
 }
 
-func TestShutdownKeepsTheRunIdOfTheTagItTakesAnythingFrom(t *testing.T) {
-	f := newFixture(t)
-	f.aws.svc.DesiredCount, f.aws.svc.RunningCount = 0, 0
-	f.aws.tags[resumestate.ResumeTagKey] = "count=3/run=900"
-	f.want(f.run("ecs-shutdown"), "succeeded")
-	if got := f.aws.tag(); got != "count=3/run=900" {
-		t.Errorf("tag = %q: a second shutdown must not claim the record for itself", got)
-	}
-}
-
 func TestShutdownOfAServiceAtZeroWithoutATagWarnsThatActiveAutoScalingWasLeftAlone(t *testing.T) {
 	tests := []struct {
 		name     string

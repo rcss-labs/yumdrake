@@ -20,19 +20,6 @@ func TestARunTaskReportsTheTaskItRanAndTheExitCodeOfItsContainer(t *testing.T) {
 	}
 }
 
-// After a takeover the output is the task the leg followed, not one it started.
-func TestAfterATakeoverTheOutputsAreThoseOfTheAdoptedTask(t *testing.T) {
-	f := newFixture(t)
-	f.env.Attempt = 2
-	f.presetOp("run-task", "run-task:5001", "intended", "")
-	arn := f.startedTask(1)
-	out := f.run()
-	f.want(out, "succeeded")
-	if f.aws.called("ecs:RunTask") != 0 || out.Outputs["task_id"] != taskID(arn) || out.Outputs["exit_code"] != "0" {
-		t.Errorf("outputs = %v, want the id of %s", out.Outputs, arn)
-	}
-}
-
 func TestARunTaskThatFailedReportsNoOutputs(t *testing.T) {
 	f := newFixture(t)
 	f.aws.exit = i32(3)

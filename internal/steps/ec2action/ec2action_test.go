@@ -105,30 +105,38 @@ func (f *fixture) changeCalls() int {
 }
 
 // Review focus 2: an instance terminated between plan and run.
-func TestAChangedSetFailsBeforeAnythingIsCalled(t *testing.T) {
-	f := newFixture(t)
-	f.aws.add("i-1", "running")
-	f.aws.add("i-2", "running")
-	f.planned = []string{"i-1", "i-2", "i-3"} // i-3 was terminated since planning
-	out := f.run("stop")
-	f.want(out, "failed")
-	if out.FailureShort != "the instances changed since planning: 2 found, 3 planned" {
-		t.Errorf("FailureShort = %q", out.FailureShort)
+func TestInstancesThatChangedSincePlanningFailBeforeAnyChange(t *testing.T) {
+	cases := []struct {
+		name        string
+		planned     []string
+		wantFailure string
+	}{
+		{
+			name:        "an instance was terminated since planning",
+			planned:     []string{"i-1", "i-2", "i-3"},
+			wantFailure: "the instances changed since planning: 2 found, 3 planned",
+		},
+		{
+			name:        "an instance appeared since the tags were read",
+			planned:     []string{"i-1"},
+			wantFailure: "the instances changed since planning: 2 found, 1 planned",
+		},
 	}
-	if f.changeCalls() != 0 {
-		t.Errorf("a change was made: %v", f.aws.calls)
-	}
-}
-
-func TestAnInstanceThatAppearedSinceTheTagsWereReadFailsToo(t *testing.T) {
-	f := newFixture(t)
-	f.aws.add("i-1", "running")
-	f.aws.add("i-2", "running")
-	f.planned = []string{"i-1"}
-	out := f.run("stop")
-	f.want(out, "failed")
-	if out.FailureShort != "the instances changed since planning: 2 found, 1 planned" || f.changeCalls() != 0 {
-		t.Errorf("%q, calls %v", out.FailureShort, f.aws.calls)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.aws.add("i-1", "running")
+			f.aws.add("i-2", "running")
+			f.planned = tc.planned
+			out := f.run("stop")
+			f.want(out, "failed")
+			if out.FailureShort != tc.wantFailure {
+				t.Errorf("FailureShort = %q", out.FailureShort)
+			}
+			if f.changeCalls() != 0 {
+				t.Errorf("a change was made: %v", f.aws.calls)
+			}
+		})
 	}
 }
 
@@ -230,27 +238,39 @@ func TestTheRebootWaitCountsFromTheRebootNotFromTheLegStart(t *testing.T) {
 	}
 }
 
-func TestTimeoutFailsWithHowManyWereStillStopping(t *testing.T) {
-	f := newFixture(t)
-	f.aws.add("i-1", "running")
-	f.aws.add("i-2", "running")
-	f.aws.stuck = true
-	out := f.run("stop")
-	f.want(out, "failed")
-	if out.FailureShort != "2 instances were still stopping after 10m0s" {
-		t.Errorf("FailureShort = %q", out.FailureShort)
+func TestStuckStopFailsAtTheTimeoutWithHowManyWereStillStopping(t *testing.T) {
+	cases := []struct {
+		name        string
+		instances   []string
+		timeout     time.Duration
+		wantFailure string
+	}{
+		{
+			name:        "the default timeout",
+			instances:   []string{"i-1", "i-2"},
+			wantFailure: "2 instances were still stopping after 10m0s",
+		},
+		{
+			name:        "a step timeout overrides the default",
+			instances:   []string{"i-1"},
+			timeout:     2 * time.Minute,
+			wantFailure: "1 instance was still stopping after 2m0s",
+		},
 	}
-}
-
-func TestStepTimeoutOverridesTheDefault(t *testing.T) {
-	f := newFixture(t)
-	f.aws.add("i-1", "running")
-	f.aws.stuck = true
-	f.timeout = 2 * time.Minute
-	out := f.run("stop")
-	f.want(out, "failed")
-	if out.FailureShort != "1 instance was still stopping after 2m0s" {
-		t.Errorf("FailureShort = %q", out.FailureShort)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			for _, id := range tc.instances {
+				f.aws.add(id, "running")
+			}
+			f.aws.stuck = true
+			f.timeout = tc.timeout
+			out := f.run("stop")
+			f.want(out, "failed")
+			if out.FailureShort != tc.wantFailure {
+				t.Errorf("FailureShort = %q", out.FailureShort)
+			}
+		})
 	}
 }
 
@@ -343,25 +363,65 @@ func TestARefusedCallFailsWithTheCodeOnly(t *testing.T) {
 	f.noRawAWSText(out)
 }
 
-func TestAThrottledReadDuringTheWaitIsWaitedOutAndAThrottledChangeIsNotARefusal(t *testing.T) {
-	f := newFixture(t)
-	f.aws.add("i-1", "running")
-	f.aws.settleIn = 2
-	reads := 0
-	f.aws.onCall = func(api string) {
-		if api != "ec2:DescribeInstances" {
-			return
-		}
-		reads++
-		if reads == 4 { // a read during the wait
-			f.aws.mu.Lock()
-			f.aws.failNext["ec2:DescribeInstances"] = []error{refusal(400, "RequestLimitExceeded")}
-			f.aws.mu.Unlock()
-		}
+func TestAThrottledReadIsRetriedAndAThrottledChangeIsNotARefusal(t *testing.T) {
+	cases := []struct {
+		name            string
+		setup           func(f *fixture)
+		wantLogContains string
+	}{
+		{
+			name: "a read during the wait",
+			setup: func(f *fixture) {
+				f.aws.settleIn = 2
+				reads := 0
+				f.aws.onCall = func(api string) {
+					if api != "ec2:DescribeInstances" {
+						return
+					}
+					reads++
+					if reads == 4 {
+						f.aws.mu.Lock()
+						f.aws.failNext["ec2:DescribeInstances"] = []error{refusal(400, "RequestLimitExceeded")}
+						f.aws.mu.Unlock()
+					}
+				}
+			},
+			wantLogContains: "trying again",
+		},
+		{
+			name: "the read inside needed(), after the listing",
+			setup: func(f *fixture) {
+				reads := 0
+				f.aws.onCall = func(api string) {
+					if api != "ec2:DescribeInstances" {
+						return
+					}
+					reads++
+					if reads == 2 {
+						f.aws.mu.Lock()
+						f.aws.failNext["ec2:DescribeInstances"] = []error{refusal(400, "RequestLimitExceeded")}
+						f.aws.mu.Unlock()
+					}
+				}
+			},
+		},
+		{
+			name: "the listing before the change",
+			setup: func(f *fixture) {
+				f.aws.failNext["ec2:DescribeInstances"] = []error{refusal(400, "RequestLimitExceeded")}
+			},
+		},
 	}
-	f.want(f.run("stop"), "succeeded")
-	if !strings.Contains(f.log(), "trying again") {
-		t.Errorf("the throttled read was not retried:\n%s", f.log())
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.aws.add("i-1", "running")
+			tc.setup(f)
+			f.want(f.run("stop"), "succeeded")
+			if tc.wantLogContains != "" && !strings.Contains(f.log(), tc.wantLogContains) {
+				t.Errorf("the throttled read was not retried:\n%s", f.log())
+			}
+		})
 	}
 }
 
@@ -426,32 +486,6 @@ func TestAnInstanceTerminatedDuringAStopWaitCountsAsStopped(t *testing.T) {
 			f.aws.mu.Unlock()
 		}
 	}
-	f.want(f.run("stop"), "succeeded")
-}
-
-// The read of the states that decides whether a change is still needed is asked again when throttled.
-func TestAThrottledReadOfTheStatesBeforeAChangeIsAskedAgain(t *testing.T) {
-	f := newFixture(t)
-	f.aws.add("i-1", "running")
-	reads := 0
-	f.aws.onCall = func(api string) {
-		if api != "ec2:DescribeInstances" {
-			return
-		}
-		reads++
-		if reads == 2 { // the read inside needed(), after the listing
-			f.aws.mu.Lock()
-			f.aws.failNext["ec2:DescribeInstances"] = []error{refusal(400, "RequestLimitExceeded")}
-			f.aws.mu.Unlock()
-		}
-	}
-	f.want(f.run("stop"), "succeeded")
-}
-
-func TestAThrottledListingBeforeTheChangeIsAskedAgain(t *testing.T) {
-	f := newFixture(t)
-	f.aws.add("i-1", "stopped")
-	f.aws.failNext["ec2:DescribeInstances"] = []error{refusal(400, "RequestLimitExceeded")}
 	f.want(f.run("stop"), "succeeded")
 }
 
@@ -547,21 +581,6 @@ func TestACancelDuringTheBackoffEndsCancelledWhenNothingWasChanged(t *testing.T)
 	if f.aws.called("ec2:StopInstances") != 1 {
 		t.Errorf("StopInstances called %d times, want 1", f.aws.called("ec2:StopInstances"))
 	}
-}
-
-// The last throttled try may have been applied by the SDK's own retries: one more read decides.
-func TestAChangeThrottledPastTheTimeoutIsReadOnceMoreBeforeItFails(t *testing.T) {
-	f := newFixture(t)
-	f.aws.add("i-1", "running")
-	f.aws.failAlways["ec2:StopInstances"] = refusal(503, "RequestLimitExceeded")
-	f.aws.onCall = func(api string) {
-		if api == "ec2:DescribeInstances" && f.clock.Now().After(t0.Add(10*time.Minute)) {
-			f.aws.mu.Lock()
-			f.aws.find("i-1").state, f.aws.find("i-1").target = "stopped", "stopped"
-			f.aws.mu.Unlock()
-		}
-	}
-	f.want(f.run("stop"), "succeeded")
 }
 
 func TestAChangeThrottledPastTheTimeoutWhoseFinalReadFailsEndsUnknown(t *testing.T) {

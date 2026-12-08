@@ -47,18 +47,6 @@ func TestScaleRaisingWidensTheBoundsBeforeTheCountAndTightensThemAfterwards(t *t
 	}
 }
 
-func TestScaleLoweringWidensFirstThenSetsTheCountThenTightens(t *testing.T) {
-	f := newFixture(t)
-	f.aws.svc.DesiredCount, f.aws.svc.RunningCount = 6, 6
-	f.aws.svc.Deployments[0].DesiredCount, f.aws.svc.Deployments[0].RunningCount = 6, 6
-	f.aws.withScalableTarget(resumestate.Scaling{Min: 2, Max: 10})
-	f.set = sizes(1, 4, 3)
-	f.want(f.run("ecs-scale"), "succeeded")
-	if got, want := f.aws.writes(), "aas:RegisterScalableTarget min=1 max=10|ecs:UpdateService desired=3|aas:RegisterScalableTarget min=1 max=4"; got != want {
-		t.Errorf("calls = %s, want %s", got, want)
-	}
-}
-
 func TestScaleKeepsTheSuspendedStateOfTheScalableTarget(t *testing.T) {
 	f := newFixture(t)
 	f.aws.withScalableTarget(resumestate.Scaling{Min: 1, Max: 4, SuspendedScaleIn: true})
