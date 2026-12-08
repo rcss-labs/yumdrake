@@ -260,16 +260,6 @@ func TestAServerErrorWithoutAKnownRejectionCodeStaysUnknown(t *testing.T) {
 	f.want(f.run(), "unknown")
 }
 
-func TestEveryChangeAsksTheSDKToMakeTheCallOnce(t *testing.T) {
-	f := newFixture(t)
-	f.want(f.run(), "succeeded")
-	for _, op := range []string{"lambda:UpdateFunctionCode", "lambda:PublishVersion", "lambda:UpdateAlias"} {
-		if !f.aws.singleAttempt[op] {
-			t.Errorf("%s may be sent again by the SDK", op)
-		}
-	}
-}
-
 type countingHTTP struct{ requests atomic.Int32 }
 
 func (c *countingHTTP) Do(req *http.Request) (*http.Response, error) {

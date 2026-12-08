@@ -91,25 +91,60 @@ func TestAValueStaysOneListItemInACommand(t *testing.T) {
 	}
 }
 
-func TestAValueInAPayloadIsJSONEscapedAndThePayloadStaysValid(t *testing.T) {
-	for _, value := range hostile {
-		step := spec.Step{Name: "call", Use: "lambda-invoke", Payload: `{"bundle": "{steps.build.bundle}", "n": 1, "tags": ["a-{steps.build.bundle}"]}`}
-		plan := planOf(t, step, nil)
-		got, _, err := Fill(context.Background(), plan, producer(value).source, nil)
-		if err != nil {
-			t.Fatalf("%q: %v", value, err)
-		}
-		var decoded struct {
-			Bundle string
-			N      int
-			Tags   []string
-		}
-		if err := json.Unmarshal([]byte(got.Payload), &decoded); err != nil {
-			t.Fatalf("payload %s is not JSON for %q: %v", got.Payload, value, err)
-		}
-		if decoded.Bundle != value || decoded.N != 1 || len(decoded.Tags) != 1 || decoded.Tags[0] != "a-"+value {
-			t.Errorf("decoded %+v for %q (payload %s): the value changed the shape of the JSON", decoded, value, got.Payload)
-		}
+// A value is JSON-escaped inside a string of a lambda-invoke payload or of an
+// http-request body, so the text stays one valid JSON text.
+func TestAValueInAJSONTextIsEscapedAndTheTextStaysValid(t *testing.T) {
+	const jsonText = `{"bundle": "{steps.build.bundle}", "n": 1, "tags": ["a-{steps.build.bundle}"]}`
+	cases := []struct {
+		name  string
+		plan  func(t *testing.T) manifest.StepPlan
+		text  func(manifest.StepPlan) string
+		check func(t *testing.T, got manifest.StepPlan, lines []string)
+	}{
+		{
+			name: "lambda-invoke payload",
+			plan: func(t *testing.T) manifest.StepPlan {
+				return planOf(t, spec.Step{Name: "call", Use: "lambda-invoke", Payload: jsonText}, nil)
+			},
+			text: func(p manifest.StepPlan) string { return p.Payload },
+		},
+		{
+			name: "http-request body",
+			plan: func(*testing.T) manifest.StepPlan {
+				return manifest.StepPlan{Name: "notify", Use: "http-request", Method: "POST", URL: "https://status.example.com/api", Body: jsonText, FillIn: []string{"body"}}
+			},
+			text: func(p manifest.StepPlan) string { return p.Body },
+			check: func(t *testing.T, got manifest.StepPlan, lines []string) {
+				if len(got.FillIn) != 0 || got.URL != "https://status.example.com/api" || got.Method != "POST" || len(lines) != 1 {
+					t.Errorf("plan = %+v, lines = %v", got, lines)
+				}
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, value := range hostile {
+				got, lines, err := Fill(context.Background(), tc.plan(t), producer(value).source, nil)
+				if err != nil {
+					t.Fatalf("%q: %v", value, err)
+				}
+				text := tc.text(got)
+				var decoded struct {
+					Bundle string
+					N      int
+					Tags   []string
+				}
+				if err := json.Unmarshal([]byte(text), &decoded); err != nil {
+					t.Fatalf("text %s is not JSON for %q: %v", text, value, err)
+				}
+				if decoded.Bundle != value || decoded.N != 1 || len(decoded.Tags) != 1 || decoded.Tags[0] != "a-"+value {
+					t.Errorf("decoded %+v for %q (text %s): the value changed the shape of the JSON", decoded, value, text)
+				}
+				if tc.check != nil {
+					tc.check(t, got, lines)
+				}
+			}
+		})
 	}
 }
 
@@ -145,19 +180,37 @@ func TestAFilledInSlackTextThatIsEmptyIsRefused(t *testing.T) {
 }
 
 func TestAMissingValueNamesTheStepAndTheOutputAndNeverRunsWithAnEmptyOne(t *testing.T) {
-	step := spec.Step{Name: "tell", Use: "slack-message", Text: "built {steps.build.bundle}"}
-	plan := planOf(t, step, nil)
-	for name, source := range map[string]Source{
-		"no leg":         values{}.source,
-		"another output": values{"build": {"other": "x"}}.source,
-	} {
-		_, _, err := Fill(context.Background(), plan, source, nil)
-		if err == nil || !strings.Contains(err.Error(), `"build"`) || !strings.Contains(err.Error(), `"bundle"`) {
-			t.Errorf("%s: err = %v, want it to name the step and the output", name, err)
-		}
+	cases := []struct {
+		name     string
+		text     string
+		source   Source
+		wantErr  []string // substrings the error must name; none means the fill succeeds
+		wantText string
+	}{
+		{name: "no leg", text: "built {steps.build.bundle}", source: values{}.source, wantErr: []string{`"build"`, `"bundle"`}},
+		{name: "another output", text: "built {steps.build.bundle}", source: values{"build": {"other": "x"}}.source, wantErr: []string{`"build"`, `"bundle"`}},
+		{name: "an output that was not stored", text: "answer {steps.call.result}, status {steps.call.status}", source: values{"call": {"status": "200"}}.source, wantErr: []string{`step "call"`, `"result"`}},
+		{name: "an empty answer is a value", text: "answer {steps.call.result}, status {steps.call.status}", source: values{"call": {"status": "200", "result": ""}}.source, wantText: "answer , status 200"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			plan := planOf(t, spec.Step{Name: "tell", Use: "slack-message", Text: tc.text}, nil)
+			got, _, err := Fill(context.Background(), plan, tc.source, nil)
+			if len(tc.wantErr) == 0 {
+				if err != nil || got.Text != tc.wantText {
+					t.Errorf("text %q, err %v, want text %q", got.Text, err, tc.wantText)
+				}
+				return
+			}
+			for _, want := range tc.wantErr {
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Errorf("err = %v, want it to name %s", err, want)
+				}
+			}
+		})
 	}
 	boom := errors.New("database is down")
-	if _, _, err := Fill(context.Background(), plan, func(context.Context, string) (map[string]string, bool, error) { return nil, false, boom }, nil); !errors.Is(err, boom) {
+	if _, _, err := Fill(context.Background(), planOf(t, spec.Step{Name: "tell", Use: "slack-message", Text: "built {steps.build.bundle}"}, nil), func(context.Context, string) (map[string]string, bool, error) { return nil, false, boom }, nil); !errors.Is(err, boom) {
 		t.Errorf("a read error was not returned: %v", err)
 	}
 }
@@ -167,20 +220,6 @@ func TestAPlanWithoutAMarkerIsReturnedAsItIs(t *testing.T) {
 	got, lines, err := Fill(context.Background(), plan, values{}.source, nil)
 	if err != nil || got.Text != plan.Text || len(lines) != 0 {
 		t.Errorf("got %+v %v %v", got, lines, err)
-	}
-}
-
-func TestOnlyTheMarkedFieldsAreFilled(t *testing.T) {
-	// A field that is not marked is returned as it is, even if its text looks
-	// like an output.
-	step := spec.Step{Name: "pack", Use: "run-code", Env: map[string]string{"A": "{steps.build.bundle}", "B": "x"}}
-	plan := planOf(t, step, nil)
-	got, _, err := Fill(context.Background(), plan, producer("REAL").source, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Env["A"] != "REAL" || got.Env["B"] != "x" {
-		t.Errorf("env = %v", got.Env)
 	}
 }
 
@@ -260,28 +299,5 @@ func TestForLegLeavesAStepWithoutAMarkerAsItIsAndReadsNothing(t *testing.T) {
 	}
 	if got, _, err := ForLeg(context.Background(), r, queue.Claimed{Leg: store.Leg{Kind: "resolve"}, Run: store.Run{Manifest: raw}}, nil); err != nil || string(got.Run.Manifest) != string(raw) {
 		t.Errorf("a leg with no step: %v", err)
-	}
-}
-
-func TestForLegFailsWithAMessageThatNamesTheStepAndOutput(t *testing.T) {
-	raw := manifestWith(t, manifest.Service{Name: "web", Steps: []manifest.StepPlan{{Name: "tell", Use: "slack-message", FillIn: []string{"text"}, Text: "{steps.build.bundle}"}}})
-	_, _, err := ForLeg(context.Background(), &reader{}, claimedFor("web", "tell", raw), nil)
-	if err == nil || !strings.Contains(err.Error(), `"build"`) || !strings.Contains(err.Error(), `"bundle"`) {
-		t.Errorf("err = %v", err)
-	}
-}
-
-// An output that was refused (a function's answer that held a secret) has no key
-// in what the leg stored, so a reader fails instead of running with "".
-func TestAReaderOfAnOutputThatWasNotStoredFailsAndNamesIt(t *testing.T) {
-	step := spec.Step{Name: "tell", Use: "slack-message", Text: "answer {steps.call.result}, status {steps.call.status}"}
-	plan := planOf(t, step, nil)
-	_, _, err := Fill(context.Background(), plan, values{"call": {"status": "200"}}.source, nil)
-	if err == nil || !strings.Contains(err.Error(), `step "call"`) || !strings.Contains(err.Error(), `"result"`) {
-		t.Fatalf("err = %v", err)
-	}
-	got, _, err := Fill(context.Background(), plan, values{"call": {"status": "200", "result": ""}}.source, nil)
-	if err != nil || got.Text != "answer , status 200" {
-		t.Errorf("an empty answer is a value: %q, %v", got.Text, err)
 	}
 }

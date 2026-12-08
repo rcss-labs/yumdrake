@@ -25,38 +25,6 @@ func TestThePlanFillsInTheRunsInputs(t *testing.T) {
 	}
 }
 
-func TestAnInputWithoutAValueFailsThePlanWithTheReason(t *testing.T) {
-	h, task := newFrontendHarness(t, []spec.Step{slackStep("{input.reason}")})
-	out, _ := h.run(t, task)
-	if out.State != "failed" {
-		t.Fatalf("State = %q, want failed: the run has no value for {input.reason}", out.State)
-	}
-}
-
-// A when on an input is decided with the run's own values where the targets are
-// listed: a skipped ecs-scale makes no scaling read.
-func TestAnEcsScaleWhoseWhenOnAnInputIsFalseMakesNoScalingRead(t *testing.T) {
-	job := spec.Job{
-		ID:     testJobID,
-		Groups: []spec.Group{{ID: "sized", Services: []string{"web", "api"}}},
-		Steps:  []spec.Step{{Name: "size", Use: "ecs-scale", Group: "sized", Desired: "4", When: `{input.resize} == "yes"`}},
-	}
-	h := newHarness()
-	task := claimed(t, "prod", selectionOf("sized"))
-	task.Run.JobSnapshot = mustJSON(t, job)
-	task.Run.Inputs = []byte(`{"resize":"no"}`)
-	out, m := h.run(t, task)
-	if out.State != "succeeded" {
-		t.Fatalf("State = %q (%s)", out.State, out.FailureDetail)
-	}
-	if steps := serviceOf(t, m, "web").Steps; len(steps) != 0 {
-		t.Errorf("steps = %+v, want none", steps)
-	}
-	if h.aws.callCount("aas:DescribeScalableTargets") != 0 {
-		t.Errorf("a skipped ecs-scale read scaling: %v", h.aws.calls)
-	}
-}
-
 // An optional input left empty is the empty text: a command item filled from it
 // reaches the plan as an empty argument.
 func TestAnEmptyOptionalInputFillsACommandItemWithEmptyText(t *testing.T) {

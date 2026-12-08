@@ -119,27 +119,88 @@ func TestPromotePlanPinsTheSourceDigestAndTouchesNothing(t *testing.T) {
 	}
 }
 
-// Review Focus 3: the deploy needs the promote, so the image it deploys is the
-// one the promote will bring, though the destination has none yet.
+// Review Focus 3: a consumer that needs the promote deploys the image the promote
+// will bring, though the destination has none yet. The consumers are an ecs
+// deploy, an ecs run-task (it runs the group's image) and a lambda deployed from
+// an image (it gets the group's version from the service's repository).
 func TestDeployThatNeedsAPromoteUsesThePinnedDigest(t *testing.T) {
-	h, task := newPromoteHarness(t, promoteSteps())
-	out, m := h.run(t, task)
-	if out.State != "succeeded" {
-		t.Fatalf("State = %q (%s: %s)", out.State, out.FailureShort, out.FailureDetail)
+	cases := []struct {
+		name  string
+		steps []spec.Step
+		setup func(h *promoteHarness)
+		check func(t *testing.T, h *promoteHarness, m manifest.Manifest)
+	}{
+		{
+			name:  "an ecs deploy",
+			steps: promoteSteps(),
+			check: func(t *testing.T, h *promoteHarness, m manifest.Manifest) {
+				if got := serviceOf(t, m, "api").ImageDigest; got != h.digest {
+					t.Errorf("the deploy's image digest = %q, want the promoted %q", got, h.digest)
+				}
+				image, ok := check(m, "api", "image exists")
+				if !ok || image.Status != "passed" || !strings.Contains(image.Detail, "promote") || !strings.Contains(image.Detail, h.digest) {
+					t.Errorf("image check = %+v (%v)", image, ok)
+				}
+				if h.aws.callCount("ecr:DescribeImages") != 0 {
+					t.Error("the stub of the old image check was asked: the destination must not be what is checked")
+				}
+				// The destination was asked about the version tag by the promote's own check, not by the deploy's.
+				if h.world.Tag(account, region, apiRepoName, "1.4.3") != "" {
+					t.Error("the plan put a tag in the destination")
+				}
+			},
+		},
+		{
+			name: "an ecs run-task",
+			steps: []spec.Step{
+				promoteSteps()[0],
+				{Name: "migrate", Use: "ecs-run-task", Group: "all", Command: []string{"./manage", "migrate"}, Needs: []spec.Need{{Step: "promote", Scope: "step"}}},
+			},
+			check: func(t *testing.T, h *promoteHarness, m manifest.Manifest) {
+				api := serviceOf(t, m, "api")
+				var run manifest.StepPlan
+				for _, step := range api.Steps {
+					if step.Use == "ecs-run-task" {
+						run = step
+					}
+				}
+				if api.ImageDigest != h.digest || run.Image != apiRepoURI+"@"+h.digest || !run.NewRevision {
+					t.Errorf("image digest %q, run-task plan %+v, want the promoted %q", api.ImageDigest, run, h.digest)
+				}
+			},
+		},
+		{
+			name: "a lambda deployed from an image",
+			steps: []spec.Step{
+				promoteSteps()[0],
+				{Name: "deploy-fn", Use: "lambda-deploy", Group: "all", Alias: "live", Needs: []spec.Need{{Step: "promote", Scope: "step"}}},
+			},
+			setup: useLambdaInventory,
+			check: func(t *testing.T, h *promoteHarness, m manifest.Manifest) {
+				var deploy manifest.StepPlan
+				for _, step := range serviceOf(t, m, "api").Steps {
+					if step.Use == "lambda-deploy" {
+						deploy = step
+					}
+				}
+				if deploy.Lambda == nil || deploy.Lambda.Image != apiRepoURI+"@"+h.digest {
+					t.Errorf("lambda plan = %+v, want the image %s@%s", deploy.Lambda, apiRepoURI, h.digest)
+				}
+			},
+		},
 	}
-	if got := serviceOf(t, m, "api").ImageDigest; got != h.digest {
-		t.Errorf("the deploy's image digest = %q, want the promoted %q", got, h.digest)
-	}
-	image, ok := check(m, "api", "image exists")
-	if !ok || image.Status != "passed" || !strings.Contains(image.Detail, "promote") || !strings.Contains(image.Detail, h.digest) {
-		t.Errorf("image check = %+v (%v)", image, ok)
-	}
-	if h.aws.callCount("ecr:DescribeImages") != 0 {
-		t.Error("the stub of the old image check was asked: the destination must not be what is checked")
-	}
-	// The destination was asked about the version tag by the promote's own check, not by the deploy's.
-	if h.world.Tag(account, region, apiRepoName, "1.4.3") != "" {
-		t.Error("the plan put a tag in the destination")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h, task := newPromoteHarness(t, tc.steps)
+			if tc.setup != nil {
+				tc.setup(h)
+			}
+			out, m := h.run(t, task)
+			if out.State != "succeeded" {
+				t.Fatalf("State = %q (%s: %s)", out.State, out.FailureShort, out.FailureDetail)
+			}
+			tc.check(t, h, m)
+		})
 	}
 }
 
@@ -336,33 +397,57 @@ func TestPromoteIdentityFollowsTheImageNotTheObservedState(t *testing.T) {
 }
 
 // A mutable repository can have its version tag moved between the last read and
-// the put, so the plan says so and recommends immutable tags.
+// the put, so the plan says so and recommends immutable tags. An immutable one
+// gets no note, and a repository whose mutability cannot be read still plans.
 func TestPromotePlanSaysWhenTheDestinationTagsAreMutable(t *testing.T) {
-	h, task := newPromoteHarness(t, promoteSteps())
-	out, m := h.run(t, task)
-	note, ok := check(m, "api", "destination tags promote")
-	if out.State != "succeeded" || !ok || note.Status != "passed" || !strings.Contains(note.Detail, "mutable") || !strings.Contains(note.Detail, "immutable tags") {
-		t.Fatalf("State = %q, note = %+v (%v)", out.State, note, ok)
+	cases := []struct {
+		name  string
+		setup func(h *promoteHarness)
+		check func(t *testing.T, out queue.Outcome, m manifest.Manifest)
+	}{
+		{
+			name: "mutable tags get a note recommending immutable tags",
+			check: func(t *testing.T, out queue.Outcome, m manifest.Manifest) {
+				note, ok := check(m, "api", "destination tags promote")
+				if out.State != "succeeded" || !ok || note.Status != "passed" || !strings.Contains(note.Detail, "mutable") || !strings.Contains(note.Detail, "immutable tags") {
+					t.Fatalf("State = %q, note = %+v (%v)", out.State, note, ok)
+				}
+			},
+		},
+		{
+			name: "immutable tags get no note",
+			setup: func(h *promoteHarness) {
+				h.world.RemoveRepository(account, region, apiRepoName)
+				h.world.AddRepository(account, region, apiRepoName, true)
+			},
+			check: func(t *testing.T, out queue.Outcome, m manifest.Manifest) {
+				if _, ok := check(m, "api", "destination tags promote"); out.State != "succeeded" || ok {
+					t.Fatalf("State = %q, a note was made: %v", out.State, ok)
+				}
+			},
+		},
+		{
+			name: "a mutability that cannot be read still plans",
+			setup: func(h *promoteHarness) {
+				h.world.Inject(ecrfake.Fault{Op: "DescribeRepositories", Times: 1, Err: &smithy.GenericAPIError{Code: "AccessDeniedException"}})
+			},
+			check: func(t *testing.T, out queue.Outcome, m manifest.Manifest) {
+				note, ok := check(m, "api", "destination tags promote")
+				if out.State != "succeeded" || !ok || !strings.Contains(note.Detail, "ecr:DescribeRepositories failed: AccessDeniedException") {
+					t.Fatalf("State = %q, note = %+v (%v)", out.State, note, ok)
+				}
+			},
+		},
 	}
-}
-
-func TestPromotePlanSaysNothingWhenTheDestinationTagsAreImmutable(t *testing.T) {
-	h, task := newPromoteHarness(t, promoteSteps())
-	h.world.RemoveRepository(account, region, apiRepoName)
-	h.world.AddRepository(account, region, apiRepoName, true)
-	out, m := h.run(t, task)
-	if _, ok := check(m, "api", "destination tags promote"); out.State != "succeeded" || ok {
-		t.Fatalf("State = %q, a note was made: %v", out.State, ok)
-	}
-}
-
-func TestPromotePlanStillPlansWhenTheMutabilityCannotBeRead(t *testing.T) {
-	h, task := newPromoteHarness(t, promoteSteps())
-	h.world.Inject(ecrfake.Fault{Op: "DescribeRepositories", Times: 1, Err: &smithy.GenericAPIError{Code: "AccessDeniedException"}})
-	out, m := h.run(t, task)
-	note, ok := check(m, "api", "destination tags promote")
-	if out.State != "succeeded" || !ok || !strings.Contains(note.Detail, "ecr:DescribeRepositories failed: AccessDeniedException") {
-		t.Fatalf("State = %q, note = %+v (%v)", out.State, note, ok)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h, task := newPromoteHarness(t, promoteSteps())
+			if tc.setup != nil {
+				tc.setup(h)
+			}
+			out, m := h.run(t, task)
+			tc.check(t, out, m)
+		})
 	}
 }
 
@@ -420,55 +505,6 @@ func TestASkippedPromoteIsNotPlannedAndTheDeployKeepsTodaysCheck(t *testing.T) {
 	image, ok := check(m, "api", "image exists")
 	if out.State != "failed" || !ok || image.Status != "failed" || strings.Contains(image.Detail, "promote") {
 		t.Fatalf("State = %q, image check = %+v (%v): the deploy needs the image in the destination", out.State, image, ok)
-	}
-}
-
-// The step that runs a service's code once with the version's image deploys
-// that image as ecs-deploy does, so when a promote precedes it, the image is
-// the promoted one.
-func TestRunTaskThatNeedsAPromoteUsesThePinnedDigest(t *testing.T) {
-	steps := []spec.Step{
-		promoteSteps()[0],
-		{Name: "migrate", Use: "ecs-run-task", Group: "all", Command: []string{"./manage", "migrate"}, Needs: []spec.Need{{Step: "promote", Scope: "step"}}},
-	}
-	h, task := newPromoteHarness(t, steps)
-	out, m := h.run(t, task)
-	if out.State != "succeeded" {
-		t.Fatalf("State = %q (%s: %s)", out.State, out.FailureShort, out.FailureDetail)
-	}
-	api := serviceOf(t, m, "api")
-	var run manifest.StepPlan
-	for _, step := range api.Steps {
-		if step.Use == "ecs-run-task" {
-			run = step
-		}
-	}
-	if api.ImageDigest != h.digest || run.Image != apiRepoURI+"@"+h.digest || !run.NewRevision {
-		t.Errorf("image digest %q, run-task plan %+v, want the promoted %q", api.ImageDigest, run, h.digest)
-	}
-}
-
-// A function deployed from an image gets the group's version from the service's
-// repository, so it too waits for a promote and deploys the promoted digest.
-func TestLambdaImageDeployThatNeedsAPromoteUsesThePinnedDigest(t *testing.T) {
-	steps := []spec.Step{
-		promoteSteps()[0],
-		{Name: "deploy-fn", Use: "lambda-deploy", Group: "all", Alias: "live", Needs: []spec.Need{{Step: "promote", Scope: "step"}}},
-	}
-	h, task := newPromoteHarness(t, steps)
-	useLambdaInventory(h)
-	out, m := h.run(t, task)
-	if out.State != "succeeded" {
-		t.Fatalf("State = %q (%s: %s)", out.State, out.FailureShort, out.FailureDetail)
-	}
-	var deploy manifest.StepPlan
-	for _, step := range serviceOf(t, m, "api").Steps {
-		if step.Use == "lambda-deploy" {
-			deploy = step
-		}
-	}
-	if deploy.Lambda == nil || deploy.Lambda.Image != apiRepoURI+"@"+h.digest {
-		t.Errorf("lambda plan = %+v, want the image %s@%s", deploy.Lambda, apiRepoURI, h.digest)
 	}
 }
 

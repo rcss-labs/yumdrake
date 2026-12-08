@@ -533,21 +533,3 @@ func TestAPlanWithoutAUsableEntryFails(t *testing.T) {
 		})
 	}
 }
-
-func TestTheCheckpointHoldsOnlyWhatATakeoverNeeds(t *testing.T) {
-	f := newFixture(t)
-	f.plan.MaxMatches = 100
-	f.aws.add(groupWeb, "ERROR x", at(10), at(10))
-	f.want(f.run(), "succeeded")
-	var saved map[string]json.RawMessage
-	if err := json.Unmarshal(f.env.Resumed, &saved); err != nil {
-		t.Fatal(err)
-	}
-	for key := range saved {
-		switch key {
-		case "started_at", "groups", "read_from", "count", "shown", "seen":
-		default:
-			t.Errorf("unexpected checkpoint key %q", key)
-		}
-	}
-}

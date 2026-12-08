@@ -9,6 +9,7 @@ import (
 
 	"github.com/aws/smithy-go"
 
+	"github.com/rcss-labs/yumdrake/internal/queue"
 	"github.com/rcss-labs/yumdrake/internal/store"
 )
 
@@ -155,36 +156,57 @@ func TestASecretWithALineBreakOrControlCharacterIsRefusedAndNothingIsSent(t *tes
 	}
 }
 
-func TestASecretShorterThanFourCharactersIsRefusedAndNothingIsSent(t *testing.T) {
-	f, s := secretFixture(t, answering(200, "ok"))
-	f.secrets.values[secretARN("status_page_token")] = "abc"
-	out := f.run()
-	f.want(out, "failed")
-	if out.FailureShort != `secret "status_page_token" is shorter than 4 characters` || s.hits.Load() != 0 {
-		t.Errorf("short = %q, hits = %d", out.FailureShort, s.hits.Load())
+// A secret that cannot be sent (too short, unreadable or not text) fails the leg before any request.
+func TestASecretThatCannotBeSentFailsTheLegAndSendsNothing(t *testing.T) {
+	cases := []struct {
+		name    string
+		prepare func(f *fixture)
+		check   func(t *testing.T, f *fixture, out queue.Outcome)
+	}{
+		{
+			name:    "a secret shorter than four characters",
+			prepare: func(f *fixture) { f.secrets.values[secretARN("status_page_token")] = "abc" },
+			check: func(t *testing.T, _ *fixture, out queue.Outcome) {
+				if out.FailureShort != `secret "status_page_token" is shorter than 4 characters` {
+					t.Errorf("short = %q", out.FailureShort)
+				}
+			},
+		},
+		{
+			name: "a secret that cannot be read",
+			prepare: func(f *fixture) {
+				f.secrets.errs = map[string]error{secretARN("status_page_token"): &smithy.GenericAPIError{Code: "AccessDeniedException", Message: "User: arn:aws:iam::1:role/x is not authorized"}}
+			},
+			check: func(t *testing.T, f *fixture, out queue.Outcome) {
+				if !strings.Contains(out.FailureShort, `"status_page_token"`) || !strings.Contains(out.FailureShort, "AccessDeniedException") {
+					t.Errorf("short = %q", out.FailureShort)
+				}
+				if strings.Contains(f.everything(out), "is not authorized") {
+					t.Errorf("AWS's message was copied:\n%s", f.everything(out))
+				}
+			},
+		},
+		{
+			name:    "a binary secret",
+			prepare: func(f *fixture) { delete(f.secrets.values, secretARN("status_page_token")) },
+			check: func(t *testing.T, _ *fixture, out queue.Outcome) {
+				if !strings.Contains(out.FailureShort, "not a text secret") {
+					t.Errorf("short = %q", out.FailureShort)
+				}
+			},
+		},
 	}
-}
-
-func TestASecretThatCannotBeReadNamesItAndTheAWSCodeAndSendsNothing(t *testing.T) {
-	f, s := secretFixture(t, answering(200, "ok"))
-	f.secrets.errs = map[string]error{secretARN("status_page_token"): &smithy.GenericAPIError{Code: "AccessDeniedException", Message: "User: arn:aws:iam::1:role/x is not authorized"}}
-	out := f.run()
-	f.want(out, "failed")
-	if !strings.Contains(out.FailureShort, `"status_page_token"`) || !strings.Contains(out.FailureShort, "AccessDeniedException") || s.hits.Load() != 0 {
-		t.Errorf("short = %q, hits = %d", out.FailureShort, s.hits.Load())
-	}
-	if strings.Contains(f.everything(out), "is not authorized") {
-		t.Errorf("AWS's message was copied:\n%s", f.everything(out))
-	}
-}
-
-func TestABinarySecretIsRefused(t *testing.T) {
-	f, s := secretFixture(t, answering(200, "ok"))
-	delete(f.secrets.values, secretARN("status_page_token"))
-	out := f.run()
-	f.want(out, "failed")
-	if !strings.Contains(out.FailureShort, "not a text secret") || s.hits.Load() != 0 {
-		t.Errorf("short = %q, hits = %d", out.FailureShort, s.hits.Load())
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f, s := secretFixture(t, answering(200, "ok"))
+			tc.prepare(f)
+			out := f.run()
+			f.want(out, "failed")
+			if s.hits.Load() != 0 {
+				t.Errorf("hits = %d", s.hits.Load())
+			}
+			tc.check(t, f, out)
+		})
 	}
 }
 
