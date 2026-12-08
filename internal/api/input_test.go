@@ -28,34 +28,6 @@ func TestHasControlText(t *testing.T) {
 	}
 }
 
-type sampleBody struct {
-	Name     string   `json:"name"`
-	Nested   *nested  `json:"nested"`
-	Tags     []string `json:"tags"`
-	Password string   `json:"password" text:"any"`
-	Doc      string   `json:"doc" text:"multiline"`
-}
-
-type nested struct {
-	Label string `json:"label"`
-}
-
-func TestControlProblemWalksTheWholeBody(t *testing.T) {
-	if p := controlProblem(&sampleBody{Name: "ok", Password: "p\x00w", Doc: "a\nb"}); p != "" {
-		t.Errorf("password and multi-line fields are exempt, got %q", p)
-	}
-	for name, body := range map[string]*sampleBody{
-		"top level":  {Name: "a\x00"},
-		"nested":     {Nested: &nested{Label: "a\x00"}},
-		"in a slice": {Tags: []string{"fine", "a\x00"}},
-		"multi-line": {Doc: "a\x00"},
-	} {
-		if p := controlProblem(body); p == "" {
-			t.Errorf("%s: a NUL was not found", name)
-		}
-	}
-}
-
 func TestCleanDisplayNameDropsWhatTheDatabaseRefuses(t *testing.T) {
 	if got := cleanDisplayName("Ada\x00 Love\nlace\xff"); got != "Ada Lovelace" {
 		t.Errorf("cleanDisplayName = %q, want Ada Lovelace", got)

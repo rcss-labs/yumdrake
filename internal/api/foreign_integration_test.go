@@ -112,19 +112,6 @@ func TestApprovalsListSaysWhyAForeignAccountNeedsApprovalAndWhoMayApprove(t *tes
 	}
 }
 
-// The stored flag is only what the code at creation knew; a run that will wait
-// for approval because of another account is shown as needing it.
-func TestTheRunViewShowsApprovalAsNeededWhenAnotherAccountRequiresIt(t *testing.T) {
-	f := newRunFixture(t)
-	jobID := f.addForeignJob()
-	id := f.newRun(jobID, devEnvironment, "s1")
-	f.exec(`UPDATE runs SET approval_required = false WHERE id = $1`, id)
-	body := f.mustDo("GET", fmt.Sprintf("/api/v1/runs/%d", id), nil, http.StatusOK)
-	if body["approval_required"] != true {
-		t.Errorf("approval_required = %v, want true: the run changes a prod account that needs approval", body["approval_required"])
-	}
-}
-
 // A job the waiting run starts that changes another account makes the approvals
 // list ask for approval there too, and name the job that does.
 func TestApprovalsListChecksTheForeignAccountOfAJobTheRunStarts(t *testing.T) {

@@ -265,6 +265,17 @@ func TestNonAdminRegistersOnlyProtectedBranches(t *testing.T) {
 	if code != http.StatusCreated {
 		t.Fatalf("admin on an unprotected branch = %d %s, want 201", code, raw)
 	}
+	// A branch that does not exist is told so.
+	h.src.setBranchMissing(jobsRepo, "gone")
+	if code, body := register(holder, "gone"); code != http.StatusBadRequest || !strings.Contains(errorMessage(body), "not found") {
+		t.Fatalf("missing branch = %d %v, want 400 saying the branch was not found", code, body)
+	}
+	// Control: any other GitHub failure stays 503.
+	h.src.setErr(errors.New("github unreachable"))
+	h.src.setBranchMissing(jobsRepo, "")
+	if code, _ := register(holder, "gone"); code != http.StatusServiceUnavailable {
+		t.Fatalf("GitHub failure = %d, want 503", code)
+	}
 }
 
 func TestRegisterStoresNothingWhenGitHubFails(t *testing.T) {
@@ -282,29 +293,5 @@ func TestRegisterStoresNothingWhenGitHubFails(t *testing.T) {
 	var n int
 	if err := h.pool.QueryRow(context.Background(), "SELECT count(*) FROM job_sources").Scan(&n); err != nil || n != 0 {
 		t.Fatalf("rows stored = %d (err %v), want 0", n, err)
-	}
-}
-
-func TestNonAdminRegisteringAMissingBranchIsToldSo(t *testing.T) {
-	h := newHarness(t)
-	u := h.newUser("holder")
-	h.grant(u.ID, "manage_jobs")
-	holder, _ := h.newToken(u.ID)
-	register := func() (int, map[string]any) {
-		code, raw := h.doRaw("POST", "/api/v1/jobs", holder, map[string]any{
-			"repo": jobsRepo, "branch": "gone", "path": jobPath})
-		var body map[string]any
-		_ = json.Unmarshal(raw, &body)
-		return code, body
-	}
-	h.src.setBranchMissing(jobsRepo, "gone")
-	if code, body := register(); code != http.StatusBadRequest || !strings.Contains(errorMessage(body), "not found") {
-		t.Fatalf("missing branch = %d %v, want 400 saying the branch was not found", code, body)
-	}
-	// Control: any other GitHub failure stays 503.
-	h.src.setErr(errors.New("github unreachable"))
-	h.src.setBranchMissing(jobsRepo, "")
-	if code, _ := register(); code != http.StatusServiceUnavailable {
-		t.Fatalf("GitHub failure = %d, want 503", code)
 	}
 }

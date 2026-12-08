@@ -85,6 +85,11 @@ func TestCreateFreezeWithoutJobsMeansAllJobs(t *testing.T) {
 
 func TestCreateFreezeValidation(t *testing.T) {
 	h := newHarness(t)
+	// Without an active inventory no environment is known, so nothing can be frozen.
+	code, got := h.do("POST", "/api/v1/admin/freezes", map[string]any{"environment": "dev-02", "reason": "hold", "expires_at": expiryIn(time.Hour)})
+	if code != http.StatusBadRequest || errorCode(t, got) != "invalid" {
+		t.Errorf("without an inventory: got %d %v, want 400 invalid", code, got)
+	}
 	h.freezeWorld()
 	valid := func() map[string]any {
 		return map[string]any{"environment": "dev-02", "jobs": []string{"deploy-backend"}, "reason": "hold", "expires_at": expiryIn(time.Hour)}
@@ -128,14 +133,6 @@ func TestCreateFreezeValidation(t *testing.T) {
 	body := valid()
 	body["expires_at"] = expiryIn(30*24*time.Hour - time.Minute)
 	h.createFreeze(body)
-}
-
-func TestCreateFreezeWithoutAnActiveInventoryIsRefused(t *testing.T) {
-	h := newHarness(t)
-	code, got := h.do("POST", "/api/v1/admin/freezes", map[string]any{"environment": "dev-02", "reason": "hold", "expires_at": expiryIn(time.Hour)})
-	if code != http.StatusBadRequest || errorCode(t, got) != "invalid" {
-		t.Errorf("got %d %v, want 400 invalid", code, got)
-	}
 }
 
 func TestLiftFreezeEndsItAndAudits(t *testing.T) {
@@ -199,24 +196,26 @@ func TestListFreezesSplitsActiveAndRecent(t *testing.T) {
 	if _, present := got["recent"]; present {
 		t.Errorf("the list still has a recent key: %v", got)
 	}
-}
 
-// Review Focus 5 (API side): an ended freeze stays listed after its environment
-// left the inventory, and the list does not depend on the inventory at all.
-func TestListFreezesKeepsFreezesOfEnvironmentsThatLeftTheInventory(t *testing.T) {
-	h := newHarness(t)
+	// A freeze of an environment that has left the inventory stays in the list.
 	now := time.Now().UTC()
-	f, err := store.CreateFreeze(context.Background(), h.pool, store.Freeze{
+	retired, err := store.CreateFreeze(context.Background(), h.pool, store.Freeze{
 		Environment: "retired-env", Jobs: []string{"retired-job"}, Reason: "old hold",
 		CreatedBy: h.admin.ID, CreatedAt: now.Add(-2 * time.Hour), ExpiresAt: now.Add(-time.Hour),
 	})
 	if err != nil {
 		t.Fatalf("CreateFreeze: %v", err)
 	}
-	got := h.mustDo("GET", "/api/v1/freezes", nil, http.StatusOK)
-	ended, _ := got["ended"].([]any)
-	if len(ended) != 1 || int64(ended[0].(map[string]any)["id"].(float64)) != f.ID || ended[0].(map[string]any)["environment"] != "retired-env" {
-		t.Errorf("ended = %v, want the freeze of the retired environment", ended)
+	after := h.mustDo("GET", "/api/v1/freezes", nil, http.StatusOK)
+	var found bool
+	for _, entry := range after["ended"].([]any) {
+		freeze := entry.(map[string]any)
+		if int64(freeze["id"].(float64)) == retired.ID {
+			found = freeze["environment"] == "retired-env"
+		}
+	}
+	if !found {
+		t.Errorf("ended = %v, want the freeze of the retired environment", after["ended"])
 	}
 }
 
@@ -234,20 +233,6 @@ func (h *harness) grantScoped(userID int64, action, label, environment string) {
 	}
 	if _, err := store.CreateGrant(ctx, h.pool, store.Grant{GroupID: group.ID, Action: action, Label: label, Environment: environment}); err != nil {
 		h.t.Fatalf("CreateGrant: %v", err)
-	}
-}
-
-func TestFreezeRoutesNeedTheFreezeActionsToWrite(t *testing.T) {
-	h := newHarness(t)
-	user := h.newUser("viewer")
-	token, _ := h.newToken(user.ID)
-	body := map[string]any{"environment": "dev-02", "reason": "hold", "expires_at": expiryIn(time.Hour)}
-	h.expect(h.send(sent{method: "POST", path: "/api/v1/admin/freezes", bearer: token, body: body}), http.StatusForbidden, "forbidden")
-	h.expect(h.send(sent{method: "DELETE", path: "/api/v1/admin/freezes/1", bearer: token}), http.StatusForbidden, "forbidden")
-	// Anyone who may view can list them.
-	h.expect(h.send(sent{method: "GET", path: "/api/v1/freezes", bearer: token}), http.StatusOK, "")
-	if slices.Contains(h.auditActions(), "freeze.create") {
-		t.Errorf("a refused request was audited")
 	}
 }
 

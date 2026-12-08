@@ -294,6 +294,19 @@ func TestManagerCanGrantOnlyWhatTheyHold(t *testing.T) {
 			t.Errorf("admin grants %s: %d, want 201", action, rec.Code)
 		}
 	}
+	// manage_jobs is handed out by administrators only. The manager holds it
+	// here, so only the admin-only rule can refuse (create and delete alike).
+	m.grant(m.manager.ID, "manage_jobs")
+	if code := m.asManager("POST", "/api/v1/admin/grants", map[string]any{"group_id": target, "action": "manage_jobs"}); code != http.StatusForbidden {
+		t.Errorf("create a manage_jobs grant: status %d, want 403", code)
+	}
+	rec := m.asAdmin("POST", "/api/v1/admin/grants", map[string]any{"group_id": target, "action": "manage_jobs"})
+	m.expect(rec, http.StatusCreated, "")
+	id := int64(decodeObject(t, rec)["id"].(float64))
+	if code := m.asManager("DELETE", "/api/v1/admin/grants/"+itoa(id), nil); code != http.StatusForbidden {
+		t.Errorf("delete a manage_jobs grant: status %d, want 403", code)
+	}
+	m.expect(m.asAdmin("DELETE", "/api/v1/admin/grants/"+itoa(id), nil), http.StatusNoContent, "")
 }
 
 // The same rule when removing a grant: a manager cannot delete a grant that is
@@ -522,25 +535,6 @@ func TestManageAccessHolderCannotToggleUsersWithMorePower(t *testing.T) {
 	if code := m.asManager("PATCH", plainPath, map[string]any{"disabled": false}); code != http.StatusForbidden {
 		t.Errorf("enable it again: status %d, want 403 (administrators only)", code)
 	}
-}
-
-// manage_jobs is handed out by administrators only; approve stays within the
-// caller's own power.
-func TestManageJobsGrantIsAdminOnly(t *testing.T) {
-	m := newManagerHarness(t)
-	// The manager holds manage_jobs itself, so only the admin-only rule can refuse.
-	m.grant(m.manager.ID, "manage_jobs")
-	target := m.createGroupVia("jobs-"+uniqueEmail(t, "g"), false)
-	if code := m.asManager("POST", "/api/v1/admin/grants", map[string]any{"group_id": target, "action": "manage_jobs"}); code != http.StatusForbidden {
-		t.Errorf("create a manage_jobs grant: status %d, want 403", code)
-	}
-	rec := m.asAdmin("POST", "/api/v1/admin/grants", map[string]any{"group_id": target, "action": "manage_jobs"})
-	m.expect(rec, http.StatusCreated, "")
-	id := int64(decodeObject(t, rec)["id"].(float64))
-	if code := m.asManager("DELETE", "/api/v1/admin/grants/"+itoa(id), nil); code != http.StatusForbidden {
-		t.Errorf("delete a manage_jobs grant: status %d, want 403", code)
-	}
-	m.expect(m.asAdmin("DELETE", "/api/v1/admin/grants/"+itoa(id), nil), http.StatusNoContent, "")
 }
 
 // Re-enabling a user is an administrator's act: a manager who could bring a

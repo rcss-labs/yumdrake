@@ -246,40 +246,44 @@ func TestDecidingAnExpiredApprovalAnswersConflict(t *testing.T) {
 	}
 }
 
-func TestRunViewShowsAWithdrawnApprovalOfACancelledRun(t *testing.T) {
-	f := newRunFixture(t)
-	runID, _ := f.waitingRun(f.admin.ID, prodEnvironment)
-	f.mustDo("POST", runPath(runID, "/cancel"), nil, http.StatusOK)
-	got := f.mustDo("GET", runPath(runID, ""), nil, http.StatusOK)
-	approval, _ := got["approval"].(map[string]any)
-	if got["state"] != "cancelled" || approval["decision"] != "withdrawn" || approval["decided_by"] != nil {
-		t.Errorf("state %v approval %v, want a cancelled run with a withdrawn approval decided by nobody", got["state"], approval)
-	}
-	if _, raw := f.doRaw("GET", "/api/v1/approvals", f.adminToken, nil); strings.TrimSpace(string(raw)) != `{"approvals":[]}` {
-		t.Errorf("approvals list = %s, want {\"approvals\":[]}", raw)
-	}
-}
-
 func TestRunViewShowsTheApproval(t *testing.T) {
-	f := newRunFixture(t)
-	plain := f.newRun(f.jobID, devEnvironment, "s1")
-	if got := f.mustDo("GET", runPath(plain, ""), nil, http.StatusOK); got["approval"] != nil {
-		t.Errorf("a run that never asked has approval %v, want null", got["approval"])
-	}
-	_, raw := f.doRaw("GET", runPath(plain, ""), f.adminToken, nil)
-	if found := nullSlices(reflect.TypeFor[runDetailView](), raw, ""); len(found) > 0 {
-		t.Errorf("run detail has null where a list belongs: %v", found)
-	}
-
-	runID, manifestID := f.waitingRun(f.admin.ID, prodEnvironment)
-	got := f.mustDo("GET", runPath(runID, ""), nil, http.StatusOK)
-	approval, _ := got["approval"].(map[string]any)
-	if approval["decision"] != "" || approval["decided_by"] != nil || approval["decided_at"] != nil ||
-		approval["manifest_id"] != manifestID || approval["requested_by"] != float64(f.admin.ID) {
-		t.Errorf("open approval = %v, want undecided with null decided_by and decided_at", approval)
-	}
-	if approval["requested_by_name"] != f.admin.Name || approval["decided_by_name"] != nil {
-		t.Errorf("open approval names = %v and %v, want the requester's name and null decided_by_name", approval["requested_by_name"], approval["decided_by_name"])
+	for name, check := range map[string]func(t *testing.T, f *runFixture){
+		"a run that never asked has none": func(t *testing.T, f *runFixture) {
+			plain := f.newRun(f.jobID, devEnvironment, "s1")
+			if got := f.mustDo("GET", runPath(plain, ""), nil, http.StatusOK); got["approval"] != nil {
+				t.Errorf("a run that never asked has approval %v, want null", got["approval"])
+			}
+			_, raw := f.doRaw("GET", runPath(plain, ""), f.adminToken, nil)
+			if found := nullSlices(reflect.TypeFor[runDetailView](), raw, ""); len(found) > 0 {
+				t.Errorf("run detail has null where a list belongs: %v", found)
+			}
+		},
+		"an open approval is undecided": func(t *testing.T, f *runFixture) {
+			runID, manifestID := f.waitingRun(f.admin.ID, prodEnvironment)
+			got := f.mustDo("GET", runPath(runID, ""), nil, http.StatusOK)
+			approval, _ := got["approval"].(map[string]any)
+			if approval["decision"] != "" || approval["decided_by"] != nil || approval["decided_at"] != nil ||
+				approval["manifest_id"] != manifestID || approval["requested_by"] != float64(f.admin.ID) {
+				t.Errorf("open approval = %v, want undecided with null decided_by and decided_at", approval)
+			}
+			if approval["requested_by_name"] != f.admin.Name || approval["decided_by_name"] != nil {
+				t.Errorf("open approval names = %v and %v, want the requester's name and null decided_by_name", approval["requested_by_name"], approval["decided_by_name"])
+			}
+		},
+		"a cancelled run's approval is withdrawn": func(t *testing.T, f *runFixture) {
+			runID, _ := f.waitingRun(f.admin.ID, prodEnvironment)
+			f.mustDo("POST", runPath(runID, "/cancel"), nil, http.StatusOK)
+			got := f.mustDo("GET", runPath(runID, ""), nil, http.StatusOK)
+			approval, _ := got["approval"].(map[string]any)
+			if got["state"] != "cancelled" || approval["decision"] != "withdrawn" || approval["decided_by"] != nil {
+				t.Errorf("state %v approval %v, want a cancelled run with a withdrawn approval decided by nobody", got["state"], approval)
+			}
+			if _, raw := f.doRaw("GET", "/api/v1/approvals", f.adminToken, nil); strings.TrimSpace(string(raw)) != `{"approvals":[]}` {
+				t.Errorf("approvals list = %s, want {\"approvals\":[]}", raw)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) { check(t, newRunFixture(t)) })
 	}
 }
 

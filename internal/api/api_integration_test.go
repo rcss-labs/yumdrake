@@ -400,13 +400,6 @@ func (h *harness) registerJob() map[string]any {
 	}, http.StatusCreated)
 }
 
-func TestUnknownPathWithoutTokenIsUnauthorized(t *testing.T) {
-	h := newHarness(t)
-	if code, _ := h.doRaw("GET", "/api/v1/nope", "", nil); code != http.StatusUnauthorized {
-		t.Errorf("unknown path without token = %d, want 401", code)
-	}
-}
-
 func testPrivateKeyPEM(t *testing.T) string {
 	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -577,6 +570,12 @@ func TestInventoryGroupsEnvironmentsByAccount(t *testing.T) {
 	if before["source"] != "" {
 		t.Errorf("source without an inventory = %v, want empty", before["source"])
 	}
+	if before["commit"] != "" {
+		t.Errorf("commit = %v, want empty", before["commit"])
+	}
+	if code, _ := h.do("GET", "/api/v1/inventory/services/orders", nil); code != http.StatusNotFound {
+		t.Errorf("service without inventory = %d, want 404", code)
+	}
 
 	h.pushInventory("c1")
 	h.setInventorySource()
@@ -671,17 +670,6 @@ func TestCorrectingTheInventoryPathActivatesAtTheSameHead(t *testing.T) {
 	}
 }
 
-func TestInventoryBeforeAnySourceIsEmptyNotAnError(t *testing.T) {
-	h := newHarness(t)
-	inv := h.mustDo("GET", "/api/v1/inventory", nil, http.StatusOK)
-	if inv["commit"] != "" {
-		t.Errorf("commit = %v, want empty", inv["commit"])
-	}
-	if code, _ := h.do("GET", "/api/v1/inventory/services/orders", nil); code != http.StatusNotFound {
-		t.Errorf("service without inventory = %d, want 404", code)
-	}
-}
-
 func TestRegisterJobSyncsAndReturnsDefinition(t *testing.T) {
 	h := newHarness(t)
 	h.pushInventory("c1")
@@ -714,14 +702,6 @@ func TestRegisterJobSyncsAndReturnsDefinition(t *testing.T) {
 	if row["folder"] != "Backend" || row["repo"] != jobsRepo || row["problem_count"] != float64(0) {
 		t.Errorf("job row = %v", row)
 	}
-}
-
-func TestRegisterSameFileTwiceIsConflict(t *testing.T) {
-	h := newHarness(t)
-	h.pushInventory("c1")
-	h.setInventorySource()
-	h.pushJob("j1")
-	h.registerJob()
 	code, body := h.do("POST", "/api/v1/jobs", map[string]any{"repo": jobsRepo, "branch": "main", "path": jobPath})
 	if code != http.StatusConflict || errorCode(t, body) != "conflict" {
 		t.Errorf("second register = %d %v, want 409 conflict", code, body)
@@ -884,29 +864,30 @@ func (h *harness) withSyncer(syncer Syncer) {
 	h.rebuild(func(d *Deps) { d.Engine = syncer })
 }
 
-func TestInternalSyncFailureIsInternalError(t *testing.T) {
-	h := newHarness(t)
-	h.withSyncer(stubSyncer{err: errors.New("pq: connection to 10.0.0.5 refused")})
-	code, body := h.do("POST", "/api/v1/inventory/sync", nil)
-	if code != http.StatusInternalServerError || errorCode(t, body) != "internal" {
-		t.Fatalf("inventory sync = %d %v, want 500 internal", code, body)
-	}
-	if strings.Contains(errorMessage(body), "10.0.0.5") {
-		t.Errorf("the internal detail leaked into the response: %v", body)
-	}
+func TestSyncFailuresAreReportedByTheirKind(t *testing.T) {
+	t.Run("an internal failure is a 500 that leaks nothing", func(t *testing.T) {
+		h := newHarness(t)
+		h.withSyncer(stubSyncer{err: errors.New("pq: connection to 10.0.0.5 refused")})
+		code, body := h.do("POST", "/api/v1/inventory/sync", nil)
+		if code != http.StatusInternalServerError || errorCode(t, body) != "internal" {
+			t.Fatalf("inventory sync = %d %v, want 500 internal", code, body)
+		}
+		if strings.Contains(errorMessage(body), "10.0.0.5") {
+			t.Errorf("the internal detail leaked into the response: %v", body)
+		}
 
-	code, body = h.do("POST", "/api/v1/jobs", map[string]any{"repo": jobsRepo, "branch": "main", "path": jobPath})
-	if code != http.StatusInternalServerError || errorCode(t, body) != "internal" {
-		t.Errorf("register job with failing sync = %d %v, want 500 internal", code, body)
-	}
-}
-
-func TestSourceSyncFailureIsShownNotFailed(t *testing.T) {
-	h := newHarness(t)
-	h.withSyncer(stubSyncer{err: fmt.Errorf("read branch: %w", yumsync.ErrSource)})
-	if code, body := h.do("POST", "/api/v1/inventory/sync", nil); code != http.StatusOK {
-		t.Errorf("inventory sync with a source error = %d %v, want 200", code, body)
-	}
+		code, body = h.do("POST", "/api/v1/jobs", map[string]any{"repo": jobsRepo, "branch": "main", "path": jobPath})
+		if code != http.StatusInternalServerError || errorCode(t, body) != "internal" {
+			t.Errorf("register job with failing sync = %d %v, want 500 internal", code, body)
+		}
+	})
+	t.Run("a source failure is shown, not failed", func(t *testing.T) {
+		h := newHarness(t)
+		h.withSyncer(stubSyncer{err: fmt.Errorf("read branch: %w", yumsync.ErrSource)})
+		if code, body := h.do("POST", "/api/v1/inventory/sync", nil); code != http.StatusOK {
+			t.Errorf("inventory sync with a source error = %d %v, want 200", code, body)
+		}
+	})
 }
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }

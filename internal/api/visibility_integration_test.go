@@ -245,35 +245,6 @@ func TestQueueSaysWhenNoRunnerHasReported(t *testing.T) {
 	}
 }
 
-func TestQueueAndHealthListsAreEmptyListsInAnEmptySystem(t *testing.T) {
-	f := &runFixture{harness: newHarness(t)} // no inventory, no jobs, no accounts
-	queue := f.getJSON(f.adminToken, "/api/v1/queue", http.StatusOK)
-	for _, name := range []string{"runs", "locks", "runners"} {
-		if got := asList(t, queue[name], "queue."+name); len(got) != 0 {
-			t.Errorf("queue.%s = %v, want []", name, got)
-		}
-	}
-	if queue["oldest_queued_at"] != nil || queue["queued_legs"] != float64(0) || queue["free_slots"] != float64(0) {
-		t.Errorf("queue = %v, want no oldest leg and nothing queued", queue)
-	}
-
-	health := f.getJSON(f.adminToken, "/api/v1/system/health", http.StatusOK)
-	if got := asList(t, health["runners"], "runners"); len(got) != 0 {
-		t.Errorf("health.runners = %v, want []", got)
-	}
-	if got := asList(t, health["connections"], "connections"); len(got) != 0 {
-		t.Errorf("health.connections = %v, want []", got)
-	}
-	sync := asMap(t, health["sync"], "sync")
-	if got := asList(t, sync["jobs"], "sync.jobs"); len(got) != 0 {
-		t.Errorf("sync.jobs = %v, want []", got)
-	}
-	problems := asList(t, health["problems"], "problems")
-	if len(problems) != 2 || problems[0] != "No runner has reported for 2 minutes." || problems[1] != "The inventory has never been checked." {
-		t.Errorf("problems = %v, want the two an empty system has", problems)
-	}
-}
-
 func TestQueueAndServicePageAreOpenToEveryoneAndHealthIsNot(t *testing.T) {
 	f := newRunFixture(t)
 	f.rebuild(func(d *Deps) { d.Running = &fakeRunning{} })

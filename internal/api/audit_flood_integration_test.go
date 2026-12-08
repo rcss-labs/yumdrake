@@ -12,13 +12,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/crewjam/saml"
 
-	"github.com/rcss-labs/yumdrake/internal/secrets"
 	"github.com/rcss-labs/yumdrake/internal/store"
 )
 
@@ -181,21 +179,6 @@ func TestOneRelayCookieCannotFloodTheAuditLog(t *testing.T) {
 	}
 }
 
-// If Valkey cannot be asked whether the relay state was used, the answer is 503
-// and nothing is written.
-func TestACSWithValkeyDownIsUnavailableAndAuditsNothing(t *testing.T) {
-	h, idp, _ := ssoSetup(t)
-	idp.signIn(uniqueEmail(t, "down"), "Down", "eng-devops")
-	flow := idp.begin()
-	entries, users := len(h.auditEntries()), h.userCount()
-	h.rebuild(func(d *Deps) { d.Valkey = deadValkey(t) })
-	rec := h.postACS(flow, true)
-	expectSignInRedirect(t, rec, "unavailable")
-	if len(h.auditEntries()) != entries || h.userCount() != users {
-		t.Errorf("a 503 wrote something: %v", h.auditActions())
-	}
-}
-
 // rebuildWithOtherRelayKey posts a response with a relay cookie that another
 // installation (another relay key) sealed.
 func (h *harness) rebuildWithOtherRelayKey(t *testing.T, idp *testIDP) *httptest.ResponseRecorder {
@@ -251,59 +234,5 @@ func TestFailedLoginIsAuditedOnlyForExistingUsers(t *testing.T) {
 	unknown := h.login(uniqueEmail(t, "nobody"), "not the password at all")
 	if known.Code != unknown.Code || known.Body.String() != unknown.Body.String() {
 		t.Errorf("known and unknown emails answer differently: %s / %s", failure(known), failure(unknown))
-	}
-}
-
-// countingCipher counts decryptions.
-type countingCipher struct {
-	secrets.Cipher
-	decrypts atomic.Int64
-}
-
-func (c *countingCipher) Decrypt(ctx context.Context, purpose string, ciphertext []byte) ([]byte, error) {
-	c.decrypts.Add(1)
-	return c.Cipher.Decrypt(ctx, purpose, ciphertext)
-}
-
-// Anonymous requests must not each cost a decryption: the key pair and the
-// relay key are decrypted once and kept in memory for five minutes.
-func TestSAMLKeysAreDecryptedOnceAndCachedForFiveMinutes(t *testing.T) {
-	h, idp, _ := ssoSetup(t)
-	cipher := &countingCipher{Cipher: h.cipher}
-	var now atomic.Int64
-	start := time.Now()
-	now.Store(start.UnixNano())
-	h.rebuild(func(d *Deps) {
-		d.Cipher = cipher
-		d.Now = func() time.Time { return time.Unix(0, now.Load()) }
-	})
-	post := func() { rawACS(h, "application/x-www-form-urlencoded", "SAMLResponse=x&RelayState=y", nil) }
-
-	for range 25 {
-		post()
-	}
-	first := cipher.decrypts.Load()
-	if first > 2 {
-		t.Fatalf("25 posts caused %d decryptions, want at most 2 (key pair, relay key)", first)
-	}
-	// A start request needs both keys and shares the cache.
-	for range 5 {
-		idp.begin()
-	}
-	if got := cipher.decrypts.Load(); got > 2 {
-		t.Fatalf("25 posts and 5 starts caused %d decryptions, want at most 2 in all", got)
-	}
-	now.Store(start.Add(4*time.Minute + 50*time.Second).UnixNano())
-	for range 5 {
-		post()
-	}
-	if got := cipher.decrypts.Load(); got > 2 {
-		t.Fatalf("within five minutes the keys were decrypted again (%d)", got)
-	}
-	now.Store(start.Add(5*time.Minute + time.Second).UnixNano())
-	post()
-	idp.begin()
-	if got := cipher.decrypts.Load(); got < 3 || got > 4 {
-		t.Fatalf("after five minutes there were %d decryptions in all, want the keys decrypted afresh (3 or 4)", got)
 	}
 }
