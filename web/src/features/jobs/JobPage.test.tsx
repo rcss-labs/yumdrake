@@ -12,6 +12,7 @@ import {
   server,
   viewerMe,
 } from "../../test/server";
+import type { JobStep } from "../../api/types";
 import { renderApp } from "../../test/render";
 import { JobPage } from "./JobPage";
 
@@ -86,13 +87,29 @@ const listPanel = async () => {
 };
 
 describe("the job page", () => {
-  it("opens the job of its own id and shows nothing of another job for an old numeric address", async () => {
-    renderJob("/jobs/3");
-    expect(
-      await screen.findByRole("heading", { name: "Job not found" }),
-    ).toBeInTheDocument();
-    expect(screen.queryByText("Portal services")).not.toBeInTheDocument();
-  });
+  it.each<[string, () => void]>([
+    [
+      "opens the job of its own id and shows nothing of another job for an old numeric address",
+      async () => {
+        renderJob("/jobs/3");
+        expect(
+          await screen.findByRole("heading", { name: "Job not found" }),
+        ).toBeInTheDocument();
+        expect(screen.queryByText("Portal services")).not.toBeInTheDocument();
+      },
+    ],
+    [
+      "shows not found for an unknown id, and for a row number, with a way back to Jobs",
+      async () => {
+        renderJob("/jobs/999");
+        expect(
+          await screen.findByRole("heading", { name: "Job not found" }),
+        ).toBeInTheDocument();
+        await userEvent.click(screen.getByRole("link", { name: "Go to Jobs" }));
+        expect(await screen.findByText("Jobs list")).toBeInTheDocument();
+      },
+    ],
+  ])("%s", (_name, check) => check());
 
   it("shows the header facts for a two-group job", async () => {
     makeTwoGroupJob();
@@ -115,17 +132,35 @@ describe("the job page", () => {
     expect(screen.getByRole("button", { name: "Run this job" })).toBeEnabled();
   });
 
-  it("opens on the History tab when no tab is asked for", async () => {
-    renderJob("/jobs/deploy-backend");
-    expect(await screen.findByRole("tab", { name: "History" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-    expect(screen.getByRole("tab", { name: "Definition" })).toHaveAttribute(
-      "aria-selected",
-      "false",
-    );
-  });
+  it.each<[string, () => void]>([
+    [
+      "opens on the History tab when no tab is asked for",
+      async () => {
+        renderJob("/jobs/deploy-backend");
+        expect(await screen.findByRole("tab", { name: "History" })).toHaveAttribute(
+          "aria-selected",
+          "true",
+        );
+        expect(screen.getByRole("tab", { name: "Definition" })).toHaveAttribute(
+          "aria-selected",
+          "false",
+        );
+      },
+    ],
+    [
+      "opens the tab named in the URL",
+      async () => {
+        renderJob("/jobs/deploy-backend?tab=run");
+        expect(
+          await screen.findByRole("tabpanel", { name: "Run" }),
+        ).toBeInTheDocument();
+        expect(screen.getByRole("tab", { name: "Run" })).toHaveAttribute(
+          "aria-selected",
+          "true",
+        );
+      },
+    ],
+  ])("%s", (_name, check) => check());
 
   it("opens the Run tab from the Run this job button", async () => {
     const view = renderJob("/jobs/deploy-backend?tab=definition");
@@ -141,25 +176,38 @@ describe("the job page", () => {
     );
   });
 
-  it("cannot run a job that was never read successfully", async () => {
-    renderJob("/jobs/release-platform");
-    expect(
-      await screen.findByRole("button", { name: "Run this job" }),
-    ).toBeDisabled();
-  });
+  it.each<[string, () => void]>([
+    [
+      "cannot run a job that was never read successfully",
+      async () => {
+        renderJob("/jobs/release-platform");
+        expect(
+          await screen.findByRole("button", { name: "Run this job" }),
+        ).toBeDisabled();
+      },
+    ],
+    [
+      "shows the reason a never-read job cannot run, without crashing",
+      async () => {
+        renderJob("/jobs/release-platform?tab=definition");
+        expect(
+          await screen.findByRole("heading", {
+            level: 1,
+            name: "release/yumdrake.yaml",
+          }),
+        ).toBeInTheDocument();
+        const panel = await definitionPanel();
+        expect(within(panel).getByRole("alert")).toHaveTextContent(
+          "was not found or the connection has no access",
+        );
+        expect(screen.queryByText("No approval needed")).not.toBeInTheDocument();
+      },
+    ],
+  ])("%s", (_name, check) => check());
 
   it("says no approval is needed when the definition has none", async () => {
     renderJob("/jobs/deploy-billing");
     expect(await screen.findByText("No approval needed")).toBeInTheDocument();
-  });
-
-  it("shows not found for an unknown id, and for a row number, with a way back to Jobs", async () => {
-    renderJob("/jobs/999");
-    expect(
-      await screen.findByRole("heading", { name: "Job not found" }),
-    ).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("link", { name: "Go to Jobs" }));
-    expect(await screen.findByText("Jobs list")).toBeInTheDocument();
   });
 
   it("shows a loading state, then a readable error with a retry", async () => {
@@ -209,101 +257,162 @@ describe("the job page", () => {
     expect(within(first).getByText("Up to 4 at a time")).toBeInTheDocument();
   });
 
-  it("keeps the toolbar and the status notes above the Steps, which come before the other sections", async () => {
-    makeTwoGroupJob();
-    mockState().jobs.find((job) => job.id === 1)!.sync_error = "GitHub said no";
-    renderJob("/jobs/deploy-backend?tab=definition");
-    const panel = await definitionPanel();
-    const following = (a: Element, b: Element) =>
-      Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
-    const note = within(panel).getByText(/The last read from GitHub failed/);
-    const reread = within(panel).getByRole("button", { name: "Re-read from GitHub" });
-    const steps = within(panel).getByRole("heading", { name: "Steps" });
-    expect(following(reread, steps)).toBe(true);
-    expect(following(note, steps)).toBe(true);
-    expect(following(steps, within(panel).getByRole("heading", { name: "Groups" }))).toBe(true);
-    expect(following(steps, within(panel).getByRole("heading", { name: "Notifications" }))).toBe(true);
-  });
+  it.each<[string, () => void]>([
+    [
+      "keeps the toolbar and the status notes above the Steps, which come before the other sections",
+      async () => {
+        makeTwoGroupJob();
+        mockState().jobs.find((job) => job.id === 1)!.sync_error = "GitHub said no";
+        renderJob("/jobs/deploy-backend?tab=definition");
+        const panel = await definitionPanel();
+        const following = (a: Element, b: Element) =>
+          Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+        const note = within(panel).getByText(/The last read from GitHub failed/);
+        const reread = within(panel).getByRole("button", { name: "Re-read from GitHub" });
+        const steps = within(panel).getByRole("heading", { name: "Steps" });
+        expect(following(reread, steps)).toBe(true);
+        expect(following(note, steps)).toBe(true);
+        expect(following(steps, within(panel).getByRole("heading", { name: "Groups" }))).toBe(true);
+        expect(following(steps, within(panel).getByRole("heading", { name: "Notifications" }))).toBe(true);
+      },
+    ],
+    [
+      "opens the Steps as a flow diagram, ahead of the other sections, with the job file last",
+      async () => {
+        makeTwoGroupJob();
+        const definition = mockState().jobs.find((job) => job.id === 1)!.definition!;
+        definition.on_success = {
+          steps: [
+            { name: "tell-team", use: "slack-message", group: "backends", max_parallel: 0, timeout: 0, needs: [], line: 40 },
+          ],
+        };
+        renderJob("/jobs/deploy-backend?tab=definition");
+        const panel = await definitionPanel();
+        expect(within(panel).getByRole("region", { name: "Backend services" })).toBeInTheDocument();
+        expect(within(panel).getByRole("button", { name: /^roll-backends,/ })).toBeInTheDocument();
+        expect(within(panel).queryByRole("listitem", { name: "roll-backends" })).not.toBeInTheDocument();
+        expect(within(panel).queryByRole("complementary")).not.toBeInTheDocument();
 
-  it("opens the Steps as a flow diagram, ahead of the other sections, with the job file last", async () => {
-    makeTwoGroupJob();
-    const definition = mockState().jobs.find((job) => job.id === 1)!.definition!;
-    definition.on_success = {
-      steps: [
-        { name: "tell-team", use: "slack-message", group: "backends", max_parallel: 0, timeout: 0, needs: [], line: 40 },
-      ],
-    };
-    renderJob("/jobs/deploy-backend?tab=definition");
-    const panel = await definitionPanel();
-    expect(within(panel).getByRole("region", { name: "Backend services" })).toBeInTheDocument();
-    expect(within(panel).getByRole("button", { name: /^roll-backends,/ })).toBeInTheDocument();
-    expect(within(panel).queryByRole("listitem", { name: "roll-backends" })).not.toBeInTheDocument();
-    expect(within(panel).queryByRole("complementary")).not.toBeInTheDocument();
+        const following = (a: Element, b: Element) =>
+          Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+        const steps = within(panel).getByRole("heading", { name: "Steps" });
+        const jobFile = within(panel).getByRole("region", { name: "Job file" });
+        for (const heading of within(panel).getAllByRole("heading", { level: 2 })) {
+          expect(following(heading, jobFile)).toBe(true);
+        }
+        expect(following(steps, within(panel).getByRole("heading", { name: "Groups" }))).toBe(true);
+        expect(within(panel).getByRole("heading", { name: "When the run succeeds" })).toBeInTheDocument();
+        // The job file's block (with its Copy button) is the last thing in the tab.
+        const block = jobFile.closest(".ui-code-wrap")!;
+        expect(block.nextElementSibling).toBeNull();
+        expect(block.parentElement!.lastElementChild).toBe(block);
+      },
+    ],
+  ])("%s", (_name, check) => check());
 
-    const following = (a: Element, b: Element) =>
-      Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
-    const steps = within(panel).getByRole("heading", { name: "Steps" });
-    const jobFile = within(panel).getByRole("region", { name: "Job file" });
-    for (const heading of within(panel).getAllByRole("heading", { level: 2 })) {
-      expect(following(heading, jobFile)).toBe(true);
-    }
-    expect(following(steps, within(panel).getByRole("heading", { name: "Groups" }))).toBe(true);
-    expect(within(panel).getByRole("heading", { name: "When the run succeeds" })).toBeInTheDocument();
-    // The job file's block (with its Copy button) is the last thing in the tab.
-    const block = jobFile.closest(".ui-code-wrap")!;
-    expect(block.nextElementSibling).toBeNull();
-    expect(block.parentElement!.lastElementChild).toBe(block);
-  });
+  it.each<[string, () => void]>([
+    [
+      "shows which events the job notifies and the webhook's host, never its path or secret",
+      async () => {
+        const definition = mockState().jobs.find((job) => job.id === 1)!.definition!;
+        definition.notify_on = ["failed", "needs_reconciliation"];
+        definition.webhook = {
+          url: "https://hooks.example.com/services/T0/B0/token-in-the-path",
+          secret: "deploy_hook_key",
+          line: 7,
+        };
+        renderJob("/jobs/deploy-backend?tab=definition");
+        const panel = await definitionPanel();
+        expect(
+          within(panel).getByText("Notifies on: failed, needs_reconciliation"),
+        ).toBeInTheDocument();
+        expect(
+          within(panel).getByText("Webhook: hooks.example.com, signed with deploy_hook_key"),
+        ).toBeInTheDocument();
+        expect(panel).not.toHaveTextContent("token-in-the-path");
+      },
+    ],
+    [
+      "says every event is sent when the job has no notify.on",
+      async () => {
+        renderJob("/jobs/deploy-backend?tab=definition");
+        const panel = await definitionPanel();
+        expect(within(panel).getByText("Notifies on: every event")).toBeInTheDocument();
+        expect(within(panel).queryByText(/^Webhook:/)).not.toBeInTheDocument();
+      },
+    ],
+  ])("%s", (_name, check) => check());
 
-  it("shows which events the job notifies and the webhook's host, never its path or secret", async () => {
-    const definition = mockState().jobs.find((job) => job.id === 1)!.definition!;
-    definition.notify_on = ["failed", "needs_reconciliation"];
-    definition.webhook = {
-      url: "https://hooks.example.com/services/T0/B0/token-in-the-path",
-      secret: "deploy_hook_key",
-      line: 7,
-    };
-    renderJob("/jobs/deploy-backend?tab=definition");
-    const panel = await definitionPanel();
-    expect(
-      within(panel).getByText("Notifies on: failed, needs_reconciliation"),
-    ).toBeInTheDocument();
-    expect(
-      within(panel).getByText("Webhook: hooks.example.com, signed with deploy_hook_key"),
-    ).toBeInTheDocument();
-    expect(panel).not.toHaveTextContent("token-in-the-path");
-  });
-
-  it("says every event is sent when the job has no notify.on", async () => {
-    renderJob("/jobs/deploy-backend?tab=definition");
-    const panel = await definitionPanel();
-    expect(within(panel).getByText("Notifies on: every event")).toBeInTheDocument();
-    expect(within(panel).queryByText(/^Webhook:/)).not.toBeInTheDocument();
-  });
-
-  it("says a verify step with health checks the service's health address, and shows what it expects", async () => {
-    makeTwoGroupJob();
-    const steps = mockState().jobs.find((job) => job.id === 1)!.definition!
-      .steps;
-    steps.push({
-      name: "probe",
-      use: "verify",
-      group: "backends",
-      max_parallel: 0,
-      timeout: 0,
-      health: true,
-      expect_status: 204,
-      needs: [],
-      line: 30,
-    });
-    renderJob("/jobs/deploy-backend?tab=definition");
-    const panel = await listPanel();
-    const probe = within(panel).getByRole("listitem", { name: "probe" });
-    expect(
-      within(probe).getByText("Checks the health address of each service"),
-    ).toBeInTheDocument();
-    expect(within(probe).getByText("Expects status 204")).toBeInTheDocument();
-  });
+  it.each<[string, () => void]>([
+    [
+      "says a verify step with health checks the service's health address, and shows what it expects",
+      async () => {
+        makeTwoGroupJob();
+        const steps = mockState().jobs.find((job) => job.id === 1)!.definition!
+          .steps;
+        steps.push({
+          name: "probe",
+          use: "verify",
+          group: "backends",
+          max_parallel: 0,
+          timeout: 0,
+          health: true,
+          expect_status: 204,
+          needs: [],
+          line: 30,
+        });
+        renderJob("/jobs/deploy-backend?tab=definition");
+        const panel = await listPanel();
+        const probe = within(panel).getByRole("listitem", { name: "probe" });
+        expect(
+          within(probe).getByText("Checks the health address of each service"),
+        ).toBeInTheDocument();
+        expect(within(probe).getByText("Expects status 204")).toBeInTheDocument();
+      },
+    ],
+    [
+      "shows how long a verify step needs a healthy service and the fallback count of a resume step",
+      async () => {
+        makeTwoGroupJob();
+        const steps = mockState().jobs.find((job) => job.id === 1)!.definition!
+          .steps;
+        steps.push(
+          {
+            name: "check",
+            use: "verify",
+            group: "backends",
+            max_parallel: 0,
+            timeout: 300 * 1e9,
+            stable_for: 45 * 1e9,
+            needs: [],
+            line: 30,
+          },
+          {
+            name: "start",
+            use: "ecs-resume",
+            group: "backends",
+            max_parallel: 0,
+            timeout: 0,
+            count: 3,
+            needs: [],
+            line: 33,
+          },
+        );
+        renderJob("/jobs/deploy-backend?tab=definition");
+        const panel = await listPanel();
+        const check = within(panel).getByRole("listitem", { name: "check" });
+        expect(
+          within(check).getByText("Healthy for 45 seconds"),
+        ).toBeInTheDocument();
+        expect(within(check).getByText("Timeout 5 minutes")).toBeInTheDocument();
+        expect(
+          within(within(panel).getByRole("listitem", { name: "start" })).getByText(
+            "Resumes to 3 tasks when nothing was recorded",
+          ),
+        ).toBeInTheDocument();
+      },
+    ],
+  ])("%s", (_name, check) => check());
 
   it("lists the steps that run when the run succeeds and in every case, each in a section of its own", async () => {
     makeTwoGroupJob();
@@ -320,46 +429,6 @@ describe("the job page", () => {
     const always = within(panel).getByRole("heading", { name: "In every case" }).closest("section, div")!;
     expect(within(always as HTMLElement).getByRole("listitem", { name: "start-cron-again" })).toBeInTheDocument();
     expect(within(always as HTMLElement).queryByRole("listitem", { name: "tell-team" })).not.toBeInTheDocument();
-  });
-
-  it("shows how long a verify step needs a healthy service and the fallback count of a resume step", async () => {
-    makeTwoGroupJob();
-    const steps = mockState().jobs.find((job) => job.id === 1)!.definition!
-      .steps;
-    steps.push(
-      {
-        name: "check",
-        use: "verify",
-        group: "backends",
-        max_parallel: 0,
-        timeout: 300 * 1e9,
-        stable_for: 45 * 1e9,
-        needs: [],
-        line: 30,
-      },
-      {
-        name: "start",
-        use: "ecs-resume",
-        group: "backends",
-        max_parallel: 0,
-        timeout: 0,
-        count: 3,
-        needs: [],
-        line: 33,
-      },
-    );
-    renderJob("/jobs/deploy-backend?tab=definition");
-    const panel = await listPanel();
-    const check = within(panel).getByRole("listitem", { name: "check" });
-    expect(
-      within(check).getByText("Healthy for 45 seconds"),
-    ).toBeInTheDocument();
-    expect(within(check).getByText("Timeout 5 minutes")).toBeInTheDocument();
-    expect(
-      within(within(panel).getByRole("listitem", { name: "start" })).getByText(
-        "Resumes to 3 tasks when nothing was recorded",
-      ),
-    ).toBeInTheDocument();
   });
 
   it("shows the when of a step", async () => {
@@ -428,31 +497,6 @@ describe("the job page", () => {
     expect(within(item).getByText("Does: snapshot")).toBeInTheDocument();
   });
 
-  it("lists the fields of the lambda steps", async () => {
-    makeTwoGroupJob();
-    const base = { group: "backends", max_parallel: 0, timeout: 0, needs: [], line: 40 };
-    mockState().jobs.find((job) => job.id === 1)!.definition!.steps.push(
-      { ...base, name: "ship", use: "lambda-deploy", from: "src/dist", alias: "live" },
-      { ...base, name: "warm", use: "lambda-invoke", payload: '{"mode":"warm"}', qualifier: "live", expect_text: "ok" },
-      { ...base, name: "e2e", use: "github-workflow", repo: "example-org/e2e", workflow: "smoke.yml", ref: "main", inputs: { env: "{env}", version: "{version}" } },
-    );
-    renderJob("/jobs/deploy-backend?tab=definition");
-    const panel = await listPanel();
-    const ship = within(panel).getByRole("listitem", { name: "ship" });
-    expect(within(ship).getByText("From: src/dist")).toBeInTheDocument();
-    expect(within(ship).getByText("Alias: live")).toBeInTheDocument();
-    const warm = within(panel).getByRole("listitem", { name: "warm" });
-    expect(within(warm).getByText('Payload: {"mode":"warm"}')).toBeInTheDocument();
-    expect(within(warm).getByText("Qualifier: live")).toBeInTheDocument();
-    expect(within(warm).getByText("Expects text: ok")).toBeInTheDocument();
-    const e2e = within(panel).getByRole("listitem", { name: "e2e" });
-    expect(within(e2e).getByText("Repository: example-org/e2e")).toBeInTheDocument();
-    expect(within(e2e).getByText("Workflow: smoke.yml")).toBeInTheDocument();
-    expect(within(e2e).getByText("Ref: main")).toBeInTheDocument();
-    expect(within(e2e).getByText("Input: env={env}")).toBeInTheDocument();
-    expect(within(e2e).getByText("Input: version={version}")).toBeInTheDocument();
-  });
-
   it("lists the fields of an http-request step, with the secret header named and no value", async () => {
     makeTwoGroupJob();
     mockState().jobs.find((job) => job.id === 1)!.definition!.steps.push({
@@ -483,42 +527,6 @@ describe("the job page", () => {
     expect(within(item).getByText('Expects text: "ok":true')).toBeInTheDocument();
   });
 
-  it("words the fields of an ecs-run-task and an ecs-scale step", async () => {
-    makeTwoGroupJob();
-    const steps = mockState().jobs.find((job) => job.id === 1)!.definition!.steps;
-    steps.push(
-      {
-        name: "migrate",
-        use: "ecs-run-task",
-        group: "backends",
-        max_parallel: 0,
-        timeout: 600_000_000_000,
-        command: ["./manage", "migrate", "--env={env}"],
-        container: "app",
-        needs: [],
-        line: 41,
-      },
-      {
-        name: "size",
-        use: "ecs-scale",
-        group: "backends",
-        max_parallel: 0,
-        timeout: 0,
-        min: "2",
-        desired: "{workers}",
-        needs: [],
-        line: 45,
-      },
-    );
-    renderJob("/jobs/deploy-backend?tab=definition");
-    const panel = await listPanel();
-    const migrate = within(panel).getByRole("listitem", { name: "migrate" });
-    expect(within(migrate).getByText('Command: ["./manage","migrate","--env={env}"]')).toBeInTheDocument();
-    expect(within(migrate).getByText("Container: app")).toBeInTheDocument();
-    const size = within(panel).getByRole("listitem", { name: "size" });
-    expect(within(size).getByText("Sets: min 2, desired {workers}")).toBeInTheDocument();
-  });
-
   it("words the pattern, the watch and the limit of a log-check step, and not as sizes", async () => {
     const base = { group: "backends", max_parallel: 0, timeout: 0, needs: [], line: 40 };
     mockState().jobs[0]!.definition!.steps.push(
@@ -537,166 +545,125 @@ describe("the job page", () => {
     expect(within(any).getByText("No matching line allowed")).toBeInTheDocument();
   });
 
-  it("shows retry and the channel and text of a slack-message step", async () => {
-    const base = { group: "backends", max_parallel: 0, timeout: 0, needs: [], line: 40 };
-    mockState().jobs[0]!.definition!.steps.push(
-      { ...base, name: "flaky", use: "verify", url: "https://example.org", retry: { attempts: 3, wait: 30e9 } },
-      { ...base, name: "tell", use: "slack-message", channel: "#support", text: "{service} {version} is going to {env}" },
-    );
-    renderJob("/jobs/deploy-backend?tab=definition");
-    const panel = await listPanel();
-    const item = (name: string) => within(panel).getByRole("listitem", { name });
-    expect(within(item("flaky")).getByText("Retry: up to 3 tries, waiting 30 seconds before each new one")).toBeInTheDocument();
-    expect(within(item("tell")).getByText("Channel: #support")).toBeInTheDocument();
-    expect(within(item("tell")).getByText("Message: {service} {version} is going to {env}")).toBeInTheDocument();
-  });
-
-  it("lists the outputs a run-code step declares", async () => {
-    const base = { group: "backends", max_parallel: 0, timeout: 0, needs: [], line: 40 };
-    mockState().jobs[0]!.definition!.steps.push(
-      { ...base, name: "build", use: "run-code", image: "node:22-slim", code: "true", outputs: ["bundle", "number"] },
-    );
-    renderJob("/jobs/deploy-backend?tab=definition");
-    const panel = await listPanel();
-    expect(within(within(panel).getByRole("listitem", { name: "build" })).getByText("Outputs: bundle, number")).toBeInTheDocument();
-  });
-
-  it("lists the fields of the generic steps, and the length of code instead of the code", async () => {
-    const base = {
-      group: "backends",
-      max_parallel: 0,
-      timeout: 0,
-      needs: [],
-      line: 40,
-    };
-    mockState().jobs[0]!.definition!.steps.push(
+  it.each([
+    [
+      "lists the fields of the generic steps, and the length of code instead of the code",
+      false,
+      [
+        { name: "delete-old", use: "s3-action", do: "delete", target: "s3://site-bucket/old/", account: "111122223333", max_objects: 10 },
+        { name: "promote", use: "ecr-promote", from: "apps/api", from_account: "555566667777", from_region: "eu-central-1", tag: "stable" },
+        { name: "checkout", use: "git-checkout", repo: "example-org/example-app", ref: "{version}", to: "app" },
+        {
+          name: "build",
+          use: "run-code",
+          image: "node:22",
+          path: "web",
+          keep: ["dist"],
+          code: "npm ci\nnpm run build\n",
+          env: { MODE: "prod" },
+          secrets: { NPM_TOKEN: "npm_token" },
+          cpu: 1024,
+          memory: 2048,
+          cache: "npm",
+        },
+        {
+          name: "publish",
+          use: "s3-publish",
+          from: "dist",
+          to: "s3://site-bucket/live/",
+          to_account: "666677778888",
+          delete: true,
+          last: ["*.html"],
+          cache_control: [{ match: "*.js", value: "max-age=31536000" }],
+        },
+        { name: "flush", use: "cf-invalidation", distribution: "E123", paths: ["/*"] },
+        { name: "probe", use: "verify", url: "https://example.org", expect_status: 200, expect_text: "ok" },
+      ],
       {
-        ...base,
-        name: "delete-old",
-        use: "s3-action",
-        do: "delete",
-        target: "s3://site-bucket/old/",
-        account: "111122223333",
-        max_objects: 10,
+        "delete-old": ["Does: delete", "Target: s3://site-bucket/old/", "Account: 111122223333", "At most 10 objects"],
+        promote: ["From: apps/api (account 555566667777)", "From region: eu-central-1", "Extra tag: stable"],
+        checkout: ["Repository: example-org/example-app", "Ref: {version}", "To: app"],
+        build: ["code: 3 lines", "Env: MODE=prod", "Secret: NPM_TOKEN ← npm_token", "Keeps: dist"],
+        publish: [
+          "To: s3://site-bucket/live/ (account 666677778888)",
+          "Removes files not in the new tree: yes",
+          "Cache-Control for *.js: max-age=31536000",
+        ],
+        flush: ["Invalidates: /*"],
+        probe: ["Expects status 200", "URL: https://example.org"],
       },
+      [["build", /npm ci/]],
+    ],
+    [
+      "lists the fields of the lambda steps",
+      true,
+      [
+        { name: "ship", use: "lambda-deploy", from: "src/dist", alias: "live" },
+        { name: "warm", use: "lambda-invoke", payload: '{"mode":"warm"}', qualifier: "live", expect_text: "ok" },
+        { name: "e2e", use: "github-workflow", repo: "example-org/e2e", workflow: "smoke.yml", ref: "main", inputs: { env: "{env}", version: "{version}" } },
+      ],
       {
-        ...base,
-        name: "promote",
-        use: "ecr-promote",
-        from: "apps/api",
-        from_account: "555566667777",
-        from_region: "eu-central-1",
-        tag: "stable",
+        ship: ["From: src/dist", "Alias: live"],
+        warm: ['Payload: {"mode":"warm"}', "Qualifier: live", "Expects text: ok"],
+        e2e: ["Repository: example-org/e2e", "Workflow: smoke.yml", "Ref: main", "Input: env={env}", "Input: version={version}"],
       },
+      [],
+    ],
+    [
+      "words the fields of an ecs-run-task and an ecs-scale step",
+      true,
+      [
+        {
+          name: "migrate",
+          use: "ecs-run-task",
+          timeout: 600_000_000_000,
+          command: ["./manage", "migrate", "--env={env}"],
+          container: "app",
+          line: 41,
+        },
+        { name: "size", use: "ecs-scale", min: "2", desired: "{workers}", line: 45 },
+      ],
       {
-        ...base,
-        name: "checkout",
-        use: "git-checkout",
-        repo: "example-org/example-app",
-        ref: "{version}",
-        to: "app",
+        migrate: ['Command: ["./manage","migrate","--env={env}"]', "Container: app"],
+        size: ["Sets: min 2, desired {workers}"],
       },
+      [],
+    ],
+    [
+      "shows retry and the channel and text of a slack-message step",
+      false,
+      [
+        { name: "flaky", use: "verify", url: "https://example.org", retry: { attempts: 3, wait: 30e9 } },
+        { name: "tell", use: "slack-message", channel: "#support", text: "{service} {version} is going to {env}" },
+      ],
       {
-        ...base,
-        name: "build",
-        use: "run-code",
-        image: "node:22",
-        path: "web",
-        keep: ["dist"],
-        code: "npm ci\nnpm run build\n",
-        env: { MODE: "prod" },
-        secrets: { NPM_TOKEN: "npm_token" },
-        cpu: 1024,
-        memory: 2048,
-        cache: "npm",
+        flaky: ["Retry: up to 3 tries, waiting 30 seconds before each new one"],
+        tell: ["Channel: #support", "Message: {service} {version} is going to {env}"],
       },
-      {
-        ...base,
-        name: "publish",
-        use: "s3-publish",
-        from: "dist",
-        to: "s3://site-bucket/live/",
-        to_account: "666677778888",
-        delete: true,
-        last: ["*.html"],
-        cache_control: [{ match: "*.js", value: "max-age=31536000" }],
-      },
-      {
-        ...base,
-        name: "flush",
-        use: "cf-invalidation",
-        distribution: "E123",
-        paths: ["/*"],
-      },
-      {
-        ...base,
-        name: "probe",
-        use: "verify",
-        url: "https://example.org",
-        expect_status: 200,
-        expect_text: "ok",
-      },
-    );
-    renderJob("/jobs/deploy-backend?tab=definition");
-    const panel = await listPanel();
-    const item = (name: string) =>
-      within(panel).getByRole("listitem", { name });
-    expect(
-      within(item("delete-old")).getByText("Does: delete"),
-    ).toBeInTheDocument();
-    expect(
-      within(item("delete-old")).getByText("Target: s3://site-bucket/old/"),
-    ).toBeInTheDocument();
-    expect(
-      within(item("delete-old")).getByText("Account: 111122223333"),
-    ).toBeInTheDocument();
-    expect(
-      within(item("delete-old")).getByText("At most 10 objects"),
-    ).toBeInTheDocument();
-    expect(within(item("promote")).getByText("From: apps/api (account 555566667777)")).toBeInTheDocument();
-    expect(within(item("promote")).getByText("From region: eu-central-1")).toBeInTheDocument();
-    expect(within(item("promote")).getByText("Extra tag: stable")).toBeInTheDocument();
-    expect(
-      within(item("checkout")).getByText("Repository: example-org/example-app"),
-    ).toBeInTheDocument();
-    expect(within(item("checkout")).getByText("Ref: {version}")).toBeInTheDocument();
-    expect(within(item("checkout")).getByText("To: app")).toBeInTheDocument();
-    expect(
-      within(item("build")).getByText("code: 3 lines"),
-    ).toBeInTheDocument();
-    expect(within(item("build")).queryByText(/npm ci/)).not.toBeInTheDocument();
-    expect(
-      within(item("build")).getByText("Env: MODE=prod"),
-    ).toBeInTheDocument();
-    expect(
-      within(item("build")).getByText("Secret: NPM_TOKEN ← npm_token"),
-    ).toBeInTheDocument();
-    expect(within(item("build")).getByText("Keeps: dist")).toBeInTheDocument();
-    expect(
-      within(item("publish")).getByText(
-        "To: s3://site-bucket/live/ (account 666677778888)",
-      ),
-    ).toBeInTheDocument();
-    expect(
-      within(item("publish")).getByText(
-        "Removes files not in the new tree: yes",
-      ),
-    ).toBeInTheDocument();
-    expect(
-      within(item("publish")).getByText(
-        "Cache-Control for *.js: max-age=31536000",
-      ),
-    ).toBeInTheDocument();
-    expect(
-      within(item("flush")).getByText("Invalidates: /*"),
-    ).toBeInTheDocument();
-    expect(
-      within(item("probe")).getByText("Expects status 200"),
-    ).toBeInTheDocument();
-    expect(
-      within(item("probe")).getByText("URL: https://example.org"),
-    ).toBeInTheDocument();
-  });
+      [],
+    ],
+    [
+      "lists the outputs a run-code step declares",
+      false,
+      [{ name: "build", use: "run-code", image: "node:22-slim", code: "true", outputs: ["bundle", "number"] }],
+      { build: ["Outputs: bundle, number"] },
+      [],
+    ],
+  ] as [string, boolean, Partial<JobStep>[], Record<string, string[]>, [string, RegExp][]][])(
+    "%s",
+    async (_name, twoGroups, specs, expected, absent) => {
+      if (twoGroups) makeTwoGroupJob();
+      const base = { group: "backends", max_parallel: 0, timeout: 0, needs: [], line: 40 };
+      mockState().jobs.find((job) => job.id === 1)!.definition!.steps.push(...specs.map((spec) => ({ ...base, ...spec }) as JobStep));
+      renderJob("/jobs/deploy-backend?tab=definition");
+      const panel = await listPanel();
+      const item = (name: string) => within(panel).getByRole("listitem", { name });
+      for (const [name, texts] of Object.entries(expected)) {
+        for (const text of texts) expect(within(item(name)).getByText(text)).toBeInTheDocument();
+      }
+      for (const [name, pattern] of absent) expect(within(item(name)).queryByText(pattern)).not.toBeInTheDocument();
+    },
+  );
 
   it("says which include a step came from, and nothing for a step written in the job file", async () => {
     mockState().jobs[0]!.definition!.steps.push({
@@ -754,21 +721,6 @@ describe("the job page", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows the reason a never-read job cannot run, without crashing", async () => {
-    renderJob("/jobs/release-platform?tab=definition");
-    expect(
-      await screen.findByRole("heading", {
-        level: 1,
-        name: "release/yumdrake.yaml",
-      }),
-    ).toBeInTheDocument();
-    const panel = await definitionPanel();
-    expect(within(panel).getByRole("alert")).toHaveTextContent(
-      "was not found or the connection has no access",
-    );
-    expect(screen.queryByText("No approval needed")).not.toBeInTheDocument();
-  });
-
   it("says no good version exists yet, with the id and problems, for a job that never had a good read", async () => {
     const never = {
       ...mockState().jobs[3]!,
@@ -818,21 +770,28 @@ describe("the job page", () => {
     expect(panel).not.toHaveTextContent("has these problems");
   });
 
-  it("shows no file block when no text is stored for the job", async () => {
-    mockState().jobs[0]!.source = "";
-    renderJob("/jobs/deploy-backend?tab=definition");
-    await definitionPanel();
-    expect(
-      screen.queryByRole("region", { name: "Job file" }),
-    ).not.toBeInTheDocument();
-  });
-
-  it("shows the raw YAML of the last good version", async () => {
-    renderJob("/jobs/deploy-backend?tab=definition");
-    const file = await screen.findByRole("region", { name: "Job file" });
-    expect(file).toHaveTextContent("job: deploy-backend");
-    expect(file).toHaveTextContent("labels: [prod]");
-  });
+  it.each<[string, () => void]>([
+    [
+      "shows no file block when no text is stored for the job",
+      async () => {
+        mockState().jobs[0]!.source = "";
+        renderJob("/jobs/deploy-backend?tab=definition");
+        await definitionPanel();
+        expect(
+          screen.queryByRole("region", { name: "Job file" }),
+        ).not.toBeInTheDocument();
+      },
+    ],
+    [
+      "shows the raw YAML of the last good version",
+      async () => {
+        renderJob("/jobs/deploy-backend?tab=definition");
+        const file = await screen.findByRole("region", { name: "Job file" });
+        expect(file).toHaveTextContent("job: deploy-backend");
+        expect(file).toHaveTextContent("labels: [prod]");
+      },
+    ],
+  ])("%s", (_name, check) => check());
 
   it("re-reads from GitHub and refreshes the job", async () => {
     renderJob("/jobs/deploy-backend?tab=definition");
@@ -861,23 +820,30 @@ describe("the job page", () => {
     ).toBeEnabled();
   });
 
-  it("shows that the file names another folder and the job stays until the move is accepted", async () => {
-    const pending = { ...mockState().jobs[0]!, pending_folder: "Sandbox" };
-    server.use(
-      http.get("/api/v1/jobs/deploy-backend", () => HttpResponse.json(pending)),
-    );
-    renderJob("/jobs/deploy-backend?tab=definition");
-    const panel = await definitionPanel();
-    expect(panel).toHaveTextContent(
-      `The file names folder Sandbox; the job stays in ${pending.folder} until someone who may manage jobs in both folders accepts the move.`,
-    );
-  });
-
-  it("shows no folder notice when the file names the folder the job is in", async () => {
-    renderJob("/jobs/deploy-backend?tab=definition");
-    const panel = await definitionPanel();
-    expect(panel).not.toHaveTextContent("The file names folder");
-  });
+  it.each<[string, () => void]>([
+    [
+      "shows that the file names another folder and the job stays until the move is accepted",
+      async () => {
+        const pending = { ...mockState().jobs[0]!, pending_folder: "Sandbox" };
+        server.use(
+          http.get("/api/v1/jobs/deploy-backend", () => HttpResponse.json(pending)),
+        );
+        renderJob("/jobs/deploy-backend?tab=definition");
+        const panel = await definitionPanel();
+        expect(panel).toHaveTextContent(
+          `The file names folder Sandbox; the job stays in ${pending.folder} until someone who may manage jobs in both folders accepts the move.`,
+        );
+      },
+    ],
+    [
+      "shows no folder notice when the file names the folder the job is in",
+      async () => {
+        renderJob("/jobs/deploy-backend?tab=definition");
+        const panel = await definitionPanel();
+        expect(panel).not.toHaveTextContent("The file names folder");
+      },
+    ],
+  ])("%s", (_name, check) => check());
 
   it("shows a sync failure next to the button", async () => {
     failNext(
@@ -917,16 +883,6 @@ describe("the job page", () => {
     expect(view.location().search).toBe("?tab=run");
   });
 
-  it("opens the tab named in the URL", async () => {
-    renderJob("/jobs/deploy-backend?tab=run");
-    expect(
-      await screen.findByRole("tabpanel", { name: "Run" }),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Run" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-  });
 });
 
 describe("the job facts row", () => {

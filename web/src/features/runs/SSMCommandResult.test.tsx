@@ -26,16 +26,13 @@ describe('SSMCommandResult', () => {
     ])
   })
 
-  it('says how many instances were not started', () => {
-    render(<SSMCommandResult result={{ ...result, not_started: 2 }} />)
-    expect(screen.getByText('2 instances not started')).toBeInTheDocument()
-  })
-
-  it('says one instance in the singular and says nothing when none were left out', () => {
-    const { unmount } = render(<SSMCommandResult result={{ ...result, not_started: 1 }} />)
-    expect(screen.getByText('1 instance not started')).toBeInTheDocument()
-    unmount()
-    render(<SSMCommandResult result={{ ...result, not_started: 0 }} />)
-    expect(screen.queryByText(/not started/)).not.toBeInTheDocument()
+  it.each([
+    [2, '2 instances not started'],
+    [1, '1 instance not started'],
+    [0, undefined],
+  ])('says how many instances were not started (%i), singular for one, nothing for none', (notStarted, sentence) => {
+    render(<SSMCommandResult result={{ ...result, not_started: notStarted }} />)
+    if (sentence) expect(screen.getByText(sentence)).toBeInTheDocument()
+    else expect(screen.queryByText(/not started/)).not.toBeInTheDocument()
   })
 })

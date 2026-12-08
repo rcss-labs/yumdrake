@@ -71,42 +71,49 @@ describe("the Run tab of a job with inputs", () => {
     mockState().jobs.find((job) => job.id === 1)!.definition!.inputs = inputs;
   });
 
-  it("draws the inputs before the first group, under the job's own heading when it gives one", async () => {
-    mockState().jobs.find((job) => job.id === 1)!.definition!.inputs_title =
-      "Frontend custom branch version only";
-    renderRunTab();
-    const heading = await screen.findByRole("heading", {
-      name: "Frontend custom branch version only",
-    });
-    expect(
-      screen.queryByRole("heading", { name: "Inputs" }),
-    ).not.toBeInTheDocument();
-    const environment = screen.getByRole("heading", { name: "Environment" });
-    const firstGroup = await screen.findByRole("checkbox", {
-      name: /Backend services/,
-    });
-    // Environment, then the questions, then the groups.
-    expect(
-      environment.compareDocumentPosition(heading) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    expect(
-      heading.compareDocumentPosition(firstGroup) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-  });
-
-  it("shows the inputs with the defaults, under the heading Inputs when the job names none", async () => {
-    renderRunTab();
-    expect(
-      await screen.findByRole("heading", { name: "Inputs" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("spinbutton", { name: "Number of workers" }),
-    ).toHaveValue(4);
-    expect(screen.getByRole("textbox", { name: "Why" })).toHaveValue("");
-    expect(screen.getByText(/not secret/i)).toBeInTheDocument();
-  });
+  it.each<[string, () => void]>([
+    [
+      "draws the inputs before the first group, under the job's own heading when it gives one",
+      async () => {
+        mockState().jobs.find((job) => job.id === 1)!.definition!.inputs_title =
+          "Frontend custom branch version only";
+        renderRunTab();
+        const heading = await screen.findByRole("heading", {
+          name: "Frontend custom branch version only",
+        });
+        expect(
+          screen.queryByRole("heading", { name: "Inputs" }),
+        ).not.toBeInTheDocument();
+        const environment = screen.getByRole("heading", { name: "Environment" });
+        const firstGroup = await screen.findByRole("checkbox", {
+          name: /Backend services/,
+        });
+        // Environment, then the questions, then the groups.
+        expect(
+          environment.compareDocumentPosition(heading) &
+            Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
+        expect(
+          heading.compareDocumentPosition(firstGroup) &
+            Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
+      },
+    ],
+    [
+      "shows the inputs with the defaults, under the heading Inputs when the job names none",
+      async () => {
+        renderRunTab();
+        expect(
+          await screen.findByRole("heading", { name: "Inputs" }),
+        ).toBeInTheDocument();
+        expect(
+          screen.getByRole("spinbutton", { name: "Number of workers" }),
+        ).toHaveValue(4);
+        expect(screen.getByRole("textbox", { name: "Why" })).toHaveValue("");
+        expect(screen.getByText(/not secret/i)).toBeInTheDocument();
+      },
+    ],
+  ])("%s", (_name, check) => check());
 
   it("cannot run until a required input is answered, and says which", async () => {
     renderRunTab();

@@ -71,9 +71,11 @@ describe('which buttons each state shows an admin', () => {
 })
 
 describe('Restore after the actions that deploy no version', () => {
-  it('is hidden when every step of the run only restarts, checks, shuts down or resumes', async () => {
+  it.each([
+    ['is hidden when every step of the run only restarts, checks, shuts down or resumes', ['ecs-restart', 'verify', 'ecs-shutdown', 'ecs-resume']],
+    ['is hidden when the run only copied S3 objects, ran code or invalidated a cache', ['s3-action', 'run-code', 'cf-invalidation']],
+  ])('%s', async (_name, uses) => {
     const run = moveStoredRun(runIds.succeeded, 'succeeded')
-    const uses = ['ecs-restart', 'verify', 'ecs-shutdown', 'ecs-resume']
     run.steps.forEach((step, index) => {
       step.use = uses[index % uses.length]!
     })
@@ -91,18 +93,6 @@ describe('Restore after the actions that deploy no version', () => {
     renderRun(runIds.succeeded, adminMe)
     await userEvent.click(await screen.findByRole('button', { name: 'Restore' }))
     expect(await screen.findByRole('dialog')).toHaveTextContent('A published site is put back file by file; a file that changed since the run is left alone.')
-  })
-
-  it('is hidden when the run only copied S3 objects, ran code or invalidated a cache', async () => {
-    const run = moveStoredRun(runIds.succeeded, 'succeeded')
-    const uses = ['s3-action', 'run-code', 'cf-invalidation']
-    run.steps.forEach((step, index) => {
-      step.use = uses[index % uses.length]!
-    })
-    renderRun(runIds.succeeded, adminMe)
-    await screen.findByTestId('run-lead')
-    await waitFor(() => expect(requests.some((request) => request.path.endsWith('/plan'))).toBe(true))
-    expect(screen.queryByRole('button', { name: 'Restore' })).not.toBeInTheDocument()
   })
 
   it.each(['route53-record', 'cf-origin', 'lambda-deploy'])('is offered for a run whose only changing step is a %s step, which the server restores', async (use) => {
@@ -255,37 +245,24 @@ describe('Start', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
 
-  it('asks first when the job needs approval in the environment label, whatever the label is', async () => {
+  it.each([
+    ['asks first when the job needs approval in the environment label, whatever the label is', 'staging-eu', true],
+    ['starts at once in a label that needs no approval', 'staging-eu', false],
+    ['starts at once in prod when the job has no approval rule for it', 'prod', false],
+  ])('%s', async (_name, label, approvalRequired) => {
     const run = moveStoredRun(runIds.waitingApproval, 'planned', { approval: null })
-    run.label = 'staging-eu'
-    run.approval_required = true
+    run.label = label
+    run.approval_required = approvalRequired
     run.requested_by = adminMe.id
     renderRun(run.id, adminMe)
     await userEvent.click(await screen.findByRole('button', { name: 'Start' }))
-    expect(await screen.findByRole('dialog')).toBeInTheDocument()
-    expect(posts('/start')).toHaveLength(0)
-  })
-
-  it('starts at once in a label that needs no approval', async () => {
-    const run = moveStoredRun(runIds.waitingApproval, 'planned', { approval: null })
-    run.label = 'staging-eu'
-    run.approval_required = false
-    run.requested_by = adminMe.id
-    renderRun(run.id, adminMe)
-    await userEvent.click(await screen.findByRole('button', { name: 'Start' }))
-    await waitFor(() => expect(posts('/start')).toHaveLength(1))
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-  })
-
-  it('starts at once in prod when the job has no approval rule for it', async () => {
-    const run = moveStoredRun(runIds.waitingApproval, 'planned', { approval: null })
-    run.label = 'prod'
-    run.approval_required = false
-    run.requested_by = adminMe.id
-    renderRun(run.id, adminMe)
-    await userEvent.click(await screen.findByRole('button', { name: 'Start' }))
-    await waitFor(() => expect(posts('/start')).toHaveLength(1))
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    if (approvalRequired) {
+      expect(await screen.findByRole('dialog')).toBeInTheDocument()
+      expect(posts('/start')).toHaveLength(0)
+    } else {
+      await waitFor(() => expect(posts('/start')).toHaveLength(1))
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    }
   })
 
   it('is hidden from someone who did not plan the run, admins included, and says who can start it', async () => {
@@ -417,18 +394,6 @@ describe('Approve and Reject', () => {
     await waitFor(() => expect(posts('/reject')).toHaveLength(1))
     await waitFor(async () => expect(await actionNames()).toEqual(['Run again']))
   })
-
-  it('a 409 reloads the run and shows the server words, not an error page', async () => {
-    renderRun(runIds.waitingApproval, adminMe)
-    await screen.findByRole('button', { name: 'Approve' })
-    // Someone else rejected it meanwhile.
-    moveStoredRun(runIds.waitingApproval, 'rejected', { end_reason: 'Rejected by Yael Barak' })
-    failNext('POST', `/api/v1/runs/${runIds.waitingApproval}/approve`, 409, 'conflict', 'This run was already decided.')
-    await userEvent.click(screen.getByRole('button', { name: 'Approve' }))
-    expect(await screen.findByText('This run was already decided.')).toBeInTheDocument()
-    await waitFor(async () => expect(await actionNames()).toEqual(['Run again']))
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Rejected')
-  })
 })
 
 describe('the message after a refused action', () => {
@@ -440,6 +405,7 @@ describe('the message after a refused action', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Approve' }))
     expect(await screen.findByText('This run was already decided.')).toBeInTheDocument()
     await waitFor(async () => expect(await actionNames()).toEqual(['Run again']))
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Rejected')
     const run = storedRun(runIds.waitingApproval)
     await waitFor(() => expect(eventSources.all.length).toBeGreaterThan(0))
     act(() => {
@@ -474,16 +440,6 @@ describe('Re-run failed', () => {
 })
 
 describe('Run again', () => {
-  it('posts the selection rebuilt from the legs (the server sends none), not started, and goes to the new run', async () => {
-    const view = renderRun(runIds.invalidated, adminMe)
-    await userEvent.click(await screen.findByRole('button', { name: 'Run again' }))
-    const run = storedRun(runIds.invalidated)
-    await waitFor(() => expect(requests.some((request) => request.method === 'POST' && request.path === `/api/v1/jobs/${run.job_id}/runs`)).toBe(true))
-    const request = requests.find((seen) => seen.method === 'POST' && seen.path === `/api/v1/jobs/${run.job_id}/runs`)!
-    expect(request.body).toEqual({ environment: run.environment, selection: selectionToRepeat({ ...run, selection: undefined }), start: true })
-    await waitFor(() => expect(view.location().pathname).toBe('/runs/110'))
-  })
-
   it('rebuilds the selection from the step legs when the run has none', async () => {
     const run = moveStoredRun(runIds.invalidated, 'invalidated')
     delete run.selection
@@ -495,6 +451,7 @@ describe('Run again', () => {
     const groups = Object.values(body.selection)
     expect(groups.length).toBeGreaterThan(0)
     expect(groups[0]!.services).toEqual({ billing: expect.any(String) })
+    expect(request.body).toEqual({ environment: run.environment, selection: selectionToRepeat({ ...run, selection: undefined }), start: true })
   })
 })
 

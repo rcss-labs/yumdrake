@@ -173,8 +173,9 @@ describe("formatBytes", () => {
 describe("describeStep", () => {
   const step = (over: Partial<PlanStep>): PlanStep => ({ name: "s", use: "s3-action", ...over });
 
-  it("words a get of one object with its size and ETag", () => {
-    const words = describeStep(
+  it.each([
+    [
+      "words a get of one object with its size and ETag",
       step({
         do: "get",
         from: "s3://builds/1.2.3/site.zip",
@@ -182,16 +183,19 @@ describe("describeStep", () => {
         to: "in",
         source: { prefix: false, count: 1, total_size: 9, objects: [{ key: "1.2.3/site.zip", etag: "abc", size: 9 }] },
       }),
-    );
-    expect(words.headline).toBe('Copy s3://builds/1.2.3/site.zip (read with account 555566667777) into the workspace as "in"');
-    expect(words.details).toEqual(['1 object, 9 B, ETag "abc"']);
-  });
-
-  it("words a get of a prefix with its count and total size", () => {
-    const words = describeStep(
+      'Copy s3://builds/1.2.3/site.zip (read with account 555566667777) into the workspace as "in"',
+      ['1 object, 9 B, ETag "abc"'],
+    ],
+    [
+      "words a get of a prefix with its count and total size",
       step({ do: "get", from: "s3://builds/1.2.3/", to: "in", source: { prefix: true, count: 42, total_size: 19_188_736 } }),
-    );
-    expect(words.details).toEqual(["42 objects, 18.3 MB under s3://builds/1.2.3/"]);
+      undefined,
+      ["42 objects, 18.3 MB under s3://builds/1.2.3/"],
+    ],
+  ] as [string, PlanStep, string | undefined, string[]][])("%s", (_name, getStep, headline, details) => {
+    const words = describeStep(getStep);
+    if (headline !== undefined) expect(words.headline).toBe(headline);
+    expect(words.details).toEqual(details);
   });
 
   it("words a put and keeps the account of the destination", () => {
@@ -208,17 +212,23 @@ describe("describeStep", () => {
     expect(words.emphasis).toBe("4 objects, 40 B (at most 10)");
   });
 
-  it("words a slack message with its channel and the filled-in text", () => {
-    const words = describeStep(step({ use: "slack-message", channel: "#support", text: "site 1.2.3 is going to prod" }));
-    expect(words.headline).toBe('Post to #support: "site 1.2.3 is going to prod"');
-    expect(words.details).toEqual([]);
-  });
-
-  it("shows the readable text of a slack message, not the escaped one that is sent", () => {
-    const words = describeStep(
-      step({ use: "slack-message", channel: "#support", text: "hi &lt;!channel&gt;", text_shown: "hi <!channel>" }),
-    );
-    expect(words.headline).toBe('Post to #support: "hi <!channel>"');
+  it.each([
+    [
+      "words a slack message with its channel and the filled-in text",
+      { text: "site 1.2.3 is going to prod" },
+      'Post to #support: "site 1.2.3 is going to prod"',
+      true,
+    ],
+    [
+      "shows the readable text of a slack message, not the escaped one that is sent",
+      { text: "hi &lt;!channel&gt;", text_shown: "hi <!channel>" },
+      'Post to #support: "hi <!channel>"',
+      false,
+    ],
+  ] as [string, Partial<PlanStep>, string, boolean][])("%s", (_name, text, headline, noDetails) => {
+    const words = describeStep(step({ use: "slack-message", channel: "#support", ...text }));
+    expect(words.headline).toBe(headline);
+    if (noDetails) expect(words.details).toEqual([]);
   });
 
   it("adds how a step may be tried again to what it says", () => {
@@ -530,27 +540,34 @@ describe("describeStep for the lambda steps", () => {
   const step = (over: Partial<PlanStep>): PlanStep => ({ name: "s", use: "lambda-deploy", ...over });
   const lambda = { function: "orders-fn", region: "eu-west-1", package_type: "Zip", code_sha256: "abc=", alias: "live", alias_version: "7", restorable: true };
 
-  it("words a deploy from S3 with the pin, the alias and what Restore does", () => {
-    const words = describeStep(
-      step({
-        from: "s3://builds/orders/1.zip",
-        lambda,
-        source: { prefix: false, count: 1, total_size: 10, objects: [{ key: "orders/1.zip", etag: '"e"', version_id: "v9", size: 10 }] },
-      }),
-    );
-    expect(words.headline).toBe("Deploy s3://builds/orders/1.zip to function orders-fn in eu-west-1");
-    expect(words.details).toEqual([
-      "Source pinned to version v9.",
-      "The function holds code hash abc= now.",
-      "A version is published and alias live is moved from version 7 to it. Restore points the alias back.",
-    ]);
-  });
-
-  it("words a deploy of a workspace folder and of an image", () => {
-    expect(describeStep(step({ from: "src/dist", lambda })).details[0]).toBe("The folder is zipped when the step runs; a package sent directly may be at most 50 MB.");
-    const image = describeStep(step({ lambda: { ...lambda, package_type: "Image", image: "repo@sha256:abc" } }));
-    expect(image.headline).toBe("Deploy container image repo@sha256:abc to function orders-fn in eu-west-1");
-  });
+  it.each<[string, () => void]>([
+    [
+      "words a deploy from S3 with the pin, the alias and what Restore does",
+      () => {
+        const words = describeStep(
+          step({
+            from: "s3://builds/orders/1.zip",
+            lambda,
+            source: { prefix: false, count: 1, total_size: 10, objects: [{ key: "orders/1.zip", etag: '"e"', version_id: "v9", size: 10 }] },
+          }),
+        );
+        expect(words.headline).toBe("Deploy s3://builds/orders/1.zip to function orders-fn in eu-west-1");
+        expect(words.details).toEqual([
+          "Source pinned to version v9.",
+          "The function holds code hash abc= now.",
+          "A version is published and alias live is moved from version 7 to it. Restore points the alias back.",
+        ]);
+      },
+    ],
+    [
+      "words a deploy of a workspace folder and of an image",
+      () => {
+        expect(describeStep(step({ from: "src/dist", lambda })).details[0]).toBe("The folder is zipped when the step runs; a package sent directly may be at most 50 MB.");
+        const image = describeStep(step({ lambda: { ...lambda, package_type: "Image", image: "repo@sha256:abc" } }));
+        expect(image.headline).toBe("Deploy container image repo@sha256:abc to function orders-fn in eu-west-1");
+      },
+    ],
+  ])("%s", (_name, check) => check());
 
   it("says a deploy with no alias cannot be restored", () => {
     const words = describeStep(step({ from: "src/dist", lambda: { ...lambda, alias: undefined, alias_version: undefined, restorable: false } }));
@@ -595,88 +612,96 @@ describe("describeStep for the lambda steps", () => {
     ]);
   });
 
-  it("words an http-request with no body or headers", () => {
-    const bare = describeStep(step({ use: "http-request", method: "DELETE", url: "https://x.example.com/w", expect_status: 200 }));
-    expect(bare.details).toEqual([
-      "No body is sent.",
-      "Expected: status 200.",
-      "Sent once; an unanswered request is never repeated.",
-      "It cannot be restored: to undo it, write the opposite request in on_failure.",
-    ]);
+  const requestOnce = "Sent once; an unanswered request is never repeated.";
+  const requestNotRestorable = "It cannot be restored: to undo it, write the opposite request in on_failure.";
+  const get = { use: "http-request", method: "GET", url: "https://x.example.com/w" };
+  it.each([
+    [
+      "words an http-request with no body or headers",
+      { ...get, method: "DELETE", expect_status: 200 },
+      { exact: ["No body is sent.", "Expected: status 200.", requestOnce, requestNotRestorable] },
+    ],
+    [
+      "shows a filled-in body with its output exactly as it will be sent",
+      { ...get, method: "PUT", body: '{"id":"{steps.build.id}"}', fill_in: ["body"], expect_status: 200 },
+      { contains: ['Body: {"id":"{steps.build.id}"}', "body: filled in during the run"] },
+    ],
+    [
+      "keeps every brace of a nested body that reads an output",
+      { ...get, method: "POST", body: '{"a":{"id":"{steps.b.id}"}}', fill_in: ["body"], expect_status: 200 },
+      { contains: ['Body: {"a":{"id":"{steps.b.id}"}}'] },
+    ],
+    ["says status 200 when an http-request sets no expect_status", get, { contains: ["Expected: status 200."] }],
+    [
+      "quotes the expected text as a JSON string",
+      { ...get, expect_status: 200, expect_text: 'say "ok"' },
+      { contains: ['Expected: status 200 and the answer contains "say \\"ok\\"".'] },
+    ],
+  ] as [string, Partial<PlanStep>, { exact?: string[]; contains?: string[] }][])("%s", (_name, over, expected) => {
+    const details = describeStep(step(over)).details;
+    if (expected.exact) expect(details).toEqual(expected.exact);
+    for (const line of expected.contains ?? []) expect(details).toContain(line);
   });
 
-  it("shows a filled-in body with its output exactly as it will be sent", () => {
-    const filled = describeStep(
-      step({ use: "http-request", method: "PUT", url: "https://x.example.com/w", body: '{"id":"{steps.build.id}"}', fill_in: ["body"], expect_status: 200 }),
-    );
-    expect(filled.details).toContain('Body: {"id":"{steps.build.id}"}');
-    expect(filled.details).toContain("body: filled in during the run");
-  });
+  it.each<[string, () => void]>([
+    [
+      "words a switch of an origin, one that changes nothing and its restore",
+      () => {
+        const arn = "arn:aws:cloudfront::999999999999:distribution/E1";
+        const words = describeStep(
+          step({ use: "cf-origin", distribution: arn, cf_origin: { behaviour: "/app/*", now: "blue", target: "green", etag: "E2" } }),
+        );
+        expect(words.headline).toBe(`Switch behaviour /app/* of distribution ${arn} (changed with account 999999999999) from origin blue to origin green`);
+        expect(words.details.join(" ")).toContain("Restore points it back");
+        const same = describeStep(
+          step({ use: "cf-origin", distribution: arn, cf_origin: { behaviour: "default", now: "green", target: "green", etag: "E2", unchanged: true } }),
+        );
+        expect(same.headline).toBe('The behaviour already uses origin "green"; the step changes nothing');
+        const restore = describeStep(
+          step({ use: "restore-cf-origin", distribution: arn, restore_cf_origin: { source_run: 7, source_step: "switch", behaviour: "/app/*", back_to: "blue", set_origin: "green", etag: "E3" } }),
+        );
+        expect(restore.headline).toBe(`Point behaviour /app/* of distribution ${arn} back at origin blue`);
+        expect(restore.details).toEqual(["Run #7 switched it to origin green.", "If somebody switched it since, it is left as it is."]);
+      },
+    ],
+    [
+      "says origin group beside an id that is one",
+      () => {
+        const arn = "arn:aws:cloudfront::999999999999:distribution/E1";
+        const words = describeStep(
+          step({ use: "cf-origin", distribution: arn, cf_origin: { behaviour: "default", now: "og-blue", target: "green", etag: "E2", now_group: true } }),
+        );
+        expect(words.headline).toContain("from origin og-blue (origin group) to origin green");
+        const back = describeStep(
+          step({ use: "restore-cf-origin", distribution: arn, restore_cf_origin: { source_run: 7, source_step: "s", behaviour: "default", back_to: "og-blue", set_origin: "green", etag: "E3", back_to_group: true } }),
+        );
+        expect(back.headline).toContain("back at origin og-blue (origin group)");
+      },
+    ],
+  ])("%s", (_name, check) => check());
 
-  it("keeps every brace of a nested body that reads an output", () => {
-    const nested = describeStep(
-      step({ use: "http-request", method: "POST", url: "https://x.example.com/w", body: '{"a":{"id":"{steps.b.id}"}}', fill_in: ["body"], expect_status: 200 }),
-    );
-    expect(nested.details).toContain('Body: {"a":{"id":"{steps.b.id}"}}');
-  });
-
-  it("says status 200 when an http-request sets no expect_status", () => {
-    const defaulted = describeStep(step({ use: "http-request", method: "GET", url: "https://x.example.com/w" }));
-    expect(defaulted.details).toContain("Expected: status 200.");
-  });
-
-  it("quotes the expected text as a JSON string", () => {
-    const quoted = describeStep(
-      step({ use: "http-request", method: "GET", url: "https://x.example.com/w", expect_status: 200, expect_text: 'say "ok"' }),
-    );
-    expect(quoted.details).toContain('Expected: status 200 and the answer contains "say \\"ok\\"".');
-  });
-
-  it("words a switch of an origin, one that changes nothing and its restore", () => {
-    const arn = "arn:aws:cloudfront::999999999999:distribution/E1";
-    const words = describeStep(
-      step({ use: "cf-origin", distribution: arn, cf_origin: { behaviour: "/app/*", now: "blue", target: "green", etag: "E2" } }),
-    );
-    expect(words.headline).toBe(`Switch behaviour /app/* of distribution ${arn} (changed with account 999999999999) from origin blue to origin green`);
-    expect(words.details.join(" ")).toContain("Restore points it back");
-    const same = describeStep(
-      step({ use: "cf-origin", distribution: arn, cf_origin: { behaviour: "default", now: "green", target: "green", etag: "E2", unchanged: true } }),
-    );
-    expect(same.headline).toBe('The behaviour already uses origin "green"; the step changes nothing');
-    const restore = describeStep(
-      step({ use: "restore-cf-origin", distribution: arn, restore_cf_origin: { source_run: 7, source_step: "switch", behaviour: "/app/*", back_to: "blue", set_origin: "green", etag: "E3" } }),
-    );
-    expect(restore.headline).toBe(`Point behaviour /app/* of distribution ${arn} back at origin blue`);
-    expect(restore.details).toEqual(["Run #7 switched it to origin green.", "If somebody switched it since, it is left as it is."]);
-  });
-
-  it("says origin group beside an id that is one", () => {
-    const arn = "arn:aws:cloudfront::999999999999:distribution/E1";
-    const words = describeStep(
-      step({ use: "cf-origin", distribution: arn, cf_origin: { behaviour: "default", now: "og-blue", target: "green", etag: "E2", now_group: true } }),
-    );
-    expect(words.headline).toContain("from origin og-blue (origin group) to origin green");
-    const back = describeStep(
-      step({ use: "restore-cf-origin", distribution: arn, restore_cf_origin: { source_run: 7, source_step: "s", behaviour: "default", back_to: "og-blue", set_origin: "green", etag: "E3", back_to_group: true } }),
-    );
-    expect(back.headline).toContain("back at origin og-blue (origin group)");
-  });
-
-  it("words a workflow start with the repository, ref and filled-in inputs, and says it is never started twice", () => {
-    const words = describeStep(
-      step({ use: "github-workflow", repo: "example-org/e2e", workflow: "smoke.yml", ref: "release/1.2", inputs: { version: "1.2.3", env: "prod" } }),
-    );
-    expect(words.headline).toBe("Start workflow smoke.yml of example-org/e2e at release/1.2 and wait for its run");
-    expect(words.details).toEqual([
-      "Inputs: env=prod, version=1.2.3",
-      "Only a run that ends in success passes. A start that got no answer is never sent again, and Restore does not cover it.",
-    ]);
-  });
-
-  it("words a workflow start without inputs", () => {
-    const words = describeStep(step({ use: "github-workflow", repo: "example-org/e2e", workflow: "smoke.yml", ref: "main" }));
-    expect(words.details[0]).toBe("No inputs.");
-  });
+  it.each<[string, () => void]>([
+    [
+      "words a workflow start with the repository, ref and filled-in inputs, and says it is never started twice",
+      () => {
+        const words = describeStep(
+          step({ use: "github-workflow", repo: "example-org/e2e", workflow: "smoke.yml", ref: "release/1.2", inputs: { version: "1.2.3", env: "prod" } }),
+        );
+        expect(words.headline).toBe("Start workflow smoke.yml of example-org/e2e at release/1.2 and wait for its run");
+        expect(words.details).toEqual([
+          "Inputs: env=prod, version=1.2.3",
+          "Only a run that ends in success passes. A start that got no answer is never sent again, and Restore does not cover it.",
+        ]);
+      },
+    ],
+    [
+      "words a workflow start without inputs",
+      () => {
+        const words = describeStep(step({ use: "github-workflow", repo: "example-org/e2e", workflow: "smoke.yml", ref: "main" }));
+        expect(words.details[0]).toBe("No inputs.");
+      },
+    ],
+  ])("%s", (_name, check) => check());
 
   it("words a restore of an alias and says it leaves a moved alias alone", () => {
     const words = describeStep(
@@ -820,74 +845,88 @@ describe("describeStep for the route53-record steps", () => {
     );
   });
 
-  it("says a weight step that changes nothing names the record, zone and account, and lists every set unchanged", () => {
-    const words = describeStep(
-      step({ route53: { ...zone, mode: "weights", unchanged: true, set_identifiers: ["blue", "green"], others: [{ set_identifier: "blue", weight: 0 }, { set_identifier: "green", weight: 100 }] } }),
-    );
-    expect(words.headline).toBe(
-      "The record already has these weights; the step changes nothing: record app.example.com (A) in zone example.com (Z1, public) (changed with account 999999999999)",
-    );
-    expect(words.table).toEqual({
-      columns: ["Set identifier", "Now", "After"],
-      rows: [
-        ["blue", "0", "unchanged"],
-        ["green", "100", "unchanged"],
-      ],
-    });
-    expect(words.details).toEqual(["Not covered by Restore."]);
-  });
-
-  it("says an alias step that changes nothing names the target it already has", () => {
-    const target = { dns_name: "green.elb.example.com", hosted_zone_id: "Z2", evaluate_target_health: false };
-    const words = describeStep(
-      step({ route53: { ...zone, mode: "alias", unchanged: true, changes: [{ before: { alias_target: target }, after: { alias_target: target } }] } }),
-    );
-    expect(words.headline).toBe('The record already points at "green.elb.example.com"; the step changes nothing');
-    expect(words.details).toEqual(["Not covered by Restore."]);
-  });
-
-  it("words a restore of a record: the run it undoes and what it puts back", () => {
-    const words = describeStep(
-      step({
-        use: "restore-route53-record",
-        route53: {
-          ...zone,
-          mode: "weights",
-          changes: [
-            { before: { set_identifier: "blue", weight: 0 }, after: { set_identifier: "blue", weight: 100 } },
-            { before: { set_identifier: "green", weight: 100 }, after: { set_identifier: "green", weight: 0 } },
+  it.each<[string, () => void]>([
+    [
+      "says a weight step that changes nothing names the record, zone and account, and lists every set unchanged",
+      () => {
+        const words = describeStep(
+          step({ route53: { ...zone, mode: "weights", unchanged: true, set_identifiers: ["blue", "green"], others: [{ set_identifier: "blue", weight: 0 }, { set_identifier: "green", weight: 100 }] } }),
+        );
+        expect(words.headline).toBe(
+          "The record already has these weights; the step changes nothing: record app.example.com (A) in zone example.com (Z1, public) (changed with account 999999999999)",
+        );
+        expect(words.table).toEqual({
+          columns: ["Set identifier", "Now", "After"],
+          rows: [
+            ["blue", "0", "unchanged"],
+            ["green", "100", "unchanged"],
           ],
-          set_identifiers: ["blue", "green"],
-        },
-        restore_route53: { source_run: 7, source_step: "shift" },
-      }),
-    );
-    expect(words.headline).toBe("Put record app.example.com (A) in zone example.com (Z1, public) back as it was before run #7 (changed with account 999999999999)");
-    expect(words.table).toEqual({
-      columns: ["Set identifier", "Now", "After"],
-      rows: [
-        ["blue", "0", "100"],
-        ["green", "100", "0"],
-      ],
-    });
-    expect(words.details).toEqual(["The plan fails, and nothing is touched, if the record changed since run #7."]);
-  });
+        });
+        expect(words.details).toEqual(["Not covered by Restore."]);
+      },
+    ],
+    [
+      "says an alias step that changes nothing names the target it already has",
+      () => {
+        const target = { dns_name: "green.elb.example.com", hosted_zone_id: "Z2", evaluate_target_health: false };
+        const words = describeStep(
+          step({ route53: { ...zone, mode: "alias", unchanged: true, changes: [{ before: { alias_target: target }, after: { alias_target: target } }] } }),
+        );
+        expect(words.headline).toBe('The record already points at "green.elb.example.com"; the step changes nothing');
+        expect(words.details).toEqual(["Not covered by Restore."]);
+      },
+    ],
+  ])("%s", (_name, check) => check());
 
-  it("words a restore of an alias target: the target it has now, then the one it goes back to", () => {
-    const target = (dns: string) => ({ dns_name: dns, hosted_zone_id: "Z2", evaluate_target_health: false });
-    const words = describeStep(
-      step({
-        use: "restore-route53-record",
-        route53: {
-          ...zone,
-          mode: "alias",
-          changes: [{ before: { alias_target: target("green.elb.example.com") }, after: { alias_target: target("blue.elb.example.com") } }],
-        },
-        restore_route53: { source_run: 7, source_step: "shift" },
-      }),
-    );
-    expect(words.details[0]).toBe('Points at "green.elb.example.com" now, "blue.elb.example.com" after.');
-  });
+  it.each<[string, () => void]>([
+    [
+      "words a restore of a record: the run it undoes and what it puts back",
+      () => {
+        const words = describeStep(
+          step({
+            use: "restore-route53-record",
+            route53: {
+              ...zone,
+              mode: "weights",
+              changes: [
+                { before: { set_identifier: "blue", weight: 0 }, after: { set_identifier: "blue", weight: 100 } },
+                { before: { set_identifier: "green", weight: 100 }, after: { set_identifier: "green", weight: 0 } },
+              ],
+              set_identifiers: ["blue", "green"],
+            },
+            restore_route53: { source_run: 7, source_step: "shift" },
+          }),
+        );
+        expect(words.headline).toBe("Put record app.example.com (A) in zone example.com (Z1, public) back as it was before run #7 (changed with account 999999999999)");
+        expect(words.table).toEqual({
+          columns: ["Set identifier", "Now", "After"],
+          rows: [
+            ["blue", "0", "100"],
+            ["green", "100", "0"],
+          ],
+        });
+        expect(words.details).toEqual(["The plan fails, and nothing is touched, if the record changed since run #7."]);
+      },
+    ],
+    [
+      "words a restore of an alias target: the target it has now, then the one it goes back to",
+      () => {
+        const target = (dns: string) => ({ dns_name: dns, hosted_zone_id: "Z2", evaluate_target_health: false });
+        const words = describeStep(
+          step({
+            use: "restore-route53-record",
+            route53: {
+              ...zone,
+              mode: "alias",
+              changes: [{ before: { alias_target: target("green.elb.example.com") }, after: { alias_target: target("blue.elb.example.com") } }],
+            },
+            restore_route53: { source_run: 7, source_step: "shift" },
+          }),
+        );
+        expect(words.details[0]).toBe('Points at "green.elb.example.com" now, "blue.elb.example.com" after.');
+      },
+    ],
+  ])("%s", (_name, check) => check());
 });
 
 describe("batchPlanText", () => {

@@ -14,28 +14,27 @@ const step = (name: string, ...needs: string[]) => ({
 });
 
 describe("computeColumns", () => {
-  it("puts a step that waits for nothing in column 0", () => {
-    expect([...computeColumns([step("a")])]).toEqual([["a", 0]]);
-  });
-
-  it("puts each step of a chain one column after the one it waits for", () => {
-    const columns = computeColumns([step("a"), step("b", "a"), step("c", "b")]);
-    expect([columns.get("a"), columns.get("b"), columns.get("c")]).toEqual([0, 1, 2]);
-  });
-
-  it("puts a join one column after the deepest step it waits for", () => {
-    const columns = computeColumns([
-      step("a"),
-      step("b", "a"),
-      step("c"),
-      step("join", "c", "b"),
-    ]);
-    expect(columns.get("join")).toBe(2);
-  });
-
-  it("puts every step of a fan-out in the same column", () => {
-    const columns = computeColumns([step("a"), step("x", "a"), step("y", "a"), step("z", "a")]);
-    expect([columns.get("x"), columns.get("y"), columns.get("z")]).toEqual([1, 1, 1]);
+  it.each([
+    ["puts a step that waits for nothing in column 0", [step("a")], { a: 0 }],
+    [
+      "puts each step of a chain one column after the one it waits for",
+      [step("a"), step("b", "a"), step("c", "b")],
+      { a: 0, b: 1, c: 2 },
+    ],
+    [
+      "puts a join one column after the deepest step it waits for",
+      [step("a"), step("b", "a"), step("c"), step("join", "c", "b")],
+      { join: 2 },
+    ],
+    [
+      "puts every step of a fan-out in the same column",
+      [step("a"), step("x", "a"), step("y", "a"), step("z", "a")],
+      { x: 1, y: 1, z: 1 },
+    ],
+  ] as [string, ReturnType<typeof step>[], Record<string, number>][])("%s", (_name, steps, expected) => {
+    const columns = computeColumns(steps);
+    for (const [name, column] of Object.entries(expected)) expect(columns.get(name)).toBe(column);
+    if (steps.length === 1) expect([...columns]).toEqual([["a", 0]]);
   });
 
   it("does not depend on the order the steps are listed in", () => {

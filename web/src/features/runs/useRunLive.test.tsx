@@ -86,12 +86,31 @@ describe('useRunLive on a finished run', () => {
     expect(result.current.lines[1]?.legId).toBe(10901)
   })
 
-  it('makes no log request and reports no-access when logs are not wanted', async () => {
-    const { result } = renderHook(() => useRunLive(runIds.succeeded, { logs: false }), { wrapper })
-    await waitFor(() => expect(result.current.run).toBeDefined())
-    expect(result.current.connection).toBe('no-access')
-    expect(logRequests(runIds.succeeded)).toHaveLength(0)
-  })
+  it.each<[string, () => void]>([
+    [
+      'makes no log request and reports no-access when logs are not wanted',
+      async () => {
+        const { result } = renderHook(() => useRunLive(runIds.succeeded, { logs: false }), { wrapper })
+        await waitFor(() => expect(result.current.run).toBeDefined())
+        expect(result.current.connection).toBe('no-access')
+        expect(logRequests(runIds.succeeded)).toHaveLength(0)
+      },
+    ],
+    [
+      'opens the stream but ignores log events and makes no log request when logs are not wanted',
+      async () => {
+        const { result } = await watchActiveRun(runIds.running, false)
+        const source = eventSources.last()!
+        act(() => {
+          source.emit('state', stateEventOf(runIds.running))
+          source.emit('log', page([line(0, 1)]), 'c1')
+        })
+        expect(result.current.lines).toHaveLength(0)
+        expect(result.current.connection).toBe('no-access')
+        expect(logRequests(runIds.running)).toHaveLength(0)
+      },
+    ],
+  ])('%s', (_name, check) => check());
 
   it('sets the error, and opens no stream, when the run itself is refused', async () => {
     failNext('GET', `/api/v1/runs/${runIds.running}`, 403, 'forbidden')
@@ -153,35 +172,42 @@ describe('useRunLive on an active run', () => {
     expect(result.current.lines).toHaveLength(3)
   })
 
-  it('shows reconnecting after the connection drops, then live again, with no line repeated or lost', async () => {
-    const { result } = await watchActiveRun(runIds.running)
-    const source = eventSources.last()!
-    act(() => {
-      source.open()
-      source.emit('log', page([line(0, 1), line(10401, 1)]), 'c2')
-    })
-    expect(result.current.connection).toBe('live')
+  it.each<[string, () => void]>([
+    [
+      'shows reconnecting after the connection drops, then live again, with no line repeated or lost',
+      async () => {
+        const { result } = await watchActiveRun(runIds.running)
+        const source = eventSources.last()!
+        act(() => {
+          source.open()
+          source.emit('log', page([line(0, 1), line(10401, 1)]), 'c2')
+        })
+        expect(result.current.connection).toBe('live')
 
-    act(() => source.drop())
-    expect(result.current.connection).toBe('reconnecting')
+        act(() => source.drop())
+        expect(result.current.connection).toBe('reconnecting')
 
-    // The browser reconnects the same EventSource; the server resends from the cursor and may repeat a line.
-    act(() => {
-      source.open()
-      source.emit('log', page([line(10401, 1), line(10401, 2)]), 'c3')
-    })
-    expect(result.current.connection).toBe('live')
-    expect(result.current.lines.map((l) => `${l.legId}/${l.seq}`)).toEqual(['0/1', '10401/1', '10401/2'])
-  })
-
-  it('shows live again on the next event even without an open event', async () => {
-    const { result } = await watchActiveRun(runIds.running)
-    const source = eventSources.last()!
-    act(() => source.drop())
-    expect(result.current.connection).toBe('reconnecting')
-    act(() => source.emit('state', stateEventOf(runIds.running)))
-    expect(result.current.connection).toBe('live')
-  })
+        // The browser reconnects the same EventSource; the server resends from the cursor and may repeat a line.
+        act(() => {
+          source.open()
+          source.emit('log', page([line(10401, 1), line(10401, 2)]), 'c3')
+        })
+        expect(result.current.connection).toBe('live')
+        expect(result.current.lines.map((l) => `${l.legId}/${l.seq}`)).toEqual(['0/1', '10401/1', '10401/2'])
+      },
+    ],
+    [
+      'shows live again on the next event even without an open event',
+      async () => {
+        const { result } = await watchActiveRun(runIds.running)
+        const source = eventSources.last()!
+        act(() => source.drop())
+        expect(result.current.connection).toBe('reconnecting')
+        act(() => source.emit('state', stateEventOf(runIds.running)))
+        expect(result.current.connection).toBe('live')
+      },
+    ],
+  ])('%s', (_name, check) => check());
 
   it('opens a new stream from the last cursor when the browser gives up', async () => {
     const { result } = await watchActiveRun(runIds.running)
@@ -372,18 +398,6 @@ describe('useRunLive on an active run', () => {
     const source = eventSources.last()!
     unmount()
     expect(source.closed).toBe(true)
-  })
-
-  it('opens the stream but ignores log events and makes no log request when logs are not wanted', async () => {
-    const { result } = await watchActiveRun(runIds.running, false)
-    const source = eventSources.last()!
-    act(() => {
-      source.emit('state', stateEventOf(runIds.running))
-      source.emit('log', page([line(0, 1)]), 'c1')
-    })
-    expect(result.current.lines).toHaveLength(0)
-    expect(result.current.connection).toBe('no-access')
-    expect(logRequests(runIds.running)).toHaveLength(0)
   })
 
   it('keeps the newest 20,000 lines and says it dropped the rest', async () => {

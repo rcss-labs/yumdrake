@@ -184,48 +184,63 @@ describe("greying the versions a requires entry refuses", () => {
   const changeService = async (service: string) =>
     userEvent.click(screen.getByRole("button", { name: `Change version of ${service}` }));
 
-  it("greys a group version a selected service refuses, keeps the order, and leaves it selectable", async () => {
-    serveVersions(refusedBackend, [note]);
-    renderRunTab();
-    await screen.findByRole("checkbox", { name: /Portal services/ });
-    await openGroupVersion();
-    const refused = groupOption("1.9.4 (newest)");
-    expect(refused).toHaveClass("run-option-refused");
-    expect(refused).toHaveAttribute("title", refusalReason);
-    expect(refused).not.toHaveAttribute("aria-disabled");
-    expect(groupOption("1.9.3")).not.toHaveClass("run-option-refused");
-    const order = within(screen.getByRole("listbox")).getAllByRole("option").map((option) => option.textContent);
-    expect(order).toEqual(["Choose a version", "1.9.4 (newest)", "1.9.3"]);
-  });
+  it.each<[string, () => void]>([
+    [
+      "greys a group version a selected service refuses, keeps the order, and leaves it selectable",
+      async () => {
+        serveVersions(refusedBackend, [note]);
+        renderRunTab();
+        await screen.findByRole("checkbox", { name: /Portal services/ });
+        await openGroupVersion();
+        const refused = groupOption("1.9.4 (newest)");
+        expect(refused).toHaveClass("run-option-refused");
+        expect(refused).toHaveAttribute("title", refusalReason);
+        expect(refused).not.toHaveAttribute("aria-disabled");
+        expect(groupOption("1.9.3")).not.toHaveClass("run-option-refused");
+        const order = within(screen.getByRole("listbox")).getAllByRole("option").map((option) => option.textContent);
+        expect(order).toEqual(["Choose a version", "1.9.4 (newest)", "1.9.3"]);
+      },
+    ],
+    [
+      "greys the refused version in the override list of that service with its reason as title",
+      async () => {
+        serveVersions(refusedBackend, [note]);
+        renderRunTab();
+        await screen.findByRole("checkbox", { name: /Portal services/ });
+        await changeService("backend-api");
+        await userEvent.click(screen.getByRole("combobox", { name: "Version for backend-api" }));
+        const refused = within(screen.getByRole("listbox")).getByRole("option", { name: "1.9.4" });
+        expect(refused).toHaveClass("run-option-refused");
+        expect(refused).toHaveAttribute("title", refusalReason);
+        expect(refused).not.toHaveAttribute("aria-disabled");
+      },
+    ],
+  ])("%s", (_name, check) => check());
 
-  it("does not grey a group version when the refused service is given its own version", async () => {
-    serveVersions(refusedBackend, [note]);
-    renderRunTab();
-    await screen.findByRole("checkbox", { name: /Portal services/ });
-    await changeService("backend-api");
-    await chooseOption(userEvent, screen.getByRole("combobox", { name: "Version for backend-api" }), "1.9.3");
-    await openGroupVersion();
-    expect(groupOption("1.9.4 (newest)")).not.toHaveClass("run-option-refused");
-  });
+  it.each<[string, () => void]>([
+    [
+      "does not grey a group version when the refused service is given its own version",
+      async () => {
+        serveVersions(refusedBackend, [note]);
+        renderRunTab();
+        await screen.findByRole("checkbox", { name: /Portal services/ });
+        await changeService("backend-api");
+        await chooseOption(userEvent, screen.getByRole("combobox", { name: "Version for backend-api" }), "1.9.3");
+        await openGroupVersion();
+        expect(groupOption("1.9.4 (newest)")).not.toHaveClass("run-option-refused");
+      },
+    ],
+    [
+      "does not grey a version in another service's override list",
+      async () => {
+        serveVersions(refusedBackend, [note]);
+        renderRunTab();
+        await screen.findByRole("checkbox", { name: /Portal services/ });
+        await changeService("billing");
+        await userEvent.click(screen.getByRole("combobox", { name: "Version for billing" }));
+        expect(within(screen.getByRole("listbox")).getByRole("option", { name: "1.9.4" })).not.toHaveClass("run-option-refused");
+      },
+    ],
+  ])("%s", (_name, check) => check());
 
-  it("greys the refused version in the override list of that service with its reason as title", async () => {
-    serveVersions(refusedBackend, [note]);
-    renderRunTab();
-    await screen.findByRole("checkbox", { name: /Portal services/ });
-    await changeService("backend-api");
-    await userEvent.click(screen.getByRole("combobox", { name: "Version for backend-api" }));
-    const refused = within(screen.getByRole("listbox")).getByRole("option", { name: "1.9.4" });
-    expect(refused).toHaveClass("run-option-refused");
-    expect(refused).toHaveAttribute("title", refusalReason);
-    expect(refused).not.toHaveAttribute("aria-disabled");
-  });
-
-  it("does not grey a version in another service's override list", async () => {
-    serveVersions(refusedBackend, [note]);
-    renderRunTab();
-    await screen.findByRole("checkbox", { name: /Portal services/ });
-    await changeService("billing");
-    await userEvent.click(screen.getByRole("combobox", { name: "Version for billing" }));
-    expect(within(screen.getByRole("listbox")).getByRole("option", { name: "1.9.4" })).not.toHaveClass("run-option-refused");
-  });
 });
