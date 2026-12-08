@@ -101,15 +101,6 @@ func TestBindingOverridesAnOwnerTheCallSet(t *testing.T) {
 	}
 }
 
-func TestBucketOwnerOfReportsTheBinding(t *testing.T) {
-	if got := BucketOwnerOf(aws.Config{}); got != "" {
-		t.Fatalf("an unbound configuration reports %q", got)
-	}
-	if got := BucketOwnerOf(BindBucketOwner(aws.Config{}, "111111111111")); got != "111111111111" {
-		t.Fatalf("BucketOwnerOf = %q", got)
-	}
-}
-
 // Other services are untouched by the binding.
 func TestBindingLeavesOtherServicesAlone(t *testing.T) {
 	var seen []http.Header

@@ -23,37 +23,49 @@ func loadBoth(t *testing.T, env map[string]string) (Orchestrator, Runner) {
 	return orch, run
 }
 
-func TestValkeyAuthDefaults(t *testing.T) {
+func TestValkeyAuthFields(t *testing.T) {
 	t.Parallel()
-	// Only dev may go without a password.
-	env := requiredEnv()
-	delete(env, "YUMDRAKE_VALKEY_PASSWORD")
-	env["YUMDRAKE_ENV"] = "dev"
-	env["YUMDRAKE_PUBLIC_URL"] = "http://localhost:8080"
-	orch, run := loadBoth(t, env)
-	for name, c := range map[string]Common{"orchestrator": orch.Common, "runner": run.Common} {
-		if c.ValkeyPassword.Reveal() != "" {
-			t.Errorf("%s: ValkeyPassword is set by default", name)
-		}
-		if c.ValkeyTLS {
-			t.Errorf("%s: ValkeyTLS is true by default", name)
-		}
+	cases := []struct {
+		name         string
+		env          func() map[string]string
+		wantPassword string
+		wantTLS      bool
+	}{
+		{
+			// Only dev may go without a password.
+			name: "defaults in dev without a password",
+			env: func() map[string]string {
+				env := requiredEnv()
+				delete(env, "YUMDRAKE_VALKEY_PASSWORD")
+				env["YUMDRAKE_ENV"] = "dev"
+				env["YUMDRAKE_PUBLIC_URL"] = "http://localhost:8080"
+				return env
+			},
+		},
+		{
+			name: "password and TLS carried over",
+			env: func() map[string]string {
+				env := requiredEnv()
+				env["YUMDRAKE_VALKEY_PASSWORD"] = testValkeyPassword
+				env["YUMDRAKE_VALKEY_TLS"] = "true"
+				return env
+			},
+			wantPassword: testValkeyPassword,
+			wantTLS:      true,
+		},
 	}
-}
-
-func TestValkeyAuthValuesCarriedOver(t *testing.T) {
-	t.Parallel()
-	env := requiredEnv()
-	env["YUMDRAKE_VALKEY_PASSWORD"] = testValkeyPassword
-	env["YUMDRAKE_VALKEY_TLS"] = "true"
-	orch, run := loadBoth(t, env)
-	for name, c := range map[string]Common{"orchestrator": orch.Common, "runner": run.Common} {
-		if c.ValkeyPassword.Reveal() != testValkeyPassword {
-			t.Errorf("%s: password not carried over", name)
-		}
-		if !c.ValkeyTLS {
-			t.Errorf("%s: ValkeyTLS = false, want true", name)
-		}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			orch, run := loadBoth(t, tc.env())
+			for name, c := range map[string]Common{"orchestrator": orch.Common, "runner": run.Common} {
+				if c.ValkeyPassword.Reveal() != tc.wantPassword {
+					t.Errorf("%s: ValkeyPassword = %q, want %q", name, c.ValkeyPassword.Reveal(), tc.wantPassword)
+				}
+				if c.ValkeyTLS != tc.wantTLS {
+					t.Errorf("%s: ValkeyTLS = %v, want %v", name, c.ValkeyTLS, tc.wantTLS)
+				}
+			}
+		})
 	}
 }
 

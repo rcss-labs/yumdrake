@@ -21,18 +21,3 @@ func TestValkeyPasswordIsRequiredOutsideDev(t *testing.T) {
 		}
 	}
 }
-
-func TestValkeyPasswordIsOptionalInDev(t *testing.T) {
-	t.Parallel()
-	env := requiredEnv()
-	delete(env, "YUMDRAKE_VALKEY_PASSWORD")
-	env["YUMDRAKE_ENV"] = "dev"
-	// Dev accepts the public local keys; the public URL must be on localhost.
-	env["YUMDRAKE_PUBLIC_URL"] = "http://localhost:8080"
-	if _, err := LoadOrchestrator(envFrom(env)); err != nil {
-		t.Errorf("orchestrator in dev without a Valkey password: %v", err)
-	}
-	if _, err := LoadRunner(runnerEnvFrom(env)); err != nil {
-		t.Errorf("runner in dev without a Valkey password: %v", err)
-	}
-}

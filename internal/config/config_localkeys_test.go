@@ -119,46 +119,52 @@ func TestLocalKeysWrongCombinations(t *testing.T) {
 }
 
 func TestLocalKeysPublicDemoValuesRefusedOutsideDev(t *testing.T) {
-	demo := map[string]string{
-		varOrchestratorKey: DemoSecretKey,
-		varSharedKey:       DemoSharedSecretKey,
-		varDeployPublicKey: DemoDeployPublicKey,
-		varRunnerKey:       DemoRunnerSecretKey,
+	// The orchestrator's variable also refuses the dev-compose key, and a
+	// private key in it is allowed outside dev.
+	values := []struct {
+		label, variable, value string
+		public                 bool
+	}{
+		{"demo", varOrchestratorKey, DemoSecretKey, true},
+		{"dev compose", varOrchestratorKey, DevComposeSecretKey, true},
+		{"private", varOrchestratorKey, validSecretKey, false},
+		{"demo", varSharedKey, DemoSharedSecretKey, true},
+		{"demo", varDeployPublicKey, DemoDeployPublicKey, true},
+		{"demo", varRunnerKey, DemoRunnerSecretKey, true},
 	}
 	for _, service := range []string{"orchestrator", "runner"} {
-		for variable, value := range demo {
-			if (service == "runner" && (variable == varOrchestratorKey || variable == varDeployPublicKey)) ||
-				(service == "orchestrator" && variable == varRunnerKey) {
+		for _, v := range values {
+			if (service == "runner" && (v.variable == varOrchestratorKey || v.variable == varDeployPublicKey)) ||
+				(service == "orchestrator" && v.variable == varRunnerKey) {
 				continue
 			}
 			for _, tc := range []struct {
 				env     string
 				wantErr bool
-			}{{"prod", true}, {"", true}, {"dev", false}} {
-				t.Run(service+"/"+variable+"/env="+tc.env, func(t *testing.T) {
+			}{{"prod", v.public}, {"", v.public}, {"dev", false}} {
+				t.Run(service+"/"+v.label+" "+v.variable+"/env="+tc.env, func(t *testing.T) {
 					env := requiredEnv()
 					env["YUMDRAKE_PUBLIC_URL"] = "http://localhost:18280"
 					if tc.env != "" {
 						env["YUMDRAKE_ENV"] = tc.env
 					}
+					env[v.variable] = v.value
 					var err error
 					if service == "orchestrator" {
-						env[variable] = value
 						_, err = LoadOrchestrator(envFrom(env))
 					} else {
-						env[variable] = value
 						_, err = LoadRunner(runnerEnvFrom(env))
 					}
 					if !tc.wantErr {
 						if err != nil {
-							t.Fatalf("error = %v, want none in dev", err)
+							t.Fatalf("error = %v, want none", err)
 						}
 						return
 					}
-					if err == nil || !strings.Contains(err.Error(), variable) {
-						t.Fatalf("error = %v, want one naming %s", err, variable)
+					if err == nil || !strings.Contains(err.Error(), v.variable) {
+						t.Fatalf("error = %v, want one naming %s", err, v.variable)
 					}
-					if strings.Contains(err.Error(), value) {
+					if strings.Contains(err.Error(), v.value) {
 						t.Errorf("error echoes the value: %v", err)
 					}
 				})

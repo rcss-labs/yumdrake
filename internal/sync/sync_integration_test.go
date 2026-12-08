@@ -653,21 +653,38 @@ func TestMissingConnectionIsASourceError(t *testing.T) {
 	}
 }
 
-func TestMissingAccountsFileIsAProblemNotASourceError(t *testing.T) {
-	t.Parallel()
-	h := newHarness(t)
-	h.configureInventory()
-	h.pushInventory("c1")
-	h.src.remove(invRepo, "c1", invPath+"/accounts.yaml")
-	if err := h.engine.SyncInventory(context.Background()); err != nil {
-		t.Fatalf("SyncInventory: %v", err)
+// A missing inventory input is reported as a problem on the commit, not returned
+// as a source error.
+func TestMissingInventoryInputIsAProblemNotASourceError(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(h *harness)
+	}{
+		{"accounts file missing", func(h *harness) {
+			h.src.remove(invRepo, "c1", invPath+"/accounts.yaml")
+		}},
+		{"inventory directory missing", func(h *harness) {
+			h.src.listErr = fmt.Errorf("github: GET /repos/acme/inventory/git/trees/c1:inv: %w", github.ErrNotFound)
+		}},
 	}
-	if _, ok, _ := store.ActiveSnapshot(context.Background(), h.pool); ok {
-		t.Fatal("nothing should be active")
-	}
-	st := h.status()
-	if st.ProblemsCommit != "c1" || !strings.Contains(problemsText(t, st.Problems), "accounts.yaml") {
-		t.Fatalf("unexpected status: %+v", st)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t)
+			h.configureInventory()
+			h.pushInventory("c1")
+			tc.setup(h)
+			if err := h.engine.SyncInventory(context.Background()); err != nil {
+				t.Fatalf("SyncInventory: %v, want a problem rather than a source error", err)
+			}
+			if _, ok, _ := store.ActiveSnapshot(context.Background(), h.pool); ok {
+				t.Fatal("nothing should be active")
+			}
+			st := h.status()
+			if st.ProblemsCommit != "c1" || !strings.Contains(problemsText(t, st.Problems), "accounts.yaml") {
+				t.Fatalf("unexpected status: %+v", st)
+			}
+		})
 	}
 }
 
@@ -955,18 +972,29 @@ func TestUnchangedSourceKeepsTheStatus(t *testing.T) {
 	}
 }
 
+// A .yml service file is reported, at the root of services/ and in a nested folder.
 func TestYmlServiceFileIsReportedNotIgnored(t *testing.T) {
-	t.Parallel()
-	h := newHarness(t)
-	h.configureInventory()
-	h.pushInventory("c1")
-	h.src.put(invRepo, "c1", invPath+"/services/payments.yml", fixture(t, "services/orders.yaml"))
-	if err := h.engine.SyncInventory(context.Background()); err != nil {
-		t.Fatalf("SyncInventory: %v", err)
+	cases := []struct {
+		name, path, wantName string
+	}{
+		{"at the services root", invPath + "/services/payments.yml", "services/payments.yml"},
+		{"in a nested folder", invPath + "/services/shop/eu/payments.yml", "services/shop/eu/payments.yml"},
 	}
-	text := problemsText(t, h.status().Problems)
-	if !strings.Contains(text, "services/payments.yml") || !strings.Contains(text, ".yaml extension") {
-		t.Fatalf("problems do not name the .yml file:\n%s", text)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t)
+			h.configureInventory()
+			h.pushInventory("c1")
+			h.src.put(invRepo, "c1", tc.path, fixture(t, "services/orders.yaml"))
+			if err := h.engine.SyncInventory(context.Background()); err != nil {
+				t.Fatalf("SyncInventory: %v", err)
+			}
+			text := problemsText(t, h.status().Problems)
+			if !strings.Contains(text, tc.wantName) || !strings.Contains(text, ".yaml extension") {
+				t.Fatalf("problems do not name the .yml file %s:\n%s", tc.wantName, text)
+			}
+		})
 	}
 }
 
@@ -986,21 +1014,6 @@ func TestServicesInNestedFoldersAreRead(t *testing.T) {
 		if _, ok := inv.Services[name]; !ok {
 			t.Errorf("service %q not in the active inventory; problems: %s", name, h.status().Problems)
 		}
-	}
-}
-
-func TestYmlServiceFileInANestedFolderIsReported(t *testing.T) {
-	t.Parallel()
-	h := newHarness(t)
-	h.configureInventory()
-	h.pushInventory("c1")
-	h.src.put(invRepo, "c1", invPath+"/services/shop/eu/payments.yml", fixture(t, "services/orders.yaml"))
-	if err := h.engine.SyncInventory(context.Background()); err != nil {
-		t.Fatalf("SyncInventory: %v", err)
-	}
-	text := problemsText(t, h.status().Problems)
-	if !strings.Contains(text, "services/shop/eu/payments.yml") || !strings.Contains(text, ".yaml extension") {
-		t.Fatalf("problems do not name the nested .yml file:\n%s", text)
 	}
 }
 
@@ -1059,20 +1072,6 @@ func TestRateLimitEndsTheRoundWithoutMoreGitHubCalls(t *testing.T) {
 	}
 	if calls := h.src.headCallCount() - before; calls != 1 {
 		t.Fatalf("GitHub head lookups = %d, want 1: the round must stop at the rate limit", calls)
-	}
-}
-
-func TestMissingInventoryDirectoryIsAProblemNotASourceError(t *testing.T) {
-	t.Parallel()
-	h := newHarness(t)
-	h.configureInventory()
-	h.pushInventory("c1")
-	h.src.listErr = fmt.Errorf("github: GET /repos/acme/inventory/git/trees/c1:inv: %w", github.ErrNotFound)
-	if err := h.engine.SyncInventory(context.Background()); err != nil {
-		t.Fatalf("SyncInventory: %v, want a problem rather than a source error", err)
-	}
-	if st := h.status(); st.ProblemsCommit != "c1" || !strings.Contains(problemsText(t, st.Problems), "accounts.yaml") {
-		t.Fatalf("unexpected status: %+v", st)
 	}
 }
 
