@@ -215,12 +215,44 @@ func TestAMixedRunIsRestoredServiceByServiceByWhatItDid(t *testing.T) {
 	}
 }
 
-func TestARunThatOnlyDidOtherThingsIsNotRestorable(t *testing.T) {
-	h := newSiteHarness(t, harnessOptions{})
-	source := h.finishedSiteRun(h.starter, Selection{"r": {Services: map[string]string{"misc": ""}}}, []manifest.Service{{Name: "misc", Group: "r"}},
-		[]siteDone{{"misc", "copy", "delete-objects"}})
-	if _, err := h.eng.CreateRestore(context.Background(), h.starter, source.ID, nil, "cli", false); !errors.Is(err, ErrWrongState) {
-		t.Fatalf("CreateRestore of a run that changed nothing it can put back = %v, want ErrWrongState", err)
+func TestARunThatChangedNothingItCanPutBackIsNotRestorable(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(t *testing.T, h *harness) store.Run
+	}{
+		{"only did other things", func(t *testing.T, h *harness) store.Run {
+			return h.finishedSiteRun(h.starter, Selection{"r": {Services: map[string]string{"misc": ""}}}, []manifest.Service{{Name: "misc", Group: "r"}},
+				[]siteDone{{"misc", "copy", "delete-objects"}})
+		}},
+		{"switched no origin", func(t *testing.T, h *harness) store.Run {
+			return h.finishedOriginRun(originARN(testAWSAccount))
+		}},
+		{"deployed a function without an alias", func(t *testing.T, h *harness) store.Run {
+			return h.finishedLambdaRun("update-code")
+		}},
+		{"record change only intended on a failed leg", func(t *testing.T, h *harness) store.Run {
+			source := h.finishedRecordRun(testAWSAccount, recordStep{"publish", 100, 0})
+			h.endRun(source.ID, "failed")
+			leg := h.stepLeg(source.ID, "publish", "web")
+			for _, q := range []string{`UPDATE legs SET state = 'failed' WHERE id = $1`, `UPDATE operations SET state = 'intended' WHERE leg_id = $1`} {
+				if _, err := h.pool.Exec(context.Background(), q, leg.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return source
+		}},
+		{"publish that saved no archive", func(t *testing.T, h *harness) store.Run {
+			return h.stoppedPublish("failed", false)
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newSiteHarness(t, harnessOptions{})
+			source := tc.setup(t, h)
+			if _, err := h.eng.CreateRestore(context.Background(), h.starter, source.ID, nil, "cli", false); !errors.Is(err, ErrWrongState) {
+				t.Fatalf("CreateRestore of a run that changed nothing it can put back = %v, want ErrWrongState", err)
+			}
+		})
 	}
 }
 
@@ -412,14 +444,6 @@ func TestAPublishThatStoppedPartWayIsRestorableOnceTheRunIsFinal(t *testing.T) {
 	}
 	if got := stepNames(h.stepsOf(restore.ID)); !slices.Equal(got, []string{"restore-publish-publish-own"}) {
 		t.Errorf("steps = %v", got)
-	}
-}
-
-func TestAPublishThatSavedNoArchiveChangedNothingAndIsNotRestorable(t *testing.T) {
-	h := newSiteHarness(t, harnessOptions{})
-	source := h.stoppedPublish("failed", false)
-	if _, err := h.eng.CreateRestore(context.Background(), h.starter, source.ID, nil, "cli", false); !errors.Is(err, ErrWrongState) {
-		t.Fatalf("CreateRestore = %v, want ErrWrongState", err)
 	}
 }
 

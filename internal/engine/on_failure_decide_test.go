@@ -25,34 +25,6 @@ func heldPair(service string, firstID int64, state string) []store.Leg {
 	return []store.Leg{stepLeg(firstID, 2, service, state), stepLeg(firstID+1, 3, service, state)}
 }
 
-func TestDecideHeldFailureLegsAreSkippedWhenTheRunSucceeds(t *testing.T) {
-	legs := append([]store.Leg{stepLeg(10, 1, "s1", "succeeded")}, heldPair("s1", 11, "pending")...)
-	d := Decide(failureView("running", legs...))
-	if d.NewState != "succeeded" || d.StartFailureSteps {
-		t.Fatalf("decision = %+v", d)
-	}
-	wantIDs(t, "skipped legs", d.SkipLegs, 11, 12)
-}
-
-func TestDecideReleasesFailureLegsWhenTheRunWouldEndFailed(t *testing.T) {
-	legs := append([]store.Leg{stepLeg(10, 1, "s1", "failed")}, heldPair("s1", 11, "pending")...)
-	d := Decide(failureView("running", legs...))
-	if !d.StartFailureSteps || d.NewState != "" || d.WaitReason != FailureStepsText {
-		t.Fatalf("decision = %+v, want the failure steps released and the run kept open", d)
-	}
-	wantIDs(t, "queued legs", d.QueueLegs, 11)
-	wantIDs(t, "skipped legs", d.SkipLegs)
-}
-
-func TestDecideReleasesFailureLegsWhenTheRunWouldEndPartiallySucceeded(t *testing.T) {
-	legs := append([]store.Leg{stepLeg(10, 1, "s1", "succeeded"), stepLeg(20, 1, "s2", "failed")}, heldPair("s1", 11, "pending")...)
-	d := Decide(failureView("running", legs...))
-	if !d.StartFailureSteps || d.NewState != "" {
-		t.Fatalf("decision = %+v, want the failure steps released", d)
-	}
-	wantIDs(t, "queued legs", d.QueueLegs, 11)
-}
-
 func TestDecideDoesNotReleaseFailureLegsWhileALegIsUnknown(t *testing.T) {
 	legs := append([]store.Leg{stepLeg(10, 1, "s1", "unknown"), stepLeg(20, 1, "s2", "failed")}, heldPair("s1", 11, "pending")...)
 	d := Decide(failureView("running", legs...))

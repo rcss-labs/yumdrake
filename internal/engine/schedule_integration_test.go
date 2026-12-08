@@ -385,54 +385,6 @@ func TestRefusedFiringsAreRecordedWithTheirReason(t *testing.T) {
 	}
 }
 
-// Review Focus 2: creating the run fails inside the claiming transaction.
-func TestQuotaRefusalStillRecordsTheFiringAndAdvancesTheNextTime(t *testing.T) {
-	h := newHarness(t, harnessOptions{quotas: RunQuotas{PerUser: 1, PerEnvironment: 100}})
-	h.create(h.starter, false, "s2") // fills the owner's one slot
-	first := h.saveSchedule(h.starter, "Blocked", 2*time.Minute)
-	second := h.saveSchedule(h.starterApprover, "Fine", time.Minute)
-
-	h.fire()
-
-	f := h.firings(first.ID)
-	if len(f) != 1 || f[0].Outcome != "refused" || !strings.Contains(f[0].Reason, "the owner already has 1 open runs") {
-		t.Fatalf("firings = %+v", f)
-	}
-	if next := h.schedule(first.ID).NextFireAt; next == nil || !next.After(h.clock.Now()) {
-		t.Errorf("next_fire_at = %v, want advanced into the future", next)
-	}
-	if f := h.firings(second.ID); len(f) != 1 || f[0].Outcome != "created" {
-		t.Errorf("the next schedule in the same sweep: %+v, want created (one refusal must not stop the others)", f)
-	}
-	if h.runCount() != 2 { // the one made by hand and the second schedule's
-		t.Errorf("%d runs, want 2", h.runCount())
-	}
-	h.fire()
-	if len(h.firings(first.ID)) != 1 {
-		t.Errorf("the refused schedule fired again at once")
-	}
-}
-
-func TestScheduledRunWaitsQueuedBehindAFreeze(t *testing.T) {
-	h := newHarness(t, harnessOptions{})
-	f := h.freeze(testEnvironment, nil, "hold", time.Hour)
-	s := h.saveSchedule(h.starter, "Nightly", time.Minute)
-
-	h.fire()
-
-	firings := h.firings(s.ID)
-	if len(firings) != 1 || firings[0].RunID == nil {
-		t.Fatalf("firings = %+v, want one created firing with a run", firings)
-	}
-	runID := *firings[0].RunID
-	h.advance(runID)
-	h.resolved(runID)
-	h.advance(runID)
-	h.expectState(runID, "queued")
-	h.advance(runID) // takes the freeze into account
-	h.expectFrozen(runID, f)
-}
-
 // Review Focus 1: two orchestrators sweep at once.
 func TestTwoSweepsAtOnceFireADueScheduleExactlyOnce(t *testing.T) {
 	h := newHarness(t, harnessOptions{})

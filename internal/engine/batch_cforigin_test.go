@@ -40,22 +40,31 @@ func TestCfOriginSharedDistributionAcceptsBatchSizeOne(t *testing.T) {
 	}
 }
 
-func TestCfOriginSharedDistributionRefusesBatchSizeTwo(t *testing.T) {
-	job, inv := batchCFOriginJob(spec.Step{Batch: &spec.Batch{Size: 2}})
-	sel := Selection{"fe": {Services: map[string]string{"site": "", "docs": ""}}}
-	_, problems := Build(job, inv, "dev", sel)
-	want := `services "docs" and "site" use the same distribution in step "switch": set max_parallel: 1 or batch size 1 so they switch one after the other`
-	if !strings.Contains(problems.Error(), want) {
-		t.Errorf("problems = %v, want %q", problems, want)
+func TestCfOriginSharedDistributionRefusesParallelSwitching(t *testing.T) {
+	cases := []struct {
+		name string
+		step spec.Step
+		want string
+	}{
+		{
+			name: "batch size two",
+			step: spec.Step{Batch: &spec.Batch{Size: 2}},
+			want: `services "docs" and "site" use the same distribution in step "switch": set max_parallel: 1 or batch size 1 so they switch one after the other`,
+		},
+		{
+			name: "unlimited",
+			step: spec.Step{},
+			want: `set max_parallel: 1 or batch size 1 so they switch one after the other`,
+		},
 	}
-}
-
-func TestCfOriginSharedDistributionStillRefusesUnlimited(t *testing.T) {
-	job, inv := batchCFOriginJob(spec.Step{})
-	sel := Selection{"fe": {Services: map[string]string{"site": "", "docs": ""}}}
-	_, problems := Build(job, inv, "dev", sel)
-	want := `set max_parallel: 1 or batch size 1 so they switch one after the other`
-	if !strings.Contains(problems.Error(), want) {
-		t.Errorf("problems = %v, want %q", problems, want)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			job, inv := batchCFOriginJob(tc.step)
+			sel := Selection{"fe": {Services: map[string]string{"site": "", "docs": ""}}}
+			_, problems := Build(job, inv, "dev", sel)
+			if !strings.Contains(problems.Error(), tc.want) {
+				t.Errorf("problems = %v, want %q", problems, tc.want)
+			}
+		})
 	}
 }

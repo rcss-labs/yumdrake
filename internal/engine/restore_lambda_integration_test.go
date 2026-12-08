@@ -4,7 +4,6 @@ package engine
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"testing"
 
@@ -59,15 +58,6 @@ func TestAFunctionWhoseAliasWasMovedIsRestorableByAStepOfItsOwnAndLocksTheFuncti
 }
 
 // Without an alias there is no done update-alias operation: nothing records which version was live.
-func TestAFunctionDeployedWithoutAnAliasIsNotRestorable(t *testing.T) {
-	h := newSiteHarness(t, harnessOptions{})
-	source := h.finishedLambdaRun("update-code")
-	_, err := h.eng.CreateRestore(context.Background(), h.starter, source.ID, nil, "cli", false)
-	if !errors.Is(err, ErrWrongState) {
-		t.Fatalf("CreateRestore = %v, want ErrWrongState", err)
-	}
-}
-
 // A takeover that confirmed the alias move by reading it leaves the operation
 // intended on a leg that succeeded: the run is still restorable.
 func TestAFunctionWhoseAliasMoveWasConfirmedByReadingIsRestorable(t *testing.T) {

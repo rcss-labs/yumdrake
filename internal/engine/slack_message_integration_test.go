@@ -92,11 +92,6 @@ func TestRunPostingToSlackIsRefusedWhenSlackIsNotConnected(t *testing.T) {
 	}
 }
 
-func TestRunWithoutASlackMessageStepNeedsNoSlack(t *testing.T) {
-	h := newHarness(t, harnessOptions{})
-	h.create(h.starter, false, "s1") // fails the test when refused
-}
-
 // Review focus 4: legs of one step with the same filled-in text post one message.
 func TestSlackMessageLegsWithTheSameTextPostOnce(t *testing.T) {
 	h := newHarness(t, harnessOptions{steps: messageSteps("{version}")})

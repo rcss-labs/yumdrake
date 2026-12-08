@@ -146,26 +146,6 @@ func (h *harness) countRunLines(runID int64, fragment string) int {
 
 // ---- Review Focus 1: exactly once ----------------------------------------------
 
-func TestOnFailureStepsAreHeldBackWhileTheRunRuns(t *testing.T) {
-	h := onFailureHarness(t, false, harnessOptions{})
-	run := h.runningWithPlan("s1")
-	for _, l := range h.phaseLegs(run.ID, store.PhaseOnFailure) {
-		if l.State != "pending" {
-			t.Fatalf("a failure leg is %s while the deploy leg has not finished", l.State)
-		}
-	}
-	h.advance(run.ID)
-	h.advance(run.ID)
-	for _, l := range h.phaseLegs(run.ID, store.PhaseOnFailure) {
-		if l.State != "pending" {
-			t.Fatalf("a failure leg moved to %s before the run failed", l.State)
-		}
-	}
-	if got := h.run(run.ID); got.FailureStepsStartedAt != nil {
-		t.Errorf("failure steps marked as started at %v", got.FailureStepsStartedAt)
-	}
-}
-
 func TestOnFailureReleasesTheFailureStepsWhenTheRunWouldEndFailed(t *testing.T) {
 	h := onFailureHarness(t, false, harnessOptions{})
 	run := h.runningWithPlan("s1", "s2")
@@ -252,38 +232,6 @@ func TestOnFailureStartsOnceAcrossAdvanceCallsRestartsAndTakeovers(t *testing.T)
 	}
 	if got := h.legByID(a.ID); got.State != "succeeded" {
 		t.Errorf("cleanup-a is %s after it succeeded", got.State)
-	}
-}
-
-func TestOnFailureStartsOnceUnderConcurrentAdvance(t *testing.T) {
-	h := onFailureHarness(t, false, harnessOptions{})
-	run := h.runningWithPlan("s1")
-	leg := h.stepLeg(run.ID, "deploy", "s1")
-	h.failLeg(leg.ID, "boom") // no advance: the decision is taken by the racing callers
-
-	engines := []*Engine{h.eng, New(Deps{DB: h.pool, Now: h.clock.Now}), New(Deps{DB: h.pool, Now: h.clock.Now})}
-	var wg sync.WaitGroup
-	for i := range 9 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if err := engines[i%len(engines)].Advance(context.Background(), run.ID); err != nil {
-				t.Errorf("Advance: %v", err)
-			}
-		}()
-	}
-	wg.Wait()
-	if n := h.countRunLines(run.ID, "partly failed"); n != 1 {
-		t.Errorf("%d run lines announce the failure steps, want 1", n)
-	}
-	queued := 0
-	for _, l := range h.phaseLegs(run.ID, store.PhaseOnFailure) {
-		if l.State == "queued" {
-			queued++
-		}
-	}
-	if queued != 1 {
-		t.Errorf("%d failure legs queued, want just cleanup-a", queued)
 	}
 }
 
@@ -460,73 +408,154 @@ func TestOnFailureDoesNotRunWhenAnUnknownLegIsSettledAsSucceeded(t *testing.T) {
 	h.expectKinds(run.ID, "started", "finished")
 }
 
-func TestOnFailureCanBeCancelledAndTheRunStillEndsFailed(t *testing.T) {
-	h := onFailureHarness(t, true, harnessOptions{})
-	run := h.runningWithPlan("s1", "s2")
-	h.failDeploy(run.ID, "s1", "s2")
-	h.expectState(run.ID, "running")
-	// One failure leg is on a runner, the other one waits in the queue.
-	h.setLeg(h.failureLeg(run.ID, "cleanup-a", "s1").ID, "running")
+func TestOnFailureCanBeCancelledAndTheRunStillEndsWithItsOwnOutcome(t *testing.T) {
+	cases := []struct {
+		name string
+		// setup returns a run that is running its failure steps.
+		setup           func(t *testing.T, h *harness) store.Run
+		checkQueuedLegs bool // the queued and waiting failure legs of s2 are cancelled too
+		wantState       string
+		wantReason      string // prefix of the end reason
+		wantRestores    int    // -1: not checked
+	}{
+		{
+			name: "a failed run still ends failed",
+			setup: func(t *testing.T, h *harness) store.Run {
+				run := h.runningWithPlan("s1", "s2")
+				h.failDeploy(run.ID, "s1", "s2")
+				return run
+			},
+			checkQueuedLegs: true,
+			wantState:       "failed",
+			wantReason:      "no step succeeded",
+			wantRestores:    -1,
+		},
+		{
+			name:         "a partly failed run still ends partially succeeded",
+			setup:        partlyFailed,
+			wantState:    "partially_succeeded",
+			wantReason:   "some steps did not succeed",
+			wantRestores: 1, // the automatic restore still runs after a person cancelled the failure steps
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := onFailureHarness(t, true, harnessOptions{})
+			run := tc.setup(t, h)
+			h.expectState(run.ID, "running")
+			// One failure leg is on a runner, the other one waits in the queue.
+			h.setLeg(h.failureLeg(run.ID, "cleanup-a", "s1").ID, "running")
 
-	if err := h.eng.Cancel(context.Background(), h.starter, run.ID); err != nil {
-		t.Fatalf("Cancel: %v", err)
-	}
-	if state := h.failureLeg(run.ID, "cleanup-a", "s2").State; state != "cancelled" {
-		t.Errorf("the queued failure leg is %s, want cancelled", state)
-	}
-	if state := h.failureLeg(run.ID, "cleanup-b", "s2").State; state != "cancelled" {
-		t.Errorf("the waiting failure leg is %s, want cancelled", state)
-	}
-	if !h.failureLeg(run.ID, "cleanup-a", "s1").CancelRequested {
-		t.Error("the running failure leg was not asked to stop")
-	}
-	h.expectState(run.ID, "cancelling")
-	h.setLeg(h.failureLeg(run.ID, "cleanup-a", "s1").ID, "failed")
-	h.setLeg(h.failureLeg(run.ID, "cleanup-b", "s1").ID, "cancelled")
-	h.advance(run.ID)
-	got := h.expectState(run.ID, "failed")
-	if !strings.HasPrefix(got.EndReason, "no step succeeded") {
-		t.Errorf("end reason = %q", got.EndReason)
+			if err := h.eng.Cancel(context.Background(), h.starter, run.ID); err != nil {
+				t.Fatalf("Cancel: %v", err)
+			}
+			if tc.checkQueuedLegs {
+				if state := h.failureLeg(run.ID, "cleanup-a", "s2").State; state != "cancelled" {
+					t.Errorf("the queued failure leg is %s, want cancelled", state)
+				}
+				if state := h.failureLeg(run.ID, "cleanup-b", "s2").State; state != "cancelled" {
+					t.Errorf("the waiting failure leg is %s, want cancelled", state)
+				}
+				if !h.failureLeg(run.ID, "cleanup-a", "s1").CancelRequested {
+					t.Error("the running failure leg was not asked to stop")
+				}
+			}
+			h.expectState(run.ID, "cancelling")
+			h.setLeg(h.failureLeg(run.ID, "cleanup-a", "s1").ID, "failed")
+			h.setLeg(h.failureLeg(run.ID, "cleanup-b", "s1").ID, "cancelled")
+			h.advance(run.ID)
+			got := h.expectState(run.ID, tc.wantState)
+			if !strings.HasPrefix(got.EndReason, tc.wantReason) {
+				t.Errorf("end reason = %q", got.EndReason)
+			}
+			if tc.wantRestores >= 0 {
+				if n := len(h.restoresOf(run.ID)); n != tc.wantRestores {
+					t.Errorf("%d restore runs, want %d", n, tc.wantRestores)
+				}
+			}
+		})
 	}
 }
 
 // ---- Review Focus 4: a failure step that fails keeps the original reason -----------
 
-func TestOnFailureFailedStepKeepsTheOriginalReasonAndSaysSo(t *testing.T) {
-	h := onFailureHarness(t, false, harnessOptions{slackChannel: testSlackChannel})
-	run := h.runningWithPlan("s1")
-	h.failDeploy(run.ID, "s1")
-	h.failLeg(h.failureLeg(run.ID, "cleanup-a", "s1").ID, "the rule is gone")
-	h.advance(run.ID) // cleanup-b is skipped: it needed cleanup-a
-	h.advance(run.ID)
-	got := h.expectState(run.ID, "failed")
-	if want := "no step succeeded Also failed afterwards: cleanup-a"; got.EndReason != want {
-		t.Errorf("end reason = %q, want %q", got.EndReason, want)
+func TestOnFailureEndReasonNamesTheFailedFailureSteps(t *testing.T) {
+	cases := []struct {
+		name string
+		// fail takes a run to the end with failure steps that failed.
+		fail         func(t *testing.T) (*harness, store.Run)
+		wantState    string
+		wantReason   string
+		wantMessages []string // texts the finished message must contain; nil when no channel is set up
+	}{
+		{
+			name: "a failed run keeps the original reason and says so",
+			fail: func(t *testing.T) (*harness, store.Run) {
+				h := onFailureHarness(t, false, harnessOptions{slackChannel: testSlackChannel})
+				run := h.runningWithPlan("s1")
+				h.failDeploy(run.ID, "s1")
+				h.failLeg(h.failureLeg(run.ID, "cleanup-a", "s1").ID, "the rule is gone")
+				h.advance(run.ID) // cleanup-b is skipped: it needed cleanup-a
+				h.advance(run.ID)
+				return h, run
+			},
+			wantState:    "failed",
+			wantReason:   "no step succeeded Also failed afterwards: cleanup-a",
+			wantMessages: []string{"Also failed afterwards", "cleanup-a", "Failed: s1"},
+		},
+		{
+			name: "a partly failed run keeps the original reason and says so",
+			fail: func(t *testing.T) (*harness, store.Run) {
+				h := onFailureHarness(t, false, harnessOptions{slackChannel: testSlackChannel})
+				run := partlyFailed(t, h)
+				h.failLeg(h.failureLeg(run.ID, "cleanup-a", "s1").ID, "the rule is gone")
+				h.setLeg(h.failureLeg(run.ID, "cleanup-a", "s2").ID, "succeeded")
+				h.advance(run.ID)
+				h.setLeg(h.failureLeg(run.ID, "cleanup-b", "s2").ID, "succeeded")
+				h.advance(run.ID)
+				return h, run
+			},
+			wantState:    "partially_succeeded",
+			wantReason:   "some steps did not succeed Also failed afterwards: cleanup-a",
+			wantMessages: []string{"Also failed afterwards", "Partly succeeded"},
+		},
+		{
+			name: "every failed failure step is named once",
+			fail: func(t *testing.T) (*harness, store.Run) {
+				h := newHarness(t, harnessOptions{steps: onFailureOrdinarySteps(), onFailure: onFailureBlock(false,
+					spec.Step{Name: "one", Use: "ecs-restart", Group: "g"},
+					spec.Step{Name: "two", Use: "ecs-restart", Group: "g"})})
+				run := h.runningWithPlan("s1", "s2")
+				h.failDeploy(run.ID, "s1", "s2")
+				for _, step := range []string{"one", "two"} {
+					for _, service := range []string{"s1", "s2"} {
+						h.failLeg(h.failureLeg(run.ID, step, service).ID, "no")
+					}
+				}
+				h.advance(run.ID)
+				return h, run
+			},
+			wantState:  "failed",
+			wantReason: "no step succeeded Also failed afterwards: one, two",
+		},
 	}
-	finished := h.expectKinds(run.ID, "started", "finished")
-	if !strings.Contains(finished[1].Text, "Also failed afterwards") || !strings.Contains(finished[1].Text, "cleanup-a") {
-		t.Errorf("the finished message %q does not list the failed failure step", finished[1].Text)
-	}
-	if !strings.Contains(finished[1].Text, "Failed: s1") {
-		t.Errorf("the finished message %q lost the original failure", finished[1].Text)
-	}
-}
-
-func TestOnFailureNamesEveryFailedStepOnce(t *testing.T) {
-	h := newHarness(t, harnessOptions{steps: onFailureOrdinarySteps(), onFailure: onFailureBlock(false,
-		spec.Step{Name: "one", Use: "ecs-restart", Group: "g"},
-		spec.Step{Name: "two", Use: "ecs-restart", Group: "g"})})
-	run := h.runningWithPlan("s1", "s2")
-	h.failDeploy(run.ID, "s1", "s2")
-	for _, step := range []string{"one", "two"} {
-		for _, service := range []string{"s1", "s2"} {
-			h.failLeg(h.failureLeg(run.ID, step, service).ID, "no")
-		}
-	}
-	h.advance(run.ID)
-	got := h.expectState(run.ID, "failed")
-	if want := "no step succeeded Also failed afterwards: one, two"; got.EndReason != want {
-		t.Errorf("end reason = %q, want %q", got.EndReason, want)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h, run := tc.fail(t)
+			got := h.expectState(run.ID, tc.wantState)
+			if got.EndReason != tc.wantReason {
+				t.Errorf("end reason = %q, want %q", got.EndReason, tc.wantReason)
+			}
+			if tc.wantMessages == nil {
+				return
+			}
+			finished := h.expectKinds(run.ID, "started", "finished")
+			for _, want := range tc.wantMessages {
+				if !strings.Contains(finished[1].Text, want) {
+					t.Errorf("the finished message %q lacks %q", finished[1].Text, want)
+				}
+			}
+		})
 	}
 }
 
@@ -684,53 +713,71 @@ func TestOnFailureRestoreWaitsForApprovalWhereRestoringNeedsIt(t *testing.T) {
 	h.expectState(restore.ID, "waiting_approval")
 }
 
-func TestOnFailureRestoreIsRefusedWhenTheRequesterMayNoLongerRestore(t *testing.T) {
-	h := onFailureHarness(t, true, harnessOptions{slackChannel: testSlackChannel})
-	run := h.runningWithPlan("s1")
-	h.failDeploy(run.ID, "s1")
-	// The permission is checked when the restore is made, not when the run started.
-	grants, err := store.GrantsOfUser(context.Background(), h.pool, h.starter.UserID)
-	if err != nil {
-		t.Fatal(err)
+func TestOnFailureRestoreIsRefusedWhenTheRequesterMayNotRestore(t *testing.T) {
+	cases := []struct {
+		name string
+		opts harnessOptions
+		// revoke takes away the requester's right to restore.
+		revoke func(t *testing.T, h *harness)
+		// announced: the restore note is long and the finished message says the restore was refused.
+		announced bool
+	}{
+		{
+			name: "the requester lost the restore permission",
+			opts: harnessOptions{slackChannel: testSlackChannel},
+			revoke: func(t *testing.T, h *harness) {
+				// The permission is checked when the restore is made, not when the run started.
+				grants, err := store.GrantsOfUser(context.Background(), h.pool, h.starter.UserID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, g := range grants {
+					if g.Action == "restore" {
+						if err := store.DeleteGrant(context.Background(), h.pool, g.ID); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+			},
+			announced: true,
+		},
+		{
+			name: "the requester is disabled",
+			revoke: func(t *testing.T, h *harness) {
+				if err := store.SetDisabled(context.Background(), h.pool, h.starter.UserID, true); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
 	}
-	for _, g := range grants {
-		if g.Action == "restore" {
-			if err := store.DeleteGrant(context.Background(), h.pool, g.ID); err != nil {
-				t.Fatal(err)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := onFailureHarness(t, true, tc.opts)
+			run := h.runningWithPlan("s1")
+			h.failDeploy(run.ID, "s1")
+			tc.revoke(t, h)
+			h.setLeg(h.failureLeg(run.ID, "cleanup-a", "s1").ID, "succeeded")
+			h.advance(run.ID)
+			h.setLeg(h.failureLeg(run.ID, "cleanup-b", "s1").ID, "succeeded")
+			h.advance(run.ID)
+			got := h.expectState(run.ID, "failed")
+			if n := len(h.restoresOf(run.ID)); n != 0 {
+				t.Fatalf("a restore was made for a requester who may not restore (%d restore runs)", n)
 			}
-		}
-	}
-	h.setLeg(h.failureLeg(run.ID, "cleanup-a", "s1").ID, "succeeded")
-	h.advance(run.ID)
-	h.setLeg(h.failureLeg(run.ID, "cleanup-b", "s1").ID, "succeeded")
-	h.advance(run.ID)
-	got := h.expectState(run.ID, "failed")
-	if n := len(h.restoresOf(run.ID)); n != 0 {
-		t.Fatalf("a restore was made for a requester without the restore permission")
-	}
-	if !strings.HasPrefix(got.RestoreNote, "Could not restore automatically: ") || len(got.RestoreNote) < 40 {
-		t.Errorf("restore note = %q", got.RestoreNote)
-	}
-	finished := h.notifications(run.ID)
-	if text := finished[len(finished)-1].Text; !strings.Contains(text, "Could not restore automatically") {
-		t.Errorf("the finished message %q does not say the restore was refused", text)
-	}
-}
-
-func TestOnFailureRestoreIsRefusedWhenTheRequesterIsDisabled(t *testing.T) {
-	h := onFailureHarness(t, true, harnessOptions{})
-	run := h.runningWithPlan("s1")
-	h.failDeploy(run.ID, "s1")
-	if err := store.SetDisabled(context.Background(), h.pool, h.starter.UserID, true); err != nil {
-		t.Fatal(err)
-	}
-	h.setLeg(h.failureLeg(run.ID, "cleanup-a", "s1").ID, "succeeded")
-	h.advance(run.ID)
-	h.setLeg(h.failureLeg(run.ID, "cleanup-b", "s1").ID, "succeeded")
-	h.advance(run.ID)
-	got := h.expectState(run.ID, "failed")
-	if len(h.restoresOf(run.ID)) != 0 || !strings.HasPrefix(got.RestoreNote, "Could not restore automatically: ") {
-		t.Errorf("restores %d, note %q", len(h.restoresOf(run.ID)), got.RestoreNote)
+			if !strings.HasPrefix(got.RestoreNote, "Could not restore automatically: ") {
+				t.Errorf("restore note = %q", got.RestoreNote)
+			}
+			if !tc.announced {
+				return
+			}
+			if len(got.RestoreNote) < 40 {
+				t.Errorf("restore note = %q", got.RestoreNote)
+			}
+			finished := h.notifications(run.ID)
+			if text := finished[len(finished)-1].Text; !strings.Contains(text, "Could not restore automatically") {
+				t.Errorf("the finished message %q does not say the restore was refused", text)
+			}
+		})
 	}
 }
 

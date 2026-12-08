@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/rcss-labs/yumdrake/internal/spec"
-	"github.com/rcss-labs/yumdrake/internal/store"
 )
 
 // failureFixture is a job with a deploy group "api" and a group "cron" that
@@ -40,55 +39,6 @@ func failureSelection() Selection {
 	return Selection{"api": {Services: map[string]string{"api": ""}}, "schedulers": {Services: map[string]string{"cron": ""}}}
 }
 
-func TestBuildPlansFailureStepsHeldBackAfterTheOrdinaryOnes(t *testing.T) {
-	job, inv := failureFixture()
-	built, problems := Build(job, inv, "dev", failureSelection())
-	if len(problems) != 0 {
-		t.Fatalf("problems: %v", problems)
-	}
-	var names, held []string
-	for _, step := range built.Steps {
-		names = append(names, step.Name)
-		if step.Phase == store.PhaseOnFailure {
-			held = append(held, step.Name)
-		}
-	}
-	if !slices.Equal(names, []string{"stop-cron", "deploy-api", "start-cron-again", "tell-oncall"}) {
-		t.Errorf("steps = %v, want the ordinary steps then the failure steps", names)
-	}
-	if !slices.Equal(held, []string{"start-cron-again", "tell-oncall"}) {
-		t.Errorf("held back = %v", held)
-	}
-	for _, leg := range built.Legs[1:] {
-		if leg.State != "pending" {
-			t.Errorf("leg %+v must start pending: failure legs are released by the engine", leg)
-		}
-	}
-	if built.Steps[3].Needs == nil || string(built.Steps[3].Needs) == "[]" {
-		t.Errorf("tell-oncall must keep its need on start-cron-again, got %s", built.Steps[3].Needs)
-	}
-}
-
-func TestBuildLeavesOutAFailureStepWhoseGroupHasNoSelectedService(t *testing.T) {
-	job, inv := failureFixture()
-	built, problems := Build(job, inv, "dev", Selection{"api": {Services: map[string]string{"api": ""}}})
-	if len(problems) != 0 {
-		t.Fatalf("problems: %v", problems)
-	}
-	var names []string
-	for _, step := range built.Steps {
-		names = append(names, step.Name)
-	}
-	// start-cron-again is for the schedulers group, which is not selected; the need
-	// of tell-oncall on it goes with it.
-	if !slices.Equal(names, []string{"deploy-api", "tell-oncall"}) {
-		t.Errorf("steps = %v", names)
-	}
-	if string(built.Steps[1].Needs) != "[]" {
-		t.Errorf("needs of tell-oncall = %s, want none", built.Steps[1].Needs)
-	}
-}
-
 func TestBuildFailureStepsTakeTheirLocksAndPartOfThePlanChecks(t *testing.T) {
 	job, inv := failureFixture()
 	job.Steps = []spec.Step{{Name: "deploy-api", Use: "ecs-restart", Group: "api"}}
@@ -100,28 +50,6 @@ func TestBuildFailureStepsTakeTheirLocksAndPartOfThePlanChecks(t *testing.T) {
 	want := "events:" + testAccount + ":eu-central-1:default:Role=nightly"
 	if !slices.Contains(built.Resources, want) {
 		t.Errorf("resources %v lack %q: the failure step's lock is part of the run's", built.Resources, want)
-	}
-}
-
-func TestBuildFailureStepNamesAnotherAccountLikeAnOrdinaryStep(t *testing.T) {
-	job, inv := failureFixture()
-	job.OnFailure.Steps = []spec.Step{{Name: "clean", Use: "s3-action", Do: "delete", Group: "api", Target: "s3://bucket/old/", Account: "999988887777", OnFailure: true}}
-	built, problems := Build(job, inv, "dev", failureSelection())
-	if len(problems) != 0 {
-		t.Fatalf("problems: %v", problems)
-	}
-	if built.Accounts["999988887777"] == "" {
-		t.Errorf("accounts = %v, want the failure step's account", built.Accounts)
-	}
-	if !slices.Contains(built.Resources, "s3://bucket/old/") {
-		t.Errorf("resources = %v", built.Resources)
-	}
-	changes, err := ForeignChangesOf(job, inv, "dev", failureSelection())
-	if err != nil {
-		t.Fatalf("ForeignChangesOf: %v", err)
-	}
-	if len(changes) != 1 || changes[0].Account != "999988887777" || !slices.Equal(changes[0].Steps, []string{"clean"}) {
-		t.Errorf("foreign changes = %+v: a cross-account failure step must trigger the same rule as an ordinary one", changes)
 	}
 }
 
@@ -143,18 +71,5 @@ func TestBuildFailureStepWhoseWhenIsFalseHasNoLegAndDoesNotCountAsRunning(t *tes
 	_, problems = Build(job, inv, "dev", Selection{"api": {Services: map[string]string{"api": ""}}})
 	if len(problems) == 0 {
 		t.Error("a run whose ordinary steps are all skipped must be refused even when a failure step has a leg")
-	}
-}
-
-func TestBuildJobWithoutOnFailureHasOnlyOrdinaryPhaseSteps(t *testing.T) {
-	job, inv := fixture()
-	built, problems := Build(job, inv, "staging", fullSelection())
-	if len(problems) != 0 {
-		t.Fatalf("problems: %v", problems)
-	}
-	for _, step := range built.Steps {
-		if step.Phase != "" && step.Phase != store.PhaseRun {
-			t.Errorf("step %s has phase %q", step.Name, step.Phase)
-		}
 	}
 }

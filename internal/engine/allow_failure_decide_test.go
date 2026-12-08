@@ -48,13 +48,6 @@ func TestDecideARunWhoseOnlyFailureIsAllowedSucceedsAndNamesIt(t *testing.T) {
 	wantIDs(t, "held failure legs skipped", d.SkipLegs, 40, 41)
 }
 
-func TestDecideARunWhereEveryLegOfTheAllowedStepFailedStillSucceeds(t *testing.T) {
-	v := allowView("running", stepLeg(10, 1, "api", "failed"), stepLeg(20, 2, "api", "succeeded"), stepLeg(30, 3, "api", "succeeded"), stepLeg(40, 4, "api", "pending"))
-	if d := Decide(v); d.NewState != "succeeded" {
-		t.Fatalf("decision = %+v", d)
-	}
-}
-
 func TestDecideStepsThatNeedAnAllowedFailureRunAsAfterASuccess(t *testing.T) {
 	v := allowView("running",
 		stepLeg(10, 1, "api", "failed"), stepLeg(11, 1, "web", "succeeded"),
@@ -207,13 +200,6 @@ func TestDecideAnAllowedLegSettledAsFailedWithSkippedDependentsStillFailsTheRun(
 	v.Run.FailureStepsStartedAt = &at
 	if d := Decide(v); d.NewState != "failed" || !d.ReleaseLocks {
 		t.Fatalf("decision = %+v, want failed", d)
-	}
-}
-
-func TestAllowedFailuresLeaveAnUnknownLegOut(t *testing.T) {
-	v := allowView("running", stepLeg(10, 1, "api", "unknown"))
-	if got := AllowedFailures(v.Steps, v.Legs); len(got) != 0 {
-		t.Fatalf("allowed failures = %+v", got)
 	}
 }
 

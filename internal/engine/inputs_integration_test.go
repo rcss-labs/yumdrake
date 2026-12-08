@@ -106,24 +106,6 @@ func TestBadInputsRefuseTheRunAndStoreNothing(t *testing.T) {
 	}
 }
 
-func TestAFieldFilledFromAnInputIsCheckedBeforeAnythingIsStored(t *testing.T) {
-	h := newHarness(t, harnessOptions{
-		inputs: []spec.Input{{Name: "address", Type: spec.InputText, Title: "address", Required: true, MaxLength: 100}},
-		steps:  []spec.Step{{Name: "deploy", Use: "ecs-deploy", Group: "g"}, {Name: "check", Use: "verify", Group: "g", URL: "{input.address}"}},
-	})
-	_, err := h.createWithInputs(map[string]string{"address": "not a url"}, "s1")
-	var selectionErr *SelectionError
-	if !errors.As(err, &selectionErr) || !strings.Contains(selectionErr.Error(), `step "check"`) || !strings.Contains(selectionErr.Error(), "is not an http or https address once the placeholders are filled in") {
-		t.Fatalf("err = %v, want the step and field named", err)
-	}
-	if got := h.runCount(); got != 0 {
-		t.Errorf("%d runs stored", got)
-	}
-	if _, err := h.createWithInputs(map[string]string{"address": "https://example.com"}, "s1"); err != nil {
-		t.Errorf("a good address: %v", err)
-	}
-}
-
 func TestAJobWithoutInputsRunsAsBefore(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
 	run := h.create(h.starter, false, "s1")

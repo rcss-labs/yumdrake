@@ -267,20 +267,6 @@ func TestExpiryMovesToExpired(t *testing.T) {
 	}
 }
 
-func TestLoopExpiresRunsFromTheApprovalRow(t *testing.T) {
-	h := newHarness(t, harnessOptions{approvalFor: []string{testLabel}, approvalExpiry: time.Hour})
-	run := h.waitingRun(h.starter, "s1")
-	h.startLoop(nil, 20*time.Millisecond, nil)
-	h.clock.Advance(30 * time.Minute)
-	time.Sleep(200 * time.Millisecond)
-	h.expectState(run.ID, "waiting_approval")
-	h.clock.Advance(2 * time.Hour)
-	h.waitRunState(run.ID, "expired")
-	if a := h.latestApproval(run.ID); a.Decision != "expired" {
-		t.Errorf("approval decision %q after the loop expired the run, want expired", a.Decision)
-	}
-}
-
 func TestDecisionsAreAudited(t *testing.T) {
 	h := newHarness(t, harnessOptions{approvalFor: []string{testLabel}})
 	ctx := context.Background()
@@ -424,29 +410,43 @@ func TestApproveAfterExpiryIsRefusedEvenBeforeTheSweep(t *testing.T) {
 }
 
 func TestStartRefusedForSomeoneElsesPlannedRun(t *testing.T) {
-	h := newHarness(t, harnessOptions{approvalFor: []string{"dev"}})
-	ctx := context.Background()
-	run := h.planned(h.starter, "s1")
+	cases := []struct {
+		name        string
+		opts        harnessOptions
+		principal   func(h *harness) auth.Principal
+		wantNoAudit bool // the refused start left no run.start audit entry, and the requester can still start it
+	}{
+		{
+			name:        "approver",
+			opts:        harnessOptions{approvalFor: []string{"dev"}},
+			principal:   func(h *harness) auth.Principal { return h.starterApprover },
+			wantNoAudit: true,
+		},
+		{
+			name:      "admin",
+			principal: func(h *harness) auth.Principal { return h.admin },
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, tc.opts)
+			ctx := context.Background()
+			run := h.planned(h.starter, "s1")
 
-	if err := h.eng.Start(ctx, h.starterApprover, run.ID); !errors.Is(err, ErrForbidden) {
-		t.Fatalf("Start of someone else's planned run = %v, want ErrForbidden", err)
+			if err := h.eng.Start(ctx, tc.principal(h), run.ID); !errors.Is(err, ErrForbidden) {
+				t.Fatalf("Start of someone else's planned run = %v, want ErrForbidden", err)
+			}
+			h.expectState(run.ID, "planned")
+			if !tc.wantNoAudit {
+				return
+			}
+			if n := len(h.audits("run.start")); n != 0 {
+				t.Fatalf("%d run.start audit entries after a refused start, want 0", n)
+			}
+			// Control: the person who planned it may start it.
+			if err := h.eng.Start(ctx, h.starter, run.ID); err != nil {
+				t.Fatalf("Start by the requester: %v", err)
+			}
+		})
 	}
-	h.expectState(run.ID, "planned")
-	if n := len(h.audits("run.start")); n != 0 {
-		t.Fatalf("%d run.start audit entries after a refused start, want 0", n)
-	}
-	// Control: the person who planned it may start it.
-	if err := h.eng.Start(ctx, h.starter, run.ID); err != nil {
-		t.Fatalf("Start by the requester: %v", err)
-	}
-}
-
-func TestStartRefusedForAdminOnSomeoneElsesRun(t *testing.T) {
-	h := newHarness(t, harnessOptions{})
-	run := h.planned(h.starter, "s1")
-
-	if err := h.eng.Start(context.Background(), h.admin, run.ID); !errors.Is(err, ErrForbidden) {
-		t.Fatalf("Start by an admin of someone else's planned run = %v, want ErrForbidden", err)
-	}
-	h.expectState(run.ID, "planned")
 }

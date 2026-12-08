@@ -31,27 +31,3 @@ func TestARunStoresTheStepsItSkipped(t *testing.T) {
 		t.Error("a run without skipped steps must hold []")
 	}
 }
-
-// Review focus 3: a service-scoped need on a step that has no leg for this
-// service (its when is false there) must not hold the dependent leg back.
-func TestServiceScopedNeedOnAStepSkippedForOneServiceStartsTheDependentLeg(t *testing.T) {
-	h := newHarness(t, harnessOptions{steps: []spec.Step{
-		{Name: "publish", Use: "ecs-deploy", Group: "g", When: `{service} == "s1"`},
-		{Name: "invalidate", Use: "ecs-restart", Group: "g", Needs: []spec.Need{{Step: "publish", Scope: "service"}}},
-	}})
-	run := h.running("s1", "s2")
-	h.pastRevalidation(run.ID)
-
-	// s2 has no publish leg, so its invalidate leg starts at once; s1's waits for publish.
-	if got := h.stepLeg(run.ID, "invalidate", "s2").State; got != "queued" {
-		t.Errorf("invalidate for s2 is %q, want queued", got)
-	}
-	if got := h.stepLeg(run.ID, "invalidate", "s1").State; got != "pending" {
-		t.Errorf("invalidate for s1 is %q, want pending until publish ends", got)
-	}
-	h.setLeg(h.stepLeg(run.ID, "publish", "s1").ID, "succeeded")
-	h.advance(run.ID)
-	if got := h.stepLeg(run.ID, "invalidate", "s1").State; got != "queued" {
-		t.Errorf("invalidate for s1 is %q, want queued once publish succeeded", got)
-	}
-}

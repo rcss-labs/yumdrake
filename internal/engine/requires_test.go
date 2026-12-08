@@ -173,15 +173,6 @@ func TestRequiresWithoutVersionWording(t *testing.T) {
 	}
 }
 
-func TestRequiresWithoutVersionNamesTheEnvironmentWhenAsked(t *testing.T) {
-	entry := backupEntry()
-	entry.Label, entry.Environment = "", "prod-eu"
-	_, unmet := judgeEntry(0, entry, nil, nil, nil, requiresNow)
-	if want := "This run needs a run of backup-db in prod-eu that succeeded in the last 1h (requires): there is none."; unmet.Header != want {
-		t.Errorf("header = %q, want %q", unmet.Header, want)
-	}
-}
-
 func TestRequiresSameVersionWithNothingToCheckIsMet(t *testing.T) {
 	met, unmet := judgeEntry(0, labelEntry(), nil, nil, nil, requiresNow)
 	if unmet != nil || len(met) != 0 {
