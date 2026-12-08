@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/rcss-labs/yumdrake/actions/workflows/ci.yml"><img src="https://github.com/rcss-labs/yumdrake/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-blue" alt="License: AGPL-3.0-only"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&amp;logoColor=white" alt="Go 1.27">
   <img src="https://img.shields.io/badge/React-19-61DAFB?logo=react&amp;logoColor=black" alt="React 19">
   <img src="https://img.shields.io/badge/PostgreSQL-state-4169E1?logo=postgresql&amp;logoColor=white" alt="PostgreSQL">
@@ -100,4 +100,4 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## License
 
-Yumdrake is free software, licensed under the GNU Affero General Public License v3.0 only. See [LICENSE](LICENSE).
+Yumdrake is free software, licensed under the MIT License. See [LICENSE](LICENSE).

@@ -1,6 +1,6 @@
 # Contributing
 
-Yumdrake is free software under the GNU Affero General Public License v3.0 only. By contributing you agree that your contribution is licensed under the same terms. Do not submit code you do not have the right to license that way.
+Yumdrake is free software under the MIT License. By contributing you agree that your contribution is licensed under the same terms. Do not submit code you do not have the right to license that way.
 
 ## What is where
 

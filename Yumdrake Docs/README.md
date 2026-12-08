@@ -74,4 +74,4 @@ Yumdrake is a YAML-driven deployment tool for Amazon ECS. This folder is the ful
 | --- | --- |
 | [Contributing](contributing.md) | Development setup, `make` targets, test layers, CI and conventions. |
 
-Yumdrake is free software under the GNU Affero General Public License v3.0 only.
+Yumdrake is free software under the MIT License.

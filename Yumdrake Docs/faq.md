@@ -90,4 +90,4 @@ Privately, through GitHub's vulnerability reporting. See [Security](security.md#
 
 ## What licence is it under?
 
-The GNU Affero General Public License v3.0 only. See `LICENSE`.
+The MIT License. See `LICENSE`.
