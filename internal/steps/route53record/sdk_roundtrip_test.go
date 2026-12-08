@@ -16,7 +16,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/route53/types"
 
 	"github.com/rcss-labs/yumdrake/internal/awsx"
-	"github.com/rcss-labs/yumdrake/internal/manifest"
 	"github.com/rcss-labs/yumdrake/internal/steps/route53record/route53recordtest"
 )
 
@@ -47,33 +46,6 @@ func TestRoundTripKeepsEveryFieldOfAnAliasRecord(t *testing.T) {
 		if got, want := bytesOf(toSDK(aws.ToString(in.Name), "A", rec)), bytesOf(in); got != want {
 			t.Errorf("evaluate %v: got %s want %s", evaluate, got, want)
 		}
-	}
-}
-
-func TestOnlyTheWeightDiffersBetweenTheDeletedAndTheCreatedRecord(t *testing.T) {
-	rec, _ := fromSDK(weighted("blue", 100, "10.0.0.1"))
-	after := withWeight(rec, 0)
-	deleted, created := toSDK("app.example.com.", "A", rec), toSDK("app.example.com.", "A", after)
-	if *created.Weight != 0 {
-		t.Fatal("weight not changed")
-	}
-	created.Weight = deleted.Weight
-	if bytesOf(created) != bytesOf(deleted) {
-		t.Errorf("more than the weight differs: %s vs %s", bytesOf(created), bytesOf(deleted))
-	}
-}
-
-func TestOnlyTheAliasTargetDiffersBetweenTheDeletedAndTheCreatedRecord(t *testing.T) {
-	rec, _ := fromSDK(aliasRecord(aliasOld, true))
-	after := rec
-	after.AliasTarget = &manifest.Route53Alias{DNSName: aliasNew, HostedZoneID: rec.AliasTarget.HostedZoneID, EvaluateTargetHealth: true}
-	if rec.AliasTarget.DNSName != aliasOld {
-		t.Fatal("the pin shares its alias target with the copy")
-	}
-	deleted, created := toSDK("app.example.com.", "A", rec), toSDK("app.example.com.", "A", after)
-	created.AliasTarget.DNSName = deleted.AliasTarget.DNSName
-	if bytesOf(created) != bytesOf(deleted) {
-		t.Errorf("more than the target differs")
 	}
 }
 

@@ -22,15 +22,39 @@ func nothingDeleted(t *testing.T, f *fixture, want int) {
 }
 
 func TestDeleteRefusesAnObjectThePlanDidNotSeeEvenWhenTheCountMatches(t *testing.T) {
-	f := newFixture(t, deletePlan("s3://site-bucket/old/", 10, "old/a", "old/b"))
-	f.world.put(dstAccount, "site-bucket/old/a", []byte("1"))
-	f.world.put(dstAccount, "site-bucket/old/c", []byte("1")) // b went, c came: two objects, as planned
-	out := f.run()
-	f.want(out, "failed")
-	if out.FailureShort != "the objects under s3://site-bucket/old/ changed since planning: 2 found, 2 planned" {
-		t.Errorf("failure = %q", out.FailureShort)
+	cases := []struct {
+		name      string
+		planned   []string
+		objects   map[string]string
+		wantShort string
+	}{
+		{
+			name:      "same count, one object the plan did not see",
+			planned:   []string{"old/a", "old/b"},
+			objects:   map[string]string{"old/a": "1", "old/c": "1"}, // b went, c came: two objects, as planned
+			wantShort: "the objects under s3://site-bucket/old/ changed since planning: 2 found, 2 planned",
+		},
+		{
+			name:      "more objects than the plan showed",
+			planned:   []string{"old/a"},
+			objects:   map[string]string{"old/a": "a", "old/b": "b"},
+			wantShort: "the objects under s3://site-bucket/old/ changed since planning: 2 found, 1 planned",
+		},
 	}
-	nothingDeleted(t, f, 2)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t, deletePlan("s3://site-bucket/old/", 10, tc.planned...))
+			for key, body := range tc.objects {
+				f.world.put(dstAccount, "site-bucket/"+key, []byte(body))
+			}
+			out := f.run()
+			f.want(out, "failed")
+			if out.FailureShort != tc.wantShort {
+				t.Errorf("failure = %q, want %q", out.FailureShort, tc.wantShort)
+			}
+			nothingDeleted(t, f, 2)
+		})
+	}
 }
 
 func TestDeleteOfALongListNeedsTheSameHashAsPlanned(t *testing.T) {
