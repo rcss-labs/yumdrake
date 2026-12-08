@@ -245,6 +245,13 @@ export type JobStepUse =
   | "cf-origin"
   | "slack-message";
 
+/** A step's batch rule: services in fixed waves of size, waiting after each wave that succeeded. */
+export interface JobBatch {
+  size: number;
+  /** Nanoseconds (Go time.Duration); 0 means no wait. */
+  wait: number;
+}
+
 /** A step's retry rule: the total number of tries and the pause before each new one. */
 export interface JobRetry {
   attempts: number;
@@ -343,6 +350,8 @@ export interface JobStep {
   text?: string;
   /** Present when the step is tried again after a failed leg. */
   retry?: JobRetry;
+  /** Present when the step rolls out in batches. */
+  batch?: JobBatch;
   /** True when a leg of the step that fails does not fail the run. Absent when not set. */
   allow_failure?: boolean;
   /** The step runs for a service only when this condition holds. Absent when not set. */
@@ -947,6 +956,14 @@ export interface RunStep {
   max_parallel: number;
   /** How many tries the step may have in all; 0 for a step without retry. */
   retry_attempts: number;
+  /** Services per batch; 0 (or absent in older fixtures) for a step without batch. */
+  batch_size?: number;
+  /** Seconds waited after each batch that succeeded. */
+  batch_wait?: number;
+  /** How many batches the step has (the highest leg batch); 0 without batch. */
+  batches?: number;
+  /** Set while the step waits between batches: when the next one starts. */
+  next_batch_at?: string | null;
   /** True when a failed leg of the step does not fail the run. Absent in older fixtures. */
   allow_failure?: boolean;
   /** True for a step of the job's on_failure block: it runs only after the run has failed. Absent in older fixtures. */
@@ -970,6 +987,8 @@ export interface RunLeg {
   try: number;
   /** When a leg waiting for its next try may be queued. */
   retry_at: string | null;
+  /** Which batch (1-based) of its step the leg is in; 0 (or absent in older fixtures) without batch. */
+  batch?: number;
   cancel_requested: boolean;
   failure_short: string;
   failure_detail: string;
@@ -1429,6 +1448,8 @@ export interface PlanStep {
   text_shown?: string;
   /** Present when the step may be tried again after a failed leg. */
   retry?: JobRetry;
+  /** Present when the step rolls out in batches; part of what an approver approves. */
+  batch?: JobBatch;
   /** True when a leg of the step that fails does not fail the run; part of what an approver approves. */
   allow_failure?: boolean;
   /** The fields that read an output of an earlier step ("text", "payload", "command[1]", "env NAME"): filled in during the run. */

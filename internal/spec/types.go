@@ -425,6 +425,10 @@ type Step struct {
 	// Retry says the step may be tried again after a leg fails; nil means once.
 	Retry *Retry `json:"retry,omitempty"`
 
+	// Batch says the step rolls out in waves of Batch.Size legs with Batch.Wait
+	// between them; nil means all at once (as far as max_parallel allows).
+	Batch *Batch `json:"batch,omitempty"`
+
 	// AllowFailure says a leg of the step that fails (after its tries) does not
 	// fail the run. It is read as a literal boolean only.
 	AllowFailure bool `json:"allow_failure,omitempty"`
@@ -625,3 +629,17 @@ type StepInclude struct {
 	As   string `json:"as"`   // the include's `as`
 	Step string `json:"step"` // the step's name inside the steps file
 }
+
+// Batch is a step's rollout in waves: Size legs per wave, and Wait the pause
+// after a wave has fully succeeded before the next may start.
+type Batch struct {
+	Size int           `json:"size"`
+	Wait time.Duration `json:"wait"`
+}
+
+// The limits of a batch (the spec package checks them when files are read).
+const (
+	MinBatchSize = 1
+	MaxBatchSize = 100
+	MaxBatchWait = time.Hour
+)

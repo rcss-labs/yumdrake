@@ -24,6 +24,10 @@ When the cause is fixed:
 - **Re-run failed** (web), or `yumdrake runs rerun-failed RUN --yes --watch`, plans a new run for the services that failed, were skipped or were cancelled, at the versions they had. It needs `run`.
 - **Restore** puts the services that did change back as they were. See [Restore a previous version](restore-a-previous-version.md).
 
+### A batched step stopped
+
+A step with `batch` rolls out in waves and stops at the first wave that does not pass. The legs of the waves after it never start: they are `skipped` with a reason such as `not started: batch 2 of 4 did not succeed (api failed)`, the run page says `stopped at batch 2 of 4`, and the run log names the batches and services that were not started (`Batches 3 and 4 are not started: worker, cron, mailer.`). The run ends `partially_succeeded`, or `failed` when nothing succeeded. Fix the cause, then **Re-run failed**: it covers the services that failed and every batch that never started, and the new run cuts its waves again from that selection.
+
 ## The run is `invalidated`, `rejected` or `expired`
 
 Nothing was changed. `invalidated` means the environment moved between the plan and the start (someone else deployed, or a config file changed), so the plan no longer holds. **Run again** and review the new plan.
@@ -58,7 +62,7 @@ For the actions that do not deploy a version, look at different things:
 
 `verify` changes nothing and never ends unknown: it either succeeds or fails.
 
-Reconciling never resumes the run. Services that depended on the unknown leg stay skipped. When no leg is unknown any more and all legs are settled, the run ends as `succeeded`, `partially_succeeded` or `failed`, and its locks are released. Then use **Re-run failed** for what was skipped.
+Reconciling never resumes the run. Services that depended on the unknown leg stay skipped. When no leg is unknown any more and all legs are settled, the run ends as `succeeded`, `partially_succeeded` or `failed`, and its locks are released. Then use **Re-run failed** for what was skipped. If the unknown leg belonged to a batched step, the batches after it were skipped too: marking the leg succeeded does not start them, and **Re-run failed** does.
 
 ### Release the locks without reconciling
 
@@ -73,5 +77,6 @@ If you cannot or will not reconcile, a **global admin** can **Release locks**. T
 | `queued`, another run named as blocking | Another run holds the same ECS service or config destination. |
 | `queued` or `running`, "waiting for capacity in <environment>" | The per-environment or per-account limit is reached. |
 | `running` but no log lines | The step is waiting for the rollout, up to 15 minutes by default. |
+| `running`, the step shows "batch 2 of 4 starts in ..." | A batched step waits for the `wait` set on it after the batch before. The run keeps its locks meanwhile. |
 
 See [Troubleshooting](../troubleshooting.md) for more.

@@ -323,6 +323,9 @@ steps:
 | `steps[].use` | string | Yes | One of `copy-config`, `ecr-promote`, `ecs-deploy`, `ecs-restart`, `verify`, `ecs-shutdown`, `ecs-resume`, `ecs-scale`, `ecs-run-task`, `log-check`, `ec2-action`, `ssm-command`, `asg-action`, `events-rule`, `rds-action`, `lambda-deploy`, `lambda-invoke`, `github-workflow`, `s3-action`, `git-checkout`, `run-code`, `s3-publish`, `cf-invalidation`, `cf-origin`, `slack-message` and `run-job`. |
 | `steps[].group` | string | Yes | A group id defined in `groups`. `run-job` is the one step without a group (and it is refused with one). |
 | `steps[].max_parallel` | integer | No | At least 1. How many legs of this step run at once. Not set means no limit. |
+| `steps[].batch` | mapping | No | Rolls the step out in waves: `size` legs at a time, the next wave only when the one before has passed. Not with `max_parallel`, not on `run-job`, and not in `on_failure`, `on_success` or `always`. See [batch](#batch). |
+| `steps[].batch.size` | integer | With `batch` | Whole number, 1 to 100: the legs of each wave. |
+| `steps[].batch.wait` | duration | No | The pause after a wave that passed, before the next one starts: `0s` to `1h`. Default `0s`. |
 | `steps[].when` | string | No | A one-line condition, in quotes. The step runs for a service only when it holds in the run's environment. See [When](#when). |
 | `steps[].timeout` | duration | No | On every action except `copy-config` and `log-check` (its `watch` is its length: `timeout is not allowed on log-check steps, because watch is its length`). Overrides the default wait of the action (the runner's rollout timeout for the ECS actions; 30 minutes for `s3-action`, `git-checkout`, `run-code`, `s3-publish` and `github-workflow`; 15 minutes for `cf-invalidation`; 20 minutes for `cf-origin`). On `run-code` and `github-workflow` at most `6h`, on `cf-origin` at most `1h`. On `ssm-command` the time is per instance: `30s` to `1h`, default `10m` (see [ssm-command](#ssm-command)). On `rds-action` the default is 30 minutes for `stop`, `start` and `reboot` and 1 hour for `snapshot`, at most `6h`: `timeout 8h is more than 6h on an rds-action step`. |
 | `steps[].retry` | mapping | No | Only on `verify`, `git-checkout`, `run-code`, `cf-invalidation`, `ecs-scale`, `ecr-promote` and `s3-action` with `do: get`. Tries a failed leg again. See [retry](#retry). |
@@ -815,7 +818,7 @@ Starts another job of the repository in the same environment and waits for it, s
 - **`{run}`.** In the plan of a started job `{run}` is the number of the run the step starts, not of the run that starts it: the plan shows it as written and the number is filled in when that run is created, so two runs of one job get different workspace paths, keys and tags. Each level of a tree gets its own number when its run is created. The text `YUMDRAKE-STARTED-RUN-NUMBER` stands for that number inside the plan, so it is reserved: it is refused in any file when it is read, and in the versions and input values of a run.
 - **Capacity.** The started run counts against the environment and account limits like any run. Freeze and quota are checked once, when the run is created.
 - **Cancel.** Cancelling the run cancels the started one; cancelling the started run fails the step.
-- **After the run.** It is a run-job step of its own: refused in `on_failure`, `on_success`, `always` and in steps files, it takes no `group`, no `max_parallel`, no `retry`; `when` may use `{env}`, `{label}`, `{account}` and `{input.x}`; `needs` must be at step scope. `via` of the started run is `run-job`; a `new-version` trigger of the started job does not count it as its own run. `notify` of that job works as for any run, and the started-by run's finished message names the runs it started.
+- **After the run.** It is a run-job step of its own: refused in `on_failure`, `on_success`, `always` and in steps files, it takes no `group`, no `max_parallel`, no `batch`, no `retry`; `when` may use `{env}`, `{label}`, `{account}` and `{input.x}`; `needs` must be at step scope. `via` of the started run is `run-job`; a `new-version` trigger of the started job does not count it as its own run. `notify` of that job works as for any run, and the started-by run's finished message names the runs it started.
 - **Not built yet.** Restoring a run that started others is refused with a message that lists them: restore each one from its own page, the last started first. For the same reason `on_failure.restore: true` is refused, when the files are read, in a job that has `run-job` steps (restoring a run that started others is refused). Running the failed services again starts the job again only when the earlier run of it did not succeed.
 
 ### requires
@@ -957,6 +960,40 @@ For a step that is worth trying but not worth failing a deploy over (warming a c
 - **Refused.** A step a deploy step needs, directly or through other steps in the same job: `allow_failure is not allowed on step "migrate": step "deploy" needs it and changes what runs, so it must not run after a failure`; the deploy steps are `copy-config`, `ecs-deploy`, `lambda-deploy`, `s3-publish`, `ecr-promote` and `cf-origin`. On the actions that change what runs in production: `allow_failure is not allowed on <action> steps: a failed deploy must fail the run` for `copy-config`, `ecs-deploy`, `lambda-deploy`, `s3-publish`, `ecr-promote` and `cf-origin`. A step that reads the workspace files or an output of a step with `allow_failure` (it needs the step) is refused: `step "x" reads what step "y" writes, and "y" may fail (allow_failure: true), so what it writes may not be there`. In a steps file the value must be `true` or `false` written out: `{param.x}` is refused (`{param.x} cannot be used in allow_failure`).
 - **In on_failure.steps.** It works there: a failure step that failed with `allow_failure` is not named in ` Also failed afterwards: ` and does not change how the run ended.
 - **The plan.** The approver sees `allow_failure` on the step in the plan (it is part of what the approval is for), in the plan panel and in `yumdrake run` and `runs show`.
+
+### batch
+
+```yaml
+- name: deploy
+  use: ecs-deploy
+  group: backends
+  batch:
+    size: 2
+    wait: 2m
+```
+
+Rolls the step out in fixed waves of `size` services, and stops at the first wave that does not pass, so a broken version does not reach every service. `batch` is allowed on every action, unlike `retry`.
+
+| | `max_parallel: 2` | `batch: {size: 2}` |
+| --- | --- | --- |
+| Shape | A sliding window: when one leg ends, the next one starts. | Fixed waves: the second wave starts only when every leg of the first has ended. |
+| A leg fails | The other legs of the step still run. | The legs of later waves are skipped. |
+| Pause | None. | `wait` after each wave that passed. |
+
+- **Fields.** `size` is required: a whole number from 1 to 100. `wait` is optional: a duration from `0s` to `1h`, default `0s`. Parser messages: `batch must be a mapping`, `missing required field "size"`, `unknown field "x" in batch`, `batch size is 0, must be between 1 and 100`, `batch wait "soon" is not a duration such as 30s or 2m`, `batch wait "2h" must be between 0s and 1h`.
+- **Members and order.** The step's legs (the selected services, after `when` and the block rules) are cut into waves of `size`, in the order the job file lists the group's services; the last wave may be smaller. To send a canary first, list it first in the group and use `size: 1`.
+- **A wave passes** when every leg of it has succeeded, or failed on a step with `allow_failure`. The next wave opens once the one before has passed and `wait` has gone by since the last of its legs finished.
+- **A wave stops the step** when all its legs are settled and at least one is `failed` (after its `retry` tries), `skipped`, `cancelled` or `unknown`. Every pending leg of the later waves is then skipped, with the reason `not started: batch 2 of 4 did not succeed (api failed)`, and the run log names the skipped waves. A wave that has opened runs to its end: its legs are never cut short.
+- **The run** then ends as it does for skipped legs: `partially_succeeded`, or `failed` when nothing succeeded. Steps that `need` the step are skipped, `on_failure` and `always` run, and the automatic restore runs.
+- **`retry`.** A failed leg with tries left is not settled, so the wave waits through its tries; only the last failure stops the waves.
+- **`allow_failure`.** An allowed failure does not stop the waves, and the run can still end `succeeded` with warnings.
+- **`unknown`.** An unknown leg stops the later waves like a failure, and the run waits for a person (`needs_reconciliation`). Settling the leg as succeeded afterwards does not start the skipped waves; "Run the failed services again" does.
+- **`needs`.** A need on the whole step waits for every wave. A need with `scope: service` starts for a service as soon as that service's leg has succeeded, without waiting for its wave or `wait`. A leg skipped by its own `needs` stops the later waves.
+- **`when`.** Decided when the run is planned, so the waves are made of the legs that exist. A step with one leg, or with `size` at least the number of its legs, has one wave: nothing waits.
+- **Locks and limits.** Locks are held through every `wait`. The environment and account limits can hold back legs of an open wave; the wave is over when all its legs are. `timeout` applies to each leg and try, as on any step; `wait` is not part of it.
+- **Cancel.** A cancel during a wave or a `wait` cancels the pending legs and ends the run as cancelled, as any cancel does.
+- **Restore and "Run the failed services again".** The automatic restore does not batch: it covers what the run changed, as today. "Run the failed services again" starts a new run whose waves are cut again from the services that failed, were skipped or were cancelled, so it covers the failed service and every wave that never started.
+- **Refused.** With `max_parallel` on the same step: `step "deploy" sets both batch and max_parallel: batch runs a few services at a time and stops at a failure, max_parallel only limits how many run at once. Use one`. On `run-job`: `batch is not allowed on run-job steps: the step makes a single leg for the run`. In `on_failure`, `on_success` or `always`: `batch is not allowed on steps of <block>: they run after the run and are not rolled out in batches`.
 
 ### slack-message
 
