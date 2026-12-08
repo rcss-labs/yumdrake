@@ -178,41 +178,67 @@ func TestUpdateAWSAccountBumpsVersionAndKeepsUnsetSecret(t *testing.T) {
 
 func TestUpdateAWSAccountWithStaleVersionIsStale(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
-	pool := newPool(t)
-	created := newKeyAccount(t, pool, "prod", "123456789012")
-	edited := created
-	edited.Name = "other"
-	if _, err := UpdateAWSAccount(ctx, pool, edited, 7, SecretChange{}, SecretChange{}); !errors.Is(err, ErrStale) {
-		t.Fatalf("error = %v, want ErrStale", err)
+	cases := []struct {
+		name    string
+		version int64
+		edit    func(created AWSAccount) AWSAccount
+		wantErr error
+		// verify runs after the call; updated is the returned row (zero on error).
+		verify func(t *testing.T, pool *pgxpool.Pool, created, updated AWSAccount)
+	}{
+		{
+			name:    "a stale version is refused and the row stays unchanged",
+			version: 7,
+			edit: func(created AWSAccount) AWSAccount {
+				created.Name = "other"
+				return created
+			},
+			wantErr: ErrStale,
+			verify: func(t *testing.T, pool *pgxpool.Pool, created, _ AWSAccount) {
+				got, err := AWSAccountByID(context.Background(), pool, created.ID)
+				if err != nil || got.Name != "prod" || got.Version != 1 {
+					t.Fatalf("row = %+v, %v; want it unchanged", got, err)
+				}
+			},
+		},
+		{
+			name:    "an unknown id is not found",
+			version: 1,
+			edit: func(AWSAccount) AWSAccount {
+				return AWSAccount{ID: 987654, Name: "x", Discovery: AWSCredential{Method: "role", RoleARN: "r"}, Deploy: AWSCredential{Method: "role", RoleARN: "r"}}
+			},
+			wantErr: ErrNotFound,
+		},
+		{
+			name:    "the account id is never changed",
+			version: 1,
+			edit: func(created AWSAccount) AWSAccount {
+				created.AccountID = "999999999999"
+				return created
+			},
+			verify: func(t *testing.T, _ *pgxpool.Pool, _, updated AWSAccount) {
+				if updated.AccountID != "123456789012" {
+					t.Fatalf("account id = %s, want the original", updated.AccountID)
+				}
+			},
+		},
 	}
-	got, err := AWSAccountByID(ctx, pool, created.ID)
-	if err != nil || got.Name != "prod" || got.Version != 1 {
-		t.Fatalf("row = %+v, %v; want it unchanged", got, err)
-	}
-}
-
-func TestUpdateAWSAccountUnknownIDIsNotFound(t *testing.T) {
-	t.Parallel()
-	pool := newPool(t)
-	_, err := UpdateAWSAccount(context.Background(), pool, AWSAccount{ID: 987654, Name: "x", Discovery: AWSCredential{Method: "role", RoleARN: "r"}, Deploy: AWSCredential{Method: "role", RoleARN: "r"}}, 1, SecretChange{}, SecretChange{})
-	if !errors.Is(err, ErrNotFound) {
-		t.Fatalf("error = %v, want ErrNotFound", err)
-	}
-}
-
-func TestUpdateAWSAccountNeverChangesAccountID(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	pool := newPool(t)
-	created := newKeyAccount(t, pool, "prod", "123456789012")
-	edited := created
-	edited.AccountID = "999999999999"
-	updated, err := UpdateAWSAccount(ctx, pool, edited, 1, SecretChange{}, SecretChange{})
-	if err != nil {
-		t.Fatalf("UpdateAWSAccount: %v", err)
-	}
-	if updated.AccountID != "123456789012" {
-		t.Fatalf("account id = %s, want the original", updated.AccountID)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			pool := newPool(t)
+			created := newKeyAccount(t, pool, "prod", "123456789012")
+			updated, err := UpdateAWSAccount(context.Background(), pool, tc.edit(created), tc.version, SecretChange{}, SecretChange{})
+			if tc.wantErr != nil {
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("error = %v, want %v", err, tc.wantErr)
+				}
+			} else if err != nil {
+				t.Fatalf("UpdateAWSAccount: %v", err)
+			}
+			if tc.verify != nil {
+				tc.verify(t, pool, created, updated)
+			}
+		})
 	}
 }

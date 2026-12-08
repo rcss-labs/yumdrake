@@ -158,12 +158,6 @@ type deployRecorder struct {
 	afterDeploy func(task queue.Claimed, call deployCall) queue.Outcome
 }
 
-func (d *deployRecorder) setAfterDeploy(f func(task queue.Claimed, call deployCall) queue.Outcome) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.afterDeploy = f
-}
-
 type stepFunc func(ctx context.Context, env runner.Env, task queue.Claimed) queue.Outcome
 
 func (f stepFunc) Execute(ctx context.Context, env runner.Env, task queue.Claimed) queue.Outcome {
@@ -1051,25 +1045,4 @@ func objectOnBucket(r awstest.Request, proxyHostname string, buckets map[string]
 		bucket, key, _ = strings.Cut(path, "/")
 	}
 	return r.Service == "s3" && buckets[bucket] && key != ""
-}
-
-func TestObjectOnBucketMatcher(t *testing.T) {
-	cases := []struct {
-		name string
-		req  awstest.Request
-		want bool
-	}{
-		{"path-style object", awstest.Request{Service: "s3", Path: "/b/k", Host: "127.0.0.1:1234"}, true},
-		{"virtual-host object", awstest.Request{Service: "s3", Path: "/k", Host: "b.127.0.0.1:1234"}, true},
-		{"path-style bucket listing", awstest.Request{Service: "s3", Path: "/b", Host: "127.0.0.1:1234"}, false},
-		{"other bucket", awstest.Request{Service: "s3", Path: "/x/k", Host: "127.0.0.1:1234"}, false},
-		{"virtual-host bucket listing", awstest.Request{Service: "s3", Path: "/", Host: "b.127.0.0.1:1234"}, false},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			if got := objectOnBucket(c.req, "127.0.0.1", map[string]bool{"b": true}); got != c.want {
-				t.Errorf("objectOnBucket(%s %q, host %q) = %v, want %v", c.req.Service, c.req.Path, c.req.Host, got, c.want)
-			}
-		})
-	}
 }

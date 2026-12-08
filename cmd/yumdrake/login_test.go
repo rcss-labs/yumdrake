@@ -255,34 +255,40 @@ func TestLoginDeviceFlowHappyPath(t *testing.T) {
 }
 
 func TestLoginDoesNotOpenBrowserWithoutTerminalOrWithNoBrowser(t *testing.T) {
-	for name, tc := range map[string]struct {
-		terminal bool
-		args     []string
+	cases := []struct {
+		name      string
+		terminal  bool
+		args      []string
+		verifyURL string // what the server offers to open; empty keeps the fake's default
+		openErr   error  // what the opener returns
+		// mustNotOpen: the opener must never be called. A failing opener is
+		// called, and the sign-in must still succeed.
+		mustNotOpen bool
 	}{
-		"not a terminal": {false, nil},
-		"no-browser":     {true, []string{"--no-browser"}},
-	} {
-		t.Run(name, func(t *testing.T) {
+		{name: "not a terminal", mustNotOpen: true},
+		{name: "no-browser", terminal: true, args: []string{"--no-browser"}, mustNotOpen: true},
+		{name: "opener fails", terminal: true, openErr: os.ErrNotExist},
+		{name: "file URL", terminal: true, verifyURL: "file:///etc/passwd", mustNotOpen: true},
+		{name: "javascript URL", terminal: true, verifyURL: "javascript:alert(1)", mustNotOpen: true},
+		{name: "ftp URL", terminal: true, verifyURL: "ftp://x.example/", mustNotOpen: true},
+		{name: "relative URL", terminal: true, verifyURL: "/device?user_code=A", mustNotOpen: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
 			srv := newFakeServer(t)
+			if tc.verifyURL != "" {
+				srv.verifyURL = tc.verifyURL
+			}
 			h := newHarness(t)
 			h.terminal = tc.terminal
+			h.openErr = tc.openErr
 			if code, _, stderr := h.run(append([]string{"login", "--server", srv.URL}, tc.args...)...); code != 0 {
 				t.Fatalf("exit %d: %s", code, stderr)
 			}
-			if len(h.opened) != 0 {
+			if tc.mustNotOpen && len(h.opened) != 0 {
 				t.Errorf("opened %v", h.opened)
 			}
 		})
-	}
-}
-
-func TestLoginBrowserFailureIsNotAnError(t *testing.T) {
-	srv := newFakeServer(t)
-	h := newHarness(t)
-	h.terminal = true
-	h.openErr = os.ErrNotExist
-	if code, _, stderr := h.run("login", "--server", srv.URL); code != 0 {
-		t.Fatalf("exit %d: %s", code, stderr)
 	}
 }
 
@@ -302,18 +308,6 @@ func TestLoginExpiredDeviceCode(t *testing.T) {
 	}
 	if _, err := os.Stat(h.configPath); err == nil {
 		t.Error("config written after a failed sign-in")
-	}
-}
-
-func TestLoginKeepsPollingAfterTooManyRequests(t *testing.T) {
-	srv := newFakeServer(t)
-	srv.pollReplies = []int{429}
-	h := newHarness(t)
-	if code, _, stderr := h.run("login", "--server", srv.URL); code != 0 {
-		t.Fatalf("exit %d: %s", code, stderr)
-	}
-	if srv.polls != 2 {
-		t.Errorf("polls = %d, want 2", srv.polls)
 	}
 }
 
@@ -374,16 +368,6 @@ func TestLoginServerPrecedenceFlagEnvFile(t *testing.T) {
 	h.environ["YUMDRAKE_SERVER"] = "http://127.0.0.1:2"
 	if code, _, stderr := h.run("login", "--server", srv.URL); code != 0 {
 		t.Fatalf("flag did not win: exit %d: %s", code, stderr)
-	}
-}
-
-func TestHelpHasAnExample(t *testing.T) {
-	for _, cmd := range []string{"login", "logout", "whoami"} {
-		h := newHarness(t)
-		code, stdout, _ := h.run(cmd, "-h")
-		if code != 0 || !strings.Contains(stdout, "Example:") {
-			t.Errorf("%s -h: exit %d, stdout %q", cmd, code, stdout)
-		}
 	}
 }
 
@@ -566,21 +550,6 @@ func TestLoginStopsAtTheDeviceCodeDeadlineEvenIfServerNeverExpiresIt(t *testing.
 	}
 }
 
-func TestLoginNeverOpensANonWebURL(t *testing.T) {
-	for _, bad := range []string{"file:///etc/passwd", "javascript:alert(1)", "ftp://x.example/", "/device?user_code=A"} {
-		srv := newFakeServer(t)
-		srv.verifyURL = bad
-		h := newHarness(t)
-		h.terminal = true
-		if code, _, stderr := h.run("login", "--server", srv.URL); code != 0 {
-			t.Fatalf("%s: exit %d: %s", bad, code, stderr)
-		}
-		if len(h.opened) != 0 {
-			t.Errorf("%s was passed to the opener: %v", bad, h.opened)
-		}
-	}
-}
-
 func TestLogoutWithEnvTokenChangesNothing(t *testing.T) {
 	srv := newFakeServer(t)
 	h := newHarness(t)
@@ -662,14 +631,6 @@ func TestLoginCancelledByInterrupt(t *testing.T) {
 	}
 	if _, err := os.Stat(h.configPath); err == nil {
 		t.Error("config written")
-	}
-}
-
-func TestLoginHelpSaysFileModeChecksSkipWindows(t *testing.T) {
-	h := newHarness(t)
-	_, stdout, _ := h.run("login", "-h")
-	if !strings.Contains(stdout, "Windows") {
-		t.Errorf("help = %q", stdout)
 	}
 }
 

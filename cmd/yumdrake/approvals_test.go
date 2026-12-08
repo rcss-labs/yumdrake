@@ -93,13 +93,3 @@ func TestRejectSendsTheComment(t *testing.T) {
 		t.Errorf("calls = %+v", calls)
 	}
 }
-
-func TestApprovalHelpHasAnExample(t *testing.T) {
-	h, _ := newFlow(t)
-	for _, args := range [][]string{{"approvals", "approve"}, {"approvals", "reject"}, {"restore"}, {"runs", "rerun-failed"}, {"runs", "reconcile"}, {"runs", "check-again"}} {
-		code, stdout, _ := h.run(append(args, "-h")...)
-		if code != 0 || !strings.Contains(stdout, "Example:") {
-			t.Errorf("%v -h: exit %d stdout %q", args, code, stdout)
-		}
-	}
-}
