@@ -176,7 +176,8 @@ jobs:
         include:
           - { name: "integration: API sign-in and access", target: test-integration, group: api-access }
           - { name: "integration: API runs, jobs and inventory", target: test-integration, group: api-runs }
-          - { name: "integration: engine", target: test-integration, group: engine }
+          - { name: "integration: engine runs and approvals", target: test-integration, group: engine-runs }
+          - { name: "integration: engine restore and step types", target: test-integration, group: engine-restore }
           - { name: "integration: store, runner and services", target: test-integration, group: services }
           - { name: "end-to-end", target: test-e2e, group: e2e }
     # Same image tags as compose.yaml.
