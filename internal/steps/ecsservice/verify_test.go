@@ -137,21 +137,6 @@ func TestVerifyPersistentReadErrorsFailAndAreNeverUnknown(t *testing.T) {
 	}
 }
 
-func TestVerifyARefusedReadFailsWithoutWaitingForTheTimeout(t *testing.T) {
-	f := newFixture(t)
-	f.aws.svc.LoadBalancers = []ecstypes.LoadBalancer{{TargetGroupArn: aws.String("tg-1")}}
-	f.aws.failAlways["elb:DescribeTargetHealth"] = refusal(403, "AccessDenied")
-	out := f.run("verify")
-	f.want(out, "failed")
-	if !strings.Contains(out.FailureShort, "AccessDenied") {
-		t.Errorf("short = %q", out.FailureShort)
-	}
-	if f.clock.Now().Sub(t0) > 10*time.Second {
-		t.Errorf("waited %v for a permission error", f.clock.Now().Sub(t0))
-	}
-	f.noRawAWSText(out)
-}
-
 func TestVerifyAReadErrorBetweenGoodReadsBreaksTheWindowButIsRetried(t *testing.T) {
 	f := newFixture(t)
 	f.aws.failNext["ecs:DescribeServices"] = []error{nil, errDropped}
@@ -205,18 +190,40 @@ func TestVerifyThrottledReadsAreRetriedLikeServerErrors(t *testing.T) {
 	}
 }
 
-func TestVerifyARefusedTasksReadFailsAtOnceWithTheRealCode(t *testing.T) {
-	f := newFixture(t)
-	f.aws.failAlways["ecs:ListTasks"] = refusal(403, "AccessDenied")
-	out := f.run("verify")
-	f.want(out, "failed")
-	if !strings.Contains(out.FailureShort, "AccessDenied") {
-		t.Errorf("short = %q", out.FailureShort)
+func TestVerifyARefusedReadFailsAtOnceWithTheRealCode(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(f *fixture)
+	}{
+		{
+			name: "the load balancer read is refused",
+			setup: func(f *fixture) {
+				f.aws.svc.LoadBalancers = []ecstypes.LoadBalancer{{TargetGroupArn: aws.String("tg-1")}}
+				f.aws.failAlways["elb:DescribeTargetHealth"] = refusal(403, "AccessDenied")
+			},
+		},
+		{
+			name: "the task list read is refused",
+			setup: func(f *fixture) {
+				f.aws.failAlways["ecs:ListTasks"] = refusal(403, "AccessDenied")
+			},
+		},
 	}
-	if f.clock.Now().Sub(t0) > 10*time.Second {
-		t.Errorf("waited %v for a permission error", f.clock.Now().Sub(t0))
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			tc.setup(f)
+			out := f.run("verify")
+			f.want(out, "failed")
+			if !strings.Contains(out.FailureShort, "AccessDenied") {
+				t.Errorf("short = %q", out.FailureShort)
+			}
+			if f.clock.Now().Sub(t0) > 10*time.Second {
+				t.Errorf("waited %v for a permission error", f.clock.Now().Sub(t0))
+			}
+			f.noRawAWSText(out)
+		})
 	}
-	f.noRawAWSText(out)
 }
 
 func TestVerifyCancelledBeforeAnyChangeEndsCancelled(t *testing.T) {

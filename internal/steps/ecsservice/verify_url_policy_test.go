@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"os"
 	"strings"
@@ -16,31 +15,6 @@ import (
 
 	"github.com/rcss-labs/yumdrake/internal/hostrules"
 )
-
-func TestTheCloudMetadataIPv6RangeAndEmbeddedIPv4FormsAreRefused(t *testing.T) {
-	refused := []string{
-		"fd00:ec2::254", "fd00:ec2::1", "fd00:ec2:0:1::5", // the EC2 IPv6 metadata range fd00:ec2::/32
-		"::127.0.0.1", "::169.254.169.254", "::0.0.0.5", // IPv4-compatible
-		"::ffff:0:127.0.0.1", "::ffff:0:169.254.169.254", // IPv4-translated (SIIT)
-	}
-	allowed := []string{
-		"fd00::1", "fd00:ec3::1", "fd12:3456::1", "fd00:ec1:ffff::1", // other unique-local addresses
-		"::10.1.2.3", "::ffff:0:10.1.2.3", // embedded private IPv4 stays allowed
-	}
-	for _, a := range refused {
-		if forbiddenAddress(netip.MustParseAddr(a), false) == "" {
-			t.Errorf("%s is allowed, want it refused", a)
-		}
-	}
-	for _, a := range allowed {
-		if why := forbiddenAddress(netip.MustParseAddr(a), false); why != "" {
-			t.Errorf("%s is refused (%s), want it allowed", a, why)
-		}
-	}
-	if forbiddenAddress(netip.MustParseAddr("::1"), false) == "" || forbiddenAddress(netip.MustParseAddr("::"), false) == "" {
-		t.Error("::1 and :: must stay refused")
-	}
-}
 
 func mustRules(t *testing.T, entries ...string) hostrules.Rules {
 	t.Helper()

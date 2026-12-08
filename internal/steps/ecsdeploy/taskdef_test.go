@@ -39,24 +39,6 @@ func TestImageRepository(t *testing.T) {
 	}
 }
 
-func TestNextTaskDefinitionRewritesOnlyMatchingContainers(t *testing.T) {
-	prev := fullPreviousDefinition()
-
-	out, err := NextTaskDefinition(prev, fullPreviousTags(), testRepoURI, testDigest, testStamp)
-	if err != nil {
-		t.Fatalf("NextTaskDefinition: %v", err)
-	}
-	if len(out.ContainerDefinitions) != 2 {
-		t.Fatalf("got %d containers, want 2", len(out.ContainerDefinitions))
-	}
-	if got, want := aws.ToString(out.ContainerDefinitions[0].Image), testRepoURI+"@"+testDigest; got != want {
-		t.Errorf("app image = %q, want %q", got, want)
-	}
-	if got := aws.ToString(out.ContainerDefinitions[1].Image); got != testSidecar {
-		t.Errorf("sidecar image = %q, want it untouched (%q)", got, testSidecar)
-	}
-}
-
 func TestNextTaskDefinitionKeepsEverythingElse(t *testing.T) {
 	prev := fullPreviousDefinition()
 
@@ -83,6 +65,15 @@ func TestNextTaskDefinitionKeepsEverythingElse(t *testing.T) {
 
 	if len(out.ContainerDefinitions) != len(prev.ContainerDefinitions) {
 		t.Fatalf("got %d containers, want %d", len(out.ContainerDefinitions), len(prev.ContainerDefinitions))
+	}
+	if len(out.ContainerDefinitions) != 2 {
+		t.Fatalf("got %d containers, want 2", len(out.ContainerDefinitions))
+	}
+	if got, want := aws.ToString(out.ContainerDefinitions[0].Image), testRepoURI+"@"+testDigest; got != want {
+		t.Errorf("app image = %q, want %q", got, want)
+	}
+	if got := aws.ToString(out.ContainerDefinitions[1].Image); got != testSidecar {
+		t.Errorf("sidecar image = %q, want it untouched (%q)", got, testSidecar)
 	}
 	app := out.ContainerDefinitions[0]
 	app.Image = prev.ContainerDefinitions[0].Image

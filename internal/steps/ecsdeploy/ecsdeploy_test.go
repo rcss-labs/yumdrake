@@ -884,26 +884,6 @@ func TestEachServiceEventIsLoggedOnce(t *testing.T) {
 	}
 }
 
-func TestRolledBackByECSFails(t *testing.T) {
-	f := newFixture(t)
-	f.ecs.stall = true
-	f.ecs.onPoll = func(n int, e *fakeECS) error {
-		if n == 2 { // the circuit breaker puts the old revision back in charge
-			e.svc.TaskDefinition = aws.String(tdARN(7))
-			e.svc.Deployments = []ecstypes.Deployment{
-				{Status: aws.String("PRIMARY"), TaskDefinition: aws.String(tdARN(7)), RolloutState: ecstypes.DeploymentRolloutStateCompleted, DesiredCount: 2, RunningCount: 2},
-				{Status: aws.String("ACTIVE"), TaskDefinition: aws.String(e.updatedARN), RolloutState: ecstypes.DeploymentRolloutStateFailed, CreatedAt: aws.Time(t0)},
-			}
-		}
-		return nil
-	}
-	out := f.run()
-	f.want(out, "failed")
-	if out.FailureShort != "ECS rolled back" || !strings.Contains(out.FailureDetail, "back on the previous revision") {
-		t.Errorf("short %q detail %q", out.FailureShort, out.FailureDetail)
-	}
-}
-
 func TestSuccessNeedsTheStableWindow(t *testing.T) {
 	f := newFixture(t)
 	f.ecs.completeAfter = 1 // the first poll already looks complete
@@ -1017,28 +997,47 @@ func wantUnconfirmedAtTimeout(t *testing.T, f *fixture, out queue.Outcome, detai
 	}
 }
 
-func TestWindowEndsAtTimeoutWhenStoppedTasksCannotBeRead(t *testing.T) {
-	f := newFixture(t)
-	f.ecs.completeAfter = 1
-	f.ecs.onPoll = capPolls(t, nil)
-	f.ecs.listTasksErr = func(int) error { return refusal(400, "AccessDeniedException") }
-	out := f.run()
-	wantUnconfirmedAtTimeout(t, f, out, "stopped tasks could not be read")
-	if !strings.Contains(out.FailureDetail, "AccessDeniedException") {
-		t.Errorf("detail = %q, want the error code", out.FailureDetail)
+func TestWindowEndsAtTimeoutWhenTheStateCannotBeRead(t *testing.T) {
+	cases := []struct {
+		name        string
+		setup       func(f *fixture)
+		detailWords string
+		wantDetail  string
+	}{
+		{
+			name: "stopped tasks cannot be read",
+			setup: func(f *fixture) {
+				f.ecs.onPoll = capPolls(t, nil)
+				f.ecs.listTasksErr = func(int) error { return refusal(400, "AccessDeniedException") }
+			},
+			detailWords: "stopped tasks could not be read",
+			wantDetail:  "AccessDeniedException",
+		},
+		{
+			name: "service reads flap",
+			setup: func(f *fixture) {
+				f.ecs.onPoll = capPolls(t, func(n int) error {
+					if n%2 == 0 {
+						return errors.New("throttled")
+					}
+					return nil
+				})
+			},
+			detailWords: "service could not be read",
+		},
 	}
-}
-
-func TestWindowEndsAtTimeoutWhenServiceReadsFlap(t *testing.T) {
-	f := newFixture(t)
-	f.ecs.completeAfter = 1
-	f.ecs.onPoll = capPolls(t, func(n int) error {
-		if n%2 == 0 {
-			return errors.New("throttled")
-		}
-		return nil
-	})
-	wantUnconfirmedAtTimeout(t, f, f.run(), "service could not be read")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.ecs.completeAfter = 1
+			tc.setup(f)
+			out := f.run()
+			wantUnconfirmedAtTimeout(t, f, out, tc.detailWords)
+			if tc.wantDetail != "" && !strings.Contains(out.FailureDetail, tc.wantDetail) {
+				t.Errorf("detail = %q, want the error code", out.FailureDetail)
+			}
+		})
+	}
 }
 
 func TestDesiredZeroNeedsNoStableWindow(t *testing.T) {
@@ -1077,5 +1076,8 @@ func TestUpdateRecordedDoneButServiceIsOnAnotherRevisionFails(t *testing.T) {
 	f.want(out, "failed")
 	if out.FailureShort != "ECS rolled back" || len(f.ecs.updates) != 0 {
 		t.Errorf("short %q, updates %d", out.FailureShort, len(f.ecs.updates))
+	}
+	if !strings.Contains(out.FailureDetail, "back on the previous revision") {
+		t.Errorf("detail %q", out.FailureDetail)
 	}
 }

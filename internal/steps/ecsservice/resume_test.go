@@ -112,20 +112,23 @@ func TestResumeWithNoRecordNoCountAndNothingRunningFails(t *testing.T) {
 	}
 }
 
-func TestResumeOfAServiceThatAlreadyRunsKeepsItsCount(t *testing.T) {
-	f := newFixture(t) // desired 2, running 2, no tag
-	f.want(f.run("ecs-resume"), "succeeded")
-	if f.aws.called("ecs:UpdateService") != 0 || len(f.env.DoKeys()) != 0 {
-		t.Errorf("a running service with nothing recorded must be left alone: %v", f.aws.calls)
+func TestResumeLeavesAServiceThatAlreadyRunsAlone(t *testing.T) {
+	cases := []struct {
+		name      string
+		stepCount int
+	}{
+		{name: "no step count", stepCount: 0},
+		{name: "a fallback step count", stepCount: 1},
 	}
-}
-
-func TestResumeStepCountDoesNotScaleDownAServiceThatIsAlreadyRunning(t *testing.T) {
-	f := newFixture(t)
-	f.step.Count = 1
-	f.want(f.run("ecs-resume"), "succeeded")
-	if f.aws.called("ecs:UpdateService") != 0 {
-		t.Errorf("a fallback count must only start a stopped service: %v", f.aws.calls)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t) // desired 2, running 2, no tag
+			f.step.Count = tc.stepCount
+			f.want(f.run("ecs-resume"), "succeeded")
+			if f.aws.called("ecs:UpdateService") != 0 || len(f.env.DoKeys()) != 0 {
+				t.Errorf("a running service with nothing recorded must be left alone: %v", f.aws.calls)
+			}
+		})
 	}
 }
 
@@ -164,36 +167,51 @@ func TestResumeDoesNotCreateAScalableTargetThatNoLongerExists(t *testing.T) {
 	}
 }
 
-func TestResumeKeepsTheTagWhenTheRolloutFails(t *testing.T) {
-	f := newFixture(t)
-	f.shutDown("count=3/run=900", false)
-	f.aws.onCall = func(api string) {
-		if api == "ecs:DescribeServices" && f.aws.called("ecs:UpdateService") > 0 {
-			f.aws.svc.Deployments[0].RolloutState = ecstypes.DeploymentRolloutStateFailed
-			f.aws.svc.Deployments[0].RolloutStateReason = aws.String("tasks failed to start")
-			f.aws.settle = nil
-		}
+func TestResumeKeepsTheTagWhenTheServiceDoesNotComeBack(t *testing.T) {
+	cases := []struct {
+		name      string
+		setup     func(f *fixture)
+		wantShort string
+	}{
+		{
+			name: "the rollout fails",
+			setup: func(f *fixture) {
+				f.aws.onCall = func(api string) {
+					if api == "ecs:DescribeServices" && f.aws.called("ecs:UpdateService") > 0 {
+						f.aws.svc.Deployments[0].RolloutState = ecstypes.DeploymentRolloutStateFailed
+						f.aws.svc.Deployments[0].RolloutStateReason = aws.String("tasks failed to start")
+						f.aws.settle = nil
+					}
+				}
+			},
+		},
+		{
+			name: "the rollout times out",
+			setup: func(f *fixture) {
+				f.timeout = time.Minute
+				f.aws.onCall = func(api string) {
+					if api == "ecs:DescribeServices" {
+						f.aws.settle = nil
+					}
+				}
+			},
+			wantShort: "timed out after 1m0s",
+		},
 	}
-	out := f.run("ecs-resume")
-	f.want(out, "failed")
-	if f.aws.tag() == "" || f.aws.called("ecs:UntagResource") != 0 {
-		t.Errorf("the record was removed although the service did not come back: %v", f.aws.calls)
-	}
-}
-
-func TestResumeTimesOutAsFailedAndKeepsTheTag(t *testing.T) {
-	f := newFixture(t)
-	f.timeout = time.Minute
-	f.shutDown("count=3/run=900", false)
-	f.aws.onCall = func(api string) {
-		if api == "ecs:DescribeServices" {
-			f.aws.settle = nil
-		}
-	}
-	out := f.run("ecs-resume")
-	f.want(out, "failed")
-	if !strings.Contains(out.FailureShort, "timed out after 1m0s") || f.aws.tag() == "" {
-		t.Errorf("short %q, tag %q", out.FailureShort, f.aws.tag())
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.shutDown("count=3/run=900", false)
+			tc.setup(f)
+			out := f.run("ecs-resume")
+			f.want(out, "failed")
+			if f.aws.tag() == "" || f.aws.called("ecs:UntagResource") != 0 {
+				t.Errorf("the record was removed although the service did not come back: %v", f.aws.calls)
+			}
+			if tc.wantShort != "" && !strings.Contains(out.FailureShort, tc.wantShort) {
+				t.Errorf("short %q, tag %q", out.FailureShort, f.aws.tag())
+			}
+		})
 	}
 }
 
