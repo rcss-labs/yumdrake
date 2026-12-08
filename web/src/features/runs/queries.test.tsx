@@ -1,5 +1,24 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { renderHook } from '@testing-library/react'
+import type { ReactNode } from 'react'
 import { describe, expect, it } from 'vitest'
-import { runsPath } from './queries'
+import { requests } from '../../test/server'
+import { runsPath, useJobVersions } from './queries'
+
+function wrapper({ children }: { children: ReactNode }) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return <QueryClientProvider client={client}>{children}</QueryClientProvider>
+}
+
+describe('useJobVersions', () => {
+  // The schedule form has no environment while the inventory loads; the server refuses an empty one.
+  it('asks for no versions until an environment is chosen', async () => {
+    const { result } = renderHook(() => useJobVersions('deploy-backend', ''), { wrapper })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(result.current.fetchStatus).toBe('idle')
+    expect(requests.filter((request) => request.path.endsWith('/versions'))).toEqual([])
+  })
+})
 
 describe('runsPath', () => {
   it('writes the filters that are set, repeating state', () => {
